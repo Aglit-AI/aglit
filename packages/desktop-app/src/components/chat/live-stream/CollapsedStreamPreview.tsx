@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, memo, useCallback, useEffect, useRef, useState } from 'react';
 
 import { type VisualFrame, WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
 import { Apple, MonitorSmartphone, PanelsTopLeft } from 'lucide-react';
@@ -21,6 +21,7 @@ interface CollapsedStreamPreviewProps {
   streamId: string;
   onExpand: () => void;
   emphasized?: boolean;
+  selected?: boolean;
   workspaceId?: string | null;
 }
 
@@ -28,6 +29,7 @@ const INNER_WIDTH = 260;
 const INNER_HEIGHT = 150;
 const DEFAULT_SCALE = 0.74;
 const EMPHASIZED_SCALE = 0.92;
+const ICON_BOX_SIZE_PX = 14;
 const stableCollapsedPreviewFrames = new Map<string, { path: string; src: string | null }>();
 
 // Inner dimensions - sized to the viewport at the given scale
@@ -37,6 +39,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   streamId,
   onExpand,
   emphasized = false,
+  selected = false,
 }: CollapsedStreamPreviewProps) {
   const liveEntry = useLiveStreamStore(
     useCallback(state => state.streams[sessionId]?.[streamId] ?? null, [sessionId, streamId])
@@ -99,7 +102,6 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   const scale = emphasized ? EMPHASIZED_SCALE : DEFAULT_SCALE;
   const previewWidth = Math.ceil(INNER_WIDTH * scale);
   const previewHeight = Math.ceil(INNER_HEIGHT * scale);
-  const iconSizeClass = emphasized ? 'h-4 w-4' : 'h-3.5 w-3.5';
 
   if (!displayFrameSrc) {
     return null;
@@ -108,21 +110,28 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   return (
     <button
       onClick={onExpand}
-      className="stream-preview-card group relative flex flex-shrink-0 items-center overflow-visible rounded-lg transition-all duration-200"
+      aria-pressed={selected}
+      className={`stream-preview-card group relative flex flex-shrink-0 items-center overflow-visible rounded-lg transition-all duration-200 ${
+        selected ? 'ring-2 ring-sky-300/90 ring-offset-2 ring-offset-slate-950' : ''
+      }`}
     >
       <div className="pointer-events-none absolute left-1 top-1.5 z-20 flex h-6 w-6 items-center justify-center rounded-md bg-slate-950/80 text-slate-100 shadow-sm">
         {isDesktopPreviewStream ? (
-          <DevicePlatformIcon
-            platform={normalizeDesktopPlatform(displayEntry?.desktopPlatform)}
-            className={`${iconSizeClass} text-slate-100`}
-          />
+          <CollapsedPreviewIconBox>
+            <DevicePlatformIcon
+              platform={normalizeDesktopPlatform(displayEntry?.desktopPlatform)}
+              className="h-full w-full shrink-0 text-slate-100"
+            />
+          </CollapsedPreviewIconBox>
         ) : (
-          <ToolPillIcon
-            src={appIcon}
-            sizeClassName={iconSizeClass}
-            fallback={<MonitorSmartphone className={`${iconSizeClass} text-slate-100`} />}
-            className="rounded-sm"
-          />
+          <CollapsedPreviewIconBox>
+            <ToolPillIcon
+              src={appIcon}
+              sizeClassName="h-full w-full"
+              fallback={<MonitorSmartphone className="h-full w-full shrink-0 text-slate-100" />}
+              className="rounded-sm"
+            />
+          </CollapsedPreviewIconBox>
         )}
       </div>
       <div
@@ -140,6 +149,24 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
     </button>
   );
 });
+
+function CollapsedPreviewIconBox({ children }: { children: ReactNode }) {
+  return (
+    <span
+      className="inline-flex shrink-0 items-center justify-center"
+      style={{
+        width: ICON_BOX_SIZE_PX,
+        height: ICON_BOX_SIZE_PX,
+        minWidth: ICON_BOX_SIZE_PX,
+        minHeight: ICON_BOX_SIZE_PX,
+        maxWidth: ICON_BOX_SIZE_PX,
+        maxHeight: ICON_BOX_SIZE_PX,
+      }}
+    >
+      {children}
+    </span>
+  );
+}
 
 function resolveCollapsedPreviewEntry(
   streamsBySession: Record<string, SessionStreamMap>,

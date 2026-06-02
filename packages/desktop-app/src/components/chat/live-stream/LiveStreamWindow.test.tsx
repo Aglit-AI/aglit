@@ -3,17 +3,24 @@ import { render, screen } from '@testing-library/react';
 
 import { LiveStreamWindow } from './LiveStreamWindow';
 
+let mockMatchedStream: LiveStream | null = null;
+
 jest.mock('../../../stores/liveStreamStore', () => ({
-  useLiveStreamStore: () => null,
-  findBestMatchingLiveStreamAcrossSessions: () => null,
+  useLiveStreamStore: (selector: (state: { streams: Record<string, Record<string, LiveStream>> }) => unknown) =>
+    selector({ streams: { 'session-1': {} } }),
+  findBestMatchingLiveStreamAcrossSessions: () => mockMatchedStream,
 }));
 
 jest.mock('./VisualLiveStreamWindow', () => ({
-  VisualLiveStreamWindow: () => <div data-testid="visual-live-stream-window" />,
+  VisualLiveStreamWindow: ({ event }: { event: LiveStream }) => (
+    <div data-testid="visual-live-stream-window" data-app-id={event.appId} />
+  ),
 }));
 
 jest.mock('./WebRTCLiveStreamWindow', () => ({
-  WebRTCLiveStreamWindow: () => <div data-testid="webrtc-live-stream-window" />,
+  WebRTCLiveStreamWindow: ({ event }: { event: LiveStream }) => (
+    <div data-testid="webrtc-live-stream-window" data-app-id={event.appId} />
+  ),
 }));
 
 jest.mock('./FileLiveStreamWindow', () => ({
@@ -61,12 +68,49 @@ describe('LiveStreamWindow', () => {
       writable: true,
       value: function MockRTCPeerConnection() {},
     });
+    mockMatchedStream = null;
   });
 
-  it('auto-requests dedicated WebRTC for scoped remote preview desktop streams', () => {
+  it('keeps scoped remote preview desktop streams on frame previews', () => {
     render(<LiveStreamWindow event={buildDesktopEvent()} variant="preview" />);
 
-    expect(screen.getByTestId('webrtc-live-stream-window')).toBeTruthy();
-    expect(screen.queryByTestId('visual-live-stream-window')).toBeNull();
+    expect(screen.getByTestId('visual-live-stream-window')).toBeTruthy();
+    expect(screen.queryByTestId('webrtc-live-stream-window')).toBeNull();
+  });
+
+  it('routes with the resolved live stream app id after matching a thumbnail target', () => {
+    mockMatchedStream = {
+      ...buildDesktopEvent(),
+      streamId: 'meridian-window-978',
+      appId: 'com.meridian.desktop',
+      appName: 'Meridian',
+      windowId: '978',
+      windowName: 'Meridian',
+      status: 'ended',
+      frames: [
+        {
+          type: 'visual',
+          path: '/tmp/meridian.png',
+          timestamp: Date.now(),
+        },
+      ],
+    };
+
+    render(
+      <LiveStreamWindow
+        event={{
+          ...buildDesktopEvent(),
+          streamId: 'tool-preview',
+          appId: 'terminal',
+          windowId: '978',
+        }}
+        variant="full"
+      />
+    );
+
+    const visualWindow = screen.getByTestId('webrtc-live-stream-window');
+    expect(visualWindow).toBeTruthy();
+    expect(visualWindow.getAttribute('data-app-id')).toBe('com.meridian.desktop');
+    expect(screen.queryByTestId('terminal-live-stream-window')).toBeNull();
   });
 });

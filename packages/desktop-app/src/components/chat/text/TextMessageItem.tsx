@@ -94,31 +94,6 @@ const resolveSubtaskIconPresentation = (subtask: SubsessionSummary) => {
   };
 };
 
-const isChatSendMessageTool = (tool: ToolExecutionRecord | null | undefined): boolean => {
-  if (!tool) {
-    return false;
-  }
-  const normalizedToolId = normalizeToolIdentifier(tool.toolId || tool.toolName || '');
-  if (normalizedToolId !== 'p1_chat') {
-    return false;
-  }
-  const toolArgs =
-    tool.arguments && typeof tool.arguments === 'object'
-      ? (tool.arguments as Record<string, unknown>)
-      : null;
-  const metadata =
-    tool.metadata && typeof tool.metadata === 'object'
-      ? (tool.metadata as Record<string, unknown>)
-      : null;
-  const action =
-    typeof toolArgs?.action === 'string'
-      ? toolArgs.action.trim().toLowerCase()
-      : typeof metadata?.action === 'string'
-        ? metadata.action.trim().toLowerCase()
-        : '';
-  return action === 'send_message' || action === 'send_messages';
-};
-
 const formatAttachmentUrl = (
   session: SessionConversation,
   attachment: SessionMessageAttachment
@@ -583,7 +558,7 @@ export const MessageItem = memo(function MessageItem({
       if (!tool) {
         return false;
       }
-      if (isChatSendMessageTool(tool) || isToolExecutionHiddenFromPill(tool)) {
+      if (isToolExecutionHiddenFromPill(tool)) {
         return false;
       }
       const key = resolveToolExecutionKey(
@@ -832,33 +807,6 @@ export const MessageItem = memo(function MessageItem({
 
           <AttachmentList session={session} attachments={attachments} />
 
-          {isAssistantMessage && subtasks.length > 0 && onSubtasksClick ? (
-            <button
-              type="button"
-              data-prevent-assistant-dialog
-              onClick={() => onSubtasksClick?.(message as AssistantChainMessage)}
-              className="mt-3 flex w-full items-center gap-2 text-left text-xs transition focus:outline-none focus:ring-2 focus:ring-sky-400/40"
-              title="Open subtasks"
-            >
-              <span className="flex shrink-0 -space-x-1.5" aria-hidden="true">
-                {subtasks.slice(0, 3).map((subtask, index) => (
-                  <span
-                    key={`${subtask.childAgentId}:${subtask.childSessionId}:${index}`}
-                    className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-slate-950 bg-slate-800 text-sky-200 shadow-sm"
-                  >
-                    <ToolIcon
-                      presentation={resolveSubtaskIconPresentation(subtask)}
-                      iconClassName="h-3 w-3 rounded-sm"
-                    />
-                  </span>
-                ))}
-              </span>
-              <span className="font-medium text-sky-300 hover:text-sky-200 hover:underline">
-                {subtasks.length} {subtasks.length === 1 ? 'subtask' : 'subtasks'}
-              </span>
-            </button>
-          ) : null}
-
           {(() => {
             const hasPendingTool = Boolean(
               pendingToolApproval &&
@@ -949,6 +897,33 @@ export const MessageItem = memo(function MessageItem({
               </>
             );
           })()}
+
+          {isAssistantMessage && subtasks.length > 0 && onSubtasksClick ? (
+            <button
+              type="button"
+              data-prevent-assistant-dialog
+              onClick={() => onSubtasksClick?.(message as AssistantChainMessage)}
+              className="mt-3 flex w-full items-center gap-2 text-left text-xs transition focus:outline-none focus:ring-2 focus:ring-sky-400/40"
+              title="Open subtasks"
+            >
+              <span className="flex shrink-0 -space-x-1.5" aria-hidden="true">
+                {subtasks.slice(0, 3).map((subtask, index) => (
+                  <span
+                    key={`${subtask.childAgentId}:${subtask.childSessionId}:${index}`}
+                    className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-slate-950 bg-slate-800 text-sky-200 shadow-sm"
+                  >
+                    <ToolIcon
+                      presentation={resolveSubtaskIconPresentation(subtask)}
+                      iconClassName="h-3 w-3 rounded-sm"
+                    />
+                  </span>
+                ))}
+              </span>
+              <span className="font-medium text-sky-300 hover:text-sky-200 hover:underline">
+                {subtasks.length} {subtasks.length === 1 ? 'subtask' : 'subtasks'}
+              </span>
+            </button>
+          ) : null}
         </div>
       </div>
     </div>

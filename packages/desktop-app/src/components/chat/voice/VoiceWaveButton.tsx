@@ -158,7 +158,8 @@ export function VoiceWaveButton({
 
   // Determine button color based on state:
   // - Red: recording/active (always red, regardless of audio detection)
-  // - Gray: idle or processing
+  // - Blue primary: labeled idle "Speak" action
+  // - Gray: compact icon-only idle or processing
   const getButtonClasses = () => {
     if (isActive) {
       // Red when active (recording/listening) - stays red regardless of audio level
@@ -166,6 +167,9 @@ export function VoiceWaveButton({
     }
     if (isProcessing) {
       return 'bg-slate-700 focus:ring-slate-500';
+    }
+    if (hasLabel) {
+      return 'aglit-accent-primary-button ring-2 ring-offset-2 ring-offset-slate-950 animate-pulse-glow focus:ring-sky-400';
     }
     // Idle state
     return 'bg-slate-800/80 hover:bg-slate-700 border border-slate-600/60 focus:ring-slate-500';
@@ -252,7 +256,7 @@ export function VoiceWaveButton({
             return (
               <div
                 key={index}
-                className={`rounded-full ${isActive ? 'bg-white' : 'bg-slate-400'}`}
+                className={`rounded-full ${isActive || hasLabel ? 'bg-white' : 'bg-slate-400'}`}
                 style={{
                   width: barWidth,
                   height: isIdle ? idleHeight : activeHeight,
@@ -267,7 +271,7 @@ export function VoiceWaveButton({
       {hasLabel && (
         <span
           className={`relative z-10 text-xs font-semibold leading-none ${
-            isActive ? 'text-white' : 'text-slate-100'
+            isActive || hasLabel ? 'text-white' : 'text-slate-100'
           }`}
         >
           {label}

@@ -67,6 +67,14 @@ const extraBlockList = [
   /dist-dev[/\\].*/, // Desktop dev build outputs
   /_electron-tmp[/\\].*/, // Electron temp build directory
   /\.cache[/\\]runtime-emulation[/\\].*/, // Desktop runtime emulation cache
+  /\.deploy-state[/\\].*/, // Managed deploy state
+  /\.deploy-locks[/\\].*/, // Managed deploy locks
+  /\.deploy-logs[/\\].*/, // Managed deploy logs
+  /packages[/\\]default-workspace[/\\]dist[/\\].*/, // Generated workspace exports
+  /packages[/\\]public-api[/\\]remote-access-dist[/\\].*/, // Generated remote web bundle
+  /\.wrangler[/\\].*/, // Cloudflare dev/deploy output
+  /.*\.tvm(?:\.part|\.chunk)?$/, // Tart VM images/chunks
+  /.*\.zip\.parts[/\\].*/, // Chunked archive uploads
 ];
 // Combine existing blockList with our extra patterns into a single RegExp
 const existingBlockList = config.resolver.blockList;

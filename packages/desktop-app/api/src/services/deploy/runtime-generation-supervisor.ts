@@ -55,6 +55,12 @@ type SupervisorOptions = {
   startTunnel?: boolean;
 };
 
+type PreparedGenerationApp = {
+  appPath: string;
+  commit: () => void;
+  rollback: () => void;
+};
+
 const CONTROL_PREFIX = '/__aglit/deploy';
 const DEFAULT_MAIN_PORT = 49217;
 const DEFAULT_REMOTE_PORT = 49218;
@@ -65,6 +71,38 @@ const CANDIDATE_VERIFY_TIMEOUT_MS = 120_000;
 const ROUTED_VERIFY_TIMEOUT_MS = 120_000;
 const DRAIN_IDLE_TTL_MS = 30_000;
 const DRAIN_MAX_TTL_MS = 30 * 60_000;
+const ACTIVE_GENERATION_RESTART_DELAY_MS = 2_000;
+const ACTIVE_GENERATION_RESTART_LIMIT = 3;
+const ACTIVE_GENERATION_RESTART_WINDOW_MS = 5 * 60_000;
+const ROUTING_PIN_KEY_PREFIXES = [
+  'sessionId',
+  'chatSessionId',
+  'streamId',
+  'webrtcSessionId',
+  'windowId',
+] as const;
+const MAC_APP_BUNDLE_SUFFIX = '.app';
+
+export const buildRuntimeGenerationPinKeys = (rawId: string): string[] => {
+  const trimmed = rawId.trim();
+  if (!trimmed) {
+    return [];
+  }
+
+  const ids = new Set<string>([trimmed]);
+  const prefixed = trimmed.match(/^[A-Za-z][A-Za-z0-9_-]*:(.+)$/);
+  if (prefixed?.[1]?.trim()) {
+    ids.add(prefixed[1].trim());
+  }
+
+  const keys = new Set<string>();
+  for (const id of ids) {
+    for (const prefix of ROUTING_PIN_KEY_PREFIXES) {
+      keys.add(`${prefix}:${id}`);
+    }
+  }
+  return [...keys];
+};
 
 const readIntEnv = (name: string, fallback: number): number => {
   const parsed = Number.parseInt((process.env[name] || '').trim(), 10);
@@ -189,6 +227,23 @@ const resolveAppExecutable = (appPath: string): string => {
   return appPath;
 };
 
+const normalizePathForCompare = (targetPath: string): string => path.resolve(targetPath);
+
+export const shouldInstallManagedAppViaCanonicalPath = (
+  requestedAppPath: string,
+  canonicalAppPath: string
+): boolean => {
+  const requested = requestedAppPath.trim();
+  const canonical = canonicalAppPath.trim();
+  if (process.platform !== 'darwin' || !requested || !canonical) {
+    return false;
+  }
+  if (!requested.endsWith(MAC_APP_BUNDLE_SUFFIX) || !canonical.endsWith(MAC_APP_BUNDLE_SUFFIX)) {
+    return false;
+  }
+  return normalizePathForCompare(requested) !== normalizePathForCompare(canonical);
+};
+
 const extractRoutingKeys = (req: http.IncomingMessage): string[] => {
   const keys = new Set<string>();
   const rawUrl = req.url || '/';
@@ -249,6 +304,9 @@ export class RuntimeGenerationSupervisor {
   private readonly server: http.Server;
   private tunnelProcess: ChildProcess | null = null;
   private reapTimer: NodeJS.Timeout | null = null;
+  private activeRecoveryPromise: Promise<void> | null = null;
+  private activeRestartAttempts: number[] = [];
+  private isClosing = false;
   private state: SupervisorState = {
     activeGenerationId: null,
     generations: {},
@@ -297,7 +355,7 @@ export class RuntimeGenerationSupervisor {
           readIntEnv('AGLIT_RUNTIME_SUPERVISOR_FIRST_REMOTE_PORT', DEFAULT_REMOTE_PORT),
       });
       await this.waitForGenerationReady(generation.id, PROMOTE_TIMEOUT_MS);
-      this.promoteGeneration(generation.id);
+      await this.promoteGeneration(generation.id);
     }
 
     this.reapTimer = setInterval(() => {
@@ -331,6 +389,7 @@ export class RuntimeGenerationSupervisor {
   }
 
   async close(): Promise<void> {
+    this.isClosing = true;
     if (this.reapTimer) {
       clearInterval(this.reapTimer);
       this.reapTimer = null;
@@ -440,8 +499,7 @@ export class RuntimeGenerationSupervisor {
       arg => arg !== '--aglit-runtime-supervisor' && arg !== '--aglit-managed-start-hidden'
     );
     const shouldStartHidden =
-      readBoolEnv('AGLIT_MANAGED_DEVICE') ||
-      readBoolEnv('AGLIT_MANAGED_START_HIDDEN');
+      readBoolEnv('AGLIT_MANAGED_DEVICE') || readBoolEnv('AGLIT_MANAGED_START_HIDDEN');
     if (shouldStartHidden) {
       args.push('--aglit-managed-start-hidden');
     }
@@ -477,16 +535,7 @@ export class RuntimeGenerationSupervisor {
         .filter(Boolean)
         .forEach(line => console.warn(`[DeploySupervisor:${id}] ${line}`));
     });
-    child.on('exit', (code, signal) => {
-      const generation = this.state.generations[id];
-      if (generation && generation.status !== 'stopped') {
-        generation.status = code === 0 ? 'stopped' : 'failed';
-        generation.stoppedAt = now();
-        generation.lastError = `child exited code=${code ?? 'null'} signal=${signal ?? 'null'}`;
-        this.persistState();
-      }
-      this.children.delete(id);
-    });
+    child.on('exit', (code, signal) => this.handleGenerationExit(id, code, signal));
     child.on('error', error => {
       const generation = this.state.generations[id];
       if (generation && generation.status !== 'stopped') {
@@ -511,6 +560,157 @@ export class RuntimeGenerationSupervisor {
     this.state.generations[id] = generation;
     this.persistState();
     return generation;
+  }
+
+  private handleGenerationExit(
+    id: string,
+    code: number | null,
+    signal: NodeJS.Signals | null
+  ): void {
+    const generation = this.state.generations[id];
+    const wasActive = this.state.activeGenerationId === id;
+    const shouldRecover =
+      Boolean(generation) &&
+      wasActive &&
+      !this.isClosing &&
+      generation?.status !== 'stopped' &&
+      generation?.status !== 'failed';
+
+    if (generation && generation.status !== 'stopped') {
+      generation.status = code === 0 ? 'stopped' : 'failed';
+      generation.stoppedAt = now();
+      generation.lastError = `child exited code=${code ?? 'null'} signal=${signal ?? 'null'}`;
+      if (wasActive) {
+        this.state.activeGenerationId = null;
+      }
+      this.persistState();
+    }
+    this.children.delete(id);
+
+    if (shouldRecover && generation) {
+      void this.recoverActiveGenerationAfterExit(generation);
+    }
+  }
+
+  private recordActiveRestartAttempt(): boolean {
+    const cutoff = now() - ACTIVE_GENERATION_RESTART_WINDOW_MS;
+    this.activeRestartAttempts = this.activeRestartAttempts.filter(
+      timestamp => timestamp >= cutoff
+    );
+    if (this.activeRestartAttempts.length >= ACTIVE_GENERATION_RESTART_LIMIT) {
+      return false;
+    }
+    this.activeRestartAttempts.push(now());
+    return true;
+  }
+
+  private async recoverActiveGenerationAfterExit(
+    failedGeneration: RuntimeGeneration
+  ): Promise<void> {
+    if (this.isClosing) {
+      return;
+    }
+    if (this.activeRecoveryPromise) {
+      return this.activeRecoveryPromise;
+    }
+
+    this.activeRecoveryPromise = (async () => {
+      if (!this.recordActiveRestartAttempt()) {
+        console.warn(
+          `[DeploySupervisor] Active generation ${failedGeneration.id} exited; restart limit reached`
+        );
+        return;
+      }
+
+      console.warn(
+        `[DeploySupervisor] Active generation ${failedGeneration.id} exited; restarting from ${failedGeneration.appPath}`
+      );
+      await new Promise(resolve => setTimeout(resolve, ACTIVE_GENERATION_RESTART_DELAY_MS));
+      if (this.isClosing || this.getActiveGeneration()) {
+        return;
+      }
+
+      const replacement = await this.spawnGeneration({
+        id: `gen-${Date.now().toString(36)}-recovery`,
+        appPath: failedGeneration.appPath || this.appPath,
+        mainPort: failedGeneration.mainPort,
+        remotePort: failedGeneration.remotePort,
+      });
+      await this.waitForGenerationReady(replacement.id, PROMOTE_TIMEOUT_MS);
+      await this.promoteGeneration(replacement.id);
+      console.warn(
+        `[DeploySupervisor] Restarted active generation ${failedGeneration.id} as ${replacement.id}`
+      );
+    })()
+      .catch(error => {
+        console.warn('[DeploySupervisor] Failed to restart active generation:', error);
+      })
+      .finally(() => {
+        this.activeRecoveryPromise = null;
+      });
+
+    return this.activeRecoveryPromise;
+  }
+
+  private movePathReplacing(sourcePath: string, destinationPath: string): void {
+    fs.rmSync(destinationPath, { recursive: true, force: true });
+    try {
+      fs.renameSync(sourcePath, destinationPath);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException)?.code;
+      if (code !== 'EXDEV') {
+        throw error;
+      }
+      fs.cpSync(sourcePath, destinationPath, { recursive: true });
+      fs.rmSync(sourcePath, { recursive: true, force: true });
+    }
+  }
+
+  private prepareGenerationAppPath(
+    requestedAppPath: string,
+    generationId: string
+  ): PreparedGenerationApp {
+    if (!shouldInstallManagedAppViaCanonicalPath(requestedAppPath, this.appPath)) {
+      return {
+        appPath: requestedAppPath,
+        commit: () => {},
+        rollback: () => {},
+      };
+    }
+
+    const deployRoot = path.join(path.dirname(this.appPath), '.aglit-deploys');
+    const backupRoot = path.join(deployRoot, 'backups');
+    const safeGenerationId = generationId.replace(/[^A-Za-z0-9._-]+/g, '-');
+    const incomingPath = path.join(deployRoot, `${safeGenerationId}.canonical-incoming`);
+    const backupPath = path.join(backupRoot, `Aglit AI-${safeGenerationId}.pre-promote.app`);
+    fs.mkdirSync(backupRoot, { recursive: true });
+    fs.rmSync(incomingPath, { recursive: true, force: true });
+    fs.rmSync(backupPath, { recursive: true, force: true });
+
+    this.movePathReplacing(requestedAppPath, incomingPath);
+    if (fs.existsSync(this.appPath)) {
+      this.movePathReplacing(this.appPath, backupPath);
+    }
+    this.movePathReplacing(incomingPath, this.appPath);
+
+    let committed = false;
+    return {
+      appPath: this.appPath,
+      commit: () => {
+        committed = true;
+        fs.rmSync(backupPath, { recursive: true, force: true });
+      },
+      rollback: () => {
+        if (committed) {
+          return;
+        }
+        fs.rmSync(this.appPath, { recursive: true, force: true });
+        if (fs.existsSync(backupPath)) {
+          this.movePathReplacing(backupPath, this.appPath);
+        }
+        fs.rmSync(incomingPath, { recursive: true, force: true });
+      },
+    };
   }
 
   private async checkGenerationHealth(generation: RuntimeGeneration): Promise<RuntimeHealth> {
@@ -577,13 +777,35 @@ export class RuntimeGenerationSupervisor {
     return generation;
   }
 
-  private promoteGeneration(id: string): void {
+  private async pinActiveDrainSessionsToGeneration(generation: RuntimeGeneration): Promise<void> {
+    const drainStatus = await this.getDrainStatus(generation);
+    const activeSessionIds = Array.isArray(drainStatus?.activeSessionIds)
+      ? drainStatus.activeSessionIds
+      : [];
+    let pinned = 0;
+    for (const sessionId of activeSessionIds) {
+      for (const key of buildRuntimeGenerationPinKeys(sessionId)) {
+        if (this.state.sessionPins[key] !== generation.id) {
+          this.state.sessionPins[key] = generation.id;
+          pinned += 1;
+        }
+      }
+    }
+    if (pinned > 0) {
+      console.log(
+        `[DeploySupervisor] Pinned ${pinned} active routing keys to draining generation ${generation.id}`
+      );
+    }
+  }
+
+  private async promoteGeneration(id: string): Promise<void> {
     const next = this.state.generations[id];
     if (!next) {
       throw new Error(`Generation not found: ${id}`);
     }
     const previous = this.getActiveGeneration();
     if (previous && previous.id !== id && previous.status !== 'stopped') {
+      await this.pinActiveDrainSessionsToGeneration(previous);
       previous.status = 'draining';
       previous.drainingSince = now();
     }
@@ -596,7 +818,7 @@ export class RuntimeGenerationSupervisor {
   private async promoteGenerationWithRollback(id: string): Promise<void> {
     const previousId = this.state.activeGenerationId;
     await this.verifyCandidateGenerationRouting(id, CANDIDATE_VERIFY_TIMEOUT_MS);
-    this.promoteGeneration(id);
+    await this.promoteGeneration(id);
     try {
       await this.verifyActiveGenerationRouting(id, ROUTED_VERIFY_TIMEOUT_MS);
     } catch (error) {
@@ -605,7 +827,7 @@ export class RuntimeGenerationSupervisor {
         try {
           const previousHealth = await this.checkGenerationHealth(previous);
           if (previousHealth.ok) {
-            this.promoteGeneration(previous.id);
+            await this.promoteGeneration(previous.id);
           } else if (this.state.activeGenerationId === id) {
             previous.status = 'ready';
             previous.drainingSince = undefined;
@@ -763,22 +985,27 @@ export class RuntimeGenerationSupervisor {
           ? body.appPath.trim()
           : this.appPath;
       let generation: RuntimeGeneration | null = null;
+      let preparedApp: PreparedGenerationApp | null = null;
       try {
+        const generationId =
+          typeof body.generationId === 'string' && body.generationId.trim()
+            ? body.generationId.trim()
+            : `gen-${Date.now().toString(36)}`;
+        preparedApp = this.prepareGenerationAppPath(appPath, generationId);
         generation = await this.spawnGeneration({
-          id:
-            typeof body.generationId === 'string' && body.generationId.trim()
-              ? body.generationId.trim()
-              : undefined,
-          appPath,
+          id: generationId,
+          appPath: preparedApp.appPath,
         });
         await this.waitForGenerationReady(generation.id, PROMOTE_TIMEOUT_MS);
         await this.promoteGenerationWithRollback(generation.id);
+        preparedApp.commit();
         jsonResponse(res, 200, {
           success: true,
           generation: this.state.generations[generation.id],
         });
       } catch (error) {
         const failedGeneration = generation ? this.failGeneration(generation.id, error) : null;
+        preparedApp?.rollback();
         jsonResponse(res, 500, {
           success: false,
           error: 'Generation promotion failed; active generation was preserved',
@@ -812,7 +1039,7 @@ export class RuntimeGenerationSupervisor {
         });
         return;
       }
-      this.promoteGeneration(generation.id);
+      await this.promoteGeneration(generation.id);
       jsonResponse(res, 200, { success: true, generation: this.state.generations[generation.id] });
       return;
     }
@@ -955,13 +1182,16 @@ export class RuntimeGenerationSupervisor {
         continue;
       }
       const drainStatus = await this.getDrainStatus(generation);
+      const drainingFor =
+        now() - (generation.drainingSince ?? generation.promotedAt ?? generation.startedAt);
+      if (!force && !drainStatus && drainingFor < DRAIN_MAX_TTL_MS) {
+        continue;
+      }
       const activeCount = drainStatus
         ? drainStatus.activeProviderInvocations +
           drainStatus.activeTerminalSessions +
           drainStatus.activeWebRtcSessions
         : 0;
-      const drainingFor =
-        now() - (generation.drainingSince ?? generation.promotedAt ?? generation.startedAt);
       if (!force && activeCount > 0 && drainingFor < DRAIN_MAX_TTL_MS) {
         continue;
       }

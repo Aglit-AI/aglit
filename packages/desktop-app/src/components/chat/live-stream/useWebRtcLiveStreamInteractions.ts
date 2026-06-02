@@ -13,7 +13,11 @@ import { RuntimeApiEndpoint, type VisualFrame } from '@aglit-ai/types';
 import { runtimeAPI } from '../../../api/runtime-api';
 import { type LiveStreamInteractionMode } from './live-stream-props';
 import { getVisualStreamType, useVisualStreamInteraction } from './useVisualStreamInteraction';
-import { type MediaContentRect, getContainedMediaContentRect } from './mediaContentRect';
+import {
+  type MediaContentRect,
+  getContainedMediaContentRect,
+  getCoveredMediaContentRect,
+} from './mediaContentRect';
 import { getTouchCentroid, getTouchDistance } from './visualStreamTouchUtils';
 import {
   type ActiveTouchGestureState,
@@ -121,6 +125,7 @@ export const useWebRtcLiveStreamInteractions = ({
     !isPreview && hasInteractionContext ? 'interact' : 'replay';
   const mode: LiveStreamInteractionMode = defaultMode;
   const [zoom, setZoom] = useState(1);
+  const [panOffset, setPanOffset] = useState({ x: 0, y: 0 });
   const [showTypePanel, setShowTypePanel] = useState(false);
   const [typeInput, setTypeInput] = useState('');
   const [pointerMode, setPointerMode] = useState<'touch' | 'trackpad'>('touch');
@@ -135,6 +140,7 @@ export const useWebRtcLiveStreamInteractions = ({
   });
 
   const zoomRef = useRef(1);
+  const panOffsetRef = useRef({ x: 0, y: 0 });
   const interactiveContainerRef = useRef<HTMLDivElement | null>(null);
   const typeInputRef = useRef<HTMLInputElement | null>(null);
   const activeTouchGestureRef = useRef<ActiveTouchGestureState | null>(null);
@@ -354,11 +360,47 @@ export const useWebRtcLiveStreamInteractions = ({
     };
   }, []);
 
-  const updateZoom = useCallback((nextZoom: number) => {
-    const clamped = Math.min(3, Math.max(1, nextZoom));
-    zoomRef.current = clamped;
-    setZoom(prev => (prev === clamped ? prev : clamped));
+  const clampPanOffset = useCallback((nextPan: { x: number; y: number }, zoomValue: number) => {
+    if (zoomValue <= 1) {
+      return { x: 0, y: 0 };
+    }
+    const containerRect = interactiveContainerRef.current?.getBoundingClientRect();
+    if (!containerRect || containerRect.width <= 0 || containerRect.height <= 0) {
+      return nextPan;
+    }
+    const maxX = (containerRect.width * (zoomValue - 1)) / 2;
+    const maxY = (containerRect.height * (zoomValue - 1)) / 2;
+    return {
+      x: Math.min(Math.max(nextPan.x, -maxX), maxX),
+      y: Math.min(Math.max(nextPan.y, -maxY), maxY),
+    };
   }, []);
+
+  const setClampedPanOffset = useCallback(
+    (nextPan: { x: number; y: number }, zoomValue = zoomRef.current) => {
+      const clamped = clampPanOffset(nextPan, zoomValue);
+      panOffsetRef.current = clamped;
+      setPanOffset(prev => (prev.x === clamped.x && prev.y === clamped.y ? prev : clamped));
+    },
+    [clampPanOffset]
+  );
+
+  const updateZoom = useCallback(
+    (nextZoom: number) => {
+      const clamped = Math.min(3, Math.max(1, nextZoom));
+      zoomRef.current = clamped;
+      setZoom(prev => (prev === clamped ? prev : clamped));
+      setClampedPanOffset(panOffsetRef.current, clamped);
+    },
+    [setClampedPanOffset]
+  );
+
+  useEffect(() => {
+    zoomRef.current = 1;
+    panOffsetRef.current = { x: 0, y: 0 };
+    setZoom(1);
+    setPanOffset({ x: 0, y: 0 });
+  }, [sessionId, streamType, appId, browserInteractionWindowId, browserTabId, desktopDisplayId]);
 
   const handleVideoLoadedMetadata = useCallback(() => {
     const video = webRtcVideoRef.current;
@@ -425,6 +467,9 @@ export const useWebRtcLiveStreamInteractions = ({
       if (objectFit === 'fill') {
         return rawRect;
       }
+      if (objectFit === 'cover') {
+        return getCoveredMediaContentRect(rawRect, getMediaNaturalSize(media));
+      }
       return getContainedMediaContentRect(rawRect, getMediaNaturalSize(media));
     },
     [getMediaNaturalSize]
@@ -482,17 +527,29 @@ export const useWebRtcLiveStreamInteractions = ({
               width: localMediaWidth,
               height: localMediaHeight,
             }
-          : getContainedMediaContentRect(
-              {
-                left: 0,
-                top: 0,
-                right: localMediaWidth,
-                bottom: localMediaHeight,
-                width: localMediaWidth,
-                height: localMediaHeight,
-              },
-              getMediaNaturalSize(media)
-            );
+          : objectFit === 'cover'
+            ? getCoveredMediaContentRect(
+                {
+                  left: 0,
+                  top: 0,
+                  right: localMediaWidth,
+                  bottom: localMediaHeight,
+                  width: localMediaWidth,
+                  height: localMediaHeight,
+                },
+                getMediaNaturalSize(media)
+              )
+            : getContainedMediaContentRect(
+                {
+                  left: 0,
+                  top: 0,
+                  right: localMediaWidth,
+                  bottom: localMediaHeight,
+                  width: localMediaWidth,
+                  height: localMediaHeight,
+                },
+                getMediaNaturalSize(media)
+              );
       return {
         relX: localX - contentRect.left,
         relY: localY - contentRect.top,
@@ -1940,6 +1997,8 @@ export const useWebRtcLiveStreamInteractions = ({
         activeTouchGestureRef.current = {
           kind: 'two-finger',
           initialDistance: getTouchDistance(firstTouch, secondTouch),
+          initialPanX: panOffsetRef.current.x,
+          initialPanY: panOffsetRef.current.y,
           initialZoom: zoomRef.current,
           initialCentroidX: centroid.x,
           initialCentroidY: centroid.y,
@@ -1965,12 +2024,10 @@ export const useWebRtcLiveStreamInteractions = ({
       if (trackpadTouchStartTimerRef.current != null) {
         window.clearTimeout(trackpadTouchStartTimerRef.current);
       }
-      trackpadTouchStartTimerRef.current = window.setTimeout(() => {
-        updateLocalCursorOverlay(firstTouch.clientX, firstTouch.clientY, {
-          visible: true,
-          pressed: false,
-        });
-      }, 0);
+      updateLocalCursorOverlay(firstTouch.clientX, firstTouch.clientY, {
+        visible: true,
+        pressed: false,
+      });
     },
     [
       clearPendingTouchTap,
@@ -2002,6 +2059,9 @@ export const useWebRtcLiveStreamInteractions = ({
         }
         const nextDistance = getTouchDistance(firstTouch, secondTouch);
         const centroid = getTouchCentroid(firstTouch, secondTouch);
+        const centroidDeltaX = centroid.x - activeGesture.initialCentroidX;
+        const centroidDeltaY = centroid.y - activeGesture.initialCentroidY;
+        const centroidMovement = Math.hypot(centroidDeltaX, centroidDeltaY);
         let nextMode = activeGesture.mode;
         if (nextMode === 'pending') {
           if (
@@ -2009,19 +2069,30 @@ export const useWebRtcLiveStreamInteractions = ({
             TWO_FINGER_PINCH_DISTANCE_THRESHOLD_PX
           ) {
             nextMode = 'pinch';
-          } else if (
-            Math.hypot(
-              centroid.x - activeGesture.initialCentroidX,
-              centroid.y - activeGesture.initialCentroidY
-            ) >= TWO_FINGER_SCROLL_THRESHOLD_PX
-          ) {
+          } else if (zoomRef.current > 1 && centroidMovement >= TWO_FINGER_SCROLL_THRESHOLD_PX) {
+            nextMode = 'pan';
+          } else if (centroidMovement >= TWO_FINGER_SCROLL_THRESHOLD_PX) {
             nextMode = 'scroll';
           }
         }
         if (nextMode === 'pinch') {
           if (nextDistance > 0 && activeGesture.initialDistance > 0) {
-            updateZoom(activeGesture.initialZoom * (nextDistance / activeGesture.initialDistance));
+            const nextZoom =
+              activeGesture.initialZoom * (nextDistance / activeGesture.initialDistance);
+            updateZoom(nextZoom);
+            setClampedPanOffset(
+              {
+                x: activeGesture.initialPanX + centroidDeltaX,
+                y: activeGesture.initialPanY + centroidDeltaY,
+              },
+              Math.min(3, Math.max(1, nextZoom))
+            );
           }
+        } else if (nextMode === 'pan') {
+          setClampedPanOffset({
+            x: activeGesture.initialPanX + centroidDeltaX,
+            y: activeGesture.initialPanY + centroidDeltaY,
+          });
         } else if (nextMode === 'scroll') {
           const deltaX = centroid.x - activeGesture.lastCentroidX;
           const deltaY = centroid.y - activeGesture.lastCentroidY;
@@ -2065,7 +2136,7 @@ export const useWebRtcLiveStreamInteractions = ({
       );
       const deltaX = firstTouch.clientX - activeGesture.startX;
       const deltaY = firstTouch.clientY - activeGesture.startY;
-      if (movement > 1) {
+      if (movement >= TOUCH_DRAG_THRESHOLD_PX) {
         moveTrackpadCursor(deltaX, deltaY);
         activeTouchGestureRef.current = {
           kind: 'tap',
@@ -2094,7 +2165,15 @@ export const useWebRtcLiveStreamInteractions = ({
         }
       }
     },
-    [interaction, isInteractive, moveTrackpadCursor, updateZoom]
+    [
+      convertToVideoCoordinates,
+      interaction,
+      isInteractive,
+      moveTrackpadCursor,
+      resolveInteractionPoints,
+      setClampedPanOffset,
+      updateZoom,
+    ]
   );
 
   const handleTouchEnd = useCallback(
@@ -2127,6 +2206,8 @@ export const useWebRtcLiveStreamInteractions = ({
         activeTouchGestureRef.current = {
           kind: 'two-finger',
           initialDistance: getTouchDistance(firstTouch, secondTouch),
+          initialPanX: panOffsetRef.current.x,
+          initialPanY: panOffsetRef.current.y,
           initialZoom: zoomRef.current,
           initialCentroidX: centroid.x,
           initialCentroidY: centroid.y,
@@ -2529,6 +2610,7 @@ export const useWebRtcLiveStreamInteractions = ({
     modifierPanelRows,
     pendingModifier,
     pointerMode,
+    panOffset,
     setPointerMode,
     setShowTypePanel,
     setTypeInput,

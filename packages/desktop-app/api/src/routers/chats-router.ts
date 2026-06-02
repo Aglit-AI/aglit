@@ -2114,7 +2114,10 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           ? req.body.streamType
           : undefined;
       const appId = typeof req.body?.appId === 'string' ? req.body.appId.trim() : '';
+      const appName = typeof req.body?.appName === 'string' ? req.body.appName.trim() : '';
       const windowId = typeof req.body?.windowId === 'string' ? req.body.windowId.trim() : '';
+      const windowTitle =
+        typeof req.body?.windowTitle === 'string' ? req.body.windowTitle.trim() : '';
       const displayId =
         typeof req.body?.displayId === 'number' && Number.isFinite(req.body.displayId)
           ? req.body.displayId
@@ -2152,7 +2155,9 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         {
           ...(streamType ? { streamType } : {}),
           ...(appId ? { appId } : {}),
+          ...(appName ? { appName } : {}),
           ...(windowId ? { windowId } : {}),
+          ...(windowTitle ? { windowTitle } : {}),
           ...(displayId != null ? { displayId } : {}),
         },
         iceServers
@@ -2166,9 +2171,12 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           webrtcSessionId: session.sessionId,
           chatSessionId: sessionId,
           iceServers: sessionIceServers,
+          agentId: requestAgentId,
           ...(streamType ? { streamType } : {}),
           ...(appId ? { appId } : {}),
+          ...(appName ? { appName } : {}),
           ...(windowId ? { windowId } : {}),
+          ...(windowTitle ? { windowTitle } : {}),
           ...(displayId != null ? { displayId } : {}),
         },
         timestamp: new Date().toISOString(),
@@ -2181,7 +2189,9 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         iceServers: sessionIceServers,
         ...(streamType ? { streamType } : {}),
         ...(appId ? { appId } : {}),
+        ...(appName ? { appName } : {}),
         ...(windowId ? { windowId } : {}),
+        ...(windowTitle ? { windowTitle } : {}),
         ...(displayId != null ? { displayId } : {}),
       });
       return res.json({
@@ -2403,6 +2413,26 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     const session = remoteDesktopWebRtcService.deleteSession(webrtcSessionId);
     if (!session || session.chatSessionId !== sessionId) {
       return res.status(404).json({ success: false, error: 'WebRTC session not found' });
+    }
+    if (desktopService && session.streamId) {
+      const captureAgentId =
+        typeof session.agentId === 'string' && session.agentId.trim().length > 0
+          ? session.agentId.trim()
+          : 'root-agent';
+      try {
+        desktopService.stopInteractiveCapture({
+          agentId: captureAgentId,
+          sessionId,
+          streamId: session.streamId,
+        });
+      } catch (error) {
+        console.warn('⚠️ [ChatsRouter] Failed to stop interactive capture for WebRTC session:', {
+          agentId: captureAgentId,
+          sessionId,
+          streamId: session.streamId,
+          error,
+        });
+      }
     }
     return res.json({ success: true, sessionId: session.sessionId, streamId: session.streamId });
   };

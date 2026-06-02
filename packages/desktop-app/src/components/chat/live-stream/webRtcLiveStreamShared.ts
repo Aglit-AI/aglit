@@ -335,12 +335,14 @@ export type ActiveTouchGestureState =
   | {
       kind: 'two-finger';
       initialDistance: number;
+      initialPanX: number;
+      initialPanY: number;
       initialZoom: number;
       initialCentroidX: number;
       initialCentroidY: number;
       lastCentroidX: number;
       lastCentroidY: number;
-      mode: 'pending' | 'pinch' | 'scroll';
+      mode: 'pending' | 'pan' | 'pinch' | 'scroll';
     }
   | {
       kind: 'pinch';
@@ -555,6 +557,7 @@ export type WebRtcInputScrollMessage = WebRtcInputMessageBase & {
   deltaY?: number;
   x?: number;
   y?: number;
+  coordinateSystem?: WebRtcInputCoordinateSystem;
 };
 
 export type WebRtcInputTypeMessage = WebRtcInputMessageBase & {

@@ -19,6 +19,7 @@ export function MobileChatOverlayPanel(props: any) {
     closeChatModal,
     handleWebViewMessage,
     handleTransientWebViewError,
+    openRemoteSurfaceInChatWebView,
     setLoadedChatTargetKey,
     setChatReady,
     webViewRetryTimeoutRef,
@@ -45,6 +46,7 @@ export function MobileChatOverlayPanel(props: any) {
       onCloseChatModal={closeChatModal}
       onHandleWebViewMessage={handleWebViewMessage}
       onHandleTransientWebViewError={handleTransientWebViewError}
+      onOpenRemoteSurfaceRequest={openRemoteSurfaceInChatWebView}
       onSetLoadedChatTargetKey={setLoadedChatTargetKey}
       onSetChatReady={setChatReady}
       webViewRetryTimeoutRef={webViewRetryTimeoutRef}

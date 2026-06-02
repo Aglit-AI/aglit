@@ -25,6 +25,7 @@ import { GripVertical, Loader2, MousePointer2 } from 'lucide-react';
 
 import { detectMobileEmbed } from '../../../utils/mobileEmbed';
 import { LiveStreamWindowFooter } from './LiveStreamWindowFooter';
+import { shouldUseTinyLandscapeVisualStreamLayout } from './tinyLandscapeVisualStreamLayout';
 import type { LiveStreamWindowVariant } from './live-stream-props';
 import type { VisualStreamType } from './useVisualStreamInteraction';
 import { resolveWebRtcLiveStreamRenderState } from './webRtcLiveStreamRenderState';
@@ -80,6 +81,7 @@ type WebRTCLiveStreamPlayerProps = {
   webRtcVideoRef: RefObject<HTMLVideoElement | null>;
   onLoadedMetadata: () => void;
   zoom: number;
+  panOffset?: { x: number; y: number };
   allowFrameFallback?: boolean;
   suppressInternalLandscapeRotation?: boolean;
   suppressStatusOverlay?: boolean;
@@ -173,6 +175,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   webRtcVideoRef,
   onLoadedMetadata,
   zoom,
+  panOffset = { x: 0, y: 0 },
   allowFrameFallback = true,
   suppressInternalLandscapeRotation = false,
   suppressStatusOverlay = false,
@@ -296,6 +299,13 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           height: '100%',
           width: `${(renderSurfaceSize.width / metadataSurfaceSize.width) * 100}%`,
           maxWidth: 'none',
+        }
+      : null;
+  const mediaTransformStyle =
+    zoom !== 1 || panOffset.x !== 0 || panOffset.y !== 0
+      ? {
+          transform: `translate(${panOffset.x}px, ${panOffset.y}px) scale(${zoom})`,
+          transformOrigin: 'center',
         }
       : null;
 
@@ -579,13 +589,12 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     effectiveRenderSurfaceSize.height > 0
       ? `${effectiveRenderSurfaceSize.width} / ${effectiveRenderSurfaceSize.height}`
       : undefined;
-  const shouldUseTinyLandscapeStreamLayout =
-    !suppressInternalLandscapeRotation &&
-    !isPreview &&
-    streamType === 'desktop' &&
-    Boolean(viewportSize) &&
-    viewportSize!.width < 640 &&
-    viewportSize!.height > viewportSize!.width;
+  const shouldUseTinyLandscapeStreamLayout = shouldUseTinyLandscapeVisualStreamLayout({
+    suppressInternalLandscapeRotation,
+    isPreview,
+    streamType,
+    viewportSize,
+  });
   const tinyLandscapeContentStyle =
     shouldUseTinyLandscapeStreamLayout && viewportSize
       ? {
@@ -608,6 +617,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         src={lastVisibleFrameSrc}
         alt={t('liveStream.visualWindow.frameAlt', { index: visualFrames.length || 1 })}
         className="h-full w-full max-h-full max-w-full object-contain"
+        style={mediaTransformStyle ?? undefined}
         draggable={false}
       />
     );
@@ -1125,7 +1135,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                 }`}
                 style={{
                   ...(encodedFrameCropStyle ?? {}),
-                  ...(zoom !== 1 ? { transform: `scale(${zoom})`, transformOrigin: 'center' } : {}),
+                  ...(mediaTransformStyle ?? {}),
                   ...(hasRenderableVideo ? null : { opacity: 0 }),
                 }}
                 muted

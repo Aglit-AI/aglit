@@ -885,11 +885,20 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
   }
 
   if (message.type === 'scroll') {
+    const point =
+      typeof message.x === 'number' && typeof message.y === 'number'
+        ? await toScreenPoint(
+            message.target,
+            { x: message.x, y: message.y },
+            message.coordinateSystem
+          )
+        : null;
     await dispatchMacWebRtcInput(
       {
         type: 'scroll',
         deltaX: message.deltaX ?? 0,
         deltaY: message.deltaY ?? 0,
+        ...(point ? { x: point.x, y: point.y } : {}),
       },
       undefined,
       { waitForResponse: false }

@@ -250,6 +250,13 @@ describe('ChatHistoryService', () => {
         }),
       }),
     ]);
+
+    const recent = await service.getRecentConversations({
+      includeMessages: true,
+      limit: 10,
+    });
+    expect(recent.conversations.map(item => item.id)).toContain(parentSessionId);
+    expect(recent.conversations.map(item => item.id)).not.toContain(childSessionId);
   });
 
   it('loads recent conversation agent names from session config and agent snapshot', async () => {

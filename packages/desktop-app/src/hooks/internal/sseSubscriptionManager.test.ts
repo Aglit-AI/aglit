@@ -1,0 +1,202 @@
+/// <reference types="jest" />
+
+import type { ActiveSessionSnapshot, SessionPausedAction } from '@aglit-ai/types';
+
+const sessionEventStores = new Map<string, any[]>();
+const sessionEventsManagerMock = {
+  getSessionEvents: jest.fn((sessionId: string) => sessionEventStores.get(sessionId) ?? []),
+  subscribe: jest.fn(() => () => {}),
+  injectEvent: jest.fn((sessionId: string, event: any) => {
+    const events = sessionEventStores.get(sessionId) ?? [];
+    events.push(event);
+    sessionEventStores.set(sessionId, events);
+  }),
+  isSubscribed: jest.fn(() => false),
+  subscribeToSession: jest.fn(() => Promise.resolve()),
+  unsubscribeFromSession: jest.fn((sessionId: string) => {
+    sessionEventStores.delete(sessionId);
+  }),
+};
+
+jest.mock('./sessionEventsManager', () => ({
+  sessionEventsManager: sessionEventsManagerMock,
+}));
+
+jest.mock('../../api/runtime-api', () => ({
+  runtimeAPI: {
+    instance: {
+      setAgentId: jest.fn(),
+    },
+    getActiveSessionsStreamUrl: jest.fn(() => '/chats/active'),
+    getRequestHeaders: jest.fn(() => Promise.resolve({})),
+    securityUrlNeedsSigning: jest.fn(() => false),
+    signSecurityUrl: jest.fn((url: string) => Promise.resolve(url)),
+    isSecurityEncryptedEnvelope: jest.fn(() => false),
+    decryptSecurityPayloadWithAesKeyBase64: jest.fn(),
+    tryGetSecurityDerivedAesKeyBase64: jest.fn(() => Promise.resolve(null)),
+  },
+}));
+
+jest.mock('../../config/api', () => ({
+  clearRemoteSessionToken: jest.fn(),
+  setRemoteSessionId: jest.fn(),
+}));
+
+jest.mock('../../config/remote-route-paths', () => ({
+  isRemoteDeviceRoutePath: jest.fn(() => false),
+}));
+
+jest.mock('../../stores/sessionHistoryStore', () => ({
+  useSessionHistoryStore: {
+    getState: jest.fn(() => ({
+      refreshHistory: jest.fn(),
+      loadRecentConversations: jest.fn(),
+    })),
+  },
+}));
+
+jest.mock('../../stores/agentStore', () => ({
+  useAgentStore: {
+    getState: jest.fn(() => ({
+      refreshAgents: jest.fn(),
+    })),
+  },
+}));
+
+jest.mock('../useAgents', () => ({
+  agentKeys: {
+    lists: jest.fn(() => ['agents']),
+    detail: jest.fn((agentId: string) => ['agents', agentId]),
+  },
+}));
+
+import { sseSubscriptionManager } from './sseSubscriptionManager';
+
+const manager = sseSubscriptionManager as any;
+
+const makeSnapshot = (
+  sessionId: string,
+  overrides: Partial<ActiveSessionSnapshot> = {}
+): ActiveSessionSnapshot => ({
+  streamId: overrides.streamId ?? `stream-${sessionId}`,
+  sessionId,
+  agentId: overrides.agentId ?? 'agent-1',
+  startTime: overrides.startTime ?? 1000,
+  lastActivity: overrides.lastActivity ?? 2000,
+  status: overrides.status ?? 'active',
+  ...overrides,
+});
+
+const makePausedAction = (sessionId: string): SessionPausedAction => ({
+  id: 'approval-1',
+  type: 'tool',
+  status: 'pending',
+  createdAt: new Date('2026-01-01T00:00:00.000Z'),
+  agentId: 'agent-1',
+  sessionId,
+  tool: {
+    name: 'p1_desktop',
+    arguments: {},
+  },
+});
+
+const resetManager = () => {
+  manager.disconnect?.();
+  manager.sessions?.clear();
+  manager.recentlyEndedSessions?.clear();
+  manager.localStoppedSessions?.clear();
+  manager.toolExecutionIds?.clear();
+  manager.toolExecutionAnonCounts?.clear();
+  manager.listeners?.clear();
+  sessionEventStores.clear();
+  jest.clearAllMocks();
+};
+
+describe('sseSubscriptionManager session lifecycle state', () => {
+  beforeEach(() => {
+    resetManager();
+  });
+
+  afterEach(() => {
+    resetManager();
+  });
+
+  it('clears streaming and pending approval state on global session_stop', () => {
+    const sessionId = 'session-stop';
+    manager.updateSessions([
+      makeSnapshot(sessionId, {
+        hasPendingApproval: true,
+        pausedAction: makePausedAction(sessionId),
+      }),
+    ]);
+
+    const session = manager.getSession(sessionId);
+    session.messageStreamActive = true;
+    session.toolExecutionActive = true;
+    session.awaitingUserMessage = true;
+
+    manager.handleGlobalSessionEvent(sessionId, { type: 'session_stop' }, 'agent-1');
+
+    expect(manager.getSession(sessionId)).toMatchObject({
+      status: 'stopped',
+      messageStreamActive: false,
+      toolExecutionActive: false,
+      hasPendingApproval: false,
+      awaitingUserMessage: false,
+    });
+    expect(manager.getSession(sessionId).pausedAction).toBeNull();
+  });
+
+  it('clears pending approval state on per-session end events', () => {
+    const sessionId = 'session-end';
+    manager.updateSessions([
+      makeSnapshot(sessionId, {
+        hasPendingApproval: true,
+        pausedAction: makePausedAction(sessionId),
+      }),
+    ]);
+
+    const session = manager.getSession(sessionId);
+    session.messageStreamActive = true;
+    session.toolExecutionActive = true;
+    session.awaitingUserMessage = true;
+
+    sessionEventsManagerMock.injectEvent(sessionId, { type: 'session_end' });
+    manager.handleSessionEvent(sessionId);
+
+    expect(manager.getSession(sessionId)).toMatchObject({
+      status: 'ended',
+      messageStreamActive: false,
+      toolExecutionActive: false,
+      hasPendingApproval: false,
+      awaitingUserMessage: false,
+    });
+    expect(manager.getSession(sessionId).pausedAction).toBeNull();
+  });
+
+  it('ignores stale active snapshots after backend stop event for the same stream', () => {
+    const sessionId = 'session-stale-active';
+    manager.updateSessions([
+      makeSnapshot(sessionId, {
+        streamId: 'stream-1',
+        lastActivity: 2000,
+      }),
+    ]);
+
+    manager.handleGlobalSessionEvent(sessionId, { type: 'session_stop' }, 'agent-1');
+    manager.updateSessions([
+      makeSnapshot(sessionId, {
+        streamId: 'stream-1',
+        lastActivity: 3000,
+        status: 'active',
+      }),
+    ]);
+
+    expect(manager.getSession(sessionId)).toMatchObject({
+      status: 'stopped',
+      streamId: 'stream-1',
+      messageStreamActive: false,
+      hasPendingApproval: false,
+    });
+  });
+});

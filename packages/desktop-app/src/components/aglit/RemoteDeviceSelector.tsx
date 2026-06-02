@@ -40,6 +40,7 @@ const DEVICE_OFFLINE_AFTER_MS = 5 * 60 * 1000;
 interface RemoteDeviceSelectorProps {
   devices: readonly RemoteHeaderDeviceOption[];
   selectedDeviceId: string;
+  onRefreshDevices?: () => Promise<void> | void;
   onChange: (deviceId: string) => void;
 }
 
@@ -187,6 +188,7 @@ const getDeviceIconClasses = (device: RemoteHeaderDeviceOption): string => {
 export function RemoteDeviceSelector({
   devices,
   selectedDeviceId,
+  onRefreshDevices,
   onChange,
 }: RemoteDeviceSelectorProps) {
   const [isOpen, setIsOpen] = useState(false);
@@ -263,7 +265,11 @@ export function RemoteDeviceSelector({
           if (isSingleton) {
             return;
           }
-          setIsOpen(current => !current);
+          const nextOpen = !isOpen;
+          setIsOpen(nextOpen);
+          if (nextOpen) {
+            void onRefreshDevices?.();
+          }
         }}
         disabled={isSingleton}
         className="flex w-full items-center gap-2 rounded-[18px] border border-slate-600/30 bg-slate-950/35 px-3 py-2 text-left shadow-[0_18px_38px_-24px_rgba(2,6,23,0.88),inset_0_1px_0_rgba(148,163,184,0.08)] backdrop-blur-[18px] transition hover:border-sky-300/24 hover:bg-slate-900/45 focus:outline-none focus-visible:border-sky-300/35 focus-visible:ring-1 focus-visible:ring-sky-300/20"

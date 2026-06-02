@@ -20,21 +20,21 @@ const buildRemoteSurfaceError = (statusCode?: number): RemoteSurfaceErrorState =
     if (statusCode === -1001 || statusCode === 408 || statusCode === 504 || statusCode === 524) {
       return {
         title: 'Computer is slow to respond',
-        message: 'Aglit is retrying the live connection.',
+        message: 'The live connection timed out. Try again when the desktop is responsive.',
         statusCode,
       };
     }
     if ([502, 503, 530].includes(statusCode)) {
       return {
         title: 'Computer unavailable',
-        message: 'The desktop app or tunnel is reconnecting. Aglit is retrying.',
+        message: 'The desktop app or tunnel is not reachable right now.',
         statusCode,
       };
     }
   }
   return {
     title: 'Unable to open computer',
-    message: 'Aglit is retrying the live connection.',
+    message: 'The live connection could not be opened.',
     statusCode,
   };
 };
@@ -81,23 +81,15 @@ export function MobileChatOverlay(props: any) {
     onCloseChatModal,
     onHandleWebViewMessage,
     onHandleTransientWebViewError,
+    onOpenRemoteSurfaceRequest,
     onSetLoadedChatTargetKey,
     onSetChatReady,
     webViewRetryTimeoutRef,
     renderChatLoadingScreen,
   } = props;
 
-  if (!renderedChatTarget) {
-    return null;
-  }
-
   const isVisible = Boolean(activeChat);
   const shouldRenderHiddenWarmupHost = Platform.OS !== 'web';
-
-  if (!isVisible && !shouldRenderHiddenWarmupHost) {
-    return null;
-  }
-
   void appLifecycleState;
   const isRemoteSurface =
     renderedChatTarget?.surface === 'computer' || renderedChatTarget?.surface === 'terminal';
@@ -108,6 +100,14 @@ export function MobileChatOverlay(props: any) {
   useEffect(() => {
     setRemoteSurfaceError(null);
   }, [renderedChatTargetKey, webViewReloadKey]);
+
+  if (!renderedChatTarget) {
+    return null;
+  }
+
+  if (!isVisible && !shouldRenderHiddenWarmupHost) {
+    return null;
+  }
 
   const hasOptimisticSnapshot =
     Boolean(activeChat?.initialSessionSnapshot) &&
@@ -198,7 +198,7 @@ export function MobileChatOverlay(props: any) {
         {chatSource ? (
           <>
             <WebView
-              key={`chat-webview-${webViewReloadKey}-${renderedChatTargetKey ?? 'none'}-${chatSource?.html ? 'html' : 'uri'}`}
+              key={`chat-webview-${renderedChatTargetKey ?? 'none'}-${chatSource?.html ? 'html' : 'uri'}`}
               ref={chatWebViewRef}
               source={chatSource}
               startInLoadingState={false}
@@ -251,6 +251,22 @@ export function MobileChatOverlay(props: any) {
                   return false;
                 }
                 if (url.startsWith('devtools://') || url.startsWith('chrome://')) {
+                  return false;
+                }
+                if (url.startsWith('aglit-mobile://open-remote-surface')) {
+                  try {
+                    const parsedUrl = new URL(url);
+                    const surface = parsedUrl.searchParams.get('surface');
+                    if (surface === 'computer' || surface === 'terminal') {
+                      onOpenRemoteSurfaceRequest?.(
+                        surface,
+                        parsedUrl.searchParams.get('deviceId'),
+                        { workspaceId: parsedUrl.searchParams.get('workspaceId') }
+                      );
+                    }
+                  } catch (error) {
+                    console.warn('[remoteSurface] Failed to parse native surface URL', error);
+                  }
                   return false;
                 }
                 if (Platform.OS === 'android' && url.startsWith('intent://')) {

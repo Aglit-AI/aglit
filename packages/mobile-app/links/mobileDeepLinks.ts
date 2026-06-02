@@ -41,7 +41,9 @@ export type DeepLinkTarget =
   | {
       type: 'start';
       agentId?: string | null;
+      deviceId?: string | null;
       mode: ChatModeParam;
+      workspaceId?: string | null;
     }
   | null;
 
@@ -77,7 +79,9 @@ export function parseDeepLink(url: string): DeepLinkTarget {
       return {
         type: 'start',
         agentId: agentIdFromPath || agentIdFromQuery || null,
+        deviceId,
         mode: mode ?? DEFAULT_VOICE_CHAT_MODE,
+        workspaceId,
       };
     }
 
@@ -87,7 +91,9 @@ export function parseDeepLink(url: string): DeepLinkTarget {
       return {
         type: 'start',
         agentId: agentIdFromPath || agentIdFromQuery || null,
+        deviceId,
         mode: mode ?? DEFAULT_TEXT_CHAT_MODE,
+        workspaceId,
       };
     }
 

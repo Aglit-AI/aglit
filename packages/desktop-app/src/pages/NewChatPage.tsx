@@ -781,6 +781,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const remoteHeaderSelectedDeviceId = useRemoteBootstrapStore(
     state => state.remoteHeaderSelectedDeviceId
   );
+  const onRefreshRemoteHeaderDevices = useRemoteBootstrapStore(
+    state => state.onRefreshRemoteHeaderDevices
+  );
   const onSelectRemoteHeaderDevice = useRemoteBootstrapStore(
     state => state.onSelectRemoteHeaderDevice
   );
@@ -835,6 +838,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
         return;
       }
 
+      const clientMessageId = trimmedMessage ? `remote-new-chat-${input.sessionId}` : null;
+
       useRemoteNewChatLaunchStore.getState().setPendingLaunch({
         sessionId: input.sessionId,
         agentId: input.agentId,
@@ -844,8 +849,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         createdAt: Date.now(),
       });
 
-      if (trimmedMessage) {
-        const clientMessageId = `remote-new-chat-${input.sessionId}-${Date.now().toString(36)}`;
+      if (trimmedMessage && clientMessageId) {
         appendConversationMessage(input.sessionId, {
           id: clientMessageId,
           clientMessageId,
@@ -2228,7 +2232,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
       setRefreshingSuggestedTasks(true);
 
       try {
-        const firstBatch = await sampleLibraryPhotos(SUGGESTION_BATCH_PHOTO_COUNT);
+        const shouldSamplePhotos = prioritizeLibraryPhotos === true;
+        const firstBatch = shouldSamplePhotos
+          ? await sampleLibraryPhotos(SUGGESTION_BATCH_PHOTO_COUNT)
+          : [];
         if (suggestionRefreshRequestIdRef.current !== requestId) {
           return;
         }
@@ -2255,7 +2262,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         setSuggestionRailItems(firstItems.slice(0, MAX_SUGGESTION_RAIL_ITEMS));
         setRefreshingSuggestedTasks(false);
 
-        if (INITIAL_SUGGESTION_BATCH_COUNT <= 1) {
+        if (!shouldSamplePhotos || INITIAL_SUGGESTION_BATCH_COUNT <= 1) {
           return;
         }
 
@@ -3462,6 +3469,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
               <RemoteWorkspaceDeviceSelector
                 devices={remoteHeaderDevices}
                 selectedDeviceId={remoteHeaderSelectedDeviceId}
+                onRefreshDevices={onRefreshRemoteHeaderDevices ?? undefined}
                 onSelectDevice={deviceId => {
                   onSelectRemoteHeaderDevice?.(deviceId);
                 }}

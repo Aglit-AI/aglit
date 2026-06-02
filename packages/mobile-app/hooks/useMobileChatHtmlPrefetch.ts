@@ -4,6 +4,7 @@ import { parseCompositeAgentId } from '../lib/mobileAppHelpers';
 import { buildMobileRemoteChatUrl } from '../lib/mobileRemoteRoutes';
 
 type CachedChatHtmlEntry = {
+  version: number;
   html: string;
   targetKey: string;
   sessionId: string | null;
@@ -11,6 +12,7 @@ type CachedChatHtmlEntry = {
   baseUrl: string | null;
 };
 
+const CHAT_HTML_CACHE_VERSION = 2;
 const latestChatHtmlBySession = new Map<string, CachedChatHtmlEntry>();
 
 const collectModuleScriptDiagnostics = (html: string) => {
@@ -40,7 +42,11 @@ export const getCachedChatHtmlBySession = (
   if (typeof sessionId !== 'string' || sessionId.trim().length === 0) {
     return null;
   }
-  return latestChatHtmlBySession.get(sessionId.trim()) ?? null;
+  const cached = latestChatHtmlBySession.get(sessionId.trim()) ?? null;
+  if (!cached || cached.version !== CHAT_HTML_CACHE_VERSION) {
+    return null;
+  }
+  return cached;
 };
 
 const resolveTargetDeviceId = (
@@ -77,17 +83,28 @@ const buildChatTargetCacheKey = (
   }
   const { agentId: baseAgentId } = parseCompositeAgentId(target.agentId);
   const resolvedDeviceId = resolveTargetDeviceId(target, deviceId);
-  return JSON.stringify({
+  const sessionId =
+    typeof target.sessionId === 'string' && target.sessionId.trim().length > 0
+      ? target.sessionId.trim()
+      : null;
+  const stableSessionKey = {
     agentId: baseAgentId,
-    title: target.title ?? null,
-    sessionId: target.sessionId ?? null,
+    sessionId,
     workspaceId: target.workspaceId ?? null,
-    context: target.context ?? null,
-    examplePhraseFilter: target.examplePhraseFilter ?? null,
-    mode: target.mode ?? null,
     surface: target.surface ?? 'chat',
     deviceId: resolvedDeviceId,
     urlPath: target.urlPath ?? null,
+  };
+  if (sessionId) {
+    return JSON.stringify(stableSessionKey);
+  }
+  return JSON.stringify({
+    ...stableSessionKey,
+    title: target.title ?? null,
+    context: target.context ?? null,
+    examplePhraseFilter: target.examplePhraseFilter ?? null,
+    mode: target.mode ?? null,
+    reloadNonce: (target as { reloadNonce?: string | null }).reloadNonce ?? null,
   });
 };
 
@@ -152,6 +169,7 @@ export function useMobileChatHtmlPrefetch(props: any) {
   const [chatHtmlFailedTargetKey, setChatHtmlFailedTargetKey] = useState<string | null>(null);
   const [chatHtmlSessionId, setChatHtmlSessionId] = useState<string | null>(null);
   const [chatHtmlDeviceId, setChatHtmlDeviceId] = useState<string | null>(null);
+  const [chatHtmlBaseUrl, setChatHtmlBaseUrl] = useState<string | null>(null);
   const chatHtmlInFlightKeyRef = useRef<string | null>(null);
 
   const prefetchChatHtml = useCallback(
@@ -181,6 +199,7 @@ export function useMobileChatHtmlPrefetch(props: any) {
         setChatHtmlContent(null);
         setChatHtmlSessionId(null);
         setChatHtmlDeviceId(null);
+        setChatHtmlBaseUrl(null);
       }
       setChatHtmlFailedTargetKey(current => (current === targetKey ? null : current));
       try {
@@ -223,7 +242,11 @@ export function useMobileChatHtmlPrefetch(props: any) {
         const contentType = response.headers.get('content-type');
         const html = await response.text();
         const moduleDiagnostics = collectModuleScriptDiagnostics(html);
-        const sanitized = sanitizeRemoteChatHtml(html, chatUrl);
+        const responseUrl =
+          typeof response.url === 'string' && response.url.trim().length > 0
+            ? response.url.trim()
+            : chatUrl;
+        const sanitized = sanitizeRemoteChatHtml(html, responseUrl);
 
         if (chatHtmlInFlightKeyRef.current !== targetKey) {
           return;
@@ -235,7 +258,7 @@ export function useMobileChatHtmlPrefetch(props: any) {
           sessionId: target.sessionId,
           responseUrl: response.url,
           contentType,
-          baseUrl: chatUrl,
+          baseUrl: responseUrl,
           moduleScriptSources: moduleDiagnostics.moduleScriptSources,
           inlineModuleImports: moduleDiagnostics.inlineModuleImports,
           length: html.length,
@@ -250,17 +273,19 @@ export function useMobileChatHtmlPrefetch(props: any) {
             : null;
         if (normalizedSessionId) {
           latestChatHtmlBySession.set(normalizedSessionId, {
+            version: CHAT_HTML_CACHE_VERSION,
             html: sanitized,
             targetKey,
             sessionId: normalizedSessionId,
             deviceId: normalizedDeviceId,
-            baseUrl: chatUrl,
+            baseUrl: responseUrl,
           });
         }
         setChatHtmlTargetKey(targetKey);
         setChatHtmlContent(sanitized);
         setChatHtmlSessionId(normalizedSessionId);
         setChatHtmlDeviceId(normalizedDeviceId);
+        setChatHtmlBaseUrl(responseUrl);
         setChatHtmlFailedTargetKey(current => (current === targetKey ? null : current));
       } catch (error) {
         if (chatHtmlInFlightKeyRef.current !== targetKey) {
@@ -298,6 +323,7 @@ export function useMobileChatHtmlPrefetch(props: any) {
     setChatHtmlFailedTargetKey(null);
     setChatHtmlSessionId(null);
     setChatHtmlDeviceId(null);
+    setChatHtmlBaseUrl(null);
     setMountedChatTarget(null);
     setLoadedChatTargetKey(null);
   }, [hasSession, setLoadedChatTargetKey, setMountedChatTarget]);
@@ -326,6 +352,7 @@ export function useMobileChatHtmlPrefetch(props: any) {
     setChatHtmlContent(cached.html);
     setChatHtmlSessionId(cached.sessionId);
     setChatHtmlDeviceId(cached.deviceId);
+    setChatHtmlBaseUrl(cached.baseUrl);
     setChatHtmlFailedTargetKey(current => (current === cached.targetKey ? null : current));
     console.log('[chatHtml] Restored cached prefetched HTML for active session', {
       sessionId: cached.sessionId,
@@ -339,6 +366,7 @@ export function useMobileChatHtmlPrefetch(props: any) {
     chatHtmlFailedTargetKey,
     chatHtmlSessionId,
     chatHtmlDeviceId,
+    chatHtmlBaseUrl,
     prefetchChatHtml,
   };
 }

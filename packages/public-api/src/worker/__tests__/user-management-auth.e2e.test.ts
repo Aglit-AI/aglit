@@ -2002,6 +2002,56 @@ describe('User management auth routes', () => {
     expect(payload.message).toBe('Invalid or expired refresh token');
   });
 
+  it('uses configured Google credentials for legacy refresh requests without a client ID', async () => {
+    mockAuthService.refreshAccessToken.mockResolvedValueOnce(null);
+
+    const response = await app.request(
+      '/refresh-token',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refreshToken: 'legacy-refresh-token', provider: 'google' }),
+      },
+      createEnv()
+    );
+
+    expect(response.status).toBe(401);
+    expect(mockAuthService.refreshAccessToken).toHaveBeenCalledWith(
+      'legacy-refresh-token',
+      'client',
+      'secret'
+    );
+    const payload = (await response.json()) as { message?: string };
+    expect(payload.message).toBe('Invalid or expired refresh token');
+  });
+
+  it('uses configured Google credentials for stale refresh requests with an unknown client ID', async () => {
+    mockAuthService.refreshAccessToken.mockResolvedValueOnce(null);
+
+    const response = await app.request(
+      '/refresh-token',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          refreshToken: 'stale-native-client-refresh-token',
+          provider: 'google',
+          oauthClientId: 'unknown-native-client.apps.googleusercontent.com',
+        }),
+      },
+      createEnv()
+    );
+
+    expect(response.status).toBe(401);
+    expect(mockAuthService.refreshAccessToken).toHaveBeenCalledWith(
+      'stale-native-client-refresh-token',
+      'client',
+      'secret'
+    );
+    const payload = (await response.json()) as { message?: string };
+    expect(payload.message).toBe('Invalid or expired refresh token');
+  });
+
   it('refreshes Google tokens with the requested configured OAuth client', async () => {
     (mockAuthService.refreshAccessToken as any).mockResolvedValueOnce({
       accessToken: 'new-access-token',

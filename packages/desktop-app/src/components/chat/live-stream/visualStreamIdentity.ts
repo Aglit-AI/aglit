@@ -67,7 +67,6 @@ const hasNativeDesktopWindowTarget = (windowId: string | null | undefined): bool
 export const shouldUseDedicatedWebRtcVisualStream = ({
   appId,
   variant,
-  status,
   sessionId,
   streamId,
   streamType,
@@ -83,8 +82,7 @@ export const shouldUseDedicatedWebRtcVisualStream = ({
   latestActivityTimestamp?: number | null;
 }): boolean =>
   hasWebRtcViewerSupport() &&
-  (variant === 'full' ||
-    (variant === 'preview' && status === 'running' && streamType === 'desktop')) &&
+  variant === 'full' &&
   Boolean(sessionId) &&
   Boolean(streamId) &&
   isWebRtcVisualStreamType(streamType) &&

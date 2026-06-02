@@ -5,6 +5,7 @@ packages/public-api/.wrangler/state*
 packages/web-app/dist-app
 packages/web-app/dist-store
 .DS_Store
+.metadata_never_index
 *tsconfig.tsbuildinfo
 *.tsbuildinfo
 packages/public-api/wrangler.toml
@@ -47,6 +48,10 @@ oauth-tokens.json
 logs/
 # VM artifacts (large disk images / cloud-init blobs)
 scripts/vm/**/artifacts/
+*.tvm
+*.tvm.part
+*.tvm.chunk
+*.zip.parts/
 
 # Local data directory (contains credentials.json with OAuth tokens)
 .aglit-ai/
@@ -89,6 +94,7 @@ scripts/tmp_*.mjs
 /.dev-locks/*.lock.json
 .deploy-locks/
 .deploy-state/
+.deploy-logs/
 .nx/
 .artifacts/
 tmp_*.png

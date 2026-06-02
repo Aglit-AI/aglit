@@ -851,12 +851,14 @@ export const createDesktopReleaseWorker = (deps: DesktopReleaseWorkerDependencie
     });
   };
 
-  app.get(
+  app.on(
+    ['GET', 'HEAD'],
     '/me/desktop/releases/:platform/latest-mac.yml',
     requireDesktopReleaseAuth,
     handleManifestRequest
   );
-  app.get(
+  app.on(
+    ['GET', 'HEAD'],
     '/me/desktop/releases/:platform/latest.yml',
     requireDesktopReleaseAuth,
     handleManifestRequest

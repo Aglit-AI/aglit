@@ -75,6 +75,8 @@ export interface ScrollParams {
   x?: number;
   /** Y coordinate for scroll origin */
   y?: number;
+  /** Coordinate system for the optional scroll origin */
+  coordinateSystem?: 'viewport' | 'window' | 'display' | 'screen';
 }
 
 /** Type event parameters */
@@ -592,7 +594,15 @@ export function useVisualStreamInteraction({
 
   // Scroll handler using p1_desktop tool
   const scroll = useCallback(
-    async ({ direction, deltaX, deltaY, amount = 100, x, y }: ScrollParams) => {
+    async ({
+      direction,
+      deltaX,
+      deltaY,
+      amount = 100,
+      x,
+      y,
+      coordinateSystem,
+    }: ScrollParams) => {
       if (!isReady) {
         console.warn('[VisualStreamInteraction] Not ready for interactions');
         return;
@@ -612,6 +622,9 @@ export function useVisualStreamInteraction({
       }
 
       const scrollAmount = Math.min(Math.abs(deltaY ?? deltaX ?? amount), 1000);
+      const resolvedCoordinateSystem =
+        coordinateSystem ??
+        (effectiveDirectInputStreamType === 'browser' ? 'viewport' : 'window');
 
       if (
         sendDirectInput('volatile', {
@@ -620,6 +633,7 @@ export function useVisualStreamInteraction({
           deltaY,
           ...(typeof x === 'number' ? { x: Math.round(x) } : {}),
           ...(typeof y === 'number' ? { y: Math.round(y) } : {}),
+          coordinateSystem: resolvedCoordinateSystem,
         })
       ) {
         logDirectInputDispatch('scroll', {
@@ -628,6 +642,7 @@ export function useVisualStreamInteraction({
           deltaY: deltaY ?? null,
           x: typeof x === 'number' ? Math.round(x) : null,
           y: typeof y === 'number' ? Math.round(y) : null,
+          coordinateSystem: resolvedCoordinateSystem,
         });
         return;
       }
@@ -638,6 +653,7 @@ export function useVisualStreamInteraction({
           deltaY,
           ...(typeof x === 'number' ? { x: Math.round(x) } : {}),
           ...(typeof y === 'number' ? { y: Math.round(y) } : {}),
+          coordinateSystem: resolvedCoordinateSystem,
         })
       ) {
         return;

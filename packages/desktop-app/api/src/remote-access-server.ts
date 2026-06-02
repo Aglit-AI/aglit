@@ -2160,6 +2160,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
     const activeSessionIds = new Set<string>();
     activeProviderInvocations.forEach(invocation => {
+      if (invocation.streamId) activeSessionIds.add(invocation.streamId);
       if (invocation.sessionId) activeSessionIds.add(invocation.sessionId);
     });
     terminalSessions.forEach(session => {

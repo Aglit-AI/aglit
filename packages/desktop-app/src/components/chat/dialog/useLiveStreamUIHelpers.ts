@@ -237,6 +237,24 @@ export function resolvePendingStreamActivation(
   return streamExists ? pendingStreamId : null;
 }
 
+export function getVisibleCollapsedStreams({
+  orderedStreams,
+  isPublicLayout,
+  shouldRenderPublicSplitLayout,
+  livePublicPaneStream,
+}: {
+  orderedStreams: LiveStream[];
+  isPublicLayout: boolean;
+  shouldRenderPublicSplitLayout: boolean;
+  livePublicPaneStream: LiveStream | null;
+}): LiveStream[] {
+  const renderableStreams = orderedStreams.filter(stream => canRenderInLiveStreamSurface(stream));
+  if (!isPublicLayout || !shouldRenderPublicSplitLayout || !livePublicPaneStream?.streamId) {
+    return renderableStreams;
+  }
+  return renderableStreams;
+}
+
 export function getPersistedLastLiveStreamId(sessionId: string | null | undefined): string | null {
   if (typeof window === 'undefined') {
     return null;

@@ -21,6 +21,8 @@ const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit_remote_session_id';
 const SIGNING_KEYS_STORAGE_KEY = 'aglit_signing_keys';
 const ENCRYPTION_KEYS_STORAGE_KEY = 'aglit_encryption_keys';
 
+let lastIgnoredChatAuthEventAt = 0;
+
 export function useMobileChatWebViewBridge(props: any) {
   const {
     chatWebViewRef,
@@ -223,6 +225,7 @@ export function useMobileChatWebViewBridge(props: any) {
               ? (parsed.mainDebug as { sourceMarker?: unknown }).sourceMarker
               : null,
           title: parsed.title,
+          href: parsed.href,
           text: parsed.text,
         });
         if (parsed.remoteComputerDebug || parsed.remoteDesktopWebRtcDebug || parsed.videoState) {
@@ -590,13 +593,13 @@ export function useMobileChatWebViewBridge(props: any) {
             return previous;
           }
           if (!nextSessionId) {
-            if (!previous.sessionId) {
-              return previous;
+            if (previous.sessionId) {
+              console.log('[mobile-chat-debug] Ignoring empty remoteChatSessionChanged', {
+                previousSessionId: previous.sessionId,
+                agentId: previous.agentId,
+              });
             }
-            return {
-              ...previous,
-              sessionId: undefined,
-            };
+            return previous;
           }
           if (previous.sessionId === nextSessionId) {
             return previous;
@@ -792,22 +795,22 @@ export function useMobileChatWebViewBridge(props: any) {
           return;
         }
 
-        const isScopedWorkspaceChat =
-          !isRemoteSurface &&
-          mountedChatTarget &&
-          (mountedChatTarget.surface ?? 'chat') === 'chat' &&
-          typeof mountedChatTarget.workspaceId === 'string' &&
-          mountedChatTarget.workspaceId.trim().length > 0;
-        if (
-          isScopedWorkspaceChat &&
-          (reason === 'no_encryption_key' ||
-            reason === 'client_key_mismatch' ||
-            reason === 'e2e_decrypt_failed')
-        ) {
-          console.log('[2FA] Ignoring E2E auth event for scoped workspace chat', {
-            reason,
-            workspaceId: mountedChatTarget.workspaceId,
-          });
+        const isChatE2eMismatch =
+          reason === 'no_encryption_key' ||
+          reason === 'client_key_mismatch' ||
+          reason === 'e2e_decrypt_failed';
+        if (!isRemoteSurface && isChatE2eMismatch) {
+          const now = Date.now();
+          if (now - lastIgnoredChatAuthEventAt > 5000) {
+            lastIgnoredChatAuthEventAt = now;
+            console.log('[2FA] Ignoring E2E auth event for chat WebView', {
+              reason,
+              hasMountedChatTarget: Boolean(mountedChatTarget),
+              surface: mountedChatTarget?.surface ?? 'chat',
+              workspaceId: mountedChatTarget?.workspaceId ?? null,
+              sessionId: mountedChatTarget?.sessionId ?? null,
+            });
+          }
           return;
         }
 
@@ -877,9 +880,9 @@ export function useMobileChatWebViewBridge(props: any) {
             return;
           }
 
-          if (reason === 'no_encryption_key') {
+          if (reason === 'no_encryption_key' || repairDecision.forceNewChallenge) {
             console.log(
-              '[remote auth] Silent encryption repair failed; requiring device re-approval',
+              '[remote auth] Silent repair failed; requiring device re-approval',
               {
                 reason,
                 isRemoteSurface,

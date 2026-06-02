@@ -172,7 +172,7 @@ describe('Subdomain management worker', () => {
       'https://api.cloudflare.com/client/v4/accounts/account/cfd_tunnel/tunnel-id/configurations',
       expect.objectContaining({
         method: 'PUT',
-        body: expect.stringContaining('"service":"http://localhost:49118"'),
+        body: expect.stringContaining('"service":"http://127.0.0.1:49118"'),
       })
     );
     const binding = await env.SUBDOMAIN_REGISTRY.get('device-tunnel-binding:dev123', 'json');

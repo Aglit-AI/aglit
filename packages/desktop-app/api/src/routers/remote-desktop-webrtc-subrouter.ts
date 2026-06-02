@@ -459,6 +459,7 @@ export function addRemoteDesktopWebRtcRoutes(
             streamId,
             webrtcSessionId: session.sessionId,
             chatSessionId,
+            agentId: requestAgentId,
             iceServers: sessionIceServers,
             ...(requestedTarget?.streamType ? { streamType: requestedTarget.streamType } : {}),
             ...(requestedTarget?.appId ? { appId: requestedTarget.appId } : {}),

@@ -20,6 +20,17 @@ export function useDialogLayout(): DialogLayoutContextValue {
   return useContext(DialogLayoutContext);
 }
 
+const isMobileWebViewEmbed = (): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  const mobileWindow = window as Window & {
+    ReactNativeWebView?: unknown;
+    __AGLIT_MOBILE_CLIENT__?: boolean;
+  };
+  return mobileWindow.__AGLIT_MOBILE_CLIENT__ === true || Boolean(mobileWindow.ReactNativeWebView);
+};
+
 interface DialogProps {
   isOpen: boolean;
   onClose: () => void;
@@ -76,6 +87,9 @@ export const Dialog = memo(function Dialog({
 
   // Prevent body scroll while dialog is open
   useEffect(() => {
+    if (isMobileWebViewEmbed()) {
+      return;
+    }
     if (!isOpen) {
       document.body.style.overflow = 'unset';
       return;

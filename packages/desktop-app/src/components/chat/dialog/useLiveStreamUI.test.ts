@@ -1,5 +1,6 @@
 import {
   getMostRecentStream,
+  getVisibleCollapsedStreams,
   isPublicLiveStreamHoldActive,
   getPersistedLastLiveStreamId,
   persistLastLiveStreamId,
@@ -65,5 +66,57 @@ describe('useLiveStreamUI helper logic', () => {
         now,
       })
     ).toBe(false);
+  });
+
+  it('keeps the desktop thumbnail visible when desktop is open in the remote split pane', () => {
+    const desktopStream = {
+      streamId: 'display-1',
+      appId: 'desktop',
+      type: 'visual',
+      status: 'running',
+      frames: [{ type: 'visual', path: 'desktop.jpg', timestamp: 1 }],
+    } as any;
+    const browserStream = {
+      streamId: 'browser-1',
+      appId: 'com.google.Chrome',
+      type: 'browser',
+      status: 'running',
+      frames: [{ type: 'visual', path: 'browser.jpg', timestamp: 2 }],
+    } as any;
+
+    const result = getVisibleCollapsedStreams({
+      orderedStreams: [desktopStream, browserStream],
+      isPublicLayout: true,
+      shouldRenderPublicSplitLayout: true,
+      livePublicPaneStream: desktopStream,
+    });
+
+    expect(result.map(stream => stream.streamId)).toEqual(['display-1', 'browser-1']);
+  });
+
+  it('keeps the non-desktop thumbnail visible when that stream is open in the remote split pane', () => {
+    const desktopStream = {
+      streamId: 'display-1',
+      appId: 'desktop',
+      type: 'visual',
+      status: 'running',
+      frames: [{ type: 'visual', path: 'desktop.jpg', timestamp: 1 }],
+    } as any;
+    const browserStream = {
+      streamId: 'browser-1',
+      appId: 'com.google.Chrome',
+      type: 'browser',
+      status: 'running',
+      frames: [{ type: 'visual', path: 'browser.jpg', timestamp: 2 }],
+    } as any;
+
+    const result = getVisibleCollapsedStreams({
+      orderedStreams: [desktopStream, browserStream],
+      isPublicLayout: true,
+      shouldRenderPublicSplitLayout: true,
+      livePublicPaneStream: browserStream,
+    });
+
+    expect(result.map(stream => stream.streamId)).toEqual(['display-1', 'browser-1']);
   });
 });

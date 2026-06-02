@@ -1229,7 +1229,7 @@ const buildDeterministicDeviceApiOrigin = (
   return `https://${normalizedDeviceId}-api.${domain}`;
 };
 
-const MANAGED_DEVICE_HEALTH_CHECK_TIMEOUT_MS = 2500;
+const MANAGED_DEVICE_HEALTH_CHECK_TIMEOUT_MS = 8_000;
 
 const checkManagedDeviceHealth = async (
   env: Pick<Env, 'DOMAIN_NAME'>,
@@ -1247,6 +1247,7 @@ const checkManagedDeviceHealth = async (
       method: 'GET',
       headers: {
         accept: 'application/json',
+        'user-agent': 'aglit-public-api-managed-device-health/1.0',
       },
       signal: controller.signal,
     });
@@ -2770,6 +2771,10 @@ const USER_WORKER_PUBLIC_ROUTES = [
   buildRouteMatcher('POST', /^\/refresh-token$/),
   buildRouteMatcher('POST', /^\/telemetry$/),
   buildRouteMatcher('POST', /^\/me\/push\/diagnostic$/),
+  // Desktop release endpoints perform their own auth so managed devices can use
+  // signed system-update requests without a browser session.
+  buildRouteMatcher('GET', /^\/me\/desktop\/releases\/(?:mac|win|linux)(?:\/.*)?$/),
+  buildRouteMatcher('HEAD', /^\/me\/desktop\/releases\/(?:mac|win|linux)(?:\/.*)?$/),
 ];
 
 const ALLOWED_OAUTH_REDIRECT_ORIGINS = new Set([
@@ -2943,9 +2948,6 @@ const resolveGoogleLoginIdentityTokenAudiences = (env: Env): string[] =>
         env.GOOGLE_LOGIN_CLIENT_ID,
         env.GOOGLE_LOGIN_IOS_CLIENT_ID,
         env.GOOGLE_LOGIN_ANDROID_CLIENT_ID,
-        env.GOOGLE_CLIENT_ID,
-        env.GOOGLE_IOS_CLIENT_ID,
-        env.GOOGLE_ANDROID_CLIENT_ID,
       ]
         .map(value => value?.trim())
         .filter((value): value is string => Boolean(value))

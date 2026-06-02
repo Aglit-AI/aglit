@@ -1331,7 +1331,11 @@ try {
     }
   }
 
-  process.env.AGLIT_IS_PACKAGED = app.isPackaged ? '1' : '0';
+  const preservesManagedPackagedClaim =
+    process.env.AGLIT_IS_PACKAGED === '1' &&
+    process.env.AGLIT_MANAGED_DEVICE === '1' &&
+    process.env.AGLIT_RUNTIME_MODE !== 'development';
+  process.env.AGLIT_IS_PACKAGED = app.isPackaged || preservesManagedPackagedClaim ? '1' : '0';
   process.env.AGLIT_DISABLE_STANDALONE_SERVER_AUTOSTART = '1';
 
   // Set AGLIT_USER_DATA_PATH for API server and other processes that don't have access to app
@@ -5409,13 +5413,53 @@ function broadcastExecutionModeChange(mode: 'local' | 'remote', extra?: { error?
   });
 }
 
-// macOS Gatekeeper workaround: ensure bundled helpers (e.g., Node runtime) are not quarantined.
+const hasQuarantineAttribute = (targetPath: string): boolean => {
+  const result = spawnSync('xattr', ['-p', 'com.apple.quarantine', targetPath], {
+    stdio: 'ignore',
+  });
+  return result.status === 0;
+};
+
+const removeQuarantineAttribute = (targetPath: string): void => {
+  if (!targetPath || !fs.existsSync(targetPath) || !hasQuarantineAttribute(targetPath)) {
+    return;
+  }
+  const result = spawnSync('xattr', ['-d', 'com.apple.quarantine', targetPath], {
+    stdio: 'ignore',
+  });
+  if (result.status !== 0) {
+    console.warn(`⚠️ Failed to remove quarantine attribute from ${targetPath}`);
+  }
+};
+
+// macOS Gatekeeper workaround: clear quarantine on launch-critical executables only.
+// Avoid recursive xattr over the full app bundle during every managed restart.
 if (process.platform === 'darwin') {
   try {
     const appBundlePath = path.resolve(process.execPath, '../../..');
-    spawnSync('xattr', ['-dr', 'com.apple.quarantine', appBundlePath], {
-      stdio: 'ignore',
-    });
+    const resourcesPath = path.join(appBundlePath, 'Contents', 'Resources', 'app');
+    [
+      appBundlePath,
+      process.execPath,
+      path.join(resourcesPath, 'dist-electron', 'runtime', 'node'),
+      path.join(
+        resourcesPath,
+        'dist-electron',
+        'desktop-app',
+        'bin',
+        'screen-capture-helper.app'
+      ),
+      path.join(
+        resourcesPath,
+        'dist-electron',
+        'desktop-app',
+        'bin',
+        'screen-capture-helper.app',
+        'Contents',
+        'MacOS',
+        'screen-capture-helper'
+      ),
+    ].forEach(removeQuarantineAttribute);
   } catch (error) {
     console.warn('⚠️ Failed to remove quarantine attributes:', error);
   }

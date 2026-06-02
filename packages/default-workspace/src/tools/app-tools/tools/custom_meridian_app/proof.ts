@@ -49,10 +49,6 @@ export const captureMeridianProofWithDesktopFallback = async <TSession, TInput, 
         source: 'none',
       };
 
-  if (hasFrameRef(browserProof.frame)) {
-    return browserProof;
-  }
-
   const desktopView = await captureDesktopView(input).catch(() => null);
   const desktopFrame = desktopView ? mapDesktopViewToFrame(desktopView) : null;
   if (desktopFrame && hasFrameRef(desktopFrame)) {
@@ -61,6 +57,10 @@ export const captureMeridianProofWithDesktopFallback = async <TSession, TInput, 
       screenshotSize: undefined,
       source: 'desktop_view',
     };
+  }
+
+  if (hasFrameRef(browserProof.frame)) {
+    return browserProof;
   }
 
   return browserProof;

@@ -87,6 +87,7 @@ type UseChatOverlayStateProps = {
   chatHtmlFailedTargetKey: string | null;
   chatHtmlSessionId: string | null;
   chatHtmlDeviceId: string | null;
+  chatHtmlBaseUrl: string | null;
   buildAuthHeaders: (body?: unknown) => Record<string, string>;
   openBuilderChat: (target: ActiveChatTarget) => void;
   setChatReady: (ready: boolean) => void;
@@ -137,15 +138,28 @@ const buildChatTargetCacheKey = (
   }
   const { agentId: baseAgentId } = parseCompositeAgentId(target.agentId);
   const resolvedDeviceId = resolveTargetDeviceId(target, deviceId);
-  return JSON.stringify({
+  const sessionId =
+    typeof target.sessionId === 'string' && target.sessionId.trim().length > 0
+      ? target.sessionId.trim()
+      : null;
+  const stableSessionKey = {
     agentId: baseAgentId,
-    title: target.title,
-    sessionId: target.sessionId ?? null,
+    sessionId,
     workspaceId: target.workspaceId ?? null,
+    surface: target.surface ?? 'chat',
+    deviceId: resolvedDeviceId,
+    urlPath: target.urlPath ?? null,
+  };
+  if (sessionId) {
+    return JSON.stringify(stableSessionKey);
+  }
+  return JSON.stringify({
+    ...stableSessionKey,
+    title: target.title,
     context: target.context ?? null,
     examplePhraseFilter: target.examplePhraseFilter ?? null,
     mode: target.mode ?? null,
-    deviceId: resolvedDeviceId,
+    reloadNonce: target.reloadNonce ?? null,
   });
 };
 
@@ -178,6 +192,7 @@ export function useChatOverlayState({
   chatHtmlFailedTargetKey,
   chatHtmlSessionId,
   chatHtmlDeviceId,
+  chatHtmlBaseUrl,
   buildAuthHeaders,
   openBuilderChat,
   setChatReady,
@@ -266,8 +281,40 @@ export function useChatOverlayState({
   const effectiveChatHtmlSessionId =
     chatHtmlSessionId ?? cachedPrefetchedHtmlEntry?.sessionId ?? null;
   const effectiveChatHtmlDeviceId = chatHtmlDeviceId ?? cachedPrefetchedHtmlEntry?.deviceId ?? null;
-  const effectiveChatHtmlBaseUrl = cachedPrefetchedHtmlEntry?.baseUrl ?? null;
+  const effectiveChatHtmlBaseUrl = chatHtmlBaseUrl ?? cachedPrefetchedHtmlEntry?.baseUrl ?? null;
   const hasPrefetchedHtml = Boolean(effectiveChatHtmlContent);
+  const normalizedActiveRemoteDeviceIdForSource =
+    typeof activeRemoteDeviceId === 'string' && activeRemoteDeviceId.trim().length > 0
+      ? activeRemoteDeviceId.trim()
+      : null;
+  const sourceRemoteSession = renderedTargetDeviceId
+    ? (remoteSessionByDevice[renderedTargetDeviceId] ??
+      remoteSessionByDeviceRef.current[renderedTargetDeviceId])
+    : null;
+  const sourceRemoteSessionToken =
+    typeof sourceRemoteSession?.sessionToken === 'string' &&
+    sourceRemoteSession.sessionToken.trim().length > 0
+      ? sourceRemoteSession.sessionToken.trim()
+      : !renderedTargetDeviceId || renderedTargetDeviceId === normalizedActiveRemoteDeviceIdForSource
+        ? remoteSessionTokenRef.current
+        : null;
+  const sourceRemoteServerPublicKey =
+    typeof sourceRemoteSession?.serverPublicKey === 'string' &&
+    sourceRemoteSession.serverPublicKey.trim().length > 0
+      ? sourceRemoteSession.serverPublicKey.trim()
+      : !renderedTargetDeviceId || renderedTargetDeviceId === normalizedActiveRemoteDeviceIdForSource
+        ? encryptionKeysRef.current?.serverPublicKeyBase64
+        : null;
+  const canUseRemoteSessionForChatSource = Boolean(
+    renderedChatTarget &&
+      renderedChatTarget.surface !== 'computer' &&
+      renderedChatTarget.surface !== 'terminal' &&
+      renderedTargetDeviceId &&
+      sourceRemoteSessionToken &&
+      sourceRemoteServerPublicKey &&
+      signingKeysRef.current?.privateKeyBase64 &&
+      encryptionKeysRef.current?.privateKeyBase64
+  );
   const directChatUri = useMemo(
     () =>
       renderedChatTarget
@@ -347,7 +394,7 @@ export function useChatOverlayState({
       return null;
     }
 
-    if (!hasSession && !renderedChatLoginToken) {
+    if (!hasSession && !renderedChatLoginToken && !canUseRemoteSessionForChatSource) {
       return null;
     }
 
@@ -371,10 +418,12 @@ export function useChatOverlayState({
   }, [
     hasSession,
     renderedChatLoginToken,
+    canUseRemoteSessionForChatSource,
     accessTokenVersion,
     cachedPrefetchedHtmlEntry,
     chatHtmlContent,
     chatHtmlDeviceId,
+    chatHtmlBaseUrl,
     chatHtmlFailedTargetKey,
     chatHtmlSessionId,
     effectiveChatHtmlContent,

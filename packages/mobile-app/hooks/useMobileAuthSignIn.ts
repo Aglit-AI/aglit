@@ -17,7 +17,11 @@ import {
   createXPkceCodeVerifier,
 } from '../utils/xOauth';
 import { createMobilePublicApiClient } from '../lib/publicApiClient';
-import { GOOGLE_LOGIN_WEB_CLIENT_ID } from '../config/mobileRuntimeConfig';
+import {
+  GOOGLE_LOGIN_ANDROID_CLIENT_ID,
+  GOOGLE_LOGIN_IOS_CLIENT_ID,
+  GOOGLE_LOGIN_WEB_CLIENT_ID,
+} from '../config/mobileRuntimeConfig';
 
 const isLocalApiBaseUrl = (value: string): boolean => {
   try {
@@ -127,44 +131,27 @@ type EmailAuthPath =
   | '/auth/email/demo-eligibility';
 
 type GoogleSignInResult = {
-  serverAuthCode: string | null;
   idToken: string | null;
   email: string | null;
-  hasRootServerAuthCode: boolean;
-  hasNestedServerAuthCode: boolean;
   hasRootIdToken: boolean;
   hasNestedIdToken: boolean;
   isCancelled: boolean;
 };
 
-type GoogleNativeLoginCredential =
-  | { loginIdentityToken: string; apiAccessToken?: never }
-  | { apiAccessToken: string; loginIdentityToken?: never };
-
-const isInvalidGoogleIdentityTokenExchangeError = (error: unknown): boolean => {
-  const message = error instanceof Error ? error.message : String(error ?? '');
-  return /Invalid or expired Google identity token/i.test(message);
-};
+type GoogleNativeLoginCredential = { loginIdentityToken: string };
 
 const parseGoogleSignInResult = (value: unknown): GoogleSignInResult => {
   const accountAny = value as {
-    serverAuthCode?: unknown;
     idToken?: unknown;
     type?: unknown;
     user?: { email?: string | null };
     data?: {
-      serverAuthCode?: unknown;
       idToken?: unknown;
       type?: unknown;
       user?: { email?: string | null };
     };
   } | null;
 
-  const rawServerAuthCode = accountAny?.serverAuthCode ?? accountAny?.data?.serverAuthCode ?? null;
-  const serverAuthCode =
-    typeof rawServerAuthCode === 'string' && rawServerAuthCode.trim().length > 0
-      ? rawServerAuthCode.trim()
-      : null;
   const rawIdToken = accountAny?.idToken ?? accountAny?.data?.idToken ?? null;
   const idToken =
     typeof rawIdToken === 'string' && rawIdToken.trim().length > 0 ? rawIdToken.trim() : null;
@@ -176,11 +163,8 @@ const parseGoogleSignInResult = (value: unknown): GoogleSignInResult => {
   const signInType = accountAny?.type ?? accountAny?.data?.type;
 
   return {
-    serverAuthCode,
     idToken,
     email,
-    hasRootServerAuthCode: typeof accountAny?.serverAuthCode === 'string',
-    hasNestedServerAuthCode: typeof accountAny?.data?.serverAuthCode === 'string',
     hasRootIdToken: typeof accountAny?.idToken === 'string',
     hasNestedIdToken: typeof accountAny?.data?.idToken === 'string',
     isCancelled: signInType === 'cancelled',
@@ -560,12 +544,8 @@ export function useMobileAuthSignIn(props: any) {
     async (credentials: GoogleNativeLoginCredential) => {
       const oauthRequest: Record<string, unknown> = {
         provider: 'google',
+        loginIdentityToken: credentials.loginIdentityToken,
       };
-      if ('loginIdentityToken' in credentials) {
-        oauthRequest.loginIdentityToken = credentials.loginIdentityToken;
-      } else {
-        oauthRequest.accessToken = credentials.apiAccessToken;
-      }
 
       const exchangeResponse = await fetchWithRetry(
         resolvePublicApiUrl('/users/create-with-oauth', oauthRequest as CreateUserWithOAuthRequest),
@@ -971,6 +951,24 @@ export function useMobileAuthSignIn(props: any) {
       setIsSigningIn(true);
       logAppEvent('signin_started', { provider: 'google' });
 
+      const requiredGoogleLoginClientId =
+        Platform.OS === 'ios'
+          ? GOOGLE_LOGIN_IOS_CLIENT_ID
+          : Platform.OS === 'android'
+            ? GOOGLE_LOGIN_ANDROID_CLIENT_ID
+            : GOOGLE_LOGIN_WEB_CLIENT_ID;
+      if (!requiredGoogleLoginClientId) {
+        throw new Error(
+          `Google Sign-In is missing an explicit ${Platform.OS} login OAuth client ID.`
+        );
+      }
+      console.log('[auth] Starting native Google login', {
+        platform: Platform.OS,
+        loginClientId: requiredGoogleLoginClientId,
+        scopes: ['openid', 'email', 'profile'],
+        offlineAccess: false,
+      });
+
       if (isAndroid && GoogleSignin.hasPlayServices) {
         await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
       }
@@ -981,12 +979,12 @@ export function useMobileAuthSignIn(props: any) {
             await (GoogleSignin as any).revokeAccess();
           }
         } catch (revokeError) {
-          console.warn('[auth] revokeAccess failed during retry path', revokeError);
+          console.warn('[auth] revokeAccess failed while clearing stale Google grant', revokeError);
         }
         try {
           await GoogleSignin.signOut();
         } catch (signOutError) {
-          console.warn('[auth] signOut failed during retry path', signOutError);
+          console.warn('[auth] signOut failed while clearing stale Google grant', signOutError);
         }
       };
 
@@ -1011,46 +1009,13 @@ export function useMobileAuthSignIn(props: any) {
         const parsed = parseGoogleSignInResult(account);
         console.log('[auth] Google account result', {
           hasIdToken: Boolean(parsed.idToken),
-          hasAccessTokenFallback: typeof (GoogleSignin as any).getTokens === 'function',
-          hasServerAuthCode: Boolean(parsed.serverAuthCode),
           hasEmail: Boolean(parsed.email),
           isCancelled: parsed.isCancelled,
         });
         return parsed;
       };
-      const getNativeGoogleAccessToken = async (): Promise<string | null> => {
-        try {
-          const tokens = await (GoogleSignin as any).getTokens?.();
-          const accessToken =
-            typeof tokens?.accessToken === 'string' && tokens.accessToken.trim().length > 0
-              ? tokens.accessToken.trim()
-              : null;
-          return accessToken;
-        } catch (tokenError) {
-          console.warn('[auth] Failed to read native Google access token', tokenError);
-          return null;
-        }
-      };
 
-      let signInResult: GoogleSignInResult;
-      try {
-        signInResult = await runGoogleSignIn();
-      } catch (initialError) {
-        const diagnostics = describeGoogleSignInError(initialError);
-        const shouldRetryWithReset =
-          isAndroid && (diagnostics.isInternalError || diagnostics.isServiceInvalid);
-        if (!shouldRetryWithReset) {
-          throw initialError;
-        }
-        console.warn('[auth] Google sign-in failed on first attempt; retrying after reset', {
-          code: diagnostics.code,
-          message: diagnostics.message,
-          isInternalError: diagnostics.isInternalError,
-          isServiceInvalid: diagnostics.isServiceInvalid,
-        });
-        await resetGoogleSignInState();
-        signInResult = await runGoogleSignIn();
-      }
+      const signInResult: GoogleSignInResult = await runGoogleSignIn();
 
       if (signInResult.isCancelled) {
         const cancelError = new Error('Sign-in was cancelled before completion.') as Error & {
@@ -1060,98 +1025,19 @@ export function useMobileAuthSignIn(props: any) {
         throw cancelError;
       }
 
-      let nativeGoogleAccessToken = await getNativeGoogleAccessToken();
-
-      if (!signInResult.idToken && !nativeGoogleAccessToken) {
-        console.warn(
-          '[auth] Missing Google identity token and access token on first attempt; retrying once'
+      if (!signInResult.idToken) {
+        throw new Error(
+          'Google Sign-In did not return an identity token. Check the native login OAuth client configuration.'
         );
-        await resetGoogleSignInState();
-        signInResult = await runGoogleSignIn();
-        nativeGoogleAccessToken = await getNativeGoogleAccessToken();
-      }
-
-      if (signInResult.isCancelled) {
-        const cancelError = new Error('Sign-in was cancelled before completion.') as Error & {
-          code?: string;
-        };
-        cancelError.code = statusCodes.SIGN_IN_CANCELLED;
-        throw cancelError;
-      }
-
-      if (!signInResult.idToken && !nativeGoogleAccessToken) {
-        console.warn('[auth] Missing native Google token in Google sign-in response', {
-          hasServerAuthCode: signInResult.hasRootServerAuthCode,
-          hasDataServerAuthCode: signInResult.hasNestedServerAuthCode,
-          hasRootIdToken: signInResult.hasRootIdToken,
-          hasNestedIdToken: signInResult.hasNestedIdToken,
-        });
-        throw new Error('Google Sign-In did not return a usable login token. Please try again.');
       }
 
       if (signInResult.email) {
         setUserEmail(signInResult.email);
       }
 
-      if (signInResult.serverAuthCode) {
-        try {
-          await finalizeWithAuthorizationCode(signInResult.serverAuthCode);
-        } catch (authorizationCodeError) {
-          if (!signInResult.idToken && !nativeGoogleAccessToken) {
-            throw authorizationCodeError;
-          }
-          console.warn(
-            '[auth] Google server auth code exchange failed; retrying with native token fallback'
-          );
-          if (signInResult.idToken) {
-            try {
-              await finalizeWithGoogleNativeLoginCredential({
-                loginIdentityToken: signInResult.idToken,
-              });
-            } catch (identityTokenError) {
-              if (
-                !nativeGoogleAccessToken ||
-                !isInvalidGoogleIdentityTokenExchangeError(identityTokenError)
-              ) {
-                throw identityTokenError;
-              }
-              console.warn(
-                '[auth] Google identity token exchange failed; retrying with native access token fallback'
-              );
-              await finalizeWithGoogleNativeLoginCredential({
-                apiAccessToken: nativeGoogleAccessToken,
-              });
-            }
-          } else {
-            await finalizeWithGoogleNativeLoginCredential({
-              apiAccessToken: nativeGoogleAccessToken!,
-            });
-          }
-        }
-      } else if (signInResult.idToken) {
-        try {
-          await finalizeWithGoogleNativeLoginCredential({
-            loginIdentityToken: signInResult.idToken,
-          });
-        } catch (identityTokenError) {
-          if (
-            !nativeGoogleAccessToken ||
-            !isInvalidGoogleIdentityTokenExchangeError(identityTokenError)
-          ) {
-            throw identityTokenError;
-          }
-          console.warn(
-            '[auth] Google identity token exchange failed; retrying with native access token fallback'
-          );
-          await finalizeWithGoogleNativeLoginCredential({
-            apiAccessToken: nativeGoogleAccessToken,
-          });
-        }
-      } else {
-        await finalizeWithGoogleNativeLoginCredential({
-          apiAccessToken: nativeGoogleAccessToken!,
-        });
-      }
+      await finalizeWithGoogleNativeLoginCredential({
+        loginIdentityToken: signInResult.idToken,
+      });
       logAppEvent('signin_completed', { provider: 'google' });
     } catch (error: any) {
       const diagnostics = describeGoogleSignInError(error);

@@ -683,25 +683,27 @@ function AppContent(): React.JSX.Element {
   const derivedAesKeyRef = useRef<Uint8Array | null>(null);
 
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
-  const hasRemoteSurfaceOverlay = [activeChat, mountedChatTarget, warmingChatTarget].some(
-    target => target?.surface === 'computer' || target?.surface === 'terminal'
+  const chatOverlayTargets = [activeChat, mountedChatTarget, warmingChatTarget];
+  const hasOpenChatOverlay = chatOverlayTargets.some(Boolean);
+  const hasLandscapeRemoteSurfaceOverlay = chatOverlayTargets.some(
+    target => target?.surface === 'computer'
   );
   const remoteSurfaceViewportWidth = Math.max(windowWidth, windowHeight);
   const remoteSurfaceViewportHeight = Math.min(windowWidth, windowHeight);
   const chatViewportWidth = Math.max(
-    hasRemoteSurfaceOverlay ? remoteSurfaceViewportWidth : windowWidth,
+    hasLandscapeRemoteSurfaceOverlay ? remoteSurfaceViewportWidth : windowWidth,
     1
   );
   const chatViewportHeight = Math.max(
-    (hasRemoteSurfaceOverlay ? remoteSurfaceViewportHeight : windowHeight) -
+    (hasLandscapeRemoteSurfaceOverlay ? remoteSurfaceViewportHeight : windowHeight) -
       ANDROID_STATUS_BAR_HEIGHT,
     1
   );
   const mobileAnalyticsPlatform = Platform.OS === 'android' ? 'android' : 'ios';
 
   useEffect(() => {
-    const shouldLockLandscape = [activeChat, mountedChatTarget, warmingChatTarget].some(
-      target => target?.surface === 'computer' || target?.surface === 'terminal'
+    const shouldLockLandscape = chatOverlayTargets.some(
+      target => target?.surface === 'computer'
     );
     if (!OrientationLockModule) {
       return;
@@ -712,12 +714,23 @@ function AppContent(): React.JSX.Element {
       });
       return;
     }
+    if (hasOpenChatOverlay) {
+      void OrientationLockModule.unlockAll().catch(error => {
+        console.warn('[orientation] Failed to unlock chat orientation:', error);
+      });
+      return;
+    }
     void (OrientationLockModule.lockPortrait?.() ?? OrientationLockModule.unlockAll()).catch(
       error => {
         console.warn('[orientation] Failed to restore portrait orientation:', error);
       }
     );
-  }, [activeChat?.surface]);
+  }, [
+    activeChat?.surface,
+    hasOpenChatOverlay,
+    mountedChatTarget?.surface,
+    warmingChatTarget?.surface,
+  ]);
 
   const logAppEvent = useCallback(
     (eventName: string, params: MobileAnalyticsParams = {}) => {
@@ -1506,6 +1519,7 @@ function AppContent(): React.JSX.Element {
     chatHtmlFailedTargetKey,
     chatHtmlSessionId,
     chatHtmlDeviceId,
+    chatHtmlBaseUrl,
     prefetchChatHtml,
   } = useMobileChatHtmlPrefetch({
     hasSession,
@@ -1560,6 +1574,7 @@ function AppContent(): React.JSX.Element {
     chatHtmlFailedTargetKey,
     chatHtmlSessionId,
     chatHtmlDeviceId,
+    chatHtmlBaseUrl,
     openBuilderChat,
     setChatReady,
     setActiveChat,
@@ -2709,42 +2724,6 @@ function AppContent(): React.JSX.Element {
     ]
   );
 
-  useMobileDeepLinkNotifications({
-    agents,
-    rootAgentId: ROOT_AGENT_ID,
-    rootAgentName: ROOT_AGENT_NAME,
-    logAppEvent,
-    queueActiveChat,
-    defaultTextChatMode: DEFAULT_TEXT_CHAT_MODE,
-    pendingGoogleBrowserOAuthStateRef,
-    pendingFacebookBrowserOAuthStateRef,
-    pendingXOAuthRequestRef,
-    xOAuthRequestStorageKey: X_OAUTH_REQUEST_STORAGE_KEY,
-    setAuthError,
-    finalizeWithAuthorizationCodeRef,
-    finalizeWithFacebookAuthorizationCodeRef,
-    finalizeWithXOAuth1Ref,
-    finalizeWithXAuthorizationCodeRef,
-    setIsSigningIn,
-    hasSession,
-    pendingDeepLinkRef,
-    encryptionKeysRef,
-    encryptionKeysStorageKey: ENCRYPTION_KEYS_STORAGE_KEY,
-    resolveAgentTarget,
-    activeRemoteDeviceIdRef,
-    applyRemoteSessionForDevice,
-    selectDeepLinkWorkspaceId,
-    appendRemoteAccessDeviceId,
-    remoteAccessApiUrl: REMOTE_ACCESS_API_URL,
-    buildSignedRequest,
-    remoteSessionTokenRef,
-    remoteSessionTokenStorageKey: REMOTE_SESSION_TOKEN_STORAGE_KEY,
-    signingKeysRef,
-    signingKeysStorageKey: SIGNING_KEYS_STORAGE_KEY,
-    inferSigningAlgorithm,
-    openRemoteSurfaceInChatWebView,
-  });
-
   useEffect(() => {
     const openScopedRemoteSurfaceFromNav = (surface: 'computer' | 'terminal') => {
       const workspaceId = resolveRemoteOverlayWorkspaceId();
@@ -2779,6 +2758,44 @@ function AppContent(): React.JSX.Element {
     resolveConversationPreviewFramePath,
     setChatHistoryDrawerInputState,
   ]);
+
+  useMobileDeepLinkNotifications({
+    agents,
+    rootAgentId: ROOT_AGENT_ID,
+    rootAgentName: ROOT_AGENT_NAME,
+    logAppEvent,
+    queueActiveChat,
+    defaultTextChatMode: DEFAULT_TEXT_CHAT_MODE,
+    pendingGoogleBrowserOAuthStateRef,
+    pendingFacebookBrowserOAuthStateRef,
+    pendingXOAuthRequestRef,
+    xOAuthRequestStorageKey: X_OAUTH_REQUEST_STORAGE_KEY,
+    setAuthError,
+    finalizeWithAuthorizationCodeRef,
+    finalizeWithFacebookAuthorizationCodeRef,
+    finalizeWithXOAuth1Ref,
+    finalizeWithXAuthorizationCodeRef,
+    setIsSigningIn,
+    hasSession,
+    remoteAuthBootstrapReady,
+    pendingDeepLinkRef,
+    encryptionKeysRef,
+    encryptionKeysStorageKey: ENCRYPTION_KEYS_STORAGE_KEY,
+    resolveAgentTarget,
+    activeRemoteDeviceIdRef,
+    applyRemoteSessionForDevice,
+    selectDeepLinkWorkspaceId,
+    appendRemoteAccessDeviceId,
+    remoteAccessApiUrl: REMOTE_ACCESS_API_URL,
+    buildSignedRequest,
+    remoteSessionTokenRef,
+    remoteSessionByDeviceRef,
+    remoteSessionTokenStorageKey: REMOTE_SESSION_TOKEN_STORAGE_KEY,
+    signingKeysRef,
+    signingKeysStorageKey: SIGNING_KEYS_STORAGE_KEY,
+    inferSigningAlgorithm,
+    openRemoteSurfaceInChatWebView,
+  });
 
   // Render chat overlay outside SafeAreaView for full-screen coverage
   return (
@@ -2837,6 +2854,7 @@ function AppContent(): React.JSX.Element {
         closeChatModal={closeChatModal}
         handleWebViewMessage={handleWebViewMessage}
         handleTransientWebViewError={handleTransientWebViewError}
+        openRemoteSurfaceInChatWebView={openRemoteSurfaceInChatWebView}
         setLoadedChatTargetKey={setLoadedChatTargetKey}
         setChatReady={setChatReady}
         webViewRetryTimeoutRef={webViewRetryTimeoutRef}

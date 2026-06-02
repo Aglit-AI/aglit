@@ -254,6 +254,16 @@ const GITHUB_RELEASE_ASSET_MAX_BYTES = 2 * 1024 * 1024 * 1024;
 const DEFAULT_DEPLOY_LOCK_STALE_MS = 6 * 60 * 60 * 1000;
 const DEFAULT_ASYNC_COMMAND_TIMEOUT_MS = 0;
 const DEFAULT_RELEASE_UPLOAD_TIMEOUT_MS = 60 * 60 * 1000;
+const DEFAULT_DEPLOY_WORKSPACE_DIR = path.join(os.homedir(), '.aglit-ai', 'deploy', 'aglit-ai');
+const REPO_GENERATED_ARTIFACT_DIRS = [
+  path.join(REPO_ROOT, '.deploy-state'),
+  path.join(REPO_ROOT, '.deploy-locks'),
+  path.join(REPO_ROOT, '.deploy-logs'),
+  path.join(REPO_ROOT, 'release'),
+  path.join(REPO_ROOT, 'packages', 'default-workspace', 'dist'),
+  path.join(REPO_ROOT, 'packages', 'public-api', 'remote-access-dist'),
+  path.join(REPO_ROOT, '.wrangler'),
+];
 
 function canWriteWithinDir(baseDir) {
   const probeDir = path.join(
@@ -283,11 +293,50 @@ function resolveDeployWorkspaceDir() {
     return resolvedOverride;
   }
 
+  if (canWriteWithinDir(DEFAULT_DEPLOY_WORKSPACE_DIR)) {
+    return DEFAULT_DEPLOY_WORKSPACE_DIR;
+  }
+
   if (canWriteWithinDir(REPO_ROOT)) {
+    warn(
+      `Unable to use external deploy work dir ${DEFAULT_DEPLOY_WORKSPACE_DIR}; falling back to repo root.`
+    );
     return REPO_ROOT;
   }
 
+  warn(
+    `Unable to use external deploy work dir ${DEFAULT_DEPLOY_WORKSPACE_DIR} or repo root; falling back to desktop package dir.`
+  );
   return DESKTOP_APP_DIR;
+}
+
+function markNeverIndex(dir, { create = true } = {}) {
+  try {
+    if (!create && !fs.existsSync(dir)) {
+      return;
+    }
+    if (create) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    fs.writeFileSync(
+      path.join(dir, '.metadata_never_index'),
+      'Aglit deploy/generated artifacts are intentionally excluded from Spotlight indexing.\n',
+      'utf8'
+    );
+  } catch (error) {
+    warn(`Unable to write Spotlight exclusion marker for ${dir}: ${error.message}`);
+  }
+}
+
+function prepareDeployWorkspaceDirs() {
+  markNeverIndex(DEPLOY_WORKSPACE_DIR);
+  markNeverIndex(DEPLOY_LOCK_DIR);
+  markNeverIndex(DEPLOY_STATE_DIR);
+  markNeverIndex(DEPLOY_LOG_DIR);
+  markNeverIndex(getReleaseDir());
+  for (const dir of REPO_GENERATED_ARTIFACT_DIRS) {
+    markNeverIndex(dir, { create: false });
+  }
 }
 
 const DEPLOY_WORKSPACE_DIR = resolveDeployWorkspaceDir();
@@ -867,6 +916,118 @@ function normalizeOptionalString(value) {
   return trimmed ? trimmed : null;
 }
 
+function resolveManagedMacSigningIdentity() {
+  const configured = normalizeOptionalString(
+    process.env.AGLIT_MANAGED_MAC_SIGN_IDENTITY || process.env.CSC_NAME
+  );
+  if (configured) {
+    return configured.startsWith('Developer ID Application:')
+      ? configured
+      : `Developer ID Application: ${configured}`;
+  }
+  const output = run('security find-identity -v -p codesigning', { silent: true });
+  const match = output.match(/"([^"]*Developer ID Application: Aglit AI, Inc\. \(8DVJD3J343\))"/);
+  return match?.[1] || null;
+}
+
+function readManagedMacBundleSignature(appPath) {
+  const result = spawnSync('codesign', ['-dv', '--verbose=2', appPath], {
+    cwd: DESKTOP_APP_DIR,
+    encoding: 'utf8',
+    timeout: 30_000,
+  });
+  if (result.status !== 0) {
+    return null;
+  }
+  return `${result.stdout || ''}${result.stderr || ''}`;
+}
+
+function hasStableManagedMacTccSignature(appPath) {
+  const signature = readManagedMacBundleSignature(appPath);
+  return Boolean(
+    signature &&
+    !/Signature=adhoc/i.test(signature) &&
+    /TeamIdentifier=8DVJD3J343/.test(signature) &&
+    /Authority=Developer ID Application:/i.test(signature)
+  );
+}
+
+function signManagedMacBundleForTcc(appPath) {
+  if (process.platform !== 'darwin') {
+    throw new Error('Managed macOS bundle signing is only supported on macOS.');
+  }
+  if (hasStableManagedMacTccSignature(appPath)) {
+    log('Managed macOS bundle already has stable Developer ID signing; skipping codesign.');
+    return true;
+  }
+  const identity = resolveManagedMacSigningIdentity();
+  if (!identity) {
+    if ((process.env.AGLIT_MANAGED_MAC_ALLOW_ADHOC || '').trim() === '1') {
+      warn(
+        'No Developer ID signing identity found; falling back to guest ad-hoc signing because AGLIT_MANAGED_MAC_ALLOW_ADHOC=1.'
+      );
+      return false;
+    }
+    throw new Error(
+      'Managed macOS rollouts require a Developer ID Application signing identity so ScreenCaptureKit TCC grants survive deploys. ' +
+        'Set AGLIT_MANAGED_MAC_SIGN_IDENTITY or install the Aglit Developer ID certificate.'
+    );
+  }
+  const entitlementsPath = path.join(DESKTOP_APP_DIR, 'entitlements.mac.plist');
+  log(`Signing managed macOS bundle with "${identity}" for stable TCC identity...`);
+  run(
+    [
+      'codesign',
+      '--force',
+      '--deep',
+      '--options',
+      'runtime',
+      '--timestamp=none',
+      '--entitlements',
+      quote(entitlementsPath),
+      '--sign',
+      quote(identity),
+      quote(appPath),
+    ].join(' '),
+    { cwd: DESKTOP_APP_DIR, stdio: 'inherit' }
+  );
+  run(`codesign --verify --deep --strict --verbose=2 ${quote(appPath)}`, {
+    cwd: DESKTOP_APP_DIR,
+    stdio: 'inherit',
+  });
+  const signature = readManagedMacBundleSignature(appPath) ?? '';
+  if (/Signature=adhoc/i.test(signature) || !/TeamIdentifier=8DVJD3J343/.test(signature)) {
+    throw new Error(`Managed macOS bundle did not retain Developer ID signing:\n${signature}`);
+  }
+  return true;
+}
+
+function ensureManagedMacPayloadSignedForTcc(payloadsByPlatform) {
+  const macPayload = payloadsByPlatform?.mac;
+  if (macPayload?.signedForStableTcc) {
+    return payloadsByPlatform;
+  }
+  const sourceApp = normalizeOptionalString(macPayload?.sourceApp);
+  if (!sourceApp || !sourceApp.endsWith('.app') || !fs.existsSync(sourceApp)) {
+    return payloadsByPlatform;
+  }
+  const sourceStats = fs.statSync(sourceApp);
+  if (!sourceStats.isDirectory()) {
+    return payloadsByPlatform;
+  }
+
+  const signedForStableTcc = signManagedMacBundleForTcc(sourceApp);
+  if (!signedForStableTcc) {
+    return payloadsByPlatform;
+  }
+
+  macPayload.extraArgs = Array.from(
+    new Set([...(Array.isArray(macPayload.extraArgs) ? macPayload.extraArgs : []), '--no-sign'])
+  );
+  macPayload.signedForStableTcc = true;
+  return payloadsByPlatform;
+}
+
 function readDesktopPackageJson() {
   if (DESKTOP_PACKAGE_JSON_CACHE) {
     return DESKTOP_PACKAGE_JSON_CACHE;
@@ -1307,26 +1468,6 @@ function run(command, options = {}) {
     error(err.message);
     process.exit(1);
   }
-}
-
-function runAsync(command, options = {}) {
-  log(`Running: ${command}`);
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, {
-      cwd: options.cwd || process.cwd(),
-      env: options.env || process.env,
-      stdio: options.stdio || 'inherit',
-      shell: true,
-    });
-    child.on('error', reject);
-    child.on('exit', code => {
-      if (code === 0) {
-        resolve();
-      } else {
-        reject(new Error(`Command failed with exit code ${code}: ${command}`));
-      }
-    });
-  });
 }
 
 function terminateChildProcess(child) {
@@ -3611,8 +3752,11 @@ function buildManagedFastPathArtifacts({
 }
 
 function isManagedUnpackedRuntimeOnlyEligible(changedFiles) {
-  if (!Array.isArray(changedFiles) || changedFiles.length === 0) {
-    return false;
+  if (!Array.isArray(changedFiles)) {
+    return true;
+  }
+  if (changedFiles.length === 0) {
+    return true;
   }
   return isManagedFastPathEligible(changedFiles);
 }
@@ -4116,7 +4260,7 @@ function canReuseManagedFastPathArtifacts({ changedFiles, forceRebuild, skipInte
     return false;
   }
 
-  if (process.env.AGLIT_MANAGED_FAST_REUSE_BUILD !== '1') {
+  if (process.env.AGLIT_MANAGED_FAST_REUSE_BUILD === '0') {
     return false;
   }
   if (!Array.isArray(changedFiles)) {
@@ -4602,15 +4746,19 @@ async function prepareManagedMacFastPayload({
     version: getCurrentVersion(),
     checksCompletedAt: new Date().toISOString(),
   });
+  const signedForStableTcc = signManagedMacBundleForTcc(baseBundle.appPath);
   success(
     `Prepared managed macOS fast payload in ${((Date.now() - startedAt) / 1000).toFixed(1)}s (${patchMode})`
   );
 
   return {
     sourceApp: baseBundle.appPath,
-    mode: 'full',
+    mode: patchMode === 'unpacked-runtime-only' ? 'fast-patch' : 'full',
     patchMode,
-    extraArgs: [],
+    extraArgs: [
+      ...(patchMode === 'unpacked-runtime-only' ? ['--unpacked-runtime-only'] : []),
+      ...(signedForStableTcc ? ['--no-sign'] : []),
+    ],
   };
 }
 
@@ -5432,9 +5580,11 @@ async function prepareManagedFastPayloads({
   preferUnpackedRuntimeOnly = false,
   skipChecks = false,
 } = {}) {
+  const releaseDir = getReleaseDir();
   const env = {
     ...process.env,
     NODE_ENV: 'production',
+    AGLIT_RELEASE_DIR: releaseDir,
     APPLE_SKIP_NOTARIZE: '1',
     SKIP_CODE_SIGNING: '1',
     CSC_FOR_PULL_REQUEST: 'true',
@@ -5950,6 +6100,7 @@ async function packageManagedMacBundle({ changedFiles = null, managedPlainFiles 
   const env = {
     ...process.env,
     NODE_ENV: 'production',
+    AGLIT_RELEASE_DIR: releaseDir,
     APPLE_SKIP_NOTARIZE: '1',
     SKIP_CODE_SIGNING: '1',
     CSC_FOR_PULL_REQUEST: 'true',
@@ -5990,6 +6141,7 @@ async function packageManagedMacBundle({ changedFiles = null, managedPlainFiles 
     version: getCurrentVersion(),
     checksCompletedAt: new Date().toISOString(),
   });
+  const signedForStableTcc = signManagedMacBundleForTcc(appPath);
   success(
     `Managed macOS bundle packaged successfully in ${((Date.now() - packageStartMs) / 1000).toFixed(
       1
@@ -5999,6 +6151,7 @@ async function packageManagedMacBundle({ changedFiles = null, managedPlainFiles 
   return {
     releaseDir,
     appPath,
+    signedForStableTcc,
   };
 }
 
@@ -7205,6 +7358,10 @@ Version Types:
 		                  - Ignore any reusable managed bundle for the current commit and rebuild locally
 		  --managed-unpacked-runtime-only
 		                  - Fast managed rollout: reuse a bootstrap-capable baseline bundle and ship unpacked dist-electron only
+		  --managed-full-bundle
+		                  - Managed rollout: force full bundle staging instead of the managed fast-path
+		  --allow-unsupervised-cutover
+		                  - Managed macOS bootstrap only: permit legacy preflight + stop/start cutover when the guest has no supervisor yet
 		  --skip-public-api-remote-access-deploy
 		                  - Managed rollout only: do not deploy the public API remote-access bundle for stable /devices/... aliases
 		  --skip-managed-email-group-check
@@ -7271,6 +7428,8 @@ async function main() {
   const managedOs = managedOsIndex >= 0 ? normalizeOptionalString(args[managedOsIndex + 1]) : null;
   const forceRebuildManaged = args.includes('--force-rebuild-managed');
   const managedUnpackedRuntimeOnly = args.includes('--managed-unpacked-runtime-only');
+  const managedFullBundle = args.includes('--managed-full-bundle');
+  const allowManagedMacUnsupervisedCutover = args.includes('--allow-unsupervised-cutover');
   const skipPublicApiRemoteAccessDeploy =
     args.includes('--skip-public-api-remote-access-deploy') ||
     (process.env.AGLIT_SKIP_PUBLIC_API_REMOTE_ACCESS_DEPLOY || '').trim() === '1';
@@ -7305,6 +7464,14 @@ async function main() {
     error('--managed-unpacked-runtime-only requires --managed-rollout.');
     process.exit(1);
   }
+  if (managedFullBundle && !managedRollout) {
+    error('--managed-full-bundle requires --managed-rollout.');
+    process.exit(1);
+  }
+  if (managedFullBundle && managedUnpackedRuntimeOnly) {
+    error('Use only one of --managed-full-bundle or --managed-unpacked-runtime-only.');
+    process.exit(1);
+  }
   if (
     [managedHostId, managedDeviceId, managedTags.length > 0 ? 'tags' : null].filter(Boolean)
       .length > 1
@@ -7330,6 +7497,7 @@ async function main() {
       error('Run this script from the desktop-app package directory');
       process.exit(1);
     }
+    prepareDeployWorkspaceDirs();
 
     const version = getCurrentVersion();
     const releaseDir = getReleaseDir();
@@ -7416,6 +7584,7 @@ async function main() {
     error('Run this script from the desktop-app package directory');
     process.exit(1);
   }
+  prepareDeployWorkspaceDirs();
 
   if ((!buildOnly || runtimeAssetsOnly) && !isDryRun) {
     // Check if gh CLI is available
@@ -7534,12 +7703,14 @@ async function main() {
       });
 
       const useManagedFastPath =
-        (rolloutHosts.some(host => host.platform !== 'linux') &&
+        !managedFullBundle &&
+        ((rolloutHosts.some(host => host.platform !== 'linux') &&
           isManagedFastPathEligible(managedRolloutChangedFiles)) ||
-        (managedUnpackedRuntimeOnly &&
-          rolloutHosts.every(
-            host => host.platform === 'mac' || host.platform === 'win' || host.platform === 'linux'
-          ));
+          (managedUnpackedRuntimeOnly &&
+            rolloutHosts.every(
+              host =>
+                host.platform === 'mac' || host.platform === 'win' || host.platform === 'linux'
+            )));
 
       if (isDryRun) {
         if (useManagedFastPath) {
@@ -7617,7 +7788,7 @@ async function main() {
             mac: {
               sourceApp: managedBundle.appPath,
               mode: 'full',
-              extraArgs: [],
+              extraArgs: managedBundle.signedForStableTcc ? ['--no-sign'] : [],
             },
           };
         }
@@ -7626,6 +7797,17 @@ async function main() {
         payloadsByPlatform,
         rolloutHosts,
       });
+      payloadsByPlatform = ensureManagedMacPayloadSignedForTcc(payloadsByPlatform);
+      if (allowManagedMacUnsupervisedCutover && payloadsByPlatform.mac) {
+        payloadsByPlatform.mac.extraArgs = Array.from(
+          new Set([
+            ...(Array.isArray(payloadsByPlatform.mac.extraArgs)
+              ? payloadsByPlatform.mac.extraArgs
+              : []),
+            '--allow-unsupervised-cutover',
+          ])
+        );
+      }
 
       if (buildOnly) {
         const buildPaths = Object.entries(payloadsByPlatform)
@@ -7640,12 +7822,23 @@ async function main() {
         payloadsByPlatform,
         isDryRun: false,
       });
-      if (payloadsByPlatform.mac?.sourceApp && fs.existsSync(payloadsByPlatform.mac.sourceApp)) {
+      const shouldPublishManagedMacSecureFeed =
+        !managedUnpackedRuntimeOnly ||
+        (process.env.AGLIT_MANAGED_FAST_PUBLISH_SECURE_FEED || '').trim() === '1';
+      if (
+        shouldPublishManagedMacSecureFeed &&
+        payloadsByPlatform.mac?.sourceApp &&
+        fs.existsSync(payloadsByPlatform.mac.sourceApp)
+      ) {
         await publishManagedMacSecureReleaseFeed({
           appPath: payloadsByPlatform.mac.sourceApp,
           releaseDir: getReleaseDir(),
           version: getCurrentVersion(),
         });
+      } else if (payloadsByPlatform.mac?.sourceApp && !shouldPublishManagedMacSecureFeed) {
+        log(
+          'Skipping managed macOS secure update feed publish for fast runtime-only rollout. Set AGLIT_MANAGED_FAST_PUBLISH_SECURE_FEED=1 to publish it.'
+        );
       }
       const managedRegistryChanged =
         Array.isArray(managedRolloutChangedFiles) &&

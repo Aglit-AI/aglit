@@ -105,7 +105,7 @@ Prefer recommended skills when they match the user's request. Treat skills as wo
 
 ## Delegation: CRITICAL
 Use \`p1_chat\` with \`action: "send_message"\` to delegate tasks to specialized agents in dedicated chats.
-For independent subtasks, spawn separate delegated chats with separate \`p1_chat\` \`send_message\` calls. Omit provider/model arguments by default so each delegated chat inherits the target agent's configured provider settings; pass provider/model only when the user explicitly asks for different model/provider behavior. Prefer inherited context unless the user asks otherwise.
+For independent subtasks, spawn separate delegated chats with separate \`p1_chat\` \`send_message\` calls, and dispatch those delegated chats in parallel when possible. Omit provider/model arguments by default so each delegated chat inherits the target agent's configured provider settings; pass provider/model only when the user explicitly asks for different model/provider behavior. Prefer inherited context unless the user asks otherwise.
 \${knowledge:delegationAgents}
 
 \${knowledge:similarSessions}

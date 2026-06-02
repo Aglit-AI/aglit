@@ -409,8 +409,8 @@ export class DesktopService {
   ): number {
     const requestedIntervalMs =
       this.streamCaptureIntervals.get(key) ?? DesktopService.STREAM_CAPTURE_INTERVAL_MS;
-    // For interactive WebRTC, screenshots only refresh the thumbnail/last-frame
-    // audit surface. Keep them cold so the native media track remains the live path.
+    // WebRTC streams should not normally run the frame loop at all. Keep this
+    // defensive interval cold for stale pre-existing loops during hot reload.
     if (streamTransport === 'webrtc' && this.interactiveStreams.has(key)) {
       return Math.max(
         DesktopService.INTERACTIVE_WEBRTC_THUMBNAIL_CAPTURE_INTERVAL_MS,
@@ -1522,6 +1522,9 @@ export class DesktopService {
 
       const streamType: VisualDesktopStreamType = target.type === 'app' ? 'app' : 'desktop';
       const label = this.desktopStreamLabels.get(key) || (streamType === 'app' ? 'App' : 'Desktop');
+      if (this.desktopStreamTransportModes.get(key) === 'webrtc') {
+        continue;
+      }
 
       void this.startDesktopStreamCaptureLoop({
         agentId,
@@ -1641,51 +1644,24 @@ export class DesktopService {
           await this.refreshAppCaptureTargetMetadata(captureTarget, { force: true });
         }
 
-        // Stop any existing loop before changing transport. WebRTC keeps a cold
-        // persisted snapshot loop for thumbnails/last-frame audit only; live
-        // playback must stay on the native WebRTC media track.
+        // Stop any existing frame loop before changing transport. WebRTC live
+        // playback must stay on the native media track; tool actions are
+        // responsible for explicit before/after screenshot proof.
         const stopCaptureStartedAt = Date.now();
         await this.stopDesktopCaptureForStream(key);
         const stopDesktopCaptureMs = Date.now() - stopCaptureStartedAt;
 
-        if (requestedTransport === 'webrtc') {
-          void this.captureFrameForTarget({
+        const startFrameCaptureStartedAt = Date.now();
+        if (requestedTransport !== 'webrtc') {
+          void this.startDesktopStreamCaptureLoop({
             agentId,
             sessionId,
             streamId,
             streamType,
             label,
-            captureTarget,
-            streamTransport: 'webrtc',
-            metadata:
-              captureTarget.type === 'display'
-                ? {
-                    displayId: captureTarget.displayId,
-                    captureSource: 'webrtc_preview_seed',
-                  }
-                : {
-                    appId: captureTarget.appId,
-                    windowId: captureTarget.windowId,
-                    appName: captureTarget.appName,
-                    captureSource: 'webrtc_preview_seed',
-                  },
-          }).catch(error => {
-            console.warn(
-              `⚠️ [DesktopService] Failed to seed WebRTC preview frame for ${streamId}:`,
-              error
-            );
           });
         }
-
-        const restartFallbackCaptureStartedAt = Date.now();
-        void this.startDesktopStreamCaptureLoop({
-          agentId,
-          sessionId,
-          streamId,
-          streamType,
-          label,
-        });
-        const restartFallbackCaptureKickoffMs = Date.now() - restartFallbackCaptureStartedAt;
+        const startFrameCaptureKickoffMs = Date.now() - startFrameCaptureStartedAt;
 
         // Enable interactive mode for faster frame broadcasts
         this.liveStreamControllerService!.setInteractiveMode(agentId, sessionId, streamId, true);
@@ -1698,7 +1674,7 @@ export class DesktopService {
           requestedTransport,
           ensureDesktopStreamMs,
           stopDesktopCaptureMs,
-          restartFallbackCaptureKickoffMs,
+          startFrameCaptureKickoffMs,
           totalMs: Date.now() - startedAt,
         });
 

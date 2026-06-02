@@ -14,6 +14,7 @@ import {
   summarizeWebRtcIceCandidate,
   summarizeWebRtcIceServers,
   summarizeWebRtcSelectedCandidatePairs,
+  waitForIceGatheringComplete,
 } from './live-stream/webRtcLiveStreamShared';
 
 type RemoteDesktopWebRtcRequest = {
@@ -165,6 +166,7 @@ const WEBRTC_TYPE_BATCH_DELAY_MS = 24;
 const WEBRTC_SCROLL_BATCH_DELAY_MS = 16;
 const WEBRTC_HOST_PERF_LOG_INTERVAL_MS = 5_000;
 const WEBRTC_MOVE_INPUT_PERF_LOG_INTERVAL_MS = 1_000;
+const WEBRTC_HOST_ICE_GATHERING_TIMEOUT_MS = 4_000;
 
 const getFiniteNumber = (value: unknown): number | undefined =>
   typeof value === 'number' && Number.isFinite(value) ? value : undefined;
@@ -363,8 +365,14 @@ const applyDesktopVideoSenderQualityProfile = (peer: RTCPeerConnection): void =>
       Array.isArray(parameters.encodings) && parameters.encodings.length > 0
         ? parameters.encodings.map(encoding => ({
             ...encoding,
-            maxBitrate: Math.max(encoding.maxBitrate ?? 0, DESKTOP_WEBRTC_MAX_BITRATE_BPS),
-            maxFramerate: Math.max(encoding.maxFramerate ?? 0, DESKTOP_WEBRTC_TARGET_FPS),
+            maxBitrate: Math.min(
+              encoding.maxBitrate ?? DESKTOP_WEBRTC_MAX_BITRATE_BPS,
+              DESKTOP_WEBRTC_MAX_BITRATE_BPS
+            ),
+            maxFramerate: Math.min(
+              encoding.maxFramerate ?? DESKTOP_WEBRTC_TARGET_FPS,
+              DESKTOP_WEBRTC_TARGET_FPS
+            ),
             scaleResolutionDownBy: 1,
           }))
         : [
@@ -1181,14 +1189,13 @@ export function RemoteDesktopWebRtcHostProvider({
       const activeAgentId =
         typeof request.agentId === 'string' && request.agentId.trim().length > 0
           ? request.agentId.trim()
-          : null;
-      if (!activeAgentId) {
-        console.warn('[RemoteDesktopWebRtcHost] Ignoring WebRTC request without agentId', {
+          : 'root-agent';
+      if (activeAgentId === 'root-agent' && !request.agentId) {
+        console.warn('[RemoteDesktopWebRtcHost] Starting WebRTC host without explicit agentId', {
           sessionId: currentSessionId,
           webrtcSessionId: request.webrtcSessionId,
           streamId: request.streamId,
         });
-        return false;
       }
       const hostToken = hostTokenRef.current + 1;
       hostTokenRef.current = hostToken;
@@ -1865,6 +1872,12 @@ export function RemoteDesktopWebRtcHostProvider({
                 const answerStartedAt = Date.now();
                 const answer = await peer.createAnswer();
                 await peer.setLocalDescription(answer);
+                await waitForIceGatheringComplete(peer, {
+                  timeoutMs: WEBRTC_HOST_ICE_GATHERING_TIMEOUT_MS,
+                  sessionId: currentSessionId,
+                  streamId: request.streamId,
+                  webrtcSessionId: request.webrtcSessionId,
+                });
                 const answerSdp = peer.localDescription?.sdp ?? answer.sdp ?? '';
                 if (canUseElectronWebRtcSignalingBridge()) {
                   const electronInvoke = getElectronInvoke();

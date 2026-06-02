@@ -86,6 +86,7 @@ interface SessionStreamingState {
  * Convert SSE manager ActiveSession to store ActiveSessionEntry.
  */
 const toActiveSessionEntry = (session: ActiveSession): ActiveSessionEntry => {
+  const isStopped = session.status === 'stopped' || session.status === 'ended';
   return {
     startedAt: session.startTime,
     agentId: session.agentId,
@@ -100,12 +101,12 @@ const toActiveSessionEntry = (session: ActiveSession): ActiveSessionEntry => {
     streamingOutput: null,
     streamingUpdatedAt: session.lastActivity,
     // Use messageStreamActive + toolExecutionActive to track actual activity
-    isStreaming: Boolean(session.messageStreamActive || session.toolExecutionActive),
+    isStreaming: !isStopped && Boolean(session.messageStreamActive || session.toolExecutionActive),
     // Use hasPendingApproval from backend SSE data
-    hasPendingApproval: session.hasPendingApproval ?? false,
+    hasPendingApproval: !isStopped && (session.hasPendingApproval ?? false),
     prewarm: session.prewarm ?? false,
-    awaitingUserMessage: session.awaitingUserMessage ?? false,
-    pausedAction: session.pausedAction ?? null,
+    awaitingUserMessage: !isStopped && (session.awaitingUserMessage ?? false),
+    pausedAction: isStopped ? null : (session.pausedAction ?? null),
   };
 };
 
@@ -321,10 +322,19 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
           // 2) SSE has a stale inactive snapshot older than local activity.
           const isLocalRecent =
             localEntry.lastActivity && Date.now() - localEntry.lastActivity < 30000;
-          const isLocalActive = localEntry.status === 'active' || localEntry.hasPendingApproval;
+          const localHasActiveSignals =
+            localEntry.isStreaming === true ||
+            localEntry.hasPendingApproval === true ||
+            localEntry.pausedAction != null;
+          const isLocalActive = localEntry.status === 'active' && localHasActiveSignals;
           const isSseMissing = !sseEntry;
+          const isSseStoppedOrEnded =
+            sseEntry?.status === 'stopped' || sseEntry?.status === 'ended';
           const isSseActive =
-            !!sseEntry && (sseEntry.status === 'active' || sseEntry.hasPendingApproval);
+            !!sseEntry &&
+            (sseEntry.isStreaming === true ||
+              sseEntry.hasPendingApproval === true ||
+              sseEntry.pausedAction != null);
           const localLastActivity = localEntry.lastActivity ?? 0;
           const sseLastActivity = sseEntry?.lastActivity ?? 0;
           const isSseStaleInactive =
@@ -334,6 +344,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
             isLocalActive &&
             isLocalRecent &&
             !nextEnded[sessionId] &&
+            !isSseStoppedOrEnded &&
             (isSseMissing || isSseStaleInactive)
           ) {
             mergedActiveSessions[sessionId] = localEntry;

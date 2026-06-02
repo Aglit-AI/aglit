@@ -631,14 +631,18 @@ export class ChatHistoryService {
 
     // Scan all sessions and group same-session records across participating agents.
     const startScan = Date.now();
+    const spawnedSubsessionChildSessionIds =
+      await this.collectSpawnedSubsessionChildSessionIds(includeHidden);
     const sessionMetadataGroups = (
       await this.collectRecentSessionMetadataGroups(agentId, includeHidden)
-    ).filter(metadataGroup =>
-      this.matchesRecentMetadataFilters(metadataGroup, {
-        workspaceId: normalizedWorkspaceId,
-        apiKeyFilter: normalizedRemoteAuthApiKey,
-        userEmailFilter: normalizedRemoteAuthUserEmail,
-      })
+    ).filter(
+      metadataGroup =>
+        !this.isSpawnedSubsessionMetadataGroup(metadataGroup, spawnedSubsessionChildSessionIds) &&
+        this.matchesRecentMetadataFilters(metadataGroup, {
+          workspaceId: normalizedWorkspaceId,
+          apiKeyFilter: normalizedRemoteAuthApiKey,
+          userEmailFilter: normalizedRemoteAuthUserEmail,
+        })
     );
     const scanTime = Date.now() - startScan;
 
@@ -901,6 +905,57 @@ export class ChatHistoryService {
     }
 
     return Array.from(metadataGroups.values());
+  }
+
+  private async collectSpawnedSubsessionChildSessionIds(
+    includeHidden: boolean
+  ): Promise<Set<string>> {
+    const childSessionIds = new Set<string>();
+    const visitedSessionPaths = new Set<string>();
+    const allMetadata = await this.scanAllSessions(undefined, includeHidden, {
+      lightweight: true,
+    });
+
+    for (const metadata of allMetadata) {
+      if (visitedSessionPaths.has(metadata.sessionPath)) {
+        continue;
+      }
+      visitedSessionPaths.add(metadata.sessionPath);
+      for (const entry of this.readSessionTimelineEntries(metadata.sessionPath)) {
+        if (entry.role !== 'tool') {
+          continue;
+        }
+        const toolName = pickNonEmptyString(entry.tool_name, entry.toolName);
+        if (toolName !== 'p1_chat') {
+          continue;
+        }
+        const args = asRecord(entry.arguments);
+        const entryMetadata = asRecord(entry.metadata);
+        const spawned = asRecord(entryMetadata?.spawnedSubsession);
+        const action = pickNonEmptyString(args?.action, entryMetadata?.action)?.toLowerCase();
+        const childSessionId = pickNonEmptyString(
+          entryMetadata?.childSessionId,
+          spawned?.childSessionId
+        );
+        if (
+          !childSessionId ||
+          childSessionId === metadata.sessionId ||
+          (action && action !== 'send_message' && action !== 'send_messages')
+        ) {
+          continue;
+        }
+        childSessionIds.add(childSessionId);
+      }
+    }
+
+    return childSessionIds;
+  }
+
+  private isSpawnedSubsessionMetadataGroup(
+    metadataGroup: RecentSessionMetadata[],
+    spawnedSubsessionChildSessionIds: Set<string>
+  ): boolean {
+    return metadataGroup.some(metadata => spawnedSubsessionChildSessionIds.has(metadata.sessionId));
   }
 
   private hasRealUserMessageForRecents(conversation: SessionConversation): boolean {

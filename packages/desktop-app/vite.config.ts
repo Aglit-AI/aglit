@@ -138,6 +138,18 @@ export default defineConfig(async ({ mode, command }) => {
           // Ignore types package dist folder to prevent full reloads on build
           // (we resolve to source via aliases, so dist changes are irrelevant)
           '**/packages/types/dist/**',
+          '**/.deploy-state/**',
+          '**/.deploy-locks/**',
+          '**/.deploy-logs/**',
+          '**/release/**',
+          '**/packages/default-workspace/dist/**',
+          '**/packages/public-api/remote-access-dist/**',
+          '**/.wrangler/**',
+          '**/*.app/**',
+          '**/*.tvm',
+          '**/*.tvm.part',
+          '**/*.tvm.chunk',
+          '**/*.zip.parts/**',
         ],
       },
       fs: {

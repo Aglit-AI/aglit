@@ -13,6 +13,8 @@ const publicApiClientGeneratedOutputPath = path.join(
   'packages/public-api-client/src/generated-routes.ts'
 );
 const publicApiClientIndexPath = path.join(rootDir, 'packages/public-api-client/src/index.ts');
+const PUBLIC_API_HTTP_METHODS = ['get', 'head', 'post', 'put', 'patch', 'delete'];
+const PUBLIC_API_HTTP_METHOD_TYPE = "'GET' | 'HEAD' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'";
 
 const PUBLIC_API_CLIENT_INDEX_HEADER = `/**
  * AUTO-GENERATION NOTICE
@@ -220,7 +222,7 @@ function buildRouteDefinitions(spec) {
   const routes = [];
   for (const [openApiPath, pathItem] of Object.entries(spec.paths || {})) {
     const methods = Object.keys(pathItem || {})
-      .filter(key => ['get', 'post', 'put', 'patch', 'delete'].includes(key))
+      .filter(key => PUBLIC_API_HTTP_METHODS.includes(key))
       .map(key => key.toUpperCase())
       .sort();
     if (!methods.length) {
@@ -351,7 +353,7 @@ export type PublicApiSchemaRouteDefinition = {
   externalPath: string;
   clientPath: string;
   target: 'api' | 'root';
-  methods: Array<'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'>;
+  methods: Array<${PUBLIC_API_HTTP_METHOD_TYPE}>;
   description: string;
 };
 
@@ -397,8 +399,12 @@ ${clientRouteTypeMetadata
     const outputTypes = route.operations.map(operation => {
       return operation.responseType || 'unknown';
     });
-    const inputType = inputTypes.length === 1 ? inputTypes[0] : inputTypes.join(' | ');
-    const outputType = outputTypes.length === 1 ? outputTypes[0] : outputTypes.join(' | ');
+    const uniqueInputTypes = Array.from(new Set(inputTypes));
+    const uniqueOutputTypes = Array.from(new Set(outputTypes));
+    const inputType =
+      uniqueInputTypes.length === 1 ? uniqueInputTypes[0] : uniqueInputTypes.join(' | ');
+    const outputType =
+      uniqueOutputTypes.length === 1 ? uniqueOutputTypes[0] : uniqueOutputTypes.join(' | ');
     return `  '${route.clientPath}': {\n    input: ${inputType};\n    output: ${outputType};\n  };`;
   })
   .join('\n')}
@@ -406,8 +412,8 @@ ${clientRouteTypeMetadata
 
 export type GeneratedPublicApiRouteSpec = {
   pathTemplate: string;
-  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
-  methods: Array<'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'>;
+  method: ${PUBLIC_API_HTTP_METHOD_TYPE};
+  methods: Array<${PUBLIC_API_HTTP_METHOD_TYPE}>;
   target: 'api' | 'root';
   responseKind: 'json' | 'arrayBuffer' | 'text' | 'void';
 };

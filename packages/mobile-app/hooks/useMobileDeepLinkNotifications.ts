@@ -58,6 +58,11 @@ type MobileEncryptionKeysRecord = {
   serverPublicKeyBase64?: string | null;
 };
 
+type MobileRemoteSessionRecord = {
+  sessionToken?: string | null;
+  serverPublicKey?: string | null;
+};
+
 type SignedRequest = {
   headers: Record<string, string>;
   body: string;
@@ -105,6 +110,7 @@ type UseMobileDeepLinkNotificationsProps = {
   finalizeWithXAuthorizationCodeRef: MutableRefObject<((payload: any) => Promise<void>) | null>;
   setIsSigningIn: (value: boolean) => void;
   hasSession: boolean;
+  remoteAuthBootstrapReady: boolean;
   pendingDeepLinkRef: MutableRefObject<DeepLinkTarget>;
   encryptionKeysRef: MutableRefObject<MobileEncryptionKeysRecord | null>;
   encryptionKeysStorageKey: string;
@@ -126,6 +132,7 @@ type UseMobileDeepLinkNotificationsProps = {
     options?: { encrypt?: boolean }
   ) => SignedRequest;
   remoteSessionTokenRef: MutableRefObject<string | null>;
+  remoteSessionByDeviceRef: MutableRefObject<Record<string, MobileRemoteSessionRecord>>;
   remoteSessionTokenStorageKey: string;
   signingKeysRef: MutableRefObject<MobileSigningKeysRecord | null>;
   signingKeysStorageKey: string;
@@ -207,6 +214,7 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
     finalizeWithXAuthorizationCodeRef,
     setIsSigningIn,
     hasSession,
+    remoteAuthBootstrapReady,
     pendingDeepLinkRef,
     encryptionKeysRef,
     encryptionKeysStorageKey,
@@ -218,6 +226,7 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
     remoteAccessApiUrl,
     buildSignedRequest,
     remoteSessionTokenRef,
+    remoteSessionByDeviceRef,
     remoteSessionTokenStorageKey,
     signingKeysRef,
     signingKeysStorageKey,
@@ -239,6 +248,7 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
   const initialUrlResolvedRef = useRef(false);
   const initialUrlProbeTimeoutsRef = useRef<ReturnType<typeof setTimeout>[]>([]);
   const recentDeepLinkRef = useRef<{ url: string; handledAt: number } | null>(null);
+  const pendingDeepLinkReplayDiagnosticRef = useRef<string | null>(null);
 
   const resolveAgentTitle = useCallback(
     (agentId?: string | null) => {
@@ -307,9 +317,16 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
       }
 
       const agentId = target.agentId || rootAgentId;
-      const resolvedDeviceId = activeRemoteDeviceIdRef.current;
+      const resolvedDeviceId = target.deviceId || activeRemoteDeviceIdRef.current;
       if (!resolvedDeviceId) {
         return;
+      }
+      if (target.deviceId) {
+        setSelectedDeviceId(target.deviceId);
+        applyRemoteSessionForDevice(target.deviceId, { reloadWebView: false });
+      }
+      if (target.workspaceId) {
+        selectDeepLinkWorkspaceId(target.workspaceId);
       }
       const requestedMode = target.mode;
       const resolvedMode =
@@ -328,6 +345,7 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
         title: resolveAgentTitle(agentId),
         mode: resolvedMode,
         deviceId: resolvedDeviceId,
+        workspaceId: target.workspaceId ?? undefined,
       });
     },
     [
@@ -362,20 +380,72 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
     [encryptionKeysRef, remoteSessionTokenRef, signingKeysRef]
   );
 
+  const canOpenSessionWithoutPublicSession = useCallback(
+    (target: any) => {
+      if (target?.type !== 'session') {
+        return false;
+      }
+      if (
+        typeof target.loginToken === 'string' &&
+        target.loginToken.trim().length > 0 &&
+        typeof target.deviceId === 'string' &&
+        target.deviceId.trim().length > 0
+      ) {
+        return true;
+      }
+      const targetDeviceId =
+        typeof target.deviceId === 'string' && target.deviceId.trim().length > 0
+          ? target.deviceId.trim()
+          : null;
+      const activeRemoteDeviceId =
+        typeof activeRemoteDeviceIdRef.current === 'string' &&
+        activeRemoteDeviceIdRef.current.trim().length > 0
+          ? activeRemoteDeviceIdRef.current.trim()
+          : null;
+      const targetSessionToken = targetDeviceId
+        ? remoteSessionByDeviceRef.current[targetDeviceId]?.sessionToken
+        : null;
+      const targetServerPublicKey = targetDeviceId
+        ? remoteSessionByDeviceRef.current[targetDeviceId]?.serverPublicKey
+        : null;
+      const hasTargetDeviceSession =
+        typeof targetSessionToken === 'string' && targetSessionToken.trim().length > 0;
+      const hasTargetDeviceServerPublicKey =
+        typeof targetServerPublicKey === 'string' && targetServerPublicKey.trim().length > 0;
+      const hasCurrentServerPublicKey =
+        typeof encryptionKeysRef.current?.serverPublicKeyBase64 === 'string' &&
+        encryptionKeysRef.current.serverPublicKeyBase64.trim().length > 0;
+      const canUseActiveDeviceSession =
+        Boolean(activeRemoteDeviceId) &&
+        targetDeviceId === activeRemoteDeviceId &&
+        typeof remoteSessionTokenRef.current === 'string' &&
+        remoteSessionTokenRef.current.trim().length > 0 &&
+        hasCurrentServerPublicKey;
+      return Boolean(
+        targetDeviceId &&
+          ((hasTargetDeviceSession && hasTargetDeviceServerPublicKey) ||
+            canUseActiveDeviceSession) &&
+          signingKeysRef.current?.privateKeyBase64 &&
+          encryptionKeysRef.current?.privateKeyBase64
+      );
+    },
+    [
+      activeRemoteDeviceIdRef,
+      encryptionKeysRef,
+      remoteSessionByDeviceRef,
+      remoteSessionTokenRef,
+      signingKeysRef,
+    ]
+  );
+
   const canOpenDeepLinkWithoutPublicSession = useCallback(
     (target: any) => {
       if (canOpenRemoteSurfaceWithoutPublicSession(target)) {
         return true;
       }
-      return (
-        target?.type === 'session' &&
-        typeof target.loginToken === 'string' &&
-        target.loginToken.trim().length > 0 &&
-        typeof target.deviceId === 'string' &&
-        target.deviceId.trim().length > 0
-      );
+      return canOpenSessionWithoutPublicSession(target);
     },
-    [canOpenRemoteSurfaceWithoutPublicSession]
+    [canOpenRemoteSurfaceWithoutPublicSession, canOpenSessionWithoutPublicSession]
   );
 
   const readPendingXOAuthRequest = useCallback(async (): Promise<PendingXOAuthRequest | null> => {
@@ -803,20 +873,76 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
   );
 
   useEffect(() => {
-    if (
-      pendingDeepLinkRef.current &&
-      (hasSession || canOpenDeepLinkWithoutPublicSession(pendingDeepLinkRef.current))
-    ) {
-      const target = pendingDeepLinkRef.current;
-      pendingDeepLinkRef.current = null;
-      console.log('[DeepLink] Processing pending deep link after session ready:', target);
-      openDeepLinkTarget(target);
+    const target = pendingDeepLinkRef.current;
+    if (!target) {
+      return;
     }
+    if (!hasSession && !remoteAuthBootstrapReady) {
+      return;
+    }
+    if (!hasSession && !canOpenDeepLinkWithoutPublicSession(target)) {
+      if (target.type === 'start' || target.type === 'dashboard') {
+        return;
+      }
+      const targetDeviceId =
+        typeof (target as any).deviceId === 'string' && (target as any).deviceId.trim().length > 0
+          ? (target as any).deviceId.trim()
+          : null;
+      const activeRemoteDeviceId =
+        typeof activeRemoteDeviceIdRef.current === 'string' &&
+        activeRemoteDeviceIdRef.current.trim().length > 0
+          ? activeRemoteDeviceIdRef.current.trim()
+          : null;
+      const targetSessionToken = targetDeviceId
+        ? remoteSessionByDeviceRef.current[targetDeviceId]?.sessionToken
+        : null;
+      const targetServerPublicKey = targetDeviceId
+        ? remoteSessionByDeviceRef.current[targetDeviceId]?.serverPublicKey
+        : null;
+      const hasCurrentServerPublicKey =
+        typeof encryptionKeysRef.current?.serverPublicKeyBase64 === 'string' &&
+        encryptionKeysRef.current.serverPublicKeyBase64.trim().length > 0;
+      const diagnosticKey = JSON.stringify({
+        targetType: (target as any).type ?? null,
+        targetDeviceId,
+        activeRemoteDeviceId,
+        remoteAuthBootstrapReady,
+        hasTargetDeviceSession:
+          typeof targetSessionToken === 'string' && targetSessionToken.trim().length > 0,
+        hasTargetDeviceServerPublicKey:
+          typeof targetServerPublicKey === 'string' && targetServerPublicKey.trim().length > 0,
+        hasActiveRemoteSessionToken:
+          typeof remoteSessionTokenRef.current === 'string' &&
+          remoteSessionTokenRef.current.trim().length > 0,
+        hasActiveServerPublicKey: hasCurrentServerPublicKey,
+        hasSigningKey: Boolean(signingKeysRef.current?.privateKeyBase64),
+        hasEncryptionKey: Boolean(encryptionKeysRef.current?.privateKeyBase64),
+        remoteSessionDeviceCount: Object.keys(remoteSessionByDeviceRef.current ?? {}).length,
+      });
+      if (pendingDeepLinkReplayDiagnosticRef.current !== diagnosticKey) {
+        pendingDeepLinkReplayDiagnosticRef.current = diagnosticKey;
+        console.warn(
+          '[DeepLink] Pending deep link not replayable after remote bootstrap',
+          JSON.parse(diagnosticKey)
+        );
+      }
+      return;
+    }
+    pendingDeepLinkReplayDiagnosticRef.current = null;
+    pendingDeepLinkRef.current = null;
+    console.log('[DeepLink] Processing pending deep link after session ready:', target);
+    openDeepLinkTarget(target);
   }, [
     canOpenDeepLinkWithoutPublicSession,
+    activeRemoteDeviceIdRef,
+    encryptionKeysRef,
     hasSession,
     openDeepLinkTarget,
     pendingDeepLinkRef,
+    remoteAuthBootstrapReady,
+    remoteSessionByDeviceRef,
+    remoteSessionTokenRef,
+    signingKeysRef,
   ]);
 
   useEffect(() => {

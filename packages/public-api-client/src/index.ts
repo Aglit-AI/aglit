@@ -36,7 +36,7 @@ type MaybePromise<T> = T | Promise<T>;
 export type HeadersInput = HeadersInit | undefined;
 type QueryValue = string | number | boolean | null | undefined;
 type QueryRecord = Record<string, QueryValue | QueryValue[]>;
-type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+type HttpMethod = 'GET' | 'HEAD' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 type TargetKind = 'api' | 'root';
 type ResponseKind = 'json' | 'arrayBuffer' | 'text' | 'void';
 

@@ -8,7 +8,6 @@ import {
   ChevronDown,
   Globe2,
   Loader2,
-  Monitor,
   MousePointer2,
   RefreshCw,
 } from 'lucide-react';
@@ -505,34 +504,34 @@ export const AppControlPickerDialog = memo(function AppControlPickerDialog({
 
   const loadApplications = useCallback(async () => {
     try {
-      const nextApplications = await fetchApplicationsViaEndpoint();
+      const nextApplications = await fetchApplicationsViaDesktopTool();
       if (nextApplications.length > 0) {
         return { applications: nextApplications, error: null };
       }
-    } catch (endpointError) {
-      const loadFailureDetail = getReadablePickerError(endpointError, t('chat.failedToFetchApps'));
+    } catch (toolError) {
+      const loadFailureDetail = getReadablePickerError(toolError, t('chat.failedToFetchApps'));
       console.warn(
-        '[AppControlPickerDialog] Runtime app list endpoint failed, using desktop tool fallback:',
+        '[AppControlPickerDialog] Desktop tool app list failed, using runtime endpoint fallback:',
         loadFailureDetail
       );
       try {
-        const nextApplications = await fetchApplicationsViaDesktopTool();
+        const nextApplications = await fetchApplicationsViaEndpoint();
         return { applications: nextApplications, error: loadFailureDetail };
-      } catch (toolError) {
+      } catch (endpointError) {
         return {
           applications: [],
-          error: getReadablePickerError(toolError, loadFailureDetail),
+          error: getReadablePickerError(endpointError, loadFailureDetail),
         };
       }
     }
 
     try {
-      const nextApplications = await fetchApplicationsViaDesktopTool();
+      const nextApplications = await fetchApplicationsViaEndpoint();
       return { applications: nextApplications, error: null };
-    } catch (toolError) {
+    } catch (endpointError) {
       return {
         applications: [],
-        error: getReadablePickerError(toolError, t('chat.failedToFetchApps')),
+        error: getReadablePickerError(endpointError, t('chat.failedToFetchApps')),
       };
     }
   }, [fetchApplicationsViaDesktopTool, fetchApplicationsViaEndpoint, t]);
@@ -656,26 +655,6 @@ export const AppControlPickerDialog = memo(function AppControlPickerDialog({
             {error}
           </div>
         ) : null}
-
-        <button
-          type="button"
-          onClick={() => void handleSelect('desktop', { type: 'desktop' })}
-          disabled={selectingKey !== null}
-          className="flex w-full items-center gap-3 rounded-lg border border-slate-700/60 bg-slate-800/40 px-4 py-3 text-left transition-colors hover:bg-slate-700/40 disabled:opacity-50"
-        >
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-700/60">
-            {selectingKey === 'desktop' ? (
-              <Loader2 className="h-4 w-4 animate-spin text-sky-300" />
-            ) : (
-              <Monitor className="h-4 w-4 text-sky-300" />
-            )}
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-sm font-medium text-slate-100">Desktop</span>
-            <span className="block truncate text-xs text-slate-400">Full desktop control</span>
-          </span>
-          <MousePointer2 className="h-4 w-4 shrink-0 text-slate-400" />
-        </button>
 
         {loading && applications.length === 0 ? (
           <div className="flex items-center justify-center py-10">

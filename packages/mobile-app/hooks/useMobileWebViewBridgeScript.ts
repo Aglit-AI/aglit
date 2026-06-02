@@ -720,6 +720,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
                   ? performance.now()
                   : Date.now()) - aglitMobileBridgeBootStartedAt,
               title: typeof document.title === 'string' ? document.title : '',
+              href: typeof window.location.href === 'string' ? window.location.href : '',
               text: bodyText,
               hasMainDebug: Boolean(window.__AGLIT_MAIN_DEBUG__),
               mainDebug: window.__AGLIT_MAIN_DEBUG__ || null,
@@ -742,18 +743,37 @@ export function buildMobileWebViewBridgeScript(params: any): string {
           console.warn('aglit-mobile-bridge-document-state-error', postStateError);
         }
       };
-      setTimeout(postDocumentState, 250);
-      setTimeout(postDocumentState, 1000);
-      setTimeout(postDocumentState, 3000);
+      if (Array.isArray(window.__aglitMobileDocumentStateTimers)) {
+        window.__aglitMobileDocumentStateTimers.forEach(function(timerId) {
+          try {
+            clearTimeout(timerId);
+          } catch (timerError) {}
+        });
+      }
+      window.__aglitMobileDocumentStateTimers = [
+        setTimeout(postDocumentState, 250),
+        setTimeout(postDocumentState, 1000),
+        setTimeout(postDocumentState, 3000),
+      ];
       if (${JSON.stringify(surfaceMode === 'remote-surface' || surfaceMode === 'remote-control')}) {
+        if (window.__aglitMobileRemoteSurfaceDebugPostInterval) {
+          try {
+            clearInterval(window.__aglitMobileRemoteSurfaceDebugPostInterval);
+          } catch (intervalError) {}
+          window.__aglitMobileRemoteSurfaceDebugPostInterval = null;
+        }
         var remoteSurfaceDebugPostCount = 0;
         var remoteSurfaceDebugPostInterval = setInterval(function() {
           remoteSurfaceDebugPostCount += 1;
           postDocumentState();
           if (remoteSurfaceDebugPostCount >= 20) {
             clearInterval(remoteSurfaceDebugPostInterval);
+            if (window.__aglitMobileRemoteSurfaceDebugPostInterval === remoteSurfaceDebugPostInterval) {
+              window.__aglitMobileRemoteSurfaceDebugPostInterval = null;
+            }
           }
         }, 2000);
+        window.__aglitMobileRemoteSurfaceDebugPostInterval = remoteSurfaceDebugPostInterval;
       }
     } catch (error) {
       console.warn('aglit-mobile-bridge-document-state-setup-error', error);

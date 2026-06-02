@@ -9,8 +9,11 @@ export interface ActiveSession {
   title?: string;
   provider?: string;
   messageStreamActive?: boolean;
+  toolExecutionActive?: boolean;
   hasPendingApproval?: boolean;
   prewarm?: boolean;
+  awaitingUserMessage?: boolean;
+  pausedAction?: unknown;
 }
 
 type ConnectionListener = (
@@ -24,6 +27,7 @@ class MockSseSubscriptionManager {
   private connectionState: 'disconnected' | 'connecting' | 'connected' | 'reconnecting' =
     'disconnected';
   private recentlyEnded: Set<string> = new Set();
+  private localStoppedSessions: Set<string> = new Set();
 
   getSession(sessionId: string): ActiveSession | undefined {
     return this.sessions.get(sessionId);
@@ -31,10 +35,29 @@ class MockSseSubscriptionManager {
 
   markSessionStoppedLocally(sessionId: string, _options?: { suppressEnded?: boolean }): void {
     const session = this.sessions.get(sessionId);
+    this.localStoppedSessions.add(sessionId);
     if (session) {
       session.status = 'stopped';
+      session.messageStreamActive = false;
+      session.toolExecutionActive = false;
+      session.hasPendingApproval = false;
+      session.awaitingUserMessage = false;
+      session.pausedAction = null;
       this.notify();
     }
+  }
+
+  hasLocalStoppedSession(sessionId: string): boolean {
+    return this.localStoppedSessions.has(sessionId);
+  }
+
+  clearLocalStoppedSession(sessionId: string): void {
+    this.localStoppedSessions.delete(sessionId);
+    const session = this.sessions.get(sessionId);
+    if (session) {
+      session.status = 'active';
+    }
+    this.notify();
   }
 
   getSessionsMap(): Record<string, ActiveSession> {

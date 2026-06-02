@@ -1,7 +1,7 @@
 /// <reference types="jest" />
 import { fireEvent, render, screen } from '@testing-library/react';
 
-import { getContainedMediaContentRect } from './mediaContentRect';
+import { getContainedMediaContentRect, getCoveredMediaContentRect } from './mediaContentRect';
 import { useVisualStreamInteraction } from './useVisualStreamInteraction';
 
 const executeToolMock = jest.fn();
@@ -96,6 +96,20 @@ const DirectInputHarness = ({
         }
       >
         Direct drag
+      </button>
+      <button
+        type="button"
+        onClick={() =>
+          void interaction.scroll({
+            deltaX: 0,
+            deltaY: 180,
+            x: 100,
+            y: 120,
+            coordinateSystem: 'display',
+          })
+        }
+      >
+        Direct scroll
       </button>
     </>
   );
@@ -241,6 +255,37 @@ describe('useVisualStreamInteraction', () => {
       })
     );
   });
+
+  it('sends desktop display-coordinate scroll origins over the volatile WebRTC channel', async () => {
+    const sendVolatile = jest.fn(() => true);
+    render(
+      <DirectInputHarness
+        directInputTransport={{
+          isReady: () => true,
+          sendReliable: jest.fn(() => true),
+          sendVolatile,
+        }}
+      />
+    );
+
+    fireEvent.click(screen.getByText('Direct scroll'));
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    expect(sendVolatile).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'scroll',
+        deltaX: 0,
+        deltaY: 180,
+        x: 100,
+        y: 120,
+        coordinateSystem: 'display',
+        target: expect.objectContaining({
+          streamType: 'desktop',
+          displayId: 2,
+        }),
+      })
+    );
+  });
 });
 
 describe('getContainedMediaContentRect', () => {
@@ -280,5 +325,45 @@ describe('getContainedMediaContentRect', () => {
     expect(rect.top).toBe(450);
     expect(rect.width).toBe(600);
     expect(rect.height).toBe(300);
+  });
+});
+
+describe('getCoveredMediaContentRect', () => {
+  it('extends vertically for covered wide mobile video', () => {
+    const rect = getCoveredMediaContentRect(
+      {
+        left: 0,
+        top: 0,
+        right: 1200,
+        bottom: 600,
+        width: 1200,
+        height: 600,
+      },
+      { width: 800, height: 600 }
+    );
+
+    expect(rect.left).toBe(0);
+    expect(rect.top).toBe(-150);
+    expect(rect.width).toBe(1200);
+    expect(rect.height).toBe(900);
+  });
+
+  it('extends horizontally for covered tall mobile video', () => {
+    const rect = getCoveredMediaContentRect(
+      {
+        left: 0,
+        top: 0,
+        right: 600,
+        bottom: 1200,
+        width: 600,
+        height: 1200,
+      },
+      { width: 600, height: 300 }
+    );
+
+    expect(rect.left).toBe(-900);
+    expect(rect.top).toBe(0);
+    expect(rect.width).toBe(2400);
+    expect(rect.height).toBe(1200);
   });
 });

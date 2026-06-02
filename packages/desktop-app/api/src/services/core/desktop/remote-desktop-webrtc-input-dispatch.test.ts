@@ -300,6 +300,49 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
     );
   });
 
+  it('resolves macOS desktop WebRTC scroll origins before direct dispatch', async () => {
+    setProcessPlatform('darwin');
+    const browserService = {};
+    const desktopService = {
+      getDisplays: jest.fn(async () => [
+        {
+          id: '1',
+          bounds: { x: 100, y: 50, width: 1440, height: 900 },
+        },
+      ]),
+    };
+
+    (container.resolve as jest.Mock).mockImplementation((token: unknown) => {
+      if (token === BrowserService) {
+        return browserService;
+      }
+      if (token === DesktopService) {
+        return desktopService;
+      }
+      throw new Error(`Unexpected resolve token: ${String(token)}`);
+    });
+
+    const handled = await tryDispatchDirectDesktopWebRtcInput('session-1', {
+      type: 'scroll',
+      target: {
+        streamType: 'desktop',
+        displayId: 1,
+      },
+      x: 10,
+      y: 20,
+      deltaX: 0,
+      deltaY: 180,
+      coordinateSystem: 'display',
+    });
+
+    expect(handled).toBe(true);
+    expect(dispatchMacWebRtcInput).toHaveBeenCalledWith(
+      { type: 'scroll', deltaX: 0, deltaY: 180, x: 110, y: 70 },
+      undefined,
+      { waitForResponse: false }
+    );
+  });
+
   it('buffers and flushes persisted user actions to the session user-actions file', async () => {
     jest.useRealTimers();
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-webrtc-user-actions-'));

@@ -121,10 +121,14 @@ export function useMobileBootstrapAndWebViewRuntime(props: any) {
   const syncMountedWebViewBridgeStateRef = useRef<(reason: string) => boolean>(() => false);
 
   const markPublicAuthInactive = useCallback(
-    (reason: string) => {
+    (reason: string, options?: { preserveChatSurface?: boolean }) => {
       setHasSession(false);
       setAuthError(null);
       setIsRestoringSession(false);
+      if (options?.preserveChatSurface) {
+        console.warn('[auth] Public auth inactive; preserving mobile chat surface', { reason });
+        return;
+      }
       setChatReady(false);
       if (typeof closeChatModal === 'function') {
         closeChatModal();
@@ -754,7 +758,7 @@ true;
           refreshTokenRef.current = null;
           await SecureStore.deleteItemAsync(refreshTokenStorageKey);
         }
-        if (storedRefreshToken && storedProviderUsesOAuthRefresh) {
+        if (storedRefreshToken && storedProviderUsesOAuthRefresh && !canRestoreCookieBackedSession) {
           refreshTokenRef.current = storedRefreshToken;
           setHasSession(true);
           setAuthError(null);
@@ -867,10 +871,14 @@ true;
                 console.warn(
                   `[auth] /users/me bootstrap probe returned ${response.status}; preserving locally restored remote session state without marking public auth as active`
                 );
-                markPublicAuthInactive(`bootstrap_probe_rejected:${response.status}`);
+                markPublicAuthInactive(`bootstrap_probe_rejected:${response.status}`, {
+                  preserveChatSurface: true,
+                });
                 return;
               }
-              markPublicAuthInactive(`bootstrap_probe_rejected:${response.status}`);
+              markPublicAuthInactive(`bootstrap_probe_rejected:${response.status}`, {
+                preserveChatSurface: true,
+              });
             }
           } catch (error) {
             console.warn('[auth] Failed cookie-backed bootstrap probe:', error);
@@ -878,10 +886,14 @@ true;
               console.warn(
                 '[auth] Preserving locally restored remote session state after bootstrap probe failure without marking public auth as active'
               );
-              markPublicAuthInactive('bootstrap_probe_failed_with_recoverable_remote_state');
+              markPublicAuthInactive('bootstrap_probe_failed_with_recoverable_remote_state', {
+                preserveChatSurface: true,
+              });
               return;
             }
-            markPublicAuthInactive('bootstrap_probe_failed');
+            markPublicAuthInactive('bootstrap_probe_failed', {
+              preserveChatSurface: true,
+            });
           }
         }
       } catch (error) {

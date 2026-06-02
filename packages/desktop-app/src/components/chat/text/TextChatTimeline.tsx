@@ -2055,6 +2055,33 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     }
     return collapseAssistantTimelineItems(items, session.toolExecutions ?? []);
   }, [items, session.toolExecutions]);
+  useEffect(() => {
+    if (
+      typeof window === 'undefined' ||
+      (!(window as Window & { __AGLIT_MOBILE_CLIENT__?: boolean }).__AGLIT_MOBILE_CLIENT__ &&
+        !(window as Window & { ReactNativeWebView?: unknown }).ReactNativeWebView)
+    ) {
+      return;
+    }
+    const container = scrollContainerRef.current;
+    console.log('[mobile-chat-debug] TextChatTimeline items', {
+      sessionId: session.id ?? sessionId,
+      rawItems: items.length,
+      displayItems: displayItems.length,
+      messageCount: session.messages?.length ?? 0,
+      toolExecutionCount: session.toolExecutions?.length ?? 0,
+      scrollTop: container?.scrollTop ?? null,
+      scrollHeight: container?.scrollHeight ?? null,
+      clientHeight: container?.clientHeight ?? null,
+    });
+  }, [
+    displayItems.length,
+    items.length,
+    session.id,
+    session.messages?.length,
+    session.toolExecutions?.length,
+    sessionId,
+  ]);
   const shouldVirtualizeTimeline = displayItems.length >= TIMELINE_VIRTUALIZATION_MIN_ITEMS;
   const isFinalizationApproval = useMemo(() => {
     if (!pendingToolApproval?.tool) {

@@ -867,6 +867,7 @@ export interface RemoteAppBootstrapState {
   onRemoteAccountLogout: (() => void | Promise<void>) | null;
   remoteHeaderDevices: RemoteHeaderDeviceOption[];
   remoteHeaderSelectedDeviceId: string | null;
+  onRefreshRemoteHeaderDevices: () => void | Promise<void>;
   onSelectRemoteHeaderDevice: (deviceId: string) => void;
   onDeleteRemoteHeaderDevice: (deviceId: string) => void | Promise<void>;
   onSelectRemoteHeaderWorkspace: (workspaceId: string) => void;
@@ -928,8 +929,15 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     deviceId: routeDeviceId,
     view: routeView,
   });
+  const isConcreteChatSessionWithoutWorkspace =
+    routeView === 'chat' &&
+    typeof requestedSessionId === 'string' &&
+    requestedSessionId.trim().length > 0 &&
+    !routeWorkspaceId;
   const workspaceReferenceId =
-    isCanonicalDeviceSurface && detectMobileEmbed() && !routeWorkspaceId
+    ((isCanonicalDeviceSurface || isConcreteChatSessionWithoutWorkspace) &&
+      detectMobileEmbed() &&
+      !routeWorkspaceId)
       ? null
       : (routeWorkspaceId ?? scopedWorkspaceIdFromAgent ?? remoteScopeWorkspaceId);
   const explicitRouteAgentId = normalizeExplicitNonRootAgentId(routeAgentId);
@@ -1369,7 +1377,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       return;
     }
 
-    if (!workspaceReferenceId && effectiveDeviceId) {
+    if (!workspaceReferenceId && effectiveDeviceId && !isConcreteChatSessionWithoutWorkspace) {
       const fallbackWorkspaceId = await loadFirstRemoteWorkspaceReferenceId(effectiveDeviceId);
       if (fallbackWorkspaceId) {
         const routeTarget = resolveLiveRemoteRouteTarget(bootstrapRouteTarget);
@@ -1422,7 +1430,12 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       }
     }
 
-    if (localRemoteDevHost && effectiveDeviceId && !workspaceReferenceId) {
+    if (
+      localRemoteDevHost &&
+      effectiveDeviceId &&
+      !workspaceReferenceId &&
+      !isConcreteChatSessionWithoutWorkspace
+    ) {
       const canonicalWorkspaceId = await loadFirstRemoteWorkspaceReferenceId(effectiveDeviceId);
       if (canonicalWorkspaceId) {
         const routeTarget = resolveLiveRemoteRouteTarget(bootstrapRouteTarget);
@@ -1449,6 +1462,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
 
     if (
       isMobileEmbed &&
+      !isConcreteChatSessionWithoutWorkspace &&
       mobileBridgeReady &&
       mobileAuthBootstrapReady &&
       hasMobileRemoteAuthMaterial() &&
@@ -1496,10 +1510,24 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       setIsInitializing(true);
       setRemoteRuntimeAuthReady(false);
       const runCheckAuthRequest = async (includeRemoteSessionToken: boolean) => {
+        const publicChatSessionId =
+          isConcreteChatSessionWithoutWorkspace &&
+          typeof requestedSessionId === 'string' &&
+          requestedSessionId.trim().length > 0
+            ? requestedSessionId.trim()
+            : null;
         const result = await checkRemoteSurfaceAuth({
           workspaceId: workspaceReferenceId,
           deviceId: effectiveDeviceId,
           includeRemoteSessionToken,
+          ...(publicChatSessionId
+            ? {
+                headers: {
+                  'x-aglit-public-chat-session': publicChatSessionId,
+                  'X-Aglit-Auth-Mode': 'session',
+                },
+              }
+            : {}),
         });
         return result;
       };
@@ -1879,6 +1907,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     showTwoFactorPage,
     workspaceReferenceId,
     isMobileEmbed,
+    isConcreteChatSessionWithoutWorkspace,
   ]);
 
   useEffect(() => {
@@ -2126,6 +2155,26 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     [remoteHeaderDevices, remoteHeaderSelectedDeviceId, replaceRoute, workspaceReferenceId]
   );
 
+  const refreshRemoteHeaderDevices = useCallback(async () => {
+    try {
+      const devicesResponse = await loadRemoteUserDeviceList(publicApiClient);
+      const userDevices = normalizeRemoteHeaderDevicesFromUserDeviceList(devicesResponse);
+      if (userDevices.length === 0) {
+        return;
+      }
+      setRemoteHeaderDevices(userDevices);
+      setRemoteHeaderSelectedDeviceId(current => {
+        if (current && userDevices.some(device => device.deviceId === current)) {
+          return current;
+        }
+        return userDevices[0]?.deviceId ?? current;
+      });
+      await refreshRemoteUserDeviceNames().catch(() => undefined);
+    } catch (error) {
+      console.warn('[RemoteSurface] Failed to refresh remote header devices', error);
+    }
+  }, [publicApiClient, refreshRemoteUserDeviceNames]);
+
   const handleRemoteHeaderDeviceDelete = useCallback(
     async (targetDeviceId: string) => {
       const normalized = targetDeviceId.trim();
@@ -2215,6 +2264,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       onRemoteAccountLogout: handleAccountLogout,
       remoteHeaderDevices: effectiveRemoteHeaderDevices,
       remoteHeaderSelectedDeviceId: effectiveRemoteHeaderSelectedDeviceId,
+      onRefreshRemoteHeaderDevices: refreshRemoteHeaderDevices,
       onSelectRemoteHeaderDevice: handleRemoteHeaderDeviceSelect,
       onDeleteRemoteHeaderDevice: handleRemoteHeaderDeviceDelete,
       onSelectRemoteHeaderWorkspace: handleRemoteHeaderWorkspaceSelect,
@@ -2238,6 +2288,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     handleRemoteHeaderDeviceDelete,
     handleRemoteHeaderDeviceSelect,
     handleRemoteHeaderWorkspaceSelect,
+    refreshRemoteHeaderDevices,
     handleTwoFactorComplete,
     hasOptimisticRemoteShellContext,
     initialView,
@@ -2261,6 +2312,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     onRemoteAccountLogout: handleAccountLogout,
     remoteHeaderDevices: effectiveRemoteHeaderDevices,
     remoteHeaderSelectedDeviceId: effectiveRemoteHeaderSelectedDeviceId,
+    onRefreshRemoteHeaderDevices: refreshRemoteHeaderDevices,
     onSelectRemoteHeaderDevice: handleRemoteHeaderDeviceSelect,
     onDeleteRemoteHeaderDevice: handleRemoteHeaderDeviceDelete,
     onSelectRemoteHeaderWorkspace: handleRemoteHeaderWorkspaceSelect,

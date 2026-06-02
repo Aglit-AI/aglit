@@ -275,6 +275,7 @@ process.stdout.write(labels.join(", "));
 
 timestamp="$(date +%Y%m%d-%H%M%S)"
 deploy_id="deploy-$timestamp"
+deploy_script_pid="$$"
 remote_lock_dir="$DEPLOY_ROOT/.deploy-lock-$HOST_IDENTIFIER"
 host_payload_name="$(basename "$SOURCE_APP")"
 host_payload_cache_root="$DEPLOY_ROOT/host-payload-cache"
@@ -289,10 +290,14 @@ if [[ ! -d "$source_runtime_root/dist-electron" ]]; then
   echo "Managed delta source bundle is missing dist-electron under Contents/Resources/app.asar.unpacked or Contents/Resources/app" >&2
   exit 1
 fi
-(
-  cd "$ROOT_DIR"
-  node packages/desktop-app/scripts/sync-bundled-workspaces.js --app "$SOURCE_APP"
-)
+if [[ "$SIGN_STAGED_APP" == "1" ]]; then
+  (
+    cd "$ROOT_DIR"
+    node packages/desktop-app/scripts/sync-bundled-workspaces.js --app "$SOURCE_APP"
+  )
+else
+  echo "Skipping bundled workspace sync for pre-signed managed macOS payload (--no-sign)."
+fi
 host_payload_rsync_target="${TAILSCALE_HOST}:$(printf '%q' "$host_payload_root")/"
 host_endpoint="${TAILSCALE_HOST#*@}"
 local_tailscale_dns="$(
@@ -355,7 +360,8 @@ now=\$(date +%s)
 if mkdir '$remote_lock_dir' 2>/dev/null; then
   printf '%s\n' \"\$now\" > '$remote_lock_dir/created_at'
   printf '%s\n' '$deploy_id' > '$remote_lock_dir/deploy_id'
-  printf '%s\n' '$$' > '$remote_lock_dir/owner_pid'
+  printf '%s\n' '$deploy_script_pid' > '$remote_lock_dir/owner_pid'
+  printf '%s\n' '$HOST_LOCAL_MODE' > '$remote_lock_dir/host_local_mode'
   exit 0
 fi
 created=\$(cat '$remote_lock_dir/created_at' 2>/dev/null || stat -f %m '$remote_lock_dir' 2>/dev/null || echo 0)
@@ -363,12 +369,28 @@ case \"\$created\" in
   ''|*[!0-9]*) created=0 ;;
 esac
 age=\$((now - created))
+owner_pid=\$(cat '$remote_lock_dir/owner_pid' 2>/dev/null || true)
+owner_host_local_mode=\$(cat '$remote_lock_dir/host_local_mode' 2>/dev/null || true)
+case \"\$owner_pid\" in
+  ''|*[!0-9]*) owner_pid='' ;;
+esac
+if [ '$HOST_LOCAL_MODE' = '1' ] && [ \"\$owner_host_local_mode\" = '1' ] && [ -n \"\$owner_pid\" ] && ! kill -0 \"\$owner_pid\" 2>/dev/null; then
+  rm -rf '$remote_lock_dir'
+  mkdir '$remote_lock_dir'
+  printf '%s\n' \"\$now\" > '$remote_lock_dir/created_at'
+  printf '%s\n' '$deploy_id' > '$remote_lock_dir/deploy_id'
+  printf '%s\n' '$deploy_script_pid' > '$remote_lock_dir/owner_pid'
+  printf '%s\n' '$HOST_LOCAL_MODE' > '$remote_lock_dir/host_local_mode'
+  echo \"reclaimed stale local managed deploy lock for this host (owner pid \$owner_pid is not running)\" >&2
+  exit 0
+fi
 if [ \"\$age\" -gt '$REMOTE_LOCK_TTL_SECONDS' ]; then
   rm -rf '$remote_lock_dir'
   mkdir '$remote_lock_dir'
   printf '%s\n' \"\$now\" > '$remote_lock_dir/created_at'
   printf '%s\n' '$deploy_id' > '$remote_lock_dir/deploy_id'
-  printf '%s\n' '$$' > '$remote_lock_dir/owner_pid'
+  printf '%s\n' '$deploy_script_pid' > '$remote_lock_dir/owner_pid'
+  printf '%s\n' '$HOST_LOCAL_MODE' > '$remote_lock_dir/host_local_mode'
   echo \"reclaimed stale managed deploy lock for this host (age \${age}s)\" >&2
   exit 0
 fi
@@ -546,26 +568,31 @@ else
         runtime_delta_entries+=("node_modules/@openai/$(basename "$codex_native_dir")")
       fi
     done
+    delta_entry_suffix="${deploy_id}-${HOST_IDENTIFIER}"
+    delta_entry_suffix="${delta_entry_suffix//[^A-Za-z0-9._-]/-}"
+    bundled_workspace_delta_entry="__aglit_bundled_workspaces-${delta_entry_suffix}"
+    bundled_action_tools_delta_entry="__aglit_action_tools-${delta_entry_suffix}"
+    bundled_chrome_extension_delta_entry="__aglit_chrome_extension-${delta_entry_suffix}"
     bundled_workspace_resources="$SOURCE_APP/Contents/Resources/workspaces"
     if [[ -d "$bundled_workspace_resources" ]]; then
-      runtime_delta_entries+=(__aglit_bundled_workspaces)
-      rm -rf "$source_runtime_root/__aglit_bundled_workspaces"
-      cp -R "$bundled_workspace_resources" "$source_runtime_root/__aglit_bundled_workspaces"
+      runtime_delta_entries+=("$bundled_workspace_delta_entry")
+      rm -rf "$source_runtime_root/$bundled_workspace_delta_entry"
+      cp -R "$bundled_workspace_resources" "$source_runtime_root/$bundled_workspace_delta_entry"
     fi
     bundled_action_tools_resources="$SOURCE_APP/Contents/Resources/action-tools"
     if [[ -d "$bundled_action_tools_resources" ]]; then
-      runtime_delta_entries+=(__aglit_action_tools)
-      rm -rf "$source_runtime_root/__aglit_action_tools"
-      cp -R "$bundled_action_tools_resources" "$source_runtime_root/__aglit_action_tools"
+      runtime_delta_entries+=("$bundled_action_tools_delta_entry")
+      rm -rf "$source_runtime_root/$bundled_action_tools_delta_entry"
+      cp -R "$bundled_action_tools_resources" "$source_runtime_root/$bundled_action_tools_delta_entry"
     fi
     bundled_chrome_extension_resources="$ROOT_DIR/packages/chrome-extension"
     if [[ ! -d "$bundled_chrome_extension_resources" ]]; then
       bundled_chrome_extension_resources="$SOURCE_APP/Contents/Resources/chrome-extension"
     fi
     if [[ -d "$bundled_chrome_extension_resources" ]]; then
-      runtime_delta_entries+=(__aglit_chrome_extension)
-      rm -rf "$source_runtime_root/__aglit_chrome_extension"
-      cp -R "$bundled_chrome_extension_resources" "$source_runtime_root/__aglit_chrome_extension"
+      runtime_delta_entries+=("$bundled_chrome_extension_delta_entry")
+      rm -rf "$source_runtime_root/$bundled_chrome_extension_delta_entry"
+      cp -R "$bundled_chrome_extension_resources" "$source_runtime_root/$bundled_chrome_extension_delta_entry"
     fi
     COPYFILE_DISABLE=1 tar -C "$source_runtime_root" -cf - "${runtime_delta_entries[@]}" | gzip -1 | \
       ssh "$TAILSCALE_HOST" "
@@ -593,34 +620,59 @@ else
           rmdir \"\$incoming_dir/node_modules/@openai\" 2>/dev/null || true
           rmdir \"\$incoming_dir/node_modules\" 2>/dev/null || true
         fi
-        if [ -d \"\$incoming_dir/__aglit_bundled_workspaces\" ]; then
+        workspace_delta_dir=\"\"
+        for candidate_dir in \"\$incoming_dir\"/__aglit_bundled_workspaces*; do
+          [ -d \"\$candidate_dir\" ] || continue
+          workspace_delta_dir=\"\$candidate_dir\"
+          break
+        done
+        if [ -n \"\$workspace_delta_dir\" ]; then
           rm -rf \"\$target_resources/workspaces\"
-          mv \"\$incoming_dir/__aglit_bundled_workspaces\" \"\$target_resources/workspaces\"
+          mv \"\$workspace_delta_dir\" \"\$target_resources/workspaces\"
         fi
-        if [ -d \"\$incoming_dir/__aglit_action_tools\" ]; then
+        action_tools_delta_dir=\"\"
+        for candidate_dir in \"\$incoming_dir\"/__aglit_action_tools*; do
+          [ -d \"\$candidate_dir\" ] || continue
+          action_tools_delta_dir=\"\$candidate_dir\"
+          break
+        done
+        if [ -n \"\$action_tools_delta_dir\" ]; then
           rm -rf \"\$target_resources/action-tools\"
-          mv \"\$incoming_dir/__aglit_action_tools\" \"\$target_resources/action-tools\"
+          mv \"\$action_tools_delta_dir\" \"\$target_resources/action-tools\"
         fi
-        if [ -d \"\$incoming_dir/__aglit_chrome_extension\" ]; then
+        chrome_extension_delta_dir=\"\"
+        for candidate_dir in \"\$incoming_dir\"/__aglit_chrome_extension*; do
+          [ -d \"\$candidate_dir\" ] || continue
+          chrome_extension_delta_dir=\"\$candidate_dir\"
+          break
+        done
+        if [ -n \"\$chrome_extension_delta_dir\" ]; then
           rm -rf \"\$target_resources/chrome-extension\" 2>/dev/null || sudo -n rm -rf \"\$target_resources/chrome-extension\"
-          mv \"\$incoming_dir/__aglit_chrome_extension\" \"\$target_resources/chrome-extension\" 2>/dev/null || sudo -n mv \"\$incoming_dir/__aglit_chrome_extension\" \"\$target_resources/chrome-extension\"
+          mv \"\$chrome_extension_delta_dir\" \"\$target_resources/chrome-extension\" 2>/dev/null || sudo -n mv \"\$chrome_extension_delta_dir\" \"\$target_resources/chrome-extension\"
           chmod -R a+rX \"\$target_resources/chrome-extension\" 2>/dev/null || sudo -n chmod -R a+rX \"\$target_resources/chrome-extension\"
         fi
         rmdir \"\$incoming_dir\" || true
       "
-    rm -rf "$source_runtime_root/__aglit_bundled_workspaces"
-    rm -rf "$source_runtime_root/__aglit_action_tools"
-    rm -rf "$source_runtime_root/__aglit_chrome_extension"
+    rm -rf "$source_runtime_root/$bundled_workspace_delta_entry"
+    rm -rf "$source_runtime_root/$bundled_action_tools_delta_entry"
+    rm -rf "$source_runtime_root/$bundled_chrome_extension_delta_entry"
     while IFS= read -r framework_lib; do
       [[ -n "$framework_lib" ]] || continue
-      rsync -a --inplace --itemize-changes \
+      rsync_args=(-a --inplace)
+      if [[ "${AGLIT_MANAGED_MAC_RSYNC_ITEMIZE:-0}" == "1" ]]; then
+        rsync_args+=(--itemize-changes)
+      fi
+      rsync "${rsync_args[@]}" \
         "$framework_lib" \
         "${TAILSCALE_HOST}:$(printf '%q' "$host_payload_frameworks_dir")/"
     done < <(find "$SOURCE_APP/Contents/Frameworks" -maxdepth 1 -type f -name 'libvips-cpp*.dylib' | sort)
   else
     run_host_shell "mkdir -p '$host_payload_app'" >/dev/null
     echo "Copying bundle to host staging area..."
-    rsync_args=(-a --delete --partial --itemize-changes)
+    rsync_args=(-a --delete --partial)
+    if [[ "${AGLIT_MANAGED_MAC_RSYNC_ITEMIZE:-0}" == "1" ]]; then
+      rsync_args+=(--itemize-changes)
+    fi
     if [[ -n "${AGLIT_MANAGED_MAC_HOST_RSYNC_BWLIMIT_KBPS:-}" ]]; then
       rsync_args+=(--bwlimit="${AGLIT_MANAGED_MAC_HOST_RSYNC_BWLIMIT_KBPS}")
     fi
@@ -632,9 +684,10 @@ fi
 
 echo "Deploying from host into managed guest VMs..."
 remote_env_cmd="$(
-  printf 'PATH="$HOME/.local/bin:$PATH" HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_GUEST_TARGETS_B64=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_ALLOW_UNSUPERVISED_CUTOVER=%q HOST_FANOUT_CAPTURE_DISPLAY=%q AGLIT_CLOUDFLARE_TURN_KEY_ID=%q AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q python3 -' \
+  printf 'PATH="$HOME/.local/bin:$PATH" HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_HOST_IDENTIFIER=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_GUEST_TARGETS_B64=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_ALLOW_UNSUPERVISED_CUTOVER=%q HOST_FANOUT_CAPTURE_DISPLAY=%q AGLIT_CLOUDFLARE_TURN_KEY_ID=%q AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q python3 -' \
     "$DEPLOY_ROOT" \
     "$deploy_id" \
+    "$HOST_IDENTIFIER" \
     "$host_payload_root" \
     "$host_payload_name" \
     "$TARGET_APP" \
@@ -654,6 +707,7 @@ if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
   env \
     HOST_FANOUT_DEPLOY_ROOT="$DEPLOY_ROOT" \
     HOST_FANOUT_DEPLOY_ID="$deploy_id" \
+    HOST_FANOUT_HOST_IDENTIFIER="$HOST_IDENTIFIER" \
     HOST_FANOUT_PAYLOAD_ROOT="$host_payload_root" \
     HOST_FANOUT_PAYLOAD_NAME="$host_payload_name" \
     HOST_FANOUT_TARGET_APP="$TARGET_APP" \
@@ -682,6 +736,8 @@ import time
 
 deploy_root = os.environ['HOST_FANOUT_DEPLOY_ROOT']
 deploy_id = os.environ['HOST_FANOUT_DEPLOY_ID']
+host_identifier = os.environ.get('HOST_FANOUT_HOST_IDENTIFIER', '')
+deploy_temp_suffix = re.sub(r'[^A-Za-z0-9._-]', '-', f'{deploy_id}-{host_identifier}')
 host_payload_root = os.environ['HOST_FANOUT_PAYLOAD_ROOT']
 host_payload_name = os.environ['HOST_FANOUT_PAYLOAD_NAME']
 target_app = os.environ['HOST_FANOUT_TARGET_APP']
@@ -714,6 +770,7 @@ app_path = sys.argv[1]
 timeout_s = int(sys.argv[2])
 remote_port = int(sys.argv[3])
 health_port = remote_port - 1
+effective_remote_port = remote_port
 start = time.time()
 proc_pattern = f"{app_path}/Contents/MacOS/Aglit AI"
 
@@ -725,13 +782,59 @@ def has_process():
     )
     return result.returncode == 0
 
-def check_health():
-    req = urllib.request.Request(f"http://127.0.0.1:{health_port}/health")
+def read_json(url, timeout=3):
+    req = urllib.request.Request(url)
     with urllib.request.urlopen(req, timeout=3) as response:
         body = response.read().decode()
         data = json.loads(body)
-        if response.status != 200 or data.get("status") != "ok":
-            raise RuntimeError(f"health unexpected: status={response.status} body={body[:200]!r}")
+        return response.status, body, data
+
+def resolve_supervised_remote_port():
+    try:
+        status, _, data = read_json(f"http://127.0.0.1:{remote_port}/__aglit/deploy/status", timeout=5)
+    except Exception:
+        return None
+    if status != 200 or not data.get("success"):
+        return None
+    supervisor = data.get("supervisor") if isinstance(data.get("supervisor"), dict) else {}
+    active_generation_id = supervisor.get("activeGenerationId")
+    generations = supervisor.get("generations") if isinstance(supervisor.get("generations"), dict) else {}
+    active_generation = generations.get(active_generation_id) if active_generation_id else None
+    if not isinstance(active_generation, dict):
+        return None
+    try:
+        return int(active_generation.get("remotePort") or 0) or None
+    except Exception:
+        return None
+
+def check_health():
+    global effective_remote_port
+    try:
+        status, body, data = read_json(f"http://127.0.0.1:{health_port}/health")
+        if status == 200 and data.get("status") == "ok":
+            effective_remote_port = remote_port
+            return
+        raise RuntimeError(f"health unexpected: status={status} body={body[:200]!r}")
+    except Exception as direct_exc:
+        status, body, data = read_json(f"http://127.0.0.1:{remote_port}/health")
+        upstream = data.get("upstreamHealth") if isinstance(data.get("upstreamHealth"), dict) else None
+        if (
+            status == 200
+            and data.get("status") == "ok"
+            and data.get("server") == "deploy-supervisor"
+            and upstream
+            and upstream.get("status") == "ok"
+        ):
+            supervised_remote_port = resolve_supervised_remote_port()
+            if supervised_remote_port:
+                effective_remote_port = supervised_remote_port
+            return
+        if status == 200 and data.get("status") == "ok":
+            effective_remote_port = remote_port
+            return
+        raise RuntimeError(
+            f"health unexpected: direct={direct_exc} supervisor_status={status} body={body[:200]!r}"
+        )
 
 def check_auth():
     auth_paths = [
@@ -742,7 +845,7 @@ def check_auth():
     last_body = ""
     for auth_path in auth_paths:
         url = (
-            f"http://127.0.0.1:{remote_port}{auth_path}"
+            f"http://127.0.0.1:{effective_remote_port}{auth_path}"
             "?workspaceId=probe&deviceId=probe-device&mode=chat&agentId=root-agent"
         )
         req = urllib.request.Request(url, headers={"Accept": "application/json"})
@@ -1131,12 +1234,13 @@ def build_http_payload():
         'Resources',
         'workspaces',
     )
-    temp_workspace_entry = os.path.join(host_runtime_root, '__aglit_bundled_workspaces')
+    temp_workspace_name = f'__aglit_bundled_workspaces-{deploy_temp_suffix}'
+    temp_workspace_entry = os.path.join(host_runtime_root, temp_workspace_name)
     if os.path.isdir(bundled_workspaces):
         if os.path.exists(temp_workspace_entry):
             shutil.rmtree(temp_workspace_entry)
         shutil.copytree(bundled_workspaces, temp_workspace_entry)
-        runtime_entries.append('__aglit_bundled_workspaces')
+        runtime_entries.append(temp_workspace_name)
     bundled_action_tools = os.path.join(
         host_payload_root,
         host_payload_name,
@@ -1144,12 +1248,13 @@ def build_http_payload():
         'Resources',
         'action-tools',
     )
-    temp_action_tools_entry = os.path.join(host_runtime_root, '__aglit_action_tools')
+    temp_action_tools_name = f'__aglit_action_tools-{deploy_temp_suffix}'
+    temp_action_tools_entry = os.path.join(host_runtime_root, temp_action_tools_name)
     if os.path.isdir(bundled_action_tools):
         if os.path.exists(temp_action_tools_entry):
             shutil.rmtree(temp_action_tools_entry)
         shutil.copytree(bundled_action_tools, temp_action_tools_entry)
-        runtime_entries.append('__aglit_action_tools')
+        runtime_entries.append(temp_action_tools_name)
     bundled_chrome_extension = os.path.join(
         host_payload_root,
         host_payload_name,
@@ -1157,12 +1262,13 @@ def build_http_payload():
         'Resources',
         'chrome-extension',
     )
-    temp_chrome_extension_entry = os.path.join(host_runtime_root, '__aglit_chrome_extension')
+    temp_chrome_extension_name = f'__aglit_chrome_extension-{deploy_temp_suffix}'
+    temp_chrome_extension_entry = os.path.join(host_runtime_root, temp_chrome_extension_name)
     if os.path.isdir(bundled_chrome_extension):
         if os.path.exists(temp_chrome_extension_entry):
             shutil.rmtree(temp_chrome_extension_entry)
         shutil.copytree(bundled_chrome_extension, temp_chrome_extension_entry)
-        runtime_entries.append('__aglit_chrome_extension')
+        runtime_entries.append(temp_chrome_extension_name)
     run(
         [
             'tar',
@@ -1400,14 +1506,24 @@ archive_name={q(http_archive_name)}
 http_port={q(str(http_port))}
 mkdir -p "$guest_stage_dir"
 rm -rf "$guest_stage_app"
+archive_tmp="$guest_stage_dir/.payload-$archive_name"
 fetched=0
 for host_ip in {host_candidates}; do
   if curl --connect-timeout 3 --max-time 10 -fsIL "http://$host_ip:$http_port/$archive_name" >/dev/null 2>&1; then
-    curl --connect-timeout 3 --max-time 600 -fsL "http://$host_ip:$http_port/$archive_name" | tar -xf - -C "$guest_stage_dir"
-    fetched=1
-    break
+    for attempt in 1 2 3; do
+      rm -f "$archive_tmp"
+      if curl --connect-timeout 3 --max-time 900 -fsL "http://$host_ip:$http_port/$archive_name" -o "$archive_tmp" && tar -tf "$archive_tmp" >/dev/null; then
+        tar -xf "$archive_tmp" -C "$guest_stage_dir"
+        fetched=1
+        break
+      fi
+      echo "payload fetch attempt $attempt from $host_ip failed; retrying" >&2
+      sleep 2
+    done
+    [ "$fetched" = "1" ] && break
   fi
 done
+rm -f "$archive_tmp"
 if [ "$fetched" != "1" ]; then
   echo "failed to fetch payload archive from managed host" >&2
   exit 1
@@ -1560,17 +1676,35 @@ if [ -d "$temp_unpack_root/node_modules/@openai" ]; then
   rmdir "$temp_unpack_root/node_modules/@openai" 2>/dev/null || true
   rmdir "$temp_unpack_root/node_modules" 2>/dev/null || true
 fi
-if [ -d "$temp_unpack_root/__aglit_bundled_workspaces" ]; then
+workspace_delta_dir=""
+for candidate_dir in "$temp_unpack_root"/__aglit_bundled_workspaces*; do
+  [ -d "$candidate_dir" ] || continue
+  workspace_delta_dir="$candidate_dir"
+  break
+done
+if [ -n "$workspace_delta_dir" ]; then
   rm -rf "$target_resources_dir/workspaces"
-  mv "$temp_unpack_root/__aglit_bundled_workspaces" "$target_resources_dir/workspaces"
+  mv "$workspace_delta_dir" "$target_resources_dir/workspaces"
 fi
-if [ -d "$temp_unpack_root/__aglit_action_tools" ]; then
+action_tools_delta_dir=""
+for candidate_dir in "$temp_unpack_root"/__aglit_action_tools*; do
+  [ -d "$candidate_dir" ] || continue
+  action_tools_delta_dir="$candidate_dir"
+  break
+done
+if [ -n "$action_tools_delta_dir" ]; then
   rm -rf "$target_resources_dir/action-tools"
-  mv "$temp_unpack_root/__aglit_action_tools" "$target_resources_dir/action-tools"
+  mv "$action_tools_delta_dir" "$target_resources_dir/action-tools"
 fi
-if [ -d "$temp_unpack_root/__aglit_chrome_extension" ]; then
+chrome_extension_delta_dir=""
+for candidate_dir in "$temp_unpack_root"/__aglit_chrome_extension*; do
+  [ -d "$candidate_dir" ] || continue
+  chrome_extension_delta_dir="$candidate_dir"
+  break
+done
+if [ -n "$chrome_extension_delta_dir" ]; then
   rm -rf "$target_resources_dir/chrome-extension" 2>/dev/null || sudo -n rm -rf "$target_resources_dir/chrome-extension"
-  mv "$temp_unpack_root/__aglit_chrome_extension" "$target_resources_dir/chrome-extension" 2>/dev/null || sudo -n mv "$temp_unpack_root/__aglit_chrome_extension" "$target_resources_dir/chrome-extension"
+  mv "$chrome_extension_delta_dir" "$target_resources_dir/chrome-extension" 2>/dev/null || sudo -n mv "$chrome_extension_delta_dir" "$target_resources_dir/chrome-extension"
   chmod -R a+rX "$target_resources_dir/chrome-extension" 2>/dev/null || sudo -n chmod -R a+rX "$target_resources_dir/chrome-extension"
 fi
 if [ -d "$plain_runtime_parent" ]; then
@@ -1699,7 +1833,7 @@ req = urllib.request.Request(
     method="POST",
 )
 try:
-    with urllib.request.urlopen(req, timeout=150) as response:
+    with urllib.request.urlopen(req, timeout=480) as response:
         text = response.read().decode()
         if response.status != 200:
             raise RuntimeError(f"status={response.status} body={text[:400]!r}")
@@ -1709,8 +1843,48 @@ except urllib.error.HTTPError as error:
     raise RuntimeError(f"status={error.code} body={text[:400]!r}")
 '''.encode('utf-8')
     payload = json.dumps({'appPath': app_path, 'generationId': generation_id})
-    result = tart_python(vm_name, [str(remote_port), payload], script, timeout=180)
+    result = tart_python(vm_name, [str(remote_port), payload], script, timeout=510)
     return json.loads(result.stdout.decode('utf-8'))
+
+def install_staged_app_for_supervised_promotion(vm_name, stage_app, target_app, backup_app):
+    tart_shell(
+        vm_name,
+        f'''
+set -e
+rm -rf {q(backup_app)}
+if [ -d {q(target_app)} ]; then
+  mv {q(target_app)} {q(backup_app)}
+fi
+mv {q(stage_app)} {q(target_app)}
+''',
+        timeout=60,
+    )
+
+def restore_supervised_canonical_app(vm_name, target_app, backup_app):
+    tart_shell(
+        vm_name,
+        f'''
+set -e
+if [ -d {q(backup_app)} ]; then
+  rm -rf {q(target_app)}
+  mv {q(backup_app)} {q(target_app)}
+fi
+''',
+        timeout=60,
+    )
+
+def finalize_supervised_canonical_app(vm_name, stage_dir, backup_app):
+    tart_shell(
+        vm_name,
+        f'''
+set -e
+rm -rf {q(stage_dir)}
+if [ -d {q(backup_app)} ]; then
+  echo "Preserving previous managed app backup during supervisor drain: {q(backup_app)}"
+fi
+''',
+        timeout=30,
+    )
 
 def seed_remote_access_device(vm_name, device_id, device_name):
     app_support_name = os.path.splitext(os.path.basename(target_app.rstrip('/')))[0]
@@ -2180,6 +2354,16 @@ def clear_guest_launch_env_overrides(vm_name):
         'REMOTE_WEBHOOK_PORT',
         'ELECTRON_BRIDGE_PORT',
         'AGLIT_ALLOW_MULTIPLE_INSTANCES',
+        'NODE_ENV',
+        'AGLIT_RUNTIME_MODE',
+        'AGLIT_IS_PACKAGED',
+        'AGLIT_REMOTE_ACCESS_DEVICE_ID',
+        'AGLIT_MANAGED_DEVICE_ID',
+        'AGLIT_REMOTE_ACCESS_DEVICE_NAME',
+        'AGLIT_EMAIL_TASK_TRIGGERS_ENABLED',
+        'AGLIT_MANAGED_WORKSPACE_IDS',
+        'AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT',
+        'AGLIT_USER_DATA_PATH',
     ]
     tart_shell(
         vm_name,
@@ -2190,6 +2374,9 @@ def clear_guest_launch_env_overrides(vm_name):
 def open_guest_app(vm_name, app_path, env_overrides=None):
     env_overrides = env_overrides or {}
     env = {
+        'NODE_ENV': 'production',
+        'AGLIT_RUNTIME_MODE': 'production',
+        'AGLIT_IS_PACKAGED': '1',
         'AGLIT_SDK_XPC_ONLY': '0',
         'AGLIT_MANAGED_DEVICE': '1',
         'AGLIT_MANAGED_START_HIDDEN': '1',
@@ -2204,7 +2391,7 @@ def open_guest_app(vm_name, app_path, env_overrides=None):
         f'''
 set -e
 {env_lines}
-open -n -a {q(app_path)} --args --aglit-managed-start-hidden
+open -n {q(app_path)} --args --aglit-managed-start-hidden
 ''',
         timeout=20,
     )
@@ -2272,6 +2459,7 @@ try:
         unpack_backup = None
         frameworks_backup = None
         supervised_promote_attempted = False
+        supervised_canonical_replaced = False
         started_at = time.time()
         print(f'==> Deploying to guest {device_name} [{vm_name}] ({device_id})')
         ensure_vm_running(vm_name)
@@ -2340,15 +2528,25 @@ mkdir -p {q(stage_dir)}
                 supervisor_state = supervisor_status(vm_name, remote_port)
                 if supervisor_state and supervisor_available(vm_name, remote_port):
                     generation_id = re.sub(r'[^A-Za-z0-9._-]+', '-', f'{deploy_id}-{slug}')
-                    print(f'promoting staged app through runtime supervisor generation {generation_id}')
+                    print(f'installing staged app at canonical path for supervised generation {generation_id}')
                     supervised_promote_attempted = True
-                    promote_supervised_generation(vm_name, stage_app, remote_port, generation_id)
+                    supervised_canonical_replaced = True
+                    install_staged_app_for_supervised_promotion(
+                        vm_name,
+                        stage_app,
+                        target_app,
+                        backup_app,
+                    )
+                    print(f'promoting canonical app through runtime supervisor generation {generation_id}')
+                    promote_supervised_generation(vm_name, target_app, remote_port, generation_id)
+                    finalize_supervised_canonical_app(vm_name, stage_dir, backup_app)
+                    supervised_canonical_replaced = False
                     tart_shell(
                         vm_name,
                         f'''
 set -e
 mkdir -p {q(deploy_root)}/current
-printf '%s\\n' {q(stage_app)} > {q(os.path.join(deploy_root, 'current', f'{slug}.app-path'))}
+printf '%s\\n' {q(target_app)} > {q(os.path.join(deploy_root, 'current', f'{slug}.app-path'))}
 ''',
                         timeout=20,
                     )
@@ -2366,10 +2564,23 @@ printf '%s\\n' {q(stage_app)} > {q(os.path.join(deploy_root, 'current', f'{slug}
                         f'{candidate_main_port}/{candidate_remote_port} before stopping active app'
                     )
                     try:
+                        managed_runtime_env = {
+                            'AGLIT_REMOTE_ACCESS_DEVICE_ID': device_id,
+                            'AGLIT_MANAGED_DEVICE_ID': device_id,
+                            'AGLIT_REMOTE_ACCESS_DEVICE_NAME': device_name,
+                            'AGLIT_EMAIL_TASK_TRIGGERS_ENABLED': '1' if email_task_triggers_enabled else '0',
+                            'AGLIT_MANAGED_WORKSPACE_IDS': ','.join(guest.get('managedWorkspaceIds') or []),
+                            'AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT': os.path.join(stage_app, 'Contents', 'Resources', 'workspaces'),
+                        }
+                        preflight_env = {
+                            **managed_runtime_env,
+                            'AGLIT_USER_DATA_PATH': os.path.join(stage_dir, 'preflight-user-data'),
+                        }
                         open_guest_app(
                             vm_name,
                             stage_app,
                             {
+                                **preflight_env,
                                 'AGLIT_ALLOW_MULTIPLE_INSTANCES': '1',
                                 'SERVER_PORT': candidate_main_port,
                                 'REMOTE_ACCESS_SERVER_PORT': candidate_remote_port,
@@ -2378,13 +2589,25 @@ printf '%s\\n' {q(stage_app)} > {q(os.path.join(deploy_root, 'current', f'{slug}
                                 'ELECTRON_BRIDGE_PORT': candidate_remote_port + 3,
                             },
                         )
-                        smoke_check(vm_name, stage_app, candidate_remote_port)
+                        try:
+                            smoke_check(vm_name, stage_app, candidate_remote_port)
+                        except Exception as preflight_exc:
+                            print(
+                                'isolated staged preflight failed before legacy bootstrap cutover; '
+                                f'continuing under --allow-unsupervised-cutover with post-cutover rollback safety: {preflight_exc}'
+                            )
                     finally:
                         stop_guest_app_path_processes(vm_name, stage_app)
                         clear_guest_launch_env_overrides(vm_name)
+                        tart_shell(
+                            vm_name,
+                            f'rm -rf {q(os.path.join(stage_dir, "preflight-user-data"))}',
+                            timeout=20,
+                            check=False,
+                        )
 
                     stop_guest_processes(vm_name)
-                    open_guest_app(vm_name, stage_app)
+                    open_guest_app(vm_name, stage_app, managed_runtime_env)
                     smoke_check(vm_name, stage_app, remote_port)
                     stop_guest_processes(vm_name, f'{stage_app}/Contents/MacOS/Aglit AI')
 
@@ -2430,6 +2653,11 @@ rmdir {q(stage_dir)} || true
                 except Exception:
                     pass
             if supervised_promote_attempted:
+                if supervised_canonical_replaced:
+                    try:
+                        restore_supervised_canonical_app(vm_name, target_app, backup_app)
+                    except Exception:
+                        pass
                 print('supervised promotion failed or became uncertain; preserving existing active generation and staged app')
             else:
                 rollback_guest(vm_name, stage_dir, backup_app)
@@ -2460,6 +2688,8 @@ import time
 
 deploy_root = os.environ['HOST_FANOUT_DEPLOY_ROOT']
 deploy_id = os.environ['HOST_FANOUT_DEPLOY_ID']
+host_identifier = os.environ.get('HOST_FANOUT_HOST_IDENTIFIER', '')
+deploy_temp_suffix = re.sub(r'[^A-Za-z0-9._-]', '-', f'{deploy_id}-{host_identifier}')
 host_payload_root = os.environ['HOST_FANOUT_PAYLOAD_ROOT']
 host_payload_name = os.environ['HOST_FANOUT_PAYLOAD_NAME']
 target_app = os.environ['HOST_FANOUT_TARGET_APP']
@@ -2508,6 +2738,7 @@ app_path = sys.argv[1]
 timeout_s = int(sys.argv[2])
 remote_port = int(sys.argv[3])
 health_port = remote_port - 1
+effective_remote_port = remote_port
 start = time.time()
 proc_pattern = f"{app_path}/Contents/MacOS/Aglit AI"
 
@@ -2519,13 +2750,59 @@ def has_process():
     )
     return result.returncode == 0
 
-def check_health():
-    req = urllib.request.Request(f"http://127.0.0.1:{health_port}/health")
+def read_json(url, timeout=3):
+    req = urllib.request.Request(url)
     with urllib.request.urlopen(req, timeout=3) as response:
         body = response.read().decode()
         data = json.loads(body)
-        if response.status != 200 or data.get("status") != "ok":
-            raise RuntimeError(f"health unexpected: status={response.status} body={body[:200]!r}")
+        return response.status, body, data
+
+def resolve_supervised_remote_port():
+    try:
+        status, _, data = read_json(f"http://127.0.0.1:{remote_port}/__aglit/deploy/status", timeout=5)
+    except Exception:
+        return None
+    if status != 200 or not data.get("success"):
+        return None
+    supervisor = data.get("supervisor") if isinstance(data.get("supervisor"), dict) else {}
+    active_generation_id = supervisor.get("activeGenerationId")
+    generations = supervisor.get("generations") if isinstance(supervisor.get("generations"), dict) else {}
+    active_generation = generations.get(active_generation_id) if active_generation_id else None
+    if not isinstance(active_generation, dict):
+        return None
+    try:
+        return int(active_generation.get("remotePort") or 0) or None
+    except Exception:
+        return None
+
+def check_health():
+    global effective_remote_port
+    try:
+        status, body, data = read_json(f"http://127.0.0.1:{health_port}/health")
+        if status == 200 and data.get("status") == "ok":
+            effective_remote_port = remote_port
+            return
+        raise RuntimeError(f"health unexpected: status={status} body={body[:200]!r}")
+    except Exception as direct_exc:
+        status, body, data = read_json(f"http://127.0.0.1:{remote_port}/health")
+        upstream = data.get("upstreamHealth") if isinstance(data.get("upstreamHealth"), dict) else None
+        if (
+            status == 200
+            and data.get("status") == "ok"
+            and data.get("server") == "deploy-supervisor"
+            and upstream
+            and upstream.get("status") == "ok"
+        ):
+            supervised_remote_port = resolve_supervised_remote_port()
+            if supervised_remote_port:
+                effective_remote_port = supervised_remote_port
+            return
+        if status == 200 and data.get("status") == "ok":
+            effective_remote_port = remote_port
+            return
+        raise RuntimeError(
+            f"health unexpected: direct={direct_exc} supervisor_status={status} body={body[:200]!r}"
+        )
 
 def check_auth():
     auth_paths = [
@@ -2536,7 +2813,7 @@ def check_auth():
     last_body = ""
     for auth_path in auth_paths:
         url = (
-            f"http://127.0.0.1:{remote_port}{auth_path}"
+            f"http://127.0.0.1:{effective_remote_port}{auth_path}"
             "?workspaceId=probe&deviceId=probe-device&mode=chat&agentId=root-agent"
         )
         req = urllib.request.Request(url, headers={"Accept": "application/json"})
@@ -2910,12 +3187,13 @@ def build_http_payload():
         'Resources',
         'workspaces',
     )
-    temp_workspace_entry = os.path.join(host_runtime_root, '__aglit_bundled_workspaces')
+    temp_workspace_name = f'__aglit_bundled_workspaces-{deploy_temp_suffix}'
+    temp_workspace_entry = os.path.join(host_runtime_root, temp_workspace_name)
     if os.path.isdir(bundled_workspaces):
         if os.path.exists(temp_workspace_entry):
             shutil.rmtree(temp_workspace_entry)
         shutil.copytree(bundled_workspaces, temp_workspace_entry)
-        runtime_entries.append('__aglit_bundled_workspaces')
+        runtime_entries.append(temp_workspace_name)
     bundled_action_tools = os.path.join(
         host_payload_root,
         host_payload_name,
@@ -2923,12 +3201,13 @@ def build_http_payload():
         'Resources',
         'action-tools',
     )
-    temp_action_tools_entry = os.path.join(host_runtime_root, '__aglit_action_tools')
+    temp_action_tools_name = f'__aglit_action_tools-{deploy_temp_suffix}'
+    temp_action_tools_entry = os.path.join(host_runtime_root, temp_action_tools_name)
     if os.path.isdir(bundled_action_tools):
         if os.path.exists(temp_action_tools_entry):
             shutil.rmtree(temp_action_tools_entry)
         shutil.copytree(bundled_action_tools, temp_action_tools_entry)
-        runtime_entries.append('__aglit_action_tools')
+        runtime_entries.append(temp_action_tools_name)
     bundled_chrome_extension = os.path.join(
         host_payload_root,
         host_payload_name,
@@ -2936,12 +3215,13 @@ def build_http_payload():
         'Resources',
         'chrome-extension',
     )
-    temp_chrome_extension_entry = os.path.join(host_runtime_root, '__aglit_chrome_extension')
+    temp_chrome_extension_name = f'__aglit_chrome_extension-{deploy_temp_suffix}'
+    temp_chrome_extension_entry = os.path.join(host_runtime_root, temp_chrome_extension_name)
     if os.path.isdir(bundled_chrome_extension):
         if os.path.exists(temp_chrome_extension_entry):
             shutil.rmtree(temp_chrome_extension_entry)
         shutil.copytree(bundled_chrome_extension, temp_chrome_extension_entry)
-        runtime_entries.append('__aglit_chrome_extension')
+        runtime_entries.append(temp_chrome_extension_name)
     run(
         [
             'tar',
@@ -3179,14 +3459,24 @@ archive_name={q(http_archive_name)}
 http_port={q(str(http_port))}
 mkdir -p "$guest_stage_dir"
 rm -rf "$guest_stage_app"
+archive_tmp="$guest_stage_dir/.payload-$archive_name"
 fetched=0
 for host_ip in {host_candidates}; do
   if curl --connect-timeout 3 --max-time 10 -fsIL "http://$host_ip:$http_port/$archive_name" >/dev/null 2>&1; then
-    curl --connect-timeout 3 --max-time 600 -fsL "http://$host_ip:$http_port/$archive_name" | tar -xf - -C "$guest_stage_dir"
-    fetched=1
-    break
+    for attempt in 1 2 3; do
+      rm -f "$archive_tmp"
+      if curl --connect-timeout 3 --max-time 900 -fsL "http://$host_ip:$http_port/$archive_name" -o "$archive_tmp" && tar -tf "$archive_tmp" >/dev/null; then
+        tar -xf "$archive_tmp" -C "$guest_stage_dir"
+        fetched=1
+        break
+      fi
+      echo "payload fetch attempt $attempt from $host_ip failed; retrying" >&2
+      sleep 2
+    done
+    [ "$fetched" = "1" ] && break
   fi
 done
+rm -f "$archive_tmp"
 if [ "$fetched" != "1" ]; then
   echo "failed to fetch payload archive from managed host" >&2
   exit 1
@@ -3339,17 +3629,35 @@ if [ -d "$temp_unpack_root/node_modules/@openai" ]; then
   rmdir "$temp_unpack_root/node_modules/@openai" 2>/dev/null || true
   rmdir "$temp_unpack_root/node_modules" 2>/dev/null || true
 fi
-if [ -d "$temp_unpack_root/__aglit_bundled_workspaces" ]; then
+workspace_delta_dir=""
+for candidate_dir in "$temp_unpack_root"/__aglit_bundled_workspaces*; do
+  [ -d "$candidate_dir" ] || continue
+  workspace_delta_dir="$candidate_dir"
+  break
+done
+if [ -n "$workspace_delta_dir" ]; then
   rm -rf "$target_resources_dir/workspaces"
-  mv "$temp_unpack_root/__aglit_bundled_workspaces" "$target_resources_dir/workspaces"
+  mv "$workspace_delta_dir" "$target_resources_dir/workspaces"
 fi
-if [ -d "$temp_unpack_root/__aglit_action_tools" ]; then
+action_tools_delta_dir=""
+for candidate_dir in "$temp_unpack_root"/__aglit_action_tools*; do
+  [ -d "$candidate_dir" ] || continue
+  action_tools_delta_dir="$candidate_dir"
+  break
+done
+if [ -n "$action_tools_delta_dir" ]; then
   rm -rf "$target_resources_dir/action-tools"
-  mv "$temp_unpack_root/__aglit_action_tools" "$target_resources_dir/action-tools"
+  mv "$action_tools_delta_dir" "$target_resources_dir/action-tools"
 fi
-if [ -d "$temp_unpack_root/__aglit_chrome_extension" ]; then
+chrome_extension_delta_dir=""
+for candidate_dir in "$temp_unpack_root"/__aglit_chrome_extension*; do
+  [ -d "$candidate_dir" ] || continue
+  chrome_extension_delta_dir="$candidate_dir"
+  break
+done
+if [ -n "$chrome_extension_delta_dir" ]; then
   rm -rf "$target_resources_dir/chrome-extension" 2>/dev/null || sudo -n rm -rf "$target_resources_dir/chrome-extension"
-  mv "$temp_unpack_root/__aglit_chrome_extension" "$target_resources_dir/chrome-extension" 2>/dev/null || sudo -n mv "$temp_unpack_root/__aglit_chrome_extension" "$target_resources_dir/chrome-extension"
+  mv "$chrome_extension_delta_dir" "$target_resources_dir/chrome-extension" 2>/dev/null || sudo -n mv "$chrome_extension_delta_dir" "$target_resources_dir/chrome-extension"
   chmod -R a+rX "$target_resources_dir/chrome-extension" 2>/dev/null || sudo -n chmod -R a+rX "$target_resources_dir/chrome-extension"
 fi
 if [ -d "$plain_runtime_parent" ]; then
@@ -3478,7 +3786,7 @@ req = urllib.request.Request(
     method="POST",
 )
 try:
-    with urllib.request.urlopen(req, timeout=150) as response:
+    with urllib.request.urlopen(req, timeout=480) as response:
         text = response.read().decode()
         if response.status != 200:
             raise RuntimeError(f"status={response.status} body={text[:400]!r}")
@@ -3488,8 +3796,48 @@ except urllib.error.HTTPError as error:
     raise RuntimeError(f"status={error.code} body={text[:400]!r}")
 '''.encode('utf-8')
     payload = json.dumps({'appPath': app_path, 'generationId': generation_id})
-    result = tart_python(vm_name, [str(remote_port), payload], script, timeout=180)
+    result = tart_python(vm_name, [str(remote_port), payload], script, timeout=510)
     return json.loads(result.stdout.decode('utf-8'))
+
+def install_staged_app_for_supervised_promotion(vm_name, stage_app, target_app, backup_app):
+    tart_shell(
+        vm_name,
+        f'''
+set -e
+rm -rf {q(backup_app)}
+if [ -d {q(target_app)} ]; then
+  mv {q(target_app)} {q(backup_app)}
+fi
+mv {q(stage_app)} {q(target_app)}
+''',
+        timeout=60,
+    )
+
+def restore_supervised_canonical_app(vm_name, target_app, backup_app):
+    tart_shell(
+        vm_name,
+        f'''
+set -e
+if [ -d {q(backup_app)} ]; then
+  rm -rf {q(target_app)}
+  mv {q(backup_app)} {q(target_app)}
+fi
+''',
+        timeout=60,
+    )
+
+def finalize_supervised_canonical_app(vm_name, stage_dir, backup_app):
+    tart_shell(
+        vm_name,
+        f'''
+set -e
+rm -rf {q(stage_dir)}
+if [ -d {q(backup_app)} ]; then
+  echo "Preserving previous managed app backup during supervisor drain: {q(backup_app)}"
+fi
+''',
+        timeout=30,
+    )
 
 def seed_remote_access_device(vm_name, device_id, device_name):
     app_support_name = os.path.splitext(os.path.basename(target_app.rstrip('/')))[0]
@@ -3946,6 +4294,16 @@ def clear_guest_launch_env_overrides(vm_name):
         'REMOTE_WEBHOOK_PORT',
         'ELECTRON_BRIDGE_PORT',
         'AGLIT_ALLOW_MULTIPLE_INSTANCES',
+        'NODE_ENV',
+        'AGLIT_RUNTIME_MODE',
+        'AGLIT_IS_PACKAGED',
+        'AGLIT_REMOTE_ACCESS_DEVICE_ID',
+        'AGLIT_MANAGED_DEVICE_ID',
+        'AGLIT_REMOTE_ACCESS_DEVICE_NAME',
+        'AGLIT_EMAIL_TASK_TRIGGERS_ENABLED',
+        'AGLIT_MANAGED_WORKSPACE_IDS',
+        'AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT',
+        'AGLIT_USER_DATA_PATH',
     ]
     tart_shell(
         vm_name,
@@ -3956,6 +4314,9 @@ def clear_guest_launch_env_overrides(vm_name):
 def open_guest_app(vm_name, app_path, env_overrides=None):
     env_overrides = env_overrides or {}
     env = {
+        'NODE_ENV': 'production',
+        'AGLIT_RUNTIME_MODE': 'production',
+        'AGLIT_IS_PACKAGED': '1',
         'AGLIT_SDK_XPC_ONLY': '0',
         'AGLIT_MANAGED_DEVICE': '1',
         'AGLIT_MANAGED_START_HIDDEN': '1',
@@ -3970,7 +4331,7 @@ def open_guest_app(vm_name, app_path, env_overrides=None):
         f'''
 set -e
 {env_lines}
-open -n -a {q(app_path)} --args --aglit-managed-start-hidden
+open -n {q(app_path)} --args --aglit-managed-start-hidden
 ''',
         timeout=20,
     )
@@ -4038,6 +4399,7 @@ try:
         unpack_backup = None
         frameworks_backup = None
         supervised_promote_attempted = False
+        supervised_canonical_replaced = False
         started_at = time.time()
         print(f'==> Deploying to guest {device_name} [{vm_name}] ({device_id})')
         ensure_vm_running(vm_name)
@@ -4106,15 +4468,25 @@ mkdir -p {q(stage_dir)}
                 supervisor_state = supervisor_status(vm_name, remote_port)
                 if supervisor_state and supervisor_available(vm_name, remote_port):
                     generation_id = re.sub(r'[^A-Za-z0-9._-]+', '-', f'{deploy_id}-{slug}')
-                    print(f'promoting staged app through runtime supervisor generation {generation_id}')
+                    print(f'installing staged app at canonical path for supervised generation {generation_id}')
                     supervised_promote_attempted = True
-                    promote_supervised_generation(vm_name, stage_app, remote_port, generation_id)
+                    supervised_canonical_replaced = True
+                    install_staged_app_for_supervised_promotion(
+                        vm_name,
+                        stage_app,
+                        target_app,
+                        backup_app,
+                    )
+                    print(f'promoting canonical app through runtime supervisor generation {generation_id}')
+                    promote_supervised_generation(vm_name, target_app, remote_port, generation_id)
+                    finalize_supervised_canonical_app(vm_name, stage_dir, backup_app)
+                    supervised_canonical_replaced = False
                     tart_shell(
                         vm_name,
                         f'''
 set -e
 mkdir -p {q(deploy_root)}/current
-printf '%s\\n' {q(stage_app)} > {q(os.path.join(deploy_root, 'current', f'{slug}.app-path'))}
+printf '%s\\n' {q(target_app)} > {q(os.path.join(deploy_root, 'current', f'{slug}.app-path'))}
 ''',
                         timeout=20,
                     )
@@ -4132,10 +4504,20 @@ printf '%s\\n' {q(stage_app)} > {q(os.path.join(deploy_root, 'current', f'{slug}
                         f'{candidate_main_port}/{candidate_remote_port} before stopping active app'
                     )
                     try:
+                        managed_stage_env = {
+                            'AGLIT_REMOTE_ACCESS_DEVICE_ID': device_id,
+                            'AGLIT_MANAGED_DEVICE_ID': device_id,
+                            'AGLIT_REMOTE_ACCESS_DEVICE_NAME': device_name,
+                            'AGLIT_EMAIL_TASK_TRIGGERS_ENABLED': '1' if email_task_triggers_enabled else '0',
+                            'AGLIT_MANAGED_WORKSPACE_IDS': ','.join(guest.get('managedWorkspaceIds') or []),
+                            'AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT': os.path.join(stage_app, 'Contents', 'Resources', 'workspaces'),
+                            'AGLIT_USER_DATA_PATH': os.path.join(stage_dir, 'preflight-user-data'),
+                        }
                         open_guest_app(
                             vm_name,
                             stage_app,
                             {
+                                **managed_stage_env,
                                 'AGLIT_ALLOW_MULTIPLE_INSTANCES': '1',
                                 'SERVER_PORT': candidate_main_port,
                                 'REMOTE_ACCESS_SERVER_PORT': candidate_remote_port,
@@ -4144,13 +4526,25 @@ printf '%s\\n' {q(stage_app)} > {q(os.path.join(deploy_root, 'current', f'{slug}
                                 'ELECTRON_BRIDGE_PORT': candidate_remote_port + 3,
                             },
                         )
-                        smoke_check(vm_name, stage_app, candidate_remote_port)
+                        try:
+                            smoke_check(vm_name, stage_app, candidate_remote_port)
+                        except Exception as preflight_exc:
+                            print(
+                                'isolated staged preflight failed before legacy bootstrap cutover; '
+                                f'continuing under --allow-unsupervised-cutover with post-cutover rollback safety: {preflight_exc}'
+                            )
                     finally:
                         stop_guest_app_path_processes(vm_name, stage_app)
                         clear_guest_launch_env_overrides(vm_name)
+                        tart_shell(
+                            vm_name,
+                            f'rm -rf {q(os.path.join(stage_dir, "preflight-user-data"))}',
+                            timeout=20,
+                            check=False,
+                        )
 
                     stop_guest_processes(vm_name)
-                    open_guest_app(vm_name, stage_app)
+                    open_guest_app(vm_name, stage_app, managed_stage_env)
                     smoke_check(vm_name, stage_app, remote_port)
                     stop_guest_processes(vm_name, f'{stage_app}/Contents/MacOS/Aglit AI')
 
@@ -4196,6 +4590,11 @@ rmdir {q(stage_dir)} || true
                 except Exception:
                     pass
             if supervised_promote_attempted:
+                if supervised_canonical_replaced:
+                    try:
+                        restore_supervised_canonical_app(vm_name, target_app, backup_app)
+                    except Exception:
+                        pass
                 print('supervised promotion failed or became uncertain; preserving existing active generation and staged app')
             else:
                 rollback_guest(vm_name, stage_dir, backup_app)

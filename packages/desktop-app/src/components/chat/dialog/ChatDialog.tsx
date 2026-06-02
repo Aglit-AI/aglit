@@ -153,6 +153,7 @@ import { useDialogState } from './useDialogState';
 import { useLiveStreamEnvelopeEvents } from './useLiveStreamEnvelopeEvents';
 import { useLiveStreamReconcilePoll } from './useLiveStreamReconcilePoll';
 import { useLiveStreamUI } from './useLiveStreamUI';
+import { getVisibleCollapsedStreams } from './useLiveStreamUIHelpers';
 import { useLiveStreams } from './useLiveStreams';
 import { useMessageStreamEvents } from './useMessageStreamEvents';
 import { type ProviderErrorStreamEvent, useProviderErrorEvents } from './useProviderErrorEvents';
@@ -200,7 +201,9 @@ const DEFAULT_FORMAT_TIMESTAMP = (value: Date | string): string => {
 
 const EXCALIDRAW_ATTACHMENT_MIME = 'application/vnd.excalidraw+json';
 const PUBLIC_CHAT_SIDEBAR_MIN_WIDTH_PX = 360;
+const PUBLIC_CHAT_MOBILE_LANDSCAPE_MIN_WIDTH_PX = 0;
 const PUBLIC_CHAT_SPLIT_MIN_SCREEN_WIDTH_PX = 1024;
+const PUBLIC_CHAT_MOBILE_LANDSCAPE_MIN_SCREEN_WIDTH_PX = 640;
 
 const normalizeTextChatFillerPhrase = (phrase: string): string => {
   const trimmed = phrase.trim();
@@ -562,6 +565,23 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         return false;
       }
 
+      if (isMobileClient) {
+        const surfaceParams = new URLSearchParams();
+        surfaceParams.set('surface', surface);
+        surfaceParams.set('deviceId', deviceId);
+        if (surfaceWorkspaceId) {
+          surfaceParams.set('workspaceId', surfaceWorkspaceId);
+        }
+        if (routeSessionId?.trim()) {
+          surfaceParams.set('sessionId', routeSessionId.trim());
+        }
+        if (agentId?.trim()) {
+          surfaceParams.set('agentId', agentId.trim());
+        }
+        window.location.assign(`aglit-mobile://open-remote-surface?${surfaceParams.toString()}`);
+        return true;
+      }
+
       const urlPath = surfaceWorkspaceId
         ? buildRemoteAccessViewPath(deviceId, surfaceWorkspaceId, { page: surface })
         : buildCanonicalRemoteDeviceViewPath(deviceId, surface);
@@ -590,11 +610,23 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const enableInlineRemoteStreamLayout =
     isPublicLayout && (!isRemoteScopedPublicLayout || isRemoteScopedWorkspaceChatSurface);
   const isSplitLayoutEnabled = windowed || enableInlineRemoteStreamLayout;
+  const isMobileEmbeddedPublicChat = isPublicLayout && detectMobileEmbed();
+  const isMobileLandscapeViewport = useCallback(() => {
+    if (typeof window === 'undefined') {
+      return false;
+    }
+    return (
+      isMobileEmbeddedPublicChat &&
+      window.innerWidth > window.innerHeight &&
+      window.innerWidth >= PUBLIC_CHAT_MOBILE_LANDSCAPE_MIN_SCREEN_WIDTH_PX
+    );
+  }, [isMobileEmbeddedPublicChat]);
   const [isSplitWideViewport, setIsSplitWideViewport] = useState(() =>
     typeof window === 'undefined'
       ? true
-      : window.innerWidth >= PUBLIC_CHAT_SPLIT_MIN_SCREEN_WIDTH_PX
+      : window.innerWidth >= PUBLIC_CHAT_SPLIT_MIN_SCREEN_WIDTH_PX || isMobileLandscapeViewport()
   );
+  const isMobileLandscapeSplitViewport = isMobileLandscapeViewport();
   const [isSplitStreamPaneCollapsed, setIsSplitStreamPaneCollapsed] = useState(false);
   const isDesktopSplitLayout = isSplitLayoutEnabled && isSplitWideViewport;
   const shouldUseDesktopSplitLayout = isDesktopSplitLayout && !isSplitStreamPaneCollapsed;
@@ -614,14 +646,18 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       return;
     }
     const handleResize = () => {
-      setIsSplitWideViewport(window.innerWidth >= PUBLIC_CHAT_SPLIT_MIN_SCREEN_WIDTH_PX);
+      setIsSplitWideViewport(
+        window.innerWidth >= PUBLIC_CHAT_SPLIT_MIN_SCREEN_WIDTH_PX || isMobileLandscapeViewport()
+      );
     };
     handleResize();
     window.addEventListener('resize', handleResize);
+    window.addEventListener('orientationchange', handleResize);
     return () => {
       window.removeEventListener('resize', handleResize);
+      window.removeEventListener('orientationchange', handleResize);
     };
-  }, [isSplitLayoutEnabled]);
+  }, [isMobileLandscapeViewport, isSplitLayoutEnabled]);
 
   useEffect(() => {
     if (isDesktopSplitLayout) {
@@ -2622,14 +2658,23 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       return;
     }
     autoLaunchTriggeredRef.current = true;
-    void handleStream({
+    const launchPromise = handleStream({
       message: initial,
       attachments:
         Array.isArray(props.initialAttachments) && props.initialAttachments.length > 0
           ? props.initialAttachments
           : undefined,
     });
-  }, [handleStream, initialMessageRef, isOpen, props.autoLaunch, props.initialAttachments]);
+    props.onAutoLaunchComplete?.();
+    void launchPromise;
+  }, [
+    handleStream,
+    initialMessageRef,
+    isOpen,
+    props.autoLaunch,
+    props.initialAttachments,
+    props.onAutoLaunchComplete,
+  ]);
   const {
     handleSendMessage,
     sendTextMessage,
@@ -4245,6 +4290,42 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     localOptimisticTextMessages,
     resolvedAgentName,
   ]);
+  useEffect(() => {
+    if (
+      typeof window === 'undefined' ||
+      (!(window as Window & { __AGLIT_MOBILE_CLIENT__?: boolean }).__AGLIT_MOBILE_CLIENT__ &&
+        !(window as Window & { ReactNativeWebView?: unknown }).ReactNativeWebView)
+    ) {
+      return;
+    }
+    console.log('[mobile-chat-debug] ChatDialog timeline session', {
+      sessionId: sessionForTimeline.id,
+      propSessionId: sessionId,
+      currentSessionId: currentSession?.id ?? null,
+      storeSessionId: conversationFromStore?.id ?? null,
+      initialSessionId: initialSession?.id ?? null,
+      messageCount: sessionForTimeline.messages?.length ?? 0,
+      toolExecutionCount: sessionForTimeline.toolExecutions?.length ?? 0,
+      isPlaceholder:
+        (sessionForTimeline.sessionContext as { __aglitPlaceholderSnapshot?: boolean } | undefined)
+          ?.__aglitPlaceholderSnapshot === true,
+    });
+  }, [
+    conversationFromStore?.id,
+    conversationFromStore?.messages?.length,
+    conversationFromStore?.toolExecutions?.length,
+    currentSession?.id,
+    currentSession?.messages?.length,
+    currentSession?.toolExecutions?.length,
+    initialSession?.id,
+    initialSession?.messages?.length,
+    initialSession?.toolExecutions?.length,
+    sessionForTimeline.id,
+    sessionForTimeline.messages?.length,
+    sessionForTimeline.sessionContext,
+    sessionForTimeline.toolExecutions?.length,
+    sessionId,
+  ]);
   const hasAssistantMessageInTimeline = useMemo(
     () => hasAnyAssistantMessage(sessionForTimeline.messages),
     [sessionForTimeline.messages]
@@ -4836,9 +4917,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
   const handleOpenComputerWithSplitReveal = useCallback(
     async (options?: { auto?: boolean }) => {
-      if (openMobileNativeRemoteSurface('computer')) {
-        return;
-      }
       if (!isPublicLayout) {
         await handleOpenComputer(options);
         return;
@@ -4884,7 +4962,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       isPublicLayout,
       isRunningDesktopStreamActiveOrSelectedForPublicPane,
       isSplitStreamPaneCollapsed,
-      openMobileNativeRemoteSurface,
       resolveStreamSessionId,
       setIsSplitStreamPaneCollapsed,
       setTerminalDialogOpen,
@@ -5806,17 +5883,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     ]
   );
   const visibleCollapsedStreams = useMemo(() => {
-    const liveChromeStreams = orderedStreams.filter(stream => canRenderInLiveStreamSurface(stream));
-    if (!isPublicLayout || !shouldRenderPublicSplitLayout || !livePublicPaneStream?.streamId) {
-      return liveChromeStreams;
-    }
-    return liveChromeStreams.filter(stream => stream.streamId !== livePublicPaneStream.streamId);
-  }, [
-    isPublicLayout,
-    livePublicPaneStream?.streamId,
-    orderedStreams,
-    shouldRenderPublicSplitLayout,
-  ]);
+    return getVisibleCollapsedStreams({
+      orderedStreams,
+      isPublicLayout,
+      shouldRenderPublicSplitLayout,
+      livePublicPaneStream,
+    });
+  }, [isPublicLayout, livePublicPaneStream, orderedStreams, shouldRenderPublicSplitLayout]);
 
   const chatPaneContent = (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
@@ -5844,6 +5917,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                       streamId={stream.streamId}
                       workspaceId={workspaceId}
                       emphasized={useUniversalWindowedSizing}
+                      selected={stream.streamId === livePublicPaneStream?.streamId}
                       onExpand={() =>
                         handleCollapsedPreviewExpand(previewSessionId, stream.streamId)
                       }
@@ -5941,7 +6015,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const publicStreamPaneCloseLabel = isTerminalVisibleInPublicPane
     ? 'Close terminal'
     : 'Close desktop';
-  const isMobileEmbeddedPublicChat = isPublicLayout && detectMobileEmbed();
   const handleClosePublicStreamPane = useCallback(() => {
     setIsSplitStreamPaneCollapsed(true);
     if (isTerminalVisibleInPublicPane) {
@@ -6118,9 +6191,17 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       {!shouldRenderPublicSplitLayout ? chatHeader : null}
       {!shouldRenderPublicSplitLayout && enableInlineRemoteStreamLayout ? publicErrorBanner : null}
       {shouldRenderPublicSplitLayout ? (
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden md:flex-row">
+        <div
+          className={`flex min-h-0 min-w-0 flex-1 overflow-hidden ${
+            isMobileLandscapeSplitViewport ? 'flex-row' : 'flex-col md:flex-row'
+          }`}
+        >
           <section
-            className="flex min-h-0 min-w-0 flex-1 border-b border-slate-800/70 bg-slate-950 md:basis-2/3 md:border-b-0 md:border-r"
+            className={`flex min-h-0 min-w-0 flex-1 bg-slate-950 ${
+              isMobileLandscapeSplitViewport
+                ? 'basis-3/4 border-r border-slate-800/70'
+                : 'border-b border-slate-800/70 md:basis-3/4 md:border-b-0 md:border-r'
+            }`}
             style={
               workspaceThemeActive
                 ? {
@@ -6133,9 +6214,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             {publicStreamPane}
           </section>
           <aside
-            className="flex min-h-0 w-full flex-col overflow-hidden bg-slate-950/95 md:basis-1/3 md:flex-none"
+            className={`flex min-h-0 flex-col overflow-hidden bg-slate-950/95 ${
+              isMobileLandscapeSplitViewport
+                ? 'w-auto basis-1/4 flex-none'
+                : 'w-full md:basis-1/4 md:flex-none'
+            }`}
             style={{
-              minWidth: `${PUBLIC_CHAT_SIDEBAR_MIN_WIDTH_PX}px`,
+              minWidth: isMobileLandscapeSplitViewport
+                ? `${PUBLIC_CHAT_MOBILE_LANDSCAPE_MIN_WIDTH_PX}px`
+                : `${PUBLIC_CHAT_SIDEBAR_MIN_WIDTH_PX}px`,
               ...(workspaceThemeActive
                 ? {
                     background:

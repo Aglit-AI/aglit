@@ -6,8 +6,8 @@ export interface GeneratedPublicApiRoutes {
     output: components['schemas']['GenericObject'];
   };
   '/companies/join-requests': {
-    input: {} | {};
-    output: components['schemas']['GenericObject'] | components['schemas']['GenericObject'];
+    input: {};
+    output: components['schemas']['GenericObject'];
   };
   '/companies/join-requests/:requestId/approve': {
     input: {
@@ -42,14 +42,8 @@ export interface GeneratedPublicApiRoutes {
   "proxyPath": string;
 } | {
   "proxyPath": string;
-} | {
-  "proxyPath": string;
-} & components['schemas']['GenericObject'] | {
-  "proxyPath": string;
-} & components['schemas']['GenericObject'] | {
-  "proxyPath": string;
 } & components['schemas']['GenericObject'];
-    output: components['schemas']['GenericObject'] | components['schemas']['GenericObject'] | components['schemas']['GenericObject'] | components['schemas']['GenericObject'] | components['schemas']['GenericObject'];
+    output: components['schemas']['GenericObject'];
   };
   '/subdomains/register-device': {
     input: components['schemas']['PublicApiDeviceTunnelRegistrationRequest'];
@@ -80,8 +74,8 @@ export interface GeneratedPublicApiRoutes {
     output: components['schemas']['PublicApiCreateUserWithOAuthResponse'];
   };
   '/users/me': {
-    input: {} | {} | {};
-    output: components['schemas']['GenericObject'] | components['schemas']['PublicApiUserResponse'] | components['schemas']['GenericObject'];
+    input: {};
+    output: components['schemas']['GenericObject'] | components['schemas']['PublicApiUserResponse'];
   };
   '/users/me/delete-account': {
     input: {};
@@ -134,8 +128,8 @@ export interface GeneratedPublicApiRoutes {
     output: components['schemas']['GenericObject'];
   };
   '/users/me/push/devices': {
-    input: {} | {};
-    output: components['schemas']['GenericObject'] | components['schemas']['GenericObject'];
+    input: {};
+    output: components['schemas']['GenericObject'];
   };
   '/users/me/push/devices/:deviceId': {
     input: {
@@ -243,8 +237,8 @@ export interface GeneratedPublicApiRoutes {
     output: components['schemas']['GenericObject'];
   };
   '/me/push/devices': {
-    input: {} | {};
-    output: components['schemas']['GenericObject'] | components['schemas']['GenericObject'];
+    input: {};
+    output: components['schemas']['GenericObject'];
   };
   '/me/push/devices/:deviceId': {
     input: {
@@ -274,8 +268,8 @@ export interface GeneratedPublicApiRoutes {
 
 export type GeneratedPublicApiRouteSpec = {
   pathTemplate: string;
-  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
-  methods: Array<'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'>;
+  method: 'GET' | 'HEAD' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+  methods: Array<'GET' | 'HEAD' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'>;
   target: 'api' | 'root';
   responseKind: 'json' | 'arrayBuffer' | 'text' | 'void';
 };
@@ -431,14 +425,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
   '/users/me/desktop/releases/:platform/latest-mac.yml': {
     pathTemplate: '/users/me/desktop/releases/:platform/latest-mac.yml',
     method: 'GET',
-    methods: ["GET"],
+    methods: ["GET","HEAD"],
     target: 'api',
     responseKind: 'json',
   },
   '/users/me/desktop/releases/:platform/latest.yml': {
     pathTemplate: '/users/me/desktop/releases/:platform/latest.yml',
     method: 'GET',
-    methods: ["GET"],
+    methods: ["GET","HEAD"],
     target: 'api',
     responseKind: 'json',
   },
@@ -592,14 +586,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
   '/me/desktop/releases/:platform/latest-mac.yml': {
     pathTemplate: '/me/desktop/releases/:platform/latest-mac.yml',
     method: 'GET',
-    methods: ["GET"],
+    methods: ["GET","HEAD"],
     target: 'root',
     responseKind: 'json',
   },
   '/me/desktop/releases/:platform/latest.yml': {
     pathTemplate: '/me/desktop/releases/:platform/latest.yml',
     method: 'GET',
-    methods: ["GET"],
+    methods: ["GET","HEAD"],
     target: 'root',
     responseKind: 'json',
   },

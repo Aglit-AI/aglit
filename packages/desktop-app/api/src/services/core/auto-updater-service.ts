@@ -1749,7 +1749,7 @@ export class AutoUpdaterService extends EventEmitter {
       }
 
       const accessToken = activeSession.tokens?.accessToken?.trim() || '';
-      if (accessToken) {
+      if (!publicApiSessionId && accessToken) {
         headers.Authorization = `Bearer ${accessToken}`;
         headers['X-Aglit-Authorization'] = `Bearer ${accessToken}`;
       }
@@ -1973,10 +1973,11 @@ export class AutoUpdaterService extends EventEmitter {
     url: string,
     headers?: Record<string, string>
   ): Promise<boolean> {
+    const headHeaders = this.resolveCustomFeedRequestHeaders(url, 'HEAD') ?? headers;
     try {
       const response = await fetch(url, {
         method: 'HEAD',
-        ...(headers ? { headers } : {}),
+        ...(headHeaders ? { headers: headHeaders } : {}),
       });
       if (!response.ok) {
         if (this.customFeedRequiresAuth && (response.status === 401 || response.status === 403)) {
@@ -2007,12 +2008,13 @@ export class AutoUpdaterService extends EventEmitter {
       console.warn(`⚠️ [AutoUpdater] HEAD preflight failed for ${url}:`, error);
     }
 
+    const getHeaders = this.resolveCustomFeedRequestHeaders(url, 'GET') ?? headers;
     try {
       const response = await fetch(url, {
         method: 'GET',
         headers: {
           Range: `bytes=0-${Math.min(1024 * 16 - 1, MAX_UPDATE_METADATA_BYTES - 1)}`,
-          ...(headers ?? {}),
+          ...(getHeaders ?? {}),
         },
       });
       if (!response.ok) {

@@ -35,6 +35,7 @@ import {
   captureMeridianProofWithDesktopFallback as captureMeridianProofWithDesktopFallbackHelper,
   describeMeridianProofSource as describeMeridianProofSourceHelper,
 } from './proof';
+import { resolveWindowRelativeMeridianPoint } from './coordinates';
 
 type MeridianAppAction =
   | 'view'
@@ -1135,8 +1136,8 @@ const resolveMeridianDesktopComposerTarget = async (
     throw new Error(`Could not resolve bounds for Meridian window ${windowId}.`);
   }
   const appId = await resolveMeridianAppId(windowId);
-  let clickX = Math.round(bounds.x + bounds.width * 0.5);
-  let clickY = Math.round(bounds.y + bounds.height * 0.93);
+  let clickX = Math.round(bounds.width * 0.5);
+  let clickY = Math.round(bounds.height * 0.93);
 
   try {
     const viewResponse = await runTool({
@@ -1185,8 +1186,15 @@ const resolveMeridianDesktopComposerTarget = async (
         .sort((a: any, b: any) => (b.y as number) - (a.y as number))[0] || null;
 
     if (composerElement) {
-      clickX = Math.round((composerElement.x as number) + (composerElement.width as number) / 2);
-      clickY = Math.round((composerElement.y as number) + (composerElement.height as number) / 2);
+      const normalizedPoint = resolveWindowRelativeMeridianPoint(
+        {
+          x: (composerElement.x as number) + (composerElement.width as number) / 2,
+          y: (composerElement.y as number) + (composerElement.height as number) / 2,
+        },
+        bounds
+      );
+      clickX = Math.round(normalizedPoint.x);
+      clickY = Math.round(normalizedPoint.y);
     }
   } catch {
     // Fall back to the centered bottom click target.
@@ -1307,6 +1315,32 @@ const sendMessageViaDesktopFallback = async (
       .filter(Boolean)
       .join(' '),
   };
+};
+
+const sendMessageViaDesktopFallbackSafely = async (
+  input: MeridianAppInput,
+  fallbackReason: string
+): Promise<{
+  sent: boolean;
+  message?: string;
+  aiReply?: string;
+  error?: string;
+  windowId?: string;
+  screenshotPath?: string;
+  screenshotSessionAssetUri?: string;
+  inspectionSummary?: string;
+}> => {
+  try {
+    return await sendMessageViaDesktopFallback(input, fallbackReason);
+  } catch (fallbackError) {
+    const fallbackMessage =
+      fallbackError instanceof Error ? fallbackError.message : String(fallbackError ?? 'Unknown error');
+    return {
+      sent: false,
+      message: input.message,
+      error: `${fallbackReason} Desktop fallback also failed. ${fallbackMessage}`,
+    };
+  }
 };
 
 const openNewWindow = async (
@@ -3159,15 +3193,15 @@ const sendMessage = async (
     }
 
     if (!composerMatchesMessage(composerValue, input.message)) {
-      return {
-        sent: false,
-        message: input.message,
-        error: `Meridian composer did not exactly match the intended message. Current draft: ${JSON.stringify(
+      return await sendMessageViaDesktopFallbackSafely(
+        {
+          ...input,
+          windowId: session.windowId,
+        },
+        `Meridian composer did not exactly match the intended message. Current draft: ${JSON.stringify(
           normalizeComposerText(composerValue)
-        )}`,
-        windowId: session.windowId,
-        browserSessionId: session.browserSessionId,
-      };
+        )}.`
+      );
     }
 
     await submitMeridianComposer(session, composer);
@@ -3318,11 +3352,10 @@ const sendMessage = async (
     };
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error ?? 'Unknown error');
-    return {
-      sent: false,
-      message: input.message,
-      error: `Meridian debugger-backed send failed before fallback. ${errorMessage}`,
-    };
+    return await sendMessageViaDesktopFallbackSafely(
+      input,
+      `Meridian debugger-backed send failed. ${errorMessage}`
+    );
   }
 };
 

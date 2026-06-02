@@ -562,6 +562,9 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
   const remoteHeaderSelectedDeviceId = useRemoteBootstrapStore(
     state => state.remoteHeaderSelectedDeviceId
   );
+  const onRefreshRemoteHeaderDevices = useRemoteBootstrapStore(
+    state => state.onRefreshRemoteHeaderDevices
+  );
   const onSelectRemoteHeaderDevice = useRemoteBootstrapStore(
     state => state.onSelectRemoteHeaderDevice
   );
@@ -1760,6 +1763,7 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
                 <RemoteWorkspaceDeviceSelector
                   devices={remoteHeaderDevices}
                   selectedDeviceId={remoteHeaderSelectedDeviceId}
+                  onRefreshDevices={onRefreshRemoteHeaderDevices ?? undefined}
                   onSelectDevice={deviceId => {
                     onSelectRemoteHeaderDevice?.(deviceId);
                   }}

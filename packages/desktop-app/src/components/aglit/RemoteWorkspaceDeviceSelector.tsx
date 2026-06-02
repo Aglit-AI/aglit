@@ -22,6 +22,7 @@ import type { RemoteHeaderDeviceOption } from './RemoteDeviceSelector';
 interface RemoteWorkspaceDeviceSelectorProps {
   devices: readonly RemoteHeaderDeviceOption[];
   selectedDeviceId: string;
+  onRefreshDevices?: () => Promise<void> | void;
   onSelectDevice: (deviceId: string) => void;
   onDeleteDevice?: (deviceId: string) => void | Promise<void>;
   workspaces: readonly AglitWorkspace[];
@@ -352,6 +353,7 @@ const getDeviceIconClasses = (device: RemoteHeaderDeviceOption): string => {
 export function RemoteWorkspaceDeviceSelector({
   devices,
   selectedDeviceId,
+  onRefreshDevices,
   onSelectDevice,
   onDeleteDevice,
   workspaces,
@@ -474,7 +476,11 @@ export function RemoteWorkspaceDeviceSelector({
       <button
         type="button"
         onClick={() => {
-          setIsOpen(current => !current);
+          const nextOpen = !isOpen;
+          setIsOpen(nextOpen);
+          if (nextOpen) {
+            void onRefreshDevices?.();
+          }
         }}
         className="flex w-full items-center gap-2 rounded-[18px] border border-slate-600/30 bg-slate-950/35 px-3 py-2 text-left shadow-[0_18px_38px_-24px_rgba(2,6,23,0.88),inset_0_1px_0_rgba(148,163,184,0.08)] backdrop-blur-[18px] transition hover:border-sky-300/24 hover:bg-slate-900/45 focus:outline-none focus-visible:border-sky-300/35 focus-visible:ring-1 focus-visible:ring-sky-300/20"
         aria-haspopup="dialog"
@@ -552,6 +558,7 @@ export function RemoteWorkspaceDeviceSelector({
                 <button
                   type="button"
                   onClick={() => {
+                    void onRefreshDevices?.();
                     void onRefresh();
                   }}
                   disabled={refreshing}

@@ -45,6 +45,7 @@ import {
   summarizeWebRtcIceCandidate,
   summarizeWebRtcIceServers,
   summarizeWebRtcSelectedCandidatePairs,
+  waitForIceGatheringComplete,
   WEBRTC_INPUT_RELIABLE_CHANNEL_LABEL,
   WEBRTC_INPUT_VOLATILE_CHANNEL_LABEL,
   WEBRTC_SOFT_RETRY_DELAY_MS,
@@ -62,6 +63,7 @@ const WEBRTC_DISCONNECTED_RESTART_GRACE_MS = 10_000;
 const WEBRTC_MEDIA_PROGRESS_GRACE_MS = 7_000;
 const WEBRTC_MEDIA_PROGRESS_POLL_MS = 1_500;
 const WEBRTC_MEDIA_STALLED_SAMPLE_LIMIT = 3;
+const WEBRTC_VIEWER_ICE_GATHERING_TIMEOUT_MS = 4_000;
 const MOBILE_WEBRTC_HANDSHAKE_TIMEOUT_MS = 65_000;
 const MOBILE_WEBRTC_SIGNALING_POLL_MS = 250;
 const sanitizeRemoteAnswerSdp = (sdp: string): string =>
@@ -432,11 +434,9 @@ export const useWebRtcLiveStreamViewer = ({
     (options?: { terminateRemoteSession?: boolean; reason?: string }) => {
       const nextSessionId = webRtcSessionIdRef.current;
       const stopReason = options?.reason ?? 'unspecified';
-      const preserveRemoteDesktopSession = isScopedRemoteChat() && streamType === 'desktop';
       const shouldTerminateRemoteSession = shouldTerminateWebRtcSessionOnStop(
         stopReason,
-        options?.terminateRemoteSession,
-        { preserveRemoteDesktopSession }
+        options?.terminateRemoteSession
       );
       if (nextSessionId || webRtcPeerRef.current || webRtcStartingRef.current) {
         console.log('[WebRTCLiveStreamWindow] Stopping WebRTC viewer', {
@@ -445,13 +445,11 @@ export const useWebRtcLiveStreamViewer = ({
           webrtcSessionId: nextSessionId,
           stopReason,
           terminateRemoteSession: shouldTerminateRemoteSession,
-          preserveRemoteDesktopSession,
         });
         recordViewerDebugStep('stop-viewer', {
           webrtcSessionId: nextSessionId,
           stopReason,
           terminateRemoteSession: shouldTerminateRemoteSession,
-          preserveRemoteDesktopSession,
         });
       }
       webRtcInstanceTokenRef.current += 1;
@@ -829,6 +827,7 @@ export const useWebRtcLiveStreamViewer = ({
             streamId,
             webrtcSessionId,
             chatSessionId: sessionId,
+            agentId: targetAgentId,
             iceServers,
             streamType,
             ...(appId ? { appId } : {}),
@@ -1293,6 +1292,12 @@ export const useWebRtcLiveStreamViewer = ({
       recordViewerDebugStep('after-set-local-description', {
         webrtcSessionId,
         hasLocalDescription: Boolean(peer.localDescription?.sdp),
+      });
+      await waitForIceGatheringComplete(peer, {
+        timeoutMs: WEBRTC_VIEWER_ICE_GATHERING_TIMEOUT_MS,
+        sessionId,
+        streamId,
+        webrtcSessionId,
       });
       if (!isUsablePeerConnection(peer)) {
         clearStaleStartupLock();

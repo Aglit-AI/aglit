@@ -387,6 +387,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     localCursorOverlay,
     modifierPanelRows,
     pendingModifier,
+    panOffset,
     pointerMode,
     setPointerMode,
     setShowTypePanel,
@@ -827,6 +828,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         webRtcVideoRef={webRtcVideoRef}
         onLoadedMetadata={handleVideoLoadedMetadata}
         zoom={zoom}
+        panOffset={panOffset}
         allowFrameFallback={allowFrameFallback}
         suppressInternalLandscapeRotation={suppressInternalLandscapeRotation}
         suppressStatusOverlay={suppressStatusOverlay}

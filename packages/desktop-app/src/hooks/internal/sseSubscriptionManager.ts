@@ -1310,10 +1310,14 @@ class SSESubscriptionManager {
     if (eventType === 'session_stop') {
       // Session stopped - keep it around so follow-up tools can still update the UI
       if (session) {
+        const stoppedAt = Date.now();
         session.status = 'stopped';
         session.messageStreamActive = false;
+        session.hasPendingApproval = false;
+        session.pausedAction = null;
         session.awaitingUserMessage = false;
-        session.recentStopAt = Date.now();
+        session.recentStopAt = stoppedAt;
+        session.lastActivity = stoppedAt;
         this.clearToolExecutionState(sessionId);
         debugLog(`🛑 [SSEManager] Session ${sessionId} stopped via global event`);
         if (!hasSessionSubscription && session.agentId) {
@@ -1328,7 +1332,10 @@ class SSESubscriptionManager {
     } else if (eventType === 'session_finalized') {
       // Session finalized but kept alive for follow-ups (prewarm/continuous sessions)
       if (session) {
+        session.lastActivity = Date.now();
         session.messageStreamActive = false;
+        session.hasPendingApproval = false;
+        session.pausedAction = null;
         session.status = 'stopped';
         session.awaitingUserMessage = false;
         session.recentStopAt = undefined;
@@ -1478,6 +1485,7 @@ class SSESubscriptionManager {
         this.clearToolExecutionState(sessionId);
       }
 
+      const isStopped = normalizedStatus === 'stopped';
       const session: ActiveSession = {
         streamId: snapshot.streamId,
         agentId: snapshot.agentId,
@@ -1491,10 +1499,10 @@ class SSESubscriptionManager {
         agentName: snapshot.agentName,
         title: snapshot.title,
         provider: snapshot.provider,
-        hasPendingApproval: snapshot.hasPendingApproval ?? false,
-        pausedAction: snapshot.pausedAction ?? null,
+        hasPendingApproval: !isStopped && (snapshot.hasPendingApproval ?? false),
+        pausedAction: isStopped ? null : (snapshot.pausedAction ?? null),
         prewarm: snapshot.prewarm ?? false,
-        awaitingUserMessage: snapshot.awaitingUserMessage ?? false,
+        awaitingUserMessage: !isStopped && (snapshot.awaitingUserMessage ?? false),
       };
       if (session.hasPendingApproval) {
         session.messageStreamActive = false;
@@ -1512,6 +1520,10 @@ class SSESubscriptionManager {
 
       if (normalizedStatus === 'stopped') {
         session.messageStreamActive = false;
+        session.hasPendingApproval = false;
+        session.pausedAction = null;
+        session.awaitingUserMessage = false;
+        this.clearToolExecutionState(sessionId);
         hasStopOrEndTransition = true;
       }
       if (normalizedStatus === 'active') {
@@ -1632,13 +1644,23 @@ class SSESubscriptionManager {
         this.notifyListeners();
       }
     } else if (lastEvent.type === 'session_finalized') {
+      const stoppedAt = Date.now();
       this.localStoppedSessions.set(sessionId, {
         agentId: session.agentId,
-        stoppedAt: Date.now(),
+        stoppedAt,
       });
       let changed = false;
+      session.lastActivity = stoppedAt;
       if (session.messageStreamActive) {
         session.messageStreamActive = false;
+        changed = true;
+      }
+      if (session.hasPendingApproval) {
+        session.hasPendingApproval = false;
+        changed = true;
+      }
+      if (session.pausedAction) {
+        session.pausedAction = null;
         changed = true;
       }
       if (session.awaitingUserMessage) {
@@ -1654,14 +1676,24 @@ class SSESubscriptionManager {
         this.notifyListeners(true);
       }
     } else if (lastEvent.type === 'stopped' || lastEvent.type === 'session_stop') {
+      const stoppedAt = Date.now();
       this.localStoppedSessions.set(sessionId, {
         agentId: session.agentId,
-        stoppedAt: Date.now(),
+        stoppedAt,
       });
       // Session stopped - keep session available for follow-up updates
       let changed = false;
+      session.lastActivity = stoppedAt;
       if (session.messageStreamActive) {
         session.messageStreamActive = false;
+        changed = true;
+      }
+      if (session.hasPendingApproval) {
+        session.hasPendingApproval = false;
+        changed = true;
+      }
+      if (session.pausedAction) {
+        session.pausedAction = null;
         changed = true;
       }
       if (session.awaitingUserMessage) {
@@ -1679,14 +1711,24 @@ class SSESubscriptionManager {
     } else if (lastEvent.type === 'session_end' || lastEvent.type === 'ended') {
       // Session ended (success) - update status and unsubscribe
       let changed = false;
+      session.lastActivity = Date.now();
       if (session.messageStreamActive) {
         session.messageStreamActive = false;
+        changed = true;
+      }
+      if (session.hasPendingApproval) {
+        session.hasPendingApproval = false;
+        changed = true;
+      }
+      if (session.pausedAction) {
+        session.pausedAction = null;
         changed = true;
       }
       if (session.awaitingUserMessage) {
         session.awaitingUserMessage = false;
         changed = true;
       }
+      this.clearToolExecutionState(sessionId);
       if (session.status !== 'ended') {
         session.status = 'ended';
         changed = true;

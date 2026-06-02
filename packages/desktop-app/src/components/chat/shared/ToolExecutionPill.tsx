@@ -72,7 +72,17 @@ export const isToolExecutionHiddenFromPill = (
       ? (tool.arguments as Record<string, unknown>)
       : null;
   const action =
-    args && typeof args.action === 'string' ? args.action.trim().toLowerCase() : undefined;
+    args && typeof args.action === 'string'
+      ? args.action.trim().toLowerCase()
+      : typeof metadata?.action === 'string'
+        ? metadata.action.trim().toLowerCase()
+        : undefined;
+  if (normalizedToolId === 'p1_chat' && (action === 'send_message' || action === 'send_messages')) {
+    return true;
+  }
+  if (normalizedToolId === 'p1_chat_send_message' || normalizedToolId === 'p1_chat_send_messages') {
+    return true;
+  }
   if (normalizedToolId === 'p1_memory' && action === 'search') {
     return true;
   }
@@ -149,10 +159,7 @@ export const ToolExecutionPill: React.FC<ToolExecutionPillProps> = ({
 
   const content = (
     <>
-      <ToolPillDisplay
-        model={pillModel}
-        maxLabelLength={maxLabelLength}
-      />
+      <ToolPillDisplay model={pillModel} maxLabelLength={maxLabelLength} />
       {visualState?.isError ? (
         <AlertCircle size={12} className="text-red-300" aria-hidden="true" />
       ) : visualState?.timedOut ? (

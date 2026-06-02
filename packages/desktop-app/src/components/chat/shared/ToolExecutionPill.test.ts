@@ -1,5 +1,17 @@
 import type { ToolExecutionRecord } from '@aglit-ai/types';
 
+jest.mock('./ToolPillDisplay', () => ({
+  ToolPillDisplay: () => null,
+}));
+
+jest.mock('./toolPillStoreSelectors', () => ({
+  useToolPillStoreModel: () => ({
+    isPendingApproval: false,
+    isExecuteToolsGroup: false,
+    primaryTool: null,
+  }),
+}));
+
 import { isToolExecutionHiddenFromPill } from './ToolExecutionPill';
 
 describe('isToolExecutionHiddenFromPill', () => {
@@ -8,6 +20,27 @@ describe('isToolExecutionHiddenFromPill', () => {
       toolName: 'p1_memory',
       toolId: 'p1_memory',
       arguments: { action: 'search', query: 'release notes' },
+    } as unknown as ToolExecutionRecord;
+
+    expect(isToolExecutionHiddenFromPill(tool)).toBe(true);
+  });
+
+  it('hides p1_chat send_message executions', () => {
+    const tool = {
+      toolName: 'p1_chat',
+      toolId: 'p1_chat',
+      arguments: { action: 'send_message', agentId: 'research-agent', message: 'Research this' },
+    } as unknown as ToolExecutionRecord;
+
+    expect(isToolExecutionHiddenFromPill(tool)).toBe(true);
+  });
+
+  it('hides p1_chat send_message executions when action is only in metadata', () => {
+    const tool = {
+      toolName: 'p1_chat',
+      toolId: 'p1_chat',
+      arguments: {},
+      metadata: { action: 'send_message' },
     } as unknown as ToolExecutionRecord;
 
     expect(isToolExecutionHiddenFromPill(tool)).toBe(true);

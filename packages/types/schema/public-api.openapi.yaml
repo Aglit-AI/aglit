@@ -574,6 +574,24 @@ paths:
               schema:
                 type: string
                 format: binary
+    head:
+      operationId: head_api_users_me_desktop_releases_platform_latest_mac_yml
+      summary: HEAD /api/users/me/desktop/releases/{platform}/latest-mac.yml
+      description: Schema entry for HEAD
+        /api/users/me/desktop/releases/{platform}/latest-mac.yml.
+      parameters:
+        - name: platform
+          in: path
+          required: true
+          schema:
+            type: string
+            enum:
+              - mac
+              - win
+              - linux
+      responses:
+        '200':
+          description: Success
   /api/users/me/desktop/releases/{platform}/latest.yml:
     get:
       operationId: get_api_users_me_desktop_releases_platform_latest_yml
@@ -598,6 +616,24 @@ paths:
               schema:
                 type: string
                 format: binary
+    head:
+      operationId: head_api_users_me_desktop_releases_platform_latest_yml
+      summary: HEAD /api/users/me/desktop/releases/{platform}/latest.yml
+      description: Schema entry for HEAD
+        /api/users/me/desktop/releases/{platform}/latest.yml.
+      parameters:
+        - name: platform
+          in: path
+          required: true
+          schema:
+            type: string
+            enum:
+              - mac
+              - win
+              - linux
+      responses:
+        '200':
+          description: Success
   /api/users/me/delete-account:
     post:
       operationId: post_api_users_me_delete_account
@@ -1102,6 +1138,23 @@ paths:
               schema:
                 type: string
                 format: binary
+    head:
+      operationId: head_me_desktop_releases_platform_latest_mac_yml
+      summary: HEAD /me/desktop/releases/{platform}/latest-mac.yml
+      description: Schema entry for HEAD /me/desktop/releases/{platform}/latest-mac.yml.
+      parameters:
+        - name: platform
+          in: path
+          required: true
+          schema:
+            type: string
+            enum:
+              - mac
+              - win
+              - linux
+      responses:
+        '200':
+          description: Success
   /me/desktop/releases/{platform}/latest.yml:
     get:
       operationId: get_me_desktop_releases_platform_latest_yml
@@ -1125,6 +1178,23 @@ paths:
               schema:
                 type: string
                 format: binary
+    head:
+      operationId: head_me_desktop_releases_platform_latest_yml
+      summary: HEAD /me/desktop/releases/{platform}/latest.yml
+      description: Schema entry for HEAD /me/desktop/releases/{platform}/latest.yml.
+      parameters:
+        - name: platform
+          in: path
+          required: true
+          schema:
+            type: string
+            enum:
+              - mac
+              - win
+              - linux
+      responses:
+        '200':
+          description: Success
   /me/delete-account:
     post:
       operationId: post_me_delete_account

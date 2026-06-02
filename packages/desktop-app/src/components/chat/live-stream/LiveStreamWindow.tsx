@@ -65,7 +65,6 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
   onOpenStream,
   availableVisualStreams,
 }: LiveStreamWindowProps) {
-  const { appId } = event;
   const liveTargetEvent = useLiveStreamStore(
     useCallback(
       state => {
@@ -107,6 +106,7 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
     )
   );
   const effectiveLiveEvent = liveTargetEvent ?? event;
+  const { appId } = effectiveLiveEvent;
   const effectiveVisualStreamType = getVisualStreamType(
     effectiveLiveEvent.appId,
     effectiveLiveEvent.type

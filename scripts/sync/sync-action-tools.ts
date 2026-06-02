@@ -91,6 +91,7 @@ const copyDir = (source: string, target: string) => {
     if (entry.isDirectory()) {
       copyDir(sourcePath, targetPath);
     } else {
+      if (!fs.existsSync(sourcePath)) continue;
       fs.copyFileSync(sourcePath, targetPath);
     }
   }
@@ -514,6 +515,7 @@ const transpileToolSupportTsFiles = (toolDir: string) => {
   while (stack.length > 0) {
     const currentDir = stack.pop();
     if (!currentDir) continue;
+    if (!fs.existsSync(currentDir)) continue;
 
     const entries = fs.readdirSync(currentDir, { withFileTypes: true });
     for (const entry of entries) {

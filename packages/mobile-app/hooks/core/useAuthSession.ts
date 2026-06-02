@@ -413,8 +413,15 @@ export function useAuthSession(props: any) {
     const providerAtStart = oauthProviderRef.current;
     if (providerAtStart === 'email') {
       refreshTokenRef.current = null;
+      accessExpiryRef.current = null;
+      publicSessionIdRef.current = null;
+      csrfTokenRef.current = null;
       await SecureStore.deleteItemAsync(REFRESH_TOKEN_STORAGE_KEY);
-      setHasSession(Boolean(publicSessionIdRef.current));
+      await SecureStore.deleteItemAsync(PUBLIC_SESSION_ID_STORAGE_KEY);
+      await SecureStore.deleteItemAsync(CSRF_TOKEN_STORAGE_KEY);
+      updateAccessToken(null);
+      setHasSession(false);
+      setAuthError('Please sign in again.');
       setIsRestoringSession(false);
       return;
     }
@@ -493,13 +500,21 @@ export function useAuthSession(props: any) {
       setIsRestoringSession(false);
     } catch (error) {
       console.warn('Failed to refresh access token', error);
+      if (!hasMatchingAuthContext()) {
+        setIsRestoringSession(false);
+        return;
+      }
+      refreshTokenRef.current = null;
+      accessExpiryRef.current = null;
+      publicSessionIdRef.current = null;
+      csrfTokenRef.current = null;
+      await SecureStore.deleteItemAsync(REFRESH_TOKEN_STORAGE_KEY);
+      await SecureStore.deleteItemAsync(PUBLIC_SESSION_ID_STORAGE_KEY);
+      await SecureStore.deleteItemAsync(CSRF_TOKEN_STORAGE_KEY);
+      updateAccessToken(null);
+      setHasSession(false);
+      setAuthError('We could not refresh your sign-in. Please sign in again.');
       setIsRestoringSession(false);
-      refreshTimeoutRef.current = setTimeout(() => {
-        const fn = refreshAccessTokenRef.current;
-        if (fn) {
-          void fn();
-        }
-      }, 30000);
     }
   }, [
     accessExpiryRef,
@@ -508,15 +523,19 @@ export function useAuthSession(props: any) {
     buildAuthHeaders,
     clearAuthState,
     clampExpiryToFallbackWindow,
+    csrfTokenRef,
     FALLBACK_ACCESS_TOKEN_TTL_MS,
     fetchWithRetry,
     oauthProviderRef,
+    publicSessionIdRef,
+    setAuthError,
     refreshTimeoutRef,
     refreshTokenRef,
     refreshAccessTokenRef,
     scheduleRefresh,
     setHasSession,
     setIsRestoringSession,
+    updateAccessToken,
     userEmail,
   ]);
 
@@ -526,12 +545,24 @@ export function useAuthSession(props: any) {
 
   useEffect(() => {
     try {
-      const googleSignInConfig: Parameters<typeof GoogleSignin.configure>[0] = {
-        webClientId: GOOGLE_LOGIN_WEB_CLIENT_ID,
-        iosClientId: GOOGLE_LOGIN_IOS_CLIENT_ID,
-        offlineAccess: true,
+      const googleSignInConfig: Parameters<typeof GoogleSignin.configure>[0] & {
+        iosClientId?: string;
+      } = {
+        offlineAccess: false,
         scopes: ['openid', 'email', 'profile'],
       };
+      if (Platform.OS === 'ios' && GOOGLE_LOGIN_IOS_CLIENT_ID) {
+        googleSignInConfig.iosClientId = GOOGLE_LOGIN_IOS_CLIENT_ID;
+      } else if (GOOGLE_LOGIN_WEB_CLIENT_ID) {
+        googleSignInConfig.webClientId = GOOGLE_LOGIN_WEB_CLIENT_ID;
+      }
+      console.log('[auth] GoogleSignin configured', {
+        platform: Platform.OS,
+        hasIosLoginClientId: Boolean(GOOGLE_LOGIN_IOS_CLIENT_ID),
+        hasWebLoginClientId: Boolean(GOOGLE_LOGIN_WEB_CLIENT_ID),
+        offlineAccess: googleSignInConfig.offlineAccess,
+        scopes: googleSignInConfig.scopes,
+      });
       GoogleSignin.configure(googleSignInConfig);
     } catch (error) {
       console.error('[auth] GoogleSignin configure failed', error);

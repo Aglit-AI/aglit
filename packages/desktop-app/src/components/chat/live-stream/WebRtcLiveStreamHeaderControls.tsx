@@ -191,6 +191,7 @@ export function WebRtcLiveStreamHeaderControls({
       >
         <button
           type="button"
+          disabled={!isInteractive}
           {...buildActionButtonHandlers(() =>
             setPointerMode(value => (value === 'touch' ? 'trackpad' : 'touch'))
           )}
@@ -217,6 +218,7 @@ export function WebRtcLiveStreamHeaderControls({
         </button>
         <button
           type="button"
+          disabled={!isInteractive}
           {...buildActionButtonHandlers(handleSearchShortcut)}
           className={interactiveActionButtonClass}
           title="Open search"
@@ -226,6 +228,7 @@ export function WebRtcLiveStreamHeaderControls({
         </button>
         <button
           type="button"
+          disabled={!isInteractive}
           {...buildActionButtonHandlers(() => {
             setShowTypePanel(value => !value);
           })}
