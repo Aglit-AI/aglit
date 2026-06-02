@@ -5,10 +5,43 @@ const { getDefaultConfig } = require('expo/metro-config');
 // Get the monorepo root
 const monorepoRoot = path.resolve(__dirname, '../..');
 const mobileNodeModules = path.resolve(__dirname, 'node_modules');
-const reactNativePackageRoot = fs.realpathSync(path.join(mobileNodeModules, 'react-native'));
+function resolvePackageRoot(packageName) {
+  return fs.realpathSync(
+    path.dirname(require.resolve(`${packageName}/package.json`, { paths: [__dirname] }))
+  );
+}
+const reactNativePackageRoot = resolvePackageRoot('react-native');
+const expoModulesCorePackageRoot = resolvePackageRoot('expo-modules-core');
 const typesPackageRoot = path.resolve(monorepoRoot, 'packages/types');
 const publicApiClientPackageRoot = path.resolve(monorepoRoot, 'packages/public-api-client');
 const cryptoPackageRoot = path.resolve(monorepoRoot, 'packages/crypto');
+const mobilePackageJson = require('./package.json');
+const mobileDependencyNames = Object.keys({
+  ...(mobilePackageJson.dependencies || {}),
+  ...(mobilePackageJson.devDependencies || {}),
+}).filter(moduleName => !moduleName.startsWith('@aglit-ai/'));
+const mobileDependencyModuleMap = Object.fromEntries(
+  mobileDependencyNames
+    .map(moduleName => {
+      try {
+        return [moduleName, resolvePackageRoot(moduleName)];
+      } catch {
+        return null;
+      }
+    })
+    .filter(Boolean)
+);
+const mobileDependencyEntryMap = Object.fromEntries(
+  mobileDependencyNames
+    .map(moduleName => {
+      try {
+        return [moduleName, require.resolve(moduleName, { paths: [__dirname] })];
+      } catch {
+        return null;
+      }
+    })
+    .filter(Boolean)
+);
 
 const config = getDefaultConfig(__dirname);
 
@@ -94,12 +127,16 @@ config.resolver.blockList = new RegExp(combinedPattern);
 
 // Watch only the shared workspace packages this app imports directly.
 // This keeps HMR working for shared code without making Metro watch the entire monorepo.
-config.watchFolders = [
-  typesPackageRoot,
-  publicApiClientPackageRoot,
-  cryptoPackageRoot,
-  reactNativePackageRoot,
-];
+config.watchFolders = Array.from(
+  new Set([
+    typesPackageRoot,
+    publicApiClientPackageRoot,
+    cryptoPackageRoot,
+    reactNativePackageRoot,
+    expoModulesCorePackageRoot,
+    ...Object.values(mobileDependencyModuleMap),
+  ])
+);
 config.resolver.nodeModulesPaths = [
   path.resolve(__dirname, 'node_modules'),
   path.resolve(monorepoRoot, 'node_modules'),
@@ -115,6 +152,14 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
     };
   }
 
+  const mobileDependencyEntryPath = mobileDependencyEntryMap[moduleName];
+  if (mobileDependencyEntryPath) {
+    return {
+      type: 'sourceFile',
+      filePath: mobileDependencyEntryPath,
+    };
+  }
+
   if (defaultResolveRequest) {
     return defaultResolveRequest(context, moduleName, platform);
   }
@@ -126,9 +171,11 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
 // avoid duplicate React copies from the desktop/web workspaces.
 config.resolver.extraNodeModules = {
   ...(config.resolver.extraNodeModules || {}),
-  react: path.join(mobileNodeModules, 'react'),
-  'react-dom': path.join(mobileNodeModules, 'react-dom'),
+  ...mobileDependencyModuleMap,
+  react: resolvePackageRoot('react'),
+  'react-dom': resolvePackageRoot('react-dom'),
   'react-native': reactNativePackageRoot,
+  'expo-modules-core': expoModulesCorePackageRoot,
   '@aglit-ai/crypto': cryptoPackageRoot,
   '@aglit-ai/crypto/remote-session': path.resolve(cryptoPackageRoot, 'src/remote-session.ts'),
   '@aglit-ai/crypto/remote-session-client': path.resolve(

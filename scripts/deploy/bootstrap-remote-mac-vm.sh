@@ -19,8 +19,8 @@ Options:
   --vm-name <name>                Direct pre-registry Tart VM name
   --display <size>                Tart display setting
                                   Default: 1280x800px
-  --cpu <count>                   Tart guest CPU count
-                                  Default: 6
+  --cpu <count|auto>              Tart guest CPU count
+                                  Default: auto (host logical cores minus 1)
   --disk-size-gb <gb>             Tart guest disk size in GiB
                                   Default: 200
   --source-app <path>             Local packaged app bundle used for baseline install
@@ -37,7 +37,7 @@ TARGET_DEVICE_ID=""
 DIRECT_SSH_HOST=""
 DIRECT_VM_NAME=""
 VM_DISPLAY="${AGLIT_MANAGED_MAC_VM_DISPLAY:-1280x800px}"
-VM_CPU_COUNT="${AGLIT_MANAGED_MAC_VM_CPU_COUNT:-6}"
+VM_CPU_COUNT="${AGLIT_MANAGED_MAC_VM_CPU_COUNT:-auto}"
 VM_DISK_SIZE_GB="${AGLIT_MANAGED_MAC_VM_DISK_SIZE_GB:-200}"
 SOURCE_APP="${AGLIT_MANAGED_MAC_SOURCE_APP:-$ROOT_DIR/release/mac-arm64/Aglit AI.app}"
 SKIP_APP_INSTALL=0
@@ -124,8 +124,8 @@ if [[ "$DIRECT_TARGET" != "1" && -n "$HOST_ID" && -n "$TARGET_DEVICE_ID" ]]; the
   usage >&2
   exit 1
 fi
-if [[ -n "$VM_CPU_COUNT" && ! "$VM_CPU_COUNT" =~ ^[0-9]+$ ]]; then
-  echo "--cpu must be an integer" >&2
+if [[ -n "$VM_CPU_COUNT" && "$VM_CPU_COUNT" != "auto" && ! "$VM_CPU_COUNT" =~ ^[0-9]+$ ]]; then
+  echo "--cpu must be an integer or auto" >&2
   exit 1
 fi
 if [[ -n "$VM_DISK_SIZE_GB" && ! "$VM_DISK_SIZE_GB" =~ ^[0-9]+$ ]]; then
@@ -227,7 +227,7 @@ guest_targets = json.loads(
     base64.b64decode(os.environ['HOST_BOOTSTRAP_GUEST_TARGETS_B64']).decode('utf-8')
 )
 vm_display = os.environ.get('HOST_BOOTSTRAP_VM_DISPLAY', '1280x800px').strip()
-vm_cpu_count = os.environ.get('HOST_BOOTSTRAP_VM_CPU_COUNT', '6').strip()
+vm_cpu_count = os.environ.get('HOST_BOOTSTRAP_VM_CPU_COUNT', 'auto').strip()
 vm_disk_size_gb = os.environ.get('HOST_BOOTSTRAP_VM_DISK_SIZE_GB', '200').strip()
 
 if not guest_targets:
@@ -296,11 +296,20 @@ def ensure_vm_display(vm_name):
     run([tart, 'set', vm_name, '--display', vm_display], timeout=60)
     run([tart, 'set', vm_name, '--no-display-refit'], timeout=60, check=False)
 
-def ensure_vm_cpu_count(vm_name):
+def resolve_vm_cpu_count():
     if not vm_cpu_count:
-        return
+        return None
+    if vm_cpu_count.lower() == 'auto':
+        host_cpu_count = os.cpu_count() or 2
+        return max(1, host_cpu_count - 1)
     target_cpu = int(vm_cpu_count)
     if target_cpu <= 0:
+        return None
+    return target_cpu
+
+def ensure_vm_cpu_count(vm_name):
+    target_cpu = resolve_vm_cpu_count()
+    if target_cpu is None:
         return
     info = tart_get(vm_name)
     if int(info.get('CPU') or 0) == target_cpu:

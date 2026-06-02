@@ -35,6 +35,19 @@ function getElectronPrebuiltDir() {
   }
 }
 
+function repoRoot() {
+  return path.resolve(PROJECT_ROOT, '..', '..');
+}
+
+function electronRebuildBin() {
+  const binName = process.platform === 'win32' ? 'electron-rebuild.cmd' : 'electron-rebuild';
+  const rootBin = path.join(repoRoot(), 'node_modules', '.bin', binName);
+  if (fs.existsSync(rootBin)) {
+    return rootBin;
+  }
+  return binName;
+}
+
 function pnpmBin() {
   return process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
 }
@@ -99,10 +112,9 @@ function main() {
 
     const res = runCapture({
       cwd: PROJECT_ROOT,
-      command: pnpmBin(),
+      command: process.execPath,
       args: [
-        'exec',
-        'electron-rebuild',
+        electronRebuildBin(),
         '--force',
         '--sequential',
         '--version',

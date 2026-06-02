@@ -1,3 +1,4 @@
+require 'pathname'
 require File.join(File.dirname(`node --print "require.resolve('expo/package.json')"`), "scripts/autolinking")
 require File.join(File.dirname(`node --print "require.resolve('react-native/package.json')"`), "scripts/react_native_pods")
 
@@ -10,6 +11,91 @@ def ccache_enabled?(podfile_properties)
   
   # Fall back to Podfile properties
   podfile_properties['apple.ccacheEnabled'] == 'true'
+end
+
+
+def normalize_pnpm_ios_pod_paths!(installer)
+  pods_root = installer.sandbox.root.to_s
+
+  installer.pods_project.objects.each do |object|
+    next unless object.respond_to?(:path) && object.path.is_a?(String)
+
+    if object.path.include?('Target Support Files/')
+      object.path = "Target Support Files/#{File.basename(object.path)}"
+      object.source_tree = 'SOURCE_ROOT' if object.respond_to?(:source_tree=)
+      next
+    end
+
+    object.path = object.path.sub(%r{\A(?:\.\./)+node_modules/}, '../../node_modules/') if object.path.include?('node_modules/')
+  end
+
+  installer.pods_project.objects.each do |object|
+    next unless object.respond_to?(:shell_script) && object.shell_script.is_a?(String)
+
+    object.shell_script = object.shell_script.gsub('../../../node_modules/', '../node_modules/')
+    if object.shell_script.include?('REACT_NATIVE_PATH') && !object.shell_script.include?('REACT_NATIVE_PATH:-')
+      object.shell_script = %(export REACT_NATIVE_PATH="${REACT_NATIVE_PATH:-$PODS_ROOT/../../node_modules/react-native}"\n#{object.shell_script})
+    end
+  end
+
+  package_root = File.expand_path('..', File.dirname(pods_root))
+  node_modules_root = File.join(package_root, 'node_modules')
+  Dir.glob(File.join(pods_root, 'Headers', '**', '*')).each do |header_path|
+    next unless File.symlink?(header_path)
+
+    target = File.readlink(header_path)
+    next unless target.include?('node_modules/')
+
+    normalized_target = target.sub(%r{\A(?:\.\./)+node_modules/}, '')
+    next if normalized_target == target
+
+    absolute_target = File.join(node_modules_root, normalized_target)
+    next unless File.exist?(absolute_target)
+
+    relative_target = Pathname.new(absolute_target).relative_path_from(Pathname.new(File.dirname(header_path))).to_s
+    File.delete(header_path)
+    File.symlink(relative_target, header_path)
+  end
+
+  repo_root = File.expand_path('../..', package_root)
+  Dir.glob(File.join(pods_root, 'Target Support Files', '**', '*.sh')).each do |script_path|
+    original = File.read(script_path)
+    normalized = original.gsub(%r{/Users/[^/]+/Projects/aglit-ai}, repo_root)
+    File.write(script_path, normalized) if normalized != original
+  end
+
+  Dir.glob(File.join(pods_root, 'Target Support Files', '**', '*.xcconfig')).each do |xcconfig_path|
+    original = File.read(xcconfig_path)
+    normalized = original.gsub(%r{\$\{PODS_ROOT\}/(?:\.\./){3,}node_modules}, '${PODS_ROOT}/../../node_modules')
+    xcconfig_name = File.basename(xcconfig_path)
+    if xcconfig_name.start_with?('React-') || xcconfig_name.start_with?('ReactCommon.')
+      react_native_include_paths = [
+        '${PODS_ROOT}/../../node_modules/react-native/ReactCommon',
+        '${PODS_ROOT}/../../node_modules/react-native/ReactCommon/callinvoker',
+        '${PODS_ROOT}/../../node_modules/react-native/ReactCommon/cxxreact',
+        '${PODS_ROOT}/../../node_modules/react-native/ReactCommon/jsi',
+        '${PODS_ROOT}/../../node_modules/react-native/ReactCommon/jsiexecutor',
+        '${PODS_ROOT}/../../node_modules/react-native/ReactCommon/jsitooling',
+        '${PODS_ROOT}/../../node_modules/react-native/ReactCommon/react/renderer/graphics/platform/ios',
+        '${PODS_ROOT}/../../node_modules/react-native/ReactCommon/react/renderer/graphics/platform/cxx',
+        '${PODS_ROOT}/../../node_modules/react-native/ReactCommon/reactperflogger',
+        '${PODS_ROOT}/../../node_modules/react-native/ReactCommon/runtimeexecutor',
+        '${PODS_ROOT}/../../node_modules/react-native/ReactCommon/runtimeexecutor/platform/ios',
+      ]
+      normalized = normalized.sub(/^(HEADER_SEARCH_PATHS = .*?)$/) do |line|
+        react_native_include_paths.reduce(line) do |updated_line, include_path|
+          updated_line.split.include?(%("#{include_path}")) ? updated_line : %(#{updated_line} "#{include_path}")
+        end
+      end
+    end
+
+    if File.basename(xcconfig_path).start_with?('Yoga.')
+      normalized = normalized.sub(/^(HEADER_SEARCH_PATHS = .*?)$/) do |line|
+        line.include?('"$(PODS_TARGET_SRCROOT)"') ? line : %(#{line} "$(PODS_TARGET_SRCROOT)")
+      end
+    end
+    File.write(xcconfig_path, normalized) if normalized != original
+  end
 end
 
 def disable_fusebox_debugger!(installer)
@@ -80,6 +166,7 @@ target 'AglitAI' do
       :mac_catalyst_enabled => false,
       :ccache_enabled => ccache_enabled?(podfile_properties),
     )
+    normalize_pnpm_ios_pod_paths!(installer)
     # Work around RN 0.81 iOS debug crash in jsinspector-modern HostTarget::registerInstance.
     disable_fusebox_debugger!(installer)
   end

@@ -25,5 +25,25 @@ allowBuilds:
   sharp: true
   tree-sitter-bash: true
   workerd: true
-
+workspaceConcurrency: 1
+enablePrePostScripts: true
+allowBuildScripts: true
+nodeLinker: hoisted
+linkWorkspacePackages: true
+preferWorkspacePackages: true
 injectWorkspacePackages: true
+publicHoistPattern:
+  - '*expo*'
+  - expo
+  - react
+  - react-native
+  - react-native-*
+  - '@react-native/*'
+  - '@react-native-*/*'
+  - invariant
+  - '@ungap/structured-clone'
+  - whatwg-url-without-unicode
+  - metro-*
+  - '@expo/*'
+  - hermes-*
+  - jsc-*
