@@ -58,6 +58,9 @@ const normalizeWorkspaceIds = (device: ManagedRegistryDevice): string[] =>
     )
   );
 
+const resolveHostUser = (device: ManagedRegistryDevice): string =>
+  device.platform === 'mac' && device.dns.startsWith('allens-') ? 'allen' : DEFAULT_HOST_USER;
+
 const normalizeDevice = (value: unknown): ManagedRegistryDevice | null => {
   if (!value || typeof value !== 'object') {
     return null;
@@ -238,8 +241,8 @@ if (command === 'resolve-windows') {
   }
   process.stdout.write(
     JSON.stringify({
-      sshHost: `${DEFAULT_HOST_USER}@${device.dns}`,
-      hostUser: DEFAULT_HOST_USER,
+      sshHost: `${resolveHostUser(device)}@${device.dns}`,
+      hostUser: resolveHostUser(device),
       hostId: device.dns,
       hostName: device.dns,
       vmName: device.vmName,
@@ -293,7 +296,7 @@ if (command === 'resolve-windows') {
     });
   process.stdout.write(
     JSON.stringify({
-      sshHost: `${DEFAULT_HOST_USER}@${selectedDevice.dns}`,
+      sshHost: `${resolveHostUser(selectedDevice)}@${selectedDevice.dns}`,
       hostId: selectedDevice.dns,
       hostName: selectedDevice.dns,
       guestTargets,
@@ -313,8 +316,8 @@ if (command === 'resolve-windows') {
   }
   process.stdout.write(
     JSON.stringify({
-      sshHost: `${DEFAULT_HOST_USER}@${device.dns}`,
-      hostUser: DEFAULT_HOST_USER,
+      sshHost: `${resolveHostUser(device)}@${device.dns}`,
+      hostUser: resolveHostUser(device),
       hostId: device.dns,
       hostName: device.dns,
       vmName: device.vmName,
