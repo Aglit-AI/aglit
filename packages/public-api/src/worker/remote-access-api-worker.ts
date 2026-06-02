@@ -194,6 +194,15 @@ const buildVanityPublicLoginHintPayload = (
   });
   const generatedHint = buildPublicLoginHintPayload(generatedWorkspace);
   if (generatedHint) {
+    const generatedCompanyDomain = normalizeCompanyDomain(
+      typeof generatedWorkspace?.companyId === 'string' ? generatedWorkspace.companyId : null
+    );
+    if (generatedCompanyDomain && !Array.isArray(generatedHint.remoteAccessAllowedEmailPatterns)) {
+      return {
+        ...generatedHint,
+        remoteAccessAllowedEmailPatterns: [`*@${generatedCompanyDomain}`],
+      };
+    }
     return generatedHint;
   }
 
