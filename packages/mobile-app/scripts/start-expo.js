@@ -1377,6 +1377,12 @@ async function prepareDevClient() {
       process.exit(1);
     }
 
+    if (skipBuild) {
+      console.log('[mobile-app] --skip-build: Starting Metro immediately without booting Android.');
+      console.log('[mobile-app] Build Android manually with: cd packages/mobile-app && pnpm run android');
+      return;
+    }
+
     const emulator = bootAndroidEmulatorIfNeeded();
     if (emulator) {
       console.log(`[mobile-app] Using emulator: ${emulator.name} (${emulator.id})`);
@@ -1416,16 +1422,16 @@ async function prepareDevClient() {
     }
   } else if (useDevClient && process.platform === 'darwin') {
     // ── iOS simulator flow (default on macOS) ──
+    if (skipBuild) {
+      console.log('[mobile-app] --skip-build: Starting Metro immediately without booting iOS.');
+      console.log('[mobile-app] Build iOS manually with: cd packages/mobile-app && pnpm run ios');
+      return;
+    }
+
     const simulator = bootSimulatorIfNeeded();
 
     if (simulator) {
       console.log(`[mobile-app] Using simulator: ${simulator.name} (${simulator.udid})`);
-
-      if (skipBuild) {
-        console.log('[mobile-app] --skip-build: Starting Metro immediately without building iOS.');
-        console.log('[mobile-app] Build iOS manually with: cd packages/mobile-app && pnpm run ios');
-        return;
-      }
 
       const isInstalled = isDevBuildInstalled(simulator.udid);
       const nativeDepsChanged = hasNativeDepsChanged();
@@ -1586,11 +1592,26 @@ async function startExpo() {
     }
   }
 
-  const child = spawn('npx', expoArgs, {
+  const command = process.platform === 'win32' ? 'npx.cmd' : 'npx';
+  const child = spawn(command, expoArgs, {
     cwd: projectRoot,
     stdio: 'inherit',
     env,
-    shell: true,
+    shell: false,
+  });
+
+  const stopChild = signal => {
+    if (child.exitCode !== null || child.killed) {
+      return;
+    }
+    child.kill(signal);
+  };
+
+  process.once('SIGINT', () => {
+    stopChild('SIGINT');
+  });
+  process.once('SIGTERM', () => {
+    stopChild('SIGTERM');
   });
 
   if (targetAndroid) {

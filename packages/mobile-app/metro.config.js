@@ -1,9 +1,11 @@
 const path = require('path');
+const fs = require('fs');
 const { getDefaultConfig } = require('expo/metro-config');
 
 // Get the monorepo root
 const monorepoRoot = path.resolve(__dirname, '../..');
 const mobileNodeModules = path.resolve(__dirname, 'node_modules');
+const reactNativePackageRoot = fs.realpathSync(path.join(mobileNodeModules, 'react-native'));
 const typesPackageRoot = path.resolve(monorepoRoot, 'packages/types');
 const publicApiClientPackageRoot = path.resolve(monorepoRoot, 'packages/public-api-client');
 const cryptoPackageRoot = path.resolve(monorepoRoot, 'packages/crypto');
@@ -11,6 +13,7 @@ const cryptoPackageRoot = path.resolve(monorepoRoot, 'packages/crypto');
 const config = getDefaultConfig(__dirname);
 
 const explicitWorkspaceModuleMap = new Map([
+  ['react-native', path.join(reactNativePackageRoot, 'index.js')],
   ['@aglit-ai/public-api-client', path.resolve(publicApiClientPackageRoot, 'src/index.ts')],
   [
     '@aglit-ai/public-api-client/mobile-remote-session-client',
@@ -91,7 +94,12 @@ config.resolver.blockList = new RegExp(combinedPattern);
 
 // Watch only the shared workspace packages this app imports directly.
 // This keeps HMR working for shared code without making Metro watch the entire monorepo.
-config.watchFolders = [typesPackageRoot, publicApiClientPackageRoot, cryptoPackageRoot];
+config.watchFolders = [
+  typesPackageRoot,
+  publicApiClientPackageRoot,
+  cryptoPackageRoot,
+  reactNativePackageRoot,
+];
 config.resolver.nodeModulesPaths = [
   path.resolve(__dirname, 'node_modules'),
   path.resolve(monorepoRoot, 'node_modules'),
@@ -120,6 +128,7 @@ config.resolver.extraNodeModules = {
   ...(config.resolver.extraNodeModules || {}),
   react: path.join(mobileNodeModules, 'react'),
   'react-dom': path.join(mobileNodeModules, 'react-dom'),
+  'react-native': reactNativePackageRoot,
   '@aglit-ai/crypto': cryptoPackageRoot,
   '@aglit-ai/crypto/remote-session': path.resolve(cryptoPackageRoot, 'src/remote-session.ts'),
   '@aglit-ai/crypto/remote-session-client': path.resolve(

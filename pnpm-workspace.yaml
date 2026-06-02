@@ -6,6 +6,7 @@ allowBuilds:
   '@aglit-ai/crypto': false
   '@aglit-ai/public-api-client': false
   '@anthropic-ai/claude-code': true
+  '@ffmpeg-installer/darwin-arm64': true
   '@firebase/util': true
   '@hurdlegroup/robotjs': true
   '@nestjs/core': true
