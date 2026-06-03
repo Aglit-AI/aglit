@@ -31,6 +31,7 @@ const parseArgs = () => {
   const args = process.argv.slice(2);
   const parsed = {
     hosts: null,
+    optional: process.env.AGLIT_ENTERPRISE_RUNTIME_VERIFY_OPTIONAL === '1',
     sshHost: DEFAULT_SSH_HOST,
     remoteRepoRoot: DEFAULT_REMOTE_REPO_ROOT,
     remoteAppNode: DEFAULT_REMOTE_APP_NODE,
@@ -40,6 +41,10 @@ const parseArgs = () => {
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === '--') {
+      continue;
+    }
+    if (arg === '--optional') {
+      parsed.optional = true;
       continue;
     }
     if (arg === '--hosts') {
@@ -92,6 +97,22 @@ const runSsh = async (sshHost, remoteCommand) =>
 const copyToRemote = async (localPath, sshHost, remotePath) =>
   run('scp', [localPath, `${sshHost}:${remotePath}`]);
 
+const isRemoteRuntimeConnectivityError = error => {
+  const output = [error?.message, error?.stdout, error?.stderr]
+    .map(value => String(value || ''))
+    .join('\n');
+  return [
+    'Could not resolve hostname',
+    'nodename nor servname provided',
+    'Name or service not known',
+    'No route to host',
+    'Connection timed out',
+    'Operation timed out',
+    'Connection refused',
+    'Connection closed',
+  ].some(fragment => output.includes(fragment));
+};
+
 const workspaceEntries = Array.isArray(generatedEnterpriseWorkspaces.workspaces)
   ? generatedEnterpriseWorkspaces.workspaces
   : [];
@@ -135,8 +156,11 @@ const syncPayloadToRemote = async args => {
   );
 
   const remoteArchive = `/tmp/${path.basename(archivePath)}`;
-  await copyToRemote(archivePath, args.sshHost, remoteArchive);
-  fs.unlinkSync(archivePath);
+  try {
+    await copyToRemote(archivePath, args.sshHost, remoteArchive);
+  } finally {
+    fs.rmSync(archivePath, { force: true });
+  }
 
   await runSsh(
     args.sshHost,
@@ -296,12 +320,24 @@ const main = async () => {
   console.log(
     `[verify-enterprise-runtime] syncing canonical workspace defaults to ${args.sshHost}`
   );
-  await syncPayloadToRemote(args);
+  let remotePackageResources;
+  let remoteManagedIndex;
+  try {
+    await syncPayloadToRemote(args);
 
-  console.log('[verify-enterprise-runtime] reading remote package resources');
-  const remotePackageResources = await loadRemotePackageResources(args);
-  console.log('[verify-enterprise-runtime] reading remote managed index');
-  const remoteManagedIndex = await loadRemoteManagedIndex(args);
+    console.log('[verify-enterprise-runtime] reading remote package resources');
+    remotePackageResources = await loadRemotePackageResources(args);
+    console.log('[verify-enterprise-runtime] reading remote managed index');
+    remoteManagedIndex = await loadRemoteManagedIndex(args);
+  } catch (error) {
+    if (args.optional && isRemoteRuntimeConnectivityError(error)) {
+      console.warn(
+        `[verify-enterprise-runtime] skipped optional runtime verification: ${error instanceof Error ? error.message : String(error)}`
+      );
+      return;
+    }
+    throw error;
+  }
 
   for (const host of selectedHosts) {
     const expected = workspaceByHost.get(host);
