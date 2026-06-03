@@ -113,8 +113,7 @@ export function MobileChatOverlay(props: any) {
     Boolean(activeChat?.initialSessionSnapshot) &&
     ((activeChat?.initialSessionSnapshot?.messages?.length ?? 0) > 0 ||
       (activeChat?.initialSessionSnapshot?.toolExecutions?.length ?? 0) > 0);
-  const shouldShowNativeChatLoading =
-    isVisible && !chatReady && !isRemoteSurface && !hasOptimisticSnapshot;
+  const shouldShowNativeChatLoading = isVisible && !chatReady && !isRemoteSurface;
   if (__DEV__) {
     console.log('[MobileChatOverlay] render', {
       isVisible,

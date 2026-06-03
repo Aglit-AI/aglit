@@ -4,6 +4,7 @@ import type {
   MobileChatLandingMusicPreview,
   MobileChatLandingSuggestionItem,
 } from '../components/home/chatLandingSuggestions';
+import type { MobileChatLaunchIntent } from '../types/mobileApp';
 import { areShallowEqual } from './page-state-store-utils';
 
 export type NewChatPageViewState = {
@@ -26,7 +27,12 @@ export type NewChatPageViewState = {
   showDemoDeviceHint: boolean;
   chatLandingComposerPlaceholder: string;
   chatLandingSubmitting: boolean;
-  openChatLandingAgent: (mode?: 'text' | 'voice') => void;
+  hasActiveChatLandingAgentSession: boolean;
+  onStopActiveChatLandingAgentSession: () => void;
+  openChatLandingAgent: (
+    mode?: 'text' | 'voice',
+    options?: { launchIntent?: MobileChatLaunchIntent | null }
+  ) => void;
   handleSubmitChatLanding: (
     message?: string,
     options?: { provider?: 'codex' | 'claude' | 'gemini' }

@@ -30,6 +30,12 @@ import { ProviderSelectorChips, type ProviderSelectorOption } from './ProviderSe
 import { TodoListDialog, type TodoListDialogProps } from './TodoListDialog';
 import { formatFileSize } from './chatInputAttachmentUtils';
 
+type MobileChatLaunchIntentPayload = {
+  type?: unknown;
+  sessionId?: unknown;
+  createdAt?: unknown;
+};
+
 export type { AttachmentProps } from './ChatAttachmentControls';
 export type RecordingState =
   | 'idle'
@@ -178,6 +184,46 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   }, [placeholder, rotatingPlaceholder]);
   const [queueDialogOpen, setQueueDialogOpen] = useState(false);
   const lastHandledTodoDialogRequestRef = useRef<{ sessionId: string; nonce: number } | null>(null);
+  const lastHandledVoiceIntentRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    const maybeStartVoice = (payload: MobileChatLaunchIntentPayload | null | undefined) => {
+      if (!payload || payload.type !== 'voice_record' || payload.sessionId !== sessionId) {
+        return;
+      }
+      const createdAt = typeof payload.createdAt === 'number' ? payload.createdAt : Date.now();
+      if (Date.now() - createdAt > 120_000) {
+        return;
+      }
+      const intentKey = `${sessionId}:voice_record:${createdAt}`;
+      if (lastHandledVoiceIntentRef.current === intentKey) {
+        return;
+      }
+      lastHandledVoiceIntentRef.current = intentKey;
+      requestAnimationFrame(() => {
+        requestVoiceStart(sessionId);
+      });
+      try {
+        delete (window as any).__AGLIT_MOBILE_CHAT_LAUNCH_INTENT__;
+      } catch {
+        (window as any).__AGLIT_MOBILE_CHAT_LAUNCH_INTENT__ = null;
+      }
+    };
+
+    maybeStartVoice((window as any).__AGLIT_MOBILE_CHAT_LAUNCH_INTENT__);
+
+    const handleLaunchIntent = (event: Event) => {
+      maybeStartVoice((event as CustomEvent<MobileChatLaunchIntentPayload>).detail);
+    };
+    window.addEventListener('aglitMobileChatLaunchIntent', handleLaunchIntent);
+    return () => {
+      window.removeEventListener('aglitMobileChatLaunchIntent', handleLaunchIntent);
+    };
+  }, [requestVoiceStart, sessionId]);
   const textTimelineTodoDialogOpenRequestNonce = useVoiceSessionStore(
     state => state.sessions[sessionId]?.textTimelineTodoDialogOpenRequestNonce ?? 0
   );

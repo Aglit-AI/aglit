@@ -7,6 +7,7 @@ import {
 } from '../../config/mobileRuntimeConfig';
 import { useTypedTranslation } from '../../i18n';
 import type { NewChatPageViewState } from '../../stores/mobile-chat-page-store';
+import { useStopAllDialogStateStore } from '../../stores/stop-all-dialog-state-store';
 import { mobileAppStyles as styles } from '../../styles/mobileAppStyles';
 import { MobileChatLandingComposer } from '../home/MobileChatLandingComposer';
 import { MobileNewChatSuggestionsSection } from '../home/MobileNewChatSuggestionsSection';
@@ -16,6 +17,9 @@ import { MobileDesktopStatusBanner } from './MobileDesktopStatusBanner';
 
 export function MobileNewChatPage(state: NewChatPageViewState) {
   const { t } = useTypedTranslation();
+  const setShowStopAllConfirm = useStopAllDialogStateStore(
+    storeState => storeState.setShowStopAllConfirm
+  );
 
   const {
     sectionMaxWidth,
@@ -32,6 +36,8 @@ export function MobileNewChatPage(state: NewChatPageViewState) {
     showDemoDeviceHint,
     chatLandingComposerPlaceholder,
     chatLandingSubmitting,
+    hasActiveChatLandingAgentSession,
+    onStopActiveChatLandingAgentSession,
     openChatLandingAgent,
     handleSubmitChatLanding,
     chatLandingDisplayedSuggestionItems,
@@ -107,8 +113,13 @@ export function MobileNewChatPage(state: NewChatPageViewState) {
           agentName={selectedChatLandingAgentName}
           placeholderText={chatLandingComposerPlaceholder}
           submitting={chatLandingSubmitting}
-          onOpenAttachments={() => openChatLandingAgent('text')}
-          onOpenVoice={() => openChatLandingAgent('voice')}
+          hasActiveSession={hasActiveChatLandingAgentSession}
+          onOpenAttachments={() => openChatLandingAgent('text', { launchIntent: 'attachments' })}
+          onOpenVoice={() => openChatLandingAgent('voice', { launchIntent: 'voice_record' })}
+          onStopActiveSession={() => {
+            onStopActiveChatLandingAgentSession();
+            setShowStopAllConfirm(true);
+          }}
           onSubmit={() => {
             void handleSubmitChatLanding();
           }}

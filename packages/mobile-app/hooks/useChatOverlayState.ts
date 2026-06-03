@@ -277,11 +277,26 @@ export function useChatOverlayState({
     () => getCachedChatHtmlBySession(renderedChatSessionId),
     [renderedChatSessionId]
   );
-  const effectiveChatHtmlContent = chatHtmlContent ?? cachedPrefetchedHtmlEntry?.html ?? null;
+  const canUseLivePrefetchedHtml = Boolean(
+    chatHtmlContent &&
+    chatHtmlTargetKey &&
+    renderedChatTargetKey &&
+    chatHtmlTargetKey === renderedChatTargetKey
+  );
+  const effectiveChatHtmlContent =
+    (canUseLivePrefetchedHtml ? chatHtmlContent : null) ?? cachedPrefetchedHtmlEntry?.html ?? null;
   const effectiveChatHtmlSessionId =
-    chatHtmlSessionId ?? cachedPrefetchedHtmlEntry?.sessionId ?? null;
-  const effectiveChatHtmlDeviceId = chatHtmlDeviceId ?? cachedPrefetchedHtmlEntry?.deviceId ?? null;
-  const effectiveChatHtmlBaseUrl = chatHtmlBaseUrl ?? cachedPrefetchedHtmlEntry?.baseUrl ?? null;
+    (canUseLivePrefetchedHtml ? chatHtmlSessionId : null) ??
+    cachedPrefetchedHtmlEntry?.sessionId ??
+    null;
+  const effectiveChatHtmlDeviceId =
+    (canUseLivePrefetchedHtml ? chatHtmlDeviceId : null) ??
+    cachedPrefetchedHtmlEntry?.deviceId ??
+    null;
+  const effectiveChatHtmlBaseUrl =
+    (canUseLivePrefetchedHtml ? chatHtmlBaseUrl : null) ??
+    cachedPrefetchedHtmlEntry?.baseUrl ??
+    null;
   const hasPrefetchedHtml = Boolean(effectiveChatHtmlContent);
   const normalizedActiveRemoteDeviceIdForSource =
     typeof activeRemoteDeviceId === 'string' && activeRemoteDeviceId.trim().length > 0
@@ -295,25 +310,27 @@ export function useChatOverlayState({
     typeof sourceRemoteSession?.sessionToken === 'string' &&
     sourceRemoteSession.sessionToken.trim().length > 0
       ? sourceRemoteSession.sessionToken.trim()
-      : !renderedTargetDeviceId || renderedTargetDeviceId === normalizedActiveRemoteDeviceIdForSource
+      : !renderedTargetDeviceId ||
+          renderedTargetDeviceId === normalizedActiveRemoteDeviceIdForSource
         ? remoteSessionTokenRef.current
         : null;
   const sourceRemoteServerPublicKey =
     typeof sourceRemoteSession?.serverPublicKey === 'string' &&
     sourceRemoteSession.serverPublicKey.trim().length > 0
       ? sourceRemoteSession.serverPublicKey.trim()
-      : !renderedTargetDeviceId || renderedTargetDeviceId === normalizedActiveRemoteDeviceIdForSource
+      : !renderedTargetDeviceId ||
+          renderedTargetDeviceId === normalizedActiveRemoteDeviceIdForSource
         ? encryptionKeysRef.current?.serverPublicKeyBase64
         : null;
   const canUseRemoteSessionForChatSource = Boolean(
     renderedChatTarget &&
-      renderedChatTarget.surface !== 'computer' &&
-      renderedChatTarget.surface !== 'terminal' &&
-      renderedTargetDeviceId &&
-      sourceRemoteSessionToken &&
-      sourceRemoteServerPublicKey &&
-      signingKeysRef.current?.privateKeyBase64 &&
-      encryptionKeysRef.current?.privateKeyBase64
+    renderedChatTarget.surface !== 'computer' &&
+    renderedChatTarget.surface !== 'terminal' &&
+    renderedTargetDeviceId &&
+    sourceRemoteSessionToken &&
+    sourceRemoteServerPublicKey &&
+    signingKeysRef.current?.privateKeyBase64 &&
+    encryptionKeysRef.current?.privateKeyBase64
   );
   const directChatUri = useMemo(
     () =>
@@ -580,6 +597,7 @@ export function useChatOverlayState({
     renderedChatTarget?.agentId,
     renderedChatTarget?.deviceId,
     renderedChatTarget?.initialSessionSnapshot,
+    renderedChatTarget?.launchIntent,
     renderedChatTarget?.audit,
     renderedChatTarget?.loginToken,
     renderedChatTarget?.mode,
@@ -608,18 +626,6 @@ export function useChatOverlayState({
     }
     setChatReady(loadedChatTargetKey === activeChatTargetKey);
   }, [activeChat, activeChatTargetKey, loadedChatTargetKey, setChatReady]);
-
-  useEffect(() => {
-    if (!activeChatTargetKey) {
-      return;
-    }
-    if (!chatSource?.html) {
-      return;
-    }
-    if (loadedChatTargetKey !== activeChatTargetKey) {
-      setChatReady(true);
-    }
-  }, [activeChatTargetKey, chatSource?.html, loadedChatTargetKey, setChatReady]);
 
   useEffect(() => {
     if (activeChat || !warmingChatTarget) {

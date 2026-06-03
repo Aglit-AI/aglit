@@ -30,9 +30,6 @@ export function buildMobileWebViewBridgeScript(params: any): string {
   const tokenToInject = currentAccessToken || '';
   const userEmailToInject = userEmail || '';
 
-  // Remote access API path prefix - required for proper URL prefixing in WebView
-  // These globals are checked by detectContext() in runtime-api.ts and getRemoteChatApiBase() in config/api.ts
-  const remoteApiBasePath = '/remote-access/api';
   const analyticsPlatform = Platform.OS === 'android' ? 'android' : 'ios';
   const analyticsMeasurementIds = {
     web: webGaMeasurementId,
@@ -62,9 +59,21 @@ export function buildMobileWebViewBridgeScript(params: any): string {
     typeof renderedChatTarget?.pendingLaunchMessage === 'string'
       ? renderedChatTarget.pendingLaunchMessage.trim() || null
       : null;
+  const embeddedLaunchIntent =
+    renderedChatTarget?.launchIntent === 'attachments' ||
+    renderedChatTarget?.launchIntent === 'voice_record'
+      ? renderedChatTarget.launchIntent
+      : null;
   const mobileAppState = AppState.currentState;
   const isRemoteControlSurface =
     surfaceMode === 'remote-control' || surfaceMode === 'remote-surface';
+  // Remote access API path prefix - required for proper URL prefixing in WebView.
+  // The unscoped /remote-access/api prefix is not a valid generated route surface.
+  const remoteApiBasePath = isRemoteControlSurface
+    ? '/remote-access/user/api'
+    : remoteSessionTokenToRestore || currentAccessToken || publicSessionIdToRestore
+      ? '/remote-access/user/api'
+      : '/remote-access/public/api';
   const normalizedSigningKeysToRestore =
     signingKeysToRestore && signingKeysToRestore.publicKeyBase64
       ? {
@@ -104,6 +113,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
       var embeddedSnapshotChatMode = ${JSON.stringify(embeddedSnapshotChatMode)};
       var embeddedInitialSessionSnapshot = ${JSON.stringify(embeddedInitialSessionSnapshot)};
       var embeddedPendingLaunchMessage = ${JSON.stringify(embeddedPendingLaunchMessage)};
+      var embeddedLaunchIntent = ${JSON.stringify(embeddedLaunchIntent)};
       var embeddedInitialSessionIsPlaceholder =
         !!(
           embeddedInitialSessionSnapshot &&
@@ -150,6 +160,19 @@ export function buildMobileWebViewBridgeScript(params: any): string {
         }
       }
       try {
+        if (embeddedLaunchIntent && embeddedSnapshotSessionId) {
+          window.__AGLIT_MOBILE_CHAT_LAUNCH_INTENT__ = {
+            type: embeddedLaunchIntent,
+            sessionId: embeddedSnapshotSessionId,
+            agentId: embeddedSnapshotAgentId || null,
+            workspaceId: embeddedWorkspaceId || null,
+            deviceId: embeddedDeviceId || null,
+            createdAt: Date.now()
+          };
+          window.dispatchEvent(new CustomEvent('aglitMobileChatLaunchIntent', {
+            detail: window.__AGLIT_MOBILE_CHAT_LAUNCH_INTENT__
+          }));
+        }
         if (
           embeddedSnapshotAgentId &&
           embeddedSnapshotSessionId &&

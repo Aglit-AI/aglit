@@ -707,6 +707,8 @@ const readEmbeddedInitialSessionSnapshot = (): SessionConversation | null => {
   return null;
 };
 
+const MOBILE_PENDING_NEW_CHAT_LAUNCH_TTL_MS = 120_000;
+
 const readMobilePendingNewChatLaunch = (
   sessionId: string,
   options?: { consume?: boolean }
@@ -736,6 +738,15 @@ const readMobilePendingNewChatLaunch = (
   if (!pendingSessionId || pendingSessionId !== sessionId || !message) {
     return null;
   }
+  const createdAt = typeof pending.createdAt === 'number' ? pending.createdAt : Date.now();
+  if (Date.now() - createdAt > MOBILE_PENDING_NEW_CHAT_LAUNCH_TTL_MS) {
+    try {
+      delete (window as any).__AGLIT_MOBILE_PENDING_NEW_CHAT_LAUNCH__;
+    } catch {
+      (window as any).__AGLIT_MOBILE_PENDING_NEW_CHAT_LAUNCH__ = null;
+    }
+    return null;
+  }
   if (options?.consume === true) {
     try {
       delete (window as any).__AGLIT_MOBILE_PENDING_NEW_CHAT_LAUNCH__;
@@ -755,7 +766,7 @@ const readMobilePendingNewChatLaunch = (
         : null,
     message,
     attachments: null,
-    createdAt: typeof pending.createdAt === 'number' ? pending.createdAt : Date.now(),
+    createdAt,
   };
 };
 

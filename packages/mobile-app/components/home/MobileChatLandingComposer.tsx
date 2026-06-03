@@ -2,7 +2,7 @@ import type { ComponentType } from 'react';
 import { ActivityIndicator, Text, TextInput, TouchableOpacity, View } from 'react-native';
 
 import { LinearGradient } from 'expo-linear-gradient';
-import { Paperclip, Send } from 'lucide-react-native';
+import { Paperclip, Send, Square } from 'lucide-react-native';
 
 type MobileChatLandingComposerProps = {
   styles: Record<string, any>;
@@ -16,8 +16,10 @@ type MobileChatLandingComposerProps = {
   agentName: string;
   placeholderText?: string;
   submitting: boolean;
+  hasActiveSession?: boolean;
   onOpenAttachments: () => void;
   onOpenVoice: () => void;
+  onStopActiveSession?: () => void;
   onSubmit: () => void;
   VoiceIconComponent: ComponentType<{
     size?: number;
@@ -34,8 +36,10 @@ export function MobileChatLandingComposer({
   agentName,
   placeholderText,
   submitting,
+  hasActiveSession = false,
   onOpenAttachments,
   onOpenVoice,
+  onStopActiveSession,
   onSubmit,
   VoiceIconComponent,
 }: MobileChatLandingComposerProps) {
@@ -69,6 +73,17 @@ export function MobileChatLandingComposer({
         >
           <Paperclip size={15} color="#e2e8f0" strokeWidth={2.2} />
         </TouchableOpacity>
+        {hasActiveSession && onStopActiveSession ? (
+          <TouchableOpacity
+            style={[styles.chatLandingSecondaryButton, styles.chatLandingStopButton]}
+            onPress={onStopActiveSession}
+            activeOpacity={0.9}
+            disabled={submitting}
+            accessibilityLabel="Stop active session"
+          >
+            <Square size={13} color="#fecaca" fill="#fecaca" strokeWidth={2.2} />
+          </TouchableOpacity>
+        ) : null}
         <TouchableOpacity
           style={[
             canSubmit

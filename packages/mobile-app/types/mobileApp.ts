@@ -157,6 +157,8 @@ export type ConversationSummary = components['schemas']['RemoteConversationSumma
   };
 };
 
+export type MobileChatLaunchIntent = 'attachments' | 'voice_record';
+
 export type ActiveChatTarget = {
   agentId: string;
   title: string;
@@ -170,6 +172,7 @@ export type ActiveChatTarget = {
   loginToken?: string | null;
   initialSessionSnapshot?: SessionConversation | null;
   pendingLaunchMessage?: string | null;
+  launchIntent?: MobileChatLaunchIntent | null;
   openLoadingImmediately?: boolean;
   surface?: 'chat' | 'computer' | 'terminal';
   platform?: 'mac' | 'win' | 'linux' | null;

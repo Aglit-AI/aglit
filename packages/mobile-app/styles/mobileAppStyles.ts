@@ -1213,6 +1213,10 @@ export const mobileAppStyles = StyleSheet.create({
     borderColor: 'rgba(186,230,253,0.16)',
     backgroundColor: 'rgba(4,12,24,0.84)',
   },
+  chatLandingStopButton: {
+    borderColor: 'rgba(248,113,113,0.38)',
+    backgroundColor: 'rgba(127,29,29,0.38)',
+  },
   chatLandingPrimaryButton: {
     marginLeft: 'auto',
     width: 36,

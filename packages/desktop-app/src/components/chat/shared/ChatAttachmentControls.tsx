@@ -29,6 +29,12 @@ import {
   formatFileSize,
 } from './chatInputAttachmentUtils';
 
+type MobileChatLaunchIntentPayload = {
+  type?: unknown;
+  sessionId?: unknown;
+  createdAt?: unknown;
+};
+
 /** Attachment related props - callbacks only; summary is read from the store */
 export interface AttachmentProps {
   fileInputRef: RefObject<HTMLInputElement | null>;
@@ -104,6 +110,7 @@ export function ChatAttachmentControls({
   const [videoCaptureOpen, setVideoCaptureOpen] = useState(false);
   const attachmentMenuRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const lastHandledAttachmentIntentRef = useRef<string | null>(null);
 
   const pendingAttachment = useAttachmentStore(state => state.attachments[sessionId] ?? null);
   const setPendingAttachment = useAttachmentStore(state => state.setPendingAttachment);
@@ -508,6 +515,49 @@ export function ChatAttachmentControls({
     trackInputTypeUsed('sketch', 'attachment_menu');
     showInfo('Sketch opened. Draw, then click "Attach Sketch" in the stream header.');
   };
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    const maybeOpenAttachmentMenu = (payload: MobileChatLaunchIntentPayload | null | undefined) => {
+      if (!payload || payload.type !== 'attachments' || payload.sessionId !== sessionId) {
+        return;
+      }
+      const createdAt = typeof payload.createdAt === 'number' ? payload.createdAt : Date.now();
+      if (Date.now() - createdAt > 120_000) {
+        return;
+      }
+      const intentKey = `${sessionId}:attachments:${createdAt}`;
+      if (lastHandledAttachmentIntentRef.current === intentKey) {
+        return;
+      }
+      lastHandledAttachmentIntentRef.current = intentKey;
+      requestAnimationFrame(() => {
+        if (hasAttachmentMenuOptions) {
+          setAttachmentMenuOpen(true);
+        } else if (resolvedAttachment?.onAttachmentClick) {
+          resolvedAttachment.onAttachmentClick();
+        }
+      });
+      try {
+        delete (window as any).__AGLIT_MOBILE_CHAT_LAUNCH_INTENT__;
+      } catch {
+        (window as any).__AGLIT_MOBILE_CHAT_LAUNCH_INTENT__ = null;
+      }
+    };
+
+    maybeOpenAttachmentMenu((window as any).__AGLIT_MOBILE_CHAT_LAUNCH_INTENT__);
+
+    const handleLaunchIntent = (event: Event) => {
+      maybeOpenAttachmentMenu((event as CustomEvent<MobileChatLaunchIntentPayload>).detail);
+    };
+    window.addEventListener('aglitMobileChatLaunchIntent', handleLaunchIntent);
+    return () => {
+      window.removeEventListener('aglitMobileChatLaunchIntent', handleLaunchIntent);
+    };
+  }, [hasAttachmentMenuOptions, resolvedAttachment, sessionId]);
 
   return (
     <>

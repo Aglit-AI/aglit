@@ -702,9 +702,7 @@ function AppContent(): React.JSX.Element {
   const mobileAnalyticsPlatform = Platform.OS === 'android' ? 'android' : 'ios';
 
   useEffect(() => {
-    const shouldLockLandscape = chatOverlayTargets.some(
-      target => target?.surface === 'computer'
-    );
+    const shouldLockLandscape = chatOverlayTargets.some(target => target?.surface === 'computer');
     if (!OrientationLockModule) {
       return;
     }
@@ -2306,6 +2304,7 @@ function AppContent(): React.JSX.Element {
     chatLandingPrimaryMusicPreview,
     chatLandingMusicPreviews,
     hasActiveChatLandingPersonalizationRun,
+    hasActiveChatLandingAgentSession,
     handleShuffleChatLandingSuggestions,
     handlePersonalizeChatLandingSuggestions,
   } = useNewChatPage({
@@ -2354,6 +2353,7 @@ function AppContent(): React.JSX.Element {
     appHostUrl: APP_HOST_URL,
     userEmail,
   });
+  const handleStopActiveChatLandingAgentSession = useCallback(() => {}, []);
 
   useAnywhereAccessDialogHandlers({
     anywhereAccess,
@@ -2426,6 +2426,8 @@ function AppContent(): React.JSX.Element {
     showDemoDeviceHint: activeRemoteDeviceShared,
     chatLandingComposerPlaceholder,
     chatLandingSubmitting,
+    hasActiveChatLandingAgentSession,
+    onStopActiveChatLandingAgentSession: handleStopActiveChatLandingAgentSession,
     openChatLandingAgent,
     handleSubmitChatLanding,
     chatLandingDisplayedSuggestionItems,
@@ -2492,6 +2494,8 @@ function AppContent(): React.JSX.Element {
         showDemoDeviceHint={activeRemoteDeviceShared}
         chatLandingComposerPlaceholder={chatLandingComposerPlaceholder}
         chatLandingSubmitting={chatLandingSubmitting}
+        hasActiveChatLandingAgentSession={hasActiveChatLandingAgentSession}
+        onStopActiveChatLandingAgentSession={handleStopActiveChatLandingAgentSession}
         openChatLandingAgent={openChatLandingAgent}
         handleSubmitChatLanding={handleSubmitChatLanding}
         chatLandingDisplayedSuggestionItems={chatLandingDisplayedSuggestionItems}

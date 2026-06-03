@@ -6,6 +6,7 @@ import { useApprovalsDialogStateStore } from '../stores/approvals-dialog-state-s
 import { useMobileChatHistoryStateStore } from '../stores/mobile-chat-history-state-store';
 import { resolveConversationPreviewParts } from '../lib/mobilePreviewHelpers';
 import { isMobileVoiceMode } from './useMobileNativeVoiceSession';
+import type { MobileChatLaunchIntent } from '../types/mobileApp';
 
 type ChatProviderOverride = 'codex' | 'claude' | 'gemini';
 
@@ -97,12 +98,12 @@ const buildRecentConversationSnapshot = ({
       __aglitPlaceholderSnapshot: true,
       loadedMessageCount: messages.length,
       totalMessages:
-        typeof conversation?.messageCount === 'number' ? conversation.messageCount : messages.length,
+        typeof conversation?.messageCount === 'number'
+          ? conversation.messageCount
+          : messages.length,
       loadedToolExecutionCount: 0,
       totalToolCalls:
-        typeof conversation?.toolExecutionCount === 'number'
-          ? conversation.toolExecutionCount
-          : 0,
+        typeof conversation?.toolExecutionCount === 'number' ? conversation.toolExecutionCount : 0,
       hasOlderMessages:
         typeof conversation?.messageCount === 'number'
           ? conversation.messageCount > messages.length
@@ -375,8 +376,7 @@ export function useMobileChatOpeners(props: any) {
           source: 'agent_card',
           agent_id: agent.id,
         });
-        const examplePhraseFilter =
-          resolvedAgent.baseAgentId === rootAgentId ? 'hero' : undefined;
+        const examplePhraseFilter = resolvedAgent.baseAgentId === rootAgentId ? 'hero' : undefined;
         if (isMobileVoiceMode(mode) && typeof startNativeVoiceSession === 'function') {
           await startNativeVoiceSession({
             agentId: resolvedAgent.agentId,
@@ -423,7 +423,7 @@ export function useMobileChatOpeners(props: any) {
   );
 
   const openChatLandingAgent = useCallback(
-    async (mode: any = 'text') => {
+    async (mode: any = 'text', options?: { launchIntent?: MobileChatLaunchIntent | null }) => {
       if (chatLandingSubmitting) {
         return;
       }
@@ -453,6 +453,7 @@ export function useMobileChatOpeners(props: any) {
             workspaceId: workspaceId ?? undefined,
             examplePhraseFilter: resolvedAgent.baseAgentId === rootAgentId ? 'hero' : undefined,
             mode,
+            launchIntent: options?.launchIntent ?? null,
           });
           logAppEvent('chat_create_blocked', {
             source: 'chat_home',
@@ -495,6 +496,7 @@ export function useMobileChatOpeners(props: any) {
           workspaceId: initialized.workspaceId ?? workspaceId ?? undefined,
           examplePhraseFilter: resolvedAgent.baseAgentId === rootAgentId ? 'hero' : undefined,
           mode,
+          launchIntent: options?.launchIntent ?? null,
           openLoadingImmediately: true,
         });
       } catch (error) {

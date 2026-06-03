@@ -606,6 +606,17 @@ export function useNewChatPage(props: Record<string, unknown>) {
       ),
     [activeSessions]
   );
+  const hasActiveChatLandingAgentSession = useMemo(
+    () =>
+      Array.from(activeSessions.values()).some(
+        session =>
+          session.agentId === selectedChatLandingAgentId &&
+          session.status !== 'ended' &&
+          session.status !== 'stopped' &&
+          (session.awaitingUserMessage !== true || session.hasPendingApproval === true)
+      ),
+    [activeSessions, selectedChatLandingAgentId]
+  );
 
   const handleShuffleChatLandingSuggestions = useCallback(() => {
     if (chatLandingRefreshingSuggestions || shouldUseWorkspaceTaskRail) {
@@ -682,6 +693,7 @@ export function useNewChatPage(props: Record<string, unknown>) {
     chatLandingPrimaryMusicPreview,
     chatLandingMusicPreviews,
     hasActiveChatLandingPersonalizationRun,
+    hasActiveChatLandingAgentSession,
     handleShuffleChatLandingSuggestions,
     handlePersonalizeChatLandingSuggestions,
   };

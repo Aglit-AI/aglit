@@ -10,7 +10,7 @@ import { useMobileActiveSessionsStore } from '../stores/mobile-active-sessions-s
 
 type UseActiveSessionsStreamProps = {
   hasSession: boolean;
-  showNavDrawer: boolean;
+  showNavDrawer?: boolean;
   activeChatAgentId?: string | null;
   activeRemoteDeviceIdRef: MutableRefObject<string | null>;
   appendRemoteAccessDeviceId: (url: string, deviceIdOverride?: string | null) => string;
@@ -111,7 +111,6 @@ const buildSnapshot = (
 export function useActiveSessionsStream(props: UseActiveSessionsStreamProps) {
   const {
     hasSession,
-    showNavDrawer,
     activeChatAgentId,
     activeRemoteDeviceIdRef,
     remoteAccessApiUrl,
@@ -224,6 +223,8 @@ export function useActiveSessionsStream(props: UseActiveSessionsStreamProps) {
       while (true) {
         const { done, value } = await reader.read();
         if (done) {
+          sseAbortControllerRef.current = null;
+          clearRetryTimer();
           sseRetryTimerRef.current = setTimeout(() => {
             void connectToActiveSessionsStream();
           }, ACTIVE_SESSIONS_RETRY_DELAY_MS);
@@ -322,6 +323,8 @@ export function useActiveSessionsStream(props: UseActiveSessionsStreamProps) {
       }
     } catch (error) {
       if (!controller.signal.aborted) {
+        sseAbortControllerRef.current = null;
+        clearRetryTimer();
         sseRetryTimerRef.current = setTimeout(() => {
           void connectToActiveSessionsStream();
         }, ACTIVE_SESSIONS_RETRY_DELAY_MS);
@@ -343,10 +346,10 @@ export function useActiveSessionsStream(props: UseActiveSessionsStreamProps) {
   ]);
 
   useEffect(() => {
-    if (showNavDrawer && hasSession) {
+    if (hasSession) {
       void connectToActiveSessionsStream();
     }
 
     return cleanupStream;
-  }, [cleanupStream, connectToActiveSessionsStream, hasSession, showNavDrawer]);
+  }, [cleanupStream, connectToActiveSessionsStream, hasSession]);
 }
