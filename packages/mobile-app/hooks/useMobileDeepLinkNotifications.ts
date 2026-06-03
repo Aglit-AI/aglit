@@ -91,17 +91,20 @@ type UseMobileDeepLinkNotificationsProps = {
   logAppEvent: (eventName: string, params?: MobileAnalyticsParams) => void;
   queueActiveChat: (target: ActiveChatTarget) => void;
   defaultTextChatMode: ChatModeParam;
-  pendingGoogleBrowserOAuthStateRef: MutableRefObject<
-    { value: string; createdAtMs: number } | null
-  >;
-  pendingFacebookBrowserOAuthStateRef: MutableRefObject<
-    { value: string; createdAtMs: number } | null
-  >;
+  pendingGoogleBrowserOAuthStateRef: MutableRefObject<{
+    value: string;
+    createdAtMs: number;
+  } | null>;
+  pendingFacebookBrowserOAuthStateRef: MutableRefObject<{
+    value: string;
+    createdAtMs: number;
+  } | null>;
   pendingXOAuthRequestRef: MutableRefObject<PendingXOAuthRequest | null>;
   xOAuthRequestStorageKey: string;
   setAuthError: (message: string | null) => void;
   finalizeWithAuthorizationCodeRef: MutableRefObject<
-    ((authorizationCode: string, options?: { includeWebRedirectUri?: boolean }) => Promise<void>) | null
+    | ((authorizationCode: string, options?: { includeWebRedirectUri?: boolean }) => Promise<void>)
+    | null
   >;
   finalizeWithFacebookAuthorizationCodeRef: MutableRefObject<
     ((authorizationCode: string) => Promise<void>) | null
@@ -423,10 +426,9 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
         hasCurrentServerPublicKey;
       return Boolean(
         targetDeviceId &&
-          ((hasTargetDeviceSession && hasTargetDeviceServerPublicKey) ||
-            canUseActiveDeviceSession) &&
-          signingKeysRef.current?.privateKeyBase64 &&
-          encryptionKeysRef.current?.privateKeyBase64
+        ((hasTargetDeviceSession && hasTargetDeviceServerPublicKey) || canUseActiveDeviceSession) &&
+        signingKeysRef.current?.privateKeyBase64 &&
+        encryptionKeysRef.current?.privateKeyBase64
       );
     },
     [
@@ -784,6 +786,8 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
         return;
       }
 
+      pendingDeepLinkReplayDiagnosticRef.current = null;
+      pendingDeepLinkRef.current = null;
       console.log('[DeepLink] Opening chat:', target);
       openDeepLinkTarget(target);
     },
