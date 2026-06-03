@@ -2,7 +2,7 @@ import type { ComponentType } from 'react';
 import { ActivityIndicator, Text, TextInput, TouchableOpacity, View } from 'react-native';
 
 import { LinearGradient } from 'expo-linear-gradient';
-import { Paperclip, Send, Square } from 'lucide-react-native';
+import { Paperclip, Send } from 'lucide-react-native';
 
 type MobileChatLandingComposerProps = {
   styles: Record<string, any>;
@@ -19,7 +19,6 @@ type MobileChatLandingComposerProps = {
   hasActiveSession?: boolean;
   onOpenAttachments: () => void;
   onOpenVoice: () => void;
-  onStopActiveSession?: () => void;
   onSubmit: () => void;
   VoiceIconComponent: ComponentType<{
     size?: number;
@@ -39,11 +38,11 @@ export function MobileChatLandingComposer({
   hasActiveSession = false,
   onOpenAttachments,
   onOpenVoice,
-  onStopActiveSession,
   onSubmit,
   VoiceIconComponent,
 }: MobileChatLandingComposerProps) {
   const canSubmit = draft.trim().length > 0;
+  const canSpeak = !canSubmit && !hasActiveSession;
   const primaryDisabled = submitting;
 
   return (
@@ -73,52 +72,43 @@ export function MobileChatLandingComposer({
         >
           <Paperclip size={15} color="#e2e8f0" strokeWidth={2.2} />
         </TouchableOpacity>
-        {hasActiveSession && onStopActiveSession ? (
+        {canSubmit || canSpeak ? (
           <TouchableOpacity
-            style={[styles.chatLandingSecondaryButton, styles.chatLandingStopButton]}
-            onPress={onStopActiveSession}
+            style={[
+              canSubmit
+                ? styles.chatLandingPrimaryButton
+                : [styles.chatLandingPrimaryButton, styles.chatLandingSpeakButton],
+              primaryDisabled && styles.chatLandingPrimaryButtonDisabled,
+            ]}
+            onPress={canSubmit ? onSubmit : onOpenVoice}
             activeOpacity={0.9}
-            disabled={submitting}
-            accessibilityLabel="Stop active session"
+            disabled={primaryDisabled}
+            accessibilityLabel={canSubmit ? 'Send message' : 'Speak'}
           >
-            <Square size={13} color="#fecaca" fill="#fecaca" strokeWidth={2.2} />
+            {submitting ? (
+              <ActivityIndicator size="small" color="#eff6ff" />
+            ) : (
+              <LinearGradient
+                colors={themeStyles.gradientColors}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={[
+                  styles.chatLandingPrimaryButtonGradient,
+                  !canSubmit && styles.chatLandingSpeakButtonGradient,
+                ]}
+              >
+                {canSubmit ? (
+                  <Send size={13} color="#eff6ff" strokeWidth={2.2} />
+                ) : (
+                  <>
+                    <VoiceIconComponent size={15} color="#eff6ff" strokeWidth={2.2} />
+                    <Text style={styles.chatLandingSpeakButtonText}>Speak</Text>
+                  </>
+                )}
+              </LinearGradient>
+            )}
           </TouchableOpacity>
         ) : null}
-        <TouchableOpacity
-          style={[
-            canSubmit
-              ? styles.chatLandingPrimaryButton
-              : [styles.chatLandingPrimaryButton, styles.chatLandingSpeakButton],
-            primaryDisabled && styles.chatLandingPrimaryButtonDisabled,
-          ]}
-          onPress={canSubmit ? onSubmit : onOpenVoice}
-          activeOpacity={0.9}
-          disabled={primaryDisabled}
-          accessibilityLabel={canSubmit ? 'Send message' : 'Speak'}
-        >
-          {submitting ? (
-            <ActivityIndicator size="small" color="#eff6ff" />
-          ) : (
-            <LinearGradient
-              colors={themeStyles.gradientColors}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 1 }}
-              style={[
-                styles.chatLandingPrimaryButtonGradient,
-                !canSubmit && styles.chatLandingSpeakButtonGradient,
-              ]}
-            >
-              {canSubmit ? (
-                <Send size={13} color="#eff6ff" strokeWidth={2.2} />
-              ) : (
-                <>
-                  <VoiceIconComponent size={15} color="#eff6ff" strokeWidth={2.2} />
-                  <Text style={styles.chatLandingSpeakButtonText}>Speak</Text>
-                </>
-              )}
-            </LinearGradient>
-          )}
-        </TouchableOpacity>
       </View>
     </View>
   );

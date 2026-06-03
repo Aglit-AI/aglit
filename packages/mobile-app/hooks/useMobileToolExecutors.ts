@@ -184,6 +184,12 @@ export function useMobileToolExecutors(props: UseMobileToolExecutorsProps) {
       const executeOnce = async (): Promise<Response> => {
         const resolvedAgent = resolveAgentTarget(rootAgentId, activeRemoteDeviceIdRef.current);
         const workspaceId = toTrimmedString(args.workspaceId);
+        const sessionId =
+          toTrimmedString(args.sessionId) ?? toTrimmedString(args.conversationSessionId);
+        const terminalSessionId = toTrimmedString(args.terminalSessionId);
+        const userInitiated =
+          typeof args.__userInitiated === 'boolean' ? args.__userInitiated : true;
+        const source = toTrimmedString(args.source) ?? 'mobile';
         const requestPayload: TypedToolExecutionRequest<TToolName> = buildMobileMcpToolCall({
           toolName,
           args,
@@ -192,11 +198,31 @@ export function useMobileToolExecutors(props: UseMobileToolExecutorsProps) {
         });
         const requestPayloadWithContext: TypedToolExecutionRequest<TToolName> = {
           ...requestPayload,
+          params: {
+            ...requestPayload.params,
+            arguments: {
+              ...((requestPayload.params.arguments as Record<string, unknown>) || {}),
+              __userInitiated: userInitiated,
+              ...(terminalSessionId ? { terminalSessionId } : {}),
+            },
+          },
           context: {
             ...requestPayload.context,
             agentId: resolvedAgent.baseAgentId,
+            ...(sessionId ? { sessionId } : {}),
           },
-        };
+          _meta: {
+            ...((requestPayload as Record<string, unknown>)._meta as
+              | Record<string, unknown>
+              | undefined),
+            ...(sessionId ? { sessionId, conversationSessionId: sessionId } : {}),
+            stream: false,
+            source,
+            hiddenFromConversation: args.hiddenFromConversation === true,
+            ...(terminalSessionId ? { terminalSessionId } : {}),
+          },
+          ...(args.profiles ? { profiles: args.profiles } : {}),
+        } as unknown as TypedToolExecutionRequest<TToolName>;
         const query: Record<string, string> = {
           agentId: resolvedAgent.baseAgentId,
         };
@@ -351,7 +377,7 @@ export function useMobileToolExecutors(props: UseMobileToolExecutorsProps) {
 
   const executeFileTool = useCallback(
     async (args: MobileToolArgs<'p1_file'>, reason: string) =>
-      executeToolEnvelope(
+      executeStructuredTool(
         'p1_file',
         args,
         reason,
@@ -359,7 +385,20 @@ export function useMobileToolExecutors(props: UseMobileToolExecutorsProps) {
         'File action failed',
         true
       ),
-    [executeToolEnvelope]
+    [executeStructuredTool]
+  );
+
+  const executeTerminalTool = useCallback(
+    async (args: MobileToolArgs<'p1_terminal'>, reason: string) =>
+      executeStructuredTool(
+        'p1_terminal',
+        args,
+        reason,
+        'Sign in to use the terminal.',
+        'Terminal action failed',
+        true
+      ),
+    [executeStructuredTool]
   );
 
   const initializeChatSession = useCallback(
@@ -412,7 +451,9 @@ export function useMobileToolExecutors(props: UseMobileToolExecutorsProps) {
       if (!response.ok || payload?.success !== true || !toTrimmedString(payload.sessionId)) {
         const errorMessage =
           payload?.error ||
-          (response.ok ? 'Chat session did not return a session ID.' : `Start chat failed (${response.status})`);
+          (response.ok
+            ? 'Chat session did not return a session ID.'
+            : `Start chat failed (${response.status})`);
         throw new Error(errorMessage);
       }
 
@@ -441,5 +482,6 @@ export function useMobileToolExecutors(props: UseMobileToolExecutorsProps) {
     executeAgentTool,
     executeSystemTool,
     executeFileTool,
+    executeTerminalTool,
   };
 }

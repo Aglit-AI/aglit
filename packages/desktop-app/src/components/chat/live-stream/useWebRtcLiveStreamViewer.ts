@@ -84,8 +84,7 @@ const preferMobileRenderableVideoCodecs = (transceiver: RTCRtpTransceiver): void
     return;
   }
   const capabilities =
-    typeof RTCRtpReceiver !== 'undefined' &&
-    typeof RTCRtpReceiver.getCapabilities === 'function'
+    typeof RTCRtpReceiver !== 'undefined' && typeof RTCRtpReceiver.getCapabilities === 'function'
       ? RTCRtpReceiver.getCapabilities('video')
       : null;
   const codecs = capabilities?.codecs ?? [];
@@ -170,7 +169,10 @@ const compactMobileWebRtcIceServers = (iceServers: RTCIceServer[]): RTCIceServer
       iceServers,
       url => isWebRtcTurnIceServerUrl(url) && /transport=udp/i.test(url)
     ) ??
-    selectPreferredIceServerUrl(iceServers, url => isWebRtcTurnIceServerUrl(url) && !/transport=tcp/i.test(url));
+    selectPreferredIceServerUrl(
+      iceServers,
+      url => isWebRtcTurnIceServerUrl(url) && !/transport=tcp/i.test(url)
+    );
 
   const preferredTcpTurn =
     selectPreferredIceServerUrl(
@@ -189,7 +191,8 @@ const compactMobileWebRtcIceServers = (iceServers: RTCIceServer[]): RTCIceServer
   const compactedTurnServers = [preferredUdpTurn, preferredTcpTurn]
     .filter((entry): entry is { server: RTCIceServer; url: string } => Boolean(entry))
     .filter(
-      (entry, index, entries) => entries.findIndex(candidate => candidate.url === entry.url) === index
+      (entry, index, entries) =>
+        entries.findIndex(candidate => candidate.url === entry.url) === index
     )
     .map(entry => cloneIceServerWithUrl(entry.server, entry.url));
 
@@ -200,10 +203,7 @@ const compactMobileWebRtcIceServers = (iceServers: RTCIceServer[]): RTCIceServer
   const firstStunServer = iceServers.find(server =>
     getWebRtcIceServerUrls(server).some(url => /^stuns?:/i.test(url))
   );
-  return [
-    ...(firstStunServer ? [{ ...firstStunServer }] : []),
-    ...compactedTurnServers,
-  ];
+  return [...(firstStunServer ? [{ ...firstStunServer }] : []), ...compactedTurnServers];
 };
 
 const withWebRtcTimeout = async <T>(
@@ -1134,10 +1134,7 @@ export const useWebRtcLiveStreamViewer = ({
               markInteractiveConnectionReady();
             }
           }
-        } else if (
-          peer.connectionState === 'failed' ||
-          peer.connectionState === 'closed'
-        ) {
+        } else if (peer.connectionState === 'failed' || peer.connectionState === 'closed') {
           webRtcConnectedRef.current = false;
           setWebRtcConnected(false);
         }
@@ -1220,9 +1217,9 @@ export const useWebRtcLiveStreamViewer = ({
         setWebRtcUnavailableMessage(null);
         setWebRtcRemoteStream(stream);
         if (
-          (peer.connectionState === 'connected' ||
-            peer.iceConnectionState === 'connected' ||
-            peer.iceConnectionState === 'completed')
+          peer.connectionState === 'connected' ||
+          peer.iceConnectionState === 'connected' ||
+          peer.iceConnectionState === 'completed'
         ) {
           markMediaConnectionReady();
           if (hasOpenInputChannel()) {
@@ -1915,14 +1912,17 @@ export const useWebRtcLiveStreamViewer = ({
         videoHeight: sample.videoHeight,
       });
       setWebRtcBootstrapping(false);
-      setWebRtcUnavailableMessage('WebRTC connected, waiting for decoded video frames.');
+      setWebRtcUnavailableMessage('WebRTC video stalled; reconnecting.');
+      webRtcConnectedRef.current = false;
+      setWebRtcConnected(false);
+      stopWebRtcViewer({
+        reason: 'media-progress-stalled',
+        terminateRemoteSession: false,
+      });
     };
 
     const checkMediaProgress = () => {
-      if (
-        !webRtcConnectedRef.current ||
-        !isUsablePeerConnection(webRtcPeerRef.current)
-      ) {
+      if (!webRtcConnectedRef.current || !isUsablePeerConnection(webRtcPeerRef.current)) {
         return;
       }
 
@@ -2012,9 +2012,11 @@ export const useWebRtcLiveStreamViewer = ({
   }, [
     fallbackToFrames,
     recordViewerDebugStep,
+    setWebRtcConnected,
     setWebRtcBootstrapping,
     setWebRtcUnavailableMessage,
     shouldUseDedicatedWebRtc,
+    stopWebRtcViewer,
     webRtcClientActive,
     webRtcConnected,
     webRtcConnectedRef,

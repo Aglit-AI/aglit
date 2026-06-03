@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react';
-import { Platform, Pressable, Text, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { PanResponder, Platform, Pressable, Text, View } from 'react-native';
 import { WebView } from 'react-native-webview';
+
+import { X } from 'lucide-react-native';
 
 type RemoteSurfaceErrorState = {
   title: string;
@@ -66,6 +68,10 @@ export function MobileChatOverlay(props: any) {
   const {
     renderedChatTarget,
     chatSource,
+    pairedChatTarget,
+    pairedChatTargetKey,
+    pairedChatSource,
+    pairedChatWebViewBridgeScript,
     activeChat,
     chatReady,
     appLifecycleState,
@@ -79,6 +85,7 @@ export function MobileChatOverlay(props: any) {
     renderedChatTargetKey,
     shouldInterceptWebBackNavigation,
     onCloseChatModal,
+    onCloseRemoteSurface,
     onHandleWebViewMessage,
     onHandleTransientWebViewError,
     onOpenRemoteSurfaceRequest,
@@ -93,9 +100,19 @@ export function MobileChatOverlay(props: any) {
   void appLifecycleState;
   const isRemoteSurface =
     renderedChatTarget?.surface === 'computer' || renderedChatTarget?.surface === 'terminal';
+  const shouldRenderSplitSurface = Boolean(isRemoteSurface && pairedChatTarget && pairedChatSource);
+  const isLandscape = chatViewportWidth > chatViewportHeight;
+  const [splitRatio, setSplitRatio] = useState(0.55);
+  const splitRatioRef = useRef(splitRatio);
+  const splitStartRatioRef = useRef(splitRatio);
+  const pairedChatWebViewRef = useRef<any>(null);
   const [remoteSurfaceError, setRemoteSurfaceError] = useState<RemoteSurfaceErrorState | null>(
     null
   );
+
+  useEffect(() => {
+    splitRatioRef.current = splitRatio;
+  }, [splitRatio]);
 
   useEffect(() => {
     setRemoteSurfaceError(null);
@@ -127,6 +144,44 @@ export function MobileChatOverlay(props: any) {
     });
   }
   const overlayContentHeight = chatViewportHeight;
+  const splitAxisSize = isLandscape ? chatViewportWidth : overlayContentHeight;
+  const splitHandleSize = shouldRenderSplitSurface ? 12 : 0;
+  const availableSplitPaneSize = Math.max(0, splitAxisSize - splitHandleSize);
+  const minSplitPaneSize = Math.min(160, Math.max(96, Math.floor(availableSplitPaneSize / 2)));
+  const maxRemotePaneSize = Math.max(minSplitPaneSize, availableSplitPaneSize - minSplitPaneSize);
+  const remotePaneSize = shouldRenderSplitSurface
+    ? Math.min(
+        maxRemotePaneSize,
+        Math.max(minSplitPaneSize, Math.round(availableSplitPaneSize * splitRatio))
+      )
+    : splitAxisSize;
+  const pairedPaneSize = shouldRenderSplitSurface
+    ? Math.max(minSplitPaneSize, availableSplitPaneSize - remotePaneSize)
+    : 0;
+  const remoteWebViewWidth =
+    shouldRenderSplitSurface && isLandscape ? remotePaneSize : chatViewportWidth;
+  const remoteWebViewHeight =
+    shouldRenderSplitSurface && !isLandscape ? remotePaneSize : overlayContentHeight;
+  const pairedChatWebViewWidth = isLandscape ? pairedPaneSize : chatViewportWidth;
+  const pairedChatWebViewHeight = isLandscape ? overlayContentHeight : pairedPaneSize;
+  const splitDragResponder = PanResponder.create({
+    onStartShouldSetPanResponder: () => shouldRenderSplitSurface,
+    onMoveShouldSetPanResponder: () => shouldRenderSplitSurface,
+    onPanResponderGrant: () => {
+      splitStartRatioRef.current = splitRatioRef.current;
+    },
+    onPanResponderMove: (_, gestureState) => {
+      if (!shouldRenderSplitSurface || splitAxisSize <= 0) {
+        return;
+      }
+      const delta = isLandscape ? gestureState.dx : gestureState.dy;
+      const nextRatio = Math.min(
+        0.82,
+        Math.max(0.28, splitStartRatioRef.current + delta / splitAxisSize)
+      );
+      setSplitRatio(nextRatio);
+    },
+  });
   const markChatLoadComplete = (loadedUrl: string | null, options?: { allowUriLoad?: boolean }) => {
     const isHtmlSourceLoad = Boolean(chatSource?.html);
     const hasDocumentUrl = Boolean(loadedUrl && !loadedUrl.startsWith('about:blank'));
@@ -138,6 +193,20 @@ export function MobileChatOverlay(props: any) {
     }
     onSetLoadedChatTargetKey(renderedChatTargetKey);
     onSetChatReady(true);
+  };
+  const markPairedChatLoadComplete = (
+    loadedUrl: string | null,
+    options?: { allowUriLoad?: boolean }
+  ) => {
+    const isHtmlSourceLoad = Boolean(pairedChatSource?.html);
+    const hasDocumentUrl = Boolean(loadedUrl && !loadedUrl.startsWith('about:blank'));
+    if (
+      !pairedChatTargetKey ||
+      (!isHtmlSourceLoad && (!options?.allowUriLoad || !hasDocumentUrl))
+    ) {
+      return;
+    }
+    onSetLoadedChatTargetKey(pairedChatTargetKey);
   };
   const handleWebViewMessage = (event: any) => {
     try {
@@ -163,6 +232,24 @@ export function MobileChatOverlay(props: any) {
       // Non-JSON bridge messages are handled by the shared WebView bridge below.
     }
     onHandleWebViewMessage(event);
+  };
+  const handlePairedWebViewMessage = (event: any) => {
+    try {
+      const rawData = event?.nativeEvent?.data;
+      const parsed = typeof rawData === 'string' ? JSON.parse(rawData) : null;
+      if (parsed?.type === 'webViewDocumentState') {
+        const bodyText = typeof parsed.text === 'string' ? parsed.text.trim() : '';
+        const title = typeof parsed.title === 'string' ? parsed.title.trim() : '';
+        if (bodyText.length > 0 || title.length > 0 || parsed.hasMainDebug === true) {
+          markPairedChatLoadComplete(event?.nativeEvent?.url ?? 'document-state', {
+            allowUriLoad: true,
+          });
+        }
+      }
+    } catch {
+      // Non-JSON bridge messages are handled by the shared WebView bridge below.
+    }
+    onHandleWebViewMessage(event, pairedChatWebViewRef);
   };
   const overlay = (
     <View
@@ -192,12 +279,14 @@ export function MobileChatOverlay(props: any) {
             width: chatViewportWidth,
             height: chatViewportHeight,
           },
+          shouldRenderSplitSurface && remoteSurfaceStyles.splitContainer,
+          shouldRenderSplitSurface && isLandscape && remoteSurfaceStyles.splitContainerLandscape,
         ]}
       >
         {chatSource ? (
           <>
             <WebView
-              key={`chat-webview-${renderedChatTargetKey ?? 'none'}-${chatSource?.html ? 'html' : 'uri'}`}
+              key={`chat-webview-${renderedChatTargetKey ?? 'none'}-${webViewReloadKey}-${chatSource?.html ? 'html' : 'uri'}`}
               ref={chatWebViewRef}
               source={chatSource}
               startInLoadingState={shouldShowNativeChatLoading}
@@ -205,8 +294,8 @@ export function MobileChatOverlay(props: any) {
               style={[
                 styles.chatWebView,
                 {
-                  width: chatViewportWidth,
-                  height: overlayContentHeight,
+                  width: remoteWebViewWidth,
+                  height: remoteWebViewHeight,
                 },
               ]}
               injectedJavaScriptBeforeContentLoaded={webViewBridgeScript}
@@ -244,6 +333,14 @@ export function MobileChatOverlay(props: any) {
                   url === 'aglit-mobile://close-chat' ||
                   url.startsWith('aglit-mobile://close-chat?');
                 if (
+                  isExplicitCloseUrl &&
+                  isRemoteSurface &&
+                  shouldInterceptWebBackNavigation(url)
+                ) {
+                  onCloseRemoteSurface?.();
+                  return false;
+                }
+                if (
                   (isExplicitCloseUrl || !isRemoteSurface) &&
                   shouldInterceptWebBackNavigation(url)
                 ) {
@@ -261,7 +358,11 @@ export function MobileChatOverlay(props: any) {
                       onOpenRemoteSurfaceRequest?.(
                         surface,
                         parsedUrl.searchParams.get('deviceId'),
-                        { workspaceId: parsedUrl.searchParams.get('workspaceId') }
+                        {
+                          workspaceId: parsedUrl.searchParams.get('workspaceId'),
+                          sessionId: parsedUrl.searchParams.get('sessionId'),
+                          agentId: parsedUrl.searchParams.get('agentId'),
+                        }
                       );
                     }
                   } catch (error) {
@@ -350,6 +451,149 @@ export function MobileChatOverlay(props: any) {
                 }
               }}
             />
+            {isRemoteSurface ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Close ${
+                  renderedChatTarget?.surface === 'terminal' ? 'terminal' : 'desktop'
+                } stream`}
+                onPress={onCloseRemoteSurface ?? onCloseChatModal}
+                style={[
+                  remoteSurfaceStyles.closeButton,
+                  shouldRenderSplitSurface &&
+                    isLandscape && {
+                      right: pairedChatWebViewWidth + splitHandleSize + 10,
+                    },
+                ]}
+              >
+                <X size={16} color="#f8fafc" strokeWidth={2.4} />
+              </Pressable>
+            ) : null}
+            {shouldRenderSplitSurface ? (
+              <>
+                <View
+                  {...splitDragResponder.panHandlers}
+                  accessibilityRole="adjustable"
+                  accessibilityLabel="Resize stream and chat"
+                  style={[
+                    remoteSurfaceStyles.splitHandle,
+                    isLandscape && remoteSurfaceStyles.splitHandleLandscape,
+                  ]}
+                >
+                  <View
+                    style={[
+                      remoteSurfaceStyles.splitHandleIndicator,
+                      isLandscape && remoteSurfaceStyles.splitHandleIndicatorLandscape,
+                    ]}
+                  />
+                </View>
+                <WebView
+                  key={`paired-chat-webview-${pairedChatTarget?.sessionId ?? pairedChatTarget?.agentId ?? 'none'}-${webViewReloadKey}`}
+                  ref={pairedChatWebViewRef}
+                  source={pairedChatSource}
+                  startInLoadingState={false}
+                  style={[
+                    styles.chatWebView,
+                    {
+                      width: pairedChatWebViewWidth,
+                      height: pairedChatWebViewHeight,
+                    },
+                  ]}
+                  injectedJavaScriptBeforeContentLoaded={
+                    pairedChatWebViewBridgeScript ?? webViewBridgeScript
+                  }
+                  injectedJavaScript={'true;'}
+                  javaScriptEnabled
+                  domStorageEnabled
+                  allowsInlineMediaPlayback
+                  mediaPlaybackRequiresUserAction={false}
+                  mediaCapturePermissionGrantType="grant"
+                  sharedCookiesEnabled
+                  cacheEnabled
+                  scrollEnabled
+                  nestedScrollEnabled
+                  bounces={false}
+                  originWhitelist={['https://*', 'http://*', 'blob:*', 'about:blank']}
+                  allowUniversalAccessFromFileURLs={true}
+                  allowFileAccess={true}
+                  allowFileAccessFromFileURLs={true}
+                  mixedContentMode="always"
+                  setSupportMultipleWindows={false}
+                  overScrollMode="never"
+                  contentInsetAdjustmentBehavior="never"
+                  automaticallyAdjustContentInsets={false}
+                  showsHorizontalScrollIndicator={false}
+                  showsVerticalScrollIndicator={false}
+                  textZoom={100}
+                  pullToRefreshEnabled={false}
+                  allowsBackForwardNavigationGestures={false}
+                  onShouldStartLoadWithRequest={request => {
+                    const url = request?.url ?? '';
+                    if (!url) {
+                      return true;
+                    }
+                    const isExplicitCloseUrl =
+                      url === 'aglit-mobile://close-chat' ||
+                      url.startsWith('aglit-mobile://close-chat?');
+                    if (isExplicitCloseUrl && shouldInterceptWebBackNavigation(url)) {
+                      onCloseRemoteSurface?.();
+                      return false;
+                    }
+                    if (url.startsWith('aglit-mobile://open-remote-surface')) {
+                      try {
+                        const parsedUrl = new URL(url);
+                        const surface = parsedUrl.searchParams.get('surface');
+                        if (surface === 'computer' || surface === 'terminal') {
+                          onOpenRemoteSurfaceRequest?.(
+                            surface,
+                            parsedUrl.searchParams.get('deviceId'),
+                            {
+                              workspaceId: parsedUrl.searchParams.get('workspaceId'),
+                              sessionId: parsedUrl.searchParams.get('sessionId'),
+                              agentId: parsedUrl.searchParams.get('agentId'),
+                            }
+                          );
+                        }
+                      } catch (error) {
+                        console.warn('[remoteSurface] Failed to parse native surface URL', error);
+                      }
+                      return false;
+                    }
+                    if (url.startsWith('devtools://') || url.startsWith('chrome://')) {
+                      return false;
+                    }
+                    if (url.startsWith('about:blank')) {
+                      return true;
+                    }
+                    if (!/^https?:/i.test(url)) {
+                      return true;
+                    }
+                    return true;
+                  }}
+                  onMessage={handlePairedWebViewMessage}
+                  onLoadEnd={event => {
+                    const loadedUrl = event?.nativeEvent?.url ?? null;
+                    markPairedChatLoadComplete(loadedUrl, {
+                      allowUriLoad: true,
+                    });
+                  }}
+                  onError={syntheticEvent => {
+                    const { nativeEvent } = syntheticEvent;
+                    const statusCode =
+                      nativeEvent?.code !== undefined ? Number(nativeEvent.code) : undefined;
+                    onHandleTransientWebViewError(statusCode);
+                  }}
+                  onHttpError={syntheticEvent => {
+                    const { nativeEvent } = syntheticEvent;
+                    const statusCode =
+                      nativeEvent?.statusCode !== undefined
+                        ? Number(nativeEvent.statusCode)
+                        : undefined;
+                    onHandleTransientWebViewError(statusCode);
+                  }}
+                />
+              </>
+            ) : null}
             {isRemoteSurface && remoteSurfaceError ? (
               <View style={remoteSurfaceErrorStyles.container}>
                 <View style={remoteSurfaceErrorStyles.panel}>
@@ -386,6 +630,51 @@ export function MobileChatOverlay(props: any) {
 
   return overlay;
 }
+
+const remoteSurfaceStyles = {
+  splitContainer: {
+    flexDirection: 'column' as const,
+    backgroundColor: '#020617',
+  },
+  splitContainerLandscape: {
+    flexDirection: 'row' as const,
+  },
+  closeButton: {
+    position: 'absolute' as const,
+    top: 10,
+    right: 10,
+    zIndex: 30,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+    backgroundColor: 'rgba(15, 23, 42, 0.84)',
+    borderWidth: 1,
+    borderColor: 'rgba(226, 232, 240, 0.24)',
+  },
+  splitHandle: {
+    width: '100%' as const,
+    height: 12,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+    backgroundColor: '#0f172a',
+  },
+  splitHandleLandscape: {
+    width: 12,
+    height: '100%' as const,
+  },
+  splitHandleIndicator: {
+    width: 48,
+    height: 3,
+    borderRadius: 2,
+    backgroundColor: '#64748b',
+  },
+  splitHandleIndicatorLandscape: {
+    width: 3,
+    height: 48,
+  },
+};
 
 const remoteSurfaceErrorStyles = {
   container: {

@@ -421,14 +421,11 @@ true;
 
     const subscription = AppState.addEventListener('change', nextState => {
       setAppLifecycleState(nextState);
-      if (nextState !== 'active') {
-        setChatReady(false);
-      }
       void syncMountedWebViewAppState(nextState, 'app-state-change');
     });
 
     return () => subscription.remove();
-  }, [setAppLifecycleState, setChatReady, syncMountedWebViewAppState]);
+  }, [setAppLifecycleState, syncMountedWebViewAppState]);
 
   useEffect(() => {
     if (didBootstrapRef.current) {
@@ -671,9 +668,10 @@ true;
             remoteSessionByDeviceRef.current = nextMap;
             setRemoteSessionByDevice(nextMap);
             if (Object.keys(nextMap).length > 0) {
-              void SecureStore.setItemAsync(remoteSessionMapStorageKey, JSON.stringify(nextMap)).catch(
-                () => {}
-              );
+              void SecureStore.setItemAsync(
+                remoteSessionMapStorageKey,
+                JSON.stringify(nextMap)
+              ).catch(() => {});
             } else {
               void SecureStore.deleteItemAsync(remoteSessionMapStorageKey).catch(() => {});
             }
@@ -699,11 +697,7 @@ true;
             .catch(error => {
               const status = (error as { status?: unknown } | null)?.status;
               const message =
-                error instanceof Error
-                  ? error.message
-                  : typeof error === 'string'
-                    ? error
-                    : '';
+                error instanceof Error ? error.message : typeof error === 'string' ? error : '';
               const isExpectedMissingAuth =
                 status === 401 && message.toLowerCase().includes('missing authentication');
               if (isExpectedMissingAuth) {
@@ -758,7 +752,11 @@ true;
           refreshTokenRef.current = null;
           await SecureStore.deleteItemAsync(refreshTokenStorageKey);
         }
-        if (storedRefreshToken && storedProviderUsesOAuthRefresh && !canRestoreCookieBackedSession) {
+        if (
+          storedRefreshToken &&
+          storedProviderUsesOAuthRefresh &&
+          !canRestoreCookieBackedSession
+        ) {
           refreshTokenRef.current = storedRefreshToken;
           setHasSession(true);
           setAuthError(null);
@@ -840,10 +838,10 @@ true;
           const hasRecoverableLocalSessionState = () =>
             Boolean(
               hadValidSessionRef.current ||
-                remoteSessionTokenRef.current ||
-                remoteSessionIdRef.current ||
-                signingKeysRef.current?.privateKeyBase64 ||
-                encryptionKeysRef.current?.privateKeyBase64
+              remoteSessionTokenRef.current ||
+              remoteSessionIdRef.current ||
+              signingKeysRef.current?.privateKeyBase64 ||
+              encryptionKeysRef.current?.privateKeyBase64
             );
           try {
             const publicApiClient = createMobilePublicApiClient(apiBaseUrl);

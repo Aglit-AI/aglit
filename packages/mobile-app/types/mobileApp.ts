@@ -175,6 +175,7 @@ export type ActiveChatTarget = {
   launchIntent?: MobileChatLaunchIntent | null;
   openLoadingImmediately?: boolean;
   surface?: 'chat' | 'computer' | 'terminal';
+  pairedChatTarget?: ActiveChatTarget | null;
   platform?: 'mac' | 'win' | 'linux' | null;
   urlPath?: string | null;
   reloadNonce?: string | null;

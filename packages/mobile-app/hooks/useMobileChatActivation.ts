@@ -5,16 +5,21 @@ import { useMobileAccountDrawerStore } from '../stores/mobile-account-drawer-sto
 import { useMobileActiveSessionsStore } from '../stores/mobile-active-sessions-store';
 import { upsertMobileCachedConversation } from '../stores/mobile-home-resource-store';
 import { useMobileNavDrawerStore } from '../stores/mobile-nav-drawer-store';
+import { parseCompositeAgentId } from '../lib/mobileAppHelpers';
 
 const buildChatTargetCacheKey = (
   target: {
     agentId: string;
+    title?: string;
     sessionId?: string;
     workspaceId?: string | null;
     context?: string | null;
     examplePhraseFilter?: string | string[] | null;
     mode?: string | null;
     deviceId?: string | null;
+    surface?: 'chat' | 'computer' | 'terminal' | null;
+    urlPath?: string | null;
+    reloadNonce?: string | null;
   } | null,
   activeDeviceId: string | null
 ): string | null => {
@@ -27,14 +32,29 @@ const buildChatTargetCacheKey = (
       : typeof activeDeviceId === 'string' && activeDeviceId.trim().length > 0
         ? activeDeviceId.trim()
         : null;
-  return JSON.stringify({
-    agentId: target.agentId,
-    sessionId: target.sessionId ?? null,
+  const { agentId: baseAgentId } = parseCompositeAgentId(target.agentId);
+  const sessionId =
+    typeof target.sessionId === 'string' && target.sessionId.trim().length > 0
+      ? target.sessionId.trim()
+      : null;
+  const stableSessionKey = {
+    agentId: baseAgentId,
+    sessionId,
     workspaceId: target.workspaceId ?? null,
+    surface: target.surface ?? 'chat',
+    deviceId: resolvedDeviceId,
+    urlPath: target.urlPath ?? null,
+  };
+  if (sessionId) {
+    return JSON.stringify(stableSessionKey);
+  }
+  return JSON.stringify({
+    ...stableSessionKey,
+    title: target.title ?? null,
     context: target.context ?? null,
     examplePhraseFilter: target.examplePhraseFilter ?? null,
     mode: target.mode ?? null,
-    deviceId: resolvedDeviceId,
+    reloadNonce: target.reloadNonce ?? null,
   });
 };
 
@@ -131,15 +151,25 @@ export function useMobileChatActivation(props: any) {
         has_session_id: Boolean(normalizedTarget.sessionId),
         has_context: Boolean(normalizedTarget.context),
       });
-      setChatReady(false);
+      const nextTargetKey = buildChatTargetCacheKey(
+        normalizedTarget,
+        activeRemoteDeviceIdRef.current ?? activeRemoteDeviceId
+      );
+      const canReuseLoadedChat =
+        Boolean(nextTargetKey && loadedChatTargetKey && nextTargetKey === loadedChatTargetKey) ||
+        Boolean(normalizedTarget.initialSessionSnapshot);
+      setChatReady(canReuseLoadedChat);
       setMountedChatTarget(normalizedTarget);
       setWarmingChatTarget(normalizedTarget);
       setActiveChat(normalizedTarget);
     },
     [
       attachRemoteDeviceId,
+      activeRemoteDeviceId,
+      activeRemoteDeviceIdRef,
       cancelWarmChatOpen,
       chatTransitionStartedAtRef,
+      loadedChatTargetKey,
       logAppEvent,
       setActiveChat,
       setMountedChatTarget,

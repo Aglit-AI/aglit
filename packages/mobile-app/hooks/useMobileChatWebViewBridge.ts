@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, type MutableRefObject } from 'react';
 import { NativeEventEmitter, Platform } from 'react-native';
 import type { WebViewMessageEvent } from 'react-native-webview';
 
@@ -172,10 +172,11 @@ export function useMobileChatWebViewBridge(props: any) {
   );
 
   const handleWebViewMessage = useCallback(
-    async (event: WebViewMessageEvent) => {
+    async (event: WebViewMessageEvent, sourceWebViewRef?: MutableRefObject<any> | null) => {
       if (!event?.nativeEvent?.data || Platform.OS === 'web') {
         return;
       }
+      const responseWebViewRef = sourceWebViewRef ?? activeWebViewRef;
 
       let parsed: any;
       try {
@@ -325,10 +326,10 @@ export function useMobileChatWebViewBridge(props: any) {
       if (parsed.type === 'requestCameraPermission') {
         const granted = await requestCameraPermission();
         logAppEvent('camera_permission_requested', { granted });
-        if (activeWebViewRef.current?.injectJavaScript) {
+        if (responseWebViewRef.current?.injectJavaScript) {
           const detailJson = JSON.stringify({ granted });
           injectSafeMobileJavaScript(
-            activeWebViewRef.current,
+            responseWebViewRef.current,
             'camera-permission-response',
             `window.dispatchEvent(new CustomEvent('aglit-native-camera-permission', { detail: ${detailJson} })); true;`
           );
@@ -338,10 +339,10 @@ export function useMobileChatWebViewBridge(props: any) {
       if (parsed.type === 'requestMicrophonePermission') {
         const granted = await requestMicrophonePermission();
         logAppEvent('microphone_permission_requested', { granted });
-        if (activeWebViewRef.current?.injectJavaScript) {
+        if (responseWebViewRef.current?.injectJavaScript) {
           const detailJson = JSON.stringify({ granted });
           injectSafeMobileJavaScript(
-            activeWebViewRef.current,
+            responseWebViewRef.current,
             'microphone-permission-response',
             `window.dispatchEvent(new CustomEvent('aglit-native-microphone-permission', { detail: ${detailJson} })); true;`
           );
@@ -349,7 +350,7 @@ export function useMobileChatWebViewBridge(props: any) {
         return;
       }
       if (parsed.type === 'requestRemoteSessionMaterial') {
-        if (!activeWebViewRef.current?.injectJavaScript) {
+        if (!responseWebViewRef.current?.injectJavaScript) {
           return;
         }
         const encryptionKeys = encryptionKeysRef.current;
@@ -365,7 +366,7 @@ export function useMobileChatWebViewBridge(props: any) {
           aesKeyBase64: derivedAesKeyBase64,
         };
         injectSafeMobileJavaScript(
-          activeWebViewRef.current,
+          responseWebViewRef.current,
           'remote-session-material-response',
           `
             (function() {
@@ -408,11 +409,11 @@ export function useMobileChatWebViewBridge(props: any) {
         const id = typeof parsed.id === 'string' ? parsed.id : null;
         const payload = parsed.payload && typeof parsed.payload === 'object' ? parsed.payload : {};
         const respond = (result: unknown, error?: string) => {
-          if (!id || !activeWebViewRef.current?.injectJavaScript) {
+          if (!id || !responseWebViewRef.current?.injectJavaScript) {
             return;
           }
           injectSafeMobileJavaScript(
-            activeWebViewRef.current,
+            responseWebViewRef.current,
             'native-voice-transport-start-response',
             `window.__AGLIT_HANDLE_NATIVE_VOICE_TRANSPORT_RESPONSE__ && window.__AGLIT_HANDLE_NATIVE_VOICE_TRANSPORT_RESPONSE__(${JSON.stringify({ id, result, error: error ?? null })}); true;`
           );
@@ -510,11 +511,11 @@ export function useMobileChatWebViewBridge(props: any) {
       if (parsed.type === 'nativeVoiceTransportStop') {
         const id = typeof parsed.id === 'string' ? parsed.id : null;
         const respond = (result: unknown, error?: string) => {
-          if (!id || !activeWebViewRef.current?.injectJavaScript) {
+          if (!id || !responseWebViewRef.current?.injectJavaScript) {
             return;
           }
           injectSafeMobileJavaScript(
-            activeWebViewRef.current,
+            responseWebViewRef.current,
             'native-voice-transport-stop-response',
             `window.__AGLIT_HANDLE_NATIVE_VOICE_TRANSPORT_RESPONSE__ && window.__AGLIT_HANDLE_NATIVE_VOICE_TRANSPORT_RESPONSE__(${JSON.stringify({ id, result, error: error ?? null })}); true;`
           );
@@ -787,14 +788,14 @@ export function useMobileChatWebViewBridge(props: any) {
           }
         }
 
-        if (activeWebViewRef.current?.injectJavaScript && id) {
+        if (responseWebViewRef.current?.injectJavaScript && id) {
           const payload = JSON.stringify({
             id,
             signature,
             error: errorMessage,
           });
           injectSafeMobileJavaScript(
-            activeWebViewRef.current,
+            responseWebViewRef.current,
             'sign-response',
             `window.__AGLIT_HANDLE_SIGN_RESPONSE__ && window.__AGLIT_HANDLE_SIGN_RESPONSE__(${payload}); true;`
           );
@@ -921,8 +922,8 @@ export function useMobileChatWebViewBridge(props: any) {
             setRemoteSessionCookieResetKey((value: number) => value + 1);
             if (typeof setWebViewReloadKey === 'function') {
               setWebViewReloadKey((value: number) => value + 1);
-            } else if (activeWebViewRef.current?.reload) {
-              activeWebViewRef.current.reload();
+            } else if (responseWebViewRef.current?.reload) {
+              responseWebViewRef.current.reload();
             }
             authRepairInProgressRef.current = false;
             return;
@@ -949,8 +950,8 @@ export function useMobileChatWebViewBridge(props: any) {
             reconnectTimeoutRef.current = setTimeout(() => {
               if (typeof setWebViewReloadKey === 'function') {
                 setWebViewReloadKey((value: number) => value + 1);
-              } else if (activeWebViewRef.current?.reload) {
-                activeWebViewRef.current.reload();
+              } else if (responseWebViewRef.current?.reload) {
+                responseWebViewRef.current.reload();
               }
             }, 1200);
             authRepairInProgressRef.current = false;

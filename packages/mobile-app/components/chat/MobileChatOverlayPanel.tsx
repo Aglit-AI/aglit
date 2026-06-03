@@ -4,6 +4,10 @@ export function MobileChatOverlayPanel(props: any) {
   const {
     renderedChatTarget,
     chatSource,
+    pairedChatTarget,
+    pairedChatTargetKey,
+    pairedChatSource,
+    pairedChatWebViewBridgeScript,
     activeChat,
     chatReady,
     appLifecycleState,
@@ -17,6 +21,7 @@ export function MobileChatOverlayPanel(props: any) {
     renderedChatTargetKey,
     shouldInterceptWebBackNavigation,
     closeChatModal,
+    closeRemoteSurface,
     handleWebViewMessage,
     handleTransientWebViewError,
     openRemoteSurfaceInChatWebView,
@@ -31,6 +36,10 @@ export function MobileChatOverlayPanel(props: any) {
     <MobileChatOverlay
       renderedChatTarget={renderedChatTarget}
       chatSource={chatSource}
+      pairedChatTarget={pairedChatTarget}
+      pairedChatTargetKey={pairedChatTargetKey}
+      pairedChatSource={pairedChatSource}
+      pairedChatWebViewBridgeScript={pairedChatWebViewBridgeScript}
       activeChat={activeChat}
       chatReady={chatReady}
       appLifecycleState={appLifecycleState}
@@ -44,6 +53,7 @@ export function MobileChatOverlayPanel(props: any) {
       renderedChatTargetKey={renderedChatTargetKey}
       shouldInterceptWebBackNavigation={shouldInterceptWebBackNavigation}
       onCloseChatModal={closeChatModal}
+      onCloseRemoteSurface={closeRemoteSurface}
       onHandleWebViewMessage={handleWebViewMessage}
       onHandleTransientWebViewError={handleTransientWebViewError}
       onOpenRemoteSurfaceRequest={openRemoteSurfaceInChatWebView}

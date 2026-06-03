@@ -337,6 +337,9 @@ export function useMobileChatHtmlPrefetch(props: any) {
   }, [activeChat, accessTokenVersion, prefetchChatHtml, prefetchTarget]);
 
   useEffect(() => {
+    if ((activeChat?.surface ?? 'chat') !== 'chat') {
+      return;
+    }
     const activeSessionId =
       typeof activeChat?.sessionId === 'string' && activeChat.sessionId.trim().length > 0
         ? activeChat.sessionId.trim()

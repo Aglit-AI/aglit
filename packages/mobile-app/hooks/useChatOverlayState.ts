@@ -105,6 +105,18 @@ type UseChatOverlayStateProps = {
   logAppEvent: (eventName: string, params?: MobileAnalyticsParams) => void;
 };
 
+type ChatOverlayState = {
+  renderedChatTarget: ActiveChatTarget | null;
+  renderedChatTargetKey: string | null;
+  chatSource: ChatSource | null;
+  pairedChatTarget: ActiveChatTarget | null;
+  pairedChatTargetKey: string | null;
+  pairedChatSource: ChatSource | null;
+  pairedChatWebViewBridgeScript: string | null;
+  webViewBridgeScript: string;
+  closeChatModal: () => void;
+};
+
 const isLoopbackHostname = (hostname: string | null | undefined) => {
   const normalized = String(hostname || '')
     .trim()
@@ -208,14 +220,12 @@ export function useChatOverlayState({
   requestMicrophonePermission,
   requestCameraPermission,
   logAppEvent,
-}: UseChatOverlayStateProps): {
-  renderedChatTarget: ActiveChatTarget | null;
-  renderedChatTargetKey: string | null;
-  chatSource: ChatSource | null;
-  webViewBridgeScript: string;
-  closeChatModal: () => void;
-} {
+}: UseChatOverlayStateProps): ChatOverlayState {
   const renderedChatTarget = mountedChatTarget ?? activeChat ?? warmingChatTarget;
+  const pairedChatTarget =
+    renderedChatTarget?.surface === 'computer' || renderedChatTarget?.surface === 'terminal'
+      ? (renderedChatTarget.pairedChatTarget ?? null)
+      : null;
 
   useEffect(() => {
     const activeDeviceId =
@@ -258,11 +268,17 @@ export function useChatOverlayState({
     () => buildChatTargetCacheKey(renderedChatTarget, activeRemoteDeviceId),
     [renderedChatTarget, activeRemoteDeviceId]
   );
+  const pairedChatTargetKey = useMemo(
+    () => buildChatTargetCacheKey(pairedChatTarget, activeRemoteDeviceId),
+    [pairedChatTarget, activeRemoteDeviceId]
+  );
   const renderedChatSessionId =
     typeof renderedChatTarget?.sessionId === 'string' &&
     renderedChatTarget.sessionId.trim().length > 0
       ? renderedChatTarget.sessionId.trim()
       : null;
+  const isRenderedRemoteSurface =
+    renderedChatTarget?.surface === 'computer' || renderedChatTarget?.surface === 'terminal';
   const renderedChatLoginToken =
     typeof renderedChatTarget?.loginToken === 'string' &&
     renderedChatTarget.loginToken.trim().length > 0
@@ -274,10 +290,11 @@ export function useChatOverlayState({
     [renderedTargetDeviceId]
   );
   const cachedPrefetchedHtmlEntry = useMemo(
-    () => getCachedChatHtmlBySession(renderedChatSessionId),
-    [renderedChatSessionId]
+    () => (isRenderedRemoteSurface ? null : getCachedChatHtmlBySession(renderedChatSessionId)),
+    [isRenderedRemoteSurface, renderedChatSessionId]
   );
   const canUseLivePrefetchedHtml = Boolean(
+    !isRenderedRemoteSurface &&
     chatHtmlContent &&
     chatHtmlTargetKey &&
     renderedChatTargetKey &&
@@ -335,15 +352,15 @@ export function useChatOverlayState({
   const directChatUri = useMemo(
     () =>
       renderedChatTarget
-        ? renderedChatTarget.surface === 'computer' || renderedChatTarget.surface === 'terminal'
+        ? isRenderedRemoteSurface
           ? buildMobileRemoteSurfaceUrl({
               deviceId: renderedTargetDeviceId,
               workspaceId: renderedChatTarget.workspaceId,
-              surface: renderedChatTarget.surface,
+              surface: renderedChatTarget.surface === 'terminal' ? 'terminal' : 'computer',
               urlPath: renderedChatTarget.urlPath,
               sessionId: renderedChatTarget.sessionId,
               agentId: renderedChatTarget.agentId,
-              cacheBust: `${renderedChatTargetKey ?? 'surface'}:${Date.now()}`,
+              cacheBust: renderedChatTarget.reloadNonce ?? renderedChatTargetKey ?? 'surface',
             })
           : buildMobileRemoteChatUrl(renderedChatTarget.agentId, {
               sessionId: renderedChatTarget.sessionId,
@@ -367,15 +384,18 @@ export function useChatOverlayState({
       renderedChatTarget?.loginToken,
       renderedChatTarget?.mode,
       renderedChatTarget?.sessionId,
+      renderedChatTarget?.reloadNonce,
       renderedChatTarget?.surface,
       renderedChatTarget?.urlPath,
       renderedChatTarget?.workspaceId,
       renderedChatTargetKey,
+      isRenderedRemoteSurface,
     ]
   );
   const shouldPreferPrefetchedHtml =
     Platform.OS === 'android' &&
     Boolean(activeChat) &&
+    !isRenderedRemoteSurface &&
     !isLocalDevRemoteChatUrl(effectiveChatHtmlBaseUrl ?? directChatUri);
 
   useEffect(() => {
@@ -400,6 +420,7 @@ export function useChatOverlayState({
     effectiveChatHtmlDeviceId,
     effectiveChatHtmlSessionId,
     hasPrefetchedHtml,
+    isRenderedRemoteSurface,
     renderedChatSessionId,
     renderedChatTarget,
     renderedChatTargetKey,
@@ -455,6 +476,43 @@ export function useChatOverlayState({
     activeChat,
     shouldPreferPrefetchedHtml,
     chatHtmlTargetKey,
+  ]);
+
+  const pairedChatSource = useMemo<ChatSource | null>(() => {
+    if (!pairedChatTarget) {
+      return null;
+    }
+    const pairedLoginToken =
+      typeof pairedChatTarget.loginToken === 'string' &&
+      pairedChatTarget.loginToken.trim().length > 0
+        ? pairedChatTarget.loginToken.trim()
+        : null;
+    if (!hasSession && !pairedLoginToken && !sourceRemoteSessionToken) {
+      return null;
+    }
+    return {
+      uri: buildMobileRemoteChatUrl(pairedChatTarget.agentId, {
+        sessionId: pairedChatTarget.sessionId,
+        workspaceId: pairedChatTarget.workspaceId,
+        title: pairedChatTarget.title,
+        context: pairedChatTarget.context,
+        examplePhraseFilter: pairedChatTarget.examplePhraseFilter,
+        mode: pairedChatTarget.mode ?? undefined,
+        audit: pairedChatTarget.audit === true,
+        loginToken: pairedChatTarget.loginToken ?? undefined,
+        deviceId: resolveTargetDeviceId(pairedChatTarget, activeRemoteDeviceId),
+      }),
+      headers: {
+        ...buildAuthHeaders(),
+        ...MOBILE_REMOTE_WEBVIEW_HEADERS,
+      },
+    };
+  }, [
+    activeRemoteDeviceId,
+    buildAuthHeaders,
+    hasSession,
+    pairedChatTarget,
+    sourceRemoteSessionToken,
   ]);
 
   const closeChatModal = useCallback(() => {
@@ -609,6 +667,50 @@ export function useChatOverlayState({
     userEmail,
   ]);
 
+  const pairedChatWebViewBridgeScript = useMemo(() => {
+    if (!pairedChatTarget) {
+      return null;
+    }
+    return buildMobileWebViewBridgeScript({
+      currentAccessToken: spoofTokenRef.current || accessTokenRef.current,
+      userEmail: spoofEmail ?? userEmail,
+      publicSessionIdToRestore,
+      csrfTokenToRestore,
+      renderedChatTarget: pairedChatTarget,
+      surfaceMode: 'chat',
+      remoteDeviceId: resolveTargetDeviceId(pairedChatTarget, activeRemoteDeviceId),
+      parseCompositeAgentId,
+      remoteSessionIdToRestore,
+      remoteSessionTokenToRestore,
+      remoteSessionCookieResetKey,
+      remoteApiBaseUrl,
+      clientInstanceIdToRestore,
+      signingKeysToRestore,
+      encryptionKeysToRestore,
+      derivedAesKeyBase64: derivedAesKeyBase64ToRestore,
+      webGaMeasurementId: WEB_GA_MEASUREMENT_ID,
+      iosGaMeasurementId: IOS_GA_MEASUREMENT_ID,
+      androidGaMeasurementId: ANDROID_GA_MEASUREMENT_ID,
+    });
+  }, [
+    accessTokenRef,
+    activeRemoteDeviceId,
+    clientInstanceIdToRestore,
+    csrfTokenToRestore,
+    derivedAesKeyBase64ToRestore,
+    encryptionKeysToRestore,
+    pairedChatTarget,
+    publicSessionIdToRestore,
+    remoteApiBaseUrl,
+    remoteSessionCookieResetKey,
+    remoteSessionIdToRestore,
+    remoteSessionTokenToRestore,
+    signingKeysToRestore,
+    spoofEmail,
+    spoofTokenRef,
+    userEmail,
+  ]);
+
   useEffect(() => {
     if (!activeChatTargetKey) {
       setChatReady(false);
@@ -646,11 +748,23 @@ export function useChatOverlayState({
       return;
     }
     const backHandler = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (activeChat.surface === 'computer' || activeChat.surface === 'terminal') {
+        const pairedTarget = activeChat.pairedChatTarget ?? null;
+        if (pairedTarget) {
+          openBuilderChat({
+            ...pairedTarget,
+            surface: 'chat',
+            openLoadingImmediately: false,
+            reloadNonce: pairedTarget.reloadNonce ?? null,
+          });
+          return true;
+        }
+      }
       closeChatModal();
       return true;
     });
     return () => backHandler.remove();
-  }, [activeChat, closeChatModal]);
+  }, [activeChat, closeChatModal, openBuilderChat]);
 
   useEffect(() => {
     if (chatReady) {
@@ -666,6 +780,10 @@ export function useChatOverlayState({
     renderedChatTarget,
     renderedChatTargetKey,
     chatSource,
+    pairedChatTarget,
+    pairedChatTargetKey,
+    pairedChatSource,
+    pairedChatWebViewBridgeScript,
     webViewBridgeScript,
     closeChatModal,
   };

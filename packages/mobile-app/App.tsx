@@ -1544,6 +1544,10 @@ function AppContent(): React.JSX.Element {
     renderedChatTarget,
     renderedChatTargetKey,
     chatSource,
+    pairedChatTarget,
+    pairedChatTargetKey,
+    pairedChatSource,
+    pairedChatWebViewBridgeScript,
     webViewBridgeScript,
     closeChatModal,
   } = useChatOverlayState({
@@ -1593,6 +1597,21 @@ function AppContent(): React.JSX.Element {
     logAppEvent,
   });
   closeChatModalRef.current = closeChatModal;
+
+  const closeRemoteSurface = useCallback(() => {
+    const pairedTarget =
+      activeChat?.pairedChatTarget ?? mountedChatTarget?.pairedChatTarget ?? null;
+    if (pairedTarget) {
+      queueActiveChat({
+        ...pairedTarget,
+        surface: 'chat',
+        openLoadingImmediately: false,
+        reloadNonce: pairedTarget.reloadNonce ?? null,
+      });
+      return;
+    }
+    closeChatModal();
+  }, [activeChat, closeChatModal, mountedChatTarget, queueActiveChat]);
 
   const { openAccountDrawer, deleteAccount } = useMobileAccountActions({
     clearAuthState,
@@ -2548,6 +2567,8 @@ function AppContent(): React.JSX.Element {
       requestedDeviceId?: string | null,
       options?: {
         workspaceId?: string | null;
+        sessionId?: string | null;
+        agentId?: string | null;
       }
     ) => {
       try {
@@ -2603,13 +2624,18 @@ function AppContent(): React.JSX.Element {
         const candidateChatTarget = activeChat ?? mountedChatTarget ?? warmingChatTarget;
         const currentChatTarget =
           candidateChatTarget?.surface === 'computer' || candidateChatTarget?.surface === 'terminal'
-            ? null
+            ? (candidateChatTarget.pairedChatTarget ?? null)
             : candidateChatTarget;
-        const currentChatSessionId =
+        const requestedSessionId =
+          typeof options?.sessionId === 'string' && options.sessionId.trim().length > 0
+            ? options.sessionId.trim()
+            : null;
+        const fallbackChatSessionId =
           typeof currentChatTarget?.sessionId === 'string' &&
           currentChatTarget.sessionId.trim().length > 0
             ? currentChatTarget.sessionId.trim()
             : null;
+        const currentChatSessionId = requestedSessionId ?? fallbackChatSessionId;
         const currentChatWorkspaceId =
           typeof currentChatTarget?.workspaceId === 'string' &&
           currentChatTarget.workspaceId.trim().length > 0
@@ -2647,11 +2673,16 @@ function AppContent(): React.JSX.Element {
             ? selectedChatLandingAgentId.trim()
             : '') ||
           null;
-        const currentChatAgentId =
+        const requestedAgentId =
+          typeof options?.agentId === 'string' && options.agentId.trim().length > 0
+            ? options.agentId.trim()
+            : null;
+        const fallbackChatAgentId =
           typeof currentChatTarget?.agentId === 'string' &&
           currentChatTarget.agentId.trim().length > 0
             ? currentChatTarget.agentId.trim()
             : (workspacePrimaryAssistantId ?? selectedLandingAgentId ?? ROOT_AGENT_ID);
+        const currentChatAgentId = requestedAgentId ?? fallbackChatAgentId;
 
         const deviceSession = remoteSessionByDeviceRef.current[deviceId];
         const hasUsableRemoteSession = Boolean(
@@ -2669,6 +2700,23 @@ function AppContent(): React.JSX.Element {
           return;
         }
 
+        const pairedChatTarget: ActiveChatTarget = {
+          agentId: currentChatAgentId,
+          title: currentChatTarget?.title ?? selectedChatLandingAgentName ?? 'Chat',
+          deviceId,
+          workspaceId: resolvedRemoteWorkspaceId ?? undefined,
+          sessionId: currentChatSessionId ?? undefined,
+          context: currentChatTarget?.context ?? null,
+          examplePhraseFilter: currentChatTarget?.examplePhraseFilter,
+          mode: currentChatTarget?.mode ?? 'chat',
+          audit: currentChatTarget?.audit,
+          loginToken: currentChatTarget?.loginToken ?? null,
+          initialSessionSnapshot: currentChatTarget?.initialSessionSnapshot ?? null,
+          pendingLaunchMessage: currentChatTarget?.pendingLaunchMessage ?? null,
+          launchIntent: currentChatTarget?.launchIntent ?? null,
+          surface: 'chat',
+        };
+
         queueActiveChat({
           agentId: currentChatAgentId,
           title: surface === 'computer' ? 'Desktop' : 'Terminal',
@@ -2685,6 +2733,7 @@ function AppContent(): React.JSX.Element {
             : buildCanonicalRemoteDeviceViewPath(deviceId, surface),
           openLoadingImmediately: true,
           reloadNonce: `${surface}:${Date.now()}`,
+          pairedChatTarget,
         });
 
         if (!accessTokenRef.current && hasSession) {
@@ -2862,10 +2911,15 @@ function AppContent(): React.JSX.Element {
         chatViewportHeight={chatViewportHeight}
         webViewReloadKey={webViewReloadKey}
         chatWebViewRef={chatWebViewRef}
+        pairedChatTarget={pairedChatTarget}
+        pairedChatTargetKey={pairedChatTargetKey}
+        pairedChatSource={pairedChatSource}
+        pairedChatWebViewBridgeScript={pairedChatWebViewBridgeScript}
         webViewBridgeScript={webViewBridgeScript}
         renderedChatTargetKey={renderedChatTargetKey}
         shouldInterceptWebBackNavigation={shouldInterceptWebBackNavigation}
         closeChatModal={closeChatModal}
+        closeRemoteSurface={closeRemoteSurface}
         handleWebViewMessage={handleWebViewMessage}
         handleTransientWebViewError={handleTransientWebViewError}
         openRemoteSurfaceInChatWebView={openRemoteSurfaceInChatWebView}

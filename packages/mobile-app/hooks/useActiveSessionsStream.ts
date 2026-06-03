@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, type MutableRefObject } from 'react';
+import { AppState } from 'react-native';
 
 import {
   createRuntimeApiClient,
@@ -37,6 +38,7 @@ type UseActiveSessionsStreamProps = {
 };
 
 const ACTIVE_SESSIONS_RETRY_DELAY_MS = 15_000;
+const ACTIVE_SESSIONS_STALE_TIMEOUT_MS = 45_000;
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === 'object' && !Array.isArray(value)
@@ -126,6 +128,7 @@ export function useActiveSessionsStream(props: UseActiveSessionsStreamProps) {
   const setActiveSessions = useMobileActiveSessionsStore(state => state.setActiveSessions);
   const sseAbortControllerRef = useRef<AbortController | null>(null);
   const sseRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const sseHeartbeatTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const remoteRuntimeBaseUrl = useMemo(() => {
     try {
       return new URL(String(remoteAccessApiUrl || '')).origin;
@@ -167,13 +170,38 @@ export function useActiveSessionsStream(props: UseActiveSessionsStreamProps) {
     sseRetryTimerRef.current = null;
   }, []);
 
+  const clearHeartbeatTimer = useCallback(() => {
+    if (!sseHeartbeatTimerRef.current) {
+      return;
+    }
+    clearTimeout(sseHeartbeatTimerRef.current);
+    sseHeartbeatTimerRef.current = null;
+  }, []);
+
+  const armHeartbeatTimer = useCallback(
+    (controller: AbortController) => {
+      clearHeartbeatTimer();
+      if (!hasSession || controller.signal.aborted) {
+        return;
+      }
+      sseHeartbeatTimerRef.current = setTimeout(() => {
+        if (sseAbortControllerRef.current !== controller || controller.signal.aborted) {
+          return;
+        }
+        controller.abort();
+      }, ACTIVE_SESSIONS_STALE_TIMEOUT_MS);
+    },
+    [clearHeartbeatTimer, hasSession]
+  );
+
   const cleanupStream = useCallback(() => {
     if (sseAbortControllerRef.current) {
       sseAbortControllerRef.current.abort();
       sseAbortControllerRef.current = null;
     }
+    clearHeartbeatTimer();
     clearRetryTimer();
-  }, [clearRetryTimer]);
+  }, [clearHeartbeatTimer, clearRetryTimer]);
 
   const connectToActiveSessionsStream = useCallback(async () => {
     if (!hasSession) {
@@ -219,11 +247,13 @@ export function useActiveSessionsStream(props: UseActiveSessionsStreamProps) {
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
+      armHeartbeatTimer(controller);
 
       while (true) {
         const { done, value } = await reader.read();
         if (done) {
           sseAbortControllerRef.current = null;
+          clearHeartbeatTimer();
           clearRetryTimer();
           sseRetryTimerRef.current = setTimeout(() => {
             void connectToActiveSessionsStream();
@@ -231,6 +261,7 @@ export function useActiveSessionsStream(props: UseActiveSessionsStreamProps) {
           break;
         }
 
+        armHeartbeatTimer(controller);
         buffer += decoder.decode(value, { stream: true });
         const segments = buffer.split('\n\n');
         buffer = segments.pop() || '';
@@ -324,6 +355,14 @@ export function useActiveSessionsStream(props: UseActiveSessionsStreamProps) {
     } catch (error) {
       if (!controller.signal.aborted) {
         sseAbortControllerRef.current = null;
+        clearHeartbeatTimer();
+        clearRetryTimer();
+        sseRetryTimerRef.current = setTimeout(() => {
+          void connectToActiveSessionsStream();
+        }, ACTIVE_SESSIONS_RETRY_DELAY_MS);
+      } else if (sseAbortControllerRef.current === controller) {
+        sseAbortControllerRef.current = null;
+        clearHeartbeatTimer();
         clearRetryTimer();
         sseRetryTimerRef.current = setTimeout(() => {
           void connectToActiveSessionsStream();
@@ -333,7 +372,9 @@ export function useActiveSessionsStream(props: UseActiveSessionsStreamProps) {
   }, [
     activeChatAgentId,
     activeRemoteDeviceIdRef,
+    armHeartbeatTimer,
     chatFetchLimit,
+    clearHeartbeatTimer,
     cleanupStream,
     hasSession,
     loadChats,
@@ -352,4 +393,16 @@ export function useActiveSessionsStream(props: UseActiveSessionsStreamProps) {
 
     return cleanupStream;
   }, [cleanupStream, connectToActiveSessionsStream, hasSession]);
+
+  useEffect(() => {
+    if (!hasSession) {
+      return undefined;
+    }
+    const subscription = AppState.addEventListener('change', nextState => {
+      if (nextState === 'active') {
+        void connectToActiveSessionsStream();
+      }
+    });
+    return () => subscription.remove();
+  }, [connectToActiveSessionsStream, hasSession]);
 }

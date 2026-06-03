@@ -15,7 +15,6 @@ type UseMobileWebViewRecoveryProps = {
 
 export function useMobileWebViewRecovery(props: UseMobileWebViewRecoveryProps) {
   const { activeChat, chatWebViewRef, windowWidth, windowHeight, setWebViewReloadKey } = props;
-  void setWebViewReloadKey;
   const webViewRetryTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastChatViewportRef = useRef<{ width: number; height: number }>({ width: 0, height: 0 });
   const transientRetryAttemptRef = useRef(0);
@@ -78,15 +77,15 @@ export function useMobileWebViewRecovery(props: UseMobileWebViewRecoveryProps) {
         clearTimeout(webViewRetryTimeoutRef.current);
       }
       const attempt = transientRetryAttemptRef.current;
-      const nextDelayMs =
-        delayMs > 2000 ? delayMs : Math.min(12000, 1200 + attempt * 1800);
+      const nextDelayMs = delayMs > 2000 ? delayMs : Math.min(12000, 1200 + attempt * 1800);
       transientRetryAttemptRef.current = Math.min(attempt + 1, 6);
       webViewRetryTimeoutRef.current = setTimeout(() => {
         webViewRetryTimeoutRef.current = null;
         injectMobileWebViewBridgeRepair(chatWebViewRef, 'transient-webview-error');
+        setWebViewReloadKey(current => current + 1);
       }, nextDelayMs);
     },
-    [chatWebViewRef]
+    [chatWebViewRef, setWebViewReloadKey]
   );
 
   const handleTransientWebViewError = useCallback(
