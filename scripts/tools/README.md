@@ -21,6 +21,7 @@ The macOS/Linux installer writes durable local files instead of symlinks, so `co
 - wrapper: `~/.aglit-ai/bin/codex`
 - signed proxy helper: `~/.aglit-ai/bin/aglit-codex-signed-proxy`
 - standalone Codex CLI: `~/.aglit-ai/codex-cli/bin/codex`
+- real-Codex shim: `~/.aglit-ai/bin/codex-real`
 
 It also writes:
 

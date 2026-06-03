@@ -3,13 +3,16 @@
 set -e
 setopt NULL_GLOB
 
-resolve_wrapper_path() {
-  local script_ref="$0"
-  if [[ "$script_ref" != */* ]]; then
-    script_ref="$(command -v -- "$script_ref" 2>/dev/null || print -r -- "$script_ref")"
-  fi
+export PATH="$HOME/.aglit-ai/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 
-  print -r -- "${script_ref:A}"
+WRAPPER_SCRIPT_REF="$0"
+if [[ "$WRAPPER_SCRIPT_REF" != */* ]]; then
+  WRAPPER_SCRIPT_REF="$(command -v -- "$WRAPPER_SCRIPT_REF" 2>/dev/null || print -r -- "$WRAPPER_SCRIPT_REF")"
+fi
+WRAPPER_SCRIPT_PATH="${WRAPPER_SCRIPT_REF:A}"
+
+resolve_wrapper_path() {
+  print -r -- "$WRAPPER_SCRIPT_PATH"
 }
 
 resolve_real_codex() {
@@ -59,16 +62,8 @@ resolve_signed_proxy() {
     return 0
   fi
 
-  local script_ref="$0"
-  if [[ "$script_ref" != */* ]]; then
-    script_ref="$(command -v -- "$script_ref" 2>/dev/null || print -r -- "$script_ref")"
-  fi
-
-  local invoked_dir="${script_ref:h}"
-  if [[ "$invoked_dir" == "$0" ]]; then
-    invoked_dir="."
-  fi
-  local wrapper_dir="$(cd "$invoked_dir" && pwd -P)"
+  local wrapper_path="$(resolve_wrapper_path)"
+  local wrapper_dir="${wrapper_path:h}"
   local candidates=(
     "$wrapper_dir/aglit-codex-signed-proxy"
     "$wrapper_dir/aglit-codex-signed-proxy.js"

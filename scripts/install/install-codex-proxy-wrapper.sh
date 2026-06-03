@@ -20,10 +20,11 @@ launch_agent_plist="$launch_agent_dir/$launch_agent_label.plist"
 wrapper_source="$repo_root/scripts/tools/codex-proxy-wrapper.zsh"
 proxy_source="$repo_root/scripts/tools/aglit-codex-signed-proxy.js"
 wrapper_target="$install_dir/codex"
+real_codex_shim_target="$install_dir/codex-real"
 proxy_target="$install_dir/aglit-codex-signed-proxy"
 
 mkdir -p "$install_dir" "$config_dir" "$codex_config_dir"
-rm -f "$wrapper_target" "$proxy_target"
+rm -f "$wrapper_target" "$proxy_target" "$real_codex_shim_target"
 install -m 755 "$wrapper_source" "$wrapper_target"
 install -m 755 "$proxy_source" "$proxy_target"
 
@@ -131,6 +132,15 @@ install_real_codex_cli() {
   PATH="$(dirname "$npm_bin"):$PATH" "$npm_bin" install --global --prefix "$codex_cli_prefix" "@openai/codex@$codex_version"
 }
 
+write_real_codex_shim() {
+  cat >"$real_codex_shim_target" <<SHIM
+#!/usr/bin/env bash
+export PATH="$HOME/.aglit-ai/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+exec "$real_codex_target" "\$@"
+SHIM
+  chmod +x "$real_codex_shim_target"
+}
+
 append_shell_profile_block() {
   local profile_file="$1"
   local marker_start="# >>> aglit codex proxy wrapper >>>"
@@ -181,6 +191,7 @@ import_proxy_secrets
 write_proxy_config
 configure_codex_toml
 install_real_codex_cli
+write_real_codex_shim
 
 if [[ "${AGLIT_CODEX_INSTALL_SHELL_PROFILE:-1}" != "0" ]]; then
   append_shell_profile_block "$HOME/.zprofile"
@@ -253,6 +264,7 @@ Codex config:
 
 Standalone Codex CLI:
   $real_codex_target
+  $real_codex_shim_target
 
 Shell startup files were updated unless AGLIT_CODEX_INSTALL_SHELL_PROFILE=0.
 Rehash or open a new shell if your current shell cached another codex path.
