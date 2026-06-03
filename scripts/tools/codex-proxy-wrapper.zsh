@@ -1,26 +1,55 @@
 #!/bin/zsh
 
 set -e
+setopt NULL_GLOB
 
-resolve_real_codex() {
-  if [[ -n "${AGLIT_REAL_CODEX:-}" ]]; then
-    if [[ -x "$AGLIT_REAL_CODEX" ]]; then
-      print -r -- "$AGLIT_REAL_CODEX"
-      return 0
-    fi
-
-    print -r -- "AGLIT_REAL_CODEX is not executable: $AGLIT_REAL_CODEX" >&2
-    return 1
+resolve_wrapper_path() {
+  local script_ref="$0"
+  if [[ "$script_ref" != */* ]]; then
+    script_ref="$(command -v -- "$script_ref" 2>/dev/null || print -r -- "$script_ref")"
   fi
 
-  for candidate in /opt/homebrew/bin/codex /usr/local/bin/codex; do
-    if [[ -x "$candidate" ]]; then
-      print -r -- "$candidate"
-      return 0
+  print -r -- "${script_ref:A}"
+}
+
+resolve_real_codex() {
+  local wrapper_path="$(resolve_wrapper_path)"
+
+  if [[ -n "${AGLIT_REAL_CODEX:-}" ]]; then
+    if [[ ! -x "$AGLIT_REAL_CODEX" ]]; then
+      print -r -- "AGLIT_REAL_CODEX is not executable: $AGLIT_REAL_CODEX" >&2
+      return 1
     fi
+
+    if [[ "${AGLIT_REAL_CODEX:A}" == "$wrapper_path" ]]; then
+      print -r -- "AGLIT_REAL_CODEX points back to the Aglit wrapper: $AGLIT_REAL_CODEX" >&2
+      return 1
+    fi
+
+    print -r -- "$AGLIT_REAL_CODEX"
+    return 0
+  fi
+
+  local candidates=(
+    "$HOME/.aglit-ai/codex-cli/bin/codex"
+    /opt/homebrew/Caskroom/codex/*/codex-aarch64-apple-darwin
+    /opt/homebrew/Caskroom/codex/*/codex-x86_64-apple-darwin
+    /usr/local/Caskroom/codex/*/codex-aarch64-apple-darwin
+    /usr/local/Caskroom/codex/*/codex-x86_64-apple-darwin
+    /opt/homebrew/bin/codex
+    /usr/local/bin/codex
+  )
+
+  local candidate
+  for candidate in "${candidates[@]}"; do
+    [[ -x "$candidate" ]] || continue
+    [[ "${candidate:A}" == "$wrapper_path" ]] && continue
+
+    print -r -- "$candidate"
+    return 0
   done
 
-  print -r -- "Could not find the real Codex binary. Set AGLIT_REAL_CODEX=/path/to/codex." >&2
+  print -r -- "Could not find the real Codex binary. Re-run scripts/install/install-codex-proxy-wrapper.sh or set AGLIT_REAL_CODEX=/path/to/codex." >&2
   return 1
 }
 
@@ -47,6 +76,7 @@ resolve_signed_proxy() {
     "$PWD/scripts/tools/aglit-codex-signed-proxy.js"
   )
 
+  local candidate
   for candidate in "${candidates[@]}"; do
     if [[ -x "$candidate" ]]; then
       print -r -- "$candidate"

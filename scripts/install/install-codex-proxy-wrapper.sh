@@ -5,8 +5,14 @@ set -euo pipefail
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd -- "$script_dir/../.." && pwd)"
 install_dir="${AGLIT_CODEX_WRAPPER_INSTALL_DIR:-$HOME/.aglit-ai/bin}"
-env_file="${AGLIT_CODEX_SIGNED_PROXY_ENV_FILE:-$repo_root/.env.development}"
-config_file="$HOME/.aglit-ai/codex-proxy.env"
+config_dir="$HOME/.aglit-ai"
+config_file="$config_dir/codex-proxy.env"
+secrets_file="${AGLIT_CODEX_SIGNED_PROXY_SECRETS_FILE:-$config_dir/codex-proxy-secrets.env}"
+env_source="${AGLIT_CODEX_SIGNED_PROXY_ENV_FILE:-$repo_root/.env.development}"
+codex_config_dir="${CODEX_HOME:-$HOME/.codex}"
+codex_config_file="$codex_config_dir/config.toml"
+codex_cli_prefix="$config_dir/codex-cli"
+real_codex_target="$codex_cli_prefix/bin/codex"
 launch_agent_label="ai.aglit.codex-signed-proxy"
 launch_agent_dir="$HOME/Library/LaunchAgents"
 launch_agent_plist="$launch_agent_dir/$launch_agent_label.plist"
@@ -16,20 +22,174 @@ proxy_source="$repo_root/scripts/tools/aglit-codex-signed-proxy.js"
 wrapper_target="$install_dir/codex"
 proxy_target="$install_dir/aglit-codex-signed-proxy"
 
-mkdir -p "$install_dir" "$(dirname "$config_file")"
+mkdir -p "$install_dir" "$config_dir" "$codex_config_dir"
+rm -f "$wrapper_target" "$proxy_target"
+install -m 755 "$wrapper_source" "$wrapper_target"
+install -m 755 "$proxy_source" "$proxy_target"
 
-ln -sfn "$wrapper_source" "$wrapper_target"
-ln -sfn "$proxy_source" "$proxy_target"
-chmod +x "$wrapper_source" "$proxy_source"
+import_proxy_secrets() {
+  [[ "${AGLIT_CODEX_PROXY_SKIP_SECRET_IMPORT:-}" == "1" ]] && return 0
+  [[ -f "$env_source" ]] || return 0
 
-if [[ ! -f "$config_file" ]] || ! grep -q '^AGLIT_CODEX_SIGNED_PROXY_ENV_FILE=' "$config_file"; then
+  local tmp_file
+  tmp_file="$(mktemp)"
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ "$line" =~ ^[[:space:]]*# ]] && continue
+    [[ "$line" =~ ^[[:space:]]*$ ]] && continue
+    if [[ "$line" =~ ^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)= ]]; then
+      case "${BASH_REMATCH[1]}" in
+        AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY|MODEL_WORKER_BASE_URL|AGLIT_EMAIL|AGLIT_WORKSPACE_ID|AGLIT_REMOTE_ACCESS_DEVICE_ID|AGLIT_MANAGED_DEVICE_ID|AGLIT_CODEX_SIGNED_PROXY_COMPANY_ID|AGLIT_CODEX_SIGNED_PROXY_COMPANY_TIER|AGLIT_CODEX_SIGNED_PROXY_DEVICE_HOST|AGLIT_CODEX_SIGNED_PROXY_DEVICE_ID|AGLIT_CODEX_SIGNED_PROXY_HOST|AGLIT_CODEX_SIGNED_PROXY_PORT|AGLIT_CODEX_SIGNED_PROXY_SESSION_ID|AGLIT_CODEX_SIGNED_PROXY_USER_EMAIL|AGLIT_CODEX_SIGNED_PROXY_WORKER_ID|AGLIT_CODEX_SIGNED_PROXY_WORKSPACE_ID)
+          printf '%s\n' "$line" >>"$tmp_file"
+          ;;
+      esac
+    fi
+  done <"$env_source"
+
+  if [[ -s "$tmp_file" ]]; then
+    {
+      echo "# Durable local Codex proxy secrets imported by install-codex-proxy-wrapper.sh."
+      echo "# Do not commit this file. Re-run the installer to refresh from the package env."
+      cat "$tmp_file"
+    } >"$secrets_file"
+    chmod 600 "$secrets_file"
+  fi
+  rm -f "$tmp_file"
+}
+
+write_proxy_config() {
   {
-    echo "# Local pointer only. Wrapper/helper source stays in the repo."
-    echo "AGLIT_CODEX_SIGNED_PROXY_ENV_FILE=$env_file"
+    echo "# Durable local pointer used by the Aglit Codex signed proxy helper."
+    echo "AGLIT_CODEX_SIGNED_PROXY_ENV_FILE=$secrets_file"
   } >"$config_file"
+  chmod 600 "$config_file"
+}
+
+configure_codex_toml() {
+  local tmp_file
+  tmp_file="$(mktemp)"
+
+  if [[ -f "$codex_config_file" ]]; then
+    awk '
+      /^model_provider[[:space:]]*=/ { next }
+      /^\[model_providers\.aglit\][[:space:]]*$/ { skip = 1; next }
+      /^\[/ { skip = 0 }
+      skip { next }
+      { print }
+    ' "$codex_config_file" >"$tmp_file"
+  else
+    : >"$tmp_file"
+  fi
+
+  {
+    cat "$tmp_file"
+    printf '\nmodel_provider = "aglit"\n\n'
+    printf '[model_providers.aglit]\n'
+    printf 'name = "Aglit"\n'
+    printf 'base_url = "http://%s:%s/v1"\n' "${AGLIT_CODEX_SIGNED_PROXY_HOST:-127.0.0.1}" "${AGLIT_CODEX_SIGNED_PROXY_PORT:-49281}"
+    printf 'wire_api = "responses"\n'
+    printf 'env_key = "AGLIT_PROXY_DUMMY_TOKEN"\n'
+    printf 'requires_openai_auth = false\n'
+  } >"$codex_config_file"
+
+  rm -f "$tmp_file"
+}
+
+resolve_npm_bin() {
+  local candidate
+  for candidate in "${NPM_BIN:-}" "$(command -v npm 2>/dev/null || true)" /opt/homebrew/bin/npm /usr/local/bin/npm; do
+    [[ -n "$candidate" && -x "$candidate" ]] || continue
+    printf '%s\n' "$candidate"
+    return 0
+  done
+  return 1
+}
+
+resolve_codex_cli_version() {
+  local package_file="$repo_root/packages/model-proxy-service/package.json"
+  local raw
+  raw="$(sed -nE 's/.*"@openai\/codex"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' "$package_file" | head -1 | sed -E 's/^[^0-9]*//')"
+  if [[ -n "$raw" ]]; then
+    printf '%s\n' "$raw"
+  else
+    printf '0.134.0\n'
+  fi
+}
+
+install_real_codex_cli() {
+  [[ "${AGLIT_CODEX_INSTALL_REAL_CLI:-1}" != "0" ]] || return 0
+  [[ -x "$real_codex_target" && "${AGLIT_CODEX_FORCE_INSTALL_REAL_CLI:-}" != "1" ]] && return 0
+
+  local npm_bin codex_version
+  npm_bin="$(resolve_npm_bin || true)"
+  if [[ -z "$npm_bin" ]]; then
+    echo "Warning: npm was not found; skipping standalone @openai/codex install." >&2
+    return 0
+  fi
+
+  codex_version="$(resolve_codex_cli_version)"
+  mkdir -p "$codex_cli_prefix"
+  PATH="$(dirname "$npm_bin"):$PATH" "$npm_bin" install --global --prefix "$codex_cli_prefix" "@openai/codex@$codex_version"
+}
+
+append_shell_profile_block() {
+  local profile_file="$1"
+  local marker_start="# >>> aglit codex proxy wrapper >>>"
+  local marker_end="# <<< aglit codex proxy wrapper <<<"
+
+  mkdir -p "$(dirname "$profile_file")"
+  touch "$profile_file"
+  if grep -Fq "$marker_start" "$profile_file"; then
+    return 0
+  fi
+
+  cat >>"$profile_file" <<PROFILE
+
+$marker_start
+export PATH="$install_dir:\$PATH"
+export AGLIT_CODEX_SIGNED_PROXY_BIN="$proxy_target"
+export AGLIT_PROXY_DUMMY_TOKEN="\${AGLIT_PROXY_DUMMY_TOKEN:-local-signed-proxy}"
+$marker_end
+PROFILE
+}
+
+install_optional_homebrew_shim() {
+  [[ "${AGLIT_CODEX_INSTALL_HOMEBREW_SHIM:-}" == "1" ]] || return 0
+  [[ "$(uname -s)" == "Darwin" ]] || return 0
+
+  local shim_path="/opt/homebrew/bin/codex"
+  local real_codex=""
+  local candidate
+  for candidate in /opt/homebrew/Caskroom/codex/*/codex-aarch64-apple-darwin /opt/homebrew/Caskroom/codex/*/codex-x86_64-apple-darwin "$real_codex_target"; do
+    if [[ -x "$candidate" ]]; then
+      real_codex="$candidate"
+      break
+    fi
+  done
+  [[ -n "$real_codex" ]] || return 0
+
+  cat >"$shim_path" <<SHIM
+#!/usr/bin/env bash
+export AGLIT_REAL_CODEX="$real_codex"
+export AGLIT_CODEX_SIGNED_PROXY_BIN="$proxy_target"
+export AGLIT_PROXY_DUMMY_TOKEN="\${AGLIT_PROXY_DUMMY_TOKEN:-local-signed-proxy}"
+exec "$wrapper_target" "\$@"
+SHIM
+  chmod +x "$shim_path"
+}
+
+import_proxy_secrets
+write_proxy_config
+configure_codex_toml
+install_real_codex_cli
+
+if [[ "${AGLIT_CODEX_INSTALL_SHELL_PROFILE:-1}" != "0" ]]; then
+  append_shell_profile_block "$HOME/.zprofile"
+  append_shell_profile_block "$HOME/.zshrc"
 fi
 
-if [[ "$(uname -s)" == "Darwin" ]] && command -v launchctl >/dev/null 2>&1; then
+install_optional_homebrew_shim
+
+if [[ "${AGLIT_CODEX_INSTALL_LAUNCH_AGENT:-1}" != "0" && "$(uname -s)" == "Darwin" ]] && command -v launchctl >/dev/null 2>&1; then
   node_path="$(command -v node || true)"
   if [[ -z "$node_path" ]]; then
     node_path="/usr/bin/env"
@@ -51,7 +211,7 @@ if [[ "$(uname -s)" == "Darwin" ]] && command -v launchctl >/dev/null 2>&1; then
   <key>KeepAlive</key>
   <true/>
   <key>WorkingDirectory</key>
-  <string>$repo_root</string>
+  <string>$install_dir</string>
   <key>ProgramArguments</key>
   <array>
     <string>$node_path</string>
@@ -63,7 +223,7 @@ if [[ "$(uname -s)" == "Darwin" ]] && command -v launchctl >/dev/null 2>&1; then
     <key>HOME</key>
     <string>$HOME</string>
     <key>PATH</key>
-    <string>$install_dir:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <string>$install_dir:$codex_cli_prefix/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
   </dict>
   <key>StandardOutPath</key>
   <string>/tmp/aglit-codex-signed-proxy.log</string>
@@ -79,25 +239,32 @@ PLIST
   launchctl kickstart -k "gui/$(id -u)/$launch_agent_label" >/dev/null 2>&1 || true
 fi
 
-cat <<EOF
-Installed Codex proxy wrapper symlinks:
-  $wrapper_target -> $wrapper_source
-  $proxy_target -> $proxy_source
+cat <<STATUS
+Installed durable Codex proxy wrapper files:
+  $wrapper_target
+  $proxy_target
 
-Config pointer:
+Config and secrets:
   $config_file
+  $secrets_file
 
-Ensure this appears before the real Codex install directory in PATH:
-  export PATH="$install_dir:\$PATH"
+Codex config:
+  $codex_config_file
 
-Override the real Codex binary if needed:
-  export AGLIT_REAL_CODEX=/opt/homebrew/bin/codex
-EOF
+Standalone Codex CLI:
+  $real_codex_target
+
+Shell startup files were updated unless AGLIT_CODEX_INSTALL_SHELL_PROFILE=0.
+Rehash or open a new shell if your current shell cached another codex path.
+
+Override the real Codex binary only if auto-detection fails:
+  export AGLIT_REAL_CODEX=/path/to/codex
+STATUS
 
 if [[ "$(uname -s)" == "Darwin" ]]; then
-  cat <<EOF
+  cat <<STATUS
 
 Local signed proxy LaunchAgent:
   $launch_agent_plist
-EOF
+STATUS
 fi
