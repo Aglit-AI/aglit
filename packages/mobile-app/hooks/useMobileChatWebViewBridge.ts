@@ -15,6 +15,7 @@ import { MobileVoiceSessionModule } from '../config/mobileAppConstants';
 import { useAnywhereAccessStore } from '../stores/anywhere-access-store';
 import { useMobileActiveSessionsStore } from '../stores/mobile-active-sessions-store';
 import { upsertMobileCachedConversation } from '../stores/mobile-home-resource-store';
+import { shouldIgnoreRemoteSessionAuthEventForChat } from '../utils/mobileRemoteSessionAuthEvents';
 
 const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit_remote_session_token';
 const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit_remote_session_id';
@@ -840,11 +841,13 @@ export function useMobileChatWebViewBridge(props: any) {
           return;
         }
 
-        const isChatE2eMismatch =
-          reason === 'no_encryption_key' ||
-          reason === 'client_key_mismatch' ||
-          reason === 'e2e_decrypt_failed';
-        if (!isRemoteSurface && isChatE2eMismatch) {
+        if (
+          shouldIgnoreRemoteSessionAuthEventForChat({
+            reason,
+            isRemoteSurface,
+            mountedChatTarget,
+          })
+        ) {
           const now = Date.now();
           if (now - lastIgnoredChatAuthEventAt > 5000) {
             lastIgnoredChatAuthEventAt = now;

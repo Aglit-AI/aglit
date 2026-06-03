@@ -3903,6 +3903,7 @@ app.post('/create-with-oauth', async c => {
     let provider: 'google' | 'apple' | 'facebook' | 'x' | 'microsoft';
     let appleSignInClientId: string | undefined;
     let xUsername: string | undefined;
+    let usedNativeGoogleLoginIdentityToken = false;
 
     if (requestBody.provider === 'apple') {
       // ==================== Apple Sign In Flow ====================
@@ -4046,6 +4047,7 @@ app.post('/create-with-oauth', async c => {
       }
 
       if (normalizedGoogleLoginIdentityToken) {
+        usedNativeGoogleLoginIdentityToken = true;
         const googleUserInfo = await authService.verifyGoogleLoginIdentityToken(
           normalizedGoogleLoginIdentityToken,
           resolveGoogleLoginIdentityTokenAudiences(c.env)
@@ -4815,7 +4817,9 @@ app.post('/create-with-oauth', async c => {
     // Use persisted user tokens as fallback when the OAuth provider omits refreshed values.
     const effectiveAccessToken =
       provider === 'google'
-        ? accessToken || user.googleAccessToken
+        ? usedNativeGoogleLoginIdentityToken
+          ? accessToken
+          : accessToken || user.googleAccessToken
         : provider === 'apple'
           ? accessToken || user.appleAccessToken
           : provider === 'facebook'
@@ -4825,7 +4829,9 @@ app.post('/create-with-oauth', async c => {
               : accessToken || user.xAccessToken;
     const effectiveRefreshToken =
       provider === 'google'
-        ? refreshToken || user.googleRefreshToken
+        ? usedNativeGoogleLoginIdentityToken
+          ? refreshToken
+          : refreshToken || user.googleRefreshToken
         : provider === 'apple'
           ? refreshToken || user.appleRefreshToken
           : provider === 'x'
@@ -4835,7 +4841,9 @@ app.post('/create-with-oauth', async c => {
               : undefined;
     const storedAccessTokenExpiresAt =
       provider === 'google'
-        ? user.googleAccessTokenExpiresAt
+        ? usedNativeGoogleLoginIdentityToken
+          ? undefined
+          : user.googleAccessTokenExpiresAt
         : provider === 'apple'
           ? user.appleAccessTokenExpiresAt
           : provider === 'facebook'

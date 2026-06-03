@@ -28,7 +28,15 @@ async function copyDirectoryIfExists(sourceDir: string, targetDir: string): Prom
     return;
   }
   await fs.mkdir(path.dirname(targetDir), { recursive: true });
-  await fs.cp(sourceDir, targetDir, { recursive: true, force: true });
+  try {
+    await fs.cp(sourceDir, targetDir, { recursive: true, force: true });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      throw error;
+    }
+    await fs.rm(targetDir, { recursive: true, force: true });
+    await fs.cp(sourceDir, targetDir, { recursive: true, force: true });
+  }
 }
 
 async function readManagedDeviceCanaryPrd(): Promise<string> {
@@ -66,7 +74,9 @@ async function buildExportResources(): Promise<typeof AGLIT_AGLIT_PACKAGE.resour
   }
   const args = prdTask.task.sequence.tool.config.arguments as Record<string, unknown>;
   if (args.message !== AGLIT_MANAGED_DEVICE_CANARY_PRD_PLACEHOLDER) {
-    throw new Error('PRD-backed managed-device canary task message must use the export placeholder.');
+    throw new Error(
+      'PRD-backed managed-device canary task message must use the export placeholder.'
+    );
   }
   args.message = await readManagedDeviceCanaryPrd();
   return resources;

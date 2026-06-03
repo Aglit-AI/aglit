@@ -1136,6 +1136,92 @@ describe('User management auth routes', () => {
     expect(payload.scopes).toEqual(['openid', 'email', 'profile']);
   });
 
+  it('does not return persisted Google OAuth tokens for native identity token login', async () => {
+    const env = createEnv();
+    const nowIso = new Date().toISOString();
+    const email = 'native-existing-login@example.com';
+    const userId = 'google_google-native-existing-123';
+    const publicUserId = 'native-existing-public-id';
+
+    await Promise.all([
+      env.USER_REGISTRY.put(
+        'user:' + userId,
+        JSON.stringify({
+          id: userId,
+          userId: publicUserId,
+          email,
+          firstName: 'Existing',
+          lastName: 'Native',
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          provider: 'google',
+          plan: 'Free',
+          planExpirationDate: new Date('2099-01-01T00:00:00.000Z').getTime(),
+          googleRefreshToken: 'stale-google-refresh-token',
+          googleAccessToken: 'stale-google-access-token',
+          googleAccessTokenExpiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+        })
+      ),
+      env.USER_REGISTRY.put('user_public:' + publicUserId, userId),
+      env.EMAIL_TO_USER_ID.put(email, userId),
+    ]);
+
+    authState.bearerUser = {
+      id: 'google-native-existing-123',
+      email,
+      given_name: 'Existing',
+      family_name: 'Native',
+    };
+    authState.session = {
+      sessionId: 'session-google-native-existing',
+      userId,
+      email,
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      isValid: true,
+      csrfToken: 'csrf-token',
+    };
+
+    const response = await app.request(
+      '/create-with-oauth',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider: 'google',
+          loginIdentityToken: 'native-existing-id-token',
+        }),
+      },
+      env
+    );
+
+    expect(response.status).toBe(201);
+    const payload = (await response.json()) as {
+      accessToken?: string;
+      refreshToken?: string;
+      sessionId?: string;
+      csrfToken?: string;
+      user?: { email?: string };
+    };
+    expect(payload.user?.email).toBe(email);
+    expect(payload.sessionId).toBe('session-google-native-existing');
+    expect(payload.csrfToken).toBe('csrf-token');
+    expect(payload.accessToken).toBeUndefined();
+    expect(payload.refreshToken).toBeUndefined();
+    expect(mockAuthService.storeSessionTokens).toHaveBeenCalledWith(
+      'session-google-native-existing',
+      {
+        accessToken: undefined,
+        refreshToken: undefined,
+        expiresInSeconds: undefined,
+        expiresAt: undefined,
+      }
+    );
+
+    const persistedUser = await env.USER_REGISTRY.get('user:' + userId, 'json');
+    expect(persistedUser?.googleRefreshToken).toBe('stale-google-refresh-token');
+  });
+
   it('allows mobile Google native identity token audiences from configured OAuth clients', async () => {
     authState.bearerUser = {
       id: 'google-native-mobile-123',
@@ -2825,5 +2911,4 @@ describe('User management auth routes', () => {
     expect(await env.AGENT_STORE.get('agent-info:user-123:agent-a')).toBeNull();
     expect(await env.AGENT_STORE.get('agent-index:agent-a')).toBeNull();
   });
-
 });

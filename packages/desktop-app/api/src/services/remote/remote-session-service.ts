@@ -234,6 +234,25 @@ export class RemoteSessionService {
         continue;
       }
       if (sameDeviceFingerprint && sameEncryptionIdentity) {
+        if (!session.encryptionServerPublicKey || !session.encryptionServerPrivateKey) {
+          console.warn(
+            '[RemoteSessionService] Revoking corrupt prior session with incomplete server encryption keys',
+            {
+              userEmail: normalizedEmail,
+              sessionId: session.sessionId,
+              hasServerPublicKey: Boolean(session.encryptionServerPublicKey),
+              hasServerPrivateKey: Boolean(session.encryptionServerPrivateKey),
+              clientEncryptionKeyFingerprint: this.fingerprintValueForLog(
+                session.encryptionPublicKey
+              ),
+            }
+          );
+          session.status = 'revoked';
+          session.revokedAt = nowIso;
+          this.clearNoncesForSession(session.sessionId);
+          this.clearEncryptionKeyForSession(session.sessionId);
+          continue;
+        }
         const reusedToken = this.generateSessionToken();
         session.tokenHash = this.hash(reusedToken);
         session.lastAccessedAt = nowIso;
@@ -242,12 +261,6 @@ export class RemoteSessionService {
           session.signingPublicKey = validatedSigningKey;
           session.signingKeyAlgorithm = validatedKeyAlgorithm;
         }
-        if (!session.encryptionServerPublicKey || !session.encryptionServerPrivateKey) {
-          session.encryptionServerPublicKey = serverEncryptionKeys.publicKey;
-          session.encryptionServerPrivateKey = serverEncryptionKeys.privateKey;
-          session.encryptionKeyAlgorithm = encryptionKeyAlgorithm;
-          this.clearEncryptionKeyForSession(session.sessionId);
-        }
         this.markDirty();
         await this.persistState();
         this.emitSummaryUpdate();
@@ -255,9 +268,7 @@ export class RemoteSessionService {
           userEmail: normalizedEmail,
           sessionId: session.sessionId,
           signingKeyMatches: sameSigningIdentity,
-          clientEncryptionKeyFingerprint: this.fingerprintValueForLog(
-            session.encryptionPublicKey
-          ),
+          clientEncryptionKeyFingerprint: this.fingerprintValueForLog(session.encryptionPublicKey),
           incomingEncryptionKeyFingerprint,
           serverEncryptionKeyFingerprint: this.fingerprintValueForLog(
             session.encryptionServerPublicKey
@@ -810,7 +821,6 @@ export class RemoteSessionService {
       });
 
     for (const session of candidateSessions) {
-
       hasSigningKey = true;
       const algorithm = session.signingKeyAlgorithm ?? 'Ed25519';
       const signingPublicKey = session.signingPublicKey;
@@ -832,12 +842,7 @@ export class RemoteSessionService {
       }
 
       try {
-        const isValid = this.verifySignature(
-          dataToVerify,
-          signature,
-          signingPublicKey,
-          algorithm
-        );
+        const isValid = this.verifySignature(dataToVerify, signature, signingPublicKey, algorithm);
         if (!isValid) {
           lastReason = 'invalid_signature';
           continue;
@@ -1584,7 +1589,9 @@ export class RemoteSessionService {
 
   /**
    * Attempt to repair missing encryption keys for an active session.
-   * Returns the new server public key if rotation occurred.
+   * Returns false for incomplete sessions instead of rotating server key material.
+   * A reused remote session is only valid when the persisted server private key
+   * still matches the server public key already stored by the client device.
    */
   async repairEncryptionKeys(
     sessionId: string
@@ -1603,24 +1610,16 @@ export class RemoteSessionService {
       return { repaired: false };
     }
 
-    try {
-      const algorithm = session.encryptionKeyAlgorithm ?? 'ECDH-P256';
-      const serverKeys = this.generateServerEncryptionKeyPair(algorithm);
-      session.encryptionServerPublicKey = serverKeys.publicKey;
-      session.encryptionServerPrivateKey = serverKeys.privateKey;
-      session.lastAccessedAt = this.now();
-      this.clearEncryptionKeyForSession(sessionId);
-      this.markDirty();
-      await this.persistState();
-      this.emitSummaryUpdate();
-      return { repaired: true, serverPublicKey: serverKeys.publicKey };
-    } catch (error) {
-      console.error(
-        `❌ [RemoteSessionService] Failed to repair encryption keys for session ${sessionId}:`,
-        error
-      );
-      return { repaired: false };
-    }
+    console.warn(
+      '[RemoteSessionService] Refusing to rotate server encryption keys for active remote session',
+      {
+        sessionId,
+        hasServerPublicKey: Boolean(session.encryptionServerPublicKey),
+        hasServerPrivateKey: Boolean(session.encryptionServerPrivateKey),
+        clientEncryptionKeyFingerprint: this.fingerprintValueForLog(session.encryptionPublicKey),
+      }
+    );
+    return { repaired: false, serverPublicKey: session.encryptionServerPublicKey ?? null };
   }
 
   /**

@@ -978,6 +978,12 @@ function signManagedMacBundleForTcc(appPath) {
     log('Managed macOS bundle already has stable Developer ID signing; skipping codesign.');
     return true;
   }
+  if ((process.env.AGLIT_SKIP_MANAGED_BUNDLE_RESIGN || '').trim() === '1') {
+    warn(
+      'Skipping managed macOS bundle re-sign because AGLIT_SKIP_MANAGED_BUNDLE_RESIGN=1. Existing bundle signing will be reused.'
+    );
+    return false;
+  }
   const identity = resolveManagedMacSigningIdentity();
   if (!identity) {
     if ((process.env.AGLIT_MANAGED_MAC_ALLOW_ADHOC || '').trim() === '1') {
@@ -3128,7 +3134,9 @@ function buildManagedMacBundleArtifacts({ env, changedFiles = null }) {
     CSC_IDENTITY_AUTO_DISCOVERY: process.env.CSC_IDENTITY_AUTO_DISCOVERY,
     CSC_KEYCHAIN: process.env.CSC_KEYCHAIN,
   };
-  delete helperBuildEnv.SKIP_CODE_SIGNING;
+  if (process.env.AGLIT_SKIP_MANAGED_HELPER_CODESIGN !== '1') {
+    delete helperBuildEnv.SKIP_CODE_SIGNING;
+  }
   delete helperBuildEnv.CSC_FOR_PULL_REQUEST;
   run('pnpm run build:screen-capture-helper', { env: helperBuildEnv, cwd: DESKTOP_APP_DIR });
   run('pnpm run build:camera-capture-helper', { env, cwd: DESKTOP_APP_DIR });
@@ -3763,7 +3771,9 @@ function buildManagedFastPathArtifacts({
     CSC_IDENTITY_AUTO_DISCOVERY: process.env.CSC_IDENTITY_AUTO_DISCOVERY,
     CSC_KEYCHAIN: process.env.CSC_KEYCHAIN,
   };
-  delete helperBuildEnv.SKIP_CODE_SIGNING;
+  if (process.env.AGLIT_SKIP_MANAGED_HELPER_CODESIGN !== '1') {
+    delete helperBuildEnv.SKIP_CODE_SIGNING;
+  }
   delete helperBuildEnv.CSC_FOR_PULL_REQUEST;
   run('pnpm run build:screen-capture-helper', { env: helperBuildEnv, cwd: DESKTOP_APP_DIR });
 
@@ -6225,9 +6235,9 @@ function buildManagedDeployCommand({ host, sourceApp, mode = 'full', extraArgs =
 }
 
 function parseManagedRolloutConcurrency(hostCount) {
-  const raw = Number.parseInt((process.env.AGLIT_MANAGED_ROLLOUT_CONCURRENCY || '3').trim(), 10);
+  const raw = Number.parseInt((process.env.AGLIT_MANAGED_ROLLOUT_CONCURRENCY || '1').trim(), 10);
   if (!Number.isFinite(raw) || raw < 1) {
-    return Math.min(3, hostCount);
+    return 1;
   }
   return Math.max(1, Math.min(raw, hostCount));
 }

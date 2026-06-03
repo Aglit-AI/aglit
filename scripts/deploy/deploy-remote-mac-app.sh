@@ -174,6 +174,11 @@ remove_physical_host_app_copies() {
     return 0
   fi
 
+  if pgrep -f '[t]art-guest-agent' >/dev/null 2>&1; then
+    echo "Skipping physical host app cleanup because this deploy command is running inside a Tart guest."
+    return 0
+  fi
+
   process_match_pattern() {
     local pattern="$1"
     if [[ "$pattern" == /* ]]; then

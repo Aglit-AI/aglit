@@ -50,4 +50,93 @@ describe('RemoteSessionService.createSessionForAuthenticatedDevice', () => {
     expect(result.encryptionKeyRegistered).toBe(true);
     expect(result.serverEncryptionPublicKey).toEqual(expect.any(String));
   });
+
+  it('keeps the server encryption public key stable when reusing the same device session', async () => {
+    const service = new RemoteSessionService(createMockStorageManager() as any);
+    const signingKeyPair = generateKeyPairSync('ed25519');
+    const encryptionKeyPair = generateKeyPairSync('ec', {
+      namedCurve: 'prime256v1',
+    });
+    const signingPublicKey = signingKeyPair.publicKey
+      .export({ format: 'der', type: 'spki' })
+      .toString('base64');
+    const encryptionPublicKey = encryptionKeyPair.publicKey
+      .export({ format: 'der', type: 'spki' })
+      .toString('base64');
+
+    const first = await service.createSessionForAuthenticatedDevice({
+      userEmail: 'developers@aglit.ai',
+      deviceFingerprint: 'device-fingerprint-1',
+      deviceLabel: 'iPhone',
+      userAgent: 'jest',
+      ipAddress: '127.0.0.1',
+      signingPublicKey,
+      signingKeyAlgorithm: 'Ed25519',
+      encryptionPublicKey,
+      encryptionKeyAlgorithm: 'ECDH-P256',
+    });
+    const reused = await service.createSessionForAuthenticatedDevice({
+      userEmail: 'developers@aglit.ai',
+      deviceFingerprint: 'device-fingerprint-1',
+      deviceLabel: 'iPhone',
+      userAgent: 'jest',
+      ipAddress: '127.0.0.1',
+      signingPublicKey,
+      signingKeyAlgorithm: 'Ed25519',
+      encryptionPublicKey,
+      encryptionKeyAlgorithm: 'ECDH-P256',
+    });
+
+    expect(first.success).toBe(true);
+    expect(reused.success).toBe(true);
+    expect(reused.session?.sessionId).toBe(first.session?.sessionId);
+    expect(reused.serverEncryptionPublicKey).toBe(first.serverEncryptionPublicKey);
+  });
+
+  it('does not rotate server encryption keys to repair a corrupt reused session', async () => {
+    const service = new RemoteSessionService(createMockStorageManager() as any);
+    const signingKeyPair = generateKeyPairSync('ed25519');
+    const encryptionKeyPair = generateKeyPairSync('ec', {
+      namedCurve: 'prime256v1',
+    });
+    const signingPublicKey = signingKeyPair.publicKey
+      .export({ format: 'der', type: 'spki' })
+      .toString('base64');
+    const encryptionPublicKey = encryptionKeyPair.publicKey
+      .export({ format: 'der', type: 'spki' })
+      .toString('base64');
+    const first = await service.createSessionForAuthenticatedDevice({
+      userEmail: 'developers@aglit.ai',
+      deviceFingerprint: 'device-fingerprint-1',
+      deviceLabel: 'iPhone',
+      userAgent: 'jest',
+      ipAddress: '127.0.0.1',
+      signingPublicKey,
+      signingKeyAlgorithm: 'Ed25519',
+      encryptionPublicKey,
+      encryptionKeyAlgorithm: 'ECDH-P256',
+    });
+    const sessionId = first.session?.sessionId as string;
+    const originalServerPublicKey = first.serverEncryptionPublicKey;
+    const storedSession = (service as any).sessions.get(sessionId);
+    storedSession.encryptionServerPrivateKey = null;
+
+    const repair = await service.repairEncryptionKeys(sessionId);
+    const reused = await service.createSessionForAuthenticatedDevice({
+      userEmail: 'developers@aglit.ai',
+      deviceFingerprint: 'device-fingerprint-1',
+      deviceLabel: 'iPhone',
+      userAgent: 'jest',
+      ipAddress: '127.0.0.1',
+      signingPublicKey,
+      signingKeyAlgorithm: 'Ed25519',
+      encryptionPublicKey,
+      encryptionKeyAlgorithm: 'ECDH-P256',
+    });
+
+    expect(repair).toEqual({ repaired: false, serverPublicKey: originalServerPublicKey });
+    expect(storedSession.status).toBe('revoked');
+    expect(reused.success).toBe(true);
+    expect(reused.session?.sessionId).not.toBe(sessionId);
+  });
 });

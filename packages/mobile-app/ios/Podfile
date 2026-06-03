@@ -16,6 +16,12 @@ end
 
 def normalize_pnpm_ios_pod_paths!(installer)
   pods_root = installer.sandbox.root.to_s
+  react_native_root = File.dirname(`node --print "require.resolve('react-native/package.json')"`.strip)
+  react_native_from_pods = Pathname
+    .new(react_native_root)
+    .relative_path_from(Pathname.new(pods_root))
+    .to_s
+  react_native_pods_path = "${PODS_ROOT}/#{react_native_from_pods}"
 
   installer.pods_project.objects.each do |object|
     next unless object.respond_to?(:path) && object.path.is_a?(String)
@@ -33,8 +39,12 @@ def normalize_pnpm_ios_pod_paths!(installer)
     next unless object.respond_to?(:shell_script) && object.shell_script.is_a?(String)
 
     object.shell_script = object.shell_script.gsub('../../../node_modules/', '../node_modules/')
+    object.shell_script = object.shell_script.gsub(
+      %r{\$PODS_ROOT/(?:\.\./)+node_modules/react-native},
+      react_native_pods_path
+    )
     if object.shell_script.include?('REACT_NATIVE_PATH') && !object.shell_script.include?('REACT_NATIVE_PATH:-')
-      object.shell_script = %(export REACT_NATIVE_PATH="${REACT_NATIVE_PATH:-$PODS_ROOT/../../node_modules/react-native}"\n#{object.shell_script})
+      object.shell_script = %(export REACT_NATIVE_PATH="${REACT_NATIVE_PATH:-#{react_native_pods_path}}"\n#{object.shell_script})
     end
   end
 
@@ -66,21 +76,22 @@ def normalize_pnpm_ios_pod_paths!(installer)
 
   Dir.glob(File.join(pods_root, 'Target Support Files', '**', '*.xcconfig')).each do |xcconfig_path|
     original = File.read(xcconfig_path)
-    normalized = original.gsub(%r{\$\{PODS_ROOT\}/(?:\.\./){3,}node_modules}, '${PODS_ROOT}/../../node_modules')
+    normalized = original.gsub(%r{\$\{PODS_ROOT\}/(?:\.\./)+node_modules/react-native}, react_native_pods_path)
+    normalized = normalized.gsub(%r{\$\{PODS_ROOT\}/(?:\.\./){3,}node_modules}, '${PODS_ROOT}/../../node_modules')
     xcconfig_name = File.basename(xcconfig_path)
     if xcconfig_name.start_with?('React-') || xcconfig_name.start_with?('ReactCommon.')
       react_native_include_paths = [
-        '${PODS_ROOT}/../../node_modules/react-native/ReactCommon',
-        '${PODS_ROOT}/../../node_modules/react-native/ReactCommon/callinvoker',
-        '${PODS_ROOT}/../../node_modules/react-native/ReactCommon/cxxreact',
-        '${PODS_ROOT}/../../node_modules/react-native/ReactCommon/jsi',
-        '${PODS_ROOT}/../../node_modules/react-native/ReactCommon/jsiexecutor',
-        '${PODS_ROOT}/../../node_modules/react-native/ReactCommon/jsitooling',
-        '${PODS_ROOT}/../../node_modules/react-native/ReactCommon/react/renderer/graphics/platform/ios',
-        '${PODS_ROOT}/../../node_modules/react-native/ReactCommon/react/renderer/graphics/platform/cxx',
-        '${PODS_ROOT}/../../node_modules/react-native/ReactCommon/reactperflogger',
-        '${PODS_ROOT}/../../node_modules/react-native/ReactCommon/runtimeexecutor',
-        '${PODS_ROOT}/../../node_modules/react-native/ReactCommon/runtimeexecutor/platform/ios',
+        "#{react_native_pods_path}/ReactCommon",
+        "#{react_native_pods_path}/ReactCommon/callinvoker",
+        "#{react_native_pods_path}/ReactCommon/cxxreact",
+        "#{react_native_pods_path}/ReactCommon/jsi",
+        "#{react_native_pods_path}/ReactCommon/jsiexecutor",
+        "#{react_native_pods_path}/ReactCommon/jsitooling",
+        "#{react_native_pods_path}/ReactCommon/react/renderer/graphics/platform/ios",
+        "#{react_native_pods_path}/ReactCommon/react/renderer/graphics/platform/cxx",
+        "#{react_native_pods_path}/ReactCommon/reactperflogger",
+        "#{react_native_pods_path}/ReactCommon/runtimeexecutor",
+        "#{react_native_pods_path}/ReactCommon/runtimeexecutor/platform/ios",
       ]
       normalized = normalized.sub(/^(HEADER_SEARCH_PATHS = .*?)$/) do |line|
         react_native_include_paths.reduce(line) do |updated_line, include_path|
@@ -146,7 +157,7 @@ target 'AglitAI' do
   end
 
   config = use_native_modules!(config_command)
-  react_native_path = File.join("..", "node_modules", "react-native")
+  react_native_path = File.dirname(`node --print "require.resolve('react-native/package.json')"`.strip)
 
   use_frameworks! :linkage => podfile_properties['ios.useFrameworks'].to_sym if podfile_properties['ios.useFrameworks']
   use_frameworks! :linkage => ENV['USE_FRAMEWORKS'].to_sym if ENV['USE_FRAMEWORKS']
