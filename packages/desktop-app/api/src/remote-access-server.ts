@@ -17,6 +17,7 @@
 
 import cookieParser from 'cookie-parser';
 import express, { Application, NextFunction, Response, RequestHandler } from 'express';
+import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -115,6 +116,23 @@ type RemoteAccessResourceHealth = {
   };
 };
 
+type RemoteAccessPowerHealth = {
+  platform: NodeJS.Platform;
+  available: boolean;
+  powerSource: string | null;
+  percentage: number | null;
+  charging: boolean | null;
+  charged: boolean | null;
+  present: boolean | null;
+  timeRemaining: string | null;
+  batteryStatus: string | null;
+  batteryStatusCode: number | null;
+  acOnline: boolean | null;
+  adapterWatts: number | null;
+  raw: string | null;
+  error: string | null;
+};
+
 const roundResourcePercent = (value: number): number => Math.round(value * 10) / 10;
 
 const computeFreeBytes = (
@@ -185,6 +203,261 @@ const getRemoteAccessResourceHealth = (): RemoteAccessResourceHealth | null => {
   } catch (error) {
     console.warn('⚠️ [RemoteAccess] Failed to collect health resource metrics:', error);
     return null;
+  }
+};
+
+const createUnavailablePowerHealth = (
+  error: string | null = null,
+  raw: string | null = null
+): RemoteAccessPowerHealth => ({
+  platform: process.platform,
+  available: false,
+  powerSource: null,
+  percentage: null,
+  charging: null,
+  charged: null,
+  present: null,
+  timeRemaining: null,
+  batteryStatus: null,
+  batteryStatusCode: null,
+  acOnline: null,
+  adapterWatts: null,
+  raw,
+  error,
+});
+
+const parsePercent = (value: string | null | undefined): number | null => {
+  if (!value) {
+    return null;
+  }
+  const match = value.match(/(\d+(?:\.\d+)?)\s*%?/);
+  if (!match) {
+    return null;
+  }
+  const parsed = Number(match[1]);
+  return Number.isFinite(parsed) ? parsed : null;
+};
+
+const parseMacPowerHealth = (raw: string): RemoteAccessPowerHealth => {
+  const lines = raw
+    .split(/\r?\n/)
+    .map(line => line.trim())
+    .filter(Boolean);
+  const sourceMatch = lines[0]?.match(/Now drawing from '([^']+)'/i) ?? null;
+  const batteryLine = lines.find(line => /InternalBattery|Battery/i.test(line)) ?? null;
+  if (!batteryLine) {
+    return createUnavailablePowerHealth(null, raw);
+  }
+
+  const percentage = parsePercent(batteryLine);
+  const lower = batteryLine.toLowerCase();
+  const timeMatch = batteryLine.match(/;\s*([^;]*remaining)\s*(?:present:|$)/i);
+  const presentMatch = batteryLine.match(/present:\s*(true|false)/i);
+  const charging = /\bcharging\b/.test(lower);
+  const charged = /\bcharged\b/.test(lower) || percentage === 100;
+  const powerSource = sourceMatch?.[1] ?? null;
+
+  return {
+    platform: process.platform,
+    available: true,
+    powerSource,
+    percentage,
+    charging,
+    charged,
+    present: presentMatch ? presentMatch[1].toLowerCase() === 'true' : null,
+    timeRemaining: timeMatch?.[1]?.trim() ?? null,
+    batteryStatus: batteryLine,
+    batteryStatusCode: null,
+    acOnline: powerSource ? /AC Power/i.test(powerSource) : null,
+    adapterWatts: null,
+    raw,
+    error: null,
+  };
+};
+
+const getMacPowerHealth = (): RemoteAccessPowerHealth => {
+  const result = spawnSync('/usr/bin/pmset', ['-g', 'batt'], {
+    encoding: 'utf8',
+    timeout: 1500,
+    windowsHide: true,
+  });
+  const raw = String(result.stdout ?? '') + String(result.stderr ?? '');
+  const trimmedRaw = raw.trim();
+  if (result.error) {
+    return createUnavailablePowerHealth(result.error.message, trimmedRaw || null);
+  }
+  if (result.status !== 0) {
+    return createUnavailablePowerHealth('pmset exited ' + result.status, trimmedRaw || null);
+  }
+  return parseMacPowerHealth(trimmedRaw);
+};
+
+const WINDOWS_BATTERY_STATUS_LABELS: Record<number, string> = {
+  1: 'discharging',
+  2: 'ac_power',
+  3: 'fully_charged',
+  4: 'low',
+  5: 'critical',
+  6: 'charging',
+  7: 'charging_high',
+  8: 'charging_low',
+  9: 'charging_critical',
+  10: 'undefined',
+  11: 'partially_charged',
+};
+
+const getWindowsPowerHealth = (): RemoteAccessPowerHealth => {
+  const command = [
+    '$battery = Get-CimInstance Win32_Battery | Select-Object -First 1 EstimatedChargeRemaining,BatteryStatus;',
+    'if ($null -eq $battery) { @{available=$false} | ConvertTo-Json -Compress; exit 0 }',
+    '$battery | ConvertTo-Json -Compress',
+  ].join(' ');
+  const result = spawnSync(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-Command', command],
+    {
+      encoding: 'utf8',
+      timeout: 2000,
+      windowsHide: true,
+    }
+  );
+  const raw = String(result.stdout ?? '') + String(result.stderr ?? '');
+  const trimmedRaw = raw.trim();
+  if (result.error) {
+    return createUnavailablePowerHealth(result.error.message, trimmedRaw || null);
+  }
+  if (result.status !== 0) {
+    return createUnavailablePowerHealth('powershell exited ' + result.status, trimmedRaw || null);
+  }
+
+  try {
+    const parsed = JSON.parse(result.stdout || '{}') as {
+      available?: boolean;
+      EstimatedChargeRemaining?: number | null;
+      BatteryStatus?: number | null;
+    };
+    if (parsed.available === false) {
+      return createUnavailablePowerHealth(null, trimmedRaw || null);
+    }
+    const statusCode =
+      typeof parsed.BatteryStatus === 'number' && Number.isFinite(parsed.BatteryStatus)
+        ? parsed.BatteryStatus
+        : null;
+    const percentage =
+      typeof parsed.EstimatedChargeRemaining === 'number' &&
+      Number.isFinite(parsed.EstimatedChargeRemaining)
+        ? parsed.EstimatedChargeRemaining
+        : null;
+    const batteryStatus = statusCode ? (WINDOWS_BATTERY_STATUS_LABELS[statusCode] ?? null) : null;
+    const charging = statusCode === 6 || statusCode === 7 || statusCode === 8 || statusCode === 9;
+    const charged = statusCode === 3 || percentage === 100;
+    const acOnline = statusCode === 2 || charging || charged;
+
+    return {
+      platform: process.platform,
+      available: true,
+      powerSource: acOnline ? 'AC Power' : 'Battery Power',
+      percentage,
+      charging,
+      charged,
+      present: true,
+      timeRemaining: null,
+      batteryStatus,
+      batteryStatusCode: statusCode,
+      acOnline,
+      adapterWatts: null,
+      raw: trimmedRaw || null,
+      error: null,
+    };
+  } catch (error) {
+    return createUnavailablePowerHealth(
+      error instanceof Error ? error.message : 'failed to parse windows battery status',
+      trimmedRaw || null
+    );
+  }
+};
+
+const readTrimmedFile = (filePath: string): string | null => {
+  try {
+    return fs.readFileSync(filePath, 'utf8').trim();
+  } catch {
+    return null;
+  }
+};
+
+const getLinuxPowerHealth = (): RemoteAccessPowerHealth => {
+  const powerSupplyRoot = '/sys/class/power_supply';
+  let entries: string[] = [];
+  try {
+    entries = fs.readdirSync(powerSupplyRoot);
+  } catch (error) {
+    return createUnavailablePowerHealth(
+      error instanceof Error ? error.message : 'power supply status unavailable'
+    );
+  }
+
+  const batteryName = entries.find(entry => {
+    const type = readTrimmedFile(path.join(powerSupplyRoot, entry, 'type'));
+    return type?.toLowerCase() === 'battery' || /^BAT\d+/i.test(entry);
+  });
+
+  if (!batteryName) {
+    const acName = entries.find(entry => {
+      const type = readTrimmedFile(path.join(powerSupplyRoot, entry, 'type'));
+      return type?.toLowerCase() === 'mains' || /^AC/i.test(entry);
+    });
+    const online = acName ? readTrimmedFile(path.join(powerSupplyRoot, acName, 'online')) : null;
+    return {
+      ...createUnavailablePowerHealth(null),
+      powerSource: online === '1' ? 'AC Power' : null,
+      acOnline: online === '1' ? true : online === '0' ? false : null,
+    };
+  }
+
+  const batteryRoot = path.join(powerSupplyRoot, batteryName);
+  const status = readTrimmedFile(path.join(batteryRoot, 'status'));
+  const present = readTrimmedFile(path.join(batteryRoot, 'present'));
+  const capacity = readTrimmedFile(path.join(batteryRoot, 'capacity'));
+  const lowerStatus = status?.toLowerCase() ?? '';
+  const percentage = capacity ? Number(capacity) : NaN;
+  const charging = lowerStatus === 'charging';
+  const charged = lowerStatus === 'full' || percentage === 100;
+
+  return {
+    platform: process.platform,
+    available: true,
+    powerSource: charging || charged ? 'AC Power' : 'Battery Power',
+    percentage: Number.isFinite(percentage) ? percentage : null,
+    charging,
+    charged,
+    present: present === '1' ? true : present === '0' ? false : null,
+    timeRemaining: null,
+    batteryStatus: status,
+    batteryStatusCode: null,
+    acOnline: charging || charged,
+    adapterWatts: null,
+    raw: null,
+    error: null,
+  };
+};
+
+const getRemoteAccessPowerHealth = (): RemoteAccessPowerHealth => {
+  try {
+    if (process.platform === 'darwin') {
+      return getMacPowerHealth();
+    }
+    if (process.platform === 'win32') {
+      return getWindowsPowerHealth();
+    }
+    if (process.platform === 'linux') {
+      return getLinuxPowerHealth();
+    }
+    return createUnavailablePowerHealth('unsupported platform: ' + process.platform);
+  } catch (error) {
+    console.warn('⚠️ [RemoteAccess] Failed to collect health power metrics:', error);
+    return createUnavailablePowerHealth(
+      error instanceof Error ? error.message : 'failed to collect power metrics'
+    );
   }
 };
 
@@ -2114,6 +2387,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
           null,
       },
       resources: getRemoteAccessResourceHealth(),
+      power: getRemoteAccessPowerHealth(),
     });
   };
 
