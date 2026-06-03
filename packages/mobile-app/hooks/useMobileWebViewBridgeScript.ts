@@ -67,10 +67,12 @@ export function buildMobileWebViewBridgeScript(params: any): string {
   const mobileAppState = AppState.currentState;
   const isRemoteControlSurface =
     surfaceMode === 'remote-control' || surfaceMode === 'remote-surface';
-  // Remote access API path prefix - required for proper URL prefixing in WebView.
-  // The unscoped /remote-access/api prefix is not a valid generated route surface.
-  const remoteApiBasePath = isRemoteControlSurface
-    ? '/remote-access/user/api'
+  // Remote access API path prefix. Device/workspace chat and surfaces use the device proxy.
+  const hasDeviceScopedTarget = Boolean(
+    embeddedDeviceId || embeddedWorkspaceId || isRemoteControlSurface
+  );
+  const remoteApiBasePath = hasDeviceScopedTarget
+    ? '/remote-access/api'
     : remoteSessionTokenToRestore || currentAccessToken || publicSessionIdToRestore
       ? '/remote-access/user/api'
       : '/remote-access/public/api';

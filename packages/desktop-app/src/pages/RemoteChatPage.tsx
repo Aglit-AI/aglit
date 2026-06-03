@@ -77,6 +77,7 @@ import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import type { ApiAgent } from '../types/api';
+import { hasMobileRemoteAuthMaterial } from '../utils/mobileEmbed';
 import { notifyRemoteChatSessionChanged } from '../utils/remoteScopedNavigation';
 import { buildRemoteWorkspaceAuthQuery } from '../utils/remoteWorkspaceAuthParams';
 import { decodeScenarioContextParam, runAgentScenario } from '../utils/scenarios';
@@ -2676,7 +2677,12 @@ export function RemoteChatPage() {
           window.location.hostname.trim().toLowerCase().endsWith('.localhost') &&
           isScopedSessionRoute;
 
-        if (!isLocalVanityRemoteRoute || isPublicChat) {
+        const canPreserveScopedRemoteSession =
+          isScopedSessionRoute &&
+          !isPublicChat &&
+          (isLocalVanityRemoteRoute || detectMobileEmbed() || isAuthenticatedRef.current);
+
+        if (!canPreserveScopedRemoteSession) {
           return false;
         }
 
@@ -3716,18 +3722,26 @@ export function RemoteChatPage() {
       return;
     }
 
-    if ((window as any).__AGLIT_MOBILE_BRIDGE_READY__ === true) {
+    const hasUsableMobileBridgeState = () =>
+      (window as any).__AGLIT_MOBILE_BRIDGE_READY__ === true || hasMobileRemoteAuthMaterial();
+
+    if (hasUsableMobileBridgeState()) {
       setMobileBridgeReady(true);
       return;
     }
 
     const handleReady = () => {
+      if (!hasUsableMobileBridgeState()) {
+        return;
+      }
       setMobileBridgeReady(true);
     };
     window.addEventListener('aglitMobileBridgeReady', handleReady);
+    window.addEventListener('aglitMobileBridgeRuntimeUpdated', handleReady);
 
     return () => {
       window.removeEventListener('aglitMobileBridgeReady', handleReady);
+      window.removeEventListener('aglitMobileBridgeRuntimeUpdated', handleReady);
     };
   }, [isMobileEmbed]);
 
@@ -5699,7 +5713,7 @@ export function RemoteChatPage() {
           />
         </main>
       ) : showBootstrapLoading ? (
-        shouldUseStartupSplashLoader || suppressEmbeddedLoadingChrome ? (
+        shouldUseStartupSplashLoader && !suppressEmbeddedLoadingChrome ? (
           <div className="flex flex-1" aria-hidden="true" />
         ) : (
           <div className="flex flex-1 items-center justify-center">

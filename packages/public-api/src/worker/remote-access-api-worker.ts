@@ -4002,7 +4002,16 @@ const isRemoteRuntimeApiPath = (pathname: string): boolean =>
   pathname.startsWith(REMOTE_USER_API_PREFIX) ||
   pathname.startsWith(REMOTE_PUBLIC_API_PREFIX);
 
-const resolveUpstreamForwardedPath = (pathname: string): string => pathname;
+const resolveUpstreamForwardedPath = (pathname: string): string => {
+  const userChatPrefix = `${REMOTE_USER_API_PREFIX}/chats`;
+  if (pathname === userChatPrefix) {
+    return `${REMOTE_API_PREFIX}/chats`;
+  }
+  if (pathname.startsWith(`${userChatPrefix}/`)) {
+    return `${REMOTE_API_PREFIX}/chats/${pathname.slice(`${userChatPrefix}/`.length)}`;
+  }
+  return pathname;
+};
 
 const isLoopbackHostname = (hostname: string): boolean => {
   const normalized = hostname.trim().toLowerCase();

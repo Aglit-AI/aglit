@@ -201,9 +201,21 @@ const DEFAULT_FORMAT_TIMESTAMP = (value: Date | string): string => {
 
 const EXCALIDRAW_ATTACHMENT_MIME = 'application/vnd.excalidraw+json';
 const PUBLIC_CHAT_SIDEBAR_MIN_WIDTH_PX = 360;
-const PUBLIC_CHAT_MOBILE_LANDSCAPE_MIN_WIDTH_PX = 0;
+const PUBLIC_CHAT_MOBILE_LANDSCAPE_MIN_WIDTH_PX = 320;
 const PUBLIC_CHAT_SPLIT_MIN_SCREEN_WIDTH_PX = 1024;
 const PUBLIC_CHAT_MOBILE_LANDSCAPE_MIN_SCREEN_WIDTH_PX = 640;
+const PUBLIC_CHAT_MOBILE_LANDSCAPE_STREAM_BASIS = '58%';
+const PUBLIC_CHAT_MOBILE_LANDSCAPE_CHAT_BASIS = '42%';
+const getViewportDimensions = (): { width: number; height: number } => {
+  if (typeof window === 'undefined') {
+    return { width: 0, height: 0 };
+  }
+  const viewport = window.visualViewport;
+  return {
+    width: Math.round(viewport?.width ?? window.innerWidth),
+    height: Math.round(viewport?.height ?? window.innerHeight),
+  };
+};
 
 const normalizeTextChatFillerPhrase = (phrase: string): string => {
   const trimmed = phrase.trim();
@@ -615,18 +627,22 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     if (typeof window === 'undefined') {
       return false;
     }
+    const { width, height } = getViewportDimensions();
     return (
       isMobileEmbeddedPublicChat &&
-      window.innerWidth > window.innerHeight &&
-      window.innerWidth >= PUBLIC_CHAT_MOBILE_LANDSCAPE_MIN_SCREEN_WIDTH_PX
+      width > height &&
+      width >= PUBLIC_CHAT_MOBILE_LANDSCAPE_MIN_SCREEN_WIDTH_PX
     );
   }, [isMobileEmbeddedPublicChat]);
   const [isSplitWideViewport, setIsSplitWideViewport] = useState(() =>
     typeof window === 'undefined'
       ? true
-      : window.innerWidth >= PUBLIC_CHAT_SPLIT_MIN_SCREEN_WIDTH_PX || isMobileLandscapeViewport()
+      : getViewportDimensions().width >= PUBLIC_CHAT_SPLIT_MIN_SCREEN_WIDTH_PX ||
+        isMobileLandscapeViewport()
   );
-  const isMobileLandscapeSplitViewport = isMobileLandscapeViewport();
+  const [isMobileLandscapeSplitViewport, setIsMobileLandscapeSplitViewport] = useState(() =>
+    isMobileLandscapeViewport()
+  );
   const [isSplitStreamPaneCollapsed, setIsSplitStreamPaneCollapsed] = useState(false);
   const isDesktopSplitLayout = isSplitLayoutEnabled && isSplitWideViewport;
   const shouldUseDesktopSplitLayout = isDesktopSplitLayout && !isSplitStreamPaneCollapsed;
@@ -645,17 +661,24 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     if (!isSplitLayoutEnabled || typeof window === 'undefined') {
       return;
     }
-    const handleResize = () => {
-      setIsSplitWideViewport(
-        window.innerWidth >= PUBLIC_CHAT_SPLIT_MIN_SCREEN_WIDTH_PX || isMobileLandscapeViewport()
-      );
+    const updateViewportState = () => {
+      const { width } = getViewportDimensions();
+      const nextMobileLandscape = isMobileLandscapeViewport();
+      setIsMobileLandscapeSplitViewport(nextMobileLandscape);
+      setIsSplitWideViewport(width >= PUBLIC_CHAT_SPLIT_MIN_SCREEN_WIDTH_PX || nextMobileLandscape);
     };
-    handleResize();
-    window.addEventListener('resize', handleResize);
-    window.addEventListener('orientationchange', handleResize);
+    const handleOrientationChange = () => {
+      updateViewportState();
+      window.setTimeout(updateViewportState, 120);
+    };
+    updateViewportState();
+    window.addEventListener('resize', updateViewportState);
+    window.addEventListener('orientationchange', handleOrientationChange);
+    window.visualViewport?.addEventListener('resize', updateViewportState);
     return () => {
-      window.removeEventListener('resize', handleResize);
-      window.removeEventListener('orientationchange', handleResize);
+      window.removeEventListener('resize', updateViewportState);
+      window.removeEventListener('orientationchange', handleOrientationChange);
+      window.visualViewport?.removeEventListener('resize', updateViewportState);
     };
   }, [isMobileLandscapeViewport, isSplitLayoutEnabled]);
 
@@ -6199,27 +6222,39 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           <section
             className={`flex min-h-0 min-w-0 flex-1 bg-slate-950 ${
               isMobileLandscapeSplitViewport
-                ? 'basis-3/4 border-r border-slate-800/70'
+                ? 'flex-none border-r border-slate-800/70'
                 : 'border-b border-slate-800/70 md:basis-3/4 md:border-b-0 md:border-r'
             }`}
-            style={
-              workspaceThemeActive
+            style={{
+              ...(isMobileLandscapeSplitViewport
+                ? {
+                    flexBasis: PUBLIC_CHAT_MOBILE_LANDSCAPE_STREAM_BASIS,
+                    maxWidth: PUBLIC_CHAT_MOBILE_LANDSCAPE_STREAM_BASIS,
+                  }
+                : {}),
+              ...(workspaceThemeActive
                 ? {
                     borderColor: 'rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.14)',
                     background: 'var(--aglit-theme-app-bg, #020617)',
                   }
-                : undefined
-            }
+                : {}),
+            }}
           >
             {publicStreamPane}
           </section>
           <aside
             className={`flex min-h-0 flex-col overflow-hidden bg-slate-950/95 ${
               isMobileLandscapeSplitViewport
-                ? 'w-auto basis-1/4 flex-none'
+                ? 'w-auto flex-none'
                 : 'w-full md:basis-1/4 md:flex-none'
             }`}
             style={{
+              ...(isMobileLandscapeSplitViewport
+                ? {
+                    flexBasis: PUBLIC_CHAT_MOBILE_LANDSCAPE_CHAT_BASIS,
+                    maxWidth: PUBLIC_CHAT_MOBILE_LANDSCAPE_CHAT_BASIS,
+                  }
+                : {}),
               minWidth: isMobileLandscapeSplitViewport
                 ? `${PUBLIC_CHAT_MOBILE_LANDSCAPE_MIN_WIDTH_PX}px`
                 : `${PUBLIC_CHAT_SIDEBAR_MIN_WIDTH_PX}px`,

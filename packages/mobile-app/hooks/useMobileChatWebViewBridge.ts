@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { NativeEventEmitter, Platform } from 'react-native';
 import type { WebViewMessageEvent } from 'react-native-webview';
 
@@ -54,6 +54,7 @@ export function useMobileChatWebViewBridge(props: any) {
     closeCurrentView,
   } = props;
   const activeWebViewRef = webViewRef ?? chatWebViewRef;
+  const runtimeErrorRecoveryKeyRef = useRef<string | null>(null);
   const closeActiveView =
     typeof closeCurrentView === 'function' ? closeCurrentView : closeChatModal;
   const closeForFatalAuthFailure = isRemoteSurface ? () => {} : closeActiveView;
@@ -133,6 +134,42 @@ export function useMobileChatWebViewBridge(props: any) {
     });
   };
 
+  useEffect(() => {
+    runtimeErrorRecoveryKeyRef.current = null;
+  }, [renderedChatTargetKey]);
+
+  const recoverFromWebViewRuntimeFailure = useCallback(
+    (kind: string, detail: unknown) => {
+      if (isRemoteSurface || !renderedChatTargetKey) {
+        return;
+      }
+      if (typeof setLoadedChatTargetKey === 'function') {
+        setLoadedChatTargetKey(renderedChatTargetKey);
+      }
+      if (typeof setChatReady === 'function') {
+        setChatReady(true);
+      }
+      if (typeof setWebViewReloadKey !== 'function') {
+        return;
+      }
+      const recoveryKey = `${renderedChatTargetKey}:${kind}:${String(detail ?? '').slice(0, 160)}`;
+      if (runtimeErrorRecoveryKeyRef.current === recoveryKey) {
+        return;
+      }
+      runtimeErrorRecoveryKeyRef.current = recoveryKey;
+      setTimeout(() => {
+        setWebViewReloadKey((value: number) => value + 1);
+      }, 100);
+    },
+    [
+      isRemoteSurface,
+      renderedChatTargetKey,
+      setChatReady,
+      setLoadedChatTargetKey,
+      setWebViewReloadKey,
+    ]
+  );
+
   const handleWebViewMessage = useCallback(
     async (event: WebViewMessageEvent) => {
       if (!event?.nativeEvent?.data || Platform.OS === 'web') {
@@ -168,6 +205,7 @@ export function useMobileChatWebViewBridge(props: any) {
             recentErrors: Array.isArray(parsed.recentErrors) ? parsed.recentErrors : [],
           }
         );
+        recoverFromWebViewRuntimeFailure('runtime-error', parsed.message);
         return;
       }
 
@@ -175,6 +213,7 @@ export function useMobileChatWebViewBridge(props: any) {
         console.warn('[WebViewUnhandledRejection]', {
           reason: parsed.reason,
         });
+        recoverFromWebViewRuntimeFailure('unhandled-rejection', parsed.reason);
         return;
       }
 
@@ -881,13 +920,10 @@ export function useMobileChatWebViewBridge(props: any) {
           }
 
           if (reason === 'no_encryption_key' || repairDecision.forceNewChallenge) {
-            console.log(
-              '[remote auth] Silent repair failed; requiring device re-approval',
-              {
-                reason,
-                isRemoteSurface,
-              }
-            );
+            console.log('[remote auth] Silent repair failed; requiring device re-approval', {
+              reason,
+              isRemoteSurface,
+            });
           } else {
             console.log('[remote auth] Remote session repair deferred to silent auth refresh', {
               reason,
@@ -1048,6 +1084,7 @@ export function useMobileChatWebViewBridge(props: any) {
       pendingSilentTwoFactorRequestRef,
       reconnectAttemptRef,
       reconnectTimeoutRef,
+      recoverFromWebViewRuntimeFailure,
       resetRemoteAccessCredentials,
       repairRemoteSessionAuth,
       remoteSessionIdRef,

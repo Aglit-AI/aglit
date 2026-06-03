@@ -692,6 +692,25 @@ export const getExplicitAgentIdFromLocation = (): string | null => {
   if (typeof window === 'undefined') {
     return null;
   }
+  const embeddedTarget = (window as any).__AGLIT_EMBEDDED_CHAT_TARGET__;
+  const embeddedTargetAgentId =
+    embeddedTarget && typeof embeddedTarget === 'object' && !Array.isArray(embeddedTarget)
+      ? embeddedTarget.agentId
+      : null;
+  if (typeof embeddedTargetAgentId === 'string' && embeddedTargetAgentId.trim().length > 0) {
+    return normalizeRuntimeAgentId(embeddedTargetAgentId.trim());
+  }
+
+  const embeddedAgentId = (window as any).__AGLIT_EMBEDDED_AGENT_ID__;
+  if (typeof embeddedAgentId === 'string' && embeddedAgentId.trim().length > 0) {
+    return normalizeRuntimeAgentId(embeddedAgentId.trim());
+  }
+
+  const queryAgentId = new URLSearchParams(window.location.search).get('agentId');
+  if (typeof queryAgentId === 'string' && queryAgentId.trim().length > 0) {
+    return normalizeRuntimeAgentId(queryAgentId.trim());
+  }
+
   const meta = document.querySelector<HTMLMetaElement>('meta[name="aglit-remote-agent-id"]');
   const metaAgentId =
     typeof meta?.content === 'string' && meta.content.trim().length > 0

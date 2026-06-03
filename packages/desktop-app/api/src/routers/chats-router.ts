@@ -1803,6 +1803,11 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       method: 'POST',
       handler: providerStreamAliasHandler,
     },
+    {
+      path: '/send',
+      method: 'POST',
+      handler: providerStreamAliasHandler,
+    },
     // Provider invocation stream (SSE for starting sessions)
     {
       path: '/:agentId/stream',

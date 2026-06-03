@@ -99,7 +99,7 @@ jest.mock('@aglit-ai/public-api-client', () => ({
   tryGetDerivedAesKeyBase64: jest.fn().mockResolvedValue(null),
 }));
 
-import { RuntimeAPI } from './runtime-api';
+import { RuntimeAPI, getExplicitAgentIdFromLocation } from './runtime-api';
 import { encryptPayload } from '@aglit-ai/crypto';
 
 const createMockResponse = (status: number, body: unknown) =>
@@ -117,8 +117,29 @@ describe('RuntimeAPI remote routing', () => {
   beforeEach(() => {
     (window as any).__API_BASE_URL__ = 'https://example.com';
     delete (window as any).__AGLIT_REMOTE_USER_TOKEN__;
+    delete (window as any).__AGLIT_EMBEDDED_AGENT_ID__;
+    delete (window as any).__AGLIT_EMBEDDED_CHAT_TARGET__;
+    document.querySelector('meta[name="aglit-remote-agent-id"]')?.remove();
     window.history.replaceState({}, '', '/devices/device_demo_123/chats');
     jest.clearAllMocks();
+  });
+
+  it('resolves explicit agent id from mobile injected target before URL metadata', () => {
+    (window as any).__AGLIT_EMBEDDED_CHAT_TARGET__ = { agentId: 'mobile-agent-1' };
+    (window as any).__AGLIT_EMBEDDED_AGENT_ID__ = 'mobile-agent-2';
+    window.history.replaceState({}, '', '/devices/device_demo_123/chats?agentId=query-agent-1');
+
+    expect(getExplicitAgentIdFromLocation()).toBe('mobile-agent-1');
+  });
+
+  it('resolves explicit agent id from mobile injected global and query params', () => {
+    (window as any).__AGLIT_EMBEDDED_AGENT_ID__ = 'mobile-agent-2';
+    window.history.replaceState({}, '', '/devices/device_demo_123/chats?agentId=query-agent-1');
+
+    expect(getExplicitAgentIdFromLocation()).toBe('mobile-agent-2');
+
+    delete (window as any).__AGLIT_EMBEDDED_AGENT_ID__;
+    expect(getExplicitAgentIdFromLocation()).toBe('query-agent-1');
   });
 
   it('uses the unified remote auth endpoint for scoped remote access', async () => {
