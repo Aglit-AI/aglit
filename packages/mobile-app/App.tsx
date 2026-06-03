@@ -1600,7 +1600,10 @@ function AppContent(): React.JSX.Element {
 
   const closeRemoteSurface = useCallback(() => {
     const pairedTarget =
-      activeChat?.pairedChatTarget ?? mountedChatTarget?.pairedChatTarget ?? null;
+      activeChat?.pairedChatTarget ??
+      mountedChatTarget?.pairedChatTarget ??
+      warmingChatTarget?.pairedChatTarget ??
+      null;
     if (pairedTarget) {
       queueActiveChat({
         ...pairedTarget,
@@ -1611,7 +1614,7 @@ function AppContent(): React.JSX.Element {
       return;
     }
     closeChatModal();
-  }, [activeChat, closeChatModal, mountedChatTarget, queueActiveChat]);
+  }, [activeChat, closeChatModal, mountedChatTarget, queueActiveChat, warmingChatTarget]);
 
   const { openAccountDrawer, deleteAccount } = useMobileAccountActions({
     clearAuthState,
@@ -2580,12 +2583,30 @@ function AppContent(): React.JSX.Element {
         setAgentsError(null);
         setChatsError(null);
 
+        const requestedDeviceIdTrimmed =
+          typeof requestedDeviceId === 'string' && requestedDeviceId.trim().length > 0
+            ? requestedDeviceId.trim()
+            : null;
+        const activeSurfaceTarget =
+          activeChat?.surface === surface
+            ? activeChat
+            : mountedChatTarget?.surface === surface
+              ? mountedChatTarget
+              : warmingChatTarget?.surface === surface
+                ? warmingChatTarget
+                : null;
+        if (
+          activeSurfaceTarget &&
+          (!requestedDeviceIdTrimmed || activeSurfaceTarget.deviceId === requestedDeviceIdTrimmed)
+        ) {
+          closeRemoteSurface();
+          return;
+        }
+
         const currentDeviceId =
           activeRemoteDeviceId?.trim() || activeRemoteDeviceIdRef.current?.trim() || '';
         const deviceId =
-          (typeof requestedDeviceId === 'string' && requestedDeviceId.trim().length > 0
-            ? requestedDeviceId.trim()
-            : '') ||
+          requestedDeviceIdTrimmed ||
           currentDeviceId ||
           pickPreferredRemoteDesktopDeviceId(
             effectiveRemoteDevices,
@@ -2763,6 +2784,7 @@ function AppContent(): React.JSX.Element {
       applyRemoteSessionForDevice,
       cancelPendingChatSchedule,
       cancelWarmChatOpen,
+      closeRemoteSurface,
       encryptionKeysRef,
       effectiveRemoteDevices,
       mountedChatTarget,
