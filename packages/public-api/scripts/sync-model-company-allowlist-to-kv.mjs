@@ -24,22 +24,61 @@ const DEVICE_KEY_PREFIX = 'device:';
 const DRY_RUN = process.argv.includes('--dry-run');
 
 const shellQuote = value => `'${String(value).replace(/'/g, `'\\''`)}'`;
+const WRANGLER_MAX_ATTEMPTS = 4;
+
+const waitForRetry = attempt => {
+  const delayMs = attempt * 1000;
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delayMs);
+};
+
+const isRetryableWranglerError = error => {
+  const message = String(error?.message || '');
+  const stderr = String(error?.stderr || '');
+  const stdout = String(error?.stdout || '');
+  return (
+    Boolean(error && typeof error === 'object' && error.signal === 'SIGKILL') ||
+    message.includes('SIGKILL') ||
+    message.includes('fetch failed') ||
+    stderr.includes('fetch failed') ||
+    stdout.includes('fetch failed') ||
+    stderr.includes('Authentication error [code: 10000]') ||
+    stdout.includes('Authentication error [code: 10000]') ||
+    stderr.includes('connect ETIMEDOUT') ||
+    stderr.includes('ECONNRESET') ||
+    stderr.includes('EAI_AGAIN')
+  );
+};
 
 const runWrangler = args => {
-  if (process.platform === 'win32') {
-    return execFileSync('pnpm.cmd', ['exec', 'wrangler', ...args], {
-      cwd: WRANGLER_CWD,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    }).trim();
-  }
+  let lastError = null;
+  for (let attempt = 1; attempt <= WRANGLER_MAX_ATTEMPTS; attempt += 1) {
+    try {
+      if (process.platform === 'win32') {
+        return execFileSync('pnpm.cmd', ['exec', 'wrangler', ...args], {
+          cwd: WRANGLER_CWD,
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+        }).trim();
+      }
 
-  const commandLine = ['pnpm', 'exec', 'wrangler', ...args].map(shellQuote).join(' ');
-  return execFileSync('/bin/zsh', ['-lc', commandLine], {
-    cwd: WRANGLER_CWD,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-  }).trim();
+      const commandLine = ['pnpm', 'exec', 'wrangler', ...args].map(shellQuote).join(' ');
+      return execFileSync('/bin/zsh', ['-lc', commandLine], {
+        cwd: WRANGLER_CWD,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }).trim();
+    } catch (error) {
+      lastError = error;
+      if (!isRetryableWranglerError(error) || attempt === WRANGLER_MAX_ATTEMPTS) {
+        throw error;
+      }
+      console.warn(
+        `[wrangler] retrying after transient failure (${attempt}/${WRANGLER_MAX_ATTEMPTS})`
+      );
+      waitForRetry(attempt);
+    }
+  }
+  throw lastError;
 };
 
 const parseJsonOutput = output => {
