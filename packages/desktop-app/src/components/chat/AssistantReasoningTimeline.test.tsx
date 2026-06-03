@@ -223,6 +223,53 @@ describe('AssistantReasoningTimeline', () => {
     await cleanup();
   });
 
+  it('merges fallback tool executions with partial historical message tools', async () => {
+    const { host, cleanup } = await renderTimeline(
+      <AssistantReasoningTimeline
+        messages={[
+          {
+            id: 'a1',
+            role: 'assistant',
+            content: 'Executing',
+            timestamp: new Date('2024-01-01T00:00:00.000Z'),
+            tools: [
+              {
+                id: 'tool-explicit',
+                toolName: 'p1_browser',
+                toolId: 'p1_browser',
+                timestamp: new Date('2024-01-01T00:00:03.000Z'),
+                arguments: {
+                  action: 'open',
+                  url: 'https://example.com',
+                  x_aglit_ai_tool_reason: 'explicit historical tool',
+                },
+              },
+            ],
+          } as any,
+        ]}
+        fallbackToolExecutions={[
+          {
+            id: 'tool-fallback',
+            toolName: 'p1_file',
+            toolId: 'p1_file',
+            timestamp: new Date('2024-01-01T00:00:04.000Z'),
+            arguments: {
+              action: 'view',
+              file_path: '/tmp/demo.txt',
+              x_aglit_ai_tool_reason: 'fallback historical tool',
+            },
+          } as any,
+        ]}
+        formatTimestamp={date => date.toISOString()}
+      />
+    );
+
+    expect(host.textContent).toContain('explicit historical tool');
+    expect(host.textContent).toContain('fallback historical tool');
+
+    await cleanup();
+  });
+
   it('assigns fallback tool executions to assistant messages when message.tools are missing', async () => {
     const { host, cleanup } = await renderTimeline(
       <AssistantReasoningTimeline

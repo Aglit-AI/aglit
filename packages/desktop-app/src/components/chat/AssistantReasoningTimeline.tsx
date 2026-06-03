@@ -481,8 +481,13 @@ export const AssistantReasoningTimeline = memo(
         const explicitTools = Array.isArray(message.tools)
           ? (message.tools as ToolExecutionRecord[]).filter(Boolean)
           : [];
-        const tools =
-          explicitTools.length > 0 ? explicitTools : (fallbackToolsByMessageIndex.get(idx) ?? []);
+        const fallbackTools = fallbackToolsByMessageIndex.get(idx) ?? [];
+        const tools = dedupeFallbackTools(
+          [...explicitTools, ...fallbackTools].filter(
+            (tool): tool is ToolExecutionRecord =>
+              Boolean(tool) && !isToolHiddenFromConversation(tool)
+          )
+        );
 
         tools.forEach((tool, toolIndex) => {
           const normalizedToolId = normalizeToolIdentifier(
