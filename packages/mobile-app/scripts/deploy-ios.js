@@ -5,7 +5,7 @@
  * Builds and submits iOS app using Xcode
  */
 
-const { execSync } = require('child_process');
+const { execSync, spawnSync } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
 const net = require('net');
@@ -241,27 +241,192 @@ function quoteShellArg(value) {
   return "'" + String(value).replace(/'/g, "'\\''") + "'";
 }
 
+function resolveDefaultKeychainPath() {
+  const keychainOverride = (process.env.AGLIT_IOS_CODE_SIGN_KEYCHAIN || '').trim();
+  const candidateKeychains = [
+    keychainOverride,
+    path.join(os.homedir(), 'Library', 'Keychains', 'aglit-signing.keychain-db'),
+  ].filter(Boolean);
+
+  const defaultKeychain = run('security default-keychain -d user', {
+    silent: true,
+    allowFail: true,
+  });
+  if (typeof defaultKeychain === 'string') {
+    const normalizedDefaultKeychain = defaultKeychain.trim().replace(/^"|"$/g, '');
+    if (normalizedDefaultKeychain) {
+      candidateKeychains.push(normalizedDefaultKeychain);
+    }
+  }
+
+  return candidateKeychains.find(candidate => fs.existsSync(candidate)) || null;
+}
+
+function resolveCodeSignKeychainPassword(keychainPath) {
+  const explicitPassword = (process.env.AGLIT_IOS_CODE_SIGN_KEYCHAIN_PASSWORD || '').trim();
+  if (explicitPassword) {
+    return explicitPassword;
+  }
+
+  const fallbackPassword = (
+    process.env.KEYCHAIN_PASSWORD || process.env.ADMIN_PASSWORD || ''
+  ).trim();
+  if (fallbackPassword) {
+    return fallbackPassword;
+  }
+
+  return path.basename(keychainPath || '') === 'aglit-signing.keychain-db' ? 'admin' : null;
+}
+
+function unlockCodeSignKeychain(keychainPath) {
+  if (!keychainPath) {
+    return;
+  }
+  const password = resolveCodeSignKeychainPassword(keychainPath);
+  if (!password) {
+    log('No signing keychain password configured; assuming keychain is already unlocked.');
+    return;
+  }
+
+  const unlocked = run(
+    `security unlock-keychain -p ${quoteShellArg(password)} ${quoteShellArg(keychainPath)}`,
+    { silent: true, allowFail: true }
+  );
+  if (unlocked === null) {
+    throw new Error(`Could not unlock iOS signing keychain: ${keychainPath}`);
+  }
+
+  run(
+    [
+      'security set-key-partition-list -S apple-tool:,apple:,codesign: -s',
+      `-k ${quoteShellArg(password)}`,
+      quoteShellArg(keychainPath),
+    ].join(' '),
+    { silent: true, allowFail: true }
+  );
+  log(`Signing keychain unlocked: ${keychainPath}`);
+}
+
 function resolveXcodeCodeSignArgs() {
   const explicitFlags = (process.env.AGLIT_IOS_OTHER_CODE_SIGN_FLAGS || '').trim();
   if (explicitFlags) {
     return `OTHER_CODE_SIGN_FLAGS=${quoteShellArg(explicitFlags)}`;
   }
 
-  const keychainOverride = (process.env.AGLIT_IOS_CODE_SIGN_KEYCHAIN || '').trim();
-  let keychainPath = keychainOverride;
-  if (!keychainPath) {
-    const defaultKeychain = run('security default-keychain -d user', {
-      silent: true,
-      allowFail: true,
-    });
-    keychainPath =
-      typeof defaultKeychain === 'string' ? defaultKeychain.trim().replace(/^"|"$/g, '') : '';
-  }
+  const keychainPath = resolveDefaultKeychainPath();
 
   if (!keychainPath) return '';
 
+  unlockCodeSignKeychain(keychainPath);
   log(`Using Xcode code signing keychain: ${keychainPath}`);
   return `OTHER_CODE_SIGN_FLAGS=${quoteShellArg(`--keychain ${keychainPath}`)}`;
+}
+
+function runWithLog(command, options = {}) {
+  const logPath = options.logPath;
+  if (!logPath) {
+    throw new Error('runWithLog requires logPath');
+  }
+  fs.mkdirSync(path.dirname(logPath), { recursive: true });
+  fs.rmSync(logPath, { force: true });
+
+  const teeCommand = `set -o pipefail; ${command} 2>&1 | tee ${quoteShellArg(logPath)}`;
+  log(`Running: bash -lc ${quoteShellArg(teeCommand)}`);
+  const result = spawnSync('bash', ['-lc', teeCommand], {
+    cwd: options.cwd || process.cwd(),
+    env: { ...process.env, ...options.env },
+    stdio: 'inherit',
+    encoding: 'utf8',
+  });
+  const output = fs.existsSync(logPath) ? fs.readFileSync(logPath, 'utf8') : '';
+  return {
+    ok: result.status === 0,
+    logPath,
+    output,
+    status: result.status,
+    signal: result.signal,
+  };
+}
+
+function summarizeLogTail(logText, maxLines = 80) {
+  return logText
+    .split('\n')
+    .map(line => line.trimEnd())
+    .filter(Boolean)
+    .slice(-maxLines)
+    .join('\n');
+}
+
+function reportXcodeFailure(result, label) {
+  error(`${label} failed. Full Xcode log: ${result.logPath}`);
+  const tail = summarizeLogTail(result.output);
+  if (tail) {
+    error(`Last Xcode log lines:\n${tail}`);
+  }
+}
+
+function isRecoverableArchiveSigningFailure(logText) {
+  return (
+    /errSecInternalComponent/.test(logText) ||
+    /Command CodeSign failed/i.test(logText) ||
+    (/\bCodeSign\b/.test(logText) && /\.appex|\.app/.test(logText))
+  );
+}
+
+function listCodeSigningIdentityNames(keychainPath) {
+  const target = keychainPath ? ` ${quoteShellArg(keychainPath)}` : '';
+  const output = run(`security find-identity -v -p codesigning${target}`, {
+    silent: true,
+    allowFail: true,
+  });
+  if (typeof output !== 'string') {
+    return [];
+  }
+  return output
+    .split('\n')
+    .map(line => {
+      const match = line.match(/"([^"]+)"/);
+      return match ? match[1] : null;
+    })
+    .filter(Boolean);
+}
+
+function preflightIosSigning(signingConfig) {
+  const keychainPath = resolveDefaultKeychainPath();
+  if (keychainPath) {
+    log(`Signing preflight keychain: ${keychainPath}`);
+  } else {
+    log('Signing preflight keychain: default keychain search list');
+  }
+
+  unlockCodeSignKeychain(keychainPath);
+
+  const identities = listCodeSigningIdentityNames(keychainPath);
+  const hasDistributionIdentity = identities.some(name => name.includes('Apple Distribution'));
+  const hasDevelopmentIdentity = identities.some(name => name.includes('Apple Development'));
+
+  if (!identities.length) {
+    throw new Error(
+      'No valid iOS code-signing identities found. Install/unlock Apple Development and Apple Distribution certificates before deploy.'
+    );
+  }
+  if (!hasDistributionIdentity) {
+    throw new Error(
+      'No Apple Distribution signing identity found. App Store export/upload cannot complete without it.'
+    );
+  }
+  if (!hasDevelopmentIdentity) {
+    log(
+      'No Apple Development signing identity found in the selected keychain; archive may use the unsigned fallback before export signing.'
+    );
+  }
+
+  log(`Signing identities found: ${identities.join(', ')}`);
+  if (!signingConfig.hasDistributionProfiles) {
+    log(
+      'Manual App Store profiles are not available for every target; Xcode automatic export signing will be used.'
+    );
+  }
 }
 
 function plistEscape(value) {
@@ -583,32 +748,73 @@ function cleanBuild() {
   );
 }
 
+function buildArchiveCommand(archivePath, signingConfig, mode) {
+  const xcodeAuthArgs = buildXcodeAuthenticationArgs();
+  const quotedArchivePath = quoteShellArg(archivePath);
+  const commonArgs = `xcodebuild archive \
+      -workspace ${WORKSPACE} \
+      -scheme ${SCHEME} \
+      -configuration Release \
+      -archivePath ${quotedArchivePath} \
+      -sdk iphoneos \
+      DEVELOPMENT_TEAM=${signingConfig.teamId}`;
+
+  if (mode === 'unsigned') {
+    return `${commonArgs} \
+      CODE_SIGNING_ALLOWED=NO \
+      CODE_SIGNING_REQUIRED=NO \
+      CODE_SIGN_IDENTITY=`;
+  }
+
+  const xcodeCodeSignArgs = resolveXcodeCodeSignArgs();
+  return `${commonArgs} \
+      CODE_SIGN_STYLE=Automatic \
+      ${xcodeCodeSignArgs} \
+      -allowProvisioningUpdates \
+      ${xcodeAuthArgs}`;
+}
+
 function buildArchive(exportPath, signingConfig) {
   log('Building iOS archive...');
   log('This may take several minutes...');
 
   const archivePath = path.join(exportPath, `${SCHEME}.xcarchive`);
+  const logsDir = path.join(exportPath, 'logs');
 
-  // Sign during archive to ensure entitlements (including Sign In with Apple) are properly embedded
-  const xcodeAuthArgs = buildXcodeAuthenticationArgs();
-  const xcodeCodeSignArgs = resolveXcodeCodeSignArgs();
+  // Try the normal signed archive first. If Xcode hits a keychain CodeSign failure,
+  // retry with an unsigned archive and let exportArchive perform App Store signing.
+  const signedResult = runWithLog(buildArchiveCommand(archivePath, signingConfig, 'signed'), {
+    cwd: IOS_PROJECT_PATH,
+    logPath: path.join(logsDir, 'archive-signed.log'),
+  });
 
-  run(
-    `xcodebuild archive \
-      -workspace ${WORKSPACE} \
-      -scheme ${SCHEME} \
-      -configuration Release \
-      -archivePath "${archivePath}" \
-      -sdk iphoneos \
-      DEVELOPMENT_TEAM=${signingConfig.teamId} \
-      CODE_SIGN_STYLE=Automatic \
-      ${xcodeCodeSignArgs} \
-      -allowProvisioningUpdates \
-      ${xcodeAuthArgs}`,
-    { cwd: IOS_PROJECT_PATH }
+  if (signedResult.ok) {
+    success('Archive created successfully');
+    return archivePath;
+  }
+
+  if (!isRecoverableArchiveSigningFailure(signedResult.output)) {
+    reportXcodeFailure(signedResult, 'Signed archive');
+    throw new Error('Signed iOS archive failed');
+  }
+
+  reportXcodeFailure(signedResult, 'Signed archive');
+  log(
+    'Signed archive failed during CodeSign; retrying with unsigned archive for export-time signing.'
   );
+  fs.rmSync(archivePath, { recursive: true, force: true });
 
-  success('Archive created successfully');
+  const unsignedResult = runWithLog(buildArchiveCommand(archivePath, signingConfig, 'unsigned'), {
+    cwd: IOS_PROJECT_PATH,
+    logPath: path.join(logsDir, 'archive-unsigned.log'),
+  });
+
+  if (!unsignedResult.ok) {
+    reportXcodeFailure(unsignedResult, 'Unsigned archive fallback');
+    throw new Error('Unsigned iOS archive fallback failed');
+  }
+
+  success('Archive created successfully with export-time signing fallback');
   return archivePath;
 }
 
@@ -1967,19 +2173,26 @@ async function main() {
   }
 
   try {
+    preflightIosSigning(signingConfig);
     if (isDryRun) {
       // Dry run - just show what would happen
       const currentVersion = getCurrentVersion();
       const currentBuild = getCurrentBuildNumber();
       log(`Current version: ${currentVersion} (build ${currentBuild})`);
       const [major, minor, patch] = currentVersion.split('.').map(Number);
-      const nextVersion =
-        versionType === 'major'
+      const nextVersion = skipVersionBump
+        ? currentVersion
+        : versionType === 'major'
           ? `${major + 1}.0.0`
           : versionType === 'minor'
             ? `${major}.${minor + 1}.0`
             : `${major}.${minor}.${patch + 1}`;
-      log(`Would bump to: ${nextVersion} (build ${currentBuild + 1})`);
+      const nextBuild = skipVersionBump ? currentBuild : currentBuild + 1;
+      log(
+        skipVersionBump
+          ? `Would reuse current version/build: ${nextVersion} (build ${nextBuild})`
+          : `Would bump to: ${nextVersion} (build ${nextBuild})`
+      );
       log(
         signingConfig.hasDistributionProfiles
           ? `Using manual App Store export profiles:\n${Object.entries(
