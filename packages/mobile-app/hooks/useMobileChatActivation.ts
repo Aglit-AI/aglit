@@ -57,6 +57,7 @@ export function useMobileChatActivation(props: any) {
     setMountedChatTarget,
     setWarmingChatTarget,
     setActiveChat,
+    setChatReady,
   } = props;
   const showNavDrawer = useMobileNavDrawerStore(state => state.showNavDrawer);
   const setShowNavDrawer = useMobileNavDrawerStore(state => state.setShowNavDrawer);
@@ -130,6 +131,7 @@ export function useMobileChatActivation(props: any) {
         has_session_id: Boolean(normalizedTarget.sessionId),
         has_context: Boolean(normalizedTarget.context),
       });
+      setChatReady(false);
       setMountedChatTarget(normalizedTarget);
       setWarmingChatTarget(normalizedTarget);
       setActiveChat(normalizedTarget);
@@ -142,6 +144,7 @@ export function useMobileChatActivation(props: any) {
       setActiveChat,
       setMountedChatTarget,
       setWarmingChatTarget,
+      setChatReady,
     ]
   );
 

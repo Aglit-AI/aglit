@@ -1309,6 +1309,7 @@ function AppContent(): React.JSX.Element {
     setMountedChatTarget,
     setWarmingChatTarget,
     setActiveChat,
+    setChatReady,
   });
 
   function resolveRemoteOverlayWorkspaceId(): string | undefined {
