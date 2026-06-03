@@ -249,7 +249,7 @@ export function MobileChatOverlay(props: any) {
     } catch {
       // Non-JSON bridge messages are handled by the shared WebView bridge below.
     }
-    onHandleWebViewMessage(event, pairedChatWebViewRef);
+    onHandleWebViewMessage(event, pairedChatWebViewRef, { isRemoteSurface: false });
   };
   const overlay = (
     <View

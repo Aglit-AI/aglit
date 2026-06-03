@@ -189,7 +189,12 @@ export function useMobileToolExecutors(props: UseMobileToolExecutorsProps) {
         const terminalSessionId = toTrimmedString(args.terminalSessionId);
         const userInitiated =
           typeof args.__userInitiated === 'boolean' ? args.__userInitiated : true;
-        const source = toTrimmedString(args.source) ?? 'mobile';
+        const source = toTrimmedString(args.source) ?? 'user';
+        const hiddenFromConversation =
+          typeof args.hiddenFromConversation === 'boolean'
+            ? args.hiddenFromConversation
+            : true;
+        const userHidden = typeof args.userHidden === 'boolean' ? args.userHidden : true;
         const requestPayload: TypedToolExecutionRequest<TToolName> = buildMobileMcpToolCall({
           toolName,
           args,
@@ -210,6 +215,7 @@ export function useMobileToolExecutors(props: UseMobileToolExecutorsProps) {
             ...requestPayload.context,
             agentId: resolvedAgent.baseAgentId,
             ...(sessionId ? { sessionId } : {}),
+            userHidden,
           },
           _meta: {
             ...((requestPayload as Record<string, unknown>)._meta as
@@ -218,7 +224,7 @@ export function useMobileToolExecutors(props: UseMobileToolExecutorsProps) {
             ...(sessionId ? { sessionId, conversationSessionId: sessionId } : {}),
             stream: false,
             source,
-            hiddenFromConversation: args.hiddenFromConversation === true,
+            hiddenFromConversation,
             ...(terminalSessionId ? { terminalSessionId } : {}),
           },
           ...(args.profiles ? { profiles: args.profiles } : {}),

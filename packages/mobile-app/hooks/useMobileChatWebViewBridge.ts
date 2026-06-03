@@ -140,8 +140,8 @@ export function useMobileChatWebViewBridge(props: any) {
   }, [renderedChatTargetKey]);
 
   const recoverFromWebViewRuntimeFailure = useCallback(
-    (kind: string, detail: unknown) => {
-      if (isRemoteSurface || !renderedChatTargetKey) {
+    (kind: string, detail: unknown, sourceIsRemoteSurface = isRemoteSurface) => {
+      if (sourceIsRemoteSurface || !renderedChatTargetKey) {
         return;
       }
       if (typeof setLoadedChatTargetKey === 'function') {
@@ -172,11 +172,16 @@ export function useMobileChatWebViewBridge(props: any) {
   );
 
   const handleWebViewMessage = useCallback(
-    async (event: WebViewMessageEvent, sourceWebViewRef?: MutableRefObject<any> | null) => {
+    async (
+      event: WebViewMessageEvent,
+      sourceWebViewRef?: MutableRefObject<any> | null,
+      options?: { isRemoteSurface?: boolean }
+    ) => {
       if (!event?.nativeEvent?.data || Platform.OS === 'web') {
         return;
       }
       const responseWebViewRef = sourceWebViewRef ?? activeWebViewRef;
+      const messageIsRemoteSurface = options?.isRemoteSurface ?? isRemoteSurface;
 
       let parsed: any;
       try {
@@ -207,7 +212,11 @@ export function useMobileChatWebViewBridge(props: any) {
             recentErrors: Array.isArray(parsed.recentErrors) ? parsed.recentErrors : [],
           }
         );
-        recoverFromWebViewRuntimeFailure('runtime-error', parsed.message);
+        recoverFromWebViewRuntimeFailure(
+          'runtime-error',
+          parsed.message,
+          messageIsRemoteSurface
+        );
         return;
       }
 
@@ -555,14 +564,14 @@ export function useMobileChatWebViewBridge(props: any) {
       if (parsed.type === 'REMOTE_CHAT_READY') {
         console.log('[chat] REMOTE_CHAT_READY received', {
           targetKey: renderedChatTargetKey,
-          isRemoteSurface,
+          isRemoteSurface: messageIsRemoteSurface,
           sessionId: parsed.sessionId ?? null,
           agentId: parsed.agentId ?? null,
         });
         if (renderedChatTargetKey) {
           setLoadedChatTargetKey(renderedChatTargetKey);
         }
-        if (!isRemoteSurface) {
+        if (!messageIsRemoteSurface) {
           const nextSessionId = typeof parsed.sessionId === 'string' ? parsed.sessionId.trim() : '';
           const nextAgentId = normalizeAgentIdForMatch(
             typeof parsed.agentId === 'string' ? parsed.agentId : null
@@ -628,7 +637,7 @@ export function useMobileChatWebViewBridge(props: any) {
           }
           const previousAgentId = normalizeAgentIdForMatch(previous.agentId);
           if (
-            !isRemoteSurface &&
+            !messageIsRemoteSurface &&
             nextAgentId &&
             previousAgentId &&
             nextAgentId !== previousAgentId
@@ -845,7 +854,7 @@ export function useMobileChatWebViewBridge(props: any) {
         if (
           shouldIgnoreRemoteSessionAuthEventForChat({
             reason,
-            isRemoteSurface,
+            isRemoteSurface: messageIsRemoteSurface,
             mountedChatTarget,
           })
         ) {
@@ -879,7 +888,7 @@ export function useMobileChatWebViewBridge(props: any) {
         if (shouldKeepSilentRefreshMounted) {
           console.log('[remote auth] Ignoring transient auth event during silent refresh', {
             reason,
-            isRemoteSurface,
+            isRemoteSurface: messageIsRemoteSurface,
           });
           return;
         }
@@ -932,12 +941,12 @@ export function useMobileChatWebViewBridge(props: any) {
           if (reason === 'no_encryption_key' || repairDecision.forceNewChallenge) {
             console.log('[remote auth] Silent repair failed; requiring device re-approval', {
               reason,
-              isRemoteSurface,
+              isRemoteSurface: messageIsRemoteSurface,
             });
           } else {
             console.log('[remote auth] Remote session repair deferred to silent auth refresh', {
               reason,
-              isRemoteSurface,
+              isRemoteSurface: messageIsRemoteSurface,
             });
             pendingSilentTwoFactorRequestRef.current = true;
             setTwoFactorChallenge(null);
@@ -987,7 +996,7 @@ export function useMobileChatWebViewBridge(props: any) {
         return;
       }
 
-      if (isRemoteSurface) {
+      if (messageIsRemoteSurface) {
         return;
       }
 
