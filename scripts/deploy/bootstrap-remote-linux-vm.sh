@@ -233,8 +233,8 @@ mkdir -p bin
   printf '%s\n' 'export QEMU_BIN="${QEMU_BIN:-/opt/homebrew/bin/qemu-system-aarch64}"'
   printf '%s\n' 'export SSH_PORT="${SSH_PORT:-$SSH_PORT}"'
   printf '%s\n' 'export VNC_PORT="${VNC_PORT:-}"'
-  printf '%s\n' 'export MEMORY_MB="${MEMORY_MB:-3072}"'
-  printf '%s\n' 'export SMP="${SMP:-1}"'
+  printf '%s\n' 'export MEMORY_MB="${MEMORY_MB:-12288}"'
+  printf '%s\n' 'export SMP="${SMP:-4}"'
   printf '%s\n' 'exec "$HOST_PROJECT_DIR/scripts/vm/linux/run-vm.sh" "\$@"'
 } > bin/run-vm
 chmod +x bin/run-vm
