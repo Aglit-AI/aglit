@@ -3007,6 +3007,46 @@ export class RuntimeAPI {
     });
   }
 
+  async queuePendingMessage(
+    sessionId: string,
+    message: string,
+    options?: { workspaceId?: string | null; agentId?: string | null }
+  ): Promise<{ success: boolean; sessionId?: string; queued?: boolean; resumed?: boolean }> {
+    const targetSessionId = sessionId.trim();
+    const trimmedMessage = message.trim();
+    if (!targetSessionId) {
+      throw new Error('Session ID is required');
+    }
+    if (!trimmedMessage) {
+      throw new Error('Message is required');
+    }
+
+    const basePath = this.getRoutePath(RuntimeApiEndpoint.QUEUE_PENDING_MESSAGE, {
+      sessionId: targetSessionId,
+    });
+    const path = appendWorkspaceIdIfProvided(
+      basePath,
+      options?.workspaceId ?? getScopedAglitReferenceId()
+    );
+    return makeRequest<{
+      success: boolean;
+      sessionId?: string;
+      queued?: boolean;
+      resumed?: boolean;
+    }>(
+      this.context,
+      'POST',
+      path,
+      {
+        message: trimmedMessage,
+        ...(options?.agentId ? { agentId: options.agentId } : {}),
+      },
+      {
+        sessionId: targetSessionId,
+      }
+    );
+  }
+
   // ---------------------------------------------------------------------------
   // Generic Fetch
   // ---------------------------------------------------------------------------

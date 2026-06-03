@@ -676,7 +676,7 @@ export function useLiveStreamUI({
     }
     if (
       getVisualFrames(selectedStream).length > 0 &&
-        canRenderInLiveStreamSurface(selectedStream)
+      canRenderInLiveStreamSurface(selectedStream)
     ) {
       return selectedStream;
     }
@@ -752,6 +752,20 @@ export function useLiveStreamUI({
     timelineSessionId,
   ]);
 
+  const latestPublicTerminalStream = useMemo(() => {
+    if (!isPublicLayout) {
+      return null;
+    }
+    return (
+      orderedStreams.find(
+        stream =>
+          isTerminalStream(stream) &&
+          streamMatchesSelectionSession(stream) &&
+          canRenderInLiveStreamSurface(stream)
+      ) ?? null
+    );
+  }, [isPublicLayout, orderedStreams, streamMatchesSelectionSession]);
+
   const publicPaneStream = useMemo(() => {
     const isEligiblePublicPaneStream = (stream: LiveStream | null): stream is LiveStream => {
       if (!streamMatchesSelectionSession(stream)) {
@@ -783,11 +797,18 @@ export function useLiveStreamUI({
       }
     }
 
+    const terminalStreamCanTakeFocus = Boolean(
+      latestPublicTerminalStream &&
+      (!publicSelectedVisualStream ||
+        resolveStreamEntryRecency(latestPublicTerminalStream) >=
+          resolveStreamEntryRecency(publicSelectedVisualStream))
+    );
     const selectedStream =
       activeStream ??
       (pendingPublicPaneStream && pendingPublicPaneStream.streamId === activeStreamId
         ? pendingPublicPaneStream
         : null) ??
+      (terminalStreamCanTakeFocus ? latestPublicTerminalStream : null) ??
       publicSelectedVisualStream;
     if (isEligiblePublicPaneStream(selectedStream)) {
       lastPublicPaneStreamRef.current = selectedStream;
@@ -823,8 +844,10 @@ export function useLiveStreamUI({
     desktopStreamPinned,
     fallbackSessionId,
     isPublicLayout,
+    latestPublicTerminalStream,
     pendingPublicPaneStream,
     publicSelectedVisualStream,
+    resolveStreamEntryRecency,
     selectPublicDesktopAutostart,
     sessionId,
     sessionIdForStreams,
@@ -1595,10 +1618,7 @@ export function useLiveStreamUI({
       setDesktopStreamPinned(!isAutomaticOpen);
 
       if (isPublicLayout) {
-        if (
-          desktopStream?.streamId &&
-          isRunningDesktopLiveStream(desktopStream)
-        ) {
+        if (desktopStream?.streamId && isRunningDesktopLiveStream(desktopStream)) {
           setPendingPublicPaneStream({
             ...desktopStream,
             sessionId: desktopStream.sessionId ?? targetSessionId,

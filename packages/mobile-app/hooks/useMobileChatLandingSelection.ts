@@ -265,6 +265,7 @@ export function useMobileChatLandingSelection(props: any) {
     hasSession,
     remoteAuthBootstrapReady,
     hasActiveRemoteSessionContext,
+    workspaceContextReady = true,
     resolveAgentTarget,
     activeRemoteDeviceId,
     activeRemoteDeviceIdRef,
@@ -322,6 +323,7 @@ export function useMobileChatLandingSelection(props: any) {
     defaultWorkspaceId,
     selectedWorkspaceId,
     hasUserSelectedWorkspaceRef,
+    workspaceContextReady,
   });
 
   const workspacePrimaryAssistantId =
@@ -495,31 +497,28 @@ export function useMobileChatLandingSelection(props: any) {
     []
   );
 
-  const selectedChatLandingAgentName = useMemo(
-    () => {
-      const isPrimaryAssistant = matchesAgentId(
-        selectedChatLandingAgentId,
-        workspacePrimaryAssistantId
-      );
-      return (
-        firstNonEmptyString(
-          isPrimaryAssistant ? selectedChatLandingAglit.primaryAssistantName : undefined,
-          selectedChatLandingAgentSummary?.name,
-          selectedChatLandingAglit.primaryAssistantName,
-          rootAgentName
-        ) ?? rootAgentName
-      );
-    },
-    [
-      firstNonEmptyString,
-      matchesAgentId,
-      rootAgentName,
+  const selectedChatLandingAgentName = useMemo(() => {
+    const isPrimaryAssistant = matchesAgentId(
       selectedChatLandingAgentId,
-      selectedChatLandingAgentSummary,
-      selectedChatLandingAglit.primaryAssistantName,
-      workspacePrimaryAssistantId,
-    ]
-  );
+      workspacePrimaryAssistantId
+    );
+    return (
+      firstNonEmptyString(
+        isPrimaryAssistant ? selectedChatLandingAglit.primaryAssistantName : undefined,
+        selectedChatLandingAgentSummary?.name,
+        selectedChatLandingAglit.primaryAssistantName,
+        rootAgentName
+      ) ?? rootAgentName
+    );
+  }, [
+    firstNonEmptyString,
+    matchesAgentId,
+    rootAgentName,
+    selectedChatLandingAgentId,
+    selectedChatLandingAgentSummary,
+    selectedChatLandingAglit.primaryAssistantName,
+    workspacePrimaryAssistantId,
+  ]);
   const fallbackWorkspaceExamplePhrases = useMemo(
     () =>
       matchesAgentId(selectedChatLandingAgentId, workspacePrimaryAssistantId)

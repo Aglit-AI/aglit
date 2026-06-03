@@ -43,6 +43,7 @@ export type UseChatInputRuntimeStateParams = {
   isChatActive: boolean;
   wasManuallyStoppedSession: boolean;
   effectivePendingApprovalPending: boolean;
+  currentSessionHasPausedAction?: boolean;
   isVoiceMode: boolean;
   message: string;
   isVisiblePendingApprovalPending: boolean;
@@ -59,6 +60,7 @@ export const useChatInputRuntimeState = ({
   isChatActive,
   wasManuallyStoppedSession,
   effectivePendingApprovalPending,
+  currentSessionHasPausedAction = false,
   isVoiceMode,
   message,
   isVisiblePendingApprovalPending,
@@ -73,11 +75,11 @@ export const useChatInputRuntimeState = ({
     sessionIdForStreams ? state.activeSessions[sessionIdForStreams] : undefined
   );
   const sessionIsActive = Boolean(
-      activeSessionEntry?.isStreaming === true ||
-      activeSessionEntry?.hasPendingApproval === true
+    activeSessionEntry?.isStreaming === true || activeSessionEntry?.hasPendingApproval === true
   );
   const hasPendingApprovalHint =
     effectivePendingApprovalPending ||
+    currentSessionHasPausedAction ||
     activeSessionEntry?.hasPendingApproval === true ||
     streamKeySessionEntry?.hasPendingApproval === true;
   const streamSessionActive =

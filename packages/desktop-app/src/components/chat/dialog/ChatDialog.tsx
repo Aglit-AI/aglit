@@ -5788,6 +5788,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     isChatActive,
     wasManuallyStoppedSession,
     effectivePendingApprovalPending: effectivePendingApproval?.status === 'pending',
+    currentSessionHasPausedAction: Boolean(
+      currentSession?.pausedAction ?? sessionForTimeline?.pausedAction
+    ),
     isVoiceMode,
     message,
     isVisiblePendingApprovalPending: visiblePendingApproval?.status === 'pending',
@@ -6162,6 +6165,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       initialSession={initialSession ?? null}
       variant={windowed ? 'windowed' : headerVariant}
       suppressBorder={suppressHeaderBorder}
+      compactMobilePublicHeader={isMobileEmbeddedPublicChat && shouldRenderPublicSplitLayout}
       onBack={
         !windowed && isPublicLayout
           ? isMobileEmbeddedPublicChat

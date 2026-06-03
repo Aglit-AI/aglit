@@ -43,6 +43,7 @@ interface InteractiveTerminalProps {
   showTextInputBridge?: boolean;
   mobileEmbedMode?: boolean;
   showOpenChatButton?: boolean;
+  onSetStartDirectory?: (sendInput: (data: string) => void) => void;
 }
 
 export const InteractiveTerminal = memo(function InteractiveTerminal({
@@ -71,6 +72,7 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
   showTextInputBridge = true,
   mobileEmbedMode = false,
   showOpenChatButton = false,
+  onSetStartDirectory,
 }: InteractiveTerminalProps) {
   const [session, setSession] = useState<TerminalSessionDescriptor | null>(null);
   const [launching, setLaunching] = useState(false);
@@ -185,10 +187,10 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
     mobileEmbedMode && inline && !showWrapper
       ? { flex: 1, minHeight: 0 }
       : inline && !showWrapper
-      ? { height: '100%' }
-      : inline
-        ? { minHeight: '220px', maxHeight: '400px' }
-        : undefined;
+        ? { height: '100%' }
+        : inline
+          ? { minHeight: '220px', maxHeight: '400px' }
+          : undefined;
 
   const hasLeadingHeaderContent = Boolean(onBack) || !hideHeaderTitle;
   const showKeyboardPanelInHeader = showKeyboardPanel && keyboardPanelPlacement === 'header';
@@ -237,6 +239,11 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
                 showTextInputBridge={showTextInputBridge}
                 mobileLayout={mobileEmbedMode}
                 showOpenChatButton={showOpenChatButton}
+                onSetStartDirectory={
+                  onSetStartDirectory
+                    ? () => onSetStartDirectory(terminalState.sendInput)
+                    : undefined
+                }
               />
             ) : null}
             {showControls ? (
@@ -311,6 +318,9 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
             showTextInputBridge={showTextInputBridge}
             mobileLayout={mobileEmbedMode}
             showOpenChatButton={showOpenChatButton}
+            onSetStartDirectory={
+              onSetStartDirectory ? () => onSetStartDirectory(terminalState.sendInput) : undefined
+            }
           />
         </div>
       ) : null}

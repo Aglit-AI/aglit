@@ -686,7 +686,7 @@ function AppContent(): React.JSX.Element {
   const chatOverlayTargets = [activeChat, mountedChatTarget, warmingChatTarget];
   const hasOpenChatOverlay = chatOverlayTargets.some(Boolean);
   const hasLandscapeRemoteSurfaceOverlay = chatOverlayTargets.some(
-    target => target?.surface === 'computer'
+    target => target?.surface === 'computer' || target?.surface === 'terminal'
   );
   const remoteSurfaceViewportWidth = Math.max(windowWidth, windowHeight);
   const remoteSurfaceViewportHeight = Math.min(windowWidth, windowHeight);
@@ -702,7 +702,9 @@ function AppContent(): React.JSX.Element {
   const mobileAnalyticsPlatform = Platform.OS === 'android' ? 'android' : 'ios';
 
   useEffect(() => {
-    const shouldLockLandscape = chatOverlayTargets.some(target => target?.surface === 'computer');
+    const shouldLockLandscape = chatOverlayTargets.some(
+      target => target?.surface === 'computer' || target?.surface === 'terminal'
+    );
     if (!OrientationLockModule) {
       return;
     }
@@ -1842,6 +1844,12 @@ function AppContent(): React.JSX.Element {
     t,
   });
 
+  const workspaceContextReady =
+    hasSession &&
+    !isRestoringSession &&
+    remoteAuthBootstrapReady &&
+    (!activeRemoteDeviceId || hasActiveRemoteSessionContext);
+
   const {
     chatLandingAglitOptions,
     chatLandingAglitSections,
@@ -1878,6 +1886,7 @@ function AppContent(): React.JSX.Element {
     hasSession,
     remoteAuthBootstrapReady,
     hasActiveRemoteSessionContext,
+    workspaceContextReady,
     resolveAgentTarget,
     activeRemoteDeviceId,
     activeRemoteDeviceShared,

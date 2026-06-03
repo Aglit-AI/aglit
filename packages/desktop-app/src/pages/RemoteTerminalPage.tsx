@@ -32,6 +32,8 @@ const TERMINAL_LAUNCH_REUSE_TIMEOUT_MS = 15000;
 const TERMINAL_OPEN_TIMEOUT_MS = 20000;
 const REMOTE_TERMINAL_DEBUG_KEY = '__AGLIT_REMOTE_TERMINAL_DEBUG__';
 const REMOTE_TERMINAL_SESSION_CONTEXT = 'remote-terminal';
+const REMOTE_TERMINAL_START_DIRECTORY_STORAGE_PREFIX = 'aglit.remoteTerminal.startDirectory';
+const DEFAULT_REMOTE_TERMINAL_START_DIRECTORY = '~';
 
 const normalizeWorkspaceScopedAgentId = (
   agentId: string | null | undefined,
@@ -84,6 +86,36 @@ const readRemoteSurfaceQueryParam = (name: string): string | null => {
   }
   const value = new URLSearchParams(window.location.search).get(name)?.trim();
   return value || null;
+};
+
+const normalizeStartDirectory = (value: string | null | undefined): string => {
+  const trimmed = value?.trim();
+  return trimmed && trimmed.length > 0 ? trimmed : DEFAULT_REMOTE_TERMINAL_START_DIRECTORY;
+};
+
+const quoteShellPath = (value: string): string => {
+  if (value === '~' || value.startsWith('~/')) {
+    return value;
+  }
+  return "'" + value.replace(/'/g, "'\\''") + "'";
+};
+
+const getStartDirectoryStorageKey = (deviceId: string | null, workspaceId: string | null): string =>
+  [
+    REMOTE_TERMINAL_START_DIRECTORY_STORAGE_PREFIX,
+    deviceId?.trim() || 'device',
+    workspaceId?.trim() || 'default',
+  ].join(':');
+
+const readStoredStartDirectory = (storageKey: string): string => {
+  if (typeof window === 'undefined') {
+    return DEFAULT_REMOTE_TERMINAL_START_DIRECTORY;
+  }
+  try {
+    return normalizeStartDirectory(window.localStorage.getItem(storageKey));
+  } catch {
+    return DEFAULT_REMOTE_TERMINAL_START_DIRECTORY;
+  }
 };
 
 const waitForExistingTerminalLaunch = async (
@@ -156,9 +188,20 @@ export function RemoteTerminalPage() {
   const remoteSurfaceReady = mobileBridgeReady && mobileAuthReady;
   const effectiveWorkspaceId = remoteScopeWorkspaceId?.trim() || routeWorkspaceId?.trim() || null;
   const effectiveDeviceId = remoteScopeDeviceId?.trim() || null;
+  const startDirectoryStorageKey = getStartDirectoryStorageKey(
+    effectiveDeviceId,
+    effectiveWorkspaceId
+  );
+  const [startDirectory, setStartDirectory] = useState(() =>
+    readStoredStartDirectory(startDirectoryStorageKey)
+  );
   const [sessionId, setSessionId] = useState<string | null>(
     canonicalRemoteDeviceSurface ? querySessionId : routeSessionId
   );
+
+  useEffect(() => {
+    setStartDirectory(readStoredStartDirectory(startDirectoryStorageKey));
+  }, [startDirectoryStorageKey]);
   const {
     status: authStatus,
     error: authError,
@@ -177,6 +220,28 @@ export function RemoteTerminalPage() {
   const effectiveRequiresEmail = requiresEmail;
   const effectiveRequiresTwoFactor = requiresTwoFactor;
   const [terminalAutoLaunchKey] = useState(0);
+
+  const handleSetStartDirectory = useCallback(
+    (sendInput: (data: string) => void) => {
+      if (typeof window === 'undefined') {
+        return;
+      }
+      const nextValue = window.prompt('Set start directory', startDirectory);
+      if (nextValue === null) {
+        return;
+      }
+      const nextDirectory = normalizeStartDirectory(nextValue);
+      setStartDirectory(nextDirectory);
+      try {
+        window.localStorage.setItem(startDirectoryStorageKey, nextDirectory);
+      } catch {
+        // Persistence is best-effort; the current terminal still updates below.
+      }
+      sendInput(`cd ${quoteShellPath(nextDirectory)}\r`);
+      updateRemoteTerminalDebug({ startDirectory: nextDirectory });
+    },
+    [startDirectory, startDirectoryStorageKey]
+  );
 
   useEffect(() => {
     if (canonicalRemoteDeviceSurface) {
@@ -486,7 +551,7 @@ export function RemoteTerminalPage() {
           toolName: 'p1_terminal',
           args: {
             action: 'open',
-            workingDirectory: '~',
+            workingDirectory: startDirectory,
             terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,
           },
           agentId: ensured.agentId,
@@ -539,7 +604,7 @@ export function RemoteTerminalPage() {
     } finally {
       terminalLaunchPromises.delete(launchKey);
     }
-  }, [effectiveWorkspaceId, ensureRemoteBrowserSession, ensureSession]);
+  }, [effectiveWorkspaceId, ensureRemoteBrowserSession, ensureSession, startDirectory]);
 
   const handleOpenChat = useCallback(async () => {
     const repaired = await ensureRemoteBrowserSession();
@@ -619,7 +684,13 @@ export function RemoteTerminalPage() {
   }
 
   const terminalSurface = (
-    <div className="h-full w-full overflow-hidden bg-slate-950">
+    <div
+      className={`h-full w-full overflow-hidden bg-slate-950 ${
+        isMobileEmbed
+          ? 'pt-[calc(max(env(safe-area-inset-top),0px)+3.5rem)] pl-[max(env(safe-area-inset-left),0px)] pr-[max(env(safe-area-inset-right),0px)]'
+          : ''
+      }`}
+    >
       <InteractiveTerminal
         key={terminalAutoLaunchKey}
         launchTerminal={launchTerminal}
@@ -637,6 +708,7 @@ export function RemoteTerminalPage() {
         showTextInputBridge={!isMobileEmbed}
         mobileEmbedMode={isMobileEmbed}
         showOpenChatButton
+        onSetStartDirectory={handleSetStartDirectory}
         className="h-full rounded-none border-0 bg-transparent p-0 shadow-none"
         metadata={{
           surface: 'remote-device-terminal',

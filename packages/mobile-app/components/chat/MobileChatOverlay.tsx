@@ -200,7 +200,8 @@ export function MobileChatOverlay(props: any) {
               key={`chat-webview-${renderedChatTargetKey ?? 'none'}-${chatSource?.html ? 'html' : 'uri'}`}
               ref={chatWebViewRef}
               source={chatSource}
-              startInLoadingState={false}
+              startInLoadingState={shouldShowNativeChatLoading}
+              renderLoading={shouldShowNativeChatLoading ? renderChatLoadingScreen : undefined}
               style={[
                 styles.chatWebView,
                 {

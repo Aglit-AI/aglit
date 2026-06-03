@@ -29,10 +29,11 @@ type TerminalKeyboardPanelProps = {
   showTextInputBridge?: boolean;
   mobileLayout?: boolean;
   showOpenChatButton?: boolean;
+  onSetStartDirectory?: () => void;
 };
 
 const QUICK_ACTIONS = [
-  { id: 'tab', label: 'Tab', secondaryLabel: 'Complete', input: '\t' },
+  { id: 'tab', label: 'Auto Complete', secondaryLabel: 'Tab', input: '\t' },
   { id: 'ctrl-c', label: 'Ctrl+C', secondaryLabel: 'Terminate', input: toTerminalControlChar('c') },
   { id: 'enter', label: 'Enter', secondaryLabel: 'Run', input: '\r' },
   { id: 'up', label: '↑', secondaryLabel: 'History', input: '\u001b[A' },
@@ -78,6 +79,7 @@ export function TerminalKeyboardPanel({
   showTextInputBridge = true,
   mobileLayout = false,
   showOpenChatButton = false,
+  onSetStartDirectory,
 }: TerminalKeyboardPanelProps) {
   const { t } = useTypedTranslation();
   const [showTypePanel, setShowTypePanel] = useState(false);
@@ -291,15 +293,50 @@ export function TerminalKeyboardPanel({
               style={mobileLayout ? MOBILE_QUICK_ACTION_STYLE : undefined}
               className={
                 mobileLayout
-                  ? 'inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-xl border border-slate-600/70 bg-slate-900/90 px-3 py-2 text-sm font-semibold text-slate-100 transition hover:bg-slate-800 active:bg-slate-700'
+                  ? 'inline-flex min-h-11 shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl border border-slate-600/70 bg-slate-900/90 px-3 py-2 text-center text-xs font-semibold leading-tight text-slate-100 transition hover:bg-slate-800 active:bg-slate-700'
                   : 'inline-flex items-center gap-1 rounded-md border border-slate-600/70 bg-slate-900/80 px-2 py-1 text-[10px] font-medium text-slate-100 transition hover:bg-slate-800'
               }
               title={`${action.label} ${action.secondaryLabel}`}
             >
               <span>{action.label}</span>
-              <span className="text-slate-400">{action.secondaryLabel}</span>
+              <span
+                className={
+                  mobileLayout ? 'text-[10px] font-medium text-slate-400' : 'text-slate-400'
+                }
+              >
+                {action.secondaryLabel}
+              </span>
             </button>
           ))}
+          {onSetStartDirectory ? (
+            <button
+              type="button"
+              onClick={event => {
+                event.preventDefault();
+                onSetStartDirectory();
+              }}
+              onMouseDown={event => {
+                event.preventDefault();
+              }}
+              style={mobileLayout ? MOBILE_QUICK_ACTION_STYLE : undefined}
+              className={
+                mobileLayout
+                  ? 'inline-flex min-h-11 shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl border border-slate-600/70 bg-slate-900/90 px-3 py-2 text-center text-xs font-semibold leading-tight text-slate-100 transition hover:bg-slate-800 active:bg-slate-700'
+                  : 'inline-flex items-center gap-1 rounded-md border border-slate-600/70 bg-slate-900/80 px-2 py-1 text-[10px] font-medium text-slate-100 transition hover:bg-slate-800'
+              }
+              title="Set Start Directory"
+              aria-label="Set Start Directory"
+            >
+              <span>Set Start</span>
+              <span
+                className={
+                  mobileLayout ? 'text-[10px] font-medium text-slate-400' : 'text-slate-400'
+                }
+              >
+                Directory
+              </span>
+            </button>
+          ) : null}
           {showOpenChatButton ? (
             <button
               type="button"
@@ -312,7 +349,7 @@ export function TerminalKeyboardPanel({
               style={mobileLayout ? MOBILE_QUICK_ACTION_STYLE : undefined}
               className={
                 mobileLayout
-                  ? 'inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-xl border border-slate-600/70 bg-slate-900/90 px-3 py-2 text-sm font-semibold text-slate-100 transition hover:bg-slate-800 active:bg-slate-700'
+                  ? 'inline-flex min-h-11 shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl border border-slate-600/70 bg-slate-900/90 px-3 py-2 text-center text-xs font-semibold leading-tight text-slate-100 transition hover:bg-slate-800 active:bg-slate-700'
                   : 'inline-flex items-center gap-1 rounded-md border border-slate-600/70 bg-slate-900/80 px-2 py-1 text-[10px] font-medium text-slate-100 transition hover:bg-slate-800'
               }
               title="Open chat"

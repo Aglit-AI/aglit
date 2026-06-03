@@ -615,9 +615,6 @@ export function useMobileChatWebViewBridge(props: any) {
       }
 
       if (parsed.type === 'remoteChatSessionChanged') {
-        if (isRemoteSurface) {
-          return;
-        }
         const nextSessionId = typeof parsed.sessionId === 'string' ? parsed.sessionId.trim() : '';
         const nextAgentId = normalizeAgentIdForMatch(
           typeof parsed.agentId === 'string' ? parsed.agentId : null
@@ -628,7 +625,12 @@ export function useMobileChatWebViewBridge(props: any) {
             return previous;
           }
           const previousAgentId = normalizeAgentIdForMatch(previous.agentId);
-          if (nextAgentId && previousAgentId && nextAgentId !== previousAgentId) {
+          if (
+            !isRemoteSurface &&
+            nextAgentId &&
+            previousAgentId &&
+            nextAgentId !== previousAgentId
+          ) {
             return previous;
           }
           if (!nextSessionId) {
@@ -640,12 +642,16 @@ export function useMobileChatWebViewBridge(props: any) {
             }
             return previous;
           }
-          if (previous.sessionId === nextSessionId) {
+          if (
+            previous.sessionId === nextSessionId &&
+            (!nextAgentId || previousAgentId === nextAgentId)
+          ) {
             return previous;
           }
           return {
             ...previous,
             sessionId: nextSessionId,
+            ...(nextAgentId ? { agentId: nextAgentId } : {}),
           };
         });
         if (nextSessionId) {

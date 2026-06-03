@@ -241,14 +241,10 @@ export const useChatInputQueue = (runtime: any) => {
             lastActivity: Date.now(),
             isStreaming: true,
           });
-          const result = await getRuntimeAPI().sendMessage(
-            trimmed,
-            activeAgentId,
-            activeSessionId,
-            {
-              workspaceId: scopedWorkspaceId,
-            }
-          );
+          const result = await getRuntimeAPI().queuePendingMessage(activeSessionId, trimmed, {
+            workspaceId: scopedWorkspaceId,
+            agentId: activeAgentId,
+          });
           if (!result.success) {
             throw new Error('Failed to queue message');
           }

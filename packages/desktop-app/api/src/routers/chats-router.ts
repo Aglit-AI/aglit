@@ -1293,6 +1293,9 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   // Handler for queuing a pending user message
   // The message will be injected into the next tool call response as x_aglit_user_msg
   const queuePendingUserMessageHandler = async (req: Request, res: Response) => {
+    if (!decryptRemoteAccessBodyIfNeeded(req, res)) {
+      return;
+    }
     const { sessionId } = req.params;
     const { message } = req.body ?? {};
 

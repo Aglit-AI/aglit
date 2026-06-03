@@ -16,8 +16,8 @@ import {
   BrainCircuit,
   Bug,
   Maximize2,
-  MoreHorizontal,
   Monitor,
+  MoreHorizontal,
   Settings,
   Shield,
   Terminal,
@@ -73,6 +73,7 @@ type DesktopChatHeaderBarProps = {
   onReportIssue?: () => void;
   onCloseWindow?: () => void;
   suppressBorder?: boolean;
+  compactMobilePublicHeader?: boolean;
 };
 
 const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
@@ -108,6 +109,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
   onReportIssue,
   onCloseWindow,
   suppressBorder = false,
+  compactMobilePublicHeader = false,
 }: DesktopChatHeaderBarProps) {
   const { t } = useTypedTranslation();
   const menuButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -188,22 +190,30 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
   const useCompactSizing = isWindowed;
   const iconSize = useCompactSizing ? 'h-9 w-9' : 'h-10 w-10';
   const iconRounding = 'rounded-xl';
-  const headerPadding = isWindowed ? 'px-3 py-2' : 'px-4 py-2.5';
+  const headerPadding = compactMobilePublicHeader
+    ? 'px-2 py-1.5'
+    : isWindowed
+      ? 'px-3 py-2'
+      : 'px-4 py-2.5';
   const textSize = useCompactSizing ? 'text-sm' : 'text-lg';
   const stackSpacing = 'space-y-0';
   const showBackButton = isPublicChat && typeof onBack === 'function';
-  const headerContentGap = useCompactSizing
-    ? showBackButton
-      ? 'gap-2'
-      : 'gap-3'
-    : showBackButton
-      ? 'gap-2'
-      : 'gap-2.5';
+  const headerContentGap = compactMobilePublicHeader
+    ? 'gap-1.5'
+    : useCompactSizing
+      ? showBackButton
+        ? 'gap-2'
+        : 'gap-3'
+      : showBackButton
+        ? 'gap-2'
+        : 'gap-2.5';
 
   const headerHeightClass = isPublicChat || isWindowed ? 'flex items-center' : '';
   // Add safe area padding for phone island/notch on public chat
   const safeAreaClass = isPublicChat
-    ? 'pt-[max(env(safe-area-inset-top),0.75rem)] pl-[max(env(safe-area-inset-left),1.25rem)] pr-[max(env(safe-area-inset-right),1.25rem)]'
+    ? compactMobilePublicHeader
+      ? 'pt-[max(env(safe-area-inset-top),0.35rem)] pl-[max(env(safe-area-inset-left),0.5rem)] pr-[max(env(safe-area-inset-right),0.5rem)]'
+      : 'pt-[max(env(safe-area-inset-top),0.75rem)] pl-[max(env(safe-area-inset-left),1.25rem)] pr-[max(env(safe-area-inset-right),1.25rem)]'
     : '';
   const headerBackgroundClass = 'chat-dialog-header-theme';
   const shouldEnableDrag = !isPublicChat;
@@ -367,7 +377,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
             <button
               type="button"
               onClick={onBack!}
-              className="inline-flex h-10 w-10 flex-shrink-0 items-center justify-center text-3xl leading-none text-white drop-shadow-[0_1px_2px_rgba(2,6,23,0.72)] transition hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/80"
+              className={`${compactMobilePublicHeader ? 'h-9 w-8' : 'h-10 w-10'} inline-flex flex-shrink-0 items-center justify-center text-3xl leading-none text-white drop-shadow-[0_1px_2px_rgba(2,6,23,0.72)] transition hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/80`}
               aria-label={t('chatHeader.goBack')}
               style={noDrag}
             >
@@ -653,6 +663,7 @@ type DesktopChatHeaderProps = Omit<DesktopChatHeaderBarProps, 'showDeveloperCont
   onReportIssue?: () => void;
   /** Optional close action shown for windowed chat headers */
   onCloseWindow?: () => void;
+  compactMobilePublicHeader?: boolean;
 };
 
 export function DesktopChatHeader({
@@ -675,6 +686,7 @@ export function DesktopChatHeader({
   onReportIssue,
   onCloseWindow,
   suppressBorder = false,
+  compactMobilePublicHeader = false,
   onOpenComputer,
   computerDisabled,
   computerActive,
@@ -912,6 +924,7 @@ export function DesktopChatHeader({
         onReportIssue={onReportIssue}
         onCloseWindow={handleCloseWindow}
         suppressBorder={suppressBorder}
+        compactMobilePublicHeader={compactMobilePublicHeader}
       />
 
       <AgentMemoryDialog
