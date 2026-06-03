@@ -238,7 +238,7 @@ function run(command, options = {}) {
 }
 
 function quoteShellArg(value) {
-  return '\'' + String(value).replace(/'/g, "'\\''") + '\'';
+  return "'" + String(value).replace(/'/g, "'\\''") + "'";
 }
 
 function resolveXcodeCodeSignArgs() {
@@ -250,14 +250,136 @@ function resolveXcodeCodeSignArgs() {
   const keychainOverride = (process.env.AGLIT_IOS_CODE_SIGN_KEYCHAIN || '').trim();
   let keychainPath = keychainOverride;
   if (!keychainPath) {
-    const defaultKeychain = run('security default-keychain -d user', { silent: true, allowFail: true });
-    keychainPath = typeof defaultKeychain === 'string' ? defaultKeychain.trim().replace(/^"|"$/g, '') : '';
+    const defaultKeychain = run('security default-keychain -d user', {
+      silent: true,
+      allowFail: true,
+    });
+    keychainPath =
+      typeof defaultKeychain === 'string' ? defaultKeychain.trim().replace(/^"|"$/g, '') : '';
   }
 
   if (!keychainPath) return '';
 
   log(`Using Xcode code signing keychain: ${keychainPath}`);
   return `OTHER_CODE_SIGN_FLAGS=${quoteShellArg(`--keychain ${keychainPath}`)}`;
+}
+
+function plistEscape(value) {
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function decodeProvisioningProfile(profilePath) {
+  try {
+    const output = execSync(`security cms -D -i ${quoteShellArg(profilePath)}`, {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    return output;
+  } catch {
+    return null;
+  }
+}
+
+function readProvisioningProfileValue(profileXml, key) {
+  const match = profileXml.match(new RegExp(`<key>${key}</key>\\s*<string>([^<]+)</string>`));
+  return match ? match[1] : null;
+}
+
+function isDistributionProvisioningProfile(profileXml) {
+  return !/<key>get-task-allow<\/key>\s*<true\/>/.test(profileXml);
+}
+
+function isXcodeManagedProvisioningProfile(profileXml, name) {
+  return (
+    /<key>IsXcodeManaged<\/key>\s*<true\/>/.test(profileXml) ||
+    /^iOS Team (Store )?Provisioning Profile: /.test(name) ||
+    /^XC[ :]/.test(name)
+  );
+}
+
+function findProvisioningProfileDirectories() {
+  return [
+    path.join(os.homedir(), 'Library', 'Developer', 'Xcode', 'UserData', 'Provisioning Profiles'),
+    path.join(os.homedir(), 'Library', 'MobileDevice', 'Provisioning Profiles'),
+  ].filter(dir => fs.existsSync(dir));
+}
+
+function findDistributionProvisioningProfiles(bundleIds, teamId) {
+  const requested = new Set(bundleIds);
+  const profiles = {};
+  const now = Date.now();
+
+  for (const dir of findProvisioningProfileDirectories()) {
+    for (const fileName of fs.readdirSync(dir)) {
+      if (!fileName.endsWith('.mobileprovision')) {
+        continue;
+      }
+      const profilePath = path.join(dir, fileName);
+      const profileXml = decodeProvisioningProfile(profilePath);
+      if (!profileXml || !isDistributionProvisioningProfile(profileXml)) {
+        continue;
+      }
+      const name = readProvisioningProfileValue(profileXml, 'Name');
+      const expirationRaw = readProvisioningProfileValue(profileXml, 'ExpirationDate');
+      const applicationIdentifier = readProvisioningProfileValue(
+        profileXml,
+        'application-identifier'
+      );
+      if (!name || !applicationIdentifier) {
+        continue;
+      }
+      const prefix = `${teamId}.`;
+      const bundleId = applicationIdentifier.startsWith(prefix)
+        ? applicationIdentifier.slice(prefix.length)
+        : applicationIdentifier;
+      if (!requested.has(bundleId)) {
+        continue;
+      }
+      if (isXcodeManagedProvisioningProfile(profileXml, name)) {
+        log(
+          `Ignoring Xcode-managed App Store profile for manual export (${bundleId}: ${name}). Export can still use it through automatic signing.`
+        );
+        continue;
+      }
+      const expirationTime = expirationRaw ? Date.parse(expirationRaw) : Number.POSITIVE_INFINITY;
+      if (Number.isFinite(expirationTime) && expirationTime <= now) {
+        continue;
+      }
+      const existing = profiles[bundleId];
+      if (!existing || expirationTime > existing.expirationTime) {
+        profiles[bundleId] = {
+          name,
+          path: profilePath,
+          expirationRaw,
+          expirationTime,
+        };
+      }
+    }
+  }
+
+  return profiles;
+}
+
+function resolveIosBundleIds(bundleId) {
+  return {
+    app: bundleId,
+    notificationService: `${bundleId}.NotificationService`,
+    voiceLiveActivity: `${bundleId}.VoiceLiveActivity`,
+  };
+}
+
+function buildProvisioningProfilesPlistEntries(profilesByBundleId) {
+  return Object.entries(profilesByBundleId)
+    .map(
+      ([bundleId, profile]) =>
+        `        <key>${plistEscape(bundleId)}</key>\n        <string>${plistEscape(profile.name)}</string>`
+    )
+    .join('\n');
 }
 
 function resolveSigningConfig() {
@@ -269,7 +391,35 @@ function resolveSigningConfig() {
       `IOS_SIGNING_STYLE=${requestedStyle} requested; using automatic signing to avoid Xcode-managed profile errors.`
     );
   }
-  return { bundleId, teamId, signingStyle: 'automatic' };
+  const bundleIds = resolveIosBundleIds(bundleId);
+  const distributionProfiles = findDistributionProvisioningProfiles(
+    Object.values(bundleIds),
+    teamId
+  );
+  const missingDistributionProfileBundleIds = Object.values(bundleIds).filter(
+    targetBundleId => !distributionProfiles[targetBundleId]
+  );
+  if (missingDistributionProfileBundleIds.length === 0) {
+    log(
+      `Using manual App Store provisioning profiles for export:\n${Object.entries(
+        distributionProfiles
+      )
+        .map(([targetBundleId, profile]) => `- ${targetBundleId}: ${profile.name}`)
+        .join('\n')}`
+    );
+  } else {
+    log(
+      `Manual App Store export profiles missing for: ${missingDistributionProfileBundleIds.join(', ')}. Export will use automatic signing.`
+    );
+  }
+  return {
+    bundleId,
+    teamId,
+    signingStyle: 'automatic',
+    bundleIds,
+    distributionProfiles,
+    hasDistributionProfiles: missingDistributionProfileBundleIds.length === 0,
+  };
 }
 
 function getCurrentVersion() {
@@ -464,6 +614,9 @@ function buildArchive(exportPath, signingConfig) {
 
 function exportArchive(archivePath, exportPath, signingConfig) {
   log('Exporting IPA for App Store...');
+  const manualProfileEntries = signingConfig.hasDistributionProfiles
+    ? buildProvisioningProfilesPlistEntries(signingConfig.distributionProfiles)
+    : '';
 
   // Create export options plist for App Store distribution
   const exportOptionsPlist = `<?xml version="1.0" encoding="UTF-8"?>
@@ -475,7 +628,17 @@ function exportArchive(archivePath, exportPath, signingConfig) {
     <key>teamID</key>
     <string>${signingConfig.teamId}</string>
     <key>signingStyle</key>
-    <string>automatic</string>
+    <string>${signingConfig.hasDistributionProfiles ? 'manual' : 'automatic'}</string>
+${
+  signingConfig.hasDistributionProfiles
+    ? `    <key>signingCertificate</key>
+    <string>Apple Distribution</string>
+    <key>provisioningProfiles</key>
+    <dict>
+${manualProfileEntries}
+    </dict>`
+    : ''
+}
     <key>uploadSymbols</key>
     <true/>
     <key>uploadBitcode</key>
@@ -1648,6 +1811,7 @@ Options:
   --build-only       - Build without uploading to App Store
   --upload-only      - Upload latest build without building
   --submit-only      - Submit current version/build without rebuilding or uploading
+  --skip-version-bump - Rebuild/upload the current version/build without bumping metadata
   --submit-for-review - Submit uploaded build for App Review via App Store Connect API
   --testflight       - Add uploaded build to TestFlight groups (default unless --no-testflight)
   --no-testflight    - Skip TestFlight group assignment
@@ -1702,6 +1866,7 @@ async function main() {
   const uploadOnly = args.includes('--upload-only');
   const submitOnly = args.includes('--submit-only');
   const skipGit = args.includes('--skip-git');
+  const skipVersionBump = args.includes('--skip-version-bump');
   const submitForReview =
     args.includes('--submit-for-review') || process.env.IOS_SUBMIT_FOR_REVIEW === '1';
   const submitToTestFlight =
@@ -1755,6 +1920,9 @@ async function main() {
   if (skipGit) {
     log('Skipping git commit/tag/push');
   }
+  if (skipVersionBump) {
+    log('Reusing current iOS version/build without bumping metadata');
+  }
 
   if (buildOnly && (submitForReview || submitToTestFlight || agenticSubmit)) {
     error(
@@ -1768,6 +1936,10 @@ async function main() {
   }
   if (submitOnly && uploadOnly) {
     error('--submit-only cannot be combined with --upload-only.');
+    process.exit(1);
+  }
+  if (skipVersionBump && (uploadOnly || submitOnly)) {
+    error('--skip-version-bump is only valid for build/upload runs.');
     process.exit(1);
   }
 
@@ -1809,9 +1981,13 @@ async function main() {
             : `${major}.${minor}.${patch + 1}`;
       log(`Would bump to: ${nextVersion} (build ${currentBuild + 1})`);
       log(
-        signingConfig.hasProfiles
-          ? `Using manual signing profiles:\n- ${signingConfig.appProfileName}\n- ${signingConfig.extensionProfileName}`
-          : 'Manual signing profiles not found.'
+        signingConfig.hasDistributionProfiles
+          ? `Using manual App Store export profiles:\n${Object.entries(
+              signingConfig.distributionProfiles
+            )
+              .map(([targetBundleId, profile]) => `- ${targetBundleId}: ${profile.name}`)
+              .join('\n')}`
+          : 'Manual App Store export profiles not found; export would use automatic signing.'
       );
 
       if (!uploadOnly) {
@@ -1851,10 +2027,12 @@ async function main() {
     // 1. Bump version and build number (unless upload-only)
     let newVersion = getCurrentVersion();
     let newBuild;
-    if (!uploadOnly && !submitOnly) {
+    if (!uploadOnly && !submitOnly && !skipVersionBump) {
       newVersion = bumpVersion(versionType);
       updateXcodeMarketingVersion(newVersion);
       newBuild = incrementBuildNumber();
+    } else if (skipVersionBump) {
+      newBuild = getCurrentBuildNumber();
     }
 
     // 2. Build (unless upload-only)
