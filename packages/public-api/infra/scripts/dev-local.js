@@ -42,6 +42,7 @@ const isProdMode = args.includes('--prod') || args.includes('--remote');
 // Load env before deriving any host/port constants used by the local proxy.
 loadEnvironment();
 warnIfEmailDeliveryUnavailable();
+warnIfGmailDelegatedUserLooksLikeSenderAlias();
 
 // Worker configurations - use production wrangler.toml files but with local/remote mode
 // Each worker needs a unique port AND inspector port to avoid conflicts
@@ -90,9 +91,7 @@ const LOCAL_DESKTOP_RUNTIME_PORT = Number.parseInt(
   10
 );
 const LOCAL_REMOTE_ACCESS_PORT = Number.parseInt(
-  process.env.AGLIT_LOCAL_REMOTE_ACCESS_PORT ||
-    process.env.REMOTE_ACCESS_SERVER_PORT ||
-    '49218',
+  process.env.AGLIT_LOCAL_REMOTE_ACCESS_PORT || process.env.REMOTE_ACCESS_SERVER_PORT || '49218',
   10
 );
 const PUBLIC_API_PACKAGE_ROOT = path.resolve(__dirname, '..', '..');
@@ -197,11 +196,40 @@ function hasGmailServiceAccountDeliveryConfig() {
   const hasJson = Boolean(process.env.GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_JSON);
   const hasSplitCredentials = Boolean(
     process.env.GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_CLIENT_EMAIL &&
-      process.env.GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_PRIVATE_KEY
+    process.env.GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_PRIVATE_KEY
   );
   return (
-    Boolean(process.env.GOOGLE_GMAIL_SEND_DELEGATED_USER_EMAIL) &&
-    (hasJson || hasSplitCredentials)
+    Boolean(process.env.GOOGLE_GMAIL_SEND_DELEGATED_USER_EMAIL) && (hasJson || hasSplitCredentials)
+  );
+}
+
+function warnIfGmailDelegatedUserLooksLikeSenderAlias() {
+  if (isProdMode || !hasGmailServiceAccountDeliveryConfig()) {
+    return;
+  }
+
+  const delegatedUserEmail = String(process.env.GOOGLE_GMAIL_SEND_DELEGATED_USER_EMAIL || '')
+    .trim()
+    .toLowerCase();
+  const fromEmail = String(process.env.GOOGLE_GMAIL_SEND_FROM_EMAIL || '')
+    .trim()
+    .toLowerCase();
+  if (!delegatedUserEmail || delegatedUserEmail !== fromEmail) {
+    return;
+  }
+
+  const delegatedLocalPart = delegatedUserEmail.split('@')[0];
+  if (delegatedLocalPart !== 'no-reply' && delegatedLocalPart !== 'noreply') {
+    return;
+  }
+
+  console.warn(
+    [
+      YELLOW + 'Gmail service-account delegated user looks like a sender alias.' + RESET,
+      '   GOOGLE_GMAIL_SEND_DELEGATED_USER_EMAIL must be an actual Google Workspace mailbox',
+      '   authorized for domain-wide delegation. Keep no-reply in GOOGLE_GMAIL_SEND_FROM_EMAIL',
+      '   only when that mailbox has no-reply configured as a Gmail send-as alias.',
+    ].join(String.fromCharCode(10))
   );
 }
 
