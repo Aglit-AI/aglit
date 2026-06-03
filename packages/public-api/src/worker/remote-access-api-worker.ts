@@ -69,6 +69,8 @@ type DeviceSpecs = NonNullable<DeviceRegistration['specs']>;
 const REMOTE_DEVICE_HEALTHY_MAX_AGE_MS = 10 * 60 * 1000;
 const MANAGED_REMOTE_DEVICE_HEALTHY_MAX_AGE_MS = 2 * 60 * 60 * 1000;
 const REMOTE_API_PREFIX = '/remote-access/api';
+const REMOTE_USER_API_PREFIX = '/remote-access/user/api';
+const REMOTE_PUBLIC_API_PREFIX = '/remote-access/public/api';
 const REMOTE_ACCESS_PAGE_PREFIX = '/remote-access';
 const REMOTE_ACCESS_AUTH_PATH = `${REMOTE_API_PREFIX}/auth`;
 const REMOTE_ACCESS_LEGACY_CHAT_AUTH_PATH = `${REMOTE_API_PREFIX}/chats/auth`;
@@ -3306,7 +3308,11 @@ const isAllowedVanitySessionSyncOrigin = (origin: string, env: RemoteChatEnv): b
 };
 
 const SESSION_SYNC_CANONICAL_PATH = `${REMOTE_API_PREFIX}/session/sync`;
-const SESSION_SYNC_PATHS = [SESSION_SYNC_CANONICAL_PATH];
+const SESSION_SYNC_PATHS = [
+  SESSION_SYNC_CANONICAL_PATH,
+  `${REMOTE_USER_API_PREFIX}/session/sync`,
+  `${REMOTE_PUBLIC_API_PREFIX}/session/sync`,
+];
 
 const ACCESS_TOKEN_COOKIE = 'aglit_access_token';
 const REFRESH_TOKEN_COOKIE = 'aglit_refresh_token';
@@ -3980,14 +3986,21 @@ const getScopedAssetRelativePath = (scopePrefix: string, forwardedPath: string):
     return null;
   }
   const relative = forwardedPath.slice(scopePrefix.length).replace(/^\/+/, '');
-  if (!relative || relative.startsWith('api/') || relative.startsWith('user/api/')) {
+  if (
+    !relative ||
+    relative.startsWith('api/') ||
+    relative.startsWith('user/api/') ||
+    relative.startsWith('public/api/')
+  ) {
     return null;
   }
   return relative;
 };
 
 const isRemoteRuntimeApiPath = (pathname: string): boolean =>
-  pathname.startsWith(REMOTE_API_PREFIX);
+  pathname.startsWith(REMOTE_API_PREFIX) ||
+  pathname.startsWith(REMOTE_USER_API_PREFIX) ||
+  pathname.startsWith(REMOTE_PUBLIC_API_PREFIX);
 
 const resolveUpstreamForwardedPath = (pathname: string): string => pathname;
 
@@ -4597,8 +4610,8 @@ const respondWithError = (c: HonoRequestContext, content: ErrorPageContent, nonc
   const acceptHeader = (c.req.header('accept') || '').toLowerCase();
   const url = new URL(c.req.url);
   // Return JSON for API endpoints or when client explicitly requests JSON
-  const isApiEndpoint = url.pathname.startsWith(REMOTE_API_PREFIX);
-  const wantsJson = acceptHeader.includes('application/json') || isApiEndpoint;
+  const wantsJson =
+    acceptHeader.includes('application/json') || isRemoteRuntimeApiPath(url.pathname);
   const payload = {
     error: content.code,
     message: content.message,
