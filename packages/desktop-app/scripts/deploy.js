@@ -3126,6 +3126,7 @@ function buildManagedMacBundleArtifacts({ env, changedFiles = null }) {
     APPLE_APP_SPECIFIC_PASSWORD: process.env.APPLE_APP_SPECIFIC_PASSWORD,
     APPLE_TEAM_ID: process.env.APPLE_TEAM_ID,
     CSC_IDENTITY_AUTO_DISCOVERY: process.env.CSC_IDENTITY_AUTO_DISCOVERY,
+    CSC_KEYCHAIN: process.env.CSC_KEYCHAIN,
   };
   delete helperBuildEnv.SKIP_CODE_SIGNING;
   delete helperBuildEnv.CSC_FOR_PULL_REQUEST;
@@ -3760,6 +3761,7 @@ function buildManagedFastPathArtifacts({
     APPLE_APP_SPECIFIC_PASSWORD: process.env.APPLE_APP_SPECIFIC_PASSWORD,
     APPLE_TEAM_ID: process.env.APPLE_TEAM_ID,
     CSC_IDENTITY_AUTO_DISCOVERY: process.env.CSC_IDENTITY_AUTO_DISCOVERY,
+    CSC_KEYCHAIN: process.env.CSC_KEYCHAIN,
   };
   delete helperBuildEnv.SKIP_CODE_SIGNING;
   delete helperBuildEnv.CSC_FOR_PULL_REQUEST;
