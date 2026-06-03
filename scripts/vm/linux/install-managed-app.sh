@@ -85,6 +85,8 @@ wait_for_ssh() {
 
 wait_for_ssh
 
+REMOTE_APPIMAGE_PATH="${REMOTE_APP_PATH}"
+
 host_epoch="$(date -u '+%s')"
 ssh "${SSH_OPTS[@]}" -p "${SSH_PORT}" "${SSH_TARGET}" \
   "$(remote_assign HOST_EPOCH "${host_epoch}")" \
@@ -160,6 +162,31 @@ EOF
   ssh "${SSH_OPTS[@]}" -p "${SSH_PORT}" "${SSH_TARGET}" \
     "$(remote_assign REMOTE_APP_PATH "${REMOTE_APP_PATH}")" \
     bash -c "'mv \"\${REMOTE_APP_PATH}.incoming\" \"\${REMOTE_APP_PATH}\" && chmod +x \"\${REMOTE_APP_PATH}\"'"
+  ssh "${SSH_OPTS[@]}" -p "${SSH_PORT}" "${SSH_TARGET}" \
+    "$(remote_assign REMOTE_APP_PATH "${REMOTE_APP_PATH}")" \
+    bash <<'EOF'
+set -euo pipefail
+
+app_parent="$(dirname "${REMOTE_APP_PATH}")"
+app_name="$(basename "${REMOTE_APP_PATH}")"
+app_dir="${app_parent}/squashfs-root"
+extract_log="${app_parent}/appimage-extract.log"
+
+rm -rf "${app_dir}" "${app_dir}.next" "${app_dir}.previous"
+(
+  cd "${app_parent}"
+  "./${app_name}" --appimage-extract >"${extract_log}" 2>&1
+)
+if [[ ! -d "${app_dir}/resources" ]]; then
+  echo "Linux AppImage extraction did not produce ${app_dir}/resources" >&2
+  tail -80 "${extract_log}" >&2 || true
+  exit 1
+fi
+chmod +x "${app_dir}/@aglit-aidesktop-app" 2>/dev/null || true
+chmod +x "${app_dir}/AppRun" 2>/dev/null || true
+EOF
+  REMOTE_APPDIR="${REMOTE_APP_PATH%/*}/squashfs-root"
+  REMOTE_APP_PATH="${REMOTE_APPDIR}/@aglit-aidesktop-app"
 else
   if [[ -n "${AGLIT_REMOTE_APP_PATH:-}" ]]; then
     REMOTE_APP_PATH="${AGLIT_REMOTE_APP_PATH}"
@@ -277,6 +304,72 @@ if [[ -z "${REMOTE_APPDIR}" ]]; then
       REMOTE_APP_PATH="${REMOTE_APPDIR}/AppRun"
     fi
   fi
+fi
+
+if [[ -n "${REMOTE_APPDIR}" ]]; then
+  ssh "${SSH_OPTS[@]}" -p "${SSH_PORT}" "${SSH_TARGET}" \
+    "$(remote_assign REMOTE_APPDIR "${REMOTE_APPDIR}")" \
+    "$(remote_assign REMOTE_APPIMAGE_PATH "${REMOTE_APPIMAGE_PATH}")" \
+    bash <<'EOF'
+set -euo pipefail
+
+required_root_files=(
+  resources.pak
+  snapshot_blob.bin
+  v8_context_snapshot.bin
+)
+missing=0
+for file_name in "${required_root_files[@]}"; do
+  if [[ ! -s "${REMOTE_APPDIR}/${file_name}" ]]; then
+    missing=1
+    break
+  fi
+done
+if [[ "${missing}" != "1" ]]; then
+  exit 0
+fi
+if [[ ! -x "${REMOTE_APPIMAGE_PATH}" ]]; then
+  echo "Linux AppDir is missing Electron root files, and AppImage repair source is unavailable: ${REMOTE_APPIMAGE_PATH}" >&2
+  exit 1
+fi
+
+repair_dir="$(mktemp -d /tmp/aglit-appimage-root-repair.XXXXXX)"
+trap 'rm -rf "${repair_dir}"' EXIT
+(
+  cd "${repair_dir}"
+  "${REMOTE_APPIMAGE_PATH}" --appimage-extract >/tmp/aglit-appimage-root-repair.log 2>&1
+)
+repair_root="${repair_dir}/squashfs-root"
+for file_name in \
+  resources.pak \
+  snapshot_blob.bin \
+  v8_context_snapshot.bin \
+  vk_swiftshader_icd.json \
+  libEGL.so \
+  libGLESv2.so \
+  libffmpeg.so \
+  libvk_swiftshader.so \
+  libvulkan.so.1 \
+  chrome_crashpad_handler \
+  chrome_100_percent.pak \
+  chrome_200_percent.pak \
+  icudtl.dat; do
+  if [[ -e "${repair_root}/${file_name}" ]]; then
+    cp -a "${repair_root}/${file_name}" "${REMOTE_APPDIR}/${file_name}"
+  fi
+done
+if [[ -d "${repair_root}/locales" ]]; then
+  rm -rf "${REMOTE_APPDIR}/locales"
+  cp -a "${repair_root}/locales" "${REMOTE_APPDIR}/locales"
+fi
+chmod +x "${REMOTE_APPDIR}/chrome_crashpad_handler" 2>/dev/null || true
+for file_name in "${required_root_files[@]}"; do
+  if [[ ! -s "${REMOTE_APPDIR}/${file_name}" ]]; then
+    echo "Linux AppDir repair did not restore required root file: ${file_name}" >&2
+    exit 1
+  fi
+done
+EOF
 fi
 
 if [[ -n "${MANAGED_PRIVATE_KEY_PATH}" ]]; then
