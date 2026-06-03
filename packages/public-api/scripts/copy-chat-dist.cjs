@@ -120,7 +120,7 @@ if (shouldBuildDesktopBundle) {
   }
 } else if (shouldSkipBuild) {
   console.log('[copy-chat-dist] Skipping desktop chat build (AGLIT_SKIP_DESKTOP_CHAT_BUILD=1)');
-  if (!existsSync(desktopDist) && publicDistIndex) {
+  if (!existsSync(desktopDist) && getPublicDistIndex()) {
     console.log('[copy-chat-dist] Reusing existing chat-dist bundle');
   }
 } else if (hasUsableDesktopBundle()) {
