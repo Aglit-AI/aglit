@@ -1196,14 +1196,7 @@ function AppShell({
       | {
           onDeepLinkNavigate?: (
             callback: (data: {
-              view:
-                | 'home'
-                | 'aglits'
-                | 'agents'
-                | 'tasks'
-                | 'chat'
-                | 'container'
-                | 'browser';
+              view: 'home' | 'aglits' | 'agents' | 'tasks' | 'chat' | 'container' | 'browser';
               sourceUrl?: string;
               searchQuery?: string;
               agentId?: string;
@@ -1447,7 +1440,14 @@ function AppShell({
           const isDesktopTool =
             (typeof resolvedToolId === 'string' && resolvedToolId.startsWith('p1_desktop')) ||
             (typeof toolName === 'string' && toolName.startsWith('p1_desktop'));
-          return isDesktopTool && execution.toolExecutionContext?.status === 'executing';
+          const suppressControlIndicator =
+            execution.toolExecutionContext?.suppressControlIndicator === true ||
+            execution.metadata?.suppressControlIndicator === true;
+          return (
+            isDesktopTool &&
+            !suppressControlIndicator &&
+            execution.toolExecutionContext?.status === 'executing'
+          );
         }
       )
     );

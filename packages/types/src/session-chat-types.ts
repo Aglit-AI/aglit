@@ -583,6 +583,8 @@ export interface ToolExecutionContext {
   status: ToolExecutionStatus;
   /** Tool source (mcp, first-party, etc.) */
   source?: string;
+  /** Suppress local visual control indicators for remote-surface tool calls. */
+  suppressControlIndicator?: boolean;
 }
 
 /**

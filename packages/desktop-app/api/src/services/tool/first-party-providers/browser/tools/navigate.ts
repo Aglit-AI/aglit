@@ -348,6 +348,8 @@ export class NavigateTool extends BaseBrowserTool {
       tabId,
       openInNewTab: shouldDefaultToOpenInNewTab,
       openInBackground,
+      suppressControlIndicator:
+        context?.suppressControlIndicator === true || context?.isRemoteSession === true,
     };
 
     try {

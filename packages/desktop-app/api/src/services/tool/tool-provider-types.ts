@@ -83,6 +83,8 @@ export type ToolExecutionContext = {
   source?: string;
   /** Whether this invocation originated from an authenticated remote session */
   isRemoteSession?: boolean;
+  /** Suppress local visual "Aglit is controlling" effects for remote-surface tool calls. */
+  suppressControlIndicator?: boolean;
   /** Request-scoped public API token forwarded from signed remote/public auth. */
   publicApiAccessToken?: string;
   /** Provider used for this session (e.g., 'claude', 'codex', 'gemini') */

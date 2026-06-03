@@ -204,6 +204,7 @@ export interface BrowserSecurityOptions {
   openInNewTab?: boolean; // For extension navigation: open a new tab instead of reusing active
   openInBackground?: boolean; // For extension open_tab/new-tab navigation: do not steal focus
   allowElectronRelaunchRecovery?: boolean; // For explicit window attaches, fail instead of relaunching the target app
+  suppressControlIndicator?: boolean; // Suppress local browser control indicator for remote-session tool use
 }
 
 export interface ElectronLogEntry {

@@ -298,7 +298,7 @@ function sanitizeViewAssetsResult(
         ? raw.hasMore
         : Boolean(
             (typeof raw.totalMatched === 'number' ? raw.totalMatched : sanitizedAssets.length) >
-              (typeof raw.offset === 'number' ? raw.offset : DEFAULT_OFFSET) + sanitizedAssets.length
+            (typeof raw.offset === 'number' ? raw.offset : DEFAULT_OFFSET) + sanitizedAssets.length
           ),
     searchQuery: clipText(raw.searchQuery, MAX_SEARCH_LENGTH),
     truncated: Boolean(raw.truncated),
@@ -826,6 +826,8 @@ export class ViewAssetsTool extends BaseBrowserTool {
       agentId,
       windowId,
       browserProfileId: args?.browserProfileId,
+      suppressControlIndicator:
+        context?.suppressControlIndicator === true || context?.isRemoteSession === true,
     });
     const resolvedWindowId = ensured.windowId ?? windowId;
     const requestedTabId = this.resolveRequestedTabIdentifier(args);
@@ -866,7 +868,8 @@ export class ViewAssetsTool extends BaseBrowserTool {
     const limit = Math.max(1, Math.min(requestedLimit, MAX_LIMIT));
     const requestedOffset = Number.isInteger(args.offset) ? Number(args.offset) : DEFAULT_OFFSET;
     const offset = Math.max(0, Math.min(requestedOffset, MAX_OFFSET));
-    const search = typeof args.search === 'string' ? args.search.trim().slice(0, MAX_SEARCH_LENGTH) : '';
+    const search =
+      typeof args.search === 'string' ? args.search.trim().slice(0, MAX_SEARCH_LENGTH) : '';
 
     const requestedTypes = Array.isArray(args.types)
       ? args.types
@@ -965,7 +968,9 @@ export class ViewAssetsTool extends BaseBrowserTool {
       return { result, sessionId, skipAutomaticCapture: true };
     }
 
-    const countsSummary = ASSET_TYPES.map(type => `${type}: ${safeResult.countsByType[type] || 0}`).join(', ');
+    const countsSummary = ASSET_TYPES.map(
+      type => `${type}: ${safeResult.countsByType[type] || 0}`
+    ).join(', ');
     const preview = safeResult.assets.slice(0, 8).map((asset, index) => {
       const dimensions =
         typeof asset.width === 'number' && typeof asset.height === 'number'

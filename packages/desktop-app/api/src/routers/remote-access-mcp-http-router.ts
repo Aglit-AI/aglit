@@ -866,6 +866,9 @@ export async function createRemoteAccessMCPHttpRouter(
                 id: `mcp:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
                 sessionId: executionSessionId, // 👈 session id visible to UI
                 agentId,
+                source: 'remote-session',
+                isRemoteSession: true,
+                suppressControlIndicator: true,
               });
 
               if (name === 'p1_system_start_session') {
@@ -919,6 +922,9 @@ export async function createRemoteAccessMCPHttpRouter(
                 id: `mcp:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
                 sessionId: executionSessionId, // 👈 session id for Recent Conversations panel
                 agentId,
+                source: 'remote-session',
+                isRemoteSession: true,
+                suppressControlIndicator: true,
               }
             );
 

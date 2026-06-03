@@ -1527,6 +1527,10 @@ function resolveIndicatorControllerName(message) {
   return 'Aglit';
 }
 
+function shouldSuppressBrowserActionIndicator(message) {
+  return message?.suppressControlIndicator === true || message?.suppress_control_indicator === true;
+}
+
 async function resolveIndicatorTabId(message) {
   const explicitTabId = normalizeTabId(message?.tabId);
   if (explicitTabId !== null) {
@@ -1592,6 +1596,9 @@ async function resetBrowserActionIndicators(exceptTabId = null) {
 async function withBrowserActionIndicator(message, handler) {
   const type = typeof message?.type === 'string' ? message.type : '';
   if (!shouldShowBrowserActionIndicator(type)) {
+    return await handler();
+  }
+  if (shouldSuppressBrowserActionIndicator(message)) {
     return await handler();
   }
 

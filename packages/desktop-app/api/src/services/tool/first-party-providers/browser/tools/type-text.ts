@@ -358,6 +358,8 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
       windowId,
       tabId: this.getTabId(args, context),
       browserProfileId: args?.browserProfileId,
+      suppressControlIndicator:
+        context?.suppressControlIndicator === true || context?.isRemoteSession === true,
     });
     const resolvedWindowId = ensured.windowId ?? windowId;
     const resolvedTabId = this.getTabId(args, context) ?? ensured.tabId;

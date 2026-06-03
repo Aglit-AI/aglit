@@ -544,12 +544,18 @@ export class DesktopProvider {
           : undefined;
       const shouldPreferContextPresentation =
         typeof context?.toolId === 'string' && context.toolId.trim().startsWith('custom_');
+      const suppressControlIndicator =
+        context?.suppressControlIndicator === true || context?.isRemoteSession === true;
       const appName =
         (shouldPreferContextPresentation ? contextDisplayName : undefined) ??
         pickString(metadata.appName, (metadata as any)?.applicationName, args?.appName) ??
         contextDisplayName;
       if (appName) {
         metadata.appName = appName;
+      }
+
+      if (suppressControlIndicator) {
+        metadata.suppressControlIndicator = true;
       }
 
       const windowTitle = pickString(

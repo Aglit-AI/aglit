@@ -1312,6 +1312,8 @@ export class BrowserProvider {
             typeof toolArgs.browserType === 'string'
               ? (toolArgs.browserType as 'chrome' | 'safari' | 'firefox' | 'edge')
               : undefined,
+          suppressControlIndicator:
+            context?.suppressControlIndicator === true || context?.isRemoteSession === true,
         });
         if (ensured.windowId && ensured.windowId !== resolvedBrowserId) {
           resolvedBrowserId = ensured.windowId;

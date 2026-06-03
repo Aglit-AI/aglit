@@ -501,6 +501,8 @@ export class QueryDomTool extends BaseBrowserTool {
       agentId,
       windowId,
       browserProfileId: args?.browserProfileId,
+      suppressControlIndicator:
+        context?.suppressControlIndicator === true || context?.isRemoteSession === true,
     });
     const resolvedWindowId = ensured.windowId ?? windowId;
     const requestedTabId = this.resolveRequestedTabIdentifier(args);
@@ -665,7 +667,9 @@ export class QueryDomTool extends BaseBrowserTool {
         windowId: resolvedWindowId,
         tabId: resolvedTabId,
         url: safeResult.url,
-        ...(resolveWebsiteHost(safeResult.url) ? { website: resolveWebsiteHost(safeResult.url) } : {}),
+        ...(resolveWebsiteHost(safeResult.url)
+          ? { website: resolveWebsiteHost(safeResult.url) }
+          : {}),
         title: safeResult.title,
         tabName: safeResult.title,
         ...(resolveWebsiteAppIcon(safeResult.url ?? activePage?.url)
