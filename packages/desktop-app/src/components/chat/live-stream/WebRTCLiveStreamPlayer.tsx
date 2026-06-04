@@ -25,8 +25,8 @@ import { GripVertical, Loader2, MousePointer2 } from 'lucide-react';
 
 import { detectMobileEmbed } from '../../../utils/mobileEmbed';
 import { LiveStreamWindowFooter } from './LiveStreamWindowFooter';
-import { shouldUseTinyLandscapeVisualStreamLayout } from './tinyLandscapeVisualStreamLayout';
 import type { LiveStreamWindowVariant } from './live-stream-props';
+import { shouldUseTinyLandscapeVisualStreamLayout } from './tinyLandscapeVisualStreamLayout';
 import type { VisualStreamType } from './useVisualStreamInteraction';
 import { resolveWebRtcLiveStreamRenderState } from './webRtcLiveStreamRenderState';
 
@@ -561,7 +561,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     hasFallbackFrame: Boolean(lastVisibleFrameSrc),
     hasConnectedRemoteVideoTrack,
     hasRenderableVideo,
-    allowLiveFrameFallback: true,
+    allowLiveFrameFallback: isPreview,
   });
   const shouldRefreshBackendFallbackFrame =
     shouldRefreshFallbackFrame &&
