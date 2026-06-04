@@ -830,7 +830,7 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
   useEffect(() => {
     let cancelled = false;
     const loadWorkspaceReferences = async () => {
-      if (!hasLoadedReferences && lastLoadedWorkspaceReferencesCache === null) {
+      if (lastLoadedWorkspaceReferencesCache === null) {
         setLoading(true);
       }
       try {
@@ -872,7 +872,6 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
     effectiveActiveAccess?.companyId,
     effectiveActiveAccess?.organizationId,
     effectiveActiveAccess?.teamId,
-    hasLoadedReferences,
     loadReferences,
     options?.forcedReferenceId,
     refreshAgents,

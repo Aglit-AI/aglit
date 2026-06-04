@@ -26,8 +26,8 @@ import {
 } from 'lucide-react';
 
 import { isRemoteAccessAuthReady } from '../config/api';
-import { getRemoteRuntime } from '../config/remote-runtime';
 import { matchRemoteRoute } from '../config/remote-route-paths';
+import { getRemoteRuntime } from '../config/remote-runtime';
 import { sseSubscriptionManager } from '../hooks/internal/sseSubscriptionManager';
 import { useActiveSessionsConnectionState } from '../hooks/useConnectionState';
 import { executeTool } from '../hooks/useToolsAPI';
@@ -1020,6 +1020,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     }
 
     clearRecentConversations();
+    useSessionStreamingStore.getState().clearAll();
     setRequestedLimit(RECENT_CONVERSATIONS_PAGE_SIZE);
     sseSubscriptionManager.forceReconnectForScopeChange();
     void fetchSummaries(RECENT_CONVERSATIONS_PAGE_SIZE, 0, { force: true });

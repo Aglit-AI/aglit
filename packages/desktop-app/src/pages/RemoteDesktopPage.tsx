@@ -221,9 +221,7 @@ export function RemoteDesktopPage() {
   const effectiveWorkspaceId = remoteScopeWorkspaceId?.trim() || routeWorkspaceId?.trim() || null;
   const effectiveDeviceId = remoteScopeDeviceId?.trim() || routeDeviceId?.trim() || null;
   const routeTargetSessionId = canonicalRemoteDeviceSurface ? querySessionId : routeSessionId;
-  const [sessionId, setSessionId] = useState<string | null>(
-    routeTargetSessionId
-  );
+  const [sessionId, setSessionId] = useState<string | null>(routeTargetSessionId);
   const {
     status: authStatus,
     error: authError,
@@ -569,7 +567,6 @@ export function RemoteDesktopPage() {
   );
   const shouldUseSurfaceFrame = isMobileEmbed;
 
-
   const hydrateDesktopStream = useCallback(
     async (targetSessionId: string, targetAgentId: string | null | undefined) => {
       const resolvedAgentId =
@@ -742,43 +739,31 @@ export function RemoteDesktopPage() {
       return null;
     }
 
-    if (sessionId || !canonicalRemoteDeviceSurface || querySessionId) {
-      return ensureSession();
+    if (chatPanelSessionId) {
+      return chatPanelSessionId;
     }
 
+    const chatAgentId = explicitAgentId ?? sessionInitializationAgentId ?? ROOT_AGENT_ID;
     const initResult = await runtimeAPI.initSession({
-      agentId: sessionInitializationAgentId || ROOT_AGENT_ID,
+      agentId: chatAgentId,
       ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
-      context: REMOTE_DESKTOP_SESSION_CONTEXT,
       focus: false,
+      userInitiated: true,
       remotelyInitiated: true,
     });
-    setSessionId(initResult.sessionId);
-    replaceRoute({
-      sessionId: null,
-      agentId: explicitAgentId ?? sessionInitializationAgentId ?? ROOT_AGENT_ID,
-      sessionInitAgentId: sessionInitializationAgentId ?? ROOT_AGENT_ID,
-      ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
-      view: 'computer',
-    });
+    setChatPanelSessionId(initResult.sessionId);
+    setChatPanelAgentId(chatAgentId);
     return initResult.sessionId;
   }, [
-    canonicalRemoteDeviceSurface,
+    chatPanelSessionId,
     effectiveWorkspaceId,
     ensureRemoteBrowserSession,
-    ensureSession,
     explicitAgentId,
-    querySessionId,
-    replaceRoute,
     sessionInitializationAgentId,
   ]);
 
   const handleOpenChat = useCallback(async () => {
-    const activeStreamSessionId =
-      typeof activeStream?.sessionId === 'string' && activeStream.sessionId.trim().length > 0
-        ? activeStream.sessionId.trim()
-        : null;
-    const chatSessionId = activeStreamSessionId ?? (await ensureChatSession());
+    const chatSessionId = await ensureChatSession();
     if (!chatSessionId) {
       return;
     }
@@ -797,7 +782,6 @@ export function RemoteDesktopPage() {
     );
   }, [
     activeStream?.agentId,
-    activeStream?.sessionId,
     effectiveWorkspaceId,
     ensureChatSession,
     explicitAgentId,
@@ -1428,8 +1412,8 @@ export function RemoteDesktopPage() {
     }
 
     if (activeStream) {
-      const resolvedChatPanelSessionId =
-        chatPanelSessionId ?? sessionId ?? activeStream.sessionId ?? null;
+      const streamOwnerSessionId = sessionId ?? activeStream.sessionId ?? null;
+      const resolvedChatPanelSessionId = chatPanelOpen ? chatPanelSessionId : streamOwnerSessionId;
       const resolvedChatPanelAgentId =
         chatPanelAgentId ?? explicitAgentId ?? sessionInitializationAgentId ?? ROOT_AGENT_ID;
       if (!resolvedChatPanelSessionId) {
@@ -1452,6 +1436,7 @@ export function RemoteDesktopPage() {
           workspaceId={effectiveWorkspaceId}
           deviceId={effectiveDeviceId}
           initialActiveStreamId={activeStream.streamId}
+          publicStreamSessionId={streamOwnerSessionId}
           allowSessionActions={true}
           useOverlayChrome={false}
           useCardChrome={false}

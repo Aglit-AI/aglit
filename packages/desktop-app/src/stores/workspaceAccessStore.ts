@@ -60,10 +60,7 @@ interface WorkspaceAccessState {
 }
 
 const sanitizePersistedAccess = (access: ActiveWorkspaceAccess): ActiveWorkspaceAccess => {
-  const {
-    bootstrapResources: _bootstrapResources,
-    ...rest
-  } = access;
+  const { bootstrapResources: _bootstrapResources, ...rest } = access;
   return rest;
 };
 
@@ -119,6 +116,14 @@ const persistAccess = (access: ActiveWorkspaceAccess | null) => {
   }
 };
 
+const accessPayloadSignature = (access: ActiveWorkspaceAccess | null): string => {
+  if (!access) {
+    return 'null';
+  }
+  const { activatedAt: _activatedAt, ...rest } = access;
+  return JSON.stringify(rest);
+};
+
 export const getPersistedWorkspaceAccess = (
   workspaceId?: string | null
 ): ActiveWorkspaceAccess | null => {
@@ -139,8 +144,7 @@ export const applyWorkspaceAccessPayload = (value: unknown): ActiveWorkspaceAcce
     return null;
   }
   const payload = value as WorkspaceAccessPayloadLike;
-  const workspaceId =
-    typeof payload.workspaceId === 'string' ? payload.workspaceId.trim() : '';
+  const workspaceId = typeof payload.workspaceId === 'string' ? payload.workspaceId.trim() : '';
   const slug = typeof payload.slug === 'string' ? payload.slug.trim() : '';
   if (!workspaceId || !slug) {
     useWorkspaceAccessStore.getState().clearActiveAccess();
@@ -169,6 +173,10 @@ export const applyWorkspaceAccessPayload = (value: unknown): ActiveWorkspaceAcce
     bootstrapResources: payload.bootstrapResources,
     activatedAt: Date.now(),
   };
+  const currentAccess = useWorkspaceAccessStore.getState().activeAccess;
+  if (accessPayloadSignature(currentAccess) === accessPayloadSignature(normalized)) {
+    return currentAccess;
+  }
   useWorkspaceAccessStore.getState().setActiveAccess(normalized);
   useSelectedWorkspaceStore.getState().setSelectedWorkspaceId(workspaceId, {
     selectionMode: 'manual',
@@ -179,11 +187,14 @@ export const applyWorkspaceAccessPayload = (value: unknown): ActiveWorkspaceAcce
 export const useWorkspaceAccessStore = create<WorkspaceAccessState>(set => ({
   activeAccess: readInitialAccess(),
   setActiveAccess: access =>
-    set(() => {
+    set(current => {
       const normalized: ActiveWorkspaceAccess = {
         ...access,
         activatedAt: access.activatedAt ?? Date.now(),
       };
+      if (accessPayloadSignature(current.activeAccess) === accessPayloadSignature(normalized)) {
+        return current;
+      }
       persistAccess(normalized);
       return { activeAccess: normalized };
     }),

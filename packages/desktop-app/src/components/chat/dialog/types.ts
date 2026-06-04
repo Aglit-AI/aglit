@@ -134,6 +134,12 @@ export type ChatDialogProps = {
    */
   initialActiveStreamId?: string | null;
   /**
+   * Session that owns the visible stream when it differs from the chat session.
+   * Used by remote desktop pages so hidden WebRTC stream sessions do not become
+   * the user-visible chat session.
+   */
+  publicStreamSessionId?: string | null;
+  /**
    * Controls whether the public/remote split layout shows the chat pane.
    * When false, the stream pane stays mounted full-screen so remote desktop
    * pages can reveal chat without recreating the WebRTC viewer.

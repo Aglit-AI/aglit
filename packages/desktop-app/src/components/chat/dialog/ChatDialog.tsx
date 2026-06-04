@@ -548,6 +548,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     wakeWords: wakeWordsProp,
     onModeChange,
     initialActiveStreamId = null,
+    publicStreamSessionId = null,
     publicChatPaneOpen = true,
     allowPublicStreamChatButton = false,
     voiceInputModeOverride,
@@ -3186,6 +3187,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     sessionIdForStreams,
   ]);
 
+  const streamOwnerSessionId = useMemo(
+    () => normalizeChatSessionId(publicStreamSessionId) ?? sessionIdForStreams,
+    [normalizeChatSessionId, publicStreamSessionId, sessionIdForStreams]
+  );
+
   const analyticsSessionId = useMemo(
     () => sessionIdForStreams ?? currentSession?.id ?? sessionId ?? initialSession?.id ?? null,
     [currentSession?.id, initialSession?.id, sessionId, sessionIdForStreams]
@@ -4950,7 +4956,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     handleOpenTerminal,
   } = useLiveStreamUI({
     initialActiveStreamId,
-    sessionId: sessionIdForStreams ?? sessionForTimeline.id ?? null,
+    sessionId: streamOwnerSessionId ?? sessionForTimeline.id ?? null,
     agentId: layoutAgentId,
     workspaceId,
     isOpen,
@@ -4958,7 +4964,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     orderedStreams,
     visualStreams,
     desktopStream,
-    sessionIdForStreams,
+    sessionIdForStreams: streamOwnerSessionId,
     timelineSessionId: sessionForTimeline.id,
     getStreamFromStore,
     isPublicLayout: enableInlineRemoteStreamLayout,

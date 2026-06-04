@@ -366,7 +366,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
     },
 
     clearAll: () => {
-      set({ endedSessions: {} });
+      set({ activeSessions: {}, endedSessions: {} });
     },
   }))
 );
@@ -439,6 +439,7 @@ const subscribeRemoteScopeChanges = () => {
       return;
     }
     previousSignature = nextSignature;
+    useSessionStreamingStore.getState().clearAll();
     sseSubscriptionManager.forceReconnectForScopeChange();
     sessionEventsManager.forceReconnectAllForScopeChange();
   });

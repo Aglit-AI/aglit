@@ -935,9 +935,9 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     requestedSessionId.trim().length > 0 &&
     !routeWorkspaceId;
   const workspaceReferenceId =
-    ((isCanonicalDeviceSurface || isConcreteChatSessionWithoutWorkspace) &&
-      detectMobileEmbed() &&
-      !routeWorkspaceId)
+    (isCanonicalDeviceSurface || isConcreteChatSessionWithoutWorkspace) &&
+    detectMobileEmbed() &&
+    !routeWorkspaceId
       ? null
       : (routeWorkspaceId ?? scopedWorkspaceIdFromAgent ?? remoteScopeWorkspaceId);
   const explicitRouteAgentId = normalizeExplicitNonRootAgentId(routeAgentId);
@@ -1603,11 +1603,12 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           resolvedWorkspaceId &&
           resolvedWorkspaceId !== workspaceReferenceId
         ) {
+          const routeTarget = resolveLiveRemoteRouteTarget(bootstrapRouteTarget);
           replaceRoute({
             deviceId: payloadDeviceId || effectiveDeviceId,
             workspaceId: resolvedWorkspaceId,
-            view: 'new-chat',
-            sessionId: null,
+            view: routeTarget.view,
+            sessionId: routeTarget.sessionId,
           });
         }
 

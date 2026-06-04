@@ -5613,11 +5613,12 @@ export function RemoteChatPage() {
                   handleMobileBack();
                   return;
                 }
-                if (window.history.length > 1) {
-                  window.history.back();
-                  return;
-                }
-                window.location.assign('/');
+                replaceRemoteRoute({
+                  view: 'new-chat',
+                  sessionId: null,
+                  agentId: null,
+                  sessionInitAgentId: null,
+                });
               }}
               className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-600/60 bg-slate-800 px-12 py-3 min-w-[160px] text-lg font-semibold text-slate-100 shadow-sm transition hover:border-slate-500 hover:bg-slate-700"
             >
