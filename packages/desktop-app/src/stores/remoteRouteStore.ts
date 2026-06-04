@@ -121,6 +121,29 @@ const normalizeWorkspaceId = (value: unknown): string | null => {
   return trimString(localReferenceMatch?.[1]) || trimmed;
 };
 
+const normalizeQueryRouteView = (value: unknown): RemoteRouteView | null => {
+  const normalized = trimString(value)?.toLowerCase() ?? null;
+  if (!normalized) {
+    return null;
+  }
+  if (normalized === 'computer' || normalized === 'desktop') {
+    return 'computer';
+  }
+  if (normalized === 'terminal' || normalized === 'container') {
+    return 'terminal';
+  }
+  if (normalized === 'home') {
+    return 'home';
+  }
+  if (normalized === 'chat') {
+    return 'chat';
+  }
+  if (normalized === 'new-chat') {
+    return 'new-chat';
+  }
+  return null;
+};
+
 const normalizeRemoteRouteState = (nextState: RemoteRouteSnapshot): RemoteRouteSnapshot => {
   if (
     nextState.deviceId &&
@@ -160,11 +183,20 @@ export const parseRemoteRouteFromWindow = (): RemoteRouteSnapshot => {
   const url = new URL(window.location.href);
   const routeState = matchRemoteRoute(url.pathname);
   const queryWorkspaceId = normalizeWorkspaceId(url.searchParams.get('workspaceId'));
+  const queryDeviceId = trimString(url.searchParams.get('deviceId'));
+  const querySessionId =
+    trimString(url.searchParams.get('sessionId')) ?? trimString(url.searchParams.get('session'));
+  const queryView =
+    normalizeQueryRouteView(url.searchParams.get('surface')) ??
+    normalizeQueryRouteView(url.searchParams.get('page')) ??
+    normalizeQueryRouteView(url.searchParams.get('view'));
+  const isQueryRemoteAccessRoute =
+    !routeState.matched && url.pathname.replace(/\/+$/, '') === '/remote-access';
   return normalizeRemoteRouteState({
-    deviceId: routeState.deviceId,
+    deviceId: routeState.deviceId ?? (isQueryRemoteAccessRoute ? queryDeviceId : null),
     workspaceId: routeState.workspaceId ?? queryWorkspaceId,
-    view: routeState.page,
-    sessionId: routeState.sessionId,
+    view: isQueryRemoteAccessRoute && queryView ? queryView : routeState.page,
+    sessionId: routeState.sessionId ?? (isQueryRemoteAccessRoute ? querySessionId : null),
     mode: url.searchParams.get('mode')?.trim().toLowerCase() === 'voice' ? 'voice' : 'text',
     agentId: null,
     sessionInitAgentId: null,
