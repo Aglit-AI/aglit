@@ -5,6 +5,7 @@
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
   "scripts": {
+    "dev:lean-vm": "bash scripts/dev/lean-vm.sh",
     "deploy:desktop:managed": "pnpm --filter @aglit-ai/desktop-app run deploy:managed",
     "deploy:desktop:managed:fast": "pnpm --filter @aglit-ai/desktop-app run deploy:managed:fast",
     "deploy:desktop:managed:fast:canary": "pnpm --filter @aglit-ai/desktop-app run deploy:managed:fast -- --tags canary",

@@ -9,19 +9,61 @@ function Resolve-RealCodex {
     throw "AGLIT_REAL_CODEX does not exist: $env:AGLIT_REAL_CODEX"
   }
 
-  $candidates = @(
+  $candidatePatterns = @(
+    (Join-Path $env:USERPROFILE '.aglit-ai\codex-cli\codex.cmd'),
+    (Join-Path $env:USERPROFILE '.aglit-ai\codex-cli\codex.ps1'),
     (Join-Path $env:APPDATA 'npm\codex.cmd'),
     (Join-Path $env:APPDATA 'npm\codex.ps1'),
-    'C:\Program Files\nodejs\codex.cmd'
+    'C:\Program Files\nodejs\codex.cmd',
+    (Join-Path $env:USERPROFILE 'Apps\Aglit AI Prod\resources\app.asar.unpacked\node_modules\@openai\codex\bin\codex.js'),
+    (Join-Path $env:USERPROFILE 'Apps\Aglit AI Prod\resources\app\node_modules\@openai\codex\bin\codex.js'),
+    (Join-Path $env:USERPROFILE 'Apps\Aglit AI Prod\resources\app.asar.unpacked\node_modules\@openai\codex-win32-*\vendor\*\codex\codex.exe'),
+    (Join-Path $env:USERPROFILE 'Apps\Aglit AI Prod\resources\app.asar.unpacked\node_modules\@openai\codex-win32-*\vendor\*\bin\codex.exe'),
+    (Join-Path $env:USERPROFILE 'Apps\Aglit AI Prod\resources\app\node_modules\@openai\codex-win32-*\vendor\*\codex\codex.exe'),
+    (Join-Path $env:USERPROFILE 'Apps\Aglit AI Prod\resources\app\node_modules\@openai\codex-win32-*\vendor\*\bin\codex.exe')
   )
 
-  foreach ($candidate in $candidates) {
+  foreach ($candidate in $candidatePatterns) {
+    $matches = @(Resolve-Path -Path $candidate -ErrorAction SilentlyContinue)
+    foreach ($match in $matches) {
+      if ($match.Path -and (Test-Path -LiteralPath $match.Path)) {
+        return $match.Path
+      }
+    }
     if (Test-Path -LiteralPath $candidate) {
       return $candidate
     }
   }
 
   throw 'Could not find the real Codex binary. Set AGLIT_REAL_CODEX to the npm Codex shim path.'
+}
+
+function Resolve-Node {
+  $candidates = New-Object System.Collections.Generic.List[string]
+  if ($env:USERPROFILE) {
+    $candidates.Add((Join-Path $env:USERPROFILE '.aglit-ai\node\node.exe')) | Out-Null
+  }
+  if ($env:ProgramFiles) {
+    $candidates.Add((Join-Path $env:ProgramFiles 'nodejs\node.exe')) | Out-Null
+  }
+  if (${env:ProgramFiles(x86)}) {
+    $candidates.Add((Join-Path ${env:ProgramFiles(x86)} 'nodejs\node.exe')) | Out-Null
+  }
+  $candidates.Add('node') | Out-Null
+
+  foreach ($candidate in $candidates) {
+    if ([string]::IsNullOrWhiteSpace($candidate)) {
+      continue
+    }
+    if ($candidate -eq 'node') {
+      return $candidate
+    }
+    if (Test-Path -LiteralPath $candidate) {
+      return $candidate
+    }
+  }
+
+  return 'node'
 }
 
 function Resolve-SignedProxy {
@@ -63,6 +105,7 @@ function Test-ProxyHealth {
 
 $realCodex = Resolve-RealCodex
 $signedProxy = Resolve-SignedProxy
+$nodeBin = Resolve-Node
 $proxyHost = if ($env:AGLIT_CODEX_SIGNED_PROXY_HOST) { $env:AGLIT_CODEX_SIGNED_PROXY_HOST } else { '127.0.0.1' }
 $proxyPort = if ($env:AGLIT_CODEX_SIGNED_PROXY_PORT) { $env:AGLIT_CODEX_SIGNED_PROXY_PORT } else { '49281' }
 $proxyBaseUrl = "http://${proxyHost}:${proxyPort}/v1"
@@ -76,7 +119,7 @@ if ($env:AGLIT_CODEX_WRAPPER_DEBUG -eq '1') {
 }
 
 if (-not (Test-ProxyHealth -HealthUrl $proxyHealthUrl)) {
-  Start-Process -FilePath 'node' -ArgumentList @($signedProxy) -WindowStyle Hidden | Out-Null
+  Start-Process -FilePath $nodeBin -ArgumentList @($signedProxy) -WindowStyle Hidden | Out-Null
 
   $ready = $false
   for ($i = 0; $i -lt 20; $i++) {
@@ -104,5 +147,9 @@ $configArgs = @(
   '-c', 'model_providers.aglit.requires_openai_auth=false'
 )
 
-& $realCodex @configArgs @args
+if ([IO.Path]::GetExtension($realCodex) -ieq '.js') {
+  & $nodeBin $realCodex @configArgs @args
+} else {
+  & $realCodex @configArgs @args
+}
 exit $LASTEXITCODE

@@ -11,6 +11,9 @@ param(
   [string]$ManagedWorkspaceIds = '',
   [string]$ManagedDevicePrivateKeyBase64 = '',
   [string]$ManagedDeviceAccountsBase64 = '',
+  [string]$CodexProxyWrapperPs1Base64 = '',
+  [string]$CodexSignedProxyJsBase64 = '',
+  [string]$CodexSetupConfigPath = '',
   [switch]$UnpackedRuntimeOnly,
   [int]$LaunchWaitSeconds = 45,
   [int]$GuestHealthWaitSeconds = 60
@@ -18,6 +21,24 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $script:ManagedInstallStartedAt = Get-Date
+
+if (
+  (-not [string]::IsNullOrWhiteSpace($CodexSetupConfigPath)) -and
+  (Test-Path -LiteralPath $CodexSetupConfigPath) -and
+  ([string]::IsNullOrWhiteSpace($CodexProxyWrapperPs1Base64) -or [string]::IsNullOrWhiteSpace($CodexSignedProxyJsBase64))
+) {
+  try {
+    $codexSetupConfig = Get-Content -LiteralPath $CodexSetupConfigPath -Raw | ConvertFrom-Json
+    if ([string]::IsNullOrWhiteSpace($CodexProxyWrapperPs1Base64)) {
+      $CodexProxyWrapperPs1Base64 = [string]$codexSetupConfig.codexProxyWrapperPs1Base64
+    }
+    if ([string]::IsNullOrWhiteSpace($CodexSignedProxyJsBase64)) {
+      $CodexSignedProxyJsBase64 = [string]$codexSetupConfig.codexSignedProxyJsBase64
+    }
+  } catch {
+    Write-Warning "Unable to read Codex setup payload from ${CodexSetupConfigPath}: $($_.Exception.Message)"
+  }
+}
 
 function Write-ManagedInstallTiming {
   param(
@@ -698,6 +719,8 @@ $guestInstallPayloadJson = [ordered]@{
   managedWorkspaceIds = $ManagedWorkspaceIds
   managedDevicePrivateKeyBase64 = $ManagedDevicePrivateKeyBase64
   managedDeviceAccountsBase64 = $ManagedDeviceAccountsBase64
+  codexProxyWrapperPs1Base64 = $CodexProxyWrapperPs1Base64
+  codexSignedProxyJsBase64 = $CodexSignedProxyJsBase64
   hostUtcIso = $hostUtcIsoForLaunch
   launchWaitSeconds = $LaunchWaitSeconds
   guestHealthWaitSeconds = $GuestHealthWaitSeconds
@@ -755,6 +778,8 @@ try {
   $managedWorkspaceIds = [string]$payload.managedWorkspaceIds
   $managedDevicePrivateKeyBase64 = [string]$payload.managedDevicePrivateKeyBase64
   $managedDeviceAccountsBase64 = [string]$payload.managedDeviceAccountsBase64
+  $codexProxyWrapperPs1Base64 = [string]$payload.codexProxyWrapperPs1Base64
+  $codexSignedProxyJsBase64 = [string]$payload.codexSignedProxyJsBase64
   $hostUtcIso = [string]$payload.hostUtcIso
   $resultPath = [string]$payload.resultPath
   $guestInstallStartedAt = Get-Date
@@ -857,6 +882,105 @@ try {
     $existingSystemSettings | ConvertTo-Json -Depth 50 | Set-Content -LiteralPath $systemSettingsPath -Encoding UTF8
   }
   Add-GuestTiming -Name 'write-managed-identity-settings' -StartedAt $guestStepStartedAt
+
+  $guestStepStartedAt = Get-Date
+  if (
+    -not [string]::IsNullOrWhiteSpace($managedDevicePrivateKeyBase64) -and
+    -not [string]::IsNullOrWhiteSpace($codexProxyWrapperPs1Base64) -and
+    -not [string]::IsNullOrWhiteSpace($codexSignedProxyJsBase64)
+  ) {
+    $codexConfigRoot = Join-Path $runtimeProfileRoot '.aglit-ai'
+    $codexBinRoot = Join-Path $codexConfigRoot 'bin'
+    $codexHome = Join-Path $runtimeProfileRoot '.codex'
+    New-Item -ItemType Directory -Path $codexBinRoot, $codexHome -Force | Out-Null
+
+    $codexWrapperPath = Join-Path $codexBinRoot 'codex-proxy-wrapper.ps1'
+    $codexProxyPath = Join-Path $codexBinRoot 'aglit-codex-signed-proxy.js'
+    $codexShimPath = Join-Path $codexBinRoot 'codex.cmd'
+    $codexRealShimPath = Join-Path $codexBinRoot 'codex-real.cmd'
+    $codexSecretsPath = Join-Path $codexConfigRoot 'codex-proxy-secrets.env'
+    $codexPointerPath = Join-Path $codexConfigRoot 'codex-proxy.env'
+    $codexConfigPath = Join-Path $codexHome 'config.toml'
+
+    [System.IO.File]::WriteAllBytes($codexWrapperPath, [System.Convert]::FromBase64String($codexProxyWrapperPs1Base64))
+    [System.IO.File]::WriteAllBytes($codexProxyPath, [System.Convert]::FromBase64String($codexSignedProxyJsBase64))
+
+    $nativeCodex = @(
+      Get-ChildItem -LiteralPath (Join-Path $appRuntimeRoot 'node_modules') -Recurse -Filter 'codex.exe' -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.FullName -match '\\node_modules\\@openai\\codex-win32-[^\\]+\\vendor\\' } |
+        Select-Object -First 1
+    )[0]
+    $codexJs = Join-Path $appRuntimeRoot 'node_modules\@openai\codex\bin\codex.js'
+    if ($null -ne $nativeCodex -and -not [string]::IsNullOrWhiteSpace([string]$nativeCodex.FullName)) {
+      $realShim = @"
+@echo off
+"$($nativeCodex.FullName)" %*
+"@
+      Set-Content -LiteralPath $codexRealShimPath -Value $realShim -Encoding ASCII
+    } elseif (Test-Path -LiteralPath $codexJs) {
+      $realShim = @"
+@echo off
+node "$codexJs" %*
+"@
+      Set-Content -LiteralPath $codexRealShimPath -Value $realShim -Encoding ASCII
+    }
+
+    $shim = @"
+@echo off
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$codexWrapperPath" %*
+"@
+    Set-Content -LiteralPath $codexShimPath -Value $shim -Encoding ASCII
+
+    $workspaceId = ''
+    if (-not [string]::IsNullOrWhiteSpace($managedWorkspaceIds)) {
+      $workspaceId = @($managedWorkspaceIds -split ',' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -First 1)[0]
+    }
+    $codexSecrets = @(
+      '# Durable local Codex proxy secrets imported by managed Windows install.',
+      "AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY=$managedDevicePrivateKeyBase64",
+      'MODEL_WORKER_BASE_URL=https://models.aglit.ai',
+      "AGLIT_MANAGED_DEVICE_ID=$managedDeviceId",
+      "AGLIT_REMOTE_ACCESS_DEVICE_ID=$managedDeviceId",
+      "AGLIT_CODEX_SIGNED_PROXY_DEVICE_ID=$managedDeviceId",
+      "AGLIT_CODEX_SIGNED_PROXY_DEVICE_HOST=$env:COMPUTERNAME",
+      'AGLIT_CODEX_SIGNED_PROXY_USER_EMAIL=managed-codex@aglit.ai',
+      'AGLIT_CODEX_SIGNED_PROXY_COMPANY_ID=aglit.ai',
+      'AGLIT_CODEX_SIGNED_PROXY_COMPANY_TIER=business',
+      "AGLIT_CODEX_SIGNED_PROXY_WORKSPACE_ID=$workspaceId"
+    )
+    Set-Content -LiteralPath $codexSecretsPath -Value $codexSecrets -Encoding ASCII
+    Set-Content -LiteralPath $codexPointerPath -Value @(
+      '# Durable local pointer used by the Aglit Codex signed proxy helper.',
+      "AGLIT_CODEX_SIGNED_PROXY_ENV_FILE=$codexSecretsPath"
+    ) -Encoding ASCII
+    $codexConfig = @"
+model_provider = "aglit"
+
+[model_providers.aglit]
+name = "Aglit"
+base_url = "http://127.0.0.1:49281/v1"
+wire_api = "responses"
+env_key = "AGLIT_PROXY_DUMMY_TOKEN"
+requires_openai_auth = false
+"@
+    Set-Content -LiteralPath $codexConfigPath -Value $codexConfig -Encoding ASCII
+
+    $currentUserPath = [Environment]::GetEnvironmentVariable('PATH', 'User')
+    $pathParts = @()
+    if (-not [string]::IsNullOrWhiteSpace($currentUserPath)) {
+      $pathParts = @($currentUserPath -split ';' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    }
+    if (-not ($pathParts | Where-Object { $_ -ieq $codexBinRoot })) {
+      [Environment]::SetEnvironmentVariable('PATH', ((@($codexBinRoot) + $pathParts) -join ';'), 'User')
+    }
+    [Environment]::SetEnvironmentVariable('AGLIT_CODEX_SIGNED_PROXY_BIN', $codexProxyPath, 'User')
+    [Environment]::SetEnvironmentVariable('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy', 'User')
+    if (Test-Path -LiteralPath $codexRealShimPath) {
+      [Environment]::SetEnvironmentVariable('AGLIT_REAL_CODEX', $codexRealShimPath, 'User')
+    }
+  }
+  Add-GuestTiming -Name 'install-codex-proxy-wrapper' -StartedAt $guestStepStartedAt
+
   function Remove-DirectoryRobust {
     param(
       [string]$Path

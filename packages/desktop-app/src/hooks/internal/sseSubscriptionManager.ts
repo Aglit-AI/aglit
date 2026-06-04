@@ -1,5 +1,9 @@
 /* eslint-disable max-lines */
-import { ActiveSessionSnapshot, createToolPresentation, SessionPausedAction, } from '@aglit-ai/types';
+import {
+  ActiveSessionSnapshot,
+  createToolPresentation,
+  SessionPausedAction,
+} from '@aglit-ai/types';
 
 import { runtimeAPI, type RuntimeEncryptedPayloadEnvelope } from '../../api/runtime-api';
 import { clearRemoteSessionToken, setRemoteSessionId } from '../../config/api';
@@ -837,16 +841,17 @@ class SSESubscriptionManager {
           }
 
           buffer += decoder.decode(value, { stream: true });
-          const segments = buffer.split('\n\n');
+          const segments = buffer.split(/\r?\n\r?\n/);
           buffer = segments.pop() || '';
 
           for (const segment of segments) {
-            const trimmed = segment.trim();
-            if (!trimmed.startsWith('data: ')) {
-              continue;
-            }
-
-            const payload = trimmed.slice(6);
+            const payload = segment
+              .split(/\r?\n/)
+              .map(line => line.trim())
+              .filter(line => line.startsWith('data:'))
+              .map(line => line.slice(5).trimStart())
+              .join('\n')
+              .trim();
             if (!payload) {
               continue;
             }

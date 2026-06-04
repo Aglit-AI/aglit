@@ -191,7 +191,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
   const iconSize = useCompactSizing ? 'h-9 w-9' : 'h-10 w-10';
   const iconRounding = 'rounded-xl';
   const headerPadding = compactMobilePublicHeader
-    ? 'px-2 py-1.5'
+    ? 'px-1.5 py-1'
     : isWindowed
       ? 'px-3 py-2'
       : 'px-4 py-2.5';
@@ -199,7 +199,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
   const stackSpacing = 'space-y-0';
   const showBackButton = isPublicChat && typeof onBack === 'function';
   const headerContentGap = compactMobilePublicHeader
-    ? 'gap-1.5'
+    ? 'gap-1'
     : useCompactSizing
       ? showBackButton
         ? 'gap-2'
@@ -212,7 +212,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
   // Add safe area padding for phone island/notch on public chat
   const safeAreaClass = isPublicChat
     ? compactMobilePublicHeader
-      ? 'pt-[max(env(safe-area-inset-top),0.35rem)] pl-[max(env(safe-area-inset-left),0.5rem)] pr-[max(env(safe-area-inset-right),0.5rem)]'
+      ? 'pt-[max(env(safe-area-inset-top),0.25rem)] pl-[max(env(safe-area-inset-left),0.25rem)] pr-[max(env(safe-area-inset-right),0.25rem)]'
       : 'pt-[max(env(safe-area-inset-top),0.75rem)] pl-[max(env(safe-area-inset-left),1.25rem)] pr-[max(env(safe-area-inset-right),1.25rem)]'
     : '';
   const headerBackgroundClass = 'chat-dialog-header-theme';
@@ -377,7 +377,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
             <button
               type="button"
               onClick={onBack!}
-              className={`${compactMobilePublicHeader ? 'h-9 w-8' : 'h-10 w-10'} inline-flex flex-shrink-0 items-center justify-center text-3xl leading-none text-white drop-shadow-[0_1px_2px_rgba(2,6,23,0.72)] transition hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/80`}
+              className={`${compactMobilePublicHeader ? 'h-8 w-7' : 'h-10 w-10'} inline-flex flex-shrink-0 items-center justify-center text-3xl leading-none text-white drop-shadow-[0_1px_2px_rgba(2,6,23,0.72)] transition hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/80`}
               aria-label={t('chatHeader.goBack')}
               style={noDrag}
             >

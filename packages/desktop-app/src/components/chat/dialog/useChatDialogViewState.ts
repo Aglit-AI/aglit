@@ -225,6 +225,13 @@ export const useChatDialogViewState = ({
   const isSendingRef = useRef(false);
   const forkHydratedRef = useRef(false);
 
+  useEffect(() => {
+    initialMessageRef.current = initialMessage || '';
+    if (!autoLaunch) {
+      autoLaunchTriggeredRef.current = false;
+    }
+  }, [autoLaunch, initialMessage]);
+
   const [hydratingSession, setHydratingSession] = useState(false);
   const [stopLatchActive, setStopLatchActive] = useState(false);
   const stopLatchTimerRef = useRef<number | null>(null);

@@ -3,7 +3,18 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RuntimeApiEndpoint } from '@aglit-ai/types';
 
 import {
-  getApiUrl, getRemoteDeviceId, getRemoteWorkspaceIdFromLocation, getPublicChatAuthSessionId, getPublicRuntimeApiKey, getPublicChatSessionOwnerToken, getRemoteSessionClientId, getRemoteSessionToken, getRemoteUserAuthHeaders, isRemoteChatPagePath, isRemoteUserChat, } from '../../../config/api';
+  getApiUrl,
+  getRemoteDeviceId,
+  getRemoteWorkspaceIdFromLocation,
+  getPublicChatAuthSessionId,
+  getPublicRuntimeApiKey,
+  getPublicChatSessionOwnerToken,
+  getRemoteSessionClientId,
+  getRemoteSessionToken,
+  getRemoteUserAuthHeaders,
+  isRemoteChatPagePath,
+  isRemoteUserChat,
+} from '../../../config/api';
 import { runtimeAPI, type RuntimeEncryptedPayloadEnvelope } from '../../../api/runtime-api';
 import { buildRemoteWorkspaceAuthQuery } from '../../../utils/remoteWorkspaceAuthParams';
 import { ENABLE_SESSION_DEBUG_LOGS } from '../../../utils/debugFlags';
@@ -38,6 +49,13 @@ const INITIAL_RECONNECT_DELAY_MS = 500;
 const MAX_RECONNECT_DELAY_MS = 5000;
 const TERMINAL_CONTENT_VARIANT = 'full' as const;
 const REMOTE_TERMINAL_DEBUG_KEY = '__AGLIT_REMOTE_TERMINAL_DEBUG__';
+const TERMINAL_INPUT_BATCH_DELAY_MS = 12;
+const TERMINAL_INPUT_MAX_BATCH_LENGTH = 4096;
+const shouldFlushTerminalInputImmediately = (data: string): boolean =>
+  Array.from(data).some(char => {
+    const code = char.charCodeAt(0);
+    return code < 32 || code === 127;
+  });
 
 const getNow = (): number => {
   if (typeof performance !== 'undefined' && typeof performance.now === 'function') {
@@ -266,8 +284,11 @@ export function useTerminalStream({
   const streamConnectStartedAtRef = useRef<number | null>(null);
   const reconnectAttemptRef = useRef(0);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const inputSendQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const pendingInputBufferRef = useRef('');
+  const pendingInputFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const inputSendInFlightRef = useRef(false);
   const inputSendSequenceRef = useRef(0);
+  const inputDispatchSequenceRef = useRef(0);
   const isRemoteTerminalSurface = metadataRecord?.surface === 'remote-device-terminal';
 
   // Connect to terminal SSE stream
@@ -329,19 +350,14 @@ export function useTerminalStream({
         `/terminal/sessions/${encodeURIComponent(resolvedTerminalSessionId)}/stream`
       );
       const query = new URLSearchParams();
-      if (isPublicRemoteTerminalSurface()) {
-        const remoteWorkspaceQuery = buildRemoteWorkspaceAuthQuery({
-          workspaceId: getRemoteWorkspaceIdFromLocation(),
-          deviceId: getRemoteDeviceId(),
-        });
-        for (const [key, value] of Object.entries(remoteWorkspaceQuery)) {
-          query.set(key, value);
-        }
+      const remoteTerminalQuery = buildRemoteTerminalQuery(sessionId, resolvedAgentId);
+      for (const [key, value] of Object.entries(remoteTerminalQuery)) {
+        query.set(key, value);
       }
-      if (sessionId) {
+      if (sessionId && !query.has('sessionId')) {
         query.set('sessionId', sessionId);
       }
-      if (resolvedAgentId) {
+      if (resolvedAgentId && !query.has('agentId')) {
         query.set('agentId', resolvedAgentId);
       }
       const separator = baseUrl.includes('?') ? '&' : '?';
@@ -390,7 +406,10 @@ export function useTerminalStream({
               }
               headers['X-Aglit-Encrypted'] = '1';
             } catch (signingError) {
-              console.warn('[useTerminalStream] Failed to prepare signed SSE request:', signingError);
+              console.warn(
+                '[useTerminalStream] Failed to prepare signed SSE request:',
+                signingError
+              );
               if (typeof window !== 'undefined') {
                 window.dispatchEvent(
                   new CustomEvent('remoteSessionAuthRequired', {
@@ -668,6 +687,96 @@ export function useTerminalStream({
   // but this endpoint has been removed. Terminal user input is now tracked via the terminal session
   // tool execution metadata only.
 
+  const clearPendingInputFlushTimer = useCallback(() => {
+    if (pendingInputFlushTimerRef.current !== null) {
+      clearTimeout(pendingInputFlushTimerRef.current);
+      pendingInputFlushTimerRef.current = null;
+    }
+  }, []);
+
+  const flushPendingTerminalInput = useCallback(() => {
+    clearPendingInputFlushTimer();
+    if (inputSendInFlightRef.current || !resolvedTerminalSessionId) {
+      return;
+    }
+
+    const input = pendingInputBufferRef.current;
+    if (!input) {
+      return;
+    }
+
+    pendingInputBufferRef.current = '';
+    inputSendInFlightRef.current = true;
+    const dispatchSequence = inputDispatchSequenceRef.current + 1;
+    inputDispatchSequenceRef.current = dispatchSequence;
+    const attempt = {
+      hasData: true,
+      ...summarizeTerminalInputForDebug(input),
+      sequence: dispatchSequence,
+      terminalSessionId: resolvedTerminalSessionId,
+      sessionId: sessionId?.trim() || null,
+      at: Date.now(),
+      batched: true,
+    };
+
+    if (isRemoteTerminalSurface) {
+      updateRemoteTerminalDebug({
+        lastInputDispatching: attempt,
+        pendingInputBufferLength: pendingInputBufferRef.current.length,
+      });
+    }
+
+    void runtimeAPI
+      .requestEndpoint(RuntimeApiEndpoint.SEND_TERMINAL_INPUT_PUBLIC, {
+        input: {
+          windowId: resolvedTerminalSessionId,
+          input,
+          ...buildRemoteTerminalQuery(sessionId, resolvedAgentId),
+        },
+      })
+      .then(() => {
+        if (isRemoteTerminalSurface) {
+          updateRemoteTerminalDebug({
+            lastInputSent: attempt,
+            pendingInputBufferLength: pendingInputBufferRef.current.length,
+          });
+        }
+      })
+      .catch((error: unknown) => {
+        if (isRemoteTerminalSurface) {
+          updateRemoteTerminalDebug({
+            lastInputError: {
+              ...attempt,
+              message: error instanceof Error ? error.message : String(error),
+            },
+          });
+        }
+        console.warn('[TerminalStream] Failed to send terminal input:', error);
+      })
+      .finally(() => {
+        inputSendInFlightRef.current = false;
+        if (pendingInputBufferRef.current.length > 0) {
+          pendingInputFlushTimerRef.current = setTimeout(() => {
+            flushPendingTerminalInput();
+          }, 0);
+        }
+      });
+  }, [
+    clearPendingInputFlushTimer,
+    isRemoteTerminalSurface,
+    resolvedTerminalSessionId,
+    sessionId,
+    resolvedAgentId,
+  ]);
+
+  useEffect(
+    () => () => {
+      clearPendingInputFlushTimer();
+      pendingInputBufferRef.current = '';
+    },
+    [clearPendingInputFlushTimer]
+  );
+
   const sendInput = useCallback(
     (data: string) => {
       const sequence = inputSendSequenceRef.current + 1;
@@ -697,43 +806,38 @@ export function useTerminalStream({
         return;
       }
 
-      const previousQueue = inputSendQueueRef.current.catch(() => undefined);
-      const nextQueue = previousQueue
-        .then(async () => {
-          if (isRemoteTerminalSurface) {
-            updateRemoteTerminalDebug({
-              lastInputDispatching: attempt,
-            });
-          }
-          await runtimeAPI.requestEndpoint(RuntimeApiEndpoint.SEND_TERMINAL_INPUT_PUBLIC, {
-            input: {
-              windowId: resolvedTerminalSessionId,
-              input: data,
-              ...buildRemoteTerminalQuery(sessionId, resolvedAgentId),
-            },
-          });
-        })
-        .then(() => {
-          if (isRemoteTerminalSurface) {
-            updateRemoteTerminalDebug({
-              lastInputSent: attempt,
-            });
-          }
-        })
-        .catch((error: unknown) => {
-          if (isRemoteTerminalSurface) {
-            updateRemoteTerminalDebug({
-              lastInputError: {
-                ...attempt,
-                message: error instanceof Error ? error.message : String(error),
-              },
-            });
-          }
-          console.warn('[TerminalStream] Failed to send terminal input:', error);
+      pendingInputBufferRef.current += data;
+      const pendingInputBufferLength = pendingInputBufferRef.current.length;
+      if (isRemoteTerminalSurface) {
+        updateRemoteTerminalDebug({
+          lastInputQueued: {
+            ...attempt,
+            pendingInputBufferLength,
+            inputInFlight: inputSendInFlightRef.current,
+          },
+          pendingInputBufferLength,
         });
-      inputSendQueueRef.current = nextQueue.then(() => undefined, () => undefined);
+      }
+
+      if (inputSendInFlightRef.current) {
+        return;
+      }
+
+      const shouldFlushImmediately =
+        shouldFlushTerminalInputImmediately(data) ||
+        pendingInputBufferLength >= TERMINAL_INPUT_MAX_BATCH_LENGTH;
+      if (shouldFlushImmediately) {
+        flushPendingTerminalInput();
+        return;
+      }
+
+      if (pendingInputFlushTimerRef.current === null) {
+        pendingInputFlushTimerRef.current = setTimeout(() => {
+          flushPendingTerminalInput();
+        }, TERMINAL_INPUT_BATCH_DELAY_MS);
+      }
     },
-    [isRemoteTerminalSurface, resolvedTerminalSessionId, sessionId, resolvedAgentId]
+    [flushPendingTerminalInput, isRemoteTerminalSurface, resolvedTerminalSessionId, sessionId]
   );
 
   const resize = useCallback(
@@ -763,8 +867,8 @@ export function useTerminalStream({
     switch (status) {
       case 'connecting':
       case 'live':
-        return 'running';
       case 'replay':
+        return 'running';
       case 'ended':
         return 'ended';
       case 'error':

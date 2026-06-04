@@ -119,7 +119,15 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
     };
     terminalSessionRef.current = descriptor;
     return descriptor;
-  }, [agentId, allowSessionActions, ensureSessionId, executeTool, resolvedSessionId, t, workspaceId]);
+  }, [
+    agentId,
+    allowSessionActions,
+    ensureSessionId,
+    executeTool,
+    resolvedSessionId,
+    t,
+    workspaceId,
+  ]);
 
   const handleTerminalStatusChange = useCallback((status: TerminalStreamStatus) => {
     setTerminalStatus(status);
@@ -145,7 +153,7 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
   if (embedded) {
     return (
       <div className="h-full min-h-0 w-full overflow-hidden bg-slate-950">
-        <div className="h-full min-h-0">
+        <div className="h-full min-h-0 pt-[max(env(safe-area-inset-top),0.75rem)]">
           <InteractiveTerminal
             key={`remote-terminal-${terminalLaunchKey}`}
             launchTerminal={launchTerminal}
@@ -210,7 +218,7 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
           >
             <X className="h-4 w-4" />
           </button>
-          <div className="h-full min-h-0">
+          <div className="h-full min-h-0 pt-[max(env(safe-area-inset-top),0.75rem)]">
             <InteractiveTerminal
               key={`remote-terminal-${terminalLaunchKey}`}
               launchTerminal={launchTerminal}

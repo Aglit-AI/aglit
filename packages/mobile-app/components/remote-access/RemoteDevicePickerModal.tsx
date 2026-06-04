@@ -13,9 +13,9 @@ import {
 
 import { ChevronRight, WifiOff, X } from 'lucide-react-native';
 
+import { isRemoteDesktopDeviceUnavailable } from '../../remote-access/deviceSessionSelection';
 import { MobileAppModal } from '../common/MobileAppModal';
 import { DevicePlatformBrandIcon } from '../icons/DevicePlatformBrandIcon';
-import { isRemoteDesktopDeviceUnavailable } from '../../remote-access/deviceSessionSelection';
 
 const DEVICE_SWIPE_ACTION_WIDTH = 86;
 
@@ -111,9 +111,18 @@ const formatDeviceHardwareLine = (device: RemoteDevicePickerEntry): string | nul
   return parts.length > 0 ? parts.join(' • ') : null;
 };
 
-type DeviceScopeSectionKey = 'company' | 'organization' | 'team' | 'personal';
+type DeviceScopeSectionKey = 'demo' | 'company' | 'organization' | 'team' | 'personal';
 
 const getDeviceScopeSectionKey = (device: RemoteDevicePickerEntry): DeviceScopeSectionKey => {
+  const normalizedName = device.deviceName.trim().toLowerCase();
+  if (
+    normalizedName === 'demo mac' ||
+    normalizedName === 'demo windows' ||
+    normalizedName === 'demo linux' ||
+    normalizedName.startsWith('demo ')
+  ) {
+    return 'demo';
+  }
   if (device.scopeType === 'team' || device.teamId) {
     return 'team';
   }
@@ -159,8 +168,7 @@ const DeviceSwipeRow = ({
   const [isOpen, setIsOpen] = useState(false);
   const isPersonalDevice =
     device.registrationType === 'personal' || (!device.registrationType && device.shared !== true);
-  const isSwipeEnabled =
-    !!allowSwipe && !!onDelete && isPersonalDevice && !isSelectionInProgress;
+  const isSwipeEnabled = !!allowSwipe && !!onDelete && isPersonalDevice && !isSelectionInProgress;
   const isRowDisabled = !!isDeleting || !!isSelectionInProgress;
 
   const animateTo = useCallback(
@@ -255,10 +263,7 @@ const DeviceSwipeRow = ({
         {...(isSwipeEnabled ? panResponder.panHandlers : {})}
       >
         <TouchableOpacity
-          style={[
-            styles.devicePickerItem,
-            isRowDisabled && styles.devicePickerItemDisabled,
-          ]}
+          style={[styles.devicePickerItem, isRowDisabled && styles.devicePickerItemDisabled]}
           onPress={handlePress}
           disabled={isRowDisabled}
         >
@@ -389,6 +394,7 @@ export function RemoteDevicePickerModal({
   const allowDelete = mode === 'switch';
   const deviceSections = useMemo(() => {
     const sections = [
+      { key: 'demo', label: 'Demo' },
       { key: 'company', label: 'Company' },
       { key: 'organization', label: 'Org' },
       { key: 'team', label: 'Team ID' },

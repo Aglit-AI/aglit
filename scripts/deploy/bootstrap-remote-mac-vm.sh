@@ -42,6 +42,10 @@ VM_DISK_SIZE_GB="${AGLIT_MANAGED_MAC_VM_DISK_SIZE_GB:-200}"
 SOURCE_APP="${AGLIT_MANAGED_MAC_SOURCE_APP:-$ROOT_DIR/release/mac-arm64/Aglit AI.app}"
 SKIP_APP_INSTALL=0
 
+shell_quote() {
+  printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --host-id)
@@ -205,12 +209,21 @@ echo "CPU: ${VM_CPU_COUNT:-unchanged}"
 echo "Disk size: ${VM_DISK_SIZE_GB:-unchanged} GiB"
 echo "Host transport: ssh"
 
+CODEX_SETUP_TAR_REMOTE="/tmp/aglit-codex-proxy-setup-$$.tar"
+echo "Uploading Codex proxy setup bundle to host..."
+COPYFILE_DISABLE=1 tar -C "$ROOT_DIR" -cf - \
+  scripts/install/install-codex-proxy-wrapper.sh \
+  scripts/tools/codex-proxy-wrapper.zsh \
+  scripts/tools/aglit-codex-signed-proxy.js \
+  packages/model-proxy-service/package.json | ssh "$TAILSCALE_HOST" "cat > $(shell_quote "$CODEX_SETUP_TAR_REMOTE")"
+
 remote_env_cmd="$(
-  printf 'PATH="$HOME/.local/bin:$PATH" HOST_BOOTSTRAP_GUEST_TARGETS_B64=%q HOST_BOOTSTRAP_VM_DISPLAY=%q HOST_BOOTSTRAP_VM_CPU_COUNT=%q HOST_BOOTSTRAP_VM_DISK_SIZE_GB=%q python3 -' \
+  printf 'PATH="$HOME/.local/bin:$PATH" HOST_BOOTSTRAP_GUEST_TARGETS_B64=%q HOST_BOOTSTRAP_VM_DISPLAY=%q HOST_BOOTSTRAP_VM_CPU_COUNT=%q HOST_BOOTSTRAP_VM_DISK_SIZE_GB=%q HOST_BOOTSTRAP_CODEX_SETUP_TAR_PATH=%q python3 -' \
     "$GUEST_TARGETS_B64" \
     "$VM_DISPLAY" \
     "$VM_CPU_COUNT" \
-    "$VM_DISK_SIZE_GB"
+    "$VM_DISK_SIZE_GB" \
+    "$CODEX_SETUP_TAR_REMOTE"
 )"
 
 ssh "$TAILSCALE_HOST" "$remote_env_cmd" <<'PY'
@@ -229,6 +242,7 @@ guest_targets = json.loads(
 vm_display = os.environ.get('HOST_BOOTSTRAP_VM_DISPLAY', '1280x800px').strip()
 vm_cpu_count = os.environ.get('HOST_BOOTSTRAP_VM_CPU_COUNT', 'auto').strip()
 vm_disk_size_gb = os.environ.get('HOST_BOOTSTRAP_VM_DISK_SIZE_GB', '200').strip()
+codex_setup_tar_path = os.environ.get('HOST_BOOTSTRAP_CODEX_SETUP_TAR_PATH', '').strip()
 
 if not guest_targets:
     raise SystemExit('No managed Mac guest targets resolved for bootstrap.')
@@ -248,10 +262,12 @@ def find_tart_binary():
 
 tart = find_tart_binary()
 
-def run(cmd, *, input_text=None, timeout=None, check=True):
+def run(cmd, *, input_text=None, input_bytes=None, timeout=None, check=True):
+    if input_text is not None and input_bytes is not None:
+        raise RuntimeError('run received both input_text and input_bytes')
     result = subprocess.run(
         cmd,
-        input=None if input_text is None else input_text.encode('utf-8'),
+        input=input_bytes if input_bytes is not None else (None if input_text is None else input_text.encode('utf-8')),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         timeout=timeout,
@@ -328,6 +344,15 @@ def ensure_vm_disk_size(vm_name):
 
 def tart_shell(vm_name, script, *, timeout=None, check=True):
     return run([tart, 'exec', vm_name, '/bin/sh', '-lc', script], timeout=timeout, check=check)
+
+def tart_shell_input(vm_name, script, input_text=None, input_bytes=None, *, timeout=None, check=True):
+    return run(
+        [tart, 'exec', vm_name, '/bin/sh', '-lc', script],
+        input_text=input_text,
+        input_bytes=input_bytes,
+        timeout=timeout,
+        check=check,
+    )
 
 def open_tart_host_ui():
     if sys.platform != 'darwin':
@@ -497,6 +522,60 @@ uid="$(id -u)"
 launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || true
 launchctl bootstrap "gui/$uid" "$plist" || launchctl load -w "$plist" || true
 launchctl kickstart -k "gui/$uid/$label" >/dev/null 2>&1 || true
+/usr/bin/python3 <<'READABILITY_PY'
+import os
+import plistlib
+import subprocess
+from pathlib import Path
+
+prefs_dir = Path.home() / "Library" / "Preferences"
+prefs_dir.mkdir(parents=True, exist_ok=True)
+
+def load_plist(domain):
+    path = prefs_dir / f"{domain}.plist"
+    if not path.exists():
+        return path, {}
+    try:
+        with path.open("rb") as handle:
+            loaded = plistlib.load(handle)
+        return path, loaded if isinstance(loaded, dict) else {}
+    except Exception:
+        return path, {}
+
+def save_plist(path, payload):
+    with path.open("wb") as handle:
+        plistlib.dump(payload, handle, sort_keys=True)
+
+finder_path, finder = load_plist("com.apple.finder")
+desktop = finder.setdefault("DesktopViewSettings", {})
+if not isinstance(desktop, dict):
+    desktop = {}
+    finder["DesktopViewSettings"] = desktop
+icon_view = desktop.setdefault("IconViewSettings", {})
+if not isinstance(icon_view, dict):
+    icon_view = {}
+    desktop["IconViewSettings"] = icon_view
+icon_view.update({
+    "iconSize": 96.0,
+    "gridSpacing": 80.0,
+    "labelOnBottom": True,
+    "textSize": 14.0,
+})
+save_plist(finder_path, finder)
+
+global_path, global_prefs = load_plist(".GlobalPreferences")
+global_prefs["NSTableViewDefaultSizeMode"] = 3
+save_plist(global_path, global_prefs)
+
+dock_path, dock = load_plist("com.apple.dock")
+dock["tilesize"] = 48.0
+save_plist(dock_path, dock)
+
+for process_name in ("cfprefsd", "Finder", "Dock"):
+    subprocess.run(["/usr/bin/killall", process_name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+
+print("Applied managed macOS readability defaults: Finder desktop icons 96px, labels 14pt, table rows large, Dock 48px.")
+READABILITY_PY
 tmp_policy_script="$(mktemp /tmp/aglit-chrome-file-policy.XXXXXX.py)"
 cat >"$tmp_policy_script" <<'POLICY_PY'
 import json
@@ -572,6 +651,59 @@ rm -f "$tmp_policy_script"
 ''',
         timeout=30,
     )
+
+def install_guest_codex_proxy(target):
+    vm_name = target.get('vmName')
+    device_id = target.get('deviceId') or ''
+    identity = target.get('deviceIdentity') if isinstance(target.get('deviceIdentity'), dict) else {}
+    private_key_base64 = (identity.get('privateKeyBase64') or '').strip()
+    if not device_id or not private_key_base64:
+        print(f'  codex proxy setup skipped for {vm_name}: missing registry identity material')
+        return
+    if not codex_setup_tar_path or not os.path.exists(codex_setup_tar_path):
+        raise RuntimeError(f'Missing Codex proxy setup bundle on host: {codex_setup_tar_path}')
+
+    with open(codex_setup_tar_path, 'rb') as handle:
+        setup_tar = handle.read()
+    tart_shell(
+        vm_name,
+        'rm -rf "$HOME/.aglit-ai/codex-proxy-setup" && mkdir -p "$HOME/.aglit-ai/codex-proxy-setup"',
+        timeout=20,
+    )
+    tart_shell_input(
+        vm_name,
+        'tar -C "$HOME/.aglit-ai/codex-proxy-setup" -xf -',
+        input_bytes=setup_tar,
+        timeout=60,
+    )
+    workspace_ids = target.get('managedWorkspaceIds') if isinstance(target.get('managedWorkspaceIds'), list) else []
+    workspace_id = next((str(value).strip() for value in workspace_ids if str(value).strip()), '')
+    env_content = '\n'.join([
+        f'AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY={private_key_base64}',
+        'MODEL_WORKER_BASE_URL=https://models.aglit.ai',
+        f'AGLIT_MANAGED_DEVICE_ID={device_id}',
+        f'AGLIT_REMOTE_ACCESS_DEVICE_ID={device_id}',
+        f'AGLIT_CODEX_SIGNED_PROXY_DEVICE_ID={device_id}',
+        'AGLIT_CODEX_SIGNED_PROXY_USER_EMAIL=managed-codex@aglit.ai',
+        'AGLIT_CODEX_SIGNED_PROXY_COMPANY_ID=aglit.ai',
+        'AGLIT_CODEX_SIGNED_PROXY_COMPANY_TIER=business',
+        f'AGLIT_CODEX_SIGNED_PROXY_WORKSPACE_ID={workspace_id}',
+        '',
+    ])
+    tart_shell_input(
+        vm_name,
+        '''
+set -e
+mkdir -p "$HOME/.aglit-ai"
+env_file="$HOME/.aglit-ai/codex-proxy-managed.env"
+cat > "$env_file"
+chmod 600 "$env_file"
+AGLIT_CODEX_SIGNED_PROXY_ENV_FILE="$env_file" "$HOME/.aglit-ai/codex-proxy-setup/scripts/install/install-codex-proxy-wrapper.sh"
+''',
+        input_text=env_content,
+        timeout=180,
+    )
+    print(f'  codex proxy wrapper installed for {vm_name}')
 
 def verify_guest_identity(target):
     vm_name = target.get('vmName')
@@ -672,6 +804,7 @@ for target in guest_targets:
     sync_vm_guest_time(vm_name)
     ensure_guest_display_capture_ready(vm_name)
     bootstrap_guest_policy(vm_name)
+    install_guest_codex_proxy(target)
     verify_guest_identity(target)
     verify_guest_runtime_state(target)
     print(f'Bootstrapped {device_name} [{vm_name}].')

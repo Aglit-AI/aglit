@@ -117,6 +117,27 @@ Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -ScriptBlock {
   powercfg /change monitor-timeout-dc 0 | Out-Null
   powercfg /hibernate off | Out-Null
   try {
+    $desktopKey = 'HKCU:\Control Panel\Desktop'
+    New-Item -Path $desktopKey -Force | Out-Null
+    New-ItemProperty -Path $desktopKey -Name 'Win8DpiScaling' -PropertyType DWord -Value 1 -Force | Out-Null
+    New-ItemProperty -Path $desktopKey -Name 'LogPixels' -PropertyType DWord -Value 120 -Force | Out-Null
+    New-ItemProperty -Path $desktopKey -Name 'AppliedDPI' -PropertyType DWord -Value 120 -Force | Out-Null
+
+    $accessibilityKey = 'HKCU:\Software\Microsoft\Accessibility'
+    New-Item -Path $accessibilityKey -Force | Out-Null
+    New-ItemProperty -Path $accessibilityKey -Name 'TextScaleFactor' -PropertyType DWord -Value 115 -Force | Out-Null
+
+    $desktopIconKey = 'HKCU:\Software\Microsoft\Windows\Shell\Bags\1\Desktop'
+    New-Item -Path $desktopIconKey -Force | Out-Null
+    New-ItemProperty -Path $desktopIconKey -Name 'IconSize' -PropertyType DWord -Value 48 -Force | Out-Null
+    New-ItemProperty -Path $desktopIconKey -Name 'Mode' -PropertyType DWord -Value 1 -Force | Out-Null
+    New-ItemProperty -Path $desktopIconKey -Name 'LogicalViewMode' -PropertyType DWord -Value 3 -Force | Out-Null
+
+    & rundll32.exe user32.dll,UpdatePerUserSystemParameters 1, True | Out-Null
+  } catch {
+    Write-Warning "Unable to apply managed Windows readability defaults: $($_.Exception.Message)"
+  }
+  try {
     $partition = Get-Partition -DriveLetter C -ErrorAction Stop
     $supportedSize = Get-PartitionSupportedSize -DriveLetter C -ErrorAction Stop
     if ($supportedSize.SizeMax -gt $partition.Size) {

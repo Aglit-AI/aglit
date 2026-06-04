@@ -58,7 +58,8 @@ const POINTER_MOVE_THROTTLE_MS = 8;
 const TWO_FINGER_PINCH_DISTANCE_THRESHOLD_PX = 12;
 const TWO_FINGER_SCROLL_THRESHOLD_PX = 6;
 const TOUCH_DRAG_THRESHOLD_PX = 8;
-const KEYBOARD_TYPE_BATCH_DELAY_MS = 80;
+const TOUCH_HOLD_DRAG_DELAY_MS = 320;
+const KEYBOARD_TYPE_BATCH_DELAY_MS = 16;
 
 const shouldLogInputDebug = (): boolean =>
   typeof window !== 'undefined' &&
@@ -1989,6 +1990,11 @@ export const useWebRtcLiveStreamInteractions = ({
 
       if (event.touches.length >= 2) {
         clearPendingTouchTap();
+        if (touchDragHoldTimerRef.current != null) {
+          window.clearTimeout(touchDragHoldTimerRef.current);
+          touchDragHoldTimerRef.current = null;
+        }
+        touchDragStartRef.current = null;
         const [firstTouch, secondTouch] = Array.from(event.touches);
         if (!firstTouch || !secondTouch) {
           return;
@@ -2024,6 +2030,48 @@ export const useWebRtcLiveStreamInteractions = ({
       if (trackpadTouchStartTimerRef.current != null) {
         window.clearTimeout(trackpadTouchStartTimerRef.current);
       }
+      if (touchDragHoldTimerRef.current != null) {
+        window.clearTimeout(touchDragHoldTimerRef.current);
+        touchDragHoldTimerRef.current = null;
+      }
+      touchDragStartRef.current = null;
+      const coords = convertToVideoCoordinates(firstTouch.clientX, firstTouch.clientY);
+      const { target, coordinateSystem } = resolveInteractionPoints(coords);
+      if (target) {
+        touchDragStartRef.current = {
+          x: target.x,
+          y: target.y,
+          coordinateSystem,
+          clientX: firstTouch.clientX,
+          clientY: firstTouch.clientY,
+          active: false,
+        };
+        touchDragHoldTimerRef.current = window.setTimeout(() => {
+          touchDragHoldTimerRef.current = null;
+          const dragStart = touchDragStartRef.current;
+          const currentInteraction = interactionRef.current;
+          if (!dragStart || dragStart.active || !currentInteraction.isReady) {
+            return;
+          }
+          dragStart.active = true;
+          activeTouchGestureRef.current = {
+            kind: 'tap',
+            startX: dragStart.clientX,
+            startY: dragStart.clientY,
+            moved: true,
+          };
+          updateLocalCursorOverlay(dragStart.clientX, dragStart.clientY, {
+            visible: true,
+            pressed: true,
+          });
+          void currentInteraction.mouseDown({
+            x: dragStart.x,
+            y: dragStart.y,
+            clickType: 'left',
+            coordinateSystem: dragStart.coordinateSystem,
+          });
+        }, TOUCH_HOLD_DRAG_DELAY_MS);
+      }
       updateLocalCursorOverlay(firstTouch.clientX, firstTouch.clientY, {
         visible: true,
         pressed: false,
@@ -2031,9 +2079,11 @@ export const useWebRtcLiveStreamInteractions = ({
     },
     [
       clearPendingTouchTap,
+      convertToVideoCoordinates,
       interaction.isReady,
       interactiveContainerRef,
       isInteractive,
+      resolveInteractionPoints,
       updateLocalCursorOverlay,
     ]
   );
@@ -2130,6 +2180,44 @@ export const useWebRtcLiveStreamInteractions = ({
       if (!firstTouch) {
         return;
       }
+      const pendingTouchDrag = touchDragStartRef.current;
+      if (pendingTouchDrag?.active) {
+        const coords = convertToVideoCoordinates(firstTouch.clientX, firstTouch.clientY);
+        const { target, coordinateSystem } = resolveInteractionPoints(coords);
+        if (target) {
+          updateLocalCursorOverlay(firstTouch.clientX, firstTouch.clientY, {
+            visible: true,
+            pressed: true,
+          });
+          void interaction.mouseDrag({
+            x: target.x,
+            y: target.y,
+            clickType: 'left',
+            coordinateSystem,
+          });
+        }
+        activeTouchGestureRef.current = {
+          kind: 'tap',
+          startX: firstTouch.clientX,
+          startY: firstTouch.clientY,
+          moved: true,
+        };
+        event.preventDefault();
+        return;
+      }
+      if (
+        pendingTouchDrag &&
+        Math.hypot(
+          firstTouch.clientX - pendingTouchDrag.clientX,
+          firstTouch.clientY - pendingTouchDrag.clientY
+        ) > TOUCH_DRAG_THRESHOLD_PX
+      ) {
+        if (touchDragHoldTimerRef.current != null) {
+          window.clearTimeout(touchDragHoldTimerRef.current);
+          touchDragHoldTimerRef.current = null;
+        }
+        touchDragStartRef.current = null;
+      }
       const movement = Math.hypot(
         firstTouch.clientX - activeGesture.startX,
         firstTouch.clientY - activeGesture.startY
@@ -2147,23 +2235,6 @@ export const useWebRtcLiveStreamInteractions = ({
         event.preventDefault();
         return;
       }
-      if (touchDragStartRef.current) {
-        if (
-          !touchDragStartRef.current.active &&
-          Math.hypot(
-            firstTouch.clientX - touchDragStartRef.current.clientX,
-            firstTouch.clientY - touchDragStartRef.current.clientY
-          ) > TOUCH_DRAG_THRESHOLD_PX
-        ) {
-          if (touchDragHoldTimerRef.current != null) {
-            window.clearTimeout(touchDragHoldTimerRef.current);
-            touchDragHoldTimerRef.current = null;
-          }
-          touchDragStartRef.current = null;
-        } else if (touchDragStartRef.current.active) {
-          event.preventDefault();
-        }
-      }
     },
     [
       convertToVideoCoordinates,
@@ -2172,6 +2243,7 @@ export const useWebRtcLiveStreamInteractions = ({
       moveTrackpadCursor,
       resolveInteractionPoints,
       setClampedPanOffset,
+      updateLocalCursorOverlay,
       updateZoom,
     ]
   );
@@ -2195,6 +2267,28 @@ export const useWebRtcLiveStreamInteractions = ({
       if (touchDragHoldTimerRef.current != null) {
         window.clearTimeout(touchDragHoldTimerRef.current);
         touchDragHoldTimerRef.current = null;
+      }
+
+      const touch = event.changedTouches[0] ?? event.touches[0];
+      if (touch && touchDragStartRef.current?.active) {
+        const coords = convertToVideoCoordinates(touch.clientX, touch.clientY);
+        const { target, coordinateSystem } = resolveInteractionPoints(coords);
+        if (target) {
+          void interaction.mouseUp({
+            x: target.x,
+            y: target.y,
+            clickType: 'left',
+            coordinateSystem,
+          });
+        }
+        updateLocalCursorOverlay(touch.clientX, touch.clientY, {
+          visible: true,
+          pressed: false,
+        });
+        activeTouchGestureRef.current = null;
+        touchDragStartRef.current = null;
+        event.preventDefault();
+        return;
       }
 
       if (event.touches.length >= 2) {
@@ -2240,7 +2334,6 @@ export const useWebRtcLiveStreamInteractions = ({
         return;
       }
 
-      const touch = event.changedTouches[0] ?? event.touches[0];
       if (activeGesture.kind === 'tap') {
         if (!activeGesture.moved) {
           const tapClientX = touch?.clientX ?? activeGesture.startX;
@@ -2275,20 +2368,6 @@ export const useWebRtcLiveStreamInteractions = ({
         return;
       }
 
-      if (touch && touchDragStartRef.current?.active) {
-        const coords = convertToVideoCoordinates(touch.clientX, touch.clientY);
-        const { target } = resolveInteractionPoints(coords);
-        if (target) {
-          void interaction.drag({
-            fromX: touchDragStartRef.current.x,
-            fromY: touchDragStartRef.current.y,
-            toX: target.x,
-            toY: target.y,
-            coordinateSystem: touchDragStartRef.current.coordinateSystem,
-          });
-        }
-        touchDragStartRef.current = null;
-      }
       activeTouchGestureRef.current = null;
       touchDragStartRef.current = null;
       event.preventDefault();

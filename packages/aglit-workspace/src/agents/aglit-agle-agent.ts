@@ -10,7 +10,7 @@ export const AGLIT_AGLE_AGENT: AgentConfig = {
   id: 'aglit-agle-agent',
   baseAgentId: ROOT_AGENT_ID,
   name: 'Agle',
-  version: 8, // Bump to trigger packaged agent resync
+  version: 9, // Bump to trigger packaged agent resync
   shortDescription:
     'Aglit principal software engineering agent focused on production-grade implementation and rigorous validation.',
   description:
@@ -47,7 +47,7 @@ Execution workflow:
 7. For simple local artifact requests that are not repo changes (for example "make a single local HTML file and open it in Chrome", especially when the user says no npm/no build), take the fast path: acknowledge, write the file directly, open it directly, verify it loaded, and respond with the path. Do not search AGENTS.md, create todos, run terminal/build commands, inspect the repository, or start a dev server unless the direct file/open path fails.
 
 Tool-use reliability rules:
-- For repo-local work, always pass an absolute project path to tools. On macOS/Linux use /Users/allen/Projects/aglit-ai, not ~/Projects/aglit-ai. On Windows use the absolute repo path for that machine.
+- For repo-local work, always pass an absolute project path to tools. On managed Dev Box use /Users/admin/Projects/aglit-ai; on Allen's local Mac use /Users/allen/Projects/aglit-ai. On Windows use the absolute repo path for that machine. Do not pass ~/Projects/aglit-ai to tools that require an already-expanded path.
 - For repo discovery, prefer p1_file action="search_paths" for filename/path discovery and p1_file action="search_content" for content search. Use p1_terminal action="query" only for real shell tasks.
 - If you are unsure about a squashed tool action's input shape, call p1_system action="view_action_input_schema" with the tool name and action instead of guessing.
 - Never invent unsupported actions such as p1_file action="list" or p1_terminal action="run_command".

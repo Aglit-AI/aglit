@@ -2,7 +2,7 @@ import { useCallback, useRef } from 'react';
 
 import type { SessionConversation } from '@aglit-ai/types';
 import { normalizeProviderInput } from '@aglit-ai/types';
-import { getRuntimeAPI, runtimeAPI } from '../../../api/runtime-api';
+import { getRuntimeAPI } from '../../../api/runtime-api';
 import { getPublicChatAuthSessionId } from '../../../config/api';
 import { getRemoteRuntime } from '../../../config/remote-runtime';
 import { p1_chatTools } from '../../../generated/tool-client';
@@ -765,10 +765,23 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
       let init: { success?: boolean; sessionId?: string; prewarmed?: boolean };
 
       if (isRemoteChat) {
-        init = await runtimeAPI.initSession({
-          agentId,
-          context: normalizedSessionContext ?? undefined,
-          userInitiated: true,
+        const sessionProvider =
+          normalizeProviderInput(resolvedAgent?.providerSettings?.chatProvider) ?? 'claude';
+        const sessionModel = resolvedAgent?.providerSettings?.chatModel;
+        const initPath = sessionApiConfig?.buildInitSessionPath?.(agentId, sessionProvider);
+        if (!initPath) {
+          return null;
+        }
+        init = await typedApi.call<{ success?: boolean; sessionId?: string; prewarmed?: boolean }>({
+          method: 'POST',
+          path: initPath,
+          body: {
+            agentId,
+            provider: sessionProvider,
+            ...(sessionModel ? { model: sessionModel } : {}),
+            ...(normalizedSessionContext ? { context: normalizedSessionContext } : {}),
+            userInitiated: true,
+          },
         });
       } else {
         init = await typedApi.post(

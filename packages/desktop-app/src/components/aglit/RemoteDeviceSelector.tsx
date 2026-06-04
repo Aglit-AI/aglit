@@ -44,7 +44,7 @@ interface RemoteDeviceSelectorProps {
   onChange: (deviceId: string) => void;
 }
 
-type DeviceScopeSectionKey = 'company' | 'organization' | 'team' | 'personal';
+type DeviceScopeSectionKey = 'demo' | 'company' | 'organization' | 'team' | 'personal';
 
 type DeviceScopeSection = {
   key: DeviceScopeSectionKey;
@@ -53,6 +53,15 @@ type DeviceScopeSection = {
 };
 
 const getDeviceScopeSectionKey = (device: RemoteHeaderDeviceOption): DeviceScopeSectionKey => {
+  const normalizedName = device.deviceName.trim().toLowerCase();
+  if (
+    normalizedName === 'demo mac' ||
+    normalizedName === 'demo windows' ||
+    normalizedName === 'demo linux' ||
+    normalizedName.startsWith('demo ')
+  ) {
+    return 'demo';
+  }
   if (device.scopeType === 'team' || device.teamId) {
     return 'team';
   }
@@ -235,6 +244,7 @@ export function RemoteDeviceSelector({
 
   const deviceSections = useMemo<DeviceScopeSection[]>(() => {
     const definitions: Array<Pick<DeviceScopeSection, 'key' | 'label'>> = [
+      { key: 'demo', label: 'Demo' },
       { key: 'company', label: 'Company' },
       { key: 'organization', label: 'Org' },
       { key: 'team', label: 'Team ID' },

@@ -522,6 +522,58 @@ rm -f $host_managed_account_path_q
 "
 fi
 
+if [[ -n "$MANAGED_PRIVATE_KEY_B64" ]]; then
+  echo "Installing managed Linux Codex proxy wrapper inside guest..."
+  codex_setup_tar="${HOST_PROJECT_DIR%/}/artifacts/aglit-codex-proxy-setup.tar"
+  codex_setup_tar_q="$(shell_quote "$codex_setup_tar")"
+  managed_private_key_b64_q="$(shell_quote "$MANAGED_PRIVATE_KEY_B64")"
+  managed_device_id_q="$(shell_quote "$MANAGED_DEVICE_ID")"
+  managed_device_name_q="$(shell_quote "$MANAGED_DEVICE_NAME")"
+  managed_workspace_ids_q="$(shell_quote "$MANAGED_WORKSPACE_IDS")"
+  COPYFILE_DISABLE=1 tar -C "$ROOT_DIR" -cf - \
+    scripts/install/install-codex-proxy-wrapper.sh \
+    scripts/tools/codex-proxy-wrapper.zsh \
+    scripts/tools/aglit-codex-signed-proxy.js \
+    packages/model-proxy-service/package.json | run_host_shell "
+set -e
+mkdir -p $host_delta_dir_q
+cat > $codex_setup_tar_q
+"
+  run_host_shell "
+set -e
+cd $host_project_q
+scp -i $host_guest_key_path_q -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout='$SSH_CONNECT_TIMEOUT' -o ConnectionAttempts=1 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 -P '$SSH_PORT' $codex_setup_tar_q aglit@127.0.0.1:/tmp/aglit-codex-proxy-setup.tar
+ssh -i $host_guest_key_path_q -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout='$SSH_CONNECT_TIMEOUT' -o ConnectionAttempts=1 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 -p '$SSH_PORT' aglit@127.0.0.1 \
+  AGLIT_MANAGED_CODEX_DEVICE_ID=$managed_device_id_q \
+  AGLIT_MANAGED_CODEX_DEVICE_NAME=$managed_device_name_q \
+  AGLIT_MANAGED_CODEX_WORKSPACE_IDS=$managed_workspace_ids_q \
+  AGLIT_MANAGED_CODEX_PRIVATE_KEY_B64=$managed_private_key_b64_q \
+  bash <<'EOF'
+set -euo pipefail
+setup_root=\"\$HOME/.aglit-ai/codex-proxy-setup\"
+env_file=\"\$HOME/.aglit-ai/codex-proxy-managed.env\"
+workspace_id=\"\${AGLIT_MANAGED_CODEX_WORKSPACE_IDS%%,*}\"
+rm -rf \"\$setup_root\"
+mkdir -p \"\$setup_root\" \"\$HOME/.aglit-ai\"
+tar -C \"\$setup_root\" -xf /tmp/aglit-codex-proxy-setup.tar
+cat >\"\$env_file\" <<ENV
+AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY=\$AGLIT_MANAGED_CODEX_PRIVATE_KEY_B64
+MODEL_WORKER_BASE_URL=https://models.aglit.ai
+AGLIT_MANAGED_DEVICE_ID=\$AGLIT_MANAGED_CODEX_DEVICE_ID
+AGLIT_REMOTE_ACCESS_DEVICE_ID=\$AGLIT_MANAGED_CODEX_DEVICE_ID
+AGLIT_CODEX_SIGNED_PROXY_DEVICE_ID=\$AGLIT_MANAGED_CODEX_DEVICE_ID
+AGLIT_CODEX_SIGNED_PROXY_DEVICE_HOST=\$(hostname)
+AGLIT_CODEX_SIGNED_PROXY_USER_EMAIL=managed-codex@aglit.ai
+AGLIT_CODEX_SIGNED_PROXY_COMPANY_ID=aglit.ai
+AGLIT_CODEX_SIGNED_PROXY_COMPANY_TIER=business
+AGLIT_CODEX_SIGNED_PROXY_WORKSPACE_ID=\$workspace_id
+ENV
+chmod 600 \"\$env_file\"
+AGLIT_CODEX_SIGNED_PROXY_ENV_FILE=\"\$env_file\" \"\$setup_root/scripts/install/install-codex-proxy-wrapper.sh\"
+EOF
+"
+fi
+
 echo "Installing and launching managed Linux app inside guest..."
 managed_device_name_q="$(shell_quote "$MANAGED_DEVICE_NAME")"
 managed_device_id_q="$(shell_quote "$MANAGED_DEVICE_ID")"

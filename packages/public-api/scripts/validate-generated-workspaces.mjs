@@ -43,12 +43,16 @@ if (taskEntries.length === 0) {
 }
 
 const agentEntries = Array.isArray(bootstrapResources.agents) ? bootstrapResources.agents : [];
-if (!agentEntries.some(entry => entry && entry.name === 'Lucas')) {
-  fail('Aglit workspace bootstrap agents must include Lucas.');
-}
-
 if (!agentEntries.some(entry => entry && entry.name === 'Agle')) {
   fail('Aglit workspace bootstrap agents must include Agle.');
+}
+const unexpectedAglitAgentNames = ['Lucas', 'Dwight', 'Gilfoyle'].filter(name =>
+  agentEntries.some(entry => entry && entry.name === name)
+);
+if (unexpectedAglitAgentNames.length > 0) {
+  fail(
+    `Aglit workspace bootstrap agents must only include Agle; found ${unexpectedAglitAgentNames.join(', ')}.`
+  );
 }
 
 if (!anthropicWorkspace) {

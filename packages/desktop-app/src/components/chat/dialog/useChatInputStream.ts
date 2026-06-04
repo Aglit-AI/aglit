@@ -294,10 +294,20 @@ export const useChatInputStream = (
           let init: any;
           const initStart = performance.now();
           if (isRemoteChat) {
-            init = await runtimeAPI.initSession({
-              agentId,
-              context: normalizedSessionContext ?? undefined,
-              userInitiated: true,
+            const initPath = sessionApiConfig?.buildInitSessionPath?.(agentId, invocationProvider);
+            if (!initPath) {
+              throw new Error('Unable to create session');
+            }
+            init = await typedApi.call({
+              method: 'POST',
+              path: initPath,
+              body: {
+                agentId,
+                provider: invocationProvider,
+                ...(effectiveModel ? { model: effectiveModel } : {}),
+                ...(normalizedSessionContext ? { context: normalizedSessionContext } : {}),
+                userInitiated: true,
+              },
             });
           } else {
             init = await typedApi.post(

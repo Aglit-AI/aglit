@@ -59,6 +59,20 @@ const toOptionalNumber = (value: unknown): number | undefined =>
 const toRequiredNumber = (value: unknown, fallback: number): number =>
   typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 
+const parseSseJsonData = (segment: string): Record<string, unknown> | null => {
+  const data = segment
+    .split(/\r?\n/)
+    .map(line => line.trim())
+    .filter(line => line.startsWith('data:'))
+    .map(line => line.slice(5).trimStart())
+    .join('\n')
+    .trim();
+  if (!data) {
+    return null;
+  }
+  return asRecord(JSON.parse(data));
+};
+
 const normalizeStatus = (value: unknown): ActiveSessionSnapshot['status'] | null => {
   const status = toTrimmedString(value)?.toLowerCase();
   if (status === 'active') {
@@ -263,17 +277,12 @@ export function useActiveSessionsStream(props: UseActiveSessionsStreamProps) {
 
         armHeartbeatTimer(controller);
         buffer += decoder.decode(value, { stream: true });
-        const segments = buffer.split('\n\n');
+        const segments = buffer.split(/\r?\n\r?\n/);
         buffer = segments.pop() || '';
 
         for (const segment of segments) {
-          const trimmed = segment.trim();
-          if (!trimmed.startsWith('data: ')) {
-            continue;
-          }
-
           try {
-            const event = asRecord(JSON.parse(trimmed.slice(6)));
+            const event = parseSseJsonData(segment);
             if (!event) {
               continue;
             }
@@ -353,6 +362,9 @@ export function useActiveSessionsStream(props: UseActiveSessionsStreamProps) {
         }
       }
     } catch (error) {
+      if (hasSession) {
+        void loadChats(chatFetchLimit, { incremental: true });
+      }
       if (!controller.signal.aborted) {
         sseAbortControllerRef.current = null;
         clearHeartbeatTimer();

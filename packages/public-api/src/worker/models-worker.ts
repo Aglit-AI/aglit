@@ -216,14 +216,6 @@ const resolveAllowlistRecord = async (
     return proxyError(401, 'missing_authenticated_user', 'Authenticated user email is required.');
   }
 
-  if (!c.env.MODEL_COMPANY_ALLOWLIST) {
-    return proxyError(
-      503,
-      'model_company_allowlist_unavailable',
-      'Model access allowlist is not configured.'
-    );
-  }
-
   const domain = getEmailDomain(user.email);
   if (!domain) {
     return proxyError(403, 'invalid_company_domain', 'Authenticated user email is invalid.');
@@ -233,10 +225,12 @@ const resolveAllowlistRecord = async (
   const modelProxyDeviceMatch = normalizedEmail.match(/^device-(.+)@devices\.aglit\.ai$/);
   const modelProxyDeviceId = modelProxyDeviceMatch?.[1]?.trim();
   if (modelProxyDeviceId) {
-    const deviceRecord = await c.env.MODEL_COMPANY_ALLOWLIST.get<ModelDeviceAllowlistRecord>(
-      `device:${modelProxyDeviceId}`,
-      { type: 'json' }
-    );
+    const deviceRecord = c.env.MODEL_COMPANY_ALLOWLIST
+      ? await c.env.MODEL_COMPANY_ALLOWLIST.get<ModelDeviceAllowlistRecord>(
+          `device:${modelProxyDeviceId}`,
+          { type: 'json' }
+        )
+      : null;
     const firstCompany = Array.isArray(deviceRecord?.companies)
       ? deviceRecord.companies.find(company => company?.id)
       : null;
@@ -252,33 +246,33 @@ const resolveAllowlistRecord = async (
     return proxyError(403, 'device_not_allowed', 'Device is not enabled for Aglit model proxy.');
   }
 
-  const demoAccountRecord =
-    await c.env.MODEL_COMPANY_ALLOWLIST.get<ModelDemoAccountAllowlistRecord>(
-      `demo-account:${normalizedEmail}`,
-      { type: 'json' }
-    );
+  const demoAccountRecord = c.env.MODEL_COMPANY_ALLOWLIST
+    ? await c.env.MODEL_COMPANY_ALLOWLIST.get<ModelDemoAccountAllowlistRecord>(
+        `demo-account:${normalizedEmail}`,
+        { type: 'json' }
+      )
+    : null;
   if (demoAccountRecord?.company?.id && demoAccountRecord?.tier) {
     return { user, record: demoAccountRecord };
   }
 
-  const record = await c.env.MODEL_COMPANY_ALLOWLIST.get<ModelCompanyAllowlistRecord>(
-    `company:${domain}`,
-    { type: 'json' }
-  );
+  const record = c.env.MODEL_COMPANY_ALLOWLIST
+    ? await c.env.MODEL_COMPANY_ALLOWLIST.get<ModelCompanyAllowlistRecord>(`company:${domain}`, {
+        type: 'json',
+      })
+    : null;
   if (record?.company?.id && record?.tier) {
     return { user, record };
   }
 
-  if (c.env.ENVIRONMENT !== 'production') {
-    const generatedRecord = GENERATED_MODEL_ALLOWLIST.get(domain);
-    if (generatedRecord) {
-      console.log('[ModelsWorker] Using generated workspace allowlist fallback', {
-        email: normalizedEmail,
-        domain,
-        tier: generatedRecord.tier,
-      });
-      return { user, record: generatedRecord };
-    }
+  const generatedRecord = GENERATED_MODEL_ALLOWLIST.get(domain);
+  if (generatedRecord) {
+    console.log('[ModelsWorker] Using generated workspace allowlist fallback', {
+      email: normalizedEmail,
+      domain,
+      tier: generatedRecord.tier,
+    });
+    return { user, record: generatedRecord };
   }
 
   return proxyError(403, 'company_not_allowed', 'Company is not enabled for Aglit model proxy.');

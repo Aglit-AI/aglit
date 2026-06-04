@@ -40,7 +40,7 @@ type WorkspaceSection = {
   options: readonly AglitWorkspace[];
 };
 
-type DeviceSectionKey = 'company' | 'organization' | 'team' | 'personal';
+type DeviceSectionKey = 'demo' | 'company' | 'organization' | 'team' | 'personal';
 
 type DeviceSection = {
   key: DeviceSectionKey;
@@ -236,6 +236,15 @@ const formatDeviceHardwareLine = (device: RemoteHeaderDeviceOption): string | nu
 };
 
 const getDeviceSectionKey = (device: RemoteHeaderDeviceOption): DeviceSectionKey => {
+  const normalizedName = device.deviceName.trim().toLowerCase();
+  if (
+    normalizedName === 'demo mac' ||
+    normalizedName === 'demo windows' ||
+    normalizedName === 'demo linux' ||
+    normalizedName.startsWith('demo ')
+  ) {
+    return 'demo';
+  }
   if (device.scopeType === 'team' || device.teamId) {
     return 'team';
   }
@@ -400,6 +409,7 @@ export function RemoteWorkspaceDeviceSelector({
 
   const deviceSections = useMemo<DeviceSection[]>(() => {
     const definitions: Array<Pick<DeviceSection, 'key' | 'label'>> = [
+      { key: 'demo', label: 'Demo' },
       { key: 'company', label: 'Company' },
       { key: 'organization', label: 'Org' },
       { key: 'team', label: 'Team ID' },

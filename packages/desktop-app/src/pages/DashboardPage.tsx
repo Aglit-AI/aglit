@@ -1815,10 +1815,11 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
               <button
                 type="button"
                 onClick={openBuildTaskDialog}
-                className="aglit-accent-chip inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-semibold transition sm:px-2.5 sm:text-[11px]"
+                className="aglit-accent-chip inline-flex h-8 w-8 items-center justify-center rounded-lg transition"
+                aria-label="Create task"
+                title="Create task"
               >
-                <span>{t('home.build')}</span>
-                <ChevronRight className="h-3 w-3" />
+                <Plus className="h-4 w-4" />
               </button>
             </div>
             {homeTaskEntries.length > 0 ? (
@@ -1827,36 +1828,6 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
                 className="flex flex-nowrap gap-2 overflow-x-auto overflow-y-hidden overscroll-contain px-1 pb-1"
                 data-home-scroll-row="tasks"
               >
-                <article className="aglit-accent-card group relative w-[15rem] shrink-0 rounded-lg border bg-slate-950/70 transition hover:bg-slate-900/80 sm:w-[16rem]">
-                  <button
-                    type="button"
-                    onClick={openBuildTaskDialog}
-                    className="flex min-h-[4.25rem] w-full items-center gap-2 px-2 py-2 pr-2 text-left sm:min-h-[4.5rem] sm:px-2.5"
-                    aria-label="Create task"
-                    title="Create task"
-                  >
-                    <span
-                      aria-hidden="true"
-                      className="inline-flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-md border sm:h-6 sm:w-6"
-                      style={
-                        {
-                          borderColor: 'rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.34)',
-                          background:
-                            'linear-gradient(135deg, rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.18), rgb(var(--aglit-theme-secondary-rgb, 59 130 246) / 0.08))',
-                          color: 'rgb(var(--aglit-theme-primary-rgb, 224 242 254) / 0.94)',
-                        } as CSSProperties
-                      }
-                    >
-                      <Plus size={12} />
-                    </span>
-                    <span className="flex min-w-0 flex-1 flex-col">
-                      <span className="truncate text-xs text-slate-200">Create Task</span>
-                      <span className="line-clamp-1 text-[11px] text-slate-400">
-                        Add a new task for this workspace
-                      </span>
-                    </span>
-                  </button>
-                </article>
                 {homeTaskEntries.map(taskEntry => {
                   const isRunning = runningTaskId === taskEntry.id && runTaskMutation.isPending;
                   const effectiveTask =
@@ -1915,10 +1886,11 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
               <button
                 type="button"
                 onClick={openBuildAgentDialog}
-                className="aglit-accent-chip inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-semibold transition sm:px-2.5 sm:text-[11px]"
+                className="aglit-accent-chip inline-flex h-8 w-8 items-center justify-center rounded-lg transition"
+                aria-label="Create agent"
+                title="Create agent"
               >
-                <span>{t('home.build')}</span>
-                <ChevronRight className="h-3 w-3" />
+                <Plus className="h-4 w-4" />
               </button>
             </div>
             <div
@@ -1927,38 +1899,6 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
               data-home-scroll-row="agents"
             >
               <div className="inline-flex min-w-max gap-2.5 sm:gap-3">
-                <div className="min-w-[14.5rem] shrink-0 basis-[14.5rem] max-w-[14.5rem] sm:min-w-[16rem] sm:basis-[16rem] sm:max-w-[16rem]">
-                  <button
-                    type="button"
-                    onClick={openBuildAgentDialog}
-                    className="aglit-accent-card group flex h-full min-h-[184px] w-full flex-col rounded-xl border bg-slate-950/70 p-3 text-left transition hover:bg-slate-950/85 focus-visible:outline-none sm:p-3.5"
-                  >
-                    <div className="mb-2 flex items-center gap-2">
-                      <span
-                        aria-hidden="true"
-                        className="inline-flex h-6 w-6 items-center justify-center rounded-md border"
-                        style={
-                          {
-                            borderColor: 'rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.34)',
-                            background:
-                              'linear-gradient(135deg, rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.18), rgb(var(--aglit-theme-secondary-rgb, 59 130 246) / 0.08))',
-                            color: 'rgb(var(--aglit-theme-primary-rgb, 224 242 254) / 0.94)',
-                          } as CSSProperties
-                        }
-                      >
-                        <Plus size={12} />
-                      </span>
-                      <span className="text-xs font-semibold text-slate-50">Create Agent</span>
-                    </div>
-                    <p className="mb-2 line-clamp-2 text-[11px] text-slate-400">
-                      Build a new agent for this workspace
-                    </p>
-                    <div className="aglit-accent-chip mt-auto inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-semibold transition sm:px-2.5 sm:text-[11px]">
-                      <span>{t('home.build')}</span>
-                      <ChevronRight className="h-3 w-3 transition group-hover:translate-x-0.5" />
-                    </div>
-                  </button>
-                </div>
                 {featuredAgents.length === 0 ? (
                   <div className="aglit-accent-card flex min-h-[184px] min-w-[14.5rem] shrink-0 basis-[14.5rem] items-center justify-center rounded-xl border bg-slate-950/70 p-4 text-center text-xs text-slate-400 sm:min-w-[16rem] sm:basis-[16rem]">
                     <div className="space-y-1.5">

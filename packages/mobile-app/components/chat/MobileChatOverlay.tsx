@@ -97,7 +97,7 @@ export function MobileChatOverlay(props: any) {
 
   const isVisible = Boolean(activeChat);
   const shouldRenderHiddenWarmupHost = Platform.OS !== 'web';
-  void appLifecycleState;
+  const isAppActive = appLifecycleState === 'active';
   const isRemoteSurface =
     renderedChatTarget?.surface === 'computer' || renderedChatTarget?.surface === 'terminal';
   const shouldRenderSplitSurface = Boolean(isRemoteSurface && pairedChatTarget && pairedChatSource);
@@ -207,6 +207,16 @@ export function MobileChatOverlay(props: any) {
       return;
     }
     onSetLoadedChatTargetKey(pairedChatTargetKey);
+  };
+  const handleTransientLoadFailure = (statusCode?: number) => {
+    if (!isAppActive) {
+      if (renderedChatTargetKey) {
+        onSetLoadedChatTargetKey(renderedChatTargetKey);
+      }
+      onSetChatReady(true);
+      return;
+    }
+    onHandleTransientWebViewError(statusCode);
   };
   const handleWebViewMessage = (event: any) => {
     try {
@@ -396,7 +406,7 @@ export function MobileChatOverlay(props: any) {
                 } else {
                   console.error('WebView error:', nativeEvent);
                 }
-                onHandleTransientWebViewError(statusCode);
+                handleTransientLoadFailure(statusCode);
                 if (renderedChatTargetKey) {
                   onSetLoadedChatTargetKey(renderedChatTargetKey);
                 }
@@ -417,7 +427,7 @@ export function MobileChatOverlay(props: any) {
                 } else {
                   console.error('WebView HTTP error:', nativeEvent.statusCode, nativeEvent.url);
                 }
-                onHandleTransientWebViewError(statusCode);
+                handleTransientLoadFailure(statusCode);
                 if (renderedChatTargetKey) {
                   onSetLoadedChatTargetKey(renderedChatTargetKey);
                 }
@@ -581,7 +591,7 @@ export function MobileChatOverlay(props: any) {
                     const { nativeEvent } = syntheticEvent;
                     const statusCode =
                       nativeEvent?.code !== undefined ? Number(nativeEvent.code) : undefined;
-                    onHandleTransientWebViewError(statusCode);
+                    handleTransientLoadFailure(statusCode);
                   }}
                   onHttpError={syntheticEvent => {
                     const { nativeEvent } = syntheticEvent;
@@ -589,7 +599,7 @@ export function MobileChatOverlay(props: any) {
                       nativeEvent?.statusCode !== undefined
                         ? Number(nativeEvent.statusCode)
                         : undefined;
-                    onHandleTransientWebViewError(statusCode);
+                    handleTransientLoadFailure(statusCode);
                   }}
                 />
               </>

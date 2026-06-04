@@ -1848,7 +1848,7 @@ export function RemoteChatPage() {
     return {
       buildInitSessionPath: (targetAgentId: string | null | undefined, _provider: Provider) =>
         targetAgentId ? '/chats/init' : null,
-      buildCancelSessionPath: (sessionIdParam: string) =>
+      buildStopChatPath: (sessionIdParam: string) =>
         `/chats/${encodeURIComponent(sessionIdParam)}/stop`,
     };
   }, [agentId]);
@@ -4333,9 +4333,9 @@ export function RemoteChatPage() {
         if (!launchAgentId) {
           throw new Error('Agent ID is required for pending remote new-chat launch');
         }
-        await runtimeApi.sendMessage(consumedLaunch.message, launchAgentId, normalizedSessionId, {
+        await runtimeApi.queuePendingMessage(normalizedSessionId, consumedLaunch.message, {
+          agentId: launchAgentId,
           workspaceId: consumedLaunch.workspaceId,
-          attachments: consumedLaunch.attachments ?? undefined,
         });
         if (shouldAppendOptimisticLaunchMessage && clientMessageId) {
           useSessionConversationStore
@@ -5374,7 +5374,7 @@ export function RemoteChatPage() {
   );
   const mobilePendingInitialLaunch = useMemo(
     () => (sessionIdParam ? readMobilePendingNewChatLaunch(sessionIdParam) : null),
-    [remoteNewChatLaunchGateVersion, sessionIdParam]
+    [mobileBridgeReady, remoteNewChatLaunchGateVersion, sessionIdParam]
   );
   useEffect(() => {
     console.log('[RemoteChatPage] render loading gate', {

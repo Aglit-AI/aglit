@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { type ReactNode, memo } from 'react';
 
 import { StreamFooter } from '../../shared/StreamFooter';
 import type { LiveStreamWindowVariant } from './LiveStreamWindowHeader';
@@ -9,6 +9,8 @@ export const PREVIEW_FOOTER_HEIGHT = 20;
 export interface LiveStreamWindowFooterProps {
   /** Text to display in the footer */
   text?: string | null;
+  /** Optional action controls displayed on the right side of the footer */
+  actions?: ReactNode;
   /** Display variant - 'preview' for dock/compact view, 'full' for expanded window */
   variant?: LiveStreamWindowVariant;
 }
@@ -18,6 +20,7 @@ export interface LiveStreamWindowFooterProps {
  * Uses shared StreamFooter component.
  */
 export const LiveStreamWindowFooter = memo(function LiveStreamWindowFooter({
+  actions,
   text,
   variant = 'full',
 }: LiveStreamWindowFooterProps) {
@@ -33,12 +36,15 @@ export const LiveStreamWindowFooter = memo(function LiveStreamWindowFooter({
 
   return (
     <StreamFooter
-      className={`stream-window-footer-theme truncate ${bgClass} ${paddingClass} ${
+      className={`stream-window-footer-theme flex items-center gap-2 ${bgClass} ${paddingClass} ${
         isPreview ? 'text-[10.5px]' : 'text-[11.5px]'
       } ${isPreview ? '' : 'min-h-[28px]'}`}
       style={isPreview ? { height: `${PREVIEW_FOOTER_HEIGHT}px` } : undefined}
     >
-      <span title={text ?? undefined}>{text ?? '\u00A0'}</span>
+      <span className="min-w-0 flex-1 truncate" title={text ?? undefined}>
+        {text ?? '\u00A0'}
+      </span>
+      {actions ? <span className="ml-2 shrink-0">{actions}</span> : null}
     </StreamFooter>
   );
 });

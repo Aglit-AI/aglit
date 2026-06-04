@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import {
-  getRemoteSessionClientId, getRemoteSessionToken, getRemoteUserAuthHeaders, isRemoteUserChat, } from '@/config/api';
+  getRemoteSessionClientId,
+  getRemoteSessionToken,
+  getRemoteUserAuthHeaders,
+  isRemoteUserChat,
+} from '@/config/api';
 import { typedApi } from '@/api/desktop-api';
 import { runtimeAPI, type RuntimeEncryptedPayloadEnvelope } from '@/api/runtime-api';
 import {
@@ -10,6 +14,13 @@ import {
 } from '@/components/chat/live-stream/terminalContentLimits';
 
 const TERMINAL_CONTENT_VARIANT = 'full' as const;
+const TERMINAL_INPUT_BATCH_DELAY_MS = 12;
+const TERMINAL_INPUT_MAX_BATCH_LENGTH = 4096;
+const shouldFlushTerminalInputImmediately = (data: string): boolean =>
+  Array.from(data).some(char => {
+    const code = char.charCodeAt(0);
+    return code < 32 || code === 127;
+  });
 
 const DEFAULT_API_PORT = import.meta.env.VITE_API_PORT || '49117';
 const DESKTOP_DEV_PORT = import.meta.env.VITE_DESKTOP_APP_PORT || '5174';
@@ -72,7 +83,9 @@ export function useStandaloneTerminalStream({
   const abortControllerRef = useRef<AbortController | null>(null);
   const textDecoderRef = useRef<TextDecoder | null>(null);
   const retryTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const inputSendQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const pendingInputBufferRef = useRef('');
+  const pendingInputFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const inputSendInFlightRef = useRef(false);
 
   const decodeChunk = useCallback((value: unknown, encoding?: string | null): string | null => {
     if (typeof value !== 'string' || value.length === 0) {
@@ -327,23 +340,75 @@ export function useStandaloneTerminalStream({
     };
   }, [windowId, enabled, decodeChunk, clearRetryTimeout, scheduleRetry, retryAttempt]);
 
+  const clearPendingInputFlushTimer = useCallback(() => {
+    if (pendingInputFlushTimerRef.current !== null) {
+      clearTimeout(pendingInputFlushTimerRef.current);
+      pendingInputFlushTimerRef.current = null;
+    }
+  }, []);
+
+  const flushPendingTerminalInput = useCallback(() => {
+    clearPendingInputFlushTimer();
+    if (inputSendInFlightRef.current || !windowId) {
+      return;
+    }
+
+    const data = pendingInputBufferRef.current;
+    if (!data) {
+      return;
+    }
+
+    pendingInputBufferRef.current = '';
+    inputSendInFlightRef.current = true;
+    void typedApi
+      .post('/system/setup/terminal/{windowId}/input', { data }, { params: { windowId } })
+      .catch((error: unknown) => {
+        console.error('[useStandaloneTerminalStream] Failed to send input:', error);
+      })
+      .finally(() => {
+        inputSendInFlightRef.current = false;
+        if (pendingInputBufferRef.current.length > 0) {
+          pendingInputFlushTimerRef.current = setTimeout(() => {
+            flushPendingTerminalInput();
+          }, 0);
+        }
+      });
+  }, [clearPendingInputFlushTimer, windowId]);
+
+  useEffect(
+    () => () => {
+      clearPendingInputFlushTimer();
+      pendingInputBufferRef.current = '';
+    },
+    [clearPendingInputFlushTimer]
+  );
+
   const sendInput = useCallback(
     (data: string) => {
-      if (!windowId) {
+      if (!data || !windowId) {
         return;
       }
 
-      const previousQueue = inputSendQueueRef.current.catch(() => undefined);
-      const nextQueue = previousQueue
-        .then(async () => {
-          await typedApi.post('/system/setup/terminal/{windowId}/input', { data }, { params: { windowId } });
-        })
-        .catch((error: unknown) => {
-          console.error('[useStandaloneTerminalStream] Failed to send input:', error);
-        });
-      inputSendQueueRef.current = nextQueue.then(() => undefined, () => undefined);
+      pendingInputBufferRef.current += data;
+      if (inputSendInFlightRef.current) {
+        return;
+      }
+
+      const shouldFlushImmediately =
+        shouldFlushTerminalInputImmediately(data) ||
+        pendingInputBufferRef.current.length >= TERMINAL_INPUT_MAX_BATCH_LENGTH;
+      if (shouldFlushImmediately) {
+        flushPendingTerminalInput();
+        return;
+      }
+
+      if (pendingInputFlushTimerRef.current === null) {
+        pendingInputFlushTimerRef.current = setTimeout(() => {
+          flushPendingTerminalInput();
+        }, TERMINAL_INPUT_BATCH_DELAY_MS);
+      }
     },
-    [windowId]
+    [flushPendingTerminalInput, windowId]
   );
 
   const resize = useCallback(

@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, type Dispatch, type SetStateAction } from 'react';
 
 import { useMobileChatPagination } from './useMobileChatPagination';
 
@@ -22,14 +22,19 @@ export function useRecentChatHistory(props: Record<string, unknown>) {
     limit?: number,
     options?: { incremental?: boolean; reset?: boolean }
   ) => Promise<void>;
-  const logAppEvent = props.logAppEvent as (eventName: string, params?: Record<string, unknown>) => void;
+  const logAppEvent = props.logAppEvent as (
+    eventName: string,
+    params?: Record<string, unknown>
+  ) => void;
   const accessTokenVersion = (props.accessTokenVersion as number) ?? 0;
   const remoteSessionCookieResetKey = (props.remoteSessionCookieResetKey as number) ?? 0;
   const activeRemoteDeviceId = (props.activeRemoteDeviceId as string | null) ?? null;
-  const chatPreviewImageCacheRef = props.chatPreviewImageCacheRef as { current: Record<string, string> };
-  const setChatPreviewImageBySessionId = props.setChatPreviewImageBySessionId as (
-    value: Record<string, string>
-  ) => void;
+  const chatPreviewImageCacheRef = props.chatPreviewImageCacheRef as {
+    current: Record<string, string>;
+  };
+  const setChatPreviewImageBySessionId = props.setChatPreviewImageBySessionId as Dispatch<
+    SetStateAction<Record<string, string>>
+  >;
   const chatFetchLimitDefault = (props.chatFetchLimitDefault as number) ?? 0;
   const previewDebug = props.previewDebug as (
     message: string,
@@ -76,9 +81,11 @@ export function useRecentChatHistory(props: Record<string, unknown>) {
 
   useEffect(() => {
     let cancelled = false;
-    const visibleChats = chats.slice(0, Math.min(Math.max(chatFetchLimit, chatFetchLimitDefault), 8));
+    const visibleChats = chats.slice(
+      0,
+      Math.min(Math.max(chatFetchLimit, chatFetchLimitDefault), 8)
+    );
     if (visibleChats.length === 0) {
-      setChatPreviewImageBySessionId({});
       return () => {
         cancelled = true;
       };
@@ -157,7 +164,19 @@ export function useRecentChatHistory(props: Record<string, unknown>) {
         missingImages: updates.length - Object.keys(nextBySessionId).length,
         missingSamples: missingPreviewUpdates,
       });
-      setChatPreviewImageBySessionId(nextBySessionId);
+      setChatPreviewImageBySessionId(previous => {
+        const visibleSessionIds = new Set(visibleChats.map(conversation => conversation.id));
+        const merged: Record<string, string> = {};
+        for (const [sessionId, dataUrl] of Object.entries(previous)) {
+          if (visibleSessionIds.has(sessionId)) {
+            merged[sessionId] = dataUrl;
+          }
+        }
+        for (const [sessionId, dataUrl] of Object.entries(nextBySessionId)) {
+          merged[sessionId] = dataUrl;
+        }
+        return merged;
+      });
     })();
 
     return () => {
@@ -177,4 +196,3 @@ export function useRecentChatHistory(props: Record<string, unknown>) {
 
   return pagination;
 }
-

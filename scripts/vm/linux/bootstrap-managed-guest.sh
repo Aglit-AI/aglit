@@ -80,6 +80,39 @@ gsettings set org.gnome.settings-daemon.plugins.power sleep-inactive-battery-typ
 gsettings set org.gnome.settings-daemon.plugins.power power-button-action 'nothing' >/dev/null 2>&1 || true
 DISPLAY="${DISPLAY:-:0}" xset s off -dpms s noblank >/dev/null 2>&1 || true
 
+run_xfconf_command() {
+  if [[ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]]; then
+    "$@"
+  elif command -v dbus-run-session >/dev/null 2>&1; then
+    dbus-run-session -- "$@"
+  else
+    "$@"
+  fi
+}
+
+set_xfconf_property() {
+  local channel="$1"
+  local property="$2"
+  local value_type="$3"
+  local value="$4"
+  if ! command -v xfconf-query >/dev/null 2>&1; then
+    return 0
+  fi
+  run_xfconf_command xfconf-query -c "$channel" -p "$property" -s "$value" >/dev/null 2>&1 ||
+    run_xfconf_command xfconf-query -c "$channel" -p "$property" --create -t "$value_type" -s "$value" >/dev/null 2>&1 ||
+    true
+}
+
+# Best-effort managed guest readability defaults. Xfce uses xfconf, while
+# GNOME/GTK sessions honor the gsettings keys below.
+gsettings set org.gnome.desktop.interface text-scaling-factor 1.15 >/dev/null 2>&1 || true
+gsettings set org.gnome.desktop.interface font-name 'Noto Sans 12' >/dev/null 2>&1 || true
+gsettings set org.gnome.nautilus.icon-view default-zoom-level 'large' >/dev/null 2>&1 || true
+set_xfconf_property xsettings /Gtk/FontName string 'Noto Sans 12'
+set_xfconf_property xsettings /Xft/DPI int 120
+set_xfconf_property xfce4-desktop /desktop-icons/icon-size int 64
+set_xfconf_property xfce4-desktop /desktop-icons/font-size int 12
+
 # The managed Linux desktop runs its own Xvfb/Xfce session for remote control.
 # Disable heavyweight distro desktop/background services that otherwise compete
 # with the managed runtime inside the small demo VM.

@@ -196,6 +196,8 @@ write_real_codex_shim
 if [[ "${AGLIT_CODEX_INSTALL_SHELL_PROFILE:-1}" != "0" ]]; then
   append_shell_profile_block "$HOME/.zprofile"
   append_shell_profile_block "$HOME/.zshrc"
+  append_shell_profile_block "$HOME/.profile"
+  append_shell_profile_block "$HOME/.bashrc"
 fi
 
 install_optional_homebrew_shim

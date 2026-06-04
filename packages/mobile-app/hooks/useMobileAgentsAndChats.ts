@@ -590,6 +590,10 @@ export function useMobileAgentsAndChats(props: any) {
 
   const loadChats = useCallback(
     async (limit?: number, options: { incremental?: boolean; reset?: boolean } = {}) => {
+      if (useAnywhereAccessStore.getState().showAnywhereAccessDialog) {
+        return;
+      }
+
       const requestGeneration = ++chatsRequestGenerationRef.current;
       if (!hasSession || !effectiveRemoteAuthBootstrapReady) {
         setChats([]);
@@ -598,9 +602,6 @@ export function useMobileAgentsAndChats(props: any) {
         setChatsLoading(false);
         setIsLoadingMoreChats(false);
         chatFetchInFlightRef.current = false;
-        return;
-      }
-      if (useAnywhereAccessStore.getState().showAnywhereAccessDialog) {
         return;
       }
 

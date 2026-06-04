@@ -10,6 +10,8 @@ param(
   [string]$ManagedDeviceName = '',
   [string]$ManagedDevicePrivateKeyBase64 = '',
   [string]$ManagedDeviceAccountsBase64 = '',
+  [string]$CodexProxyWrapperPs1Base64 = '',
+  [string]$CodexSignedProxyJsBase64 = '',
   [string]$StdoutPath = '',
   [string]$StderrPath = '',
   [string]$ExitCodePath = '',
@@ -33,6 +35,8 @@ if (-not [string]::IsNullOrWhiteSpace($ConfigPath)) {
   $ManagedDeviceName = [string]$config.managedDeviceName
   $ManagedDevicePrivateKeyBase64 = [string]$config.managedDevicePrivateKeyBase64
   $ManagedDeviceAccountsBase64 = [string]$config.managedDeviceAccountsBase64
+  $CodexProxyWrapperPs1Base64 = [string]$config.codexProxyWrapperPs1Base64
+  $CodexSignedProxyJsBase64 = [string]$config.codexSignedProxyJsBase64
   $StdoutPath = [string]$config.stdoutPath
   $StderrPath = [string]$config.stderrPath
   $ExitCodePath = [string]$config.exitCodePath
@@ -147,6 +151,22 @@ if (-not [string]::IsNullOrWhiteSpace($ManagedDevicePrivateKeyBase64)) {
 }
 if (-not [string]::IsNullOrWhiteSpace($ManagedDeviceAccountsBase64)) {
   $argList += @('-ManagedDeviceAccountsBase64', $ManagedDeviceAccountsBase64)
+}
+if (
+  (-not [string]::IsNullOrWhiteSpace($ConfigPath)) -and
+  (
+    -not [string]::IsNullOrWhiteSpace($CodexProxyWrapperPs1Base64) -or
+    -not [string]::IsNullOrWhiteSpace($CodexSignedProxyJsBase64)
+  )
+) {
+  $argList += @('-CodexSetupConfigPath', $ConfigPath)
+} else {
+  if (-not [string]::IsNullOrWhiteSpace($CodexProxyWrapperPs1Base64)) {
+    $argList += @('-CodexProxyWrapperPs1Base64', $CodexProxyWrapperPs1Base64)
+  }
+  if (-not [string]::IsNullOrWhiteSpace($CodexSignedProxyJsBase64)) {
+    $argList += @('-CodexSignedProxyJsBase64', $CodexSignedProxyJsBase64)
+  }
 }
 if ($useUnpackedRuntimeOnly) {
   $argList += '-UnpackedRuntimeOnly'

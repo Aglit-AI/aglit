@@ -43,6 +43,14 @@ const shellQuote = value => `'${String(value).replace(/'/g, `'\\''`)}'`;
 const kvGetCache = new Map();
 const kvListCache = new Map();
 const WRANGLER_MAX_ATTEMPTS = 4;
+const VOLATILE_KV_COMPARE_KEYS = new Set([
+  'lastHeartbeat',
+  'lastUpdated',
+  'lastVerified',
+  'registeredAt',
+  'tunnelStartedAt',
+  'updatedAt',
+]);
 
 const waitForRetry = attempt => {
   const delayMs = attempt * 1000;
@@ -61,6 +69,8 @@ const isRetryableWranglerError = error => {
     stdout.includes('fetch failed') ||
     stderr.includes('Authentication error [code: 10000]') ||
     stdout.includes('Authentication error [code: 10000]') ||
+    stderr.includes('401: Unauthorized') ||
+    stdout.includes('401: Unauthorized') ||
     stderr.includes('connect ETIMEDOUT') ||
     stderr.includes('ECONNRESET') ||
     stderr.includes('EAI_AGAIN')
@@ -161,9 +171,46 @@ const kvGet = (binding, key) => {
   return result;
 };
 
+const normalizeForKvCompare = value => {
+  if (Array.isArray(value)) {
+    return value
+      .map(normalizeForKvCompare)
+      .sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right)));
+  }
+  if (!value || typeof value !== 'object') {
+    return value;
+  }
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([key]) => !VOLATILE_KV_COMPARE_KEYS.has(key))
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([key, nestedValue]) => [key, normalizeForKvCompare(nestedValue)])
+  );
+};
+
+const toComparableKvValue = value => {
+  const trimmed = String(value ?? '').trim();
+  if (!trimmed) {
+    return '';
+  }
+  try {
+    return JSON.stringify(normalizeForKvCompare(JSON.parse(trimmed)));
+  } catch {
+    return trimmed;
+  }
+};
+
+const kvValuesMatch = (currentValue, nextValue) =>
+  currentValue !== null && toComparableKvValue(currentValue) === toComparableKvValue(nextValue);
+
 const kvPut = (binding, key, value) => {
   if (DRY_RUN) {
     console.log(`[dry-run] put ${binding} ${key}`);
+    return;
+  }
+  const currentValue = kvGet(binding, key);
+  if (kvValuesMatch(currentValue, value)) {
+    kvGetCache.set(`${binding}:${key}`, currentValue);
     return;
   }
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-kv-put-'));

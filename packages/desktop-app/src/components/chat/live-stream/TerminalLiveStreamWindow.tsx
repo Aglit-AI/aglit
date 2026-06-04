@@ -439,7 +439,7 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
     [isInteractive, terminalStream, onInput, isPreview, streamId, mode]
   );
 
-  const headerRightContent =
+  const footerActions =
     !isPreview && isInteractive ? (
       <TerminalKeyboardPanel onSendInput={handleInput} quickActions />
     ) : undefined;
@@ -482,18 +482,17 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
           showControls={showControls}
           onClose={onClose}
           stream={event}
-          rightContent={headerRightContent}
         />
       )}
 
       {/* Terminal body */}
       <div
-        className={`${isPreview ? 'cursor-pointer flex flex-col w-full h-full' : 'flex-1 min-h-0'} bg-black`}
-        style={
+        className={`${
           isPreview
-            ? { height: `${previewBodyHeight}px` }
-            : { height: '100%', minHeight: 0 }
-        }
+            ? 'cursor-pointer flex flex-col w-full h-full'
+            : 'box-border flex flex-1 min-h-0 flex-col pt-[max(env(safe-area-inset-top),0.5rem)]'
+        } bg-black`}
+        style={isPreview ? { height: `${previewBodyHeight}px` } : { height: '100%', minHeight: 0 }}
         onClick={undefined}
         onWheel={
           isPreview
@@ -526,7 +525,7 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
         ) : (
           <TerminalStreamView
             content={terminalContent}
-            className="h-full w-full"
+            className={isPreview ? 'h-full w-full' : 'min-h-0 w-full flex-1'}
             variant={isPreview ? 'compact' : 'full'}
             showHeader={false}
             interactive={isInteractive}
@@ -632,7 +631,9 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
       )}
 
       {/* Footer with annotation - hidden in borderless mode */}
-      {!borderless && <LiveStreamWindowFooter text={footerText} variant={variant} />}
+      {!borderless && (
+        <LiveStreamWindowFooter text={footerText} actions={footerActions} variant={variant} />
+      )}
     </div>
   );
 });

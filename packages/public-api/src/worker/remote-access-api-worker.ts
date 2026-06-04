@@ -32,7 +32,10 @@ import {
 } from './builtin-company-allowlist';
 import generatedEnterpriseWorkspaces from './generated-enterprise-workspaces.json';
 import managedDeviceRegistryRaw from './managed-device-registry.json';
-import { normalizeManagedDeviceRegistry as normalizeManagedDeviceRegistryEntries } from './managed-device-registry-types';
+import {
+  normalizeManagedDeviceRegistry as normalizeManagedDeviceRegistryEntries,
+  type ManagedDeviceRegistryEntry,
+} from './managed-device-registry-types';
 import { createModelProxyAuthToken } from './model-proxy-auth-token';
 import { createHash, createPrivateKey, createPublicKey } from 'node:crypto';
 
@@ -77,10 +80,12 @@ const REMOTE_ACCESS_LEGACY_CHAT_AUTH_PATH = `${REMOTE_API_PREFIX}/chats/auth`;
 const REMOTE_ACCESS_PAGE_ENTRIES = Object.values(REMOTE_BROWSER_ROUTE_DEFS).map(
   route => route.expressPath
 );
+const MANAGED_DEVICE_REGISTRY_ENTRIES =
+  normalizeManagedDeviceRegistryEntries(managedDeviceRegistryRaw);
 const MANAGED_DEVICE_REGISTRY_BY_ID = new Map(
-  normalizeManagedDeviceRegistryEntries(managedDeviceRegistryRaw)
-    .filter(entry => typeof entry.deviceId === 'string' && entry.deviceId.trim().length > 0)
-    .map(entry => [entry.deviceId!.trim(), entry])
+  MANAGED_DEVICE_REGISTRY_ENTRIES.filter(
+    entry => typeof entry.deviceId === 'string' && entry.deviceId.trim().length > 0
+  ).map(entry => [entry.deviceId!.trim(), entry])
 );
 
 const resolveDeviceDisplayName = (
@@ -700,6 +705,209 @@ const loadManagedRegistryDeviceForViewer = (
   };
 };
 
+type BundledManagedRemoteDeviceIndexes = {
+  byDeviceId: Map<string, ScopedRemoteDeviceRecord[]>;
+  byScope: Map<string, ScopedRemoteDeviceRecord[]>;
+  globalByDeviceId: Map<string, ScopedRemoteDeviceRecord>;
+  globalDevices: ScopedRemoteDeviceRecord[];
+};
+
+let bundledManagedRemoteDeviceIndexes: BundledManagedRemoteDeviceIndexes | null = null;
+
+const isManagedRemoteAccessScopeType = (
+  value: unknown
+): value is NonNullable<ScopedRemoteDeviceRecord['scopeType']> =>
+  value === 'company' || value === 'organization' || value === 'team';
+
+const normalizeManagedRegistryWorkspaceRecord = (
+  workspace: NonNullable<ManagedDeviceRegistryEntry['workspaces']>[number]
+): NonNullable<ScopedRemoteDeviceRecord['managedWorkspaces']>[number] | null => {
+  const slug = typeof workspace.slug === 'string' ? workspace.slug.trim() : '';
+  if (!slug) {
+    return null;
+  }
+  return {
+    slug,
+    ...(typeof workspace.workspaceId === 'string' && workspace.workspaceId.trim().length > 0
+      ? { workspaceId: workspace.workspaceId.trim() }
+      : {}),
+    ...(typeof workspace.companyId === 'string' && workspace.companyId.trim().length > 0
+      ? { companyId: workspace.companyId.trim().toLowerCase() }
+      : {}),
+    ...(typeof workspace.companyName === 'string' && workspace.companyName.trim().length > 0
+      ? { companyName: workspace.companyName.trim() }
+      : {}),
+    ...(typeof workspace.companyLogoUrl === 'string' && workspace.companyLogoUrl.trim().length > 0
+      ? { companyLogoUrl: workspace.companyLogoUrl.trim() }
+      : {}),
+    remoteAccessAllowedEmailPatterns: normalizeRemoteAccessAllowedEmailPatterns(
+      workspace.remoteAccessAllowedEmailPatterns
+    ),
+  };
+};
+
+const normalizeManagedRegistryWorkspaces = (
+  entry: ManagedDeviceRegistryEntry
+): NonNullable<ScopedRemoteDeviceRecord['managedWorkspaces']> =>
+  (entry.workspaces ?? [])
+    .map(normalizeManagedRegistryWorkspaceRecord)
+    .filter(
+      (
+        workspace
+      ): workspace is NonNullable<ScopedRemoteDeviceRecord['managedWorkspaces']>[number] =>
+        Boolean(workspace)
+    );
+
+const buildBundledManagedRemoteDeviceRecord = (
+  entry: ManagedDeviceRegistryEntry,
+  scopeOverride?: Pick<ScopedRemoteDeviceRecord, 'scopeType' | 'scopeId' | 'companyId'>
+): ScopedRemoteDeviceRecord | null => {
+  const deviceId = typeof entry.deviceId === 'string' ? entry.deviceId.trim() : '';
+  const deviceName = typeof entry.deviceName === 'string' ? entry.deviceName.trim() : '';
+  if (!deviceId || !deviceName || entry.remoteAccess?.enabled === false) {
+    return null;
+  }
+
+  const now = new Date().toISOString();
+  const remoteAccess = entry.remoteAccess;
+  const scopeType = scopeOverride?.scopeType ?? remoteAccess?.scopeType;
+  const rawScopeId = scopeOverride?.scopeId ?? remoteAccess?.scopeId;
+  const scopeId = typeof rawScopeId === 'string' ? rawScopeId.trim() : '';
+  const rawCompanyId = scopeOverride?.companyId ?? remoteAccess?.companyId ?? scopeId;
+  const companyId = normalizeCompanyDomain(rawCompanyId) ?? undefined;
+  const managedWorkspaces = normalizeManagedRegistryWorkspaces(entry);
+  const allowedPatterns = normalizeRemoteAccessAllowedEmailPatterns(
+    entry.remoteAccessAllowedEmailPatterns
+  );
+
+  return {
+    deviceId,
+    deviceName,
+    ...(entry.platform ? { platform: entry.platform } : {}),
+    ...(entry.specs ? { specs: entry.specs } : {}),
+    enabled: true,
+    registeredAt: now,
+    lastUpdated: now,
+    lastSeen: now,
+    managedByRegistry: true,
+    ...(isManagedRemoteAccessScopeType(scopeType) && scopeId ? { scopeType, scopeId } : {}),
+    ...(companyId ? { companyId } : {}),
+    ...(typeof remoteAccess?.organizationId === 'string' && remoteAccess.organizationId.trim()
+      ? { organizationId: remoteAccess.organizationId.trim() }
+      : {}),
+    ...(typeof remoteAccess?.teamId === 'string' && remoteAccess.teamId.trim()
+      ? { teamId: remoteAccess.teamId.trim() }
+      : {}),
+    ...(typeof remoteAccess?.ownerUserId === 'string' && remoteAccess.ownerUserId.trim()
+      ? { ownerUserId: remoteAccess.ownerUserId.trim() }
+      : {}),
+    ...(typeof remoteAccess?.ownerEmail === 'string' && remoteAccess.ownerEmail.trim()
+      ? { ownerEmail: remoteAccess.ownerEmail.trim().toLowerCase() }
+      : {}),
+    ...(allowedPatterns.length > 0 ? { remoteAccessAllowedEmailPatterns: allowedPatterns } : {}),
+    ...(managedWorkspaces.length > 0 ? { managedWorkspaces } : {}),
+  };
+};
+
+const managedRemoteDeviceScopeKey = (
+  scopeType: ScopedRemoteDeviceRecord['scopeType'],
+  scopeId: string | null | undefined
+): string | null => {
+  if (!isManagedRemoteAccessScopeType(scopeType)) {
+    return null;
+  }
+  const normalizedScopeId = typeof scopeId === 'string' ? scopeId.trim() : '';
+  return normalizedScopeId ? `${scopeType}:${normalizedScopeId}` : null;
+};
+
+const addBundledManagedScopedDevice = (
+  indexes: BundledManagedRemoteDeviceIndexes,
+  device: ScopedRemoteDeviceRecord | null
+): void => {
+  if (!device || device.enabled === false) {
+    return;
+  }
+  const deviceId = device.deviceId.trim();
+  const scopeKey = managedRemoteDeviceScopeKey(device.scopeType, device.scopeId);
+  if (!deviceId || !scopeKey) {
+    return;
+  }
+  indexes.byDeviceId.set(deviceId, [...(indexes.byDeviceId.get(deviceId) ?? []), device]);
+  indexes.byScope.set(scopeKey, [...(indexes.byScope.get(scopeKey) ?? []), device]);
+};
+
+const getBundledManagedRemoteDeviceIndexes = (): BundledManagedRemoteDeviceIndexes => {
+  if (bundledManagedRemoteDeviceIndexes) {
+    return bundledManagedRemoteDeviceIndexes;
+  }
+
+  const indexes: BundledManagedRemoteDeviceIndexes = {
+    byDeviceId: new Map(),
+    byScope: new Map(),
+    globalByDeviceId: new Map(),
+    globalDevices: [],
+  };
+
+  for (const entry of MANAGED_DEVICE_REGISTRY_ENTRIES) {
+    const globalRecord = buildBundledManagedRemoteDeviceRecord(entry);
+    if (!globalRecord) {
+      continue;
+    }
+    indexes.globalByDeviceId.set(globalRecord.deviceId, globalRecord);
+    indexes.globalDevices.push(globalRecord);
+    addBundledManagedScopedDevice(indexes, globalRecord);
+
+    for (const workspace of normalizeManagedRegistryWorkspaces(entry)) {
+      const companyId = normalizeCompanyDomain(workspace.companyId);
+      if (!companyId || companyId === globalRecord.scopeId) {
+        continue;
+      }
+      addBundledManagedScopedDevice(
+        indexes,
+        buildBundledManagedRemoteDeviceRecord(entry, {
+          scopeType: 'company',
+          scopeId: companyId,
+          companyId,
+        })
+      );
+    }
+  }
+
+  bundledManagedRemoteDeviceIndexes = indexes;
+  return indexes;
+};
+
+const mergeScopedRemoteDeviceRecordLists = (
+  ...lists: Array<ScopedRemoteDeviceRecord[] | null | undefined>
+): ScopedRemoteDeviceRecord[] | null => {
+  const merged: ScopedRemoteDeviceRecord[] = [];
+  for (const list of lists) {
+    if (Array.isArray(list)) {
+      merged.push(...list.filter(isScopedRemoteDeviceRecord));
+    }
+  }
+  return merged.length > 0 ? merged : null;
+};
+
+const findBundledManagedScopedDevice = (
+  candidateDeviceIds: readonly string[],
+  scopeKeys: readonly string[]
+): ScopedRemoteDeviceRecord | null => {
+  const indexes = getBundledManagedRemoteDeviceIndexes();
+  for (const deviceId of candidateDeviceIds) {
+    const devices = indexes.byDeviceId.get(deviceId) ?? [];
+    for (const scopeKey of scopeKeys) {
+      const match = devices.find(
+        device => managedRemoteDeviceScopeKey(device.scopeType, device.scopeId) === scopeKey
+      );
+      if (match && match.enabled !== false) {
+        return match;
+      }
+    }
+  }
+  return null;
+};
+
 const normalizeRequestedRemoteDeviceId = (deviceId: string | null | undefined): string | null =>
   getRemoteDeviceIdAliases(deviceId)[0] ?? null;
 
@@ -1072,23 +1280,26 @@ const loadIndexedScopedDevicesByDeviceId = async (
   env: RemoteChatEnv,
   deviceId: string
 ): Promise<ScopedRemoteDeviceRecord[] | null> => {
+  const bundledDevices =
+    getBundledManagedRemoteDeviceIndexes().byDeviceId.get(deviceId.trim()) ?? null;
   if (!env.SCOPED_REMOTE_DEVICES) {
-    return null;
+    return mergeScopedRemoteDeviceRecordLists(bundledDevices);
   }
   const raw = await env.SCOPED_REMOTE_DEVICES.get(scopedRemoteDeviceByDeviceIndexKey(deviceId), {
     type: 'text',
     cacheTtlBypass: true,
   } as any);
   if (!raw) {
-    return null;
+    return mergeScopedRemoteDeviceRecordLists(bundledDevices);
   }
   try {
     const parsed = JSON.parse(raw) as ScopedRemoteDeviceByDeviceIndexRecord;
-    return Array.isArray(parsed.scopedDevices)
+    const kvDevices = Array.isArray(parsed.scopedDevices)
       ? parsed.scopedDevices.filter(isScopedRemoteDeviceRecord)
       : [];
+    return mergeScopedRemoteDeviceRecordLists(bundledDevices, kvDevices);
   } catch {
-    return null;
+    return mergeScopedRemoteDeviceRecordLists(bundledDevices);
   }
 };
 
@@ -1097,8 +1308,10 @@ const loadIndexedScopeDevices = async (
   scopeType: 'company' | 'organization' | 'team',
   scopeId: string
 ): Promise<ScopedRemoteDeviceRecord[] | null> => {
+  const bundledDevices =
+    getBundledManagedRemoteDeviceIndexes().byScope.get(`${scopeType}:${scopeId.trim()}`) ?? null;
   if (!env.SCOPED_REMOTE_DEVICES) {
-    return null;
+    return mergeScopedRemoteDeviceRecordLists(bundledDevices);
   }
   const raw = await env.SCOPED_REMOTE_DEVICES.get(
     scopedRemoteDeviceScopeIndexKey(scopeType, scopeId),
@@ -1108,34 +1321,41 @@ const loadIndexedScopeDevices = async (
     } as any
   );
   if (!raw) {
-    return null;
+    return mergeScopedRemoteDeviceRecordLists(bundledDevices);
   }
   try {
     const parsed = JSON.parse(raw) as ScopedRemoteDeviceScopeIndexRecord;
-    return parseScopedRemoteDeviceRecordList(parsed);
+    return mergeScopedRemoteDeviceRecordLists(
+      bundledDevices,
+      parseScopedRemoteDeviceRecordList(parsed)
+    );
   } catch {
-    return null;
+    return mergeScopedRemoteDeviceRecordLists(bundledDevices);
   }
 };
 
 const loadIndexedGlobalDevices = async (
   env: RemoteChatEnv
 ): Promise<ScopedRemoteDeviceRecord[] | null> => {
+  const bundledDevices = getBundledManagedRemoteDeviceIndexes().globalDevices;
   if (!env.SCOPED_REMOTE_DEVICES) {
-    return null;
+    return mergeScopedRemoteDeviceRecordLists(bundledDevices);
   }
   const raw = await env.SCOPED_REMOTE_DEVICES.get(GLOBAL_REMOTE_DEVICE_LIST_INDEX_KEY, {
     type: 'text',
     cacheTtlBypass: true,
   } as any);
   if (!raw) {
-    return null;
+    return mergeScopedRemoteDeviceRecordLists(bundledDevices);
   }
   try {
     const parsed = JSON.parse(raw) as GlobalRemoteDeviceIndexRecord;
-    return parseScopedRemoteDeviceRecordList(parsed);
+    return mergeScopedRemoteDeviceRecordLists(
+      bundledDevices,
+      parseScopedRemoteDeviceRecordList(parsed)
+    );
   } catch {
-    return null;
+    return mergeScopedRemoteDeviceRecordLists(bundledDevices);
   }
 };
 
@@ -1309,10 +1529,6 @@ const loadScopedSharedDeviceForUser = async (
   userId: string,
   deviceId: string
 ): Promise<ScopedRemoteDeviceRecord | null> => {
-  if (!env.SCOPED_REMOTE_DEVICES) {
-    return null;
-  }
-
   const candidateDeviceIds = getRemoteDeviceIdAliases(deviceId);
   if (candidateDeviceIds.length === 0) {
     return null;
@@ -1320,6 +1536,20 @@ const loadScopedSharedDeviceForUser = async (
 
   const memberships = await listCompanyMembershipsForUser(env, userId);
   const prefixes = buildScopedRemoteDeviceScopePrefixes(memberships);
+  const scopeKeys = prefixes
+    .map(prefix =>
+      prefix.startsWith('workspace-device:scope:')
+        ? prefix.slice('workspace-device:scope:'.length).replace(/:$/, '')
+        : ''
+    )
+    .filter(Boolean);
+  const bundledMatch = findBundledManagedScopedDevice(candidateDeviceIds, scopeKeys);
+  if (bundledMatch) {
+    return bundledMatch;
+  }
+  if (!env.SCOPED_REMOTE_DEVICES) {
+    return null;
+  }
   for (const normalizedDeviceId of candidateDeviceIds) {
     for (const prefix of prefixes) {
       const raw = await env.SCOPED_REMOTE_DEVICES.get(`${prefix}device:${normalizedDeviceId}`, {
@@ -1348,15 +1578,19 @@ const loadCompanyScopedSharedDeviceForEmailDomain = async (
   email: string | null | undefined,
   deviceId: string
 ): Promise<ScopedRemoteDeviceRecord | null> => {
-  if (!env.SCOPED_REMOTE_DEVICES) {
-    return null;
-  }
   const candidateDeviceIds = getRemoteDeviceIdAliases(deviceId);
   const companyId = normalizeCompanyDomain(getEmailDomain(email));
   if (candidateDeviceIds.length === 0 || !companyId) {
     return null;
   }
   if (!(await isCompanyDomainAllowed(env, companyId))) {
+    return null;
+  }
+  const bundledMatch = findBundledManagedScopedDevice(candidateDeviceIds, [`company:${companyId}`]);
+  if (bundledMatch) {
+    return bundledMatch;
+  }
+  if (!env.SCOPED_REMOTE_DEVICES) {
     return null;
   }
   for (const normalizedDeviceId of candidateDeviceIds) {
@@ -1386,10 +1620,6 @@ const loadScopedSharedDeviceByDeviceId = async (
   env: RemoteChatEnv,
   deviceId: string
 ): Promise<ScopedRemoteDeviceRecord | null> => {
-  if (!env.SCOPED_REMOTE_DEVICES) {
-    return null;
-  }
-
   const candidateDeviceIds = getRemoteDeviceIdAliases(deviceId);
   if (candidateDeviceIds.length === 0) {
     return null;
@@ -1403,6 +1633,9 @@ const loadScopedSharedDeviceByDeviceId = async (
         return preferred;
       }
     }
+  }
+  if (!env.SCOPED_REMOTE_DEVICES) {
+    return null;
   }
 
   const listed = await env.SCOPED_REMOTE_DEVICES.list({
@@ -1505,10 +1738,6 @@ const loadPreferredScopedWorkspaceDevice = async (
   env: RemoteChatEnv,
   workspaceId: string | null | undefined
 ): Promise<ScopedRemoteDeviceRecord | null> => {
-  if (!env.SCOPED_REMOTE_DEVICES) {
-    return null;
-  }
-
   const reference = await loadPublishedWorkspaceReferenceById(env, workspaceId);
   if (!reference?.scopeType || !reference.scopeId) {
     return null;
@@ -1525,16 +1754,20 @@ const loadGlobalDeviceRegistrationByDeviceId = async (
   env: RemoteChatEnv,
   deviceId: string
 ): Promise<ScopedRemoteDeviceRecord | null> => {
-  if (!env.SCOPED_REMOTE_DEVICES) {
-    return null;
-  }
-
   const candidateDeviceIds = getRemoteDeviceIdAliases(deviceId);
   if (candidateDeviceIds.length === 0) {
     return null;
   }
 
   for (const normalizedDeviceId of candidateDeviceIds) {
+    const bundledDevice =
+      getBundledManagedRemoteDeviceIndexes().globalByDeviceId.get(normalizedDeviceId);
+    if (bundledDevice && bundledDevice.enabled !== false) {
+      return bundledDevice;
+    }
+    if (!env.SCOPED_REMOTE_DEVICES) {
+      continue;
+    }
     const raw = await env.SCOPED_REMOTE_DEVICES.get(globalRemoteDeviceKey(normalizedDeviceId), {
       type: 'text',
       cacheTtlBypass: true,
@@ -1558,10 +1791,6 @@ const loadGlobalDeviceRegistrationByDeviceId = async (
 const loadPreferredGlobalSharedDevice = async (
   env: RemoteChatEnv
 ): Promise<ScopedRemoteDeviceRecord | null> => {
-  if (!env.SCOPED_REMOTE_DEVICES) {
-    return null;
-  }
-
   const indexedDevices = await loadIndexedGlobalDevices(env);
   if (indexedDevices) {
     return selectPreferredScopedRemoteDevice(indexedDevices);
@@ -1671,7 +1900,7 @@ const listAvailablePublishedWorkspaceDevices = async (
 ): Promise<DeviceRegistration[]> => {
   const devices: DeviceRegistration[] = [];
   const reference = await loadPublishedWorkspaceReferenceById(env, workspaceId);
-  if (reference?.scopeType && reference.scopeId && env.SCOPED_REMOTE_DEVICES) {
+  if (reference?.scopeType && reference.scopeId) {
     const indexedDevices = await loadIndexedScopeDevices(
       env,
       reference.scopeType,
@@ -1689,15 +1918,13 @@ const listAvailablePublishedWorkspaceDevices = async (
   // Always merge global shared devices as a fallback pool for published workspaces.
   // This keeps stable demo hardware available even when a workspace also has scoped
   // devices such as VMs, while deduping by deviceId below prevents duplicate rows.
-  if (env.SCOPED_REMOTE_DEVICES) {
-    const indexedGlobals = await loadIndexedGlobalDevices(env);
-    if (indexedGlobals) {
-      devices.push(
-        ...indexedGlobals
-          .map(device => scopedRemoteDeviceToDeviceRegistration(device))
-          .filter((device): device is DeviceRegistration => Boolean(device))
-      );
-    }
+  const indexedGlobals = await loadIndexedGlobalDevices(env);
+  if (indexedGlobals) {
+    devices.push(
+      ...indexedGlobals
+        .map(device => scopedRemoteDeviceToDeviceRegistration(device))
+        .filter((device): device is DeviceRegistration => Boolean(device))
+    );
   }
 
   return mergeUniqueDevicesById(devices);
