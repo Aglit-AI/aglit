@@ -82,7 +82,9 @@ export function useMobileWebViewRecovery(props: UseMobileWebViewRecoveryProps) {
       webViewRetryTimeoutRef.current = setTimeout(() => {
         webViewRetryTimeoutRef.current = null;
         injectMobileWebViewBridgeRepair(chatWebViewRef, 'transient-webview-error');
-        setWebViewReloadKey(current => current + 1);
+        if (attempt >= 2) {
+          setWebViewReloadKey(current => current + 1);
+        }
       }, nextDelayMs);
     },
     [chatWebViewRef, setWebViewReloadKey]
