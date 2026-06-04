@@ -311,9 +311,11 @@ const useCurrentPathname = (): string => {
     };
     window.addEventListener('popstate', updatePathname);
     window.addEventListener('aglit:remote-route-change', updatePathname as EventListener);
+    window.addEventListener('aglit:remote-url-changed', updatePathname as EventListener);
     return () => {
       window.removeEventListener('popstate', updatePathname);
       window.removeEventListener('aglit:remote-route-change', updatePathname as EventListener);
+      window.removeEventListener('aglit:remote-url-changed', updatePathname as EventListener);
     };
   }, []);
 
@@ -900,10 +902,13 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     },
     [
       agentId,
+      effectiveRemoteDeviceId,
+      effectiveRemoteWorkspaceId,
       isRemoteWorkspaceContext,
       loadRecentConversations,
       remoteAuthApiKeyFilter,
       remoteAuthUserEmailFilter,
+      remoteWorkspaceAuthReady,
     ]
   );
   const activeSessionsMap = useSessionStreamingStore(state => state.activeSessions);
