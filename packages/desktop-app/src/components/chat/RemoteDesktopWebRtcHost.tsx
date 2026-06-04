@@ -152,18 +152,18 @@ const HOST_SESSION_NOT_FOUND_RETRY_LIMIT = 8;
 const HOST_SESSION_NOT_FOUND_RETRY_DELAY_MS = 100;
 const MAX_WEBRTC_HOSTS_PER_STREAM = 3;
 const MAX_WEBRTC_HOSTS_TOTAL = 8;
-const DESKTOP_WEBRTC_TARGET_FPS = 15;
-const DESKTOP_WEBRTC_MAX_FPS = 20;
-const DESKTOP_WEBRTC_CAPTURE_WIDTH = 1920;
-const DESKTOP_WEBRTC_CAPTURE_HEIGHT = 1200;
-const DESKTOP_WEBRTC_MIN_CAPTURE_WIDTH = 1280;
-const DESKTOP_WEBRTC_MIN_CAPTURE_HEIGHT = 800;
-const DESKTOP_WEBRTC_MAX_BITRATE_BPS = 6_000_000;
+const DESKTOP_WEBRTC_TARGET_FPS = 30;
+const DESKTOP_WEBRTC_MAX_FPS = 60;
+const DESKTOP_WEBRTC_CAPTURE_WIDTH = 2560;
+const DESKTOP_WEBRTC_CAPTURE_HEIGHT = 1600;
+const DESKTOP_WEBRTC_MIN_CAPTURE_WIDTH = 1440;
+const DESKTOP_WEBRTC_MIN_CAPTURE_HEIGHT = 900;
+const DESKTOP_WEBRTC_MAX_BITRATE_BPS = 18_000_000;
 const DESKTOP_WEBRTC_NATIVE_SOURCE_LOOKUP_TIMEOUT_MS = 10_000;
 const DESKTOP_WEBRTC_NATIVE_PROGRESS_TIMEOUT_MS = 2_500;
-const WEBRTC_MOVE_COALESCE_DELAY_MS = 16;
-const WEBRTC_TYPE_BATCH_DELAY_MS = 24;
-const WEBRTC_SCROLL_BATCH_DELAY_MS = 16;
+const WEBRTC_MOVE_COALESCE_DELAY_MS = 8;
+const WEBRTC_TYPE_BATCH_DELAY_MS = 8;
+const WEBRTC_SCROLL_BATCH_DELAY_MS = 8;
 const WEBRTC_HOST_PERF_LOG_INTERVAL_MS = 5_000;
 const WEBRTC_MOVE_INPUT_PERF_LOG_INTERVAL_MS = 1_000;
 const WEBRTC_HOST_ICE_GATHERING_TIMEOUT_MS = 4_000;
@@ -365,14 +365,8 @@ const applyDesktopVideoSenderQualityProfile = (peer: RTCPeerConnection): void =>
       Array.isArray(parameters.encodings) && parameters.encodings.length > 0
         ? parameters.encodings.map(encoding => ({
             ...encoding,
-            maxBitrate: Math.min(
-              encoding.maxBitrate ?? DESKTOP_WEBRTC_MAX_BITRATE_BPS,
-              DESKTOP_WEBRTC_MAX_BITRATE_BPS
-            ),
-            maxFramerate: Math.min(
-              encoding.maxFramerate ?? DESKTOP_WEBRTC_TARGET_FPS,
-              DESKTOP_WEBRTC_TARGET_FPS
-            ),
+            maxBitrate: DESKTOP_WEBRTC_MAX_BITRATE_BPS,
+            maxFramerate: DESKTOP_WEBRTC_TARGET_FPS,
             scaleResolutionDownBy: 1,
           }))
         : [

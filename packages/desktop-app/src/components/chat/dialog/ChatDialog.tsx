@@ -3196,7 +3196,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     () => normalizeChatSessionId(publicStreamSessionId) ?? sessionIdForStreams,
     [normalizeChatSessionId, publicStreamSessionId, sessionIdForStreams]
   );
-
   const analyticsSessionId = useMemo(
     () => sessionIdForStreams ?? currentSession?.id ?? sessionId ?? initialSession?.id ?? null,
     [currentSession?.id, initialSession?.id, sessionId, sessionIdForStreams]
@@ -4398,6 +4397,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     localOptimisticTextMessages,
     resolvedAgentName,
   ]);
+  const timelineSessionIdForStreams = useMemo(
+    () => normalizeChatSessionId(sessionForTimeline.id),
+    [normalizeChatSessionId, sessionForTimeline.id]
+  );
   useEffect(() => {
     if (
       typeof window === 'undefined' ||
@@ -4961,7 +4964,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     handleOpenTerminal,
   } = useLiveStreamUI({
     initialActiveStreamId,
-    sessionId: streamOwnerSessionId ?? sessionForTimeline.id ?? null,
+    sessionId: streamOwnerSessionId ?? timelineSessionIdForStreams ?? null,
     agentId: layoutAgentId,
     workspaceId,
     isOpen,
@@ -4970,7 +4973,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     visualStreams,
     desktopStream,
     sessionIdForStreams: streamOwnerSessionId,
-    timelineSessionId: sessionForTimeline.id,
+    timelineSessionId: timelineSessionIdForStreams,
     getStreamFromStore,
     isPublicLayout: enableInlineRemoteStreamLayout,
     enablePublicDesktopAutostart,
@@ -5169,9 +5172,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       return;
     }
 
-    const launchSessionKey =
-      sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? `pending:${agentId}`;
-    const launchKey = `${initialRemoteSurface}:${launchSessionKey}`;
+    const launchAgentKey = agentId ?? layoutAgentId ?? 'new-agent';
+    const launchKey = `${initialRemoteSurface}:${workspaceId ?? ''}:${launchAgentKey}`;
     if (initialRemoteSurfaceLaunchRef.current === launchKey) {
       return;
     }
@@ -5194,17 +5196,20 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     hydratingSession,
     initialRemoteSurface,
     isPublicLayout,
-    sessionForTimeline.id,
+    layoutAgentId,
     sessionId,
     sessionIdForStreams,
+    timelineSessionIdForStreams,
     setActiveStreamId,
     setIsSplitStreamPaneCollapsed,
     setTerminalDialogOpen,
+    workspaceId,
   ]);
   const publicSplitPaneAutostartSessionRef = useRef<string | null>(null);
   const publicSplitPaneAutostartTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const splitLayoutSessionKey = sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? null;
+  const splitLayoutSessionKey =
+    sessionIdForStreams ?? timelineSessionIdForStreams ?? normalizeChatSessionId(sessionId);
   useEffect(() => {
     setIsSplitStreamPaneCollapsed(false);
   }, [splitLayoutSessionKey]);
@@ -5226,7 +5231,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }
       return;
     }
-    const autostartSessionId = sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? null;
+    const autostartSessionId =
+      sessionIdForStreams ?? timelineSessionIdForStreams ?? normalizeChatSessionId(sessionId);
     if (!autostartSessionId) {
       if (publicSplitPaneAutostartTimeoutRef.current) {
         clearTimeout(publicSplitPaneAutostartTimeoutRef.current);
@@ -5262,9 +5268,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     forceHydrateLiveStreams,
     enableInlineRemoteStreamLayout,
     livePublicPaneStream,
-    sessionForTimeline.id,
     sessionId,
     sessionIdForStreams,
+    timelineSessionIdForStreams,
     shouldUseDesktopSplitLayout,
     startingPublicDesktopStream,
   ]);
@@ -6223,47 +6229,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       <X className="h-4 w-4" />
     </button>
   ) : null;
-  const mobileLandscapeStreamBackButton =
-    isMobileLandscapeSplitViewport && publicChatPaneOpen ? (
-      <button
-        type="button"
-        onClick={event => {
-          event.stopPropagation();
-          handlePublicChatBack();
-        }}
-        onMouseDown={event => event.stopPropagation()}
-        onPointerDown={event => event.stopPropagation()}
-        className="absolute left-2 top-2 inline-flex h-8 w-8 items-center justify-center rounded-full border border-white/15 bg-slate-950/90 text-2xl leading-none text-slate-100 shadow-xl backdrop-blur transition hover:border-white/30 hover:bg-slate-900 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70"
-        style={{ zIndex: 999 }}
-        title={t('chatHeader.goBack')}
-        aria-label={t('chatHeader.goBack')}
-      >
-        ‹
-      </button>
-    ) : null;
-  const streamOnlyBackButton =
-    !publicChatPaneOpen && initialRemoteSurface ? (
-      <button
-        type="button"
-        onClick={event => {
-          event.stopPropagation();
-          handlePublicChatBack();
-        }}
-        onMouseDown={event => event.stopPropagation()}
-        onPointerDown={event => event.stopPropagation()}
-        className="absolute left-[calc(env(safe-area-inset-left)+0.75rem)] top-[calc(env(safe-area-inset-top)+0.75rem)] inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-slate-950/90 text-3xl leading-none text-slate-100 shadow-xl backdrop-blur transition hover:border-white/30 hover:bg-slate-900 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70"
-        style={{ zIndex: 999 }}
-        title={t('chatHeader.goBack')}
-        aria-label={t('chatHeader.goBack')}
-      >
-        ‹
-      </button>
-    ) : null;
-
   const publicStreamPane = (
     <div className="relative flex h-full min-h-0 w-full flex-col overflow-hidden">
-      {streamOnlyBackButton}
-      {mobileLandscapeStreamBackButton}
       {closePublicStreamPaneButton}
       {isTerminalVisibleInPublicPane ? (
         <TerminalMirroringDialog
@@ -6359,7 +6326,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       suppressBorder={suppressHeaderBorder}
       compactMobilePublicHeader={isMobileEmbeddedPublicChat && shouldRenderPublicSplitLayout}
       onBack={
-        !windowed && isPublicLayout && !isMobileLandscapeSplitViewport
+        !windowed && isPublicLayout && !initialRemoteSurface && !isMobileLandscapeSplitViewport
           ? isMobileEmbeddedPublicChat
             ? handlePublicChatBack
             : (onBack ?? undefined)
