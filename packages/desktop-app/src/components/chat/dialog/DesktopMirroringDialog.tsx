@@ -32,6 +32,7 @@ type DesktopMirroringDialogProps = {
   onClose: () => void;
   onOpenStream: (sessionId: string, streamId: string, source: string) => void;
   useUniversalWindowedSizing: boolean;
+  allowOpenChatButton?: boolean;
 };
 
 export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
@@ -51,6 +52,7 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
   onClose,
   onOpenStream,
   useUniversalWindowedSizing,
+  allowOpenChatButton = false,
 }: DesktopMirroringDialogProps) {
   const { t } = useTypedTranslation();
   const [resolvedSessionId, setResolvedSessionId] = useState<string | null>(targetSessionId);
@@ -266,6 +268,7 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
               variant="full"
               onClose={onClose}
               showControls={true}
+              allowOpenChatButton={allowOpenChatButton}
               workspaceId={workspaceId}
               deviceId={deviceId}
               className="h-full w-full rounded-none border-0 bg-transparent shadow-none"
