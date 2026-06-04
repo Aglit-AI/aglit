@@ -181,7 +181,13 @@ export function useMobileChatLandingFeed(props: any) {
       const apiWorkspaceId = isDefaultWorkspace
         ? DEFAULT_HOME_PERSONALIZATION_WORKSPACE_ID
         : normalizedReferenceId;
-      const requestFeedKey = `${normalizedAgentId}::${normalizedReferenceId || defaultWorkspaceId}`;
+      const activeDeviceFeedKey =
+        typeof activeRemoteDeviceIdRef.current === 'string'
+          ? activeRemoteDeviceIdRef.current.trim()
+          : '';
+      const requestFeedKey = `${activeDeviceFeedKey || 'local'}::${normalizedAgentId}::${
+        normalizedReferenceId || defaultWorkspaceId
+      }`;
       console.log('[mobile chat landing feed] request:start', {
         requestId,
         agentId: normalizedAgentId || null,
@@ -199,6 +205,7 @@ export function useMobileChatLandingFeed(props: any) {
         }
         console.log('[mobile chat landing feed] request:cache-hit', {
           requestId,
+          activeRemoteDeviceId: activeDeviceFeedKey || null,
           workspaceId: normalizedReferenceId || defaultWorkspaceId,
           agentId: normalizedAgentId || null,
         });

@@ -679,6 +679,7 @@ export function useMobileChatLandingSelection(props: any) {
     }
     void loadChatLandingFeedStable(selectedChatLandingAgentId, selectedChatLandingAglit.id);
   }, [
+    activeRemoteDeviceId,
     hasSession,
     loadChatLandingFeedStable,
     matchesAgentId,

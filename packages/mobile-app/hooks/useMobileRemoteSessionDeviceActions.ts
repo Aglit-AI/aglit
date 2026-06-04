@@ -1,7 +1,8 @@
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
 
 import { createRuntimeApiClient, RuntimeApiEndpoint } from '@aglit-ai/types';
 import * as SecureStore from 'expo-secure-store';
+import { createMobilePublicApiClient } from '../lib/publicApiClient';
 import { createMobileRemoteRuntimeRequester } from '../lib/mobileRemoteRuntimeRequest';
 import { useMobileRemoteSelectionStore } from '../stores/mobile-remote-selection-store';
 import { useRemoteDevicePickerStateStore } from '../stores/remote-device-picker-state-store';
@@ -98,9 +99,12 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
     loadChats,
     loadTasks,
     loadHomeReferences,
+    loadRemoteDevices,
     setTasks,
     setAvailableHomeReferences,
     chatFetchLimit,
+    apiBaseUrl,
+    buildAuthHeaders,
     clientInstanceIdRef,
     generateNonce,
     clientInstanceStorageKey,
@@ -144,34 +148,69 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
     refreshAccessTokenSafely,
     repairRemoteSessionAuth,
   });
+  const publicApiClient = useMemo(
+    () =>
+      createMobilePublicApiClient(apiBaseUrl, {
+        resolveHeaders: () => ({
+          'Content-Type': 'application/json',
+          ...buildAuthHeaders(),
+        }),
+      }),
+    [apiBaseUrl, buildAuthHeaders]
+  );
 
   const deleteRemoteDevice = useCallback(
     async (deviceId: string) => {
-      logAppEvent('remote_device_delete_started', { has_device_id: Boolean(deviceId) });
+      const normalizedDeviceId = typeof deviceId === 'string' ? deviceId.trim() : '';
+      if (!normalizedDeviceId) {
+        return;
+      }
+      logAppEvent('remote_device_delete_started', { has_device_id: true });
 
       setDeletingRemoteDeviceIds((prev: Record<string, boolean>) => ({
         ...prev,
-        [deviceId]: true,
+        [normalizedDeviceId]: true,
       }));
 
       try {
+        const deleteFromServer = async () =>
+          publicApiClient.invoke(
+            '/users/me/devices/:deviceId',
+            { deviceId: normalizedDeviceId },
+            { headers: buildAuthHeaders() }
+          );
+        try {
+          await deleteFromServer();
+        } catch (error) {
+          const status = (error as { status?: unknown } | null)?.status;
+          if (
+            (status === 401 || status === 403) &&
+            typeof refreshAccessTokenSafely === 'function'
+          ) {
+            await refreshAccessTokenSafely();
+            await deleteFromServer();
+          } else if (status !== 404) {
+            throw error;
+          }
+        }
+
         const nextDevices = remoteDevicesRef.current.filter(
-          (device: any) => device.deviceId !== deviceId
+          (device: any) => device.deviceId !== normalizedDeviceId
         );
         remoteDevicesRef.current = nextDevices;
         setRemoteDevices(nextDevices);
 
         const nextSessionMap = { ...remoteSessionByDeviceRef.current };
-        if (nextSessionMap[deviceId]) {
-          delete nextSessionMap[deviceId];
+        if (nextSessionMap[normalizedDeviceId]) {
+          delete nextSessionMap[normalizedDeviceId];
           persistRemoteSessionMap(nextSessionMap);
         }
 
-        if (pinnedRemoteDeviceIdRef.current === deviceId) {
+        if (pinnedRemoteDeviceIdRef.current === normalizedDeviceId) {
           pinnedRemoteDeviceIdRef.current = null;
         }
 
-        if (activeRemoteDeviceIdRef.current === deviceId) {
+        if (activeRemoteDeviceIdRef.current === normalizedDeviceId) {
           const fallbackDeviceId = nextDevices[0]?.deviceId ?? null;
           applyRemoteSessionForDevice(fallbackDeviceId);
           if (fallbackDeviceId) {
@@ -184,20 +223,21 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
             setAvailableHomeReferences([]);
           }
         }
-        logAppEvent('remote_device_delete_completed', { has_device_id: Boolean(deviceId) });
+        void loadRemoteDevices?.();
+        logAppEvent('remote_device_delete_completed', { has_device_id: true });
       } catch (error) {
-        console.warn('[remote-access] Failed to clear local device session:', error);
+        console.warn('[remote-access] Failed to delete remote device:', error);
         logAppEvent('remote_device_delete_failed', {
-          has_device_id: Boolean(deviceId),
+          has_device_id: true,
           reason: error instanceof Error ? error.name : 'unknown',
         });
       } finally {
         setDeletingRemoteDeviceIds((prev: Record<string, boolean>) => {
-          if (!prev[deviceId]) {
+          if (!prev[normalizedDeviceId]) {
             return prev;
           }
           const next = { ...prev };
-          delete next[deviceId];
+          delete next[normalizedDeviceId];
           return next;
         });
       }
@@ -205,7 +245,9 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
     [
       activeRemoteDeviceIdRef,
       applyRemoteSessionForDevice,
+      buildAuthHeaders,
       chatFetchLimit,
+      loadRemoteDevices,
       loadAgents,
       loadChats,
       loadHomeReferences,
@@ -213,6 +255,8 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
       logAppEvent,
       persistRemoteSessionMap,
       pinnedRemoteDeviceIdRef,
+      publicApiClient,
+      refreshAccessTokenSafely,
       remoteDevicesRef,
       remoteSessionByDeviceRef,
       setAvailableHomeReferences,
@@ -294,10 +338,7 @@ export function useMobileRemoteSessionDeviceActions(props: any) {
             return {
               ok: false,
               requiresTwoFactor: true,
-              reason: reason as Exclude<
-                RemoteSessionReuseResult,
-                { ok: true }
-              >['reason'],
+              reason: reason as Exclude<RemoteSessionReuseResult, { ok: true }>['reason'],
             };
           }
           return {
