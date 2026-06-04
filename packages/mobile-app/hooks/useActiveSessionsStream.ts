@@ -13,6 +13,8 @@ type UseActiveSessionsStreamProps = {
   hasSession: boolean;
   showNavDrawer?: boolean;
   activeChatAgentId?: string | null;
+  activeRemoteDeviceId: string | null;
+  activeRemoteWorkspaceId: string | null;
   activeRemoteDeviceIdRef: MutableRefObject<string | null>;
   appendRemoteAccessDeviceId: (url: string, deviceIdOverride?: string | null) => string;
   remoteAccessApiUrl: string;
@@ -128,6 +130,8 @@ export function useActiveSessionsStream(props: UseActiveSessionsStreamProps) {
   const {
     hasSession,
     activeChatAgentId,
+    activeRemoteDeviceId,
+    activeRemoteWorkspaceId,
     activeRemoteDeviceIdRef,
     remoteAccessApiUrl,
     refreshAccessTokenSafely,
@@ -175,6 +179,10 @@ export function useActiveSessionsStream(props: UseActiveSessionsStreamProps) {
       remoteRuntimeClient,
     ]
   );
+  const normalizedActiveRemoteDeviceId =
+    typeof activeRemoteDeviceId === 'string' ? activeRemoteDeviceId.trim() : '';
+  const normalizedActiveRemoteWorkspaceId =
+    typeof activeRemoteWorkspaceId === 'string' ? activeRemoteWorkspaceId.trim() : '';
 
   const clearRetryTimer = useCallback(() => {
     if (!sseRetryTimerRef.current) {
@@ -230,7 +238,7 @@ export function useActiveSessionsStream(props: UseActiveSessionsStreamProps) {
     try {
       const rawAgentId = activeChatAgentId?.trim();
       const resolvedAgent = rawAgentId
-        ? resolveAgentTarget(rawAgentId, activeRemoteDeviceIdRef.current)
+        ? resolveAgentTarget(rawAgentId, normalizedActiveRemoteDeviceId || null)
         : null;
       const streamUrl = remoteRuntimeClient.url(
         RuntimeApiEndpoint.ACTIVE_CHATS_STREAM,
@@ -240,9 +248,12 @@ export function useActiveSessionsStream(props: UseActiveSessionsStreamProps) {
             ...(resolvedAgent?.agentId ? { agentId: resolvedAgent.agentId } : {}),
             ...(resolvedAgent?.deviceId
               ? { deviceId: resolvedAgent.deviceId }
-              : activeRemoteDeviceIdRef.current
-                ? { deviceId: activeRemoteDeviceIdRef.current }
+              : normalizedActiveRemoteDeviceId
+                ? { deviceId: normalizedActiveRemoteDeviceId }
                 : {}),
+            ...(normalizedActiveRemoteWorkspaceId
+              ? { workspaceId: normalizedActiveRemoteWorkspaceId }
+              : {}),
           },
         }
       );
@@ -383,13 +394,14 @@ export function useActiveSessionsStream(props: UseActiveSessionsStreamProps) {
     }
   }, [
     activeChatAgentId,
-    activeRemoteDeviceIdRef,
     armHeartbeatTimer,
     chatFetchLimit,
     clearHeartbeatTimer,
     cleanupStream,
     hasSession,
     loadChats,
+    normalizedActiveRemoteDeviceId,
+    normalizedActiveRemoteWorkspaceId,
     prepareRemoteSessionRequest,
     refreshAccessTokenSafely,
     remoteRequester,
@@ -399,12 +411,20 @@ export function useActiveSessionsStream(props: UseActiveSessionsStreamProps) {
   ]);
 
   useEffect(() => {
+    setActiveSessions(new Map());
     if (hasSession) {
       void connectToActiveSessionsStream();
     }
 
     return cleanupStream;
-  }, [cleanupStream, connectToActiveSessionsStream, hasSession]);
+  }, [
+    cleanupStream,
+    connectToActiveSessionsStream,
+    hasSession,
+    normalizedActiveRemoteDeviceId,
+    normalizedActiveRemoteWorkspaceId,
+    setActiveSessions,
+  ]);
 
   useEffect(() => {
     if (!hasSession) {

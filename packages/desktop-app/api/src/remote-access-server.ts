@@ -116,6 +116,19 @@ type RemoteAccessResourceHealth = {
   };
 };
 
+type RemoteAccessHardwareHealth = {
+  platform: NodeJS.Platform;
+  architecture: string;
+  osRelease: string;
+  cpuModel: string | null;
+  cpuCores: number;
+  memoryBytes: number;
+  memoryGb: number;
+  storagePath: string;
+  storageBytes: number | null;
+  storageGb: number | null;
+};
+
 type RemoteAccessPowerHealth = {
   platform: NodeJS.Platform;
   available: boolean;
@@ -134,6 +147,13 @@ type RemoteAccessPowerHealth = {
 };
 
 const roundResourcePercent = (value: number): number => Math.round(value * 10) / 10;
+
+const bytesToGb = (value: number | null | undefined): number | null => {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    return null;
+  }
+  return Math.round((value / 1024 ** 3) * 10) / 10;
+};
 
 const computeFreeBytes = (
   totalBytes: number | null | undefined,
@@ -206,6 +226,32 @@ const getRemoteAccessResourceHealth = (): RemoteAccessResourceHealth | null => {
   }
 };
 
+const getRemoteAccessHardwareHealth = (): RemoteAccessHardwareHealth => {
+  const cpus = os.cpus();
+  const storagePath = os.homedir();
+  let storageBytes: number | null = null;
+
+  try {
+    const stats = fs.statfsSync(storagePath);
+    storageBytes = Number(stats.blocks) * Number(stats.bsize);
+  } catch (error) {
+    console.warn('⚠️ [RemoteAccess] Failed to collect health storage capacity:', error);
+  }
+
+  return {
+    platform: process.platform,
+    architecture: os.arch(),
+    osRelease: os.release(),
+    cpuModel: cpus[0]?.model ?? null,
+    cpuCores: cpus.length,
+    memoryBytes: os.totalmem(),
+    memoryGb: bytesToGb(os.totalmem()) ?? 0,
+    storagePath,
+    storageBytes,
+    storageGb: bytesToGb(storageBytes),
+  };
+};
+
 const createUnavailablePowerHealth = (
   error: string | null = null,
   raw: string | null = null
@@ -246,7 +292,11 @@ const parseMacPowerHealth = (raw: string): RemoteAccessPowerHealth => {
   const sourceMatch = lines[0]?.match(/Now drawing from '([^']+)'/i) ?? null;
   const batteryLine = lines.find(line => /InternalBattery|Battery/i.test(line)) ?? null;
   if (!batteryLine) {
-    return createUnavailablePowerHealth(null, raw);
+    return {
+      ...createUnavailablePowerHealth(null, raw),
+      powerSource: sourceMatch?.[1] ?? null,
+      acOnline: sourceMatch?.[1] ? /AC Power/i.test(sourceMatch[1]) : null,
+    };
   }
 
   const percentage = parsePercent(batteryLine);
@@ -2386,6 +2436,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
           process.env.AGLIT_MANAGED_DEVICE_ID?.trim() ||
           null,
       },
+      hardware: getRemoteAccessHardwareHealth(),
       resources: getRemoteAccessResourceHealth(),
       power: getRemoteAccessPowerHealth(),
     });

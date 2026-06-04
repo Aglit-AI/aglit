@@ -25,6 +25,7 @@ export function injectMobileWebViewBridgeRepair(
       window.__aglitMobileBridgeApply();
     }
     if (typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new Event('aglitMobileBridgeRuntimeUpdated'));
       window.dispatchEvent(new Event('resize'));
     }
   } catch (error) {

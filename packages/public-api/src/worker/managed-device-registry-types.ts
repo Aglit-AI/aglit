@@ -41,6 +41,13 @@ export type ManagedRegistryDeviceSpecs = {
   cpuCores?: number;
   memoryGb?: number;
   storageGb?: number;
+  battery?: {
+    available?: boolean;
+    status?: 'unknown' | 'not_supported';
+    percentage?: number;
+    charging?: boolean;
+    powerSource?: string;
+  };
 };
 
 export type ManagedDeviceRegistryEntry = {

@@ -5,6 +5,7 @@ import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import {
+  Battery,
   Check,
   ChevronDown,
   ChevronRight,
@@ -231,6 +232,16 @@ const formatDeviceHardwareLine = (device: RemoteHeaderDeviceOption): string | nu
   }
   if (typeof device.specs?.cpuCores === 'number' && device.specs.cpuCores > 0) {
     parts.push(`${device.specs.cpuCores} CPU cores`);
+  }
+  if (device.specs?.battery) {
+    if (
+      device.specs.battery.available === true &&
+      typeof device.specs.battery.percentage === 'number'
+    ) {
+      parts.push(`${Math.round(device.specs.battery.percentage)}% battery`);
+    } else if (device.specs.battery.available === false) {
+      parts.push('No battery');
+    }
   }
   return parts.length > 0 ? parts.join(' • ') : null;
 };
@@ -666,6 +677,19 @@ export function RemoteWorkspaceDeviceSelector({
                                         <Cpu size={12} className="shrink-0 text-sky-300/80" />
                                         <span className="truncate">
                                           {device.specs.cpuCores} cores
+                                        </span>
+                                      </span>
+                                    ) : null}
+                                    {device.specs?.battery ? (
+                                      <span className="inline-flex min-w-0 items-center gap-1 truncate">
+                                        <Battery size={12} className="shrink-0 text-sky-300/80" />
+                                        <span className="truncate">
+                                          {device.specs.battery.available === true &&
+                                          typeof device.specs.battery.percentage === 'number'
+                                            ? `${Math.round(device.specs.battery.percentage)}%`
+                                            : device.specs.battery.available === false
+                                              ? 'No battery'
+                                              : 'Battery'}
                                         </span>
                                       </span>
                                     ) : null}

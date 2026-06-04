@@ -159,6 +159,8 @@ jest.mock('../utils/symmetricCrypto', () => ({
 
 import { RuntimeApiEndpoint } from '@aglit-ai/types';
 
+import { clearRemoteSessionId, clearRemoteSessionToken } from '../config/api';
+import { detectMobileEmbed, hasMobileRemoteAuthMaterial } from '../utils/mobileEmbed';
 import { RuntimeAPI } from './runtime-api';
 
 const createMockResponse = (status: number, body: unknown) =>
@@ -180,6 +182,8 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
     mockRemoteSessionId = 'initial-session';
     mockAesKeyBase64 = 'aes-initial';
     mockAuthBootstrapCount = 0;
+    (detectMobileEmbed as jest.Mock).mockReturnValue(false);
+    (hasMobileRemoteAuthMaterial as jest.Mock).mockReturnValue(false);
     window.history.replaceState(
       {},
       '',
@@ -249,6 +253,66 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
     });
     expect(mockSecurity.authenticateAndCommitBootstrap).not.toHaveBeenCalled();
     expect(mockSecurity.encryptPayload).not.toHaveBeenCalled();
+  });
+
+  it('clears only corrupt remote session state when a token has no signing key', async () => {
+    mockSecurity.hasSigningKey.mockResolvedValueOnce(false);
+    const authRequiredEvents: unknown[] = [];
+    window.addEventListener('remoteSessionAuthRequired', event => {
+      authRequiredEvents.push((event as CustomEvent).detail);
+    });
+    (global.fetch as jest.Mock).mockImplementation(async (url: string) => {
+      throw new Error(`Unexpected fetch with corrupt remote session: ${url}`);
+    });
+
+    const api = new RuntimeAPI({ context: 'remote', agentId: 'agent-test' });
+    await expect(api.fetchJson('GET', '/system/settings')).rejects.toMatchObject({
+      status: 401,
+      body: { reason: 'missing_signing_key' },
+    });
+
+    expect(global.fetch).not.toHaveBeenCalled();
+    expect(mockSecurity.authenticateAndCommitBootstrap).not.toHaveBeenCalled();
+    expect(clearRemoteSessionToken).toHaveBeenCalledTimes(1);
+    expect(clearRemoteSessionId).toHaveBeenCalledTimes(1);
+    expect(mockSecurity.clearDerivedKeyCache).toHaveBeenCalledTimes(1);
+    expect(authRequiredEvents).toEqual([{ source: 'runtime-api', reason: 'missing_signing_key' }]);
+  });
+
+  it('does not clear a valid mobile bridge signed session when no IndexedDB signing key exists', async () => {
+    (detectMobileEmbed as jest.Mock).mockReturnValue(true);
+    (hasMobileRemoteAuthMaterial as jest.Mock).mockReturnValue(true);
+    (global.fetch as jest.Mock).mockImplementation(async () =>
+      createMockResponse(200, { settings: { ok: true } })
+    );
+
+    const api = new RuntimeAPI({ context: 'remote', agentId: 'agent-test' });
+    await expect(api.fetchJson('GET', '/system/settings')).resolves.toEqual({
+      settings: { ok: true },
+    });
+
+    expect(mockSecurity.hasSigningKey).not.toHaveBeenCalled();
+    expect(clearRemoteSessionToken).not.toHaveBeenCalled();
+    expect(clearRemoteSessionId).not.toHaveBeenCalled();
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not clear remote session state when signing key inspection fails', async () => {
+    mockSecurity.hasSigningKey.mockRejectedValueOnce(new Error('IndexedDB unavailable'));
+    (global.fetch as jest.Mock).mockImplementation(async (url: string) => {
+      throw new Error(`Unexpected fetch after signing inspection failure: ${url}`);
+    });
+
+    const api = new RuntimeAPI({ context: 'remote', agentId: 'agent-test' });
+    await expect(api.fetchJson('GET', '/system/settings')).rejects.toMatchObject({
+      status: 503,
+      body: { reason: 'signing_key_inspection_failed' },
+    });
+
+    expect(global.fetch).not.toHaveBeenCalled();
+    expect(clearRemoteSessionToken).not.toHaveBeenCalled();
+    expect(clearRemoteSessionId).not.toHaveBeenCalled();
+    expect(mockSecurity.clearDerivedKeyCache).not.toHaveBeenCalled();
   });
 
   it('repairs and retries an encrypted client_key_mismatch response for tools/execute', async () => {

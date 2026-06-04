@@ -69,9 +69,42 @@ const isRemoteChatMode = (): boolean => {
   return typeof window !== 'undefined' && getRemoteRuntime().enabled;
 };
 
+const getRemoteDeviceIdFromLocation = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  try {
+    const url = new URL(window.location.href);
+    const routeMatch = url.pathname.match(/\/devices\/([^/]+)/);
+    const routeDeviceId = routeMatch?.[1]?.trim();
+    if (routeDeviceId) {
+      return routeDeviceId;
+    }
+    const queryDeviceId = url.searchParams.get('deviceId')?.trim();
+    return queryDeviceId || null;
+  } catch {
+    return null;
+  }
+};
+
 const normalizeRemoteAuthUserEmailFilter = (value?: string | null): string | undefined => {
   const trimmed = typeof value === 'string' ? value.trim().toLowerCase() : '';
   return trimmed.length > 0 ? trimmed : undefined;
+};
+
+const normalizeAgentId = (agentId?: string | null): string | null => {
+  const normalizedAgentId =
+    typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null;
+  return normalizedAgentId;
+};
+
+const resolveRemoteWorkspaceAgentId = (agentId?: string | null): string | null => {
+  const normalizedAgentId = normalizeAgentId(agentId);
+  if (normalizedAgentId) {
+    return normalizedAgentId;
+  }
+  const scope = useRemoteScopeStore.getState();
+  return scope.activeContext?.resolvedAgentId?.trim() || null;
 };
 
 const resolveRemoteAuthUserEmailFilter = (
@@ -242,8 +275,9 @@ const loadRecentConversationSummaries = async (
   }
   const showHiddenChats = useProviderSettingsStore.getState().showHiddenChats;
   const normalizedOffset = Math.max(0, offset ?? 0);
-  const normalizedAgentId =
-    typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null;
+  const normalizedAgentId = isRemote
+    ? resolveRemoteWorkspaceAgentId(agentId)
+    : normalizeAgentId(agentId);
   const remoteAuthUserEmail = isRemote ? resolveRemoteAuthUserEmailFilter(options) : undefined;
   if (isRemote && workspaceId && !normalizedAgentId) {
     return {
@@ -315,6 +349,7 @@ const buildRecentConversationRequestKey = (
 ): string => {
   const isRemote = isRemoteChatMode();
   const workspaceId = isRemote ? getRemoteScopedReferenceIdFromUrl() : null;
+  const deviceId = isRemote ? getRemoteDeviceIdFromLocation() : null;
   const showHiddenChats = useProviderSettingsStore.getState().showHiddenChats;
   return JSON.stringify({
     limit,
@@ -322,6 +357,7 @@ const buildRecentConversationRequestKey = (
     agentId: agentId ?? null,
     showHiddenChats,
     workspaceId: workspaceId ?? null,
+    deviceId: deviceId ?? null,
     remoteAuthUserEmail: isRemote ? (resolveRemoteAuthUserEmailFilter(options) ?? null) : null,
   });
 };

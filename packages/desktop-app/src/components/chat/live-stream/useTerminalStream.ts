@@ -275,6 +275,7 @@ export function useTerminalStream({
   const [status, setStatus] = useState<InternalStreamStatus>('connecting');
   const [lastChunk, setLastChunk] = useState<string | null>(null);
   const [lastChunkRevision, setLastChunkRevision] = useState(0);
+  const [remoteScopeRevision, setRemoteScopeRevision] = useState(0);
 
   // Refs for SSE connection management
   const abortControllerRef = useRef<AbortController | null>(null);
@@ -290,6 +291,23 @@ export function useTerminalStream({
   const inputSendSequenceRef = useRef(0);
   const inputDispatchSequenceRef = useRef(0);
   const isRemoteTerminalSurface = metadataRecord?.surface === 'remote-device-terminal';
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !isRemoteTerminalSurface) {
+      return undefined;
+    }
+    const handleScopeMaybeChanged = () => {
+      setRemoteScopeRevision(revision => revision + 1);
+    };
+    window.addEventListener('aglitMobileBridgeRuntimeUpdated', handleScopeMaybeChanged);
+    window.addEventListener('popstate', handleScopeMaybeChanged);
+    window.addEventListener('focus', handleScopeMaybeChanged);
+    return () => {
+      window.removeEventListener('aglitMobileBridgeRuntimeUpdated', handleScopeMaybeChanged);
+      window.removeEventListener('popstate', handleScopeMaybeChanged);
+      window.removeEventListener('focus', handleScopeMaybeChanged);
+    };
+  }, [isRemoteTerminalSurface]);
 
   // Connect to terminal SSE stream
   useEffect(() => {
@@ -676,7 +694,14 @@ export function useTerminalStream({
         abortControllerRef.current = null;
       }
     };
-  }, [enabled, resolvedTerminalSessionId, sessionId, resolvedAgentId, hideUserActionsFromAgent]);
+  }, [
+    enabled,
+    resolvedTerminalSessionId,
+    sessionId,
+    resolvedAgentId,
+    hideUserActionsFromAgent,
+    remoteScopeRevision,
+  ]);
 
   // Update content ref when content changes
   useEffect(() => {
@@ -767,6 +792,7 @@ export function useTerminalStream({
     resolvedTerminalSessionId,
     sessionId,
     resolvedAgentId,
+    remoteScopeRevision,
   ]);
 
   useEffect(
@@ -837,7 +863,13 @@ export function useTerminalStream({
         }, TERMINAL_INPUT_BATCH_DELAY_MS);
       }
     },
-    [flushPendingTerminalInput, isRemoteTerminalSurface, resolvedTerminalSessionId, sessionId]
+    [
+      flushPendingTerminalInput,
+      isRemoteTerminalSurface,
+      resolvedTerminalSessionId,
+      sessionId,
+      remoteScopeRevision,
+    ]
   );
 
   const resize = useCallback(
@@ -859,7 +891,7 @@ export function useTerminalStream({
           console.warn('[TerminalStream] Failed to resize terminal:', error);
         });
     },
-    [resolvedTerminalSessionId, sessionId, resolvedAgentId]
+    [resolvedTerminalSessionId, sessionId, resolvedAgentId, remoteScopeRevision]
   );
 
   // Map new status to old status type for compatibility

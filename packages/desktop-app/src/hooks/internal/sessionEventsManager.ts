@@ -1,4 +1,8 @@
-import { runtimeAPI, getRuntimeAPI, type RuntimeEncryptedPayloadEnvelope } from '../../api/runtime-api';
+import {
+  runtimeAPI,
+  getRuntimeAPI,
+  type RuntimeEncryptedPayloadEnvelope,
+} from '../../api/runtime-api';
 import { useSessionHistoryStore } from '../../stores/sessionHistoryStore';
 import { useVoiceServiceStore } from '../../stores/voiceServiceStore';
 import analyticsService from '../../analytics';
@@ -399,6 +403,21 @@ class SessionEventsManager {
 
     this.unsubscribeFromStream(sessionId);
     await this.subscribeToSession(sessionId, resolvedAgentId);
+  }
+
+  forceReconnectAllForScopeChange(): void {
+    for (const [sessionId, store] of Array.from(this.sessions.entries())) {
+      const agentId = store.agentId?.trim();
+      if (!agentId) {
+        continue;
+      }
+      void this.forceReconnect(sessionId, agentId).catch(error => {
+        sessionEventsDebugWarn(
+          `⚠️ [SessionEventsManager] Failed to reconnect ${sessionId} after scope change:`,
+          error
+        );
+      });
+    }
   }
 
   /**

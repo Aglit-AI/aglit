@@ -27,6 +27,7 @@ export type ChatHistoryDrawerInputState = {
   accessTokenVersion: number;
   remoteSessionCookieResetKey: number;
   activeRemoteDeviceId: string | null;
+  activeRemoteWorkspaceId: string | null;
   activeRemoteDeviceShared: boolean;
   remoteControlsDisabled: boolean;
   fetchChatPreviewDataUrl: (value: string) => Promise<string | null>;

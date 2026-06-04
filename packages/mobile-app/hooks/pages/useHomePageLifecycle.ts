@@ -24,6 +24,7 @@ export type UseHomePageLifecycleProps = {
   hasActiveRemoteSessionContext: boolean;
   activeChat: ActiveChatTarget | null;
   activeRemoteDeviceId: string | null;
+  activeRemoteWorkspaceId: string | null;
   activeRemoteDeviceIdRef: MutableRefObject<string | null>;
   chatFetchLimit: number;
   chatFetchLimitDefault: number;
@@ -52,6 +53,7 @@ export function useHomePageLifecycle({
   hasActiveRemoteSessionContext,
   activeChat,
   activeRemoteDeviceId,
+  activeRemoteWorkspaceId,
   activeRemoteDeviceIdRef,
   chatFetchLimit,
   chatFetchLimitDefault,
@@ -127,12 +129,18 @@ export function useHomePageLifecycle({
     }
 
     const resolvedActiveDeviceId = activeRemoteDeviceId ?? activeRemoteDeviceIdRef.current ?? null;
+    const resolvedActiveWorkspaceId =
+      typeof activeRemoteWorkspaceId === 'string' && activeRemoteWorkspaceId.trim().length > 0
+        ? activeRemoteWorkspaceId.trim()
+        : null;
     if (showAnywhereAccessDialog) {
       return;
     }
 
     const bootstrapKey = resolvedActiveDeviceId
-      ? `${resolvedActiveDeviceId}:${effectiveHasActiveRemoteSessionContext ? 'ready' : 'pending'}`
+      ? `${resolvedActiveDeviceId}:${resolvedActiveWorkspaceId ?? 'no-workspace'}:${
+          effectiveHasActiveRemoteSessionContext ? 'ready' : 'pending'
+        }`
       : 'no-device';
     if (lastHomeBootstrapKeyRef.current === bootstrapKey) {
       return;
@@ -157,6 +165,7 @@ export function useHomePageLifecycle({
     void runLoadHomeReferences();
   }, [
     activeRemoteDeviceId,
+    activeRemoteWorkspaceId,
     activeRemoteDeviceIdRef,
     chatFetchLimitDefault,
     clearRefreshState,

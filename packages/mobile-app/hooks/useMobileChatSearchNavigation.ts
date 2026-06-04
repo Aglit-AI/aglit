@@ -25,6 +25,7 @@ type UseMobileChatSearchNavigationProps = {
   accessTokenVersion: number;
   remoteSessionCookieResetKey: number;
   activeRemoteDeviceId: string | null;
+  activeRemoteWorkspaceId: string | null;
   activeRemoteDeviceShared: boolean;
   fetchChatPreviewDataUrl: (value: string) => Promise<string | null>;
   previewDebug: (message: string, details?: Record<string, unknown>) => void;
@@ -46,6 +47,7 @@ export function useMobileChatSearchNavigation(props: UseMobileChatSearchNavigati
     accessTokenVersion,
     remoteSessionCookieResetKey,
     activeRemoteDeviceId,
+    activeRemoteWorkspaceId,
     activeRemoteDeviceShared,
     fetchChatPreviewDataUrl,
     previewDebug,
@@ -253,6 +255,7 @@ export function useMobileChatSearchNavigation(props: UseMobileChatSearchNavigati
       accessTokenVersion,
       remoteSessionCookieResetKey,
       activeRemoteDeviceId,
+      activeRemoteWorkspaceId,
       activeRemoteDeviceShared,
       fetchChatPreviewDataUrl,
       previewDebug,
@@ -260,6 +263,7 @@ export function useMobileChatSearchNavigation(props: UseMobileChatSearchNavigati
   }, [
     accessTokenVersion,
     activeRemoteDeviceId,
+    activeRemoteWorkspaceId,
     activeRemoteDeviceShared,
     clearSearch,
     closeNavDrawer,

@@ -16,8 +16,10 @@
 import type { SessionPausedAction } from '@aglit-ai/types';
 import { create } from 'zustand';
 
+import { sessionEventsManager } from '../hooks/internal/sessionEventsManager';
 import { sseSubscriptionManager, ActiveSession } from '../hooks/internal/sseSubscriptionManager';
 import { crossWindowSync } from './crossWindowSync';
+import { useRemoteScopeStore } from './remoteScopeStore';
 
 // ============================================================================
 // Types
@@ -146,7 +148,11 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
       }
       // Fall back to SSE manager (only has data in main window)
       const session = sseSubscriptionManager.getSession(sessionId);
-      if (session?.messageStreamActive || session?.toolExecutionActive || session?.hasPendingApproval) {
+      if (
+        session?.messageStreamActive ||
+        session?.toolExecutionActive ||
+        session?.hasPendingApproval
+      ) {
         return true;
       }
       return false;
@@ -414,8 +420,33 @@ const subscribeStoreToSseManager = () => {
   });
 };
 
+const buildRemoteScopeSignature = (
+  state: ReturnType<typeof useRemoteScopeStore.getState>
+): string =>
+  JSON.stringify({
+    enabled: state.enabled,
+    authReady: state.authReady,
+    workspaceId: state.workspaceId ?? state.activeContext?.workspaceId ?? null,
+    deviceId: state.deviceId ?? state.activeContext?.deviceId ?? null,
+    resolvedAgentId: state.activeContext?.resolvedAgentId ?? null,
+  });
+
+const subscribeRemoteScopeChanges = () => {
+  let previousSignature = buildRemoteScopeSignature(useRemoteScopeStore.getState());
+  return useRemoteScopeStore.subscribe(state => {
+    const nextSignature = buildRemoteScopeSignature(state);
+    if (previousSignature === nextSignature) {
+      return;
+    }
+    previousSignature = nextSignature;
+    sseSubscriptionManager.forceReconnectForScopeChange();
+    sessionEventsManager.forceReconnectAllForScopeChange();
+  });
+};
+
 let storeSubscriberCount = 0;
 let sseManagerUnsubscribe: (() => void) | null = null;
+let remoteScopeUnsubscribe: (() => void) | null = null;
 
 export const acquireActiveSessionsStoreSubscription = (_agentId?: string | null): (() => void) => {
   if (typeof window === 'undefined') {
@@ -426,6 +457,7 @@ export const acquireActiveSessionsStoreSubscription = (_agentId?: string | null)
   sseSubscriptionManager.setPreferredAgentId(null);
   if (storeSubscriberCount === 1) {
     sseManagerUnsubscribe = subscribeStoreToSseManager();
+    remoteScopeUnsubscribe = subscribeRemoteScopeChanges();
   }
 
   return () => {
@@ -434,6 +466,10 @@ export const acquireActiveSessionsStoreSubscription = (_agentId?: string | null)
       if (sseManagerUnsubscribe) {
         sseManagerUnsubscribe();
         sseManagerUnsubscribe = null;
+      }
+      if (remoteScopeUnsubscribe) {
+        remoteScopeUnsubscribe();
+        remoteScopeUnsubscribe = null;
       }
       if (debounceTimer !== null) {
         clearTimeout(debounceTimer);

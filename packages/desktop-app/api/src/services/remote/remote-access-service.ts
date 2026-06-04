@@ -5,7 +5,7 @@ import type {
   LiveStream,
 } from '@aglit-ai/types';
 import { getStreamTypeFromAppId } from '@aglit-ai/types';
-import { ChildProcess } from 'child_process';
+import { ChildProcess, execSync } from 'child_process';
 import * as crypto from 'crypto';
 import EventEmitter from 'events';
 import * as fs from 'fs';
@@ -134,6 +134,13 @@ export type RegisteredDeviceSpecs = {
   cpuCores?: number;
   memoryGb?: number;
   storageGb?: number;
+  battery?: {
+    available?: boolean;
+    status?: 'unknown' | 'not_supported';
+    percentage?: number;
+    charging?: boolean;
+    powerSource?: string;
+  };
 };
 
 const toRegisteredDevicePlatform = (): RegisteredDevicePlatform => {
@@ -148,6 +155,47 @@ const toRegisteredDevicePlatform = (): RegisteredDevicePlatform => {
 };
 
 const roundSpecNumber = (value: number): number => Math.round(value * 10) / 10;
+
+const normalizeBatteryPercentage = (value: number): number =>
+  Math.max(0, Math.min(100, Math.round(value)));
+
+const getRegisteredDeviceBatterySpecs = (): RegisteredDeviceSpecs['battery'] | undefined => {
+  if (process.platform !== 'darwin') {
+    return undefined;
+  }
+
+  try {
+    const raw = execSync('/usr/bin/pmset -g batt', {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 2000,
+    });
+    const firstLine = raw.split(/\r?\n/)[0] ?? '';
+    const sourceMatch = firstLine.match(/Now drawing from '([^']+)'/i);
+    const powerSource = sourceMatch?.[1]?.trim();
+    const batteryLine = raw.split(/\r?\n/).find(line => /InternalBattery|Battery/i.test(line));
+    if (!batteryLine) {
+      return {
+        available: false,
+        status: 'not_supported',
+        ...(powerSource ? { powerSource } : {}),
+      };
+    }
+
+    const percentageMatch = batteryLine.match(/(\d+(?:\.\d+)?)%/);
+    const charging = /charging/i.test(batteryLine) && !/not charging/i.test(batteryLine);
+    return {
+      available: true,
+      ...(percentageMatch
+        ? { percentage: normalizeBatteryPercentage(Number(percentageMatch[1])) }
+        : {}),
+      charging,
+      ...(powerSource ? { powerSource } : {}),
+    };
+  } catch {
+    return { available: false, status: 'unknown' };
+  }
+};
 
 const resolveRootStoragePath = (): string => {
   if (process.platform === 'win32') {
@@ -177,6 +225,7 @@ export async function getDetailedDeviceInfo(deviceNameOverride?: string | null):
 
   const cpuModel = os.cpus()[0]?.model?.trim() || undefined;
   const osVersion = os.release().trim() || undefined;
+  const battery = getRegisteredDeviceBatterySpecs();
 
   return {
     ...baseInfo,
@@ -188,6 +237,7 @@ export async function getDetailedDeviceInfo(deviceNameOverride?: string | null):
       ...(os.cpus().length > 0 ? { cpuCores: os.cpus().length } : {}),
       memoryGb: roundSpecNumber(os.totalmem() / 1024 ** 3),
       ...(storageGb ? { storageGb } : {}),
+      ...(battery ? { battery } : {}),
     },
   };
 }
@@ -952,7 +1002,9 @@ export class RemoteAccessService extends EventEmitter {
               `⚠️ [RemoteAccess] Ignoring managed remote access device override outside packaged managed runtime: ${rawManagedOverrides.deviceId}`
             );
             return {
-              ...(rawManagedOverrides.deviceName ? { deviceName: rawManagedOverrides.deviceName } : {}),
+              ...(rawManagedOverrides.deviceName
+                ? { deviceName: rawManagedOverrides.deviceName }
+                : {}),
             };
           })()
         : rawManagedOverrides;
@@ -6632,10 +6684,7 @@ export class RemoteAccessService extends EventEmitter {
     let attempt = 1;
 
     while (true) {
-      const reachable = await this.checkTunnelReachability(
-        tunnelUrl,
-        USER_REMOTE_ACCESS_AGENT_ID
-      );
+      const reachable = await this.checkTunnelReachability(tunnelUrl, USER_REMOTE_ACCESS_AGENT_ID);
       if (reachable) {
         return true;
       }
@@ -6982,8 +7031,7 @@ export class RemoteAccessService extends EventEmitter {
 
         let isReachable = false;
         try {
-          isReachable =
-            await this.waitForUserRemoteAccessTunnelReachability(normalizedTunnelUrl);
+          isReachable = await this.waitForUserRemoteAccessTunnelReachability(normalizedTunnelUrl);
         } catch (error) {
           console.warn(
             `⚠️ [UserRemoteAccess] Could not verify tunnel reachability during startup: ${

@@ -1298,6 +1298,53 @@ const ensureFreshRemoteSessionBindingForEncryptedRequest = async (
   await remoteSessionFreshBindingInflight;
 };
 
+const ensureRemoteSigningKeyForSession = async (
+  context: ChatContext,
+  path: string
+): Promise<void> => {
+  if (context !== 'remote' || isPublicAuthPath(path) || !getRemoteSessionToken()) {
+    return;
+  }
+
+  await requireRuntimePublicApiSecurity().waitForCredentialUpdate();
+  if (isMobileRemoteEmbedContext()) {
+    await requestMobileRemoteSessionMaterial();
+    if (hasMobileRemoteAuthMaterial()) {
+      return;
+    }
+  }
+
+  let signingKeyPresent = false;
+  try {
+    signingKeyPresent = await hasSigningKey();
+  } catch (error) {
+    console.warn('[RuntimeAPI] Failed to inspect remote signing key:', {
+      path,
+      error,
+    });
+    const inspectionError = new Error('Signing key inspection failed');
+    (inspectionError as any).status = 503;
+    (inspectionError as any).body = { reason: 'signing_key_inspection_failed' };
+    throw inspectionError;
+  }
+  if (signingKeyPresent) {
+    return;
+  }
+
+  console.warn('[RuntimeAPI] Clearing corrupt remote session without signing key', {
+    path,
+    before: await collectRemoteCryptoLogContext(),
+  });
+  clearRemoteSessionToken();
+  clearRemoteSessionId();
+  clearDerivedKeyCache();
+  dispatchRemoteSessionAuthRequired('runtime-api', 'missing_signing_key');
+  const error = new Error('Signing key missing - please re-authenticate');
+  (error as any).status = 401;
+  (error as any).body = { reason: 'missing_signing_key' };
+  throw error;
+};
+
 const buildHeaders = async (
   context: ChatContext,
   _path: string,
@@ -1497,6 +1544,8 @@ const makeRequest = async <T>(
       throw error;
     }
   }
+
+  await ensureRemoteSigningKeyForSession(context, path);
 
   const headers = await buildHeaders(context, path, method, payload, {
     ...options,
@@ -1824,6 +1873,8 @@ const makeRawRequest = async (
     extractSessionIdFromRequestBody(body);
 
   void requestSessionId;
+
+  await ensureRemoteSigningKeyForSession(context, path);
 
   if (isRemoteSessionContext && !isPublicAuthPath(path) && payload !== undefined) {
     payload = await encryptPayload(payload);

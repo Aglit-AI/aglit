@@ -1831,6 +1831,7 @@ function AppContent(): React.JSX.Element {
     accessTokenVersion,
     remoteSessionCookieResetKey,
     activeRemoteDeviceId,
+    activeRemoteWorkspaceId: selectedWorkspaceId,
     activeRemoteDeviceShared,
     fetchChatPreviewDataUrl,
     previewDebug,
@@ -1840,6 +1841,8 @@ function AppContent(): React.JSX.Element {
     hasSession,
     showNavDrawer,
     activeChatAgentId: activeChat?.agentId,
+    activeRemoteDeviceId,
+    activeRemoteWorkspaceId: selectedWorkspaceId,
     activeRemoteDeviceIdRef,
     appendRemoteAccessDeviceId,
     remoteAccessApiUrl: REMOTE_ACCESS_API_URL,
@@ -2488,6 +2491,7 @@ function AppContent(): React.JSX.Element {
     hasActiveRemoteSessionContext,
     activeChat,
     activeRemoteDeviceId,
+    activeRemoteWorkspaceId: selectedWorkspaceId,
     activeRemoteDeviceIdRef,
     chatFetchLimit,
     chatFetchLimitDefault: CHAT_FETCH_LIMIT,
@@ -2831,6 +2835,8 @@ function AppContent(): React.JSX.Element {
       onOpenTerminal: () => openScopedRemoteSurfaceFromNav('terminal'),
       remoteControlsDisabled:
         !hasSession || (effectiveRemoteDevicesLoading && !hasKnownRemoteSurfaceTarget),
+      activeRemoteDeviceId: activeRemoteDeviceId ?? null,
+      activeRemoteWorkspaceId: resolveRemoteOverlayWorkspaceId(),
       resolveConversationPreviewFramePath,
     });
   }, [

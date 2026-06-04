@@ -13,6 +13,13 @@ export type RegisteredDeviceSpecs = {
   cpuCores?: number;
   memoryGb?: number;
   storageGb?: number;
+  battery?: {
+    available?: boolean;
+    status?: 'unknown' | 'not_supported';
+    percentage?: number;
+    charging?: boolean;
+    powerSource?: string;
+  };
 };
 
 export type DeviceRegistration = {

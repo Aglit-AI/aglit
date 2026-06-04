@@ -75,6 +75,7 @@ export function MobileChatHistoryDrawer() {
     accessTokenVersion: (safeDrawerInput.accessTokenVersion as number) ?? 0,
     remoteSessionCookieResetKey: (safeDrawerInput.remoteSessionCookieResetKey as number) ?? 0,
     activeRemoteDeviceId: (safeDrawerInput.activeRemoteDeviceId as string | null) ?? null,
+    activeRemoteWorkspaceId: (safeDrawerInput.activeRemoteWorkspaceId as string | null) ?? null,
     chatPreviewImageCacheRef,
     setChatPreviewImageBySessionId,
     chatFetchLimitDefault: (safeDrawerInput.chatFetchLimitDefault as number) ?? 20,

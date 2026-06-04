@@ -58,6 +58,13 @@ type DeviceRegistration = {
     cpuCores?: number;
     memoryGb?: number;
     storageGb?: number;
+    battery?: {
+      available?: boolean;
+      status?: 'unknown' | 'not_supported';
+      percentage?: number;
+      charging?: boolean;
+      powerSource?: string;
+    };
   };
   enabled: boolean;
   registeredAt: string;
@@ -124,6 +131,7 @@ type PublicRemoteBootstrapPayload = {
       cpuCores?: number;
       memoryGb?: number;
       storageGb?: number;
+      battery?: DeviceSpecs['battery'];
     };
     lastSeen?: string;
     managedWorkspaces?: ScopedRemoteDeviceRecord['managedWorkspaces'];
@@ -2854,6 +2862,7 @@ const attachAvailableDevicesToAuthPayload = (
               cpuCores?: number;
               memoryGb?: number;
               storageGb?: number;
+              battery?: DeviceSpecs['battery'];
             };
             lastSeen?: string;
             managedWorkspaces?: ScopedRemoteDeviceRecord['managedWorkspaces'];
@@ -2899,6 +2908,7 @@ const buildPublicRemoteBootstrapPayload = (options: {
           cpuCores?: number;
           memoryGb?: number;
           storageGb?: number;
+          battery?: DeviceSpecs['battery'];
         };
         lastSeen?: string;
         managedWorkspaces?: ScopedRemoteDeviceRecord['managedWorkspaces'];

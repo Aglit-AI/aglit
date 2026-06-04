@@ -251,12 +251,40 @@ const normalizePositiveNumber = (value: unknown): number | undefined => {
   return normalized > 0 ? normalized : undefined;
 };
 
+const normalizeBatteryPercentage = (value: unknown): number | undefined => {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return undefined;
+  }
+  return Math.max(0, Math.min(100, Math.round(value)));
+};
+
 const normalizeRegisteredDeviceSpecs = (value: unknown): RegisteredDeviceSpecs | undefined => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return undefined;
   }
 
   const record = value as Record<string, unknown>;
+  const rawBattery =
+    record.battery && typeof record.battery === 'object' && !Array.isArray(record.battery)
+      ? (record.battery as Record<string, unknown>)
+      : null;
+  const batteryStatus =
+    rawBattery?.status === 'unknown' || rawBattery?.status === 'not_supported'
+      ? rawBattery.status
+      : undefined;
+  const batteryPercentage = normalizeBatteryPercentage(rawBattery?.percentage);
+  const battery: RegisteredDeviceSpecs['battery'] =
+    rawBattery && typeof rawBattery.available === 'boolean'
+      ? {
+          available: rawBattery.available,
+          ...(batteryStatus ? { status: batteryStatus } : {}),
+          ...(batteryPercentage !== undefined ? { percentage: batteryPercentage } : {}),
+          ...(typeof rawBattery.charging === 'boolean' ? { charging: rawBattery.charging } : {}),
+          ...(typeof rawBattery.powerSource === 'string' && rawBattery.powerSource.trim()
+            ? { powerSource: rawBattery.powerSource.trim() }
+            : {}),
+        }
+      : undefined;
   const specs: RegisteredDeviceSpecs = {
     ...(typeof record.architecture === 'string' && record.architecture.trim().length > 0
       ? { architecture: record.architecture.trim() }
@@ -276,6 +304,7 @@ const normalizeRegisteredDeviceSpecs = (value: unknown): RegisteredDeviceSpecs |
     ...(normalizePositiveNumber(record.storageGb)
       ? { storageGb: normalizePositiveNumber(record.storageGb) }
       : {}),
+    ...(battery ? { battery } : {}),
   };
 
   return Object.keys(specs).length > 0 ? specs : undefined;

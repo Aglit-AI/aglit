@@ -1,4 +1,4 @@
-import { useEffect, type Dispatch, type SetStateAction } from 'react';
+import { useEffect, useRef, type Dispatch, type SetStateAction } from 'react';
 
 import { useMobileChatPagination } from './useMobileChatPagination';
 
@@ -29,6 +29,7 @@ export function useRecentChatHistory(props: Record<string, unknown>) {
   const accessTokenVersion = (props.accessTokenVersion as number) ?? 0;
   const remoteSessionCookieResetKey = (props.remoteSessionCookieResetKey as number) ?? 0;
   const activeRemoteDeviceId = (props.activeRemoteDeviceId as string | null) ?? null;
+  const activeRemoteWorkspaceId = (props.activeRemoteWorkspaceId as string | null) ?? null;
   const chatPreviewImageCacheRef = props.chatPreviewImageCacheRef as {
     current: Record<string, string>;
   };
@@ -52,6 +53,16 @@ export function useRecentChatHistory(props: Record<string, unknown>) {
   const fetchChatPreviewDataUrl = props.fetchChatPreviewDataUrl as (
     value: string
   ) => Promise<string | null>;
+  const loadChatsRef = useRef(loadChats);
+
+  useEffect(() => {
+    loadChatsRef.current = loadChats;
+  }, [loadChats]);
+
+  const normalizedActiveRemoteDeviceId =
+    typeof activeRemoteDeviceId === 'string' ? activeRemoteDeviceId.trim() : '';
+  const normalizedActiveRemoteWorkspaceId =
+    typeof activeRemoteWorkspaceId === 'string' ? activeRemoteWorkspaceId.trim() : '';
 
   const pagination = useMobileChatPagination({
     chats,
@@ -69,12 +80,29 @@ export function useRecentChatHistory(props: Record<string, unknown>) {
   });
 
   useEffect(() => {
+    if (!normalizedActiveRemoteDeviceId) {
+      return;
+    }
+
+    setChatPage(0);
+    void loadChatsRef.current(chatFetchLimitDefault, { reset: true });
+  }, [
+    accessTokenVersion,
+    normalizedActiveRemoteDeviceId,
+    normalizedActiveRemoteWorkspaceId,
+    chatFetchLimitDefault,
+    remoteSessionCookieResetKey,
+    setChatPage,
+  ]);
+
+  useEffect(() => {
     chatPreviewImageCacheRef.current = {};
     setChatPreviewImageBySessionId({});
   }, [
     accessTokenVersion,
     remoteSessionCookieResetKey,
-    activeRemoteDeviceId,
+    normalizedActiveRemoteDeviceId,
+    normalizedActiveRemoteWorkspaceId,
     chatPreviewImageCacheRef,
     setChatPreviewImageBySessionId,
   ]);

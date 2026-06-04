@@ -1775,6 +1775,14 @@ class SSESubscriptionManager {
     this.notifyListeners(true);
   }
 
+  forceReconnectForScopeChange(): void {
+    this.sessions.clear();
+    this.recentlyEndedSessions.clear();
+    this.localStoppedSessions.clear();
+    this.notifyListeners(true);
+    this.forceReconnect();
+  }
+
   private resetRetryState(): void {
     if (this.retryTimer !== null) {
       clearTimeout(this.retryTimer);
