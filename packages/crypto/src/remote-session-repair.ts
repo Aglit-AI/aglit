@@ -56,9 +56,11 @@ export const decideRemoteSessionRepair = (input: {
   reason?: unknown;
   error?: unknown;
 }): RemoteSessionRepairDecision => {
-  const reason = getRemoteSessionErrorReason(input.error) ?? getRemoteSessionErrorReason({
-    code: input.reason,
-  });
+  const reason =
+    getRemoteSessionErrorReason(input.error) ??
+    getRemoteSessionErrorReason({
+      code: input.reason,
+    });
 
   if (!reason || !isRemoteSessionSetupRequiredReason(reason)) {
     return {
@@ -81,12 +83,13 @@ export const decideRemoteSessionRepair = (input: {
   }
 
   if (ENCRYPTION_REPAIR_REASONS.has(reason)) {
+    const requiresNewDeviceKeys = reason === 'client_key_mismatch';
     return {
       reason,
       action: 'bootstrap_or_regenerate_keys',
-      clearDeviceKeys: reason === 'client_key_mismatch' || reason === 'e2e_decrypt_failed',
+      clearDeviceKeys: requiresNewDeviceKeys,
       clearRemoteSession: true,
-      forceNewChallenge: reason === 'client_key_mismatch' || reason === 'e2e_decrypt_failed',
+      forceNewChallenge: requiresNewDeviceKeys,
     };
   }
 

@@ -184,6 +184,7 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
     mockAuthBootstrapCount = 0;
     (detectMobileEmbed as jest.Mock).mockReturnValue(false);
     (hasMobileRemoteAuthMaterial as jest.Mock).mockReturnValue(false);
+    delete (window as Window & { ReactNativeWebView?: unknown }).ReactNativeWebView;
     window.history.replaceState(
       {},
       '',
@@ -469,6 +470,97 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
       jsonrpc: '2.0',
       id: 'tool:1',
       result: { ok: true, encryptedRequestNonce: 'nonce-initial-token' },
+    });
+  });
+
+  it('bootstraps mobile remote auth instead of replaying stale material after encrypted response decrypt failure', async () => {
+    (detectMobileEmbed as jest.Mock).mockReturnValue(true);
+    (hasMobileRemoteAuthMaterial as jest.Mock).mockReturnValue(true);
+    (
+      window as Window & { ReactNativeWebView?: { postMessage?: (value: string) => void } }
+    ).ReactNativeWebView = {
+      postMessage: jest.fn(() => {
+        window.dispatchEvent(
+          new CustomEvent('aglitMobileBridgeRuntimeUpdated', {
+            detail: { source: 'test-native-material' },
+          })
+        );
+      }),
+    };
+
+    (global.fetch as jest.Mock).mockImplementation(async (url: string, init: RequestInit) => {
+      if (String(url).includes('/remote-access/api/auth')) {
+        const next = Math.max(1, mockAuthBootstrapCount);
+        return createMockResponse(200, {
+          authenticated: true,
+          authenticatedEmail: 'qa@example.com',
+          sessionId: `session-${next}`,
+          sessionToken: `token-${next}`,
+          serverEncryptionPublicKey: `server-public-${next}`,
+        });
+      }
+
+      if (String(url).includes('/remote-access/api/tools/execute')) {
+        const body = JSON.parse(String(init.body ?? '{}'));
+        if (
+          init.headers &&
+          (init.headers as Record<string, string>)['X-Aglit-Remote-Session'] === 'initial-token'
+        ) {
+          return createMockResponse(200, {
+            _aglitEncrypted: true,
+            algorithm: 'AES-256-GCM',
+            nonce: 'response-nonce-stale',
+            ciphertext: 'response-ciphertext-stale',
+            alwaysFailDecrypt: true,
+          });
+        }
+        return createMockResponse(200, {
+          _aglitEncrypted: true,
+          algorithm: 'AES-256-GCM',
+          nonce: 'response-nonce-ok',
+          ciphertext: 'response-ciphertext-ok',
+          decrypted: {
+            jsonrpc: '2.0',
+            id: 'tool:1',
+            result: { ok: true, encryptedRequestNonce: body.nonce },
+          },
+        });
+      }
+
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    const api = new RuntimeAPI({ context: 'remote', agentId: 'agent-test' });
+    const result = await api.executeTool(
+      {
+        jsonrpc: '2.0',
+        id: 'tool:1',
+        method: 'tools/call',
+        params: {
+          name: 'p1_task',
+          arguments: { action: 'run', taskId: 'task-test' },
+        },
+        context: { agentId: 'agent-test' },
+        _meta: { stream: false },
+      },
+      'agent-test',
+      'workspace-test'
+    );
+
+    const toolCalls = (global.fetch as jest.Mock).mock.calls.filter(([url]) =>
+      String(url).includes('/remote-access/api/tools/execute')
+    );
+    const authCalls = (global.fetch as jest.Mock).mock.calls.filter(([url]) =>
+      String(url).includes('/remote-access/api/auth')
+    );
+    expect(authCalls).toHaveLength(1);
+    expect(toolCalls).toHaveLength(2);
+    expect(toolCalls[0][1].headers['X-Aglit-Remote-Session']).toBe('initial-token');
+    expect(toolCalls[1][1].headers['X-Aglit-Remote-Session']).toBe('token-1');
+    expect(result).toEqual({
+      jsonrpc: '2.0',
+      id: 'tool:1',
+      result: { ok: true, encryptedRequestNonce: 'nonce-token-1' },
     });
   });
 

@@ -2,8 +2,6 @@ import { useEffect, useState } from 'react';
 import { Platform, Pressable, Text, View } from 'react-native';
 import { WebView } from 'react-native-webview';
 
-import { X } from 'lucide-react-native';
-
 type RemoteSurfaceErrorState = {
   title: string;
   message: string;
@@ -150,6 +148,9 @@ export function MobileChatOverlay(props: any) {
     onSetChatReady(true);
   };
   const handleTransientLoadFailure = (statusCode?: number) => {
+    if (isRemoteSurface) {
+      return;
+    }
     if (!isAppActive) {
       if (renderedChatTargetKey) {
         onSetLoadedChatTargetKey(renderedChatTargetKey);
@@ -382,18 +383,6 @@ export function MobileChatOverlay(props: any) {
                 }
               }}
             />
-            {isRemoteSurface ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`Close ${
-                  renderedChatTarget?.surface === 'terminal' ? 'terminal' : 'desktop'
-                } stream`}
-                onPress={onCloseRemoteSurface ?? onCloseChatModal}
-                style={remoteSurfaceStyles.closeButton}
-              >
-                <X size={16} color="#f8fafc" strokeWidth={2.4} />
-              </Pressable>
-            ) : null}
             {isRemoteSurface && remoteSurfaceError ? (
               <View style={remoteSurfaceErrorStyles.container}>
                 <View style={remoteSurfaceErrorStyles.panel}>
@@ -430,23 +419,6 @@ export function MobileChatOverlay(props: any) {
 
   return overlay;
 }
-
-const remoteSurfaceStyles = {
-  closeButton: {
-    position: 'absolute' as const,
-    top: 10,
-    right: 10,
-    zIndex: 30,
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    alignItems: 'center' as const,
-    justifyContent: 'center' as const,
-    backgroundColor: 'rgba(15, 23, 42, 0.84)',
-    borderWidth: 1,
-    borderColor: 'rgba(226, 232, 240, 0.24)',
-  },
-};
 
 const remoteSurfaceErrorStyles = {
   container: {

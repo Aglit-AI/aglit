@@ -638,10 +638,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
   const shouldForceInlineRemoteStreamLayout = Boolean(
     isPublicLayout &&
-      (initialActiveStreamId ||
-        allowPublicStreamChatButton ||
-        initialRemoteSurface ||
-        !publicChatPaneOpen)
+    (initialActiveStreamId ||
+      allowPublicStreamChatButton ||
+      initialRemoteSurface ||
+      !publicChatPaneOpen)
   );
   const enableInlineRemoteStreamLayout =
     isPublicLayout &&
@@ -678,7 +678,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
   const isDesktopSplitLayout = isSplitLayoutEnabled && isSplitWideViewport;
   const shouldUseDesktopSplitLayout = isDesktopSplitLayout && !isSplitStreamPaneCollapsed;
-  const enablePublicDesktopAutostart = enableInlineRemoteStreamLayout;
+  const enablePublicDesktopAutostart = enableInlineRemoteStreamLayout && !initialRemoteSurface;
   const useUniversalWindowedSizing = windowed || isPublicLayout;
   const hidePrewarmGreeting = Boolean(summonedViaWakeWord || summonMessage);
   const resolvedVoiceInputMode = voiceInputModeOverride ?? (windowed ? 'voice' : 'dictation');
@@ -5105,11 +5105,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     : null;
   const hasPublicStreamPaneContent = Boolean(
     isTerminalVisibleInPublicPane ||
-      livePublicPaneStream ||
-      (!publicChatPaneOpen &&
-        (isInitialRemoteComputerSurface ||
-          isInitialRemoteTerminalSurface ||
-          startingPublicDesktopStream))
+    livePublicPaneStream ||
+    (!publicChatPaneOpen &&
+      (isInitialRemoteComputerSurface ||
+        isInitialRemoteTerminalSurface ||
+        startingPublicDesktopStream))
   );
   const shouldRenderPublicSplitLayout = Boolean(
     shouldUseDesktopSplitLayout && publicChatPaneOpen && hasPublicStreamPaneContent

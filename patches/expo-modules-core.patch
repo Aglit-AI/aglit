@@ -1,0 +1,18 @@
+diff --git a/src/sweet/setUpJsLogger.fx.ts b/src/sweet/setUpJsLogger.fx.ts
+index 58faf738badb67ad0520c386d21655014347801a..2ac44365efaa3990e3c809bc04d62bc2723be62f 100644
+--- a/src/sweet/setUpJsLogger.fx.ts
++++ b/src/sweet/setUpJsLogger.fx.ts
+@@ -7,7 +7,12 @@ type LogListener = {
+   eventName: string;
+ };
+ 
+-if (__DEV__ && (Platform.OS === 'android' || Platform.OS === 'ios') && NativeJSLogger) {
++if (
++  __DEV__ &&
++  (Platform.OS === 'android' || Platform.OS === 'ios') &&
++  NativeJSLogger &&
++  typeof NativeJSLogger.addListener === 'function'
++) {
+   const onNewException: LogListener = {
+     eventName: 'ExpoModulesCoreJSLogger.onNewError',
+     action: console.error,

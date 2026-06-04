@@ -1130,7 +1130,13 @@ const repairRemoteSessionAuth = async (
   if (isMobileRemoteEmbedContext()) {
     await requestMobileRemoteSessionMaterial();
     clearDerivedKeyCache();
-    return Boolean(getRemoteSessionToken());
+    const shouldBootstrapMobileSession =
+      reason === 'client_key_mismatch' ||
+      reason === 'e2e_decrypt_failed' ||
+      reason === 'no_encryption_key';
+    if (!shouldBootstrapMobileSession) {
+      return Boolean(getRemoteSessionToken());
+    }
   }
 
   if (remoteSessionRepairInflight) {
@@ -1648,7 +1654,7 @@ const makeRequest = async <T>(
       typeof window !== 'undefined'
     ) {
       if (!remoteDecryptRecoveryAttempted) {
-        const repaired = await repairRemoteSessionAuth(context, 'client_key_mismatch', path).catch(
+        const repaired = await repairRemoteSessionAuth(context, 'e2e_decrypt_failed', path).catch(
           error => {
             console.warn('[RuntimeAPI] Remote session repair after decrypt failure failed:', error);
             return false;
@@ -1668,10 +1674,10 @@ const makeRequest = async <T>(
           });
         }
       }
-      dispatchRemoteSessionAuthRequired('runtime-api', 'client_key_mismatch');
+      dispatchRemoteSessionAuthRequired('runtime-api', 'e2e_decrypt_failed');
       const authError = new Error('Encryption key missing or invalid - please re-authenticate');
       (authError as any).status = 401;
-      (authError as any).body = { reason: 'client_key_mismatch' };
+      (authError as any).body = { reason: 'e2e_decrypt_failed' };
       throw authError;
     }
     throw parseError;
