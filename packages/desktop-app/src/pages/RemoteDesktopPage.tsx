@@ -9,7 +9,6 @@ import { CompanyEmailLoginDialog } from '../components/CompanyEmailLoginDialog';
 import { ChatDialog } from '../components/chat/dialog/ChatDialog';
 import { snapshotToLiveStreamEvent } from '../components/chat/dialog/chatDialogStateLiveStreams';
 import { ROOT_AGENT_ID } from '../components/chat/dialog/types';
-import { WebRTCLiveStreamWindow } from '../components/chat/live-stream/WebRTCLiveStreamWindow';
 import { RemoteMobileSurfaceFrame } from '../components/remote/RemoteMobileSurfaceFrame';
 import { RemoteSurfaceStatusScreen } from '../components/remote/RemoteSurfaceStatusScreen';
 import { REMOTE_API_PREFIX } from '../config/api';
@@ -20,13 +19,9 @@ import { useLiveStreamStore } from '../stores/liveStreamStore';
 import { useRemoteResolvedContextStore } from '../stores/remoteResolvedContextStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
-import {
-  detectMobileEmbed,
-  handleRemoteSurfaceBackNavigation,
-  hasMobileRemoteAuthMaterial,
-} from '../utils/mobileEmbed';
-import { isCanonicalRemoteDeviceSurfaceLocation } from '../utils/remoteSurfaceScope';
+import { detectMobileEmbed, hasMobileRemoteAuthMaterial } from '../utils/mobileEmbed';
 import { notifyRemoteChatSessionChanged } from '../utils/remoteScopedNavigation';
+import { isCanonicalRemoteDeviceSurfaceLocation } from '../utils/remoteSurfaceScope';
 
 const desktopStreamStartPromises = new Map<string, Promise<void>>();
 const DESKTOP_STREAM_START_REUSE_TIMEOUT_MS = 15000;
@@ -41,21 +36,6 @@ const getDesktopStreamNow = (): number =>
   typeof performance !== 'undefined' && typeof performance.now === 'function'
     ? performance.now()
     : Date.now();
-
-const createRemoteDesktopSessionId = (): string => {
-  const cryptoRandomUUID =
-    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID.bind(crypto)
-      : null;
-  if (cryptoRandomUUID) {
-    return cryptoRandomUUID();
-  }
-  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, marker => {
-    const random = Math.floor(Math.random() * 16);
-    const value = marker === 'x' ? random : (random & 0x3) | 0x8;
-    return value.toString(16);
-  });
-};
 
 const waitForExistingDesktopStreamStart = async (
   existingStart: Promise<void>
@@ -226,8 +206,7 @@ export function RemoteDesktopPage() {
   const [error, setError] = useState<string | null>(null);
   const [viewportSize, setViewportSize] = useState(() => ({
     width: typeof window === 'undefined' ? MIN_DESKTOP_STREAM_VIEWPORT_WIDTH : window.innerWidth,
-    height:
-      typeof window === 'undefined' ? MIN_DESKTOP_STREAM_VIEWPORT_HEIGHT : window.innerHeight,
+    height: typeof window === 'undefined' ? MIN_DESKTOP_STREAM_VIEWPORT_HEIGHT : window.innerHeight,
   }));
   const autoRecoveryAttemptedSessionRef = useRef<string | null>(null);
   const isMobileEmbed = detectMobileEmbed();
@@ -537,24 +516,23 @@ export function RemoteDesktopPage() {
   const resolvedStreamCandidate = storeStream ?? hydratedStreamForSession;
   const shouldIgnoreStaleResolvedDesktopStream = Boolean(
     canonicalRemoteDeviceSurface &&
-      streamId &&
-      resolvedStreamCandidate &&
-      isDeadDesktopStream(resolvedStreamCandidate)
+    streamId &&
+    resolvedStreamCandidate &&
+    isDeadDesktopStream(resolvedStreamCandidate)
   );
   const shouldMountOptimisticStream = Boolean(optimisticStream);
   const activeStream = shouldIgnoreStaleResolvedDesktopStream
-    ? (shouldMountOptimisticStream ? (optimisticStream ?? resolvedStreamCandidate) : null)
+    ? shouldMountOptimisticStream
+      ? (optimisticStream ?? resolvedStreamCandidate)
+      : null
     : (resolvedStreamCandidate ?? (shouldMountOptimisticStream ? optimisticStream : null));
   const hasResolvedStreamState = Boolean(
     resolvedStreamCandidate && !shouldIgnoreStaleResolvedDesktopStream
   );
   const usingPlaceholderStream = Boolean(!hasResolvedStreamState && optimisticStream);
   const hasStaleDesktopBootstrapState = Boolean(
-    (streamId && !sessionId) ||
-      (!canonicalRemoteDeviceSurface && isDeadDesktopStream(activeStream))
+    (streamId && !sessionId) || (!canonicalRemoteDeviceSurface && isDeadDesktopStream(activeStream))
   );
-  const activeStreamFrameCount = activeStream?.frames?.length ?? 0;
-  const activeStreamHasFrames = activeStreamFrameCount > 0;
   const shouldUseSmallScreenWebFrame =
     !isMobileEmbed &&
     viewportSize.width > 0 &&
@@ -696,18 +674,6 @@ export function RemoteDesktopPage() {
     if (sessionId) {
       return sessionId;
     }
-    if (canonicalRemoteDeviceSurface) {
-      const streamOnlySessionId = createRemoteDesktopSessionId();
-      setSessionId(streamOnlySessionId);
-      replaceRoute({
-        sessionId: null,
-        agentId: explicitAgentId ?? sessionInitializationAgentId,
-        sessionInitAgentId: sessionInitializationAgentId,
-        ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
-        view: 'computer',
-      });
-      return streamOnlySessionId;
-    }
     if (!sessionInitializationAgentId && !effectiveWorkspaceId) {
       throw new Error('No primary assistant is available for this device.');
     }
@@ -766,7 +732,7 @@ export function RemoteDesktopPage() {
       return null;
     }
 
-    if (!canonicalRemoteDeviceSurface || querySessionId) {
+    if (sessionId || !canonicalRemoteDeviceSurface || querySessionId) {
       return ensureSession();
     }
 
@@ -810,12 +776,7 @@ export function RemoteDesktopPage() {
       chatSessionId,
       effectiveWorkspaceId && chatAgentId === ROOT_AGENT_ID ? null : chatAgentId
     );
-  }, [
-    effectiveWorkspaceId,
-    ensureChatSession,
-    explicitAgentId,
-    sessionInitializationAgentId,
-  ]);
+  }, [effectiveWorkspaceId, ensureChatSession, explicitAgentId, sessionInitializationAgentId]);
 
   useEffect(() => {
     const listener = () => {
@@ -1020,7 +981,10 @@ export function RemoteDesktopPage() {
           logStartPhase('startDesktopLiveStream:done', {
             success: result.success,
             streamId: typeof result.streamId === 'string' ? result.streamId : null,
-            status: typeof (result as { status?: unknown }).status === 'string' ? (result as { status: string }).status : null,
+            status:
+              typeof (result as { status?: unknown }).status === 'string'
+                ? (result as { status: string }).status
+                : null,
             error: typeof result.error === 'string' ? result.error : null,
           });
           const nextStreamId =
@@ -1074,8 +1038,7 @@ export function RemoteDesktopPage() {
             console.warn('[RemoteComputerPage] startStream:auth-retrying-after-401', {
               elapsedMs: Math.round(getDesktopStreamNow() - startStartedAt),
               status,
-              message:
-                retryError instanceof Error ? retryError.message : String(retryError),
+              message: retryError instanceof Error ? retryError.message : String(retryError),
             });
             setSessionId(null);
             setHydratedStream(null);
@@ -1311,27 +1274,6 @@ export function RemoteDesktopPage() {
     autoRecoveryAttemptedSessionRef.current = null;
   }, [starting, streamId]);
 
-  const handleOpenStream = useCallback(
-    (targetSessionId: string | null, targetStreamId: string) => {
-      const normalizedSessionId = targetSessionId?.trim() || sessionId;
-      const normalizedStreamId = targetStreamId.trim();
-      if (!normalizedSessionId || !normalizedStreamId) {
-        return;
-      }
-      const selectedStream =
-        useLiveStreamStore.getState().streams[normalizedSessionId]?.[normalizedStreamId] ?? null;
-      setStreamId(normalizedStreamId);
-      if (selectedStream) {
-        setHydratedStream({
-          ...selectedStream,
-          sessionId: selectedStream.sessionId ?? normalizedSessionId,
-          agentId: selectedStream.agentId ?? liveStreamStateAgentId ?? '',
-        });
-      }
-    },
-    [liveStreamStateAgentId, sessionId]
-  );
-
   useEffect(() => {
     if (
       !activeStream ||
@@ -1460,32 +1402,19 @@ export function RemoteDesktopPage() {
     }
 
     if (activeStream) {
-      const resolvedChatPanelSessionId = chatPanelSessionId ?? sessionId ?? null;
+      const resolvedChatPanelSessionId =
+        chatPanelSessionId ?? sessionId ?? activeStream.sessionId ?? null;
       const resolvedChatPanelAgentId =
         chatPanelAgentId ?? explicitAgentId ?? sessionInitializationAgentId ?? ROOT_AGENT_ID;
-      const streamPane = (
-        <WebRTCLiveStreamWindow
-          event={activeStream}
-          variant="full"
-          showControls
-          onBack={shouldUseSurfaceFrame ? undefined : handleRemoteSurfaceBackNavigation}
-          forceWindowChrome={isMobileEmbed ? false : undefined}
-          transparentHeader={isMobileEmbed}
-          showFooter={false}
-          deviceId={effectiveDeviceId}
-          workspaceId={effectiveWorkspaceId}
-          allowFrameFallback={!shouldUseSurfaceFrame && activeStreamHasFrames}
-          suppressInternalLandscapeRotation={shouldUseSurfaceFrame}
-          suppressStatusOverlay={shouldUseSurfaceFrame}
-          allowOpenChatButton
-          borderless={isMobileEmbed}
-          className="h-full w-full rounded-none border-0 bg-transparent shadow-none"
-          onOpenStream={handleOpenStream}
-        />
-      );
-
-      if (!chatPanelOpen || !resolvedChatPanelSessionId) {
-        return streamPane;
+      if (!resolvedChatPanelSessionId) {
+        return (
+          <RemoteSurfaceStatusScreen
+            title="Connecting to interactive desktop..."
+            message=""
+            busy
+            showBack={false}
+          />
+        );
       }
 
       return (
@@ -1506,6 +1435,9 @@ export function RemoteDesktopPage() {
           headerVariant="publicChat"
           suppressHeaderBorder={isMobileEmbed}
           onBack={() => setChatPanelOpen(false)}
+          sessionContext={REMOTE_DESKTOP_SESSION_CONTEXT}
+          publicChatPaneOpen={chatPanelOpen}
+          allowPublicStreamChatButton={!chatPanelOpen}
           allowAppCapture={true}
         />
       );
@@ -1523,7 +1455,6 @@ export function RemoteDesktopPage() {
     );
   }, [
     activeStream,
-    activeStreamHasFrames,
     chatPanelAgentId,
     chatPanelOpen,
     chatPanelSessionId,
@@ -1537,14 +1468,12 @@ export function RemoteDesktopPage() {
     effectiveWorkspaceId,
     explicitAgentId,
     handleTwoFactorComplete,
-    handleOpenStream,
     isMobileEmbed,
     mobileAuthReady,
     mobileBridgeReady,
     refreshAuthGate,
     sessionId,
     sessionInitializationAgentId,
-    shouldUseSurfaceFrame,
     startStream,
     starting,
   ]);

@@ -134,6 +134,16 @@ export type ChatDialogProps = {
    */
   initialActiveStreamId?: string | null;
   /**
+   * Controls whether the public/remote split layout shows the chat pane.
+   * When false, the stream pane stays mounted full-screen so remote desktop
+   * pages can reveal chat without recreating the WebRTC viewer.
+   */
+  publicChatPaneOpen?: boolean;
+  /**
+   * Show the stream header Chat action in public/remote stream panes.
+   */
+  allowPublicStreamChatButton?: boolean;
+  /**
    * Callback fired when the UI mode (text/voice) changes.
    * Used by remote chat to persist the default mode preference.
    */

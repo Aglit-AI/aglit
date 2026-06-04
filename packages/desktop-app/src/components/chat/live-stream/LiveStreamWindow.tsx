@@ -63,8 +63,15 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
   zIndex,
   compact,
   borderless,
+  forceWindowChrome,
+  transparentHeader,
+  showFooter,
+  allowFrameFallback,
+  suppressInternalLandscapeRotation,
+  suppressStatusOverlay,
   onOpenStream,
   availableVisualStreams,
+  allowOpenChatButton,
 }: LiveStreamWindowProps) {
   const liveTargetEvent = useLiveStreamStore(
     useCallback(
@@ -306,8 +313,15 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
           zIndex={zIndex}
           compact={compact}
           borderless={borderless}
+          forceWindowChrome={forceWindowChrome}
+          transparentHeader={transparentHeader}
+          showFooter={showFooter}
+          allowFrameFallback={allowFrameFallback}
+          suppressInternalLandscapeRotation={suppressInternalLandscapeRotation}
+          suppressStatusOverlay={suppressStatusOverlay}
           onOpenStream={onOpenStream}
           availableVisualStreams={availableVisualStreams}
+          allowOpenChatButton={allowOpenChatButton}
         />
       ) : (
         <VisualLiveStreamWindow
