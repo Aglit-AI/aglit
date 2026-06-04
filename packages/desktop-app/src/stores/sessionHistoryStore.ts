@@ -11,6 +11,7 @@ import { useRemoteScopeStore } from './remoteScopeStore';
 
 let recentConversationsLoadPromise: Promise<void> | null = null;
 let recentConversationsLastRequestKey: string | null = null;
+let recentConversationsActiveRequestKey: string | null = null;
 let recentConversationsLastRequestAt = 0;
 const RECENT_CONVERSATIONS_REQUEST_DEDUPE_MS = 750;
 const RECENT_CONVERSATIONS_MEMORY_CACHE_MS = 30000;
@@ -414,6 +415,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
       return;
     }
     recentConversationsLastRequestKey = requestKey;
+    recentConversationsActiveRequestKey = requestKey;
     recentConversationsLastRequestAt = now;
 
     recentConversationsLoadPromise = (async () => {
@@ -425,6 +427,9 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
           normalizedOffset,
           options
         );
+        if (recentConversationsActiveRequestKey !== requestKey) {
+          return;
+        }
         set(state => {
           const mergedSummaries =
             normalizedOffset > 0
@@ -445,6 +450,9 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
           };
         });
       } catch (error) {
+        if (recentConversationsActiveRequestKey !== requestKey) {
+          return;
+        }
         if (isRemoteChatMode() && isUnsupportedRemotePublicHistoryError(error)) {
           set(state => ({
             summaries: normalizedOffset > 0 ? state.summaries : [],
@@ -475,7 +483,12 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
         console.error('Failed to load recent conversations:', error);
         set({ loading: false });
       } finally {
-        recentConversationsLoadPromise = null;
+        if (
+          recentConversationsActiveRequestKey === requestKey ||
+          recentConversationsActiveRequestKey === null
+        ) {
+          recentConversationsLoadPromise = null;
+        }
       }
     })();
 
@@ -519,6 +532,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
   refreshHistory: async () => {
     try {
       recentConversationsLastRequestKey = null;
+      recentConversationsActiveRequestKey = null;
       recentConversationsLastRequestAt = 0;
       await get().loadRecentConversations(undefined, undefined, undefined, { force: true });
     } catch (error) {
@@ -528,6 +542,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
 
   clearRecentConversations: () => {
     recentConversationsLastRequestKey = null;
+    recentConversationsActiveRequestKey = null;
     recentConversationsLastRequestAt = 0;
     set({
       summaries: [],
