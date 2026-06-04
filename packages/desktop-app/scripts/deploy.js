@@ -998,6 +998,10 @@ function signManagedMacBundleForTcc(appPath) {
     );
   }
   const entitlementsPath = path.join(DESKTOP_APP_DIR, 'entitlements.mac.plist');
+  const configuredKeychain = (process.env.CSC_KEYCHAIN || '').trim();
+  const codesignKeychain = configuredKeychain
+    ? configuredKeychain.replace(/^~(?=$|\/)/, process.env.HOME || '~')
+    : null;
   log(`Signing managed macOS bundle with "${identity}" for stable TCC identity...`);
   run(
     [
@@ -1009,6 +1013,9 @@ function signManagedMacBundleForTcc(appPath) {
       '--timestamp=none',
       '--entitlements',
       quote(entitlementsPath),
+      ...(codesignKeychain && fs.existsSync(codesignKeychain)
+        ? ['--keychain', quote(codesignKeychain)]
+        : []),
       '--sign',
       quote(identity),
       quote(appPath),
