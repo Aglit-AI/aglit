@@ -56,6 +56,7 @@ export type ChatDialogProps = {
   onClose: () => void;
   agentId: string;
   workspaceId?: string | null;
+  deviceId?: string | null;
   mode?: ChatUIMode;
   /**
    * When true, renders in compact floating window mode with a simplified header.

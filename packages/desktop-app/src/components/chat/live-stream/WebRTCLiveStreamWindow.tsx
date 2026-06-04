@@ -432,6 +432,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     browserInteractionWindowId,
     browserTabId,
     desktopDisplayId,
+    deviceId,
     fallbackToFrames,
     hasVisualFrames: visualFrames.length > 0,
     restartNonce,

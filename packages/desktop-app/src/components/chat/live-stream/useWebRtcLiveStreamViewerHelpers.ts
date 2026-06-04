@@ -14,6 +14,7 @@ export type UseWebRtcLiveStreamViewerOptions = {
   hasVisualFrames?: boolean;
   restartNonce: number;
   sessionId?: string | null;
+  deviceId?: string | null;
   setFallbackToFrames: React.Dispatch<React.SetStateAction<boolean>>;
   setRestartNonce: React.Dispatch<React.SetStateAction<number>>;
   setWebRtcBootstrapping: React.Dispatch<React.SetStateAction<boolean>>;
@@ -89,6 +90,7 @@ export const buildWebRtcViewerTargetKey = ({
   browserTabId,
   desktopDisplayId,
   sessionId,
+  deviceId,
   shouldUseDedicatedWebRtc,
   streamId,
   streamType,
@@ -98,6 +100,7 @@ export const buildWebRtcViewerTargetKey = ({
   browserTabId?: string | number | null;
   desktopDisplayId?: number | null;
   sessionId?: string | null;
+  deviceId?: string | null;
   shouldUseDedicatedWebRtc: boolean;
   streamId?: string | null;
   streamType: VisualStreamType;
@@ -117,6 +120,7 @@ export const buildWebRtcViewerTargetKey = ({
     sessionId,
     streamId,
     streamType,
+    deviceId?.trim() ?? '',
     desktopDisplayId != null ? String(desktopDisplayId) : '',
   ].join('::');
 };

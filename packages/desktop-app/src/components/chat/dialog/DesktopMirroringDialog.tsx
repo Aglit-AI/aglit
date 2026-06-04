@@ -26,6 +26,7 @@ type DesktopMirroringDialogProps = {
   ensureSessionId?: () => Promise<string | null>;
   agentId: string | null;
   workspaceId?: string | null;
+  deviceId?: string | null;
   allowSessionActions: boolean;
   showInfo: (message: string) => void;
   onClose: () => void;
@@ -44,6 +45,7 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
   ensureSessionId,
   agentId,
   workspaceId = null,
+  deviceId = null,
   allowSessionActions,
   showInfo,
   onClose,
@@ -265,6 +267,7 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
               onClose={onClose}
               showControls={true}
               workspaceId={workspaceId}
+              deviceId={deviceId}
               className="h-full w-full rounded-none border-0 bg-transparent shadow-none"
               onOpenStream={onOpenStream}
               availableVisualStreams={visualStreams}

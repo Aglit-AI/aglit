@@ -521,6 +521,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     isOpen,
     agentId,
     workspaceId = null,
+    deviceId = null,
     mode = 'text',
     windowed = false,
     useOverlayChrome = false,
@@ -6177,6 +6178,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         <LiveStreamWindow
           event={livePublicPaneStream}
           workspaceId={workspaceId}
+          deviceId={deviceId}
           interactionBlocked={liveStreamInteractionBlocked}
           attachmentSessionId={attachmentSessionId ?? undefined}
           variant="full"
@@ -6422,6 +6424,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       targetSessionId={sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? null}
       agentId={agentId ?? null}
       workspaceId={workspaceId}
+      deviceId={deviceId}
       allowSessionActions={allowSessionActions}
       showInfo={showInfo}
       ensureSessionId={ensureSessionForVoice}

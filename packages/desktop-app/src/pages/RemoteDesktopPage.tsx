@@ -6,6 +6,7 @@ import type { LiveStream } from '@aglit-ai/types';
 
 import { type InitSessionParams, runtimeAPI } from '../api/runtime-api';
 import { CompanyEmailLoginDialog } from '../components/CompanyEmailLoginDialog';
+import { ChatDialog } from '../components/chat/dialog/ChatDialog';
 import { snapshotToLiveStreamEvent } from '../components/chat/dialog/chatDialogStateLiveStreams';
 import { ROOT_AGENT_ID } from '../components/chat/dialog/types';
 import { WebRTCLiveStreamWindow } from '../components/chat/live-stream/WebRTCLiveStreamWindow';
@@ -211,13 +212,15 @@ export function RemoteDesktopPage() {
   const querySessionId = readRemoteSurfaceQueryParam('sessionId');
   const queryAgentId = readRemoteSurfaceQueryParam('agentId');
   const replaceRoute = useRemoteRouteStore(state => state.replaceRoute);
-  const pushRoute = useRemoteRouteStore(state => state.pushRoute);
   const remoteResolvedContext = useRemoteResolvedContextStore(state => state.activeContext);
   const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
   const remoteScopeDeviceId = useRemoteScopeStore(state => state.deviceId);
   const [streamId, setStreamId] = useState<string | null>(null);
   const [hydratedStream, setHydratedStream] = useState<LiveStream | null>(null);
   const [starting, setStarting] = useState(false);
+  const [chatPanelOpen, setChatPanelOpen] = useState(false);
+  const [chatPanelSessionId, setChatPanelSessionId] = useState<string | null>(null);
+  const [chatPanelAgentId, setChatPanelAgentId] = useState<string | null>(null);
   const [startPhase, setStartPhase] = useState<string | null>(null);
   const [startElapsedMs, setStartElapsedMs] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -414,6 +417,7 @@ export function RemoteDesktopPage() {
     effectiveAuthError,
     effectiveAuthReady,
     effectiveAuthStatus,
+    effectiveDeviceId,
     effectiveRequiresEmail,
     effectiveRequiresTwoFactor,
     isMobileEmbed,
@@ -551,10 +555,6 @@ export function RemoteDesktopPage() {
   );
   const activeStreamFrameCount = activeStream?.frames?.length ?? 0;
   const activeStreamHasFrames = activeStreamFrameCount > 0;
-  const desktopStreamViewportLargeEnough =
-    !isMobileEmbed ||
-    (Math.max(viewportSize.width, viewportSize.height) >= MIN_DESKTOP_STREAM_VIEWPORT_WIDTH &&
-      Math.min(viewportSize.width, viewportSize.height) >= MIN_DESKTOP_STREAM_VIEWPORT_HEIGHT);
   const shouldUseSmallScreenWebFrame =
     !isMobileEmbed &&
     viewportSize.width > 0 &&
@@ -803,13 +803,9 @@ export function RemoteDesktopPage() {
       return;
     }
     const chatAgentId = explicitAgentId ?? sessionInitializationAgentId ?? ROOT_AGENT_ID;
-    pushRoute({
-      view: 'chat',
-      sessionId: chatSessionId,
-      agentId: effectiveWorkspaceId && chatAgentId === ROOT_AGENT_ID ? null : chatAgentId,
-      sessionInitAgentId: chatAgentId,
-      ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
-    });
+    setChatPanelSessionId(chatSessionId);
+    setChatPanelAgentId(chatAgentId);
+    setChatPanelOpen(true);
     notifyRemoteChatSessionChanged(
       chatSessionId,
       effectiveWorkspaceId && chatAgentId === ROOT_AGENT_ID ? null : chatAgentId
@@ -818,7 +814,6 @@ export function RemoteDesktopPage() {
     effectiveWorkspaceId,
     ensureChatSession,
     explicitAgentId,
-    pushRoute,
     sessionInitializationAgentId,
   ]);
 
@@ -840,9 +835,6 @@ export function RemoteDesktopPage() {
       return;
     }
     if (starting) {
-      return;
-    }
-    if (!desktopStreamViewportLargeEnough) {
       return;
     }
     const startKey =
@@ -1141,7 +1133,6 @@ export function RemoteDesktopPage() {
     refreshAuthGate,
     hydrateDesktopStream,
     liveStreamStateAgentId,
-    desktopStreamViewportLargeEnough,
     mobileAuthReady,
     mobileBridgeReady,
     routeAgentId,
@@ -1190,7 +1181,7 @@ export function RemoteDesktopPage() {
     if (!effectiveAuthReady || effectiveRequiresTwoFactor) {
       return;
     }
-    if (!desktopStreamViewportLargeEnough || starting || error) {
+    if (starting || error) {
       return;
     }
     if (hasStaleDesktopBootstrapState) {
@@ -1207,7 +1198,6 @@ export function RemoteDesktopPage() {
     }
   }, [
     activeStream?.status,
-    desktopStreamViewportLargeEnough,
     effectiveAuthReady,
     effectiveRequiresTwoFactor,
     error,
@@ -1434,17 +1424,6 @@ export function RemoteDesktopPage() {
       );
     }
 
-    if (!desktopStreamViewportLargeEnough) {
-      return (
-        <RemoteSurfaceStatusScreen
-          title="Desktop stream paused"
-          message="Expand the window or rotate your device before starting the desktop stream."
-          busy={false}
-          showBack={false}
-        />
-      );
-    }
-
     if (!isMobileEmbed && effectiveRequiresTwoFactor) {
       return <RemoteTwoFactorPage onComplete={handleTwoFactorComplete} />;
     }
@@ -1481,7 +1460,10 @@ export function RemoteDesktopPage() {
     }
 
     if (activeStream) {
-      return (
+      const resolvedChatPanelSessionId = chatPanelSessionId ?? sessionId ?? null;
+      const resolvedChatPanelAgentId =
+        chatPanelAgentId ?? explicitAgentId ?? sessionInitializationAgentId ?? ROOT_AGENT_ID;
+      const streamPane = (
         <WebRTCLiveStreamWindow
           event={activeStream}
           variant="full"
@@ -1501,6 +1483,32 @@ export function RemoteDesktopPage() {
           onOpenStream={handleOpenStream}
         />
       );
+
+      if (!chatPanelOpen || !resolvedChatPanelSessionId) {
+        return streamPane;
+      }
+
+      return (
+        <ChatDialog
+          isOpen={true}
+          onClose={() => setChatPanelOpen(false)}
+          agentId={resolvedChatPanelAgentId}
+          sessionId={resolvedChatPanelSessionId}
+          workspaceId={effectiveWorkspaceId}
+          deviceId={effectiveDeviceId}
+          initialActiveStreamId={activeStream.streamId}
+          allowSessionActions={true}
+          useOverlayChrome={false}
+          useCardChrome={false}
+          containerClassName="flex h-full min-h-0 bg-transparent"
+          layout="public"
+          allowAgentNavigation={false}
+          headerVariant="publicChat"
+          suppressHeaderBorder={isMobileEmbed}
+          onBack={() => setChatPanelOpen(false)}
+          allowAppCapture={true}
+        />
+      );
     }
 
     return (
@@ -1516,19 +1524,26 @@ export function RemoteDesktopPage() {
   }, [
     activeStream,
     activeStreamHasFrames,
-    desktopStreamViewportLargeEnough,
+    chatPanelAgentId,
+    chatPanelOpen,
+    chatPanelSessionId,
     error,
     effectiveAuthError,
     effectiveAuthReady,
     effectiveAuthStatus,
+    effectiveDeviceId,
     effectiveRequiresEmail,
     effectiveRequiresTwoFactor,
+    effectiveWorkspaceId,
+    explicitAgentId,
     handleTwoFactorComplete,
     handleOpenStream,
     isMobileEmbed,
     mobileAuthReady,
     mobileBridgeReady,
     refreshAuthGate,
+    sessionId,
+    sessionInitializationAgentId,
     shouldUseSurfaceFrame,
     startStream,
     starting,

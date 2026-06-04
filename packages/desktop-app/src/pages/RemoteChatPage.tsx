@@ -5676,6 +5676,7 @@ export function RemoteChatPage() {
             agentId={resolvedAgentId ?? ''}
             sessionId={sessionIdParam ?? null}
             workspaceId={effectiveWorkspaceId}
+            deviceId={getRemoteDeviceId()}
             mode={chatModeParam}
             initialMessage={mobilePendingInitialLaunch?.message ?? ''}
             autoLaunch={Boolean(mobilePendingInitialLaunch?.message)}

@@ -85,6 +85,26 @@ describe('buildWebRtcViewerTargetKey', () => {
     expect(stableKey).toBe(keyAfterTitleHydration);
   });
 
+  it('changes when the scoped device changes for the same session stream', () => {
+    const firstDeviceKey = buildWebRtcViewerTargetKey({
+      shouldUseDedicatedWebRtc: true,
+      sessionId: 'session_demo',
+      streamId: 'display-1',
+      streamType: 'desktop',
+      deviceId: 'device_a',
+    });
+
+    const secondDeviceKey = buildWebRtcViewerTargetKey({
+      shouldUseDedicatedWebRtc: true,
+      sessionId: 'session_demo',
+      streamId: 'display-1',
+      streamType: 'desktop',
+      deviceId: 'device_b',
+    });
+
+    expect(firstDeviceKey).not.toBe(secondDeviceKey);
+  });
+
   it('returns null when dedicated webrtc is not active', () => {
     expect(
       buildWebRtcViewerTargetKey({
