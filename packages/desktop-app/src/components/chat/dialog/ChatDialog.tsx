@@ -551,6 +551,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     publicStreamSessionId = null,
     publicChatPaneOpen = true,
     allowPublicStreamChatButton = false,
+    initialRemoteSurface = null,
     voiceInputModeOverride,
     allowAppCapture,
     allowCameraCapture,
@@ -636,7 +637,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     [agentId, routeSessionId, workspaceId]
   );
   const shouldForceInlineRemoteStreamLayout = Boolean(
-    isPublicLayout && (initialActiveStreamId || allowPublicStreamChatButton || !publicChatPaneOpen)
+    isPublicLayout &&
+      (initialActiveStreamId ||
+        allowPublicStreamChatButton ||
+        initialRemoteSurface ||
+        !publicChatPaneOpen)
   );
   const enableInlineRemoteStreamLayout =
     isPublicLayout &&
@@ -5089,12 +5094,23 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
   const effectivePublicComputerButtonActive =
     isPublicComputerButtonActive || isExpandedDesktopStreamActive;
-  const isTerminalVisibleInPublicPane = Boolean(terminalDialogOpen && shouldUseDesktopSplitLayout);
+  const isInitialRemoteComputerSurface = initialRemoteSurface === 'computer';
+  const isInitialRemoteTerminalSurface = initialRemoteSurface === 'terminal';
+  const isTerminalVisibleInPublicPane = Boolean(
+    terminalDialogOpen && (shouldUseDesktopSplitLayout || !publicChatPaneOpen)
+  );
   const effectiveTerminalButtonActive = terminalDialogOpen;
   const livePublicPaneStream = canRenderInLiveStreamSurface(publicPaneStream)
     ? publicPaneStream
     : null;
-  const hasPublicStreamPaneContent = Boolean(isTerminalVisibleInPublicPane || livePublicPaneStream);
+  const hasPublicStreamPaneContent = Boolean(
+    isTerminalVisibleInPublicPane ||
+      livePublicPaneStream ||
+      (!publicChatPaneOpen &&
+        (isInitialRemoteComputerSurface ||
+          isInitialRemoteTerminalSurface ||
+          startingPublicDesktopStream))
+  );
   const shouldRenderPublicSplitLayout = Boolean(
     shouldUseDesktopSplitLayout && publicChatPaneOpen && hasPublicStreamPaneContent
   );
@@ -5142,6 +5158,43 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     setIsSplitStreamPaneCollapsed,
     setTerminalDialogOpen,
     terminalDialogOpen,
+  ]);
+  const initialRemoteSurfaceLaunchRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!initialRemoteSurface || !isPublicLayout) {
+      initialRemoteSurfaceLaunchRef.current = null;
+      return;
+    }
+
+    const launchSessionKey =
+      sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? `pending:${agentId}`;
+    const launchKey = `${initialRemoteSurface}:${launchSessionKey}`;
+    if (initialRemoteSurfaceLaunchRef.current === launchKey) {
+      return;
+    }
+
+    initialRemoteSurfaceLaunchRef.current = launchKey;
+    setIsSplitStreamPaneCollapsed(false);
+    if (initialRemoteSurface === 'computer') {
+      setTerminalDialogOpen(false);
+      void handleOpenComputerWithSplitReveal({ auto: true });
+      return;
+    }
+
+    setActiveStreamId(null);
+    void handleOpenTerminal();
+  }, [
+    agentId,
+    handleOpenComputerWithSplitReveal,
+    handleOpenTerminal,
+    initialRemoteSurface,
+    isPublicLayout,
+    sessionForTimeline.id,
+    sessionId,
+    sessionIdForStreams,
+    setActiveStreamId,
+    setIsSplitStreamPaneCollapsed,
+    setTerminalDialogOpen,
   ]);
   const publicSplitPaneAutostartSessionRef = useRef<string | null>(null);
   const publicSplitPaneAutostartTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);

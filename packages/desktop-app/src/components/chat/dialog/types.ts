@@ -26,6 +26,8 @@ export type StreamPreferences = {
   terminal: boolean;
 };
 
+export type InitialRemoteSurface = 'computer' | 'terminal';
+
 type ChatDialogApiConfig = {
   /**
    * Build the REST path for creating a new session.
@@ -149,6 +151,12 @@ export type ChatDialogProps = {
    * Show the stream header Chat action in public/remote stream panes.
    */
   allowPublicStreamChatButton?: boolean;
+  /**
+   * Opens the shared remote chat dialog with a remote surface already selected.
+   * This is used by `/computer` and `/terminal` compatibility routes so those
+   * routes do not maintain separate stream page implementations.
+   */
+  initialRemoteSurface?: InitialRemoteSurface | null;
   /**
    * Callback fired when the UI mode (text/voice) changes.
    * Used by remote chat to persist the default mode preference.

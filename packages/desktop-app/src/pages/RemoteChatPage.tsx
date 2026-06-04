@@ -1145,6 +1145,7 @@ export function RemoteChatPage() {
   const [persistedSnapshotConfig, setPersistedSnapshotConfig] =
     useState<RemoteChatConfigPayload | null>(() => readInjectedRemoteChatConfig());
   const remoteResolvedContext = useRemoteResolvedContextStore(state => state.activeContext);
+  const remoteRouteView = useRemoteRouteStore(state => state.view);
   const remoteRouteSessionId = useRemoteRouteStore(state => state.sessionId);
   const remoteRouteAgentId = useRemoteRouteStore(state => state.agentId);
   const remoteRouteSessionInitAgentId = useRemoteRouteStore(state => state.sessionInitAgentId);
@@ -1183,6 +1184,30 @@ export function RemoteChatPage() {
   const sessionThumbnailRef = useRef<Record<string, string | null | undefined>>({});
   const [forkSessionId, setForkSessionId] = useState<string | null>(null);
   const hasExplicitForkParamRef = useRef(false);
+  const initialRemoteSurface =
+    remoteRouteView === 'computer' || remoteRouteView === 'terminal' ? remoteRouteView : null;
+  const [remoteSurfaceChatPaneOpen, setRemoteSurfaceChatPaneOpen] = useState(
+    () => initialRemoteSurface !== 'computer' && initialRemoteSurface !== 'terminal'
+  );
+
+  useEffect(() => {
+    setRemoteSurfaceChatPaneOpen(
+      initialRemoteSurface !== 'computer' && initialRemoteSurface !== 'terminal'
+    );
+  }, [initialRemoteSurface]);
+
+  useEffect(() => {
+    if (!initialRemoteSurface) {
+      return;
+    }
+    const handleOpenChat = () => {
+      setRemoteSurfaceChatPaneOpen(true);
+    };
+    window.addEventListener('aglit:remote-surface-open-chat', handleOpenChat);
+    return () => {
+      window.removeEventListener('aglit:remote-surface-open-chat', handleOpenChat);
+    };
+  }, [initialRemoteSurface]);
   const hasExplicitModeParamRef = useRef(false);
   const hasParsedInitialUrlParamsRef = useRef(false);
   const [sessionIdParam, setSessionIdParam] = useState<string | null>(null);
@@ -5718,6 +5743,9 @@ export function RemoteChatPage() {
             onModeChange={handleModeChange}
             voiceInputModeOverride="voice"
             allowAppCapture={true}
+            initialRemoteSurface={initialRemoteSurface}
+            publicChatPaneOpen={remoteSurfaceChatPaneOpen}
+            allowPublicStreamChatButton={Boolean(initialRemoteSurface)}
           />
         </main>
       ) : showBootstrapLoading ? (
