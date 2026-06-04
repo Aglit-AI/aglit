@@ -1542,10 +1542,6 @@ function AppContent(): React.JSX.Element {
     renderedChatTarget,
     renderedChatTargetKey,
     chatSource,
-    pairedChatTarget,
-    pairedChatTargetKey,
-    pairedChatSource,
-    pairedChatWebViewBridgeScript,
     webViewBridgeScript,
     closeChatModal,
   } = useChatOverlayState({
@@ -2172,6 +2168,7 @@ function AppContent(): React.JSX.Element {
     requestMicrophonePermission,
     syncRemoteSessionMapForActiveDevice,
     closeChatModal,
+    closeCurrentView: closeRemoteSurface,
     toAbsoluteUrl,
     setRemoteSessionCookieResetKey,
     setLoadedChatTargetKey,
@@ -2713,23 +2710,6 @@ function AppContent(): React.JSX.Element {
           return;
         }
 
-        const pairedChatTarget: ActiveChatTarget = {
-          agentId: currentChatAgentId,
-          title: currentChatTarget?.title ?? selectedChatLandingAgentName ?? 'Chat',
-          deviceId,
-          workspaceId: resolvedRemoteWorkspaceId ?? undefined,
-          sessionId: currentChatSessionId ?? undefined,
-          context: currentChatTarget?.context ?? null,
-          examplePhraseFilter: currentChatTarget?.examplePhraseFilter,
-          mode: currentChatTarget?.mode ?? 'chat',
-          audit: currentChatTarget?.audit,
-          loginToken: currentChatTarget?.loginToken ?? null,
-          initialSessionSnapshot: currentChatTarget?.initialSessionSnapshot ?? null,
-          pendingLaunchMessage: currentChatTarget?.pendingLaunchMessage ?? null,
-          launchIntent: currentChatTarget?.launchIntent ?? null,
-          surface: 'chat',
-        };
-
         queueActiveChat({
           agentId: currentChatAgentId,
           title: surface === 'computer' ? 'Desktop' : 'Terminal',
@@ -2746,7 +2726,6 @@ function AppContent(): React.JSX.Element {
             : buildCanonicalRemoteDeviceViewPath(deviceId, surface),
           openLoadingImmediately: true,
           reloadNonce: `${surface}:${Date.now()}`,
-          pairedChatTarget,
         });
 
         if (!accessTokenRef.current && hasSession) {
@@ -2927,10 +2906,6 @@ function AppContent(): React.JSX.Element {
         chatViewportHeight={chatViewportHeight}
         webViewReloadKey={webViewReloadKey}
         chatWebViewRef={chatWebViewRef}
-        pairedChatTarget={pairedChatTarget}
-        pairedChatTargetKey={pairedChatTargetKey}
-        pairedChatSource={pairedChatSource}
-        pairedChatWebViewBridgeScript={pairedChatWebViewBridgeScript}
         webViewBridgeScript={webViewBridgeScript}
         renderedChatTargetKey={renderedChatTargetKey}
         shouldInterceptWebBackNavigation={shouldInterceptWebBackNavigation}

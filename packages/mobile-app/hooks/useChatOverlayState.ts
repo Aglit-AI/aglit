@@ -109,10 +109,6 @@ type ChatOverlayState = {
   renderedChatTarget: ActiveChatTarget | null;
   renderedChatTargetKey: string | null;
   chatSource: ChatSource | null;
-  pairedChatTarget: ActiveChatTarget | null;
-  pairedChatTargetKey: string | null;
-  pairedChatSource: ChatSource | null;
-  pairedChatWebViewBridgeScript: string | null;
   webViewBridgeScript: string;
   closeChatModal: () => void;
 };
@@ -222,11 +218,6 @@ export function useChatOverlayState({
   logAppEvent,
 }: UseChatOverlayStateProps): ChatOverlayState {
   const renderedChatTarget = mountedChatTarget ?? activeChat ?? warmingChatTarget;
-  const pairedChatTarget =
-    renderedChatTarget?.surface === 'computer' || renderedChatTarget?.surface === 'terminal'
-      ? (renderedChatTarget.pairedChatTarget ?? null)
-      : null;
-
   useEffect(() => {
     const activeDeviceId =
       typeof activeRemoteDeviceId === 'string' && activeRemoteDeviceId.trim().length > 0
@@ -267,10 +258,6 @@ export function useChatOverlayState({
   const renderedChatTargetKey = useMemo(
     () => buildChatTargetCacheKey(renderedChatTarget, activeRemoteDeviceId),
     [renderedChatTarget, activeRemoteDeviceId]
-  );
-  const pairedChatTargetKey = useMemo(
-    () => buildChatTargetCacheKey(pairedChatTarget, activeRemoteDeviceId),
-    [pairedChatTarget, activeRemoteDeviceId]
   );
   const renderedChatSessionId =
     typeof renderedChatTarget?.sessionId === 'string' &&
@@ -478,43 +465,6 @@ export function useChatOverlayState({
     chatHtmlTargetKey,
   ]);
 
-  const pairedChatSource = useMemo<ChatSource | null>(() => {
-    if (!pairedChatTarget) {
-      return null;
-    }
-    const pairedLoginToken =
-      typeof pairedChatTarget.loginToken === 'string' &&
-      pairedChatTarget.loginToken.trim().length > 0
-        ? pairedChatTarget.loginToken.trim()
-        : null;
-    if (!hasSession && !pairedLoginToken && !sourceRemoteSessionToken) {
-      return null;
-    }
-    return {
-      uri: buildMobileRemoteChatUrl(pairedChatTarget.agentId, {
-        sessionId: pairedChatTarget.sessionId,
-        workspaceId: pairedChatTarget.workspaceId,
-        title: pairedChatTarget.title,
-        context: pairedChatTarget.context,
-        examplePhraseFilter: pairedChatTarget.examplePhraseFilter,
-        mode: pairedChatTarget.mode ?? undefined,
-        audit: pairedChatTarget.audit === true,
-        loginToken: pairedChatTarget.loginToken ?? undefined,
-        deviceId: resolveTargetDeviceId(pairedChatTarget, activeRemoteDeviceId),
-      }),
-      headers: {
-        ...buildAuthHeaders(),
-        ...MOBILE_REMOTE_WEBVIEW_HEADERS,
-      },
-    };
-  }, [
-    activeRemoteDeviceId,
-    buildAuthHeaders,
-    hasSession,
-    pairedChatTarget,
-    sourceRemoteSessionToken,
-  ]);
-
   const closeChatModal = useCallback(() => {
     logAppEvent('chat_overlay_closed', {
       had_active_chat: Boolean(activeChat),
@@ -667,50 +617,6 @@ export function useChatOverlayState({
     userEmail,
   ]);
 
-  const pairedChatWebViewBridgeScript = useMemo(() => {
-    if (!pairedChatTarget) {
-      return null;
-    }
-    return buildMobileWebViewBridgeScript({
-      currentAccessToken: spoofTokenRef.current || accessTokenRef.current,
-      userEmail: spoofEmail ?? userEmail,
-      publicSessionIdToRestore,
-      csrfTokenToRestore,
-      renderedChatTarget: pairedChatTarget,
-      surfaceMode: 'chat',
-      remoteDeviceId: resolveTargetDeviceId(pairedChatTarget, activeRemoteDeviceId),
-      parseCompositeAgentId,
-      remoteSessionIdToRestore,
-      remoteSessionTokenToRestore,
-      remoteSessionCookieResetKey,
-      remoteApiBaseUrl,
-      clientInstanceIdToRestore,
-      signingKeysToRestore,
-      encryptionKeysToRestore,
-      derivedAesKeyBase64: derivedAesKeyBase64ToRestore,
-      webGaMeasurementId: WEB_GA_MEASUREMENT_ID,
-      iosGaMeasurementId: IOS_GA_MEASUREMENT_ID,
-      androidGaMeasurementId: ANDROID_GA_MEASUREMENT_ID,
-    });
-  }, [
-    accessTokenRef,
-    activeRemoteDeviceId,
-    clientInstanceIdToRestore,
-    csrfTokenToRestore,
-    derivedAesKeyBase64ToRestore,
-    encryptionKeysToRestore,
-    pairedChatTarget,
-    publicSessionIdToRestore,
-    remoteApiBaseUrl,
-    remoteSessionCookieResetKey,
-    remoteSessionIdToRestore,
-    remoteSessionTokenToRestore,
-    signingKeysToRestore,
-    spoofEmail,
-    spoofTokenRef,
-    userEmail,
-  ]);
-
   useEffect(() => {
     if (!activeChatTargetKey) {
       setChatReady(false);
@@ -780,10 +686,6 @@ export function useChatOverlayState({
     renderedChatTarget,
     renderedChatTargetKey,
     chatSource,
-    pairedChatTarget,
-    pairedChatTargetKey,
-    pairedChatSource,
-    pairedChatWebViewBridgeScript,
     webViewBridgeScript,
     closeChatModal,
   };

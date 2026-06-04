@@ -51,6 +51,28 @@ export type UseChatInputRuntimeStateParams = {
   hasPendingApprovalForMessage: boolean;
 };
 
+const isSessionEntryActive = (
+  entry:
+    | {
+        status?: 'active' | 'stopped' | 'ended';
+        isStreaming?: boolean;
+        hasPendingApproval?: boolean;
+        awaitingUserMessage?: boolean;
+        pausedAction?: unknown;
+      }
+    | undefined
+): boolean => {
+  if (!entry || entry.status === 'stopped' || entry.status === 'ended') {
+    return false;
+  }
+  return Boolean(
+    entry.isStreaming === true ||
+    entry.hasPendingApproval === true ||
+    entry.pausedAction != null ||
+    (entry.status === 'active' && entry.awaitingUserMessage !== true)
+  );
+};
+
 export const useChatInputRuntimeState = ({
   sessionIdForStreams,
   currentSessionId,
@@ -74,17 +96,13 @@ export const useChatInputRuntimeState = ({
   const streamKeySessionEntry = useSessionStreamingStore(state =>
     sessionIdForStreams ? state.activeSessions[sessionIdForStreams] : undefined
   );
-  const sessionIsActive = Boolean(
-    activeSessionEntry?.isStreaming === true || activeSessionEntry?.hasPendingApproval === true
-  );
+  const sessionIsActive = isSessionEntryActive(activeSessionEntry);
   const hasPendingApprovalHint =
     effectivePendingApprovalPending ||
     currentSessionHasPausedAction ||
     activeSessionEntry?.hasPendingApproval === true ||
     streamKeySessionEntry?.hasPendingApproval === true;
-  const streamSessionActive =
-    streamKeySessionEntry?.isStreaming === true ||
-    streamKeySessionEntry?.hasPendingApproval === true;
+  const streamSessionActive = isSessionEntryActive(streamKeySessionEntry);
   const hasActiveRunSignals =
     !awaitingUserMessage &&
     Boolean(

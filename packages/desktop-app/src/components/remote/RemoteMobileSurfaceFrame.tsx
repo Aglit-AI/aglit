@@ -1,5 +1,6 @@
-import { ChevronLeft } from 'lucide-react';
 import type { ReactNode } from 'react';
+
+import { ChevronLeft } from 'lucide-react';
 
 import { handleRemoteSurfaceBackNavigation } from '../../utils/mobileEmbed';
 
@@ -7,12 +8,14 @@ interface RemoteMobileSurfaceFrameProps {
   children: ReactNode;
   rotateOnSmallScreen?: boolean;
   showBack?: boolean;
+  onBack?: () => void;
 }
 
 export function RemoteMobileSurfaceFrame({
   children,
   rotateOnSmallScreen = true,
   showBack = true,
+  onBack,
 }: RemoteMobileSurfaceFrameProps) {
   return (
     <div
@@ -52,7 +55,7 @@ body,
       {showBack ? (
         <button
           type="button"
-          onClick={handleRemoteSurfaceBackNavigation}
+          onClick={onBack ?? handleRemoteSurfaceBackNavigation}
           className="fixed left-[max(0.75rem,env(safe-area-inset-left))] top-[max(0.75rem,env(safe-area-inset-top))] z-[2147483647] inline-flex h-11 w-11 items-center justify-center text-white drop-shadow-[0_1px_2px_rgba(2,6,23,0.72)] transition hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/80"
           aria-label="Go back"
         >

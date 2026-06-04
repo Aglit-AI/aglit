@@ -19,7 +19,11 @@ import { useLiveStreamStore } from '../stores/liveStreamStore';
 import { useRemoteResolvedContextStore } from '../stores/remoteResolvedContextStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
-import { detectMobileEmbed, hasMobileRemoteAuthMaterial } from '../utils/mobileEmbed';
+import {
+  detectMobileEmbed,
+  handleMobileBackNavigation,
+  hasMobileRemoteAuthMaterial,
+} from '../utils/mobileEmbed';
 import { notifyRemoteChatSessionChanged } from '../utils/remoteScopedNavigation';
 import { isCanonicalRemoteDeviceSurfaceLocation } from '../utils/remoteSurfaceScope';
 
@@ -762,6 +766,26 @@ export function RemoteDesktopPage() {
     sessionInitializationAgentId,
   ]);
 
+  const handleSurfaceBackToNewChat = useCallback(() => {
+    if (isMobileEmbed) {
+      handleMobileBackNavigation();
+      return;
+    }
+    replaceRoute({
+      view: 'new-chat',
+      sessionId: null,
+      agentId: explicitAgentId ?? sessionInitializationAgentId ?? null,
+      sessionInitAgentId: sessionInitializationAgentId ?? explicitAgentId ?? null,
+      ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
+    });
+  }, [
+    effectiveWorkspaceId,
+    explicitAgentId,
+    isMobileEmbed,
+    replaceRoute,
+    sessionInitializationAgentId,
+  ]);
+
   const handleOpenChat = useCallback(async () => {
     const chatSessionId = await ensureChatSession();
     if (!chatSessionId) {
@@ -1491,7 +1515,11 @@ export function RemoteDesktopPage() {
 
   if (shouldUseSurfaceFrame) {
     return (
-      <RemoteMobileSurfaceFrame rotateOnSmallScreen={false} showBack>
+      <RemoteMobileSurfaceFrame
+        rotateOnSmallScreen={false}
+        showBack
+        onBack={handleSurfaceBackToNewChat}
+      >
         {body}
       </RemoteMobileSurfaceFrame>
     );

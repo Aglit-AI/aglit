@@ -209,15 +209,15 @@ const DEFAULT_FORMAT_TIMESTAMP = (value: Date | string): string => {
 
 const EXCALIDRAW_ATTACHMENT_MIME = 'application/vnd.excalidraw+json';
 const PUBLIC_CHAT_SIDEBAR_MIN_WIDTH_PX = 360;
-const PUBLIC_CHAT_MOBILE_LANDSCAPE_MIN_WIDTH_PX = 260;
+const PUBLIC_CHAT_MOBILE_LANDSCAPE_MIN_WIDTH_PX = 200;
 const PUBLIC_CHAT_SPLIT_MIN_SCREEN_WIDTH_PX = 1024;
 const PUBLIC_CHAT_MOBILE_LANDSCAPE_MIN_SCREEN_WIDTH_PX = 640;
 const PUBLIC_CHAT_DESKTOP_STREAM_BASIS_PERCENT = 70;
 const PUBLIC_CHAT_DESKTOP_STREAM_MIN_PERCENT = 45;
 const PUBLIC_CHAT_DESKTOP_STREAM_MAX_PERCENT = 82;
-const PUBLIC_CHAT_MOBILE_LANDSCAPE_STREAM_BASIS_PERCENT = 64;
-const PUBLIC_CHAT_MOBILE_LANDSCAPE_STREAM_MIN_PERCENT = 40;
-const PUBLIC_CHAT_MOBILE_LANDSCAPE_STREAM_MAX_PERCENT = 78;
+const PUBLIC_CHAT_MOBILE_LANDSCAPE_STREAM_BASIS_PERCENT = 68;
+const PUBLIC_CHAT_MOBILE_LANDSCAPE_STREAM_MIN_PERCENT = 34;
+const PUBLIC_CHAT_MOBILE_LANDSCAPE_STREAM_MAX_PERCENT = 86;
 const getViewportDimensions = (): { width: number; height: number } => {
   if (typeof window === 'undefined') {
     return { width: 0, height: 0 };
@@ -6073,7 +6073,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           followUpMessage={message}
           placeholder={messagePlaceholder}
           onMessageChange={setMessage}
-          onAbort={stopAvailable && !isMobileEmbeddedPublicChat ? abortStreaming : undefined}
+          onAbort={stopAvailable ? abortStreaming : undefined}
           onSendClick={() => void handleSend()}
           followUpDisabled={sendDisabled}
           showEnqueueButtonOverride={showQueuePendingButton}
@@ -6246,7 +6246,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                 : t('chat.desktopMirroring.waitingForDesktopStream')}
             </div>
             <div className="text-xs text-slate-400">
-              {publicDesktopStreamError || t('chat.desktopMirroring.hostCaptureHint')}
+              {publicDesktopStreamError || t('chat.desktopMirroring.waitingForDesktopStream')}
             </div>
             <button
               type="button"
@@ -6371,7 +6371,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               type="button"
               aria-label="Resize stream and chat panes"
               onPointerDown={handleSplitResizePointerDown}
-              className="relative z-20 flex w-3 flex-none cursor-col-resize touch-none items-center justify-center bg-slate-900/95 text-slate-400 outline-none transition hover:bg-slate-800 focus-visible:ring-2 focus-visible:ring-sky-300/70"
+              className="relative z-20 flex w-5 flex-none cursor-col-resize touch-none select-none items-center justify-center bg-slate-900/95 text-slate-400 outline-none transition hover:bg-slate-800 focus-visible:ring-2 focus-visible:ring-sky-300/70"
             >
               <span className="h-12 w-0.5 rounded-full bg-slate-500/80" />
             </button>

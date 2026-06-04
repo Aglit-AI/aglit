@@ -112,6 +112,18 @@ const toActiveSessionEntry = (session: ActiveSession): ActiveSessionEntry => {
   };
 };
 
+const isActiveSessionEntry = (entry: ActiveSessionEntry | undefined): boolean => {
+  if (!entry || entry.status === 'stopped' || entry.status === 'ended') {
+    return false;
+  }
+  return Boolean(
+    entry.isStreaming === true ||
+    entry.hasPendingApproval === true ||
+    entry.pausedAction != null ||
+    (entry.status === 'active' && entry.awaitingUserMessage !== true)
+  );
+};
+
 // ============================================================================
 // Store Implementation
 // ============================================================================
@@ -141,10 +153,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
       // First check local store state (synced from main window)
       const localSession = get().activeSessions[sessionId];
       if (localSession) {
-        if (localSession.isStreaming || localSession.hasPendingApproval) {
-          return true;
-        }
-        return false;
+        return isActiveSessionEntry(localSession);
       }
       // Fall back to SSE manager (only has data in main window)
       const session = sseSubscriptionManager.getSession(sessionId);

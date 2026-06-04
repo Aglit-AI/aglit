@@ -107,6 +107,13 @@ export const useSelectedWorkspaceStore = create<SelectedWorkspaceState>(set => (
     set(state => {
       const normalized = workspaceId.trim() || DEFAULT_WORKSPACE_ID;
       const selectionMode = options?.selectionMode ?? 'manual';
+      if (
+        state.selectedWorkspaceId === normalized &&
+        state.selectionMode === selectionMode &&
+        state.hasPersistedSelectedWorkspaceId
+      ) {
+        return state;
+      }
       persistSelectedWorkspaceState(normalized, selectionMode, state.sourceMode);
       return {
         selectedWorkspaceId: normalized,
@@ -116,6 +123,9 @@ export const useSelectedWorkspaceStore = create<SelectedWorkspaceState>(set => (
     }),
   setSourceMode: sourceMode =>
     set(state => {
+      if (state.sourceMode === sourceMode) {
+        return state;
+      }
       persistSelectedWorkspaceState(state.selectedWorkspaceId, state.selectionMode, sourceMode);
       return { sourceMode };
     }),

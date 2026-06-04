@@ -1,6 +1,7 @@
-import { type ReactElement, useCallback, useEffect, useState } from 'react';
+import { type ReactElement, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { DEFAULT_TERMINAL_PROFILE_IDS } from '@aglit-ai/types';
+import { ChevronLeft, ChevronRight, Plus, Terminal } from 'lucide-react';
 
 import { type InitSessionParams, runtimeAPI } from '../api/runtime-api';
 import { CompanyEmailLoginDialog } from '../components/CompanyEmailLoginDialog';
@@ -34,6 +35,16 @@ const REMOTE_TERMINAL_DEBUG_KEY = '__AGLIT_REMOTE_TERMINAL_DEBUG__';
 const REMOTE_TERMINAL_SESSION_CONTEXT = 'remote-terminal';
 const REMOTE_TERMINAL_START_DIRECTORY_STORAGE_PREFIX = 'aglit.remoteTerminal.startDirectory';
 const DEFAULT_REMOTE_TERMINAL_START_DIRECTORY = '~';
+
+type RemoteTerminalInstance = {
+  id: string;
+  label: string;
+};
+
+const createRemoteTerminalInstance = (sequence: number): RemoteTerminalInstance => ({
+  id: `remote-terminal-${sequence}`,
+  label: `CLI ${sequence}`,
+});
 
 const normalizeWorkspaceScopedAgentId = (
   agentId: string | null | undefined,
@@ -198,6 +209,11 @@ export function RemoteTerminalPage() {
   const [sessionId, setSessionId] = useState<string | null>(
     canonicalRemoteDeviceSurface ? querySessionId : routeSessionId
   );
+  const [terminalSequence, setTerminalSequence] = useState(1);
+  const [terminalInstances, setTerminalInstances] = useState<RemoteTerminalInstance[]>(() => [
+    createRemoteTerminalInstance(1),
+  ]);
+  const [activeTerminalInstanceId, setActiveTerminalInstanceId] = useState('remote-terminal-1');
 
   useEffect(() => {
     setStartDirectory(readStoredStartDirectory(startDirectoryStorageKey));
@@ -219,7 +235,6 @@ export function RemoteTerminalPage() {
   const effectiveAuthReady = authReady;
   const effectiveRequiresEmail = requiresEmail;
   const effectiveRequiresTwoFactor = requiresTwoFactor;
-  const [terminalAutoLaunchKey] = useState(0);
 
   const handleSetStartDirectory = useCallback(
     (sendInput: (data: string) => void) => {
@@ -503,108 +518,159 @@ export function RemoteTerminalPage() {
     sessionInitializationAgentId,
   ]);
 
-  const launchTerminal = useCallback(async (): Promise<TerminalSessionDescriptor> => {
-    const launchStartMs = getNow();
-    const launchKey = (() => {
-      if (typeof window !== 'undefined' && window.location.pathname.trim().length > 0) {
-        return `${window.location.pathname.trim()}${window.location.search}`;
-      }
-      return [
-        canonicalRemoteDeviceSurface ? 'canonical' : 'scoped',
-        effectiveWorkspaceId ?? 'no-workspace',
-        sessionId ?? 'no-session',
-        sessionInitializationAgentId,
-      ].join(':');
-    })();
-
-    const existingLaunch = terminalLaunchPromises.get(launchKey);
-    if (existingLaunch) {
-      const existingOutcome = await waitForExistingTerminalLaunch(existingLaunch);
-      if (existingOutcome.status === 'completed') {
-        return existingOutcome.descriptor;
-      }
-      terminalLaunchPromises.delete(launchKey);
-      logRemoteTerminalDebug('launch-terminal:discard-stale-launch', {
-        launchKey,
-        previousStatus: existingOutcome.status,
-      });
-    }
-
-    const nextLaunch = (async (): Promise<TerminalSessionDescriptor> => {
-      logRemoteTerminalDebug('launch-terminal:start', {
-        launchStartMs,
-        launchKey,
-      });
-      const repaired = await ensureRemoteBrowserSession();
-      if (!repaired) {
-        throw new Error('Failed to establish remote session.');
-      }
-      const ensured = await ensureSession();
-      logRemoteTerminalDebug('launch-terminal:session-ready', {
-        launchLatencyMs: getNow() - launchStartMs,
-        sessionId: ensured.sessionId,
-        agentId: ensured.agentId,
-      });
-      const openTerminalStartMs = getNow();
-      const result = await withTerminalTimeout(
-        executeTool({
-          toolName: 'p1_terminal',
-          args: {
-            action: 'open',
-            workingDirectory: startDirectory,
-            terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,
-          },
-          agentId: ensured.agentId,
-          sessionId: ensured.sessionId,
-          workspaceId: effectiveWorkspaceId || undefined,
-          profiles: {
-            terminal: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,
-          },
-          x_aglit_ai_tool_reason: 'UI: Open remote terminal page',
-          userInitiated: true,
-        }),
-        TERMINAL_OPEN_TIMEOUT_MS,
-        'Opening the terminal timed out. Please retry.',
-        () => {
-          logRemoteTerminalDebug('launch-terminal:tool-timeout', {
-            openTerminalDurationMs: getNow() - openTerminalStartMs,
-            sessionId: ensured.sessionId,
-            agentId: ensured.agentId,
-          });
+  const launchTerminal = useCallback(
+    async (terminalInstanceId: string): Promise<TerminalSessionDescriptor> => {
+      const launchStartMs = getNow();
+      const launchKey = (() => {
+        if (typeof window !== 'undefined' && window.location.pathname.trim().length > 0) {
+          return `${window.location.pathname.trim()}${window.location.search}:${terminalInstanceId}`;
         }
-      );
-      logRemoteTerminalDebug('launch-terminal:tool-complete', {
-        openTerminalDurationMs: getNow() - openTerminalStartMs,
-        totalLaunchDurationMs: getNow() - launchStartMs,
-        success: result.success === true,
-      });
-      if (!result.success || !result.data) {
-        throw new Error(result.error || 'Failed to open terminal.');
-      }
-      const data = result.data as { sessionId?: string; windowId?: string };
-      const outputSessionId =
-        typeof data.sessionId === 'string' && data.sessionId.trim().length > 0
-          ? data.sessionId.trim()
-          : ensured.sessionId;
-      const windowId =
-        typeof data.windowId === 'string' && data.windowId.trim().length > 0
-          ? data.windowId.trim()
-          : outputSessionId;
-      return {
-        sessionId: outputSessionId,
-        streamId: windowId,
-        terminalSessionId: windowId,
-        agentId: ensured.agentId,
-      };
-    })();
+        return [
+          canonicalRemoteDeviceSurface ? 'canonical' : 'scoped',
+          effectiveWorkspaceId ?? 'no-workspace',
+          sessionId ?? 'no-session',
+          sessionInitializationAgentId,
+          terminalInstanceId,
+        ].join(':');
+      })();
 
-    terminalLaunchPromises.set(launchKey, nextLaunch);
-    try {
-      return await nextLaunch;
-    } finally {
-      terminalLaunchPromises.delete(launchKey);
-    }
-  }, [effectiveWorkspaceId, ensureRemoteBrowserSession, ensureSession, startDirectory]);
+      const existingLaunch = terminalLaunchPromises.get(launchKey);
+      if (existingLaunch) {
+        const existingOutcome = await waitForExistingTerminalLaunch(existingLaunch);
+        if (existingOutcome.status === 'completed') {
+          return existingOutcome.descriptor;
+        }
+        terminalLaunchPromises.delete(launchKey);
+        logRemoteTerminalDebug('launch-terminal:discard-stale-launch', {
+          launchKey,
+          previousStatus: existingOutcome.status,
+        });
+      }
+
+      const nextLaunch = (async (): Promise<TerminalSessionDescriptor> => {
+        logRemoteTerminalDebug('launch-terminal:start', {
+          launchStartMs,
+          launchKey,
+          terminalInstanceId,
+        });
+        const repaired = await ensureRemoteBrowserSession();
+        if (!repaired) {
+          throw new Error('Failed to establish remote session.');
+        }
+        const ensured = await ensureSession();
+        logRemoteTerminalDebug('launch-terminal:session-ready', {
+          launchLatencyMs: getNow() - launchStartMs,
+          sessionId: ensured.sessionId,
+          agentId: ensured.agentId,
+          terminalInstanceId,
+        });
+        const openTerminalStartMs = getNow();
+        const result = await withTerminalTimeout(
+          executeTool({
+            toolName: 'p1_terminal',
+            args: {
+              action: 'open',
+              workingDirectory: startDirectory,
+              terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,
+            },
+            agentId: ensured.agentId,
+            sessionId: ensured.sessionId,
+            workspaceId: effectiveWorkspaceId || undefined,
+            profiles: {
+              terminal: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,
+            },
+            x_aglit_ai_tool_reason: 'UI: Open remote terminal page',
+            userInitiated: true,
+          }),
+          TERMINAL_OPEN_TIMEOUT_MS,
+          'Opening the terminal timed out. Please retry.',
+          () => {
+            logRemoteTerminalDebug('launch-terminal:tool-timeout', {
+              openTerminalDurationMs: getNow() - openTerminalStartMs,
+              sessionId: ensured.sessionId,
+              agentId: ensured.agentId,
+            });
+          }
+        );
+        logRemoteTerminalDebug('launch-terminal:tool-complete', {
+          openTerminalDurationMs: getNow() - openTerminalStartMs,
+          totalLaunchDurationMs: getNow() - launchStartMs,
+          success: result.success === true,
+          terminalInstanceId,
+        });
+        if (!result.success || !result.data) {
+          throw new Error(result.error || 'Failed to open terminal.');
+        }
+        const data = result.data as { sessionId?: string; windowId?: string };
+        const outputSessionId =
+          typeof data.sessionId === 'string' && data.sessionId.trim().length > 0
+            ? data.sessionId.trim()
+            : ensured.sessionId;
+        const windowId =
+          typeof data.windowId === 'string' && data.windowId.trim().length > 0
+            ? data.windowId.trim()
+            : outputSessionId;
+        return {
+          sessionId: outputSessionId,
+          streamId: windowId,
+          terminalSessionId: windowId,
+          agentId: ensured.agentId,
+        };
+      })();
+
+      terminalLaunchPromises.set(launchKey, nextLaunch);
+      try {
+        return await nextLaunch;
+      } finally {
+        terminalLaunchPromises.delete(launchKey);
+      }
+    },
+    [
+      canonicalRemoteDeviceSurface,
+      effectiveWorkspaceId,
+      ensureRemoteBrowserSession,
+      ensureSession,
+      sessionId,
+      sessionInitializationAgentId,
+      startDirectory,
+    ]
+  );
+
+  const activeTerminalIndex = useMemo(() => {
+    const index = terminalInstances.findIndex(instance => instance.id === activeTerminalInstanceId);
+    return index >= 0 ? index : 0;
+  }, [activeTerminalInstanceId, terminalInstances]);
+
+  const activeTerminal = terminalInstances[activeTerminalIndex] ?? terminalInstances[0];
+
+  const handleAddTerminal = useCallback(() => {
+    const nextSequence = terminalSequence + 1;
+    const nextTerminal = createRemoteTerminalInstance(nextSequence);
+    setTerminalSequence(nextSequence);
+    setTerminalInstances(current => [...current, nextTerminal]);
+    setActiveTerminalInstanceId(nextTerminal.id);
+    updateRemoteTerminalDebug({
+      activeTerminalInstanceId: nextTerminal.id,
+      terminalCount: terminalInstances.length + 1,
+    });
+  }, [terminalInstances.length, terminalSequence]);
+
+  const handleSelectRelativeTerminal = useCallback(
+    (direction: -1 | 1) => {
+      if (terminalInstances.length <= 1) {
+        return;
+      }
+      const nextIndex =
+        (activeTerminalIndex + direction + terminalInstances.length) % terminalInstances.length;
+      const nextTerminal = terminalInstances[nextIndex];
+      setActiveTerminalInstanceId(nextTerminal.id);
+      updateRemoteTerminalDebug({
+        activeTerminalInstanceId: nextTerminal.id,
+        terminalCount: terminalInstances.length,
+      });
+    },
+    [activeTerminalIndex, terminalInstances]
+  );
 
   const handleOpenChat = useCallback(async () => {
     const repaired = await ensureRemoteBrowserSession();
@@ -685,37 +751,108 @@ export function RemoteTerminalPage() {
 
   const terminalSurface = (
     <div
-      className={`h-full w-full overflow-hidden bg-slate-950 ${
+      className={`flex h-full w-full flex-col overflow-hidden bg-slate-950 ${
         isMobileEmbed
           ? 'pt-[calc(max(env(safe-area-inset-top),0px)+3.5rem)] pl-[max(env(safe-area-inset-left),0px)] pr-[max(env(safe-area-inset-right),0px)]'
           : ''
       }`}
     >
-      <InteractiveTerminal
-        key={terminalAutoLaunchKey}
-        launchTerminal={launchTerminal}
-        autoLaunch={effectiveAuthReady}
-        title=""
-        inline
-        showControls={false}
-        showWrapper={false}
-        onBack={undefined}
-        transparentHeader={isMobileEmbed}
-        showKeyboardPanel
-        keyboardPanelPlacement="footer"
-        hideHeaderTitle
-        forceTextInputBridge={isMobileEmbed}
-        showTextInputBridge={!isMobileEmbed}
-        mobileEmbedMode={isMobileEmbed}
-        showOpenChatButton
-        onSetStartDirectory={handleSetStartDirectory}
-        className="h-full rounded-none border-0 bg-transparent p-0 shadow-none"
-        metadata={{
-          surface: 'remote-device-terminal',
-          userInitiated: true,
-          agentId: resolvedTerminalAgentId,
-        }}
-      />
+      <div className="flex flex-none items-center gap-2 border-b border-slate-800/80 bg-slate-950/95 px-3 py-2 text-slate-200 shadow-[0_1px_0_rgba(15,23,42,0.72)]">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <div className="hidden items-center gap-2 text-xs font-medium uppercase tracking-[0.08em] text-slate-500 sm:flex">
+            <Terminal className="h-3.5 w-3.5" />
+            Sessions
+          </div>
+          <button
+            type="button"
+            onClick={() => handleSelectRelativeTerminal(-1)}
+            disabled={terminalInstances.length <= 1}
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-slate-700/70 bg-slate-900/70 text-slate-300 transition hover:border-slate-600 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
+            aria-label="Previous terminal session"
+          >
+            <ChevronLeft className="h-4 w-4" />
+          </button>
+          <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+            {terminalInstances.map((instance, index) => {
+              const selected = instance.id === activeTerminal?.id;
+              return (
+                <button
+                  key={instance.id}
+                  type="button"
+                  onClick={() => setActiveTerminalInstanceId(instance.id)}
+                  className={`inline-flex h-8 shrink-0 items-center gap-2 rounded-md border px-3 text-xs font-medium transition ${
+                    selected
+                      ? 'border-sky-400/60 bg-sky-400/15 text-sky-100'
+                      : 'border-slate-700/70 bg-slate-900/70 text-slate-300 hover:border-slate-600 hover:bg-slate-800'
+                  }`}
+                  aria-current={selected ? 'page' : undefined}
+                >
+                  <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-sm bg-slate-950/70 px-1 text-[10px] text-slate-400">
+                    {index + 1}
+                  </span>
+                  <span>{instance.label}</span>
+                </button>
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            onClick={() => handleSelectRelativeTerminal(1)}
+            disabled={terminalInstances.length <= 1}
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-slate-700/70 bg-slate-900/70 text-slate-300 transition hover:border-slate-600 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
+            aria-label="Next terminal session"
+          >
+            <ChevronRight className="h-4 w-4" />
+          </button>
+        </div>
+        <button
+          type="button"
+          onClick={handleAddTerminal}
+          className="inline-flex h-8 shrink-0 items-center gap-2 rounded-md border border-sky-400/40 bg-sky-400/15 px-3 text-xs font-medium text-sky-100 transition hover:border-sky-300/70 hover:bg-sky-400/20"
+          aria-label="Open another terminal session"
+        >
+          <Plus className="h-4 w-4" />
+          <span className="hidden sm:inline">New CLI</span>
+        </button>
+      </div>
+      <div className="relative min-h-0 flex-1">
+        {terminalInstances.map(instance => {
+          const selected = instance.id === activeTerminal?.id;
+          return (
+            <div
+              key={instance.id}
+              className={selected ? 'absolute inset-0' : 'hidden'}
+              aria-hidden={!selected}
+            >
+              <InteractiveTerminal
+                launchTerminal={() => launchTerminal(instance.id)}
+                autoLaunch={effectiveAuthReady}
+                title=""
+                inline
+                showControls={false}
+                showWrapper={false}
+                onBack={undefined}
+                transparentHeader={isMobileEmbed}
+                showKeyboardPanel
+                keyboardPanelPlacement="footer"
+                hideHeaderTitle
+                forceTextInputBridge={isMobileEmbed}
+                showTextInputBridge={!isMobileEmbed}
+                mobileEmbedMode={isMobileEmbed}
+                showOpenChatButton
+                onSetStartDirectory={handleSetStartDirectory}
+                className="h-full rounded-none border-0 bg-transparent p-0 shadow-none"
+                metadata={{
+                  surface: 'remote-device-terminal',
+                  userInitiated: true,
+                  agentId: resolvedTerminalAgentId,
+                  terminalInstanceId: instance.id,
+                }}
+              />
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 
