@@ -66,9 +66,9 @@ export const manualLocalizationChatMirroringBatch1 = {
           startingDesktopStream: '正在启动桌面流...',
           desktopAccessUnavailable: '此会话无法访问桌面。',
           noActiveSessionOpenComputer: '没有可用于打开电脑的活动会话。',
-          desktopStreamDidNotStart: '桌面流未启动。请重试或让代理打开。',
+          desktopStreamDidNotStart: '桌面流未启动。请重试。',
           unableStartDesktopStream: '无法启动桌面流。',
-          unableStartDesktopStreamAskAgent: '无法启动桌面流。请让代理打开。',
+          unableStartDesktopStreamAskAgent: '无法启动桌面流。',
           waitingForDesktopStream: '正在等待桌面流...',
           computer: '电脑',
           startingDesktopStreamEllipsis: '正在启动桌面流...',
@@ -111,10 +111,10 @@ export const manualLocalizationChatMirroringBatch1 = {
           noActiveSessionOpenComputer:
             'コンピューターを開くためのアクティブなセッションがありません。',
           desktopStreamDidNotStart:
-            'デスクトップストリームが開始されませんでした。再試行するか、エージェントに開始を依頼してください。',
+            'デスクトップストリームが開始されませんでした。再試行してください。',
           unableStartDesktopStream: 'デスクトップストリームを開始できませんでした。',
           unableStartDesktopStreamAskAgent:
-            'デスクトップストリームを開始できませんでした。エージェントに開始を依頼してください。',
+            'デスクトップストリームを開始できませんでした。',
           waitingForDesktopStream: 'デスクトップストリームを待機中...',
           computer: 'コンピューター',
           startingDesktopStreamEllipsis: 'デスクトップストリームを開始中...',
@@ -157,10 +157,10 @@ export const manualLocalizationChatMirroringBatch1 = {
           desktopAccessUnavailable: '이 세션에서는 데스크톱 액세스를 사용할 수 없습니다.',
           noActiveSessionOpenComputer: '컴퓨터를 열 수 있는 활성 세션이 없습니다.',
           desktopStreamDidNotStart:
-            '데스크톱 스트림이 시작되지 않았습니다. 다시 시도하거나 에이전트에게 요청하세요.',
+            '데스크톱 스트림이 시작되지 않았습니다. 다시 시도하세요.',
           unableStartDesktopStream: '데스크톱 스트림을 시작할 수 없습니다.',
           unableStartDesktopStreamAskAgent:
-            '데스크톱 스트림을 시작할 수 없습니다. 에이전트에게 열도록 요청하세요.',
+            '데스크톱 스트림을 시작할 수 없습니다.',
           waitingForDesktopStream: '데스크톱 스트림을 기다리는 중...',
           computer: '컴퓨터',
           startingDesktopStreamEllipsis: '데스크톱 스트림을 시작하는 중...',
@@ -202,10 +202,10 @@ export const manualLocalizationChatMirroringBatch1 = {
           desktopAccessUnavailable: 'इस सत्र के लिए डेस्कटॉप एक्सेस उपलब्ध नहीं है।',
           noActiveSessionOpenComputer: 'कंप्यूटर खोलने के लिए कोई सक्रिय सत्र नहीं है।',
           desktopStreamDidNotStart:
-            'डेस्कटॉप स्ट्रीम शुरू नहीं हुई। फिर से कोशिश करें या एजेंट से इसे खोलने को कहें।',
+            'डेस्कटॉप स्ट्रीम शुरू नहीं हुई। फिर से कोशिश करें।',
           unableStartDesktopStream: 'डेस्कटॉप स्ट्रीम शुरू नहीं की जा सकी।',
           unableStartDesktopStreamAskAgent:
-            'डेस्कटॉप स्ट्रीम शुरू नहीं की जा सकी। एजेंट से इसे खोलने के लिए कहें।',
+            'डेस्कटॉप स्ट्रीम शुरू नहीं की जा सकी।',
           waitingForDesktopStream: 'डेस्कटॉप स्ट्रीम की प्रतीक्षा की जा रही है...',
           computer: 'कंप्यूटर',
           startingDesktopStreamEllipsis: 'डेस्कटॉप स्ट्रीम शुरू की जा रही है...',
@@ -248,10 +248,10 @@ export const manualLocalizationChatMirroringBatch1 = {
           desktopAccessUnavailable: 'El acceso al escritorio no está disponible para esta sesión.',
           noActiveSessionOpenComputer: 'No hay una sesión activa para abrir el equipo.',
           desktopStreamDidNotStart:
-            'La transmisión de escritorio no se inició. Inténtalo de nuevo o pide al agente que la abra.',
+            'La transmisión de escritorio no se inició. Inténtalo de nuevo.',
           unableStartDesktopStream: 'No se pudo iniciar la transmisión de escritorio.',
           unableStartDesktopStreamAskAgent:
-            'No se pudo iniciar la transmisión de escritorio. Pide al agente que la abra.',
+            'No se pudo iniciar la transmisión de escritorio.',
           waitingForDesktopStream: 'Esperando la transmisión de escritorio...',
           computer: 'Equipo',
           startingDesktopStreamEllipsis: 'Iniciando transmisión de escritorio...',
@@ -294,10 +294,10 @@ export const manualLocalizationChatMirroringBatch1 = {
           desktopAccessUnavailable: "L'accès au bureau n'est pas disponible pour cette session.",
           noActiveSessionOpenComputer: 'Aucune session active pour ouvrir l’ordinateur.',
           desktopStreamDidNotStart:
-            "Le flux du bureau n'a pas démarré. Réessayez ou demandez à l'agent de l'ouvrir.",
+            "Le flux du bureau n'a pas démarré. Réessayez.",
           unableStartDesktopStream: 'Impossible de démarrer le flux du bureau.',
           unableStartDesktopStreamAskAgent:
-            "Impossible de démarrer le flux du bureau. Demandez à l'agent de l'ouvrir.",
+            "Impossible de démarrer le flux du bureau.",
           waitingForDesktopStream: 'En attente du flux du bureau...',
           computer: 'Ordinateur',
           startingDesktopStreamEllipsis: 'Démarrage du flux du bureau...',
@@ -340,10 +340,10 @@ export const manualLocalizationChatMirroringBatch1 = {
           desktopAccessUnavailable: 'Desktop-Zugriff ist für diese Sitzung nicht verfügbar.',
           noActiveSessionOpenComputer: 'Keine aktive Sitzung zum Öffnen des Computers vorhanden.',
           desktopStreamDidNotStart:
-            'Desktop-Stream wurde nicht gestartet. Bitte erneut versuchen oder den Agenten starten lassen.',
+            'Desktop-Stream wurde nicht gestartet. Bitte erneut versuchen.',
           unableStartDesktopStream: 'Der Desktop-Stream konnte nicht gestartet werden.',
           unableStartDesktopStreamAskAgent:
-            'Desktop-Stream konnte nicht gestartet werden. Bitte den Agenten starten lassen.',
+            'Desktop-Stream konnte nicht gestartet werden.',
           waitingForDesktopStream: 'Warte auf Desktop-Stream...',
           computer: 'Computer',
           startingDesktopStreamEllipsis: 'Desktop-Stream wird gestartet...',
@@ -387,10 +387,10 @@ export const manualLocalizationChatMirroringBatch1 = {
           desktopAccessUnavailable: "L'accesso desktop non è disponibile per questa sessione.",
           noActiveSessionOpenComputer: 'Nessuna sessione attiva per aprire il computer.',
           desktopStreamDidNotStart:
-            'Il flusso desktop non si è avviato. Riprova oppure chiedi all’agente di aprirlo.',
+            'Il flusso desktop non si è avviato. Riprova.',
           unableStartDesktopStream: 'Impossibile avviare il flusso desktop.',
           unableStartDesktopStreamAskAgent:
-            'Impossibile avviare il flusso desktop. Chiedi all’agente di aprirlo.',
+            'Impossibile avviare il flusso desktop.',
           waitingForDesktopStream: 'In attesa del flusso desktop...',
           computer: 'Computer',
           startingDesktopStreamEllipsis: 'Avvio del flusso desktop...',
@@ -435,10 +435,10 @@ export const manualLocalizationChatMirroringBatch1 = {
             'O acesso à área de trabalho não está disponível para esta sessão.',
           noActiveSessionOpenComputer: 'Não há sessão ativa para abrir o computador.',
           desktopStreamDidNotStart:
-            'O stream da área de trabalho não iniciou. Tente novamente ou peça ao agente para abrir.',
+            'O stream da área de trabalho não iniciou. Tente novamente.',
           unableStartDesktopStream: 'Não foi possível iniciar o stream da área de trabalho.',
           unableStartDesktopStreamAskAgent:
-            'Não foi possível iniciar o stream da área de trabalho. Peça ao agente para abrir.',
+            'Não foi possível iniciar o stream da área de trabalho.',
           waitingForDesktopStream: 'Aguardando o stream da área de trabalho...',
           computer: 'Computador',
           startingDesktopStreamEllipsis: 'Iniciando stream da área de trabalho...',
@@ -481,10 +481,10 @@ export const manualLocalizationChatMirroringBatch1 = {
           desktopAccessUnavailable: 'Доступ к рабочему столу недоступен для этой сессии.',
           noActiveSessionOpenComputer: 'Нет активной сессии для открытия компьютера.',
           desktopStreamDidNotStart:
-            'Поток рабочего стола не запустился. Повторите попытку или попросите агента открыть его.',
+            'Поток рабочего стола не запустился. Повторите попытку.',
           unableStartDesktopStream: 'Не удалось запустить поток рабочего стола.',
           unableStartDesktopStreamAskAgent:
-            'Не удалось запустить поток рабочего стола. Попросите агента открыть его.',
+            'Не удалось запустить поток рабочего стола.',
           waitingForDesktopStream: 'Ожидание потока рабочего стола...',
           computer: 'Компьютер',
           startingDesktopStreamEllipsis: 'Запуск потока рабочего стола...',
@@ -527,10 +527,10 @@ export const manualLocalizationChatMirroringBatch1 = {
           desktopAccessUnavailable: 'Dostęp do pulpitu jest niedostępny dla tej sesji.',
           noActiveSessionOpenComputer: 'Brak aktywnej sesji do otwarcia komputera.',
           desktopStreamDidNotStart:
-            'Strumień pulpitu nie uruchomił się. Spróbuj ponownie lub poproś agenta o uruchomienie.',
+            'Strumień pulpitu nie uruchomił się. Spróbuj ponownie.',
           unableStartDesktopStream: 'Nie udało się uruchomić strumienia pulpitu.',
           unableStartDesktopStreamAskAgent:
-            'Nie udało się uruchomić strumienia pulpitu. Poproś agenta o uruchomienie.',
+            'Nie udało się uruchomić strumienia pulpitu.',
           waitingForDesktopStream: 'Oczekiwanie na strumień pulpitu...',
           computer: 'Komputer',
           startingDesktopStreamEllipsis: 'Uruchamianie strumienia pulpitu...',
@@ -573,10 +573,10 @@ export const manualLocalizationChatMirroringBatch1 = {
           desktopAccessUnavailable: 'Desktoptoegang is niet beschikbaar voor deze sessie.',
           noActiveSessionOpenComputer: 'Geen actieve sessie om de computer te openen.',
           desktopStreamDidNotStart:
-            'Desktopstream is niet gestart. Probeer opnieuw of vraag de agent om deze te openen.',
+            'Desktopstream is niet gestart. Probeer opnieuw.',
           unableStartDesktopStream: 'Kon de desktopstream niet starten.',
           unableStartDesktopStreamAskAgent:
-            'Kon de desktopstream niet starten. Vraag de agent om deze te openen.',
+            'Kon de desktopstream niet starten.',
           waitingForDesktopStream: 'Wachten op desktopstream...',
           computer: 'Computer',
           startingDesktopStreamEllipsis: 'Desktopstream starten...',
@@ -618,9 +618,9 @@ export const manualLocalizationChatMirroringBatch1 = {
           startingDesktopStream: '正在啟動桌面串流...',
           desktopAccessUnavailable: '此工作階段無法使用桌面存取。',
           noActiveSessionOpenComputer: '冇可用嘅進行中工作階段去開啟電腦。',
-          desktopStreamDidNotStart: '桌面串流未啟動。請重試或叫代理幫你開啟。',
+          desktopStreamDidNotStart: '桌面串流未啟動。請重試。',
           unableStartDesktopStream: '無法啟動桌面串流。',
-          unableStartDesktopStreamAskAgent: '無法啟動桌面串流。請叫代理幫你開啟。',
+          unableStartDesktopStreamAskAgent: '無法啟動桌面串流。',
           waitingForDesktopStream: '正在等待桌面串流...',
           computer: '電腦',
           startingDesktopStreamEllipsis: '正在啟動桌面串流...',
