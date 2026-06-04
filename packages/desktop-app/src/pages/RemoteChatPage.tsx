@@ -5088,6 +5088,34 @@ export function RemoteChatPage() {
           return;
         }
 
+        const isStreamOnlyRemoteSurface = Boolean(
+          initialRemoteSurface && !remoteSurfaceChatPaneOpen
+        );
+        if (isStreamOnlyRemoteSurface) {
+          const fallbackName =
+            readRemoteChatTitleParam() ||
+            (remoteResolvedContext?.resolvedAgentName ?? '').trim() ||
+            effectiveId;
+          const fallbackDescription =
+            (remoteResolvedContext?.resolvedAgentShortDescription ?? '').trim() || undefined;
+          setAgentId(effectiveId);
+          setAgent(prev => {
+            const previousId = typeof prev?.id === 'string' ? prev.id.trim() : '';
+            if (previousId === effectiveId) {
+              return prev;
+            }
+            return normalizeAgentForRemoteChat({
+              id: effectiveId,
+              name: fallbackName,
+              ...(fallbackDescription ? { description: fallbackDescription } : {}),
+              wakeWords: [],
+            } as ApiAgent);
+          });
+          setError(null);
+          setIsInitializing(false);
+          return;
+        }
+
         const normalizedCurrentAgentId =
           typeof agent?.id === 'string' && agent.id.trim().length > 0 ? agent.id.trim() : null;
         const hasCurrentAgentWithVoiceConfig =
@@ -5187,6 +5215,8 @@ export function RemoteChatPage() {
     remoteWorkspacePrimaryAssistantAgentId,
     remoteRouteAgentId,
     remoteRouteSessionInitAgentId,
+    initialRemoteSurface,
+    remoteSurfaceChatPaneOpen,
   ]);
 
   useEffect(() => {
