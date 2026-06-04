@@ -64,7 +64,8 @@ interface PageState {
 
 export const usePageStore = create<PageState>((set, get) => ({
   currentView: 'new-chat',
-  setCurrentView: (view: View) => set({ currentView: view }),
+  setCurrentView: (view: View) =>
+    set(current => (current.currentView === view ? current : { currentView: view })),
   pendingAgentImport: null,
   setPendingAgentImport: (data: PendingAgentImport | null) => set({ pendingAgentImport: data }),
   pendingTaskNavigation: null,

@@ -2205,6 +2205,19 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         headers['x-aglit-user-email'] = req.headers['x-aglit-user-email'] as string;
       }
       for (const headerName of [
+        'x-aglit-remote-session',
+        'x-aglit-request-nonce',
+        'x-aglit-request-signature',
+        'x-aglit-encrypted',
+        'x-aglit-client-instance',
+        'x-aglit-client-public-key',
+        'x-aglit-signing-public-key',
+      ]) {
+        if (typeof req.headers[headerName] === 'string') {
+          headers[headerName] = req.headers[headerName] as string;
+        }
+      }
+      for (const headerName of [
         'x-aglit-worker-email-version',
         'x-aglit-worker-email-algorithm',
         'x-aglit-worker-email-timestamp',
@@ -2749,6 +2762,19 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       }
       if (typeof req.headers['x-aglit-user-email'] === 'string') {
         headers['x-aglit-user-email'] = req.headers['x-aglit-user-email'] as string;
+      }
+      for (const headerName of [
+        'x-aglit-remote-session',
+        'x-aglit-request-nonce',
+        'x-aglit-request-signature',
+        'x-aglit-encrypted',
+        'x-aglit-client-instance',
+        'x-aglit-client-public-key',
+        'x-aglit-signing-public-key',
+      ]) {
+        if (typeof req.headers[headerName] === 'string') {
+          headers[headerName] = req.headers[headerName] as string;
+        }
       }
       for (const headerName of [
         'x-aglit-worker-email-version',
