@@ -163,7 +163,13 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
             inline
             showControls={false}
             showWrapper={false}
-            metadata={{ surface: 'remote-chat', userInitiated: true }}
+            showKeyboardPanel
+            keyboardPanelPlacement="footer"
+            metadata={{
+              surface: 'remote-device-terminal',
+              userInitiated: true,
+              agentId: agentId ?? undefined,
+            }}
           />
         </div>
       </div>
@@ -228,7 +234,13 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
               inline
               showControls={false}
               showWrapper={false}
-              metadata={{ surface: 'remote-chat', userInitiated: true }}
+              showKeyboardPanel
+              keyboardPanelPlacement="footer"
+              metadata={{
+                surface: 'remote-device-terminal',
+                userInitiated: true,
+                agentId: agentId ?? undefined,
+              }}
             />
           </div>
         </AnchoredDialog>

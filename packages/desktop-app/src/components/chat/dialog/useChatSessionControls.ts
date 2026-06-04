@@ -271,39 +271,55 @@ export const useChatSessionControls = (params: UseChatSessionControlsParams) => 
   }, [errorBanner, isOpen, reconnectSession]);
 
   useEffect(() => {
-    if (typeof document === 'undefined' || !isOpen) {
+    if (typeof window === 'undefined' || !isOpen) {
       return;
     }
 
     let pendingResumeReconnect: ReturnType<typeof scheduleForegroundResume> | null = null;
 
+    const scheduleSessionResumeReconnect = (source: string) => {
+      if (!sessionIdRef.current) {
+        return;
+      }
+      pendingResumeReconnect?.cancel();
+      pendingResumeReconnect = scheduleForegroundResume(() => {
+        if (!sessionIdRef.current) {
+          return;
+        }
+        void reconnectSession();
+        const targetAgentId = currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null;
+        if (targetAgentId) {
+          void sessionEventsManager
+            .subscribeToSession(sessionIdRef.current!, targetAgentId)
+            .catch(err => {
+              console.warn(
+                `[ChatDialogController] Failed to resubscribe on ${source}`,
+                err
+              );
+            });
+        }
+      });
+    };
+
     const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible' && sessionIdRef.current) {
-        pendingResumeReconnect?.cancel();
-        pendingResumeReconnect = scheduleForegroundResume(() => {
-          if (!sessionIdRef.current) {
-            return;
-          }
-          void reconnectSession();
-          const targetAgentId = currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null;
-          if (targetAgentId) {
-            void sessionEventsManager
-              .subscribeToSession(sessionIdRef.current!, targetAgentId)
-              .catch(err => {
-                console.warn(
-                  '[ChatDialogController] Failed to resubscribe on visibility change',
-                  err
-                );
-              });
-          }
-        });
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        scheduleSessionResumeReconnect('visibility change');
       }
     };
 
-    document.addEventListener('visibilitychange', handleVisibilityChange);
+    const handleMobileAppStateChange = (event: Event) => {
+      const detail = (event as CustomEvent<{ state?: string }>).detail;
+      if (!detail || detail.state === 'active') {
+        scheduleSessionResumeReconnect('mobile app foreground');
+      }
+    };
+
+    document?.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('aglitMobileAppStateChange', handleMobileAppStateChange);
     return () => {
       pendingResumeReconnect?.cancel();
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      document?.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('aglitMobileAppStateChange', handleMobileAppStateChange);
     };
   }, [agentId, currentSession?.agentId, isOpen, reconnectSession, resolvedAgent?.id, sessionIdRef]);
 

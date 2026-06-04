@@ -21,11 +21,17 @@ jest.mock('@/i18n', () => ({
 
 jest.mock('../../terminal/InteractiveTerminal', () => ({
   InteractiveTerminal: ({
+    keyboardPanelPlacement,
     launchTerminal,
+    metadata,
     onStatusChange,
+    showKeyboardPanel,
   }: {
+    keyboardPanelPlacement?: string;
     launchTerminal: () => Promise<unknown>;
+    metadata?: Record<string, unknown>;
     onStatusChange?: (status: string) => void;
+    showKeyboardPanel?: boolean;
   }) => {
     const { useEffect } = jest.requireActual<typeof import('react')>('react');
     useEffect(() => {
@@ -39,7 +45,14 @@ jest.mock('../../terminal/InteractiveTerminal', () => ({
         mounted = false;
       };
     }, [launchTerminal, onStatusChange]);
-    return <div data-testid="interactive-terminal" />;
+    return (
+      <div
+        data-keyboard-panel-placement={keyboardPanelPlacement ?? ''}
+        data-metadata={JSON.stringify(metadata ?? {})}
+        data-show-keyboard-panel={showKeyboardPanel ? 'true' : 'false'}
+        data-testid="interactive-terminal"
+      />
+    );
   },
 }));
 
@@ -115,6 +128,36 @@ describe('TerminalMirroringDialog', () => {
         workspaceId: undefined,
         sessionId: 'chat-session-2',
       })
+    );
+  });
+
+  it('marks embedded public terminals as remote device terminal streams with footer actions', async () => {
+    const executeTool = jest.fn<any>().mockResolvedValue({
+      success: true,
+      data: {
+        sessionId: 'chat-session-3',
+        windowId: 'terminal-3',
+      },
+    });
+
+    let rendered: ReturnType<typeof render> | null = null;
+    await act(async () => {
+      rendered = render(
+        <TerminalMirroringDialog
+          {...baseProps}
+          targetSessionId="chat-session-3"
+          agentId="root-agent"
+          workspaceId={null}
+          executeTool={executeTool}
+        />
+      );
+    });
+
+    const terminal = rendered!.getByTestId('interactive-terminal');
+    expect(terminal.getAttribute('data-show-keyboard-panel')).toBe('true');
+    expect(terminal.getAttribute('data-keyboard-panel-placement')).toBe('footer');
+    expect(JSON.parse(terminal.getAttribute('data-metadata') ?? '{}')).toEqual(
+      expect.objectContaining({ surface: 'remote-device-terminal', agentId: 'root-agent' })
     );
   });
 });

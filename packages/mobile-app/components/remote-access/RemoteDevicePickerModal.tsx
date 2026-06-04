@@ -415,7 +415,7 @@ export function RemoteDevicePickerModal({
   styles,
   landscapeOnly = false,
 }: RemoteDevicePickerModalProps): React.JSX.Element {
-  const allowDelete = mode === 'switch';
+  const allowDelete = mode === 'switch' || mode === 'add';
   const deviceSections = useMemo(() => {
     const sections = [
       { key: 'demo', label: 'Demo' },
