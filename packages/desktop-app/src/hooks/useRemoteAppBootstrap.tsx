@@ -78,6 +78,11 @@ const clearStaleRemoteWorkspaceSessionState = (): void => {
   clearPublicChatAuthSessionId();
 };
 
+const getTimingNow = (): number =>
+  typeof performance !== 'undefined' ? performance.now() : Date.now();
+
+const getElapsedMs = (startedAt: number): number => Math.round(getTimingNow() - startedAt);
+
 const resolveCurrentRemoteRouteTarget = (fallback: {
   view: RemoteRouteView;
   sessionId: string | null;
@@ -1223,7 +1228,17 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   ]);
 
   const runAuthCheck = useCallback(async () => {
+    const authCheckStartedAt = getTimingNow();
+    const logHydrationPhase = (phase: string, details: Record<string, unknown> = {}) => {
+      console.info('[RemoteSurface] hydration timing', {
+        phase,
+        elapsedMs: getElapsedMs(authCheckStartedAt),
+        ...details,
+      });
+    };
+
     if (showLoginDialog || showTwoFactorPage) {
+      logHydrationPhase('skip-dialog-active', { showLoginDialog, showTwoFactorPage });
       setIsInitializing(false);
       return;
     }
@@ -1312,7 +1327,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       );
     };
 
-    console.info('[RemoteSurface] runAuthCheck:start', {
+    logHydrationPhase('start', {
       routeDeviceId: deviceId,
       effectiveDeviceId,
       workspaceReferenceId,
@@ -1533,7 +1548,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       };
 
       let { ok, status, payload } = await runCheckAuthRequest(true);
-      console.info('[RemoteSurface] runAuthCheck:authResponse', {
+      logHydrationPhase('auth-response', {
         ok,
         status,
         reason: readTrimmedString(payload?.reason),
@@ -1547,7 +1562,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       if (getRemoteSessionToken() && !ok && shouldRetryRemoteAuthCheckWithoutSession(payload)) {
         clearStaleRemoteWorkspaceSessionState();
         ({ ok, status, payload } = await runCheckAuthRequest(false));
-        console.info('[RemoteSurface] runAuthCheck:authResponseRetry', {
+        logHydrationPhase('auth-response-retry', {
           ok,
           status,
           reason: readTrimmedString(payload?.reason),
@@ -1759,18 +1774,35 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           !encryptionReady ||
           !storedEncryptionMatchesServer
         ) {
+          logHydrationPhase('key-bootstrap-start', {
+            hasPayloadSessionId: Boolean(payloadSessionId),
+            hasPayloadSessionToken: Boolean(payloadSessionToken),
+            signingReady,
+            encryptionReady,
+            storedEncryptionMatchesServer,
+          });
           try {
             bootstrap = await authenticateWithFreshKeyBinding();
+            logHydrationPhase('key-bootstrap-done', {
+              success: Boolean(bootstrap?.sessionId && bootstrap?.sessionToken),
+            });
           } catch (repairError) {
             console.warn('[RemoteSurface] Key repair failed:', repairError);
+            logHydrationPhase('key-bootstrap-error', {
+              error: repairError instanceof Error ? repairError.message : String(repairError),
+            });
           }
         }
 
         if (!bootstrap) {
+          logHydrationPhase('apply-bootstrap-payload-start');
           bootstrap = await runtimeAPI.applySecurityBootstrapPayload(payload, {
             logPrefix: '[RemoteSurface]',
             persistChatAuthSession: true,
             persistServerEncryptionKey: false,
+          });
+          logHydrationPhase('apply-bootstrap-payload-done', {
+            success: Boolean(bootstrap?.sessionId && bootstrap?.sessionToken),
           });
         }
 
@@ -1780,40 +1812,13 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           throw new Error('Remote session bootstrap missing after authentication.');
         }
 
-        const fetchedUserEmail = await fetchRemoteAuthenticatedAccountEmail();
-        const accountState = buildRemoteAuthenticatedAccountState({
+        const initialAccountState = buildRemoteAuthenticatedAccountState({
           authenticatedEmail: payload?.authenticatedEmail,
-          fetchedUserEmail,
+          fetchedUserEmail: null,
         });
-        if (fetchedUserEmail) {
-          await loadRemoteUserDeviceList(publicApiClient)
-            .then(devicesResponse => {
-              const userDevices = normalizeRemoteHeaderDevicesFromUserDeviceList(devicesResponse);
-              if (userDevices.length === 0) {
-                return;
-              }
-              setRemoteHeaderDevices(userDevices);
-              const authenticatedDeviceId = payloadDeviceId || effectiveDeviceId || null;
-              const selectedUserDevice = authenticatedDeviceId
-                ? userDevices.find(device => device.deviceId === authenticatedDeviceId)
-                : null;
-              setRemoteHeaderSelectedDeviceId(
-                selectedUserDevice?.deviceId ?? payloadDeviceId ?? userDevices[0]!.deviceId
-              );
-            })
-            .catch((error: unknown) => {
-              console.warn(
-                '[RemoteSurface] Failed to refresh authenticated user device list',
-                error
-              );
-            });
-        }
-        if (fetchedUserEmail) {
-          await refreshRemoteUserDeviceNames();
-        }
-        setAuthenticatedAccountUsesUserOauth(accountState.includeUserOauth);
-        setAuthenticatedAccountLabel(accountState.label);
-        setAuthenticatedAccountSecondaryLabel(accountState.secondaryLabel);
+        setAuthenticatedAccountUsesUserOauth(initialAccountState.includeUserOauth);
+        setAuthenticatedAccountLabel(initialAccountState.label);
+        setAuthenticatedAccountSecondaryLabel(initialAccountState.secondaryLabel);
         setError(null);
         setShowLoginDialog(false);
         setShowTwoFactorPage(false);
@@ -1823,6 +1828,61 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           workspaceId: resolvedWorkspaceId || workspaceReferenceId || null,
           deviceId: payloadDeviceId || effectiveDeviceId || null,
         };
+        logHydrationPhase('runtime-ready', {
+          workspaceId: resolvedWorkspaceId || workspaceReferenceId || null,
+          deviceId: payloadDeviceId || effectiveDeviceId || null,
+          hadBootstrapPayload: Boolean(bootstrap),
+        });
+
+        void (async () => {
+          const metadataStartedAt = getTimingNow();
+          try {
+            const fetchedUserEmail = await fetchRemoteAuthenticatedAccountEmail();
+            const accountState = buildRemoteAuthenticatedAccountState({
+              authenticatedEmail: payload?.authenticatedEmail,
+              fetchedUserEmail,
+            });
+            setAuthenticatedAccountUsesUserOauth(accountState.includeUserOauth);
+            setAuthenticatedAccountLabel(accountState.label);
+            setAuthenticatedAccountSecondaryLabel(accountState.secondaryLabel);
+            if (fetchedUserEmail) {
+              await loadRemoteUserDeviceList(publicApiClient)
+                .then(devicesResponse => {
+                  const userDevices =
+                    normalizeRemoteHeaderDevicesFromUserDeviceList(devicesResponse);
+                  if (userDevices.length === 0) {
+                    return;
+                  }
+                  setRemoteHeaderDevices(userDevices);
+                  const authenticatedDeviceId = payloadDeviceId || effectiveDeviceId || null;
+                  const selectedUserDevice = authenticatedDeviceId
+                    ? userDevices.find(device => device.deviceId === authenticatedDeviceId)
+                    : null;
+                  setRemoteHeaderSelectedDeviceId(
+                    selectedUserDevice?.deviceId ?? payloadDeviceId ?? userDevices[0]!.deviceId
+                  );
+                })
+                .catch((error: unknown) => {
+                  console.warn(
+                    '[RemoteSurface] Failed to refresh authenticated user device list',
+                    error
+                  );
+                });
+              await refreshRemoteUserDeviceNames();
+            }
+            console.info('[RemoteSurface] hydration metadata refresh complete', {
+              elapsedMs: getElapsedMs(metadataStartedAt),
+              totalElapsedMs: getElapsedMs(authCheckStartedAt),
+              fetchedUserEmail: Boolean(fetchedUserEmail),
+            });
+          } catch (error) {
+            console.warn('[RemoteSurface] hydration metadata refresh failed', {
+              elapsedMs: getElapsedMs(metadataStartedAt),
+              totalElapsedMs: getElapsedMs(authCheckStartedAt),
+              error,
+            });
+          }
+        })();
         return;
       }
 

@@ -278,16 +278,16 @@ export function useTasks(options?: {
     queryFn: async (): Promise<Task[]> => {
       const requestStartedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
       const requestId = Math.random().toString(36).slice(2, 10);
-      if (process.env.NODE_ENV !== 'production') {
-        console.log(
-          '[desktop useTasks] request:start',
-          JSON.stringify({
-            requestId,
-            workspaceId,
-            enabled: options?.enabled ?? true,
-            live,
-          })
-        );
+      const shouldLogTaskTiming = process.env.NODE_ENV !== 'production' || Boolean(workspaceId);
+      if (shouldLogTaskTiming) {
+        console.info('[desktop useTasks] request:start', {
+          requestId,
+          workspaceId,
+          agentId,
+          enabled: options?.enabled ?? true,
+          live,
+          remoteWorkspaceContext: hasRemoteWorkspaceContext(),
+        });
       }
       const result = await executeTool({
         toolName: 'p1_task',
@@ -300,30 +300,36 @@ export function useTasks(options?: {
       });
       const toolCompletedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
       if (!result.success || !result.data) {
+        if (shouldLogTaskTiming) {
+          console.info('[desktop useTasks] request:error', {
+            requestId,
+            workspaceId,
+            agentId,
+            elapsedMs: Math.round(toolCompletedAt - requestStartedAt),
+            error: result.error || 'Failed to list tasks',
+          });
+        }
         throw new Error(result.error || 'Failed to list tasks');
       }
       // Cast to ApiTask[] since P1SystemTaskOutput.tasks has compatible but structurally different types
       const tasks = dedupeTasks(((result.data.tasks ?? []) as ApiTask[]).map(normalizeTask));
       const normalizedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      if (process.env.NODE_ENV !== 'production') {
-        console.log(
-          '[desktop useTasks] request:result',
-          JSON.stringify({
-            requestId,
-            workspaceId,
-            agentId,
-            count: tasks.length,
-            elapsedMs: Math.round(normalizedAt - requestStartedAt),
-            toolMs: Math.round(toolCompletedAt - requestStartedAt),
-            normalizeMs: Math.round(normalizedAt - toolCompletedAt),
-            tasks: tasks.slice(0, 20).map(task => ({
-              id: task.id,
-              name: task.name ?? null,
-              agentId: (task as { agentId?: string | null }).agentId ?? null,
-              managedSource: (task as { managedSource?: unknown }).managedSource ?? null,
-            })),
-          })
-        );
+      if (shouldLogTaskTiming) {
+        console.info('[desktop useTasks] request:result', {
+          requestId,
+          workspaceId,
+          agentId,
+          count: tasks.length,
+          elapsedMs: Math.round(normalizedAt - requestStartedAt),
+          toolMs: Math.round(toolCompletedAt - requestStartedAt),
+          normalizeMs: Math.round(normalizedAt - toolCompletedAt),
+          tasks: tasks.slice(0, 20).map(task => ({
+            id: task.id,
+            name: task.name ?? null,
+            agentId: (task as { agentId?: string | null }).agentId ?? null,
+            managedSource: (task as { managedSource?: unknown }).managedSource ?? null,
+          })),
+        });
       }
       return tasks;
     },

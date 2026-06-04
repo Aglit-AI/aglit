@@ -54,6 +54,11 @@ const normalizeReferenceWorkspaceId = (workspaceId: string | null | undefined): 
 const workspaceResourcesCache = new Map<string, WorkspaceReferenceResources>();
 const workspaceResourcesInflight = new Map<string, Promise<WorkspaceReferenceResources>>();
 
+const getTimingNow = (): number =>
+  typeof performance !== 'undefined' ? performance.now() : Date.now();
+
+const getElapsedMs = (startedAt: number): number => Math.round(getTimingNow() - startedAt);
+
 const toTrimmedString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') {
     return undefined;
@@ -166,8 +171,26 @@ export const useWorkspaceReferenceResources = (workspaceId: string | null | unde
 
   useEffect(() => {
     let cancelled = false;
+    const requestStartedAt = getTimingNow();
+    const shouldLogResourceTiming = process.env.NODE_ENV !== 'production' || remoteRuntime.enabled;
+    const logResourceTiming = (phase: string, details: Record<string, unknown> = {}) => {
+      if (!shouldLogResourceTiming) {
+        return;
+      }
+      console.info('[useWorkspaceReferenceResources] timing', {
+        phase,
+        elapsedMs: getElapsedMs(requestStartedAt),
+        workspaceId: normalizedWorkspaceId,
+        remoteRuntimeEnabled: remoteRuntime.enabled,
+        remoteScopeWorkspaceId,
+        authReady: remoteRuntime.authReady,
+        cacheKey,
+        ...details,
+      });
+    };
 
     if (!normalizedWorkspaceId) {
+      logResourceTiming('skip-no-workspace');
       setResources(EMPTY_RESOURCES);
       return () => {
         cancelled = true;
@@ -175,6 +198,12 @@ export const useWorkspaceReferenceResources = (workspaceId: string | null | unde
     }
 
     if (shouldUseBootstrapOnly) {
+      logResourceTiming('bootstrap-only', {
+        counts: {
+          agents: bootstrapResources.agents.length,
+          tasks: bootstrapResources.tasks.length,
+        },
+      });
       setResources(bootstrapResources);
       return () => {
         cancelled = true;
@@ -182,6 +211,7 @@ export const useWorkspaceReferenceResources = (workspaceId: string | null | unde
     }
 
     if (!hasResolvedRemoteWorkspaceAccess) {
+      logResourceTiming('skip-auth-not-ready');
       setResources(EMPTY_RESOURCES);
       return () => {
         cancelled = true;
@@ -196,6 +226,14 @@ export const useWorkspaceReferenceResources = (workspaceId: string | null | unde
     }
 
     const existingInflight = cacheKey ? workspaceResourcesInflight.get(cacheKey) : undefined;
+    logResourceTiming(existingInflight ? 'request-join-inflight' : 'request-start', {
+      cached: Boolean(cachedResources),
+      usingBootstrapFallback: !cachedResources && bootstrapResources !== EMPTY_RESOURCES,
+      companyId: companyId ?? null,
+      organizationId: organizationId ?? null,
+      teamId: teamId ?? null,
+      deviceId: deviceId ?? null,
+    });
     const searchParams = new URLSearchParams();
     if (companyId) {
       searchParams.set('companyId', companyId);
@@ -235,12 +273,24 @@ export const useWorkspaceReferenceResources = (workspaceId: string | null | unde
         .then(result => {
           const response = (result ?? null) as ReferenceResourcesResponse | null;
           if (!response?.success) {
+            logResourceTiming('request-result', { success: false });
             return bootstrapResources !== EMPTY_RESOURCES ? bootstrapResources : EMPTY_RESOURCES;
           }
-          return normalizeResources(response.resources);
+          const normalized = normalizeResources(response.resources);
+          logResourceTiming('request-result', {
+            success: true,
+            counts: {
+              agents: normalized.agents.length,
+              tasks: normalized.tasks.length,
+              customTools: normalized.customTools.length,
+              skills: normalized.skills.length,
+            },
+          });
+          return normalized;
         })
         .catch(error => {
           const message = error instanceof Error ? error.message : String(error ?? '');
+          logResourceTiming('request-error', { error: message });
           if (!/Reference not found:/i.test(message)) {
             console.warn('[useWorkspaceReferenceResources] Failed to load resources:', error);
           }
@@ -277,6 +327,9 @@ export const useWorkspaceReferenceResources = (workspaceId: string | null | unde
     hasResolvedRemoteWorkspaceAccess,
     normalizedWorkspaceId,
     organizationId,
+    remoteRuntime.authReady,
+    remoteRuntime.enabled,
+    remoteScopeWorkspaceId,
     shouldUseBootstrapOnly,
     teamId,
   ]);
