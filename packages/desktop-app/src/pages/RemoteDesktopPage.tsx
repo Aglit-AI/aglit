@@ -27,8 +27,6 @@ const desktopStreamStartPromises = new Map<string, Promise<void>>();
 const DESKTOP_STREAM_START_REUSE_TIMEOUT_MS = 15000;
 const DESKTOP_STREAM_REQUEST_TIMEOUT_MS = 8000;
 const DESKTOP_STREAM_FRAME_REFRESH_INTERVAL_MS = 1200;
-const MIN_DESKTOP_STREAM_VIEWPORT_WIDTH = 640;
-const MIN_DESKTOP_STREAM_VIEWPORT_HEIGHT = 360;
 const REMOTE_DESKTOP_SESSION_CONTEXT = 'remote-desktop';
 const DEFAULT_DESKTOP_STREAM_ID = 'display-1';
 
@@ -204,10 +202,6 @@ export function RemoteDesktopPage() {
   const [startPhase, setStartPhase] = useState<string | null>(null);
   const [startElapsedMs, setStartElapsedMs] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [viewportSize, setViewportSize] = useState(() => ({
-    width: typeof window === 'undefined' ? MIN_DESKTOP_STREAM_VIEWPORT_WIDTH : window.innerWidth,
-    height: typeof window === 'undefined' ? MIN_DESKTOP_STREAM_VIEWPORT_HEIGHT : window.innerHeight,
-  }));
   const autoRecoveryAttemptedSessionRef = useRef<string | null>(null);
   const isMobileEmbed = detectMobileEmbed();
   const [mobileBridgeReady, setMobileBridgeReady] = useState(() => {
@@ -226,8 +220,9 @@ export function RemoteDesktopPage() {
   const remoteSurfaceReady = mobileBridgeReady && mobileAuthReady;
   const effectiveWorkspaceId = remoteScopeWorkspaceId?.trim() || routeWorkspaceId?.trim() || null;
   const effectiveDeviceId = remoteScopeDeviceId?.trim() || routeDeviceId?.trim() || null;
+  const routeTargetSessionId = canonicalRemoteDeviceSurface ? querySessionId : routeSessionId;
   const [sessionId, setSessionId] = useState<string | null>(
-    canonicalRemoteDeviceSurface ? querySessionId : routeSessionId
+    routeTargetSessionId
   );
   const {
     status: authStatus,
@@ -247,15 +242,6 @@ export function RemoteDesktopPage() {
   const effectiveRequiresEmail = requiresEmail;
   const effectiveRequiresTwoFactor = requiresTwoFactor;
 
-  useEffect(() => {
-    if (canonicalRemoteDeviceSurface) {
-      return;
-    }
-    if (routeSessionId && routeSessionId !== sessionId) {
-      setSessionId(routeSessionId);
-    }
-  }, [canonicalRemoteDeviceSurface, routeSessionId, sessionId]);
-
   const sessionInitializationAgentId =
     normalizeWorkspaceScopedAgentId(routeSessionInitAgentId, effectiveWorkspaceId) ||
     normalizeWorkspaceScopedAgentId(routeAgentId, effectiveWorkspaceId) ||
@@ -266,6 +252,54 @@ export function RemoteDesktopPage() {
   const remoteDesktopAgentId = sessionInitializationAgentId?.trim() || undefined;
   const explicitAgentId = effectiveAgentId;
   const liveStreamStateAgentId = remoteDesktopAgentId ?? null;
+
+  const routeTargetKey = useMemo(
+    () =>
+      JSON.stringify({
+        canonicalRemoteDeviceSurface,
+        deviceId: effectiveDeviceId,
+        workspaceId: effectiveWorkspaceId,
+        sessionId: routeTargetSessionId,
+        agentId: explicitAgentId ?? sessionInitializationAgentId ?? null,
+      }),
+    [
+      canonicalRemoteDeviceSurface,
+      effectiveDeviceId,
+      effectiveWorkspaceId,
+      explicitAgentId,
+      routeTargetSessionId,
+      sessionInitializationAgentId,
+    ]
+  );
+  const lastRouteTargetKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const previousRouteTargetKey = lastRouteTargetKeyRef.current;
+    lastRouteTargetKeyRef.current = routeTargetKey;
+
+    if (previousRouteTargetKey === null) {
+      if (routeTargetSessionId !== sessionId) {
+        setSessionId(routeTargetSessionId);
+      }
+      return;
+    }
+
+    if (previousRouteTargetKey === routeTargetKey) {
+      return;
+    }
+
+    setSessionId(routeTargetSessionId);
+    setStreamId(null);
+    setHydratedStream(null);
+    setChatPanelOpen(false);
+    setChatPanelSessionId(null);
+    setChatPanelAgentId(null);
+    setStartPhase(null);
+    setStartElapsedMs(null);
+    setStarting(false);
+    setError(null);
+    autoRecoveryAttemptedSessionRef.current = null;
+  }, [routeTargetKey, routeTargetSessionId, sessionId]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -533,32 +567,8 @@ export function RemoteDesktopPage() {
   const hasStaleDesktopBootstrapState = Boolean(
     (streamId && !sessionId) || (!canonicalRemoteDeviceSurface && isDeadDesktopStream(activeStream))
   );
-  const shouldUseSmallScreenWebFrame =
-    !isMobileEmbed &&
-    viewportSize.width > 0 &&
-    viewportSize.height > 0 &&
-    viewportSize.width < MIN_DESKTOP_STREAM_VIEWPORT_WIDTH &&
-    viewportSize.height >= MIN_DESKTOP_STREAM_VIEWPORT_WIDTH;
-  const shouldUseSurfaceFrame = isMobileEmbed || shouldUseSmallScreenWebFrame;
+  const shouldUseSurfaceFrame = isMobileEmbed;
 
-  useEffect(() => {
-    if (typeof window === 'undefined') {
-      return;
-    }
-    const updateViewportSize = () => {
-      setViewportSize({
-        width: window.innerWidth,
-        height: window.innerHeight,
-      });
-    };
-    updateViewportSize();
-    window.addEventListener('resize', updateViewportSize);
-    window.addEventListener('orientationchange', updateViewportSize);
-    return () => {
-      window.removeEventListener('resize', updateViewportSize);
-      window.removeEventListener('orientationchange', updateViewportSize);
-    };
-  }, []);
 
   const hydrateDesktopStream = useCallback(
     async (targetSessionId: string, targetAgentId: string | null | undefined) => {

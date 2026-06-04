@@ -53,6 +53,7 @@ type DesktopChatHeaderBarProps = {
   onBack?: (() => void) | null;
   chatTitle?: string;
   chatSubtitle?: string;
+  suppressSubtitleFallback?: boolean;
   onOpenSettings?: () => void;
   onOpenMemory?: () => void;
   onOpenComputer?: () => void;
@@ -89,6 +90,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
   onBack,
   chatTitle,
   chatSubtitle,
+  suppressSubtitleFallback = false,
   onOpenSettings,
   onOpenMemory,
   onOpenComputer,
@@ -181,12 +183,13 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
     () => normalizeHeaderSubtitleText(agent?.shortDescription ?? agent?.description),
     [agent?.description, agent?.shortDescription, normalizeHeaderSubtitleText]
   );
-  const subtitleText =
-    normalizedChatSubtitle ||
-    normalizedChatTitle ||
-    firstActualUserMessage ||
-    agentDescriptionFallback ||
-    t('chatHeader.interactiveSession');
+  const subtitleText = suppressSubtitleFallback
+    ? normalizedChatSubtitle || normalizedChatTitle
+    : normalizedChatSubtitle ||
+      normalizedChatTitle ||
+      firstActualUserMessage ||
+      agentDescriptionFallback ||
+      t('chatHeader.interactiveSession');
   const useCompactSizing = isWindowed;
   const iconSize = useCompactSizing ? 'h-9 w-9' : 'h-10 w-10';
   const iconRounding = 'rounded-xl';
@@ -678,6 +681,7 @@ export function DesktopChatHeader({
   onBack,
   chatTitle,
   chatSubtitle,
+  suppressSubtitleFallback,
   onExpand,
   onAgentClick,
   sessionId,
@@ -900,6 +904,7 @@ export function DesktopChatHeader({
         onBack={onBack ?? undefined}
         chatTitle={chatTitle}
         chatSubtitle={chatSubtitle}
+        suppressSubtitleFallback={suppressSubtitleFallback}
         onOpenSettings={
           externalOpenSettings ?? (allowSessionActions ? handleOpenSettings : undefined)
         }

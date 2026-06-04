@@ -255,6 +255,25 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
     expect(mockSecurity.encryptPayload).not.toHaveBeenCalled();
   });
 
+  it('does not sign the public remote auth endpoint before key bootstrap exists', async () => {
+    mockSecurity.getSigningHeaders.mockClear();
+    (global.fetch as jest.Mock).mockImplementation(async (url: string) => {
+      if (String(url).includes('/remote-access/api/auth')) {
+        return createMockResponse(401, {
+          requiresEmail: true,
+          message: 'Authentication required',
+        });
+      }
+
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    const api = new RuntimeAPI({ context: 'remote', agentId: 'agent-test' });
+    await expect(api.checkAuth()).rejects.toMatchObject({ status: 401 });
+
+    expect(mockSecurity.getSigningHeaders).not.toHaveBeenCalled();
+  });
+
   it('clears only corrupt remote session state when a token has no signing key', async () => {
     mockSecurity.hasSigningKey.mockResolvedValueOnce(false);
     const authRequiredEvents: unknown[] = [];

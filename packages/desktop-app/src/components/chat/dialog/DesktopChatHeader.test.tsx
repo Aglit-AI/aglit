@@ -357,6 +357,45 @@ describe('DesktopChatHeader', () => {
     await cleanup();
   });
 
+  it('suppresses fallback subtitle text for remote desktop split chat headers', async () => {
+    const { host, cleanup } = await renderHeader(
+      <DesktopChatHeader
+        agent={{
+          id: 'agent-1',
+          name: 'Atlas',
+          picture: null,
+          description: 'Primary agent',
+          shortDescription: 'Short',
+        }}
+        agentId="agent-1"
+        allowSessionActions={true}
+        variant="publicChat"
+        chatTitle=""
+        suppressSubtitleFallback={true}
+        sessionId="session-1"
+        currentSession={
+          {
+            id: 'session-1',
+            title: 'Visible Desktop Marker',
+            messages: [
+              {
+                role: 'user',
+                content: 'What exact marker is visible?',
+              },
+            ],
+          } as any
+        }
+      />
+    );
+
+    expect(host.textContent).toContain('Atlas');
+    expect(host.textContent).not.toContain('Visible Desktop Marker');
+    expect(host.textContent).not.toContain('What exact marker is visible?');
+    expect(host.textContent).not.toContain('Short');
+
+    await cleanup();
+  });
+
   it('shows Report Issue in the agent menu and calls the callback', async () => {
     providerSettingsState.developerModeEnabled = true;
     const onReportIssue = jest.fn();

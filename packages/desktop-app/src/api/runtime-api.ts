@@ -1374,7 +1374,7 @@ const buildHeaders = async (
 
   let signingHeaders: Record<string, string> | null = null;
 
-  if (isRemoteSessionContext) {
+  if (isRemoteSessionContext && !isPublicAuthPath(_path)) {
     try {
       const nextSigningHeaders = await getSigningHeaders(body ?? {});
       if (nextSigningHeaders) {

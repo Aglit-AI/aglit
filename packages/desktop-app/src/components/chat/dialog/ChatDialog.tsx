@@ -6282,7 +6282,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             : (onBack ?? undefined)
           : undefined
       }
-      chatTitle={sessionTitle}
+      chatTitle={props.sessionContext === 'remote-desktop' ? '' : sessionTitle}
+      suppressSubtitleFallback={props.sessionContext === 'remote-desktop'}
       onExpand={!windowed && hasElectronOverlay ? openOverlay : undefined}
       onAgentClick={allowAgentNavigation ? handleAgentClick : undefined}
       autopilotEnabled={autoApproveTools}

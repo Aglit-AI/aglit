@@ -36,6 +36,7 @@ interface SessionHistoryState {
   ) => Promise<void>;
   loadConversation: (sessionId: string, agentId: string) => Promise<void>;
   refreshHistory: () => Promise<void>;
+  clearRecentConversations: () => void;
   clearCurrentConversation: () => void;
 }
 
@@ -523,6 +524,18 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
     } catch (error) {
       console.error('Failed to refresh session history:', error);
     }
+  },
+
+  clearRecentConversations: () => {
+    recentConversationsLastRequestKey = null;
+    recentConversationsLastRequestAt = 0;
+    set({
+      summaries: [],
+      totalCount: 0,
+      hasMore: true,
+      lastScanTime: null,
+      loading: false,
+    });
   },
 
   clearCurrentConversation: () => {
