@@ -122,6 +122,10 @@ export function MobileChatOverlay(props: any) {
     return null;
   }
 
+  if (isRemoteSurface && !isVisible) {
+    return null;
+  }
+
   if (!isVisible && !shouldRenderHiddenWarmupHost) {
     return null;
   }

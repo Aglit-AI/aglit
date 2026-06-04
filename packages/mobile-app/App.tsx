@@ -685,9 +685,8 @@ function AppContent(): React.JSX.Element {
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const chatOverlayTargets = [activeChat, mountedChatTarget, warmingChatTarget];
   const hasOpenChatOverlay = chatOverlayTargets.some(Boolean);
-  const hasLandscapeRemoteSurfaceOverlay = chatOverlayTargets.some(
-    target => target?.surface === 'computer' || target?.surface === 'terminal'
-  );
+  const hasLandscapeRemoteSurfaceOverlay =
+    activeChat?.surface === 'computer' || activeChat?.surface === 'terminal';
   const remoteSurfaceViewportWidth = Math.max(windowWidth, windowHeight);
   const remoteSurfaceViewportHeight = Math.min(windowWidth, windowHeight);
   const chatViewportWidth = Math.max(
@@ -702,9 +701,8 @@ function AppContent(): React.JSX.Element {
   const mobileAnalyticsPlatform = Platform.OS === 'android' ? 'android' : 'ios';
 
   useEffect(() => {
-    const shouldLockLandscape = chatOverlayTargets.some(
-      target => target?.surface === 'computer' || target?.surface === 'terminal'
-    );
+    const shouldLockLandscape =
+      activeChat?.surface === 'computer' || activeChat?.surface === 'terminal';
     if (!OrientationLockModule) {
       return;
     }
@@ -2591,18 +2589,8 @@ function AppContent(): React.JSX.Element {
           typeof requestedDeviceId === 'string' && requestedDeviceId.trim().length > 0
             ? requestedDeviceId.trim()
             : null;
-        const activeSurfaceTarget =
-          activeChat?.surface === surface
-            ? activeChat
-            : mountedChatTarget?.surface === surface
-              ? mountedChatTarget
-              : warmingChatTarget?.surface === surface
-                ? warmingChatTarget
-                : null;
-        if (
-          activeSurfaceTarget &&
-          (!requestedDeviceIdTrimmed || activeSurfaceTarget.deviceId === requestedDeviceIdTrimmed)
-        ) {
+        const activeSurfaceTarget = activeChat?.surface === surface ? activeChat : null;
+        if (activeSurfaceTarget && activeSurfaceTarget.deviceId === requestedDeviceIdTrimmed) {
           closeRemoteSurface();
           return;
         }

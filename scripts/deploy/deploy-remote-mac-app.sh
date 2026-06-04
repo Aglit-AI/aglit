@@ -671,6 +671,21 @@ else
         "$framework_lib" \
         "${TAILSCALE_HOST}:$(printf '%q' "$host_payload_frameworks_dir")/"
     done < <(find "$SOURCE_APP/Contents/Frameworks" -maxdepth 1 -type f -name 'libvips-cpp*.dylib' | sort)
+    host_payload_executable_q="$(shell_quote "$host_payload_app/Contents/MacOS/Aglit AI")"
+    if ! run_host_shell "test -f $host_payload_executable_q" >/dev/null 2>&1; then
+      echo "Host payload cache is missing the full app skeleton; copying the full bundle so guest fallback installs have an executable."
+      run_host_shell "mkdir -p '$host_payload_app'" >/dev/null
+      rsync_args=(-a --delete --partial)
+      if [[ "${AGLIT_MANAGED_MAC_RSYNC_ITEMIZE:-0}" == "1" ]]; then
+        rsync_args+=(--itemize-changes)
+      fi
+      if [[ -n "${AGLIT_MANAGED_MAC_HOST_RSYNC_BWLIMIT_KBPS:-}" ]]; then
+        rsync_args+=(--bwlimit="${AGLIT_MANAGED_MAC_HOST_RSYNC_BWLIMIT_KBPS}")
+      fi
+      rsync "${rsync_args[@]}" \
+        "$SOURCE_APP/" \
+        "${TAILSCALE_HOST}:$(printf '%q' "$host_payload_app")/"
+    fi
   else
     run_host_shell "mkdir -p '$host_payload_app'" >/dev/null
     echo "Copying bundle to host staging area..."
@@ -2281,7 +2296,13 @@ test -f "$plist_path"
 	    echo "Managed macOS input helper app is missing or not executable: $screen_helper" >&2
 	    return 1
 	  fi
-	  helper_identifier="$(codesign -dv --verbose=4 "$screen_helper" 2>&1 | awk -F= '/^Identifier=/ {{ print $2; exit }}')"
+	  helper_codesign_target="$screen_helper"
+	  case "$screen_helper" in
+	    */screen-capture-helper.app/Contents/MacOS/screen-capture-helper)
+	      helper_codesign_target="${{screen_helper%/Contents/MacOS/screen-capture-helper}}"
+	      ;;
+	  esac
+	  helper_identifier="$(codesign -dv --verbose=4 "$helper_codesign_target" 2>&1 | awk -F= '/^Identifier=/ {{ print $2; exit }}')"
 	  if [ "$helper_identifier" != "ai.aglit.desktop.screen-capture-helper" ]; then
 	    [ -n "$helper_identifier" ] || helper_identifier="missing"
 	    echo "Managed macOS input helper has unexpected code signing identifier: $helper_identifier" >&2
@@ -4235,7 +4256,13 @@ managed_app_path={q(app_path)}
 	    echo "Managed macOS input helper app is missing or not executable: $screen_helper" >&2
 	    return 1
 	  fi
-	  helper_identifier="$(codesign -dv --verbose=4 "$screen_helper" 2>&1 | awk -F= '/^Identifier=/ {{ print $2; exit }}')"
+	  helper_codesign_target="$screen_helper"
+	  case "$screen_helper" in
+	    */screen-capture-helper.app/Contents/MacOS/screen-capture-helper)
+	      helper_codesign_target="${{screen_helper%/Contents/MacOS/screen-capture-helper}}"
+	      ;;
+	  esac
+	  helper_identifier="$(codesign -dv --verbose=4 "$helper_codesign_target" 2>&1 | awk -F= '/^Identifier=/ {{ print $2; exit }}')"
 	  if [ "$helper_identifier" != "ai.aglit.desktop.screen-capture-helper" ]; then
 	    [ -n "$helper_identifier" ] || helper_identifier="missing"
 	    echo "Managed macOS input helper has unexpected code signing identifier: $helper_identifier" >&2

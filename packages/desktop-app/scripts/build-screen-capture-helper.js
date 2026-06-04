@@ -69,6 +69,7 @@ function signIfConfigured(targetPath, label = 'helper') {
     '--options',
     'runtime',
     '--timestamp=none',
+    ...(targetPath.endsWith('.app') ? ['--identifier', helperBundleIdentifier] : []),
     ...(keychain && fs.existsSync(keychain) ? ['--keychain', keychain] : []),
     '--sign',
     identity,

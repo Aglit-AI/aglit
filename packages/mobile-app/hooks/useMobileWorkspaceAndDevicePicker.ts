@@ -103,7 +103,9 @@ const resolveManagedWorkspaceIds = (device: RemoteDesktopDevice | null): string[
   return Array.from(
     new Set(
       device.managedWorkspaces
-        .map(workspace => (typeof workspace.workspaceId === 'string' ? workspace.workspaceId.trim() : ''))
+        .map(workspace =>
+          typeof workspace.workspaceId === 'string' ? workspace.workspaceId.trim() : ''
+        )
         .filter(workspaceId => workspaceId.length > 0)
     )
   );
@@ -230,55 +232,79 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
     () =>
       Boolean(
         activeManagedWorkspaceIdSet &&
-          chatLandingAglitOptions.some((option: any) => activeManagedWorkspaceIdSet.has(option.id))
+        chatLandingAglitOptions.some((option: any) => activeManagedWorkspaceIdSet.has(option.id))
       ),
     [activeManagedWorkspaceIdSet, chatLandingAglitOptions]
   );
+  const activeWorkspaceDataLoading = useMemo(() => {
+    const activeId = typeof activeRemoteDeviceId === 'string' ? activeRemoteDeviceId.trim() : '';
+    if (!activeId) {
+      return false;
+    }
+    if (remoteDevicesLoading || !activeRemoteDevice) {
+      return true;
+    }
+    if (activeManagedWorkspaceIdSet && !hasLoadedManagedWorkspaceOption) {
+      return true;
+    }
+    return false;
+  }, [
+    activeManagedWorkspaceIdSet,
+    activeRemoteDevice,
+    activeRemoteDeviceId,
+    hasLoadedManagedWorkspaceOption,
+    remoteDevicesLoading,
+  ]);
 
   const chatLandingPickerSections = useMemo(
     () =>
-      chatLandingAglitSections
-        .map((section: any) => ({
-          key: section.key,
-          label: section.label,
-          options: section.options
-            .filter((option: any) => {
-              if (!activeManagedWorkspaceIdSet || !hasLoadedManagedWorkspaceOption) {
-                return true;
-              }
-              const optionId = typeof option?.id === 'string' ? option.id.trim() : '';
-              return optionId.length > 0 && activeManagedWorkspaceIdSet.has(optionId);
-            })
-            .map((option: any) => ({
-              id: option.id,
-              title: option.scopeLabel ?? 'Personal',
-              subtitle: option.primaryLabel ?? option.label,
-              kind: option.kind,
-              logoSource: (() => {
-                if (showAnywhereAccessDialog) {
-                  return null;
-                }
-                const logo = resolveChatLandingWorkspaceLogoUri(
-                  option,
-                  remoteAccessApiUrl,
-                  activeRemoteDeviceId,
-                  appendRemoteAccessDeviceId,
-                  rootAgentId
-                );
-                if (!logo) {
-                  return null;
-                }
-                return {
-                  uri: logo.uri,
-                  ...(logo.requiresAuthHeaders ? { headers: chatLandingPreviewImageHeaders } : {}),
-                } as ImageSourcePropType;
-              })(),
-            })),
-        }))
-        .filter((section: any) => section.options.length > 0),
+      activeWorkspaceDataLoading
+        ? []
+        : chatLandingAglitSections
+            .map((section: any) => ({
+              key: section.key,
+              label: section.label,
+              options: section.options
+                .filter((option: any) => {
+                  if (!activeManagedWorkspaceIdSet || !hasLoadedManagedWorkspaceOption) {
+                    return true;
+                  }
+                  const optionId = typeof option?.id === 'string' ? option.id.trim() : '';
+                  return optionId.length > 0 && activeManagedWorkspaceIdSet.has(optionId);
+                })
+                .map((option: any) => ({
+                  id: option.id,
+                  title: option.scopeLabel ?? 'Personal',
+                  subtitle: option.primaryLabel ?? option.label,
+                  kind: option.kind,
+                  logoSource: (() => {
+                    if (showAnywhereAccessDialog) {
+                      return null;
+                    }
+                    const logo = resolveChatLandingWorkspaceLogoUri(
+                      option,
+                      remoteAccessApiUrl,
+                      activeRemoteDeviceId,
+                      appendRemoteAccessDeviceId,
+                      rootAgentId
+                    );
+                    if (!logo) {
+                      return null;
+                    }
+                    return {
+                      uri: logo.uri,
+                      ...(logo.requiresAuthHeaders
+                        ? { headers: chatLandingPreviewImageHeaders }
+                        : {}),
+                    } as ImageSourcePropType;
+                  })(),
+                })),
+            }))
+            .filter((section: any) => section.options.length > 0),
     [
       activeRemoteDeviceId,
       activeManagedWorkspaceIdSet,
+      activeWorkspaceDataLoading,
       appendRemoteAccessDeviceId,
       chatLandingAglitSections,
       chatLandingPreviewImageHeaders,
@@ -470,7 +496,8 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
       activeDeviceId: activeRemoteDeviceId ?? null,
       linkedDeviceIds,
       currentComputerName,
-      currentComputerNameLoading,
+      currentComputerNameLoading: currentComputerNameLoading || activeWorkspaceDataLoading,
+      workspacesLoading: activeWorkspaceDataLoading,
       refresh: refreshChatLandingAglits,
       selectWorkspace: handleSelectChatLandingAglit,
       openComputerSetup: () => {
@@ -482,6 +509,7 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
     });
   }, [
     activeRemoteDeviceId,
+    activeWorkspaceDataLoading,
     chatLandingPickerSections,
     currentComputerName,
     currentComputerNameLoading,

@@ -11,7 +11,7 @@ import {
   View,
 } from 'react-native';
 
-import { ChevronRight, WifiOff, X } from 'lucide-react-native';
+import { ChevronRight, Trash2, WifiOff, X } from 'lucide-react-native';
 
 import { isRemoteDesktopDeviceUnavailable } from '../../remote-access/deviceSessionSelection';
 import { MobileAppModal } from '../common/MobileAppModal';
@@ -168,7 +168,8 @@ const DeviceSwipeRow = ({
   const [isOpen, setIsOpen] = useState(false);
   const isPersonalDevice =
     device.registrationType === 'personal' || (!device.registrationType && device.shared !== true);
-  const isSwipeEnabled = !!allowSwipe && !!onDelete && isPersonalDevice && !isSelectionInProgress;
+  const canDelete = !!allowSwipe && !!onDelete && isPersonalDevice;
+  const isSwipeEnabled = canDelete && !isSelectionInProgress;
   const isRowDisabled = !!isDeleting || !!isSelectionInProgress;
 
   const animateTo = useCallback(
@@ -291,11 +292,34 @@ const DeviceSwipeRow = ({
               {toDeviceStatusLine(device, isLinked)}
             </Text>
           </View>
-          {isSelecting ? (
-            <ActivityIndicator size="small" color="#38bdf8" />
-          ) : (
-            <ChevronRight size={16} color="#94a3b8" strokeWidth={2.2} />
-          )}
+          <View style={styles.devicePickerItemActions}>
+            {isDeleting ? (
+              <ActivityIndicator size="small" color="#fca5a5" />
+            ) : canDelete ? (
+              <TouchableOpacity
+                style={[
+                  styles.devicePickerDeleteIconButton,
+                  isSelectionInProgress && styles.devicePickerDeleteIconButtonDisabled,
+                ]}
+                onPress={handleDelete}
+                disabled={isSelectionInProgress}
+                activeOpacity={0.78}
+                accessibilityRole="button"
+                accessibilityLabel={`Delete ${device.deviceName}`}
+              >
+                <Trash2
+                  size={15}
+                  color={isSelectionInProgress ? '#64748b' : '#fca5a5'}
+                  strokeWidth={2.1}
+                />
+              </TouchableOpacity>
+            ) : null}
+            {isSelecting ? (
+              <ActivityIndicator size="small" color="#38bdf8" />
+            ) : (
+              <ChevronRight size={16} color="#94a3b8" strokeWidth={2.2} />
+            )}
+          </View>
         </TouchableOpacity>
       </Animated.View>
     </View>

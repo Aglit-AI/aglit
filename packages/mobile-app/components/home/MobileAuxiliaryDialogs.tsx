@@ -21,9 +21,9 @@ import {
   X,
 } from 'lucide-react-native';
 
+import { isRemoteDesktopDeviceUnavailable } from '../../remote-access/deviceSessionSelection';
 import { MobileAppModal } from '../common/MobileAppModal';
 import { DevicePlatformBrandIcon } from '../icons/DevicePlatformBrandIcon';
-import { isRemoteDesktopDeviceUnavailable } from '../../remote-access/deviceSessionSelection';
 
 type PickerSection = {
   key: string;
@@ -163,6 +163,7 @@ export function ChatLandingAglitPickerModal({
   linkedDeviceIds,
   currentComputerName,
   currentComputerNameLoading,
+  workspacesLoading,
   onClose,
   onRefresh,
   onSelect,
@@ -183,6 +184,7 @@ export function ChatLandingAglitPickerModal({
   linkedDeviceIds: Record<string, boolean>;
   currentComputerName: string | null;
   currentComputerNameLoading: boolean;
+  workspacesLoading: boolean;
   onClose: () => void;
   onRefresh: () => void;
   onSelect: (id: string) => void;
@@ -232,7 +234,7 @@ export function ChatLandingAglitPickerModal({
 
   const selectedComputerName = pendingComputerName ?? currentComputerName;
   const hasSelectedComputer = Boolean(pendingComputerName || activeDeviceId);
-  const workspaceLoading = Boolean(switchingDeviceId && isWorkspaceTab);
+  const workspaceLoading = Boolean(isWorkspaceTab && (switchingDeviceId || workspacesLoading));
   const hasVisibleWorkspaceOptions = sections.some(section => section.options.length > 0);
   const deviceSections = useMemo(() => {
     const definitions: Array<{ key: DeviceScopeSectionKey; label: string }> = [
@@ -252,8 +254,8 @@ export function ChatLandingAglitPickerModal({
     ? currentComputerNameLoading
       ? 'Loading the selected computer...'
       : selectedComputerName
-      ? `Choose a workspace on ${selectedComputerName}.`
-      : 'Select a computer first to view its workspaces.'
+        ? `Choose a workspace on ${selectedComputerName}.`
+        : 'Select a computer first to view its workspaces.'
     : 'Choose a computer, then pick one of its workspaces.';
 
   if (!visible) {
@@ -494,14 +496,6 @@ export function ChatLandingAglitPickerModal({
                                   setSwitchingDeviceId(device.deviceId);
                                   setSwitchingSectionSignature(sectionSignature);
                                   onTabChange('workspaces');
-                                  setTimeout(() => {
-                                    setSwitchingDeviceId(current =>
-                                      current === device.deviceId ? null : current
-                                    );
-                                    setSwitchingSectionSignature(current =>
-                                      current === sectionSignature ? '' : current
-                                    );
-                                  }, 250);
                                   void Promise.resolve(onSelectDevice(device, isLinked))
                                     .then(didSwitch => {
                                       if (didSwitch === false) {

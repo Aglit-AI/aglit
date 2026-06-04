@@ -916,7 +916,105 @@ function normalizeOptionalString(value) {
   return trimmed ? trimmed : null;
 }
 
-function resolveManagedMacSigningIdentity() {
+function expandHomePath(value) {
+  return String(value).replace(/^~(?=$|\/)/, process.env.HOME || '~');
+}
+
+function resolveManagedMacCodeSignKeychainPath() {
+  const candidates = [
+    process.env.CSC_KEYCHAIN,
+    process.env.AGLIT_MANAGED_MAC_CODE_SIGN_KEYCHAIN,
+    path.join(os.homedir(), 'Library', 'Keychains', 'aglit-signing.keychain-db'),
+  ]
+    .map(value => normalizeOptionalString(value))
+    .filter(Boolean)
+    .map(expandHomePath);
+
+  return candidates.find(candidate => fs.existsSync(candidate)) || null;
+}
+
+function resolveManagedMacCodeSignKeychainPassword(keychainPath) {
+  const explicitPassword = normalizeOptionalString(
+    process.env.AGLIT_MANAGED_MAC_CODE_SIGN_KEYCHAIN_PASSWORD ||
+      process.env.KEYCHAIN_PASSWORD ||
+      process.env.ADMIN_PASSWORD
+  );
+  if (explicitPassword) {
+    return explicitPassword;
+  }
+  return path.basename(keychainPath || '') === 'aglit-signing.keychain-db' ? 'admin' : null;
+}
+
+function runSecurityTool(args, { allowFail = false } = {}) {
+  const result = spawnSync('security', args, {
+    cwd: DESKTOP_APP_DIR,
+    encoding: 'utf8',
+    timeout: 120_000,
+  });
+  if (result.status !== 0 && !allowFail) {
+    const output = `${result.stdout || ''}${result.stderr || ''}`.trim();
+    throw new Error(`security ${args[0]} failed${output ? `: ${output}` : ''}`);
+  }
+  if (result.status !== 0) {
+    return null;
+  }
+  return `${result.stdout || ''}${result.stderr || ''}`;
+}
+
+function prepareManagedMacSigningKeychain() {
+  const keychainPath = resolveManagedMacCodeSignKeychainPath();
+  if (!keychainPath) {
+    return null;
+  }
+
+  const password = resolveManagedMacCodeSignKeychainPassword(keychainPath);
+  if (!password) {
+    log(`Using managed macOS signing keychain: ${keychainPath}`);
+    log(
+      'No managed macOS signing keychain password configured; assuming keychain is already unlocked.'
+    );
+    return keychainPath;
+  }
+
+  runSecurityTool(['unlock-keychain', '-p', password, keychainPath]);
+  const partitionListResult = runSecurityTool(
+    [
+      'set-key-partition-list',
+      '-S',
+      'apple-tool:,apple:,codesign:',
+      '-s',
+      '-k',
+      password,
+      keychainPath,
+    ],
+    { allowFail: true }
+  );
+  const privateKeyPartitionListResult = runSecurityTool(
+    [
+      'set-key-partition-list',
+      '-t',
+      'private',
+      '-s',
+      '-l',
+      'Aglit AI',
+      '-S',
+      'apple-tool:,apple:,codesign:',
+      '-k',
+      password,
+      keychainPath,
+    ],
+    { allowFail: true }
+  );
+  if (partitionListResult === null || privateKeyPartitionListResult === null) {
+    warn(
+      'Could not update every managed macOS signing key partition list; continuing because the key may already allow codesign access.'
+    );
+  }
+  log(`Managed macOS signing keychain unlocked: ${keychainPath}`);
+  return keychainPath;
+}
+
+function resolveManagedMacSigningIdentity(keychainPath = null) {
   const configured = normalizeOptionalString(
     process.env.AGLIT_MANAGED_MAC_SIGN_IDENTITY || process.env.CSC_NAME
   );
@@ -925,9 +1023,93 @@ function resolveManagedMacSigningIdentity() {
       ? configured
       : `Developer ID Application: ${configured}`;
   }
-  const output = run('security find-identity -v -p codesigning', { silent: true });
+  const output = runSecurityTool(
+    ['find-identity', '-v', '-p', 'codesigning', ...(keychainPath ? [keychainPath] : [])],
+    { allowFail: true }
+  );
+  if (!output) {
+    return null;
+  }
   const match = output.match(/"([^"]*Developer ID Application: Aglit AI, Inc\. \(8DVJD3J343\))"/);
   return match?.[1] || null;
+}
+
+function runManagedMacCodeSignProbe(identity, keychainPath) {
+  const probeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-managed-sign-probe.'));
+  const sourcePath = path.join(probeDir, 'probe.c');
+  const binaryPath = path.join(probeDir, 'probe');
+  try {
+    fs.writeFileSync(sourcePath, 'int main(){return 0;}\n');
+    const compileResult = spawnSync('/usr/bin/clang', [sourcePath, '-o', binaryPath], {
+      cwd: DESKTOP_APP_DIR,
+      encoding: 'utf8',
+      timeout: 30_000,
+    });
+    if (compileResult.status !== 0) {
+      return false;
+    }
+    const signResult = spawnSync(
+      'codesign',
+      [
+        '--force',
+        '--timestamp=none',
+        ...(keychainPath ? ['--keychain', keychainPath] : []),
+        '--sign',
+        identity,
+        binaryPath,
+      ],
+      {
+        cwd: DESKTOP_APP_DIR,
+        encoding: 'utf8',
+        timeout: 60_000,
+      }
+    );
+    return signResult.status === 0;
+  } finally {
+    fs.rmSync(probeDir, { recursive: true, force: true });
+  }
+}
+
+function restartSecuritydForManagedMacSigning() {
+  const result = spawnSync('sudo', ['-n', 'killall', 'securityd'], {
+    cwd: DESKTOP_APP_DIR,
+    encoding: 'utf8',
+    timeout: 30_000,
+  });
+  if (result.status !== 0) {
+    return false;
+  }
+  spawnSync('sleep', ['2'], { cwd: DESKTOP_APP_DIR, timeout: 5_000 });
+  return true;
+}
+
+function ensureManagedMacCodeSignCanUsePrivateKey(identity, keychainPath) {
+  if (runManagedMacCodeSignProbe(identity, keychainPath)) {
+    return;
+  }
+  warn(
+    'Managed macOS Developer ID signing probe failed; restarting securityd once and retrying keychain preparation.'
+  );
+  if (!restartSecuritydForManagedMacSigning()) {
+    throw new Error(
+      'Managed macOS Developer ID signing probe failed and securityd could not be restarted noninteractively.'
+    );
+  }
+  prepareManagedMacSigningKeychain();
+  if (!runManagedMacCodeSignProbe(identity, keychainPath)) {
+    throw new Error(
+      'Managed macOS Developer ID signing probe still failed after securityd restart.'
+    );
+  }
+}
+
+function ensureManagedMacSigningPrivateKeyReady() {
+  const keychainPath = prepareManagedMacSigningKeychain();
+  const identity = resolveManagedMacSigningIdentity(keychainPath);
+  if (identity) {
+    ensureManagedMacCodeSignCanUsePrivateKey(identity, keychainPath);
+  }
+  return { identity, keychainPath };
 }
 
 function readManagedMacBundleSignature(appPath) {
@@ -984,7 +1166,8 @@ function signManagedMacBundleForTcc(appPath) {
     );
     return false;
   }
-  const identity = resolveManagedMacSigningIdentity();
+  const codesignKeychain = prepareManagedMacSigningKeychain();
+  const identity = resolveManagedMacSigningIdentity(codesignKeychain);
   if (!identity) {
     if ((process.env.AGLIT_MANAGED_MAC_ALLOW_ADHOC || '').trim() === '1') {
       warn(
@@ -997,11 +1180,8 @@ function signManagedMacBundleForTcc(appPath) {
         'Set AGLIT_MANAGED_MAC_SIGN_IDENTITY or install the Aglit Developer ID certificate.'
     );
   }
+  ensureManagedMacCodeSignCanUsePrivateKey(identity, codesignKeychain);
   const entitlementsPath = path.join(DESKTOP_APP_DIR, 'entitlements.mac.plist');
-  const configuredKeychain = (process.env.CSC_KEYCHAIN || '').trim();
-  const codesignKeychain = configuredKeychain
-    ? configuredKeychain.replace(/^~(?=$|\/)/, process.env.HOME || '~')
-    : null;
   log(`Signing managed macOS bundle with "${identity}" for stable TCC identity...`);
   run(
     [
@@ -3131,6 +3311,7 @@ function buildManagedMacBundleArtifacts({ env, changedFiles = null }) {
   run('node scripts/ensure-sharp-deps.js', { env, cwd: DESKTOP_APP_DIR });
   run('pnpm run install:electron', { env, cwd: DESKTOP_APP_DIR });
   runManagedNxWorkspaceBuilds({ files: changedFiles, env });
+  ensureManagedMacSigningPrivateKeyReady();
 
   const helperBuildEnv = {
     ...env,
@@ -3769,6 +3950,7 @@ function buildManagedFastPathArtifacts({
   log(
     'Building screen capture helper for managed fast path so native helper bundles survive clean:dist and TCC identities stay current.'
   );
+  ensureManagedMacSigningPrivateKeyReady();
   const helperBuildEnv = {
     ...env,
     CSC_NAME: process.env.CSC_NAME,
