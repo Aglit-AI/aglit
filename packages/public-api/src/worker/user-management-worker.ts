@@ -6376,8 +6376,8 @@ app.get('/me/devices', requireAuth, async c => {
         visibleDevices.set(device.deviceId, {
           ...existing,
           deviceName: device.deviceName || existing.deviceName,
-          platform: device.platform ?? existing.platform,
-          specs: device.specs ?? existing.specs,
+          platform: existing.platform ?? device.platform,
+          specs: existing.specs ?? device.specs,
           registrationType: 'managed',
           ...(Array.isArray(managedWorkspaces) && managedWorkspaces.length > 0
             ? { managedWorkspaces }

@@ -1395,15 +1395,24 @@ describe('Multi-device remote access', () => {
     currentUserId = 'email-user-123';
     currentUserEmail = 'allen@aglit.ai';
 
-    const response = await app.request('/me/devices', {
-      method: 'GET',
-      headers: baseHeaders,
-    }, env);
+    const response = await app.request(
+      '/me/devices',
+      {
+        method: 'GET',
+        headers: baseHeaders,
+      },
+      env
+    );
 
     expect(response.status).toBe(200);
     const json = (await response.json()) as {
       success: boolean;
-      devices: Array<{ deviceId: string; deviceName: string; shared: boolean; isHealthy?: boolean }>;
+      devices: Array<{
+        deviceId: string;
+        deviceName: string;
+        shared: boolean;
+        isHealthy?: boolean;
+      }>;
       totalDevices: number;
     };
 
@@ -1413,11 +1422,97 @@ describe('Multi-device remote access', () => {
     );
     expect(json.devices.find(device => device.deviceId === '6ff440cb793a8849')?.shared).toBe(false);
     expect(json.devices.find(device => device.deviceId === '7ff0961a4b103a28')?.shared).toBe(false);
-    expect(json.devices.find(device => device.deviceId === '6ff440cb793a8849')?.isHealthy).toBeUndefined();
-    expect(json.devices.find(device => device.deviceId === '7ff0961a4b103a28')?.isHealthy).toBeUndefined();
+    expect(
+      json.devices.find(device => device.deviceId === '6ff440cb793a8849')?.isHealthy
+    ).toBeUndefined();
+    expect(
+      json.devices.find(device => device.deviceId === '7ff0961a4b103a28')?.isHealthy
+    ).toBeUndefined();
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(json.totalDevices).toBeGreaterThanOrEqual(2);
     fetchSpy.mockRestore();
+  });
+
+  it('prefers live registered specs over managed registry specs in GET /me/devices', async () => {
+    const env = createEnv();
+
+    currentUserId = 'email-user-123';
+    currentUserEmail = 'allen@aglit.ai';
+
+    const registerResponse = await app.request(
+      '/me/devices',
+      {
+        method: 'POST',
+        headers: baseHeaders,
+        body: JSON.stringify({
+          deviceId: '6ff440cb793a8849',
+          deviceName: 'Live Demo Mac',
+          platform: 'mac',
+          specs: {
+            architecture: 'arm64',
+            osVersion: '26.2',
+            cpuModel: 'Apple M4',
+            cpuCores: 12,
+            memoryGb: 24,
+            storageGb: 512,
+            battery: {
+              available: true,
+              percentage: 87,
+              charging: true,
+              powerSource: 'AC Power',
+            },
+          },
+          enabled: true,
+        }),
+      },
+      env
+    );
+    expect(registerResponse.status).toBe(200);
+
+    const response = await app.request(
+      '/me/devices',
+      {
+        method: 'GET',
+        headers: baseHeaders,
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    const json = (await response.json()) as {
+      success: boolean;
+      devices: Array<{
+        deviceId: string;
+        deviceName: string;
+        platform?: string;
+        specs?: {
+          cpuCores?: number;
+          memoryGb?: number;
+          storageGb?: number;
+          battery?: {
+            available?: boolean;
+            percentage?: number;
+            charging?: boolean;
+            powerSource?: string;
+          };
+        };
+      }>;
+    };
+
+    const device = json.devices.find(item => item.deviceId === '6ff440cb793a8849');
+    expect(device).toBeDefined();
+    expect(device?.platform).toBe('mac');
+    expect(device?.specs).toMatchObject({
+      cpuCores: 12,
+      memoryGb: 24,
+      storageGb: 512,
+      battery: {
+        available: true,
+        percentage: 87,
+        charging: true,
+        powerSource: 'AC Power',
+      },
+    });
   });
 
   it('includes managed registry devices allowed by email pattern in GET /me/devices', async () => {
@@ -1427,15 +1522,24 @@ describe('Multi-device remote access', () => {
     currentUserId = 'email-user-demo-viewer';
     currentUserEmail = 'allen@aglit.ai';
 
-    const response = await app.request('/me/devices', {
-      method: 'GET',
-      headers: baseHeaders,
-    }, env);
+    const response = await app.request(
+      '/me/devices',
+      {
+        method: 'GET',
+        headers: baseHeaders,
+      },
+      env
+    );
 
     expect(response.status).toBe(200);
     const json = (await response.json()) as {
       success: boolean;
-      devices: Array<{ deviceId: string; deviceName: string; shared: boolean; isHealthy?: boolean }>;
+      devices: Array<{
+        deviceId: string;
+        deviceName: string;
+        shared: boolean;
+        isHealthy?: boolean;
+      }>;
       totalDevices: number;
     };
 
@@ -1445,8 +1549,12 @@ describe('Multi-device remote access', () => {
     );
     expect(json.devices.find(device => device.deviceId === '6ff440cb793a8849')?.shared).toBe(true);
     expect(json.devices.find(device => device.deviceId === '7ff0961a4b103a28')?.shared).toBe(true);
-    expect(json.devices.find(device => device.deviceId === '6ff440cb793a8849')?.isHealthy).toBeUndefined();
-    expect(json.devices.find(device => device.deviceId === '7ff0961a4b103a28')?.isHealthy).toBeUndefined();
+    expect(
+      json.devices.find(device => device.deviceId === '6ff440cb793a8849')?.isHealthy
+    ).toBeUndefined();
+    expect(
+      json.devices.find(device => device.deviceId === '7ff0961a4b103a28')?.isHealthy
+    ).toBeUndefined();
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(json.totalDevices).toBeGreaterThanOrEqual(2);
     fetchSpy.mockRestore();

@@ -1415,11 +1415,11 @@ const scopedRemoteDeviceToDeviceRegistration = (
     lastUpdated: device.lastUpdated || '',
     ...(device.lastSeen ? { lastSeen: device.lastSeen } : {}),
     ...(device.managedByRegistry === true ? { managedByRegistry: true } : {}),
-    ...((registryMetadata?.platform ?? device.platform)
-      ? { platform: registryMetadata?.platform ?? device.platform }
+    ...((device.platform ?? registryMetadata?.platform)
+      ? { platform: device.platform ?? registryMetadata?.platform }
       : {}),
-    ...((registryMetadata?.specs ?? device.specs)
-      ? { specs: registryMetadata?.specs ?? device.specs }
+    ...((device.specs ?? registryMetadata?.specs)
+      ? { specs: device.specs ?? registryMetadata?.specs }
       : {}),
     ...((registryMetadata?.managedWorkspaces ?? device.managedWorkspaces)?.length
       ? { managedWorkspaces: registryMetadata?.managedWorkspaces ?? device.managedWorkspaces }
