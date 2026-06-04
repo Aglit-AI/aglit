@@ -5165,6 +5165,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       initialRemoteSurfaceLaunchRef.current = null;
       return;
     }
+    if (hydratingSession || effectiveLoading) {
+      return;
+    }
 
     const launchSessionKey =
       sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? `pending:${agentId}`;
@@ -5177,7 +5180,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     setIsSplitStreamPaneCollapsed(false);
     if (initialRemoteSurface === 'computer') {
       setTerminalDialogOpen(false);
-      void handleOpenComputerWithSplitReveal({ auto: true });
+      void handleOpenComputerWithSplitReveal();
       return;
     }
 
@@ -5185,8 +5188,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     void handleOpenTerminal();
   }, [
     agentId,
+    effectiveLoading,
     handleOpenComputerWithSplitReveal,
     handleOpenTerminal,
+    hydratingSession,
     initialRemoteSurface,
     isPublicLayout,
     sessionForTimeline.id,
@@ -6236,9 +6241,28 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         ‹
       </button>
     ) : null;
+  const streamOnlyBackButton =
+    !publicChatPaneOpen && initialRemoteSurface ? (
+      <button
+        type="button"
+        onClick={event => {
+          event.stopPropagation();
+          handlePublicChatBack();
+        }}
+        onMouseDown={event => event.stopPropagation()}
+        onPointerDown={event => event.stopPropagation()}
+        className="absolute left-[calc(env(safe-area-inset-left)+0.75rem)] top-[calc(env(safe-area-inset-top)+0.75rem)] inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-slate-950/90 text-3xl leading-none text-slate-100 shadow-xl backdrop-blur transition hover:border-white/30 hover:bg-slate-900 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70"
+        style={{ zIndex: 999 }}
+        title={t('chatHeader.goBack')}
+        aria-label={t('chatHeader.goBack')}
+      >
+        ‹
+      </button>
+    ) : null;
 
   const publicStreamPane = (
     <div className="relative flex h-full min-h-0 w-full flex-col overflow-hidden">
+      {streamOnlyBackButton}
       {mobileLandscapeStreamBackButton}
       {closePublicStreamPaneButton}
       {isTerminalVisibleInPublicPane ? (
