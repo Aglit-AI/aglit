@@ -8362,11 +8362,13 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       });
       const isReadOnlyAuthProbe = c.req.raw.method === 'GET' || c.req.raw.method === 'HEAD';
       if (!isReadOnlyAuthProbe) {
+        const hasUsableRemoteSession = hasRemoteSession === true;
         return attachFallbackHeaders(
           c.json(
             stripLoginDeviceMetadata({
-              authenticated: false,
-              ...(fallbackAuth.authenticated
+              authenticated: hasUsableRemoteSession,
+              accountAuthenticated: fallbackAuth.authenticated,
+              ...(hasUsableRemoteSession && fallbackAuth.authenticated
                 ? {
                     authenticated: true,
                     requiresEmail: false,
@@ -8374,12 +8376,12 @@ const handleChatRequest = async (c: HonoRequestContext) => {
                   }
                 : {}),
               requiresApiKey: fallbackAuth.requiresApiKey,
-              requiresEmail: fallbackAuth.authenticated ? false : fallbackAuth.requiresEmail,
+              requiresEmail: hasUsableRemoteSession ? false : fallbackAuth.requiresEmail,
               authMode: fallbackAuth.authMode,
-              ...(!fallbackAuth.authenticated && fallbackAuth.requiresEmail
+              ...(!hasUsableRemoteSession && fallbackAuth.requiresEmail
                 ? { allowedEmailPatterns: fallbackAuth.allowedEmailPatterns }
                 : {}),
-              ...(fallbackAuth.authenticatedEmail && !fallbackAuth.authenticated
+              ...(fallbackAuth.authenticatedEmail && !hasUsableRemoteSession
                 ? { authenticatedEmail: fallbackAuth.authenticatedEmail }
                 : {}),
               ...(publishedWorkspaceAccess ? { aglitAccess: publishedWorkspaceAccess } : {}),
@@ -8390,7 +8392,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
               fallback: 'workspace_bootstrap',
               tunnelStatus: status,
             }),
-            fallbackAuth.authenticated ? 200 : 502
+            hasUsableRemoteSession ? 200 : 502
           )
         );
       }

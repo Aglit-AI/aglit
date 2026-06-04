@@ -8,6 +8,7 @@ import {
 } from '../config/api';
 import { ROOT_AGENT_ID } from '../components/chat/dialog/types';
 import { matchRemoteRoute } from '../config/remote-route-paths';
+import { rememberRemoteBackTarget } from '../utils/mobileEmbed';
 import { useRemoteScopeStore } from './remoteScopeStore';
 
 export type RemoteRouteView = 'new-chat' | 'home' | 'chat' | 'container' | 'computer' | 'terminal';
@@ -256,6 +257,7 @@ const writeRemoteRouteToHistory = (nextState: RemoteRouteSnapshot, replace: bool
     nextState,
   });
   const currentHistoryState = window.history.state;
+  rememberRemoteBackTarget(window.location.href);
   if (replace) {
     window.history.replaceState(currentHistoryState, '', nextUrl);
   } else {

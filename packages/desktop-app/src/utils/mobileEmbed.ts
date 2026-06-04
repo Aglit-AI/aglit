@@ -108,6 +108,92 @@ export const handleMobileBackNavigation = (): void => {
   window.history.back();
 };
 
+const REMOTE_BACK_TARGET_KEY = 'aglit.remote.lastInternalBackTarget';
+
+const isSameOriginAglitUrl = (value: string | null | undefined): boolean => {
+  if (typeof window === 'undefined' || !value) {
+    return false;
+  }
+  try {
+    const url = new URL(value, window.location.origin);
+    return url.origin === window.location.origin;
+  } catch {
+    return false;
+  }
+};
+
+const toRelativeAglitUrl = (value: string | null | undefined): string | null => {
+  if (typeof window === 'undefined' || !isSameOriginAglitUrl(value)) {
+    return null;
+  }
+  const url = new URL(value!, window.location.origin);
+  return `${url.pathname}${url.search}${url.hash}`;
+};
+
+const isCurrentUrl = (value: string): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  return value === `${window.location.pathname}${window.location.search}${window.location.hash}`;
+};
+
+export const rememberRemoteBackTarget = (value: string | null | undefined): void => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  const target = toRelativeAglitUrl(value);
+  if (!target || isCurrentUrl(target)) {
+    return;
+  }
+  try {
+    window.sessionStorage.setItem(REMOTE_BACK_TARGET_KEY, target);
+  } catch {
+    // Session storage is best-effort only.
+  }
+};
+
+const readRemoteBackTarget = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  try {
+    const stored = window.sessionStorage.getItem(REMOTE_BACK_TARGET_KEY);
+    const target = toRelativeAglitUrl(stored);
+    return target && !isCurrentUrl(target) ? target : null;
+  } catch {
+    return null;
+  }
+};
+
+export const buildDefaultRemoteBackTarget = (): string => {
+  if (typeof window === 'undefined') {
+    return '/';
+  }
+  const workspaceMatch = /^\/devices\/([^/]+)\/workspaces\/([^/]+)(?:\/|$)/.exec(
+    window.location.pathname
+  );
+  if (workspaceMatch) {
+    return `/devices/${workspaceMatch[1]}/workspaces/${workspaceMatch[2]}/chats`;
+  }
+  const deviceMatch = /^\/devices\/([^/]+)(?:\/|$)/.exec(window.location.pathname);
+  if (deviceMatch) {
+    return `/devices/${deviceMatch[1]}/chats`;
+  }
+  return '/';
+};
+
+export const navigateToSafeRemoteBackTarget = (): void => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  const referrerTarget = toRelativeAglitUrl(document.referrer);
+  const target =
+    (referrerTarget && !isCurrentUrl(referrerTarget) ? referrerTarget : null) ??
+    readRemoteBackTarget() ??
+    buildDefaultRemoteBackTarget();
+  window.location.assign(target);
+};
+
 export const handleRemoteSurfaceBackNavigation = (): void => {
   if (typeof window === 'undefined') {
     return;
@@ -118,10 +204,5 @@ export const handleRemoteSurfaceBackNavigation = (): void => {
     return;
   }
 
-  if (window.history.length > 1) {
-    window.history.back();
-    return;
-  }
-
-  window.location.assign('/');
+  navigateToSafeRemoteBackTarget();
 };

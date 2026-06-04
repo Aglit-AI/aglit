@@ -4005,10 +4005,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
         email: 'developers@aglit.ai',
       })
     );
-    await env.EMAIL_TO_USER_ID.put(
-      'developers@aglit.ai',
-      'email_user_workspace_agents_fallback'
-    );
+    await env.EMAIL_TO_USER_ID.put('developers@aglit.ai', 'email_user_workspace_agents_fallback');
     await env.SCOPED_REMOTE_DEVICES.put(
       'workspace-device:scope:company:aglit.ai:device:device-linux',
       JSON.stringify({
@@ -4164,16 +4161,18 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
         env as any
       );
 
-      expect(response.status).toBe(200);
+      expect(response.status).toBe(502);
       const payload = (await response.json()) as {
         authenticated?: boolean;
+        accountAuthenticated?: boolean;
         fallback?: string;
         retryable?: boolean;
         sessionToken?: string;
       };
       expect(payload).toEqual(
         expect.objectContaining({
-          authenticated: true,
+          authenticated: false,
+          accountAuthenticated: true,
           fallback: 'workspace_bootstrap',
           retryable: true,
         })

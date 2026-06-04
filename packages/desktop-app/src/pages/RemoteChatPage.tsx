@@ -77,7 +77,7 @@ import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import type { ApiAgent } from '../types/api';
-import { hasMobileRemoteAuthMaterial } from '../utils/mobileEmbed';
+import { hasMobileRemoteAuthMaterial, navigateToSafeRemoteBackTarget } from '../utils/mobileEmbed';
 import { notifyRemoteChatSessionChanged } from '../utils/remoteScopedNavigation';
 import { buildRemoteWorkspaceAuthQuery } from '../utils/remoteWorkspaceAuthParams';
 import { decodeScenarioContextParam, runAgentScenario } from '../utils/scenarios';
@@ -1885,7 +1885,13 @@ export function RemoteChatPage() {
       // Ignore URL parsing errors
     }
     trackRemoteEvent('remote_chat_back_navigate', { target: 'history_back' });
-    window.history.back();
+    navigateToSafeRemoteBackTarget();
+  }, [trackRemoteEvent]);
+
+  const handleWebBack = useCallback(() => {
+    trackRemoteEvent('remote_chat_back_click');
+    trackRemoteEvent('remote_chat_back_navigate', { target: 'safe_aglit_back_target' });
+    navigateToSafeRemoteBackTarget();
   }, [trackRemoteEvent]);
 
   const handleChatDeleted = useCallback(() => {
@@ -5703,7 +5709,7 @@ export function RemoteChatPage() {
             allowAgentNavigation={false}
             headerVariant="publicChat"
             suppressHeaderBorder={isMobileEmbed}
-            onBack={isMobileEmbed ? handleMobileBack : undefined}
+            onBack={isMobileEmbed ? handleMobileBack : handleWebBack}
             sessionContext={sessionContextParam}
             examplePhraseTagFilter={sessionExampleFilterParam}
             sessionApiConfig={sessionApiConfig}

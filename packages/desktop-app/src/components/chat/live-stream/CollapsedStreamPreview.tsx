@@ -1,6 +1,6 @@
 import { type ReactNode, memo, useCallback, useEffect, useRef, useState } from 'react';
 
-import { type VisualFrame, WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
+import { type TerminalFrame, type VisualFrame, WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
 import { Apple, MonitorSmartphone, PanelsTopLeft } from 'lucide-react';
 
 import {
@@ -15,6 +15,11 @@ import {
 import { SecureImage, resolveSessionAssetSrc } from '../../shared/SecureMedia';
 import { ToolPillIcon } from '../shared/ToolPillIcon';
 import { isDesktopLiveStream } from './liveStreamSurfaceEligibility';
+import {
+  getTerminalFrames,
+  hasVisibleTerminalText,
+  loadTerminalContent,
+} from './terminalLiveStreamUtils';
 
 interface CollapsedStreamPreviewProps {
   sessionId: string;
@@ -54,8 +59,11 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   );
 
   const previewFrame = previewEntry ? getLatestRenderableVisualFrame(previewEntry) : null;
+  const terminalFrame = previewEntry ? getLatestRenderableTerminalFrame(previewEntry) : null;
   const [stablePreviewFramePath, setStablePreviewFramePath] = useState<string | null>(null);
   const [stablePreviewFrameSrc, setStablePreviewFrameSrc] = useState<string | null>(null);
+  const [stableTerminalFramePath, setStableTerminalFramePath] = useState<string | null>(null);
+  const [terminalContent, setTerminalContent] = useState<string | null>(null);
   const stableCacheKeyRef = useRef(`${sessionId}:${streamId}`);
 
   useEffect(() => {
@@ -63,6 +71,12 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
       setStablePreviewFramePath(previewFrame.path);
     }
   }, [previewFrame?.path]);
+
+  useEffect(() => {
+    if (terminalFrame?.path) {
+      setStableTerminalFramePath(terminalFrame.path);
+    }
+  }, [terminalFrame?.path]);
 
   const displayFramePath = previewFrame?.path ?? stablePreviewFramePath;
   const previewFrameSrc = displayFramePath
@@ -93,9 +107,29 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   }, []);
 
   const displayFrameSrc = previewFrameSrc ?? stablePreviewFrameSrc;
+  const displayTerminalFramePath = terminalFrame?.path ?? stableTerminalFramePath;
+
+  useEffect(() => {
+    if (!displayTerminalFramePath) {
+      return;
+    }
+    let cancelled = false;
+    void loadTerminalContent(displayTerminalFramePath).then(content => {
+      if (cancelled) {
+        return;
+      }
+      const nextContent = capTerminalPreviewContent(content);
+      if (hasVisibleTerminalText(nextContent)) {
+        setTerminalContent(nextContent);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [displayTerminalFramePath]);
 
   const displayEntry = liveEntry ?? previewEntry;
-  if (!displayEntry && !displayFrameSrc) return null;
+  if (!displayEntry && !displayFrameSrc && !displayTerminalFramePath) return null;
 
   const { appIcon } = displayEntry ?? {};
   const isDesktopPreviewStream = displayEntry ? isDesktopLiveStream(displayEntry) : false;
@@ -103,7 +137,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   const previewWidth = Math.ceil(INNER_WIDTH * scale);
   const previewHeight = Math.ceil(INNER_HEIGHT * scale);
 
-  if (!displayFrameSrc) {
+  if (!displayFrameSrc && !displayTerminalFramePath) {
     return null;
   }
 
@@ -111,9 +145,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
     <button
       onClick={onExpand}
       aria-pressed={selected}
-      className={`stream-preview-card group relative flex flex-shrink-0 items-center overflow-visible rounded-lg transition-all duration-200 ${
-        selected ? 'ring-2 ring-sky-300/90 ring-offset-2 ring-offset-slate-950' : ''
-      }`}
+      className="stream-preview-card group relative flex flex-shrink-0 items-center overflow-visible rounded-lg transition-all duration-200 focus:outline-none"
     >
       <div className="pointer-events-none absolute left-1 top-1.5 z-20 flex h-6 w-6 items-center justify-center rounded-md bg-slate-950/80 text-slate-100 shadow-sm">
         {isDesktopPreviewStream ? (
@@ -135,16 +167,24 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
         )}
       </div>
       <div
-        className="stream-preview-frame relative flex-shrink-0 overflow-hidden rounded-lg"
+        className={`stream-preview-frame relative flex-shrink-0 overflow-hidden rounded-lg border ${
+          selected ? 'border-sky-400/90' : 'border-slate-700/70'
+        } bg-slate-950`}
         style={{ width: previewWidth, height: previewHeight }}
       >
-        <SecureImage
-          src={displayFrameSrc}
-          assetId={displayFramePath ?? undefined}
-          alt=""
-          draggable={false}
-          className="h-full w-full object-contain"
-        />
+        {displayFrameSrc ? (
+          <SecureImage
+            src={displayFrameSrc}
+            assetId={displayFramePath ?? undefined}
+            alt=""
+            draggable={false}
+            className="h-full w-full object-contain"
+          />
+        ) : (
+          <pre className="m-0 h-full w-full overflow-hidden whitespace-pre-wrap break-words px-2 py-2 text-left font-mono text-[10px] leading-snug text-slate-200">
+            {terminalContent ?? ''}
+          </pre>
+        )}
       </div>
     </button>
   );
@@ -262,6 +302,28 @@ function getLatestRenderableVisualFrame(
     }
     return latest;
   }, null);
+}
+
+function getLatestRenderableTerminalFrame(
+  entry: NonNullable<SessionStreamMap[string]>
+): TerminalFrame | null {
+  return getTerminalFrames(entry.frames).reduce<TerminalFrame | null>((latest, frame) => {
+    if (typeof frame.path !== 'string' || frame.path.trim().length === 0) {
+      return latest;
+    }
+    if (!latest || frame.timestamp > latest.timestamp) {
+      return frame;
+    }
+    return latest;
+  }, null);
+}
+
+function capTerminalPreviewContent(content: string): string {
+  const normalized = typeof content === 'string' ? content.replace(/\r/g, '') : '';
+  if (normalized.length <= 1400) {
+    return normalized;
+  }
+  return normalized.slice(-1400);
 }
 
 type DevicePlatform = 'mac' | 'win' | 'linux';

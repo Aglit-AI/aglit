@@ -1759,7 +1759,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           setShowLoginDialog(false);
           setShowTwoFactorPage(false);
           setIsAuthenticated(true);
-          setRemoteRuntimeAuthReady(true);
+          setRemoteRuntimeAuthReady(false);
           lastAuthenticatedScopeRef.current = {
             workspaceId: resolvedWorkspaceId || workspaceReferenceId || null,
             deviceId: payloadDeviceId || effectiveDeviceId || null,
@@ -2020,8 +2020,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   const hasOptimisticRemoteShellContext = Boolean(
     (workspaceReferenceId || isCanonicalDeviceSurface) &&
     (isRemoteAccessAuthReady() ||
-      getRemoteSessionToken() ||
-      getRemoteSessionId() ||
+      (getRemoteSessionToken() && getRemoteSessionId()) ||
       canOptimisticallyRenderMobileRemoteApp)
   );
   const remoteViewRequiresWorkspace =

@@ -243,10 +243,13 @@ function quoteShellArg(value) {
 
 function resolveDefaultKeychainPath() {
   const keychainOverride = (process.env.AGLIT_IOS_CODE_SIGN_KEYCHAIN || '').trim();
-  const candidateKeychains = [
-    keychainOverride,
-    path.join(os.homedir(), 'Library', 'Keychains', 'aglit-signing.keychain-db'),
-  ].filter(Boolean);
+  const repoSigningKeychain = path.join(
+    os.homedir(),
+    'Library',
+    'Keychains',
+    'aglit-signing.keychain-db'
+  );
+  const candidateKeychains = [keychainOverride].filter(Boolean);
 
   const defaultKeychain = run('security default-keychain -d user', {
     silent: true,
@@ -258,8 +261,31 @@ function resolveDefaultKeychainPath() {
       candidateKeychains.push(normalizedDefaultKeychain);
     }
   }
+  candidateKeychains.push(repoSigningKeychain);
 
   return candidateKeychains.find(candidate => fs.existsSync(candidate)) || null;
+}
+
+function resolveCodeSignKeychainPaths() {
+  const keychains = new Set();
+  const primaryKeychain = resolveDefaultKeychainPath();
+  if (primaryKeychain) {
+    keychains.add(primaryKeychain);
+  }
+  const repoSigningKeychain = path.join(
+    os.homedir(),
+    'Library',
+    'Keychains',
+    'aglit-signing.keychain-db'
+  );
+  if (fs.existsSync(repoSigningKeychain)) {
+    keychains.add(repoSigningKeychain);
+  }
+  const loginKeychain = path.join(os.homedir(), 'Library', 'Keychains', 'login.keychain-db');
+  if (fs.existsSync(loginKeychain)) {
+    keychains.add(loginKeychain);
+  }
+  return Array.from(keychains);
 }
 
 function resolveCodeSignKeychainPassword(keychainPath) {
@@ -269,13 +295,18 @@ function resolveCodeSignKeychainPassword(keychainPath) {
   }
 
   const fallbackPassword = (
-    process.env.KEYCHAIN_PASSWORD || process.env.ADMIN_PASSWORD || ''
+    process.env.KEYCHAIN_PASSWORD ||
+    process.env.ADMIN_PASSWORD ||
+    ''
   ).trim();
   if (fallbackPassword) {
     return fallbackPassword;
   }
 
-  return path.basename(keychainPath || '') === 'aglit-signing.keychain-db' ? 'admin' : null;
+  const keychainName = path.basename(keychainPath || '');
+  return keychainName === 'aglit-signing.keychain-db' || keychainName === 'login.keychain-db'
+    ? 'admin'
+    : null;
 }
 
 function unlockCodeSignKeychain(keychainPath) {
@@ -317,7 +348,9 @@ function resolveXcodeCodeSignArgs() {
 
   if (!keychainPath) return '';
 
-  unlockCodeSignKeychain(keychainPath);
+  for (const candidateKeychain of resolveCodeSignKeychainPaths()) {
+    unlockCodeSignKeychain(candidateKeychain);
+  }
   log(`Using Xcode code signing keychain: ${keychainPath}`);
   return `OTHER_CODE_SIGN_FLAGS=${quoteShellArg(`--keychain ${keychainPath}`)}`;
 }
@@ -399,7 +432,9 @@ function preflightIosSigning(signingConfig) {
     log('Signing preflight keychain: default keychain search list');
   }
 
-  unlockCodeSignKeychain(keychainPath);
+  for (const candidateKeychain of resolveCodeSignKeychainPaths()) {
+    unlockCodeSignKeychain(candidateKeychain);
+  }
 
   const identities = listCodeSigningIdentityNames(keychainPath);
   const hasDistributionIdentity = identities.some(name => name.includes('Apple Distribution'));

@@ -28,38 +28,6 @@ const normalizeText = (value: unknown): string | null => {
   return trimmed.length > 0 ? trimmed : null;
 };
 
-const hasInjectedRemoteUserToken = (): boolean => {
-  if (typeof window === 'undefined') {
-    return false;
-  }
-
-  const windowToken = normalizeText((window as any).__AGLIT_REMOTE_USER_TOKEN__);
-  if (windowToken) {
-    return true;
-  }
-
-  if (typeof document !== 'undefined') {
-    const metaToken = normalizeText(
-      document
-        .querySelector<HTMLMetaElement>('meta[name="aglit-remote-user-token"]')
-        ?.getAttribute('content')
-    );
-    if (metaToken) {
-      return true;
-    }
-
-    const cookieToken = document.cookie
-      .split(';')
-      .map(entry => entry.trim())
-      .find(entry => entry.startsWith('aglit_access_token='));
-    if (cookieToken) {
-      return true;
-    }
-  }
-
-  return false;
-};
-
 const readInjectedRemoteApiBasePath = (): string | null => {
   if (typeof window === 'undefined') {
     return null;
@@ -127,7 +95,31 @@ const derivePageBasePath = (apiBasePath: string | null): string | null => {
   return null;
 };
 
-const deriveAuthReady = (): boolean => hasInjectedRemoteUserToken();
+const hasRemoteSessionBootstrap = (): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+
+  const windowSessionId = normalizeText((window as any).__AGLIT_REMOTE_SESSION_ID__);
+  const windowSessionToken = normalizeText((window as any).__AGLIT_REMOTE_SESSION_TOKEN__);
+  if (windowSessionId && windowSessionToken) {
+    return true;
+  }
+
+  try {
+    const storedSessionId = normalizeText(
+      window.localStorage.getItem('aglit.remoteSession.sessionId')
+    );
+    const storedSessionToken = normalizeText(
+      window.localStorage.getItem('aglit.remoteSession.token')
+    );
+    return Boolean(storedSessionId && storedSessionToken);
+  } catch {
+    return false;
+  }
+};
+
+const deriveAuthReady = (): boolean => hasRemoteSessionBootstrap();
 
 const inferRemoteApiBasePathFromLocation = (): string | null => {
   if (typeof window === 'undefined') {
@@ -201,7 +193,8 @@ export const getRemoteRuntime = (): RemoteRuntimeState => {
     apiBasePath,
     authReady:
       remoteScopeState.authReady ||
-      (typeof injectedRuntime?.authReady === 'boolean' ? injectedRuntime.authReady : false) ||
+      ((typeof injectedRuntime?.authReady === 'boolean' ? injectedRuntime.authReady : false) &&
+        hasRemoteSessionBootstrap()) ||
       deriveAuthReady(),
     pageBasePath,
   };
