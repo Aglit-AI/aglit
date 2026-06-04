@@ -3049,10 +3049,10 @@ export const en = {
         desktopAccessUnavailable: 'Computer access is not available for this session.',
         noActiveSessionOpenComputer: 'No active session to open the computer.',
         desktopStreamDidNotStart:
-          'Computer stream did not start. Try again or ask the agent to open it.',
+          'Computer stream did not start. Try again.',
         unableStartDesktopStream: 'Unable to start the computer stream.',
         unableStartDesktopStreamAskAgent:
-          'Unable to start the computer stream. Ask the agent to open it.',
+          'Unable to start the computer stream.',
         waitingForDesktopStream: 'Connecting to interactive desktop...',
         computer: 'Computer',
         startingDesktopStreamEllipsis: 'Connecting to interactive desktop...',

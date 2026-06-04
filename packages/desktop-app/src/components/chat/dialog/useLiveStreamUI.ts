@@ -234,7 +234,6 @@ export function useLiveStreamUI({
     () => ({
       desktopAccessUnavailable: t('chat.desktopMirroring.desktopAccessUnavailable'),
       unableStartDesktopStream: t('chat.desktopMirroring.unableStartDesktopStream'),
-      unableStartDesktopStreamAskAgent: t('chat.desktopMirroring.unableStartDesktopStreamAskAgent'),
       noActiveSessionOpenComputer: t('chat.desktopMirroring.noActiveSessionOpenComputer'),
       desktopStreamDidNotStart: t('chat.desktopMirroring.desktopStreamDidNotStart'),
       noActiveSessionOpenTerminal: t('chat.terminalMirroring.noActiveSessionOpenTerminal'),
@@ -1372,10 +1371,10 @@ export function useLiveStreamUI({
             null;
           if (!targetAgentId) {
             if (isPublicLayout) {
-              setPublicDesktopStreamError(streamMessages.unableStartDesktopStreamAskAgent);
+              setPublicDesktopStreamError(streamMessages.unableStartDesktopStream);
             }
             if (announceErrors) {
-              showInfo(streamMessages.unableStartDesktopStreamAskAgent);
+              showInfo(streamMessages.unableStartDesktopStream);
             }
             return { started: false, streamId: null };
           }
@@ -1420,10 +1419,10 @@ export function useLiveStreamUI({
             );
           }
           if (isPublicLayout) {
-            setPublicDesktopStreamError(streamMessages.unableStartDesktopStreamAskAgent);
+            setPublicDesktopStreamError(streamMessages.unableStartDesktopStream);
           }
           if (announceErrors) {
-            showInfo(streamMessages.unableStartDesktopStreamAskAgent);
+            showInfo(streamMessages.unableStartDesktopStream);
           }
           return { started: false, streamId: null };
         } finally {
@@ -1447,7 +1446,6 @@ export function useLiveStreamUI({
       isResolvedSessionId,
       streamMessages.desktopAccessUnavailable,
       streamMessages.unableStartDesktopStream,
-      streamMessages.unableStartDesktopStreamAskAgent,
     ]
   );
 

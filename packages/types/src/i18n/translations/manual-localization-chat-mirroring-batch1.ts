@@ -18,10 +18,10 @@ const enChatMirroringBatch1 = {
         desktopAccessUnavailable: 'Desktop access is not available for this session.',
         noActiveSessionOpenComputer: 'No active session to open the computer.',
         desktopStreamDidNotStart:
-          'Desktop stream did not start. Try again or ask the agent to open it.',
+          'Desktop stream did not start. Try again.',
         unableStartDesktopStream: 'Unable to start the desktop stream.',
         unableStartDesktopStreamAskAgent:
-          'Unable to start the desktop stream. Ask the agent to open it.',
+          'Unable to start the desktop stream.',
         waitingForDesktopStream: 'Connecting to interactive desktop...',
         computer: 'Computer',
         startingDesktopStreamEllipsis: 'Connecting to interactive desktop...',

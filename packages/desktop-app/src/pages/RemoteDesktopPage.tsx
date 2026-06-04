@@ -764,11 +764,20 @@ export function RemoteDesktopPage() {
   ]);
 
   const handleOpenChat = useCallback(async () => {
-    const chatSessionId = await ensureChatSession();
+    const activeStreamSessionId =
+      typeof activeStream?.sessionId === 'string' && activeStream.sessionId.trim().length > 0
+        ? activeStream.sessionId.trim()
+        : null;
+    const chatSessionId = activeStreamSessionId ?? (await ensureChatSession());
     if (!chatSessionId) {
       return;
     }
-    const chatAgentId = explicitAgentId ?? sessionInitializationAgentId ?? ROOT_AGENT_ID;
+    const activeStreamAgentId =
+      typeof activeStream?.agentId === 'string' && activeStream.agentId.trim().length > 0
+        ? activeStream.agentId.trim()
+        : null;
+    const chatAgentId =
+      activeStreamAgentId ?? explicitAgentId ?? sessionInitializationAgentId ?? ROOT_AGENT_ID;
     setChatPanelSessionId(chatSessionId);
     setChatPanelAgentId(chatAgentId);
     setChatPanelOpen(true);
@@ -776,7 +785,14 @@ export function RemoteDesktopPage() {
       chatSessionId,
       effectiveWorkspaceId && chatAgentId === ROOT_AGENT_ID ? null : chatAgentId
     );
-  }, [effectiveWorkspaceId, ensureChatSession, explicitAgentId, sessionInitializationAgentId]);
+  }, [
+    activeStream?.agentId,
+    activeStream?.sessionId,
+    effectiveWorkspaceId,
+    ensureChatSession,
+    explicitAgentId,
+    sessionInitializationAgentId,
+  ]);
 
   useEffect(() => {
     const listener = () => {

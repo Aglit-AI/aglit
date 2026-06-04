@@ -634,8 +634,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     },
     [agentId, routeSessionId, workspaceId]
   );
+  const shouldForceInlineRemoteStreamLayout = Boolean(
+    isPublicLayout && (initialActiveStreamId || allowPublicStreamChatButton || !publicChatPaneOpen)
+  );
   const enableInlineRemoteStreamLayout =
-    isPublicLayout && (!isRemoteScopedPublicLayout || isRemoteScopedWorkspaceChatSurface);
+    isPublicLayout &&
+    (!isRemoteScopedPublicLayout ||
+      isRemoteScopedWorkspaceChatSurface ||
+      shouldForceInlineRemoteStreamLayout);
   const isSplitLayoutEnabled = windowed || enableInlineRemoteStreamLayout;
   const isMobileEmbeddedPublicChat = isPublicLayout && detectMobileEmbed();
   const isMobileLandscapeViewport = useCallback(() => {
@@ -5016,16 +5022,20 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       setTerminalDialogOpen(false);
 
       if (
-        isSplitStreamPaneCollapsed &&
-        (isRunningDesktopStreamActiveOrSelectedForPublicPane || startingPublicDesktopStream)
+        isLiveDesktopStreamVisibleInPublicPane ||
+        isRunningDesktopStreamActiveOrSelectedForPublicPane ||
+        startingPublicDesktopStream
       ) {
         setIsSplitStreamPaneCollapsed(false);
+        if (desktopStream?.streamId) {
+          setActiveStreamId(desktopStream.streamId);
+        }
         return;
       }
 
-      if (isLiveDesktopStreamVisibleInPublicPane || startingPublicDesktopStream) {
-        setIsSplitStreamPaneCollapsed(true);
-        closeLiveStreamWithTracking();
+      if (desktopStream?.streamId && desktopStream && isStreamRunning(desktopStream)) {
+        setIsSplitStreamPaneCollapsed(false);
+        setActiveStreamId(desktopStream.streamId);
         return;
       }
 
@@ -5045,15 +5055,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       await handleOpenComputer(options);
     },
     [
-      activeStream?.streamId,
-      activeStreamId,
-      closeLiveStreamWithTracking,
+      desktopStream,
       handleOpenComputer,
       isLiveDesktopStreamVisibleInPublicPane,
       isPublicLayout,
       isRunningDesktopStreamActiveOrSelectedForPublicPane,
-      isSplitStreamPaneCollapsed,
       resolveStreamSessionId,
+      setActiveStreamId,
       setIsSplitStreamPaneCollapsed,
       setTerminalDialogOpen,
       sessionForTimeline.id,
