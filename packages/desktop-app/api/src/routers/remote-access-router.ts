@@ -1,4 +1,6 @@
 import { NextFunction, Request, RequestHandler, Response, Router } from 'express';
+import * as fs from 'fs';
+import * as path from 'path';
 import { container } from 'tsyringe';
 import {
   RemoteAccessRequest,
@@ -44,6 +46,7 @@ import {
 } from './remote-access-public-auth';
 import { RemoteAccessAssetsServer } from './remote-access-assets-server';
 import { requireTwoFactorSession } from './remote-access-two-factor-middleware';
+import { resolveDesktopDistDir } from '../utils/dist-path-resolver';
 
 export type RemoteAccessRouters = {
   staticRouter: Router;
@@ -1119,6 +1122,44 @@ export function createRemoteAccessRouter(): RemoteAccessRouters {
     }
   });
 
+  staticRouter.use(async (req, res, next) => {
+    try {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        next();
+        return;
+      }
+
+      const requestUrl = req.url || '/';
+      const queryIndex = requestUrl.indexOf('?');
+      const requestPath = queryIndex >= 0 ? requestUrl.slice(0, queryIndex) : requestUrl;
+      const match = /^\/.+\/assets\/(.+)$/.exec(requestPath);
+      if (!match?.[1]) {
+        next();
+        return;
+      }
+
+      const relativePath = decodeURIComponent(match[1]).replace(/^\/+/, '');
+      const assetsDir = path.resolve(resolveDesktopDistDir(), 'assets');
+      const assetPath = path.resolve(assetsDir, relativePath);
+      if (!assetPath.startsWith(`${assetsDir}${path.sep}`) || !fs.existsSync(assetPath)) {
+        next();
+        return;
+      }
+
+      res.set('Access-Control-Allow-Origin', '*');
+      res.set('Access-Control-Allow-Methods', 'GET');
+      res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.set('Pragma', 'no-cache');
+      res.sendFile(assetPath, error => {
+        if (error) {
+          next(error);
+        }
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
   const renderRemotePage = async (req: Request, res: Response) => {
     const remoteReq = req as RemoteAccessRequest;
     try {
@@ -1195,6 +1236,7 @@ export function createRemoteAccessRouter(): RemoteAccessRouters {
       '/:deviceId/chats/:sessionId',
       '/:deviceId/workspaces/:workspaceId',
       '/:deviceId/workspaces/:workspaceId/desktop',
+      '/:deviceId/workspaces/:workspaceId/terminal',
       '/:deviceId/workspaces/:workspaceId/chats',
       '/:deviceId/workspaces/:workspaceId/chats/:sessionId',
       '/:deviceId/workspaces/:workspaceId/dashboard',

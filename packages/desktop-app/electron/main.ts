@@ -5442,13 +5442,7 @@ if (process.platform === 'darwin') {
       appBundlePath,
       process.execPath,
       path.join(resourcesPath, 'dist-electron', 'runtime', 'node'),
-      path.join(
-        resourcesPath,
-        'dist-electron',
-        'desktop-app',
-        'bin',
-        'screen-capture-helper.app'
-      ),
+      path.join(resourcesPath, 'dist-electron', 'desktop-app', 'bin', 'screen-capture-helper.app'),
       path.join(
         resourcesPath,
         'dist-electron',
@@ -5602,7 +5596,8 @@ if (shouldEnforceSingleInstance && !hasSingleInstanceLock) {
   console.warn('âš ï¸ [DesktopApp] Another instance is already running. Exiting this one.');
   app.quit();
 }
-const shouldStartElectronApp = isElectronContext && hasSingleInstanceLock && !shouldRunRuntimeSupervisor;
+const shouldStartElectronApp =
+  isElectronContext && hasSingleInstanceLock && !shouldRunRuntimeSupervisor;
 
 // Dependencies (podman, python, cloudflared, ffmpeg, whisper, piper, etc.) are now
 // managed through Settings → Dependencies dialog instead of auto-installing at startup
@@ -7413,6 +7408,23 @@ async function initializeServices() {
         ) {
           return next();
         }
+        const scopedAssetMatch = /^\/(?:devices|workspaces|chats)\/.+\/assets\/(.+)$/.exec(
+          req.path || ''
+        );
+        if (scopedAssetMatch?.[1]) {
+          const relativePath = decodeURIComponent(scopedAssetMatch[1]).replace(/^\/+/, '');
+          const assetsDir = path.resolve(distDir, 'assets');
+          const assetPath = path.resolve(assetsDir, relativePath);
+          if (assetPath.startsWith(`${assetsDir}${path.sep}`) && fs.existsSync(assetPath)) {
+            res.set('Access-Control-Allow-Origin', '*');
+            res.set('Access-Control-Allow-Methods', 'GET');
+            res.set('Access-Control-Allow-Headers', 'Content-Type');
+            res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+            res.set('Pragma', 'no-cache');
+            return res.sendFile(assetPath);
+          }
+        }
+
         // Skip .html file requests - let express.static serve them directly
         // This ensures interactive-learning.html, session-overlay.html, etc. are served correctly
         if (req.path.endsWith('.html')) {
@@ -9219,7 +9231,8 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
 
 // Startup logic - different for supervised runtime, Electron, and pure Node.js
 if (shouldRunRuntimeSupervisor) {
-  app.whenReady()
+  app
+    .whenReady()
     .then(async () => {
       const supervisor = await startRuntimeGenerationSupervisor();
       app.on('activate', () => {

@@ -2348,6 +2348,35 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     };
   };
 
+  const scopedAssetPathPattern = /^\/(?:devices|workspaces|chats)\/.+\/assets\/(.+)$/;
+  app.use((req, res, next) => {
+    try {
+      const requestPath = (req.originalUrl || req.url || req.path || '/').split('?')[0] || '/';
+      const match = scopedAssetPathPattern.exec(requestPath);
+      if (!match?.[1]) {
+        next();
+        return;
+      }
+
+      const relativePath = decodeURIComponent(match[1]).replace(/^\/+/, '');
+      const assetPath = resolveDesktopAssetPath(relativePath);
+      if (!assetPath) {
+        next();
+        return;
+      }
+
+      applyRemoteAssetHeaders(res, relativePath);
+      res.sendFile(assetPath, error => {
+        if (error) {
+          next(error);
+        }
+      });
+    } catch (error) {
+      console.error('❌ [RemoteAccess] Failed to serve scoped asset:', error);
+      next(error);
+    }
+  });
+
   try {
     ['/assets', '/chats/assets', '/remote-access/assets', '/devices/assets'].forEach(mountPoint => {
       app.use(mountPoint, createDynamicAssetsHandler(mountPoint));
