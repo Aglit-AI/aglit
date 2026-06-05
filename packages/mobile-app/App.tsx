@@ -692,14 +692,16 @@ function AppContent(): React.JSX.Element {
       (target?.surface === 'computer' || target?.surface === 'terminal') &&
       Boolean(target.pairedChatTarget)
   );
+  const shouldForceLandscapeRemoteSurfaceViewport =
+    hasLandscapeRemoteSurfaceOverlay && !hasPairedRemoteSurfaceChat;
   const remoteSurfaceViewportWidth = Math.max(windowWidth, windowHeight);
   const remoteSurfaceViewportHeight = Math.min(windowWidth, windowHeight);
   const chatViewportWidth = Math.max(
-    hasLandscapeRemoteSurfaceOverlay ? remoteSurfaceViewportWidth : windowWidth,
+    shouldForceLandscapeRemoteSurfaceViewport ? remoteSurfaceViewportWidth : windowWidth,
     1
   );
   const chatViewportHeight = Math.max(
-    (hasLandscapeRemoteSurfaceOverlay ? remoteSurfaceViewportHeight : windowHeight) -
+    (shouldForceLandscapeRemoteSurfaceViewport ? remoteSurfaceViewportHeight : windowHeight) -
       ANDROID_STATUS_BAR_HEIGHT,
     1
   );

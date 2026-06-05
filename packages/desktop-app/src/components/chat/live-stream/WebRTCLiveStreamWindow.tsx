@@ -149,6 +149,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     suppressStatusOverlay = false,
     onOpenStream,
     allowOpenChatButton = false,
+    onOpenChat,
     workspaceId,
     deviceId,
   } = props;
@@ -740,9 +741,10 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       onOpenAppPicker={() => setAppControlPickerOpen(true)}
       onOpenChat={
         allowOpenChatButton
-          ? () => {
+          ? onOpenChat ??
+            (() => {
               window.dispatchEvent(new CustomEvent('aglit:remote-surface-open-chat'));
-            }
+            })
           : undefined
       }
       onToggleFramesVisible={

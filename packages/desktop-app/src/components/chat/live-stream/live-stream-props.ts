@@ -125,6 +125,8 @@ export interface LiveStreamWindowBaseProps {
   availableVisualStreams?: LiveStream[];
   /** Show the remote surface Chat button; only desktop/terminal surface pages should enable this */
   allowOpenChatButton?: boolean;
+  /** Optional chat action callback for remote surface pages */
+  onOpenChat?: () => void;
 }
 
 // ============================================================================

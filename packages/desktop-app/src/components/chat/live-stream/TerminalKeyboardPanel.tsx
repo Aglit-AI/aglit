@@ -29,6 +29,7 @@ type TerminalKeyboardPanelProps = {
   showTextInputBridge?: boolean;
   mobileLayout?: boolean;
   showOpenChatButton?: boolean;
+  onOpenChat?: () => void;
   onSetStartDirectory?: () => void;
 };
 
@@ -79,6 +80,7 @@ export function TerminalKeyboardPanel({
   showTextInputBridge = true,
   mobileLayout = false,
   showOpenChatButton = false,
+  onOpenChat,
   onSetStartDirectory,
 }: TerminalKeyboardPanelProps) {
   const { t } = useTypedTranslation();
@@ -341,6 +343,10 @@ export function TerminalKeyboardPanel({
             <button
               type="button"
               onClick={() => {
+                if (onOpenChat) {
+                  onOpenChat();
+                  return;
+                }
                 window.dispatchEvent(new CustomEvent('aglit:remote-surface-open-chat'));
               }}
               onMouseDown={event => {

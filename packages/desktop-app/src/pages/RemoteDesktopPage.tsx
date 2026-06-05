@@ -897,6 +897,14 @@ export function RemoteDesktopPage() {
     sessionInitializationAgentId,
   ]);
 
+  const handleToggleChat = useCallback(() => {
+    if (chatPaneOpen) {
+      setChatPaneOpen(false);
+      return;
+    }
+    void handleOpenChat();
+  }, [chatPaneOpen, handleOpenChat]);
+
   useEffect(() => {
     const listener = () => {
       void handleOpenChat();
@@ -1572,7 +1580,8 @@ export function RemoteDesktopPage() {
           allowFrameFallback={activeStreamHasFrames}
           suppressInternalLandscapeRotation={shouldUseSurfaceFrame}
           suppressStatusOverlay={shouldUseSurfaceFrame}
-          allowOpenChatButton={!chatPaneOpen}
+          allowOpenChatButton
+          onOpenChat={handleToggleChat}
           borderless={isMobileEmbed}
           className="h-full w-full rounded-none border-0 bg-transparent shadow-none"
           onOpenStream={handleOpenStream}
@@ -1655,6 +1664,7 @@ export function RemoteDesktopPage() {
     effectiveWorkspaceId,
     explicitAgentId,
     handleChatPaneSessionIdChange,
+    handleToggleChat,
     handleTwoFactorComplete,
     handleOpenStream,
     isMobileEmbed,

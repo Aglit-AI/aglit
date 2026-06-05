@@ -748,6 +748,14 @@ export function RemoteTerminalPage() {
     ensureSession,
   ]);
 
+  const handleToggleChat = useCallback(() => {
+    if (chatPaneOpen) {
+      setChatPaneOpen(false);
+      return;
+    }
+    void handleOpenChat();
+  }, [chatPaneOpen, handleOpenChat]);
+
   useEffect(() => {
     const listener = () => {
       void handleOpenChat();
@@ -847,6 +855,20 @@ export function RemoteTerminalPage() {
               })}
             </div>
           </div>
+          <button
+            type="button"
+            onClick={handleToggleChat}
+            className={`h-9 shrink-0 rounded-md border px-3 text-xs font-semibold outline-none transition focus:ring-2 focus:ring-sky-400/20 ${
+              chatPaneOpen
+                ? 'border-sky-400/80 bg-sky-500/15 text-sky-50'
+                : 'border-slate-700/80 bg-slate-900/90 text-slate-200 hover:border-slate-500 hover:bg-slate-800'
+            }`}
+            aria-pressed={chatPaneOpen}
+            aria-label={chatPaneOpen ? 'Close chat' : 'Open chat'}
+            title={chatPaneOpen ? 'Close chat' : 'Open chat'}
+          >
+            Chat
+          </button>
         </div>
       ) : null}
       <InteractiveTerminal
@@ -867,7 +889,8 @@ export function RemoteTerminalPage() {
         forceTextInputBridge={isMobileEmbed}
         showTextInputBridge={!isMobileEmbed}
         mobileEmbedMode={isMobileEmbed}
-        showOpenChatButton={!chatPaneOpen}
+        showOpenChatButton
+        onOpenChat={handleToggleChat}
         onSetStartDirectory={handleSetStartDirectory}
         className="h-full rounded-none border-0 bg-transparent p-0 shadow-none"
         metadata={{

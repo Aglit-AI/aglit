@@ -43,6 +43,7 @@ interface InteractiveTerminalProps {
   showTextInputBridge?: boolean;
   mobileEmbedMode?: boolean;
   showOpenChatButton?: boolean;
+  onOpenChat?: () => void;
   onSetStartDirectory?: (sendInput: (data: string) => void) => void;
   selectedSession?: TerminalSessionDescriptor | null;
   onSessionChange?: (session: TerminalSessionDescriptor | null) => void;
@@ -74,6 +75,7 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
   showTextInputBridge = true,
   mobileEmbedMode = false,
   showOpenChatButton = false,
+  onOpenChat,
   onSetStartDirectory,
   selectedSession,
   onSessionChange,
@@ -259,6 +261,7 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
                 showTextInputBridge={showTextInputBridge}
                 mobileLayout={mobileEmbedMode}
                 showOpenChatButton={showOpenChatButton}
+                onOpenChat={onOpenChat}
                 onSetStartDirectory={
                   onSetStartDirectory
                     ? () => onSetStartDirectory(terminalState.sendInput)
@@ -352,6 +355,7 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
             showTextInputBridge={showTextInputBridge}
             mobileLayout={mobileEmbedMode}
             showOpenChatButton={showOpenChatButton}
+            onOpenChat={onOpenChat}
             onSetStartDirectory={
               onSetStartDirectory ? () => onSetStartDirectory(terminalState.sendInput) : undefined
             }

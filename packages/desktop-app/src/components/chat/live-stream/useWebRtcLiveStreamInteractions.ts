@@ -1295,15 +1295,95 @@ export const useWebRtcLiveStreamInteractions = ({
   const handlePointerUp = useCallback(
     (event: PointerEvent<HTMLDivElement>) => {
       if (event.pointerType === 'touch') {
-        pointerDragStartRef.current = null;
-        pointerDragStartClientRef.current = null;
-        pointerMouseButtonDownRef.current = false;
-        pointerDragLastTargetRef.current = null;
-        pointerDragMovedRef.current = false;
-        if (pointerCaptureRef.current === event.pointerId) {
-          pointerCaptureRef.current = null;
-          event.currentTarget.releasePointerCapture?.(event.pointerId);
+        const cleanupTouchPointer = () => {
+          pointerDragStartRef.current = null;
+          pointerDragStartClientRef.current = null;
+          pointerMouseButtonDownRef.current = false;
+          pointerDragLastTargetRef.current = null;
+          pointerDragMovedRef.current = false;
+          if (pointerCaptureRef.current === event.pointerId) {
+            pointerCaptureRef.current = null;
+            event.currentTarget.releasePointerCapture?.(event.pointerId);
+          }
+        };
+        const activeGesture = activeTouchGestureRef.current;
+        if (activeGesture?.kind === 'two-finger') {
+          cleanupTouchPointer();
+          return;
         }
+        if (touchDragHoldTimerRef.current != null) {
+          window.clearTimeout(touchDragHoldTimerRef.current);
+          touchDragHoldTimerRef.current = null;
+        }
+        const coords = convertToVideoCoordinates(event.clientX, event.clientY);
+        const { target, coordinateSystem } = resolveInteractionPoints(coords);
+        const activeTouchDrag = touchDragStartRef.current;
+        if (activeTouchDrag?.active) {
+          if (target && interaction.isReady) {
+            suppressNextClickRef.current = true;
+            window.setTimeout(() => {
+              suppressNextClickRef.current = false;
+            }, 350);
+            void interaction.mouseUp({
+              x: target.x,
+              y: target.y,
+              clickType: 'left',
+              coordinateSystem,
+            });
+          }
+          updateLocalCursorOverlay(event.clientX, event.clientY, {
+            visible: true,
+            pressed: false,
+          });
+          activeTouchGestureRef.current = null;
+          touchDragStartRef.current = null;
+          cleanupTouchPointer();
+          event.preventDefault();
+          return;
+        }
+        const clientStart = pointerDragStartClientRef.current;
+        const clientMoved =
+          clientStart?.pointerId === event.pointerId
+            ? Math.hypot(event.clientX - clientStart.x, event.clientY - clientStart.y) >
+              TOUCH_DRAG_THRESHOLD_PX
+            : false;
+        const shouldSendTouchClick =
+          isInteractive &&
+          interaction.isReady &&
+          target &&
+          !clientMoved &&
+          !pointerDragMovedRef.current &&
+          (activeGesture == null || (activeGesture.kind === 'tap' && !activeGesture.moved));
+        if (shouldSendTouchClick && target) {
+          const clickType = getTouchClickType();
+          suppressNextClickRef.current = true;
+          window.setTimeout(() => {
+            suppressNextClickRef.current = false;
+          }, 350);
+          updateLocalCursorOverlay(event.clientX, event.clientY, {
+            visible: true,
+            pressed: true,
+            pulse: true,
+          });
+          if (releaseCursorPressTimerRef.current != null) {
+            window.clearTimeout(releaseCursorPressTimerRef.current);
+          }
+          releaseCursorPressTimerRef.current = window.setTimeout(() => {
+            setLocalCursorOverlay(prev => (prev.pressed ? { ...prev, pressed: false } : prev));
+          }, 120);
+          void interaction.click({
+            x: target.x,
+            y: target.y,
+            clickType,
+            reason: clickType === 'right' ? 'User trackpad right tap' : 'User touch tap',
+            coordinateSystem,
+          });
+          event.preventDefault();
+        }
+        activeTouchGestureRef.current = null;
+        touchDragStartRef.current = null;
+        pointerDragStartRef.current = null;
+        cleanupTouchPointer();
         return;
       }
       const coords = convertToVideoCoordinates(event.clientX, event.clientY);
@@ -1470,6 +1550,7 @@ export const useWebRtcLiveStreamInteractions = ({
     },
     [
       convertToVideoCoordinates,
+      getTouchClickType,
       interaction,
       isInteractive,
       resolveInteractionPoints,
