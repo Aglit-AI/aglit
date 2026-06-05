@@ -66,6 +66,7 @@ import { ENABLE_VOICE_SERVER_LOOP } from '../../../utils/debugFlags';
 import { detectMobileEmbed } from '../../../utils/mobileEmbed';
 import {
   isRemoteScopedLocation,
+  readPreferredRemoteChatDesktopSnapshot,
   readPreferredRemoteChatTerminalSession,
 } from '../../../utils/remoteScopedNavigation';
 import { requireTouchId, shouldRequireTouchId } from '../../../utils/touchId';
@@ -4933,6 +4934,21 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         : null,
     [preferTerminalStreamOpen, sessionForTimeline.id, sessionId, sessionIdForStreams]
   );
+  const preferredTransitionDesktopStream = useMemo(
+    () =>
+      isPublicLayout && !preferTerminalStreamOpen
+        ? readPreferredRemoteChatDesktopSnapshot(
+            sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? null
+          )
+        : null,
+    [
+      isPublicLayout,
+      preferTerminalStreamOpen,
+      sessionForTimeline.id,
+      sessionId,
+      sessionIdForStreams,
+    ]
+  );
 
   const {
     activeStreamId,
@@ -4957,6 +4973,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     orderedStreams,
     visualStreams,
     desktopStream,
+    preferredTransitionDesktopStream,
     sessionIdForStreams,
     timelineSessionId: sessionForTimeline.id,
     getStreamFromStore,

@@ -741,27 +741,33 @@ true;
           console.log('[auth] Recovered cookie-backed session transfer for native requests');
           return true;
         };
-        const canRestoreCookieBackedSession = Boolean(publicSessionIdRef.current);
-
         const storedProviderUsesOAuthRefresh =
           storedProvider === 'google' ||
           storedProvider === 'apple' ||
           storedProvider === 'facebook' ||
           storedProvider === 'x';
-        if (storedRefreshToken && storedProvider === 'email') {
-          refreshTokenRef.current = null;
-          await SecureStore.deleteItemAsync(refreshTokenStorageKey);
-        }
-        if (
-          storedRefreshToken &&
-          storedProviderUsesOAuthRefresh &&
-          !canRestoreCookieBackedSession
-        ) {
+        const canRestoreWithStoredRefreshToken = Boolean(
+          storedRefreshToken && storedProviderUsesOAuthRefresh
+        );
+        const restoreWithStoredRefreshToken = async (): Promise<boolean> => {
+          if (!storedRefreshToken || !storedProviderUsesOAuthRefresh) {
+            return false;
+          }
           refreshTokenRef.current = storedRefreshToken;
           setHasSession(true);
           setAuthError(null);
           setIsRestoringSession(true);
           await refreshAccessToken();
+          return true;
+        };
+        const canRestoreCookieBackedSession = Boolean(publicSessionIdRef.current);
+
+        if (storedRefreshToken && storedProvider === 'email') {
+          refreshTokenRef.current = null;
+          await SecureStore.deleteItemAsync(refreshTokenStorageKey);
+        }
+        if (canRestoreWithStoredRefreshToken && !canRestoreCookieBackedSession) {
+          await restoreWithStoredRefreshToken();
         } else if (canRestoreCookieBackedSession) {
           const publicApiClient = createMobilePublicApiClient(apiBaseUrl);
           const sessionId = publicSessionIdRef.current;
@@ -795,6 +801,12 @@ true;
                 csrfTokenRef.current = null;
                 await SecureStore.deleteItemAsync('aglit_public_session_id');
                 await SecureStore.deleteItemAsync(csrfTokenStorageKey);
+                if (await restoreWithStoredRefreshToken()) {
+                  console.warn(
+                    `[auth] Stored cookie-backed session was rejected by /users/me (${response.status}); refreshed OAuth session instead`
+                  );
+                  return;
+                }
                 markPublicAuthInactive(`stored_cookie_rejected:${response.status}`);
                 return;
               }
