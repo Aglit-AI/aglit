@@ -6,12 +6,13 @@ import type { LiveStream } from '@aglit-ai/types';
 
 import { type InitSessionParams, runtimeAPI } from '../api/runtime-api';
 import { CompanyEmailLoginDialog } from '../components/CompanyEmailLoginDialog';
+import { ChatDialog } from '../components/chat/dialog/ChatDialog';
 import { snapshotToLiveStreamEvent } from '../components/chat/dialog/chatDialogStateLiveStreams';
 import { ROOT_AGENT_ID } from '../components/chat/dialog/types';
 import { WebRTCLiveStreamWindow } from '../components/chat/live-stream/WebRTCLiveStreamWindow';
 import { RemoteMobileSurfaceFrame } from '../components/remote/RemoteMobileSurfaceFrame';
 import { RemoteSurfaceStatusScreen } from '../components/remote/RemoteSurfaceStatusScreen';
-import { REMOTE_API_PREFIX } from '../config/api';
+import { REMOTE_API_PREFIX, buildRemoteAccessViewPath } from '../config/api';
 import { applyRemoteRuntimeWindowState } from '../config/remote-runtime';
 import { useRemoteSurfaceAuthGate } from '../hooks/useRemoteSurfaceAuthGate';
 import { RemoteTwoFactorPage } from '../pages/RemoteTwoFactorPage';
@@ -215,7 +216,6 @@ export function RemoteDesktopPage() {
   const querySessionId = readRemoteSurfaceQueryParam('sessionId');
   const queryAgentId = readRemoteSurfaceQueryParam('agentId');
   const replaceRoute = useRemoteRouteStore(state => state.replaceRoute);
-  const pushRoute = useRemoteRouteStore(state => state.pushRoute);
   const remoteResolvedContext = useRemoteResolvedContextStore(state => state.activeContext);
   const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
   const remoteScopeDeviceId = useRemoteScopeStore(state => state.deviceId);
@@ -224,6 +224,8 @@ export function RemoteDesktopPage() {
   const [starting, setStarting] = useState(false);
   const [startPhase, setStartPhase] = useState<string | null>(null);
   const [startElapsedMs, setStartElapsedMs] = useState<number | null>(null);
+  const [chatPaneOpen, setChatPaneOpen] = useState(false);
+  const [chatPaneSessionId, setChatPaneSessionId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [viewportSize, setViewportSize] = useState(() => ({
     width: typeof window === 'undefined' ? MIN_DESKTOP_STREAM_VIEWPORT_WIDTH : window.innerWidth,
@@ -811,23 +813,28 @@ export function RemoteDesktopPage() {
     setPreferredRemoteChatDesktopSnapshot(chatSessionId, activeStream);
     setPreferredRemoteChatSurface(chatSessionId, 'desktop');
     const chatAgentId = explicitAgentId ?? sessionInitializationAgentId ?? ROOT_AGENT_ID;
-    pushRoute({
-      view: 'chat',
-      sessionId: chatSessionId,
-      agentId: effectiveWorkspaceId && chatAgentId === ROOT_AGENT_ID ? null : chatAgentId,
-      sessionInitAgentId: chatAgentId,
-      ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
-    });
+    setChatPaneSessionId(chatSessionId);
+    setChatPaneOpen(true);
+    if (effectiveDeviceId && effectiveWorkspaceId && typeof window !== 'undefined') {
+      const chatPath = buildRemoteAccessViewPath(effectiveDeviceId, effectiveWorkspaceId, {
+        page: 'chat',
+        sessionId: chatSessionId,
+      });
+      const nextParams = new URLSearchParams(window.location.search);
+      nextParams.delete('remoteLaunched');
+      const nextUrl = nextParams.toString() ? `${chatPath}?${nextParams.toString()}` : chatPath;
+      window.history.pushState({}, '', nextUrl);
+    }
     notifyRemoteChatSessionChanged(
       chatSessionId,
       effectiveWorkspaceId && chatAgentId === ROOT_AGENT_ID ? null : chatAgentId
     );
   }, [
+    effectiveDeviceId,
     effectiveWorkspaceId,
     activeStream,
     ensureChatSession,
     explicitAgentId,
-    pushRoute,
     sessionInitializationAgentId,
   ]);
 
@@ -1492,7 +1499,7 @@ export function RemoteDesktopPage() {
     }
 
     if (activeStream) {
-      return (
+      const streamPane = (
         <WebRTCLiveStreamWindow
           event={activeStream}
           variant="full"
@@ -1506,11 +1513,60 @@ export function RemoteDesktopPage() {
           allowFrameFallback={!shouldUseSurfaceFrame && activeStreamHasFrames}
           suppressInternalLandscapeRotation={shouldUseSurfaceFrame}
           suppressStatusOverlay={shouldUseSurfaceFrame}
-          allowOpenChatButton
+          allowOpenChatButton={!chatPaneOpen}
           borderless={isMobileEmbed}
           className="h-full w-full rounded-none border-0 bg-transparent shadow-none"
           onOpenStream={handleOpenStream}
         />
+      );
+
+      if (!chatPaneOpen || !chatPaneSessionId) {
+        return streamPane;
+      }
+
+      const chatAgentId = explicitAgentId ?? sessionInitializationAgentId ?? ROOT_AGENT_ID;
+      return (
+        <div className="flex h-full min-h-0 w-full overflow-hidden bg-slate-950">
+          <section className="min-w-0 flex-1 overflow-hidden">{streamPane}</section>
+          <aside className="flex h-full min-h-0 w-[min(420px,38vw)] min-w-[340px] flex-none overflow-hidden border-l border-slate-800/70 bg-slate-950">
+            <ChatDialog
+              isOpen={true}
+              onClose={() => setChatPaneOpen(false)}
+              agentId={chatAgentId}
+              sessionId={chatPaneSessionId}
+              workspaceId={effectiveWorkspaceId}
+              deviceId={effectiveDeviceId}
+              publicStreamSessionId={sessionId}
+              initialActiveStreamId={activeStream.streamId}
+              streamPreferencesOverride={{
+                browser: false,
+                app: false,
+                desktop: false,
+                terminal: false,
+              }}
+              allowPublicStreamChatButton={false}
+              suppressPublicStreamPane
+              publicChatPaneOpen={true}
+              allowSessionActions={true}
+              useOverlayChrome={false}
+              useCardChrome={false}
+              containerClassName="flex h-full min-h-0 flex-1 bg-transparent"
+              layout="public"
+              allowAgentNavigation={false}
+              headerVariant="publicChat"
+              suppressHeaderBorder={isMobileEmbed}
+              onBack={() => setChatPaneOpen(false)}
+              sessionContext={REMOTE_DESKTOP_SESSION_CONTEXT}
+              sessionApiConfig={{
+                buildInitSessionPath: targetAgentId => (targetAgentId ? '/chats/init' : null),
+                buildStopChatPath: targetSessionId =>
+                  `/chats/${encodeURIComponent(targetSessionId)}/stop`,
+              }}
+              voiceInputModeOverride="voice"
+              allowAppCapture={true}
+            />
+          </aside>
+        </div>
       );
     }
 
@@ -1527,19 +1583,26 @@ export function RemoteDesktopPage() {
   }, [
     activeStream,
     activeStreamHasFrames,
+    chatPaneOpen,
+    chatPaneSessionId,
     desktopStreamViewportLargeEnough,
     error,
+    effectiveDeviceId,
     effectiveAuthError,
     effectiveAuthReady,
     effectiveAuthStatus,
     effectiveRequiresEmail,
     effectiveRequiresTwoFactor,
+    effectiveWorkspaceId,
+    explicitAgentId,
     handleTwoFactorComplete,
     handleOpenStream,
     isMobileEmbed,
     mobileAuthReady,
     mobileBridgeReady,
     refreshAuthGate,
+    sessionId,
+    sessionInitializationAgentId,
     shouldUseSurfaceFrame,
     startStream,
     starting,

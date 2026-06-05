@@ -152,6 +152,11 @@ export type ChatDialogProps = {
    */
   allowPublicStreamChatButton?: boolean;
   /**
+   * Render only the chat UI even when using public chrome. Dedicated desktop
+   * and terminal pages use this to keep their existing stream host mounted.
+   */
+  suppressPublicStreamPane?: boolean;
+  /**
    * Opens the shared remote chat dialog with a remote surface already selected.
    * This is used by `/computer` and `/terminal` compatibility routes so those
    * routes do not maintain separate stream page implementations.

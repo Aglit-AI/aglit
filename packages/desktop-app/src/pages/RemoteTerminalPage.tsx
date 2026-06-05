@@ -5,6 +5,7 @@ import { ChevronDown } from 'lucide-react';
 
 import { type InitSessionParams, runtimeAPI } from '../api/runtime-api';
 import { CompanyEmailLoginDialog } from '../components/CompanyEmailLoginDialog';
+import { ChatDialog } from '../components/chat/dialog/ChatDialog';
 import { ROOT_AGENT_ID } from '../components/chat/dialog/types';
 import { RemoteMobileSurfaceFrame } from '../components/remote/RemoteMobileSurfaceFrame';
 import { RemoteSurfaceStatusScreen } from '../components/remote/RemoteSurfaceStatusScreen';
@@ -12,7 +13,7 @@ import {
   InteractiveTerminal,
   type TerminalSessionDescriptor,
 } from '../components/terminal/InteractiveTerminal';
-import { REMOTE_API_PREFIX } from '../config/api';
+import { REMOTE_API_PREFIX, buildRemoteAccessViewPath } from '../config/api';
 import { applyRemoteRuntimeWindowState } from '../config/remote-runtime';
 import { useRemoteSurfaceAuthGate } from '../hooks/useRemoteSurfaceAuthGate';
 import { executeTool } from '../hooks/useToolsAPI';
@@ -195,7 +196,6 @@ export function RemoteTerminalPage() {
   const querySessionId = readRemoteSurfaceQueryParam('sessionId');
   const queryAgentId = readRemoteSurfaceQueryParam('agentId');
   const replaceRoute = useRemoteRouteStore(state => state.replaceRoute);
-  const pushRoute = useRemoteRouteStore(state => state.pushRoute);
   const remoteResolvedContext = useRemoteResolvedContextStore(state => state.activeContext);
   const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
   const remoteScopeDeviceId = useRemoteScopeStore(state => state.deviceId);
@@ -226,6 +226,9 @@ export function RemoteTerminalPage() {
   const [sessionId, setSessionId] = useState<string | null>(
     canonicalRemoteDeviceSurface ? querySessionId : routeSessionId
   );
+  const [chatPaneOpen, setChatPaneOpen] = useState(false);
+  const [chatPaneSessionId, setChatPaneSessionId] = useState<string | null>(null);
+  const [chatPaneAgentId, setChatPaneAgentId] = useState<string | null>(null);
   const [activeTerminalSession, setActiveTerminalSession] =
     useState<TerminalSessionDescriptor | null>(null);
   const liveSessionStreamMap = useLiveStreamStore(state =>
@@ -731,13 +734,19 @@ export function RemoteTerminalPage() {
         : await ensureSession();
     setPreferredRemoteChatSurface(ensured.sessionId, 'terminal');
     setPreferredRemoteChatTerminalSession(ensured.sessionId, activeTerminalSession);
-    pushRoute({
-      view: 'chat',
-      sessionId: ensured.sessionId,
-      agentId: effectiveWorkspaceId && ensured.agentId === ROOT_AGENT_ID ? null : ensured.agentId,
-      sessionInitAgentId: ensured.agentId,
-      ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
-    });
+    setChatPaneSessionId(ensured.sessionId);
+    setChatPaneAgentId(ensured.agentId);
+    setChatPaneOpen(true);
+    if (effectiveDeviceId && effectiveWorkspaceId && typeof window !== 'undefined') {
+      const chatPath = buildRemoteAccessViewPath(effectiveDeviceId, effectiveWorkspaceId, {
+        page: 'chat',
+        sessionId: ensured.sessionId,
+      });
+      const nextParams = new URLSearchParams(window.location.search);
+      nextParams.delete('remoteLaunched');
+      const nextUrl = nextParams.toString() ? `${chatPath}?${nextParams.toString()}` : chatPath;
+      window.history.pushState({}, '', nextUrl);
+    }
     notifyRemoteChatSessionChanged(
       ensured.sessionId,
       effectiveWorkspaceId && ensured.agentId === ROOT_AGENT_ID ? null : ensured.agentId
@@ -745,10 +754,10 @@ export function RemoteTerminalPage() {
   }, [
     activeTerminalSession?.agentId,
     activeTerminalSession?.sessionId,
+    effectiveDeviceId,
     effectiveWorkspaceId,
     ensureRemoteBrowserSession,
     ensureSession,
-    pushRoute,
   ]);
 
   useEffect(() => {
@@ -862,7 +871,7 @@ export function RemoteTerminalPage() {
         forceTextInputBridge={isMobileEmbed}
         showTextInputBridge={!isMobileEmbed}
         mobileEmbedMode={isMobileEmbed}
-        showOpenChatButton
+        showOpenChatButton={!chatPaneOpen}
         onSetStartDirectory={handleSetStartDirectory}
         className="h-full rounded-none border-0 bg-transparent p-0 shadow-none"
         metadata={{
@@ -874,13 +883,59 @@ export function RemoteTerminalPage() {
     </div>
   );
 
+  const body =
+    chatPaneOpen && chatPaneSessionId ? (
+      <div className="flex h-full min-h-0 w-full overflow-hidden bg-slate-950">
+        <section className="min-w-0 flex-1 overflow-hidden">{terminalSurface}</section>
+        <aside className="flex h-full min-h-0 w-[min(420px,38vw)] min-w-[340px] flex-none overflow-hidden border-l border-slate-800/70 bg-slate-950">
+          <ChatDialog
+            isOpen={true}
+            onClose={() => setChatPaneOpen(false)}
+            agentId={chatPaneAgentId ?? resolvedTerminalAgentId ?? ROOT_AGENT_ID}
+            sessionId={chatPaneSessionId}
+            workspaceId={effectiveWorkspaceId}
+            deviceId={effectiveDeviceId}
+            publicStreamSessionId={sessionId}
+            streamPreferencesOverride={{
+              browser: false,
+              app: false,
+              desktop: false,
+              terminal: false,
+            }}
+            allowPublicStreamChatButton={false}
+            suppressPublicStreamPane
+            publicChatPaneOpen={true}
+            allowSessionActions={true}
+            useOverlayChrome={false}
+            useCardChrome={false}
+            containerClassName="flex h-full min-h-0 flex-1 bg-transparent"
+            layout="public"
+            allowAgentNavigation={false}
+            headerVariant="publicChat"
+            suppressHeaderBorder={isMobileEmbed}
+            onBack={() => setChatPaneOpen(false)}
+            sessionContext={REMOTE_TERMINAL_SESSION_CONTEXT}
+            sessionApiConfig={{
+              buildInitSessionPath: targetAgentId => (targetAgentId ? '/chats/init' : null),
+              buildStopChatPath: targetSessionId =>
+                `/chats/${encodeURIComponent(targetSessionId)}/stop`,
+            }}
+            voiceInputModeOverride="voice"
+            allowAppCapture={true}
+          />
+        </aside>
+      </div>
+    ) : (
+      terminalSurface
+    );
+
   if (isMobileEmbed) {
     return (
       <RemoteMobileSurfaceFrame rotateOnSmallScreen={false} showBack>
-        {terminalSurface}
+        {body}
       </RemoteMobileSurfaceFrame>
     );
   }
 
-  return <div className="absolute inset-0 overflow-hidden bg-slate-950">{terminalSurface}</div>;
+  return <div className="absolute inset-0 overflow-hidden bg-slate-950">{body}</div>;
 }

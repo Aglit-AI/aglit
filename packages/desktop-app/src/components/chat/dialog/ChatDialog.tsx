@@ -548,6 +548,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     wakeWords: wakeWordsProp,
     onModeChange,
     initialActiveStreamId = null,
+    suppressPublicStreamPane = false,
     voiceInputModeOverride,
     allowAppCapture,
     allowCameraCapture,
@@ -633,7 +634,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     [agentId, routeSessionId, workspaceId]
   );
   const enableInlineRemoteStreamLayout =
-    isPublicLayout && (!isRemoteScopedPublicLayout || isRemoteScopedWorkspaceChatSurface);
+    isPublicLayout &&
+    !suppressPublicStreamPane &&
+    (!isRemoteScopedPublicLayout || isRemoteScopedWorkspaceChatSurface);
   const isSplitLayoutEnabled = windowed || enableInlineRemoteStreamLayout;
   const isMobileEmbeddedPublicChat = isPublicLayout && detectMobileEmbed();
   const isMobileLandscapeViewport = useCallback(() => {
