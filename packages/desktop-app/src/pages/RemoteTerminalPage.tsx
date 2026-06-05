@@ -13,7 +13,7 @@ import {
   InteractiveTerminal,
   type TerminalSessionDescriptor,
 } from '../components/terminal/InteractiveTerminal';
-import { REMOTE_API_PREFIX, buildRemoteAccessViewPath } from '../config/api';
+import { REMOTE_API_PREFIX } from '../config/api';
 import { applyRemoteRuntimeWindowState } from '../config/remote-runtime';
 import { useRemoteSurfaceAuthGate } from '../hooks/useRemoteSurfaceAuthGate';
 import { executeTool } from '../hooks/useToolsAPI';
@@ -737,16 +737,6 @@ export function RemoteTerminalPage() {
     setChatPaneSessionId(ensured.sessionId);
     setChatPaneAgentId(ensured.agentId);
     setChatPaneOpen(true);
-    if (effectiveDeviceId && effectiveWorkspaceId && typeof window !== 'undefined') {
-      const chatPath = buildRemoteAccessViewPath(effectiveDeviceId, effectiveWorkspaceId, {
-        page: 'chat',
-        sessionId: ensured.sessionId,
-      });
-      const nextParams = new URLSearchParams(window.location.search);
-      nextParams.delete('remoteLaunched');
-      const nextUrl = nextParams.toString() ? `${chatPath}?${nextParams.toString()}` : chatPath;
-      window.history.pushState({}, '', nextUrl);
-    }
     notifyRemoteChatSessionChanged(
       ensured.sessionId,
       effectiveWorkspaceId && ensured.agentId === ROOT_AGENT_ID ? null : ensured.agentId
@@ -754,7 +744,6 @@ export function RemoteTerminalPage() {
   }, [
     activeTerminalSession?.agentId,
     activeTerminalSession?.sessionId,
-    effectiveDeviceId,
     effectiveWorkspaceId,
     ensureRemoteBrowserSession,
     ensureSession,

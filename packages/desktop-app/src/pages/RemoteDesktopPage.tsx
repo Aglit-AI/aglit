@@ -12,7 +12,7 @@ import { ROOT_AGENT_ID } from '../components/chat/dialog/types';
 import { WebRTCLiveStreamWindow } from '../components/chat/live-stream/WebRTCLiveStreamWindow';
 import { RemoteMobileSurfaceFrame } from '../components/remote/RemoteMobileSurfaceFrame';
 import { RemoteSurfaceStatusScreen } from '../components/remote/RemoteSurfaceStatusScreen';
-import { REMOTE_API_PREFIX, buildRemoteAccessViewPath } from '../config/api';
+import { REMOTE_API_PREFIX } from '../config/api';
 import { applyRemoteRuntimeWindowState } from '../config/remote-runtime';
 import { useRemoteSurfaceAuthGate } from '../hooks/useRemoteSurfaceAuthGate';
 import { RemoteTwoFactorPage } from '../pages/RemoteTwoFactorPage';
@@ -815,22 +815,11 @@ export function RemoteDesktopPage() {
     const chatAgentId = explicitAgentId ?? sessionInitializationAgentId ?? ROOT_AGENT_ID;
     setChatPaneSessionId(chatSessionId);
     setChatPaneOpen(true);
-    if (effectiveDeviceId && effectiveWorkspaceId && typeof window !== 'undefined') {
-      const chatPath = buildRemoteAccessViewPath(effectiveDeviceId, effectiveWorkspaceId, {
-        page: 'chat',
-        sessionId: chatSessionId,
-      });
-      const nextParams = new URLSearchParams(window.location.search);
-      nextParams.delete('remoteLaunched');
-      const nextUrl = nextParams.toString() ? `${chatPath}?${nextParams.toString()}` : chatPath;
-      window.history.pushState({}, '', nextUrl);
-    }
     notifyRemoteChatSessionChanged(
       chatSessionId,
       effectiveWorkspaceId && chatAgentId === ROOT_AGENT_ID ? null : chatAgentId
     );
   }, [
-    effectiveDeviceId,
     effectiveWorkspaceId,
     activeStream,
     ensureChatSession,
