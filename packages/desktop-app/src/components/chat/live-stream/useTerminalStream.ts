@@ -3,11 +3,19 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RuntimeApiEndpoint } from '@aglit-ai/types';
 
 import {
+  getApiUrl,
   getRemoteDeviceId,
   getRemoteWorkspaceIdFromLocation,
+  getPublicChatAuthSessionId,
+  getPublicRuntimeApiKey,
+  getPublicChatSessionOwnerToken,
+  getRemoteSessionClientId,
+  getRemoteSessionToken,
+  getRemoteUserAuthHeaders,
   isRemoteChatPagePath,
+  isRemoteUserChat,
 } from '../../../config/api';
-import { runtimeAPI } from '../../../api/runtime-api';
+import { runtimeAPI, type RuntimeEncryptedPayloadEnvelope } from '../../../api/runtime-api';
 import { buildRemoteWorkspaceAuthQuery } from '../../../utils/remoteWorkspaceAuthParams';
 import { ENABLE_SESSION_DEBUG_LOGS } from '../../../utils/debugFlags';
 import { appendTerminalChunk, capTerminalContentForVariant } from './terminalContentLimits';
@@ -337,8 +345,10 @@ export function useTerminalStream({
         });
       }
 
-      // Build SSE path
-      const baseUrl = `/terminal/sessions/${encodeURIComponent(resolvedTerminalSessionId)}/stream`;
+      // Build SSE URL
+      const baseUrl = getApiUrl(
+        `/terminal/sessions/${encodeURIComponent(resolvedTerminalSessionId)}/stream`
+      );
       const query = new URLSearchParams();
       const remoteTerminalQuery = buildRemoteTerminalQuery(sessionId, resolvedAgentId);
       for (const [key, value] of Object.entries(remoteTerminalQuery)) {
@@ -362,14 +372,148 @@ export function useTerminalStream({
 
       const connect = async () => {
         try {
-          await runtimeAPI.openEventStream({
-            path: url,
+          const headers: Record<string, string> = {
+            Accept: 'text/event-stream',
+            ...getRemoteUserAuthHeaders(),
+          };
+          if (isPublicRemoteTerminalSurface()) {
+            const publicRuntimeApiKey = getPublicRuntimeApiKey();
+            if (publicRuntimeApiKey && !getPublicChatAuthSessionId() && !headers['x-api-key']) {
+              headers['x-api-key'] = publicRuntimeApiKey;
+            }
+            const ownerToken = getPublicChatSessionOwnerToken(sessionId);
+            if (ownerToken && !headers['x-aglit-session-owner']) {
+              headers['x-aglit-session-owner'] = ownerToken;
+            }
+          }
+          const remoteSessionToken = getRemoteSessionToken();
+          if (remoteSessionToken) {
+            headers['X-Aglit-Remote-Session'] = remoteSessionToken;
+          }
+          const shouldSign = isRemoteUserChat();
+          const clientInstanceId = getRemoteSessionClientId();
+          if (clientInstanceId) {
+            headers['X-Aglit-Client-Instance'] = clientInstanceId;
+          }
+          let requestBody: unknown = {};
+          if (shouldSign) {
+            try {
+              requestBody = await runtimeAPI.encryptSecurityPayload({});
+              const signingHeaders = await runtimeAPI.getSecuritySigningHeaders(requestBody);
+              if (signingHeaders) {
+                headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
+                headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
+              }
+              headers['X-Aglit-Encrypted'] = '1';
+            } catch (signingError) {
+              console.warn(
+                '[useTerminalStream] Failed to prepare signed SSE request:',
+                signingError
+              );
+              if (typeof window !== 'undefined') {
+                window.dispatchEvent(
+                  new CustomEvent('remoteSessionAuthRequired', {
+                    detail: { source: 'terminal-stream', reason: 'request_encryption_failed' },
+                  })
+                );
+              }
+              throw signingError instanceof Error
+                ? signingError
+                : new Error('Failed to prepare terminal stream request');
+            }
+          }
+          headers['Content-Type'] = 'application/json';
+
+          const remoteSessionAesKeyBase64 = shouldSign
+            ? await runtimeAPI.tryGetSecurityDerivedAesKeyBase64()
+            : null;
+
+          const response = await fetch(url, {
             method: 'POST',
-            body: {},
-            sessionId,
+            headers,
+            body: JSON.stringify(requestBody),
+            credentials: 'include',
             signal: controller.signal,
-            source: 'terminal-stream',
-            onEvent: async (parsed: any) => {
+          });
+
+          if (!response.ok || !response.body) {
+            if (response.status === 404) {
+              receivedTerminalEnd = true;
+              setStatus('ended');
+            }
+            throw new Error(`SSE connection failed (${response.status})`);
+          }
+
+          reconnectAttemptRef.current = 0;
+
+          const encryptedStream = response.headers.get('x-aglit-encrypted') === '1';
+          const reader = response.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+
+          const processSegment = async (segment: string) => {
+            const dataLines = segment
+              .split('\n')
+              .filter(line => line.startsWith('data:'))
+              .map(line => line.slice(5).trimStart());
+            if (dataLines.length === 0) {
+              return;
+            }
+            const raw = dataLines.join('\n');
+            if (!raw) {
+              return;
+            }
+
+            try {
+              let parsed: any = JSON.parse(raw);
+              if (encryptedStream) {
+                if (!runtimeAPI.isSecurityEncryptedEnvelope(parsed)) {
+                  console.warn('[useTerminalStream] Expected encrypted SSE payload');
+                  return;
+                }
+                try {
+                  parsed = await runtimeAPI.decryptSecurityPayloadWithAesKeyBase64(
+                    parsed as RuntimeEncryptedPayloadEnvelope,
+                    remoteSessionAesKeyBase64
+                  );
+                } catch (decryptError) {
+                  console.warn(
+                    '[useTerminalStream] Decryption failed, triggering re-auth:',
+                    decryptError
+                  );
+                  if (typeof window !== 'undefined') {
+                    window.dispatchEvent(
+                      new CustomEvent('remoteSessionAuthRequired', {
+                        detail: { source: 'terminal-stream', reason: 'no_encryption_key' },
+                      })
+                    );
+                  }
+                  controller.abort();
+                  return;
+                }
+              } else if (runtimeAPI.isSecurityEncryptedEnvelope(parsed)) {
+                try {
+                  parsed = await runtimeAPI.decryptSecurityPayloadWithAesKeyBase64(
+                    parsed as RuntimeEncryptedPayloadEnvelope,
+                    remoteSessionAesKeyBase64
+                  );
+                } catch (decryptError) {
+                  console.warn(
+                    '[useTerminalStream] Decryption failed, triggering re-auth:',
+                    decryptError
+                  );
+                  if (typeof window !== 'undefined') {
+                    window.dispatchEvent(
+                      new CustomEvent('remoteSessionAuthRequired', {
+                        detail: { source: 'terminal-stream', reason: 'no_encryption_key' },
+                      })
+                    );
+                  }
+                  controller.abort();
+                  return;
+                }
+              }
+
               if (!parsed || typeof parsed !== 'object') {
                 console.warn('[useTerminalStream] Ignoring non-object SSE payload');
                 return;
@@ -477,17 +621,34 @@ export function useTerminalStream({
                   }
                 }
               }
-            },
-          });
+            } catch (error) {
+              console.warn('[useTerminalStream] Failed to parse SSE message:', error);
+            }
+          };
+
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) {
+              break;
+            }
+            buffer += decoder.decode(value, { stream: true });
+            const segments = buffer.split(/\r?\n\r?\n/);
+            buffer = segments.pop() || '';
+            for (const segment of segments) {
+              if (!segment.trim()) {
+                continue;
+              }
+              await processSegment(segment);
+            }
+          }
+
+          if (buffer.trim().length > 0) {
+            await processSegment(buffer);
+          }
         } catch (error) {
           if ((error as any)?.name !== 'AbortError') {
-            if ((error as any)?.status === 404) {
-              receivedTerminalEnd = true;
-              setStatus('ended');
-            } else {
-              console.warn('[useTerminalStream] SSE error:', error);
-              setStatus('error');
-            }
+            console.warn('[useTerminalStream] SSE error:', error);
+            setStatus('error');
           }
         } finally {
           if (abortControllerRef.current === controller) {
