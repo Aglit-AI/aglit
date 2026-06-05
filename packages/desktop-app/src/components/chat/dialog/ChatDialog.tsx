@@ -64,7 +64,10 @@ import {
 } from '../../../utils/aglitWorkspace';
 import { ENABLE_VOICE_SERVER_LOOP } from '../../../utils/debugFlags';
 import { detectMobileEmbed } from '../../../utils/mobileEmbed';
-import { isRemoteScopedLocation } from '../../../utils/remoteScopedNavigation';
+import {
+  isRemoteScopedLocation,
+  readPreferredRemoteChatTerminalSession,
+} from '../../../utils/remoteScopedNavigation';
 import { requireTouchId, shouldRequireTouchId } from '../../../utils/touchId';
 import { fetchArrayBufferWithSignedHeaders } from '../../shared/SecureMedia';
 import { stripPastedTags } from '../PastedContentInput';
@@ -4915,6 +4918,21 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const inlineMode = isPublicLayout || Boolean(props.inlineModeOverride) || windowed;
 
   const autoSpeakStartRef = useRef(false);
+  const preferTerminalStreamOpen = Boolean(
+    isPublicLayout &&
+    streamPreferences.terminal === true &&
+    streamPreferences.desktop === false &&
+    streamPreferences.browser === false
+  );
+  const preferredTerminalSession = useMemo(
+    () =>
+      preferTerminalStreamOpen
+        ? readPreferredRemoteChatTerminalSession(
+            sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? null
+          )
+        : null,
+    [preferTerminalStreamOpen, sessionForTimeline.id, sessionId, sessionIdForStreams]
+  );
 
   const {
     activeStreamId,
@@ -4943,8 +4961,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     timelineSessionId: sessionForTimeline.id,
     getStreamFromStore,
     isPublicLayout: enableInlineRemoteStreamLayout,
-    enablePublicDesktopAutostart,
-    selectPublicDesktopAutostart: isDesktopSplitLayout,
+    enablePublicDesktopAutostart: enablePublicDesktopAutostart && !preferTerminalStreamOpen,
+    selectPublicDesktopAutostart: isDesktopSplitLayout && !preferTerminalStreamOpen,
+    preferTerminalOpen: preferTerminalStreamOpen,
     lockVisibleStreamSelection: Boolean(shouldShowApprovalDialog && effectivePendingApproval),
     windowed,
     allowSessionActions,
@@ -6170,6 +6189,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           showInfo={showInfo}
           executeTool={executeTool}
           ensureSessionId={ensureSessionForVoice}
+          initialTerminalSession={preferredTerminalSession}
           onClose={() => setTerminalDialogOpen(false)}
           useUniversalWindowedSizing={useUniversalWindowedSizing}
         />
@@ -6447,6 +6467,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       showInfo={showInfo}
       executeTool={executeTool}
       ensureSessionId={ensureSessionForVoice}
+      initialTerminalSession={preferredTerminalSession}
       onClose={() => setTerminalDialogOpen(false)}
       useUniversalWindowedSizing={useUniversalWindowedSizing}
     />

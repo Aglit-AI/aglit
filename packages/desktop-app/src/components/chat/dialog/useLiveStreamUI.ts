@@ -76,6 +76,7 @@ interface UseLiveStreamUIOptions {
   isPublicLayout: boolean;
   enablePublicDesktopAutostart?: boolean;
   selectPublicDesktopAutostart?: boolean;
+  preferTerminalOpen?: boolean;
   lockVisibleStreamSelection?: boolean;
   windowed?: boolean;
   allowSessionActions: boolean;
@@ -122,6 +123,7 @@ export function useLiveStreamUI({
   isPublicLayout,
   enablePublicDesktopAutostart = true,
   selectPublicDesktopAutostart = true,
+  preferTerminalOpen = false,
   lockVisibleStreamSelection = false,
   windowed = false,
   allowSessionActions,
@@ -244,7 +246,7 @@ export function useLiveStreamUI({
   );
   const [activeStreamId, setActiveStreamId] = useState<string | null>(initialActiveStreamId);
   const [expandedStreamStartFrame, setExpandedStreamStartFrame] = useState<number | null>(null);
-  const [terminalDialogOpen, setTerminalDialogOpen] = useState(false);
+  const [terminalDialogOpen, setTerminalDialogOpen] = useState(() => preferTerminalOpen);
   const [startingPublicDesktopStream, setStartingPublicDesktopStream] = useState(false);
   const [publicDesktopStreamError, setPublicDesktopStreamError] = useState<string | null>(null);
   const [publicStatePreferredVisualStream, setPublicStatePreferredVisualStream] =
@@ -263,6 +265,30 @@ export function useLiveStreamUI({
   const manualPublicStreamSelectionRef = useRef(false);
   const pendingDesktopOpenRef = useRef(false);
   const pendingDesktopTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (!isPublicLayout || !preferTerminalOpen) {
+      return;
+    }
+    setTerminalDialogOpen(true);
+    setDesktopStreamPinned(false);
+    setPendingPublicPaneStream(null);
+    setActiveStreamId(current => {
+      if (!current) {
+        return current;
+      }
+      const targetSessionId = sessionIdForStreams ?? timelineSessionId ?? fallbackSessionId ?? null;
+      const currentStream = targetSessionId ? getStreamFromStore(targetSessionId, current) : null;
+      return currentStream && isDesktopStream(currentStream) ? null : current;
+    });
+  }, [
+    fallbackSessionId,
+    getStreamFromStore,
+    isPublicLayout,
+    preferTerminalOpen,
+    sessionIdForStreams,
+    timelineSessionId,
+  ]);
   const suppressAutomaticPublicStreamSelectionRef = useRef(false);
   const skipPersistedRestoreRef = useRef(false);
   const missingActiveStreamTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);

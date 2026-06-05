@@ -1,4 +1,4 @@
-import { type ReactElement, useCallback, useEffect, useState } from 'react';
+import { type ReactElement, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { DEFAULT_TERMINAL_PROFILE_IDS } from '@aglit-ai/types';
 
@@ -16,6 +16,7 @@ import { applyRemoteRuntimeWindowState } from '../config/remote-runtime';
 import { useRemoteSurfaceAuthGate } from '../hooks/useRemoteSurfaceAuthGate';
 import { executeTool } from '../hooks/useToolsAPI';
 import { RemoteTwoFactorPage } from '../pages/RemoteTwoFactorPage';
+import { isTerminalStream, useLiveStreamStore } from '../stores/liveStreamStore';
 import { useRemoteResolvedContextStore } from '../stores/remoteResolvedContextStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
@@ -24,7 +25,11 @@ import {
   hasMobileBridgeReady,
   hasMobileRemoteAuthMaterial,
 } from '../utils/mobileEmbed';
-import { notifyRemoteChatSessionChanged } from '../utils/remoteScopedNavigation';
+import {
+  notifyRemoteChatSessionChanged,
+  setPreferredRemoteChatSurface,
+  setPreferredRemoteChatTerminalSession,
+} from '../utils/remoteScopedNavigation';
 import { isCanonicalRemoteDeviceSurfaceLocation } from '../utils/remoteSurfaceScope';
 
 const terminalLaunchPromises = new Map<string, Promise<TerminalSessionDescriptor>>();
@@ -34,6 +39,28 @@ const REMOTE_TERMINAL_DEBUG_KEY = '__AGLIT_REMOTE_TERMINAL_DEBUG__';
 const REMOTE_TERMINAL_SESSION_CONTEXT = 'remote-terminal';
 const REMOTE_TERMINAL_START_DIRECTORY_STORAGE_PREFIX = 'aglit.remoteTerminal.startDirectory';
 const DEFAULT_REMOTE_TERMINAL_START_DIRECTORY = '~';
+
+const terminalDescriptorKey = (descriptor: TerminalSessionDescriptor | null): string | null => {
+  if (!descriptor) {
+    return null;
+  }
+  return [descriptor.sessionId, descriptor.streamId, descriptor.terminalSessionId ?? ''].join(':');
+};
+
+const formatTerminalLabel = (index: number, streamName?: string | null): string => {
+  const trimmed = streamName?.trim();
+  if (trimmed) {
+    return trimmed;
+  }
+  return `Terminal ${index + 1}`;
+};
+
+interface TerminalSessionOption {
+  label: string;
+  descriptor: TerminalSessionDescriptor;
+  updatedAt: number;
+  status: string | null;
+}
 
 const normalizeWorkspaceScopedAgentId = (
   agentId: string | null | undefined,
@@ -198,6 +225,15 @@ export function RemoteTerminalPage() {
   const [sessionId, setSessionId] = useState<string | null>(
     canonicalRemoteDeviceSurface ? querySessionId : routeSessionId
   );
+  const [activeTerminalSession, setActiveTerminalSession] =
+    useState<TerminalSessionDescriptor | null>(null);
+  const liveSessionStreamMap = useLiveStreamStore(state =>
+    sessionId ? state.streams[sessionId] : null
+  );
+  const liveSessionStreams = useMemo(
+    () => (liveSessionStreamMap ? Object.values(liveSessionStreamMap) : []),
+    [liveSessionStreamMap]
+  );
 
   useEffect(() => {
     setStartDirectory(readStoredStartDirectory(startDirectoryStorageKey));
@@ -260,6 +296,61 @@ export function RemoteTerminalPage() {
     ROOT_AGENT_ID;
   const effectiveAgentId = sessionInitializationAgentId?.trim() || undefined;
   const resolvedTerminalAgentId = effectiveAgentId ?? ROOT_AGENT_ID;
+  const terminalSessions = useMemo(() => {
+    const descriptors: TerminalSessionOption[] = liveSessionStreams
+      .filter(isTerminalStream)
+      .map(stream => ({
+        label: formatTerminalLabel(
+          0,
+          stream.windowName || stream.appName || stream.windowId || stream.streamId
+        ),
+        descriptor: {
+          sessionId: stream.sessionId || sessionId || '',
+          streamId: stream.streamId,
+          terminalSessionId: stream.windowId || stream.streamId,
+          agentId: stream.agentId || resolvedTerminalAgentId,
+        },
+        updatedAt: stream.updatedAt ?? stream.timestamp ?? 0,
+        status: stream.status ?? null,
+      }));
+    const byKey = new Map<string, TerminalSessionOption>();
+    for (const item of descriptors) {
+      const key = terminalDescriptorKey(item.descriptor);
+      if (!key || !item.descriptor.sessionId || !item.descriptor.streamId) {
+        continue;
+      }
+      byKey.set(key, item);
+    }
+    if (activeTerminalSession) {
+      const key = terminalDescriptorKey(activeTerminalSession);
+      if (key && !byKey.has(key)) {
+        byKey.set(key, {
+          label: formatTerminalLabel(byKey.size, activeTerminalSession.terminalSessionId),
+          descriptor: activeTerminalSession,
+          updatedAt: 0,
+          status: null,
+        });
+      }
+    }
+    return Array.from(byKey.values())
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .map((item, index) => ({
+        ...item,
+        label: formatTerminalLabel(index, item.label),
+      }));
+  }, [activeTerminalSession, liveSessionStreams, resolvedTerminalAgentId, sessionId]);
+
+  const activeTerminalSessionKey = terminalDescriptorKey(activeTerminalSession);
+
+  const handleTerminalSessionChange = useCallback(
+    (descriptor: TerminalSessionDescriptor | null) => {
+      setActiveTerminalSession(descriptor);
+      if (descriptor?.sessionId) {
+        setSessionId(descriptor.sessionId);
+      }
+    },
+    []
+  );
 
   useEffect(() => {
     const pageStartMs = getNow();
@@ -611,7 +702,15 @@ export function RemoteTerminalPage() {
     if (!repaired) {
       return;
     }
-    const ensured = await ensureSession();
+    const ensured =
+      activeTerminalSession?.sessionId && activeTerminalSession.agentId
+        ? {
+            sessionId: activeTerminalSession.sessionId,
+            agentId: activeTerminalSession.agentId,
+          }
+        : await ensureSession();
+    setPreferredRemoteChatSurface(ensured.sessionId, 'terminal');
+    setPreferredRemoteChatTerminalSession(ensured.sessionId, activeTerminalSession);
     pushRoute({
       view: 'chat',
       sessionId: ensured.sessionId,
@@ -623,7 +722,14 @@ export function RemoteTerminalPage() {
       ensured.sessionId,
       effectiveWorkspaceId && ensured.agentId === ROOT_AGENT_ID ? null : ensured.agentId
     );
-  }, [effectiveWorkspaceId, ensureRemoteBrowserSession, ensureSession, pushRoute]);
+  }, [
+    activeTerminalSession?.agentId,
+    activeTerminalSession?.sessionId,
+    effectiveWorkspaceId,
+    ensureRemoteBrowserSession,
+    ensureSession,
+    pushRoute,
+  ]);
 
   useEffect(() => {
     const listener = () => {
@@ -691,9 +797,40 @@ export function RemoteTerminalPage() {
           : ''
       }`}
     >
+      {terminalSessions.length > 0 ? (
+        <div className="flex flex-none items-center gap-2 border-b border-slate-800/80 bg-slate-950/95 px-4 pb-2 pt-3 text-xs text-slate-300 sm:px-5">
+          <span className="shrink-0 font-medium text-slate-400">PTY</span>
+          <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+            {terminalSessions.map(({ label, descriptor, status }) => {
+              const key = terminalDescriptorKey(descriptor) ?? descriptor.streamId;
+              const active = key === activeTerminalSessionKey;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => handleTerminalSessionChange(descriptor)}
+                  className={`inline-flex max-w-[12rem] shrink-0 items-center gap-1 rounded-md border px-2.5 py-1 font-medium transition ${
+                    active
+                      ? 'border-sky-400/70 bg-sky-500/15 text-sky-100'
+                      : 'border-slate-700/70 bg-slate-900/70 text-slate-300 hover:border-slate-500 hover:text-white'
+                  }`}
+                  title={descriptor.terminalSessionId ?? descriptor.streamId}
+                >
+                  <span className="truncate">{label}</span>
+                  {status === 'running' ? (
+                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" />
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
       <InteractiveTerminal
         key={terminalAutoLaunchKey}
         launchTerminal={launchTerminal}
+        selectedSession={activeTerminalSession}
+        onSessionChange={handleTerminalSessionChange}
         autoLaunch={effectiveAuthReady}
         title=""
         inline

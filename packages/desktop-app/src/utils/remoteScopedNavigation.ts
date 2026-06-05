@@ -115,6 +115,118 @@ export function notifyRemoteChatSessionChanged(
   }
 }
 
+export type RemoteChatPreferredSurface = 'desktop' | 'terminal';
+
+export interface RemoteChatTerminalSessionDescriptor {
+  sessionId: string;
+  streamId: string;
+  terminalSessionId?: string | null;
+  agentId?: string | null;
+}
+
+const REMOTE_CHAT_PREFERRED_SURFACE_PREFIX = 'aglit.remoteChat.preferredSurface:';
+const REMOTE_CHAT_TERMINAL_SESSION_PREFIX = 'aglit.remoteChat.terminalSession:';
+
+export function setPreferredRemoteChatSurface(
+  sessionId: string | null,
+  surface: RemoteChatPreferredSurface
+): void {
+  const trimmedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
+  if (!trimmedSessionId || typeof window === 'undefined') {
+    return;
+  }
+  try {
+    window.sessionStorage.setItem(
+      `${REMOTE_CHAT_PREFERRED_SURFACE_PREFIX}${trimmedSessionId}`,
+      surface
+    );
+  } catch {
+    // Best effort; the chat page still falls back to its default stream preferences.
+  }
+}
+
+export function readPreferredRemoteChatSurface(
+  sessionId: string | null
+): RemoteChatPreferredSurface | null {
+  const trimmedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
+  if (!trimmedSessionId || typeof window === 'undefined') {
+    return null;
+  }
+  try {
+    const value = window.sessionStorage.getItem(
+      `${REMOTE_CHAT_PREFERRED_SURFACE_PREFIX}${trimmedSessionId}`
+    );
+    return value === 'desktop' || value === 'terminal' ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setPreferredRemoteChatTerminalSession(
+  sessionId: string | null,
+  descriptor: RemoteChatTerminalSessionDescriptor | null
+): void {
+  const trimmedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
+  if (!trimmedSessionId || !descriptor || typeof window === 'undefined') {
+    return;
+  }
+  const streamId = descriptor.streamId?.trim();
+  if (!streamId) {
+    return;
+  }
+  const payload: RemoteChatTerminalSessionDescriptor = {
+    sessionId: descriptor.sessionId?.trim() || trimmedSessionId,
+    streamId,
+    terminalSessionId: descriptor.terminalSessionId?.trim() || streamId,
+    agentId: descriptor.agentId?.trim() || null,
+  };
+  try {
+    window.sessionStorage.setItem(
+      `${REMOTE_CHAT_TERMINAL_SESSION_PREFIX}${trimmedSessionId}`,
+      JSON.stringify(payload)
+    );
+  } catch {
+    // Best effort; chat can still open a fresh terminal stream.
+  }
+}
+
+export function readPreferredRemoteChatTerminalSession(
+  sessionId: string | null
+): RemoteChatTerminalSessionDescriptor | null {
+  const trimmedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
+  if (!trimmedSessionId || typeof window === 'undefined') {
+    return null;
+  }
+  try {
+    const raw = window.sessionStorage.getItem(
+      `${REMOTE_CHAT_TERMINAL_SESSION_PREFIX}${trimmedSessionId}`
+    );
+    if (!raw) {
+      return null;
+    }
+    const parsed = JSON.parse(raw) as Partial<RemoteChatTerminalSessionDescriptor>;
+    const streamId = typeof parsed.streamId === 'string' ? parsed.streamId.trim() : '';
+    if (!streamId) {
+      return null;
+    }
+    return {
+      sessionId:
+        typeof parsed.sessionId === 'string' && parsed.sessionId.trim()
+          ? parsed.sessionId.trim()
+          : trimmedSessionId,
+      streamId,
+      terminalSessionId:
+        typeof parsed.terminalSessionId === 'string' && parsed.terminalSessionId.trim()
+          ? parsed.terminalSessionId.trim()
+          : streamId,
+      agentId:
+        typeof parsed.agentId === 'string' && parsed.agentId.trim() ? parsed.agentId.trim() : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function navigateToRemoteScopedChatSession(
   sessionId: string,
   options?: {

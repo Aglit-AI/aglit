@@ -24,7 +24,10 @@ import {
   handleRemoteSurfaceBackNavigation,
   hasMobileRemoteAuthMaterial,
 } from '../utils/mobileEmbed';
-import { notifyRemoteChatSessionChanged } from '../utils/remoteScopedNavigation';
+import {
+  notifyRemoteChatSessionChanged,
+  setPreferredRemoteChatSurface,
+} from '../utils/remoteScopedNavigation';
 import { isCanonicalRemoteDeviceSurfaceLocation } from '../utils/remoteSurfaceScope';
 
 const desktopStreamStartPromises = new Map<string, Promise<void>>();
@@ -766,6 +769,10 @@ export function RemoteDesktopPage() {
       return null;
     }
 
+    if (sessionId) {
+      return sessionId;
+    }
+
     if (!canonicalRemoteDeviceSurface || querySessionId) {
       return ensureSession();
     }
@@ -794,6 +801,7 @@ export function RemoteDesktopPage() {
     explicitAgentId,
     querySessionId,
     replaceRoute,
+    sessionId,
     sessionInitializationAgentId,
   ]);
 
@@ -802,6 +810,7 @@ export function RemoteDesktopPage() {
     if (!chatSessionId) {
       return;
     }
+    setPreferredRemoteChatSurface(chatSessionId, 'desktop');
     const chatAgentId = explicitAgentId ?? sessionInitializationAgentId ?? ROOT_AGENT_ID;
     pushRoute({
       view: 'chat',

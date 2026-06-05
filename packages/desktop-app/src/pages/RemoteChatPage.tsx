@@ -78,7 +78,10 @@ import { useSessionConversationStore } from '../stores/sessionConversationStore'
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import type { ApiAgent } from '../types/api';
 import { hasMobileRemoteAuthMaterial } from '../utils/mobileEmbed';
-import { notifyRemoteChatSessionChanged } from '../utils/remoteScopedNavigation';
+import {
+  notifyRemoteChatSessionChanged,
+  readPreferredRemoteChatSurface,
+} from '../utils/remoteScopedNavigation';
 import { buildRemoteWorkspaceAuthQuery } from '../utils/remoteWorkspaceAuthParams';
 import { decodeScenarioContextParam, runAgentScenario } from '../utils/scenarios';
 import { deleteApiKey, hasCryptoKey } from '../utils/symmetricCrypto';
@@ -4479,6 +4482,31 @@ export function RemoteChatPage() {
 
   useEffect(() => {
     const preferences = persistedSnapshotConfig?.preferences;
+    const preferredSurface = readPreferredRemoteChatSurface(sessionIdParam);
+    const hideToolUse = preferences?.hideToolUse === true;
+
+    if (preferredSurface === 'terminal') {
+      setStreamPreferencesOverride({
+        browser: false,
+        app: false,
+        desktop: false,
+        terminal: true,
+        hideToolUse,
+      });
+      return;
+    }
+
+    if (preferredSurface === 'desktop') {
+      setStreamPreferencesOverride({
+        browser: true,
+        app: true,
+        desktop: true,
+        terminal: false,
+        hideToolUse,
+      });
+      return;
+    }
+
     if (!preferences) {
       setStreamPreferencesOverride(null);
       return;
@@ -4489,14 +4517,13 @@ export function RemoteChatPage() {
         ? preferences.showBrowserStream
         : preferences.showDesktopStream !== false;
     const showTerminal = preferences.showTerminalStream !== false;
-    const hideToolUse = preferences.hideToolUse === true;
 
     setStreamPreferencesOverride({
       browser: showBrowser,
       terminal: showTerminal,
       hideToolUse,
     });
-  }, [persistedSnapshotConfig?.preferences]);
+  }, [persistedSnapshotConfig?.preferences, sessionIdParam]);
 
   // Fetch chat config once on mount (config is static and doesn't change during session)
   useEffect(() => {

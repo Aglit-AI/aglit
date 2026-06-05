@@ -44,6 +44,8 @@ interface InteractiveTerminalProps {
   mobileEmbedMode?: boolean;
   showOpenChatButton?: boolean;
   onSetStartDirectory?: (sendInput: (data: string) => void) => void;
+  selectedSession?: TerminalSessionDescriptor | null;
+  onSessionChange?: (session: TerminalSessionDescriptor | null) => void;
 }
 
 export const InteractiveTerminal = memo(function InteractiveTerminal({
@@ -73,6 +75,8 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
   mobileEmbedMode = false,
   showOpenChatButton = false,
   onSetStartDirectory,
+  selectedSession,
+  onSessionChange,
 }: InteractiveTerminalProps) {
   const [session, setSession] = useState<TerminalSessionDescriptor | null>(null);
   const [launching, setLaunching] = useState(false);
@@ -89,6 +93,7 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
     try {
       const descriptor = await launchTerminal();
       setSession(descriptor);
+      onSessionChange?.(descriptor);
       setHasLaunched(true);
     } catch (err: any) {
       const message = err?.message || 'Failed to launch terminal session.';
@@ -99,7 +104,22 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
     } finally {
       setLaunching(false);
     }
-  }, [busy, launchTerminal, launching, onLaunchError]);
+  }, [busy, launchTerminal, launching, onLaunchError, onSessionChange]);
+
+  useEffect(() => {
+    if (!selectedSession) {
+      return;
+    }
+    if (
+      session?.sessionId === selectedSession.sessionId &&
+      session?.streamId === selectedSession.streamId &&
+      session?.terminalSessionId === selectedSession.terminalSessionId
+    ) {
+      return;
+    }
+    setSession(selectedSession);
+    setHasLaunched(true);
+  }, [selectedSession, session?.sessionId, session?.streamId, session?.terminalSessionId]);
 
   useEffect(() => {
     if (!autoLaunch) {
