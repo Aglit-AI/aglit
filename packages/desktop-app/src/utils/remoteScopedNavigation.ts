@@ -1,4 +1,4 @@
-import type { ChatUIMode } from '@aglit-ai/types';
+import type { ChatUIMode, LiveStream } from '@aglit-ai/types';
 
 import type { View } from '../stores/pageStore';
 import { ROOT_AGENT_ID } from '../components/chat/dialog/types';
@@ -126,6 +126,8 @@ export interface RemoteChatTerminalSessionDescriptor {
 
 const REMOTE_CHAT_PREFERRED_SURFACE_PREFIX = 'aglit.remoteChat.preferredSurface:';
 const REMOTE_CHAT_TERMINAL_SESSION_PREFIX = 'aglit.remoteChat.terminalSession:';
+const REMOTE_CHAT_DESKTOP_SNAPSHOT_PREFIX = 'aglit.remoteChat.desktopSnapshot:';
+const REMOTE_CHAT_DESKTOP_SNAPSHOT_FRAME_LIMIT = 3;
 
 export function setPreferredRemoteChatSurface(
   sessionId: string | null,
@@ -157,6 +159,74 @@ export function readPreferredRemoteChatSurface(
       `${REMOTE_CHAT_PREFERRED_SURFACE_PREFIX}${trimmedSessionId}`
     );
     return value === 'desktop' || value === 'terminal' ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setPreferredRemoteChatDesktopSnapshot(
+  sessionId: string | null,
+  snapshot: LiveStream | null
+): void {
+  const trimmedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
+  if (!trimmedSessionId || !snapshot || typeof window === 'undefined') {
+    return;
+  }
+  const streamId = snapshot.streamId?.trim();
+  if (!streamId) {
+    return;
+  }
+  const frames = Array.isArray(snapshot.frames)
+    ? snapshot.frames.slice(-REMOTE_CHAT_DESKTOP_SNAPSHOT_FRAME_LIMIT)
+    : [];
+  const payload: LiveStream = {
+    ...snapshot,
+    sessionId: snapshot.sessionId?.trim() || trimmedSessionId,
+    streamId,
+    frames,
+  };
+  try {
+    window.sessionStorage.setItem(
+      `${REMOTE_CHAT_DESKTOP_SNAPSHOT_PREFIX}${trimmedSessionId}`,
+      JSON.stringify(payload)
+    );
+  } catch {
+    // Best effort; chat can still attach live WebRTC without a transition frame.
+  }
+}
+
+export function readPreferredRemoteChatDesktopSnapshot(
+  sessionId: string | null
+): LiveStream | null {
+  const trimmedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
+  if (!trimmedSessionId || typeof window === 'undefined') {
+    return null;
+  }
+  try {
+    const raw = window.sessionStorage.getItem(
+      `${REMOTE_CHAT_DESKTOP_SNAPSHOT_PREFIX}${trimmedSessionId}`
+    );
+    if (!raw) {
+      return null;
+    }
+    const parsed = JSON.parse(raw) as Partial<LiveStream>;
+    const streamId = typeof parsed.streamId === 'string' ? parsed.streamId.trim() : '';
+    const appId = typeof parsed.appId === 'string' ? parsed.appId.trim() : '';
+    const appName = typeof parsed.appName === 'string' ? parsed.appName.trim() : '';
+    if (!streamId || !appId || !appName) {
+      return null;
+    }
+    return {
+      ...(parsed as LiveStream),
+      sessionId:
+        typeof parsed.sessionId === 'string' && parsed.sessionId.trim()
+          ? parsed.sessionId.trim()
+          : trimmedSessionId,
+      streamId,
+      appId,
+      appName,
+      frames: Array.isArray(parsed.frames) ? parsed.frames : [],
+    };
   } catch {
     return null;
   }

@@ -26,6 +26,7 @@ import {
 } from '../utils/mobileEmbed';
 import {
   notifyRemoteChatSessionChanged,
+  setPreferredRemoteChatDesktopSnapshot,
   setPreferredRemoteChatSurface,
 } from '../utils/remoteScopedNavigation';
 import { isCanonicalRemoteDeviceSurfaceLocation } from '../utils/remoteSurfaceScope';
@@ -554,10 +555,7 @@ export function RemoteDesktopPage() {
   );
   const activeStreamFrameCount = activeStream?.frames?.length ?? 0;
   const activeStreamHasFrames = activeStreamFrameCount > 0;
-  const desktopStreamViewportLargeEnough =
-    !isMobileEmbed ||
-    (Math.max(viewportSize.width, viewportSize.height) >= MIN_DESKTOP_STREAM_VIEWPORT_WIDTH &&
-      Math.min(viewportSize.width, viewportSize.height) >= MIN_DESKTOP_STREAM_VIEWPORT_HEIGHT);
+  const desktopStreamViewportLargeEnough = true;
   const shouldUseSmallScreenWebFrame =
     !isMobileEmbed &&
     viewportSize.width > 0 &&
@@ -810,6 +808,7 @@ export function RemoteDesktopPage() {
     if (!chatSessionId) {
       return;
     }
+    setPreferredRemoteChatDesktopSnapshot(chatSessionId, activeStream);
     setPreferredRemoteChatSurface(chatSessionId, 'desktop');
     const chatAgentId = explicitAgentId ?? sessionInitializationAgentId ?? ROOT_AGENT_ID;
     pushRoute({
@@ -825,6 +824,7 @@ export function RemoteDesktopPage() {
     );
   }, [
     effectiveWorkspaceId,
+    activeStream,
     ensureChatSession,
     explicitAgentId,
     pushRoute,

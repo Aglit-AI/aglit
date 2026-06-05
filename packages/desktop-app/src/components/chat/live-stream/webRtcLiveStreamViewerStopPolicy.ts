@@ -9,7 +9,6 @@ const WEBRTC_TERMINATING_STOP_REASONS = new Set([
   'viewer-inactive',
   'viewer-target-changed',
   'viewer-target-cleared',
-  'viewer-unmount',
 ]);
 
 export const isMobileWebRtcClient = (): boolean =>

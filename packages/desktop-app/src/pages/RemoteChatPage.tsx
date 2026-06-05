@@ -80,6 +80,7 @@ import type { ApiAgent } from '../types/api';
 import { hasMobileRemoteAuthMaterial } from '../utils/mobileEmbed';
 import {
   notifyRemoteChatSessionChanged,
+  readPreferredRemoteChatDesktopSnapshot,
   readPreferredRemoteChatSurface,
 } from '../utils/remoteScopedNavigation';
 import { buildRemoteWorkspaceAuthQuery } from '../utils/remoteWorkspaceAuthParams';
@@ -106,6 +107,7 @@ interface RemoteChatConfigPayload {
   customThemeCss?: string | null;
   browserSnapshotsBySession?: Record<string, PersistedSnapshotCollection>;
   terminalSnapshotsBySession?: Record<string, PersistedSnapshotCollection>;
+  desktopSnapshotsBySession?: Record<string, PersistedSnapshotCollection>;
   requireApiKey?: boolean;
   authMode?: 'api_key' | 'email';
   allowedEmailPatterns?: string[];
@@ -4469,6 +4471,7 @@ export function RemoteChatPage() {
 
     hydrateCategory(persistedSnapshotConfig.browserSnapshotsBySession);
     hydrateCategory(persistedSnapshotConfig.terminalSnapshotsBySession);
+    hydrateCategory(persistedSnapshotConfig.desktopSnapshotsBySession);
   }, [persistedSnapshotConfig, agentId]);
 
   useEffect(() => {
@@ -4479,6 +4482,23 @@ export function RemoteChatPage() {
       setPersistedSnapshotConfig(injectedConfig);
     }
   }, []);
+
+  useEffect(() => {
+    if (!sessionIdParam) {
+      return;
+    }
+    const desktopSnapshot = readPreferredRemoteChatDesktopSnapshot(sessionIdParam);
+    if (!desktopSnapshot) {
+      return;
+    }
+    useLiveStreamStore
+      .getState()
+      .hydrateStreams(
+        sessionIdParam,
+        [desktopSnapshot],
+        desktopSnapshot.agentId || agentId || undefined
+      );
+  }, [agentId, sessionIdParam]);
 
   useEffect(() => {
     const preferences = persistedSnapshotConfig?.preferences;
