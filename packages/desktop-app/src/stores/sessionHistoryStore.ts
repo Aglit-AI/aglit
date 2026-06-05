@@ -11,7 +11,6 @@ import { useRemoteScopeStore } from './remoteScopeStore';
 
 let recentConversationsLoadPromise: Promise<void> | null = null;
 let recentConversationsLastRequestKey: string | null = null;
-let recentConversationsActiveRequestKey: string | null = null;
 let recentConversationsLastRequestAt = 0;
 const RECENT_CONVERSATIONS_REQUEST_DEDUPE_MS = 750;
 const RECENT_CONVERSATIONS_MEMORY_CACHE_MS = 30000;
@@ -37,7 +36,6 @@ interface SessionHistoryState {
   ) => Promise<void>;
   loadConversation: (sessionId: string, agentId: string) => Promise<void>;
   refreshHistory: () => Promise<void>;
-  clearRecentConversations: () => void;
   clearCurrentConversation: () => void;
 }
 
@@ -71,42 +69,9 @@ const isRemoteChatMode = (): boolean => {
   return typeof window !== 'undefined' && getRemoteRuntime().enabled;
 };
 
-const getRemoteDeviceIdFromLocation = (): string | null => {
-  if (typeof window === 'undefined') {
-    return null;
-  }
-  try {
-    const url = new URL(window.location.href);
-    const routeMatch = url.pathname.match(/\/devices\/([^/]+)/);
-    const routeDeviceId = routeMatch?.[1]?.trim();
-    if (routeDeviceId) {
-      return routeDeviceId;
-    }
-    const queryDeviceId = url.searchParams.get('deviceId')?.trim();
-    return queryDeviceId || null;
-  } catch {
-    return null;
-  }
-};
-
 const normalizeRemoteAuthUserEmailFilter = (value?: string | null): string | undefined => {
   const trimmed = typeof value === 'string' ? value.trim().toLowerCase() : '';
   return trimmed.length > 0 ? trimmed : undefined;
-};
-
-const normalizeAgentId = (agentId?: string | null): string | null => {
-  const normalizedAgentId =
-    typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null;
-  return normalizedAgentId;
-};
-
-const resolveRemoteWorkspaceAgentId = (agentId?: string | null): string | null => {
-  const normalizedAgentId = normalizeAgentId(agentId);
-  if (normalizedAgentId) {
-    return normalizedAgentId;
-  }
-  const scope = useRemoteScopeStore.getState();
-  return scope.activeContext?.resolvedAgentId?.trim() || null;
 };
 
 const resolveRemoteAuthUserEmailFilter = (
@@ -277,9 +242,8 @@ const loadRecentConversationSummaries = async (
   }
   const showHiddenChats = useProviderSettingsStore.getState().showHiddenChats;
   const normalizedOffset = Math.max(0, offset ?? 0);
-  const normalizedAgentId = isRemote
-    ? resolveRemoteWorkspaceAgentId(agentId)
-    : normalizeAgentId(agentId);
+  const normalizedAgentId =
+    typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null;
   const remoteAuthUserEmail = isRemote ? resolveRemoteAuthUserEmailFilter(options) : undefined;
   if (isRemote && workspaceId && !normalizedAgentId) {
     return {
@@ -351,7 +315,6 @@ const buildRecentConversationRequestKey = (
 ): string => {
   const isRemote = isRemoteChatMode();
   const workspaceId = isRemote ? getRemoteScopedReferenceIdFromUrl() : null;
-  const deviceId = isRemote ? getRemoteDeviceIdFromLocation() : null;
   const showHiddenChats = useProviderSettingsStore.getState().showHiddenChats;
   return JSON.stringify({
     limit,
@@ -359,7 +322,6 @@ const buildRecentConversationRequestKey = (
     agentId: agentId ?? null,
     showHiddenChats,
     workspaceId: workspaceId ?? null,
-    deviceId: deviceId ?? null,
     remoteAuthUserEmail: isRemote ? (resolveRemoteAuthUserEmailFilter(options) ?? null) : null,
   });
 };
@@ -415,7 +377,6 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
       return;
     }
     recentConversationsLastRequestKey = requestKey;
-    recentConversationsActiveRequestKey = requestKey;
     recentConversationsLastRequestAt = now;
 
     recentConversationsLoadPromise = (async () => {
@@ -427,9 +388,6 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
           normalizedOffset,
           options
         );
-        if (recentConversationsActiveRequestKey !== requestKey) {
-          return;
-        }
         set(state => {
           const mergedSummaries =
             normalizedOffset > 0
@@ -450,9 +408,6 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
           };
         });
       } catch (error) {
-        if (recentConversationsActiveRequestKey !== requestKey) {
-          return;
-        }
         if (isRemoteChatMode() && isUnsupportedRemotePublicHistoryError(error)) {
           set(state => ({
             summaries: normalizedOffset > 0 ? state.summaries : [],
@@ -483,12 +438,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
         console.error('Failed to load recent conversations:', error);
         set({ loading: false });
       } finally {
-        if (
-          recentConversationsActiveRequestKey === requestKey ||
-          recentConversationsActiveRequestKey === null
-        ) {
-          recentConversationsLoadPromise = null;
-        }
+        recentConversationsLoadPromise = null;
       }
     })();
 
@@ -532,25 +482,11 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
   refreshHistory: async () => {
     try {
       recentConversationsLastRequestKey = null;
-      recentConversationsActiveRequestKey = null;
       recentConversationsLastRequestAt = 0;
       await get().loadRecentConversations(undefined, undefined, undefined, { force: true });
     } catch (error) {
       console.error('Failed to refresh session history:', error);
     }
-  },
-
-  clearRecentConversations: () => {
-    recentConversationsLastRequestKey = null;
-    recentConversationsActiveRequestKey = null;
-    recentConversationsLastRequestAt = 0;
-    set({
-      summaries: [],
-      totalCount: 0,
-      hasMore: true,
-      lastScanTime: null,
-      loading: false,
-    });
   },
 
   clearCurrentConversation: () => {

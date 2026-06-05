@@ -86,10 +86,6 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
     windowed,
   } = params as any;
   const primedRuntimeHistorySessionsRef = useRef<Set<string>>(new Set());
-  const ensureSessionForVoiceInFlightRef = useRef<{
-    key: string;
-    promise: Promise<string | null>;
-  } | null>(null);
 
   const initializeSessionFromConversation = useCallback(
     (conversation: SessionConversation, options?: { fromServer?: boolean }) => {
@@ -764,131 +760,111 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
       return null;
     }
 
-    const inFlightKey = `${workspaceId ?? ''}:${agentId}`;
-    const existingInFlight = ensureSessionForVoiceInFlightRef.current;
-    if (existingInFlight?.key === inFlightKey) {
-      return existingInFlight.promise;
-    }
+    try {
+      const isRemoteChat = !!sessionApiConfig?.buildInitSessionPath;
+      let init: { success?: boolean; sessionId?: string; prewarmed?: boolean };
 
-    const createSession = async (): Promise<string | null> => {
-      try {
-        const isRemoteChat = !!sessionApiConfig?.buildInitSessionPath;
-        let init: { success?: boolean; sessionId?: string; prewarmed?: boolean };
-
-        if (isRemoteChat) {
-          const sessionProvider =
-            normalizeProviderInput(resolvedAgent?.providerSettings?.chatProvider) ?? 'claude';
-          const sessionModel = resolvedAgent?.providerSettings?.chatModel;
-          const initPath = sessionApiConfig?.buildInitSessionPath?.(agentId, sessionProvider);
-          if (!initPath) {
-            return null;
-          }
-          init = await typedApi.call<{
-            success?: boolean;
-            sessionId?: string;
-            prewarmed?: boolean;
-          }>({
-            method: 'POST',
-            path: initPath,
-            body: {
-              agentId,
-              provider: sessionProvider,
-              ...(sessionModel ? { model: sessionModel } : {}),
-              ...(normalizedSessionContext ? { context: normalizedSessionContext } : {}),
-              userInitiated: true,
-            },
-          });
-        } else {
-          init = await typedApi.post(
-            '/agents/{agentId}/sessions/init',
-            normalizedSessionContext
-              ? { context: normalizedSessionContext, userInitiated: true }
-              : { userInitiated: true },
-            { params: { agentId } }
-          );
-        }
-
-        const newSessionId =
-          init && typeof init.sessionId === 'string' && init.sessionId.trim().length > 0
-            ? init.sessionId.trim()
-            : null;
-
-        if (!newSessionId) {
-          console.error('❌ [ensureSessionForVoice] Session init failed:', init);
+      if (isRemoteChat) {
+        const sessionProvider =
+          normalizeProviderInput(resolvedAgent?.providerSettings?.chatProvider) ?? 'claude';
+        const sessionModel = resolvedAgent?.providerSettings?.chatModel;
+        const initPath = sessionApiConfig?.buildInitSessionPath?.(agentId, sessionProvider);
+        if (!initPath) {
           return null;
         }
-
-        sessionIdRef.current = newSessionId;
-        setSessionId(newSessionId);
-
-        // Register prewarmed sessions without forcing streaming.
-        // Streaming/loading should only start once we see real message/tool activity.
-        markSessionActive(newSessionId, {
-          agentId,
-          agentName: resolvedAgent?.name ?? agentId,
-          title: resolvedAgent?.name || agentId,
-          provider:
-            normalizeProviderInput(resolvedAgent?.providerSettings?.chatProvider) ?? undefined,
-          lastActivity: Date.now(),
-          isStreaming: false,
-          prewarm: init?.prewarmed === true,
-        });
-
-        // Clear any stale cached conversation data for this session ID
-        // (warm sessions may reuse IDs, so the store might have old data)
-        useSessionConversationStore.getState().clearConversation(newSessionId);
-
-        const baseSession: SessionConversation = {
-          id: newSessionId,
-          agentId,
-          agentName: resolvedAgent?.name ?? agentId,
-          sessionPath: '',
-          startTime: new Date(),
-          lastActivity: new Date(),
-          title: '',
-          messages: [],
-          toolExecutions: [],
-          pausedAction: null,
-          sessionContext: {
-            providerSettings: {
-              chatProvider:
-                normalizeProviderInput(resolvedAgent?.providerSettings?.chatProvider) ?? undefined,
-              chatModel: resolvedAgent?.providerSettings?.chatModel ?? undefined,
-              visionProvider: resolvedAgent?.providerSettings?.visionProvider ?? undefined,
-              visionModel: resolvedAgent?.providerSettings?.visionModel ?? undefined,
-            },
+        init = await typedApi.call<{ success?: boolean; sessionId?: string; prewarmed?: boolean }>({
+          method: 'POST',
+          path: initPath,
+          body: {
+            agentId,
+            provider: sessionProvider,
+            ...(sessionModel ? { model: sessionModel } : {}),
+            ...(normalizedSessionContext ? { context: normalizedSessionContext } : {}),
+            userInitiated: true,
           },
-        };
+        });
+      } else {
+        init = await typedApi.post(
+          '/agents/{agentId}/sessions/init',
+          normalizedSessionContext
+            ? { context: normalizedSessionContext, userInitiated: true }
+            : { userInitiated: true },
+          { params: { agentId } }
+        );
+      }
 
-        initializeSessionFromConversation(baseSession);
+      const newSessionId =
+        init && typeof init.sessionId === 'string' && init.sessionId.trim().length > 0
+          ? init.sessionId.trim()
+          : null;
 
-        // Subscribe and hydrate streams for the new session
-        if (!sessionEventsManager.isSubscribed(newSessionId)) {
-          sessionEventsManager.subscribeToSession(newSessionId, agentId).catch(error => {
-            console.warn('[ensureSessionForVoice] Failed to subscribe to session events', {
-              newSessionId,
-              agentId,
-              error,
-            });
-          });
-        }
-        void hydrateSession(newSessionId, { force: true });
-        void hydrateSessionLiveStreams(agentId, newSessionId, { force: false });
-
-        return newSessionId;
-      } catch (error) {
-        console.error('❌ [ensureSessionForVoice] Failed to init session for voice mode:', error);
+      if (!newSessionId) {
+        console.error('❌ [ensureSessionForVoice] Session init failed:', init);
         return null;
       }
-    };
 
-    const promise = createSession().finally(() => {
-      if (ensureSessionForVoiceInFlightRef.current?.promise === promise) {
-        ensureSessionForVoiceInFlightRef.current = null;
+      sessionIdRef.current = newSessionId;
+      setSessionId(newSessionId);
+
+      // Register prewarmed sessions without forcing streaming.
+      // Streaming/loading should only start once we see real message/tool activity.
+      markSessionActive(newSessionId, {
+        agentId,
+        agentName: resolvedAgent?.name ?? agentId,
+        title: resolvedAgent?.name || agentId,
+        provider:
+          normalizeProviderInput(resolvedAgent?.providerSettings?.chatProvider) ?? undefined,
+        lastActivity: Date.now(),
+        isStreaming: false,
+        prewarm: init?.prewarmed === true,
+      });
+
+      // Clear any stale cached conversation data for this session ID
+      // (warm sessions may reuse IDs, so the store might have old data)
+      useSessionConversationStore.getState().clearConversation(newSessionId);
+
+      const baseSession: SessionConversation = {
+        id: newSessionId,
+        agentId,
+        agentName: resolvedAgent?.name ?? agentId,
+        sessionPath: '',
+        startTime: new Date(),
+        lastActivity: new Date(),
+        title: '',
+        messages: [],
+        toolExecutions: [],
+        pausedAction: null,
+        sessionContext: {
+          providerSettings: {
+            chatProvider:
+              normalizeProviderInput(resolvedAgent?.providerSettings?.chatProvider) ?? undefined,
+            chatModel: resolvedAgent?.providerSettings?.chatModel ?? undefined,
+            visionProvider: resolvedAgent?.providerSettings?.visionProvider ?? undefined,
+            visionModel: resolvedAgent?.providerSettings?.visionModel ?? undefined,
+          },
+        },
+      };
+
+      initializeSessionFromConversation(baseSession);
+
+      // Subscribe and hydrate streams for the new session
+      if (!sessionEventsManager.isSubscribed(newSessionId)) {
+        sessionEventsManager.subscribeToSession(newSessionId, agentId).catch(error => {
+          console.warn('[ensureSessionForVoice] Failed to subscribe to session events', {
+            newSessionId,
+            agentId,
+            error,
+          });
+        });
       }
-    });
-    ensureSessionForVoiceInFlightRef.current = { key: inFlightKey, promise };
-    return promise;
+      void hydrateSession(newSessionId, { force: true });
+      void hydrateSessionLiveStreams(agentId, newSessionId, { force: false });
+
+      return newSessionId;
+    } catch (error) {
+      console.error('❌ [ensureSessionForVoice] Failed to init session for voice mode:', error);
+      return null;
+    }
   }, [
     agentId,
     currentSession?.id,

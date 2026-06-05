@@ -26,9 +26,7 @@ import {
 } from 'lucide-react';
 
 import { isRemoteAccessAuthReady } from '../config/api';
-import { matchRemoteRoute } from '../config/remote-route-paths';
 import { getRemoteRuntime } from '../config/remote-runtime';
-import { sseSubscriptionManager } from '../hooks/internal/sseSubscriptionManager';
 import { useActiveSessionsConnectionState } from '../hooks/useConnectionState';
 import { executeTool } from '../hooks/useToolsAPI';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
@@ -311,11 +309,9 @@ const useCurrentPathname = (): string => {
     };
     window.addEventListener('popstate', updatePathname);
     window.addEventListener('aglit:remote-route-change', updatePathname as EventListener);
-    window.addEventListener('aglit:remote-url-changed', updatePathname as EventListener);
     return () => {
       window.removeEventListener('popstate', updatePathname);
       window.removeEventListener('aglit:remote-route-change', updatePathname as EventListener);
-      window.removeEventListener('aglit:remote-url-changed', updatePathname as EventListener);
     };
   }, []);
 
@@ -809,13 +805,10 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const hasMore = useSessionHistoryStore(state => state.hasMore);
   const loading = useSessionHistoryStore(state => state.loading);
   const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
-  const clearRecentConversations = useSessionHistoryStore(state => state.clearRecentConversations);
   const isRemoteWorkspaceContext = React.useMemo(() => {
     return getRemoteRuntime().enabled;
   }, []);
-  const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
-  const remoteScopeDeviceId = useRemoteScopeStore(state => state.deviceId);
-  const isSharedRemoteWorkspaceContext = Boolean(remoteScopeWorkspaceId);
+  const isSharedRemoteWorkspaceContext = useRemoteScopeStore(state => Boolean(state.workspaceId));
   const remoteScopeAuthReady = useRemoteScopeStore(state => state.authReady);
   const remoteWorkspaceAuthReady =
     !isSharedRemoteWorkspaceContext || remoteScopeAuthReady || isRemoteAccessAuthReady();
@@ -823,27 +816,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     () => resolveSelectedConversationIdFromPath(pathname),
     [pathname]
   );
-  const routeScope = React.useMemo(() => matchRemoteRoute(pathname), [pathname]);
-  const effectiveRemoteWorkspaceId = remoteScopeWorkspaceId ?? routeScope.workspaceId;
-  const effectiveRemoteDeviceId = remoteScopeDeviceId ?? routeScope.deviceId;
-  const remoteHistoryScopeKey = React.useMemo(
-    () =>
-      JSON.stringify({
-        runtimeEnabled: isRemoteWorkspaceContext,
-        workspaceId: effectiveRemoteWorkspaceId ?? null,
-        deviceId: effectiveRemoteDeviceId ?? null,
-        authReady: remoteWorkspaceAuthReady,
-        agentId: agentId?.trim() || null,
-      }),
-    [
-      agentId,
-      effectiveRemoteDeviceId,
-      effectiveRemoteWorkspaceId,
-      isRemoteWorkspaceContext,
-      remoteWorkspaceAuthReady,
-    ]
-  );
-  const lastRemoteHistoryScopeKeyRef = React.useRef<string | null>(null);
   const [remoteAuthApiKeyFilterInput] = React.useState('');
   const [remoteAuthUserEmailFilterInput] = React.useState('');
   const remoteAuthApiKeyFilter = React.useMemo(() => {
@@ -859,7 +831,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const historyFetchInFlightRef = React.useRef(false);
   const lastResumeRefreshAtRef = React.useRef(0);
   const fetchSummaries = React.useCallback(
-    async (limit: number, offset = 0, options?: { force?: boolean }) => {
+    async (limit: number, offset = 0) => {
       const requestStartedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
       const requestId = Math.random().toString(36).slice(2, 10);
       const normalizedOffset = Math.max(0, offset);
@@ -883,7 +855,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           ...(isRemoteWorkspaceContext && remoteAuthUserEmailFilter
             ? { remoteAuthUserEmail: remoteAuthUserEmailFilter }
             : {}),
-          ...(options?.force ? { force: true } : {}),
         });
         console.log('[RecentConversationsPanel] fetchSummaries:done', {
           requestId,
@@ -902,13 +873,10 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     },
     [
       agentId,
-      effectiveRemoteDeviceId,
-      effectiveRemoteWorkspaceId,
       isRemoteWorkspaceContext,
       loadRecentConversations,
       remoteAuthApiKeyFilter,
       remoteAuthUserEmailFilter,
-      remoteWorkspaceAuthReady,
     ]
   );
   const activeSessionsMap = useSessionStreamingStore(state => state.activeSessions);
@@ -1009,36 +977,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const historyScrollDebounceRef = React.useRef<NodeJS.Timeout | null>(null);
 
   // Load conversations on mount
-  React.useEffect(() => {
-    if (
-      !includeRecentHistory ||
-      !isRemoteWorkspaceContext ||
-      (isSharedRemoteWorkspaceContext && !remoteWorkspaceAuthReady)
-    ) {
-      return;
-    }
-
-    const previousScopeKey = lastRemoteHistoryScopeKeyRef.current;
-    lastRemoteHistoryScopeKeyRef.current = remoteHistoryScopeKey;
-    if (previousScopeKey === null || previousScopeKey === remoteHistoryScopeKey) {
-      return;
-    }
-
-    clearRecentConversations();
-    useSessionStreamingStore.getState().clearAll();
-    setRequestedLimit(RECENT_CONVERSATIONS_PAGE_SIZE);
-    sseSubscriptionManager.forceReconnectForScopeChange();
-    void fetchSummaries(RECENT_CONVERSATIONS_PAGE_SIZE, 0, { force: true });
-  }, [
-    clearRecentConversations,
-    fetchSummaries,
-    includeRecentHistory,
-    isRemoteWorkspaceContext,
-    isSharedRemoteWorkspaceContext,
-    remoteHistoryScopeKey,
-    remoteWorkspaceAuthReady,
-  ]);
-
   React.useEffect(() => {
     if (!includeRecentHistory || (isSharedRemoteWorkspaceContext && !remoteWorkspaceAuthReady)) {
       if (includeRecentHistory && isSharedRemoteWorkspaceContext && !remoteWorkspaceAuthReady) {

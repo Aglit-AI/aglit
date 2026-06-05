@@ -77,7 +77,7 @@ import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import type { ApiAgent } from '../types/api';
-import { hasMobileRemoteAuthMaterial, navigateToSafeRemoteBackTarget } from '../utils/mobileEmbed';
+import { hasMobileRemoteAuthMaterial } from '../utils/mobileEmbed';
 import { notifyRemoteChatSessionChanged } from '../utils/remoteScopedNavigation';
 import { buildRemoteWorkspaceAuthQuery } from '../utils/remoteWorkspaceAuthParams';
 import { decodeScenarioContextParam, runAgentScenario } from '../utils/scenarios';
@@ -1145,7 +1145,6 @@ export function RemoteChatPage() {
   const [persistedSnapshotConfig, setPersistedSnapshotConfig] =
     useState<RemoteChatConfigPayload | null>(() => readInjectedRemoteChatConfig());
   const remoteResolvedContext = useRemoteResolvedContextStore(state => state.activeContext);
-  const remoteRouteView = useRemoteRouteStore(state => state.view);
   const remoteRouteSessionId = useRemoteRouteStore(state => state.sessionId);
   const remoteRouteAgentId = useRemoteRouteStore(state => state.agentId);
   const remoteRouteSessionInitAgentId = useRemoteRouteStore(state => state.sessionInitAgentId);
@@ -1184,30 +1183,6 @@ export function RemoteChatPage() {
   const sessionThumbnailRef = useRef<Record<string, string | null | undefined>>({});
   const [forkSessionId, setForkSessionId] = useState<string | null>(null);
   const hasExplicitForkParamRef = useRef(false);
-  const initialRemoteSurface =
-    remoteRouteView === 'computer' || remoteRouteView === 'terminal' ? remoteRouteView : null;
-  const [remoteSurfaceChatPaneOpen, setRemoteSurfaceChatPaneOpen] = useState(
-    () => initialRemoteSurface !== 'computer' && initialRemoteSurface !== 'terminal'
-  );
-
-  useEffect(() => {
-    setRemoteSurfaceChatPaneOpen(
-      initialRemoteSurface !== 'computer' && initialRemoteSurface !== 'terminal'
-    );
-  }, [initialRemoteSurface]);
-
-  useEffect(() => {
-    if (!initialRemoteSurface) {
-      return;
-    }
-    const handleOpenChat = () => {
-      setRemoteSurfaceChatPaneOpen(true);
-    };
-    window.addEventListener('aglit:remote-surface-open-chat', handleOpenChat);
-    return () => {
-      window.removeEventListener('aglit:remote-surface-open-chat', handleOpenChat);
-    };
-  }, [initialRemoteSurface]);
   const hasExplicitModeParamRef = useRef(false);
   const hasParsedInitialUrlParamsRef = useRef(false);
   const [sessionIdParam, setSessionIdParam] = useState<string | null>(null);
@@ -1910,13 +1885,7 @@ export function RemoteChatPage() {
       // Ignore URL parsing errors
     }
     trackRemoteEvent('remote_chat_back_navigate', { target: 'history_back' });
-    navigateToSafeRemoteBackTarget();
-  }, [trackRemoteEvent]);
-
-  const handleWebBack = useCallback(() => {
-    trackRemoteEvent('remote_chat_back_click');
-    trackRemoteEvent('remote_chat_back_navigate', { target: 'safe_aglit_back_target' });
-    navigateToSafeRemoteBackTarget();
+    window.history.back();
   }, [trackRemoteEvent]);
 
   const handleChatDeleted = useCallback(() => {
@@ -5088,34 +5057,6 @@ export function RemoteChatPage() {
           return;
         }
 
-        const isStreamOnlyRemoteSurface = Boolean(
-          initialRemoteSurface && !remoteSurfaceChatPaneOpen
-        );
-        if (isStreamOnlyRemoteSurface) {
-          const fallbackName =
-            readRemoteChatTitleParam() ||
-            (remoteResolvedContext?.resolvedAgentName ?? '').trim() ||
-            effectiveId;
-          const fallbackDescription =
-            (remoteResolvedContext?.resolvedAgentShortDescription ?? '').trim() || undefined;
-          setAgentId(effectiveId);
-          setAgent(prev => {
-            const previousId = typeof prev?.id === 'string' ? prev.id.trim() : '';
-            if (previousId === effectiveId) {
-              return prev;
-            }
-            return normalizeAgentForRemoteChat({
-              id: effectiveId,
-              name: fallbackName,
-              ...(fallbackDescription ? { description: fallbackDescription } : {}),
-              wakeWords: [],
-            } as ApiAgent);
-          });
-          setError(null);
-          setIsInitializing(false);
-          return;
-        }
-
         const normalizedCurrentAgentId =
           typeof agent?.id === 'string' && agent.id.trim().length > 0 ? agent.id.trim() : null;
         const hasCurrentAgentWithVoiceConfig =
@@ -5215,8 +5156,6 @@ export function RemoteChatPage() {
     remoteWorkspacePrimaryAssistantAgentId,
     remoteRouteAgentId,
     remoteRouteSessionInitAgentId,
-    initialRemoteSurface,
-    remoteSurfaceChatPaneOpen,
   ]);
 
   useEffect(() => {
@@ -5674,12 +5613,11 @@ export function RemoteChatPage() {
                   handleMobileBack();
                   return;
                 }
-                replaceRemoteRoute({
-                  view: 'new-chat',
-                  sessionId: null,
-                  agentId: null,
-                  sessionInitAgentId: null,
-                });
+                if (window.history.length > 1) {
+                  window.history.back();
+                  return;
+                }
+                window.location.assign('/');
               }}
               className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-600/60 bg-slate-800 px-12 py-3 min-w-[160px] text-lg font-semibold text-slate-100 shadow-sm transition hover:border-slate-500 hover:bg-slate-700"
             >
@@ -5738,7 +5676,6 @@ export function RemoteChatPage() {
             agentId={resolvedAgentId ?? ''}
             sessionId={sessionIdParam ?? null}
             workspaceId={effectiveWorkspaceId}
-            deviceId={getRemoteDeviceId()}
             mode={chatModeParam}
             initialMessage={mobilePendingInitialLaunch?.message ?? ''}
             autoLaunch={Boolean(mobilePendingInitialLaunch?.message)}
@@ -5764,7 +5701,7 @@ export function RemoteChatPage() {
             allowAgentNavigation={false}
             headerVariant="publicChat"
             suppressHeaderBorder={isMobileEmbed}
-            onBack={isMobileEmbed ? handleMobileBack : handleWebBack}
+            onBack={isMobileEmbed ? handleMobileBack : undefined}
             sessionContext={sessionContextParam}
             examplePhraseTagFilter={sessionExampleFilterParam}
             sessionApiConfig={sessionApiConfig}
@@ -5773,9 +5710,6 @@ export function RemoteChatPage() {
             onModeChange={handleModeChange}
             voiceInputModeOverride="voice"
             allowAppCapture={true}
-            initialRemoteSurface={initialRemoteSurface}
-            publicChatPaneOpen={remoteSurfaceChatPaneOpen}
-            allowPublicStreamChatButton={Boolean(initialRemoteSurface)}
           />
         </main>
       ) : showBootstrapLoading ? (
