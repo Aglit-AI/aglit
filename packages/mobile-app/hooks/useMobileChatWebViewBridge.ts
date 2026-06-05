@@ -631,6 +631,13 @@ export function useMobileChatWebViewBridge(props: any) {
           typeof parsed.agentId === 'string' ? parsed.agentId : null
         );
 
+        if (messageIsRemoteSurface) {
+          if (nextSessionId) {
+            markNativeChatSessionActive(nextSessionId, nextAgentId);
+          }
+          return;
+        }
+
         setActiveChat((previous: any) => {
           if (!previous) {
             return previous;
