@@ -12,6 +12,10 @@ import {
   InteractiveTerminal,
   type TerminalSessionDescriptor,
 } from '../components/terminal/InteractiveTerminal';
+import {
+  TerminalSessionHeader,
+  type TerminalSessionOption,
+} from '../components/terminal/TerminalSessionHeader';
 import { REMOTE_API_PREFIX } from '../config/api';
 import { applyRemoteRuntimeWindowState } from '../config/remote-runtime';
 import { useRemoteSurfaceAuthGate } from '../hooks/useRemoteSurfaceAuthGate';
@@ -55,13 +59,6 @@ const formatTerminalLabel = (index: number, streamName?: string | null): string 
   }
   return `Terminal ${index + 1}`;
 };
-
-interface TerminalSessionOption {
-  label: string;
-  descriptor: TerminalSessionDescriptor;
-  updatedAt: number;
-  status: string | null;
-}
 
 const normalizeWorkspaceScopedAgentId = (
   agentId: string | null | undefined,
@@ -372,6 +369,12 @@ export function RemoteTerminalPage() {
       }
     },
     [handleTerminalSessionChange, terminalSessions]
+  );
+
+  const getTerminalSessionKey = useCallback(
+    (descriptor: TerminalSessionDescriptor) =>
+      terminalDescriptorKey(descriptor) ?? descriptor.streamId,
+    []
   );
 
   useEffect(() => {
@@ -719,20 +722,46 @@ export function RemoteTerminalPage() {
     }
   }, [effectiveWorkspaceId, ensureRemoteBrowserSession, ensureSession, startDirectory]);
 
+  const handleChatPaneSessionIdChange = useCallback(
+    (nextSessionId: string | null) => {
+      const normalizedSessionId = nextSessionId?.trim() || null;
+      if (!normalizedSessionId) {
+        return;
+      }
+      setChatPaneSessionId(currentSessionId =>
+        currentSessionId === normalizedSessionId ? currentSessionId : normalizedSessionId
+      );
+      const chatAgentId = chatPaneAgentId ?? resolvedTerminalAgentId ?? ROOT_AGENT_ID;
+      notifyRemoteChatSessionChanged(
+        normalizedSessionId,
+        effectiveWorkspaceId && chatAgentId === ROOT_AGENT_ID ? null : chatAgentId
+      );
+    },
+    [chatPaneAgentId, effectiveWorkspaceId, resolvedTerminalAgentId]
+  );
+
   const handleOpenChat = useCallback(async () => {
     const repaired = await ensureRemoteBrowserSession();
     if (!repaired) {
       return;
     }
+    let terminalSession = activeTerminalSession;
+    if (!terminalSession) {
+      try {
+        terminalSession = await launchTerminal();
+      } catch (error) {
+        console.warn('[RemoteTerminalPage] Failed to resolve terminal before opening chat:', error);
+      }
+    }
     const ensured =
-      activeTerminalSession?.sessionId && activeTerminalSession.agentId
+      terminalSession?.sessionId && terminalSession.agentId
         ? {
-            sessionId: activeTerminalSession.sessionId,
-            agentId: activeTerminalSession.agentId,
+            sessionId: terminalSession.sessionId,
+            agentId: terminalSession.agentId,
           }
         : await ensureSession();
     setPreferredRemoteChatSurface(ensured.sessionId, 'terminal');
-    setPreferredRemoteChatTerminalSession(ensured.sessionId, activeTerminalSession);
+    setPreferredRemoteChatTerminalSession(ensured.sessionId, terminalSession);
     setChatPaneSessionId(ensured.sessionId);
     setChatPaneAgentId(ensured.agentId);
     setChatPaneOpen(true);
@@ -741,11 +770,11 @@ export function RemoteTerminalPage() {
       effectiveWorkspaceId && ensured.agentId === ROOT_AGENT_ID ? null : ensured.agentId
     );
   }, [
-    activeTerminalSession?.agentId,
-    activeTerminalSession?.sessionId,
+    activeTerminalSession,
     effectiveWorkspaceId,
     ensureRemoteBrowserSession,
     ensureSession,
+    launchTerminal,
   ]);
 
   const handleToggleChat = useCallback(() => {
@@ -822,55 +851,15 @@ export function RemoteTerminalPage() {
           : ''
       }`}
     >
-      {terminalSessions.length > 0 ? (
-        <div className="flex flex-none items-center gap-2.5 border-b border-slate-800/80 bg-slate-950/95 py-2.5 pl-[max(env(safe-area-inset-left),1rem)] pr-[max(env(safe-area-inset-right),1rem)] text-xs text-slate-300 sm:pl-5 sm:pr-5">
-          <span className="shrink-0 font-semibold uppercase tracking-[0.12em] text-slate-500">
-            PTY
-          </span>
-          <div className="min-w-0 flex-1 overflow-x-auto overscroll-x-contain [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            <div className="flex min-w-max items-center gap-2 pr-1">
-              {terminalSessions.map(({ label, descriptor, status }) => {
-                const key = terminalDescriptorKey(descriptor) ?? descriptor.streamId;
-                const selected = key === activeTerminalSelectionKey;
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => handleTerminalSessionKeyChange(key)}
-                    className={`h-9 max-w-[13rem] shrink-0 rounded-md border px-3 text-left text-xs font-medium outline-none transition focus:ring-2 focus:ring-sky-400/20 ${
-                      selected
-                        ? 'border-sky-400/80 bg-sky-500/15 text-sky-50'
-                        : 'border-slate-700/80 bg-slate-900/90 text-slate-200 hover:border-slate-500 hover:bg-slate-800'
-                    }`}
-                    aria-pressed={selected}
-                  >
-                    <span className="block truncate">{label}</span>
-                    {status === 'running' ? (
-                      <span className="mt-0.5 block text-[10px] font-semibold uppercase tracking-[0.1em] text-emerald-300">
-                        Running
-                      </span>
-                    ) : null}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={handleToggleChat}
-            className={`h-9 shrink-0 rounded-md border px-3 text-xs font-semibold outline-none transition focus:ring-2 focus:ring-sky-400/20 ${
-              chatPaneOpen
-                ? 'border-sky-400/80 bg-sky-500/15 text-sky-50'
-                : 'border-slate-700/80 bg-slate-900/90 text-slate-200 hover:border-slate-500 hover:bg-slate-800'
-            }`}
-            aria-pressed={chatPaneOpen}
-            aria-label={chatPaneOpen ? 'Close chat' : 'Open chat'}
-            title={chatPaneOpen ? 'Close chat' : 'Open chat'}
-          >
-            Chat
-          </button>
-        </div>
-      ) : null}
+      <TerminalSessionHeader
+        sessions={terminalSessions}
+        selectedKey={activeTerminalSelectionKey}
+        getSessionKey={getTerminalSessionKey}
+        onSelectSession={handleTerminalSessionKeyChange}
+        chatOpen={chatPaneOpen}
+        onToggleChat={handleToggleChat}
+        compact={isMobileEmbed}
+      />
       <InteractiveTerminal
         key={terminalAutoLaunchKey}
         launchTerminal={launchTerminal}
@@ -902,10 +891,10 @@ export function RemoteTerminalPage() {
     </div>
   );
 
-  const body =
-    chatPaneOpen && chatPaneSessionId ? (
-      <div className="flex h-full min-h-0 w-full overflow-hidden bg-slate-950">
-        <section className="min-w-0 flex-1 overflow-hidden">{terminalSurface}</section>
+  const body = (
+    <div className="flex h-full min-h-0 w-full overflow-hidden bg-slate-950">
+      <section className="min-w-0 flex-1 overflow-hidden">{terminalSurface}</section>
+      {chatPaneOpen && chatPaneSessionId ? (
         <aside className="flex h-full min-h-0 w-[min(420px,38vw)] min-w-[340px] flex-none overflow-hidden border-l border-slate-800/70 bg-slate-950">
           <ChatDialog
             isOpen={true}
@@ -921,6 +910,7 @@ export function RemoteTerminalPage() {
               desktop: false,
               terminal: false,
             }}
+            onSessionIdChange={handleChatPaneSessionIdChange}
             allowPublicStreamChatButton={false}
             suppressPublicStreamPane
             publicChatPaneOpen={true}
@@ -943,10 +933,9 @@ export function RemoteTerminalPage() {
             allowAppCapture={true}
           />
         </aside>
-      </div>
-    ) : (
-      terminalSurface
-    );
+      ) : null}
+    </div>
+  );
 
   if (isMobileEmbed) {
     return (

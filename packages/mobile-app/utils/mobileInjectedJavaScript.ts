@@ -1,6 +1,9 @@
-type MobileWebViewTarget = {
-  injectJavaScript?: (script: string) => void;
-} | null | undefined;
+type MobileWebViewTarget =
+  | {
+      injectJavaScript?: (script: string) => void;
+    }
+  | null
+  | undefined;
 
 export function buildSafeMobileInjectedJavaScript(script: string, label: string): string {
   const labelJson = JSON.stringify(label);
@@ -29,7 +32,7 @@ ${script}
   }
   return true;
 })();
-true;
+'true';
 `;
 }
 

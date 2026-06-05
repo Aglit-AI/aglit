@@ -16,7 +16,6 @@ const DESKTOP_UNREACHABLE_ERROR_TOKENS = [
   'anywhere_access_disabled',
 ] as const;
 const CHAT_LIST_TIMEOUT_MESSAGE = 'Recent chats did not finish loading. Tap to reconnect.';
-const AGENT_LIST_TIMEOUT_MESSAGE = 'Agents did not finish loading. Tap to reconnect.';
 
 const isAbortLikeError = (error: unknown): boolean =>
   error instanceof Error &&
@@ -101,6 +100,8 @@ export function useMobileAgentsAndChats(props: any) {
   const agentsFetchInFlightRef = useRef(false);
   const agentsRequestGenerationRef = useRef(0);
   const chatsRequestGenerationRef = useRef(0);
+  const chatsFetchRequestKeyRef = useRef<string | null>(null);
+  const lastSuccessfulChatsContextKeyRef = useRef<string | null>(null);
   const effectiveRemoteAuthBootstrapReady =
     storeRemoteAuthBootstrapReady || remoteAuthBootstrapReady;
   const effectiveHasActiveRemoteSessionContext =
@@ -515,6 +516,19 @@ export function useMobileAgentsAndChats(props: any) {
         !!signingKeysRef.current ||
         !!encryptionKeysRef.current ||
         !!derivedAesKeyRef.current;
+      if (timedOut) {
+        console.info('[loadAgents] Ignoring agents request timeout', {
+          activeDeviceId: activeRemoteDeviceIdRef.current,
+          attemptedDeviceId: attemptedDeviceIdForRequest,
+          requestWorkspaceId,
+          hasOpenChatTarget,
+        });
+        logAppEvent('agent_list_load_failed', {
+          error_type: 'request_timeout',
+          error_name: error instanceof Error ? error.name : 'unknown',
+        });
+        return;
+      }
       if (needsKeyReset && hasRemoteCredentials && isRetryable) {
         console.warn(
           '[loadAgents] Retryable signature mismatch detected, forcing fresh challenge without wiping credentials'
@@ -536,8 +550,6 @@ export function useMobileAgentsAndChats(props: any) {
       }
       if (requiresSetup) {
         setAgentsError(deviceSetupRequired);
-      } else if (timedOut) {
-        setAgentsError(AGENT_LIST_TIMEOUT_MESSAGE);
       } else {
         setAgentsError(
           error instanceof Error ? error.message : 'Unable to load agents. Please try again.'
@@ -612,14 +624,39 @@ export function useMobileAgentsAndChats(props: any) {
       const requestOffset = existingChatCount;
       const requestLimit =
         incremental && !reset ? Math.max(1, effectiveLimit - existingChatCount) : effectiveLimit;
+      const requestWorkspaceId = resolveAgentListWorkspaceId();
+      const initialDeviceIdForRequest =
+        activeRemoteDeviceIdRef.current ?? selectFallbackRemoteDeviceId(null);
+      const requestContextKey = `${initialDeviceIdForRequest ?? ''}::${requestWorkspaceId ?? ''}`;
+      const requestKey = JSON.stringify({
+        context: requestContextKey,
+        incremental,
+        reset,
+        requestLimit,
+        requestOffset,
+      });
+
+      if (chatFetchInFlightRef.current && chatsFetchRequestKeyRef.current === requestKey) {
+        console.info('[loadChats] Skipping duplicate in-flight chats request', {
+          activeDeviceId: activeRemoteDeviceIdRef.current,
+          requestWorkspaceId,
+          incremental,
+          reset,
+          requestLimit,
+          requestOffset,
+        });
+        return;
+      }
 
       chatFetchInFlightRef.current = true;
+      chatsFetchRequestKeyRef.current = requestKey;
       if (activeRemoteDeviceIdRef.current && !effectiveHasActiveRemoteSessionContext) {
         const bootstrapped = await bootstrapActiveRemoteSessionContext('loadChats');
         if (!bootstrapped) {
           setChatsLoading(false);
           setIsLoadingMoreChats(false);
           chatFetchInFlightRef.current = false;
+          chatsFetchRequestKeyRef.current = null;
           return;
         }
       }
@@ -645,7 +682,6 @@ export function useMobileAgentsAndChats(props: any) {
       }
 
       let attemptedDeviceIdForRequest: string | null = null;
-      const requestWorkspaceId = resolveAgentListWorkspaceId();
 
       try {
         const fetchChatsWithDevice = async (deviceIdOverride: string) => {
@@ -922,6 +958,7 @@ export function useMobileAgentsAndChats(props: any) {
           });
           return merged;
         });
+        lastSuccessfulChatsContextKeyRef.current = requestContextKey;
         logAppEvent('chat_list_loaded', {
           fetch_limit: effectiveLimit,
           request_limit: requestLimit,
@@ -946,6 +983,25 @@ export function useMobileAgentsAndChats(props: any) {
         }
         const requiresSetup = isRemoteSessionSetupRequiredError(error);
         const timedOut = isAbortLikeError(error);
+        const canPreserveExistingChatsForContext =
+          chatsLengthRef.current > 0 &&
+          lastSuccessfulChatsContextKeyRef.current === requestContextKey;
+        if (timedOut && (incremental || canPreserveExistingChatsForContext)) {
+          console.info('[loadChats] Ignoring background chats request timeout', {
+            activeDeviceId: activeRemoteDeviceIdRef.current,
+            attemptedDeviceId: attemptedDeviceIdForRequest,
+            requestWorkspaceId,
+            incremental,
+            preservedExistingChats: canPreserveExistingChatsForContext,
+          });
+          logAppEvent('chat_list_load_failed', {
+            fetch_limit: effectiveLimit,
+            incremental,
+            error_type: 'request_timeout',
+            error_name: error instanceof Error ? error.name : 'unknown',
+          });
+          return;
+        }
         if (requiresSetup) {
           console.warn('[loadChats] setup required', {
             activeDeviceId: activeRemoteDeviceIdRef.current,
@@ -990,8 +1046,10 @@ export function useMobileAgentsAndChats(props: any) {
           );
           forceNewChallengeRef.current = true;
           setChatsError(deviceSetupRequired);
-          setChats([]);
-          setTotalChatCount(0);
+          if (!canPreserveExistingChatsForContext) {
+            setChats([]);
+            setTotalChatCount(0);
+          }
           return;
         }
         if (needsKeyReset && hasRemoteCredentials && !isRetryable) {
@@ -1001,8 +1059,10 @@ export function useMobileAgentsAndChats(props: any) {
             resetRemoteAccessCredentials?.(reason ?? 'remote_session_required');
           }
           setChatsError(deviceSetupRequired);
-          setChats([]);
-          setTotalChatCount(0);
+          if (!canPreserveExistingChatsForContext) {
+            setChats([]);
+            setTotalChatCount(0);
+          }
           return;
         }
         const message = requiresSetup
@@ -1014,8 +1074,10 @@ export function useMobileAgentsAndChats(props: any) {
               : 'Unable to load chats. Please try again.';
         if (!incremental) {
           setChatsError(message);
-          setChats([]);
-          setTotalChatCount(0);
+          if (!canPreserveExistingChatsForContext) {
+            setChats([]);
+            setTotalChatCount(0);
+          }
         } else {
           setChatsError((prev: string | null) => prev ?? message);
         }
@@ -1027,6 +1089,7 @@ export function useMobileAgentsAndChats(props: any) {
             setChatsLoading(false);
           }
           chatFetchInFlightRef.current = false;
+          chatsFetchRequestKeyRef.current = null;
         }
       }
     },

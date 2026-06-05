@@ -204,16 +204,27 @@ export function buildMobileWebViewBridgeScript(params: any): string {
         if (!window.__AGLIT_MOBILE_SIGN_REQUEST__) {
           var pending = {};
           var counter = 0;
+          var signRequestTimeoutMs = 5000;
           window.__AGLIT_MOBILE_SIGN_REQUEST__ = function (payload) {
             return new Promise(function(resolve, reject) {
               var id = String(++counter);
-            pending[id] = { resolve, reject };
-            try {
-              var bridge = window.ReactNativeWebView;
-              if (!bridge || typeof bridge.postMessage !== 'function') {
-                reject(new Error('ReactNativeWebView bridge missing'));
-                return;
-              }
+              var timeoutId = window.setTimeout(function () {
+                var entry = pending[id];
+                if (!entry) {
+                  return;
+                }
+                delete pending[id];
+                entry.reject(new Error('Mobile signing bridge timed out'));
+              }, signRequestTimeoutMs);
+              pending[id] = { resolve, reject, timeoutId: timeoutId };
+              try {
+                var bridge = window.ReactNativeWebView;
+                if (!bridge || typeof bridge.postMessage !== 'function') {
+                  window.clearTimeout(timeoutId);
+                  delete pending[id];
+                  reject(new Error('ReactNativeWebView bridge missing'));
+                  return;
+                }
                 bridge.postMessage(
                   JSON.stringify({
                     type: 'signRequest',
@@ -224,6 +235,8 @@ export function buildMobileWebViewBridgeScript(params: any): string {
                   })
                 );
               } catch (error) {
+                window.clearTimeout(timeoutId);
+                delete pending[id];
                 reject(error);
               }
             });
@@ -239,18 +252,19 @@ export function buildMobileWebViewBridgeScript(params: any): string {
             try {
               var entry = pending[response && response.id ? response.id : ''];
               if (!entry) {
-              return;
+                return;
+              }
+              window.clearTimeout(entry.timeoutId);
+              delete pending[response.id];
+              if (response.error) {
+                entry.reject(response.error);
+              } else {
+                entry.resolve(response.signature);
+              }
+            } catch (error) {
+              // swallow
             }
-            delete pending[response.id];
-            if (response.error) {
-              entry.reject(response.error);
-            } else {
-              entry.resolve(response.signature);
-            }
-          } catch (error) {
-            // swallow
-          }
-        };
+          };
       }
     } catch (error) {
       console.warn('aglit-mobile-bridge-signing-error', error);
@@ -856,6 +870,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
             '.min-h-screen,.h-screen{height:calc(var(--aglit-vh, 1vh) * 100)!important;min-height:calc(var(--aglit-vh, 1vh) * 100)!important;}' +
             (${JSON.stringify(isRemoteControlSurface)}
               ? '[data-testid="webrtc-live-stream-player"],[data-testid="webrtc-live-stream-interactive-container"]{width:100%!important;height:calc(var(--aglit-vh, 1vh) * 100)!important;min-height:0!important;overflow:hidden!important;background:#020617!important;}' +
+                'html,body,[data-testid="webrtc-live-stream-player"],[data-testid="webrtc-live-stream-interactive-container"],[data-testid="webrtc-live-stream-surface"],[data-testid="webrtc-live-stream-video"]{-webkit-user-select:none!important;user-select:none!important;-webkit-touch-callout:none!important;-webkit-tap-highlight-color:transparent!important;touch-action:none!important;}' +
                 '[data-testid="webrtc-live-stream-player"]>.pointer-events-auto.absolute.z-40{display:none!important;}' +
                 '[data-testid="webrtc-live-stream-surface"],[data-testid="webrtc-live-stream-fallback-surface"]{width:100%!important;height:100%!important;max-width:100%!important;max-height:100%!important;aspect-ratio:auto!important;overflow:hidden!important;}' +
                 '[data-testid="webrtc-live-stream-video"]{width:100%!important;height:100%!important;max-width:100%!important;max-height:100%!important;object-fit:contain!important;transform-origin:center!important;}' +
@@ -986,7 +1001,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
 
   return true;
 })();
-true;
+'true';
       `;
 }
 

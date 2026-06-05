@@ -1967,13 +1967,11 @@ function AppContent(): React.JSX.Element {
       selectedWorkspaceId: selectedChatLandingAglit.id,
     });
     void loadAgents();
-    void loadChats(CHAT_FETCH_LIMIT, { reset: true });
     void loadTasks();
   }, [
     activeRemoteDeviceId,
     hasSession,
     loadAgents,
-    loadChats,
     loadTasks,
     remoteAuthBootstrapReady,
     selectedChatLandingAglit?.id,
@@ -2735,7 +2733,6 @@ function AppContent(): React.JSX.Element {
               })
             : buildCanonicalRemoteDeviceViewPath(deviceId, surface),
           openLoadingImmediately: true,
-          reloadNonce: `${surface}:${Date.now()}`,
         });
 
         if (!accessTokenRef.current && hasSession) {

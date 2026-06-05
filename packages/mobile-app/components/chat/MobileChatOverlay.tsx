@@ -169,6 +169,17 @@ export function MobileChatOverlay(props: any) {
   const overlayContentHeight = Math.max(1, chatViewportHeight - visibleKeyboardOverlap);
   const remoteWebViewWidth = chatViewportWidth;
   const remoteWebViewHeight = overlayContentHeight;
+  const remoteSurfaceWebViewKey =
+    isRemoteSurface && renderedChatTarget
+      ? [
+          'surface',
+          renderedChatTarget.surface ?? 'remote',
+          renderedChatTarget.deviceId ?? 'device',
+          renderedChatTarget.workspaceId ?? 'workspace',
+          renderedChatTarget.urlPath ?? 'path',
+        ].join(':')
+      : null;
+  const webViewKeyTarget = remoteSurfaceWebViewKey ?? renderedChatTargetKey ?? 'none';
   const markChatLoadComplete = (loadedUrl: string | null, options?: { allowUriLoad?: boolean }) => {
     const isHtmlSourceLoad = Boolean(chatSource?.html);
     const hasDocumentUrl = Boolean(loadedUrl && !loadedUrl.startsWith('about:blank'));
@@ -252,7 +263,7 @@ export function MobileChatOverlay(props: any) {
         {chatSource ? (
           <>
             <WebView
-              key={`chat-webview-${renderedChatTargetKey ?? 'none'}-${webViewReloadKey}-${chatSource?.html ? 'html' : 'uri'}`}
+              key={`chat-webview-${webViewKeyTarget}-${webViewReloadKey}-${chatSource?.html ? 'html' : 'uri'}`}
               ref={chatWebViewRef}
               source={chatSource}
               startInLoadingState={shouldShowNativeChatLoading}
@@ -265,7 +276,7 @@ export function MobileChatOverlay(props: any) {
                 },
               ]}
               injectedJavaScriptBeforeContentLoaded={webViewBridgeScript}
-              injectedJavaScript={'true;'}
+              injectedJavaScript={"'true';"}
               javaScriptEnabled
               domStorageEnabled
               allowsInlineMediaPlayback
@@ -290,6 +301,7 @@ export function MobileChatOverlay(props: any) {
               textZoom={100}
               pullToRefreshEnabled={false}
               allowsBackForwardNavigationGestures={false}
+              allowsLinkPreview={false}
               onShouldStartLoadWithRequest={request => {
                 const url = request?.url ?? '';
                 if (!url) {

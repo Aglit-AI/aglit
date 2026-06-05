@@ -20,11 +20,7 @@ import { useLiveStreamStore } from '../stores/liveStreamStore';
 import { useRemoteResolvedContextStore } from '../stores/remoteResolvedContextStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
-import {
-  detectMobileEmbed,
-  handleRemoteSurfaceBackNavigation,
-  hasMobileRemoteAuthMaterial,
-} from '../utils/mobileEmbed';
+import { detectMobileEmbed, hasMobileRemoteAuthMaterial } from '../utils/mobileEmbed';
 import {
   notifyRemoteChatSessionChanged,
   setPreferredRemoteChatDesktopSnapshot,
@@ -558,7 +554,6 @@ export function RemoteDesktopPage() {
   );
   const activeStreamFrameCount = activeStream?.frames?.length ?? 0;
   const activeStreamHasFrames = activeStreamFrameCount > 0;
-  const desktopStreamViewportLargeEnough = true;
   const shouldUseSmallScreenWebFrame =
     !isMobileEmbed &&
     viewportSize.width > 0 &&
@@ -925,9 +920,6 @@ export function RemoteDesktopPage() {
     if (starting) {
       return;
     }
-    if (!desktopStreamViewportLargeEnough) {
-      return;
-    }
     const startKey =
       typeof window !== 'undefined' && window.location.pathname.trim().length > 0
         ? `${window.location.pathname.trim()}${window.location.search}`
@@ -1170,9 +1162,11 @@ export function RemoteDesktopPage() {
               status,
               message: retryError instanceof Error ? retryError.message : String(retryError),
             });
-            setSessionId(null);
-            setHydratedStream(null);
-            setStreamId(null);
+            if (!isMobileEmbed) {
+              setSessionId(null);
+              setHydratedStream(null);
+              setStreamId(null);
+            }
             const repairedByAuthGate = await refreshAuthGate({
               silent: true,
               forceValidateMobileBootstrap: isMobileEmbed,
@@ -1226,7 +1220,6 @@ export function RemoteDesktopPage() {
     refreshAuthGate,
     hydrateDesktopStream,
     liveStreamStateAgentId,
-    desktopStreamViewportLargeEnough,
     mobileAuthReady,
     mobileBridgeReady,
     routeAgentId,
@@ -1275,7 +1268,7 @@ export function RemoteDesktopPage() {
     if (!effectiveAuthReady || effectiveRequiresTwoFactor) {
       return;
     }
-    if (!desktopStreamViewportLargeEnough || starting || error) {
+    if (starting || error) {
       return;
     }
     if (hasStaleDesktopBootstrapState) {
@@ -1292,7 +1285,6 @@ export function RemoteDesktopPage() {
     }
   }, [
     activeStream?.status,
-    desktopStreamViewportLargeEnough,
     effectiveAuthReady,
     effectiveRequiresTwoFactor,
     error,
@@ -1338,7 +1330,7 @@ export function RemoteDesktopPage() {
 
       if (!cancelled) {
         const sessionRecoveryKey = sessionId;
-        if (canonicalRemoteDeviceSurface && streamId && !isMobileEmbed) {
+        if (canonicalRemoteDeviceSurface && streamId) {
           console.warn(
             '[RemoteComputerPage] No hydrated desktop snapshot yet; keeping optimistic WebRTC stream mounted for canonical device surface',
             {
@@ -1519,17 +1511,6 @@ export function RemoteDesktopPage() {
       );
     }
 
-    if (!desktopStreamViewportLargeEnough) {
-      return (
-        <RemoteSurfaceStatusScreen
-          title="Desktop stream paused"
-          message="Expand the window or rotate your device before starting the desktop stream."
-          busy={false}
-          showBack={false}
-        />
-      );
-    }
-
     if (!isMobileEmbed && effectiveRequiresTwoFactor) {
       return <RemoteTwoFactorPage onComplete={handleTwoFactorComplete} />;
     }
@@ -1571,7 +1552,7 @@ export function RemoteDesktopPage() {
           event={activeStream}
           variant="full"
           showControls
-          onBack={shouldUseSurfaceFrame ? undefined : handleRemoteSurfaceBackNavigation}
+          onBack={undefined}
           forceWindowChrome={isMobileEmbed ? false : undefined}
           transparentHeader={isMobileEmbed}
           showFooter={false}
@@ -1653,7 +1634,6 @@ export function RemoteDesktopPage() {
     activeStreamHasFrames,
     chatPaneOpen,
     chatPaneSessionId,
-    desktopStreamViewportLargeEnough,
     error,
     effectiveDeviceId,
     effectiveAuthError,
@@ -1680,7 +1660,7 @@ export function RemoteDesktopPage() {
 
   if (shouldUseSurfaceFrame) {
     return (
-      <RemoteMobileSurfaceFrame rotateOnSmallScreen={false} showBack>
+      <RemoteMobileSurfaceFrame rotateOnSmallScreen={false} showBack={false}>
         {body}
       </RemoteMobileSurfaceFrame>
     );

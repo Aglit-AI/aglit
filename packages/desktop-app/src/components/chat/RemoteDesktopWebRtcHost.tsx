@@ -150,15 +150,15 @@ const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_HIDDEN = 1000;
 const DISCONNECTED_GRACE_PERIOD_MS = 5000;
 const HOST_SESSION_NOT_FOUND_RETRY_LIMIT = 8;
 const HOST_SESSION_NOT_FOUND_RETRY_DELAY_MS = 100;
-const MAX_WEBRTC_HOSTS_PER_STREAM = 3;
+const MAX_WEBRTC_HOSTS_PER_STREAM = 1;
 const MAX_WEBRTC_HOSTS_TOTAL = 8;
-const DESKTOP_WEBRTC_TARGET_FPS = 30;
-const DESKTOP_WEBRTC_MAX_FPS = 60;
-const DESKTOP_WEBRTC_CAPTURE_WIDTH = 2560;
-const DESKTOP_WEBRTC_CAPTURE_HEIGHT = 1600;
-const DESKTOP_WEBRTC_MIN_CAPTURE_WIDTH = 1440;
-const DESKTOP_WEBRTC_MIN_CAPTURE_HEIGHT = 900;
-const DESKTOP_WEBRTC_MAX_BITRATE_BPS = 18_000_000;
+const DESKTOP_WEBRTC_TARGET_FPS = 15;
+const DESKTOP_WEBRTC_MAX_FPS = 20;
+const DESKTOP_WEBRTC_CAPTURE_WIDTH = 1920;
+const DESKTOP_WEBRTC_CAPTURE_HEIGHT = 1200;
+const DESKTOP_WEBRTC_MIN_CAPTURE_WIDTH = 1280;
+const DESKTOP_WEBRTC_MIN_CAPTURE_HEIGHT = 800;
+const DESKTOP_WEBRTC_MAX_BITRATE_BPS = 6_000_000;
 const DESKTOP_WEBRTC_NATIVE_SOURCE_LOOKUP_TIMEOUT_MS = 10_000;
 const DESKTOP_WEBRTC_NATIVE_PROGRESS_TIMEOUT_MS = 2_500;
 const WEBRTC_MOVE_COALESCE_DELAY_MS = 8;
@@ -380,7 +380,7 @@ const applyDesktopVideoSenderQualityProfile = (peer: RTCPeerConnection): void =>
     void sender
       .setParameters({
         ...parameters,
-        degradationPreference: 'maintain-resolution',
+        degradationPreference: 'balanced',
         encodings: nextEncodings,
       })
       .catch(error => {
@@ -812,12 +812,16 @@ export function RemoteDesktopWebRtcHostProvider({
       const activeConnections = Array.from(activeHostsRef.current.values()).sort(
         (a, b) => (a.request.createdAt || 0) - (b.request.createdAt || 0)
       );
-      const sameStreamConnections = activeConnections.filter(
-        connection =>
-          connection.request.chatSessionId === currentSessionId &&
-          connection.request.streamId === request.streamId &&
-          connection.request.webrtcSessionId !== request.webrtcSessionId
-      );
+      const incomingCaptureTargetKey = buildWebRtcCaptureTargetKey(request);
+      const sameStreamConnections = activeConnections.filter(connection => {
+        if (connection.request.webrtcSessionId === request.webrtcSessionId) {
+          return false;
+        }
+        return (
+          connection.request.streamId === request.streamId ||
+          buildWebRtcCaptureTargetKey(connection.request) === incomingCaptureTargetKey
+        );
+      });
       const connectionsToClose = new Set<string>();
       for (const connection of sameStreamConnections.slice(
         0,
@@ -843,6 +847,7 @@ export function RemoteDesktopWebRtcHostProvider({
           webrtcSessionId,
           incomingWebRtcSessionId: request.webrtcSessionId,
           streamId: request.streamId,
+          captureTargetKey: incomingCaptureTargetKey,
           activeHostCount: activeConnections.length,
         });
         cleanupHostConnection(webrtcSessionId);

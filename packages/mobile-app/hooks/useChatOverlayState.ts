@@ -328,8 +328,6 @@ export function useChatOverlayState({
         : null;
   const canUseRemoteSessionForChatSource = Boolean(
     renderedChatTarget &&
-    renderedChatTarget.surface !== 'computer' &&
-    renderedChatTarget.surface !== 'terminal' &&
     renderedTargetDeviceId &&
     sourceRemoteSessionToken &&
     sourceRemoteServerPublicKey &&
@@ -347,7 +345,6 @@ export function useChatOverlayState({
               urlPath: renderedChatTarget.urlPath,
               sessionId: renderedChatTarget.sessionId,
               agentId: renderedChatTarget.agentId,
-              cacheBust: renderedChatTarget.reloadNonce ?? renderedChatTargetKey ?? 'surface',
             })
           : buildMobileRemoteChatUrl(renderedChatTarget.agentId, {
               sessionId: renderedChatTarget.sessionId,

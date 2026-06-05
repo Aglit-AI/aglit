@@ -25,9 +25,8 @@ class OrientationLockModule: NSObject {
     @objc
     func unlockAll(_ resolver: @escaping RCTPromiseResolveBlock, rejecter: @escaping RCTPromiseRejectBlock) {
         DispatchQueue.main.async {
-            let targetOrientation = self.currentConcreteDeviceOrientation()
             AppDelegate.orientationLock = .all
-            self.applyOrientation(targetOrientation, mask: self.mask(for: targetOrientation))
+            self.applyOrientation(nil, mask: .all)
             resolver(true)
         }
     }

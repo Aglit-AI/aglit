@@ -13,6 +13,10 @@ import {
   type TerminalSessionDescriptor,
   type TerminalStreamStatus,
 } from '../../terminal/InteractiveTerminal';
+import {
+  TerminalSessionHeader,
+  type TerminalSessionOption,
+} from '../../terminal/TerminalSessionHeader';
 
 type TerminalMirroringDialogProps = {
   isOpen: boolean;
@@ -43,13 +47,6 @@ const formatTerminalLabel = (index: number, streamName?: string | null): string 
   const trimmed = streamName?.trim();
   return trimmed && trimmed.length > 0 ? trimmed : `Terminal ${index + 1}`;
 };
-
-interface TerminalSessionOption {
-  label: string;
-  descriptor: TerminalSessionDescriptor;
-  updatedAt: number;
-  status: string | null;
-}
 
 export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
   isOpen,
@@ -176,6 +173,12 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
     [handleTerminalSessionChange, terminalSessions]
   );
 
+  const getTerminalSessionKey = useCallback(
+    (descriptor: TerminalSessionDescriptor) =>
+      terminalDescriptorKey(descriptor) ?? descriptor.streamId,
+    []
+  );
+
   const dialogTitle = useMemo(() => {
     return t('chat.terminalMirroring.terminal');
   }, [t]);
@@ -267,42 +270,15 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
     return null;
   }
 
-  const terminalHeader =
-    terminalSessions.length > 0 ? (
-      <div className="flex flex-none items-center gap-2.5 border-b border-slate-800/80 bg-slate-950/95 py-2.5 pl-[max(env(safe-area-inset-left),0.75rem)] pr-[max(env(safe-area-inset-right),0.75rem)] text-xs text-slate-300 sm:pl-5 sm:pr-5">
-        <span className="shrink-0 font-semibold uppercase tracking-[0.12em] text-slate-500">
-          PTY
-        </span>
-        <div className="min-w-0 flex-1 overflow-x-auto overscroll-x-contain [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          <div className="flex min-w-max items-center gap-2 pr-1">
-            {terminalSessions.map(({ label, descriptor, status }) => {
-              const key = terminalDescriptorKey(descriptor) ?? descriptor.streamId;
-              const selected = key === selectedTerminalSelectionKey;
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => handleTerminalSessionKeyChange(key)}
-                  className={`h-9 max-w-[13rem] shrink-0 rounded-md border px-3 text-left text-xs font-medium outline-none transition focus:ring-2 focus:ring-sky-400/20 ${
-                    selected
-                      ? 'border-sky-400/80 bg-sky-500/15 text-sky-50'
-                      : 'border-slate-700/80 bg-slate-900/90 text-slate-200 hover:border-slate-500 hover:bg-slate-800'
-                  }`}
-                  aria-pressed={selected}
-                >
-                  <span className="block truncate">{label}</span>
-                  {status === 'running' ? (
-                    <span className="mt-0.5 block text-[10px] font-semibold uppercase tracking-[0.1em] text-emerald-300">
-                      Running
-                    </span>
-                  ) : null}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      </div>
-    ) : null;
+  const terminalHeader = (
+    <TerminalSessionHeader
+      sessions={terminalSessions}
+      selectedKey={selectedTerminalSelectionKey}
+      getSessionKey={getTerminalSessionKey}
+      onSelectSession={handleTerminalSessionKeyChange}
+      compact
+    />
+  );
 
   if (embedded) {
     return (

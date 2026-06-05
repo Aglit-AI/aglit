@@ -2813,8 +2813,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
   const chatSessionRecordActive = Boolean(
     chatActiveSessionEntry &&
-      chatActiveSessionEntry.status !== 'stopped' &&
-      chatActiveSessionEntry.status !== 'ended'
+    chatActiveSessionEntry.status !== 'stopped' &&
+    chatActiveSessionEntry.status !== 'ended'
   );
   const isChatActive =
     stopLatchActive ||
@@ -3160,8 +3160,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const hasRemoteChatSessionContext = Boolean(
     typeof window !== 'undefined' &&
-      /\/devices\/[^/]+\/workspaces\/[^/]+\/chats\/[^/?#]+/.test(window.location.pathname) &&
-      (sessionIdForStreams ?? currentSession?.id ?? initialSession?.id ?? sessionId)
+    /\/devices\/[^/]+\/workspaces\/[^/]+\/chats\/[^/?#]+/.test(window.location.pathname) &&
+    (sessionIdForStreams ?? currentSession?.id ?? initialSession?.id ?? sessionId)
   );
 
   const voiceStoreSessionId = useMemo(() => {
@@ -6320,12 +6320,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       isVoiceMode={isVoiceMode}
       onReportIssue={handleReportIssue}
       onCloseWindow={windowed ? resetAndClose : undefined}
-      onOpenComputer={isPublicLayout ? handleOpenComputerWithSplitReveal : undefined}
-      computerDisabled={!canOpenComputerControl}
-      computerActive={effectivePublicComputerButtonActive}
-      onOpenTerminal={isPublicLayout ? handleRemoteTerminalNavigation : undefined}
-      terminalActive={effectiveTerminalButtonActive}
-      terminalDisabled={!allowSessionActions}
+      onOpenComputer={
+        isPublicLayout && !suppressPublicStreamPane ? handleOpenComputerWithSplitReveal : undefined
+      }
+      computerDisabled={suppressPublicStreamPane || !canOpenComputerControl}
+      computerActive={!suppressPublicStreamPane && effectivePublicComputerButtonActive}
+      onOpenTerminal={
+        isPublicLayout && !suppressPublicStreamPane ? handleRemoteTerminalNavigation : undefined
+      }
+      terminalActive={!suppressPublicStreamPane && effectiveTerminalButtonActive}
+      terminalDisabled={suppressPublicStreamPane || !allowSessionActions}
     />
   ) : null;
 

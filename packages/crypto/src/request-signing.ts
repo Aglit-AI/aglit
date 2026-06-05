@@ -29,9 +29,7 @@ export type RequestSigningRuntimeContext = {
 let runtimeContext: RequestSigningRuntimeContext = {};
 let cachedSigningStorageKey: string | null = null;
 
-export function configureRequestSigningRuntimeContext(
-  context: RequestSigningRuntimeContext
-): void {
+export function configureRequestSigningRuntimeContext(context: RequestSigningRuntimeContext): void {
   runtimeContext = {
     ...runtimeContext,
     ...context,
@@ -48,7 +46,10 @@ const getConfiguredRemoteSessionClientId = (): string | null => {
 const isConfiguredRemoteUserChat = (): boolean => runtimeContext.isRemoteUserChat?.() === true;
 
 const normalizeStorageKeyPart = (value: string): string =>
-  value.trim().replace(/[^a-zA-Z0-9._:-]/g, '_').slice(0, 160);
+  value
+    .trim()
+    .replace(/[^a-zA-Z0-9._:-]/g, '_')
+    .slice(0, 160);
 
 const getSigningStorageKey = (): string => {
   const configured = runtimeContext.getStorageKey?.();
@@ -188,6 +189,32 @@ const resolveMobileSigner = (): ((payload: any) => Promise<any> | any) | undefin
 };
 
 let loggedMissingMobileSigner = false;
+const MOBILE_SIGNER_REQUEST_TIMEOUT_MS = 5000;
+
+const callMobileSignerWithTimeout = async (
+  mobileSigner: (payload: any) => Promise<any> | any,
+  payload: any
+): Promise<any> => {
+  if (typeof window === 'undefined') {
+    return mobileSigner(payload);
+  }
+
+  let timeoutId: number | null = null;
+  try {
+    return await Promise.race([
+      mobileSigner(payload),
+      new Promise((_, reject) => {
+        timeoutId = window.setTimeout(() => {
+          reject(new Error('Mobile signing bridge timed out'));
+        }, MOBILE_SIGNER_REQUEST_TIMEOUT_MS);
+      }),
+    ]);
+  } finally {
+    if (timeoutId != null) {
+      window.clearTimeout(timeoutId);
+    }
+  }
+};
 
 const waitForMobileSigner = async (
   timeoutMs = 750
@@ -612,7 +639,7 @@ export async function getSigningHeaders(
   const mobileSigner = await waitForMobileSigner();
   if (typeof mobileSigner === 'function') {
     try {
-      const signatureResult = await mobileSigner({
+      const signatureResult = await callMobileSignerWithTimeout(mobileSigner, {
         bodyJson: JSON.stringify(body ?? {}),
         nonce,
       });
@@ -881,7 +908,7 @@ export async function signUrl(url: string): Promise<string> {
     const mobileSigner = await waitForMobileSigner();
     if (typeof mobileSigner === 'function') {
       try {
-        const signatureResult = await mobileSigner({
+        const signatureResult = await callMobileSignerWithTimeout(mobileSigner, {
           dataToSign,
           nonce,
         });
