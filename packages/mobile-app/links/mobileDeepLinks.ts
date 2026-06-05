@@ -1,4 +1,5 @@
 import { type ChatModeParam, isValidChatModeParam } from '@aglit-ai/types';
+import * as Linking from 'expo-linking';
 
 const AGLIT_DEEP_LINK_PREFIXES = ['aglit-ai://'];
 const PRIMARY_DEEP_LINK_SCHEME = 'aglit-ai';
@@ -35,7 +36,6 @@ export type DeepLinkTarget =
   | {
       type: 'remote-surface';
       deviceId: string;
-      workspaceId?: string | null;
       surface: 'computer' | 'terminal';
     }
   | {
@@ -62,13 +62,10 @@ export function parseDeepLink(url: string): DeepLinkTarget {
       return null;
     }
 
-    const parsed = new URL(url);
+    const parsed = Linking.parse(url);
     const host = (parsed.hostname || '').toLowerCase();
-    const pathParts = parsed.pathname.split('/').filter(Boolean);
-    const queryParams: Record<string, string> = {};
-    parsed.searchParams.forEach((value, key) => {
-      queryParams[key] = value;
-    });
+    const pathParts = (parsed.path || '').split('/').filter(Boolean);
+    const queryParams = parsed.queryParams ?? {};
     const modeParam = readQueryParam(queryParams.mode);
     const mode = isValidChatModeParam(modeParam) ? modeParam : null;
     const deviceId = readQueryParam(queryParams.deviceId) ?? null;
@@ -121,7 +118,6 @@ export function parseDeepLink(url: string): DeepLinkTarget {
             type: 'remote-surface',
             surface,
             deviceId,
-            workspaceId,
           };
         }
       }

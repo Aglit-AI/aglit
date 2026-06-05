@@ -366,40 +366,6 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
     ['/chats/assets', '/remote-access/assets', '/devices/assets'].forEach(mountPoint => {
       app.use(mountPoint, express.static(assetsDir, assetStaticOptions));
     });
-
-    const scopedAssetPathPattern = /^\/(?:devices|workspaces|chats)\/.+\/assets\/(.+)$/;
-    app.use((req, res, next) => {
-      try {
-        const requestPath = (req.originalUrl || req.url || req.path || '/').split('?')[0] || '/';
-        const match = scopedAssetPathPattern.exec(requestPath);
-        if (!match?.[1]) {
-          next();
-          return;
-        }
-
-        const relativePath = decodeURIComponent(match[1]).replace(/^\/+/, '');
-        const resolvedAssetsDir = path.resolve(assetsDir);
-        const assetPath = path.resolve(resolvedAssetsDir, relativePath);
-        if (!assetPath.startsWith(`${resolvedAssetsDir}${path.sep}`) || !fs.existsSync(assetPath)) {
-          next();
-          return;
-        }
-
-        res.set('Access-Control-Allow-Origin', '*');
-        res.set('Access-Control-Allow-Methods', 'GET');
-        res.set('Access-Control-Allow-Headers', REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE);
-        res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
-        res.set('Pragma', 'no-cache');
-        res.sendFile(assetPath, error => {
-          if (error) {
-            next(error);
-          }
-        });
-      } catch (error) {
-        console.error('❌ [RemoteChat] Failed to serve scoped asset:', error);
-        next(error);
-      }
-    });
   }
 
   const { staticRouter: workspaceChatStaticRouter, apiRouter: workspaceRuntimeApiRouter } =

@@ -10,7 +10,6 @@ Keep web, mobile, and desktop remote-access flows production-parity. The release
 
 - Public remote-access routes use the stable scoped device/workspace alias shape. Testers should select or resolve the current Demo device at run time instead of hardcoding volatile device identifiers in this PRD.
 - Remote-access API calls go through `/remote-access/api/*` for device-scoped data and actions.
-- Desktop, terminal, chat, WebRTC, and session-asset routes must share the common remote-access auth, signing, and encryption middleware for the selected device/session. Do not add route-specific auth shortcuts that bypass session token validation, signing-key verification, encryption-key handling, CSRF/cookie checks, or worker identity validation.
 - User-global data stays on the public API surface, for example `/api/users/me/devices`; do not proxy it through remote access.
 - Generated typed runtime/public clients are preferred over hand-built frontend URLs.
 - Do not surface `agentId` in scoped web URLs. Agent identity must travel through explicit API/tool parameters and typed route/runtime inputs.
@@ -41,10 +40,6 @@ Desktop and terminal routes are dedicated stream surfaces. They must start strea
 The Chat action on a dedicated desktop or terminal stream opens a real chat session using the same `ChatDialog` session lifecycle, input, event subscription, approval, and message rendering code as the normal remote chat page. Sending from that chat must create the user turn in the selected chat session, receive assistant progress/final output, and update recent-chat selection only after chat is opened. The embedded chat panel must not expose its own desktop or terminal launch buttons when the parent route already owns the dedicated stream surface, because that creates nested stream views and split-layout forks.
 
 Desktop stream capabilities must include native WebRTC video with live input for click, type, scroll, and drag; preserved last decoded visual continuity during reconnect; no stale-frame masking of failed live WebRTC; fixed predictable controls; and support for protected macOS permission-dialog activation through remote input. Terminal stream capabilities must include a persistent PTY session, keyboard input, visible output, focus retention, horizontal overflow handling for wide terminal content/session headers, and the ability to switch between active PTY instances without losing the current chat context.
-
-Web and mobile stream/chat surfaces must share one implementation contract for stream ownership, chat session lifecycle, auth bootstrap, signing/encryption material injection, route building, and recent-chat state. Platform-specific web or mobile shells may adapt layout, native keyboard behavior, and bridge headers, but they must not fork independent desktop/terminal stream implementations or duplicate chat-session bootstrapping logic.
-
-Stream interaction performance has product budgets. Reconnect from an existing stream should preserve the last decoded frame or terminal buffer immediately and resume live media or PTY output within 2 seconds under healthy network conditions. Click, drag, scroll, and typing input should reach the remote host within 150 ms p95 on the managed-device LAN path and within 300 ms p95 through production relay paths. Exceeding these budgets requires explicit latency evidence and a tracked performance issue before release.
 
 ## Targets
 

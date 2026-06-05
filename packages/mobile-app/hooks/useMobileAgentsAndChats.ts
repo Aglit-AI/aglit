@@ -745,10 +745,6 @@ export function useMobileAgentsAndChats(props: any) {
           }
         }
 
-        const canPreserveExistingChatsForContext =
-          chatsLengthRef.current > 0 &&
-          lastSuccessfulChatsContextKeyRef.current === requestContextKey;
-
         if (!response.ok) {
           if (response.status === 404) {
             console.warn('[loadChats] Ignoring 404 from chats list for current device context', {
@@ -759,11 +755,9 @@ export function useMobileAgentsAndChats(props: any) {
               incremental,
               hasOpenChatTarget,
             });
-            if (!incremental && !hasOpenChatTarget && !canPreserveExistingChatsForContext) {
+            if (!incremental && !hasOpenChatTarget) {
               setChats([]);
               setTotalChatCount(0);
-              setChatsError(null);
-            } else if (canPreserveExistingChatsForContext) {
               setChatsError(null);
             }
             logAppEvent('chat_list_load_failed', {
@@ -795,10 +789,8 @@ export function useMobileAgentsAndChats(props: any) {
               }
             );
             if (!incremental && desktopUnreachableResponse) {
-              if (!canPreserveExistingChatsForContext) {
-                setChats([]);
-                setTotalChatCount(0);
-              }
+              setChats([]);
+              setTotalChatCount(0);
               setChatsError(desktopUnreachable);
             }
             logAppEvent('chat_list_load_failed', {

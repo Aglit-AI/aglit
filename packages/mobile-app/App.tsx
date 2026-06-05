@@ -2594,6 +2594,11 @@ function AppContent(): React.JSX.Element {
           typeof requestedDeviceId === 'string' && requestedDeviceId.trim().length > 0
             ? requestedDeviceId.trim()
             : null;
+        const activeSurfaceTarget = activeChat?.surface === surface ? activeChat : null;
+        if (activeSurfaceTarget && activeSurfaceTarget.deviceId === requestedDeviceIdTrimmed) {
+          closeRemoteSurface();
+          return;
+        }
 
         const currentDeviceId =
           activeRemoteDeviceId?.trim() || activeRemoteDeviceIdRef.current?.trim() || '';
@@ -2611,13 +2616,6 @@ function AppContent(): React.JSX.Element {
             effectiveRemoteDeviceCount: effectiveRemoteDevices.length,
           });
           openWorkspaceComputerPicker('computers');
-          return;
-        }
-        const activeSurfaceTarget = [activeChat, mountedChatTarget, warmingChatTarget].find(
-          target => target?.surface === surface && target.deviceId === deviceId
-        );
-        if (activeSurfaceTarget) {
-          closeRemoteSurface();
           return;
         }
         applyRemoteSessionForDevice(deviceId, { reloadWebView: false });

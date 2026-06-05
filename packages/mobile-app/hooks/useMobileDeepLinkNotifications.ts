@@ -273,9 +273,7 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
           target_type: 'remote-surface',
           surface: target.surface,
         });
-        void openRemoteSurfaceInChatWebView(target.surface, target.deviceId, {
-          workspaceId: target.workspaceId ?? null,
-        });
+        void openRemoteSurfaceInChatWebView(target.surface, target.deviceId);
         return;
       }
       if (target.type === 'dashboard') {

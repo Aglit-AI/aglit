@@ -17,15 +17,12 @@ import cors from 'cors';
 import helmet from 'helmet';
 import { WebSocketServer } from 'ws';
 import http from 'http';
-import * as fs from 'fs';
-import * as path from 'path';
 import { getAllowedLocalAppOrigins } from '@aglit-ai/types';
 
 import { bootstrapServices, type BootstrapResult } from './bootstrap';
 import { setupCSRFMiddleware } from './middleware/csrf-middleware';
 import { BaseRouter } from './utils/base-router';
 import { RouteRegistry } from './utils/route-registry';
-import { resolveDesktopDistDir } from './utils/dist-path-resolver';
 
 // Router imports
 import { createAgentRouter } from './routers/agent-router';
@@ -558,42 +555,6 @@ export async function createApp(
       credentials: true,
     })
   );
-
-  app.use((req: Request, res: Response, next: NextFunction) => {
-    try {
-      if (req.method !== 'GET' && req.method !== 'HEAD') {
-        next();
-        return;
-      }
-
-      const requestPath = (req.originalUrl || req.url || req.path || '/').split('?')[0] || '/';
-      const match = /^\/(?:devices|workspaces|chats)\/.+\/assets\/(.+)$/.exec(requestPath);
-      if (!match?.[1]) {
-        next();
-        return;
-      }
-
-      const relativePath = decodeURIComponent(match[1]).replace(/^\/+/, '');
-      const assetsDir = path.resolve(resolveDesktopDistDir(), 'assets');
-      const assetPath = path.resolve(assetsDir, relativePath);
-      if (!assetPath.startsWith(`${assetsDir}${path.sep}`) || !fs.existsSync(assetPath)) {
-        next();
-        return;
-      }
-
-      res.set('Access-Control-Allow-Origin', '*');
-      res.set('Access-Control-Allow-Methods', 'GET');
-      res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
-      res.set('Pragma', 'no-cache');
-      res.sendFile(assetPath, error => {
-        if (error) {
-          next(error);
-        }
-      });
-    } catch (error) {
-      next(error);
-    }
-  });
 
   const captureRawBody = (req: express.Request, _res: express.Response, buf: Buffer): void => {
     if (buf.length > 0) {

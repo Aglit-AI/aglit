@@ -1083,8 +1083,6 @@ export function RemoteDesktopPage() {
                 resolvedSessionId,
                 error,
               });
-              setHydratedStream(null);
-              setStreamId(null);
               setError(toUserFacingRemoteDesktopError(error, effectiveDeviceId));
             });
             logStartPhase('complete', {
