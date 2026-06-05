@@ -1392,9 +1392,19 @@ const buildHeaders = async (
         console.warn('[RuntimeAPI] No signing key found for device (remote request)', {
           path: _path,
         });
+        const signingError = new Error('Remote request signing key is unavailable');
+        (signingError as any).status = 503;
+        (signingError as any).body = { reason: 'remote_request_signing_unavailable' };
+        throw signingError;
       }
     } catch (err) {
       console.warn('[RuntimeAPI] Failed to sign request:', err);
+      const signingError = err instanceof Error ? err : new Error('Remote request signing failed');
+      (signingError as any).status = (signingError as any).status ?? 503;
+      (signingError as any).body = (signingError as any).body ?? {
+        reason: 'remote_request_signing_failed',
+      };
+      throw signingError;
     }
   }
 
