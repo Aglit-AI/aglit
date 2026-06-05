@@ -2,7 +2,11 @@ import { P1ChatConversation, P1ChatConversationSummary } from '@aglit-ai/types';
 import { create } from 'zustand';
 
 import { getRuntimeAPI } from '../api/runtime-api';
-import { isRemoteAccessAuthReady, setPublicChatSessionOwnerToken } from '../config/api';
+import {
+  getRemoteDeviceId,
+  isRemoteAccessAuthReady,
+  setPublicChatSessionOwnerToken,
+} from '../config/api';
 import { getRemoteRuntime } from '../config/remote-runtime';
 import { isRemoteDeviceRoutePath } from '../config/remote-route-paths';
 import { getRemoteScopedReferenceIdFromUrl } from '../utils/remoteScopedNavigation';
@@ -245,14 +249,6 @@ const loadRecentConversationSummaries = async (
   const normalizedAgentId =
     typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null;
   const remoteAuthUserEmail = isRemote ? resolveRemoteAuthUserEmailFilter(options) : undefined;
-  if (isRemote && workspaceId && !normalizedAgentId) {
-    return {
-      summaries: [],
-      totalCount: 0,
-      lastScanTime: null,
-      hasMore: false,
-    };
-  }
   const query = new URLSearchParams({
     limit: String(limit),
     offset: String(normalizedOffset),
@@ -315,12 +311,14 @@ const buildRecentConversationRequestKey = (
 ): string => {
   const isRemote = isRemoteChatMode();
   const workspaceId = isRemote ? getRemoteScopedReferenceIdFromUrl() : null;
+  const deviceId = isRemote ? getRemoteDeviceId() : null;
   const showHiddenChats = useProviderSettingsStore.getState().showHiddenChats;
   return JSON.stringify({
     limit,
     offset: offset ?? 0,
     agentId: agentId ?? null,
     showHiddenChats,
+    deviceId: deviceId ?? null,
     workspaceId: workspaceId ?? null,
     remoteAuthUserEmail: isRemote ? (resolveRemoteAuthUserEmailFilter(options) ?? null) : null,
   });

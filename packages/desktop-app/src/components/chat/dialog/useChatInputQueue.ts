@@ -2,7 +2,6 @@ import { useCallback } from 'react';
 
 import type { SessionConversation, SessionMessage } from '@aglit-ai/types';
 
-import { getRuntimeAPI } from '@/api/runtime-api';
 import { getRemoteRuntime } from '@/config/remote-runtime';
 
 import { p1_chatTools } from '../../../generated/tool-client';
@@ -232,34 +231,26 @@ export const useChatInputQueue = (runtime: any) => {
           typeof remoteRuntime.workspaceId === 'string' && remoteRuntime.workspaceId.trim()
             ? remoteRuntime.workspaceId.trim()
             : null;
-        const isScopedRemoteRemote = Boolean(scopedWorkspaceId);
-        if (isScopedRemoteRemote) {
-          if (!activeAgentId) {
-            throw new Error('Agent ID is required to queue a scoped remote chat message');
-          }
-          markSessionActive(activeSessionId, {
-            lastActivity: Date.now(),
-            isStreaming: true,
-          });
-          const result = await getRuntimeAPI().queuePendingMessage(activeSessionId, trimmed, {
-            workspaceId: scopedWorkspaceId,
-            agentId: activeAgentId,
-          });
-          if (!result.success) {
-            throw new Error('Failed to queue message');
-          }
-        } else {
-          const queuePayload = {
-            action: 'queue_message' as const,
-            session_id: activeSessionId,
-            message: trimmed,
-            resume_inactive_session: true,
-            ...(activeAgentId ? { agent_id: activeAgentId } : {}),
-          };
-          const result = await p1_chatTools.chat(queuePayload, options.toolReason);
-          if (!result.success) {
-            throw new Error(result.error || 'Failed to queue message');
-          }
+        if (scopedWorkspaceId && !activeAgentId) {
+          throw new Error('Agent ID is required to queue a scoped remote chat message');
+        }
+        const queuePayload = {
+          action: 'queue_message' as const,
+          session_id: activeSessionId,
+          message: trimmed,
+          resume_inactive_session: true,
+          ...(activeAgentId ? { agent_id: activeAgentId } : {}),
+        };
+        const toolOptions = scopedWorkspaceId
+          ? {
+              ...(activeAgentId ? { agentId: activeAgentId } : {}),
+              sessionId: activeSessionId,
+              workspaceId: scopedWorkspaceId,
+            }
+          : undefined;
+        const result = await p1_chatTools.chat(queuePayload, options.toolReason, toolOptions);
+        if (!result.success) {
+          throw new Error(result.error || 'Failed to queue message');
         }
         console.log('[ChatDialogController] Queue message delivered to backend', {
           sessionId: activeSessionId,
