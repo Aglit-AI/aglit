@@ -25,9 +25,36 @@ class OrientationLockModule: NSObject {
     @objc
     func unlockAll(_ resolver: @escaping RCTPromiseResolveBlock, rejecter: @escaping RCTPromiseRejectBlock) {
         DispatchQueue.main.async {
+            let targetOrientation = self.currentConcreteDeviceOrientation()
             AppDelegate.orientationLock = .all
-            self.applyOrientation(nil, mask: .all)
+            self.applyOrientation(targetOrientation, mask: self.mask(for: targetOrientation))
             resolver(true)
+        }
+    }
+
+    private func currentConcreteDeviceOrientation() -> UIInterfaceOrientation {
+        switch UIDevice.current.orientation {
+        case .landscapeLeft:
+            return .landscapeRight
+        case .landscapeRight:
+            return .landscapeLeft
+        case .portraitUpsideDown:
+            return .portraitUpsideDown
+        case .portrait:
+            return .portrait
+        default:
+            return .portrait
+        }
+    }
+
+    private func mask(for orientation: UIInterfaceOrientation) -> UIInterfaceOrientationMask {
+        switch orientation {
+        case .landscapeLeft, .landscapeRight:
+            return .landscape
+        case .portraitUpsideDown:
+            return .portraitUpsideDown
+        default:
+            return .portrait
         }
     }
 

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Platform, Pressable, Text, View } from 'react-native';
+import { Keyboard, Platform, Pressable, Text, View } from 'react-native';
 import { WebView } from 'react-native-webview';
 
 type RemoteSurfaceErrorState = {
@@ -98,6 +98,39 @@ export function MobileChatOverlay(props: any) {
   const [remoteSurfaceError, setRemoteSurfaceError] = useState<RemoteSurfaceErrorState | null>(
     null
   );
+  const [keyboardOverlap, setKeyboardOverlap] = useState(0);
+
+  useEffect(() => {
+    if (!isVisible || Platform.OS === 'web') {
+      setKeyboardOverlap(0);
+      return;
+    }
+
+    const updateKeyboardOverlap = (event: any) => {
+      const screenY = Number(event?.endCoordinates?.screenY);
+      if (!Number.isFinite(screenY)) {
+        setKeyboardOverlap(0);
+        return;
+      }
+      setKeyboardOverlap(Math.max(0, windowHeight - screenY));
+    };
+    const clearKeyboardOverlap = () => {
+      setKeyboardOverlap(0);
+    };
+    const showSubscription = Keyboard.addListener(
+      Platform.OS === 'ios' ? 'keyboardWillChangeFrame' : 'keyboardDidShow',
+      updateKeyboardOverlap
+    );
+    const hideSubscription = Keyboard.addListener(
+      Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide',
+      clearKeyboardOverlap
+    );
+
+    return () => {
+      showSubscription.remove();
+      hideSubscription.remove();
+    };
+  }, [isVisible, windowHeight]);
 
   useEffect(() => {
     setRemoteSurfaceError(null);
@@ -132,7 +165,8 @@ export function MobileChatOverlay(props: any) {
       height: chatViewportHeight,
     });
   }
-  const overlayContentHeight = chatViewportHeight;
+  const visibleKeyboardOverlap = isVisible ? Math.min(keyboardOverlap, chatViewportHeight - 1) : 0;
+  const overlayContentHeight = Math.max(1, chatViewportHeight - visibleKeyboardOverlap);
   const remoteWebViewWidth = chatViewportWidth;
   const remoteWebViewHeight = overlayContentHeight;
   const markChatLoadComplete = (loadedUrl: string | null, options?: { allowUriLoad?: boolean }) => {

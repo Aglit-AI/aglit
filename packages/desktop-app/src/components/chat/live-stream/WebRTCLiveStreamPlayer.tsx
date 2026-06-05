@@ -1081,7 +1081,15 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         } ${isInteractive ? 'cursor-none' : ''} relative flex items-center justify-center bg-black outline-none overflow-hidden`}
         style={{
           ...(isPreview && !borderless ? { height: `${previewBodyHeight}px` } : {}),
-          ...(isInteractive ? { touchAction: 'none' as const } : {}),
+          ...(isInteractive
+            ? {
+                touchAction: 'none' as const,
+                WebkitTapHighlightColor: 'transparent',
+                WebkitTouchCallout: 'none',
+                WebkitUserSelect: 'none' as const,
+                userSelect: 'none' as const,
+              }
+            : {}),
           ...(tinyLandscapeContentStyle ?? {}),
           ...(shouldUseTinyLandscapeStreamLayout ? { zIndex: 0 } : {}),
         }}

@@ -59,7 +59,6 @@ const TWO_FINGER_PINCH_DISTANCE_THRESHOLD_PX = 12;
 const TWO_FINGER_SCROLL_THRESHOLD_PX = 6;
 const TOUCH_DRAG_THRESHOLD_PX = 8;
 const TOUCH_HOLD_DRAG_DELAY_MS = 320;
-const TOUCH_HOLD_DRAG_MOVE_START_DELAY_MS = 120;
 const KEYBOARD_TYPE_BATCH_DELAY_MS = 16;
 
 const shouldLogInputDebug = (): boolean =>
@@ -202,7 +201,6 @@ export const useWebRtcLiveStreamInteractions = ({
     clientX: number;
     clientY: number;
     active: boolean;
-    startedAt: number;
   } | null>(null);
   const remoteDesktopPlatform = useMemo(
     () => resolveRemoteDesktopPlatform(remotePlatform),
@@ -2128,7 +2126,6 @@ export const useWebRtcLiveStreamInteractions = ({
           clientX: firstTouch.clientX,
           clientY: firstTouch.clientY,
           active: false,
-          startedAt: Date.now(),
         };
         touchDragHoldTimerRef.current = window.setTimeout(() => {
           touchDragHoldTimerRef.current = null;
@@ -2299,36 +2296,34 @@ export const useWebRtcLiveStreamInteractions = ({
             window.clearTimeout(touchDragHoldTimerRef.current);
             touchDragHoldTimerRef.current = null;
           }
-          if (Date.now() - pendingTouchDrag.startedAt >= TOUCH_HOLD_DRAG_MOVE_START_DELAY_MS) {
-            const coords = convertToVideoCoordinates(firstTouch.clientX, firstTouch.clientY);
-            const { target, coordinateSystem } = resolveInteractionPoints(coords);
-            if (target) {
-              pendingTouchDrag.active = true;
-              updateLocalCursorOverlay(firstTouch.clientX, firstTouch.clientY, {
-                visible: true,
-                pressed: true,
-              });
-              void interaction.mouseDown({
-                x: pendingTouchDrag.x,
-                y: pendingTouchDrag.y,
-                clickType: 'left',
-                coordinateSystem: pendingTouchDrag.coordinateSystem,
-              });
-              void interaction.mouseDrag({
-                x: target.x,
-                y: target.y,
-                clickType: 'left',
-                coordinateSystem,
-              });
-              activeTouchGestureRef.current = {
-                kind: 'tap',
-                startX: firstTouch.clientX,
-                startY: firstTouch.clientY,
-                moved: true,
-              };
-              event.preventDefault();
-              return;
-            }
+          const coords = convertToVideoCoordinates(firstTouch.clientX, firstTouch.clientY);
+          const { target, coordinateSystem } = resolveInteractionPoints(coords);
+          if (target) {
+            pendingTouchDrag.active = true;
+            updateLocalCursorOverlay(firstTouch.clientX, firstTouch.clientY, {
+              visible: true,
+              pressed: true,
+            });
+            void interaction.mouseDown({
+              x: pendingTouchDrag.x,
+              y: pendingTouchDrag.y,
+              clickType: 'left',
+              coordinateSystem: pendingTouchDrag.coordinateSystem,
+            });
+            void interaction.mouseDrag({
+              x: target.x,
+              y: target.y,
+              clickType: 'left',
+              coordinateSystem,
+            });
+            activeTouchGestureRef.current = {
+              kind: 'tap',
+              startX: firstTouch.clientX,
+              startY: firstTouch.clientY,
+              moved: true,
+            };
+            event.preventDefault();
+            return;
           }
           touchDragStartRef.current = null;
         }
