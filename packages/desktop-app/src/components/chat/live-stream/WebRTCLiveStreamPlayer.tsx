@@ -587,7 +587,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const hasLiveRemoteVideoTrack = hasLiveVideoTrack(webRtcRemoteStream);
   const hasConnectedRemoteVideoTrack = Boolean(webRtcRemoteStream) && hasLiveRemoteVideoTrack;
   const prefersConnectedVideoSurface = hasConnectedRemoteVideoTrack;
-  const shouldRevealVideoSurface = hasRenderableVideo || (mobileClient && hasConnectedRemoteVideoTrack);
+  const shouldRevealVideoSurface = hasRenderableVideo;
 
   const appendFrameRefreshTick = useCallback(
     (src: string | undefined): string | undefined => {
@@ -635,7 +635,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     hasFallbackFrame: Boolean(lastVisibleFrameSrc),
     hasConnectedRemoteVideoTrack,
     hasRenderableVideo,
-    allowLiveFrameFallback: isPreview,
+    allowLiveFrameFallback:
+      isPreview || streamType === 'desktop' || Boolean(retainedDecodedFrameSrc),
   });
   const shouldRefreshBackendFallbackFrame =
     shouldRefreshFallbackFrame &&

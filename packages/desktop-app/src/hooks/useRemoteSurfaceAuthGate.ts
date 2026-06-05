@@ -1,13 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { isRemoteSessionSetupRequiredReason } from '@aglit-ai/public-api-client';
 
-import { clearPublicChatAuthSessionId, clearRemoteSessionId, clearRemoteSessionToken, getRemoteSessionClientId, getRemoteSessionId, getRemoteSessionToken, } from '../config/api';
+import {
+  clearPublicChatAuthSessionId,
+  clearRemoteSessionId,
+  clearRemoteSessionToken,
+  getRemoteSessionClientId,
+  getRemoteSessionId,
+  getRemoteSessionToken,
+} from '../config/api';
 import { getRemoteRuntime } from '../config/remote-runtime';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { runtimeAPI } from '../api/runtime-api';
 import { detectMobileEmbed, hasMobileRemoteAuthMaterial } from '../utils/mobileEmbed';
 import {
-  authenticateRemoteSurface, checkRemoteSurfaceAuth, type RemoteSurfaceAuthPayload, } from '../utils/remoteSurfaceAuthApi';
+  authenticateRemoteSurface,
+  checkRemoteSurfaceAuth,
+  type RemoteSurfaceAuthPayload,
+} from '../utils/remoteSurfaceAuthApi';
 import { type PublicApiSecurityBootstrapResult } from '@aglit-ai/public-api-client';
 
 type RemoteSurfaceAuthStatus = 'idle' | 'checking' | 'ready' | 'two-factor' | 'error';
@@ -27,10 +37,7 @@ const REMOTE_SURFACE_AUTH_REQUEST_TIMEOUT_MS = 8000;
 const readTrimmedString = (value: unknown): string | null =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
 
-const withRemoteSurfaceAuthTimeout = async <T,>(
-  promise: Promise<T>,
-  label: string
-): Promise<T> => {
+const withRemoteSurfaceAuthTimeout = async <T>(promise: Promise<T>, label: string): Promise<T> => {
   let timeoutId: ReturnType<typeof setTimeout> | null = null;
   try {
     return await Promise.race([
@@ -186,12 +193,15 @@ export function useRemoteSurfaceAuthGate(
             Boolean(existingRuntimeSessionToken) &&
             runtimeSigningReady &&
             runtimeEncryptionReady;
-          if (mobileEmbed && hasRuntimeBootstrap && !forceValidateMobileBootstrap) {
+          if (hasRuntimeBootstrap && !forceValidateMobileBootstrap) {
             setDebugState({
-              phase: 'ready-from-mobile-runtime-bootstrap-precheck',
+              phase: mobileEmbed
+                ? 'ready-from-mobile-runtime-bootstrap-precheck'
+                : 'ready-from-runtime-bootstrap-precheck',
               runtimeAuthReady: runtime.authReady,
               hasSessionId: true,
               hasSessionToken: true,
+              mobileEmbed,
               runtimeSigningReady,
               runtimeEncryptionReady,
             });
@@ -252,9 +262,7 @@ export function useRemoteSurfaceAuthGate(
             forceValidateMobileBootstrap,
             clientInstanceId,
           });
-          let { ok, status, payload } = await runCheckAuthRequest(
-            includeInitialRemoteSessionToken
-          );
+          let { ok, status, payload } = await runCheckAuthRequest(includeInitialRemoteSessionToken);
           setDebugState({
             phase: 'check-auth:done',
             ok,
@@ -332,13 +340,15 @@ export function useRemoteSurfaceAuthGate(
             }
 
             if (mobileEmbed) {
-              const mobileEncryptionKeyInfo = await runtimeAPI.getSecurityEncryptionKeyInfo().catch((error: unknown) => {
-                console.warn(
-                  '[useRemoteSurfaceAuthGate] Failed to read mobile encryption key info:',
-                  error
-                );
-                return null;
-              });
+              const mobileEncryptionKeyInfo = await runtimeAPI
+                .getSecurityEncryptionKeyInfo()
+                .catch((error: unknown) => {
+                  console.warn(
+                    '[useRemoteSurfaceAuthGate] Failed to read mobile encryption key info:',
+                    error
+                  );
+                  return null;
+                });
 
               if (mobileEncryptionKeyInfo?.publicKeyBase64) {
                 setDebugState({
@@ -411,13 +421,15 @@ export function useRemoteSurfaceAuthGate(
             let storedEncryptionMatchesServer = true;
             const serverStoredClientKey = readTrimmedString(payload?.clientEncryptionPublicKey);
             if (!mobileEmbed && serverStoredClientKey && encryptionReady) {
-              const localEncryptionInfo = await runtimeAPI.getSecurityEncryptionKeyInfo().catch((error: unknown) => {
-                console.warn(
-                  '[useRemoteSurfaceAuthGate] Failed to read stored encryption key info:',
-                  error
-                );
-                return null;
-              });
+              const localEncryptionInfo = await runtimeAPI
+                .getSecurityEncryptionKeyInfo()
+                .catch((error: unknown) => {
+                  console.warn(
+                    '[useRemoteSurfaceAuthGate] Failed to read stored encryption key info:',
+                    error
+                  );
+                  return null;
+                });
               storedEncryptionMatchesServer =
                 localEncryptionInfo?.publicKeyBase64 === serverStoredClientKey &&
                 localEncryptionInfo.hasServerKey;
@@ -457,11 +469,7 @@ export function useRemoteSurfaceAuthGate(
             }
 
             if (!mobileEmbed) {
-              const setupKey = buildRemoteSurfaceSetupKey(
-                workspaceId,
-                deviceId,
-                clientInstanceId
-              );
+              const setupKey = buildRemoteSurfaceSetupKey(workspaceId, deviceId, clientInstanceId);
               const existingSetup = remoteSurfaceSessionSetupInFlight.get(setupKey);
               if (existingSetup) {
                 setDebugState({
@@ -549,22 +557,25 @@ export function useRemoteSurfaceAuthGate(
                       debug: { phase: 'error:missing-authenticated-key-material' },
                     };
                   }
-                  const storedEncryptionInfo = await runtimeAPI.getSecurityEncryptionKeyInfo().catch((error: unknown) => {
-                    console.warn(
-                      '[useRemoteSurfaceAuthGate] Failed to verify stored encryption keypair:',
-                      error
-                    );
-                    return null;
-                  });
-                  const storedEncryptionMatches =
-                    storedEncryptionInfo?.hasServerKey === true;
-                  const storedSigningReady = await runtimeAPI.hasSecuritySigningKey().catch((error: unknown) => {
-                    console.warn(
-                      '[useRemoteSurfaceAuthGate] Failed to verify stored signing keypair:',
-                      error
-                    );
-                    return false;
-                  });
+                  const storedEncryptionInfo = await runtimeAPI
+                    .getSecurityEncryptionKeyInfo()
+                    .catch((error: unknown) => {
+                      console.warn(
+                        '[useRemoteSurfaceAuthGate] Failed to verify stored encryption keypair:',
+                        error
+                      );
+                      return null;
+                    });
+                  const storedEncryptionMatches = storedEncryptionInfo?.hasServerKey === true;
+                  const storedSigningReady = await runtimeAPI
+                    .hasSecuritySigningKey()
+                    .catch((error: unknown) => {
+                      console.warn(
+                        '[useRemoteSurfaceAuthGate] Failed to verify stored signing keypair:',
+                        error
+                      );
+                      return false;
+                    });
 
                   const completedBootstrap =
                     authenticatedBootstrap as PublicApiSecurityBootstrapResult | null;
@@ -711,27 +722,28 @@ export function useRemoteSurfaceAuthGate(
       return;
     }
 
-      const handleAuthRequired = (event: Event) => {
-        const reason =
-          event instanceof CustomEvent && typeof event.detail?.reason === 'string'
-            ? event.detail.reason
-            : null;
-        if (reason === 'client_key_mismatch' || reason === 'e2e_decrypt_failed') {
-          clearStaleRemoteSurfaceSessionState();
-          void runtimeAPI.clearSecurityEncryptionKey()
-            .catch((error: unknown) => {
-              console.warn('[useRemoteSurfaceAuthGate] Failed to clear mismatched key:', error);
-            })
-            .finally(() => {
-              void runAuthCheck({
-                silent: true,
-                forceValidateMobileBootstrap: detectMobileEmbed(),
-              });
+    const handleAuthRequired = (event: Event) => {
+      const reason =
+        event instanceof CustomEvent && typeof event.detail?.reason === 'string'
+          ? event.detail.reason
+          : null;
+      if (reason === 'client_key_mismatch' || reason === 'e2e_decrypt_failed') {
+        clearStaleRemoteSurfaceSessionState();
+        void runtimeAPI
+          .clearSecurityEncryptionKey()
+          .catch((error: unknown) => {
+            console.warn('[useRemoteSurfaceAuthGate] Failed to clear mismatched key:', error);
+          })
+          .finally(() => {
+            void runAuthCheck({
+              silent: true,
+              forceValidateMobileBootstrap: detectMobileEmbed(),
             });
-          return;
-        }
-        void runAuthCheck();
-      };
+          });
+        return;
+      }
+      void runAuthCheck();
+    };
 
     window.addEventListener('remoteSessionAuthRequired', handleAuthRequired);
     return () => {

@@ -215,7 +215,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
   // Add safe area padding for phone island/notch on public chat
   const safeAreaClass = isPublicChat
     ? compactMobilePublicHeader
-      ? 'pt-[max(env(safe-area-inset-top),0.25rem)] pl-[max(env(safe-area-inset-left),0.25rem)] pr-[max(env(safe-area-inset-right),0.25rem)]'
+      ? 'pt-[max(env(safe-area-inset-top),0.25rem)] pl-0 pr-[max(env(safe-area-inset-right),0.25rem)]'
       : 'pt-[max(env(safe-area-inset-top),0.75rem)] pl-[max(env(safe-area-inset-left),1.25rem)] pr-[max(env(safe-area-inset-right),1.25rem)]'
     : '';
   const headerBackgroundClass = 'chat-dialog-header-theme';

@@ -687,6 +687,11 @@ function AppContent(): React.JSX.Element {
   const hasOpenChatOverlay = chatOverlayTargets.some(Boolean);
   const hasLandscapeRemoteSurfaceOverlay =
     activeChat?.surface === 'computer' || activeChat?.surface === 'terminal';
+  const hasPairedRemoteSurfaceChat = chatOverlayTargets.some(
+    target =>
+      (target?.surface === 'computer' || target?.surface === 'terminal') &&
+      Boolean(target.pairedChatTarget)
+  );
   const remoteSurfaceViewportWidth = Math.max(windowWidth, windowHeight);
   const remoteSurfaceViewportHeight = Math.min(windowWidth, windowHeight);
   const chatViewportWidth = Math.max(
@@ -702,7 +707,8 @@ function AppContent(): React.JSX.Element {
 
   useEffect(() => {
     const shouldLockLandscape =
-      activeChat?.surface === 'computer' || activeChat?.surface === 'terminal';
+      (activeChat?.surface === 'computer' || activeChat?.surface === 'terminal') &&
+      !hasPairedRemoteSurfaceChat;
     if (!OrientationLockModule) {
       return;
     }
@@ -723,6 +729,7 @@ function AppContent(): React.JSX.Element {
     });
   }, [
     activeChat?.surface,
+    hasPairedRemoteSurfaceChat,
     hasOpenChatOverlay,
     mountedChatTarget?.surface,
     warmingChatTarget?.surface,

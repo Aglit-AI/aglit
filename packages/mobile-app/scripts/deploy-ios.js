@@ -1232,7 +1232,7 @@ async function listCandidateBuilds(token, appId, versionString, buildNumber) {
   });
 }
 
-async function waitForProcessedBuild(token, appId, versionString, buildNumber) {
+async function waitForProcessedBuild(tokenProvider, appId, versionString, buildNumber) {
   const timeoutMs = process.env.IOS_REVIEW_SUBMIT_WAIT_MS
     ? Number(process.env.IOS_REVIEW_SUBMIT_WAIT_MS)
     : 45 * 60 * 1000;
@@ -1243,6 +1243,7 @@ async function waitForProcessedBuild(token, appId, versionString, buildNumber) {
   const interval = Number.isFinite(pollMs) ? pollMs : 60 * 1000;
 
   while (Date.now() < deadline) {
+    const token = typeof tokenProvider === 'function' ? tokenProvider() : tokenProvider;
     const builds = await listCandidateBuilds(token, appId, versionString, buildNumber);
     const validBuild = builds.find(build => build.attributes?.processingState === 'VALID');
     if (validBuild) {
@@ -1676,8 +1677,13 @@ async function submitBuildToTestFlight(params) {
   }
 
   const config = resolveAppStoreConnectApiConfig();
+  const processedBuild = await waitForProcessedBuild(
+    () => createAppStoreConnectJwt(config),
+    config.appId,
+    version,
+    build
+  );
   const token = createAppStoreConnectJwt(config);
-  const processedBuild = await waitForProcessedBuild(token, config.appId, version, build);
   await updateBuildExportCompliance(token, processedBuild.id);
   const groups = await resolveBetaGroups(token, config.appId, groupSelectors);
   const internalGroups = groups.filter(group => group.attributes?.isInternalGroup !== false);
@@ -1745,10 +1751,16 @@ async function submitAppStoreVersionForReview(params) {
   }
 
   const config = resolveAppStoreConnectApiConfig();
-  const token = createAppStoreConnectJwt(config);
+  let token = createAppStoreConnectJwt(config);
   await cancelPendingReviewSubmissions(token, config.appId);
   const appStoreVersion = await findOrCreateAppStoreVersion(token, config.appId, version);
-  const processedBuild = await waitForProcessedBuild(token, config.appId, version, build);
+  const processedBuild = await waitForProcessedBuild(
+    () => createAppStoreConnectJwt(config),
+    config.appId,
+    version,
+    build
+  );
+  token = createAppStoreConnectJwt(config);
   await updateBuildExportCompliance(token, processedBuild.id);
 
   await attachBuildToVersion(token, appStoreVersion.id, processedBuild.id);
