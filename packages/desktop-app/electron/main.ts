@@ -2585,10 +2585,7 @@ const shouldStartHiddenForManagedRuntime = (): boolean => {
 
 const shouldKeepManagedRendererHotWhenHidden = (): boolean =>
   shouldStartHiddenForManagedRuntime() &&
-  parseBoolEnv(
-    process.env.AGLIT_MANAGED_KEEP_RENDERER_HOT_WHEN_HIDDEN,
-    process.platform !== 'linux'
-  );
+  parseBoolEnv(process.env.AGLIT_MANAGED_KEEP_RENDERER_HOT_WHEN_HIDDEN, false);
 
 const shouldSkipManagedLocalWindowAtStartup = (): boolean =>
   process.platform === 'linux' &&
@@ -2609,8 +2606,8 @@ if (
     shouldKeepManagedRendererHotWhenHidden())
 ) {
   // Keep Chromium from backgrounding/occluding the renderer when the explicit
-  // escape hatch is enabled. Managed Linux defaults to throttled hidden UI so
-  // idle lab VMs do not spin on X11; opt in when renderer-hot behavior is needed.
+  // escape hatch is enabled. Managed hidden runtimes default to throttled UI so
+  // idle managed VMs do not spin a hidden Home renderer at full speed.
   app.commandLine.appendSwitch('disable-renderer-backgrounding');
   app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
   if (process.platform === 'win32') {
@@ -5442,13 +5439,7 @@ if (process.platform === 'darwin') {
       appBundlePath,
       process.execPath,
       path.join(resourcesPath, 'dist-electron', 'runtime', 'node'),
-      path.join(
-        resourcesPath,
-        'dist-electron',
-        'desktop-app',
-        'bin',
-        'screen-capture-helper.app'
-      ),
+      path.join(resourcesPath, 'dist-electron', 'desktop-app', 'bin', 'screen-capture-helper.app'),
       path.join(
         resourcesPath,
         'dist-electron',
@@ -5602,7 +5593,8 @@ if (shouldEnforceSingleInstance && !hasSingleInstanceLock) {
   console.warn('âš ï¸ [DesktopApp] Another instance is already running. Exiting this one.');
   app.quit();
 }
-const shouldStartElectronApp = isElectronContext && hasSingleInstanceLock && !shouldRunRuntimeSupervisor;
+const shouldStartElectronApp =
+  isElectronContext && hasSingleInstanceLock && !shouldRunRuntimeSupervisor;
 
 // Dependencies (podman, python, cloudflared, ffmpeg, whisper, piper, etc.) are now
 // managed through Settings → Dependencies dialog instead of auto-installing at startup
@@ -9065,7 +9057,9 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     }
     // Load from Express server (avoids file:// protocol CSP issues)
     const serverPort = parseInt(process.env.SERVER_PORT || '49117');
-    const productionURL = `http://localhost:${serverPort}`;
+    const productionURL = `http://localhost:${serverPort}${
+      shouldStartHiddenForManagedRuntime() ? '?managedHostOnly=1' : ''
+    }`;
 
     console.log(`📁 Loading built frontend from Express server: ${productionURL}`);
 
@@ -9219,7 +9213,8 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
 
 // Startup logic - different for supervised runtime, Electron, and pure Node.js
 if (shouldRunRuntimeSupervisor) {
-  app.whenReady()
+  app
+    .whenReady()
     .then(async () => {
       const supervisor = await startRuntimeGenerationSupervisor();
       app.on('activate', () => {

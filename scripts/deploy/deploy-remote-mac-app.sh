@@ -1121,7 +1121,7 @@ payload = {
         'AGLIT_IS_PACKAGED': '1',
         'AGLIT_MANAGED_DEVICE': '1',
         'AGLIT_MANAGED_START_HIDDEN': '1',
-        'AGLIT_DISABLE_BACKGROUND_THROTTLING': '1',
+        'AGLIT_DISABLE_BACKGROUND_THROTTLING': '0',
         'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
         'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
         'AGLIT_SDK_XPC_ONLY': '0',
@@ -2149,7 +2149,7 @@ payload = {{
         'AGLIT_IS_PACKAGED': '1',
         'AGLIT_MANAGED_DEVICE': '1',
         'AGLIT_MANAGED_START_HIDDEN': '1',
-        'AGLIT_DISABLE_BACKGROUND_THROTTLING': '1',
+        'AGLIT_DISABLE_BACKGROUND_THROTTLING': '0',
         'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
         'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
         'AGLIT_SDK_XPC_ONLY': '0',
@@ -2419,7 +2419,7 @@ def open_guest_app(vm_name, app_path, env_overrides=None):
         'AGLIT_SDK_XPC_ONLY': '0',
         'AGLIT_MANAGED_DEVICE': '1',
         'AGLIT_MANAGED_START_HIDDEN': '1',
-        'AGLIT_DISABLE_BACKGROUND_THROTTLING': '1',
+        'AGLIT_DISABLE_BACKGROUND_THROTTLING': '0',
         'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
         'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
         **{str(key): str(value) for key, value in env_overrides.items()},
@@ -2453,7 +2453,7 @@ if [ -d {q(target_app)} ]; then
   launchctl setenv AGLIT_SDK_XPC_ONLY 0
   launchctl setenv AGLIT_MANAGED_DEVICE 1
   launchctl setenv AGLIT_MANAGED_START_HIDDEN 1
-  launchctl setenv AGLIT_DISABLE_BACKGROUND_THROTTLING 1
+  launchctl setenv AGLIT_DISABLE_BACKGROUND_THROTTLING 0
   launchctl setenv AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS 1
   launchctl setenv AGLIT_SKIP_STARTUP_RUNTIME_ENSURE 1
   if [ -f "$plist" ]; then
@@ -3109,7 +3109,7 @@ payload = {
         'AGLIT_IS_PACKAGED': '1',
         'AGLIT_MANAGED_DEVICE': '1',
         'AGLIT_MANAGED_START_HIDDEN': '1',
-        'AGLIT_DISABLE_BACKGROUND_THROTTLING': '1',
+        'AGLIT_DISABLE_BACKGROUND_THROTTLING': '0',
         'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
         'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
         'AGLIT_SDK_XPC_ONLY': '0',
@@ -4109,7 +4109,7 @@ payload = {{
         'AGLIT_IS_PACKAGED': '1',
         'AGLIT_MANAGED_DEVICE': '1',
         'AGLIT_MANAGED_START_HIDDEN': '1',
-        'AGLIT_DISABLE_BACKGROUND_THROTTLING': '1',
+        'AGLIT_DISABLE_BACKGROUND_THROTTLING': '0',
         'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
         'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
         'AGLIT_SDK_XPC_ONLY': '0',
@@ -4379,7 +4379,7 @@ def open_guest_app(vm_name, app_path, env_overrides=None):
         'AGLIT_SDK_XPC_ONLY': '0',
         'AGLIT_MANAGED_DEVICE': '1',
         'AGLIT_MANAGED_START_HIDDEN': '1',
-        'AGLIT_DISABLE_BACKGROUND_THROTTLING': '1',
+        'AGLIT_DISABLE_BACKGROUND_THROTTLING': '0',
         'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
         'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
         **{str(key): str(value) for key, value in env_overrides.items()},
@@ -4413,7 +4413,7 @@ if [ -d {q(target_app)} ]; then
   launchctl setenv AGLIT_SDK_XPC_ONLY 0
   launchctl setenv AGLIT_MANAGED_DEVICE 1
   launchctl setenv AGLIT_MANAGED_START_HIDDEN 1
-  launchctl setenv AGLIT_DISABLE_BACKGROUND_THROTTLING 1
+  launchctl setenv AGLIT_DISABLE_BACKGROUND_THROTTLING 0
   launchctl setenv AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS 1
   launchctl setenv AGLIT_SKIP_STARTUP_RUNTIME_ENSURE 1
   if [ -f "$plist" ]; then

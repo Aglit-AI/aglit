@@ -53,7 +53,8 @@ export const NewChatComposer = React.memo(function NewChatComposer({
   const effectiveDraft = liveDraftValue.length > 0 ? liveDraftValue : draft;
   const hasTextDraft = effectiveDraft.trim().length > 0;
   const canSendNow = canSend || effectiveDraft.trim().length > 0 || Boolean(pendingAttachment);
-  const shouldShowSpeakAction = !hasTextDraft && !pendingAttachment;
+  const hasActiveLaunch = launchingText || launchingVoice || initializingSession;
+  const shouldShowSpeakAction = !hasTextDraft && !pendingAttachment && !hasActiveLaunch;
   const primaryDisabled = shouldShowSpeakAction
     ? launchingVoice || initializingSession
     : launchingText || !canSendNow;

@@ -146,7 +146,7 @@ const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS = 100;
 const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_ACTIVE = 500;
 const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_WARM_IDLE = 300;
 const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_COLD_IDLE = 1000;
-const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_HIDDEN = 1000;
+const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_HIDDEN = 15000;
 const DISCONNECTED_GRACE_PERIOD_MS = 5000;
 const HOST_SESSION_NOT_FOUND_RETRY_LIMIT = 8;
 const HOST_SESSION_NOT_FOUND_RETRY_DELAY_MS = 100;
@@ -192,6 +192,17 @@ const getInputAgeMs = (message: WebRtcInputMessage, now = Date.now()): number | 
 
 const canRunLocalWebRtcHost = (): boolean =>
   typeof window !== 'undefined' && Boolean((window as any).electronAPI?.invoke);
+
+const isManagedHostOnlyRenderer = (): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  try {
+    return new URLSearchParams(window.location.search || '').get('managedHostOnly') === '1';
+  } catch {
+    return false;
+  }
+};
 
 const logWebRtcHostInfo = (message: string, payload: Record<string, unknown>): void => {
   console.log(`[RemoteDesktopWebRtcHost] ${message} ${JSON.stringify(payload)}`);
@@ -1092,11 +1103,14 @@ export function RemoteDesktopWebRtcHostProvider({
   }, []);
 
   const getNextDiscoveryPollDelay = useCallback((): number => {
-    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
-      return BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_HIDDEN;
-    }
     if (activeHostsRef.current.size > 0) {
       return BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_ACTIVE;
+    }
+    if (isManagedHostOnlyRenderer()) {
+      return BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_HIDDEN;
+    }
+    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+      return BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_HIDDEN;
     }
     if (emptyDiscoveryPollCountRef.current >= 12) {
       return BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_COLD_IDLE;
