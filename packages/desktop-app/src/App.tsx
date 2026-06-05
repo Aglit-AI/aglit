@@ -783,9 +783,6 @@ function AppShell({
     }
 
     const syncRemoteRoute = () => {
-      console.log('[AppShell] syncRemoteRoute', {
-        href: `${window.location.pathname}${window.location.search}${window.location.hash}`,
-      });
       setRemoteLocationHref(
         `${window.location.pathname}${window.location.search}${window.location.hash}`
       );
@@ -801,9 +798,6 @@ function AppShell({
           typeof detail.nextUrl === 'string' && detail.nextUrl.trim().length > 0
             ? detail.nextUrl
             : `${window.location.pathname}${window.location.search}${window.location.hash}`;
-        console.log('[AppShell] syncRemoteRouteStoreChange', {
-          href: nextUrl,
-        });
         setRemoteLocationHref(nextUrl);
         return;
       }
@@ -2744,12 +2738,6 @@ function AppShell({
     if (!remoteScoped) {
       return;
     }
-    console.log('[AppShell] remote view sync snapshot', {
-      href: remoteLocationHref,
-      remoteRouteView,
-      effectiveRemoteView,
-      currentView,
-    });
     if (effectiveRemoteView === currentView) {
       return;
     }

@@ -57,10 +57,14 @@ type RemoteRouteSnapshot = Omit<
   'hydrateFromLocation' | 'setSessionInitAgentId' | 'replaceRoute' | 'pushRoute'
 >;
 
-const REMOTE_ROUTE_STORE_DEBUG_ID = Math.random().toString(36).slice(2, 10);
-
 const writeRemoteRouteDebug = (action: string, payload: Record<string, unknown>): void => {
   if (typeof window === 'undefined') {
+    return;
+  }
+  const debugEnabled =
+    window.localStorage?.getItem('aglit.remoteRouteDebug') === '1' ||
+    new URL(window.location.href).searchParams.get('remoteRouteDebug') === '1';
+  if (!debugEnabled) {
     return;
   }
   const callerStack =
@@ -69,7 +73,6 @@ const writeRemoteRouteDebug = (action: string, payload: Record<string, unknown>)
       .slice(2, 9)
       .map(line => line.trim()) ?? [];
   const nextEntry = {
-    storeId: REMOTE_ROUTE_STORE_DEBUG_ID,
     action,
     payload,
     callerStack,
@@ -97,7 +100,6 @@ const writeRemoteRouteDebug = (action: string, payload: Record<string, unknown>)
       __AGLIT_REMOTE_ROUTE_DEBUG_HISTORY__?: (typeof nextEntry)[];
     }
   ).__AGLIT_REMOTE_ROUTE_DEBUG_HISTORY__ = history;
-  console.log('[remoteRouteStore]', nextEntry);
 };
 
 export const isCanonicalRemoteDeviceSurface = (
@@ -144,6 +146,21 @@ const normalizeSessionInitAgentId = (value: unknown): string | null => {
   return trimString(value);
 };
 
+const normalizeRemoteRouteView = (value: unknown): RemoteRouteView | null => {
+  const normalized = trimString(value)?.toLowerCase();
+  if (
+    normalized === 'new-chat' ||
+    normalized === 'home' ||
+    normalized === 'chat' ||
+    normalized === 'container' ||
+    normalized === 'computer' ||
+    normalized === 'terminal'
+  ) {
+    return normalized;
+  }
+  return null;
+};
+
 export const parseRemoteRouteFromWindow = (): RemoteRouteSnapshot => {
   if (typeof window === 'undefined') {
     return {
@@ -160,11 +177,15 @@ export const parseRemoteRouteFromWindow = (): RemoteRouteSnapshot => {
   const url = new URL(window.location.href);
   const routeState = matchRemoteRoute(url.pathname);
   const queryWorkspaceId = normalizeWorkspaceId(url.searchParams.get('workspaceId'));
+  const queryDeviceId = trimString(url.searchParams.get('deviceId'));
+  const queryView =
+    normalizeRemoteRouteView(url.searchParams.get('surface')) ??
+    normalizeRemoteRouteView(url.searchParams.get('view'));
   return normalizeRemoteRouteState({
-    deviceId: routeState.deviceId,
+    deviceId: routeState.deviceId ?? queryDeviceId,
     workspaceId: routeState.workspaceId ?? queryWorkspaceId,
-    view: routeState.page,
-    sessionId: routeState.sessionId,
+    view: routeState.matched ? routeState.page : (queryView ?? routeState.page),
+    sessionId: routeState.sessionId ?? trimString(url.searchParams.get('sessionId')),
     mode: url.searchParams.get('mode')?.trim().toLowerCase() === 'voice' ? 'voice' : 'text',
     agentId: null,
     sessionInitAgentId: null,
