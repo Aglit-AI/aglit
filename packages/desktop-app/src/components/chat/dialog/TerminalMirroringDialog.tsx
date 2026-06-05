@@ -252,7 +252,7 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
 
   const terminalHeader =
     terminalSessions.length > 0 ? (
-      <div className="flex flex-none items-center gap-2 border-b border-slate-800/80 bg-slate-950/95 px-4 pb-2 pt-3 text-xs text-slate-300 sm:px-5">
+      <div className="flex flex-none items-center gap-2 border-b border-slate-800/80 bg-slate-950/95 px-[max(env(safe-area-inset-left),1rem)] pb-2 pt-3 pr-[max(env(safe-area-inset-right),1rem)] text-xs text-slate-300 sm:px-5">
         <span className="shrink-0 font-medium text-slate-400">PTY</span>
         <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
           {terminalSessions.map(({ label, descriptor, status }) => {
@@ -284,10 +284,11 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
   if (embedded) {
     return (
       <div className="h-full min-h-0 w-full overflow-hidden bg-slate-950">
-        <div className="h-full min-h-0 pt-[max(env(safe-area-inset-top),0.75rem)]">
+        <div className="flex h-full min-h-0 flex-col pt-[max(env(safe-area-inset-top),0.75rem)]">
           {terminalHeader}
           <InteractiveTerminal
             key={`remote-terminal-${terminalLaunchKey}`}
+            className="min-h-0 flex-1"
             launchTerminal={launchTerminal}
             selectedSession={selectedTerminalSession}
             onSessionChange={handleTerminalSessionChange}
@@ -358,10 +359,11 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
           >
             <X className="h-4 w-4" />
           </button>
-          <div className="h-full min-h-0 pt-[max(env(safe-area-inset-top),0.75rem)]">
+          <div className="flex h-full min-h-0 flex-col pt-[max(env(safe-area-inset-top),0.75rem)]">
             {terminalHeader}
             <InteractiveTerminal
               key={`remote-terminal-${terminalLaunchKey}`}
+              className="min-h-0 flex-1"
               launchTerminal={launchTerminal}
               selectedSession={selectedTerminalSession}
               onSessionChange={handleTerminalSessionChange}
