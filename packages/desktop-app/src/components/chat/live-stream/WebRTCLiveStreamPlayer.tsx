@@ -130,6 +130,22 @@ const captureDecodedVideoFrame = (video: HTMLVideoElement): string | null => {
   }
 };
 
+const getDecodedVideoFrameCount = (video: HTMLVideoElement): number => {
+  const webkitDecodedFrameCount = (video as HTMLVideoElement & { webkitDecodedFrameCount?: number })
+    .webkitDecodedFrameCount;
+  const playbackQualityFrames =
+    typeof video.getVideoPlaybackQuality === 'function'
+      ? video.getVideoPlaybackQuality().totalVideoFrames
+      : 0;
+  return Math.max(
+    typeof webkitDecodedFrameCount === 'number' ? webkitDecodedFrameCount : 0,
+    typeof playbackQualityFrames === 'number' ? playbackQualityFrames : 0
+  );
+};
+
+const hasLiveVideoTrack = (stream: MediaStream | null | undefined): boolean =>
+  Boolean(stream?.getVideoTracks().some(track => track.readyState === 'live'));
+
 export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   variant = 'full',
   showControls = true,
@@ -335,23 +351,19 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     if (!video) {
       return;
     }
-    const decodedFrameCount =
-      typeof (video as HTMLVideoElement & { webkitDecodedFrameCount?: number })
-        .webkitDecodedFrameCount === 'number'
-        ? ((video as HTMLVideoElement & { webkitDecodedFrameCount?: number })
-            .webkitDecodedFrameCount ?? 0)
-        : 0;
-    const playbackQualityFrames =
-      typeof video.getVideoPlaybackQuality === 'function'
-        ? video.getVideoPlaybackQuality().totalVideoFrames
-        : 0;
-    const hasDecodedVideoFrames =
-      decodedFrameCount > 0 || playbackQualityFrames > 0 || video.currentTime > 0;
+    const decodedFrameCount = getDecodedVideoFrameCount(video);
+    const hasDecodedVideoFrames = decodedFrameCount > 0 || video.currentTime > 0;
     const renderable =
       video.videoWidth > 0 &&
       video.videoHeight > 0 &&
       (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA || hasDecodedVideoFrames);
-    setHasRenderableVideo(renderable);
+    const hasAttachedLiveVideoTrack = hasLiveVideoTrack(video.srcObject as MediaStream | null);
+    setHasRenderableVideo(previous => {
+      if (renderable) {
+        return true;
+      }
+      return previous && hasAttachedLiveVideoTrack;
+    });
     if (renderable) {
       const capturedFrame = captureDecodedVideoFrame(video);
       if (capturedFrame) {
@@ -375,7 +387,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         // Ignore autoplay races; the next user gesture will recover.
       });
     }
-  }, [onLoadedMetadata, stream.sessionId, webRtcRemoteStream, webRtcVideoElement, webRtcVideoRef]);
+  }, [onLoadedMetadata, stream.sessionId, webRtcVideoElement, webRtcVideoRef]);
 
   useEffect(() => {
     if (!webRtcRemoteStream) {
@@ -402,25 +414,61 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       return;
     }
 
-    handleVideoMeasurement();
-    const rafId = window.requestAnimationFrame(() => {
-      handleVideoMeasurement();
-    });
-    const delayedTimer = window.setTimeout(() => {
-      handleVideoMeasurement();
-    }, 120);
+    let disposed = false;
+    let videoFrameCallbackId: number | null = null;
+    const requestVideoFrameCallback = (
+      video as HTMLVideoElement & {
+        requestVideoFrameCallback?: (callback: () => void) => number;
+        cancelVideoFrameCallback?: (handle: number) => void;
+      }
+    ).requestVideoFrameCallback;
+    const cancelVideoFrameCallback = (
+      video as HTMLVideoElement & {
+        cancelVideoFrameCallback?: (handle: number) => void;
+      }
+    ).cancelVideoFrameCallback;
 
-    const handleResize = () => {
-      handleVideoMeasurement();
+    const measure = () => {
+      if (!disposed) {
+        handleVideoMeasurement();
+      }
+    };
+    const scheduleVideoFrameMeasurement = () => {
+      if (disposed || typeof requestVideoFrameCallback !== 'function') {
+        return;
+      }
+      videoFrameCallbackId = requestVideoFrameCallback.call(video, () => {
+        measure();
+        scheduleVideoFrameMeasurement();
+      });
     };
 
-    video.addEventListener('resize', handleResize);
+    measure();
+    scheduleVideoFrameMeasurement();
+    const rafId = window.requestAnimationFrame(measure);
+    const delayedTimer = window.setTimeout(measure, 120);
+    const intervalId = window.setInterval(measure, 250);
+
+    const handleTrackUpdate = () => {
+      measure();
+    };
+    const videoTracks = webRtcRemoteStream.getVideoTracks();
+    videoTracks.forEach(track => {
+      track.addEventListener('mute', handleTrackUpdate);
+      track.addEventListener('unmute', handleTrackUpdate);
+      track.addEventListener('ended', handleTrackUpdate);
+    });
+
+    video.addEventListener('resize', measure);
+    video.addEventListener('loadedmetadata', measure);
+    video.addEventListener('loadeddata', measure);
+    video.addEventListener('canplay', measure);
+    video.addEventListener('playing', measure);
+    video.addEventListener('timeupdate', measure);
 
     let observer: ResizeObserver | null = null;
     if (typeof ResizeObserver !== 'undefined') {
-      observer = new ResizeObserver(() => {
-        handleVideoMeasurement();
-      });
+      observer = new ResizeObserver(measure);
       observer.observe(video);
       if (interactiveContainerRef.current) {
         observer.observe(interactiveContainerRef.current);
@@ -428,9 +476,24 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     }
 
     return () => {
+      disposed = true;
       window.cancelAnimationFrame(rafId);
       window.clearTimeout(delayedTimer);
-      video.removeEventListener('resize', handleResize);
+      window.clearInterval(intervalId);
+      if (videoFrameCallbackId !== null && typeof cancelVideoFrameCallback === 'function') {
+        cancelVideoFrameCallback.call(video, videoFrameCallbackId);
+      }
+      videoTracks.forEach(track => {
+        track.removeEventListener('mute', handleTrackUpdate);
+        track.removeEventListener('unmute', handleTrackUpdate);
+        track.removeEventListener('ended', handleTrackUpdate);
+      });
+      video.removeEventListener('resize', measure);
+      video.removeEventListener('loadedmetadata', measure);
+      video.removeEventListener('loadeddata', measure);
+      video.removeEventListener('canplay', measure);
+      video.removeEventListener('playing', measure);
+      video.removeEventListener('timeupdate', measure);
       observer?.disconnect();
     };
   }, [
@@ -482,6 +545,12 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     (node: HTMLVideoElement | null) => {
       (webRtcVideoRef as unknown as { current: HTMLVideoElement | null }).current = node;
       setWebRtcVideoElement(node);
+      if (node) {
+        node.muted = true;
+        node.playsInline = true;
+        node.setAttribute('playsinline', 'true');
+        node.setAttribute('webkit-playsinline', 'true');
+      }
       if (node && webRtcRemoteStream && node.srcObject !== webRtcRemoteStream) {
         node.srcObject = webRtcRemoteStream;
         void node.play().catch(() => {
@@ -495,6 +564,12 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const setBackgroundVideoRef = useCallback(
     (node: HTMLVideoElement | null) => {
       setWebRtcBackgroundVideoElement(node);
+      if (node) {
+        node.muted = true;
+        node.playsInline = true;
+        node.setAttribute('playsinline', 'true');
+        node.setAttribute('webkit-playsinline', 'true');
+      }
       if (node && webRtcRemoteStream && node.srcObject !== webRtcRemoteStream) {
         node.srcObject = webRtcRemoteStream;
         void node.play().catch(() => {
@@ -509,11 +584,10 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const displayFallbackFramePath = shouldUseImageFallback
     ? (lastVisibleFramePath ?? stableLastVisibleFramePath)
     : null;
-  const hasLiveRemoteVideoTrack = Boolean(
-    webRtcRemoteStream?.getVideoTracks().some(track => track.readyState === 'live')
-  );
+  const hasLiveRemoteVideoTrack = hasLiveVideoTrack(webRtcRemoteStream);
   const hasConnectedRemoteVideoTrack = Boolean(webRtcRemoteStream) && hasLiveRemoteVideoTrack;
   const prefersConnectedVideoSurface = hasConnectedRemoteVideoTrack;
+  const shouldRevealVideoSurface = hasRenderableVideo || (mobileClient && hasConnectedRemoteVideoTrack);
 
   const appendFrameRefreshTick = useCallback(
     (src: string | undefined): string | undefined => {
@@ -1136,7 +1210,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                 style={{
                   ...(encodedFrameCropStyle ?? {}),
                   ...(mediaTransformStyle ?? {}),
-                  ...(hasRenderableVideo ? null : { opacity: 0 }),
+                  ...(shouldRevealVideoSurface ? null : { opacity: 0 }),
                 }}
                 muted
                 playsInline
