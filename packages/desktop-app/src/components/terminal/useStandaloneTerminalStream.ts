@@ -1,13 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import {
-  getRemoteSessionClientId,
-  getRemoteSessionToken,
-  getRemoteUserAuthHeaders,
-  isRemoteUserChat,
-} from '@/config/api';
 import { typedApi } from '@/api/desktop-api';
-import { runtimeAPI, type RuntimeEncryptedPayloadEnvelope } from '@/api/runtime-api';
+import { runtimeAPI } from '@/api/runtime-api';
 import {
   appendTerminalChunk,
   capTerminalContentForVariant,
@@ -21,37 +15,6 @@ const shouldFlushTerminalInputImmediately = (data: string): boolean =>
     const code = char.charCodeAt(0);
     return code < 32 || code === 127;
   });
-
-const DEFAULT_API_PORT = import.meta.env.VITE_API_PORT || '49117';
-const DESKTOP_DEV_PORT = import.meta.env.VITE_DESKTOP_APP_PORT || '5174';
-
-const resolveApiBaseUrl = (): string => {
-  if (typeof window === 'undefined') {
-    return `http://localhost:${DEFAULT_API_PORT}`;
-  }
-
-  const injected = (window as any).__API_BASE_URL__;
-  if (typeof injected === 'string' && injected.trim().length > 0) {
-    return injected.trim().replace(/\/$/, '');
-  }
-
-  if (window.location.protocol === 'file:') {
-    return `http://localhost:${DEFAULT_API_PORT}`;
-  }
-
-  const url = new URL(window.location.href);
-  if (url.port === DESKTOP_DEV_PORT) {
-    return `${url.protocol}//${url.hostname}:${DEFAULT_API_PORT}`;
-  }
-
-  return `${url.protocol}//${url.host}`;
-};
-
-const buildTerminalEndpoint = (windowId: string, suffix: string): string => {
-  const base = resolveApiBaseUrl();
-  const normalizedBase = base.endsWith('/') ? base.slice(0, -1) : base;
-  return `${normalizedBase}/system/setup/terminal/${windowId}${suffix}`;
-};
 
 interface UseStandaloneTerminalStreamParams {
   windowId: string | null;
@@ -158,127 +121,20 @@ export function useStandaloneTerminalStream({
       return;
     }
 
-    const url = buildTerminalEndpoint(windowId, '/stream');
-    console.log(`[useStandaloneTerminalStream] Connecting to ${url}`);
+    const path = `/system/setup/terminal/${encodeURIComponent(windowId)}/stream`;
+    console.log(`[useStandaloneTerminalStream] Connecting to ${path}`);
 
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
     const connect = async () => {
       try {
-        const headers: Record<string, string> = {
-          Accept: 'text/event-stream',
-          ...getRemoteUserAuthHeaders(),
-        };
-        const remoteSessionToken = getRemoteSessionToken();
-        if (remoteSessionToken) {
-          headers['X-Aglit-Remote-Session'] = remoteSessionToken;
-        }
-        const shouldSign = isRemoteUserChat();
-        const clientInstanceId = getRemoteSessionClientId();
-        if (clientInstanceId) {
-          headers['X-Aglit-Client-Instance'] = clientInstanceId;
-        }
-        if (shouldSign) {
-          try {
-            const signingHeaders = await runtimeAPI.getSecuritySigningHeaders({});
-            if (signingHeaders) {
-              headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
-              headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
-            }
-          } catch (signingError) {
-            console.warn('[useStandaloneTerminalStream] Failed to sign SSE request:', signingError);
-          }
-          headers['X-Aglit-Encrypted'] = '1';
-        }
-        const remoteSessionAesKeyBase64 = shouldSign
-          ? await runtimeAPI.tryGetSecurityDerivedAesKeyBase64()
-          : null;
-
-        const response = await fetch(url, {
+        await runtimeAPI.openEventStream({
+          path,
           method: 'GET',
-          headers,
-          credentials: 'include',
           signal: controller.signal,
-        });
-
-        if (!response.ok || !response.body) {
-          throw new Error(`SSE connection failed (${response.status})`);
-        }
-
-        console.log(`[useStandaloneTerminalStream] Connected to terminal ${windowId}`);
-        setStatus('running');
-        if (retryAttempt !== 0) {
-          setRetryAttempt(0);
-        }
-        clearRetryTimeout();
-
-        const encryptedStream = response.headers.get('x-aglit-encrypted') === '1';
-        const reader = response.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-
-        const processSegment = async (segment: string) => {
-          const dataLines = segment
-            .split('\n')
-            .filter(line => line.startsWith('data:'))
-            .map(line => line.slice(5).trimStart());
-          if (dataLines.length === 0) {
-            return;
-          }
-          const raw = dataLines.join('\n');
-          if (!raw) {
-            return;
-          }
-
-          try {
-            let message: any = JSON.parse(raw);
-            if (encryptedStream) {
-              if (!runtimeAPI.isSecurityEncryptedEnvelope(message)) {
-                console.warn('[useStandaloneTerminalStream] Expected encrypted payload');
-                return;
-              }
-              try {
-                message = await runtimeAPI.decryptSecurityPayloadWithAesKeyBase64(
-                  message as RuntimeEncryptedPayloadEnvelope,
-                  remoteSessionAesKeyBase64
-                );
-              } catch (decryptError) {
-                console.warn(
-                  '[useStandaloneTerminalStream] Decryption failed, triggering re-auth:',
-                  decryptError
-                );
-                if (typeof window !== 'undefined') {
-                  window.dispatchEvent(
-                    new CustomEvent('remoteSessionAuthRequired', {
-                      detail: { source: 'standalone-terminal-stream', reason: 'no_encryption_key' },
-                    })
-                  );
-                }
-                return;
-              }
-            } else if (runtimeAPI.isSecurityEncryptedEnvelope(message)) {
-              try {
-                message = await runtimeAPI.decryptSecurityPayloadWithAesKeyBase64(
-                  message as RuntimeEncryptedPayloadEnvelope,
-                  remoteSessionAesKeyBase64
-                );
-              } catch (decryptError) {
-                console.warn(
-                  '[useStandaloneTerminalStream] Decryption failed, triggering re-auth:',
-                  decryptError
-                );
-                if (typeof window !== 'undefined') {
-                  window.dispatchEvent(
-                    new CustomEvent('remoteSessionAuthRequired', {
-                      detail: { source: 'standalone-terminal-stream', reason: 'no_encryption_key' },
-                    })
-                  );
-                }
-                return;
-              }
-            }
-
+          source: 'standalone-terminal-stream',
+          onEvent: async (message: any) => {
             if (message.type === 'connected') {
               console.log(`[useStandaloneTerminalStream] Terminal connected: ${message.windowId}`);
             } else if (message.type === 'data') {
@@ -291,30 +147,15 @@ export function useStandaloneTerminalStream({
             } else if (message.type === 'ended') {
               setStatus('ended');
             }
-          } catch (error) {
-            console.error('[useStandaloneTerminalStream] Failed to parse SSE message:', error);
-          }
-        };
+          },
+        });
 
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) {
-            break;
-          }
-          buffer += decoder.decode(value, { stream: true });
-          const segments = buffer.split('\n\n');
-          buffer = segments.pop() || '';
-          for (const segment of segments) {
-            if (!segment.trim()) {
-              continue;
-            }
-            await processSegment(segment);
-          }
+        console.log(`[useStandaloneTerminalStream] Connected to terminal ${windowId}`);
+        setStatus('running');
+        if (retryAttempt !== 0) {
+          setRetryAttempt(0);
         }
-
-        if (buffer.trim().length > 0) {
-          await processSegment(buffer);
-        }
+        clearRetryTimeout();
       } catch (error) {
         if ((error as any)?.name !== 'AbortError') {
           console.error('[useStandaloneTerminalStream] SSE error:', error);

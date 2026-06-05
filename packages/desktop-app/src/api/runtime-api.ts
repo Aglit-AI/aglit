@@ -537,6 +537,18 @@ type RuntimeBuildHeadersOptions = RuntimeRequestOptions & {
   waitForCredentials?: boolean;
 };
 
+export type RuntimeEventStreamOptions = {
+  path: string;
+  method?: 'GET' | 'POST';
+  body?: unknown;
+  headers?: Record<string, string>;
+  sessionId?: string;
+  signal?: AbortSignal;
+  source?: string;
+  skipRemoteContext?: boolean;
+  onEvent: (event: any) => void | Promise<void>;
+};
+
 type RuntimeRequestRetryState = {
   publicAuthRecoveryAttempted?: boolean;
   publicOwnerRecoveryAttempted?: boolean;
@@ -2903,6 +2915,117 @@ export class RuntimeAPI {
     };
   }
 
+  async openEventStream(options: RuntimeEventStreamOptions): Promise<void> {
+    const method = options.method ?? (options.body === undefined ? 'GET' : 'POST');
+    const path = options.path;
+    const shouldEncryptRemotePayload =
+      this.context === 'remote' && method !== 'GET' && !isPublicAuthPath(path);
+    let requestBody = options.body;
+
+    if (shouldEncryptRemotePayload) {
+      const plainPayload = requestBody ?? {};
+      await ensureFreshRemoteSessionBindingForEncryptedRequest(this.context, path);
+      await waitForStableRemoteSessionCredentials(
+        this.context,
+        path,
+        'event-stream-before-encrypt'
+      );
+      requestBody = await encryptPayload(plainPayload);
+      await waitForStableRemoteSessionCredentials(this.context, path, 'event-stream-after-encrypt');
+    }
+
+    const headers = await this.getRequestHeaders(method, requestBody, {
+      path,
+      sessionId: options.sessionId,
+    });
+    headers.Accept = 'text/event-stream';
+    if (options.headers) {
+      Object.assign(headers, options.headers);
+    }
+
+    const remoteSessionAesKeyBase64 =
+      this.context === 'remote' ? await tryGetDerivedAesKeyBase64() : null;
+    const response = await fetch(buildUrlForContext(this.context, path, options), {
+      method,
+      headers,
+      ...(method === 'GET' ? {} : { body: JSON.stringify(requestBody ?? {}) }),
+      credentials: typeof window !== 'undefined' ? 'include' : undefined,
+      signal: options.signal,
+    });
+
+    if (!response.ok || !response.body) {
+      const error = new Error(`SSE connection failed (${response.status})`);
+      (error as any).status = response.status;
+      throw error;
+    }
+
+    const encryptedStream = response.headers.get('x-aglit-encrypted') === '1';
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    const processSegment = async (segment: string): Promise<void> => {
+      const dataLines = segment
+        .split('\n')
+        .filter(line => line.startsWith('data:'))
+        .map(line => line.slice(5).trimStart());
+      if (dataLines.length === 0) {
+        return;
+      }
+      const raw = dataLines.join('\n');
+      if (!raw) {
+        return;
+      }
+
+      let event: any = JSON.parse(raw);
+      const encryptedEnvelope = isEncryptedEnvelope(event);
+      if (encryptedStream || encryptedEnvelope) {
+        if (!encryptedEnvelope) {
+          console.warn('[RuntimeAPI] Ignoring unencrypted SSE payload from encrypted stream', {
+            path,
+            source: options.source ?? 'event-stream',
+          });
+          return;
+        }
+        try {
+          event = await decryptPayloadWithAesKeyBase64(
+            event as RuntimeEncryptedPayloadEnvelope,
+            remoteSessionAesKeyBase64
+          );
+        } catch (decryptError) {
+          console.warn('[RuntimeAPI] Failed to decrypt SSE payload:', {
+            path,
+            source: options.source ?? 'event-stream',
+            error: decryptError,
+          });
+          dispatchRemoteSessionAuthRequired(options.source ?? 'event-stream', 'no_encryption_key');
+          throw decryptError;
+        }
+      }
+
+      await options.onEvent(event);
+    };
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      buffer += decoder.decode(value, { stream: true });
+      const segments = buffer.split('\n\n');
+      buffer = segments.pop() || '';
+      for (const segment of segments) {
+        if (segment.trim()) {
+          await processSegment(segment);
+        }
+      }
+    }
+
+    if (buffer.trim().length > 0) {
+      await processSegment(buffer);
+    }
+  }
+
   // ---------------------------------------------------------------------------
   // Request Headers
   // ---------------------------------------------------------------------------
@@ -3510,6 +3633,10 @@ export const runtimeAPI = {
     options?: { agentId?: string; contentType?: string; sessionId?: string; path?: string }
   ): Promise<Record<string, string>> {
     return getRuntimeAPI().getRequestHeaders(method, body, options);
+  },
+
+  openEventStream(options: RuntimeEventStreamOptions): Promise<void> {
+    return getRuntimeAPI().openEventStream(options);
   },
 
   // Session asset methods
