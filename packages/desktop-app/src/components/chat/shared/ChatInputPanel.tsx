@@ -402,7 +402,10 @@ export const ChatInputPanel = memo(function ChatInputPanel({
       ? 'h-10 px-3 py-2 overflow-hidden'
       : 'h-8 px-3 py-1.5 overflow-hidden';
   const hasAttachment = Boolean(pendingAttachment);
-  const shouldShowSpeakAction = !hasContent && !hasAttachment && !onAbort;
+  const isRemoteChatSessionRoute =
+    typeof window !== 'undefined' &&
+    /\/devices\/[^/]+\/workspaces\/[^/]+\/chats\/[^/?#]+/.test(window.location.pathname);
+  const shouldShowSpeakAction = !hasContent && !hasAttachment && !onAbort && !isRemoteChatSessionRoute;
   const primaryActionDisabled = shouldShowSpeakAction ? false : followUpDisabled;
   const actionButtonSizeClass = isInlineLayout ? 'h-9 w-9' : 'h-8 w-8';
   const actionIconSize = isInlineLayout ? 15 : 14;

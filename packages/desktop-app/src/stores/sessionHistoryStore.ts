@@ -8,7 +8,7 @@ import {
   setPublicChatSessionOwnerToken,
 } from '../config/api';
 import { getRemoteRuntime } from '../config/remote-runtime';
-import { isRemoteDeviceRoutePath } from '../config/remote-route-paths';
+import { isRemoteDeviceOnlySurfaceRoutePath } from '../config/remote-route-paths';
 import { getRemoteScopedReferenceIdFromUrl } from '../utils/remoteScopedNavigation';
 import { useProviderSettingsStore } from './providerSettingsStore';
 import { useRemoteScopeStore } from './remoteScopeStore';
@@ -109,7 +109,7 @@ const shouldSuppressRemoteHistory = (): boolean => {
   if (typeof window === 'undefined') {
     return false;
   }
-  if (isRemoteDeviceRoutePath(window.location.pathname)) {
+  if (isRemoteDeviceOnlySurfaceRoutePath(window.location.pathname)) {
     return true;
   }
   const remoteScope = useRemoteScopeStore.getState();
@@ -386,6 +386,10 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
           normalizedOffset,
           options
         );
+        if (recentConversationsLastRequestKey !== requestKey) {
+          set({ loading: false });
+          return;
+        }
         set(state => {
           const mergedSummaries =
             normalizedOffset > 0

@@ -2811,6 +2811,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const chatActiveSessionEntry = useSessionStreamingStore(state =>
     chatActiveSessionKey ? state.activeSessions[chatActiveSessionKey] : undefined
   );
+  const chatSessionRecordActive = Boolean(
+    chatActiveSessionEntry &&
+      chatActiveSessionEntry.status !== 'stopped' &&
+      chatActiveSessionEntry.status !== 'ended'
+  );
   const isChatActive =
     stopLatchActive ||
     loading ||
@@ -3152,6 +3157,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     sessionId,
     voiceServiceActiveSessionId,
   ]);
+
+  const hasRemoteChatSessionContext = Boolean(
+    typeof window !== 'undefined' &&
+      /\/devices\/[^/]+\/workspaces\/[^/]+\/chats\/[^/?#]+/.test(window.location.pathname) &&
+      (sessionIdForStreams ?? currentSession?.id ?? initialSession?.id ?? sessionId)
+  );
 
   const voiceStoreSessionId = useMemo(() => {
     if (sessionIdForStreams) {
@@ -5904,7 +5915,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }
     : null;
   const suppressInputSuggestions =
-    stopAvailable || isChatActive || loading || hydratingSession || localSendPending;
+    stopAvailable ||
+    isChatActive ||
+    chatSessionRecordActive ||
+    hasRemoteChatSessionContext ||
+    loading ||
+    hydratingSession ||
+    localSendPending;
 
   const { handleReportIssue, handleAgentClick } = useChatHeaderActions({
     agentId,
@@ -6079,7 +6096,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           followUpMessage={message}
           placeholder={messagePlaceholder}
           onMessageChange={setMessage}
-          onAbort={stopAvailable && !isMobileEmbeddedPublicChat ? abortStreaming : undefined}
+          onAbort={
+            stopAvailable || isChatActive || chatSessionRecordActive || hasRemoteChatSessionContext
+              ? abortStreaming
+              : undefined
+          }
           onSendClick={() => void handleSend()}
           followUpDisabled={sendDisabled}
           showEnqueueButtonOverride={showQueuePendingButton}

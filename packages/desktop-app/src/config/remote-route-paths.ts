@@ -102,6 +102,15 @@ export const isRemoteDeviceRoutePath = (pathname: string): boolean => {
   return route?.page === 'computer' || route?.page === 'terminal';
 };
 
+export const isRemoteDeviceOnlySurfaceRoutePath = (pathname: string): boolean => {
+  const route = matchRemoteBrowserRoute(pathname);
+  if (route?.page !== 'computer' && route?.page !== 'terminal') {
+    return false;
+  }
+  const params = route.params as Record<string, string | undefined>;
+  return !normalizeWorkspaceRouteParam(params.workspaceId);
+};
+
 export const isRemoteChatRoutePath = (pathname: string): boolean => {
   const route = matchRemoteBrowserRoute(pathname);
   return route?.page === 'new-chat' || route?.page === 'chat';

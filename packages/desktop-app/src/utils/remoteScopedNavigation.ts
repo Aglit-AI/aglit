@@ -76,10 +76,12 @@ export function syncRemoteScopedUrlForView(view: View): void {
   }
 
   const state = useRemoteRouteStore.getState();
+  const shouldKeepSessionContext =
+    surface === 'chat' || surface === 'computer' || surface === 'terminal';
   state.replaceRoute({
     view: surface,
-    sessionId: view === 'chat' ? state.sessionId : null,
-    agentId: view === 'chat' ? state.agentId : null,
+    sessionId: shouldKeepSessionContext ? state.sessionId : null,
+    agentId: shouldKeepSessionContext ? state.agentId : null,
   });
 }
 

@@ -1,7 +1,6 @@
 import { type ReactElement, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { DEFAULT_TERMINAL_PROFILE_IDS } from '@aglit-ai/types';
-import { ChevronDown } from 'lucide-react';
 
 import { type InitSessionParams, runtimeAPI } from '../api/runtime-api';
 import { CompanyEmailLoginDialog } from '../components/CompanyEmailLoginDialog';
@@ -345,7 +344,7 @@ export function RemoteTerminalPage() {
   }, [activeTerminalSession, liveSessionStreams, resolvedTerminalAgentId, sessionId]);
 
   const activeTerminalSessionKey = terminalDescriptorKey(activeTerminalSession);
-  const activeTerminalDropdownKey =
+  const activeTerminalSelectionKey =
     activeTerminalSessionKey ??
     (terminalSessions.length > 0
       ? (terminalDescriptorKey(terminalSessions[0]?.descriptor ?? null) ??
@@ -820,25 +819,33 @@ export function RemoteTerminalPage() {
           <span className="shrink-0 font-semibold uppercase tracking-[0.12em] text-slate-500">
             PTY
           </span>
-          <div className="relative min-w-0 flex-1">
-            <select
-              value={activeTerminalDropdownKey}
-              onChange={event => handleTerminalSessionKeyChange(event.target.value)}
-              className="h-9 w-full appearance-none rounded-md border border-slate-700/80 bg-slate-900/90 px-3 pr-9 text-xs font-medium text-slate-100 outline-none transition hover:border-slate-500 focus:border-sky-400/80 focus:ring-2 focus:ring-sky-400/20"
-              aria-label="Select terminal session"
-            >
+          <div className="min-w-0 flex-1 overflow-x-auto overscroll-x-contain [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <div className="flex min-w-max items-center gap-2 pr-1">
               {terminalSessions.map(({ label, descriptor, status }) => {
                 const key = terminalDescriptorKey(descriptor) ?? descriptor.streamId;
+                const selected = key === activeTerminalSelectionKey;
                 return (
-                  <option key={key} value={key}>
-                    {status === 'running' ? `${label} - Running` : label}
-                  </option>
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => handleTerminalSessionKeyChange(key)}
+                    className={`h-9 max-w-[13rem] shrink-0 rounded-md border px-3 text-left text-xs font-medium outline-none transition focus:ring-2 focus:ring-sky-400/20 ${
+                      selected
+                        ? 'border-sky-400/80 bg-sky-500/15 text-sky-50'
+                        : 'border-slate-700/80 bg-slate-900/90 text-slate-200 hover:border-slate-500 hover:bg-slate-800'
+                    }`}
+                    aria-pressed={selected}
+                  >
+                    <span className="block truncate">{label}</span>
+                    {status === 'running' ? (
+                      <span className="mt-0.5 block text-[10px] font-semibold uppercase tracking-[0.1em] text-emerald-300">
+                        Running
+                      </span>
+                    ) : null}
+                  </button>
                 );
               })}
-            </select>
-            <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-400">
-              <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-            </span>
+            </div>
           </div>
         </div>
       ) : null}

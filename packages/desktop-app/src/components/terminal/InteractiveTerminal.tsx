@@ -299,7 +299,15 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
             content={terminalState.content}
             chunk={terminalState.lastChunk}
             chunkRevision={terminalState.lastChunkRevision}
-            className={inline && !showWrapper ? 'h-full flex-grow' : inline ? 'h-full' : undefined}
+            className={
+              mobileEmbedMode && inline && !showWrapper
+                ? 'h-full flex-grow px-[max(env(safe-area-inset-left),0.75rem)] pr-[max(env(safe-area-inset-right),0.75rem)]'
+                : inline && !showWrapper
+                  ? 'h-full flex-grow'
+                  : inline
+                    ? 'h-full'
+                    : undefined
+            }
             interactive={!disableInput}
             showHeader={showWrapper || showControls}
             title={title}
@@ -330,7 +338,13 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
       )}
 
       {showKeyboardPanelInFooter && session ? (
-        <div className="flex-none border-t border-slate-800/60 bg-slate-950/90 px-3 py-3">
+        <div
+          className={
+            mobileEmbedMode
+              ? 'flex-none border-t border-slate-800/60 bg-slate-950/90 px-[max(env(safe-area-inset-left),0.75rem)] py-3 pr-[max(env(safe-area-inset-right),0.75rem)]'
+              : 'flex-none border-t border-slate-800/60 bg-slate-950/90 px-3 py-3'
+          }
+        >
           <TerminalKeyboardPanel
             onSendInput={terminalState.sendInput}
             quickActions={!inline || !showWrapper}

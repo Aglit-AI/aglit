@@ -54,7 +54,14 @@ export function useMobileWebViewRecovery(props: UseMobileWebViewRecoveryProps) {
     const js = `
       try {
         if (window.__aglitMobileBridgeApply) window.__aglitMobileBridgeApply();
-        if (window.dispatchEvent) window.dispatchEvent(new Event('resize'));
+        var dispatchViewportEvents = function () {
+          if (!window.dispatchEvent) return;
+          window.dispatchEvent(new Event('resize'));
+          window.dispatchEvent(new Event('orientationchange'));
+        };
+        dispatchViewportEvents();
+        setTimeout(dispatchViewportEvents, 80);
+        setTimeout(dispatchViewportEvents, 240);
       } catch (e) {}
       true;
     `;

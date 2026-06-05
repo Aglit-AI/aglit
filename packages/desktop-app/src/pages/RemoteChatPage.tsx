@@ -4333,15 +4333,27 @@ export function RemoteChatPage() {
       }
 
       try {
-        const runtimeApi = getRuntimeAPI();
         const launchAgentId = consumedLaunch.agentId?.trim() || agent?.id || agentId || null;
         if (!launchAgentId) {
           throw new Error('Agent ID is required for pending remote new-chat launch');
         }
-        await runtimeApi.queuePendingMessage(normalizedSessionId, consumedLaunch.message, {
+        const queueResult = await executeTool({
+          toolName: 'p1_chat',
+          args: {
+            action: 'queue_message',
+            session_id: normalizedSessionId,
+            message: consumedLaunch.message,
+            resume_inactive_session: true,
+            agent_id: launchAgentId,
+          },
+          x_aglit_ai_tool_reason: 'UI: Send pending remote new-chat launch message',
           agentId: launchAgentId,
-          workspaceId: consumedLaunch.workspaceId,
+          sessionId: normalizedSessionId,
+          workspaceId: consumedLaunch.workspaceId ?? undefined,
         });
+        if (!queueResult.success) {
+          throw new Error(queueResult.error || 'Failed to queue pending launch message');
+        }
         if (shouldAppendOptimisticLaunchMessage && clientMessageId) {
           useSessionConversationStore
             .getState()

@@ -718,11 +718,9 @@ function AppContent(): React.JSX.Element {
       });
       return;
     }
-    void (OrientationLockModule.lockPortrait?.() ?? OrientationLockModule.unlockAll()).catch(
-      error => {
-        console.warn('[orientation] Failed to restore portrait orientation:', error);
-      }
-    );
+    void OrientationLockModule.unlockAll().catch(error => {
+      console.warn('[orientation] Failed to unlock default orientation:', error);
+    });
   }, [
     activeChat?.surface,
     hasOpenChatOverlay,

@@ -146,6 +146,34 @@ const normalizeSessionInitAgentId = (value: unknown): string | null => {
   return trimString(value);
 };
 
+const areRemoteRouteSnapshotsEqual = (
+  left: RemoteRouteSnapshot,
+  right: RemoteRouteSnapshot
+): boolean =>
+  left.deviceId === right.deviceId &&
+  left.workspaceId === right.workspaceId &&
+  left.view === right.view &&
+  left.sessionId === right.sessionId &&
+  left.mode === right.mode &&
+  left.agentId === right.agentId &&
+  left.sessionInitAgentId === right.sessionInitAgentId;
+
+const mergeHydratedRemoteRouteState = (
+  parsed: RemoteRouteSnapshot,
+  current: RemoteRouteSnapshot
+): RemoteRouteSnapshot => {
+  if (
+    !parsed.sessionId &&
+    current.sessionId &&
+    parsed.deviceId === current.deviceId &&
+    parsed.workspaceId === current.workspaceId &&
+    (parsed.view === 'computer' || parsed.view === 'terminal')
+  ) {
+    return { ...parsed, sessionId: current.sessionId, agentId: current.agentId };
+  }
+  return parsed;
+};
+
 const normalizeRemoteRouteView = (value: unknown): RemoteRouteView | null => {
   const normalized = trimString(value)?.toLowerCase();
   if (
@@ -185,10 +213,13 @@ export const parseRemoteRouteFromWindow = (): RemoteRouteSnapshot => {
     deviceId: routeState.deviceId ?? queryDeviceId,
     workspaceId: routeState.workspaceId ?? queryWorkspaceId,
     view: routeState.matched ? routeState.page : (queryView ?? routeState.page),
-    sessionId: routeState.sessionId ?? trimString(url.searchParams.get('sessionId')),
+    sessionId:
+      routeState.sessionId ??
+      trimString(url.searchParams.get('sessionId')) ??
+      trimString(url.searchParams.get('session')),
     mode: url.searchParams.get('mode')?.trim().toLowerCase() === 'voice' ? 'voice' : 'text',
-    agentId: null,
-    sessionInitAgentId: null,
+    agentId: trimString(url.searchParams.get('agentId')) ?? trimString(url.searchParams.get('agent')),
+    sessionInitAgentId: trimString(url.searchParams.get('sessionInitAgentId')),
   });
 };
 
@@ -239,6 +270,11 @@ const writeRemoteRouteToHistory = (nextState: RemoteRouteSnapshot, replace: bool
   }
 
   const nextUrl = `${url.pathname}${url.search}${url.hash}`;
+  const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+  if (nextUrl === currentUrl) {
+    writeRemoteRouteDebug('writeHistorySkipped', { replace, nextUrl, nextState });
+    return;
+  }
   writeRemoteRouteDebug('writeHistory', {
     replace,
     nextUrl,
@@ -281,28 +317,38 @@ export const useRemoteRouteStore = create<RemoteRouteState>((set, get) => ({
   ...initialState,
   hydrateFromLocation: () => {
     const parsed = parseRemoteRouteFromWindow();
+    const currentSnapshot = toRemoteRouteSnapshot(get());
+    const nextState = normalizeRemoteRouteState({
+      ...mergeHydratedRemoteRouteState(parsed, currentSnapshot),
+      sessionInitAgentId:
+        normalizeSessionInitAgentId(parsed.sessionInitAgentId) ??
+        normalizeSessionInitAgentId(currentSnapshot.sessionInitAgentId),
+    });
     writeRemoteRouteDebug('hydrateFromLocation', {
       parsed,
-      currentState: toRemoteRouteSnapshot(get()),
+      currentState: currentSnapshot,
+      nextState,
     });
     useRemoteScopeStore.getState().setRouteScope({
-      workspaceId: parsed.workspaceId,
-      deviceId: parsed.deviceId,
+      workspaceId: nextState.workspaceId,
+      deviceId: nextState.deviceId,
     });
-    set(current =>
-      normalizeRemoteRouteState({
-        ...parsed,
-        sessionInitAgentId:
-          normalizeSessionInitAgentId(parsed.sessionInitAgentId) ??
-          normalizeSessionInitAgentId(current.sessionInitAgentId),
-      })
-    );
+    if (areRemoteRouteSnapshotsEqual(currentSnapshot, nextState)) {
+      return;
+    }
+    set(nextState);
   },
   setSessionInitAgentId: agentId => {
-    set(current => ({
-      ...current,
-      sessionInitAgentId: normalizeSessionInitAgentId(agentId),
-    }));
+    const normalizedAgentId = normalizeSessionInitAgentId(agentId);
+    set(current => {
+      if (current.sessionInitAgentId === normalizedAgentId) {
+        return current;
+      }
+      return {
+        ...current,
+        sessionInitAgentId: normalizedAgentId,
+      };
+    });
   },
   replaceRoute: patch => {
     const currentSnapshot = toRemoteRouteSnapshot(get());
@@ -322,7 +368,9 @@ export const useRemoteRouteStore = create<RemoteRouteState>((set, get) => ({
       workspaceId: nextState.workspaceId,
       deviceId: nextState.deviceId,
     });
-    set(nextState);
+    if (!areRemoteRouteSnapshotsEqual(currentSnapshot, nextState)) {
+      set(nextState);
+    }
     writeRemoteRouteToHistory(nextState, true);
   },
   pushRoute: patch => {
@@ -343,7 +391,9 @@ export const useRemoteRouteStore = create<RemoteRouteState>((set, get) => ({
       workspaceId: nextState.workspaceId,
       deviceId: nextState.deviceId,
     });
-    set(nextState);
+    if (!areRemoteRouteSnapshotsEqual(currentSnapshot, nextState)) {
+      set(nextState);
+    }
     writeRemoteRouteToHistory(nextState, false);
   },
 }));

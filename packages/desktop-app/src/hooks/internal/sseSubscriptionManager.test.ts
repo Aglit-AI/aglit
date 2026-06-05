@@ -44,6 +44,7 @@ jest.mock('../../config/api', () => ({
 
 jest.mock('../../config/remote-route-paths', () => ({
   isRemoteDeviceRoutePath: jest.fn(() => false),
+  isRemoteDeviceOnlySurfaceRoutePath: jest.fn(() => false),
 }));
 
 jest.mock('../../stores/sessionHistoryStore', () => ({

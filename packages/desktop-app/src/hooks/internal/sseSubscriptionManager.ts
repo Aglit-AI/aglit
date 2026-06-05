@@ -7,7 +7,7 @@ import {
 
 import { runtimeAPI, type RuntimeEncryptedPayloadEnvelope } from '../../api/runtime-api';
 import { clearRemoteSessionToken, setRemoteSessionId } from '../../config/api';
-import { isRemoteDeviceRoutePath } from '../../config/remote-route-paths';
+import { isRemoteDeviceOnlySurfaceRoutePath } from '../../config/remote-route-paths';
 import { useSessionHistoryStore } from '../../stores/sessionHistoryStore';
 import { useAgentStore } from '../../stores/agentStore';
 import { agentKeys } from '../useAgents';
@@ -1864,7 +1864,7 @@ class SSESubscriptionManager {
     if (typeof window === 'undefined') {
       return;
     }
-    if (isRemoteDeviceRoutePath(window.location.pathname)) {
+    if (isRemoteDeviceOnlySurfaceRoutePath(window.location.pathname)) {
       return;
     }
     if (this.recentHistoryRefreshTimer) {

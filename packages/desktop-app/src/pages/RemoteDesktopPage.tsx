@@ -232,6 +232,7 @@ export function RemoteDesktopPage() {
     height: typeof window === 'undefined' ? MIN_DESKTOP_STREAM_VIEWPORT_HEIGHT : window.innerHeight,
   }));
   const autoRecoveryAttemptedSessionRef = useRef<string | null>(null);
+  const streamOnlySessionIdsRef = useRef<Set<string>>(new Set());
   const isMobileEmbed = detectMobileEmbed();
   const [mobileBridgeReady, setMobileBridgeReady] = useState(() => {
     if (typeof window === 'undefined') {
@@ -701,6 +702,7 @@ export function RemoteDesktopPage() {
     }
     if (canonicalRemoteDeviceSurface) {
       const streamOnlySessionId = createRemoteDesktopSessionId();
+      streamOnlySessionIdsRef.current.add(streamOnlySessionId);
       setSessionId(streamOnlySessionId);
       replaceRoute({
         sessionId: null,
@@ -769,6 +771,37 @@ export function RemoteDesktopPage() {
       return null;
     }
 
+    if (chatPaneSessionId) {
+      return chatPaneSessionId;
+    }
+
+    if (sessionId) {
+      if (streamOnlySessionIdsRef.current.has(sessionId)) {
+        // Keep the active desktop stream mounted on its stream-only id, but create a real
+        // chat session for the split pane.
+      } else {
+        return sessionId;
+      }
+    }
+
+    if (sessionId && streamOnlySessionIdsRef.current.has(sessionId)) {
+      const initResult = await runtimeAPI.initSession({
+        agentId: sessionInitializationAgentId || ROOT_AGENT_ID,
+        ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
+        context: REMOTE_DESKTOP_SESSION_CONTEXT,
+        focus: false,
+        remotelyInitiated: true,
+      });
+      replaceRoute({
+        sessionId: null,
+        agentId: explicitAgentId ?? sessionInitializationAgentId ?? ROOT_AGENT_ID,
+        sessionInitAgentId: sessionInitializationAgentId ?? ROOT_AGENT_ID,
+        ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
+        view: 'computer',
+      });
+      return initResult.sessionId;
+    }
+
     if (sessionId) {
       return sessionId;
     }
@@ -798,6 +831,7 @@ export function RemoteDesktopPage() {
     effectiveWorkspaceId,
     ensureRemoteBrowserSession,
     ensureSession,
+    chatPaneSessionId,
     explicitAgentId,
     querySessionId,
     replaceRoute,
@@ -1499,7 +1533,7 @@ export function RemoteDesktopPage() {
           showFooter={false}
           deviceId={effectiveDeviceId}
           workspaceId={effectiveWorkspaceId}
-          allowFrameFallback={!shouldUseSurfaceFrame && activeStreamHasFrames}
+          allowFrameFallback={activeStreamHasFrames}
           suppressInternalLandscapeRotation={shouldUseSurfaceFrame}
           suppressStatusOverlay={shouldUseSurfaceFrame}
           allowOpenChatButton={!chatPaneOpen}
