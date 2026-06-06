@@ -291,7 +291,7 @@ export default defineConfig(async ({ mode, command }) => {
       reportCompressedSize: true,
       chunkSizeWarningLimit: 1000,
     },
-    base: isBundledBuild ? './' : '/',
+    base: '/',
     resolve: {
       // Prefer TypeScript source files over compiled JS for workspace packages
       extensions: ['.mts', '.ts', '.tsx', '.mjs', '.js', '.jsx', '.json'],

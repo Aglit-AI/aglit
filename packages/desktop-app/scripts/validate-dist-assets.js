@@ -71,8 +71,8 @@ function validateDistAssets(distPath) {
   const indexContent = fs.readFileSync(indexPath, 'utf8');
 
   // Extract all asset references from index.html
-  // Matches: src="./assets/filename" or href="./assets/filename"
-  const assetRefPattern = /(?:src|href)=["']\.\/assets\/([^"']+)["']/g;
+  // Matches: src="./assets/filename", src="/assets/filename", or matching href forms
+  const assetRefPattern = /(?:src|href)=["'](?:\.\/|\/)assets\/([^"']+)["']/g;
   const referencedAssets = [];
   let match;
 

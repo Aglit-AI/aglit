@@ -1860,11 +1860,16 @@ const makeRawRequest = async (
   method: string,
   path: string,
   body?: any,
-  options?: RuntimeRequestOptions
+  options?: RuntimeRequestOptions,
+  retryState?: RuntimeRequestRetryState
 ): Promise<Response> => {
   let payload: any = body === null || body === undefined ? undefined : body;
   const isRemoteSessionContext = context === 'remote';
   const isMutatingRequest = method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS';
+  const remoteDecryptRecoveryAttempted = retryState?.remoteDecryptRecoveryAttempted === true;
+  const remoteCredentialDriftRecoveryAttempted =
+    retryState?.remoteCredentialDriftRecoveryAttempted === true;
+
   if (
     payload === undefined &&
     isRemoteSessionContext &&
@@ -1877,16 +1882,119 @@ const makeRawRequest = async (
     options?.sessionId?.trim() ||
     extractSessionIdFromPath(path) ||
     extractSessionIdFromRequestBody(body);
+  const requestAgentId = extractAgentIdFromRequestBody(body);
 
   void requestSessionId;
 
-  await ensureRemoteSigningKeyForSession(context, path);
+  const originalPayload = payload;
+  const willEncryptRemotePayload =
+    isRemoteSessionContext && !isPublicAuthPath(path) && payload !== undefined;
 
-  if (isRemoteSessionContext && !isPublicAuthPath(path) && payload !== undefined) {
-    payload = await encryptPayload(payload);
+  if (willEncryptRemotePayload) {
+    await ensureFreshRemoteSessionBindingForEncryptedRequest(context, path);
+    await waitForStableRemoteSessionCredentials(context, path, 'raw-before-encrypt');
   }
 
-  const headers = await buildHeaders(context, path, method, payload, options);
+  let remoteSessionTokenForEncryptedPayload: string | null = null;
+  let remoteSessionAesKeyForEncryptedPayload: string | null = null;
+
+  if (willEncryptRemotePayload) {
+    try {
+      let encryptionAttempt = 0;
+      while (true) {
+        encryptionAttempt += 1;
+        await waitForStableRemoteSessionCredentials(
+          context,
+          path,
+          `raw-encrypt-attempt-${encryptionAttempt}`
+        );
+        const tokenBeforeEncrypt = getRemoteSessionToken();
+        const encryptedPayload = await encryptPayload(originalPayload);
+        const tokenAfterEncrypt = getRemoteSessionToken();
+        if (
+          encryptionAttempt < 3 &&
+          (remoteSessionRepairInflight || tokenBeforeEncrypt !== tokenAfterEncrypt)
+        ) {
+          console.warn(
+            '[RuntimeAPI] Remote session changed during raw request encryption; retrying',
+            {
+              method,
+              path,
+              encryptionAttempt,
+              tokenChanged: tokenBeforeEncrypt !== tokenAfterEncrypt,
+              repairInflight: Boolean(remoteSessionRepairInflight),
+            }
+          );
+          continue;
+        }
+        payload = encryptedPayload;
+        remoteSessionTokenForEncryptedPayload = tokenAfterEncrypt;
+        remoteSessionAesKeyForEncryptedPayload = await tryGetDerivedAesKeyBase64();
+        break;
+      }
+      if (requestAgentId && payload && typeof payload === 'object' && !Array.isArray(payload)) {
+        (payload as { agentId?: string }).agentId = requestAgentId;
+      }
+    } catch (encryptError) {
+      console.warn('[RuntimeAPI] Failed to encrypt raw request payload:', encryptError);
+      if (!remoteDecryptRecoveryAttempted) {
+        const repaired = await repairRemoteSessionAuth(context, 'no_encryption_key', path).catch(
+          error => {
+            console.warn(
+              '[RuntimeAPI] Remote session repair after raw encryption failure failed:',
+              error
+            );
+            return false;
+          }
+        );
+        if (repaired) {
+          return makeRawRequest(context, method, path, body, options, {
+            ...retryState,
+            remoteDecryptRecoveryAttempted: true,
+          });
+        }
+      }
+      dispatchRemoteSessionAuthRequired('runtime-api', 'no_encryption_key');
+      const error = new Error('Encryption key missing or invalid - please re-authenticate');
+      (error as any).status = 401;
+      (error as any).body = { reason: 'no_encryption_key' };
+      throw error;
+    }
+  }
+
+  await ensureRemoteSigningKeyForSession(context, path);
+
+  const headers = await buildHeaders(context, path, method, payload, {
+    ...options,
+    ...(remoteSessionTokenForEncryptedPayload
+      ? { remoteSessionTokenOverride: remoteSessionTokenForEncryptedPayload }
+      : {}),
+    waitForCredentials: willEncryptRemotePayload ? false : undefined,
+  });
+
+  if (willEncryptRemotePayload) {
+    await waitForStableRemoteSessionCredentials(context, path, 'raw-before-fetch');
+    const tokenBeforeFetch = getRemoteSessionToken();
+    const aesKeyBeforeFetch = await tryGetDerivedAesKeyBase64();
+    const credentialsDrifted =
+      (remoteSessionTokenForEncryptedPayload &&
+        tokenBeforeFetch &&
+        remoteSessionTokenForEncryptedPayload !== tokenBeforeFetch) ||
+      (remoteSessionAesKeyForEncryptedPayload &&
+        aesKeyBeforeFetch &&
+        remoteSessionAesKeyForEncryptedPayload !== aesKeyBeforeFetch);
+    if (credentialsDrifted && !remoteCredentialDriftRecoveryAttempted) {
+      console.warn(
+        '[RuntimeAPI] Remote session credentials changed before raw fetch; re-encrypting',
+        { method, path }
+      );
+      return makeRawRequest(context, method, path, body, options, {
+        ...retryState,
+        remoteCredentialDriftRecoveryAttempted: true,
+      });
+    }
+  }
+
   const response = await fetch(buildUrlForContext(context, path, options), {
     method,
     headers,
@@ -1899,6 +2007,54 @@ const makeRawRequest = async (
   const proxiedOrigin = response.headers.get('x-aglit-proxied-origin');
   if (proxiedOrigin) {
     setDesktopDirectUrl(proxiedOrigin);
+  }
+
+  if (!response.ok && isRemoteSessionContext && !remoteDecryptRecoveryAttempted) {
+    let parsedBody: any = null;
+    try {
+      parsedBody = await parseResponsePayload(
+        response.clone(),
+        null,
+        remoteSessionAesKeyForEncryptedPayload ?? (await tryGetDerivedAesKeyBase64())
+      );
+    } catch {
+      parsedBody = null;
+    }
+    const reason =
+      (typeof parsedBody?.reason === 'string' ? parsedBody.reason : null) ||
+      (typeof parsedBody?.code === 'string' ? parsedBody.code : null) ||
+      (typeof parsedBody?.error?.code === 'string' ? parsedBody.error.code : null);
+    const message =
+      typeof parsedBody?.message === 'string'
+        ? parsedBody.message
+        : typeof parsedBody?.error === 'string'
+          ? parsedBody.error
+          : typeof parsedBody?.error?.message === 'string'
+            ? parsedBody.error.message
+            : '';
+    const shouldRepair =
+      response.status === 401 ||
+      response.status === 400 ||
+      reason === 'client_key_mismatch' ||
+      reason === 'e2e_decrypt_failed' ||
+      reason === 'no_encryption_key' ||
+      message.toLowerCase().includes('encrypted payload could not be decrypted');
+    if (shouldRepair) {
+      const repaired = await repairRemoteSessionAuth(
+        context,
+        reason ?? 'e2e_decrypt_failed',
+        path
+      ).catch(error => {
+        console.warn('[RuntimeAPI] Remote session repair after raw request failure failed:', error);
+        return false;
+      });
+      if (repaired) {
+        return makeRawRequest(context, method, path, body, options, {
+          ...retryState,
+          remoteDecryptRecoveryAttempted: true,
+        });
+      }
+    }
   }
 
   return response;

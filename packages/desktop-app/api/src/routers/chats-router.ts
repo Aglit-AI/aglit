@@ -829,14 +829,24 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       let idleSnapshotInterval: ReturnType<typeof setInterval> | null = null;
       let sessionEventSubscribed = false;
 
+      const isClientConnectionClosed = (): boolean =>
+        res.writableEnded ||
+        res.destroyed ||
+        Boolean((req as { destroyed?: boolean }).destroyed) ||
+        Boolean((req as { socket?: { destroyed?: boolean } }).socket?.destroyed);
+
       const sessionEventSubscriber = (event: Record<string, unknown>) => {
-        if (res.writableEnded) {
+        if (isClientConnectionClosed()) {
           handleDisconnect();
           return;
         }
         try {
           const ok = writeRemoteSseData(remoteReq, res, event);
           if (!ok) {
+            if (isClientConnectionClosed()) {
+              handleDisconnect();
+              return;
+            }
             throw new Error('Failed to write SSE payload');
           }
           consecutiveWriteFailures = 0;
@@ -950,7 +960,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           _agentId: string | undefined,
           event: Record<string, unknown>
         ) => {
-          if (eventSessionId !== sessionId || res.writableEnded) return;
+          if (eventSessionId !== sessionId || isClientConnectionClosed()) return;
 
           // Forward the event to the client
           sessionEventSubscriber(event);
@@ -1105,7 +1115,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           _agentId: string | undefined,
           event: Record<string, unknown>
         ) => {
-          if (eventSessionId !== sessionId || res.writableEnded) return;
+          if (eventSessionId !== sessionId || isClientConnectionClosed()) return;
 
           const activeSession = findActiveSession();
           if (!activeSession) {
@@ -1134,7 +1144,11 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
 
       // Keep-alive mechanism to prevent Cloudflare 100-second timeout (30s interval)
       const keepAliveInterval: ReturnType<typeof setInterval> = setInterval(() => {
-        if (res.writableEnded) return clearInterval(keepAliveInterval);
+        if (isClientConnectionClosed()) {
+          clearInterval(keepAliveInterval);
+          handleDisconnect();
+          return;
+        }
         if (!writeRemoteSseComment(remoteReq, res)) {
           clearInterval(keepAliveInterval);
           handleDisconnect();
@@ -1988,6 +2002,9 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
 
   const stopDesktopLiveStreamHandler = async (req: Request, res: Response) => {
     try {
+      if (!decryptRemoteAccessBodyIfNeeded(req, res)) {
+        return;
+      }
       const { sessionId } = req.params;
       const streamId = typeof req.body?.streamId === 'string' ? req.body.streamId.trim() : '';
       const reason =
@@ -2025,6 +2042,9 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
 
   const startDesktopLiveStreamHandler = async (req: Request, res: Response) => {
     try {
+      if (!decryptRemoteAccessBodyIfNeeded(req, res)) {
+        return;
+      }
       const { sessionId } = req.params;
       const requestedAgentId =
         typeof req.body?.agentId === 'string' && req.body.agentId.trim().length > 0

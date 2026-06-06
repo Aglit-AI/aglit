@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
 import crypto from 'node:crypto';
 import type { SubdomainRegistration } from '@aglit-ai/types';
+import { SubdomainManagementService } from '../../core/services/subdomain-management-service';
 import app from '../subdomain-management-worker';
+import managedDeviceRegistryRaw from '../managed-device-registry.json';
 import { createInMemoryKV } from './helpers/in-memory-kv';
 
 const createEnv = () => ({
@@ -16,6 +18,15 @@ const createEnv = () => ({
 afterEach(() => {
   jest.restoreAllMocks();
 });
+
+const rewrapPublicKeyPem = (pem: string, lineLength: number): string => {
+  const body = pem
+    .replace(/-----BEGIN PUBLIC KEY-----/g, '')
+    .replace(/-----END PUBLIC KEY-----/g, '')
+    .replace(/\s/g, '');
+  const lines = body.match(new RegExp(`.{1,${lineLength}}`, 'g')) ?? [];
+  return `-----BEGIN PUBLIC KEY-----\n${lines.join('\n')}\n-----END PUBLIC KEY-----`;
+};
 
 describe('Subdomain management worker', () => {
   it('rejects requests outside aglit.ai domains', async () => {
@@ -184,6 +195,101 @@ describe('Subdomain management worker', () => {
       managedDevice: true,
       runtimeInstanceId: 'runtime-test-1',
       appVersion: '5.0.81',
+    });
+  });
+
+  it('accepts a managed device public key that matches the registry fingerprint despite PEM wrapping differences', async () => {
+    const env = createEnv();
+    const deviceId = '6274c588cc041450';
+    const managedDevice = managedDeviceRegistryRaw.find(entry => entry.deviceId === deviceId);
+    const registryPublicKey = managedDevice?.deviceIdentity?.publicKey;
+    expect(registryPublicKey).toBeDefined();
+
+    const publicKey = rewrapPublicKeyPem(registryPublicKey!, 76);
+    expect(publicKey.replace(/\r\n/g, '\n').trim()).not.toBe(
+      registryPublicKey!.replace(/\r\n/g, '\n').trim()
+    );
+
+    jest.spyOn(SubdomainManagementService.prototype, 'register').mockResolvedValue({
+      success: true,
+      timestamp: new Date().toISOString(),
+      version: '1.0.0',
+    });
+
+    jest
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ success: true, result: [] }), { status: 200 })
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            success: true,
+            result: { id: 'tunnel-id', name: `${deviceId}-api` },
+          }),
+          { status: 200 }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ success: true, result: { id: 'config-id' } }), {
+          status: 200,
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ success: true, result: [] }), { status: 200 })
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            success: true,
+            result: {
+              id: 'record-id',
+              name: `${deviceId}-api.aglit.ai`,
+              content: 'tunnel-id.cfargotunnel.com',
+              proxied: true,
+            },
+          }),
+          { status: 200 }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ success: true, result: 'connector-token' }), { status: 200 })
+      );
+
+    const response = await app.request(
+      '/register-device',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          publicKey,
+          fingerprint: 'client-pem-fingerprint',
+          allowedAgents: [],
+          signature: 'signature-covered-by-service-mock',
+          timestamp: Date.now(),
+          deviceTunnel: {
+            deviceId,
+            localPort: 49118,
+            runtimeMode: 'production',
+            isPackaged: true,
+            managedDevice: true,
+            runtimeInstanceId: 'runtime-test-1',
+          },
+        }),
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    const payload = (await response.json()) as {
+      success: boolean;
+      hostname: string;
+      connectorToken?: string;
+    };
+    expect(payload).toMatchObject({
+      success: true,
+      hostname: `${deviceId}-api.aglit.ai`,
+      connectorToken: 'connector-token',
     });
   });
 

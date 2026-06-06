@@ -424,10 +424,12 @@ export async function initializeAgentSession(
 
     const agentFetchStart = performance.now();
     const [agentConfig, systemSettings] = await Promise.all([
-      agentManagementService.getAgent(agentId).catch((err: any) => {
-        console.warn(`[SessionInit] Failed to resolve agent for ${agentId}:`, err);
-        return agentId === ROOT_AGENT_ID ? getDefaultRootAgent() : null;
-      }),
+      agentManagementService
+        .getAgent(agentId, { skipProviderHydration: true })
+        .catch((err: any) => {
+          console.warn(`[SessionInit] Failed to resolve agent for ${agentId}:`, err);
+          return agentId === ROOT_AGENT_ID ? getDefaultRootAgent() : null;
+        }),
       systemSettingsService.getSettings().catch(() => null),
     ]);
     perfLog(

@@ -79,6 +79,9 @@ const PRIMARY_ASSISTANT_NAME_OVERRIDES_BY_SLUG: Record<string, string> = {
 };
 
 function logWorkspaceRouteTrace(event: string, details?: Record<string, unknown>): void {
+  if (process.env.AGLIT_WORKSPACE_ROUTE_TRACE !== '1') {
+    return;
+  }
   const payload = {
     ts: new Date().toISOString(),
     source: 'router',
@@ -94,7 +97,14 @@ function logWorkspaceRouteTrace(event: string, details?: Record<string, unknown>
     const homeDir = process.env.HOME || process.env.USERPROFILE || process.cwd();
     const logPath =
       configuredPath ||
-      path.join(homeDir, 'Library', 'Application Support', 'Aglit AI', 'logs', 'workspace-route-trace.log');
+      path.join(
+        homeDir,
+        'Library',
+        'Application Support',
+        'Aglit AI',
+        'logs',
+        'workspace-route-trace.log'
+      );
     mkdirSync(path.dirname(logPath), { recursive: true });
     appendFileSync(logPath, `${JSON.stringify(payload)}\n`, 'utf8');
   } catch {
@@ -3123,9 +3133,7 @@ async function loadReferenceForRequest(
     const keys = await storageManager.list(PACKAGE_TRACKING_DATABASE, REFERENCE_KEY_PREFIX);
     const storedReferences = (
       await Promise.all(
-        keys.map(key =>
-          storageManager.get<PackageReferenceRecord>(PACKAGE_TRACKING_DATABASE, key)
-        )
+        keys.map(key => storageManager.get<PackageReferenceRecord>(PACKAGE_TRACKING_DATABASE, key))
       )
     ).filter((candidate): candidate is PackageReferenceRecord => !!candidate);
     existing = await findMatchingReference(storedReferences);
@@ -4277,10 +4285,9 @@ async function listReferences(
     keyCount: keys.length,
     durationMs: Date.now() - startedAt,
   });
-  const records =
-    (await listEffectivePackageReferences(
-      storageManager
-    )) as unknown as PackageReferenceRecord[];
+  const records = (await listEffectivePackageReferences(
+    storageManager
+  )) as unknown as PackageReferenceRecord[];
   logWorkspaceRouteTrace('listReferences:effectiveReferences:done', {
     recordCount: records.length,
     durationMs: Date.now() - startedAt,

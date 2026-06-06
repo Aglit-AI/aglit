@@ -55,6 +55,7 @@ export class FileStorageManager implements StorageInterface {
   private isDevelopment: boolean;
   private readonly suppressLogs: boolean;
   private readonly writeQueue = new Map<string, Promise<void>>();
+  private readonly readQueue = new Map<string, Promise<Record<string, any> | null>>();
 
   constructor() {
     // Detect environment
@@ -146,14 +147,8 @@ export class FileStorageManager implements StorageInterface {
       const normalizedDatabase = this.normalizeDatabaseName(database);
       const dbPath = path.join(this.userDataRoot, `${normalizedDatabase}.json`);
 
-      // Return null if database file doesn't exist
-      if (!(await this.fileExists(dbPath))) {
-        return null;
-      }
-
-      // Read and parse database file
-      const data = await fsPromises.readFile(dbPath, 'utf8');
-      const dbContent = JSON.parse(data);
+      const dbContent = await this.readDatabase(dbPath, database);
+      if (!dbContent) return null;
 
       // Return value for key, or null if key doesn't exist
       return dbContent[key] || null;
@@ -315,14 +310,8 @@ export class FileStorageManager implements StorageInterface {
       const normalizedDatabase = this.normalizeDatabaseName(database);
       const dbPath = path.join(this.userDataRoot, `${normalizedDatabase}.json`);
 
-      // Return empty array if database file doesn't exist
-      if (!(await this.fileExists(dbPath))) {
-        return [];
-      }
-
-      // Read and parse database file
-      const data = await fsPromises.readFile(dbPath, 'utf8');
-      const dbContent = JSON.parse(data);
+      const dbContent = await this.readDatabase(dbPath, database);
+      if (!dbContent) return [];
 
       // Get all keys
       let keys = Object.keys(dbContent);
@@ -352,6 +341,43 @@ export class FileStorageManager implements StorageInterface {
     return next.finally(() => {
       if (this.writeQueue.get(filePath) === next) {
         this.writeQueue.delete(filePath);
+      }
+    });
+  }
+
+  private async readDatabase(
+    dbPath: string,
+    database: string
+  ): Promise<Record<string, any> | null> {
+    const pending = this.readQueue.get(dbPath);
+    if (pending) {
+      return pending;
+    }
+
+    const activeWrite = this.writeQueue.get(dbPath);
+    const readPromise = (async () => {
+      if (activeWrite) {
+        await activeWrite.catch(() => {
+          // The following read will surface the latest usable state.
+        });
+      }
+      try {
+        const data = await fsPromises.readFile(dbPath, 'utf8');
+        return JSON.parse(data) as Record<string, any>;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException | undefined)?.code;
+        if (code === 'ENOENT') {
+          return null;
+        }
+        console.error(`[FileStorageManager] Failed to read ${database}.json:`, error);
+        return null;
+      }
+    })();
+
+    this.readQueue.set(dbPath, readPromise);
+    return readPromise.finally(() => {
+      if (this.readQueue.get(dbPath) === readPromise) {
+        this.readQueue.delete(dbPath);
       }
     });
   }

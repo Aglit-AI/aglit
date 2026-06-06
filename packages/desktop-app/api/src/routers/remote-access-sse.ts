@@ -70,11 +70,8 @@ export const writeRemoteSseData = (
       return `data: ${JSON.stringify(encrypted)}\n\n`;
     })();
 
-    const ok = res.write(line);
+    res.write(line);
     flushRemoteSse(res);
-    if (!ok && req.socket) {
-      req.socket.once('drain', () => undefined);
-    }
     return true;
   } catch (error) {
     console.error('❌ [RemoteAccessSSE] Failed to write SSE payload:', error);
@@ -92,11 +89,8 @@ export const writeRemoteSseComment = (
   }
 
   try {
-    const ok = res.write(`: ${comment}\n\n`);
+    res.write(`: ${comment}\n\n`);
     flushRemoteSse(res);
-    if (!ok && req.socket) {
-      req.socket.once('drain', () => undefined);
-    }
     return true;
   } catch (error) {
     console.error('❌ [RemoteAccessSSE] Failed to write SSE comment:', error);

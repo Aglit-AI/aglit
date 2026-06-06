@@ -940,13 +940,15 @@ const createSurfaceApiRouter = (): Router => {
     const requestedRemoteAuthUserEmail =
       getFirstQueryValue(req.query.remoteAuthUserEmail)?.trim().toLowerCase() ?? '';
     const remoteAuthUserEmail = requestedRemoteAuthUserEmail || undefined;
+    const workspaceId = getRemoteWorkspaceIdFromRequest(req) ?? undefined;
     const result = await container.resolve(ChatHistoryService).getRecentConversations({
       ...(agentId ? { agentId } : {}),
+      ...(workspaceId ? { workspaceId } : {}),
       limit: getPositiveIntQueryValue(req.query, 'limit', 20),
       offset: getPositiveIntQueryValue(req.query, 'offset', 0),
       sortBy: 'lastActivity',
       sortOrder: 'desc',
-      includeMessages: false,
+      includeMessages: Boolean(workspaceId || remoteAuthUserEmail),
       includeToolExecutions: false,
       includeHidden,
       ...(remoteAuthUserEmail ? { remoteAuthUserEmail } : {}),

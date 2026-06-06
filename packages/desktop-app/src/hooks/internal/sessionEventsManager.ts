@@ -783,8 +783,23 @@ class SessionEventsManager {
 
         sessionEventsDebugLog(`🔌 [SessionEventsManager] Connecting to: ${url}`);
 
-        const requestStream = async (): Promise<Response> =>
-          fetch(url, {
+        const requestStream = async (): Promise<Response> => {
+          const shouldUseRuntimeRawStream = runtimeAPI.getContext() === 'remote';
+          if (shouldUseRuntimeRawStream) {
+            const parsedUrl = new URL(
+              url,
+              typeof window !== 'undefined' ? window.location.origin : undefined
+            );
+            const rawPath = `${parsedUrl.pathname}${parsedUrl.search}`;
+            return runtimeAPI.fetchRaw('GET', rawPath, undefined, {
+              sessionId,
+              headers: { Accept: 'text/event-stream' },
+              signal: controller.signal,
+              skipRemoteContext: true,
+            });
+          }
+
+          return fetch(url, {
             signal: controller.signal,
             credentials: 'include',
             headers: {
@@ -796,6 +811,7 @@ class SessionEventsManager {
               Accept: 'text/event-stream',
             },
           });
+        };
 
         const response = await requestStream();
 

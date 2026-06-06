@@ -779,7 +779,8 @@ export const getRemotePublicApiAuthHeaders = (): Record<string, string> => {
     headers['X-Aglit-Auth-Mode'] = 'session';
   }
 
-  const csrfToken = readCookieValue(HOST_CSRF_COOKIE_NAME) ?? readCookieValue(LEGACY_CSRF_COOKIE_NAME);
+  const csrfToken =
+    readCookieValue(HOST_CSRF_COOKIE_NAME) ?? readCookieValue(LEGACY_CSRF_COOKIE_NAME);
   if (csrfToken) {
     headers['X-AGLIT-CSRF'] = csrfToken;
   }
@@ -922,17 +923,6 @@ export const getRemoteSessionToken = (): string | null => {
       }
     } catch (error) {
       console.warn('⚠️ Failed to read remote session token from cookie:', error);
-    }
-  }
-
-  // Remote-scoped browser sessions authenticate through the public auth session cookie.
-  // Reuse that same session ID as the canonical remote-session token when a separate
-  // aglit_remote_session token was never issued.
-  if (isRemoteAccessContext()) {
-    const authSessionId = getPublicChatAuthSessionId();
-    if (authSessionId) {
-      (window as any).__AGLIT_REMOTE_SESSION_TOKEN__ = authSessionId;
-      return authSessionId;
     }
   }
 

@@ -8,7 +8,6 @@ import {
   setPublicChatSessionOwnerToken,
 } from '../config/api';
 import { getRemoteRuntime } from '../config/remote-runtime';
-import { isRemoteDeviceOnlySurfaceRoutePath } from '../config/remote-route-paths';
 import { getRemoteScopedReferenceIdFromUrl } from '../utils/remoteScopedNavigation';
 import { useProviderSettingsStore } from './providerSettingsStore';
 import { useRemoteScopeStore } from './remoteScopeStore';
@@ -84,11 +83,22 @@ const resolveRemoteAuthUserEmailFilter = (
   return normalizeRemoteAuthUserEmailFilter(options?.remoteAuthUserEmail);
 };
 
+const resolveRemoteWorkspaceId = (): string | null => {
+  const scopedWorkspaceId = useRemoteScopeStore.getState().workspaceId;
+  if (typeof scopedWorkspaceId === 'string' && scopedWorkspaceId.trim().length > 0) {
+    return scopedWorkspaceId.trim();
+  }
+  const urlWorkspaceId = getRemoteScopedReferenceIdFromUrl();
+  return typeof urlWorkspaceId === 'string' && urlWorkspaceId.trim().length > 0
+    ? urlWorkspaceId.trim()
+    : null;
+};
+
 const hasUsableRemoteWorkspaceAuth = (): boolean => {
   if (typeof window === 'undefined') {
     return false;
   }
-  if (!useRemoteScopeStore.getState().workspaceId) {
+  if (!resolveRemoteWorkspaceId()) {
     return true;
   }
   return isRemoteAccessAuthReady();
@@ -106,17 +116,9 @@ const isUnsupportedRemotePublicHistoryError = (error: unknown): boolean => {
 };
 
 const shouldSuppressRemoteHistory = (): boolean => {
-  if (typeof window === 'undefined') {
-    return false;
-  }
-  if (isRemoteDeviceOnlySurfaceRoutePath(window.location.pathname)) {
-    return true;
-  }
-  const remoteScope = useRemoteScopeStore.getState();
-  if (!remoteScope.enabled) {
-    return false;
-  }
-  return !remoteScope.workspaceId && Boolean(remoteScope.deviceId);
+  // Device-only desktop/terminal pages still share the same recent-chat sidebar.
+  // Suppressing here leaves stale or empty recents when users switch surfaces.
+  return false;
 };
 
 const normalizeSummary = (summary: RemoteSummaryLike): P1ChatConversationSummary | null => {
@@ -149,6 +151,8 @@ const normalizeSummary = (summary: RemoteSummaryLike): P1ChatConversationSummary
     summary.previewFramePath,
     summary.latestPreviewFramePath,
     summary.latestFramePath,
+    normalizedSessionContext.terminalFramePath,
+    normalizedSessionContext.latestTerminalFramePath,
   ];
   const recentPreviewFramePath =
     previewFramePathCandidates.find(
@@ -235,7 +239,7 @@ const loadRecentConversationSummaries = async (
     };
   }
   const isRemote = isRemoteChatMode();
-  const workspaceId = isRemote ? getRemoteScopedReferenceIdFromUrl() : null;
+  const workspaceId = isRemote ? resolveRemoteWorkspaceId() : null;
   if (workspaceId && !hasUsableRemoteWorkspaceAuth()) {
     return {
       summaries: [],
@@ -255,7 +259,7 @@ const loadRecentConversationSummaries = async (
     ...(normalizedAgentId ? { agentId: normalizedAgentId } : {}),
     ...(showHiddenChats ? { includeHidden: 'true' } : {}),
     ...(remoteAuthUserEmail ? { remoteAuthUserEmail } : {}),
-    ...(!isRemote && workspaceId ? { workspaceId } : {}),
+    ...(workspaceId ? { workspaceId } : {}),
   });
   const data = (await getRuntimeAPI().fetchJson<{
     success?: boolean;
@@ -310,7 +314,7 @@ const buildRecentConversationRequestKey = (
   options?: LoadRecentConversationsOptions
 ): string => {
   const isRemote = isRemoteChatMode();
-  const workspaceId = isRemote ? getRemoteScopedReferenceIdFromUrl() : null;
+  const workspaceId = isRemote ? resolveRemoteWorkspaceId() : null;
   const deviceId = isRemote ? getRemoteDeviceId() : null;
   const showHiddenChats = useProviderSettingsStore.getState().showHiddenChats;
   return JSON.stringify({
@@ -338,7 +342,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
     offset?: number,
     options?: LoadRecentConversationsOptions
   ) => {
-    const isWorkspaceRemote = Boolean(useRemoteScopeStore.getState().workspaceId);
+    const isWorkspaceRemote = Boolean(resolveRemoteWorkspaceId());
     if (isWorkspaceRemote && !hasUsableRemoteWorkspaceAuth()) {
       return;
     }

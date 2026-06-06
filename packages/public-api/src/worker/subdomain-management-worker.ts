@@ -78,6 +78,44 @@ const managedDeviceRegistry = normalizeManagedDeviceRegistry(managedDeviceRegist
 
 const normalizeDeviceId = (deviceId: string): string => deviceId.trim().toLowerCase();
 
+const normalizePublicKeyPem = (publicKey: string): string =>
+  publicKey.replace(/\r\n/g, '\n').trim();
+
+const base64Decode = (input: string): Uint8Array => {
+  const normalized = input.trim().replace(/-/g, '+').replace(/_/g, '/');
+  const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, '=');
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return bytes;
+};
+
+const toArrayBuffer = (bytes: Uint8Array): ArrayBuffer => {
+  const buffer = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(buffer).set(bytes);
+  return buffer;
+};
+
+const pemToArrayBuffer = (pem: string): ArrayBuffer => {
+  const normalized = pem
+    .replace(/-----BEGIN PUBLIC KEY-----/g, '')
+    .replace(/-----END PUBLIC KEY-----/g, '')
+    .replace(/\s/g, '');
+  return toArrayBuffer(base64Decode(normalized));
+};
+
+const bytesToHex = (bytes: Uint8Array): string =>
+  Array.from(bytes)
+    .map(byte => byte.toString(16).padStart(2, '0'))
+    .join('');
+
+const derivePublicKeyFingerprint = async (publicKeyPem: string): Promise<string> => {
+  const digest = await crypto.subtle.digest('SHA-256', pemToArrayBuffer(publicKeyPem));
+  return bytesToHex(new Uint8Array(digest));
+};
+
 const isValidDeviceId = (deviceId: string): boolean =>
   /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(normalizeDeviceId(deviceId));
 
@@ -88,20 +126,13 @@ const getManagedDeviceIdentity = (deviceId: string) =>
   managedDeviceRegistry.find(entry => normalizeDeviceId(entry.deviceId ?? '') === deviceId)
     ?.deviceIdentity;
 
-const createErrorResponse = (
-  error: string,
-  message?: string
-): DeviceTunnelTokenApiResponse => ({
+const createErrorResponse = (error: string, message?: string): DeviceTunnelTokenApiResponse => ({
   success: false,
   error,
   ...(message ? { message } : {}),
 });
 
-const callCloudflareApi = async <T>(
-  env: Env,
-  path: string,
-  init: RequestInit = {}
-): Promise<T> => {
+const callCloudflareApi = async <T>(env: Env, path: string, init: RequestInit = {}): Promise<T> => {
   const token = env.CLOUDFLARE_TUNNEL_MANAGEMENT_API_TOKEN?.trim();
   if (!token) {
     throw new Error('Cloudflare tunnel management token is not configured');
@@ -117,7 +148,10 @@ const callCloudflareApi = async <T>(
   });
   const payload = (await response.json()) as CloudflareApiResponse<T>;
   if (!response.ok || !payload.success || !payload.result) {
-    const details = payload.errors?.map(error => error.message).filter(Boolean).join('; ');
+    const details = payload.errors
+      ?.map(error => error.message)
+      .filter(Boolean)
+      .join('; ');
     throw new Error(details || `Cloudflare API request failed with ${response.status}`);
   }
   return payload.result;
@@ -231,7 +265,12 @@ const getCloudflareTunnelToken = async (env: Env, tunnelId: string): Promise<str
 };
 
 const getRequestedLocalPort = (env: Env, localPort: unknown): number => {
-  if (typeof localPort === 'number' && Number.isInteger(localPort) && localPort > 0 && localPort < 65536) {
+  if (
+    typeof localPort === 'number' &&
+    Number.isInteger(localPort) &&
+    localPort > 0 &&
+    localPort < 65536
+  ) {
     return localPort;
   }
   const configured = parseInt(env.REMOTE_ACCESS_SERVER_PORT || '49118', 10);
@@ -276,11 +315,40 @@ const provisionDeviceTunnel = async (
 
   const managedIdentity = getManagedDeviceIdentity(deviceId);
   if (managedIdentity?.publicKey) {
-    const expectedPublicKey = managedIdentity.publicKey.replace(/\r\n/g, '\n').trim();
-    const actualPublicKey = requestData.publicKey.replace(/\r\n/g, '\n').trim();
-    if (actualPublicKey !== expectedPublicKey) {
+    const expectedPublicKey = normalizePublicKeyPem(managedIdentity.publicKey);
+    const actualPublicKey = normalizePublicKeyPem(requestData.publicKey);
+    const publicKeyMatchesRegistry = actualPublicKey === expectedPublicKey;
+    const registryFingerprint = managedIdentity.publicKeyFingerprint?.trim().toLowerCase() || '';
+    let actualFingerprint = '';
+    let expectedFingerprint = registryFingerprint;
+
+    try {
+      actualFingerprint = await derivePublicKeyFingerprint(actualPublicKey);
+      if (!expectedFingerprint) {
+        expectedFingerprint = await derivePublicKeyFingerprint(expectedPublicKey);
+      }
+    } catch (error) {
+      console.warn('[SubdomainManagement] Failed to derive managed device public key fingerprint', {
+        deviceId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+
+    const fingerprintMatchesRegistry =
+      Boolean(actualFingerprint) &&
+      Boolean(expectedFingerprint) &&
+      actualFingerprint === expectedFingerprint;
+    if (!publicKeyMatchesRegistry && !fingerprintMatchesRegistry) {
+      console.warn('[SubdomainManagement] Managed device key mismatch', {
+        deviceId,
+        expectedFingerprint: expectedFingerprint || null,
+        actualFingerprint: actualFingerprint || null,
+        requestFingerprint:
+          typeof requestData.fingerprint === 'string' ? requestData.fingerprint : null,
+      });
       return createErrorResponse('Forbidden', 'Device key does not match registry.');
     }
+
     const runtimeClaimError = validateManagedDeviceRuntimeClaims(requestData);
     if (runtimeClaimError) {
       return runtimeClaimError;

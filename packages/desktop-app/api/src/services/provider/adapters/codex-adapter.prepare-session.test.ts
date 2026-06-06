@@ -13,13 +13,30 @@ import { CodexAdapter, redactCodexDiagnostic } from './codex-adapter';
 
 describe('CodexAdapter prepareSession', () => {
   let tempRoot = '';
+  const originalProxyEnv = {
+    AGLIT_PROXY_DUMMY_TOKEN: process.env.AGLIT_PROXY_DUMMY_TOKEN,
+    AGLIT_LOCAL_MODEL_PROXY_BASE_URL: process.env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL,
+    AGLIT_PUBLIC_API_ACCESS_TOKEN: process.env.AGLIT_PUBLIC_API_ACCESS_TOKEN,
+    AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: process.env.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL,
+  };
 
   beforeEach(() => {
     tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-prepare-session-'));
+    delete process.env.AGLIT_PROXY_DUMMY_TOKEN;
+    delete process.env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL;
+    delete process.env.AGLIT_PUBLIC_API_ACCESS_TOKEN;
+    delete process.env.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL;
   });
 
   afterEach(() => {
     jest.restoreAllMocks();
+    for (const [key, value] of Object.entries(originalProxyEnv)) {
+      if (value === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = value;
+      }
+    }
     if (tempRoot) {
       fs.rmSync(tempRoot, { recursive: true, force: true });
     }
@@ -76,6 +93,41 @@ describe('CodexAdapter prepareSession', () => {
 
     expect(fs.existsSync(path.join(sessionCodexDir, 'auth.json'))).toBe(false);
     expect(fs.existsSync(path.join(sessionCodexDir, 'version.json'))).toBe(true);
+  });
+
+  it('does not seed or keep Codex auth when using the process local model proxy', () => {
+    const appCodexDir = path.join(tempRoot, 'app-codex', '.codex');
+    const appXdgCodexDir = path.join(tempRoot, 'app-codex', '.config', 'codex');
+    const workingDirectory = path.join(tempRoot, 'workspace');
+    const sessionPath = path.join(tempRoot, 'session');
+    const sessionCodexDir = path.join(workingDirectory, '.codex-home', '.codex');
+    const previousToken = process.env.AGLIT_PROXY_DUMMY_TOKEN;
+
+    fs.mkdirSync(appCodexDir, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(appXdgCodexDir, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(sessionCodexDir, { recursive: true, mode: 0o700 });
+
+    fs.writeFileSync(path.join(appCodexDir, 'auth.json'), '{"source":"app"}', 'utf8');
+    fs.writeFileSync(path.join(sessionCodexDir, 'auth.json'), '{"source":"stale"}', 'utf8');
+    fs.writeFileSync(path.join(appCodexDir, 'version.json'), '{"version":"test"}', 'utf8');
+
+    jest.spyOn(PathManager, 'getCodexConfigDir').mockReturnValue(appCodexDir);
+    jest.spyOn(PathManager, 'getCodexXdgConfigDir').mockReturnValue(appXdgCodexDir);
+    process.env.AGLIT_PROXY_DUMMY_TOKEN = 'process-dummy-token';
+
+    try {
+      const adapter = new CodexAdapter();
+      adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory);
+
+      expect(fs.existsSync(path.join(sessionCodexDir, 'auth.json'))).toBe(false);
+      expect(fs.existsSync(path.join(sessionCodexDir, 'version.json'))).toBe(true);
+    } finally {
+      if (previousToken === undefined) {
+        delete process.env.AGLIT_PROXY_DUMMY_TOKEN;
+      } else {
+        process.env.AGLIT_PROXY_DUMMY_TOKEN = previousToken;
+      }
+    }
   });
 
   it('does not inherit stale config.toml into the session-scoped Codex home', () => {
@@ -201,7 +253,9 @@ describe('CodexAdapter prepareSession', () => {
     adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory);
 
     expect(fs.existsSync(staleSkillDir)).toBe(false);
-    expect(fs.existsSync(path.join(workingDirectory, '.codex-home', '.codex', 'skills'))).toBe(true);
+    expect(fs.existsSync(path.join(workingDirectory, '.codex-home', '.codex', 'skills'))).toBe(
+      true
+    );
   });
 
   it('forces unified_exec and view_image off when --aglit-disable-tools is set', () => {
@@ -381,6 +435,63 @@ describe('CodexAdapter prepareSession', () => {
     expect(config).toContain('env_key = "AGLIT_PUBLIC_API_ACCESS_TOKEN"');
     expect(config).toContain('requires_openai_auth = false');
     expect(config).not.toContain('Bearer ');
+  });
+
+  it('configures Codex to use the local Aglit model provider when a proxy dummy token is present', () => {
+    const adapter = new CodexAdapter();
+
+    const config = adapter.buildConfig({
+      agentId: 'agent-test',
+      sessionId: 'session-test',
+      commandPath: '/tmp/mcp-stdio-server.js',
+      projectPath: '/tmp/project',
+      env: {
+        AGLIT_PROXY_DUMMY_TOKEN: 'dummy-token',
+      },
+    });
+
+    expect(config).toContain('model_provider = "aglit"');
+    expect(config).toContain('[model_providers.aglit]');
+    expect(config).toContain('base_url = "http://127.0.0.1:49281/v1"');
+    expect(config).toContain('env_key = "AGLIT_PROXY_DUMMY_TOKEN"');
+    expect(config).toContain('requires_openai_auth = false');
+    expect(config).not.toContain('Bearer ');
+  });
+
+  it('configures Codex to use the local Aglit model provider from process env', () => {
+    const adapter = new CodexAdapter();
+    const previousToken = process.env.AGLIT_PROXY_DUMMY_TOKEN;
+    const previousBaseUrl = process.env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL;
+    process.env.AGLIT_PROXY_DUMMY_TOKEN = 'process-dummy-token';
+    process.env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL = 'http://127.0.0.1:49333/v1/';
+
+    try {
+      const config = adapter.buildConfig({
+        agentId: 'agent-test',
+        sessionId: 'session-test',
+        commandPath: '/tmp/mcp-stdio-server.js',
+        projectPath: '/tmp/project',
+        env: {},
+      });
+
+      expect(config).toContain('model_provider = "aglit"');
+      expect(config).toContain('[model_providers.aglit]');
+      expect(config).toContain('base_url = "http://127.0.0.1:49333/v1"');
+      expect(config).toContain('env_key = "AGLIT_PROXY_DUMMY_TOKEN"');
+      expect(config).toContain('AGLIT_PROXY_DUMMY_TOKEN = "process-dummy-token"');
+      expect(config).toContain('requires_openai_auth = false');
+    } finally {
+      if (previousToken === undefined) {
+        delete process.env.AGLIT_PROXY_DUMMY_TOKEN;
+      } else {
+        process.env.AGLIT_PROXY_DUMMY_TOKEN = previousToken;
+      }
+      if (previousBaseUrl === undefined) {
+        delete process.env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL;
+      } else {
+        process.env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL = previousBaseUrl;
+      }
+    }
   });
 
   it('does not configure the public model proxy without a token', () => {
@@ -787,7 +898,10 @@ describe('CodexAdapter prepareSession', () => {
         '![Generated image 1](/session-assets/agent-test/session-test/generated-images/codex/run-1/edited.png)',
     });
     expect(
-      fs.readFileSync(path.join(tempRoot, 'generated-images', 'codex', 'run-1', 'edited.png'), 'utf8')
+      fs.readFileSync(
+        path.join(tempRoot, 'generated-images', 'codex', 'run-1', 'edited.png'),
+        'utf8'
+      )
     ).toBe('png-bytes');
   });
 

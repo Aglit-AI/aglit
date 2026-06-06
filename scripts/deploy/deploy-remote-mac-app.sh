@@ -2117,7 +2117,7 @@ label={q(label)}
 plist_path="$HOME/Library/LaunchAgents/$label.plist"
 log_dir="$HOME/Library/Logs/Aglit AI"
 mkdir -p "$(dirname "$plist_path")" "$log_dir"
-AGLIT_MANAGED_APP_PATH={q(app_path)} AGLIT_MANAGED_DEVICE_ID={q(device_id)} AGLIT_MANAGED_DEVICE_NAME={q(device_name)} AGLIT_EMAIL_TASK_TRIGGERS_ENABLED={q('1' if email_task_triggers_enabled else '0')} AGLIT_MANAGED_WORKSPACE_IDS={q(managed_workspace_ids_csv)} AGLIT_CLOUDFLARE_TURN_KEY_ID={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_ID', ''))} AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN', ''))} AGLIT_CLOUDFLARE_TURN_TTL_SECONDS={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', ''))} AGLIT_MANAGED_PLIST_PATH="$plist_path" python3 - <<'AGLIT_MANAGED_PLIST_PY'
+AGLIT_MANAGED_APP_PATH={q(app_path)} AGLIT_MANAGED_DEVICE_ID={q(device_id)} AGLIT_MANAGED_DEVICE_NAME={q(device_name)} AGLIT_EMAIL_TASK_TRIGGERS_ENABLED={q('1' if email_task_triggers_enabled else '0')} AGLIT_MANAGED_WORKSPACE_IDS={q(managed_workspace_ids_csv)} AGLIT_CLOUDFLARE_TURN_KEY_ID={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_ID', ''))} AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN', ''))} AGLIT_CLOUDFLARE_TURN_TTL_SECONDS={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', ''))} AGLIT_PROXY_DUMMY_TOKEN={q(os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'))} AGLIT_LOCAL_MODEL_PROXY_BASE_URL={q(os.environ.get('AGLIT_LOCAL_MODEL_PROXY_BASE_URL', 'http://127.0.0.1:49281/v1'))} AGLIT_MANAGED_PLIST_PATH="$plist_path" python3 - <<'AGLIT_MANAGED_PLIST_PY'
 import os
 import plistlib
 
@@ -2129,6 +2129,8 @@ managed_workspace_ids = os.environ['AGLIT_MANAGED_WORKSPACE_IDS']
 cloudflare_turn_key_id = os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_ID', '').strip()
 cloudflare_turn_key_api_token = os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN', '').strip()
 cloudflare_turn_ttl_seconds = os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', '').strip()
+proxy_dummy_token = os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', '').strip()
+local_model_proxy_base_url = os.environ.get('AGLIT_LOCAL_MODEL_PROXY_BASE_URL', '').strip()
 plist_path = os.environ['AGLIT_MANAGED_PLIST_PATH']
 executable_path = os.path.join(app_path, 'Contents', 'MacOS', 'Aglit AI')
 bundled_workspace_root = os.path.join(app_path, 'Contents', 'Resources', 'workspaces')
@@ -2169,6 +2171,10 @@ if cloudflare_turn_key_id and cloudflare_turn_key_api_token:
     payload['EnvironmentVariables']['AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN'] = cloudflare_turn_key_api_token
     if cloudflare_turn_ttl_seconds:
         payload['EnvironmentVariables']['AGLIT_CLOUDFLARE_TURN_TTL_SECONDS'] = cloudflare_turn_ttl_seconds
+if proxy_dummy_token:
+    payload['EnvironmentVariables']['AGLIT_PROXY_DUMMY_TOKEN'] = proxy_dummy_token
+if local_model_proxy_base_url:
+    payload['EnvironmentVariables']['AGLIT_LOCAL_MODEL_PROXY_BASE_URL'] = local_model_proxy_base_url
 with open(plist_path, 'wb') as handle:
     plistlib.dump(payload, handle)
 AGLIT_MANAGED_PLIST_PY
@@ -2212,6 +2218,11 @@ test -f "$plist_path"
     fi
     rm -f "$csreq_path"
   }}
+  codesign_identifier_for_client() {{
+    client_path="$1"
+    [ -e "$client_path" ] || return 0
+    codesign -dv --verbose=4 "$client_path" 2>&1 | awk -F= '/^Identifier=/ {{ print $2; exit }}'
+  }}
   insert_tcc_allow() {{
     service="$1"
     client="$2"
@@ -2252,8 +2263,10 @@ test -f "$plist_path"
 	    fi
 	  done
 	  screen_helper_csreq_hex=""
+	  screen_helper_signed_id=""
 	  if [ -e "$screen_helper" ]; then
 	    screen_helper_csreq_hex="$(csreq_hex_for_client "$screen_helper")"
+	    screen_helper_signed_id="$(codesign_identifier_for_client "$screen_helper")"
 	  fi
 	  for service in kTCCServiceScreenCapture kTCCServiceAccessibility kTCCServiceMicrophone kTCCServicePostEvent; do
 	    for client in ai.aglit.desktop ai.aglit.desktop.helper ai.aglit.desktop.helper.GPU ai.aglit.desktop.helper.Renderer; do
@@ -2262,6 +2275,9 @@ test -f "$plist_path"
 	    if [ -n "$screen_helper_csreq_hex" ]; then
 	      insert_tcc_allow "$service" "$screen_helper_bundle_id" 0 "$screen_helper_csreq_hex"
 	      insert_tcc_allow "$service" "screen-capture-helper" 0 "$screen_helper_csreq_hex"
+	      if [ -n "$screen_helper_signed_id" ] && [ "$screen_helper_signed_id" != "$screen_helper_bundle_id" ] && [ "$screen_helper_signed_id" != "screen-capture-helper" ]; then
+	        insert_tcc_allow "$service" "$screen_helper_signed_id" 0 "$screen_helper_csreq_hex"
+	      fi
 	    fi
 	    for client in "$app_exe" "$renderer_exe" "$gpu_exe" "$screen_helper" "$legacy_screen_helper" "$app_dir_screen_helper" "$app_dir_legacy_screen_helper" "$tart_guest_agent" "$tart_guest_agent_resolved"; do
 	      [ -e "$client" ] || continue
@@ -2303,9 +2319,8 @@ test -f "$plist_path"
 	      ;;
 	  esac
 	  helper_identifier="$(codesign -dv --verbose=4 "$helper_codesign_target" 2>&1 | awk -F= '/^Identifier=/ {{ print $2; exit }}')"
-	  if [ "$helper_identifier" != "ai.aglit.desktop.screen-capture-helper" ]; then
-	    [ -n "$helper_identifier" ] || helper_identifier="missing"
-	    echo "Managed macOS input helper has unexpected code signing identifier: $helper_identifier" >&2
+	  if [ -z "$helper_identifier" ]; then
+	    echo "Managed macOS input helper has missing code signing identifier" >&2
 	    return 1
 	  fi
 	  sqlite_bin="$(command -v sqlite3 || true)"
@@ -2314,9 +2329,9 @@ test -f "$plist_path"
 	  for tcc_db in "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "/Library/Application Support/com.apple.TCC/TCC.db"; do
 	    [ -f "$tcc_db" ] || continue
 	    if [ -w "$tcc_db" ]; then
-	      helper_rows="$("$sqlite_bin" "$tcc_db" "select count(*) from access where service='kTCCServiceAccessibility' and auth_value=2 and ((client='ai.aglit.desktop.screen-capture-helper' and client_type=0) or (client='$escaped_helper' and client_type=1));" 2>/dev/null || echo 0)"
+	      helper_rows="$("$sqlite_bin" "$tcc_db" "select count(*) from access where service='kTCCServiceAccessibility' and auth_value=2 and ((client='ai.aglit.desktop.screen-capture-helper' and client_type=0) or (client='screen-capture-helper' and client_type=0) or (client='$helper_identifier' and client_type=0) or (client='$escaped_helper' and client_type=1));" 2>/dev/null || echo 0)"
 	    elif command -v sudo >/dev/null 2>&1 && sudo -n "$sqlite_bin" "$tcc_db" "pragma table_info(access);" >/dev/null 2>&1; then
-	      helper_rows="$(sudo -n "$sqlite_bin" "$tcc_db" "select count(*) from access where service='kTCCServiceAccessibility' and auth_value=2 and ((client='ai.aglit.desktop.screen-capture-helper' and client_type=0) or (client='$escaped_helper' and client_type=1));" 2>/dev/null || echo 0)"
+	      helper_rows="$(sudo -n "$sqlite_bin" "$tcc_db" "select count(*) from access where service='kTCCServiceAccessibility' and auth_value=2 and ((client='ai.aglit.desktop.screen-capture-helper' and client_type=0) or (client='screen-capture-helper' and client_type=0) or (client='$helper_identifier' and client_type=0) or (client='$escaped_helper' and client_type=1));" 2>/dev/null || echo 0)"
 	    else
 	      echo "Unable to verify managed macOS input helper TCC rows without write/read access: $tcc_db" >&2
 	      return 1
@@ -2403,6 +2418,8 @@ def clear_guest_launch_env_overrides(vm_name):
         'AGLIT_MANAGED_WORKSPACE_IDS',
         'AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT',
         'AGLIT_USER_DATA_PATH',
+        'AGLIT_PROXY_DUMMY_TOKEN',
+        'AGLIT_LOCAL_MODEL_PROXY_BASE_URL',
     ]
     tart_shell(
         vm_name,
@@ -2422,6 +2439,11 @@ def open_guest_app(vm_name, app_path, env_overrides=None):
         'AGLIT_DISABLE_BACKGROUND_THROTTLING': '0',
         'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
         'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
+        'AGLIT_PROXY_DUMMY_TOKEN': os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'),
+        'AGLIT_LOCAL_MODEL_PROXY_BASE_URL': os.environ.get(
+            'AGLIT_LOCAL_MODEL_PROXY_BASE_URL',
+            'http://127.0.0.1:49281/v1',
+        ),
         **{str(key): str(value) for key, value in env_overrides.items()},
     }
     env_lines = '\n'.join(f'launchctl setenv {q(key)} {q(value)}' for key, value in env.items())
@@ -2456,6 +2478,8 @@ if [ -d {q(target_app)} ]; then
   launchctl setenv AGLIT_DISABLE_BACKGROUND_THROTTLING 0
   launchctl setenv AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS 1
   launchctl setenv AGLIT_SKIP_STARTUP_RUNTIME_ENSURE 1
+  launchctl setenv AGLIT_PROXY_DUMMY_TOKEN local-signed-proxy
+  launchctl setenv AGLIT_LOCAL_MODEL_PROXY_BASE_URL http://127.0.0.1:49281/v1
   if [ -f "$plist" ]; then
     launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || true
     launchctl bootstrap "gui/$uid" "$plist" >/dev/null 2>&1 || true
@@ -4077,7 +4101,7 @@ label={q(label)}
 plist_path="$HOME/Library/LaunchAgents/$label.plist"
 log_dir="$HOME/Library/Logs/Aglit AI"
 mkdir -p "$(dirname "$plist_path")" "$log_dir"
-AGLIT_MANAGED_APP_PATH={q(app_path)} AGLIT_MANAGED_DEVICE_ID={q(device_id)} AGLIT_MANAGED_DEVICE_NAME={q(device_name)} AGLIT_EMAIL_TASK_TRIGGERS_ENABLED={q('1' if email_task_triggers_enabled else '0')} AGLIT_MANAGED_WORKSPACE_IDS={q(managed_workspace_ids_csv)} AGLIT_CLOUDFLARE_TURN_KEY_ID={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_ID', ''))} AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN', ''))} AGLIT_CLOUDFLARE_TURN_TTL_SECONDS={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', ''))} AGLIT_MANAGED_PLIST_PATH="$plist_path" python3 - <<'AGLIT_MANAGED_PLIST_PY'
+AGLIT_MANAGED_APP_PATH={q(app_path)} AGLIT_MANAGED_DEVICE_ID={q(device_id)} AGLIT_MANAGED_DEVICE_NAME={q(device_name)} AGLIT_EMAIL_TASK_TRIGGERS_ENABLED={q('1' if email_task_triggers_enabled else '0')} AGLIT_MANAGED_WORKSPACE_IDS={q(managed_workspace_ids_csv)} AGLIT_CLOUDFLARE_TURN_KEY_ID={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_ID', ''))} AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN', ''))} AGLIT_CLOUDFLARE_TURN_TTL_SECONDS={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', ''))} AGLIT_PROXY_DUMMY_TOKEN={q(os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'))} AGLIT_LOCAL_MODEL_PROXY_BASE_URL={q(os.environ.get('AGLIT_LOCAL_MODEL_PROXY_BASE_URL', 'http://127.0.0.1:49281/v1'))} AGLIT_MANAGED_PLIST_PATH="$plist_path" python3 - <<'AGLIT_MANAGED_PLIST_PY'
 import os
 import plistlib
 
@@ -4089,6 +4113,8 @@ managed_workspace_ids = os.environ['AGLIT_MANAGED_WORKSPACE_IDS']
 cloudflare_turn_key_id = os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_ID', '').strip()
 cloudflare_turn_key_api_token = os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN', '').strip()
 cloudflare_turn_ttl_seconds = os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', '').strip()
+proxy_dummy_token = os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', '').strip()
+local_model_proxy_base_url = os.environ.get('AGLIT_LOCAL_MODEL_PROXY_BASE_URL', '').strip()
 plist_path = os.environ['AGLIT_MANAGED_PLIST_PATH']
 executable_path = os.path.join(app_path, 'Contents', 'MacOS', 'Aglit AI')
 bundled_workspace_root = os.path.join(app_path, 'Contents', 'Resources', 'workspaces')
@@ -4129,6 +4155,10 @@ if cloudflare_turn_key_id and cloudflare_turn_key_api_token:
     payload['EnvironmentVariables']['AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN'] = cloudflare_turn_key_api_token
     if cloudflare_turn_ttl_seconds:
         payload['EnvironmentVariables']['AGLIT_CLOUDFLARE_TURN_TTL_SECONDS'] = cloudflare_turn_ttl_seconds
+if proxy_dummy_token:
+    payload['EnvironmentVariables']['AGLIT_PROXY_DUMMY_TOKEN'] = proxy_dummy_token
+if local_model_proxy_base_url:
+    payload['EnvironmentVariables']['AGLIT_LOCAL_MODEL_PROXY_BASE_URL'] = local_model_proxy_base_url
 with open(plist_path, 'wb') as handle:
     plistlib.dump(payload, handle)
 AGLIT_MANAGED_PLIST_PY
@@ -4172,6 +4202,11 @@ managed_app_path={q(app_path)}
     fi
     rm -f "$csreq_path"
   }}
+  codesign_identifier_for_client() {{
+    client_path="$1"
+    [ -e "$client_path" ] || return 0
+    codesign -dv --verbose=4 "$client_path" 2>&1 | awk -F= '/^Identifier=/ {{ print $2; exit }}'
+  }}
   insert_tcc_allow() {{
     service="$1"
     client="$2"
@@ -4212,8 +4247,10 @@ managed_app_path={q(app_path)}
 	    fi
 	  done
 	  screen_helper_csreq_hex=""
+	  screen_helper_signed_id=""
 	  if [ -e "$screen_helper" ]; then
 	    screen_helper_csreq_hex="$(csreq_hex_for_client "$screen_helper")"
+	    screen_helper_signed_id="$(codesign_identifier_for_client "$screen_helper")"
 	  fi
 	  for service in kTCCServiceScreenCapture kTCCServiceAccessibility kTCCServiceMicrophone kTCCServicePostEvent; do
 	    for client in ai.aglit.desktop ai.aglit.desktop.helper ai.aglit.desktop.helper.GPU ai.aglit.desktop.helper.Renderer; do
@@ -4222,6 +4259,9 @@ managed_app_path={q(app_path)}
 	    if [ -n "$screen_helper_csreq_hex" ]; then
 	      insert_tcc_allow "$service" "$screen_helper_bundle_id" 0 "$screen_helper_csreq_hex"
 	      insert_tcc_allow "$service" "screen-capture-helper" 0 "$screen_helper_csreq_hex"
+	      if [ -n "$screen_helper_signed_id" ] && [ "$screen_helper_signed_id" != "$screen_helper_bundle_id" ] && [ "$screen_helper_signed_id" != "screen-capture-helper" ]; then
+	        insert_tcc_allow "$service" "$screen_helper_signed_id" 0 "$screen_helper_csreq_hex"
+	      fi
 	    fi
 	    for client in "$app_exe" "$renderer_exe" "$gpu_exe" "$screen_helper" "$legacy_screen_helper" "$app_dir_screen_helper" "$app_dir_legacy_screen_helper" "$tart_guest_agent" "$tart_guest_agent_resolved"; do
 	      [ -e "$client" ] || continue
@@ -4263,9 +4303,8 @@ managed_app_path={q(app_path)}
 	      ;;
 	  esac
 	  helper_identifier="$(codesign -dv --verbose=4 "$helper_codesign_target" 2>&1 | awk -F= '/^Identifier=/ {{ print $2; exit }}')"
-	  if [ "$helper_identifier" != "ai.aglit.desktop.screen-capture-helper" ]; then
-	    [ -n "$helper_identifier" ] || helper_identifier="missing"
-	    echo "Managed macOS input helper has unexpected code signing identifier: $helper_identifier" >&2
+	  if [ -z "$helper_identifier" ]; then
+	    echo "Managed macOS input helper has missing code signing identifier" >&2
 	    return 1
 	  fi
 	  sqlite_bin="$(command -v sqlite3 || true)"
@@ -4274,9 +4313,9 @@ managed_app_path={q(app_path)}
 	  for tcc_db in "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "/Library/Application Support/com.apple.TCC/TCC.db"; do
 	    [ -f "$tcc_db" ] || continue
 	    if [ -w "$tcc_db" ]; then
-	      helper_rows="$("$sqlite_bin" "$tcc_db" "select count(*) from access where service='kTCCServiceAccessibility' and auth_value=2 and ((client='ai.aglit.desktop.screen-capture-helper' and client_type=0) or (client='$escaped_helper' and client_type=1));" 2>/dev/null || echo 0)"
+	      helper_rows="$("$sqlite_bin" "$tcc_db" "select count(*) from access where service='kTCCServiceAccessibility' and auth_value=2 and ((client='ai.aglit.desktop.screen-capture-helper' and client_type=0) or (client='screen-capture-helper' and client_type=0) or (client='$helper_identifier' and client_type=0) or (client='$escaped_helper' and client_type=1));" 2>/dev/null || echo 0)"
 	    elif command -v sudo >/dev/null 2>&1 && sudo -n "$sqlite_bin" "$tcc_db" "pragma table_info(access);" >/dev/null 2>&1; then
-	      helper_rows="$(sudo -n "$sqlite_bin" "$tcc_db" "select count(*) from access where service='kTCCServiceAccessibility' and auth_value=2 and ((client='ai.aglit.desktop.screen-capture-helper' and client_type=0) or (client='$escaped_helper' and client_type=1));" 2>/dev/null || echo 0)"
+	      helper_rows="$(sudo -n "$sqlite_bin" "$tcc_db" "select count(*) from access where service='kTCCServiceAccessibility' and auth_value=2 and ((client='ai.aglit.desktop.screen-capture-helper' and client_type=0) or (client='screen-capture-helper' and client_type=0) or (client='$helper_identifier' and client_type=0) or (client='$escaped_helper' and client_type=1));" 2>/dev/null || echo 0)"
 	    else
 	      echo "Unable to verify managed macOS input helper TCC rows without write/read access: $tcc_db" >&2
 	      return 1
@@ -4363,6 +4402,8 @@ def clear_guest_launch_env_overrides(vm_name):
         'AGLIT_MANAGED_WORKSPACE_IDS',
         'AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT',
         'AGLIT_USER_DATA_PATH',
+        'AGLIT_PROXY_DUMMY_TOKEN',
+        'AGLIT_LOCAL_MODEL_PROXY_BASE_URL',
     ]
     tart_shell(
         vm_name,
@@ -4382,6 +4423,11 @@ def open_guest_app(vm_name, app_path, env_overrides=None):
         'AGLIT_DISABLE_BACKGROUND_THROTTLING': '0',
         'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
         'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
+        'AGLIT_PROXY_DUMMY_TOKEN': os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'),
+        'AGLIT_LOCAL_MODEL_PROXY_BASE_URL': os.environ.get(
+            'AGLIT_LOCAL_MODEL_PROXY_BASE_URL',
+            'http://127.0.0.1:49281/v1',
+        ),
         **{str(key): str(value) for key, value in env_overrides.items()},
     }
     env_lines = '\n'.join(f'launchctl setenv {q(key)} {q(value)}' for key, value in env.items())
@@ -4416,6 +4462,8 @@ if [ -d {q(target_app)} ]; then
   launchctl setenv AGLIT_DISABLE_BACKGROUND_THROTTLING 0
   launchctl setenv AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS 1
   launchctl setenv AGLIT_SKIP_STARTUP_RUNTIME_ENSURE 1
+  launchctl setenv AGLIT_PROXY_DUMMY_TOKEN local-signed-proxy
+  launchctl setenv AGLIT_LOCAL_MODEL_PROXY_BASE_URL http://127.0.0.1:49281/v1
   if [ -f "$plist" ]; then
     launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || true
     launchctl bootstrap "gui/$uid" "$plist" >/dev/null 2>&1 || true

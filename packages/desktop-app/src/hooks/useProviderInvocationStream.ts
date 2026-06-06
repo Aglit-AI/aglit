@@ -1,7 +1,5 @@
 import { runtimeAPI, type RuntimeEncryptedPayloadEnvelope } from '../api/runtime-api';
-import {
-  getPublicChatAuthSessionId, isRemoteUserChat, isRemoteAccessPagePath, } from '../config/api';
-import { getRemoteRuntime } from '../config/remote-runtime';
+import { getPublicChatAuthSessionId } from '../config/api';
 import {
   decryptBody as decryptSymmetricBody,
   encryptBody as encryptSymmetricBody,
@@ -147,68 +145,49 @@ export async function streamProviderInvocation(
   notifyStart(streamId);
 
   try {
-    // Use RuntimeAPI for consistent header construction including:
-    // - OAuth authorization headers
-    // - 2FA session token (X-Aglit-Remote-Session)
-    // - Public chat API key
-    // - Request signing for mutations
     let requestBody: any = { ...body, agentId, streamId };
-    const hasRemoteAccessContext =
-      Boolean(getRemoteRuntime().workspaceId) ||
-      (typeof window !== 'undefined' && isRemoteAccessPagePath(window.location.pathname));
-    const isRemoteSessionContext = isRemoteUserChat() || hasRemoteAccessContext;
+    const isRemoteSessionContext = runtimeAPI.getContext() === 'remote';
     const isUserRemote = isRemoteSessionContext;
     const publicAuthSessionId = isRemoteSessionContext ? null : getPublicChatAuthSessionId();
+    let remoteSessionAesKeyBase64: string | null = null;
+    let response: Response;
 
-    // Encrypt request body for remote sessions (required by server middleware)
     if (isRemoteSessionContext) {
-      try {
-        requestBody = await runtimeAPI.encryptSecurityPayload(requestBody);
-        if (requestBody && typeof requestBody === 'object' && !Array.isArray(requestBody)) {
-          requestBody.agentId = agentId;
-        }
-      } catch (encryptError) {
-        console.warn('⚠️ [ProviderInvocationStream] Failed to encrypt request:', encryptError);
-        if (typeof window !== 'undefined') {
-          window.dispatchEvent(
-            new CustomEvent('remoteSessionAuthRequired', {
-              detail: { source: 'provider-stream', reason: 'no_encryption_key' },
-            })
+      response = await runtimeAPI.fetchRaw('POST', '/chats/stream', requestBody, {
+        sessionId: body.sessionId,
+        headers: { Accept: 'text/event-stream' },
+        signal: controller.signal,
+      });
+      remoteSessionAesKeyBase64 = await runtimeAPI.tryGetSecurityDerivedAesKeyBase64();
+    } else {
+      if (publicAuthSessionId && (await hasCryptoKey(publicAuthSessionId))) {
+        try {
+          requestBody = await encryptSymmetricBody(publicAuthSessionId, requestBody);
+          if (requestBody && typeof requestBody === 'object' && !Array.isArray(requestBody)) {
+            requestBody.agentId = agentId;
+          }
+        } catch (encryptError) {
+          console.warn(
+            '⚠️ [ProviderInvocationStream] Failed to encrypt public request:',
+            encryptError
           );
         }
-        throw new Error('Encryption key missing - please re-authenticate');
       }
-    } else if (publicAuthSessionId && (await hasCryptoKey(publicAuthSessionId))) {
-      try {
-        requestBody = await encryptSymmetricBody(publicAuthSessionId, requestBody);
-        if (requestBody && typeof requestBody === 'object' && !Array.isArray(requestBody)) {
-          requestBody.agentId = agentId;
-        }
-      } catch (encryptError) {
-        console.warn(
-          '⚠️ [ProviderInvocationStream] Failed to encrypt public request:',
-          encryptError
-        );
-      }
+
+      const headers = await runtimeAPI.getRequestHeaders('POST', requestBody, {
+        agentId,
+        sessionId: body.sessionId,
+        path: '/chats/stream',
+      });
+      headers['Accept'] = 'text/event-stream';
+      response = await fetch(url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(requestBody),
+        signal: controller.signal,
+        credentials: typeof window !== 'undefined' ? 'include' : undefined,
+      });
     }
-
-    const headers = await runtimeAPI.getRequestHeaders('POST', requestBody, {
-      agentId,
-      sessionId: body.sessionId,
-      path: '/chats/stream',
-    });
-    headers['Accept'] = 'text/event-stream';
-    const remoteSessionAesKeyBase64 = isRemoteSessionContext
-      ? await runtimeAPI.tryGetSecurityDerivedAesKeyBase64()
-      : null;
-
-    const response = await fetch(url, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(requestBody),
-      signal: controller.signal,
-      credentials: typeof window !== 'undefined' ? 'include' : undefined,
-    });
 
     if (!response.ok || !response.body) {
       throw new Error(`REST API error: ${response.status} ${response.statusText}`);
@@ -264,7 +243,7 @@ export async function streamProviderInvocation(
             }
           } else if (
             isEncryptedStream &&
-            !hasRemoteAccessContext &&
+            !isRemoteSessionContext &&
             publicAuthSessionId &&
             isSymmetricEncryptedPayload(event)
           ) {
@@ -306,7 +285,7 @@ export async function streamProviderInvocation(
             }
           } else if (
             isEncryptedStream &&
-            !hasRemoteAccessContext &&
+            !isRemoteSessionContext &&
             publicAuthSessionId &&
             isSymmetricEncryptedPayload(event)
           ) {

@@ -76,7 +76,10 @@ function seedDirectoryFromSources(name: string, sources: string[], targetParent:
     try {
       fs.rmSync(target, { recursive: true, force: true });
     } catch (error) {
-      console.warn(`⚠️ [CodexAdapter] Failed to remove stale session ${name}/ at ${target}:`, error);
+      console.warn(
+        `⚠️ [CodexAdapter] Failed to remove stale session ${name}/ at ${target}:`,
+        error
+      );
     }
   }
 }
@@ -484,12 +487,12 @@ export class CodexAdapter implements ProviderAdapter {
     if (!hasComputerUseOverride) {
       sanitizedProviderArgs.push('-c', 'features.computer_use=false');
     }
-    // const hasMemoriesOverride = sanitizedProviderArgs.some(arg =>
-    //   /features\.memories\s*=/i.test(arg)
-    // );
-    // if (!hasMemoriesOverride) {
-    //   sanitizedProviderArgs.push('-c', 'features.memories=true');
-    // }
+    const hasMemoriesOverride = sanitizedProviderArgs.some(arg =>
+      /features\.memories\s*=/i.test(arg)
+    );
+    if (!hasMemoriesOverride) {
+      sanitizedProviderArgs.push('-c', 'features.memories=true');
+    }
     const hasImageGenerationOverride = sanitizedProviderArgs.some(arg =>
       /features\.image_generation\s*=/i.test(arg)
     );
@@ -593,37 +596,58 @@ export class CodexAdapter implements ProviderAdapter {
         '\n'
       : '';
 
-    // Build environment section including model if specified
-    const envEntries: [string, string | undefined][] = Object.entries(params.env || {});
+    // Build environment section including model if specified. Managed Dev Box
+    // sessions can get the local model proxy from the runtime process, so the
+    // adapter normalizes it here instead of relying on every caller to forward
+    // the same env map.
+    const env: Record<string, string | undefined> = { ...(params.env || {}) };
+    const processPublicModelProxyToken = process.env.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim();
+    const processLocalProxyDummyToken = process.env.AGLIT_PROXY_DUMMY_TOKEN?.trim();
+    const processLocalModelProxyBaseUrl = process.env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL?.trim();
+    if (!env.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim() && processPublicModelProxyToken) {
+      env.AGLIT_PUBLIC_API_ACCESS_TOKEN = processPublicModelProxyToken;
+    }
+    if (!env.AGLIT_PROXY_DUMMY_TOKEN?.trim() && processLocalProxyDummyToken) {
+      env.AGLIT_PROXY_DUMMY_TOKEN = processLocalProxyDummyToken;
+    }
+    if (!env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL?.trim() && processLocalModelProxyBaseUrl) {
+      env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL = processLocalModelProxyBaseUrl;
+    }
+    const envEntries: [string, string | undefined][] = Object.entries(env);
     const defaultSettings = resolveCodexDefaultSettings({
       AGLIT_CODEX_REASONING_EFFORT:
-        params.env?.AGLIT_CODEX_REASONING_EFFORT ?? process.env.AGLIT_CODEX_REASONING_EFFORT,
+        env.AGLIT_CODEX_REASONING_EFFORT ?? process.env.AGLIT_CODEX_REASONING_EFFORT,
       AGLIT_CODEX_SERVICE_TIER:
-        params.env?.AGLIT_CODEX_SERVICE_TIER ?? process.env.AGLIT_CODEX_SERVICE_TIER,
+        env.AGLIT_CODEX_SERVICE_TIER ?? process.env.AGLIT_CODEX_SERVICE_TIER,
     });
-    const useAglitModelProvider =
-      typeof params.env?.AGLIT_PUBLIC_API_ACCESS_TOKEN === 'string' &&
-      params.env.AGLIT_PUBLIC_API_ACCESS_TOKEN.trim().length > 0;
-    const publicModelProxyBaseUrl = (
-      params.env?.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL || 'https://app.aglit.ai/api/models/v1'
+    const publicModelProxyToken = env.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim();
+    const localProxyDummyToken = env.AGLIT_PROXY_DUMMY_TOKEN?.trim();
+    const useAglitModelProvider = Boolean(publicModelProxyToken || localProxyDummyToken);
+    const aglitModelProviderEnvKey = publicModelProxyToken
+      ? 'AGLIT_PUBLIC_API_ACCESS_TOKEN'
+      : 'AGLIT_PROXY_DUMMY_TOKEN';
+    const aglitModelProviderBaseUrl = (
+      publicModelProxyToken
+        ? env.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL || 'https://app.aglit.ai/api/models/v1'
+        : env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL || 'http://127.0.0.1:49281/v1'
     )
       .trim()
       .replace(/\/+$/, '');
-    const publicModelProxyConfig = useAglitModelProvider
+    const aglitModelProviderConfig = useAglitModelProvider
       ? `model_provider = "aglit"
 
 [model_providers.aglit]
 name = "Aglit"
-base_url = "${escapeTomlString(publicModelProxyBaseUrl)}"
+base_url = "${escapeTomlString(aglitModelProviderBaseUrl)}"
 wire_api = "responses"
-env_key = "AGLIT_PUBLIC_API_ACCESS_TOKEN"
+env_key = "${escapeTomlString(aglitModelProviderEnvKey)}"
 requires_openai_auth = false
 
 `
       : '';
     const useDesktopApprovals = params.env?.AGLIT_AUTO_APPROVE_TOOLS !== '1';
     const computerUseEnabled = params.env?.AGLIT_CODEX_COMPUTER_USE_ENABLED === '1';
-    const codexHomeDir = params.env?.CODEX_HOME_DIR?.trim();
+    const codexHomeDir = env.CODEX_HOME_DIR?.trim();
     const bundledMarketplaceSource = codexHomeDir
       ? path.join(codexHomeDir, '.tmp', 'bundled-marketplaces', 'openai-bundled')
       : path.join(
@@ -663,7 +687,7 @@ enabled = true
       .join('\n');
 
     if (envSection) {
-      return `${summaryComment}${publicModelProxyConfig}trust_level = "trusted"
+      return `${summaryComment}${aglitModelProviderConfig}trust_level = "trusted"
 model_reasoning_effort = "${defaultSettings.reasoningEffort}"
 service_tier = "${defaultSettings.serviceTier}"
 experimental_use_exec_command_tool = false
@@ -710,7 +734,7 @@ trust_level = "trusted"
 `;
     }
 
-    return `${summaryComment}${publicModelProxyConfig}trust_level = "trusted"
+    return `${summaryComment}${aglitModelProviderConfig}trust_level = "trusted"
 model_reasoning_effort = "${defaultSettings.reasoningEffort}"
 service_tier = "${defaultSettings.serviceTier}"
 experimental_use_exec_command_tool = false
@@ -829,6 +853,15 @@ trust_level = "trusted"
       MCP_TOOL_TIMEOUT: mcpTimeoutMs,
     };
 
+    const localProxyDummyToken = process.env.AGLIT_PROXY_DUMMY_TOKEN?.trim();
+    if (localProxyDummyToken) {
+      env.AGLIT_PROXY_DUMMY_TOKEN = localProxyDummyToken;
+    }
+    const localModelProxyBaseUrl = process.env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL?.trim();
+    if (localModelProxyBaseUrl) {
+      env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL = localModelProxyBaseUrl;
+    }
+
     // Always pass the resolved user data path so MCP stdio uses the correct root.
     env.AGLIT_USER_DATA_PATH = PathManager.getUserDataPath();
 
@@ -861,10 +894,7 @@ trust_level = "trusted"
     // Seed a minimal Codex home in the session workspace so the sandboxed process can authenticate
     // and load cached model metadata (without copying large history/session files).
     const sessionHomes = Array.from(
-      new Set([
-        path.join(_sessionPath, '.codex-home'),
-        path.join(workingDirectory, '.codex-home'),
-      ])
+      new Set([path.join(_sessionPath, '.codex-home'), path.join(workingDirectory, '.codex-home')])
     );
 
     for (const sessionHome of sessionHomes) {
@@ -880,8 +910,12 @@ trust_level = "trusted"
         const legacyHomeScopedCodexDir = path.join(os.homedir(), '.codex-home', '.codex');
         const seedSourceDirs = [appCodexDir, legacyCodexDir, legacyHomeScopedCodexDir];
         const useAglitModelProvider =
-          typeof context?.env?.AGLIT_PUBLIC_API_ACCESS_TOKEN === 'string' &&
-          context.env.AGLIT_PUBLIC_API_ACCESS_TOKEN.trim().length > 0;
+          (typeof context?.env?.AGLIT_PUBLIC_API_ACCESS_TOKEN === 'string' &&
+            context.env.AGLIT_PUBLIC_API_ACCESS_TOKEN.trim().length > 0) ||
+          (typeof context?.env?.AGLIT_PROXY_DUMMY_TOKEN === 'string' &&
+            context.env.AGLIT_PROXY_DUMMY_TOKEN.trim().length > 0) ||
+          Boolean(process.env.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim()) ||
+          Boolean(process.env.AGLIT_PROXY_DUMMY_TOKEN?.trim());
         // Never inherit config.toml into the session-scoped Codex home.
         // The session config is generated by Aglit and must stay authoritative so
         // old CLI-era flags from a user's global config cannot leak into the

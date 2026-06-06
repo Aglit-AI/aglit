@@ -1503,7 +1503,8 @@ const resolveDesktopCaptureSourceForStream = async (params: {
 
   const getSourcesWithTimeout = async (
     options: Electron.SourcesOptions,
-    timeoutMs = DESKTOP_CAPTURE_SOURCE_LOOKUP_TIMEOUT_MS
+    timeoutMs = DESKTOP_CAPTURE_SOURCE_LOOKUP_TIMEOUT_MS,
+    sourceOptions?: { preferDirect?: boolean }
   ): Promise<Electron.DesktopCapturerSource[]> => {
     const fallbackGetSources = async (): Promise<Electron.DesktopCapturerSource[]> =>
       await Promise.race([
@@ -1514,6 +1515,10 @@ const resolveDesktopCaptureSourceForStream = async (params: {
           }, timeoutMs);
         }),
       ]);
+
+    if (sourceOptions?.preferDirect) {
+      return await fallbackGetSources();
+    }
 
     try {
       const windowRecordingService =
@@ -1576,11 +1581,15 @@ const resolveDesktopCaptureSourceForStream = async (params: {
     if (!displayId) {
       return null;
     }
-    const sources = await getSourcesWithTimeout({
-      types: ['screen'],
-      thumbnailSize: { width: 0, height: 0 },
-      fetchWindowIcons: false,
-    });
+    const sources = await getSourcesWithTimeout(
+      {
+        types: ['screen'],
+        thumbnailSize: { width: 0, height: 0 },
+        fetchWindowIcons: false,
+      },
+      DESKTOP_CAPTURE_SOURCE_LOOKUP_TIMEOUT_MS,
+      { preferDirect: true }
+    );
     let displays: Array<{ id: string | number; primary: boolean }> = [];
     try {
       const electronScreen = require('electron')?.screen;

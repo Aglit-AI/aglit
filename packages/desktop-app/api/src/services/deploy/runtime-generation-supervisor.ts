@@ -118,6 +118,61 @@ const readBoolEnv = (name: string, fallback = false): boolean => {
   return ['1', 'true', 'yes', 'on'].includes(value);
 };
 
+const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+
+const isAddressInUseError = (error: unknown): boolean =>
+  typeof error === 'object' &&
+  error !== null &&
+  'code' in error &&
+  (error as { code?: unknown }).code === 'EADDRINUSE';
+
+const getCommandForPid = (pid: number): string => {
+  if (!Number.isFinite(pid) || pid <= 0) {
+    return '';
+  }
+  const result = spawnSync('/bin/ps', ['-p', String(pid), '-o', 'command='], {
+    encoding: 'utf8',
+  });
+  return result.status === 0 ? String(result.stdout || '').trim() : '';
+};
+
+const listListeningPidsForPort = (port: number): number[] => {
+  const lsofPath = fs.existsSync('/usr/sbin/lsof') ? '/usr/sbin/lsof' : 'lsof';
+  const result = spawnSync(lsofPath, ['-nP', '-t', `-iTCP:${port}`, '-sTCP:LISTEN'], {
+    encoding: 'utf8',
+  });
+  if (result.status !== 0) {
+    return [];
+  }
+  return String(result.stdout || '')
+    .split(/\r?\n/)
+    .map(line => Number.parseInt(line.trim(), 10))
+    .filter(pid => Number.isFinite(pid) && pid > 0);
+};
+
+const isAglitRuntimeSupervisorCommand = (command: string): boolean => {
+  const normalized = command.toLowerCase();
+  return normalized.includes('aglit') && normalized.includes('--aglit-runtime-supervisor');
+};
+
+const waitForPidsToExit = async (pids: number[], timeoutMs: number): Promise<void> => {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const alive = pids.filter(pid => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    });
+    if (alive.length === 0) {
+      return;
+    }
+    await sleep(100);
+  }
+};
+
 const now = () => Date.now();
 
 const jsonResponse = (res: http.ServerResponse, status: number, payload: unknown): void => {
@@ -375,14 +430,7 @@ export class RuntimeGenerationSupervisor {
   }
 
   async start(): Promise<void> {
-    await new Promise<void>((resolve, reject) => {
-      this.server.once('error', reject);
-      this.server.listen(this.stableRemotePort, this.host, () => {
-        this.server.off('error', reject);
-        console.log(`[DeploySupervisor] Listening on http://${this.host}:${this.stableRemotePort}`);
-        resolve();
-      });
-    });
+    await this.listenOnStablePort();
 
     if (this.options.startTunnel !== false) {
       this.startCloudflareTunnel();
@@ -407,6 +455,67 @@ export class RuntimeGenerationSupervisor {
       void this.reapDrainedGenerations();
     }, 10_000);
     this.reapTimer.unref?.();
+  }
+
+  private async listenOnStablePort(): Promise<void> {
+    try {
+      await this.listenOnce();
+      return;
+    } catch (error) {
+      if (!isAddressInUseError(error)) {
+        throw error;
+      }
+      const reclaimed = await this.reclaimStaleSupervisorPortOwner();
+      if (!reclaimed) {
+        throw error;
+      }
+      await this.listenOnce();
+    }
+  }
+
+  private async listenOnce(): Promise<void> {
+    await new Promise<void>((resolve, reject) => {
+      this.server.once('error', reject);
+      this.server.listen(this.stableRemotePort, this.host, () => {
+        this.server.off('error', reject);
+        console.log(`[DeploySupervisor] Listening on http://${this.host}:${this.stableRemotePort}`);
+        resolve();
+      });
+    });
+  }
+
+  private async reclaimStaleSupervisorPortOwner(): Promise<boolean> {
+    const stalePids = listListeningPidsForPort(this.stableRemotePort).filter(pid => {
+      if (pid === process.pid) {
+        return false;
+      }
+      return isAglitRuntimeSupervisorCommand(getCommandForPid(pid));
+    });
+    if (stalePids.length === 0) {
+      return false;
+    }
+
+    console.warn(
+      `[DeploySupervisor] Reclaiming stale runtime supervisor on ${this.host}:${this.stableRemotePort} (pids: ${stalePids.join(', ')})`
+    );
+    for (const pid of stalePids) {
+      try {
+        process.kill(pid, 'SIGTERM');
+      } catch {
+        // The process may have exited between discovery and termination.
+      }
+    }
+    await waitForPidsToExit(stalePids, 1500);
+    for (const pid of stalePids) {
+      try {
+        process.kill(pid, 0);
+        process.kill(pid, 'SIGKILL');
+      } catch {
+        // Already gone.
+      }
+    }
+    await sleep(250);
+    return true;
   }
 
   async focusActiveGeneration(): Promise<boolean> {

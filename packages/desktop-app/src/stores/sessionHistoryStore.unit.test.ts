@@ -5,12 +5,11 @@
 
 import { describe, expect, it, jest } from '@jest/globals';
 
-const fetchJsonMock = jest.fn();
+const fetchJsonMock = jest.fn<(method: string, path: string) => Promise<unknown>>();
 
 let mockedWorkspaceId: string | null = 'workspace-1';
 let mockedDeviceId: string | null = 'device-1';
 let mockedResolvedAgentId: string | null = 'agent-1';
-let mockedDeviceOnlySurfaceRoute = false;
 
 jest.mock('../api/runtime-api', () => ({
   getRuntimeAPI: () => ({
@@ -27,10 +26,6 @@ jest.mock('../config/api', () => ({
 
 jest.mock('../config/remote-runtime', () => ({
   getRemoteRuntime: () => ({ enabled: true }),
-}));
-
-jest.mock('../config/remote-route-paths', () => ({
-  isRemoteDeviceOnlySurfaceRoutePath: () => mockedDeviceOnlySurfaceRoute,
 }));
 
 jest.mock('../utils/remoteScopedNavigation', () => ({
@@ -87,7 +82,6 @@ describe('sessionHistoryStore remote recents', () => {
     mockedWorkspaceId = 'workspace-1';
     mockedDeviceId = 'device-1';
     mockedResolvedAgentId = 'agent-1';
-    mockedDeviceOnlySurfaceRoute = false;
     window.history.replaceState(null, '', '/remote-access/devices/device-old');
   });
 
@@ -96,25 +90,21 @@ describe('sessionHistoryStore remote recents', () => {
 
     const { useSessionHistoryStore } = await import('./sessionHistoryStore');
 
-    window.history.replaceState(
-      null,
-      '',
-      '/devices/device-1/workspaces/workspace-1/terminal'
-    );
+    window.history.replaceState(null, '', '/devices/device-1/workspaces/workspace-1/terminal');
     await useSessionHistoryStore
       .getState()
       .loadRecentConversations(10, 'agent-1', 0, { force: true });
 
     expect(fetchJsonMock).toHaveBeenCalledTimes(1);
+    expect(fetchJsonMock.mock.calls[0]?.[1]).toContain('workspaceId=workspace-1');
     expect(useSessionHistoryStore.getState().summaries.map(summary => summary.id)).toEqual([
       'workspace-scoped-chat',
     ]);
   });
 
-  it('suppresses recent chats on device-only surface routes', async () => {
-    mockedWorkspaceId = null;
-    mockedDeviceOnlySurfaceRoute = true;
-    fetchJsonMock.mockResolvedValue(makeChatResponse('device-only-chat'));
+  it('does not suppress device-surface recents when workspace scope is available', async () => {
+    mockedWorkspaceId = 'workspace-1';
+    fetchJsonMock.mockResolvedValue(makeChatResponse('workspace-device-surface-chat'));
 
     const { useSessionHistoryStore } = await import('./sessionHistoryStore');
 
@@ -123,8 +113,41 @@ describe('sessionHistoryStore remote recents', () => {
       .getState()
       .loadRecentConversations(10, 'agent-1', 0, { force: true });
 
-    expect(fetchJsonMock).not.toHaveBeenCalled();
-    expect(useSessionHistoryStore.getState().summaries).toEqual([]);
+    expect(fetchJsonMock).toHaveBeenCalledTimes(1);
+    expect(fetchJsonMock.mock.calls[0]?.[1]).toContain('workspaceId=workspace-1');
+    expect(useSessionHistoryStore.getState().summaries.map(summary => summary.id)).toEqual([
+      'workspace-device-surface-chat',
+    ]);
+  });
+
+  it('loads recent chats on device-only surface routes without clearing existing recents', async () => {
+    mockedWorkspaceId = null;
+    fetchJsonMock.mockResolvedValue(makeChatResponse('device-only-chat'));
+
+    const { useSessionHistoryStore } = await import('./sessionHistoryStore');
+
+    useSessionHistoryStore.setState({
+      summaries: makeChatResponse('existing-chat').summaries as never,
+      totalCount: 1,
+      hasMore: false,
+      loading: false,
+    });
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      value: 'visible',
+    });
+    jest.spyOn(document, 'hasFocus').mockReturnValue(true);
+
+    window.history.replaceState(null, '', '/devices/device-1/terminal');
+    await useSessionHistoryStore
+      .getState()
+      .loadRecentConversations(10, 'agent-1', 0, { force: true });
+
+    expect(fetchJsonMock).toHaveBeenCalledTimes(1);
+    expect(fetchJsonMock.mock.calls[0]?.[1]).not.toContain('workspaceId=');
+    expect(useSessionHistoryStore.getState().summaries.map(summary => summary.id)).toEqual([
+      'device-only-chat',
+    ]);
   });
 
   it('ignores stale recents responses after switching remote devices', async () => {
@@ -162,5 +185,88 @@ describe('sessionHistoryStore remote recents', () => {
     expect(useSessionHistoryStore.getState().summaries.map(summary => summary.id)).toEqual([
       'new-device-chat',
     ]);
+  });
+
+  it('ignores stale recents responses after switching remote workspaces', async () => {
+    mockedWorkspaceId = 'workspace-old';
+    const oldWorkspaceResponse = createDeferred<ReturnType<typeof makeChatResponse>>();
+    fetchJsonMock
+      .mockImplementationOnce(() => oldWorkspaceResponse.promise)
+      .mockImplementationOnce(() => Promise.resolve(makeChatResponse('new-workspace-chat')));
+
+    const { useSessionHistoryStore } = await import('./sessionHistoryStore');
+
+    const oldLoad = useSessionHistoryStore
+      .getState()
+      .loadRecentConversations(10, 'agent-1', 0, { force: true });
+
+    expect(fetchJsonMock.mock.calls[0]?.[1]).toContain('workspaceId=workspace-old');
+
+    mockedWorkspaceId = 'workspace-new';
+    useSessionHistoryStore.setState({
+      summaries: [],
+      totalCount: 0,
+      hasMore: true,
+      loading: false,
+    });
+
+    await useSessionHistoryStore
+      .getState()
+      .loadRecentConversations(10, 'agent-1', 0, { force: true });
+
+    expect(fetchJsonMock.mock.calls[1]?.[1]).toContain('workspaceId=workspace-new');
+    expect(useSessionHistoryStore.getState().summaries.map(summary => summary.id)).toEqual([
+      'new-workspace-chat',
+    ]);
+
+    oldWorkspaceResponse.resolve(makeChatResponse('old-workspace-chat'));
+    await oldLoad;
+
+    expect(useSessionHistoryStore.getState().summaries.map(summary => summary.id)).toEqual([
+      'new-workspace-chat',
+    ]);
+  });
+
+  it('normalizes remote session metadata for hydrated recent chat previews', async () => {
+    fetchJsonMock.mockResolvedValue({
+      summaries: [
+        {
+          id: 'terminal-preview-chat',
+          agentId: 'agent-1',
+          agentName: 'Terminal Agent',
+          title: 'Terminal session',
+          startTime: '2026-06-04T01:00:00.000Z',
+          lastMessageActivity: '2026-06-04T01:02:03.000Z',
+          messageCount: 2,
+          toolExecutionCount: 1,
+          sessionContext: {
+            latestTerminalFramePath: '/api/stream-frames/terminal-preview-chat/latest.png',
+          },
+        },
+      ],
+      totalCount: 1,
+      hasMore: false,
+    });
+
+    const { useSessionHistoryStore } = await import('./sessionHistoryStore');
+
+    await useSessionHistoryStore
+      .getState()
+      .loadRecentConversations(10, 'agent-1', 0, { force: true });
+
+    const [summary] = useSessionHistoryStore.getState().summaries;
+    const hydratedSummary = summary as
+      | {
+          lastMessageActivity?: string;
+          sessionContext?: Record<string, unknown>;
+        }
+      | undefined;
+    expect(summary?.agentName).toBe('Terminal Agent');
+    expect(summary?.lastActivity).toBe('2026-06-04T01:00:00.000Z');
+    expect(hydratedSummary?.lastMessageActivity).toBe('2026-06-04T01:02:03.000Z');
+    expect(hydratedSummary?.sessionContext).toMatchObject({
+      recentPreviewFramePath: '/api/stream-frames/terminal-preview-chat/latest.png',
+      latestTerminalFramePath: '/api/stream-frames/terminal-preview-chat/latest.png',
+    });
   });
 });
