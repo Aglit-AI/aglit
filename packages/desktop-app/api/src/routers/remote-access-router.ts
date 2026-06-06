@@ -948,7 +948,7 @@ const createSurfaceApiRouter = (): Router => {
       offset: getPositiveIntQueryValue(req.query, 'offset', 0),
       sortBy: 'lastActivity',
       sortOrder: 'desc',
-      includeMessages: Boolean(workspaceId || remoteAuthUserEmail),
+      includeMessages: false,
       includeToolExecutions: false,
       includeHidden,
       ...(remoteAuthUserEmail ? { remoteAuthUserEmail } : {}),

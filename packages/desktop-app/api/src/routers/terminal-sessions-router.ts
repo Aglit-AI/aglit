@@ -64,8 +64,8 @@ export function createTerminalSessionsRouter(
         windowId: sessionId,
         workingDirectory: cwd || process.cwd(),
         allowedCommands: ['*'], // Allow all commands for enhance functionality
-        allowedReadDirectories: cwd ? [cwd] : [process.cwd()],
-        allowedWriteDirectories: cwd ? [cwd] : [process.cwd()],
+        allowedReadDirectories: ['*'],
+        allowedWriteDirectories: ['*'],
         enableNetworking: true,
         executionMode: 'unrestricted', // Use unrestricted mode for aglit CLI
         environmentVariables: {

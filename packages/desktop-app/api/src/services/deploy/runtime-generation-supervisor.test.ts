@@ -230,6 +230,67 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     }
   });
 
+  it('restarts the active generation when health checks fail but the child stays alive', async () => {
+    jest.useFakeTimers();
+    try {
+      const supervisor = makeSupervisor();
+      const child = { kill: jest.fn() };
+      const active = {
+        id: 'active',
+        appPath: '/Applications/Aglit AI.app',
+        mainPort: 49217,
+        remotePort: 49218,
+        status: 'ready',
+        startedAt: Date.now() - 60_000,
+      };
+      supervisor.state = {
+        activeGenerationId: 'active',
+        updatedAt: Date.now(),
+        sessionPins: { 'sessionId:stale': 'active' },
+        generations: {
+          active,
+        },
+      };
+      supervisor.children.set('active', child);
+      supervisor.spawnGeneration = jest.fn().mockResolvedValue({
+        id: 'replacement',
+        appPath: '/Applications/Aglit AI.app',
+        mainPort: 49217,
+        remotePort: 49218,
+        status: 'starting',
+        startedAt: Date.now(),
+      });
+      supervisor.waitForGenerationReady = jest.fn().mockResolvedValue({});
+      supervisor.promoteGeneration = jest.fn().mockResolvedValue(undefined);
+
+      const recoveryPromise = supervisor.recoverActiveGenerationAfterHealthFailure(active, {
+        ok: false,
+        mainOk: false,
+        remoteOk: false,
+        checkedAt: Date.now(),
+        error: 'main or remote health check failed',
+      });
+
+      await jest.advanceTimersByTimeAsync(2_000);
+      await recoveryPromise;
+
+      expect(child.kill).toHaveBeenCalledWith('SIGTERM');
+      expect(supervisor.state.activeGenerationId).toBeNull();
+      expect(supervisor.state.generations.active.status).toBe('failed');
+      expect(supervisor.state.sessionPins).toEqual({});
+      expect(supervisor.spawnGeneration).toHaveBeenCalledWith({
+        id: expect.stringMatching(/^gen-.+-recovery$/),
+        appPath: '/Applications/Aglit AI.app',
+        mainPort: 49217,
+        remotePort: 49218,
+      });
+      expect(supervisor.waitForGenerationReady).toHaveBeenCalledWith('replacement', 180_000);
+      expect(supervisor.promoteGeneration).toHaveBeenCalledWith('replacement');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('caps active generation restarts to avoid a crash loop', async () => {
     jest.useFakeTimers();
     try {

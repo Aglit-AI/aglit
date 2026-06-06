@@ -786,6 +786,27 @@ export class RuntimeGenerationSupervisor {
   private async recoverActiveGenerationAfterExit(
     failedGeneration: RuntimeGeneration
   ): Promise<void> {
+    return this.recoverActiveGeneration(failedGeneration, 'exited');
+  }
+
+  private async recoverActiveGenerationAfterHealthFailure(
+    failedGeneration: RuntimeGeneration,
+    health: RuntimeHealth
+  ): Promise<void> {
+    if (this.state.activeGenerationId !== failedGeneration.id) {
+      return;
+    }
+    failedGeneration.lastHealth = health;
+    return this.recoverActiveGeneration(
+      failedGeneration,
+      `health check failed: ${health.error || 'main or remote health check failed'}`
+    );
+  }
+
+  private async recoverActiveGeneration(
+    failedGeneration: RuntimeGeneration,
+    reason: string
+  ): Promise<void> {
     if (this.isClosing) {
       return;
     }
@@ -796,15 +817,48 @@ export class RuntimeGenerationSupervisor {
     this.activeRecoveryPromise = (async () => {
       if (!this.recordActiveRestartAttempt()) {
         console.warn(
-          `[DeploySupervisor] Active generation ${failedGeneration.id} exited; restart limit reached`
+          `[DeploySupervisor] Active generation ${failedGeneration.id} ${reason}; restart limit reached`
         );
         return;
       }
 
       console.warn(
-        `[DeploySupervisor] Active generation ${failedGeneration.id} exited; restarting from ${failedGeneration.appPath}`
+        `[DeploySupervisor] Active generation ${failedGeneration.id} ${reason}; restarting from ${failedGeneration.appPath}`
       );
-      await new Promise(resolve => setTimeout(resolve, ACTIVE_GENERATION_RESTART_DELAY_MS));
+
+      const current = this.getActiveGeneration();
+      if (current?.id === failedGeneration.id) {
+        failedGeneration.status = 'failed';
+        failedGeneration.stoppedAt = now();
+        failedGeneration.lastError = `active generation ${reason}`;
+        this.state.activeGenerationId = null;
+        for (const [key, generationId] of Object.entries(this.state.sessionPins)) {
+          if (generationId === failedGeneration.id) {
+            delete this.state.sessionPins[key];
+          }
+        }
+        this.persistState();
+      }
+
+      const child = this.children.get(failedGeneration.id);
+      const childPid = child?.pid || failedGeneration.pid;
+      if (child) {
+        child.kill('SIGTERM');
+      }
+      if (childPid) {
+        await waitForPidsToExit([childPid], ACTIVE_GENERATION_RESTART_DELAY_MS);
+        try {
+          process.kill(childPid, 0);
+          process.kill(childPid, 'SIGKILL');
+          await waitForPidsToExit([childPid], 1000);
+        } catch {
+          // The process exited before escalation.
+        }
+      } else {
+        await new Promise(resolve => setTimeout(resolve, ACTIVE_GENERATION_RESTART_DELAY_MS));
+      }
+      this.children.delete(failedGeneration.id);
+
       if (this.isClosing || this.getActiveGeneration()) {
         return;
       }
@@ -918,6 +972,13 @@ export class RuntimeGenerationSupervisor {
         generation.status = 'ready';
       }
       this.persistState();
+      if (
+        !health.ok &&
+        this.state.activeGenerationId === generation.id &&
+        generation.status !== 'starting'
+      ) {
+        void this.recoverActiveGenerationAfterHealthFailure(generation, health);
+      }
       return health;
     })();
 

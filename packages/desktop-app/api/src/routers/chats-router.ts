@@ -828,6 +828,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       let globalEventHandler: GlobalSessionEventSubscriber | null = null;
       let idleSnapshotInterval: ReturnType<typeof setInterval> | null = null;
       let sessionEventSubscribed = false;
+      let keepAliveInterval: ReturnType<typeof setInterval> | null = null;
 
       const isClientConnectionClosed = (): boolean =>
         res.writableEnded ||
@@ -875,7 +876,10 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       function handleDisconnect() {
         if (clientDisconnected) return;
         clientDisconnected = true;
-        clearInterval(keepAliveInterval);
+        if (keepAliveInterval) {
+          clearInterval(keepAliveInterval);
+          keepAliveInterval = null;
+        }
         if (idleSnapshotInterval) {
           clearInterval(idleSnapshotInterval);
           idleSnapshotInterval = null;
@@ -1143,14 +1147,12 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       }
 
       // Keep-alive mechanism to prevent Cloudflare 100-second timeout (30s interval)
-      const keepAliveInterval: ReturnType<typeof setInterval> = setInterval(() => {
+      keepAliveInterval = setInterval(() => {
         if (isClientConnectionClosed()) {
-          clearInterval(keepAliveInterval);
           handleDisconnect();
           return;
         }
         if (!writeRemoteSseComment(remoteReq, res)) {
-          clearInterval(keepAliveInterval);
           handleDisconnect();
         }
       }, 30000);
@@ -1514,7 +1516,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         offset,
         sortBy: 'lastActivity',
         sortOrder: 'desc',
-        includeMessages: Boolean(workspaceId || remoteAuthUserEmail),
+        includeMessages: false,
         includeToolExecutions: false,
         includeHidden,
         ...(remoteAuthUserEmail ? { remoteAuthUserEmail } : {}),

@@ -10,6 +10,8 @@ const fetchJsonMock = jest.fn<(method: string, path: string) => Promise<unknown>
 let mockedWorkspaceId: string | null = 'workspace-1';
 let mockedDeviceId: string | null = 'device-1';
 let mockedResolvedAgentId: string | null = 'agent-1';
+let mockedRemoteAccessAuthReady = true;
+let mockedRemoteScopeAuthReady = false;
 
 jest.mock('../api/runtime-api', () => ({
   getRuntimeAPI: () => ({
@@ -20,7 +22,7 @@ jest.mock('../api/runtime-api', () => ({
 
 jest.mock('../config/api', () => ({
   getRemoteDeviceId: () => mockedDeviceId,
-  isRemoteAccessAuthReady: () => true,
+  isRemoteAccessAuthReady: () => mockedRemoteAccessAuthReady,
   setPublicChatSessionOwnerToken: jest.fn(),
 }));
 
@@ -44,6 +46,7 @@ jest.mock('./remoteScopeStore', () => ({
       enabled: true,
       workspaceId: mockedWorkspaceId,
       deviceId: null,
+      authReady: mockedRemoteScopeAuthReady,
       activeContext: mockedResolvedAgentId ? { resolvedAgentId: mockedResolvedAgentId } : null,
     }),
   },
@@ -82,6 +85,8 @@ describe('sessionHistoryStore remote recents', () => {
     mockedWorkspaceId = 'workspace-1';
     mockedDeviceId = 'device-1';
     mockedResolvedAgentId = 'agent-1';
+    mockedRemoteAccessAuthReady = true;
+    mockedRemoteScopeAuthReady = false;
     window.history.replaceState(null, '', '/remote-access/devices/device-old');
   });
 
@@ -99,6 +104,26 @@ describe('sessionHistoryStore remote recents', () => {
     expect(fetchJsonMock.mock.calls[0]?.[1]).toContain('workspaceId=workspace-1');
     expect(useSessionHistoryStore.getState().summaries.map(summary => summary.id)).toEqual([
       'workspace-scoped-chat',
+    ]);
+  });
+
+  it('loads workspace recents when remote scope auth is ready before public auth', async () => {
+    mockedRemoteAccessAuthReady = false;
+    mockedRemoteScopeAuthReady = true;
+    fetchJsonMock.mockResolvedValue(makeChatResponse('remote-scope-auth-chat'));
+
+    const { useSessionHistoryStore } = await import('./sessionHistoryStore');
+
+    window.history.replaceState(null, '', '/devices/device-1/workspaces/workspace-1/desktop');
+    const result = await useSessionHistoryStore
+      .getState()
+      .loadRecentConversations(10, 'agent-1', 0, { force: true });
+
+    expect(result).toMatchObject({ success: true });
+    expect(fetchJsonMock).toHaveBeenCalledTimes(1);
+    expect(fetchJsonMock.mock.calls[0]?.[1]).toContain('workspaceId=workspace-1');
+    expect(useSessionHistoryStore.getState().summaries.map(summary => summary.id)).toEqual([
+      'remote-scope-auth-chat',
     ]);
   });
 

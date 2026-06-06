@@ -92,18 +92,17 @@ const resolveCurrentRemoteRouteTarget = (fallback: {
 } => {
   if (typeof window !== 'undefined') {
     const routeFromLocation = matchRemoteRoute(window.location.pathname);
-    if (
-      routeFromLocation.matched &&
-      routeFromLocation.page === 'chat' &&
-      routeFromLocation.sessionId
-    ) {
-      return {
-        view: 'chat',
-        sessionId: routeFromLocation.sessionId,
-      };
-    }
     if (routeFromLocation.matched) {
-      return fallback;
+      if (routeFromLocation.page === 'chat' && routeFromLocation.sessionId) {
+        return {
+          view: 'chat',
+          sessionId: routeFromLocation.sessionId,
+        };
+      }
+      return {
+        view: routeFromLocation.page,
+        sessionId: routeFromLocation.sessionId ?? fallback.sessionId,
+      };
     }
   }
 
@@ -867,6 +866,7 @@ export interface RemoteAppBootstrapState {
   initialView: View;
   remoteAuthenticated: boolean;
   remoteAuthResolved: boolean;
+  remoteRuntimeAuthReady: boolean;
   remoteAccountLabel: string | null;
   remoteAccountSecondaryLabel: string | null;
   onRemoteAccountLogout: (() => void | Promise<void>) | null;
@@ -978,14 +978,16 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     (fallback: { view: RemoteRouteView; sessionId: string | null }) => {
       if (typeof window !== 'undefined') {
         const routeFromWindow = matchRemoteRoute(window.location.pathname ?? '');
-        if (
-          routeFromWindow.matched &&
-          routeFromWindow.page === 'chat' &&
-          routeFromWindow.sessionId
-        ) {
+        if (routeFromWindow.matched) {
+          if (routeFromWindow.page === 'chat' && routeFromWindow.sessionId) {
+            return {
+              view: 'chat' as const,
+              sessionId: routeFromWindow.sessionId,
+            };
+          }
           return {
-            view: 'chat' as const,
-            sessionId: routeFromWindow.sessionId,
+            view: routeFromWindow.page,
+            sessionId: routeFromWindow.sessionId ?? fallback.sessionId,
           };
         }
       }
@@ -2319,6 +2321,8 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         canOptimisticallyRenderMobileRemoteApp ||
         hasOptimisticRemoteShellContext,
       remoteAuthResolved: status === 'authenticated',
+      remoteRuntimeAuthReady:
+        remoteRuntimeAuthReady || (canOptimisticallyRenderMobileRemoteApp && !isInitializing),
       remoteAccountLabel: authenticatedAccountLabel,
       remoteAccountSecondaryLabel: authenticatedAccountSecondaryLabel ?? workspaceHeaderLabel,
       onRemoteAccountLogout: handleAccountLogout,
@@ -2352,7 +2356,9 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     handleTwoFactorComplete,
     hasOptimisticRemoteShellContext,
     initialView,
+    isInitializing,
     isAuthenticated,
+    remoteRuntimeAuthReady,
     setRemoteBootstrapState,
     shouldShowMobileAppHint,
     showLoginDialog,
@@ -2367,6 +2373,8 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     remoteAuthenticated:
       isAuthenticated || canOptimisticallyRenderMobileRemoteApp || hasOptimisticRemoteShellContext,
     remoteAuthResolved: status === 'authenticated',
+    remoteRuntimeAuthReady:
+      remoteRuntimeAuthReady || (canOptimisticallyRenderMobileRemoteApp && !isInitializing),
     remoteAccountLabel: authenticatedAccountLabel,
     remoteAccountSecondaryLabel: authenticatedAccountSecondaryLabel ?? workspaceHeaderLabel,
     onRemoteAccountLogout: handleAccountLogout,

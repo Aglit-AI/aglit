@@ -17,6 +17,7 @@ type RemoteBootstrapStoreState = {
   initialView: View;
   remoteAuthenticated: boolean;
   remoteAuthResolved: boolean;
+  remoteRuntimeAuthReady: boolean;
   remoteAccountLabel: string | null;
   remoteAccountSecondaryLabel: string | null;
   onRemoteAccountLogout: (() => void | Promise<void>) | null;
@@ -47,6 +48,7 @@ const DEFAULT_REMOTE_BOOTSTRAP_STATE: Omit<
   initialView: 'new-chat',
   remoteAuthenticated: false,
   remoteAuthResolved: false,
+  remoteRuntimeAuthReady: false,
   remoteAccountLabel: null,
   remoteAccountSecondaryLabel: null,
   onRemoteAccountLogout: null,

@@ -1499,6 +1499,15 @@ const resolveDesktopCaptureSourceForStream = async (params: {
     return null;
   }
 
+  if (process.platform === 'darwin') {
+    const screenRecordingStatus = PermissionManager.getScreenRecordingStatus(systemPreferences);
+    if (screenRecordingStatus !== 'granted') {
+      throw new Error(
+        `macOS screen recording permission is ${screenRecordingStatus}; grant Screen & System Audio Recording access to Aglit AI before starting a desktop stream.`
+      );
+    }
+  }
+
   const DESKTOP_CAPTURE_SOURCE_LOOKUP_TIMEOUT_MS = 15000;
 
   const getSourcesWithTimeout = async (
@@ -1545,7 +1554,10 @@ const resolveDesktopCaptureSourceForStream = async (params: {
       } catch (error) {
         const queuedSources = await queuedGetSources();
         if (queuedSources) {
-          console.warn('[DesktopCapture] Direct desktop source lookup failed; using queued fallback', error);
+          console.warn(
+            '[DesktopCapture] Direct desktop source lookup failed; using queued fallback',
+            error
+          );
           return queuedSources;
         }
         throw error;

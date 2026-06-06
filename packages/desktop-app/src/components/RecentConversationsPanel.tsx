@@ -874,15 +874,20 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       });
       historyFetchInFlightRef.current = true;
       try {
-        await loadRecentConversations(limit, agentId?.trim() || undefined, normalizedOffset, {
-          ...(isRemoteWorkspaceContext && remoteAuthApiKeyFilter
-            ? { remoteAuthApiKey: remoteAuthApiKeyFilter }
-            : {}),
-          ...(isRemoteWorkspaceContext && remoteAuthUserEmailFilter
-            ? { remoteAuthUserEmail: remoteAuthUserEmailFilter }
-            : {}),
-          ...(options?.force ? { force: true } : {}),
-        });
+        const result = await loadRecentConversations(
+          limit,
+          agentId?.trim() || undefined,
+          normalizedOffset,
+          {
+            ...(isRemoteWorkspaceContext && remoteAuthApiKeyFilter
+              ? { remoteAuthApiKey: remoteAuthApiKeyFilter }
+              : {}),
+            ...(isRemoteWorkspaceContext && remoteAuthUserEmailFilter
+              ? { remoteAuthUserEmail: remoteAuthUserEmailFilter }
+              : {}),
+            ...(options?.force ? { force: true } : {}),
+          }
+        );
         console.log('[RecentConversationsPanel] fetchSummaries:done', {
           requestId,
           limit,
@@ -894,6 +899,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
             (typeof performance !== 'undefined' ? performance.now() : Date.now()) - requestStartedAt
           ),
         });
+        return result.success;
       } finally {
         historyFetchInFlightRef.current = false;
       }
@@ -1027,9 +1033,12 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       });
       return;
     }
-    lastIdentityFetchKeyRef.current = recentConversationsIdentityKey;
     setRequestedLimit(RECENT_CONVERSATIONS_PAGE_SIZE);
-    void fetchSummaries(RECENT_CONVERSATIONS_PAGE_SIZE, 0, { force: true });
+    void fetchSummaries(RECENT_CONVERSATIONS_PAGE_SIZE, 0).then(success => {
+      if (success) {
+        lastIdentityFetchKeyRef.current = recentConversationsIdentityKey;
+      }
+    });
   }, [
     fetchSummaries,
     includeRecentHistory,

@@ -12,7 +12,12 @@ import { getRemoteScopedReferenceIdFromUrl } from '../utils/remoteScopedNavigati
 import { useProviderSettingsStore } from './providerSettingsStore';
 import { useRemoteScopeStore } from './remoteScopeStore';
 
-let recentConversationsLoadPromise: Promise<void> | null = null;
+type LoadRecentConversationsResult = {
+  success: boolean;
+  skipped?: boolean;
+};
+
+let recentConversationsLoadPromise: Promise<LoadRecentConversationsResult> | null = null;
 let recentConversationsLastRequestKey: string | null = null;
 let recentConversationsLastRequestAt = 0;
 const RECENT_CONVERSATIONS_REQUEST_DEDUPE_MS = 750;
@@ -36,7 +41,7 @@ interface SessionHistoryState {
     agentId?: string,
     offset?: number,
     options?: LoadRecentConversationsOptions
-  ) => Promise<void>;
+  ) => Promise<LoadRecentConversationsResult>;
   loadConversation: (sessionId: string, agentId: string) => Promise<void>;
   refreshHistory: () => Promise<void>;
   clearCurrentConversation: () => void;
@@ -101,7 +106,8 @@ const hasUsableRemoteWorkspaceAuth = (): boolean => {
   if (!resolveRemoteWorkspaceId()) {
     return true;
   }
-  return isRemoteAccessAuthReady();
+  const remoteScopeAuthReady = useRemoteScopeStore.getState().authReady;
+  return remoteScopeAuthReady || isRemoteAccessAuthReady();
 };
 
 const isUnsupportedRemotePublicHistoryError = (error: unknown): boolean => {
@@ -344,7 +350,8 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
   ) => {
     const isWorkspaceRemote = Boolean(resolveRemoteWorkspaceId());
     if (isWorkspaceRemote && !hasUsableRemoteWorkspaceAuth()) {
-      return;
+      recentConversationsLastRequestKey = null;
+      return { success: false, skipped: true };
     }
 
     const normalizedOffset = Math.max(0, Math.trunc(offset ?? 0));
@@ -359,7 +366,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
       typeof window !== 'undefined' &&
       (document.visibilityState !== 'visible' || !window.document.hasFocus());
     if (shouldSkipBackgroundRefresh) {
-      return;
+      return { success: true, skipped: true };
     }
     const requestKey = buildRecentConversationRequestKey(limit, agentId, normalizedOffset, options);
     const now = Date.now();
@@ -370,13 +377,13 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
       recentConversationsLastRequestKey === requestKey &&
       now - recentConversationsLastRequestAt < RECENT_CONVERSATIONS_MEMORY_CACHE_MS
     ) {
-      return;
+      return { success: true, skipped: true };
     }
     if (
       recentConversationsLastRequestKey === requestKey &&
       now - recentConversationsLastRequestAt < RECENT_CONVERSATIONS_REQUEST_DEDUPE_MS
     ) {
-      return;
+      return { success: true, skipped: true };
     }
     recentConversationsLastRequestKey = requestKey;
     recentConversationsLastRequestAt = now;
@@ -392,7 +399,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
         );
         if (recentConversationsLastRequestKey !== requestKey) {
           set({ loading: false });
-          return;
+          return { success: false, skipped: true };
         }
         set(state => {
           const mergedSummaries =
@@ -413,6 +420,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
             loading: false,
           };
         });
+        return { success: true };
       } catch (error) {
         if (isRemoteChatMode() && isUnsupportedRemotePublicHistoryError(error)) {
           set(state => ({
@@ -421,16 +429,17 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
             hasMore: false,
             loading: false,
           }));
-          return;
+          return { success: true };
         }
         if (isWorkspaceRemote) {
+          recentConversationsLastRequestKey = null;
           set(state => ({
-            summaries: normalizedOffset > 0 ? state.summaries : [],
-            totalCount: normalizedOffset > 0 ? state.totalCount : 0,
-            hasMore: false,
+            summaries: state.summaries,
+            totalCount: state.totalCount,
+            hasMore: state.hasMore,
             loading: false,
           }));
-          return;
+          return { success: false };
         }
         if (shouldSuppressRemoteHistory()) {
           set(state => ({
@@ -439,10 +448,11 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
             hasMore: false,
             loading: false,
           }));
-          return;
+          return { success: true };
         }
         console.error('Failed to load recent conversations:', error);
         set({ loading: false });
+        return { success: false };
       } finally {
         recentConversationsLoadPromise = null;
       }

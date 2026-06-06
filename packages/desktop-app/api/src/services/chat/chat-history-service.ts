@@ -631,18 +631,22 @@ export class ChatHistoryService {
 
     // Scan all sessions and group same-session records across participating agents.
     const startScan = Date.now();
-    const spawnedSubsessionChildSessionIds =
-      await this.collectSpawnedSubsessionChildSessionIds(includeHidden);
-    const sessionMetadataGroups = (
+    const metadataGroupsMatchingFilters = (
       await this.collectRecentSessionMetadataGroups(agentId, includeHidden)
-    ).filter(
+    ).filter(metadataGroup =>
+      this.matchesRecentMetadataFilters(metadataGroup, {
+        workspaceId: normalizedWorkspaceId,
+        apiKeyFilter: normalizedRemoteAuthApiKey,
+        userEmailFilter: normalizedRemoteAuthUserEmail,
+      })
+    );
+    const spawnedSubsessionChildSessionIds = await this.collectSpawnedSubsessionChildSessionIds(
+      includeHidden,
+      metadataGroupsMatchingFilters.flat()
+    );
+    const sessionMetadataGroups = metadataGroupsMatchingFilters.filter(
       metadataGroup =>
-        !this.isSpawnedSubsessionMetadataGroup(metadataGroup, spawnedSubsessionChildSessionIds) &&
-        this.matchesRecentMetadataFilters(metadataGroup, {
-          workspaceId: normalizedWorkspaceId,
-          apiKeyFilter: normalizedRemoteAuthApiKey,
-          userEmailFilter: normalizedRemoteAuthUserEmail,
-        })
+        !this.isSpawnedSubsessionMetadataGroup(metadataGroup, spawnedSubsessionChildSessionIds)
     );
     const scanTime = Date.now() - startScan;
 
@@ -908,13 +912,16 @@ export class ChatHistoryService {
   }
 
   private async collectSpawnedSubsessionChildSessionIds(
-    includeHidden: boolean
+    includeHidden: boolean,
+    metadataSource?: RecentSessionMetadata[]
   ): Promise<Set<string>> {
     const childSessionIds = new Set<string>();
     const visitedSessionPaths = new Set<string>();
-    const allMetadata = await this.scanAllSessions(undefined, includeHidden, {
-      lightweight: true,
-    });
+    const allMetadata =
+      metadataSource ??
+      (await this.scanAllSessions(undefined, includeHidden, {
+        lightweight: true,
+      }));
 
     for (const metadata of allMetadata) {
       if (visitedSessionPaths.has(metadata.sessionPath)) {
