@@ -11,7 +11,6 @@ export type UseWebRtcLiveStreamViewerOptions = {
   browserTabId?: string | number | null;
   desktopDisplayId?: number | null;
   fallbackToFrames: boolean;
-  hasVisualFrames?: boolean;
   restartNonce: number;
   sessionId?: string | null;
   setFallbackToFrames: React.Dispatch<React.SetStateAction<boolean>>;
@@ -32,7 +31,6 @@ export type UseWebRtcLiveStreamViewerOptions = {
   webRtcInstanceTokenRef: React.MutableRefObject<number>;
   webRtcPeerRef: React.MutableRefObject<RTCPeerConnection | null>;
   webRtcPollTimerRef: React.MutableRefObject<number | null>;
-  webRtcRemoteCryptoReady: boolean;
   webRtcRestartTimerRef: React.MutableRefObject<number | null>;
   webRtcSessionIdRef: React.MutableRefObject<string | null>;
   webRtcSinceRef: React.MutableRefObject<number>;

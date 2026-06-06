@@ -342,7 +342,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     webRtcInstanceTokenRef,
     webRtcPeerRef,
     webRtcPollTimerRef,
-    webRtcRemoteCryptoReady,
     webRtcRemoteStream,
     webRtcRestartTimerRef,
     webRtcSessionIdRef,
@@ -434,7 +433,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     browserTabId,
     desktopDisplayId,
     fallbackToFrames,
-    hasVisualFrames: visualFrames.length > 0,
     restartNonce,
     sessionId,
     setFallbackToFrames,
@@ -455,7 +453,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     webRtcInstanceTokenRef,
     webRtcPeerRef,
     webRtcPollTimerRef,
-    webRtcRemoteCryptoReady,
     webRtcRestartTimerRef,
     webRtcSessionIdRef,
     webRtcSinceRef,
@@ -741,10 +738,10 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       onOpenAppPicker={() => setAppControlPickerOpen(true)}
       onOpenChat={
         allowOpenChatButton
-          ? onOpenChat ??
+          ? (onOpenChat ??
             (() => {
               window.dispatchEvent(new CustomEvent('aglit:remote-surface-open-chat'));
-            })
+            }))
           : undefined
       }
       onToggleFramesVisible={

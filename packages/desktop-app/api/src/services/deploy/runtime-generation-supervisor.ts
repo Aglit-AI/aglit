@@ -226,9 +226,13 @@ const resolveExecutableFromMacBundle = (appPath: string): string => {
   const infoPlistPath = path.join(appPath, 'Contents', 'Info.plist');
 
   if (fs.existsSync(infoPlistPath)) {
-    const result = spawnSync('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleExecutable', infoPlistPath], {
-      encoding: 'utf8',
-    });
+    const result = spawnSync(
+      '/usr/libexec/PlistBuddy',
+      ['-c', 'Print :CFBundleExecutable', infoPlistPath],
+      {
+        encoding: 'utf8',
+      }
+    );
     const bundleExecutable = result.status === 0 ? result.stdout.trim() : '';
     if (bundleExecutable) {
       const executablePath = path.join(macOsDir, bundleExecutable);
@@ -554,7 +558,9 @@ export class RuntimeGenerationSupervisor {
       arg => arg !== '--aglit-runtime-supervisor' && arg !== '--aglit-managed-start-hidden'
     );
     const shouldStartHidden =
-      readBoolEnv('AGLIT_MANAGED_DEVICE') || readBoolEnv('AGLIT_MANAGED_START_HIDDEN');
+      readBoolEnv('AGLIT_MANAGED_DEVICE') ||
+      readBoolEnv('AGLIT_MANAGED_START_HIDDEN') ||
+      process.argv.includes('--aglit-managed-start-hidden');
     if (shouldStartHidden) {
       args.push('--aglit-managed-start-hidden');
     }
@@ -563,6 +569,12 @@ export class RuntimeGenerationSupervisor {
       env: {
         ...process.env,
         AGLIT_SUPERVISED_GENERATION: '1',
+        ...(shouldStartHidden
+          ? {
+              AGLIT_MANAGED_DEVICE: process.env.AGLIT_MANAGED_DEVICE || '1',
+              AGLIT_MANAGED_START_HIDDEN: process.env.AGLIT_MANAGED_START_HIDDEN || '1',
+            }
+          : {}),
         AGLIT_DISABLE_TASK_SCHEDULER: '1',
         AGLIT_DISABLE_SLACK_SOCKET_MODE: '1',
         AGLIT_DISABLE_EVALUATION_PUBLISHER: '1',

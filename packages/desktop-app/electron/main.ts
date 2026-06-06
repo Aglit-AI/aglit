@@ -2593,7 +2593,7 @@ const shouldKeepManagedRendererHotWhenHidden = (): boolean =>
 const shouldSkipManagedLocalWindowAtStartup = (): boolean =>
   shouldStartHiddenForManagedRuntime() &&
   !parseBoolEnv(process.env.AGLIT_MANAGED_CREATE_LOCAL_WINDOW, false) &&
-  (process.env.AGLIT_SUPERVISED_GENERATION === '1' || process.platform === 'linux');
+  process.platform === 'linux';
 
 if (readBooleanSystemSetting('runInVirtualMachine') === true && !process.env.AGLIT_SDK_XPC_ONLY) {
   process.env.AGLIT_SDK_XPC_ONLY = '0';

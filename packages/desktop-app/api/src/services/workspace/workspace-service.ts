@@ -403,6 +403,16 @@ const packageManifestLoadCache = new Map<string, PackageManifestLoadCacheEntry>(
 let bundledPackageReferencesCache: BundledPackageReferencesCacheEntry | null = null;
 
 function logWorkspaceServiceTrace(event: string, details?: Record<string, unknown>): void {
+  const configuredPath =
+    typeof process.env.AGLIT_WORKSPACE_TRACE_LOG_PATH === 'string'
+      ? process.env.AGLIT_WORKSPACE_TRACE_LOG_PATH.trim()
+      : '';
+  const traceEnabled =
+    process.env.AGLIT_WORKSPACE_SERVICE_TRACE === '1' || configuredPath.length > 0;
+  if (!traceEnabled) {
+    return;
+  }
+
   const payload = {
     ts: new Date().toISOString(),
     source: 'service',
@@ -411,14 +421,17 @@ function logWorkspaceServiceTrace(event: string, details?: Record<string, unknow
   };
   console.info(`[WorkspaceServiceTrace] ${event}`, payload);
   try {
-    const configuredPath =
-      typeof process.env.AGLIT_WORKSPACE_TRACE_LOG_PATH === 'string'
-        ? process.env.AGLIT_WORKSPACE_TRACE_LOG_PATH.trim()
-        : '';
     const homeDir = process.env.HOME || process.env.USERPROFILE || process.cwd();
     const logPath =
       configuredPath ||
-      path.join(homeDir, 'Library', 'Application Support', 'Aglit AI', 'logs', 'workspace-route-trace.log');
+      path.join(
+        homeDir,
+        'Library',
+        'Application Support',
+        'Aglit AI',
+        'logs',
+        'workspace-route-trace.log'
+      );
     mkdirSync(path.dirname(logPath), { recursive: true });
     appendFileSync(logPath, `${JSON.stringify(payload)}\n`, 'utf8');
   } catch {

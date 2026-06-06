@@ -14,7 +14,6 @@ import {
   summarizeWebRtcIceCandidate,
   summarizeWebRtcIceServers,
   summarizeWebRtcSelectedCandidatePairs,
-  waitForIceGatheringComplete,
 } from './live-stream/webRtcLiveStreamShared';
 
 type RemoteDesktopWebRtcRequest = {
@@ -142,11 +141,11 @@ type HostWebRtcInputPerfBucket = {
   lastDebugId?: string;
 };
 
-const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS = 100;
+const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS = 250;
 const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_ACTIVE = 500;
-const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_WARM_IDLE = 300;
-const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_COLD_IDLE = 1000;
-const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_HIDDEN = 1000;
+const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_WARM_IDLE = 1000;
+const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_COLD_IDLE = 5000;
+const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_HIDDEN = 5000;
 const DISCONNECTED_GRACE_PERIOD_MS = 5000;
 const HOST_SESSION_NOT_FOUND_RETRY_LIMIT = 8;
 const HOST_SESSION_NOT_FOUND_RETRY_DELAY_MS = 100;
@@ -159,14 +158,14 @@ const DESKTOP_WEBRTC_CAPTURE_HEIGHT = 1200;
 const DESKTOP_WEBRTC_MIN_CAPTURE_WIDTH = 1280;
 const DESKTOP_WEBRTC_MIN_CAPTURE_HEIGHT = 800;
 const DESKTOP_WEBRTC_MAX_BITRATE_BPS = 6_000_000;
-const DESKTOP_WEBRTC_NATIVE_SOURCE_LOOKUP_TIMEOUT_MS = 10_000;
+const DESKTOP_WEBRTC_NATIVE_SOURCE_LOOKUP_TIMEOUT_MS = 20_000;
 const DESKTOP_WEBRTC_NATIVE_PROGRESS_TIMEOUT_MS = 2_500;
 const WEBRTC_MOVE_COALESCE_DELAY_MS = 8;
 const WEBRTC_TYPE_BATCH_DELAY_MS = 8;
 const WEBRTC_SCROLL_BATCH_DELAY_MS = 8;
 const WEBRTC_HOST_PERF_LOG_INTERVAL_MS = 5_000;
 const WEBRTC_MOVE_INPUT_PERF_LOG_INTERVAL_MS = 1_000;
-const WEBRTC_HOST_ICE_GATHERING_TIMEOUT_MS = 4_000;
+const WEBRTC_HOST_ANSWER_TIMEOUT_MS = 8_000;
 
 const getFiniteNumber = (value: unknown): number | undefined =>
   typeof value === 'number' && Number.isFinite(value) ? value : undefined;
@@ -316,6 +315,26 @@ const waitForNativeCaptureProgress = async (
     }
     video.srcObject = null;
     video.remove();
+  }
+};
+
+const withHostOperationTimeout = async <T,>(
+  operation: Promise<T>,
+  timeoutMs: number,
+  message: string
+): Promise<T> => {
+  let timeoutId: number | null = null;
+  try {
+    return await Promise.race([
+      operation,
+      new Promise<T>((_, reject) => {
+        timeoutId = window.setTimeout(() => reject(new Error(message)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timeoutId != null) {
+      window.clearTimeout(timeoutId);
+    }
   }
 };
 
@@ -1862,22 +1881,22 @@ export function RemoteDesktopWebRtcHostProvider({
                 event?.payload?.sdp &&
                 !peer.currentRemoteDescription
               ) {
-                const offerReceivedAt = Date.now();
-                await peer.setRemoteDescription({
-                  type: 'offer',
-                  sdp: String(event.payload.sdp),
-                });
-                await flushPendingViewerIceCandidates();
                 const answerStartedAt = Date.now();
-                const answer = await peer.createAnswer();
-                await peer.setLocalDescription(answer);
-                await waitForIceGatheringComplete(peer, {
-                  timeoutMs: WEBRTC_HOST_ICE_GATHERING_TIMEOUT_MS,
-                  sessionId: currentSessionId,
-                  streamId: request.streamId,
-                  webrtcSessionId: request.webrtcSessionId,
-                });
-                const answerSdp = peer.localDescription?.sdp ?? answer.sdp ?? '';
+                const offerReceivedAt = answerStartedAt;
+                const answerSdp = await withHostOperationTimeout(
+                  (async () => {
+                    await peer.setRemoteDescription({
+                      type: 'offer',
+                      sdp: String(event.payload.sdp),
+                    });
+                    await flushPendingViewerIceCandidates();
+                    const answer = await peer.createAnswer();
+                    await peer.setLocalDescription(answer);
+                    return peer.localDescription?.sdp ?? answer.sdp ?? '';
+                  })(),
+                  WEBRTC_HOST_ANSWER_TIMEOUT_MS,
+                  'Timed out creating WebRTC host answer'
+                );
                 if (canUseElectronWebRtcSignalingBridge()) {
                   const electronInvoke = getElectronInvoke();
                   if (!electronInvoke) {
@@ -1966,6 +1985,18 @@ export function RemoteDesktopWebRtcHostProvider({
             } else {
               consecutiveSessionNotFoundPolls = 0;
               console.warn('[RemoteDesktopWebRtcHost] Failed polling host events:', error);
+              if (!hostErrorReported) {
+                const message =
+                  error instanceof Error && error.message.trim().length > 0
+                    ? error.message
+                    : 'Failed to process WebRTC host events';
+                await reportHostError({
+                  message,
+                  code: 'host-event-processing-failed',
+                  recoverable: true,
+                });
+              }
+              stopHostForCurrentRequest();
             }
           } finally {
             if (isCurrentHost()) {

@@ -237,7 +237,6 @@ export const useWebRtcLiveStreamViewer = ({
   browserTabId,
   desktopDisplayId,
   fallbackToFrames,
-  hasVisualFrames = false,
   restartNonce,
   sessionId,
   setFallbackToFrames,
@@ -258,7 +257,6 @@ export const useWebRtcLiveStreamViewer = ({
   webRtcInstanceTokenRef,
   webRtcPeerRef,
   webRtcPollTimerRef,
-  webRtcRemoteCryptoReady,
   webRtcRestartTimerRef,
   webRtcSessionIdRef,
   webRtcSinceRef,
@@ -321,115 +319,6 @@ export const useWebRtcLiveStreamViewer = ({
     },
     [sessionId, streamId]
   );
-  const getLiveStreamStateEntry = useCallback(
-    (streamState: Record<string, any>): Record<string, unknown> | null => {
-      if (!streamId) {
-        return null;
-      }
-      const trimmedStreamId = streamId.trim();
-      const directEntry =
-        streamState[streamId] ??
-        (trimmedStreamId !== streamId ? streamState[trimmedStreamId] : undefined);
-      if (directEntry && typeof directEntry === 'object') {
-        return directEntry as Record<string, unknown>;
-      }
-
-      const normalizedWindowId =
-        typeof windowId === 'string' && windowId.trim().length > 0 ? windowId.trim() : null;
-      const normalizedBrowserTabId =
-        typeof browserTabId === 'number'
-          ? String(browserTabId)
-          : typeof browserTabId === 'string'
-            ? browserTabId.trim()
-            : null;
-
-      for (const entry of Object.values(streamState)) {
-        if (!entry || typeof entry !== 'object') {
-          continue;
-        }
-        const entryRecord = entry as Record<string, unknown>;
-        const entryStreamId =
-          typeof entryRecord.streamId === 'string' ? entryRecord.streamId.trim() : null;
-        if (entryStreamId && entryStreamId === trimmedStreamId) {
-          return entryRecord;
-        }
-        const entryWindowId =
-          typeof entryRecord.windowId === 'string' ? entryRecord.windowId.trim() : null;
-        const entryTabId = typeof entryRecord.tabId === 'string' ? entryRecord.tabId.trim() : null;
-        if (
-          (normalizedWindowId &&
-            (entryWindowId === normalizedWindowId || entryTabId === normalizedWindowId)) ||
-          (normalizedBrowserTabId && entryTabId === normalizedBrowserTabId)
-        ) {
-          return entryRecord;
-        }
-      }
-      return null;
-    },
-    [browserTabId, streamId, windowId]
-  );
-
-  const assertLiveStreamReadyForWebRtc = useCallback(async () => {
-    if (!sessionId || !streamId || !webRtcRemoteCryptoReady) {
-      return;
-    }
-    if (isScopedRemoteChat() && streamType === 'desktop') {
-      return;
-    }
-    const targetSessionId = sessionId;
-    if (isWorkspaceRemoteChat()) {
-      return;
-    }
-    const targetAgentId =
-      typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null;
-    if (!targetAgentId) {
-      throw new Error('Agent ID is required before attaching desktop stream.');
-    }
-    const streamState = await getRuntimeAPI().getLiveStreamState(
-      targetSessionId,
-      targetAgentId,
-      workspaceId ?? undefined
-    );
-    if (!streamState || typeof streamState !== 'object') {
-      throw new Error(
-        'Live stream metadata unavailable: stream state endpoint returned no stream entries'
-      );
-    }
-
-    const normalizedState =
-      typeof (streamState as Record<string, any>).snapshots === 'object' &&
-      (streamState as Record<string, any>).snapshots != null
-        ? (streamState as Record<string, any>).snapshots
-        : (streamState as Record<string, any>);
-    const streamRecord = getLiveStreamStateEntry(normalizedState);
-    if (!streamRecord) {
-      throw new Error(`WebRTC stream not ready: stream ${streamId} not found in live-stream state`);
-    }
-
-    const status =
-      typeof streamRecord.status === 'string' ? streamRecord.status.trim().toLowerCase() : '';
-    const recordFrames = Array.isArray((streamRecord as { frames?: unknown[] }).frames)
-      ? ((streamRecord as { frames: unknown[] }).frames ?? [])
-      : [];
-    const hasRecordFrames = recordFrames.length > 0;
-    const isVisualStreamType =
-      streamType === 'desktop' || streamType === 'app' || streamType === 'browser';
-    if (status === 'error') {
-      throw new Error(`WebRTC stream not ready: stream ${streamId} is ${status}`);
-    }
-    if (status === 'ended' && !(isVisualStreamType && hasRecordFrames)) {
-      throw new Error(`WebRTC stream not ready: stream ${streamId} is ${status}`);
-    }
-  }, [
-    agentId,
-    getLiveStreamStateEntry,
-    sessionId,
-    streamId,
-    streamType,
-    workspaceId,
-    webRtcRemoteCryptoReady,
-  ]);
-
   const stopWebRtcViewer = useCallback(
     (options?: { terminateRemoteSession?: boolean; reason?: string }) => {
       const nextSessionId = webRtcSessionIdRef.current;
@@ -646,8 +535,7 @@ export const useWebRtcLiveStreamViewer = ({
       !shouldUseDedicatedWebRtc ||
       fallbackToFrames ||
       !sessionId ||
-      !streamId ||
-      !webRtcRemoteCryptoReady
+      !streamId
     ) {
       console.log(
         '[WebRTCLiveStreamWindow] Skipping WebRTC viewer start because prerequisites are not met',
@@ -657,7 +545,6 @@ export const useWebRtcLiveStreamViewer = ({
           webRtcClientActive,
           sessionId,
           streamId,
-          webRtcRemoteCryptoReady,
           hasPeer: Boolean(webRtcPeerRef.current),
           hasWebRtcSessionId: Boolean(webRtcSessionIdRef.current),
           isStarting: webRtcStartingRef.current,
@@ -681,7 +568,6 @@ export const useWebRtcLiveStreamViewer = ({
     recordViewerDebugStep('start-requested', {
       fallbackToFrames,
       shouldUseDedicatedWebRtc,
-      webRtcRemoteCryptoReady,
     });
     stopWebRtcViewer();
     const instanceToken = webRtcInstanceTokenRef.current;
@@ -732,35 +618,6 @@ export const useWebRtcLiveStreamViewer = ({
       } else if (hasScopedOwnerToken) {
         viewerAuthPrimedSessionRef.current = sessionId;
       }
-      if (hasVisualFrames) {
-        console.log(
-          '[WebRTCLiveStreamWindow] Skipping live stream readiness check because frames already exist',
-          {
-            sessionId,
-            streamId,
-          }
-        );
-        recordViewerDebugStep('skip-readiness-check-existing-frames');
-      } else {
-        console.log(
-          '[WebRTCLiveStreamWindow] Verifying live stream readiness before WebRTC create',
-          {
-            sessionId,
-            streamId,
-          }
-        );
-        recordViewerDebugStep('before-readiness-check');
-        await assertLiveStreamReadyForWebRtc();
-        console.log(
-          '[WebRTCLiveStreamWindow] Live stream readiness confirmed before WebRTC create',
-          {
-            sessionId,
-            streamId,
-          }
-        );
-        recordViewerDebugStep('after-readiness-check');
-      }
-
       const createPath = sessionPathBase;
       console.log('[WebRTCLiveStreamWindow] Creating WebRTC viewer session', {
         sessionId,
@@ -1703,7 +1560,6 @@ export const useWebRtcLiveStreamViewer = ({
     browserTabId,
     desktopDisplayId,
     fallbackToFrames,
-    hasVisualFrames,
     isCurrentWebRtcInstance,
     restartNonce,
     scheduleWebRtcRestart,
@@ -1715,7 +1571,6 @@ export const useWebRtcLiveStreamViewer = ({
     setWebRtcRemoteStream,
     setWebRtcUnavailableMessage,
     shouldUseDedicatedWebRtc,
-    assertLiveStreamReadyForWebRtc,
     startFrameFallbackForCurrentStream,
     stopWebRtcViewer,
     streamId,
@@ -1728,7 +1583,6 @@ export const useWebRtcLiveStreamViewer = ({
     webRtcInstanceTokenRef,
     webRtcPeerRef,
     webRtcPollTimerRef,
-    webRtcRemoteCryptoReady,
     webRtcSessionIdRef,
     webRtcSinceRef,
     recordViewerDebugStep,
@@ -1801,11 +1655,6 @@ export const useWebRtcLiveStreamViewer = ({
       });
       return;
     }
-    if (isRemoteUserChat() && !webRtcRemoteCryptoReady) {
-      setWebRtcUnavailableMessage(null);
-      setWebRtcBootstrapping(true);
-      return;
-    }
     setWebRtcUnavailableMessage(null);
     const attemptTargetKey = buildWebRtcViewerTargetKey({
       browserInteractionWindowId,
@@ -1827,7 +1676,6 @@ export const useWebRtcLiveStreamViewer = ({
       fallbackToFrames,
       sessionId,
       streamId,
-      webRtcRemoteCryptoReady,
       allowFrameFallback,
     });
     if (webRtcStartTimerRef.current != null) {
@@ -1858,7 +1706,6 @@ export const useWebRtcLiveStreamViewer = ({
     stopWebRtcViewer,
     streamId,
     streamType,
-    webRtcRemoteCryptoReady,
     windowId,
     webRtcStartTimerRef,
   ]);
@@ -1875,8 +1722,7 @@ export const useWebRtcLiveStreamViewer = ({
       !webRtcConnected ||
       !webRtcClientActive ||
       !shouldUseDedicatedWebRtc ||
-      fallbackToFrames ||
-      !webRtcRemoteCryptoReady
+      fallbackToFrames
     ) {
       return;
     }
@@ -2021,7 +1867,6 @@ export const useWebRtcLiveStreamViewer = ({
     webRtcConnected,
     webRtcConnectedRef,
     webRtcPeerRef,
-    webRtcRemoteCryptoReady,
     webRtcVideoRef,
   ]);
 
@@ -2029,12 +1874,7 @@ export const useWebRtcLiveStreamViewer = ({
     if (typeof window === 'undefined') {
       return;
     }
-    if (
-      !webRtcClientActive ||
-      !shouldUseDedicatedWebRtc ||
-      !webRtcStateKey ||
-      !webRtcRemoteCryptoReady
-    ) {
+    if (!webRtcClientActive || !shouldUseDedicatedWebRtc || !webRtcStateKey) {
       return;
     }
     if (preferStableFrameFallback) {
@@ -2070,7 +1910,6 @@ export const useWebRtcLiveStreamViewer = ({
     webRtcClientActive,
     webRtcConnectTimeoutRef,
     webRtcConnectedRef,
-    webRtcRemoteCryptoReady,
     webRtcRestartTimerRef,
     webRtcStartingRef,
     webRtcStateKey,
@@ -2078,12 +1917,7 @@ export const useWebRtcLiveStreamViewer = ({
   ]);
 
   useEffect(() => {
-    if (
-      !webRtcClientActive ||
-      !shouldUseDedicatedWebRtc ||
-      !webRtcStateKey ||
-      !webRtcRemoteCryptoReady
-    ) {
+    if (!webRtcClientActive || !shouldUseDedicatedWebRtc || !webRtcStateKey) {
       return;
     }
     if (preferStableFrameFallback) {
@@ -2122,7 +1956,6 @@ export const useWebRtcLiveStreamViewer = ({
     webRtcConnectTimeoutRef,
     webRtcConnectedRef,
     webRtcPeerRef,
-    webRtcRemoteCryptoReady,
     webRtcRestartTimerRef,
     webRtcSessionIdRef,
     webRtcStartTimerRef,

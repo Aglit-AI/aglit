@@ -314,6 +314,7 @@ export class WindowRecordingService {
     cacheKey: string | null;
   } = { result: null, timestamp: 0, cacheKey: null };
   private readonly GET_SOURCES_CACHE_TTL_MS = 5000; // 5 seconds cache
+  private readonly GET_SOURCES_TIMEOUT_MS = 15000;
 
   // Exponential backoff for getSources() failures
   private getSourcesFailureCount = 0;
@@ -449,7 +450,24 @@ export class WindowRecordingService {
       }
 
       try {
-        const sources = await this.desktopCapturer.getSources(options);
+        let timeout: NodeJS.Timeout | null = null;
+        const sources = await Promise.race([
+          this.desktopCapturer.getSources(options) as Promise<Electron.DesktopCapturerSource[]>,
+          new Promise<never>((_, reject) => {
+            timeout = setTimeout(() => {
+              reject(
+                new Error(
+                  `desktopCapturer.getSources timed out after ${this.GET_SOURCES_TIMEOUT_MS}ms`
+                )
+              );
+            }, this.GET_SOURCES_TIMEOUT_MS);
+            timeout.unref?.();
+          }),
+        ]).finally(() => {
+          if (timeout) {
+            clearTimeout(timeout);
+          }
+        });
 
         // Success - reset failure count and update cache
         this.getSourcesFailureCount = 0;
@@ -481,8 +499,9 @@ export class WindowRecordingService {
       }
     };
 
-    this.getSourcesQueue = this.getSourcesQueue.then(executeGetSources, executeGetSources);
-    return this.getSourcesQueue;
+    const queuedGetSources = this.getSourcesQueue.then(executeGetSources, executeGetSources);
+    this.getSourcesQueue = queuedGetSources.catch(() => undefined);
+    return queuedGetSources;
   }
 
   private async captureFramePreferred(session: CaptureSession): Promise<void> {
@@ -599,17 +618,12 @@ export class WindowRecordingService {
 
   async restartScreenCaptureHelper(): Promise<void> {
     const now = Date.now();
-    if (
-      process.platform === 'darwin' &&
-      this.macScreenCaptureKitFailureBackoffUntil > now
-    ) {
+    if (process.platform === 'darwin' && this.macScreenCaptureKitFailureBackoffUntil > now) {
       throw new Error(
         `ScreenCaptureKit helper restart suppressed for ${Math.ceil(
           (this.macScreenCaptureKitFailureBackoffUntil - now) / 1000
         )}s after repeated failure${
-          this.macScreenCaptureKitFailureReason
-            ? `: ${this.macScreenCaptureKitFailureReason}`
-            : ''
+          this.macScreenCaptureKitFailureReason ? `: ${this.macScreenCaptureKitFailureReason}` : ''
         }`
       );
     }
@@ -3021,14 +3035,12 @@ export class WindowRecordingService {
 
     const status = this.getScreenRecordingStatus();
     if (status !== 'granted') {
-      this.macDesktopCapturerFallbackBackoffUntil =
-        now + MAC_DESKTOP_CAPTURER_FALLBACK_BACKOFF_MS;
+      this.macDesktopCapturerFallbackBackoffUntil = now + MAC_DESKTOP_CAPTURER_FALLBACK_BACKOFF_MS;
       return true;
     }
 
     if (this.isMacScreenCaptureKitHelperStartupError(error)) {
-      this.macDesktopCapturerFallbackBackoffUntil =
-        now + MAC_DESKTOP_CAPTURER_FALLBACK_BACKOFF_MS;
+      this.macDesktopCapturerFallbackBackoffUntil = now + MAC_DESKTOP_CAPTURER_FALLBACK_BACKOFF_MS;
       return true;
     }
 

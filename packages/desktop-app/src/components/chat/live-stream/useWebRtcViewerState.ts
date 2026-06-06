@@ -1,7 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { runtimeAPI } from '../../../api/runtime-api';
-import { isRemoteUserChat } from '../../../config/api';
 import {
   WEBRTC_RETRY_EVENT,
   enableWebRtcForStream,
@@ -15,7 +13,6 @@ type UseWebRtcViewerStateOptions = {
 };
 
 export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerStateOptions) => {
-  const requiresRemoteCrypto = isRemoteUserChat();
   const shouldSuspendForBackground = (() => {
     if (typeof window === 'undefined') {
       return true;
@@ -49,9 +46,6 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
     }
     return true;
   });
-  const [webRtcRemoteCryptoReady, setWebRtcRemoteCryptoReady] = useState(
-    () => !requiresRemoteCrypto
-  );
   const [restartNonce, setRestartNonce] = useState(0);
 
   const webRtcPeerRef = useRef<RTCPeerConnection | null>(null);
@@ -151,53 +145,6 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
   }, []);
 
   useEffect(() => {
-    if (!requiresRemoteCrypto || typeof window === 'undefined') {
-      setWebRtcRemoteCryptoReady(true);
-      return;
-    }
-
-    let cancelled = false;
-
-    const refreshCryptoReady = async () => {
-      const nextReady = await runtimeAPI.hasSecurityEncryptionKey().catch(() => false);
-      if (!cancelled) {
-        setWebRtcRemoteCryptoReady(prev => (prev === nextReady ? prev : nextReady));
-      }
-    };
-
-    void refreshCryptoReady();
-
-    const handleRuntimeUpdate = () => {
-      void refreshCryptoReady();
-    };
-
-    window.addEventListener(
-      'aglitMobileBridgeRuntimeUpdated',
-      handleRuntimeUpdate as unknown as EventListener
-    );
-    window.addEventListener(
-      'aglitMobileAppStateChange',
-      handleRuntimeUpdate as unknown as EventListener
-    );
-    window.addEventListener('focus', handleRuntimeUpdate);
-    window.addEventListener('pageshow', handleRuntimeUpdate);
-
-    return () => {
-      cancelled = true;
-      window.removeEventListener(
-        'aglitMobileBridgeRuntimeUpdated',
-        handleRuntimeUpdate as unknown as EventListener
-      );
-      window.removeEventListener(
-        'aglitMobileAppStateChange',
-        handleRuntimeUpdate as unknown as EventListener
-      );
-      window.removeEventListener('focus', handleRuntimeUpdate);
-      window.removeEventListener('pageshow', handleRuntimeUpdate);
-    };
-  }, [requiresRemoteCrypto]);
-
-  useEffect(() => {
     const video = webRtcVideoRef.current;
     if (!video) {
       return;
@@ -231,7 +178,6 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
       webRtcBootstrapping,
       hasRemoteStream: Boolean(webRtcRemoteStream),
       webRtcUnavailableMessage: webRtcUnavailableMessage ?? null,
-      webRtcRemoteCryptoReady,
       webRtcStateKey,
     };
     const nextDebugState = {
@@ -248,7 +194,6 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
     webRtcBootstrapping,
     webRtcClientActive,
     webRtcConnected,
-    webRtcRemoteCryptoReady,
     webRtcRemoteStream,
     webRtcStateKey,
     webRtcUnavailableMessage,
@@ -273,7 +218,6 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
     webRtcInstanceTokenRef,
     webRtcPeerRef,
     webRtcPollTimerRef,
-    webRtcRemoteCryptoReady,
     webRtcRemoteStream,
     webRtcRestartTimerRef,
     webRtcSessionIdRef,
