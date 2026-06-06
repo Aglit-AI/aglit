@@ -47,6 +47,8 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
   fitPreviewToContent = false,
   compact,
   borderless = false,
+  allowOpenChatButton = false,
+  onOpenChat,
 }: TerminalLiveStreamWindowProps) {
   const {
     streamId,
@@ -441,7 +443,12 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
 
   const footerActions =
     !isPreview && isInteractive ? (
-      <TerminalKeyboardPanel onSendInput={handleInput} quickActions />
+      <TerminalKeyboardPanel
+        onSendInput={handleInput}
+        quickActions
+        showOpenChatButton={allowOpenChatButton}
+        onOpenChat={onOpenChat}
+      />
     ) : undefined;
 
   // Handle frame strip scroll
@@ -489,7 +496,7 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
       <div
         className={`${
           isPreview
-            ? 'cursor-pointer flex flex-col w-full h-full'
+            ? 'relative cursor-pointer flex flex-col w-full h-full'
             : 'box-border flex flex-1 min-h-0 flex-col pt-[max(env(safe-area-inset-top),0.5rem)]'
         } bg-black`}
         style={isPreview ? { height: `${previewBodyHeight}px` } : { height: '100%', minHeight: 0 }}
@@ -515,26 +522,25 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
             : undefined
         }
       >
+        <TerminalStreamView
+          content={terminalContent}
+          className={isPreview ? 'h-full w-full' : 'min-h-0 w-full flex-1'}
+          variant={isPreview ? 'compact' : 'full'}
+          showHeader={false}
+          interactive={isInteractive}
+          onInput={handleInput}
+          streamId={streamId}
+          autoScroll={isPreview || isRunning || isInteractive}
+          disableScroll={isPreview}
+        />
         {isPreview && !hasTerminalPreviewContent ? (
-          <div className="flex h-full w-full items-center justify-center px-3 text-center">
+          <div className="pointer-events-none absolute inset-0 flex h-full w-full items-center justify-center px-3 text-center">
             <div className="flex flex-col items-center gap-2 text-slate-400">
               <Terminal className="h-4 w-4 text-slate-500" />
               <span className="text-[11px]">{t('liveStream.terminalWindow.noOutputYet')}</span>
             </div>
           </div>
-        ) : (
-          <TerminalStreamView
-            content={terminalContent}
-            className={isPreview ? 'h-full w-full' : 'min-h-0 w-full flex-1'}
-            variant={isPreview ? 'compact' : 'full'}
-            showHeader={false}
-            interactive={isInteractive}
-            onInput={handleInput}
-            streamId={streamId}
-            autoScroll={isPreview || isRunning || isInteractive}
-            disableScroll={isPreview}
-          />
-        )}
+        ) : null}
       </div>
 
       {/* Frame timeline (full variant only, with multiple frames, in replay mode) */}

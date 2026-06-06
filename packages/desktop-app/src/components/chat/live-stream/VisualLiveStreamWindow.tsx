@@ -23,7 +23,7 @@ import type {
 } from '@aglit-ai/types';
 import { WELL_KNOWN_APP_IDS, deriveStreamTitle } from '@aglit-ai/types';
 import log from 'electron-log/renderer';
-import { Loader2 } from 'lucide-react';
+import { Loader2, MessageCircle } from 'lucide-react';
 
 import { getRuntimeAPI, runtimeAPI } from '../../../api/runtime-api';
 import { isRemoteUserChat } from '../../../config/api';
@@ -336,6 +336,8 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   zIndex,
   compact,
   borderless = false,
+  allowOpenChatButton = false,
+  onOpenChat,
 }: VisualLiveStreamWindowProps) {
   const {
     streamId,
@@ -1682,7 +1684,25 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   // Determine if focus button should be shown
   // Only show for app streams (not desktop/display-level streams)
   const canFocusWindow = Boolean(appId && sessionId && agentId);
-  const headerRightContent = undefined;
+  const handleOpenChat = useCallback(() => {
+    if (onOpenChat) {
+      onOpenChat();
+      return;
+    }
+    window.dispatchEvent(new CustomEvent('aglit:remote-surface-open-chat'));
+  }, [onOpenChat]);
+  const headerRightContent = allowOpenChatButton ? (
+    <button
+      type="button"
+      onClick={handleOpenChat}
+      className="stream-window-control-button inline-flex items-center gap-1.5 rounded px-2 py-1 text-xs"
+      title="Open chat"
+      aria-label="Open chat"
+    >
+      <MessageCircle className="h-3.5 w-3.5" />
+      <span>Chat</span>
+    </button>
+  ) : undefined;
 
   // Container classes based on variant
   // Full variant: max-h-[85vh] ensures it fits in viewport, flex-col for proper layout

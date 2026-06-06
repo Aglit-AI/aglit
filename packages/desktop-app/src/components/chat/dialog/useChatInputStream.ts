@@ -78,6 +78,7 @@ export const useChatInputStream = (
     activeStreamIdRef,
     retryBackoffSessionsRef,
     normalizeProviderInput,
+    workspaceId,
   } = runtime;
 
   const handleStream = useCallback(
@@ -306,8 +307,10 @@ export const useChatInputStream = (
                 agentId,
                 provider: invocationProvider,
                 ...(effectiveModel ? { model: effectiveModel } : {}),
+                ...(workspaceId ? { workspaceId } : {}),
                 ...(normalizedSessionContext ? { context: normalizedSessionContext } : {}),
                 userInitiated: true,
+                remotelyInitiated: true,
               },
             });
           } else {
@@ -417,8 +420,42 @@ export const useChatInputStream = (
         return;
       }
 
-      const subscriptionAgentId =
-        currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? sourceSession?.agentId ?? null;
+      const storedConversation = useSessionConversationStore
+        .getState()
+        .getConversation(resolvedSessionId);
+      if (!sourceSession && storedConversation) {
+        sourceSession = storedConversation;
+      }
+      const sessionContextAgentId = sessionContextRef.current[resolvedSessionId]?.agentId ?? null;
+      const invocationAgentId =
+        sourceSession?.agentId ??
+        storedConversation?.agentId ??
+        sessionContextAgentId ??
+        currentSession?.agentId ??
+        resolvedAgent?.id ??
+        agentId;
+      const invocationAgentName =
+        sourceSession?.agentName ??
+        storedConversation?.agentName ??
+        sessionContextRef.current[resolvedSessionId]?.agentName ??
+        currentSession?.agentName ??
+        resolvedAgent?.name ??
+        invocationAgentId;
+      const normalizedInvocationAgentId =
+        typeof invocationAgentId === 'string' && invocationAgentId.trim().length > 0
+          ? invocationAgentId.trim()
+          : null;
+      if (!normalizedInvocationAgentId) {
+        setLoading(false);
+        isSendingRef.current = false;
+        showError('Unable to send message because the session agent could not be resolved.');
+        return;
+      }
+      const normalizedInvocationAgentName =
+        typeof invocationAgentName === 'string' && invocationAgentName.trim().length > 0
+          ? invocationAgentName.trim()
+          : normalizedInvocationAgentId;
+      const subscriptionAgentId = normalizedInvocationAgentId;
       if (
         subscriptionAgentId &&
         typeof subscriptionAgentId === 'string' &&
@@ -439,14 +476,14 @@ export const useChatInputStream = (
       promoteSketchAttachmentStreams({
         attachments,
         targetSessionId: resolvedSessionId,
-        targetAgentId: agentId,
+        targetAgentId: normalizedInvocationAgentId,
         sourceSessionId: existingSessionId,
       });
 
       clearLocalStoppedSession(resolvedSessionId);
       markSessionActive(resolvedSessionId, {
-        agentId,
-        agentName: resolvedAgent?.name ?? agentId,
+        agentId: normalizedInvocationAgentId,
+        agentName: normalizedInvocationAgentName,
         lastActivity: Date.now(),
         isStreaming: true,
         prewarm: false,
@@ -508,8 +545,8 @@ export const useChatInputStream = (
           }
         : {
             id: resolvedSessionId,
-            agentId,
-            agentName: resolvedAgent?.name ?? agentId,
+            agentId: normalizedInvocationAgentId,
+            agentName: normalizedInvocationAgentName,
             sessionPath: '',
             startTime: new Date(),
             lastActivity: new Date(),
@@ -611,12 +648,7 @@ export const useChatInputStream = (
             return;
           }
           void hydrateSession(resolvedSessionId, { force: true });
-          const reconnectAgentId =
-            currentSession?.agentId ??
-            agentId ??
-            resolvedAgent?.id ??
-            sessionContextRef.current[resolvedSessionId]?.agentId ??
-            null;
+          const reconnectAgentId = subscriptionAgentId;
           if (reconnectAgentId) {
             void sessionEventsManager
               .forceReconnect(resolvedSessionId, reconnectAgentId)
@@ -668,7 +700,7 @@ export const useChatInputStream = (
         }, 15000);
 
         await streamProviderInvocation({
-          agentId,
+          agentId: normalizedInvocationAgentId,
           body: {
             query: messageWithSystemPrompt,
             ...(attachments && attachments.length > 0
@@ -732,6 +764,34 @@ export const useChatInputStream = (
           try {
             await invokeProvider();
             await hydrateSession(resolvedSessionId, { force: true });
+            if (resolvedSessionId) {
+              const hydratedConversation = useSessionConversationStore
+                .getState()
+                .getConversation(resolvedSessionId);
+              const hydratedContext = hydratedConversation?.sessionContext as
+                | (SessionConversation['sessionContext'] & { respondedAt?: unknown })
+                | undefined;
+              const hasFinalizedSessionContext = Boolean(
+                hydratedContext?.awaitingUserMessage === true || hydratedContext?.respondedAt
+              );
+              if (hasFinalizedSessionContext) {
+                awaitingUserMessageRef.current[resolvedSessionId] = true;
+                hiddenUntilUserMessageRef.current[resolvedSessionId] = false;
+                updateAwaitingUserMessageState(resolvedSessionId);
+                markSessionActive(resolvedSessionId, {
+                  lastActivity: Date.now(),
+                  isStreaming: false,
+                  hasPendingApproval: false,
+                  pausedAction: null,
+                });
+                clearStopLatch();
+                setLoading(false);
+                setSlowTextFillerPending(false);
+                setSlowTextFillerText('');
+                updateStreamingOutput(() => '');
+                streamingBufferRef.current = '';
+              }
+            }
             break;
           } catch (error) {
             const domExceptionCtor: typeof DOMException | undefined =
@@ -849,6 +909,7 @@ export const useChatInputStream = (
       providerQuotaDialog,
       providerQuotaDialogOpen,
       promoteSketchAttachmentStreams,
+      workspaceId,
     ]
   );
 

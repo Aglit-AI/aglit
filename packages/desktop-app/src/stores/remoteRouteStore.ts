@@ -218,7 +218,8 @@ export const parseRemoteRouteFromWindow = (): RemoteRouteSnapshot => {
       trimString(url.searchParams.get('sessionId')) ??
       trimString(url.searchParams.get('session')),
     mode: url.searchParams.get('mode')?.trim().toLowerCase() === 'voice' ? 'voice' : 'text',
-    agentId: trimString(url.searchParams.get('agentId')) ?? trimString(url.searchParams.get('agent')),
+    agentId:
+      trimString(url.searchParams.get('agentId')) ?? trimString(url.searchParams.get('agent')),
     sessionInitAgentId: trimString(url.searchParams.get('sessionInitAgentId')),
   });
 };
@@ -262,6 +263,14 @@ const writeRemoteRouteToHistory = (nextState: RemoteRouteSnapshot, replace: bool
   url.searchParams.delete('sceenario');
   url.searchParams.delete('examplePhraseFilter');
   url.searchParams.delete('cacheBust');
+
+  if (
+    nextState.sessionId &&
+    nextState.workspaceId &&
+    (nextState.view === 'computer' || nextState.view === 'terminal')
+  ) {
+    url.searchParams.set('sessionId', nextState.sessionId);
+  }
 
   if (nextState.mode === 'voice') {
     url.searchParams.set('mode', 'voice');

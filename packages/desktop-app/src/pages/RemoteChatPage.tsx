@@ -1068,6 +1068,8 @@ export function RemoteChatPage({
   const { t } = useTypedTranslation();
   const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
   const remoteRouteWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
+  const remoteRouteDeviceId = useRemoteRouteStore(state => state.deviceId);
+  const remoteRouteView = useRemoteRouteStore(state => state.view);
   const effectiveWorkspaceId =
     remoteScopeWorkspaceId?.trim() || remoteRouteWorkspaceId?.trim() || null;
   const scopedWorkspaceId = effectiveWorkspaceId;
@@ -4257,10 +4259,14 @@ export function RemoteChatPage({
       const workspaceId = remoteScopeWorkspaceId;
       const deviceId = getRemoteDeviceId();
       if (workspaceId && deviceId) {
+        const currentRemoteRoute =
+          typeof window !== 'undefined' ? matchRemoteRoute(window.location.pathname) : null;
+        const shouldPreserveStreamSurface =
+          currentRemoteRoute?.page === 'computer' || currentRemoteRoute?.page === 'terminal';
         replaceRemoteRoute({
           deviceId,
           workspaceId,
-          view: 'chat',
+          view: shouldPreserveStreamSurface ? currentRemoteRoute.page : 'chat',
           sessionId: trimmed,
         });
       }
@@ -5707,7 +5713,12 @@ export function RemoteChatPage({
 
   const rootContainerClassName =
     'flex h-full min-h-0 max-h-full w-full flex-col overflow-hidden bg-slate-950';
-  const remoteChatDialogKey = `${agentId ?? 'unknown-agent'}:${sessionIdParam ?? 'latest'}`;
+  const isRemoteWorkspaceStreamSurface =
+    remoteRouteView === 'computer' || remoteRouteView === 'terminal';
+  const remoteChatDialogAgentKey = resolvedAgentId ?? agentId ?? 'unknown-agent';
+  const remoteChatDialogKey = isRemoteWorkspaceStreamSurface
+    ? `${remoteChatDialogAgentKey}:${effectiveWorkspaceId ?? 'workspace'}:${remoteRouteDeviceId ?? 'device'}:${remoteRouteView}`
+    : `${remoteChatDialogAgentKey}:${sessionIdParam ?? 'latest'}`;
   const showInitialAuthOverlay =
     isPublicChat && !isScopedRemoteChatRoute() && !hasCompletedInitialAuthValidation;
 

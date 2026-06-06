@@ -29,6 +29,7 @@ import { isRemoteAccessAuthReady } from '../config/api';
 import { getRemoteRuntime } from '../config/remote-runtime';
 import { useActiveSessionsConnectionState } from '../hooks/useConnectionState';
 import { executeTool } from '../hooks/useToolsAPI';
+import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
@@ -770,6 +771,10 @@ interface RecentConversationsPanelProps {
     summary: P1ChatConversationSummary,
     context: RecentConversationContext
   ) => void;
+  getConversationHref?: (
+    summary: P1ChatConversationSummary,
+    context: RecentConversationContext
+  ) => string | undefined;
   title?: string;
   emptyStateMessage?: string;
   customEntries?: CustomConversationEntry[];
@@ -787,6 +792,7 @@ type ConversationSearchDeepLinkEventDetail = {
 export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   agentId,
   onConversationClick,
+  getConversationHref,
   title,
   emptyStateMessage,
   customEntries = [],
@@ -808,13 +814,16 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const isRemoteWorkspaceContext = React.useMemo(() => {
     return getRemoteRuntime().enabled;
   }, []);
-  const isSharedRemoteWorkspaceContext = useRemoteScopeStore(state => Boolean(state.workspaceId));
+  const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
+  const remoteScopeDeviceId = useRemoteScopeStore(state => state.deviceId);
+  const isSharedRemoteWorkspaceContext = Boolean(remoteScopeWorkspaceId);
   const remoteScopeAuthReady = useRemoteScopeStore(state => state.authReady);
   const remoteWorkspaceAuthReady =
     !isSharedRemoteWorkspaceContext || remoteScopeAuthReady || isRemoteAccessAuthReady();
+  const remoteRouteSessionId = useRemoteRouteStore(state => state.sessionId);
   const selectedConversationId = React.useMemo(
-    () => resolveSelectedConversationIdFromPath(pathname),
-    [pathname]
+    () => remoteRouteSessionId || resolveSelectedConversationIdFromPath(pathname),
+    [pathname, remoteRouteSessionId]
   );
   const [remoteAuthApiKeyFilterInput] = React.useState('');
   const [remoteAuthUserEmailFilterInput] = React.useState('');
@@ -826,12 +835,29 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     const trimmed = remoteAuthUserEmailFilterInput.trim().toLowerCase();
     return trimmed.length > 0 ? trimmed : undefined;
   }, [remoteAuthUserEmailFilterInput]);
+  const recentConversationsIdentityKey = React.useMemo(() => {
+    const normalizedAgentId = agentId?.trim() || null;
+    if (isRemoteWorkspaceContext) {
+      return JSON.stringify({
+        remote: true,
+        deviceId: remoteScopeDeviceId?.trim() || null,
+        workspaceId: remoteScopeWorkspaceId?.trim() || null,
+        agentId: normalizedAgentId,
+      });
+    }
+
+    return JSON.stringify({
+      remote: false,
+      agentId: normalizedAgentId,
+    });
+  }, [agentId, isRemoteWorkspaceContext, remoteScopeDeviceId, remoteScopeWorkspaceId]);
+  const lastIdentityFetchKeyRef = React.useRef<string | null>(null);
   const [requestedLimit, setRequestedLimit] = React.useState(RECENT_CONVERSATIONS_PAGE_SIZE);
   const conversationListRef = React.useRef<HTMLDivElement>(null);
   const historyFetchInFlightRef = React.useRef(false);
   const lastResumeRefreshAtRef = React.useRef(0);
   const fetchSummaries = React.useCallback(
-    async (limit: number, offset = 0) => {
+    async (limit: number, offset = 0, options?: { force?: boolean }) => {
       const requestStartedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
       const requestId = Math.random().toString(36).slice(2, 10);
       const normalizedOffset = Math.max(0, offset);
@@ -855,6 +881,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           ...(isRemoteWorkspaceContext && remoteAuthUserEmailFilter
             ? { remoteAuthUserEmail: remoteAuthUserEmailFilter }
             : {}),
+          ...(options?.force ? { force: true } : {}),
         });
         console.log('[RecentConversationsPanel] fetchSummaries:done', {
           requestId,
@@ -874,9 +901,11 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     [
       agentId,
       isRemoteWorkspaceContext,
+      isSharedRemoteWorkspaceContext,
       loadRecentConversations,
       remoteAuthApiKeyFilter,
       remoteAuthUserEmailFilter,
+      remoteWorkspaceAuthReady,
     ]
   );
   const activeSessionsMap = useSessionStreamingStore(state => state.activeSessions);
@@ -976,7 +1005,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const searchDebounceRef = React.useRef<NodeJS.Timeout | null>(null);
   const historyScrollDebounceRef = React.useRef<NodeJS.Timeout | null>(null);
 
-  // Load conversations on mount
+  // Load conversations on mount and when the recents identity changes.
   React.useEffect(() => {
     if (!includeRecentHistory || (isSharedRemoteWorkspaceContext && !remoteWorkspaceAuthReady)) {
       if (includeRecentHistory && isSharedRemoteWorkspaceContext && !remoteWorkspaceAuthReady) {
@@ -986,52 +1015,30 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       }
       return;
     }
-    if (!isRemoteWorkspaceContext && summaries.length > 0) {
+    if (lastIdentityFetchKeyRef.current === recentConversationsIdentityKey) {
+      return;
+    }
+    const normalizedAgentId = agentId?.trim() || null;
+    if (!isRemoteWorkspaceContext && !normalizedAgentId && summaries.length > 0) {
+      lastIdentityFetchKeyRef.current = recentConversationsIdentityKey;
       console.log('[RecentConversationsPanel] initial recents fetch skipped: using cached data', {
         summariesCount: summaries.length,
         requestedLimit,
       });
       return;
     }
-    void fetchSummaries(RECENT_CONVERSATIONS_PAGE_SIZE);
+    lastIdentityFetchKeyRef.current = recentConversationsIdentityKey;
+    setRequestedLimit(RECENT_CONVERSATIONS_PAGE_SIZE);
+    void fetchSummaries(RECENT_CONVERSATIONS_PAGE_SIZE, 0, { force: true });
   }, [
     fetchSummaries,
     includeRecentHistory,
     isRemoteWorkspaceContext,
     isSharedRemoteWorkspaceContext,
+    recentConversationsIdentityKey,
     remoteWorkspaceAuthReady,
     requestedLimit,
     summaries.length,
-  ]);
-
-  React.useEffect(() => {
-    if (
-      !includeRecentHistory ||
-      !isRemoteWorkspaceContext ||
-      (isSharedRemoteWorkspaceContext && !remoteWorkspaceAuthReady)
-    ) {
-      if (
-        includeRecentHistory &&
-        isRemoteWorkspaceContext &&
-        isSharedRemoteWorkspaceContext &&
-        !remoteWorkspaceAuthReady
-      ) {
-        console.log('[RecentConversationsPanel] remote recents refresh skipped: auth not ready', {
-          runtime: getRemoteRuntime(),
-        });
-      }
-      return;
-    }
-    setRequestedLimit(RECENT_CONVERSATIONS_PAGE_SIZE);
-    void fetchSummaries(RECENT_CONVERSATIONS_PAGE_SIZE, 0);
-  }, [
-    fetchSummaries,
-    includeRecentHistory,
-    isRemoteWorkspaceContext,
-    isSharedRemoteWorkspaceContext,
-    remoteWorkspaceAuthReady,
-    remoteAuthApiKeyFilter,
-    remoteAuthUserEmailFilter,
   ]);
 
   // Fallback polling only when SSE is disconnected
@@ -1707,14 +1714,36 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     [clearSearch, onConversationClick]
   );
 
-  const handleConversationClick = (
-    item: P1ChatConversationSummary,
-    context: RecentConversationContext
-  ) => {
-    if (onConversationClick) {
-      onConversationClick(item, context);
-    }
-  };
+  const handleConversationClick = React.useCallback(
+    (item: P1ChatConversationSummary, context: RecentConversationContext) => {
+      if (onConversationClick) {
+        onConversationClick(item, context);
+      }
+    },
+    [onConversationClick]
+  );
+  const handleConversationLinkClick = React.useCallback(
+    (
+      event: React.MouseEvent<HTMLAnchorElement | HTMLButtonElement>,
+      item: P1ChatConversationSummary,
+      context: RecentConversationContext
+    ) => {
+      if (context.disabled) {
+        event.preventDefault();
+        return;
+      }
+      const isAnchor = event.currentTarget.tagName.toLowerCase() === 'a';
+      if (
+        isAnchor &&
+        (event.metaKey || event.altKey || event.ctrlKey || event.shiftKey || event.button !== 0)
+      ) {
+        return;
+      }
+      event.preventDefault();
+      handleConversationClick(item, context);
+    },
+    [handleConversationClick]
+  );
 
   if (compact) {
     return (
@@ -1780,21 +1809,29 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                   tooltipParts.push(stripPastedTags(assistantPreviewText));
                 }
                 const tooltip = tooltipParts.join('\n');
+                const conversationHref = disabled
+                  ? undefined
+                  : getConversationHref?.(summary, context);
 
-                return (
-                  <button
-                    key={summary.id}
-                    data-testid="recent-conversation-row"
-                    onClick={() => handleConversationClick(summary, context)}
-                    className={`group flex w-full justify-center rounded-xl p-0.5 transition-all hover:bg-slate-900/50 ${
+                return React.createElement(
+                  conversationHref ? 'a' : 'button',
+                  {
+                    key: summary.id,
+                    'data-testid': 'recent-conversation-row',
+                    ...(conversationHref
+                      ? { href: conversationHref }
+                      : { type: 'button' as const, disabled }),
+                    onClick: (event: React.MouseEvent<HTMLAnchorElement | HTMLButtonElement>) =>
+                      handleConversationLinkClick(event, summary, context),
+                    className: `group flex w-full justify-center rounded-xl p-0.5 no-underline transition-all hover:bg-slate-900/50 ${
                       isSelectedConversation
                         ? 'bg-cyan-400/10 shadow-[0_0_18px_rgba(34,211,238,0.18)] ring-1 ring-cyan-300/25'
                         : ''
-                    } ${disabled ? 'cursor-not-allowed opacity-60 hover:bg-transparent' : ''}`}
-                    disabled={disabled}
-                    title={tooltip}
-                    aria-label={displayTitle}
-                  >
+                    } ${disabled ? 'cursor-not-allowed opacity-60 hover:bg-transparent' : ''}`,
+                    title: tooltip,
+                    'aria-label': displayTitle,
+                  },
+                  <>
                     <div
                       className={`relative h-9 w-9 overflow-hidden rounded-xl border bg-slate-900/70 shadow-[0_4px_14px_rgba(15,23,42,0.3)] ${
                         isSelectedConversation
@@ -1836,7 +1873,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                         <span className="absolute bottom-1 right-1 h-2.5 w-2.5 rounded-full border border-slate-950/80 bg-emerald-400 shadow-[0_0_8px_rgba(74,222,128,0.8)]" />
                       ) : null}
                     </div>
-                  </button>
+                  </>
                 );
               })}
               {isLoadingMoreHistory ? (
@@ -2070,19 +2107,27 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                 );
                 const toolExecutionCount = resolveToolExecutionCount(summary, sessionConversation);
                 const toolExecutionCountLabel = formatToolExecutionCount(toolExecutionCount);
+                const conversationHref = disabled
+                  ? undefined
+                  : getConversationHref?.(summary, context);
 
-                return (
-                  <button
-                    key={summary.id}
-                    data-testid="recent-conversation-row"
-                    onClick={() => handleConversationClick(summary, context)}
-                    className={`group relative w-full rounded-lg p-2 text-left transition-all hover:bg-slate-900/40 ${
+                return React.createElement(
+                  conversationHref ? 'a' : 'button',
+                  {
+                    key: summary.id,
+                    'data-testid': 'recent-conversation-row',
+                    ...(conversationHref
+                      ? { href: conversationHref }
+                      : { type: 'button' as const, disabled }),
+                    onClick: (event: React.MouseEvent<HTMLAnchorElement | HTMLButtonElement>) =>
+                      handleConversationLinkClick(event, summary, context),
+                    className: `group relative w-full rounded-lg p-2 text-left no-underline transition-all hover:bg-slate-900/40 ${
                       isSelectedConversation
                         ? 'bg-cyan-400/10 shadow-[0_0_22px_rgba(34,211,238,0.16)] ring-1 ring-cyan-300/20'
                         : ''
-                    } ${disabled ? 'opacity-60 cursor-not-allowed hover:bg-transparent' : ''}`}
-                    disabled={disabled}
-                  >
+                    } ${disabled ? 'opacity-60 cursor-not-allowed hover:bg-transparent' : ''}`,
+                  },
+                  <>
                     <div className="flex items-start gap-2">
                       <div className="min-w-0 flex-1 flex flex-col gap-1">
                         <div className="flex items-start gap-2">
@@ -2184,7 +2229,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                         </div>
                       ) : null}
                     </div>
-                  </button>
+                  </>
                 );
               })}
               {isLoadingMoreHistory ? (

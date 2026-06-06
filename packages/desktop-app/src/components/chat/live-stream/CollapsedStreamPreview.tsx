@@ -9,17 +9,20 @@ import {
   findBestMatchingLiveStreamAcrossSessions,
   getVisualFrames,
   hasUniqueStreamTargetTuple,
+  isTerminalStream,
   streamMatchesTargetTuple,
   useLiveStreamStore,
 } from '../../../stores/liveStreamStore';
 import { SecureImage, resolveSessionAssetSrc } from '../../shared/SecureMedia';
 import { ToolPillIcon } from '../shared/ToolPillIcon';
 import { isDesktopLiveStream } from './liveStreamSurfaceEligibility';
+import { TerminalStreamView } from './TerminalStreamView';
 import {
   getTerminalFrames,
   hasVisibleTerminalText,
   loadTerminalContent,
 } from './terminalLiveStreamUtils';
+import { useTerminalStream } from './useTerminalStream';
 
 interface CollapsedStreamPreviewProps {
   sessionId: string;
@@ -129,6 +132,34 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   }, [displayTerminalFramePath]);
 
   const displayEntry = liveEntry ?? previewEntry;
+  const displayTerminalEntry = displayEntry && isTerminalStream(displayEntry) ? displayEntry : null;
+  const liveTerminalSessionId = displayTerminalEntry?.sessionId ?? sessionId;
+  const liveTerminalStreamId = displayTerminalEntry?.streamId ?? streamId;
+  const liveTerminalSessionIdForPty =
+    displayTerminalEntry?.windowId ?? displayTerminalEntry?.streamId ?? streamId;
+  const liveTerminalAgentId = displayTerminalEntry?.agentId ?? previewEntry?.agentId ?? null;
+  const shouldUseLiveTerminalPreview = Boolean(
+    displayTerminalEntry &&
+      liveTerminalSessionId &&
+      liveTerminalStreamId &&
+      liveTerminalSessionIdForPty &&
+      liveTerminalAgentId
+  );
+  const liveTerminalPreview = useTerminalStream({
+    sessionId: liveTerminalSessionId,
+    streamId: liveTerminalStreamId,
+    terminalSessionId: liveTerminalSessionIdForPty,
+    agentId: liveTerminalAgentId,
+    metadata: { surface: 'collapsed-terminal-preview' },
+    enabled: shouldUseLiveTerminalPreview,
+    hideUserActionsFromAgent: true,
+  });
+  const liveTerminalPreviewContent = hasVisibleTerminalText(liveTerminalPreview.content)
+    ? capTerminalPreviewContent(liveTerminalPreview.content)
+    : '';
+  const shouldRenderTerminalPreview = Boolean(
+    displayTerminalEntry || (!displayFrameSrc && displayTerminalFramePath)
+  );
   if (!displayEntry && !displayFrameSrc && !displayTerminalFramePath) return null;
 
   const { appIcon } = displayEntry ?? {};
@@ -137,7 +168,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   const previewWidth = Math.ceil(INNER_WIDTH * scale);
   const previewHeight = Math.ceil(INNER_HEIGHT * scale);
 
-  if (!displayFrameSrc && !displayTerminalFramePath) {
+  if (!displayFrameSrc && !shouldRenderTerminalPreview && !shouldUseLiveTerminalPreview) {
     return null;
   }
 
@@ -172,7 +203,18 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
         } bg-slate-950`}
         style={{ width: previewWidth, height: previewHeight }}
       >
-        {displayFrameSrc ? (
+        {shouldRenderTerminalPreview || shouldUseLiveTerminalPreview ? (
+          <TerminalStreamView
+            content={liveTerminalPreviewContent || terminalContent || ''}
+            className="h-full w-full"
+            variant="compact"
+            showHeader={false}
+            autoScroll
+            disableScroll
+            streamId={previewEntry?.streamId ?? streamId}
+            autoFocusTerminal={false}
+          />
+        ) : displayFrameSrc ? (
           <SecureImage
             src={displayFrameSrc}
             assetId={displayFramePath ?? undefined}
@@ -180,11 +222,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
             draggable={false}
             className="h-full w-full object-contain"
           />
-        ) : (
-          <pre className="m-0 h-full w-full overflow-hidden whitespace-pre-wrap break-words px-2 py-2 text-left font-mono text-[10px] leading-snug text-slate-200">
-            {terminalContent ?? ''}
-          </pre>
-        )}
+        ) : null}
       </div>
     </button>
   );

@@ -7,6 +7,10 @@ import { X } from 'lucide-react';
 
 import type { ExecuteToolOptions, ToolExecutionResult } from '../../../hooks/useToolsAPI';
 import { isTerminalStream, useLiveStreamStore } from '../../../stores/liveStreamStore';
+import {
+  setPreferredRemoteChatSurface,
+  setPreferredRemoteChatTerminalSession,
+} from '../../../utils/remoteScopedNavigation';
 import { AnchoredDialog } from '../../AnchoredDialog';
 import {
   InteractiveTerminal,
@@ -32,6 +36,10 @@ type TerminalMirroringDialogProps = {
     options: ExecuteToolOptions<TToolId, TArgs>
   ) => Promise<ToolExecutionResult<InferToolOutput<TToolId, TArgs>>>;
   initialTerminalSession?: TerminalSessionDescriptor | null;
+  allowOpenChatButton?: boolean;
+  chatOpen?: boolean;
+  onOpenChat?: () => void;
+  onToggleChat?: () => void;
   onClose: () => void;
   useUniversalWindowedSizing: boolean;
 };
@@ -43,9 +51,53 @@ const terminalDescriptorKey = (descriptor: TerminalSessionDescriptor | null): st
   return [descriptor.sessionId, descriptor.streamId, descriptor.terminalSessionId ?? ''].join(':');
 };
 
-const formatTerminalLabel = (index: number, streamName?: string | null): string => {
+const GENERIC_TERMINAL_LABELS = new Set(['terminal', 'pty', 'shell']);
+
+const normalizeTerminalLabelCandidate = (streamName?: string | null): string | null => {
   const trimmed = streamName?.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (GENERIC_TERMINAL_LABELS.has(trimmed.toLowerCase())) {
+    return null;
+  }
+  return trimmed;
+};
+
+const formatTerminalLabel = (index: number, streamName?: string | null): string => {
+  const trimmed = normalizeTerminalLabelCandidate(streamName);
   return trimmed && trimmed.length > 0 ? trimmed : `Terminal ${index + 1}`;
+};
+
+const disambiguateTerminalLabels = (
+  sessions: TerminalSessionOption[]
+): TerminalSessionOption[] => {
+  const totalCounts = new Map<string, number>();
+  for (const session of sessions) {
+    const baseLabel = normalizeTerminalLabelCandidate(session.label);
+    if (!baseLabel) {
+      continue;
+    }
+    totalCounts.set(baseLabel, (totalCounts.get(baseLabel) ?? 0) + 1);
+  }
+
+  const seenCounts = new Map<string, number>();
+  return sessions.map((session, index) => {
+    const baseLabel = normalizeTerminalLabelCandidate(session.label);
+    if (!baseLabel) {
+      return {
+        ...session,
+        label: `Terminal ${index + 1}`,
+      };
+    }
+
+    const seen = (seenCounts.get(baseLabel) ?? 0) + 1;
+    seenCounts.set(baseLabel, seen);
+    return {
+      ...session,
+      label: totalCounts.get(baseLabel)! > 1 ? `${baseLabel} ${seen}` : baseLabel,
+    };
+  });
 };
 
 export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
@@ -60,6 +112,10 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
   showInfo,
   executeTool,
   initialTerminalSession = null,
+  allowOpenChatButton = false,
+  chatOpen = false,
+  onOpenChat,
+  onToggleChat,
   onClose,
   useUniversalWindowedSizing,
 }: TerminalMirroringDialogProps) {
@@ -86,27 +142,14 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
     setResolvedSessionId(initialTerminalSession?.sessionId ?? targetSessionId);
   }, [initialTerminalSession?.sessionId, targetSessionId]);
 
-  useEffect(() => {
-    terminalSessionRef.current = initialTerminalSession;
-    setSelectedTerminalSession(initialTerminalSession);
-    setTerminalLaunchKey(prev => prev + 1);
-    setTerminalStatus(null);
-  }, [
-    initialTerminalSession?.agentId,
-    initialTerminalSession?.sessionId,
-    initialTerminalSession?.streamId,
-    initialTerminalSession?.terminalSessionId,
-    targetSessionId,
-  ]);
-
   const terminalSessions = useMemo(() => {
     const descriptors: TerminalSessionOption[] = liveTerminalStreams
       .filter(isTerminalStream)
       .map(stream => ({
-        label: formatTerminalLabel(
-          0,
-          stream.windowName || stream.appName || stream.windowId || stream.streamId
-        ),
+        label:
+          normalizeTerminalLabelCandidate(stream.windowName) ??
+          normalizeTerminalLabelCandidate(stream.appName) ??
+          '',
         descriptor: {
           sessionId: stream.sessionId || terminalSessionTargetId || '',
           streamId: stream.streamId,
@@ -135,15 +178,14 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
         });
       }
     }
-    return Array.from(byKey.values())
-      .sort((a, b) => b.updatedAt - a.updatedAt)
-      .map((item, index) => ({
-        ...item,
-        label: formatTerminalLabel(index, item.label),
-      }));
+    return disambiguateTerminalLabels(
+      Array.from(byKey.values()).sort((a, b) => b.updatedAt - a.updatedAt)
+    );
   }, [agentId, liveTerminalStreams, selectedTerminalSession, terminalSessionTargetId]);
 
   const selectedTerminalSessionKey = terminalDescriptorKey(selectedTerminalSession);
+  const fallbackTerminalSession =
+    selectedTerminalSession ?? terminalSessions[0]?.descriptor ?? null;
   const selectedTerminalSelectionKey =
     selectedTerminalSessionKey ??
     terminalDescriptorKey(terminalSessions[0]?.descriptor ?? null) ??
@@ -155,10 +197,47 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
       setSelectedTerminalSession(descriptor);
       if (descriptor?.sessionId) {
         setResolvedSessionId(descriptor.sessionId);
+        setPreferredRemoteChatSurface(descriptor.sessionId, 'terminal');
+        setPreferredRemoteChatTerminalSession(descriptor.sessionId, descriptor);
       }
     },
     []
   );
+
+  useEffect(() => {
+    const incomingKey = terminalDescriptorKey(initialTerminalSession);
+    const currentKey = terminalDescriptorKey(terminalSessionRef.current);
+    if (incomingKey) {
+      if (incomingKey !== currentKey) {
+        handleTerminalSessionChange(initialTerminalSession);
+        setTerminalStatus(null);
+      }
+      return;
+    }
+
+    const currentSessionId = terminalSessionRef.current?.sessionId ?? null;
+    if (targetSessionId && currentSessionId && currentSessionId !== targetSessionId) {
+      terminalSessionRef.current = null;
+      setSelectedTerminalSession(null);
+      setTerminalLaunchKey(prev => prev + 1);
+      setTerminalStatus(null);
+    }
+  }, [
+    handleTerminalSessionChange,
+    initialTerminalSession,
+    initialTerminalSession?.agentId,
+    initialTerminalSession?.sessionId,
+    initialTerminalSession?.streamId,
+    initialTerminalSession?.terminalSessionId,
+    targetSessionId,
+  ]);
+
+  useEffect(() => {
+    if (selectedTerminalSession || terminalSessionRef.current || !fallbackTerminalSession) {
+      return;
+    }
+    handleTerminalSessionChange(fallbackTerminalSession);
+  }, [fallbackTerminalSession, handleTerminalSessionChange, selectedTerminalSession]);
 
   const handleTerminalSessionKeyChange = useCallback(
     (value: string) => {
@@ -182,10 +261,15 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
   const dialogTitle = useMemo(() => {
     return t('chat.terminalMirroring.terminal');
   }, [t]);
+  const handleToggleChat = onToggleChat ?? (allowOpenChatButton ? onOpenChat : undefined);
 
   const launchTerminal = useCallback(async () => {
     if (terminalSessionRef.current) {
       return terminalSessionRef.current;
+    }
+    if (fallbackTerminalSession) {
+      handleTerminalSessionChange(fallbackTerminalSession);
+      return fallbackTerminalSession;
     }
     const sessionId = resolvedSessionId ?? (ensureSessionId ? await ensureSessionId() : null);
     if (!sessionId) {
@@ -243,6 +327,7 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
     allowSessionActions,
     ensureSessionId,
     executeTool,
+    fallbackTerminalSession,
     handleTerminalSessionChange,
     resolvedSessionId,
     t,
@@ -276,6 +361,8 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
       selectedKey={selectedTerminalSelectionKey}
       getSessionKey={getTerminalSessionKey}
       onSelectSession={handleTerminalSessionKeyChange}
+      chatOpen={chatOpen}
+      onToggleChat={handleToggleChat}
       compact
     />
   );
@@ -283,13 +370,13 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
   if (embedded) {
     return (
       <div className="h-full min-h-0 w-full overflow-hidden bg-slate-950">
-        <div className="flex h-full min-h-0 flex-col pt-[max(env(safe-area-inset-top),0.75rem)]">
+        <div className="flex h-full min-h-0 flex-col">
           {terminalHeader}
           <InteractiveTerminal
             key={`remote-terminal-${terminalLaunchKey}`}
             className="min-h-0 flex-1"
             launchTerminal={launchTerminal}
-            selectedSession={selectedTerminalSession}
+            selectedSession={fallbackTerminalSession}
             onSessionChange={handleTerminalSessionChange}
             autoLaunch
             title={dialogTitle}
@@ -299,6 +386,9 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
             showWrapper={false}
             showKeyboardPanel
             keyboardPanelPlacement="footer"
+            showOpenChatButton={allowOpenChatButton}
+            onOpenChat={onOpenChat}
+            mobileEmbedMode
             metadata={{
               surface: 'remote-device-terminal',
               userInitiated: true,
@@ -358,13 +448,13 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
           >
             <X className="h-4 w-4" />
           </button>
-          <div className="flex h-full min-h-0 flex-col pt-[max(env(safe-area-inset-top),0.75rem)]">
+          <div className="flex h-full min-h-0 flex-col">
             {terminalHeader}
             <InteractiveTerminal
               key={`remote-terminal-${terminalLaunchKey}`}
               className="min-h-0 flex-1"
               launchTerminal={launchTerminal}
-              selectedSession={selectedTerminalSession}
+              selectedSession={fallbackTerminalSession}
               onSessionChange={handleTerminalSessionChange}
               autoLaunch
               title={dialogTitle}
@@ -374,6 +464,8 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
               showWrapper={false}
               showKeyboardPanel
               keyboardPanelPlacement="footer"
+              showOpenChatButton={allowOpenChatButton}
+              onOpenChat={onOpenChat}
               metadata={{
                 surface: 'remote-device-terminal',
                 userInitiated: true,

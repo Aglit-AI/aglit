@@ -304,7 +304,7 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
             chunkRevision={terminalState.lastChunkRevision}
             className={
               mobileEmbedMode && inline && !showWrapper
-                ? 'h-full flex-grow px-[max(env(safe-area-inset-left),0.75rem)] pr-[max(env(safe-area-inset-right),0.75rem)]'
+                ? 'h-full flex-grow px-[max(env(safe-area-inset-left),0.75rem)] pb-[env(safe-area-inset-bottom)] pr-[max(env(safe-area-inset-right),0.75rem)]'
                 : inline && !showWrapper
                   ? 'h-full flex-grow'
                   : inline
@@ -344,7 +344,7 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
         <div
           className={
             mobileEmbedMode
-              ? 'flex-none border-t border-slate-800/60 bg-slate-950/90 px-[max(env(safe-area-inset-left),0.75rem)] py-3 pr-[max(env(safe-area-inset-right),0.75rem)]'
+              ? 'flex-none border-t border-slate-800/60 bg-slate-950/90 px-[max(env(safe-area-inset-left),0.75rem)] pb-[max(env(safe-area-inset-bottom),0.75rem)] pt-3 pr-[max(env(safe-area-inset-right),0.75rem)]'
               : 'flex-none border-t border-slate-800/60 bg-slate-950/90 px-3 py-3'
           }
         >

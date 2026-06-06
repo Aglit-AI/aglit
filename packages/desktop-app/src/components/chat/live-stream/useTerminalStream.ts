@@ -6,14 +6,7 @@ import {
   getApiUrl,
   getRemoteDeviceId,
   getRemoteWorkspaceIdFromLocation,
-  getPublicChatAuthSessionId,
-  getPublicRuntimeApiKey,
-  getPublicChatSessionOwnerToken,
-  getRemoteSessionClientId,
-  getRemoteSessionToken,
-  getRemoteUserAuthHeaders,
   isRemoteChatPagePath,
-  isRemoteUserChat,
 } from '../../../config/api';
 import { runtimeAPI, type RuntimeEncryptedPayloadEnvelope } from '../../../api/runtime-api';
 import { buildRemoteWorkspaceAuthQuery } from '../../../utils/remoteWorkspaceAuthParams';
@@ -346,9 +339,10 @@ export function useTerminalStream({
       }
 
       // Build SSE URL
-      const baseUrl = getApiUrl(
-        `/terminal/sessions/${encodeURIComponent(resolvedTerminalSessionId)}/stream`
-      );
+      const terminalStreamPath = `/terminal/sessions/${encodeURIComponent(
+        resolvedTerminalSessionId
+      )}/stream`;
+      const baseUrl = getApiUrl(terminalStreamPath);
       const query = new URLSearchParams();
       const remoteTerminalQuery = buildRemoteTerminalQuery(sessionId, resolvedAgentId);
       for (const [key, value] of Object.entries(remoteTerminalQuery)) {
@@ -372,69 +366,34 @@ export function useTerminalStream({
 
       const connect = async () => {
         try {
-          const headers: Record<string, string> = {
-            Accept: 'text/event-stream',
-            ...getRemoteUserAuthHeaders(),
-          };
-          if (isPublicRemoteTerminalSurface()) {
-            const publicRuntimeApiKey = getPublicRuntimeApiKey();
-            if (publicRuntimeApiKey && !getPublicChatAuthSessionId() && !headers['x-api-key']) {
-              headers['x-api-key'] = publicRuntimeApiKey;
-            }
-            const ownerToken = getPublicChatSessionOwnerToken(sessionId);
-            if (ownerToken && !headers['x-aglit-session-owner']) {
-              headers['x-aglit-session-owner'] = ownerToken;
-            }
-          }
-          const remoteSessionToken = getRemoteSessionToken();
-          if (remoteSessionToken) {
-            headers['X-Aglit-Remote-Session'] = remoteSessionToken;
-          }
-          const shouldSign = isRemoteUserChat();
-          const clientInstanceId = getRemoteSessionClientId();
-          if (clientInstanceId) {
-            headers['X-Aglit-Client-Instance'] = clientInstanceId;
-          }
-          let requestBody: unknown = {};
-          if (shouldSign) {
-            try {
-              requestBody = await runtimeAPI.encryptSecurityPayload({});
-              const signingHeaders = await runtimeAPI.getSecuritySigningHeaders(requestBody);
-              if (signingHeaders) {
-                headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
-                headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
-              }
-              headers['X-Aglit-Encrypted'] = '1';
-            } catch (signingError) {
-              console.warn(
-                '[useTerminalStream] Failed to prepare signed SSE request:',
-                signingError
-              );
-              if (typeof window !== 'undefined') {
-                window.dispatchEvent(
-                  new CustomEvent('remoteSessionAuthRequired', {
-                    detail: { source: 'terminal-stream', reason: 'request_encryption_failed' },
-                  })
-                );
-              }
-              throw signingError instanceof Error
-                ? signingError
-                : new Error('Failed to prepare terminal stream request');
-            }
-          }
-          headers['Content-Type'] = 'application/json';
+          const pathWithQuery =
+            query.size > 0 ? `${terminalStreamPath}?${query.toString()}` : terminalStreamPath;
+          const shouldUseRuntimeRawStream = runtimeAPI.getContext() === 'remote';
+          const response = shouldUseRuntimeRawStream
+            ? await runtimeAPI.fetchRaw(
+                'POST',
+                pathWithQuery,
+                {},
+                {
+                  sessionId,
+                  headers: { Accept: 'text/event-stream' },
+                  signal: controller.signal,
+                }
+              )
+            : await fetch(url, {
+                method: 'POST',
+                headers: {
+                  Accept: 'text/event-stream',
+                  'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({}),
+                credentials: 'include',
+                signal: controller.signal,
+              });
 
-          const remoteSessionAesKeyBase64 = shouldSign
+          const remoteSessionAesKeyBase64 = shouldUseRuntimeRawStream
             ? await runtimeAPI.tryGetSecurityDerivedAesKeyBase64()
             : null;
-
-          const response = await fetch(url, {
-            method: 'POST',
-            headers,
-            body: JSON.stringify(requestBody),
-            credentials: 'include',
-            signal: controller.signal,
-          });
 
           if (!response.ok || !response.body) {
             if (response.status === 404) {

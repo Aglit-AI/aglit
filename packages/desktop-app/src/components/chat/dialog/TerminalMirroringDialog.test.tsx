@@ -1,7 +1,10 @@
 import { describe, expect, it, jest } from '@jest/globals';
-import { act, render, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, waitFor } from '@testing-library/react';
 
+import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { TerminalMirroringDialog } from './TerminalMirroringDialog';
+
+let mockInteractiveTerminalMounts = 0;
 
 jest.mock('@/i18n', () => ({
   useTypedTranslation: () => ({
@@ -19,6 +22,11 @@ jest.mock('@/i18n', () => ({
   }),
 }));
 
+jest.mock('../../../utils/remoteScopedNavigation', () => ({
+  setPreferredRemoteChatSurface: jest.fn(),
+  setPreferredRemoteChatTerminalSession: jest.fn(),
+}));
+
 jest.mock('../../terminal/InteractiveTerminal', () => ({
   InteractiveTerminal: ({
     keyboardPanelPlacement,
@@ -34,6 +42,9 @@ jest.mock('../../terminal/InteractiveTerminal', () => ({
     showKeyboardPanel?: boolean;
   }) => {
     const { useEffect } = jest.requireActual<typeof import('react')>('react');
+    useEffect(() => {
+      mockInteractiveTerminalMounts += 1;
+    }, []);
     useEffect(() => {
       let mounted = true;
       void launchTerminal().then(() => {
@@ -68,6 +79,11 @@ const baseProps = {
 };
 
 describe('TerminalMirroringDialog', () => {
+  beforeEach(() => {
+    mockInteractiveTerminalMounts = 0;
+    useLiveStreamStore.getState().clearAll();
+  });
+
   it('lets workspace-scoped remote terminal launches resolve the workspace agent on the backend', async () => {
     const executeTool = jest.fn<any>().mockResolvedValue({
       success: true,
@@ -159,5 +175,187 @@ describe('TerminalMirroringDialog', () => {
     expect(JSON.parse(terminal.getAttribute('data-metadata') ?? '{}')).toEqual(
       expect.objectContaining({ surface: 'remote-device-terminal', agentId: 'root-agent' })
     );
+  });
+
+  it('keeps the terminal mounted when the remote surface chat toggle changes', async () => {
+    const executeTool = jest.fn<any>();
+    const terminalSession = {
+      sessionId: 'chat-session-4',
+      streamId: 'terminal-4',
+      terminalSessionId: 'terminal-4',
+      agentId: 'root-agent',
+    };
+
+    let rendered: ReturnType<typeof render> | null = null;
+    await act(async () => {
+      rendered = render(
+        <TerminalMirroringDialog
+          {...baseProps}
+          targetSessionId="chat-session-4"
+          agentId="root-agent"
+          workspaceId={null}
+          executeTool={executeTool}
+          allowOpenChatButton
+          chatOpen={false}
+          onToggleChat={() => {}}
+          initialTerminalSession={terminalSession}
+        />
+      );
+    });
+
+    expect(mockInteractiveTerminalMounts).toBe(1);
+    expect(executeTool).not.toHaveBeenCalled();
+
+    await act(async () => {
+      rendered!.rerender(
+        <TerminalMirroringDialog
+          {...baseProps}
+          targetSessionId="chat-session-4"
+          agentId="root-agent"
+          workspaceId={null}
+          executeTool={executeTool}
+          allowOpenChatButton={false}
+          chatOpen
+          onToggleChat={() => {}}
+          initialTerminalSession={terminalSession}
+        />
+      );
+    });
+
+    expect(mockInteractiveTerminalMounts).toBe(1);
+    expect(executeTool).not.toHaveBeenCalled();
+  });
+
+  it('switches active PTY sessions without remounting or reopening the terminal', async () => {
+    const executeTool = jest.fn<any>();
+    const terminalSessionA = {
+      sessionId: 'chat-session-6',
+      streamId: 'terminal-stream-a',
+      terminalSessionId: 'terminal-window-a',
+      agentId: 'root-agent',
+    };
+    const terminalSessionB = {
+      sessionId: 'chat-session-6',
+      streamId: 'terminal-stream-b',
+      terminalSessionId: 'terminal-window-b',
+      agentId: 'root-agent',
+    };
+
+    for (const [descriptor, updatedAt] of [
+      [terminalSessionA, 100],
+      [terminalSessionB, 200],
+    ] as const) {
+      useLiveStreamStore.getState().updateStream(
+        descriptor.sessionId,
+        {
+          streamId: descriptor.streamId,
+          appId: 'terminal',
+          appName: 'Terminal',
+          windowId: descriptor.terminalSessionId,
+          windowName: 'Terminal',
+          status: 'running',
+          timestamp: updatedAt,
+          createdAt: updatedAt,
+          updatedAt,
+          sessionId: descriptor.sessionId,
+          agentId: descriptor.agentId,
+          annotations: [],
+          frames: [],
+        } as any,
+        'root-agent'
+      );
+    }
+
+    let rendered: ReturnType<typeof render> | null = null;
+    await act(async () => {
+      rendered = render(
+        <TerminalMirroringDialog
+          {...baseProps}
+          targetSessionId="chat-session-6"
+          agentId="root-agent"
+          workspaceId={null}
+          executeTool={executeTool}
+          initialTerminalSession={terminalSessionA}
+        />
+      );
+    });
+
+    const select = rendered!.container.querySelector<HTMLSelectElement>(
+      '#remote-terminal-session-select'
+    );
+    expect(select).not.toBeNull();
+    expect(mockInteractiveTerminalMounts).toBe(1);
+    expect(executeTool).not.toHaveBeenCalled();
+
+    await act(async () => {
+      fireEvent.change(select!, {
+        target: { value: 'chat-session-6:terminal-stream-b:terminal-window-b' },
+      });
+    });
+
+    expect(select!.value).toBe('chat-session-6:terminal-stream-b:terminal-window-b');
+    expect(mockInteractiveTerminalMounts).toBe(1);
+    expect(executeTool).not.toHaveBeenCalled();
+  });
+
+  it('renders unique fallback labels for multiple active PTY sessions', async () => {
+    useLiveStreamStore.getState().updateStream(
+      'chat-session-5',
+      {
+        streamId: 'terminal-stream-a',
+        appId: 'terminal',
+        appName: 'Terminal',
+        windowId: 'terminal-window-a',
+        windowName: 'Terminal',
+        status: 'running',
+        timestamp: 100,
+        createdAt: 100,
+        updatedAt: 100,
+        sessionId: 'chat-session-5',
+        agentId: 'root-agent',
+        annotations: [],
+        frames: [],
+      } as any,
+      'root-agent'
+    );
+    useLiveStreamStore.getState().updateStream(
+      'chat-session-5',
+      {
+        streamId: 'terminal-stream-b',
+        appId: 'terminal',
+        appName: 'Terminal',
+        windowId: 'terminal-window-b',
+        windowName: 'Terminal',
+        status: 'running',
+        timestamp: 200,
+        createdAt: 200,
+        updatedAt: 200,
+        sessionId: 'chat-session-5',
+        agentId: 'root-agent',
+        annotations: [],
+        frames: [],
+      } as any,
+      'root-agent'
+    );
+
+    let rendered: ReturnType<typeof render> | null = null;
+    await act(async () => {
+      rendered = render(
+        <TerminalMirroringDialog
+          {...baseProps}
+          targetSessionId="chat-session-5"
+          agentId="root-agent"
+          workspaceId={null}
+          executeTool={jest.fn<any>()}
+        />
+      );
+    });
+
+    const options = Array.from(
+      rendered!.container.querySelectorAll<HTMLSelectElement>(
+        '#remote-terminal-session-select option'
+      )
+    ).map(option => option.textContent);
+    expect(options).toEqual(['Terminal 1 - Running', 'Terminal 2 - Running']);
   });
 });

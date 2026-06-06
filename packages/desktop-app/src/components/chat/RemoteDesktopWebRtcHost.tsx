@@ -2267,6 +2267,11 @@ export function RemoteDesktopWebRtcHostProvider({
         return;
       }
       emptyDiscoveryPollCountRef.current = 0;
+      void startHostForRequest(data).then(handled => {
+        if (handled) {
+          seenPendingSessionIdsRef.current.add(data.webrtcSessionId);
+        }
+      });
       requestPendingSessionPolling();
     };
 
@@ -2301,6 +2306,11 @@ export function RemoteDesktopWebRtcHostProvider({
         return;
       }
       emptyDiscoveryPollCountRef.current = 0;
+      void startHostForRequest(data).then(handled => {
+        if (handled) {
+          seenPendingSessionIdsRef.current.add(data.webrtcSessionId);
+        }
+      });
       requestPendingSessionPolling();
     };
 

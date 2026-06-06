@@ -6,6 +6,7 @@ import { CollapsedStreamPreview } from './CollapsedStreamPreview';
 let mockLiveStreamState: {
   streams: Record<string, Record<string, LiveStream>>;
 } = { streams: {} };
+let mockTerminalStreamContent = '';
 
 jest.mock('../../../stores/liveStreamStore', () => ({
   useLiveStreamStore: (
@@ -16,7 +17,19 @@ jest.mock('../../../stores/liveStreamStore', () => ({
   getVisualFrames: (entry: LiveStream) =>
     (entry.frames ?? []).filter(frame => frame?.type === 'visual'),
   hasUniqueStreamTargetTuple: () => false,
+  isTerminalStream: (entry: LiveStream) => entry.appId === 'terminal',
   streamMatchesTargetTuple: () => false,
+}));
+
+jest.mock('./useTerminalStream', () => ({
+  useTerminalStream: () => ({
+    content: mockTerminalStreamContent,
+    status: 'running',
+    lastChunk: null,
+    lastChunkRevision: 0,
+    sendInput: jest.fn(),
+    resize: jest.fn(),
+  }),
 }));
 
 jest.mock('../../shared/SecureMedia', () => ({
@@ -24,6 +37,23 @@ jest.mock('../../shared/SecureMedia', () => ({
     <img alt="" data-testid="collapsed-preview-frame" src={src} className={className} />
   ),
   resolveSessionAssetSrc: (paths: string[]) => paths[0],
+}));
+
+jest.mock('./TerminalStreamView', () => ({
+  TerminalStreamView: ({
+    autoFocusTerminal,
+    content,
+  }: {
+    autoFocusTerminal?: boolean;
+    content: string;
+  }) => (
+    <div
+      data-auto-focus-terminal={autoFocusTerminal === false ? 'false' : 'true'}
+      data-testid="collapsed-terminal-pty"
+    >
+      {content}
+    </div>
+  ),
 }));
 
 jest.mock('../shared/ToolPillIcon', () => ({
@@ -69,8 +99,38 @@ const buildMeridianStream = (): LiveStream =>
     ],
   }) as LiveStream;
 
+const buildTerminalStreamWithVisualFrame = (): LiveStream =>
+  ({
+    streamId: 'terminal-stream',
+    appId: 'terminal',
+    appName: 'Terminal',
+    appIcon: null,
+    windowId: 'pty-1',
+    windowName: 'Terminal',
+    status: 'running',
+    timestamp: 100,
+    createdAt: 100,
+    updatedAt: 100,
+    sessionId: 'session-1',
+    agentId: 'agent-1',
+    annotations: [],
+    frames: [
+      {
+        type: 'visual',
+        path: '/frames/terminal-screenshot.png',
+        timestamp: 100,
+      },
+      {
+        type: 'terminal',
+        path: '/frames/terminal-output.txt',
+        timestamp: 101,
+      },
+    ],
+  }) as LiveStream;
+
 describe('CollapsedStreamPreview', () => {
   beforeEach(() => {
+    mockTerminalStreamContent = '';
     mockLiveStreamState = {
       streams: {
         'session-1': {
@@ -113,6 +173,31 @@ describe('CollapsedStreamPreview', () => {
     expect(emphasizedIcon.className).toContain('w-full');
     expect(emphasizedIconBox?.style.width).toBe('14px');
     expect(emphasizedIconBox?.style.height).toBe('14px');
+  });
+
+  it('uses the PTY renderer for terminal previews even when a visual frame exists', () => {
+    mockTerminalStreamContent = 'live pty output';
+    mockLiveStreamState = {
+      streams: {
+        'session-1': {
+          'terminal-stream': buildTerminalStreamWithVisualFrame(),
+        },
+      },
+    };
+
+    const { queryByTestId, getByTestId } = render(
+      <CollapsedStreamPreview
+        sessionId="session-1"
+        streamId="terminal-stream"
+        onExpand={() => {}}
+      />
+    );
+
+    expect(queryByTestId('collapsed-preview-frame')).toBeNull();
+    expect(getByTestId('collapsed-terminal-pty').textContent).toBe('live pty output');
+    expect(getByTestId('collapsed-terminal-pty').getAttribute('data-auto-focus-terminal')).toBe(
+      'false'
+    );
   });
 });
 

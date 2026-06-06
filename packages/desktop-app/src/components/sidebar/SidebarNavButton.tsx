@@ -10,22 +10,27 @@ interface SidebarNavButtonProps {
   icon: SidebarIcon;
   label?: React.ReactNode;
   title?: string;
+  href?: string;
   active?: boolean;
   nested?: boolean;
-  onClick?: () => void;
+  onClick?: (event: React.MouseEvent<HTMLElement>) => void;
   trailing?: React.ReactNode;
   badge?: React.ReactNode;
   className?: string;
 }
 
 const baseClassNames =
-  'group relative w-full flex items-center rounded-2xl font-semibold tracking-tight transition-all duration-300';
+  'group relative w-full flex items-center rounded-2xl font-semibold tracking-tight transition-all duration-300 no-underline';
+
+const isModifiedClick = (event: React.MouseEvent<HTMLElement>): boolean =>
+  event.metaKey || event.altKey || event.ctrlKey || event.shiftKey || event.button !== 0;
 
 export const SidebarNavButton = memo(function SidebarNavButton({
   collapsed,
   icon: Icon,
   label,
   title,
+  href,
   active = false,
   nested = false,
   onClick,
@@ -50,8 +55,8 @@ export const SidebarNavButton = memo(function SidebarNavButton({
     .join(' ');
 
   const iconSize = nested ? 14 : 16;
-  return (
-    <button className={classes} title={title} onClick={onClick}>
+  const content = (
+    <>
       <span className="relative">
         <Icon size={iconSize} className="transition-transform duration-300 group-hover:scale-110" />
         {badge}
@@ -62,6 +67,31 @@ export const SidebarNavButton = memo(function SidebarNavButton({
           {trailing}
         </>
       )}
+    </>
+  );
+
+  if (href) {
+    return (
+      <a
+        className={classes}
+        title={title}
+        href={href}
+        onClick={event => {
+          if (!onClick || isModifiedClick(event)) {
+            return;
+          }
+          event.preventDefault();
+          onClick(event);
+        }}
+      >
+        {content}
+      </a>
+    );
+  }
+
+  return (
+    <button className={classes} title={title} onClick={onClick}>
+      {content}
     </button>
   );
 });

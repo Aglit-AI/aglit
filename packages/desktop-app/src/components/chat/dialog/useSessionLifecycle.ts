@@ -474,6 +474,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
         existingConversation?.agentId ||
         currentSession?.agentId ||
         initialSession?.agentId ||
+        sessionContextRef.current[targetSessionId]?.agentId ||
         resolvedAgent?.id ||
         agentId;
       if (!targetAgentId) {
@@ -779,8 +780,10 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
             agentId,
             provider: sessionProvider,
             ...(sessionModel ? { model: sessionModel } : {}),
+            ...(workspaceId ? { workspaceId } : {}),
             ...(normalizedSessionContext ? { context: normalizedSessionContext } : {}),
             userInitiated: true,
+            remotelyInitiated: true,
           },
         });
       } else {
@@ -871,6 +874,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
     hydrateSessionLiveStreams,
     initialSession?.id,
     normalizedSessionContext,
+    workspaceId,
     resolvedAgent?.name,
     resolvedAgent?.providerSettings?.chatModel,
     resolvedAgent?.providerSettings?.chatProvider,

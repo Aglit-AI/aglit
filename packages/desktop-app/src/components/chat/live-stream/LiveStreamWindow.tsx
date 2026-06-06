@@ -72,6 +72,7 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
   onOpenStream,
   availableVisualStreams,
   allowOpenChatButton,
+  onOpenChat,
 }: LiveStreamWindowProps) {
   const liveTargetEvent = useLiveStreamStore(
     useCallback(
@@ -226,6 +227,8 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
           borderless={borderless}
           onOpenStream={onOpenStream}
           availableVisualStreams={availableVisualStreams}
+          allowOpenChatButton={allowOpenChatButton}
+          onOpenChat={onOpenChat}
         />
       );
 
@@ -322,6 +325,7 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
           onOpenStream={onOpenStream}
           availableVisualStreams={availableVisualStreams}
           allowOpenChatButton={allowOpenChatButton}
+          onOpenChat={onOpenChat}
         />
       ) : (
         <VisualLiveStreamWindow
@@ -343,6 +347,8 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
           borderless={borderless}
           onOpenStream={onOpenStream}
           availableVisualStreams={availableVisualStreams}
+          allowOpenChatButton={allowOpenChatButton}
+          onOpenChat={onOpenChat}
         />
       );
   }

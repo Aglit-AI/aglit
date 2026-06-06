@@ -9,6 +9,7 @@ import {
 import React, { memo } from 'react';
 
 import {
+  buildRemoteBrowserRoutePath,
   P1ChatConversationSummary,
   Provider,
   SessionConversation,
@@ -40,6 +41,12 @@ import {
 } from 'lucide-react';
 
 import { typedApi } from '../api/desktop-api';
+import {
+  buildCanonicalRemoteDevicePath,
+  buildCanonicalRemoteDeviceViewPath,
+  buildRemoteAccessViewPath,
+  buildRemoteChatPath,
+} from '../config/api';
 import { matchRemoteRoute } from '../config/remote-route-paths';
 import { p1_chatTools } from '../generated/tool-client';
 import { useAuth } from '../hooks/useAuth';
@@ -82,6 +89,55 @@ interface SidebarProps {
   canAccessRemoteSessionsPage?: boolean;
 }
 
+const buildLocalSidebarHref = (view: View): string | undefined => {
+  switch (view) {
+    case 'new-chat':
+      return '/home';
+    case 'home':
+      return '/home';
+    case 'aglits':
+      return '/aglits';
+    case 'agents':
+      return '/agents';
+    case 'tasks':
+      return '/tasks';
+    case 'tools-builtin':
+      return '/tools/browser';
+    case 'tools-custom':
+      return '/tools/shell';
+    case 'tools-mcp':
+      return '/tools/mcps';
+    case 'skills':
+      return '/skills';
+    case 'security-sessions':
+      return '/security/sessions';
+    case 'devices':
+      return '/security/devices';
+    case 'devices-tv':
+      return '/security/devices/tv';
+    case 'devices-printers':
+      return '/security/devices/printers';
+    case 'devices-smart-home':
+      return '/security/devices/smart-home';
+    case 'apps':
+      return '/apps';
+    case 'browser':
+      return '/browser';
+    case 'container':
+      return '/containers';
+    case 'computer':
+      return '/computer';
+    case 'terminal':
+      return '/terminal';
+    case 'chat':
+      return '/chat';
+    case 'settings':
+      return '/settings';
+    default:
+      return undefined;
+  }
+};
+
 export const Sidebar = memo(function Sidebar({
   onNavigate,
   currentView = 'new-chat',
@@ -109,6 +165,8 @@ export const Sidebar = memo(function Sidebar({
   const remoteResolvedAgentId = useRemoteScopeStore(
     state => state.activeContext?.resolvedAgentId ?? null
   );
+  const remoteRouteDeviceId = useRemoteRouteStore(state => state.deviceId);
+  const remoteRouteWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
   const remoteRouteAgentId = useRemoteRouteStore(state => state.agentId);
   const sidebarRecentAgentId = remoteScoped
     ? remoteResolvedAgentId || remoteRouteAgentId || null
@@ -338,6 +396,85 @@ export const Sidebar = memo(function Sidebar({
   const handleOpenWorkspacePage = React.useCallback(() => {
     onNavigate?.('aglits');
   }, [onNavigate]);
+  const buildRemoteSidebarHref = React.useCallback(
+    (view: View, sessionId?: string | null): string | undefined => {
+      if (!remoteScoped || !remoteRouteDeviceId) {
+        return undefined;
+      }
+
+      if (remoteRouteWorkspaceId) {
+        if (view === 'chat' && sessionId?.trim()) {
+          return buildRemoteAccessViewPath(remoteRouteDeviceId, remoteRouteWorkspaceId, {
+            page: 'chat',
+            sessionId: sessionId.trim(),
+          });
+        }
+        if (view === 'home') {
+          return buildRemoteAccessViewPath(remoteRouteDeviceId, remoteRouteWorkspaceId, {
+            page: 'home',
+          });
+        }
+        if (view === 'computer') {
+          return buildRemoteAccessViewPath(remoteRouteDeviceId, remoteRouteWorkspaceId, {
+            page: 'computer',
+          });
+        }
+        if (view === 'terminal' || view === 'container') {
+          return buildRemoteAccessViewPath(remoteRouteDeviceId, remoteRouteWorkspaceId, {
+            page: 'terminal',
+          });
+        }
+        if (view === 'new-chat') {
+          return buildRemoteAccessViewPath(remoteRouteDeviceId, remoteRouteWorkspaceId, {
+            page: 'new-chat',
+          });
+        }
+        return undefined;
+      }
+
+      if (view === 'home') {
+        return buildCanonicalRemoteDevicePath(remoteRouteDeviceId);
+      }
+      if (view === 'computer') {
+        return buildCanonicalRemoteDeviceViewPath(remoteRouteDeviceId, 'computer');
+      }
+      if (view === 'terminal' || view === 'container') {
+        return buildCanonicalRemoteDeviceViewPath(remoteRouteDeviceId, 'terminal');
+      }
+      if (view === 'chat' && sessionId?.trim()) {
+        return buildRemoteBrowserRoutePath('deviceChatSession', {
+          deviceId: remoteRouteDeviceId,
+          sessionId: sessionId.trim(),
+        });
+      }
+      if (view === 'new-chat' || view === 'chat') {
+        return buildRemoteChatPath(remoteRouteDeviceId);
+      }
+      return undefined;
+    },
+    [remoteRouteDeviceId, remoteRouteWorkspaceId, remoteScoped]
+  );
+  const buildPrimaryItemHref = React.useCallback(
+    (item: { key: string; view: View }): string | undefined => {
+      return buildRemoteSidebarHref(item.view) ?? buildLocalSidebarHref(item.view);
+    },
+    [buildRemoteSidebarHref]
+  );
+  const handlePrimaryItemActivate = React.useCallback(
+    (item: { view: View; onClick?: () => void }) => {
+      if (item.onClick) {
+        item.onClick();
+        return;
+      }
+      onNavigate?.(item.view);
+    },
+    [onNavigate]
+  );
+  const getRecentConversationHref = React.useCallback(
+    (summary: P1ChatConversationSummary) =>
+      buildRemoteSidebarHref('chat', summary.id?.trim() || null),
+    [buildRemoteSidebarHref]
+  );
   const handleRecentConversationClick = React.useCallback(
     async (summary: P1ChatConversationSummary, context: RecentConversationContext) => {
       console.log('[Sidebar] onConversationClick:', summary.id, summary.title);
@@ -347,6 +484,58 @@ export const Sidebar = memo(function Sidebar({
       const resolvedAgent =
         agents.find(entry => entry.id === agentId) ?? findManagedAgentByIdentity(agents, agentId);
       const resolvedAgentName = resolvedAgent?.name?.trim() || summary.agentName?.trim() || agentId;
+      const openFallbackConversation = async () => {
+        const sanitizedTitle =
+          stripPastedTags(summary.title || t('common.sidebar.activeSession')).trim() ||
+          t('common.sidebar.activeSession');
+        const resolveSummaryDate = (value: unknown, fallback: Date): Date => {
+          const parsed = new Date(value as string | number | Date);
+          return Number.isNaN(parsed.getTime()) ? fallback : parsed;
+        };
+        const lastActivity = resolveSummaryDate(summary.lastActivity, new Date());
+        const summaryContext =
+          summary.sessionContext && typeof summary.sessionContext === 'object'
+            ? { ...(summary.sessionContext as Record<string, unknown>) }
+            : {};
+        const startTime = resolveSummaryDate(
+          (summary as { startTime?: unknown }).startTime ?? summaryContext.startTime,
+          lastActivity
+        );
+        const providerSettings =
+          summaryContext.providerSettings && typeof summaryContext.providerSettings === 'object'
+            ? (summaryContext.providerSettings as Record<string, unknown>)
+            : {};
+        await openChatDialog(
+          {
+            id: sessionId,
+            agentId,
+            agentName: resolvedAgentName,
+            sessionPath: '',
+            startTime,
+            lastActivity,
+            title: sanitizedTitle,
+            messages: [],
+            toolExecutions: [],
+            sessionContext: {
+              ...summaryContext,
+              providerSettings: {
+                ...providerSettings,
+                chatProvider: providerSettings.chatProvider ?? fallbackProvider,
+                chatModel: providerSettings.chatModel ?? null,
+                visionProvider: providerSettings.visionProvider ?? fallbackProvider,
+                visionModel: providerSettings.visionModel ?? null,
+              },
+            } as any,
+          },
+          fallbackProvider,
+          savedModel,
+          agentId,
+          {
+            agentName: resolvedAgentName,
+            agentConfig: resolvedAgent,
+          }
+        );
+      };
 
       if (remoteScoped) {
         navigateToRemoteScopedChatSession(sessionId, {
@@ -419,43 +608,14 @@ export const Sidebar = memo(function Sidebar({
           targetAgentId: agentId,
           result,
         });
+        await openFallbackConversation();
       } catch (error) {
         console.error('[RecentChatDebug][Sidebar] Failed to load conversation', {
           sessionId,
           targetAgentId: agentId,
           error,
         });
-        const sanitizedTitle =
-          stripPastedTags(summary.title || t('common.sidebar.activeSession')).trim() ||
-          t('common.sidebar.activeSession');
-        await openChatDialog(
-          {
-            id: sessionId,
-            agentId,
-            agentName: resolvedAgentName,
-            sessionPath: '',
-            startTime: new Date(summary.lastActivity),
-            lastActivity: new Date(summary.lastActivity),
-            title: sanitizedTitle,
-            messages: [],
-            toolExecutions: [],
-            sessionContext: {
-              providerSettings: {
-                chatProvider: fallbackProvider,
-                chatModel: null,
-                visionProvider: fallbackProvider,
-                visionModel: null,
-              },
-            } as any,
-          },
-          fallbackProvider,
-          savedModel,
-          agentId,
-          {
-            agentName: resolvedAgentName,
-            agentConfig: resolvedAgent,
-          }
-        );
+        await openFallbackConversation();
       }
     },
     [agents, onNavigate, openChatDialog, remoteScoped, savedModel, t]
@@ -874,13 +1034,13 @@ export const Sidebar = memo(function Sidebar({
   const isRemoteSessionsActive = isActiveView('security-sessions');
   const isWorkspacesSectionActive = isActiveView('aglits');
   const primaryNavButtonClass = (active: boolean): string =>
-    `group flex w-full items-center gap-2 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+    `group flex w-full items-center gap-2 rounded-xl border px-2.5 py-1.5 text-xs font-semibold no-underline transition-colors ${
       active
         ? 'border-sky-400/45 bg-slate-800/90 text-sky-100'
         : 'border-transparent bg-transparent text-slate-300 hover:bg-slate-900/45 hover:text-white'
     }`;
   const subgroupPillClass = (active: boolean): string =>
-    `group inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border px-2 py-1 text-[11px] font-semibold transition-colors ${
+    `group inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border px-2 py-1 text-[11px] font-semibold no-underline transition-colors ${
       active
         ? 'border-sky-400/45 bg-slate-800/90 text-sky-100'
         : 'border-transparent bg-transparent text-slate-300 hover:bg-slate-900/45 hover:text-white'
@@ -1058,14 +1218,9 @@ export const Sidebar = memo(function Sidebar({
                         icon={item.Icon}
                         label={item.label}
                         title={item.title}
+                        href={buildPrimaryItemHref(item)}
                         active={item.active}
-                        onClick={() => {
-                          if (item.onClick) {
-                            item.onClick();
-                            return;
-                          }
-                          onNavigate?.(item.view);
-                        }}
+                        onClick={() => handlePrimaryItemActivate(item)}
                         className="hover:-translate-y-[1px]"
                         badge={item.badge}
                       />
@@ -1079,19 +1234,10 @@ export const Sidebar = memo(function Sidebar({
             ) : (
               <>
                 <div className="space-y-0.5">
-                  {visiblePrimaryPillItems.map(item => (
-                    <React.Fragment key={item.key}>
-                      <button
-                        onClick={() => {
-                          if (item.onClick) {
-                            item.onClick();
-                            return;
-                          }
-                          onNavigate?.(item.view);
-                        }}
-                        title={item.title}
-                        className={primaryNavButtonClass(item.active)}
-                      >
+                  {visiblePrimaryPillItems.map(item => {
+                    const itemHref = buildPrimaryItemHref(item);
+                    const content = (
+                      <>
                         <span className="relative inline-flex">
                           <item.Icon
                             size={14}
@@ -1100,12 +1246,47 @@ export const Sidebar = memo(function Sidebar({
                           {item.badge}
                         </span>
                         <span className="min-w-0 truncate text-left">{item.label}</span>
-                      </button>
-                      {!remoteNavEnabled && item.key === 'home' ? (
-                        <div className="mx-1 my-2.5 h-px bg-white/10" />
-                      ) : null}
-                    </React.Fragment>
-                  ))}
+                      </>
+                    );
+
+                    return (
+                      <React.Fragment key={item.key}>
+                        {itemHref ? (
+                          <a
+                            href={itemHref}
+                            onClick={event => {
+                              if (
+                                event.metaKey ||
+                                event.altKey ||
+                                event.ctrlKey ||
+                                event.shiftKey ||
+                                event.button !== 0
+                              ) {
+                                return;
+                              }
+                              event.preventDefault();
+                              handlePrimaryItemActivate(item);
+                            }}
+                            title={item.title}
+                            className={primaryNavButtonClass(item.active)}
+                          >
+                            {content}
+                          </a>
+                        ) : (
+                          <button
+                            onClick={() => handlePrimaryItemActivate(item)}
+                            title={item.title}
+                            className={primaryNavButtonClass(item.active)}
+                          >
+                            {content}
+                          </button>
+                        )}
+                        {!remoteNavEnabled && item.key === 'home' ? (
+                          <div className="mx-1 my-2.5 h-px bg-white/10" />
+                        ) : null}
+                      </React.Fragment>
+                    );
+                  })}
                 </div>
 
                 {developerModeEnabled && isToolsSectionActive && (
@@ -1114,20 +1295,52 @@ export const Sidebar = memo(function Sidebar({
                       {t('common.sidebar.tools.title')}
                     </div>
                     <div className="flex items-center gap-1 overflow-x-auto pb-0.5 scrollbar-thin scrollbar-thumb-slate-700/70 scrollbar-track-transparent">
-                      {toolsCategoryItems.map(item => (
-                        <button
-                          key={item.view}
-                          onClick={() => onNavigate?.(item.view)}
-                          title={item.title}
-                          className={subgroupPillClass(isActiveView(item.view))}
-                        >
-                          <item.Icon
-                            size={14}
-                            className="transition-transform group-hover:scale-105"
-                          />
-                          <span className="truncate">{item.label}</span>
-                        </button>
-                      ))}
+                      {toolsCategoryItems.map(item => {
+                        const itemHref =
+                          buildRemoteSidebarHref(item.view) ?? buildLocalSidebarHref(item.view);
+                        const content = (
+                          <>
+                            <item.Icon
+                              size={14}
+                              className="transition-transform group-hover:scale-105"
+                            />
+                            <span className="truncate">{item.label}</span>
+                          </>
+                        );
+
+                        return itemHref ? (
+                          <a
+                            key={item.view}
+                            href={itemHref}
+                            onClick={event => {
+                              if (
+                                event.metaKey ||
+                                event.altKey ||
+                                event.ctrlKey ||
+                                event.shiftKey ||
+                                event.button !== 0
+                              ) {
+                                return;
+                              }
+                              event.preventDefault();
+                              onNavigate?.(item.view);
+                            }}
+                            title={item.title}
+                            className={subgroupPillClass(isActiveView(item.view))}
+                          >
+                            {content}
+                          </a>
+                        ) : (
+                          <button
+                            key={item.view}
+                            onClick={() => onNavigate?.(item.view)}
+                            title={item.title}
+                            className={subgroupPillClass(isActiveView(item.view))}
+                          >
+                            {content}
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
                 )}
@@ -1138,20 +1351,52 @@ export const Sidebar = memo(function Sidebar({
                       {t('common.nav.security')}
                     </div>
                     <div className="flex items-center gap-1 overflow-x-auto pb-0.5 scrollbar-thin scrollbar-thumb-slate-700/70 scrollbar-track-transparent">
-                      {securityCategoryItems.map(item => (
-                        <button
-                          key={item.view}
-                          onClick={() => onNavigate?.(item.view)}
-                          title={item.title}
-                          className={subgroupPillClass(isActiveView(item.view))}
-                        >
-                          <item.Icon
-                            size={14}
-                            className="transition-transform group-hover:scale-105"
-                          />
-                          <span className="truncate">{item.label}</span>
-                        </button>
-                      ))}
+                      {securityCategoryItems.map(item => {
+                        const itemHref =
+                          buildRemoteSidebarHref(item.view) ?? buildLocalSidebarHref(item.view);
+                        const content = (
+                          <>
+                            <item.Icon
+                              size={14}
+                              className="transition-transform group-hover:scale-105"
+                            />
+                            <span className="truncate">{item.label}</span>
+                          </>
+                        );
+
+                        return itemHref ? (
+                          <a
+                            key={item.view}
+                            href={itemHref}
+                            onClick={event => {
+                              if (
+                                event.metaKey ||
+                                event.altKey ||
+                                event.ctrlKey ||
+                                event.shiftKey ||
+                                event.button !== 0
+                              ) {
+                                return;
+                              }
+                              event.preventDefault();
+                              onNavigate?.(item.view);
+                            }}
+                            title={item.title}
+                            className={subgroupPillClass(isActiveView(item.view))}
+                          >
+                            {content}
+                          </a>
+                        ) : (
+                          <button
+                            key={item.view}
+                            onClick={() => onNavigate?.(item.view)}
+                            title={item.title}
+                            className={subgroupPillClass(isActiveView(item.view))}
+                          >
+                            {content}
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
                 )}
@@ -1170,6 +1415,7 @@ export const Sidebar = memo(function Sidebar({
                 agentId={sidebarRecentAgentId}
                 compact={collapsed}
                 hideHeader={collapsed || !developerModeEnabled}
+                getConversationHref={getRecentConversationHref}
                 onConversationClick={handleRecentConversationClick}
               />
             ) : null}

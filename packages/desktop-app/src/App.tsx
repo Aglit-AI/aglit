@@ -82,7 +82,10 @@ import { useUnsavedChangesStore } from './stores/unsavedChangesStore';
 import { useVoiceServiceStore } from './stores/voiceServiceStore';
 import { getAssetPath } from './utils/assets';
 import './utils/debugHelpers';
-import { syncRemoteScopedUrlForView } from './utils/remoteScopedNavigation';
+import {
+  setPreferredRemoteChatSurface,
+  syncRemoteScopedUrlForView,
+} from './utils/remoteScopedNavigation';
 import { type SetupStepKey } from './utils/setupChecks';
 import { getUserTierFromPlan, isPaidPlan } from './utils/subscriptionPlans';
 
@@ -460,6 +463,18 @@ function AppShell({
         : remoteRouteView) as View)
     : (remoteRouteFromLocation?.page ?? currentView);
   const effectiveView = remoteScoped ? effectiveRemoteView : currentView;
+  const remoteChatInitialSurface =
+    remoteScoped && effectiveView === 'computer'
+      ? 'desktop'
+      : remoteScoped && effectiveView === 'terminal'
+        ? 'terminal'
+        : undefined;
+  const remoteChatInitialSessionContext =
+    remoteChatInitialSurface === 'desktop'
+      ? 'remote-desktop'
+      : remoteChatInitialSurface === 'terminal'
+        ? 'remote-terminal'
+        : null;
   const showSharedShell = effectiveShowShell && !isMobileEmbeddedRemote;
 
   // Set platform CSS class on <html> for platform-specific styling (e.g., title bar padding)
@@ -812,6 +827,39 @@ function AppShell({
       window.removeEventListener('aglit:remote-url-changed', syncRemoteRoute as EventListener);
     };
   }, [hydrateRemoteRouteFromLocation, remoteScoped]);
+
+  useEffect(() => {
+    if (!remoteScoped || typeof window === 'undefined') {
+      return;
+    }
+
+    const handleOpenChat = () => {
+      const route = useRemoteRouteStore.getState();
+      if (route.view === 'computer' || route.view === 'terminal') {
+        if (route.sessionId) {
+          setPreferredRemoteChatSurface(
+            route.sessionId,
+            route.view === 'computer' ? 'desktop' : 'terminal'
+          );
+        }
+        return;
+      }
+      if (route.view === 'chat') {
+        return;
+      }
+      route.pushRoute({
+        view: 'chat',
+        sessionId: route.sessionId,
+        agentId: route.agentId,
+        sessionInitAgentId: route.sessionInitAgentId,
+      });
+    };
+
+    window.addEventListener('aglit:remote-surface-open-chat', handleOpenChat);
+    return () => {
+      window.removeEventListener('aglit:remote-surface-open-chat', handleOpenChat);
+    };
+  }, [remoteScoped]);
 
   useEffect(() => {
     if (!remoteScoped || !remoteRouteFromLocation?.matched) {
@@ -2982,9 +3030,14 @@ function AppShell({
                         <DashboardPage onNavigateToAgents={handleNavigateToAgents} />
                       </div>
                     )}
-                    {effectiveView === 'chat' && (
+                    {(effectiveView === 'chat' ||
+                      (remoteScoped &&
+                        (effectiveView === 'computer' || effectiveView === 'terminal'))) && (
                       <div className="absolute inset-0 animate-page-transition">
-                        <RemoteChatPage />
+                        <RemoteChatPage
+                          initialSurface={remoteChatInitialSurface}
+                          initialSessionContext={remoteChatInitialSessionContext}
+                        />
                       </div>
                     )}
                     {effectiveView === 'aglits' && (
@@ -3060,22 +3113,6 @@ function AppShell({
                     {effectiveView === 'container' && !remoteScoped && (
                       <div className="absolute inset-0 animate-page-transition">
                         <ContainersPage />
-                      </div>
-                    )}
-                    {effectiveView === 'computer' && remoteScoped && (
-                      <div className="absolute inset-0 animate-page-transition">
-                        <RemoteChatPage
-                          initialSurface="desktop"
-                          initialSessionContext="remote-desktop"
-                        />
-                      </div>
-                    )}
-                    {effectiveView === 'terminal' && remoteScoped && (
-                      <div className="absolute inset-0 animate-page-transition">
-                        <RemoteChatPage
-                          initialSurface="terminal"
-                          initialSessionContext="remote-terminal"
-                        />
                       </div>
                     )}
                   </div>

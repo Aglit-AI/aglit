@@ -286,9 +286,9 @@ export const useSessionTerminationEvents = (params: UseSessionTerminationEventsP
             return nextSession;
           });
         }
-        awaitingUserMessageRef.current[trackedSessionId] = true;
+        awaitingUserMessageRef.current[trackedSessionId] = false;
         updateLocalSessionContext(trackedSessionId, {
-          awaitingUserMessage: true,
+          awaitingUserMessage: false,
           hiddenUntilUserMessage: false,
           prewarmGreeting: null,
           prewarmExamplePhrases: [],
@@ -300,6 +300,7 @@ export const useSessionTerminationEvents = (params: UseSessionTerminationEventsP
           hasPendingApproval: false,
           pausedAction: null,
         });
+        markSessionEnded(trackedSessionId);
         setSlowTextFillerPending(false);
         setSlowTextFillerText('');
         setStreamingOutput('');
