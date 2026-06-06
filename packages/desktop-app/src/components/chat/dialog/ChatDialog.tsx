@@ -6202,9 +6202,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           placeholder={messagePlaceholder}
           onMessageChange={setMessage}
           onAbort={
-            stopAvailable || isChatActive || chatSessionRecordActive || hasRemoteChatSessionContext
-              ? abortStreaming
-              : undefined
+            stopAvailable || isChatActive || chatSessionRecordActive ? abortStreaming : undefined
           }
           onSendClick={() => void handleSend()}
           followUpDisabled={sendDisabled}
