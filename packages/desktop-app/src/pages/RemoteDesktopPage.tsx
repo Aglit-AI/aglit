@@ -1471,7 +1471,7 @@ export function RemoteDesktopPage() {
           title="Preparing secure remote session..."
           message="Restoring mobile signing keys before the desktop stream starts."
           busy
-          showBack={false}
+          showBack
         />
       );
     }
@@ -1506,7 +1506,7 @@ export function RemoteDesktopPage() {
                 }
               : undefined
           }
-          showBack={false}
+          showBack
         />
       );
     }
@@ -1626,7 +1626,7 @@ export function RemoteDesktopPage() {
         busy={starting}
         actionLabel={starting ? null : 'Retry'}
         onAction={() => void startStream()}
-        showBack={false}
+        showBack
       />
     );
   }, [
@@ -1660,7 +1660,7 @@ export function RemoteDesktopPage() {
 
   if (shouldUseSurfaceFrame) {
     return (
-      <RemoteMobileSurfaceFrame rotateOnSmallScreen={false} showBack={false}>
+      <RemoteMobileSurfaceFrame rotateOnSmallScreen={false} showBack={!chatPaneOpen}>
         {body}
       </RemoteMobileSurfaceFrame>
     );

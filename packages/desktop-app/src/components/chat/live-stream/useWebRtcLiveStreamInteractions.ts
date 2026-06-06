@@ -1234,6 +1234,7 @@ export const useWebRtcLiveStreamInteractions = ({
       if (event.pointerType === 'touch') {
         interactiveContainerRef.current?.focus();
         updateHoverFocus(true);
+        event.preventDefault();
         return;
       }
       interactiveContainerRef.current?.focus();
@@ -2157,6 +2158,7 @@ export const useWebRtcLiveStreamInteractions = ({
         visible: true,
         pressed: false,
       });
+      event.preventDefault();
     },
     [
       clearPendingTouchTap,
@@ -2179,6 +2181,8 @@ export const useWebRtcLiveStreamInteractions = ({
       if (!activeGesture) {
         return;
       }
+
+      event.preventDefault();
 
       if (activeGesture.kind === 'two-finger') {
         if (event.touches.length < 2) {
