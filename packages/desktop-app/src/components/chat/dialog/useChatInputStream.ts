@@ -110,7 +110,8 @@ export const useChatInputStream = (
 
       const activeSessionId =
         sessionIdRef.current ?? sessionId ?? currentSession?.id ?? initialSession?.id ?? null;
-      const isPublicRemoteContext = runtimeAPI.isSharedRemoteContext();
+      const isScopedRemoteContext = runtimeAPI.hasScopedRemoteContext();
+      const isPublicRemoteContext = runtimeAPI.isSharedRemoteContext() || isScopedRemoteContext;
       const awaitingUserMessage = activeSessionId
         ? awaitingUserMessageRef.current[activeSessionId] ||
           hiddenUntilUserMessageRef.current[activeSessionId]
@@ -416,6 +417,25 @@ export const useChatInputStream = (
         return;
       }
 
+      const subscriptionAgentId =
+        currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? sourceSession?.agentId ?? null;
+      if (
+        subscriptionAgentId &&
+        typeof subscriptionAgentId === 'string' &&
+        subscriptionAgentId.trim().length > 0 &&
+        !sessionEventsManager.isSubscribed(resolvedSessionId)
+      ) {
+        sessionEventsManager
+          .subscribeToSession(resolvedSessionId, subscriptionAgentId)
+          .catch(error => {
+            console.warn('[handleStream] Failed to subscribe before provider send', {
+              sessionId: resolvedSessionId,
+              agentId: subscriptionAgentId,
+              error,
+            });
+          });
+      }
+
       promoteSketchAttachmentStreams({
         attachments,
         targetSessionId: resolvedSessionId,
@@ -620,6 +640,23 @@ export const useChatInputStream = (
           if (resolvedSessionId) {
             void hydrateSession(resolvedSessionId, { force: true });
           }
+          if (isScopedRemoteContext) {
+            if (resolvedSessionId && subscriptionAgentId) {
+              void sessionEventsManager
+                .forceReconnect(resolvedSessionId, subscriptionAgentId)
+                .catch(error => {
+                  console.warn(
+                    '[ChatDialogController] Failed first-event remote session reconnect',
+                    {
+                      sessionId: resolvedSessionId,
+                      reconnectAgentId: subscriptionAgentId,
+                      error,
+                    }
+                  );
+                });
+            }
+            return;
+          }
           try {
             controller.abort();
           } catch {}
@@ -756,6 +793,24 @@ export const useChatInputStream = (
         const capturedSessionId = resolvedSessionId;
         setTimeout(() => {
           setLoading(false);
+          if (!didReceiveEvents && capturedSessionId && isScopedRemoteContext) {
+            void hydrateSession(capturedSessionId, { force: true });
+            if (subscriptionAgentId) {
+              void sessionEventsManager
+                .forceReconnect(capturedSessionId, subscriptionAgentId)
+                .catch(error => {
+                  console.warn(
+                    '[ChatDialogController] Failed final remote session reconnect',
+                    {
+                      sessionId: capturedSessionId,
+                      reconnectAgentId: subscriptionAgentId,
+                      error,
+                    }
+                  );
+                });
+            }
+            return;
+          }
           if (!didReceiveEvents && capturedSessionId) {
             markSessionActive(capturedSessionId, {
               isStreaming: false,

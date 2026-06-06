@@ -55,8 +55,6 @@ import { useWorkspaceBranding, useWorkspaceThemeStyle } from './hooks/useWorkspa
 import { DashboardPage } from './pages/DashboardPage';
 import { NewChatPage } from './pages/NewChatPage';
 import { RemoteChatPage } from './pages/RemoteChatPage';
-import { RemoteDesktopPage } from './pages/RemoteDesktopPage';
-import { RemoteTerminalPage } from './pages/RemoteTerminalPage';
 import { RemoteTwoFactorPage } from './pages/RemoteTwoFactorPage';
 import { AgentsPage } from './pages/agent/AgentsPage';
 import { WorkspacePage } from './pages/aglits/WorkspacePage';
@@ -3066,12 +3064,18 @@ function AppShell({
                     )}
                     {effectiveView === 'computer' && remoteScoped && (
                       <div className="absolute inset-0 animate-page-transition">
-                        <RemoteDesktopPage />
+                        <RemoteChatPage
+                          initialSurface="desktop"
+                          initialSessionContext="remote-desktop"
+                        />
                       </div>
                     )}
                     {effectiveView === 'terminal' && remoteScoped && (
                       <div className="absolute inset-0 animate-page-transition">
-                        <RemoteTerminalPage />
+                        <RemoteChatPage
+                          initialSurface="terminal"
+                          initialSessionContext="remote-terminal"
+                        />
                       </div>
                     )}
                   </div>

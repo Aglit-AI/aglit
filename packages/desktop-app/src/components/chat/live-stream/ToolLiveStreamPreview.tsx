@@ -6,9 +6,10 @@ import { LiveStream } from '@aglit-ai/types';
 import log from 'electron-log/renderer';
 import { Loader2, Terminal } from 'lucide-react';
 
-import { useLiveStreamStore } from '../../../stores/liveStreamStore';
+import { isTerminalStream, useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { SecureImage } from '../../shared/SecureMedia';
 import { StreamFooter } from '../../shared/StreamFooter';
+import { TerminalLiveStreamWindow } from './TerminalLiveStreamWindow';
 import { TerminalStreamView } from './TerminalStreamView';
 import { capTerminalContentForVariant } from './terminalContentLimits';
 import { hasVisibleTerminalText, resolveTerminalPreviewContent } from './terminalPreviewState';
@@ -339,10 +340,31 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
     normalizeTerminalIdentifier(terminalSessionId) ??
     normalizeTerminalIdentifier(liveStreamEntry?.windowId) ??
     null;
+  const sharedTerminalPreviewEvent = useMemo(() => {
+    if (!liveStreamEntry || !isTerminalStream(liveStreamEntry)) {
+      return null;
+    }
+
+    const normalizedSessionId =
+      normalizeTerminalIdentifier(liveStreamEntry.sessionId) ??
+      normalizeTerminalIdentifier(preferredSessionId);
+    const normalizedWindowId =
+      normalizeTerminalIdentifier(liveStreamEntry.windowId) ??
+      explicitTerminalSessionId ??
+      normalizeTerminalIdentifier(streamId);
+
+    return {
+      ...liveStreamEntry,
+      ...(normalizedSessionId ? { sessionId: normalizedSessionId } : {}),
+      ...(normalizedWindowId ? { windowId: normalizedWindowId } : {}),
+      ...(liveStreamEntry.agentId ? { agentId: liveStreamEntry.agentId } : {}),
+    };
+  }, [explicitTerminalSessionId, liveStreamEntry, preferredSessionId, streamId]);
   const hasTerminalLikeStreamId = typeof streamId === 'string' && /^terminal[-:]/i.test(streamId);
   const shouldUseDirectTerminalStream = Boolean(
     preferredSessionId &&
     !displayFrameSrc &&
+    !sharedTerminalPreviewEvent &&
     (explicitTerminalSessionId !== null || hasTerminalLikeStreamId)
   );
   const directTerminalStream = useTerminalStream({
@@ -615,6 +637,15 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
               </div>
             ) : null}
           </div>
+        ) : sharedTerminalPreviewEvent ? (
+          <TerminalLiveStreamWindow
+            event={sharedTerminalPreviewEvent}
+            variant="preview"
+            compact
+            borderless
+            showControls={false}
+            className="rounded-none border-0 shadow-none"
+          />
         ) : hasTerminalContent ? (
           <div className="w-full">
             {archivedTerminalLoading && !terminalPreviewState.hasRenderableContent ? (

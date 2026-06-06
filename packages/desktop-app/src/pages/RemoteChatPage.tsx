@@ -1054,7 +1054,17 @@ const toWorkspaceBrandingScope = (workspace: AglitWorkspace): ChatDialogWorkspac
         slug: workspace.slug,
       };
 
-export function RemoteChatPage() {
+export type RemoteChatInitialSurface = 'desktop' | 'terminal';
+
+interface RemoteChatPageProps {
+  initialSurface?: RemoteChatInitialSurface;
+  initialSessionContext?: string | null;
+}
+
+export function RemoteChatPage({
+  initialSurface,
+  initialSessionContext = null,
+}: RemoteChatPageProps = {}) {
   const { t } = useTypedTranslation();
   const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
   const remoteRouteWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
@@ -2230,9 +2240,10 @@ export function RemoteChatPage() {
       effectiveWorkspaceId,
     });
     const contextParam = params.get('context');
-    const normalizedContext = decodeScenarioContextParam(
-      contextParam && contextParam.trim().length > 0 ? contextParam.trim() : null
-    );
+    const normalizedContext =
+      decodeScenarioContextParam(
+        contextParam && contextParam.trim().length > 0 ? contextParam.trim() : null
+      ) ?? initialSessionContext;
     setSessionContextParam(normalizedContext);
     const scenarioParam =
       params.get('scenarioId') || params.get('scenario') || params.get('sceenario');
@@ -2333,11 +2344,15 @@ export function RemoteChatPage() {
 
     const params = new URLSearchParams(window.location.search);
     const pathParams = extractChatRouteParams(window.location.pathname);
-    const requestedSurface = resolveRemoteChatSurface(window.location.search);
+    const requestedSurface = initialSurface ?? resolveRemoteChatSurface(window.location.search);
     const querySessionId = params.get('sessionId')?.trim() || null;
     const requestedAgentId = pathParams.agentId;
     const requestedSessionId = querySessionId || pathParams.sessionId;
-    const shouldForceFreshSession = requestedSurface === 'new-chat' && !requestedSessionId;
+    const shouldForceFreshSession =
+      (requestedSurface === 'new-chat' ||
+        requestedSurface === 'desktop' ||
+        requestedSurface === 'terminal') &&
+      !requestedSessionId;
     const keys = Array.from(
       new Set([
         buildRemoteChatCacheKey(cacheScope, requestedAgentId, requestedSessionId),
@@ -2349,7 +2364,9 @@ export function RemoteChatPage() {
 
     if (shouldForceFreshSession) {
       cacheHydratedRef.current = true;
-      console.log('[RemoteChatPage] Skipping cached chat restore for new-chat surface');
+      console.log('[RemoteChatPage] Skipping cached chat restore for fresh remote surface', {
+        requestedSurface,
+      });
       return;
     }
 
@@ -2435,7 +2452,7 @@ export function RemoteChatPage() {
     if (restored) {
       console.log('[RemoteChatPage] Restored cached chat state');
     }
-  }, [cacheScope, remoteRouteAgentId, remoteRouteSessionId]);
+  }, [cacheScope, initialSessionContext, initialSurface, remoteRouteAgentId, remoteRouteSessionId]);
 
   useEffect(() => {
     applyUrlParams();
@@ -4514,7 +4531,7 @@ export function RemoteChatPage() {
 
   useEffect(() => {
     const preferences = persistedSnapshotConfig?.preferences;
-    const preferredSurface = readPreferredRemoteChatSurface(sessionIdParam);
+    const preferredSurface = initialSurface ?? readPreferredRemoteChatSurface(sessionIdParam);
     const hideToolUse = preferences?.hideToolUse === true;
 
     if (preferredSurface === 'terminal') {
@@ -4555,7 +4572,7 @@ export function RemoteChatPage() {
       terminal: showTerminal,
       hideToolUse,
     });
-  }, [persistedSnapshotConfig?.preferences, sessionIdParam]);
+  }, [initialSurface, persistedSnapshotConfig?.preferences, sessionIdParam]);
 
   // Fetch chat config once on mount (config is static and doesn't change during session)
   useEffect(() => {
