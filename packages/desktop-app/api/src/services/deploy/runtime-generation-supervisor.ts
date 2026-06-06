@@ -65,7 +65,7 @@ const CONTROL_PREFIX = '/__aglit/deploy';
 const DEFAULT_MAIN_PORT = 49217;
 const DEFAULT_REMOTE_PORT = 49218;
 const GENERATION_PORT_STRIDE = 20;
-const HEALTH_TIMEOUT_MS = 2500;
+const HEALTH_TIMEOUT_MS = 5_000;
 const SUPERVISOR_HEALTH_REFRESH_MS = 2_000;
 const PROMOTE_TIMEOUT_MS = 180_000;
 const CANDIDATE_VERIFY_TIMEOUT_MS = 120_000;
@@ -306,6 +306,7 @@ export class RuntimeGenerationSupervisor {
   private tunnelProcess: ChildProcess | null = null;
   private reapTimer: NodeJS.Timeout | null = null;
   private activeRecoveryPromise: Promise<void> | null = null;
+  private readonly generationHealthChecks = new Map<string, Promise<RuntimeHealth>>();
   private activeRestartAttempts: number[] = [];
   private isClosing = false;
   private state: SupervisorState = {
@@ -420,9 +421,23 @@ export class RuntimeGenerationSupervisor {
         updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : now(),
       };
       for (const generation of Object.values(this.state.generations)) {
-        if (generation.status === 'starting' || generation.status === 'ready') {
+        if (generation.status !== 'failed' && generation.status !== 'stopped') {
           generation.status = 'failed';
           generation.lastError = 'Supervisor restarted without the child process handle';
+          generation.stoppedAt = now();
+          generation.lastHealth = {
+            ok: false,
+            mainOk: false,
+            remoteOk: false,
+            checkedAt: now(),
+            error: 'Supervisor restarted without the child process handle',
+          };
+        }
+      }
+      for (const [key, generationId] of Object.entries(this.state.sessionPins)) {
+        const pinned = this.state.generations[generationId];
+        if (!pinned || pinned.status === 'failed' || pinned.status === 'stopped') {
+          delete this.state.sessionPins[key];
         }
       }
       const active = this.state.activeGenerationId
@@ -715,26 +730,42 @@ export class RuntimeGenerationSupervisor {
   }
 
   private async checkGenerationHealth(generation: RuntimeGeneration): Promise<RuntimeHealth> {
-    const [mainOk, remoteOk] = await Promise.all([
-      fetchOk(`http://127.0.0.1:${generation.mainPort}/health`),
-      fetchAnyOk([
-        `http://127.0.0.1:${generation.remotePort}/remote-access/api/health?minimal=1`,
-        `http://127.0.0.1:${generation.remotePort}/health`,
-      ]),
-    ]);
-    const health: RuntimeHealth = {
-      ok: mainOk && remoteOk,
-      mainOk,
-      remoteOk,
-      checkedAt: now(),
-      ...(mainOk && remoteOk ? {} : { error: 'main or remote health check failed' }),
-    };
-    generation.lastHealth = health;
-    if (health.ok && generation.status === 'starting') {
-      generation.status = 'ready';
+    const existing = this.generationHealthChecks.get(generation.id);
+    if (existing) {
+      return existing;
     }
-    this.persistState();
-    return health;
+
+    const probe = (async (): Promise<RuntimeHealth> => {
+      const [mainOk, remoteOk] = await Promise.all([
+        fetchOk(`http://127.0.0.1:${generation.mainPort}/health`),
+        fetchAnyOk([
+          `http://127.0.0.1:${generation.remotePort}/remote-access/api/health?minimal=1`,
+          `http://127.0.0.1:${generation.remotePort}/health`,
+        ]),
+      ]);
+      const health: RuntimeHealth = {
+        ok: mainOk && remoteOk,
+        mainOk,
+        remoteOk,
+        checkedAt: now(),
+        ...(mainOk && remoteOk ? {} : { error: 'main or remote health check failed' }),
+      };
+      generation.lastHealth = health;
+      if (health.ok && generation.status === 'starting') {
+        generation.status = 'ready';
+      }
+      this.persistState();
+      return health;
+    })();
+
+    this.generationHealthChecks.set(generation.id, probe);
+    try {
+      return await probe;
+    } finally {
+      if (this.generationHealthChecks.get(generation.id) === probe) {
+        this.generationHealthChecks.delete(generation.id);
+      }
+    }
   }
 
   private async waitForGenerationReady(id: string, timeoutMs: number): Promise<RuntimeGeneration> {
@@ -1057,12 +1088,14 @@ export class RuntimeGenerationSupervisor {
     const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
     if (url.pathname === '/health' || url.pathname === '/remote-access/api/health') {
       const active = this.getActiveGeneration();
-      let generationHealth = active?.lastHealth ?? null;
+      const generationHealth = active?.lastHealth ?? null;
       if (
         active &&
         (!generationHealth || now() - generationHealth.checkedAt > SUPERVISOR_HEALTH_REFRESH_MS)
       ) {
-        generationHealth = await this.checkGenerationHealth(active);
+        void this.checkGenerationHealth(active).catch(error => {
+          console.warn('[DeploySupervisor] Background health refresh failed:', error);
+        });
       }
       const healthy = Boolean(generationHealth?.ok);
       jsonResponse(res, healthy ? 200 : 503, {
@@ -1113,12 +1146,28 @@ export class RuntimeGenerationSupervisor {
         upstreamRes.pipe(res);
       }
     );
+    let responded = false;
+    upstream.on('response', () => {
+      responded = true;
+    });
+    upstream.setTimeout(15_000, () => {
+      upstream.destroy(new Error('generation proxy timed out'));
+    });
     upstream.on('error', error => {
-      jsonResponse(res, 502, {
+      if (res.destroyed || res.headersSent) {
+        res.destroy(error);
+        return;
+      }
+      jsonResponse(res, responded ? 502 : 504, {
         error: 'generation_proxy_error',
         generationId: generation.id,
         message: error.message,
       });
+    });
+    res.on('close', () => {
+      if (!res.writableEnded) {
+        upstream.destroy();
+      }
     });
     req.pipe(upstream);
   }
