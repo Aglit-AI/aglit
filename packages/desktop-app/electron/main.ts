@@ -2585,7 +2585,10 @@ const shouldStartHiddenForManagedRuntime = (): boolean => {
 
 const shouldKeepManagedRendererHotWhenHidden = (): boolean =>
   shouldStartHiddenForManagedRuntime() &&
-  parseBoolEnv(process.env.AGLIT_MANAGED_KEEP_RENDERER_HOT_WHEN_HIDDEN, false);
+  parseBoolEnv(
+    process.env.AGLIT_MANAGED_KEEP_RENDERER_HOT_WHEN_HIDDEN,
+    process.platform !== 'linux'
+  );
 
 const shouldSkipManagedLocalWindowAtStartup = (): boolean =>
   process.platform === 'linux' &&
@@ -2606,8 +2609,8 @@ if (
     shouldKeepManagedRendererHotWhenHidden())
 ) {
   // Keep Chromium from backgrounding/occluding the renderer when the explicit
-  // escape hatch is enabled. Managed hidden runtimes default to throttled UI so
-  // idle managed VMs do not spin a hidden Home renderer at full speed.
+  // escape hatch is enabled. Managed Linux defaults to throttled hidden UI so
+  // idle lab VMs do not spin on X11; opt in when renderer-hot behavior is needed.
   app.commandLine.appendSwitch('disable-renderer-backgrounding');
   app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
   if (process.platform === 'win32') {
@@ -9057,9 +9060,7 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     }
     // Load from Express server (avoids file:// protocol CSP issues)
     const serverPort = parseInt(process.env.SERVER_PORT || '49117');
-    const productionURL = `http://localhost:${serverPort}${
-      shouldStartHiddenForManagedRuntime() ? '?managedHostOnly=1' : ''
-    }`;
+    const productionURL = `http://localhost:${serverPort}`;
 
     console.log(`📁 Loading built frontend from Express server: ${productionURL}`);
 

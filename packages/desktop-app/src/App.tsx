@@ -267,35 +267,7 @@ interface AppProps {
   onRemoteAccountLogout?: (() => void | Promise<void>) | null;
 }
 
-const isManagedHostOnlyRuntime = (): boolean => {
-  if (typeof window === 'undefined') {
-    return false;
-  }
-  try {
-    const params = new URLSearchParams(window.location.search || '');
-    return (
-      params.get('managedHostOnly') === '1' ||
-      (window as { __AGLIT_MANAGED_HOST_ONLY__?: boolean }).__AGLIT_MANAGED_HOST_ONLY__ === true
-    );
-  } catch {
-    return (
-      (window as { __AGLIT_MANAGED_HOST_ONLY__?: boolean }).__AGLIT_MANAGED_HOST_ONLY__ === true
-    );
-  }
-};
-
-function ManagedHostOnlyApp() {
-  return (
-    <RemoteDesktopWebRtcHostProvider sessionId={null}>
-      <div className="h-screen w-screen bg-slate-950" aria-label="Aglit managed stream host" />
-    </RemoteDesktopWebRtcHostProvider>
-  );
-}
-
 export default function App(props: AppProps = {}) {
-  if (isManagedHostOnlyRuntime()) {
-    return <ManagedHostOnlyApp />;
-  }
   if (props.remoteScoped) {
     return <RemoteScopedApp />;
   }
