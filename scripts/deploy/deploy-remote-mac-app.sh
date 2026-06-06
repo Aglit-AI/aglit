@@ -337,10 +337,11 @@ fi
 
 run_host_shell() {
   local command="$1"
+  local host_path_prefix='PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"'
   if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
-    /bin/sh -lc "$command"
+    /bin/sh -lc "$host_path_prefix $command"
   else
-    ssh "$TAILSCALE_HOST" "$command"
+    ssh "$TAILSCALE_HOST" "$host_path_prefix $command"
   fi
 }
 
@@ -500,12 +501,18 @@ try {
   const userDataPath = typeof runtime?.userDataPath === "string" ? runtime.userDataPath : "";
   const reportedDeviceId = typeof runtime?.deviceId === "string" ? runtime.deviceId : "";
   const statusOk = parsed?.status === "ok" && (upstream?.status === undefined || upstream.status === "ok");
+  const supervisorOk =
+    parsed?.status === "ok" &&
+    parsed?.server === "deploy-supervisor" &&
+    parsed?.generationHealth?.ok === true &&
+    parsed?.generationHealth?.mainOk === true &&
+    parsed?.generationHealth?.remoteOk === true;
   const deviceOk = !reportedDeviceId || reportedDeviceId === expectedDeviceId;
   const homeOk =
     expectedGuestHome &&
     (home === expectedGuestHome || userDataPath.startsWith(`${expectedGuestHome}/`));
   const runtimeOk = runtime?.managedDevice === true && runtime?.isPackaged === true;
-  if (statusOk && deviceOk && homeOk && runtimeOk) process.stdout.write("1");
+  if (supervisorOk || (statusOk && deviceOk && homeOk && runtimeOk)) process.stdout.write("1");
 } catch {}
 ' 2>/dev/null
     )"
@@ -704,7 +711,7 @@ fi
 
 echo "Deploying from host into managed guest VMs..."
 remote_env_cmd="$(
-  printf 'PATH="$HOME/.local/bin:$PATH" HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_HOST_IDENTIFIER=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_GUEST_TARGETS_B64=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_ALLOW_UNSUPERVISED_CUTOVER=%q HOST_FANOUT_CAPTURE_DISPLAY=%q AGLIT_CLOUDFLARE_TURN_KEY_ID=%q AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q python3 -' \
+  printf 'PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH" HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_HOST_IDENTIFIER=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_GUEST_TARGETS_B64=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_ALLOW_UNSUPERVISED_CUTOVER=%q HOST_FANOUT_CAPTURE_DISPLAY=%q AGLIT_CLOUDFLARE_TURN_KEY_ID=%q AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q python3 -' \
     "$DEPLOY_ROOT" \
     "$deploy_id" \
     "$HOST_IDENTIFIER" \
@@ -1829,7 +1836,8 @@ with urllib.request.urlopen(req, timeout=5) as response:
     try:
         result = tart_python(vm_name, [str(remote_port)], script, timeout=10)
         return json.loads(result.stdout.decode('utf-8'))
-    except Exception:
+    except Exception as exc:
+        print(f'supervisor status probe failed for {vm_name} on port {remote_port}: {exc}', file=sys.stderr)
         return None
 
 def supervisor_available(vm_name, remote_port):
@@ -2244,8 +2252,13 @@ test -f "$plist_path"
 	    fi
 	  }}
 	  app_exe="$managed_app_path/Contents/MacOS/Aglit AI"
+	  app_bundle="$managed_app_path"
+	  helper_exe="$managed_app_path/Contents/Frameworks/Aglit AI Helper.app/Contents/MacOS/Aglit AI Helper"
+	  helper_bundle="$managed_app_path/Contents/Frameworks/Aglit AI Helper.app"
 	  renderer_exe="$managed_app_path/Contents/Frameworks/Aglit AI Helper (Renderer).app/Contents/MacOS/Aglit AI Helper (Renderer)"
+	  renderer_bundle="$managed_app_path/Contents/Frameworks/Aglit AI Helper (Renderer).app"
 	  gpu_exe="$managed_app_path/Contents/Frameworks/Aglit AI Helper (GPU).app/Contents/MacOS/Aglit AI Helper (GPU)"
+	  gpu_bundle="$managed_app_path/Contents/Frameworks/Aglit AI Helper (GPU).app"
 	  screen_helper_bundle_id="ai.aglit.desktop.screen-capture-helper"
 	  screen_helper="$managed_app_path/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/bin/screen-capture-helper.app/Contents/MacOS/screen-capture-helper"
 	  legacy_screen_helper="$managed_app_path/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/bin/screen-capture-helper"
@@ -2269,8 +2282,16 @@ test -f "$plist_path"
 	    screen_helper_signed_id="$(codesign_identifier_for_client "$screen_helper")"
 	  fi
 	  for service in kTCCServiceScreenCapture kTCCServiceAccessibility kTCCServiceMicrophone kTCCServicePostEvent; do
-	    for client in ai.aglit.desktop ai.aglit.desktop.helper ai.aglit.desktop.helper.GPU ai.aglit.desktop.helper.Renderer; do
-	      insert_tcc_allow "$service" "$client" 0
+	    for client_pair in \
+	      "ai.aglit.desktop|$app_bundle" \
+	      "ai.aglit.desktop.helper|$helper_bundle" \
+	      "ai.aglit.desktop.helper.GPU|$gpu_bundle" \
+	      "ai.aglit.desktop.helper.Renderer|$renderer_bundle"; do
+	      client="${{client_pair%%|*}}"
+	      bundle_path="${{client_pair#*|}}"
+	      csreq_hex=""
+	      [ -e "$bundle_path" ] && csreq_hex="$(csreq_hex_for_client "$bundle_path")"
+	      insert_tcc_allow "$service" "$client" 0 "$csreq_hex"
 	    done
 	    if [ -n "$screen_helper_csreq_hex" ]; then
 	      insert_tcc_allow "$service" "$screen_helper_bundle_id" 0 "$screen_helper_csreq_hex"
@@ -2279,16 +2300,29 @@ test -f "$plist_path"
 	        insert_tcc_allow "$service" "$screen_helper_signed_id" 0 "$screen_helper_csreq_hex"
 	      fi
 	    fi
-	    for client in "$app_exe" "$renderer_exe" "$gpu_exe" "$screen_helper" "$legacy_screen_helper" "$app_dir_screen_helper" "$app_dir_legacy_screen_helper" "$tart_guest_agent" "$tart_guest_agent_resolved"; do
+	    for client in "$app_bundle" "$helper_bundle" "$renderer_bundle" "$gpu_bundle" "$app_exe" "$helper_exe" "$renderer_exe" "$gpu_exe" "$screen_helper" "$legacy_screen_helper" "$app_dir_screen_helper" "$app_dir_legacy_screen_helper" "$tart_guest_agent" "$tart_guest_agent_resolved"; do
 	      [ -e "$client" ] || continue
 	      csreq_hex="$(csreq_hex_for_client "$client")"
 	      insert_tcc_allow "$service" "$client" 1 "$csreq_hex"
     done
   done
-	  for client in ai.aglit.desktop ai.aglit.desktop.helper ai.aglit.desktop.helper.GPU ai.aglit.desktop.helper.Renderer; do
-	    run_tcc_sql "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) values ('kTCCServiceAppleEvents','$client',0,2,4,1,0,'com.apple.systemevents',0,cast(strftime('%s','now') as integer));" || true
+	  for client_pair in \
+	    "ai.aglit.desktop|$app_bundle" \
+	    "ai.aglit.desktop.helper|$helper_bundle" \
+	    "ai.aglit.desktop.helper.GPU|$gpu_bundle" \
+	    "ai.aglit.desktop.helper.Renderer|$renderer_bundle"; do
+	    client="${{client_pair%%|*}}"
+	    bundle_path="${{client_pair#*|}}"
+	    csreq_hex=""
+	    [ -e "$bundle_path" ] && csreq_hex="$(csreq_hex_for_client "$bundle_path")"
+	    escaped_client="$(printf "%s" "$client" | sed "s/'/''/g")"
+	    if [ -n "$csreq_hex" ]; then
+	      run_tcc_sql "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,csreq,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) values ('kTCCServiceAppleEvents','$escaped_client',0,2,4,1,X'$csreq_hex',0,'com.apple.systemevents',0,cast(strftime('%s','now') as integer));" || true
+	    else
+	      run_tcc_sql "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) values ('kTCCServiceAppleEvents','$escaped_client',0,2,4,1,0,'com.apple.systemevents',0,cast(strftime('%s','now') as integer));" || true
+	    fi
 	  done
-	  for client in "$app_exe" "$renderer_exe" "$gpu_exe" "$screen_helper" "$legacy_screen_helper" "$app_dir_screen_helper" "$app_dir_legacy_screen_helper" "$tart_guest_agent" "$tart_guest_agent_resolved"; do
+	  for client in "$app_bundle" "$helper_bundle" "$renderer_bundle" "$gpu_bundle" "$app_exe" "$helper_exe" "$renderer_exe" "$gpu_exe" "$screen_helper" "$legacy_screen_helper" "$app_dir_screen_helper" "$app_dir_legacy_screen_helper" "$tart_guest_agent" "$tart_guest_agent_resolved"; do
 	    [ -e "$client" ] || continue
 	    escaped_client="$(printf "%s" "$client" | sed "s/'/''/g")"
 	    run_tcc_sql "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) values ('kTCCServiceAppleEvents','$escaped_client',1,2,4,1,0,'com.apple.systemevents',0,cast(strftime('%s','now') as integer));" || true
@@ -2458,16 +2492,19 @@ open -n {q(app_path)} --args --aglit-managed-start-hidden
     )
 
 def rollback_guest(vm_name, stage_dir, backup_app):
+    fallback_stage_app = os.path.join(stage_dir, 'Aglit AI.app')
     rollback_command = f'''
 set -e
 pkill -f 'Aglit AI' || true
 pkill -f 'chrome-native-host' || true
 pkill -f 'screen-capture-helper' || true
-rm -rf {q(stage_dir)}
 if [ -d {q(backup_app)} ]; then
   rm -rf {q(target_app)}
   mv {q(backup_app)} {q(target_app)}
+elif [ ! -d {q(target_app)} ] && [ -d {q(fallback_stage_app)} ]; then
+  mv {q(fallback_stage_app)} {q(target_app)}
 fi
+rm -rf {q(stage_dir)}
 if [ -d {q(target_app)} ]; then
   uid="$(id -u)"
   label="ai.aglit.desktop.managed"
@@ -2514,6 +2551,7 @@ try:
         device_name = guest['deviceName']
         email_task_triggers_enabled = bool(guest.get('emailTaskTriggersEnabled'))
         remote_port = int(guest['remotePort'])
+        supervisor_port = int(guest.get('supervisorPort') or os.environ.get('HOST_FANOUT_SUPERVISOR_PORT', '49118'))
         slug = re.sub(r'[^A-Za-z0-9._-]+', '-', vm_name or device_id or 'guest')
         stage_dir = os.path.join(deploy_root, f'{deploy_id}-{slug}.stage')
         stage_app = os.path.join(stage_dir, 'Aglit AI.app')
@@ -2588,8 +2626,8 @@ mkdir -p {q(stage_dir)}
                         timeout=GUEST_SIGN_TIMEOUT_SECONDS,
                     )
 
-                supervisor_state = supervisor_status(vm_name, remote_port)
-                if supervisor_state and supervisor_available(vm_name, remote_port):
+                supervisor_state = supervisor_status(vm_name, supervisor_port)
+                if supervisor_state and supervisor_available(vm_name, supervisor_port):
                     generation_id = re.sub(r'[^A-Za-z0-9._-]+', '-', f'{deploy_id}-{slug}')
                     print(f'installing staged app at canonical path for supervised generation {generation_id}')
                     supervised_promote_attempted = True
@@ -2601,7 +2639,7 @@ mkdir -p {q(stage_dir)}
                         backup_app,
                     )
                     print(f'promoting canonical app through runtime supervisor generation {generation_id}')
-                    promote_supervised_generation(vm_name, target_app, remote_port, generation_id)
+                    promote_supervised_generation(vm_name, target_app, supervisor_port, generation_id)
                     finalize_supervised_canonical_app(vm_name, stage_dir, backup_app)
                     supervised_canonical_replaced = False
                     tart_shell(
@@ -3826,7 +3864,8 @@ with urllib.request.urlopen(req, timeout=5) as response:
     try:
         result = tart_python(vm_name, [str(remote_port)], script, timeout=10)
         return json.loads(result.stdout.decode('utf-8'))
-    except Exception:
+    except Exception as exc:
+        print(f'supervisor status probe failed for {vm_name} on port {remote_port}: {exc}', file=sys.stderr)
         return None
 
 def supervisor_available(vm_name, remote_port):
@@ -4228,8 +4267,13 @@ managed_app_path={q(app_path)}
 	    fi
 	  }}
 	  app_exe="$managed_app_path/Contents/MacOS/Aglit AI"
+	  app_bundle="$managed_app_path"
+	  helper_exe="$managed_app_path/Contents/Frameworks/Aglit AI Helper.app/Contents/MacOS/Aglit AI Helper"
+	  helper_bundle="$managed_app_path/Contents/Frameworks/Aglit AI Helper.app"
 	  renderer_exe="$managed_app_path/Contents/Frameworks/Aglit AI Helper (Renderer).app/Contents/MacOS/Aglit AI Helper (Renderer)"
+	  renderer_bundle="$managed_app_path/Contents/Frameworks/Aglit AI Helper (Renderer).app"
 	  gpu_exe="$managed_app_path/Contents/Frameworks/Aglit AI Helper (GPU).app/Contents/MacOS/Aglit AI Helper (GPU)"
+	  gpu_bundle="$managed_app_path/Contents/Frameworks/Aglit AI Helper (GPU).app"
 	  screen_helper_bundle_id="ai.aglit.desktop.screen-capture-helper"
 	  screen_helper="$managed_app_path/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/bin/screen-capture-helper.app/Contents/MacOS/screen-capture-helper"
 	  legacy_screen_helper="$managed_app_path/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/bin/screen-capture-helper"
@@ -4253,8 +4297,16 @@ managed_app_path={q(app_path)}
 	    screen_helper_signed_id="$(codesign_identifier_for_client "$screen_helper")"
 	  fi
 	  for service in kTCCServiceScreenCapture kTCCServiceAccessibility kTCCServiceMicrophone kTCCServicePostEvent; do
-	    for client in ai.aglit.desktop ai.aglit.desktop.helper ai.aglit.desktop.helper.GPU ai.aglit.desktop.helper.Renderer; do
-	      insert_tcc_allow "$service" "$client" 0
+	    for client_pair in \
+	      "ai.aglit.desktop|$app_bundle" \
+	      "ai.aglit.desktop.helper|$helper_bundle" \
+	      "ai.aglit.desktop.helper.GPU|$gpu_bundle" \
+	      "ai.aglit.desktop.helper.Renderer|$renderer_bundle"; do
+	      client="${{client_pair%%|*}}"
+	      bundle_path="${{client_pair#*|}}"
+	      csreq_hex=""
+	      [ -e "$bundle_path" ] && csreq_hex="$(csreq_hex_for_client "$bundle_path")"
+	      insert_tcc_allow "$service" "$client" 0 "$csreq_hex"
 	    done
 	    if [ -n "$screen_helper_csreq_hex" ]; then
 	      insert_tcc_allow "$service" "$screen_helper_bundle_id" 0 "$screen_helper_csreq_hex"
@@ -4263,16 +4315,29 @@ managed_app_path={q(app_path)}
 	        insert_tcc_allow "$service" "$screen_helper_signed_id" 0 "$screen_helper_csreq_hex"
 	      fi
 	    fi
-	    for client in "$app_exe" "$renderer_exe" "$gpu_exe" "$screen_helper" "$legacy_screen_helper" "$app_dir_screen_helper" "$app_dir_legacy_screen_helper" "$tart_guest_agent" "$tart_guest_agent_resolved"; do
+	    for client in "$app_bundle" "$helper_bundle" "$renderer_bundle" "$gpu_bundle" "$app_exe" "$helper_exe" "$renderer_exe" "$gpu_exe" "$screen_helper" "$legacy_screen_helper" "$app_dir_screen_helper" "$app_dir_legacy_screen_helper" "$tart_guest_agent" "$tart_guest_agent_resolved"; do
 	      [ -e "$client" ] || continue
 	      csreq_hex="$(csreq_hex_for_client "$client")"
 	      insert_tcc_allow "$service" "$client" 1 "$csreq_hex"
     done
   done
-	  for client in ai.aglit.desktop ai.aglit.desktop.helper ai.aglit.desktop.helper.GPU ai.aglit.desktop.helper.Renderer; do
-	    run_tcc_sql "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) values ('kTCCServiceAppleEvents','$client',0,2,4,1,0,'com.apple.systemevents',0,cast(strftime('%s','now') as integer));" || true
+	  for client_pair in \
+	    "ai.aglit.desktop|$app_bundle" \
+	    "ai.aglit.desktop.helper|$helper_bundle" \
+	    "ai.aglit.desktop.helper.GPU|$gpu_bundle" \
+	    "ai.aglit.desktop.helper.Renderer|$renderer_bundle"; do
+	    client="${{client_pair%%|*}}"
+	    bundle_path="${{client_pair#*|}}"
+	    csreq_hex=""
+	    [ -e "$bundle_path" ] && csreq_hex="$(csreq_hex_for_client "$bundle_path")"
+	    escaped_client="$(printf "%s" "$client" | sed "s/'/''/g")"
+	    if [ -n "$csreq_hex" ]; then
+	      run_tcc_sql "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,csreq,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) values ('kTCCServiceAppleEvents','$escaped_client',0,2,4,1,X'$csreq_hex',0,'com.apple.systemevents',0,cast(strftime('%s','now') as integer));" || true
+	    else
+	      run_tcc_sql "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) values ('kTCCServiceAppleEvents','$escaped_client',0,2,4,1,0,'com.apple.systemevents',0,cast(strftime('%s','now') as integer));" || true
+	    fi
 	  done
-	  for client in "$app_exe" "$renderer_exe" "$gpu_exe" "$screen_helper" "$legacy_screen_helper" "$app_dir_screen_helper" "$app_dir_legacy_screen_helper" "$tart_guest_agent" "$tart_guest_agent_resolved"; do
+	  for client in "$app_bundle" "$helper_bundle" "$renderer_bundle" "$gpu_bundle" "$app_exe" "$helper_exe" "$renderer_exe" "$gpu_exe" "$screen_helper" "$legacy_screen_helper" "$app_dir_screen_helper" "$app_dir_legacy_screen_helper" "$tart_guest_agent" "$tart_guest_agent_resolved"; do
 	    [ -e "$client" ] || continue
 	    escaped_client="$(printf "%s" "$client" | sed "s/'/''/g")"
 	    run_tcc_sql "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) values ('kTCCServiceAppleEvents','$escaped_client',1,2,4,1,0,'com.apple.systemevents',0,cast(strftime('%s','now') as integer));" || true
@@ -4442,16 +4507,19 @@ open -n {q(app_path)} --args --aglit-managed-start-hidden
     )
 
 def rollback_guest(vm_name, stage_dir, backup_app):
+    fallback_stage_app = os.path.join(stage_dir, 'Aglit AI.app')
     rollback_command = f'''
 set -e
 pkill -f 'Aglit AI' || true
 pkill -f 'chrome-native-host' || true
 pkill -f 'screen-capture-helper' || true
-rm -rf {q(stage_dir)}
 if [ -d {q(backup_app)} ]; then
   rm -rf {q(target_app)}
   mv {q(backup_app)} {q(target_app)}
+elif [ ! -d {q(target_app)} ] && [ -d {q(fallback_stage_app)} ]; then
+  mv {q(fallback_stage_app)} {q(target_app)}
 fi
+rm -rf {q(stage_dir)}
 if [ -d {q(target_app)} ]; then
   uid="$(id -u)"
   label="ai.aglit.desktop.managed"
@@ -4498,6 +4566,7 @@ try:
         device_name = guest['deviceName']
         email_task_triggers_enabled = bool(guest.get('emailTaskTriggersEnabled'))
         remote_port = int(guest['remotePort'])
+        supervisor_port = int(guest.get('supervisorPort') or os.environ.get('HOST_FANOUT_SUPERVISOR_PORT', '49118'))
         slug = re.sub(r'[^A-Za-z0-9._-]+', '-', vm_name or device_id or 'guest')
         stage_dir = os.path.join(deploy_root, f'{deploy_id}-{slug}.stage')
         stage_app = os.path.join(stage_dir, 'Aglit AI.app')
@@ -4572,8 +4641,8 @@ mkdir -p {q(stage_dir)}
                         timeout=GUEST_SIGN_TIMEOUT_SECONDS,
                     )
 
-                supervisor_state = supervisor_status(vm_name, remote_port)
-                if supervisor_state and supervisor_available(vm_name, remote_port):
+                supervisor_state = supervisor_status(vm_name, supervisor_port)
+                if supervisor_state and supervisor_available(vm_name, supervisor_port):
                     generation_id = re.sub(r'[^A-Za-z0-9._-]+', '-', f'{deploy_id}-{slug}')
                     print(f'installing staged app at canonical path for supervised generation {generation_id}')
                     supervised_promote_attempted = True
@@ -4585,7 +4654,7 @@ mkdir -p {q(stage_dir)}
                         backup_app,
                     )
                     print(f'promoting canonical app through runtime supervisor generation {generation_id}')
-                    promote_supervised_generation(vm_name, target_app, remote_port, generation_id)
+                    promote_supervised_generation(vm_name, target_app, supervisor_port, generation_id)
                     finalize_supervised_canonical_app(vm_name, stage_dir, backup_app)
                     supervised_canonical_replaced = False
                     tart_shell(
