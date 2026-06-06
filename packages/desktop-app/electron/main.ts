@@ -6661,13 +6661,23 @@ async function initializeServices() {
       console.log('🔧 Creating tasks router...');
       const taskService = container.resolve<TaskService>(TaskService);
       const taskScheduler = container.resolve(TaskSchedulerService);
+      const disableTaskScheduler =
+        process.env.AGLIT_DISABLE_TASK_SCHEDULER === '1' ||
+        process.env.AGLIT_SUPERVISED_GENERATION === '1';
+      const disableEvaluationPublisher =
+        process.env.AGLIT_DISABLE_EVALUATION_PUBLISHER === '1' ||
+        process.env.AGLIT_SUPERVISED_GENERATION === '1';
       // Start evaluation publisher (daily)
-      try {
-        resolveEvaluationPublisher()?.start();
-      } catch (error) {
-        console.warn('⚠️ [App] Failed to start evaluation publisher:', error);
+      if (!disableEvaluationPublisher) {
+        try {
+          resolveEvaluationPublisher()?.start();
+        } catch (error) {
+          console.warn('⚠️ [App] Failed to start evaluation publisher:', error);
+        }
       }
-      taskScheduler.start();
+      if (!disableTaskScheduler) {
+        taskScheduler.start();
+      }
       app?.on?.('before-quit', async () => {
         if (proactiveIdlePollInterval) {
           clearInterval(proactiveIdlePollInterval);

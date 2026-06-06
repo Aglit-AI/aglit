@@ -1,7 +1,7 @@
 import * as http from 'http';
 import * as fs from 'fs';
 import * as path from 'path';
-import { spawn, type ChildProcess } from 'child_process';
+import { spawn, spawnSync, type ChildProcess } from 'child_process';
 
 import { PathManager } from '../../utils/path-manager';
 import { TryCloudflareTunnelProvider } from '../remote/tunnel-providers/try-cloudflare-tunnel-provider';
@@ -221,9 +221,48 @@ const defaultAppPath = (): string => {
   return execPath;
 };
 
+const resolveExecutableFromMacBundle = (appPath: string): string => {
+  const macOsDir = path.join(appPath, 'Contents', 'MacOS');
+  const infoPlistPath = path.join(appPath, 'Contents', 'Info.plist');
+
+  if (fs.existsSync(infoPlistPath)) {
+    const result = spawnSync('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleExecutable', infoPlistPath], {
+      encoding: 'utf8',
+    });
+    const bundleExecutable = result.status === 0 ? result.stdout.trim() : '';
+    if (bundleExecutable) {
+      const executablePath = path.join(macOsDir, bundleExecutable);
+      if (fs.existsSync(executablePath)) {
+        return executablePath;
+      }
+    }
+  }
+
+  const productionExecutable = path.join(macOsDir, 'Aglit AI');
+  if (fs.existsSync(productionExecutable)) {
+    return productionExecutable;
+  }
+
+  try {
+    for (const entry of fs.readdirSync(macOsDir)) {
+      const executablePath = path.join(macOsDir, entry);
+      try {
+        fs.accessSync(executablePath, fs.constants.X_OK);
+        return executablePath;
+      } catch {
+        // Keep looking for an executable bundle entry.
+      }
+    }
+  } catch {
+    // Fall through to the production executable path for a useful error message.
+  }
+
+  return productionExecutable;
+};
+
 const resolveAppExecutable = (appPath: string): string => {
   if (appPath.endsWith('.app')) {
-    return path.join(appPath, 'Contents', 'MacOS', 'Aglit AI');
+    return resolveExecutableFromMacBundle(appPath);
   }
   return appPath;
 };
@@ -524,6 +563,9 @@ export class RuntimeGenerationSupervisor {
       env: {
         ...process.env,
         AGLIT_SUPERVISED_GENERATION: '1',
+        AGLIT_DISABLE_TASK_SCHEDULER: '1',
+        AGLIT_DISABLE_SLACK_SOCKET_MODE: '1',
+        AGLIT_DISABLE_EVALUATION_PUBLISHER: '1',
         AGLIT_DEPLOY_GENERATION_ID: id,
         AGLIT_ALLOW_MULTIPLE_INSTANCES: '1',
         AGLIT_MANAGED_APP_PATH: appPath,

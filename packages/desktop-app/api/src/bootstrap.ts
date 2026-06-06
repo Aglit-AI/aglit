@@ -526,15 +526,27 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   const taskScheduler = container.resolve(TaskSchedulerService);
   const taskSlackSocketModeService = container.resolve(TaskSlackSocketModeService);
 
-  // Start task scheduler (defer in dev mode for faster startup)
-  if (!options.skipWarmup) {
-    taskScheduler.start();
-  } else {
-    setTimeout(() => taskScheduler.start(), 10000);
+  const disableTaskScheduler =
+    process.env.AGLIT_DISABLE_TASK_SCHEDULER === '1' ||
+    process.env.AGLIT_SUPERVISED_GENERATION === '1';
+  const disableSlackSocketMode =
+    process.env.AGLIT_DISABLE_SLACK_SOCKET_MODE === '1' ||
+    process.env.AGLIT_SUPERVISED_GENERATION === '1';
+
+  // Supervised managed runtimes serve remote requests and streams; they should not
+  // poll workspace task/email triggers in the background.
+  if (!disableTaskScheduler) {
+    if (!options.skipWarmup) {
+      taskScheduler.start();
+    } else {
+      setTimeout(() => taskScheduler.start(), 10000);
+    }
   }
-  void taskSlackSocketModeService.start().catch(error => {
-    console.warn('[Bootstrap] Failed to start Slack Socket Mode bridge:', error);
-  });
+  if (!disableSlackSocketMode) {
+    void taskSlackSocketModeService.start().catch(error => {
+      console.warn('[Bootstrap] Failed to start Slack Socket Mode bridge:', error);
+    });
+  }
 
   // STT/TTS are disabled by default while voice is not in active use.
   if (!options.skipWarmup && process.env.AGLIT_ENABLE_VOICE_STARTUP === '1') {
