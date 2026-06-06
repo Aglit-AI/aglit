@@ -4941,48 +4941,30 @@ async function prepareManagedMacFastPayload({
   forceRebuild = false,
   preferUnpackedRuntimeOnly = false,
 } = {}) {
-  let baseBundle = tryReuseManagedMacBundle({ forceRebuild, allowDirtyWorkingTree: true });
-  if (!baseBundle) {
-    log('No reusable managed macOS bundle found; creating baseline bundle for fast path...');
-    baseBundle = await packageManagedMacBundle({
-      changedFiles,
-      managedPlainFiles: preferUnpackedRuntimeOnly,
-    });
+  if (forceRebuild) {
+    log('Force rebuild requested; packaging a fresh managed macOS full bundle.');
   }
-
-  const resourcesDir = path.join(baseBundle.appPath, 'Contents', 'Resources');
+  if (preferUnpackedRuntimeOnly) {
+    log(
+      'macOS managed runtime-only delta is disabled; packaging a coherent staged full bundle instead.'
+    );
+  } else {
+    log('Packaging a coherent staged full bundle for managed macOS fast rollout.');
+  }
   const startedAt = Date.now();
-  const bootstrapCapable = isManagedMacBundleBootstrapCapable(baseBundle.appPath);
-  const unpackedRuntimeOnlyEligible = isManagedUnpackedRuntimeOnlyEligible(changedFiles);
-  const patchMode =
-    preferUnpackedRuntimeOnly && unpackedRuntimeOnlyEligible ? 'unpacked-runtime-only' : 'full';
-  const buildSources = prepareManagedPlatformBuildSources('mac');
-  const unpackedRootDir = path.join(resourcesDir, 'app.asar.unpacked');
-  if (fs.existsSync(unpackedRootDir)) {
-    copyManagedMacUnpackedRootNodeModules(unpackedRootDir);
-    validateManagedMacUnpackedRootNodeModules(unpackedRootDir);
-  }
-  writeManagedMacBundleMetadata({
-    releaseDir: baseBundle.releaseDir,
-    appPath: baseBundle.appPath,
-    commitSha: getCurrentCommitSha(),
-    version: getCurrentVersion(),
-    checksCompletedAt: new Date().toISOString(),
+  const managedBundle = await packageManagedMacBundle({
+    changedFiles,
+    managedPlainFiles: true,
   });
-  patchManagedResourcesTree({ resourcesDir, mode: patchMode, buildSources });
-  const signedForStableTcc = signManagedMacBundleForTcc(baseBundle.appPath);
   success(
-    `Prepared managed macOS fast payload in ${((Date.now() - startedAt) / 1000).toFixed(1)}s (${patchMode})`
+    `Prepared managed macOS staged full-bundle payload in ${((Date.now() - startedAt) / 1000).toFixed(1)}s`
   );
 
   return {
-    sourceApp: baseBundle.appPath,
-    mode: patchMode === 'unpacked-runtime-only' ? 'fast-patch' : 'full',
-    patchMode,
-    extraArgs: [
-      ...(patchMode === 'unpacked-runtime-only' ? ['--unpacked-runtime-only'] : []),
-      ...(signedForStableTcc ? ['--no-sign'] : []),
-    ],
+    sourceApp: managedBundle.appPath,
+    mode: 'full',
+    patchMode: 'full-bundle',
+    extraArgs: managedBundle.signedForStableTcc ? ['--no-sign'] : [],
   };
 }
 
@@ -6403,6 +6385,11 @@ function buildManagedDeployCommand({ host, sourceApp, mode = 'full', extraArgs =
   }
   const usesUnpackedRuntimeDelta =
     Array.isArray(extraArgs) && extraArgs.includes('--unpacked-runtime-only');
+  if (host.platform === 'mac' && mode === 'fast-patch') {
+    throw new Error(
+      'Unsafe macOS managed fast-patch deploy is disabled. Package a staged full app bundle instead.'
+    );
+  }
   if (host.platform === 'linux' && mode === 'fast-patch' && usesUnpackedRuntimeDelta) {
     parts.push('--delta-archive', quote(sourceApp));
   } else {
@@ -6410,14 +6397,6 @@ function buildManagedDeployCommand({ host, sourceApp, mode = 'full', extraArgs =
   }
   if (Array.isArray(extraArgs) && extraArgs.length > 0) {
     parts.push(...extraArgs.map(quote));
-  }
-  if (
-    mode === 'fast-patch' &&
-    host.platform === 'mac' &&
-    !parts.includes(quote('--delta-js-only')) &&
-    usesUnpackedRuntimeDelta
-  ) {
-    parts.push('--delta-js-only');
   }
 
   return parts.join(' ');
@@ -7573,7 +7552,7 @@ Version Types:
 		  --force-rebuild-managed
 		                  - Ignore any reusable managed bundle for the current commit and rebuild locally
 		  --managed-unpacked-runtime-only
-		                  - Fast managed rollout: reuse a bootstrap-capable baseline bundle and ship unpacked dist-electron only
+		                  - Fast managed rollout: Windows/Linux ship unpacked dist-electron only; macOS stages a coherent full bundle
 		  --managed-full-bundle
 		                  - Managed rollout: force full bundle staging instead of the managed fast-path
 		  --allow-unsupervised-cutover
@@ -7934,7 +7913,13 @@ async function main() {
 
       if (isDryRun) {
         if (useManagedFastPath) {
-          log('Would build managed fast-path artifacts and patch reusable managed payloads');
+          if (rolloutHosts.some(host => host.platform === 'mac')) {
+            log(
+              'Would build managed fast-path artifacts; macOS targets package a coherent staged full bundle, Windows/Linux targets use delta payloads'
+            );
+          } else {
+            log('Would build managed fast-path artifacts and prepare reusable managed payloads');
+          }
         } else if (rolloutHosts.every(host => host.platform === 'linux')) {
           log('Would reuse the configured managed Linux AppImage');
         } else {
@@ -7955,7 +7940,11 @@ async function main() {
 
       let payloadsByPlatform;
       if (useManagedFastPath) {
-        success('Using managed fast-path rollout (delta patch mode)');
+        if (rolloutHosts.some(host => host.platform === 'mac')) {
+          success('Using managed fast-path rollout; macOS will install a staged full bundle');
+        } else {
+          success('Using managed fast-path rollout (delta patch mode)');
+        }
         payloadsByPlatform = await prepareManagedFastPayloads({
           hosts: rolloutHosts,
           changedFiles: managedRolloutChangedFiles,

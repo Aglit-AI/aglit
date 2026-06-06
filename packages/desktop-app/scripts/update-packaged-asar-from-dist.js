@@ -12,6 +12,7 @@ function parseArgs(argv) {
     archiveReplacements: [],
     unpackedReplacements: [],
     keepExtracted: false,
+    allowSealedAppPatch: false,
   };
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -62,6 +63,9 @@ function parseArgs(argv) {
       case '--keep-extracted':
         args.keepExtracted = true;
         break;
+      case '--allow-sealed-app-patch':
+        args.allowSealedAppPatch = true;
+        break;
       default:
         throw new Error(`Unknown argument: ${arg}`);
     }
@@ -74,6 +78,32 @@ function formatMb(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function isUnderApplications(filePath) {
+  if (!filePath || process.platform !== 'darwin') {
+    return false;
+  }
+  const resolved = path.resolve(filePath);
+  const applicationsRoot = path.resolve('/Applications');
+  return resolved === applicationsRoot || resolved.startsWith(applicationsRoot + path.sep);
+}
+
+function assertSafePatchTarget(args) {
+  if (
+    args.allowSealedAppPatch ||
+    (process.env.AGLIT_ALLOW_SEALED_APP_PATCH || '').trim() === '1'
+  ) {
+    return;
+  }
+  const unsafeTarget = [args.appPath, args.resourcesDir].filter(Boolean).find(isUnderApplications);
+  if (unsafeTarget) {
+    throw new Error(
+      'Refusing to patch sealed installed app resources under /Applications: ' +
+        unsafeTarget +
+        '. Use the managed full-bundle deploy path, or pass --allow-sealed-app-patch only for emergency manual repair.'
+    );
+  }
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (!args.appPath && !args.resourcesDir) {
@@ -84,6 +114,7 @@ async function main() {
   }
   const resourcesDir = args.resourcesDir;
   const asarPath = path.join(resourcesDir, 'app.asar');
+  assertSafePatchTarget(args);
 
   if (args.appPath && !fs.existsSync(args.appPath)) {
     throw new Error(`App bundle not found: ${args.appPath}`);
