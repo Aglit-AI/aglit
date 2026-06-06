@@ -66,6 +66,7 @@ const DEFAULT_MAIN_PORT = 49217;
 const DEFAULT_REMOTE_PORT = 49218;
 const GENERATION_PORT_STRIDE = 20;
 const HEALTH_TIMEOUT_MS = 2500;
+const SUPERVISOR_HEALTH_REFRESH_MS = 2_000;
 const PROMOTE_TIMEOUT_MS = 180_000;
 const CANDIDATE_VERIFY_TIMEOUT_MS = 120_000;
 const ROUTED_VERIFY_TIMEOUT_MS = 120_000;
@@ -717,7 +718,7 @@ export class RuntimeGenerationSupervisor {
     const [mainOk, remoteOk] = await Promise.all([
       fetchOk(`http://127.0.0.1:${generation.mainPort}/health`),
       fetchAnyOk([
-        `http://127.0.0.1:${generation.remotePort}/remote-access/api/health`,
+        `http://127.0.0.1:${generation.remotePort}/remote-access/api/health?minimal=1`,
         `http://127.0.0.1:${generation.remotePort}/health`,
       ]),
     ]);
@@ -1056,24 +1057,19 @@ export class RuntimeGenerationSupervisor {
     const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
     if (url.pathname === '/health' || url.pathname === '/remote-access/api/health') {
       const active = this.getActiveGeneration();
-      if (active) {
-        await this.checkGenerationHealth(active);
+      let generationHealth = active?.lastHealth ?? null;
+      if (
+        active &&
+        (!generationHealth || now() - generationHealth.checkedAt > SUPERVISOR_HEALTH_REFRESH_MS)
+      ) {
+        generationHealth = await this.checkGenerationHealth(active);
       }
-      const upstreamHealth = active?.lastHealth?.ok
-        ? await fetchJson<Record<string, any>>(
-            `http://127.0.0.1:${active.remotePort}/remote-access/api/health`,
-            5000
-          )
-        : null;
-      const upstreamOk = upstreamHealth?.status === 'ok';
-      const healthy = Boolean(active?.lastHealth?.ok && upstreamOk);
+      const healthy = Boolean(generationHealth?.ok);
       jsonResponse(res, healthy ? 200 : 503, {
         status: healthy ? 'ok' : 'unavailable',
         server: 'deploy-supervisor',
         activeGenerationId: active?.id ?? null,
-        buildInfo: upstreamHealth?.buildInfo ?? null,
-        upstreamHealth,
-        generationHealth: active?.lastHealth ?? null,
+        generationHealth,
         timestamp: new Date().toISOString(),
       });
       return;

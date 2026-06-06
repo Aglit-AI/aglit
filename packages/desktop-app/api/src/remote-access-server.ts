@@ -2368,12 +2368,16 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
   const workspaceRoutePrefixes = ['/workspaces', '/workspaces/'];
 
-  const sendRemoteAccessHealth = (_req: any, res: any) => {
-    res.json({
+  const sendRemoteAccessHealth = (req: any, res: any) => {
+    const includeDetails =
+      req?.query?.details === '1' ||
+      req?.query?.details === 'true' ||
+      req?.query?.includeDiagnostics === '1' ||
+      req?.query?.includeDiagnostics === 'true';
+    const payload: Record<string, unknown> = {
       status: 'ok',
       server: 'remote-access',
       timestamp: new Date().toISOString(),
-      buildInfo: getDesktopBuildInfo(),
       runtime: {
         home: os.homedir(),
         cwd: process.cwd(),
@@ -2386,9 +2390,15 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
           process.env.AGLIT_MANAGED_DEVICE_ID?.trim() ||
           null,
       },
-      resources: getRemoteAccessResourceHealth(),
-      power: getRemoteAccessPowerHealth(),
-    });
+    };
+
+    if (includeDetails) {
+      payload.buildInfo = getDesktopBuildInfo();
+      payload.resources = getRemoteAccessResourceHealth();
+      payload.power = getRemoteAccessPowerHealth();
+    }
+
+    res.json(payload);
   };
 
   app.get(`${REMOTE_ACCESS_API_PREFIX}/health`, sendRemoteAccessHealth);
