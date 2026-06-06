@@ -385,8 +385,11 @@ export function useMobileHomeResources(props: any) {
       return;
     }
     if (activeRemoteDeviceIdRef.current && !effectiveHasActiveRemoteSessionContext) {
-      setTasksLoading(false);
-      return;
+      const bootstrapped = await bootstrapActiveRemoteSessionContext('loadTasks');
+      if (!bootstrapped) {
+        setTasksLoading(false);
+        return;
+      }
     }
 
     setTasksLoading(true);
@@ -508,6 +511,7 @@ export function useMobileHomeResources(props: any) {
     setTasks,
     setTasksLoading,
     showAnywhereAccessDialog,
+    bootstrapActiveRemoteSessionContext,
   ]);
 
   const loadHomeReferences = useCallback(async () => {

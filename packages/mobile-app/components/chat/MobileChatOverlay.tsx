@@ -92,6 +92,9 @@ const parseRemoteSurfaceNavigationRequest = (
       return null;
     }
     const segments = parsedUrl.pathname.split('/').filter(Boolean);
+    if (segments[0] === 'remote-access') {
+      segments.shift();
+    }
     if (segments[0] !== 'devices') {
       return null;
     }
