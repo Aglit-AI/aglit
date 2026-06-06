@@ -494,11 +494,10 @@ export function useMobileHomeResources(props: any) {
       return;
     }
     if (activeRemoteDeviceIdRef.current && !effectiveHasActiveRemoteSessionContext) {
-      console.log('[home-references] Skipping load: remote session context missing', {
+      console.log('[home-references] Loading references while remote session context restores', {
         activeRemoteDeviceId: activeRemoteDeviceIdRef.current,
         hasActiveRemoteSessionContext: effectiveHasActiveRemoteSessionContext,
       });
-      return;
     }
 
     try {
@@ -515,12 +514,15 @@ export function useMobileHomeResources(props: any) {
             : undefined,
         }
       );
-      const response = await remoteRequester.request(referencesUrl, {
+      const { response, data } = await remoteRequester.requestJson<RemotePackageReferencesResponse>(
+        referencesUrl,
+        {
         method: 'GET',
         extraHeaders: {
           'Cache-Control': 'no-cache',
         },
-      });
+        }
+      );
       if (response.status === 304) {
         console.log('[home-references] References unchanged after 304', {
           deviceId: activeRemoteDeviceIdRef.current || null,
@@ -528,10 +530,6 @@ export function useMobileHomeResources(props: any) {
         });
         clearDesktopUnreachableIfHealthy();
         return;
-      }
-      let data: RemotePackageReferencesResponse | null = null;
-      if (response.ok) {
-        data = (await parseRemoteJsonResponse(response)) as RemotePackageReferencesResponse | null;
       }
       if (!response.ok && !data) {
         console.log('[home-references] Failed to load references', {

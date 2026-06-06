@@ -273,6 +273,7 @@ export function useMobileChatLandingSelection(props: any) {
     warmingChatTarget,
     mountedChatTarget,
     setMountedChatTarget,
+    setWarmingChatTarget,
     selectedChatLandingAgentIdRef,
     selectedWorkspaceIdRef,
     chatLandingFeedRequestIdRef,
@@ -294,7 +295,7 @@ export function useMobileChatLandingSelection(props: any) {
     remoteCredentialResetReasons,
     resetRemoteAccessCredentials,
   } = props;
-  const shouldPrewarmPersistentChat = false;
+  const shouldPrewarmPersistentChat = true;
   const rootChatLandingAssistant = useMemo(
     () =>
       agents.find((agent: AgentSummary) => agent.id === rootAgentId) ??
@@ -599,13 +600,16 @@ export function useMobileChatLandingSelection(props: any) {
     ) {
       return;
     }
-    // Keep the target derivation warm, but do not mount the WebView until the
-    // user explicitly opens chat. Mounting here makes the loading shell visible
-    // over the home screen when device/auth bootstrap is still settling.
+    setWarmingChatTarget({
+      ...landingPrewarmChatTarget,
+      surface: 'chat',
+      prewarmOnly: true,
+    });
   }, [
     activeChat,
     landingPrewarmChatTarget,
     mountedChatTarget,
+    setWarmingChatTarget,
     shouldPrewarmPersistentChat,
     warmingChatTarget,
   ]);

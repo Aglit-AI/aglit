@@ -213,10 +213,6 @@ export function MobileChatOverlay(props: any) {
     return null;
   }
 
-  if (isRemoteSurface && !isVisible) {
-    return null;
-  }
-
   if (!isVisible && !shouldRenderHiddenWarmupHost) {
     return null;
   }
@@ -225,7 +221,7 @@ export function MobileChatOverlay(props: any) {
     Boolean(activeChat?.initialSessionSnapshot) &&
     ((activeChat?.initialSessionSnapshot?.messages?.length ?? 0) > 0 ||
       (activeChat?.initialSessionSnapshot?.toolExecutions?.length ?? 0) > 0);
-  const shouldShowNativeChatLoading = isVisible && !chatReady && !isRemoteSurface;
+  const shouldShowNativeChatLoading = isVisible && !chatReady;
   if (__DEV__) {
     console.log('[MobileChatOverlay] render', {
       isVisible,
@@ -238,7 +234,10 @@ export function MobileChatOverlay(props: any) {
       height: chatViewportHeight,
     });
   }
-  const visibleKeyboardOverlap = isVisible ? Math.min(keyboardOverlap, chatViewportHeight - 1) : 0;
+  const shouldResizeForKeyboard = isVisible && isRemoteSurface && isLandscape;
+  const visibleKeyboardOverlap = shouldResizeForKeyboard
+    ? Math.min(keyboardOverlap, chatViewportHeight - 1)
+    : 0;
   const overlayContentHeight = Math.max(1, chatViewportHeight - visibleKeyboardOverlap);
   const remoteWebViewWidth = chatViewportWidth;
   const remoteWebViewHeight = overlayContentHeight;

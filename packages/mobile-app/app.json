@@ -3,12 +3,14 @@
     "name": "Aglit AI",
     "slug": "aglit-mobile-app",
     "owner": "aglit-ai",
-    "version": "1.0.199",
+    "version": "1.0.200",
     "orientation": "default",
     "scheme": "aglit-ai",
     "userInterfaceStyle": "automatic",
     "icon": "./assets/icon.png",
-    "assetBundlePatterns": ["**/*"],
+    "assetBundlePatterns": [
+      "**/*"
+    ],
     "ios": {
       "supportsTablet": true,
       "icon": "./assets/icon-ios.png",
@@ -44,7 +46,10 @@
         "NSPhotoLibraryUsageDescription": "Aglit AI uses your phone photos to create photo-based chat suggestions on mobile.",
         "ITSAppUsesNonExemptEncryption": false,
         "NSSupportsLiveActivities": true,
-        "UIBackgroundModes": ["audio", "remote-notification"]
+        "UIBackgroundModes": [
+          "audio",
+          "remote-notification"
+        ]
       }
     },
     "android": {
@@ -61,7 +66,10 @@
       "intentFilters": [
         {
           "action": "VIEW",
-          "category": ["BROWSABLE", "DEFAULT"],
+          "category": [
+            "BROWSABLE",
+            "DEFAULT"
+          ],
           "data": [
             {
               "scheme": "aglit-ai"
@@ -71,7 +79,9 @@
       ]
     },
     "autolinking": {
-      "exclude": ["@react-native-firebase/analytics"]
+      "exclude": [
+        "@react-native-firebase/analytics"
+      ]
     },
     "web": {
       "bundler": "metro"

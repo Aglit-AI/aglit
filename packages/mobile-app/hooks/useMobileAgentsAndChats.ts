@@ -280,6 +280,20 @@ export function useMobileAgentsAndChats(props: any) {
     },
     [activeRemoteDeviceIdRef, effectiveHasActiveRemoteSessionContext]
   );
+  const ensureRemoteSessionContextForDevice = useCallback(
+    async (deviceId: string | null | undefined, source: string): Promise<boolean> => {
+      const normalizedDeviceId =
+        typeof deviceId === 'string' && deviceId.trim().length > 0 ? deviceId.trim() : null;
+      if (!normalizedDeviceId) {
+        return false;
+      }
+      if (activeRemoteDeviceIdRef.current !== normalizedDeviceId) {
+        applyRemoteSessionForDevice(normalizedDeviceId, { reloadWebView: false });
+      }
+      return bootstrapActiveRemoteSessionContext(source);
+    },
+    [activeRemoteDeviceIdRef, applyRemoteSessionForDevice, bootstrapActiveRemoteSessionContext]
+  );
 
   const loadAgents = useCallback(async () => {
     const requestGeneration = ++agentsRequestGenerationRef.current;
@@ -293,7 +307,10 @@ export function useMobileAgentsAndChats(props: any) {
       return;
     }
     if (activeRemoteDeviceIdRef.current && !effectiveHasActiveRemoteSessionContext) {
-      const bootstrapped = await bootstrapActiveRemoteSessionContext('loadAgents');
+      const bootstrapped = await ensureRemoteSessionContextForDevice(
+        activeRemoteDeviceIdRef.current,
+        'loadAgents'
+      );
       if (!bootstrapped) {
         setAgentsLoading(false);
         return;
@@ -334,6 +351,14 @@ export function useMobileAgentsAndChats(props: any) {
       if (!attemptedDeviceId) {
         setAgents([]);
         setAgentsError(null);
+        return;
+      }
+      const bootstrapped = await ensureRemoteSessionContextForDevice(
+        attemptedDeviceId,
+        'loadAgents'
+      );
+      if (!bootstrapped) {
+        setAgentsLoading(false);
         return;
       }
       let response = await fetchAgentsWithDevice(attemptedDeviceId);
@@ -575,8 +600,8 @@ export function useMobileAgentsAndChats(props: any) {
     hasSession,
     effectiveRemoteAuthBootstrapReady,
     effectiveHasActiveRemoteSessionContext,
-    bootstrapActiveRemoteSessionContext,
     buildRemoteRuntimeUrl,
+    ensureRemoteSessionContextForDevice,
     isCurrentListContext,
     isEncryptionKeyMismatchError,
     isRemoteSessionSetupRequiredError,
@@ -651,7 +676,10 @@ export function useMobileAgentsAndChats(props: any) {
       chatFetchInFlightRef.current = true;
       chatsFetchRequestKeyRef.current = requestKey;
       if (activeRemoteDeviceIdRef.current && !effectiveHasActiveRemoteSessionContext) {
-        const bootstrapped = await bootstrapActiveRemoteSessionContext('loadChats');
+        const bootstrapped = await ensureRemoteSessionContextForDevice(
+          activeRemoteDeviceIdRef.current,
+          'loadChats'
+        );
         if (!bootstrapped) {
           setChatsLoading(false);
           setIsLoadingMoreChats(false);
@@ -710,6 +738,17 @@ export function useMobileAgentsAndChats(props: any) {
             setTotalChatCount(0);
             setChatsError(null);
           }
+          return;
+        }
+        const bootstrapped = await ensureRemoteSessionContextForDevice(
+          attemptedDeviceId,
+          'loadChats'
+        );
+        if (!bootstrapped) {
+          setChatsLoading(false);
+          setIsLoadingMoreChats(false);
+          chatFetchInFlightRef.current = false;
+          chatsFetchRequestKeyRef.current = null;
           return;
         }
         let response = await fetchChatsWithDevice(attemptedDeviceId);
@@ -1109,9 +1148,9 @@ export function useMobileAgentsAndChats(props: any) {
       hasSession,
       effectiveRemoteAuthBootstrapReady,
       effectiveHasActiveRemoteSessionContext,
-      bootstrapActiveRemoteSessionContext,
       hasOpenChatTarget,
       buildRemoteRuntimeUrl,
+      ensureRemoteSessionContextForDevice,
       isCurrentListContext,
       isEncryptionKeyMismatchError,
       isRemoteSessionSetupRequiredError,

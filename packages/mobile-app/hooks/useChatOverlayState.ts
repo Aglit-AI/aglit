@@ -636,6 +636,9 @@ export function useChatOverlayState({
     if (activeChat || !warmingChatTarget) {
       return;
     }
+    if ((warmingChatTarget as { prewarmOnly?: boolean })?.prewarmOnly === true) {
+      return;
+    }
     const warmingTargetKey = buildChatTargetCacheKey(warmingChatTarget, activeRemoteDeviceId);
     if (!warmingTargetKey || loadedChatTargetKey !== warmingTargetKey) {
       return;

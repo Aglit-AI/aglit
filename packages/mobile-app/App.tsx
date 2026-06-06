@@ -687,8 +687,12 @@ function AppContent(): React.JSX.Element {
   const chatOverlayTargets = [activeChat, mountedChatTarget, warmingChatTarget];
   const isRemoteSurfaceTarget = (target: ActiveChatTarget | null | undefined): boolean =>
     target?.surface === 'computer' || target?.surface === 'terminal';
+  const isLandscapeLockedRemoteSurfaceTarget = (
+    target: ActiveChatTarget | null | undefined
+  ): boolean => target?.surface === 'computer';
   const hasOpenChatOverlay = chatOverlayTargets.some(Boolean);
-  const hasLandscapeRemoteSurfaceOverlay = isRemoteSurfaceTarget(activeChat);
+  const hasRemoteSurfaceOverlay = isRemoteSurfaceTarget(activeChat);
+  const hasLandscapeRemoteSurfaceOverlay = isLandscapeLockedRemoteSurfaceTarget(activeChat);
   const hasChatOverlayTarget = chatOverlayTargets.some(
     target => target && !isRemoteSurfaceTarget(target)
   );
@@ -738,10 +742,10 @@ function AppContent(): React.JSX.Element {
   ]);
 
   useEffect(() => {
-    if (!hasLandscapeRemoteSurfaceOverlay) {
+    if (!hasRemoteSurfaceOverlay) {
       setRemoteSurfaceChatOpen(false);
     }
-  }, [hasLandscapeRemoteSurfaceOverlay]);
+  }, [hasRemoteSurfaceOverlay]);
 
   const logAppEvent = useCallback(
     (eventName: string, params: MobileAnalyticsParams = {}) => {
@@ -1928,6 +1932,7 @@ function AppContent(): React.JSX.Element {
     warmingChatTarget,
     mountedChatTarget,
     setMountedChatTarget,
+    setWarmingChatTarget,
     selectedChatLandingAgentIdRef,
     selectedWorkspaceIdRef,
     chatLandingFeedRequestIdRef,
@@ -2767,7 +2772,7 @@ function AppContent(): React.JSX.Element {
               })
             : buildCanonicalRemoteDeviceViewPath(deviceId, surface),
           pairedChatTarget: pairedChatTarget ?? undefined,
-          openLoadingImmediately: true,
+          openLoadingImmediately: false,
         });
 
         if (!accessTokenRef.current && hasSession) {
