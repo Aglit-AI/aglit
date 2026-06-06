@@ -219,6 +219,14 @@ export function MobileChatOverlay(props: any) {
         if (bodyText.length > 0 || title.length > 0 || parsed.hasMainDebug === true) {
           if (isRemoteSurface) {
             setRemoteSurfaceError(null);
+            console.log('[remoteSurface] WebView document state:', {
+              href: parsed.href ?? null,
+              title,
+              text: bodyText.slice(0, 160),
+              videoState: Array.isArray(parsed.videoState) ? parsed.videoState : [],
+              remoteComputerDebug: parsed.remoteComputerDebug ?? null,
+              remoteDesktopWebRtcDebug: parsed.remoteDesktopWebRtcDebug ?? null,
+            });
           }
           markChatLoadComplete(event?.nativeEvent?.url ?? 'document-state', {
             allowUriLoad: true,
