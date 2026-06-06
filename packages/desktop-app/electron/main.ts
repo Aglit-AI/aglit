@@ -1516,27 +1516,45 @@ const resolveDesktopCaptureSourceForStream = async (params: {
         }),
       ]);
 
+    const queuedGetSources = async (): Promise<Electron.DesktopCapturerSource[] | null> => {
+      try {
+        const windowRecordingService =
+          container.resolve<WindowRecordingService>(WindowRecordingService);
+        const queueGetSources = (windowRecordingService as any)?.queueGetSources;
+        if (typeof queueGetSources === 'function') {
+          return await Promise.race([
+            queueGetSources.call(windowRecordingService, options, { disableCache: true }),
+            new Promise<never>((_, reject) => {
+              setTimeout(() => {
+                reject(new Error(`queueGetSources timed out after ${timeoutMs}ms`));
+              }, timeoutMs);
+            }),
+          ]);
+        }
+      } catch (error) {
+        if (sourceOptions?.preferDirect) {
+          console.warn('[DesktopCapture] Queued desktop source lookup fallback failed', error);
+        }
+      }
+      return null;
+    };
+
     if (sourceOptions?.preferDirect) {
-      return await fallbackGetSources();
+      try {
+        return await fallbackGetSources();
+      } catch (error) {
+        const queuedSources = await queuedGetSources();
+        if (queuedSources) {
+          console.warn('[DesktopCapture] Direct desktop source lookup failed; using queued fallback', error);
+          return queuedSources;
+        }
+        throw error;
+      }
     }
 
-    try {
-      const windowRecordingService =
-        container.resolve<WindowRecordingService>(WindowRecordingService);
-      const queueGetSources = (windowRecordingService as any)?.queueGetSources;
-      if (typeof queueGetSources === 'function') {
-        return await Promise.race([
-          queueGetSources.call(windowRecordingService, options, { disableCache: true }),
-          new Promise<never>((_, reject) => {
-            setTimeout(() => {
-              reject(new Error(`queueGetSources timed out after ${timeoutMs}ms`));
-            }, timeoutMs);
-          }),
-        ]);
-      }
-    } catch {
-      // Fall back to the raw desktopCapturer path below when the shared service
-      // is unavailable during early startup or in reduced Electron contexts.
+    const queuedSources = await queuedGetSources();
+    if (queuedSources) {
+      return queuedSources;
     }
 
     return await fallbackGetSources();
