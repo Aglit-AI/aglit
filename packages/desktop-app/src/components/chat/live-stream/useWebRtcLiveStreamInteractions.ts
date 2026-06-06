@@ -2120,14 +2120,38 @@ export const useWebRtcLiveStreamInteractions = ({
       const coords = convertToVideoCoordinates(firstTouch.clientX, firstTouch.clientY);
       const { target, coordinateSystem } = resolveInteractionPoints(coords);
       if (target) {
+        const useDirectDesktopTouch = streamType === 'desktop';
         touchDragStartRef.current = {
           x: target.x,
           y: target.y,
           coordinateSystem,
           clientX: firstTouch.clientX,
           clientY: firstTouch.clientY,
-          active: false,
+          active: useDirectDesktopTouch,
         };
+        if (useDirectDesktopTouch) {
+          activeTouchGestureRef.current = {
+            kind: 'tap',
+            startX: firstTouch.clientX,
+            startY: firstTouch.clientY,
+            moved: true,
+          };
+          updateLocalCursorOverlay(firstTouch.clientX, firstTouch.clientY, {
+            visible: true,
+            pressed: true,
+          });
+          const currentInteraction = interactionRef.current;
+          if (currentInteraction.isReady) {
+            void currentInteraction.mouseDown({
+              x: target.x,
+              y: target.y,
+              clickType: 'left',
+              coordinateSystem,
+            });
+          }
+          event.preventDefault();
+          return;
+        }
         touchDragHoldTimerRef.current = window.setTimeout(() => {
           touchDragHoldTimerRef.current = null;
           const dragStart = touchDragStartRef.current;
@@ -2167,6 +2191,7 @@ export const useWebRtcLiveStreamInteractions = ({
       interactiveContainerRef,
       isInteractive,
       resolveInteractionPoints,
+      streamType,
       updateLocalCursorOverlay,
     ]
   );
