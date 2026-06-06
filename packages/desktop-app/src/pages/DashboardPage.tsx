@@ -1066,7 +1066,7 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
           id: normalizedPrimaryAssistantId,
           name:
             selectedWorkspace.primaryAssistantName?.trim() ||
-            (normalizedPrimaryAssistantId === AGLIT_ASSISTANT_ID ? 'Lucas' : 'Assistant'),
+            (normalizedPrimaryAssistantId === AGLIT_ASSISTANT_ID ? 'Agle' : 'Assistant'),
           ...(selectedWorkspace.primaryAssistantShortDescription?.trim()
             ? {
                 shortDescription: selectedWorkspace.primaryAssistantShortDescription.trim(),

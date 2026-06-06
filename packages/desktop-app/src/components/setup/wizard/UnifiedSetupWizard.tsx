@@ -752,6 +752,7 @@ export function UnifiedSetupWizard({
         key: 'chrome-extension',
         label: 'Browser extension',
         description: 'Install and enable user scripts.',
+        optional: true,
       },
     ];
 
@@ -884,9 +885,6 @@ export function UnifiedSetupWizard({
 
       if (!source.geminiReady) {
         return 'provider-selection';
-      }
-      if (source.chromeNeedsSetup) {
-        return 'chrome-extension';
       }
       if (!source.chromeJsReady && !isWindows && showChromeJsFallbackStep) {
         return 'chrome-js-fallback';
@@ -1331,20 +1329,7 @@ export function UnifiedSetupWizard({
       }
 
       if (currentStepKey === 'chrome-extension' && !showChromeJsFallbackStep) {
-        const status = await refreshChromeExtensionStatus();
-        const blocker = getChromeExtensionSetupBlocker(status);
-        if (blocker) {
-          const isSoftConnectionBlocker =
-            Boolean(status?.extensionInstalled) &&
-            status?.connected === false &&
-            status?.nativeHostManifestExists !== false;
-          if (!isSoftConnectionBlocker) {
-            setNextValidationMessage(
-              `Finish browser extension setup before continuing. ${blocker}`
-            );
-            return;
-          }
-        }
+        await refreshChromeExtensionStatus();
       }
 
       if (currentStepKey === 'chrome-js-fallback') {
