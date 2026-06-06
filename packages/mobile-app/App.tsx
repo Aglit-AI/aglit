@@ -635,6 +635,7 @@ function AppContent(): React.JSX.Element {
   const [warmingChatTarget, setWarmingChatTarget] = useState<ActiveChatTarget | null>(null);
   const [mountedChatTarget, setMountedChatTarget] = useState<ActiveChatTarget | null>(null);
   const [chatReady, setChatReady] = useState(false);
+  const [remoteSurfaceChatOpen, setRemoteSurfaceChatOpen] = useState(false);
   const remoteAuthBootstrapReady = useMobileRemoteAuthStore(
     state => state.remoteAuthBootstrapReady
   );
@@ -684,16 +685,15 @@ function AppContent(): React.JSX.Element {
 
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const chatOverlayTargets = [activeChat, mountedChatTarget, warmingChatTarget];
+  const isRemoteSurfaceTarget = (target: ActiveChatTarget | null | undefined): boolean =>
+    target?.surface === 'computer' || target?.surface === 'terminal';
   const hasOpenChatOverlay = chatOverlayTargets.some(Boolean);
-  const hasLandscapeRemoteSurfaceOverlay =
-    activeChat?.surface === 'computer' || activeChat?.surface === 'terminal';
-  const hasPairedRemoteSurfaceChat = chatOverlayTargets.some(
-    target =>
-      (target?.surface === 'computer' || target?.surface === 'terminal') &&
-      Boolean(target.pairedChatTarget)
+  const hasLandscapeRemoteSurfaceOverlay = isRemoteSurfaceTarget(activeChat);
+  const hasChatOverlayTarget = chatOverlayTargets.some(
+    target => target && !isRemoteSurfaceTarget(target)
   );
   const shouldForceLandscapeRemoteSurfaceViewport =
-    hasLandscapeRemoteSurfaceOverlay && !hasPairedRemoteSurfaceChat;
+    hasLandscapeRemoteSurfaceOverlay && !hasChatOverlayTarget && !remoteSurfaceChatOpen;
   const remoteSurfaceViewportWidth = Math.max(windowWidth, windowHeight);
   const remoteSurfaceViewportHeight = Math.min(windowWidth, windowHeight);
   const chatViewportWidth = Math.max(
@@ -709,8 +709,7 @@ function AppContent(): React.JSX.Element {
 
   useEffect(() => {
     const shouldLockLandscape =
-      (activeChat?.surface === 'computer' || activeChat?.surface === 'terminal') &&
-      !hasPairedRemoteSurfaceChat;
+      hasLandscapeRemoteSurfaceOverlay && !hasChatOverlayTarget && !remoteSurfaceChatOpen;
     if (!OrientationLockModule) {
       return;
     }
@@ -730,12 +729,19 @@ function AppContent(): React.JSX.Element {
       console.warn('[orientation] Failed to unlock default orientation:', error);
     });
   }, [
-    activeChat?.surface,
-    hasPairedRemoteSurfaceChat,
+    hasLandscapeRemoteSurfaceOverlay,
+    hasChatOverlayTarget,
+    remoteSurfaceChatOpen,
     hasOpenChatOverlay,
     mountedChatTarget?.surface,
     warmingChatTarget?.surface,
   ]);
+
+  useEffect(() => {
+    if (!hasLandscapeRemoteSurfaceOverlay) {
+      setRemoteSurfaceChatOpen(false);
+    }
+  }, [hasLandscapeRemoteSurfaceOverlay]);
 
   const logAppEvent = useCallback(
     (eventName: string, params: MobileAnalyticsParams = {}) => {
@@ -2187,6 +2193,8 @@ function AppContent(): React.JSX.Element {
     refreshAccessTokenSafely,
     resolveRemoteOverlayWorkspaceId,
     mountedChatTarget,
+    renderedChatTarget,
+    setRemoteSurfaceChatOpen,
   });
 
   const { homeBuildShortcuts } = useMobileBuildShortcuts({
@@ -2707,6 +2715,26 @@ function AppContent(): React.JSX.Element {
             ? currentChatTarget.agentId.trim()
             : (workspacePrimaryAssistantId ?? selectedLandingAgentId ?? ROOT_AGENT_ID);
         const currentChatAgentId = requestedAgentId ?? fallbackChatAgentId;
+        const pairedChatTarget = currentChatTarget
+          ? {
+              ...currentChatTarget,
+              surface: 'chat',
+              workspaceId: resolvedRemoteWorkspaceId ?? currentChatTarget.workspaceId,
+              sessionId: currentChatSessionId ?? currentChatTarget.sessionId,
+              agentId: currentChatAgentId ?? currentChatTarget.agentId,
+              openLoadingImmediately: false,
+            }
+          : currentChatSessionId
+            ? {
+                agentId: currentChatAgentId,
+                title: 'Chat',
+                surface: 'chat',
+                deviceId,
+                workspaceId: resolvedRemoteWorkspaceId ?? undefined,
+                sessionId: currentChatSessionId,
+                openLoadingImmediately: false,
+              }
+            : null;
 
         const deviceSession = remoteSessionByDeviceRef.current[deviceId];
         const hasUsableRemoteSession = Boolean(
@@ -2738,6 +2766,7 @@ function AppContent(): React.JSX.Element {
                 surface,
               })
             : buildCanonicalRemoteDeviceViewPath(deviceId, surface),
+          pairedChatTarget: pairedChatTarget ?? undefined,
           openLoadingImmediately: true,
         });
 

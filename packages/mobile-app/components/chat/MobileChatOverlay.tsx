@@ -62,6 +62,73 @@ const isRemoteErrorDocument = (title: string, bodyText: string): boolean => {
   ].some(pattern => combined.includes(pattern));
 };
 
+type RemoteSurfaceNavigationRequest = {
+  surface: 'computer' | 'terminal';
+  deviceId: string | null;
+  workspaceId: string | null;
+  sessionId: string | null;
+  agentId: string | null;
+};
+
+const decodePathSegment = (value: string | null | undefined): string | null => {
+  if (!value) {
+    return null;
+  }
+  try {
+    const decoded = decodeURIComponent(value).trim();
+    return decoded.length > 0 ? decoded : null;
+  } catch {
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+};
+
+const parseRemoteSurfaceNavigationRequest = (
+  rawUrl: string
+): RemoteSurfaceNavigationRequest | null => {
+  try {
+    const parsedUrl = new URL(rawUrl);
+    if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+      return null;
+    }
+    const segments = parsedUrl.pathname.split('/').filter(Boolean);
+    if (segments[0] !== 'devices') {
+      return null;
+    }
+    const deviceId = decodePathSegment(segments[1]);
+    if (!deviceId) {
+      return null;
+    }
+
+    let workspaceId: string | null = null;
+    let surfaceSegment: string | null = segments[2] ?? null;
+    if (segments[2] === 'workspaces') {
+      workspaceId = decodePathSegment(segments[3]);
+      surfaceSegment = segments[4] ?? null;
+    }
+
+    const surface =
+      surfaceSegment === 'desktop' || surfaceSegment === 'computer'
+        ? 'computer'
+        : surfaceSegment === 'terminal'
+          ? 'terminal'
+          : null;
+    if (!surface) {
+      return null;
+    }
+
+    return {
+      surface,
+      deviceId,
+      workspaceId,
+      sessionId: decodePathSegment(parsedUrl.searchParams.get('sessionId')),
+      agentId: decodePathSegment(parsedUrl.searchParams.get('agentId')),
+    };
+  } catch {
+    return null;
+  }
+};
+
 export function MobileChatOverlay(props: any) {
   const {
     renderedChatTarget,
@@ -108,11 +175,17 @@ export function MobileChatOverlay(props: any) {
 
     const updateKeyboardOverlap = (event: any) => {
       const screenY = Number(event?.endCoordinates?.screenY);
-      if (!Number.isFinite(screenY)) {
+      const keyboardHeight = Number(event?.endCoordinates?.height);
+      if (!Number.isFinite(screenY) && !Number.isFinite(keyboardHeight)) {
         setKeyboardOverlap(0);
         return;
       }
-      setKeyboardOverlap(Math.max(0, windowHeight - screenY));
+      const overlapFromScreenY =
+        Number.isFinite(screenY) && screenY >= 0 && screenY <= windowHeight
+          ? Math.max(0, windowHeight - screenY)
+          : 0;
+      const overlapFromHeight = Number.isFinite(keyboardHeight) ? Math.max(0, keyboardHeight) : 0;
+      setKeyboardOverlap(Math.max(overlapFromScreenY, overlapFromHeight));
     };
     const clearKeyboardOverlap = () => {
       setKeyboardOverlap(0);
@@ -169,6 +242,7 @@ export function MobileChatOverlay(props: any) {
   const overlayContentHeight = Math.max(1, chatViewportHeight - visibleKeyboardOverlap);
   const remoteWebViewWidth = chatViewportWidth;
   const remoteWebViewHeight = overlayContentHeight;
+  const chatContentHeight = overlayContentHeight;
   const remoteSurfaceWebViewKey =
     isRemoteSurface && renderedChatTarget
       ? [
@@ -238,6 +312,38 @@ export function MobileChatOverlay(props: any) {
     }
     onHandleWebViewMessage(event);
   };
+  const shouldAllowRemoteSurfaceNavigation = (
+    request: RemoteSurfaceNavigationRequest | null
+  ): boolean => {
+    if (!request) {
+      return true;
+    }
+
+    const currentDeviceId =
+      typeof renderedChatTarget?.deviceId === 'string' && renderedChatTarget.deviceId.trim().length
+        ? renderedChatTarget.deviceId.trim()
+        : null;
+    const currentWorkspaceId =
+      typeof renderedChatTarget?.workspaceId === 'string' &&
+      renderedChatTarget.workspaceId.trim().length
+        ? renderedChatTarget.workspaceId.trim()
+        : null;
+    const isCurrentRemoteSurface =
+      isRemoteSurface &&
+      renderedChatTarget?.surface === request.surface &&
+      currentDeviceId === request.deviceId &&
+      (currentWorkspaceId ?? null) === (request.workspaceId ?? null);
+    if (isCurrentRemoteSurface) {
+      return true;
+    }
+
+    onOpenRemoteSurfaceRequest?.(request.surface, request.deviceId, {
+      workspaceId: request.workspaceId,
+      sessionId: request.sessionId,
+      agentId: request.agentId,
+    });
+    return false;
+  };
   const overlay = (
     <View
       style={[
@@ -264,7 +370,7 @@ export function MobileChatOverlay(props: any) {
           styles.chatContent,
           {
             width: chatViewportWidth,
-            height: chatViewportHeight,
+            height: chatContentHeight,
           },
         ]}
       >
@@ -307,6 +413,7 @@ export function MobileChatOverlay(props: any) {
               showsHorizontalScrollIndicator={false}
               showsVerticalScrollIndicator={false}
               textZoom={100}
+              textInteractionEnabled={!isRemoteSurface}
               pullToRefreshEnabled={false}
               allowsBackForwardNavigationGestures={false}
               allowsLinkPreview={false}
@@ -354,6 +461,10 @@ export function MobileChatOverlay(props: any) {
                   } catch (error) {
                     console.warn('[remoteSurface] Failed to parse native surface URL', error);
                   }
+                  return false;
+                }
+                const remoteSurfaceNavigation = parseRemoteSurfaceNavigationRequest(url);
+                if (!shouldAllowRemoteSurfaceNavigation(remoteSurfaceNavigation)) {
                   return false;
                 }
                 if (Platform.OS === 'android' && url.startsWith('intent://')) {

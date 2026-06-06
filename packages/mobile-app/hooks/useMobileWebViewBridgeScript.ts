@@ -823,10 +823,13 @@ export function buildMobileWebViewBridgeScript(params: any): string {
     try {
       var setVhVar = function () {
         try {
-          var w = window.innerWidth;
-          var h = window.innerHeight;
-          var vh = window.innerHeight * 0.01;
-          var vw = window.innerWidth * 0.01;
+          var visualViewport = window.visualViewport || null;
+          var w =
+            visualViewport && visualViewport.width > 0 ? visualViewport.width : window.innerWidth;
+          var h =
+            visualViewport && visualViewport.height > 0 ? visualViewport.height : window.innerHeight;
+          var vh = h * 0.01;
+          var vw = w * 0.01;
           document.documentElement && document.documentElement.style.setProperty('--aglit-vh', vh + 'px');
           document.documentElement && document.documentElement.style.setProperty('--aglit-vw', vw + 'px');
           if (
@@ -870,7 +873,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
             '.min-h-screen,.h-screen{height:calc(var(--aglit-vh, 1vh) * 100)!important;min-height:calc(var(--aglit-vh, 1vh) * 100)!important;}' +
             (${JSON.stringify(isRemoteControlSurface)}
               ? '[data-testid="webrtc-live-stream-player"],[data-testid="webrtc-live-stream-interactive-container"]{width:100%!important;height:calc(var(--aglit-vh, 1vh) * 100)!important;min-height:0!important;overflow:hidden!important;background:#020617!important;}' +
-                'html,body,[data-testid="webrtc-live-stream-player"],[data-testid="webrtc-live-stream-interactive-container"],[data-testid="webrtc-live-stream-surface"],[data-testid="webrtc-live-stream-video"]{-webkit-user-select:none!important;user-select:none!important;-webkit-touch-callout:none!important;-webkit-tap-highlight-color:transparent!important;touch-action:none!important;}' +
+                'html,body,#root,.remote-chat-page,.safe-area-container,[data-testid="webrtc-live-stream-player"],[data-testid="webrtc-live-stream-interactive-container"],[data-testid="webrtc-live-stream-surface"],[data-testid="webrtc-live-stream-fallback-surface"],[data-testid="webrtc-live-stream-video"]{-webkit-user-select:none!important;user-select:none!important;-webkit-user-drag:none!important;-webkit-touch-callout:none!important;-webkit-tap-highlight-color:transparent!important;touch-action:none!important;overscroll-behavior:none!important;}' +
                 '[data-testid="webrtc-live-stream-player"]>.pointer-events-auto.absolute.z-40{display:none!important;}' +
                 '[data-testid="webrtc-live-stream-surface"],[data-testid="webrtc-live-stream-fallback-surface"]{width:100%!important;height:100%!important;max-width:100%!important;max-height:100%!important;aspect-ratio:auto!important;overflow:hidden!important;}' +
                 '[data-testid="webrtc-live-stream-video"]{width:100%!important;height:100%!important;max-width:100%!important;max-height:100%!important;object-fit:contain!important;transform-origin:center!important;}' +
@@ -889,6 +892,10 @@ export function buildMobileWebViewBridgeScript(params: any): string {
       if (!window.__aglitViewportHandlersInstalled) {
         window.__aglitViewportHandlersInstalled = true;
         window.addEventListener('resize', setVhVar, { passive: true });
+        if (window.visualViewport && typeof window.visualViewport.addEventListener === 'function') {
+          window.visualViewport.addEventListener('resize', setVhVar, { passive: true });
+          window.visualViewport.addEventListener('scroll', setVhVar, { passive: true });
+        }
         window.addEventListener(
           'orientationchange',
           function () {
@@ -903,6 +910,67 @@ export function buildMobileWebViewBridgeScript(params: any): string {
     }
 
     try {
+      if (${JSON.stringify(isRemoteControlSurface)} && !window.__aglitRemoteSurfaceTouchGuardsInstalled) {
+        window.__aglitRemoteSurfaceTouchGuardsInstalled = true;
+        var isRemoteSurfaceEventTarget = function(target) {
+          try {
+            if (!target || typeof target.closest !== 'function') {
+              return false;
+            }
+            return Boolean(
+              target.closest('[data-testid="webrtc-live-stream-player"]') ||
+              target.closest('[data-testid="webrtc-live-stream-interactive-container"]') ||
+              target.closest('[data-testid="webrtc-live-stream-surface"]') ||
+              target.closest('[data-testid="webrtc-live-stream-fallback-surface"]')
+            );
+          } catch (targetError) {
+            return false;
+          }
+        };
+        var suppressRemoteSurfaceCallout = function(event) {
+          try {
+            if (event && typeof event.preventDefault === 'function') {
+              event.preventDefault();
+            }
+          } catch (preventError) {}
+          return false;
+        };
+        var preventNativeRemoteSurfaceGesture = function(event) {
+          try {
+            if (!event || !isRemoteSurfaceEventTarget(event.target)) {
+              return;
+            }
+            if (typeof event.preventDefault === 'function') {
+              event.preventDefault();
+            }
+          } catch (preventError) {}
+        };
+        var disableRemoteSurfaceDragging = function() {
+          try {
+            Array.prototype.slice.call(
+              document.querySelectorAll(
+                '[data-testid="webrtc-live-stream-player"],[data-testid="webrtc-live-stream-interactive-container"],[data-testid="webrtc-live-stream-surface"],[data-testid="webrtc-live-stream-fallback-surface"],[data-testid="webrtc-live-stream-video"],[data-testid="webrtc-live-stream-fallback-surface"] img'
+              )
+            ).forEach(function(element) {
+              try {
+                element.setAttribute('draggable', 'false');
+              } catch (elementError) {}
+            });
+          } catch (dragError) {}
+        };
+        document.addEventListener('contextmenu', suppressRemoteSurfaceCallout, { capture: true, passive: false });
+        document.addEventListener('selectstart', suppressRemoteSurfaceCallout, { capture: true, passive: false });
+        document.addEventListener('dragstart', suppressRemoteSurfaceCallout, { capture: true, passive: false });
+        document.addEventListener('touchmove', preventNativeRemoteSurfaceGesture, { capture: true, passive: false });
+        disableRemoteSurfaceDragging();
+        setTimeout(disableRemoteSurfaceDragging, 250);
+        setTimeout(disableRemoteSurfaceDragging, 1000);
+      }
+    } catch (error) {
+      console.warn('aglit-mobile-bridge-touch-guard-error', error);
+    }
+
+    try {
       if (document.documentElement && !${JSON.stringify(isRemoteControlSurface)}) {
         document.documentElement.style.overflowX = 'hidden';
       }
@@ -911,8 +979,8 @@ export function buildMobileWebViewBridgeScript(params: any): string {
           document.body.style.overflowX = 'hidden';
           document.body.style.overscrollBehavior = 'contain';
         } else {
-          document.body.style.overscrollBehavior = 'auto';
-          document.body.style.touchAction = 'auto';
+          document.body.style.overscrollBehavior = 'none';
+          document.body.style.touchAction = 'none';
         }
       }
     } catch (error) {
@@ -971,6 +1039,15 @@ export function buildMobileWebViewBridgeScript(params: any): string {
         window.ReactNativeWebView.postMessage(JSON.stringify({
           type: 'remoteSessionAuthRequired',
           detail: event.detail || {}
+        }));
+      }
+    });
+    window.addEventListener('aglit:remote-surface-open-chat', function(event) {
+      if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+        window.ReactNativeWebView.postMessage(JSON.stringify({
+          type: 'mobileRemoteSurfaceOpenChat',
+          detail: event && event.detail ? event.detail : {},
+          href: window.location && window.location.href ? window.location.href : null
         }));
       }
     });

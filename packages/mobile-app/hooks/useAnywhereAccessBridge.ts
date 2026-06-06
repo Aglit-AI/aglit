@@ -70,6 +70,8 @@ export function useAnywhereAccessBridge(props: any) {
     repairRemoteSessionAuth,
     resolveRemoteOverlayWorkspaceId,
     mountedChatTarget,
+    renderedChatTarget,
+    setRemoteSurfaceChatOpen,
   } = props;
 
   const runtime = {
@@ -157,8 +159,12 @@ export function useAnywhereAccessBridge(props: any) {
     repairRemoteSessionAuth,
     setWebViewReloadKey,
     isRemoteSurface:
-      mountedChatTarget?.surface === 'computer' || mountedChatTarget?.surface === 'terminal',
+      renderedChatTarget?.surface === 'computer' ||
+      renderedChatTarget?.surface === 'terminal' ||
+      mountedChatTarget?.surface === 'computer' ||
+      mountedChatTarget?.surface === 'terminal',
     mountedChatTarget,
+    setRemoteSurfaceChatOpen,
     runtime,
   });
 

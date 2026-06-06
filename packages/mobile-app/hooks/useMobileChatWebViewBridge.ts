@@ -53,6 +53,7 @@ export function useMobileChatWebViewBridge(props: any) {
     isRemoteSurface = false,
     mountedChatTarget,
     closeCurrentView,
+    setRemoteSurfaceChatOpen,
   } = props;
   const activeWebViewRef = webViewRef ?? chatWebViewRef;
   const runtimeErrorRecoveryKeyRef = useRef<string | null>(null);
@@ -603,7 +604,30 @@ export function useMobileChatWebViewBridge(props: any) {
 
       if (parsed.type === 'mobileBackTapped') {
         logAppEvent('chat_mobile_back_tapped');
+        if (typeof setRemoteSurfaceChatOpen === 'function') {
+          setRemoteSurfaceChatOpen(false);
+        }
         closeActiveView();
+        return;
+      }
+
+      if (parsed.type === 'mobileRemoteSurfaceOpenChat') {
+        logAppEvent('remote_surface_open_chat_tapped', {
+          source: messageIsRemoteSurface ? 'remote_surface' : 'chat_webview',
+        });
+        if (typeof setRemoteSurfaceChatOpen === 'function') {
+          setRemoteSurfaceChatOpen(true);
+        }
+        if (!messageIsRemoteSurface) {
+          closeActiveView();
+        }
+        return;
+      }
+
+      if (parsed.type === 'mobileRemoteSurfaceChatState') {
+        if (typeof setRemoteSurfaceChatOpen === 'function') {
+          setRemoteSurfaceChatOpen(parsed.open === true);
+        }
         return;
       }
 
@@ -1121,6 +1145,7 @@ export function useMobileChatWebViewBridge(props: any) {
       requestCameraPermission,
       requestMicrophonePermission,
       isRemoteSurface,
+      setRemoteSurfaceChatOpen,
       setActiveChat,
       setChatReady,
       setLoadedChatTargetKey,
