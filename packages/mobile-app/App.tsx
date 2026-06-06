@@ -2630,8 +2630,10 @@ function AppContent(): React.JSX.Element {
         );
         if (activeSurfaceTarget) {
           if (activeChat?.surface === surface && activeChat.deviceId === deviceId) {
-            closeRemoteSurface();
-            return;
+            console.log('[remote-control] Retrying active remote surface open', {
+              surface,
+              deviceId,
+            });
           }
           setMountedChatTarget(null);
           setWarmingChatTarget(null);
@@ -2773,6 +2775,7 @@ function AppContent(): React.JSX.Element {
             : buildCanonicalRemoteDeviceViewPath(deviceId, surface),
           pairedChatTarget: pairedChatTarget ?? undefined,
           openLoadingImmediately: false,
+          reloadNonce: String(Date.now()),
         });
 
         if (!accessTokenRef.current && hasSession) {

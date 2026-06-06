@@ -33,6 +33,8 @@ const toTrimmedString = (value: unknown): string | undefined => {
   return trimmed.length > 0 ? trimmed : undefined;
 };
 
+const REMOTE_SESSION_BOOTSTRAP_TIMEOUT_MS = 5000;
+
 const asRecord = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === 'object' ? (value as Record<string, unknown>) : null;
 
@@ -336,6 +338,34 @@ export function useMobileHomeResources(props: any) {
     }
   }, [desktopUnreachable, setAgentsError, setChatsError]);
 
+  const bootstrapActiveRemoteSessionContext = useCallback(
+    async (source: string): Promise<boolean> => {
+      if (!activeRemoteDeviceIdRef.current || effectiveHasActiveRemoteSessionContext) {
+        return true;
+      }
+      const bootstrapKeys = useAnywhereAccessStore.getState().dialogBindings.bootstrapKeys;
+      if (typeof bootstrapKeys !== 'function') {
+        console.log(`[${source}] Remote session bootstrap unavailable for home references`, {
+          activeRemoteDeviceId: activeRemoteDeviceIdRef.current,
+        });
+        return false;
+      }
+      const bootstrapped = await Promise.race([
+        bootstrapKeys(),
+        new Promise<boolean>(resolve => {
+          setTimeout(() => resolve(false), REMOTE_SESSION_BOOTSTRAP_TIMEOUT_MS);
+        }),
+      ]);
+      if (!bootstrapped) {
+        console.log(`[${source}] Remote session bootstrap did not complete for home references`, {
+          activeRemoteDeviceId: activeRemoteDeviceIdRef.current,
+        });
+      }
+      return bootstrapped;
+    },
+    [activeRemoteDeviceIdRef, effectiveHasActiveRemoteSessionContext]
+  );
+
   useEffect(() => {
     if (!hasSession) {
       return;
@@ -498,6 +528,10 @@ export function useMobileHomeResources(props: any) {
         activeRemoteDeviceId: activeRemoteDeviceIdRef.current,
         hasActiveRemoteSessionContext: effectiveHasActiveRemoteSessionContext,
       });
+      const bootstrapped = await bootstrapActiveRemoteSessionContext('home-references');
+      if (!bootstrapped) {
+        return;
+      }
     }
 
     try {
@@ -517,10 +551,10 @@ export function useMobileHomeResources(props: any) {
       const { response, data } = await remoteRequester.requestJson<RemotePackageReferencesResponse>(
         referencesUrl,
         {
-        method: 'GET',
-        extraHeaders: {
-          'Cache-Control': 'no-cache',
-        },
+          method: 'GET',
+          extraHeaders: {
+            'Cache-Control': 'no-cache',
+          },
         }
       );
       if (response.status === 304) {
@@ -696,6 +730,7 @@ export function useMobileHomeResources(props: any) {
     }
   }, [
     activeRemoteDeviceIdRef,
+    bootstrapActiveRemoteSessionContext,
     clearDesktopUnreachableIfHealthy,
     getRemoteSessionErrorReason,
     hasSession,
