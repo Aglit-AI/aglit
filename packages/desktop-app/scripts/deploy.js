@@ -6638,17 +6638,9 @@ function ensureNoPhysicalMacInstallForManagedRollout({ sourceApps = [] } = {}) {
     fs.rmSync(appPath, { recursive: true, force: true });
   }
 
-  const managedLaunchAgent = path.join(
-    os.homedir(),
-    'Library/LaunchAgents/ai.aglit.desktop.managed.plist'
-  );
-  const uid = typeof process.getuid === 'function' ? process.getuid() : null;
-  if (uid !== null) {
-    spawnSync('launchctl', ['bootout', `gui/${uid}/ai.aglit.desktop.managed`], {
-      stdio: 'ignore',
-    });
-  }
-  fs.rmSync(managedLaunchAgent, { force: true });
+  // Do not touch the managed LaunchAgent here. Managed rollout may run from a
+  // managed guest; stopping this service before deploy verification leaves the
+  // device offline if any later deploy step fails.
 
   for (const appPath of physicalAppPaths) {
     if (fs.existsSync(appPath)) {
