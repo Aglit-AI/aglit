@@ -134,7 +134,7 @@ const normalizeRemoteRouteState = (nextState: RemoteRouteSnapshot): RemoteRouteS
       trimString(nextState.sessionInitAgentId) || normalizedAgentId;
     return {
       ...nextState,
-      sessionId: null,
+      sessionId: trimString(nextState.sessionId),
       agentId: normalizedAgentId,
       sessionInitAgentId: normalizedSessionInitAgentId,
     };
@@ -266,7 +266,7 @@ const writeRemoteRouteToHistory = (nextState: RemoteRouteSnapshot, replace: bool
 
   if (
     nextState.sessionId &&
-    nextState.workspaceId &&
+    nextState.deviceId &&
     (nextState.view === 'computer' || nextState.view === 'terminal')
   ) {
     url.searchParams.set('sessionId', nextState.sessionId);

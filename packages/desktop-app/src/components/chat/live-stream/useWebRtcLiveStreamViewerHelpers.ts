@@ -9,6 +9,7 @@ export type UseWebRtcLiveStreamViewerOptions = {
   appName?: string | null;
   browserInteractionWindowId?: string | null;
   browserTabId?: string | number | null;
+  deviceId?: string | null;
   desktopDisplayId?: number | null;
   fallbackToFrames: boolean;
   restartNonce: number;
@@ -85,6 +86,7 @@ export const getWebRtcViewerStopDelay = (reason: string): number => {
 export const buildWebRtcViewerTargetKey = ({
   browserInteractionWindowId,
   browserTabId,
+  deviceId,
   desktopDisplayId,
   sessionId,
   shouldUseDedicatedWebRtc,
@@ -94,6 +96,7 @@ export const buildWebRtcViewerTargetKey = ({
 }: {
   browserInteractionWindowId?: string | null;
   browserTabId?: string | number | null;
+  deviceId?: string | null;
   desktopDisplayId?: number | null;
   sessionId?: string | null;
   shouldUseDedicatedWebRtc: boolean;
@@ -112,6 +115,7 @@ export const buildWebRtcViewerTargetKey = ({
   void browserTabId;
   void windowId;
   return [
+    deviceId ?? '',
     sessionId,
     streamId,
     streamType,

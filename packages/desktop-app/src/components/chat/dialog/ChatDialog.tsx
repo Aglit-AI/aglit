@@ -21,12 +21,7 @@ import { Loader2, X } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
 import { runtimeAPI } from '../../../api/runtime-api';
-import {
-  buildCanonicalRemoteDeviceViewPath,
-  buildRemoteAccessViewPath,
-  getRemoteRouteState,
-} from '../../../config/api';
-import { matchRemoteRoute } from '../../../config/remote-route-paths';
+import { getRemoteRouteState } from '../../../config/api';
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
 import { useConversationPipeline } from '../../../hooks/useConversationPipeline';
 import { useEscapeToClose } from '../../../hooks/useEscapeToClose';
@@ -566,76 +561,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     (remoteScopedSurface === 'chat' ||
       remoteScopedSurface === 'new-chat' ||
       remoteScopedSurface === 'home');
+  const isRemoteScopedWorkspaceComputerSurface =
+    isRemoteScopedPublicLayout && remoteScopedSurface === 'computer';
+  const isRemoteScopedWorkspaceTerminalSurface =
+    isRemoteScopedPublicLayout && remoteScopedSurface === 'terminal';
   const isRemoteScopedWorkspaceStreamSurface =
-    isRemoteScopedPublicLayout &&
-    (remoteScopedSurface === 'computer' || remoteScopedSurface === 'terminal');
-  const openMobileNativeRemoteSurface = useCallback(
-    (surface: 'computer' | 'terminal'): boolean => {
-      if (typeof window === 'undefined') {
-        return false;
-      }
-      const bridge = (
-        window as Window & {
-          ReactNativeWebView?: { postMessage?: (value: string) => void };
-          __AGLIT_MOBILE_CLIENT__?: boolean;
-        }
-      ).ReactNativeWebView;
-      const isMobileClient =
-        (window as Window & { __AGLIT_MOBILE_CLIENT__?: boolean }).__AGLIT_MOBILE_CLIENT__ ===
-          true || typeof bridge?.postMessage === 'function';
-      if (!isMobileClient) {
-        return false;
-      }
-
-      const route = matchRemoteRoute(window.location.pathname);
-      const deviceId = route.deviceId?.trim() || '';
-      const surfaceWorkspaceId = workspaceId?.trim() || route.workspaceId?.trim() || '';
-      if (!deviceId) {
-        return false;
-      }
-
-      if (isMobileClient) {
-        const surfaceParams = new URLSearchParams();
-        surfaceParams.set('surface', surface);
-        surfaceParams.set('deviceId', deviceId);
-        if (surfaceWorkspaceId) {
-          surfaceParams.set('workspaceId', surfaceWorkspaceId);
-        }
-        if (routeSessionId?.trim()) {
-          surfaceParams.set('sessionId', routeSessionId.trim());
-        }
-        if (agentId?.trim()) {
-          surfaceParams.set('agentId', agentId.trim());
-        }
-        window.location.assign(`aglit-mobile://open-remote-surface?${surfaceParams.toString()}`);
-        return true;
-      }
-
-      const urlPath = surfaceWorkspaceId
-        ? buildRemoteAccessViewPath(deviceId, surfaceWorkspaceId, { page: surface })
-        : buildCanonicalRemoteDeviceViewPath(deviceId, surface);
-      const surfaceParams = new URLSearchParams();
-      if (routeSessionId?.trim()) {
-        surfaceParams.set('sessionId', routeSessionId.trim());
-      }
-      if (agentId?.trim()) {
-        surfaceParams.set('agentId', agentId.trim());
-      }
-      const urlPathWithContext = surfaceParams.toString()
-        ? `${urlPath}?${surfaceParams.toString()}`
-        : urlPath;
-      try {
-        window.history.pushState({}, '', urlPathWithContext);
-        window.dispatchEvent(new PopStateEvent('popstate'));
-        return true;
-      } catch (error) {
-        console.warn('[ChatDialog] Failed to route mobile remote surface in-place', error);
-        window.location.assign(urlPathWithContext);
-        return true;
-      }
-    },
-    [agentId, routeSessionId, workspaceId]
-  );
+    isRemoteScopedWorkspaceComputerSurface || isRemoteScopedWorkspaceTerminalSurface;
   const enableInlineRemoteStreamLayout =
     isPublicLayout &&
     !suppressPublicStreamPane &&
@@ -648,11 +579,17 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     if (typeof window === 'undefined') {
       return false;
     }
-    const { width, height } = getViewportDimensions();
+    const orientationType = window.screen?.orientation?.type;
+    const screenWidth = window.screen?.width ?? 0;
+    const screenHeight = window.screen?.height ?? 0;
+    const layoutWidth = Math.round(window.innerWidth || screenWidth);
+    const isStableLandscape = orientationType
+      ? orientationType.startsWith('landscape')
+      : screenWidth > screenHeight;
     return (
       isMobileEmbeddedPublicChat &&
-      width > height &&
-      width >= PUBLIC_CHAT_MOBILE_LANDSCAPE_MIN_SCREEN_WIDTH_PX
+      isStableLandscape &&
+      layoutWidth >= PUBLIC_CHAT_MOBILE_LANDSCAPE_MIN_SCREEN_WIDTH_PX
     );
   }, [isMobileEmbeddedPublicChat]);
   const [isSplitWideViewport, setIsSplitWideViewport] = useState(() =>
@@ -950,6 +887,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }
     >
   >({});
+  const routeSessionHydrationRef = useRef<string | null>(null);
   const sessionContextRef = useRef<Record<string, SessionContextSnapshot>>({});
   const appliedSnapshotVersionRef = useRef<number | null>(null);
   const pendingClientMessagesRef = useRef<Record<string, SessionMessage[]>>({});
@@ -1054,7 +992,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const clearLocalStoppedSession = useSessionStreamingStore(
     state => state.clearLocalStoppedSession
   );
+  const normalizedRouteSessionId = normalizeSessionId(routeSessionId);
   const effectiveLiveMapSessionId =
+    normalizedRouteSessionId ??
     sessionIdRef.current ??
     sessionId ??
     initialSession?.id ??
@@ -2046,6 +1986,52 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   hydrateSessionRequestRef.current = (targetSessionId: string) => {
     void hydrateSession(targetSessionId, { force: true });
   };
+
+  useEffect(() => {
+    if (!normalizedRouteSessionId) {
+      return;
+    }
+
+    const activeRefId = normalizeSessionId(sessionIdRef.current);
+    const activeStateId = normalizeSessionId(sessionId);
+    const activeConversationId = normalizeSessionId(currentSession?.id);
+    const hasMismatchedConversation =
+      Boolean(activeConversationId) && activeConversationId !== normalizedRouteSessionId;
+
+    const shouldSyncRouteSession =
+      activeRefId !== normalizedRouteSessionId ||
+      activeStateId !== normalizedRouteSessionId ||
+      hasMismatchedConversation;
+
+    if (shouldSyncRouteSession) {
+      syncSessionId(normalizedRouteSessionId);
+      if (sessionIdRef.current !== normalizedRouteSessionId) {
+        sessionIdRef.current = normalizedRouteSessionId;
+      }
+      if (activeStateId !== normalizedRouteSessionId) {
+        setSessionId(normalizedRouteSessionId);
+      }
+      if (hasMismatchedConversation) {
+        setCurrentSession(null);
+        setStreamingOutput('');
+        syntheticFillerTextRef.current = null;
+        streamingBufferRef.current = '';
+      }
+    }
+
+    if (shouldSyncRouteSession || routeSessionHydrationRef.current !== normalizedRouteSessionId) {
+      routeSessionHydrationRef.current = normalizedRouteSessionId;
+      void hydrateSession(normalizedRouteSessionId, { force: true });
+    }
+  }, [
+    currentSession?.id,
+    hydrateSession,
+    normalizeSessionId,
+    normalizedRouteSessionId,
+    sessionId,
+    setSessionId,
+    syncSessionId,
+  ]);
 
   useEffect(() => {
     const normalizedChatProvider =
@@ -4309,6 +4295,22 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     const isPlaceholderSession = (conversation: SessionConversation | null | undefined) =>
       (conversation?.sessionContext as { __aglitPlaceholderSnapshot?: boolean } | undefined)
         ?.__aglitPlaceholderSnapshot === true;
+    const targetSessionId =
+      normalizeChatSessionId(sessionId) ??
+      normalizeChatSessionId(initialSession?.id) ??
+      normalizeChatSessionId(conversationFromStore?.id) ??
+      null;
+    const matchesTargetSession = (
+      conversation: SessionConversation | null | undefined
+    ): SessionConversation | null => {
+      if (!conversation) {
+        return null;
+      }
+      if (!targetSessionId) {
+        return conversation;
+      }
+      return normalizeChatSessionId(conversation.id) === targetSessionId ? conversation : null;
+    };
     const chooseBetterSession = (
       candidate: SessionConversation | null | undefined,
       best: SessionConversation | null,
@@ -4332,18 +4334,26 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }
       return { session: best, score: bestScore };
     };
-    const currentMsgCount = currentSession?.messages?.length ?? 0;
-    const currentToolCount = currentSession?.toolExecutions?.length ?? 0;
+    const matchingCurrentSession = matchesTargetSession(currentSession);
+    const matchingConversationFromStore = matchesTargetSession(conversationFromStore);
+    const matchingInitialSession = matchesTargetSession(initialSession);
+    const currentMsgCount = matchingCurrentSession?.messages?.length ?? 0;
+    const currentToolCount = matchingCurrentSession?.toolExecutions?.length ?? 0;
 
-    let bestSession = currentSession ?? conversationFromStore ?? initialSession ?? null;
-    let bestScore = bestSession === currentSession ? currentMsgCount + currentToolCount : 0;
+    let bestSession =
+      matchingCurrentSession ?? matchingConversationFromStore ?? matchingInitialSession ?? null;
+    let bestScore = bestSession === matchingCurrentSession ? currentMsgCount + currentToolCount : 0;
 
     ({ session: bestSession, score: bestScore } = chooseBetterSession(
-      conversationFromStore,
+      matchingConversationFromStore,
       bestSession,
       bestScore
     ));
-    ({ session: bestSession } = chooseBetterSession(initialSession, bestSession, bestScore));
+    ({ session: bestSession } = chooseBetterSession(
+      matchingInitialSession,
+      bestSession,
+      bestScore
+    ));
 
     const sessionWithFallback =
       bestSession ??
@@ -4398,7 +4408,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     currentSession,
     initialSession,
     localOptimisticTextMessages,
+    normalizeChatSessionId,
     resolvedAgentName,
+    sessionId,
   ]);
   useEffect(() => {
     if (
@@ -4948,10 +4960,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const autoSpeakStartRef = useRef(false);
   const preferTerminalStreamOpen = Boolean(
-    isPublicLayout &&
-    streamPreferences.terminal === true &&
-    streamPreferences.desktop === false &&
-    streamPreferences.browser === false
+    (isRemoteScopedWorkspaceTerminalSurface ||
+      (isPublicLayout &&
+        streamPreferences.terminal === true &&
+        streamPreferences.desktop === false &&
+        streamPreferences.browser === false)) &&
+    !isRemoteScopedWorkspaceComputerSurface
   );
   const preferredTerminalSession = useMemo(
     () =>
@@ -5007,7 +5021,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     getStreamFromStore,
     isPublicLayout: enableInlineRemoteStreamLayout,
     enablePublicDesktopAutostart: enablePublicDesktopAutostart && !preferTerminalStreamOpen,
-    selectPublicDesktopAutostart: isDesktopSplitLayout && !preferTerminalStreamOpen,
+    selectPublicDesktopAutostart:
+      (isDesktopSplitLayout || isRemoteScopedWorkspaceComputerSurface) && !preferTerminalStreamOpen,
     preferTerminalOpen: preferTerminalStreamOpen,
     lockVisibleStreamSelection: Boolean(shouldShowApprovalDialog && effectivePendingApproval),
     windowed,
@@ -5131,11 +5146,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const livePublicPaneStream = canRenderInLiveStreamSurface(publicPaneStream)
     ? publicPaneStream
     : null;
-  const livePublicPaneStreamCanSuppressDesktopAutostart = Boolean(
-    livePublicPaneStream &&
+  const livePublicPaneMatchesRequestedSurface = livePublicPaneStream
+    ? (isRemoteScopedWorkspaceComputerSurface && livePublicPaneStream.appId === 'desktop') ||
+      (isRemoteScopedWorkspaceTerminalSurface && livePublicPaneStream.appId === 'terminal') ||
+      !isRemoteScopedWorkspaceStreamSurface
+    : false;
+  const livePublicPaneStreamCanSuppressDesktopAutostart = livePublicPaneStream
+    ? livePublicPaneMatchesRequestedSurface &&
       (livePublicPaneStream.appId !== 'desktop' ||
         (isStreamRunning(livePublicPaneStream) && isFreshPublicVisualStream(livePublicPaneStream)))
-  );
+    : false;
   const shouldRenderPublicSplitLayout = Boolean(
     shouldUseDesktopSplitLayout &&
     (!isRemoteScopedWorkspaceStreamSurface || isRemoteSurfaceChatOpen) &&
@@ -5143,8 +5163,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
   const shouldRenderPublicStreamOnlyLayout = Boolean(
     enableInlineRemoteStreamLayout &&
-      isRemoteScopedWorkspaceStreamSurface &&
-      !isRemoteSurfaceChatOpen
+    isRemoteScopedWorkspaceStreamSurface &&
+    !isRemoteSurfaceChatOpen
   );
   const wasRenderingPublicSplitLayoutRef = useRef(shouldRenderPublicSplitLayout);
   useEffect(() => {
@@ -5170,9 +5190,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     shouldRenderPublicSplitLayout,
   ]);
   const handleRemoteTerminalNavigation = useCallback(() => {
-    if (openMobileNativeRemoteSurface('terminal')) {
-      return;
-    }
     if (terminalDialogOpen) {
       setTerminalDialogOpen(false);
       return;
@@ -5181,7 +5198,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     void handleOpenTerminal();
   }, [
     handleOpenTerminal,
-    openMobileNativeRemoteSurface,
     setIsSplitStreamPaneCollapsed,
     setTerminalDialogOpen,
     terminalDialogOpen,
@@ -6312,10 +6328,29 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       ‹
     </button>
   ) : null;
+  const mobileStreamOnlyBackButton =
+    isMobileEmbeddedPublicChat && shouldRenderPublicStreamOnlyLayout ? (
+      <button
+        type="button"
+        onClick={event => {
+          event.stopPropagation();
+          handlePublicChatBack();
+        }}
+        onMouseDown={event => event.stopPropagation()}
+        onPointerDown={event => event.stopPropagation()}
+        className="absolute left-[max(0.75rem,env(safe-area-inset-left))] top-[max(0.75rem,env(safe-area-inset-top))] inline-flex h-11 w-11 items-center justify-center text-3xl leading-none text-white drop-shadow-[0_1px_2px_rgba(2,6,23,0.72)] transition hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/80"
+        style={{ zIndex: 999 }}
+        title={t('chatHeader.goBack')}
+        aria-label={t('chatHeader.goBack')}
+      >
+        ‹
+      </button>
+    ) : null;
 
   const publicStreamPane = (
     <div className="relative flex h-full min-h-0 w-full flex-col overflow-hidden">
       {shouldRenderPublicSplitLayout ? mobileLandscapeStreamBackButton : null}
+      {mobileStreamOnlyBackButton}
       {shouldRenderPublicSplitLayout ? closePublicStreamPaneButton : null}
       {isTerminalVisibleInPublicPane ? (
         <TerminalMirroringDialog

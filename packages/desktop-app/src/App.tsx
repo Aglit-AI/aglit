@@ -395,8 +395,10 @@ function AppShell({
   const { t } = useTypedTranslation();
   const storeShowShell = useRemoteBootstrapStore(state => state.showShell);
   const storeInitialView = useRemoteBootstrapStore(state => state.initialView);
-  const storeRemoteAuthenticated = useRemoteBootstrapStore(state => state.remoteAuthenticated);
   const storeRemoteAuthResolved = useRemoteBootstrapStore(state => state.remoteAuthResolved);
+  const storeRemoteRuntimeAuthReady = useRemoteBootstrapStore(
+    state => state.remoteRuntimeAuthReady
+  );
   const storeRemoteAccountLabel = useRemoteBootstrapStore(state => state.remoteAccountLabel);
   const storeRemoteAccountSecondaryLabel = useRemoteBootstrapStore(
     state => state.remoteAccountSecondaryLabel
@@ -658,7 +660,7 @@ function AppShell({
     signInWithMicrosoft,
     signInWithX,
   } = useAuth();
-  const isAuthenticated = remoteScoped ? storeRemoteAuthenticated : storeIsAuthenticated;
+  const isAuthenticated = remoteScoped ? storeRemoteRuntimeAuthReady : storeIsAuthenticated;
   const isAuthResolved = remoteScoped ? storeRemoteAuthResolved : storeIsAuthResolved;
   const isBootstrapping = !initialSetupChecked || !dependencyInstallChecked;
   const lastAglitSyncIdentityRef = useRef<string | null>(null);

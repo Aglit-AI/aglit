@@ -1558,12 +1558,15 @@ export function useLiveStreamUI({
     [
       agentId,
       allowSessionActions,
+      desktopStream?.agentId,
       isPublicLayout,
-      showInfo,
       isResolvedSessionId,
+      normalizePublicStateStream,
+      showInfo,
       streamMessages.desktopAccessUnavailable,
       streamMessages.unableStartDesktopStream,
       streamMessages.unableStartDesktopStreamAskAgent,
+      workspaceId,
     ]
   );
 
@@ -1845,8 +1848,9 @@ export function useLiveStreamUI({
     [
       activeStream,
       activeStreamId,
+      agentId,
       allowSessionActions,
-      desktopStream?.streamId,
+      desktopStream,
       ensureSessionForVoice,
       forceHydrateLiveStreams,
       isReadyDesktopStream,
@@ -1854,7 +1858,7 @@ export function useLiveStreamUI({
       openStreamOrQueue,
       publicSelectedVisualStream,
       isResolvedSessionId,
-    resolveResolvedStreamSessionId,
+      resolveResolvedStreamSessionId,
       setPublicDesktopStreamError,
       setExpandedStreamStartFrame,
       showInfo,

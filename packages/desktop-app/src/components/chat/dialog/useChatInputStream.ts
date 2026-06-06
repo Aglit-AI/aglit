@@ -259,8 +259,8 @@ export const useChatInputStream = (
       setLocallyAborted(false);
 
       let existingSessionId =
-        normalizeSessionId(sessionIdRef.current) ??
         normalizeSessionId(sessionId) ??
+        normalizeSessionId(sessionIdRef.current) ??
         normalizeSessionId(currentSession?.id) ??
         normalizeSessionId(initialSession?.id) ??
         null;
@@ -288,7 +288,8 @@ export const useChatInputStream = (
         existingSessionId = null;
       }
       let resolvedSessionId: string | null = existingSessionId;
-      let sourceSession = currentSession;
+      let sourceSession =
+        currentSession?.id && currentSession.id === existingSessionId ? currentSession : null;
 
       if (!resolvedSessionId) {
         try {
@@ -859,14 +860,11 @@ export const useChatInputStream = (
               void sessionEventsManager
                 .forceReconnect(capturedSessionId, subscriptionAgentId)
                 .catch(error => {
-                  console.warn(
-                    '[ChatDialogController] Failed final remote session reconnect',
-                    {
-                      sessionId: capturedSessionId,
-                      reconnectAgentId: subscriptionAgentId,
-                      error,
-                    }
-                  );
+                  console.warn('[ChatDialogController] Failed final remote session reconnect', {
+                    sessionId: capturedSessionId,
+                    reconnectAgentId: subscriptionAgentId,
+                    error,
+                  });
                 });
             }
             return;

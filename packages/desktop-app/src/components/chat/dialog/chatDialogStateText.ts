@@ -198,6 +198,127 @@ export const stripSystemPromptPrefix = (content: string): string => {
   return stripLeadingRoleLabel(afterLabel);
 };
 
+const CLIENT_MESSAGE_ID_KEY = '__clientMessageId';
+const CLIENT_MESSAGE_ID_PREFIX = 'client-msg:';
+const LOCAL_OPTIMISTIC_ID_PREFIX = 'local-optimistic-';
+const LOCAL_OPTIMISTIC_SOURCE = 'local_optimistic_text_send';
+const CLIENT_ECHO_DEDUPE_WINDOW_MS = 5 * 60 * 1000;
+
+type ConversationMessage = SessionConversation['messages'][number];
+
+const getMessageStringField = (message: ConversationMessage, key: string): string | null => {
+  const value = asRecord(message)?.[key];
+  return typeof value === 'string' && value.length > 0 ? value : null;
+};
+
+const getClientMessageId = (message: ConversationMessage): string | null =>
+  getMessageStringField(message, 'clientMessageId') ??
+  getMessageStringField(message, CLIENT_MESSAGE_ID_KEY);
+
+const hasClientSideMessageEvidence = (message: ConversationMessage): boolean => {
+  const clientMessageId = getClientMessageId(message);
+  if (clientMessageId) {
+    return true;
+  }
+
+  const messageId = getMessageStringField(message, 'id');
+  if (
+    messageId?.startsWith(CLIENT_MESSAGE_ID_PREFIX) ||
+    messageId?.startsWith(LOCAL_OPTIMISTIC_ID_PREFIX)
+  ) {
+    return true;
+  }
+
+  const metadata = asRecord(asRecord(message)?.metadata);
+  return metadata?.source === LOCAL_OPTIMISTIC_SOURCE;
+};
+
+const normalizeUserMessageContent = (message: ConversationMessage): string | null => {
+  if (message.role !== 'user' || typeof message.content !== 'string') {
+    return null;
+  }
+  return stripSystemPromptPrefix(message.content).trim();
+};
+
+const getMessageTime = (message: ConversationMessage): number | null => {
+  const timestamp = asRecord(message)?.timestamp;
+  const time =
+    timestamp instanceof Date
+      ? timestamp.getTime()
+      : typeof timestamp === 'string' || typeof timestamp === 'number'
+        ? new Date(timestamp).getTime()
+        : NaN;
+  return Number.isFinite(time) ? time : null;
+};
+
+const messageTimesAreClose = (
+  previous: ConversationMessage,
+  next: ConversationMessage
+): boolean => {
+  const previousTime = getMessageTime(previous);
+  const nextTime = getMessageTime(next);
+  if (previousTime === null || nextTime === null) {
+    return false;
+  }
+  return Math.abs(nextTime - previousTime) <= CLIENT_ECHO_DEDUPE_WINDOW_MS;
+};
+
+const preserveClientMessageId = (
+  message: ConversationMessage,
+  clientMessageId: string | null
+): ConversationMessage => {
+  if (!clientMessageId || getClientMessageId(message)) {
+    return message;
+  }
+  const messageWithClientId = {
+    ...message,
+    clientMessageId,
+  } as ConversationMessage;
+  (messageWithClientId as any)[CLIENT_MESSAGE_ID_KEY] = clientMessageId;
+  return messageWithClientId;
+};
+
+const mergeDuplicateUserMessages = (
+  previous: ConversationMessage,
+  next: ConversationMessage
+): ConversationMessage => {
+  const previousClientId = getClientMessageId(previous);
+  const nextClientId = getClientMessageId(next);
+  const previousHasClientEvidence = hasClientSideMessageEvidence(previous);
+  const nextHasClientEvidence = hasClientSideMessageEvidence(next);
+
+  if (previousHasClientEvidence && !nextHasClientEvidence) {
+    return preserveClientMessageId(next, previousClientId);
+  }
+  if (nextHasClientEvidence && !previousHasClientEvidence) {
+    return preserveClientMessageId(previous, nextClientId);
+  }
+  return next;
+};
+
+const shouldDedupeUserMessageEcho = (
+  previous: ConversationMessage,
+  next: ConversationMessage
+): boolean => {
+  const previousContent = normalizeUserMessageContent(previous);
+  const nextContent = normalizeUserMessageContent(next);
+  if (!previousContent || previousContent !== nextContent) {
+    return false;
+  }
+
+  const previousClientId = getClientMessageId(previous);
+  const nextClientId = getClientMessageId(next);
+  if (previousClientId && nextClientId) {
+    return previousClientId === nextClientId;
+  }
+
+  if (!hasClientSideMessageEvidence(previous) && !hasClientSideMessageEvidence(next)) {
+    return false;
+  }
+
+  return messageTimesAreClose(previous, next);
+};
+
 export const sanitizeConversationUserMessages = (
   conversation: SessionConversation
 ): SessionConversation => {
@@ -220,12 +341,47 @@ export const sanitizeConversationUserMessages = (
     return message;
   });
 
+  const dedupedMessages: ConversationMessage[] = [];
+  const clientMessageIndexes = new Map<string, number>();
+  sanitizedMessages.forEach(message => {
+    const clientMessageId = getClientMessageId(message);
+    if (clientMessageId) {
+      const existingIndex = clientMessageIndexes.get(clientMessageId);
+      if (existingIndex !== undefined) {
+        dedupedMessages[existingIndex] = mergeDuplicateUserMessages(
+          dedupedMessages[existingIndex],
+          message
+        );
+        mutated = true;
+        return;
+      }
+    }
+
+    const previousIndex = dedupedMessages.length - 1;
+    const previousMessage = previousIndex >= 0 ? dedupedMessages[previousIndex] : null;
+    if (previousMessage && shouldDedupeUserMessageEcho(previousMessage, message)) {
+      const mergedMessage = mergeDuplicateUserMessages(previousMessage, message);
+      dedupedMessages[previousIndex] = mergedMessage;
+      const mergedClientId = getClientMessageId(mergedMessage);
+      if (mergedClientId) {
+        clientMessageIndexes.set(mergedClientId, previousIndex);
+      }
+      mutated = true;
+      return;
+    }
+
+    dedupedMessages.push(message);
+    if (clientMessageId) {
+      clientMessageIndexes.set(clientMessageId, dedupedMessages.length - 1);
+    }
+  });
+
   if (!mutated) {
     return conversation;
   }
 
   return {
     ...conversation,
-    messages: sanitizedMessages,
+    messages: dedupedMessages,
   };
 };

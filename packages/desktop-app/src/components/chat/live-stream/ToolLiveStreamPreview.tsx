@@ -9,12 +9,10 @@ import { Loader2, Terminal } from 'lucide-react';
 import { isTerminalStream, useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { SecureImage } from '../../shared/SecureMedia';
 import { StreamFooter } from '../../shared/StreamFooter';
-import { TerminalLiveStreamWindow } from './TerminalLiveStreamWindow';
 import { TerminalStreamView } from './TerminalStreamView';
 import { capTerminalContentForVariant } from './terminalContentLimits';
 import { hasVisibleTerminalText, resolveTerminalPreviewContent } from './terminalPreviewState';
 import { selectBestToolLiveStreamPreviewStream } from './toolLiveStreamPreviewSelection';
-import { useTerminalStream } from './useTerminalStream';
 
 export type ClickOverlay = { xPercent: number; yPercent: number };
 
@@ -360,20 +358,6 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
       ...(liveStreamEntry.agentId ? { agentId: liveStreamEntry.agentId } : {}),
     };
   }, [explicitTerminalSessionId, liveStreamEntry, preferredSessionId, streamId]);
-  const hasTerminalLikeStreamId = typeof streamId === 'string' && /^terminal[-:]/i.test(streamId);
-  const shouldUseDirectTerminalStream = Boolean(
-    preferredSessionId &&
-    !displayFrameSrc &&
-    !sharedTerminalPreviewEvent &&
-    (explicitTerminalSessionId !== null || hasTerminalLikeStreamId)
-  );
-  const directTerminalStream = useTerminalStream({
-    sessionId: preferredSessionId ?? '',
-    streamId: streamId ?? '',
-    terminalSessionId: explicitTerminalSessionId,
-    enabled: shouldUseDirectTerminalStream,
-    agentId: liveStreamEntry?.agentId ?? null,
-  });
 
   const terminalUrl = displayTerminalFramePath
     ? resolveAssetUrl
@@ -406,7 +390,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
   }, [displayFrameSrc, hasLoadedImage]);
 
   useEffect(() => {
-    if (!displayTerminalFramePath && !archivedTerminalContent && !shouldUseDirectTerminalStream) {
+    if (!displayTerminalFramePath && !archivedTerminalContent) {
       return;
     }
     logTerminalPreviewDebug('display-source', {
@@ -415,7 +399,6 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
       hasArchivedTerminalContent: archivedTerminalContent !== null,
       archivedTerminalContentLength: archivedTerminalContent?.length ?? 0,
       archivedTerminalLoading,
-      shouldUseDirectTerminalStream,
       explicitTerminalSessionId,
       hasVisualFrame: Boolean(displayFrameSrc),
     });
@@ -426,7 +409,6 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
     displayTerminalFramePath,
     explicitTerminalSessionId,
     logTerminalPreviewDebug,
-    shouldUseDirectTerminalStream,
     terminalUrl,
   ]);
 
@@ -498,22 +480,18 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
       : null;
   const liveTerminalChunkRevision =
     typeof terminalChunkSnapshot?.revision === 'number' ? terminalChunkSnapshot.revision : 0;
-  const directTerminalContent =
-    typeof directTerminalStream.content === 'string' && directTerminalStream.content.length > 0
-      ? capTerminalContentForVariant(directTerminalStream.content, 'compact')
-      : null;
   const terminalPreviewState = resolveTerminalPreviewContent({
     archivedContent:
       archivedTerminalContent !== null && archivedTerminalContent.length > 0
         ? archivedTerminalContent
         : null,
-    directContent: directTerminalContent,
+    directContent: null,
     liveChunk: liveTerminalChunk,
     liveChunkRevision: liveTerminalChunkRevision,
   });
   const hasTerminalContent =
     Boolean(displayTerminalFramePath) ||
-    shouldUseDirectTerminalStream ||
+    Boolean(sharedTerminalPreviewEvent) ||
     terminalPreviewState.hasRenderableContent;
 
   const emptyLabel =
@@ -637,15 +615,6 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
               </div>
             ) : null}
           </div>
-        ) : sharedTerminalPreviewEvent ? (
-          <TerminalLiveStreamWindow
-            event={sharedTerminalPreviewEvent}
-            variant="preview"
-            compact
-            borderless
-            showControls={false}
-            className="rounded-none border-0 shadow-none"
-          />
         ) : hasTerminalContent ? (
           <div className="w-full">
             {archivedTerminalLoading && !terminalPreviewState.hasRenderableContent ? (
@@ -656,15 +625,22 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
                 </span>
               </div>
             ) : terminalPreviewState.primaryContent !== null ? (
-              <div className="relative h-48 min-h-[12rem]">
+              <div
+                className="relative h-[min(32vh,14rem)] min-h-[8rem] overflow-hidden bg-black px-2 py-1.5"
+                style={maxHeight ? { maxHeight } : undefined}
+              >
                 <TerminalStreamView
                   content={terminalPreviewState.primaryContent}
                   chunk={terminalPreviewState.incrementalChunk}
                   chunkRevision={terminalPreviewState.incrementalChunkRevision}
+                  className="h-full w-full"
                   variant="compact"
                   title={streamLabel || t('liveStream.preview.terminalTitle')}
-                  showHeader={!hideHeader}
+                  showHeader={false}
                   autoScroll={true}
+                  disableScroll
+                  autoFocusTerminal={false}
+                  hideFromAccessibility
                 />
                 {archivedTerminalLoading ? (
                   <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-slate-950/30 backdrop-blur-[1px]">

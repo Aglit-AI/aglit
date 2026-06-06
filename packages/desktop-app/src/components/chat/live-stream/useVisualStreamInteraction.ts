@@ -233,15 +233,21 @@ export function useVisualStreamInteraction({
 
   // Determine if we have enough context for interactions
   const isReady = useMemo(() => {
-    if (!enabled || !sessionId || !agentId) {
+    if (!enabled || !sessionId) {
       return false;
     }
     switch (effectiveDirectInputStreamType) {
       case 'desktop':
         return true;
       case 'app':
+        if (!agentId) {
+          return false;
+        }
         return Boolean(appId && typeof windowId === 'string' && windowId.trim().length > 0);
       case 'browser':
+        if (!agentId) {
+          return false;
+        }
         return Boolean(
           typeof windowId === 'string' && windowId.trim().length > 0
             ? true

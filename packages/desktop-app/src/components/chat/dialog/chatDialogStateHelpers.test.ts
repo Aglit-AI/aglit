@@ -37,6 +37,7 @@ const {
   shouldQueueTextInputForPendingApproval,
   isStalePendingApprovalError,
 } = require('./useToolApproval');
+const { sanitizeConversationUserMessages } = require('./chatDialogStateText');
 
 describe('isTerminalCapacityMessage', () => {
   it('returns true for terminal capacity indicators', () => {
@@ -315,6 +316,92 @@ describe('isConversationHistoryFullyHydrated', () => {
         },
       })
     ).toBe(true);
+  });
+});
+
+describe('sanitizeConversationUserMessages', () => {
+  const buildConversation = messages => ({
+    id: 'session-1',
+    agentId: 'root-agent',
+    agentName: 'Assistant',
+    sessionPath: '',
+    startTime: new Date('2026-01-01T00:00:00.000Z'),
+    lastActivity: new Date('2026-01-01T00:00:00.000Z'),
+    title: 'Session',
+    messages,
+    toolExecutions: [],
+    sessionContext: {},
+  });
+
+  it('dedupes a local user message when the server echoes the same text', () => {
+    const conversation = buildConversation([
+      {
+        id: 'local-optimistic-session-1-a',
+        clientMessageId: 'client-msg:1',
+        role: 'user',
+        content: 'hello',
+        timestamp: new Date('2026-01-01T00:00:00.000Z'),
+        metadata: { source: 'local_optimistic_text_send' },
+      },
+      {
+        id: 'server-message-1',
+        role: 'user',
+        content: 'hello',
+        timestamp: new Date('2026-01-01T00:00:01.000Z'),
+      },
+    ]);
+
+    const sanitized = sanitizeConversationUserMessages(conversation);
+
+    expect(sanitized.messages).toHaveLength(1);
+    expect(sanitized.messages[0].id).toBe('server-message-1');
+    expect(sanitized.messages[0].clientMessageId).toBe('client-msg:1');
+  });
+
+  it('dedupes user messages with the same client message id', () => {
+    const conversation = buildConversation([
+      {
+        id: 'client-copy',
+        clientMessageId: 'client-msg:shared',
+        role: 'user',
+        content: 'open notes',
+        timestamp: new Date('2026-01-01T00:00:00.000Z'),
+      },
+      {
+        id: 'server-copy',
+        clientMessageId: 'client-msg:shared',
+        role: 'user',
+        content: 'open notes',
+        timestamp: new Date('2026-01-01T00:00:01.000Z'),
+      },
+    ]);
+
+    const sanitized = sanitizeConversationUserMessages(conversation);
+
+    expect(sanitized.messages).toHaveLength(1);
+    expect(sanitized.messages[0].id).toBe('server-copy');
+  });
+
+  it('keeps repeated user messages when neither copy has client-side evidence', () => {
+    const conversation = buildConversation([
+      {
+        id: 'server-message-1',
+        role: 'user',
+        content: 'hello',
+        timestamp: new Date('2026-01-01T00:00:00.000Z'),
+      },
+      {
+        id: 'server-message-2',
+        role: 'user',
+        content: 'hello',
+        timestamp: new Date('2026-01-01T00:00:01.000Z'),
+      },
+    ]);
+
+    const sanitized = sanitizeConversationUserMessages(conversation);
+
+    expect(sanitized.messages).toHaveLength(2);
+    expect(sanitized).toBe(conversation);
   });
 });
 

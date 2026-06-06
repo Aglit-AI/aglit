@@ -45,7 +45,6 @@ import {
   summarizeWebRtcIceCandidate,
   summarizeWebRtcIceServers,
   summarizeWebRtcSelectedCandidatePairs,
-  waitForIceGatheringComplete,
   WEBRTC_INPUT_RELIABLE_CHANNEL_LABEL,
   WEBRTC_INPUT_VOLATILE_CHANNEL_LABEL,
   WEBRTC_SOFT_RETRY_DELAY_MS,
@@ -63,7 +62,6 @@ const WEBRTC_DISCONNECTED_RESTART_GRACE_MS = 10_000;
 const WEBRTC_MEDIA_PROGRESS_GRACE_MS = 7_000;
 const WEBRTC_MEDIA_PROGRESS_POLL_MS = 1_500;
 const WEBRTC_MEDIA_STALLED_SAMPLE_LIMIT = 3;
-const WEBRTC_VIEWER_ICE_GATHERING_TIMEOUT_MS = 4_000;
 const MOBILE_WEBRTC_HANDSHAKE_TIMEOUT_MS = 65_000;
 const MOBILE_WEBRTC_SIGNALING_POLL_MS = 250;
 const sanitizeRemoteAnswerSdp = (sdp: string): string =>
@@ -228,6 +226,61 @@ const withWebRtcTimeout = async <T>(
     }
   }
 };
+
+
+const waitForLocalWebRtcDescription = async (
+  peer: RTCPeerConnection,
+  setLocalDescriptionPromise: Promise<void>,
+  timeoutMs: number
+): Promise<void> => {
+  if (peer.localDescription?.sdp) {
+    return;
+  }
+  await new Promise<void>((resolve, reject) => {
+    let intervalId: number | null = null;
+    let timeoutId: number | null = null;
+    let settled = false;
+
+    const cleanup = () => {
+      if (intervalId != null) {
+        window.clearInterval(intervalId);
+      }
+      if (timeoutId != null) {
+        window.clearTimeout(timeoutId);
+      }
+    };
+    const finish = (error?: unknown) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      cleanup();
+      if (error) {
+        reject(error);
+      } else {
+        resolve();
+      }
+    };
+    const checkLocalDescription = () => {
+      if (peer.localDescription?.sdp) {
+        finish();
+      }
+    };
+
+    intervalId = window.setInterval(checkLocalDescription, 25);
+    timeoutId = window.setTimeout(() => {
+      finish(new Error(`WebRTC local description was not available after ${timeoutMs}ms`));
+    }, timeoutMs);
+    setLocalDescriptionPromise.then(finish).catch(error => {
+      if (peer.localDescription?.sdp) {
+        finish();
+        return;
+      }
+      finish(error);
+    });
+    checkLocalDescription();
+  });
+};
 export const useWebRtcLiveStreamViewer = ({
   agentId,
   allowFrameFallback,
@@ -235,6 +288,7 @@ export const useWebRtcLiveStreamViewer = ({
   appName,
   browserInteractionWindowId,
   browserTabId,
+  deviceId,
   desktopDisplayId,
   fallbackToFrames,
   restartNonce,
@@ -1142,16 +1196,16 @@ export const useWebRtcLiveStreamViewer = ({
         webrtcSessionId,
       });
       recordViewerDebugStep('before-set-local-description', { webrtcSessionId });
-      await peer.setLocalDescription(offer);
+      const setLocalDescriptionPromise = peer.setLocalDescription(offer);
+      await waitForLocalWebRtcDescription(peer, setLocalDescriptionPromise, 2_000);
+      setLocalDescriptionPromise.catch(error => {
+        if (peer.localDescription?.sdp) {
+          console.warn('[WebRTCLiveStreamWindow] setLocalDescription settled after local SDP was available:', error);
+        }
+      });
       recordViewerDebugStep('after-set-local-description', {
         webrtcSessionId,
         hasLocalDescription: Boolean(peer.localDescription?.sdp),
-      });
-      await waitForIceGatheringComplete(peer, {
-        timeoutMs: WEBRTC_VIEWER_ICE_GATHERING_TIMEOUT_MS,
-        sessionId,
-        streamId,
-        webrtcSessionId,
       });
       if (!isUsablePeerConnection(peer)) {
         clearStaleStartupLock();
@@ -1558,6 +1612,7 @@ export const useWebRtcLiveStreamViewer = ({
     appName,
     browserInteractionWindowId,
     browserTabId,
+    deviceId,
     desktopDisplayId,
     fallbackToFrames,
     isCurrentWebRtcInstance,
@@ -1601,6 +1656,7 @@ export const useWebRtcLiveStreamViewer = ({
     const nextTargetKey = buildWebRtcViewerTargetKey({
       browserInteractionWindowId,
       browserTabId,
+      deviceId,
       desktopDisplayId,
       sessionId,
       shouldUseDedicatedWebRtc,
@@ -1628,6 +1684,7 @@ export const useWebRtcLiveStreamViewer = ({
   }, [
     browserInteractionWindowId,
     browserTabId,
+    deviceId,
     desktopDisplayId,
     sessionId,
     shouldUseDedicatedWebRtc,
@@ -1659,6 +1716,7 @@ export const useWebRtcLiveStreamViewer = ({
     const attemptTargetKey = buildWebRtcViewerTargetKey({
       browserInteractionWindowId,
       browserTabId,
+      deviceId,
       desktopDisplayId,
       sessionId,
       shouldUseDedicatedWebRtc,
@@ -1697,6 +1755,7 @@ export const useWebRtcLiveStreamViewer = ({
     webRtcClientActive,
     browserInteractionWindowId,
     browserTabId,
+    deviceId,
     desktopDisplayId,
     setWebRtcBootstrapping,
     setWebRtcUnavailableMessage,

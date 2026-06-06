@@ -1,6 +1,6 @@
 import { useTypedTranslation } from '@/i18n';
 
-import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   type LiveStream,
@@ -45,6 +45,10 @@ import {
   isLowLevelInteractionAnnotation,
   isScopedRemoteChat,
 } from './webRtcLiveStreamShared';
+import {
+  claimWebRtcViewerForStream,
+  releaseWebRtcViewerForStream,
+} from './webRtcLiveStreamState';
 
 const buildActionFrameMap = (
   visualFrames: ReturnType<typeof getVisualFrames>,
@@ -256,10 +260,9 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
 
   const canToggleFramesVisible = !isPreview && typeof onChangeStartFrame === 'function';
   const showTimeline = canToggleFramesVisible && framesVisible;
-  const allowScopedRemoteDesktopFrameFallback =
+  const allowScopedRemoteVisualFrameFallback =
     isScopedRemoteChat() &&
-    isDeadStreamStatus &&
-    streamType === 'desktop' &&
+    (streamType === 'desktop' || streamType === 'app' || streamType === 'browser') &&
     Boolean(sessionId) &&
     Boolean(streamId);
   const hasVisualFrameFallback = visualFrames.length > 0;
@@ -268,7 +271,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     hasVisualFrameFallback &&
     (!isScopedRemoteChat() ||
       (streamType !== 'desktop' && streamType !== 'app' && streamType !== 'browser') ||
-      allowScopedRemoteDesktopFrameFallback);
+      allowScopedRemoteVisualFrameFallback);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -285,7 +288,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       shouldAttachDedicatedWebRtc,
       isDeadStreamStatus,
       shouldReconnectScopedRemoteDesktop,
-      allowScopedRemoteDesktopFrameFallback,
+      allowScopedRemoteVisualFrameFallback,
       allowFrameFallback,
       visualFrameCount: visualFrames.length,
       auditFrameCount: auditFrames.length,
@@ -309,7 +312,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     console.log('[WebRTCLiveStreamWindow] Frame fallback state', debugState);
   }, [
     allowFrameFallback,
-    allowScopedRemoteDesktopFrameFallback,
+    allowScopedRemoteVisualFrameFallback,
     appId,
     isDeadStreamStatus,
     shouldReconnectScopedRemoteDesktop,
@@ -355,8 +358,36 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     sessionId,
     streamId,
   });
+  const webRtcViewerOwnerTokenRef = useRef(Symbol('WebRTC live stream viewer'));
+  const [webRtcViewerClaimed, setWebRtcViewerClaimed] = useState(false);
+  useEffect(() => {
+    if (!shouldAttachDedicatedWebRtc || !webRtcStateKey) {
+      setWebRtcViewerClaimed(false);
+      return;
+    }
+
+    const ownerToken = webRtcViewerOwnerTokenRef.current;
+    const claimed = claimWebRtcViewerForStream(webRtcStateKey, ownerToken);
+    setWebRtcViewerClaimed(claimed);
+    if (!claimed) {
+      console.warn('[WebRTCLiveStreamWindow] Skipping duplicate WebRTC viewer mount', {
+        sessionId,
+        streamId,
+        webRtcStateKey,
+      });
+    }
+
+    return () => {
+      releaseWebRtcViewerForStream(webRtcStateKey, ownerToken);
+    };
+  }, [sessionId, shouldAttachDedicatedWebRtc, streamId, webRtcStateKey]);
+  const shouldAttachOwnedDedicatedWebRtc = shouldAttachDedicatedWebRtc && webRtcViewerClaimed;
   const isRtcInteractive =
-    !interactionBlocked && !isPreview && hasInteractionContext && webRtcConnected;
+    shouldAttachOwnedDedicatedWebRtc &&
+    !interactionBlocked &&
+    !isPreview &&
+    hasInteractionContext &&
+    webRtcConnected;
 
   const {
     handleClick,
@@ -431,6 +462,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     appName,
     browserInteractionWindowId,
     browserTabId,
+    deviceId,
     desktopDisplayId,
     fallbackToFrames,
     restartNonce,
@@ -441,7 +473,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     setWebRtcConnected,
     setWebRtcRemoteStream,
     setWebRtcUnavailableMessage,
-    shouldUseDedicatedWebRtc: shouldAttachDedicatedWebRtc,
+    shouldUseDedicatedWebRtc: shouldAttachOwnedDedicatedWebRtc,
     streamId,
     streamType,
     webRtcConnectTimeoutRef,
@@ -776,7 +808,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
           : 'rounded-xl'
       } flex h-full min-h-0 flex-col ${borderless ? 'overflow-hidden' : 'overflow-visible'}`;
 
-  if (!shouldAttachDedicatedWebRtc) {
+  if (!shouldAttachOwnedDedicatedWebRtc) {
     return <VisualLiveStreamWindow {...props} />;
   }
 
@@ -812,6 +844,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         onPointerLeave={isRtcInteractive && !appControlPickerOpen ? handlePointerLeave : undefined}
         onPointerMove={isRtcInteractive && !appControlPickerOpen ? handlePointerMove : undefined}
         onPointerUp={isRtcInteractive && !appControlPickerOpen ? handlePointerUp : undefined}
+        onPointerCancel={isRtcInteractive && !appControlPickerOpen ? handlePointerUp : undefined}
         onDoubleClick={isRtcInteractive && !appControlPickerOpen ? handleDoubleClick : undefined}
         onContextMenu={isRtcInteractive && !appControlPickerOpen ? handleContextMenu : undefined}
         onWheel={isRtcInteractive && !appControlPickerOpen ? handleWheel : undefined}

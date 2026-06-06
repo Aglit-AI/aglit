@@ -1483,12 +1483,14 @@ export function RemoteDesktopWebRtcHostProvider({
         const isCurrentHost = () =>
           activeHostsRef.current.get(request.webrtcSessionId)?.token === hostToken &&
           activeHostsRef.current.get(request.webrtcSessionId)?.peer === peer;
-        const stopHostForCurrentRequest = () => {
+        const stopHostForCurrentRequest = (options?: { markSessionClosed?: boolean }) => {
           if (disconnectedCleanupTimer != null) {
             window.clearTimeout(disconnectedCleanupTimer);
             disconnectedCleanupTimer = null;
           }
-          markHostSessionClosed(request.webrtcSessionId);
+          if (options?.markSessionClosed === true) {
+            markHostSessionClosed(request.webrtcSessionId);
+          }
           if (!isCurrentHost()) {
             return;
           }
@@ -1979,8 +1981,7 @@ export function RemoteDesktopWebRtcHostProvider({
                   consecutiveSessionNotFoundPolls,
                   error: getErrorSummary(error),
                 });
-                markHostSessionClosed(request.webrtcSessionId);
-                stopHostForCurrentRequest();
+                stopHostForCurrentRequest({ markSessionClosed: true });
               }
             } else {
               consecutiveSessionNotFoundPolls = 0;

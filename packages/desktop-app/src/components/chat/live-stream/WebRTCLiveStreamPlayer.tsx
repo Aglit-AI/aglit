@@ -66,6 +66,7 @@ type WebRTCLiveStreamPlayerProps = {
   onPointerLeave?: (event: PointerEvent<HTMLDivElement>) => void;
   onPointerMove?: (event: PointerEvent<HTMLDivElement>) => void;
   onPointerUp?: (event: PointerEvent<HTMLDivElement>) => void;
+  onPointerCancel?: (event: PointerEvent<HTMLDivElement>) => void;
   onDoubleClick?: (event: MouseEvent<HTMLDivElement>) => void;
   onContextMenu?: (event: MouseEvent<HTMLDivElement>) => void;
   onWheel?: (event: WheelEvent<HTMLDivElement>) => void;
@@ -176,6 +177,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   onPointerLeave,
   onPointerMove,
   onPointerUp,
+  onPointerCancel,
   onDoubleClick,
   onContextMenu,
   onWheel,
@@ -1067,6 +1069,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       <div
         ref={interactiveContainerRef}
         data-testid="webrtc-live-stream-interactive-container"
+        data-aglit-remote-stream-interactive={isInteractive ? 'true' : undefined}
         data-tiny-landscape-rotation={shouldUseTinyLandscapeStreamLayout ? 'true' : undefined}
         className={`${
           shouldUseTinyLandscapeStreamLayout
@@ -1086,7 +1089,9 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                 touchAction: 'none' as const,
                 WebkitTapHighlightColor: 'transparent',
                 WebkitTouchCallout: 'none',
+                WebkitUserDrag: 'none',
                 WebkitUserSelect: 'none' as const,
+                overscrollBehavior: 'none' as const,
                 userSelect: 'none' as const,
               }
             : {}),
@@ -1102,6 +1107,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         onPointerLeave={onPointerLeave}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
+        onPointerCancel={onPointerCancel}
         onDoubleClick={onDoubleClick}
         onContextMenu={onContextMenu}
         onWheel={onWheel}
@@ -1207,6 +1213,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               <video
                 ref={setPrimaryVideoRef}
                 data-testid="webrtc-live-stream-video"
+                data-aglit-remote-stream-media="true"
                 className={`select-none transition-opacity duration-150 ${
                   shouldUseTinyLandscapeStreamLayout
                     ? 'h-full w-full object-cover'
@@ -1219,6 +1226,15 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                 style={{
                   ...(encodedFrameCropStyle ?? {}),
                   ...(mediaTransformStyle ?? {}),
+                  ...(isInteractive
+                    ? {
+                        touchAction: 'none' as const,
+                        WebkitTouchCallout: 'none',
+                        WebkitUserDrag: 'none',
+                        WebkitUserSelect: 'none' as const,
+                        userSelect: 'none' as const,
+                      }
+                    : null),
                   ...(shouldRevealVideoSurface ? null : { opacity: 0 }),
                 }}
                 muted

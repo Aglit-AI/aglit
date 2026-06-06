@@ -169,7 +169,7 @@ export const hasVisualStreamInteractionContext = ({
   browserInteractionWindowId?: string | null;
   browserTabId?: number | null;
 }): boolean => {
-  if (!sessionId || !agentId) {
+  if (!sessionId) {
     return false;
   }
 
@@ -180,8 +180,14 @@ export const hasVisualStreamInteractionContext = ({
     case 'desktop':
       return true;
     case 'app':
+      if (!agentId) {
+        return false;
+      }
       return Boolean(appId && hasWindowId);
     case 'browser':
+      if (!agentId) {
+        return false;
+      }
       return Boolean(hasWindowId || browserTabId != null);
     default:
       return false;

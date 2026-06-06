@@ -10,6 +10,15 @@ export const WEBRTC_RETRY_EVENT = 'aglit:retry-webrtc-stream';
 
 const webRtcAttemptByStream = new Map<string, number>();
 const webRtcDisabledByStream = new Set<string>();
+const webRtcActiveViewerByStream = new Map<string, symbol>();
+
+const normalizeWebRtcStreamKey = (streamId: string | null | undefined): string | null => {
+  if (typeof streamId !== 'string') {
+    return null;
+  }
+  const trimmed = streamId.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
 
 export const getWebRtcLiveStreamKey = (
   sessionId: string | null | undefined,
@@ -24,62 +33,98 @@ export const getWebRtcLiveStreamKey = (
 };
 
 export const getWebRtcLastAttemptForStream = (streamId: string | null | undefined): number => {
-  if (!streamId) {
+  const streamKey = normalizeWebRtcStreamKey(streamId);
+  if (!streamKey) {
     return 0;
   }
-  return webRtcAttemptByStream.get(streamId) ?? 0;
+  return webRtcAttemptByStream.get(streamKey) ?? 0;
 };
 
 export const recordWebRtcAttemptForStream = (
   streamId: string | null | undefined,
   timestamp: number = Date.now()
 ): void => {
-  if (!streamId) {
+  const streamKey = normalizeWebRtcStreamKey(streamId);
+  if (!streamKey) {
     return;
   }
-  webRtcAttemptByStream.set(streamId, timestamp);
+  webRtcAttemptByStream.set(streamKey, timestamp);
 };
 
 export const clearWebRtcAttemptForStream = (streamId: string | null | undefined): void => {
-  if (!streamId) {
+  const streamKey = normalizeWebRtcStreamKey(streamId);
+  if (!streamKey) {
     return;
   }
-  webRtcAttemptByStream.delete(streamId);
+  webRtcAttemptByStream.delete(streamKey);
 };
 
 export const isWebRtcDisabledForStream = (streamId: string | null | undefined): boolean => {
-  if (!streamId) {
+  const streamKey = normalizeWebRtcStreamKey(streamId);
+  if (!streamKey) {
     return false;
   }
-  return webRtcDisabledByStream.has(streamId);
+  return webRtcDisabledByStream.has(streamKey);
 };
 
 export const disableWebRtcForStream = (streamId: string | null | undefined): void => {
-  if (!streamId) {
+  const streamKey = normalizeWebRtcStreamKey(streamId);
+  if (!streamKey) {
     return;
   }
-  webRtcDisabledByStream.add(streamId);
+  webRtcDisabledByStream.add(streamKey);
 };
 
 export const enableWebRtcForStream = (streamId: string | null | undefined): void => {
-  if (!streamId) {
+  const streamKey = normalizeWebRtcStreamKey(streamId);
+  if (!streamKey) {
     return;
   }
-  webRtcDisabledByStream.delete(streamId);
+  webRtcDisabledByStream.delete(streamKey);
 };
 
 export const requestWebRtcRetryForStream = (streamId: string | null | undefined): void => {
-  if (!streamId) {
+  const streamKey = normalizeWebRtcStreamKey(streamId);
+  if (!streamKey) {
     return;
   }
-  enableWebRtcForStream(streamId);
-  webRtcAttemptByStream.delete(streamId);
+  enableWebRtcForStream(streamKey);
+  webRtcAttemptByStream.delete(streamKey);
   if (typeof window === 'undefined') {
     return;
   }
   window.dispatchEvent(
     new CustomEvent(WEBRTC_RETRY_EVENT, {
-      detail: { streamId },
+      detail: { streamId: streamKey },
     })
   );
+};
+
+export const claimWebRtcViewerForStream = (
+  streamId: string | null | undefined,
+  ownerToken: symbol
+): boolean => {
+  const streamKey = normalizeWebRtcStreamKey(streamId);
+  if (!streamKey) {
+    return true;
+  }
+  const currentOwner = webRtcActiveViewerByStream.get(streamKey);
+  if (currentOwner && currentOwner !== ownerToken) {
+    return false;
+  }
+  webRtcActiveViewerByStream.set(streamKey, ownerToken);
+  return true;
+};
+
+export const releaseWebRtcViewerForStream = (
+  streamId: string | null | undefined,
+  ownerToken: symbol
+): void => {
+  const streamKey = normalizeWebRtcStreamKey(streamId);
+  if (!streamKey) {
+    return;
+  }
+  if (webRtcActiveViewerByStream.get(streamKey) === ownerToken) {
+    webRtcActiveViewerByStream.delete(streamKey);
+  }
 };

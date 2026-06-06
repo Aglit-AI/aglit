@@ -8,7 +8,6 @@ import { Terminal } from 'lucide-react';
 
 import { LiveStreamWindowFooter, PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindowFooter';
 import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';
-import { TerminalKeyboardPanel } from './TerminalKeyboardPanel';
 import { TerminalStreamView } from './TerminalStreamView';
 import type { LiveStreamInteractionMode, TerminalStreamWindowProps } from './live-stream-props';
 import {
@@ -47,8 +46,6 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
   fitPreviewToContent = false,
   compact,
   borderless = false,
-  allowOpenChatButton = false,
-  onOpenChat,
 }: TerminalLiveStreamWindowProps) {
   const {
     streamId,
@@ -111,9 +108,8 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
   const [autoScrollFrames, setAutoScrollFrames] = useState(true);
   const frameStripRef = useRef<HTMLDivElement | null>(null);
 
-  // Always prefer the terminal SSE stream when we have enough context to connect.
-  // The backend will respond with live output for active PTYs and replay backlog for inactive ones.
-  const shouldStreamLiveTerminal = hasInteractionContext;
+  // Previews are passive thumbnails; never open a live PTY stream or input path there.
+  const shouldStreamLiveTerminal = !isPreview && hasInteractionContext;
 
   // Use terminal stream hook for interactive mode
   // Only enable when we have all required context
@@ -441,16 +437,6 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
     [isInteractive, terminalStream, onInput, isPreview, streamId, mode]
   );
 
-  const footerActions =
-    !isPreview && isInteractive ? (
-      <TerminalKeyboardPanel
-        onSendInput={handleInput}
-        quickActions
-        showOpenChatButton={allowOpenChatButton}
-        onOpenChat={onOpenChat}
-      />
-    ) : undefined;
-
   // Handle frame strip scroll
   const handleFrameStripScroll = useCallback(() => {
     const el = frameStripRef.current;
@@ -532,6 +518,7 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
           streamId={streamId}
           autoScroll={isPreview || isRunning || isInteractive}
           disableScroll={isPreview}
+          hideFromAccessibility={isPreview}
         />
         {isPreview && !hasTerminalPreviewContent ? (
           <div className="pointer-events-none absolute inset-0 flex h-full w-full items-center justify-center px-3 text-center">
@@ -638,7 +625,7 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
 
       {/* Footer with annotation - hidden in borderless mode */}
       {!borderless && (
-        <LiveStreamWindowFooter text={footerText} actions={footerActions} variant={variant} />
+        <LiveStreamWindowFooter text={footerText} variant={variant} />
       )}
     </div>
   );

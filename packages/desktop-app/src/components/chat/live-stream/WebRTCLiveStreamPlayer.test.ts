@@ -27,4 +27,15 @@ describe('shouldUseTinyLandscapeVisualStreamLayout', () => {
       })
     ).toBe(false);
   });
+
+  it('does not force terminal streams into landscape on narrow portrait viewports', () => {
+    expect(
+      shouldUseTinyLandscapeVisualStreamLayout({
+        suppressInternalLandscapeRotation: false,
+        isPreview: false,
+        streamType: 'terminal',
+        viewportSize: portraitPhone,
+      })
+    ).toBe(false);
+  });
 });

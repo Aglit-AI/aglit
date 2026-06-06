@@ -22,7 +22,6 @@ import {
   hasVisibleTerminalText,
   loadTerminalContent,
 } from './terminalLiveStreamUtils';
-import { useTerminalStream } from './useTerminalStream';
 
 interface CollapsedStreamPreviewProps {
   sessionId: string;
@@ -133,30 +132,6 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
 
   const displayEntry = liveEntry ?? previewEntry;
   const displayTerminalEntry = displayEntry && isTerminalStream(displayEntry) ? displayEntry : null;
-  const liveTerminalSessionId = displayTerminalEntry?.sessionId ?? sessionId;
-  const liveTerminalStreamId = displayTerminalEntry?.streamId ?? streamId;
-  const liveTerminalSessionIdForPty =
-    displayTerminalEntry?.windowId ?? displayTerminalEntry?.streamId ?? streamId;
-  const liveTerminalAgentId = displayTerminalEntry?.agentId ?? previewEntry?.agentId ?? null;
-  const shouldUseLiveTerminalPreview = Boolean(
-    displayTerminalEntry &&
-      liveTerminalSessionId &&
-      liveTerminalStreamId &&
-      liveTerminalSessionIdForPty &&
-      liveTerminalAgentId
-  );
-  const liveTerminalPreview = useTerminalStream({
-    sessionId: liveTerminalSessionId,
-    streamId: liveTerminalStreamId,
-    terminalSessionId: liveTerminalSessionIdForPty,
-    agentId: liveTerminalAgentId,
-    metadata: { surface: 'collapsed-terminal-preview' },
-    enabled: shouldUseLiveTerminalPreview,
-    hideUserActionsFromAgent: true,
-  });
-  const liveTerminalPreviewContent = hasVisibleTerminalText(liveTerminalPreview.content)
-    ? capTerminalPreviewContent(liveTerminalPreview.content)
-    : '';
   const shouldRenderTerminalPreview = Boolean(
     displayTerminalEntry || (!displayFrameSrc && displayTerminalFramePath)
   );
@@ -167,8 +142,14 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   const scale = emphasized ? EMPHASIZED_SCALE : DEFAULT_SCALE;
   const previewWidth = Math.ceil(INNER_WIDTH * scale);
   const previewHeight = Math.ceil(INNER_HEIGHT * scale);
+  const frameStyle = shouldRenderTerminalPreview
+    ? {
+        height: `min(18vh, ${previewHeight}px)`,
+        aspectRatio: `${INNER_WIDTH} / ${INNER_HEIGHT}`,
+      }
+    : { width: previewWidth, height: previewHeight };
 
-  if (!displayFrameSrc && !shouldRenderTerminalPreview && !shouldUseLiveTerminalPreview) {
+  if (!displayFrameSrc && !shouldRenderTerminalPreview) {
     return null;
   }
 
@@ -201,11 +182,11 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
         className={`stream-preview-frame relative flex-shrink-0 overflow-hidden rounded-lg border ${
           selected ? 'border-sky-400/90' : 'border-slate-700/70'
         } bg-slate-950`}
-        style={{ width: previewWidth, height: previewHeight }}
+        style={frameStyle}
       >
-        {shouldRenderTerminalPreview || shouldUseLiveTerminalPreview ? (
+        {shouldRenderTerminalPreview ? (
           <TerminalStreamView
-            content={liveTerminalPreviewContent || terminalContent || ''}
+            content={terminalContent || ''}
             className="h-full w-full"
             variant="compact"
             showHeader={false}
@@ -213,6 +194,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
             disableScroll
             streamId={previewEntry?.streamId ?? streamId}
             autoFocusTerminal={false}
+            hideFromAccessibility
           />
         ) : displayFrameSrc ? (
           <SecureImage

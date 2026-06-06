@@ -1,4 +1,3 @@
-import { TerminalKeyboardPanel } from '@/components/chat/live-stream/TerminalKeyboardPanel';
 import { TerminalStreamView } from '@/components/chat/live-stream/TerminalStreamView';
 import { useTerminalStream } from '@/components/chat/live-stream/useTerminalStream';
 
@@ -36,15 +35,8 @@ interface InteractiveTerminalProps {
   showWrapper?: boolean; // Whether to show the outer wrapper container
   onBack?: () => void;
   transparentHeader?: boolean;
-  showKeyboardPanel?: boolean;
-  keyboardPanelPlacement?: 'header' | 'footer';
   hideHeaderTitle?: boolean;
-  forceTextInputBridge?: boolean;
-  showTextInputBridge?: boolean;
   mobileEmbedMode?: boolean;
-  showOpenChatButton?: boolean;
-  onOpenChat?: () => void;
-  onSetStartDirectory?: (sendInput: (data: string) => void) => void;
   selectedSession?: TerminalSessionDescriptor | null;
   onSessionChange?: (session: TerminalSessionDescriptor | null) => void;
 }
@@ -68,15 +60,8 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
   showWrapper = true, // Show wrapper by default for backward compatibility
   onBack,
   transparentHeader = false,
-  showKeyboardPanel = false,
-  keyboardPanelPlacement = 'header',
   hideHeaderTitle = false,
-  forceTextInputBridge = false,
-  showTextInputBridge = true,
   mobileEmbedMode = false,
-  showOpenChatButton = false,
-  onOpenChat,
-  onSetStartDirectory,
   selectedSession,
   onSessionChange,
 }: InteractiveTerminalProps) {
@@ -215,10 +200,7 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
           : undefined;
 
   const hasLeadingHeaderContent = Boolean(onBack) || !hideHeaderTitle;
-  const showKeyboardPanelInHeader = showKeyboardPanel && keyboardPanelPlacement === 'header';
-  const showKeyboardPanelInFooter = showKeyboardPanel && keyboardPanelPlacement === 'footer';
-  const shouldShowHeader =
-    showControls || Boolean(onBack) || (showKeyboardPanelInHeader && Boolean(session));
+  const shouldShowHeader = showControls || Boolean(onBack);
 
   const content = (
     <>
@@ -253,22 +235,6 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
             ) : null}
           </div>
           <div className="flex items-center gap-2">
-            {showKeyboardPanelInHeader && session ? (
-              <TerminalKeyboardPanel
-                onSendInput={terminalState.sendInput}
-                quickActions={!inline || !showWrapper}
-                forceTextInputBridge={forceTextInputBridge}
-                showTextInputBridge={showTextInputBridge}
-                mobileLayout={mobileEmbedMode}
-                showOpenChatButton={showOpenChatButton}
-                onOpenChat={onOpenChat}
-                onSetStartDirectory={
-                  onSetStartDirectory
-                    ? () => onSetStartDirectory(terminalState.sendInput)
-                    : undefined
-                }
-              />
-            ) : null}
             {showControls ? (
               <button
                 type="button"
@@ -339,29 +305,6 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
           )}
         </div>
       )}
-
-      {showKeyboardPanelInFooter && session ? (
-        <div
-          className={
-            mobileEmbedMode
-              ? 'flex-none border-t border-slate-800/60 bg-slate-950/90 px-[max(env(safe-area-inset-left),0.75rem)] pb-[max(env(safe-area-inset-bottom),0.75rem)] pt-3 pr-[max(env(safe-area-inset-right),0.75rem)]'
-              : 'flex-none border-t border-slate-800/60 bg-slate-950/90 px-3 py-3'
-          }
-        >
-          <TerminalKeyboardPanel
-            onSendInput={terminalState.sendInput}
-            quickActions={!inline || !showWrapper}
-            forceTextInputBridge={forceTextInputBridge}
-            showTextInputBridge={showTextInputBridge}
-            mobileLayout={mobileEmbedMode}
-            showOpenChatButton={showOpenChatButton}
-            onOpenChat={onOpenChat}
-            onSetStartDirectory={
-              onSetStartDirectory ? () => onSetStartDirectory(terminalState.sendInput) : undefined
-            }
-          />
-        </div>
-      ) : null}
 
       {footer}
     </>

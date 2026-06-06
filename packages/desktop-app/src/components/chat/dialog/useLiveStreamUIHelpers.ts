@@ -252,7 +252,17 @@ export function getVisibleCollapsedStreams({
   if (!isPublicLayout || !shouldRenderPublicSplitLayout || !livePublicPaneStream?.streamId) {
     return renderableStreams;
   }
-  return renderableStreams;
+  const activeStreamId = livePublicPaneStream.streamId;
+  const activeSessionId = livePublicPaneStream.sessionId ?? null;
+  return renderableStreams.filter(stream => {
+    if (stream.streamId !== activeStreamId) {
+      return true;
+    }
+    if (activeSessionId && stream.sessionId && stream.sessionId !== activeSessionId) {
+      return true;
+    }
+    return false;
+  });
 }
 
 export function getPersistedLastLiveStreamId(sessionId: string | null | undefined): string | null {

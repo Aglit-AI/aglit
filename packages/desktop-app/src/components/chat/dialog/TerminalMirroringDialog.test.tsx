@@ -4,7 +4,9 @@ import { act, fireEvent, render, waitFor } from '@testing-library/react';
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { TerminalMirroringDialog } from './TerminalMirroringDialog';
 
-let mockInteractiveTerminalMounts = 0;
+let mockTerminalStreamViewMounts = 0;
+let mockUseTerminalStreamCalls: Array<Record<string, any>> = [];
+let mockTerminalStreamViewProps: Array<Record<string, any>> = [];
 
 jest.mock('@/i18n', () => ({
   useTypedTranslation: () => ({
@@ -27,44 +29,50 @@ jest.mock('../../../utils/remoteScopedNavigation', () => ({
   setPreferredRemoteChatTerminalSession: jest.fn(),
 }));
 
-jest.mock('../../terminal/InteractiveTerminal', () => ({
-  InteractiveTerminal: ({
-    keyboardPanelPlacement,
-    launchTerminal,
-    metadata,
-    onStatusChange,
-    showKeyboardPanel,
-  }: {
-    keyboardPanelPlacement?: string;
-    launchTerminal: () => Promise<unknown>;
-    metadata?: Record<string, unknown>;
-    onStatusChange?: (status: string) => void;
-    showKeyboardPanel?: boolean;
+jest.mock('../live-stream/TerminalStreamView', () => ({
+  TerminalStreamView: (props: {
+    content?: string;
+    title?: string;
+    variant?: string;
+    autoFocusTerminal?: boolean;
   }) => {
+    const { content, title } = props;
     const { useEffect } = jest.requireActual<typeof import('react')>('react');
     useEffect(() => {
-      mockInteractiveTerminalMounts += 1;
+      mockTerminalStreamViewMounts += 1;
     }, []);
-    useEffect(() => {
-      let mounted = true;
-      void launchTerminal().then(() => {
-        if (mounted) {
-          onStatusChange?.('running');
-        }
-      });
-      return () => {
-        mounted = false;
-      };
-    }, [launchTerminal, onStatusChange]);
+    mockTerminalStreamViewProps.push(props as Record<string, any>);
     return (
-      <div
-        data-keyboard-panel-placement={keyboardPanelPlacement ?? ''}
-        data-metadata={JSON.stringify(metadata ?? {})}
-        data-show-keyboard-panel={showKeyboardPanel ? 'true' : 'false'}
-        data-testid="interactive-terminal"
-      />
+      <div data-testid="terminal-stream-view" data-title={title ?? ''}>
+        {content ?? ''}
+      </div>
     );
   },
+}));
+
+jest.mock('../live-stream/useTerminalStream', () => ({
+  useTerminalStream: (options: Record<string, any>) => {
+    mockUseTerminalStreamCalls.push(options);
+    return {
+      content: 'terminal output',
+      status: 'running',
+      lastChunk: null,
+      lastChunkRevision: 0,
+      sendInput: jest.fn(),
+      resize: jest.fn(),
+    };
+  },
+}));
+
+jest.mock('../../terminal/useStandaloneTerminalStream', () => ({
+  useStandaloneTerminalStream: () => ({
+    content: 'standalone terminal output',
+    status: 'running',
+    lastChunk: null,
+    lastChunkRevision: 0,
+    sendInput: jest.fn(),
+    resize: jest.fn(),
+  }),
 }));
 
 const baseProps = {
@@ -80,7 +88,9 @@ const baseProps = {
 
 describe('TerminalMirroringDialog', () => {
   beforeEach(() => {
-    mockInteractiveTerminalMounts = 0;
+    mockTerminalStreamViewMounts = 0;
+    mockUseTerminalStreamCalls = [];
+    mockTerminalStreamViewProps = [];
     useLiveStreamStore.getState().clearAll();
   });
 
@@ -147,7 +157,7 @@ describe('TerminalMirroringDialog', () => {
     );
   });
 
-  it('marks embedded public terminals as remote device terminal streams with footer actions', async () => {
+  it('marks embedded public terminals as remote device terminal streams', async () => {
     const executeTool = jest.fn<any>().mockResolvedValue({
       success: true,
       data: {
@@ -169,11 +179,22 @@ describe('TerminalMirroringDialog', () => {
       );
     });
 
-    const terminal = rendered!.getByTestId('interactive-terminal');
-    expect(terminal.getAttribute('data-show-keyboard-panel')).toBe('true');
-    expect(terminal.getAttribute('data-keyboard-panel-placement')).toBe('footer');
-    expect(JSON.parse(terminal.getAttribute('data-metadata') ?? '{}')).toEqual(
-      expect.objectContaining({ surface: 'remote-device-terminal', agentId: 'root-agent' })
+    await waitFor(() => expect(rendered!.getByTestId('terminal-stream-view')).toBeTruthy());
+    expect(mockUseTerminalStreamCalls).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          metadata: expect.objectContaining({
+            surface: 'remote-device-terminal',
+            agentId: 'root-agent',
+          }),
+        }),
+      ])
+    );
+    expect(mockTerminalStreamViewProps.at(-1)).toEqual(
+      expect.objectContaining({
+        variant: 'full',
+        autoFocusTerminal: false,
+      })
     );
   });
 
@@ -203,7 +224,7 @@ describe('TerminalMirroringDialog', () => {
       );
     });
 
-    expect(mockInteractiveTerminalMounts).toBe(1);
+    expect(mockTerminalStreamViewMounts).toBe(1);
     expect(executeTool).not.toHaveBeenCalled();
 
     await act(async () => {
@@ -222,7 +243,7 @@ describe('TerminalMirroringDialog', () => {
       );
     });
 
-    expect(mockInteractiveTerminalMounts).toBe(1);
+    expect(mockTerminalStreamViewMounts).toBe(1);
     expect(executeTool).not.toHaveBeenCalled();
   });
 
@@ -284,7 +305,7 @@ describe('TerminalMirroringDialog', () => {
       '#remote-terminal-session-select'
     );
     expect(select).not.toBeNull();
-    expect(mockInteractiveTerminalMounts).toBe(1);
+    expect(mockTerminalStreamViewMounts).toBe(1);
     expect(executeTool).not.toHaveBeenCalled();
 
     await act(async () => {
@@ -294,7 +315,7 @@ describe('TerminalMirroringDialog', () => {
     });
 
     expect(select!.value).toBe('chat-session-6:terminal-stream-b:terminal-window-b');
-    expect(mockInteractiveTerminalMounts).toBe(1);
+    expect(mockTerminalStreamViewMounts).toBe(1);
     expect(executeTool).not.toHaveBeenCalled();
   });
 

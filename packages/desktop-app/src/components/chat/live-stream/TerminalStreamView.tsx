@@ -29,6 +29,7 @@ interface TerminalStreamViewProps {
   streamId?: string;
   disableScroll?: boolean;
   autoFocusTerminal?: boolean;
+  hideFromAccessibility?: boolean;
 }
 
 const OUTER_BASE_CLASSES =
@@ -63,6 +64,11 @@ const TERMINAL_THEME = {
   white: '#d4d4d4',
   brightWhite: '#ffffff',
 } as const;
+
+export function normalizeTerminalLineEndingsForXterm(value: string): string {
+  if (!value) return value;
+  return value.replace(/\r?\n/g, '\r\n');
+}
 
 export function trimTrailingInvisibleLines(value: string): string {
   if (!value) return value;
@@ -200,6 +206,7 @@ export const TerminalStreamView = memo(function TerminalStreamView({
   streamId,
   disableScroll = false,
   autoFocusTerminal = true,
+  hideFromAccessibility = false,
 }: TerminalStreamViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [terminal, setTerminal] = useState<Terminal | null>(null);
@@ -219,14 +226,13 @@ export const TerminalStreamView = memo(function TerminalStreamView({
   const hasScrolledToBottomOnceRef = useRef<boolean>(false);
   const lastSyncedSizeRef = useRef<{ width: number; height: number } | null>(null);
   const isCompact = variant === 'compact';
-  const normalizedContent = useMemo(
-    () =>
-      capTerminalContentForVariant(
-        isCompact ? trimTrailingInvisibleLines(content) : content,
-        variant
-      ),
-    [content, isCompact, variant]
-  );
+  const normalizedContent = useMemo(() => {
+    const cappedContent = capTerminalContentForVariant(
+      isCompact ? trimTrailingInvisibleLines(content) : content,
+      variant
+    );
+    return normalizeTerminalLineEndingsForXterm(cappedContent);
+  }, [content, isCompact, variant]);
   const memoizedContent = useMemo(() => normalizedContent, [normalizedContent]);
   const resolvedStreamId = streamId ?? 'terminal';
   const shouldLogPreviewDebug = useMemo(() => {
@@ -310,7 +316,8 @@ export const TerminalStreamView = memo(function TerminalStreamView({
     }
 
     const previousContent = previousContentRef.current;
-    const nextContent = appendTerminalChunk(previousContent, chunk, variant);
+    const normalizedChunk = normalizeTerminalLineEndingsForXterm(chunk);
+    const nextContent = appendTerminalChunk(previousContent, normalizedChunk, variant);
     const shouldScroll = isCompact || autoScrollRef.current || !hasScrolledToBottomOnceRef.current;
 
     const applyLayoutAndScroll = () => {
@@ -341,7 +348,7 @@ export const TerminalStreamView = memo(function TerminalStreamView({
     lastChunkRevisionRef.current = chunkRevision;
 
     try {
-      terminal.write(chunk, applyLayoutAndScroll);
+      terminal.write(normalizedChunk, applyLayoutAndScroll);
     } catch (error) {
       console.warn('[TerminalStreamView] Failed to write chunk to terminal:', error);
     }
@@ -763,7 +770,13 @@ export const TerminalStreamView = memo(function TerminalStreamView({
     : undefined;
 
   return (
-    <div className={outerClasses} style={style} onWheel={handleWheel} onTouchMove={handleTouchMove}>
+    <div
+      className={outerClasses}
+      style={style}
+      onWheel={handleWheel}
+      onTouchMove={handleTouchMove}
+      aria-hidden={hideFromAccessibility ? true : undefined}
+    >
       {showHeader ? (
         <div
           className={

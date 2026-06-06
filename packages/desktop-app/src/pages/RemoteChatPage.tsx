@@ -2322,6 +2322,8 @@ export function RemoteChatPage({
 
     const matchedRemoteRoute = matchRemoteRoute(window.location.pathname);
     if (matchedRemoteRoute.matched || isRemoteAccessPagePath(window.location.pathname)) {
+      const isStreamSurfaceRoute =
+        matchedRemoteRoute.page === 'computer' || matchedRemoteRoute.page === 'terminal';
       const pathParams = extractChatRouteParams(window.location.pathname);
       const requestedAgentId = remoteRouteAgentId || pathParams.agentId;
       const requestedSessionId = remoteRouteSessionId || pathParams.sessionId;
@@ -2333,13 +2335,16 @@ export function RemoteChatPage({
           buildRemoteChatCacheKey(cacheScope, null, null),
         ])
       );
-      keys.forEach(key => window.localStorage.removeItem(key));
+      if (!isStreamSurfaceRoute) {
+        keys.forEach(key => window.localStorage.removeItem(key));
+      }
       cacheHydratedRef.current = true;
-      console.log('[RemoteChatPage] Disabled cached chat restore for scoped remote route', {
+      console.log('[RemoteChatPage] Scoped remote route cache handling', {
         pathname: window.location.pathname,
         requestedAgentId,
         requestedSessionId,
         routeId: matchedRemoteRoute.routeId,
+        preservedCache: isStreamSurfaceRoute,
       });
       return;
     }
@@ -4866,10 +4871,12 @@ export function RemoteChatPage({
             sessionAgentId,
             {
               includeMessages: true,
-              includeToolExecutions: isAuditMode,
+              includeToolExecutions: true,
               includeFullToolData: false,
               messageLimit: 80,
               messageOffset: 0,
+              toolExecutionLimit: 80,
+              toolExecutionOffset: 0,
             },
             effectiveWorkspaceId
           );
@@ -4990,10 +4997,12 @@ export function RemoteChatPage({
           sessionAgentId,
           {
             includeMessages: true,
-            includeToolExecutions: isAuditMode,
+            includeToolExecutions: true,
             includeFullToolData: false,
             messageLimit: 120,
             messageOffset: 0,
+            toolExecutionLimit: 80,
+            toolExecutionOffset: 0,
           },
           effectiveWorkspaceId
         );
@@ -5015,20 +5024,6 @@ export function RemoteChatPage({
         setInitialSessionSnapshot(prev => {
           if (!prev) {
             return normalizedConversation;
-          }
-          const prevMessageCount = prev.messages?.length ?? 0;
-          const nextMessageCount = normalizedConversation.messages?.length ?? 0;
-          const prevToolCount = prev.toolExecutions?.length ?? 0;
-          const nextToolCount = normalizedConversation.toolExecutions?.length ?? 0;
-          const prevPausedId = prev.pausedAction?.id ?? null;
-          const nextPausedId = normalizedConversation.pausedAction?.id ?? null;
-          if (
-            prevMessageCount === nextMessageCount &&
-            prevToolCount === nextToolCount &&
-            prevPausedId === nextPausedId &&
-            prev.agentName === normalizedConversation.agentName
-          ) {
-            return prev;
           }
           return normalizedConversation;
         });
@@ -5717,7 +5712,7 @@ export function RemoteChatPage({
     remoteRouteView === 'computer' || remoteRouteView === 'terminal';
   const remoteChatDialogAgentKey = resolvedAgentId ?? agentId ?? 'unknown-agent';
   const remoteChatDialogKey = isRemoteWorkspaceStreamSurface
-    ? `${remoteChatDialogAgentKey}:${effectiveWorkspaceId ?? 'workspace'}:${remoteRouteDeviceId ?? 'device'}:${remoteRouteView}`
+    ? `${remoteChatDialogAgentKey}:${effectiveWorkspaceId ?? 'workspace'}:${remoteRouteDeviceId ?? 'device'}:stream`
     : `${remoteChatDialogAgentKey}:${sessionIdParam ?? 'latest'}`;
   const showInitialAuthOverlay =
     isPublicChat && !isScopedRemoteChatRoute() && !hasCompletedInitialAuthValidation;

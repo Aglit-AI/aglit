@@ -64,6 +64,37 @@ const summarizeTerminalInputForDebug = (data: string): Record<string, unknown> =
   hasControl: Array.from(data).some(char => char < ' ' || char === '\u007f'),
 });
 
+const decodeTerminalPayloadChunk = (
+  value: unknown,
+  encoding?: unknown,
+  decoder?: TextDecoder
+): string => {
+  if (typeof value !== 'string' || value.length === 0) {
+    return '';
+  }
+
+  if (encoding !== 'base64') {
+    return value;
+  }
+
+  try {
+    if (typeof window !== 'undefined' && typeof window.atob === 'function') {
+      const binary = window.atob(value);
+      const bytes = Uint8Array.from(binary, char => char.charCodeAt(0));
+      return (decoder ?? new TextDecoder('utf-8', { fatal: false, ignoreBOM: true })).decode(
+        bytes
+      );
+    }
+    if (typeof Buffer !== 'undefined') {
+      return Buffer.from(value, 'base64').toString('utf-8');
+    }
+  } catch (error) {
+    console.warn('[useTerminalStream] Failed to decode base64 terminal chunk:', error);
+  }
+
+  return '';
+};
+
 const updateRemoteTerminalDebug = (patch: Record<string, unknown>): void => {
   if (typeof window === 'undefined') {
     return;
@@ -545,8 +576,12 @@ export function useTerminalStream({
                 return;
               }
 
-              if (parsed.type === 'output') {
-                const chunk = parsed.content ?? parsed.data ?? '';
+              if (parsed.type === 'output' || parsed.type === 'data') {
+                const chunk = decodeTerminalPayloadChunk(
+                  parsed.content ?? parsed.data ?? '',
+                  parsed.encoding,
+                  decoder
+                );
                 if (chunk.length > 0) {
                   if (isFirstMessageRef.current) {
                     contentRef.current = capTerminalContentForVariant(
