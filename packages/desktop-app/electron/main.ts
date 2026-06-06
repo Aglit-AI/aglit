@@ -2591,9 +2591,9 @@ const shouldKeepManagedRendererHotWhenHidden = (): boolean =>
   );
 
 const shouldSkipManagedLocalWindowAtStartup = (): boolean =>
-  process.platform === 'linux' &&
   shouldStartHiddenForManagedRuntime() &&
-  !parseBoolEnv(process.env.AGLIT_MANAGED_CREATE_LOCAL_WINDOW, false);
+  !parseBoolEnv(process.env.AGLIT_MANAGED_CREATE_LOCAL_WINDOW, false) &&
+  (process.env.AGLIT_SUPERVISED_GENERATION === '1' || process.platform === 'linux');
 
 if (readBooleanSystemSetting('runInVirtualMachine') === true && !process.env.AGLIT_SDK_XPC_ONLY) {
   process.env.AGLIT_SDK_XPC_ONLY = '0';
@@ -9563,8 +9563,8 @@ if (shouldRunRuntimeSupervisor) {
         );
         void requestStartupMacOSPermissions();
       } else if (skipManagedLocalWindow) {
-        logStartupMilestone('createWindow_skipped', { reason: 'managed-linux-headless' });
-        console.log('[ManagedRuntime] Skipping local app window for managed Linux runtime.');
+        logStartupMilestone('createWindow_skipped', { reason: 'managed-runtime-headless' });
+        console.log('[ManagedRuntime] Skipping local app window for managed hidden runtime.');
       } else {
         console.log('🔧 Running in MCP-only mode - no Electron window created');
       }
