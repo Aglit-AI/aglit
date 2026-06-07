@@ -1849,8 +1849,14 @@ with urllib.request.urlopen(req, timeout=5) as response:
         return None
 
 def supervisor_available(vm_name, remote_port):
-    status = supervisor_status(vm_name, remote_port)
-    return bool(status and status.get('success') and status.get('supervisor'))
+    deadline = time.time() + max(30, smoke_wait_seconds)
+    while True:
+        status = supervisor_status(vm_name, remote_port)
+        if status and status.get('success') and status.get('supervisor'):
+            return True
+        if time.time() >= deadline:
+            return False
+        time.sleep(3)
 
 def promote_supervised_generation(vm_name, app_path, remote_port, generation_id):
     script = r'''
@@ -3893,8 +3899,14 @@ with urllib.request.urlopen(req, timeout=5) as response:
         return None
 
 def supervisor_available(vm_name, remote_port):
-    status = supervisor_status(vm_name, remote_port)
-    return bool(status and status.get('success') and status.get('supervisor'))
+    deadline = time.time() + max(30, smoke_wait_seconds)
+    while True:
+        status = supervisor_status(vm_name, remote_port)
+        if status and status.get('success') and status.get('supervisor'):
+            return True
+        if time.time() >= deadline:
+            return False
+        time.sleep(3)
 
 def promote_supervised_generation(vm_name, app_path, remote_port, generation_id):
     script = r'''
