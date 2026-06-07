@@ -7,6 +7,32 @@ import { upsertMobileCachedConversation } from '../stores/mobile-home-resource-s
 import { useMobileNavDrawerStore } from '../stores/mobile-nav-drawer-store';
 import { parseCompositeAgentId } from '../lib/mobileAppHelpers';
 
+const toValidTime = (value: unknown): number | null => {
+  if (value instanceof Date && Number.isFinite(value.getTime())) {
+    return value.getTime();
+  }
+  if (typeof value === 'string' || typeof value === 'number') {
+    const parsed = new Date(value).getTime();
+    if (Number.isFinite(parsed)) {
+      return parsed;
+    }
+  }
+  return null;
+};
+
+const firstNonEmptyString = (...candidates: unknown[]): string | null => {
+  for (const candidate of candidates) {
+    if (typeof candidate !== 'string') {
+      continue;
+    }
+    const trimmed = candidate.trim();
+    if (trimmed.length > 0) {
+      return trimmed;
+    }
+  }
+  return null;
+};
+
 const buildChatTargetCacheKey = (
   target: {
     agentId: string;
@@ -308,9 +334,15 @@ export function useMobileChatActivation(props: any) {
         (hasOptimisticSnapshot || normalizedTarget.openLoadingImmediately === true)
       ) {
         const now = Date.now();
-        const snapshotMessages = Array.isArray(normalizedTarget.initialSessionSnapshot?.messages)
-          ? normalizedTarget.initialSessionSnapshot.messages
+        const snapshot = normalizedTarget.initialSessionSnapshot;
+        const snapshotMessages = Array.isArray(snapshot?.messages) ? snapshot.messages : [];
+        const snapshotToolExecutions = Array.isArray(snapshot?.toolExecutions)
+          ? snapshot.toolExecutions
           : [];
+        const snapshotContext =
+          snapshot?.sessionContext && typeof snapshot.sessionContext === 'object'
+            ? snapshot.sessionContext
+            : {};
         const firstUserMessage = snapshotMessages.find(
           (message: any) =>
             message?.role === 'user' &&
@@ -323,36 +355,46 @@ export function useMobileChatActivation(props: any) {
             (message: any) =>
               typeof message?.content === 'string' && message.content.trim().length > 0
           )?.content;
-        const previewText =
-          (typeof normalizedTarget.pendingLaunchMessage === 'string' &&
-          normalizedTarget.pendingLaunchMessage.trim().length > 0
-            ? normalizedTarget.pendingLaunchMessage.trim()
-            : null) ??
-          (typeof latestMessage === 'string' && latestMessage.trim().length > 0
-            ? latestMessage.trim()
-            : null) ??
-          (typeof firstUserMessage === 'string' && firstUserMessage.trim().length > 0
-            ? firstUserMessage.trim()
-            : null) ??
-          (typeof normalizedTarget.title === 'string' && normalizedTarget.title.trim().length > 0
-            ? normalizedTarget.title.trim()
-            : null) ??
-          null;
-        const nowIso = new Date(now).toISOString();
+        const previewText = firstNonEmptyString(
+          normalizedTarget.pendingLaunchMessage,
+          latestMessage,
+          firstUserMessage,
+          snapshotContext.recentPreviewLatestMessage,
+          snapshotContext.lastDialogContent,
+          normalizedTarget.title,
+          snapshot?.title
+        );
+        const snapshotLastActivity = toValidTime(snapshot?.lastActivity);
+        const snapshotStartTime = toValidTime(snapshot?.startTime);
+        const lastActivity = snapshotLastActivity ?? now;
+        const totalMessages =
+          typeof snapshotContext.totalMessages === 'number'
+            ? snapshotContext.totalMessages
+            : Math.max(snapshotMessages.length, previewText ? 1 : 0);
+        const totalToolExecutions =
+          typeof snapshotContext.totalToolCalls === 'number'
+            ? snapshotContext.totalToolCalls
+            : snapshotToolExecutions.length;
+        const agentName = firstNonEmptyString(
+          snapshot?.agentName,
+          normalizedTarget.agentName,
+          normalizedTarget.title,
+          normalizedTarget.agentId
+        );
+        const title = firstNonEmptyString(snapshot?.title, normalizedTarget.title, previewText);
         upsertMobileCachedConversation({
           id: normalizedSessionId,
-          agentId: normalizedTarget.agentId,
-          agentName: normalizedTarget.title,
-          title: normalizedTarget.title ?? previewText ?? 'Active chat',
+          agentId: snapshot?.agentId ?? normalizedTarget.agentId,
+          agentName: agentName ?? 'Assistant',
+          title: title ?? 'Active chat',
           workspaceId: normalizedTarget.workspaceId,
-          preview: previewText,
-          lastActivity: nowIso,
+          preview: previewText ?? undefined,
+          lastActivity: new Date(lastActivity).toISOString(),
           status: 'active',
-          messageCount: Math.max(snapshotMessages.length, previewText ? 1 : 0),
-          toolExecutionCount: Array.isArray(normalizedTarget.initialSessionSnapshot?.toolExecutions)
-            ? normalizedTarget.initialSessionSnapshot.toolExecutions.length
-            : 0,
+          messageCount: totalMessages,
+          toolExecutionCount: totalToolExecutions,
           sessionContext: {
+            ...snapshotContext,
             ...(previewText ? { recentPreviewLatestMessage: previewText } : {}),
             ...(typeof firstUserMessage === 'string' && firstUserMessage.trim().length > 0
               ? { recentPreviewFirstMessage: firstUserMessage.trim() }
@@ -365,13 +407,13 @@ export function useMobileChatActivation(props: any) {
           next.set(normalizedSessionId, {
             ...existing,
             streamId: existing?.streamId ?? normalizedSessionId,
-            agentId: existing?.agentId ?? normalizedTarget.agentId,
+            agentId: existing?.agentId ?? snapshot?.agentId ?? normalizedTarget.agentId,
             sessionId: normalizedSessionId,
-            startTime: existing?.startTime ?? now,
+            startTime: existing?.startTime ?? snapshotStartTime ?? lastActivity,
             status: 'active',
-            lastActivity: now,
-            agentName: existing?.agentName ?? normalizedTarget.title,
-            title: normalizedTarget.title,
+            lastActivity,
+            agentName: existing?.agentName ?? agentName ?? 'Assistant',
+            title: title ?? existing?.title ?? 'Active chat',
             hasPendingApproval: existing?.hasPendingApproval === true,
           });
           return next;
