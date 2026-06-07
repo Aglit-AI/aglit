@@ -1502,8 +1502,9 @@ const resolveDesktopCaptureSourceForStream = async (params: {
   if (process.platform === 'darwin') {
     const screenRecordingStatus = PermissionManager.getScreenRecordingStatus(systemPreferences);
     if (screenRecordingStatus !== 'granted') {
-      throw new Error(
-        `macOS screen recording permission is ${screenRecordingStatus}; grant Screen & System Audio Recording access to Aglit AI before starting a desktop stream.`
+      console.warn(
+        `[DesktopCapture] Electron reports screen recording permission as "${screenRecordingStatus}" while resolving ${params.streamType ?? 'desktop'} stream ${params.streamId}. ` +
+          'Continuing with desktopCapturer lookup because Electron can report stale permission state after managed TCC grants.'
       );
     }
   }
