@@ -84,6 +84,9 @@ const buildChatTargetCacheKey = (
   });
 };
 
+const isRemoteSurfaceTarget = (target: { surface?: string | null } | null | undefined): boolean =>
+  target?.surface === 'computer' || target?.surface === 'terminal';
+
 export function useMobileChatActivation(props: any) {
   const {
     activeRemoteDeviceId,
@@ -177,6 +180,13 @@ export function useMobileChatActivation(props: any) {
         has_session_id: Boolean(normalizedTarget.sessionId),
         has_context: Boolean(normalizedTarget.context),
       });
+      if (isRemoteSurfaceTarget(normalizedTarget)) {
+        setChatReady(true);
+        setMountedChatTarget(normalizedTarget);
+        setWarmingChatTarget(null);
+        setActiveChat(normalizedTarget);
+        return;
+      }
       const nextTargetKey = buildChatTargetCacheKey(
         normalizedTarget,
         activeRemoteDeviceIdRef.current ?? activeRemoteDeviceId
@@ -421,6 +431,13 @@ export function useMobileChatActivation(props: any) {
       }
       setShowNavDrawer(false);
       setShowAccountDrawer(false);
+      if (isRemoteSurfaceTarget(normalizedTarget)) {
+        cancelPendingChatSchedule();
+        cancelWarmChatOpen();
+        pendingChatTargetRef.current = null;
+        openBuilderChat(normalizedTarget);
+        return;
+      }
       setMountedChatTarget(normalizedTarget);
       setWarmingChatTarget(normalizedTarget);
       if (hadOverlay) {
