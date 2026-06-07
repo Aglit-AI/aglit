@@ -59,6 +59,8 @@ export interface LiveStreamWindowHeaderProps {
   transparent?: boolean;
   /** Hide stream title text for compact mobile remote surfaces */
   hideTitleText?: boolean;
+  /** Use tighter spacing and a single title line for constrained surfaces. */
+  dense?: boolean;
 }
 
 const WindowsPlatformIcon = ({ className }: { className?: string }) => (
@@ -100,6 +102,7 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
   onToggleFramesVisible,
   transparent = false,
   hideTitleText = false,
+  dense = false,
 }: LiveStreamWindowHeaderProps) {
   const { t } = useTypedTranslation();
   const isPreview = variant === 'preview';
@@ -116,6 +119,7 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
   const displayIcon = !isDesktopStream ? (appIcon ?? stream?.appIcon) : null;
   const desktopPlatform = stream?.desktopPlatform?.toLowerCase?.() ?? null;
   const iconSizeClass = isPreview ? 'h-4 w-4' : 'h-[18px] w-[18px]';
+  const fullHeaderPaddingClass = dense ? 'px-2 py-1.5' : 'px-3 py-2';
   const desktopPlatformIcon = isDesktopStream ? (
     desktopPlatform === 'darwin' ? (
       <Apple className={`${iconSizeClass} shrink-0 text-slate-200`} />
@@ -132,7 +136,7 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
     : `stream-window-header-theme flex items-center justify-between shrink-0 cursor-default select-none backdrop-blur-xl ${
         transparent
           ? 'border-b-0 bg-transparent px-[max(env(safe-area-inset-left),0.9rem)] py-[max(env(safe-area-inset-top),0.75rem)] pr-[max(env(safe-area-inset-right),0.9rem)]'
-          : 'px-3 py-2'
+          : fullHeaderPaddingClass
       }`;
 
   return (
@@ -155,15 +159,15 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
           <img src={displayIcon} alt="" className={`${iconSizeClass} shrink-0 object-contain`} />
         )}
         {!hideTitleText ? (
-          <div className="flex flex-col min-w-0">
+          <div className={`flex min-w-0 ${dense ? 'flex-row items-baseline gap-1.5' : 'flex-col'}`}>
             <span
-              className={`${isPreview ? 'text-[10px]' : 'text-[11px]'} font-medium text-slate-200 truncate`}
+              className={`${isPreview ? 'text-[10px]' : 'text-[11px]'} min-w-0 font-medium text-slate-200 truncate`}
             >
               {parsedAppId || parsedWindowTitle}
             </span>
             {parsedAppId && parsedWindowTitle && parsedAppId !== parsedWindowTitle && (
               <span
-                className={`${isPreview ? 'text-[9px]' : 'text-[9px]'} text-slate-400 truncate`}
+                className={`${isPreview ? 'text-[9px]' : 'text-[9px]'} min-w-0 text-slate-400 truncate ${dense ? 'flex-1' : ''}`}
               >
                 {parsedWindowTitle}
               </span>

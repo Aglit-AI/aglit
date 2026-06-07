@@ -12,8 +12,6 @@ import {
   setPreferredRemoteChatTerminalSession,
 } from '../../../utils/remoteScopedNavigation';
 import { AnchoredDialog } from '../../AnchoredDialog';
-import { TerminalStreamView } from '../live-stream/TerminalStreamView';
-import { useTerminalStream } from '../live-stream/useTerminalStream';
 import {
   type TerminalSessionDescriptor,
   type TerminalStreamStatus,
@@ -23,6 +21,8 @@ import {
   type TerminalSessionOption,
 } from '../../terminal/TerminalSessionHeader';
 import { useStandaloneTerminalStream } from '../../terminal/useStandaloneTerminalStream';
+import { TerminalStreamView } from '../live-stream/TerminalStreamView';
+import { useTerminalStream } from '../live-stream/useTerminalStream';
 
 type TerminalMirroringDialogProps = {
   isOpen: boolean;
@@ -72,9 +72,7 @@ const formatTerminalLabel = (index: number, streamName?: string | null): string 
   return trimmed && trimmed.length > 0 ? trimmed : `Terminal ${index + 1}`;
 };
 
-const disambiguateTerminalLabels = (
-  sessions: TerminalSessionOption[]
-): TerminalSessionOption[] => {
+const disambiguateTerminalLabels = (sessions: TerminalSessionOption[]): TerminalSessionOption[] => {
   const totalCounts = new Map<string, number>();
   for (const session of sessions) {
     const baseLabel = normalizeTerminalLabelCandidate(session.label);
@@ -221,7 +219,7 @@ const TerminalPtySurface = memo(function TerminalPtySurface({
           content={terminalState.content}
           chunk={terminalState.lastChunk}
           chunkRevision={terminalState.lastChunkRevision}
-          className="min-h-0 w-full flex-1 px-[max(env(safe-area-inset-left),0.75rem)] pb-[env(safe-area-inset-bottom)] pr-[max(env(safe-area-inset-right),0.75rem)]"
+          className="min-h-0 w-full flex-1 pb-[env(safe-area-inset-bottom)]"
           interactive
           showHeader={false}
           title={title}

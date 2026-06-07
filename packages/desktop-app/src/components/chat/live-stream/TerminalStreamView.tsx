@@ -35,7 +35,7 @@ interface TerminalStreamViewProps {
 const OUTER_BASE_CLASSES =
   'relative flex h-full w-full flex-col overflow-hidden bg-[#1c1e23] text-[#dfe1e5] shadow-[0_12px_35px_rgba(0,0,0,0.45)]';
 const HEADER_CLASSES =
-  'flex items-center gap-2 border-b border-[#252830] bg-[#202226] px-3 py-2 text-[#b7bac2]';
+  'flex min-w-0 items-center gap-2 border-b border-[#252830] bg-[#202226] px-2 py-1.5 text-[#b7bac2]';
 // min-h-0 is required for flex children to shrink below content size
 // overflow-hidden prevents terminal from overflowing container bounds
 const BODY_BASE_CLASSES = 'relative flex-1 min-h-0 overflow-hidden bg-[#181a1e]';
@@ -781,11 +781,11 @@ export const TerminalStreamView = memo(function TerminalStreamView({
         <div
           className={
             isCompact
-              ? 'flex items-center gap-2 border-b border-[#252830] bg-[#202226] px-3 py-1.5 text-[#b7bac2]'
+              ? 'flex min-w-0 items-center gap-2 border-b border-[#252830] bg-[#202226] px-2 py-1 text-[#b7bac2]'
               : HEADER_CLASSES
           }
         >
-          <div className="flex items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1.5">
             {CONTROL_COLORS.map(color => (
               <span
                 key={color}
@@ -794,7 +794,7 @@ export const TerminalStreamView = memo(function TerminalStreamView({
               />
             ))}
           </div>
-          <span className="ml-2 text-xs font-semibold uppercase tracking-wide text-[#9da5b4]">
+          <span className="min-w-0 flex-1 truncate whitespace-nowrap text-xs font-semibold uppercase tracking-wide text-[#9da5b4]">
             {title}
           </span>
         </div>

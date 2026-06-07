@@ -475,6 +475,7 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
           showControls={showControls}
           onClose={onClose}
           stream={event}
+          dense
         />
       )}
 
@@ -483,7 +484,7 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
         className={`${
           isPreview
             ? 'relative cursor-pointer flex flex-col w-full h-full'
-            : 'box-border flex flex-1 min-h-0 flex-col pt-[max(env(safe-area-inset-top),0.5rem)]'
+            : 'box-border flex flex-1 min-h-0 flex-col'
         } bg-black`}
         style={isPreview ? { height: `${previewBodyHeight}px` } : { height: '100%', minHeight: 0 }}
         onClick={undefined}
@@ -624,9 +625,7 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
       )}
 
       {/* Footer with annotation - hidden in borderless mode */}
-      {!borderless && (
-        <LiveStreamWindowFooter text={footerText} variant={variant} />
-      )}
+      {!borderless && <LiveStreamWindowFooter text={footerText} variant={variant} />}
     </div>
   );
 });
