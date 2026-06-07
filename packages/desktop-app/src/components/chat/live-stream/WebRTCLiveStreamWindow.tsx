@@ -13,6 +13,7 @@ import { getRuntimeAPI } from '../../../api/runtime-api';
 import { getRemoteRuntime } from '../../../config/remote-runtime';
 import { p1_browserTools, p1_desktopTools } from '../../../generated/tool-client';
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
+import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
 import {
   AppControlPickerDialog,
   type AppControlTarget,
@@ -226,6 +227,9 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     Boolean(streamId);
   const shouldAttachDedicatedWebRtc =
     shouldUseDedicatedWebRtc && (!isDeadStreamStatus || shouldReconnectScopedRemoteDesktop);
+  useRemoteScopeStore(state => state.authReady);
+  const remoteRuntimeState = getRemoteRuntime();
+  const remoteRuntimeAuthReady = !remoteRuntimeState.enabled || remoteRuntimeState.authReady;
   const { browserTabId, browserInteractionWindowId } = useMemo(
     () =>
       resolveBrowserStreamTarget({
@@ -466,6 +470,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     desktopDisplayId,
     fallbackToFrames,
     restartNonce,
+    remoteRuntimeAuthReady,
     sessionId,
     setFallbackToFrames,
     setRestartNonce,

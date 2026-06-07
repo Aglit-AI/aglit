@@ -1375,7 +1375,23 @@ export function RemoteDesktopWebRtcHostProvider({
                 trackSettings:
                   typeof nativeTrack?.getSettings === 'function' ? nativeTrack.getSettings() : null,
               });
-              if (!nativeProgress.ok) {
+              const nativeTrackLive = nativeTrack?.readyState === 'live';
+              if (!nativeProgress.ok && nativeTrackLive) {
+                console.warn(
+                  '[RemoteDesktopWebRtcHost] Native capture progress probe was slow; continuing with live track',
+                  {
+                    sessionId: currentSessionId,
+                    webrtcSessionId: request.webrtcSessionId,
+                    streamId: request.streamId,
+                    progress: nativeProgress,
+                    trackSettings:
+                      typeof nativeTrack?.getSettings === 'function'
+                        ? nativeTrack.getSettings()
+                        : null,
+                  }
+                );
+              }
+              if (!nativeProgress.ok && !nativeTrackLive) {
                 for (const track of displayStream.getTracks()) {
                   try {
                     track.stop();

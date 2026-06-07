@@ -216,6 +216,7 @@ export const useWebRtcLiveStreamViewer = ({
   desktopDisplayId,
   fallbackToFrames,
   restartNonce,
+  remoteRuntimeAuthReady,
   sessionId,
   setFallbackToFrames,
   setRestartNonce,
@@ -510,6 +511,7 @@ export const useWebRtcLiveStreamViewer = ({
   const startWebRtcViewer = useCallback(async () => {
     if (
       !webRtcClientActive ||
+      !remoteRuntimeAuthReady ||
       !shouldUseDedicatedWebRtc ||
       fallbackToFrames ||
       !sessionId ||
@@ -520,6 +522,7 @@ export const useWebRtcLiveStreamViewer = ({
         {
           shouldUseDedicatedWebRtc,
           fallbackToFrames,
+          remoteRuntimeAuthReady,
           webRtcClientActive,
           sessionId,
           streamId,
@@ -545,6 +548,7 @@ export const useWebRtcLiveStreamViewer = ({
     }
     recordViewerDebugStep('start-requested', {
       fallbackToFrames,
+      remoteRuntimeAuthReady,
       shouldUseDedicatedWebRtc,
     });
     stopWebRtcViewer();
@@ -1544,6 +1548,7 @@ export const useWebRtcLiveStreamViewer = ({
     fallbackToFrames,
     isCurrentWebRtcInstance,
     restartNonce,
+    remoteRuntimeAuthReady,
     scheduleWebRtcRestart,
     sessionId,
     setFallbackToFrames,
@@ -1633,6 +1638,10 @@ export const useWebRtcLiveStreamViewer = ({
       stopWebRtcViewer({ reason: 'viewer-inactive' });
       return;
     }
+    if (!remoteRuntimeAuthReady) {
+      setWebRtcBootstrapping(true);
+      return;
+    }
     if (!shouldUseDedicatedWebRtc || fallbackToFrames) {
       stopWebRtcViewer({
         reason: !shouldUseDedicatedWebRtc ? 'viewer-disabled' : 'frame-fallback-enabled',
@@ -1659,6 +1668,7 @@ export const useWebRtcLiveStreamViewer = ({
     console.log('[WebRTCLiveStreamWindow] Requesting WebRTC viewer start from effect', {
       shouldUseDedicatedWebRtc,
       fallbackToFrames,
+      remoteRuntimeAuthReady,
       sessionId,
       streamId,
       allowFrameFallback,
@@ -1687,6 +1697,7 @@ export const useWebRtcLiveStreamViewer = ({
     setWebRtcBootstrapping,
     setWebRtcUnavailableMessage,
     restartNonce,
+    remoteRuntimeAuthReady,
     shouldUseDedicatedWebRtc,
     startWebRtcViewer,
     stopWebRtcViewer,

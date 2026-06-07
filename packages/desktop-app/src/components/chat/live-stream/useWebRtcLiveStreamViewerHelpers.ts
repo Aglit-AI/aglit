@@ -13,6 +13,7 @@ export type UseWebRtcLiveStreamViewerOptions = {
   desktopDisplayId?: number | null;
   fallbackToFrames: boolean;
   restartNonce: number;
+  remoteRuntimeAuthReady: boolean;
   sessionId?: string | null;
   setFallbackToFrames: React.Dispatch<React.SetStateAction<boolean>>;
   setRestartNonce: React.Dispatch<React.SetStateAction<number>>;
