@@ -124,6 +124,41 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     ).toBe('next');
   });
 
+  it('does not route pinned traffic to a generation whose saved process has exited', () => {
+    const supervisor = makeSupervisor();
+    supervisor.state = {
+      activeGenerationId: 'next',
+      updatedAt: Date.now(),
+      sessionPins: { 'sessionId:chat-old': 'old' },
+      generations: {
+        old: {
+          id: 'old',
+          appPath: '/Applications/Aglit AI.app',
+          mainPort: 49217,
+          remotePort: 49218,
+          status: 'draining',
+          startedAt: Date.now() - 120_000,
+          drainingSince: Date.now() - 120_000,
+          pid: 999999999,
+        },
+        next: {
+          id: 'next',
+          appPath: '/Applications/Aglit AI.app',
+          mainPort: 49237,
+          remotePort: 49238,
+          status: 'ready',
+          startedAt: Date.now(),
+        },
+      },
+    };
+
+    expect(
+      supervisor.selectGeneration(request('/devices/demo/workspaces/root/chats/chat-old')).id
+    ).toBe('next');
+    expect(supervisor.state.generations.old.status).toBe('failed');
+    expect(supervisor.state.sessionPins['sessionId:chat-old']).toBe('next');
+  });
+
   it('does not kill a draining generation until drain status is idle', async () => {
     const supervisor = makeSupervisor();
     const child = { kill: jest.fn() };

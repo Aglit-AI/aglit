@@ -6591,6 +6591,14 @@ function ensureNoPhysicalMacInstallForManagedRollout({ sourceApps = [] } = {}) {
     return;
   }
 
+  const tartGuestProbe = spawnSync('pgrep', ['-f', '[t]art-guest-agent'], { stdio: 'ignore' });
+  if (tartGuestProbe.status === 0) {
+    log(
+      'Skipping physical Mac host app cleanup because this deploy command is running inside a Tart guest.'
+    );
+    return;
+  }
+
   const physicalAppPaths = [
     '/Applications/Aglit AI.app',
     path.join(os.homedir(), 'Applications', 'Aglit AI.app'),

@@ -84,9 +84,22 @@ const ROUTING_PIN_KEY_PREFIXES = [
 ] as const;
 const MAC_APP_BUNDLE_SUFFIX = '.app';
 
+const isDurableRuntimeGenerationPinId = (rawId: string): boolean => {
+  const trimmed = rawId.trim();
+  return trimmed.length > 0 && trimmed !== 'active';
+};
+
+const isDurableRuntimeGenerationPinKey = (key: string): boolean => {
+  const separator = key.indexOf(':');
+  if (separator < 0) {
+    return false;
+  }
+  return isDurableRuntimeGenerationPinId(key.slice(separator + 1));
+};
+
 export const buildRuntimeGenerationPinKeys = (rawId: string): string[] => {
   const trimmed = rawId.trim();
-  if (!trimmed) {
+  if (!isDurableRuntimeGenerationPinId(trimmed)) {
     return [];
   }
 
@@ -153,6 +166,18 @@ const listListeningPidsForPort = (port: number): number[] => {
 const isAglitRuntimeSupervisorCommand = (command: string): boolean => {
   const normalized = command.toLowerCase();
   return normalized.includes('aglit') && normalized.includes('--aglit-runtime-supervisor');
+};
+
+const isPidAlive = (pid: number | undefined): boolean => {
+  if (!pid || !Number.isFinite(pid) || pid <= 0) {
+    return false;
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
 };
 
 const waitForPidsToExit = async (pids: number[], timeoutMs: number): Promise<void> => {
@@ -552,6 +577,20 @@ export class RuntimeGenerationSupervisor {
     for (const child of this.children.values()) {
       child.kill('SIGTERM');
     }
+    for (const generation of Object.values(this.state.generations)) {
+      if (
+        generation.status !== 'failed' &&
+        generation.status !== 'stopped' &&
+        generation.pid &&
+        !Array.from(this.children.values()).some(child => child.pid === generation.pid)
+      ) {
+        try {
+          process.kill(generation.pid, 'SIGTERM');
+        } catch {
+          // The adopted process may already have exited.
+        }
+      }
+    }
     await new Promise<void>(resolve => this.server.close(() => resolve()));
   }
 
@@ -574,21 +613,31 @@ export class RuntimeGenerationSupervisor {
       };
       for (const generation of Object.values(this.state.generations)) {
         if (generation.status !== 'failed' && generation.status !== 'stopped') {
-          generation.status = 'failed';
-          generation.lastError = 'Supervisor restarted without the child process handle';
-          generation.stoppedAt = now();
-          generation.lastHealth = {
-            ok: false,
-            mainOk: false,
-            remoteOk: false,
-            checkedAt: now(),
-            error: 'Supervisor restarted without the child process handle',
-          };
+          if (isPidAlive(generation.pid)) {
+            generation.lastError = undefined;
+            generation.stoppedAt = undefined;
+          } else {
+            generation.status = 'failed';
+            generation.lastError = 'Supervisor restarted and saved child process was not running';
+            generation.stoppedAt = now();
+            generation.lastHealth = {
+              ok: false,
+              mainOk: false,
+              remoteOk: false,
+              checkedAt: now(),
+              error: 'Supervisor restarted and saved child process was not running',
+            };
+          }
         }
       }
       for (const [key, generationId] of Object.entries(this.state.sessionPins)) {
         const pinned = this.state.generations[generationId];
-        if (!pinned || pinned.status === 'failed' || pinned.status === 'stopped') {
+        if (
+          !isDurableRuntimeGenerationPinKey(key) ||
+          !pinned ||
+          pinned.status === 'failed' ||
+          pinned.status === 'stopped'
+        ) {
           delete this.state.sessionPins[key];
         }
       }
@@ -1020,7 +1069,16 @@ export class RuntimeGenerationSupervisor {
     generation.status = 'failed';
     generation.stoppedAt = now();
     generation.lastError = error instanceof Error ? error.message : String(error);
-    this.children.get(id)?.kill('SIGTERM');
+    const child = this.children.get(id);
+    if (child) {
+      child.kill('SIGTERM');
+    } else if (generation.pid) {
+      try {
+        process.kill(generation.pid, 'SIGTERM');
+      } catch {
+        // The adopted process may already have exited.
+      }
+    }
     if (this.state.activeGenerationId === id) {
       this.state.activeGenerationId = null;
     }
@@ -1200,18 +1258,48 @@ export class RuntimeGenerationSupervisor {
     }
   }
 
+  private isGenerationRoutable(generation: RuntimeGeneration): boolean {
+    if (generation.status === 'stopped' || generation.status === 'failed') {
+      return false;
+    }
+    if (!generation.pid || isPidAlive(generation.pid)) {
+      return true;
+    }
+
+    generation.status = 'failed';
+    generation.stoppedAt = now();
+    generation.lastError = 'Generation process is no longer running';
+    generation.lastHealth = {
+      ok: false,
+      mainOk: false,
+      remoteOk: false,
+      checkedAt: now(),
+      error: generation.lastError,
+    };
+    if (this.state.activeGenerationId === generation.id) {
+      this.state.activeGenerationId = null;
+    }
+    for (const [key, generationId] of Object.entries(this.state.sessionPins)) {
+      if (generationId === generation.id) {
+        delete this.state.sessionPins[key];
+      }
+    }
+    this.persistState();
+    return false;
+  }
+
   private selectGeneration(req: http.IncomingMessage): RuntimeGeneration | null {
-    const keys = extractRoutingKeys(req);
+    const keys = extractRoutingKeys(req).filter(isDurableRuntimeGenerationPinKey);
     for (const key of keys) {
       const generationId = this.state.sessionPins[key];
       const pinned = generationId ? this.state.generations[generationId] : null;
-      if (pinned && pinned.status !== 'stopped' && pinned.status !== 'failed') {
+      if (pinned && this.isGenerationRoutable(pinned)) {
         return pinned;
       }
     }
 
     const active = this.getActiveGeneration();
-    if (active && active.status !== 'stopped' && active.status !== 'failed') {
+    if (active && this.isGenerationRoutable(active)) {
       for (const key of keys) {
         this.state.sessionPins[key] = active.id;
       }
@@ -1468,7 +1556,15 @@ export class RuntimeGenerationSupervisor {
         continue;
       }
       const child = this.children.get(generation.id);
-      child?.kill('SIGTERM');
+      if (child) {
+        child.kill('SIGTERM');
+      } else if (generation.pid) {
+        try {
+          process.kill(generation.pid, 'SIGTERM');
+        } catch {
+          // The adopted process may already have exited.
+        }
+      }
       generation.status = 'stopped';
       generation.stoppedAt = now();
       for (const [key, generationId] of Object.entries(this.state.sessionPins)) {

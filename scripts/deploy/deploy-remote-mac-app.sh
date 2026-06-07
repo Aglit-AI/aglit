@@ -2583,6 +2583,7 @@ try:
         frameworks_backup = None
         supervised_promote_attempted = False
         supervised_canonical_replaced = False
+        legacy_cutover_started = False
         started_at = time.time()
         print(f'==> Deploying to guest {device_name} [{vm_name}] ({device_id})')
         ensure_vm_running(vm_name)
@@ -2648,8 +2649,7 @@ mkdir -p {q(stage_dir)}
                         timeout=GUEST_SIGN_TIMEOUT_SECONDS,
                     )
 
-                supervisor_state = supervisor_status(vm_name, supervisor_port)
-                if supervisor_state and supervisor_available(vm_name, supervisor_port):
+                if supervisor_available(vm_name, supervisor_port):
                     generation_id = re.sub(r'[^A-Za-z0-9._-]+', '-', f'{deploy_id}-{slug}')
                     print(f'installing staged app at canonical path for supervised generation {generation_id}')
                     supervised_promote_attempted = True
@@ -2729,6 +2729,7 @@ printf '%s\\n' {q(target_app)} > {q(os.path.join(deploy_root, 'current', f'{slug
                             check=False,
                         )
 
+                    legacy_cutover_started = True
                     stop_guest_processes(vm_name)
                     open_guest_app(vm_name, stage_app, managed_runtime_env)
                     smoke_check(vm_name, stage_app, remote_port)
@@ -2783,8 +2784,13 @@ rmdir {q(stage_dir)} || true
                     except Exception:
                         pass
                 print('supervised promotion failed or became uncertain; preserving existing active generation and staged app')
-            else:
+            elif legacy_cutover_started:
                 rollback_guest(vm_name, stage_dir, backup_app)
+            else:
+                try:
+                    tart_shell(vm_name, f'rm -rf {q(stage_dir)}', timeout=20)
+                except Exception:
+                    pass
             raise SystemExit(
                 f'guest deploy failed for {device_name} [{vm_name}] ({device_id}): {exc}'
             ) from exc
@@ -4620,6 +4626,7 @@ try:
         frameworks_backup = None
         supervised_promote_attempted = False
         supervised_canonical_replaced = False
+        legacy_cutover_started = False
         started_at = time.time()
         print(f'==> Deploying to guest {device_name} [{vm_name}] ({device_id})')
         ensure_vm_running(vm_name)
@@ -4685,8 +4692,7 @@ mkdir -p {q(stage_dir)}
                         timeout=GUEST_SIGN_TIMEOUT_SECONDS,
                     )
 
-                supervisor_state = supervisor_status(vm_name, supervisor_port)
-                if supervisor_state and supervisor_available(vm_name, supervisor_port):
+                if supervisor_available(vm_name, supervisor_port):
                     generation_id = re.sub(r'[^A-Za-z0-9._-]+', '-', f'{deploy_id}-{slug}')
                     print(f'installing staged app at canonical path for supervised generation {generation_id}')
                     supervised_promote_attempted = True
@@ -4763,6 +4769,7 @@ printf '%s\\n' {q(target_app)} > {q(os.path.join(deploy_root, 'current', f'{slug
                             check=False,
                         )
 
+                    legacy_cutover_started = True
                     stop_guest_processes(vm_name)
                     open_guest_app(vm_name, stage_app, managed_stage_env)
                     smoke_check(vm_name, stage_app, remote_port)
@@ -4817,8 +4824,13 @@ rmdir {q(stage_dir)} || true
                     except Exception:
                         pass
                 print('supervised promotion failed or became uncertain; preserving existing active generation and staged app')
-            else:
+            elif legacy_cutover_started:
                 rollback_guest(vm_name, stage_dir, backup_app)
+            else:
+                try:
+                    tart_shell(vm_name, f'rm -rf {q(stage_dir)}', timeout=20)
+                except Exception:
+                    pass
             raise SystemExit(
                 f'guest deploy failed for {device_name} [{vm_name}] ({device_id}): {exc}'
             ) from exc
