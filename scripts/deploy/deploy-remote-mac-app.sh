@@ -1203,6 +1203,7 @@ payload = {
         'AGLIT_MANAGED_DEVICE': '1',
         'AGLIT_MANAGED_START_HIDDEN': '1',
         'AGLIT_DISABLE_BACKGROUND_THROTTLING': '0',
+        'AGLIT_MANAGED_KEEP_RENDERER_HOT_WHEN_HIDDEN': '0',
         'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
         'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
         'AGLIT_SDK_XPC_ONLY': '0',
@@ -1994,6 +1995,51 @@ print(json.dumps({"cleanedPids": stale_pids}))
             file=sys.stderr,
         )
 
+def refresh_guest_managed_launch_agent_if_idle(vm_name, expected_app_path, remote_port):
+    script = f'''
+set -e
+label="ai.aglit.desktop.managed"
+uid="$(id -u)"
+plist="$HOME/Library/LaunchAgents/$label.plist"
+expected_executable={q(os.path.join(expected_app_path, 'Contents', 'MacOS', 'Aglit AI'))}
+current_executable="$(launchctl print "gui/$uid/$label" 2>/dev/null | awk -F' = ' '/program = / {{ print $2; exit }}' || true)"
+if [ "$current_executable" = "$expected_executable" ]; then
+  echo "managed LaunchAgent already points at $expected_executable"
+  exit 0
+fi
+drain_json="$(curl -fsS {q(f'http://127.0.0.1:{remote_port}/__aglit/runtime/drain-status')} 2>/dev/null || true)"
+active_total="$(DRAIN_JSON="$drain_json" python3 -c 'import json, os; payload = os.environ.get("DRAIN_JSON") or "{{}}"; data = json.loads(payload) if payload else {{}}; print(sum(value for key in ("activeProviderInvocations", "activeTerminalSessions", "activeWebRtcSessions") for value in [data.get(key, 0)] if isinstance(value, int)))')"
+if [ "$active_total" != "0" ]; then
+  echo "managed LaunchAgent still points at ${{current_executable:-unknown}}; deferring reload because $active_total runtime session(s) are active"
+  exit 0
+fi
+echo "reloading managed LaunchAgent from ${{current_executable:-unloaded}} to $expected_executable"
+launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || launchctl unload -w "$plist" >/dev/null 2>&1 || true
+deadline=$((SECONDS + 30))
+while launchctl print "gui/$uid/$label" >/dev/null 2>&1 && [ "$SECONDS" -lt "$deadline" ]; do
+  sleep 1
+done
+launchctl load -w "$plist" >/dev/null 2>&1 || launchctl bootstrap "gui/$uid" "$plist" >/dev/null 2>&1
+deadline=$((SECONDS + 60))
+while [ "$SECONDS" -lt "$deadline" ]; do
+  loaded_executable="$(launchctl print "gui/$uid/$label" 2>/dev/null | awk -F' = ' '/program = / {{ print $2; exit }}' || true)"
+  if [ "$loaded_executable" = "$expected_executable" ]; then
+    exit 0
+  fi
+  sleep 1
+done
+echo "managed LaunchAgent did not load expected executable $expected_executable" >&2
+launchctl print "gui/$uid/$label" >&2 || true
+exit 1
+'''
+    try:
+        tart_shell(vm_name, script, timeout=120)
+    except Exception as exc:
+        print(
+            f'warning: failed to refresh managed LaunchAgent for {vm_name}: {exc}',
+            file=sys.stderr,
+        )
+
 def promote_supervised_generation(vm_name, app_path, remote_port, generation_id):
     script = r'''
 import json
@@ -2318,6 +2364,7 @@ payload = {{
         'AGLIT_MANAGED_DEVICE': '1',
         'AGLIT_MANAGED_START_HIDDEN': '1',
         'AGLIT_DISABLE_BACKGROUND_THROTTLING': '0',
+        'AGLIT_MANAGED_KEEP_RENDERER_HOT_WHEN_HIDDEN': '0',
         'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
         'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
         'AGLIT_SDK_XPC_ONLY': '0',
@@ -2345,10 +2392,6 @@ with open(plist_path, 'wb') as handle:
     plistlib.dump(payload, handle)
 AGLIT_MANAGED_PLIST_PY
 test -f "$plist_path"
-	restart_launch_agent={q('1' if restart_launch_agent else '0')}
-	if [ "$restart_launch_agent" != "1" ]; then
-	  exit 0
-	fi
 	managed_app_path={q(app_path)}
 	seed_managed_tcc_db() {{
 	  tcc_db="$1"
@@ -2835,6 +2878,11 @@ printf '%s\\n' {q(promoted_app_path)} > {q(os.path.join(deploy_root, 'current', 
                         timeout=20,
                     )
                     cleanup_stopped_supervised_generation_processes(vm_name, supervisor_port)
+                    refresh_guest_managed_launch_agent_if_idle(
+                        vm_name,
+                        promoted_app_path,
+                        supervisor_port,
+                    )
                 else:
                     if not allow_unsupervised_cutover:
                         raise RuntimeError(
@@ -3356,6 +3404,7 @@ payload = {
         'AGLIT_MANAGED_DEVICE': '1',
         'AGLIT_MANAGED_START_HIDDEN': '1',
         'AGLIT_DISABLE_BACKGROUND_THROTTLING': '0',
+        'AGLIT_MANAGED_KEEP_RENDERER_HOT_WHEN_HIDDEN': '0',
         'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
         'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
         'AGLIT_SDK_XPC_ONLY': '0',
@@ -4132,6 +4181,51 @@ print(json.dumps({"cleanedPids": stale_pids}))
             file=sys.stderr,
         )
 
+def refresh_guest_managed_launch_agent_if_idle(vm_name, expected_app_path, remote_port):
+    script = f'''
+set -e
+label="ai.aglit.desktop.managed"
+uid="$(id -u)"
+plist="$HOME/Library/LaunchAgents/$label.plist"
+expected_executable={q(os.path.join(expected_app_path, 'Contents', 'MacOS', 'Aglit AI'))}
+current_executable="$(launchctl print "gui/$uid/$label" 2>/dev/null | awk -F' = ' '/program = / {{ print $2; exit }}' || true)"
+if [ "$current_executable" = "$expected_executable" ]; then
+  echo "managed LaunchAgent already points at $expected_executable"
+  exit 0
+fi
+drain_json="$(curl -fsS {q(f'http://127.0.0.1:{remote_port}/__aglit/runtime/drain-status')} 2>/dev/null || true)"
+active_total="$(DRAIN_JSON="$drain_json" python3 -c 'import json, os; payload = os.environ.get("DRAIN_JSON") or "{{}}"; data = json.loads(payload) if payload else {{}}; print(sum(value for key in ("activeProviderInvocations", "activeTerminalSessions", "activeWebRtcSessions") for value in [data.get(key, 0)] if isinstance(value, int)))')"
+if [ "$active_total" != "0" ]; then
+  echo "managed LaunchAgent still points at ${{current_executable:-unknown}}; deferring reload because $active_total runtime session(s) are active"
+  exit 0
+fi
+echo "reloading managed LaunchAgent from ${{current_executable:-unloaded}} to $expected_executable"
+launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || launchctl unload -w "$plist" >/dev/null 2>&1 || true
+deadline=$((SECONDS + 30))
+while launchctl print "gui/$uid/$label" >/dev/null 2>&1 && [ "$SECONDS" -lt "$deadline" ]; do
+  sleep 1
+done
+launchctl load -w "$plist" >/dev/null 2>&1 || launchctl bootstrap "gui/$uid" "$plist" >/dev/null 2>&1
+deadline=$((SECONDS + 60))
+while [ "$SECONDS" -lt "$deadline" ]; do
+  loaded_executable="$(launchctl print "gui/$uid/$label" 2>/dev/null | awk -F' = ' '/program = / {{ print $2; exit }}' || true)"
+  if [ "$loaded_executable" = "$expected_executable" ]; then
+    exit 0
+  fi
+  sleep 1
+done
+echo "managed LaunchAgent did not load expected executable $expected_executable" >&2
+launchctl print "gui/$uid/$label" >&2 || true
+exit 1
+'''
+    try:
+        tart_shell(vm_name, script, timeout=120)
+    except Exception as exc:
+        print(
+            f'warning: failed to refresh managed LaunchAgent for {vm_name}: {exc}',
+            file=sys.stderr,
+        )
+
 def promote_supervised_generation(vm_name, app_path, remote_port, generation_id):
     script = r'''
 import json
@@ -4443,6 +4537,7 @@ payload = {{
         'AGLIT_MANAGED_DEVICE': '1',
         'AGLIT_MANAGED_START_HIDDEN': '1',
         'AGLIT_DISABLE_BACKGROUND_THROTTLING': '0',
+        'AGLIT_MANAGED_KEEP_RENDERER_HOT_WHEN_HIDDEN': '0',
         'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
         'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
         'AGLIT_SDK_XPC_ONLY': '0',
@@ -4470,10 +4565,6 @@ with open(plist_path, 'wb') as handle:
     plistlib.dump(payload, handle)
 AGLIT_MANAGED_PLIST_PY
 test -f "$plist_path"
-restart_launch_agent={q('1' if restart_launch_agent else '0')}
-if [ "$restart_launch_agent" != "1" ]; then
-  exit 0
-fi
 managed_app_path={q(app_path)}
 	seed_managed_tcc_db() {{
 	  tcc_db="$1"
@@ -4960,6 +5051,11 @@ printf '%s\\n' {q(promoted_app_path)} > {q(os.path.join(deploy_root, 'current', 
                         timeout=20,
                     )
                     cleanup_stopped_supervised_generation_processes(vm_name, supervisor_port)
+                    refresh_guest_managed_launch_agent_if_idle(
+                        vm_name,
+                        promoted_app_path,
+                        supervisor_port,
+                    )
                 else:
                     if not allow_unsupervised_cutover:
                         raise RuntimeError(
