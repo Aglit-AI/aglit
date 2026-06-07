@@ -25,13 +25,12 @@ import {
 } from './webRtcLiveStreamViewerStopPolicy';
 import {
   getWebRtcVideoProgressSample,
-  hasWebRtcVideoProgressAdvanced,
   type WebRtcVideoProgressSample,
 } from './webRtcMediaProgress';
 import {
+  compactMobileWebRtcIceServers as compactMobileWebRtcIceServersForClient,
   createWebRtcPeerConnectionConfiguration,
   getWebRtcErrorMessage,
-  getWebRtcIceServerUrls,
   formatWebRtcDebugPayload,
   hasWebRtcTurnIceServer,
   isHardWebRtcPollingFailure,
@@ -39,7 +38,6 @@ import {
   isStaleWebRtcSessionFailure,
   isTransientWebRtcFailure,
   isUsablePeerConnection,
-  isWebRtcTurnIceServerUrl,
   isWorkspaceRemoteChat,
   normalizeWebRtcIceServers,
   summarizeWebRtcIceCandidate,
@@ -128,81 +126,8 @@ const preferMobileRenderableVideoCodecs = (transceiver: RTCRtpTransceiver): void
   }
 };
 
-const cloneIceServerWithUrl = (server: RTCIceServer, url: string): RTCIceServer => ({
-  urls: url,
-  ...(server.username ? { username: server.username } : {}),
-  ...(server.credential ? { credential: server.credential } : {}),
-  ...((server as RTCIceServer & { credentialType?: 'oauth' | 'password' }).credentialType
-    ? {
-        credentialType: (server as RTCIceServer & { credentialType?: 'oauth' | 'password' })
-          .credentialType,
-      }
-    : {}),
-});
-
-const selectPreferredIceServerUrl = (
-  iceServers: RTCIceServer[],
-  predicate: (url: string) => boolean
-): { server: RTCIceServer; url: string } | null => {
-  for (const server of iceServers) {
-    const url = getWebRtcIceServerUrls(server).find(predicate);
-    if (url) {
-      return { server, url };
-    }
-  }
-  return null;
-};
-
-const compactMobileWebRtcIceServers = (iceServers: RTCIceServer[]): RTCIceServer[] => {
-  if (!isMobileWebRtcClient()) {
-    return iceServers;
-  }
-
-  const preferredUdpTurn =
-    selectPreferredIceServerUrl(
-      iceServers,
-      url => isWebRtcTurnIceServerUrl(url) && /transport=udp/i.test(url) && /:3478\b/i.test(url)
-    ) ??
-    selectPreferredIceServerUrl(
-      iceServers,
-      url => isWebRtcTurnIceServerUrl(url) && /transport=udp/i.test(url)
-    ) ??
-    selectPreferredIceServerUrl(
-      iceServers,
-      url => isWebRtcTurnIceServerUrl(url) && !/transport=tcp/i.test(url)
-    );
-
-  const preferredTcpTurn =
-    selectPreferredIceServerUrl(
-      iceServers,
-      url => isWebRtcTurnIceServerUrl(url) && /transport=tcp/i.test(url) && /:5349\b/i.test(url)
-    ) ??
-    selectPreferredIceServerUrl(
-      iceServers,
-      url => isWebRtcTurnIceServerUrl(url) && /transport=tcp/i.test(url) && /:443\b/i.test(url)
-    ) ??
-    selectPreferredIceServerUrl(
-      iceServers,
-      url => isWebRtcTurnIceServerUrl(url) && /transport=tcp/i.test(url)
-    );
-
-  const compactedTurnServers = [preferredUdpTurn, preferredTcpTurn]
-    .filter((entry): entry is { server: RTCIceServer; url: string } => Boolean(entry))
-    .filter(
-      (entry, index, entries) =>
-        entries.findIndex(candidate => candidate.url === entry.url) === index
-    )
-    .map(entry => cloneIceServerWithUrl(entry.server, entry.url));
-
-  if (compactedTurnServers.length === 0) {
-    return iceServers;
-  }
-
-  const firstStunServer = iceServers.find(server =>
-    getWebRtcIceServerUrls(server).some(url => /^stuns?:/i.test(url))
-  );
-  return [...(firstStunServer ? [{ ...firstStunServer }] : []), ...compactedTurnServers];
-};
+const compactMobileWebRtcIceServers = (iceServers: RTCIceServer[]): RTCIceServer[] =>
+  isMobileWebRtcClient() ? compactMobileWebRtcIceServersForClient(iceServers) : iceServers;
 
 const withWebRtcTimeout = async <T>(
   request: (signal: AbortSignal) => Promise<T>,
@@ -226,7 +151,6 @@ const withWebRtcTimeout = async <T>(
     }
   }
 };
-
 
 const waitForLocalWebRtcDescription = async (
   peer: RTCPeerConnection,
@@ -1200,7 +1124,10 @@ export const useWebRtcLiveStreamViewer = ({
       await waitForLocalWebRtcDescription(peer, setLocalDescriptionPromise, 2_000);
       setLocalDescriptionPromise.catch(error => {
         if (peer.localDescription?.sdp) {
-          console.warn('[WebRTCLiveStreamWindow] setLocalDescription settled after local SDP was available:', error);
+          console.warn(
+            '[WebRTCLiveStreamWindow] setLocalDescription settled after local SDP was available:',
+            error
+          );
         }
       });
       recordViewerDebugStep('after-set-local-description', {
@@ -1809,7 +1736,7 @@ export const useWebRtcLiveStreamViewer = ({
         return;
       }
       stalledReported = true;
-      recordViewerDebugStep('media-progress-stalled', {
+      recordViewerDebugStep('media-progress-stalled-observed', {
         currentTime: sample.currentTime,
         decodedFrames: sample.decodedFrames,
         readyState: sample.readyState,
@@ -1817,13 +1744,6 @@ export const useWebRtcLiveStreamViewer = ({
         videoHeight: sample.videoHeight,
       });
       setWebRtcBootstrapping(false);
-      setWebRtcUnavailableMessage('WebRTC video stalled; reconnecting.');
-      webRtcConnectedRef.current = false;
-      setWebRtcConnected(false);
-      stopWebRtcViewer({
-        reason: 'media-progress-stalled',
-        terminateRemoteSession: false,
-      });
     };
 
     const checkMediaProgress = () => {
@@ -1873,8 +1793,11 @@ export const useWebRtcLiveStreamViewer = ({
       }
 
       if (
-        hasWebRtcVideoProgressAdvanced(lastProgressSample, sample) ||
-        hasWebRtcVideoProgressAdvanced(baselineSample, sample)
+        sample.currentTime !== lastProgressSample.currentTime ||
+        sample.decodedFrames !== lastProgressSample.decodedFrames ||
+        sample.readyState !== lastProgressSample.readyState ||
+        sample.videoWidth !== lastProgressSample.videoWidth ||
+        sample.videoHeight !== lastProgressSample.videoHeight
       ) {
         if (stalledReported) {
           stalledReported = false;

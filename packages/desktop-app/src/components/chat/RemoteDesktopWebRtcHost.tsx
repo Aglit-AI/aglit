@@ -146,7 +146,8 @@ const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_ACTIVE = 500;
 const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_WARM_IDLE = 1000;
 const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_COLD_IDLE = 5000;
 const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_HIDDEN = 5000;
-const DISCONNECTED_GRACE_PERIOD_MS = 5000;
+const DISCONNECTED_GRACE_PERIOD_MS = 15_000;
+const DATA_CHANNEL_CLOSE_GRACE_PERIOD_MS = 15_000;
 const HOST_SESSION_NOT_FOUND_RETRY_LIMIT = 8;
 const HOST_SESSION_NOT_FOUND_RETRY_DELAY_MS = 100;
 const MAX_WEBRTC_HOSTS_PER_STREAM = 1;
@@ -746,6 +747,7 @@ export function RemoteDesktopWebRtcHostProvider({
   const pendingSessionPollTimerRef = useRef<number | null>(null);
   const pendingSessionPollInFlightRef = useRef(false);
   const seenPendingSessionIdsRef = useRef<Set<string>>(new Set());
+  const startingHostSessionIdsRef = useRef<Set<string>>(new Set());
   const closedHostSessionIdsRef = useRef<Set<string>>(new Set());
   const emptyDiscoveryPollCountRef = useRef(0);
 
@@ -1178,6 +1180,16 @@ export function RemoteDesktopWebRtcHostProvider({
       if (existingConnection && isHostConnectionActive(existingConnection)) {
         return true;
       }
+      if (startingHostSessionIdsRef.current.has(request.webrtcSessionId)) {
+        if ((window as any).__AGLIT_DEBUG_WEBRTC__ === true) {
+          console.log('[RemoteDesktopWebRtcHost] Skipping duplicate host start already in flight', {
+            sessionId: currentSessionId,
+            webrtcSessionId: request.webrtcSessionId,
+            streamId: request.streamId,
+          });
+        }
+        return true;
+      }
       if (existingConnection) {
         console.warn('[RemoteDesktopWebRtcHost] Clearing stale host connection', {
           sessionId: currentSessionId,
@@ -1223,6 +1235,7 @@ export function RemoteDesktopWebRtcHostProvider({
         chatSessionId: currentSessionId,
       };
       const hostStartRequestedAt = Date.now();
+      startingHostSessionIdsRef.current.add(request.webrtcSessionId);
       let displayStream: MediaStream | null = null;
       let mediaCleanup: (() => void) | null = null;
       let hostErrorReported = false;
@@ -1455,6 +1468,7 @@ export function RemoteDesktopWebRtcHostProvider({
           },
         };
         activeHostsRef.current.set(request.webrtcSessionId, connection);
+        startingHostSessionIdsRef.current.delete(request.webrtcSessionId);
         connection.perfStatsTimer = window.setInterval(() => {
           void logWebRtcHostPerfStats(connection);
         }, WEBRTC_HOST_PERF_LOG_INTERVAL_MS);
@@ -1480,6 +1494,7 @@ export function RemoteDesktopWebRtcHostProvider({
         let hostCandidateCount = 0;
         let viewerCandidateCount = 0;
         const pendingViewerIceCandidates: RTCIceCandidateInit[] = [];
+        const openInputChannels = new Set<RTCDataChannel>();
         const isCurrentHost = () =>
           activeHostsRef.current.get(request.webrtcSessionId)?.token === hostToken &&
           activeHostsRef.current.get(request.webrtcSessionId)?.peer === peer;
@@ -1618,7 +1633,17 @@ export function RemoteDesktopWebRtcHostProvider({
           ) {
             return;
           }
+          const markChannelOpen = () => {
+            if (isCurrentHost()) {
+              openInputChannels.add(channel);
+            }
+          };
+          if (channel.readyState === 'open') {
+            markChannelOpen();
+          }
+          channel.onopen = markChannelOpen;
           channel.onclose = () => {
+            openInputChannels.delete(channel);
             if (!isCurrentHost()) {
               return;
             }
@@ -1626,8 +1651,11 @@ export function RemoteDesktopWebRtcHostProvider({
               if (!isCurrentHost()) {
                 return;
               }
+              if (openInputChannels.size > 0) {
+                return;
+              }
               stopHostForCurrentRequest();
-            }, 1000);
+            }, DATA_CHANNEL_CLOSE_GRACE_PERIOD_MS);
           };
           channel.onerror = () => {
             if (
@@ -2010,6 +2038,7 @@ export function RemoteDesktopWebRtcHostProvider({
         void pollEvents();
         return true;
       } catch (error) {
+        startingHostSessionIdsRef.current.delete(request.webrtcSessionId);
         if (activeHostsRef.current.get(request.webrtcSessionId)?.token === hostToken) {
           cleanupHostConnection(request.webrtcSessionId);
         } else {

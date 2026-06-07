@@ -2437,7 +2437,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     let webRtcSessions: Array<{ sessionId: string; chatSessionId: string; streamId: string }> = [];
     try {
       const webRtcService = container.resolve(RemoteDesktopWebRtcService);
-      webRtcSessions = webRtcService.listSessionsSince(Date.now() - 60 * 60 * 1000);
+      webRtcSessions = webRtcService.listActiveSessions();
     } catch {
       webRtcSessions = [];
     }

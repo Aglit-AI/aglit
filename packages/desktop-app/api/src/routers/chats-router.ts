@@ -37,6 +37,7 @@ import { WindowRecordingService } from '../services/core/window/window-recording
 import { DesktopService } from '../services/core/desktop-automation-service';
 import {
   RemoteDesktopWebRtcService,
+  filterWebRtcSessionsForCurrentRuntimeGeneration,
   getRemoteDesktopWebRtcIceServers,
   resolveRemoteDesktopWebRtcIceServersAsync,
 } from '../services/core/desktop/remote-desktop-webrtc-service';
@@ -2252,7 +2253,8 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       sessionId,
       Number.isFinite(since) ? since : 0
     );
-    return res.json({ success: true, sessions });
+    const routedSessions = await filterWebRtcSessionsForCurrentRuntimeGeneration(sessions);
+    return res.json({ success: true, sessions: routedSessions });
   };
 
   const listAllRemoteDesktopWebRtcSessionsHandler = async (req: Request, res: Response) => {
@@ -2260,7 +2262,8 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     const sessions = remoteDesktopWebRtcService.listSessionsSince(
       Number.isFinite(since) ? since : 0
     );
-    return res.json({ success: true, sessions });
+    const routedSessions = await filterWebRtcSessionsForCurrentRuntimeGeneration(sessions);
+    return res.json({ success: true, sessions: routedSessions });
   };
 
   const submitRemoteDesktopWebRtcOfferHandler = async (req: Request, res: Response) => {

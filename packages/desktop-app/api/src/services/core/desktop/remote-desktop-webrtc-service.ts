@@ -3,9 +3,21 @@ import * as path from 'node:path';
 import { singleton } from 'tsyringe';
 
 import { PathManager } from '../../../utils/path-manager';
+import { buildRuntimeGenerationPinKeys } from '../../deploy/runtime-generation-supervisor';
 
 type WebRtcRole = 'host' | 'viewer';
 type RemoteDesktopWebRtcStreamType = 'desktop' | 'app' | 'browser';
+
+type SupervisorRoutingState = {
+  activeGenerationId: string | null;
+  sessionPins: Record<string, string>;
+};
+
+type WebRtcSessionRoutingKeys = {
+  sessionId: string;
+  chatSessionId: string;
+  streamId: string;
+};
 
 export interface RemoteDesktopWebRtcIceServer {
   urls: string | string[];
@@ -63,7 +75,7 @@ interface RemoteDesktopWebRtcSession {
 // down active viewers. The desktop host/viewer both heartbeat through
 // getEventsSince(), so truly abandoned sessions will still age out.
 const SESSION_TTL_MS = 10 * 60 * 1000;
-const ANSWERED_SESSION_VIEWER_IDLE_TTL_MS = 45 * 1000;
+const ANSWERED_SESSION_VIEWER_IDLE_TTL_MS = 2 * 60 * 1000;
 const VIEWER_HEARTBEAT_PERSIST_INTERVAL_MS = 5 * 1000;
 const SESSION_CREATE_DEDUPE_WINDOW_MS = 5 * 1000;
 const HOST_DISCOVERY_PENDING_WINDOW_MS = 2 * 60 * 1000;
@@ -75,9 +87,132 @@ const DEFAULT_WEBRTC_ICE_SERVERS: RemoteDesktopWebRtcIceServer[] = [
   { urls: 'stun:stun.l.google.com:19302' },
 ];
 const CLOUDFLARE_TURN_CREDENTIAL_TIMEOUT_MS = 2500;
+const SUPERVISOR_ROUTING_STATUS_TTL_MS = 500;
+
+let supervisorRoutingStatusCache:
+  | {
+      fetchedAt: number;
+      state: SupervisorRoutingState | null;
+    }
+  | null = null;
 
 const randomId = (): string =>
   `rdw-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+
+const currentRuntimeGenerationId = (): string | null => {
+  const generationId = process.env.AGLIT_DEPLOY_GENERATION_ID?.trim();
+  return generationId || null;
+};
+
+const shouldFilterBySupervisorGeneration = (): boolean =>
+  process.env.AGLIT_SUPERVISED_GENERATION === '1' && Boolean(currentRuntimeGenerationId());
+
+const fetchSupervisorRoutingState = async (): Promise<SupervisorRoutingState | null> => {
+  const now = Date.now();
+  if (
+    supervisorRoutingStatusCache &&
+    now - supervisorRoutingStatusCache.fetchedAt < SUPERVISOR_ROUTING_STATUS_TTL_MS
+  ) {
+    return supervisorRoutingStatusCache.state;
+  }
+
+  const supervisorPort = Number.parseInt(
+    process.env.AGLIT_RUNTIME_SUPERVISOR_PORT || '49118',
+    10
+  );
+  const supervisorHost = process.env.AGLIT_RUNTIME_SUPERVISOR_HOST || '127.0.0.1';
+  if (!Number.isFinite(supervisorPort) || supervisorPort <= 0) {
+    return null;
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 750);
+  timeout.unref?.();
+  try {
+    const response = await fetch(
+      `http://${supervisorHost}:${supervisorPort}/__aglit/deploy/status`,
+      {
+        signal: controller.signal,
+        headers: { Accept: 'application/json' },
+      }
+    );
+    if (!response.ok) {
+      supervisorRoutingStatusCache = { fetchedAt: now, state: null };
+      return null;
+    }
+    const payload = (await response.json()) as {
+      supervisor?: {
+        activeGenerationId?: unknown;
+        sessionPins?: unknown;
+      };
+    };
+    const sessionPins =
+      payload.supervisor?.sessionPins && typeof payload.supervisor.sessionPins === 'object'
+        ? (payload.supervisor.sessionPins as Record<string, string>)
+        : {};
+    const state: SupervisorRoutingState = {
+      activeGenerationId:
+        typeof payload.supervisor?.activeGenerationId === 'string'
+          ? payload.supervisor.activeGenerationId
+          : null,
+      sessionPins,
+    };
+    supervisorRoutingStatusCache = { fetchedAt: now, state };
+    return state;
+  } catch {
+    supervisorRoutingStatusCache = { fetchedAt: now, state: null };
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+};
+
+const resolvePinnedGenerationForWebRtcSession = (
+  session: WebRtcSessionRoutingKeys,
+  sessionPins: Record<string, string>
+): string | null => {
+  const keys = new Set<string>();
+  for (const id of [session.sessionId, session.chatSessionId, session.streamId]) {
+    for (const key of buildRuntimeGenerationPinKeys(id)) {
+      keys.add(key);
+    }
+  }
+  for (const key of keys) {
+    const generationId = sessionPins[key];
+    if (typeof generationId === 'string' && generationId.trim()) {
+      return generationId;
+    }
+  }
+  return null;
+};
+
+export const filterWebRtcSessionsForCurrentRuntimeGeneration = async <
+  T extends WebRtcSessionRoutingKeys,
+>(
+  sessions: T[]
+): Promise<T[]> => {
+  if (!shouldFilterBySupervisorGeneration()) {
+    return sessions;
+  }
+  const currentGeneration = currentRuntimeGenerationId();
+  if (!currentGeneration) {
+    return sessions;
+  }
+  const supervisor = await fetchSupervisorRoutingState();
+  if (!supervisor) {
+    return sessions;
+  }
+  return sessions.filter(session => {
+    const pinnedGeneration = resolvePinnedGenerationForWebRtcSession(
+      session,
+      supervisor.sessionPins
+    );
+    if (pinnedGeneration) {
+      return pinnedGeneration === currentGeneration;
+    }
+    return supervisor.activeGenerationId === currentGeneration;
+  });
+};
 
 const splitDelimitedEnvList = (value: string | undefined): string[] =>
   typeof value === 'string'
@@ -1120,6 +1255,50 @@ export class RemoteDesktopWebRtcService {
             : session.updatedAt,
         target: session.target,
         iceServers: cloneIceServers(session.iceServers ?? getRemoteDesktopWebRtcIceServers()),
+      }));
+  }
+
+  listActiveSessions(now = Date.now()): Array<{
+    sessionId: string;
+    chatSessionId: string;
+    agentId?: string;
+    streamId: string;
+    createdAt: number;
+    updatedAt: number;
+    discoveryUpdatedAt: number;
+    hasAnswer: boolean;
+    target?: RemoteDesktopWebRtcSessionTarget;
+  }> {
+    this.syncSessions(now);
+    return Array.from(this.sessions.values())
+      .filter(session => {
+        if (this.shouldAdvertiseForHostDiscovery(session, now)) {
+          return true;
+        }
+        if (!session.answerSdp) {
+          return false;
+        }
+        const viewerRecent =
+          typeof session.viewerLastSeenAt === 'number' &&
+          now - session.viewerLastSeenAt <= ANSWERED_SESSION_VIEWER_IDLE_TTL_MS;
+        const hostRecent =
+          typeof session.hostLastSeenAt === 'number' &&
+          now - session.hostLastSeenAt <= ANSWERED_SESSION_VIEWER_IDLE_TTL_MS;
+        return viewerRecent || hostRecent;
+      })
+      .map(session => ({
+        sessionId: session.sessionId,
+        chatSessionId: session.chatSessionId,
+        ...(session.agentId ? { agentId: session.agentId } : {}),
+        streamId: session.streamId,
+        createdAt: session.createdAt,
+        updatedAt: session.updatedAt,
+        discoveryUpdatedAt:
+          typeof session.discoveryUpdatedAt === 'number'
+            ? session.discoveryUpdatedAt
+            : session.updatedAt,
+        hasAnswer: Boolean(session.answerSdp),
+        target: session.target,
       }));
   }
 }

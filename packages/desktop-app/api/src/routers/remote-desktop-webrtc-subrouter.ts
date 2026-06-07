@@ -4,6 +4,7 @@ import { RemoteAccessRequest } from '../middleware/remote-api-access-security-mi
 import { emitEventToSession } from '../services/chat/chat-orchestrator-service';
 import {
   RemoteDesktopWebRtcService,
+  filterWebRtcSessionsForCurrentRuntimeGeneration,
   getRemoteDesktopWebRtcIceServers,
   resolveRemoteDesktopWebRtcIceServersAsync,
   summarizeRemoteDesktopWebRtcIceServers,
@@ -520,7 +521,8 @@ export function addRemoteDesktopWebRtcRoutes(
       const since = Number.parseInt(String(req.query?.since ?? '0'), 10);
       const webrtc = getRemoteDesktopWebRtcService();
       const sessions = webrtc.listSessionsSince(Number.isFinite(since) ? since : 0);
-      return res.json({ success: true, sessions });
+      const routedSessions = await filterWebRtcSessionsForCurrentRuntimeGeneration(sessions);
+      return res.json({ success: true, sessions: routedSessions });
     }
   );
 

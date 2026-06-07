@@ -105,6 +105,80 @@ export const createWebRtcPeerConnectionConfiguration = (
     : {}),
 });
 
+const cloneIceServerWithUrl = (server: RTCIceServer, url: string): RTCIceServer => ({
+  urls: url,
+  ...(server.username ? { username: server.username } : {}),
+  ...(server.credential ? { credential: server.credential } : {}),
+  ...((server as RTCIceServer & { credentialType?: 'oauth' | 'password' }).credentialType
+    ? {
+        credentialType: (server as RTCIceServer & { credentialType?: 'oauth' | 'password' })
+          .credentialType,
+      }
+    : {}),
+});
+
+const getMobileIceUrlPriority = (url: string): number => {
+  if (!isWebRtcTurnIceServerUrl(url)) {
+    return Number.POSITIVE_INFINITY;
+  }
+  const isUdp = /transport=udp/i.test(url) || !/transport=tcp/i.test(url);
+  const isTcp = /transport=tcp/i.test(url);
+  if (isUdp && /:3478\b/i.test(url)) {
+    return 0;
+  }
+  if (isUdp) {
+    return 1;
+  }
+  if (isTcp && /:443\b/i.test(url)) {
+    return 2;
+  }
+  if (isTcp && /:5349\b/i.test(url)) {
+    return 3;
+  }
+  if (isTcp && /:80\b/i.test(url)) {
+    return 4;
+  }
+  if (isTcp && /:3478\b/i.test(url)) {
+    return 5;
+  }
+  return 6;
+};
+
+export const compactMobileWebRtcIceServers = (iceServers: RTCIceServer[]): RTCIceServer[] => {
+  const firstStunServer = iceServers.find(server =>
+    getWebRtcIceServerUrls(server).some(url => /^stuns?:/i.test(url))
+  );
+  const turnEntries = iceServers.flatMap((server, serverIndex) =>
+    getWebRtcIceServerUrls(server)
+      .filter(isWebRtcTurnIceServerUrl)
+      .map((url, urlIndex) => ({ server, url, serverIndex, urlIndex }))
+  );
+
+  if (turnEntries.length === 0) {
+    return iceServers;
+  }
+
+  const uniqueTurnEntries = turnEntries.filter(
+    (entry, index, entries) => entries.findIndex(candidate => candidate.url === entry.url) === index
+  );
+  uniqueTurnEntries.sort((a, b) => {
+    const priorityDelta = getMobileIceUrlPriority(a.url) - getMobileIceUrlPriority(b.url);
+    if (priorityDelta !== 0) {
+      return priorityDelta;
+    }
+    const serverDelta = a.serverIndex - b.serverIndex;
+    if (serverDelta !== 0) {
+      return serverDelta;
+    }
+    return a.urlIndex - b.urlIndex;
+  });
+
+  return [
+    ...(firstStunServer ? [{ ...firstStunServer }] : []),
+    ...uniqueTurnEntries.map(entry => cloneIceServerWithUrl(entry.server, entry.url)),
+  ];
+};
+
 export const summarizeWebRtcIceCandidate = (
   candidate: RTCIceCandidate | RTCIceCandidateInit | null | undefined
 ) => {
