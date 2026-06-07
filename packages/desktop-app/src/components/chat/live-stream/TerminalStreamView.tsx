@@ -41,6 +41,8 @@ const HEADER_CLASSES =
 const BODY_BASE_CLASSES = 'relative flex-1 min-h-0 overflow-hidden bg-[#181a1e]';
 const CONTROL_COLORS = ['#ff5f56', '#ffbd2e', '#27c93f'];
 const COMPACT_PREVIEW_UPWARD_LINE_OFFSET = 5;
+const FULL_TERMINAL_MIN_WIDTH_PX = 960;
+const FULL_TERMINAL_HORIZONTAL_PADDING_PX = 12;
 
 const TERMINAL_THEME = {
   background: '#1e1e1e',
@@ -252,37 +254,45 @@ export const TerminalStreamView = memo(function TerminalStreamView({
     [isCompact, resolvedStreamId, shouldLogPreviewDebug]
   );
 
-  const syncHostSizeFromParent = useCallback((temporary = false) => {
-    const host = containerRef.current;
-    if (!host) {
-      return null;
-    }
-    const parent = host.parentElement as HTMLElement | null;
-    if (!parent) {
-      return null;
-    }
-    const width = parent.clientWidth;
-    const height = parent.clientHeight;
-    const last = lastSyncedSizeRef.current;
-    if (!last || last.width !== width || last.height !== height) {
-      lastSyncedSizeRef.current = { width, height };
-      if (width > 0) {
-        host.style.width = `${width}px`;
+  const syncHostSizeFromParent = useCallback(
+    (temporary = false) => {
+      const host = containerRef.current;
+      if (!host) {
+        return null;
       }
-      if (height > 0) {
-        host.style.height = `${height}px`;
+      const parent = host.parentElement as HTMLElement | null;
+      if (!parent) {
+        return null;
       }
-    }
-    if (temporary) {
-      const previousWidth = host.style.width;
-      const previousHeight = host.style.height;
-      return () => {
-        host.style.width = previousWidth;
-        host.style.height = previousHeight;
-      };
-    }
-    return null;
-  }, []);
+      const width = isCompact
+        ? parent.clientWidth
+        : Math.max(
+            parent.clientWidth - FULL_TERMINAL_HORIZONTAL_PADDING_PX * 2,
+            FULL_TERMINAL_MIN_WIDTH_PX
+          );
+      const height = parent.clientHeight;
+      const last = lastSyncedSizeRef.current;
+      if (!last || last.width !== width || last.height !== height) {
+        lastSyncedSizeRef.current = { width, height };
+        if (width > 0) {
+          host.style.width = `${width}px`;
+        }
+        if (height > 0) {
+          host.style.height = `${height}px`;
+        }
+      }
+      if (temporary) {
+        const previousWidth = host.style.width;
+        const previousHeight = host.style.height;
+        return () => {
+          host.style.width = previousWidth;
+          host.style.height = previousHeight;
+        };
+      }
+      return null;
+    },
+    [isCompact]
+  );
 
   useEffect(() => {
     lastChunkRevisionRef.current = 0;
@@ -800,7 +810,22 @@ export const TerminalStreamView = memo(function TerminalStreamView({
         </div>
       ) : null}
       <div className={BODY_BASE_CLASSES}>
-        <div ref={containerRef} className="h-full w-full text-left flex flex-col" />
+        <div
+          className={
+            isCompact
+              ? 'h-full w-full overflow-hidden'
+              : 'h-full w-full overflow-x-auto overflow-y-hidden px-3'
+          }
+        >
+          <div
+            ref={containerRef}
+            className={
+              isCompact
+                ? 'flex h-full w-full flex-col text-left'
+                : 'flex h-full min-w-[960px] flex-col text-left'
+            }
+          />
+        </div>
         {/* Only show loading spinner if terminal hasn't initialized yet (no terminal ref) */}
         {!terminal && (!memoizedContent || memoizedContent.trim().length === 0) ? (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-slate-950/40 backdrop-blur-sm">

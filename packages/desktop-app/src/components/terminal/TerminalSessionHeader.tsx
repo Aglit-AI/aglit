@@ -34,7 +34,7 @@ export const TerminalSessionHeader = memo(function TerminalSessionHeader({
     <div
       className={`flex w-full min-w-0 flex-none items-center overflow-hidden border-b border-slate-800/80 bg-slate-950/95 text-xs text-slate-300 ${
         compact
-          ? 'pb-2 pl-[max(env(safe-area-inset-left),0.75rem)] pr-[max(env(safe-area-inset-right),0.75rem)] pt-[calc(env(safe-area-inset-top)+0.5rem)]'
+          ? 'pb-1.5 pl-[max(env(safe-area-inset-left),0.5rem)] pr-[max(env(safe-area-inset-right),0.5rem)] pt-[max(env(safe-area-inset-top),0.25rem)]'
           : 'pb-2.5 pl-[max(env(safe-area-inset-left),1rem)] pr-[max(env(safe-area-inset-right),1rem)] pt-[calc(env(safe-area-inset-top)+0.75rem)] sm:px-4'
       }`}
     >

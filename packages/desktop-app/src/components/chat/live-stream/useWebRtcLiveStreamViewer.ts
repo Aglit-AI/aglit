@@ -25,6 +25,7 @@ import {
 } from './webRtcLiveStreamViewerStopPolicy';
 import {
   getWebRtcVideoProgressSample,
+  hasRenderableWebRtcVideoSample,
   hasWebRtcVideoProgressAdvanced,
   type WebRtcVideoProgressSample,
 } from './webRtcMediaProgress';
@@ -226,7 +227,6 @@ const withWebRtcTimeout = async <T>(
     }
   }
 };
-
 
 const waitForLocalWebRtcDescription = async (
   peer: RTCPeerConnection,
@@ -1200,7 +1200,10 @@ export const useWebRtcLiveStreamViewer = ({
       await waitForLocalWebRtcDescription(peer, setLocalDescriptionPromise, 2_000);
       setLocalDescriptionPromise.catch(error => {
         if (peer.localDescription?.sdp) {
-          console.warn('[WebRTCLiveStreamWindow] setLocalDescription settled after local SDP was available:', error);
+          console.warn(
+            '[WebRTCLiveStreamWindow] setLocalDescription settled after local SDP was available:',
+            error
+          );
         }
       });
       recordViewerDebugStep('after-set-local-description', {
@@ -1902,6 +1905,10 @@ export const useWebRtcLiveStreamViewer = ({
         videoWidth: sample.videoWidth,
         videoHeight: sample.videoHeight,
       });
+
+      if (hasRenderableWebRtcVideoSample(sample)) {
+        return;
+      }
 
       if (stalledSampleCount >= WEBRTC_MEDIA_STALLED_SAMPLE_LIMIT) {
         reportStalledMedia(sample);

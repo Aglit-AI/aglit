@@ -57,6 +57,7 @@ describe('shouldTerminateWebRtcSessionOnStop', () => {
     expect(shouldTerminateWebRtcSessionOnStop('viewer-unmount', undefined)).toBe(false);
     expect(shouldTerminateWebRtcSessionOnStop('viewer-inactive', undefined)).toBe(true);
     expect(shouldTerminateWebRtcSessionOnStop('viewer-target-changed', undefined)).toBe(true);
+    expect(shouldTerminateWebRtcSessionOnStop('media-progress-stalled', undefined)).toBe(false);
     expect(shouldTerminateWebRtcSessionOnStop('poll-failure', undefined)).toBe(true);
   });
 });

@@ -159,15 +159,25 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
           <img src={displayIcon} alt="" className={`${iconSizeClass} shrink-0 object-contain`} />
         )}
         {!hideTitleText ? (
-          <div className={`flex min-w-0 ${dense ? 'flex-row items-baseline gap-1.5' : 'flex-col'}`}>
+          <div
+            className={
+              dense
+                ? 'flex min-w-0 flex-1 items-baseline gap-1.5 overflow-x-auto whitespace-nowrap'
+                : 'flex min-w-0 flex-col'
+            }
+          >
             <span
-              className={`${isPreview ? 'text-[10px]' : 'text-[11px]'} min-w-0 font-medium text-slate-200 truncate`}
+              className={`${isPreview ? 'text-[10px]' : 'text-[11px]'} font-medium text-slate-200 ${
+                dense ? 'shrink-0 whitespace-nowrap' : 'min-w-0 truncate'
+              }`}
             >
               {parsedAppId || parsedWindowTitle}
             </span>
             {parsedAppId && parsedWindowTitle && parsedAppId !== parsedWindowTitle && (
               <span
-                className={`${isPreview ? 'text-[9px]' : 'text-[9px]'} min-w-0 text-slate-400 truncate ${dense ? 'flex-1' : ''}`}
+                className={`${isPreview ? 'text-[9px]' : 'text-[9px]'} text-slate-400 ${
+                  dense ? 'shrink-0 whitespace-nowrap' : 'min-w-0 truncate'
+                }`}
               >
                 {parsedWindowTitle}
               </span>

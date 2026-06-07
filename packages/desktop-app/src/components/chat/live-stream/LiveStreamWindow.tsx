@@ -55,6 +55,7 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
   hideUserActionsFromAgent,
   variant = 'full',
   onClose,
+  onBack,
   showControls = true,
   onTerminalInput,
   className,
@@ -216,6 +217,7 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
           browserProfileId={browserProfileId}
           variant={variant}
           onClose={onClose}
+          onBack={onBack}
           showControls={showControls}
           onInput={onTerminalInput}
           className={className}
