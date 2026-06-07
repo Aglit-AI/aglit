@@ -611,6 +611,15 @@ export function useMobileChatWebViewBridge(props: any) {
         return;
       }
 
+      if (parsed.type === 'mobileRemoteSurfaceBackTapped') {
+        logAppEvent('remote_surface_mobile_back_tapped');
+        if (typeof setRemoteSurfaceChatOpen === 'function') {
+          setRemoteSurfaceChatOpen(false);
+        }
+        closeChatModal();
+        return;
+      }
+
       if (parsed.type === 'mobileRemoteSurfaceOpenChat') {
         logAppEvent('remote_surface_open_chat_tapped', {
           source: messageIsRemoteSurface ? 'remote_surface' : 'chat_webview',

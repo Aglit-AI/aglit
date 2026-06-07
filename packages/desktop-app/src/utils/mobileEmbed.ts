@@ -108,6 +108,24 @@ export const handleMobileBackNavigation = (): void => {
   window.history.back();
 };
 
+export const handleMobileRemoteSurfaceBackNavigation = (): void => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  const bridge = (
+    window as Window & {
+      ReactNativeWebView?: { postMessage?: (value: string) => void };
+    }
+  ).ReactNativeWebView;
+  if (typeof bridge?.postMessage === 'function') {
+    bridge.postMessage(JSON.stringify({ type: 'mobileRemoteSurfaceBackTapped' }));
+    return;
+  }
+
+  navigateToSafeRemoteBackTarget();
+};
+
 const REMOTE_BACK_TARGET_KEY = 'aglit.remote.lastInternalBackTarget';
 
 const isSameOriginAglitUrl = (value: string | null | undefined): boolean => {
@@ -200,7 +218,7 @@ export const handleRemoteSurfaceBackNavigation = (): void => {
   }
 
   if (detectMobileEmbed()) {
-    handleMobileBackNavigation();
+    handleMobileRemoteSurfaceBackNavigation();
     return;
   }
 
