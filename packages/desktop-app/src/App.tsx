@@ -844,6 +844,7 @@ function AppShell({
             route.view === 'computer' ? 'desktop' : 'terminal'
           );
         }
+        route.setRemoteSurfaceChatOpen(true);
         return;
       }
       if (route.view === 'chat') {

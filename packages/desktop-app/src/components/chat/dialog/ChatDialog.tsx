@@ -41,6 +41,7 @@ import {
 } from '../../../stores/liveStreamStore';
 import { usePageStore } from '../../../stores/pageStore';
 import { useProviderSettingsStore } from '../../../stores/providerSettingsStore';
+import { useRemoteRouteStore } from '../../../stores/remoteRouteStore';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { useVoiceServiceStore } from '../../../stores/voiceServiceStore';
@@ -602,7 +603,29 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     isMobileLandscapeViewport()
   );
   const [isSplitStreamPaneCollapsed, setIsSplitStreamPaneCollapsed] = useState(false);
-  const [isRemoteSurfaceChatOpen, setIsRemoteSurfaceChatOpen] = useState(false);
+  const routeRemoteSurfaceChatOpen = useRemoteRouteStore(state => state.remoteSurfaceChatOpen);
+  const setRouteRemoteSurfaceChatOpen = useRemoteRouteStore(
+    state => state.setRemoteSurfaceChatOpen
+  );
+  const [localRemoteSurfaceChatOpen, setLocalRemoteSurfaceChatOpen] = useState(false);
+  const isRemoteSurfaceChatOpen = isRemoteScopedWorkspaceStreamSurface
+    ? routeRemoteSurfaceChatOpen
+    : localRemoteSurfaceChatOpen;
+  const setIsRemoteSurfaceChatOpen = useCallback(
+    (nextOpenOrUpdater: boolean | ((open: boolean) => boolean)) => {
+      if (isRemoteScopedWorkspaceStreamSurface) {
+        const currentOpen = useRemoteRouteStore.getState().remoteSurfaceChatOpen;
+        const nextOpen =
+          typeof nextOpenOrUpdater === 'function'
+            ? nextOpenOrUpdater(currentOpen)
+            : nextOpenOrUpdater;
+        setRouteRemoteSurfaceChatOpen(nextOpen);
+        return;
+      }
+      setLocalRemoteSurfaceChatOpen(nextOpenOrUpdater);
+    },
+    [isRemoteScopedWorkspaceStreamSurface, setRouteRemoteSurfaceChatOpen]
+  );
   const [mobileLandscapeStreamPercent, setMobileLandscapeStreamPercent] = useState(
     PUBLIC_CHAT_MOBILE_LANDSCAPE_STREAM_BASIS_PERCENT
   );

@@ -213,11 +213,7 @@ export function useMobileChatWebViewBridge(props: any) {
             recentErrors: Array.isArray(parsed.recentErrors) ? parsed.recentErrors : [],
           }
         );
-        recoverFromWebViewRuntimeFailure(
-          'runtime-error',
-          parsed.message,
-          messageIsRemoteSurface
-        );
+        recoverFromWebViewRuntimeFailure('runtime-error', parsed.message, messageIsRemoteSurface);
         return;
       }
 
@@ -606,6 +602,10 @@ export function useMobileChatWebViewBridge(props: any) {
         logAppEvent('chat_mobile_back_tapped');
         if (typeof setRemoteSurfaceChatOpen === 'function') {
           setRemoteSurfaceChatOpen(false);
+        }
+        if (isRemoteSurface) {
+          closeChatModal();
+          return;
         }
         closeActiveView();
         return;

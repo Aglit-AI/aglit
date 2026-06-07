@@ -217,7 +217,11 @@ export function useChatOverlayState({
   requestCameraPermission,
   logAppEvent,
 }: UseChatOverlayStateProps): ChatOverlayState {
-  const renderedChatTarget = mountedChatTarget ?? activeChat ?? warmingChatTarget;
+  const activeChatIsRemoteSurface =
+    activeChat?.surface === 'computer' || activeChat?.surface === 'terminal';
+  const renderedChatTarget = activeChatIsRemoteSurface
+    ? activeChat
+    : (mountedChatTarget ?? activeChat ?? warmingChatTarget);
   useEffect(() => {
     const activeDeviceId =
       typeof activeRemoteDeviceId === 'string' && activeRemoteDeviceId.trim().length > 0

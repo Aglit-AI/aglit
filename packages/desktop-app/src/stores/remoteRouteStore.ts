@@ -20,8 +20,11 @@ export type RemoteRouteState = {
   mode: ChatUIMode;
   agentId: string | null;
   sessionInitAgentId: string | null;
+  remoteSurfaceChatOpen: boolean;
   hydrateFromLocation: () => void;
   setSessionInitAgentId: (agentId: string | null) => void;
+  setRemoteSurfaceChatOpen: (open: boolean) => void;
+  toggleRemoteSurfaceChatOpen: () => void;
   replaceRoute: (
     patch: Partial<
       Pick<
@@ -52,9 +55,9 @@ export type RemoteRouteState = {
   ) => void;
 };
 
-type RemoteRouteSnapshot = Omit<
+type RemoteRouteSnapshot = Pick<
   RemoteRouteState,
-  'hydrateFromLocation' | 'setSessionInitAgentId' | 'replaceRoute' | 'pushRoute'
+  'deviceId' | 'workspaceId' | 'view' | 'sessionId' | 'mode' | 'agentId' | 'sessionInitAgentId'
 >;
 
 const writeRemoteRouteDebug = (action: string, payload: Record<string, unknown>): void => {
@@ -322,8 +325,23 @@ const toRemoteRouteSnapshot = (state: RemoteRouteState): RemoteRouteSnapshot => 
   sessionInitAgentId: state.sessionInitAgentId,
 });
 
+const isRemoteSurfaceView = (view: RemoteRouteView): boolean =>
+  view === 'computer' || view === 'terminal';
+
+const shouldPreserveRemoteSurfaceChatOpen = (
+  current: RemoteRouteSnapshot,
+  next: RemoteRouteSnapshot
+): boolean =>
+  isRemoteSurfaceView(current.view) &&
+  isRemoteSurfaceView(next.view) &&
+  current.view === next.view &&
+  current.deviceId === next.deviceId &&
+  current.workspaceId === next.workspaceId &&
+  current.sessionId === next.sessionId;
+
 export const useRemoteRouteStore = create<RemoteRouteState>((set, get) => ({
   ...initialState,
+  remoteSurfaceChatOpen: false,
   hydrateFromLocation: () => {
     const parsed = parseRemoteRouteFromWindow();
     const currentSnapshot = toRemoteRouteSnapshot(get());
@@ -345,7 +363,11 @@ export const useRemoteRouteStore = create<RemoteRouteState>((set, get) => ({
     if (areRemoteRouteSnapshotsEqual(currentSnapshot, nextState)) {
       return;
     }
-    set(nextState);
+    set(current => ({
+      ...nextState,
+      remoteSurfaceChatOpen:
+        shouldPreserveRemoteSurfaceChatOpen(current, nextState) && current.remoteSurfaceChatOpen,
+    }));
   },
   setSessionInitAgentId: agentId => {
     const normalizedAgentId = normalizeSessionInitAgentId(agentId);
@@ -356,6 +378,31 @@ export const useRemoteRouteStore = create<RemoteRouteState>((set, get) => ({
       return {
         ...current,
         sessionInitAgentId: normalizedAgentId,
+      };
+    });
+  },
+  setRemoteSurfaceChatOpen: open => {
+    set(current => {
+      const nextOpen = isRemoteSurfaceView(current.view) ? open : false;
+      if (current.remoteSurfaceChatOpen === nextOpen) {
+        return current;
+      }
+      return {
+        ...current,
+        remoteSurfaceChatOpen: nextOpen,
+      };
+    });
+  },
+  toggleRemoteSurfaceChatOpen: () => {
+    set(current => {
+      if (!isRemoteSurfaceView(current.view)) {
+        return current.remoteSurfaceChatOpen
+          ? { ...current, remoteSurfaceChatOpen: false }
+          : current;
+      }
+      return {
+        ...current,
+        remoteSurfaceChatOpen: !current.remoteSurfaceChatOpen,
       };
     });
   },
@@ -378,7 +425,11 @@ export const useRemoteRouteStore = create<RemoteRouteState>((set, get) => ({
       deviceId: nextState.deviceId,
     });
     if (!areRemoteRouteSnapshotsEqual(currentSnapshot, nextState)) {
-      set(nextState);
+      set(current => ({
+        ...nextState,
+        remoteSurfaceChatOpen:
+          shouldPreserveRemoteSurfaceChatOpen(current, nextState) && current.remoteSurfaceChatOpen,
+      }));
     }
     writeRemoteRouteToHistory(nextState, true);
   },
@@ -401,7 +452,11 @@ export const useRemoteRouteStore = create<RemoteRouteState>((set, get) => ({
       deviceId: nextState.deviceId,
     });
     if (!areRemoteRouteSnapshotsEqual(currentSnapshot, nextState)) {
-      set(nextState);
+      set(current => ({
+        ...nextState,
+        remoteSurfaceChatOpen:
+          shouldPreserveRemoteSurfaceChatOpen(current, nextState) && current.remoteSurfaceChatOpen,
+      }));
     }
     writeRemoteRouteToHistory(nextState, false);
   },
