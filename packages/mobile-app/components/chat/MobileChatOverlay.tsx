@@ -237,7 +237,7 @@ export function MobileChatOverlay(props: any) {
       height: chatViewportHeight,
     });
   }
-  const shouldResizeForKeyboard = isVisible && isRemoteSurface && isLandscape;
+  const shouldResizeForKeyboard = isVisible && isLandscape;
   const visibleKeyboardOverlap = shouldResizeForKeyboard
     ? Math.min(keyboardOverlap, chatViewportHeight - 1)
     : 0;
@@ -399,7 +399,7 @@ export function MobileChatOverlay(props: any) {
               mediaPlaybackRequiresUserAction={false}
               mediaCapturePermissionGrantType="grant"
               sharedCookiesEnabled
-              cacheEnabled={!isRemoteSurface}
+              cacheEnabled
               scrollEnabled={!isRemoteSurface}
               nestedScrollEnabled={!isRemoteSurface}
               bounces={false}
@@ -427,14 +427,6 @@ export function MobileChatOverlay(props: any) {
                 const isExplicitCloseUrl =
                   url === 'aglit-mobile://close-chat' ||
                   url.startsWith('aglit-mobile://close-chat?');
-                if (
-                  isExplicitCloseUrl &&
-                  isRemoteSurface &&
-                  shouldInterceptWebBackNavigation(url)
-                ) {
-                  onCloseRemoteSurface?.();
-                  return false;
-                }
                 if (
                   (isExplicitCloseUrl || !isRemoteSurface) &&
                   shouldInterceptWebBackNavigation(url)

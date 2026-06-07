@@ -100,13 +100,6 @@ export function usePushNotifications(props: UsePushNotificationsProps) {
           return;
         }
 
-        const existingPermission = await Notifications.getPermissionsAsync();
-        if (existingPermission.status !== 'granted') {
-          setNotificationsEnabled(false);
-          pushRegistrationStateRef.current.completedKey = registrationKey;
-          return;
-        }
-
         const registration = await registerForPushNotificationsAsyncWithContext({
           apiBaseUrl,
           appVersion,
@@ -164,6 +157,7 @@ export function usePushNotifications(props: UsePushNotificationsProps) {
     encryptionKeysRef,
     encryptionKeysStorageKey,
     hasSession,
+    notificationsEnabled,
     pushTokenStorageKey,
     apiBaseUrl,
     appVersion,
