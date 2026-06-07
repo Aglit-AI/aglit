@@ -244,45 +244,6 @@ describe('initializeAgentSession', () => {
     expect(agentSnapshot.version).toBe(11);
   });
 
-  it('falls back to a cold session when warm reservation hangs', async () => {
-    jest.useFakeTimers();
-    try {
-      const reserveWarmSession = jest.fn(() => new Promise(() => undefined) as Promise<never>);
-      const deps = createDeps({
-        getAgent: jest.fn().mockResolvedValue({
-          id: 'agent-slow-warm',
-          version: 12,
-          toolIds: ['custom_tool_1'],
-          providerSettings: { chatProvider: 'codex', chatModel: 'gpt-5.5' },
-        }),
-        reserveWarmSession,
-      });
-
-      const resultPromise = initializeAgentSession(
-        {
-          agentId: 'agent-slow-warm',
-          userInitiated: true,
-        },
-        deps as any
-      );
-
-      await jest.advanceTimersByTimeAsync(2500);
-      const result = await resultPromise;
-
-      expect(result.status).toBe(200);
-      expect(result.body.success).toBe(true);
-      expect(result.body.sessionId).toEqual(expect.any(String));
-      expect(result.body.agentId).toBe('agent-slow-warm');
-      expect(reserveWarmSession).toHaveBeenCalled();
-
-      const sessionConfig = await readSessionConfig(root, 'agent-slow-warm', result.body.sessionId);
-      expect(sessionConfig.providerSettings.chatProvider).toBe('codex');
-      expect(sessionConfig.userInitiated).toBe(true);
-    } finally {
-      jest.useRealTimers();
-    }
-  });
-
   it('persists remoteLaunched on remotely initiated sessions', async () => {
     const deps = createDeps({
       getAgent: jest.fn().mockResolvedValue({

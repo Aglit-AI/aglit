@@ -244,6 +244,12 @@ export default defineConfig(async ({ mode, command }) => {
           changeOrigin: true,
           secure: false,
         }),
+        '/remote-desktop-host': {
+          target: `http://${loopbackHost}:${remoteAccessServerPort}`,
+          changeOrigin: true,
+          secure: false,
+          ws: true,
+        },
       },
     },
     build: {

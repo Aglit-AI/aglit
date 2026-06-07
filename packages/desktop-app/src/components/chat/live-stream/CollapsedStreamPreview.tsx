@@ -15,14 +15,13 @@ import {
 } from '../../../stores/liveStreamStore';
 import { SecureImage, resolveSessionAssetSrc } from '../../shared/SecureMedia';
 import { ToolPillIcon } from '../shared/ToolPillIcon';
-import { TerminalStreamView } from './TerminalStreamView';
 import { isDesktopLiveStream } from './liveStreamSurfaceEligibility';
+import { TerminalStreamView } from './TerminalStreamView';
 import {
   getTerminalFrames,
   hasVisibleTerminalText,
   loadTerminalContent,
 } from './terminalLiveStreamUtils';
-import { stripTerminalFormattingPreserveLayout } from './terminalTextUtils';
 
 interface CollapsedStreamPreviewProps {
   sessionId: string;
@@ -145,7 +144,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   const previewHeight = Math.ceil(INNER_HEIGHT * scale);
   const frameStyle = shouldRenderTerminalPreview
     ? {
-        height: `clamp(92px, 18dvh, ${previewHeight}px)`,
+        height: `min(18vh, ${previewHeight}px)`,
         aspectRatio: `${INNER_WIDTH} / ${INNER_HEIGHT}`,
       }
     : { width: previewWidth, height: previewHeight };
@@ -340,10 +339,7 @@ function getLatestRenderableTerminalFrame(
 }
 
 function capTerminalPreviewContent(content: string): string {
-  const normalized =
-    typeof content === 'string'
-      ? stripTerminalFormattingPreserveLayout(content).replace(/\r\n?/g, '\n')
-      : '';
+  const normalized = typeof content === 'string' ? content.replace(/\r/g, '') : '';
   if (normalized.length <= 1400) {
     return normalized;
   }

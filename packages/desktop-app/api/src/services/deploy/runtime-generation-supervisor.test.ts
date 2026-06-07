@@ -34,13 +34,13 @@ describe('RuntimeGenerationSupervisor routing pins', () => {
 });
 
 describe('RuntimeGenerationSupervisor managed app paths', () => {
-  it('does not rewrite staged mac app launches to the canonical path', () => {
+  it('keeps canonical mac app launches on the canonical path', () => {
     expect(
       shouldInstallManagedAppViaCanonicalPath(
         '/Applications/.aglit-deploys/deploy-1.stage/Aglit AI.app',
         '/Applications/Aglit AI.app'
       )
-    ).toBe(false);
+    ).toBe(process.platform === 'darwin');
   });
 
   it('does not canonicalize non-app executables or already canonical bundles', () => {
@@ -230,7 +230,7 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     }
   });
 
-  it('replaces the active generation without killing it when health checks fail but the child stays alive', async () => {
+  it('restarts the active generation when health checks fail but the child stays alive', async () => {
     jest.useFakeTimers();
     try {
       const supervisor = makeSupervisor();
@@ -255,8 +255,8 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
       supervisor.spawnGeneration = jest.fn().mockResolvedValue({
         id: 'replacement',
         appPath: '/Applications/Aglit AI.app',
-        mainPort: 49237,
-        remotePort: 49238,
+        mainPort: 49217,
+        remotePort: 49218,
         status: 'starting',
         startedAt: Date.now(),
       });
@@ -274,99 +274,21 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
       await jest.advanceTimersByTimeAsync(2_000);
       await recoveryPromise;
 
-      expect(child.kill).not.toHaveBeenCalled();
-      expect(supervisor.state.activeGenerationId).toBe('active');
-      expect(supervisor.state.generations.active.status).toBe('ready');
-      expect(supervisor.state.sessionPins).toEqual({ 'sessionId:stale': 'active' });
+      expect(child.kill).toHaveBeenCalledWith('SIGTERM');
+      expect(supervisor.state.activeGenerationId).toBeNull();
+      expect(supervisor.state.generations.active.status).toBe('failed');
+      expect(supervisor.state.sessionPins).toEqual({});
       expect(supervisor.spawnGeneration).toHaveBeenCalledWith({
         id: expect.stringMatching(/^gen-.+-recovery$/),
         appPath: '/Applications/Aglit AI.app',
+        mainPort: 49217,
+        remotePort: 49218,
       });
       expect(supervisor.waitForGenerationReady).toHaveBeenCalledWith('replacement', 180_000);
       expect(supervisor.promoteGeneration).toHaveBeenCalledWith('replacement');
     } finally {
       jest.useRealTimers();
     }
-  });
-
-  it('does not start another replacement when the active degraded generation is already a recovery', async () => {
-    const supervisor = makeSupervisor();
-    const active = {
-      id: 'gen-active-recovery',
-      appPath: '/Applications/Aglit AI.app',
-      mainPort: 49217,
-      remotePort: 49218,
-      pid: 123,
-      status: 'ready',
-      startedAt: Date.now() - 60_000,
-    };
-    supervisor.state = {
-      activeGenerationId: active.id,
-      updatedAt: Date.now(),
-      sessionPins: {},
-      generations: {
-        [active.id]: active,
-      },
-    };
-    supervisor.children.set(active.id, { kill: jest.fn(), pid: active.pid });
-    supervisor.spawnGeneration = jest.fn();
-
-    await supervisor.recoverActiveGenerationAfterHealthFailure(active, {
-      ok: false,
-      mainOk: false,
-      remoteOk: false,
-      checkedAt: Date.now(),
-      error: 'main or remote health check failed',
-    });
-
-    expect(supervisor.spawnGeneration).not.toHaveBeenCalled();
-    expect(supervisor.state.activeGenerationId).toBe(active.id);
-    expect(supervisor.state.generations[active.id].status).toBe('ready');
-  });
-
-  it('does not start a duplicate replacement while another recovery generation is live', async () => {
-    const supervisor = makeSupervisor();
-    const active = {
-      id: 'active',
-      appPath: '/Applications/Aglit AI.app',
-      mainPort: 49217,
-      remotePort: 49218,
-      pid: 123,
-      status: 'ready',
-      startedAt: Date.now() - 60_000,
-    };
-    const recovery = {
-      id: 'gen-existing-recovery',
-      appPath: '/Applications/Aglit AI.app',
-      mainPort: 49237,
-      remotePort: 49238,
-      pid: 456,
-      status: 'starting',
-      startedAt: Date.now(),
-    };
-    supervisor.state = {
-      activeGenerationId: active.id,
-      updatedAt: Date.now(),
-      sessionPins: {},
-      generations: {
-        [active.id]: active,
-        [recovery.id]: recovery,
-      },
-    };
-    supervisor.children.set(active.id, { kill: jest.fn(), pid: active.pid });
-    supervisor.children.set(recovery.id, { kill: jest.fn(), pid: recovery.pid });
-    supervisor.spawnGeneration = jest.fn();
-
-    await supervisor.recoverActiveGenerationAfterHealthFailure(active, {
-      ok: false,
-      mainOk: false,
-      remoteOk: false,
-      checkedAt: Date.now(),
-      error: 'main or remote health check failed',
-    });
-
-    expect(supervisor.spawnGeneration).not.toHaveBeenCalled();
-    expect(supervisor.state.activeGenerationId).toBe(active.id);
   });
 
   it('caps active generation restarts to avoid a crash loop', async () => {

@@ -1,5 +1,4 @@
 import {
-  hasRenderableWebRtcVideoSample,
   hasWebRtcVideoProgressAdvanced,
   isWebRtcVideoProgressMeasurable,
   type WebRtcVideoProgressSample,
@@ -37,17 +36,5 @@ describe('webRtcMediaProgress', () => {
     expect(isWebRtcVideoProgressMeasurable(sample({ hasAttachedStream: false }))).toBe(false);
     expect(isWebRtcVideoProgressMeasurable(sample({ videoWidth: 0 }))).toBe(false);
     expect(isWebRtcVideoProgressMeasurable(sample({ videoHeight: 0 }))).toBe(false);
-  });
-
-  it('keeps a static decoded frame renderable even when progress counters are flat', () => {
-    const first = sample({ currentTime: 0, decodedFrames: 1, readyState: 4 });
-    const next = sample({ currentTime: 0, decodedFrames: 1, readyState: 4 });
-
-    expect(hasWebRtcVideoProgressAdvanced(first, next)).toBe(false);
-    expect(hasRenderableWebRtcVideoSample(next)).toBe(true);
-  });
-
-  it('does not treat a dimensioned but pre-decode video element as renderable', () => {
-    expect(hasRenderableWebRtcVideoSample(sample({ readyState: 1 }))).toBe(false);
   });
 });

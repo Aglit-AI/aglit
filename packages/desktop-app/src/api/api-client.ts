@@ -627,6 +627,21 @@ class ApiClient {
         }
       }
 
+      if (
+        typeof window !== 'undefined' &&
+        normalizedResolvedPath.includes('/live-streams/desktop/start')
+      ) {
+        console.log('[apiClient] desktop-start request headers', {
+          path: normalizedResolvedPath,
+          pathname: window.location.pathname,
+          search: window.location.search,
+          hasAuthorization: hasHeader(headers, 'authorization'),
+          hasRemoteUserEmail: hasHeader(headers, 'x-aglit-user-email'),
+          hasRemoteSession: hasHeader(headers, 'x-aglit-remote-session'),
+          hasClientInstance: hasHeader(headers, 'x-aglit-client-instance'),
+          headerKeys: Object.keys(headers),
+        });
+      }
       let body: BodyInit | undefined;
 
       if (

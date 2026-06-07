@@ -655,8 +655,16 @@ export function useChatOverlayState({
     }
     const backHandler = BackHandler.addEventListener('hardwareBackPress', () => {
       if (activeChat.surface === 'computer' || activeChat.surface === 'terminal') {
-        closeChatModal();
-        return true;
+        const pairedTarget = activeChat.pairedChatTarget ?? null;
+        if (pairedTarget) {
+          openBuilderChat({
+            ...pairedTarget,
+            surface: 'chat',
+            openLoadingImmediately: false,
+            reloadNonce: pairedTarget.reloadNonce ?? null,
+          });
+          return true;
+        }
       }
       closeChatModal();
       return true;

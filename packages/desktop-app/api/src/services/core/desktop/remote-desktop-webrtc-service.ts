@@ -87,11 +87,8 @@ const splitDelimitedEnvList = (value: string | undefined): string[] =>
         .filter(Boolean)
     : [];
 
-const hasBlockedIceServerPort = (url: string): boolean =>
-  /^(stun|stuns|turn|turns):[^/?#]*:53(?:[/?#]|$)/i.test(url);
-
 const isValidIceServerUrl = (url: string): boolean =>
-  /^(stun|stuns|turn|turns):/i.test(url) && !hasBlockedIceServerPort(url);
+  /^(stun|stuns|turn|turns):/i.test(url);
 
 const normalizeIceUrls = (urls: unknown): string | string[] | null => {
   if (typeof urls === 'string') {
@@ -155,18 +152,12 @@ const parseIceServersJson = (value: string | undefined): RemoteDesktopWebRtcIceS
   try {
     const parsed = JSON.parse(value) as unknown;
     if (!Array.isArray(parsed)) {
-      console.warn(
-        '[RemoteDesktopWebRtcService] Ignoring ICE server JSON because it is not an array'
-      );
+      console.warn('[RemoteDesktopWebRtcService] Ignoring ICE server JSON because it is not an array');
       return null;
     }
-    const normalized = parsed
-      .map(normalizeIceServer)
-      .filter(Boolean) as RemoteDesktopWebRtcIceServer[];
+    const normalized = parsed.map(normalizeIceServer).filter(Boolean) as RemoteDesktopWebRtcIceServer[];
     if (normalized.length === 0) {
-      console.warn(
-        '[RemoteDesktopWebRtcService] Ignoring ICE server JSON because no valid ICE server URLs remained'
-      );
+      console.warn('[RemoteDesktopWebRtcService] Ignoring ICE server JSON because no valid ICE server URLs remained');
       return null;
     }
     return normalized;
@@ -193,7 +184,8 @@ export const getRemoteDesktopWebRtcIceServers = (): RemoteDesktopWebRtcIceServer
     ...splitDelimitedEnvList(process.env.AGLIT_WEBRTC_TURN_URLS),
   ].filter(isValidIceServerUrl);
   const turnUsername =
-    process.env.AGLIT_REMOTE_DESKTOP_WEBRTC_TURN_USERNAME ?? process.env.AGLIT_WEBRTC_TURN_USERNAME;
+    process.env.AGLIT_REMOTE_DESKTOP_WEBRTC_TURN_USERNAME ??
+    process.env.AGLIT_WEBRTC_TURN_USERNAME;
   const turnCredential =
     process.env.AGLIT_REMOTE_DESKTOP_WEBRTC_TURN_CREDENTIAL ??
     process.env.AGLIT_WEBRTC_TURN_CREDENTIAL;
@@ -252,9 +244,7 @@ const fetchCloudflareTurnIceServers = async (): Promise<RemoteDesktopWebRtcIceSe
     }
     const payload = (await response.json().catch(() => null)) as { iceServers?: unknown } | null;
     const iceServers = Array.isArray(payload?.iceServers)
-      ? (payload.iceServers
-          .map(normalizeIceServer)
-          .filter(Boolean) as RemoteDesktopWebRtcIceServer[])
+      ? (payload.iceServers.map(normalizeIceServer).filter(Boolean) as RemoteDesktopWebRtcIceServer[])
       : [];
     return iceServers.length > 0 ? cloneIceServers(iceServers) : null;
   } catch (error) {
@@ -430,12 +420,14 @@ export class RemoteDesktopWebRtcService {
   private readonly storageFilePath: string | null;
   private readonly processStartedAt: number;
   private readonly explicitProcessStartedAt: boolean;
-  private diskSessionCache: {
-    loadedAt: number;
-    mtimeMs: number;
-    size: number;
-    sessions: Map<string, RemoteDesktopWebRtcSession>;
-  } | null = null;
+  private diskSessionCache:
+    | {
+        loadedAt: number;
+        mtimeMs: number;
+        size: number;
+        sessions: Map<string, RemoteDesktopWebRtcSession>;
+      }
+    | null = null;
 
   constructor(options: RemoteDesktopWebRtcServiceOptions = {}) {
     this.explicitProcessStartedAt = options.processStartedAt !== undefined;

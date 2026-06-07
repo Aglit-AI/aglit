@@ -27,9 +27,7 @@ export function createTerminalSessionsRouter(
   // Create a new terminal session
   const createSessionHandler = async (req: Request, res: Response) => {
     try {
-      const { name, command, args, cwd, oneShot, mode, agentId } = req.body;
-      const oneShotMode =
-        oneShot === true || mode === 'oneshot' || mode === 'one-shot' || mode === 'oneShot';
+      const { name, command, args, cwd, oneShot, agentId } = req.body;
 
       if (!command) {
         return res.status(400).json({ error: 'Command is required' });
@@ -38,9 +36,7 @@ export function createTerminalSessionsRouter(
       console.log(`🚀 [TerminalSessionsRouter] Creating terminal session: ${name || 'Unnamed'}`);
       console.log(`📝 [TerminalSessionsRouter] Command: ${command}`);
       console.log(`📁 [TerminalSessionsRouter] Working directory: ${cwd || process.cwd()}`);
-      console.log(
-        `🎯 [TerminalSessionsRouter] One-shot mode: ${oneShotMode ? 'enabled' : 'disabled'}`
-      );
+      console.log(`🎯 [TerminalSessionsRouter] One-shot mode: ${oneShot ? 'enabled' : 'disabled'}`);
 
       // Generate unique session ID
       const sessionId = deps.terminalService.generateSessionId();
@@ -78,8 +74,6 @@ export function createTerminalSessionsRouter(
           AGLIT_CLI_MODE: 'enhance',
           AGLIT_SESSION_ID: sessionId,
         },
-        skipInteractivePty: oneShotMode,
-        closeOnCommandComplete: oneShotMode,
       };
 
       const resolvedAgentId =

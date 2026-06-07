@@ -544,11 +544,6 @@ export class ChatHistoryService {
     byAgentLightweight: new Map(),
   };
   private static readonly SESSION_CACHE_TTL_MS = 15000; // 15 second cache
-  private spawnedSubsessionChildSessionIdsCache: {
-    key: string;
-    data: Set<string>;
-    timestamp: number;
-  } | null = null;
 
   // Conversation summary cache - stores lightweight summaries keyed by sessionId
   // Cache is invalidated when file mtime changes
@@ -920,29 +915,15 @@ export class ChatHistoryService {
     includeHidden: boolean,
     metadataSource?: RecentSessionMetadata[]
   ): Promise<Set<string>> {
+    const childSessionIds = new Set<string>();
+    const visitedSessionPaths = new Set<string>();
     const allMetadata =
       metadataSource ??
       (await this.scanAllSessions(undefined, includeHidden, {
         lightweight: true,
       }));
-    const cacheKey = this.buildSpawnedSubsessionChildSessionIdsCacheKey(includeHidden, allMetadata);
-    const now = Date.now();
-    const cached = this.spawnedSubsessionChildSessionIdsCache;
-    if (
-      cached &&
-      cached.key === cacheKey &&
-      now - cached.timestamp < ChatHistoryService.SESSION_CACHE_TTL_MS
-    ) {
-      return new Set(cached.data);
-    }
-
-    const childSessionIds = new Set<string>();
-    const visitedSessionPaths = new Set<string>();
 
     for (const metadata of allMetadata) {
-      if (!metadata.hasConversationLog) {
-        continue;
-      }
       if (visitedSessionPaths.has(metadata.sessionPath)) {
         continue;
       }
@@ -974,31 +955,7 @@ export class ChatHistoryService {
       }
     }
 
-    this.spawnedSubsessionChildSessionIdsCache = {
-      key: cacheKey,
-      data: new Set(childSessionIds),
-      timestamp: now,
-    };
-
     return childSessionIds;
-  }
-
-  private buildSpawnedSubsessionChildSessionIdsCacheKey(
-    includeHidden: boolean,
-    metadataSource: RecentSessionMetadata[]
-  ): string {
-    const sessionFingerprints = metadataSource
-      .map(metadata =>
-        [
-          metadata.sessionPath,
-          metadata.agentId,
-          metadata.sessionId,
-          metadata.lastActivity.getTime(),
-          metadata.hasConversationLog ? '1' : '0',
-        ].join('|')
-      )
-      .sort();
-    return JSON.stringify({ includeHidden, sessions: sessionFingerprints });
   }
 
   private isSpawnedSubsessionMetadataGroup(
@@ -4771,7 +4728,6 @@ ${toolsList}
     this.sessionMetadataCache.allAgentsLightweight = null;
     this.sessionMetadataCache.byAgent.clear();
     this.sessionMetadataCache.byAgentLightweight.clear();
-    this.spawnedSubsessionChildSessionIdsCache = null;
     this.conversationSummaryCache.clear();
     this.conversationCache.clear();
     verboseLog('🧹 [SessionHistoryService] Cache cleared');

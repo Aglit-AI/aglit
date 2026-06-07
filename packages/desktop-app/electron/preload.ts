@@ -118,7 +118,85 @@ const getDesktopCaptureSourceForStream = async (
   )) as DesktopCaptureSourceResult;
 };
 
+const interceptRemoteDesktopWebRtcApiRequest = async (
+  channel: string,
+  data: unknown
+): Promise<unknown | null> => {
+  if (channel !== 'api' || !data || typeof data !== 'object') {
+    return null;
+  }
+
+  const request = data as {
+    method?: string;
+    path?: string;
+    body?: Record<string, unknown> | null;
+  };
+  const method = typeof request.method === 'string' ? request.method.toUpperCase() : '';
+  const path = typeof request.path === 'string' ? request.path : '';
+  if (!method || !path) {
+    return null;
+  }
+
+  if (method === 'GET' && path.startsWith('/chats/remote-desktop/webrtc/sessions?')) {
+    const parsed = new URL(path, 'http://localhost');
+    const since = Number.parseInt(parsed.searchParams.get('since') || '0', 10);
+    return await ipcRenderer.invoke('remote-desktop:webrtc-list-pending-sessions', {
+      since: Number.isFinite(since) ? since : 0,
+    });
+  }
+
+  const eventsMatch = path.match(
+    /^\/chats\/[^/]+\/remote-desktop\/webrtc\/sessions\/([^/?]+)\/events\?(.*)$/i
+  );
+  if (method === 'GET' && eventsMatch?.[1] && eventsMatch[2]) {
+    const parsed = new URL(`http://localhost${path}`);
+    if (parsed.searchParams.get('role') === 'host') {
+      const since = Number.parseInt(parsed.searchParams.get('since') || '0', 10);
+      return await ipcRenderer.invoke('remote-desktop:webrtc-get-host-events', {
+        sessionId: decodeURIComponent(eventsMatch[1]),
+        since: Number.isFinite(since) ? since : 0,
+      });
+    }
+  }
+
+  const answerMatch = path.match(
+    /^\/chats\/[^/]+\/remote-desktop\/webrtc\/sessions\/([^/?]+)\/answer$/i
+  );
+  if (
+    method === 'POST' &&
+    answerMatch?.[1] &&
+    request.body &&
+    request.body.from === 'host' &&
+    typeof request.body.sdp === 'string'
+  ) {
+    return await ipcRenderer.invoke('remote-desktop:webrtc-set-host-answer', {
+      sessionId: decodeURIComponent(answerMatch[1]),
+      sdp: request.body.sdp,
+    });
+  }
+
+  const iceMatch = path.match(/^\/chats\/[^/]+\/remote-desktop\/webrtc\/sessions\/([^/?]+)\/ice$/i);
+  if (
+    method === 'POST' &&
+    iceMatch?.[1] &&
+    request.body &&
+    request.body.from === 'host' &&
+    request.body.candidate != null
+  ) {
+    return await ipcRenderer.invoke('remote-desktop:webrtc-add-host-ice-candidate', {
+      sessionId: decodeURIComponent(iceMatch[1]),
+      candidate: request.body.candidate,
+    });
+  }
+
+  return null;
+};
+
 const invokeElectronApi = async (channel: string, data: any): Promise<unknown> => {
+  const intercepted = await interceptRemoteDesktopWebRtcApiRequest(channel, data);
+  if (intercepted !== null) {
+    return intercepted;
+  }
   return await ipcRenderer.invoke(channel, data);
 };
 

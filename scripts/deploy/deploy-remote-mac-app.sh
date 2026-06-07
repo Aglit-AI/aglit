@@ -174,6 +174,11 @@ remove_physical_host_app_copies() {
     return 0
   fi
 
+  if pgrep -f '[t]art-guest-agent' >/dev/null 2>&1; then
+    echo "Skipping physical host app cleanup because this deploy command is running inside a Tart guest."
+    return 0
+  fi
+
   process_match_pattern() {
     local pattern="$1"
     if [[ "$pattern" == /* ]]; then
@@ -181,80 +186,6 @@ remove_physical_host_app_copies() {
     else
       printf "%s" "$pattern"
     fi
-  }
-
-  app_bundle_for_executable() {
-    local executable_path="$1"
-    case "$executable_path" in
-      *.app/*)
-        printf "%s.app" "${executable_path%%.app/*}"
-        ;;
-      *)
-        return 1
-        ;;
-    esac
-  }
-
-  canonical_compare_path() {
-    local candidate="$1"
-    if [[ -z "$candidate" ]]; then
-      return 1
-    fi
-    python3 - "$candidate" <<'PY'
-import os
-import sys
-
-path = os.path.abspath(sys.argv[1])
-try:
-    print(os.path.realpath(path))
-except Exception:
-    print(path)
-PY
-  }
-
-  paths_match() {
-    local left="$1"
-    local right="$2"
-    local normalized_left normalized_right
-    normalized_left="$(canonical_compare_path "$left" 2>/dev/null || true)"
-    normalized_right="$(canonical_compare_path "$right" 2>/dev/null || true)"
-    [[ -n "$normalized_left" && -n "$normalized_right" && "$normalized_left" == "$normalized_right" ]]
-  }
-
-  active_launch_agent_app=""
-  local launch_agent_plist="$HOME/Library/LaunchAgents/ai.aglit.desktop.managed.plist"
-  if [[ -f "$launch_agent_plist" ]]; then
-    active_launch_agent_program="$(/usr/libexec/PlistBuddy -c 'Print :ProgramArguments:0' "$launch_agent_plist" 2>/dev/null || true)"
-    active_launch_agent_app="$(app_bundle_for_executable "$active_launch_agent_program" 2>/dev/null || true)"
-  fi
-
-  loaded_launch_agent_app=""
-  loaded_launch_agent_program="$(
-    launchctl print "gui/$(id -u)/ai.aglit.desktop.managed" 2>/dev/null |
-      awk -F' = ' '/^[[:space:]]*program = / { print $2; exit }' || true
-  )"
-  loaded_launch_agent_app="$(app_bundle_for_executable "$loaded_launch_agent_program" 2>/dev/null || true)"
-
-  running_aglit_apps="$(
-    ps -axo command= |
-      sed -n 's#.*\\(/.*Aglit AI\\.app/Contents/MacOS/Aglit AI\\).*#\\1#p' |
-      while IFS= read -r executable_path; do
-        app_bundle_for_executable "$executable_path" 2>/dev/null || true
-      done |
-      sort -u
-  )"
-
-  current_process_app="$(app_bundle_for_executable "$(readlink /proc/$$/path 2>/dev/null || printf '')" 2>/dev/null || true)"
-
-  is_protected_app_path() {
-    local candidate="$1"
-    [[ -n "$active_launch_agent_app" ]] && paths_match "$active_launch_agent_app" "$candidate" && return 0
-    [[ -n "$loaded_launch_agent_app" ]] && paths_match "$loaded_launch_agent_app" "$candidate" && return 0
-    [[ -n "$current_process_app" ]] && paths_match "$current_process_app" "$candidate" && return 0
-    while IFS= read -r running_app; do
-      [[ -n "$running_app" ]] && paths_match "$running_app" "$candidate" && return 0
-    done <<<"$running_aglit_apps"
-    return 1
   }
 
   local home_app="$HOME/Applications/Aglit AI.app"
@@ -265,27 +196,22 @@ PY
   fi
 
   echo "Ensuring physical host does not have a runnable Aglit AI install..."
+  pkill -f "$(process_match_pattern "/Applications/Aglit AI.app/Contents/MacOS/Aglit AI")" >/dev/null 2>&1 || true
+  pkill -f "$(process_match_pattern "$home_app/Contents/MacOS/Aglit AI")" >/dev/null 2>&1 || true
   pkill -f "$(process_match_pattern "$SOURCE_APP/Contents/MacOS/Aglit AI")" >/dev/null 2>&1 || true
+  pkill -f "$(process_match_pattern "/Applications/Aglit AI.app/Contents/Resources/app.asar.unpacked/node_modules/cloudflared")" >/dev/null 2>&1 || true
+  pkill -f "$(process_match_pattern "$home_app/Contents/Resources/app.asar.unpacked/node_modules/cloudflared")" >/dev/null 2>&1 || true
   pkill -f "$(process_match_pattern "$SOURCE_APP/Contents/Resources/app.asar.unpacked/node_modules/cloudflared")" >/dev/null 2>&1 || true
   pkill -f "$(process_match_pattern "$SOURCE_APP/Contents/Resources/app/node_modules/cloudflared")" >/dev/null 2>&1 || true
 
-  local app_path
-  for app_path in "/Applications/Aglit AI.app" "$home_app"; do
-    if is_protected_app_path "$app_path"; then
-      echo "Skipping cleanup for $app_path because it is required by the active runtime."
-      continue
-    fi
-    pkill -f "$(process_match_pattern "$app_path/Contents/MacOS/Aglit AI")" >/dev/null 2>&1 || true
-    pkill -f "$(process_match_pattern "$app_path/Contents/Resources/app.asar.unpacked/node_modules/cloudflared")" >/dev/null 2>&1 || true
-    rm -rf "$app_path"
-  done
+  launchctl bootout "gui/$(id -u)/ai.aglit.desktop.managed" >/dev/null 2>&1 || true
+  rm -f "$HOME/Library/LaunchAgents/ai.aglit.desktop.managed.plist"
+  rm -rf "/Applications/Aglit AI.app" "$home_app"
 
   if pgrep -f "$(process_match_pattern "/Applications/Aglit AI.app/Contents/MacOS/Aglit AI")" >/dev/null 2>&1 ||
     pgrep -f "$(process_match_pattern "$home_app/Contents/MacOS/Aglit AI")" >/dev/null 2>&1; then
-    if ! is_protected_app_path "/Applications/Aglit AI.app" && ! is_protected_app_path "$home_app"; then
-      echo "Physical host Aglit AI process is still running after cleanup; aborting managed rollout." >&2
-      exit 1
-    fi
+    echo "Physical host Aglit AI process is still running after cleanup; aborting managed rollout." >&2
+    exit 1
   fi
 }
 
@@ -1203,7 +1129,6 @@ payload = {
         'AGLIT_MANAGED_DEVICE': '1',
         'AGLIT_MANAGED_START_HIDDEN': '1',
         'AGLIT_DISABLE_BACKGROUND_THROTTLING': '0',
-        'AGLIT_MANAGED_KEEP_RENDERER_HOT_WHEN_HIDDEN': '0',
         'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
         'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
         'AGLIT_SDK_XPC_ONLY': '0',
@@ -1898,147 +1823,26 @@ def supervisor_status(vm_name, remote_port):
     script = r'''
 import json
 import sys
-import time
-import urllib.error
 import urllib.request
 
 remote_port = int(sys.argv[1])
-last_error = None
-for attempt in range(1, 6):
-    try:
-        req = urllib.request.Request(f"http://127.0.0.1:{remote_port}/__aglit/deploy/status")
-        with urllib.request.urlopen(req, timeout=5) as response:
-            body = response.read().decode()
-            if response.status != 200:
-                raise RuntimeError(f"status={response.status} body={body[:200]!r}")
-            print(body)
-            raise SystemExit(0)
-    except Exception as exc:
-        last_error = exc
-        if attempt < 5:
-            time.sleep(min(0.5 * attempt, 2.0))
-raise RuntimeError(f"deploy supervisor status probe failed after retries: {last_error}")
+req = urllib.request.Request(f"http://127.0.0.1:{remote_port}/__aglit/deploy/status")
+with urllib.request.urlopen(req, timeout=5) as response:
+    body = response.read().decode()
+    if response.status != 200:
+        raise RuntimeError(f"status={response.status} body={body[:200]!r}")
+    print(body)
 '''.encode('utf-8')
     try:
-        result = tart_python(vm_name, [str(remote_port)], script, timeout=40)
+        result = tart_python(vm_name, [str(remote_port)], script, timeout=10)
         return json.loads(result.stdout.decode('utf-8'))
     except Exception as exc:
         print(f'supervisor status probe failed for {vm_name} on port {remote_port}: {exc}', file=sys.stderr)
         return None
 
-def supervisor_available(status):
+def supervisor_available(vm_name, remote_port):
+    status = supervisor_status(vm_name, remote_port)
     return bool(status and status.get('success') and status.get('supervisor'))
-
-def cleanup_stopped_supervised_generation_processes(vm_name, remote_port):
-    script = r'''
-import json
-import os
-import signal
-import sys
-import time
-import urllib.request
-
-remote_port = int(sys.argv[1])
-with urllib.request.urlopen(
-    f"http://127.0.0.1:{remote_port}/__aglit/deploy/status",
-    timeout=5,
-) as response:
-    status = json.loads(response.read().decode())
-
-supervisor = status.get("supervisor") if isinstance(status, dict) else {}
-active_id = supervisor.get("activeGenerationId")
-generations = supervisor.get("generations") if isinstance(supervisor.get("generations"), dict) else {}
-stale_pids = []
-for generation_id, generation in generations.items():
-    if generation_id == active_id or not isinstance(generation, dict):
-        continue
-    if generation.get("status") not in ("stopped", "failed"):
-        continue
-    pid = generation.get("pid")
-    if isinstance(pid, int) and pid > 0:
-        stale_pids.append(pid)
-
-def pid_alive(pid):
-    try:
-        os.kill(pid, 0)
-        return True
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-
-for pid in stale_pids:
-    try:
-        os.kill(pid, signal.SIGTERM)
-    except ProcessLookupError:
-        pass
-deadline = time.time() + 2
-while time.time() < deadline and any(pid_alive(pid) for pid in stale_pids):
-    time.sleep(0.1)
-for pid in stale_pids:
-    if not pid_alive(pid):
-        continue
-    try:
-        os.kill(pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
-print(json.dumps({"cleanedPids": stale_pids}))
-'''.encode('utf-8')
-    try:
-        result = tart_python(vm_name, [str(remote_port)], script, timeout=30)
-        output = result.stdout.decode('utf-8').strip()
-        if output:
-            print(f'cleaned stopped supervised generation processes: {output}')
-    except Exception as exc:
-        print(
-            f'warning: failed to clean stopped supervised generation processes for {vm_name}: {exc}',
-            file=sys.stderr,
-        )
-
-def refresh_guest_managed_launch_agent_if_idle(vm_name, expected_app_path, remote_port):
-    script = f'''
-set -e
-label="ai.aglit.desktop.managed"
-uid="$(id -u)"
-plist="$HOME/Library/LaunchAgents/$label.plist"
-expected_executable={q(os.path.join(expected_app_path, 'Contents', 'MacOS', 'Aglit AI'))}
-current_executable="$(launchctl print "gui/$uid/$label" 2>/dev/null | awk -F' = ' '/program = / {{ print $2; exit }}' || true)"
-if [ "$current_executable" = "$expected_executable" ]; then
-  echo "managed LaunchAgent already points at $expected_executable"
-  exit 0
-fi
-drain_json="$(curl -fsS {q(f'http://127.0.0.1:{remote_port}/__aglit/runtime/drain-status')} 2>/dev/null || true)"
-active_total="$(DRAIN_JSON="$drain_json" python3 -c 'import json, os; payload = os.environ.get("DRAIN_JSON") or "{{}}"; data = json.loads(payload) if payload else {{}}; print(sum(value for key in ("activeProviderInvocations", "activeTerminalSessions", "activeWebRtcSessions") for value in [data.get(key, 0)] if isinstance(value, int)))')"
-if [ "$active_total" != "0" ]; then
-  echo "managed LaunchAgent still points at ${{current_executable:-unknown}}; deferring reload because $active_total runtime session(s) are active"
-  exit 0
-fi
-echo "reloading managed LaunchAgent from ${{current_executable:-unloaded}} to $expected_executable"
-launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || launchctl unload -w "$plist" >/dev/null 2>&1 || true
-deadline=$((SECONDS + 30))
-while launchctl print "gui/$uid/$label" >/dev/null 2>&1 && [ "$SECONDS" -lt "$deadline" ]; do
-  sleep 1
-done
-launchctl load -w "$plist" >/dev/null 2>&1 || launchctl bootstrap "gui/$uid" "$plist" >/dev/null 2>&1
-deadline=$((SECONDS + 60))
-while [ "$SECONDS" -lt "$deadline" ]; do
-  loaded_executable="$(launchctl print "gui/$uid/$label" 2>/dev/null | awk -F' = ' '/program = / {{ print $2; exit }}' || true)"
-  if [ "$loaded_executable" = "$expected_executable" ]; then
-    exit 0
-  fi
-  sleep 1
-done
-echo "managed LaunchAgent did not load expected executable $expected_executable" >&2
-launchctl print "gui/$uid/$label" >&2 || true
-exit 1
-'''
-    try:
-        tart_shell(vm_name, script, timeout=120)
-    except Exception as exc:
-        print(
-            f'warning: failed to refresh managed LaunchAgent for {vm_name}: {exc}',
-            file=sys.stderr,
-        )
 
 def promote_supervised_generation(vm_name, app_path, remote_port, generation_id):
     script = r'''
@@ -2305,15 +2109,7 @@ pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI" >/dev/null
         timeout=75,
     )
 
-def install_guest_managed_launch_agent(
-    vm_name,
-    app_path,
-    device_id,
-    device_name,
-    email_task_triggers_enabled,
-    managed_workspace_ids,
-    restart_launch_agent=True,
-):
+def install_guest_managed_launch_agent(vm_name, app_path, device_id, device_name, email_task_triggers_enabled, managed_workspace_ids):
     label = 'ai.aglit.desktop.managed'
     managed_workspace_ids_csv = ','.join(
         str(workspace_id).strip()
@@ -2364,7 +2160,6 @@ payload = {{
         'AGLIT_MANAGED_DEVICE': '1',
         'AGLIT_MANAGED_START_HIDDEN': '1',
         'AGLIT_DISABLE_BACKGROUND_THROTTLING': '0',
-        'AGLIT_MANAGED_KEEP_RENDERER_HOT_WHEN_HIDDEN': '0',
         'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
         'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
         'AGLIT_SDK_XPC_ONLY': '0',
@@ -2583,11 +2378,7 @@ test -f "$plist_path"
 	  done
 	}}
 	verify_screen_capture_helper_trust
-	restart_launch_agent={q('1' if restart_launch_agent else '0')}
-	if [ "$restart_launch_agent" != "1" ]; then
-	  exit 0
-	fi
-	for key in \
+for key in \
   SERVER_PORT \
   REMOTE_ACCESS_SERVER_PORT \
   REMOTE_CHAT_PORT \
@@ -2627,8 +2418,7 @@ pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI" >/dev/null
 ''',
         timeout=40,
     )
-    if restart_launch_agent:
-        assert_guest_managed_launch_agent(vm_name)
+    assert_guest_managed_launch_agent(vm_name)
 
 def stop_guest_processes(vm_name, path_hint=None):
     commands = []
@@ -2837,51 +2627,29 @@ mkdir -p {q(stage_dir)}
                     )
 
                 supervisor_state = supervisor_status(vm_name, supervisor_port)
-                if supervisor_available(supervisor_state):
+                if supervisor_state and supervisor_available(vm_name, supervisor_port):
                     generation_id = re.sub(r'[^A-Za-z0-9._-]+', '-', f'{deploy_id}-{slug}')
-                    print(f'promoting staged app through runtime supervisor generation {generation_id}')
+                    print(f'installing staged app at canonical path for supervised generation {generation_id}')
                     supervised_promote_attempted = True
-                    promotion_result = promote_supervised_generation(
+                    supervised_canonical_replaced = True
+                    install_staged_app_for_supervised_promotion(
                         vm_name,
                         stage_app,
-                        supervisor_port,
-                        generation_id,
+                        target_app,
+                        backup_app,
                     )
-                    promoted_generation = (
-                        promotion_result.get('generation')
-                        if isinstance(promotion_result, dict)
-                        else None
-                    )
-                    promoted_app_path = (
-                        promoted_generation.get('appPath')
-                        if isinstance(promoted_generation, dict)
-                        and isinstance(promoted_generation.get('appPath'), str)
-                        and promoted_generation.get('appPath').strip()
-                        else stage_app
-                    )
-                    install_guest_managed_launch_agent(
-                        vm_name,
-                        promoted_app_path,
-                        device_id,
-                        device_name,
-                        email_task_triggers_enabled,
-                        guest.get('managedWorkspaceIds') or [],
-                        restart_launch_agent=False,
-                    )
+                    print(f'promoting canonical app through runtime supervisor generation {generation_id}')
+                    promote_supervised_generation(vm_name, target_app, supervisor_port, generation_id)
+                    finalize_supervised_canonical_app(vm_name, stage_dir, backup_app)
+                    supervised_canonical_replaced = False
                     tart_shell(
                         vm_name,
                         f'''
 set -e
 mkdir -p {q(deploy_root)}/current
-printf '%s\\n' {q(promoted_app_path)} > {q(os.path.join(deploy_root, 'current', f'{slug}.app-path'))}
+printf '%s\\n' {q(target_app)} > {q(os.path.join(deploy_root, 'current', f'{slug}.app-path'))}
 ''',
                         timeout=20,
-                    )
-                    cleanup_stopped_supervised_generation_processes(vm_name, supervisor_port)
-                    refresh_guest_managed_launch_agent_if_idle(
-                        vm_name,
-                        promoted_app_path,
-                        supervisor_port,
                     )
                 else:
                     if not allow_unsupervised_cutover:
@@ -3404,7 +3172,6 @@ payload = {
         'AGLIT_MANAGED_DEVICE': '1',
         'AGLIT_MANAGED_START_HIDDEN': '1',
         'AGLIT_DISABLE_BACKGROUND_THROTTLING': '0',
-        'AGLIT_MANAGED_KEEP_RENDERER_HOT_WHEN_HIDDEN': '0',
         'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
         'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
         'AGLIT_SDK_XPC_ONLY': '0',
@@ -4084,147 +3851,26 @@ def supervisor_status(vm_name, remote_port):
     script = r'''
 import json
 import sys
-import time
-import urllib.error
 import urllib.request
 
 remote_port = int(sys.argv[1])
-last_error = None
-for attempt in range(1, 6):
-    try:
-        req = urllib.request.Request(f"http://127.0.0.1:{remote_port}/__aglit/deploy/status")
-        with urllib.request.urlopen(req, timeout=5) as response:
-            body = response.read().decode()
-            if response.status != 200:
-                raise RuntimeError(f"status={response.status} body={body[:200]!r}")
-            print(body)
-            raise SystemExit(0)
-    except Exception as exc:
-        last_error = exc
-        if attempt < 5:
-            time.sleep(min(0.5 * attempt, 2.0))
-raise RuntimeError(f"deploy supervisor status probe failed after retries: {last_error}")
+req = urllib.request.Request(f"http://127.0.0.1:{remote_port}/__aglit/deploy/status")
+with urllib.request.urlopen(req, timeout=5) as response:
+    body = response.read().decode()
+    if response.status != 200:
+        raise RuntimeError(f"status={response.status} body={body[:200]!r}")
+    print(body)
 '''.encode('utf-8')
     try:
-        result = tart_python(vm_name, [str(remote_port)], script, timeout=40)
+        result = tart_python(vm_name, [str(remote_port)], script, timeout=10)
         return json.loads(result.stdout.decode('utf-8'))
     except Exception as exc:
         print(f'supervisor status probe failed for {vm_name} on port {remote_port}: {exc}', file=sys.stderr)
         return None
 
-def supervisor_available(status):
+def supervisor_available(vm_name, remote_port):
+    status = supervisor_status(vm_name, remote_port)
     return bool(status and status.get('success') and status.get('supervisor'))
-
-def cleanup_stopped_supervised_generation_processes(vm_name, remote_port):
-    script = r'''
-import json
-import os
-import signal
-import sys
-import time
-import urllib.request
-
-remote_port = int(sys.argv[1])
-with urllib.request.urlopen(
-    f"http://127.0.0.1:{remote_port}/__aglit/deploy/status",
-    timeout=5,
-) as response:
-    status = json.loads(response.read().decode())
-
-supervisor = status.get("supervisor") if isinstance(status, dict) else {}
-active_id = supervisor.get("activeGenerationId")
-generations = supervisor.get("generations") if isinstance(supervisor.get("generations"), dict) else {}
-stale_pids = []
-for generation_id, generation in generations.items():
-    if generation_id == active_id or not isinstance(generation, dict):
-        continue
-    if generation.get("status") not in ("stopped", "failed"):
-        continue
-    pid = generation.get("pid")
-    if isinstance(pid, int) and pid > 0:
-        stale_pids.append(pid)
-
-def pid_alive(pid):
-    try:
-        os.kill(pid, 0)
-        return True
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-
-for pid in stale_pids:
-    try:
-        os.kill(pid, signal.SIGTERM)
-    except ProcessLookupError:
-        pass
-deadline = time.time() + 2
-while time.time() < deadline and any(pid_alive(pid) for pid in stale_pids):
-    time.sleep(0.1)
-for pid in stale_pids:
-    if not pid_alive(pid):
-        continue
-    try:
-        os.kill(pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
-print(json.dumps({"cleanedPids": stale_pids}))
-'''.encode('utf-8')
-    try:
-        result = tart_python(vm_name, [str(remote_port)], script, timeout=30)
-        output = result.stdout.decode('utf-8').strip()
-        if output:
-            print(f'cleaned stopped supervised generation processes: {output}')
-    except Exception as exc:
-        print(
-            f'warning: failed to clean stopped supervised generation processes for {vm_name}: {exc}',
-            file=sys.stderr,
-        )
-
-def refresh_guest_managed_launch_agent_if_idle(vm_name, expected_app_path, remote_port):
-    script = f'''
-set -e
-label="ai.aglit.desktop.managed"
-uid="$(id -u)"
-plist="$HOME/Library/LaunchAgents/$label.plist"
-expected_executable={q(os.path.join(expected_app_path, 'Contents', 'MacOS', 'Aglit AI'))}
-current_executable="$(launchctl print "gui/$uid/$label" 2>/dev/null | awk -F' = ' '/program = / {{ print $2; exit }}' || true)"
-if [ "$current_executable" = "$expected_executable" ]; then
-  echo "managed LaunchAgent already points at $expected_executable"
-  exit 0
-fi
-drain_json="$(curl -fsS {q(f'http://127.0.0.1:{remote_port}/__aglit/runtime/drain-status')} 2>/dev/null || true)"
-active_total="$(DRAIN_JSON="$drain_json" python3 -c 'import json, os; payload = os.environ.get("DRAIN_JSON") or "{{}}"; data = json.loads(payload) if payload else {{}}; print(sum(value for key in ("activeProviderInvocations", "activeTerminalSessions", "activeWebRtcSessions") for value in [data.get(key, 0)] if isinstance(value, int)))')"
-if [ "$active_total" != "0" ]; then
-  echo "managed LaunchAgent still points at ${{current_executable:-unknown}}; deferring reload because $active_total runtime session(s) are active"
-  exit 0
-fi
-echo "reloading managed LaunchAgent from ${{current_executable:-unloaded}} to $expected_executable"
-launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || launchctl unload -w "$plist" >/dev/null 2>&1 || true
-deadline=$((SECONDS + 30))
-while launchctl print "gui/$uid/$label" >/dev/null 2>&1 && [ "$SECONDS" -lt "$deadline" ]; do
-  sleep 1
-done
-launchctl load -w "$plist" >/dev/null 2>&1 || launchctl bootstrap "gui/$uid" "$plist" >/dev/null 2>&1
-deadline=$((SECONDS + 60))
-while [ "$SECONDS" -lt "$deadline" ]; do
-  loaded_executable="$(launchctl print "gui/$uid/$label" 2>/dev/null | awk -F' = ' '/program = / {{ print $2; exit }}' || true)"
-  if [ "$loaded_executable" = "$expected_executable" ]; then
-    exit 0
-  fi
-  sleep 1
-done
-echo "managed LaunchAgent did not load expected executable $expected_executable" >&2
-launchctl print "gui/$uid/$label" >&2 || true
-exit 1
-'''
-    try:
-        tart_shell(vm_name, script, timeout=120)
-    except Exception as exc:
-        print(
-            f'warning: failed to refresh managed LaunchAgent for {vm_name}: {exc}',
-            file=sys.stderr,
-        )
 
 def promote_supervised_generation(vm_name, app_path, remote_port, generation_id):
     script = r'''
@@ -4478,15 +4124,7 @@ pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI" >/dev/null
         timeout=75,
     )
 
-def install_guest_managed_launch_agent(
-    vm_name,
-    app_path,
-    device_id,
-    device_name,
-    email_task_triggers_enabled,
-    managed_workspace_ids,
-    restart_launch_agent=True,
-):
+def install_guest_managed_launch_agent(vm_name, app_path, device_id, device_name, email_task_triggers_enabled, managed_workspace_ids):
     label = 'ai.aglit.desktop.managed'
     managed_workspace_ids_csv = ','.join(
         str(workspace_id).strip()
@@ -4502,7 +4140,7 @@ label={q(label)}
 plist_path="$HOME/Library/LaunchAgents/$label.plist"
 log_dir="$HOME/Library/Logs/Aglit AI"
 mkdir -p "$(dirname "$plist_path")" "$log_dir"
-	AGLIT_MANAGED_APP_PATH={q(app_path)} AGLIT_MANAGED_DEVICE_ID={q(device_id)} AGLIT_MANAGED_DEVICE_NAME={q(device_name)} AGLIT_EMAIL_TASK_TRIGGERS_ENABLED={q('1' if email_task_triggers_enabled else '0')} AGLIT_MANAGED_WORKSPACE_IDS={q(managed_workspace_ids_csv)} AGLIT_CLOUDFLARE_TURN_KEY_ID={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_ID', ''))} AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN', ''))} AGLIT_CLOUDFLARE_TURN_TTL_SECONDS={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', ''))} AGLIT_PROXY_DUMMY_TOKEN={q(os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'))} AGLIT_LOCAL_MODEL_PROXY_BASE_URL={q(os.environ.get('AGLIT_LOCAL_MODEL_PROXY_BASE_URL', 'http://127.0.0.1:49281/v1'))} AGLIT_MANAGED_PLIST_PATH="$plist_path" python3 - <<'AGLIT_MANAGED_PLIST_PY'
+AGLIT_MANAGED_APP_PATH={q(app_path)} AGLIT_MANAGED_DEVICE_ID={q(device_id)} AGLIT_MANAGED_DEVICE_NAME={q(device_name)} AGLIT_EMAIL_TASK_TRIGGERS_ENABLED={q('1' if email_task_triggers_enabled else '0')} AGLIT_MANAGED_WORKSPACE_IDS={q(managed_workspace_ids_csv)} AGLIT_CLOUDFLARE_TURN_KEY_ID={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_ID', ''))} AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN', ''))} AGLIT_CLOUDFLARE_TURN_TTL_SECONDS={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', ''))} AGLIT_PROXY_DUMMY_TOKEN={q(os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'))} AGLIT_LOCAL_MODEL_PROXY_BASE_URL={q(os.environ.get('AGLIT_LOCAL_MODEL_PROXY_BASE_URL', 'http://127.0.0.1:49281/v1'))} AGLIT_MANAGED_PLIST_PATH="$plist_path" python3 - <<'AGLIT_MANAGED_PLIST_PY'
 import os
 import plistlib
 
@@ -4537,7 +4175,6 @@ payload = {{
         'AGLIT_MANAGED_DEVICE': '1',
         'AGLIT_MANAGED_START_HIDDEN': '1',
         'AGLIT_DISABLE_BACKGROUND_THROTTLING': '0',
-        'AGLIT_MANAGED_KEEP_RENDERER_HOT_WHEN_HIDDEN': '0',
         'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
         'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
         'AGLIT_SDK_XPC_ONLY': '0',
@@ -4756,11 +4393,7 @@ managed_app_path={q(app_path)}
 	  done
 	}}
 	verify_screen_capture_helper_trust
-	restart_launch_agent={q('1' if restart_launch_agent else '0')}
-	if [ "$restart_launch_agent" != "1" ]; then
-	  exit 0
-	fi
-	for key in \
+for key in \
   SERVER_PORT \
   REMOTE_ACCESS_SERVER_PORT \
   REMOTE_CHAT_PORT \
@@ -4800,8 +4433,7 @@ pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI" >/dev/null
 ''',
         timeout=40,
     )
-    if restart_launch_agent:
-        assert_guest_managed_launch_agent(vm_name)
+    assert_guest_managed_launch_agent(vm_name)
 
 def stop_guest_processes(vm_name, path_hint=None):
     commands = []
@@ -5010,51 +4642,29 @@ mkdir -p {q(stage_dir)}
                     )
 
                 supervisor_state = supervisor_status(vm_name, supervisor_port)
-                if supervisor_available(supervisor_state):
+                if supervisor_state and supervisor_available(vm_name, supervisor_port):
                     generation_id = re.sub(r'[^A-Za-z0-9._-]+', '-', f'{deploy_id}-{slug}')
-                    print(f'promoting staged app through runtime supervisor generation {generation_id}')
+                    print(f'installing staged app at canonical path for supervised generation {generation_id}')
                     supervised_promote_attempted = True
-                    promotion_result = promote_supervised_generation(
+                    supervised_canonical_replaced = True
+                    install_staged_app_for_supervised_promotion(
                         vm_name,
                         stage_app,
-                        supervisor_port,
-                        generation_id,
+                        target_app,
+                        backup_app,
                     )
-                    promoted_generation = (
-                        promotion_result.get('generation')
-                        if isinstance(promotion_result, dict)
-                        else None
-                    )
-                    promoted_app_path = (
-                        promoted_generation.get('appPath')
-                        if isinstance(promoted_generation, dict)
-                        and isinstance(promoted_generation.get('appPath'), str)
-                        and promoted_generation.get('appPath').strip()
-                        else stage_app
-                    )
-                    install_guest_managed_launch_agent(
-                        vm_name,
-                        promoted_app_path,
-                        device_id,
-                        device_name,
-                        email_task_triggers_enabled,
-                        guest.get('managedWorkspaceIds') or [],
-                        restart_launch_agent=False,
-                    )
+                    print(f'promoting canonical app through runtime supervisor generation {generation_id}')
+                    promote_supervised_generation(vm_name, target_app, supervisor_port, generation_id)
+                    finalize_supervised_canonical_app(vm_name, stage_dir, backup_app)
+                    supervised_canonical_replaced = False
                     tart_shell(
                         vm_name,
                         f'''
 set -e
 mkdir -p {q(deploy_root)}/current
-printf '%s\\n' {q(promoted_app_path)} > {q(os.path.join(deploy_root, 'current', f'{slug}.app-path'))}
+printf '%s\\n' {q(target_app)} > {q(os.path.join(deploy_root, 'current', f'{slug}.app-path'))}
 ''',
                         timeout=20,
-                    )
-                    cleanup_stopped_supervised_generation_processes(vm_name, supervisor_port)
-                    refresh_guest_managed_launch_agent_if_idle(
-                        vm_name,
-                        promoted_app_path,
-                        supervisor_port,
                     )
                 else:
                     if not allow_unsupervised_cutover:

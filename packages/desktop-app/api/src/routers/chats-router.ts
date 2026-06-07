@@ -826,6 +826,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       let clientDisconnected = false;
       let currentStreamId: string | null = session?.streamId ?? null;
       let globalEventHandler: GlobalSessionEventSubscriber | null = null;
+      let idleSnapshotInterval: ReturnType<typeof setInterval> | null = null;
       let sessionEventSubscribed = false;
       let keepAliveInterval: ReturnType<typeof setInterval> | null = null;
 
@@ -878,6 +879,10 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         if (keepAliveInterval) {
           clearInterval(keepAliveInterval);
           keepAliveInterval = null;
+        }
+        if (idleSnapshotInterval) {
+          clearInterval(idleSnapshotInterval);
+          idleSnapshotInterval = null;
         }
         if (currentStreamId) {
           removeSubscriber(currentStreamId, sessionEventSubscriber);
@@ -982,25 +987,49 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         subscribeToGlobalSessionEvents(globalEventHandler);
 
         if (liveStreamStateService) {
-          try {
-            const snapshots = liveStreamStateService.loadStateWithFrames(
-              agentIdForSession,
-              sessionId
-            );
-            if (snapshots && Object.keys(snapshots).length > 0) {
-              sessionEventSubscriber({
-                type: 'live_stream_snapshot',
-                sessionId,
-                agentId: agentIdForSession,
-                snapshots,
-              });
+          const lastSnapshotSignatureByStream = new Map<string, string>();
+          idleSnapshotInterval = setInterval(() => {
+            if (res.writableEnded) {
+              if (idleSnapshotInterval) {
+                clearInterval(idleSnapshotInterval);
+                idleSnapshotInterval = null;
+              }
+              return;
             }
-          } catch (snapshotError) {
-            console.warn(
-              `[SessionEventsStream] Failed to load idle live stream snapshot for ${sessionId}:`,
-              snapshotError
-            );
-          }
+            try {
+              const snapshots = liveStreamStateService.loadStateWithFrames(
+                agentIdForSession,
+                sessionId
+              );
+              if (!snapshots || Object.keys(snapshots).length === 0) {
+                return;
+              }
+              let changed = false;
+              for (const snapshot of Object.values(snapshots)) {
+                const frames = Array.isArray(snapshot?.frames) ? snapshot.frames : [];
+                const latestFrame = frames.length > 0 ? frames[frames.length - 1] : null;
+                const signature = `${frames.length}:${latestFrame?.path ?? ''}:${latestFrame?.timestamp ?? ''}`;
+                const prev = lastSnapshotSignatureByStream.get(snapshot.streamId);
+                if (prev !== signature) {
+                  lastSnapshotSignatureByStream.set(snapshot.streamId, signature);
+                  changed = true;
+                }
+              }
+              if (changed) {
+                sessionEventSubscriber({
+                  type: 'live_stream_snapshot',
+                  sessionId,
+                  agentId: agentIdForSession,
+                  snapshots,
+                });
+              }
+            } catch (snapshotError) {
+              console.warn(
+                `[SessionEventsStream] Idle snapshot poll failed for ${sessionId}:`,
+                snapshotError
+              );
+            }
+          }, 2000);
         }
       } else {
         // Active session found - subscribe to its stream
@@ -1614,8 +1643,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       userInitiated,
       remotelyInitiated,
       focus,
-      hiddenUntilUserMessage,
-      awaitingUserMessage,
       autoApproveTools,
       remoteAuth,
     } = req.body ?? {};
@@ -1629,8 +1656,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         context,
         userInitiated,
         remotelyInitiated,
-        hiddenUntilUserMessage,
-        awaitingUserMessage,
         autoApproveTools,
         remoteAuth,
       },

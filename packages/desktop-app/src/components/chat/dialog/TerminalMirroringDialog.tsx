@@ -3,7 +3,7 @@ import { useTypedTranslation } from '@/i18n';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { InferToolOutput, ToolInput, TypedToolId } from '@aglit-ai/types';
-import { MessageCircle, X } from 'lucide-react';
+import { X } from 'lucide-react';
 
 import type { ExecuteToolOptions, ToolExecutionResult } from '../../../hooks/useToolsAPI';
 import { isTerminalStream, useLiveStreamStore } from '../../../stores/liveStreamStore';
@@ -12,6 +12,8 @@ import {
   setPreferredRemoteChatTerminalSession,
 } from '../../../utils/remoteScopedNavigation';
 import { AnchoredDialog } from '../../AnchoredDialog';
+import { TerminalStreamView } from '../live-stream/TerminalStreamView';
+import { useTerminalStream } from '../live-stream/useTerminalStream';
 import {
   type TerminalSessionDescriptor,
   type TerminalStreamStatus,
@@ -21,8 +23,6 @@ import {
   type TerminalSessionOption,
 } from '../../terminal/TerminalSessionHeader';
 import { useStandaloneTerminalStream } from '../../terminal/useStandaloneTerminalStream';
-import { TerminalStreamView } from '../live-stream/TerminalStreamView';
-import { useTerminalStream } from '../live-stream/useTerminalStream';
 
 type TerminalMirroringDialogProps = {
   isOpen: boolean;
@@ -72,7 +72,9 @@ const formatTerminalLabel = (index: number, streamName?: string | null): string 
   return trimmed && trimmed.length > 0 ? trimmed : `Terminal ${index + 1}`;
 };
 
-const disambiguateTerminalLabels = (sessions: TerminalSessionOption[]): TerminalSessionOption[] => {
+const disambiguateTerminalLabels = (
+  sessions: TerminalSessionOption[]
+): TerminalSessionOption[] => {
   const totalCounts = new Map<string, number>();
   for (const session of sessions) {
     const baseLabel = normalizeTerminalLabelCandidate(session.label);
@@ -219,7 +221,7 @@ const TerminalPtySurface = memo(function TerminalPtySurface({
           content={terminalState.content}
           chunk={terminalState.lastChunk}
           chunkRevision={terminalState.lastChunkRevision}
-          className="min-h-0 w-full flex-1 pb-[env(safe-area-inset-bottom)]"
+          className="min-h-0 w-full flex-1 px-[max(env(safe-area-inset-left),0.75rem)] pb-[env(safe-area-inset-bottom)] pr-[max(env(safe-area-inset-right),0.75rem)]"
           interactive
           showHeader={false}
           title={title}
@@ -249,10 +251,6 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
   showInfo,
   executeTool,
   initialTerminalSession = null,
-  allowOpenChatButton = false,
-  chatOpen = false,
-  onOpenChat,
-  onToggleChat,
   onBack,
   onClose,
   useUniversalWindowedSizing,
@@ -482,14 +480,6 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
     onClose();
   }, [onClose]);
 
-  const handleOpenChat = useCallback(() => {
-    if (onOpenChat) {
-      onOpenChat();
-      return;
-    }
-    onToggleChat?.();
-  }, [onOpenChat, onToggleChat]);
-
   useEffect(() => {
     if (!terminalStatus || terminalStatus !== 'error') return;
     showInfo(t('chat.terminalMirroring.terminalSessionEndedRestart'));
@@ -499,20 +489,6 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
     return null;
   }
 
-  const terminalHeaderRightContent =
-    allowOpenChatButton && !chatOpen ? (
-      <button
-        type="button"
-        onClick={handleOpenChat}
-        className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-slate-700/80 bg-slate-900/90 px-2.5 text-xs font-medium text-slate-100 outline-none transition hover:border-slate-500 hover:bg-slate-800 focus:ring-2 focus:ring-sky-400/20"
-        title="Open chat"
-        aria-label="Open chat"
-      >
-        <MessageCircle className="h-3.5 w-3.5" />
-        <span className="hidden sm:inline">Chat</span>
-      </button>
-    ) : null;
-
   const terminalHeader = (
     <TerminalSessionHeader
       sessions={terminalSessions}
@@ -520,7 +496,6 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
       getSessionKey={getTerminalSessionKey}
       onSelectSession={handleTerminalSessionKeyChange}
       onBack={onBack}
-      rightContent={terminalHeaderRightContent}
       compact
     />
   );

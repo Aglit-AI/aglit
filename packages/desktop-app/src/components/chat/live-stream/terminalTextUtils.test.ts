@@ -4,19 +4,12 @@ import {
   hasVisibleTerminalText,
   isPromptLikeTerminalLine,
   stripTerminalFormatting,
-  stripTerminalFormattingPreserveLayout,
 } from './terminalTextUtils';
 
 describe('terminalTextUtils', () => {
   it('strips ANSI formatting before checking visibility', () => {
     expect(stripTerminalFormatting('\u001b[32mhello\u001b[0m')).toBe('hello');
     expect(hasVisibleTerminalText('\u001b[32mhello\u001b[0m')).toBe(true);
-  });
-
-  it('strips terminal formatting while preserving preview layout', () => {
-    expect(stripTerminalFormattingPreserveLayout('\u001b[32mhello\u001b[0m\tthere\r\nnext')).toBe(
-      'hello\tthere\r\nnext'
-    );
   });
 
   it('detects common shell prompt lines', () => {

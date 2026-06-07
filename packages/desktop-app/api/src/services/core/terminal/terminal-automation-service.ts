@@ -141,10 +141,6 @@ export interface TerminalSecurityOptions {
   timeoutMs?: number;
   /** Optional abort signal for cooperative cancellation */
   abortSignal?: AbortSignal;
-  /** Do not open an interactive PTY when the caller only needs a one-shot command. */
-  skipInteractivePty?: boolean;
-  /** Mark the session inactive after the current command completes. */
-  closeOnCommandComplete?: boolean;
 }
 
 /**
@@ -1344,10 +1340,8 @@ export class TerminalService {
       await this.restoreEventHistory(session);
       const restoreEventHistoryDurationMs = Date.now() - restoreEventHistoryStartMs;
 
-      // Initialize PTY for unrestricted sessions (headless streaming backend).
-      // Explicit one-shot callers skip this so completed commands do not hold
-      // runtime drain open as an idle interactive terminal.
-      if (session.executionMode === 'unrestricted' && !options.skipInteractivePty) {
+      // Initialize PTY for unrestricted sessions (headless streaming backend)
+      if (session.executionMode === 'unrestricted') {
         try {
           const ensurePtyStartMs = Date.now();
           const pty = this.ensurePty(session, options);
@@ -1639,9 +1633,6 @@ export class TerminalService {
 
       // Decrement pending operations
       session.pendingOperations--;
-      if (options.closeOnCommandComplete && session.pendingOperations <= 0) {
-        await this.markSessionInactiveAfterCommand(session);
-      }
       console.log(
         `✅ [TerminalService] Command completed successfully in ${duration}ms (pending ops: ${session.pendingOperations})`
       );
@@ -1673,9 +1664,6 @@ export class TerminalService {
       if (session) {
         // Decrement pending operations on error
         session.pendingOperations--;
-        if (options.closeOnCommandComplete && session.pendingOperations <= 0) {
-          await this.markSessionInactiveAfterCommand(session);
-        }
         const errorMessage = error instanceof Error ? error.message : String(error);
 
         if (activeEntry) {
@@ -2429,18 +2417,6 @@ This README is generated once per session and provides guidance for analyzing te
    */
   listSessions(): TerminalSession[] {
     return Array.from(this.sessions.values());
-  }
-
-  private async markSessionInactiveAfterCommand(session: TerminalSession): Promise<void> {
-    if (!session.isActive) {
-      return;
-    }
-    session.isActive = false;
-    session.lastActivity = new Date();
-    session.pty = undefined;
-    session.process = undefined;
-    await this.flushSessionBacklog(session);
-    await this.saveSessionMetadata(session);
   }
 
   /**

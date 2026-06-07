@@ -64,70 +64,6 @@ const normalizeStoredEncryptionKeys = (
   };
 };
 
-const buildMobileAppStateResumeScript = (
-  nextStateExpression: string,
-  reasonExpression: string,
-  options?: { dispatchRuntimeUpdated?: boolean }
-): string => `
-    var mobileAppState = ${nextStateExpression};
-    var mobileAppStateReason = ${reasonExpression};
-    window.__AGLIT_MOBILE_APP_STATE__ = mobileAppState;
-    var dispatchMobileResumeEvent = function(type, event) {
-      try {
-        if (typeof window.dispatchEvent === 'function') {
-          window.dispatchEvent(event || new Event(type));
-        }
-      } catch (dispatchError) {
-      }
-    };
-    var pulseMobileForegroundResume = function() {
-      if (mobileAppState !== 'active') {
-        return;
-      }
-      var fireForegroundResumeEvents = function() {
-        dispatchMobileResumeEvent('visibilitychange');
-        dispatchMobileResumeEvent('pageshow');
-        dispatchMobileResumeEvent('focus');
-        dispatchMobileResumeEvent('resize');
-        dispatchMobileResumeEvent(
-          'aglitMobileForegroundResume',
-          new CustomEvent('aglitMobileForegroundResume', {
-            detail: { state: mobileAppState, reason: mobileAppStateReason },
-          })
-        );
-      };
-      if (Array.isArray(window.__AGLIT_MOBILE_FOREGROUND_RESUME_TIMERS__)) {
-        window.__AGLIT_MOBILE_FOREGROUND_RESUME_TIMERS__.forEach(function(timerId) {
-          try {
-            clearTimeout(timerId);
-          } catch (clearError) {
-          }
-        });
-      }
-      window.__AGLIT_MOBILE_FOREGROUND_RESUME_TIMERS__ = [];
-      [0, 250, 1000, 3000].forEach(function(delay) {
-        if (delay === 0) {
-          fireForegroundResumeEvents();
-          return;
-        }
-        window.__AGLIT_MOBILE_FOREGROUND_RESUME_TIMERS__.push(
-          setTimeout(fireForegroundResumeEvents, delay)
-        );
-      });
-    };
-    ${options?.dispatchRuntimeUpdated ? "dispatchMobileResumeEvent('aglitMobileBridgeRuntimeUpdated', new CustomEvent('aglitMobileBridgeRuntimeUpdated', { detail: { reason: mobileAppStateReason } }));" : ''}
-    dispatchMobileResumeEvent(
-      'aglitMobileAppStateChange',
-      new CustomEvent('aglitMobileAppStateChange', {
-        detail: {
-          state: mobileAppState,
-          reason: mobileAppStateReason
-        },
-      })
-    );
-    pulseMobileForegroundResume();
-`;
-
 export function useMobileBootstrapAndWebViewRuntime(props: any) {
   const {
     mountedChatTarget,
@@ -183,8 +119,6 @@ export function useMobileBootstrapAndWebViewRuntime(props: any) {
   } = props;
   const didBootstrapRef = useRef(false);
   const syncMountedWebViewBridgeStateRef = useRef<(reason: string) => boolean>(() => false);
-  const appStateRef = useRef(AppState.currentState);
-  const foregroundRuntimeSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const markPublicAuthInactive = useCallback(
     (reason: string, options?: { preserveChatSurface?: boolean }) => {
@@ -300,27 +234,12 @@ export function useMobileBootstrapAndWebViewRuntime(props: any) {
     var remoteSessionId = ${JSON.stringify(targetRemoteSessionId ?? remoteSessionIdRef.current)};
     if (remoteSessionId) {
       window.__AGLIT_RESTORED_REMOTE_SESSION_ID__ = remoteSessionId;
-      window.__AGLIT_REMOTE_SESSION_ID__ = remoteSessionId;
-      try {
-        window.localStorage.setItem('aglit.remoteSession.sessionId', remoteSessionId);
-      } catch (error) {
-      }
     }
     var remoteSessionToken = ${JSON.stringify(
       targetRemoteSessionToken ?? remoteSessionTokenRef.current
     )};
     if (remoteSessionToken) {
       window.__AGLIT_REMOTE_SESSION_TOKEN__ = remoteSessionToken;
-      try {
-        window.localStorage.setItem('aglit.remoteSession.token', remoteSessionToken);
-      } catch (error) {
-      }
-      document.cookie =
-        'aglit_remote_session=' + encodeURIComponent(remoteSessionToken) + '; path=/; SameSite=Lax';
-      document.cookie =
-        'aglit_remote_session_token=' +
-        encodeURIComponent(remoteSessionToken) +
-        '; path=/; SameSite=Lax';
       if (window.__REMOTE_RUNTIME__ && typeof window.__REMOTE_RUNTIME__ === 'object') {
         window.__REMOTE_RUNTIME__.authReady = true;
       }
@@ -359,11 +278,23 @@ export function useMobileBootstrapAndWebViewRuntime(props: any) {
             : undefined,
       };
     }
-${buildMobileAppStateResumeScript(
-  JSON.stringify(mobileAppState),
-  JSON.stringify(reason),
-  { dispatchRuntimeUpdated: true }
-)}
+    var mobileAppState = ${JSON.stringify(mobileAppState)};
+    window.__AGLIT_MOBILE_APP_STATE__ = mobileAppState;
+    if (typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(
+        new CustomEvent('aglitMobileBridgeRuntimeUpdated', {
+          detail: { reason: ${JSON.stringify(reason)} },
+        })
+      );
+      window.dispatchEvent(
+        new CustomEvent('aglitMobileAppStateChange', {
+          detail: {
+            state: mobileAppState,
+            reason: ${JSON.stringify(reason)}
+          },
+        })
+      );
+    }
   } catch (error) {
     console.warn('aglit-mobile-runtime-sync-error', error);
   }
@@ -405,7 +336,18 @@ true;
       const runtimeUpdateScript = `
 (function () {
   try {
-${buildMobileAppStateResumeScript(JSON.stringify(nextState), JSON.stringify(reason))}
+    var mobileAppState = ${JSON.stringify(nextState)};
+    window.__AGLIT_MOBILE_APP_STATE__ = mobileAppState;
+    if (typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(
+        new CustomEvent('aglitMobileAppStateChange', {
+          detail: {
+            state: mobileAppState,
+            reason: ${JSON.stringify(reason)}
+          },
+        })
+      );
+    }
   } catch (error) {
     console.warn('aglit-mobile-app-state-sync-error', error);
   }
@@ -478,38 +420,12 @@ true;
     }
 
     const subscription = AppState.addEventListener('change', nextState => {
-      const previousState = appStateRef.current;
-      appStateRef.current = nextState;
       setAppLifecycleState(nextState);
       void syncMountedWebViewAppState(nextState, 'app-state-change');
-      if (nextState !== 'active' || previousState === 'active') {
-        return;
-      }
-
-      if (foregroundRuntimeSyncTimerRef.current) {
-        clearTimeout(foregroundRuntimeSyncTimerRef.current);
-      }
-      foregroundRuntimeSyncTimerRef.current = setTimeout(() => {
-        foregroundRuntimeSyncTimerRef.current = null;
-        if (!syncMountedWebViewBridgeState('app-foreground')) {
-          injectMobileWebViewBridgeRepair(chatWebViewRef, 'app-foreground');
-        }
-      }, 150);
     });
 
-    return () => {
-      subscription.remove();
-      if (foregroundRuntimeSyncTimerRef.current) {
-        clearTimeout(foregroundRuntimeSyncTimerRef.current);
-        foregroundRuntimeSyncTimerRef.current = null;
-      }
-    };
-  }, [
-    chatWebViewRef,
-    setAppLifecycleState,
-    syncMountedWebViewAppState,
-    syncMountedWebViewBridgeState,
-  ]);
+    return () => subscription.remove();
+  }, [setAppLifecycleState, syncMountedWebViewAppState]);
 
   useEffect(() => {
     if (didBootstrapRef.current) {

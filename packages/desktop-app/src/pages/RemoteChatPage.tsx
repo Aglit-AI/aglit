@@ -1246,7 +1246,6 @@ export function RemoteChatPage({
   const lastTrackedTwoFactorLengthRef = useRef(0);
   const lastTrackedSessionIdRef = useRef<string | null>(null);
   const scenarioSessionInitInFlightRef = useRef(false);
-  const streamSurfaceSessionInitInFlightRef = useRef<string | null>(null);
   const launchedScenarioKeysRef = useRef<Set<string>>(new Set());
 
   const launchPendingScenario = useCallback(
@@ -1887,6 +1886,7 @@ export function RemoteChatPage({
     if (bridge && typeof bridge.postMessage === 'function') {
       trackRemoteEvent('remote_chat_back_navigate', { target: 'native_bridge' });
       bridge.postMessage(JSON.stringify({ type: 'mobileBackTapped' }));
+      navigateToNativeCloseTarget();
       return;
     }
     // Check if we're in mobile via query param - if so, don't fall back to history.back()
@@ -4478,7 +4478,7 @@ export function RemoteChatPage({
         scenarioSessionInitInFlightRef.current = false;
       }
     })();
-  }, [agentId, effectiveWorkspaceId, handleSessionIdChange, isAuthenticated, sessionContextParam]);
+  }, [agentId, handleSessionIdChange, isAuthenticated, sessionContextParam]);
 
   useEffect(() => {
     if (!persistedSnapshotConfig) {
@@ -5401,69 +5401,6 @@ export function RemoteChatPage({
     normalizePrimaryAssistantAgentId(remoteResolvedContext?.resolvedAgentId ?? null) ??
     remoteWorkspacePrimaryAssistantAgentId ??
     null;
-
-  useEffect(() => {
-    if (!isAuthenticated || sessionIdParamRef.current) {
-      return;
-    }
-    const targetAgentId = resolvedAgentId ?? agentId;
-    if (!targetAgentId) {
-      return;
-    }
-    const route = typeof window !== 'undefined' ? matchRemoteRoute(window.location.pathname) : null;
-    const isStreamSurfaceRoute = route?.page === 'computer' || route?.page === 'terminal';
-    if (!isStreamSurfaceRoute) {
-      return;
-    }
-    const initKey = `${route.page}:${targetAgentId}:${effectiveWorkspaceId ?? ''}:${sessionContextParam ?? ''}`;
-    if (streamSurfaceSessionInitInFlightRef.current === initKey) {
-      return;
-    }
-
-    streamSurfaceSessionInitInFlightRef.current = initKey;
-    void (async () => {
-      try {
-        const initResult = await getRuntimeAPI().initSession({
-          agentId: targetAgentId,
-          ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
-          context: sessionContextParam ?? undefined,
-          remotelyInitiated: true,
-          focus: false,
-          hiddenUntilUserMessage: true,
-          awaitingUserMessage: true,
-        });
-        const nextSessionId =
-          initResult && typeof initResult.sessionId === 'string' ? initResult.sessionId.trim() : '';
-        if (nextSessionId) {
-          handleSessionIdChange(nextSessionId);
-        } else {
-          console.warn('[RemoteChatPage] Stream surface session init returned no sessionId', {
-            routePage: route.page,
-            agentId: targetAgentId,
-            initResult,
-          });
-        }
-      } catch (error) {
-        console.warn('[RemoteChatPage] Failed to initialize stream surface session', {
-          routePage: route.page,
-          agentId: targetAgentId,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      } finally {
-        if (streamSurfaceSessionInitInFlightRef.current === initKey) {
-          streamSurfaceSessionInitInFlightRef.current = null;
-        }
-      }
-    })();
-  }, [
-    agentId,
-    effectiveWorkspaceId,
-    handleSessionIdChange,
-    isAuthenticated,
-    resolvedAgentId,
-    sessionContextParam,
-  ]);
-
   const hasChatShellContent = Boolean(isAuthenticated && resolvedAgentId);
   const hasMainContent = hasChatShellContent;
   const isWaitingForSessionHydration = Boolean(

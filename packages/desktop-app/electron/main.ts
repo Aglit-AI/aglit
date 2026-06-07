@@ -1502,9 +1502,8 @@ const resolveDesktopCaptureSourceForStream = async (params: {
   if (process.platform === 'darwin') {
     const screenRecordingStatus = PermissionManager.getScreenRecordingStatus(systemPreferences);
     if (screenRecordingStatus !== 'granted') {
-      console.warn(
-        `[DesktopCapture] Electron reports screen recording permission as "${screenRecordingStatus}" while resolving ${params.streamType ?? 'desktop'} stream ${params.streamId}. ` +
-          'Continuing with desktopCapturer lookup because Electron can report stale permission state after managed TCC grants.'
+      throw new Error(
+        `macOS screen recording permission is ${screenRecordingStatus}; grant Screen & System Audio Recording access to Aglit AI before starting a desktop stream.`
       );
     }
   }
@@ -2625,11 +2624,15 @@ const shouldStartHiddenForManagedRuntime = (): boolean => {
 
 const shouldKeepManagedRendererHotWhenHidden = (): boolean =>
   shouldStartHiddenForManagedRuntime() &&
-  parseBoolEnv(process.env.AGLIT_MANAGED_KEEP_RENDERER_HOT_WHEN_HIDDEN, false);
+  parseBoolEnv(
+    process.env.AGLIT_MANAGED_KEEP_RENDERER_HOT_WHEN_HIDDEN,
+    process.platform !== 'linux'
+  );
 
 const shouldSkipManagedLocalWindowAtStartup = (): boolean =>
   shouldStartHiddenForManagedRuntime() &&
-  !parseBoolEnv(process.env.AGLIT_MANAGED_CREATE_LOCAL_WINDOW, false);
+  !parseBoolEnv(process.env.AGLIT_MANAGED_CREATE_LOCAL_WINDOW, false) &&
+  process.platform === 'linux';
 
 if (readBooleanSystemSetting('runInVirtualMachine') === true && !process.env.AGLIT_SDK_XPC_ONLY) {
   process.env.AGLIT_SDK_XPC_ONLY = '0';
@@ -4962,6 +4965,133 @@ const registerAppLevelIpcHandlers = () => {
         console.warn('[remote-desktop:dispatch-webrtc-input] failed', {
           sessionId,
           type: payload.message.type,
+          error,
+        });
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : String(error),
+        };
+      }
+    }
+  );
+
+  ipcMain.removeHandler('remote-desktop:webrtc-list-pending-sessions');
+  ipcMain.handle(
+    'remote-desktop:webrtc-list-pending-sessions',
+    async (_event: IpcMainInvokeEvent, payload?: { since?: number }) => {
+      try {
+        const webrtc = container.resolve(RemoteDesktopWebRtcService);
+        const since =
+          typeof payload?.since === 'number' && Number.isFinite(payload.since) ? payload.since : 0;
+        const sessions = webrtc.listSessionsSince(since);
+        return {
+          success: true,
+          sessions,
+        };
+      } catch (error) {
+        console.warn('[RemoteDesktopWebRtc][IPC] list-pending-sessions failed', error);
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : String(error),
+        };
+      }
+    }
+  );
+
+  ipcMain.removeHandler('remote-desktop:webrtc-get-host-events');
+  ipcMain.handle(
+    'remote-desktop:webrtc-get-host-events',
+    async (_event: IpcMainInvokeEvent, payload?: { sessionId?: string; since?: number }) => {
+      const sessionId = typeof payload?.sessionId === 'string' ? payload.sessionId.trim() : '';
+      if (!sessionId) {
+        return { success: false, error: 'sessionId is required' };
+      }
+      try {
+        const webrtc = container.resolve(RemoteDesktopWebRtcService);
+        const since =
+          typeof payload?.since === 'number' && Number.isFinite(payload.since) ? payload.since : 0;
+        const result = webrtc.getEventsSince(sessionId, since, 'host');
+        if (!result) {
+          return { success: false, error: 'Session not found' };
+        }
+        return {
+          success: true,
+          events: result.events,
+        };
+      } catch (error) {
+        console.warn('[RemoteDesktopWebRtc][IPC] get-host-events failed', {
+          sessionId,
+          since: payload?.since,
+          error,
+        });
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : String(error),
+        };
+      }
+    }
+  );
+
+  ipcMain.removeHandler('remote-desktop:webrtc-set-host-answer');
+  ipcMain.handle(
+    'remote-desktop:webrtc-set-host-answer',
+    async (_event: IpcMainInvokeEvent, payload?: { sessionId?: string; sdp?: string }) => {
+      const sessionId = typeof payload?.sessionId === 'string' ? payload.sessionId.trim() : '';
+      const sdp = typeof payload?.sdp === 'string' ? payload.sdp : '';
+      if (!sessionId || !sdp) {
+        return { success: false, error: 'sessionId and sdp are required' };
+      }
+      try {
+        const webrtc = container.resolve(RemoteDesktopWebRtcService);
+        const result = webrtc.setAnswer(sessionId, 'host', sdp);
+        if (!result) {
+          console.warn('[RemoteDesktopWebRtc][IPC] set-host-answer miss', {
+            sessionId,
+          });
+          return { success: false, error: 'Session not found' };
+        }
+        console.log('[RemoteDesktopWebRtc][IPC] set-host-answer', {
+          sessionId,
+          sdpLength: sdp.length,
+        });
+        return { success: true };
+      } catch (error) {
+        console.warn('[RemoteDesktopWebRtc][IPC] set-host-answer failed', {
+          sessionId,
+          error,
+        });
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : String(error),
+        };
+      }
+    }
+  );
+
+  ipcMain.removeHandler('remote-desktop:webrtc-add-host-ice-candidate');
+  ipcMain.handle(
+    'remote-desktop:webrtc-add-host-ice-candidate',
+    async (_event: IpcMainInvokeEvent, payload?: { sessionId?: string; candidate?: unknown }) => {
+      const sessionId = typeof payload?.sessionId === 'string' ? payload.sessionId.trim() : '';
+      if (!sessionId || !payload?.candidate) {
+        return { success: false, error: 'sessionId and candidate are required' };
+      }
+      try {
+        const webrtc = container.resolve(RemoteDesktopWebRtcService);
+        const result = webrtc.addIceCandidate(sessionId, 'host', payload.candidate);
+        if (!result) {
+          console.warn('[RemoteDesktopWebRtc][IPC] add-host-ice-candidate miss', {
+            sessionId,
+          });
+          return { success: false, error: 'Session not found' };
+        }
+        console.log('[RemoteDesktopWebRtc][IPC] add-host-ice-candidate', {
+          sessionId,
+        });
+        return { success: true };
+      } catch (error) {
+        console.warn('[RemoteDesktopWebRtc][IPC] add-host-ice-candidate failed', {
+          sessionId,
           error,
         });
         return {

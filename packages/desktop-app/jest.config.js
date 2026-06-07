@@ -78,27 +78,6 @@ module.exports = {
     ],
   },
   moduleNameMapper: {
-    '^@/i18n$': '<rootDir>/packages/desktop-app/src/testing/mocks/i18n.ts',
-    '^@/config/remote-runtime$':
-      '<rootDir>/packages/desktop-app/src/testing/mocks/remote-runtime.ts',
-    '^@/config/remote-route-paths$':
-      '<rootDir>/packages/desktop-app/src/testing/mocks/remote-route-paths.ts',
-    '^@/hooks/internal/sessionEventsManager$':
-      '<rootDir>/packages/desktop-app/src/testing/mocks/sessionEventsManager.ts',
-    '^@/config/api$': '<rootDir>/packages/desktop-app/src/testing/mocks/config-api.ts',
-    '^(?:\\.{1,2}/)+config/api$': '<rootDir>/packages/desktop-app/src/testing/mocks/config-api.ts',
-    '^(?:\\.{1,2}/)+i18n$': '<rootDir>/packages/desktop-app/src/testing/mocks/i18n.ts',
-    '^(?:\\.{1,2}/)+i18n/index$': '<rootDir>/packages/desktop-app/src/testing/mocks/i18n.ts',
-    '^(?:\\.{1,2}/)+config/remote-runtime$':
-      '<rootDir>/packages/desktop-app/src/testing/mocks/remote-runtime.ts',
-    '^(?:\\.{1,2}/)+remote-runtime$':
-      '<rootDir>/packages/desktop-app/src/testing/mocks/remote-runtime.ts',
-    '^(?:\\.{1,2}/)+hooks/internal/sessionEventsManager$':
-      '<rootDir>/packages/desktop-app/src/testing/mocks/sessionEventsManager.ts',
-    '^@/hooks/internal/sseSubscriptionManager$':
-      '<rootDir>/packages/desktop-app/src/testing/mocks/sseSubscriptionManager.ts',
-    '^(?:\\.{1,2}/)+hooks/internal/sseSubscriptionManager$':
-      '<rootDir>/packages/desktop-app/src/testing/mocks/sseSubscriptionManager.ts',
     '^@/(.*)$': '<rootDir>/packages/desktop-app/src/$1',
     '^@api/(.*)$': '<rootDir>/packages/desktop-app/api/src/$1',
     '^electron/(.*)$': '<rootDir>/packages/desktop-app/electron/$1',
@@ -112,6 +91,12 @@ module.exports = {
     '^exceljs$': '<rootDir>/packages/desktop-app/src/testing/mocks/exceljs.ts',
     '^@modelcontextprotocol/sdk/(.*)$':
       '<rootDir>/packages/desktop-app/src/testing/mocks/mcp-sdk.ts',
+    '^@/config/api$': '<rootDir>/packages/desktop-app/src/testing/mocks/config-api.ts',
+    '^(?:\\.{1,2}/)+config/api$': '<rootDir>/packages/desktop-app/src/testing/mocks/config-api.ts',
+    '^@/hooks/internal/sseSubscriptionManager$':
+      '<rootDir>/packages/desktop-app/src/testing/mocks/sseSubscriptionManager.ts',
+    '^(?:\\.{1,2}/)+hooks/internal/sseSubscriptionManager$':
+      '<rootDir>/packages/desktop-app/src/testing/mocks/sseSubscriptionManager.ts',
     '^(\\.{1,2}/.*)\\.js$': '$1',
   },
   collectCoverageFrom: [

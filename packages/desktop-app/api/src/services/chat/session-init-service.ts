@@ -46,8 +46,6 @@ export interface InitSessionParams {
   workspaceId?: string | null;
   userInitiated?: boolean;
   remotelyInitiated?: boolean;
-  hiddenUntilUserMessage?: boolean;
-  awaitingUserMessage?: boolean;
   autoApproveTools?: boolean;
   remoteAuth?: SessionContext['remoteAuth'];
 }
@@ -58,27 +56,6 @@ export interface InitSessionResult {
 }
 
 const REMOTE_DESKTOP_SESSION_CONTEXT = 'remote-desktop';
-const WARM_SESSION_RESERVATION_TIMEOUT_MS = 2500;
-
-const withTimeout = async <T>(
-  promise: Promise<T>,
-  timeoutMs: number,
-  onTimeout: () => T
-): Promise<T> => {
-  let timeoutHandle: NodeJS.Timeout | null = null;
-  try {
-    return await Promise.race([
-      promise,
-      new Promise<T>(resolve => {
-        timeoutHandle = setTimeout(() => resolve(onTimeout()), timeoutMs);
-      }),
-    ]);
-  } finally {
-    if (timeoutHandle) {
-      clearTimeout(timeoutHandle);
-    }
-  }
-};
 
 const normalizeProvider = (provider: string | undefined): Provider | undefined => {
   if (!provider) return undefined;
@@ -418,8 +395,6 @@ export async function initializeAgentSession(
     workspaceId,
     userInitiated,
     remotelyInitiated,
-    hiddenUntilUserMessage,
-    awaitingUserMessage,
     autoApproveTools,
     remoteAuth,
   } = params;
@@ -523,30 +498,13 @@ export async function initializeAgentSession(
     let warmRecord: any = null;
     if (!normalizedAglitReferenceId) {
       try {
-        const reservationStart = performance.now();
-        warmRecord = await withTimeout(
-          warmSessionManager.reserveWarmSession(
-            agentId,
-            normalizedProvider,
-            normalizedModel,
-            providerSource,
-            agentVersion,
-            sessionContext
-          ),
-          WARM_SESSION_RESERVATION_TIMEOUT_MS,
-          () => {
-            console.warn(
-              '[SessionInit] Warm session reservation timed out; falling back to cold session',
-              {
-                agentId,
-                timeoutMs: WARM_SESSION_RESERVATION_TIMEOUT_MS,
-              }
-            );
-            return null;
-          }
-        );
-        perfLog(
-          `[PERF] Session init warm reservation: ${(performance.now() - reservationStart).toFixed(1)}ms`
+        warmRecord = await warmSessionManager.reserveWarmSession(
+          agentId,
+          normalizedProvider,
+          normalizedModel,
+          providerSource,
+          agentVersion,
+          sessionContext
         );
       } catch {
         // Warm session reservation failed, will fall back to cold start.
@@ -638,8 +596,6 @@ export async function initializeAgentSession(
       userInitiated: userInitiated === true,
       remotelyInitiated: remotelyInitiated === true,
       remoteLaunched: remotelyInitiated === true,
-      ...(hiddenUntilUserMessage === true ? { hiddenUntilUserMessage: true } : {}),
-      ...(awaitingUserMessage === true ? { awaitingUserMessage: true } : {}),
       ...(typeof resolvedAutoApproveTools === 'boolean'
         ? { autoApproveTools: resolvedAutoApproveTools }
         : {}),

@@ -92,9 +92,6 @@ const parseRemoteSurfaceNavigationRequest = (
       return null;
     }
     const segments = parsedUrl.pathname.split('/').filter(Boolean);
-    if (segments[0] === 'remote-access') {
-      segments.shift();
-    }
     if (segments[0] !== 'devices') {
       return null;
     }
@@ -225,7 +222,6 @@ export function MobileChatOverlay(props: any) {
     ((activeChat?.initialSessionSnapshot?.messages?.length ?? 0) > 0 ||
       (activeChat?.initialSessionSnapshot?.toolExecutions?.length ?? 0) > 0);
   const shouldShowNativeChatLoading = isVisible && !chatReady;
-  const shouldUseWebViewLoadingState = shouldShowNativeChatLoading && !isRemoteSurface;
   if (__DEV__) {
     console.log('[MobileChatOverlay] render', {
       isVisible,
@@ -238,7 +234,7 @@ export function MobileChatOverlay(props: any) {
       height: chatViewportHeight,
     });
   }
-  const shouldResizeForKeyboard = isVisible && isLandscape;
+  const shouldResizeForKeyboard = isVisible && isRemoteSurface && isLandscape;
   const visibleKeyboardOverlap = shouldResizeForKeyboard
     ? Math.min(keyboardOverlap, chatViewportHeight - 1)
     : 0;
@@ -383,8 +379,8 @@ export function MobileChatOverlay(props: any) {
               key={`chat-webview-${webViewKeyTarget}-${webViewReloadKey}-${chatSource?.html ? 'html' : 'uri'}`}
               ref={chatWebViewRef}
               source={chatSource}
-              startInLoadingState={shouldUseWebViewLoadingState}
-              renderLoading={shouldUseWebViewLoadingState ? renderChatLoadingScreen : undefined}
+              startInLoadingState={shouldShowNativeChatLoading}
+              renderLoading={shouldShowNativeChatLoading ? renderChatLoadingScreen : undefined}
               style={[
                 styles.chatWebView,
                 {
@@ -400,7 +396,7 @@ export function MobileChatOverlay(props: any) {
               mediaPlaybackRequiresUserAction={false}
               mediaCapturePermissionGrantType="grant"
               sharedCookiesEnabled
-              cacheEnabled
+              cacheEnabled={!isRemoteSurface}
               scrollEnabled={!isRemoteSurface}
               nestedScrollEnabled={!isRemoteSurface}
               bounces={false}
@@ -429,14 +425,18 @@ export function MobileChatOverlay(props: any) {
                   url === 'aglit-mobile://close-chat' ||
                   url.startsWith('aglit-mobile://close-chat?');
                 if (
+                  isExplicitCloseUrl &&
+                  isRemoteSurface &&
+                  shouldInterceptWebBackNavigation(url)
+                ) {
+                  onCloseRemoteSurface?.();
+                  return false;
+                }
+                if (
                   (isExplicitCloseUrl || !isRemoteSurface) &&
                   shouldInterceptWebBackNavigation(url)
                 ) {
-                  if (isRemoteSurface && typeof onCloseRemoteSurface === 'function') {
-                    onCloseRemoteSurface();
-                  } else {
-                    onCloseChatModal();
-                  }
+                  onCloseChatModal();
                   return false;
                 }
                 if (url.startsWith('devtools://') || url.startsWith('chrome://')) {
@@ -572,9 +572,9 @@ export function MobileChatOverlay(props: any) {
                 </View>
               </View>
             ) : null}
-            {shouldUseWebViewLoadingState ? renderChatLoadingScreen() : null}
+            {shouldShowNativeChatLoading ? renderChatLoadingScreen() : null}
           </>
-        ) : shouldShowNativeChatLoading && !isRemoteSurface ? (
+        ) : shouldShowNativeChatLoading ? (
           renderChatLoadingScreen()
         ) : null}
       </View>

@@ -103,7 +103,7 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
     const computeIsActive = (): boolean => {
       const mobileState = (window as any).__AGLIT_MOBILE_APP_STATE__;
       if (typeof mobileState === 'string') {
-        return mobileState === 'active';
+        return mobileState !== 'background' && document.visibilityState !== 'hidden';
       }
       if (!shouldSuspendForBackground) {
         return true;
@@ -116,11 +116,6 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
         const next = computeIsActive();
         return prev === next ? prev : next;
       });
-    };
-
-    const handleMobileForegroundResume = () => {
-      updateActiveState();
-      setRestartNonce(version => version + 1);
     };
 
     const handlePageHide = () => {
@@ -136,10 +131,6 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
       'aglitMobileAppStateChange',
       updateActiveState as unknown as EventListener
     );
-    window.addEventListener(
-      'aglitMobileForegroundResume',
-      handleMobileForegroundResume as unknown as EventListener
-    );
 
     return () => {
       document.removeEventListener('visibilitychange', updateActiveState);
@@ -149,10 +140,6 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
       window.removeEventListener(
         'aglitMobileAppStateChange',
         updateActiveState as unknown as EventListener
-      );
-      window.removeEventListener(
-        'aglitMobileForegroundResume',
-        handleMobileForegroundResume as unknown as EventListener
       );
     };
   }, []);

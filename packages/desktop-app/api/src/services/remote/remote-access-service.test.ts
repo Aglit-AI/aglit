@@ -397,16 +397,8 @@ describe('getUserRemoteAccessSetting', () => {
 
   test('allows managed devices when system anywhere access is enabled', async () => {
     const originalManagedDevice = process.env.AGLIT_MANAGED_DEVICE;
-    const originalManagedDeviceId = process.env.AGLIT_MANAGED_DEVICE_ID;
-    const originalRemoteAccessDeviceId = process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID;
-    const originalPackaged = process.env.AGLIT_IS_PACKAGED;
-    const originalRuntimeMode = process.env.AGLIT_RUNTIME_MODE;
     try {
       process.env.AGLIT_MANAGED_DEVICE = '1';
-      process.env.AGLIT_MANAGED_DEVICE_ID = 'managed-device-123';
-      process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID = 'managed-device-123';
-      process.env.AGLIT_IS_PACKAGED = '1';
-      process.env.AGLIT_RUNTIME_MODE = 'production';
       (remoteAccessService as any).resolveSystemSettingsService = jest
         .fn<() => Promise<{ isAnywhereAccessEnabled: () => Promise<boolean> }>>()
         .mockResolvedValue({
@@ -421,26 +413,6 @@ describe('getUserRemoteAccessSetting', () => {
         delete process.env.AGLIT_MANAGED_DEVICE;
       } else {
         process.env.AGLIT_MANAGED_DEVICE = originalManagedDevice;
-      }
-      if (originalManagedDeviceId === undefined) {
-        delete process.env.AGLIT_MANAGED_DEVICE_ID;
-      } else {
-        process.env.AGLIT_MANAGED_DEVICE_ID = originalManagedDeviceId;
-      }
-      if (originalRemoteAccessDeviceId === undefined) {
-        delete process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID;
-      } else {
-        process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID = originalRemoteAccessDeviceId;
-      }
-      if (originalPackaged === undefined) {
-        delete process.env.AGLIT_IS_PACKAGED;
-      } else {
-        process.env.AGLIT_IS_PACKAGED = originalPackaged;
-      }
-      if (originalRuntimeMode === undefined) {
-        delete process.env.AGLIT_RUNTIME_MODE;
-      } else {
-        process.env.AGLIT_RUNTIME_MODE = originalRuntimeMode;
       }
     }
   });
@@ -743,21 +715,10 @@ describe('User remote access tunnel restoration', () => {
     const userId = 'test-user';
     const tunnelUrl = 'https://persisted-api.aglit.ai';
     const savedAt = new Date().toISOString();
-    const localPort = (remoteAccessService as any).tunnelConfig.localPort;
-    (remoteAccessService as any).tunnelProvider = {
-      getConfiguredTunnelUrl: () => tunnelUrl,
-      normalizeUrl: (value: string) => value,
-    };
-    (remoteAccessService as any).getRegisteredDeviceInfo = jest
-      .fn<() => Promise<any>>()
-      .mockResolvedValue({
-        deviceId: 'managed-device',
-        deviceName: 'Managed Device',
-      });
     await (remoteAccessService as any).saveUserTunnelState(userId, {
       tunnelUrl,
       pid: 3210,
-      localPort,
+      localPort: 49118,
       savedAt,
       lastSeenAt: savedAt,
     });
@@ -845,6 +806,7 @@ describe('User remote access tunnel restoration', () => {
     const info = await (remoteAccessService as any).ensureUserRemoteAccessTunnelInitialized(userId);
 
     expect(info.url).toBe(newInfo.url);
+    expect(killSpy).toHaveBeenCalledWith(6543, 0);
     expect(killSpy).toHaveBeenCalledWith(6543, 'SIGTERM');
 
     const storedState = await storageManager.get('remote-access/user-tunnels', userId);
@@ -866,8 +828,7 @@ describe('User remote access tunnel restoration', () => {
       getConfiguredTunnelUrl: () => staleUrl,
       normalizeUrl: (value: string) => value,
     };
-    (remoteAccessService as any).getRegisteredDeviceInfo = jest
-      .fn<() => Promise<any>>()
+    (remoteAccessService as any).getRegisteredDeviceInfo = jest.fn<() => Promise<any>>()
       .mockResolvedValue({
         deviceId: 'managed-device',
         deviceName: 'Managed Device',
@@ -899,23 +860,12 @@ describe('User remote access tunnel restoration', () => {
     const userId = 'test-user';
     const tunnelUrl = 'https://persisted-api.aglit.ai';
     const savedAt = new Date().toISOString();
-    const localPort = (remoteAccessService as any).tunnelConfig.localPort;
     (remoteAccessService as any).remoteGatewayReady = false;
-    (remoteAccessService as any).tunnelProvider = {
-      getConfiguredTunnelUrl: () => tunnelUrl,
-      normalizeUrl: (value: string) => value,
-    };
-    (remoteAccessService as any).getRegisteredDeviceInfo = jest
-      .fn<() => Promise<any>>()
-      .mockResolvedValue({
-        deviceId: 'managed-device',
-        deviceName: 'Managed Device',
-      });
 
     await (remoteAccessService as any).saveUserTunnelState(userId, {
       tunnelUrl,
       pid: 3210,
-      localPort,
+      localPort: 49118,
       savedAt,
       lastSeenAt: savedAt,
     });
@@ -1135,11 +1085,10 @@ describe('User remote access tunnel restoration', () => {
     remoteAccessServiceAny.scheduleUserRemoteAccessConnectorRecovery('network outage');
 
     expect(remoteAccessServiceAny.userRemoteAccessRecoveryTimer).not.toBeNull();
-    expect(monitorSpy).not.toHaveBeenCalled();
 
     await jest.advanceTimersByTimeAsync(60_000);
 
-    expect(monitorSpy).toHaveBeenCalledTimes(2);
+    expect(monitorSpy).toHaveBeenCalledTimes(1);
     expect(remoteAccessServiceAny.userRemoteAccessRecoveryTimer).not.toBeNull();
   });
 });

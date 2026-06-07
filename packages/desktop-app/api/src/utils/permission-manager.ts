@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { exec, execFileSync } from 'child_process';
+import { exec } from 'child_process';
 import { promisify } from 'util';
 import { PathManager } from './path-manager';
 
@@ -26,97 +26,6 @@ export interface PermissionState {
 export class PermissionManager {
   private static readonly PERMISSION_STATE_FILE = 'screen-recording-permission.json';
   private static stateFilePath: string | null = null;
-
-  private static isManagedTccFallbackEnabled(): boolean {
-    return (
-      process.platform === 'darwin' &&
-      (process.env.AGLIT_MANAGED_DEVICE === '1' ||
-        process.env.AGLIT_MANAGED_DEVICE_ID !== undefined ||
-        process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID !== undefined)
-    );
-  }
-
-  private static inferAppBundlePathFromExecPath(): string | null {
-    const execPath = typeof process.execPath === 'string' ? process.execPath.trim() : '';
-    if (!execPath) {
-      return null;
-    }
-    const marker = path.sep + 'Contents' + path.sep + 'MacOS' + path.sep;
-    const markerIndex = execPath.indexOf(marker);
-    if (markerIndex === -1) {
-      return null;
-    }
-    return execPath.slice(0, markerIndex);
-  }
-
-  private static checkScreenRecordingStatusViaTccDatabase():
-    | 'granted'
-    | 'denied'
-    | 'unknown'
-    | null {
-    if (!this.isManagedTccFallbackEnabled()) {
-      return null;
-    }
-
-    const tccDbPath = path.join(
-      os.homedir(),
-      'Library',
-      'Application Support',
-      'com.apple.TCC',
-      'TCC.db'
-    );
-    if (!fs.existsSync(tccDbPath)) {
-      return null;
-    }
-
-    const candidateClients = Array.from(
-      new Set(
-        ['ai.aglit.desktop', process.execPath, this.inferAppBundlePathFromExecPath()]
-          .map(value => (typeof value === 'string' ? value.trim() : ''))
-          .filter(value => value.length > 0)
-      )
-    );
-    if (candidateClients.length === 0) {
-      return null;
-    }
-
-    const quotedClients = candidateClients
-      .map(value => "'" + value.replace(/'/g, "''") + "'")
-      .join(', ');
-    const query = [
-      'select auth_value from access',
-      "where service = 'kTCCServiceScreenCapture'",
-      'and client in (' + quotedClients + ');',
-    ].join(' ');
-
-    try {
-      const stdout = execFileSync('sqlite3', [tccDbPath, query], {
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'pipe'],
-        timeout: 5000,
-      });
-      const values = stdout
-        .split(/\s+/)
-        .map(value => value.trim())
-        .filter(Boolean)
-        .map(value => Number.parseInt(value, 10))
-        .filter(value => Number.isFinite(value));
-      if (values.some(value => value === 2)) {
-        console.log(
-          '✅ [PermissionManager] Screen recording check passed via managed TCC database'
-        );
-        return 'granted';
-      }
-      if (values.length > 0) {
-        return 'denied';
-      }
-    } catch (error) {
-      console.warn('⚠️ [PermissionManager] Failed to query TCC screen recording state:', error);
-      return 'unknown';
-    }
-
-    return null;
-  }
 
   private static async checkAccessibilityStatusViaElectron(): Promise<
     'granted' | 'denied' | 'unknown' | null
@@ -350,22 +259,10 @@ export class PermissionManager {
   ): 'not-determined' | 'granted' | 'denied' | 'restricted' {
     try {
       if (typeof systemPreferences?.getMediaAccessStatus === 'function') {
-        const electronStatus = systemPreferences.getMediaAccessStatus('screen');
-        if (electronStatus === 'granted') {
-          return electronStatus;
-        }
-        const tccStatus = this.checkScreenRecordingStatusViaTccDatabase();
-        if (tccStatus === 'granted') {
-          return 'granted';
-        }
-        return electronStatus;
+        return systemPreferences.getMediaAccessStatus('screen');
       }
     } catch (error) {
       console.warn('⚠️ [PermissionManager] Failed to get screen recording status:', error);
-    }
-    const tccStatus = this.checkScreenRecordingStatusViaTccDatabase();
-    if (tccStatus === 'granted') {
-      return 'granted';
     }
     return 'not-determined';
   }

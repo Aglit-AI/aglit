@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react';
+import { useCallback } from 'react';
 
 import type { SessionConversation, SessionMessage } from '@aglit-ai/types';
 
@@ -6,8 +6,6 @@ import { getRemoteRuntime } from '@/config/remote-runtime';
 
 import { p1_chatTools } from '../../../generated/tool-client';
 import { useAgentStore } from '../../../stores/agentStore';
-import { useRemoteResolvedContextStore } from '../../../stores/remoteResolvedContextStore';
-import { useRemoteRouteStore } from '../../../stores/remoteRouteStore';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { useVoiceSessionStore } from '../../../stores/voiceSessionStore';
 import { ensureClientMessageId } from './chatDialogStateHistory';
@@ -20,9 +18,6 @@ const DEFAULT_QUEUED_MESSAGE_PHRASES = [
   "I'll address that in a moment.",
   'Queued up, one moment.',
 ];
-
-const readTrimmedString = (value: unknown): string | null =>
-  typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
 
 type QueueMessageOptions = {
   sessionId?: string | null;
@@ -66,7 +61,6 @@ const hasRecentQueuedUserMessage = (
 };
 
 export const useChatInputQueue = (runtime: any) => {
-  const queueSubmittingCountRef = useRef<Record<string, number>>({});
   const {
     resolvedAgent,
     agentId,
@@ -99,27 +93,20 @@ export const useChatInputQueue = (runtime: any) => {
 
       const activeSessionId =
         options.sessionId ?? sessionIdRef.current ?? sessionId ?? currentSession?.id ?? null;
-      const storeState = useSessionConversationStore.getState();
-      const storeConversation = activeSessionId
-        ? storeState.getConversation(activeSessionId)
-        : null;
-      const remoteRouteState = useRemoteRouteStore.getState();
-      const remoteResolvedContext = useRemoteResolvedContextStore.getState().activeContext;
       const activeAgentId =
-        readTrimmedString(options.agentId) ??
-        readTrimmedString(currentSession?.agentId) ??
-        readTrimmedString(storeConversation?.agentId) ??
-        readTrimmedString(agentId) ??
-        readTrimmedString(resolvedAgent?.id) ??
-        readTrimmedString(remoteRouteState.sessionInitAgentId) ??
-        readTrimmedString(remoteRouteState.agentId) ??
-        readTrimmedString(remoteResolvedContext?.resolvedAgentId) ??
-        readTrimmedString(resolvedApiAgent?.id);
+        options.agentId ?? currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null;
       if (!activeSessionId) {
         console.warn('[ChatDialogController] Queue message aborted: missing session id', {
           toolReason: options.toolReason,
         });
         showError(options.noSessionMessage ?? 'Start the session before queuing a message.');
+        return false;
+      }
+
+      if (queueSubmittingRef.current[activeSessionId]) {
+        console.warn('[ChatDialogController] Queue message skipped: submission in progress', {
+          sessionId: activeSessionId,
+        });
         return false;
       }
 
@@ -137,6 +124,8 @@ export const useChatInputQueue = (runtime: any) => {
         return false;
       }
 
+      const storeState = useSessionConversationStore.getState();
+      const storeConversation = storeState.getConversation(activeSessionId);
       if (hasRecentQueuedUserMessage(storeConversation, trimmed, now)) {
         console.warn('[ChatDialogController] Queue message skipped: already queued', {
           sessionId: activeSessionId,
@@ -165,8 +154,6 @@ export const useChatInputQueue = (runtime: any) => {
         message: trimmed,
         timestamp: now,
       };
-      queueSubmittingCountRef.current[activeSessionId] =
-        (queueSubmittingCountRef.current[activeSessionId] ?? 0) + 1;
       queueSubmittingRef.current[activeSessionId] = true;
       updateLocalSessionContext(activeSessionId, {
         awaitingUserMessage: false,
@@ -312,31 +299,10 @@ export const useChatInputQueue = (runtime: any) => {
           }
           return { ...prev, messages: filtered, lastActivity: new Date() };
         });
-        const pendingMessages = pendingClientMessagesRef.current[activeSessionId];
-        if (pendingMessages?.length) {
-          const nextPendingMessages = pendingMessages.filter(
-            (msg: SessionMessage) => msg.clientMessageId !== clientMessageId
-          );
-          if (nextPendingMessages.length > 0) {
-            pendingClientMessagesRef.current[activeSessionId] = nextPendingMessages;
-          } else {
-            delete pendingClientMessagesRef.current[activeSessionId];
-          }
-        }
         return false;
       } finally {
-        const remainingCount = Math.max(
-          0,
-          (queueSubmittingCountRef.current[activeSessionId] ?? 1) - 1
-        );
-        if (remainingCount > 0) {
-          queueSubmittingCountRef.current[activeSessionId] = remainingCount;
-          queueSubmittingRef.current[activeSessionId] = true;
-        } else {
-          delete queueSubmittingCountRef.current[activeSessionId];
-          queueSubmittingRef.current[activeSessionId] = false;
-        }
-        setQueueSubmitting(Object.values(queueSubmittingCountRef.current).some(count => count > 0));
+        queueSubmittingRef.current[activeSessionId] = false;
+        setQueueSubmitting(false);
       }
     },
     [

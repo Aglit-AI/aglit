@@ -4,16 +4,19 @@ import { type CSSProperties, memo, useCallback, useEffect, useMemo, useRef, useS
 
 import { deriveStreamTitle } from '@aglit-ai/types';
 import type { TerminalFrame, ToolAnnotation } from '@aglit-ai/types';
-import { MessageCircle, Terminal } from 'lucide-react';
+import { Terminal } from 'lucide-react';
 
 import { LiveStreamWindowFooter, PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindowFooter';
 import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';
 import { TerminalStreamView } from './TerminalStreamView';
 import type { LiveStreamInteractionMode, TerminalStreamWindowProps } from './live-stream-props';
 import {
+  PREVIEW_COMPACT_HEIGHT,
   PREVIEW_HEADER_HEIGHT,
+  PREVIEW_HEIGHT_BORDERLESS,
   PREVIEW_HEIGHT_SIDE,
   PREVIEW_HEIGHT_SIDE_COMPACT,
+  PREVIEW_MAX_WIDTH_COMPACT,
 } from './live-stream-props';
 import {
   formatFooterText,
@@ -30,16 +33,10 @@ import { useTerminalStream } from './useTerminalStream';
 
 export type TerminalLiveStreamWindowProps = TerminalStreamWindowProps;
 
-const TERMINAL_PREVIEW_COMPACT_HEIGHT = 150;
-const TERMINAL_PREVIEW_HEIGHT_BORDERLESS = 190;
-const TERMINAL_PREVIEW_MAX_WIDTH_COMPACT = 360;
-const TERMINAL_PREVIEW_MIN_WIDTH_COMPACT = 280;
-
 export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
   event,
   variant = 'full',
   onClose,
-  onBack,
   showControls = true,
   onInput,
   className,
@@ -49,8 +46,6 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
   fitPreviewToContent = false,
   compact,
   borderless = false,
-  allowOpenChatButton = false,
-  onOpenChat,
 }: TerminalLiveStreamWindowProps) {
   const {
     streamId,
@@ -85,9 +80,9 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
   // In borderless mode, use a smaller fixed height with no header/footer overhead
   const previewHeight =
     borderless && isPreview && fitPreviewToContent
-      ? TERMINAL_PREVIEW_COMPACT_HEIGHT
+      ? PREVIEW_COMPACT_HEIGHT
       : borderless
-        ? TERMINAL_PREVIEW_HEIGHT_BORDERLESS
+        ? PREVIEW_HEIGHT_BORDERLESS
         : basePreviewHeight;
   const containerHeight =
     borderless && isPreview && fitPreviewToContent ? previewHeight : previewHeight - 10;
@@ -442,16 +437,6 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
     [isInteractive, terminalStream, onInput, isPreview, streamId, mode]
   );
 
-  const handleOpenChat = useCallback(() => {
-    if (onOpenChat) {
-      onOpenChat();
-      return;
-    }
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('aglit:remote-surface-open-chat'));
-    }
-  }, [onOpenChat]);
-
   // Handle frame strip scroll
   const handleFrameStripScroll = useCallback(() => {
     const el = frameStripRef.current;
@@ -464,19 +449,6 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
   const isRunning = status === 'running';
   // Temporarily hide the frame timeline in full-screen mode to prevent layout conflicts.
   const showTimeline = false;
-  const terminalHeaderRightContent =
-    !isPreview && allowOpenChatButton ? (
-      <button
-        type="button"
-        onClick={handleOpenChat}
-        className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-slate-700/80 bg-slate-900/90 px-2.5 text-xs font-medium text-slate-100 outline-none transition hover:border-slate-500 hover:bg-slate-800 focus:ring-2 focus:ring-sky-400/20"
-        title="Open chat"
-        aria-label="Open chat"
-      >
-        <MessageCircle className="h-3.5 w-3.5" />
-        <span className="hidden sm:inline">Chat</span>
-      </button>
-    ) : null;
 
   // Container classes based on variant
   // Preview: rounded-xl, Full: rounded-xl to align with dialog container radius
@@ -487,11 +459,7 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
   const containerStyle: CSSProperties = {
     ...(isPreview ? { height: `${containerHeight}px`, minHeight: `${containerHeight}px` } : {}),
     ...(fitPreviewToContent && isPreview
-      ? {
-          width: `min(100%, ${TERMINAL_PREVIEW_MAX_WIDTH_COMPACT}px)`,
-          minWidth: `min(100%, ${TERMINAL_PREVIEW_MIN_WIDTH_COMPACT}px)`,
-          maxWidth: '100%',
-        }
+      ? { width: 'fit-content', maxWidth: `${PREVIEW_MAX_WIDTH_COMPACT}px` }
       : { width: '100%' }),
     ...(zIndex !== undefined ? { zIndex, position: 'relative' } : {}),
   };
@@ -506,10 +474,7 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
           status={status}
           showControls={showControls}
           onClose={onClose}
-          onBack={onBack}
-          rightContent={terminalHeaderRightContent}
           stream={event}
-          dense
         />
       )}
 
@@ -518,7 +483,7 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
         className={`${
           isPreview
             ? 'relative cursor-pointer flex flex-col w-full h-full'
-            : 'box-border flex flex-1 min-h-0 flex-col'
+            : 'box-border flex flex-1 min-h-0 flex-col pt-[max(env(safe-area-inset-top),0.5rem)]'
         } bg-black`}
         style={isPreview ? { height: `${previewBodyHeight}px` } : { height: '100%', minHeight: 0 }}
         onClick={undefined}
@@ -658,8 +623,10 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
         </div>
       )}
 
-      {/* Preview keeps the compact footer; full terminal views should be all PTY surface. */}
-      {!borderless && isPreview && <LiveStreamWindowFooter text={footerText} variant={variant} />}
+      {/* Footer with annotation - hidden in borderless mode */}
+      {!borderless && (
+        <LiveStreamWindowFooter text={footerText} variant={variant} />
+      )}
     </div>
   );
 });

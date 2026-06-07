@@ -66,7 +66,7 @@ const DEFAULT_MAIN_PORT = 49217;
 const DEFAULT_REMOTE_PORT = 49218;
 const GENERATION_PORT_STRIDE = 20;
 const HEALTH_TIMEOUT_MS = 5_000;
-const SUPERVISOR_HEALTH_REFRESH_MS = 15_000;
+const SUPERVISOR_HEALTH_REFRESH_MS = 2_000;
 const PROMOTE_TIMEOUT_MS = 180_000;
 const CANDIDATE_VERIFY_TIMEOUT_MS = 120_000;
 const ROUTED_VERIFY_TIMEOUT_MS = 120_000;
@@ -82,6 +82,8 @@ const ROUTING_PIN_KEY_PREFIXES = [
   'webrtcSessionId',
   'windowId',
 ] as const;
+const MAC_APP_BUNDLE_SUFFIX = '.app';
+
 export const buildRuntimeGenerationPinKeys = (rawId: string): string[] => {
   const trimmed = rawId.trim();
   if (!trimmed) {
@@ -153,8 +155,6 @@ const isAglitRuntimeSupervisorCommand = (command: string): boolean => {
   return normalized.includes('aglit') && normalized.includes('--aglit-runtime-supervisor');
 };
 
-const isRecoveryGenerationId = (id: string): boolean => id.endsWith('-recovery');
-
 const waitForPidsToExit = async (pids: number[], timeoutMs: number): Promise<void> => {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -172,37 +172,6 @@ const waitForPidsToExit = async (pids: number[], timeoutMs: number): Promise<voi
     await sleep(100);
   }
 };
-
-const processPidIsAlive = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
-const runtimeGenerationProcessIsAlive = (generation: RuntimeGeneration): boolean => {
-  const pid = generation.pid;
-  if (!pid || !processPidIsAlive(pid)) {
-    return false;
-  }
-  const command = getCommandForPid(pid);
-  const normalized = command.toLowerCase();
-  if (!normalized.includes('aglit') || normalized.includes('--aglit-runtime-supervisor')) {
-    return false;
-  }
-  const mainPortPids = listListeningPidsForPort(generation.mainPort);
-  const remotePortPids = listListeningPidsForPort(generation.remotePort);
-  return mainPortPids.includes(pid) || remotePortPids.includes(pid);
-};
-
-const healthSummaryChanged = (previous: RuntimeHealth | undefined, next: RuntimeHealth): boolean =>
-  !previous ||
-  previous.ok !== next.ok ||
-  previous.mainOk !== next.mainOk ||
-  previous.remoteOk !== next.remoteOk ||
-  previous.error !== next.error;
 
 const now = () => Date.now();
 
@@ -278,18 +247,14 @@ const fetchJson = async <T>(url: string, timeoutMs = HEALTH_TIMEOUT_MS): Promise
   }
 };
 
-const fetchStatus = async (
-  url: string,
-  timeoutMs = HEALTH_TIMEOUT_MS,
-  headers: Record<string, string> = {}
-): Promise<number | null> => {
+const fetchStatus = async (url: string, timeoutMs = HEALTH_TIMEOUT_MS): Promise<number | null> => {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   timeout.unref?.();
   try {
     const response = await fetch(url, {
       signal: controller.signal,
-      headers: { Accept: 'application/json', ...headers },
+      headers: { Accept: 'application/json' },
     });
     return response.status;
   } catch {
@@ -298,12 +263,6 @@ const fetchStatus = async (
     clearTimeout(timeout);
   }
 };
-
-const isExpectedRemoteAuthProbeStatus = (status: number | null): boolean =>
-  status === 200 || status === 401 || status === 403;
-
-const isExpectedRemoteApiProbeStatus = (status: number | null): boolean =>
-  status === 200 || status === 401 || status === 403;
 
 const defaultAppPath = (): string => {
   const managedAppPath = (process.env.AGLIT_MANAGED_APP_PATH || '').trim();
@@ -367,14 +326,21 @@ const resolveAppExecutable = (appPath: string): string => {
   return appPath;
 };
 
+const normalizePathForCompare = (targetPath: string): string => path.resolve(targetPath);
+
 export const shouldInstallManagedAppViaCanonicalPath = (
-  _requestedAppPath: string,
-  _canonicalAppPath: string
+  requestedAppPath: string,
+  canonicalAppPath: string
 ): boolean => {
-  // Runtime generations are intentionally launched from their prepared app path.
-  // Rewriting a staged bundle into the canonical LaunchAgent path can leave the
-  // canonical path temporarily missing and make launchd report spawn failed.
-  return false;
+  const requested = requestedAppPath.trim();
+  const canonical = canonicalAppPath.trim();
+  if (process.platform !== 'darwin' || !requested || !canonical) {
+    return false;
+  }
+  if (!requested.endsWith(MAC_APP_BUNDLE_SUFFIX) || !canonical.endsWith(MAC_APP_BUNDLE_SUFFIX)) {
+    return false;
+  }
+  return normalizePathForCompare(requested) !== normalizePathForCompare(canonical);
 };
 
 const extractRoutingKeys = (req: http.IncomingMessage): string[] => {
@@ -606,34 +572,24 @@ export class RuntimeGenerationSupervisor {
           parsed.sessionPins && typeof parsed.sessionPins === 'object' ? parsed.sessionPins : {},
         updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : now(),
       };
-      let changed = false;
       for (const generation of Object.values(this.state.generations)) {
-        if (generation.status === 'failed' || generation.status === 'stopped') {
-          continue;
+        if (generation.status !== 'failed' && generation.status !== 'stopped') {
+          generation.status = 'failed';
+          generation.lastError = 'Supervisor restarted without the child process handle';
+          generation.stoppedAt = now();
+          generation.lastHealth = {
+            ok: false,
+            mainOk: false,
+            remoteOk: false,
+            checkedAt: now(),
+            error: 'Supervisor restarted without the child process handle',
+          };
         }
-        if (runtimeGenerationProcessIsAlive(generation)) {
-          delete generation.lastError;
-          delete generation.stoppedAt;
-          changed = true;
-          continue;
-        }
-        generation.status = 'failed';
-        generation.lastError = 'Supervisor restarted without a live child process';
-        generation.stoppedAt = now();
-        generation.lastHealth = {
-          ok: false,
-          mainOk: false,
-          remoteOk: false,
-          checkedAt: now(),
-          error: 'Supervisor restarted without a live child process',
-        };
-        changed = true;
       }
       for (const [key, generationId] of Object.entries(this.state.sessionPins)) {
         const pinned = this.state.generations[generationId];
         if (!pinned || pinned.status === 'failed' || pinned.status === 'stopped') {
           delete this.state.sessionPins[key];
-          changed = true;
         }
       }
       const active = this.state.activeGenerationId
@@ -641,10 +597,6 @@ export class RuntimeGenerationSupervisor {
         : null;
       if (!active || active.status === 'failed' || active.status === 'stopped') {
         this.state.activeGenerationId = null;
-        changed = true;
-      }
-      if (changed) {
-        this.persistState();
       }
     } catch (error) {
       console.warn('[DeploySupervisor] Failed to load generation state:', error);
@@ -845,70 +797,10 @@ export class RuntimeGenerationSupervisor {
       return;
     }
     failedGeneration.lastHealth = health;
-    return this.replaceActiveGenerationAfterHealthFailure(
+    return this.recoverActiveGeneration(
       failedGeneration,
       `health check failed: ${health.error || 'main or remote health check failed'}`
     );
-  }
-
-  private async replaceActiveGenerationAfterHealthFailure(
-    degradedGeneration: RuntimeGeneration,
-    reason: string
-  ): Promise<void> {
-    if (this.isClosing) {
-      return;
-    }
-    if (this.activeRecoveryPromise) {
-      return this.activeRecoveryPromise;
-    }
-
-    this.activeRecoveryPromise = (async () => {
-      const currentActive = this.getActiveGeneration();
-      if (currentActive?.id !== degradedGeneration.id) {
-        return;
-      }
-      if (isRecoveryGenerationId(degradedGeneration.id)) {
-        console.warn(
-          `[DeploySupervisor] Active recovery generation ${degradedGeneration.id} ${reason}; leaving it active instead of starting another recovery`
-        );
-        return;
-      }
-      const existingRecovery = this.getLiveRecoveryGeneration(degradedGeneration.id);
-      if (existingRecovery) {
-        console.warn(
-          `[DeploySupervisor] Active generation ${degradedGeneration.id} ${reason}; recovery ${existingRecovery.id} is already ${existingRecovery.status}`
-        );
-        return;
-      }
-      if (!this.recordActiveRestartAttempt()) {
-        console.warn(
-          `[DeploySupervisor] Active generation ${degradedGeneration.id} ${reason}; restart limit reached`
-        );
-        return;
-      }
-
-      console.warn(
-        `[DeploySupervisor] Active generation ${degradedGeneration.id} ${reason}; starting replacement without killing active sessions`
-      );
-
-      const replacement = await this.spawnGeneration({
-        id: `gen-${Date.now().toString(36)}-recovery`,
-        appPath: degradedGeneration.appPath || this.appPath,
-      });
-      await this.waitForGenerationReady(replacement.id, PROMOTE_TIMEOUT_MS);
-      await this.promoteGeneration(replacement.id);
-      console.warn(
-        `[DeploySupervisor] Replaced degraded active generation ${degradedGeneration.id} with ${replacement.id}; old generation is draining`
-      );
-    })()
-      .catch(error => {
-        console.warn('[DeploySupervisor] Failed to replace degraded active generation:', error);
-      })
-      .finally(() => {
-        this.activeRecoveryPromise = null;
-      });
-
-    return this.activeRecoveryPromise;
   }
 
   private async recoverActiveGeneration(
@@ -923,13 +815,6 @@ export class RuntimeGenerationSupervisor {
     }
 
     this.activeRecoveryPromise = (async () => {
-      const existingRecovery = this.getLiveRecoveryGeneration(failedGeneration.id);
-      if (existingRecovery) {
-        console.warn(
-          `[DeploySupervisor] Active generation ${failedGeneration.id} ${reason}; recovery ${existingRecovery.id} is already ${existingRecovery.status}`
-        );
-        return;
-      }
       if (!this.recordActiveRestartAttempt()) {
         console.warn(
           `[DeploySupervisor] Active generation ${failedGeneration.id} ${reason}; restart limit reached`
@@ -1014,28 +899,6 @@ export class RuntimeGenerationSupervisor {
     }
   }
 
-  private getLiveRecoveryGeneration(excludeId?: string): RuntimeGeneration | null {
-    for (const generation of Object.values(this.state.generations)) {
-      if (excludeId && generation.id === excludeId) {
-        continue;
-      }
-      if (!isRecoveryGenerationId(generation.id)) {
-        continue;
-      }
-      if (generation.status === 'stopped' || generation.status === 'failed') {
-        continue;
-      }
-      if (
-        this.children.has(generation.id) ||
-        !generation.pid ||
-        processPidIsAlive(generation.pid)
-      ) {
-        return generation;
-      }
-    }
-    return null;
-  }
-
   private prepareGenerationAppPath(
     requestedAppPath: string,
     generationId: string
@@ -1104,15 +967,11 @@ export class RuntimeGenerationSupervisor {
         checkedAt: now(),
         ...(mainOk && remoteOk ? {} : { error: 'main or remote health check failed' }),
       };
-      const previousHealth = generation.lastHealth;
-      const previousStatus = generation.status;
       generation.lastHealth = health;
       if (health.ok && generation.status === 'starting') {
         generation.status = 'ready';
       }
-      if (healthSummaryChanged(previousHealth, health) || previousStatus !== generation.status) {
-        this.persistState();
-      }
+      this.persistState();
       if (
         !health.ok &&
         this.state.activeGenerationId === generation.id &&
@@ -1172,39 +1031,6 @@ export class RuntimeGenerationSupervisor {
     }
     this.persistState();
     return generation;
-  }
-
-  private async terminateGenerationProcess(generation: RuntimeGeneration): Promise<void> {
-    const child = this.children.get(generation.id);
-    const childPid = child?.pid || generation.pid;
-    if (child) {
-      try {
-        child.kill('SIGTERM');
-      } catch {
-        // The process may have exited between status refreshes.
-      }
-    } else if (childPid) {
-      try {
-        process.kill(childPid, 'SIGTERM');
-      } catch {
-        // Already gone.
-      }
-    }
-
-    if (childPid) {
-      await waitForPidsToExit([childPid], 2_000);
-      try {
-        process.kill(childPid, 0);
-        process.kill(childPid, 'SIGKILL');
-        await waitForPidsToExit([childPid], 1_000);
-      } catch {
-        // Already gone.
-      }
-    } else {
-      await sleep(100);
-    }
-
-    this.children.delete(generation.id);
   }
 
   private async pinActiveDrainSessionsToGeneration(generation: RuntimeGeneration): Promise<void> {
@@ -1307,29 +1133,12 @@ export class RuntimeGenerationSupervisor {
       const authUrl =
         `http://127.0.0.1:${generation.remotePort}/remote-access/api/auth` +
         '?workspaceId=probe&deviceId=probe-device&mode=chat&agentId=root-agent';
-      const probeHeaders = { Host: 'probe-device-api.aglit.ai' };
-      const authStatus = await fetchStatus(authUrl, 5000, probeHeaders);
-      const settingsStatus = await fetchStatus(
-        `http://127.0.0.1:${generation.remotePort}/remote-access/api/system/settings`,
-        5000,
-        probeHeaders
-      );
-      const drainStatus = await fetchStatus(
-        `http://127.0.0.1:${generation.remotePort}/__aglit/runtime/drain-status`,
-        5000,
-        probeHeaders
-      );
-      if (
-        isExpectedRemoteAuthProbeStatus(authStatus) &&
-        isExpectedRemoteApiProbeStatus(settingsStatus) &&
-        drainStatus === 200
-      ) {
+      const authStatus = await fetchStatus(authUrl, 5000);
+      if (authStatus === 200 || authStatus === 401 || authStatus === 403) {
         return;
       }
 
-      lastError = `candidate route probes returned auth=${authStatus ?? 'no response'} settings=${
-        settingsStatus ?? 'no response'
-      } drain=${drainStatus ?? 'no response'}`;
+      lastError = `candidate auth probe returned ${authStatus ?? 'no response'}`;
       await new Promise(resolve => setTimeout(resolve, 1000));
     }
 
@@ -1357,29 +1166,12 @@ export class RuntimeGenerationSupervisor {
       const authUrl =
         `http://127.0.0.1:${this.stableRemotePort}/remote-access/api/auth` +
         '?workspaceId=probe&deviceId=probe-device&mode=chat&agentId=root-agent';
-      const probeHeaders = { Host: 'probe-device-api.aglit.ai' };
-      const authStatus = await fetchStatus(authUrl, 5000, probeHeaders);
-      const settingsStatus = await fetchStatus(
-        `http://127.0.0.1:${this.stableRemotePort}/remote-access/api/system/settings`,
-        5000,
-        probeHeaders
-      );
-      const drainStatus = await fetchStatus(
-        `http://127.0.0.1:${this.stableRemotePort}/__aglit/runtime/drain-status`,
-        5000,
-        probeHeaders
-      );
-      if (
-        isExpectedRemoteAuthProbeStatus(authStatus) &&
-        isExpectedRemoteApiProbeStatus(settingsStatus) &&
-        drainStatus === 200
-      ) {
+      const authStatus = await fetchStatus(authUrl, 5000);
+      if (authStatus === 200 || authStatus === 401 || authStatus === 403) {
         return;
       }
 
-      lastError = `stable route probes returned auth=${authStatus ?? 'no response'} settings=${
-        settingsStatus ?? 'no response'
-      } drain=${drainStatus ?? 'no response'}`;
+      lastError = `stable auth probe returned ${authStatus ?? 'no response'}`;
       await new Promise(resolve => setTimeout(resolve, 1000));
     }
 
@@ -1520,16 +1312,10 @@ export class RuntimeGenerationSupervisor {
     const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
     if (url.pathname === '/health' || url.pathname === '/remote-access/api/health') {
       const active = this.getActiveGeneration();
-      let generationHealth = active?.lastHealth ?? null;
-      if (active && !generationHealth) {
-        generationHealth = await this.checkGenerationHealth(active).catch(error => {
-          console.warn('[DeploySupervisor] Health refresh failed:', error);
-          return active.lastHealth ?? null;
-        });
-      } else if (
+      const generationHealth = active?.lastHealth ?? null;
+      if (
         active &&
-        generationHealth &&
-        now() - generationHealth.checkedAt > SUPERVISOR_HEALTH_REFRESH_MS
+        (!generationHealth || now() - generationHealth.checkedAt > SUPERVISOR_HEALTH_REFRESH_MS)
       ) {
         void this.checkGenerationHealth(active).catch(error => {
           console.warn('[DeploySupervisor] Background health refresh failed:', error);
@@ -1661,15 +1447,6 @@ export class RuntimeGenerationSupervisor {
   private async reapDrainedGenerations(force = false): Promise<void> {
     const activeId = this.state.activeGenerationId;
     for (const generation of Object.values(this.state.generations)) {
-      if (
-        generation.id !== activeId &&
-        (generation.status === 'stopped' || generation.status === 'failed') &&
-        (this.children.has(generation.id) || (generation.pid && processPidIsAlive(generation.pid)))
-      ) {
-        await this.terminateGenerationProcess(generation);
-        generation.stoppedAt ??= now();
-        continue;
-      }
       if (generation.id === activeId || generation.status !== 'draining') {
         continue;
       }
@@ -1690,7 +1467,8 @@ export class RuntimeGenerationSupervisor {
       if (!force && drainingFor < DRAIN_IDLE_TTL_MS) {
         continue;
       }
-      await this.terminateGenerationProcess(generation);
+      const child = this.children.get(generation.id);
+      child?.kill('SIGTERM');
       generation.status = 'stopped';
       generation.stoppedAt = now();
       for (const [key, generationId] of Object.entries(this.state.sessionPins)) {

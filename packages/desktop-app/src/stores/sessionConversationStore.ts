@@ -13,7 +13,6 @@ type SessionContext = SessionConversation['sessionContext'];
 type LastDialogKind = SessionContext['lastDialogKind'];
 
 const MAX_CACHED_CONVERSATIONS = 8;
-const MESSAGE_SIGNATURE_DEDUP_WINDOW_MS = 1000;
 
 const stripConversationSnapshots = (conversation: SessionConversation): SessionConversation => {
   const { liveStreamSnapshots: _liveStreamSnapshots, ...rest } = conversation;
@@ -131,79 +130,6 @@ const extractMessageText = (message: SessionMessage): string => {
   }
   return '';
 };
-
-const findDuplicateMessageIndex = (
-  messages: SessionMessage[],
-  incomingMessage: SessionMessage
-): number => {
-  const incomingClientMessageId = incomingMessage.clientMessageId;
-  if (incomingClientMessageId) {
-    const clientIdMatch = messages.findIndex(
-      message => message.clientMessageId === incomingClientMessageId
-    );
-    if (clientIdMatch >= 0) {
-      return clientIdMatch;
-    }
-  }
-
-  const incomingContent = extractMessageText(incomingMessage).trim();
-  if (!incomingContent) {
-    return -1;
-  }
-  const incomingTimestamp = normalizeDialogTimestamp(incomingMessage.timestamp);
-  if (incomingTimestamp <= 0) {
-    return -1;
-  }
-
-  return messages.findIndex(message => {
-    if (message.role !== incomingMessage.role) {
-      return false;
-    }
-    if (extractMessageText(message).trim() !== incomingContent) {
-      return false;
-    }
-    const existingTimestamp = normalizeDialogTimestamp(message.timestamp);
-    if (existingTimestamp <= 0) {
-      return false;
-    }
-    const sameStatus = (message.status ?? null) === (incomingMessage.status ?? null);
-    const hasQueueIdentity = Boolean(
-      message.clientMessageId ||
-      incomingMessage.clientMessageId ||
-      message.status ||
-      incomingMessage.status
-    );
-    return (
-      Math.abs(existingTimestamp - incomingTimestamp) <= MESSAGE_SIGNATURE_DEDUP_WINDOW_MS &&
-      (sameStatus || hasQueueIdentity)
-    );
-  });
-};
-
-const mergeDuplicateMessageStatus = (
-  existingStatus: SessionMessage['status'],
-  incomingStatus: SessionMessage['status']
-): SessionMessage['status'] => {
-  if (existingStatus === 'sent' && incomingStatus === 'queued') {
-    return existingStatus;
-  }
-  return incomingStatus ?? existingStatus;
-};
-
-const mergeDuplicateMessage = (
-  existingMessage: SessionMessage,
-  incomingMessage: SessionMessage
-): SessionMessage => ({
-  ...existingMessage,
-  ...incomingMessage,
-  metadata: {
-    ...((existingMessage.metadata as Record<string, unknown> | undefined) ?? {}),
-    ...((incomingMessage.metadata as Record<string, unknown> | undefined) ?? {}),
-  },
-  timestamp: existingMessage.timestamp ?? incomingMessage.timestamp,
-  clientMessageId: incomingMessage.clientMessageId ?? existingMessage.clientMessageId,
-  status: mergeDuplicateMessageStatus(existingMessage.status, incomingMessage.status),
-});
 
 const resolveDialogKindFromMessage = (message: SessionMessage): LastDialogKind => {
   if (message.messageType === 'thought') {
@@ -494,19 +420,12 @@ export const useSessionConversationStore = create<SessionConversationState>()((s
       }
       const mergedSessionContext = mergeSessionContext(existing.sessionContext, dialogPatch);
       const existingMessages = existing.messages ?? [];
-      const duplicateMessageIndex = findDuplicateMessageIndex(existingMessages, normalizedMessage);
       const nextTimestamp = normalizeDialogTimestamp(normalizedMessage.timestamp);
       const lastTimestamp = normalizeDialogTimestamp(
         existingMessages[existingMessages.length - 1]?.timestamp
       );
       let nextMessages: SessionMessage[];
-      if (duplicateMessageIndex >= 0) {
-        nextMessages = existingMessages.map((existingMessage, index) =>
-          index === duplicateMessageIndex
-            ? mergeDuplicateMessage(existingMessage, normalizedMessage)
-            : existingMessage
-        );
-      } else if (existingMessages.length === 0 || lastTimestamp <= nextTimestamp) {
+      if (existingMessages.length === 0 || lastTimestamp <= nextTimestamp) {
         nextMessages = [...existingMessages, normalizedMessage];
       } else {
         let insertAt = 0;

@@ -5166,9 +5166,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     isRemoteScopedWorkspaceStreamSurface &&
     !isRemoteSurfaceChatOpen
   );
-  const isTerminalLiveStreamVisibleInPublicPane = Boolean(
-    livePublicPaneStream?.appId === 'terminal' && shouldRenderPublicStreamOnlyLayout
-  );
   const wasRenderingPublicSplitLayoutRef = useRef(shouldRenderPublicSplitLayout);
   useEffect(() => {
     const wasRenderingPublicSplitLayout = wasRenderingPublicSplitLayoutRef.current;
@@ -6205,7 +6202,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           placeholder={messagePlaceholder}
           onMessageChange={setMessage}
           onAbort={
-            stopAvailable || isChatActive || chatSessionRecordActive ? abortStreaming : undefined
+            stopAvailable || isChatActive || chatSessionRecordActive || hasRemoteChatSessionContext
+              ? abortStreaming
+              : undefined
           }
           onSendClick={() => void handleSend()}
           followUpDisabled={sendDisabled}
@@ -6330,10 +6329,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     </button>
   ) : null;
   const mobileStreamOnlyBackButton =
-    isMobileEmbeddedPublicChat &&
-    shouldRenderPublicStreamOnlyLayout &&
-    !isTerminalVisibleInPublicPane &&
-    !isTerminalLiveStreamVisibleInPublicPane ? (
+    isMobileEmbeddedPublicChat && shouldRenderPublicStreamOnlyLayout ? (
       <button
         type="button"
         onClick={event => {
@@ -6377,11 +6373,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           onToggleChat={handleRemoteSurfaceToggleChat}
           ensureSessionId={ensureSessionForVoice}
           initialTerminalSession={preferredTerminalSession}
-          onBack={
-            isMobileEmbeddedPublicChat && shouldRenderPublicStreamOnlyLayout
-              ? handlePublicChatBack
-              : undefined
-          }
           onClose={() => setTerminalDialogOpen(false)}
           useUniversalWindowedSizing={useUniversalWindowedSizing}
         />
@@ -6395,13 +6386,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           showControls
           allowOpenChatButton={allowRemoteSurfaceOpenChatButton}
           onOpenChat={handleRemoteSurfaceOpenChat}
-          onBack={
-            isMobileEmbeddedPublicChat &&
-            shouldRenderPublicStreamOnlyLayout &&
-            livePublicPaneStream.appId === 'terminal'
-              ? handlePublicChatBack
-              : undefined
-          }
           borderless={false}
           className="remote-stream-pane-window h-full w-full max-h-none rounded-none border-0 shadow-none"
           onClose={closeLiveStreamWithTracking}

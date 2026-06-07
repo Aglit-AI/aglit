@@ -83,6 +83,7 @@ import {
 const REMOTE_ACCESS_API_PREFIX = '/remote-access/api';
 const REMOTE_ACCESS_SHELL_PREFIX = '/remote-access';
 const LOOPBACK_SESSION_ASSETS_PROXY_PREFIX = '/session-assets-proxy';
+const LOOPBACK_HOST_WEBRTC_PROXY_PREFIX = '/remote-desktop-host';
 
 type RemoteAccessResourceHealth = {
   capturedAt: string;
@@ -1950,6 +1951,160 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   app.use('/chats', requireLoopbackHost, proxyLoopbackChatsRoute);
   app.use('/workspaces', workspaceRouter);
   app.use(`${REMOTE_ACCESS_API_PREFIX}/workspaces`, workspaceRouter);
+
+  const proxyLoopbackWorkspaceWebRtcRequest = async (
+    req: any,
+    res: any,
+    options?: {
+      method?: string;
+      body?: unknown;
+      extraQuery?: Record<string, string | null | undefined>;
+    }
+  ): Promise<void> => {
+    const context = resolveLoopbackHostRemoteContext(req);
+    if (!context) {
+      res.status(503).json({
+        error: 'remote_context_unavailable',
+        message:
+          'No authenticated workspace/device context is available for the local host page yet.',
+      });
+      return;
+    }
+
+    try {
+      const targetUrl = buildLoopbackWorkspaceProxyUrl(
+        context,
+        req.path.startsWith(LOOPBACK_HOST_WEBRTC_PROXY_PREFIX)
+          ? req.path.replace(LOOPBACK_HOST_WEBRTC_PROXY_PREFIX, REMOTE_ACCESS_API_PREFIX)
+          : req.path,
+        options?.extraQuery
+      );
+      const response = await fetch(targetUrl, {
+        method: options?.method ?? req.method,
+        headers: {
+          Accept: 'application/json',
+          ...(context.apiKey ? { 'x-api-key': context.apiKey } : {}),
+          ...(typeof req.headers?.cookie === 'string' && req.headers.cookie.trim().length > 0
+            ? { cookie: req.headers.cookie }
+            : {}),
+          ...(options?.body ? { 'Content-Type': 'application/json' } : {}),
+        },
+        body: options?.body ? JSON.stringify(options.body) : undefined,
+      });
+
+      res.status(response.status);
+      response.headers.forEach((value, key) => {
+        const normalizedKey = key.toLowerCase();
+        if (
+          normalizedKey === 'transfer-encoding' ||
+          normalizedKey === 'content-encoding' ||
+          normalizedKey === 'content-length'
+        ) {
+          return;
+        }
+        res.setHeader(key, value);
+      });
+      const text = await response.text();
+      res.send(text);
+    } catch (error) {
+      console.error('❌ [RemoteAccess] Failed to proxy loopback WebRTC host request:', error);
+      res.status(502).json({
+        error: 'workspace_proxy_failed',
+        message: error instanceof Error ? error.message : 'Workspace proxy request failed',
+      });
+    }
+  };
+
+  app.get(
+    `${LOOPBACK_HOST_WEBRTC_PROXY_PREFIX}/chats/remote-desktop/webrtc/sessions`,
+    requireLoopbackHost,
+    async (req, res) => {
+      await proxyLoopbackWorkspaceWebRtcRequest(req, res, {
+        extraQuery: {
+          since:
+            typeof req.query?.since === 'string'
+              ? req.query.since
+              : Array.isArray(req.query?.since) && typeof req.query.since[0] === 'string'
+                ? req.query.since[0]
+                : '0',
+        },
+      });
+    }
+  );
+
+  app.get(
+    `${LOOPBACK_HOST_WEBRTC_PROXY_PREFIX}/chats/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId/events`,
+    requireLoopbackHost,
+    async (req, res) => {
+      await proxyLoopbackWorkspaceWebRtcRequest(req, res, {
+        extraQuery: {
+          agentId:
+            typeof req.query?.agentId === 'string'
+              ? req.query.agentId
+              : Array.isArray(req.query?.agentId) && typeof req.query.agentId[0] === 'string'
+                ? req.query.agentId[0]
+                : undefined,
+          role:
+            typeof req.query?.role === 'string'
+              ? req.query.role
+              : Array.isArray(req.query?.role) && typeof req.query.role[0] === 'string'
+                ? req.query.role[0]
+                : 'host',
+          since:
+            typeof req.query?.since === 'string'
+              ? req.query.since
+              : Array.isArray(req.query?.since) && typeof req.query.since[0] === 'string'
+                ? req.query.since[0]
+                : '0',
+        },
+      });
+    }
+  );
+
+  app.post(
+    `${LOOPBACK_HOST_WEBRTC_PROXY_PREFIX}/chats/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId/answer`,
+    requireLoopbackHost,
+    async (req, res) => {
+      const sdp =
+        typeof req.body?.sdp === 'string'
+          ? req.body.sdp.trim()
+          : typeof req.body === 'string'
+            ? req.body.trim()
+            : '';
+      if (!sdp) {
+        res.status(400).json({ error: 'Missing SDP answer' });
+        return;
+      }
+      await proxyLoopbackWorkspaceWebRtcRequest(req, res, {
+        method: 'POST',
+        body: {
+          sdp,
+          ...(typeof req.body?.agentId === 'string' ? { agentId: req.body.agentId } : {}),
+          from: 'host',
+        },
+      });
+    }
+  );
+
+  app.post(
+    `${LOOPBACK_HOST_WEBRTC_PROXY_PREFIX}/chats/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId/ice`,
+    requireLoopbackHost,
+    async (req, res) => {
+      const candidate = req.body?.candidate ?? null;
+      if (!candidate || typeof candidate !== 'object') {
+        res.status(400).json({ error: 'Missing ICE candidate' });
+        return;
+      }
+      await proxyLoopbackWorkspaceWebRtcRequest(req, res, {
+        method: 'POST',
+        body: {
+          ...(typeof req.body?.agentId === 'string' ? { agentId: req.body.agentId } : {}),
+          from: 'host',
+          candidate,
+        },
+      });
+    }
+  );
 
   const proxyAgentRoutesToMainServer = async (req: any, res: any) => {
     try {
