@@ -33,40 +33,11 @@ type RemoteDesktopWebRtcRequest = {
   displayId?: number | null;
 };
 
-type LocalWebRtcPendingSessionsResult = {
-  success?: boolean;
-  sessions?: Array<{
-    sessionId?: string;
-    chatSessionId?: string;
-    agentId?: string;
-    streamId?: string;
-    createdAt?: number;
-    updatedAt?: number;
-    discoveryUpdatedAt?: number;
-    iceServers?: RTCIceServer[];
-    target?: {
-      streamType?: 'desktop' | 'app' | 'browser';
-      appId?: string;
-      appName?: string;
-      windowId?: string;
-      windowTitle?: string;
-      displayId?: number | null;
-    };
-  }>;
-  error?: string;
-};
-
 type DesktopCaptureSourceResult = {
   success: boolean;
   sourceId?: string;
   sourceName?: string;
   targetType?: 'screen' | 'window';
-  error?: string;
-};
-
-type LocalWebRtcEventsResult = {
-  success?: boolean;
-  events?: Array<any>;
   error?: string;
 };
 
@@ -211,9 +182,6 @@ const canUseLocalMediaCapture = (): boolean =>
   !!navigator.mediaDevices &&
   (typeof navigator.mediaDevices.getUserMedia === 'function' ||
     typeof navigator.mediaDevices.getDisplayMedia === 'function');
-
-const canUseElectronWebRtcSignalingBridge = (): boolean =>
-  typeof window !== 'undefined' && Boolean((window as any).electronAPI?.invoke);
 
 const normalizeCaptureTargetPart = (value: unknown): string => {
   if (typeof value === 'number' && Number.isFinite(value)) {
@@ -1772,31 +1740,6 @@ export function RemoteDesktopWebRtcHostProvider({
             hostCandidateCount,
             candidate: summarizeWebRtcIceCandidate(event.candidate),
           });
-          if (canUseElectronWebRtcSignalingBridge()) {
-            const electronInvoke = getElectronInvoke();
-            if (!electronInvoke) {
-              throw new Error('Electron signaling bridge unavailable for host ICE candidate');
-            }
-            void (
-              electronInvoke('remote-desktop:webrtc-add-host-ice-candidate', {
-                sessionId: request.webrtcSessionId,
-                candidate: event.candidate.toJSON(),
-              }) as Promise<{ success?: boolean; error?: string } | null>
-            )
-              .then((result: { success?: boolean; error?: string } | null) => {
-                if (result?.success) {
-                  return;
-                }
-                throw new Error(result?.error || 'Failed to submit host ICE candidate');
-              })
-              .catch((error: unknown) => {
-                console.warn(
-                  '[RemoteDesktopWebRtcHost] Failed to submit host ICE candidate:',
-                  error
-                );
-              });
-            return;
-          }
           void getRuntimeAPI()
             .requestEndpoint(RuntimeApiEndpoint.ADD_REMOTE_DESKTOP_WEB_RTC_ICE_CANDIDATE, {
               input: {
@@ -1822,43 +1765,23 @@ export function RemoteDesktopWebRtcHostProvider({
           }
           let nextPollDelayMs = 80;
           try {
-            const payload = canUseElectronWebRtcSignalingBridge()
-              ? ((await (async () => {
-                  const electronInvoke = getElectronInvoke();
-                  if (!electronInvoke) {
-                    throw new Error('Electron signaling bridge unavailable for host event polling');
-                  }
-                  return electronInvoke('remote-desktop:webrtc-get-host-events', {
-                    sessionId: request.webrtcSessionId,
-                    since: connection.since,
-                  });
-                })()) as LocalWebRtcEventsResult)
-              : await getRuntimeAPI().requestEndpoint(
-                  RuntimeApiEndpoint.GET_REMOTE_DESKTOP_WEB_RTC_EVENTS,
-                  {
-                    input: {
-                      sessionId: currentSessionId,
-                      webrtcSessionId: request.webrtcSessionId,
-                      agentId: activeAgentId,
-                      role: 'host',
-                      since: connection.since,
-                    },
-                    query: {
-                      agentId: activeAgentId,
-                    },
-                    headers: buildNoCacheHeaders(),
-                    cache: 'no-store',
-                  }
-                );
-            if (
-              canUseElectronWebRtcSignalingBridge() &&
-              payload &&
-              (payload as LocalWebRtcEventsResult).success === false
-            ) {
-              throw new Error(
-                (payload as LocalWebRtcEventsResult).error || 'Failed to poll host events'
-              );
-            }
+            const payload = await getRuntimeAPI().requestEndpoint(
+              RuntimeApiEndpoint.GET_REMOTE_DESKTOP_WEB_RTC_EVENTS,
+              {
+                input: {
+                  sessionId: currentSessionId,
+                  webrtcSessionId: request.webrtcSessionId,
+                  agentId: activeAgentId,
+                  role: 'host',
+                  since: connection.since,
+                },
+                query: {
+                  agentId: activeAgentId,
+                },
+                headers: buildNoCacheHeaders(),
+                cache: 'no-store',
+              }
+            );
             const events = Array.isArray(payload?.events) ? payload.events : [];
             for (const event of events) {
               if (!isCurrentHost()) {
@@ -1888,35 +1811,21 @@ export function RemoteDesktopWebRtcHostProvider({
                   WEBRTC_HOST_ANSWER_TIMEOUT_MS,
                   'Timed out creating WebRTC host answer'
                 );
-                if (canUseElectronWebRtcSignalingBridge()) {
-                  const electronInvoke = getElectronInvoke();
-                  if (!electronInvoke) {
-                    throw new Error('Electron signaling bridge unavailable for host answer');
+                await getRuntimeAPI().requestEndpoint(
+                  RuntimeApiEndpoint.SET_REMOTE_DESKTOP_WEB_RTC_ANSWER,
+                  {
+                    input: {
+                      sessionId: currentSessionId,
+                      webrtcSessionId: request.webrtcSessionId,
+                      agentId: activeAgentId,
+                      from: 'host',
+                      sdp: answerSdp,
+                    },
+                    query: {
+                      agentId: activeAgentId,
+                    },
                   }
-                  const result = (await electronInvoke('remote-desktop:webrtc-set-host-answer', {
-                    sessionId: request.webrtcSessionId,
-                    sdp: answerSdp,
-                  })) as { success?: boolean; error?: string } | null;
-                  if (!result?.success) {
-                    throw new Error(result?.error || 'Failed to submit host answer');
-                  }
-                } else {
-                  await getRuntimeAPI().requestEndpoint(
-                    RuntimeApiEndpoint.SET_REMOTE_DESKTOP_WEB_RTC_ANSWER,
-                    {
-                      input: {
-                        sessionId: currentSessionId,
-                        webrtcSessionId: request.webrtcSessionId,
-                        agentId: activeAgentId,
-                        from: 'host',
-                        sdp: answerSdp,
-                      },
-                      query: {
-                        agentId: activeAgentId,
-                      },
-                    }
-                  );
-                }
+                );
                 console.log('[RemoteDesktopWebRtcHost] Host answer submitted', {
                   sessionId: currentSessionId,
                   webrtcSessionId: request.webrtcSessionId,
@@ -2065,35 +1974,16 @@ export function RemoteDesktopWebRtcHostProvider({
     pendingSessionPollInFlightRef.current = true;
 
     try {
-      const payload = canUseElectronWebRtcSignalingBridge()
-        ? await (async () => {
-            const electronInvoke = getElectronInvoke();
-            if (!electronInvoke) {
-              return {} as LocalWebRtcPendingSessionsResult;
-            }
-            return electronInvoke('remote-desktop:webrtc-list-pending-sessions', {
-              since: discoverySinceRef.current,
-            }) as Promise<LocalWebRtcPendingSessionsResult>;
-          })()
-        : await getRuntimeAPI().requestEndpoint(
-            RuntimeApiEndpoint.LIST_ALL_REMOTE_DESKTOP_WEB_RTC_SESSIONS,
-            {
-              input: {
-                since: discoverySinceRef.current,
-              },
-              headers: buildNoCacheHeaders(),
-              cache: 'no-store',
-            }
-          );
-      if (
-        canUseElectronWebRtcSignalingBridge() &&
-        (payload as LocalWebRtcPendingSessionsResult | undefined)?.success === false
-      ) {
-        throw new Error(
-          (payload as LocalWebRtcPendingSessionsResult | undefined)?.error ||
-            'Failed to poll pending WebRTC sessions'
-        );
-      }
+      const payload = await getRuntimeAPI().requestEndpoint(
+        RuntimeApiEndpoint.LIST_ALL_REMOTE_DESKTOP_WEB_RTC_SESSIONS,
+        {
+          input: {
+            since: discoverySinceRef.current,
+          },
+          headers: buildNoCacheHeaders(),
+          cache: 'no-store',
+        }
+      );
       if (payload) {
         const sessions = Array.isArray(payload?.sessions) ? payload.sessions : [];
         if (sessions.length === 0) {
