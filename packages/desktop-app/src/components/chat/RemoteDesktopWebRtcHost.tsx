@@ -1145,17 +1145,6 @@ export function RemoteDesktopWebRtcHostProvider({
         return false;
       }
       const mountedSessionId = sessionIdRef.current;
-      if (mountedSessionId && request.chatSessionId && request.chatSessionId !== mountedSessionId) {
-        if ((window as any).__AGLIT_DEBUG_WEBRTC__ === true) {
-          console.log('[RemoteDesktopWebRtcHost] Skipping pending request for different session', {
-            mountedSessionId,
-            requestChatSessionId: request.chatSessionId,
-            webrtcSessionId: request.webrtcSessionId,
-            streamId: request.streamId,
-          });
-        }
-        return false;
-      }
       const currentSessionId = request.chatSessionId ?? sessionIdRef.current;
       if (!currentSessionId) {
         if ((window as any).__AGLIT_DEBUG_WEBRTC__ === true) {
@@ -2184,14 +2173,6 @@ export function RemoteDesktopWebRtcHostProvider({
                 ? sessionRecord.target.displayId
                 : null,
           };
-          const mountedSessionId = sessionIdRef.current;
-          if (
-            mountedSessionId &&
-            request.chatSessionId &&
-            request.chatSessionId !== mountedSessionId
-          ) {
-            continue;
-          }
           if (request.streamId && request.webrtcSessionId) {
             const handled = await startHostForRequest(request);
             if (handled) {

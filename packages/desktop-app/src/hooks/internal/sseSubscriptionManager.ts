@@ -178,6 +178,7 @@ class SSESubscriptionManager {
   private pageShowHandler: (() => void) | null = null;
   private focusHandler: (() => void) | null = null;
   private mobileAppStateHandler: (() => void) | null = null;
+  private mobileForegroundResumeHandler: (() => void) | null = null;
   private lastVisibilityChange: number = 0;
   private lastEventTime: number = 0;
   private inactivityWatchdogTimer: number | null = null;
@@ -243,6 +244,12 @@ class SSESubscriptionManager {
       this.mobileAppStateHandler = () => {
         updateClientActivity(false);
       };
+      this.mobileForegroundResumeHandler = () => {
+        updateClientActivity(false);
+        if (this.clientActive && this.listeners.size > 0) {
+          this.forceReconnect();
+        }
+      };
 
       document.addEventListener('visibilitychange', this.visibilityHandler);
       window.addEventListener('pagehide', this.pageHideHandler);
@@ -252,18 +259,22 @@ class SSESubscriptionManager {
         'aglitMobileAppStateChange',
         this.mobileAppStateHandler as unknown as EventListener
       );
+      window.addEventListener(
+        'aglitMobileForegroundResume',
+        this.mobileForegroundResumeHandler as unknown as EventListener
+      );
     }
   }
 
   private computeIsClientActive(): boolean {
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
-      return false;
-    }
     if (typeof window !== 'undefined') {
       const mobileState = (window as any).__AGLIT_MOBILE_APP_STATE__;
-      if (typeof mobileState === 'string' && mobileState !== 'active') {
-        return false;
+      if (typeof mobileState === 'string') {
+        return mobileState === 'active';
       }
+    }
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      return false;
     }
     return true;
   }

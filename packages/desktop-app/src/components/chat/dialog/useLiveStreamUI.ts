@@ -299,6 +299,7 @@ export function useLiveStreamUI({
   const [terminalDialogOpen, setTerminalDialogOpen] = useState(() => preferTerminalOpen);
   const [startingPublicDesktopStream, setStartingPublicDesktopStream] = useState(false);
   const [publicDesktopStreamError, setPublicDesktopStreamError] = useState<string | null>(null);
+  const [mobileForegroundVersion, setMobileForegroundVersion] = useState(0);
   const [publicStatePreferredVisualStream, setPublicStatePreferredVisualStream] =
     useState<LiveStream | null>(null);
   const [pendingPublicPaneStream, setPendingPublicPaneStream] = useState<LiveStream | null>(
@@ -1614,6 +1615,32 @@ export function useLiveStreamUI({
   }, []);
 
   useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    const handleMobileForeground = (event: Event) => {
+      const detail = (event as CustomEvent<{ state?: string }>).detail;
+      if (detail?.state && detail.state !== 'active') {
+        return;
+      }
+      publicDesktopStartedSessionRef.current = null;
+      publicDesktopAutostartSessionRef.current = null;
+      setMobileForegroundVersion(version => version + 1);
+    };
+
+    window.addEventListener('aglitMobileAppStateChange', handleMobileForeground as EventListener);
+    window.addEventListener('pageshow', handleMobileForeground as EventListener);
+    return () => {
+      window.removeEventListener(
+        'aglitMobileAppStateChange',
+        handleMobileForeground as EventListener
+      );
+      window.removeEventListener('pageshow', handleMobileForeground as EventListener);
+    };
+  }, []);
+
+  useEffect(() => {
     if (!isPublicLayout) {
       return;
     }
@@ -1714,6 +1741,17 @@ export function useLiveStreamUI({
           (!activeStreamId && publicSelectedVisualStream?.streamId === desktopStreamId))
       );
 
+      if (desktopStreamIsShowing && isAutomaticOpen && desktopStreamIsReady) {
+        suppressAutomaticPublicStreamSelectionRef.current = true;
+        pendingDesktopOpenRef.current = false;
+        if (pendingDesktopTimeoutRef.current) {
+          clearTimeout(pendingDesktopTimeoutRef.current);
+          pendingDesktopTimeoutRef.current = null;
+        }
+        setPublicDesktopStreamError(null);
+        return;
+      }
+
       if (desktopStreamIsShowing) {
         if (!desktopStreamIsReady) {
           // A placeholder desktop pane is already selected, but the real desktop
@@ -1730,11 +1768,6 @@ export function useLiveStreamUI({
           setActiveStreamId(null);
           return;
         }
-      }
-
-      if (desktopStreamIsShowing && isAutomaticOpen && desktopStreamIsReady) {
-        suppressAutomaticPublicStreamSelectionRef.current = true;
-        return;
       }
 
       suppressAutomaticPublicStreamSelectionRef.current = false;
@@ -1941,7 +1974,10 @@ export function useLiveStreamUI({
       pendingPublicPaneStream.sessionId === targetSessionId &&
       isDesktopStream(pendingPublicPaneStream)
     );
-    if (publicDesktopStartedSessionRef.current === targetSessionId) {
+    if (
+      publicDesktopStartedSessionRef.current === targetSessionId &&
+      (hasRunningCurrentDesktopStream || hasPendingCurrentDesktopPane)
+    ) {
       return;
     }
     if (hasRunningCurrentDesktopStream || hasPendingCurrentDesktopPane) {
@@ -1986,6 +2022,7 @@ export function useLiveStreamUI({
     forceHydrateLiveStreams,
     isPublicLayout,
     pendingPublicPaneStream,
+    mobileForegroundVersion,
     resolveResolvedStreamSessionId,
     selectPublicDesktopAutostart,
     startDesktopStream,

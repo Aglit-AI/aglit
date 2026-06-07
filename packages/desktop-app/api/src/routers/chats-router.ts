@@ -1643,6 +1643,8 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       userInitiated,
       remotelyInitiated,
       focus,
+      hiddenUntilUserMessage,
+      awaitingUserMessage,
       autoApproveTools,
       remoteAuth,
     } = req.body ?? {};
@@ -1656,6 +1658,8 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         context,
         userInitiated,
         remotelyInitiated,
+        hiddenUntilUserMessage,
+        awaitingUserMessage,
         autoApproveTools,
         remoteAuth,
       },

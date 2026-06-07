@@ -259,6 +259,78 @@ describe('ChatHistoryService', () => {
     expect(recent.conversations.map(item => item.id)).not.toContain(childSessionId);
   });
 
+  it('reuses spawned subsession child id scans for unchanged recent metadata', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
+    const parentAgentId = 'root-agent';
+    const childAgentId = 'child-agent';
+    const parentSessionId = 'session-parent-cache';
+    const childSessionId = 'session-child-cache';
+    const parentSessionPath = path.join(
+      tmpRoot,
+      'agents',
+      parentAgentId,
+      'sessions',
+      parentSessionId
+    );
+    const childSessionPath = path.join(tmpRoot, 'agents', childAgentId, 'sessions', childSessionId);
+    fs.mkdirSync(parentSessionPath, { recursive: true });
+    fs.mkdirSync(childSessionPath, { recursive: true });
+
+    const { ensureSessionTimeline, appendSessionTimelineEntry } =
+      await import('./session-timeline-log');
+    ensureSessionTimeline(parentSessionPath);
+    ensureSessionTimeline(childSessionPath);
+    appendSessionTimelineEntry(parentSessionPath, {
+      role: 'tool',
+      tool_name: 'p1_chat',
+      arguments: { action: 'send_message', agent_id: childAgentId },
+      timestamp: '2026-03-21T02:00:02.000Z',
+      metadata: { childSessionId, childAgentId },
+    });
+
+    const service = await createService(tmpRoot);
+    const readTimelineSpy = jest.spyOn(service as any, 'readSessionTimelineEntries');
+    const metadata = [
+      {
+        sessionId: parentSessionId,
+        agentId: parentAgentId,
+        sessionPath: parentSessionPath,
+        createdAt: new Date('2026-03-21T02:00:00.000Z'),
+        lastActivity: new Date('2026-03-21T02:00:02.000Z'),
+        hasBrowserData: false,
+        hasTerminalData: false,
+        hasToolUseData: false,
+        hasConversationLog: true,
+      },
+      {
+        sessionId: childSessionId,
+        agentId: childAgentId,
+        sessionPath: childSessionPath,
+        createdAt: new Date('2026-03-21T02:00:02.500Z'),
+        lastActivity: new Date('2026-03-21T02:00:03.000Z'),
+        hasBrowserData: false,
+        hasTerminalData: false,
+        hasToolUseData: false,
+        hasConversationLog: true,
+      },
+    ];
+
+    const firstResult = await (service as any).collectSpawnedSubsessionChildSessionIds(
+      false,
+      metadata
+    );
+    const firstReadCount = readTimelineSpy.mock.calls.length;
+    const secondResult = await (service as any).collectSpawnedSubsessionChildSessionIds(
+      false,
+      metadata
+    );
+
+    expect(firstResult.has(childSessionId)).toBe(true);
+    expect(secondResult.has(childSessionId)).toBe(true);
+    expect(firstReadCount).toBeGreaterThan(0);
+    expect(readTimelineSpy.mock.calls.length).toBe(firstReadCount);
+  });
+
   it('loads recent conversation agent names from session config and agent snapshot', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
     const agentId = 'workspace-agent';

@@ -46,6 +46,8 @@ export interface InitSessionParams {
   workspaceId?: string | null;
   userInitiated?: boolean;
   remotelyInitiated?: boolean;
+  hiddenUntilUserMessage?: boolean;
+  awaitingUserMessage?: boolean;
   autoApproveTools?: boolean;
   remoteAuth?: SessionContext['remoteAuth'];
 }
@@ -416,6 +418,8 @@ export async function initializeAgentSession(
     workspaceId,
     userInitiated,
     remotelyInitiated,
+    hiddenUntilUserMessage,
+    awaitingUserMessage,
     autoApproveTools,
     remoteAuth,
   } = params;
@@ -634,6 +638,8 @@ export async function initializeAgentSession(
       userInitiated: userInitiated === true,
       remotelyInitiated: remotelyInitiated === true,
       remoteLaunched: remotelyInitiated === true,
+      ...(hiddenUntilUserMessage === true ? { hiddenUntilUserMessage: true } : {}),
+      ...(awaitingUserMessage === true ? { awaitingUserMessage: true } : {}),
       ...(typeof resolvedAutoApproveTools === 'boolean'
         ? { autoApproveTools: resolvedAutoApproveTools }
         : {}),

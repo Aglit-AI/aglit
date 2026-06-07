@@ -382,6 +382,8 @@ interface InitSessionParamsBase {
   context?: string;
   userInitiated?: boolean;
   remotelyInitiated?: boolean;
+  hiddenUntilUserMessage?: boolean;
+  awaitingUserMessage?: boolean;
   focus?: boolean;
   autoApproveTools?: boolean;
   allowPublicAgentOverride?: boolean;
@@ -2197,6 +2199,8 @@ export class RuntimeAPI {
       workspaceId,
       userInitiated,
       remotelyInitiated,
+      hiddenUntilUserMessage,
+      awaitingUserMessage,
       focus,
       autoApproveTools,
     } = params;
@@ -2240,6 +2244,12 @@ export class RuntimeAPI {
     if (normalizedAglitReferenceId) body.workspaceId = normalizedAglitReferenceId;
     if (typeof userInitiated === 'boolean') body.userInitiated = userInitiated;
     if (typeof remotelyInitiated === 'boolean') body.remotelyInitiated = remotelyInitiated;
+    if (typeof hiddenUntilUserMessage === 'boolean') {
+      body.hiddenUntilUserMessage = hiddenUntilUserMessage;
+    }
+    if (typeof awaitingUserMessage === 'boolean') {
+      body.awaitingUserMessage = awaitingUserMessage;
+    }
     if (typeof focus === 'boolean') body.focus = focus;
     if (typeof autoApproveTools === 'boolean') body.autoApproveTools = autoApproveTools;
 
