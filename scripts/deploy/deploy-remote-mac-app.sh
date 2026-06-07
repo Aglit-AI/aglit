@@ -1100,7 +1100,15 @@ import os
 import plistlib
 import sys
 
-app_path = sys.argv[1]
+def normalize_managed_app_path(value):
+    normalized = os.path.normpath(value)
+    staged_marker = f'{os.sep}.aglit-deploys{os.sep}'
+    canonical_app = os.path.join(os.sep, 'Applications', 'Aglit AI.app')
+    if staged_marker in normalized and normalized.endswith('Aglit AI.app'):
+        return canonical_app
+    return value
+
+app_path = normalize_managed_app_path(sys.argv[1])
 device_name = sys.argv[2]
 
 label = 'ai.aglit.desktop.managed'
@@ -2129,7 +2137,15 @@ AGLIT_MANAGED_APP_PATH={q(app_path)} AGLIT_MANAGED_DEVICE_ID={q(device_id)} AGLI
 import os
 import plistlib
 
-app_path = os.environ['AGLIT_MANAGED_APP_PATH']
+def normalize_managed_app_path(value):
+    normalized = os.path.normpath(value)
+    staged_marker = f'{os.sep}.aglit-deploys{os.sep}'
+    canonical_app = os.path.join(os.sep, 'Applications', 'Aglit AI.app')
+    if staged_marker in normalized and normalized.endswith('Aglit AI.app'):
+        return canonical_app
+    return value
+
+app_path = normalize_managed_app_path(os.environ['AGLIT_MANAGED_APP_PATH'])
 device_id = os.environ['AGLIT_MANAGED_DEVICE_ID']
 device_name = os.environ['AGLIT_MANAGED_DEVICE_NAME']
 email_task_triggers_enabled = os.environ['AGLIT_EMAIL_TASK_TRIGGERS_ENABLED']
@@ -3143,7 +3159,15 @@ import os
 import plistlib
 import sys
 
-app_path = sys.argv[1]
+def normalize_managed_app_path(value):
+    normalized = os.path.normpath(value)
+    staged_marker = f'{os.sep}.aglit-deploys{os.sep}'
+    canonical_app = os.path.join(os.sep, 'Applications', 'Aglit AI.app')
+    if staged_marker in normalized and normalized.endswith('Aglit AI.app'):
+        return canonical_app
+    return value
+
+app_path = normalize_managed_app_path(sys.argv[1])
 device_name = sys.argv[2]
 
 label = 'ai.aglit.desktop.managed'
@@ -4144,7 +4168,15 @@ AGLIT_MANAGED_APP_PATH={q(app_path)} AGLIT_MANAGED_DEVICE_ID={q(device_id)} AGLI
 import os
 import plistlib
 
-app_path = os.environ['AGLIT_MANAGED_APP_PATH']
+def normalize_managed_app_path(value):
+    normalized = os.path.normpath(value)
+    staged_marker = f'{os.sep}.aglit-deploys{os.sep}'
+    canonical_app = os.path.join(os.sep, 'Applications', 'Aglit AI.app')
+    if staged_marker in normalized and normalized.endswith('Aglit AI.app'):
+        return canonical_app
+    return value
+
+app_path = normalize_managed_app_path(os.environ['AGLIT_MANAGED_APP_PATH'])
 device_id = os.environ['AGLIT_MANAGED_DEVICE_ID']
 device_name = os.environ['AGLIT_MANAGED_DEVICE_NAME']
 email_task_triggers_enabled = os.environ['AGLIT_EMAIL_TASK_TRIGGERS_ENABLED']
