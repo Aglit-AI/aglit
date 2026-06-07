@@ -3134,6 +3134,127 @@ describe('Remote chat proxy session sync security', () => {
     fetchSpy.mockRestore();
   });
 
+  it('returns a repairable auth error for encrypted mutating requests with stale cross-device session', async () => {
+    const env = createEnv();
+    await env.USER_REGISTRY.put(
+      'user:google_123',
+      JSON.stringify({
+        id: 'google_123',
+        userId: 'public-user-123',
+        email: 'user@example.com',
+        firstName: 'Test',
+        lastName: 'User',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        provider: 'google',
+        plan: 'Free',
+        isAutomaticRenewalDisabled: false,
+      })
+    );
+    await env.EMAIL_TO_USER_ID.put('user@example.com', 'google_123');
+    await env.USER_TUNNELS.put(
+      'google_123',
+      JSON.stringify({
+        userId: 'google_123',
+        enabled: true,
+        devices: [
+          {
+            deviceId: 'device-mac',
+            deviceName: 'Mac',
+            tunnelUrl: 'https://mac-tunnel.example.com',
+            enabled: true,
+            updatedAt: '2026-01-01T00:00:00.000Z',
+          },
+          {
+            deviceId: 'device-win',
+            deviceName: 'Windows',
+            tunnelUrl: 'https://win-tunnel.example.com',
+            enabled: true,
+            updatedAt: '2026-01-02T00:00:00.000Z',
+          },
+        ],
+      })
+    );
+
+    let proxiedEncryptedRequest = false;
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const request = typeof input === 'string' ? null : (input as Request);
+      const url = typeof input === 'string' ? input : (request?.url ?? '');
+
+      if (
+        url.includes('win-tunnel.example.com') &&
+        url.includes('/remote-access/user/api/chats/auth')
+      ) {
+        return new Response(
+          JSON.stringify({
+            authenticated: true,
+            sessionToken: 'win-session-token',
+            challengeId: 'challenge-win',
+          }),
+          {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }
+        );
+      }
+
+      if (
+        url.includes('mac-tunnel.example.com') &&
+        url.includes('/remote-desktop/webrtc/sessions')
+      ) {
+        proxiedEncryptedRequest = true;
+      }
+
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    await env.USER_SESSIONS.put(
+      'device-session-token:google_123:device-mac',
+      JSON.stringify({
+        sessionToken: 'mac-session-token',
+        storedAt: new Date().toISOString(),
+      })
+    );
+
+    const app = createApp();
+
+    const response = await app.request(
+      '/remote-access/user/api/chats/task-session/remote-desktop/webrtc/sessions?agentId=agent-1&deviceId=device-mac',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer access-token',
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          'X-Aglit-Encrypted': '1',
+          Cookie: 'aglit_remote_session=win-session-token',
+        },
+        body: JSON.stringify({
+          _aglitEncrypted: true,
+          algorithm: 'AES-256-GCM',
+          nonce: 'stale-nonce',
+          ciphertext: 'stale-ciphertext',
+          tag: 'stale-tag',
+          agentId: 'agent-1',
+        }),
+      },
+      env
+    );
+
+    expect(response.status).toBe(401);
+    await expect(response.json()).resolves.toEqual(
+      expect.objectContaining({
+        error: 'client_key_mismatch',
+        reason: 'client_key_mismatch',
+      })
+    );
+    expect(proxiedEncryptedRequest).toBe(false);
+    fetchSpy.mockRestore();
+  });
+
   it('uses local KV device-session mapping for explicit auth-device switch', async () => {
     const env = createEnv();
     await env.USER_REGISTRY.put(

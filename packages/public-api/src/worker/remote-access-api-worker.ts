@@ -2730,6 +2730,33 @@ const storeDeviceSessionTokenMapping = async (
   }
 };
 
+const loadDeviceSessionTokenMapping = async (
+  env: RemoteChatEnv,
+  userId: string,
+  deviceId: string
+): Promise<string | null> => {
+  if (!env.USER_SESSIONS) {
+    return null;
+  }
+  const normalizedDeviceId = deviceId.trim();
+  if (!normalizedDeviceId) {
+    return null;
+  }
+  try {
+    const stored = await env.USER_SESSIONS.get(
+      buildDeviceSessionTokenKey(userId, normalizedDeviceId),
+      'json'
+    );
+    const sessionToken = isRecord(stored) ? stored.sessionToken : null;
+    return typeof sessionToken === 'string' && sessionToken.trim().length > 0
+      ? sessionToken.trim()
+      : null;
+  } catch (error) {
+    console.warn('[RemoteChatProxy] Failed to load device->session mapping', error);
+    return null;
+  }
+};
+
 const loadRemoteSessionDeviceMapping = async (
   env: RemoteChatEnv,
   userId: string,
@@ -6493,6 +6520,36 @@ type RemoteWebRtcIceServer = {
 const isRemoteDesktopWebRtcCreateTarget = (method: string, pathname: string): boolean =>
   method.toUpperCase() === 'POST' && pathname.endsWith('/remote-desktop/webrtc/sessions');
 
+const isEncryptedRemoteSessionRequest = (
+  request: Request,
+  bodyBuffer: ArrayBuffer | null
+): boolean => {
+  const encryptedHeader =
+    request.headers.get('x-aglit-encrypted') ?? request.headers.get('X-Aglit-Encrypted');
+  if (
+    typeof encryptedHeader === 'string' &&
+    (encryptedHeader === '1' || encryptedHeader.toLowerCase() === 'true')
+  ) {
+    return true;
+  }
+
+  if (!bodyBuffer || bodyBuffer.byteLength === 0) {
+    return false;
+  }
+
+  try {
+    const parsed = JSON.parse(new TextDecoder().decode(bodyBuffer)) as unknown;
+    return Boolean(
+      parsed &&
+      typeof parsed === 'object' &&
+      !Array.isArray(parsed) &&
+      (parsed as { _aglitEncrypted?: unknown })._aglitEncrypted === true
+    );
+  } catch {
+    return false;
+  }
+};
+
 const isModelProxyApiPathForInstrumentation = (pathname: string): boolean => {
   const normalizedPathname = normalizeScopedPrefix(pathname || '/');
   return (
@@ -6502,6 +6559,12 @@ const isModelProxyApiPathForInstrumentation = (pathname: string): boolean => {
     normalizedPathname.startsWith('/models/')
   );
 };
+
+const hasBlockedWebRtcIceServerPort = (url: string): boolean =>
+  /^(stun|stuns|turn|turns):[^/?#]*:53(?:[/?#]|$)/i.test(url);
+
+const isValidWebRtcIceServerUrl = (url: string): boolean =>
+  /^(stun|stuns|turn|turns):/i.test(url) && !hasBlockedWebRtcIceServerPort(url);
 
 const normalizeRemoteWebRtcIceServers = (value: unknown): RemoteWebRtcIceServer[] => {
   if (!Array.isArray(value)) {
@@ -6520,9 +6583,12 @@ const normalizeRemoteWebRtcIceServers = (value: unknown): RemoteWebRtcIceServer[
             ? record.urls
                 .filter((url): url is string => typeof url === 'string')
                 .map(url => url.trim())
-                .filter(Boolean)
+                .filter(isValidWebRtcIceServerUrl)
             : null;
       if (!urls || (Array.isArray(urls) && urls.length === 0)) {
+        return null;
+      }
+      if (typeof urls === 'string' && !isValidWebRtcIceServerUrl(urls)) {
         return null;
       }
       const normalized: RemoteWebRtcIceServer = { urls };
@@ -8671,14 +8737,27 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     remoteSessionMappedDeviceId &&
     remoteSessionMappedDeviceId !== requestedDeviceId
   );
+  const requestedDeviceSessionToken =
+    requestedDeviceIsExplicit && remoteSessionToken && requestedDeviceId && user?.id
+      ? await loadDeviceSessionTokenMapping(getRemoteEnv(c), user.id, requestedDeviceId)
+      : null;
+  const hasKnownMismatchedRequestedDeviceSession = Boolean(
+    requestedDeviceSessionToken &&
+    remoteSessionToken &&
+    requestedDeviceSessionToken !== remoteSessionToken
+  );
+  const shouldRejectEncryptedCrossDeviceRemoteSession = Boolean(
+    shouldStripCrossDeviceRemoteSession || hasKnownMismatchedRequestedDeviceSession
+  );
   const remoteSessionHeaderOverride: string | null = null;
   void remoteSessionHeaderOverride;
-  if (shouldStripCrossDeviceRemoteSession) {
+  if (shouldStripCrossDeviceRemoteSession || hasKnownMismatchedRequestedDeviceSession) {
     infoLog('[RemoteChatProxy] Ignoring cross-device remote session for explicit device request', {
       path: url.pathname,
       requestedDeviceId,
       requestedDeviceSource,
       remoteSessionMappedDeviceId,
+      hasKnownMismatchedRequestedDeviceSession,
     });
   }
 
@@ -10315,6 +10394,34 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         nonce
       );
     }
+  }
+
+  if (
+    shouldRejectEncryptedCrossDeviceRemoteSession &&
+    isEncryptedRemoteSessionRequest(c.req.raw, bodyBuffer)
+  ) {
+    infoLog('[RemoteChatProxy] Rejecting stale cross-device encrypted request before proxying', {
+      path: url.pathname,
+      method,
+      requestedDeviceId,
+      remoteSessionMappedDeviceId,
+      hasKnownMismatchedRequestedDeviceSession,
+    });
+    const headers = new Headers();
+    headers.set('content-type', 'application/json; charset=UTF-8');
+    applySecurityHeaders(headers, nonce, parseAllowedOrigins(getRemoteEnv(c)));
+    return new Response(
+      JSON.stringify({
+        error: 'client_key_mismatch',
+        reason: 'client_key_mismatch',
+        message:
+          'This request was encrypted for a different desktop session. Refreshing the remote session is required before retrying.',
+      }),
+      {
+        status: 401,
+        headers,
+      }
+    );
   }
 
   while (true) {

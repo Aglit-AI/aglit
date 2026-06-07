@@ -58,6 +58,7 @@ type DesktopReleaseMetadata = {
   tagName: string | null;
   releaseName: string | null;
   publishedAt: string | null;
+  buildInfo: Record<string, unknown> | null;
   downloadUrl: string;
   assetName: string;
   assetSizeBytes: number | null;
@@ -462,6 +463,7 @@ const buildR2MetadataFromRaw = (
     tagName: typeof raw.tagName === 'string' ? raw.tagName : null,
     releaseName: typeof raw.releaseName === 'string' ? raw.releaseName : null,
     publishedAt: typeof raw.publishedAt === 'string' ? raw.publishedAt : null,
+    buildInfo: raw.buildInfo && typeof raw.buildInfo === 'object' ? raw.buildInfo : null,
     downloadUrl: buildApiAssetPath(platform, primaryAsset.name),
     assetName: primaryAsset.name,
     assetSizeBytes: primaryAsset.size,
