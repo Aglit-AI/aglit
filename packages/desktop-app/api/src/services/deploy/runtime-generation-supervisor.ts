@@ -66,7 +66,7 @@ const DEFAULT_MAIN_PORT = 49217;
 const DEFAULT_REMOTE_PORT = 49218;
 const GENERATION_PORT_STRIDE = 20;
 const HEALTH_TIMEOUT_MS = 5_000;
-const SUPERVISOR_HEALTH_REFRESH_MS = 2_000;
+const SUPERVISOR_HEALTH_REFRESH_MS = 15_000;
 const PROMOTE_TIMEOUT_MS = 180_000;
 const CANDIDATE_VERIFY_TIMEOUT_MS = 120_000;
 const ROUTED_VERIFY_TIMEOUT_MS = 120_000;
@@ -181,6 +181,28 @@ const processPidIsAlive = (pid: number): boolean => {
     return false;
   }
 };
+
+const runtimeGenerationProcessIsAlive = (generation: RuntimeGeneration): boolean => {
+  const pid = generation.pid;
+  if (!pid || !processPidIsAlive(pid)) {
+    return false;
+  }
+  const command = getCommandForPid(pid);
+  const normalized = command.toLowerCase();
+  if (!normalized.includes('aglit') || normalized.includes('--aglit-runtime-supervisor')) {
+    return false;
+  }
+  const mainPortPids = listListeningPidsForPort(generation.mainPort);
+  const remotePortPids = listListeningPidsForPort(generation.remotePort);
+  return mainPortPids.includes(pid) || remotePortPids.includes(pid);
+};
+
+const healthSummaryChanged = (previous: RuntimeHealth | undefined, next: RuntimeHealth): boolean =>
+  !previous ||
+  previous.ok !== next.ok ||
+  previous.mainOk !== next.mainOk ||
+  previous.remoteOk !== next.remoteOk ||
+  previous.error !== next.error;
 
 const now = () => Date.now();
 
@@ -584,24 +606,34 @@ export class RuntimeGenerationSupervisor {
           parsed.sessionPins && typeof parsed.sessionPins === 'object' ? parsed.sessionPins : {},
         updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : now(),
       };
+      let changed = false;
       for (const generation of Object.values(this.state.generations)) {
-        if (generation.status !== 'failed' && generation.status !== 'stopped') {
-          generation.status = 'failed';
-          generation.lastError = 'Supervisor restarted without the child process handle';
-          generation.stoppedAt = now();
-          generation.lastHealth = {
-            ok: false,
-            mainOk: false,
-            remoteOk: false,
-            checkedAt: now(),
-            error: 'Supervisor restarted without the child process handle',
-          };
+        if (generation.status === 'failed' || generation.status === 'stopped') {
+          continue;
         }
+        if (runtimeGenerationProcessIsAlive(generation)) {
+          delete generation.lastError;
+          delete generation.stoppedAt;
+          changed = true;
+          continue;
+        }
+        generation.status = 'failed';
+        generation.lastError = 'Supervisor restarted without a live child process';
+        generation.stoppedAt = now();
+        generation.lastHealth = {
+          ok: false,
+          mainOk: false,
+          remoteOk: false,
+          checkedAt: now(),
+          error: 'Supervisor restarted without a live child process',
+        };
+        changed = true;
       }
       for (const [key, generationId] of Object.entries(this.state.sessionPins)) {
         const pinned = this.state.generations[generationId];
         if (!pinned || pinned.status === 'failed' || pinned.status === 'stopped') {
           delete this.state.sessionPins[key];
+          changed = true;
         }
       }
       const active = this.state.activeGenerationId
@@ -609,6 +641,10 @@ export class RuntimeGenerationSupervisor {
         : null;
       if (!active || active.status === 'failed' || active.status === 'stopped') {
         this.state.activeGenerationId = null;
+        changed = true;
+      }
+      if (changed) {
+        this.persistState();
       }
     } catch (error) {
       console.warn('[DeploySupervisor] Failed to load generation state:', error);
@@ -989,7 +1025,11 @@ export class RuntimeGenerationSupervisor {
       if (generation.status === 'stopped' || generation.status === 'failed') {
         continue;
       }
-      if (this.children.has(generation.id) || !generation.pid || processPidIsAlive(generation.pid)) {
+      if (
+        this.children.has(generation.id) ||
+        !generation.pid ||
+        processPidIsAlive(generation.pid)
+      ) {
         return generation;
       }
     }
@@ -1064,11 +1104,15 @@ export class RuntimeGenerationSupervisor {
         checkedAt: now(),
         ...(mainOk && remoteOk ? {} : { error: 'main or remote health check failed' }),
       };
+      const previousHealth = generation.lastHealth;
+      const previousStatus = generation.status;
       generation.lastHealth = health;
       if (health.ok && generation.status === 'starting') {
         generation.status = 'ready';
       }
-      this.persistState();
+      if (healthSummaryChanged(previousHealth, health) || previousStatus !== generation.status) {
+        this.persistState();
+      }
       if (
         !health.ok &&
         this.state.activeGenerationId === generation.id &&
@@ -1477,13 +1521,18 @@ export class RuntimeGenerationSupervisor {
     if (url.pathname === '/health' || url.pathname === '/remote-access/api/health') {
       const active = this.getActiveGeneration();
       let generationHealth = active?.lastHealth ?? null;
-      if (
-        active &&
-        (!generationHealth || now() - generationHealth.checkedAt > SUPERVISOR_HEALTH_REFRESH_MS)
-      ) {
+      if (active && !generationHealth) {
         generationHealth = await this.checkGenerationHealth(active).catch(error => {
           console.warn('[DeploySupervisor] Health refresh failed:', error);
           return active.lastHealth ?? null;
+        });
+      } else if (
+        active &&
+        generationHealth &&
+        now() - generationHealth.checkedAt > SUPERVISOR_HEALTH_REFRESH_MS
+      ) {
+        void this.checkGenerationHealth(active).catch(error => {
+          console.warn('[DeploySupervisor] Background health refresh failed:', error);
         });
       }
       const healthy = Boolean(generationHealth?.ok);
@@ -1615,8 +1664,7 @@ export class RuntimeGenerationSupervisor {
       if (
         generation.id !== activeId &&
         (generation.status === 'stopped' || generation.status === 'failed') &&
-        (this.children.has(generation.id) ||
-          (generation.pid && processPidIsAlive(generation.pid)))
+        (this.children.has(generation.id) || (generation.pid && processPidIsAlive(generation.pid)))
       ) {
         await this.terminateGenerationProcess(generation);
         generation.stoppedAt ??= now();
