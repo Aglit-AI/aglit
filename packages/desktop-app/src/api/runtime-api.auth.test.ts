@@ -1,5 +1,17 @@
 import { jest } from '@jest/globals';
 
+jest.mock('@aglit-ai/crypto', () => ({
+  decryptPayload: jest.fn(),
+  decryptPayloadWithAesKeyBase64: jest.fn(async envelope => envelope),
+  encryptPayload: jest.fn(async payload => ({
+    _aglitEncrypted: true,
+    originalPayload: payload,
+  })),
+  getDerivedAesKeyBase64: jest.fn().mockResolvedValue('aes-test-key'),
+  isEncryptedEnvelope: jest.fn().mockReturnValue(false),
+  tryGetDerivedAesKeyBase64: jest.fn().mockResolvedValue('aes-test-key'),
+}));
+
 jest.mock('../config/api', () => ({
   getApiBaseUrl: () => 'https://example.com',
   getPublicRuntimeApiKey: jest.fn(() => 'sk_test_public'),
@@ -13,7 +25,8 @@ jest.mock('../config/api', () => ({
     return deviceIndex >= 0 ? (parts[deviceIndex + 1] ?? null) : null;
   },
   getRemoteSessionClientId: () => 'test-client-id',
-  getRemoteSessionToken: () => null,
+  getRemoteSessionId: () => 'test-session-id',
+  getRemoteSessionToken: () => 'test-session-token',
   getRemoteWorkspaceIdFromLocation: () => {
     const queryWorkspaceId = new URLSearchParams(window.location.search).get('workspaceId');
     if (queryWorkspaceId) return queryWorkspaceId;
@@ -76,10 +89,6 @@ jest.mock('../stores/remoteScopeStore', () => ({
   },
 }));
 
-jest.mock('../utils/requestSigning', () => ({
-  getSigningHeaders: jest.fn().mockResolvedValue(null),
-}));
-
 jest.mock('../utils/symmetricCrypto', () => ({
   deleteApiKey: jest.fn(),
   decryptBody: jest.fn(),
@@ -91,6 +100,50 @@ jest.mock('../utils/symmetricCrypto', () => ({
 }));
 
 jest.mock('@aglit-ai/public-api-client', () => ({
+  buildRemoteSessionHeaders: ({ headers, remoteSessionToken, signingHeaders, payload }: any) => ({
+    ...headers,
+    ...(remoteSessionToken ? { 'X-Aglit-Remote-Session': remoteSessionToken } : {}),
+    ...(payload?._aglitEncrypted ? { 'X-Aglit-Encrypted': '1' } : {}),
+    ...(signingHeaders ?? {}),
+  }),
+  createPublicApiClient: jest.fn(() => ({
+    security: {
+      applyBootstrapPayload: jest.fn().mockResolvedValue({ ok: true }),
+      authenticateAndCommitBootstrap: jest.fn().mockResolvedValue({ authenticated: true }),
+      clearDerivedKeyCache: jest.fn(),
+      clearEncryptionKey: jest.fn(),
+      configureRuntimeSecurity: jest.fn(),
+      decryptBinary: jest.fn(async data => data),
+      decryptPayload: jest.fn(async envelope => envelope),
+      decryptPayloadWithAesKeyBase64: jest.fn(async envelope => envelope),
+      decryptResponseBody: jest.fn(async body => body),
+      encryptBinary: jest.fn(async data => data),
+      encryptPayload: jest.fn(async payload => ({
+        _aglitEncrypted: true,
+        originalPayload: payload,
+      })),
+      encryptRequestBody: jest.fn(async body => body),
+      getDerivedAesKeyBase64: jest.fn().mockResolvedValue('aes-test-key'),
+      getEncryptionKeyInfo: jest.fn().mockResolvedValue({
+        hasServerKey: true,
+        publicKeyBase64: 'client-public-key',
+      }),
+      getSigningHeaders: jest.fn().mockResolvedValue(null),
+      getStoredServerPublicKey: jest.fn().mockResolvedValue('server-public-key'),
+      hasEncryptionKey: jest.fn().mockResolvedValue(true),
+      hasSigningKey: jest.fn().mockResolvedValue(true),
+      importAndStoreSigningKeyPair: jest.fn(),
+      isE2EEncryptionReady: jest.fn().mockResolvedValue(true),
+      isEncryptedEnvelope: jest.fn().mockReturnValue(false),
+      clearSession: jest.fn(),
+      repairRemoteSession: jest.fn(),
+      setServerEncryptionPublicKey: jest.fn(),
+      signUrl: jest.fn(async (url: string) => url),
+      tryGetDerivedAesKeyBase64: jest.fn().mockResolvedValue('aes-test-key'),
+      urlNeedsSigning: jest.fn().mockReturnValue(false),
+      waitForCredentialUpdate: jest.fn().mockResolvedValue(undefined),
+    },
+  })),
   decryptPayloadWithAesKeyBase64: jest.fn(async envelope => envelope),
   decryptPayload: jest.fn(),
   encryptPayload: jest.fn(),
