@@ -8,7 +8,6 @@ import {
   History,
   Keyboard,
   MessageCircle,
-  Mouse,
   Search,
 } from 'lucide-react';
 
@@ -195,22 +194,6 @@ export function WebRtcLiveStreamHeaderControls({
           'flex max-h-[min(20rem,calc(100vh-7rem))] min-w-0 flex-col items-stretch overflow-y-auto scrollbar-none'
         }
       >
-        {isTouchLayout ? (
-          <button
-            type="button"
-            disabled={!isInteractive}
-            {...buildActionButtonHandlers(() =>
-              setPointerMode(value => (value === 'touch' ? 'trackpad' : 'touch'))
-            )}
-            className={interactiveActionButtonClass}
-            title={pointerMode === 'touch' ? 'Switch to right click' : 'Switch to left click'}
-            aria-label={pointerMode === 'touch' ? 'Switch to right click' : 'Switch to left click'}
-          >
-            {pointerMode === 'touch'
-              ? renderActionContent('Left', <Mouse className="h-4 w-4" />)
-              : renderActionContent('Right', <Mouse className="h-4 w-4" />)}
-          </button>
-        ) : null}
         <button
           type="button"
           disabled={!canUseAppPicker}

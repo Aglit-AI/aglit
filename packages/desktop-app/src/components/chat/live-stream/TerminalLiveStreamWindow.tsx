@@ -624,8 +624,8 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
         </div>
       )}
 
-      {/* Footer with annotation - hidden in borderless mode */}
-      {!borderless && <LiveStreamWindowFooter text={footerText} variant={variant} />}
+      {/* Preview keeps the compact footer; full terminal views should be all PTY surface. */}
+      {!borderless && isPreview && <LiveStreamWindowFooter text={footerText} variant={variant} />}
     </div>
   );
 });

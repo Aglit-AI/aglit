@@ -1,5 +1,5 @@
 import type { LiveStream } from '@aglit-ai/types';
-import { render } from '@testing-library/react';
+import { render, waitFor } from '@testing-library/react';
 
 import { CollapsedStreamPreview } from './CollapsedStreamPreview';
 
@@ -7,6 +7,7 @@ let mockLiveStreamState: {
   streams: Record<string, Record<string, LiveStream>>;
 } = { streams: {} };
 let mockTerminalStreamContent = '';
+let mockLoadedTerminalContent = '';
 
 jest.mock('../../../stores/liveStreamStore', () => ({
   useLiveStreamStore: (
@@ -30,6 +31,13 @@ jest.mock('./useTerminalStream', () => ({
     sendInput: jest.fn(),
     resize: jest.fn(),
   }),
+}));
+
+jest.mock('./terminalLiveStreamUtils', () => ({
+  getTerminalFrames: (frames: Array<{ type?: string }>) =>
+    (frames ?? []).filter(frame => frame?.type === 'terminal'),
+  hasVisibleTerminalText: (value: string) => value.trim().length > 0,
+  loadTerminalContent: jest.fn(() => Promise.resolve(mockLoadedTerminalContent)),
 }));
 
 jest.mock('../../shared/SecureMedia', () => ({
@@ -131,6 +139,7 @@ const buildTerminalStreamWithVisualFrame = (): LiveStream =>
 describe('CollapsedStreamPreview', () => {
   beforeEach(() => {
     mockTerminalStreamContent = '';
+    mockLoadedTerminalContent = '';
     mockLiveStreamState = {
       streams: {
         'session-1': {
@@ -175,8 +184,8 @@ describe('CollapsedStreamPreview', () => {
     expect(emphasizedIconBox?.style.height).toBe('14px');
   });
 
-  it('uses the PTY renderer for terminal previews even when a visual frame exists', () => {
-    mockTerminalStreamContent = 'live pty output';
+  it('uses sanitized PTY frame content for terminal previews even when a visual frame exists', async () => {
+    mockLoadedTerminalContent = '\u001b[32mlive pty output\u001b[0m\r\nnext';
     mockLiveStreamState = {
       streams: {
         'session-1': {
@@ -194,7 +203,9 @@ describe('CollapsedStreamPreview', () => {
     );
 
     expect(queryByTestId('collapsed-preview-frame')).toBeNull();
-    expect(getByTestId('collapsed-terminal-pty').textContent).toBe('live pty output');
+    await waitFor(() =>
+      expect(getByTestId('collapsed-terminal-pty').textContent).toBe('live pty output\nnext')
+    );
     expect(getByTestId('collapsed-terminal-pty').getAttribute('data-auto-focus-terminal')).toBe(
       'false'
     );

@@ -6327,7 +6327,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     </button>
   ) : null;
   const mobileStreamOnlyBackButton =
-    isMobileEmbeddedPublicChat && shouldRenderPublicStreamOnlyLayout ? (
+    isMobileEmbeddedPublicChat &&
+    shouldRenderPublicStreamOnlyLayout &&
+    !isTerminalVisibleInPublicPane ? (
       <button
         type="button"
         onClick={event => {
@@ -6371,6 +6373,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           onToggleChat={handleRemoteSurfaceToggleChat}
           ensureSessionId={ensureSessionForVoice}
           initialTerminalSession={preferredTerminalSession}
+          onBack={
+            isMobileEmbeddedPublicChat && shouldRenderPublicStreamOnlyLayout
+              ? handlePublicChatBack
+              : undefined
+          }
           onClose={() => setTerminalDialogOpen(false)}
           useUniversalWindowedSizing={useUniversalWindowedSizing}
         />

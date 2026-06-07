@@ -270,7 +270,7 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
             chunkRevision={terminalState.lastChunkRevision}
             className={
               mobileEmbedMode && inline && !showWrapper
-                ? 'h-full flex-grow px-[max(env(safe-area-inset-left),0.75rem)] pb-[env(safe-area-inset-bottom)] pr-[max(env(safe-area-inset-right),0.75rem)]'
+                ? 'h-full flex-grow pb-[env(safe-area-inset-bottom)]'
                 : inline && !showWrapper
                   ? 'h-full flex-grow'
                   : inline
