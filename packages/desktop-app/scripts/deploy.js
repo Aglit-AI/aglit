@@ -4089,6 +4089,7 @@ function writeManagedMacSecureReleaseMetadata({
   manifestName,
 }) {
   const now = new Date().toISOString();
+  const buildInfo = readLocalDesktopBuildInfo();
   const metadata = {
     success: true,
     platform: 'mac',
@@ -4096,6 +4097,7 @@ function writeManagedMacSecureReleaseMetadata({
     tagName: `v${version}`,
     releaseName: `Aglit AI ${version}`,
     publishedAt: now,
+    buildInfo,
     downloadUrl: `/api/users/me/desktop/releases/mac/assets/${assetName}`,
     assetName,
     assetSizeBytes: assetSize,
@@ -6586,6 +6588,101 @@ async function watchManagedDeviceHealth({
   throw new Error(`Managed health watch failed for ${failed.length} device(s):\n${details}`);
 }
 
+function normalizeExistingPathForCompare(rawPath) {
+  if (!rawPath) {
+    return null;
+  }
+  const resolved = path.resolve(rawPath);
+  try {
+    return fs.realpathSync.native(resolved);
+  } catch {
+    return resolved;
+  }
+}
+
+function macAppBundlePathForExecutable(executablePath) {
+  if (!executablePath) {
+    return null;
+  }
+  const normalized = path.resolve(executablePath.trim());
+  const marker = '.app';
+  const markerIndex = normalized.indexOf(marker);
+  if (markerIndex === -1) {
+    return null;
+  }
+  return normalized.slice(0, markerIndex + marker.length);
+}
+
+function readManagedLaunchAgentProgramAppPath() {
+  const plistPath = path.join(
+    os.homedir(),
+    'Library',
+    'LaunchAgents',
+    'ai.aglit.desktop.managed.plist'
+  );
+  if (!fs.existsSync(plistPath)) {
+    return null;
+  }
+
+  const result = spawnSync(
+    '/usr/libexec/PlistBuddy',
+    ['-c', 'Print :ProgramArguments:0', plistPath],
+    { encoding: 'utf8' }
+  );
+  if (result.status !== 0) {
+    warn(
+      `Could not read managed LaunchAgent program path from ${plistPath}: ${String(
+        result.stderr || result.stdout || ''
+      ).trim()}`
+    );
+    return null;
+  }
+
+  return macAppBundlePathForExecutable(result.stdout.trim());
+}
+
+function readLoadedManagedLaunchAgentProgramAppPath() {
+  const result = spawnSync(
+    'launchctl',
+    ['print', `gui/${process.getuid?.() || os.userInfo().uid}/ai.aglit.desktop.managed`],
+    { encoding: 'utf8' }
+  );
+  if (result.status !== 0) {
+    return null;
+  }
+
+  const programLine = result.stdout
+    .split(/\r?\n/)
+    .map(line => line.trim())
+    .find(line => line.startsWith('program = '));
+  return macAppBundlePathForExecutable(programLine?.replace(/^program = /, '').trim() || '');
+}
+
+function readRunningAglitAppBundlePaths() {
+  const result = spawnSync('ps', ['-axo', 'command='], { encoding: 'utf8' });
+  if (result.status !== 0) {
+    return [];
+  }
+
+  return [
+    ...new Set(
+      result.stdout
+        .split(/\r?\n/)
+        .map(line => {
+          const match = line.match(/(^| )(\/.*?Aglit AI\.app\/Contents\/MacOS\/Aglit AI)( |$)/);
+          return match ? macAppBundlePathForExecutable(match[2]) : null;
+        })
+        .filter(Boolean)
+    ),
+  ];
+}
+
+function pathsReferToSameLocation(left, right) {
+  const normalizedLeft = normalizeExistingPathForCompare(left);
+  const normalizedRight = normalizeExistingPathForCompare(right);
+  return Boolean(normalizedLeft && normalizedRight && normalizedLeft === normalizedRight);
+}
+
 function ensureNoPhysicalMacInstallForManagedRollout({ sourceApps = [] } = {}) {
   if (process.platform !== 'darwin') {
     return;
@@ -6595,17 +6692,35 @@ function ensureNoPhysicalMacInstallForManagedRollout({ sourceApps = [] } = {}) {
     '/Applications/Aglit AI.app',
     path.join(os.homedir(), 'Applications', 'Aglit AI.app'),
   ];
-  const sourceSet = new Set(sourceApps.filter(Boolean).map(appPath => path.resolve(appPath)));
+  const sourceSet = new Set(
+    sourceApps.filter(Boolean).map(appPath => normalizeExistingPathForCompare(appPath))
+  );
   for (const appPath of physicalAppPaths) {
-    if (sourceSet.has(path.resolve(appPath))) {
+    if (sourceSet.has(normalizeExistingPathForCompare(appPath))) {
       throw new Error(
         `Managed rollout source app cannot be a physical host install: ${appPath}. Package into release/mac-arm64 and deploy that artifact to the managed guests.`
       );
     }
   }
 
+  const protectedAppPaths = [
+    readManagedLaunchAgentProgramAppPath(),
+    readLoadedManagedLaunchAgentProgramAppPath(),
+    macAppBundlePathForExecutable(process.execPath),
+    ...readRunningAglitAppBundlePaths(),
+  ].filter(Boolean);
+
   log('Ensuring physical Mac host has no runnable Aglit AI install before managed rollout...');
   for (const appPath of physicalAppPaths) {
+    const isProtected = protectedAppPaths.some(protectedPath =>
+      pathsReferToSameLocation(protectedPath, appPath)
+    );
+    if (isProtected) {
+      warn(
+        `Skipping cleanup for ${appPath} because it is the active app bundle required by the current runtime.`
+      );
+      continue;
+    }
     spawnSync('pkill', ['-f', path.join(appPath, 'Contents/MacOS/Aglit AI')], {
       stdio: 'ignore',
     });
@@ -6622,7 +6737,10 @@ function ensureNoPhysicalMacInstallForManagedRollout({ sourceApps = [] } = {}) {
   // device offline if any later deploy step fails.
 
   for (const appPath of physicalAppPaths) {
-    if (fs.existsSync(appPath)) {
+    const isProtected = protectedAppPaths.some(protectedPath =>
+      pathsReferToSameLocation(protectedPath, appPath)
+    );
+    if (fs.existsSync(appPath) && !isProtected) {
       throw new Error(`Physical host app install still exists after cleanup: ${appPath}`);
     }
   }

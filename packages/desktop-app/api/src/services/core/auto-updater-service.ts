@@ -15,6 +15,7 @@ import { FileStorageManager } from './file-storage-manager';
 import { OAuthStorageHelper, type UnifiedOAuthStorage } from './oauth-storage-schema';
 import { getUpdaterCacheDir, hasCachedUpdateZip } from './updater-cache-utils';
 import { UserOAuthRouter } from '../../routers/user-oauth-router';
+import { getDesktopBuildInfo } from '../../build-info';
 
 const VERSION_FILE = 'last-version.txt';
 const UPDATE_READY_DELAY_MS = 5000; // 5 seconds delay to allow file system to sync
@@ -55,6 +56,13 @@ interface UpdateCheckAttempt {
 
 type DesktopUpdatePlatform = 'mac' | 'win' | 'linux';
 type DesktopReleaseMetadata = PublicApiRouteOutput<'/users/me/desktop/releases/:platform'>;
+type DesktopReleaseMetadataWithBuildInfo = DesktopReleaseMetadata & {
+  buildInfo?: {
+    fingerprint?: string | null;
+    buildId?: string | null;
+    createdAt?: string | null;
+  } | null;
+};
 
 export class AutoUpdaterService extends EventEmitter {
   private mainWindow: BrowserWindow | null = null;
@@ -833,6 +841,24 @@ export class AutoUpdaterService extends EventEmitter {
     return this.compareVersions(normalizedCandidate, normalizedCurrent) > 0;
   }
 
+  private isManagedReleaseNewerThanCurrent(
+    version: string | null | undefined,
+    metadata: DesktopReleaseMetadata
+  ): boolean {
+    if (this.isNewerThanCurrentVersion(version)) {
+      return true;
+    }
+
+    const candidateFingerprint =
+      (metadata as DesktopReleaseMetadataWithBuildInfo).buildInfo?.fingerprint?.trim() || null;
+    if (!candidateFingerprint) {
+      return false;
+    }
+
+    const currentFingerprint = getDesktopBuildInfo()?.fingerprint?.trim() || null;
+    return candidateFingerprint !== currentFingerprint;
+  }
+
   private getUpdaterInstallTraceLogPath(): string | null {
     if (process.platform !== 'win32') {
       return null;
@@ -1334,7 +1360,7 @@ export class AutoUpdaterService extends EventEmitter {
       }
       const version = this.resolveManagedUpdateVersion(metadata);
       const asset = this.pickManagedMacZipAsset(metadata);
-      if (!this.isNewerThanCurrentVersion(version) || !asset) {
+      if (!this.isManagedReleaseNewerThanCurrent(version, metadata) || !asset) {
         this.emitUpdateNotAvailable({ version });
         return;
       }
@@ -1800,7 +1826,10 @@ export class AutoUpdaterService extends EventEmitter {
     try {
       await UserOAuthRouter.refreshAccessToken(this.storageManager);
     } catch (error) {
-      console.warn('⚠️ [AutoUpdater] Failed to refresh public API auth before update check:', error);
+      console.warn(
+        '⚠️ [AutoUpdater] Failed to refresh public API auth before update check:',
+        error
+      );
     }
   }
 
