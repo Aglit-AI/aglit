@@ -314,8 +314,10 @@ export class StreamStateRepository {
    * For visual streams without frames in state, discovers frame files from disk.
    */
   loadStateWithFrames(agent: string, session: string): Record<string, any> {
+    const cacheKey = this.cacheKey(agent, session);
     const state = this.loadState(agent, session);
     const augmentedState: Record<string, any> = {};
+    let hydratedFromDisk = false;
 
     for (const [streamId, entry] of Object.entries(state)) {
       if (!entry || typeof entry !== 'object') {
@@ -341,6 +343,7 @@ export class StreamStateRepository {
               ...entry,
               frames: diskFrames,
             };
+            hydratedFromDisk = true;
             continue;
           }
         }
@@ -354,12 +357,17 @@ export class StreamStateRepository {
                 { type: 'visual', path: lastFramePath, timestamp: entry.updatedAt || Date.now() },
               ],
             };
+            hydratedFromDisk = true;
             continue;
           }
         }
       }
 
       augmentedState[streamId] = entry;
+    }
+
+    if (hydratedFromDisk) {
+      this.inMemoryState.set(cacheKey, augmentedState);
     }
 
     return augmentedState;
