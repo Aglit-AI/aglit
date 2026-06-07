@@ -574,7 +574,7 @@ export function MobileChatOverlay(props: any) {
             ) : null}
             {shouldUseWebViewLoadingState ? renderChatLoadingScreen() : null}
           </>
-        ) : shouldShowNativeChatLoading ? (
+        ) : shouldShowNativeChatLoading && !isRemoteSurface ? (
           renderChatLoadingScreen()
         ) : null}
       </View>
