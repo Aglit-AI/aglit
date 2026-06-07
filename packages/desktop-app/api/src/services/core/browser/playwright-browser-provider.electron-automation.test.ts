@@ -115,7 +115,7 @@ describe('PlaywrightBrowserProvider electron-automation config selection', () =>
     expect(provider.isLikelyElectronAutomationCommand(meridianCommand, 'meridian')).toBe(true);
   });
 
-  it('penalizes local CDP shell page and prefers renderer file URL', () => {
+  it('penalizes local CDP shell page and prefers renderer file URL', async () => {
     const provider = createProvider();
     const shellPage = { url: () => 'http://127.0.0.1:59218/' };
     const rendererPage = {
@@ -127,7 +127,7 @@ describe('PlaywrightBrowserProvider electron-automation config selection', () =>
     const rendererScore = provider.scoreElectronAutomationPage(rendererPage, 'meridian');
     expect(shellScore).toBeLessThan(rendererScore);
 
-    const selected = provider.selectPreferredElectronAutomationPage(
+    const selected = await provider.selectPreferredElectronAutomationPage(
       [{ pages: () => [shellPage, rendererPage] }],
       'meridian'
     );

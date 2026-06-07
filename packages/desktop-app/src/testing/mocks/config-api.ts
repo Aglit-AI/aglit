@@ -48,6 +48,53 @@ export const getApiUrl = (path: string = ''): string => {
   return `${stored.apiBaseUrl.replace(/\/$/, '')}${normalized}`;
 };
 
+export const REMOTE_API_PREFIX = '/remote-access/api';
+
+const encodeRouteValue = (value: string): string => encodeURIComponent(value);
+
+export const buildRemoteAccessViewPath = (
+  deviceId: string,
+  workspaceId: string,
+  options?: {
+    page?: 'computer' | 'terminal' | 'chat' | 'new-chat' | string | null;
+    sessionId?: string | null;
+  }
+): string => {
+  const base = `/devices/${encodeRouteValue(deviceId)}/workspaces/${encodeRouteValue(workspaceId)}`;
+  if (options?.page === 'computer') {
+    return `${base}/computer`;
+  }
+  if (options?.page === 'terminal') {
+    return `${base}/terminal`;
+  }
+  if (options?.page === 'chat' && options.sessionId) {
+    return `${base}/chats/${encodeRouteValue(options.sessionId)}`;
+  }
+  return `${base}/chats`;
+};
+
+export const buildRemoteBrowserRoutePath = (
+  routeId: string,
+  params: Record<string, string | null | undefined>
+): string => {
+  const deviceId = params.deviceId ? encodeRouteValue(params.deviceId) : 'device-test';
+  if (routeId === 'deviceChatSession' && params.sessionId) {
+    return `/devices/${deviceId}/chats/${encodeRouteValue(params.sessionId)}`;
+  }
+  if (routeId === 'deviceChat') {
+    return `/devices/${deviceId}/chats`;
+  }
+  return `/devices/${deviceId}`;
+};
+
+export const buildCanonicalRemoteDeviceViewPath = (
+  deviceId: string,
+  view: 'computer' | 'terminal' | string
+): string => `/devices/${encodeRouteValue(deviceId)}/${encodeRouteValue(view)}`;
+
+export const buildCanonicalRemoteDevicePath = (deviceId: string): string =>
+  `/devices/${encodeRouteValue(deviceId)}`;
+
 export const setPublicRuntimeApiKey = (apiKey: string | null | undefined): void => {
   stored.publicRuntimeApiKey = apiKey?.trim() || null;
 };

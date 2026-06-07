@@ -4,6 +4,7 @@ describe('public runtime auth storage', () => {
   beforeEach(() => {
     window.localStorage.clear();
     delete (window as any).__AGLIT_REMOTE_DEVICE_ID__;
+    delete (window as any).__PUBLIC_RUNTIME_API_KEYS__;
   });
 
   test('persists scoped public API keys for workspace-scoped pages', () => {
