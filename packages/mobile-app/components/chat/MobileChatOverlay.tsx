@@ -225,6 +225,7 @@ export function MobileChatOverlay(props: any) {
     ((activeChat?.initialSessionSnapshot?.messages?.length ?? 0) > 0 ||
       (activeChat?.initialSessionSnapshot?.toolExecutions?.length ?? 0) > 0);
   const shouldShowNativeChatLoading = isVisible && !chatReady;
+  const shouldUseWebViewLoadingState = shouldShowNativeChatLoading && !isRemoteSurface;
   if (__DEV__) {
     console.log('[MobileChatOverlay] render', {
       isVisible,
@@ -382,8 +383,8 @@ export function MobileChatOverlay(props: any) {
               key={`chat-webview-${webViewKeyTarget}-${webViewReloadKey}-${chatSource?.html ? 'html' : 'uri'}`}
               ref={chatWebViewRef}
               source={chatSource}
-              startInLoadingState={shouldShowNativeChatLoading}
-              renderLoading={shouldShowNativeChatLoading ? renderChatLoadingScreen : undefined}
+              startInLoadingState={shouldUseWebViewLoadingState}
+              renderLoading={shouldUseWebViewLoadingState ? renderChatLoadingScreen : undefined}
               style={[
                 styles.chatWebView,
                 {
@@ -431,7 +432,11 @@ export function MobileChatOverlay(props: any) {
                   (isExplicitCloseUrl || !isRemoteSurface) &&
                   shouldInterceptWebBackNavigation(url)
                 ) {
-                  onCloseChatModal();
+                  if (isRemoteSurface && typeof onCloseRemoteSurface === 'function') {
+                    onCloseRemoteSurface();
+                  } else {
+                    onCloseChatModal();
+                  }
                   return false;
                 }
                 if (url.startsWith('devtools://') || url.startsWith('chrome://')) {
@@ -567,7 +572,7 @@ export function MobileChatOverlay(props: any) {
                 </View>
               </View>
             ) : null}
-            {shouldShowNativeChatLoading ? renderChatLoadingScreen() : null}
+            {shouldUseWebViewLoadingState ? renderChatLoadingScreen() : null}
           </>
         ) : shouldShowNativeChatLoading ? (
           renderChatLoadingScreen()

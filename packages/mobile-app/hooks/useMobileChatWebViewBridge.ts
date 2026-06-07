@@ -607,11 +607,7 @@ export function useMobileChatWebViewBridge(props: any) {
         if (typeof setRemoteSurfaceChatOpen === 'function') {
           setRemoteSurfaceChatOpen(false);
         }
-        if (messageIsRemoteSurface || isRemoteSurface) {
-          closeChatModal();
-        } else {
-          closeActiveView();
-        }
+        closeActiveView();
         return;
       }
 

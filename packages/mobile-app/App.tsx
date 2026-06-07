@@ -2625,20 +2625,6 @@ function AppContent(): React.JSX.Element {
           openWorkspaceComputerPicker('computers');
           return;
         }
-        const activeSurfaceTarget = [activeChat, mountedChatTarget, warmingChatTarget].find(
-          target => target?.surface === surface && target.deviceId === deviceId
-        );
-        if (activeSurfaceTarget) {
-          if (activeChat?.surface === surface && activeChat.deviceId === deviceId) {
-            console.log('[remote-control] Retrying active remote surface open', {
-              surface,
-              deviceId,
-            });
-          }
-          setMountedChatTarget(null);
-          setWarmingChatTarget(null);
-          setChatReady(false);
-        }
         applyRemoteSessionForDevice(deviceId, { reloadWebView: false });
         const reuseResult = await tryReuseServerSessionForDevice(deviceId);
         if (!reuseResult.ok) {
@@ -2775,7 +2761,6 @@ function AppContent(): React.JSX.Element {
             : buildCanonicalRemoteDeviceViewPath(deviceId, surface),
           pairedChatTarget: pairedChatTarget ?? undefined,
           openLoadingImmediately: false,
-          reloadNonce: String(Date.now()),
         });
 
         if (!accessTokenRef.current && hasSession) {

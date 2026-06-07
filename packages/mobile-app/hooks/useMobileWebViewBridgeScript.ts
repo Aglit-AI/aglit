@@ -929,21 +929,14 @@ export function buildMobileWebViewBridgeScript(params: any): string {
         };
         var suppressRemoteSurfaceCallout = function(event) {
           try {
-            if (event && typeof event.preventDefault === 'function') {
-              event.preventDefault();
-            }
-          } catch (preventError) {}
-          return false;
-        };
-        var preventNativeRemoteSurfaceGesture = function(event) {
-          try {
             if (!event || !isRemoteSurfaceEventTarget(event.target)) {
-              return;
+              return true;
             }
             if (typeof event.preventDefault === 'function') {
               event.preventDefault();
             }
           } catch (preventError) {}
+          return false;
         };
         var disableRemoteSurfaceDragging = function() {
           try {
@@ -961,10 +954,6 @@ export function buildMobileWebViewBridgeScript(params: any): string {
         document.addEventListener('contextmenu', suppressRemoteSurfaceCallout, { capture: true, passive: false });
         document.addEventListener('selectstart', suppressRemoteSurfaceCallout, { capture: true, passive: false });
         document.addEventListener('dragstart', suppressRemoteSurfaceCallout, { capture: true, passive: false });
-        document.addEventListener('touchstart', preventNativeRemoteSurfaceGesture, { capture: true, passive: false });
-        document.addEventListener('touchmove', preventNativeRemoteSurfaceGesture, { capture: true, passive: false });
-        document.addEventListener('touchend', preventNativeRemoteSurfaceGesture, { capture: true, passive: false });
-        document.addEventListener('pointerdown', preventNativeRemoteSurfaceGesture, { capture: true, passive: false });
         disableRemoteSurfaceDragging();
         setTimeout(disableRemoteSurfaceDragging, 250);
         setTimeout(disableRemoteSurfaceDragging, 1000);
