@@ -82,6 +82,10 @@ type PreparedGenerationApp = {
   rollback: () => void;
 };
 
+type PrepareGenerationAppPathOptions = {
+  preserveCanonicalApp?: boolean;
+};
+
 const CONTROL_PREFIX = '/__aglit/deploy';
 const DEFAULT_MAIN_PORT = 49217;
 const DEFAULT_REMOTE_PORT = 49218;
@@ -1328,7 +1332,8 @@ export class RuntimeGenerationSupervisor {
 
   private prepareGenerationAppPath(
     requestedAppPath: string,
-    generationId: string
+    generationId: string,
+    options: PrepareGenerationAppPathOptions = {}
   ): PreparedGenerationApp {
     if (!shouldInstallManagedAppViaCanonicalPath(requestedAppPath, this.appPath)) {
       return {
@@ -1340,14 +1345,41 @@ export class RuntimeGenerationSupervisor {
 
     const deployRoot = path.join(path.dirname(this.appPath), '.aglit-deploys');
     const backupRoot = path.join(deployRoot, 'backups');
+    const generationsRoot = path.join(deployRoot, 'generations');
     const safeGenerationId = generationId.replace(/[^A-Za-z0-9._-]+/g, '-');
     const incomingPath = path.join(deployRoot, `${safeGenerationId}.canonical-incoming`);
     const backupPath = path.join(backupRoot, `Aglit AI-${safeGenerationId}.pre-promote.app`);
+    const immutableGenerationPath = path.join(
+      generationsRoot,
+      safeGenerationId,
+      path.basename(this.appPath)
+    );
     fs.mkdirSync(backupRoot, { recursive: true });
+    fs.mkdirSync(path.dirname(immutableGenerationPath), { recursive: true });
     fs.rmSync(incomingPath, { recursive: true, force: true });
     fs.rmSync(backupPath, { recursive: true, force: true });
+    fs.rmSync(immutableGenerationPath, { recursive: true, force: true });
 
     this.movePathReplacing(requestedAppPath, incomingPath);
+    if (options.preserveCanonicalApp) {
+      this.movePathReplacing(incomingPath, immutableGenerationPath);
+      let committed = false;
+      return {
+        appPath: immutableGenerationPath,
+        commit: () => {
+          committed = true;
+        },
+        rollback: () => {
+          if (committed) {
+            return;
+          }
+          fs.rmSync(immutableGenerationPath, { recursive: true, force: true });
+          fs.rmSync(path.dirname(immutableGenerationPath), { recursive: true, force: true });
+          fs.rmSync(incomingPath, { recursive: true, force: true });
+        },
+      };
+    }
+
     if (fs.existsSync(this.appPath)) {
       this.movePathReplacing(this.appPath, backupPath);
     }
@@ -1371,6 +1403,24 @@ export class RuntimeGenerationSupervisor {
         fs.rmSync(incomingPath, { recursive: true, force: true });
       },
     };
+  }
+
+  private async generationHasActiveWork(generation: RuntimeGeneration | null): Promise<boolean> {
+    if (!generation || generation.status === 'stopped' || generation.status === 'failed') {
+      return false;
+    }
+    if (this.hasRoutingPinsForGeneration(generation.id)) {
+      return true;
+    }
+    const drainStatus = await this.getDrainStatus(generation);
+    if (!drainStatus) {
+      return false;
+    }
+    const activeCount =
+      drainStatus.activeProviderInvocations +
+      drainStatus.activeTerminalSessions +
+      drainStatus.activeWebRtcSessions;
+    return activeCount > 0 || drainStatus.activeSessionIds.length > 0;
   }
 
   private async checkGenerationHealth(
@@ -2130,7 +2180,16 @@ export class RuntimeGenerationSupervisor {
           typeof body.generationId === 'string' && body.generationId.trim()
             ? body.generationId.trim()
             : `gen-${Date.now().toString(36)}`;
-        preparedApp = this.prepareGenerationAppPath(appPath, generationId);
+        const previousActive = this.getActiveGeneration();
+        const preserveCanonicalApp = await this.generationHasActiveWork(previousActive);
+        if (preserveCanonicalApp && previousActive) {
+          console.warn(
+            `[DeploySupervisor] Preserving canonical app bundle for active generation ${previousActive.id}; starting ${generationId} from an immutable generation app path`
+          );
+        }
+        preparedApp = this.prepareGenerationAppPath(appPath, generationId, {
+          preserveCanonicalApp,
+        });
         generation = await this.spawnGeneration({
           id: generationId,
           appPath: preparedApp.appPath,
