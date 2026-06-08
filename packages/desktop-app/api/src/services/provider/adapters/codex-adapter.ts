@@ -845,6 +845,9 @@ trust_level = "trusted"
       // Also suppress any stdout logging from shared utilities so Codex always
       // receives clean JSON on stdout.
       AGLIT_SUPPRESS_STDIO_LOGS: '1',
+      // Bypass macOS XPC for SDK tool calls from the MCP process. Codex/Agle sessions
+      // can otherwise hang behind local IPC and never stream an assistant response.
+      AGLIT_SDK_BYPASS_XPC: '1',
       // Pass the server port so MCP stdio server connects to the right backend
       SERVER_PORT: serverPort,
       // Set MCP timeouts to effectively infinite to allow long-running operations

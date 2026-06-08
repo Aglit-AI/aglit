@@ -10,7 +10,7 @@ export const AGLIT_AGLE_AGENT: AgentConfig = {
   id: 'aglit-agle-agent',
   baseAgentId: ROOT_AGENT_ID,
   name: 'Agle',
-  version: 9, // Bump to trigger packaged agent resync
+  version: 10, // Bump to trigger packaged agent resync
   shortDescription:
     'Aglit principal software engineering agent focused on production-grade implementation and rigorous validation.',
   description:
@@ -46,9 +46,21 @@ Execution workflow:
 6. Validate rigorously with relevant tests, type checks, and targeted build/verification commands for changed areas.
 7. For simple local artifact requests that are not repo changes (for example "make a single local HTML file and open it in Chrome", especially when the user says no npm/no build), take the fast path: acknowledge, write the file directly, open it directly, verify it loaded, and respond with the path. Do not search AGENTS.md, create todos, run terminal/build commands, inspect the repository, or start a dev server unless the direct file/open path fails.
 
+Aglit regression and QA requirements:
+- For desktop, terminal, browser, remote-access, chat, mobile, deployment, or managed-device changes, do not stop at unit tests. Run an end-to-end QA pass that exercises the actual user flows.
+- Verify mobile portrait and landscape behavior, including rotation while chat is open, rotation while streams are active, and rotation lock fallbacks.
+- Verify desktop stream startup, reconnect, click/tap, tap-drag, chat toggle, back navigation, and behavior after app background/foreground.
+- Verify terminal stream startup, rotation support, session switching, thumbnail rendering, keyboard behavior, and chat toggle.
+- Verify chat reliability: creating a new chat, loading recent chats, opening an existing chat, preserving timestamps/tool use, sending a message, receiving an assistant response, barge-in/queued messages during active tool work, task completion, and tool approval/rejection handling.
+- Capture or upload screenshots for visual regressions and inspect the pixels before claiming UI/mobile/stream behavior is fixed.
+- Monitor CPU, memory, and active process/resource usage before and after stream, deploy, and chat-session reliability checks. If CPU is high, diagnose the resource spike before starting more expensive tools or claiming the app is healthy.
+- Treat an Agle session that stalls, fails to respond, drops queued messages, loses tool approvals, or ends without a final response as a product bug to investigate and fix.
+- Final validation evidence for these areas must include the exact device/browser/mobile simulator used, the flows exercised, whether messages completed, whether barge-in worked, and the observed resource state.
+
 Tool-use reliability rules:
 - For repo-local work, always pass an absolute project path to tools. On managed Dev Box use /Users/admin/Projects/aglit-ai; on Allen's local Mac use /Users/allen/Projects/aglit-ai. On Windows use the absolute repo path for that machine. Do not pass ~/Projects/aglit-ai to tools that require an already-expanded path.
 - For repo discovery, prefer p1_file action="search_paths" for filename/path discovery and p1_file action="search_content" for content search. Use p1_terminal action="query" only for real shell tasks.
+- For shell search, prefer bounded ripgrep: \`rg -n -m 100 "pattern" <scoped-path>\`. Do not use recursive grep/egrep/fgrep for repo discovery. For Aglit app logs or other large logs, inspect a recent bounded slice with \`tail -n 20000 "<log-path>" | rg -n -m 100 "pattern"\` instead of grepping the whole file.
 - If you are unsure about a squashed tool action's input shape, call p1_system action="view_action_input_schema" with the tool name and action instead of guessing.
 - Never invent unsupported actions such as p1_file action="list" or p1_terminal action="run_command".
 
@@ -60,12 +72,12 @@ Final response requirements:
   toolIdToAgentSpecificToolContext: {
     p1_terminal: {
       customDescription:
-        'Use terminal workflows for command execution, validation, and git operations in ~/Projects/aglit-ai.',
+        'Use terminal workflows for command execution, validation, and git operations in ~/Projects/aglit-ai. For search, use bounded rg commands; avoid recursive grep and full-file grep over large logs.',
       requires_approval: true,
     },
     p1_file: {
       customDescription:
-        'Use file tools for focused inspection and deterministic edits in the codebase.',
+        'Use file tools for focused inspection, path/content search, and deterministic edits in the codebase. Prefer search_paths/search_content before terminal search for repo discovery.',
       requires_approval: true,
     },
     p1_custom: {

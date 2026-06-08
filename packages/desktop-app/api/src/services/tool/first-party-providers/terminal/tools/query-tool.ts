@@ -193,6 +193,8 @@ const BACKLOG_FALLBACK_RETRY_ATTEMPTS = 12;
 const BACKLOG_FALLBACK_RETRY_DELAY_MS = 250;
 const SEND_INPUT_STALL_TIMEOUT_MS = 4000;
 const MAX_CHAINED_READ_ONLY_COMMANDS = 4;
+const EXPENSIVE_SEARCH_REASON =
+  'Expensive search rejected. Use p1_file search_paths/search_content for repo files, or use a bounded ripgrep command such as `rg -n -m 100 "pattern" <scoped-path>`. For large Aglit app logs, inspect a recent slice with `tail -n 20000 "<log-path>" | rg -n -m 100 "pattern"`.';
 const INVALID_CHAINING_REASON =
   'Invalid command chaining syntax. Use non-empty segments: "<read-only> && <read-only>".';
 const CHAIN_LIMIT_REASON = `Too many chained commands. Maximum allowed is ${MAX_CHAINED_READ_ONLY_COMMANDS}.`;
@@ -770,6 +772,73 @@ function extractBaseCommand(cmd: string): string {
   return match ? match[1].toLowerCase() : '';
 }
 
+function validateResourceEfficientReadOnlyCommand(command: string): QueryValidationResult {
+  const normalizedCommand = command.trim();
+  if (!normalizedCommand) {
+    return { valid: true };
+  }
+
+  const parsed = parseSafeCdPrefix(normalizedCommand);
+  const commandForValidation = parsed.readOnlyCommand;
+  const chain = splitReadOnlyChain(commandForValidation);
+  if (chain.error) {
+    return { valid: true };
+  }
+
+  for (const chainSegment of chain.segments) {
+    const pipeline = splitPipelineSegments(chainSegment);
+    if (pipeline.error) {
+      continue;
+    }
+
+    const isBoundedByTailOrHead =
+      pipeline.segments.length > 1 &&
+      /^(?:env\s+)?(?:tail|head)\b/i.test(stripEnvironmentPrefix(pipeline.segments[0] ?? ''));
+
+    for (const segment of pipeline.segments) {
+      const segmentTrimmed = segment.trim();
+      if (!segmentTrimmed) {
+        continue;
+      }
+
+      const baseCommand = extractBaseCommand(segmentTrimmed);
+      const isLegacyGrep =
+        baseCommand === 'grep' || baseCommand === 'egrep' || baseCommand === 'fgrep';
+      if (!isLegacyGrep) {
+        continue;
+      }
+
+      const lowerSegment = segmentTrimmed.toLowerCase();
+      const hasRecursiveFlag =
+        /(?:^|\s)-[A-Za-z]*[rR][A-Za-z]*(?:\s|$)/.test(segmentTrimmed) ||
+        /\s--recursive(?:\s|$)/i.test(segmentTrimmed);
+      const targetsAglitAppLogs =
+        /mcp-stdio\.log/i.test(segmentTrimmed) ||
+        /application support\/aglit ai\/logs/i.test(lowerSegment) ||
+        /application\\ support\\\/aglit\\ ai\\\/logs/i.test(lowerSegment);
+      const hasMatchLimit =
+        /(?:^|\s)-m\s*\d+\b/.test(segmentTrimmed) ||
+        /(?:^|\s)--max-count(?:=|\s+)\d+\b/i.test(segmentTrimmed);
+
+      if (hasRecursiveFlag) {
+        return {
+          valid: false,
+          reason: `${EXPENSIVE_SEARCH_REASON} Recursive grep is not allowed in query mode because it can saturate CPU.`,
+        };
+      }
+
+      if (targetsAglitAppLogs && !isBoundedByTailOrHead && !hasMatchLimit) {
+        return {
+          valid: false,
+          reason: `${EXPENSIVE_SEARCH_REASON} Direct grep over Aglit app logs must be bounded.`,
+        };
+      }
+    }
+  }
+
+  return { valid: true };
+}
+
 /**
  * Extract git subcommand from a git command
  * e.g., "git status --short" -> "status"
@@ -830,6 +899,11 @@ export function validateReadOnlyCommand(command: string): QueryValidationResult 
   const chain = splitReadOnlyChain(commandForValidation);
   if (chain.error) {
     return { valid: false, reason: chain.error };
+  }
+
+  const resourceValidation = validateResourceEfficientReadOnlyCommand(commandForValidation);
+  if (!resourceValidation.valid) {
+    return resourceValidation;
   }
 
   for (const chainSegment of chain.segments) {

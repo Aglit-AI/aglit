@@ -106,6 +106,34 @@ describe('validateReadOnlyCommand', () => {
     expect(result.valid).toBe(true);
   });
 
+  it('rejects recursive grep in query mode', () => {
+    const result = validateReadOnlyCommand('grep -RIn "needle" /Users/admin/Projects/aglit-ai');
+    expect(result.valid).toBe(false);
+    expect(result.reason).toContain('Recursive grep is not allowed');
+  });
+
+  it('allows bounded ripgrep search in query mode', () => {
+    const result = validateReadOnlyCommand(
+      'rg -n -m 100 "needle" /Users/admin/Projects/aglit-ai/packages'
+    );
+    expect(result.valid).toBe(true);
+  });
+
+  it('rejects direct unbounded grep over Aglit app logs', () => {
+    const result = validateReadOnlyCommand(
+      'egrep -in "error|failed" "/Users/admin/Library/Application Support/Aglit AI/logs/mcp-stdio.log"'
+    );
+    expect(result.valid).toBe(false);
+    expect(result.reason).toContain('Direct grep over Aglit app logs must be bounded');
+  });
+
+  it('allows tail-bounded log search with ripgrep', () => {
+    const result = validateReadOnlyCommand(
+      'tail -n 20000 "/Users/admin/Library/Application Support/Aglit AI/logs/mcp-stdio.log" | rg -n -m 100 "error|failed"'
+    );
+    expect(result.valid).toBe(true);
+  });
+
   it('rejects sed with in-place edits', () => {
     const result = validateReadOnlyCommand('sed -i "" "s/foo/bar/g" package.json');
     expect(result.valid).toBe(false);

@@ -31,6 +31,10 @@ interface FileSearchArgs {
 const MAX_RESULTS_DEFAULT = 50;
 const MAX_RESULTS_CAP = 200;
 const CONTEXT_LINES_DEFAULT = 2;
+const RIPGREP_TIMEOUT_MS = 8000;
+const RIPGREP_STDOUT_MAX_CHARS = 1024 * 1024;
+const RIPGREP_STDERR_MAX_CHARS = 128 * 1024;
+const RIPGREP_CONTENT_MAX_FILE_SIZE = '2M';
 const DEFAULT_SEARCH_IGNORE_GLOBS = [
   '!.git/',
   '!**/coverage-server/**',
@@ -40,6 +44,8 @@ const DEFAULT_SEARCH_IGNORE_GLOBS = [
   '!**/node_modules/**',
   '!**/.next/**',
   '!**/.turbo/**',
+  '!**/Library/Application Support/Aglit AI/logs/**',
+  '!**/mcp-stdio.log',
 ] as const;
 const DEFAULT_SEARCH_IGNORE_DIR_NAMES = new Set<string>([
   '.git',
@@ -54,7 +60,7 @@ const DEFAULT_SEARCH_IGNORE_DIR_NAMES = new Set<string>([
 const DEFAULT_SEARCH_IGNORE_PATH_FRAGMENTS = Array.from(
   DEFAULT_SEARCH_IGNORE_DIR_NAMES,
   name => `/${name}/`
-);
+).concat(['/Library/Application Support/Aglit AI/logs/']);
 const FILE_SEARCH_PROMPT_LINE_PATTERNS: RegExp[] = [
   /^[➜❯]\s+.+$/,
   /^[^/\s]+@[^:\s]+:[^%$#>\s]+(?:\s+[^%$#>]+)?\s*[%$#>]\s*$/,
@@ -707,7 +713,12 @@ export class FileSearchTool {
     searchPath: string,
     maxResults: number
   ): string[] {
-    const rgArgs: string[] = ['--line-number', '--with-filename', '--color=never'];
+    const rgArgs: string[] = [
+      '--line-number',
+      '--with-filename',
+      '--color=never',
+      `--max-filesize=${RIPGREP_CONTENT_MAX_FILE_SIZE}`,
+    ];
 
     if (args.case_sensitive === false) {
       rgArgs.push('--ignore-case');
@@ -768,6 +779,25 @@ export class FileSearchTool {
     const command = this.formatCommandForDisplay('rg', args);
 
     return await new Promise((resolve, reject) => {
+      const controller = new AbortController();
+      const externalSignal = context?.abortSignal;
+      let timedOut = false;
+      let settled = false;
+      const timeout = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, RIPGREP_TIMEOUT_MS);
+      const abortFromExternalSignal = () => controller.abort();
+      if (externalSignal?.aborted) {
+        controller.abort();
+      } else {
+        externalSignal?.addEventListener('abort', abortFromExternalSignal, { once: true });
+      }
+      const cleanup = () => {
+        clearTimeout(timeout);
+        externalSignal?.removeEventListener('abort', abortFromExternalSignal);
+      };
+
       const child = spawn(
         'rg',
         args,
@@ -778,22 +808,65 @@ export class FileSearchTool {
             RIPGREP_CONFIG_PATH: '',
           },
           stdio: ['ignore', 'pipe', 'pipe'],
-          signal: context?.abortSignal,
+          signal: controller.signal,
         })
       );
 
       let stdout = '';
       let stderr = '';
+      let outputTruncated = false;
 
       child.stdout?.on('data', chunk => {
-        stdout += chunk.toString();
+        if (stdout.length >= RIPGREP_STDOUT_MAX_CHARS) {
+          outputTruncated = true;
+          return;
+        }
+        const next = chunk.toString();
+        const remaining = RIPGREP_STDOUT_MAX_CHARS - stdout.length;
+        stdout += next.slice(0, remaining);
+        if (next.length > remaining) {
+          outputTruncated = true;
+          child.kill();
+        }
       });
       child.stderr?.on('data', chunk => {
-        stderr += chunk.toString();
+        if (stderr.length >= RIPGREP_STDERR_MAX_CHARS) {
+          return;
+        }
+        const next = chunk.toString();
+        stderr += next.slice(0, RIPGREP_STDERR_MAX_CHARS - stderr.length);
       });
 
-      child.on('error', reject);
+      child.on('error', error => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        cleanup();
+        if (timedOut) {
+          const timeoutError = new Error(
+            `ripgrep timed out after ${RIPGREP_TIMEOUT_MS}ms; narrow the path or use a more specific pattern`
+          );
+          Object.assign(timeoutError, { exitCode: null, stdout, stderr, command, timedOut: true });
+          reject(timeoutError);
+          return;
+        }
+        reject(error);
+      });
       child.on('close', code => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        cleanup();
+        if (timedOut) {
+          const error = new Error(
+            `ripgrep timed out after ${RIPGREP_TIMEOUT_MS}ms; narrow the path or use a more specific pattern`
+          );
+          Object.assign(error, { exitCode: null, stdout, stderr, command, timedOut: true });
+          reject(error);
+          return;
+        }
         const exitCode = typeof code === 'number' ? code : 0;
         if (exitCode > 1) {
           const error = new Error(stderr.trim() || `ripgrep exited with status ${exitCode}`);
@@ -802,7 +875,9 @@ export class FileSearchTool {
           return;
         }
         resolve({
-          stdout: stdout.replace(/\r\n/g, '\n').trimEnd(),
+          stdout: `${stdout.replace(/\r\n/g, '\n').trimEnd()}${
+            outputTruncated ? '\n[Output truncated after search result cap.]' : ''
+          }`,
           stderr: stderr.replace(/\r\n/g, '\n').trimEnd(),
           exitCode,
           command,
@@ -1026,7 +1101,12 @@ export class FileSearchTool {
       return { command: this.wrapPowerShell(script, shellFlavor), statusMarker };
     }
 
-    const rgArgs: string[] = ['--line-number', '--with-filename', '--color=never'];
+    const rgArgs: string[] = [
+      '--line-number',
+      '--with-filename',
+      '--color=never',
+      `--max-filesize=${RIPGREP_CONTENT_MAX_FILE_SIZE}`,
+    ];
 
     if (args.case_sensitive === false) {
       rgArgs.push('--ignore-case');
@@ -1307,7 +1387,10 @@ export class FileSearchTool {
 
   private shouldSkipFilePath(fullPath: string): boolean {
     const normalized = fullPath.replace(/\\/g, '/');
-    return DEFAULT_SEARCH_IGNORE_PATH_FRAGMENTS.some(fragment => normalized.includes(fragment));
+    if (DEFAULT_SEARCH_IGNORE_PATH_FRAGMENTS.some(fragment => normalized.includes(fragment))) {
+      return true;
+    }
+    return /\/mcp-stdio\.log$/i.test(normalized);
   }
 
   private appendDefaultIgnoreGlobs(

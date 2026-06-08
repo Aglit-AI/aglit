@@ -21,6 +21,7 @@ import type { AgentManagementService } from '../agent/agent-management-service';
 import { ToolExecutionStreamingInterceptor } from './tool-execution-streaming-interceptor';
 import { ToolMetricsService } from './tool-metrics-service';
 import { PendingUserMessageService } from '../chat/pending-user-message-service';
+import { ComputerMetricsService } from '../core/computer-metrics-service';
 import { SemanticMatchingService } from './semantic-matching-service';
 import { areCustomToolsEnabled, isCustomToolIdentifier } from './custom-tools-feature-flag';
 const RECOMMENDED_TOOL_STOPWORDS = new Set([
@@ -98,6 +99,10 @@ const MUSIC_INTENT_KEYWORDS = new Set([
 const RECOMMENDED_TOOL_TOKEN_REGEX = /[a-z0-9]+/g;
 const THREE_D_INTENT_REGEX = /\b3d\b|three[-\s]?dimensional/i;
 const DEBUG_REJECTION_REASON = process.env.AGLIT_DEBUG_REJECTION_REASON === '1';
+const RESOURCE_HEALTH_HINT_COOLDOWN_MS = 15_000;
+const HIGH_SYSTEM_CPU_PERCENT = Number(process.env.AGLIT_TOOL_HINT_SYSTEM_CPU_PERCENT ?? 85);
+const HIGH_AGLIT_CPU_PERCENT = Number(process.env.AGLIT_TOOL_HINT_AGLIT_CPU_PERCENT ?? 40);
+const HIGH_SYSTEM_MEMORY_PERCENT = Number(process.env.AGLIT_TOOL_HINT_MEMORY_PERCENT ?? 90);
 
 const tokenizeRecommendationText = (value: string): string[] =>
   (value.toLowerCase().replace(/_/g, ' ').match(RECOMMENDED_TOOL_TOKEN_REGEX) || []) as string[];
@@ -148,6 +153,7 @@ export class ToolsProviderService {
   private toolCache: Map<string, ProviderTool> | null = null;
   private dependencyInjectionComplete = false;
   private refreshPromise: Promise<void> | null = null;
+  private readonly resourceHintLastEmittedAtBySession = new Map<string, number>();
   private readonly RECOMMENDED_CUSTOM_TOOLS_LIMIT = 5;
 
   constructor(
@@ -165,6 +171,8 @@ export class ToolsProviderService {
     private readonly toolMetricsService?: ToolMetricsService,
     @inject(delay(() => PendingUserMessageService))
     private readonly pendingUserMessageService?: PendingUserMessageService,
+    @inject(delay(() => ComputerMetricsService))
+    private readonly computerMetricsService?: ComputerMetricsService,
     @inject(SemanticMatchingService)
     private readonly semanticService?: SemanticMatchingService
   ) {
@@ -211,6 +219,81 @@ export class ToolsProviderService {
       this.invalidateToolCache();
     }
     return reloaded;
+  }
+
+  private buildResourceHealthHint(context?: ToolExecutionContext): {
+    text: string;
+    metadata: Record<string, unknown>;
+  } | null {
+    if (!this.computerMetricsService) {
+      return null;
+    }
+
+    const sessionKey = context?.sessionId || '__global__';
+    const now = Date.now();
+    const lastEmittedAt = this.resourceHintLastEmittedAtBySession.get(sessionKey) ?? 0;
+    if (now - lastEmittedAt < RESOURCE_HEALTH_HINT_COOLDOWN_MS) {
+      return null;
+    }
+
+    try {
+      const metrics = this.computerMetricsService.getMetrics();
+      const systemCpu = metrics.system.cpuPercent;
+      const aglitCpu = metrics.aglit.cpuPercent;
+      const memoryPercent = metrics.system.memoryPercent;
+      const highSystemCpu =
+        typeof systemCpu === 'number' &&
+        Number.isFinite(systemCpu) &&
+        systemCpu >= HIGH_SYSTEM_CPU_PERCENT;
+      const highAglitCpu =
+        typeof aglitCpu === 'number' &&
+        Number.isFinite(aglitCpu) &&
+        aglitCpu >= HIGH_AGLIT_CPU_PERCENT;
+      const highMemory =
+        typeof memoryPercent === 'number' &&
+        Number.isFinite(memoryPercent) &&
+        memoryPercent >= HIGH_SYSTEM_MEMORY_PERCENT;
+
+      if (!highSystemCpu && !highAglitCpu && !highMemory) {
+        return null;
+      }
+
+      this.resourceHintLastEmittedAtBySession.set(sessionKey, now);
+
+      const parts = [
+        typeof systemCpu === 'number' ? `system CPU ${systemCpu}%` : null,
+        typeof aglitCpu === 'number' ? `Aglit CPU ${aglitCpu}%` : null,
+        typeof memoryPercent === 'number' ? `memory ${memoryPercent}%` : null,
+      ].filter(Boolean);
+      const processCount =
+        typeof metrics.aglit.processCount === 'number'
+          ? `, Aglit process count ${metrics.aglit.processCount}`
+          : '';
+      const text = [
+        '[RESOURCE HEALTH HINT] Device resource usage is high: ' +
+          `${parts.join(', ')}${processCount}.`,
+        'Before starting more expensive browser, desktop, terminal, stream, or deploy work, check resource usage and active captures/processes. If this task is about reliability, performance, stream stability, or stuck tools, prioritize diagnosing the resource spike before continuing.',
+      ].join('\n');
+
+      return {
+        text,
+        metadata: {
+          capturedAt: metrics.capturedAt,
+          systemCpuPercent: systemCpu,
+          aglitCpuPercent: aglitCpu,
+          memoryPercent,
+          aglitProcessCount: metrics.aglit.processCount,
+          thresholds: {
+            systemCpuPercent: HIGH_SYSTEM_CPU_PERCENT,
+            aglitCpuPercent: HIGH_AGLIT_CPU_PERCENT,
+            memoryPercent: HIGH_SYSTEM_MEMORY_PERCENT,
+          },
+        },
+      };
+    } catch (error) {
+      console.warn('[ToolsProviderService] Failed to build resource health hint:', error);
+      return null;
+    }
   }
 
   async getAllProviderTools(): Promise<ProviderTool[]> {
@@ -476,6 +559,28 @@ export class ToolsProviderService {
             _meta: {
               ...finalResult._meta,
               x_aglit_user_msg: pendingMessageText,
+            },
+          };
+        }
+      }
+
+      if (!isQueueMessageAction) {
+        const resourceHint = this.buildResourceHealthHint(enrichedContext);
+        if (resourceHint) {
+          const existingContent = Array.isArray(finalResult.content) ? finalResult.content : [];
+          finalResult = {
+            ...finalResult,
+            content: [
+              ...existingContent,
+              {
+                type: 'text',
+                text: resourceHint.text,
+              },
+            ],
+            _meta: {
+              ...finalResult._meta,
+              x_aglit_resource_hint: resourceHint.text,
+              x_aglit_resource_health: resourceHint.metadata,
             },
           };
         }

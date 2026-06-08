@@ -168,6 +168,40 @@ describe('FileSearchTool', () => {
     }
   });
 
+  it('skips Aglit app MCP logs during filesystem search', async () => {
+    const tool = new FileSearchTool();
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'file-search-tool-'));
+    const logsDir = path.join(root, 'Library', 'Application Support', 'Aglit AI', 'logs');
+    const srcDir = path.join(root, 'src');
+    fs.mkdirSync(logsDir, { recursive: true });
+    fs.mkdirSync(srcDir, { recursive: true });
+    const expectedFile = path.join(srcDir, 'mcp-stdio.ts');
+    const ignoredFile = path.join(logsDir, 'mcp-stdio.log');
+    fs.writeFileSync(expectedFile, 'ok');
+    fs.writeFileSync(ignoredFile, 'ignore');
+
+    try {
+      const matcher = (tool as any).createFileNameMatcher('mcp-stdio*', false);
+      const files = await (tool as any).walkFiles(root, matcher, 20, false);
+      expect(files).toContain(expectedFile);
+      expect(files).not.toContain(ignoredFile);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('adds filesize and app-log excludes to content search args', () => {
+    const tool = new FileSearchTool();
+    const args = (tool as any).buildContentSearchArgs(
+      { pattern: 'needle' },
+      '/Users/admin/Projects/aglit-ai',
+      25
+    );
+
+    expect(args).toContain('--max-filesize=2M');
+    expect(args).toContain('!**/mcp-stdio.log');
+  });
+
   it('falls back to filesystem file search when terminal preview output is missing', async () => {
     const tool = new FileSearchTool();
     jest.spyOn(tool as any, 'executeFileSearchWithRipgrep').mockResolvedValue(null);
