@@ -298,6 +298,7 @@ const RECONNECTABLE_AUTH_REASONS = new Set([
   'challenge_required',
   'missing_session',
   'invalid_session',
+  'tunnel_unreachable',
   'signature_required',
   'signing_key_missing',
   'no_signing_key',
@@ -3351,9 +3352,16 @@ export function RemoteChatPage({
           return;
         }
 
-        const reason = typeof payload?.reason === 'string' ? payload.reason : null;
+        const reason =
+          typeof payload?.reason === 'string'
+            ? payload.reason
+            : typeof payload?.error === 'string'
+              ? payload.error
+              : null;
+        const isTunnelUnreachable = reason === 'tunnel_unreachable';
         const requiresTwoFactorAuth =
           !isPublicChat &&
+          !isTunnelUnreachable &&
           (payload?.requiresTwoFactor === true ||
             reason === 'challenge_required' ||
             reason === 'missing_session' ||
@@ -4144,7 +4152,11 @@ export function RemoteChatPage({
   // Remote chat should receive every active session update immediately across
   // user, public, and scoped workspace surfaces. Agent-scoped filtering is
   // legacy behavior and can hide valid follow-up sessions.
-  useActiveSessionsStream(isAuthenticated);
+  useActiveSessionsStream(
+    isAuthenticated,
+    null,
+    `${remoteRouteDeviceId ?? 'device'}:${effectiveWorkspaceId ?? 'workspace'}`
+  );
 
   // Track connection state for reconnection indicator
   useActiveSessionsConnectionState();
@@ -4762,9 +4774,9 @@ export function RemoteChatPage({
         remoteWorkspacePrimaryAssistantAgentId) ||
         null
     );
-    if (!sessionIdParam || !sessionAgentId) {
+    if (!sessionIdParam) {
       console.log('[RemoteChatPage] preload skipped', {
-        reason: !sessionIdParam ? 'missing_session_id' : 'missing_session_agent_id',
+        reason: 'missing_session_id',
         pathname,
         sessionIdParam,
         sessionAgentId,
@@ -4776,6 +4788,7 @@ export function RemoteChatPage({
       setIsInitialSessionSnapshotReady(true);
       return;
     }
+    const placeholderAgentId = sessionAgentId ?? 'root-agent';
     if (!explicitSessionIdsRef.current.has(sessionIdParam)) {
       console.log('[RemoteChatPage] preload skipped', {
         reason: 'session_not_explicitly_routed',
@@ -4823,8 +4836,8 @@ export function RemoteChatPage({
           : sameSession;
       return buildSessionPlaceholderSnapshot(
         sessionIdParam,
-        sessionAgentId,
-        agent?.name ?? sessionAgentId,
+        placeholderAgentId,
+        agent?.name ?? placeholderAgentId,
         seedConversation
       );
     };
@@ -4868,7 +4881,7 @@ export function RemoteChatPage({
         const loadConversation = async (): Promise<SessionConversation | null> => {
           const result = await runtimeApi.getChat(
             sessionIdParam,
-            sessionAgentId,
+            sessionAgentId ?? undefined,
             {
               includeMessages: true,
               includeToolExecutions: true,
@@ -4927,7 +4940,7 @@ export function RemoteChatPage({
               normalizeRemoteAgentDisplayName(conversation.agentName) ??
               conversation.agentName ??
               agent?.name ??
-              sessionAgentId,
+              placeholderAgentId,
           });
         } else {
           setInitialSessionSnapshot(preloadSnapshot);
@@ -4978,9 +4991,10 @@ export function RemoteChatPage({
         remoteWorkspacePrimaryAssistantAgentId) ||
         null
     );
-    if (!isAuthenticated || !sessionIdParam || !sessionAgentId) {
+    if (!isAuthenticated || !sessionIdParam) {
       return;
     }
+    const placeholderAgentId = sessionAgentId ?? 'root-agent';
 
     const isHostedRemoteRoute = isRemoteAccessPagePath(pathname);
 
@@ -4994,7 +5008,7 @@ export function RemoteChatPage({
         const runtimeApi = getRuntimeAPI();
         const result = await runtimeApi.getChat(
           sessionIdParam,
-          sessionAgentId,
+          sessionAgentId ?? undefined,
           {
             includeMessages: true,
             includeToolExecutions: true,
@@ -5018,7 +5032,7 @@ export function RemoteChatPage({
             normalizeRemoteAgentDisplayName(conversation.agentName) ??
             conversation.agentName ??
             agent?.name ??
-            sessionAgentId,
+            placeholderAgentId,
         };
 
         setInitialSessionSnapshot(prev => {
@@ -5780,6 +5794,13 @@ export function RemoteChatPage({
             useCardChrome={false}
             containerClassName="flex flex-1 min-h-0 max-h-full bg-transparent"
             layout="public"
+            initialRemoteSurface={
+              initialSurface === 'desktop'
+                ? 'computer'
+                : initialSurface === 'terminal'
+                  ? 'terminal'
+                  : undefined
+            }
             allowAgentNavigation={false}
             headerVariant="publicChat"
             suppressHeaderBorder={isMobileEmbed}

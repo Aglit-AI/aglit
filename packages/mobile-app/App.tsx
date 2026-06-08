@@ -1610,22 +1610,8 @@ function AppContent(): React.JSX.Element {
   closeChatModalRef.current = closeChatModal;
 
   const closeRemoteSurface = useCallback(() => {
-    const pairedTarget =
-      activeChat?.pairedChatTarget ??
-      mountedChatTarget?.pairedChatTarget ??
-      warmingChatTarget?.pairedChatTarget ??
-      null;
-    if (pairedTarget) {
-      queueActiveChat({
-        ...pairedTarget,
-        surface: 'chat',
-        openLoadingImmediately: false,
-        reloadNonce: pairedTarget.reloadNonce ?? null,
-      });
-      return;
-    }
     closeChatModal();
-  }, [activeChat, closeChatModal, mountedChatTarget, queueActiveChat, warmingChatTarget]);
+  }, [closeChatModal]);
 
   const { openAccountDrawer, deleteAccount } = useMobileAccountActions({
     clearAuthState,
@@ -2217,6 +2203,7 @@ function AppContent(): React.JSX.Element {
     currentComputerName,
     currentComputerNameLoading,
     chatLandingTopBarLogoUri,
+    activeWorkspaceDataLoading,
     chatLandingTopBarLogoSource,
     chatLandingTopBarUsesPersonalIcon,
     openWorkspaceComputerPicker,
@@ -2444,6 +2431,7 @@ function AppContent(): React.JSX.Element {
     sectionMaxWidth,
     chatLandingThemeStyles,
     homeTasks,
+    homeTasksLoading: tasksLoading || activeWorkspaceDataLoading,
     taskCardWidth,
     taskIconRequestHeaders: chatLandingPreviewImageHeaders,
     agentsSectionTitle,
@@ -2922,9 +2910,9 @@ function AppContent(): React.JSX.Element {
           windowWidth={windowWidth}
           windowHeight={windowHeight}
           badgeTitle={chatLandingBadgeTitle}
-          badgeSubtitle={chatLandingBadgeSubtitle}
+          badgeSubtitle={activeWorkspaceDataLoading ? 'Workspace' : chatLandingBadgeSubtitle}
           currentComputerName={currentComputerName}
-          currentComputerNameLoading={currentComputerNameLoading}
+          currentComputerNameLoading={currentComputerNameLoading || activeWorkspaceDataLoading}
           isRestoringSession={isRestoringSession}
           onOpenNav={openNavDrawer}
           onOpenWorkspacePicker={() => openWorkspaceComputerPicker('computers')}
@@ -2936,7 +2924,9 @@ function AppContent(): React.JSX.Element {
           refreshing={homeRefreshing}
           onRefresh={runHomeRefresh}
           topBarLogoSource={chatLandingTopBarLogoSource}
-          topBarLogoUsesWorkspaceIcon={Boolean(chatLandingTopBarLogoUri)}
+          topBarLogoUsesWorkspaceIcon={
+            !activeWorkspaceDataLoading && Boolean(chatLandingTopBarLogoUri)
+          }
           topBarLogoUsesPersonalIcon={chatLandingTopBarUsesPersonalIcon}
           topBarSpacer={<View style={styles.topBarSpacer} />}
           unauthenticatedContent={<MobileLoginPage />}

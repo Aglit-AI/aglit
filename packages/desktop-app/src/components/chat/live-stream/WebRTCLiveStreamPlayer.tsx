@@ -7,7 +7,6 @@ import {
   type MouseEvent,
   type PointerEvent,
   type ReactNode,
-  type PointerEvent as ReactPointerEvent,
   type RefObject,
   type SyntheticEvent,
   type TouchEvent,
@@ -21,7 +20,7 @@ import {
 } from 'react';
 
 import type { LiveStream, VisualFrame } from '@aglit-ai/types';
-import { GripVertical, Loader2, MousePointer2 } from 'lucide-react';
+import { Loader2, MousePointer2 } from 'lucide-react';
 
 import { detectMobileEmbed } from '../../../utils/mobileEmbed';
 import { LiveStreamWindowFooter } from './LiveStreamWindowFooter';
@@ -225,19 +224,10 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     sessionId: string | null;
     src: string;
   } | null>(null);
-  const [actionRailOffset, setActionRailOffset] = useState({ x: 0, y: 0 });
-  const [actionRailDragging, setActionRailDragging] = useState(false);
   const [webRtcVideoElement, setWebRtcVideoElement] = useState<HTMLVideoElement | null>(null);
   const [webRtcBackgroundVideoElement, setWebRtcBackgroundVideoElement] =
     useState<HTMLVideoElement | null>(null);
   const playerRootRef = useRef<HTMLDivElement | null>(null);
-  const actionRailDragRef = useRef<{
-    pointerId: number;
-    startClientX: number;
-    startClientY: number;
-    startOffsetX: number;
-    startOffsetY: number;
-  } | null>(null);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -339,12 +329,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
 
   useEffect(() => {
     setHasRenderableVideo(false);
-  }, [stream.sessionId, stream.streamId]);
-
-  useEffect(() => {
-    actionRailDragRef.current = null;
-    setActionRailDragging(false);
-    setActionRailOffset({ x: 0, y: 0 });
   }, [stream.sessionId, stream.streamId]);
 
   const handleVideoMeasurement = useCallback(() => {
@@ -589,7 +573,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const hasLiveRemoteVideoTrack = hasLiveVideoTrack(webRtcRemoteStream);
   const hasConnectedRemoteVideoTrack = Boolean(webRtcRemoteStream) && hasLiveRemoteVideoTrack;
   const prefersConnectedVideoSurface = hasConnectedRemoteVideoTrack;
-  const shouldRevealVideoSurface = hasRenderableVideo;
+  const shouldRevealVideoSurface = hasConnectedRemoteVideoTrack || hasRenderableVideo;
 
   const appendFrameRefreshTick = useCallback(
     (src: string | undefined): string | undefined => {
@@ -704,7 +688,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     !effectiveSuppressStatusOverlay &&
     !isPreview &&
     shouldShowStatusOverlay &&
-    (Boolean(webRtcUnavailableMessage) || !prefersConnectedVideoSurface || waitingForDecodedVideo);
+    (Boolean(webRtcUnavailableMessage) ||
+      (!prefersConnectedVideoSurface && !hasConnectedRemoteVideoTrack));
   const connectingStatusText =
     streamType === 'desktop'
       ? 'Connecting to interactive desktop...'
@@ -715,72 +700,17 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         showFallbackFrame ? 'bg-slate-950/78 shadow-lg backdrop-blur' : ''
       }`}
     >
-      {webRtcBootstrapping || waitingForDecodedVideo ? (
+      {webRtcBootstrapping || (waitingForDecodedVideo && !webRtcUnavailableMessage) ? (
         <Loader2 className="h-8 w-8 animate-spin" />
       ) : null}
       <span className="text-xs">
-        {webRtcBootstrapping || waitingForDecodedVideo
-          ? connectingStatusText
-          : (webRtcUnavailableMessage ?? 'Live stream unavailable.')}
+        {webRtcUnavailableMessage ??
+          (webRtcBootstrapping || waitingForDecodedVideo
+            ? connectingStatusText
+            : 'Live stream unavailable.')}
       </span>
     </div>
   ) : null;
-
-  const handleActionRailDragStart = useCallback(
-    (event: ReactPointerEvent<HTMLButtonElement>) => {
-      if (event.button !== 0) {
-        return;
-      }
-      event.preventDefault();
-      event.stopPropagation();
-      event.currentTarget.setPointerCapture(event.pointerId);
-      actionRailDragRef.current = {
-        pointerId: event.pointerId,
-        startClientX: event.clientX,
-        startClientY: event.clientY,
-        startOffsetX: actionRailOffset.x,
-        startOffsetY: actionRailOffset.y,
-      };
-      setActionRailDragging(true);
-    },
-    [actionRailOffset.x, actionRailOffset.y]
-  );
-
-  const handleActionRailDragMove = useCallback((event: ReactPointerEvent<HTMLButtonElement>) => {
-    const dragState = actionRailDragRef.current;
-    if (!dragState || dragState.pointerId !== event.pointerId) {
-      return;
-    }
-    event.preventDefault();
-    event.stopPropagation();
-    const rootRect = playerRootRef.current?.getBoundingClientRect();
-    const minX = rootRect ? -Math.max(0, rootRect.width - 132) : -760;
-    const maxX = 8;
-    const minY = 0;
-    const maxY = rootRect ? Math.max(0, rootRect.height - 160) : 520;
-    const nextX = dragState.startOffsetX + event.clientX - dragState.startClientX;
-    const nextY = dragState.startOffsetY + event.clientY - dragState.startClientY;
-    setActionRailOffset({
-      x: Math.min(maxX, Math.max(minX, nextX)),
-      y: Math.min(maxY, Math.max(minY, nextY)),
-    });
-  }, []);
-
-  const finishActionRailDrag = useCallback((event: ReactPointerEvent<HTMLButtonElement>) => {
-    const dragState = actionRailDragRef.current;
-    if (!dragState || dragState.pointerId !== event.pointerId) {
-      return;
-    }
-    event.preventDefault();
-    event.stopPropagation();
-    try {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    } catch {
-      // Pointer capture may already be released by the browser.
-    }
-    actionRailDragRef.current = null;
-    setActionRailDragging(false);
-  }, []);
 
   const floatingDesktopControls = useMemo(() => {
     if (!showControls || isPreview) {
@@ -801,16 +731,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       ? 'pointer-events-auto absolute right-4 top-[5.25rem] z-50 inline-flex h-11 w-11 items-center justify-center text-white drop-shadow-[0_1px_2px_rgba(2,6,23,0.72)] transition hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/80'
       : 'pointer-events-auto absolute left-[max(0.75rem,env(safe-area-inset-left))] top-[max(0.75rem,env(safe-area-inset-top))] z-50 inline-flex h-11 w-11 items-center justify-center text-white drop-shadow-[0_1px_2px_rgba(2,6,23,0.72)] transition hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/80';
     const stopControlEvent = (event: SyntheticEvent<HTMLDivElement>) => {
-      if (
-        event.target instanceof Element &&
-        event.target.closest('[data-live-stream-action-rail-drag-handle="true"]')
-      ) {
-        return;
-      }
       event.stopPropagation();
-    };
-    const railStyle = {
-      transform: `translate(${actionRailOffset.x}px, ${actionRailOffset.y}px)`,
     };
     if (shouldUseTinyLandscapeStreamLayout) {
       return (
@@ -840,7 +761,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               onMouseDown={stopControlEvent}
               onMouseUp={stopControlEvent}
               style={{
-                ...railStyle,
                 background: 'rgba(30, 41, 59, 0.92)',
                 border: '1px solid rgba(15, 23, 42, 0.5)',
                 boxShadow:
@@ -848,21 +768,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                 color: '#ffffff',
               }}
             >
-              <button
-                type="button"
-                data-live-stream-action-rail-drag-handle="true"
-                className={`mb-1 flex h-6 w-full cursor-grab items-center justify-center rounded-md text-white/70 hover:bg-white/10 hover:text-white ${
-                  actionRailDragging ? 'cursor-grabbing bg-white/10 text-white' : ''
-                }`}
-                aria-label="Drag action panel"
-                title="Drag action panel"
-                onPointerDown={handleActionRailDragStart}
-                onPointerMove={handleActionRailDragMove}
-                onPointerUp={finishActionRailDrag}
-                onPointerCancel={finishActionRailDrag}
-              >
-                <GripVertical className="h-4 w-4" />
-              </button>
               {controlsContent}
             </div>
           ) : null}
@@ -896,7 +801,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             onTouchCancel={stopControlEvent}
             onMouseDown={stopControlEvent}
             onMouseUp={stopControlEvent}
-            style={railStyle}
           >
             <div
               className="flex max-h-[inherit] w-[5.75rem] flex-col items-stretch overflow-visible rounded-2xl px-1.5 py-1.5 backdrop-blur-md"
@@ -908,21 +812,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                 color: '#ffffff',
               }}
             >
-              <button
-                type="button"
-                data-live-stream-action-rail-drag-handle="true"
-                className={`mb-1 flex h-6 w-full cursor-grab items-center justify-center rounded-md text-white/70 hover:bg-white/10 hover:text-white ${
-                  actionRailDragging ? 'cursor-grabbing bg-white/10 text-white' : ''
-                }`}
-                aria-label="Drag action panel"
-                title="Drag action panel"
-                onPointerDown={handleActionRailDragStart}
-                onPointerMove={handleActionRailDragMove}
-                onPointerUp={finishActionRailDrag}
-                onPointerCancel={finishActionRailDrag}
-              >
-                <GripVertical className="h-4 w-4" />
-              </button>
               {controlsContent}
             </div>
           </div>
@@ -930,12 +819,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       </>
     );
   }, [
-    actionRailDragging,
-    actionRailOffset.x,
-    actionRailOffset.y,
-    finishActionRailDrag,
-    handleActionRailDragMove,
-    handleActionRailDragStart,
     hideWindowChrome,
     isPreview,
     onBack,

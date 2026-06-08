@@ -110,4 +110,20 @@ describe('TerminalLiveStreamWindow', () => {
     expect(streamView.getAttribute('data-stream-id')).toBe('terminal-stream-1');
     expect(screen.getByText('No output yet')).toBeTruthy();
   });
+
+  it('caps terminal preview height by viewport height instead of a pixel-only thumbnail size', () => {
+    render(
+      <TerminalLiveStreamWindow
+        event={buildTerminalEvent()}
+        variant="preview"
+        borderless
+        showControls={false}
+      />
+    );
+
+    const body = screen.getByTestId('terminal-stream-view').parentElement as HTMLElement;
+    const root = body.parentElement as HTMLElement;
+    expect(root.style.minHeight).toBe('min(22vh, 150px)');
+    expect(root.getAttribute('style')).toContain('min-height: min(22vh, 150px)');
+  });
 });

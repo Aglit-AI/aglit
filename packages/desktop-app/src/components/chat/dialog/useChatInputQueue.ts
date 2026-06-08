@@ -1,16 +1,17 @@
 import { useCallback } from 'react';
 
-import type { SessionConversation, SessionMessage } from '@aglit-ai/types';
+import type { SessionConversation, SessionMessage, ToolExecutionRequest } from '@aglit-ai/types';
 
 import { getRemoteRuntime } from '@/config/remote-runtime';
 
-import { p1_chatTools } from '../../../generated/tool-client';
+import { runtimeAPI } from '../../../api/runtime-api';
 import { useAgentStore } from '../../../stores/agentStore';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { useVoiceSessionStore } from '../../../stores/voiceSessionStore';
 import { ensureClientMessageId } from './chatDialogStateHistory';
 
 const QUEUED_MESSAGE_DEDUPE_WINDOW_MS = 3000;
+const REMOTE_QUEUE_RETRY_DELAYS_MS = [2000, 5000, 10000, 20000, 30000];
 const DEFAULT_QUEUED_MESSAGE_PHRASES = [
   "Got it, I'll get to that next.",
   "Noted, I'll handle that shortly.",
@@ -18,6 +19,48 @@ const DEFAULT_QUEUED_MESSAGE_PHRASES = [
   "I'll address that in a moment.",
   'Queued up, one moment.',
 ];
+
+const waitForQueueRetry = (delayMs: number): Promise<void> =>
+  new Promise(resolve => {
+    window.setTimeout(resolve, delayMs);
+  });
+
+type ToolExecutionResponse<T = unknown> = {
+  jsonrpc: '2.0';
+  id: string;
+  result?: T;
+  error?: {
+    code?: number;
+    message?: string;
+    data?: unknown;
+  };
+};
+
+type ToolCallResult = {
+  isError?: boolean;
+  content?: Array<{ text?: string }>;
+  _meta?: unknown;
+};
+
+const appendQueryParam = (path: string, key: string, value: string): string => {
+  try {
+    const target = new URL(path, typeof window !== 'undefined' ? window.location.origin : 'http://localhost');
+    if (!target.searchParams.has(key)) {
+      target.searchParams.set(key, value);
+    }
+    return `${target.pathname}${target.search}${target.hash}`;
+  } catch {
+    const separator = path.includes('?') ? '&' : '?';
+    return `${path}${separator}${encodeURIComponent(key)}=${encodeURIComponent(value)}`;
+  }
+};
+
+const extractToolResultError = (toolResult: ToolCallResult | null | undefined): string => {
+  const contentText = Array.isArray(toolResult?.content)
+    ? toolResult.content.find(item => typeof item?.text === 'string' && item.text.trim())?.text
+    : null;
+  return contentText?.trim() || 'Failed to queue message';
+};
 
 type QueueMessageOptions = {
   sessionId?: string | null;
@@ -28,10 +71,11 @@ type QueueMessageOptions = {
   toolReason: string;
 };
 
-const hasRecentQueuedUserMessage = (
+const hasQueuedUserMessage = (
   conversation: SessionConversation | null | undefined,
   message: string,
-  now: number
+  now: number,
+  options?: { includeRecentSent?: boolean }
 ): boolean => {
   if (!conversation?.messages?.length || !message) {
     return false;
@@ -47,10 +91,13 @@ const hasRecentQueuedUserMessage = (
     if (!candidate || candidate.role !== 'user') {
       continue;
     }
-    if (candidate.status !== 'queued') {
-      break;
-    }
     if (typeof candidate.content !== 'string' || candidate.content.trim() !== normalizedMessage) {
+      continue;
+    }
+    if (candidate.status === 'queued') {
+      return true;
+    }
+    if (!options?.includeRecentSent) {
       continue;
     }
     const timestamp = new Date(candidate.timestamp).getTime();
@@ -126,7 +173,7 @@ export const useChatInputQueue = (runtime: any) => {
 
       const storeState = useSessionConversationStore.getState();
       const storeConversation = storeState.getConversation(activeSessionId);
-      if (hasRecentQueuedUserMessage(storeConversation, trimmed, now)) {
+      if (hasQueuedUserMessage(storeConversation, trimmed, now, { includeRecentSent: true })) {
         console.warn('[ChatDialogController] Queue message skipped: already queued', {
           sessionId: activeSessionId,
           text: trimmed,
@@ -224,59 +271,7 @@ export const useChatInputQueue = (runtime: any) => {
       ];
       queuedMessageStartRef.current[activeSessionId] = performance.now();
 
-      setQueueSubmitting(true);
-      try {
-        const remoteRuntime = getRemoteRuntime();
-        const scopedWorkspaceId =
-          typeof remoteRuntime.workspaceId === 'string' && remoteRuntime.workspaceId.trim()
-            ? remoteRuntime.workspaceId.trim()
-            : null;
-        if (scopedWorkspaceId && !activeAgentId) {
-          throw new Error('Agent ID is required to queue a scoped remote chat message');
-        }
-        const queuePayload = {
-          action: 'queue_message' as const,
-          session_id: activeSessionId,
-          message: trimmed,
-          resume_inactive_session: true,
-          ...(activeAgentId ? { agent_id: activeAgentId } : {}),
-        };
-        const toolOptions = scopedWorkspaceId
-          ? {
-              ...(activeAgentId ? { agentId: activeAgentId } : {}),
-              sessionId: activeSessionId,
-              workspaceId: scopedWorkspaceId,
-            }
-          : undefined;
-        const result = await p1_chatTools.chat(queuePayload, options.toolReason, toolOptions);
-        if (!result.success) {
-          throw new Error(result.error || 'Failed to queue message');
-        }
-        console.log('[ChatDialogController] Queue message delivered to backend', {
-          sessionId: activeSessionId,
-          clientMessageId,
-          toolReason: options.toolReason,
-        });
-        markSessionActive(activeSessionId, {
-          lastActivity: Date.now(),
-          isStreaming: true,
-        });
-        updateAwaitingUserMessageState(activeSessionId);
-        useSessionConversationStore.getState().markMessageAsSent(activeSessionId, clientMessageId);
-        lastQueuedMessageRef.current[activeSessionId] = {
-          message: trimmed,
-          timestamp: Date.now(),
-        };
-        if (options.clearInput) {
-          setMessage('');
-        }
-        if (options.toast) {
-          info(options.toast);
-        }
-        return true;
-      } catch (error) {
-        console.error('❌ [ChatDialog] Failed to queue message:', error);
-        showError('Failed to queue message. Please try again.');
+      const removeQueuedMessage = () => {
         removeMessageFromSessionEvents(activeSessionId, clientMessageId);
         const existingConversation = storeState.getConversation(activeSessionId);
         if (existingConversation?.messages) {
@@ -299,6 +294,150 @@ export const useChatInputQueue = (runtime: any) => {
           }
           return { ...prev, messages: filtered, lastActivity: new Date() };
         });
+      };
+
+      const markQueuedMessageDelivered = (toast?: string) => {
+        console.log('[ChatDialogController] Queue message delivered to backend', {
+          sessionId: activeSessionId,
+          clientMessageId,
+          toolReason: options.toolReason,
+        });
+        markSessionActive(activeSessionId, {
+          lastActivity: Date.now(),
+          isStreaming: true,
+        });
+        updateAwaitingUserMessageState(activeSessionId);
+        useSessionConversationStore.getState().markMessageAsSent(activeSessionId, clientMessageId);
+        lastQueuedMessageRef.current[activeSessionId] = {
+          message: trimmed,
+          timestamp: Date.now(),
+        };
+        if (options.clearInput) {
+          setMessage('');
+        }
+        if (toast) {
+          info(toast);
+        }
+      };
+
+      const remoteRuntime = getRemoteRuntime();
+      const scopedWorkspaceId =
+        typeof remoteRuntime.workspaceId === 'string' && remoteRuntime.workspaceId.trim()
+          ? remoteRuntime.workspaceId.trim()
+          : null;
+      const queuePayload = {
+        action: 'queue_message' as const,
+        session_id: activeSessionId,
+        message: trimmed,
+        resume_inactive_session: true,
+        ...(activeAgentId ? { agent_id: activeAgentId } : {}),
+      };
+      const deliverQueuedMessage = async () => {
+        if (scopedWorkspaceId && !activeAgentId) {
+          throw new Error('Agent ID is required to queue a scoped remote chat message');
+        }
+        const requestId = `queue:${activeSessionId}:${clientMessageId}`;
+        const request = {
+          jsonrpc: '2.0',
+          id: requestId,
+          method: 'tools/call',
+          params: {
+            name: 'p1_chat',
+            arguments: {
+              ...queuePayload,
+              x_aglit_ai_tool_reason: options.toolReason,
+              __userInitiated: true,
+            },
+          },
+          context: {
+            sessionId: activeSessionId,
+            agentId: activeAgentId ?? 'root-agent',
+            userHidden: true,
+          },
+          _meta: {
+            sessionId: activeSessionId,
+            conversationSessionId: activeSessionId,
+            stream: false,
+            source: 'user',
+            hiddenFromConversation: true,
+          },
+        } as unknown as ToolExecutionRequest;
+        const path = scopedWorkspaceId
+          ? appendQueryParam('/tools/execute', 'workspaceId', scopedWorkspaceId)
+          : '/tools/execute';
+        const response = await runtimeAPI.fetchJson<ToolExecutionResponse<ToolCallResult>>(
+          'POST',
+          path,
+          request,
+          {
+            sessionId: activeSessionId,
+            remoteTunnelRetryLimit: 0,
+          }
+        );
+        if (response.error) {
+          throw new Error(response.error.message || 'Failed to queue message');
+        }
+        if (response.result?.isError) {
+          throw new Error(extractToolResultError(response.result));
+        }
+      };
+
+      const retryQueuedMessageDelivery = () => {
+        void (async () => {
+          let lastError: unknown = null;
+          for (let attempt = 0; attempt < REMOTE_QUEUE_RETRY_DELAYS_MS.length; attempt += 1) {
+            const delayMs = REMOTE_QUEUE_RETRY_DELAYS_MS[attempt];
+            await waitForQueueRetry(delayMs);
+            try {
+              await deliverQueuedMessage();
+              console.log('[ChatDialogController] Queued message delivered after tunnel retry', {
+                sessionId: activeSessionId,
+                clientMessageId,
+                retryAttempt: attempt + 1,
+              });
+              markQueuedMessageDelivered('Queued message delivered after the device reconnected.');
+              return;
+            } catch (retryError) {
+              lastError = retryError;
+              if (!runtimeAPI.isTransientRemoteTunnelError(retryError)) {
+                break;
+              }
+              console.warn('[ChatDialogController] Remote queue retry waiting for tunnel', {
+                sessionId: activeSessionId,
+                clientMessageId,
+                retryAttempt: attempt + 1,
+                delayMs,
+                error: retryError,
+              });
+            }
+          }
+          console.error('❌ [ChatDialog] Queued message retry failed:', lastError);
+          showError('Device is still reconnecting. Message remains queued locally.');
+        })();
+      };
+
+      setQueueSubmitting(true);
+      try {
+        await deliverQueuedMessage();
+        markQueuedMessageDelivered(options.toast);
+        return true;
+      } catch (error) {
+        if (runtimeAPI.isTransientRemoteTunnelError(error)) {
+          console.warn('[ChatDialogController] Remote queue delivery delayed by tunnel outage', {
+            sessionId: activeSessionId,
+            clientMessageId,
+            error,
+          });
+          if (options.clearInput) {
+            setMessage('');
+          }
+          info('Device is reconnecting. Message queued and will retry.');
+          retryQueuedMessageDelivery();
+          return true;
+        }
+        console.error('❌ [ChatDialog] Failed to queue message:', error);
+        showError('Failed to queue message. Please try again.');
+        removeQueuedMessage();
         return false;
       } finally {
         queueSubmittingRef.current[activeSessionId] = false;
@@ -348,7 +487,7 @@ export const useChatInputQueue = (runtime: any) => {
 
       const storeState = useSessionConversationStore.getState();
       const conversation = storeState.getConversation(targetSessionId);
-      if (hasRecentQueuedUserMessage(conversation, trimmed, now)) {
+      if (hasQueuedUserMessage(conversation, trimmed, now, { includeRecentSent: true })) {
         return;
       }
       const lastMessage = conversation?.messages?.[conversation.messages.length - 1];

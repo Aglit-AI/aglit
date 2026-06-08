@@ -658,23 +658,11 @@ export function useChatOverlayState({
       return;
     }
     const backHandler = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (activeChat.surface === 'computer' || activeChat.surface === 'terminal') {
-        const pairedTarget = activeChat.pairedChatTarget ?? null;
-        if (pairedTarget) {
-          openBuilderChat({
-            ...pairedTarget,
-            surface: 'chat',
-            openLoadingImmediately: false,
-            reloadNonce: pairedTarget.reloadNonce ?? null,
-          });
-          return true;
-        }
-      }
       closeChatModal();
       return true;
     });
     return () => backHandler.remove();
-  }, [activeChat, closeChatModal, openBuilderChat]);
+  }, [activeChat, closeChatModal]);
 
   useEffect(() => {
     if (chatReady) {

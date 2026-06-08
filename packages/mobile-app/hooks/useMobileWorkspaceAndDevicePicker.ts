@@ -334,7 +334,7 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
     ]
   );
   const chatLandingTopBarLogoSource = useMemo<ImageSourcePropType>(() => {
-    if (showAnywhereAccessDialog) {
+    if (showAnywhereAccessDialog || activeWorkspaceDataLoading) {
       return require('../assets/icon-trimmed.png');
     }
     if (!chatLandingTopBarLogo) {
@@ -346,7 +346,12 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
         ? { headers: chatLandingPreviewImageHeaders }
         : {}),
     };
-  }, [chatLandingPreviewImageHeaders, chatLandingTopBarLogo, showAnywhereAccessDialog]);
+  }, [
+    activeWorkspaceDataLoading,
+    chatLandingPreviewImageHeaders,
+    chatLandingTopBarLogo,
+    showAnywhereAccessDialog,
+  ]);
   const selectedWorkspaceScopeLabel =
     typeof selectedChatLandingAglit?.scopeLabel === 'string'
       ? selectedChatLandingAglit.scopeLabel.trim().toLowerCase()
@@ -361,6 +366,7 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
       : '';
   const chatLandingTopBarUsesPersonalIcon =
     !showAnywhereAccessDialog &&
+    !activeWorkspaceDataLoading &&
     !chatLandingTopBarLogo?.uri &&
     (selectedChatLandingAglit?.kind === 'default' ||
       selectedWorkspaceScopeLabel === 'personal' ||
@@ -531,7 +537,10 @@ export function useMobileWorkspaceAndDevicePicker(props: any) {
     currentComputerName,
     currentComputerNameLoading,
     chatLandingPickerSections,
-    chatLandingTopBarLogoUri: chatLandingTopBarLogo?.uri ?? null,
+    activeWorkspaceDataLoading,
+    chatLandingTopBarLogoUri: activeWorkspaceDataLoading
+      ? null
+      : (chatLandingTopBarLogo?.uri ?? null),
     chatLandingTopBarLogoSource,
     chatLandingTopBarUsesPersonalIcon,
     handleSelectChatLandingAglit,

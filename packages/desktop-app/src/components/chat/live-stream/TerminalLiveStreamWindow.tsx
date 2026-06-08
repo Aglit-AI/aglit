@@ -77,6 +77,9 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
   const isPreview = variant === 'preview';
   const sideHeight = compact ? PREVIEW_HEIGHT_SIDE_COMPACT : PREVIEW_HEIGHT_SIDE;
   const basePreviewHeight = sideHeight;
+  const previewViewportHeight = compact ? '26vh' : '32vh';
+  const borderlessPreviewViewportHeight =
+    borderless && isPreview && fitPreviewToContent ? '18vh' : '22vh';
   // In borderless mode, use a smaller fixed height with no header/footer overhead
   const previewHeight =
     borderless && isPreview && fitPreviewToContent
@@ -86,9 +89,13 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
         : basePreviewHeight;
   const containerHeight =
     borderless && isPreview && fitPreviewToContent ? previewHeight : previewHeight - 10;
-  const previewBodyHeight = borderless
-    ? containerHeight
-    : containerHeight - PREVIEW_HEADER_HEIGHT - PREVIEW_FOOTER_HEIGHT;
+  const previewHeightStyle =
+    isPreview && borderless
+      ? `min(${borderlessPreviewViewportHeight}, ${containerHeight}px)`
+      : `min(${previewViewportHeight}, ${containerHeight}px)`;
+  const previewBodyHeightStyle = borderless
+    ? previewHeightStyle
+    : `calc(${previewHeightStyle} - ${PREVIEW_HEADER_HEIGHT + PREVIEW_FOOTER_HEIGHT}px)`;
 
   // Check if we have the required context for interactive mode
   // Allow interaction as long as we have the required identifiers - the PTY may still be alive
@@ -457,7 +464,7 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
     : 'flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-slate-800/70';
 
   const containerStyle: CSSProperties = {
-    ...(isPreview ? { height: `${containerHeight}px`, minHeight: `${containerHeight}px` } : {}),
+    ...(isPreview ? { height: previewHeightStyle, minHeight: previewHeightStyle } : {}),
     ...(fitPreviewToContent && isPreview
       ? { width: 'fit-content', maxWidth: `${PREVIEW_MAX_WIDTH_COMPACT}px` }
       : { width: '100%' }),
@@ -485,7 +492,7 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
             ? 'relative cursor-pointer flex flex-col w-full h-full'
             : 'box-border flex flex-1 min-h-0 flex-col pt-[max(env(safe-area-inset-top),0.5rem)]'
         } bg-black`}
-        style={isPreview ? { height: `${previewBodyHeight}px` } : { height: '100%', minHeight: 0 }}
+        style={isPreview ? { height: previewBodyHeightStyle } : { height: '100%', minHeight: 0 }}
         onClick={undefined}
         onWheel={
           isPreview

@@ -1,6 +1,7 @@
 import analyticsService from '@/analytics';
 import { AnchoredLauncherMenu, LauncherMenuItem } from '@/components/AnchoredLauncherMenu';
 import { RemoteWorkspaceDeviceSelector } from '@/components/aglit/RemoteWorkspaceDeviceSelector';
+import { RemoteWorkspaceLoadingState } from '@/components/aglit/RemoteWorkspaceLoadingState';
 import { WorkspaceSelector } from '@/components/aglit/WorkspaceSelector';
 import {
   isDefaultWorkspace,
@@ -146,6 +147,32 @@ const isPageActiveForPolling = (): boolean => {
   }
   return document.visibilityState === 'visible' && window.document.hasFocus();
 };
+
+const HOME_TASK_SKELETON_IDS = ['task-skeleton-1', 'task-skeleton-2', 'task-skeleton-3'];
+
+function HomeTaskRowSkeleton() {
+  return (
+    <div
+      className="flex flex-nowrap gap-2 overflow-hidden px-1 pb-1"
+      aria-label="Loading tasks"
+      aria-busy="true"
+    >
+      {HOME_TASK_SKELETON_IDS.map(id => (
+        <div
+          key={id}
+          className="min-h-[98px] min-w-[14.5rem] shrink-0 basis-[14.5rem] animate-pulse rounded-xl border border-slate-800/60 bg-slate-900/55 p-3 sm:min-w-[16rem] sm:basis-[16rem]"
+        >
+          <div className="mb-3 h-4 w-3/5 rounded bg-white/[0.08]" />
+          <div className="mb-4 h-3 w-4/5 rounded bg-white/[0.055]" />
+          <div className="flex items-center justify-between">
+            <div className="h-3 w-20 rounded bg-white/[0.055]" />
+            <div className="h-8 w-8 rounded-lg bg-white/[0.08]" />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 const isElectronDesktopShell = (): boolean =>
   typeof window !== 'undefined' && Boolean((window as { electronAPI?: unknown }).electronAPI);
@@ -539,7 +566,16 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
   usePerformanceMonitor('DashboardPage');
   useWhyDidYouUpdate('DashboardPage', { onNavigateToAgents });
   const toast = useToast();
-  useActiveSessionsStream(!isRemoteScopedLocation());
+  const dashboardRemoteScoped = isRemoteScopedLocation();
+  const dashboardRemoteScopeDeviceId = useRemoteScopeStore(state => state.deviceId);
+  const dashboardRouteDeviceId = useRemoteRouteStore(state => state.deviceId);
+  useActiveSessionsStream(
+    !dashboardRemoteScoped,
+    null,
+    dashboardRemoteScoped
+      ? `${dashboardRemoteScopeDeviceId || dashboardRouteDeviceId || 'device'}`
+      : null
+  );
 
   const agentBuilderDefaultPhrase = useMemo(() => {
     const context = resolveRootAgentContext(ROOT_AGENT_CONTEXT_IDS.agentBuilder);
@@ -591,6 +627,7 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
     refreshWorkspaces,
     workspaces,
     selectedWorkspace,
+    isResolvingRoutedWorkspace,
     setSelectedWorkspaceId,
   } = useWorkspace({ forcedReferenceId });
   const remoteHeaderWorkspaces = useMemo(
@@ -623,10 +660,17 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
     ? null
     : canonicalSelectedWorkspaceId;
   const shouldLoadTasks = !isDefaultSelectedWorkspace || !isRemoteScopedLocation();
-  const { data: tasks = [] } = useTasks({
+  const tasksQuery = useTasks({
     enabled: shouldLoadTasks,
     workspaceId: selectedWorkspaceTaskScopeId,
+    deviceId: isRemoteScopedLocation()
+      ? remoteHeaderSelectedDeviceId || dashboardRemoteScopeDeviceId || dashboardRouteDeviceId
+      : null,
   });
+  const tasks = tasksQuery.data ?? [];
+  const homeTasksLoading =
+    shouldLoadTasks && (tasksQuery.isLoading || (tasksQuery.isFetching && tasks.length === 0));
+  const shouldShowWorkspaceLoading = isScopedRemoteWorkspace && isResolvingRoutedWorkspace;
   const referencesBySlug = useMemo(
     () => createReferencesBySlug(availableWorkspaceReferences),
     [availableWorkspaceReferences]
@@ -1727,6 +1771,28 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
     });
   }, [taskStatusOverrides, tasks]);
 
+  if (shouldShowWorkspaceLoading) {
+    return (
+      <div
+        className="app-cosmos-base relative flex h-full min-h-full flex-col overflow-x-hidden overflow-y-auto text-slate-100"
+        style={
+          {
+            WebkitAppRegion: 'no-drag',
+            backgroundColor: '#020617',
+            ...pageSurfaceStyle,
+          } as CSSProperties
+        }
+      >
+        <div className="app-cosmos-grid pointer-events-none fixed inset-0" />
+        <div className="app-cosmos-stars pointer-events-none fixed inset-0" />
+        <div className="app-cosmos-planets pointer-events-none fixed inset-0" />
+        <div className="relative z-10 mx-auto flex w-full max-w-[980px] flex-1 flex-col px-6 pb-4 pt-2 sm:px-10 sm:pb-6 sm:pt-3 lg:px-12">
+          <RemoteWorkspaceLoadingState />
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       className="app-cosmos-base relative flex h-full min-h-full flex-col overflow-x-hidden overflow-y-auto text-slate-100"
@@ -1864,6 +1930,8 @@ export function DashboardPage({ onNavigateToAgents }: DashboardPageProps) {
                   );
                 })}
               </div>
+            ) : homeTasksLoading ? (
+              <HomeTaskRowSkeleton />
             ) : (
               <div className="rounded-xl border border-slate-800/60 bg-slate-900/65 px-3 py-2.5 text-[11px] text-slate-400">
                 No tasks yet. Use Build to create your first task.

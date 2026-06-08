@@ -555,8 +555,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   } = props;
   const isPublicLayout = layout === 'public';
   const isRemoteScopedPublicLayout = isPublicLayout && isRemoteScopedLocation();
-  const remoteScopedSurface =
+  const routeRemoteScopedSurface =
     typeof window !== 'undefined' ? getRemoteRouteState(window.location.pathname).page : null;
+  const remoteScopedSurface = props.initialRemoteSurface ?? routeRemoteScopedSurface;
   const isRemoteScopedWorkspaceChatSurface =
     isRemoteScopedPublicLayout &&
     (remoteScopedSurface === 'chat' ||
@@ -5164,8 +5165,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
   const effectivePublicComputerButtonActive =
     isPublicComputerButtonActive || isExpandedDesktopStreamActive;
-  const isTerminalVisibleInPublicPane = Boolean(terminalDialogOpen && shouldUseDesktopSplitLayout);
-  const effectiveTerminalButtonActive = terminalDialogOpen;
+  const terminalPaneRequested = terminalDialogOpen || preferTerminalStreamOpen;
+  const isTerminalVisibleInPublicPane = Boolean(
+    terminalPaneRequested &&
+      (shouldUseDesktopSplitLayout ||
+        (isRemoteScopedWorkspaceTerminalSurface && enableInlineRemoteStreamLayout))
+  );
+  const effectiveTerminalButtonActive = terminalPaneRequested;
   const livePublicPaneStream = canRenderInLiveStreamSurface(publicPaneStream)
     ? publicPaneStream
     : null;

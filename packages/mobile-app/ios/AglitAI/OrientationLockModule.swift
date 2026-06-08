@@ -26,7 +26,7 @@ class OrientationLockModule: NSObject {
     func unlockAll(_ resolver: @escaping RCTPromiseResolveBlock, rejecter: @escaping RCTPromiseRejectBlock) {
         DispatchQueue.main.async {
             AppDelegate.orientationLock = .all
-            self.applyOrientation(nil, mask: .all)
+            self.applyOrientation(.portrait, mask: .all)
             resolver(true)
         }
     }
@@ -58,14 +58,15 @@ class OrientationLockModule: NSObject {
     }
 
     private func applyOrientation(_ targetOrientation: UIInterfaceOrientation?, mask: UIInterfaceOrientationMask) {
+        UIDevice.current.beginGeneratingDeviceOrientationNotifications()
         let scenes = UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
             .filter { $0.activationState == .foregroundActive || $0.activationState == .foregroundInactive }
         if #available(iOS 16.0, *) {
             scenes
-                .compactMap { $0.keyWindow?.rootViewController }
-                .forEach { rootViewController in
-                    rootViewController.setNeedsUpdateOfSupportedInterfaceOrientations()
+                .compactMap { self.topViewController(from: $0.keyWindow?.rootViewController) }
+                .forEach { viewController in
+                    viewController.setNeedsUpdateOfSupportedInterfaceOrientations()
                 }
             let preferences = UIWindowScene.GeometryPreferences.iOS(interfaceOrientations: mask)
             scenes.forEach { scene in
@@ -80,6 +81,14 @@ class OrientationLockModule: NSObject {
         }
 
         UIViewController.attemptRotationToDeviceOrientation()
+    }
+
+    private func topViewController(from rootViewController: UIViewController?) -> UIViewController? {
+        var topViewController = rootViewController
+        while let presentedViewController = topViewController?.presentedViewController {
+            topViewController = presentedViewController
+        }
+        return topViewController
     }
 
     @objc

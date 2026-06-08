@@ -27,6 +27,9 @@ export const TerminalSessionHeader = memo(function TerminalSessionHeader({
   compact = false,
 }: TerminalSessionHeaderProps) {
   const hasSessions = sessions.length > 0;
+  const selectWidthClass = compact
+    ? 'w-[min(14rem,calc(100vw-6.5rem))] min-w-[7rem] max-w-[16rem]'
+    : 'w-[min(18rem,64vw)] min-w-[11rem] max-w-[22rem]';
 
   return (
     <div
@@ -36,7 +39,11 @@ export const TerminalSessionHeader = memo(function TerminalSessionHeader({
           : 'pb-2.5 pl-[max(env(safe-area-inset-left),1rem)] pr-[max(env(safe-area-inset-right),1rem)] pt-[calc(env(safe-area-inset-top)+0.75rem)] sm:px-4'
       }`}
     >
-      <div className="-mx-1 flex min-w-0 flex-1 items-center gap-2 overflow-x-auto overscroll-x-contain whitespace-nowrap px-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div
+        className={`-mx-1 flex min-w-0 flex-1 items-center overflow-x-auto overscroll-x-contain whitespace-nowrap px-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${
+          compact ? 'gap-1.5' : 'gap-2'
+        }`}
+      >
         {onBack ? (
           <button
             type="button"
@@ -48,7 +55,7 @@ export const TerminalSessionHeader = memo(function TerminalSessionHeader({
             ‹
           </button>
         ) : null}
-        <span className="shrink-0 rounded border border-slate-800/90 bg-slate-900/70 px-2 py-1 font-semibold uppercase tracking-[0.12em] text-slate-400">
+        <span className="shrink-0 whitespace-nowrap rounded border border-slate-800/90 bg-slate-900/70 px-2 py-1 font-semibold uppercase tracking-[0.12em] text-slate-400">
           PTY
         </span>
         <label className="sr-only" htmlFor="remote-terminal-session-select">
@@ -59,7 +66,7 @@ export const TerminalSessionHeader = memo(function TerminalSessionHeader({
           value={hasSessions ? selectedKey : ''}
           onChange={event => onSelectSession(event.target.value)}
           disabled={!hasSessions}
-          className="h-8 w-[min(18rem,64vw)] min-w-[11rem] max-w-[22rem] flex-none rounded-md border border-slate-700/80 bg-slate-900/95 px-2.5 text-xs font-medium text-slate-100 outline-none transition focus:border-sky-400/80 focus:ring-2 focus:ring-sky-400/20 disabled:cursor-default disabled:text-slate-500"
+          className={`h-8 ${selectWidthClass} flex-none truncate whitespace-nowrap rounded-md border border-slate-700/80 bg-slate-900/95 px-2 text-xs font-medium text-slate-100 outline-none transition focus:border-sky-400/80 focus:ring-2 focus:ring-sky-400/20 disabled:cursor-default disabled:text-slate-500 sm:px-2.5`}
         >
           {hasSessions ? (
             sessions.map(({ label, descriptor, status }) => {

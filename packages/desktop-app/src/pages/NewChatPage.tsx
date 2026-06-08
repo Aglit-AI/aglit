@@ -3,6 +3,7 @@ import { AnchoredDialog } from '@/components/AnchoredDialog';
 import { AglitCardRail, type AglitCardRailItem } from '@/components/aglit/AglitCardRail';
 import { AglitPageHeader } from '@/components/aglit/AglitPageHeader';
 import { RemoteWorkspaceDeviceSelector } from '@/components/aglit/RemoteWorkspaceDeviceSelector';
+import { RemoteWorkspaceLoadingState } from '@/components/aglit/RemoteWorkspaceLoadingState';
 import { WorkspaceSelector } from '@/components/aglit/WorkspaceSelector';
 import {
   isDefaultWorkspace,
@@ -138,6 +139,27 @@ const NEW_CHAT_HEADER_HINT_ICON_CLASS_NAME =
   'inline-flex h-5 w-5 shrink-0 items-center justify-center text-slate-400 transition hover:text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/12';
 const NEW_CHAT_HEADER_WARNING_ICON_CLASS_NAME =
   'inline-flex h-5 w-5 shrink-0 items-center justify-center text-amber-300 transition hover:text-amber-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/35';
+
+const NEW_CHAT_RAIL_SKELETON_IDS = ['rail-skeleton-1', 'rail-skeleton-2', 'rail-skeleton-3'];
+
+function NewChatRailSkeleton() {
+  return (
+    <div
+      className="flex justify-center overflow-hidden"
+      aria-label="Loading tasks"
+      aria-busy="true"
+    >
+      <div className="flex w-full max-w-[640px] gap-2">
+        {NEW_CHAT_RAIL_SKELETON_IDS.map(id => (
+          <div
+            key={id}
+            className="h-[92px] min-w-[12rem] flex-1 animate-pulse rounded-xl border border-white/[0.07] bg-white/[0.045]"
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
 
 const toEmailLocalPart = (value: string): string =>
   value
@@ -877,7 +899,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const requestSessionNavigation = useSessionNavigationStore(state => state.requestNavigation);
   const remoteResolvedContext = useRemoteResolvedContextStore(state => state.activeContext);
   const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
+  const remoteScopeDeviceId = useRemoteScopeStore(state => state.deviceId);
   const routeWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
+  const routeDeviceId = useRemoteRouteStore(state => state.deviceId);
   const isRemoteScopedPage = isRemoteScopedLocation();
   const forcedReferenceId = React.useMemo(() => {
     return remoteScopeWorkspaceId?.trim() || routeWorkspaceId?.trim() || null;
@@ -889,6 +913,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     refreshWorkspaces,
     workspaces,
     selectedWorkspace,
+    isResolvingRoutedWorkspace,
     setSelectedWorkspaceId,
   } = useWorkspace({ forcedReferenceId });
   const selectedWorkspaceSelectionMode = useSelectedWorkspaceStore(state => state.selectionMode);
@@ -1217,15 +1242,27 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const agentId = themedAgentId;
   const isRemoteScopedRoute = isRemoteScopedLocation();
   const sessionLaunchAgentId = agentId;
-  useActiveSessionsStream(true, sessionLaunchAgentId);
+  const activeSessionsScopeKey = isRemoteScopedRoute
+    ? `${remoteHeaderSelectedDeviceId || remoteScopeDeviceId || routeDeviceId || 'device'}:${
+        selectedWorkspaceTaskScopeId || 'workspace'
+      }:${sessionLaunchAgentId || 'agent'}`
+    : null;
+  useActiveSessionsStream(true, sessionLaunchAgentId, activeSessionsScopeKey);
   const shouldLoadTasks = isRemoteScopedRoute
     ? Boolean(agentId && selectedWorkspaceTaskScopeId)
     : true;
-  const { data: tasks = [] } = useTasks({
+  const tasksQuery = useTasks({
     enabled: shouldLoadTasks,
     workspaceId: selectedWorkspaceTaskScopeId,
     agentId,
+    deviceId: isRemoteScopedRoute
+      ? remoteHeaderSelectedDeviceId || remoteScopeDeviceId || routeDeviceId
+      : null,
   });
+  const tasks = tasksQuery.data ?? [];
+  const workspaceTasksLoading =
+    shouldLoadTasks && (tasksQuery.isLoading || (tasksQuery.isFetching && tasks.length === 0));
+  const shouldShowWorkspaceLoading = isRemoteScopedPage && isResolvingRoutedWorkspace;
   const runTaskMutation = useRunTask();
   const updateTaskMutation = useUpdateTask();
   const selectedAgentRecord = React.useMemo(
@@ -3258,7 +3295,14 @@ export const NewChatPage = React.memo(function NewChatPage() {
     } finally {
       setLaunchingVoice(false);
     }
-  }, [agentId, canUseWindowedOverlay, createSession, getCreatedSessionAgentId, sessionLaunchAgentId, showError]);
+  }, [
+    agentId,
+    canUseWindowedOverlay,
+    createSession,
+    getCreatedSessionAgentId,
+    sessionLaunchAgentId,
+    showError,
+  ]);
 
   const handleOpenSketch = React.useCallback(async () => {
     const sessionId = await ensureDraftSession();
@@ -3434,6 +3478,27 @@ export const NewChatPage = React.memo(function NewChatPage() {
     queuedMessages.length,
     selectedWorkspace,
   ]);
+
+  if (shouldShowWorkspaceLoading) {
+    return (
+      <div
+        className={`app-cosmos-base relative flex h-full min-h-full flex-col overflow-x-hidden overflow-y-auto text-slate-100 ${themeSurfaceClassName}`}
+        style={
+          {
+            WebkitAppRegion: 'no-drag',
+            ...pageSurfaceStyle,
+          } as React.CSSProperties
+        }
+      >
+        <div className="app-cosmos-grid pointer-events-none fixed inset-0" />
+        <div className="app-cosmos-stars pointer-events-none fixed inset-0" />
+        <div className="app-cosmos-planets pointer-events-none fixed inset-0" />
+        <div className="relative z-10 mx-auto flex w-full max-w-[760px] flex-1 flex-col px-6 pb-4 pt-3 sm:px-10 sm:pb-6 sm:pt-5 lg:px-12">
+          <RemoteWorkspaceLoadingState />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -3726,6 +3791,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
                   </div>
                 </div>
               ) : null}
+            </section>
+          ) : workspaceTasksLoading ? (
+            <section className="mt-3">
+              <NewChatRailSkeleton />
             </section>
           ) : null}
           {isMobileEmbeddedRemote ? (

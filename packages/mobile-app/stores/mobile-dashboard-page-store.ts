@@ -30,6 +30,7 @@ export type HomePageViewState = {
     gradientColors: [string, string, string];
   };
   homeTasks: TaskSummary[];
+  homeTasksLoading: boolean;
   taskCardWidth: number | `${number}%`;
   taskIconRequestHeaders: Record<string, string>;
   agentsSectionTitle: string;

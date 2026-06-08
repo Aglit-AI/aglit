@@ -23,6 +23,7 @@ export function MobileHomePage() {
     sectionMaxWidth,
     chatLandingThemeStyles,
     homeTasks,
+    homeTasksLoading,
     taskCardWidth,
     taskIconRequestHeaders,
     agentsSectionTitle,
@@ -74,6 +75,7 @@ export function MobileHomePage() {
         sectionMaxWidth={sectionMaxWidth}
         themeStyles={chatLandingThemeStyles}
         homeTasks={homeTasks}
+        homeTasksLoading={homeTasksLoading}
         taskCardWidth={taskCardWidth}
         taskIconRequestHeaders={taskIconRequestHeaders}
       />

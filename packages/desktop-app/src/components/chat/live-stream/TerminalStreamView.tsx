@@ -8,7 +8,11 @@ import '@xterm/xterm/css/xterm.css';
 import { Loader2 } from 'lucide-react';
 
 import { appendTerminalChunk, capTerminalContentForVariant } from './terminalContentLimits';
-import { hasVisibleTerminalText, isPromptLikeTerminalLine } from './terminalTextUtils';
+import {
+  hasVisibleTerminalText,
+  isPromptLikeTerminalLine,
+  sanitizeTerminalContentForDisplay,
+} from './terminalTextUtils';
 
 type TerminalStreamVariant = 'full' | 'compact';
 
@@ -227,8 +231,9 @@ export const TerminalStreamView = memo(function TerminalStreamView({
   const lastSyncedSizeRef = useRef<{ width: number; height: number } | null>(null);
   const isCompact = variant === 'compact';
   const normalizedContent = useMemo(() => {
+    const displayContent = sanitizeTerminalContentForDisplay(content);
     const cappedContent = capTerminalContentForVariant(
-      isCompact ? trimTrailingInvisibleLines(content) : content,
+      isCompact ? trimTrailingInvisibleLines(displayContent) : displayContent,
       variant
     );
     return normalizeTerminalLineEndingsForXterm(cappedContent);
@@ -316,7 +321,12 @@ export const TerminalStreamView = memo(function TerminalStreamView({
     }
 
     const previousContent = previousContentRef.current;
-    const normalizedChunk = normalizeTerminalLineEndingsForXterm(chunk);
+    const displayChunk = sanitizeTerminalContentForDisplay(chunk);
+    const normalizedChunk = normalizeTerminalLineEndingsForXterm(displayChunk);
+    if (!normalizedChunk) {
+      lastChunkRevisionRef.current = chunkRevision;
+      return;
+    }
     const nextContent = appendTerminalChunk(previousContent, normalizedChunk, variant);
     const shouldScroll = isCompact || autoScrollRef.current || !hasScrolledToBottomOnceRef.current;
 

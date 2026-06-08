@@ -55,4 +55,17 @@ describe('resolveTerminalPreviewContent', () => {
     expect(result.incrementalChunk).toBeNull();
     expect(result.hasRenderableContent).toBe(false);
   });
+
+  it('ignores internal Aglit query marker chunks that do not render visible text', () => {
+    const result = resolveTerminalPreviewContent({
+      archivedContent: null,
+      directContent: null,
+      liveChunk: '\\u001b]1337;__AGLIT_QUERY_abc123_START__\\u0007',
+      liveChunkRevision: 3,
+    });
+
+    expect(result.primaryContent).toBeNull();
+    expect(result.incrementalChunk).toBeNull();
+    expect(result.hasRenderableContent).toBe(false);
+  });
 });

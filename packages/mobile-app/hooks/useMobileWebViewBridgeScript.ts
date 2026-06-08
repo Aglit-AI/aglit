@@ -935,12 +935,16 @@ export function buildMobileWebViewBridgeScript(params: any): string {
           } catch (preventError) {}
           return false;
         };
-        var preventNativeRemoteSurfaceGesture = function(event) {
+        var guardRemoteSurfaceTouch = function(event) {
           try {
             if (!event || !isRemoteSurfaceEventTarget(event.target)) {
               return;
             }
-            if (typeof event.preventDefault === 'function') {
+            if (
+              event.type === 'touchmove' &&
+              event.cancelable !== false &&
+              typeof event.preventDefault === 'function'
+            ) {
               event.preventDefault();
             }
           } catch (preventError) {}
@@ -961,10 +965,10 @@ export function buildMobileWebViewBridgeScript(params: any): string {
         document.addEventListener('contextmenu', suppressRemoteSurfaceCallout, { capture: true, passive: false });
         document.addEventListener('selectstart', suppressRemoteSurfaceCallout, { capture: true, passive: false });
         document.addEventListener('dragstart', suppressRemoteSurfaceCallout, { capture: true, passive: false });
-        document.addEventListener('touchstart', preventNativeRemoteSurfaceGesture, { capture: true, passive: false });
-        document.addEventListener('touchmove', preventNativeRemoteSurfaceGesture, { capture: true, passive: false });
-        document.addEventListener('touchend', preventNativeRemoteSurfaceGesture, { capture: true, passive: false });
-        document.addEventListener('pointerdown', preventNativeRemoteSurfaceGesture, { capture: true, passive: false });
+        document.addEventListener('touchstart', guardRemoteSurfaceTouch, { capture: true, passive: true });
+        document.addEventListener('touchmove', guardRemoteSurfaceTouch, { capture: true, passive: false });
+        document.addEventListener('touchend', guardRemoteSurfaceTouch, { capture: true, passive: true });
+        document.addEventListener('pointerdown', guardRemoteSurfaceTouch, { capture: true, passive: true });
         disableRemoteSurfaceDragging();
         setTimeout(disableRemoteSurfaceDragging, 250);
         setTimeout(disableRemoteSurfaceDragging, 1000);
