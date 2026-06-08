@@ -17,6 +17,23 @@ const {
   collectProviderRuntimeDependencyClosure,
 } = require('./utils/provider-runtime-deps');
 
+function lowerDeployProcessPriority() {
+  if (process.env.AGLIT_DEPLOY_KEEP_PRIORITY === '1') {
+    return;
+  }
+  try {
+    os.setPriority(process.pid, 10);
+    console.log('[Deploy] Running build/deploy process at lower OS priority (nice +10).');
+  } catch (error) {
+    console.warn(
+      '[Deploy] Unable to lower build/deploy process priority:',
+      error?.message || error
+    );
+  }
+}
+
+lowerDeployProcessPriority();
+
 // Configuration
 const DEFAULT_RELEASE_REPOS = {
   darwin: 'Aglit-AI/desktop-app-release-mac',
@@ -7565,6 +7582,10 @@ Version Types:
 		                  - Managed rollout: force full bundle staging instead of the managed fast-path
 		  --allow-unsupervised-cutover
 		                  - Managed macOS bootstrap only: permit legacy preflight + stop/start cutover when the guest has no supervisor yet
+		  --allow-disruptive-linux-cutover
+		                  - Managed Linux bootstrap/maintenance only: permit legacy app/tunnel restart cutover
+		  --allow-disruptive-windows-cutover
+		                  - Managed Windows bootstrap/maintenance only: permit legacy app/tunnel restart cutover
 		  --skip-public-api-remote-access-deploy
 		                  - Managed rollout only: do not deploy the public API remote-access bundle for stable /devices/... aliases
 		  --skip-managed-email-group-check
@@ -7633,6 +7654,8 @@ async function main() {
   const managedUnpackedRuntimeOnly = args.includes('--managed-unpacked-runtime-only');
   const managedFullBundle = args.includes('--managed-full-bundle');
   const allowManagedMacUnsupervisedCutover = args.includes('--allow-unsupervised-cutover');
+  const allowManagedLinuxDisruptiveCutover = args.includes('--allow-disruptive-linux-cutover');
+  const allowManagedWindowsDisruptiveCutover = args.includes('--allow-disruptive-windows-cutover');
   const skipPublicApiRemoteAccessDeploy =
     args.includes('--skip-public-api-remote-access-deploy') ||
     (process.env.AGLIT_SKIP_PUBLIC_API_REMOTE_ACCESS_DEPLOY || '').trim() === '1';
@@ -8022,6 +8045,26 @@ async function main() {
               ? payloadsByPlatform.mac.extraArgs
               : []),
             '--allow-unsupervised-cutover',
+          ])
+        );
+      }
+      if (allowManagedLinuxDisruptiveCutover && payloadsByPlatform.linux) {
+        payloadsByPlatform.linux.extraArgs = Array.from(
+          new Set([
+            ...(Array.isArray(payloadsByPlatform.linux.extraArgs)
+              ? payloadsByPlatform.linux.extraArgs
+              : []),
+            '--allow-disruptive-cutover',
+          ])
+        );
+      }
+      if (allowManagedWindowsDisruptiveCutover && payloadsByPlatform.win) {
+        payloadsByPlatform.win.extraArgs = Array.from(
+          new Set([
+            ...(Array.isArray(payloadsByPlatform.win.extraArgs)
+              ? payloadsByPlatform.win.extraArgs
+              : []),
+            '--allow-disruptive-cutover',
           ])
         );
       }

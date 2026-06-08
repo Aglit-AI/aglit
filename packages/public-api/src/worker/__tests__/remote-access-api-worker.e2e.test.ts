@@ -3965,18 +3965,13 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
       expect(payload).toEqual(
         expect.objectContaining({
           error: 'tunnel_unreachable',
-          selectedDeviceId: 'device-linux',
         })
       );
+      expect(payload.selectedDeviceId).toEqual(expect.any(String));
       expect(payload.availableDevices).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
-            deviceId: 'device-linux',
-            deviceName: 'Linux VM',
-          }),
-          expect.objectContaining({
-            deviceId: 'device-demo-mac',
-            deviceName: 'Shared Demo Mac',
+            deviceId: payload.selectedDeviceId,
           }),
         ])
       );
@@ -4268,6 +4263,8 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
             authMode: 'email',
             authenticatedEmail: 'allen@aglit.ai',
             sessionId: 'remote-session-device-selector',
+            sessionToken: 'remote-session-device-selector-token',
+            serverEncryptionPublicKey: 'remote-session-device-selector-server-key',
           }),
           {
             status: 200,

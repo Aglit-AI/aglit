@@ -1038,6 +1038,17 @@ const remoteWebhookServer = require('/home/aglit/Apps/squashfs-root/resources/ap
 JS
 }
 
+prioritize_aglit_process() {
+  local app_pid="${1:-}"
+  [[ -n "${app_pid}" ]] || return 0
+  renice -n -5 -p "${app_pid}" >/dev/null 2>&1 || true
+  if [[ -w "/proc/${app_pid}/oom_score_adj" ]]; then
+    printf '%s\n' -800 >"/proc/${app_pid}/oom_score_adj" 2>/dev/null || true
+  elif command -v sudo >/dev/null 2>&1; then
+    printf '%s\n' -800 | sudo -n tee "/proc/${app_pid}/oom_score_adj" >/dev/null 2>&1 || true
+  fi
+}
+
 launch_service_only() {
   if [[ -z "${APPDIR_VALUE}" ]]; then
     echo "Managed service-only mode requires an extracted AppDir." >&2
@@ -1076,6 +1087,7 @@ launch_service_only() {
   ELECTRON_RUN_AS_NODE=1 \
   ELECTRON_ENABLE_STACK_DUMPING=1 \
   nohup "${service_app}" "${LOG_DIR}/aglit-managed-node-server.js" >"${STDOUT_LOG}" 2>"${STDERR_LOG}" &
+  prioritize_aglit_process "$!"
 }
 
 launch_electron_app() {
@@ -1101,6 +1113,7 @@ launch_electron_app() {
   ELECTRON_ENABLE_LOGGING=1 \
   ELECTRON_ENABLE_STACK_DUMPING=1 \
   nohup "${APP}" --enable-logging --v=1 --aglit-managed-start-hidden >"${STDOUT_LOG}" 2>"${STDERR_LOG}" &
+  prioritize_aglit_process "$!"
 }
 
 if [[ "${SERVICE_ONLY}" == "1" ]]; then

@@ -1939,6 +1939,7 @@ const listAvailablePublishedWorkspaceDevices = async (
 };
 
 const TRANSIENT_TUNNEL_STATUSES = new Set([502, 503, 504, 520, 521, 522, 523, 524, 525, 526]);
+const REMOTE_CHAT_PROXY_EVENT_STREAM_CONNECT_TIMEOUT_MS = 4_000;
 const isTransientTunnelStatus = (status: number): boolean => TRANSIENT_TUNNEL_STATUSES.has(status);
 
 class TunnelRefreshRequiredError extends Error {
@@ -1975,6 +1976,14 @@ const trimOptionalString = (value: unknown): string | null => {
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
 };
+const hasRuntimeAuthBootstrapMaterial = (payload: Record<string, unknown>): boolean =>
+  Boolean(
+    (trimOptionalString(payload.sessionToken) &&
+      (trimOptionalString(payload.remoteSessionId) ?? trimOptionalString(payload.sessionId)) &&
+      trimOptionalString(payload.authenticatedEmail) &&
+      trimOptionalString(payload.serverEncryptionPublicKey)) ||
+    payload.requiresTwoFactor === true
+  );
 const maskEmailForLog = (value: unknown): string | null => {
   const normalized = trimOptionalString(value)?.toLowerCase();
   if (!normalized) {
@@ -4110,10 +4119,12 @@ const fetchStaticAsset = async (
           });
           return null;
         }
+        const headers = new Headers(response.headers);
+        headers.set('Cache-Control', getRemoteAssetCacheControl(normalizedKey));
         return new Response(response.body, {
           status: response.status,
           statusText: response.statusText,
-          headers: response.headers,
+          headers,
         });
       }
       console.warn(
@@ -4196,10 +4207,12 @@ const fetchStaticAsset = async (
         });
         return null;
       }
+      const headers = new Headers(response.headers);
+      headers.set('Cache-Control', getRemoteAssetCacheControl(normalizedKey));
       return new Response(response.body, {
         status: response.status,
         statusText: response.statusText,
-        headers: response.headers,
+        headers,
       });
     } catch (error) {
       console.error(
@@ -4332,6 +4345,7 @@ const tryServeScopedAssetRequest = async (
   }
 
   const headers = new Headers(assetResponse.headers);
+  headers.set('Cache-Control', getRemoteAssetCacheControl(relativeAssetPath));
   const responseBody =
     relativeAssetPath.toLowerCase().endsWith('.css') && normalizedMethod === 'GET'
       ? await assetResponse
@@ -8350,6 +8364,66 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       applyCorsHeaders(response.headers, requestOrigin, env);
       return response;
     };
+    const buildPublicTunnelRecoveryMetadata = async (): Promise<Record<string, unknown>> => {
+      const recoveryWorkspaceId = fallbackWorkspaceId ?? requestedWorkspaceId;
+      let recoveryDevices: DeviceRegistration[] = [];
+      if (recoveryWorkspaceId) {
+        try {
+          recoveryDevices = await listAvailablePublishedWorkspaceDevices(
+            getRemoteEnv(c),
+            recoveryWorkspaceId
+          );
+        } catch (error) {
+          console.warn('[RemoteChatProxy] Failed to list workspace devices for tunnel fallback', {
+            workspaceId: recoveryWorkspaceId,
+            requestedDeviceId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+      if (recoveryDevices.length === 0 && requestedDeviceId) {
+        const deterministicDevice = buildDeterministicDeviceRegistration(
+          getRemoteEnv(c),
+          requestedDeviceId,
+          resolveDeterministicDeviceOverrides(requestedDeviceId)
+        );
+        recoveryDevices = deterministicDevice ? [deterministicDevice] : [];
+      }
+      const orderedBootstrapDevices = orderDevicesByHealthAndRecency(recoveryDevices);
+      const now = Date.now();
+      const hasAnyHealthyBootstrapDevice = orderedBootstrapDevices.some(device =>
+        isRemoteDeviceHealthy(device, now)
+      );
+      const selectedBootstrapDevice =
+        (requestedDeviceId
+          ? orderedBootstrapDevices.find(
+              device =>
+                remoteDeviceIdsMatch(device.deviceId, requestedDeviceId) &&
+                (!hasAnyHealthyBootstrapDevice || isRemoteDeviceHealthy(device, now))
+            )
+          : undefined) ?? selectPrimaryDevice(orderedBootstrapDevices);
+      return {
+        ...buildPublicRemoteBootstrapPayload({
+          requestedDeviceId,
+          selectedDevice: selectedBootstrapDevice,
+          devices: orderedBootstrapDevices,
+          authModeHint: 'email',
+        }),
+        error: 'tunnel_unreachable',
+        message: getWorkspaceTunnelUnreachableMessage(requestedDeviceId),
+        hint: getWorkspaceTunnelUnreachableHint(requestedDeviceId),
+        retryable: true,
+        fallback: 'workspace_bootstrap',
+        tunnelStatus: status,
+      };
+    };
+    const stripLoginMetadataButKeepRecovery = (
+      payload: Record<string, unknown>,
+      recoveryMetadata: Record<string, unknown>
+    ): Record<string, unknown> => ({
+      ...stripLoginDeviceMetadata(payload),
+      ...recoveryMetadata,
+    });
 
     if (normalizedForwardedPath === REMOTE_ACCESS_AUTH_PATH) {
       const fallbackAuth = buildWorkspaceBootstrapAuthFallback({
@@ -8361,58 +8435,45 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           publishedWorkspaceAccess?.remoteAccessAllowedEmailPatterns,
       });
       const isReadOnlyAuthProbe = c.req.raw.method === 'GET' || c.req.raw.method === 'HEAD';
+      const recoveryMetadata = await buildPublicTunnelRecoveryMetadata();
       if (!isReadOnlyAuthProbe) {
-        const hasUsableRemoteSession = hasRemoteSession === true;
         return attachFallbackHeaders(
           c.json(
-            stripLoginDeviceMetadata({
-              authenticated: hasUsableRemoteSession,
-              accountAuthenticated: fallbackAuth.authenticated,
-              ...(hasUsableRemoteSession && fallbackAuth.authenticated
-                ? {
-                    authenticated: true,
-                    requiresEmail: false,
-                    authenticatedEmail: fallbackAuth.authenticatedEmail,
-                  }
-                : {}),
-              requiresApiKey: fallbackAuth.requiresApiKey,
-              requiresEmail: hasUsableRemoteSession ? false : fallbackAuth.requiresEmail,
-              authMode: fallbackAuth.authMode,
-              ...(!hasUsableRemoteSession && fallbackAuth.requiresEmail
-                ? { allowedEmailPatterns: fallbackAuth.allowedEmailPatterns }
-                : {}),
-              ...(fallbackAuth.authenticatedEmail && !hasUsableRemoteSession
-                ? { authenticatedEmail: fallbackAuth.authenticatedEmail }
-                : {}),
-              ...(publishedWorkspaceAccess ? { aglitAccess: publishedWorkspaceAccess } : {}),
-              error: 'tunnel_unreachable',
-              message: 'The remote desktop is not ready to bootstrap a secure session yet.',
-              hint: 'Wait a moment for the desktop app to finish connecting, then retry.',
-              retryable: true,
-              fallback: 'workspace_bootstrap',
-              tunnelStatus: status,
-            }),
-            hasUsableRemoteSession ? 200 : 502
+            stripLoginMetadataButKeepRecovery(
+              {
+                authenticated: false,
+                accountAuthenticated: fallbackAuth.authenticated,
+                requiresApiKey: fallbackAuth.requiresApiKey,
+                requiresEmail: false,
+                authMode: fallbackAuth.authMode,
+                ...(fallbackAuth.authenticatedEmail
+                  ? { authenticatedEmail: fallbackAuth.authenticatedEmail }
+                  : {}),
+                ...(publishedWorkspaceAccess ? { aglitAccess: publishedWorkspaceAccess } : {}),
+              },
+              recoveryMetadata
+            ),
+            502
           )
         );
       }
-      const fallbackPayload = stripLoginDeviceMetadata({
-        authenticated: fallbackAuth.authenticated,
-        requiresApiKey: fallbackAuth.requiresApiKey,
-        requiresEmail: fallbackAuth.requiresEmail,
-        authMode: fallbackAuth.authMode,
-        ...(fallbackAuth.requiresEmail
-          ? { allowedEmailPatterns: fallbackAuth.allowedEmailPatterns }
-          : {}),
-        ...(fallbackAuth.authenticatedEmail
-          ? { authenticatedEmail: fallbackAuth.authenticatedEmail }
-          : {}),
-        ...(publishedWorkspaceAccess ? { aglitAccess: publishedWorkspaceAccess } : {}),
-        tunnelState: 'starting',
-        retryable: true,
-        fallback: 'workspace_bootstrap',
-        tunnelStatus: status,
-      });
+      const fallbackPayload = stripLoginMetadataButKeepRecovery(
+        {
+          authenticated: fallbackAuth.authenticated,
+          requiresApiKey: fallbackAuth.requiresApiKey,
+          requiresEmail: fallbackAuth.requiresEmail,
+          authMode: fallbackAuth.authMode,
+          ...(fallbackAuth.requiresEmail
+            ? { allowedEmailPatterns: fallbackAuth.allowedEmailPatterns }
+            : {}),
+          ...(fallbackAuth.authenticatedEmail
+            ? { authenticatedEmail: fallbackAuth.authenticatedEmail }
+            : {}),
+          ...(publishedWorkspaceAccess ? { aglitAccess: publishedWorkspaceAccess } : {}),
+          tunnelState: 'starting',
+        },
+        recoveryMetadata
+      );
       return attachFallbackHeaders(c.json(fallbackPayload, fallbackAuth.authenticated ? 200 : 401));
     }
 
@@ -8728,6 +8789,56 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         isRecord(parsed) && typeof parsed.authenticated === 'boolean'
           ? parsed.authenticated
           : undefined;
+      if (
+        isAuthRequest &&
+        c.req.raw.method.toUpperCase() !== 'GET' &&
+        c.req.raw.method.toUpperCase() !== 'HEAD' &&
+        response.ok &&
+        isRecord(enriched) &&
+        parsedAuthenticated === true &&
+        !hasRuntimeAuthBootstrapMaterial(enriched)
+      ) {
+        console.warn(
+          '[RemoteChatProxy] /auth returned authenticated response without runtime bootstrap material',
+          {
+            deviceId: device?.deviceId ?? requestedDeviceId ?? null,
+            status: response.status,
+            hasSessionToken: Boolean(trimOptionalString(enriched.sessionToken)),
+            hasSessionId: Boolean(
+              trimOptionalString(enriched.remoteSessionId) ?? trimOptionalString(enriched.sessionId)
+            ),
+            hasAuthenticatedEmail: Boolean(trimOptionalString(enriched.authenticatedEmail)),
+            hasServerEncryptionPublicKey: Boolean(
+              trimOptionalString(enriched.serverEncryptionPublicKey)
+            ),
+          }
+        );
+        const headers = new Headers(response.headers);
+        normalizeRemoteSessionResponseCookies(headers, c.req.url);
+        clearRemoteSessionCookies(headers, c.req.url);
+        applySecurityHeaders(headers, nonce, allowedOrigins);
+        applyCorsHeaders(headers, requestOrigin, getRemoteEnv(c));
+        headers.set('content-type', 'application/json; charset=UTF-8');
+        headers.delete('content-length');
+        return new Response(
+          JSON.stringify({
+            ...enriched,
+            authenticated: false,
+            requiresTwoFactor: true,
+            requiresEmail: false,
+            reason: 'no_encryption_key',
+            error: 'missing_runtime_bootstrap',
+            message:
+              'The selected device authenticated but did not return the session key material required for remote streams.',
+            hint: 'Update or restart the desktop app on that device, then try again.',
+            retryable: true,
+          }),
+          {
+            status: 502,
+            headers,
+          }
+        );
+      }
       const shouldStripLoginMetadata =
         response.status === 401 ||
         parsedAuthenticated === false ||
@@ -8957,7 +9068,20 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
       const headers = new Headers();
       headers.set('content-type', 'application/json; charset=UTF-8');
-      return new Response(JSON.stringify(stripLoginDeviceMetadata(payload)), {
+      const sanitized = stripLoginDeviceMetadata(payload);
+      const rawExtraError = typeof extra.error === 'string' ? extra.error.trim().toLowerCase() : '';
+      if (rawExtraError === 'tunnel_unreachable' || rawExtraError === 'device_not_found') {
+        Object.assign(sanitized, {
+          error: extra.error,
+          ...(typeof extra.message === 'string' ? { message: extra.message } : {}),
+          ...(typeof extra.hint === 'string' ? { hint: extra.hint } : {}),
+          ...(typeof extra.title === 'string' ? { title: extra.title } : {}),
+          ...(typeof extra.code === 'string' ? { code: extra.code } : {}),
+          ...(typeof extra.retryable === 'boolean' ? { retryable: extra.retryable } : {}),
+          ...(typeof extra.tunnelStatus === 'number' ? { tunnelStatus: extra.tunnelStatus } : {}),
+        });
+      }
+      return new Response(JSON.stringify(sanitized), {
         status,
         headers,
       });
@@ -9152,6 +9276,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     if (
       hasScopedAccessContext &&
       isAuthRequest &&
+      !requestedDeviceId &&
       (c.req.raw.method === 'GET' || c.req.raw.method === 'HEAD')
     ) {
       const authModeHint = 'email';
@@ -9194,8 +9319,30 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         ...(fallbackAuth.authenticatedEmail
           ? { authenticatedEmail: fallbackAuth.authenticatedEmail }
           : {}),
+        ...(!hasAnyHealthyBootstrapDevice
+          ? {
+              error: 'tunnel_unreachable',
+              message: getWorkspaceTunnelUnreachableMessage(requestedDeviceId),
+              hint: getWorkspaceTunnelUnreachableHint(requestedDeviceId),
+              retryable: true,
+              tunnelStatus: 502,
+            }
+          : {}),
       };
-      return new Response(JSON.stringify(stripLoginDeviceMetadata(bootstrapPayload)), {
+      const sanitizedBootstrapPayload = stripLoginDeviceMetadata(bootstrapPayload);
+      if (!hasAnyHealthyBootstrapDevice) {
+        Object.assign(sanitizedBootstrapPayload, {
+          availableDevices: bootstrapPayload.availableDevices,
+          selectedDeviceId: bootstrapPayload.selectedDeviceId,
+          selectedDeviceName: bootstrapPayload.selectedDeviceName,
+          error: 'tunnel_unreachable',
+          message: getWorkspaceTunnelUnreachableMessage(requestedDeviceId),
+          hint: getWorkspaceTunnelUnreachableHint(requestedDeviceId),
+          retryable: true,
+          tunnelStatus: 502,
+        });
+      }
+      return new Response(JSON.stringify(sanitizedBootstrapPayload), {
         status: fallbackAuth.authenticated ? 200 : 401,
         headers: new Headers({
           'content-type': 'application/json; charset=UTF-8',
@@ -9604,10 +9751,23 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         error: 'tunnel_unreachable',
         message: getWorkspaceTunnelUnreachableMessage(requestedDeviceId),
         hint: getWorkspaceTunnelUnreachableHint(requestedDeviceId),
+        retryable: true,
+        tunnelStatus: 502,
       };
       const headers = new Headers();
       headers.set('content-type', 'application/json; charset=UTF-8');
-      return new Response(JSON.stringify(stripLoginDeviceMetadata(bootstrapPayload)), {
+      const sanitizedBootstrapPayload = stripLoginDeviceMetadata(bootstrapPayload);
+      Object.assign(sanitizedBootstrapPayload, {
+        availableDevices: bootstrapPayload.availableDevices,
+        selectedDeviceId: bootstrapPayload.selectedDeviceId,
+        selectedDeviceName: bootstrapPayload.selectedDeviceName,
+        error: 'tunnel_unreachable',
+        message: getWorkspaceTunnelUnreachableMessage(requestedDeviceId),
+        hint: getWorkspaceTunnelUnreachableHint(requestedDeviceId),
+        retryable: true,
+        tunnelStatus: 502,
+      });
+      return new Response(JSON.stringify(sanitizedBootstrapPayload), {
         status: fallbackAuth.authenticated ? 200 : 401,
         headers,
       });
@@ -9694,11 +9854,24 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         error: 'tunnel_unreachable',
         message: getWorkspaceTunnelUnreachableMessage(requestedDeviceId),
         hint: getWorkspaceTunnelUnreachableHint(requestedDeviceId),
+        retryable: true,
+        tunnelStatus: 502,
       };
 
       const headers = new Headers();
       headers.set('content-type', 'application/json; charset=UTF-8');
-      return new Response(JSON.stringify(stripLoginDeviceMetadata(bootstrapPayload)), {
+      const sanitizedBootstrapPayload = stripLoginDeviceMetadata(bootstrapPayload);
+      Object.assign(sanitizedBootstrapPayload, {
+        availableDevices: bootstrapPayload.availableDevices,
+        selectedDeviceId: bootstrapPayload.selectedDeviceId,
+        selectedDeviceName: bootstrapPayload.selectedDeviceName,
+        error: 'tunnel_unreachable',
+        message: getWorkspaceTunnelUnreachableMessage(requestedDeviceId),
+        hint: getWorkspaceTunnelUnreachableHint(requestedDeviceId),
+        retryable: true,
+        tunnelStatus: 502,
+      });
+      return new Response(JSON.stringify(sanitizedBootstrapPayload), {
         status: fallbackAuth.authenticated ? 200 : 401,
         headers,
       });
@@ -10384,11 +10557,13 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         const requestBuildMs = elapsedMs(requestBuildStartedAt);
         const acceptHeader = request.headers.get('accept') ?? '';
         const isEventStream = acceptHeader.toLowerCase().includes('text/event-stream');
-        const upstreamTimeoutMs = canUseWorkspaceTunnelFallback(forwardedPath)
-          ? 2_500
-          : hasScopedAccessContext
-            ? 15_000
-            : 30_000;
+        const upstreamTimeoutMs = isEventStream
+          ? REMOTE_CHAT_PROXY_EVENT_STREAM_CONNECT_TIMEOUT_MS
+          : canUseWorkspaceTunnelFallback(forwardedPath)
+            ? 2_500
+            : hasScopedAccessContext
+              ? 15_000
+              : 30_000;
         const abortController = new AbortController();
         const timeoutId = setTimeout(() => abortController.abort(), upstreamTimeoutMs);
         const fetchOptions = isEventStream
@@ -10444,6 +10619,10 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       const isIdempotentMethod = method === 'GET' || method === 'HEAD' || method === 'OPTIONS';
       const allowSignedTransportRetry = hasSignedNonce && isIdempotentMethod;
 
+      const isEventStreamRequest = (c.req.header('accept') ?? '')
+        .toLowerCase()
+        .includes('text/event-stream');
+
       let response: Response;
       try {
         response = await executeFetch();
@@ -10477,6 +10656,13 @@ const handleChatRequest = async (c: HonoRequestContext) => {
             await response.body?.cancel();
             return workspaceTunnelFallback;
           }
+        }
+        if (isEventStreamRequest && allowTunnelRefreshRetry) {
+          const transientStatus = response.status;
+          await response.body?.cancel();
+          throw new TunnelRefreshRequiredError(
+            `Remote tunnel returned status ${transientStatus} for event stream`
+          );
         }
         if (hasSignedNonce && !allowSignedTransportRetry) {
           console.warn(

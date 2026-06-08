@@ -1,8 +1,14 @@
+import { RSAOperations, derivePublicKeyFingerprint } from '@aglit-ai/crypto';
+import type { DeviceTunnelTokenApiResponse } from '@aglit-ai/types';
 import * as http from 'http';
+import * as crypto from 'crypto';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { spawn, spawnSync, type ChildProcess } from 'child_process';
 
+import { getRemoteInfraConfig } from '../../config/remote-config';
+import { getFetch } from '../../utils/fetch';
 import { PathManager } from '../../utils/path-manager';
 import { TryCloudflareTunnelProvider } from '../remote/tunnel-providers/try-cloudflare-tunnel-provider';
 
@@ -27,9 +33,24 @@ type RuntimeHealth = {
   ok: boolean;
   mainOk: boolean;
   remoteOk: boolean;
+  publicAliasOk?: boolean;
+  publicAliasUrl?: string;
+  publicAliasStatus?: number | null;
   checkedAt: number;
   error?: string;
 };
+
+const isRemoteAccessHealthAvailable = (
+  health: RuntimeHealth | null | undefined,
+  options: { requirePublicAlias?: boolean } = {}
+): boolean =>
+  Boolean(
+    health?.remoteOk &&
+    (!options.requirePublicAlias || !health.publicAliasUrl || health.publicAliasOk === true)
+  );
+
+const isMainOnlyHealthFailure = (health: RuntimeHealth): boolean =>
+  health.remoteOk === true && health.mainOk === false && health.publicAliasOk !== false;
 
 type RuntimeDrainStatus = {
   activeProviderInvocations: number;
@@ -65,16 +86,34 @@ const CONTROL_PREFIX = '/__aglit/deploy';
 const DEFAULT_MAIN_PORT = 49217;
 const DEFAULT_REMOTE_PORT = 49218;
 const GENERATION_PORT_STRIDE = 20;
-const HEALTH_TIMEOUT_MS = 5_000;
+const HEALTH_TIMEOUT_MS = 15_000;
 const SUPERVISOR_HEALTH_REFRESH_MS = 2_000;
+const ACTIVE_ROUTING_HEALTH_MAX_AGE_MS = 2_000;
+const ACTIVE_ROUTING_STALE_HEALTH_GRACE_MS = 60_000;
+const ROUTING_HEALTH_TIMEOUT_MS = 10_000;
+const PROXY_REQUEST_TIMEOUT_MS = 30_000;
 const PROMOTE_TIMEOUT_MS = 180_000;
 const CANDIDATE_VERIFY_TIMEOUT_MS = 120_000;
 const ROUTED_VERIFY_TIMEOUT_MS = 120_000;
 const DRAIN_IDLE_TTL_MS = 30_000;
 const DRAIN_MAX_TTL_MS = 30 * 60_000;
-const ACTIVE_GENERATION_RESTART_DELAY_MS = 2_000;
 const ACTIVE_GENERATION_RESTART_LIMIT = 3;
 const ACTIVE_GENERATION_RESTART_WINDOW_MS = 5 * 60_000;
+const MISSING_ACTIVE_RECOVERY_RETRY_MS = 15_000;
+const PINNED_GENERATION_HEALTH_MAX_AGE_MS = 10_000;
+const ACTIVE_GENERATION_HEALTH_FAILURE_RECOVERY_THRESHOLD = 12;
+const ACTIVE_GENERATION_HEALTH_FAILURE_WINDOW_MS = 5 * 60_000;
+const PROMOTION_ACTIVE_RECOVERY_SUPPRESSION_MS =
+  PROMOTE_TIMEOUT_MS + CANDIDATE_VERIFY_TIMEOUT_MS + ROUTED_VERIFY_TIMEOUT_MS + 30_000;
+const TERMINAL_GENERATION_RETENTION = 80;
+const CLOUDFLARE_TUNNEL_MONITOR_INTERVAL_MS = 10_000;
+const CLOUDFLARE_TUNNEL_PUBLIC_HEALTH_TIMEOUT_MS = 2_500;
+const CLOUDFLARE_TUNNEL_PUBLIC_FAILURE_RESTART_THRESHOLD = 3;
+const CLOUDFLARE_TUNNEL_PUBLIC_FAILURE_WINDOW_MS = 30_000;
+const CLOUDFLARE_TUNNEL_STARTUP_VERIFY_TIMEOUT_MS = 45_000;
+const CLOUDFLARE_TUNNEL_STARTUP_VERIFY_INTERVAL_MS = 1_000;
+const RSA_KEY_SIZE = 4096;
+const RSA_PUBLIC_EXPONENT = 65537;
 const ROUTING_PIN_KEY_PREFIXES = [
   'sessionId',
   'chatSessionId',
@@ -168,6 +207,17 @@ const isAglitRuntimeSupervisorCommand = (command: string): boolean => {
   return normalized.includes('aglit') && normalized.includes('--aglit-runtime-supervisor');
 };
 
+export class RuntimeSupervisorAlreadyRunningError extends Error {
+  constructor(port: number, pids: number[]) {
+    super(
+      `Runtime supervisor is already running on port ${port}${
+        pids.length > 0 ? ` (pids: ${pids.join(', ')})` : ''
+      }`
+    );
+    this.name = 'RuntimeSupervisorAlreadyRunningError';
+  }
+}
+
 const isPidAlive = (pid: number | undefined): boolean => {
   if (!pid || !Number.isFinite(pid) || pid <= 0) {
     return false;
@@ -177,6 +227,96 @@ const isPidAlive = (pid: number | undefined): boolean => {
     return true;
   } catch {
     return false;
+  }
+};
+
+const listChildPids = (pid: number): number[] => {
+  const pgrepPath = fs.existsSync('/usr/bin/pgrep') ? '/usr/bin/pgrep' : 'pgrep';
+  const result = spawnSync(pgrepPath, ['-P', String(pid)], { encoding: 'utf8' });
+  if (result.status !== 0) {
+    return [];
+  }
+  return String(result.stdout || '')
+    .split(/\r?\n/)
+    .map(line => Number.parseInt(line.trim(), 10))
+    .filter(childPid => Number.isFinite(childPid) && childPid > 0);
+};
+
+const listProcessTreePids = (rootPid: number): number[] => {
+  const seen = new Set<number>();
+  const pending = [rootPid];
+  while (pending.length > 0) {
+    const pid = pending.shift();
+    if (!pid || seen.has(pid)) {
+      continue;
+    }
+    seen.add(pid);
+    pending.push(...listChildPids(pid));
+  }
+  return Array.from(seen);
+};
+
+const terminateProcessTree = async (
+  rootPid: number | undefined,
+  options: { forceAfterMs?: number } = {}
+): Promise<void> => {
+  if (!rootPid || !isPidAlive(rootPid)) {
+    return;
+  }
+  const forceAfterMs = options.forceAfterMs ?? 1500;
+  const pids = listProcessTreePids(rootPid).reverse();
+  for (const pid of pids) {
+    try {
+      process.kill(pid, 'SIGTERM');
+    } catch {
+      // The process may have exited between discovery and termination.
+    }
+  }
+  await waitForPidsToExit(pids, forceAfterMs);
+  for (const pid of pids) {
+    if (!isPidAlive(pid)) {
+      continue;
+    }
+    try {
+      process.kill(pid, 'SIGKILL');
+    } catch {
+      // Already gone or not killable.
+    }
+  }
+  await waitForPidsToExit(pids, 500);
+};
+
+const terminateCloudflaredDescendants = async (rootPid: number | undefined): Promise<void> => {
+  if (!rootPid || !isPidAlive(rootPid)) {
+    return;
+  }
+  const tunnelPids = listProcessTreePids(rootPid).filter(pid => {
+    if (pid === rootPid) {
+      return false;
+    }
+    const command = getCommandForPid(pid).toLowerCase();
+    return command.includes('cloudflared') && command.includes(' tunnel ');
+  });
+  if (tunnelPids.length === 0) {
+    return;
+  }
+  for (const pid of tunnelPids) {
+    try {
+      process.kill(pid, 'SIGTERM');
+    } catch {
+      // The tunnel may have exited between discovery and termination.
+    }
+  }
+  await waitForPidsToExit(tunnelPids, 1500);
+  for (const pid of tunnelPids) {
+    if (!isPidAlive(pid)) {
+      continue;
+    }
+    try {
+      process.kill(pid, 'SIGKILL');
+    } catch {
+      // Already gone or not killable.
+    }
   }
 };
 
@@ -244,12 +384,31 @@ const fetchOk = async (url: string, timeoutMs = HEALTH_TIMEOUT_MS): Promise<bool
 };
 
 const fetchAnyOk = async (urls: string[], timeoutMs = HEALTH_TIMEOUT_MS): Promise<boolean> => {
-  for (const url of urls) {
-    if (await fetchOk(url, timeoutMs)) {
-      return true;
-    }
+  if (urls.length === 0) {
+    return false;
   }
-  return false;
+  let pending = urls.length;
+  return new Promise(resolve => {
+    for (const url of urls) {
+      void fetchOk(url, timeoutMs)
+        .then(ok => {
+          if (ok) {
+            resolve(true);
+            return;
+          }
+          pending -= 1;
+          if (pending === 0) {
+            resolve(false);
+          }
+        })
+        .catch(() => {
+          pending -= 1;
+          if (pending === 0) {
+            resolve(false);
+          }
+        });
+    }
+  });
 };
 
 const fetchJson = async <T>(url: string, timeoutMs = HEALTH_TIMEOUT_MS): Promise<T | null> => {
@@ -287,6 +446,91 @@ const fetchStatus = async (url: string, timeoutMs = HEALTH_TIMEOUT_MS): Promise<
   } finally {
     clearTimeout(timeout);
   }
+};
+
+const getManagedRemoteAccessDeviceId = (): string | null => {
+  const raw =
+    process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID ||
+    process.env.AGLIT_MANAGED_DEVICE_ID ||
+    process.env.MANAGED_DEVICE_ID ||
+    '';
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
+const getManagedRemoteAccessDeviceName = (): string => {
+  const configured = (process.env.AGLIT_REMOTE_ACCESS_DEVICE_NAME || '').trim();
+  if (configured) {
+    return configured;
+  }
+  return os.hostname().replace(/\.(local|lan)$/i, '') || 'Managed Device';
+};
+
+const getFallbackDeviceId = (): string =>
+  crypto
+    .createHash('sha256')
+    .update([os.hostname(), os.platform(), os.arch()].join(':'))
+    .digest('hex')
+    .slice(0, 16);
+
+type SupervisorRSAKeypair = {
+  publicKey: string;
+  privateKey: string;
+  fingerprint: string;
+};
+
+const getOrGenerateSupervisorRSAKeypair = (): SupervisorRSAKeypair => {
+  const keyPath = path.join(PathManager.getUserDataPath(), 'app-rsa-key.pem');
+  if (fs.existsSync(keyPath)) {
+    try {
+      const privateKey = fs.readFileSync(keyPath, 'utf8');
+      const keyObject = crypto.createPrivateKey(privateKey);
+      const modulusLength = keyObject.asymmetricKeyDetails?.modulusLength ?? 0;
+      if (modulusLength >= 2048) {
+        const publicKey = crypto
+          .createPublicKey(keyObject)
+          .export({ type: 'spki', format: 'pem' }) as string;
+        return {
+          publicKey,
+          privateKey,
+          fingerprint: derivePublicKeyFingerprint(publicKey),
+        };
+      }
+      fs.unlinkSync(keyPath);
+    } catch {
+      try {
+        fs.unlinkSync(keyPath);
+      } catch {
+        // The next block will generate a fresh key.
+      }
+    }
+  }
+
+  fs.mkdirSync(path.dirname(keyPath), { recursive: true });
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', {
+    modulusLength: RSA_KEY_SIZE,
+    publicExponent: RSA_PUBLIC_EXPONENT,
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+  });
+  fs.writeFileSync(keyPath, privateKey, { mode: 0o600 });
+  return {
+    publicKey,
+    privateKey,
+    fingerprint: derivePublicKeyFingerprint(publicKey),
+  };
+};
+
+const getPublicAliasHealthUrl = (): string | null => {
+  const configured = (process.env.AGLIT_PUBLIC_REMOTE_ACCESS_HEALTH_URL || '').trim();
+  if (configured) {
+    return configured;
+  }
+  const deviceId = getManagedRemoteAccessDeviceId();
+  if (!deviceId) {
+    return null;
+  }
+  return `https://${deviceId}-api.aglit.ai/remote-access/api/health?__aglit_public_alias_probe=1`;
 };
 
 const defaultAppPath = (): string => {
@@ -419,6 +663,13 @@ const clonePublicState = (state: SupervisorState): SupervisorState => ({
   ),
 });
 
+type CloudflareTunnelSupervisorState = {
+  pid: number | null;
+  processAlive: boolean;
+  startupInFlight: boolean;
+  publicAliasUrl: string | null;
+};
+
 export class RuntimeGenerationSupervisor {
   private readonly host: string;
   private readonly stableRemotePort: number;
@@ -427,11 +678,22 @@ export class RuntimeGenerationSupervisor {
   private readonly children = new Map<string, ChildProcess>();
   private readonly server: http.Server;
   private tunnelProcess: ChildProcess | null = null;
+  private tunnelStartupPromise: Promise<void> | null = null;
+  private tunnelMonitorTimer: NodeJS.Timeout | null = null;
+  private cloudflarePublicAliasFailures: { count: number; firstAt: number; lastAt: number } | null =
+    null;
   private reapTimer: NodeJS.Timeout | null = null;
   private activeRecoveryPromise: Promise<void> | null = null;
   private readonly generationHealthChecks = new Map<string, Promise<RuntimeHealth>>();
   private activeRestartAttempts: number[] = [];
+  private readonly activeHealthFailures = new Map<
+    string,
+    { count: number; firstAt: number; lastAt: number }
+  >();
+  private suppressActiveHealthRecoveryUntil = 0;
+  private lastMissingActiveRecoveryAt = 0;
   private isClosing = false;
+  private preserveGenerationsOnClose = false;
   private state: SupervisorState = {
     activeGenerationId: null,
     generations: {},
@@ -457,23 +719,16 @@ export class RuntimeGenerationSupervisor {
   async start(): Promise<void> {
     await this.listenOnStablePort();
 
-    if (this.options.startTunnel !== false) {
-      this.startCloudflareTunnel();
+    if (this.options.autostartGeneration !== false && !this.getActiveGeneration()) {
+      await this.ensureActiveGeneration('startup');
     }
 
-    if (this.options.autostartGeneration !== false && !this.getActiveGeneration()) {
-      const generation = await this.spawnGeneration({
-        id: `gen-${Date.now().toString(36)}`,
-        appPath: this.appPath,
-        mainPort:
-          this.options.firstGenerationMainPort ??
-          readIntEnv('AGLIT_RUNTIME_SUPERVISOR_FIRST_MAIN_PORT', DEFAULT_MAIN_PORT),
-        remotePort:
-          this.options.firstGenerationRemotePort ??
-          readIntEnv('AGLIT_RUNTIME_SUPERVISOR_FIRST_REMOTE_PORT', DEFAULT_REMOTE_PORT),
-      });
-      await this.waitForGenerationReady(generation.id, PROMOTE_TIMEOUT_MS);
-      await this.promoteGeneration(generation.id);
+    if (this.options.startTunnel !== false) {
+      void this.ensureCloudflareTunnel('startup');
+      this.tunnelMonitorTimer = setInterval(() => {
+        void this.monitorCloudflareTunnel();
+      }, CLOUDFLARE_TUNNEL_MONITOR_INTERVAL_MS);
+      this.tunnelMonitorTimer.unref?.();
     }
 
     this.reapTimer = setInterval(() => {
@@ -490,11 +745,14 @@ export class RuntimeGenerationSupervisor {
       if (!isAddressInUseError(error)) {
         throw error;
       }
-      const reclaimed = await this.reclaimStaleSupervisorPortOwner();
-      if (!reclaimed) {
-        throw error;
+      const existingSupervisorPids = this.listRuntimeSupervisorPortOwners();
+      if (existingSupervisorPids.length > 0) {
+        throw new RuntimeSupervisorAlreadyRunningError(
+          this.stableRemotePort,
+          existingSupervisorPids
+        );
       }
-      await this.listenOnce();
+      throw error;
     }
   }
 
@@ -509,13 +767,17 @@ export class RuntimeGenerationSupervisor {
     });
   }
 
-  private async reclaimStaleSupervisorPortOwner(): Promise<boolean> {
-    const stalePids = listListeningPidsForPort(this.stableRemotePort).filter(pid => {
+  private listRuntimeSupervisorPortOwners(): number[] {
+    return listListeningPidsForPort(this.stableRemotePort).filter(pid => {
       if (pid === process.pid) {
         return false;
       }
       return isAglitRuntimeSupervisorCommand(getCommandForPid(pid));
     });
+  }
+
+  private async reclaimStaleSupervisorPortOwner(): Promise<boolean> {
+    const stalePids = this.listRuntimeSupervisorPortOwners();
     if (stalePids.length === 0) {
       return false;
     }
@@ -573,9 +835,17 @@ export class RuntimeGenerationSupervisor {
       clearInterval(this.reapTimer);
       this.reapTimer = null;
     }
+    if (this.tunnelMonitorTimer) {
+      clearInterval(this.tunnelMonitorTimer);
+      this.tunnelMonitorTimer = null;
+    }
+    if (this.preserveGenerationsOnClose) {
+      await new Promise<void>(resolve => this.server.close(() => resolve()));
+      return;
+    }
     this.tunnelProcess?.kill('SIGTERM');
     for (const child of this.children.values()) {
-      child.kill('SIGTERM');
+      await terminateProcessTree(child.pid);
     }
     for (const generation of Object.values(this.state.generations)) {
       if (
@@ -584,11 +854,7 @@ export class RuntimeGenerationSupervisor {
         generation.pid &&
         !Array.from(this.children.values()).some(child => child.pid === generation.pid)
       ) {
-        try {
-          process.kill(generation.pid, 'SIGTERM');
-        } catch {
-          // The adopted process may already have exited.
-        }
+        await terminateProcessTree(generation.pid);
       }
     }
     await new Promise<void>(resolve => this.server.close(() => resolve()));
@@ -653,9 +919,30 @@ export class RuntimeGenerationSupervisor {
   }
 
   private persistState(): void {
+    this.pruneTerminalGenerations();
     this.state.updatedAt = now();
     fs.mkdirSync(path.dirname(this.statePath), { recursive: true });
     fs.writeFileSync(this.statePath, JSON.stringify(this.state, null, 2));
+  }
+
+  private pruneTerminalGenerations(): void {
+    const activeId = this.state.activeGenerationId;
+    const pinnedGenerationIds = new Set(Object.values(this.state.sessionPins));
+    const terminalGenerations = Object.values(this.state.generations)
+      .filter(
+        generation =>
+          generation.id !== activeId &&
+          !pinnedGenerationIds.has(generation.id) &&
+          (generation.status === 'failed' || generation.status === 'stopped')
+      )
+      .sort((a, b) => {
+        const aTime = a.stoppedAt ?? a.promotedAt ?? a.startedAt;
+        const bTime = b.stoppedAt ?? b.promotedAt ?? b.startedAt;
+        return bTime - aTime;
+      });
+    for (const generation of terminalGenerations.slice(TERMINAL_GENERATION_RETENTION)) {
+      delete this.state.generations[generation.id];
+    }
   }
 
   private getActiveGeneration(): RuntimeGeneration | null {
@@ -738,6 +1025,7 @@ export class RuntimeGenerationSupervisor {
         AGLIT_DISABLE_EVALUATION_PUBLISHER: '1',
         AGLIT_DEPLOY_GENERATION_ID: id,
         AGLIT_ALLOW_MULTIPLE_INSTANCES: '1',
+        AGLIT_RUNTIME_SUPERVISOR: '0',
         AGLIT_MANAGED_APP_PATH: appPath,
         AGLIT_RUNTIME_SUPERVISOR_HOST: this.host === '0.0.0.0' ? '127.0.0.1' : this.host,
         AGLIT_RUNTIME_SUPERVISOR_PORT: String(this.stableRemotePort),
@@ -838,11 +1126,133 @@ export class RuntimeGenerationSupervisor {
     return this.recoverActiveGeneration(failedGeneration, 'exited');
   }
 
+  private selectRecoverySeedGeneration(): RuntimeGeneration | null {
+    const generations = Object.values(this.state.generations)
+      .filter(generation => generation.appPath && fs.existsSync(generation.appPath))
+      .sort((a, b) => {
+        const aHealthy = a.lastHealth?.ok ? 1 : 0;
+        const bHealthy = b.lastHealth?.ok ? 1 : 0;
+        if (aHealthy !== bHealthy) {
+          return bHealthy - aHealthy;
+        }
+        const aTime = a.promotedAt ?? a.startedAt ?? 0;
+        const bTime = b.promotedAt ?? b.startedAt ?? 0;
+        return bTime - aTime;
+      });
+    return generations[0] ?? null;
+  }
+
+  private async ensureActiveGeneration(reason: string): Promise<void> {
+    if (this.isClosing || this.getActiveGeneration()) {
+      return;
+    }
+    if (this.activeRecoveryPromise) {
+      return this.activeRecoveryPromise;
+    }
+
+    this.lastMissingActiveRecoveryAt = now();
+    this.activeRecoveryPromise = (async () => {
+      const seed = this.selectRecoverySeedGeneration();
+      const generation = await this.spawnGeneration({
+        id: `gen-${Date.now().toString(36)}-recovery`,
+        appPath: seed?.appPath || this.appPath,
+        mainPort:
+          seed?.mainPort ??
+          this.options.firstGenerationMainPort ??
+          readIntEnv('AGLIT_RUNTIME_SUPERVISOR_FIRST_MAIN_PORT', DEFAULT_MAIN_PORT),
+        remotePort:
+          seed?.remotePort ??
+          this.options.firstGenerationRemotePort ??
+          readIntEnv('AGLIT_RUNTIME_SUPERVISOR_FIRST_REMOTE_PORT', DEFAULT_REMOTE_PORT),
+      });
+      await this.waitForGenerationReady(generation.id, PROMOTE_TIMEOUT_MS);
+      await this.promoteGeneration(generation.id);
+      console.warn(
+        `[DeploySupervisor] Recovered missing active generation for ${reason}: ${generation.id}`
+      );
+    })()
+      .catch(error => {
+        console.warn(
+          `[DeploySupervisor] Failed to recover missing active generation for ${reason}:`,
+          error
+        );
+      })
+      .finally(() => {
+        this.activeRecoveryPromise = null;
+      });
+
+    return this.activeRecoveryPromise;
+  }
+
+  private maybeRecoverMissingActiveGeneration(reason: string): void {
+    if (this.isClosing || this.getActiveGeneration() || this.activeRecoveryPromise) {
+      return;
+    }
+    if (now() - this.lastMissingActiveRecoveryAt < MISSING_ACTIVE_RECOVERY_RETRY_MS) {
+      return;
+    }
+    void this.ensureActiveGeneration(reason);
+  }
+
+  private shouldRecoverActiveGenerationAfterHealthFailure(
+    failedGeneration: RuntimeGeneration,
+    health: RuntimeHealth
+  ): boolean {
+    const currentTime = now();
+    if (
+      health.mainOk &&
+      health.remoteOk &&
+      health.publicAliasUrl &&
+      health.publicAliasOk === false
+    ) {
+      console.warn(
+        `[DeploySupervisor] Keeping active generation ${failedGeneration.id}; public alias is unhealthy while local runtime is healthy: ${health.error || 'public alias health check failed'}`
+      );
+      void this.ensureCloudflareTunnel(health.error || 'public alias health check failed');
+      this.activeHealthFailures.delete(failedGeneration.id);
+      return false;
+    }
+    if (currentTime < this.suppressActiveHealthRecoveryUntil) {
+      console.warn(
+        `[DeploySupervisor] Suppressed active generation recovery for ${failedGeneration.id} during promotion: ${health.error || 'health check failed'}`
+      );
+      return false;
+    }
+
+    if (isMainOnlyHealthFailure(health)) {
+      console.warn(
+        `[DeploySupervisor] Keeping active generation ${failedGeneration.id}; remote access is healthy while main health is transiently unavailable`
+      );
+      this.activeHealthFailures.delete(failedGeneration.id);
+      return false;
+    }
+
+    const previous = this.activeHealthFailures.get(failedGeneration.id);
+    const next =
+      previous && currentTime - previous.firstAt <= ACTIVE_GENERATION_HEALTH_FAILURE_WINDOW_MS
+        ? { count: previous.count + 1, firstAt: previous.firstAt, lastAt: currentTime }
+        : { count: 1, firstAt: currentTime, lastAt: currentTime };
+    this.activeHealthFailures.set(failedGeneration.id, next);
+
+    if (next.count < ACTIVE_GENERATION_HEALTH_FAILURE_RECOVERY_THRESHOLD) {
+      console.warn(
+        `[DeploySupervisor] Delaying active generation recovery for ${failedGeneration.id}; health failure ${next.count}/${ACTIVE_GENERATION_HEALTH_FAILURE_RECOVERY_THRESHOLD}: ${health.error || 'health check failed'}`
+      );
+      return false;
+    }
+
+    this.activeHealthFailures.delete(failedGeneration.id);
+    return true;
+  }
+
   private async recoverActiveGenerationAfterHealthFailure(
     failedGeneration: RuntimeGeneration,
     health: RuntimeHealth
   ): Promise<void> {
     if (this.state.activeGenerationId !== failedGeneration.id) {
+      return;
+    }
+    if (!this.shouldRecoverActiveGenerationAfterHealthFailure(failedGeneration, health)) {
       return;
     }
     failedGeneration.lastHealth = health;
@@ -876,50 +1286,18 @@ export class RuntimeGenerationSupervisor {
       );
 
       const current = this.getActiveGeneration();
-      if (current?.id === failedGeneration.id) {
-        failedGeneration.status = 'failed';
-        failedGeneration.stoppedAt = now();
-        failedGeneration.lastError = `active generation ${reason}`;
-        this.state.activeGenerationId = null;
-        for (const [key, generationId] of Object.entries(this.state.sessionPins)) {
-          if (generationId === failedGeneration.id) {
-            delete this.state.sessionPins[key];
-          }
-        }
-        this.persistState();
-      }
-
-      const child = this.children.get(failedGeneration.id);
-      const childPid = child?.pid || failedGeneration.pid;
-      if (child) {
-        child.kill('SIGTERM');
-      }
-      if (childPid) {
-        await waitForPidsToExit([childPid], ACTIVE_GENERATION_RESTART_DELAY_MS);
-        try {
-          process.kill(childPid, 0);
-          process.kill(childPid, 'SIGKILL');
-          await waitForPidsToExit([childPid], 1000);
-        } catch {
-          // The process exited before escalation.
-        }
-      } else {
-        await new Promise(resolve => setTimeout(resolve, ACTIVE_GENERATION_RESTART_DELAY_MS));
-      }
-      this.children.delete(failedGeneration.id);
-
-      if (this.isClosing || this.getActiveGeneration()) {
+      if (current?.id !== failedGeneration.id) {
         return;
       }
 
       const replacement = await this.spawnGeneration({
         id: `gen-${Date.now().toString(36)}-recovery`,
         appPath: failedGeneration.appPath || this.appPath,
-        mainPort: failedGeneration.mainPort,
-        remotePort: failedGeneration.remotePort,
       });
       await this.waitForGenerationReady(replacement.id, PROMOTE_TIMEOUT_MS);
       await this.promoteGeneration(replacement.id);
+      failedGeneration.lastError = `replaced after ${reason}`;
+      this.persistState();
       console.warn(
         `[DeploySupervisor] Restarted active generation ${failedGeneration.id} as ${replacement.id}`
       );
@@ -995,48 +1373,103 @@ export class RuntimeGenerationSupervisor {
     };
   }
 
-  private async checkGenerationHealth(generation: RuntimeGeneration): Promise<RuntimeHealth> {
-    const existing = this.generationHealthChecks.get(generation.id);
+  private async checkGenerationHealth(
+    generation: RuntimeGeneration,
+    options: {
+      includePublicAlias?: boolean;
+      timeoutMs?: number;
+      recoveryMode?: 'threshold' | 'immediate' | 'none';
+    } = {}
+  ): Promise<RuntimeHealth> {
+    const includePublicAlias = options.includePublicAlias === true;
+    const timeoutMs = options.timeoutMs ?? HEALTH_TIMEOUT_MS;
+    const recoveryMode = options.recoveryMode ?? 'threshold';
+    const healthCheckKey = `${generation.id}:${includePublicAlias ? 'public' : 'local'}:${timeoutMs}:${recoveryMode}`;
+    const existing = this.generationHealthChecks.get(healthCheckKey);
     if (existing) {
       return existing;
     }
 
     const probe = (async (): Promise<RuntimeHealth> => {
+      const publicAliasUrl = includePublicAlias ? getPublicAliasHealthUrl() : null;
       const [mainOk, remoteOk] = await Promise.all([
-        fetchOk(`http://127.0.0.1:${generation.mainPort}/health`),
-        fetchAnyOk([
-          `http://127.0.0.1:${generation.remotePort}/remote-access/api/health?minimal=1`,
-          `http://127.0.0.1:${generation.remotePort}/health`,
-        ]),
+        fetchOk(`http://127.0.0.1:${generation.mainPort}/health`, timeoutMs),
+        fetchAnyOk(
+          [
+            `http://127.0.0.1:${generation.remotePort}/remote-access/api/health?minimal=1`,
+            `http://127.0.0.1:${generation.remotePort}/health`,
+          ],
+          timeoutMs
+        ),
       ]);
+      const publicAliasStatus = publicAliasUrl ? await fetchStatus(publicAliasUrl) : null;
+      const publicAliasOk = publicAliasUrl ? publicAliasStatus === 200 : undefined;
+      const previousPublicAliasHealth = generation.lastHealth?.publicAliasUrl
+        ? {
+            publicAliasOk: generation.lastHealth.publicAliasOk,
+            publicAliasUrl: generation.lastHealth.publicAliasUrl,
+            publicAliasStatus: generation.lastHealth.publicAliasStatus,
+          }
+        : {};
+      const localOk = mainOk && remoteOk;
+      const routedOk = localOk && (publicAliasUrl ? publicAliasOk === true : true);
+      const publicAliasFailure = localOk && Boolean(publicAliasUrl) && publicAliasOk !== true;
       const health: RuntimeHealth = {
-        ok: mainOk && remoteOk,
+        ok: routedOk,
         mainOk,
         remoteOk,
+        ...(publicAliasUrl
+          ? {
+              publicAliasOk,
+              publicAliasUrl,
+              publicAliasStatus,
+            }
+          : previousPublicAliasHealth),
         checkedAt: now(),
-        ...(mainOk && remoteOk ? {} : { error: 'main or remote health check failed' }),
+        ...(routedOk
+          ? {}
+          : {
+              error: localOk
+                ? `public alias health check failed with ${publicAliasStatus ?? 'no response'}`
+                : 'main or remote health check failed',
+            }),
       };
       generation.lastHealth = health;
+      if (health.ok) {
+        this.activeHealthFailures.delete(generation.id);
+      }
+      if (publicAliasFailure) {
+        void this.monitorCloudflareTunnel();
+      }
       if (health.ok && generation.status === 'starting') {
         generation.status = 'ready';
       }
       this.persistState();
       if (
         !health.ok &&
+        !publicAliasFailure &&
         this.state.activeGenerationId === generation.id &&
-        generation.status !== 'starting'
+        generation.status !== 'starting' &&
+        recoveryMode !== 'none'
       ) {
-        void this.recoverActiveGenerationAfterHealthFailure(generation, health);
+        if (recoveryMode === 'immediate') {
+          void this.recoverActiveGeneration(
+            generation,
+            `fresh route health failed: ${health.error || 'main or remote health check failed'}`
+          );
+        } else {
+          void this.recoverActiveGenerationAfterHealthFailure(generation, health);
+        }
       }
       return health;
     })();
 
-    this.generationHealthChecks.set(generation.id, probe);
+    this.generationHealthChecks.set(healthCheckKey, probe);
     try {
       return await probe;
     } finally {
-      if (this.generationHealthChecks.get(generation.id) === probe) {
-        this.generationHealthChecks.delete(generation.id);
+      if (this.generationHealthChecks.get(healthCheckKey) === probe) {
+        this.generationHealthChecks.delete(healthCheckKey);
       }
     }
   }
@@ -1055,8 +1488,11 @@ export class RuntimeGenerationSupervisor {
       await new Promise(resolve => setTimeout(resolve, 1000));
     }
     generation.status = 'failed';
+    generation.stoppedAt = now();
     generation.lastError = 'Generation did not become healthy before timeout';
-    this.children.get(id)?.kill('SIGTERM');
+    const child = this.children.get(id);
+    await terminateProcessTree(child?.pid || generation.pid);
+    this.children.delete(id);
     this.persistState();
     throw new Error(generation.lastError);
   }
@@ -1070,15 +1506,7 @@ export class RuntimeGenerationSupervisor {
     generation.stoppedAt = now();
     generation.lastError = error instanceof Error ? error.message : String(error);
     const child = this.children.get(id);
-    if (child) {
-      child.kill('SIGTERM');
-    } else if (generation.pid) {
-      try {
-        process.kill(generation.pid, 'SIGTERM');
-      } catch {
-        // The adopted process may already have exited.
-      }
-    }
+    void terminateProcessTree(child?.pid || generation.pid);
     if (this.state.activeGenerationId === id) {
       this.state.activeGenerationId = null;
     }
@@ -1089,6 +1517,28 @@ export class RuntimeGenerationSupervisor {
     }
     this.persistState();
     return generation;
+  }
+
+  private clearRoutingPinsForGeneration(generationId: string, keys?: string[]): number {
+    let cleared = 0;
+    const candidates = keys?.length
+      ? keys
+      : Object.keys(this.state.sessionPins).filter(
+          key => this.state.sessionPins[key] === generationId
+        );
+    for (const key of candidates) {
+      if (this.state.sessionPins[key] === generationId) {
+        delete this.state.sessionPins[key];
+        cleared += 1;
+      }
+    }
+    return cleared;
+  }
+
+  private hasRoutingPinsForGeneration(generationId: string): boolean {
+    return Object.values(this.state.sessionPins).some(
+      pinnedGenerationId => pinnedGenerationId === generationId
+    );
   }
 
   private async pinActiveDrainSessionsToGeneration(generation: RuntimeGeneration): Promise<void> {
@@ -1139,7 +1589,9 @@ export class RuntimeGenerationSupervisor {
       const previous = previousId ? this.state.generations[previousId] : null;
       if (previous && previous.status !== 'stopped' && previous.status !== 'failed') {
         try {
-          const previousHealth = await this.checkGenerationHealth(previous);
+          const previousHealth = await this.checkGenerationHealth(previous, {
+            includePublicAlias: false,
+          });
           if (previousHealth.ok) {
             await this.promoteGeneration(previous.id);
           } else if (this.state.activeGenerationId === id) {
@@ -1206,6 +1658,7 @@ export class RuntimeGenerationSupervisor {
   private async verifyActiveGenerationRouting(id: string, timeoutMs: number): Promise<void> {
     const deadline = now() + timeoutMs;
     let lastError = 'unknown';
+    const publicAliasUrl = getPublicAliasHealthUrl();
     while (now() < deadline) {
       const active = this.getActiveGeneration();
       if (active?.id !== id) {
@@ -1226,7 +1679,16 @@ export class RuntimeGenerationSupervisor {
         '?workspaceId=probe&deviceId=probe-device&mode=chat&agentId=root-agent';
       const authStatus = await fetchStatus(authUrl, 5000);
       if (authStatus === 200 || authStatus === 401 || authStatus === 403) {
-        return;
+        if (!publicAliasUrl) {
+          return;
+        }
+        const publicAliasStatus = await fetchStatus(publicAliasUrl, 5000);
+        if (publicAliasStatus === 200) {
+          return;
+        }
+        lastError = `public alias health returned ${publicAliasStatus ?? 'no response'}`;
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        continue;
       }
 
       lastError = `stable auth probe returned ${authStatus ?? 'no response'}`;
@@ -1236,26 +1698,226 @@ export class RuntimeGenerationSupervisor {
     throw new Error(`Generation ${id} did not pass stable routed verification: ${lastError}`);
   }
 
-  private startCloudflareTunnel(): void {
+  private async monitorCloudflareTunnel(): Promise<void> {
+    if (this.isClosing || this.options.startTunnel === false) {
+      return;
+    }
+    const publicAliasUrl = getPublicAliasHealthUrl();
+    const publicAliasStatus = publicAliasUrl
+      ? await fetchStatus(publicAliasUrl, CLOUDFLARE_TUNNEL_PUBLIC_HEALTH_TIMEOUT_MS)
+      : null;
+    const processAlive = this.tunnelProcess?.pid ? isPidAlive(this.tunnelProcess.pid) : false;
+    if (!processAlive && publicAliasUrl && publicAliasStatus === 200) {
+      this.cloudflarePublicAliasFailures = null;
+      return;
+    }
+    if (processAlive && (!publicAliasUrl || publicAliasStatus === 200)) {
+      this.cloudflarePublicAliasFailures = null;
+      return;
+    }
+
+    if (processAlive) {
+      const currentTime = now();
+      const previous = this.cloudflarePublicAliasFailures;
+      const next =
+        previous && currentTime - previous.firstAt <= CLOUDFLARE_TUNNEL_PUBLIC_FAILURE_WINDOW_MS
+          ? { count: previous.count + 1, firstAt: previous.firstAt, lastAt: currentTime }
+          : { count: 1, firstAt: currentTime, lastAt: currentTime };
+      this.cloudflarePublicAliasFailures = next;
+      if (next.count < CLOUDFLARE_TUNNEL_PUBLIC_FAILURE_RESTART_THRESHOLD) {
+        console.warn(
+          `[DeploySupervisor] Keeping live Cloudflare connector during transient public alias failure ${next.count}/${CLOUDFLARE_TUNNEL_PUBLIC_FAILURE_RESTART_THRESHOLD}: ${publicAliasStatus ?? 'no response'}`
+        );
+        return;
+      }
+      this.cloudflarePublicAliasFailures = null;
+    }
+
+    const reason = !processAlive
+      ? 'connector process missing'
+      : `public alias health returned ${publicAliasStatus ?? 'no response'} repeatedly`;
+    await this.ensureCloudflareTunnel(reason);
+  }
+
+  private async ensureCloudflareTunnel(reason: string): Promise<void> {
+    if (this.tunnelStartupPromise) {
+      return this.tunnelStartupPromise;
+    }
+    const publicAliasUrl = getPublicAliasHealthUrl();
+    if (!this.tunnelProcess?.pid && publicAliasUrl) {
+      const publicAliasStatus = await fetchStatus(
+        publicAliasUrl,
+        CLOUDFLARE_TUNNEL_PUBLIC_HEALTH_TIMEOUT_MS
+      );
+      if (publicAliasStatus === 200) {
+        this.cloudflarePublicAliasFailures = null;
+        console.log(
+          `[DeploySupervisor] Public alias is already healthy; preserving existing Cloudflare connector for ${reason}`
+        );
+        return;
+      }
+    }
+    this.tunnelStartupPromise = this.startCloudflareTunnel(reason).finally(() => {
+      this.tunnelStartupPromise = null;
+    });
+    return this.tunnelStartupPromise;
+  }
+
+  private async startCloudflareTunnel(reason: string): Promise<void> {
+    let previousTunnelProcess: ChildProcess | null = null;
+    let candidateTunnelProcess: ChildProcess | null = null;
     try {
       const provider = new TryCloudflareTunnelProvider();
       if (!provider.isSupported()) {
         return;
       }
-      const deviceId =
-        process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
-        process.env.AGLIT_MANAGED_DEVICE_ID?.trim();
-      this.tunnelProcess = provider.spawnTunnel({
+
+      const deviceId = getManagedRemoteAccessDeviceId() || getFallbackDeviceId();
+      const deviceName = getManagedRemoteAccessDeviceName();
+      const connectorToken = await this.requestCloudflareConnectorToken(deviceId, deviceName);
+      previousTunnelProcess = this.tunnelProcess;
+
+      const tunnelProcess = provider.spawnTunnel({
         localPort: this.stableRemotePort,
         targetHost: `http://127.0.0.1:${this.stableRemotePort}`,
         metadata: {
           purpose: 'user-remote-access',
-          ...(deviceId ? { deviceId } : {}),
+          deviceId,
+          deviceName,
+          cloudflareTunnelToken: connectorToken,
         },
       } as any);
+      candidateTunnelProcess = tunnelProcess;
+      this.tunnelProcess = tunnelProcess;
+      tunnelProcess.on('exit', () => {
+        if (this.tunnelProcess === tunnelProcess) {
+          this.tunnelProcess = null;
+        }
+        if (!this.isClosing) {
+          setTimeout(() => {
+            void this.ensureCloudflareTunnel('connector exited');
+          }, 1000).unref?.();
+        }
+      });
+      console.log(
+        `[DeploySupervisor] Started supervisor-owned Cloudflare connector for ${deviceId} (${reason})`
+      );
+      await this.waitForCloudflareTunnelReady(tunnelProcess);
+      if (
+        previousTunnelProcess?.pid &&
+        previousTunnelProcess !== tunnelProcess &&
+        isPidAlive(previousTunnelProcess.pid)
+      ) {
+        previousTunnelProcess.kill('SIGTERM');
+        await waitForPidsToExit([previousTunnelProcess.pid], 1500);
+        if (isPidAlive(previousTunnelProcess.pid)) {
+          previousTunnelProcess.kill('SIGKILL');
+        }
+      }
     } catch (error) {
       console.warn('[DeploySupervisor] Failed to start Cloudflare connector:', error);
+      if (candidateTunnelProcess?.pid && isPidAlive(candidateTunnelProcess.pid)) {
+        try {
+          candidateTunnelProcess.kill('SIGTERM');
+        } catch {
+          // The connector may already have exited.
+        }
+      }
+      this.tunnelProcess =
+        previousTunnelProcess?.pid && isPidAlive(previousTunnelProcess.pid)
+          ? previousTunnelProcess
+          : null;
     }
+  }
+
+  private async waitForCloudflareTunnelReady(tunnelProcess: ChildProcess): Promise<void> {
+    const publicAliasUrl = getPublicAliasHealthUrl();
+    if (!publicAliasUrl) {
+      return;
+    }
+    const deadline = now() + CLOUDFLARE_TUNNEL_STARTUP_VERIFY_TIMEOUT_MS;
+    let lastStatus: number | null = null;
+    while (now() < deadline) {
+      if (!tunnelProcess.pid || !isPidAlive(tunnelProcess.pid)) {
+        throw new Error('Cloudflare connector exited before public alias became healthy');
+      }
+      lastStatus = await fetchStatus(publicAliasUrl, CLOUDFLARE_TUNNEL_PUBLIC_HEALTH_TIMEOUT_MS);
+      if (lastStatus === 200) {
+        console.log(`[DeploySupervisor] Cloudflare connector verified at ${publicAliasUrl}`);
+        return;
+      }
+      await sleep(CLOUDFLARE_TUNNEL_STARTUP_VERIFY_INTERVAL_MS);
+    }
+    throw new Error(
+      `Cloudflare connector did not make public alias healthy before timeout; last status ${lastStatus ?? 'no response'}`
+    );
+  }
+
+  private async requestCloudflareConnectorToken(
+    deviceId: string,
+    deviceName: string
+  ): Promise<string> {
+    const keypair = getOrGenerateSupervisorRSAKeypair();
+    const timestamp = Date.now();
+    const signature = RSAOperations.signForSubdomainRegistration(
+      keypair.publicKey,
+      timestamp,
+      keypair.privateKey
+    ).signature;
+    const config = getRemoteInfraConfig();
+    const fetch = await getFetch();
+    const response = await fetch(`${config.managementApiUrl}/subdomains/register-device`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': 'aglit-ai-desktop/1.0.0',
+      },
+      body: JSON.stringify({
+        publicKey: keypair.publicKey,
+        fingerprint: keypair.fingerprint,
+        allowedAgents: [],
+        signature,
+        timestamp,
+        deviceTunnel: {
+          deviceId,
+          deviceName,
+          localPort: this.stableRemotePort,
+          runtimeMode: 'production',
+          isPackaged: process.env.AGLIT_IS_PACKAGED === '1',
+          managedDevice: process.env.AGLIT_MANAGED_DEVICE === '1',
+          runtimeInstanceId: `supervisor-${process.pid}`,
+          ...(process.env.AGLIT_APP_VERSION ? { appVersion: process.env.AGLIT_APP_VERSION } : {}),
+        },
+        mcpServerInfo: {
+          localPort: this.stableRemotePort,
+          tunnelUrl: '',
+          tunnelStartedAt: new Date().toISOString(),
+          tunnelStatus: 'active',
+        },
+      }),
+      signal: AbortSignal.timeout(30000),
+    });
+    const parsed = (await response.json().catch(() => null)) as DeviceTunnelTokenApiResponse | null;
+    if (!response.ok || !parsed?.success) {
+      const message =
+        parsed && 'message' in parsed && parsed.message
+          ? parsed.message
+          : parsed && 'error' in parsed
+            ? parsed.error
+            : `management API returned ${response.status}`;
+      throw new Error(`Cloudflare connector token request failed: ${message}`);
+    }
+    return parsed.connectorToken;
+  }
+
+  private getCloudflareTunnelState(): CloudflareTunnelSupervisorState {
+    const pid = this.tunnelProcess?.pid ?? null;
+    return {
+      pid,
+      processAlive: pid ? isPidAlive(pid) : false,
+      startupInFlight: Boolean(this.tunnelStartupPromise),
+      publicAliasUrl: getPublicAliasHealthUrl(),
+    };
   }
 
   private isGenerationRoutable(generation: RuntimeGeneration): boolean {
@@ -1288,18 +1950,139 @@ export class RuntimeGenerationSupervisor {
     return false;
   }
 
-  private selectGeneration(req: http.IncomingMessage): RuntimeGeneration | null {
+  private async isPinnedGenerationHealthy(generation: RuntimeGeneration): Promise<boolean> {
+    const lastHealth = generation.lastHealth;
+    if (
+      lastHealth &&
+      isRemoteAccessHealthAvailable(lastHealth) &&
+      now() - lastHealth.checkedAt <= PINNED_GENERATION_HEALTH_MAX_AGE_MS
+    ) {
+      return true;
+    }
+    try {
+      const health = await this.checkGenerationHealth(generation, { includePublicAlias: false });
+      return isRemoteAccessHealthAvailable(health);
+    } catch (error) {
+      generation.lastHealth = {
+        ok: false,
+        mainOk: false,
+        remoteOk: false,
+        checkedAt: now(),
+        error: error instanceof Error ? error.message : String(error),
+      };
+      this.persistState();
+      return false;
+    }
+  }
+
+  private refreshActiveGenerationHealthInBackground(generation: RuntimeGeneration): void {
+    void this.checkGenerationHealth(generation, {
+      includePublicAlias: false,
+      timeoutMs: ROUTING_HEALTH_TIMEOUT_MS,
+      recoveryMode: 'threshold',
+    }).catch(error => {
+      const health: RuntimeHealth = {
+        ok: false,
+        mainOk: false,
+        remoteOk: false,
+        checkedAt: now(),
+        error: error instanceof Error ? error.message : String(error),
+      };
+      generation.lastHealth = health;
+      this.persistState();
+      void this.recoverActiveGenerationAfterHealthFailure(generation, health);
+    });
+  }
+
+  private async isActiveGenerationHealthyForRouting(
+    generation: RuntimeGeneration
+  ): Promise<boolean> {
+    const lastHealth = generation.lastHealth;
+    const healthAgeMs = lastHealth ? now() - lastHealth.checkedAt : Number.POSITIVE_INFINITY;
+    if (lastHealth && isRemoteAccessHealthAvailable(lastHealth)) {
+      if (healthAgeMs <= ACTIVE_ROUTING_HEALTH_MAX_AGE_MS) {
+        return true;
+      }
+      if (healthAgeMs <= ACTIVE_ROUTING_STALE_HEALTH_GRACE_MS) {
+        this.refreshActiveGenerationHealthInBackground(generation);
+        return true;
+      }
+    }
+
+    if (
+      generation.status === 'ready' &&
+      lastHealth &&
+      healthAgeMs <= ACTIVE_ROUTING_STALE_HEALTH_GRACE_MS
+    ) {
+      this.refreshActiveGenerationHealthInBackground(generation);
+      console.warn(
+        `[DeploySupervisor] Routing to active generation ${generation.id} during transient health uncertainty: ${lastHealth.error || 'stale health'}`
+      );
+      return true;
+    }
+
+    try {
+      const health = await this.checkGenerationHealth(generation, {
+        includePublicAlias: false,
+        timeoutMs: ROUTING_HEALTH_TIMEOUT_MS,
+        recoveryMode: 'threshold',
+      });
+      if (isRemoteAccessHealthAvailable(health)) {
+        return true;
+      }
+      if (generation.status === 'ready' && this.state.activeGenerationId === generation.id) {
+        console.warn(
+          `[DeploySupervisor] Routing to active generation ${generation.id} after failed routing probe; recovery remains threshold-gated: ${health.error || 'health check failed'}`
+        );
+        return true;
+      }
+      return false;
+    } catch (error) {
+      const health: RuntimeHealth = {
+        ok: false,
+        mainOk: false,
+        remoteOk: false,
+        checkedAt: now(),
+        error: error instanceof Error ? error.message : String(error),
+      };
+      generation.lastHealth = health;
+      this.persistState();
+      void this.recoverActiveGenerationAfterHealthFailure(generation, health);
+      if (generation.status === 'ready' && this.state.activeGenerationId === generation.id) {
+        console.warn(
+          `[DeploySupervisor] Routing to active generation ${generation.id} despite routing health probe error; recovery remains threshold-gated: ${health.error}`
+        );
+        return true;
+      }
+      return false;
+    }
+  }
+
+  private async selectGeneration(req: http.IncomingMessage): Promise<RuntimeGeneration | null> {
     const keys = extractRoutingKeys(req).filter(isDurableRuntimeGenerationPinKey);
     for (const key of keys) {
       const generationId = this.state.sessionPins[key];
       const pinned = generationId ? this.state.generations[generationId] : null;
       if (pinned && this.isGenerationRoutable(pinned)) {
-        return pinned;
+        if (await this.isPinnedGenerationHealthy(pinned)) {
+          return pinned;
+        }
+        const cleared = this.clearRoutingPinsForGeneration(pinned.id, keys);
+        console.warn(
+          `[DeploySupervisor] Cleared ${cleared} stale routing pin(s) for unhealthy generation ${pinned.id}`
+        );
+        this.persistState();
       }
     }
 
     const active = this.getActiveGeneration();
     if (active && this.isGenerationRoutable(active)) {
+      if (!(await this.isActiveGenerationHealthyForRouting(active))) {
+        console.warn(
+          `[DeploySupervisor] Refusing to route request to unhealthy active generation ${active.id}`
+        );
+        return null;
+      }
       for (const key of keys) {
         this.state.sessionPins[key] = active.id;
       }
@@ -1309,6 +2092,7 @@ export class RuntimeGenerationSupervisor {
       return active;
     }
 
+    this.maybeRecoverMissingActiveGeneration('request routing');
     return null;
   }
 
@@ -1319,7 +2103,13 @@ export class RuntimeGenerationSupervisor {
     const method = req.method || 'GET';
     const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
     if (method === 'GET' && url.pathname === `${CONTROL_PREFIX}/status`) {
-      jsonResponse(res, 200, { success: true, supervisor: clonePublicState(this.state) });
+      jsonResponse(res, 200, {
+        success: true,
+        supervisor: {
+          ...clonePublicState(this.state),
+          cloudflareTunnel: this.getCloudflareTunnelState(),
+        },
+      });
       return;
     }
     if (method === 'POST' && url.pathname === `${CONTROL_PREFIX}/promote`) {
@@ -1330,6 +2120,11 @@ export class RuntimeGenerationSupervisor {
           : this.appPath;
       let generation: RuntimeGeneration | null = null;
       let preparedApp: PreparedGenerationApp | null = null;
+      const previousActiveRecoverySuppressionUntil = this.suppressActiveHealthRecoveryUntil;
+      this.suppressActiveHealthRecoveryUntil = Math.max(
+        this.suppressActiveHealthRecoveryUntil,
+        now() + PROMOTION_ACTIVE_RECOVERY_SUPPRESSION_MS
+      );
       try {
         const generationId =
           typeof body.generationId === 'string' && body.generationId.trim()
@@ -1357,6 +2152,8 @@ export class RuntimeGenerationSupervisor {
           activeGenerationId: this.state.activeGenerationId,
           message: error instanceof Error ? error.message : String(error),
         });
+      } finally {
+        this.suppressActiveHealthRecoveryUntil = previousActiveRecoverySuppressionUntil;
       }
       return;
     }
@@ -1393,28 +2190,53 @@ export class RuntimeGenerationSupervisor {
       jsonResponse(res, 200, { success: true, supervisor: clonePublicState(this.state) });
       return;
     }
+    if (method === 'POST' && url.pathname === `${CONTROL_PREFIX}/restart-supervisor`) {
+      this.preserveGenerationsOnClose = true;
+      jsonResponse(res, 200, { success: true, supervisor: clonePublicState(this.state) });
+      setTimeout(() => {
+        void this.close()
+          .catch(error => {
+            console.warn('[DeploySupervisor] Failed to close for supervisor restart:', error);
+          })
+          .finally(() => process.exit(0));
+      }, 50).unref?.();
+      return;
+    }
     jsonResponse(res, 404, { success: false, error: 'Unknown supervisor control route' });
   }
 
   private async handleRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
     if (url.pathname === '/health' || url.pathname === '/remote-access/api/health') {
+      const isPublicAliasProbe = url.searchParams.get('__aglit_public_alias_probe') === '1';
+      const publicAliasUrl = isPublicAliasProbe ? null : getPublicAliasHealthUrl();
+      if (!this.getActiveGeneration()) {
+        this.maybeRecoverMissingActiveGeneration('health probe');
+      }
       const active = this.getActiveGeneration();
-      const generationHealth = active?.lastHealth ?? null;
+      let generationHealth = active?.lastHealth ?? null;
+      const requiresPublicAliasHealth =
+        Boolean(publicAliasUrl) && generationHealth?.publicAliasUrl !== publicAliasUrl;
       if (
         active &&
-        (!generationHealth || now() - generationHealth.checkedAt > SUPERVISOR_HEALTH_REFRESH_MS)
+        !isPublicAliasProbe &&
+        (!generationHealth ||
+          requiresPublicAliasHealth ||
+          now() - generationHealth.checkedAt > SUPERVISOR_HEALTH_REFRESH_MS)
       ) {
-        void this.checkGenerationHealth(active).catch(error => {
+        try {
+          generationHealth = await this.checkGenerationHealth(active, { includePublicAlias: true });
+        } catch (error) {
           console.warn('[DeploySupervisor] Background health refresh failed:', error);
-        });
+        }
       }
-      const healthy = Boolean(generationHealth?.ok);
+      const healthy = isRemoteAccessHealthAvailable(generationHealth);
       jsonResponse(res, healthy ? 200 : 503, {
         status: healthy ? 'ok' : 'unavailable',
         server: 'deploy-supervisor',
         activeGenerationId: active?.id ?? null,
         generationHealth,
+        cloudflareTunnel: this.getCloudflareTunnelState(),
         timestamp: new Date().toISOString(),
       });
       return;
@@ -1424,7 +2246,7 @@ export class RuntimeGenerationSupervisor {
       return;
     }
 
-    const generation = this.selectGeneration(req);
+    const generation = await this.selectGeneration(req);
     if (!generation) {
       jsonResponse(res, 503, {
         error: 'runtime_unavailable',
@@ -1459,13 +2281,24 @@ export class RuntimeGenerationSupervisor {
       }
     );
     let responded = false;
+    let clientClosed = false;
+    let proxyTimedOut = false;
     upstream.on('response', () => {
       responded = true;
     });
-    upstream.setTimeout(15_000, () => {
+    upstream.setTimeout(PROXY_REQUEST_TIMEOUT_MS, () => {
+      proxyTimedOut = true;
       upstream.destroy(new Error('generation proxy timed out'));
     });
     upstream.on('error', error => {
+      if (!clientClosed && this.state.activeGenerationId === generation.id) {
+        const message = proxyTimedOut
+          ? `generation proxy timed out after ${PROXY_REQUEST_TIMEOUT_MS}ms`
+          : `generation proxy failed: ${error.message}`;
+        console.warn(
+          `[DeploySupervisor] ${message}; preserving active generation and leaving recovery to health monitor`
+        );
+      }
       if (res.destroyed || res.headersSent) {
         res.destroy(error);
         return;
@@ -1477,6 +2310,7 @@ export class RuntimeGenerationSupervisor {
       });
     });
     res.on('close', () => {
+      clientClosed = true;
       if (!res.writableEnded) {
         upstream.destroy();
       }
@@ -1489,7 +2323,7 @@ export class RuntimeGenerationSupervisor {
     socket: NodeJS.ReadWriteStream & { destroy?: () => void },
     head: Buffer
   ): Promise<void> {
-    const generation = this.selectGeneration(req);
+    const generation = await this.selectGeneration(req);
     if (!generation) {
       socket.destroy?.();
       return;
@@ -1535,7 +2369,27 @@ export class RuntimeGenerationSupervisor {
   private async reapDrainedGenerations(force = false): Promise<void> {
     const activeId = this.state.activeGenerationId;
     for (const generation of Object.values(this.state.generations)) {
+      if (
+        generation.id !== activeId &&
+        (generation.status === 'stopped' || generation.status === 'failed')
+      ) {
+        const child = this.children.get(generation.id);
+        const pid = child?.pid || generation.pid;
+        if (pid && isPidAlive(pid)) {
+          await terminateProcessTree(pid);
+        }
+        this.children.delete(generation.id);
+      }
+    }
+    for (const generation of Object.values(this.state.generations)) {
       if (generation.id === activeId || generation.status !== 'draining') {
+        continue;
+      }
+      if (!force) {
+        continue;
+      }
+      await terminateCloudflaredDescendants(generation.pid);
+      if (!force && this.hasRoutingPinsForGeneration(generation.id)) {
         continue;
       }
       const drainStatus = await this.getDrainStatus(generation);
@@ -1556,15 +2410,8 @@ export class RuntimeGenerationSupervisor {
         continue;
       }
       const child = this.children.get(generation.id);
-      if (child) {
-        child.kill('SIGTERM');
-      } else if (generation.pid) {
-        try {
-          process.kill(generation.pid, 'SIGTERM');
-        } catch {
-          // The adopted process may already have exited.
-        }
-      }
+      await terminateProcessTree(child?.pid || generation.pid);
+      this.children.delete(generation.id);
       generation.status = 'stopped';
       generation.stoppedAt = now();
       for (const [key, generationId] of Object.entries(this.state.sessionPins)) {

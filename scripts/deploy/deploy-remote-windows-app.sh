@@ -17,10 +17,14 @@ Options:
                                   Default: release/win-unpacked/resources
   --host-staging-path <path>      Host-local staging path on the Windows host
                                   Default: C:\Users\<host-user>\app.asar.new
+  --allow-disruptive-cutover      Permit the legacy Windows install path that force-stops
+                                  Aglit AI and cloudflared inside the guest
   --help                          Show this help
 
 Environment:
   AGLIT_MANAGED_WINDOWS_PASSWORD  Optional Windows host SSH password for ssh/scp
+  AGLIT_MANAGED_WINDOWS_ALLOW_DISRUPTIVE_CUTOVER=1
+                                  Permit the legacy Windows app/tunnel restart path
 EOF
 }
 
@@ -46,6 +50,7 @@ POLL_INTERVAL_SECONDS="${AGLIT_MANAGED_WINDOWS_INSTALL_POLL_SECONDS:-2}"
 SSH_RETRY_COUNT="${AGLIT_MANAGED_WINDOWS_SSH_RETRY_COUNT:-5}"
 SSH_RETRY_DELAY_SECONDS="${AGLIT_MANAGED_WINDOWS_SSH_RETRY_DELAY_SECONDS:-2}"
 SKIP_ARTIFACT_UPLOAD="${AGLIT_MANAGED_WINDOWS_SKIP_ARTIFACT_UPLOAD:-0}"
+ALLOW_DISRUPTIVE_CUTOVER="${AGLIT_MANAGED_WINDOWS_ALLOW_DISRUPTIVE_CUTOVER:-0}"
 RUN_ID="$(date +%Y%m%d-%H%M%S)-$$"
 SSH_CONTROL_PATH="/tmp/aglit-iris-${RUN_ID}.sock"
 DEPLOY_STARTED_AT="$(date +%s)"
@@ -79,6 +84,9 @@ if ! [[ "$GUEST_HEALTH_WAIT_SECONDS" =~ ^[0-9]+$ ]] || (( GUEST_HEALTH_WAIT_SECO
 fi
 if ! [[ "$POLL_INTERVAL_SECONDS" =~ ^[0-9]+$ ]] || (( POLL_INTERVAL_SECONDS < 1 )); then
   POLL_INTERVAL_SECONDS=2
+fi
+if [[ "$ALLOW_DISRUPTIVE_CUTOVER" != "1" ]]; then
+  ALLOW_DISRUPTIVE_CUTOVER=0
 fi
 
 to_scp_remote_path() {
@@ -245,6 +253,45 @@ sync_managed_guest_time() {
   capture_ssh "powershell -NoProfile -Command \"\$ProgressPreference = 'SilentlyContinue'; \$pw = ConvertTo-SecureString $guest_password_q -AsPlainText -Force; \$cred = [pscredential]::new($guest_user_q, \$pw); Invoke-Command -VMName $vm_q -Credential \$cred -ArgumentList $host_utc_q -ScriptBlock { param(\$HostUtc); try { Set-Service -Name W32Time -StartupType Automatic -ErrorAction SilentlyContinue; Start-Service -Name W32Time -ErrorAction SilentlyContinue; w32tm /resync /force | Out-Null } catch {}; try { \$hostTime = [DateTime]::Parse(\$HostUtc, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal -bor [Globalization.DateTimeStyles]::AdjustToUniversal); Set-Date -Date \$hostTime.ToLocalTime() | Out-Null } catch {} }\"" >/dev/null 2>&1 || true
 }
 
+public_remote_access_health_ready() {
+  local device_id="$1"
+  local health_url="https://${device_id}-api.aglit.ai/remote-access/api/health"
+  local health_raw
+  health_raw="$(curl -fsS --max-time 12 "$health_url" 2>/dev/null || true)"
+  printf '%s' "$health_raw" | EXPECTED_DEVICE_ID="$device_id" node -e '
+const fs = require("fs");
+const raw = fs.readFileSync(0, "utf8").trim();
+if (!raw) process.exit(1);
+try {
+  const parsed = JSON.parse(raw);
+  const upstream = parsed && typeof parsed.upstreamHealth === "object" && parsed.upstreamHealth
+    ? parsed.upstreamHealth
+    : parsed;
+  const runtime = upstream && typeof upstream.runtime === "object"
+    ? upstream.runtime
+    : parsed && typeof parsed.runtime === "object"
+      ? parsed.runtime
+      : null;
+  const generationHealth = parsed && typeof parsed.generationHealth === "object"
+    ? parsed.generationHealth
+    : null;
+  const supervisorHealth =
+    parsed?.status === "ok" &&
+    parsed?.server === "deploy-supervisor" &&
+    generationHealth?.remoteOk === true;
+  const directHealth =
+    parsed?.server !== "deploy-supervisor" &&
+    parsed?.status === "ok" &&
+    (upstream?.status === undefined || upstream.status === "ok");
+  const expectedDeviceId = process.env.EXPECTED_DEVICE_ID || "";
+  const reportedDeviceId = typeof runtime?.deviceId === "string" ? runtime.deviceId : "";
+  const deviceOk = !reportedDeviceId || !expectedDeviceId || reportedDeviceId === expectedDeviceId;
+  if (deviceOk && (supervisorHealth || directHealth)) process.exit(0);
+} catch {}
+process.exit(1);
+' >/dev/null 2>&1
+}
+
 verify_managed_guest_anywhere_access() {
   local device_id="$1"
   local device_name="$2"
@@ -307,6 +354,10 @@ while [[ $# -gt 0 ]]; do
     --host-staging-path)
       HOST_STAGING_PATH="${2:-}"
       shift 2
+      ;;
+    --allow-disruptive-cutover)
+      ALLOW_DISRUPTIVE_CUTOVER=1
+      shift
       ;;
     --unpacked-runtime-only)
       UNPACKED_RUNTIME_ONLY=1
@@ -398,6 +449,21 @@ MANAGED_ACCOUNT_PATH="$ROOT_DIR/packages/managed-devices/secrets/accounts/$MANAG
 if [[ -f "$MANAGED_ACCOUNT_PATH" ]]; then
   MANAGED_DEVICE_ACCOUNTS_BASE64="$(base64 < "$MANAGED_ACCOUNT_PATH" | tr -d '\n')"
 fi
+if [[ "$ALLOW_DISRUPTIVE_CUTOVER" != "1" ]]; then
+  alias_state="not ready"
+  if [[ -n "$MANAGED_DEVICE_ID" ]] && public_remote_access_health_ready "$MANAGED_DEVICE_ID"; then
+    alias_state="healthy"
+  fi
+  cat >&2 <<EOF
+Managed Windows public alias is currently ${alias_state} for ${MANAGED_DEVICE_ID:-unknown}.
+Refusing legacy Windows deploy because scripts/deploy/install-managed-windows-app.ps1 force-stops
+Aglit AI and cloudflared instead of promoting a staged generation.
+Use --allow-disruptive-cutover or AGLIT_MANAGED_WINDOWS_ALLOW_DISRUPTIVE_CUTOVER=1
+only for an intentional bootstrap/maintenance window.
+EOF
+  exit 1
+fi
+
 CODEX_PROXY_WRAPPER_PS1_BASE64="$(base64 < "$ROOT_DIR/scripts/tools/codex-proxy-wrapper.ps1" | tr -d '\n')"
 CODEX_SIGNED_PROXY_JS_BASE64="$(base64 < "$ROOT_DIR/scripts/tools/aglit-codex-signed-proxy.js" | tr -d '\n')"
 
@@ -676,6 +742,10 @@ if [[ -n "$MANAGED_DEVICE_ID" ]]; then
   fi
   if [[ "$INSTALL_RUNNER_FAILED" == "1" ]]; then
     echo "Managed Windows install runner failed; guest readiness is diagnostic only and does not prove this deploy installed successfully." >&2
+    exit 1
+  fi
+  if ! public_remote_access_health_ready "$MANAGED_DEVICE_ID"; then
+    echo "Managed Windows public alias did not become healthy for $MANAGED_DEVICE_ID after guest readiness." >&2
     exit 1
   fi
   log_timing "verify-managed-guest-anywhere-access" "$tunnel_started_at"

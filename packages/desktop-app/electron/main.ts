@@ -2110,7 +2110,10 @@ import {
 import { FileStorageManager } from '../api/src/services/core/file-storage-manager';
 
 import { ProviderProcessManagerService } from '../api/src/services/provider/provider-process-manager-service';
-import { startRuntimeGenerationSupervisor } from '../api/src/services/deploy/runtime-generation-supervisor';
+import {
+  RuntimeSupervisorAlreadyRunningError,
+  startRuntimeGenerationSupervisor,
+} from '../api/src/services/deploy/runtime-generation-supervisor';
 import { startActionToolsBundleAutoUpdateJob } from '../api/src/services/tool/action-tools-bundle-auto-update-service';
 import { LocalToolsProviderService } from '../api/src/services/tool/local-tools-provider-service';
 
@@ -5588,9 +5591,11 @@ const allowMultipleInstances = parseBoolEnv(
   process.env.AGLIT_ALLOW_MULTIPLE_INSTANCES,
   allowMultipleInstancesDefault
 );
+const isSupervisedRuntimeGeneration = process.env.AGLIT_SUPERVISED_GENERATION === '1';
 const shouldRunRuntimeSupervisor =
-  process.argv.includes('--aglit-runtime-supervisor') ||
-  process.env.AGLIT_RUNTIME_SUPERVISOR === '1';
+  !isSupervisedRuntimeGeneration &&
+  (process.argv.includes('--aglit-runtime-supervisor') ||
+    process.env.AGLIT_RUNTIME_SUPERVISOR === '1');
 const shouldUseStartupPortIsolation = (): boolean =>
   isLocalDevRuntime ||
   allowMultipleInstances ||
@@ -9272,6 +9277,11 @@ if (shouldRunRuntimeSupervisor) {
       });
     })
     .catch((error: unknown) => {
+      if (error instanceof RuntimeSupervisorAlreadyRunningError) {
+        console.warn(`[DeploySupervisor] ${error.message}; exiting duplicate startup.`);
+        app.exit(0);
+        return;
+      }
       console.error('[DeploySupervisor] Failed to start runtime supervisor:', error);
       app.exit(1);
     });

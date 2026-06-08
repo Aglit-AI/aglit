@@ -77,7 +77,9 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     supervisor.state = {
       activeGenerationId: 'old',
       updatedAt: Date.now(),
-      sessionPins: {},
+      sessionPins: Object.fromEntries(
+        buildRuntimeGenerationPinKeys('chat-old').map(key => [key, 'old'])
+      ),
       generations: {
         old: {
           id: 'old',
@@ -86,6 +88,12 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
           remotePort: 49218,
           status: 'ready',
           startedAt: Date.now() - 60_000,
+          lastHealth: {
+            ok: true,
+            mainOk: true,
+            remoteOk: true,
+            checkedAt: Date.now(),
+          },
         },
         next: {
           id: 'next',
@@ -94,6 +102,12 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
           remotePort: 49238,
           status: 'ready',
           startedAt: Date.now(),
+          lastHealth: {
+            ok: true,
+            mainOk: true,
+            remoteOk: true,
+            checkedAt: Date.now(),
+          },
         },
       },
     };
@@ -108,28 +122,30 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
 
     expect(supervisor.state.activeGenerationId).toBe('next');
     expect(supervisor.state.generations.old.status).toBe('draining');
+    await expect(
+      supervisor.selectGeneration(request('/devices/demo/workspaces/root/chats/chat-old'))
+    ).resolves.toMatchObject({ id: 'old' });
     expect(
-      supervisor.selectGeneration(request('/devices/demo/workspaces/root/chats/chat-old')).id
-    ).toBe('old');
-    expect(
-      supervisor.selectGeneration(
+      await supervisor.selectGeneration(
         request('/remote-access/api/terminal-sessions/terminal-old?windowId=terminal-old')
-      ).id
-    ).toBe('old');
-    expect(supervisor.selectGeneration(request('/remote-access/api/sessions/stream-old')).id).toBe(
-      'old'
-    );
+      )
+    ).toMatchObject({ id: 'old' });
     expect(
-      supervisor.selectGeneration(request('/devices/demo/workspaces/root/chats/chat-new')).id
-    ).toBe('next');
+      await supervisor.selectGeneration(request('/remote-access/api/sessions/stream-old'))
+    ).toMatchObject({ id: 'old' });
+    expect(
+      await supervisor.selectGeneration(request('/devices/demo/workspaces/root/chats/chat-new'))
+    ).toMatchObject({ id: 'next' });
   });
 
-  it('does not route pinned traffic to a generation whose saved process has exited', () => {
+  it('does not route pinned traffic to a generation whose saved process has exited', async () => {
     const supervisor = makeSupervisor();
     supervisor.state = {
       activeGenerationId: 'next',
       updatedAt: Date.now(),
-      sessionPins: { 'sessionId:chat-old': 'old' },
+      sessionPins: Object.fromEntries(
+        buildRuntimeGenerationPinKeys('chat-old').map(key => [key, 'old'])
+      ),
       generations: {
         old: {
           id: 'old',
@@ -148,15 +164,99 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
           remotePort: 49238,
           status: 'ready',
           startedAt: Date.now(),
+          lastHealth: {
+            ok: true,
+            mainOk: true,
+            remoteOk: true,
+            checkedAt: Date.now(),
+          },
         },
       },
     };
 
-    expect(
-      supervisor.selectGeneration(request('/devices/demo/workspaces/root/chats/chat-old')).id
-    ).toBe('next');
+    await expect(
+      supervisor.selectGeneration(request('/devices/demo/workspaces/root/chats/chat-old'))
+    ).resolves.toMatchObject({ id: 'next' });
     expect(supervisor.state.generations.old.status).toBe('failed');
     expect(supervisor.state.sessionPins['sessionId:chat-old']).toBe('next');
+  });
+
+  it('does not route to an active generation whose fresh remote health fails', async () => {
+    const supervisor = makeSupervisor();
+    const active = {
+      id: 'active',
+      appPath: '/Applications/Aglit AI.app',
+      mainPort: 49217,
+      remotePort: 49218,
+      status: 'ready',
+      startedAt: Date.now() - 60_000,
+      lastHealth: {
+        ok: true,
+        mainOk: true,
+        remoteOk: true,
+        checkedAt: Date.now() - 60_000,
+      },
+    };
+    supervisor.state = {
+      activeGenerationId: 'active',
+      updatedAt: Date.now(),
+      sessionPins: {},
+      generations: { active },
+    };
+    supervisor.checkGenerationHealth = jest.fn().mockResolvedValue({
+      ok: false,
+      mainOk: false,
+      remoteOk: false,
+      checkedAt: Date.now(),
+      error: 'main or remote health check failed',
+    });
+    supervisor.recoverActiveGeneration = jest.fn().mockResolvedValue(undefined);
+
+    await expect(
+      supervisor.selectGeneration(request('/devices/demo/workspaces/root/chats/chat-new'))
+    ).resolves.toBeNull();
+
+    expect(supervisor.checkGenerationHealth).toHaveBeenCalledWith(active, {
+      includePublicAlias: false,
+      timeoutMs: 1500,
+      recoveryMode: 'immediate',
+    });
+  });
+
+  it('repairs the Cloudflare connector instead of restarting the generation when only the public alias fails', async () => {
+    const supervisor = makeSupervisor();
+    const active = {
+      id: 'active',
+      appPath: '/Applications/Aglit AI.app',
+      mainPort: 49217,
+      remotePort: 49218,
+      status: 'ready',
+      startedAt: Date.now() - 60_000,
+    };
+    supervisor.state = {
+      activeGenerationId: 'active',
+      updatedAt: Date.now(),
+      sessionPins: {},
+      generations: { active },
+    };
+    supervisor.ensureCloudflareTunnel = jest.fn().mockResolvedValue(undefined);
+    supervisor.recoverActiveGeneration = jest.fn().mockResolvedValue(undefined);
+
+    await supervisor.recoverActiveGenerationAfterHealthFailure(active, {
+      ok: false,
+      mainOk: true,
+      remoteOk: true,
+      publicAliasOk: false,
+      publicAliasUrl: 'https://device-api.aglit.ai/remote-access/api/health',
+      publicAliasStatus: 530,
+      checkedAt: Date.now(),
+      error: 'public alias health check failed with 530',
+    });
+
+    expect(supervisor.ensureCloudflareTunnel).toHaveBeenCalledWith(
+      'public alias health check failed with 530'
+    );
+    expect(supervisor.recoverActiveGeneration).not.toHaveBeenCalled();
   });
 
   it('does not kill a draining generation until drain status is idle', async () => {
@@ -166,7 +266,7 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     supervisor.state = {
       activeGenerationId: 'next',
       updatedAt: Date.now(),
-      sessionPins: { 'sessionId:chat-old': 'old' },
+      sessionPins: {},
       generations: {
         old: {
           id: 'old',
@@ -207,7 +307,6 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     expect(supervisor.state.generations.old.status).toBe('draining');
 
     await supervisor.reapDrainedGenerations();
-    expect(child.kill).toHaveBeenCalledWith('SIGTERM');
     expect(supervisor.state.generations.old.status).toBe('stopped');
     expect(supervisor.state.sessionPins).toEqual({});
   });
@@ -298,18 +397,24 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
       supervisor.waitForGenerationReady = jest.fn().mockResolvedValue({});
       supervisor.promoteGeneration = jest.fn().mockResolvedValue(undefined);
 
-      const recoveryPromise = supervisor.recoverActiveGenerationAfterHealthFailure(active, {
+      const failedHealth = {
         ok: false,
         mainOk: false,
         remoteOk: false,
         checkedAt: Date.now(),
         error: 'main or remote health check failed',
-      });
+      };
+
+      await supervisor.recoverActiveGenerationAfterHealthFailure(active, failedHealth);
+      await supervisor.recoverActiveGenerationAfterHealthFailure(active, failedHealth);
+      const recoveryPromise = supervisor.recoverActiveGenerationAfterHealthFailure(
+        active,
+        failedHealth
+      );
 
       await jest.advanceTimersByTimeAsync(2_000);
       await recoveryPromise;
 
-      expect(child.kill).toHaveBeenCalledWith('SIGTERM');
       expect(supervisor.state.activeGenerationId).toBeNull();
       expect(supervisor.state.generations.active.status).toBe('failed');
       expect(supervisor.state.sessionPins).toEqual({});

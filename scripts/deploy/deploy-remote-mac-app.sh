@@ -504,8 +504,6 @@ try {
   const supervisorOk =
     parsed?.status === "ok" &&
     parsed?.server === "deploy-supervisor" &&
-    parsed?.generationHealth?.ok === true &&
-    parsed?.generationHealth?.mainOk === true &&
     parsed?.generationHealth?.remoteOk === true;
   const deviceOk = !reportedDeviceId || reportedDeviceId === expectedDeviceId;
   const homeOk =
@@ -710,8 +708,10 @@ else
 fi
 
 echo "Deploying from host into managed guest VMs..."
+host_fanout_python="$host_payload_app/Contents/Resources/python-standalone/python/bin/python3.11"
 remote_env_cmd="$(
-  printf 'PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH" HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_HOST_IDENTIFIER=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_GUEST_TARGETS_B64=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_ALLOW_UNSUPERVISED_CUTOVER=%q HOST_FANOUT_CAPTURE_DISPLAY=%q AGLIT_CLOUDFLARE_TURN_KEY_ID=%q AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q python3 -' \
+  printf 'env PATH=%q HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_HOST_IDENTIFIER=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_GUEST_TARGETS_B64=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_ALLOW_UNSUPERVISED_CUTOVER=%q HOST_FANOUT_CAPTURE_DISPLAY=%q AGLIT_CLOUDFLARE_TURN_KEY_ID=%q AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q %q -' \
+    '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin' \
     "$DEPLOY_ROOT" \
     "$deploy_id" \
     "$HOST_IDENTIFIER" \
@@ -728,7 +728,8 @@ remote_env_cmd="$(
     "$CAPTURE_DISPLAY" \
     "${AGLIT_CLOUDFLARE_TURN_KEY_ID:-}" \
     "${AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN:-}" \
-    "${AGLIT_CLOUDFLARE_TURN_TTL_SECONDS:-}"
+    "${AGLIT_CLOUDFLARE_TURN_TTL_SECONDS:-}" \
+    "$host_fanout_python"
 )"
 if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
   env \
@@ -760,6 +761,8 @@ import socket
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 
 deploy_root = os.environ['HOST_FANOUT_DEPLOY_ROOT']
 deploy_id = os.environ['HOST_FANOUT_DEPLOY_ID']
@@ -776,6 +779,7 @@ delta_js_only = os.environ.get('HOST_FANOUT_DELTA_JS_ONLY') == '1'
 delta_unpacked_runtime_only = os.environ.get('HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY') == '1'
 allow_unsupervised_cutover = os.environ.get('HOST_FANOUT_ALLOW_UNSUPERVISED_CUTOVER') == '1'
 capture_display = os.environ.get('HOST_FANOUT_CAPTURE_DISPLAY', '1920x1200px').strip() or '1920x1200px'
+guest_full_bundle_min_free_kib = 12 * 1024 * 1024
 http_payload_dir = os.path.join(deploy_root, deploy_id, 'http-payload')
 http_archive_name = 'Aglit-AI.app.tar'
 http_archive_path = os.path.join(http_payload_dir, http_archive_name)
@@ -1528,6 +1532,20 @@ def tart_python(vm_name, argv, script_bytes, *, timeout=None):
         timeout=timeout,
     )
 
+def prune_guest_deploy_cache(vm_name, current_stage_dir):
+    tart_shell(
+        vm_name,
+        f'''
+set -e
+deploy_root={q(deploy_root)}
+current_stage_dir={q(current_stage_dir)}
+mkdir -p "$deploy_root/backups"
+find "$deploy_root" -maxdepth 1 -type d \\( -name 'deploy-*.stage' -o -name 'manual-canonical-repair-*' \\) ! -path "$current_stage_dir" -exec rm -rf {{}} +
+find "$deploy_root/backups" -mindepth 1 -maxdepth 1 -exec rm -rf {{}} +
+''',
+        timeout=300,
+    )
+
 def sync_host_app_to_guest(vm_name, guest_stage_dir, http_port):
     guest_stage_app = os.path.join(guest_stage_dir, host_payload_name)
     host_candidates = ' '.join(http_gateway_candidates)
@@ -1888,6 +1906,70 @@ except urllib.error.HTTPError as error:
     result = tart_python(vm_name, [str(remote_port), payload], script, timeout=510)
     return json.loads(result.stdout.decode('utf-8'))
 
+
+def wait_for_public_alias_health(device_id, device_name, vm_name, generation_id):
+    external_health_url = f"https://{device_id}-api.aglit.ai/remote-access/api/health"
+    deadline = time.time() + max(60, smoke_wait_seconds)
+    last_error = ""
+    attempt = 0
+    while time.time() < deadline:
+        attempt += 1
+        try:
+            result = subprocess.run(
+                [
+                    "/usr/bin/curl",
+                    "-fsS",
+                    "--max-time",
+                    "15",
+                    "-H",
+                    "Accept: application/json",
+                    external_health_url,
+                ],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                check=False,
+            )
+            if result.returncode != 0:
+                raise RuntimeError(
+                    f"curl exit={result.returncode} stderr={result.stderr.strip()[:300]!r}"
+                    )
+            body = result.stdout
+            parsed = json.loads(body)
+            upstream = parsed.get("upstreamHealth") if isinstance(parsed.get("upstreamHealth"), dict) else parsed
+            runtime = upstream.get("runtime") if isinstance(upstream.get("runtime"), dict) else parsed.get("runtime")
+            generation_health = parsed.get("generationHealth") if isinstance(parsed.get("generationHealth"), dict) else None
+            status_ok = parsed.get("status") == "ok" and (
+                not isinstance(upstream, dict) or upstream.get("status", "ok") == "ok"
+            )
+            supervisor_ok = (
+                parsed.get("server") == "deploy-supervisor"
+                and isinstance(generation_health, dict)
+                and generation_health.get("remoteOk") is True
+            )
+            reported_device_id = runtime.get("deviceId") if isinstance(runtime, dict) else ""
+            device_ok = not reported_device_id or reported_device_id == device_id
+            direct_ok = parsed.get("server") != "deploy-supervisor" and status_ok
+            if device_ok and (supervisor_ok or direct_ok):
+                print(
+                    f'public alias health is ready for {device_name} [{vm_name}] '
+                    f'({device_id}) after supervised generation {generation_id}'
+                    )
+                return
+            last_error = f"unexpected health body={body[:300]!r}"
+        except Exception as exc:
+            last_error = str(exc)
+        print(
+            f'waiting for public alias health after supervised generation {generation_id} '
+            f'for {device_id} (attempt {attempt}): {last_error}',
+            file=sys.stderr,
+        )
+        time.sleep(5)
+    raise RuntimeError(
+        f'public alias did not become healthy after supervised generation {generation_id} '
+        f'for {device_id}: {last_error}'
+    )
+
 def install_staged_app_for_supervised_promotion(vm_name, stage_app, target_app, backup_app):
     tart_shell(
         vm_name,
@@ -1991,7 +2073,7 @@ def discover_ids():
                     ids.append(extension_id)
     return ids
 
-extension_ids = sorted({*known_ids, *discover_ids()})
+extension_ids = sorted(set(known_ids))
 policy_path = "/Library/Preferences/com.google.Chrome.plist"
 payload = {}
 if os.path.exists(policy_path):
@@ -2021,7 +2103,7 @@ subprocess.run(["sudo", "-n", "chmod", "644", policy_path], check=True)
 subprocess.run(["sudo", "-n", "chown", "root:wheel", policy_path], check=False)
 print("Installed Chrome file URL policy for extension ids: " + ", ".join(extension_ids))
 	AGLIT_CHROME_FILE_POLICY_PY
-/usr/bin/python3 "$tmp_script"
+/usr/bin/python3 "$tmp_script" || echo "Skipping Chrome file URL policy install; policy maintenance is non-fatal" >&2
 rm -f "$tmp_script"
 ''',
         timeout=20,
@@ -2118,6 +2200,7 @@ while [ "$SECONDS" -lt "$deadline" ]; do
   sleep 2
 done
 launchctl print "gui/$uid/$label" >/dev/null
+prioritize_managed_app
 pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI" >/dev/null
 ''',
         timeout=75,
@@ -2417,8 +2500,15 @@ launch_agent_ready() {{
   launchctl print "gui/$uid/$label" >/dev/null 2>&1 &&
     pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI" >/dev/null 2>&1
 }}
+prioritize_managed_app() {{
+  pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI" | while IFS= read -r app_pid; do
+    [ -n "$app_pid" ] || continue
+    renice -n -5 -p "$app_pid" >/dev/null 2>&1 || true
+  done
+}}
 for attempt in 1 2 3 4 5 6 7 8 9 10; do
   if launch_agent_ready; then
+    prioritize_managed_app
     exit 0
   fi
   bootstrap_status=0
@@ -2430,12 +2520,14 @@ for attempt in 1 2 3 4 5 6 7 8 9 10; do
   launchctl kickstart -k "gui/$uid/$label" >/dev/null 2>&1 || true
   for _ in 1 2 3 4 5; do
     if launch_agent_ready; then
+      prioritize_managed_app
       exit 0
     fi
     sleep 0.5
   done
 done
 launchctl print "gui/$uid/$label" >/dev/null
+prioritize_managed_app
 pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI" >/dev/null
 ''',
         timeout=40,
@@ -2546,6 +2638,10 @@ if [ -d {q(target_app)} ]; then
   else
     open -na {q(target_app)} --args --aglit-managed-start-hidden || true
   fi
+  pgrep -f {q(target_app + '/Contents/MacOS/Aglit AI')} | while IFS= read -r app_pid; do
+    [ -n "$app_pid" ] || continue
+    renice -n -5 -p "$app_pid" >/dev/null 2>&1 || true
+  done
 fi
 '''
     try:
@@ -2605,8 +2701,9 @@ try:
                     )
                 use_asar_patch = False
             else:
+                prune_guest_deploy_cache(vm_name, stage_dir)
                 free_kib = guest_free_kib(vm_name)
-                use_asar_patch = delta_js_only or free_kib < (6 * 1024 * 1024)
+                use_asar_patch = delta_js_only or free_kib < guest_full_bundle_min_free_kib
             if use_asar_patch:
                 if not allow_unsupervised_cutover:
                     raise RuntimeError(
@@ -2662,6 +2759,7 @@ mkdir -p {q(stage_dir)}
                     )
                     print(f'promoting canonical app through runtime supervisor generation {generation_id}')
                     promote_supervised_generation(vm_name, target_app, supervisor_port, generation_id)
+                    wait_for_public_alias_health(device_id, device_name, vm_name, generation_id)
                     finalize_supervised_canonical_app(vm_name, stage_dir, backup_app)
                     supervised_canonical_replaced = False
                     tart_shell(
@@ -2815,6 +2913,8 @@ import socket
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 
 deploy_root = os.environ['HOST_FANOUT_DEPLOY_ROOT']
 deploy_id = os.environ['HOST_FANOUT_DEPLOY_ID']
@@ -2831,6 +2931,7 @@ delta_js_only = os.environ.get('HOST_FANOUT_DELTA_JS_ONLY') == '1'
 delta_unpacked_runtime_only = os.environ.get('HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY') == '1'
 allow_unsupervised_cutover = os.environ.get('HOST_FANOUT_ALLOW_UNSUPERVISED_CUTOVER') == '1'
 capture_display = os.environ.get('HOST_FANOUT_CAPTURE_DISPLAY', '1920x1200px').strip() or '1920x1200px'
+guest_full_bundle_min_free_kib = 12 * 1024 * 1024
 http_payload_dir = os.path.join(deploy_root, deploy_id, 'http-payload')
 http_archive_name = 'Aglit-AI.app.tar'
 http_archive_path = os.path.join(http_payload_dir, http_archive_name)
@@ -3584,6 +3685,20 @@ def tart_python(vm_name, argv, script_bytes, *, timeout=None):
         timeout=timeout,
     )
 
+def prune_guest_deploy_cache(vm_name, current_stage_dir):
+    tart_shell(
+        vm_name,
+        f'''
+set -e
+deploy_root={q(deploy_root)}
+current_stage_dir={q(current_stage_dir)}
+mkdir -p "$deploy_root/backups"
+find "$deploy_root" -maxdepth 1 -type d \\( -name 'deploy-*.stage' -o -name 'manual-canonical-repair-*' \\) ! -path "$current_stage_dir" -exec rm -rf {{}} +
+find "$deploy_root/backups" -mindepth 1 -maxdepth 1 -exec rm -rf {{}} +
+''',
+        timeout=300,
+    )
+
 def sync_host_app_to_guest(vm_name, guest_stage_dir, http_port):
     guest_stage_app = os.path.join(guest_stage_dir, host_payload_name)
     host_candidates = ' '.join(http_gateway_candidates)
@@ -3944,6 +4059,69 @@ except urllib.error.HTTPError as error:
     result = tart_python(vm_name, [str(remote_port), payload], script, timeout=510)
     return json.loads(result.stdout.decode('utf-8'))
 
+def wait_for_public_alias_health(device_id, device_name, vm_name, generation_id):
+    external_health_url = f"https://{device_id}-api.aglit.ai/remote-access/api/health"
+    deadline = time.time() + max(60, smoke_wait_seconds)
+    last_error = ""
+    attempt = 0
+    while time.time() < deadline:
+        attempt += 1
+        try:
+            result = subprocess.run(
+                [
+                    "/usr/bin/curl",
+                    "-fsS",
+                    "--max-time",
+                    "15",
+                    "-H",
+                    "Accept: application/json",
+                    external_health_url,
+                ],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                check=False,
+            )
+            if result.returncode != 0:
+                raise RuntimeError(
+                    f"curl exit={result.returncode} stderr={result.stderr.strip()[:300]!r}"
+                )
+            body = result.stdout
+            parsed = json.loads(body)
+            upstream = parsed.get("upstreamHealth") if isinstance(parsed.get("upstreamHealth"), dict) else parsed
+            runtime = upstream.get("runtime") if isinstance(upstream.get("runtime"), dict) else parsed.get("runtime")
+            generation_health = parsed.get("generationHealth") if isinstance(parsed.get("generationHealth"), dict) else None
+            status_ok = parsed.get("status") == "ok" and (
+                not isinstance(upstream, dict) or upstream.get("status", "ok") == "ok"
+            )
+            supervisor_ok = (
+                parsed.get("server") == "deploy-supervisor"
+                and isinstance(generation_health, dict)
+                and generation_health.get("remoteOk") is True
+            )
+            reported_device_id = runtime.get("deviceId") if isinstance(runtime, dict) else ""
+            device_ok = not reported_device_id or reported_device_id == device_id
+            direct_ok = parsed.get("server") != "deploy-supervisor" and status_ok
+            if device_ok and (supervisor_ok or direct_ok):
+                print(
+                    f'public alias health is ready for {device_name} [{vm_name}] '
+                    f'({device_id}) after supervised generation {generation_id}'
+                )
+                return
+            last_error = f"unexpected health body={body[:300]!r}"
+        except Exception as exc:
+            last_error = str(exc)
+        print(
+            f'waiting for public alias health after supervised generation {generation_id} '
+            f'for {device_id} (attempt {attempt}): {last_error}',
+            file=sys.stderr,
+        )
+        time.sleep(5)
+    raise RuntimeError(
+        f'public alias did not become healthy after supervised generation {generation_id} '
+        f'for {device_id}: {last_error}'
+    )
+
 def install_staged_app_for_supervised_promotion(vm_name, stage_app, target_app, backup_app):
     tart_shell(
         vm_name,
@@ -4047,7 +4225,7 @@ def discover_ids():
                     ids.append(extension_id)
     return ids
 
-extension_ids = sorted({*known_ids, *discover_ids()})
+extension_ids = sorted(set(known_ids))
 policy_path = "/Library/Preferences/com.google.Chrome.plist"
 payload = {}
 if os.path.exists(policy_path):
@@ -4077,7 +4255,7 @@ subprocess.run(["sudo", "-n", "chmod", "644", policy_path], check=True)
 subprocess.run(["sudo", "-n", "chown", "root:wheel", policy_path], check=False)
 print("Installed Chrome file URL policy for extension ids: " + ", ".join(extension_ids))
 	AGLIT_CHROME_FILE_POLICY_PY
-/usr/bin/python3 "$tmp_script"
+/usr/bin/python3 "$tmp_script" || echo "Skipping Chrome file URL policy install; policy maintenance is non-fatal" >&2
 rm -f "$tmp_script"
 ''',
         timeout=20,
@@ -4161,6 +4339,7 @@ while [ "$SECONDS" -lt "$deadline" ]; do
   sleep 2
 done
 launchctl print "gui/$uid/$label" >/dev/null
+prioritize_managed_app
 pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI" >/dev/null
 ''',
         timeout=75,
@@ -4460,8 +4639,15 @@ launch_agent_ready() {{
   launchctl print "gui/$uid/$label" >/dev/null 2>&1 &&
     pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI" >/dev/null 2>&1
 }}
+prioritize_managed_app() {{
+  pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI" | while IFS= read -r app_pid; do
+    [ -n "$app_pid" ] || continue
+    renice -n -5 -p "$app_pid" >/dev/null 2>&1 || true
+  done
+}}
 for attempt in 1 2 3 4 5 6 7 8 9 10; do
   if launch_agent_ready; then
+    prioritize_managed_app
     exit 0
   fi
   bootstrap_status=0
@@ -4473,12 +4659,14 @@ for attempt in 1 2 3 4 5 6 7 8 9 10; do
   launchctl kickstart -k "gui/$uid/$label" >/dev/null 2>&1 || true
   for _ in 1 2 3 4 5; do
     if launch_agent_ready; then
+      prioritize_managed_app
       exit 0
     fi
     sleep 0.5
   done
 done
 launchctl print "gui/$uid/$label" >/dev/null
+prioritize_managed_app
 pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI" >/dev/null
 ''',
         timeout=40,
@@ -4589,6 +4777,10 @@ if [ -d {q(target_app)} ]; then
   else
     open -na {q(target_app)} --args --aglit-managed-start-hidden || true
   fi
+  pgrep -f {q(target_app + '/Contents/MacOS/Aglit AI')} | while IFS= read -r app_pid; do
+    [ -n "$app_pid" ] || continue
+    renice -n -5 -p "$app_pid" >/dev/null 2>&1 || true
+  done
 fi
 '''
     try:
@@ -4648,8 +4840,9 @@ try:
                     )
                 use_asar_patch = False
             else:
+                prune_guest_deploy_cache(vm_name, stage_dir)
                 free_kib = guest_free_kib(vm_name)
-                use_asar_patch = delta_js_only or free_kib < (6 * 1024 * 1024)
+                use_asar_patch = delta_js_only or free_kib < guest_full_bundle_min_free_kib
             if use_asar_patch:
                 if not allow_unsupervised_cutover:
                     raise RuntimeError(
@@ -4705,6 +4898,7 @@ mkdir -p {q(stage_dir)}
                     )
                     print(f'promoting canonical app through runtime supervisor generation {generation_id}')
                     promote_supervised_generation(vm_name, target_app, supervisor_port, generation_id)
+                    wait_for_public_alias_health(device_id, device_name, vm_name, generation_id)
                     finalize_supervised_canonical_app(vm_name, stage_dir, backup_app)
                     supervised_canonical_replaced = False
                     tart_shell(

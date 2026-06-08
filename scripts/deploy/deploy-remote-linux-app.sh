@@ -24,12 +24,16 @@ Options:
   --ssh-port <port>               Host-local SSH forward into the guest
                                   Default: 2222
   --skip-artifact-upload          Reuse an already-uploaded host AppImage path
+  --allow-disruptive-cutover      Permit legacy Linux install path that restarts
+                                  the managed app and Cloudflared tunnel
   --help                          Show this help
 
 Environment:
   AGLIT_MANAGED_LINUX_SOURCE_APP      Fallback source AppImage path
   AGLIT_MANAGED_LINUX_HOST_APP_PATH   Fallback host-local AppImage path
   AGLIT_MANAGED_LINUX_PROJECT_DIR     Fallback host project directory
+  AGLIT_MANAGED_LINUX_ALLOW_DISRUPTIVE_CUTOVER=1
+                                      Permit legacy Linux app/tunnel restart
 EOF
 }
 
@@ -49,6 +53,7 @@ HOST_GUEST_SSH_KEY_PATH="${AGLIT_MANAGED_LINUX_HOST_GUEST_SSH_KEY_PATH:-}"
 INSTALL_RUNTIME_DEPS="${AGLIT_MANAGED_LINUX_INSTALL_RUNTIME_DEPS:-0}"
 SKIP_ARTIFACT_UPLOAD=0
 UNPACKED_RUNTIME_ONLY=0
+ALLOW_DISRUPTIVE_CUTOVER="${AGLIT_MANAGED_LINUX_ALLOW_DISRUPTIVE_CUTOVER:-0}"
 ACCESS_READY_ATTEMPTS="${AGLIT_MANAGED_LINUX_ACCESS_READY_ATTEMPTS:-12}"
 ACCESS_READY_SLEEP_SECONDS="${AGLIT_MANAGED_LINUX_ACCESS_READY_SLEEP_SECONDS:-3}"
 AGLIT_CHROME_EXTENSION_IDS="${AGLIT_CHROME_EXTENSION_IDS:-bbobmchijgohbkajmidhccpdgmdfinno,eachkimkigjndnpfnaonddkfhpmahpkf}"
@@ -93,6 +98,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --skip-artifact-upload)
       SKIP_ARTIFACT_UPLOAD=1
+      shift
+      ;;
+    --allow-disruptive-cutover)
+      ALLOW_DISRUPTIVE_CUTOVER=1
       shift
       ;;
     --help|-h)
@@ -156,6 +165,9 @@ if ! [[ "$ACCESS_READY_ATTEMPTS" =~ ^[0-9]+$ ]] || (( ACCESS_READY_ATTEMPTS < 1 
 fi
 if ! [[ "$ACCESS_READY_SLEEP_SECONDS" =~ ^[0-9]+$ ]] || (( ACCESS_READY_SLEEP_SECONDS < 1 )); then
   ACCESS_READY_SLEEP_SECONDS=3
+fi
+if [[ "$ALLOW_DISRUPTIVE_CUTOVER" != "1" ]]; then
+  ALLOW_DISRUPTIVE_CUTOVER=0
 fi
 
 resolve_args=(resolve-linux --registry "$MANAGED_DEVICE_REGISTRY_PATH")
@@ -319,8 +331,57 @@ ssh -i \"\$guest_key\" -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o User
 
 public_remote_access_health_ready() {
   local health_url="https://${MANAGED_DEVICE_ID}-api.aglit.ai/remote-access/api/health"
-  curl -fsS --max-time 12 "$health_url" >/dev/null 2>&1
+  local health_raw
+  health_raw="$(curl -fsS --max-time 12 "$health_url" 2>/dev/null || true)"
+  printf '%s' "$health_raw" | EXPECTED_DEVICE_ID="$MANAGED_DEVICE_ID" node -e '
+const fs = require("fs");
+const raw = fs.readFileSync(0, "utf8").trim();
+if (!raw) process.exit(1);
+try {
+  const parsed = JSON.parse(raw);
+  const upstream =
+    parsed && typeof parsed.upstreamHealth === "object" && parsed.upstreamHealth
+      ? parsed.upstreamHealth
+      : parsed;
+  const runtime =
+    upstream && typeof upstream.runtime === "object"
+      ? upstream.runtime
+      : parsed && typeof parsed.runtime === "object"
+        ? parsed.runtime
+        : null;
+  const generationHealth =
+    parsed && typeof parsed.generationHealth === "object" ? parsed.generationHealth : null;
+  const supervisorHealth =
+    parsed?.status === "ok" &&
+    parsed?.server === "deploy-supervisor" &&
+    generationHealth?.remoteOk === true;
+  const directHealth =
+    parsed?.server !== "deploy-supervisor" &&
+    parsed?.status === "ok" &&
+    (upstream?.status === undefined || upstream.status === "ok");
+  const expectedDeviceId = process.env.EXPECTED_DEVICE_ID || "";
+  const reportedDeviceId = typeof runtime?.deviceId === "string" ? runtime.deviceId : "";
+  const deviceOk = !reportedDeviceId || !expectedDeviceId || reportedDeviceId === expectedDeviceId;
+  if (deviceOk && (supervisorHealth || directHealth)) process.exit(0);
+} catch {}
+process.exit(1);
+' >/dev/null 2>&1
 }
+
+if [[ "$ALLOW_DISRUPTIVE_CUTOVER" != "1" ]]; then
+  alias_state="not ready"
+  if public_remote_access_health_ready; then
+    alias_state="healthy"
+  fi
+  cat >&2 <<EOF
+Managed Linux public alias is currently ${alias_state} for ${MANAGED_DEVICE_ID}.
+Refusing legacy Linux deploy because scripts/vm/linux/install-managed-app.sh restarts
+the managed app and Cloudflared tunnel instead of promoting a staged generation.
+Use --allow-disruptive-cutover or AGLIT_MANAGED_LINUX_ALLOW_DISRUPTIVE_CUTOVER=1
+only for an intentional bootstrap/maintenance window.
+EOF
+  exit 1
+fi
 
 guest_cloudflared_ready() {
   local project_q ssh_port_q guest_key_q
@@ -529,6 +590,7 @@ if [[ -n "$MANAGED_PRIVATE_KEY_B64" ]]; then
   managed_private_key_b64_q="$(shell_quote "$MANAGED_PRIVATE_KEY_B64")"
   managed_device_id_q="$(shell_quote "$MANAGED_DEVICE_ID")"
   managed_device_name_q="$(shell_quote "$MANAGED_DEVICE_NAME")"
+  managed_device_name_b64_q="$(shell_quote "$(printf '%s' "$MANAGED_DEVICE_NAME" | base64 | tr -d '\n')")"
   managed_workspace_ids_q="$(shell_quote "$MANAGED_WORKSPACE_IDS")"
   COPYFILE_DISABLE=1 tar -C "$ROOT_DIR" -cf - \
     scripts/install/install-codex-proxy-wrapper.sh \
@@ -545,11 +607,12 @@ cd $host_project_q
 scp -i $host_guest_key_path_q -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout='$SSH_CONNECT_TIMEOUT' -o ConnectionAttempts=1 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 -P '$SSH_PORT' $codex_setup_tar_q aglit@127.0.0.1:/tmp/aglit-codex-proxy-setup.tar
 ssh -i $host_guest_key_path_q -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout='$SSH_CONNECT_TIMEOUT' -o ConnectionAttempts=1 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 -p '$SSH_PORT' aglit@127.0.0.1 \
   AGLIT_MANAGED_CODEX_DEVICE_ID=$managed_device_id_q \
-  AGLIT_MANAGED_CODEX_DEVICE_NAME=$managed_device_name_q \
+  AGLIT_MANAGED_CODEX_DEVICE_NAME_B64=$managed_device_name_b64_q \
   AGLIT_MANAGED_CODEX_WORKSPACE_IDS=$managed_workspace_ids_q \
   AGLIT_MANAGED_CODEX_PRIVATE_KEY_B64=$managed_private_key_b64_q \
   bash <<'EOF'
 set -euo pipefail
+AGLIT_MANAGED_CODEX_DEVICE_NAME=\"\$(printf '%s' \"\$AGLIT_MANAGED_CODEX_DEVICE_NAME_B64\" | base64 -d)\"
 setup_root=\"\$HOME/.aglit-ai/codex-proxy-setup\"
 env_file=\"\$HOME/.aglit-ai/codex-proxy-managed.env\"
 workspace_id=\"\${AGLIT_MANAGED_CODEX_WORKSPACE_IDS%%,*}\"
