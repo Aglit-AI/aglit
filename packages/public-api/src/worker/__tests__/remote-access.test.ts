@@ -1118,7 +1118,7 @@ describe('Multi-device remote access', () => {
     ).resolves.toBeNull();
   });
 
-  it('returns 404 when deleting non-existent device', async () => {
+  it('treats deleting a non-existent personal device as already deleted', async () => {
     // Register a device first
     const env = createEnv();
     await app.request(
@@ -1146,9 +1146,32 @@ describe('Multi-device remote access', () => {
       env
     );
 
-    expect(response.status).toBe(404);
-    const json = (await response.json()) as { error: string };
-    expect(json.error).toBe('Not Found');
+    expect(response.status).toBe(200);
+    const json = (await response.json()) as {
+      success: boolean;
+      alreadyDeleted: boolean;
+      remainingDevices: number;
+    };
+    expect(json.success).toBe(true);
+    expect(json.alreadyDeleted).toBe(true);
+    expect(json.remainingDevices).toBe(1);
+  });
+
+  it('does not allow deleting managed demo devices', async () => {
+    const env = createEnv();
+    const response = await app.request(
+      '/me/devices/6ff440cb793a8849',
+      {
+        method: 'DELETE',
+        headers: baseHeaders,
+      },
+      env
+    );
+
+    expect(response.status).toBe(403);
+    const json = (await response.json()) as { error: string; message: string };
+    expect(json.error).toBe('Forbidden');
+    expect(json.message).toBe('Managed demo devices cannot be deleted');
   });
 
   it('lists all registered devices via GET /me/devices', async () => {

@@ -6212,6 +6212,20 @@ app.delete('/me/devices/:deviceId', requireAuth, async c => {
       );
     }
 
+    const isManagedRegistryDevice = MANAGED_DEVICE_REGISTRY.some(device => {
+      const managedDeviceId = typeof device.deviceId === 'string' ? device.deviceId.trim() : '';
+      return managedDeviceId === deviceId;
+    });
+    if (isManagedRegistryDevice) {
+      return c.json(
+        {
+          error: 'Forbidden',
+          message: 'Managed demo devices cannot be deleted',
+        },
+        403
+      );
+    }
+
     const existingStr = await c.env.USER_TUNNELS.get(authenticatedUser.id, {
       type: 'text',
       cacheTtlBypass: true,
@@ -6221,13 +6235,11 @@ app.delete('/me/devices/:deviceId', requireAuth, async c => {
     const nextDevices = existingDevices.filter(device => device.deviceId !== deviceId);
 
     if (!record || nextDevices.length === existingDevices.length) {
-      return c.json(
-        {
-          error: 'Not Found',
-          message: 'Device not found',
-        },
-        404
-      );
+      return c.json({
+        success: true,
+        alreadyDeleted: true,
+        remainingDevices: existingDevices.length,
+      });
     }
 
     const nextRecord: UserTunnelRecord = {
