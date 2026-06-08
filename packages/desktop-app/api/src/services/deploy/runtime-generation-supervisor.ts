@@ -2135,12 +2135,18 @@ export class RuntimeGenerationSupervisor {
     if (keys.length > 0 && !keys.some(key => this.state.sessionPins[key])) {
       await this.refreshRoutingPinsFromDrainingGenerations();
     }
+    let selectedPinnedGeneration: RuntimeGeneration | null = null;
     for (const key of keys) {
       const generationId = this.state.sessionPins[key];
       const pinned = generationId ? this.state.generations[generationId] : null;
       if (pinned && this.isGenerationRoutable(pinned)) {
         if (await this.isPinnedGenerationHealthy(pinned)) {
-          return pinned;
+          const selectedIsActive = selectedPinnedGeneration?.id === this.state.activeGenerationId;
+          const pinnedIsDraining = pinned.status === 'draining';
+          if (!selectedPinnedGeneration || (selectedIsActive && pinnedIsDraining)) {
+            selectedPinnedGeneration = pinned;
+          }
+          continue;
         }
         const cleared = this.clearRoutingPinsForGeneration(pinned.id, keys);
         console.warn(
@@ -2148,6 +2154,19 @@ export class RuntimeGenerationSupervisor {
         );
         this.persistState();
       }
+    }
+    if (selectedPinnedGeneration) {
+      let changed = false;
+      for (const key of keys) {
+        if (this.state.sessionPins[key] !== selectedPinnedGeneration.id) {
+          this.state.sessionPins[key] = selectedPinnedGeneration.id;
+          changed = true;
+        }
+      }
+      if (changed) {
+        this.persistState();
+      }
+      return selectedPinnedGeneration;
     }
 
     const active = this.getActiveGeneration();
