@@ -22,12 +22,33 @@ function getRequiredJavaVersion() {
   }
 }
 
+function getJavaMajorVersion(javaHome, javaBinaryName) {
+  const javaBin = path.join(javaHome, 'bin', javaBinaryName);
+  if (!fs.existsSync(javaBin)) return null;
+
+  try {
+    const versionOutput = execSync(`"${javaBin}" -version 2>&1`, {
+      encoding: 'utf8',
+    });
+    const match = versionOutput.match(/version "(\d+)(?:\.|"|$)/);
+    if (!match) return null;
+    return match[1] === '1' ? versionOutput.match(/version "1\.(\d+)/)?.[1] || null : match[1];
+  } catch {
+    return null;
+  }
+}
+
+function isMatchingJavaHome(javaHome, requiredVersion, javaBinaryName) {
+  return getJavaMajorVersion(javaHome, javaBinaryName) === requiredVersion;
+}
+
 /**
  * Resolve JAVA_HOME for the version specified in .java-version.
  * Search order:
- *   1. /usr/libexec/java_home -v <version> (macOS)
- *   2. ~/Library/Java/JavaVirtualMachines/jdk-<version>* (manual installs)
- *   3. JAVA_HOME env var (if it matches the required version)
+ *   1. JAVA_HOME env var (if it matches the required version)
+ *   2. /usr/libexec/java_home -v <version> (macOS, verified against java -version)
+ *   3. ~/Library/Java/JavaVirtualMachines/jdk-<version>* (manual installs)
+ *   4. Homebrew openjdk@<version>
  *
  * Returns the absolute path to the JDK home directory, or null.
  */
@@ -40,6 +61,14 @@ function resolveJavaHome() {
 
   const javaBinaryName = process.platform === 'win32' ? 'java.exe' : 'java';
 
+  // Prefer an explicitly supplied JAVA_HOME if it matches the lock file.
+  if (
+    process.env.JAVA_HOME &&
+    isMatchingJavaHome(process.env.JAVA_HOME, requiredVersion, javaBinaryName)
+  ) {
+    return process.env.JAVA_HOME;
+  }
+
   // 1. macOS java_home utility
   if (process.platform === 'darwin') {
     try {
@@ -47,7 +76,7 @@ function resolveJavaHome() {
         encoding: 'utf8',
       }).trim();
       if (javaHome && fs.existsSync(path.join(javaHome, 'bin', javaBinaryName))) {
-        return javaHome;
+        if (isMatchingJavaHome(javaHome, requiredVersion, javaBinaryName)) return javaHome;
       }
     } catch {
       // Not registered with java_home, try manual locations
@@ -83,7 +112,7 @@ function resolveJavaHome() {
         const candidates = [path.join(dir, entry, 'Contents', 'Home'), path.join(dir, entry)];
         for (const candidate of candidates) {
           if (fs.existsSync(path.join(candidate, 'bin', javaBinaryName))) {
-            return candidate;
+            if (isMatchingJavaHome(candidate, requiredVersion, javaBinaryName)) return candidate;
           }
         }
       }
@@ -92,19 +121,20 @@ function resolveJavaHome() {
     }
   }
 
-  // 3. Fall back to JAVA_HOME env var if it matches the required version
-  if (process.env.JAVA_HOME) {
-    try {
-      const javaBin = path.join(process.env.JAVA_HOME, 'bin', javaBinaryName);
-      const versionOutput = execSync(`"${javaBin}" -version 2>&1`, {
-        encoding: 'utf8',
-      });
-      if (versionOutput.includes(`"${requiredVersion}.`)) {
-        return process.env.JAVA_HOME;
-      }
-    } catch {
-      // JAVA_HOME doesn't match
+  if (process.platform === 'darwin') {
+    const homebrewCandidates = [
+      `/opt/homebrew/opt/openjdk@${requiredVersion}/libexec/openjdk.jdk/Contents/Home`,
+      `/usr/local/opt/openjdk@${requiredVersion}/libexec/openjdk.jdk/Contents/Home`,
+    ];
+    for (const candidate of homebrewCandidates) {
+      if (isMatchingJavaHome(candidate, requiredVersion, javaBinaryName)) return candidate;
     }
+  }
+
+  if (process.env.JAVA_HOME) {
+    console.warn(
+      `[resolve-java] Ignoring JAVA_HOME ${process.env.JAVA_HOME}; it is not JDK ${requiredVersion}.`
+    );
   }
 
   return null;
