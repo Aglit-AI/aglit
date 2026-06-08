@@ -2,7 +2,7 @@ import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { Battery, ChevronDown, Cpu, HardDrive, MemoryStick, MonitorSmartphone } from 'lucide-react';
+import { ChevronDown, Cpu, HardDrive, MemoryStick, MonitorSmartphone } from 'lucide-react';
 
 export interface RemoteHeaderDeviceOption {
   deviceId: string;
@@ -143,16 +143,6 @@ const formatDeviceHardwareLine = (device: RemoteHeaderDeviceOption): string | nu
   }
   if (typeof device.specs?.cpuCores === 'number' && device.specs.cpuCores > 0) {
     parts.push(`${device.specs.cpuCores} CPU cores`);
-  }
-  if (device.specs?.battery) {
-    if (
-      device.specs.battery.available === true &&
-      typeof device.specs.battery.percentage === 'number'
-    ) {
-      parts.push(`${Math.round(device.specs.battery.percentage)}% battery`);
-    } else if (device.specs.battery.available === false) {
-      parts.push('No battery');
-    }
   }
   return parts.length > 0 ? parts.join(' • ') : null;
 };
@@ -309,10 +299,10 @@ export function RemoteDeviceSelector({
           className={`h-[18px] w-[18px] shrink-0 ${getDeviceIconClasses(selectedDevice)}`}
         />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[10px] font-semibold uppercase tracking-[0.16em] text-sky-400">
+          <span className="block truncate text-[9px] font-semibold uppercase tracking-[0.12em] text-sky-400">
             Computer
           </span>
-          <span className="block truncate text-[11px] font-semibold leading-[1.2] text-slate-100">
+          <span className="block truncate text-[10px] font-semibold leading-[1.2] text-slate-100">
             {toDeviceLabel(selectedDevice)}
           </span>
         </span>
@@ -325,7 +315,7 @@ export function RemoteDeviceSelector({
       </button>
 
       {isOpen && !isSingleton ? (
-        <div className="absolute right-0 top-[calc(100%+0.6rem)] z-[1000] flex max-h-[min(28rem,calc(100vh-7rem))] w-[19rem] max-w-[min(19rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-[20px] border border-slate-600/30 bg-slate-950/82 p-2 shadow-[0_30px_80px_-28px_rgba(2,6,23,0.88),inset_0_1px_0_rgba(148,163,184,0.08)] backdrop-blur-[24px]">
+        <div className="absolute right-0 top-[calc(100%+0.6rem)] z-[1000] flex max-h-[min(28rem,calc(100vh-7rem))] w-[23rem] max-w-[min(23rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-[20px] border border-slate-600/30 bg-slate-950/82 p-2 shadow-[0_30px_80px_-28px_rgba(2,6,23,0.88),inset_0_1px_0_rgba(148,163,184,0.08)] backdrop-blur-[24px]">
           <div className="relative px-2 pb-2 pt-1">
             <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400/70">
               Computers
@@ -364,19 +354,19 @@ export function RemoteDeviceSelector({
                           />
                         </span>
                         <span className="min-w-0 flex-1">
-                          <span className="block truncate text-[10px] font-semibold uppercase tracking-[0.16em] text-sky-200/70">
+                          <span className="block truncate text-[9px] font-semibold uppercase tracking-[0.12em] text-sky-200/70">
                             Computer
                           </span>
-                          <span className="block truncate text-[13px] font-semibold text-slate-50">
+                          <span className="block truncate text-[12px] font-semibold text-slate-50">
                             {toDeviceLabel(device)}
                           </span>
                           {formatDeviceSpecsLine(device) ? (
-                            <span className="block truncate text-[11px] text-slate-200/80">
+                            <span className="block truncate text-[10px] text-slate-200/80">
                               {formatDeviceSpecsLine(device)}
                             </span>
                           ) : null}
                           {formatDeviceHardwareLine(device) ? (
-                            <span className="mt-0.5 flex items-center gap-3 text-[11px] text-slate-300/72">
+                            <span className="mt-0.5 flex items-center gap-2 text-[10px] text-slate-300/72">
                               {typeof device.specs?.memoryGb === 'number' ? (
                                 <span className="inline-flex min-w-0 items-center gap-1 truncate">
                                   <MemoryStick size={12} className="shrink-0 text-sky-300/80" />
@@ -393,19 +383,6 @@ export function RemoteDeviceSelector({
                                 <span className="inline-flex min-w-0 items-center gap-1 truncate">
                                   <Cpu size={12} className="shrink-0 text-sky-300/80" />
                                   <span className="truncate">{device.specs.cpuCores} cores</span>
-                                </span>
-                              ) : null}
-                              {device.specs?.battery ? (
-                                <span className="inline-flex min-w-0 items-center gap-1 truncate">
-                                  <Battery size={12} className="shrink-0 text-sky-300/80" />
-                                  <span className="truncate">
-                                    {device.specs.battery.available === true &&
-                                    typeof device.specs.battery.percentage === 'number'
-                                      ? `${Math.round(device.specs.battery.percentage)}%`
-                                      : device.specs.battery.available === false
-                                        ? 'No battery'
-                                        : 'Battery'}
-                                  </span>
                                 </span>
                               ) : null}
                             </span>
