@@ -34,6 +34,31 @@ function lowerDeployProcessPriority() {
 
 lowerDeployProcessPriority();
 
+function shouldLowerDeployCommandPriority() {
+  return process.env.AGLIT_DEPLOY_KEEP_PRIORITY !== '1' && process.platform !== 'win32';
+}
+
+function shellQuote(value) {
+  return `'${String(value).replace(/'/g, `'\\''`)}'`;
+}
+
+function lowerPriorityCommand(command) {
+  if (!shouldLowerDeployCommandPriority()) {
+    return command;
+  }
+  return `nice -n 10 sh -c ${shellQuote(command)}`;
+}
+
+function deployCommandEnv(env = process.env) {
+  if (process.env.AGLIT_DEPLOY_KEEP_PRIORITY === '1') {
+    return env;
+  }
+  return {
+    ...env,
+    NX_DAEMON: env.NX_DAEMON || 'false',
+  };
+}
+
 // Configuration
 const DEFAULT_RELEASE_REPOS = {
   darwin: 'Aglit-AI/desktop-app-release-mac',
@@ -1472,11 +1497,11 @@ function ensureDesktopUpdateReposPrivate(version) {
 function tryRun(command, options = {}) {
   log(`Running (optional): ${command}`);
   try {
-    const result = execSync(command, {
+    const result = execSync(lowerPriorityCommand(command), {
       stdio: options.stdio || 'pipe',
       cwd: options.cwd || process.cwd(),
       encoding: 'utf8',
-      env: options.env || process.env,
+      env: deployCommandEnv(options.env || process.env),
       maxBuffer: 50 * 1024 * 1024,
     });
     if (result) {
@@ -1665,11 +1690,11 @@ function warn(message) {
 function run(command, options = {}) {
   log(`Running: ${command}`);
   try {
-    const result = execSync(command, {
+    const result = execSync(lowerPriorityCommand(command), {
       stdio: options.stdio || 'pipe',
       cwd: options.cwd || process.cwd(),
       encoding: 'utf8',
-      env: options.env || process.env,
+      env: deployCommandEnv(options.env || process.env),
       maxBuffer: 50 * 1024 * 1024,
     });
     if (result) {
@@ -1728,10 +1753,10 @@ function resolveAsyncCommandTimeoutMs(options = {}) {
 function runAsync(command, options = {}) {
   log(`Running: ${command}`);
   return new Promise((resolve, reject) => {
-    const child = spawn(command, {
+    const child = spawn(lowerPriorityCommand(command), {
       shell: true,
       cwd: options.cwd || process.cwd(),
-      env: options.env || process.env,
+      env: deployCommandEnv(options.env || process.env),
       stdio: ['ignore', 'pipe', 'pipe'],
     });
 

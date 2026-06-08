@@ -2503,7 +2503,13 @@ launch_agent_ready() {{
 prioritize_managed_app() {{
   pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI" | while IFS= read -r app_pid; do
     [ -n "$app_pid" ] || continue
-    renice -n -5 -p "$app_pid" >/dev/null 2>&1 || true
+    if command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then
+      sudo -n renice -n -5 -p "$app_pid" >/dev/null 2>&1 ||
+        echo "Unable to elevate Aglit AI priority for pid $app_pid" >&2
+    else
+      renice -n -5 -p "$app_pid" >/dev/null 2>&1 ||
+        echo "Unable to elevate Aglit AI priority for pid $app_pid; sudo is unavailable" >&2
+    fi
   done
 }}
 for attempt in 1 2 3 4 5 6 7 8 9 10; do
@@ -2640,7 +2646,13 @@ if [ -d {q(target_app)} ]; then
   fi
   pgrep -f {q(target_app + '/Contents/MacOS/Aglit AI')} | while IFS= read -r app_pid; do
     [ -n "$app_pid" ] || continue
-    renice -n -5 -p "$app_pid" >/dev/null 2>&1 || true
+    if command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then
+      sudo -n renice -n -5 -p "$app_pid" >/dev/null 2>&1 ||
+        echo "Unable to elevate Aglit AI priority for pid $app_pid" >&2
+    else
+      renice -n -5 -p "$app_pid" >/dev/null 2>&1 ||
+        echo "Unable to elevate Aglit AI priority for pid $app_pid; sudo is unavailable" >&2
+    fi
   done
 fi
 '''
@@ -4642,7 +4654,13 @@ launch_agent_ready() {{
 prioritize_managed_app() {{
   pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI" | while IFS= read -r app_pid; do
     [ -n "$app_pid" ] || continue
-    renice -n -5 -p "$app_pid" >/dev/null 2>&1 || true
+    if command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then
+      sudo -n renice -n -5 -p "$app_pid" >/dev/null 2>&1 ||
+        echo "Unable to elevate Aglit AI priority for pid $app_pid" >&2
+    else
+      renice -n -5 -p "$app_pid" >/dev/null 2>&1 ||
+        echo "Unable to elevate Aglit AI priority for pid $app_pid; sudo is unavailable" >&2
+    fi
   done
 }}
 for attempt in 1 2 3 4 5 6 7 8 9 10; do
@@ -4779,7 +4797,13 @@ if [ -d {q(target_app)} ]; then
   fi
   pgrep -f {q(target_app + '/Contents/MacOS/Aglit AI')} | while IFS= read -r app_pid; do
     [ -n "$app_pid" ] || continue
-    renice -n -5 -p "$app_pid" >/dev/null 2>&1 || true
+    if command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then
+      sudo -n renice -n -5 -p "$app_pid" >/dev/null 2>&1 ||
+        echo "Unable to elevate Aglit AI priority for pid $app_pid" >&2
+    else
+      renice -n -5 -p "$app_pid" >/dev/null 2>&1 ||
+        echo "Unable to elevate Aglit AI priority for pid $app_pid; sudo is unavailable" >&2
+    fi
   done
 fi
 '''

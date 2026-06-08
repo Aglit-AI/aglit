@@ -2510,7 +2510,7 @@ export class RuntimeGenerationSupervisor {
         await this.pinActiveDrainSessionsToGeneration(generation);
         continue;
       }
-      if (!force && drainingFor < DRAIN_IDLE_TTL_MS) {
+      if (!force && !drainStatus && drainingFor < DRAIN_IDLE_TTL_MS) {
         continue;
       }
       const child = this.children.get(generation.id);
