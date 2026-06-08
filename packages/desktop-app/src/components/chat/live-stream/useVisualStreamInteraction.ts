@@ -158,15 +158,8 @@ const logDirectInputDispatch = (
 // Helper: Determine stream type from appId
 // ============================================================================
 
-export function getVisualStreamType(
-  appId: string,
-  explicitType?: string | null
-): VisualStreamType {
-  if (
-    explicitType === 'desktop' ||
-    explicitType === 'browser' ||
-    explicitType === 'app'
-  ) {
+export function getVisualStreamType(appId: string, explicitType?: string | null): VisualStreamType {
+  if (explicitType === 'desktop' || explicitType === 'browser' || explicitType === 'app') {
     return explicitType;
   }
 
@@ -294,9 +287,17 @@ export function useVisualStreamInteraction({
         return false;
       }
       const enrichedPayload = buildDirectInputPayload(payload);
-      return transport === 'reliable'
-        ? directInputTransport.sendReliable(enrichedPayload)
-        : directInputTransport.sendVolatile(enrichedPayload);
+      try {
+        return transport === 'reliable'
+          ? directInputTransport.sendReliable(enrichedPayload)
+          : directInputTransport.sendVolatile(enrichedPayload);
+      } catch (error) {
+        console.warn('[VisualStreamInteraction] WebRTC direct input send failed', {
+          transport,
+          error,
+        });
+        return false;
+      }
     },
     [buildDirectInputPayload, directInputTransport]
   );
@@ -393,12 +394,7 @@ export function useVisualStreamInteraction({
   );
 
   const mouseDown = useCallback(
-    async ({
-      x,
-      y,
-      clickType = 'left',
-      coordinateSystem,
-    }: Omit<ClickParams, 'reason'>) => {
+    async ({ x, y, clickType = 'left', coordinateSystem }: Omit<ClickParams, 'reason'>) => {
       if (!isReady) {
         console.warn('[VisualStreamInteraction] Not ready for interactions');
         return;
@@ -406,8 +402,7 @@ export function useVisualStreamInteraction({
       const normalizedX = Math.round(x);
       const normalizedY = Math.round(y);
       const resolvedCoordinateSystem =
-        coordinateSystem ??
-        (effectiveDirectInputStreamType === 'browser' ? 'viewport' : 'window');
+        coordinateSystem ?? (effectiveDirectInputStreamType === 'browser' ? 'viewport' : 'window');
       if (
         sendDirectInput('reliable', {
           type: 'mouseDown',
@@ -443,12 +438,7 @@ export function useVisualStreamInteraction({
   );
 
   const mouseUp = useCallback(
-    async ({
-      x,
-      y,
-      clickType = 'left',
-      coordinateSystem,
-    }: Omit<ClickParams, 'reason'>) => {
+    async ({ x, y, clickType = 'left', coordinateSystem }: Omit<ClickParams, 'reason'>) => {
       if (!isReady) {
         console.warn('[VisualStreamInteraction] Not ready for interactions');
         return;
@@ -456,8 +446,7 @@ export function useVisualStreamInteraction({
       const normalizedX = Math.round(x);
       const normalizedY = Math.round(y);
       const resolvedCoordinateSystem =
-        coordinateSystem ??
-        (effectiveDirectInputStreamType === 'browser' ? 'viewport' : 'window');
+        coordinateSystem ?? (effectiveDirectInputStreamType === 'browser' ? 'viewport' : 'window');
       if (
         sendDirectInput('reliable', {
           type: 'mouseUp',
@@ -493,12 +482,7 @@ export function useVisualStreamInteraction({
   );
 
   const mouseDrag = useCallback(
-    async ({
-      x,
-      y,
-      clickType = 'left',
-      coordinateSystem,
-    }: Omit<ClickParams, 'reason'>) => {
+    async ({ x, y, clickType = 'left', coordinateSystem }: Omit<ClickParams, 'reason'>) => {
       if (!isReady) {
         console.warn('[VisualStreamInteraction] Not ready for interactions');
         return;
@@ -506,8 +490,7 @@ export function useVisualStreamInteraction({
       const normalizedX = Math.round(x);
       const normalizedY = Math.round(y);
       const resolvedCoordinateSystem =
-        coordinateSystem ??
-        (effectiveDirectInputStreamType === 'browser' ? 'viewport' : 'window');
+        coordinateSystem ?? (effectiveDirectInputStreamType === 'browser' ? 'viewport' : 'window');
       if (
         sendDirectInput('volatile', {
           type: 'mouseDrag',
@@ -600,15 +583,7 @@ export function useVisualStreamInteraction({
 
   // Scroll handler using p1_desktop tool
   const scroll = useCallback(
-    async ({
-      direction,
-      deltaX,
-      deltaY,
-      amount = 100,
-      x,
-      y,
-      coordinateSystem,
-    }: ScrollParams) => {
+    async ({ direction, deltaX, deltaY, amount = 100, x, y, coordinateSystem }: ScrollParams) => {
       if (!isReady) {
         console.warn('[VisualStreamInteraction] Not ready for interactions');
         return;
@@ -629,8 +604,7 @@ export function useVisualStreamInteraction({
 
       const scrollAmount = Math.min(Math.abs(deltaY ?? deltaX ?? amount), 1000);
       const resolvedCoordinateSystem =
-        coordinateSystem ??
-        (effectiveDirectInputStreamType === 'browser' ? 'viewport' : 'window');
+        coordinateSystem ?? (effectiveDirectInputStreamType === 'browser' ? 'viewport' : 'window');
 
       if (
         sendDirectInput('volatile', {
