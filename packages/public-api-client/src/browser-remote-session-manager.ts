@@ -183,6 +183,16 @@ export function readPublicApiSecurityBootstrapPayload(
   };
 }
 
+const hasRequiredAuthenticatedBootstrapMaterial = (
+  bootstrap: PublicApiSecurityBootstrapResult
+): boolean =>
+  Boolean(
+    bootstrap.sessionToken &&
+    bootstrap.sessionId &&
+    bootstrap.authenticatedEmail &&
+    bootstrap.serverEncryptionPublicKey
+  );
+
 export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindings) {
   let authenticateAndCommitInflight: Promise<PublicApiSecurityAuthenticationResult | null> | null =
     null;
@@ -286,7 +296,12 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
         bootstrap.authenticatedEmail
       );
       const serverEncryptionPublicKey = bootstrap.serverEncryptionPublicKey;
-      if (!authenticatedEmail || !serverEncryptionPublicKey) {
+      if (
+        !bootstrap.sessionToken ||
+        !bootstrap.sessionId ||
+        !authenticatedEmail ||
+        !serverEncryptionPublicKey
+      ) {
         throw new Error('Remote session bootstrap is missing authenticated key material.');
       }
 
@@ -355,6 +370,20 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
         encryptionKeyAlgorithm: 'ECDH-P256',
       });
       if (!payload || (payload as { authenticated?: unknown }).authenticated !== true) {
+        return null;
+      }
+
+      const requestedBootstrap = readPublicApiSecurityBootstrapPayload(payload);
+      if (!hasRequiredAuthenticatedBootstrapMaterial(requestedBootstrap)) {
+        console.warn(
+          `${options.logPrefix} Ignoring authenticated remote session response without bootstrap material`,
+          {
+            hasSessionToken: Boolean(requestedBootstrap.sessionToken),
+            hasSessionId: Boolean(requestedBootstrap.sessionId),
+            hasAuthenticatedEmail: Boolean(requestedBootstrap.authenticatedEmail),
+            hasServerEncryptionPublicKey: Boolean(requestedBootstrap.serverEncryptionPublicKey),
+          }
+        );
         return null;
       }
 

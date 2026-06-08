@@ -182,6 +182,27 @@ const isWorkspaceBootstrapFallbackPayload = (
   payload: RemoteSurfaceAuthPayload | null | undefined
 ): boolean => payload?.fallback === 'workspace_bootstrap';
 
+const isTunnelUnreachablePayload = (
+  payload: RemoteSurfaceAuthPayload | null | undefined
+): boolean => {
+  const error = readTrimmedString(payload?.error)?.toLowerCase();
+  const reason = readTrimmedString(payload?.reason)?.toLowerCase();
+  return error === 'tunnel_unreachable' || reason === 'tunnel_unreachable';
+};
+
+const isSelectedDeviceUnavailableError = (value: string | null | undefined): boolean => {
+  const normalized = readTrimmedString(value)?.toLowerCase();
+  if (!normalized) {
+    return false;
+  }
+  return (
+    normalized.includes('selected desktop device is offline') ||
+    normalized.includes('offline or unreachable') ||
+    normalized.includes('tunnel_unreachable') ||
+    normalized.includes('tunnel not ready')
+  );
+};
+
 const firstMeaningfulLabel = (...values: Array<string | null | undefined>): string | null => {
   for (const value of values) {
     if (typeof value !== 'string') {
@@ -1312,6 +1333,60 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       return 'no-workspaces';
     };
 
+    const refreshRemoteDevicesForSelector = async (
+      preferredDeviceId: string | null | undefined
+    ): Promise<RemoteHeaderDeviceOption[]> => {
+      try {
+        const devicesResponse = await loadRemoteUserDeviceList(publicApiClient);
+        const userDevices = normalizeRemoteHeaderDevicesFromUserDeviceList(devicesResponse);
+        if (userDevices.length === 0) {
+          return [];
+        }
+        setRemoteHeaderDevices(userDevices);
+        const preferred = readTrimmedString(preferredDeviceId);
+        setRemoteHeaderSelectedDeviceId(current => {
+          const currentId = readTrimmedString(current);
+          if (currentId && userDevices.some(device => device.deviceId === currentId)) {
+            return currentId;
+          }
+          if (preferred && userDevices.some(device => device.deviceId === preferred)) {
+            return preferred;
+          }
+          return userDevices[0]?.deviceId ?? current;
+        });
+        await refreshRemoteUserDeviceNames().catch(() => undefined);
+        return userDevices;
+      } catch (error) {
+        console.warn('[RemoteSurface] Failed to refresh devices for selector fallback:', error);
+        return [];
+      }
+    };
+
+    const renderShellForUnavailableSelectedDevice = async (
+      payload: RemoteSurfaceAuthPayload | null | undefined,
+      preferredDeviceId: string | null | undefined
+    ): Promise<void> => {
+      const refreshedDevices = await refreshRemoteDevicesForSelector(preferredDeviceId);
+      rootPublicDevicesAuthMissingRef.current = false;
+      lastAuthenticatedScopeRef.current = {
+        workspaceId: workspaceReferenceId ?? null,
+        deviceId: readTrimmedString(preferredDeviceId) ?? effectiveDeviceId ?? null,
+      };
+      setAuthenticatedAccountLabel(null);
+      setAuthenticatedAccountSecondaryLabel(null);
+      setAuthenticatedAccountUsesUserOauth(false);
+      setIsAuthenticated(true);
+      setRemoteRuntimeAuthReady(false);
+      setShowLoginDialog(false);
+      setShowTwoFactorPage(false);
+      setError(
+        readTrimmedString(payload?.message) ??
+          (refreshedDevices.length > 0
+            ? 'The selected desktop device is offline or unreachable right now.'
+            : 'Unable to reach the selected desktop device.')
+      );
+    };
+
     const showUnauthenticatedRemoteLogin = (message: string | null = null) => {
       setIsInitializing(false);
       setAuthenticatedAccountLabel(null);
@@ -1811,7 +1886,50 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         const finalRemoteSessionId = bootstrap.sessionId ?? getRemoteSessionId();
         const finalRemoteSessionToken = bootstrap.sessionToken ?? getRemoteSessionToken();
         if (!finalRemoteSessionId || !finalRemoteSessionToken) {
-          throw new Error('Remote session bootstrap missing after authentication.');
+          const tunnelUnreachable = isTunnelUnreachablePayload(payload);
+          if (tunnelUnreachable) {
+            await renderShellForUnavailableSelectedDevice(
+              payload,
+              payloadDeviceId || effectiveDeviceId || null
+            );
+            return;
+          }
+          const reason =
+            readTrimmedString(payload?.reason) ??
+            readTrimmedString(payload?.error) ??
+            'no_encryption_key';
+          const requiresEmail = payload?.requiresEmail === true;
+          const requiresTwoFactor =
+            !tunnelUnreachable &&
+            (payload?.requiresTwoFactor === true || isRemoteSessionSetupRequiredReason(reason));
+          console.warn(
+            '[RemoteSurface] Authenticated response missing runtime bootstrap material',
+            {
+              reason,
+              requiresEmail,
+              requiresTwoFactor,
+              hasSessionId: Boolean(finalRemoteSessionId),
+              hasSessionToken: Boolean(finalRemoteSessionToken),
+            }
+          );
+          logHydrationPhase('missing-runtime-bootstrap-material', {
+            reason,
+            requiresEmail,
+            requiresTwoFactor,
+            hasSessionId: Boolean(finalRemoteSessionId),
+            hasSessionToken: Boolean(finalRemoteSessionToken),
+          });
+          lastAuthenticatedScopeRef.current = null;
+          clearStaleRemoteWorkspaceSessionState();
+          setAuthenticatedAccountLabel(null);
+          setAuthenticatedAccountSecondaryLabel(null);
+          setAuthenticatedAccountUsesUserOauth(false);
+          setIsAuthenticated(false);
+          setRemoteRuntimeAuthReady(false);
+          setError(tunnelUnreachable ? readTrimmedString(payload?.message) : null);
+          setShowLoginDialog(canPromptForRemoteLogin && requiresEmail);
+          setShowTwoFactorPage(canPromptForRemoteLogin && requiresTwoFactor && !requiresEmail);
+          return;
         }
 
         const initialAccountState = buildRemoteAuthenticatedAccountState({
@@ -1923,6 +2041,14 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         return;
       }
 
+      if (status === 502 || isTunnelUnreachablePayload(payload)) {
+        await renderShellForUnavailableSelectedDevice(
+          payload,
+          payloadDeviceId || effectiveDeviceId || null
+        );
+        return;
+      }
+
       lastAuthenticatedScopeRef.current = null;
       setAuthenticatedAccountLabel(null);
       setAuthenticatedAccountSecondaryLabel(null);
@@ -2025,6 +2151,14 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       (getRemoteSessionToken() && getRemoteSessionId()) ||
       canOptimisticallyRenderMobileRemoteApp)
   );
+  const canRenderShellForSelectedDeviceError = Boolean(
+    isSelectedDeviceUnavailableError(error) &&
+    (workspaceReferenceId || isCanonicalDeviceSurface) &&
+    (effectiveRemoteHeaderDevices.length > 0 ||
+      effectiveRemoteHeaderSelectedDeviceId ||
+      routeDeviceId ||
+      deviceId)
+  );
   const remoteViewRequiresWorkspace =
     routeView === 'new-chat' || routeView === 'home' || routeView === 'chat';
   const requiresWorkspaceBootstrap =
@@ -2035,13 +2169,14 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     ? 'needs_2fa'
     : showLoginDialog
       ? 'needs_email'
-      : error
+      : error && !canRenderShellForSelectedDeviceError
         ? 'error'
         : requiresWorkspaceBootstrap
           ? 'booting'
           : isAuthenticated ||
               canOptimisticallyRenderMobileRemoteApp ||
-              hasOptimisticRemoteShellContext
+              hasOptimisticRemoteShellContext ||
+              canRenderShellForSelectedDeviceError
             ? 'authenticated'
             : isInitializing
               ? 'booting'
@@ -2319,7 +2454,8 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       remoteAuthenticated:
         isAuthenticated ||
         canOptimisticallyRenderMobileRemoteApp ||
-        hasOptimisticRemoteShellContext,
+        hasOptimisticRemoteShellContext ||
+        canRenderShellForSelectedDeviceError,
       remoteAuthResolved: status === 'authenticated',
       remoteRuntimeAuthReady:
         remoteRuntimeAuthReady || (canOptimisticallyRenderMobileRemoteApp && !isInitializing),
@@ -2343,6 +2479,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     authenticatedAccountLabel,
     authenticatedAccountSecondaryLabel,
     canOptimisticallyRenderMobileRemoteApp,
+    canRenderShellForSelectedDeviceError,
     effectiveRemoteHeaderDevices,
     effectiveRemoteHeaderSelectedDeviceId,
     error,
@@ -2371,7 +2508,10 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     showShell: true,
     initialView,
     remoteAuthenticated:
-      isAuthenticated || canOptimisticallyRenderMobileRemoteApp || hasOptimisticRemoteShellContext,
+      isAuthenticated ||
+      canOptimisticallyRenderMobileRemoteApp ||
+      hasOptimisticRemoteShellContext ||
+      canRenderShellForSelectedDeviceError,
     remoteAuthResolved: status === 'authenticated',
     remoteRuntimeAuthReady:
       remoteRuntimeAuthReady || (canOptimisticallyRenderMobileRemoteApp && !isInitializing),

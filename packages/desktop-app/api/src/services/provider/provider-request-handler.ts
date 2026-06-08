@@ -65,6 +65,7 @@ import {
   updateSessionPrewarmState,
 } from '../chat/chat-history-service';
 import { writeSessionConfigFile } from '../chat/session-config-utils';
+import { resolveSessionPath } from '../chat/session-path-resolver';
 import {
   appendSessionTimelineEntry,
   hasSessionTimelineEntries,
@@ -602,9 +603,8 @@ export const resolveAglitPublicModelProxyAccessToken = async (
   diagnostics.unavailableReasons.push('missing_aglit_public_api_access_token_env');
 
   try {
-    const desktopOAuthToken = await UserOAuthRouter.getAccessTokenAndRefreshIfExpired(
-      storageManager
-    );
+    const desktopOAuthToken =
+      await UserOAuthRouter.getAccessTokenAndRefreshIfExpired(storageManager);
     if (desktopOAuthToken) {
       diagnostics.hasDesktopOAuthToken = true;
       return { token: desktopOAuthToken, source: 'desktop-oauth', diagnostics };
@@ -1487,10 +1487,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     try {
       const agentConfig = await agentManagementService.getAgent(agentId).catch(() => null);
 
-      const sessionPath = storageManager.getFullFilePath(
-        ['agents', agentId, 'sessions', sessionId],
-        { ensureParent: false }
-      );
+      const sessionPath = resolveSessionPath(storageManager, { sessionId });
       const sessionConfigPath = path.join(sessionPath, 'session-config.json');
       let sessionConfigProvider: Provider | undefined;
       let sessionPersistedProvider: Provider | undefined;
@@ -1874,10 +1871,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           `3) If the task is multi-step, call p1_todo action:"add" to create a plan.\n` +
           `4) The FINAL tool call for each handled user message MUST usually be p1_system respond_to_user (ALL providers: Codex, Claude, Gemini, Qwen). The exception is when you are intentionally entering an awaiting-user-input state via p1_system wait_for_message or request_clarification. Use p1_system request_clarification only when unresolved todos remain and you need to actively ask a new question.\n\n` +
           `[USER MESSAGE] ${userQuery}`;
-        const sessionPath = storageManager.getFullFilePath(
-          ['agents', agentId, 'sessions', targetSessionId],
-          { ensureParent: false }
-        );
+        const sessionPath = resolveSessionPath(storageManager, { sessionId: targetSessionId });
         const configPath = path.join(sessionPath, 'session-config.json');
         let awaitingOnDisk = false;
         try {
@@ -2059,10 +2053,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         }
 
         try {
-          const sessionPath = storageManager.getFullFilePath(
-            ['agents', agentId, 'sessions', targetSessionId],
-            { ensureParent: false }
-          );
+          const sessionPath = resolveSessionPath(storageManager, { sessionId: targetSessionId });
           await updateSessionPrewarmState(sessionPath, {
             hiddenUntilUserMessage: false,
             awaitingUserMessage: false,
@@ -2213,9 +2204,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         };
         if (trimmedQuery.length > 0) {
           if (typeof maybeAgentService.resolvePendingApprovalFromUserMessage === 'function') {
-            let resolution:
-              | Awaited<ReturnType<NonNullable<typeof maybeAgentService.resolvePendingApprovalFromUserMessage>>>
-              | null = null;
+            let resolution: Awaited<
+              ReturnType<
+                NonNullable<typeof maybeAgentService.resolvePendingApprovalFromUserMessage>
+              >
+            > | null = null;
             try {
               resolution = await maybeAgentService.resolvePendingApprovalFromUserMessage({
                 sessionId,
@@ -2403,10 +2396,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           const resumeResult = resumePausedSession(sessionId, trimmedQuery);
           if (resumeResult.resumed) {
             try {
-              const sessionPath = storageManager.getFullFilePath(
-                ['agents', agentId, 'sessions', sessionId],
-                { ensureParent: false }
-              );
+              const sessionPath = resolveSessionPath(storageManager, { sessionId });
               await updateSessionPrewarmState(sessionPath, {
                 hiddenUntilUserMessage: false,
                 awaitingUserMessage: false,
@@ -3184,12 +3174,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
       // Read session-config.json to check for explicit provider override (set by ChatTool)
       // This must happen before provider determination so session-level overrides take precedence
-      const sessionPath = storageManager.getFullFilePath([
-        'agents',
-        agentId,
-        'sessions',
-        actualSessionId,
-      ]);
+      const sessionPath = resolveSessionPath(storageManager, { sessionId: actualSessionId });
       appendSessionProviderDebugLog(sessionPath, 'provider_request_token', {
         agentId,
         sessionId: actualSessionId,
@@ -3515,7 +3500,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           availableProviders,
           providerPlanPriority,
           publicModelProxyAvailable: Boolean(aglitPublicModelProxyToken),
-          publicModelProxyOnly: isRemoteAccessProviderRequest && Boolean(aglitPublicModelProxyToken),
+          publicModelProxyOnly:
+            isRemoteAccessProviderRequest && Boolean(aglitPublicModelProxyToken),
         });
 
         if (aglitRouteCandidates.length === 0) {

@@ -147,6 +147,8 @@ function generateStreamId(): string {
 
 export type SSEConnectionState = 'disconnected' | 'connecting' | 'connected' | 'reconnecting';
 
+const TRANSIENT_TUNNEL_RECONNECT_DELAYS_MS = [1500, 4000, 8000, 15000];
+
 /**
  * SSESubscriptionManager maintains a single SSE connection to the backend
  * and provides the latest active sessions data to React hooks.
@@ -288,7 +290,25 @@ class SSESubscriptionManager {
     return '';
   }
 
+  private isTransientTunnelStreamFailure(error: unknown): boolean {
+    if (runtimeAPI.isTransientRemoteTunnelError(error)) {
+      return true;
+    }
+    const message = this.getErrorMessage(error).trim().toLowerCase();
+    return (
+      message.includes('tunnel_unreachable') ||
+      message.includes('bad gateway') ||
+      message.includes('gateway timeout') ||
+      message.includes('active sessions stream: 502') ||
+      message.includes('active sessions stream: 503') ||
+      message.includes('active sessions stream: 504')
+    );
+  }
+
   private isTransientStreamLoadFailure(error: unknown): boolean {
+    if (this.isTransientTunnelStreamFailure(error)) {
+      return true;
+    }
     const message = this.getErrorMessage(error).trim().toLowerCase();
     if (!message) {
       return true;
@@ -796,19 +816,32 @@ class SSESubscriptionManager {
         });
 
         if (!response.ok) {
-          if (response.status === 401 || response.status === 403) {
-            let reason: string | undefined;
-            try {
-              const body = await response.json();
-              if (body && typeof body === 'object') {
-                reason = (body as any)?.reason;
+          let parsedBody: unknown = null;
+          let rawBody = '';
+          try {
+            rawBody = await response.text();
+            if (rawBody) {
+              try {
+                parsedBody = JSON.parse(rawBody);
+              } catch {
+                parsedBody = rawBody;
               }
-            } catch {
-              /* ignore parse errors */
             }
+          } catch {
+            /* ignore parse errors */
+          }
+
+          if (response.status === 401 || response.status === 403) {
+            const reason =
+              parsedBody && typeof parsedBody === 'object'
+                ? (parsedBody as { reason?: string })?.reason
+                : undefined;
             emitAuthFailure(reason);
           }
-          throw new Error(`Failed to connect to active sessions stream: ${response.status}`);
+          const error = new Error(`Failed to connect to active sessions stream: ${response.status}`);
+          (error as any).status = response.status;
+          (error as any).body = parsedBody ?? rawBody;
+          throw error;
         }
 
         // NOTE: We intentionally do NOT update the server encryption public key from SSE responses.
@@ -885,6 +918,7 @@ class SSESubscriptionManager {
           }
         }
       } catch (error) {
+        const transientTunnelFailure = this.isTransientTunnelStreamFailure(error);
         if (controller.signal.aborted) {
           debugLog('🔌 [SSEManager] Connection aborted');
         } else if (!this.isClientActive()) {
@@ -896,7 +930,7 @@ class SSESubscriptionManager {
         }
         this.isConnecting = false;
         if (this.isClientActive()) {
-          this.scheduleReconnect();
+          this.scheduleReconnect({ transientTunnel: transientTunnelFailure });
         } else {
           this.updateConnectionState('disconnected');
         }
@@ -1795,7 +1829,7 @@ class SSESubscriptionManager {
     this.retryAttempt = 0;
   }
 
-  private scheduleReconnect(): void {
+  private scheduleReconnect(options?: { transientTunnel?: boolean }): void {
     if (this.listeners.size === 0) {
       this.updateConnectionState('disconnected');
       return;
@@ -1810,14 +1844,21 @@ class SSESubscriptionManager {
       return;
     }
 
-    const delay = Math.min(
-      this.MAX_RETRY_DELAY_MS,
-      this.MIN_RETRY_DELAY_MS * Math.pow(2, this.retryAttempt)
-    );
+    const transientTunnelDelay =
+      TRANSIENT_TUNNEL_RECONNECT_DELAYS_MS[
+        Math.min(this.retryAttempt, TRANSIENT_TUNNEL_RECONNECT_DELAYS_MS.length - 1)
+      ];
+    const delay = options?.transientTunnel
+      ? transientTunnelDelay
+      : Math.min(this.MAX_RETRY_DELAY_MS, this.MIN_RETRY_DELAY_MS * Math.pow(2, this.retryAttempt));
     this.retryAttempt = Math.min(this.retryAttempt + 1, 6);
     this.updateConnectionState('reconnecting');
 
-    debugWarn(`⚠️ [SSEManager] Retrying connection in ${delay}ms`);
+    debugWarn(
+      options?.transientTunnel
+        ? `⚠️ [SSEManager] Retrying connection after tunnel failure in ${delay}ms`
+        : `⚠️ [SSEManager] Retrying connection in ${delay}ms`
+    );
 
     this.retryTimer = window.setTimeout(() => {
       this.retryTimer = null;

@@ -132,6 +132,9 @@ const forwardProxyResponse = async (
 
   const contentType = upstream.headers.get('content-type') ?? '';
   if (contentType.includes('text/event-stream')) {
+    if (typeof res.flushHeaders === 'function') {
+      res.flushHeaders();
+    }
     const reader = upstream.body?.getReader();
     if (!reader) {
       res.end();
@@ -861,9 +864,14 @@ const createSurfaceApiRouter = (): Router => {
   });
   router.get('/chats/active', async (req, res) => {
     const targetUrl = `${getMainServerUrl()}${req.url}`;
+    const controller = new AbortController();
+    req.on('close', () => {
+      controller.abort();
+    });
     const upstream = await fetch(targetUrl, {
       method: 'GET',
       headers: buildProxyHeaders(req),
+      signal: controller.signal,
     });
     await forwardProxyResponse(upstream, res);
   });
@@ -966,10 +974,10 @@ const createSurfaceApiRouter = (): Router => {
   router.get('/chats/:sessionId', async (req, res) => {
     const sessionId = req.params.sessionId?.trim();
     const agentId = getFirstQueryValue(req.query.agentId);
-    if (!sessionId || !agentId) {
+    if (!sessionId) {
       return res.status(400).json({
         success: false,
-        error: 'sessionId and agentId are required',
+        error: 'sessionId is required',
       });
     }
 

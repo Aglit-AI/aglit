@@ -267,25 +267,18 @@ export function createPublicApiRouter(
 
   /**
    * GET /public/chats/:sessionId?agentId=xxx
-   * Get full conversation details by session ID
+   * Get full conversation details by session ID.
    *
-   * Returns complete conversation with messages and tool executions
-   * Requires agentId as query parameter
+   * agentId is accepted only as an optional hint; sessions/{sessionId}/session-config.json
+   * is the canonical owner for restore.
    */
   const getPublicChatDetailsHandler = async (req: AuthenticatedRequest, res: Response) => {
     try {
       const { sessionId } = req.params;
-      const { agentId } = req.query;
-
-      if (!agentId || typeof agentId !== 'string') {
-        return res.status(400).json({
-          success: false,
-          error: 'agentId query parameter is required',
-        });
-      }
+      const agentId = typeof req.query.agentId === 'string' ? req.query.agentId.trim() : null;
 
       console.log(
-        `💬 [PublicAPI] Getting chat details for session: ${sessionId}, agent: ${agentId}, OAuth user: ${req.userEmail}`
+        `💬 [PublicAPI] Getting chat details for session: ${sessionId}, agent hint: ${agentId ?? 'none'}, OAuth user: ${req.userEmail}`
       );
 
       // Verify OAuth email matches the desktop app owner

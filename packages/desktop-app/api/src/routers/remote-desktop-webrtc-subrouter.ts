@@ -19,6 +19,7 @@ import {
   type WebRtcInputMessage,
   type WebRtcInputTarget,
 } from '../services/core/desktop/remote-desktop-webrtc-input-dispatch';
+import { RemoteDesktopHostService } from '../services/core/desktop/remote-desktop-host-service';
 import { emitRemoteDesktopWebRtcRequest } from '../services/core/desktop/remote-desktop-webrtc-request-bus';
 import { StreamStateRepository } from '../services/live-stream/stream-state-repository';
 import { RemoteSessionService } from '../services/remote/remote-session-service';
@@ -31,6 +32,7 @@ export interface RemoteDesktopWebRtcSubrouterOptions {
 }
 
 const getRemoteDesktopWebRtcService = () => container.resolve(RemoteDesktopWebRtcService);
+const getRemoteDesktopHostService = () => container.resolve(RemoteDesktopHostService);
 const getDesktopService = () => container.resolve(DesktopService);
 const getBrowserService = () => container.resolve(BrowserService);
 const getStreamStateRepository = () => container.resolve(StreamStateRepository);
@@ -401,6 +403,110 @@ export function addRemoteDesktopWebRtcRoutes(
     middleware.push(cryptoMiddleware);
   }
 
+  router.get(
+    '/chats/remote-desktop/webrtc/host',
+    ...middleware,
+    async (_req: RemoteAccessRequest, res: Response) => {
+      const webrtc = getRemoteDesktopWebRtcService();
+      return res.json(getRemoteDesktopHostService().getStatus(webrtc));
+    }
+  );
+
+  router.post(
+    '/chats/remote-desktop/webrtc/connect',
+    ...middleware,
+    async (req: RemoteAccessRequest, res: Response) => {
+      const startedAt = Date.now();
+      try {
+        if (!decryptRemoteAccessBodyIfNeeded(req, res, logPrefix)) {
+          return;
+        }
+        const requestedTarget = getRequestedTarget(req.body);
+        const hostContext = getRemoteDesktopHostService().resolveConnectContext({
+          agentId: toTrimmedString(req.body?.agentId),
+          sessionId: toTrimmedString(req.body?.sessionId),
+          chatSessionId: toTrimmedString(req.body?.chatSessionId),
+          streamId: deriveRequestedStreamId(req.body),
+          target: requestedTarget,
+        });
+        if (
+          hostContext.chatSessionId !== getRemoteDesktopHostService().getDefaultSessionId() &&
+          validateSessionOwner &&
+          !validateSessionOwner(req, res, hostContext.chatSessionId)
+        ) {
+          return;
+        }
+        const iceServers = await resolveRemoteDesktopWebRtcIceServersAsync(
+          readWorkerIceServersHeader(req)
+        );
+        const webrtc = getRemoteDesktopWebRtcService();
+        const session = webrtc.createSession(
+          hostContext.agentId,
+          hostContext.chatSessionId,
+          hostContext.streamId,
+          requestedTarget,
+          iceServers
+        );
+        const sessionIceServers = session.iceServers ?? getRemoteDesktopWebRtcIceServers();
+        emitEventToSession(hostContext.chatSessionId, {
+          type: 'remote_desktop_webrtc_request',
+          sessionId: hostContext.chatSessionId,
+          data: {
+            streamId: hostContext.streamId,
+            webrtcSessionId: session.sessionId,
+            chatSessionId: hostContext.chatSessionId,
+            agentId: hostContext.agentId,
+            iceServers: sessionIceServers,
+            ...(requestedTarget?.streamType ? { streamType: requestedTarget.streamType } : {}),
+            ...(requestedTarget?.appId ? { appId: requestedTarget.appId } : {}),
+            ...(requestedTarget?.appName ? { appName: requestedTarget.appName } : {}),
+            ...(requestedTarget?.windowId ? { windowId: requestedTarget.windowId } : {}),
+            ...(requestedTarget?.windowTitle ? { windowTitle: requestedTarget.windowTitle } : {}),
+            ...(requestedTarget?.displayId != null ? { displayId: requestedTarget.displayId } : {}),
+          },
+          timestamp: new Date().toISOString(),
+        });
+        emitRemoteDesktopWebRtcRequest({
+          agentId: hostContext.agentId,
+          streamId: hostContext.streamId,
+          webrtcSessionId: session.sessionId,
+          chatSessionId: hostContext.chatSessionId,
+          iceServers: sessionIceServers,
+          ...(requestedTarget?.streamType ? { streamType: requestedTarget.streamType } : {}),
+          ...(requestedTarget?.appId ? { appId: requestedTarget.appId } : {}),
+          ...(requestedTarget?.appName ? { appName: requestedTarget.appName } : {}),
+          ...(requestedTarget?.windowId ? { windowId: requestedTarget.windowId } : {}),
+          ...(requestedTarget?.windowTitle ? { windowTitle: requestedTarget.windowTitle } : {}),
+          ...(requestedTarget?.displayId != null ? { displayId: requestedTarget.displayId } : {}),
+        });
+        console.log(`📡 [${logPrefix}] Device WebRTC host connect:complete`, {
+          chatSessionId: hostContext.chatSessionId,
+          agentId: hostContext.agentId,
+          streamId: hostContext.streamId,
+          webrtcSessionId: session.sessionId,
+          elapsedMs: Date.now() - startedAt,
+        });
+        return res.json({
+          success: true,
+          sessionId: session.sessionId,
+          chatSessionId: session.chatSessionId,
+          agentId: session.agentId,
+          streamId: session.streamId,
+          target: session.target,
+          iceServers: sessionIceServers,
+          createdAt: session.createdAt,
+          host: getRemoteDesktopHostService().getStatus(webrtc),
+        });
+      } catch (error: any) {
+        console.error(`❌ [${logPrefix}] Failed to connect remote desktop WebRTC host:`, error);
+        return res.status(500).json({
+          success: false,
+          error: error?.message || 'Failed to connect remote desktop WebRTC host',
+        });
+      }
+    }
+  );
+
   router.post(
     '/chats/:sessionId/remote-desktop/webrtc/sessions',
     ...middleware,
@@ -411,18 +517,20 @@ export function addRemoteDesktopWebRtcRoutes(
           return;
         }
         const chatSessionId = req.params?.sessionId;
-        const requestAgentId = toTrimmedString(req.body?.agentId);
+        const requestedTarget = getRequestedTarget(req.body);
+        const hostContext = getRemoteDesktopHostService().resolveConnectContext({
+          agentId: toTrimmedString(req.body?.agentId),
+          sessionId: chatSessionId,
+          streamId: deriveRequestedStreamId(req.body),
+          target: requestedTarget,
+        });
+        const requestAgentId = hostContext.agentId;
         const streamId =
-          deriveRequestedStreamId(req.body) ||
-          (chatSessionId && requestAgentId
-            ? deriveRequestedStreamIdFromState(requestAgentId, chatSessionId)
-            : '');
+          hostContext.streamId ||
+          deriveRequestedStreamIdFromState(requestAgentId, hostContext.chatSessionId);
 
         if (!chatSessionId) {
           return res.status(400).json({ success: false, error: 'Session ID is required' });
-        }
-        if (!requestAgentId) {
-          return res.status(400).json({ success: false, error: 'agentId is required' });
         }
         if (validateSessionOwner && !validateSessionOwner(req, res, chatSessionId)) {
           return;
@@ -430,8 +538,6 @@ export function addRemoteDesktopWebRtcRoutes(
         if (!streamId) {
           return res.status(400).json({ success: false, error: 'streamId is required' });
         }
-
-        const requestedTarget = getRequestedTarget(req.body);
         const iceServers = await resolveRemoteDesktopWebRtcIceServersAsync(
           readWorkerIceServersHeader(req)
         );

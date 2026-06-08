@@ -2,6 +2,7 @@ import { inject, singleton } from 'tsyringe';
 import { FileStorageManager } from './file-storage-manager';
 import * as fs from 'fs';
 import * as path from 'path';
+import { resolveSessionPath } from '../chat/session-path-resolver';
 
 export interface SessionInitializationOptions {
   agentId: string;
@@ -13,19 +14,15 @@ export interface SessionInitializationOptions {
 
 @singleton()
 export class SessionManager {
-  constructor(
-    @inject('StorageManager') private storageManager: FileStorageManager
-  ) {
+  constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
     console.log('🔧 [SessionManager] Initialized for managing agent session folders');
   }
 
   /**
    * Get the full session path for a given agent and session ID
    */
-  getSessionPath(agentId: string, sessionId: string): string {
-    return this.storageManager.getFullFilePath(['agents', agentId, 'sessions', sessionId], {
-      ensureDirectory: true,
-    });
+  getSessionPath(_agentId: string, sessionId: string): string {
+    return resolveSessionPath(this.storageManager, { sessionId, ensureDirectory: true });
   }
 
   /**

@@ -950,6 +950,16 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
       }),
     [effectiveActiveAccess?.workspaceId, routedReferenceId, stabilizedWorkspaces]
   );
+  const routedWorkspace = useMemo(
+    () =>
+      routedReferenceId
+        ? stabilizedWorkspaces.find(workspace => workspace.id === routedReferenceId) || null
+        : null,
+    [routedReferenceId, stabilizedWorkspaces]
+  );
+  const isResolvingRoutedWorkspace = Boolean(
+    routedReferenceId && (loading || !hasLoadedReferences || !routedWorkspace)
+  );
 
   const selectedWorkspace = useMemo<AglitWorkspace>(() => {
     return (
@@ -995,6 +1005,7 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
     refreshWorkspaces,
     workspaces: stabilizedWorkspaces,
     selectedWorkspace,
+    isResolvingRoutedWorkspace,
     setSelectedWorkspaceId: setSelectedWorkspaceId,
   };
 }

@@ -530,6 +530,7 @@ type RuntimeRequestOptions = {
   cache?: RequestCache;
   signal?: AbortSignal;
   skipRemoteContext?: boolean;
+  remoteTunnelRetryLimit?: number;
 };
 
 type RuntimeBuildHeadersOptions = RuntimeRequestOptions & {
@@ -545,10 +546,23 @@ type RuntimeRequestRetryState = {
   remoteTunnelRetryAttempt?: number;
 };
 
-const REMOTE_TOOL_TUNNEL_RETRY_DELAYS_MS = [1500, 4000, 8000];
+const REMOTE_TUNNEL_RETRY_DELAYS_MS = [1500, 4000, 8000, 12000];
 const REMOTE_TRANSIENT_TUNNEL_STATUS_CODES = new Set([
   502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 530,
 ]);
+
+const getRemoteTunnelRetryLimit = (options?: RuntimeRequestOptions): number => {
+  if (typeof options?.remoteTunnelRetryLimit !== 'number') {
+    return REMOTE_TUNNEL_RETRY_DELAYS_MS.length;
+  }
+  if (!Number.isFinite(options.remoteTunnelRetryLimit)) {
+    return REMOTE_TUNNEL_RETRY_DELAYS_MS.length;
+  }
+  return Math.max(
+    0,
+    Math.min(REMOTE_TUNNEL_RETRY_DELAYS_MS.length, options.remoteTunnelRetryLimit)
+  );
+};
 
 const sleepForRemoteTunnelRetry = async (delayMs: number, signal?: AbortSignal): Promise<void> => {
   if (signal?.aborted) {
@@ -594,38 +608,94 @@ const getRemoteTunnelFailureText = (value: unknown): string => {
     .toLowerCase();
 };
 
-const shouldRetryRemoteToolTunnelFailure = (
+const getRetryRoutePath = (path: string): string => {
+  const rawPath = typeof path === 'string' && path.trim() ? path.trim() : '/';
+  let normalized = rawPath;
+  try {
+    const baseOrigin =
+      typeof window !== 'undefined' && window.location?.origin
+        ? window.location.origin
+        : 'http://localhost';
+    normalized = new URL(rawPath, baseOrigin).pathname || '/';
+  } catch {
+    normalized = rawPath.split('?')[0]?.split('#')[0] || '/';
+  }
+  if (!normalized.startsWith('/')) {
+    normalized = `/${normalized}`;
+  }
+  return normalized.startsWith(REMOTE_API_PREFIX)
+    ? normalized.slice(REMOTE_API_PREFIX.length) || '/'
+    : normalized;
+};
+
+const isRetryableRemoteTunnelPath = (method: string, path: string): boolean => {
+  const routePath = getRetryRoutePath(path);
+  if (method === 'HEAD' || method === 'OPTIONS') {
+    return false;
+  }
+  if (method === 'GET') {
+    return routePath === '/chats/active';
+  }
+  return (
+    routePath === '/tools/execute' ||
+    routePath.endsWith('/tools/execute') ||
+    routePath === '/chats/stream' ||
+    routePath === '/chats/init'
+  );
+};
+
+const isRemoteTunnelFailureText = (value: unknown): boolean => {
+  const failureText = getRemoteTunnelFailureText(value);
+  return (
+    failureText.includes('tunnel_unreachable') ||
+    failureText.includes('remote tunnel') ||
+    failureText.includes('desktop agent') ||
+    failureText.includes('selected desktop device') ||
+    failureText.includes('offline or unreachable') ||
+    failureText.includes('bad gateway') ||
+    failureText.includes('gateway timeout')
+  );
+};
+
+const shouldRetryRemoteTunnelFailure = (
   context: ChatContext,
   method: string,
   path: string,
   response: Response,
   parsedBody: unknown,
-  retryAttempt: number
+  retryAttempt: number,
+  retryLimit: number = REMOTE_TUNNEL_RETRY_DELAYS_MS.length
 ): boolean => {
   if (context !== 'remote') {
     return false;
   }
-  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
+  if (!isRetryableRemoteTunnelPath(method, path)) {
     return false;
   }
-  if (!path.includes(`${REMOTE_API_PREFIX}/tools/execute`)) {
-    return false;
-  }
-  if (retryAttempt >= REMOTE_TOOL_TUNNEL_RETRY_DELAYS_MS.length) {
+  if (retryAttempt >= retryLimit) {
     return false;
   }
   if (!REMOTE_TRANSIENT_TUNNEL_STATUS_CODES.has(response.status)) {
     return false;
   }
 
-  const failureText = getRemoteTunnelFailureText(parsedBody);
-  return (
-    failureText.includes('tunnel_unreachable') ||
-    failureText.includes('remote tunnel') ||
-    failureText.includes('desktop agent') ||
-    failureText.includes('bad gateway') ||
-    failureText.includes('gateway timeout')
-  );
+  return isRemoteTunnelFailureText(parsedBody);
+};
+
+const isTransientRemoteTunnelErrorValue = (error: unknown): boolean => {
+  if (!error) {
+    return false;
+  }
+  const record = typeof error === 'object' ? (error as Record<string, unknown>) : null;
+  const status = typeof record?.status === 'number' ? record.status : null;
+  if (status !== null && !REMOTE_TRANSIENT_TUNNEL_STATUS_CODES.has(status)) {
+    return false;
+  }
+  const body = record?.body ?? record;
+  if (isRemoteTunnelFailureText(body)) {
+    return true;
+  }
+  return isRemoteTunnelFailureText(error);
 };
 
 // ============================================================================
@@ -1449,6 +1519,7 @@ const makeRequest = async <T>(
   const remoteCredentialDriftRecoveryAttempted =
     retryState?.remoteCredentialDriftRecoveryAttempted === true;
   const remoteTunnelRetryAttempt = retryState?.remoteTunnelRetryAttempt ?? 0;
+  const remoteTunnelRetryLimit = getRemoteTunnelRetryLimit(options);
   const requestSessionId =
     options?.sessionId?.trim() ||
     extractSessionIdFromPath(path) ||
@@ -1779,17 +1850,18 @@ const makeRequest = async <T>(
     }
 
     if (
-      shouldRetryRemoteToolTunnelFailure(
+      shouldRetryRemoteTunnelFailure(
         context,
         method,
         path,
         response,
         parsedBody,
-        remoteTunnelRetryAttempt
+        remoteTunnelRetryAttempt,
+        remoteTunnelRetryLimit
       )
     ) {
-      const delayMs = REMOTE_TOOL_TUNNEL_RETRY_DELAYS_MS[remoteTunnelRetryAttempt] ?? 0;
-      console.warn('[RuntimeAPI] Retrying remote tool request after transient tunnel failure', {
+      const delayMs = REMOTE_TUNNEL_RETRY_DELAYS_MS[remoteTunnelRetryAttempt] ?? 0;
+      console.warn('[RuntimeAPI] Retrying remote request after transient tunnel failure', {
         method,
         path,
         status: response.status,
@@ -1869,6 +1941,8 @@ const makeRawRequest = async (
   const remoteDecryptRecoveryAttempted = retryState?.remoteDecryptRecoveryAttempted === true;
   const remoteCredentialDriftRecoveryAttempted =
     retryState?.remoteCredentialDriftRecoveryAttempted === true;
+  const remoteTunnelRetryAttempt = retryState?.remoteTunnelRetryAttempt ?? 0;
+  const remoteTunnelRetryLimit = getRemoteTunnelRetryLimit(options);
 
   if (
     payload === undefined &&
@@ -2009,7 +2083,7 @@ const makeRawRequest = async (
     setDesktopDirectUrl(proxiedOrigin);
   }
 
-  if (!response.ok && isRemoteSessionContext && !remoteDecryptRecoveryAttempted) {
+  if (!response.ok && isRemoteSessionContext) {
     let parsedBody: any = null;
     try {
       parsedBody = await parseResponsePayload(
@@ -2032,28 +2106,61 @@ const makeRawRequest = async (
           : typeof parsedBody?.error?.message === 'string'
             ? parsedBody.error.message
             : '';
-    const shouldRepair =
-      response.status === 401 ||
-      response.status === 400 ||
-      reason === 'client_key_mismatch' ||
-      reason === 'e2e_decrypt_failed' ||
-      reason === 'no_encryption_key' ||
-      message.toLowerCase().includes('encrypted payload could not be decrypted');
-    if (shouldRepair) {
-      const repaired = await repairRemoteSessionAuth(
-        context,
-        reason ?? 'e2e_decrypt_failed',
-        path
-      ).catch(error => {
-        console.warn('[RuntimeAPI] Remote session repair after raw request failure failed:', error);
-        return false;
-      });
-      if (repaired) {
-        return makeRawRequest(context, method, path, body, options, {
-          ...retryState,
-          remoteDecryptRecoveryAttempted: true,
+
+    if (!remoteDecryptRecoveryAttempted) {
+      const shouldRepair =
+        response.status === 401 ||
+        response.status === 400 ||
+        reason === 'client_key_mismatch' ||
+        reason === 'e2e_decrypt_failed' ||
+        reason === 'no_encryption_key' ||
+        message.toLowerCase().includes('encrypted payload could not be decrypted');
+      if (shouldRepair) {
+        const repaired = await repairRemoteSessionAuth(
+          context,
+          reason ?? 'e2e_decrypt_failed',
+          path
+        ).catch(error => {
+          console.warn(
+            '[RuntimeAPI] Remote session repair after raw request failure failed:',
+            error
+          );
+          return false;
         });
+        if (repaired) {
+          return makeRawRequest(context, method, path, body, options, {
+            ...retryState,
+            remoteDecryptRecoveryAttempted: true,
+          });
+        }
       }
+    }
+
+    if (
+      shouldRetryRemoteTunnelFailure(
+        context,
+        method,
+        path,
+        response,
+        parsedBody,
+        remoteTunnelRetryAttempt,
+        remoteTunnelRetryLimit
+      )
+    ) {
+      const delayMs = REMOTE_TUNNEL_RETRY_DELAYS_MS[remoteTunnelRetryAttempt] ?? 0;
+      console.warn('[RuntimeAPI] Retrying remote raw request after transient tunnel failure', {
+        method,
+        path,
+        status: response.status,
+        reason,
+        retryAttempt: remoteTunnelRetryAttempt + 1,
+        delayMs,
+      });
+      await sleepForRemoteTunnelRetry(delayMs, options?.signal);
+      return makeRawRequest(context, method, path, body, options, {
+        ...retryState,
+        remoteTunnelRetryAttempt: remoteTunnelRetryAttempt + 1,
+      });
     }
   }
 
@@ -2166,6 +2273,10 @@ export class RuntimeAPI {
 
   isSharedRemoteContext(): boolean {
     return false;
+  }
+
+  isTransientRemoteTunnelError(error: unknown): boolean {
+    return isTransientRemoteTunnelErrorValue(error);
   }
 
   hasScopedRemoteContext(): boolean {
@@ -2325,10 +2436,9 @@ export class RuntimeAPI {
     appendNumberParam('toolExecutionOffset', options?.toolExecutionOffset);
     if (isScopedRemoteAccessRoute) {
       const normalizedAgentId = normalizeRuntimeAgentId(agentId ?? this.agentId ?? null);
-      if (!normalizedAgentId) {
-        throw new Error('Agent ID is required for scoped remote chat history');
+      if (normalizedAgentId) {
+        queryParams.set('agentId', normalizedAgentId);
       }
-      queryParams.set('agentId', normalizedAgentId);
     }
 
     const queryString = queryParams.toString();
@@ -3640,6 +3750,10 @@ export const runtimeAPI = {
 
   isSharedRemoteContext(): boolean {
     return getRuntimeAPI().isSharedRemoteContext();
+  },
+
+  isTransientRemoteTunnelError(error: unknown): boolean {
+    return getRuntimeAPI().isTransientRemoteTunnelError(error);
   },
 
   hasScopedRemoteContext(): boolean {

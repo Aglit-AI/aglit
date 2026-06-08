@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { components } from '@aglit-ai/types/generated/desktop-api-types';
 import { runtimeAPI } from '../api/runtime-api';
+import { getRemoteDeviceId } from '../config/api';
 import { hasRemoteWorkspaceContext } from '../config/remote-runtime';
 import { executeTool } from './useToolsAPI';
 import { buildManagedSourceStableKey, resolveManagedTaskSource } from '../utils/aglitWorkspace';
@@ -13,10 +14,21 @@ import { requireTouchId, shouldRequireTouchId } from '../utils/touchId';
 
 const taskKeys = {
   all: ['tasks'] as const,
-  list: (workspaceId?: string | null, agentId?: string | null) =>
+  list: (workspaceId?: string | null, agentId?: string | null, deviceId?: string | null) =>
     workspaceId && workspaceId.trim().length > 0
-      ? ([...taskKeys.all, 'list', workspaceId.trim(), agentId?.trim() || 'any-agent'] as const)
-      : ([...taskKeys.all, 'list', agentId?.trim() || 'any-agent'] as const),
+      ? ([
+          ...taskKeys.all,
+          'list',
+          workspaceId.trim(),
+          agentId?.trim() || 'any-agent',
+          deviceId?.trim() || 'any-device',
+        ] as const)
+      : ([
+          ...taskKeys.all,
+          'list',
+          agentId?.trim() || 'any-agent',
+          deviceId?.trim() || 'any-device',
+        ] as const),
   detail: (taskId: string) => [...taskKeys.all, 'detail', taskId] as const,
   runs: (taskId: string) => [...taskKeys.all, 'runs', taskId] as const,
   runDetail: (taskId: string, runId: string) => [...taskKeys.runs(taskId), runId] as const,
@@ -240,6 +252,7 @@ export function useTasks(options?: {
   live?: boolean;
   workspaceId?: string | null;
   agentId?: string | null;
+  deviceId?: string | null;
 }) {
   const live = options?.live === true;
   const workspaceId =
@@ -249,6 +262,10 @@ export function useTasks(options?: {
   const agentId =
     typeof options?.agentId === 'string' && options.agentId.trim().length > 0
       ? options.agentId.trim()
+      : null;
+  const deviceId =
+    typeof options?.deviceId === 'string' && options.deviceId.trim().length > 0
+      ? options.deviceId.trim()
       : null;
   const LIVE_TASKS_POLL_INTERVAL_MS = 10_000;
   const [isVisible, setIsVisible] = useState(() => {
@@ -274,8 +291,9 @@ export function useTasks(options?: {
   }, []);
 
   return useQuery({
-    queryKey: taskKeys.list(workspaceId, agentId),
+    queryKey: taskKeys.list(workspaceId, agentId, deviceId),
     queryFn: async (): Promise<Task[]> => {
+      const requestDeviceId = deviceId;
       const requestStartedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
       const requestId = Math.random().toString(36).slice(2, 10);
       const shouldLogTaskTiming = process.env.NODE_ENV !== 'production' || Boolean(workspaceId);
@@ -284,6 +302,7 @@ export function useTasks(options?: {
           requestId,
           workspaceId,
           agentId,
+          deviceId: requestDeviceId,
           enabled: options?.enabled ?? true,
           live,
           remoteWorkspaceContext: hasRemoteWorkspaceContext(),
@@ -298,6 +317,9 @@ export function useTasks(options?: {
         x_aglit_ai_tool_reason: 'UI: List tasks',
         ...(agentId ? { agentId } : {}),
       });
+      if (requestDeviceId && getRemoteDeviceId() !== requestDeviceId) {
+        throw new Error('Ignored stale task response for previous remote device.');
+      }
       const toolCompletedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
       if (!result.success || !result.data) {
         if (shouldLogTaskTiming) {
@@ -305,6 +327,7 @@ export function useTasks(options?: {
             requestId,
             workspaceId,
             agentId,
+            deviceId: requestDeviceId,
             elapsedMs: Math.round(toolCompletedAt - requestStartedAt),
             error: result.error || 'Failed to list tasks',
           });
@@ -319,6 +342,7 @@ export function useTasks(options?: {
           requestId,
           workspaceId,
           agentId,
+          deviceId: requestDeviceId,
           count: tasks.length,
           elapsedMs: Math.round(normalizedAt - requestStartedAt),
           toolMs: Math.round(toolCompletedAt - requestStartedAt),
@@ -334,6 +358,7 @@ export function useTasks(options?: {
       return tasks;
     },
     enabled: isVisible && (options?.enabled ?? true),
+    retry: hasRemoteWorkspaceContext() ? false : undefined,
     staleTime: live ? 0 : 60 * 1000,
     refetchInterval: live && isVisible ? LIVE_TASKS_POLL_INTERVAL_MS : false,
   });

@@ -267,6 +267,8 @@ export class TerminalService {
   private static readonly TERMINAL_BACKLOG_SWEEP_INTERVAL_MS = 60 * 1000;
   private static readonly MAX_TIMESTAMPED_BACKLOG_FILES = 20;
   private static readonly MAX_TIMESTAMPED_BACKLOG_AGE_MS = 2 * 24 * 60 * 60 * 1000;
+  private static readonly AGLIT_QUERY_MARKER_LINE_PATTERN =
+    /^__AGLIT_QUERY_[A-Za-z0-9_]+_(?:START|END)__(?::\d+)?$/;
   private activeTerminalStreams = new Set<string>();
   private streamChunkBuffers = new Map<string, string>(); // windowId -> accumulated chunks
   private streamFlushTimers = new Map<string, NodeJS.Timeout>(); // windowId -> flush timer
@@ -4476,14 +4478,33 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
     });
   }
 
+  private static stripAglitQueryMarkerLines(chunk: string): string {
+    if (!chunk || !chunk.includes('__AGLIT_QUERY_')) {
+      return chunk;
+    }
+
+    return chunk
+      .replace(/\r\n/g, '\n')
+      .split('\n')
+      .filter(line =>
+        !TerminalService.AGLIT_QUERY_MARKER_LINE_PATTERN.test(line.replace(/\r/g, '').trim())
+      )
+      .join('\n');
+  }
+
   private normalizeTerminalChunk(chunk: string): string {
     if (!chunk) {
       return '';
     }
 
+    const visibleChunk = TerminalService.stripAglitQueryMarkerLines(chunk);
+    if (!visibleChunk) {
+      return '';
+    }
+
     // Replace CRLF with LF, otherwise leave the chunk untouched so TUIs can manage
     // their own escape sequences without interference.
-    return chunk.replace(/\r\n/g, '\n');
+    return visibleChunk.replace(/\r\n/g, '\n');
   }
 
   private async handleTerminalStop(session: TerminalSession, frame: string): Promise<void> {

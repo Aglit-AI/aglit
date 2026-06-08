@@ -48,6 +48,11 @@ import {
   hasSessionTimelineEntries,
   readAllSessionTimelineEntries,
 } from './session-timeline-log';
+import {
+  migrateAgentSessionFoldersToCanonicalSessions,
+  readSessionAgentIdFromPath,
+  resolveSessionPath,
+} from './session-path-resolver';
 import { isSessionActive, wasSessionFinalized } from './chat-orchestrator-service';
 import { getManagedRemoteAccessDeviceOverrides } from '../remote/remote-access-service';
 
@@ -168,23 +173,56 @@ const pickNonEmptyString = (...candidates: unknown[]): string | undefined => {
 };
 
 const resolveSessionPathBaseRoot = (sessionPath: string): string | undefined => {
-  const normalized = path.resolve(sessionPath).replace(/\\/g, '/');
-  const match = normalized.match(/^(.*)\/agents\/[^/]+\/sessions\/[^/]+$/);
-  return match?.[1];
+  const normalized = path.resolve(sessionPath).split(path.sep).join('/');
+  const legacyMatch = normalized.match(/^(.*)\/agents\/[^/]+\/sessions\/[^/]+$/);
+  if (legacyMatch?.[1]) {
+    return legacyMatch[1];
+  }
+  const canonicalMatch = normalized.match(/^(.*)\/sessions\/[^/]+$/);
+  return canonicalMatch?.[1];
 };
 
 const resolveSessionIdentityFromSessionPath = (
   sessionPath: string
 ): { agentId: string; sessionId: string } | null => {
-  const normalized = path.resolve(sessionPath).replace(/\\/g, '/');
-  const match = normalized.match(/\/agents\/([^/]+)\/sessions\/([^/]+)$/);
-  if (!match?.[1] || !match?.[2]) {
+  const normalized = path.resolve(sessionPath).split(path.sep).join('/');
+  const legacyMatch = normalized.match(/\/agents\/([^/]+)\/sessions\/([^/]+)$/);
+  if (legacyMatch?.[1] && legacyMatch?.[2]) {
+    return {
+      agentId: decodeUriComponentSafe(legacyMatch[1]),
+      sessionId: decodeUriComponentSafe(legacyMatch[2]),
+    };
+  }
+
+  const canonicalMatch = normalized.match(/\/sessions\/([^/]+)$/);
+  const sessionId = canonicalMatch?.[1] ? decodeUriComponentSafe(canonicalMatch[1]) : '';
+  if (!sessionId) {
     return null;
   }
-  return {
-    agentId: decodeUriComponentSafe(match[1]),
-    sessionId: decodeUriComponentSafe(match[2]),
-  };
+  const agentId = readSessionAgentIdFromPath(sessionPath);
+  return agentId ? { agentId, sessionId } : null;
+};
+
+const ensureSessionConfigAgentId = (sessionPath: string, agentId: string): void => {
+  const normalizedAgentId = agentId.trim();
+  if (!normalizedAgentId) {
+    return;
+  }
+  const configPath = path.join(sessionPath, 'session-config.json');
+  const config = readSessionConfig(sessionPath) ?? {};
+  if (typeof config.agentId === 'string' && config.agentId.trim().length > 0) {
+    return;
+  }
+  try {
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.writeFileSync(
+      configPath,
+      JSON.stringify({ ...config, agentId: normalizedAgentId }, null, 2),
+      'utf-8'
+    );
+  } catch (error) {
+    console.warn('[SessionHistoryService] Failed to persist session agentId:', sessionPath, error);
+  }
 };
 
 const resolvePreviewCandidateToLocalPath = (
@@ -527,6 +565,7 @@ const resolvePresentationFromExecutionRecords = (params: {
  */
 @singleton()
 export class ChatHistoryService {
+  private static didRunCanonicalSessionMigration = false;
   private lastScanTime: Date | null = null;
   private agentNameCache: Map<string, string> = new Map();
   private userAgentCacheLoaded = false;
@@ -584,7 +623,19 @@ export class ChatHistoryService {
     @inject(PausedToolService) private pausedToolService: PausedToolService,
     @inject('WarmSessionManager') private warmSessionManager?: WarmSessionManager,
     @inject(PerformanceMetricsService) private performanceMetrics?: PerformanceMetricsService
-  ) {}
+  ) {
+    if (!ChatHistoryService.didRunCanonicalSessionMigration) {
+      ChatHistoryService.didRunCanonicalSessionMigration = true;
+      try {
+        const result = migrateAgentSessionFoldersToCanonicalSessions(this.storageManager);
+        if (result.migrated > 0 || result.failed > 0) {
+          console.log('[SessionHistoryService] Canonical session migration complete:', result);
+        }
+      } catch (error) {
+        console.warn('[SessionHistoryService] Canonical session migration failed:', error);
+      }
+    }
+  }
 
   /**
    * Get recent conversations across all agents
@@ -1638,7 +1689,7 @@ export class ChatHistoryService {
    */
   async getConversationById(
     sessionId: string,
-    agentId: string,
+    agentId?: string | null,
     options: Partial<ConversationHydrationOptions> = {}
   ): Promise<SessionConversation | null> {
     const hydrationOptions: ConversationHydrationOptions = {
@@ -1650,16 +1701,15 @@ export class ChatHistoryService {
       toolExecutionLimit: options.toolExecutionLimit,
       toolExecutionOffset: options.toolExecutionOffset,
     };
-    const candidateAgentIds = this.discoverAgentCandidatesForSession(agentId, sessionId);
-    const sessionPath = this.storageManager.getFullFilePath([
-      'agents',
-      agentId,
-      'sessions',
-      sessionId,
-    ]);
+    const requestedAgentId = agentId?.trim() || null;
+    const sessionPath = resolveSessionPath(this.storageManager, { sessionId });
+    const resolvedAgentId = readSessionAgentIdFromPath(sessionPath) ?? requestedAgentId;
+
     logRecentChatHistoryDebug('getConversationById request', {
       sessionId,
-      agentId,
+      agentId: requestedAgentId,
+      resolvedAgentId,
+      sessionPath,
       includeMessages: hydrationOptions.includeMessages,
       includeToolExecutions: hydrationOptions.includeToolExecutions,
       includeFullToolData: hydrationOptions.includeFullToolData,
@@ -1667,130 +1717,15 @@ export class ChatHistoryService {
       messageOffset: hydrationOptions.messageOffset ?? 0,
       toolExecutionLimit: hydrationOptions.toolExecutionLimit ?? null,
       toolExecutionOffset: hydrationOptions.toolExecutionOffset ?? 0,
-      candidateAgentIds,
     });
 
-    if (candidateAgentIds.length === 0) {
-      console.warn(`⚠️  [SessionHistoryService] Session not found: ${sessionPath}`);
+    if (!fs.existsSync(sessionPath) || !resolvedAgentId) {
+      console.warn('[SessionHistoryService] Session not found:', sessionPath);
       return null;
     }
 
-    const requiresCrossAgentMerge = candidateAgentIds.length > 1;
-    let conversation: SessionConversation | null = null;
-
-    if (requiresCrossAgentMerge) {
-      const mergeHydrationOptions: ConversationHydrationOptions = {
-        includeMessages: true,
-        includeToolExecutions: true,
-        includeFullToolData: hydrationOptions.includeFullToolData,
-      };
-      const reconstructedConversations: SessionConversation[] = [];
-      for (const candidateAgentId of candidateAgentIds) {
-        const candidateSessionPath = this.storageManager.getFullFilePath([
-          'agents',
-          candidateAgentId,
-          'sessions',
-          sessionId,
-        ]);
-        if (!fs.existsSync(candidateSessionPath)) {
-          continue;
-        }
-        const metadata = await this.parseSessionMetadataAsync(
-          candidateSessionPath,
-          candidateAgentId,
-          sessionId
-        );
-        const reconstructed = await this.reconstructConversation(metadata, mergeHydrationOptions);
-        if (reconstructed) {
-          reconstructedConversations.push(reconstructed);
-        }
-      }
-      const mergedConversation = this.mergeConversationsAcrossAgents(
-        agentId,
-        reconstructedConversations
-      );
-      conversation = mergedConversation
-        ? this.projectConversationForOptions(mergedConversation, hydrationOptions, {
-            totalMessages: mergedConversation.messages.length,
-            totalToolExecutions: mergedConversation.toolExecutions.length,
-          })
-        : null;
-    } else {
-      const metadata = await this.parseSessionMetadataAsync(sessionPath, agentId, sessionId);
-      conversation = await this.reconstructConversation(metadata, hydrationOptions);
-    }
-
-    // For direct session lookups, return an empty conversation if the session exists but has no data yet
-    // This handles newly created sessions that haven't received any messages
-    if (!conversation && candidateAgentIds.length > 0) {
-      const fallbackAgentId = candidateAgentIds[0] ?? agentId;
-      const fallbackSessionPath = this.storageManager.getFullFilePath([
-        'agents',
-        fallbackAgentId,
-        'sessions',
-        sessionId,
-      ]);
-      const fallbackMetadata = await this.parseSessionMetadataAsync(
-        fallbackSessionPath,
-        fallbackAgentId,
-        sessionId
-      );
-      const agentName = await this.loadAgentName(fallbackSessionPath, fallbackAgentId);
-      const extractedInfo = await this.extractLLMInfo(fallbackSessionPath);
-      const hiddenUntilUserMessage = extractedInfo.hiddenUntilUserMessage === true;
-      const awaitingUserMessage = extractedInfo.awaitingUserMessage === true;
-      const emptyConversation = {
-        id: sessionId,
-        agentId: fallbackAgentId,
-        agentName,
-        sessionPath: fallbackSessionPath,
-        startTime: fallbackMetadata.createdAt,
-        lastActivity: fallbackMetadata.lastActivity,
-        title: `Session ${sessionId.split('-').pop()}`,
-        messages: [],
-        toolExecutions: [],
-        pausedAction: null,
-        sessionContext: {
-          totalMessages: 0,
-          loadedMessageCount: 0,
-          hasOlderMessages: false,
-          nextMessageOffset: 0,
-          totalToolCalls: 0,
-          loadedToolExecutionCount: 0,
-          hasOlderToolExecutions: false,
-          nextToolExecutionOffset: 0,
-          hasError: false,
-          providerSettings: extractedInfo.providerSettings,
-          ...(extractedInfo.workspaceId ? { workspaceId: extractedInfo.workspaceId } : {}),
-          hasPendingApproval: false,
-          ...(extractedInfo.lastDialogContent
-            ? { lastDialogContent: extractedInfo.lastDialogContent }
-            : {}),
-          ...(extractedInfo.lastDialogAudioPath
-            ? { lastDialogAudioPath: extractedInfo.lastDialogAudioPath }
-            : {}),
-          ...(extractedInfo.lastDialogKind ? { lastDialogKind: extractedInfo.lastDialogKind } : {}),
-          ...(extractedInfo.lastDialogUpdatedAt !== undefined
-            ? { lastDialogUpdatedAt: extractedInfo.lastDialogUpdatedAt }
-            : {}),
-          ...(hiddenUntilUserMessage ? { hiddenUntilUserMessage } : {}),
-          ...(awaitingUserMessage ? { awaitingUserMessage } : {}),
-          ...(extractedInfo.prewarmGreeting
-            ? { prewarmGreeting: extractedInfo.prewarmGreeting }
-            : {}),
-          ...(extractedInfo.prewarmExamplePhrases && extractedInfo.prewarmExamplePhrases.length > 0
-            ? { prewarmExamplePhrases: extractedInfo.prewarmExamplePhrases }
-            : {}),
-        },
-      };
-      logRecentChatHistoryDebug('getConversationById fallback empty conversation', {
-        sessionId,
-        agentId: fallbackAgentId,
-        messageCount: 0,
-        toolExecutionCount: 0,
-      });
-      return emptyConversation;
-    }
+    const metadata = await this.parseSessionMetadataAsync(sessionPath, resolvedAgentId, sessionId);
+    const conversation = await this.reconstructConversation(metadata, hydrationOptions);
 
     if (conversation) {
       logRecentChatHistoryDebug('getConversationById response', {
@@ -1805,13 +1740,15 @@ export class ChatHistoryService {
         totalToolExecutions: conversation.sessionContext?.totalToolCalls ?? null,
         hasOlderToolExecutions: conversation.sessionContext?.hasOlderToolExecutions ?? null,
       });
-    } else {
-      logRecentChatHistoryDebug('getConversationById response null', {
-        sessionId,
-        agentId,
-      });
+      return conversation;
     }
-    return conversation;
+
+    logRecentChatHistoryDebug('getConversationById response null', {
+      sessionId,
+      agentId: requestedAgentId,
+      resolvedAgentId,
+    });
+    return null;
   }
 
   /**
@@ -1826,7 +1763,6 @@ export class ChatHistoryService {
     const now = Date.now();
     const lightweight = options?.lightweight === true;
 
-    // Check cache first
     if (agentId) {
       const cached = lightweight
         ? this.sessionMetadataCache.byAgentLightweight.get(agentId)
@@ -1835,89 +1771,54 @@ export class ChatHistoryService {
         return cached.data;
       }
     } else {
-      if (
-        (lightweight
-          ? this.sessionMetadataCache.allAgentsLightweight
-          : this.sessionMetadataCache.allAgents) &&
-        now -
-          (lightweight
-            ? this.sessionMetadataCache.allAgentsLightweight!.timestamp
-            : this.sessionMetadataCache.allAgents!.timestamp) <
-          ChatHistoryService.SESSION_CACHE_TTL_MS
-      ) {
-        return lightweight
-          ? this.sessionMetadataCache.allAgentsLightweight!.data
-          : this.sessionMetadataCache.allAgents!.data;
+      const cached = lightweight
+        ? this.sessionMetadataCache.allAgentsLightweight
+        : this.sessionMetadataCache.allAgents;
+      if (cached && now - cached.timestamp < ChatHistoryService.SESSION_CACHE_TTL_MS) {
+        return cached.data;
       }
     }
 
-    const agentsPath = this.storageManager.getFullFilePath(['agents']);
-
+    const sessionsPath = this.storageManager.getFullFilePath(['sessions'], { ensureParent: false });
     try {
-      await fsPromises.access(agentsPath);
+      await fsPromises.access(sessionsPath);
     } catch {
-      console.warn(`⚠️  [SessionHistoryService] Agents directory not found: ${agentsPath}`);
+      console.warn('[SessionHistoryService] Sessions directory not found:', sessionsPath);
       return [];
     }
 
-    // Get list of agents to scan
-    let agents: string[];
-    if (agentId) {
-      agents = [agentId];
-    } else {
-      const entries = await fsPromises.readdir(agentsPath, { withFileTypes: true });
-      agents = entries
-        .filter(e => e.isDirectory())
-        // Filter out ephemeral/hidden agents unless requested (e.g., voice-intent-classifier-*)
-        .filter(e => includeHidden || !isHiddenAgentId(e.name))
-        .map(e => e.name);
-    }
+    const entries = await fsPromises.readdir(sessionsPath, { withFileTypes: true });
+    const sessionDirs = entries
+      .filter(entry => entry.isDirectory() && (includeHidden || entry.name !== HIDDEN_SESSION_ID))
+      .map(entry => entry.name);
 
-    // Scan all agents in parallel
-    const agentResults = await Promise.all(
-      agents.map(async currentAgentId => {
-        const sessionsPath = this.storageManager.getFullFilePath([
-          'agents',
-          currentAgentId,
-          'sessions',
-        ]);
-
+    const sessionResults = await Promise.all(
+      sessionDirs.map(async sessionDir => {
+        const sessionPath = path.join(sessionsPath, sessionDir);
         try {
-          await fsPromises.access(sessionsPath);
-        } catch {
-          return [];
+          const sessionConfig = readSessionConfig(sessionPath);
+          const resolvedAgentId =
+            typeof sessionConfig?.agentId === 'string' && sessionConfig.agentId.trim().length > 0
+              ? sessionConfig.agentId.trim()
+              : '';
+          if (!resolvedAgentId || (agentId && resolvedAgentId !== agentId)) {
+            return null;
+          }
+          if (!includeHidden && isHiddenAgentId(resolvedAgentId)) {
+            return null;
+          }
+          return await this.parseSessionMetadataAsync(sessionPath, resolvedAgentId, sessionDir, {
+            lightweight,
+          });
+        } catch (error) {
+          console.warn('[SessionHistoryService] Failed to parse session:', sessionDir, error);
+          return null;
         }
-
-        const entries = await fsPromises.readdir(sessionsPath, { withFileTypes: true });
-        const sessionDirs = entries
-          .filter(e => e.isDirectory() && (includeHidden || e.name !== HIDDEN_SESSION_ID))
-          .map(e => e.name);
-
-        // Parse all sessions for this agent in parallel
-        const sessionResults = await Promise.all(
-          sessionDirs.map(async sessionDir => {
-            const sessionPath = path.join(sessionsPath, sessionDir);
-            try {
-              return await this.parseSessionMetadataAsync(sessionPath, currentAgentId, sessionDir, {
-                lightweight,
-              });
-            } catch (error) {
-              console.warn(
-                `⚠️  [SessionHistoryService] Failed to parse session ${sessionDir}:`,
-                error
-              );
-              return null;
-            }
-          })
-        );
-
-        return sessionResults.filter((s): s is SessionMetadata => s !== null);
       })
     );
 
-    const result = agentResults.flat();
+    const result = sessionResults.filter((session): session is SessionMetadata => session !== null);
 
-    // Update cache
     if (agentId) {
       if (lightweight) {
         this.sessionMetadataCache.byAgentLightweight.set(agentId, { data: result, timestamp: now });
@@ -4752,12 +4653,7 @@ ${toolsList}
       throw new Error('agentId and sessionId are required to delete a session');
     }
 
-    const sessionPath = this.storageManager.getFullFilePath([
-      'agents',
-      agentId,
-      'sessions',
-      sessionId,
-    ]);
+    const sessionPath = resolveSessionPath(this.storageManager, { sessionId });
 
     if (!fs.existsSync(sessionPath)) {
       verboseLog(`ℹ️  [SessionHistoryService] Session not found for deletion: ${sessionPath}`);
@@ -4767,7 +4663,7 @@ ${toolsList}
     try {
       fs.rmSync(sessionPath, { recursive: true, force: true });
       this.clearCache();
-      verboseLog(`🗑️  [SessionHistoryService] Deleted session: ${agentId}/${sessionId}`);
+      verboseLog(`🗑️  [SessionHistoryService] Deleted session: ${sessionId}`);
       return { deleted: true };
     } catch (error) {
       console.error(
@@ -4787,12 +4683,7 @@ ${toolsList}
       throw new Error('Title must be a non-empty string');
     }
 
-    const sessionPath = this.storageManager.getFullFilePath([
-      'agents',
-      agentId,
-      'sessions',
-      sessionId,
-    ]);
+    const sessionPath = resolveSessionPath(this.storageManager, { sessionId });
 
     if (!fs.existsSync(sessionPath)) {
       throw new Error(`Session not found: ${agentId}/${sessionId}`);
@@ -4811,6 +4702,10 @@ ${toolsList}
     }
 
     config.title = trimmedTitle;
+    config.agentId =
+      typeof config.agentId === 'string' && config.agentId.trim().length > 0
+        ? config.agentId.trim()
+        : agentId;
     config.updatedAt = now;
     if (!config.createdAt) {
       config.createdAt = now;
@@ -4935,17 +4830,16 @@ ${toolsList}
    * before a session was created locally.
    */
   async ensureSessionExists(agentId: string, sessionId: string): Promise<void> {
-    const sessionPath = this.storageManager.getFullFilePath([
-      'agents',
-      agentId,
-      'sessions',
+    const sessionPath = resolveSessionPath(this.storageManager, {
       sessionId,
-    ]);
+      ensureDirectory: true,
+    });
 
     if (!fs.existsSync(sessionPath)) {
       fs.mkdirSync(sessionPath, { recursive: true });
     }
 
+    ensureSessionConfigAgentId(sessionPath, agentId);
     ensureSessionTimeline(sessionPath);
   }
 
@@ -4964,12 +4858,12 @@ ${toolsList}
       timestamp: Date;
     }
   ): Promise<void> {
-    const sessionPath = this.storageManager.getFullFilePath([
-      'agents',
-      agentId,
-      'sessions',
+    const sessionPath = resolveSessionPath(this.storageManager, {
       sessionId,
-    ]);
+      ensureDirectory: true,
+    });
+
+    ensureSessionConfigAgentId(sessionPath, agentId);
 
     const entry: ConversationLogEntry = {
       role: 'tool',
@@ -5009,12 +4903,12 @@ ${toolsList}
       metadata?: Record<string, unknown>;
     }
   ): Promise<void> {
-    const sessionPath = this.storageManager.getFullFilePath([
-      'agents',
-      agentId,
-      'sessions',
+    const sessionPath = resolveSessionPath(this.storageManager, {
       sessionId,
-    ]);
+      ensureDirectory: true,
+    });
+
+    ensureSessionConfigAgentId(sessionPath, agentId);
 
     // Create a user message for the interaction
     const baseMetadata =

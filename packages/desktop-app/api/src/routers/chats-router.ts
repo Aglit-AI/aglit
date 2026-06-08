@@ -41,6 +41,7 @@ import {
   getRemoteDesktopWebRtcIceServers,
   resolveRemoteDesktopWebRtcIceServersAsync,
 } from '../services/core/desktop/remote-desktop-webrtc-service';
+import { RemoteDesktopHostService } from '../services/core/desktop/remote-desktop-host-service';
 import { emitRemoteDesktopWebRtcRequest } from '../services/core/desktop/remote-desktop-webrtc-request-bus';
 import {
   dispatchWebRtcInput,
@@ -407,6 +408,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   const toolApprovalService = deps.toolApprovalService || container.resolve(PausedToolService);
   const remoteCameraService = container.resolve(RemoteCameraService);
   const remoteDesktopWebRtcService = container.resolve(RemoteDesktopWebRtcService);
+  const remoteDesktopHostService = container.resolve(RemoteDesktopHostService);
   const toolsProviderService =
     deps.toolsProviderService ||
     (() => {
@@ -1562,13 +1564,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         typeof req.query.agentId === 'string' && req.query.agentId.trim().length > 0
           ? req.query.agentId.trim()
           : undefined;
-      const agentId = resolveAgentIdForSession(sessionId, explicitAgentId, storageManager);
-      if (!agentId) {
-        return res.status(400).json({
-          success: false,
-          error: 'agentId is required or must be inferable from sessionId',
-        });
-      }
 
       const parseBooleanQuery = (name: string, defaultValue: boolean): boolean => {
         const value = req.query[name];
@@ -1586,15 +1581,19 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
       };
 
-      const conversation = await chatHistoryService.getConversationById(sessionId, agentId, {
-        includeMessages: parseBooleanQuery('includeMessages', true),
-        includeToolExecutions: parseBooleanQuery('includeToolExecutions', true),
-        includeFullToolData: parseBooleanQuery('includeFullToolData', true),
-        messageLimit: parsePositiveIntQuery('messageLimit'),
-        messageOffset: parsePositiveIntQuery('messageOffset'),
-        toolExecutionLimit: parsePositiveIntQuery('toolExecutionLimit'),
-        toolExecutionOffset: parsePositiveIntQuery('toolExecutionOffset'),
-      });
+      const conversation = await chatHistoryService.getConversationById(
+        sessionId,
+        explicitAgentId,
+        {
+          includeMessages: parseBooleanQuery('includeMessages', true),
+          includeToolExecutions: parseBooleanQuery('includeToolExecutions', true),
+          includeFullToolData: parseBooleanQuery('includeFullToolData', true),
+          messageLimit: parsePositiveIntQuery('messageLimit'),
+          messageOffset: parsePositiveIntQuery('messageOffset'),
+          toolExecutionLimit: parsePositiveIntQuery('toolExecutionLimit'),
+          toolExecutionOffset: parsePositiveIntQuery('toolExecutionOffset'),
+        }
+      );
 
       if (!conversation) {
         return res.status(404).json({
@@ -2137,7 +2136,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         return;
       }
       const { sessionId } = req.params;
-      const streamId = typeof req.body?.streamId === 'string' ? req.body.streamId.trim() : '';
       const streamType =
         req.body?.streamType === 'desktop' ||
         req.body?.streamType === 'app' ||
@@ -2153,6 +2151,21 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         typeof req.body?.displayId === 'number' && Number.isFinite(req.body.displayId)
           ? req.body.displayId
           : null;
+      const target = {
+        ...(streamType ? { streamType } : {}),
+        ...(appId ? { appId } : {}),
+        ...(appName ? { appName } : {}),
+        ...(windowId ? { windowId } : {}),
+        ...(windowTitle ? { windowTitle } : {}),
+        ...(displayId != null ? { displayId } : {}),
+      };
+      const hostContext = remoteDesktopHostService.resolveConnectContext({
+        agentId: toTrimmedString(req.body?.agentId),
+        sessionId,
+        streamId: typeof req.body?.streamId === 'string' ? req.body.streamId.trim() : '',
+        target,
+      });
+      const streamId = hostContext.streamId;
       console.log('[ChatsRouter] createRemoteDesktopWebRtcSessionHandler:request', {
         originalUrl: req.originalUrl,
         path: req.path,
@@ -2166,16 +2179,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           .json({ success: false, error: 'sessionId and streamId are required' });
       }
 
-      const requestAgentId =
-        typeof req.body?.agentId === 'string' && req.body.agentId.trim().length > 0
-          ? req.body.agentId.trim()
-          : null;
-      if (!requestAgentId) {
-        return res.status(400).json({
-          success: false,
-          error: 'agentId is required',
-        });
-      }
+      const requestAgentId = hostContext.agentId;
       const iceServers = await resolveRemoteDesktopWebRtcIceServersAsync(
         readWorkerWebRtcIceServersHeader(req)
       );
@@ -2183,14 +2187,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         requestAgentId,
         sessionId,
         streamId,
-        {
-          ...(streamType ? { streamType } : {}),
-          ...(appId ? { appId } : {}),
-          ...(appName ? { appName } : {}),
-          ...(windowId ? { windowId } : {}),
-          ...(windowTitle ? { windowTitle } : {}),
-          ...(displayId != null ? { displayId } : {}),
-        },
+        target,
         iceServers
       );
       const sessionIceServers = session.iceServers ?? getRemoteDesktopWebRtcIceServers();
@@ -2239,6 +2236,107 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       return res.status(500).json({
         success: false,
         error: error?.message || 'Failed to create WebRTC session',
+      });
+    }
+  };
+
+  const getRemoteDesktopWebRtcHostStatusHandler = async (_req: Request, res: Response) => {
+    return res.json(remoteDesktopHostService.getStatus(remoteDesktopWebRtcService));
+  };
+
+  const connectRemoteDesktopWebRtcHostHandler = async (req: Request, res: Response) => {
+    try {
+      if (!decryptRemoteAccessBodyIfNeeded(req, res)) {
+        return;
+      }
+      const streamType =
+        req.body?.streamType === 'desktop' ||
+        req.body?.streamType === 'app' ||
+        req.body?.streamType === 'browser'
+          ? req.body.streamType
+          : undefined;
+      const appId = typeof req.body?.appId === 'string' ? req.body.appId.trim() : '';
+      const appName = typeof req.body?.appName === 'string' ? req.body.appName.trim() : '';
+      const windowId = typeof req.body?.windowId === 'string' ? req.body.windowId.trim() : '';
+      const windowTitle =
+        typeof req.body?.windowTitle === 'string' ? req.body.windowTitle.trim() : '';
+      const displayId =
+        typeof req.body?.displayId === 'number' && Number.isFinite(req.body.displayId)
+          ? req.body.displayId
+          : null;
+      const target = {
+        ...(streamType ? { streamType } : {}),
+        ...(appId ? { appId } : {}),
+        ...(appName ? { appName } : {}),
+        ...(windowId ? { windowId } : {}),
+        ...(windowTitle ? { windowTitle } : {}),
+        ...(displayId != null ? { displayId } : {}),
+      };
+      const hostContext = remoteDesktopHostService.resolveConnectContext({
+        agentId: toTrimmedString(req.body?.agentId),
+        sessionId: toTrimmedString(req.body?.sessionId),
+        chatSessionId: toTrimmedString(req.body?.chatSessionId),
+        streamId: typeof req.body?.streamId === 'string' ? req.body.streamId.trim() : '',
+        target,
+      });
+      const iceServers = await resolveRemoteDesktopWebRtcIceServersAsync(
+        readWorkerWebRtcIceServersHeader(req)
+      );
+      const session = remoteDesktopWebRtcService.createSession(
+        hostContext.agentId,
+        hostContext.chatSessionId,
+        hostContext.streamId,
+        target,
+        iceServers
+      );
+      const sessionIceServers = session.iceServers ?? getRemoteDesktopWebRtcIceServers();
+      emitEventToSession(hostContext.chatSessionId, {
+        type: 'remote_desktop_webrtc_request',
+        sessionId: hostContext.chatSessionId,
+        data: {
+          streamId: hostContext.streamId,
+          webrtcSessionId: session.sessionId,
+          chatSessionId: hostContext.chatSessionId,
+          iceServers: sessionIceServers,
+          agentId: hostContext.agentId,
+          ...(streamType ? { streamType } : {}),
+          ...(appId ? { appId } : {}),
+          ...(appName ? { appName } : {}),
+          ...(windowId ? { windowId } : {}),
+          ...(windowTitle ? { windowTitle } : {}),
+          ...(displayId != null ? { displayId } : {}),
+        },
+        timestamp: new Date().toISOString(),
+      });
+      emitRemoteDesktopWebRtcRequest({
+        streamId: hostContext.streamId,
+        webrtcSessionId: session.sessionId,
+        chatSessionId: hostContext.chatSessionId,
+        agentId: hostContext.agentId,
+        iceServers: sessionIceServers,
+        ...(streamType ? { streamType } : {}),
+        ...(appId ? { appId } : {}),
+        ...(appName ? { appName } : {}),
+        ...(windowId ? { windowId } : {}),
+        ...(windowTitle ? { windowTitle } : {}),
+        ...(displayId != null ? { displayId } : {}),
+      });
+      return res.json({
+        success: true,
+        sessionId: session.sessionId,
+        chatSessionId: session.chatSessionId,
+        agentId: session.agentId,
+        streamId: session.streamId,
+        target: session.target,
+        iceServers: sessionIceServers,
+        createdAt: session.createdAt,
+        host: remoteDesktopHostService.getStatus(remoteDesktopWebRtcService),
+      });
+    } catch (error: any) {
+      console.error('❌ [ChatsRouter] Failed to connect WebRTC host:', error);
+      return res.status(500).json({
+        success: false,
+        error: error?.message || 'Failed to connect WebRTC host',
       });
     }
   };
@@ -2471,6 +2569,16 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   };
 
   baseRouter.registerRoutes([
+    {
+      path: '/remote-desktop/webrtc/host',
+      method: 'GET',
+      handler: getRemoteDesktopWebRtcHostStatusHandler,
+    },
+    {
+      path: '/remote-desktop/webrtc/connect',
+      method: 'POST',
+      handler: connectRemoteDesktopWebRtcHostHandler,
+    },
     {
       path: '/remote-desktop/webrtc/sessions',
       method: 'GET',

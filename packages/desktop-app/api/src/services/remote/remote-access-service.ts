@@ -920,6 +920,10 @@ export class RemoteAccessService extends EventEmitter {
     );
   }
 
+  private isSupervisedRuntimeGeneration(): boolean {
+    return process.env.AGLIT_SUPERVISED_GENERATION === '1';
+  }
+
   private tunnelDiagnosticsEnabled(): boolean {
     return USER_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS_ENABLED || this.isManagedRemoteAccessRuntime();
   }
@@ -6878,6 +6882,49 @@ export class RemoteAccessService extends EventEmitter {
       }
 
       const desiredPort = this.tunnelConfig.localPort;
+      if (this.isSupervisedRuntimeGeneration()) {
+        const provider = this.getTunnelProviderOrThrow();
+        const registeredDevice = await this.getRegisteredDeviceInfo();
+        const tunnelUrl = provider.getConfiguredTunnelUrl?.({
+          localPort: desiredPort,
+          metadata: {
+            purpose: 'user-remote-access',
+            userId: userId || this.userRemoteAccessUserId || undefined,
+            deviceId: registeredDevice.deviceId,
+            deviceName: registeredDevice.deviceName,
+          },
+        });
+        if (!tunnelUrl) {
+          throw new Error('Managed device tunnel URL is unavailable for supervised generation');
+        }
+
+        const nowIso = new Date().toISOString();
+        const tunnelInfo: TunnelInfo = {
+          targetType: 'user',
+          agentId: undefined,
+          userId: userId || this.userRemoteAccessUserId || null,
+          url: tunnelUrl,
+          localPort: desiredPort,
+          startedAt: nowIso,
+          lastHeartbeat: nowIso,
+          status: 'active',
+        };
+        this.userRemoteAccessTunnel = {
+          process: null,
+          info: tunnelInfo,
+        };
+        await this.saveUserTunnelState(userId, {
+          tunnelUrl,
+          localPort: desiredPort,
+          lastSeenAt: nowIso,
+          savedAt: nowIso,
+        });
+        verboseLog(
+          `[UserRemoteAccess] Supervised generation using supervisor-owned tunnel ${tunnelUrl}`
+        );
+        return tunnelInfo;
+      }
+
       const currentEntry = this.userRemoteAccessTunnel;
 
       if (currentEntry?.process?.pid && currentEntry.info?.url) {

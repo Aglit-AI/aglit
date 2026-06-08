@@ -23,6 +23,7 @@ import type { PendingUserMessageService } from './pending-user-message-service';
 import { persistSessionAgentSnapshot } from './session-agent-snapshot';
 import { writeSessionConfigFile } from './session-config-utils';
 import { ensureSessionTimeline } from './session-timeline-log';
+import { resolveSessionPath } from './session-path-resolver';
 import { perfLog } from '../../utils/perf-log';
 import { normalizeCodexCompatibleModel } from '../provider/codex-model-compat';
 
@@ -562,7 +563,7 @@ export async function initializeAgentSession(
     }
 
     const sessionId = crypto.randomUUID();
-    const sessionPath = storageManager.getFullFilePath(['agents', agentId, 'sessions', sessionId]);
+    const sessionPath = resolveSessionPath(storageManager, { sessionId, ensureDirectory: true });
     await fs.mkdir(sessionPath, { recursive: true });
 
     ensureSessionTimeline(sessionPath);
@@ -579,6 +580,7 @@ export async function initializeAgentSession(
     const sessionConfigPath = path.join(sessionPath, 'session-config.json');
     const now = new Date().toISOString();
     const sessionConfig = {
+      agentId,
       providerSettings: {
         chatProvider: normalizedProvider,
         chatModel: normalizedModel,

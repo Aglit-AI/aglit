@@ -54,6 +54,61 @@ describe('ChatHistoryService', () => {
       sessionId
     )}/host-file?path=${encodeURIComponent(filePath)}`;
 
+  it('restores a canonical session by session id without requiring an agent id', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
+    const agentId = 'aglit-agle-agent';
+    const sessionId = 'canonical-session-restore';
+    const sessionPath = path.join(tmpRoot, 'sessions', sessionId);
+
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionPath, 'agents.md'),
+      '- **Agent Name**: Aglit Agent\n',
+      'utf-8'
+    );
+    fs.writeFileSync(
+      path.join(sessionPath, 'session-config.json'),
+      JSON.stringify(
+        {
+          agentId,
+          providerSettings: { chatProvider: 'codex', chatModel: 'test' },
+        },
+        null,
+        2
+      ),
+      'utf-8'
+    );
+
+    const { ensureSessionTimeline, appendSessionTimelineEntry } =
+      await import('./session-timeline-log');
+    ensureSessionTimeline(sessionPath);
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'user',
+      content: 'Why did this not answer?',
+      timestamp: '2026-06-08T16:00:00.000Z',
+    });
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'assistant',
+      content: 'It should restore by session id.',
+      timestamp: '2026-06-08T16:00:01.000Z',
+      metadata: { messageType: 'message' },
+    });
+
+    const service = await createService(tmpRoot);
+
+    const bySessionIdOnly = await service.getConversationById(sessionId);
+    const byWrongAgentHint = await service.getConversationById(sessionId, 'root-agent');
+
+    for (const conversation of [bySessionIdOnly, byWrongAgentHint]) {
+      expect(conversation).not.toBeNull();
+      expect(conversation?.agentId).toBe(agentId);
+      expect(conversation?.messages.map(message => message.content)).toEqual([
+        'Why did this not answer?',
+        'It should restore by session id.',
+      ]);
+    }
+  });
+
   it('treats PENDING_EXECUTION tool log entries as executing (not completed)', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
     const agentId = 'agent-test';
