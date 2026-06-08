@@ -1591,7 +1591,7 @@ export class RuntimeGenerationSupervisor {
     );
   }
 
-  private async pinActiveDrainSessionsToGeneration(generation: RuntimeGeneration): Promise<void> {
+  private async pinActiveDrainSessionsToGeneration(generation: RuntimeGeneration): Promise<number> {
     const drainStatus = await this.getDrainStatus(generation);
     const activeSessionIds = Array.isArray(drainStatus?.activeSessionIds)
       ? drainStatus.activeSessionIds
@@ -1610,6 +1610,28 @@ export class RuntimeGenerationSupervisor {
         `[DeploySupervisor] Pinned ${pinned} active routing keys to draining generation ${generation.id}`
       );
     }
+    return pinned;
+  }
+
+  private async refreshRoutingPinsFromDrainingGenerations(): Promise<number> {
+    let pinned = 0;
+    for (const generation of Object.values(this.state.generations)) {
+      if (generation.status !== 'draining' || !this.isGenerationRoutable(generation)) {
+        continue;
+      }
+      try {
+        pinned += await this.pinActiveDrainSessionsToGeneration(generation);
+      } catch (error) {
+        console.warn(
+          `[DeploySupervisor] Failed to refresh routing pins for draining generation ${generation.id}:`,
+          error
+        );
+      }
+    }
+    if (pinned > 0) {
+      this.persistState();
+    }
+    return pinned;
   }
 
   private async promoteGeneration(id: string): Promise<void> {
@@ -2110,6 +2132,9 @@ export class RuntimeGenerationSupervisor {
 
   private async selectGeneration(req: http.IncomingMessage): Promise<RuntimeGeneration | null> {
     const keys = extractRoutingKeys(req).filter(isDurableRuntimeGenerationPinKey);
+    if (keys.length > 0 && !keys.some(key => this.state.sessionPins[key])) {
+      await this.refreshRoutingPinsFromDrainingGenerations();
+    }
     for (const key of keys) {
       const generationId = this.state.sessionPins[key];
       const pinned = generationId ? this.state.generations[generationId] : null;
@@ -2444,11 +2469,11 @@ export class RuntimeGenerationSupervisor {
       if (generation.id === activeId || generation.status !== 'draining') {
         continue;
       }
-      if (!force) {
-        continue;
+      const refreshedPins = await this.pinActiveDrainSessionsToGeneration(generation);
+      if (refreshedPins > 0) {
+        this.persistState();
       }
-      await terminateCloudflaredDescendants(generation.pid);
-      if (!force && this.hasRoutingPinsForGeneration(generation.id)) {
+      if (this.hasRoutingPinsForGeneration(generation.id)) {
         continue;
       }
       const drainStatus = await this.getDrainStatus(generation);
@@ -2462,13 +2487,15 @@ export class RuntimeGenerationSupervisor {
           drainStatus.activeTerminalSessions +
           drainStatus.activeWebRtcSessions
         : 0;
-      if (!force && activeCount > 0 && drainingFor < DRAIN_MAX_TTL_MS) {
+      if (activeCount > 0) {
+        await this.pinActiveDrainSessionsToGeneration(generation);
         continue;
       }
       if (!force && drainingFor < DRAIN_IDLE_TTL_MS) {
         continue;
       }
       const child = this.children.get(generation.id);
+      await terminateCloudflaredDescendants(child?.pid || generation.pid);
       await terminateProcessTree(child?.pid || generation.pid);
       this.children.delete(generation.id);
       generation.status = 'stopped';
