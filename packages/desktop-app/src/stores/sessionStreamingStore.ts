@@ -112,6 +112,8 @@ const toActiveSessionEntry = (session: ActiveSession): ActiveSessionEntry => {
   };
 };
 
+const LOCAL_ACTIVE_SSE_GRACE_MS = 5_000;
+
 const isActiveSessionEntry = (entry: ActiveSessionEntry | undefined): boolean => {
   if (!entry || entry.status === 'stopped' || entry.status === 'ended') {
     return false;
@@ -119,8 +121,7 @@ const isActiveSessionEntry = (entry: ActiveSessionEntry | undefined): boolean =>
   return Boolean(
     entry.isStreaming === true ||
     entry.hasPendingApproval === true ||
-    entry.pausedAction != null ||
-    (entry.status === 'active' && entry.awaitingUserMessage !== true)
+    entry.pausedAction != null
   );
 };
 
@@ -336,7 +337,8 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
           // 1) SSE doesn't have this session yet, or
           // 2) SSE has a stale inactive snapshot older than local activity.
           const isLocalRecent =
-            localEntry.lastActivity && Date.now() - localEntry.lastActivity < 30000;
+            localEntry.lastActivity &&
+            Date.now() - localEntry.lastActivity < LOCAL_ACTIVE_SSE_GRACE_MS;
           const localHasActiveSignals =
             localEntry.isStreaming === true ||
             localEntry.hasPendingApproval === true ||

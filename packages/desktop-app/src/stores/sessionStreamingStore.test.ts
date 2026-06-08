@@ -1,5 +1,41 @@
 /// <reference types="jest" />
 
+const sseSubscriptionManagerMock = {
+  clearLocalStoppedSession: jest.fn(),
+  forceReconnectForScopeChange: jest.fn(),
+  getRecentlyEndedSessionIds: jest.fn(() => []),
+  getSession: jest.fn(() => undefined),
+  getSessionsMap: jest.fn(() => ({})),
+  hasLocalStoppedSession: jest.fn(() => false),
+  markSessionStoppedLocally: jest.fn(),
+  setPreferredAgentId: jest.fn(),
+  subscribe: jest.fn(() => jest.fn()),
+};
+
+jest.mock('../hooks/internal/sessionEventsManager', () => ({
+  sessionEventsManager: {
+    forceReconnectAllForScopeChange: jest.fn(),
+    unsubscribeFromSession: jest.fn(),
+  },
+}));
+
+jest.mock('../hooks/internal/sseSubscriptionManager', () => ({
+  sseSubscriptionManager: sseSubscriptionManagerMock,
+}));
+
+jest.mock('./remoteScopeStore', () => ({
+  useRemoteScopeStore: {
+    getState: jest.fn(() => ({
+      activeContext: null,
+      authReady: false,
+      deviceId: null,
+      enabled: false,
+      workspaceId: null,
+    })),
+    subscribe: jest.fn(() => jest.fn()),
+  },
+}));
+
 let useSessionStreamingStore: typeof import('./sessionStreamingStore').useSessionStreamingStore;
 
 describe('sessionStreamingStore', () => {
@@ -87,6 +123,41 @@ describe('sessionStreamingStore', () => {
     const current = useSessionStreamingStore.getState().activeSessions[sessionId];
     expect(current.isStreaming).toBe(true);
     expect(useSessionStreamingStore.getState().isActive(sessionId)).toBe(true);
+  });
+
+  it('does not treat status-only sessions as active', () => {
+    const sessionId = 'session-status-only';
+    const now = Date.now();
+
+    useSessionStreamingStore.getState().applySseSnapshot({
+      [sessionId]: {
+        startedAt: now - 10_000,
+        lastActivity: now - 1000,
+        streamId: 'stream-1',
+        status: 'active',
+        isStreaming: false,
+        hasPendingApproval: false,
+        pausedAction: null,
+      },
+    });
+
+    expect(useSessionStreamingStore.getState().isActive(sessionId)).toBe(false);
+  });
+
+  it('drops local active state when it ages out without backend confirmation', () => {
+    const sessionId = 'session-aged-local';
+    const now = Date.now();
+
+    useSessionStreamingStore.getState().markSessionActive(sessionId, {
+      startedAt: now - 10_000,
+      lastActivity: now - 6_000,
+      isStreaming: true,
+    });
+
+    useSessionStreamingStore.getState().applySseSnapshot({});
+
+    expect(useSessionStreamingStore.getState().activeSessions[sessionId]).toBeUndefined();
+    expect(useSessionStreamingStore.getState().isActive(sessionId)).toBe(false);
   });
 
   it('does not resurrect an ended session from local active state', () => {
