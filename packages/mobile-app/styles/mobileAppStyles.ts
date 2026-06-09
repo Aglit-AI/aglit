@@ -1874,6 +1874,37 @@ export const mobileAppStyles = StyleSheet.create({
     marginTop: -4,
     marginBottom: 10,
   },
+  homeResourceLoadingSection: {
+    marginTop: -2,
+    marginBottom: 8,
+  },
+  homeResourceLoadingCard: {
+    minHeight: 54,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: 'rgba(56,189,248,0.2)',
+    backgroundColor: 'rgba(8,20,38,0.82)',
+  },
+  homeResourceLoadingTextWrap: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  homeResourceLoadingTitle: {
+    color: '#e2e8f0',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  homeResourceLoadingSubtitle: {
+    color: '#94a3b8',
+    fontSize: 11,
+    fontWeight: '500',
+  },
   homeAgentsSection: {
     marginBottom: 4,
   },

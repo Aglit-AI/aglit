@@ -35,6 +35,7 @@ export type HomePageViewState = {
   taskIconRequestHeaders: Record<string, string>;
   agentsSectionTitle: string;
   agentsLoading: boolean;
+  chatsLoading: boolean;
   agentsError: string | null;
   displayedAgents: AgentSummary[];
   agentPages: AgentSummary[][];

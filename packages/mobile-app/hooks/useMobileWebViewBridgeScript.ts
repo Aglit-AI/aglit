@@ -163,17 +163,29 @@ export function buildMobileWebViewBridgeScript(params: any): string {
       }
       try {
         if (embeddedLaunchIntent && embeddedSnapshotSessionId) {
-          window.__AGLIT_MOBILE_CHAT_LAUNCH_INTENT__ = {
+          var mobileChatLaunchIntent = {
             type: embeddedLaunchIntent,
             sessionId: embeddedSnapshotSessionId,
             agentId: embeddedSnapshotAgentId || null,
             workspaceId: embeddedWorkspaceId || null,
             deviceId: embeddedDeviceId || null,
+            mode: embeddedSnapshotChatMode,
+            preserveExamplePhrases: true,
             createdAt: Date.now()
           };
-          window.dispatchEvent(new CustomEvent('aglitMobileChatLaunchIntent', {
-            detail: window.__AGLIT_MOBILE_CHAT_LAUNCH_INTENT__
-          }));
+          var dispatchMobileChatLaunchIntent = function () {
+            window.__AGLIT_MOBILE_CHAT_LAUNCH_INTENT__ = mobileChatLaunchIntent;
+            window.dispatchEvent(new CustomEvent('aglitMobileChatLaunchIntent', {
+              detail: mobileChatLaunchIntent
+            }));
+          };
+          dispatchMobileChatLaunchIntent();
+          if (document && document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', dispatchMobileChatLaunchIntent, { once: true });
+          }
+          window.addEventListener('load', dispatchMobileChatLaunchIntent, { once: true });
+          setTimeout(dispatchMobileChatLaunchIntent, 250);
+          setTimeout(dispatchMobileChatLaunchIntent, 1000);
         }
         if (
           embeddedSnapshotAgentId &&

@@ -2436,6 +2436,7 @@ function AppContent(): React.JSX.Element {
     taskIconRequestHeaders: chatLandingPreviewImageHeaders,
     agentsSectionTitle,
     agentsLoading,
+    chatsLoading,
     agentsError,
     displayedAgents,
     agentPages,

@@ -1,3 +1,5 @@
+import { ActivityIndicator, Text, View } from 'react-native';
+
 import {
   CONNECTION_LOST,
   DESKTOP_UNREACHABLE,
@@ -28,6 +30,7 @@ export function MobileHomePage() {
     taskIconRequestHeaders,
     agentsSectionTitle,
     agentsLoading,
+    chatsLoading,
     agentsError,
     displayedAgents,
     agentPages,
@@ -43,6 +46,18 @@ export function MobileHomePage() {
   } = state;
 
   const statusReason = agentsError ?? chatsError;
+  const loadingItems = [
+    agentsLoading ? 'agents' : null,
+    chatsLoading ? 'recent chats' : null,
+    homeTasksLoading ? 'tasks' : null,
+  ].filter((value): value is string => Boolean(value));
+  const showResourceLoading = loadingItems.length > 0;
+  const resourceLoadingLabel =
+    loadingItems.length === 1
+      ? `Loading ${loadingItems[0]}`
+      : `Loading ${loadingItems.slice(0, -1).join(', ')} and ${
+          loadingItems[loadingItems.length - 1]
+        }`;
   const showDesktopStatusBanner =
     statusReason === CONNECTION_LOST ||
     statusReason === DEVICE_SETUP_REQUIRED ||
@@ -67,6 +82,22 @@ export function MobileHomePage() {
           wrapInSection
           onPress={() => openTwoFactorDialogForDevice(null, { allowAnyDevice: true })}
         />
+      ) : null}
+
+      {showResourceLoading ? (
+        <View
+          style={[styles.section, styles.homeResourceLoadingSection, { maxWidth: sectionMaxWidth }]}
+        >
+          <View style={styles.homeResourceLoadingCard}>
+            <ActivityIndicator size="small" color={chatLandingThemeStyles.gradientColors[0]} />
+            <View style={styles.homeResourceLoadingTextWrap}>
+              <Text style={styles.homeResourceLoadingTitle}>{resourceLoadingLabel}</Text>
+              <Text style={styles.homeResourceLoadingSubtitle}>
+                Updating this device workspace
+              </Text>
+            </View>
+          </View>
+        </View>
       ) : null}
 
       <MobileHomeTasksSection

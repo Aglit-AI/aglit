@@ -8,6 +8,7 @@ import {
 } from '@aglit-ai/types';
 import { createMobileRemoteRuntimeRequester } from '../lib/mobileRemoteRuntimeRequest';
 import { useMobileActiveSessionsStore } from '../stores/mobile-active-sessions-store';
+import { upsertMobileCachedConversation } from '../stores/mobile-home-resource-store';
 
 type UseActiveSessionsStreamProps = {
   hasSession: boolean;
@@ -60,6 +61,40 @@ const toOptionalNumber = (value: unknown): number | undefined =>
 
 const toRequiredNumber = (value: unknown, fallback: number): number =>
   typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+
+const pickPreviewTextFromCandidates = (
+  candidates: unknown[],
+  visited: WeakSet<object>
+): string | null => {
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string' && candidate.trim().length > 0) {
+      return candidate.trim();
+    }
+    const record = asRecord(candidate);
+    if (!record || visited.has(record)) {
+      continue;
+    }
+    visited.add(record);
+    const nested = pickPreviewTextFromCandidates(
+      [
+        record.preview,
+        record.text,
+        record.content,
+        record.delta,
+        record.message,
+        record.title,
+      ],
+      visited
+    );
+    if (nested) {
+      return nested;
+    }
+  }
+  return null;
+};
+
+const pickPreviewText = (...candidates: unknown[]): string | null =>
+  pickPreviewTextFromCandidates(candidates, new WeakSet<object>());
 
 const parseSseJsonData = (segment: string): Record<string, unknown> | null => {
   const data = segment
@@ -307,6 +342,17 @@ export function useActiveSessionsStream(props: UseActiveSessionsStreamProps) {
                 }
               }
               setActiveSessions(nextSessions);
+              for (const [sessionId, snapshot] of nextSessions) {
+                upsertMobileCachedConversation({
+                  id: sessionId,
+                  agentId: snapshot.agentId,
+                  agentName: snapshot.agentName,
+                  title: snapshot.title ?? snapshot.agentName,
+                  lastActivity: new Date(snapshot.lastActivity ?? Date.now()).toISOString(),
+                  status: 'active',
+                  hasPendingApproval: snapshot.hasPendingApproval,
+                });
+              }
               continue;
             }
 
@@ -320,6 +366,45 @@ export function useActiveSessionsStream(props: UseActiveSessionsStreamProps) {
             if (!sessionId || !innerType) {
               continue;
             }
+            const innerData = asRecord(innerEvent?.data);
+            const existingSession =
+              useMobileActiveSessionsStore.getState().activeSessions.get(sessionId);
+            const previewText = pickPreviewText(
+              innerData?.preview,
+              innerData?.text,
+              innerData?.content,
+              innerData?.delta,
+              innerData?.message
+            );
+            upsertMobileCachedConversation({
+              id: sessionId,
+              agentId:
+                toTrimmedString(innerData?.agentId) ??
+                toTrimmedString(innerEvent?.agentId) ??
+                existingSession?.agentId,
+              agentName:
+                toTrimmedString(innerData?.agentName) ??
+                toTrimmedString(innerEvent?.agentName) ??
+                existingSession?.agentName,
+              title:
+                toTrimmedString(innerData?.title) ??
+                toTrimmedString(innerEvent?.title) ??
+                existingSession?.title ??
+                previewText ??
+                undefined,
+              preview: previewText ?? undefined,
+              lastActivity: new Date().toISOString(),
+              status: 'active',
+              hasPendingApproval: existingSession?.hasPendingApproval === true,
+              sessionContext: previewText
+                ? {
+                    recentPreviewLatestMessage: previewText,
+                    recentPreviewLatestIsReasoning:
+                      innerType.toLowerCase().includes('reason') ||
+                      innerType.toLowerCase().includes('thought'),
+                  }
+                : undefined,
+            });
 
             if (
               innerType === 'tool_start' ||
@@ -343,6 +428,16 @@ export function useActiveSessionsStream(props: UseActiveSessionsStreamProps) {
               if (!shouldSetPending && !shouldClearPending) {
                 continue;
               }
+
+              upsertMobileCachedConversation({
+                id: sessionId,
+                agentId: existingSession?.agentId,
+                agentName: existingSession?.agentName,
+                title: existingSession?.title,
+                lastActivity: new Date().toISOString(),
+                status: 'active',
+                hasPendingApproval: shouldSetPending ? true : false,
+              });
 
               setActiveSessions(previous => {
                 const updated = new Map(previous);
