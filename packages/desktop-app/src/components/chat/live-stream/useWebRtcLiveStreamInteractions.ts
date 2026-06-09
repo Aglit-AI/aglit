@@ -1097,6 +1097,11 @@ export const useWebRtcLiveStreamInteractions = ({
       if (!target) {
         return;
       }
+      pointerDragLastTargetRef.current = {
+        x: target.x,
+        y: target.y,
+        coordinateSystem,
+      };
       mouseFallbackButtonDownRef.current = true;
       void interaction.mouseDown({
         x: target.x,
@@ -1128,6 +1133,11 @@ export const useWebRtcLiveStreamInteractions = ({
         const coords = convertToVideoCoordinates(event.clientX, event.clientY);
         const { target, coordinateSystem } = resolveInteractionPoints(coords);
         if (target) {
+          pointerDragLastTargetRef.current = {
+            x: target.x,
+            y: target.y,
+            coordinateSystem,
+          };
           void interaction.mouseDrag({
             x: target.x,
             y: target.y,
@@ -1150,36 +1160,14 @@ export const useWebRtcLiveStreamInteractions = ({
       mouseDragStartRef.current = null;
       const usedMouseFallbackButton = mouseFallbackButtonDownRef.current;
       mouseFallbackButtonDownRef.current = false;
-      if (!start || event.button !== 0) {
-        logInputDebug('mouseUp.noStart', {
-          hasStart: Boolean(start),
-          button: event.button,
-          ready: interaction.isReady,
-        });
-        return;
-      }
-      const delta = Math.hypot(event.clientX - start.x, event.clientY - start.y);
-      if (delta <= 3) {
-        logInputDebug('mouseUp.clickDistance', { delta });
-        return;
-      }
-      const startCoords = convertToVideoCoordinates(start.x, start.y);
-      const endCoords = convertToVideoCoordinates(event.clientX, event.clientY);
-      const { target: startTarget } = resolveInteractionPoints(startCoords);
-      const { target: endTarget, coordinateSystem } = resolveInteractionPoints(endCoords);
-      if (!startTarget || !endTarget) {
-        logInputDebug('mouseUp.noTarget', {
-          startCoords,
-          endCoords,
-          hasStartTarget: Boolean(startTarget),
-          hasEndTarget: Boolean(endTarget),
-        });
-        return;
-      }
-      if (usedMouseFallbackButton) {
+      const sendMouseFallbackRelease = (
+        target: { x: number; y: number },
+        coordinateSystem: 'viewport' | 'window' | 'display' | 'screen',
+        delta: number
+      ) => {
         logInputDebug('mouseUp.streamingFallback', {
-          x: endTarget.x,
-          y: endTarget.y,
+          x: target.x,
+          y: target.y,
           coordinateSystem,
           moved: delta > 3,
         });
@@ -1191,11 +1179,53 @@ export const useWebRtcLiveStreamInteractions = ({
         }, 350);
         pointerDragMovedRef.current = false;
         void interaction.mouseUp({
-          x: endTarget.x,
-          y: endTarget.y,
+          x: target.x,
+          y: target.y,
           clickType: 'left',
           coordinateSystem,
         });
+      };
+      if (!start || event.button !== 0) {
+        logInputDebug('mouseUp.noStart', {
+          hasStart: Boolean(start),
+          button: event.button,
+          ready: interaction.isReady,
+        });
+        return;
+      }
+      const delta = Math.hypot(event.clientX - start.x, event.clientY - start.y);
+      const startCoords = convertToVideoCoordinates(start.x, start.y);
+      const endCoords = convertToVideoCoordinates(event.clientX, event.clientY);
+      const { target: startTarget } = resolveInteractionPoints(startCoords);
+      const { target: endTarget, coordinateSystem } = resolveInteractionPoints(endCoords);
+      const fallbackReleaseTarget =
+        endTarget != null
+          ? { x: endTarget.x, y: endTarget.y, coordinateSystem }
+          : pointerDragLastTargetRef.current;
+      if (!startTarget || !endTarget) {
+        logInputDebug('mouseUp.noTarget', {
+          startCoords,
+          endCoords,
+          hasStartTarget: Boolean(startTarget),
+          hasEndTarget: Boolean(endTarget),
+        });
+        if (usedMouseFallbackButton && fallbackReleaseTarget) {
+          sendMouseFallbackRelease(
+            { x: fallbackReleaseTarget.x, y: fallbackReleaseTarget.y },
+            fallbackReleaseTarget.coordinateSystem,
+            delta
+          );
+          pointerDragLastTargetRef.current = null;
+        }
+        return;
+      }
+      if (usedMouseFallbackButton) {
+        sendMouseFallbackRelease(endTarget, coordinateSystem, delta);
+        pointerDragLastTargetRef.current = null;
+        return;
+      }
+      if (delta <= 3) {
+        logInputDebug('mouseUp.clickDistance', { delta });
         return;
       }
       logInputDebug('mouseUp.drag', {

@@ -41,8 +41,7 @@ export const getWebRtcVideoProgressSample = (
 
 export const isWebRtcVideoProgressMeasurable = (
   sample: WebRtcVideoProgressSample | null | undefined
-): sample is WebRtcVideoProgressSample =>
-  Boolean(sample?.hasAttachedStream && sample.videoWidth > 0 && sample.videoHeight > 0);
+): boolean => Boolean(sample?.hasAttachedStream && sample.videoWidth > 0 && sample.videoHeight > 0);
 
 export const hasWebRtcVideoProgressAdvanced = (
   previous: WebRtcVideoProgressSample,

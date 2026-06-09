@@ -180,6 +180,7 @@ export type FileLiveStreamWindowProps = FileStreamWindowProps;
 const FILE_PATH_MAX_SEGMENTS = 4;
 
 const AUDIO_WAVE_BAR_HEIGHTS = [7, 12, 9, 16, 10, 14, 8, 17, 11, 13, 9, 15];
+const FILE_STREAM_META_HEADER_HEIGHT = 30;
 
 function formatAudioClock(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) {
@@ -782,7 +783,10 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
     borderless && isPreview && fitPreviewToContent ? previewHeight : previewHeight - 10;
   const previewBodyHeight = borderless
     ? containerHeight
-    : containerHeight - PREVIEW_HEADER_HEIGHT - PREVIEW_FOOTER_HEIGHT;
+    : containerHeight -
+      PREVIEW_HEADER_HEIGHT -
+      PREVIEW_FOOTER_HEIGHT -
+      FILE_STREAM_META_HEADER_HEIGHT;
 
   // Check if we have the required context for interactive mode
   const hasInteractionContext = Boolean(sessionId && agentId && windowId);
@@ -1197,6 +1201,12 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
     () => extractDiffStats(latestPreviewDiff),
     [latestPreviewDiff]
   );
+  const activeDiffStats = useMemo(() => {
+    if (selectedFrameIndex >= 0 && diffContent) {
+      return extractDiffStats(diffContent);
+    }
+    return latestPreviewDiffStats;
+  }, [diffContent, latestPreviewDiffStats, selectedFrameIndex]);
 
   const selectedFrameEventId = useMemo(() => {
     if (!currentFrame?.metadata || typeof currentFrame.metadata !== 'object') {
@@ -1322,6 +1332,20 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
 
   // Check if content has been modified
   const hasUnsavedChanges = editedContent !== null && editedContent !== latestContent;
+  const fileDisplayPath = shortenFileDisplayPath(filePath || windowName || title);
+  const fileModeLabel =
+    selectedFrameIndex >= 0 && diffContent
+      ? 'Diff'
+      : selectedFrameIndex >= 0
+        ? 'Snapshot'
+        : isInteractive && hasInteractionContext && !isPreview
+          ? 'Editor'
+          : 'Preview';
+  const fileFormatLabel =
+    languageFormat ?? (fileCategory !== 'unknown' ? fileCategory.toUpperCase() : 'File');
+  const editorShellClasses = isPreview
+    ? 'h-full min-h-0 w-full overflow-hidden bg-slate-950'
+    : 'h-full min-h-0 w-full overflow-hidden border-t border-slate-800/70 bg-slate-950 shadow-inner';
 
   // Container classes
   // Full variant: height is controlled by parent Dialog, no max-h needed
@@ -1357,6 +1381,37 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
           appIcon={resolvedAppIcon}
           onOpenInEditor={canOpenInEditor ? handleOpenInEditor : undefined}
         />
+      )}
+
+      {!borderless && (
+        <div
+          className={`flex shrink-0 items-center justify-between gap-2 border-b border-slate-800/70 bg-slate-950/95 text-slate-300 ${
+            isPreview ? 'px-2 py-1' : 'px-3 py-2'
+          }`}
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-sky-400/25 bg-sky-400/10 text-sky-200">
+              <FileText className="h-3 w-3" />
+            </span>
+            <span className="shrink-0 rounded border border-slate-700/80 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-normal text-slate-300">
+              {fileModeLabel}
+            </span>
+            <span className="min-w-0 truncate font-mono text-[11px] text-slate-200">
+              {fileDisplayPath}
+            </span>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <span className="rounded border border-slate-700/80 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-normal text-slate-400">
+              {fileFormatLabel}
+            </span>
+            {activeDiffStats ? (
+              <span className="rounded border border-slate-700/80 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px]">
+                <span className="text-emerald-400">+{activeDiffStats.added}</span>{' '}
+                <span className="text-rose-400">-{activeDiffStats.removed}</span>
+              </span>
+            ) : null}
+          </div>
+        </div>
       )}
 
       {/* File content - renders based on file category */}
@@ -1520,7 +1575,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
           </div>
         ) : fileCategory === 'code' || fileFrames.length > 0 ? (
           /* Code/text files */
-          <>
+          <div className={editorShellClasses}>
             {/* Interactive editor mode */}
             {isInteractive && selectedFrameIndex < 0 && hasInteractionContext && !isPreview ? (
               <div className="h-full flex flex-col">
@@ -1623,7 +1678,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
                 {t('liveStream.fileWindow.noFileContent')}
               </div>
             )}
-          </>
+          </div>
         ) : latestImageSrc ? (
           /* Fallback: if we have visual frames but unknown category, show as image */
           <div className="h-full flex items-center justify-center bg-slate-900/50 p-2">
