@@ -64,6 +64,12 @@ x-aglit-browser-routes:
   deviceWorkspaceTerminal:
     path: /devices/{deviceId}/workspaces/{workspaceId}/terminal
     page: terminal
+  deviceFileEditor:
+    path: /devices/{deviceId}/files
+    page: file-editor
+  deviceWorkspaceFileEditor:
+    path: /devices/{deviceId}/workspaces/{workspaceId}/files
+    page: file-editor
   deviceChat:
     path: /devices/{deviceId}/chats
     page: new-chat
@@ -1870,6 +1876,60 @@ paths:
             application/json:
               schema:
                 type: object
+
+  /chats/remote-desktop/webrtc/connect:
+    post:
+      operationId: connectRemoteDesktopWebRtcHost
+      summary: Connect to a remote desktop WebRTC host (initiates capture for the given stream for viewer)
+      tags:
+        - Session
+      parameters:
+        - name: workspaceId
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: deviceId
+          in: query
+          required: false
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                sessionId:
+                  type: string
+                agentId:
+                  type: string
+                streamId:
+                  type: string
+                streamType:
+                  type: string
+                  enum: [desktop, app, browser]
+                appId:
+                  type: string
+                appName:
+                  type: string
+                windowId:
+                  type: string
+                windowTitle:
+                  type: string
+                displayId:
+                  type: integer
+                chatSessionId:
+                  type: string
+      responses:
+        '200':
+          description: WebRTC host connect result with sessionId, iceServers, etc.
+          content:
+            application/json:
+              schema:
+                type: object
+
   /chats/{sessionId}/remote-desktop/webrtc/sessions:
     post:
       operationId: createRemoteDesktopWebRtcSession

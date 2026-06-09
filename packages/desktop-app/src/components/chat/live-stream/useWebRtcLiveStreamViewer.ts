@@ -25,6 +25,8 @@ import {
 } from './webRtcLiveStreamViewerStopPolicy';
 import {
   getWebRtcVideoProgressSample,
+  hasWebRtcVideoProgressAdvanced,
+  isWebRtcVideoProgressMeasurable,
   type WebRtcVideoProgressSample,
 } from './webRtcMediaProgress';
 import {
@@ -386,6 +388,7 @@ export const useWebRtcLiveStreamViewer = ({
             query: {
               agentId: cleanupAgentId,
               ...(workspaceId ? { workspaceId } : {}),
+              ...(deviceId ? { deviceId } : {}),
             },
           })
           .catch(error => {
@@ -578,6 +581,7 @@ export const useWebRtcLiveStreamViewer = ({
       typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null;
     const scopedQuery = {
       ...(workspaceId ? { workspaceId } : {}),
+      ...(deviceId ? { deviceId } : {}),
       ...(targetAgentId ? { agentId: targetAgentId } : {}),
     };
     const clearStaleStartupLock = (): void => {
@@ -666,6 +670,7 @@ export const useWebRtcLiveStreamViewer = ({
       webRtcResolvedAgentIdRef.current = resolvedWebRtcAgentId;
       const signalingQuery = {
         ...(workspaceId ? { workspaceId } : {}),
+        ...(deviceId ? { deviceId } : {}),
         agentId: resolvedWebRtcAgentId,
       };
       const rawIceServers = normalizeWebRtcIceServers((createBody as any)?.iceServers);
@@ -1768,12 +1773,14 @@ export const useWebRtcLiveStreamViewer = ({
       }
     };
 
-    const reportStalledMedia = (sample: WebRtcVideoProgressSample) => {
+    const reportStalledMedia = (sample: WebRtcVideoProgressSample, reason: string) => {
       if (stalledReported) {
         return;
       }
       stalledReported = true;
+      clearProgressTimers();
       recordViewerDebugStep('media-progress-stalled-observed', {
+        reason,
         currentTime: sample.currentTime,
         decodedFrames: sample.decodedFrames,
         readyState: sample.readyState,
@@ -1781,6 +1788,13 @@ export const useWebRtcLiveStreamViewer = ({
         videoHeight: sample.videoHeight,
       });
       setWebRtcBootstrapping(false);
+      if (allowFrameFallback) {
+        void startFrameFallbackForCurrentStream();
+      } else {
+        setWebRtcUnavailableMessage(
+          'Live connection is connected, but this browser is not rendering video.'
+        );
+      }
     };
 
     const checkMediaProgress = () => {
@@ -1794,9 +1808,7 @@ export const useWebRtcLiveStreamViewer = ({
         return;
       }
 
-      const isMeasurable =
-        sample.hasAttachedStream && sample.videoWidth > 0 && sample.videoHeight > 0;
-      if (!isMeasurable) {
+      if (!isWebRtcVideoProgressMeasurable(sample)) {
         if (sample.hasAttachedStream) {
           stalledSampleCount += 1;
           recordViewerDebugStep('media-progress-unmeasurable', {
@@ -1808,7 +1820,7 @@ export const useWebRtcLiveStreamViewer = ({
             videoHeight: sample.videoHeight,
           });
           if (stalledSampleCount >= WEBRTC_MEDIA_STALLED_SAMPLE_LIMIT) {
-            reportStalledMedia(sample);
+            reportStalledMedia(sample, 'unmeasurable-video');
           }
           return;
         }
@@ -1829,13 +1841,7 @@ export const useWebRtcLiveStreamViewer = ({
         return;
       }
 
-      if (
-        sample.currentTime !== lastProgressSample.currentTime ||
-        sample.decodedFrames !== lastProgressSample.decodedFrames ||
-        sample.readyState !== lastProgressSample.readyState ||
-        sample.videoWidth !== lastProgressSample.videoWidth ||
-        sample.videoHeight !== lastProgressSample.videoHeight
-      ) {
+      if (hasWebRtcVideoProgressAdvanced(lastProgressSample, sample)) {
         if (stalledReported) {
           stalledReported = false;
           setWebRtcUnavailableMessage(null);
@@ -1864,7 +1870,7 @@ export const useWebRtcLiveStreamViewer = ({
       });
 
       if (stalledSampleCount >= WEBRTC_MEDIA_STALLED_SAMPLE_LIMIT) {
-        reportStalledMedia(sample);
+        reportStalledMedia(sample, 'flat-video-progress');
       }
     };
 
@@ -1875,12 +1881,14 @@ export const useWebRtcLiveStreamViewer = ({
 
     return clearProgressTimers;
   }, [
+    allowFrameFallback,
     fallbackToFrames,
     recordViewerDebugStep,
     setWebRtcConnected,
     setWebRtcBootstrapping,
     setWebRtcUnavailableMessage,
     shouldUseDedicatedWebRtc,
+    startFrameFallbackForCurrentStream,
     stopWebRtcViewer,
     webRtcClientActive,
     webRtcConnected,

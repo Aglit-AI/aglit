@@ -6505,7 +6505,9 @@ type RemoteWebRtcIceServer = {
 };
 
 const isRemoteDesktopWebRtcCreateTarget = (method: string, pathname: string): boolean =>
-  method.toUpperCase() === 'POST' && pathname.endsWith('/remote-desktop/webrtc/sessions');
+  method.toUpperCase() === 'POST' &&
+  (pathname.endsWith('/remote-desktop/webrtc/sessions') ||
+    pathname.endsWith('/remote-desktop/webrtc/connect'));
 
 const isModelProxyApiPathForInstrumentation = (pathname: string): boolean => {
   const normalizedPathname = normalizeScopedPrefix(pathname || '/');
