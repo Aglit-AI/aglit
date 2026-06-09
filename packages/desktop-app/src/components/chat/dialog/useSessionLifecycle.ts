@@ -9,6 +9,7 @@ import { p1_chatTools } from '../../../generated/tool-client';
 import { typedApi } from '../../../api/desktop-api';
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
 import {
+  mergeConversationPreservingLocalState,
   mergeSessionContext,
   useSessionConversationStore,
 } from '../../../stores/sessionConversationStore';
@@ -40,6 +41,76 @@ const defaultHistoryPaginationState = () => ({
 });
 
 type UseSessionLifecycleParams = any;
+
+const buildHydrationEventKey = (event: any): string => {
+  if (event?.kind === 'message' && event.message) {
+    const message = event.message as {
+      id?: string;
+      role?: string;
+      content?: string;
+      messageType?: string;
+      clientMessageId?: string;
+      toolUseId?: string;
+      timestamp?: unknown;
+    };
+    const timestamp = resolveTimestampMs(message.timestamp);
+    return [
+      'message',
+      message.id ?? '',
+      message.clientMessageId ?? '',
+      message.role ?? '',
+      message.messageType ?? '',
+      message.toolUseId ?? '',
+      Number.isFinite(timestamp) ? timestamp : '',
+      typeof message.content === 'string' ? message.content.trim() : '',
+    ].join(':');
+  }
+  if (event?.kind === 'tool_snapshot' && event.record) {
+    const record = event.record as { id?: string; toolName?: string; timestamp?: unknown };
+    const timestamp = resolveTimestampMs(record.timestamp);
+    return [
+      'tool',
+      record.id ?? '',
+      record.toolName ?? '',
+      Number.isFinite(timestamp) ? timestamp : '',
+    ].join(':');
+  }
+  const timestamp = resolveTimestampMs(event?.timestamp);
+  return [
+    event?.kind ?? event?.type ?? 'event',
+    Number.isFinite(timestamp) ? timestamp : '',
+    JSON.stringify(event ?? null),
+  ].join(':');
+};
+
+const mergeHydrationEvents = (existingEvents: any[], incomingEvents: any[]): any[] => {
+  if (existingEvents.length === 0) {
+    return incomingEvents;
+  }
+  if (incomingEvents.length === 0) {
+    return existingEvents;
+  }
+  const seen = new Set(incomingEvents.map(buildHydrationEventKey));
+  const missingExistingEvents = existingEvents.filter(event => {
+    const key = buildHydrationEventKey(event);
+    if (seen.has(key)) {
+      return false;
+    }
+    seen.add(key);
+    return true;
+  });
+  if (missingExistingEvents.length === 0) {
+    return incomingEvents;
+  }
+  return [...incomingEvents, ...missingExistingEvents].sort((left, right) => {
+    const leftTimestamp = resolveTimestampMs(left?.timestamp);
+    const rightTimestamp = resolveTimestampMs(right?.timestamp);
+    if (Number.isFinite(leftTimestamp) && Number.isFinite(rightTimestamp)) {
+      return leftTimestamp - rightTimestamp;
+    }
+    return buildHydrationEventKey(left).localeCompare(buildHydrationEventKey(right));
+  });
+};
 
 export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
   const {
@@ -123,7 +194,10 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
         updateAwaitingUserMessageState(normalized.id);
       }
       const events = conversationToEvents(normalized);
-      sessionEventsRef.current[normalized.id] = events;
+      const existingEvents = sessionEventsRef.current[normalized.id] ?? [];
+      sessionEventsRef.current[normalized.id] = options?.fromServer
+        ? mergeHydrationEvents(existingEvents, events)
+        : events;
       // Only append and consume pending messages when data comes from server.
       // Local initialization (handleStream) already includes the user message in
       // the conversation, so appending would mark it as consumed prematurely.
@@ -151,6 +225,13 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
         }
       }
       conversationForState = stripConversationSnapshots(conversationForState);
+      const existingStoreConversation = useSessionConversationStore
+        .getState()
+        .getConversation(normalized.id);
+      conversationForState = mergeConversationPreservingLocalState(
+        existingStoreConversation,
+        conversationForState
+      );
 
       // Always sync to cross-window store for overlay windows
       // This ensures conversation data is available even when switching modes
@@ -221,17 +302,21 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
       // Only update local state if this is the currently active session in this controller
       if (sessionIdRef.current === normalized.id) {
         setCurrentSession((prev: any) => {
+          const mergedConversationForState = mergeConversationPreservingLocalState(
+            prev,
+            conversationForState
+          );
           if (!prev || prev.id !== normalized.id) {
-            return conversationForState;
+            return mergedConversationForState;
           }
           const prevCount = prev.messages?.length ?? 0;
-          const nextCount = conversationForState.messages?.length ?? 0;
+          const nextCount = mergedConversationForState.messages?.length ?? 0;
           if (options?.fromServer && prevCount > 0 && nextCount === 0) {
             return prev;
           }
           if (options?.fromServer && prevCount > nextCount) {
             const nextFinalMessageMs = resolveLatestAssistantFinalMessageMs(
-              conversationForState.messages ?? []
+              mergedConversationForState.messages ?? []
             );
             if (nextFinalMessageMs !== null) {
               const prevHasTrailingThoughtAfterFinal = (prev.messages ?? []).some(
@@ -256,12 +341,12 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
                 }
               );
               if (prevHasTrailingThoughtAfterFinal) {
-                return conversationForState;
+                return mergedConversationForState;
               }
             }
             return prev;
           }
-          return conversationForState;
+          return mergedConversationForState;
         });
       }
 
@@ -269,9 +354,9 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
 
       // Align processed cursor to the live session event cursor so hydration snapshots
       // do not replay historical events (which can re-open stale approval dialogs).
-      processedEventCursorsRef.current[normalized.id] = Math.max(
-        0,
-        Math.trunc(sessionEventsManager.getEventCursor(normalized.id))
+      processedEventCursorsRef.current[normalized.id] = Math.min(
+        processedEventCursorsRef.current[normalized.id] ?? 0,
+        Math.max(0, Math.trunc(sessionEventsManager.getEventCursor(normalized.id)))
       );
       delete liveProcessedEventBufferRef.current[normalized.id];
       delete lastLiveEventSignatureRef.current[normalized.id];

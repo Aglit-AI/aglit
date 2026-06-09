@@ -26,7 +26,7 @@ export type StreamPreferences = {
   terminal: boolean;
 };
 
-export type InitialRemoteSurface = 'computer' | 'terminal';
+export type InitialRemoteSurface = 'computer' | 'terminal' | 'file-editor';
 
 type ChatDialogApiConfig = {
   /**

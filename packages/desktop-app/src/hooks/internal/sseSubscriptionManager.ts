@@ -790,30 +790,36 @@ class SSESubscriptionManager {
       };
 
       try {
-        // Use RuntimeAPI for consistent URL generation across all contexts.
-        let url = runtimeAPI.getActiveSessionsStreamUrl();
-
-        if (runtimeAPI.securityUrlNeedsSigning(url)) {
-          try {
-            url = await runtimeAPI.signSecurityUrl(url);
-          } catch (signError) {
-            debugWarn('⚠️ [SSEManager] Failed to sign active sessions SSE URL:', signError);
-          }
-        }
-        // Use RuntimeAPI for consistent header construction including:
-        // - OAuth authorization headers
-        // - 2FA session token (X-Aglit-Remote-Session)
-        // - Public chat API key
-        const headers = await runtimeAPI.getRequestHeaders('GET', undefined, {
-          path: '/chats/active',
-        });
-        headers['Accept'] = 'text/event-stream';
-
-        const response = await fetch(url, {
-          signal: controller.signal,
-          credentials: 'include',
-          headers,
-        });
+        const url = runtimeAPI.getActiveSessionsStreamUrl();
+        const response =
+          runtimeAPI.getContext() === 'remote'
+            ? await runtimeAPI.fetchRaw(
+                'GET',
+                `${new URL(url, window.location.origin).pathname}${
+                  new URL(url, window.location.origin).search
+                }`,
+                undefined,
+                {
+                  headers: { Accept: 'text/event-stream' },
+                  signal: controller.signal,
+                  skipRemoteContext: true,
+                }
+              )
+            : await (async () => {
+                let signedUrl = url;
+                if (runtimeAPI.securityUrlNeedsSigning(signedUrl)) {
+                  signedUrl = await runtimeAPI.signSecurityUrl(signedUrl);
+                }
+                const headers = await runtimeAPI.getRequestHeaders('GET', undefined, {
+                  path: '/chats/active',
+                });
+                headers['Accept'] = 'text/event-stream';
+                return fetch(signedUrl, {
+                  signal: controller.signal,
+                  credentials: 'include',
+                  headers,
+                });
+              })();
 
         if (!response.ok) {
           let parsedBody: unknown = null;
@@ -838,7 +844,9 @@ class SSESubscriptionManager {
                 : undefined;
             emitAuthFailure(reason);
           }
-          const error = new Error(`Failed to connect to active sessions stream: ${response.status}`);
+          const error = new Error(
+            `Failed to connect to active sessions stream: ${response.status}`
+          );
           (error as any).status = response.status;
           (error as any).body = parsedBody ?? rawBody;
           throw error;
@@ -1419,7 +1427,7 @@ class SSESubscriptionManager {
     const previousSessions = new Map(this.sessions);
     const currentSessionIds = new Set<string>();
     let hasStopOrEndTransition = false;
-    const STOPPED_SESSION_TTL_MS = 60_000;
+    const SNAPSHOT_GAP_SESSION_TTL_MS = 5 * 60_000;
 
     // Clear existing sessions and rebuild from snapshot
     this.sessions.clear();
@@ -1620,7 +1628,7 @@ class SSESubscriptionManager {
         // errors and the reconnection snapshot doesn't yet include them.
         if (previousSession?.status === 'active' || previousSession?.status === 'stopped') {
           const lastActivity = previousSession.lastActivity ?? now;
-          if (now - lastActivity < STOPPED_SESSION_TTL_MS) {
+          if (now - lastActivity < SNAPSHOT_GAP_SESSION_TTL_MS) {
             this.sessions.set(sessionId, previousSession);
             currentSessionIds.add(sessionId);
             continue;

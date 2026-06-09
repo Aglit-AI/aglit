@@ -1,13 +1,11 @@
-import {
-  useCallback,
-  type Dispatch,
-  type MutableRefObject,
-  type SetStateAction,
-} from 'react';
+import { useCallback, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
 
 import type { SessionConversation, SessionMessage } from '@aglit-ai/types';
 
-import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
+import {
+  mergeConversationPreservingLocalState,
+  useSessionConversationStore,
+} from '../../../stores/sessionConversationStore';
 import {
   CLIENT_MESSAGE_ID_KEY,
   buildConversationFromEvents,
@@ -104,23 +102,26 @@ export const useChatSessionEventCache = ({
 
       if (sessionIdRef.current === targetSessionId) {
         setCurrentSession(prev => {
+          const mergedConversation = mergeConversationPreservingLocalState(prev, conversation);
           if (!prev || prev.id !== targetSessionId) {
-            return conversation;
+            return mergedConversation;
           }
           const existingTools = prev.toolExecutions ?? [];
-          const nextTools = conversation.toolExecutions ?? [];
-          const conversationHasFinalAssistant = hasFinalAssistantMessage(conversation.messages);
+          const nextTools = mergedConversation.toolExecutions ?? [];
+          const conversationHasFinalAssistant = hasFinalAssistantMessage(
+            mergedConversation.messages
+          );
           if (nextTools.length === 0 && existingTools.length > 0) {
             const toolExecutions = conversationHasFinalAssistant
               ? normalizeConversationToolExecutions({
                   toolExecutions: existingTools,
-                  messages: conversation.messages ?? [],
+                  messages: mergedConversation.messages ?? [],
                   awaitingUserMessage: true,
                   forceComplete: true,
                 })
               : existingTools;
             return {
-              ...conversation,
+              ...mergedConversation,
               toolExecutions,
             };
           }
@@ -135,13 +136,13 @@ export const useChatSessionEventCache = ({
           const normalizedPreservedTools = conversationHasFinalAssistant
             ? normalizeConversationToolExecutions({
                 toolExecutions: preservedTools,
-                messages: conversation.messages ?? [],
+                messages: mergedConversation.messages ?? [],
                 awaitingUserMessage: true,
                 forceComplete: true,
               })
             : preservedTools;
           return {
-            ...conversation,
+            ...mergedConversation,
             toolExecutions: [...nextTools, ...normalizedPreservedTools],
           };
         });

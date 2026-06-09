@@ -148,6 +148,7 @@ interface SessionEventsStore {
   lastToolEventTime: number;
   connectionState: 'connecting' | 'connected' | 'disconnected' | 'reconnecting';
   retryAttempt: number;
+  reconnectAfterTerminalEvent?: boolean;
 }
 
 const getEventErrorMessage = (event: SessionEvent | undefined): string | null => {
@@ -540,9 +541,7 @@ class SessionEventsManager {
         sessionEventsDebugLog(
           `🔄 [SessionEventsManager] Resubscribing to previously ended session: ${sessionId}`
         );
-        // Clear the ended state so reconnection can proceed
-        existingStore.events = [];
-        existingStore.eventCursor = 0;
+        existingStore.reconnectAfterTerminalEvent = true;
         existingStore.retryAttempt = 0;
         existingStore.connectionState = 'connecting';
         existingStore.lastEventTime = Date.now();
@@ -678,10 +677,11 @@ class SessionEventsManager {
     if (lastEvent) {
       const eventType = lastEvent.type as string;
       if (
-        eventType === 'session_stop' ||
-        eventType === 'stopped' ||
-        eventType === 'session_end' ||
-        eventType === 'ended'
+        !store.reconnectAfterTerminalEvent &&
+        (eventType === 'session_stop' ||
+          eventType === 'stopped' ||
+          eventType === 'session_end' ||
+          eventType === 'ended')
       ) {
         sessionEventsDebugLog(
           `🔌 [SessionEventsManager] Session ${sessionId} ended, not reconnecting`
@@ -715,6 +715,7 @@ class SessionEventsManager {
       MAX_RETRY_DELAY_MS,
       MIN_RETRY_DELAY_MS * Math.pow(2, store.retryAttempt)
     );
+    store.reconnectAfterTerminalEvent = false;
     store.retryAttempt++;
     this.updateConnectionState(sessionId, 'reconnecting');
 

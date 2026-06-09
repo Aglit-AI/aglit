@@ -32,6 +32,7 @@ import { useVoicePlayback } from '../../../hooks/useVoicePlayback';
 import { useVoiceService } from '../../../hooks/useVoiceService';
 import { useWorkspaceThemeStyle } from '../../../hooks/useWorkspaceBranding';
 import { useTypedTranslation } from '../../../i18n';
+import { RemoteFileEditorPage } from '../../../pages/RemoteFileEditorPage';
 import { type Agent, useAgentStore } from '../../../stores/agentStore';
 import { useAttachmentStore } from '../../../stores/attachmentStore';
 import {
@@ -567,8 +568,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     isRemoteScopedPublicLayout && remoteScopedSurface === 'computer';
   const isRemoteScopedWorkspaceTerminalSurface =
     isRemoteScopedPublicLayout && remoteScopedSurface === 'terminal';
+  const isRemoteScopedWorkspaceFileEditorSurface =
+    isRemoteScopedPublicLayout && remoteScopedSurface === 'file-editor';
   const isRemoteScopedWorkspaceStreamSurface =
-    isRemoteScopedWorkspaceComputerSurface || isRemoteScopedWorkspaceTerminalSurface;
+    isRemoteScopedWorkspaceComputerSurface ||
+    isRemoteScopedWorkspaceTerminalSurface ||
+    isRemoteScopedWorkspaceFileEditorSurface;
   const enableInlineRemoteStreamLayout =
     isPublicLayout &&
     !suppressPublicStreamPane &&
@@ -912,6 +917,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     >
   >({});
   const routeSessionHydrationRef = useRef<string | null>(null);
+  const visibleSessionRecoveryAttemptRef = useRef<Record<string, number>>({});
   const sessionContextRef = useRef<Record<string, SessionContextSnapshot>>({});
   const appliedSnapshotVersionRef = useRef<number | null>(null);
   const pendingClientMessagesRef = useRef<Record<string, SessionMessage[]>>({});
@@ -1595,6 +1601,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const effectiveLoading =
     !awaitingUserMessage &&
     !hasPendingApprovalSignal &&
+    !isStoppedSession &&
     (loading || isStoreStreaming || stopLatchActive || hasExecutingToolExecution);
 
   const streamPreferences = useMemo<StreamPreferences>(() => {
@@ -2055,6 +2062,113 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     sessionId,
     setSessionId,
     syncSessionId,
+  ]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      return;
+    }
+
+    const isClientVisible = (): boolean => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return false;
+      }
+      if (typeof window !== 'undefined') {
+        const mobileState = (window as any).__AGLIT_MOBILE_APP_STATE__;
+        if (typeof mobileState === 'string' && mobileState !== 'active') {
+          return false;
+        }
+      }
+      return true;
+    };
+
+    const recoverVisibleSession = (reason: string) => {
+      if (!isClientVisible()) {
+        return;
+      }
+      const targetSessionId =
+        sessionIdRef.current ??
+        sessionId ??
+        currentSession?.id ??
+        initialSession?.id ??
+        storeSessionKey ??
+        normalizedRouteSessionId ??
+        null;
+      if (!targetSessionId) {
+        return;
+      }
+      const now = Date.now();
+      const lastAttemptAt = visibleSessionRecoveryAttemptRef.current[targetSessionId] ?? 0;
+      if (now - lastAttemptAt < 5000) {
+        return;
+      }
+      visibleSessionRecoveryAttemptRef.current[targetSessionId] = now;
+
+      const targetAgentId =
+        currentSession?.agentId ??
+        initialSession?.agentId ??
+        storeActiveSession?.agentId ??
+        sessionContextRef.current[targetSessionId]?.agentId ??
+        agentId ??
+        resolvedAgent?.id ??
+        null;
+
+      console.warn('[ChatDialogController] Recovering visible session after foreground event', {
+        sessionId: targetSessionId,
+        agentId: targetAgentId,
+        reason,
+      });
+      void hydrateSession(targetSessionId, { force: true });
+      if (targetAgentId) {
+        void sessionEventsManager.forceReconnect(targetSessionId, targetAgentId).catch(error => {
+          console.warn('[ChatDialogController] Failed visible session SSE recovery', {
+            sessionId: targetSessionId,
+            agentId: targetAgentId,
+            reason,
+            error,
+          });
+        });
+        void hydrateSessionLiveStreams(targetAgentId, targetSessionId, { force: true });
+      }
+    };
+
+    const handleFocus = () => recoverVisibleSession('focus');
+    const handlePageShow = () => recoverVisibleSession('pageshow');
+    const handleVisibilityChange = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        recoverVisibleSession('visibilitychange');
+      }
+    };
+    const handleMobileAppState = () => recoverVisibleSession('mobile-app-active');
+
+    window.addEventListener('focus', handleFocus);
+    window.addEventListener('pageshow', handlePageShow);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('aglitMobileAppStateChange', handleMobileAppState as EventListener);
+
+    return () => {
+      window.removeEventListener('focus', handleFocus);
+      window.removeEventListener('pageshow', handlePageShow);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener(
+        'aglitMobileAppStateChange',
+        handleMobileAppState as EventListener
+      );
+    };
+  }, [
+    agentId,
+    currentSession?.agentId,
+    currentSession?.id,
+    hydrateSession,
+    hydrateSessionLiveStreams,
+    initialSession?.agentId,
+    initialSession?.id,
+    isOpen,
+    normalizedRouteSessionId,
+    resolvedAgent?.id,
+    sessionId,
+    storeActiveSession?.agentId,
+    storeSessionKey,
   ]);
 
   useEffect(() => {
@@ -2838,23 +2952,34 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     chatActiveSessionEntry.status !== 'stopped' &&
     chatActiveSessionEntry.status !== 'ended'
   );
-  const isChatActive =
+  const chatSessionStreamingActive = Boolean(
+    chatSessionRecordActive && chatActiveSessionEntry?.isStreaming === true
+  );
+  const chatSessionPendingApprovalActive = Boolean(
+    chatSessionRecordActive && chatActiveSessionEntry?.hasPendingApproval === true
+  );
+  const pendingToolApprovalActive = Boolean(
+    !wasManuallyStoppedSession && pendingToolApproval?.status === 'pending'
+  );
+  const hasChatActiveRunSignals =
     stopLatchActive ||
     loading ||
     hasExecutingToolExecution ||
-    (!awaitingUserMessage && chatActiveSessionEntry?.isStreaming === true) ||
-    pendingToolApproval?.status === 'pending' ||
-    chatActiveSessionEntry?.hasPendingApproval === true ||
+    (!awaitingUserMessage && chatSessionStreamingActive) ||
+    pendingToolApprovalActive ||
+    chatSessionPendingApprovalActive ||
     sessionHasPersistedPendingApproval;
+  const isChatActive = !wasManuallyStoppedSession && hasChatActiveRunSignals;
   const canSend = !loading && !queueing;
   const hasOlderHistory = Boolean(
     activeHistoryState?.hasOlderMessages || activeHistoryState?.hasOlderToolExecutions
   );
   const loadingOlderHistory = activeHistoryState?.loadingOlder === true;
   const hasBlockingPendingApproval =
-    pendingToolApproval?.status === 'pending' ||
-    chatActiveSessionEntry?.hasPendingApproval === true ||
-    sessionHasPersistedPendingApproval;
+    !wasManuallyStoppedSession &&
+    (pendingToolApprovalActive ||
+      chatSessionPendingApprovalActive ||
+      sessionHasPersistedPendingApproval);
   const rawTimelineStreamingTextCandidate =
     streamingOutput && streamingOutput.length > 0 ? streamingOutput : slowTextFillerText;
   const rawTimelineStreamingText =
@@ -3182,7 +3307,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const hasRemoteChatSessionContext = Boolean(
     typeof window !== 'undefined' &&
-    /\/devices\/[^/]+\/workspaces\/[^/]+\/(?:chats\/[^/?#]+|desktop|terminal)(?:[/?#]|$)/.test(
+    /\/devices\/[^/]+\/workspaces\/[^/]+\/(?:chats\/[^/?#]+|desktop|terminal|files)(?:[/?#]|$)/.test(
       window.location.pathname
     ) &&
     (sessionIdForStreams ?? currentSession?.id ?? initialSession?.id ?? sessionId)
@@ -5168,8 +5293,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const terminalPaneRequested = terminalDialogOpen || preferTerminalStreamOpen;
   const isTerminalVisibleInPublicPane = Boolean(
     terminalPaneRequested &&
-      (shouldUseDesktopSplitLayout ||
-        (isRemoteScopedWorkspaceTerminalSurface && enableInlineRemoteStreamLayout))
+    (shouldUseDesktopSplitLayout ||
+      (isRemoteScopedWorkspaceTerminalSurface && enableInlineRemoteStreamLayout))
   );
   const effectiveTerminalButtonActive = terminalPaneRequested;
   const livePublicPaneStream = canRenderInLiveStreamSurface(publicPaneStream)
@@ -5178,6 +5303,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const livePublicPaneMatchesRequestedSurface = livePublicPaneStream
     ? (isRemoteScopedWorkspaceComputerSurface && livePublicPaneStream.appId === 'desktop') ||
       (isRemoteScopedWorkspaceTerminalSurface && livePublicPaneStream.appId === 'terminal') ||
+      (isRemoteScopedWorkspaceFileEditorSurface && livePublicPaneStream.appId === 'file') ||
       !isRemoteScopedWorkspaceStreamSurface
     : false;
   const livePublicPaneStreamCanSuppressDesktopAutostart = livePublicPaneStream
@@ -5188,7 +5314,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const shouldRenderPublicSplitLayout = Boolean(
     shouldUseDesktopSplitLayout &&
     (!isRemoteScopedWorkspaceStreamSurface || isRemoteSurfaceChatOpen) &&
-    (isTerminalVisibleInPublicPane || livePublicPaneStream)
+    (isTerminalVisibleInPublicPane || isRemoteScopedWorkspaceFileEditorSurface || livePublicPaneStream)
   );
   const shouldRenderPublicStreamOnlyLayout = Boolean(
     enableInlineRemoteStreamLayout &&
@@ -6230,11 +6356,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           followUpMessage={message}
           placeholder={messagePlaceholder}
           onMessageChange={setMessage}
-          onAbort={
-            stopAvailable || isChatActive || chatSessionRecordActive || hasRemoteChatSessionContext
-              ? abortStreaming
-              : undefined
-          }
+          onAbort={stopAvailable || isChatActive ? abortStreaming : undefined}
           onSendClick={() => void handleSend()}
           followUpDisabled={sendDisabled}
           showEnqueueButtonOverride={showQueuePendingButton}
@@ -6381,7 +6503,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       {shouldRenderPublicSplitLayout ? mobileLandscapeStreamBackButton : null}
       {mobileStreamOnlyBackButton}
       {shouldRenderPublicSplitLayout ? closePublicStreamPaneButton : null}
-      {isTerminalVisibleInPublicPane ? (
+      {isRemoteScopedWorkspaceFileEditorSurface ? (
+        <RemoteFileEditorPage
+          agentId={agentId ?? null}
+          sessionId={sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? null}
+          workspaceId={workspaceId}
+          onBack={isMobileEmbeddedPublicChat ? handlePublicChatBack : undefined}
+          onOpenChat={handleRemoteSurfaceOpenChat}
+          chatOpen={isRemoteSurfaceChatOpen}
+        />
+      ) : isTerminalVisibleInPublicPane ? (
         <TerminalMirroringDialog
           isOpen={true}
           isPublicLayout={true}

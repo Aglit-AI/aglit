@@ -166,10 +166,18 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   const activeSessionEntry = useSessionStreamingStore(state => state.activeSessions[sessionId]);
   const pendingAttachment = useAttachmentStore(state => state.attachments[sessionId] ?? null);
   const clearPendingAttachment = useAttachmentStore(state => state.clearPendingAttachment);
+  const activeSessionCanShowRunControls =
+    activeSessionEntry?.status !== 'stopped' && activeSessionEntry?.status !== 'ended';
   const isStreaming = useMemo(() => {
     if (isLoadingOverride !== undefined) return isLoadingOverride;
+    if (!activeSessionCanShowRunControls) return false;
     return Boolean(activeSessionEntry?.isStreaming || activeSessionEntry?.hasPendingApproval);
-  }, [isLoadingOverride, activeSessionEntry?.isStreaming, activeSessionEntry?.hasPendingApproval]);
+  }, [
+    activeSessionCanShowRunControls,
+    isLoadingOverride,
+    activeSessionEntry?.isStreaming,
+    activeSessionEntry?.hasPendingApproval,
+  ]);
   const isSending = isStreaming;
   const placeholderHints = useMemo(() => ['Aa'], []);
   const rotatingPlaceholder = useIntervalRotation(placeholderHints, 8000);
@@ -405,7 +413,8 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   const isRemoteChatSessionRoute =
     typeof window !== 'undefined' &&
     /\/devices\/[^/]+\/workspaces\/[^/]+\/chats\/[^/?#]+/.test(window.location.pathname);
-  const shouldShowSpeakAction = !hasContent && !hasAttachment && !onAbort && !isRemoteChatSessionRoute;
+  const shouldShowSpeakAction =
+    !hasContent && !hasAttachment && !onAbort && !isRemoteChatSessionRoute;
   const primaryActionDisabled = shouldShowSpeakAction ? false : followUpDisabled;
   const actionButtonSizeClass = isInlineLayout ? 'h-9 w-9' : 'h-8 w-8';
   const actionIconSize = isInlineLayout ? 15 : 14;

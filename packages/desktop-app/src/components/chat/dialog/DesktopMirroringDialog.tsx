@@ -151,8 +151,12 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
             streamTransport: 'webrtc',
             reason: 'UI: Start desktop stream (dialog)',
             agentId: targetAgentId,
+            ...(deviceId ? { deviceId } : {}),
           },
-          query: workspaceId ? { workspaceId } : undefined,
+          query: {
+            ...(workspaceId ? { workspaceId } : {}),
+            ...(deviceId ? { deviceId } : {}),
+          },
         }
       );
       if (!result?.success) {
@@ -187,6 +191,7 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
     onOpenStream,
     t,
     workspaceId,
+    deviceId,
   ]);
 
   useEffect(() => {

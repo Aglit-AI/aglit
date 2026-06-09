@@ -1,0 +1,66 @@
+import { deriveChatInputRuntimeState } from './chatInputRuntimeState';
+
+const baseParams = {
+  loading: false,
+  awaitingUserMessage: false,
+  isChatActive: false,
+  wasManuallyStoppedSession: false,
+  effectivePendingApprovalPending: false,
+  currentSessionHasPausedAction: false,
+  isVoiceMode: false,
+  message: '',
+  isVisiblePendingApprovalPending: false,
+  canSend: true,
+  hasPendingApprovalForMessage: false,
+};
+
+describe('deriveChatInputRuntimeState', () => {
+  it('does not show active controls for stopped sessions with stale run flags', () => {
+    const state = deriveChatInputRuntimeState({
+      ...baseParams,
+      activeSessionEntry: {
+        status: 'stopped',
+        isStreaming: true,
+        hasPendingApproval: true,
+      },
+      streamKeySessionEntry: {
+        status: 'stopped',
+        isStreaming: true,
+        hasPendingApproval: true,
+      },
+    });
+
+    expect(state.sessionIsActive).toBe(false);
+    expect(state.stopAvailable).toBe(false);
+    expect(state.showQueuePendingButton).toBe(false);
+  });
+
+  it('shows the queue plus button for active stream signals even before isChatActive catches up', () => {
+    const state = deriveChatInputRuntimeState({
+      ...baseParams,
+      message: 'next question',
+      streamKeySessionEntry: {
+        status: 'active',
+        isStreaming: true,
+      },
+    });
+
+    expect(state.stopAvailable).toBe(true);
+    expect(state.showQueuePendingButton).toBe(true);
+  });
+
+  it('hides the queue plus button while a visible approval is pending', () => {
+    const state = deriveChatInputRuntimeState({
+      ...baseParams,
+      message: 'approve this follow-up later',
+      isVisiblePendingApprovalPending: true,
+      streamKeySessionEntry: {
+        status: 'active',
+        isStreaming: true,
+      },
+    });
+
+    expect(state.stopAvailable).toBe(true);
+    expect(state.showQueuePendingButton).toBe(false);
+  });
+});

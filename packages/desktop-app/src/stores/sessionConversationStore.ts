@@ -231,6 +231,118 @@ export const mergeSessionContext = (
   };
 };
 
+const buildMessageMergeKey = (message: SessionMessage): string => {
+  const clientMessageId =
+    typeof message.clientMessageId === 'string' ? message.clientMessageId.trim() : '';
+  if (clientMessageId) {
+    return `client:${clientMessageId}`;
+  }
+
+  const explicitId =
+    typeof (message as { id?: unknown }).id === 'string'
+      ? ((message as { id?: string }).id ?? '').trim()
+      : '';
+  if (explicitId) {
+    return `id:${explicitId}`;
+  }
+
+  const toolUseId = typeof message.toolUseId === 'string' ? message.toolUseId.trim() : '';
+  const timestamp = normalizeDialogTimestamp(message.timestamp);
+  const content = extractMessageText(message).trim();
+  return `${message.role}:${message.messageType ?? ''}:${toolUseId}:${timestamp}:${content}`;
+};
+
+const buildMessageContentSignature = (message: SessionMessage): string => {
+  const content = extractMessageText(message).trim();
+  return `${message.role}:${message.messageType ?? ''}:${content}`;
+};
+
+const hasPartialMessageWindow = (conversation: SessionConversation): boolean => {
+  const context = conversation.sessionContext ?? {};
+  const loadedCount =
+    typeof context.loadedMessageCount === 'number' && Number.isFinite(context.loadedMessageCount)
+      ? context.loadedMessageCount
+      : typeof context.nextMessageOffset === 'number' && Number.isFinite(context.nextMessageOffset)
+        ? context.nextMessageOffset
+        : (conversation.messages?.length ?? 0);
+  const totalCount =
+    typeof context.totalMessages === 'number' && Number.isFinite(context.totalMessages)
+      ? context.totalMessages
+      : undefined;
+  return Boolean(
+    context.hasOlderMessages === true ||
+    (typeof totalCount === 'number' && loadedCount < totalCount)
+  );
+};
+
+export const mergeConversationPreservingLocalState = (
+  existing: SessionConversation | null | undefined,
+  incoming: SessionConversation
+): SessionConversation => {
+  const sanitizedConversation = stripConversationHeavyToolData(
+    stripConversationSnapshots(incoming)
+  );
+  const mergedSessionContext = mergeSessionContext(
+    existing?.sessionContext,
+    sanitizedConversation.sessionContext
+  );
+
+  if (!existing) {
+    return {
+      ...sanitizedConversation,
+      ...(mergedSessionContext ? { sessionContext: mergedSessionContext } : {}),
+    };
+  }
+
+  const nextMessages = sanitizedConversation.messages ?? [];
+  const existingMessages = existing.messages ?? [];
+  const incomingKeys = new Set(nextMessages.map(buildMessageMergeKey));
+  const incomingContentSignatures = new Set(nextMessages.map(buildMessageContentSignature));
+  const incomingClientIds = new Set<string>();
+  nextMessages.forEach(message => {
+    if (message.clientMessageId) {
+      incomingClientIds.add(message.clientMessageId);
+    }
+  });
+
+  const shouldPreserveExistingMessages =
+    existingMessages.length > nextMessages.length || hasPartialMessageWindow(sanitizedConversation);
+
+  const preservedMessages = existingMessages.filter(message => {
+    if (message.clientMessageId && incomingClientIds.has(message.clientMessageId)) {
+      return false;
+    }
+    if (incomingKeys.has(buildMessageMergeKey(message))) {
+      return false;
+    }
+    if (incomingContentSignatures.has(buildMessageContentSignature(message))) {
+      return false;
+    }
+    if (message.status === 'queued' || (message.role === 'user' && message.clientMessageId)) {
+      return true;
+    }
+    return shouldPreserveExistingMessages;
+  });
+
+  const mergedMessages =
+    preservedMessages.length === 0
+      ? nextMessages
+      : [...nextMessages, ...preservedMessages].sort((left, right) => {
+          const leftTimestamp = normalizeDialogTimestamp(left.timestamp);
+          const rightTimestamp = normalizeDialogTimestamp(right.timestamp);
+          if (leftTimestamp !== rightTimestamp) {
+            return leftTimestamp - rightTimestamp;
+          }
+          return buildMessageMergeKey(left).localeCompare(buildMessageMergeKey(right));
+        });
+
+  return {
+    ...sanitizedConversation,
+    messages: mergedMessages,
+    ...(mergedSessionContext ? { sessionContext: mergedSessionContext } : {}),
+  };
+};
+
 interface SessionConversationState {
   // Map of sessionId -> conversation state
   conversations: Record<string, SessionConversation>;
@@ -270,107 +382,9 @@ export const useSessionConversationStore = create<SessionConversationState>()((s
   conversations: {},
 
   updateConversation: (sessionId, conversation) => {
-    const sanitizedConversation = stripConversationHeavyToolData(
-      stripConversationSnapshots(conversation)
-    );
     set(state => {
       const existing = state.conversations[sessionId];
-      const mergedSessionContext = mergeSessionContext(
-        existing?.sessionContext,
-        sanitizedConversation.sessionContext
-      );
-
-      const nextMessages = sanitizedConversation.messages ?? [];
-      const existingMessages = existing?.messages ?? [];
-
-      const existingSignatures = new Set<string>();
-      const existingClientIds = new Set<string>();
-      nextMessages.forEach(message => {
-        const content = typeof message.content === 'string' ? message.content.trim() : '';
-        existingSignatures.add(`${message.role}:${content}`);
-        if (message.clientMessageId) {
-          existingClientIds.add(message.clientMessageId);
-        }
-      });
-
-      const shouldPreserveVoiceAssistant = (message: SessionMessage): boolean => {
-        if (message.role !== 'assistant') {
-          return false;
-        }
-        if (message.status === 'queued') {
-          return false;
-        }
-        const metadata = message.metadata as Record<string, unknown> | undefined;
-        const fromVoice =
-          metadata?.fromVoiceAssistant === true ||
-          metadata?.fromVoiceReasoning === true ||
-          metadata?.fromVoiceToolReason === true;
-        if (!fromVoice) {
-          return false;
-        }
-        const content = typeof message.content === 'string' ? message.content.trim() : '';
-        const signature = `${message.role}:${content}`;
-        return !existingSignatures.has(signature);
-      };
-
-      // Preserve queued messages and optimistic user messages not yet in server payload.
-      const preservedMessages = existingMessages.filter(message => {
-        if (message.status === 'queued') {
-          if (message.clientMessageId && existingClientIds.has(message.clientMessageId)) {
-            return false;
-          }
-          const content = extractMessageText(message).trim();
-          const signature = `${message.role}:${content}`;
-          return !existingSignatures.has(signature);
-        }
-        if (shouldPreserveVoiceAssistant(message)) {
-          return true;
-        }
-        if (message.role !== 'user' || !message.clientMessageId) {
-          return false;
-        }
-        if (existingClientIds.has(message.clientMessageId)) {
-          return false;
-        }
-        const content = typeof message.content === 'string' ? message.content.trim() : '';
-        const signature = `${message.role}:${content}`;
-        return !existingSignatures.has(signature);
-      });
-
-      if (preservedMessages.length === 0) {
-        const nextConversation = {
-          ...sanitizedConversation,
-          ...(mergedSessionContext ? { sessionContext: mergedSessionContext } : {}),
-        };
-        return {
-          conversations: upsertConversationWithLru(
-            state.conversations,
-            sessionId,
-            nextConversation
-          ),
-        };
-      }
-
-      const mergedMessages = (() => {
-        const combined = [...nextMessages, ...preservedMessages];
-        const stableOrder = new Map<SessionMessage, number>();
-        combined.forEach((message, index) => {
-          stableOrder.set(message, index);
-        });
-        return combined.sort((a, b) => {
-          const timeDiff = new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime();
-          if (timeDiff !== 0) {
-            return timeDiff;
-          }
-          return (stableOrder.get(a) ?? 0) - (stableOrder.get(b) ?? 0);
-        });
-      })();
-
-      const nextConversation = {
-        ...sanitizedConversation,
-        messages: mergedMessages,
-        ...(mergedSessionContext ? { sessionContext: mergedSessionContext } : {}),
-      };
+      const nextConversation = mergeConversationPreservingLocalState(existing, conversation);
       return {
         conversations: upsertConversationWithLru(state.conversations, sessionId, nextConversation),
       };
