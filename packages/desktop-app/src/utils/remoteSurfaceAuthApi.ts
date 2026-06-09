@@ -81,6 +81,8 @@ const requestRemoteSurfaceAuthEndpoint = async (
   options: RemoteSurfaceAuthRequestOptions = {}
 ): Promise<RemoteSurfaceAuthResult> => {
   try {
+    const includeRemoteSessionToken =
+      options.includeRemoteSessionToken ?? endpoint !== RuntimeApiEndpoint.AUTHENTICATE;
     const payload = (await runtimeAPI.requestEndpoint(endpoint, {
       method: endpoint === RuntimeApiEndpoint.AUTHENTICATE ? 'POST' : 'GET',
       params: {},
@@ -88,7 +90,10 @@ const requestRemoteSurfaceAuthEndpoint = async (
         workspaceId: options.workspaceId ?? undefined,
         deviceId: options.deviceId ?? undefined,
       }),
-      headers: buildRemoteSurfaceAuthHeaders(options),
+      headers: buildRemoteSurfaceAuthHeaders({
+        ...options,
+        includeRemoteSessionToken,
+      }),
       body: sanitizeRemoteSurfaceAuthBody(options.body),
     })) as RemoteSurfaceAuthPayload | null | undefined;
 

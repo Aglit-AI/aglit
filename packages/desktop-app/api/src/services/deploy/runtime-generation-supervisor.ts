@@ -324,6 +324,90 @@ const terminateCloudflaredDescendants = async (rootPid: number | undefined): Pro
   }
 };
 
+const isCloudflaredTunnelRunCommand = (command: string): boolean => {
+  const normalized = command.toLowerCase();
+  return (
+    normalized.includes('cloudflared') &&
+    normalized.includes(' tunnel ') &&
+    normalized.includes(' run ') &&
+    normalized.includes('--token')
+  );
+};
+
+const listDirectSupervisorCloudflaredConnectorPids = (): number[] =>
+  listChildPids(process.pid).filter(pid => isCloudflaredTunnelRunCommand(getCommandForPid(pid)));
+
+const listCloudflaredConnectorPidsForToken = (token: string): number[] => {
+  const trimmedToken = token.trim();
+  if (!trimmedToken) {
+    return [];
+  }
+  const psPath = fs.existsSync('/bin/ps') ? '/bin/ps' : 'ps';
+  const result = spawnSync(psPath, ['-axo', 'pid=,command='], { encoding: 'utf8' });
+  if (result.status !== 0) {
+    return [];
+  }
+  return String(result.stdout || '')
+    .split(/\r?\n/)
+    .map(line => {
+      const match = line.match(/^\s*(\d+)\s+(.*)$/);
+      if (!match) {
+        return null;
+      }
+      const pid = Number.parseInt(match[1]!, 10);
+      const command = match[2] || '';
+      return Number.isFinite(pid) &&
+        pid > 0 &&
+        command.includes(trimmedToken) &&
+        isCloudflaredTunnelRunCommand(command)
+        ? pid
+        : null;
+    })
+    .filter((pid): pid is number => Boolean(pid));
+};
+
+const terminateCloudflaredConnectorPids = async (pids: number[]): Promise<void> => {
+  const uniquePids = Array.from(new Set(pids)).filter(pid => pid > 0 && isPidAlive(pid));
+  if (uniquePids.length === 0) {
+    return;
+  }
+  for (const pid of uniquePids) {
+    try {
+      process.kill(pid, 'SIGTERM');
+    } catch {
+      // The tunnel may have exited between discovery and termination.
+    }
+  }
+  await waitForPidsToExit(uniquePids, 1500);
+  for (const pid of uniquePids) {
+    if (!isPidAlive(pid)) {
+      continue;
+    }
+    try {
+      process.kill(pid, 'SIGKILL');
+    } catch {
+      // Already gone or not killable.
+    }
+  }
+  await waitForPidsToExit(uniquePids, 500);
+};
+
+const terminateStaleSupervisorCloudflareConnectors = async (options: {
+  keepPid?: number | null;
+  connectorToken?: string | null;
+}): Promise<number> => {
+  const keepPid = options.keepPid ?? null;
+  const candidatePids = new Set<number>(listDirectSupervisorCloudflaredConnectorPids());
+  if (options.connectorToken?.trim()) {
+    for (const pid of listCloudflaredConnectorPidsForToken(options.connectorToken)) {
+      candidatePids.add(pid);
+    }
+  }
+  const stalePids = Array.from(candidatePids).filter(pid => pid !== keepPid);
+  await terminateCloudflaredConnectorPids(stalePids);
+  return stalePids.length;
+};
+
 const waitForPidsToExit = async (pids: number[], timeoutMs: number): Promise<void> => {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -844,10 +928,11 @@ export class RuntimeGenerationSupervisor {
       this.tunnelMonitorTimer = null;
     }
     if (this.preserveGenerationsOnClose) {
+      await terminateStaleSupervisorCloudflareConnectors({ keepPid: null });
       await new Promise<void>(resolve => this.server.close(() => resolve()));
       return;
     }
-    this.tunnelProcess?.kill('SIGTERM');
+    await terminateStaleSupervisorCloudflareConnectors({ keepPid: null });
     for (const child of this.children.values()) {
       await terminateProcessTree(child.pid);
     }
@@ -1822,11 +1907,23 @@ export class RuntimeGenerationSupervisor {
         CLOUDFLARE_TUNNEL_PUBLIC_HEALTH_TIMEOUT_MS
       );
       if (publicAliasStatus === 200) {
-        this.cloudflarePublicAliasFailures = null;
-        console.log(
-          `[DeploySupervisor] Public alias is already healthy; preserving existing Cloudflare connector for ${reason}`
-        );
-        return;
+        const directConnectorPids = listDirectSupervisorCloudflaredConnectorPids();
+        if (directConnectorPids.length === 1) {
+          this.cloudflarePublicAliasFailures = null;
+          console.log(
+            `[DeploySupervisor] Public alias is already healthy; preserving existing Cloudflare connector ${directConnectorPids[0]} for ${reason}`
+          );
+          return;
+        }
+        if (directConnectorPids.length > 1) {
+          const keepPid = Math.max(...directConnectorPids);
+          const terminated = await terminateStaleSupervisorCloudflareConnectors({ keepPid });
+          this.cloudflarePublicAliasFailures = null;
+          console.warn(
+            `[DeploySupervisor] Public alias was healthy with ${directConnectorPids.length} supervisor Cloudflare connectors; kept ${keepPid} and terminated ${terminated} stale connector(s)`
+          );
+          return;
+        }
       }
     }
     this.tunnelStartupPromise = this.startCloudflareTunnel(reason).finally(() => {
@@ -1875,16 +1972,14 @@ export class RuntimeGenerationSupervisor {
         `[DeploySupervisor] Started supervisor-owned Cloudflare connector for ${deviceId} (${reason})`
       );
       await this.waitForCloudflareTunnelReady(tunnelProcess);
-      if (
-        previousTunnelProcess?.pid &&
-        previousTunnelProcess !== tunnelProcess &&
-        isPidAlive(previousTunnelProcess.pid)
-      ) {
-        previousTunnelProcess.kill('SIGTERM');
-        await waitForPidsToExit([previousTunnelProcess.pid], 1500);
-        if (isPidAlive(previousTunnelProcess.pid)) {
-          previousTunnelProcess.kill('SIGKILL');
-        }
+      const terminated = await terminateStaleSupervisorCloudflareConnectors({
+        keepPid: tunnelProcess.pid ?? null,
+        connectorToken,
+      });
+      if (terminated > 0) {
+        console.warn(
+          `[DeploySupervisor] Terminated ${terminated} stale Cloudflare connector(s) after verifying ${tunnelProcess.pid ?? 'new connector'}`
+        );
       }
     } catch (error) {
       console.warn('[DeploySupervisor] Failed to start Cloudflare connector:', error);

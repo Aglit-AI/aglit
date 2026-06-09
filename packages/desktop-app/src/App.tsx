@@ -46,7 +46,11 @@ import { useAuth } from './hooks/useAuth';
 import { useAutoUpdater } from './hooks/useAutoUpdater';
 import { useConsoleErrorToast } from './hooks/useConsoleErrorToast';
 import { createConversationPipeline } from './hooks/useConversationPipeline';
-import { RemoteMobileAppDownloadHint, useRemoteAppBootstrap } from './hooks/useRemoteAppBootstrap';
+import {
+  RemoteMobileAppDownloadHint,
+  isSelectedDeviceUnavailableError,
+  useRemoteAppBootstrap,
+} from './hooks/useRemoteAppBootstrap';
 import { useToastStore } from './hooks/useToast';
 import executeTool from './hooks/useToolsAPI';
 import { useSubscriptionSync, useUserContext } from './hooks/useUser';
@@ -286,6 +290,8 @@ function RemoteScopedApp() {
     remote.status === 'error' &&
     typeof remote.error === 'string' &&
     remote.error.includes('No remote devices are available');
+  const shouldRenderShellForUnavailableDevice =
+    remote.status === 'authenticated' && isSelectedDeviceUnavailableError(remote.error);
 
   if (remote.status === 'needs_2fa') {
     return <RemoteTwoFactorPage onComplete={remote.onTwoFactorComplete} />;
@@ -358,6 +364,21 @@ function RemoteScopedApp() {
             <div className="flex flex-col items-center gap-3 text-slate-300">
               <Loader2 className="h-7 w-7 animate-spin text-blue-400" />
               <p className="text-sm">Loading...</p>
+            </div>
+          </div>
+        ) : null}
+      </div>
+    );
+  }
+
+  if (shouldRenderShellForUnavailableDevice) {
+    return (
+      <div className="safe-area-container relative flex h-screen min-h-screen w-full flex-col bg-slate-950">
+        <AppShell remoteScoped={true} />
+        {remote.error ? (
+          <div className="pointer-events-none fixed inset-x-0 top-0 z-[70] flex justify-center p-4">
+            <div className="pointer-events-auto max-w-lg rounded-lg border border-amber-500/40 bg-amber-950/90 px-4 py-3 text-sm text-amber-100 shadow-lg">
+              {remote.error}
             </div>
           </div>
         ) : null}

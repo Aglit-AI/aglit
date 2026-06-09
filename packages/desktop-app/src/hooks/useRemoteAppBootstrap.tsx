@@ -182,15 +182,28 @@ const isWorkspaceBootstrapFallbackPayload = (
   payload: RemoteSurfaceAuthPayload | null | undefined
 ): boolean => payload?.fallback === 'workspace_bootstrap';
 
+const TRANSIENT_REMOTE_DEVICE_TRANSPORT_STATUSES = new Set([502, 503, 504, 524, 530]);
+
 const isTunnelUnreachablePayload = (
   payload: RemoteSurfaceAuthPayload | null | undefined
 ): boolean => {
   const error = readTrimmedString(payload?.error)?.toLowerCase();
   const reason = readTrimmedString(payload?.reason)?.toLowerCase();
-  return error === 'tunnel_unreachable' || reason === 'tunnel_unreachable';
+  return (
+    error === 'tunnel_unreachable' ||
+    reason === 'tunnel_unreachable' ||
+    error === 'device_not_found' ||
+    reason === 'device_not_found'
+  );
 };
 
-const isSelectedDeviceUnavailableError = (value: string | null | undefined): boolean => {
+const isTransientRemoteDeviceTransportFailure = (
+  status: number,
+  payload: RemoteSurfaceAuthPayload | null | undefined
+): boolean =>
+  TRANSIENT_REMOTE_DEVICE_TRANSPORT_STATUSES.has(status) || isTunnelUnreachablePayload(payload);
+
+export const isSelectedDeviceUnavailableError = (value: string | null | undefined): boolean => {
   const normalized = readTrimmedString(value)?.toLowerCase();
   if (!normalized) {
     return false;
@@ -198,8 +211,10 @@ const isSelectedDeviceUnavailableError = (value: string | null | undefined): boo
   return (
     normalized.includes('selected desktop device is offline') ||
     normalized.includes('offline or unreachable') ||
+    normalized.includes('unable to reach the selected desktop device') ||
     normalized.includes('tunnel_unreachable') ||
-    normalized.includes('tunnel not ready')
+    normalized.includes('tunnel not ready') ||
+    normalized.includes('device_not_found')
   );
 };
 
@@ -1335,13 +1350,14 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     };
 
     const refreshRemoteDevicesForSelector = async (
-      preferredDeviceId: string | null | undefined
+      preferredDeviceId: string | null | undefined,
+      fallbackDevices: readonly RemoteHeaderDeviceOption[] = remoteHeaderDevices
     ): Promise<RemoteHeaderDeviceOption[]> => {
       try {
         const devicesResponse = await loadRemoteUserDeviceList(publicApiClient);
         const userDevices = normalizeRemoteHeaderDevicesFromUserDeviceList(devicesResponse);
         if (userDevices.length === 0) {
-          return [];
+          return fallbackDevices.length > 0 ? [...fallbackDevices] : [];
         }
         setRemoteHeaderDevices(userDevices);
         const preferred = readTrimmedString(preferredDeviceId);
@@ -1359,6 +1375,14 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         return userDevices;
       } catch (error) {
         console.warn('[RemoteSurface] Failed to refresh devices for selector fallback:', error);
+        if (fallbackDevices.length > 0) {
+          setRemoteHeaderDevices([...fallbackDevices]);
+          const preferred = readTrimmedString(preferredDeviceId);
+          if (preferred) {
+            setRemoteHeaderSelectedDeviceId(current => preferred || current);
+          }
+          return [...fallbackDevices];
+        }
         return [];
       }
     };
@@ -2042,7 +2066,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         return;
       }
 
-      if (status === 502 || isTunnelUnreachablePayload(payload)) {
+      if (isTransientRemoteDeviceTransportFailure(status, payload)) {
         await renderShellForUnavailableSelectedDevice(
           payload,
           payloadDeviceId || effectiveDeviceId || null
@@ -2354,12 +2378,45 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
             view: 'new-chat',
             sessionId: null,
           });
+          return;
         }
-        if (!fallbackWorkspaceId) {
-          setIsRemoteScopeSwitching(false);
-          setIsInitializing(false);
-          setError('No remote workspaces are available for the selected desktop device.');
+
+        let refreshedDevices: RemoteHeaderDeviceOption[] = [];
+        try {
+          const devicesResponse = await loadRemoteUserDeviceList(publicApiClient);
+          refreshedDevices = normalizeRemoteHeaderDevicesFromUserDeviceList(devicesResponse);
+          if (refreshedDevices.length > 0) {
+            setRemoteHeaderDevices(refreshedDevices);
+          }
+        } catch (error) {
+          console.warn(
+            '[RemoteSurface] Failed to refresh devices while switching without workspace',
+            error
+          );
+          refreshedDevices = remoteHeaderDevices;
         }
+
+        const switchedDevice =
+          refreshedDevices.find(device => device.deviceId === normalized) ?? targetDevice;
+        const managedWorkspaceId =
+          switchedDevice?.managedWorkspaces
+            ?.find(workspace => workspace.workspaceId?.trim())
+            ?.workspaceId?.trim() || null;
+        if (managedWorkspaceId) {
+          replaceRoute({
+            deviceId: normalized,
+            workspaceId: managedWorkspaceId,
+            view: 'new-chat',
+            sessionId: null,
+          });
+          return;
+        }
+
+        setIsRemoteScopeSwitching(false);
+        setIsInitializing(false);
+        setIsAuthenticated(true);
+        setRemoteRuntimeAuthReady(false);
+        setError('The selected desktop device is offline or unreachable right now.');
         return;
       }
       replaceRoute({
@@ -2371,6 +2428,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     },
     [
       clearRemoteResolvedContext,
+      publicApiClient,
       remoteHeaderDevices,
       remoteHeaderSelectedDeviceId,
       replaceRoute,

@@ -1055,7 +1055,7 @@ const toWorkspaceBrandingScope = (workspace: AglitWorkspace): ChatDialogWorkspac
         slug: workspace.slug,
       };
 
-export type RemoteChatInitialSurface = 'desktop' | 'terminal';
+export type RemoteChatInitialSurface = 'desktop' | 'terminal' | 'file-editor';
 
 interface RemoteChatPageProps {
   initialSurface?: RemoteChatInitialSurface;
@@ -5799,7 +5799,9 @@ export function RemoteChatPage({
                 ? 'computer'
                 : initialSurface === 'terminal'
                   ? 'terminal'
-                  : undefined
+                  : initialSurface === 'file-editor'
+                    ? 'file-editor'
+                    : undefined
             }
             allowAgentNavigation={false}
             headerVariant="publicChat"
