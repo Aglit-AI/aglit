@@ -20,7 +20,7 @@ import {
 } from 'react';
 
 import type { LiveStream, VisualFrame } from '@aglit-ai/types';
-import { Loader2, MousePointer2 } from 'lucide-react';
+import { Loader2, Maximize, Minimize, MousePointer2 } from 'lucide-react';
 
 import { detectMobileEmbed } from '../../../utils/mobileEmbed';
 import { LiveStreamWindowFooter } from './LiveStreamWindowFooter';
@@ -74,6 +74,12 @@ type WebRTCLiveStreamPlayerProps = {
   onTouchEnd?: (event: TouchEvent<HTMLDivElement>) => void;
   onTouchCancel?: (event: TouchEvent<HTMLDivElement>) => void;
   onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
+  /** Called when local files are dropped onto the interactive stream area.
+   * Coordinates are client-relative to the container; caller converts + forwards to remote + attachments.
+   */
+  onDropFiles?: (files: File[], clientX: number, clientY: number) => void;
+  /** Optional session key for wiring dropped remote files into the chat attachment composer. */
+  attachmentSessionId?: string;
   webRtcConnected: boolean;
   webRtcRemoteStream: MediaStream | null;
   webRtcBootstrapping: boolean;
@@ -185,6 +191,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   onTouchEnd,
   onTouchCancel,
   onKeyDown,
+  onDropFiles,
+  attachmentSessionId,
   webRtcConnected,
   webRtcRemoteStream,
   webRtcBootstrapping,
@@ -228,6 +236,31 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const [webRtcBackgroundVideoElement, setWebRtcBackgroundVideoElement] =
     useState<HTMLVideoElement | null>(null);
   const playerRootRef = useRef<HTMLDivElement | null>(null);
+
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  const toggleFullScreen = useCallback(async () => {
+    const el = playerRootRef.current;
+    if (!el) return;
+    try {
+      if (!document.fullscreenElement) {
+        await el.requestFullscreen();
+      } else {
+        await document.exitFullscreen();
+      }
+    } catch (err) {
+      // ignore permission or not supported errors
+      console.warn('[WebRTCLiveStreamPlayer] Fullscreen toggle failed', err);
+    }
+  }, []);
+
+  useEffect(() => {
+    const handleFsChange = () => {
+      setIsFullscreen(!!document.fullscreenElement && document.fullscreenElement === playerRootRef.current);
+    };
+    document.addEventListener('fullscreenchange', handleFsChange);
+    return () => document.removeEventListener('fullscreenchange', handleFsChange);
+  }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -949,6 +982,17 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       }}
     >
       {floatingDesktopControls}
+      {!mobileClient && !isPreview && (
+        <button
+          type="button"
+          onClick={toggleFullScreen}
+          className="absolute top-2 right-2 z-[60] flex h-7 w-7 items-center justify-center rounded bg-black/60 text-white hover:bg-black/80 focus:outline-none focus:ring-1 focus:ring-white/50"
+          title={isFullscreen ? 'Exit full screen' : 'Enter full screen'}
+          aria-label={isFullscreen ? 'Exit full screen' : 'Enter full screen'}
+        >
+          {isFullscreen ? <Minimize size={14} /> : <Maximize size={14} />}
+        </button>
+      )}
       <div
         ref={interactiveContainerRef}
         data-testid="webrtc-live-stream-interactive-container"
@@ -999,6 +1043,17 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         onTouchEnd={onTouchEnd}
         onTouchCancel={onTouchCancel}
         onKeyDown={onKeyDown}
+        onDragOver={isInteractive && onDropFiles ? (e) => {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'copy';
+        } : undefined}
+        onDrop={isInteractive && onDropFiles ? (e) => {
+          e.preventDefault();
+          const files = Array.from(e.dataTransfer.files || []);
+          if (files.length > 0) {
+            onDropFiles(files, e.clientX, e.clientY);
+          }
+        } : undefined}
         tabIndex={isInteractive ? 0 : undefined}
         role={isInteractive ? 'application' : undefined}
         aria-label={

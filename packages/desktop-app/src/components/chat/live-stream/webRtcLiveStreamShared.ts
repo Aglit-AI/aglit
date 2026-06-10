@@ -646,6 +646,25 @@ export type WebRtcInputKeyMessage = WebRtcInputMessageBase & {
   modifiers?: WebRtcInputModifiers;
 };
 
+/**
+ * File drop from viewer (local machine) onto the WebRTC remote stream.
+ * Delivers the file to the remote FS (for the focused app/terminal to receive as input)
+ * and (when attachmentSessionId is available) registers it as a chat attachment.
+ */
+export type WebRtcInputFileDropMessage = WebRtcInputMessageBase & {
+  type: 'fileDrop';
+  name: string;
+  mimeType?: string;
+  size?: number;
+  // For MVP we include base64 content inline (good for audio/docs up to a few MB).
+  // Larger files or future optimization: send 'fileDropStart' JSON then binary ArrayBuffer
+  // chunks on the same reliable data channel (host onmessage can branch on instanceof ArrayBuffer).
+  dataBase64?: string;
+  x?: number;
+  y?: number;
+  coordinateSystem?: WebRtcInputCoordinateSystem;
+};
+
 export type WebRtcInputMessage =
   | WebRtcInputFocusMessage
   | WebRtcInputMoveMessage
@@ -654,7 +673,8 @@ export type WebRtcInputMessage =
   | WebRtcInputDragMessage
   | WebRtcInputScrollMessage
   | WebRtcInputTypeMessage
-  | WebRtcInputKeyMessage;
+  | WebRtcInputKeyMessage
+  | WebRtcInputFileDropMessage;
 
 export const isWebRtcInputMessage = (value: unknown): value is WebRtcInputMessage => {
   if (!value || typeof value !== 'object') {

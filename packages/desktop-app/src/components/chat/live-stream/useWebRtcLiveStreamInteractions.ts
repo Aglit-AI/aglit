@@ -3192,6 +3192,55 @@ export const useWebRtcLiveStreamInteractions = ({
     [interaction, pendingModifier]
   );
 
+  // Support dropping local files onto the live stream viewer.
+  // - Forwards over webrtc so remote writes the file and feeds it to the focused
+  //   app/terminal (e.g. path appears in terminal, or file is placed for DnD into GUI app).
+  // - Caller with attachmentSessionId should also register the File(s) as pending
+  //   chat attachments ("treated as an attachment").
+  const handleFileDrop = useCallback(
+    async (files: File[], clientX: number, clientY: number) => {
+      if (!isInteractive || !interaction.isReady || files.length === 0) {
+        return;
+      }
+      const coords = convertToVideoCoordinates(clientX, clientY);
+      const { target, coordinateSystem } = resolveInteractionPoints(coords);
+      if (!target) {
+        return;
+      }
+
+      const fileToBase64 = (file: File): Promise<string> =>
+        new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onerror = () => reject(new Error('Failed to read dropped file'));
+          reader.onload = () => {
+            const result = reader.result as string;
+            const idx = result.indexOf(',');
+            resolve(idx >= 0 ? result.slice(idx + 1) : result);
+          };
+          reader.readAsDataURL(file);
+        });
+
+      for (const f of files) {
+        try {
+          const dataBase64 = await fileToBase64(f);
+          await interaction.fileDrop({
+            name: f.name,
+            mimeType: f.type || undefined,
+            size: f.size,
+            dataBase64,
+            x: target.x,
+            y: target.y,
+            coordinateSystem,
+            reason: 'User dropped file onto WebRTC live stream',
+          });
+        } catch (err) {
+          console.warn('[WebRtcLiveStreamInteractions] fileDrop send failed for', f.name, err);
+        }
+      }
+    },
+    [convertToVideoCoordinates, interaction, isInteractive, resolveInteractionPoints]
+  );
+
   const handleSearchShortcut = useCallback(() => {
     if (!interaction.isReady) {
       return;
@@ -3241,6 +3290,7 @@ export const useWebRtcLiveStreamInteractions = ({
     handleClick,
     handleContextMenu,
     handleDoubleClick,
+    handleFileDrop,
     handleFixedKey,
     handleKeyDown,
     handleMouseDown,

@@ -119,6 +119,17 @@ export type WebRtcInputMessage =
         option?: boolean;
         command?: boolean;
       };
+    }
+  | {
+      type: 'fileDrop';
+      target: WebRtcInputTarget;
+      name: string;
+      mimeType?: string;
+      size?: number;
+      dataBase64?: string;
+      x?: number;
+      y?: number;
+      coordinateSystem?: WebRtcInputCoordinateSystem;
     };
 
 const getDesktopService = () => container.resolve(DesktopService);
@@ -845,6 +856,50 @@ export const dispatchWebRtcInput = async (
       directDesktop: false,
     });
   }
+
+  if (message.type === 'fileDrop') {
+    try {
+      const transfersDir = path.join(os.homedir(), 'Desktop', 'Aglit-Transfers');
+      await fs.promises.mkdir(transfersDir, { recursive: true });
+
+      const safeName = (message.name || 'dropped-file').replace(/[\\/:*?"<>|]/g, '_');
+      const destPath = path.join(transfersDir, safeName);
+
+      if (message.dataBase64) {
+        const buffer = Buffer.from(message.dataBase64, 'base64');
+        await fs.promises.writeFile(destPath, buffer);
+      }
+
+      // Make the file "input" to the focused app/terminal:
+      // move to the provided point (if any), focus the target window, then type the
+      // remote path (terminals commonly treat this as the desired "drop" result;
+      // GUI apps get the file in a discoverable place + the app focused).
+      if (typeof message.x === 'number' && typeof message.y === 'number') {
+        const point = await toScreenPoint(
+          message.target,
+          { x: message.x, y: message.y },
+          message.coordinateSystem
+        );
+        await desktopService.moveCursor(point.x, point.y);
+      }
+
+      const target = await resolveDesktopInputTarget(message.target);
+      if (target.windowId !== null) {
+        await desktopService.focusWindow(target.appId, target.windowId, target.ownerName);
+      }
+
+      // Type/paste the path so it becomes immediate input in the focused control (terminal especially).
+      const quoted = destPath.includes(' ') ? `"${destPath}"` : destPath;
+      await desktopService.type(quoted);
+
+      persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
+        directDesktop: false,
+      });
+    } catch (err) {
+      console.warn('[remote-desktop-webrtc-input] fileDrop handling failed', err);
+    }
+    return;
+  }
 };
 
 export const tryDispatchDirectDesktopWebRtcInput = async (
@@ -866,7 +921,8 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
       message.type === 'mouseUp' ||
       message.type === 'drag' ||
       message.type === 'type' ||
-      message.type === 'key')
+      message.type === 'key' ||
+      message.type === 'fileDrop')
   ) {
     return false;
   }

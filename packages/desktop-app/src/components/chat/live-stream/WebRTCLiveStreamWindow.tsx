@@ -14,6 +14,7 @@ import { getRemoteRuntime } from '../../../config/remote-runtime';
 import { p1_browserTools, p1_desktopTools } from '../../../generated/tool-client';
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
+import { useAttachmentStore } from '../../../stores/attachmentStore';
 import {
   AppControlPickerDialog,
   type AppControlTarget,
@@ -397,6 +398,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     handleClick,
     handleContextMenu,
     handleDoubleClick,
+    handleFileDrop,
     handleFixedKey,
     handleKeyDown,
     handleMouseDown,
@@ -449,6 +451,41 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     webRtcVideoRef,
     workspaceId,
   });
+
+  const setPendingAttachment = useAttachmentStore(state => state.setPendingAttachment);
+
+  const handleDropFilesForStream = useCallback((files: File[], clientX: number, clientY: number) => {
+    const normalizedAttachmentSessionId =
+      typeof attachmentSessionId === 'string' && attachmentSessionId.trim().length > 0
+        ? attachmentSessionId.trim()
+        : null;
+
+    if (normalizedAttachmentSessionId && files.length > 0) {
+      // Treat the dropped (local) file as a chat attachment for the current session.
+      // This makes "drag a file ... onto the webrtc" result in it being "treated as an attachment"
+      // for the agent (reuses the same store + composer path as sketches/camera/audio).
+      const f = files[0];
+      if (f) {
+        const previewUrl = URL.createObjectURL(f);
+        const pending: any = {
+          file: f,
+          previewUrl,
+          name: f.name,
+          mimeType: f.type || 'application/octet-stream',
+          size: f.size || 0,
+          source: 'webrtc-live-stream-drop',
+          windowName: (event as any)?.title || (event as any)?.appName || undefined,
+        };
+        setPendingAttachment(normalizedAttachmentSessionId, pending);
+      }
+    }
+
+    // Also deliver the file to the *remote* device so it becomes input to whatever
+    // app/terminal is focused there (writes to FS + pastes path or equivalent at the drop point).
+    if (handleFileDrop) {
+      void handleFileDrop(files, clientX, clientY);
+    }
+  }, [attachmentSessionId, handleFileDrop, setPendingAttachment, (event as any)?.title]);
 
   const formatTimestamp = useCallback((ts: number) => {
     const date = new Date(ts);
@@ -858,6 +895,8 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         onTouchEnd={isRtcInteractive && !appControlPickerOpen ? handleTouchEnd : undefined}
         onTouchCancel={isRtcInteractive && !appControlPickerOpen ? handleTouchCancel : undefined}
         onKeyDown={isRtcInteractive && !appControlPickerOpen ? handleKeyDown : undefined}
+        onDropFiles={isRtcInteractive && !appControlPickerOpen ? handleDropFilesForStream : undefined}
+        attachmentSessionId={attachmentSessionId}
         webRtcConnected={webRtcConnected}
         webRtcRemoteStream={webRtcRemoteStream}
         webRtcBootstrapping={webRtcBootstrapping}
