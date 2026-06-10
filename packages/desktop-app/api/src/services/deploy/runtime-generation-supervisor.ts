@@ -105,7 +105,7 @@ const ACTIVE_GENERATION_RESTART_LIMIT = 3;
 const ACTIVE_GENERATION_RESTART_WINDOW_MS = 5 * 60_000;
 const MISSING_ACTIVE_RECOVERY_RETRY_MS = 15_000;
 const PINNED_GENERATION_HEALTH_MAX_AGE_MS = 10_000;
-const ACTIVE_GENERATION_HEALTH_FAILURE_RECOVERY_THRESHOLD = 12;
+const ACTIVE_GENERATION_HEALTH_FAILURE_RECOVERY_THRESHOLD = 3;
 const ACTIVE_GENERATION_HEALTH_FAILURE_WINDOW_MS = 5 * 60_000;
 const PROMOTION_ACTIVE_RECOVERY_SUPPRESSION_MS =
   PROMOTE_TIMEOUT_MS + CANDIDATE_VERIFY_TIMEOUT_MS + ROUTED_VERIFY_TIMEOUT_MS + 30_000;
@@ -159,6 +159,17 @@ export const buildRuntimeGenerationPinKeys = (rawId: string): string[] => {
     }
   }
   return [...keys];
+};
+
+const isDesktopRemotePinKey = (key: string): boolean => {
+  const k = key.toLowerCase();
+  return (
+    k.includes('remote-desktop') ||
+    k.startsWith('webrtcSessionId:rdw-') ||
+    k.includes('rdw-') ||
+    k.startsWith('webrtcSessionId:terminal-') ||
+    k.includes('terminal-')
+  );
 };
 
 const readIntEnv = (name: string, fallback: number): number => {
@@ -805,10 +816,38 @@ export class RuntimeGenerationSupervisor {
   }
 
   async start(): Promise<void> {
+    // Clean any stale cloudflared left from previous hard supervisor kills/restarts.
+    // Duplicates cause stale tunnel problems leading to remote access unresponsiveness.
+    await terminateStaleSupervisorCloudflareConnectors({ keepPid: null });
+
     await this.listenOnStablePort();
 
     if (this.options.autostartGeneration !== false && !this.getActiveGeneration()) {
       await this.ensureActiveGeneration('startup');
+    }
+
+    // After supervisor (re)start, if we loaded/re-attached an "active" generation (pid alive from state),
+    // proactively verify its remote health. The child pid being alive does NOT guarantee its
+    // internal remote-access server is listening/healthy (e.g. after hard pkill -9 of sup, previous
+    // deploy, or state where listener failed to bind). If remoteOk is false, immediately recover
+    // to a fresh generation using 'immediate' mode. This prevents the "app unresponsive" state
+    // (remoteOk false while publicAlias may pass) after supervisor cycles or restarts.
+    const activeOnStart = this.getActiveGeneration();
+    if (activeOnStart) {
+      setTimeout(() => {
+        this.checkGenerationHealth(activeOnStart, {
+          includePublicAlias: true,
+          timeoutMs: 8000,
+          recoveryMode: 'immediate',
+        }).then(health => {
+          if (health && !health.remoteOk) {
+            console.warn(
+              `[DeploySupervisor] Loaded active gen ${activeOnStart.id} has remoteOk=false right after sup start (mainOk=${health.mainOk}, pubOk=${health.publicAliasOk}, err=${health.error || ''}); forcing immediate recovery to restore remote responsiveness`
+            );
+            void this.recoverActiveGenerationAfterHealthFailure(activeOnStart, health);
+          }
+        }).catch(() => {});
+      }, 2500);
     }
 
     if (this.options.startTunnel !== false) {
@@ -995,6 +1034,21 @@ export class RuntimeGenerationSupervisor {
         ) {
           delete this.state.sessionPins[key];
         }
+      }
+      // On load, drop any desktop-remote pins that do not target the current active
+      // generation. These must not keep old processes alive after their sessions end.
+      const loadedActive = this.state.activeGenerationId;
+      let desktopCleanedOnLoad = 0;
+      for (const [key, gid] of Object.entries(this.state.sessionPins)) {
+        if (isDesktopRemotePinKey(key) && gid !== loadedActive) {
+          delete this.state.sessionPins[key];
+          desktopCleanedOnLoad++;
+        }
+      }
+      if (desktopCleanedOnLoad > 0) {
+        console.log(
+          `[DeploySupervisor] On load, cleared ${desktopCleanedOnLoad} desktop-remote pin(s) not targeting active generation.`
+        );
       }
       const active = this.state.activeGenerationId
         ? this.state.generations[this.state.activeGenerationId]
@@ -1316,6 +1370,11 @@ export class RuntimeGenerationSupervisor {
       return false;
     }
 
+    // If remote access is unhealthy (the case that makes "the app unresponsive" for remote
+    // desktop/terminal/auth/streams), be more aggressive -- especially right after supervisor
+    // restart (where a "pid alive" child may have its internal remote listener in bad state).
+    // Remote failure is what breaks the remote-access proxy used by the device alias.
+    const isRemoteFailure = health.remoteOk === false;
     const previous = this.activeHealthFailures.get(failedGeneration.id);
     const next =
       previous && currentTime - previous.firstAt <= ACTIVE_GENERATION_HEALTH_FAILURE_WINDOW_MS
@@ -1323,9 +1382,13 @@ export class RuntimeGenerationSupervisor {
         : { count: 1, firstAt: currentTime, lastAt: currentTime };
     this.activeHealthFailures.set(failedGeneration.id, next);
 
-    if (next.count < ACTIVE_GENERATION_HEALTH_FAILURE_RECOVERY_THRESHOLD) {
+    const effectiveThreshold = isRemoteFailure
+      ? Math.min(2, ACTIVE_GENERATION_HEALTH_FAILURE_RECOVERY_THRESHOLD)
+      : ACTIVE_GENERATION_HEALTH_FAILURE_RECOVERY_THRESHOLD;
+
+    if (next.count < effectiveThreshold) {
       console.warn(
-        `[DeploySupervisor] Delaying active generation recovery for ${failedGeneration.id}; health failure ${next.count}/${ACTIVE_GENERATION_HEALTH_FAILURE_RECOVERY_THRESHOLD}: ${health.error || 'health check failed'}`
+        `[DeploySupervisor] Delaying active generation recovery for ${failedGeneration.id}; health failure ${next.count}/${effectiveThreshold}: ${health.error || 'health check failed'} (remoteFailure=${isRemoteFailure})`
       );
       return false;
     }
@@ -1676,6 +1739,57 @@ export class RuntimeGenerationSupervisor {
     );
   }
 
+  /**
+   * Remove pins that target this generation but no longer correspond to live sessions
+   * reported by the generation itself (via its drain-status activeSessionIds).
+   * Always drops desktop/terminal/remote webrtc pins for non-active generations
+   * (policy: those must target the current active generation for up-to-date code
+   * and to allow old processes to be reaped once their remote sessions finish).
+   */
+  private prunePinsTargetingGeneration(
+    generationId: string,
+    activeSessionIds: string[] = []
+  ): number {
+    const activeSet = new Set(activeSessionIds);
+    let cleared = 0;
+    for (const [key, gid] of Object.entries(this.state.sessionPins)) {
+      if (gid !== generationId) continue;
+      let shouldClear = false;
+      if (isDesktopRemotePinKey(key)) {
+        // Desktop remote (rdw- webrtc, terminal webrtc, remote-desktop session)
+        // must always target the active generation. Drop any that point elsewhere
+        // so the old generation is no longer "targeted" and can be stopped once
+        // its sessions finish.
+        shouldClear = true;
+      } else if (activeSet.size > 0) {
+        // For regular session pins, clear if the session id is no longer listed
+        // as active by the generation that the pin points to. This is the key
+        // to stopping old processes "once any sessions targeting that process finish".
+        const correspondsToActive = activeSessionIds.some((sid) => {
+          if (key.includes(sid)) return true;
+          try {
+            return buildRuntimeGenerationPinKeys(sid).includes(key);
+          } catch {
+            return false;
+          }
+        });
+        if (!correspondsToActive) {
+          shouldClear = true;
+        }
+      }
+      if (shouldClear) {
+        delete this.state.sessionPins[key];
+        cleared += 1;
+      }
+    }
+    if (cleared > 0) {
+      console.log(
+        `[DeploySupervisor] Pruned ${cleared} stale pin(s) targeting generation ${generationId} (sessions finished or desktop-remote policy)`
+      );
+    }
+    return cleared;
+  }
+
   private async pinActiveDrainSessionsToGeneration(generation: RuntimeGeneration): Promise<number> {
     const drainStatus = await this.getDrainStatus(generation);
     const activeSessionIds = Array.isArray(drainStatus?.activeSessionIds)
@@ -1684,6 +1798,11 @@ export class RuntimeGenerationSupervisor {
     let pinned = 0;
     for (const sessionId of activeSessionIds) {
       for (const key of buildRuntimeGenerationPinKeys(sessionId)) {
+        if (isDesktopRemotePinKey(key)) {
+          // Desktop/terminal remote views must target the active generation only.
+          // Do not (re)pin them to a draining generation.
+          continue;
+        }
         if (this.state.sessionPins[key] !== generation.id) {
           this.state.sessionPins[key] = generation.id;
           pinned += 1;
@@ -1729,6 +1848,23 @@ export class RuntimeGenerationSupervisor {
       await this.pinActiveDrainSessionsToGeneration(previous);
       previous.status = 'draining';
       previous.drainingSince = now();
+      // Desktop remote views (and associated webrtc/terminal) should always target the
+      // latest active generation for up-to-date code. Clear any such pins from the
+      // draining previous generation so future desktop remote opens route to the new active
+      // (and old gens without other pins can be reaped, avoiding accumulation of old processes
+      // in the tray and stale code for remote desktop/terminal).
+      let cleared = 0;
+      for (const key of Object.keys(this.state.sessionPins)) {
+        if (isDesktopRemotePinKey(key) && this.state.sessionPins[key] === previous.id) {
+          delete this.state.sessionPins[key];
+          cleared += 1;
+        }
+      }
+      if (cleared > 0) {
+        console.log(
+          `[DeploySupervisor] Cleared ${cleared} desktop/terminal remote pin(s) from previous generation ${previous.id} (forcing new gen for desktop remotes on next open).`
+        );
+      }
     }
     next.status = 'ready';
     next.promotedAt = now();
@@ -2230,6 +2366,40 @@ export class RuntimeGenerationSupervisor {
     if (keys.length > 0 && !keys.some(key => this.state.sessionPins[key])) {
       await this.refreshRoutingPinsFromDrainingGenerations();
     }
+
+    // Desktop remote views must always use the current active generation (to get latest
+    // code, fixes, etc.). Force any desktop-related keys (remote-desktop, rdw- webrtc,
+    // terminal webrtc) to the active, ignoring/clearing old pins. This prevents old
+    // generations from being kept alive indefinitely just for the desktop/terminal remote
+    // view, which was causing multiple old processes in the tray and stale code for remote
+    // auth/binding.
+    for (const key of keys) {
+      if (isDesktopRemotePinKey(key)) {
+        const active = this.getActiveGeneration();
+        if (active && this.isGenerationRoutable(active)) {
+          if (this.state.sessionPins[key] !== active.id) {
+            this.state.sessionPins[key] = active.id;
+            this.persistState();
+          }
+          // Aggressively drop any other desktop-remote pins pointing at non-active
+          // generations. Combined with the prune in reap, this ensures that once a
+          // remote desktop/terminal/webrtc session finishes, the old generation it
+          // was targeting is no longer referenced by pins and can be stopped.
+          let cleanedDesktopPins = 0;
+          for (const [k, gid] of Object.entries(this.state.sessionPins)) {
+            if (isDesktopRemotePinKey(k) && gid !== active.id) {
+              delete this.state.sessionPins[k];
+              cleanedDesktopPins++;
+            }
+          }
+          if (cleanedDesktopPins > 0) {
+            this.persistState();
+          }
+          return active;
+        }
+      }
+    }
+
     let selectedPinnedGeneration: RuntimeGeneration | null = null;
     for (const key of keys) {
       const generationId = this.state.sessionPins[key];
@@ -2566,6 +2736,8 @@ export class RuntimeGenerationSupervisor {
 
   private async reapDrainedGenerations(force = false): Promise<void> {
     const activeId = this.state.activeGenerationId;
+
+    // First pass: hard cleanup of any already-stopped/failed pids.
     for (const generation of Object.values(this.state.generations)) {
       if (
         generation.id !== activeId &&
@@ -2579,6 +2751,64 @@ export class RuntimeGenerationSupervisor {
         this.children.delete(generation.id);
       }
     }
+
+    // Broad pass over non-active generations: prune stale pins based on what the
+    // generation itself reports as still active. Then, if a generation has no
+    // remaining pins *and* no live work/sessions targeting it, stop the process.
+    // This is the core of "stop the old process once any sessions targeting that
+    // process finish".
+    for (const generation of Object.values(this.state.generations)) {
+      if (generation.id === activeId) continue;
+      if (generation.status === 'stopped' || generation.status === 'failed') continue;
+
+      try {
+        const drainStatus = await this.getDrainStatus(generation).catch(() => null as any);
+        const activeIds: string[] = Array.isArray(drainStatus?.activeSessionIds)
+          ? drainStatus.activeSessionIds
+          : [];
+
+        const pruned = this.prunePinsTargetingGeneration(generation.id, activeIds);
+        if (pruned > 0) {
+          this.persistState();
+        }
+
+        const stillHasPins = this.hasRoutingPinsForGeneration(generation.id);
+        const activeCount = drainStatus
+          ? (drainStatus.activeProviderInvocations || 0) +
+            (drainStatus.activeTerminalSessions || 0) +
+            (drainStatus.activeWebRtcSessions || 0)
+          : 0;
+        const hasLiveWorkFromDrain =
+          activeCount > 0 || (activeIds.length > 0);
+
+        if (!stillHasPins && !hasLiveWorkFromDrain) {
+          // No more sessions/pins targeting this old generation -> stop it now.
+          const child = this.children.get(generation.id);
+          await terminateCloudflaredDescendants(child?.pid || generation.pid);
+          await terminateProcessTree(child?.pid || generation.pid);
+          this.children.delete(generation.id);
+          generation.status = 'stopped';
+          generation.stoppedAt = now();
+          console.log(
+            `[DeploySupervisor] Stopped old generation ${generation.id} (no remaining sessions or pins targeting it).`
+          );
+          // Final pin cleanup for this gen.
+          for (const [key, gid] of Object.entries(this.state.sessionPins)) {
+            if (gid === generation.id) {
+              delete this.state.sessionPins[key];
+            }
+          }
+          this.persistState();
+          continue;
+        }
+      } catch (e) {
+        // best effort; will retry on next 10s tick
+      }
+    }
+
+    // Original draining-specific path (kept for the explicit draining lifecycle,
+    // pinActive for draining gens, TTLs, etc.). Desktop-remote pins are already
+    // aggressively pruned above and in selectGeneration / promote.
     for (const generation of Object.values(this.state.generations)) {
       if (generation.id === activeId || generation.status !== 'draining') {
         continue;
@@ -2603,7 +2833,13 @@ export class RuntimeGenerationSupervisor {
         : 0;
       if (activeCount > 0) {
         await this.pinActiveDrainSessionsToGeneration(generation);
-        continue;
+        if (this.hasRoutingPinsForGeneration(generation.id)) {
+          continue;
+        }
+        // activeCount may have been from desktop/terminal remotes (which we deliberately
+        // do not pin to draining gens); if no (non-desktop) pins resulted, do not keep
+        // this draining gen alive -- let the timeout checks decide, so old processes
+        // for desktop views get reaped.
       }
       if (!force && !drainStatus && drainingFor < DRAIN_IDLE_TTL_MS) {
         continue;
