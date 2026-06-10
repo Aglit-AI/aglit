@@ -663,24 +663,18 @@ export const dispatchWebRtcInput = async (
 
   if (message.type === 'move') {
     const point = await toScreenPoint(message.target, message, message.coordinateSystem);
-    console.log('[remote-desktop-webrtc-input] desktop move', {
-      sessionId,
-      target: message.target,
-      input: { x: message.x, y: message.y },
-      resolvedPoint: point,
-    });
+    // Avoid hot-path logging on every mouse move (serialization + console I/O adds measurable latency/jank under load).
+    // Re-enable only for targeted debugging.
+    // console.log('[remote-desktop-webrtc-input] desktop move', { ... });
     await desktopService.moveCursor(point.x, point.y);
     return;
   }
 
   if (message.type === 'click') {
     const point = await toScreenPoint(message.target, message, message.coordinateSystem);
-    console.log('[remote-desktop-webrtc-input] desktop click', {
-      sessionId,
-      target: message.target,
-      input: { x: message.x, y: message.y, clickType: message.clickType ?? 'left' },
-      resolvedPoint: point,
-    });
+    // Avoid hot-path logging; clicks are user actions but serialization still adds cost
+    // under repeated interactions. Enable only for targeted debug.
+    // console.log('[remote-desktop-webrtc-input] desktop click', ...);
     await desktopService.click(point.x, point.y, message.clickType ?? 'left');
     persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
       directDesktop: false,
@@ -690,12 +684,7 @@ export const dispatchWebRtcInput = async (
 
   if (message.type === 'mouseDown') {
     const point = await toScreenPoint(message.target, message, message.coordinateSystem);
-    console.log('[remote-desktop-webrtc-input] desktop mouseDown', {
-      sessionId,
-      target: message.target,
-      input: { x: message.x, y: message.y, clickType: message.clickType ?? 'left' },
-      resolvedPoint: point,
-    });
+    // Avoid hot-path logging for input dispatch.
     await desktopService.mouseDown(point.x, point.y, message.clickType ?? 'left');
     persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
       directDesktop: false,
@@ -822,7 +811,19 @@ export const dispatchWebRtcInput = async (
   }
 
   const target = await resolveDesktopInputTarget(message.target);
-  if (target.windowId !== null) {
+  // Only (re)focus the target window for pointer actions that are intended to activate
+  // a specific app/window. For 'key'/'type' (and scroll), do not re-focus on every
+  // keystroke: it adds await latency (applescript/AX), can interfere with the remote
+  // app's own focus state, and makes rapid typing feel laggy or drop inputs.
+  // The remote side keeps its own focused control; keys go to frontmost.
+  const isActivationPointer =
+    message.type === 'click' ||
+    message.type === 'mouseDown' ||
+    message.type === 'mouseUp' ||
+    message.type === 'mouseDrag' ||
+    message.type === 'drag' ||
+    message.type === 'focus';
+  if (isActivationPointer && target.windowId !== null) {
     await desktopService.focusWindow(target.appId, target.windowId, target.ownerName);
   }
 
@@ -872,12 +873,7 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
 
   if (message.type === 'move') {
     const point = await toScreenPoint(message.target, message, message.coordinateSystem);
-    console.log('[remote-desktop-webrtc-input] direct desktop move', {
-      sessionId,
-      target: message.target,
-      input: { x: message.x, y: message.y },
-      resolvedPoint: point,
-    });
+    // No per-move logging (hot path; see non-direct move path for rationale).
     await dispatchMacWebRtcInput({ type: 'move', x: point.x, y: point.y }, undefined, {
       waitForResponse: false,
     });

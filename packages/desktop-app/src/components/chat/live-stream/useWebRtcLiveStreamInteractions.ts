@@ -148,6 +148,11 @@ export const useWebRtcLiveStreamInteractions = ({
   const suppressNextClickRef = useRef(false);
   const hoverFocusedRef = useRef(false);
   const pointerCaptureRef = useRef<number | null>(null);
+  // Track recent pointer activity over the stream so keyboard (incl. Cmd+C/V) keeps
+  // working even if DOM focus drifts off the container div (common after clicks, video
+  // interactions, or page focus changes). This fixes "sudden typing stops" and "copy
+  // stays on host".
+  const lastPointerActivityRef = useRef<number>(0);
   const suppressLocalPasteRef = useRef(false);
   const pointerDragStartRef = useRef<{
     x: number;
@@ -920,35 +925,58 @@ export const useWebRtcLiveStreamInteractions = ({
     [convertToVideoCoordinates, resolveInteractionPoints]
   );
 
+  // Coalesce trackpad cursor updates and move sends using RAF to avoid layout thrashing
+  // and excessive state updates / React renders during fast mouse movement (common source of "laggy" feel).
+  const trackpadRafRef = useRef<number | null>(null);
+  const pendingTrackpadDeltaRef = useRef({ x: 0, y: 0 });
+
+  const flushTrackpadCursor = useCallback(() => {
+    trackpadRafRef.current = null;
+    const delta = pendingTrackpadDeltaRef.current;
+    if (delta.x === 0 && delta.y === 0) return;
+
+    const containerRect = interactiveContainerRef.current?.getBoundingClientRect();
+    if (!containerRect || containerRect.width <= 0 || containerRect.height <= 0) {
+      pendingTrackpadDeltaRef.current = { x: 0, y: 0 };
+      return;
+    }
+
+    setLocalCursorOverlay(prev => {
+      const originX = prev.visible ? prev.x : containerRect.width / 2;
+      const originY = prev.visible ? prev.y : containerRect.height / 2;
+      const nextX = Math.min(Math.max(originX + delta.x, 0), containerRect.width);
+      const nextY = Math.min(Math.max(originY + delta.y, 0), containerRect.height);
+      const { target, coordinateSystem } = convertContainerPointToTarget(nextX, nextY);
+      if (target && isInteractive && interaction.isReady) {
+        // Send the latest position (volatile channel will drop intermediates if congested)
+        void interaction.move({
+          x: target.x,
+          y: target.y,
+          coordinateSystem,
+        });
+      }
+      return {
+        visible: true,
+        x: nextX,
+        y: nextY,
+        pressed: false,
+        pulseKey: prev.pulseKey,
+      };
+    });
+
+    pendingTrackpadDeltaRef.current = { x: 0, y: 0 };
+  }, [convertContainerPointToTarget, interaction, isInteractive]);
+
   const moveTrackpadCursor = useCallback(
     (deltaX: number, deltaY: number) => {
-      const containerRect = interactiveContainerRef.current?.getBoundingClientRect();
-      if (!containerRect || containerRect.width <= 0 || containerRect.height <= 0) {
-        return;
+      pendingTrackpadDeltaRef.current.x += deltaX;
+      pendingTrackpadDeltaRef.current.y += deltaY;
+
+      if (trackpadRafRef.current == null) {
+        trackpadRafRef.current = window.requestAnimationFrame(flushTrackpadCursor);
       }
-      setLocalCursorOverlay(prev => {
-        const originX = prev.visible ? prev.x : containerRect.width / 2;
-        const originY = prev.visible ? prev.y : containerRect.height / 2;
-        const nextX = Math.min(Math.max(originX + deltaX, 0), containerRect.width);
-        const nextY = Math.min(Math.max(originY + deltaY, 0), containerRect.height);
-        const { target, coordinateSystem } = convertContainerPointToTarget(nextX, nextY);
-        if (target && isInteractive && interaction.isReady) {
-          void interaction.move({
-            x: target.x,
-            y: target.y,
-            coordinateSystem,
-          });
-        }
-        return {
-          visible: true,
-          x: nextX,
-          y: nextY,
-          pressed: false,
-          pulseKey: prev.pulseKey,
-        };
-      });
     },
-    [convertContainerPointToTarget, interaction, isInteractive]
+    [flushTrackpadCursor]
   );
 
   const getTouchClickType = useCallback(
@@ -1068,6 +1096,7 @@ export const useWebRtcLiveStreamInteractions = ({
     if (!isInteractive || !interaction.isReady) {
       return;
     }
+    lastPointerActivityRef.current = Date.now();
     interactiveContainerRef.current?.focus();
     updateHoverFocus(true);
   }, [interaction.isReady, isInteractive, updateHoverFocus]);
@@ -1077,6 +1106,7 @@ export const useWebRtcLiveStreamInteractions = ({
       if (!isInteractive || event.button !== 0) {
         return;
       }
+      lastPointerActivityRef.current = Date.now();
       logInputDebug('mouseDown', {
         button: event.button,
         buttons: event.buttons,
@@ -1268,6 +1298,7 @@ export const useWebRtcLiveStreamInteractions = ({
         return;
       }
       if (event.pointerType === 'touch') {
+        lastPointerActivityRef.current = Date.now();
         interactiveContainerRef.current?.focus();
         updateHoverFocus(true);
         updateLocalCursorOverlay(event.clientX, event.clientY, {
@@ -1359,6 +1390,7 @@ export const useWebRtcLiveStreamInteractions = ({
         event.stopPropagation();
         return;
       }
+      lastPointerActivityRef.current = Date.now();
       interactiveContainerRef.current?.focus();
       updateHoverFocus(true);
       updateLocalCursorOverlay(event.clientX, event.clientY, {
@@ -1741,6 +1773,7 @@ export const useWebRtcLiveStreamInteractions = ({
       if (!isInteractive) {
         return;
       }
+      lastPointerActivityRef.current = Date.now();
       if (event.pointerType === 'touch') {
         const clientStart = pointerDragStartClientRef.current;
         if (clientStart?.pointerId !== event.pointerId) {
@@ -2788,6 +2821,18 @@ export const useWebRtcLiveStreamInteractions = ({
     // active drag state between mousemove and mouseup, which turns drags into clicks.
   }, []);
 
+  const hasStreamInputFocus = useCallback(() => {
+    const container = interactiveContainerRef.current;
+    const streamHasDomFocus =
+      typeof document !== 'undefined' &&
+      container != null &&
+      (document.activeElement === container || container.contains(document.activeElement));
+    const hover = hoverFocusedRef.current;
+    const capture = pointerCaptureRef.current != null;
+    const recent = Date.now() - lastPointerActivityRef.current < 4000;
+    return hover || capture || streamHasDomFocus || recent;
+  }, []);
+
   const processKeyboardEvent = useCallback(
     (event: ReactKeyboardEvent<HTMLDivElement> | globalThis.KeyboardEvent) => {
       if (!isInteractive || !interaction.isReady) {
@@ -2800,13 +2845,22 @@ export const useWebRtcLiveStreamInteractions = ({
         return;
       }
 
-      const streamHasDomFocus =
-        typeof document !== 'undefined' &&
-        interactiveContainerRef.current != null &&
-        (document.activeElement === interactiveContainerRef.current ||
-          interactiveContainerRef.current.contains(document.activeElement));
-      if (!hoverFocusedRef.current && pointerCaptureRef.current == null && !streamHasDomFocus) {
+      const wantsKeyboard = hasStreamInputFocus();
+      // For modified shortcuts (Cmd/Ctrl + letter like C/V for clipboard ops), be
+      // extra permissive: if we have an interactive container at all, forward the
+      // chord so remote performs the op against *its* clipboard. This ensures copy
+      // never "stays on the host" even if hover/focus detection is momentarily off.
+      const isModifiedShortcut =
+        (event.metaKey || event.ctrlKey || event.altKey) && event.key.length === 1;
+      if (!wantsKeyboard && !(isModifiedShortcut && interactiveContainerRef.current != null)) {
         return;
+      }
+
+      // Re-claim DOM focus on the container when we decide to forward input. This
+      // keeps streamHasDomFocus true for follow-up keys and helps recover from
+      // "sudden stops" after transient focus loss.
+      if (interactiveContainerRef.current && document.activeElement !== interactiveContainerRef.current) {
+        interactiveContainerRef.current.focus();
       }
 
       const mappedSpecialKey = mapSpecialKeyFromKeyboardEvent(event.key);
@@ -2905,7 +2959,7 @@ export const useWebRtcLiveStreamInteractions = ({
         });
       }
     },
-    [flushPendingKeyboardType, interaction, isInteractive, platformModifierKeys, queueKeyboardType]
+    [flushPendingKeyboardType, hasStreamInputFocus, interaction, isInteractive, platformModifierKeys, queueKeyboardType]
   );
 
   const handleKeyDown = useCallback(
@@ -2983,11 +3037,12 @@ export const useWebRtcLiveStreamInteractions = ({
     if (!container) return;
 
     const onPaste = (ev: ClipboardEvent) => {
-      // Only if the stream looks focused for input
+      // Only if the stream looks focused for input (use same broad check as keys)
       const streamHasDomFocus =
         typeof document !== 'undefined' &&
         (document.activeElement === container || container.contains(document.activeElement));
-      if (!hoverFocusedRef.current && pointerCaptureRef.current == null && !streamHasDomFocus) {
+      const recent = Date.now() - lastPointerActivityRef.current < 4000;
+      if (!hoverFocusedRef.current && pointerCaptureRef.current == null && !streamHasDomFocus && !recent) {
         return;
       }
       handlePaste(ev as any);
@@ -2999,7 +3054,8 @@ export const useWebRtcLiveStreamInteractions = ({
       const streamHasDomFocus =
         typeof document !== 'undefined' &&
         (document.activeElement === container || container.contains(document.activeElement));
-      if (hoverFocusedRef.current || pointerCaptureRef.current != null || streamHasDomFocus) {
+      const recent = Date.now() - lastPointerActivityRef.current < 4000;
+      if (hoverFocusedRef.current || pointerCaptureRef.current != null || streamHasDomFocus || recent) {
         handlePaste(ev as any);
       }
     };
@@ -3025,7 +3081,8 @@ export const useWebRtcLiveStreamInteractions = ({
       const streamHasDomFocus =
         typeof document !== 'undefined' &&
         (document.activeElement === container || container.contains(document.activeElement));
-      if (!hoverFocusedRef.current && pointerCaptureRef.current == null && !streamHasDomFocus) {
+      const recent = Date.now() - lastPointerActivityRef.current < 4000;
+      if (!hoverFocusedRef.current && pointerCaptureRef.current == null && !streamHasDomFocus && !recent) {
         return;
       }
       handleCopy(ev as any);
@@ -3037,7 +3094,8 @@ export const useWebRtcLiveStreamInteractions = ({
       const streamHasDomFocus =
         typeof document !== 'undefined' &&
         (document.activeElement === container || container.contains(document.activeElement));
-      if (hoverFocusedRef.current || pointerCaptureRef.current != null || streamHasDomFocus) {
+      const recent = Date.now() - lastPointerActivityRef.current < 4000;
+      if (hoverFocusedRef.current || pointerCaptureRef.current != null || streamHasDomFocus || recent) {
         handleCopy(ev as any);
       }
     };

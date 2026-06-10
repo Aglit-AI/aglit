@@ -1705,13 +1705,9 @@ export function RemoteDesktopWebRtcHostProvider({
               );
               return;
             }
-            console.log('[RemoteDesktopWebRtcHost] Received input data channel message', {
-              label: channel.label,
-              type: parsed.type,
-              target: parsed.target,
-              sessionId: currentSessionId,
-              webrtcSessionId: request.webrtcSessionId,
-            });
+            // Hot path: do not log every input message (keys, moves, clicks). Logging
+            // (incl. object serialization) adds latency and makes mouse/typing feel laggy.
+            // Re-enable only behind a debug flag for diagnostics.
             const receivedAt = Date.now();
             if (parsed.type === 'move') {
               connection.pendingMoveMessage = {
