@@ -148,6 +148,7 @@ export const useWebRtcLiveStreamInteractions = ({
   const suppressNextClickRef = useRef(false);
   const hoverFocusedRef = useRef(false);
   const pointerCaptureRef = useRef<number | null>(null);
+  const suppressLocalPasteRef = useRef(false);
   const pointerDragStartRef = useRef<{
     x: number;
     y: number;
@@ -2829,6 +2830,14 @@ export const useWebRtcLiveStreamInteractions = ({
       } else if (event.key.length === 1 && (event.metaKey || event.ctrlKey || event.altKey)) {
         event.preventDefault();
         flushPendingKeyboardType();
+        const isPasteShortcut = (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'v';
+        if (isPasteShortcut) {
+          suppressLocalPasteRef.current = true;
+          // clear after a short window so subsequent paste events from the browser don't inject local clipboard
+          setTimeout(() => {
+            suppressLocalPasteRef.current = false;
+          }, 200);
+        }
         void interaction.key({
           key: event.key,
           reason: 'User modified key press',
@@ -2868,6 +2877,32 @@ export const useWebRtcLiveStreamInteractions = ({
             command: event.metaKey || undefined,
           },
         });
+      } else if (event.key === 'Backspace') {
+        event.preventDefault();
+        flushPendingKeyboardType();
+        void interaction.key({
+          key: 'backspace',
+          reason: 'User Backspace key press',
+          modifiers: {
+            shift: event.shiftKey || undefined,
+            control: event.ctrlKey || undefined,
+            option: event.altKey || undefined,
+            command: event.metaKey || undefined,
+          },
+        });
+      } else if (event.key === 'Delete') {
+        event.preventDefault();
+        flushPendingKeyboardType();
+        void interaction.key({
+          key: 'delete',
+          reason: 'User Delete key press',
+          modifiers: {
+            shift: event.shiftKey || undefined,
+            control: event.ctrlKey || undefined,
+            option: event.altKey || undefined,
+            command: event.metaKey || undefined,
+          },
+        });
       }
     },
     [flushPendingKeyboardType, interaction, isInteractive, platformModifierKeys, queueKeyboardType]
@@ -2894,6 +2929,125 @@ export const useWebRtcLiveStreamInteractions = ({
       document.removeEventListener('keydown', handleDocumentKeyDown, true);
     };
   }, [isInteractive, processKeyboardEvent]);
+
+  // Support pasting into the desktop (and other visual) stream.
+  // When the stream has focus/hover, a paste event will inject the clipboard text
+  // by queuing it as keyboard type input. This types the pasted content into whatever
+  // is focused on the remote desktop, effectively "accepting pasting" in the stream.
+  // The auth error you showed (missing_session) can occur if the remote binding
+  // isn't established for the page; the input over data channel (after WebRTC connect)
+  // should still work once connected, and this makes paste feed into the input path.
+  const handlePaste = useCallback(
+    (event: React.ClipboardEvent | ClipboardEvent) => {
+      if (!isInteractive) return;
+      if (suppressLocalPasteRef.current) {
+        // Cmd+V (or Ctrl+V) was just pressed on the viewer keyboard.
+        // We already forwarded the key combo so the *remote host* will paste
+        // from the remote device's own clipboard (ideal behavior for remote desktop).
+        // Do not inject the *local* (viewer's) clipboard text.
+        event.preventDefault();
+        return;
+      }
+      const text = (event as any).clipboardData?.getData('text/plain') ?? '';
+      if (text) {
+        event.preventDefault();
+        flushPendingKeyboardType();
+        for (const char of text) {
+          queueKeyboardType(char);
+        }
+      }
+    },
+    [isInteractive, flushPendingKeyboardType, queueKeyboardType]
+  );
+
+  const handleCopy = useCallback(
+    (event: React.ClipboardEvent | ClipboardEvent) => {
+      if (!isInteractive) return;
+      // When the user presses Cmd+C / Ctrl+C while the desktop stream has focus,
+      // we forward the key combination (in the keydown handler) so the remote
+      // host performs the copy using the *remote device's own clipboard and
+      // keyboard shortcut*.
+      // We preventDefault on the copy event to stop the browser from trying
+      // to copy (usually nothing useful) from the viewer-side DOM into the
+      // local clipboard.
+      event.preventDefault();
+    },
+    [isInteractive]
+  );
+
+  useEffect(() => {
+    if (!isInteractive) {
+      return;
+    }
+    const container = interactiveContainerRef.current;
+    if (!container) return;
+
+    const onPaste = (ev: ClipboardEvent) => {
+      // Only if the stream looks focused for input
+      const streamHasDomFocus =
+        typeof document !== 'undefined' &&
+        (document.activeElement === container || container.contains(document.activeElement));
+      if (!hoverFocusedRef.current && pointerCaptureRef.current == null && !streamHasDomFocus) {
+        return;
+      }
+      handlePaste(ev as any);
+    };
+
+    container.addEventListener('paste', onPaste as any);
+    // Also listen on document for paste when the stream is the active input surface
+    const onDocPaste = (ev: ClipboardEvent) => {
+      const streamHasDomFocus =
+        typeof document !== 'undefined' &&
+        (document.activeElement === container || container.contains(document.activeElement));
+      if (hoverFocusedRef.current || pointerCaptureRef.current != null || streamHasDomFocus) {
+        handlePaste(ev as any);
+      }
+    };
+    document.addEventListener('paste', onDocPaste as any);
+
+    return () => {
+      container.removeEventListener('paste', onPaste as any);
+      document.removeEventListener('paste', onDocPaste as any);
+    };
+  }, [isInteractive, handlePaste, interactiveContainerRef]);
+
+  // Symmetric handling for copy (Cmd+C / Ctrl+C).
+  // Forward the shortcut to the remote so it copies to the remote device's clipboard.
+  // Suppress the browser's default copy-from-DOM behavior on the viewer side.
+  useEffect(() => {
+    if (!isInteractive) {
+      return;
+    }
+    const container = interactiveContainerRef.current;
+    if (!container) return;
+
+    const onCopy = (ev: ClipboardEvent) => {
+      const streamHasDomFocus =
+        typeof document !== 'undefined' &&
+        (document.activeElement === container || container.contains(document.activeElement));
+      if (!hoverFocusedRef.current && pointerCaptureRef.current == null && !streamHasDomFocus) {
+        return;
+      }
+      handleCopy(ev as any);
+    };
+
+    container.addEventListener('copy', onCopy as any);
+
+    const onDocCopy = (ev: ClipboardEvent) => {
+      const streamHasDomFocus =
+        typeof document !== 'undefined' &&
+        (document.activeElement === container || container.contains(document.activeElement));
+      if (hoverFocusedRef.current || pointerCaptureRef.current != null || streamHasDomFocus) {
+        handleCopy(ev as any);
+      }
+    };
+    document.addEventListener('copy', onDocCopy as any);
+
+    return () => {
+      container.removeEventListener('copy', onCopy as any);
+      document.removeEventListener('copy', onDocCopy as any);
+    };
+  }, [isInteractive, handleCopy, interactiveContainerRef]);
 
   const handleTypeSubmit = useCallback(() => {
     const value = typeInput;
