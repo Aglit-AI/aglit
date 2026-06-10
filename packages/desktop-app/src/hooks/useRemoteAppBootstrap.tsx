@@ -1924,9 +1924,9 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
             readTrimmedString(payload?.error) ??
             'no_encryption_key';
           const requiresEmail = payload?.requiresEmail === true;
+          // Only the explicit server flag for 2FA challenge. Setup reasons are for repair, not 2FA UI.
           const requiresTwoFactor =
-            !tunnelUnreachable &&
-            (payload?.requiresTwoFactor === true || isRemoteSessionSetupRequiredReason(reason));
+            !tunnelUnreachable && payload?.requiresTwoFactor === true;
           console.warn(
             '[RemoteSurface] Authenticated response missing runtime bootstrap material',
             {
@@ -2032,9 +2032,8 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       }
 
       const reason = readTrimmedString(payload?.reason);
-      const requiresTwoFactor =
-        payload?.requiresTwoFactor === true ||
-        (reason !== null && isRemoteSessionSetupRequiredReason(reason));
+      // Only the explicit server flag for 2FA challenge. Setup reasons trigger repair in lower layers.
+      const requiresTwoFactor = payload?.requiresTwoFactor === true;
       const requiresEmail = payload?.requiresEmail === true;
 
       if (status === 401) {

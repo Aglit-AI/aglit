@@ -320,3 +320,10 @@ tmp-*
 
 # Local accidental root bundle output
 /main.js
+
+# Deploy assets and generated bundles (build output, not source of truth)
+packages/public-api/remote-access-dist/assets/
+packages/public-api/remote-access-dist/remote-access/assets/.company-assets-staging-*/
+.aglit-deploys/
+deploy-*/
+*.deploy-*

@@ -1906,7 +1906,8 @@ const makeRequest = async <T>(
       hasRemoteAccessContext() &&
       (path.includes(`${REMOTE_API_PREFIX}/auth`) ||
         path.includes(`${REMOTE_API_PREFIX}/tools/execute`) ||
-        new RegExp(`${REMOTE_API_PREFIX.replace(/\//g, '\\/')}/chats/[^/?#]+`).test(path))
+        new RegExp(`${REMOTE_API_PREFIX.replace(/\//g, '\\/')}/chats/[^/?#]+`).test(path)) &&
+      !publicApiClient.isRemoteSessionSetupRequiredReason(reason)
     ) {
       console.warn('[RuntimeAPI] Workspace-scoped remote request failed', {
         method,

@@ -20,6 +20,7 @@ import { RemoteAccessAssetsServer } from './remote-access-assets-server';
 import { createDesktopPublicApiClient } from '../utils/public-api-client';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { ApiKeyService } from '../services/auth/api-key-service';
+import { SystemSettingsService } from '../services/system-settings-service';
 
 const EMAIL_CANDIDATE_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const EMAIL_EXACT_PATTERN_RE = EMAIL_CANDIDATE_RE;
@@ -38,6 +39,7 @@ const HEADER_REMOTE_SESSION = 'x-aglit-remote-session';
 const getApiKeyService = () => container.resolve<ApiKeyService>('ApiKeyService');
 const getRemoteAccessService = () => container.resolve<RemoteAccessService>('RemoteAccessService');
 const getRemoteSessionService = () => container.resolve(RemoteSessionService);
+const getSystemSettingsService = () => container.resolve(SystemSettingsService);
 const getStorageManager = (): FileStorageManager => {
   try {
     return container.resolve<FileStorageManager>('FileStorageManager');
@@ -698,9 +700,10 @@ const handleDeviceRemoteRouteAuthState = async (
     shouldResetChallenge,
   });
 
+  const twoFactorRequired = await getSystemSettingsService().isAnywhereAccessTwoFactorRequired();
   res.json({
     authenticated: false,
-    requiresTwoFactor: true,
+    requiresTwoFactor: twoFactorRequired,
     reason: 'challenge_required',
     challenge,
   });
@@ -729,9 +732,10 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
   const encryptionPublicKey =
     typeof body?.encryptionPublicKey === 'string' ? body.encryptionPublicKey.trim() : '';
   if (!encryptionPublicKey) {
+    const twoFactorRequired = await getSystemSettingsService().isAnywhereAccessTwoFactorRequired();
     res.status(400).json({
       authenticated: false,
-      requiresTwoFactor: true,
+      requiresTwoFactor: twoFactorRequired,
       reason: 'challenge_required',
       message: 'Encryption public key is required.',
     });
@@ -840,9 +844,10 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
     return true;
   }
 
+  const twoFactorRequired = await getSystemSettingsService().isAnywhereAccessTwoFactorRequired();
   res.status(401).json({
     authenticated: false,
-    requiresTwoFactor: true,
+    requiresTwoFactor: twoFactorRequired,
     reason: result.reason ?? 'challenge_required',
     message: result.message ?? 'Verification failed.',
     ...(result.session ? { sessionId: result.session.sessionId } : {}),

@@ -1618,6 +1618,17 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
     const email = getRemoteUserEmail(req);
     if (!email) {
+      const hasRemoteSessionBindingHeader =
+        typeof req.headers?.['x-aglit-remote-session'] === 'string' &&
+        req.headers['x-aglit-remote-session'].trim().length > 0;
+      const isWorkspaceScopeRequest =
+        typeof req.baseUrl === 'string' && req.baseUrl.startsWith(REMOTE_ACCESS_API_PREFIX);
+      const hasWorkspaceOrDeviceScope =
+        isWorkspaceScopeRequest &&
+        (req.query?.workspaceId || req.query?.deviceId || req.params?.workspaceId || req.params?.deviceId);
+      if (hasRemoteSessionBindingHeader && hasWorkspaceOrDeviceScope) {
+        return true;
+      }
       return false;
     }
     const modeHeaderRaw =
@@ -1786,6 +1797,26 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       requestedReferenceId &&
       expectedReferenceId === requestedReferenceId
     ) {
+      return next();
+    }
+
+    // For workspace/device-scoped remote access using the remote session binding
+    // (from web remote RuntimeAPI or similar), bypass the public/owner resolve
+    // so the request reaches the consolidated inner middlewares
+    // (remoteAccessSecurity + requireTwoFactorSession + decrypt) which properly
+    // validate the X-Aglit-Remote-Session token and E2E key.
+    const hasRemoteSessionBindingHeader =
+      typeof req.headers?.['x-aglit-remote-session'] === 'string' &&
+      req.headers['x-aglit-remote-session'].trim().length > 0;
+    const hasWorkspaceOrDeviceScope =
+      isWorkspaceScopeRequest &&
+      (req.query?.workspaceId || req.query?.deviceId || req.params?.workspaceId || req.params?.deviceId);
+    if (hasRemoteSessionBindingHeader && hasWorkspaceOrDeviceScope) {
+      if (isChatsInitRequest) {
+        console.log('[RemoteAccess] chats/init auth gate:remote-session-binding', {
+          totalMs: Date.now() - chatsInitStartedAt,
+        });
+      }
       return next();
     }
 

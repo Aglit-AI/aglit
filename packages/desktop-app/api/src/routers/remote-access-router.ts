@@ -28,6 +28,7 @@ import {
   serializeRecentConversationSummaries,
 } from '../services/chat/recent-conversation-summary';
 import { FileStorageManager } from '../services/core/file-storage-manager';
+import { SystemSettingsService } from '../services/system-settings-service';
 import { LiveStreamEventStore } from '../services/live-stream/live-stream-event-store';
 import { StreamStateRepository } from '../services/live-stream/stream-state-repository';
 import {
@@ -377,9 +378,10 @@ const decryptRemoteBodyIfNeeded = async (req: Request, res: Response): Promise<b
   }
 
   if (!remoteReq.encryptionKey) {
+    const twoFactorRequired = await container.resolve(SystemSettingsService).isAnywhereAccessTwoFactorRequired();
     res.status(401).json({
       authenticated: false,
-      requiresTwoFactor: true,
+      requiresTwoFactor: twoFactorRequired,
       reason: 'missing_session',
       message: 'Remote session is required to decrypt payload.',
     });

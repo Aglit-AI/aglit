@@ -8,6 +8,7 @@ import { getRemoteRuntime } from '../../../config/remote-runtime';
 import { p1_chatTools } from '../../../generated/tool-client';
 import { typedApi } from '../../../api/desktop-api';
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
+import { isRemoteSessionSetupRequiredReason } from '@aglit-ai/public-api-client';
 import {
   mergeConversationPreservingLocalState,
   mergeSessionContext,
@@ -950,6 +951,14 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
 
       return newSessionId;
     } catch (error) {
+      const reason =
+        (error as any)?.body?.reason ?? (error as any)?.reason ?? null;
+      if (isRemoteSessionSetupRequiredReason(reason)) {
+        console.warn(
+          '[ensureSessionForVoice] Remote session setup required (pending 2FA or binding not complete); auth event dispatched by lower layers. Voice start will be skipped while 2FA form is shown.'
+        );
+        return null;
+      }
       console.error('❌ [ensureSessionForVoice] Failed to init session for voice mode:', error);
       return null;
     }

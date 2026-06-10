@@ -624,14 +624,20 @@ export function useRemoteSurfaceAuthGate(
           }
 
           const reason = readTrimmedString(payload?.reason);
-          const requiresTwoFactor =
-            payload?.requiresTwoFactor === true ||
-            (reason !== null && isRemoteSessionSetupRequiredReason(reason));
+          // Only trust the server's explicit requiresTwoFactor flag for the 2FA challenge UI.
+          // Setup reasons (no_encryption_key, invalid_session, e2e_decrypt_failed etc.)
+          // indicate binding/encryption key issues and are handled by repairRemoteSessionAuth
+          // + ensureFresh in RuntimeAPI (and the crypto layer). We do NOT force the two-factor
+          // page for them, especially for managed devices where server-side 2FA is disabled.
+          const serverRequiresTwoFactor = payload?.requiresTwoFactor === true;
+          const requiresTwoFactor = serverRequiresTwoFactor;
 
           console.log('[useRemoteSurfaceAuthGate] authenticate not ready', {
             status,
             reason,
             requiresTwoFactor,
+            serverRequiresTwoFactor,
+            isSetupReason: reason !== null && isRemoteSessionSetupRequiredReason(reason),
             payload,
           });
           setDebugState({

@@ -440,6 +440,7 @@ const shouldBypassTwoFactorForRequest = (req: RemoteAccessRequest): boolean =>
   !req.remoteUser?.email;
 
 export const requireTwoFactorSession: RequestHandler = async (req, res, next) => {
+  let twoFactorRequired = false;
   try {
     const remoteReq = req as RemoteAccessRequest;
     if (shouldBypassTwoFactorForRequest(remoteReq)) {
@@ -456,10 +457,15 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
     const isAuthGetRequest = req.path === AUTH_ROUTE && method === 'GET';
     const isAuthPostRequest = req.path === AUTH_ROUTE && method === 'POST';
 
-    const twoFactorRequired = await resolveTwoFactorRequirement();
-    if (!twoFactorRequired) {
-      return next();
-    }
+    twoFactorRequired = await resolveTwoFactorRequirement();
+
+    // Always run remote session binding + E2E encryption key validation/bootstrap
+    // for remote access (this provides the server public key on 'no_encryption_key'
+    // so clients can complete the binding). Only the additional user 2FA *challenge*
+    // (code entry) is gated by the setting.
+    // For managed devices (twoFactorRequired=false) we still enforce E2E session
+    // keys but set requiresTwoFactor:false in responses so the client does auto-repair
+    // without showing the 2FA UI.
 
     if (isAuthGetRequest || isAuthPostRequest) {
       return next();
@@ -495,7 +501,7 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
         if (!hasSigningKey) {
           return response.status(401).json({
             authenticated: false,
-            requiresTwoFactor: true,
+            requiresTwoFactor: twoFactorRequired,
             reason: 'signing_key_missing' as RemoteSessionFailureReason,
             message: 'Request signing key is required for this session.',
           });
@@ -505,7 +511,7 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
         if (!sigInfo.nonce || !sigInfo.signature || !sigInfo.source) {
           return response.status(401).json({
             authenticated: false,
-            requiresTwoFactor: true,
+            requiresTwoFactor: twoFactorRequired,
             reason: 'signature_required' as RemoteSessionFailureReason,
           });
         }
@@ -567,7 +573,7 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
           if (!remoteSessionService.isEncryptedEnvelope(payload)) {
             return response.status(400).json({
               authenticated: false,
-              requiresTwoFactor: true,
+              requiresTwoFactor: twoFactorRequired,
               reason: 'encryption_required' as RemoteSessionFailureReason,
               message: 'End-to-end encrypted payload is required for this request.',
             });
@@ -599,7 +605,7 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
         }
         return response.status(401).json({
           authenticated: false,
-          requiresTwoFactor: true,
+          requiresTwoFactor: twoFactorRequired,
           reason: 'no_encryption_key',
           serverEncryptionPublicKey: rotatedKey ?? undefined,
           sessionId: session.sessionId,
@@ -614,16 +620,26 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
       return next();
     }
 
+    if (twoFactorRequired) {
+      return response.status(401).json({
+        authenticated: false,
+        requiresTwoFactor: true,
+        reason: reason ?? 'challenge_required',
+      });
+    }
+    // For managed devices (or when two-factor not required), still return auth failure
+    // with the reason so the client can trigger repair/binding, but set the flag false
+    // so we don't force the 2FA UI or treat it as challenge.
     return response.status(401).json({
       authenticated: false,
-      requiresTwoFactor: true,
-      reason: reason ?? 'challenge_required',
+      requiresTwoFactor: false,
+      reason: reason ?? 'invalid_session',
     });
   } catch (error) {
     console.error('❌ [RemoteAccess] Two-factor session validation failed:', error);
     return (res as Response).status(500).json({
       authenticated: false,
-      requiresTwoFactor: true,
+      requiresTwoFactor: twoFactorRequired,
       reason: 'internal_error',
     });
   }

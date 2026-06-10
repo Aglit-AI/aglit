@@ -253,6 +253,11 @@ export class SystemSettingsService {
    * Determine whether anywhere access requires two-factor verification
    */
   async isAnywhereAccessTwoFactorRequired(): Promise<boolean> {
+    if (process.env.AGLIT_MANAGED_DEVICE === '1') {
+      // Managed devices: 2FA disabled (simple config via the managed env flag).
+      // The requireAnywhereAccessTwoFactor setting in device config is ignored for them.
+      return false;
+    }
     const setting = await this.getSetting<boolean>('requireAnywhereAccessTwoFactor');
     return setting !== false;
   }
