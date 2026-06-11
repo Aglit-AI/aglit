@@ -21,9 +21,6 @@ type DevicesListItem = BaseListItem & {
   tvDevice: TvDevice;
 };
 
-const CRUNCHYROLL_ANDROID_PACKAGE = 'com.crunchyroll.crunchyroid';
-const CRUNCHYROLL_ROKU_APP_ID = '2595';
-
 const formatDeviceName = (device: TvDevice): string => {
   return device.name || device.model || device.product || device.device || device.id;
 };

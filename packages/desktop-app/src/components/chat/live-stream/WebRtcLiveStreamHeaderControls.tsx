@@ -142,9 +142,16 @@ export function WebRtcLiveStreamHeaderControls({
     }
   };
 
-  const actionButtonClass =
-    'flex min-h-11 w-full min-w-[4.25rem] shrink-0 select-none items-center justify-center rounded-md border-0 bg-transparent px-2 py-2 text-[10px] font-semibold text-white hover:bg-white/10 hover:text-white';
-  const interactiveActionButtonClass = `${actionButtonClass} disabled:cursor-not-allowed disabled:opacity-45`;
+  const actionButtonClass = (isActive = false) =>
+    [
+      'group flex h-9 w-9 shrink-0 select-none items-center justify-center rounded-full border text-white',
+      'bg-black/60 shadow-[0_10px_30px_rgba(0,0,0,0.28)] backdrop-blur-md transition',
+      'hover:scale-[1.04] hover:border-white/25 hover:bg-black/80 hover:text-white',
+      'focus:outline-none focus:ring-2 focus:ring-white/55 focus:ring-offset-2 focus:ring-offset-transparent',
+      isActive ? 'border-white/35 ring-1 ring-white/35' : 'border-white/15',
+    ].join(' ');
+  const interactiveActionButtonClass = (isActive = false) =>
+    `${actionButtonClass(isActive)} disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:scale-100 disabled:hover:bg-black/60`;
   const lastPointerActivationRef = useRef(0);
 
   const buildActionButtonHandlers = (action: () => void) => {
@@ -182,9 +189,11 @@ export function WebRtcLiveStreamHeaderControls({
   };
 
   const renderActionContent = (label: string, icon: React.ReactNode): React.ReactNode => (
-    <span className="flex min-w-[3.5rem] flex-col items-center justify-center gap-1 leading-none">
-      <span className="text-[10px] font-bold uppercase tracking-[0.04em] text-white">{label}</span>
-      {icon}
+    <span className="flex items-center justify-center leading-none">
+      <span className="sr-only">{label}</span>
+      <span className="flex h-4 w-4 items-center justify-center transition-transform group-hover:scale-105">
+        {icon}
+      </span>
     </span>
   );
 
@@ -192,7 +201,7 @@ export function WebRtcLiveStreamHeaderControls({
     <div className="relative min-w-0 pr-1">
       <div
         className={
-          'flex max-h-[min(20rem,calc(100vh-7rem))] min-w-0 flex-col items-stretch overflow-y-auto scrollbar-none'
+          'flex max-h-[min(20rem,calc(100vh-7rem))] min-w-0 flex-col items-center gap-2 overflow-y-auto py-0.5 scrollbar-none'
         }
       >
         {isTouchLayout ? (
@@ -202,13 +211,13 @@ export function WebRtcLiveStreamHeaderControls({
             {...buildActionButtonHandlers(() =>
               setPointerMode(value => (value === 'touch' ? 'trackpad' : 'touch'))
             )}
-            className={interactiveActionButtonClass}
+            className={interactiveActionButtonClass(pointerMode !== 'touch')}
             title={pointerMode === 'touch' ? 'Switch to right click' : 'Switch to left click'}
             aria-label={pointerMode === 'touch' ? 'Switch to right click' : 'Switch to left click'}
           >
             {pointerMode === 'touch'
-              ? renderActionContent('Left', <Mouse className="h-4 w-4" />)
-              : renderActionContent('Right', <Mouse className="h-4 w-4" />)}
+              ? renderActionContent('Left', <Mouse className="h-4 w-4" aria-hidden="true" />)
+              : renderActionContent('Right', <Mouse className="h-4 w-4" aria-hidden="true" />)}
           </button>
         ) : null}
         <button
@@ -218,21 +227,21 @@ export function WebRtcLiveStreamHeaderControls({
             setShowTypePanel(false);
             onOpenAppPicker?.();
           })}
-          className={interactiveActionButtonClass}
+          className={interactiveActionButtonClass()}
           title="Select app to control"
           aria-label="Select app to control"
         >
-          {renderActionContent('App', <AppWindow className="h-4 w-4" />)}
+          {renderActionContent('App', <AppWindow className="h-4 w-4" aria-hidden="true" />)}
         </button>
         <button
           type="button"
           disabled={!isInteractive}
           {...buildActionButtonHandlers(handleSearchShortcut)}
-          className={interactiveActionButtonClass}
+          className={interactiveActionButtonClass()}
           title="Open search"
           aria-label="Open apps or search"
         >
-          {renderActionContent('Search', <Search className="h-4 w-4" />)}
+          {renderActionContent('Search', <Search className="h-4 w-4" aria-hidden="true" />)}
         </button>
         <button
           type="button"
@@ -240,17 +249,17 @@ export function WebRtcLiveStreamHeaderControls({
           {...buildActionButtonHandlers(() => {
             setShowTypePanel(value => !value);
           })}
-          className={interactiveActionButtonClass}
+          className={interactiveActionButtonClass(showTypePanel)}
           title={t('liveStream.visualWindow.typeAndKeysTitle')}
           aria-label={t('liveStream.visualWindow.typeAndKeysTitle')}
         >
-          {renderActionContent('Keyboard', <Keyboard className="h-4 w-4" />)}
+          {renderActionContent('Keyboard', <Keyboard className="h-4 w-4" aria-hidden="true" />)}
         </button>
         {onToggleFramesVisible ? (
           <button
             type="button"
             {...buildActionButtonHandlers(onToggleFramesVisible)}
-            className={actionButtonClass}
+            className={actionButtonClass(framesVisible)}
             title={
               framesVisible
                 ? t('liveStream.windowHeader.hideFrames')
@@ -263,18 +272,18 @@ export function WebRtcLiveStreamHeaderControls({
                 : t('liveStream.windowHeader.showFrames')
             }
           >
-            {renderActionContent('Audit', <History className="h-4 w-4" />)}
+            {renderActionContent('Audit', <History className="h-4 w-4" aria-hidden="true" />)}
           </button>
         ) : null}
         {onOpenChat ? (
           <button
             type="button"
             {...buildActionButtonHandlers(onOpenChat)}
-            className={actionButtonClass}
+            className={actionButtonClass()}
             title="Open chat"
             aria-label="Open chat"
           >
-            {renderActionContent('Chat', <MessageCircle className="h-4 w-4" />)}
+            {renderActionContent('Chat', <MessageCircle className="h-4 w-4" aria-hidden="true" />)}
           </button>
         ) : null}
       </div>

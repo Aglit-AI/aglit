@@ -319,7 +319,6 @@ type UseChatHeaderActionsParams = {
   agentId: string;
   agentName?: string | null;
   resolvedAgentName: string;
-  agentNavigationId?: string | null;
   currentSessionId: string | null;
   sessionIdForStreams: string | null;
   sessionId: string | null;
@@ -332,7 +331,6 @@ export const useChatHeaderActions = ({
   agentId,
   agentName,
   resolvedAgentName,
-  agentNavigationId,
   currentSessionId,
   sessionIdForStreams,
   sessionId,
@@ -426,13 +424,8 @@ export const useChatHeaderActions = ({
   }, [buildLucasIssueReportPrompt, setCurrentView, showError, showInfo]);
 
   const handleAgentClick = useCallback(() => {
-    setCurrentView('agents');
-    if (agentNavigationId) {
-      window.dispatchEvent(
-        new CustomEvent('chat-dialog:navigate-agent', { detail: { agentId: agentNavigationId } })
-      );
-    }
-  }, [agentNavigationId, setCurrentView]);
+    setCurrentView('new-chat');
+  }, [setCurrentView]);
 
   return {
     handleReportIssue,

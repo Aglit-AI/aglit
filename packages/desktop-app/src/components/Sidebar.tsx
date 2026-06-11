@@ -28,10 +28,12 @@ import {
   LogOut,
   Monitor,
   Plus,
+  Puzzle,
   Settings,
   Terminal,
   Tv,
   User,
+  Wrench,
 } from 'lucide-react';
 
 import { typedApi } from '../api/desktop-api';

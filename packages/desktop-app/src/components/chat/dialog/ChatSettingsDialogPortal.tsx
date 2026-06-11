@@ -114,7 +114,6 @@ export function ChatSettingsDialogPortal({
   );
   const updateConversation = useSessionConversationStore(state => state.updateConversation);
   const setCurrentView = usePageStore(state => state.setCurrentView);
-  const setToolPageToolId = usePageStore(state => state.setToolPageToolId);
 
   const sessionConfigSummary =
     sessionConfigSummaryOverride ??
@@ -237,10 +236,9 @@ export function ChatSettingsDialogPortal({
         onToolClick(toolId);
         return;
       }
-      setToolPageToolId(toolId);
-      setCurrentView('tools-builtin');
+      setCurrentView('new-chat');
     },
-    [onToolClick, setCurrentView, setToolPageToolId]
+    [onToolClick, setCurrentView]
   );
 
   const handleDeleteChat = useCallback(() => {

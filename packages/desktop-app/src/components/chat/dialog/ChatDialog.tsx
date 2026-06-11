@@ -6196,7 +6196,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     agentId,
     agentName: resolvedAgentName,
     resolvedAgentName,
-    agentNavigationId: agent?.id ?? null,
     currentSessionId: currentSession?.id ?? null,
     sessionIdForStreams,
     sessionId,

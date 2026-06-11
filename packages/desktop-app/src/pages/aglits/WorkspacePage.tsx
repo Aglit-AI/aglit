@@ -37,7 +37,6 @@ import { agentKeys } from '../../hooks/useAgents';
 import { useAuth } from '../../hooks/useAuth';
 import { useToast } from '../../hooks/useToast';
 import { useTypedTranslation } from '../../i18n';
-import { useAgentStore } from '../../stores/agentStore';
 import { usePageStore } from '../../stores/pageStore';
 import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
 import {
@@ -1202,8 +1201,6 @@ export function WorkspacePage() {
   const queryClient = useQueryClient();
   const toast = useToast();
   const setCurrentView = usePageStore(state => state.setCurrentView);
-  const requestTaskNavigation = usePageStore(state => state.requestTaskNavigation);
-  const setToolPageToolId = usePageStore(state => state.setToolPageToolId);
   const pendingAglitNavigation = usePageStore(state => state.pendingAglitNavigation);
   const consumeAglitNavigation = usePageStore(state => state.consumeAglitNavigation);
   const requestProfileNavigation = useProfileNavigationStore(state => state.requestNavigation);
@@ -1956,26 +1953,13 @@ export function WorkspacePage() {
     (kind: ResourceKind, resourceId: string) => {
       setHighlightedResourceId(resourceId);
 
-      if (kind === 'agent') {
-        useAgentStore.getState().setCurrentAgent(resourceId);
-        setCurrentView('agents');
-        return;
-      }
-
-      if (kind === 'task') {
-        requestTaskNavigation(resourceId);
-        setCurrentView('tasks');
-        return;
-      }
-
       if (kind === 'skill') {
         setCurrentView('skills');
         return;
       }
 
-      if (kind === 'custom_tool') {
-        setToolPageToolId(resourceId);
-        setCurrentView('tools-custom');
+      if (kind === 'agent' || kind === 'task' || kind === 'custom_tool') {
+        setCurrentView('new-chat');
         return;
       }
 
@@ -2006,7 +1990,7 @@ export function WorkspacePage() {
       });
       setCurrentView('apps');
     },
-    [requestProfileNavigation, requestTaskNavigation, setCurrentView, setToolPageToolId]
+    [requestProfileNavigation, setCurrentView]
   );
 
   const references = useMemo(
