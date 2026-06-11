@@ -11,6 +11,9 @@ import { getRemoteInfraConfig } from '../../config/remote-config';
 import { getFetch } from '../../utils/fetch';
 import { PathManager } from '../../utils/path-manager';
 import { TryCloudflareTunnelProvider } from '../remote/tunnel-providers/try-cloudflare-tunnel-provider';
+import { container } from 'tsyringe';
+import { FileStorageManager } from '../core/file-storage-manager';
+import { SystemSettingsService } from '../system-settings-service';
 
 type GenerationStatus = 'starting' | 'ready' | 'draining' | 'stopped' | 'failed';
 
@@ -27,6 +30,12 @@ type RuntimeGeneration = {
   stoppedAt?: number;
   lastHealth?: RuntimeHealth;
   lastError?: string;
+  /** Set to true by the gen itself (via /report-desktop-ready or when a desktop webrtc host succeeds without error).
+   * Used to gate desktop-remote (rdw-*, remote-desktop) routing and reaping so that live remote desktop
+   * viewers only move to a new gen after its capture/webrtc host is proven working. This is part of making
+   * deploys graceful for live remote desktop streams without breaking the viewer's connection or input.
+   */
+  desktopCaptureReady?: boolean;
 };
 
 type RuntimeHealth = {
@@ -694,6 +703,16 @@ const resolveAppExecutable = (appPath: string): string => {
   return appPath;
 };
 
+const assertLaunchableAppPath = (appPath: string): void => {
+  if (appPath.endsWith('.app') && !fs.existsSync(appPath)) {
+    throw new Error(`Generation app bundle does not exist: ${appPath}`);
+  }
+  const executablePath = resolveAppExecutable(appPath);
+  if (!fs.existsSync(executablePath)) {
+    throw new Error(`Generation executable does not exist: ${executablePath}`);
+  }
+};
+
 const normalizePathForCompare = (targetPath: string): string => path.resolve(targetPath);
 
 export const shouldInstallManagedAppViaCanonicalPath = (
@@ -721,7 +740,7 @@ const extractRoutingKeys = (req: http.IncomingMessage): string[] => {
     parsed = new URL('/', 'http://127.0.0.1');
   }
 
-  for (const param of ['sessionId', 'chatSessionId', 'streamId', 'webrtcSessionId', 'windowId']) {
+  for (const param of ['sessionId', 'chatSessionId', 'streamId', 'webrtcSessionId', 'windowId', 'remoteSessionId', 'remote_session_id', 'session']) {
     const value = parsed.searchParams.get(param)?.trim();
     if (value) {
       keys.add(`${param}:${value}`);
@@ -744,6 +763,33 @@ const extractRoutingKeys = (req: http.IncomingMessage): string[] => {
     }
   }
 
+  // Also pull from Cookie header (remote access / public remote sessions commonly use
+  // aglit_session_id, x-aglit-public-chat-session, remote session cookies etc.).
+  // Treat values that look like session tokens as sessionId: for pinning purposes.
+  // This helps general remote-access E2E sessions (the "remote endpoint") get durable
+  // pins so the supervisor can keep the owning old gen alive during handoff.
+  const cookieHeader = (req.headers['cookie'] || req.headers['Cookie'] || '') as string;
+  if (cookieHeader) {
+    cookieHeader.split(';').forEach(part => {
+      const [k, ...vparts] = part.trim().split('=');
+      const ck = (k || '').toLowerCase();
+      const cv = vparts.join('=').trim();
+      if (cv && (ck.includes('session') || ck.includes('remote') || ck.includes('aglit'))) {
+        // Normalize to a durable sessionId-style key so build/ isDurable treat it as pinable.
+        keys.add(`sessionId:${cv}`);
+      }
+    });
+  }
+
+  // Also check a few common headers the remote access layer may use for the binding.
+  const hdrCandidates = ['x-aglit-session-id', 'x-aglit-public-chat-session', 'x-aglit-remote-session'];
+  for (const h of hdrCandidates) {
+    const hv = (req.headers[h] || req.headers[h.toUpperCase()] || '') as string;
+    if (hv) {
+      keys.add(`sessionId:${hv.trim()}`);
+    }
+  }
+
   return [...keys];
 };
 
@@ -757,6 +803,7 @@ const clonePublicState = (state: SupervisorState): SupervisorState => ({
       {
         ...generation,
         lastHealth: generation.lastHealth ? { ...generation.lastHealth } : undefined,
+        desktopCaptureReady: !!generation.desktopCaptureReady,
       },
     ])
   ),
@@ -774,6 +821,7 @@ export class RuntimeGenerationSupervisor {
   private readonly stableRemotePort: number;
   private readonly appPath: string;
   private readonly statePath: string;
+  private readonly storageManager: FileStorageManager;
   private readonly children = new Map<string, ChildProcess>();
   private readonly server: http.Server;
   private tunnelProcess: ChildProcess | null = null;
@@ -789,6 +837,12 @@ export class RuntimeGenerationSupervisor {
     string,
     { count: number; firstAt: number; lastAt: number }
   >();
+
+  // Track previous active for safe overlap during deploys: keep the demoted gen
+  // running (so >=2 processes) until the new active has solid remote health.
+  // This addresses observed brief outages on rollout for webrtc/remote sessions.
+  private previousActiveGenerationId: string | null = null;
+  private lastPromoteTimestamp = 0;
   private suppressActiveHealthRecoveryUntil = 0;
   private lastMissingActiveRecoveryAt = 0;
   private isClosing = false;
@@ -799,6 +853,7 @@ export class RuntimeGenerationSupervisor {
     sessionPins: {},
     updatedAt: now(),
   };
+  private stateLoadPromise: Promise<void> = Promise.resolve();
 
   constructor(private readonly options: SupervisorOptions = {}) {
     this.host = options.host || process.env.REMOTE_ACCESS_HOST || '127.0.0.1';
@@ -806,7 +861,8 @@ export class RuntimeGenerationSupervisor {
       options.stableRemotePort ?? readIntEnv('REMOTE_ACCESS_SERVER_PORT', 49118);
     this.appPath = options.appPath || defaultAppPath();
     this.statePath = path.join(PathManager.getUserDataPath(), 'deploy', 'runtime-generations.json');
-    this.loadState();
+    this.storageManager = this.resolveStorageManagerSafe();
+    this.stateLoadPromise = this.loadState();
     this.server = http.createServer((req, res) => {
       void this.handleRequest(req, res);
     });
@@ -815,7 +871,57 @@ export class RuntimeGenerationSupervisor {
     });
   }
 
+  private resolveStorageManagerSafe(): FileStorageManager {
+    try {
+      return container.resolve(FileStorageManager);
+    } catch {
+      // In unit tests or early contexts without container registration, fall back to a fresh instance.
+      // This keeps load/persist tolerant while still exercising the unified path when available.
+      return new FileStorageManager();
+    }
+  }
+
   async start(): Promise<void> {
+    // Ensure any prior/legacy state (including plaintext runtime-generations.json) has been
+    // loaded and migrated into the unified FileStorageManager before we start spawning or
+    // serving traffic. All remote/E2E-related deploy state (pins, generations for rdw-*/remote-desktop)
+    // must live under the same storage path as remote-session-service (security/remoteAccess etc).
+    await this.stateLoadPromise;
+
+    // For managed devices, ensure a sane default (2FA not required) is in persisted
+    // settings *only if the user has not explicitly configured it*.
+    // This way, if a user configures the managed device to require 2FA (via
+    // requireAnywhereAccessTwoFactor), that choice is respected everywhere
+    // (including key exchange ordering and protected remote calls).
+    // The service itself now defaults to false for managed when the setting is absent.
+    // We only write the default here to help legacy children that read from storage.
+    if (readBoolEnv('AGLIT_MANAGED_DEVICE') || !!process.env.AGLIT_MANAGED_DEVICE_ID) {
+      try {
+        const settings = container.resolve(SystemSettingsService);
+        const current = await settings.getSetting<boolean>('requireAnywhereAccessTwoFactor');
+        // Sync per-device managed config from the registry-provided launch env. When the
+        // env is present it is the source of truth, and must override stale local UI state.
+        const perDevice = process.env.AGLIT_MANAGED_REQUIRE_TWO_FACTOR;
+        const registryValue =
+          perDevice != null
+            ? (perDevice.trim().toLowerCase() === '1' ||
+                perDevice.trim().toLowerCase() === 'true' ||
+                perDevice.trim().toLowerCase() === 'yes')
+            : null;
+        const desiredValue = registryValue ?? false;
+        if (registryValue !== null || current === undefined || current === null) {
+          if (current !== desiredValue) {
+            await settings.updateSettings({ requireAnywhereAccessTwoFactor: desiredValue });
+            console.log(
+              `[DeploySupervisor] Synced requireAnywhereAccessTwoFactor=${desiredValue} from managed device config.`
+            );
+          }
+        }
+      } catch (e) {
+        console.warn('[DeploySupervisor] Failed to ensure default 2FA setting for managed device:', e);
+      }
+    }
+
     // Clean any stale cloudflared left from previous hard supervisor kills/restarts.
     // Duplicates cause stale tunnel problems leading to remote access unresponsiveness.
     await terminateStaleSupervisorCloudflareConnectors({ keepPid: null });
@@ -988,8 +1094,21 @@ export class RuntimeGenerationSupervisor {
     await new Promise<void>(resolve => this.server.close(() => resolve()));
   }
 
-  private loadState(): void {
+  private async loadState(): Promise<void> {
     try {
+      const stored = await this.storageManager.get<Partial<SupervisorState>>('deploy', 'runtime-generations');
+      if (stored) {
+        this.state = {
+          activeGenerationId: typeof stored.activeGenerationId === 'string' ? stored.activeGenerationId : null,
+          generations: stored.generations && typeof stored.generations === 'object' ? stored.generations : {},
+          sessionPins: stored.sessionPins && typeof stored.sessionPins === 'object' ? stored.sessionPins : {},
+          updatedAt: typeof stored.updatedAt === 'number' ? stored.updatedAt : now(),
+        };
+        for (const g of Object.values(this.state.generations)) {
+          if (typeof (g as any).desktopCaptureReady !== 'boolean') (g as any).desktopCaptureReady = false;
+        }
+        return;
+      }
       if (!fs.existsSync(this.statePath)) {
         return;
       }
@@ -1005,6 +1124,9 @@ export class RuntimeGenerationSupervisor {
           parsed.sessionPins && typeof parsed.sessionPins === 'object' ? parsed.sessionPins : {},
         updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : now(),
       };
+      for (const g of Object.values(this.state.generations)) {
+        if (typeof (g as any).desktopCaptureReady !== 'boolean') (g as any).desktopCaptureReady = false;
+      }
       for (const generation of Object.values(this.state.generations)) {
         if (generation.status !== 'failed' && generation.status !== 'stopped') {
           if (isPidAlive(generation.pid)) {
@@ -1056,6 +1178,31 @@ export class RuntimeGenerationSupervisor {
       if (!active || active.status === 'failed' || active.status === 'stopped') {
         this.state.activeGenerationId = null;
       }
+
+      // Migrate legacy plaintext file into unified storage (same path used by remote-session-service
+      // and E2E remote-access middleware flows). Unlink the ad-hoc runtime-generations.json so disk
+      // no longer contains separate plaintext supervisor state for remote desktop/webrtc pins/gens.
+      if (fs.existsSync(this.statePath)) {
+        try {
+          await this.storageManager.put('deploy', 'runtime-generations', { ...this.state });
+          try {
+            fs.unlinkSync(this.statePath);
+            console.log(
+              '[DeploySupervisor] Migrated supervisor state from legacy plaintext runtime-generations.json into FileStorageManager (deploy.json). Legacy file removed.'
+            );
+          } catch (unlinkErr) {
+            console.warn(
+              '[DeploySupervisor] Migrated state to storage but could not unlink legacy file:',
+              unlinkErr
+            );
+          }
+        } catch (migrateErr) {
+          console.warn(
+            '[DeploySupervisor] Loaded from legacy plaintext but failed to migrate into storage:',
+            migrateErr
+          );
+        }
+      }
     } catch (error) {
       console.warn('[DeploySupervisor] Failed to load generation state:', error);
     }
@@ -1064,8 +1211,29 @@ export class RuntimeGenerationSupervisor {
   private persistState(): void {
     this.pruneTerminalGenerations();
     this.state.updatedAt = now();
-    fs.mkdirSync(path.dirname(this.statePath), { recursive: true });
-    fs.writeFileSync(this.statePath, JSON.stringify(this.state, null, 2));
+
+    // Persist via the unified FileStorageManager (db: 'deploy', key: 'runtime-generations').
+    // This ensures supervisor state for remote-desktop/webrtc (pins like webrtcSessionId:rdw-*,
+    // generations, active) goes through the exact same storage path and atomic write discipline
+    // as remote-session-service (security/remoteAccess + twoFactorState) and other E2E/remote
+    // middleware state. No more ad-hoc direct plaintext runtime-generations.json on disk.
+    const stateSnapshot = { ...this.state };
+    void this.storageManager
+      .put('deploy', 'runtime-generations', stateSnapshot)
+      .catch((err) => {
+        console.warn(
+          '[DeploySupervisor] Unified storage put failed for runtime state; using legacy plaintext fallback only for this write:',
+          err
+        );
+        // Last-resort fallback so a storage hiccup does not lose supervisor pin/gen tracking
+        // (which would cause remote desktop webrtc sessions to flap or get reaped).
+        try {
+          fs.mkdirSync(path.dirname(this.statePath), { recursive: true });
+          fs.writeFileSync(this.statePath, JSON.stringify(stateSnapshot, null, 2));
+        } catch (fsErr) {
+          console.error('[DeploySupervisor] Even legacy fallback write failed:', fsErr);
+        }
+      });
   }
 
   private pruneTerminalGenerations(): void {
@@ -1138,10 +1306,8 @@ export class RuntimeGenerationSupervisor {
         : this.nextPortPair();
     const id = options.id || `gen-${Date.now().toString(36)}`;
     const appPath = options.appPath || this.appPath;
+    assertLaunchableAppPath(appPath);
     const executablePath = resolveAppExecutable(appPath);
-    if (!fs.existsSync(executablePath)) {
-      throw new Error(`Generation executable does not exist: ${executablePath}`);
-    }
     const args = process.argv.filter(
       arg => arg !== '--aglit-runtime-supervisor' && arg !== '--aglit-managed-start-hidden'
     );
@@ -1161,6 +1327,9 @@ export class RuntimeGenerationSupervisor {
           ? {
               AGLIT_MANAGED_DEVICE: process.env.AGLIT_MANAGED_DEVICE || '1',
               AGLIT_MANAGED_START_HIDDEN: process.env.AGLIT_MANAGED_START_HIDDEN || '1',
+              ...(process.env.AGLIT_MANAGED_REQUIRE_TWO_FACTOR != null
+                ? { AGLIT_MANAGED_REQUIRE_TWO_FACTOR: process.env.AGLIT_MANAGED_REQUIRE_TWO_FACTOR }
+                : {}),
             }
           : {}),
         AGLIT_DISABLE_TASK_SCHEDULER: '1',
@@ -1172,6 +1341,15 @@ export class RuntimeGenerationSupervisor {
         AGLIT_MANAGED_APP_PATH: appPath,
         AGLIT_RUNTIME_SUPERVISOR_HOST: this.host === '0.0.0.0' ? '127.0.0.1' : this.host,
         AGLIT_RUNTIME_SUPERVISOR_PORT: String(this.stableRemotePort),
+        // Force all supervised generations to use the *exact same* userData root as the supervisor.
+        // This makes FileStorageManager (and thus 'security/remoteAccess' for RemoteSessionService)
+        // point to the identical directory/file for all generations. Remote E2E sessions and their
+        // key material (encryptionServerPrivateKey etc.) are therefore read from the *same file store*
+        // by the new generation on startup — no explicit "migrate" of keys is required at promote time.
+        // The supervisor's pin updates + promote handoff take care of routing traffic to the gen
+        // that has loaded the shared state. Old gens can drain and stop cleanly once their per-gen
+        // work (webrtc hosts etc.) finishes and pins have moved.
+        AGLIT_USER_DATA_PATH: PathManager.getUserDataPath(),
         SERVER_PORT: String(ports.mainPort),
         REMOTE_ACCESS_SERVER_PORT: String(ports.remotePort),
         REMOTE_CHAT_PORT: String(ports.remotePort + 1),
@@ -1218,6 +1396,7 @@ export class RuntimeGenerationSupervisor {
     this.children.set(id, child);
     this.state.generations[id] = generation;
     this.persistState();
+
     return generation;
   }
 
@@ -1245,6 +1424,16 @@ export class RuntimeGenerationSupervisor {
       this.persistState();
     }
     this.children.delete(id);
+
+    // Aggressively drop any desktop-remote pins (rdw-*, remote-desktop) that targeted this gen.
+    // A dead gen cannot answer /remote-access/api/chats/... or webrtc ice or host the capture stream.
+    // Leaving pins pointing at exited children causes the 404 "Conversation not found" and
+    // webrtc session 404s the viewer sees after deploys/kills. Clearing here forces the next
+    // desktop page load or stream subscribe to get a fresh rdw-* on a live gen.
+    const clearedDesktopPins = this.clearRoutingPinsForGeneration(id, Object.keys(this.state.sessionPins).filter(k => isDesktopRemotePinKey(k)));
+    if (clearedDesktopPins > 0) {
+      console.log(`[DeploySupervisor] Cleared ${clearedDesktopPins} desktop-remote pin(s) for exited gen ${id} (prevents 404s on stale rdw- sessions/chats)`);
+    }
 
     if (shouldRecover && generation) {
       void this.recoverActiveGenerationAfterExit(generation);
@@ -1761,10 +1950,12 @@ export class RuntimeGenerationSupervisor {
         // so the old generation is no longer "targeted" and can be stopped once
         // its sessions finish.
         shouldClear = true;
-      } else if (activeSet.size > 0) {
+      } else {
         // For regular session pins, clear if the session id is no longer listed
         // as active by the generation that the pin points to. This is the key
         // to stopping old processes "once any sessions targeting that process finish".
+        // If the generation reports no active session ids at all, every regular
+        // pin targeting it is stale.
         const correspondsToActive = activeSessionIds.some((sid) => {
           if (key.includes(sid)) return true;
           try {
@@ -1844,32 +2035,120 @@ export class RuntimeGenerationSupervisor {
       throw new Error(`Generation not found: ${id}`);
     }
     const previous = this.getActiveGeneration();
+    let carriedRemoteSessionIds: string[] = [];
     if (previous && previous.id !== id && previous.status !== 'stopped') {
+      const carriedRemoteSessions = await this.exportRemoteSessionsFromGeneration(previous);
+      carriedRemoteSessionIds = carriedRemoteSessions
+        .map(session =>
+          typeof session?.sessionId === 'string' && session.sessionId.trim().length > 0
+            ? session.sessionId.trim()
+            : null
+        )
+        .filter((sessionId): sessionId is string => Boolean(sessionId));
+      if (carriedRemoteSessions.length > 0) {
+        await this.importRemoteSessionsToGeneration(next, carriedRemoteSessions);
+        console.log(
+          `[DeploySupervisor] Carried ${carriedRemoteSessions.length} remote session(s) from ${previous.id} to ${next.id}.`
+        );
+      }
       await this.pinActiveDrainSessionsToGeneration(previous);
       previous.status = 'draining';
       previous.drainingSince = now();
-      // Desktop remote views (and associated webrtc/terminal) should always target the
-      // latest active generation for up-to-date code. Clear any such pins from the
-      // draining previous generation so future desktop remote opens route to the new active
-      // (and old gens without other pins can be reaped, avoiding accumulation of old processes
-      // in the tray and stale code for remote desktop/terminal).
+      // Desktop remote views (webrtcSessionId:rdw-*, remote-desktop, etc.) are special for
+      // graceful deploys: live viewer sessions (the pinned rdw-* the user has open) must
+      // continue on the gen whose capture/webrtc host is actually working, without breakage
+      // during/after deploy. We only clear desktop-remote pins from the draining previous
+      // *after* the new active has explicitly reported desktopCaptureReady (via the new
+      // /report-desktop-ready control, or when its first desktop webrtc host succeeds
+      // without error). Until then, live pinned sessions stay on the previous gen (which
+      // keeps it from being reaped), and new desktop-remote opens will still prefer the
+      // pinned/old gen if a matching pin exists. This is the core of building the "no
+      // breakage for live remote desktop during deploy" into the supervisor/app logic itself.
       let cleared = 0;
+      const newReady = !!next.desktopCaptureReady;
       for (const key of Object.keys(this.state.sessionPins)) {
         if (isDesktopRemotePinKey(key) && this.state.sessionPins[key] === previous.id) {
-          delete this.state.sessionPins[key];
-          cleared += 1;
+          if (newReady) {
+            delete this.state.sessionPins[key];
+            cleared += 1;
+          }
+          // else: leave the pin on previous so the live viewer tab keeps its working host
         }
       }
       if (cleared > 0) {
         console.log(
-          `[DeploySupervisor] Cleared ${cleared} desktop/terminal remote pin(s) from previous generation ${previous.id} (forcing new gen for desktop remotes on next open).`
+          `[DeploySupervisor] Cleared ${cleared} desktop/terminal remote pin(s) from previous generation ${previous.id} (new gen is desktopCaptureReady).`
+        );
+      } else if (Object.keys(this.state.sessionPins).some(k => isDesktopRemotePinKey(k) && this.state.sessionPins[k] === previous.id)) {
+        console.log(
+          `[DeploySupervisor] Keeping desktop-remote pins on previous generation ${previous.id} until new active ${id} reports desktopCaptureReady.`
         );
       }
     }
     next.status = 'ready';
     next.promotedAt = now();
+    const previousIdForTracking = this.state.activeGenerationId;
     this.state.activeGenerationId = id;
+    if (previousIdForTracking && previousIdForTracking !== id) {
+      this.previousActiveGenerationId = previousIdForTracking;
+      this.lastPromoteTimestamp = now();
+    }
     this.persistState();
+
+    if (previous && previous.id !== id && carriedRemoteSessionIds.length > 0) {
+      await this.pruneMigratedRemoteSessionsOnGeneration(previous, carriedRemoteSessionIds);
+      console.log(
+        `[DeploySupervisor] Pruned ${carriedRemoteSessionIds.length} migrated remote session(s) from previous generation ${previous.id}.`
+      );
+      await this.reapDrainedGenerations();
+    }
+
+    // With AGLIT_USER_DATA_PATH forced to the supervisor's root in every child generation env,
+    // PathManager.getUserDataPath() (and thus FileStorageManager) in all generations resolves to
+    // the *exact same* userDataRoot as the supervisor. Consequently, the 'security/remoteAccess'
+    // store (where RemoteSessionService persists StoredSessions, including the server-side ECDH
+    // private key material for each remote E2E session) is the *same physical .json file* for the
+    // supervisor and every generation under it.
+    //
+    // When a new generation starts (during promote), its RemoteSessionService will call
+    // ensureInitialized() → load the persisted state from that shared file, and the existing
+    // load-time logic will pre-populate the in-memory encryptionKeyCache for active sessions
+    // that have the material (by deriving from client pub + server priv).
+    //
+    // Therefore, the new gen "inherits" the keys for all existing remote sessions simply by
+    // reading the common file store on startup. No explicit "migrate keys at promote" step is
+    // needed for the remote E2E material.
+    //
+    // The supervisor's carry-over responsibilities for remote sessions are then:
+    // - Ensure the new gen is up, healthy on remoteOk, and has loaded its (shared) service.
+    // - Update routing pins (via the existing pinActiveDrain + selectGeneration logic, which now
+    //   also captures remote session identifiers thanks to cookie/header extraction and drain-status
+    //   reporting remote sessions) so that requests for those sessions are proxied to the new gen's
+    //   remotePort.
+    // - Keep the previous gen alive (isRecentlyDemoted + isNewActiveStableForReap based on recent
+    //   remoteOk health from the new active) until the switch is stable and pins have moved.
+    // - Once pins no longer target the old gen and its drain-status shows no remaining activity,
+    //   reap the old process.
+    //
+    // This gives the desired zero-outage remote access during deploys: key material lives in the
+    // shared file store across processes; the new gen reads it on startup; routing switches at
+    // promote; old gen drains and stops cleanly when no longer needed.
+
+  }
+
+  /** Called by a gen (via control POST /report-desktop-ready or internally when its first
+   * remote-desktop webrtc host starts successfully without error) to signal that its desktop
+   * capture/webrtc host stack is working. This gates desktop-remote pin migration and reaping
+   * so live remote desktop viewers only move to a new gen after it is proven ready.
+   * This is the key piece for building graceful deploys into the supervisor/app logic.
+   */
+  markDesktopCaptureReady(generationId: string): void {
+    const g = this.state.generations[generationId];
+    if (g) {
+      g.desktopCaptureReady = true;
+      this.persistState();
+      console.log(`[DeploySupervisor] Desktop capture/webrtc host reported ready for gen ${generationId}`);
+    }
   }
 
   private async promoteGenerationWithRollback(id: string): Promise<void> {
@@ -1937,7 +2216,12 @@ export class RuntimeGenerationSupervisor {
         `http://127.0.0.1:${generation.remotePort}/remote-access/api/auth` +
         '?workspaceId=probe&deviceId=probe-device&mode=chat&agentId=root-agent';
       const authStatus = await fetchStatus(authUrl, 5000);
-      if (authStatus === 200 || authStatus === 401 || authStatus === 403) {
+      // Accept 400 (encryption key required) in addition to 401/403: the device-remote-auth
+      // handler is alive and processing the probe request (new auth code returns 400 when
+      // no encryptionPublicKey is supplied in the body/query for the device auth path).
+      // This keeps supervisor readiness / gen health probes working after the 2FA-before-key
+      // changes.
+      if (authStatus === 200 || authStatus === 401 || authStatus === 403 || authStatus === 400) {
         return;
       }
 
@@ -1971,7 +2255,12 @@ export class RuntimeGenerationSupervisor {
         `http://127.0.0.1:${this.stableRemotePort}/remote-access/api/auth` +
         '?workspaceId=probe&deviceId=probe-device&mode=chat&agentId=root-agent';
       const authStatus = await fetchStatus(authUrl, 5000);
-      if (authStatus === 200 || authStatus === 401 || authStatus === 403) {
+      // Accept 400 (encryption key required) in addition to 401/403: the device-remote-auth
+      // handler is alive and processing the probe request (new auth code returns 400 when
+      // no encryptionPublicKey is supplied in the body/query for the device auth path).
+      // This keeps supervisor readiness / gen health probes working after the 2FA-before-key
+      // changes.
+      if (authStatus === 200 || authStatus === 401 || authStatus === 403 || authStatus === 400) {
         if (!publicAliasUrl) {
           return;
         }
@@ -2525,6 +2814,20 @@ export class RuntimeGenerationSupervisor {
       }
       return;
     }
+    if (method === 'POST' && url.pathname === `${CONTROL_PREFIX}/report-desktop-ready`) {
+      const body = await readRequestBody(req);
+      const generationId =
+        typeof body.generationId === 'string' && body.generationId.trim()
+          ? body.generationId.trim()
+          : (typeof body.id === 'string' ? body.id.trim() : '');
+      if (generationId && this.state.generations[generationId]) {
+        this.markDesktopCaptureReady(generationId);
+        jsonResponse(res, 200, { success: true, generation: this.state.generations[generationId] });
+      } else {
+        jsonResponse(res, 404, { success: false, error: 'Generation not found or not active for desktop report' });
+      }
+      return;
+    }
     if (method === 'POST' && url.pathname === `${CONTROL_PREFIX}/rollback`) {
       const body = await readRequestBody(req);
       const generationId =
@@ -2734,6 +3037,117 @@ export class RuntimeGenerationSupervisor {
     );
   }
 
+  /**
+   * Export active remote E2E sessions (with key material) from a generation for carry-over.
+   * Used at promote time so the new gen can take over live remote-access sessions.
+   */
+  private async exportRemoteSessionsFromGeneration(generation: RuntimeGeneration): Promise<any[]> {
+    try {
+      const data: any = await fetchJson(
+        `http://127.0.0.1:${generation.remotePort}/__aglit/runtime/export-active-remote-sessions`
+      );
+      return (data && data.sessions) || [];
+    } catch (e) {
+      console.warn(`[DeploySupervisor] export-active-remote-sessions failed for ${generation.id}:`, e);
+      return [];
+    }
+  }
+
+  /**
+   * Send carried-over remote sessions (with keys) to a generation so it can serve them.
+   */
+  private async importRemoteSessionsToGeneration(generation: RuntimeGeneration, sessions: any[]): Promise<void> {
+    if (!sessions || sessions.length === 0) return;
+    const url = `http://127.0.0.1:${generation.remotePort}/__aglit/runtime/import-remote-sessions`;
+    try {
+      // Use node http for POST since other fetch helpers here are GET-oriented.
+      const { request } = await import('http');
+      await new Promise<void>((resolve, reject) => {
+        const body = JSON.stringify({ sessions });
+        const req = request(
+          {
+            hostname: '127.0.0.1',
+            port: generation.remotePort,
+            path: '/__aglit/runtime/import-remote-sessions',
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Content-Length': Buffer.byteLength(body),
+            },
+          },
+          (res) => {
+            if (res.statusCode && res.statusCode >= 400) {
+              reject(new Error(`import status ${res.statusCode}`));
+            } else {
+              resolve();
+            }
+            res.resume();
+          }
+        );
+        req.on('error', reject);
+        req.write(body);
+        req.end();
+      });
+    } catch (e) {
+      console.warn(`[DeploySupervisor] import-remote-sessions to ${generation.id} failed:`, e);
+      throw e;
+    }
+  }
+
+  /**
+   * Tell a (draining) generation to prune the migrated remote sessions from its local
+   * active/drain view so reaping can proceed after carry-over.
+   */
+  private async pruneMigratedRemoteSessionsOnGeneration(generation: RuntimeGeneration, sessionIds: string[]): Promise<void> {
+    if (!sessionIds || sessionIds.length === 0) return;
+    const url = `http://127.0.0.1:${generation.remotePort}/__aglit/runtime/prune-migrated-remote-sessions`;
+    try {
+      const { request } = await import('http');
+      const body = JSON.stringify({ sessionIds });
+      await new Promise<void>((resolve, reject) => {
+        const req = request(
+          {
+            hostname: '127.0.0.1',
+            port: generation.remotePort,
+            path: '/__aglit/runtime/prune-migrated-remote-sessions',
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Content-Length': Buffer.byteLength(body),
+            },
+          },
+          (res) => {
+            resolve();
+            res.resume();
+          }
+        );
+        req.on('error', reject);
+        req.write(body);
+        req.end();
+      });
+    } catch (e) {
+      console.warn(`[DeploySupervisor] prune-migrated on ${generation.id} failed:`, e);
+    }
+  }
+
+  private isRecentlyDemotedGeneration(generationId: string): boolean {
+    return (
+      this.previousActiveGenerationId === generationId &&
+      now() - this.lastPromoteTimestamp < 180_000 // keep previous for at least 3min overlap on deploys
+    );
+  }
+
+  private isNewActiveStableForReap(): boolean {
+    const activeId = this.state.activeGenerationId;
+    if (!activeId) return false;
+    const gen = this.state.generations[activeId];
+    if (!gen || !gen.lastHealth) return false;
+    const h = gen.lastHealth;
+    const age = now() - h.checkedAt;
+    // Require recent solid remote health on the new active before allowing reaping of old.
+    return h.remoteOk === true && h.mainOk !== false && age <= 90_000;
+  }
+
   private async reapDrainedGenerations(force = false): Promise<void> {
     const activeId = this.state.activeGenerationId;
 
@@ -2760,6 +3174,26 @@ export class RuntimeGenerationSupervisor {
     for (const generation of Object.values(this.state.generations)) {
       if (generation.id === activeId) continue;
       if (generation.status === 'stopped' || generation.status === 'failed') continue;
+
+      // Keep at least 2 processes (current active + previous) until the new active
+      // has proven stable remote health (remoteOk + mainOk recent). This prevents
+      // the brief outage observed on deploys when the old webrtc/remote-desktop
+      // handler process is killed too early (existing webrtc connections, signaling,
+      // and remote proxy would drop while the new gen ramps up).
+      if (this.isRecentlyDemotedGeneration(generation.id) && !this.isNewActiveStableForReap()) {
+        continue;
+      }
+
+      // Extra gate for desktop-remote: if this gen ever carried live remote desktop/webrtc
+      // viewers (rdw-*, remote-desktop pins), only reap it after the *current active* has
+      // desktopCaptureReady (in addition to the normal remoteOk stability). This prevents
+      // killing the gen that is still serving a live viewer's pinned webrtc session + input.
+      const hadDesktop = Object.keys(this.state.sessionPins || {}).some(
+        k => isDesktopRemotePinKey(k) && this.state.sessionPins[k] === generation.id
+      ) || (generation as any)._hadDesktopRemote; // legacy marker if needed
+      if (hadDesktop && !this.state.generations[this.state.activeGenerationId!]?.desktopCaptureReady) {
+        continue;
+      }
 
       try {
         const drainStatus = await this.getDrainStatus(generation).catch(() => null as any);

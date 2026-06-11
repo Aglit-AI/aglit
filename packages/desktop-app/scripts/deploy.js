@@ -1224,6 +1224,18 @@ function signManagedMacBundleForTcc(appPath) {
   }
   ensureManagedMacCodeSignCanUsePrivateKey(identity, codesignKeychain);
   const entitlementsPath = path.join(DESKTOP_APP_DIR, 'entitlements.mac.plist');
+
+  // Clean extended attributes, quarantine flags, and permissions that frequently cause
+  // "the code cannot be read by the verifier (file system permissions etc.)" during
+  // the TCC-stability signing step on staged bundles from electron-builder fast packs.
+  // Without this, managed deploys get stuck and never deliver new supervisor code
+  // (which contains the aggressive old-TCC-grant prune) or run the sh seed that also cleans.
+  log('Pre-cleaning staged bundle for TCC signing (xattr + perms)...');
+  run(`xattr -cr ${quote(appPath)} || true`, { cwd: DESKTOP_APP_DIR });
+  run(`chmod -R u+rwX ${quote(appPath)} || true`, { cwd: DESKTOP_APP_DIR });
+  run(`find ${quote(appPath)} -type d -exec chmod 755 {} + 2>/dev/null || true`, { cwd: DESKTOP_APP_DIR });
+  run(`find ${quote(appPath)} -type f -exec chmod u+rw {} + 2>/dev/null || true`, { cwd: DESKTOP_APP_DIR });
+
   log(`Signing managed macOS bundle with "${identity}" for stable TCC identity...`);
   run(
     [
@@ -3391,6 +3403,18 @@ function buildManagedMacBundleArtifacts({ env, changedFiles = null }) {
     run('pnpm run build:ui', { env, cwd: DESKTOP_APP_DIR });
   } else {
     log('Skipping build-ui; no relevant tracked changes for managed rollout.');
+  }
+
+  // Extra guard for the fragile managed fast-path "build because missing after clean" flow.
+  // The electron-builder beforePack validation (and asset checks) are strict about the source dist/index.html.
+  // If it's still missing, force one more build:ui so we don't abort packaging (which has been blocking
+  // delivery of the TCC cleanup code to the guest, leaving dozens of old Aglit grants in the DB).
+  if (!fs.existsSync(distIndexHtml)) {
+    log('dist/index.html still missing after the conditional build:ui; forcing another build:ui to unblock packaging...');
+    run('pnpm run build:ui', { env, cwd: DESKTOP_APP_DIR });
+  }
+  if (!fs.existsSync(distIndexHtml)) {
+    throw new Error('dist/index.html is still missing after forced build:ui in managed fast-path packaging. Run pnpm run clean:dist && pnpm run build:ui locally and retry the deploy.');
   }
   if (shouldRunManagedDesktopTarget('build-api', changedFiles)) {
     run('pnpm run build:api', { env, cwd: DESKTOP_APP_DIR });

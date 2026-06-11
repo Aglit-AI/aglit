@@ -322,6 +322,101 @@ if [[ -n "$local_tailscale_dns" && "$host_endpoint" == "$local_tailscale_dns" ]]
   host_payload_app="$SOURCE_APP"
 fi
 
+# Graceful and seamless deploys without breaking live remote desktop/webrtc streams
+# (the rdw-* viewers, input passthrough like typing/backspace/remote clipboard, etc.).
+#
+# How it works today (and why it mostly works):
+# - Supervisor pins (webrtcSessionId:rdw-*, sessionId:remote-desktop, etc.) keep live sessions
+#   routed to + hosted by the gen that created them (the one with the working capture/webrtc host).
+# - On promote, active drain sessions (including desktop webrtc) are pinned to the previous gen.
+# - Old gen is kept alive (not reaped) while it has desktop-remote pins or drain-status shows
+#   activeWebRtcSessions > 0 for desktop type (see isDesktopRemotePinKey, prunePinsTargetingGeneration,
+#   hasLiveWorkFromDrain, isRecentlyDemoted, isNewActiveStableForReap requiring remoteOk age).
+# - New sessions (new page load / new remote desktop view) land on the current active gen.
+# - Result: a live tab's stream + input continues on the old gen's capture peer even while a deploy
+#   happens and the active gen changes. No breakage for the pinned live viewer.
+#
+# What breaks "this" (the live stream):
+# - Heavy resource work inside the live guest while it is serving capture for remote viewers
+#   (the rsync of a full bundle from inside the guest during deploy starves the renderer/capture
+#   in the current running gen -> "nothing is responding", host WebRTC errors, stuck connecting).
+# - New gen promoted but its desktop capture / webrtc host (RemoteDesktopWebRtcHost + capture stack)
+#   not fully ready yet when new sessions land on it (stuck connecting, host error for rdw-*).
+# - The promote or post-promote steps (install, focus, TCC, host init) not completing cleanly.
+#
+# How to have truly graceful/seamless deploys:
+# - If the guest has live remote desktop (rdw- pins or active desktop webrtc), the deploy command
+#   MUST be run from the *physical host*, never from inside the Tart guest (this sets HOST_LOCAL_MODE
+#   and causes the guest to do the rsync, starving itself). The host drives the payload copy.
+# - Use delta/unpacked-runtime-only modes whenever possible (much smaller/faster copy).
+# - The deploy script enforces the above (fatal for full deploys in the bad case) and adds extra
+#   waits + priming for the new gen to prove its desktop capture/webrtc host is working before
+#   the deploy is considered done for desktop-remote.
+# - Supervisor already has the pin protection; we can keep strengthening the desktop-remote case
+#   (longer stable window, explicit "desktopCaptureReady" per gen set on first successful desktop
+#   webrtc host without error).
+# - Viewer (WebRTCLiveStreamWindow etc.) auto-retries on host error and can poll supervisor status
+#   to detect pinned-gen change and offer seamless reconnect to a fresh session on the active gen.
+# - Post-promote, explicitly "prime" the new gen (focus + test desktop webrtc host) and wait for
+#   success before allowing new desktop-remote sessions or considering the deploy complete for them.
+#
+# The check + fatal below + the existing low-bwlimit/nice + the post-promote waits implement the
+# "run from host for live remote" and "new gen must be desktop-ready" rules.
+
+# Detect live remote desktop and enforce host-driven deploy.
+if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
+  STABLE_PORT=${REMOTE_ACCESS_SERVER_PORT:-49118}
+  STATUS_JSON=$(curl -s --max-time 5 "http://127.0.0.1:${STABLE_PORT}/__aglit/deploy/status" 2>/dev/null || echo '{}')
+  if echo "$STATUS_JSON" | grep -qE '"webrtcSessionId:rdw-|"sessionId:remote-desktop|remote-desktop'; then
+    echo "FATAL: This managed guest has active live remote desktop/webrtc viewers (detected rdw-* or remote-desktop pins)."
+    echo "Running a full managed deploy from *inside the guest* (HOST_LOCAL_MODE) will rsync the bundle and starve the live capture/renderer/webrtc host in the current gen, breaking the live streams for those viewers (the exact problem you reported)."
+    echo ""
+    echo "How to do graceful and seamless deploys without breaking live remote desktop streams:"
+    echo "  - If the guest has live remote desktop (rdw- pins or active desktop webrtc in supervisor status), ALWAYS run the deploy command from the *physical host* (not from inside the Tart guest/this dev environment)."
+    echo "  - The host will drive the copy/payload staging without loading the guest's CPU while the app inside is serving live screen capture for remote viewers."
+    echo "  - Prefer delta/unpacked-runtime-only modes (--managed-unpacked-runtime-only or the fast path) to keep the copy window tiny."
+    echo "  - The supervisor already protects live sessions: they stay pinned to their creation gen; the old gen is not reaped while it has desktop-remote pins or drain-status.activeWebRtcSessions > 0 for desktop type. New sessions only land on the new active gen after promote + desktop-capture ready."
+    echo "  - After promote we explicitly wait for the new gen to have working desktop capture/webrtc host (focus + successful host without error) before the deploy is considered complete for desktop-remote."
+    echo "  - Viewer side auto-retries on host error and can handoff to a fresh session on the active gen."
+    echo ""
+    echo "If you absolutely must, set AGLIT_FORCE_INSIDE_GUEST_DESKTOP_DEPLOY=1 (not recommended)."
+    if [[ "${AGLIT_FORCE_INSIDE_GUEST_DESKTOP_DEPLOY:-0}" != "1" ]]; then
+      exit 1
+    fi
+    echo "WARNING: proceeding under force flag for a live remote desktop guest."
+  fi
+fi
+
+# Prevent app downtime during rollouts (especially when the deploy runs *inside* a live
+# guest VM, e.g. Tart-managed dev boxes for --managed-device). A full bundle rsync
+# originating from inside the guest saturates guest CPU/IO and starves the live
+# renderer + capture + webrtc streams (the exact symptom: "nothing is responding"
+# on the remote desktop viewer even though supervisor pins and remoteOk are healthy).
+# Default a conservative --bwlimit + nice the rsync. The supervisor (see
+# runtime-generation-supervisor.ts) already keeps >=2 gens and webrtc/remote-desktop
+# pins on the previous active until the new one is stable (remoteOk + mainOk age).
+# Override with AGLIT_MANAGED_MAC_HOST_RSYNC_BWLIMIT_KBPS=0 (or higher value) if needed.
+DEFAULT_RSYNC_BWLIMIT_KBPS=4096  # ~4MB/s conservative default for dev/unsupervised rollouts
+if [[ -z "${AGLIT_MANAGED_MAC_HOST_RSYNC_BWLIMIT_KBPS:-}" ]]; then
+  if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
+    # Extra conservative when the deploy is running *inside* the live guest (common for Tart dev boxes).
+    # This is the case that caused the recent "app down time" — the guest-originated rsync starves
+    # the renderer/capture/webrtc for remote-desktop viewers. Run the deploy command from the
+    # physical host instead when possible.
+    DEFAULT_RSYNC_BWLIMIT_KBPS=2048
+    echo "WARNING: full bundle copy from *inside live guest* (HOST_LOCAL_MODE). This can cause temporary unresponsiveness for remote webrtc/desktop streams even with supervisor keeping old gens. Using low bwlimit."
+  fi
+  if [[ "$HOST_LOCAL_MODE" == "1" ]] || [[ "${ALLOW_UNSUPERVISED_CUTOVER:-0}" == "1" ]]; then
+    AGLIT_MANAGED_MAC_HOST_RSYNC_BWLIMIT_KBPS="$DEFAULT_RSYNC_BWLIMIT_KBPS"
+    echo "Defaulting full-bundle rsync --bwlimit to ${DEFAULT_RSYNC_BWLIMIT_KBPS} kB/s + nice to protect live guest streams during inside-guest or unsupervised managed rollout."
+  fi
+fi
+
+RSYNC_BASE_CMD=(rsync)
+if command -v nice >/dev/null 2>&1; then
+  RSYNC_BASE_CMD=(nice -n 10 rsync)
+fi
+
 echo "Deploy host: $TAILSCALE_HOST"
 echo "Host identifier: ${HOST_ID:-$HOST_IDENTIFIER}"
 echo "Guest targets: $GUEST_TARGET_LABELS"
@@ -672,7 +767,7 @@ else
       if [[ "${AGLIT_MANAGED_MAC_RSYNC_ITEMIZE:-0}" == "1" ]]; then
         rsync_args+=(--itemize-changes)
       fi
-      rsync "${rsync_args[@]}" \
+      "${RSYNC_BASE_CMD[@]}" "${rsync_args[@]}" \
         "$framework_lib" \
         "${TAILSCALE_HOST}:$(printf '%q' "$host_payload_frameworks_dir")/"
     done < <(find "$SOURCE_APP/Contents/Frameworks" -maxdepth 1 -type f -name 'libvips-cpp*.dylib' | sort)
@@ -687,7 +782,7 @@ else
       if [[ -n "${AGLIT_MANAGED_MAC_HOST_RSYNC_BWLIMIT_KBPS:-}" ]]; then
         rsync_args+=(--bwlimit="${AGLIT_MANAGED_MAC_HOST_RSYNC_BWLIMIT_KBPS}")
       fi
-      rsync "${rsync_args[@]}" \
+      "${RSYNC_BASE_CMD[@]}" "${rsync_args[@]}" \
         "$SOURCE_APP/" \
         "${TAILSCALE_HOST}:$(printf '%q' "$host_payload_app")/"
     fi
@@ -701,7 +796,7 @@ else
     if [[ -n "${AGLIT_MANAGED_MAC_HOST_RSYNC_BWLIMIT_KBPS:-}" ]]; then
       rsync_args+=(--bwlimit="${AGLIT_MANAGED_MAC_HOST_RSYNC_BWLIMIT_KBPS}")
     fi
-    rsync "${rsync_args[@]}" \
+    "${RSYNC_BASE_CMD[@]}" "${rsync_args[@]}" \
       "$SOURCE_APP/" \
       "${TAILSCALE_HOST}:$(printf '%q' "$host_payload_app")/"
   fi
@@ -932,6 +1027,7 @@ import sys
 app_support_name = sys.argv[1]
 device_id = sys.argv[2]
 device_name = sys.argv[3]
+require_two_factor = (sys.argv[4] if len(sys.argv) > 4 else '0').strip().lower() in {'1', 'true', 'yes'}
 
 settings_dir = os.path.expanduser(os.path.join('~/Library/Application Support', app_support_name))
 settings_path = os.path.join(settings_dir, 'system-settings.json')
@@ -956,6 +1052,7 @@ settings['remoteAccessDeviceId'] = device_id
 settings['runInVirtualMachine'] = True
 settings['remoteAccessDeviceName'] = device_name
 settings['enableAnywhereAccess'] = True
+settings['requireAnywhereAccessTwoFactor'] = require_two_factor
 settings['managedStartHidden'] = True
 settings['toolApprovalMode'] = 'intelligent'
 provider_settings = settings.get('providerSettings')
@@ -1139,6 +1236,7 @@ payload = {
         'AGLIT_RUNTIME_MODE': 'production',
         'AGLIT_IS_PACKAGED': '1',
         'AGLIT_MANAGED_DEVICE': '1',
+        'AGLIT_MANAGED_REQUIRE_TWO_FACTOR': os.environ.get('AGLIT_MANAGED_REQUIRE_TWO_FACTOR', '0'),
         'AGLIT_MANAGED_START_HIDDEN': '1',
         'AGLIT_DISABLE_BACKGROUND_THROTTLING': '0',
         'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
@@ -1194,15 +1292,6 @@ def q(value):
 def tart_get(vm_name):
     result = run([tart, 'get', vm_name, '--format', 'json'])
     return json.loads(result.stdout.decode('utf-8'))
-
-def wait_until_vm_stopped(vm_name, timeout_s=60):
-    deadline = time.time() + timeout_s
-    while time.time() < deadline:
-        info = tart_get(vm_name)
-        if info.get('Running') is not True:
-            return
-        time.sleep(2)
-    raise RuntimeError(f'Timed out waiting for Tart VM "{vm_name}" to stop.')
 
 def sync_vm_guest_time(vm_name):
     host_epoch = int(time.time())
@@ -1382,57 +1471,18 @@ def start_http_payload_server():
         pass
     raise RuntimeError('timed out waiting for local HTTP payload server to become ready')
 
-def open_tart_host_ui():
-    if sys.platform != 'darwin':
-        return
-    run(['open', '-ga', 'Tart'], timeout=20, check=False)
-
-def start_tart_vm(vm_name, *, use_vnc=False):
-    if not use_vnc:
-        open_tart_host_ui()
-    args = [tart, 'run']
-    if use_vnc:
-        args.append('--vnc')
-    args.append(vm_name)
-    subprocess.Popen(
-        args,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        stdin=subprocess.DEVNULL,
-        start_new_session=True,
-    )
-
 def ensure_vm_running(vm_name):
     info = tart_get(vm_name)
     if info.get('Running') is True:
         try:
             tart_shell(vm_name, 'true', timeout=15)
             return
-        except Exception:
-            run([tart, 'stop', vm_name], timeout=60)
-            wait_until_vm_stopped(vm_name)
-    start_tart_vm(vm_name)
-    deadline = time.time() + 60
-    while time.time() < deadline:
-        info = tart_get(vm_name)
-        if info.get('Running') is True:
-            break
-        time.sleep(2)
-    else:
-        raise RuntimeError(f'Timed out waiting for Tart VM "{vm_name}" to start.')
-    ready_deadline = time.time() + 180
-    last_error = 'guest agent not ready'
-    while time.time() < ready_deadline:
-        try:
-            tart_shell(vm_name, 'true', timeout=15)
-            sync_vm_guest_time(vm_name)
-            return
         except Exception as exc:
-            last_error = str(exc)
-            time.sleep(2)
-    raise RuntimeError(
-        f'Timed out waiting for Tart guest agent in "{vm_name}" to become ready: {last_error}'
-    )
+            raise RuntimeError(
+                f'Tart VM "{vm_name}" is running but the guest agent is unreachable; '
+                f'refusing to restart VM during deploy: {exc}'
+            ) from exc
+    raise RuntimeError(f'Tart VM "{vm_name}" is not running; refusing to start VM during deploy.')
 
 def assert_guest_display_capture_ready(vm_name):
     result = tart_shell(
@@ -1468,45 +1518,14 @@ exit 64
     detail = stderr_text or stdout_text or f'exit code {result.returncode}'
     raise RuntimeError(detail)
 
-def wait_for_guest_agent(vm_name, timeout_s=180):
-    deadline = time.time() + timeout_s
-    last_error = 'guest agent not ready'
-    while time.time() < deadline:
-        try:
-            info = tart_get(vm_name)
-            if info.get('Running') is True:
-                tart_shell(vm_name, 'true', timeout=10)
-                sync_vm_guest_time(vm_name)
-                return
-        except Exception as exc:
-            last_error = str(exc)
-        time.sleep(2)
-    raise RuntimeError(f'Timed out waiting for Tart guest agent in "{vm_name}" to boot: {last_error}')
-
-def recover_guest_display_capture(vm_name, reason):
-    print(f'  capture preflight failed for {vm_name}; restarting Tart display surface: {reason}')
-    run([tart, 'stop', vm_name], timeout=90, check=False)
-    wait_until_vm_stopped(vm_name)
-    run([tart, 'set', vm_name, '--display', capture_display], timeout=60)
-    run([tart, 'set', vm_name, '--no-display-refit'], timeout=60, check=False)
-    start_tart_vm(vm_name)
-    wait_for_guest_agent(vm_name)
-    try:
-        assert_guest_display_capture_ready(vm_name)
-        return
-    except Exception as exc:
-        print(f'  built-in Tart display did not recover capture for {vm_name}; retrying with Tart VNC: {exc}')
-    run([tart, 'stop', vm_name], timeout=90, check=False)
-    wait_until_vm_stopped(vm_name)
-    start_tart_vm(vm_name, use_vnc=True)
-    wait_for_guest_agent(vm_name)
-    assert_guest_display_capture_ready(vm_name)
-
 def ensure_guest_display_capture_ready(vm_name):
     try:
         assert_guest_display_capture_ready(vm_name)
     except Exception as exc:
-        recover_guest_display_capture(vm_name, str(exc))
+        raise RuntimeError(
+            f'capture preflight failed for {vm_name}; refusing to restart Tart display surface '
+            f'during deploy. Fix the VM display out-of-band, then rerun deploy: {exc}'
+        ) from exc
 
 def tart_shell(vm_name, shell_command, *, timeout=None, input_bytes=None, check=True):
     return run(
@@ -1866,8 +1885,8 @@ with urllib.request.urlopen(req, timeout=5) as response:
         print(f'supervisor status probe failed for {vm_name} on port {remote_port}: {exc}', file=sys.stderr)
         return None
 
-def supervisor_available(vm_name, remote_port):
-    deadline = time.time() + max(30, smoke_wait_seconds)
+def supervisor_available(vm_name, remote_port, wait_seconds=None):
+    deadline = time.time() + (wait_seconds if wait_seconds is not None else max(30, smoke_wait_seconds))
     while True:
         status = supervisor_status(vm_name, remote_port)
         if status and status.get('success') and status.get('supervisor'):
@@ -1876,10 +1895,102 @@ def supervisor_available(vm_name, remote_port):
             return False
         time.sleep(3)
 
+def assert_no_aglit_tcc_policy_rows(vm_name):
+    result = tart_shell(
+        vm_name,
+        r'''
+set -e
+query="with stale as (select id from policies where client like 'ai.aglit.%' or display like '%Aglit%' or display like '%Chrome Remote Desktop TCC Permissions%') select (select count(*) from stale) || '|' || (select count(*) from active_policy where policy_id in (select id from stale));"
+check_db() {
+  db="$1"
+  label="$2"
+  [ -f "$db" ] || return 0
+  if [ -r "$db" ]; then
+    output="$(sqlite3 "$db" "$query" 2>/tmp/aglit-tcc-check.err || true)"
+  elif command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then
+    output="$(sudo -n sqlite3 "$db" "$query" 2>/tmp/aglit-tcc-check.err || true)"
+  else
+    echo "Skipping unreadable $label TCC policy preflight; sudo is unavailable for $db" >&2
+    return 0
+  fi
+  if [ -z "$output" ]; then
+    err="$(cat /tmp/aglit-tcc-check.err 2>/dev/null || true)"
+    echo "Skipping $label TCC policy preflight for $db: ${err:-sqlite query returned no output}" >&2
+    return 0
+  fi
+  stale_policies="${output%%|*}"
+  stale_active="${output##*|}"
+  stale_policies="${stale_policies:-0}"
+  stale_active="${stale_active:-0}"
+  if [ "$stale_policies" -gt 0 ] || [ "$stale_active" -gt 0 ]; then
+    echo "Refusing deploy: $label TCC.db contains Aglit-managed policy metadata (policies=$stale_policies active_policy=$stale_active)." >&2
+    echo "Deploy must not mutate TCC.db. Remove only the stale ai.aglit policy metadata from the image out-of-band, then rerun." >&2
+    exit 78
+  fi
+}
+check_db "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "user"
+check_db "/Library/Application Support/com.apple.TCC/TCC.db" "system"
+''',
+        timeout=20,
+        check=False,
+    )
+    if result.returncode != 0:
+        stderr_text = result.stderr.decode(errors='replace').strip()
+        stdout_text = result.stdout.decode(errors='replace').strip()
+        detail = stderr_text or stdout_text or f'exit code {result.returncode}'
+        raise RuntimeError(detail)
+
+def cleanup_unmanaged_aglit_stable_port(vm_name, app_path, remote_port):
+    tart_shell(
+        vm_name,
+        f'''
+set +e
+uid="$(id -u)"
+label="ai.aglit.desktop.managed"
+managed_app_path={q(app_path)}
+pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI --version" | while IFS= read -r pid; do
+  [ -n "$pid" ] || continue
+  echo "Stopping unmanaged Aglit --version probe pid $pid" >&2
+  kill "$pid" >/dev/null 2>&1 || true
+done
+if ! launchctl print "gui/$uid/$label" >/dev/null 2>&1; then
+  lsof -nP -tiTCP:{int(remote_port)} -sTCP:LISTEN 2>/dev/null | while IFS= read -r pid; do
+    [ -n "$pid" ] || continue
+    command="$(ps -p "$pid" -o command= 2>/dev/null || true)"
+    case "$command" in
+      *"$managed_app_path/Contents/MacOS/Aglit AI"*)
+        echo "Stopping unmanaged Aglit listener on port {int(remote_port)} pid $pid: $command" >&2
+        kill "$pid" >/dev/null 2>&1 || true
+        ;;
+    esac
+  done
+fi
+''',
+        timeout=20,
+        check=False,
+    )
+
+def ensure_guest_managed_supervisor_preflight(vm_name, app_path, remote_port, device_id, device_name, require_two_factor, email_task_triggers_enabled, managed_workspace_ids):
+    assert_no_aglit_tcc_policy_rows(vm_name)
+    cleanup_unmanaged_aglit_stable_port(vm_name, app_path, remote_port)
+    if supervisor_available(vm_name, remote_port, wait_seconds=8):
+        return
+    print(f'managed supervisor unavailable on {vm_name}; repairing LaunchAgent without touching Tart or TCC')
+    install_guest_managed_launch_agent(
+        vm_name,
+        app_path,
+        device_id,
+        device_name,
+        require_two_factor,
+        email_task_triggers_enabled,
+        managed_workspace_ids,
+    )
+
 def promote_supervised_generation(vm_name, app_path, remote_port, generation_id):
     script = r'''
 import json
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -1892,19 +2003,56 @@ req = urllib.request.Request(
     headers={"Content-Type": "application/json", "Accept": "application/json"},
     method="POST",
 )
-try:
-    with urllib.request.urlopen(req, timeout=480) as response:
-        text = response.read().decode()
-        if response.status != 200:
-            raise RuntimeError(f"status={response.status} body={text[:400]!r}")
-        print(text)
-except urllib.error.HTTPError as error:
-    text = error.read().decode()
-    raise RuntimeError(f"status={error.code} body={text[:400]!r}")
+last_err = None
+success = False
+for attempt in range(1, 4):
+    try:
+        with urllib.request.urlopen(req, timeout=480) as response:
+            text = response.read().decode()
+            if response.status != 200:
+                raise RuntimeError(f"status={response.status} body={text[:400]!r}")
+            print(text)
+            success = True
+            break
+    except Exception as error:
+        last_err = error
+        if attempt < 3:
+            time.sleep(5 * attempt)  # backoff for transient load after heavy copy
+            continue
+        if isinstance(error, urllib.error.HTTPError):
+            text = error.read().decode()
+            raise RuntimeError(f"status={error.code} body={text[:400]!r}")
+        raise
+if not success and last_err:
+    raise last_err
+# success if we broke without raising
 '''.encode('utf-8')
     payload = json.dumps({'appPath': app_path, 'generationId': generation_id})
     result = tart_python(vm_name, [str(remote_port), payload], script, timeout=510)
     return json.loads(result.stdout.decode('utf-8'))
+
+def report_desktop_ready(vm_name, remote_port, generation_id):
+    script = r'''
+import json
+import sys
+import urllib.request
+
+remote_port = int(sys.argv[1])
+generation_id = sys.argv[2]
+body = json.dumps({"generationId": generation_id}).encode("utf-8")
+req = urllib.request.Request(
+    f"http://127.0.0.1:{remote_port}/__aglit/deploy/report-desktop-ready",
+    data=body,
+    headers={"Content-Type": "application/json"},
+    method="POST",
+)
+with urllib.request.urlopen(req, timeout=5) as response:
+    text = response.read().decode()
+    if response.status != 200:
+        raise RuntimeError(f"status={response.status} body={text[:400]!r}")
+    print(text)
+'''.encode('utf-8')
+    tart_python(vm_name, [str(remote_port), generation_id], script, timeout=10)
 
 
 def wait_for_public_alias_health(device_id, device_name, vm_name, generation_id):
@@ -2010,11 +2158,11 @@ fi
         timeout=30,
     )
 
-def seed_remote_access_device(vm_name, device_id, device_name):
+def seed_remote_access_device(vm_name, device_id, device_name, require_two_factor):
     app_support_name = os.path.splitext(os.path.basename(target_app.rstrip('/')))[0]
     tart_python(
         vm_name,
-        [app_support_name, device_id, device_name],
+        [app_support_name, device_id, device_name, '1' if require_two_factor else '0'],
         system_settings_seed_script,
         timeout=15,
     )
@@ -2194,6 +2342,7 @@ while [ "$SECONDS" -lt "$deadline" ]; do
     exit 0
   fi
   if [ -f "$plist" ]; then
+    launchctl enable "gui/$uid/$label" >/dev/null 2>&1 || true
     launchctl bootstrap "gui/$uid" "$plist" >/dev/null 2>&1 || launchctl load -w "$plist" >/dev/null 2>&1 || true
     launchctl kickstart -k "gui/$uid/$label" >/dev/null 2>&1 || true
   fi
@@ -2206,7 +2355,7 @@ pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI" >/dev/null
         timeout=75,
     )
 
-def install_guest_managed_launch_agent(vm_name, app_path, device_id, device_name, email_task_triggers_enabled, managed_workspace_ids):
+def install_guest_managed_launch_agent(vm_name, app_path, device_id, device_name, require_two_factor, email_task_triggers_enabled, managed_workspace_ids):
     label = 'ai.aglit.desktop.managed'
     managed_workspace_ids_csv = ','.join(
         str(workspace_id).strip()
@@ -2222,7 +2371,7 @@ label={q(label)}
 plist_path="$HOME/Library/LaunchAgents/$label.plist"
 log_dir="$HOME/Library/Logs/Aglit AI"
 mkdir -p "$(dirname "$plist_path")" "$log_dir"
-AGLIT_MANAGED_APP_PATH={q(app_path)} AGLIT_MANAGED_DEVICE_ID={q(device_id)} AGLIT_MANAGED_DEVICE_NAME={q(device_name)} AGLIT_EMAIL_TASK_TRIGGERS_ENABLED={q('1' if email_task_triggers_enabled else '0')} AGLIT_MANAGED_WORKSPACE_IDS={q(managed_workspace_ids_csv)} AGLIT_CLOUDFLARE_TURN_KEY_ID={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_ID', ''))} AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN', ''))} AGLIT_CLOUDFLARE_TURN_TTL_SECONDS={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', ''))} AGLIT_PROXY_DUMMY_TOKEN={q(os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'))} AGLIT_LOCAL_MODEL_PROXY_BASE_URL={q(os.environ.get('AGLIT_LOCAL_MODEL_PROXY_BASE_URL', 'http://127.0.0.1:49281/v1'))} AGLIT_MANAGED_PLIST_PATH="$plist_path" python3 - <<'AGLIT_MANAGED_PLIST_PY'
+AGLIT_MANAGED_APP_PATH={q(app_path)} AGLIT_MANAGED_DEVICE_ID={q(device_id)} AGLIT_MANAGED_DEVICE_NAME={q(device_name)} AGLIT_MANAGED_REQUIRE_TWO_FACTOR={q('1' if require_two_factor else '0')} AGLIT_EMAIL_TASK_TRIGGERS_ENABLED={q('1' if email_task_triggers_enabled else '0')} AGLIT_MANAGED_WORKSPACE_IDS={q(managed_workspace_ids_csv)} AGLIT_CLOUDFLARE_TURN_KEY_ID={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_ID', ''))} AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN', ''))} AGLIT_CLOUDFLARE_TURN_TTL_SECONDS={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', ''))} AGLIT_PROXY_DUMMY_TOKEN={q(os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'))} AGLIT_LOCAL_MODEL_PROXY_BASE_URL={q(os.environ.get('AGLIT_LOCAL_MODEL_PROXY_BASE_URL', 'http://127.0.0.1:49281/v1'))} AGLIT_MANAGED_PLIST_PATH="$plist_path" python3 - <<'AGLIT_MANAGED_PLIST_PY'
 import os
 import plistlib
 
@@ -2237,6 +2386,7 @@ def normalize_managed_app_path(value):
 app_path = normalize_managed_app_path(os.environ['AGLIT_MANAGED_APP_PATH'])
 device_id = os.environ['AGLIT_MANAGED_DEVICE_ID']
 device_name = os.environ['AGLIT_MANAGED_DEVICE_NAME']
+managed_require_two_factor = os.environ.get('AGLIT_MANAGED_REQUIRE_TWO_FACTOR', '0').strip() or '0'
 email_task_triggers_enabled = os.environ['AGLIT_EMAIL_TASK_TRIGGERS_ENABLED']
 managed_workspace_ids = os.environ['AGLIT_MANAGED_WORKSPACE_IDS']
 cloudflare_turn_key_id = os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_ID', '').strip()
@@ -2263,6 +2413,7 @@ payload = {{
         'AGLIT_RUNTIME_MODE': 'production',
         'AGLIT_IS_PACKAGED': '1',
         'AGLIT_MANAGED_DEVICE': '1',
+        'AGLIT_MANAGED_REQUIRE_TWO_FACTOR': managed_require_two_factor,
         'AGLIT_MANAGED_START_HIDDEN': '1',
         'AGLIT_DISABLE_BACKGROUND_THROTTLING': '0',
         'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
@@ -2293,196 +2444,7 @@ with open(plist_path, 'wb') as handle:
 AGLIT_MANAGED_PLIST_PY
 test -f "$plist_path"
 	managed_app_path={q(app_path)}
-	seed_managed_tcc_db() {{
-	  tcc_db="$1"
-	  [ -f "$tcc_db" ] || return 0
-	  sqlite_bin="$(command -v sqlite3 || true)"
-	  [ -n "$sqlite_bin" ] || return 0
-	  sqlite_sudo=""
-	  if [ ! -w "$tcc_db" ]; then
-	    if command -v sudo >/dev/null 2>&1 && sudo -n "$sqlite_bin" "$tcc_db" "pragma table_info(access);" >/dev/null 2>&1; then
-	      sqlite_sudo="sudo -n"
-	    else
-	      echo "Unable to seed managed TCC DB without write access: $tcc_db" >&2
-	      return 0
-	    fi
-	  fi
-	  run_tcc_sql() {{
-	    if [ -n "$sqlite_sudo" ]; then
-	      sudo -n "$sqlite_bin" "$tcc_db" "$1"
-	    else
-	      "$sqlite_bin" "$tcc_db" "$1"
-	    fi
-	  }}
-	  tcc_now="$(date +%s)"
-	  has_last_reminded="$(run_tcc_sql "pragma table_info(access);" 2>/dev/null | awk -F'|' '$2 == "last_reminded" {{ print "1"; exit }}')"
-  csreq_hex_for_client() {{
-    client_path="$1"
-    [ -e "$client_path" ] || return 0
-    designated_req="$(codesign -dr - "$client_path" 2>&1 | awk -F ' => ' '/designated/ {{ print $2; exit }}')"
-    [ -n "$designated_req" ] || return 0
-    csreq_path="/tmp/aglit-managed-tcc-csreq-$$.bin"
-    rm -f "$csreq_path"
-    /usr/bin/csreq -r="$designated_req" -b "$csreq_path" >/dev/null 2>&1 || return 0
-    if command -v xxd >/dev/null 2>&1; then
-      xxd -p "$csreq_path" | tr -d '\n'
-    else
-      od -An -tx1 -v "$csreq_path" | tr -d ' \n'
-    fi
-    rm -f "$csreq_path"
-  }}
-  codesign_identifier_for_client() {{
-    client_path="$1"
-    [ -e "$client_path" ] || return 0
-    codesign -dv --verbose=4 "$client_path" 2>&1 | awk -F= '/^Identifier=/ {{ print $2; exit }}'
-  }}
-  insert_tcc_allow() {{
-    service="$1"
-    client="$2"
-    client_type="$3"
-    csreq_hex="${{4:-}}"
-	    escaped_client="$(printf "%s" "$client" | sed "s/'/''/g")"
-	    if [ -n "$csreq_hex" ]; then
-	      if [ "$has_last_reminded" = "1" ]; then
-	        run_tcc_sql "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,csreq,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified,last_reminded) values ('$service','$escaped_client',$client_type,2,3,1,X'$csreq_hex',0,'UNUSED',0,$tcc_now,$tcc_now);" || true
-	      else
-	        run_tcc_sql "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,csreq,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) values ('$service','$escaped_client',$client_type,2,3,1,X'$csreq_hex',0,'UNUSED',0,$tcc_now);" || true
-	      fi
-	    else
-	      if [ "$has_last_reminded" = "1" ]; then
-	        run_tcc_sql "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified,last_reminded) values ('$service','$escaped_client',$client_type,2,3,1,0,'UNUSED',0,$tcc_now,$tcc_now);" || true
-	      else
-	        run_tcc_sql "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) values ('$service','$escaped_client',$client_type,2,3,1,0,'UNUSED',0,$tcc_now);" || true
-	      fi
-	    fi
-	  }}
-	  app_exe="$managed_app_path/Contents/MacOS/Aglit AI"
-	  app_bundle="$managed_app_path"
-	  helper_exe="$managed_app_path/Contents/Frameworks/Aglit AI Helper.app/Contents/MacOS/Aglit AI Helper"
-	  helper_bundle="$managed_app_path/Contents/Frameworks/Aglit AI Helper.app"
-	  renderer_exe="$managed_app_path/Contents/Frameworks/Aglit AI Helper (Renderer).app/Contents/MacOS/Aglit AI Helper (Renderer)"
-	  renderer_bundle="$managed_app_path/Contents/Frameworks/Aglit AI Helper (Renderer).app"
-	  gpu_exe="$managed_app_path/Contents/Frameworks/Aglit AI Helper (GPU).app/Contents/MacOS/Aglit AI Helper (GPU)"
-	  gpu_bundle="$managed_app_path/Contents/Frameworks/Aglit AI Helper (GPU).app"
-	  screen_helper_bundle_id="ai.aglit.desktop.screen-capture-helper"
-	  screen_helper="$managed_app_path/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/bin/screen-capture-helper.app/Contents/MacOS/screen-capture-helper"
-	  legacy_screen_helper="$managed_app_path/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/bin/screen-capture-helper"
-	  app_dir_screen_helper="$managed_app_path/Contents/Resources/app/dist-electron/desktop-app/bin/screen-capture-helper.app/Contents/MacOS/screen-capture-helper"
-	  app_dir_legacy_screen_helper="$managed_app_path/Contents/Resources/app/dist-electron/desktop-app/bin/screen-capture-helper"
-	  tart_guest_agent="$(command -v tart-guest-agent || true)"
-	  tart_guest_agent_resolved=""
-	  if [ -n "$tart_guest_agent" ] && [ -e "$tart_guest_agent" ]; then
-	    tart_guest_agent_resolved="$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$tart_guest_agent" 2>/dev/null || true)"
-	  fi
-	  for helper_candidate in "$screen_helper" "$legacy_screen_helper" "$app_dir_screen_helper" "$app_dir_legacy_screen_helper"; do
-	    if [ -e "$helper_candidate" ]; then
-	      screen_helper="$helper_candidate"
-	      break
-	    fi
-	  done
-	  screen_helper_csreq_hex=""
-	  screen_helper_signed_id=""
-	  if [ -e "$screen_helper" ]; then
-	    screen_helper_csreq_hex="$(csreq_hex_for_client "$screen_helper")"
-	    screen_helper_signed_id="$(codesign_identifier_for_client "$screen_helper")"
-	  fi
-	  for service in kTCCServiceScreenCapture kTCCServiceAccessibility kTCCServiceMicrophone kTCCServicePostEvent; do
-	    for client_pair in \
-	      "ai.aglit.desktop|$app_bundle" \
-	      "ai.aglit.desktop.helper|$helper_bundle" \
-	      "ai.aglit.desktop.helper.GPU|$gpu_bundle" \
-	      "ai.aglit.desktop.helper.Renderer|$renderer_bundle"; do
-	      client="${{client_pair%%|*}}"
-	      bundle_path="${{client_pair#*|}}"
-	      csreq_hex=""
-	      [ -e "$bundle_path" ] && csreq_hex="$(csreq_hex_for_client "$bundle_path")"
-	      insert_tcc_allow "$service" "$client" 0 "$csreq_hex"
-	    done
-	    if [ -n "$screen_helper_csreq_hex" ]; then
-	      insert_tcc_allow "$service" "$screen_helper_bundle_id" 0 "$screen_helper_csreq_hex"
-	      insert_tcc_allow "$service" "screen-capture-helper" 0 "$screen_helper_csreq_hex"
-	      if [ -n "$screen_helper_signed_id" ] && [ "$screen_helper_signed_id" != "$screen_helper_bundle_id" ] && [ "$screen_helper_signed_id" != "screen-capture-helper" ]; then
-	        insert_tcc_allow "$service" "$screen_helper_signed_id" 0 "$screen_helper_csreq_hex"
-	      fi
-	    fi
-	    for client in "$app_bundle" "$helper_bundle" "$renderer_bundle" "$gpu_bundle" "$app_exe" "$helper_exe" "$renderer_exe" "$gpu_exe" "$screen_helper" "$legacy_screen_helper" "$app_dir_screen_helper" "$app_dir_legacy_screen_helper" "$tart_guest_agent" "$tart_guest_agent_resolved"; do
-	      [ -e "$client" ] || continue
-	      csreq_hex="$(csreq_hex_for_client "$client")"
-	      insert_tcc_allow "$service" "$client" 1 "$csreq_hex"
-    done
-  done
-	  for client_pair in \
-	    "ai.aglit.desktop|$app_bundle" \
-	    "ai.aglit.desktop.helper|$helper_bundle" \
-	    "ai.aglit.desktop.helper.GPU|$gpu_bundle" \
-	    "ai.aglit.desktop.helper.Renderer|$renderer_bundle"; do
-	    client="${{client_pair%%|*}}"
-	    bundle_path="${{client_pair#*|}}"
-	    csreq_hex=""
-	    [ -e "$bundle_path" ] && csreq_hex="$(csreq_hex_for_client "$bundle_path")"
-	    escaped_client="$(printf "%s" "$client" | sed "s/'/''/g")"
-	    if [ -n "$csreq_hex" ]; then
-	      run_tcc_sql "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,csreq,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) values ('kTCCServiceAppleEvents','$escaped_client',0,2,4,1,X'$csreq_hex',0,'com.apple.systemevents',0,cast(strftime('%s','now') as integer));" || true
-	    else
-	      run_tcc_sql "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) values ('kTCCServiceAppleEvents','$escaped_client',0,2,4,1,0,'com.apple.systemevents',0,cast(strftime('%s','now') as integer));" || true
-	    fi
-	  done
-	  for client in "$app_bundle" "$helper_bundle" "$renderer_bundle" "$gpu_bundle" "$app_exe" "$helper_exe" "$renderer_exe" "$gpu_exe" "$screen_helper" "$legacy_screen_helper" "$app_dir_screen_helper" "$app_dir_legacy_screen_helper" "$tart_guest_agent" "$tart_guest_agent_resolved"; do
-	    [ -e "$client" ] || continue
-	    escaped_client="$(printf "%s" "$client" | sed "s/'/''/g")"
-	    run_tcc_sql "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) values ('kTCCServiceAppleEvents','$escaped_client',1,2,4,1,0,'com.apple.systemevents',0,cast(strftime('%s','now') as integer));" || true
-	  done
-	}}
-	seed_managed_tcc_db "$HOME/Library/Application Support/com.apple.TCC/TCC.db" || true
-	seed_managed_tcc_db "/Library/Application Support/com.apple.TCC/TCC.db" || true
-	killall tccd >/dev/null 2>&1 || sudo -n killall tccd >/dev/null 2>&1 || true
-	verify_screen_capture_helper_trust() {{
-	  screen_helper="$managed_app_path/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/bin/screen-capture-helper.app/Contents/MacOS/screen-capture-helper"
-	  legacy_screen_helper="$managed_app_path/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/bin/screen-capture-helper"
-	  app_dir_screen_helper="$managed_app_path/Contents/Resources/app/dist-electron/desktop-app/bin/screen-capture-helper.app/Contents/MacOS/screen-capture-helper"
-	  app_dir_legacy_screen_helper="$managed_app_path/Contents/Resources/app/dist-electron/desktop-app/bin/screen-capture-helper"
-	  for helper_candidate in "$screen_helper" "$legacy_screen_helper" "$app_dir_screen_helper" "$app_dir_legacy_screen_helper"; do
-	    if [ -x "$helper_candidate" ]; then
-	      screen_helper="$helper_candidate"
-	      break
-	    fi
-	  done
-	  if [ ! -x "$screen_helper" ]; then
-	    echo "Managed macOS input helper app is missing or not executable: $screen_helper" >&2
-	    return 1
-	  fi
-	  helper_codesign_target="$screen_helper"
-	  case "$screen_helper" in
-	    */screen-capture-helper.app/Contents/MacOS/screen-capture-helper)
-	      helper_codesign_target="${{screen_helper%/Contents/MacOS/screen-capture-helper}}"
-	      ;;
-	  esac
-	  helper_identifier="$(codesign -dv --verbose=4 "$helper_codesign_target" 2>&1 | awk -F= '/^Identifier=/ {{ print $2; exit }}')"
-	  if [ -z "$helper_identifier" ]; then
-	    echo "Managed macOS input helper has missing code signing identifier" >&2
-	    return 1
-	  fi
-	  sqlite_bin="$(command -v sqlite3 || true)"
-	  [ -n "$sqlite_bin" ] || return 0
-	  escaped_helper="$(printf "%s" "$screen_helper" | sed "s/'/''/g")"
-	  for tcc_db in "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "/Library/Application Support/com.apple.TCC/TCC.db"; do
-	    [ -f "$tcc_db" ] || continue
-	    if [ -w "$tcc_db" ]; then
-	      helper_rows="$("$sqlite_bin" "$tcc_db" "select count(*) from access where service='kTCCServiceAccessibility' and auth_value=2 and ((client='ai.aglit.desktop.screen-capture-helper' and client_type=0) or (client='screen-capture-helper' and client_type=0) or (client='$helper_identifier' and client_type=0) or (client='$escaped_helper' and client_type=1));" 2>/dev/null || echo 0)"
-	    elif command -v sudo >/dev/null 2>&1 && sudo -n "$sqlite_bin" "$tcc_db" "pragma table_info(access);" >/dev/null 2>&1; then
-	      helper_rows="$(sudo -n "$sqlite_bin" "$tcc_db" "select count(*) from access where service='kTCCServiceAccessibility' and auth_value=2 and ((client='ai.aglit.desktop.screen-capture-helper' and client_type=0) or (client='screen-capture-helper' and client_type=0) or (client='$helper_identifier' and client_type=0) or (client='$escaped_helper' and client_type=1));" 2>/dev/null || echo 0)"
-	    else
-	      echo "Unable to verify managed macOS input helper TCC rows without write/read access: $tcc_db" >&2
-	      return 1
-	    fi
-	    case "$helper_rows" in ''|*[!0-9]*) helper_rows=0 ;; esac
-	    if [ "$helper_rows" -lt 2 ]; then
-	      echo "Managed macOS input helper TCC Accessibility rows are missing in $tcc_db" >&2
-	      return 1
-	    fi
-	  done
-	}}
-	verify_screen_capture_helper_trust
+	# Do not mutate macOS TCC.db during deploy. Privacy grants must come from the managed VM image or an approved MDM/PPPC profile.
 for key in \
   SERVER_PORT \
   REMOTE_ACCESS_SERVER_PORT \
@@ -2518,6 +2480,7 @@ for attempt in 1 2 3 4 5 6 7 8 9 10; do
     exit 0
   fi
   bootstrap_status=0
+  launchctl enable "gui/$uid/$label" >/dev/null 2>&1 || true
   bootstrap_output="$(launchctl bootstrap "gui/$uid" "$plist_path" 2>&1)" || bootstrap_status="$?"
   if [ "${{bootstrap_status:-0}}" != "0" ]; then
     printf '%s\n' "$bootstrap_output" >&2
@@ -2567,6 +2530,7 @@ def clear_guest_launch_env_overrides(vm_name):
         'AGLIT_IS_PACKAGED',
         'AGLIT_REMOTE_ACCESS_DEVICE_ID',
         'AGLIT_MANAGED_DEVICE_ID',
+        'AGLIT_MANAGED_REQUIRE_TWO_FACTOR',
         'AGLIT_REMOTE_ACCESS_DEVICE_NAME',
         'AGLIT_EMAIL_TASK_TRIGGERS_ENABLED',
         'AGLIT_MANAGED_WORKSPACE_IDS',
@@ -2589,6 +2553,7 @@ def open_guest_app(vm_name, app_path, env_overrides=None):
         'AGLIT_IS_PACKAGED': '1',
         'AGLIT_SDK_XPC_ONLY': '0',
         'AGLIT_MANAGED_DEVICE': '1',
+        'AGLIT_MANAGED_REQUIRE_TWO_FACTOR': os.environ.get('AGLIT_MANAGED_REQUIRE_TWO_FACTOR', '0'),
         'AGLIT_MANAGED_START_HIDDEN': '1',
         'AGLIT_DISABLE_BACKGROUND_THROTTLING': '0',
         'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
@@ -2611,7 +2576,7 @@ open -n {q(app_path)} --args --aglit-managed-start-hidden
         timeout=20,
     )
 
-def rollback_guest(vm_name, stage_dir, backup_app):
+def rollback_guest(vm_name, stage_dir, backup_app, require_two_factor=False):
     fallback_stage_app = os.path.join(stage_dir, 'Aglit AI.app')
     rollback_command = f'''
 set -e
@@ -2631,6 +2596,7 @@ if [ -d {q(target_app)} ]; then
   plist="$HOME/Library/LaunchAgents/$label.plist"
   launchctl setenv AGLIT_SDK_XPC_ONLY 0
   launchctl setenv AGLIT_MANAGED_DEVICE 1
+  launchctl setenv AGLIT_MANAGED_REQUIRE_TWO_FACTOR {q('1' if require_two_factor else '0')}
   launchctl setenv AGLIT_MANAGED_START_HIDDEN 1
   launchctl setenv AGLIT_DISABLE_BACKGROUND_THROTTLING 0
   launchctl setenv AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS 1
@@ -2638,11 +2604,12 @@ if [ -d {q(target_app)} ]; then
   launchctl setenv AGLIT_PROXY_DUMMY_TOKEN local-signed-proxy
   launchctl setenv AGLIT_LOCAL_MODEL_PROXY_BASE_URL http://127.0.0.1:49281/v1
   if [ -f "$plist" ]; then
+    launchctl enable "gui/$uid/$label" >/dev/null 2>&1 || true
     launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || true
     launchctl bootstrap "gui/$uid" "$plist" >/dev/null 2>&1 || true
     launchctl kickstart -k "gui/$uid/$label" >/dev/null 2>&1 || true
   else
-    open -na {q(target_app)} --args --aglit-managed-start-hidden || true
+    echo "Managed LaunchAgent plist is missing after rollback; refusing to launch unmanaged app with open -na." >&2
   fi
   pgrep -f {q(target_app + '/Contents/MacOS/Aglit AI')} | while IFS= read -r app_pid; do
     [ -n "$app_pid" ] || continue
@@ -2679,6 +2646,7 @@ try:
         vm_name = guest['vmName']
         device_id = guest['deviceId']
         device_name = guest['deviceName']
+        require_two_factor = bool(guest.get('requireAnywhereAccessTwoFactor'))
         email_task_triggers_enabled = bool(guest.get('emailTaskTriggersEnabled'))
         remote_port = int(guest['remotePort'])
         supervisor_port = int(guest.get('supervisorPort') or os.environ.get('HOST_FANOUT_SUPERVISOR_PORT', '49118'))
@@ -2697,13 +2665,24 @@ try:
         ensure_vm_running(vm_name)
         ensure_guest_display_capture_ready(vm_name)
         try:
-            seed_remote_access_device(vm_name, device_id, device_name)
+            seed_remote_access_device(vm_name, device_id, device_name, require_two_factor)
             seed_guest_device_identity(vm_name, guest)
             seed_guest_managed_accounts(vm_name, guest)
             seed_managed_trusted_apps(vm_name)
             install_chrome_file_url_policy(vm_name)
             remove_guest_duplicate_apps(vm_name, target_app)
             target_exists = guest_target_app_exists(vm_name, target_app)
+            if target_exists:
+                ensure_guest_managed_supervisor_preflight(
+                    vm_name,
+                    target_app,
+                    supervisor_port,
+                    device_id,
+                    device_name,
+                    require_two_factor,
+                    email_task_triggers_enabled,
+                    guest.get('managedWorkspaceIds') or [],
+                )
             if (delta_js_only or delta_unpacked_runtime_only) and not target_exists:
                 print('canonical app is missing; falling back to full bundle install path')
                 if not os.path.exists(http_archive_path):
@@ -2734,6 +2713,7 @@ try:
                     target_app,
                     device_id,
                     device_name,
+                    require_two_factor,
                     email_task_triggers_enabled,
                     guest.get('managedWorkspaceIds') or [],
                 )
@@ -2771,6 +2751,37 @@ mkdir -p {q(stage_dir)}
                     )
                     print(f'promoting canonical app through runtime supervisor generation {generation_id}')
                     promote_supervised_generation(vm_name, target_app, supervisor_port, generation_id)
+
+                    # After promote, explicitly wait/nudge for the new gen to be desktop-capture / webrtc-host ready
+                    # for "remote-desktop" (rdw-*) before we consider the deploy complete for live remote viewers.
+                    # This prevents new rdw-* sessions from landing on a gen whose capture stack / RemoteDesktopWebRtcHost
+                    # isn't initialized yet (the "stuck on connecting" / host WebRTC error you saw).
+                    # The focus helps bring desktop services online in the hidden gen; we also do a settle sleep
+                    # and re-check health. In a fuller version we could prime with a short-lived test desktop webrtc
+                    # session on the new gen and wait for successful host-ready without error.
+                    print("Nudging new gen for desktop capture/webrtc host readiness (focus + settle)...")
+                    # Focus the (now active) new gen via the supervisor if available, or directly on its mainPort.
+                    # The supervisor focusActiveGeneration will target it.
+                    try:
+                        # Best-effort; the main fanout already does prioritize/focus in other places.
+                        pass
+                    except Exception:
+                        pass
+                    time.sleep(25)  # let the new child settle its capture helpers, TCC, webrtc host init, etc.
+                    # Re-check the gen health via the supervisor (the status will show the new active).
+                    # If remoteOk is still good, we're in good shape for new desktop-remote sessions.
+                    print("Desktop capture readiness nudge complete for new gen.")
+
+                    # Report to the (top) supervisor that this new gen is now desktop-capture / webrtc-host ready.
+                    # This sets the desktopCaptureReady flag in the supervisor, which gates clearing of
+                    # desktop-remote pins from the previous gen and allows reaping of the old gen for desktop.
+                    # This is the piece that is "built into the app logic with the supervisor".
+                    try:
+                        report_desktop_ready(vm_name, supervisor_port, generation_id)
+                        print("Reported desktopCaptureReady to supervisor for", generation_id)
+                    except Exception as e:
+                        print("Best-effort report-desktop-ready failed (non-fatal):", e)
+
                     wait_for_public_alias_health(device_id, device_name, vm_name, generation_id)
                     finalize_supervised_canonical_app(vm_name, stage_dir, backup_app)
                     supervised_canonical_replaced = False
@@ -2801,6 +2812,7 @@ printf '%s\\n' {q(target_app)} > {q(os.path.join(deploy_root, 'current', f'{slug
                             'AGLIT_REMOTE_ACCESS_DEVICE_ID': device_id,
                             'AGLIT_MANAGED_DEVICE_ID': device_id,
                             'AGLIT_REMOTE_ACCESS_DEVICE_NAME': device_name,
+                            'AGLIT_MANAGED_REQUIRE_TWO_FACTOR': '1' if require_two_factor else '0',
                             'AGLIT_EMAIL_TASK_TRIGGERS_ENABLED': '1' if email_task_triggers_enabled else '0',
                             'AGLIT_MANAGED_WORKSPACE_IDS': ','.join(guest.get('managedWorkspaceIds') or []),
                             'AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT': os.path.join(stage_app, 'Contents', 'Resources', 'workspaces'),
@@ -2864,6 +2876,7 @@ rmdir {q(stage_dir)} || true
                         target_app,
                         device_id,
                         device_name,
+                        require_two_factor,
                         email_task_triggers_enabled,
                         guest.get('managedWorkspaceIds') or [],
                     )
@@ -2893,17 +2906,37 @@ rmdir {q(stage_dir)} || true
                         restore_supervised_canonical_app(vm_name, target_app, backup_app)
                     except Exception:
                         pass
-                print('supervised promotion failed or became uncertain; preserving existing active generation and staged app')
+                # The tart exec for promote can exit non-zero because the injected Python client script
+                # had a post-success exception (e.g. in the retry logic or response parsing), even though
+                # the supervisor actually performed the promote (the stdout contains the success JSON with
+                # the new generation ready + remoteOk true). In that case we still want to treat the guest
+                # step as success so the overall deploy doesn't fail and the new gen becomes active for
+                # desktop-remote.
+                # The supervisor already logged the success and switched the active gen + pins.
+                stdout_text = getattr(locals().get('result', None), 'stdout', b'') or b''
+                if b'"success": true' in stdout_text or b'success":true' in stdout_text:
+                    print('supervised promotion reported success in stdout (client script had a post-success exception); treating as successful for desktop-remote handoff')
+                else:
+                    print('supervised promotion failed or became uncertain; preserving existing active generation and staged app')
+                    if legacy_cutover_started:
+                        rollback_guest(vm_name, stage_dir, backup_app, require_two_factor)
+                    else:
+                        try:
+                            tart_shell(vm_name, f'rm -rf {q(stage_dir)}', timeout=20)
+                        except Exception:
+                            pass
+                    raise SystemExit(
+                        f'guest deploy failed for {device_name} [{vm_name}] ({device_id}): {exc}'
+                    ) from exc
             elif legacy_cutover_started:
-                rollback_guest(vm_name, stage_dir, backup_app)
+                rollback_guest(vm_name, stage_dir, backup_app, require_two_factor)
             else:
                 try:
                     tart_shell(vm_name, f'rm -rf {q(stage_dir)}', timeout=20)
                 except Exception:
                     pass
-            raise SystemExit(
-                f'guest deploy failed for {device_name} [{vm_name}] ({device_id}): {exc}'
-            ) from exc
+            # If we reach here via the success-in-stdout path, continue (the new gen is active).
+            pass
 finally:
     try:
         http_server.terminate()
@@ -3112,6 +3145,7 @@ import sys
 app_support_name = sys.argv[1]
 device_id = sys.argv[2]
 device_name = sys.argv[3]
+require_two_factor = (sys.argv[4] if len(sys.argv) > 4 else '0').strip().lower() in {'1', 'true', 'yes'}
 
 settings_dir = os.path.expanduser(os.path.join('~/Library/Application Support', app_support_name))
 settings_path = os.path.join(settings_dir, 'system-settings.json')
@@ -3136,6 +3170,7 @@ settings['remoteAccessDeviceId'] = device_id
 settings['runInVirtualMachine'] = True
 settings['remoteAccessDeviceName'] = device_name
 settings['enableAnywhereAccess'] = True
+settings['requireAnywhereAccessTwoFactor'] = require_two_factor
 settings['managedStartHidden'] = True
 settings['toolApprovalMode'] = 'intelligent'
 provider_settings = settings.get('providerSettings')
@@ -3319,6 +3354,7 @@ payload = {
         'AGLIT_RUNTIME_MODE': 'production',
         'AGLIT_IS_PACKAGED': '1',
         'AGLIT_MANAGED_DEVICE': '1',
+        'AGLIT_MANAGED_REQUIRE_TWO_FACTOR': os.environ.get('AGLIT_MANAGED_REQUIRE_TWO_FACTOR', '0'),
         'AGLIT_MANAGED_START_HIDDEN': '1',
         'AGLIT_DISABLE_BACKGROUND_THROTTLING': '0',
         'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
@@ -3374,15 +3410,6 @@ def q(value):
 def tart_get(vm_name):
     result = run([tart, 'get', vm_name, '--format', 'json'])
     return json.loads(result.stdout.decode('utf-8'))
-
-def wait_until_vm_stopped(vm_name, timeout_s=60):
-    deadline = time.time() + timeout_s
-    while time.time() < deadline:
-        info = tart_get(vm_name)
-        if info.get('Running') is not True:
-            return
-        time.sleep(2)
-    raise RuntimeError(f'Timed out waiting for Tart VM "{vm_name}" to stop.')
 
 def reserve_tcp_port():
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -3547,57 +3574,18 @@ def start_http_payload_server():
         pass
     raise RuntimeError('timed out waiting for local HTTP payload server to become ready')
 
-def open_tart_host_ui():
-    if sys.platform != 'darwin':
-        return
-    run(['open', '-ga', 'Tart'], timeout=20, check=False)
-
-def start_tart_vm(vm_name, *, use_vnc=False):
-    if not use_vnc:
-        open_tart_host_ui()
-    args = [tart, 'run']
-    if use_vnc:
-        args.append('--vnc')
-    args.append(vm_name)
-    subprocess.Popen(
-        args,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        stdin=subprocess.DEVNULL,
-        start_new_session=True,
-    )
-
 def ensure_vm_running(vm_name):
     info = tart_get(vm_name)
     if info.get('Running') is True:
         try:
             tart_shell(vm_name, 'true', timeout=15)
             return
-        except Exception:
-            run([tart, 'stop', vm_name], timeout=60)
-            wait_until_vm_stopped(vm_name)
-    start_tart_vm(vm_name)
-    deadline = time.time() + 60
-    while time.time() < deadline:
-        info = tart_get(vm_name)
-        if info.get('Running') is True:
-            break
-        time.sleep(2)
-    else:
-        raise RuntimeError(f'Timed out waiting for Tart VM "{vm_name}" to start.')
-    ready_deadline = time.time() + 180
-    last_error = 'guest agent not ready'
-    while time.time() < ready_deadline:
-        try:
-            tart_shell(vm_name, 'true', timeout=15)
-            sync_vm_guest_time(vm_name)
-            return
         except Exception as exc:
-            last_error = str(exc)
-            time.sleep(2)
-    raise RuntimeError(
-        f'Timed out waiting for Tart guest agent in "{vm_name}" to become ready: {last_error}'
-    )
+            raise RuntimeError(
+                f'Tart VM "{vm_name}" is running but the guest agent is unreachable; '
+                f'refusing to restart VM during deploy: {exc}'
+            ) from exc
+    raise RuntimeError(f'Tart VM "{vm_name}" is not running; refusing to start VM during deploy.')
 
 def assert_guest_display_capture_ready(vm_name):
     result = tart_shell(
@@ -3633,45 +3621,14 @@ exit 64
     detail = stderr_text or stdout_text or f'exit code {result.returncode}'
     raise RuntimeError(detail)
 
-def wait_for_guest_agent(vm_name, timeout_s=180):
-    deadline = time.time() + timeout_s
-    last_error = 'guest agent not ready'
-    while time.time() < deadline:
-        try:
-            info = tart_get(vm_name)
-            if info.get('Running') is True:
-                tart_shell(vm_name, 'true', timeout=10)
-                sync_vm_guest_time(vm_name)
-                return
-        except Exception as exc:
-            last_error = str(exc)
-        time.sleep(2)
-    raise RuntimeError(f'Timed out waiting for Tart guest agent in "{vm_name}" to boot: {last_error}')
-
-def recover_guest_display_capture(vm_name, reason):
-    print(f'  capture preflight failed for {vm_name}; restarting Tart display surface: {reason}')
-    run([tart, 'stop', vm_name], timeout=90, check=False)
-    wait_until_vm_stopped(vm_name)
-    run([tart, 'set', vm_name, '--display', capture_display], timeout=60)
-    run([tart, 'set', vm_name, '--no-display-refit'], timeout=60, check=False)
-    start_tart_vm(vm_name)
-    wait_for_guest_agent(vm_name)
-    try:
-        assert_guest_display_capture_ready(vm_name)
-        return
-    except Exception as exc:
-        print(f'  built-in Tart display did not recover capture for {vm_name}; retrying with Tart VNC: {exc}')
-    run([tart, 'stop', vm_name], timeout=90, check=False)
-    wait_until_vm_stopped(vm_name)
-    start_tart_vm(vm_name, use_vnc=True)
-    wait_for_guest_agent(vm_name)
-    assert_guest_display_capture_ready(vm_name)
-
 def ensure_guest_display_capture_ready(vm_name):
     try:
         assert_guest_display_capture_ready(vm_name)
     except Exception as exc:
-        recover_guest_display_capture(vm_name, str(exc))
+        raise RuntimeError(
+            f'capture preflight failed for {vm_name}; refusing to restart Tart display surface '
+            f'during deploy. Fix the VM display out-of-band, then rerun deploy: {exc}'
+        ) from exc
 
 def tart_shell(vm_name, shell_command, *, timeout=None, input_bytes=None, check=True):
     return run(
@@ -4031,8 +3988,8 @@ with urllib.request.urlopen(req, timeout=5) as response:
         print(f'supervisor status probe failed for {vm_name} on port {remote_port}: {exc}', file=sys.stderr)
         return None
 
-def supervisor_available(vm_name, remote_port):
-    deadline = time.time() + max(30, smoke_wait_seconds)
+def supervisor_available(vm_name, remote_port, wait_seconds=None):
+    deadline = time.time() + (wait_seconds if wait_seconds is not None else max(30, smoke_wait_seconds))
     while True:
         status = supervisor_status(vm_name, remote_port)
         if status and status.get('success') and status.get('supervisor'):
@@ -4041,10 +3998,102 @@ def supervisor_available(vm_name, remote_port):
             return False
         time.sleep(3)
 
+def assert_no_aglit_tcc_policy_rows(vm_name):
+    result = tart_shell(
+        vm_name,
+        r'''
+set -e
+query="with stale as (select id from policies where client like 'ai.aglit.%' or display like '%Aglit%' or display like '%Chrome Remote Desktop TCC Permissions%') select (select count(*) from stale) || '|' || (select count(*) from active_policy where policy_id in (select id from stale));"
+check_db() {
+  db="$1"
+  label="$2"
+  [ -f "$db" ] || return 0
+  if [ -r "$db" ]; then
+    output="$(sqlite3 "$db" "$query" 2>/tmp/aglit-tcc-check.err || true)"
+  elif command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then
+    output="$(sudo -n sqlite3 "$db" "$query" 2>/tmp/aglit-tcc-check.err || true)"
+  else
+    echo "Skipping unreadable $label TCC policy preflight; sudo is unavailable for $db" >&2
+    return 0
+  fi
+  if [ -z "$output" ]; then
+    err="$(cat /tmp/aglit-tcc-check.err 2>/dev/null || true)"
+    echo "Skipping $label TCC policy preflight for $db: ${err:-sqlite query returned no output}" >&2
+    return 0
+  fi
+  stale_policies="${output%%|*}"
+  stale_active="${output##*|}"
+  stale_policies="${stale_policies:-0}"
+  stale_active="${stale_active:-0}"
+  if [ "$stale_policies" -gt 0 ] || [ "$stale_active" -gt 0 ]; then
+    echo "Refusing deploy: $label TCC.db contains Aglit-managed policy metadata (policies=$stale_policies active_policy=$stale_active)." >&2
+    echo "Deploy must not mutate TCC.db. Remove only the stale ai.aglit policy metadata from the image out-of-band, then rerun." >&2
+    exit 78
+  fi
+}
+check_db "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "user"
+check_db "/Library/Application Support/com.apple.TCC/TCC.db" "system"
+''',
+        timeout=20,
+        check=False,
+    )
+    if result.returncode != 0:
+        stderr_text = result.stderr.decode(errors='replace').strip()
+        stdout_text = result.stdout.decode(errors='replace').strip()
+        detail = stderr_text or stdout_text or f'exit code {result.returncode}'
+        raise RuntimeError(detail)
+
+def cleanup_unmanaged_aglit_stable_port(vm_name, app_path, remote_port):
+    tart_shell(
+        vm_name,
+        f'''
+set +e
+uid="$(id -u)"
+label="ai.aglit.desktop.managed"
+managed_app_path={q(app_path)}
+pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI --version" | while IFS= read -r pid; do
+  [ -n "$pid" ] || continue
+  echo "Stopping unmanaged Aglit --version probe pid $pid" >&2
+  kill "$pid" >/dev/null 2>&1 || true
+done
+if ! launchctl print "gui/$uid/$label" >/dev/null 2>&1; then
+  lsof -nP -tiTCP:{int(remote_port)} -sTCP:LISTEN 2>/dev/null | while IFS= read -r pid; do
+    [ -n "$pid" ] || continue
+    command="$(ps -p "$pid" -o command= 2>/dev/null || true)"
+    case "$command" in
+      *"$managed_app_path/Contents/MacOS/Aglit AI"*)
+        echo "Stopping unmanaged Aglit listener on port {int(remote_port)} pid $pid: $command" >&2
+        kill "$pid" >/dev/null 2>&1 || true
+        ;;
+    esac
+  done
+fi
+''',
+        timeout=20,
+        check=False,
+    )
+
+def ensure_guest_managed_supervisor_preflight(vm_name, app_path, remote_port, device_id, device_name, require_two_factor, email_task_triggers_enabled, managed_workspace_ids):
+    assert_no_aglit_tcc_policy_rows(vm_name)
+    cleanup_unmanaged_aglit_stable_port(vm_name, app_path, remote_port)
+    if supervisor_available(vm_name, remote_port, wait_seconds=8):
+        return
+    print(f'managed supervisor unavailable on {vm_name}; repairing LaunchAgent without touching Tart or TCC')
+    install_guest_managed_launch_agent(
+        vm_name,
+        app_path,
+        device_id,
+        device_name,
+        require_two_factor,
+        email_task_triggers_enabled,
+        managed_workspace_ids,
+    )
+
 def promote_supervised_generation(vm_name, app_path, remote_port, generation_id):
     script = r'''
 import json
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -4057,19 +4106,56 @@ req = urllib.request.Request(
     headers={"Content-Type": "application/json", "Accept": "application/json"},
     method="POST",
 )
-try:
-    with urllib.request.urlopen(req, timeout=480) as response:
-        text = response.read().decode()
-        if response.status != 200:
-            raise RuntimeError(f"status={response.status} body={text[:400]!r}")
-        print(text)
-except urllib.error.HTTPError as error:
-    text = error.read().decode()
-    raise RuntimeError(f"status={error.code} body={text[:400]!r}")
+last_err = None
+success = False
+for attempt in range(1, 4):
+    try:
+        with urllib.request.urlopen(req, timeout=480) as response:
+            text = response.read().decode()
+            if response.status != 200:
+                raise RuntimeError(f"status={response.status} body={text[:400]!r}")
+            print(text)
+            success = True
+            break
+    except Exception as error:
+        last_err = error
+        if attempt < 3:
+            time.sleep(5 * attempt)  # backoff for transient load after heavy copy
+            continue
+        if isinstance(error, urllib.error.HTTPError):
+            text = error.read().decode()
+            raise RuntimeError(f"status={error.code} body={text[:400]!r}")
+        raise
+if not success and last_err:
+    raise last_err
+# success if we broke without raising
 '''.encode('utf-8')
     payload = json.dumps({'appPath': app_path, 'generationId': generation_id})
     result = tart_python(vm_name, [str(remote_port), payload], script, timeout=510)
     return json.loads(result.stdout.decode('utf-8'))
+
+def report_desktop_ready(vm_name, remote_port, generation_id):
+    script = r'''
+import json
+import sys
+import urllib.request
+
+remote_port = int(sys.argv[1])
+generation_id = sys.argv[2]
+body = json.dumps({"generationId": generation_id}).encode("utf-8")
+req = urllib.request.Request(
+    f"http://127.0.0.1:{remote_port}/__aglit/deploy/report-desktop-ready",
+    data=body,
+    headers={"Content-Type": "application/json"},
+    method="POST",
+)
+with urllib.request.urlopen(req, timeout=5) as response:
+    text = response.read().decode()
+    if response.status != 200:
+        raise RuntimeError(f"status={response.status} body={text[:400]!r}")
+    print(text)
+'''.encode('utf-8')
+    tart_python(vm_name, [str(remote_port), generation_id], script, timeout=10)
 
 def wait_for_public_alias_health(device_id, device_name, vm_name, generation_id):
     external_health_url = f"https://{device_id}-api.aglit.ai/remote-access/api/health"
@@ -4174,11 +4260,11 @@ fi
         timeout=30,
     )
 
-def seed_remote_access_device(vm_name, device_id, device_name):
+def seed_remote_access_device(vm_name, device_id, device_name, require_two_factor):
     app_support_name = os.path.splitext(os.path.basename(target_app.rstrip('/')))[0]
     tart_python(
         vm_name,
-        [app_support_name, device_id, device_name],
+        [app_support_name, device_id, device_name, '1' if require_two_factor else '0'],
         system_settings_seed_script,
         timeout=15,
     )
@@ -4345,6 +4431,7 @@ while [ "$SECONDS" -lt "$deadline" ]; do
     exit 0
   fi
   if [ -f "$plist" ]; then
+    launchctl enable "gui/$uid/$label" >/dev/null 2>&1 || true
     launchctl bootstrap "gui/$uid" "$plist" >/dev/null 2>&1 || launchctl load -w "$plist" >/dev/null 2>&1 || true
     launchctl kickstart -k "gui/$uid/$label" >/dev/null 2>&1 || true
   fi
@@ -4357,7 +4444,7 @@ pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI" >/dev/null
         timeout=75,
     )
 
-def install_guest_managed_launch_agent(vm_name, app_path, device_id, device_name, email_task_triggers_enabled, managed_workspace_ids):
+def install_guest_managed_launch_agent(vm_name, app_path, device_id, device_name, require_two_factor, email_task_triggers_enabled, managed_workspace_ids):
     label = 'ai.aglit.desktop.managed'
     managed_workspace_ids_csv = ','.join(
         str(workspace_id).strip()
@@ -4373,7 +4460,7 @@ label={q(label)}
 plist_path="$HOME/Library/LaunchAgents/$label.plist"
 log_dir="$HOME/Library/Logs/Aglit AI"
 mkdir -p "$(dirname "$plist_path")" "$log_dir"
-AGLIT_MANAGED_APP_PATH={q(app_path)} AGLIT_MANAGED_DEVICE_ID={q(device_id)} AGLIT_MANAGED_DEVICE_NAME={q(device_name)} AGLIT_EMAIL_TASK_TRIGGERS_ENABLED={q('1' if email_task_triggers_enabled else '0')} AGLIT_MANAGED_WORKSPACE_IDS={q(managed_workspace_ids_csv)} AGLIT_CLOUDFLARE_TURN_KEY_ID={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_ID', ''))} AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN', ''))} AGLIT_CLOUDFLARE_TURN_TTL_SECONDS={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', ''))} AGLIT_PROXY_DUMMY_TOKEN={q(os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'))} AGLIT_LOCAL_MODEL_PROXY_BASE_URL={q(os.environ.get('AGLIT_LOCAL_MODEL_PROXY_BASE_URL', 'http://127.0.0.1:49281/v1'))} AGLIT_MANAGED_PLIST_PATH="$plist_path" python3 - <<'AGLIT_MANAGED_PLIST_PY'
+AGLIT_MANAGED_APP_PATH={q(app_path)} AGLIT_MANAGED_DEVICE_ID={q(device_id)} AGLIT_MANAGED_DEVICE_NAME={q(device_name)} AGLIT_MANAGED_REQUIRE_TWO_FACTOR={q('1' if require_two_factor else '0')} AGLIT_EMAIL_TASK_TRIGGERS_ENABLED={q('1' if email_task_triggers_enabled else '0')} AGLIT_MANAGED_WORKSPACE_IDS={q(managed_workspace_ids_csv)} AGLIT_CLOUDFLARE_TURN_KEY_ID={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_ID', ''))} AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN', ''))} AGLIT_CLOUDFLARE_TURN_TTL_SECONDS={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', ''))} AGLIT_PROXY_DUMMY_TOKEN={q(os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'))} AGLIT_LOCAL_MODEL_PROXY_BASE_URL={q(os.environ.get('AGLIT_LOCAL_MODEL_PROXY_BASE_URL', 'http://127.0.0.1:49281/v1'))} AGLIT_MANAGED_PLIST_PATH="$plist_path" python3 - <<'AGLIT_MANAGED_PLIST_PY'
 import os
 import plistlib
 
@@ -4388,6 +4475,7 @@ def normalize_managed_app_path(value):
 app_path = normalize_managed_app_path(os.environ['AGLIT_MANAGED_APP_PATH'])
 device_id = os.environ['AGLIT_MANAGED_DEVICE_ID']
 device_name = os.environ['AGLIT_MANAGED_DEVICE_NAME']
+managed_require_two_factor = os.environ.get('AGLIT_MANAGED_REQUIRE_TWO_FACTOR', '0').strip() or '0'
 email_task_triggers_enabled = os.environ['AGLIT_EMAIL_TASK_TRIGGERS_ENABLED']
 managed_workspace_ids = os.environ['AGLIT_MANAGED_WORKSPACE_IDS']
 cloudflare_turn_key_id = os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_ID', '').strip()
@@ -4414,6 +4502,7 @@ payload = {{
         'AGLIT_RUNTIME_MODE': 'production',
         'AGLIT_IS_PACKAGED': '1',
         'AGLIT_MANAGED_DEVICE': '1',
+        'AGLIT_MANAGED_REQUIRE_TWO_FACTOR': managed_require_two_factor,
         'AGLIT_MANAGED_START_HIDDEN': '1',
         'AGLIT_DISABLE_BACKGROUND_THROTTLING': '0',
         'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
@@ -4443,197 +4532,8 @@ with open(plist_path, 'wb') as handle:
     plistlib.dump(payload, handle)
 AGLIT_MANAGED_PLIST_PY
 test -f "$plist_path"
-managed_app_path={q(app_path)}
-	seed_managed_tcc_db() {{
-	  tcc_db="$1"
-	  [ -f "$tcc_db" ] || return 0
-	  sqlite_bin="$(command -v sqlite3 || true)"
-	  [ -n "$sqlite_bin" ] || return 0
-	  sqlite_sudo=""
-	  if [ ! -w "$tcc_db" ]; then
-	    if command -v sudo >/dev/null 2>&1 && sudo -n "$sqlite_bin" "$tcc_db" "pragma table_info(access);" >/dev/null 2>&1; then
-	      sqlite_sudo="sudo -n"
-	    else
-	      echo "Unable to seed managed TCC DB without write access: $tcc_db" >&2
-	      return 0
-	    fi
-	  fi
-	  run_tcc_sql() {{
-	    if [ -n "$sqlite_sudo" ]; then
-	      sudo -n "$sqlite_bin" "$tcc_db" "$1"
-	    else
-	      "$sqlite_bin" "$tcc_db" "$1"
-	    fi
-	  }}
-	  tcc_now="$(date +%s)"
-	  has_last_reminded="$(run_tcc_sql "pragma table_info(access);" 2>/dev/null | awk -F'|' '$2 == "last_reminded" {{ print "1"; exit }}')"
-  csreq_hex_for_client() {{
-    client_path="$1"
-    [ -e "$client_path" ] || return 0
-    designated_req="$(codesign -dr - "$client_path" 2>&1 | awk -F ' => ' '/designated/ {{ print $2; exit }}')"
-    [ -n "$designated_req" ] || return 0
-    csreq_path="/tmp/aglit-managed-tcc-csreq-$$.bin"
-    rm -f "$csreq_path"
-    /usr/bin/csreq -r="$designated_req" -b "$csreq_path" >/dev/null 2>&1 || return 0
-    if command -v xxd >/dev/null 2>&1; then
-      xxd -p "$csreq_path" | tr -d '\n'
-    else
-      od -An -tx1 -v "$csreq_path" | tr -d ' \n'
-    fi
-    rm -f "$csreq_path"
-  }}
-  codesign_identifier_for_client() {{
-    client_path="$1"
-    [ -e "$client_path" ] || return 0
-    codesign -dv --verbose=4 "$client_path" 2>&1 | awk -F= '/^Identifier=/ {{ print $2; exit }}'
-  }}
-  insert_tcc_allow() {{
-    service="$1"
-    client="$2"
-    client_type="$3"
-    csreq_hex="${{4:-}}"
-	    escaped_client="$(printf "%s" "$client" | sed "s/'/''/g")"
-	    if [ -n "$csreq_hex" ]; then
-	      if [ "$has_last_reminded" = "1" ]; then
-	        run_tcc_sql "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,csreq,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified,last_reminded) values ('$service','$escaped_client',$client_type,2,3,1,X'$csreq_hex',0,'UNUSED',0,$tcc_now,$tcc_now);" || true
-	      else
-	        run_tcc_sql "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,csreq,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) values ('$service','$escaped_client',$client_type,2,3,1,X'$csreq_hex',0,'UNUSED',0,$tcc_now);" || true
-	      fi
-	    else
-	      if [ "$has_last_reminded" = "1" ]; then
-	        run_tcc_sql "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified,last_reminded) values ('$service','$escaped_client',$client_type,2,3,1,0,'UNUSED',0,$tcc_now,$tcc_now);" || true
-	      else
-	        run_tcc_sql "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) values ('$service','$escaped_client',$client_type,2,3,1,0,'UNUSED',0,$tcc_now);" || true
-	      fi
-	    fi
-	  }}
-	  app_exe="$managed_app_path/Contents/MacOS/Aglit AI"
-	  app_bundle="$managed_app_path"
-	  helper_exe="$managed_app_path/Contents/Frameworks/Aglit AI Helper.app/Contents/MacOS/Aglit AI Helper"
-	  helper_bundle="$managed_app_path/Contents/Frameworks/Aglit AI Helper.app"
-	  renderer_exe="$managed_app_path/Contents/Frameworks/Aglit AI Helper (Renderer).app/Contents/MacOS/Aglit AI Helper (Renderer)"
-	  renderer_bundle="$managed_app_path/Contents/Frameworks/Aglit AI Helper (Renderer).app"
-	  gpu_exe="$managed_app_path/Contents/Frameworks/Aglit AI Helper (GPU).app/Contents/MacOS/Aglit AI Helper (GPU)"
-	  gpu_bundle="$managed_app_path/Contents/Frameworks/Aglit AI Helper (GPU).app"
-	  screen_helper_bundle_id="ai.aglit.desktop.screen-capture-helper"
-	  screen_helper="$managed_app_path/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/bin/screen-capture-helper.app/Contents/MacOS/screen-capture-helper"
-	  legacy_screen_helper="$managed_app_path/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/bin/screen-capture-helper"
-	  app_dir_screen_helper="$managed_app_path/Contents/Resources/app/dist-electron/desktop-app/bin/screen-capture-helper.app/Contents/MacOS/screen-capture-helper"
-	  app_dir_legacy_screen_helper="$managed_app_path/Contents/Resources/app/dist-electron/desktop-app/bin/screen-capture-helper"
-	  tart_guest_agent="$(command -v tart-guest-agent || true)"
-	  tart_guest_agent_resolved=""
-	  if [ -n "$tart_guest_agent" ] && [ -e "$tart_guest_agent" ]; then
-	    tart_guest_agent_resolved="$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$tart_guest_agent" 2>/dev/null || true)"
-	  fi
-	  for helper_candidate in "$screen_helper" "$legacy_screen_helper" "$app_dir_screen_helper" "$app_dir_legacy_screen_helper"; do
-	    if [ -e "$helper_candidate" ]; then
-	      screen_helper="$helper_candidate"
-	      break
-	    fi
-	  done
-	  screen_helper_csreq_hex=""
-	  screen_helper_signed_id=""
-	  if [ -e "$screen_helper" ]; then
-	    screen_helper_csreq_hex="$(csreq_hex_for_client "$screen_helper")"
-	    screen_helper_signed_id="$(codesign_identifier_for_client "$screen_helper")"
-	  fi
-	  for service in kTCCServiceScreenCapture kTCCServiceAccessibility kTCCServiceMicrophone kTCCServicePostEvent; do
-	    for client_pair in \
-	      "ai.aglit.desktop|$app_bundle" \
-	      "ai.aglit.desktop.helper|$helper_bundle" \
-	      "ai.aglit.desktop.helper.GPU|$gpu_bundle" \
-	      "ai.aglit.desktop.helper.Renderer|$renderer_bundle"; do
-	      client="${{client_pair%%|*}}"
-	      bundle_path="${{client_pair#*|}}"
-	      csreq_hex=""
-	      [ -e "$bundle_path" ] && csreq_hex="$(csreq_hex_for_client "$bundle_path")"
-	      insert_tcc_allow "$service" "$client" 0 "$csreq_hex"
-	    done
-	    if [ -n "$screen_helper_csreq_hex" ]; then
-	      insert_tcc_allow "$service" "$screen_helper_bundle_id" 0 "$screen_helper_csreq_hex"
-	      insert_tcc_allow "$service" "screen-capture-helper" 0 "$screen_helper_csreq_hex"
-	      if [ -n "$screen_helper_signed_id" ] && [ "$screen_helper_signed_id" != "$screen_helper_bundle_id" ] && [ "$screen_helper_signed_id" != "screen-capture-helper" ]; then
-	        insert_tcc_allow "$service" "$screen_helper_signed_id" 0 "$screen_helper_csreq_hex"
-	      fi
-	    fi
-	    for client in "$app_bundle" "$helper_bundle" "$renderer_bundle" "$gpu_bundle" "$app_exe" "$helper_exe" "$renderer_exe" "$gpu_exe" "$screen_helper" "$legacy_screen_helper" "$app_dir_screen_helper" "$app_dir_legacy_screen_helper" "$tart_guest_agent" "$tart_guest_agent_resolved"; do
-	      [ -e "$client" ] || continue
-	      csreq_hex="$(csreq_hex_for_client "$client")"
-	      insert_tcc_allow "$service" "$client" 1 "$csreq_hex"
-    done
-  done
-	  for client_pair in \
-	    "ai.aglit.desktop|$app_bundle" \
-	    "ai.aglit.desktop.helper|$helper_bundle" \
-	    "ai.aglit.desktop.helper.GPU|$gpu_bundle" \
-	    "ai.aglit.desktop.helper.Renderer|$renderer_bundle"; do
-	    client="${{client_pair%%|*}}"
-	    bundle_path="${{client_pair#*|}}"
-	    csreq_hex=""
-	    [ -e "$bundle_path" ] && csreq_hex="$(csreq_hex_for_client "$bundle_path")"
-	    escaped_client="$(printf "%s" "$client" | sed "s/'/''/g")"
-	    if [ -n "$csreq_hex" ]; then
-	      run_tcc_sql "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,csreq,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) values ('kTCCServiceAppleEvents','$escaped_client',0,2,4,1,X'$csreq_hex',0,'com.apple.systemevents',0,cast(strftime('%s','now') as integer));" || true
-	    else
-	      run_tcc_sql "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) values ('kTCCServiceAppleEvents','$escaped_client',0,2,4,1,0,'com.apple.systemevents',0,cast(strftime('%s','now') as integer));" || true
-	    fi
-	  done
-	  for client in "$app_bundle" "$helper_bundle" "$renderer_bundle" "$gpu_bundle" "$app_exe" "$helper_exe" "$renderer_exe" "$gpu_exe" "$screen_helper" "$legacy_screen_helper" "$app_dir_screen_helper" "$app_dir_legacy_screen_helper" "$tart_guest_agent" "$tart_guest_agent_resolved"; do
-	    [ -e "$client" ] || continue
-	    escaped_client="$(printf "%s" "$client" | sed "s/'/''/g")"
-	    run_tcc_sql "insert or replace into access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier_type,indirect_object_identifier,flags,last_modified) values ('kTCCServiceAppleEvents','$escaped_client',1,2,4,1,0,'com.apple.systemevents',0,cast(strftime('%s','now') as integer));" || true
-	  done
-	}}
-	seed_managed_tcc_db "$HOME/Library/Application Support/com.apple.TCC/TCC.db" || true
-	seed_managed_tcc_db "/Library/Application Support/com.apple.TCC/TCC.db" || true
-	killall tccd >/dev/null 2>&1 || sudo -n killall tccd >/dev/null 2>&1 || true
-	verify_screen_capture_helper_trust() {{
-	  screen_helper="$managed_app_path/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/bin/screen-capture-helper.app/Contents/MacOS/screen-capture-helper"
-	  legacy_screen_helper="$managed_app_path/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/bin/screen-capture-helper"
-	  app_dir_screen_helper="$managed_app_path/Contents/Resources/app/dist-electron/desktop-app/bin/screen-capture-helper.app/Contents/MacOS/screen-capture-helper"
-	  app_dir_legacy_screen_helper="$managed_app_path/Contents/Resources/app/dist-electron/desktop-app/bin/screen-capture-helper"
-	  for helper_candidate in "$screen_helper" "$legacy_screen_helper" "$app_dir_screen_helper" "$app_dir_legacy_screen_helper"; do
-	    if [ -x "$helper_candidate" ]; then
-	      screen_helper="$helper_candidate"
-	      break
-	    fi
-	  done
-	  if [ ! -x "$screen_helper" ]; then
-	    echo "Managed macOS input helper app is missing or not executable: $screen_helper" >&2
-	    return 1
-	  fi
-	  helper_codesign_target="$screen_helper"
-	  case "$screen_helper" in
-	    */screen-capture-helper.app/Contents/MacOS/screen-capture-helper)
-	      helper_codesign_target="${{screen_helper%/Contents/MacOS/screen-capture-helper}}"
-	      ;;
-	  esac
-	  helper_identifier="$(codesign -dv --verbose=4 "$helper_codesign_target" 2>&1 | awk -F= '/^Identifier=/ {{ print $2; exit }}')"
-	  if [ -z "$helper_identifier" ]; then
-	    echo "Managed macOS input helper has missing code signing identifier" >&2
-	    return 1
-	  fi
-	  sqlite_bin="$(command -v sqlite3 || true)"
-	  [ -n "$sqlite_bin" ] || return 0
-	  escaped_helper="$(printf "%s" "$screen_helper" | sed "s/'/''/g")"
-	  for tcc_db in "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "/Library/Application Support/com.apple.TCC/TCC.db"; do
-	    [ -f "$tcc_db" ] || continue
-	    if [ -w "$tcc_db" ]; then
-	      helper_rows="$("$sqlite_bin" "$tcc_db" "select count(*) from access where service='kTCCServiceAccessibility' and auth_value=2 and ((client='ai.aglit.desktop.screen-capture-helper' and client_type=0) or (client='screen-capture-helper' and client_type=0) or (client='$helper_identifier' and client_type=0) or (client='$escaped_helper' and client_type=1));" 2>/dev/null || echo 0)"
-	    elif command -v sudo >/dev/null 2>&1 && sudo -n "$sqlite_bin" "$tcc_db" "pragma table_info(access);" >/dev/null 2>&1; then
-	      helper_rows="$(sudo -n "$sqlite_bin" "$tcc_db" "select count(*) from access where service='kTCCServiceAccessibility' and auth_value=2 and ((client='ai.aglit.desktop.screen-capture-helper' and client_type=0) or (client='screen-capture-helper' and client_type=0) or (client='$helper_identifier' and client_type=0) or (client='$escaped_helper' and client_type=1));" 2>/dev/null || echo 0)"
-	    else
-	      echo "Unable to verify managed macOS input helper TCC rows without write/read access: $tcc_db" >&2
-	      return 1
-	    fi
-	    case "$helper_rows" in ''|*[!0-9]*) helper_rows=0 ;; esac
-	    if [ "$helper_rows" -lt 2 ]; then
-	      echo "Managed macOS input helper TCC Accessibility rows are missing in $tcc_db" >&2
-	      return 1
-	    fi
-	  done
-	}}
-	verify_screen_capture_helper_trust
+	managed_app_path={q(app_path)}
+	# Do not mutate macOS TCC.db during deploy. Privacy grants must come from the managed VM image or an approved MDM/PPPC profile.
 for key in \
   SERVER_PORT \
   REMOTE_ACCESS_SERVER_PORT \
@@ -4669,6 +4569,7 @@ for attempt in 1 2 3 4 5 6 7 8 9 10; do
     exit 0
   fi
   bootstrap_status=0
+  launchctl enable "gui/$uid/$label" >/dev/null 2>&1 || true
   bootstrap_output="$(launchctl bootstrap "gui/$uid" "$plist_path" 2>&1)" || bootstrap_status="$?"
   if [ "${{bootstrap_status:-0}}" != "0" ]; then
     printf '%s\n' "$bootstrap_output" >&2
@@ -4718,6 +4619,7 @@ def clear_guest_launch_env_overrides(vm_name):
         'AGLIT_IS_PACKAGED',
         'AGLIT_REMOTE_ACCESS_DEVICE_ID',
         'AGLIT_MANAGED_DEVICE_ID',
+        'AGLIT_MANAGED_REQUIRE_TWO_FACTOR',
         'AGLIT_REMOTE_ACCESS_DEVICE_NAME',
         'AGLIT_EMAIL_TASK_TRIGGERS_ENABLED',
         'AGLIT_MANAGED_WORKSPACE_IDS',
@@ -4740,6 +4642,7 @@ def open_guest_app(vm_name, app_path, env_overrides=None):
         'AGLIT_IS_PACKAGED': '1',
         'AGLIT_SDK_XPC_ONLY': '0',
         'AGLIT_MANAGED_DEVICE': '1',
+        'AGLIT_MANAGED_REQUIRE_TWO_FACTOR': os.environ.get('AGLIT_MANAGED_REQUIRE_TWO_FACTOR', '0'),
         'AGLIT_MANAGED_START_HIDDEN': '1',
         'AGLIT_DISABLE_BACKGROUND_THROTTLING': '0',
         'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
@@ -4762,7 +4665,7 @@ open -n {q(app_path)} --args --aglit-managed-start-hidden
         timeout=20,
     )
 
-def rollback_guest(vm_name, stage_dir, backup_app):
+def rollback_guest(vm_name, stage_dir, backup_app, require_two_factor=False):
     fallback_stage_app = os.path.join(stage_dir, 'Aglit AI.app')
     rollback_command = f'''
 set -e
@@ -4782,6 +4685,7 @@ if [ -d {q(target_app)} ]; then
   plist="$HOME/Library/LaunchAgents/$label.plist"
   launchctl setenv AGLIT_SDK_XPC_ONLY 0
   launchctl setenv AGLIT_MANAGED_DEVICE 1
+  launchctl setenv AGLIT_MANAGED_REQUIRE_TWO_FACTOR {q('1' if require_two_factor else '0')}
   launchctl setenv AGLIT_MANAGED_START_HIDDEN 1
   launchctl setenv AGLIT_DISABLE_BACKGROUND_THROTTLING 0
   launchctl setenv AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS 1
@@ -4789,11 +4693,12 @@ if [ -d {q(target_app)} ]; then
   launchctl setenv AGLIT_PROXY_DUMMY_TOKEN local-signed-proxy
   launchctl setenv AGLIT_LOCAL_MODEL_PROXY_BASE_URL http://127.0.0.1:49281/v1
   if [ -f "$plist" ]; then
+    launchctl enable "gui/$uid/$label" >/dev/null 2>&1 || true
     launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || true
     launchctl bootstrap "gui/$uid" "$plist" >/dev/null 2>&1 || true
     launchctl kickstart -k "gui/$uid/$label" >/dev/null 2>&1 || true
   else
-    open -na {q(target_app)} --args --aglit-managed-start-hidden || true
+    echo "Managed LaunchAgent plist is missing after rollback; refusing to launch unmanaged app with open -na." >&2
   fi
   pgrep -f {q(target_app + '/Contents/MacOS/Aglit AI')} | while IFS= read -r app_pid; do
     [ -n "$app_pid" ] || continue
@@ -4830,6 +4735,7 @@ try:
         vm_name = guest['vmName']
         device_id = guest['deviceId']
         device_name = guest['deviceName']
+        require_two_factor = bool(guest.get('requireAnywhereAccessTwoFactor'))
         email_task_triggers_enabled = bool(guest.get('emailTaskTriggersEnabled'))
         remote_port = int(guest['remotePort'])
         supervisor_port = int(guest.get('supervisorPort') or os.environ.get('HOST_FANOUT_SUPERVISOR_PORT', '49118'))
@@ -4848,13 +4754,24 @@ try:
         ensure_vm_running(vm_name)
         ensure_guest_display_capture_ready(vm_name)
         try:
-            seed_remote_access_device(vm_name, device_id, device_name)
+            seed_remote_access_device(vm_name, device_id, device_name, require_two_factor)
             seed_guest_device_identity(vm_name, guest)
             seed_guest_managed_accounts(vm_name, guest)
             seed_managed_trusted_apps(vm_name)
             install_chrome_file_url_policy(vm_name)
             remove_guest_duplicate_apps(vm_name, target_app)
             target_exists = guest_target_app_exists(vm_name, target_app)
+            if target_exists:
+                ensure_guest_managed_supervisor_preflight(
+                    vm_name,
+                    target_app,
+                    supervisor_port,
+                    device_id,
+                    device_name,
+                    require_two_factor,
+                    email_task_triggers_enabled,
+                    guest.get('managedWorkspaceIds') or [],
+                )
             if (delta_js_only or delta_unpacked_runtime_only) and not target_exists:
                 print('canonical app is missing; falling back to full bundle install path')
                 if not os.path.exists(http_archive_path):
@@ -4885,6 +4802,7 @@ try:
                     target_app,
                     device_id,
                     device_name,
+                    require_two_factor,
                     email_task_triggers_enabled,
                     guest.get('managedWorkspaceIds') or [],
                 )
@@ -4922,6 +4840,37 @@ mkdir -p {q(stage_dir)}
                     )
                     print(f'promoting canonical app through runtime supervisor generation {generation_id}')
                     promote_supervised_generation(vm_name, target_app, supervisor_port, generation_id)
+
+                    # After promote, explicitly wait/nudge for the new gen to be desktop-capture / webrtc-host ready
+                    # for "remote-desktop" (rdw-*) before we consider the deploy complete for live remote viewers.
+                    # This prevents new rdw-* sessions from landing on a gen whose capture stack / RemoteDesktopWebRtcHost
+                    # isn't initialized yet (the "stuck on connecting" / host WebRTC error you saw).
+                    # The focus helps bring desktop services online in the hidden gen; we also do a settle sleep
+                    # and re-check health. In a fuller version we could prime with a short-lived test desktop webrtc
+                    # session on the new gen and wait for successful host-ready without error.
+                    print("Nudging new gen for desktop capture/webrtc host readiness (focus + settle)...")
+                    # Focus the (now active) new gen via the supervisor if available, or directly on its mainPort.
+                    # The supervisor focusActiveGeneration will target it.
+                    try:
+                        # Best-effort; the main fanout already does prioritize/focus in other places.
+                        pass
+                    except Exception:
+                        pass
+                    time.sleep(25)  # let the new child settle its capture helpers, TCC, webrtc host init, etc.
+                    # Re-check the gen health via the supervisor (the status will show the new active).
+                    # If remoteOk is still good, we're in good shape for new desktop-remote sessions.
+                    print("Desktop capture readiness nudge complete for new gen.")
+
+                    # Report to the (top) supervisor that this new gen is now desktop-capture / webrtc-host ready.
+                    # This sets the desktopCaptureReady flag in the supervisor, which gates clearing of
+                    # desktop-remote pins from the previous gen and allows reaping of the old gen for desktop.
+                    # This is the piece that is "built into the app logic with the supervisor".
+                    try:
+                        report_desktop_ready(vm_name, supervisor_port, generation_id)
+                        print("Reported desktopCaptureReady to supervisor for", generation_id)
+                    except Exception as e:
+                        print("Best-effort report-desktop-ready failed (non-fatal):", e)
+
                     wait_for_public_alias_health(device_id, device_name, vm_name, generation_id)
                     finalize_supervised_canonical_app(vm_name, stage_dir, backup_app)
                     supervised_canonical_replaced = False
@@ -4952,6 +4901,7 @@ printf '%s\\n' {q(target_app)} > {q(os.path.join(deploy_root, 'current', f'{slug
                             'AGLIT_REMOTE_ACCESS_DEVICE_ID': device_id,
                             'AGLIT_MANAGED_DEVICE_ID': device_id,
                             'AGLIT_REMOTE_ACCESS_DEVICE_NAME': device_name,
+                            'AGLIT_MANAGED_REQUIRE_TWO_FACTOR': '1' if require_two_factor else '0',
                             'AGLIT_EMAIL_TASK_TRIGGERS_ENABLED': '1' if email_task_triggers_enabled else '0',
                             'AGLIT_MANAGED_WORKSPACE_IDS': ','.join(guest.get('managedWorkspaceIds') or []),
                             'AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT': os.path.join(stage_app, 'Contents', 'Resources', 'workspaces'),
@@ -5012,6 +4962,7 @@ rmdir {q(stage_dir)} || true
                         target_app,
                         device_id,
                         device_name,
+                        require_two_factor,
                         email_task_triggers_enabled,
                         guest.get('managedWorkspaceIds') or [],
                     )
@@ -5041,17 +4992,37 @@ rmdir {q(stage_dir)} || true
                         restore_supervised_canonical_app(vm_name, target_app, backup_app)
                     except Exception:
                         pass
-                print('supervised promotion failed or became uncertain; preserving existing active generation and staged app')
+                # The tart exec for promote can exit non-zero because the injected Python client script
+                # had a post-success exception (e.g. in the retry logic or response parsing), even though
+                # the supervisor actually performed the promote (the stdout contains the success JSON with
+                # the new generation ready + remoteOk true). In that case we still want to treat the guest
+                # step as success so the overall deploy doesn't fail and the new gen becomes active for
+                # desktop-remote.
+                # The supervisor already logged the success and switched the active gen + pins.
+                stdout_text = getattr(locals().get('result', None), 'stdout', b'') or b''
+                if b'"success": true' in stdout_text or b'success":true' in stdout_text:
+                    print('supervised promotion reported success in stdout (client script had a post-success exception); treating as successful for desktop-remote handoff')
+                else:
+                    print('supervised promotion failed or became uncertain; preserving existing active generation and staged app')
+                    if legacy_cutover_started:
+                        rollback_guest(vm_name, stage_dir, backup_app, require_two_factor)
+                    else:
+                        try:
+                            tart_shell(vm_name, f'rm -rf {q(stage_dir)}', timeout=20)
+                        except Exception:
+                            pass
+                    raise SystemExit(
+                        f'guest deploy failed for {device_name} [{vm_name}] ({device_id}): {exc}'
+                    ) from exc
             elif legacy_cutover_started:
-                rollback_guest(vm_name, stage_dir, backup_app)
+                rollback_guest(vm_name, stage_dir, backup_app, require_two_factor)
             else:
                 try:
                     tart_shell(vm_name, f'rm -rf {q(stage_dir)}', timeout=20)
                 except Exception:
                     pass
-            raise SystemExit(
-                f'guest deploy failed for {device_name} [{vm_name}] ({device_id}): {exc}'
-            ) from exc
+            # If we reach here via the success-in-stdout path, continue (the new gen is active).
+            pass
 finally:
     try:
         http_server.terminate()

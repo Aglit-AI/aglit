@@ -535,34 +535,19 @@ ssh_ready() {
     -p '$SSH_PORT' \
     aglit@127.0.0.1 'echo vm-ready' >/dev/null 2>&1
 }
-if ssh_ready; then
-  expected_vm_pids=\"\$(pgrep -f 'qemu-system.*aglit-linux.qcow2' || true)\"
-  if [ -n \"\$expected_vm_pids\" ]; then
-    exit 0
-  fi
-  echo \"Linux guest SSH is reachable, but QEMU is not using expected disk \$disk_path; restarting VM...\" >&2
-  pkill -f 'qemu-system.*aglit-linux.qcow2' 2>/dev/null || true
-  sleep 5
-fi
 existing_vm_pids=\"\$(pgrep -f 'qemu-system.*aglit-linux.qcow2' || true)\"
-if [ -n \"\$existing_vm_pids\" ]; then
-  echo \"Linux VM process exists but SSH is not ready; restarting VM...\" >&2
-  kill \$existing_vm_pids 2>/dev/null || true
-  sleep 5
-fi
-if [ -x bin/run-vm ]; then
-  nohup bin/run-vm > artifacts/run-vm.log 2>&1 &
-else
-  nohup env ARTIFACT_DIR=\"\$(pwd)/artifacts\" SSH_PORT='$SSH_PORT' VNC_PORT=\"\${VNC_PORT-}\" QEMU_ENABLE_GPU=\"\${QEMU_ENABLE_GPU:-1}\" scripts/vm/linux/run-vm.sh > artifacts/run-vm.log 2>&1 &
-fi
-for _ in \$(seq 1 '$SSH_READY_ATTEMPTS'); do
-  if ssh_ready; then
+if ssh_ready; then
+  if [ -n \"\$existing_vm_pids\" ]; then
     exit 0
   fi
-  sleep 2
-done
-echo 'Linux VM SSH did not become ready.' >&2
-tail -80 artifacts/run-vm.log >&2 || true
+  echo \"Linux guest SSH is reachable, but QEMU is not using expected disk \$disk_path; refusing to restart VM during deploy.\" >&2
+  exit 1
+fi
+if [ -n \"\$existing_vm_pids\" ]; then
+  echo \"Linux VM process exists but SSH is not ready; refusing to restart VM during deploy.\" >&2
+  exit 1
+fi
+echo \"Linux VM is not running; refusing to start VM during deploy. Use bootstrap/maintenance tooling out-of-band, then rerun deploy.\" >&2
 exit 1
 "
 

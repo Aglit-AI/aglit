@@ -520,6 +520,7 @@ cat > "$plist" <<'PLIST'
 PLIST
 uid="$(id -u)"
 launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || true
+launchctl enable "gui/$uid/$label" >/dev/null 2>&1 || true
 launchctl bootstrap "gui/$uid" "$plist" || launchctl load -w "$plist" || true
 launchctl kickstart -k "gui/$uid/$label" >/dev/null 2>&1 || true
 /usr/bin/python3 <<'READABILITY_PY'

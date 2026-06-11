@@ -2637,6 +2637,31 @@ const shouldSkipManagedLocalWindowAtStartup = (): boolean =>
   !parseBoolEnv(process.env.AGLIT_MANAGED_CREATE_LOCAL_WINDOW, false) &&
   process.platform === 'linux';
 
+// For managed remote/headless guests (and the supervisor process that orchestrates
+// zero-downtime generations), force the app to be an "accessory" with no Dock icon
+// *as early as possible* during main process evaluation. On macOS, calling dock.hide()
+// and setActivationPolicy('accessory') before whenReady / first window / activation
+// prevents the Aglit icon from ever appearing in the guest's Dock or app switcher.
+// The LaunchAgent for managed devices (`ai.aglit.desktop.managed`) passes the flags
+// and env vars; supervised generations inherit them. This must be early because later
+// calls (inside createWindow or focus handlers) can be too late or get reverted.
+if (process.platform === 'darwin' && shouldStartHiddenForManagedRuntime()) {
+  try {
+    if (app.dock && typeof app.dock.hide === 'function') {
+      app.dock.hide();
+    }
+    if (typeof (app as any).setActivationPolicy === 'function') {
+      (app as any).setActivationPolicy('accessory');
+    }
+    if (typeof app.hide === 'function') {
+      app.hide();
+    }
+  } catch {
+    // May be too early for some APIs or not a full app context yet; the
+    // applyManagedHiddenAppShellForStartup + createWindow paths will retry.
+  }
+}
+
 if (readBooleanSystemSetting('runInVirtualMachine') === true && !process.env.AGLIT_SDK_XPC_ONLY) {
   process.env.AGLIT_SDK_XPC_ONLY = '0';
 }
@@ -5168,6 +5193,61 @@ const registerAppLevelIpcHandlers = () => {
       }
     }
   );
+
+  // Handler for renderer host to signal it has started for a webrtcSessionId (used by connect handler to await and avoid race).
+  if (!(globalThis as any).pendingWebrtcHostReady) {
+    (globalThis as any).pendingWebrtcHostReady = new Map<string, { resolve: (success: boolean) => void; timer: NodeJS.Timeout }>();
+  }
+  ipcMain.removeHandler('remote-desktop:webrtc-host-ready');
+  ipcMain.handle('remote-desktop:webrtc-host-ready', async (_event: IpcMainInvokeEvent, payload?: { webrtcSessionId?: string; success?: boolean }) => {
+    const webrtcSessionId = typeof payload?.webrtcSessionId === 'string' ? payload.webrtcSessionId.trim() : '';
+    const success = payload?.success !== false;
+    if (webrtcSessionId) {
+      const pendingMap = (globalThis as any).pendingWebrtcHostReady;
+      const p = pendingMap?.get(webrtcSessionId);
+      if (p) {
+        clearTimeout(p.timer);
+        pendingMap.delete(webrtcSessionId);
+        p.resolve(success);
+      }
+    }
+    // For supervised generations (managed deploys), mark desktopCaptureReady on the supervisor
+    // as soon as the first desktop/app webrtc host succeeds without error. This implements the
+    // "or when a desktop webrtc host succeeds" path so that live rdw-* pins can migrate to the
+    // new gen and old gens can be reaped safely only after the new one has proven capture works.
+    // Complements explicit /report-desktop-ready calls and makes graceful deploys robust.
+    if (success && webrtcSessionId && process.env.AGLIT_DEPLOY_GENERATION_ID && process.env.AGLIT_RUNTIME_SUPERVISOR_PORT) {
+      const already = (globalThis as any).__aglitDesktopCaptureReadyReported;
+      if (!already) {
+        (globalThis as any).__aglitDesktopCaptureReadyReported = true;
+        const genId = process.env.AGLIT_DEPLOY_GENERATION_ID;
+        const supHost = process.env.AGLIT_RUNTIME_SUPERVISOR_HOST || '127.0.0.1';
+        const supPort = process.env.AGLIT_RUNTIME_SUPERVISOR_PORT;
+        const url = `http://${supHost}:${supPort}/__aglit/deploy/report-desktop-ready`;
+        const body = JSON.stringify({ generationId: genId });
+        try {
+          if (typeof fetch === 'function') {
+            void fetch(url, {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body,
+            }).catch(() => {});
+          } else {
+            const httpMod = require('http');
+            const req = httpMod.request(
+              url,
+              { method: 'POST', headers: { 'content-type': 'application/json' } },
+              () => {}
+            );
+            req.on('error', () => {});
+            req.write(body);
+            req.end();
+          }
+        } catch {}
+      }
+    }
+    return { success: true };
+  });
 
   ipcMain.removeHandler('remote-desktop:webrtc-capture-frame');
   ipcMain.handle(
@@ -9271,6 +9351,12 @@ if (shouldRunRuntimeSupervisor) {
   app
     .whenReady()
     .then(async () => {
+      // Ensure the supervisor process itself is hidden (no Dock icon) for managed
+      // guests. The early top-level block above does the best-effort sync hide;
+      // this guarantees it after the app is ready and also covers any policy resets.
+      if (process.platform === 'darwin' && shouldStartHiddenForManagedRuntime()) {
+        applyManagedHiddenAppShellForStartup('supervisor-ready');
+      }
       const supervisor = await startRuntimeGenerationSupervisor();
       app.on('activate', () => {
         void supervisor.focusActiveGeneration();

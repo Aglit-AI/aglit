@@ -36,6 +36,9 @@ type ManagedRegistryDevice = {
   };
   vmName?: string;
   remoteAccessAllowedEmailPatterns?: string[];
+  remoteAccess?: {
+    requireTwoFactor?: boolean;
+  };
   workspaces?: ManagedRegistryWorkspace[];
   deviceIdentity?: ManagedRegistryDeviceIdentity;
 };
@@ -57,6 +60,9 @@ const normalizeWorkspaceIds = (device: ManagedRegistryDevice): string[] =>
         .filter(Boolean)
     )
   );
+
+const normalizeManagedRequireTwoFactor = (device: ManagedRegistryDevice): boolean =>
+  device.remoteAccess?.requireTwoFactor === true;
 
 const resolveHostUser = (device: ManagedRegistryDevice): string =>
   device.platform === 'mac' && device.dns.startsWith('allens-') ? 'allen' : DEFAULT_HOST_USER;
@@ -90,6 +96,13 @@ const normalizeDevice = (value: unknown): ManagedRegistryDevice | null => {
       record.emailTaskTriggers && typeof record.emailTaskTriggers === 'object'
         ? {
             enabled: (record.emailTaskTriggers as Record<string, unknown>).enabled === true,
+          }
+        : undefined,
+    remoteAccess:
+      record.remoteAccess && typeof record.remoteAccess === 'object'
+        ? {
+            requireTwoFactor:
+              (record.remoteAccess as Record<string, unknown>).requireTwoFactor === true,
           }
         : undefined,
     vmName: vmName || undefined,
@@ -290,6 +303,7 @@ if (command === 'resolve-windows') {
         vmName: device.vmName,
         remotePort: DEFAULT_REMOTE_PORT,
         emailTaskTriggersEnabled: device.emailTaskTriggers?.enabled === true,
+        requireAnywhereAccessTwoFactor: normalizeManagedRequireTwoFactor(device),
         managedWorkspaceIds: normalizeWorkspaceIds(device),
         deviceIdentity: identity,
       };

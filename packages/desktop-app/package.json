@@ -565,6 +565,7 @@
       "entitlementsInherit": "entitlements.mac.inherit.plist",
       "notarize": false,
       "extendInfo": {
+        "LSUIElement": true,
         "NSCameraUsageDescription": "Aglit AI needs camera access to capture desktop video streams.",
         "NSMicrophoneUsageDescription": "Aglit AI needs microphone access to capture audio when recording the screen.",
         "NSPhotoLibraryUsageDescription": "Aglit AI needs photo library access to show your photo suggestions and run photo workflows.",
