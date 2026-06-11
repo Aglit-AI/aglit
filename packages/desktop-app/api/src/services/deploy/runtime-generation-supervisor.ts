@@ -254,6 +254,13 @@ const isPidAlive = (pid: number | undefined): boolean => {
   }
 };
 
+const isGenerationProcessAlive = (generation: RuntimeGeneration | undefined): boolean => {
+  if (!generation) {
+    return false;
+  }
+  return !generation.pid || isPidAlive(generation.pid);
+};
+
 const listChildPids = (pid: number): number[] => {
   const pgrepPath = fs.existsSync('/usr/bin/pgrep') ? '/usr/bin/pgrep' : 'pgrep';
   const result = spawnSync(pgrepPath, ['-P', String(pid)], { encoding: 'utf8' });
@@ -740,7 +747,16 @@ const extractRoutingKeys = (req: http.IncomingMessage): string[] => {
     parsed = new URL('/', 'http://127.0.0.1');
   }
 
-  for (const param of ['sessionId', 'chatSessionId', 'streamId', 'webrtcSessionId', 'windowId', 'remoteSessionId', 'remote_session_id', 'session']) {
+  for (const param of [
+    'sessionId',
+    'chatSessionId',
+    'streamId',
+    'webrtcSessionId',
+    'windowId',
+    'remoteSessionId',
+    'remote_session_id',
+    'session',
+  ]) {
     const value = parsed.searchParams.get(param)?.trim();
     if (value) {
       keys.add(`${param}:${value}`);
@@ -782,7 +798,11 @@ const extractRoutingKeys = (req: http.IncomingMessage): string[] => {
   }
 
   // Also check a few common headers the remote access layer may use for the binding.
-  const hdrCandidates = ['x-aglit-session-id', 'x-aglit-public-chat-session', 'x-aglit-remote-session'];
+  const hdrCandidates = [
+    'x-aglit-session-id',
+    'x-aglit-public-chat-session',
+    'x-aglit-remote-session',
+  ];
   for (const h of hdrCandidates) {
     const hv = (req.headers[h] || req.headers[h.toUpperCase()] || '') as string;
     if (hv) {
@@ -904,9 +924,9 @@ export class RuntimeGenerationSupervisor {
         const perDevice = process.env.AGLIT_MANAGED_REQUIRE_TWO_FACTOR;
         const registryValue =
           perDevice != null
-            ? (perDevice.trim().toLowerCase() === '1' ||
-                perDevice.trim().toLowerCase() === 'true' ||
-                perDevice.trim().toLowerCase() === 'yes')
+            ? perDevice.trim().toLowerCase() === '1' ||
+              perDevice.trim().toLowerCase() === 'true' ||
+              perDevice.trim().toLowerCase() === 'yes'
             : null;
         const desiredValue = registryValue ?? false;
         if (registryValue !== null || current === undefined || current === null) {
@@ -918,7 +938,10 @@ export class RuntimeGenerationSupervisor {
           }
         }
       } catch (e) {
-        console.warn('[DeploySupervisor] Failed to ensure default 2FA setting for managed device:', e);
+        console.warn(
+          '[DeploySupervisor] Failed to ensure default 2FA setting for managed device:',
+          e
+        );
       }
     }
 
@@ -945,14 +968,16 @@ export class RuntimeGenerationSupervisor {
           includePublicAlias: true,
           timeoutMs: 8000,
           recoveryMode: 'immediate',
-        }).then(health => {
-          if (health && !health.remoteOk) {
-            console.warn(
-              `[DeploySupervisor] Loaded active gen ${activeOnStart.id} has remoteOk=false right after sup start (mainOk=${health.mainOk}, pubOk=${health.publicAliasOk}, err=${health.error || ''}); forcing immediate recovery to restore remote responsiveness`
-            );
-            void this.recoverActiveGenerationAfterHealthFailure(activeOnStart, health);
-          }
-        }).catch(() => {});
+        })
+          .then(health => {
+            if (health && !health.remoteOk) {
+              console.warn(
+                `[DeploySupervisor] Loaded active gen ${activeOnStart.id} has remoteOk=false right after sup start (mainOk=${health.mainOk}, pubOk=${health.publicAliasOk}, err=${health.error || ''}); forcing immediate recovery to restore remote responsiveness`
+              );
+              void this.recoverActiveGenerationAfterHealthFailure(activeOnStart, health);
+            }
+          })
+          .catch(() => {});
       }, 2500);
     }
 
@@ -1096,16 +1121,23 @@ export class RuntimeGenerationSupervisor {
 
   private async loadState(): Promise<void> {
     try {
-      const stored = await this.storageManager.get<Partial<SupervisorState>>('deploy', 'runtime-generations');
+      const stored = await this.storageManager.get<Partial<SupervisorState>>(
+        'deploy',
+        'runtime-generations'
+      );
       if (stored) {
         this.state = {
-          activeGenerationId: typeof stored.activeGenerationId === 'string' ? stored.activeGenerationId : null,
-          generations: stored.generations && typeof stored.generations === 'object' ? stored.generations : {},
-          sessionPins: stored.sessionPins && typeof stored.sessionPins === 'object' ? stored.sessionPins : {},
+          activeGenerationId:
+            typeof stored.activeGenerationId === 'string' ? stored.activeGenerationId : null,
+          generations:
+            stored.generations && typeof stored.generations === 'object' ? stored.generations : {},
+          sessionPins:
+            stored.sessionPins && typeof stored.sessionPins === 'object' ? stored.sessionPins : {},
           updatedAt: typeof stored.updatedAt === 'number' ? stored.updatedAt : now(),
         };
         for (const g of Object.values(this.state.generations)) {
-          if (typeof (g as any).desktopCaptureReady !== 'boolean') (g as any).desktopCaptureReady = false;
+          if (typeof (g as any).desktopCaptureReady !== 'boolean')
+            (g as any).desktopCaptureReady = false;
         }
         return;
       }
@@ -1125,7 +1157,8 @@ export class RuntimeGenerationSupervisor {
         updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : now(),
       };
       for (const g of Object.values(this.state.generations)) {
-        if (typeof (g as any).desktopCaptureReady !== 'boolean') (g as any).desktopCaptureReady = false;
+        if (typeof (g as any).desktopCaptureReady !== 'boolean')
+          (g as any).desktopCaptureReady = false;
       }
       for (const generation of Object.values(this.state.generations)) {
         if (generation.status !== 'failed' && generation.status !== 'stopped') {
@@ -1218,22 +1251,20 @@ export class RuntimeGenerationSupervisor {
     // as remote-session-service (security/remoteAccess + twoFactorState) and other E2E/remote
     // middleware state. No more ad-hoc direct plaintext runtime-generations.json on disk.
     const stateSnapshot = { ...this.state };
-    void this.storageManager
-      .put('deploy', 'runtime-generations', stateSnapshot)
-      .catch((err) => {
-        console.warn(
-          '[DeploySupervisor] Unified storage put failed for runtime state; using legacy plaintext fallback only for this write:',
-          err
-        );
-        // Last-resort fallback so a storage hiccup does not lose supervisor pin/gen tracking
-        // (which would cause remote desktop webrtc sessions to flap or get reaped).
-        try {
-          fs.mkdirSync(path.dirname(this.statePath), { recursive: true });
-          fs.writeFileSync(this.statePath, JSON.stringify(stateSnapshot, null, 2));
-        } catch (fsErr) {
-          console.error('[DeploySupervisor] Even legacy fallback write failed:', fsErr);
-        }
-      });
+    void this.storageManager.put('deploy', 'runtime-generations', stateSnapshot).catch(err => {
+      console.warn(
+        '[DeploySupervisor] Unified storage put failed for runtime state; using legacy plaintext fallback only for this write:',
+        err
+      );
+      // Last-resort fallback so a storage hiccup does not lose supervisor pin/gen tracking
+      // (which would cause remote desktop webrtc sessions to flap or get reaped).
+      try {
+        fs.mkdirSync(path.dirname(this.statePath), { recursive: true });
+        fs.writeFileSync(this.statePath, JSON.stringify(stateSnapshot, null, 2));
+      } catch (fsErr) {
+        console.error('[DeploySupervisor] Even legacy fallback write failed:', fsErr);
+      }
+    });
   }
 
   private pruneTerminalGenerations(): void {
@@ -1262,6 +1293,49 @@ export class RuntimeGenerationSupervisor {
     return generation && generation.status !== 'failed' && generation.status !== 'stopped'
       ? generation
       : null;
+  }
+
+  private selectLiveFallbackGeneration(excludeId?: string): RuntimeGeneration | null {
+    const candidates = Object.values(this.state.generations)
+      .filter(
+        generation =>
+          generation.id !== excludeId &&
+          generation.status !== 'failed' &&
+          generation.status !== 'stopped' &&
+          isGenerationProcessAlive(generation)
+      )
+      .sort((a, b) => {
+        const score = (generation: RuntimeGeneration): number => {
+          let value = 0;
+          if (generation.status === 'ready') value += 100;
+          if (generation.lastHealth?.remoteOk === true) value += 20;
+          if (generation.lastHealth?.mainOk === true) value += 10;
+          if (generation.id === this.previousActiveGenerationId) value += 5;
+          return value;
+        };
+        const scoreDelta = score(b) - score(a);
+        if (scoreDelta !== 0) return scoreDelta;
+        const aTime = a.promotedAt ?? a.startedAt ?? 0;
+        const bTime = b.promotedAt ?? b.startedAt ?? 0;
+        return bTime - aTime;
+      });
+    return candidates[0] ?? null;
+  }
+
+  private activateFallbackGeneration(excludeId: string, reason: string): boolean {
+    const fallback = this.selectLiveFallbackGeneration(excludeId);
+    if (!fallback) {
+      this.state.activeGenerationId = null;
+      return false;
+    }
+
+    fallback.status = 'ready';
+    fallback.drainingSince = undefined;
+    this.state.activeGenerationId = fallback.id;
+    console.warn(
+      `[DeploySupervisor] Activated fallback generation ${fallback.id} after ${reason}; avoided activeGenerationId=null`
+    );
+    return true;
   }
 
   private nextPortPair(): { mainPort: number; remotePort: number } {
@@ -1419,7 +1493,7 @@ export class RuntimeGenerationSupervisor {
       generation.stoppedAt = now();
       generation.lastError = `child exited code=${code ?? 'null'} signal=${signal ?? 'null'}`;
       if (wasActive) {
-        this.state.activeGenerationId = null;
+        this.activateFallbackGeneration(id, `active generation ${id} exited`);
       }
       this.persistState();
     }
@@ -1430,9 +1504,14 @@ export class RuntimeGenerationSupervisor {
     // Leaving pins pointing at exited children causes the 404 "Conversation not found" and
     // webrtc session 404s the viewer sees after deploys/kills. Clearing here forces the next
     // desktop page load or stream subscribe to get a fresh rdw-* on a live gen.
-    const clearedDesktopPins = this.clearRoutingPinsForGeneration(id, Object.keys(this.state.sessionPins).filter(k => isDesktopRemotePinKey(k)));
+    const clearedDesktopPins = this.clearRoutingPinsForGeneration(
+      id,
+      Object.keys(this.state.sessionPins).filter(k => isDesktopRemotePinKey(k))
+    );
     if (clearedDesktopPins > 0) {
-      console.log(`[DeploySupervisor] Cleared ${clearedDesktopPins} desktop-remote pin(s) for exited gen ${id} (prevents 404s on stale rdw- sessions/chats)`);
+      console.log(
+        `[DeploySupervisor] Cleared ${clearedDesktopPins} desktop-remote pin(s) for exited gen ${id} (prevents 404s on stale rdw- sessions/chats)`
+      );
     }
 
     if (shouldRecover && generation) {
@@ -1627,7 +1706,7 @@ export class RuntimeGenerationSupervisor {
       );
 
       const current = this.getActiveGeneration();
-      if (current?.id !== failedGeneration.id) {
+      if (current && current.id !== failedGeneration.id) {
         return;
       }
 
@@ -1799,7 +1878,7 @@ export class RuntimeGenerationSupervisor {
           }
         : {};
       const localOk = mainOk && remoteOk;
-      const routedOk = localOk && (publicAliasUrl ? publicAliasOk === true : true);
+      const routedOk = localOk;
       const publicAliasFailure = localOk && Boolean(publicAliasUrl) && publicAliasOk !== true;
       const health: RuntimeHealth = {
         ok: routedOk,
@@ -1895,7 +1974,7 @@ export class RuntimeGenerationSupervisor {
     const child = this.children.get(id);
     void terminateProcessTree(child?.pid || generation.pid);
     if (this.state.activeGenerationId === id) {
-      this.state.activeGenerationId = null;
+      this.activateFallbackGeneration(id, `active generation ${id} failed`);
     }
     for (const [key, generationId] of Object.entries(this.state.sessionPins)) {
       if (generationId === id) {
@@ -1956,7 +2035,7 @@ export class RuntimeGenerationSupervisor {
         // to stopping old processes "once any sessions targeting that process finish".
         // If the generation reports no active session ids at all, every regular
         // pin targeting it is stale.
-        const correspondsToActive = activeSessionIds.some((sid) => {
+        const correspondsToActive = activeSessionIds.some(sid => {
           if (key.includes(sid)) return true;
           try {
             return buildRuntimeGenerationPinKeys(sid).includes(key);
@@ -2079,7 +2158,11 @@ export class RuntimeGenerationSupervisor {
         console.log(
           `[DeploySupervisor] Cleared ${cleared} desktop/terminal remote pin(s) from previous generation ${previous.id} (new gen is desktopCaptureReady).`
         );
-      } else if (Object.keys(this.state.sessionPins).some(k => isDesktopRemotePinKey(k) && this.state.sessionPins[k] === previous.id)) {
+      } else if (
+        Object.keys(this.state.sessionPins).some(
+          k => isDesktopRemotePinKey(k) && this.state.sessionPins[k] === previous.id
+        )
+      ) {
         console.log(
           `[DeploySupervisor] Keeping desktop-remote pins on previous generation ${previous.id} until new active ${id} reports desktopCaptureReady.`
         );
@@ -2133,7 +2216,6 @@ export class RuntimeGenerationSupervisor {
     // This gives the desired zero-outage remote access during deploys: key material lives in the
     // shared file store across processes; the new gen reads it on startup; routing switches at
     // promote; old gen drains and stops cleanly when no longer needed.
-
   }
 
   /** Called by a gen (via control POST /report-desktop-ready or internally when its first
@@ -2147,7 +2229,9 @@ export class RuntimeGenerationSupervisor {
     if (g) {
       g.desktopCaptureReady = true;
       this.persistState();
-      console.log(`[DeploySupervisor] Desktop capture/webrtc host reported ready for gen ${generationId}`);
+      console.log(
+        `[DeploySupervisor] Desktop capture/webrtc host reported ready for gen ${generationId}`
+      );
     }
   }
 
@@ -2268,9 +2352,13 @@ export class RuntimeGenerationSupervisor {
         if (publicAliasStatus === 200) {
           return;
         }
-        lastError = `public alias health returned ${publicAliasStatus ?? 'no response'}`;
-        await new Promise(resolve => setTimeout(resolve, 1000));
-        continue;
+        console.warn(
+          `[DeploySupervisor] Stable local route for ${id} is healthy while public alias returned ${publicAliasStatus ?? 'no response'}; keeping generation active and repairing tunnel asynchronously.`
+        );
+        void this.ensureCloudflareTunnel(
+          `public alias health returned ${publicAliasStatus ?? 'no response'} after promotion`
+        );
+        return;
       }
 
       lastError = `stable auth probe returned ${authStatus ?? 'no response'}`;
@@ -2531,7 +2619,10 @@ export class RuntimeGenerationSupervisor {
       error: generation.lastError,
     };
     if (this.state.activeGenerationId === generation.id) {
-      this.state.activeGenerationId = null;
+      this.activateFallbackGeneration(
+        generation.id,
+        `active generation ${generation.id} process disappeared`
+      );
     }
     for (const [key, generationId] of Object.entries(this.state.sessionPins)) {
       if (generationId === generation.id) {
@@ -2819,12 +2910,17 @@ export class RuntimeGenerationSupervisor {
       const generationId =
         typeof body.generationId === 'string' && body.generationId.trim()
           ? body.generationId.trim()
-          : (typeof body.id === 'string' ? body.id.trim() : '');
+          : typeof body.id === 'string'
+            ? body.id.trim()
+            : '';
       if (generationId && this.state.generations[generationId]) {
         this.markDesktopCaptureReady(generationId);
         jsonResponse(res, 200, { success: true, generation: this.state.generations[generationId] });
       } else {
-        jsonResponse(res, 404, { success: false, error: 'Generation not found or not active for desktop report' });
+        jsonResponse(res, 404, {
+          success: false,
+          error: 'Generation not found or not active for desktop report',
+        });
       }
       return;
     }
@@ -3048,7 +3144,10 @@ export class RuntimeGenerationSupervisor {
       );
       return (data && data.sessions) || [];
     } catch (e) {
-      console.warn(`[DeploySupervisor] export-active-remote-sessions failed for ${generation.id}:`, e);
+      console.warn(
+        `[DeploySupervisor] export-active-remote-sessions failed for ${generation.id}:`,
+        e
+      );
       return [];
     }
   }
@@ -3056,7 +3155,10 @@ export class RuntimeGenerationSupervisor {
   /**
    * Send carried-over remote sessions (with keys) to a generation so it can serve them.
    */
-  private async importRemoteSessionsToGeneration(generation: RuntimeGeneration, sessions: any[]): Promise<void> {
+  private async importRemoteSessionsToGeneration(
+    generation: RuntimeGeneration,
+    sessions: any[]
+  ): Promise<void> {
     if (!sessions || sessions.length === 0) return;
     const url = `http://127.0.0.1:${generation.remotePort}/__aglit/runtime/import-remote-sessions`;
     try {
@@ -3075,7 +3177,7 @@ export class RuntimeGenerationSupervisor {
               'Content-Length': Buffer.byteLength(body),
             },
           },
-          (res) => {
+          res => {
             if (res.statusCode && res.statusCode >= 400) {
               reject(new Error(`import status ${res.statusCode}`));
             } else {
@@ -3098,7 +3200,10 @@ export class RuntimeGenerationSupervisor {
    * Tell a (draining) generation to prune the migrated remote sessions from its local
    * active/drain view so reaping can proceed after carry-over.
    */
-  private async pruneMigratedRemoteSessionsOnGeneration(generation: RuntimeGeneration, sessionIds: string[]): Promise<void> {
+  private async pruneMigratedRemoteSessionsOnGeneration(
+    generation: RuntimeGeneration,
+    sessionIds: string[]
+  ): Promise<void> {
     if (!sessionIds || sessionIds.length === 0) return;
     const url = `http://127.0.0.1:${generation.remotePort}/__aglit/runtime/prune-migrated-remote-sessions`;
     try {
@@ -3116,7 +3221,7 @@ export class RuntimeGenerationSupervisor {
               'Content-Length': Buffer.byteLength(body),
             },
           },
-          (res) => {
+          res => {
             resolve();
             res.resume();
           }
@@ -3188,10 +3293,14 @@ export class RuntimeGenerationSupervisor {
       // viewers (rdw-*, remote-desktop pins), only reap it after the *current active* has
       // desktopCaptureReady (in addition to the normal remoteOk stability). This prevents
       // killing the gen that is still serving a live viewer's pinned webrtc session + input.
-      const hadDesktop = Object.keys(this.state.sessionPins || {}).some(
-        k => isDesktopRemotePinKey(k) && this.state.sessionPins[k] === generation.id
-      ) || (generation as any)._hadDesktopRemote; // legacy marker if needed
-      if (hadDesktop && !this.state.generations[this.state.activeGenerationId!]?.desktopCaptureReady) {
+      const hadDesktop =
+        Object.keys(this.state.sessionPins || {}).some(
+          k => isDesktopRemotePinKey(k) && this.state.sessionPins[k] === generation.id
+        ) || (generation as any)._hadDesktopRemote; // legacy marker if needed
+      if (
+        hadDesktop &&
+        !this.state.generations[this.state.activeGenerationId!]?.desktopCaptureReady
+      ) {
         continue;
       }
 
@@ -3212,8 +3321,7 @@ export class RuntimeGenerationSupervisor {
             (drainStatus.activeTerminalSessions || 0) +
             (drainStatus.activeWebRtcSessions || 0)
           : 0;
-        const hasLiveWorkFromDrain =
-          activeCount > 0 || (activeIds.length > 0);
+        const hasLiveWorkFromDrain = activeCount > 0 || activeIds.length > 0;
 
         if (!stillHasPins && !hasLiveWorkFromDrain) {
           // No more sessions/pins targeting this old generation -> stop it now.
