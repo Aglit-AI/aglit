@@ -76,9 +76,12 @@ import {
   AlertTriangle,
   ChevronLeft,
   ChevronRight,
+  Grid2X2,
   ListTodo,
   Loader2,
   Mail,
+  Maximize2,
+  MessageSquare,
   RefreshCw,
   Sparkles,
   Terminal,
@@ -1500,6 +1503,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   >([]);
   const [suggestionRailItems, setSuggestionRailItems] = React.useState<AglitCardRailItem[]>([]);
   const [activeLiveStreamId, setActiveLiveStreamId] = React.useState<string | null>(null);
+  const [chatsDrawerOpen, setChatsDrawerOpen] = React.useState(false);
   const personalizationReferenceId = isDefaultSelectedWorkspace ? null : selectedWorkspace.id;
   const personalizationEnabled = !isRemoteScopedLocation() && isDefaultSelectedWorkspace;
   const { personalization: homePersonalization, setPersonalization: setHomePersonalization } =
@@ -1687,6 +1691,25 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const activeLiveStream = React.useMemo(
     () => liveStreams.find(stream => stream.streamId === activeLiveStreamId) ?? null,
     [activeLiveStreamId, liveStreams]
+  );
+  const embeddedLiveStream = React.useMemo(
+    () =>
+      activeLiveStream ??
+      liveStreams.find(stream => stream.appId === 'desktop' || stream.type === 'desktop') ??
+      liveStreams[0] ??
+      null,
+    [activeLiveStream, liveStreams]
+  );
+  const workspaceDeviceLabels = React.useMemo(
+    () =>
+      Object.fromEntries(
+        remoteHeaderWorkspaces.map(workspace => [
+          workspace.id,
+          stripTrailingWorkspaceSuffix(workspace.primaryAssistantName) ||
+            workspace.label,
+        ])
+      ),
+    [remoteHeaderWorkspaces]
   );
   const canUseWindowedOverlay =
     typeof window !== 'undefined' &&
@@ -3482,7 +3505,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   if (shouldShowWorkspaceLoading) {
     return (
       <div
-        className={`app-cosmos-base relative flex h-full min-h-full flex-col overflow-x-hidden overflow-y-auto text-slate-100 ${themeSurfaceClassName}`}
+        className={`aglit-new-chat-surface relative flex h-full min-h-full flex-col overflow-hidden text-neutral-950 ${themeSurfaceClassName}`}
         style={
           {
             WebkitAppRegion: 'no-drag',
@@ -3490,9 +3513,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           } as React.CSSProperties
         }
       >
-        <div className="app-cosmos-grid pointer-events-none fixed inset-0" />
-        <div className="app-cosmos-stars pointer-events-none fixed inset-0" />
-        <div className="app-cosmos-planets pointer-events-none fixed inset-0" />
+        <div className="aglit-new-chat-grain pointer-events-none fixed inset-0" />
         <div className="relative z-10 mx-auto flex w-full max-w-[760px] flex-1 flex-col px-6 pb-4 pt-3 sm:px-10 sm:pb-6 sm:pt-5 lg:px-12">
           <RemoteWorkspaceLoadingState />
         </div>
@@ -3502,7 +3523,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
   return (
     <div
-      className={`app-cosmos-base relative flex h-full min-h-full flex-col overflow-x-hidden overflow-y-auto text-slate-100 ${themeSurfaceClassName}`}
+      className={`aglit-new-chat-surface relative flex h-full min-h-full flex-col overflow-hidden text-neutral-950 ${themeSurfaceClassName}`}
       style={
         {
           WebkitAppRegion: 'no-drag',
@@ -3519,10 +3540,267 @@ export const NewChatPage = React.memo(function NewChatPage() {
           personalization={combinedPersonalization}
         />
       ) : null}
-      <div className="app-cosmos-grid pointer-events-none fixed inset-0" />
-      <div className="app-cosmos-stars pointer-events-none fixed inset-0" />
-      <div className="app-cosmos-planets pointer-events-none fixed inset-0" />
-      <div className="relative z-10 mx-auto flex w-full max-w-[760px] flex-1 flex-col px-6 pb-4 pt-3 sm:px-10 sm:pb-6 sm:pt-5 lg:px-12">
+      <div className="aglit-new-chat-grain pointer-events-none fixed inset-0" />
+      <div className="relative z-20 flex h-full min-h-0 w-full flex-col px-5 pb-5 pt-4 sm:px-7 sm:pb-7">
+        <header className="flex h-14 shrink-0 items-center gap-4">
+          <div className="select-none text-[18px] font-medium uppercase tracking-[0.48em] text-neutral-950">
+            Aglit
+          </div>
+          <div className="h-9 w-px bg-neutral-200" />
+          {remoteHeaderSelectedDeviceId ||
+          remoteHeaderWorkspaces.length > 0 ||
+          (hasRoutedWorkspaceScope && (selectedWorkspace || remoteHeaderSelectedDeviceId)) ||
+          canShowWorkspaceSelector ? (
+            <div className="min-w-0">
+              {((remoteHeaderSelectedDeviceId && remoteHeaderDevices.length > 0) ||
+                remoteHeaderWorkspaces.length > 0) &&
+              remoteHeaderSelectedDeviceId ? (
+                <RemoteWorkspaceDeviceSelector
+                  devices={remoteHeaderDevices}
+                  selectedDeviceId={remoteHeaderSelectedDeviceId}
+                  onRefreshDevices={onRefreshRemoteHeaderDevices ?? undefined}
+                  onSelectDevice={deviceId => {
+                    onSelectRemoteHeaderDevice?.(deviceId);
+                  }}
+                  onDeleteDevice={deviceId => {
+                    void onDeleteRemoteHeaderDevice?.(deviceId);
+                  }}
+                  workspaces={remoteHeaderWorkspaces}
+                  selectedWorkspaceId={selectedRemoteHeaderWorkspaceId}
+                  onSelectWorkspace={workspaceId => {
+                    const nextWorkspace = remoteHeaderWorkspaces.find(
+                      workspace => workspace.id === workspaceId
+                    );
+                    if (
+                      hasRoutedWorkspaceScope &&
+                      nextWorkspace?.id &&
+                      onSelectRemoteHeaderWorkspace
+                    ) {
+                      onSelectRemoteHeaderWorkspace(nextWorkspace.id);
+                      return;
+                    }
+                    setSelectedWorkspaceId(workspaceId);
+                  }}
+                  onRefresh={refreshWorkspaces}
+                  refreshing={refreshingWorkspaces}
+                  flattenWorkspaces={true}
+                  workspaceDeviceLabels={workspaceDeviceLabels}
+                />
+              ) : canShowWorkspaceSelector ? (
+                <WorkspaceSelector
+                  workspaces={workspaces}
+                  selectedId={selectedWorkspace.id}
+                  onChange={setSelectedWorkspaceId}
+                  onRefresh={refreshWorkspaces}
+                  refreshing={refreshingWorkspaces}
+                />
+              ) : null}
+            </div>
+          ) : (
+            <div className="truncate text-[13px] font-semibold text-neutral-900">
+              {agentDisplayName}
+            </div>
+          )}
+          <button
+            type="button"
+            className="hidden h-11 items-center rounded-full bg-neutral-950 px-6 text-[13px] font-semibold text-white shadow-[0_16px_38px_-22px_rgba(0,0,0,0.85)] transition hover:bg-neutral-800 sm:inline-flex"
+          >
+            Hire Employee
+          </button>
+          <div className="ml-auto flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                if (embeddedLiveStream) {
+                  setActiveLiveStreamId(embeddedLiveStream.streamId);
+                }
+              }}
+              disabled={!embeddedLiveStream}
+              className="aglit-mock-icon-button"
+              aria-label="Expand desktop"
+              title="Expand desktop"
+            >
+              <Maximize2 className="h-4 w-4" />
+            </button>
+            <button type="button" className="aglit-mock-icon-button" aria-label="Tools">
+              <Grid2X2 className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setChatsDrawerOpen(open => !open)}
+              className={`aglit-mock-icon-button ${chatsDrawerOpen ? 'is-active' : ''}`}
+              aria-label="Chats"
+              aria-pressed={chatsDrawerOpen}
+            >
+              <MessageSquare className="h-4 w-4" />
+            </button>
+            <button type="button" className="aglit-mock-avatar-button" aria-label="Account">
+              AW
+            </button>
+          </div>
+        </header>
+
+        <main className="relative min-h-0 flex-1 pt-4">
+          <section className="aglit-new-chat-desktop-frame relative h-full min-h-[420px] overflow-hidden rounded-[28px] border border-white/70 bg-[#b9dcfb] shadow-[0_28px_80px_-44px_rgba(15,23,42,0.42)]">
+            {embeddedLiveStream ? (
+              <LiveStreamWindow
+                event={embeddedLiveStream}
+                attachmentSessionId={draftSessionId ?? undefined}
+                variant="full"
+                showControls={false}
+                workspaceId={forcedReferenceId}
+                className="h-full rounded-none border-0 bg-transparent shadow-none"
+                onClose={() => setActiveLiveStreamId(null)}
+              />
+            ) : (
+              <div className="aglit-new-chat-stream-placeholder absolute inset-0">
+                <div className="absolute left-8 top-8 hidden w-36 rounded-[18px] bg-white/28 p-4 text-neutral-950 shadow-sm backdrop-blur-md lg:block">
+                  <div className="text-[10px] font-semibold uppercase">Tue 10 Jun</div>
+                  <div className="mt-3 grid grid-cols-7 gap-1 text-center text-[10px] text-neutral-700">
+                    {Array.from({ length: 35 }, (_, index) => (
+                      <span
+                        key={index}
+                        className={index === 9 ? 'rounded-full bg-neutral-800 text-white' : ''}
+                      >
+                        {index + 1 <= 30 ? index + 1 : ''}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+                <div className="absolute left-8 top-56 hidden w-36 rounded-[18px] bg-white/28 p-4 text-neutral-950 shadow-sm backdrop-blur-md lg:block">
+                  <div className="text-[11px] font-medium">Los Angeles</div>
+                  <div className="mt-1 text-[28px] font-medium leading-none">72°</div>
+                  <div className="mt-5 text-[13px]">Sunny</div>
+                  <div className="text-[11px] text-neutral-700">H:80° L:63°</div>
+                </div>
+                <div className="absolute left-1/2 top-[44%] h-[300px] w-[min(52vw,660px)] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-[10px] border border-neutral-900/20 bg-[#111418] shadow-[0_26px_70px_-30px_rgba(0,0,0,0.78)]">
+                  <div className="flex h-8 items-center gap-2 border-b border-white/8 bg-white/8 px-3">
+                    <span className="h-2.5 w-2.5 rounded-full bg-[#ff5f57]" />
+                    <span className="h-2.5 w-2.5 rounded-full bg-[#febc2e]" />
+                    <span className="h-2.5 w-2.5 rounded-full bg-[#28c840]" />
+                    <span className="ml-auto mr-auto text-[11px] text-white/64">
+                      aglit-ai - zsh
+                    </span>
+                  </div>
+                  <div className="p-5 font-mono text-[13px] leading-6 text-slate-200">
+                    <div>
+                      <span className="text-lime-400">&gt;</span> aglit-ai git:(main) npm run test
+                    </div>
+                    <div className="mt-5 space-y-1">
+                      {['src/api/webhook.test.ts', 'src/client.test.ts', 'src/utils.test.ts'].map(
+                        file => (
+                          <div key={file}>
+                            <span className="rounded bg-lime-500 px-1.5 py-0.5 text-[11px] font-bold text-white">
+                              PASS
+                            </span>{' '}
+                            {file}
+                          </div>
+                        )
+                      )}
+                    </div>
+                  </div>
+                </div>
+                <div className="absolute bottom-24 left-1/2 hidden h-14 -translate-x-1/2 items-center gap-4 rounded-[18px] bg-white/34 px-4 shadow-sm backdrop-blur-md md:flex">
+                  {['Finder', 'Terminal', 'VS Code', 'Notion', 'Slack', 'Chrome'].map(label => (
+                    <div
+                      key={label}
+                      className="flex h-10 w-10 items-center justify-center rounded-[10px] bg-white/70 text-[10px] font-semibold text-neutral-700 shadow-sm"
+                      title={label}
+                    >
+                      {label.slice(0, 1)}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {demoDeviceHint || emailTriggerHint ? (
+              <div className="absolute left-4 top-4 z-20 flex items-center gap-2">
+                {demoDeviceHint ? (
+                  <span className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-amber-200 bg-white/70 text-amber-600 shadow-sm backdrop-blur">
+                    <AlertTriangle className="h-3.5 w-3.5" />
+                  </span>
+                ) : null}
+                {emailTriggerHint ? (
+                  <a
+                    href={`mailto:${emailTriggerMailboxes[0]}`}
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-neutral-200 bg-white/70 text-neutral-700 shadow-sm backdrop-blur transition hover:bg-white"
+                    aria-label={`Email ${agentDisplayName}`}
+                  >
+                    <Mail className="h-3.5 w-3.5" />
+                  </a>
+                ) : null}
+              </div>
+            ) : null}
+
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-col items-center gap-3 px-4 pb-5">
+              {displayedRailItems.length > 0 ? (
+                <section className="pointer-events-auto w-full max-w-[680px]">
+                  <AglitCardRail
+                    items={displayedRailItems}
+                    animationSeconds={shouldAutoScrollDisplayedRail ? 220 : undefined}
+                    autoScrollPxPerSecond={shouldAutoScrollDisplayedRail ? 30 : undefined}
+                    autoScrollMode={shouldAutoScrollDisplayedRail ? 'loop' : undefined}
+                    autoScrollDirection={shouldAutoScrollDisplayedRail ? 'right' : undefined}
+                    scrollWithVerticalWheel={true}
+                    centerTrack={true}
+                    onNeedMoreItems={useWorkspaceTaskRailOnly ? undefined : appendMoreSuggestionItems}
+                    needMoreAheadPx={useWorkspaceTaskRailOnly ? undefined : 1200}
+                  />
+                </section>
+              ) : workspaceTasksLoading ? (
+                <section className="pointer-events-auto w-full max-w-[680px]">
+                  <NewChatRailSkeleton />
+                </section>
+              ) : null}
+
+              <div className="pointer-events-auto w-full max-w-[960px]">
+                <NewChatComposer
+                  agentDisplayName={agentDisplayName}
+                  placeholderText={composerPlaceholder}
+                  attachmentSessionId={attachmentSessionId}
+                  draft={draft}
+                  onDraftChange={setDraft}
+                  onSubmit={(draftOverride?: string) => {
+                    void handleSubmit(draftOverride);
+                  }}
+                  onStartVoice={() => {
+                    void handleStartVoice();
+                  }}
+                  onOpenSketch={() => {
+                    void handleOpenSketch();
+                  }}
+                  launchingText={launchingText}
+                  launchingVoice={launchingVoice}
+                  initializingSession={initializingSession}
+                  canSend={canSend}
+                  theme={theme}
+                />
+              </div>
+            </div>
+
+            <aside
+              className={`aglit-new-chat-drawer absolute right-4 top-4 z-30 h-[calc(100%-2rem)] w-[min(380px,calc(100vw-2rem))] rounded-[24px] border border-neutral-200/80 bg-white/88 shadow-[0_24px_80px_-38px_rgba(15,23,42,0.44)] backdrop-blur-[24px] transition-all duration-300 ease-out ${
+                chatsDrawerOpen
+                  ? 'translate-x-0 opacity-100'
+                  : 'pointer-events-none translate-x-[calc(100%+2rem)] opacity-0'
+              }`}
+              aria-hidden={!chatsDrawerOpen}
+            >
+              <RecentConversationsPanel
+                agentId={agentId}
+                title="Chats"
+                onConversationClick={summary => {
+                  setChatsDrawerOpen(false);
+                  handleRecentConversationClick(summary);
+                }}
+              />
+            </aside>
+          </section>
+        </main>
+      </div>
+      {false ? (
+      <div className="hidden">
         {remoteHeaderSelectedDeviceId ||
         remoteHeaderWorkspaces.length > 0 ||
         (hasRoutedWorkspaceScope && (selectedWorkspace || remoteHeaderSelectedDeviceId)) ||
@@ -3533,7 +3811,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             remoteHeaderSelectedDeviceId ? (
               <RemoteWorkspaceDeviceSelector
                 devices={remoteHeaderDevices}
-                selectedDeviceId={remoteHeaderSelectedDeviceId}
+                selectedDeviceId={remoteHeaderSelectedDeviceId ?? ''}
                 onRefreshDevices={onRefreshRemoteHeaderDevices ?? undefined}
                 onSelectDevice={deviceId => {
                   onSelectRemoteHeaderDevice?.(deviceId);
@@ -3808,6 +4086,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           ) : null}
         </div>
       </div>
+      ) : null}
 
       {activeLiveStream ? (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/62 p-4 backdrop-blur-[3px]">

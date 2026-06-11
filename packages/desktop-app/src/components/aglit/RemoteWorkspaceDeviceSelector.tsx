@@ -30,6 +30,8 @@ interface RemoteWorkspaceDeviceSelectorProps {
   onSelectWorkspace: (workspaceId: string) => void;
   onRefresh?: () => Promise<void> | void;
   refreshing?: boolean;
+  flattenWorkspaces?: boolean;
+  workspaceDeviceLabels?: Record<string, string>;
 }
 
 type WorkspaceSectionKey = 'company' | 'organization' | 'team' | 'personal';
@@ -370,6 +372,8 @@ export function RemoteWorkspaceDeviceSelector({
   onSelectWorkspace,
   onRefresh,
   refreshing = false,
+  flattenWorkspaces = false,
+  workspaceDeviceLabels,
 }: RemoteWorkspaceDeviceSelectorProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [activePanel, setActivePanel] = useState<'device' | 'workspace'>('device');
@@ -468,6 +472,30 @@ export function RemoteWorkspaceDeviceSelector({
     : false;
   const shouldRequireDeviceStep = normalizedDevices.length > 1;
 
+  const flattenedWorkspaceOptions = useMemo(
+    () =>
+      workspaces
+        .map(workspace => {
+          const compatibleDevice =
+            normalizedDevices.find(device => isWorkspaceCompatibleWithDevice(workspace, device)) ??
+            selectedDevice ??
+            normalizedDevices[0];
+          return {
+            workspace,
+            device: compatibleDevice,
+            label:
+              workspaceDeviceLabels?.[workspace.id]?.trim() ||
+              workspace.primaryAssistantName?.trim() ||
+              toPrimaryWorkspaceName(workspace),
+          };
+        })
+        .filter(option => option.device),
+    [normalizedDevices, selectedDevice, workspaceDeviceLabels, workspaces]
+  );
+  const flattenedSelectedOption =
+    flattenedWorkspaceOptions.find(option => option.workspace.id === selectedWorkspace?.id) ??
+    flattenedWorkspaceOptions[0];
+
   useEffect(() => {
     if (!isOpen) {
       return;
@@ -479,6 +507,128 @@ export function RemoteWorkspaceDeviceSelector({
 
   if (!selectedDevice && !selectedWorkspace) {
     return null;
+  }
+
+  if (flattenWorkspaces) {
+    const selectedLabel =
+      flattenedSelectedOption?.label ||
+      (selectedWorkspace ? toPrimaryWorkspaceName(selectedWorkspace) : selectedDeviceLabel);
+    const selectedScope = flattenedSelectedOption?.workspace
+      ? toWorkspaceScopeLine(flattenedSelectedOption.workspace) ||
+        getWorkspaceScopeFallback(flattenedSelectedOption.workspace)
+      : selectedDeviceLabel;
+
+    return (
+      <div ref={containerRef} className="relative w-full max-w-[18rem] shrink-0">
+        <button
+          type="button"
+          onClick={() => {
+            const nextOpen = !isOpen;
+            setIsOpen(nextOpen);
+            if (nextOpen) {
+              void onRefreshDevices?.();
+            }
+          }}
+          className="flex h-11 w-full items-center gap-2 rounded-full border border-neutral-200/80 bg-white/72 px-3 text-left text-neutral-950 shadow-[0_18px_44px_-34px_rgba(15,23,42,0.42),inset_0_1px_0_rgba(255,255,255,0.92)] backdrop-blur-[18px] transition hover:border-neutral-300 hover:bg-white/88 focus:outline-none focus-visible:border-neutral-400 focus-visible:ring-2 focus-visible:ring-neutral-900/10"
+          aria-haspopup="dialog"
+          aria-expanded={isOpen}
+          aria-label="Select employee"
+        >
+          <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-neutral-200 bg-neutral-50 text-neutral-900">
+            <User size={15} aria-hidden="true" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="flex min-w-0 items-center gap-1.5">
+              {selectedDeviceNameLoading ? (
+                <RefreshCw size={11} className="shrink-0 animate-spin text-neutral-500" />
+              ) : null}
+              <span className="block truncate text-[13px] font-semibold leading-[1.2]">
+                {selectedLabel}
+              </span>
+            </span>
+            <span className="mt-0.5 block truncate text-[10px] font-medium text-neutral-500">
+              {selectedScope}
+            </span>
+          </span>
+          <ChevronDown
+            size={15}
+            className={`shrink-0 text-neutral-600 transition ${isOpen ? 'rotate-180' : ''}`}
+          />
+        </button>
+
+        {isOpen ? (
+          <div className="absolute left-0 top-[calc(100%+0.6rem)] z-[1000] flex max-h-[min(30rem,calc(100vh-7rem))] w-[24rem] max-w-[min(24rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-[20px] border border-neutral-200/80 bg-white/92 p-2 text-neutral-950 shadow-[0_30px_90px_-34px_rgba(15,23,42,0.42),inset_0_1px_0_rgba(255,255,255,0.92)] backdrop-blur-[24px]">
+            <div className="flex items-center justify-between gap-3 px-2 py-1.5">
+              <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-neutral-500">
+                Employees
+              </div>
+              {onRefresh ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void onRefreshDevices?.();
+                    void onRefresh();
+                  }}
+                  disabled={refreshing}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-neutral-200 bg-white px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-neutral-600 shadow-sm transition hover:border-neutral-300 hover:text-neutral-950 disabled:cursor-wait disabled:opacity-70"
+                  aria-label="Refresh employees"
+                >
+                  <RefreshCw size={12} className={refreshing ? 'animate-spin' : ''} />
+                  Refresh
+                </button>
+              ) : null}
+            </div>
+            <div className="min-h-0 overflow-y-auto overscroll-contain pr-1">
+              <div className="space-y-1">
+                {flattenedWorkspaceOptions.map(option => {
+                  const workspace = option.workspace;
+                  const device = option.device;
+                  const isSelected =
+                    workspace.id === selectedWorkspace?.id &&
+                    device.deviceId === selectedDevice?.deviceId;
+                  const metaLine =
+                    toWorkspaceScopeLine(workspace) ||
+                    getWorkspaceScopeFallback(workspace) ||
+                    toDeviceMetaLine(device);
+                  return (
+                    <button
+                      key={`${device.deviceId}:${workspace.id}`}
+                      type="button"
+                      onClick={() => {
+                        onSelectDevice(device.deviceId);
+                        onSelectWorkspace(workspace.id);
+                        setIsOpen(false);
+                      }}
+                      className={`flex w-full items-center gap-3 rounded-[14px] border px-3 py-2.5 text-left transition ${
+                        isSelected
+                          ? 'border-neutral-950/12 bg-neutral-950/[0.055] shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]'
+                          : 'border-transparent bg-transparent hover:border-neutral-200 hover:bg-neutral-50'
+                      }`}
+                    >
+                      <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-neutral-200 bg-white text-neutral-800">
+                        <DevicePlatformBrandIcon
+                          platform={device.platform}
+                          className="h-4 w-4"
+                        />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[13px] font-semibold text-neutral-950">
+                          {option.label}
+                        </span>
+                        <span className="mt-0.5 block truncate text-[11px] text-neutral-500">
+                          {metaLine}
+                        </span>
+                      </span>
+                      {isSelected ? <Check size={15} className="shrink-0 text-neutral-900" /> : null}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        ) : null}
+      </div>
+    );
   }
 
   return (

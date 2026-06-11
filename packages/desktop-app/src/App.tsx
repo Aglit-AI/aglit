@@ -498,7 +498,8 @@ function AppShell({
       : remoteChatInitialSurface === 'terminal'
         ? 'remote-terminal'
         : null;
-  const showSharedShell = effectiveShowShell && !isMobileEmbeddedRemote;
+  const isMockChatSurface = effectiveView === 'new-chat' || effectiveView === 'chat';
+  const showSharedShell = effectiveShowShell && !isMobileEmbeddedRemote && !isMockChatSurface;
 
   // Set platform CSS class on <html> for platform-specific styling (e.g., title bar padding)
   useEffect(() => {
@@ -2848,7 +2849,7 @@ function AppShell({
       ...(shellWorkspaceThemeStyle ?? {}),
       ...(shellWorkspaceBranding.fontFamily
         ? { fontFamily: shellWorkspaceBranding.fontFamily }
-        : {}),
+        : { fontFamily: '"Sora", "Manrope", "Segoe UI", sans-serif' }),
       ...(shellWorkspaceBranding.backgroundLayer
         ? {
             backgroundImage: shellWorkspaceBranding.backgroundLayer,
@@ -2920,7 +2921,9 @@ function AppShell({
   return (
     <RemoteDesktopWebRtcHostProvider sessionId={null}>
       <div
-        className="relative h-screen app-background text-slate-900 dark:text-slate-100 overflow-hidden"
+        className={`relative h-screen text-slate-900 dark:text-slate-100 overflow-hidden ${
+          isMockChatSurface ? 'aglit-mock-app-background' : 'app-background'
+        }`}
         style={appShellStyle}
       >
         {/* Subtle ambient background - blends with sidebar */}
@@ -2997,7 +3000,9 @@ function AppShell({
                 ></div>
                 <div
                   className={`relative flex h-full w-full flex-col overflow-hidden text-slate-900 dark:text-slate-100 ${
-                    isMobileEmbeddedRemote
+                    isMockChatSurface
+                      ? 'border-0 bg-transparent shadow-none backdrop-blur-none'
+                      : isMobileEmbeddedRemote
                       ? 'border-0 bg-slate-950 shadow-none backdrop-blur-none'
                       : 'rounded-[28px] border border-white/25 bg-[rgba(15,23,42,0.04)] shadow-[0_28px_90px_rgba(15,23,42,0.28)] backdrop-blur-[26px] dark:border-white/14 dark:bg-slate-950/80'
                   }`}
@@ -3057,7 +3062,13 @@ function AppShell({
                     {(effectiveView === 'chat' ||
                       (remoteScoped &&
                         (effectiveView === 'computer' || effectiveView === 'terminal'))) && (
-                      <div className="absolute inset-0 animate-page-transition">
+                      <div
+                        className={`absolute inset-0 ${
+                          isMockChatSurface
+                            ? 'animate-chat-panel-enter'
+                            : 'animate-page-transition'
+                        }`}
+                      >
                         <RemoteChatPage
                           initialSurface={remoteChatInitialSurface}
                           initialSessionContext={remoteChatInitialSessionContext}

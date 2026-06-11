@@ -186,12 +186,12 @@ export const NewChatComposer = React.memo(function NewChatComposer({
   const containerClassName = React.useMemo(() => {
     switch (theme?.accentPreset) {
       case 'ocean-mint':
-        return 'border-cyan-400/50 bg-cyan-950/20 focus-within:border-teal-300/70 focus-within:ring-teal-400/25';
+        return 'border-white/80 bg-white/86 focus-within:border-teal-200 focus-within:ring-teal-300/25';
       case 'sunrise':
-        return 'border-orange-300/40 bg-rose-950/18 focus-within:border-orange-200/70 focus-within:ring-rose-300/25';
+        return 'border-white/80 bg-white/86 focus-within:border-orange-200 focus-within:ring-orange-300/25';
       case 'blue-sky':
       default:
-        return 'border-slate-500/50 bg-slate-700/40 focus-within:border-sky-400/70 focus-within:ring-sky-500/30';
+        return 'border-white/80 bg-white/88 focus-within:border-neutral-200 focus-within:ring-neutral-900/10';
     }
   }, [theme?.accentPreset]);
 
@@ -237,7 +237,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
 
   return (
     <div
-      className={`relative min-h-[142px] rounded-[28px] border px-3 py-3 transition-colors focus-within:ring-2 ${containerClassName}`}
+      className={`relative min-h-[76px] rounded-[26px] border px-3 py-3 shadow-[0_20px_60px_-36px_rgba(15,23,42,0.48),inset_0_1px_0_rgba(255,255,255,0.95)] backdrop-blur-[22px] transition-colors focus-within:ring-2 ${containerClassName}`}
       style={containerStyle}
     >
       {attachedInput ? (
@@ -267,13 +267,18 @@ export const NewChatComposer = React.memo(function NewChatComposer({
             : `Message ${agentDisplayName}`
         }
         placeholderMaxLines={2}
-        className="h-[92px] w-full resize-none bg-transparent px-3 pb-14 pt-3 text-[15px] leading-6 text-slate-50 outline-none transition-colors placeholder:text-slate-200/80"
+        className="min-h-[48px] w-full resize-none bg-transparent px-14 py-3 pr-[11.5rem] text-[15px] leading-6 text-neutral-950 outline-none transition-colors placeholder:text-neutral-400"
         style={inputStyle}
       />
 
-      <div className="absolute inset-x-3 bottom-3 flex items-end justify-between gap-3 px-1">
-        <div className="flex flex-col items-start gap-1">
-          <div className="flex items-center gap-2">
+      <div className="absolute bottom-1/2 left-4 flex translate-y-1/2 items-center">
+        <span className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-neutral-100 text-neutral-950">
+          *
+        </span>
+      </div>
+
+      <div className="absolute bottom-1/2 right-4 flex translate-y-1/2 items-center gap-2">
+        <div className="flex items-center gap-1.5">
             <ChatAttachmentControls
               sessionId={attachmentSessionId}
               isInlineLayout={false}
@@ -282,7 +287,6 @@ export const NewChatComposer = React.memo(function NewChatComposer({
               showAttachmentSummary={false}
               onSelectSketchClick={onOpenSketch}
             />
-          </div>
         </div>
 
         {shouldShowSpeakAction ? (
@@ -300,10 +304,10 @@ export const NewChatComposer = React.memo(function NewChatComposer({
             type="button"
             onClick={submitWithLiveDraft}
             disabled={primaryDisabled}
-            className={`inline-flex h-8 w-8 items-center justify-center rounded-full transition-all duration-200 ${
+            className={`inline-flex h-10 w-10 items-center justify-center rounded-full transition-all duration-200 ${
               primaryDisabled
-                ? 'cursor-not-allowed border border-slate-600/50 bg-slate-700/70 text-slate-300 opacity-70'
-                : 'aglit-accent-primary-button text-white ring-2 ring-offset-2 ring-offset-slate-950 animate-pulse-glow'
+                ? 'cursor-not-allowed border border-neutral-200 bg-neutral-100 text-neutral-400 opacity-70'
+                : 'bg-neutral-950 text-white shadow-[0_12px_28px_-14px_rgba(0,0,0,0.78)] ring-2 ring-neutral-950/10'
             }`}
             style={{
               ...(primaryDisabled ? undefined : sendButtonStyle),
@@ -311,10 +315,10 @@ export const NewChatComposer = React.memo(function NewChatComposer({
                 ? undefined
                 : {
                     boxShadow:
-                      '0 0 28px rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.55), 0 0 52px -18px rgb(var(--aglit-theme-secondary-rgb, 59 130 246) / 0.7)',
-                    borderColor: 'rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.44)',
+                      '0 18px 32px -18px rgba(0,0,0,0.82), inset 0 1px 0 rgba(255,255,255,0.18)',
+                    borderColor: 'rgba(0,0,0,0.08)',
                     ['--tw-ring-color' as any]:
-                      'rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.6)',
+                      'rgba(0,0,0,0.12)',
                   }) ?? {}),
             }}
             aria-label="Send message"

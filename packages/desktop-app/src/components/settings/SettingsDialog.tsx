@@ -48,7 +48,9 @@ import { getRemoteRuntime } from '../../config/remote-runtime';
 import { p1_chatTools, p1_systemTools } from '../../generated/tool-client';
 import { useAuth } from '../../hooks/useAuth';
 import { useAutoUpdater } from '../../hooks/useAutoUpdater';
+import { useWorkspace } from '../../hooks/useWorkspace';
 import { type TaskTrigger, useTasks, useUpdateTask } from '../../hooks/useTasks';
+import { useRemoteBootstrapStore } from '../../stores/remoteBootstrapStore';
 import {
   DAILY_GLINT_SYSTEM_TASK_KEY,
   buildDailySixAmTrigger,
@@ -66,6 +68,8 @@ import { AnchoredDialog } from '../AnchoredDialog';
 import { Dialog } from '../Dialog';
 import { ComputerMetricsCards } from '../home/HomeComputerMetricsCard';
 import { VoiceProviderSetupDialog } from '../setup/VoiceProviderSetupDialog';
+import { RemoteWorkspaceDeviceSelector } from '../aglit/RemoteWorkspaceDeviceSelector';
+import { WorkspaceSelector } from '../aglit/WorkspaceSelector';
 import { SettingsLoginDialog } from './SettingsLoginDialog';
 import { SettingsSectionShell, type SettingsSectionShellItem } from './SettingsSectionShell';
 import { SttCorrectionsCard } from './SttCorrectionsCard';
@@ -317,7 +321,38 @@ export const SettingsDialog = memo(function SettingsDialog({
     signOut,
     checkAuth,
   } = useAuth();
+
   const {
+    workspaces,
+    selectedWorkspace,
+    setSelectedWorkspaceId,
+    canShowWorkspaceSelector,
+    refreshWorkspaces,
+    refreshing: refreshingWorkspaces,
+  } = useWorkspace();
+
+  const remoteHeaderDevices = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
+  const remoteHeaderSelectedDeviceId = useRemoteBootstrapStore(
+    state => state.remoteHeaderSelectedDeviceId
+  );
+  const onRefreshRemoteHeaderDevices = useRemoteBootstrapStore(
+    state => state.onRefreshRemoteHeaderDevices
+  );
+  const onSelectRemoteHeaderDevice = useRemoteBootstrapStore(
+    state => state.onSelectRemoteHeaderDevice
+  );
+  const onDeleteRemoteHeaderDevice = useRemoteBootstrapStore(
+    state => state.onDeleteRemoteHeaderDevice
+  );
+  const onSelectRemoteHeaderWorkspace = useRemoteBootstrapStore(
+    state => state.onSelectRemoteHeaderWorkspace
+  );
+
+  const remoteHeaderWorkspaces = workspaces;
+  const selectedRemoteHeaderWorkspaceId = selectedWorkspace?.id;
+
+  const {
+
     toolApprovalMode,
     setToolApprovalMode,
     developerModeEnabled,
@@ -2147,26 +2182,77 @@ export const SettingsDialog = memo(function SettingsDialog({
         );
       case 'account-delete':
         return (
-          <div className="rounded-xl border border-red-500/20 bg-slate-800/40 p-4">
-            <div className="flex items-start gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-red-500/10">
-                <Trash2 size={18} className="text-red-300" />
+          <div className="space-y-4">
+            {/* Device + workspace selector + sign out (especially useful on web / remote layouts
+                where the account settings / delete card is shown inside ChatDialog portal or
+                public web surfaces). Keeps context switching and logout close to destructive account action. */}
+            {(remoteHeaderSelectedDeviceId || remoteHeaderWorkspaces.length > 0 || canShowWorkspaceSelector) && (
+              <div className="rounded-xl border border-slate-700/50 bg-slate-800/30 p-3">
+                <div className="mb-2 flex items-center justify-between">
+                  <div className="text-[11px] font-medium text-slate-300">Workspace &amp; Device</div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await signOut();
+                      onClose();
+                    }}
+                    className="rounded-md border border-slate-600/60 bg-slate-900/40 px-2 py-0.5 text-[11px] font-medium text-slate-200 transition hover:bg-slate-700/60 hover:text-white"
+                  >
+                    Sign out
+                  </button>
+                </div>
+                {remoteHeaderSelectedDeviceId || remoteHeaderWorkspaces.length > 0 ? (
+                  <RemoteWorkspaceDeviceSelector
+                    devices={remoteHeaderDevices}
+                    selectedDeviceId={remoteHeaderSelectedDeviceId || ''}
+                    onRefreshDevices={onRefreshRemoteHeaderDevices || undefined}
+                    onSelectDevice={onSelectRemoteHeaderDevice || (() => {})}
+                    onDeleteDevice={onDeleteRemoteHeaderDevice || undefined}
+                    workspaces={remoteHeaderWorkspaces}
+                    selectedWorkspaceId={selectedRemoteHeaderWorkspaceId || ''}
+                    onSelectWorkspace={workspaceId => {
+                      if (onSelectRemoteHeaderWorkspace) {
+                        onSelectRemoteHeaderWorkspace(workspaceId);
+                      } else {
+                        setSelectedWorkspaceId(workspaceId);
+                      }
+                    }}
+                    onRefresh={refreshWorkspaces}
+                    refreshing={refreshingWorkspaces}
+                  />
+                ) : canShowWorkspaceSelector ? (
+                  <WorkspaceSelector
+                    workspaces={workspaces}
+                    selectedId={selectedWorkspace.id}
+                    onChange={setSelectedWorkspaceId}
+                    onRefresh={refreshWorkspaces}
+                    refreshing={refreshingWorkspaces}
+                  />
+                ) : null}
               </div>
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-medium text-slate-100">{t('settings.deleteAccount')}</p>
-                <p className="mt-1 text-[11px] leading-5 text-slate-400">
-                  {t('settingsDialog.deleteAccountDescription')}
-                </p>
+            )}
+
+            <div className="rounded-xl border border-red-500/20 bg-slate-800/40 p-4">
+              <div className="flex items-start gap-3">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-red-500/10">
+                  <Trash2 size={18} className="text-red-300" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium text-slate-100">{t('settings.deleteAccount')}</p>
+                  <p className="mt-1 text-[11px] leading-5 text-slate-400">
+                    {t('settingsDialog.deleteAccountDescription')}
+                  </p>
+                </div>
               </div>
+              <button
+                type="button"
+                onClick={handleDeleteAccount}
+                disabled={isDeletingAccount}
+                className="mt-5 w-full rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm font-medium text-red-300 transition-colors hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {isDeletingAccount ? t('common.status.deleting') : t('settings.deleteAccount')}
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={handleDeleteAccount}
-              disabled={isDeletingAccount}
-              className="mt-5 w-full rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm font-medium text-red-300 transition-colors hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {isDeletingAccount ? t('common.status.deleting') : t('settings.deleteAccount')}
-            </button>
           </div>
         );
       case 'company-workspace':

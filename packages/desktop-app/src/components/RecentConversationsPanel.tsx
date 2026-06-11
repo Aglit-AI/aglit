@@ -1021,15 +1021,40 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       }
       return;
     }
+
+    // For remote workspace (browser remote UI for scoped device/workspace), seed persisted
+    // recents from localStorage (keyed by device+workspace) into the store *early*. This makes the
+    // panel show the last known chats immediately on refresh or re-load ("no loads from
+    // scratch"), while we still do the fetch below to refresh with current data (per the
+    // requested lifecycle). If the fetch is slow or fails (e.g. E2E transient on refresh),
+    // previous data remains visible. We seed before the lastIdentity guard (the guard only
+    // suppresses redundant *fetches* for stable non-remote identities).
+    if (isRemoteWorkspaceContext) {
+      const devId = remoteScopeDeviceId;
+      const wsId = remoteScopeWorkspaceId;
+      if (devId && wsId) {
+        const seeded = useSessionHistoryStore.getState().loadPersistedRemoteRecents(devId, wsId);
+        if (seeded) {
+          console.log('[RecentConversationsPanel] seeded remote recents from localStorage', {
+            devId,
+            wsId,
+            count: useSessionHistoryStore.getState().summaries.length,
+          });
+        }
+      }
+    }
+
     if (lastIdentityFetchKeyRef.current === recentConversationsIdentityKey) {
       return;
     }
+
     const normalizedAgentId = agentId?.trim() || null;
-    if (!isRemoteWorkspaceContext && !normalizedAgentId && summaries.length > 0) {
+    if (!normalizedAgentId && summaries.length > 0 && !isRemoteWorkspaceContext) {
       lastIdentityFetchKeyRef.current = recentConversationsIdentityKey;
       console.log('[RecentConversationsPanel] initial recents fetch skipped: using cached data', {
         summariesCount: summaries.length,
         requestedLimit,
+        isRemoteWorkspaceContext,
       });
       return;
     }

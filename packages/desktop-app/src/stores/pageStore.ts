@@ -20,6 +20,7 @@ export type View =
   | 'container'
   | 'computer'
   | 'terminal'
+  | 'file-editor'
   | 'chat'
   | 'settings';
 
