@@ -108,6 +108,30 @@ const currentRuntimeGenerationId = (): string | null => {
   return generationId || null;
 };
 
+const writeJsonFileAtomicSync = (filePath: string, value: unknown): void => {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const tempPath = `${filePath}.${process.pid}.${Date.now()}-${Math.random().toString(36).slice(2, 8)}.tmp`;
+  const serialized = JSON.stringify(value, null, 2);
+  fs.writeFileSync(tempPath, serialized, 'utf8');
+  try {
+    fs.renameSync(tempPath, filePath);
+  } catch (renameError) {
+    fs.writeFileSync(filePath, serialized, 'utf8');
+    console.warn(
+      '⚠️ [RemoteDesktopWebRtcService] Falling back to direct write after atomic rename failure:',
+      renameError
+    );
+  } finally {
+    try {
+      if (fs.existsSync(tempPath)) {
+        fs.unlinkSync(tempPath);
+      }
+    } catch {
+      // Best-effort temp cleanup.
+    }
+  }
+};
+
 const shouldFilterBySupervisorGeneration = (): boolean =>
   process.env.AGLIT_SUPERVISED_GENERATION === '1' && Boolean(currentRuntimeGenerationId());
 
@@ -548,6 +572,9 @@ export class RemoteDesktopWebRtcService {
           ? null
           : path.join(PathManager.getUserDataPath(), 'remote-access', 'remote-desktop-webrtc.json');
     this.storageManager = this.resolveStorageManagerSafe();
+    if (this.explicitProcessStartedAt) {
+      this.sessions.clear();
+    }
   }
 
   private resolveStorageManagerSafe(): FileStorageManager {
@@ -978,44 +1005,31 @@ export class RemoteDesktopWebRtcService {
       // (remote-access.json under key), not a dedicated plaintext remote-desktop-webrtc.json.
       // This matches the contract for remote/E2E session and key state used by the
       // remote-access middleware and remote-session-service.
-      void this.storageManager
-        .put(WEBRTC_STORAGE_DB, WEBRTC_STORAGE_KEY, payload)
-        .then(() => {
-          // Refresh cache from the storage db mtime (other writers to same db may bump mtime).
-          try {
-            const dbPath = this.getWebrtcStorageDbPath();
-            const stat = fs.statSync(dbPath);
-            this.diskSessionCache = {
-              loadedAt: Date.now(),
-              mtimeMs: stat.mtimeMs,
-              size: stat.size,
-              sessions: new Map(merged),
-            };
-          } catch {}
-        })
-        .catch(err => {
-          console.warn(
-            '[RemoteDesktopWebRtcService] Unified storage put for webrtc state failed; legacy dedicated file fallback for this write only:',
-            err
-          );
-          // Fallback: still ensure the signaling data is on disk for this process lifetime
-          // (and for any not-yet-updated peer process). Use the old path as emergency only.
-          try {
-            fs.mkdirSync(path.dirname(persistPath), { recursive: true });
-            const tempPath = `${persistPath}.${process.pid}.${Date.now()}.tmp`;
-            const serialized = JSON.stringify(payload);
-            fs.writeFileSync(tempPath, serialized, 'utf8');
-            try {
-              fs.renameSync(tempPath, persistPath);
-            } catch {
-              fs.writeFileSync(persistPath, serialized, 'utf8');
-            } finally {
-              if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
-            }
-          } catch (fsErr) {
-            console.error('[RemoteDesktopWebRtcService] Legacy fallback write also failed:', fsErr);
-          }
-        });
+      const dbPath = this.getWebrtcStorageDbPath();
+      let dbContent: Record<string, unknown> = {};
+      try {
+        if (fs.existsSync(dbPath)) {
+          const raw = fs.readFileSync(dbPath, 'utf8').trim();
+          dbContent = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+        }
+      } catch (readError) {
+        console.warn(
+          '[RemoteDesktopWebRtcService] Failed to read remote-access storage before webrtc write; preserving only webrtc key:',
+          readError
+        );
+        dbContent = {};
+      }
+      dbContent[WEBRTC_STORAGE_KEY] = payload;
+      writeJsonFileAtomicSync(dbPath, dbContent);
+      try {
+        const stat = fs.statSync(dbPath);
+        this.diskSessionCache = {
+          loadedAt: Date.now(),
+          mtimeMs: stat.mtimeMs,
+          size: stat.size,
+          sessions: new Map(merged),
+        };
+      } catch {}
     } catch (error) {
       console.warn('⚠️ [RemoteDesktopWebRtcService] Failed to persist sessions:', error);
     }
@@ -1023,8 +1037,16 @@ export class RemoteDesktopWebRtcService {
 
   private syncSessions(now = Date.now()): void {
     const diskSessions = this.loadSessionsFromDisk();
-    this.sessions.clear();
+    const merged = new Map<string, RemoteDesktopWebRtcSession>(this.sessions);
     for (const [sessionId, session] of diskSessions) {
+      const existingSession = merged.get(sessionId);
+      merged.set(
+        sessionId,
+        existingSession ? this.mergeSessions(existingSession, session) : session
+      );
+    }
+    this.sessions.clear();
+    for (const [sessionId, session] of merged) {
       this.sessions.set(sessionId, session);
     }
     this.cleanupExpiredSessions(now);
@@ -1094,14 +1116,16 @@ export class RemoteDesktopWebRtcService {
   private cleanupExpiredSessions(now = Date.now()): void {
     let removed = false;
     for (const [id, session] of this.sessions) {
+      const pendingAgeMs = now - session.createdAt;
       const answeredViewerIdle =
         Boolean(session.answerSdp) &&
         typeof session.viewerLastSeenAt === 'number' &&
         now - session.viewerLastSeenAt > ANSWERED_SESSION_VIEWER_IDLE_TTL_MS;
       const unansweredViewerIdle =
         !session.answerSdp &&
-        typeof session.viewerLastSeenAt === 'number' &&
-        now - session.viewerLastSeenAt > UNANSWERED_SESSION_VIEWER_IDLE_TTL_MS;
+        (typeof session.viewerLastSeenAt === 'number'
+          ? now - session.viewerLastSeenAt > UNANSWERED_SESSION_VIEWER_IDLE_TTL_MS
+          : pendingAgeMs > UNANSWERED_SESSION_VIEWER_IDLE_TTL_MS);
       if (answeredViewerIdle || unansweredViewerIdle || now - session.updatedAt > SESSION_TTL_MS) {
         this.sessions.delete(id);
         removed = true;
@@ -1120,6 +1144,9 @@ export class RemoteDesktopWebRtcService {
       return false;
     }
     if (session.events.some(event => event.type === 'error' && event.from === 'host')) {
+      return false;
+    }
+    if (now - session.createdAt > HOST_DISCOVERY_PENDING_WINDOW_MS) {
       return false;
     }
     if (session.offerSdp) {

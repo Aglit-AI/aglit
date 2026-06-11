@@ -617,13 +617,7 @@ export class WaitForMessageTool extends BaseTool {
         x_aglit_ai_tool_reason: summary,
       },
       sessionId,
-      sessionPath: path.join(
-        PathManager.getUserDataPath(),
-        'agents',
-        agentId || 'root-agent',
-        'sessions',
-        sessionId
-      ),
+      sessionPath: path.join(PathManager.getUserDataPath(), 'sessions', sessionId),
       requestedAt: nowIso,
       status: 'pending',
       message: details || summary,
@@ -778,30 +772,11 @@ export class WaitForMessageTool extends BaseTool {
     }
   }
 
-  private resolveSessionPath(sessionId: string, agentId: string): string | null {
+  private resolveSessionPath(sessionId: string, _agentId: string): string | null {
     const storageManager = container.resolve<FileStorageManager>('FileStorageManager');
-    if (agentId) {
-      return storageManager.getFullFilePath(['agents', agentId, 'sessions', sessionId], {
-        ensureParent: false,
-      });
-    }
-
-    const agentsRoot = path.join(PathManager.getUserDataPath(), 'agents');
-    try {
-      const agentDirs = fs.readdirSync(agentsRoot, { withFileTypes: true });
-      for (const entry of agentDirs) {
-        if (!entry.isDirectory()) {
-          continue;
-        }
-        const candidate = path.join(agentsRoot, entry.name, 'sessions', sessionId);
-        if (fs.existsSync(candidate)) {
-          return candidate;
-        }
-      }
-    } catch (error) {
-      console.warn(`⚠️ [WaitForMessage] Failed to resolve session path for ${sessionId}:`, error);
-    }
-    return null;
+    return storageManager.getFullFilePath(['sessions', sessionId], {
+      ensureParent: false,
+    });
   }
 
   private normalizeManualActions(actionsInput: any): ManualActionChoice[] {

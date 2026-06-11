@@ -56,11 +56,9 @@ import executeTool from './hooks/useToolsAPI';
 import { useSubscriptionSync, useUserContext } from './hooks/useUser';
 import { useWorkspace } from './hooks/useWorkspace';
 import { useWorkspaceBranding, useWorkspaceThemeStyle } from './hooks/useWorkspaceBranding';
-import { DashboardPage } from './pages/DashboardPage';
 import { NewChatPage } from './pages/NewChatPage';
 import { RemoteChatPage } from './pages/RemoteChatPage';
 import { RemoteTwoFactorPage } from './pages/RemoteTwoFactorPage';
-import { AgentsPage } from './pages/agent/AgentsPage';
 import { WorkspacePage } from './pages/aglits/WorkspacePage';
 import { AppsPage } from './pages/apps/AppsPage';
 import { BrowserPage } from './pages/browser/BrowserPage';
@@ -69,10 +67,7 @@ import { DevicesPage } from './pages/devices/DevicesPage';
 import { DevicesPrintersPage } from './pages/devices/DevicesPrintersPage';
 import { DevicesSmartHomePage } from './pages/devices/DevicesSmartHomePage';
 import { DevicesTvPage } from './pages/devices/DevicesTvPage';
-import { SecuritySessionsPage } from './pages/security/SecuritySessionsPage';
 import { SkillsPage } from './pages/skills/SkillsPage';
-import { TasksPage } from './pages/task/TasksPage';
-import { BuiltInToolsPage, CustomToolsPage, McpToolsPage } from './pages/tools/ToolsCategoryPage';
 import { useAgentStore } from './stores/agentStore';
 import { View, usePageStore } from './stores/pageStore';
 import { useProfileNavigationStore } from './stores/profileNavigationStore';
@@ -202,11 +197,6 @@ const getDependencyLabel = (dependencyId: string | null | undefined, t: TypedTFu
 const SIDEBAR_COLLAPSED_STORAGE_KEY = 'AGLIT_SIDEBAR_COLLAPSED';
 
 const DEVELOPER_ONLY_VIEWS: View[] = [
-  'agents',
-  'tasks',
-  'tools-builtin',
-  'tools-custom',
-  'tools-mcp',
   'skills',
   'devices',
   'devices-tv',
@@ -218,6 +208,18 @@ const DEVELOPER_ONLY_VIEWS: View[] = [
 ];
 
 const isDeveloperOnlyView = (view: View): boolean => DEVELOPER_ONLY_VIEWS.includes(view);
+
+const RETIRED_PAGE_VIEWS: View[] = [
+  'agents',
+  'tasks',
+  'tools-builtin',
+  'tools-custom',
+  'tools-mcp',
+  'security-sessions',
+];
+
+const isRetiredPageView = (view: View): boolean => RETIRED_PAGE_VIEWS.includes(view);
+const resolveActiveView = (view: View): View => (isRetiredPageView(view) ? 'new-chat' : view);
 
 const isRemoteRouteBoundView = (view: View): boolean =>
   view === 'new-chat' ||
@@ -255,7 +257,10 @@ const canAccessView = (
     return options.canAccessWorkspacePage;
   }
   if (view === 'security-sessions') {
-    return options.canAccessRemoteSessionsPage;
+    return false;
+  }
+  if (isRetiredPageView(view)) {
+    return false;
   }
   if (isDeveloperOnlyView(view)) {
     return options.developerModeEnabled;
@@ -541,23 +546,14 @@ function AppShell({
   const [pendingNavigationView, setPendingNavigationView] = useState<View | null>(null);
 
   const resolveViewPath = useCallback((view: View) => {
+    if (isRetiredPageView(view)) {
+      return '/home';
+    }
     switch (view) {
       case 'aglits':
         return '/aglits';
-      case 'agents':
-        return '/agents';
-      case 'tasks':
-        return '/tasks';
-      case 'tools-builtin':
-        return '/tools/browser';
-      case 'tools-custom':
-        return '/tools/shell';
-      case 'tools-mcp':
-        return '/tools/mcps';
       case 'skills':
         return '/skills';
-      case 'security-sessions':
-        return '/security/sessions';
       case 'devices':
         return '/security/devices';
       case 'devices-tv':
@@ -798,7 +794,7 @@ function AppShell({
       }
       return;
     }
-    if (currentView !== 'new-chat' || hasMountedNewChatOnce) {
+    if ((currentView !== 'new-chat' && currentView !== 'home') || hasMountedNewChatOnce) {
       return;
     }
 
@@ -905,7 +901,6 @@ function AppShell({
   const subscription = useUserContext(state => state.subscription);
 
   const setPendingAgentImport = usePageStore(state => state.setPendingAgentImport);
-  const requestTaskNavigation = usePageStore(state => state.requestTaskNavigation);
 
   useEffect(() => {
     if (!isDesktop || !window.electronAPI?.invoke) return;
@@ -1178,9 +1173,9 @@ function AppShell({
 
     const cleanup = electronAPI.onAgentImport((data: { agentId: string }) => {
       console.log('🤖 [App] Agent import deep link received:', data);
-      // Store the pending import and navigate to agents page
+      // The old agents page is retired; keep the link from opening a removed surface.
       setPendingAgentImport(data);
-      setCurrentView('agents');
+      setCurrentView('new-chat');
     });
 
     return cleanup;
@@ -1281,10 +1276,7 @@ function AppShell({
       }
 
       if (view === 'tasks') {
-        if (typeof data.taskId === 'string' && data.taskId.trim()) {
-          requestTaskNavigation(data.taskId.trim());
-        }
-        setCurrentView('tasks');
+        setCurrentView('new-chat');
         return;
       }
 
@@ -1364,7 +1356,7 @@ function AppShell({
         return;
       }
 
-      setCurrentView(view);
+      setCurrentView(resolveActiveView(view));
     });
 
     return cleanup;
@@ -1374,7 +1366,6 @@ function AppShell({
     hasRemoteSessionsPage,
     isDesktop,
     isOverlayWindow,
-    requestTaskNavigation,
     setCurrentView,
   ]);
 
@@ -2693,6 +2684,14 @@ function AppShell({
         return;
       }
 
+      if (isRetiredPageView(view)) {
+        setCurrentView('new-chat');
+        if (remoteScoped) {
+          syncRemoteScopedUrlForView('new-chat');
+        }
+        return;
+      }
+
       if (view === 'agents') {
         useAgentStore.getState().setCurrentAgent(null);
       }
@@ -2793,9 +2792,7 @@ function AppShell({
       effectiveView !== 'home' &&
       effectiveView !== 'chat' &&
       effectiveView !== 'computer' &&
-      effectiveView !== 'terminal' &&
-      effectiveView !== 'agents' &&
-      effectiveView !== 'tasks'
+      effectiveView !== 'terminal'
     ) {
       setCurrentView('new-chat');
       syncRemoteScopedUrlForView('new-chat');
@@ -2864,10 +2861,6 @@ function AppShell({
     ]
   );
 
-  const handleNavigateToAgents = useCallback(() => {
-    handleSidebarClick('agents');
-  }, [handleSidebarClick]);
-
   const handleCancelNavigation = useCallback(() => {
     setPendingNavigationView(null);
   }, []);
@@ -2905,7 +2898,7 @@ function AppShell({
     }
 
     (window as any).aglitSetView = (view: View) => {
-      setCurrentView(view);
+      setCurrentView(resolveActiveView(view));
     };
 
     return () => {
@@ -2962,7 +2955,6 @@ function AppShell({
               remoteAccountSecondaryLabel={effectiveRemoteAccountSecondaryLabel}
               onRemoteAccountLogout={effectiveOnRemoteAccountLogout}
               canAccessWorkspacePage={canAccessWorkspacePage}
-              canAccessRemoteSessionsPage={hasRemoteSessionsPage}
             />
           ) : null}
 
@@ -3035,7 +3027,9 @@ function AppShell({
                     className="relative z-10 h-full w-full"
                     style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
                   >
-                    {(effectiveView === 'new-chat' || isMockChatSurface) && (
+                    {(effectiveView === 'new-chat' ||
+                      effectiveView === 'home' ||
+                      isMockChatSurface) && (
                       <div
                         className={`absolute inset-0 ${
                           remoteScoped ? '' : 'animate-page-transition'
@@ -3051,11 +3045,6 @@ function AppShell({
                         ) : (
                           <NewChatPage />
                         )}
-                      </div>
-                    )}
-                    {effectiveView === 'home' && (
-                      <div className="absolute inset-0 animate-page-transition">
-                        <DashboardPage onNavigateToAgents={handleNavigateToAgents} />
                       </div>
                     )}
                     {effectiveView !== 'chat' &&
@@ -3077,31 +3066,6 @@ function AppShell({
                     {effectiveView === 'aglits' && (
                       <div className="absolute inset-0 animate-page-transition">
                         <WorkspacePage />
-                      </div>
-                    )}
-                    {effectiveView === 'agents' && (
-                      <div className="absolute inset-0 animate-page-transition">
-                        <AgentsPage />
-                      </div>
-                    )}
-                    {effectiveView === 'tasks' && (
-                      <div className="absolute inset-0 animate-page-transition">
-                        <TasksPage />
-                      </div>
-                    )}
-                    {effectiveView === 'tools-builtin' && (
-                      <div className="absolute inset-0 animate-page-transition">
-                        <BuiltInToolsPage />
-                      </div>
-                    )}
-                    {effectiveView === 'tools-custom' && (
-                      <div className="absolute inset-0 animate-page-transition">
-                        <CustomToolsPage />
-                      </div>
-                    )}
-                    {effectiveView === 'tools-mcp' && (
-                      <div className="absolute inset-0 animate-page-transition">
-                        <McpToolsPage />
                       </div>
                     )}
                     {effectiveView === 'skills' && (
@@ -3127,11 +3091,6 @@ function AppShell({
                     {effectiveView === 'devices-smart-home' && (
                       <div className="absolute inset-0 animate-page-transition">
                         <DevicesSmartHomePage />
-                      </div>
-                    )}
-                    {effectiveView === 'security-sessions' && (
-                      <div className="absolute inset-0 animate-page-transition">
-                        <SecuritySessionsPage />
                       </div>
                     )}
                     {effectiveView === 'apps' && (

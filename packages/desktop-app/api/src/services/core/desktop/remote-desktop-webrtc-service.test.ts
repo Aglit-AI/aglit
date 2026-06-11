@@ -178,6 +178,31 @@ describe('RemoteDesktopWebRtcService.createSession', () => {
     expect(expired).toBeNull();
   });
 
+  it('stops advertising unanswered offered sessions after host discovery is stale', () => {
+    jest.useFakeTimers();
+    const now = new Date('2026-04-24T12:00:00.000Z');
+    jest.setSystemTime(now);
+
+    const first = service.createSession(agentId, 'chat-1', 'display-1', {
+      streamType: 'desktop',
+      displayId: 1,
+    });
+    service.setOffer(
+      first.sessionId,
+      'viewer',
+      ['v=0', 'm=video 9 UDP/TLS/RTP/SAVPF 96', 'a=ice-ufrag:viewer'].join('\r\n')
+    );
+
+    expect(service.listSessionsSince(0).map(entry => entry.sessionId)).toContain(first.sessionId);
+
+    jest.advanceTimersByTime(2 * 60 * 1000 + 1);
+
+    expect(service.getSession(first.sessionId)?.sessionId).toBe(first.sessionId);
+    expect(service.listSessionsSince(0).map(entry => entry.sessionId)).not.toContain(
+      first.sessionId
+    );
+  });
+
   it('emits host error events to the viewer event stream', () => {
     const session = service.createSession(agentId, 'chat-1', 'display-1', {
       streamType: 'desktop',
@@ -208,15 +233,13 @@ describe('RemoteDesktopWebRtcService.createSession', () => {
       streamType: 'desktop',
       displayId: 1,
     });
-    service.setOffer(session.sessionId, 'viewer', [
-      'v=0',
-      'm=video 9 UDP/TLS/RTP/SAVPF 96',
-      'a=ice-ufrag:viewer',
-    ].join('\r\n'));
-
-    expect(service.listSessionsSince(0).map(entry => entry.sessionId)).toContain(
-      session.sessionId
+    service.setOffer(
+      session.sessionId,
+      'viewer',
+      ['v=0', 'm=video 9 UDP/TLS/RTP/SAVPF 96', 'a=ice-ufrag:viewer'].join('\r\n')
     );
+
+    expect(service.listSessionsSince(0).map(entry => entry.sessionId)).toContain(session.sessionId);
 
     service.reportError(session.sessionId, 'host', {
       message: 'Native capture failed.',
@@ -260,6 +283,34 @@ describe('RemoteDesktopWebRtcService.createSession', () => {
     });
     expect(recreated.sessionId).not.toBe(persisted.sessionId);
   });
+
+  it('does not drop a live in-memory session when storage is momentarily stale', () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-rdw-'));
+    const storageFilePath = path.join(tempRoot, 'remote-desktop-webrtc.json');
+    const processStartedAt = 1_000;
+
+    const runtime = new RemoteDesktopWebRtcService({
+      storageFilePath,
+      processStartedAt,
+    });
+    const session = runtime.createSession(agentId, 'chat-1', 'display-1', {
+      streamType: 'desktop',
+      displayId: 1,
+    });
+
+    fs.writeFileSync(
+      storageFilePath,
+      JSON.stringify({
+        version: 2,
+        ownerPid: process.pid,
+        processStartedAt,
+        sessions: {},
+      }),
+      'utf8'
+    );
+
+    expect(runtime.getSession(session.sessionId)?.sessionId).toBe(session.sessionId);
+  });
 });
 
 describe('getRemoteDesktopWebRtcIceServers', () => {
@@ -273,9 +324,7 @@ describe('getRemoteDesktopWebRtcIceServers', () => {
   });
 
   it('uses the existing STUN default when no relay is configured', () => {
-    expect(getRemoteDesktopWebRtcIceServers()).toEqual([
-      { urls: 'stun:stun.l.google.com:19302' },
-    ]);
+    expect(getRemoteDesktopWebRtcIceServers()).toEqual([{ urls: 'stun:stun.l.google.com:19302' }]);
   });
 
   it('accepts managed ICE server JSON and preserves TURN credentials', () => {

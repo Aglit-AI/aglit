@@ -556,9 +556,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   } = props;
   const isPublicLayout = layout === 'public';
   const isRemoteScopedPublicLayout = isPublicLayout && isRemoteScopedLocation();
+  const suppressPublicStreamPaneResolved =
+    suppressPublicStreamPane || containerClassName.includes('aglit-new-chat-embedded-chat');
   const routeRemoteScopedSurface =
     typeof window !== 'undefined' ? getRemoteRouteState(window.location.pathname).page : null;
-  const remoteScopedSurface = props.initialRemoteSurface ?? routeRemoteScopedSurface;
+  const remoteScopedSurface =
+    props.initialRemoteSurface === undefined
+      ? routeRemoteScopedSurface
+      : props.initialRemoteSurface;
   const isRemoteScopedWorkspaceChatSurface =
     isRemoteScopedPublicLayout &&
     (remoteScopedSurface === 'chat' ||
@@ -576,7 +581,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     isRemoteScopedWorkspaceFileEditorSurface;
   const enableInlineRemoteStreamLayout =
     isPublicLayout &&
-    !suppressPublicStreamPane &&
+    !suppressPublicStreamPaneResolved &&
     (!isRemoteScopedPublicLayout ||
       isRemoteScopedWorkspaceChatSurface ||
       isRemoteScopedWorkspaceStreamSurface);
@@ -5314,7 +5319,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const shouldRenderPublicSplitLayout = Boolean(
     shouldUseDesktopSplitLayout &&
     (!isRemoteScopedWorkspaceStreamSurface || isRemoteSurfaceChatOpen) &&
-    (isTerminalVisibleInPublicPane || isRemoteScopedWorkspaceFileEditorSurface || livePublicPaneStream)
+    (isTerminalVisibleInPublicPane ||
+      isRemoteScopedWorkspaceFileEditorSurface ||
+      livePublicPaneStream)
   );
   const shouldRenderPublicStreamOnlyLayout = Boolean(
     enableInlineRemoteStreamLayout &&
@@ -6182,6 +6189,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     loading ||
     hydratingSession ||
     localSendPending;
+  const shouldShowHydrationAsInputLoading =
+    hydratingSession && !isPublicLayout && !hasHydratedSessionActivity;
 
   const { handleReportIssue, handleAgentClick } = useChatHeaderActions({
     agentId,
@@ -6343,9 +6352,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
       <footer
         className={`${
-          workspaceThemeActive
-            ? 'chat-dialog-footer-theme flex-none border-t'
-            : 'flex-none border-t border-slate-800/60 bg-slate-900/80'
+          isPublicLayout
+            ? 'flex-none border-t border-neutral-200 bg-white'
+            : workspaceThemeActive
+              ? 'chat-dialog-footer-theme flex-none border-t'
+              : 'flex-none border-t border-slate-800/60 bg-slate-900/80'
         } pb-[env(safe-area-inset-bottom)] ${
           useUniversalWindowedSizing ? 'px-2 py-2' : 'px-3 sm:px-5 py-3 sm:py-4'
         } ${windowed ? 'chat-chrome-main-gradient rounded-b-[16px]' : ''}`}
@@ -6368,7 +6379,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           allowAudioCapture={resolvedAllowAudioCapture}
           allowVideoCapture={resolvedAllowVideoCapture}
           allowSketchCapture={resolvedAllowSketchCapture}
-          isLoadingOverride={effectiveLoading || hydratingSession || localSendPending}
+          isLoadingOverride={
+            effectiveLoading || shouldShowHydrationAsInputLoading || localSendPending
+          }
           suggestions={{
             followUpSuggestions: suppressInputSuggestions
               ? []
@@ -6551,6 +6564,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           onClose={closeLiveStreamWithTracking}
           onOpenStream={openLiveStreamWithTracking}
           availableVisualStreams={visualStreams}
+          suppressInternalLandscapeRotation={isMobileEmbeddedPublicChat}
         />
       ) : (
         <div
@@ -6625,15 +6639,19 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       onReportIssue={handleReportIssue}
       onCloseWindow={windowed ? resetAndClose : undefined}
       onOpenComputer={
-        isPublicLayout && !suppressPublicStreamPane ? handleOpenComputerWithSplitReveal : undefined
+        isPublicLayout && !suppressPublicStreamPaneResolved
+          ? handleOpenComputerWithSplitReveal
+          : undefined
       }
-      computerDisabled={suppressPublicStreamPane || !canOpenComputerControl}
-      computerActive={!suppressPublicStreamPane && effectivePublicComputerButtonActive}
+      computerDisabled={suppressPublicStreamPaneResolved || !canOpenComputerControl}
+      computerActive={!suppressPublicStreamPaneResolved && effectivePublicComputerButtonActive}
       onOpenTerminal={
-        isPublicLayout && !suppressPublicStreamPane ? handleRemoteTerminalNavigation : undefined
+        isPublicLayout && !suppressPublicStreamPaneResolved
+          ? handleRemoteTerminalNavigation
+          : undefined
       }
-      terminalActive={!suppressPublicStreamPane && effectiveTerminalButtonActive}
-      terminalDisabled={suppressPublicStreamPane || !allowSessionActions}
+      terminalActive={!suppressPublicStreamPaneResolved && effectiveTerminalButtonActive}
+      terminalDisabled={suppressPublicStreamPaneResolved || !allowSessionActions}
     />
   ) : null;
 
@@ -6708,10 +6726,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           ) : null}
           {shouldRenderPublicSplitLayout ? (
             <aside
-              className={`flex min-h-0 flex-col overflow-hidden bg-slate-950/95 ${
+              className={`flex min-h-0 flex-col overflow-hidden border-neutral-200 bg-white text-neutral-950 ${
                 isMobileLandscapeSplitViewport
-                  ? 'w-auto flex-none'
-                  : 'w-full md:basis-1/4 md:flex-none'
+                  ? 'w-auto flex-none rounded-none border-l'
+                  : 'w-full rounded-[24px] border md:basis-1/4 md:flex-none'
               }`}
               style={{
                 ...(isMobileLandscapeSplitViewport
@@ -6723,12 +6741,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                 minWidth: isMobileLandscapeSplitViewport
                   ? `${PUBLIC_CHAT_MOBILE_LANDSCAPE_MIN_WIDTH_PX}px`
                   : `${PUBLIC_CHAT_SIDEBAR_MIN_WIDTH_PX}px`,
-                ...(workspaceThemeActive
-                  ? {
-                      background:
-                        'linear-gradient(180deg, var(--aglit-theme-bg-start, #030712), var(--aglit-theme-app-bg, #020617) 58%, var(--aglit-theme-bg-end, #0b1328))',
-                    }
-                  : {}),
+                background: '#ffffff',
               }}
             >
               {chatHeader}

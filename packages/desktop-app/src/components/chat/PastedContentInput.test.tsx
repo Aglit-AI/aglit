@@ -1,9 +1,10 @@
-import { describe, expect, it, jest } from '@jest/globals';
-import { act } from 'react-dom/test-utils';
+import type { ReactElement } from 'react';
 import { createRoot } from 'react-dom/client';
+import { act } from 'react-dom/test-utils';
+
+import { describe, expect, it, jest } from '@jest/globals';
 
 import { PastedContentInput, stripPastedTags } from './PastedContentInput';
-import type { ReactElement } from 'react';
 
 const renderInput = async (element: ReactElement) => {
   const host = document.createElement('div');
@@ -105,6 +106,37 @@ describe('PastedContentInput', () => {
     });
 
     expect(onKeyDown).toHaveBeenCalled();
+
+    await cleanup();
+  });
+
+  it('forwards dropped files to onDropFiles', async () => {
+    const onDropFiles = jest.fn(() => true);
+    const { host, cleanup } = await renderInput(
+      <PastedContentInput value="" onChange={jest.fn()} onDropFiles={onDropFiles} />
+    );
+
+    const editable = host.querySelector('.pasted-content-input') as HTMLDivElement;
+    const file = new File(['hello'], 'hello.txt', { type: 'text/plain' });
+    const fileList = {
+      0: file,
+      length: 1,
+      item: (index: number) => (index === 0 ? file : null),
+    };
+    const dropEvent = new Event('drop', { bubbles: true, cancelable: true }) as DragEvent;
+    Object.defineProperty(dropEvent, 'dataTransfer', {
+      value: {
+        files: fileList,
+        types: ['Files'],
+        dropEffect: 'none',
+      },
+    });
+
+    await act(async () => {
+      editable.dispatchEvent(dropEvent);
+    });
+
+    expect(onDropFiles).toHaveBeenCalledWith([file]);
 
     await cleanup();
   });

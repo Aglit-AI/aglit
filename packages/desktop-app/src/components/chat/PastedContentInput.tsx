@@ -1,6 +1,7 @@
 import {
   type CSSProperties,
   type ClipboardEvent,
+  type DragEvent,
   type FocusEvent,
   type KeyboardEvent,
   type MouseEvent,
@@ -10,6 +11,8 @@ import {
   useEffect,
   useRef,
 } from 'react';
+
+import { dataTransferHasFiles, getFilesFromFileList } from './shared/chatInputAttachmentUtils';
 
 const PASTE_TAG_START = '<x_aglit_ai_pasted>';
 const PASTE_TAG_END = '</x_aglit_ai_pasted>';
@@ -24,6 +27,7 @@ interface PastedContentInputProps {
   value: string;
   onChange: (value: string) => void;
   onPasteFiles?: (files: File[]) => boolean | void;
+  onDropFiles?: (files: File[]) => boolean | void;
   onInputLatencySample?: (sample: { latencyMs: number; textLength: number }) => void;
   onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
   placeholder?: string;
@@ -75,6 +79,7 @@ export const PastedContentInput = memo(function PastedContentInput({
   value,
   onChange,
   onPasteFiles,
+  onDropFiles,
   onInputLatencySample,
   onKeyDown,
   placeholder,
@@ -166,6 +171,38 @@ export const PastedContentInput = memo(function PastedContentInput({
       emitChange();
     },
     [containerRef, emitChange, onPasteFiles]
+  );
+
+  const handleDragOver = useCallback(
+    (event: DragEvent<HTMLDivElement>) => {
+      if (!onDropFiles || !dataTransferHasFiles(event.dataTransfer)) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      event.dataTransfer.dropEffect = 'copy';
+    },
+    [onDropFiles]
+  );
+
+  const handleDrop = useCallback(
+    (event: DragEvent<HTMLDivElement>) => {
+      if (!onDropFiles || !dataTransferHasFiles(event.dataTransfer)) {
+        return;
+      }
+      const files = getFilesFromFileList(event.dataTransfer.files);
+      if (files.length === 0) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      const handled = onDropFiles(files);
+      if (handled === false) {
+        return;
+      }
+      event.currentTarget.focus();
+    },
+    [onDropFiles]
   );
 
   const handleKeyDown = useCallback(
@@ -263,6 +300,8 @@ export const PastedContentInput = memo(function PastedContentInput({
         contentEditable={!disabled}
         onInput={emitChange}
         onPaste={handlePaste}
+        onDragOver={handleDragOver}
+        onDrop={handleDrop}
         onKeyDown={handleKeyDown}
         onKeyUp={handleKeyUp}
         onClick={handleClick}

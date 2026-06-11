@@ -30,11 +30,6 @@ const PrivacyPolicyPage = lazy(() =>
 const MobileOpenPage = lazy(() =>
   import('./pages/MobileOpenPage').then(module => ({ default: module.MobileOpenPage }))
 );
-const SecurityOverviewPage = lazy(() =>
-  import('./pages/SecurityOverviewPage').then(module => ({
-    default: module.SecurityOverviewPage,
-  }))
-);
 const TermsOfServicePage = lazy(() =>
   import('./pages/TermsOfServicePage').then(module => ({ default: module.TermsOfServicePage }))
 );
@@ -265,26 +260,6 @@ function SeoListener() {
     );
   }
 
-  if (path === '/security') {
-    return (
-      <LocalizedSeoHead
-        title={t('webApp.seo.security.title')}
-        description={t('webApp.seo.security.description')}
-        canonicalUrl="https://aglit.ai/security"
-        robots={INDEX_ROBOTS}
-        ogImage={HOME_OG_IMAGE}
-        ogImageAlt={t('webApp.seo.security.ogImageAlt')}
-        structuredData={{
-          '@context': 'https://schema.org',
-          '@type': 'WebPage',
-          name: t('webApp.seo.security.pageName'),
-          description: t('webApp.seo.security.pageDescription'),
-          url: 'https://aglit.ai/security',
-        }}
-      />
-    );
-  }
-
   if (path === '/blog') {
     return (
       <LocalizedSeoHead
@@ -478,7 +453,7 @@ function App() {
           <Routes>
             {/* Landing page routes (aglit.ai) */}
             <Route path="/" element={<HomePage />} />
-            <Route path="/security" element={<SecurityOverviewPage />} />
+            <Route path="/security" element={<HomePage />} />
             <Route path="/blog" element={<BlogIndexPage />} />
             <Route path="/blog/topic/:topicSlug" element={<BlogTopicPage />} />
             <Route path="/blog/:slug" element={<BlogPostPage />} />

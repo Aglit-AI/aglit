@@ -438,8 +438,6 @@ export class StreamStateRepository {
         const sanitizedStreamId = this.sanitizeFilenameSegment(streamId, 'stream');
         framesDir = this.storageManager.getFullFilePath(
           [
-            'agents',
-            agent,
             'sessions',
             session,
             'browsers',
@@ -469,8 +467,6 @@ export class StreamStateRepository {
           const sanitizedStreamId = this.sanitizeFilenameSegment(candidate, 'stream');
           const candidateDir = this.storageManager.getFullFilePath(
             [
-              'agents',
-              agent,
               'sessions',
               session,
               streamType,
@@ -534,8 +530,6 @@ export class StreamStateRepository {
         const sanitizedStreamId = this.sanitizeFilenameSegment(streamId, 'stream');
         framesDir = this.storageManager.getFullFilePath(
           [
-            'agents',
-            agent,
             'sessions',
             session,
             'browsers',
@@ -563,8 +557,6 @@ export class StreamStateRepository {
           const sanitizedStreamId = this.sanitizeFilenameSegment(candidate, 'stream');
           const candidateDir = this.storageManager.getFullFilePath(
             [
-              'agents',
-              agent,
               'sessions',
               session,
               streamType,
@@ -1783,12 +1775,9 @@ export class StreamStateRepository {
   }
 
   private getStatePaths(agent: string, session: string) {
-    const baseDir = this.storageManager.getFullFilePath(
-      ['agents', agent, 'sessions', session, 'live-streams'],
-      {
-        ensureDirectory: true,
-      }
-    );
+    const baseDir = this.storageManager.getFullFilePath(['sessions', session, 'live-streams'], {
+      ensureDirectory: true,
+    });
     const statePath = path.join(baseDir, 'state.json');
     return { baseDir, statePath };
   }

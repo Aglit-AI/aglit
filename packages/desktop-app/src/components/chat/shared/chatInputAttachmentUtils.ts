@@ -280,6 +280,42 @@ const buildAttachmentFromSketch = (
   return { attachment } as const;
 };
 
+const isImageAttachment = (attachment: {
+  mimeType?: string | null;
+  previewUrl?: string | null;
+}): boolean => {
+  const mimeType =
+    typeof attachment.mimeType === 'string' ? attachment.mimeType.trim().toLowerCase() : '';
+  return mimeType.startsWith('image/') && Boolean(attachment.previewUrl);
+};
+
+const resolveAttachmentPreview = (attachment: {
+  appIcon?: string | null;
+  mimeType?: string | null;
+  previewUrl?: string | null;
+}): { src: string | null; isImagePreview: boolean } => {
+  if (isImageAttachment(attachment)) {
+    return { src: attachment.previewUrl ?? null, isImagePreview: true };
+  }
+  return {
+    src:
+      typeof attachment.appIcon === 'string' && attachment.appIcon.trim().length > 0
+        ? attachment.appIcon
+        : null,
+    isImagePreview: false,
+  };
+};
+
+const getFilesFromFileList = (fileList: FileList | null | undefined): File[] =>
+  Array.from(fileList ?? []).filter((file): file is File => file instanceof File);
+
+const dataTransferHasFiles = (dataTransfer: DataTransfer | null | undefined): boolean => {
+  if (!dataTransfer) {
+    return false;
+  }
+  return Array.from(dataTransfer.types ?? []).includes('Files') || dataTransfer.files.length > 0;
+};
+
 export {
   MAX_ATTACHMENT_BYTES,
   formatFileSize,
@@ -289,4 +325,7 @@ export {
   buildAttachmentFromAudioCapture,
   buildAttachmentFromVideoCapture,
   buildAttachmentFromSketch,
+  resolveAttachmentPreview,
+  getFilesFromFileList,
+  dataTransferHasFiles,
 };

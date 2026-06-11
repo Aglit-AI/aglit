@@ -23,11 +23,11 @@ export const AttachmentPill = memo(function AttachmentPill({
   removeLabel = 'Remove attachment',
   className,
 }: AttachmentPillProps) {
-  const interactiveClass = onClick ? 'cursor-pointer hover:bg-sky-500/20' : '';
+  const interactiveClass = onClick ? 'cursor-pointer hover:bg-sky-50' : '';
 
   return (
     <div
-      className={`inline-flex max-w-full shrink-0 items-center gap-1 rounded-full border border-sky-500/40 bg-sky-500/10 px-2 py-1 text-[11px] leading-none font-medium text-sky-100 ${interactiveClass} ${className ?? ''}`.trim()}
+      className={`inline-flex max-w-full shrink-0 items-center gap-1.5 rounded-full border border-sky-200 bg-white px-2.5 py-1.5 text-[11px] leading-none font-medium text-neutral-950 shadow-sm ${interactiveClass} ${className ?? ''}`.trim()}
       title={title ?? name}
       role={onClick ? 'button' : undefined}
       tabIndex={onClick ? 0 : undefined}
@@ -49,18 +49,18 @@ export const AttachmentPill = memo(function AttachmentPill({
           alt=""
           className={
             showPreviewIcon
-              ? 'h-5 w-5 flex-shrink-0 rounded border border-sky-400/40 object-cover'
-              : 'h-3 w-3 flex-shrink-0 rounded object-contain'
+              ? 'h-7 w-7 flex-shrink-0 rounded-md border border-sky-100 object-cover'
+              : 'h-4 w-4 flex-shrink-0 rounded object-contain'
           }
         />
       ) : (
         <>
           {showPreviewIcon ? (
-            <div className="flex h-5 w-5 flex-shrink-0 items-center justify-center rounded border border-sky-400/40 bg-sky-500/10">
-              <Paperclip size={10} className="flex-shrink-0 text-sky-200" />
+            <div className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-md border border-sky-100 bg-sky-50">
+              <Paperclip size={10} className="flex-shrink-0 text-sky-700" />
             </div>
           ) : (
-            <Paperclip size={10} className="flex-shrink-0 text-sky-200" />
+            <Paperclip size={10} className="flex-shrink-0 text-sky-700" />
           )}
         </>
       )}
@@ -72,7 +72,7 @@ export const AttachmentPill = memo(function AttachmentPill({
             onRemove();
           }}
           type="button"
-          className="rounded-full p-0.5 text-sky-200/80 transition-colors hover:bg-sky-500/20 hover:text-white"
+          className="rounded-full p-0.5 text-neutral-600 transition-colors hover:bg-neutral-100 hover:text-neutral-950"
           aria-label={removeLabel}
           title={removeLabel}
         >

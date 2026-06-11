@@ -4,6 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 
 import type { FileStorageManager } from '../services/core/file-storage-manager';
+import { readSessionAgentIdFromPath } from '../services/chat/session-path-resolver';
 import type { StreamStateRepository } from '../services/live-stream/stream-state-repository';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { PathManager } from '../utils/path-manager';
@@ -627,25 +628,15 @@ const candidateAgentsForSession = (
   const normalizedRequestedAgentId = requestedAgentId.trim();
   const candidates: string[] = [normalizedRequestedAgentId];
   try {
-    const agentsRoot = storageManager.getFullFilePath(['agents'], { ensureParent: false });
-    if (!fs.existsSync(agentsRoot)) {
+    const sessionPath = storageManager.getFullFilePath(['sessions', sessionId], {
+      ensureParent: false,
+    });
+    if (!fs.existsSync(sessionPath)) {
       return candidates;
     }
-
-    const discovered = fs
-      .readdirSync(agentsRoot, { withFileTypes: true })
-      .filter(entry => entry.isDirectory() && entry.name && !entry.name.startsWith('.'))
-      .map(entry => entry.name)
-      .sort((a, b) => a.localeCompare(b));
-
-    for (const agentId of discovered) {
-      if (agentId === normalizedRequestedAgentId) {
-        continue;
-      }
-      const sessionPath = path.join(agentsRoot, agentId, 'sessions', sessionId);
-      if (fs.existsSync(sessionPath)) {
-        candidates.push(agentId);
-      }
+    const configuredAgentId = readSessionAgentIdFromPath(sessionPath);
+    if (configuredAgentId && configuredAgentId !== normalizedRequestedAgentId) {
+      candidates.push(configuredAgentId);
     }
   } catch (error) {
     console.warn(
@@ -699,36 +690,32 @@ const loadMergedLiveStreamState = (
     }
   }
 
-  for (const agentId of candidates) {
-    const statePath = storageManager.getFullFilePath(
-      ['agents', agentId, 'sessions', sessionId, 'live-streams', 'state.json'],
-      { ensureDirectory: false }
-    );
-    if (!fs.existsSync(statePath)) {
-      continue;
-    }
+  const statePath = storageManager.getFullFilePath(
+    ['sessions', sessionId, 'live-streams', 'state.json'],
+    { ensureDirectory: false }
+  );
+  if (fs.existsSync(statePath)) {
     try {
       const raw = fs.readFileSync(statePath, 'utf8');
       const parsed = JSON.parse(raw) as Record<string, LiveStreamSnapshot>;
-      if (!parsed || typeof parsed !== 'object') {
-        continue;
-      }
-      foundAny = true;
-      for (const [streamId, snapshot] of Object.entries(parsed)) {
-        if (!snapshot || typeof snapshot !== 'object') {
-          continue;
+      if (parsed && typeof parsed === 'object') {
+        foundAny = true;
+        for (const [streamId, snapshot] of Object.entries(parsed)) {
+          if (!snapshot || typeof snapshot !== 'object') {
+            continue;
+          }
+          const mergeKey = snapshotMergeKey(snapshot, streamId);
+          const existing = merged.get(mergeKey);
+          if (!existing) {
+            merged.set(mergeKey, snapshot);
+            continue;
+          }
+          merged.set(mergeKey, mergeSnapshotEntries(existing, snapshot));
         }
-        const mergeKey = snapshotMergeKey(snapshot, streamId);
-        const existing = merged.get(mergeKey);
-        if (!existing) {
-          merged.set(mergeKey, snapshot);
-          continue;
-        }
-        merged.set(mergeKey, mergeSnapshotEntries(existing, snapshot));
       }
     } catch (error) {
       console.warn(
-        `⚠️ [SessionAssetsRouter] Failed to parse live stream state for ${agentId}/${sessionId}:`,
+        `⚠️ [SessionAssetsRouter] Failed to parse live stream state for ${sessionId}:`,
         error
       );
     }
@@ -825,10 +812,9 @@ export function createSessionAssetsRouter(
         }
         assetPath = hostFilePath;
       } else {
-        sessionRoot = deps.storageManager.getFullFilePath(
-          ['agents', agentId, 'sessions', sessionId],
-          { ensureDirectory: false }
-        );
+        sessionRoot = deps.storageManager.getFullFilePath(['sessions', sessionId], {
+          ensureDirectory: false,
+        });
         relativeAssetPath = path.join(...relativeSegments);
         assetPath = path.resolve(sessionRoot, relativeAssetPath);
       }
@@ -920,10 +906,9 @@ export function createSessionAssetsRouter(
           deps.storageManager
         ).filter(candidate => candidate !== agentId);
         for (const candidateAgentId of candidateAgents) {
-          const candidateRoot = deps.storageManager.getFullFilePath(
-            ['agents', candidateAgentId, 'sessions', sessionId],
-            { ensureDirectory: false }
-          );
+          const candidateRoot = deps.storageManager.getFullFilePath(['sessions', sessionId], {
+            ensureDirectory: false,
+          });
           const candidateAssetPath = path.resolve(candidateRoot, relativeAssetPath);
           if (!isPathWithinRoot(candidateAssetPath, candidateRoot)) {
             continue;

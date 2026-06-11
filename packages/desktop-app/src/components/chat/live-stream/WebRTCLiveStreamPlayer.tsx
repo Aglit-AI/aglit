@@ -719,7 +719,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       <SecureImage
         src={lastVisibleFrameSrc}
         alt={t('liveStream.visualWindow.frameAlt', { index: visualFrames.length || 1 })}
-        className="h-full w-full max-h-full max-w-full object-contain"
+        className="h-full w-full max-h-full max-w-full rounded-[inherit] object-contain"
         style={mediaTransformStyle ?? undefined}
         draggable={false}
       />
@@ -972,6 +972,9 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     waitingForDecodedVideo,
   ]);
 
+  const streamSurfaceRadiusClass =
+    isFullscreen || isFullscreenOverride ? 'rounded-none' : 'rounded-[24px]';
+
   return (
     <div
       ref={playerRootRef}
@@ -1019,7 +1022,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               : borderless
                 ? 'min-h-0 flex-1'
                 : 'min-h-[420px] flex-1'
-        } ${isInteractive ? 'cursor-none' : ''} relative flex items-center justify-center bg-black outline-none overflow-hidden`}
+        } ${isInteractive ? 'cursor-none' : ''} ${streamSurfaceRadiusClass} relative flex items-center justify-center overflow-hidden bg-black outline-none`}
         style={{
           ...(isPreview && !borderless ? { height: `${previewBodyHeight}px` } : {}),
           ...(isInteractive
@@ -1134,7 +1137,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               <video
                 ref={setBackgroundVideoRef}
                 aria-hidden="true"
-                className="absolute inset-0 h-full w-full scale-110 object-cover opacity-60 blur-2xl"
+                className={`absolute inset-0 h-full w-full scale-110 object-cover opacity-60 blur-2xl ${streamSurfaceRadiusClass}`}
                 muted
                 playsInline
                 autoPlay
@@ -1143,14 +1146,14 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             {showFallbackFrame ? (
               <div
                 data-testid="webrtc-live-stream-fallback-surface"
-                className="absolute inset-0 z-0 flex items-center justify-center"
+                className={`absolute inset-0 z-0 flex items-center justify-center ${streamSurfaceRadiusClass}`}
               >
                 {renderFallbackFrame()}
               </div>
             ) : null}
             <div
               data-testid="webrtc-live-stream-surface"
-              className={`relative z-10 flex items-center justify-center overflow-hidden ${
+              className={`relative z-10 flex items-center justify-center overflow-hidden ${streamSurfaceRadiusClass} ${
                 isInteractive ? 'cursor-none' : ''
               }`}
               style={{
@@ -1171,7 +1174,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                 ref={setPrimaryVideoRef}
                 data-testid="webrtc-live-stream-video"
                 data-aglit-remote-stream-media="true"
-                className={`select-none transition-opacity duration-150 ${
+                className={`select-none transition-opacity duration-150 ${streamSurfaceRadiusClass} ${
                   shouldUseTinyLandscapeStreamLayout
                     ? 'h-full w-full object-cover'
                     : mobileClient
@@ -1214,7 +1217,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             {showFallbackFrame ? (
               <div
                 data-testid="webrtc-live-stream-fallback-surface"
-                className={`relative z-10 flex items-center justify-center ${
+                className={`relative z-10 flex items-center justify-center ${streamSurfaceRadiusClass} ${
                   isInteractive ? 'cursor-crosshair' : ''
                 }`}
                 style={{
@@ -1230,18 +1233,18 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                 }}
               >
                 {hideWindowChrome ? (
-                  <div className="absolute inset-0 overflow-hidden">
+                  <div className={`absolute inset-0 overflow-hidden ${streamSurfaceRadiusClass}`}>
                     <SecureImage
                       src={lastVisibleFrameSrc}
                       alt=""
                       aria-hidden="true"
-                      className="absolute inset-0 h-full w-full scale-110 object-cover opacity-60 blur-2xl"
+                      className={`absolute inset-0 h-full w-full scale-110 object-cover opacity-60 blur-2xl ${streamSurfaceRadiusClass}`}
                       draggable={false}
                     />
                   </div>
                 ) : null}
                 <div
-                  className={`relative flex h-full w-full items-center justify-center ${
+                  className={`relative flex h-full w-full items-center justify-center ${streamSurfaceRadiusClass} ${
                     hideWindowChrome ? 'px-0 py-2 sm:py-3' : ''
                   }`}
                 >

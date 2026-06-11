@@ -9,7 +9,13 @@ import { Send, Sparkles } from 'lucide-react';
 
 import { PastedContentInput } from '../PastedContentInput';
 import { ChatAttachmentControls } from '../shared/ChatAttachmentControls';
-import { buildAttachmentFromFile, formatFileSize } from '../shared/chatInputAttachmentUtils';
+import {
+  buildAttachmentFromFile,
+  dataTransferHasFiles,
+  formatFileSize,
+  getFilesFromFileList,
+  resolveAttachmentPreview,
+} from '../shared/chatInputAttachmentUtils';
 import { VoiceWaveButton } from '../voice/VoiceWaveButton';
 import { NewChatAttachmentChip } from './NewChatAttachmentChip';
 
@@ -178,11 +184,13 @@ export const NewChatComposer = React.memo(function NewChatComposer({
     const size = pendingAttachment.size;
     const sizeLabel =
       typeof size === 'number' && Number.isFinite(size) && size > 0 ? formatFileSize(size) : null;
+    const preview = resolveAttachmentPreview(pendingAttachment);
 
     return {
       name: sizeLabel ? `${name} (${sizeLabel})` : name,
       subtitle: pendingAttachment.windowName ?? pendingAttachment.appName ?? null,
-      icon: pendingAttachment.appIcon ?? null,
+      icon: preview.src,
+      showPreviewIcon: preview.isImagePreview,
     };
   }, [pendingAttachment]);
 
@@ -242,6 +250,47 @@ export const NewChatComposer = React.memo(function NewChatComposer({
     [attachmentSessionId, clearPendingAttachment, setPendingAttachment, showError]
   );
 
+  const handleDroppedFiles = React.useCallback(
+    (files: File[]) => {
+      const file = files[0];
+      if (!file) {
+        return false;
+      }
+      const result = buildAttachmentFromFile(file);
+      if ('error' in result) {
+        showError(result.error ?? 'Attachment error');
+        clearPendingAttachment(attachmentSessionId);
+        return true;
+      }
+      setPendingAttachment(attachmentSessionId, result.attachment);
+      return true;
+    },
+    [attachmentSessionId, clearPendingAttachment, setPendingAttachment, showError]
+  );
+
+  const handleComposerDragOver = React.useCallback((event: React.DragEvent<HTMLDivElement>) => {
+    if (!dataTransferHasFiles(event.dataTransfer)) {
+      return;
+    }
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+  }, []);
+
+  const handleComposerDrop = React.useCallback(
+    (event: React.DragEvent<HTMLDivElement>) => {
+      if (!dataTransferHasFiles(event.dataTransfer)) {
+        return;
+      }
+      const files = getFilesFromFileList(event.dataTransfer.files);
+      if (files.length === 0) {
+        return;
+      }
+      event.preventDefault();
+      void handleDroppedFiles(files);
+    },
+    [handleDroppedFiles]
+  );
+
   const sendButtonStyle = React.useMemo<React.CSSProperties | undefined>(() => {
     if (!theme) {
       return undefined;
@@ -260,13 +309,16 @@ export const NewChatComposer = React.memo(function NewChatComposer({
     <div
       className={`relative min-h-[76px] rounded-[26px] border px-3 py-3 shadow-[0_22px_62px_-34px_rgba(15,23,42,0.5),0_0_0_1px_rgba(255,255,255,0.82),inset_0_1px_0_rgba(255,255,255,0.95)] transition-colors focus-within:ring-2 ${containerClassName}`}
       style={containerStyle}
+      onDragOver={handleComposerDragOver}
+      onDrop={handleComposerDrop}
     >
       {attachedInput ? (
-        <div className="px-2 pb-2">
+        <div className="px-2 pb-3">
           <NewChatAttachmentChip
             name={attachedInput.name}
             subtitle={attachedInput.subtitle}
             iconSrc={attachedInput.icon}
+            showPreviewIcon={attachedInput.showPreviewIcon}
             onRemove={() => clearPendingAttachment(attachmentSessionId)}
           />
         </div>
@@ -276,6 +328,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
         value={effectiveDraft}
         onChange={handleDraftChange}
         onPasteFiles={handlePasteFiles}
+        onDropFiles={handleDroppedFiles}
         inputRef={inputRef}
         onKeyDown={event => {
           if (event.key === 'Enter' && !event.shiftKey) {

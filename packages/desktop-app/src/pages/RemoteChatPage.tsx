@@ -4870,6 +4870,16 @@ export function RemoteChatPage({
     setIsInitialSessionSnapshotReady(!shouldBlockOnInitialPreload);
     setIsInitialSessionSnapshotLoading(shouldBlockOnInitialPreload);
 
+    if (useRemoteNewChatLaunchStore.getState().peekLaunch(sessionIdParam.trim())) {
+      logRemoteChatDebug('preload:deferred-for-pending-launch', {
+        sessionIdParam,
+        sessionAgentId,
+      });
+      setIsInitialSessionSnapshotLoading(false);
+      setIsInitialSessionSnapshotReady(true);
+      return;
+    }
+
     let cancelled = false;
     const preloadConversation = async () => {
       try {
@@ -5002,6 +5012,7 @@ export function RemoteChatPage({
     remoteResolvedContext?.resolvedAgentId,
     remoteWorkspacePrimaryAssistantAgentId,
     isAuditMode,
+    remoteNewChatLaunchGateVersion,
   ]);
 
   useEffect(() => {
@@ -5015,6 +5026,12 @@ export function RemoteChatPage({
         null
     );
     if (!isAuthenticated || !sessionIdParam) {
+      return;
+    }
+    if (
+      useRemoteNewChatLaunchStore.getState().peekLaunch(sessionIdParam.trim()) ||
+      processingRemoteNewChatLaunchSessionId === sessionIdParam
+    ) {
       return;
     }
     const placeholderAgentId = sessionAgentId ?? 'root-agent';
@@ -5127,6 +5144,8 @@ export function RemoteChatPage({
     remoteResolvedContext?.resolvedAgentId,
     remoteWorkspacePrimaryAssistantAgentId,
     isAuditMode,
+    remoteNewChatLaunchGateVersion,
+    processingRemoteNewChatLaunchSessionId,
   ]);
 
   // Load agent info from API if not injected (fallback).
@@ -5452,7 +5471,8 @@ export function RemoteChatPage({
     explicitSessionIdsRef.current.has(sessionIdParam) &&
     (isInitialSessionSnapshotLoading || isWaitingForSessionHydration) &&
     !hasInitialSessionData &&
-    !hasChatShellContent
+    !hasChatShellContent &&
+    !isRemoteAccessPagePath(typeof window !== 'undefined' ? window.location.pathname : '')
   );
   const suppressEmbeddedLoadingChrome = embeddedPanel || isMobileEmbed || detectMobileEmbed();
   const canUseEmbeddedInitialContent = Boolean(
@@ -5745,7 +5765,7 @@ export function RemoteChatPage({
 
   const rootContainerClassName = embeddedPanel
     ? 'aglit-new-chat-embedded-panel flex h-full min-h-0 max-h-full w-full flex-col overflow-hidden bg-transparent'
-    : 'flex h-full min-h-0 max-h-full w-full flex-col overflow-hidden bg-[#fbfbfc]';
+    : 'aglit-remote-chat-light-theme flex h-full min-h-0 max-h-full w-full flex-col overflow-hidden bg-[#fbfbfc]';
   const isRemoteWorkspaceStreamSurface =
     remoteRouteView === 'computer' || remoteRouteView === 'terminal';
   const remoteChatDialogAgentKey = resolvedAgentId ?? agentId ?? 'unknown-agent';
@@ -5821,17 +5841,20 @@ export function RemoteChatPage({
             hideHeader={embeddedPanel}
             layout="public"
             initialRemoteSurface={
-              initialSurface === 'desktop'
-                ? 'computer'
-                : initialSurface === 'terminal'
-                  ? 'terminal'
-                  : initialSurface === 'file-editor'
-                    ? 'file-editor'
-                    : undefined
+              embeddedPanel
+                ? null
+                : initialSurface === 'desktop'
+                  ? 'computer'
+                  : initialSurface === 'terminal'
+                    ? 'terminal'
+                    : initialSurface === 'file-editor'
+                      ? 'file-editor'
+                      : undefined
             }
             allowAgentNavigation={false}
             headerVariant="publicChat"
             suppressHeaderBorder={embeddedPanel || isMobileEmbed}
+            suppressPublicStreamPane={embeddedPanel}
             onBack={embeddedPanel ? onEmbeddedClose : isMobileEmbed ? handleMobileBack : undefined}
             sessionContext={sessionContextParam}
             examplePhraseTagFilter={sessionExampleFilterParam}

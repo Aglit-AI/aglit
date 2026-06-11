@@ -2,7 +2,7 @@ import { type TypedTFunction, useTypedTranslation } from '@/i18n';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { AppWindow, Monitor, PlayCircle } from 'lucide-react';
+import { Monitor, PlayCircle } from 'lucide-react';
 
 import { DetailSectionCard } from '../../components/DetailSectionCard';
 import { Dialog } from '../../components/Dialog';
@@ -10,7 +10,6 @@ import { ListCard } from '../../components/ListCard';
 import { DetailView, SearchList, SearchListLayout } from '../../components/layouts';
 import type { BaseListItem, TabConfig } from '../../components/layouts';
 import { executeTool } from '../../hooks/useToolsAPI';
-import { usePageStore } from '../../stores/pageStore';
 import { type TvDevice, useTvStore } from '../../stores/tvStore';
 
 type TvApp = {
@@ -24,7 +23,6 @@ type DevicesListItem = BaseListItem & {
 
 const CRUNCHYROLL_ANDROID_PACKAGE = 'com.crunchyroll.crunchyroid';
 const CRUNCHYROLL_ROKU_APP_ID = '2595';
-const CRUNCHYROLL_TOOL_ID = 'custom_web_crunchyroll';
 
 const formatDeviceName = (device: TvDevice): string => {
   return device.name || device.model || device.product || device.device || device.id;
@@ -51,16 +49,6 @@ const getDeviceApps = (device: TvDevice): TvApp[] => {
     return device.appsInstalled.map(id => ({ id, name: id }));
   }
   return [];
-};
-
-const resolveCrunchyrollTool = (app: TvApp, device: TvDevice): string | null => {
-  if (device.platform === 'androidtv' && app.id === CRUNCHYROLL_ANDROID_PACKAGE) {
-    return CRUNCHYROLL_TOOL_ID;
-  }
-  if (device.platform === 'roku' && app.id === CRUNCHYROLL_ROKU_APP_ID) {
-    return CRUNCHYROLL_TOOL_ID;
-  }
-  return null;
 };
 
 const DeviceDetailsPanel = ({ item }: { item: DevicesListItem }) => {
@@ -145,8 +133,6 @@ const DeviceAppsPanel = ({ item }: { item: DevicesListItem }) => {
   const { t } = useTypedTranslation();
   const device = item.tvDevice;
   const apps = useMemo(() => getDeviceApps(device), [device]);
-  const setCurrentView = usePageStore(state => state.setCurrentView);
-  const setToolPageToolId = usePageStore(state => state.setToolPageToolId);
 
   const handleOpenApp = useCallback(
     async (appId: string) => {
@@ -177,7 +163,6 @@ const DeviceAppsPanel = ({ item }: { item: DevicesListItem }) => {
         ) : (
           <div className="grid gap-3">
             {apps.map(app => {
-              const toolId = resolveCrunchyrollTool(app, device);
               return (
                 <div
                   key={app.id}
@@ -196,19 +181,6 @@ const DeviceAppsPanel = ({ item }: { item: DevicesListItem }) => {
                       <PlayCircle className="h-3.5 w-3.5" />
                       {t('devicesPage.tv.installedApps.open')}
                     </button>
-                    {toolId && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setToolPageToolId(toolId);
-                          setCurrentView('tools-custom');
-                        }}
-                        className="inline-flex items-center gap-2 rounded-full border border-slate-700/60 px-3 py-1.5 text-xs font-semibold text-slate-100 transition hover:border-slate-500/80 hover:text-white"
-                      >
-                        <AppWindow className="h-3.5 w-3.5" />
-                        {t('devicesPage.tv.installedApps.tools')}
-                      </button>
-                    )}
                   </div>
                 </div>
               );

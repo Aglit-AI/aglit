@@ -48,11 +48,7 @@ import {
   hasSessionTimelineEntries,
   readAllSessionTimelineEntries,
 } from './session-timeline-log';
-import {
-  migrateAgentSessionFoldersToCanonicalSessions,
-  readSessionAgentIdFromPath,
-  resolveSessionPath,
-} from './session-path-resolver';
+import { readSessionAgentIdFromPath, resolveSessionPath } from './session-path-resolver';
 import { isSessionActive, wasSessionFinalized } from './chat-orchestrator-service';
 import { getManagedRemoteAccessDeviceOverrides } from '../remote/remote-access-service';
 
@@ -565,7 +561,6 @@ const resolvePresentationFromExecutionRecords = (params: {
  */
 @singleton()
 export class ChatHistoryService {
-  private static didRunCanonicalSessionMigration = false;
   private lastScanTime: Date | null = null;
   private agentNameCache: Map<string, string> = new Map();
   private userAgentCacheLoaded = false;
@@ -623,19 +618,7 @@ export class ChatHistoryService {
     @inject(PausedToolService) private pausedToolService: PausedToolService,
     @inject('WarmSessionManager') private warmSessionManager?: WarmSessionManager,
     @inject(PerformanceMetricsService) private performanceMetrics?: PerformanceMetricsService
-  ) {
-    if (!ChatHistoryService.didRunCanonicalSessionMigration) {
-      ChatHistoryService.didRunCanonicalSessionMigration = true;
-      try {
-        const result = migrateAgentSessionFoldersToCanonicalSessions(this.storageManager);
-        if (result.migrated > 0 || result.failed > 0) {
-          console.log('[SessionHistoryService] Canonical session migration complete:', result);
-        }
-      } catch (error) {
-        console.warn('[SessionHistoryService] Canonical session migration failed:', error);
-      }
-    }
-  }
+  ) {}
 
   /**
    * Get recent conversations across all agents
@@ -3194,19 +3177,6 @@ ${toolsList}
       }
     };
 
-    if (agentId !== 'root-agent') {
-      const rootAgentSessionPath = path.join(
-        this.storageManager.userDataPath,
-        'agents',
-        'root-agent',
-        'sessions',
-        sessionId
-      );
-      if (fs.existsSync(rootAgentSessionPath) && fs.statSync(rootAgentSessionPath).isDirectory()) {
-        loadSnapshotsForAgent('root-agent', rootAgentSessionPath);
-      }
-    }
-
     loadSnapshotsForAgent(agentId, sessionPath);
 
     return result;
@@ -4733,49 +4703,33 @@ ${toolsList}
       }
     }
 
-    const agentsPath = this.storageManager.getFullFilePath(['agents']);
+    const sessionsPath = this.storageManager.getFullFilePath(['sessions']);
     let deletedCount = 0;
     let stubCount = 0;
 
-    if (!fs.existsSync(agentsPath)) {
-      console.warn(`⚠️  [SessionHistoryService] Agents directory not found: ${agentsPath}`);
+    if (!fs.existsSync(sessionsPath)) {
+      console.warn(`⚠️  [SessionHistoryService] Sessions directory not found: ${sessionsPath}`);
       return 0;
     }
 
-    const agents = fs.readdirSync(agentsPath).filter(name => {
-      const agentPath = path.join(agentsPath, name);
-      return fs.statSync(agentPath).isDirectory();
+    const sessionDirs = fs.readdirSync(sessionsPath).filter(name => {
+      const sessionPath = path.join(sessionsPath, name);
+      return fs.statSync(sessionPath).isDirectory();
     });
 
-    for (const agentId of agents) {
-      const sessionsPath = this.storageManager.getFullFilePath(['agents', agentId, 'sessions']);
-
-      if (!fs.existsSync(sessionsPath)) {
-        continue;
-      }
-
-      const sessionDirs = fs.readdirSync(sessionsPath).filter(name => {
-        const sessionPath = path.join(sessionsPath, name);
-        return fs.statSync(sessionPath).isDirectory();
-      });
-
-      for (const sessionDir of sessionDirs) {
-        const sessionPath = path.join(sessionsPath, sessionDir);
-        try {
-          // Delete the session directory recursively
-          fs.rmSync(sessionPath, { recursive: true, force: true });
-          if (this.isWarmSessionStub(sessionPath)) {
-            stubCount++;
-          } else {
-            deletedCount++;
-          }
-          verboseLog(`🗑️  [SessionHistoryService] Deleted session: ${agentId}/${sessionDir}`);
-        } catch (error) {
-          console.error(
-            `❌ [SessionHistoryService] Failed to delete session ${sessionDir}:`,
-            error
-          );
+    for (const sessionDir of sessionDirs) {
+      const sessionPath = path.join(sessionsPath, sessionDir);
+      try {
+        // Delete the session directory recursively
+        fs.rmSync(sessionPath, { recursive: true, force: true });
+        if (this.isWarmSessionStub(sessionPath)) {
+          stubCount++;
+        } else {
+          deletedCount++;
         }
+        verboseLog(`🗑️  [SessionHistoryService] Deleted session: ${sessionDir}`);
+      } catch (error) {
+        console.error(`❌ [SessionHistoryService] Failed to delete session ${sessionDir}:`, error);
       }
     }
 

@@ -19,25 +19,19 @@ import {
 import {
   Accessibility,
   BookOpen,
-  Bot,
   Boxes,
   BrainCircuit,
-  CalendarClock,
   ChevronLeft,
   ChevronRight,
   Container as ContainerIcon,
   Earth,
-  Home,
   LogOut,
   Monitor,
   Plus,
-  Puzzle,
   Settings,
-  Shield,
   Terminal,
   Tv,
   User,
-  Wrench,
 } from 'lucide-react';
 
 import { typedApi } from '../api/desktop-api';
@@ -50,7 +44,6 @@ import {
 import { matchRemoteRoute } from '../config/remote-route-paths';
 import { p1_chatTools } from '../generated/tool-client';
 import { useAuth } from '../hooks/useAuth';
-import { useAgentStatusStore } from '../stores/agentStatusStore';
 import { useAgentStore } from '../stores/agentStore';
 import { View } from '../stores/pageStore';
 import { useProviderSettingsStore } from '../stores/providerSettingsStore';
@@ -87,7 +80,6 @@ interface SidebarProps {
   remoteAccountSecondaryLabel?: string | null;
   onRemoteAccountLogout?: (() => void | Promise<void>) | null;
   canAccessWorkspacePage?: boolean;
-  canAccessRemoteSessionsPage?: boolean;
 }
 
 const buildLocalSidebarHref = (view: View): string | undefined => {
@@ -98,20 +90,8 @@ const buildLocalSidebarHref = (view: View): string | undefined => {
       return '/home';
     case 'aglits':
       return '/aglits';
-    case 'agents':
-      return '/agents';
-    case 'tasks':
-      return '/tasks';
-    case 'tools-builtin':
-      return '/tools/browser';
-    case 'tools-custom':
-      return '/tools/shell';
-    case 'tools-mcp':
-      return '/tools/mcps';
     case 'skills':
       return '/skills';
-    case 'security-sessions':
-      return '/security/sessions';
     case 'devices':
       return '/security/devices';
     case 'devices-tv':
@@ -150,7 +130,6 @@ export const Sidebar = memo(function Sidebar({
   remoteAccountSecondaryLabel = null,
   onRemoteAccountLogout = null,
   canAccessWorkspacePage = false,
-  canAccessRemoteSessionsPage = false,
 }: SidebarProps) {
   const { t } = useTypedTranslation();
   usePerformanceMonitor('Sidebar');
@@ -231,37 +210,6 @@ export const Sidebar = memo(function Sidebar({
   }, [shouldMountRecentConversations]);
   // Use store for centralized agent status management
   // Use a proper selector that returns a primitive boolean based on statuses
-  const hasPublishedAgents = useAgentStatusStore(state => {
-    const statusList = Object.values(state.statuses);
-    return statusList.some(
-      status => status.remoteMcpEnabled === true || status.remotePublicChatEnabled === true
-    );
-  });
-
-  // Memoize agent IDs as a stable string to prevent useEffect loops
-  const agentIdsKey = React.useMemo(
-    () =>
-      agents
-        .map(a => a.id)
-        .sort()
-        .join(','),
-    [agents]
-  );
-  const agentIds = React.useMemo(() => agentIdsKey.split(',').filter(Boolean), [agentIdsKey]);
-
-  // Track if we've already refreshed for this set of agents
-  const lastRefreshedAgentsRef = React.useRef<string>('');
-
-  // Refresh agent statuses when agent IDs change (not when entire agents array changes)
-  React.useEffect(() => {
-    if (remoteScoped) {
-      return;
-    }
-    if (agentIds.length > 0 && agentIdsKey !== lastRefreshedAgentsRef.current) {
-      lastRefreshedAgentsRef.current = agentIdsKey;
-      useAgentStatusStore.getState().refreshAllAgents(agentIds);
-    }
-  }, [agentIds, agentIdsKey, remoteScoped]);
   const {
     isOpen: showUserModal,
     defaultTab: settingsEntry,
@@ -991,41 +939,6 @@ export const Sidebar = memo(function Sidebar({
     openSettings();
   }, [hasRemoteSidebarAccount, openSettings]);
 
-  const toolsCategoryItems: Array<{
-    view: View;
-    label: string;
-    Icon: SidebarIcon;
-    title: string;
-  }> = [
-    {
-      view: 'tools-builtin',
-      label: t('common.sidebar.tools.items.builtin.label'),
-      Icon: Wrench,
-      title: t('common.sidebar.tools.items.builtin.description'),
-    },
-    {
-      view: 'tools-custom',
-      label: t('common.sidebar.tools.items.custom.label'),
-      Icon: Terminal,
-      title: t('common.sidebar.tools.items.custom.description'),
-    },
-    {
-      view: 'tools-mcp',
-      label: t('common.sidebar.tools.items.mcp.label'),
-      Icon: Puzzle,
-      title: t('common.sidebar.tools.items.mcp.description'),
-    },
-    {
-      view: 'skills',
-      label: t('common.nav.skills'),
-      Icon: BookOpen,
-      title: t('common.nav.skills'),
-    },
-  ];
-  const toolsGroupViews: View[] = ['tools-builtin', 'tools-custom', 'tools-mcp', 'skills'];
-  const isToolsSectionActive = toolsGroupViews.includes(currentView);
-  const toolsAndSkillsLabel = `${t('common.nav.tools')} & ${t('common.nav.skills')}`;
-
   const securityGroupViews: View[] = [
     'apps',
     'browser',
@@ -1036,7 +949,6 @@ export const Sidebar = memo(function Sidebar({
     'devices-printers',
   ];
   const isSecuritySectionActive = securityGroupViews.includes(currentView);
-  const isRemoteSessionsActive = isActiveView('security-sessions');
   const isWorkspacesSectionActive = isActiveView('aglits');
   const primaryNavButtonClass = (active: boolean): string =>
     `group flex w-full items-center gap-2 rounded-xl border px-2.5 py-1.5 text-xs font-semibold no-underline transition-colors ${
@@ -1082,13 +994,6 @@ export const Sidebar = memo(function Sidebar({
       title: t('common.sidebar.security.items.containers.description'),
     },
   ];
-  const publishedAgentsBadge = hasPublishedAgents ? (
-    <span className="pointer-events-none absolute -right-1 -top-1 flex h-2.5 w-2.5 items-center justify-center">
-      <span className="absolute inline-flex h-full w-full scale-150 rounded-full bg-green-400/25" />
-      <span className="relative inline-flex h-2 w-2 rounded-full bg-green-400" />
-    </span>
-  ) : null;
-
   const primaryPillItems: Array<{
     key: string;
     view: View;
@@ -1108,14 +1013,6 @@ export const Sidebar = memo(function Sidebar({
       title: 'Chat',
     },
     {
-      key: 'home',
-      view: 'home',
-      label: 'Dashboard',
-      Icon: Home,
-      active: isActiveView('home'),
-      title: 'Dashboard',
-    },
-    {
       key: 'computer',
       view: 'computer',
       label: 'Desktop',
@@ -1133,31 +1030,6 @@ export const Sidebar = memo(function Sidebar({
       title: 'Terminal',
     },
     {
-      key: 'agents',
-      view: 'agents',
-      label: t('common.nav.agents'),
-      Icon: Bot,
-      active: isActiveView('agents'),
-      title: t('common.nav.agents'),
-      badge: publishedAgentsBadge,
-    },
-    {
-      key: 'tasks',
-      view: 'tasks',
-      label: t('common.nav.tasks'),
-      Icon: CalendarClock,
-      active: isActiveView('tasks'),
-      title: t('common.nav.tasks'),
-    },
-    {
-      key: 'security',
-      view: 'security-sessions',
-      label: t('common.nav.sessions'),
-      Icon: Shield,
-      active: isRemoteSessionsActive,
-      title: t('common.nav.sessions'),
-    },
-    {
       key: 'aglits',
       view: 'aglits',
       label: t('common.nav.aglits'),
@@ -1167,16 +1039,16 @@ export const Sidebar = memo(function Sidebar({
       onClick: handleOpenWorkspacePage,
     },
     {
-      key: 'tools',
-      view: 'tools-builtin',
-      label: toolsAndSkillsLabel,
-      Icon: Wrench,
-      active: isToolsSectionActive,
-      title: toolsAndSkillsLabel,
+      key: 'skills',
+      view: 'skills',
+      label: t('common.nav.skills'),
+      Icon: BookOpen,
+      active: isActiveView('skills'),
+      title: t('common.nav.skills'),
     },
   ];
   const visiblePrimaryPillItems = primaryPillItems.filter(item => {
-    if (item.key === 'new-chat' || item.key === 'home') {
+    if (item.key === 'new-chat') {
       return true;
     }
     if (item.key === 'computer' || item.key === 'terminal') {
@@ -1184,9 +1056,6 @@ export const Sidebar = memo(function Sidebar({
     }
     if (item.key === 'aglits') {
       return canAccessWorkspacePage;
-    }
-    if (item.key === 'security') {
-      return canAccessRemoteSessionsPage;
     }
     return developerModeEnabled;
   });
@@ -1229,7 +1098,7 @@ export const Sidebar = memo(function Sidebar({
                         className="hover:-translate-y-[1px]"
                         badge={item.badge}
                       />
-                      {!remoteNavEnabled && item.key === 'home' ? (
+                      {!remoteNavEnabled && item.key === 'new-chat' ? (
                         <div className="mx-2 my-2 h-px bg-white/10" />
                       ) : null}
                     </React.Fragment>
@@ -1286,69 +1155,13 @@ export const Sidebar = memo(function Sidebar({
                             {content}
                           </button>
                         )}
-                        {!remoteNavEnabled && item.key === 'home' ? (
+                        {!remoteNavEnabled && item.key === 'new-chat' ? (
                           <div className="mx-1 my-2.5 h-px bg-white/10" />
                         ) : null}
                       </React.Fragment>
                     );
                   })}
                 </div>
-
-                {developerModeEnabled && isToolsSectionActive && (
-                  <div className="pt-0.5">
-                    <div className="px-1 pb-0.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-500/90">
-                      {t('common.sidebar.tools.title')}
-                    </div>
-                    <div className="flex items-center gap-1 overflow-x-auto pb-0.5 scrollbar-thin scrollbar-thumb-slate-700/70 scrollbar-track-transparent">
-                      {toolsCategoryItems.map(item => {
-                        const itemHref =
-                          buildRemoteSidebarHref(item.view) ?? buildLocalSidebarHref(item.view);
-                        const content = (
-                          <>
-                            <item.Icon
-                              size={14}
-                              className="transition-transform group-hover:scale-105"
-                            />
-                            <span className="truncate">{item.label}</span>
-                          </>
-                        );
-
-                        return itemHref ? (
-                          <a
-                            key={item.view}
-                            href={itemHref}
-                            onClick={event => {
-                              if (
-                                event.metaKey ||
-                                event.altKey ||
-                                event.ctrlKey ||
-                                event.shiftKey ||
-                                event.button !== 0
-                              ) {
-                                return;
-                              }
-                              event.preventDefault();
-                              onNavigate?.(item.view);
-                            }}
-                            title={item.title}
-                            className={subgroupPillClass(isActiveView(item.view))}
-                          >
-                            {content}
-                          </a>
-                        ) : (
-                          <button
-                            key={item.view}
-                            onClick={() => onNavigate?.(item.view)}
-                            title={item.title}
-                            className={subgroupPillClass(isActiveView(item.view))}
-                          >
-                            {content}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
 
                 {developerModeEnabled && isSecuritySectionActive && (
                   <div className="pt-0.5">

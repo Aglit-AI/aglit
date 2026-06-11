@@ -3,14 +3,16 @@ import { useSettingsStore } from '@/stores/settingsStore';
 
 import React from 'react';
 
-import { MessageSquare, Plus } from 'lucide-react';
+import { ListTodo, MessageSquare, Plus } from 'lucide-react';
 
 import { SettingsDialog } from '../settings/SettingsDialog';
 
 type RemoteWorkspaceHeaderProps = {
   selector: React.ReactNode;
   chatsOpen: boolean;
+  tasksOpen?: boolean;
   onToggleChats: () => void;
+  onToggleTasks?: () => void;
   onNewTask?: () => void;
   chatMode: 'new' | 'existing';
 };
@@ -53,7 +55,9 @@ const getInitials = (input: string): string => {
 export function RemoteWorkspaceHeader({
   selector,
   chatsOpen,
+  tasksOpen = false,
   onToggleChats,
+  onToggleTasks,
   onNewTask,
   chatMode,
 }: RemoteWorkspaceHeaderProps) {
@@ -77,12 +81,6 @@ export function RemoteWorkspaceHeader({
         </div>
         <div className="h-9 w-px bg-neutral-200" />
         <div className="min-w-0">{selector}</div>
-        <button
-          type="button"
-          className="hidden h-11 items-center rounded-full bg-neutral-950 px-6 text-[13px] font-semibold text-white shadow-[0_16px_38px_-22px_rgba(0,0,0,0.85)] transition hover:bg-neutral-800 sm:inline-flex"
-        >
-          New Hire
-        </button>
         {chatMode === 'existing' && onNewTask ? (
           <button
             type="button"
@@ -94,6 +92,18 @@ export function RemoteWorkspaceHeader({
           </button>
         ) : null}
         <div className="ml-auto flex items-center gap-3">
+          {onToggleTasks ? (
+            <button
+              type="button"
+              onClick={onToggleTasks}
+              className={`aglit-remote-header-icon-button ${tasksOpen ? 'is-active' : ''}`}
+              aria-label="Tasks"
+              aria-pressed={tasksOpen}
+              title="Tasks"
+            >
+              <ListTodo className="h-4 w-4" />
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={onToggleChats}

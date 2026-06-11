@@ -30,6 +30,7 @@ import {
   getSessionTimelineLastModified,
   readAllSessionTimelineEntries,
 } from '../chat/session-timeline-log';
+import { readSessionAgentIdFromPath } from '../chat/session-path-resolver';
 import type { BrowserService } from '../core/browser/browser-automation-service';
 import type { WindowRecordingService } from '../core/window/window-recording-service';
 import { DesktopService } from '../core/desktop-automation-service';
@@ -1127,7 +1128,7 @@ export class LiveStreamControllerService implements LiveStreamController {
       // Keep terminal backlog in a stable asset file to avoid unbounded file growth.
       const backlogFilename = `${streamId}.ansi`;
       const backlogPath = this.storageManager.getFullFilePath(
-        ['agents', agentId, 'sessions', sessionId, 'terminal-assets', backlogFilename],
+        ['sessions', sessionId, 'terminal-assets', backlogFilename],
         { ensureParent: true } // Only ensure parent directory, not the file itself
       );
       const terminalAssetsDir = path.dirname(backlogPath);
@@ -1257,7 +1258,7 @@ export class LiveStreamControllerService implements LiveStreamController {
     }
 
     const statePath = this.storageManager.getFullFilePath(
-      ['agents', agentId, 'sessions', sessionId, 'live-streams', 'state.json'],
+      ['sessions', sessionId, 'live-streams', 'state.json'],
       { ensureParent: true }
     );
 
@@ -2434,7 +2435,7 @@ export class LiveStreamControllerService implements LiveStreamController {
 
       // Create destination frames directory
       const destPath = this.storageManager.getFullFilePath(
-        ['agents', agentId, 'sessions', sessionId, 'live-streams', sanitizedStreamId, 'frames'],
+        ['sessions', sessionId, 'live-streams', sanitizedStreamId, 'frames'],
         { ensureDirectory: true }
       );
 
@@ -2717,10 +2718,9 @@ export class LiveStreamControllerService implements LiveStreamController {
 
     try {
       const relativeDir = path.join('terminal-assets');
-      const directory = this.storageManager.getFullFilePath(
-        ['agents', agentId, 'sessions', sessionId, relativeDir],
-        { ensureDirectory: true }
-      );
+      const directory = this.storageManager.getFullFilePath(['sessions', sessionId, relativeDir], {
+        ensureDirectory: true,
+      });
 
       const fileName = `${streamId}.ansi`;
       const filePath = path.join(directory, fileName);
@@ -2763,10 +2763,9 @@ export class LiveStreamControllerService implements LiveStreamController {
 
   private resolveTurnIndex(agentId: string, sessionId: string, timestampMs: number): number | null {
     try {
-      const sessionPath = this.storageManager.getFullFilePath(
-        ['agents', agentId, 'sessions', sessionId],
-        { ensureDirectory: false }
-      );
+      const sessionPath = this.storageManager.getFullFilePath(['sessions', sessionId], {
+        ensureDirectory: false,
+      });
 
       if (!fs.existsSync(sessionPath)) {
         return null;
@@ -2860,18 +2859,13 @@ export class LiveStreamControllerService implements LiveStreamController {
     }
 
     try {
-      const agentsRoot = storageManager.getFullFilePath(['agents'], { ensureParent: false });
-      if (!fs.existsSync(agentsRoot)) {
+      const sessionPath = storageManager.getFullFilePath(['sessions', sessionId], {
+        ensureParent: false,
+      });
+      if (!fs.existsSync(sessionPath)) {
         return null;
       }
-
-      const entries = fs.readdirSync(agentsRoot).filter(entry => entry && !entry.startsWith('.'));
-      for (const entry of entries) {
-        const sessionPath = path.join(agentsRoot, entry, 'sessions', sessionId);
-        if (fs.existsSync(sessionPath)) {
-          return entry;
-        }
-      }
+      return readSessionAgentIdFromPath(sessionPath);
     } catch (error) {
       console.warn(
         `⚠️ [LiveStreamControllerService] Failed to infer agent for session ${sessionId}:`,

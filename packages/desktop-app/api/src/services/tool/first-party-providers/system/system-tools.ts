@@ -2486,13 +2486,7 @@ export class SystemToolsProvider {
       const sessionId = context?.sessionId?.toString();
       if (sessionId && wasSessionFinalized(sessionId)) {
         if (targetAgentId !== 'unknown') {
-          const sessionPath = path.join(
-            PathManager.getUserDataPath(),
-            'agents',
-            targetAgentId,
-            'sessions',
-            sessionId
-          );
+          const { sessionPath } = this.ensureSessionPaths(targetAgentId, sessionId);
           const sessionConfig = readSessionConfig(sessionPath);
           const awaitingUserMessage =
             sessionConfig?.awaitingUserMessage === true ||
@@ -2616,13 +2610,7 @@ export class SystemToolsProvider {
               : 'Hint: complete or cancel the remaining todos first. If blocked on user input, call p1_system action="request_clarification" instead of respond_to_user.';
           let deferredToolHint: string | null = null;
           try {
-            const sessionPath = path.join(
-              PathManager.getUserDataPath(),
-              'agents',
-              context.agentId,
-              'sessions',
-              context.sessionId
-            );
+            const { sessionPath } = this.ensureSessionPaths(context.agentId, context.sessionId);
             deferredToolHint = buildDeferredToolExecutionRecoveryHint(
               await findDeferredToolExecutionHints(sessionPath)
             );
@@ -2766,13 +2754,7 @@ export class SystemToolsProvider {
       let hideFinalMessageInConversation = false;
       if (context?.sessionId && targetAgentId !== 'unknown') {
         try {
-          const sessionPath = path.join(
-            PathManager.getUserDataPath(),
-            'agents',
-            targetAgentId,
-            'sessions',
-            context.sessionId
-          );
+          const { sessionPath } = this.ensureSessionPaths(targetAgentId, context.sessionId);
           const configPath = path.join(sessionPath, 'session-config.json');
           if (fs.existsSync(configPath)) {
             const rawConfig = fs.readFileSync(configPath, 'utf-8');
@@ -2906,13 +2888,7 @@ export class SystemToolsProvider {
       }
 
       if (context?.sessionId && targetAgentId !== 'unknown') {
-        const sessionPath = path.join(
-          PathManager.getUserDataPath(),
-          'agents',
-          targetAgentId,
-          'sessions',
-          context.sessionId
-        );
+        const { sessionPath } = this.ensureSessionPaths(targetAgentId, context.sessionId);
         await updateSessionAgentMode(sessionPath, { autoApproveTools: false });
         await updateSessionPrewarmState(sessionPath, {
           awaitingUserMessage: true,
@@ -2930,13 +2906,7 @@ export class SystemToolsProvider {
       let sessionConfigForNotifications: SessionConfigPayload | null = null;
       if (context?.sessionId && targetAgentId !== 'unknown') {
         try {
-          const sessionPath = path.join(
-            PathManager.getUserDataPath(),
-            'agents',
-            targetAgentId,
-            'sessions',
-            context.sessionId
-          );
+          const { sessionPath } = this.ensureSessionPaths(targetAgentId, context.sessionId);
           sessionConfigForNotifications = readSessionConfig(sessionPath);
         } catch (error) {
           console.warn('[SystemTools] Failed to read session config for notifications:', error);
@@ -4584,13 +4554,7 @@ export class SystemToolsProvider {
     const agentIdRaw = args.agentId ?? args.agent_id ?? context?.agentId ?? 'root-agent';
     const agentId =
       typeof agentIdRaw === 'string' && agentIdRaw.trim() ? agentIdRaw.trim() : 'root-agent';
-    const sessionPath = path.join(
-      PathManager.getUserDataPath(),
-      'agents',
-      agentId,
-      'sessions',
-      sessionId
-    );
+    const sessionPath = path.join(PathManager.getUserDataPath(), 'sessions', sessionId);
     const toolUseDir = path.join(sessionPath, 'tool-use');
 
     let toolUseEntries: string[];
@@ -7071,8 +7035,7 @@ export class SystemToolsProvider {
             const resourceType = String(
               meta?.['x-type-subtype'] ?? record.type ?? ''
             ).toLowerCase();
-            const looksImageResource =
-              resourceType === 'image' || resourceType.includes('image');
+            const looksImageResource = resourceType === 'image' || resourceType.includes('image');
             if (looksImageResource) {
               for (const candidate of [meta?.sessionAssetUri, meta?.localPath, record.uri]) {
                 if (typeof candidate === 'string' && candidate.trim().length > 0) {
@@ -7337,12 +7300,13 @@ export class SystemToolsProvider {
     }
 
     const hasVisualFileAttachment = attachments.some(attachment => {
-      const mimeType = String(attachment.mimeType ?? '').trim().toLowerCase();
+      const mimeType = String(attachment.mimeType ?? '')
+        .trim()
+        .toLowerCase();
       if (mimeType.startsWith('image/')) {
         return true;
       }
-      const localPath =
-        typeof attachment.localPath === 'string' ? attachment.localPath.trim() : '';
+      const localPath = typeof attachment.localPath === 'string' ? attachment.localPath.trim() : '';
       const name = typeof attachment.name === 'string' ? attachment.name.trim() : '';
       const ext = path.extname(localPath || name).toLowerCase();
       return ['.png', '.jpg', '.jpeg', '.gif', '.webp'].includes(ext);

@@ -27,6 +27,7 @@ import {
   buildAttachmentFromScreenshot,
   buildAttachmentFromVideoCapture,
   formatFileSize,
+  resolveAttachmentPreview,
 } from './chatInputAttachmentUtils';
 
 type MobileChatLaunchIntentPayload = {
@@ -218,11 +219,13 @@ export function ChatAttachmentControls({
     const size = pendingAttachment.size;
     const sizeLabel =
       typeof size === 'number' && Number.isFinite(size) && size > 0 ? formatFileSize(size) : null;
+    const preview = resolveAttachmentPreview(pendingAttachment);
 
     return {
       name,
       sizeLabel,
-      icon: pendingAttachment.appIcon ?? null,
+      icon: preview.src,
+      showPreviewIcon: preview.isImagePreview,
       subtitle: pendingAttachment.windowName ?? pendingAttachment.appName ?? null,
     };
   }, [pendingAttachment]);
@@ -661,7 +664,9 @@ export function ChatAttachmentControls({
             <img
               src={attachedInput.icon}
               alt=""
-              className="h-6 w-6 flex-shrink-0 rounded-lg object-contain border border-sky-400/40"
+              className={`h-6 w-6 flex-shrink-0 rounded-lg border border-sky-400/40 ${
+                attachedInput.showPreviewIcon ? 'object-cover' : 'object-contain'
+              }`}
             />
           ) : (
             <Paperclip size={14} className="flex-shrink-0 text-sky-200" />

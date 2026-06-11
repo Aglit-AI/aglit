@@ -257,7 +257,7 @@ const findReusableRemoteDesktopSession = async (
     autoApproveTools?: boolean;
   }
 ): Promise<ReusableRemoteDesktopSession | null> => {
-  const sessionsRoot = storageManager.getFullFilePath(['agents', agentId, 'sessions'], {
+  const sessionsRoot = storageManager.getFullFilePath(['sessions'], {
     ensureParent: false,
   });
 
@@ -299,6 +299,9 @@ const findReusableRemoteDesktopSession = async (
     }
 
     if (sessionConfig?.workspaceId !== workspaceId) {
+      continue;
+    }
+    if (typeof sessionConfig?.agentId === 'string' && sessionConfig.agentId !== agentId) {
       continue;
     }
     if (sessionConfig?.context !== REMOTE_DESKTOP_SESSION_CONTEXT) {

@@ -911,7 +911,7 @@ const createSurfaceApiRouter = (): Router => {
       });
     }
     const storageManager = container.resolve<FileStorageManager>('StorageManager');
-    const sessionPath = storageManager.getFullFilePath(['agents', agentId, 'sessions', sessionId]);
+    const sessionPath = storageManager.getFullFilePath(['sessions', sessionId]);
     await updateSessionVoiceMode(sessionPath, voiceMode);
     return res.json({ success: true, voiceMode });
   });

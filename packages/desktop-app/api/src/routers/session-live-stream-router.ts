@@ -4,12 +4,12 @@ import * as path from 'path';
 
 import type { LiveStream } from '@aglit-ai/types';
 
+import { readSessionAgentIdFromPath } from '../services/chat/session-path-resolver';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { TerminalService } from '../services/core/terminal/terminal-automation-service';
 import { LiveStreamEventStore } from '../services/live-stream/live-stream-event-store';
 import { StreamStateRepository } from '../services/live-stream/stream-state-repository';
 import { BaseRouter, type BaseRouterConfig } from '../utils/base-router';
-import { PathManager } from '../utils/path-manager';
 
 export interface SessionLiveStreamRouterDependencies {
   liveStreamEventStore: LiveStreamEventStore;
@@ -301,46 +301,24 @@ const candidateAgentsForSession = (
 ): string[] => {
   const normalizedRequestedAgentId = normalizeAgentId(requestedAgentId);
   const candidates: string[] = [normalizedRequestedAgentId];
-  const candidateRoots = new Set<string>();
 
-  if (storageManager) {
-    try {
-      candidateRoots.add(storageManager.getFullFilePath(['agents'], { ensureParent: false }));
-    } catch {
-      // Fall back to PathManager discovery below.
+  try {
+    if (!storageManager) {
+      return candidates;
     }
-  }
-
-  try {
-    candidateRoots.add(path.join(PathManager.getUserDataPath(), 'agents'));
-  } catch {
-    // Ignore fallback path resolution failures.
-  }
-
-  try {
-    for (const agentsRoot of candidateRoots) {
-      if (!agentsRoot || !fs.existsSync(agentsRoot)) {
-        continue;
-      }
-
-      const discoveredAgents = fs
-        .readdirSync(agentsRoot, { withFileTypes: true })
-        .filter(entry => entry.isDirectory() && entry.name && !entry.name.startsWith('.'))
-        .map(entry => entry.name)
-        .sort((a, b) => a.localeCompare(b));
-
-      for (const discoveredAgentId of discoveredAgents) {
-        if (
-          discoveredAgentId === normalizedRequestedAgentId ||
-          candidates.includes(discoveredAgentId)
-        ) {
-          continue;
-        }
-        const sessionPath = path.join(agentsRoot, discoveredAgentId, 'sessions', sessionId);
-        if (fs.existsSync(sessionPath)) {
-          candidates.push(discoveredAgentId);
-        }
-      }
+    const sessionPath = storageManager.getFullFilePath(['sessions', sessionId], {
+      ensureParent: false,
+    });
+    if (!fs.existsSync(sessionPath)) {
+      return candidates;
+    }
+    const configuredAgentId = readSessionAgentIdFromPath(sessionPath);
+    if (
+      configuredAgentId &&
+      configuredAgentId !== normalizedRequestedAgentId &&
+      !candidates.includes(configuredAgentId)
+    ) {
+      candidates.push(configuredAgentId);
     }
   } catch (error) {
     console.warn(

@@ -2,6 +2,7 @@ import { useTypedTranslation } from '@/i18n';
 
 import {
   type CSSProperties,
+  type DragEvent,
   type KeyboardEvent,
   memo,
   useCallback,
@@ -17,6 +18,7 @@ import { ListChecks, Loader2, Plus, Send } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
 import { useIntervalRotation } from '../../../hooks/useIntervalRotation';
+import { useToast } from '../../../hooks/useToast';
 import { useAttachmentStore } from '../../../stores/attachmentStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { useVoiceSession, useVoiceSessionStore } from '../../../stores/voiceSessionStore';
@@ -28,7 +30,13 @@ import { AttachmentPill } from './AttachmentPill';
 import { type AttachmentProps, ChatAttachmentControls } from './ChatAttachmentControls';
 import { ProviderSelectorChips, type ProviderSelectorOption } from './ProviderSelectorChips';
 import { TodoListDialog, type TodoListDialogProps } from './TodoListDialog';
-import { formatFileSize } from './chatInputAttachmentUtils';
+import {
+  buildAttachmentFromFile,
+  dataTransferHasFiles,
+  formatFileSize,
+  getFilesFromFileList,
+  resolveAttachmentPreview,
+} from './chatInputAttachmentUtils';
 
 type MobileChatLaunchIntentPayload = {
   type?: unknown;
@@ -147,6 +155,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   };
 
   const { t } = useTypedTranslation();
+  const { error: showError } = useToast();
   const requestVoiceStart = useVoiceSessionStore(state => state.requestVoiceStart);
   const requestVoiceStop = useVoiceSessionStore(state => state.requestVoiceStop);
   const clearSuggestion = useVoiceSessionStore(state => state.clearSuggestion);
@@ -165,6 +174,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   const isVoiceActive = isVoiceMode || recordingState !== 'idle';
   const activeSessionEntry = useSessionStreamingStore(state => state.activeSessions[sessionId]);
   const pendingAttachment = useAttachmentStore(state => state.attachments[sessionId] ?? null);
+  const setPendingAttachment = useAttachmentStore(state => state.setPendingAttachment);
   const clearPendingAttachment = useAttachmentStore(state => state.clearPendingAttachment);
   const activeSessionCanShowRunControls =
     activeSessionEntry?.status !== 'stopped' && activeSessionEntry?.status !== 'ended';
@@ -400,23 +410,19 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   }, [sessionId]);
   const isInlineLayout = layout === 'inline';
   const textareaBaseClasses =
-    'chat-input-textarea-theme flex-1 rounded-xl text-sm resize-none shadow-inner transition-colors pointer-events-auto focus:outline-none';
+    'chat-input-textarea-theme flex-1 rounded-xl border text-sm leading-5 resize-none transition-colors pointer-events-auto focus:outline-none';
   const hasContent = followUpMessage.trim().length > 0;
   const textareaSizeClasses = hasContent
     ? isInlineLayout
       ? 'min-h-[2.5rem] max-h-[7rem] px-3 py-2 overflow-y-auto'
-      : 'min-h-[2rem] max-h-[6rem] px-3 py-1.5 overflow-y-auto'
+      : 'min-h-9 max-h-[6rem] px-3 py-2 overflow-y-auto'
     : isInlineLayout
       ? 'h-10 px-3 py-2 overflow-hidden'
-      : 'h-8 px-3 py-1.5 overflow-hidden';
+      : 'h-9 px-3 py-2 overflow-hidden';
   const hasAttachment = Boolean(pendingAttachment);
-  const isRemoteChatSessionRoute =
-    typeof window !== 'undefined' &&
-    /\/devices\/[^/]+\/workspaces\/[^/]+\/chats\/[^/?#]+/.test(window.location.pathname);
-  const shouldShowSpeakAction =
-    !hasContent && !hasAttachment && !onAbort && !isRemoteChatSessionRoute;
+  const shouldShowSpeakAction = !hasContent && !hasAttachment && !onAbort;
   const primaryActionDisabled = shouldShowSpeakAction ? false : followUpDisabled;
-  const actionButtonSizeClass = isInlineLayout ? 'h-9 w-9' : 'h-8 w-8';
+  const actionButtonSizeClass = isInlineLayout ? 'h-9 w-9' : 'h-9 w-9';
   const actionIconSize = isInlineLayout ? 15 : 14;
   const attachedInput = useMemo(() => {
     if (!pendingAttachment) {
@@ -430,13 +436,63 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     const size = pendingAttachment.size;
     const sizeLabel =
       typeof size === 'number' && Number.isFinite(size) && size > 0 ? formatFileSize(size) : null;
+    const preview = resolveAttachmentPreview(pendingAttachment);
     return {
       name,
       sizeLabel,
-      icon: pendingAttachment.appIcon ?? null,
+      icon: preview.src,
+      showPreviewIcon: preview.isImagePreview,
       subtitle: pendingAttachment.windowName ?? pendingAttachment.appName ?? null,
     };
   }, [pendingAttachment]);
+
+  const handleDroppedFiles = useCallback(
+    (files: File[]) => {
+      const file = files[0];
+      if (!file) {
+        return false;
+      }
+      const result = buildAttachmentFromFile(file);
+      if ('error' in result) {
+        analyticsService.trackEvent('chat_attachment_failed', {
+          session_id: sessionId,
+          source: 'chat_input_drop',
+        });
+        showError(result.error ?? 'Attachment error');
+        clearPendingAttachment(sessionId);
+        return true;
+      }
+      setPendingAttachment(sessionId, result.attachment);
+      analyticsService.trackEvent('chat_attachment_selected', {
+        session_id: sessionId,
+        source: 'chat_input_drop',
+        attachment_type: result.attachment.mimeType.startsWith('image/') ? 'image' : 'file',
+      });
+      return true;
+    },
+    [clearPendingAttachment, sessionId, setPendingAttachment, showError]
+  );
+  const handleComposerDragOver = useCallback((event: DragEvent<HTMLDivElement>) => {
+    if (!dataTransferHasFiles(event.dataTransfer)) {
+      return;
+    }
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+  }, []);
+  const handleComposerDrop = useCallback(
+    (event: DragEvent<HTMLDivElement>) => {
+      if (!dataTransferHasFiles(event.dataTransfer)) {
+        return;
+      }
+      const files = getFilesFromFileList(event.dataTransfer.files);
+      if (files.length === 0) {
+        return;
+      }
+      event.preventDefault();
+      void handleDroppedFiles(files);
+    },
+    [handleDroppedFiles]
+  );
   const handleAttachmentRemove = useCallback(() => {
     analyticsService.trackEvent('chat_attachment_removed', {
       session_id: sessionId,
@@ -539,7 +595,11 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     );
   };
   return (
-    <div className={`flex-shrink-0 ${isInlineLayout ? 'space-y-2 pb-2' : 'space-y-4'}`}>
+    <div
+      className={`flex-shrink-0 ${isInlineLayout ? 'space-y-2 pb-2' : 'space-y-4'}`}
+      onDragOver={handleComposerDragOver}
+      onDrop={handleComposerDrop}
+    >
       {/* Provider selector */}
       {provider?.onProviderChange && provider.currentProvider && (
         <ProviderSelectorChips
@@ -573,7 +633,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
         )}
         {renderSuggestionChips()}
         {hasAttachment && attachedInput ? (
-          <div className="-mx-1 flex overflow-x-auto pb-1">
+          <div className="-mx-1 flex overflow-x-auto pb-2">
             <div className="flex flex-nowrap items-center gap-2 px-1">
               <AttachmentPill
                 name={attachedInput.name}
@@ -583,6 +643,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
                     : attachedInput.name
                 }
                 iconSrc={attachedInput.icon}
+                showPreviewIcon={attachedInput.showPreviewIcon}
                 onClick={sketchStreamId ? handleAttachmentChipClick : undefined}
                 onRemove={handleAttachmentRemove}
                 removeLabel={t('chat.removeAttachment')}
@@ -605,9 +666,11 @@ export const ChatInputPanel = memo(function ChatInputPanel({
           </div>
         )}
         {/* Messenger-style input bar */}
-        <div className={`flex items-end ${isInlineLayout ? 'gap-1' : 'gap-2'}`}>
+        <div
+          className={`chat-input-mobile-friendly flex items-end ${isInlineLayout ? 'gap-1' : 'gap-2'}`}
+        >
           {/* Left buttons */}
-          <div className="flex flex-col items-start gap-1">
+          <div className="chat-input-mobile-actions flex flex-col items-start gap-1">
             <ChatAttachmentControls
               sessionId={sessionId}
               isInlineLayout={isInlineLayout}
@@ -623,18 +686,19 @@ export const ChatInputPanel = memo(function ChatInputPanel({
             />
           </div>
           {/* Input */}
-          <div className="flex-1">
+          <div className="chat-input-mobile-field flex-1">
             <PastedContentInput
               value={followUpMessage}
               onChange={onMessageChange}
               onInputLatencySample={handleInputLatencySample}
+              onDropFiles={handleDroppedFiles}
               onKeyDown={handleKeyDown}
               placeholder={resolvedPlaceholder}
               className={`${textareaBaseClasses} ${textareaSizeClasses}`}
             />
           </div>
           {/* Right buttons */}
-          <div className="flex items-center gap-1">
+          <div className="chat-input-mobile-actions flex items-center gap-1">
             {/* + button to enqueue message during active session */}
             {shouldShowEnqueueButton && (
               <button

@@ -717,9 +717,9 @@ async function ensureSessionPath(): Promise<string | undefined> {
       }
 
       try {
-        // Create session path using PathManager (no need for local services)
+        // Create session path using the canonical global sessions folder.
         const userData = PathManager.getUserDataPath();
-        const derivedPath = path.join(userData, 'agents', agentId, 'sessions', candidateSessionId);
+        const derivedPath = path.join(userData, 'sessions', candidateSessionId);
         await fs.promises.mkdir(derivedPath, { recursive: true });
         resolvedSessionPath = derivedPath;
         return derivedPath;
@@ -944,11 +944,7 @@ function setupMCPHandlers(server: Server) {
                 : undefined,
           includeApprovalRequest: effectiveRequiresApproval,
           requiredParams: effectiveRequiresApproval
-            ? [
-                'x_aglit_ai_tool_reason',
-                'x_aglit_ai_risk_score',
-                'x_aglit_ai_approval_request',
-              ]
+            ? ['x_aglit_ai_tool_reason', 'x_aglit_ai_risk_score', 'x_aglit_ai_approval_request']
             : ['x_aglit_ai_tool_reason', 'x_aglit_ai_risk_score'],
         });
         // Removed per-tool logging to reduce overhead

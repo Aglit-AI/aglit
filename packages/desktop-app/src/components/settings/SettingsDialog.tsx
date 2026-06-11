@@ -48,9 +48,7 @@ import { getRemoteRuntime } from '../../config/remote-runtime';
 import { p1_chatTools, p1_systemTools } from '../../generated/tool-client';
 import { useAuth } from '../../hooks/useAuth';
 import { useAutoUpdater } from '../../hooks/useAutoUpdater';
-import { useWorkspace } from '../../hooks/useWorkspace';
 import { type TaskTrigger, useTasks, useUpdateTask } from '../../hooks/useTasks';
-import { useRemoteBootstrapStore } from '../../stores/remoteBootstrapStore';
 import {
   DAILY_GLINT_SYSTEM_TASK_KEY,
   buildDailySixAmTrigger,
@@ -68,8 +66,6 @@ import { AnchoredDialog } from '../AnchoredDialog';
 import { Dialog } from '../Dialog';
 import { ComputerMetricsCards } from '../home/HomeComputerMetricsCard';
 import { VoiceProviderSetupDialog } from '../setup/VoiceProviderSetupDialog';
-import { RemoteWorkspaceDeviceSelector } from '../aglit/RemoteWorkspaceDeviceSelector';
-import { WorkspaceSelector } from '../aglit/WorkspaceSelector';
 import { SettingsLoginDialog } from './SettingsLoginDialog';
 import { SettingsSectionShell, type SettingsSectionShellItem } from './SettingsSectionShell';
 import { SttCorrectionsCard } from './SttCorrectionsCard';
@@ -323,36 +319,6 @@ export const SettingsDialog = memo(function SettingsDialog({
   } = useAuth();
 
   const {
-    workspaces,
-    selectedWorkspace,
-    setSelectedWorkspaceId,
-    canShowWorkspaceSelector,
-    refreshWorkspaces,
-    refreshing: refreshingWorkspaces,
-  } = useWorkspace();
-
-  const remoteHeaderDevices = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
-  const remoteHeaderSelectedDeviceId = useRemoteBootstrapStore(
-    state => state.remoteHeaderSelectedDeviceId
-  );
-  const onRefreshRemoteHeaderDevices = useRemoteBootstrapStore(
-    state => state.onRefreshRemoteHeaderDevices
-  );
-  const onSelectRemoteHeaderDevice = useRemoteBootstrapStore(
-    state => state.onSelectRemoteHeaderDevice
-  );
-  const onDeleteRemoteHeaderDevice = useRemoteBootstrapStore(
-    state => state.onDeleteRemoteHeaderDevice
-  );
-  const onSelectRemoteHeaderWorkspace = useRemoteBootstrapStore(
-    state => state.onSelectRemoteHeaderWorkspace
-  );
-
-  const remoteHeaderWorkspaces = workspaces;
-  const selectedRemoteHeaderWorkspaceId = selectedWorkspace?.id;
-
-  const {
-
     toolApprovalMode,
     setToolApprovalMode,
     developerModeEnabled,
@@ -2105,73 +2071,73 @@ export const SettingsDialog = memo(function SettingsDialog({
             </div>
             <div className="mt-5 space-y-4">
               <label className="block space-y-2">
-                  <span className="block text-xs text-slate-200">Device Name</span>
-                  <div className="flex flex-col gap-2 sm:flex-row">
-                    <input
-                      type="text"
-                      value={builderAccessDeviceNameDraft}
-                      onChange={event => setBuilderAccessDeviceNameDraft(event.target.value)}
-                      placeholder={builderAccessDeviceName || 'This computer'}
-                      className="min-w-0 flex-1 rounded-lg border border-slate-600/50 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 outline-none transition focus:border-sky-400"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => void handleAnywhereDeviceNameSave()}
-                      disabled={
-                        isSavingBuilderAccessDeviceName ||
-                        builderAccessDeviceNameDraft.trim().length === 0 ||
-                        builderAccessDeviceNameDraft.trim() === builderAccessDeviceName.trim()
-                      }
-                      className="inline-flex items-center justify-center rounded-lg border border-slate-600/50 px-3 py-2 text-sm font-medium text-slate-200 transition hover:border-slate-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      {isSavingBuilderAccessDeviceName ? 'Saving...' : 'Save'}
-                    </button>
-                  </div>
-                  <p className="text-[11px] leading-5 text-slate-500">
-                    This label appears in remote approvals, session lists, and device pickers.
-                  </p>
+                <span className="block text-xs text-slate-200">Device Name</span>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <input
+                    type="text"
+                    value={builderAccessDeviceNameDraft}
+                    onChange={event => setBuilderAccessDeviceNameDraft(event.target.value)}
+                    placeholder={builderAccessDeviceName || 'This computer'}
+                    className="min-w-0 flex-1 rounded-lg border border-slate-600/50 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 outline-none transition focus:border-sky-400"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleAnywhereDeviceNameSave()}
+                    disabled={
+                      isSavingBuilderAccessDeviceName ||
+                      builderAccessDeviceNameDraft.trim().length === 0 ||
+                      builderAccessDeviceNameDraft.trim() === builderAccessDeviceName.trim()
+                    }
+                    className="inline-flex items-center justify-center rounded-lg border border-slate-600/50 px-3 py-2 text-sm font-medium text-slate-200 transition hover:border-slate-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {isSavingBuilderAccessDeviceName ? 'Saving...' : 'Save'}
+                  </button>
+                </div>
+                <p className="text-[11px] leading-5 text-slate-500">
+                  This label appears in remote approvals, session lists, and device pickers.
+                </p>
               </label>
               {user ? (
                 <>
-                <div
-                  className="flex items-center justify-between"
-                  title={t('settingsDialog.twoFactorTooltip')}
-                >
-                  <div>
-                    <p className="text-xs text-slate-200">
-                      {t('settingsDialog.twoFactorRequired')}
-                    </p>
-                    <p className="mt-1 text-[11px] text-slate-500">
-                      Keep a second factor enabled before allowing remote access.
-                    </p>
+                  <div
+                    className="flex items-center justify-between"
+                    title={t('settingsDialog.twoFactorTooltip')}
+                  >
+                    <div>
+                      <p className="text-xs text-slate-200">
+                        {t('settingsDialog.twoFactorRequired')}
+                      </p>
+                      <p className="mt-1 text-[11px] text-slate-500">
+                        Keep a second factor enabled before allowing remote access.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleAnywhereTwoFactorToggle(!builderAccessTwoFactorEnabled)}
+                      disabled={isSavingBuilderAccess}
+                      className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition ${
+                        builderAccessTwoFactorEnabled ? 'bg-sky-500' : 'bg-slate-600/50'
+                      } disabled:cursor-not-allowed disabled:opacity-60`}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                          builderAccessTwoFactorEnabled ? 'translate-x-4' : 'translate-x-0.5'
+                        }`}
+                      />
+                    </button>
                   </div>
                   <button
                     type="button"
-                    onClick={() => handleAnywhereTwoFactorToggle(!builderAccessTwoFactorEnabled)}
+                    onClick={() => handleAnywhereAccessToggle(!builderAccessEnabled)}
                     disabled={isSavingBuilderAccess}
-                    className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition ${
-                      builderAccessTwoFactorEnabled ? 'bg-sky-500' : 'bg-slate-600/50'
-                    } disabled:cursor-not-allowed disabled:opacity-60`}
+                    title={t('settingsDialog.anywhereAccessToggleTooltip')}
+                    className={`w-full rounded-lg border px-3 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
+                      builderAccessEnabled
+                        ? 'border-red-500/30 bg-red-500/10 text-red-400 hover:bg-red-500/20'
+                        : 'border-slate-600/40 bg-slate-700/50 text-slate-100 hover:bg-slate-700/70'
+                    }`}
                   >
-                    <span
-                      className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
-                        builderAccessTwoFactorEnabled ? 'translate-x-4' : 'translate-x-0.5'
-                      }`}
-                    />
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handleAnywhereAccessToggle(!builderAccessEnabled)}
-                  disabled={isSavingBuilderAccess}
-                  title={t('settingsDialog.anywhereAccessToggleTooltip')}
-                  className={`w-full rounded-lg border px-3 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
-                    builderAccessEnabled
-                      ? 'border-red-500/30 bg-red-500/10 text-red-400 hover:bg-red-500/20'
-                      : 'border-slate-600/40 bg-slate-700/50 text-slate-100 hover:bg-slate-700/70'
-                  }`}
-                >
-                  {builderAccessEnabled ? t('common.action.disable') : t('common.action.enable')}
+                    {builderAccessEnabled ? t('common.action.disable') : t('common.action.enable')}
                   </button>
                 </>
               ) : (
@@ -2183,63 +2149,40 @@ export const SettingsDialog = memo(function SettingsDialog({
       case 'account-delete':
         return (
           <div className="space-y-4">
-            {/* Device + workspace selector + sign out (especially useful on web / remote layouts
-                where the account settings / delete card is shown inside ChatDialog portal or
-                public web surfaces). Keeps context switching and logout close to destructive account action. */}
-            {(remoteHeaderSelectedDeviceId || remoteHeaderWorkspaces.length > 0 || canShowWorkspaceSelector) && (
-              <div className="rounded-xl border border-slate-700/50 bg-slate-800/30 p-3">
-                <div className="mb-2 flex items-center justify-between">
-                  <div className="text-[11px] font-medium text-slate-300">Workspace &amp; Device</div>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await signOut();
-                      onClose();
-                    }}
-                    className="rounded-md border border-slate-600/60 bg-slate-900/40 px-2 py-0.5 text-[11px] font-medium text-slate-200 transition hover:bg-slate-700/60 hover:text-white"
-                  >
-                    Sign out
-                  </button>
-                </div>
-                {remoteHeaderSelectedDeviceId || remoteHeaderWorkspaces.length > 0 ? (
-                  <RemoteWorkspaceDeviceSelector
-                    devices={remoteHeaderDevices}
-                    selectedDeviceId={remoteHeaderSelectedDeviceId || ''}
-                    onRefreshDevices={onRefreshRemoteHeaderDevices || undefined}
-                    onSelectDevice={onSelectRemoteHeaderDevice || (() => {})}
-                    onDeleteDevice={onDeleteRemoteHeaderDevice || undefined}
-                    workspaces={remoteHeaderWorkspaces}
-                    selectedWorkspaceId={selectedRemoteHeaderWorkspaceId || ''}
-                    onSelectWorkspace={workspaceId => {
-                      if (onSelectRemoteHeaderWorkspace) {
-                        onSelectRemoteHeaderWorkspace(workspaceId);
-                      } else {
-                        setSelectedWorkspaceId(workspaceId);
-                      }
-                    }}
-                    onRefresh={refreshWorkspaces}
-                    refreshing={refreshingWorkspaces}
-                  />
-                ) : canShowWorkspaceSelector ? (
-                  <WorkspaceSelector
-                    workspaces={workspaces}
-                    selectedId={selectedWorkspace.id}
-                    onChange={setSelectedWorkspaceId}
-                    onRefresh={refreshWorkspaces}
-                    refreshing={refreshingWorkspaces}
-                  />
-                ) : null}
-              </div>
-            )}
-
-            <div className="rounded-xl border border-red-500/20 bg-slate-800/40 p-4">
+            <div className="rounded-xl border border-neutral-200 bg-white p-4 shadow-sm">
               <div className="flex items-start gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-red-500/10">
-                  <Trash2 size={18} className="text-red-300" />
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-neutral-100 text-neutral-700">
+                  <Fingerprint size={18} />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium text-slate-100">{t('settings.deleteAccount')}</p>
-                  <p className="mt-1 text-[11px] leading-5 text-slate-400">
+                  <p className="text-sm font-medium text-neutral-950">Account</p>
+                  <p className="mt-1 truncate text-[11px] leading-5 text-neutral-600">
+                    {user?.email || 'Signed in'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  await signOut();
+                  onClose();
+                }}
+                className="mt-5 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm font-medium text-neutral-800 transition-colors hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                Sign out
+              </button>
+            </div>
+
+            <div className="rounded-xl border border-red-200 bg-red-50/70 p-4">
+              <div className="flex items-start gap-3">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-red-100">
+                  <Trash2 size={18} className="text-red-700" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium text-neutral-950">
+                    {t('settings.deleteAccount')}
+                  </p>
+                  <p className="mt-1 text-[11px] leading-5 text-neutral-600">
                     {t('settingsDialog.deleteAccountDescription')}
                   </p>
                 </div>
@@ -2248,7 +2191,7 @@ export const SettingsDialog = memo(function SettingsDialog({
                 type="button"
                 onClick={handleDeleteAccount}
                 disabled={isDeletingAccount}
-                className="mt-5 w-full rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm font-medium text-red-300 transition-colors hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-60"
+                className="mt-5 w-full rounded-lg border border-red-300 bg-white px-3 py-2 text-sm font-medium text-red-700 transition-colors hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {isDeletingAccount ? t('common.status.deleting') : t('settings.deleteAccount')}
               </button>
@@ -3271,7 +3214,7 @@ export const SettingsDialog = memo(function SettingsDialog({
           widthClassName="w-full"
           bodyClassName="p-0"
           hideHeader
-          className="border-slate-800 bg-slate-950 shadow-[0_36px_100px_-36px_rgba(0,0,0,0.92)]"
+          className="border-neutral-200 bg-white shadow-[0_24px_80px_-38px_rgba(15,23,42,0.32)]"
         >
           <SettingsSectionShell
             sectionLabel={selectedSettingsTabMeta.label}

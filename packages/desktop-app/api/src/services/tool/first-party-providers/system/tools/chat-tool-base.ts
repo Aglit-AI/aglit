@@ -91,8 +91,8 @@ export abstract class ChatInvocationTool extends BaseTool {
     return `chat-${Date.now().toString(36)}-${entropy}`;
   }
 
-  protected getSessionPath(agentId: string, sessionId: string): string {
-    return path.join(PathManager.getUserDataPath(), 'agents', agentId, 'sessions', sessionId);
+  protected getSessionPath(_agentId: string, sessionId: string): string {
+    return path.join(PathManager.getUserDataPath(), 'sessions', sessionId);
   }
 
   protected resolveExistingSession(
@@ -103,31 +103,6 @@ export abstract class ChatInvocationTool extends BaseTool {
     if (fs.existsSync(directSessionPath)) {
       return { agentId, sessionPath: directSessionPath };
     }
-
-    const agentsRoot = path.join(PathManager.getUserDataPath(), 'agents');
-    if (!fs.existsSync(agentsRoot)) {
-      return null;
-    }
-
-    try {
-      const agentEntries = fs.readdirSync(agentsRoot, { withFileTypes: true });
-      for (const entry of agentEntries) {
-        if (!entry.isDirectory()) {
-          continue;
-        }
-        const candidateAgentId = entry.name;
-        if (!candidateAgentId || candidateAgentId === agentId) {
-          continue;
-        }
-        const candidateSessionPath = this.getSessionPath(candidateAgentId, sessionId);
-        if (fs.existsSync(candidateSessionPath)) {
-          return { agentId: candidateAgentId, sessionPath: candidateSessionPath };
-        }
-      }
-    } catch (error) {
-      console.warn(`[ChatInvocationTool] Failed to resolve session owner for ${sessionId}:`, error);
-    }
-
     return null;
   }
 

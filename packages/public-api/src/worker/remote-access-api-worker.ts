@@ -7427,9 +7427,9 @@ const serveRemoteAccessPageEntry = async (
   const bootstrapStyle = `
     <style id="remote-chat-bootstrap-style">
       html, body {
-        background-color: #020617;
-        color: #e2e8f0;
-        color-scheme: dark;
+        background-color: #fbfbfc;
+        color: #171717;
+        color-scheme: light;
       }
     </style>`;
 

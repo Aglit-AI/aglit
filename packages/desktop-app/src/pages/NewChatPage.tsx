@@ -99,6 +99,7 @@ import { getLatestVisualPath, useLiveStreamStore } from '../stores/liveStreamSto
 import { usePageStore } from '../stores/pageStore';
 import { useProviderSettingsStore } from '../stores/providerSettingsStore';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
+import { useRemoteNewChatLaunchStore } from '../stores/remoteNewChatLaunchStore';
 import { useRemoteResolvedContextStore } from '../stores/remoteResolvedContextStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
@@ -818,38 +819,16 @@ export const NewChatPage = React.memo(function NewChatPage() {
         });
       }
 
-      void (async () => {
-        try {
-          const sendResult = await runtimeAPI.sendMessage(
-            trimmedMessage,
-            input.agentId,
-            input.sessionId,
-            {
-              workspaceId: input.workspaceId ?? undefined,
-              attachments: attachments ?? undefined,
-            }
-          );
-          if (sendResult.success === false) {
-            throw new Error('Failed to send launch message');
-          }
-          if (clientMessageId) {
-            useSessionConversationStore
-              .getState()
-              .markMessageAsSent(input.sessionId, clientMessageId);
-          }
-        } catch (error) {
-          console.error('[NewChatPage] Failed to send scoped remote launch message:', {
-            sessionId: input.sessionId,
-            agentId: input.agentId,
-            error: toErrorLog(error),
-          });
-          showError(
-            error instanceof Error && error.message ? error.message : 'Failed to send message.'
-          );
-        }
-      })();
+      useRemoteNewChatLaunchStore.getState().setPendingLaunch({
+        sessionId: input.sessionId,
+        agentId: input.agentId,
+        workspaceId: input.workspaceId,
+        message: trimmedMessage,
+        attachments: attachments ?? null,
+        createdAt: Date.now(),
+      });
     },
-    [appendConversationMessage, showError]
+    [appendConversationMessage]
   );
   const agents = useAgentStore(state => state.agents);
   const refreshAgents = useAgentStore(state => state.refreshAgents);
@@ -1196,14 +1175,23 @@ export const NewChatPage = React.memo(function NewChatPage() {
   );
   const isRemoteScopedRoute = isRemoteScopedLocation();
   const sessionLaunchAgentId = agentId;
+  const remoteScopedAgentReady =
+    !isRemoteScopedRoute ||
+    (Boolean(selectedWorkspaceTaskScopeId) &&
+      !isResolvingRoutedWorkspace &&
+      normalizeSessionAgentId(agentId) !== ROOT_AGENT_ID);
   const activeSessionsScopeKey = isRemoteScopedRoute
     ? `${remoteHeaderSelectedDeviceId || remoteScopeDeviceId || routeDeviceId || 'device'}:${
         selectedWorkspaceTaskScopeId || 'workspace'
       }:${sessionLaunchAgentId || 'agent'}`
     : null;
-  useActiveSessionsStream(true, sessionLaunchAgentId, activeSessionsScopeKey);
+  useActiveSessionsStream(
+    !isRemoteScopedRoute || remoteScopedAgentReady,
+    sessionLaunchAgentId,
+    activeSessionsScopeKey
+  );
   const shouldLoadTasks = isRemoteScopedRoute
-    ? Boolean(agentId && selectedWorkspaceTaskScopeId)
+    ? Boolean(remoteScopedAgentReady && agentId && selectedWorkspaceTaskScopeId)
     : true;
   const tasksQuery = useTasks({
     enabled: shouldLoadTasks,
@@ -1216,7 +1204,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const tasks = tasksQuery.data ?? [];
   const workspaceTasksLoading =
     shouldLoadTasks && (tasksQuery.isLoading || (tasksQuery.isFetching && tasks.length === 0));
-  const shouldShowWorkspaceLoading = isRemoteScopedPage && isResolvingRoutedWorkspace;
+  const shouldShowWorkspaceLoading =
+    isRemoteScopedPage && (isResolvingRoutedWorkspace || !remoteScopedAgentReady);
   const runTaskMutation = useRunTask();
   const updateTaskMutation = useUpdateTask();
   const selectedAgentRecord = React.useMemo(
@@ -1445,6 +1434,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const [suggestionRailItems, setSuggestionRailItems] = React.useState<AglitCardRailItem[]>([]);
   const [activeLiveStreamId, setActiveLiveStreamId] = React.useState<string | null>(null);
   const [chatsDrawerOpen, setChatsDrawerOpen] = React.useState(false);
+  const [tasksDrawerOpen, setTasksDrawerOpen] = React.useState(false);
   const personalizationReferenceId = isDefaultSelectedWorkspace ? null : selectedWorkspace.id;
   const personalizationEnabled = !isRemoteScopedLocation() && isDefaultSelectedWorkspace;
   const { personalization: homePersonalization, setPersonalization: setHomePersonalization } =
@@ -1663,11 +1653,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
       null,
     [activeLiveStream, liveStreams]
   );
-  const shouldWaitForInitialDesktopStream =
-    isRemoteScopedPage &&
-    Boolean(streamSessionId) &&
-    !embeddedLiveStream &&
-    desktopStreamStartState !== 'error';
   const workspaceDeviceLabels = React.useMemo(
     () =>
       Object.fromEntries(
@@ -2083,6 +2068,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
   );
   const taskRailItemsSignature = React.useMemo(
     () => taskRailItems.map(item => item.id).join('|'),
+    [taskRailItems]
+  );
+  const taskRailItemsByEntryId = React.useMemo(
+    () => new Map(taskRailItems.map(item => [item.id.replace(/^task-/, ''), item])),
     [taskRailItems]
   );
   React.useEffect(() => {
@@ -2804,7 +2793,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
   React.useEffect(() => {
     const shouldAutostartDesktopStream = isRemoteScopedLocation() || canUseWindowedOverlay;
-    if (!shouldAutostartDesktopStream || !agentId) {
+    if (
+      !shouldAutostartDesktopStream ||
+      !agentId ||
+      (isRemoteScopedRoute && !remoteScopedAgentReady)
+    ) {
       return;
     }
     if (embeddedLiveStream?.streamId && embeddedLiveStream.status === 'running') {
@@ -2933,7 +2926,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
     embeddedLiveStream?.streamId,
     getCreatedSessionAgentId,
     isDefaultSelectedWorkspace,
+    isRemoteScopedRoute,
     remoteHeaderSelectedDeviceId,
+    remoteScopedAgentReady,
     remoteScopeDeviceId,
     resolvedRemoteWorkspaceId,
     routeChatAgentId,
@@ -3576,7 +3571,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       sessionLaunchAgentId ||
       agentId
     : agentId;
-  const rightChatPanelOpen = Boolean(activeChatSessionId) || chatsDrawerOpen;
+  const rightChatPanelOpen = Boolean(activeChatSessionId);
   const closeActiveChatPanel = React.useCallback(() => {
     setChatsDrawerOpen(false);
     replaceRemoteRoute({
@@ -3625,7 +3620,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     selectedWorkspace,
   ]);
 
-  if (shouldShowWorkspaceLoading || shouldWaitForInitialDesktopStream) {
+  if (shouldShowWorkspaceLoading) {
     return (
       <div
         className={`aglit-new-chat-surface relative flex h-full min-h-full flex-col overflow-hidden text-neutral-950 ${themeSurfaceClassName}`}
@@ -3638,12 +3633,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       >
         <div className="aglit-new-chat-grain pointer-events-none fixed inset-0" />
         <div className="relative z-10 mx-auto flex w-full max-w-[760px] flex-1 flex-col px-6 pb-4 pt-3 sm:px-10 sm:pb-6 sm:pt-5 lg:px-12">
-          <RemoteWorkspaceLoadingState
-            title={shouldWaitForInitialDesktopStream ? 'Starting desktop stream' : undefined}
-            subtitle={
-              shouldWaitForInitialDesktopStream ? 'Connecting to the selected computer' : undefined
-            }
-          />
+          <RemoteWorkspaceLoadingState />
         </div>
       </div>
     );
@@ -3704,20 +3694,32 @@ export const NewChatPage = React.memo(function NewChatPage() {
             />
           }
           chatsOpen={chatsDrawerOpen}
+          tasksOpen={tasksDrawerOpen}
           chatMode={activeChatSessionId ? 'existing' : 'new'}
-          onToggleChats={() => setChatsDrawerOpen(open => !open)}
+          onToggleChats={() => {
+            setTasksDrawerOpen(false);
+            setChatsDrawerOpen(open => !open);
+          }}
+          onToggleTasks={() => {
+            setChatsDrawerOpen(false);
+            setTasksDrawerOpen(open => !open);
+          }}
           onNewTask={activeChatSessionId ? closeActiveChatPanel : undefined}
         />
 
         <main className="relative min-h-0 flex-1 pb-12 pt-4">
-          <section className="aglit-new-chat-desktop-frame relative h-full min-h-[420px] overflow-visible rounded-[28px] border border-white/70 bg-[#b9dcfb] shadow-[0_28px_80px_-44px_rgba(15,23,42,0.42)]">
+          <section
+            className={`aglit-new-chat-desktop-frame relative h-full min-h-[420px] overflow-visible rounded-[28px] border border-white/70 bg-[#b9dcfb] shadow-[0_28px_80px_-44px_rgba(15,23,42,0.42)] ${
+              rightChatPanelOpen ? 'is-chat-open' : ''
+            }`}
+          >
             <div
               className={`aglit-new-chat-stream-stage ${rightChatPanelOpen ? 'is-chat-open' : ''}`}
             >
               {embeddedLiveStream ? (
                 <LiveStreamWindow
                   event={embeddedLiveStream}
-                  attachmentSessionId={streamSessionId ?? undefined}
+                  attachmentSessionId={attachmentSessionId}
                   variant="full"
                   showControls={true}
                   borderless={true}
@@ -3821,23 +3823,14 @@ export const NewChatPage = React.memo(function NewChatPage() {
             ) : null}
 
             <aside
-              className={`aglit-new-chat-drawer absolute right-4 top-4 z-30 h-[calc(100%-2rem)] w-[min(380px,calc(100vw-2rem))] rounded-[24px] border border-neutral-200/80 bg-white/88 shadow-[0_24px_80px_-38px_rgba(15,23,42,0.44)] backdrop-blur-[24px] transition-all duration-300 ease-out ${
+              className={`aglit-new-chat-drawer absolute right-0 top-0 z-30 h-full w-[min(380px,calc(100vw-2rem))] rounded-[28px] border border-neutral-200 bg-white shadow-[0_24px_80px_-38px_rgba(15,23,42,0.44)] transition-all duration-300 ease-out ${
                 rightChatPanelOpen
                   ? 'translate-x-0 opacity-100'
                   : 'pointer-events-none translate-x-[calc(100%+2rem)] opacity-0'
               }`}
               aria-hidden={!rightChatPanelOpen}
             >
-              {chatsDrawerOpen ? (
-                <RecentConversationsPanel
-                  agentId={agentId}
-                  title="Chats"
-                  onConversationClick={summary => {
-                    setChatsDrawerOpen(false);
-                    handleRecentConversationClick(summary);
-                  }}
-                />
-              ) : activeChatSessionId ? (
+              {activeChatSessionId ? (
                 <RemoteChatPage
                   key={`${activeChatAgentId}:${activeChatSessionId}:${routeMode}`}
                   embeddedPanel={true}
@@ -3848,6 +3841,97 @@ export const NewChatPage = React.memo(function NewChatPage() {
           </section>
         </main>
       </div>
+      <aside
+        className={`aglit-new-chat-recents-drawer fixed bottom-0 right-0 top-[72px] z-40 w-[min(380px,calc(100vw-1rem))] rounded-l-[24px] border border-r-0 border-neutral-200 bg-white shadow-[0_24px_80px_-34px_rgba(15,23,42,0.32)] transition-transform duration-300 ease-out ${
+          chatsDrawerOpen ? 'translate-x-0' : 'pointer-events-none translate-x-[calc(100%+2rem)]'
+        }`}
+        aria-hidden={!chatsDrawerOpen}
+      >
+        {chatsDrawerOpen ? (
+          <RecentConversationsPanel
+            agentId={agentId}
+            title="Chats"
+            onConversationClick={summary => {
+              setChatsDrawerOpen(false);
+              handleRecentConversationClick(summary);
+            }}
+          />
+        ) : null}
+      </aside>
+      <aside
+        className={`aglit-new-chat-tasks-drawer fixed bottom-0 right-0 top-[72px] z-40 flex w-[min(380px,calc(100vw-1rem))] flex-col overflow-hidden rounded-l-[24px] border border-r-0 border-neutral-200 bg-white text-neutral-950 shadow-[0_24px_80px_-34px_rgba(15,23,42,0.32)] transition-transform duration-300 ease-out ${
+          tasksDrawerOpen ? 'translate-x-0' : 'pointer-events-none translate-x-[calc(100%+2rem)]'
+        }`}
+        aria-hidden={!tasksDrawerOpen}
+      >
+        <div className="flex shrink-0 items-center justify-between border-b border-neutral-200 px-4 py-3">
+          <div className="min-w-0">
+            <div className="text-sm font-semibold text-neutral-950">Tasks</div>
+            <div className="mt-0.5 truncate text-[11px] text-neutral-500">
+              {selectedWorkspace.label}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setTasksDrawerOpen(false)}
+            className="rounded-full border border-neutral-200 px-3 py-1.5 text-[11px] font-semibold text-neutral-700 transition hover:bg-neutral-50"
+          >
+            Close
+          </button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto p-3">
+          {effectiveWorkspaceTaskEntries.length > 0 ? (
+            <div className="space-y-2">
+              {effectiveWorkspaceTaskEntries.map(task => {
+                const railItem = taskRailItemsByEntryId.get(task.id);
+                const disabled = Boolean(railItem?.disabled);
+                return (
+                  <button
+                    key={task.id}
+                    type="button"
+                    onClick={() => {
+                      if (disabled) {
+                        return;
+                      }
+                      setTasksDrawerOpen(false);
+                      void railItem?.onClick?.();
+                    }}
+                    disabled={disabled || !railItem?.onClick}
+                    className="flex w-full items-center gap-3 rounded-[14px] border border-neutral-200 bg-white px-3 py-3 text-left transition hover:border-neutral-300 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-[10px] border border-neutral-200 bg-neutral-50 text-neutral-800">
+                      {task.previewImageUrl || task.thumbImageUrl ? (
+                        <img
+                          src={task.previewImageUrl || task.thumbImageUrl}
+                          alt=""
+                          className="h-full w-full object-cover"
+                          draggable={false}
+                        />
+                      ) : (
+                        <ListTodo className="h-4 w-4" />
+                      )}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[13px] font-semibold text-neutral-950">
+                        {task.taskName}
+                      </span>
+                      {task.taskSubtitle ? (
+                        <span className="mt-0.5 block truncate text-[11px] text-neutral-500">
+                          {task.taskSubtitle}
+                        </span>
+                      ) : null}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="flex h-full items-center justify-center px-6 text-center text-sm text-neutral-500">
+              No tasks for this workspace yet.
+            </div>
+          )}
+        </div>
+      </aside>
       {activeLiveStream ? (
         <div
           className="fixed inset-0 z-40 bg-black"
@@ -3861,7 +3945,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         >
           <LiveStreamWindow
             event={activeLiveStream}
-            attachmentSessionId={streamSessionId ?? undefined}
+            attachmentSessionId={attachmentSessionId}
             variant="full"
             showControls={true}
             borderless={true}

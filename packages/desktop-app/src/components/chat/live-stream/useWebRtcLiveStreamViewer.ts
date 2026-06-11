@@ -830,6 +830,25 @@ export const useWebRtcLiveStreamViewer = ({
         void startFrameFallbackForCurrentStream();
       };
 
+      const scheduleDisconnectedPeerRestart = (reason: string): void => {
+        window.setTimeout(() => {
+          if (!isCurrentWebRtcInstance(instanceToken, peer)) {
+            return;
+          }
+          const iceRecovered =
+            peer.iceConnectionState === 'connected' || peer.iceConnectionState === 'completed';
+          const peerRecovered = peer.connectionState === 'connected';
+          if (iceRecovered || peerRecovered) {
+            return;
+          }
+          const stillDisconnected =
+            peer.connectionState === 'disconnected' || peer.iceConnectionState === 'disconnected';
+          if (stillDisconnected) {
+            restartDisconnectedPeer(reason);
+          }
+        }, WEBRTC_DISCONNECTED_RESTART_GRACE_MS);
+      };
+
       const installInputChannelDiagnostics = (
         label: string,
         channel: RTCDataChannel,
@@ -972,6 +991,10 @@ export const useWebRtcLiveStreamViewer = ({
           webRtcConnectedRef.current = false;
           setWebRtcConnected(false);
           restartDisconnectedPeer(`ice connection ${peer.iceConnectionState}`);
+        } else if (peer.iceConnectionState === 'disconnected') {
+          webRtcConnectedRef.current = false;
+          setWebRtcConnected(false);
+          scheduleDisconnectedPeerRestart('ice connection disconnected');
         }
         console.log('[WebRTCLiveStreamWindow] ICE connection state changed', {
           sessionId,
@@ -1054,14 +1077,7 @@ export const useWebRtcLiveStreamViewer = ({
           stopWebRtcViewer({ reason: 'peer-connection-failed' });
           void startFrameFallbackForCurrentStream();
         } else if (peer.connectionState === 'disconnected') {
-          window.setTimeout(() => {
-            if (
-              isCurrentWebRtcInstance(instanceToken, peer) &&
-              peer.connectionState === 'disconnected'
-            ) {
-              restartDisconnectedPeer('peer connection disconnected');
-            }
-          }, WEBRTC_DISCONNECTED_RESTART_GRACE_MS);
+          scheduleDisconnectedPeerRestart('peer connection disconnected');
         }
       };
 

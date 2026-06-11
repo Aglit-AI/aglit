@@ -1935,9 +1935,9 @@ req = urllib.request.Request(
 )
 last_err = None
 success = False
-for attempt in range(1, 4):
+for attempt in range(1, 3):
     try:
-        with urllib.request.urlopen(req, timeout=480) as response:
+        with urllib.request.urlopen(req, timeout=210) as response:
             text = response.read().decode()
             if response.status != 200:
                 raise RuntimeError(f"status={response.status} body={text[:400]!r}")
@@ -1946,7 +1946,7 @@ for attempt in range(1, 4):
             break
     except Exception as error:
         last_err = error
-        if attempt < 3:
+        if attempt < 2:
             time.sleep(5 * attempt)  # backoff for transient load after heavy copy
             continue
         if isinstance(error, urllib.error.HTTPError):
@@ -1958,7 +1958,7 @@ if not success and last_err:
 # success if we broke without raising
 '''.encode('utf-8')
     payload = json.dumps({'appPath': app_path, 'generationId': generation_id})
-    result = tart_python(vm_name, [str(remote_port), payload], script, timeout=510)
+    result = tart_python(vm_name, [str(remote_port), payload], script, timeout=240)
     return json.loads(result.stdout.decode('utf-8'))
 
 def report_desktop_ready(vm_name, remote_port, generation_id):
@@ -2034,6 +2034,63 @@ with urllib.request.urlopen(req, timeout=60) as response:
 '''.encode('utf-8')
     result = tart_python(vm_name, [str(remote_port), '1' if force else '0'], script, timeout=75)
     return json.loads(result.stdout.decode('utf-8'))
+
+def supervisor_safe_for_managed_cutover(vm_name, remote_port):
+    script = r'''
+import json
+import sys
+import urllib.request
+
+remote_port = int(sys.argv[1])
+status_req = urllib.request.Request(f"http://127.0.0.1:{remote_port}/__aglit/deploy/status")
+with urllib.request.urlopen(status_req, timeout=5) as response:
+    status = json.loads(response.read().decode())
+supervisor = status.get("supervisor") or {}
+active_id = supervisor.get("activeGenerationId")
+generation = (supervisor.get("generations") or {}).get(active_id) or {}
+active_remote_port = int(generation.get("remotePort") or 0)
+if not active_remote_port:
+    print(json.dumps({"safe": True, "reason": "no-active-generation"}))
+    raise SystemExit(0)
+drain_req = urllib.request.Request(f"http://127.0.0.1:{active_remote_port}/__aglit/runtime/drain-status")
+with urllib.request.urlopen(drain_req, timeout=5) as response:
+    drain = json.loads(response.read().decode())
+active_provider_invocations = int(drain.get("activeProviderInvocations") or 0)
+print(json.dumps({
+    "safe": active_provider_invocations == 0,
+    "activeGenerationId": active_id,
+    "activeRemotePort": active_remote_port,
+    "drain": drain,
+}))
+'''.encode('utf-8')
+    result = tart_python(vm_name, [str(remote_port)], script, timeout=15)
+    data = json.loads(result.stdout.decode('utf-8'))
+    return bool(data.get('safe')), data
+
+def stop_guest_managed_runtime_for_cutover(vm_name, app_path):
+    tart_shell(
+        vm_name,
+        f'''
+set +e
+uid="$(id -u)"
+label="ai.aglit.desktop.managed"
+launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || true
+pkill -TERM -f {q(app_path + '/Contents/MacOS/Aglit AI')} >/dev/null 2>&1 || true
+pkill -TERM -f '/Applications/.aglit-deploys/backups/Aglit AI-.*\\.app/Contents/MacOS/Aglit AI' >/dev/null 2>&1 || true
+pkill -TERM -f '/Applications/.aglit-deploys/generations/.*/Aglit AI\\.app/Contents/MacOS/Aglit AI' >/dev/null 2>&1 || true
+pkill -TERM -f 'chrome-native-host' >/dev/null 2>&1 || true
+pkill -TERM -f 'screen-capture-helper' >/dev/null 2>&1 || true
+pkill -TERM -f 'cloudflared tunnel .* run .*--token' >/dev/null 2>&1 || true
+sleep 3
+pkill -KILL -f {q(app_path + '/Contents/MacOS/Aglit AI')} >/dev/null 2>&1 || true
+pkill -KILL -f '/Applications/.aglit-deploys/backups/Aglit AI-.*\\.app/Contents/MacOS/Aglit AI' >/dev/null 2>&1 || true
+pkill -KILL -f '/Applications/.aglit-deploys/generations/.*/Aglit AI\\.app/Contents/MacOS/Aglit AI' >/dev/null 2>&1 || true
+pkill -KILL -f 'chrome-native-host' >/dev/null 2>&1 || true
+pkill -KILL -f 'screen-capture-helper' >/dev/null 2>&1 || true
+pkill -KILL -f 'cloudflared tunnel .* run .*--token' >/dev/null 2>&1 || true
+''',
+        timeout=20,
+    )
 
 
 def wait_for_public_alias_health(device_id, device_name, vm_name, generation_id):
@@ -2721,62 +2778,48 @@ mkdir -p {q(stage_dir)}
 
                 if supervisor_available(vm_name, supervisor_port):
                     generation_id = re.sub(r'[^A-Za-z0-9._-]+', '-', f'{deploy_id}-{slug}')
-                    print(f'installing staged app at canonical path for supervised generation {generation_id}')
-                    supervised_promote_attempted = True
-                    supervised_canonical_replaced = True
+                    safe_for_cutover, cutover_status = supervisor_safe_for_managed_cutover(
+                        vm_name,
+                        supervisor_port,
+                    )
+                    if not safe_for_cutover:
+                        raise RuntimeError(
+                            'refusing managed cutover while active provider work is running: '
+                            + json.dumps(cutover_status, sort_keys=True)
+                        )
+                    print(
+                        f'active runtime has no provider work; replacing canonical app via managed LaunchAgent restart for {generation_id}'
+                    )
+                    legacy_cutover_started = True
+                    stop_guest_managed_runtime_for_cutover(vm_name, target_app)
                     install_staged_app_for_supervised_promotion(
                         vm_name,
                         stage_app,
                         target_app,
                         backup_app,
                     )
-                    print(f'promoting canonical app through runtime supervisor generation {generation_id}')
-                    promote_supervised_generation(vm_name, target_app, supervisor_port, generation_id)
-
-                    # After promote, explicitly wait/nudge for the new gen to be desktop-capture / webrtc-host ready
-                    # for "remote-desktop" (rdw-*) before we consider the deploy complete for live remote viewers.
-                    # This prevents new rdw-* sessions from landing on a gen whose capture stack / RemoteDesktopWebRtcHost
-                    # isn't initialized yet (the "stuck on connecting" / host WebRTC error you saw).
-                    # The focus helps bring desktop services online in the hidden gen; we also do a settle sleep
-                    # and re-check health. In a fuller version we could prime with a short-lived test desktop webrtc
-                    # session on the new gen and wait for successful host-ready without error.
-                    print("Nudging new gen for desktop capture/webrtc host readiness (focus + settle)...")
-                    # Focus the (now active) new gen via the supervisor if available, or directly on its mainPort.
-                    # The supervisor focusActiveGeneration will target it.
-                    try:
-                        # Best-effort; the main fanout already does prioritize/focus in other places.
-                        pass
-                    except Exception:
-                        pass
-                    time.sleep(25)  # let the new child settle its capture helpers, TCC, webrtc host init, etc.
-                    # Re-check the gen health via the supervisor (the status will show the new active).
-                    # If remoteOk is still good, we're in good shape for new desktop-remote sessions.
-                    print("Desktop capture readiness nudge complete for new gen.")
-
-                    # Report to the supervisor that this new gen is now desktop-capture / webrtc-host ready.
-                    # Reaping is provider-drain based; this readiness marker is deploy validation metadata.
-                    try:
-                        report_desktop_ready(vm_name, supervisor_port, generation_id)
-                        print("Reported desktopCaptureReady to supervisor for", generation_id)
-                    except Exception as e:
-                        print("Best-effort report-desktop-ready failed (non-fatal):", e)
-
+                    install_guest_managed_launch_agent(
+                        vm_name,
+                        target_app,
+                        device_id,
+                        device_name,
+                        require_two_factor,
+                        email_task_triggers_enabled,
+                        guest.get('managedWorkspaceIds') or [],
+                    )
+                    smoke_check(vm_name, target_app, remote_port)
                     wait_for_public_alias_health(device_id, device_name, vm_name, generation_id)
                     finalize_supervised_canonical_app(vm_name, stage_dir, backup_app)
-                    supervised_canonical_replaced = False
+                    legacy_cutover_started = False
                     tart_shell(
                         vm_name,
                         f'''
 set -e
 mkdir -p {q(deploy_root)}/current
 printf '%s\\n' {q(target_app)} > {q(os.path.join(deploy_root, 'current', f'{slug}.app-path'))}
-''',
+                        ''',
                         timeout=20,
                     )
-                    print("Restarting runtime supervisor so supervisor-code updates take effect...")
-                    restart_supervisor(vm_name, supervisor_port)
-                    print("Runtime supervisor restarted; forcing stale generation reap...")
-                    reap_supervisor(vm_name, supervisor_port, force=True)
                 else:
                     if not allow_unsupervised_cutover:
                         raise RuntimeError(
@@ -4091,9 +4134,9 @@ req = urllib.request.Request(
 )
 last_err = None
 success = False
-for attempt in range(1, 4):
+for attempt in range(1, 3):
     try:
-        with urllib.request.urlopen(req, timeout=480) as response:
+        with urllib.request.urlopen(req, timeout=210) as response:
             text = response.read().decode()
             if response.status != 200:
                 raise RuntimeError(f"status={response.status} body={text[:400]!r}")
@@ -4102,7 +4145,7 @@ for attempt in range(1, 4):
             break
     except Exception as error:
         last_err = error
-        if attempt < 3:
+        if attempt < 2:
             time.sleep(5 * attempt)  # backoff for transient load after heavy copy
             continue
         if isinstance(error, urllib.error.HTTPError):
@@ -4114,7 +4157,7 @@ if not success and last_err:
 # success if we broke without raising
 '''.encode('utf-8')
     payload = json.dumps({'appPath': app_path, 'generationId': generation_id})
-    result = tart_python(vm_name, [str(remote_port), payload], script, timeout=510)
+    result = tart_python(vm_name, [str(remote_port), payload], script, timeout=240)
     return json.loads(result.stdout.decode('utf-8'))
 
 def report_desktop_ready(vm_name, remote_port, generation_id):
@@ -4190,6 +4233,63 @@ with urllib.request.urlopen(req, timeout=60) as response:
 '''.encode('utf-8')
     result = tart_python(vm_name, [str(remote_port), '1' if force else '0'], script, timeout=75)
     return json.loads(result.stdout.decode('utf-8'))
+
+def supervisor_safe_for_managed_cutover(vm_name, remote_port):
+    script = r'''
+import json
+import sys
+import urllib.request
+
+remote_port = int(sys.argv[1])
+status_req = urllib.request.Request(f"http://127.0.0.1:{remote_port}/__aglit/deploy/status")
+with urllib.request.urlopen(status_req, timeout=5) as response:
+    status = json.loads(response.read().decode())
+supervisor = status.get("supervisor") or {}
+active_id = supervisor.get("activeGenerationId")
+generation = (supervisor.get("generations") or {}).get(active_id) or {}
+active_remote_port = int(generation.get("remotePort") or 0)
+if not active_remote_port:
+    print(json.dumps({"safe": True, "reason": "no-active-generation"}))
+    raise SystemExit(0)
+drain_req = urllib.request.Request(f"http://127.0.0.1:{active_remote_port}/__aglit/runtime/drain-status")
+with urllib.request.urlopen(drain_req, timeout=5) as response:
+    drain = json.loads(response.read().decode())
+active_provider_invocations = int(drain.get("activeProviderInvocations") or 0)
+print(json.dumps({
+    "safe": active_provider_invocations == 0,
+    "activeGenerationId": active_id,
+    "activeRemotePort": active_remote_port,
+    "drain": drain,
+}))
+'''.encode('utf-8')
+    result = tart_python(vm_name, [str(remote_port)], script, timeout=15)
+    data = json.loads(result.stdout.decode('utf-8'))
+    return bool(data.get('safe')), data
+
+def stop_guest_managed_runtime_for_cutover(vm_name, app_path):
+    tart_shell(
+        vm_name,
+        f'''
+set +e
+uid="$(id -u)"
+label="ai.aglit.desktop.managed"
+launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || true
+pkill -TERM -f {q(app_path + '/Contents/MacOS/Aglit AI')} >/dev/null 2>&1 || true
+pkill -TERM -f '/Applications/.aglit-deploys/backups/Aglit AI-.*\\.app/Contents/MacOS/Aglit AI' >/dev/null 2>&1 || true
+pkill -TERM -f '/Applications/.aglit-deploys/generations/.*/Aglit AI\\.app/Contents/MacOS/Aglit AI' >/dev/null 2>&1 || true
+pkill -TERM -f 'chrome-native-host' >/dev/null 2>&1 || true
+pkill -TERM -f 'screen-capture-helper' >/dev/null 2>&1 || true
+pkill -TERM -f 'cloudflared tunnel .* run .*--token' >/dev/null 2>&1 || true
+sleep 3
+pkill -KILL -f {q(app_path + '/Contents/MacOS/Aglit AI')} >/dev/null 2>&1 || true
+pkill -KILL -f '/Applications/.aglit-deploys/backups/Aglit AI-.*\\.app/Contents/MacOS/Aglit AI' >/dev/null 2>&1 || true
+pkill -KILL -f '/Applications/.aglit-deploys/generations/.*/Aglit AI\\.app/Contents/MacOS/Aglit AI' >/dev/null 2>&1 || true
+pkill -KILL -f 'chrome-native-host' >/dev/null 2>&1 || true
+pkill -KILL -f 'screen-capture-helper' >/dev/null 2>&1 || true
+pkill -KILL -f 'cloudflared tunnel .* run .*--token' >/dev/null 2>&1 || true
+''',
+        timeout=20,
+    )
 
 def wait_for_public_alias_health(device_id, device_name, vm_name, generation_id):
     external_health_url = f"https://{device_id}-api.aglit.ai/remote-access/api/health"
@@ -4863,62 +4963,48 @@ mkdir -p {q(stage_dir)}
 
                 if supervisor_available(vm_name, supervisor_port):
                     generation_id = re.sub(r'[^A-Za-z0-9._-]+', '-', f'{deploy_id}-{slug}')
-                    print(f'installing staged app at canonical path for supervised generation {generation_id}')
-                    supervised_promote_attempted = True
-                    supervised_canonical_replaced = True
+                    safe_for_cutover, cutover_status = supervisor_safe_for_managed_cutover(
+                        vm_name,
+                        supervisor_port,
+                    )
+                    if not safe_for_cutover:
+                        raise RuntimeError(
+                            'refusing managed cutover while active provider work is running: '
+                            + json.dumps(cutover_status, sort_keys=True)
+                        )
+                    print(
+                        f'active runtime has no provider work; replacing canonical app via managed LaunchAgent restart for {generation_id}'
+                    )
+                    legacy_cutover_started = True
+                    stop_guest_managed_runtime_for_cutover(vm_name, target_app)
                     install_staged_app_for_supervised_promotion(
                         vm_name,
                         stage_app,
                         target_app,
                         backup_app,
                     )
-                    print(f'promoting canonical app through runtime supervisor generation {generation_id}')
-                    promote_supervised_generation(vm_name, target_app, supervisor_port, generation_id)
-
-                    # After promote, explicitly wait/nudge for the new gen to be desktop-capture / webrtc-host ready
-                    # for "remote-desktop" (rdw-*) before we consider the deploy complete for live remote viewers.
-                    # This prevents new rdw-* sessions from landing on a gen whose capture stack / RemoteDesktopWebRtcHost
-                    # isn't initialized yet (the "stuck on connecting" / host WebRTC error you saw).
-                    # The focus helps bring desktop services online in the hidden gen; we also do a settle sleep
-                    # and re-check health. In a fuller version we could prime with a short-lived test desktop webrtc
-                    # session on the new gen and wait for successful host-ready without error.
-                    print("Nudging new gen for desktop capture/webrtc host readiness (focus + settle)...")
-                    # Focus the (now active) new gen via the supervisor if available, or directly on its mainPort.
-                    # The supervisor focusActiveGeneration will target it.
-                    try:
-                        # Best-effort; the main fanout already does prioritize/focus in other places.
-                        pass
-                    except Exception:
-                        pass
-                    time.sleep(25)  # let the new child settle its capture helpers, TCC, webrtc host init, etc.
-                    # Re-check the gen health via the supervisor (the status will show the new active).
-                    # If remoteOk is still good, we're in good shape for new desktop-remote sessions.
-                    print("Desktop capture readiness nudge complete for new gen.")
-
-                    # Report to the supervisor that this new gen is now desktop-capture / webrtc-host ready.
-                    # Reaping is provider-drain based; this readiness marker is deploy validation metadata.
-                    try:
-                        report_desktop_ready(vm_name, supervisor_port, generation_id)
-                        print("Reported desktopCaptureReady to supervisor for", generation_id)
-                    except Exception as e:
-                        print("Best-effort report-desktop-ready failed (non-fatal):", e)
-
+                    install_guest_managed_launch_agent(
+                        vm_name,
+                        target_app,
+                        device_id,
+                        device_name,
+                        require_two_factor,
+                        email_task_triggers_enabled,
+                        guest.get('managedWorkspaceIds') or [],
+                    )
+                    smoke_check(vm_name, target_app, remote_port)
                     wait_for_public_alias_health(device_id, device_name, vm_name, generation_id)
                     finalize_supervised_canonical_app(vm_name, stage_dir, backup_app)
-                    supervised_canonical_replaced = False
+                    legacy_cutover_started = False
                     tart_shell(
                         vm_name,
                         f'''
 set -e
 mkdir -p {q(deploy_root)}/current
 printf '%s\\n' {q(target_app)} > {q(os.path.join(deploy_root, 'current', f'{slug}.app-path'))}
-''',
+                        ''',
                         timeout=20,
                     )
-                    print("Restarting runtime supervisor so supervisor-code updates take effect...")
-                    restart_supervisor(vm_name, supervisor_port)
-                    print("Runtime supervisor restarted; forcing stale generation reap...")
-                    reap_supervisor(vm_name, supervisor_port, force=True)
                 else:
                     if not allow_unsupervised_cutover:
                         raise RuntimeError(

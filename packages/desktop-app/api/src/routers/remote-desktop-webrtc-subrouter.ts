@@ -38,6 +38,7 @@ const getBrowserService = () => container.resolve(BrowserService);
 const getStreamStateRepository = () => container.resolve(StreamStateRepository);
 const WORKER_WEBRTC_ICE_SERVERS_HEADER = 'x-aglit-worker-webrtc-ice-servers';
 const WEBRTC_HOST_READY_TIMEOUT_MS = 8000;
+const ROOT_AGENT_ID = 'root-agent';
 
 const waitForWebRtcHostReady = async (webrtcSessionId: string): Promise<boolean> =>
   new Promise<boolean>(resolve => {
@@ -232,6 +233,25 @@ const toFiniteNumber = (value: unknown): number | null =>
 
 const toTrimmedString = (value: unknown): string | null =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
+
+export const resolveWebRtcRequestAgentId = (
+  req: Pick<RemoteAccessRequest, 'body' | 'query' | 'resolvedAgent'>
+): string | null => {
+  const bodyAgentId = toTrimmedString(req.body?.agentId);
+  const resolvedAgentId = toTrimmedString(req.resolvedAgent?.agentId);
+  const queryAgentId = toTrimmedString(req.query?.agentId);
+
+  if (!bodyAgentId || bodyAgentId === ROOT_AGENT_ID) {
+    if (resolvedAgentId && resolvedAgentId !== ROOT_AGENT_ID) {
+      return resolvedAgentId;
+    }
+    if (queryAgentId && queryAgentId !== ROOT_AGENT_ID) {
+      return queryAgentId;
+    }
+  }
+
+  return bodyAgentId ?? resolvedAgentId ?? queryAgentId;
+};
 
 const parseCoordinateSystem = (value: unknown): WebRtcInputCoordinateSystem | undefined =>
   value === 'viewport' || value === 'window' || value === 'display' || value === 'screen'
@@ -436,7 +456,7 @@ export function addRemoteDesktopWebRtcRoutes(
         }
         const requestedTarget = getRequestedTarget(req.body);
         const hostContext = getRemoteDesktopHostService().resolveConnectContext({
-          agentId: toTrimmedString(req.body?.agentId),
+          agentId: resolveWebRtcRequestAgentId(req),
           sessionId: toTrimmedString(req.body?.sessionId),
           chatSessionId: toTrimmedString(req.body?.chatSessionId),
           streamId: deriveRequestedStreamId(req.body),
@@ -535,7 +555,7 @@ export function addRemoteDesktopWebRtcRoutes(
         const chatSessionId = req.params?.sessionId;
         const requestedTarget = getRequestedTarget(req.body);
         const hostContext = getRemoteDesktopHostService().resolveConnectContext({
-          agentId: toTrimmedString(req.body?.agentId),
+          agentId: resolveWebRtcRequestAgentId(req),
           sessionId: chatSessionId,
           streamId: deriveRequestedStreamId(req.body),
           target: requestedTarget,
