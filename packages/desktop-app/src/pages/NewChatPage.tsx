@@ -1,10 +1,9 @@
 import { typedApi } from '@/api/desktop-api';
-import { AnchoredDialog } from '@/components/AnchoredDialog';
 import { AglitCardRail, type AglitCardRailItem } from '@/components/aglit/AglitCardRail';
-import { AglitPageHeader } from '@/components/aglit/AglitPageHeader';
+import type { RemoteHeaderDeviceOption } from '@/components/aglit/RemoteDeviceSelector';
 import { RemoteWorkspaceDeviceSelector } from '@/components/aglit/RemoteWorkspaceDeviceSelector';
+import { RemoteWorkspaceHeader } from '@/components/aglit/RemoteWorkspaceHeader';
 import { RemoteWorkspaceLoadingState } from '@/components/aglit/RemoteWorkspaceLoadingState';
-import { WorkspaceSelector } from '@/components/aglit/WorkspaceSelector';
 import {
   isDefaultWorkspace,
   normalizePrimaryAssistantAgentId,
@@ -12,6 +11,10 @@ import {
 } from '@/components/aglit/aglitWorkspaceModel';
 import { type AttachmentPayload, ROOT_AGENT_ID } from '@/components/chat/dialog/types';
 import { LiveStreamWindow } from '@/components/chat/live-stream/LiveStreamWindow';
+import {
+  getWebRtcLiveStreamKey,
+  requestWebRtcRetryForStream,
+} from '@/components/chat/live-stream/webRtcLiveStreamState';
 import {
   SKETCH_APP_ID,
   SKETCH_APP_NAME,
@@ -32,17 +35,13 @@ import { matchRemoteRoute } from '@/config/remote-route-paths';
 import { useActiveSessionsStream } from '@/hooks/useActiveSessionsStream';
 import { useHomePersonalization } from '@/hooks/useHomePersonalization';
 import { useIntervalRotation } from '@/hooks/useIntervalRotation';
-import { usePendingBooleanOverride } from '@/hooks/usePendingBooleanOverride';
 import { type Task as UITask, useRunTask, useTasks, useUpdateTask } from '@/hooks/useTasks';
 import { useWorkspace } from '@/hooks/useWorkspace';
 import { useWorkspaceBranding, useWorkspaceThemeStyle } from '@/hooks/useWorkspaceBranding';
 import { useWorkspaceReferenceResources } from '@/hooks/useWorkspaceReferenceResources';
 import {
-  DAILY_GLINT_SYSTEM_TASK_KEY,
   MYRA_PERSONALIZATION_AGENT_ID,
-  ensureDailyPersonalizationTask,
   ensurePersonalizationRefreshTask,
-  runPersonalizationRefresh,
 } from '@/personalization/personalization-tasks';
 import {
   createReferencesBySlug,
@@ -63,29 +62,17 @@ import type {
   Provider,
   SessionConversation,
   SessionTodoItem,
-  TimeBasedTrigger,
 } from '@aglit-ai/types';
 import {
   HOME_PERSONALIZATION_SESSION_ID,
+  RuntimeApiEndpoint,
+  WELL_KNOWN_APP_IDS,
   examplePhrasesToStrings,
   filterExamplePhrasesByTags,
   normalizeExamplePhraseList,
   normalizeSessionProvider,
 } from '@aglit-ai/types';
-import {
-  AlertTriangle,
-  ChevronLeft,
-  ChevronRight,
-  Grid2X2,
-  ListTodo,
-  Loader2,
-  Mail,
-  Maximize2,
-  MessageSquare,
-  RefreshCw,
-  Sparkles,
-  Terminal,
-} from 'lucide-react';
+import { AlertTriangle, ListTodo, Loader2, Mail, Sparkles, Terminal } from 'lucide-react';
 
 import { type SendMessageAttachmentInput, runtimeAPI } from '../api/runtime-api';
 import { RecentConversationsPanel } from '../components/RecentConversationsPanel';
@@ -105,13 +92,13 @@ import {
 import { TodoListDialog } from '../components/chat/shared/TodoListDialog';
 import { p1_todoTools } from '../generated/tool-client';
 import { useToast } from '../hooks/useToast';
+import { RemoteChatPage } from '../pages/RemoteChatPage';
 import { useAgentStore } from '../stores/agentStore';
 import { type PendingAttachmentState, useAttachmentStore } from '../stores/attachmentStore';
-import { useLiveStreamStore } from '../stores/liveStreamStore';
+import { getLatestVisualPath, useLiveStreamStore } from '../stores/liveStreamStore';
 import { usePageStore } from '../stores/pageStore';
 import { useProviderSettingsStore } from '../stores/providerSettingsStore';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
-import { useRemoteNewChatLaunchStore } from '../stores/remoteNewChatLaunchStore';
 import { useRemoteResolvedContextStore } from '../stores/remoteResolvedContextStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
@@ -119,7 +106,6 @@ import { useSelectedWorkspaceStore } from '../stores/selectedWorkspaceStore';
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
 import { useSessionNavigationStore } from '../stores/sessionNavigationStore';
 import type { ApiAgent } from '../types/api';
-import { detectMobileEmbed } from '../utils/mobileEmbed';
 import {
   isRemoteScopedLocation,
   navigateToRemoteScopedChatSession,
@@ -135,13 +121,6 @@ const readTaskPreviewString = (
   record && typeof record[key] === 'string' && (record[key] as string).trim().length > 0
     ? (record[key] as string).trim()
     : undefined;
-
-const NEW_CHAT_GLASS_ICON_BUTTON_CLASS_NAME =
-  'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/10 bg-white/[0.05] text-slate-100 shadow-[0_18px_42px_-32px_rgba(2,6,23,0.92),inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-[16px] transition hover:border-white/20 hover:bg-white/[0.08] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/12 disabled:cursor-not-allowed disabled:opacity-50';
-const NEW_CHAT_HEADER_HINT_ICON_CLASS_NAME =
-  'inline-flex h-5 w-5 shrink-0 items-center justify-center text-slate-400 transition hover:text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/12';
-const NEW_CHAT_HEADER_WARNING_ICON_CLASS_NAME =
-  'inline-flex h-5 w-5 shrink-0 items-center justify-center text-amber-300 transition hover:text-amber-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/35';
 
 const NEW_CHAT_RAIL_SKELETON_IDS = ['rail-skeleton-1', 'rail-skeleton-2', 'rail-skeleton-3'];
 
@@ -479,51 +458,6 @@ const buildRandomCliPotatoPhrase = (providers: InstalledProviderCli[]): string |
   return template.replace('{provider}', label).trim();
 };
 
-const getLocalIsoDate = (value = new Date()): string => {
-  const year = value.getFullYear();
-  const month = `${value.getMonth() + 1}`.padStart(2, '0');
-  const day = `${value.getDate()}`.padStart(2, '0');
-  return `${year}-${month}-${day}`;
-};
-
-const isTimeTrigger = (trigger: UITask['trigger'][number]): trigger is TimeBasedTrigger =>
-  trigger.type === 'time';
-
-const getTimeTrigger = (task: UITask) => task.trigger.find(isTimeTrigger) ?? null;
-const getNonTimeTriggers = (task: UITask) =>
-  task.trigger.filter(trigger => trigger.type !== 'time');
-
-const isDailySixAmTrigger = (task: UITask): boolean => {
-  const trigger = getTimeTrigger(task);
-  return trigger?.frequency === 'daily' && trigger.timeOfDay === '06:00';
-};
-
-const buildDailySixAmTrigger = (task: UITask, options?: { runOnNextAvailability?: boolean }) => {
-  const existing = getTimeTrigger(task);
-  return [
-    ...getNonTimeTriggers(task),
-    {
-      type: 'time' as const,
-      frequency: 'daily' as const,
-      startDate: existing?.startDate || getLocalIsoDate(),
-      timeOfDay: '06:00',
-      timezone: existing?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
-      ...(options?.runOnNextAvailability !== undefined
-        ? { runOnNextAvailability: options.runOnNextAvailability }
-        : existing?.runOnNextAvailability !== undefined
-          ? { runOnNextAvailability: existing.runOnNextAvailability }
-          : {}),
-    },
-  ];
-};
-
-const removeTimeTriggers = (task: UITask) => getNonTimeTriggers(task);
-
-const isPersonalizationRefreshTask = (task: UITask): boolean =>
-  task.isSystemTask === true &&
-  typeof task.systemTaskKey === 'string' &&
-  task.systemTaskKey.trim().toLowerCase() === DAILY_GLINT_SYSTEM_TASK_KEY;
-
 const EXCLUDED_SUGGESTION_TASK_TITLES = new Set([
   'continue pending research',
   'continue pending task',
@@ -847,7 +781,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     }
   }, []);
 
-  const { error: showError, success: showSuccess } = useToast();
+  const { error: showError } = useToast();
   const appendConversationMessage = useSessionConversationStore(state => state.appendMessage);
   const queuePendingRemoteNewChatLaunch = React.useCallback(
     (input: {
@@ -864,15 +798,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
       }
 
       const clientMessageId = trimmedMessage ? `remote-new-chat-${input.sessionId}` : null;
-
-      useRemoteNewChatLaunchStore.getState().setPendingLaunch({
-        sessionId: input.sessionId,
-        agentId: input.agentId,
-        workspaceId: input.workspaceId,
-        message: trimmedMessage,
-        attachments: attachments ?? null,
-        createdAt: Date.now(),
-      });
 
       if (trimmedMessage && clientMessageId) {
         appendConversationMessage(input.sessionId, {
@@ -892,8 +817,39 @@ export const NewChatPage = React.memo(function NewChatPage() {
           },
         });
       }
+
+      void (async () => {
+        try {
+          const sendResult = await runtimeAPI.sendMessage(
+            trimmedMessage,
+            input.agentId,
+            input.sessionId,
+            {
+              workspaceId: input.workspaceId ?? undefined,
+              attachments: attachments ?? undefined,
+            }
+          );
+          if (sendResult.success === false) {
+            throw new Error('Failed to send launch message');
+          }
+          if (clientMessageId) {
+            useSessionConversationStore
+              .getState()
+              .markMessageAsSent(input.sessionId, clientMessageId);
+          }
+        } catch (error) {
+          console.error('[NewChatPage] Failed to send scoped remote launch message:', {
+            sessionId: input.sessionId,
+            agentId: input.agentId,
+            error: toErrorLog(error),
+          });
+          showError(
+            error instanceof Error && error.message ? error.message : 'Failed to send message.'
+          );
+        }
+      })();
     },
-    [appendConversationMessage]
+    [appendConversationMessage, showError]
   );
   const agents = useAgentStore(state => state.agents);
   const refreshAgents = useAgentStore(state => state.refreshAgents);
@@ -905,12 +861,17 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const remoteScopeDeviceId = useRemoteScopeStore(state => state.deviceId);
   const routeWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
   const routeDeviceId = useRemoteRouteStore(state => state.deviceId);
+  const routeView = useRemoteRouteStore(state => state.view);
+  const routeSessionId = useRemoteRouteStore(state => state.sessionId);
+  const routeMode = useRemoteRouteStore(state => state.mode);
+  const routeAgentId = useRemoteRouteStore(state => state.agentId);
+  const routeSessionInitAgentId = useRemoteRouteStore(state => state.sessionInitAgentId);
+  const replaceRemoteRoute = useRemoteRouteStore(state => state.replaceRoute);
   const isRemoteScopedPage = isRemoteScopedLocation();
   const forcedReferenceId = React.useMemo(() => {
     return remoteScopeWorkspaceId?.trim() || routeWorkspaceId?.trim() || null;
   }, [remoteScopeWorkspaceId, routeWorkspaceId]);
   const {
-    canShowWorkspaceSelector,
     references,
     refreshing: refreshingWorkspaces,
     refreshWorkspaces,
@@ -1216,33 +1177,23 @@ export const NewChatPage = React.memo(function NewChatPage() {
     () => workspaceAgents.find(agent => agent.id === selectedAssistantId) || null,
     [selectedAssistantId, workspaceAgents]
   );
-  const canCycleAssistants = workspaceAgents.length > 1;
-  const handleSelectPreviousAssistant = React.useCallback(() => {
-    if (workspaceAgents.length <= 1) {
-      return;
-    }
-    const currentIndex = workspaceAgents.findIndex(agent => agent.id === selectedAssistantId);
-    const nextIndex = currentIndex <= 0 ? workspaceAgents.length - 1 : currentIndex - 1;
-    const nextAssistant = workspaceAgents[nextIndex];
-    if (nextAssistant) {
-      setSelectedAssistantId(nextAssistant.id);
-    }
-  }, [selectedAssistantId, workspaceAgents]);
-  const handleSelectNextAssistant = React.useCallback(() => {
-    if (workspaceAgents.length <= 1) {
-      return;
-    }
-    const currentIndex = workspaceAgents.findIndex(agent => agent.id === selectedAssistantId);
-    const nextIndex =
-      currentIndex < 0 || currentIndex >= workspaceAgents.length - 1 ? 0 : currentIndex + 1;
-    const nextAssistant = workspaceAgents[nextIndex];
-    if (nextAssistant) {
-      setSelectedAssistantId(nextAssistant.id);
-    }
-  }, [selectedAssistantId, workspaceAgents]);
   const themedAgentId =
     selectedAssistant?.id || selectedAssistantId || primaryAssistantId || ROOT_AGENT_ID;
   const agentId = themedAgentId;
+  const activeRouteSessionId = React.useMemo(() => {
+    if (routeView !== 'chat' || !routeSessionId) {
+      return null;
+    }
+    const trimmed = routeSessionId.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }, [routeSessionId, routeView]);
+  const routeChatAgentId = React.useMemo(
+    () =>
+      normalizeSessionAgentId(routeAgentId) ??
+      normalizeSessionAgentId(routeSessionInitAgentId) ??
+      agentId,
+    [agentId, routeAgentId, routeSessionInitAgentId]
+  );
   const isRemoteScopedRoute = isRemoteScopedLocation();
   const sessionLaunchAgentId = agentId;
   const activeSessionsScopeKey = isRemoteScopedRoute
@@ -1283,7 +1234,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
   );
   const referencePrimaryAgentName = referencePrimaryAgent?.name;
   const isRemoteReferenceWorkspace = isRemoteScopedLocation() && !isDefaultSelectedWorkspace;
-  const isMobileEmbeddedRemote = isRemoteScopedLocation() && detectMobileEmbed();
   const selectedAgentRecordName = selectedAgentRecord?.name?.trim();
   const selectedAgentRecordDescription =
     selectedAgentRecord?.shortDescription?.trim() || selectedAgentRecord?.description?.trim();
@@ -1297,7 +1247,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
     stripTrailingWorkspaceSuffix(referencePrimaryAgentName) ||
     stripTrailingWorkspaceSuffix(selectedWorkspace.primaryAssistantName) ||
     'Assistant';
-  const chatTitle = `Chat with ${agentDisplayName}`;
   const agentDescription = React.useMemo(() => {
     const workspaceDescription =
       agentId === primaryAssistantId
@@ -1471,22 +1420,16 @@ export const NewChatPage = React.memo(function NewChatPage() {
   );
   const emailTriggerHint = emailTriggerMailboxes.length > 0;
   const demoDeviceHint = isDemoComputer === true;
-  const personalizationRefreshTask = React.useMemo(
-    () => tasks.find(task => isPersonalizationRefreshTask(task)) ?? null,
-    [tasks]
-  );
-  const personalizedGlintDailyEnabled = React.useMemo(
-    () =>
-      personalizationRefreshTask !== null &&
-      personalizationRefreshTask.status === 'active' &&
-      isDailySixAmTrigger(personalizationRefreshTask),
-    [personalizationRefreshTask]
-  );
-  const [personalizedGlintDailyChecked, setPersonalizedGlintDailyChecked] =
-    usePendingBooleanOverride(personalizedGlintDailyEnabled, updateTaskMutation.isPending);
   const useWorkspaceTaskRailOnly = Boolean(forcedReferenceId) || !isDefaultSelectedWorkspace;
   const [draft, setDraft] = React.useState('');
   const [draftSessionId, setDraftSessionId] = React.useState<string | null>(null);
+  const [desktopStreamStartState, setDesktopStreamStartState] = React.useState<
+    'idle' | 'starting' | 'ready' | 'error'
+  >('idle');
+  const [desktopStreamStartMessage, setDesktopStreamStartMessage] = React.useState<string | null>(
+    null
+  );
+  const desktopStreamAutostartSessionRef = React.useRef<string | null>(null);
   const [initializingSession, setInitializingSession] = React.useState(false);
   const [launchingText, setLaunchingText] = React.useState(false);
   const [launchingVoice, setLaunchingVoice] = React.useState(false);
@@ -1496,8 +1439,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
   } | null>(null);
   const [todoDialogOpen, setTodoDialogOpen] = React.useState(false);
   const [queuedMessages, setQueuedMessages] = React.useState<SessionTodoItem[]>([]);
-  const [refreshingSuggestedTasks, setRefreshingSuggestedTasks] = React.useState(false);
-  const [personalizeDialogOpen, setPersonalizeDialogOpen] = React.useState(false);
   const [sampledLibraryPhotos, setSampledLibraryPhotos] = React.useState<
     Awaited<ReturnType<typeof sampleLibraryPhotos>>
   >([]);
@@ -1677,12 +1618,14 @@ export const NewChatPage = React.memo(function NewChatPage() {
     };
   }, [bodyFontStyle, theme, workspaceBranding.backgroundLayer, workspaceBranding.fontFamily]);
 
-  const attachmentSessionId = draftSessionId ?? PENDING_NEW_CHAT_SESSION_KEY;
+  const streamSessionId = activeRouteSessionId ?? draftSessionId;
+  const attachmentSessionId =
+    activeRouteSessionId ?? draftSessionId ?? PENDING_NEW_CHAT_SESSION_KEY;
   const pendingAttachment = useAttachmentStore(
     state => state.attachments[attachmentSessionId] ?? null
   );
   const liveStreamMap = useLiveStreamStore(state =>
-    draftSessionId ? (state.streams[draftSessionId] ?? null) : null
+    streamSessionId ? (state.streams[streamSessionId] ?? null) : null
   );
   const liveStreams = React.useMemo<LiveStream[]>(
     () => (liveStreamMap ? Object.values(liveStreamMap) : []),
@@ -1692,6 +1635,26 @@ export const NewChatPage = React.memo(function NewChatPage() {
     () => liveStreams.find(stream => stream.streamId === activeLiveStreamId) ?? null,
     [activeLiveStreamId, liveStreams]
   );
+  React.useEffect(() => {
+    if (!activeLiveStream) {
+      return;
+    }
+    if (typeof document === 'undefined' || typeof window === 'undefined') {
+      return;
+    }
+    const focusStream = () => {
+      const streamContainer = document.querySelector<HTMLElement>(
+        '[data-testid="webrtc-live-stream-interactive-container"]'
+      );
+      streamContainer?.focus();
+    };
+    const frameId = window.requestAnimationFrame(focusStream);
+    const timerId = window.setTimeout(focusStream, 250);
+    return () => {
+      window.cancelAnimationFrame(frameId);
+      window.clearTimeout(timerId);
+    };
+  }, [activeLiveStream]);
   const embeddedLiveStream = React.useMemo(
     () =>
       activeLiveStream ??
@@ -1700,17 +1663,102 @@ export const NewChatPage = React.memo(function NewChatPage() {
       null,
     [activeLiveStream, liveStreams]
   );
+  const shouldWaitForInitialDesktopStream =
+    isRemoteScopedPage &&
+    Boolean(streamSessionId) &&
+    !embeddedLiveStream &&
+    desktopStreamStartState !== 'error';
   const workspaceDeviceLabels = React.useMemo(
     () =>
       Object.fromEntries(
-        remoteHeaderWorkspaces.map(workspace => [
+        [
+          ...remoteHeaderWorkspaces,
+          ...(remoteHeaderWorkspaces.some(workspace => workspace.id === selectedWorkspace.id)
+            ? []
+            : [selectedWorkspace]),
+        ].map(workspace => [
           workspace.id,
-          stripTrailingWorkspaceSuffix(workspace.primaryAssistantName) ||
-            workspace.label,
+          stripTrailingWorkspaceSuffix(workspace.primaryAssistantName) || workspace.label,
         ])
       ),
-    [remoteHeaderWorkspaces]
+    [remoteHeaderWorkspaces, selectedWorkspace]
   );
+  const fallbackHeaderDeviceId = React.useMemo(
+    () =>
+      remoteHeaderSelectedDeviceId?.trim() ||
+      remoteScopeDeviceId?.trim() ||
+      routeDeviceId?.trim() ||
+      `agent:${agentId}`,
+    [agentId, remoteHeaderSelectedDeviceId, remoteScopeDeviceId, routeDeviceId]
+  );
+  const headerSelectorDevices = React.useMemo<RemoteHeaderDeviceOption[]>(() => {
+    if (remoteHeaderDevices.length > 0) {
+      return [...remoteHeaderDevices];
+    }
+    return [
+      {
+        deviceId: fallbackHeaderDeviceId,
+        deviceName: agentDisplayName,
+        platform: 'mac',
+        enabled: true,
+        isHealthy: true,
+        registrationType: 'managed',
+      },
+    ];
+  }, [agentDisplayName, fallbackHeaderDeviceId, remoteHeaderDevices]);
+  const headerSelectorWorkspaces = React.useMemo(
+    () => (remoteHeaderWorkspaces.length > 0 ? remoteHeaderWorkspaces : [selectedWorkspace]),
+    [remoteHeaderWorkspaces, selectedWorkspace]
+  );
+  const workspaceDeviceDescriptions = React.useMemo(
+    () => ({
+      ...Object.fromEntries(
+        headerSelectorWorkspaces.map(workspace => [
+          workspace.id,
+          workspace.primaryAssistantShortDescription?.trim() || '',
+        ])
+      ),
+      [selectedWorkspace.id]: agentDescription,
+    }),
+    [agentDescription, headerSelectorWorkspaces, selectedWorkspace.id]
+  );
+  const workspaceDeviceEmails = React.useMemo(
+    () =>
+      emailTriggerMailboxes[0]
+        ? {
+            [selectedWorkspace.id]: emailTriggerMailboxes[0],
+          }
+        : {},
+    [emailTriggerMailboxes, selectedWorkspace.id]
+  );
+  const headerSelectorSelectedDeviceId =
+    remoteHeaderSelectedDeviceId?.trim() ||
+    headerSelectorDevices[0]?.deviceId ||
+    fallbackHeaderDeviceId;
+  const devicePreviewSrcs = React.useMemo(() => {
+    const latestDesktopFramePath =
+      embeddedLiveStream &&
+      (embeddedLiveStream.appId === WELL_KNOWN_APP_IDS.DESKTOP ||
+        embeddedLiveStream.type === 'desktop')
+        ? getLatestVisualPath(embeddedLiveStream)
+        : null;
+    if (!latestDesktopFramePath) {
+      return {};
+    }
+    const resolvedFrameSrc =
+      resolveSessionAssetSrc([latestDesktopFramePath]) ?? latestDesktopFramePath;
+    return {
+      [headerSelectorSelectedDeviceId]: resolvedFrameSrc,
+    };
+  }, [embeddedLiveStream, headerSelectorSelectedDeviceId]);
+  const headerSelectorSelectedWorkspaceId =
+    headerSelectorWorkspaces.find(workspace => workspace.id === selectedRemoteHeaderWorkspaceId)
+      ?.id ??
+    headerSelectorWorkspaces.find(workspace => workspace.id === selectedWorkspace.id)?.id ??
+    headerSelectorWorkspaces[0]?.id ??
+    selectedWorkspace.id;
+  const embeddedStreamWorkspaceId =
+    resolvedRemoteWorkspaceId || selectedWorkspaceTaskScopeId || forcedReferenceId;
   const canUseWindowedOverlay =
     typeof window !== 'undefined' &&
     !isRemoteScopedLocation() &&
@@ -1830,7 +1878,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 : '',
           });
           navigateToRemoteScopedChatSession(trimmedSessionId, { mode, agentId: targetAgentId });
-          setCurrentView('chat');
+          setCurrentView('new-chat');
           return;
         }
         // Desktop overlay mode should stay on New Chat; chat focus/open is handled
@@ -1875,7 +1923,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         mode: 'text',
         agentId: summary.agentId?.trim() || agentId,
       });
-      setCurrentView('chat');
+      setCurrentView('new-chat');
     },
     [agentId, setCurrentView]
   );
@@ -2289,7 +2337,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
         setSuggestionRailItems([]);
         return;
       }
-      setRefreshingSuggestedTasks(true);
 
       try {
         const shouldSamplePhotos = prioritizeLibraryPhotos === true;
@@ -2320,7 +2367,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 nextSuggestionBatchKey('refresh-random-0')
               );
         setSuggestionRailItems(firstItems.slice(0, MAX_SUGGESTION_RAIL_ITEMS));
-        setRefreshingSuggestedTasks(false);
 
         if (!shouldSamplePhotos || INITIAL_SUGGESTION_BATCH_COUNT <= 1) {
           return;
@@ -2357,10 +2403,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
       } catch (error) {
         console.error('[NewChatPage] Failed to sample library photos:', error);
         showError(error instanceof Error ? error.message : 'Failed to load random photo tasks.');
-      } finally {
-        if (suggestionRefreshRequestIdRef.current === requestId) {
-          setRefreshingSuggestedTasks(false);
-        }
       }
     },
     [
@@ -2380,83 +2422,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
   React.useEffect(() => {
     refreshRandomSuggestionsRef.current = refreshRandomSuggestions;
   }, [refreshRandomSuggestions]);
-
-  const handlePersonalizeSuggestions = React.useCallback(async () => {
-    setPersonalizeDialogOpen(false);
-    try {
-      const runResult = await runPersonalizationRefresh({
-        agentId,
-      });
-      openChatViewForSession(runResult.sessionId);
-      showSuccess(
-        runResult.sessionId
-          ? 'Personalization refresh started. Opening chat.'
-          : 'Personalization refresh started. Opening chat view.'
-      );
-    } catch (error) {
-      console.error('[NewChatPage] Failed to start personalized suggestion refresh:', error);
-      showError(
-        error instanceof Error ? error.message : 'Failed to start personalization refresh.'
-      );
-    }
-  }, [agentId, openChatViewForSession, showError, showSuccess]);
-  const handleTogglePersonalizedGlintDaily = React.useCallback(
-    async (enabled: boolean) => {
-      setPersonalizedGlintDailyChecked(enabled);
-      try {
-        let taskId = personalizationRefreshTask?.id ?? null;
-        let taskForUpdate = personalizationRefreshTask;
-
-        if (!taskId) {
-          taskId = await ensureDailyPersonalizationTask({ agentId: ROOT_AGENT_ID });
-          taskForUpdate = tasks.find(task => task.id === taskId) ?? null;
-        }
-
-        await updateTaskMutation.mutateAsync({
-          taskId,
-          skipTouchId: true,
-          updates: enabled
-            ? {
-                status: 'active',
-                trigger: taskForUpdate
-                  ? buildDailySixAmTrigger(taskForUpdate)
-                  : [
-                      {
-                        type: 'time' as const,
-                        frequency: 'daily' as const,
-                        startDate: getLocalIsoDate(),
-                        timeOfDay: '06:00',
-                        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
-                      },
-                    ],
-                nextRunAt: null,
-              }
-            : {
-                status: 'paused',
-                trigger: taskForUpdate ? removeTimeTriggers(taskForUpdate) : [],
-                nextRunAt: null,
-              },
-        });
-
-        showSuccess(
-          enabled
-            ? 'Personalized Glint will run daily at 6AM.'
-            : 'Personalized Glint daily schedule paused.'
-        );
-      } catch (error) {
-        console.error('[NewChatPage] Failed to update Personalized Glint schedule:', error);
-        showError('Failed to update Personalized Glint schedule.');
-      }
-    },
-    [
-      personalizationRefreshTask,
-      setPersonalizedGlintDailyChecked,
-      showError,
-      showSuccess,
-      tasks,
-      updateTaskMutation,
-    ]
-  );
 
   React.useEffect(() => {
     if (isRemoteScopedLocation() || !isDefaultSelectedWorkspace) {
@@ -2837,6 +2802,146 @@ export const NewChatPage = React.memo(function NewChatPage() {
     return promise;
   }, [createSession, draftSessionId, showError]);
 
+  React.useEffect(() => {
+    const shouldAutostartDesktopStream = isRemoteScopedLocation() || canUseWindowedOverlay;
+    if (!shouldAutostartDesktopStream || !agentId) {
+      return;
+    }
+    if (embeddedLiveStream?.streamId && embeddedLiveStream.status === 'running') {
+      setDesktopStreamStartState('ready');
+      setDesktopStreamStartMessage(null);
+      return;
+    }
+
+    const autostartDeviceId =
+      remoteHeaderSelectedDeviceId?.trim() ||
+      remoteScopeDeviceId?.trim() ||
+      routeDeviceId?.trim() ||
+      '';
+    const autostartWorkspaceId =
+      resolvedRemoteWorkspaceId || (!isDefaultSelectedWorkspace ? selectedWorkspace.id : undefined);
+    const autostartKey = [
+      agentId,
+      autostartDeviceId || 'device',
+      autostartWorkspaceId || 'workspace',
+      activeRouteSessionId || 'draft',
+    ].join(':');
+    if (desktopStreamAutostartSessionRef.current === autostartKey) {
+      return;
+    }
+    desktopStreamAutostartSessionRef.current = autostartKey;
+
+    void (async () => {
+      setDesktopStreamStartState('starting');
+      setDesktopStreamStartMessage(null);
+      try {
+        const sessionId = activeRouteSessionId ?? (await ensureDraftSession());
+        if (!sessionId) {
+          if (!sessionId) {
+            desktopStreamAutostartSessionRef.current = null;
+          }
+          return;
+        }
+        const targetAgentId =
+          getCreatedSessionAgentId(sessionId, sessionLaunchAgentId || agentId) ||
+          routeChatAgentId ||
+          sessionLaunchAgentId ||
+          agentId;
+        if (isRemoteScopedLocation()) {
+          try {
+            await runtimeAPI.checkAuth(sessionId, autostartWorkspaceId ?? undefined);
+          } catch (authError) {
+            console.warn(
+              '[NewChatPage] Failed to refresh public auth before stream start:',
+              authError
+            );
+          }
+          requestWebRtcRetryForStream(getWebRtcLiveStreamKey(sessionId, 'display-1'));
+        }
+        const result = await runtimeAPI.requestEndpoint(
+          RuntimeApiEndpoint.START_DESKTOP_LIVE_STREAM,
+          {
+            input: {
+              sessionId,
+              displayId: 1,
+              streamTransport: 'webrtc',
+              reason: 'UI: Autostart new chat desktop stream',
+              agentId: targetAgentId,
+              ...(autostartDeviceId ? { deviceId: autostartDeviceId } : {}),
+            },
+            query: {
+              ...(autostartWorkspaceId ? { workspaceId: autostartWorkspaceId } : {}),
+              ...(autostartDeviceId ? { deviceId: autostartDeviceId } : {}),
+            },
+          }
+        );
+        if (!result?.success) {
+          desktopStreamAutostartSessionRef.current = null;
+          setDesktopStreamStartState('error');
+          setDesktopStreamStartMessage(
+            typeof result?.error === 'string' && result.error.trim().length > 0
+              ? result.error.trim()
+              : 'Unable to start the desktop stream.'
+          );
+          return;
+        }
+        const streamId =
+          typeof result.streamId === 'string' && result.streamId.trim().length > 0
+            ? result.streamId.trim()
+            : 'display-1';
+        const now = Date.now();
+        useLiveStreamStore.getState().updateStream(
+          sessionId,
+          {
+            streamId,
+            appId: WELL_KNOWN_APP_IDS.DESKTOP,
+            appName: 'Desktop',
+            appIcon: null,
+            windowId: 'display:1',
+            windowName: 'Desktop',
+            sessionId,
+            agentId: targetAgentId,
+            timestamp: now,
+            createdAt: now,
+            updatedAt: now,
+            status: 'running',
+            type: 'desktop',
+            frames: [],
+            annotations: [],
+          },
+          targetAgentId
+        );
+        requestWebRtcRetryForStream(getWebRtcLiveStreamKey(sessionId, streamId));
+        setDesktopStreamStartState('ready');
+        setDesktopStreamStartMessage(null);
+      } catch (error) {
+        console.warn('[NewChatPage] Failed to autostart desktop stream:', error);
+        desktopStreamAutostartSessionRef.current = null;
+        setDesktopStreamStartState('error');
+        setDesktopStreamStartMessage(
+          error instanceof Error && error.message
+            ? error.message
+            : 'Unable to start the desktop stream.'
+        );
+      }
+    })();
+  }, [
+    activeRouteSessionId,
+    agentId,
+    canUseWindowedOverlay,
+    embeddedLiveStream?.status,
+    embeddedLiveStream?.streamId,
+    getCreatedSessionAgentId,
+    isDefaultSelectedWorkspace,
+    remoteHeaderSelectedDeviceId,
+    remoteScopeDeviceId,
+    resolvedRemoteWorkspaceId,
+    routeChatAgentId,
+    routeDeviceId,
+    selectedWorkspace.id,
+    sessionLaunchAgentId,
+  ]);
+
   const refreshQueuedMessages = React.useCallback(
     async (sessionIdOverride?: string | null) => {
       const activeSessionId = sessionIdOverride ?? draftSessionId;
@@ -3174,7 +3279,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             attachmentCount: initialAttachments?.length ?? 0,
             queuedMessageCount: queuedMessages.length,
           });
-          const resolvedSessionId = await createSession();
+          const resolvedSessionId = draftSessionId || (await createSession());
           const launchAgentId =
             getCreatedSessionAgentId(
               resolvedSessionId,
@@ -3464,6 +3569,24 @@ export const NewChatPage = React.memo(function NewChatPage() {
   );
 
   const canSend = draft.trim().length > 0 || Boolean(pendingAttachment);
+  const activeChatSessionId = activeRouteSessionId;
+  const activeChatAgentId = activeChatSessionId
+    ? getCreatedSessionAgentId(activeChatSessionId, routeChatAgentId || sessionLaunchAgentId) ||
+      routeChatAgentId ||
+      sessionLaunchAgentId ||
+      agentId
+    : agentId;
+  const rightChatPanelOpen = Boolean(activeChatSessionId) || chatsDrawerOpen;
+  const closeActiveChatPanel = React.useCallback(() => {
+    setChatsDrawerOpen(false);
+    replaceRemoteRoute({
+      view: 'new-chat',
+      sessionId: null,
+      mode: 'text',
+      agentId: routeChatAgentId || agentId,
+    });
+    setCurrentView('new-chat');
+  }, [agentId, replaceRemoteRoute, routeChatAgentId, setCurrentView]);
 
   React.useEffect(() => {
     if (process.env.NODE_ENV === 'production' || typeof window === 'undefined') {
@@ -3502,7 +3625,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     selectedWorkspace,
   ]);
 
-  if (shouldShowWorkspaceLoading) {
+  if (shouldShowWorkspaceLoading || shouldWaitForInitialDesktopStream) {
     return (
       <div
         className={`aglit-new-chat-surface relative flex h-full min-h-full flex-col overflow-hidden text-neutral-950 ${themeSurfaceClassName}`}
@@ -3515,7 +3638,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
       >
         <div className="aglit-new-chat-grain pointer-events-none fixed inset-0" />
         <div className="relative z-10 mx-auto flex w-full max-w-[760px] flex-1 flex-col px-6 pb-4 pt-3 sm:px-10 sm:pb-6 sm:pt-5 lg:px-12">
-          <RemoteWorkspaceLoadingState />
+          <RemoteWorkspaceLoadingState
+            title={shouldWaitForInitialDesktopStream ? 'Starting desktop stream' : undefined}
+            subtitle={
+              shouldWaitForInitialDesktopStream ? 'Connecting to the selected computer' : undefined
+            }
+          />
         </div>
       </div>
     );
@@ -3542,574 +3670,208 @@ export const NewChatPage = React.memo(function NewChatPage() {
       ) : null}
       <div className="aglit-new-chat-grain pointer-events-none fixed inset-0" />
       <div className="relative z-20 flex h-full min-h-0 w-full flex-col px-5 pb-5 pt-4 sm:px-7 sm:pb-7">
-        <header className="flex h-14 shrink-0 items-center gap-4">
-          <div className="select-none text-[18px] font-medium uppercase tracking-[0.48em] text-neutral-950">
-            Aglit
-          </div>
-          <div className="h-9 w-px bg-neutral-200" />
-          {remoteHeaderSelectedDeviceId ||
-          remoteHeaderWorkspaces.length > 0 ||
-          (hasRoutedWorkspaceScope && (selectedWorkspace || remoteHeaderSelectedDeviceId)) ||
-          canShowWorkspaceSelector ? (
-            <div className="min-w-0">
-              {((remoteHeaderSelectedDeviceId && remoteHeaderDevices.length > 0) ||
-                remoteHeaderWorkspaces.length > 0) &&
-              remoteHeaderSelectedDeviceId ? (
-                <RemoteWorkspaceDeviceSelector
-                  devices={remoteHeaderDevices}
-                  selectedDeviceId={remoteHeaderSelectedDeviceId}
-                  onRefreshDevices={onRefreshRemoteHeaderDevices ?? undefined}
-                  onSelectDevice={deviceId => {
-                    onSelectRemoteHeaderDevice?.(deviceId);
-                  }}
-                  onDeleteDevice={deviceId => {
-                    void onDeleteRemoteHeaderDevice?.(deviceId);
-                  }}
-                  workspaces={remoteHeaderWorkspaces}
-                  selectedWorkspaceId={selectedRemoteHeaderWorkspaceId}
-                  onSelectWorkspace={workspaceId => {
-                    const nextWorkspace = remoteHeaderWorkspaces.find(
-                      workspace => workspace.id === workspaceId
-                    );
-                    if (
-                      hasRoutedWorkspaceScope &&
-                      nextWorkspace?.id &&
-                      onSelectRemoteHeaderWorkspace
-                    ) {
-                      onSelectRemoteHeaderWorkspace(nextWorkspace.id);
-                      return;
-                    }
-                    setSelectedWorkspaceId(workspaceId);
-                  }}
-                  onRefresh={refreshWorkspaces}
-                  refreshing={refreshingWorkspaces}
-                  flattenWorkspaces={true}
-                  workspaceDeviceLabels={workspaceDeviceLabels}
+        <RemoteWorkspaceHeader
+          selector={
+            <RemoteWorkspaceDeviceSelector
+              devices={headerSelectorDevices}
+              selectedDeviceId={headerSelectorSelectedDeviceId}
+              onRefreshDevices={onRefreshRemoteHeaderDevices ?? undefined}
+              onSelectDevice={deviceId => {
+                onSelectRemoteHeaderDevice?.(deviceId);
+              }}
+              onDeleteDevice={deviceId => {
+                void onDeleteRemoteHeaderDevice?.(deviceId);
+              }}
+              workspaces={headerSelectorWorkspaces}
+              selectedWorkspaceId={headerSelectorSelectedWorkspaceId}
+              onSelectWorkspace={workspaceId => {
+                const nextWorkspace = headerSelectorWorkspaces.find(
+                  workspace => workspace.id === workspaceId
+                );
+                if (hasRoutedWorkspaceScope && nextWorkspace?.id && onSelectRemoteHeaderWorkspace) {
+                  onSelectRemoteHeaderWorkspace(nextWorkspace.id);
+                  return;
+                }
+                setSelectedWorkspaceId(workspaceId);
+              }}
+              onRefresh={refreshWorkspaces}
+              refreshing={refreshingWorkspaces}
+              flattenWorkspaces={true}
+              workspaceDeviceLabels={workspaceDeviceLabels}
+              workspaceDeviceDescriptions={workspaceDeviceDescriptions}
+              workspaceDeviceEmails={workspaceDeviceEmails}
+              devicePreviewSrcs={devicePreviewSrcs}
+            />
+          }
+          chatsOpen={chatsDrawerOpen}
+          chatMode={activeChatSessionId ? 'existing' : 'new'}
+          onToggleChats={() => setChatsDrawerOpen(open => !open)}
+          onNewTask={activeChatSessionId ? closeActiveChatPanel : undefined}
+        />
+
+        <main className="relative min-h-0 flex-1 pb-12 pt-4">
+          <section className="aglit-new-chat-desktop-frame relative h-full min-h-[420px] overflow-visible rounded-[28px] border border-white/70 bg-[#b9dcfb] shadow-[0_28px_80px_-44px_rgba(15,23,42,0.42)]">
+            <div
+              className={`aglit-new-chat-stream-stage ${rightChatPanelOpen ? 'is-chat-open' : ''}`}
+            >
+              {embeddedLiveStream ? (
+                <LiveStreamWindow
+                  event={embeddedLiveStream}
+                  attachmentSessionId={streamSessionId ?? undefined}
+                  variant="full"
+                  showControls={true}
+                  borderless={true}
+                  onToggleFullscreen={() => setActiveLiveStreamId(embeddedLiveStream.streamId)}
+                  isFullscreenOverride={false}
+                  workspaceId={embeddedStreamWorkspaceId}
+                  deviceId={headerSelectorSelectedDeviceId}
+                  className="h-full overflow-hidden rounded-[28px] border-0 bg-transparent shadow-none"
+                  onClose={() => setActiveLiveStreamId(null)}
                 />
-              ) : canShowWorkspaceSelector ? (
-                <WorkspaceSelector
-                  workspaces={workspaces}
-                  selectedId={selectedWorkspace.id}
-                  onChange={setSelectedWorkspaceId}
-                  onRefresh={refreshWorkspaces}
-                  refreshing={refreshingWorkspaces}
-                />
+              ) : (
+                <div className="aglit-new-chat-stream-placeholder absolute inset-0 flex items-center justify-center">
+                  <div className="flex flex-col items-center gap-3 rounded-[18px] border border-white/80 bg-white/[0.92] px-5 py-4 text-center text-neutral-950 shadow-[0_22px_70px_-42px_rgba(15,23,42,0.46)] backdrop-blur-md">
+                    {desktopStreamStartState === 'error' ? (
+                      <AlertTriangle className="h-5 w-5 text-amber-500" />
+                    ) : (
+                      <Loader2 className="h-5 w-5 animate-spin text-neutral-900" />
+                    )}
+                    <div className="text-[13px] font-semibold">
+                      {desktopStreamStartState === 'error'
+                        ? 'Desktop stream unavailable'
+                        : 'Connecting desktop stream'}
+                    </div>
+                    {desktopStreamStartMessage ? (
+                      <div className="max-w-[26rem] text-[11px] leading-5 text-neutral-600">
+                        {desktopStreamStartMessage}
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              )}
+
+              {demoDeviceHint || emailTriggerHint ? (
+                <div className="absolute left-4 top-4 z-20 flex items-center gap-2">
+                  {demoDeviceHint ? (
+                    <span className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-amber-200 bg-white/70 text-amber-600 shadow-sm backdrop-blur">
+                      <AlertTriangle className="h-3.5 w-3.5" />
+                    </span>
+                  ) : null}
+                  {emailTriggerHint ? (
+                    <a
+                      href={`mailto:${emailTriggerMailboxes[0]}`}
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-neutral-200 bg-white/70 text-neutral-700 shadow-sm backdrop-blur transition hover:bg-white"
+                      aria-label={`Email ${agentDisplayName}`}
+                    >
+                      <Mail className="h-3.5 w-3.5" />
+                    </a>
+                  ) : null}
+                </div>
               ) : null}
             </div>
-          ) : (
-            <div className="truncate text-[13px] font-semibold text-neutral-900">
-              {agentDisplayName}
-            </div>
-          )}
-          <button
-            type="button"
-            className="hidden h-11 items-center rounded-full bg-neutral-950 px-6 text-[13px] font-semibold text-white shadow-[0_16px_38px_-22px_rgba(0,0,0,0.85)] transition hover:bg-neutral-800 sm:inline-flex"
-          >
-            Hire Employee
-          </button>
-          <div className="ml-auto flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => {
-                if (embeddedLiveStream) {
-                  setActiveLiveStreamId(embeddedLiveStream.streamId);
-                }
-              }}
-              disabled={!embeddedLiveStream}
-              className="aglit-mock-icon-button"
-              aria-label="Expand desktop"
-              title="Expand desktop"
-            >
-              <Maximize2 className="h-4 w-4" />
-            </button>
-            <button type="button" className="aglit-mock-icon-button" aria-label="Tools">
-              <Grid2X2 className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setChatsDrawerOpen(open => !open)}
-              className={`aglit-mock-icon-button ${chatsDrawerOpen ? 'is-active' : ''}`}
-              aria-label="Chats"
-              aria-pressed={chatsDrawerOpen}
-            >
-              <MessageSquare className="h-4 w-4" />
-            </button>
-            <button type="button" className="aglit-mock-avatar-button" aria-label="Account">
-              AW
-            </button>
-          </div>
-        </header>
 
-        <main className="relative min-h-0 flex-1 pt-4">
-          <section className="aglit-new-chat-desktop-frame relative h-full min-h-[420px] overflow-hidden rounded-[28px] border border-white/70 bg-[#b9dcfb] shadow-[0_28px_80px_-44px_rgba(15,23,42,0.42)]">
-            {embeddedLiveStream ? (
-              <LiveStreamWindow
-                event={embeddedLiveStream}
-                attachmentSessionId={draftSessionId ?? undefined}
-                variant="full"
-                showControls={false}
-                workspaceId={forcedReferenceId}
-                className="h-full rounded-none border-0 bg-transparent shadow-none"
-                onClose={() => setActiveLiveStreamId(null)}
-              />
-            ) : (
-              <div className="aglit-new-chat-stream-placeholder absolute inset-0">
-                <div className="absolute left-8 top-8 hidden w-36 rounded-[18px] bg-white/28 p-4 text-neutral-950 shadow-sm backdrop-blur-md lg:block">
-                  <div className="text-[10px] font-semibold uppercase">Tue 10 Jun</div>
-                  <div className="mt-3 grid grid-cols-7 gap-1 text-center text-[10px] text-neutral-700">
-                    {Array.from({ length: 35 }, (_, index) => (
-                      <span
-                        key={index}
-                        className={index === 9 ? 'rounded-full bg-neutral-800 text-white' : ''}
-                      >
-                        {index + 1 <= 30 ? index + 1 : ''}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-                <div className="absolute left-8 top-56 hidden w-36 rounded-[18px] bg-white/28 p-4 text-neutral-950 shadow-sm backdrop-blur-md lg:block">
-                  <div className="text-[11px] font-medium">Los Angeles</div>
-                  <div className="mt-1 text-[28px] font-medium leading-none">72°</div>
-                  <div className="mt-5 text-[13px]">Sunny</div>
-                  <div className="text-[11px] text-neutral-700">H:80° L:63°</div>
-                </div>
-                <div className="absolute left-1/2 top-[44%] h-[300px] w-[min(52vw,660px)] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-[10px] border border-neutral-900/20 bg-[#111418] shadow-[0_26px_70px_-30px_rgba(0,0,0,0.78)]">
-                  <div className="flex h-8 items-center gap-2 border-b border-white/8 bg-white/8 px-3">
-                    <span className="h-2.5 w-2.5 rounded-full bg-[#ff5f57]" />
-                    <span className="h-2.5 w-2.5 rounded-full bg-[#febc2e]" />
-                    <span className="h-2.5 w-2.5 rounded-full bg-[#28c840]" />
-                    <span className="ml-auto mr-auto text-[11px] text-white/64">
-                      aglit-ai - zsh
-                    </span>
-                  </div>
-                  <div className="p-5 font-mono text-[13px] leading-6 text-slate-200">
-                    <div>
-                      <span className="text-lime-400">&gt;</span> aglit-ai git:(main) npm run test
-                    </div>
-                    <div className="mt-5 space-y-1">
-                      {['src/api/webhook.test.ts', 'src/client.test.ts', 'src/utils.test.ts'].map(
-                        file => (
-                          <div key={file}>
-                            <span className="rounded bg-lime-500 px-1.5 py-0.5 text-[11px] font-bold text-white">
-                              PASS
-                            </span>{' '}
-                            {file}
-                          </div>
-                        )
-                      )}
-                    </div>
-                  </div>
-                </div>
-                <div className="absolute bottom-24 left-1/2 hidden h-14 -translate-x-1/2 items-center gap-4 rounded-[18px] bg-white/34 px-4 shadow-sm backdrop-blur-md md:flex">
-                  {['Finder', 'Terminal', 'VS Code', 'Notion', 'Slack', 'Chrome'].map(label => (
-                    <div
-                      key={label}
-                      className="flex h-10 w-10 items-center justify-center rounded-[10px] bg-white/70 text-[10px] font-semibold text-neutral-700 shadow-sm"
-                      title={label}
-                    >
-                      {label.slice(0, 1)}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
+            {!activeChatSessionId ? (
+              <div className="pointer-events-none absolute inset-x-0 bottom-[-48px] z-20 flex flex-col items-center gap-3 px-4">
+                {displayedRailItems.length > 0 && !embeddedLiveStream ? (
+                  <section className="pointer-events-auto w-full max-w-[680px]">
+                    <AglitCardRail
+                      items={displayedRailItems}
+                      animationSeconds={shouldAutoScrollDisplayedRail ? 220 : undefined}
+                      autoScrollPxPerSecond={shouldAutoScrollDisplayedRail ? 30 : undefined}
+                      autoScrollMode={shouldAutoScrollDisplayedRail ? 'loop' : undefined}
+                      autoScrollDirection={shouldAutoScrollDisplayedRail ? 'right' : undefined}
+                      scrollWithVerticalWheel={true}
+                      centerTrack={true}
+                      onNeedMoreItems={
+                        useWorkspaceTaskRailOnly ? undefined : appendMoreSuggestionItems
+                      }
+                      needMoreAheadPx={useWorkspaceTaskRailOnly ? undefined : 1200}
+                    />
+                  </section>
+                ) : workspaceTasksLoading && !embeddedLiveStream ? (
+                  <section className="pointer-events-auto w-full max-w-[680px]">
+                    <NewChatRailSkeleton />
+                  </section>
+                ) : null}
 
-            {demoDeviceHint || emailTriggerHint ? (
-              <div className="absolute left-4 top-4 z-20 flex items-center gap-2">
-                {demoDeviceHint ? (
-                  <span className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-amber-200 bg-white/70 text-amber-600 shadow-sm backdrop-blur">
-                    <AlertTriangle className="h-3.5 w-3.5" />
-                  </span>
-                ) : null}
-                {emailTriggerHint ? (
-                  <a
-                    href={`mailto:${emailTriggerMailboxes[0]}`}
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-neutral-200 bg-white/70 text-neutral-700 shadow-sm backdrop-blur transition hover:bg-white"
-                    aria-label={`Email ${agentDisplayName}`}
-                  >
-                    <Mail className="h-3.5 w-3.5" />
-                  </a>
-                ) : null}
+                <div className="pointer-events-auto w-full max-w-[960px]">
+                  <NewChatComposer
+                    agentDisplayName={agentDisplayName}
+                    placeholderText={composerPlaceholder}
+                    attachmentSessionId={attachmentSessionId}
+                    draft={draft}
+                    onDraftChange={setDraft}
+                    onSubmit={(draftOverride?: string) => {
+                      void handleSubmit(draftOverride);
+                    }}
+                    onStartVoice={() => {
+                      void handleStartVoice();
+                    }}
+                    onOpenSketch={() => {
+                      void handleOpenSketch();
+                    }}
+                    launchingText={launchingText}
+                    launchingVoice={launchingVoice}
+                    initializingSession={initializingSession}
+                    canSend={canSend}
+                    theme={theme}
+                  />
+                </div>
               </div>
             ) : null}
 
-            <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-col items-center gap-3 px-4 pb-5">
-              {displayedRailItems.length > 0 ? (
-                <section className="pointer-events-auto w-full max-w-[680px]">
-                  <AglitCardRail
-                    items={displayedRailItems}
-                    animationSeconds={shouldAutoScrollDisplayedRail ? 220 : undefined}
-                    autoScrollPxPerSecond={shouldAutoScrollDisplayedRail ? 30 : undefined}
-                    autoScrollMode={shouldAutoScrollDisplayedRail ? 'loop' : undefined}
-                    autoScrollDirection={shouldAutoScrollDisplayedRail ? 'right' : undefined}
-                    scrollWithVerticalWheel={true}
-                    centerTrack={true}
-                    onNeedMoreItems={useWorkspaceTaskRailOnly ? undefined : appendMoreSuggestionItems}
-                    needMoreAheadPx={useWorkspaceTaskRailOnly ? undefined : 1200}
-                  />
-                </section>
-              ) : workspaceTasksLoading ? (
-                <section className="pointer-events-auto w-full max-w-[680px]">
-                  <NewChatRailSkeleton />
-                </section>
-              ) : null}
-
-              <div className="pointer-events-auto w-full max-w-[960px]">
-                <NewChatComposer
-                  agentDisplayName={agentDisplayName}
-                  placeholderText={composerPlaceholder}
-                  attachmentSessionId={attachmentSessionId}
-                  draft={draft}
-                  onDraftChange={setDraft}
-                  onSubmit={(draftOverride?: string) => {
-                    void handleSubmit(draftOverride);
-                  }}
-                  onStartVoice={() => {
-                    void handleStartVoice();
-                  }}
-                  onOpenSketch={() => {
-                    void handleOpenSketch();
-                  }}
-                  launchingText={launchingText}
-                  launchingVoice={launchingVoice}
-                  initializingSession={initializingSession}
-                  canSend={canSend}
-                  theme={theme}
-                />
-              </div>
-            </div>
-
             <aside
               className={`aglit-new-chat-drawer absolute right-4 top-4 z-30 h-[calc(100%-2rem)] w-[min(380px,calc(100vw-2rem))] rounded-[24px] border border-neutral-200/80 bg-white/88 shadow-[0_24px_80px_-38px_rgba(15,23,42,0.44)] backdrop-blur-[24px] transition-all duration-300 ease-out ${
-                chatsDrawerOpen
+                rightChatPanelOpen
                   ? 'translate-x-0 opacity-100'
                   : 'pointer-events-none translate-x-[calc(100%+2rem)] opacity-0'
               }`}
-              aria-hidden={!chatsDrawerOpen}
+              aria-hidden={!rightChatPanelOpen}
             >
-              <RecentConversationsPanel
-                agentId={agentId}
-                title="Chats"
-                onConversationClick={summary => {
-                  setChatsDrawerOpen(false);
-                  handleRecentConversationClick(summary);
-                }}
-              />
+              {chatsDrawerOpen ? (
+                <RecentConversationsPanel
+                  agentId={agentId}
+                  title="Chats"
+                  onConversationClick={summary => {
+                    setChatsDrawerOpen(false);
+                    handleRecentConversationClick(summary);
+                  }}
+                />
+              ) : activeChatSessionId ? (
+                <RemoteChatPage
+                  key={`${activeChatAgentId}:${activeChatSessionId}:${routeMode}`}
+                  embeddedPanel={true}
+                  onEmbeddedClose={closeActiveChatPanel}
+                />
+              ) : null}
             </aside>
           </section>
         </main>
       </div>
-      {false ? (
-      <div className="hidden">
-        {remoteHeaderSelectedDeviceId ||
-        remoteHeaderWorkspaces.length > 0 ||
-        (hasRoutedWorkspaceScope && (selectedWorkspace || remoteHeaderSelectedDeviceId)) ||
-        canShowWorkspaceSelector ? (
-          <div className="mb-3 mt-1 flex items-center justify-end gap-3">
-            {((remoteHeaderSelectedDeviceId && remoteHeaderDevices.length > 0) ||
-              remoteHeaderWorkspaces.length > 0) &&
-            remoteHeaderSelectedDeviceId ? (
-              <RemoteWorkspaceDeviceSelector
-                devices={remoteHeaderDevices}
-                selectedDeviceId={remoteHeaderSelectedDeviceId ?? ''}
-                onRefreshDevices={onRefreshRemoteHeaderDevices ?? undefined}
-                onSelectDevice={deviceId => {
-                  onSelectRemoteHeaderDevice?.(deviceId);
-                }}
-                onDeleteDevice={deviceId => {
-                  void onDeleteRemoteHeaderDevice?.(deviceId);
-                }}
-                workspaces={remoteHeaderWorkspaces}
-                selectedWorkspaceId={selectedRemoteHeaderWorkspaceId}
-                onSelectWorkspace={workspaceId => {
-                  const nextWorkspace = remoteHeaderWorkspaces.find(
-                    workspace => workspace.id === workspaceId
-                  );
-                  if (
-                    hasRoutedWorkspaceScope &&
-                    nextWorkspace?.id &&
-                    onSelectRemoteHeaderWorkspace
-                  ) {
-                    onSelectRemoteHeaderWorkspace(nextWorkspace.id);
-                    return;
-                  }
-                  setSelectedWorkspaceId(workspaceId);
-                }}
-                onRefresh={refreshWorkspaces}
-                refreshing={refreshingWorkspaces}
-              />
-            ) : canShowWorkspaceSelector ? (
-              <WorkspaceSelector
-                workspaces={workspaces}
-                selectedId={selectedWorkspace.id}
-                onChange={setSelectedWorkspaceId}
-                onRefresh={refreshWorkspaces}
-                refreshing={refreshingWorkspaces}
-              />
-            ) : null}
-          </div>
-        ) : null}
-
-        <div className="my-auto mx-auto w-full max-w-[640px]">
-          <AglitPageHeader
-            title={chatTitle}
-            description={agentDescription}
-            workspaces={workspaces}
-            selectedWorkspaceId={selectedWorkspace.id}
-            onSelectWorkspace={setSelectedWorkspaceId}
-            onRefreshWorkspaces={refreshWorkspaces}
-            refreshingWorkspaces={refreshingWorkspaces}
-            canShowWorkspaceSelector={canShowWorkspaceSelector}
-            showWorkspaceSelector={false}
-            showIcon={false}
-            whiteIcon={false}
-            centerText={true}
-            compactText={isRemoteScopedPage}
-            titleLeadingContent={
-              canCycleAssistants ? (
-                <button
-                  type="button"
-                  onClick={handleSelectPreviousAssistant}
-                  className={NEW_CHAT_GLASS_ICON_BUTTON_CLASS_NAME}
-                  aria-label="Select previous assistant"
-                >
-                  <ChevronLeft className="h-4 w-4" />
-                </button>
-              ) : null
-            }
-            titleTrailingContent={
-              canCycleAssistants || emailTriggerHint || demoDeviceHint ? (
-                <div className="flex items-center gap-2">
-                  {demoDeviceHint ? (
-                    <details className="group relative shrink-0">
-                      <summary
-                        aria-label="Show shared demo device disclaimer"
-                        className={
-                          NEW_CHAT_HEADER_WARNING_ICON_CLASS_NAME +
-                          ' list-none [&::-webkit-details-marker]:hidden'
-                        }
-                      >
-                        <AlertTriangle className="h-3.5 w-3.5" />
-                      </summary>
-                      <div className="pointer-events-none absolute left-1/2 top-[calc(100%+0.6rem)] z-[1000] hidden w-[min(22rem,calc(100vw-2rem))] -translate-x-1/2 rounded-2xl border border-slate-800/90 bg-slate-900 p-3 text-[11px] leading-5 text-slate-200 shadow-[0_20px_60px_rgba(2,6,23,0.55)] group-hover:block group-focus-within:block group-open:block sm:left-0 sm:translate-x-0">
-                        <p>
-                          This is a shared demo device for multiple companies. Do not enter
-                          passwords, secrets, or other sensitive information here because other
-                          companies may be able to see activity on this device.
-                        </p>
-                        <p className="mt-1.5">
-                          Contact{' '}
-                          <a
-                            href="mailto:allen@aglit.ai"
-                            className="font-medium text-slate-50 underline decoration-white/25 underline-offset-2 hover:decoration-white/55"
-                          >
-                            allen@aglit.ai
-                          </a>{' '}
-                          if you want to hire a dedicated AI employee that uses a dedicated company
-                          computer.
-                        </p>
-                      </div>
-                    </details>
-                  ) : null}
-                  {emailTriggerHint ? (
-                    <details className="group relative shrink-0">
-                      <summary
-                        aria-label={`Show email access hint for ${agentDisplayName}`}
-                        className={
-                          NEW_CHAT_HEADER_HINT_ICON_CLASS_NAME +
-                          ' list-none [&::-webkit-details-marker]:hidden'
-                        }
-                      >
-                        <Mail className="h-3.5 w-3.5" />
-                      </summary>
-                      <div className="pointer-events-none absolute left-1/2 top-[calc(100%+0.6rem)] z-[1000] hidden w-[min(22rem,calc(100vw-2rem))] -translate-x-1/2 rounded-2xl border border-slate-800/90 bg-slate-900 p-3 text-[11px] leading-5 text-slate-200 shadow-[0_20px_60px_rgba(2,6,23,0.55)] group-hover:block group-focus-within:block group-open:block sm:left-0 sm:translate-x-0">
-                        <p>
-                          You can email{' '}
-                          <a
-                            href={`mailto:${emailTriggerMailboxes[0]}`}
-                            className="font-medium text-slate-50 underline decoration-white/25 underline-offset-2 hover:decoration-white/55"
-                          >
-                            {emailTriggerMailboxes[0]}
-                          </a>{' '}
-                          from your corporate email to ask {agentDisplayName} to run email-triggered
-                          tasks.
-                          {emailTriggerMailboxes.length > 1
-                            ? ` This agent also has ${emailTriggerMailboxes.length - 1} other configured email address${emailTriggerMailboxes.length - 1 === 1 ? '' : 'es'}.`
-                            : ''}
-                        </p>
-                      </div>
-                    </details>
-                  ) : null}
-                  {canCycleAssistants ? (
-                    <button
-                      type="button"
-                      onClick={handleSelectNextAssistant}
-                      className={NEW_CHAT_GLASS_ICON_BUTTON_CLASS_NAME}
-                      aria-label="Select next assistant"
-                    >
-                      <ChevronRight className="h-4 w-4" />
-                    </button>
-                  ) : null}
-                </div>
-              ) : null
-            }
-          />
-          <NewChatComposer
-            agentDisplayName={agentDisplayName}
-            placeholderText={composerPlaceholder}
-            attachmentSessionId={attachmentSessionId}
-            draft={draft}
-            onDraftChange={setDraft}
-            onSubmit={(draftOverride?: string) => {
-              void handleSubmit(draftOverride);
-            }}
-            onStartVoice={() => {
-              void handleStartVoice();
-            }}
-            onOpenSketch={() => {
-              void handleOpenSketch();
-            }}
-            launchingText={launchingText}
-            launchingVoice={launchingVoice}
-            initializingSession={initializingSession}
-            canSend={canSend}
-            theme={theme}
-          />
-
-          {displayedRailItems.length > 0 ? (
-            <section className="mt-3">
-              <div className="min-w-0">
-                <AglitCardRail
-                  items={displayedRailItems}
-                  animationSeconds={shouldAutoScrollDisplayedRail ? 220 : undefined}
-                  autoScrollPxPerSecond={shouldAutoScrollDisplayedRail ? 30 : undefined}
-                  autoScrollMode={shouldAutoScrollDisplayedRail ? 'loop' : undefined}
-                  autoScrollDirection={shouldAutoScrollDisplayedRail ? 'right' : undefined}
-                  scrollWithVerticalWheel={true}
-                  centerTrack={true}
-                  onNeedMoreItems={useWorkspaceTaskRailOnly ? undefined : appendMoreSuggestionItems}
-                  needMoreAheadPx={useWorkspaceTaskRailOnly ? undefined : 1200}
-                />
-              </div>
-              {!useWorkspaceTaskRailOnly ? (
-                <div className="flex justify-end py-2">
-                  <div className="relative flex items-center gap-2">
-                    <div className="absolute bottom-full right-0 z-50 mb-2">
-                      <AnchoredDialog
-                        isOpen={personalizeDialogOpen}
-                        onClose={() => setPersonalizeDialogOpen(false)}
-                        title="Personalized Glint"
-                        description="Generate personalized music and artsy backgrounds based daily"
-                        headerExtra={
-                          <label className="flex items-start gap-3 text-left">
-                            <input
-                              type="checkbox"
-                              checked={personalizedGlintDailyChecked}
-                              onChange={event =>
-                                void handleTogglePersonalizedGlintDaily(event.target.checked)
-                              }
-                              disabled={updateTaskMutation.isPending}
-                              className="aglit-accent-checkbox mt-0.5 h-4 w-4 rounded border-slate-500/80 bg-slate-900/55 text-sky-400 focus:ring-sky-500"
-                            />
-                            <span className="block text-[12px] font-medium text-slate-100">
-                              Run once a day on autopilot
-                            </span>
-                          </label>
-                        }
-                        widthClassName="w-[304px]"
-                        compact={true}
-                        headerClassName="px-3 py-3"
-                        bodyClassName="px-3 pb-0 pt-0"
-                        secondaryAction={{
-                          label: 'Cancel',
-                          onClick: () => setPersonalizeDialogOpen(false),
-                        }}
-                        primaryAction={{
-                          label: 'Personalize',
-                          onClick: () => void handlePersonalizeSuggestions(),
-                        }}
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      className={NEW_CHAT_GLASS_ICON_BUTTON_CLASS_NAME}
-                      onClick={() =>
-                        void refreshRandomSuggestions({ prioritizeLibraryPhotos: true })
-                      }
-                      title="Shuffle suggestions"
-                      aria-label="Shuffle suggestions"
-                    >
-                      {refreshingSuggestedTasks ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <RefreshCw className="h-3.5 w-3.5" />
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      className={`${NEW_CHAT_GLASS_ICON_BUTTON_CLASS_NAME} group relative overflow-hidden`}
-                      onClick={() => setPersonalizeDialogOpen(open => !open)}
-                      title="Personalized Glint"
-                      aria-label="Personalized Glint"
-                    >
-                      <span
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-0 rounded-full bg-[radial-gradient(circle_at_50%_50%,rgba(125,211,252,0.22),transparent_70%)] opacity-90"
-                      />
-                      <span
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-y-[-35%] left-[16%] w-[46%] -skew-x-12 rounded-full bg-[linear-gradient(90deg,transparent,rgba(255,255,255,0.66),rgba(125,211,252,0.42),transparent)] opacity-45 blur-[3px]"
-                      />
-                      <span
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-0 rounded-full ring-1 ring-inset ring-sky-200/10"
-                      />
-                      <Sparkles className="relative z-10 h-3.5 w-3.5 drop-shadow-[0_0_10px_rgba(125,211,252,0.55)]" />
-                    </button>
-                  </div>
-                </div>
-              ) : null}
-            </section>
-          ) : workspaceTasksLoading ? (
-            <section className="mt-3">
-              <NewChatRailSkeleton />
-            </section>
-          ) : null}
-          {isMobileEmbeddedRemote ? (
-            <section className="mt-4 min-h-0 flex-1 overflow-hidden rounded-[28px] border border-white/10 bg-slate-950/35 p-3 shadow-[0_22px_60px_-40px_rgba(2,6,23,0.92)] backdrop-blur-xl">
-              <RecentConversationsPanel
-                agentId={agentId}
-                title="Recent chats"
-                onConversationClick={handleRecentConversationClick}
-              />
-            </section>
-          ) : null}
-        </div>
-      </div>
-      ) : null}
-
       {activeLiveStream ? (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/62 p-4 backdrop-blur-[3px]">
-          <div className="h-[min(78vh,720px)] w-[min(92vw,1040px)]">
-            <AnchoredDialog
-              isOpen={true}
-              onClose={() => setActiveLiveStreamId(null)}
-              title=""
-              widthClassName="w-full"
-              hideHeader
-              bodyClassName="h-full overflow-hidden p-0"
-              className="h-full border-slate-800 bg-[radial-gradient(circle_at_top,rgba(56,189,248,0.08),transparent_36%),linear-gradient(180deg,rgba(2,6,23,0.92),rgba(2,6,23,0.98))] shadow-[0_36px_100px_-40px_rgba(0,0,0,0.92)]"
-            >
-              <LiveStreamWindow
-                event={activeLiveStream}
-                attachmentSessionId={draftSessionId ?? undefined}
-                variant="full"
-                onClose={() => setActiveLiveStreamId(null)}
-                workspaceId={forcedReferenceId}
-                className="h-full rounded-none border-0 bg-transparent shadow-none"
-              />
-            </AnchoredDialog>
-          </div>
+        <div
+          className="fixed inset-0 z-40 bg-black"
+          onKeyDownCapture={event => {
+            if (event.key !== 'Escape') {
+              return;
+            }
+            event.preventDefault();
+            event.stopPropagation();
+          }}
+        >
+          <LiveStreamWindow
+            event={activeLiveStream}
+            attachmentSessionId={streamSessionId ?? undefined}
+            variant="full"
+            showControls={true}
+            borderless={true}
+            onToggleFullscreen={() => setActiveLiveStreamId(null)}
+            isFullscreenOverride={true}
+            onClose={() => setActiveLiveStreamId(null)}
+            workspaceId={embeddedStreamWorkspaceId}
+            deviceId={headerSelectorSelectedDeviceId}
+            className="h-screen w-screen rounded-none border-0 bg-black shadow-none"
+          />
         </div>
       ) : null}
 

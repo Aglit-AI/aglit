@@ -171,6 +171,13 @@ const logDirectInputDispatch = (
     | 'fileDrop',
   payload: Record<string, unknown>
 ): void => {
+  if (
+    typeof window === 'undefined' ||
+    (!window.location.search.includes('debugInputEvents=1') &&
+      window.localStorage.getItem('aglit.debugInputEvents') !== '1')
+  ) {
+    return;
+  }
   console.log('[VisualStreamInteraction] WebRTC direct input dispatched', {
     action,
     ...payload,
@@ -783,9 +790,7 @@ export function useVisualStreamInteraction({
         });
         return;
       }
-      if (
-        await sendFallbackInput(payload)
-      ) {
+      if (await sendFallbackInput(payload)) {
         return;
       }
       warnDirectInputUnavailable('fileDrop', effectiveDirectInputStreamType);

@@ -100,6 +100,8 @@ type WebRTCLiveStreamPlayerProps = {
   formatTimestamp: (timestamp: number) => string;
   footerText?: string | null;
   showFooter?: boolean;
+  onToggleFullscreen?: () => void;
+  isFullscreenOverride?: boolean;
 };
 
 const toPositiveNumber = (value: unknown): number | null =>
@@ -211,6 +213,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   formatTimestamp,
   footerText,
   showFooter = true,
+  onToggleFullscreen,
+  isFullscreenOverride = false,
 }: WebRTCLiveStreamPlayerProps) {
   const { t } = useTypedTranslation();
   const mobileClient = detectMobileEmbed();
@@ -239,6 +243,10 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   const toggleFullScreen = useCallback(async () => {
+    if (onToggleFullscreen) {
+      onToggleFullscreen();
+      return;
+    }
     const el = playerRootRef.current;
     if (!el) return;
     try {
@@ -251,11 +259,13 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       // ignore permission or not supported errors
       console.warn('[WebRTCLiveStreamPlayer] Fullscreen toggle failed', err);
     }
-  }, []);
+  }, [onToggleFullscreen]);
 
   useEffect(() => {
     const handleFsChange = () => {
-      setIsFullscreen(!!document.fullscreenElement && document.fullscreenElement === playerRootRef.current);
+      setIsFullscreen(
+        !!document.fullscreenElement && document.fullscreenElement === playerRootRef.current
+      );
     };
     document.addEventListener('fullscreenchange', handleFsChange);
     return () => document.removeEventListener('fullscreenchange', handleFsChange);
@@ -986,10 +996,12 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           type="button"
           onClick={toggleFullScreen}
           className="absolute top-2 right-2 z-[60] flex h-7 w-7 items-center justify-center rounded bg-black/60 text-white hover:bg-black/80 focus:outline-none focus:ring-1 focus:ring-white/50"
-          title={isFullscreen ? 'Exit full screen' : 'Enter full screen'}
-          aria-label={isFullscreen ? 'Exit full screen' : 'Enter full screen'}
+          title={isFullscreen || isFullscreenOverride ? 'Exit full screen' : 'Enter full screen'}
+          aria-label={
+            isFullscreen || isFullscreenOverride ? 'Exit full screen' : 'Enter full screen'
+          }
         >
-          {isFullscreen ? <Minimize size={14} /> : <Maximize size={14} />}
+          {isFullscreen || isFullscreenOverride ? <Minimize size={14} /> : <Maximize size={14} />}
         </button>
       )}
       <div
@@ -1042,17 +1054,25 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         onTouchEnd={onTouchEnd}
         onTouchCancel={onTouchCancel}
         onKeyDown={onKeyDown}
-        onDragOver={isInteractive && onDropFiles ? (e) => {
-          e.preventDefault();
-          e.dataTransfer.dropEffect = 'copy';
-        } : undefined}
-        onDrop={isInteractive && onDropFiles ? (e) => {
-          e.preventDefault();
-          const files = Array.from(e.dataTransfer.files || []);
-          if (files.length > 0) {
-            onDropFiles(files, e.clientX, e.clientY);
-          }
-        } : undefined}
+        onDragOver={
+          isInteractive && onDropFiles
+            ? e => {
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'copy';
+              }
+            : undefined
+        }
+        onDrop={
+          isInteractive && onDropFiles
+            ? e => {
+                e.preventDefault();
+                const files = Array.from(e.dataTransfer.files || []);
+                if (files.length > 0) {
+                  onDropFiles(files, e.clientX, e.clientY);
+                }
+              }
+            : undefined
+        }
         tabIndex={isInteractive ? 0 : undefined}
         role={isInteractive ? 'application' : undefined}
         aria-label={

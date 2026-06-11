@@ -59,7 +59,7 @@ const TWO_FINGER_PINCH_DISTANCE_THRESHOLD_PX = 12;
 const TWO_FINGER_SCROLL_THRESHOLD_PX = 6;
 const TOUCH_DRAG_THRESHOLD_PX = 4;
 const TOUCH_HOLD_DRAG_DELAY_MS = 320;
-const KEYBOARD_TYPE_BATCH_DELAY_MS = 16;
+const KEYBOARD_TYPE_BATCH_DELAY_MS = 0;
 
 const shouldLogInputDebug = (): boolean =>
   typeof window !== 'undefined' &&
@@ -2856,14 +2856,27 @@ export const useWebRtcLiveStreamInteractions = ({
       // desktop after a click to focus a field; user may not have recent pointer
       // hover if they've moved the mouse away or are purely keyboard editing).
       const isEditingKey = event.key === 'Backspace' || event.key === 'Delete';
-      if (!wantsKeyboard && !(isModifiedShortcut && interactiveContainerRef.current != null) && !isEditingKey) {
+      const pageHasNoFocusedInput =
+        typeof document !== 'undefined' &&
+        (document.activeElement == null ||
+          document.activeElement === document.body ||
+          document.activeElement === document.documentElement);
+      if (
+        !wantsKeyboard &&
+        !pageHasNoFocusedInput &&
+        !(isModifiedShortcut && interactiveContainerRef.current != null) &&
+        !isEditingKey
+      ) {
         return;
       }
 
       // Re-claim DOM focus on the container when we decide to forward input. This
       // keeps streamHasDomFocus true for follow-up keys and helps recover from
       // "sudden stops" after transient focus loss.
-      if (interactiveContainerRef.current && document.activeElement !== interactiveContainerRef.current) {
+      if (
+        interactiveContainerRef.current &&
+        document.activeElement !== interactiveContainerRef.current
+      ) {
         interactiveContainerRef.current.focus();
       }
 
@@ -2963,7 +2976,14 @@ export const useWebRtcLiveStreamInteractions = ({
         });
       }
     },
-    [flushPendingKeyboardType, hasStreamInputFocus, interaction, isInteractive, platformModifierKeys, queueKeyboardType]
+    [
+      flushPendingKeyboardType,
+      hasStreamInputFocus,
+      interaction,
+      isInteractive,
+      platformModifierKeys,
+      queueKeyboardType,
+    ]
   );
 
   const handleKeyDown = useCallback(
@@ -3046,7 +3066,12 @@ export const useWebRtcLiveStreamInteractions = ({
         typeof document !== 'undefined' &&
         (document.activeElement === container || container.contains(document.activeElement));
       const recent = Date.now() - lastPointerActivityRef.current < 4000;
-      if (!hoverFocusedRef.current && pointerCaptureRef.current == null && !streamHasDomFocus && !recent) {
+      if (
+        !hoverFocusedRef.current &&
+        pointerCaptureRef.current == null &&
+        !streamHasDomFocus &&
+        !recent
+      ) {
         return;
       }
       handlePaste(ev as any);
@@ -3059,7 +3084,12 @@ export const useWebRtcLiveStreamInteractions = ({
         typeof document !== 'undefined' &&
         (document.activeElement === container || container.contains(document.activeElement));
       const recent = Date.now() - lastPointerActivityRef.current < 4000;
-      if (hoverFocusedRef.current || pointerCaptureRef.current != null || streamHasDomFocus || recent) {
+      if (
+        hoverFocusedRef.current ||
+        pointerCaptureRef.current != null ||
+        streamHasDomFocus ||
+        recent
+      ) {
         handlePaste(ev as any);
       }
     };
@@ -3086,7 +3116,12 @@ export const useWebRtcLiveStreamInteractions = ({
         typeof document !== 'undefined' &&
         (document.activeElement === container || container.contains(document.activeElement));
       const recent = Date.now() - lastPointerActivityRef.current < 4000;
-      if (!hoverFocusedRef.current && pointerCaptureRef.current == null && !streamHasDomFocus && !recent) {
+      if (
+        !hoverFocusedRef.current &&
+        pointerCaptureRef.current == null &&
+        !streamHasDomFocus &&
+        !recent
+      ) {
         return;
       }
       handleCopy(ev as any);
@@ -3099,7 +3134,12 @@ export const useWebRtcLiveStreamInteractions = ({
         typeof document !== 'undefined' &&
         (document.activeElement === container || container.contains(document.activeElement));
       const recent = Date.now() - lastPointerActivityRef.current < 4000;
-      if (hoverFocusedRef.current || pointerCaptureRef.current != null || streamHasDomFocus || recent) {
+      if (
+        hoverFocusedRef.current ||
+        pointerCaptureRef.current != null ||
+        streamHasDomFocus ||
+        recent
+      ) {
         handleCopy(ev as any);
       }
     };

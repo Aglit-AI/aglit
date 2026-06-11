@@ -152,21 +152,26 @@ const HOST_SESSION_NOT_FOUND_RETRY_LIMIT = 8;
 const HOST_SESSION_NOT_FOUND_RETRY_DELAY_MS = 100;
 const MAX_WEBRTC_HOSTS_PER_STREAM = 1;
 const MAX_WEBRTC_HOSTS_TOTAL = 8;
-const DESKTOP_WEBRTC_TARGET_FPS = 15;
-const DESKTOP_WEBRTC_MAX_FPS = 20;
+const DESKTOP_WEBRTC_TARGET_FPS = 24;
+const DESKTOP_WEBRTC_MAX_FPS = 30;
 const DESKTOP_WEBRTC_CAPTURE_WIDTH = 1920;
 const DESKTOP_WEBRTC_CAPTURE_HEIGHT = 1200;
 const DESKTOP_WEBRTC_MIN_CAPTURE_WIDTH = 1280;
 const DESKTOP_WEBRTC_MIN_CAPTURE_HEIGHT = 800;
-const DESKTOP_WEBRTC_MAX_BITRATE_BPS = 6_000_000;
+const DESKTOP_WEBRTC_MAX_BITRATE_BPS = 8_000_000;
 const DESKTOP_WEBRTC_NATIVE_SOURCE_LOOKUP_TIMEOUT_MS = 20_000;
 const DESKTOP_WEBRTC_NATIVE_PROGRESS_TIMEOUT_MS = 2_500;
-const WEBRTC_MOVE_COALESCE_DELAY_MS = 8;
-const WEBRTC_TYPE_BATCH_DELAY_MS = 8;
-const WEBRTC_SCROLL_BATCH_DELAY_MS = 8;
+const WEBRTC_MOVE_COALESCE_DELAY_MS = 4;
+const WEBRTC_TYPE_BATCH_DELAY_MS = 0;
+const WEBRTC_SCROLL_BATCH_DELAY_MS = 4;
 const WEBRTC_HOST_PERF_LOG_INTERVAL_MS = 5_000;
 const WEBRTC_MOVE_INPUT_PERF_LOG_INTERVAL_MS = 1_000;
 const WEBRTC_HOST_ANSWER_TIMEOUT_MS = 8_000;
+
+const shouldLogInputDebug = (): boolean =>
+  typeof window !== 'undefined' &&
+  (window.location.search.includes('debugInputEvents=1') ||
+    window.localStorage.getItem('aglit.debugInputEvents') === '1');
 
 const getFiniteNumber = (value: unknown): number | undefined =>
   typeof value === 'number' && Number.isFinite(value) ? value : undefined;
@@ -459,6 +464,9 @@ const logWebRtcInputPerf = (
     receivedAgeMs?: number;
   }
 ): void => {
+  if (!shouldLogInputDebug()) {
+    return;
+  }
   const now = Date.now();
   const inputAgeMs = getInputAgeMs(message, now);
   const basePayload = {
@@ -985,12 +993,14 @@ export function RemoteDesktopWebRtcHostProvider({
       }
       void enqueueReliableInput(connection, pending.message, pending.sessionId, pending.receivedAt)
         .then(() => {
-          console.log('[RemoteDesktopWebRtcHost] Dispatched batched type input', {
-            length: pending.message.text.length,
-            target: pending.message.target,
-            sessionId: pending.sessionId,
-            webrtcSessionId: connection.request.webrtcSessionId,
-          });
+          if (shouldLogInputDebug()) {
+            console.log('[RemoteDesktopWebRtcHost] Dispatched batched type input', {
+              length: pending.message.text.length,
+              target: pending.message.target,
+              sessionId: pending.sessionId,
+              webrtcSessionId: connection.request.webrtcSessionId,
+            });
+          }
         })
         .catch(error => {
           console.warn('[RemoteDesktopWebRtcHost] Failed to dispatch batched type input', {
@@ -1016,13 +1026,15 @@ export function RemoteDesktopWebRtcHostProvider({
       }
       void enqueueReliableInput(connection, pending.message, pending.sessionId, pending.receivedAt)
         .then(() => {
-          console.log('[RemoteDesktopWebRtcHost] Dispatched batched scroll input', {
-            deltaX: pending.message.deltaX ?? 0,
-            deltaY: pending.message.deltaY ?? 0,
-            target: pending.message.target,
-            sessionId: pending.sessionId,
-            webrtcSessionId: connection.request.webrtcSessionId,
-          });
+          if (shouldLogInputDebug()) {
+            console.log('[RemoteDesktopWebRtcHost] Dispatched batched scroll input', {
+              deltaX: pending.message.deltaX ?? 0,
+              deltaY: pending.message.deltaY ?? 0,
+              target: pending.message.target,
+              sessionId: pending.sessionId,
+              webrtcSessionId: connection.request.webrtcSessionId,
+            });
+          }
         })
         .catch(error => {
           console.warn('[RemoteDesktopWebRtcHost] Failed to dispatch batched scroll input', {
@@ -1087,12 +1099,14 @@ export function RemoteDesktopWebRtcHostProvider({
             dispatchMs: Date.now() - dispatchStartedAt,
             receivedAgeMs: Math.max(0, dispatchStartedAt - pending.receivedAt),
           });
-          console.log('[RemoteDesktopWebRtcHost] Dispatched coalesced move input', {
-            type: pending.message.type,
-            target: pending.message.target,
-            sessionId: pending.sessionId,
-            webrtcSessionId: connection.request.webrtcSessionId,
-          });
+          if (shouldLogInputDebug()) {
+            console.log('[RemoteDesktopWebRtcHost] Dispatched coalesced move input', {
+              type: pending.message.type,
+              target: pending.message.target,
+              sessionId: pending.sessionId,
+              webrtcSessionId: connection.request.webrtcSessionId,
+            });
+          }
         })
         .catch(error => {
           console.warn('[RemoteDesktopWebRtcHost] Failed to dispatch coalesced move input', {

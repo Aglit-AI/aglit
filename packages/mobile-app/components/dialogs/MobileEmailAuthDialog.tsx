@@ -84,7 +84,7 @@ export function MobileEmailAuthDialog({
           <View style={[styles.anywhereAccessHeader, styles.anywhereAccessHeaderBlue]}>
             <View style={styles.anywhereAccessHeaderContent}>
               <View style={styles.shieldIconContainer}>
-                <Mail size={20} color="#93c5fd" strokeWidth={2} />
+                <Mail size={20} color="#ffffff" strokeWidth={2} />
               </View>
               <View style={styles.anywhereAccessHeaderText}>
                 <Text style={[styles.anywhereAccessTitle, styles.anywhereAccessTitleBlue]}>
@@ -96,7 +96,7 @@ export function MobileEmailAuthDialog({
               </View>
             </View>
             <TouchableOpacity style={styles.menuCloseButton} onPress={onClose}>
-              <X size={20} color="#93c5fd" strokeWidth={2.2} />
+              <X size={20} color="#ffffff" strokeWidth={2.2} />
             </TouchableOpacity>
           </View>
 
@@ -113,7 +113,7 @@ export function MobileEmailAuthDialog({
                 value={emailAddress}
                 onChangeText={onEmailAddressChange}
                 placeholder={emailPlaceholder}
-                placeholderTextColor="#64748b"
+                placeholderTextColor="#737373"
                 keyboardType="email-address"
                 textContentType="emailAddress"
                 autoCapitalize="none"
@@ -153,7 +153,7 @@ export function MobileEmailAuthDialog({
                     value={verificationCode}
                     onChangeText={onVerificationCodeChange}
                     placeholder={verificationCodePlaceholder}
-                    placeholderTextColor="rgba(96, 165, 250, 0.3)"
+                    placeholderTextColor="#737373"
                     keyboardType="number-pad"
                     textContentType="oneTimeCode"
                     autoCapitalize="none"
@@ -209,7 +209,7 @@ export function MobileEmailAuthDialog({
               activeOpacity={0.8}
             >
               <LinearGradient
-                colors={['#2563eb', '#0ea5e9', '#06b6d4']}
+                colors={['#ffffff', '#ffffff']}
                 start={{ x: 0, y: 0 }}
                 end={{ x: 1, y: 0 }}
                 style={styles.twoFactorGradientInner}
@@ -228,7 +228,7 @@ export function MobileEmailAuthDialog({
                 ) : (
                   <>
                     {isEmailIneligible ? (
-                      <SparklesIcon size={14} color="#fff" strokeWidth={2.2} />
+                      <SparklesIcon size={14} color="#000000" strokeWidth={2.2} />
                     ) : null}
                     <Text style={styles.twoFactorGradientButtonText}>
                       {isEmailIneligible

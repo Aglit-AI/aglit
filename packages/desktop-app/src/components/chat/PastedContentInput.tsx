@@ -23,6 +23,7 @@ const isTouchDevice = (): boolean => {
 interface PastedContentInputProps {
   value: string;
   onChange: (value: string) => void;
+  onPasteFiles?: (files: File[]) => boolean | void;
   onInputLatencySample?: (sample: { latencyMs: number; textLength: number }) => void;
   onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
   placeholder?: string;
@@ -56,9 +57,24 @@ function placeCaretAtEnd(container: HTMLElement): void {
   selection.addRange(range);
 }
 
+function getClipboardImageFiles(event: ClipboardEvent<HTMLDivElement>): File[] {
+  const files = Array.from(event.clipboardData.files || []).filter(file =>
+    file.type.toLowerCase().startsWith('image/')
+  );
+  if (files.length > 0) {
+    return files;
+  }
+
+  return Array.from(event.clipboardData.items || [])
+    .filter(item => item.kind === 'file' && item.type.toLowerCase().startsWith('image/'))
+    .map(item => item.getAsFile())
+    .filter((file): file is File => file instanceof File);
+}
+
 export const PastedContentInput = memo(function PastedContentInput({
   value,
   onChange,
+  onPasteFiles,
   onInputLatencySample,
   onKeyDown,
   placeholder,
@@ -123,6 +139,15 @@ export const PastedContentInput = memo(function PastedContentInput({
 
   const handlePaste = useCallback(
     (event: ClipboardEvent<HTMLDivElement>) => {
+      const imageFiles = getClipboardImageFiles(event);
+      if (imageFiles.length > 0 && onPasteFiles) {
+        event.preventDefault();
+        const handled = onPasteFiles(imageFiles);
+        if (handled !== false) {
+          return;
+        }
+      }
+
       event.preventDefault();
       const text = sanitizeText(event.clipboardData.getData('text/plain') ?? '');
       const container = containerRef.current;
@@ -140,7 +165,7 @@ export const PastedContentInput = memo(function PastedContentInput({
       }
       emitChange();
     },
-    [containerRef, emitChange]
+    [containerRef, emitChange, onPasteFiles]
   );
 
   const handleKeyDown = useCallback(
@@ -218,7 +243,7 @@ export const PastedContentInput = memo(function PastedContentInput({
         {`
           .pasted-content-input:empty::before {
             content: attr(data-placeholder);
-            color: rgba(226, 232, 240, 0.5);
+            color: rgba(82, 82, 91, 0.68);
             pointer-events: none;
           }
           .pasted-content-input:focus {

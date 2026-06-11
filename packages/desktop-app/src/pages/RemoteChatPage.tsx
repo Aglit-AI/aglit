@@ -1060,11 +1060,15 @@ export type RemoteChatInitialSurface = 'desktop' | 'terminal' | 'file-editor';
 interface RemoteChatPageProps {
   initialSurface?: RemoteChatInitialSurface;
   initialSessionContext?: string | null;
+  embeddedPanel?: boolean;
+  onEmbeddedClose?: () => void;
 }
 
 export function RemoteChatPage({
   initialSurface,
   initialSessionContext = null,
+  embeddedPanel = false,
+  onEmbeddedClose,
 }: RemoteChatPageProps = {}) {
   const { t } = useTypedTranslation();
   const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
@@ -1684,8 +1688,8 @@ export function RemoteChatPage({
     const body = document.body;
     const previousHtmlBg = html.style.backgroundColor;
     const previousBodyBg = body.style.backgroundColor;
-    html.style.backgroundColor = '#020617';
-    body.style.backgroundColor = '#020617';
+    html.style.backgroundColor = '#fbfbfc';
+    body.style.backgroundColor = '#fbfbfc';
     return () => {
       html.style.backgroundColor = previousHtmlBg;
       body.style.backgroundColor = previousBodyBg;
@@ -4392,26 +4396,25 @@ export function RemoteChatPage({
       }
 
       try {
+        const runtimeApi = getRuntimeAPI();
         const launchAgentId = consumedLaunch.agentId?.trim() || agent?.id || agentId || null;
         if (!launchAgentId) {
           throw new Error('Agent ID is required for pending remote new-chat launch');
         }
-        const queueResult = await executeTool({
-          toolName: 'p1_chat',
-          args: {
-            action: 'queue_message',
-            session_id: normalizedSessionId,
-            message: consumedLaunch.message,
-            resume_inactive_session: true,
-            agent_id: launchAgentId,
-          },
-          x_aglit_ai_tool_reason: 'UI: Send pending remote new-chat launch message',
-          agentId: launchAgentId,
-          sessionId: normalizedSessionId,
-          workspaceId: consumedLaunch.workspaceId ?? undefined,
-        });
-        if (!queueResult.success) {
-          throw new Error(queueResult.error || 'Failed to queue pending launch message');
+        const sendResult = await runtimeApi.sendMessage(
+          consumedLaunch.message,
+          launchAgentId,
+          normalizedSessionId,
+          {
+            workspaceId: consumedLaunch.workspaceId ?? undefined,
+            attachments: consumedLaunch.attachments ?? undefined,
+          }
+        );
+        if (sendResult.success === false) {
+          throw new Error('Failed to send pending launch message');
+        }
+        if (sendResult.sessionId && sendResult.sessionId !== normalizedSessionId) {
+          notifyRemoteChatSessionChanged(sendResult.sessionId, launchAgentId);
         }
         if (shouldAppendOptimisticLaunchMessage && clientMessageId) {
           useSessionConversationStore
@@ -4449,6 +4452,7 @@ export function RemoteChatPage({
     appendConversationMessage,
     initialSessionSnapshot?.messages,
     isAuthenticated,
+    notifyRemoteChatSessionChanged,
     sessionIdParam,
   ]);
 
@@ -5450,7 +5454,7 @@ export function RemoteChatPage({
     !hasInitialSessionData &&
     !hasChatShellContent
   );
-  const suppressEmbeddedLoadingChrome = isMobileEmbed || detectMobileEmbed();
+  const suppressEmbeddedLoadingChrome = embeddedPanel || isMobileEmbed || detectMobileEmbed();
   const canUseEmbeddedInitialContent = Boolean(
     suppressEmbeddedLoadingChrome &&
     isAuthenticated &&
@@ -5566,19 +5570,19 @@ export function RemoteChatPage({
     const hasPendingChallenge = true;
     return (
       <div
-        className="safe-area-container flex min-h-screen w-full items-center justify-center bg-gradient-to-br from-slate-950 via-slate-900 to-black py-8 text-slate-100"
+        className="safe-area-container flex min-h-screen w-full items-center justify-center bg-[#fbfbfc] py-8 text-neutral-950"
         style={remoteWorkspaceSurfaceStyle}
       >
-        <div className="aglit-accent-card w-full max-w-md space-y-6 rounded-3xl border bg-slate-900/75 p-8 shadow-xl backdrop-blur-2xl">
+        <div className="aglit-accent-card w-full max-w-md space-y-6 rounded-3xl border border-neutral-200 bg-white/88 p-8 shadow-[0_24px_80px_-42px_rgba(15,23,42,0.38)] backdrop-blur-2xl">
           <div className="flex items-center gap-3">
             <span className="aglit-accent-chip flex h-11 w-11 items-center justify-center rounded-full">
               <ShieldCheck className="h-5 w-5" />
             </span>
             <div className="space-y-1">
-              <h1 className="text-xl font-semibold text-slate-50">
+              <h1 className="text-xl font-semibold text-neutral-950">
                 {t('webApp.setupInstructions.verifyDevice')}
               </h1>
-              <p className="text-xs text-slate-300/70">
+              <p className="text-xs text-neutral-500">
                 {hasPendingChallenge
                   ? t('webApp.setupInstructions.enterOneTimeCode')
                   : t('webApp.sidebar.finishVerification')}
@@ -5586,28 +5590,28 @@ export function RemoteChatPage({
             </div>
           </div>
 
-          <div className="space-y-3 rounded-2xl border border-slate-800/70 bg-slate-950/55 p-4">
-            <div className="flex items-center gap-2 text-slate-200">
+          <div className="space-y-3 rounded-2xl border border-neutral-200 bg-neutral-50/80 p-4">
+            <div className="flex items-center gap-2 text-neutral-800">
               <Monitor className="aglit-accent-icon h-4 w-4" />
-              <p className="text-xs font-semibold uppercase tracking-[0.15em] text-slate-400">
+              <p className="text-xs font-semibold uppercase tracking-[0.15em] text-neutral-500">
                 Anywhere Access setup
               </p>
             </div>
-            <ol className="space-y-2 text-sm text-slate-300">
+            <ol className="space-y-2 text-sm text-neutral-600">
               <li className="flex items-start gap-2">
-                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-slate-800 text-xs font-semibold text-slate-400">
+                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white text-xs font-semibold text-neutral-500 ring-1 ring-neutral-200">
                   1
                 </span>
                 <span>{t('webApp.setupInstructions.openDesktopApp')}</span>
               </li>
               <li className="flex items-start gap-2">
-                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-slate-800 text-xs font-semibold text-slate-400">
+                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white text-xs font-semibold text-neutral-500 ring-1 ring-neutral-200">
                   2
                 </span>
                 <span>{t('webApp.setupInstructions.goToSettings')}</span>
               </li>
               <li className="flex items-start gap-2">
-                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-slate-800 text-xs font-semibold text-slate-400">
+                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white text-xs font-semibold text-neutral-500 ring-1 ring-neutral-200">
                   3
                 </span>
                 <span>{t('webApp.setupInstructions.enableAnywhereAccess')}</span>
@@ -5628,13 +5632,13 @@ export function RemoteChatPage({
               resending={requestingNewCode}
               disabled={verifyingTwoFactor || !hasPendingChallenge}
               maxLength={TWO_FACTOR_CODE_LENGTH}
-              labelClassName="text-slate-300/70"
+              labelClassName="text-neutral-500"
               resendClassName="aglit-accent-link"
-              inputClassName="aglit-accent-input bg-slate-950/80 text-slate-50"
+              inputClassName="aglit-accent-input bg-white text-neutral-950"
             />
 
             <div className="space-y-2">
-              <label className="text-xs font-semibold uppercase tracking-[0.15em] text-slate-300/70">
+              <label className="text-xs font-semibold uppercase tracking-[0.15em] text-neutral-500">
                 {t('security.twoFactor.deviceName')}
               </label>
               <input
@@ -5643,9 +5647,9 @@ export function RemoteChatPage({
                 value={twoFactorDeviceLabel}
                 onChange={event => handleTwoFactorDeviceLabelChange(event.target.value)}
                 disabled={verifyingTwoFactor || !hasPendingChallenge}
-                className="aglit-accent-input w-full rounded-2xl border bg-slate-950/60 px-4 py-2.5 text-sm text-slate-100 shadow-inner focus:outline-none disabled:opacity-60"
+                className="aglit-accent-input w-full rounded-2xl border bg-white px-4 py-2.5 text-sm text-neutral-950 shadow-inner focus:outline-none disabled:opacity-60"
               />
-              <p className="text-[11px] text-slate-300/60">
+              <p className="text-[11px] text-neutral-500">
                 {t('security.twoFactor.deviceNameHelp')}
               </p>
             </div>
@@ -5678,7 +5682,7 @@ export function RemoteChatPage({
             </button>
           </form>
 
-          <p className="text-[11px] text-slate-300/60">{t('security.twoFactor.needCode')}</p>
+          <p className="text-[11px] text-neutral-500">{t('security.twoFactor.needCode')}</p>
         </div>
       </div>
     );
@@ -5698,15 +5702,15 @@ export function RemoteChatPage({
   ) {
     return (
       <div
-        className="safe-area-container min-h-screen w-full flex items-center justify-center bg-slate-950"
+        className="safe-area-container min-h-screen w-full flex items-center justify-center bg-[#fbfbfc]"
         style={remoteWorkspaceSurfaceStyle}
       >
         <div className="text-center space-y-4 max-w-md mx-auto px-4">
           <div className="w-12 h-12 mx-auto bg-red-900/20 rounded-full flex items-center justify-center">
             <span className="text-2xl">⚠️</span>
           </div>
-          <h1 className="text-xl font-semibold text-neutral-100">{t('common.error.loadFailed')}</h1>
-          <p className="text-sm text-neutral-400">{error || t('common.error.notFound')}</p>
+          <h1 className="text-xl font-semibold text-neutral-950">{t('common.error.loadFailed')}</h1>
+          <p className="text-sm text-neutral-600">{error || t('common.error.notFound')}</p>
           <div className="pt-2">
             <button
               type="button"
@@ -5729,7 +5733,7 @@ export function RemoteChatPage({
                 }
                 window.location.assign('/');
               }}
-              className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-600/60 bg-slate-800 px-12 py-3 min-w-[160px] text-lg font-semibold text-slate-100 shadow-sm transition hover:border-slate-500 hover:bg-slate-700"
+              className="inline-flex items-center justify-center gap-2 rounded-lg border border-neutral-200 bg-neutral-950 px-12 py-3 min-w-[160px] text-lg font-semibold text-white shadow-sm transition hover:bg-neutral-800"
             >
               {t('common.action.back')}
             </button>
@@ -5739,8 +5743,9 @@ export function RemoteChatPage({
     );
   }
 
-  const rootContainerClassName =
-    'flex h-full min-h-0 max-h-full w-full flex-col overflow-hidden bg-slate-950';
+  const rootContainerClassName = embeddedPanel
+    ? 'aglit-new-chat-embedded-panel flex h-full min-h-0 max-h-full w-full flex-col overflow-hidden bg-transparent'
+    : 'flex h-full min-h-0 max-h-full w-full flex-col overflow-hidden bg-[#fbfbfc]';
   const isRemoteWorkspaceStreamSurface =
     remoteRouteView === 'computer' || remoteRouteView === 'terminal';
   const remoteChatDialogAgentKey = resolvedAgentId ?? agentId ?? 'unknown-agent';
@@ -5753,11 +5758,8 @@ export function RemoteChatPage({
   return (
     <div className={rootContainerClassName} style={remoteWorkspaceSurfaceStyle}>
       {showInitialAuthOverlay ? (
-        <div className="fixed inset-0 z-[100003] flex items-center justify-center bg-slate-950">
-          <div className="flex flex-col items-center gap-3 text-slate-200">
-            <Loader2 className="h-8 w-8 animate-spin text-blue-400" />
-            <p className="text-sm">Checking workspace access…</p>
-          </div>
+        <div className="fixed inset-0 z-[100003] flex items-center justify-center bg-[#fbfbfc]">
+          <div className="aglit-remote-loading-mark" aria-label="Checking workspace access" />
         </div>
       ) : null}
       <CompanyEmailLoginDialog
@@ -5774,10 +5776,10 @@ export function RemoteChatPage({
           <div className="flex flex-1" aria-hidden="true" />
         ) : (
           <div className="flex flex-1 items-center justify-center">
-            <div className="flex flex-col items-center gap-3">
-              <Loader2 className="h-8 w-8 animate-spin text-blue-400" />
-              <p className="text-sm text-slate-400">{t('webApp.loadingConversations')}</p>
-            </div>
+            <div
+              className="aglit-remote-loading-mark"
+              aria-label={t('webApp.loadingConversations')}
+            />
           </div>
         )
       ) : hasMainContent ? (
@@ -5786,7 +5788,7 @@ export function RemoteChatPage({
             key={remoteChatDialogKey}
             isOpen={true}
             onClose={() => {
-              // Remote chat is a dedicated page; closing is a no-op.
+              onEmbeddedClose?.();
             }}
             agentId={resolvedAgentId ?? ''}
             sessionId={sessionIdParam ?? null}
@@ -5811,7 +5813,12 @@ export function RemoteChatPage({
             agentConfigOverride={agent}
             useOverlayChrome={false}
             useCardChrome={false}
-            containerClassName="flex flex-1 min-h-0 max-h-full bg-transparent"
+            containerClassName={
+              embeddedPanel
+                ? 'aglit-new-chat-embedded-chat flex flex-1 min-h-0 max-h-full bg-transparent'
+                : 'flex flex-1 min-h-0 max-h-full bg-transparent'
+            }
+            hideHeader={embeddedPanel}
             layout="public"
             initialRemoteSurface={
               initialSurface === 'desktop'
@@ -5824,8 +5831,8 @@ export function RemoteChatPage({
             }
             allowAgentNavigation={false}
             headerVariant="publicChat"
-            suppressHeaderBorder={isMobileEmbed}
-            onBack={isMobileEmbed ? handleMobileBack : undefined}
+            suppressHeaderBorder={embeddedPanel || isMobileEmbed}
+            onBack={embeddedPanel ? onEmbeddedClose : isMobileEmbed ? handleMobileBack : undefined}
             sessionContext={sessionContextParam}
             examplePhraseTagFilter={sessionExampleFilterParam}
             sessionApiConfig={sessionApiConfig}
@@ -5841,14 +5848,14 @@ export function RemoteChatPage({
           <div className="flex flex-1" aria-hidden="true" />
         ) : (
           <div className="flex flex-1 items-center justify-center">
-            <div className="flex flex-col items-center gap-3 text-center">
-              <Loader2 className="h-8 w-8 animate-spin text-blue-400" />
-              <p className="text-sm text-slate-300">
-                {isInitializing || !isAuthenticated
+            <div
+              className="aglit-remote-loading-mark"
+              aria-label={
+                isInitializing || !isAuthenticated
                   ? t('common.status.loading')
-                  : t('webApp.loadingConversations')}
-              </p>
-            </div>
+                  : t('webApp.loadingConversations')
+              }
+            />
           </div>
         )
       ) : null}

@@ -127,6 +127,10 @@ export interface LiveStreamWindowBaseProps {
   allowOpenChatButton?: boolean;
   /** Optional chat action callback for remote surface pages */
   onOpenChat?: () => void;
+  /** Optional custom fullscreen toggle for embedded surfaces that cannot use native browser fullscreen */
+  onToggleFullscreen?: () => void;
+  /** Whether the parent surface currently presents this stream fullscreen */
+  isFullscreenOverride?: boolean;
 }
 
 // ============================================================================

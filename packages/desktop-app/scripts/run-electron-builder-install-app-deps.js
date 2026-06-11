@@ -22,6 +22,11 @@ function resolveElectronBuilderCli() {
 
 const env = { ...process.env };
 
+if (env.AGLIT_SKIP_ELECTRON_BUILDER_INSTALL_APP_DEPS === '1') {
+  console.log('[install-app-deps] Skipping electron-builder install-app-deps.');
+  process.exit(0);
+}
+
 function resolvePnpmCmd() {
   const candidates = [];
   if (env.PNPM_HOME) {

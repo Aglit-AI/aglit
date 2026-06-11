@@ -1502,8 +1502,13 @@ const resolveDesktopCaptureSourceForStream = async (params: {
   if (process.platform === 'darwin') {
     const screenRecordingStatus = PermissionManager.getScreenRecordingStatus(systemPreferences);
     if (screenRecordingStatus !== 'granted') {
-      throw new Error(
-        `macOS screen recording permission is ${screenRecordingStatus}; grant Screen & System Audio Recording access to Aglit AI before starting a desktop stream.`
+      console.warn(
+        '[DesktopCapture] Electron screen recording preflight is non-granted; continuing to source lookup',
+        {
+          status: screenRecordingStatus,
+          reason:
+            'Managed macOS images may have valid ScreenCaptureKit/TCC grants while Electron reports a stale media access status.',
+        }
       );
     }
   }
@@ -5196,58 +5201,73 @@ const registerAppLevelIpcHandlers = () => {
 
   // Handler for renderer host to signal it has started for a webrtcSessionId (used by connect handler to await and avoid race).
   if (!(globalThis as any).pendingWebrtcHostReady) {
-    (globalThis as any).pendingWebrtcHostReady = new Map<string, { resolve: (success: boolean) => void; timer: NodeJS.Timeout }>();
+    (globalThis as any).pendingWebrtcHostReady = new Map<
+      string,
+      { resolve: (success: boolean) => void; timer: NodeJS.Timeout }
+    >();
   }
   ipcMain.removeHandler('remote-desktop:webrtc-host-ready');
-  ipcMain.handle('remote-desktop:webrtc-host-ready', async (_event: IpcMainInvokeEvent, payload?: { webrtcSessionId?: string; success?: boolean }) => {
-    const webrtcSessionId = typeof payload?.webrtcSessionId === 'string' ? payload.webrtcSessionId.trim() : '';
-    const success = payload?.success !== false;
-    if (webrtcSessionId) {
-      const pendingMap = (globalThis as any).pendingWebrtcHostReady;
-      const p = pendingMap?.get(webrtcSessionId);
-      if (p) {
-        clearTimeout(p.timer);
-        pendingMap.delete(webrtcSessionId);
-        p.resolve(success);
+  ipcMain.handle(
+    'remote-desktop:webrtc-host-ready',
+    async (
+      _event: IpcMainInvokeEvent,
+      payload?: { webrtcSessionId?: string; success?: boolean }
+    ) => {
+      const webrtcSessionId =
+        typeof payload?.webrtcSessionId === 'string' ? payload.webrtcSessionId.trim() : '';
+      const success = payload?.success !== false;
+      if (webrtcSessionId) {
+        const pendingMap = (globalThis as any).pendingWebrtcHostReady;
+        const p = pendingMap?.get(webrtcSessionId);
+        if (p) {
+          clearTimeout(p.timer);
+          pendingMap.delete(webrtcSessionId);
+          p.resolve(success);
+        }
       }
-    }
-    // For supervised generations (managed deploys), mark desktopCaptureReady on the supervisor
-    // as soon as the first desktop/app webrtc host succeeds without error. This implements the
-    // "or when a desktop webrtc host succeeds" path so that live rdw-* pins can migrate to the
-    // new gen and old gens can be reaped safely only after the new one has proven capture works.
-    // Complements explicit /report-desktop-ready calls and makes graceful deploys robust.
-    if (success && webrtcSessionId && process.env.AGLIT_DEPLOY_GENERATION_ID && process.env.AGLIT_RUNTIME_SUPERVISOR_PORT) {
-      const already = (globalThis as any).__aglitDesktopCaptureReadyReported;
-      if (!already) {
-        (globalThis as any).__aglitDesktopCaptureReadyReported = true;
-        const genId = process.env.AGLIT_DEPLOY_GENERATION_ID;
-        const supHost = process.env.AGLIT_RUNTIME_SUPERVISOR_HOST || '127.0.0.1';
-        const supPort = process.env.AGLIT_RUNTIME_SUPERVISOR_PORT;
-        const url = `http://${supHost}:${supPort}/__aglit/deploy/report-desktop-ready`;
-        const body = JSON.stringify({ generationId: genId });
-        try {
-          if (typeof fetch === 'function') {
-            void fetch(url, {
-              method: 'POST',
-              headers: { 'content-type': 'application/json' },
-              body,
-            }).catch(() => {});
-          } else {
-            const httpMod = require('http');
-            const req = httpMod.request(
-              url,
-              { method: 'POST', headers: { 'content-type': 'application/json' } },
-              () => {}
-            );
-            req.on('error', () => {});
-            req.write(body);
-            req.end();
-          }
-        } catch {}
+      // For supervised generations (managed deploys), mark desktopCaptureReady on the supervisor
+      // as soon as the first desktop/app webrtc host succeeds without error. This implements the
+      // "or when a desktop webrtc host succeeds" path so that live rdw-* pins can migrate to the
+      // new gen and old gens can be reaped safely only after the new one has proven capture works.
+      // Complements explicit /report-desktop-ready calls and makes graceful deploys robust.
+      if (
+        success &&
+        webrtcSessionId &&
+        process.env.AGLIT_DEPLOY_GENERATION_ID &&
+        process.env.AGLIT_RUNTIME_SUPERVISOR_PORT
+      ) {
+        const already = (globalThis as any).__aglitDesktopCaptureReadyReported;
+        if (!already) {
+          (globalThis as any).__aglitDesktopCaptureReadyReported = true;
+          const genId = process.env.AGLIT_DEPLOY_GENERATION_ID;
+          const supHost = process.env.AGLIT_RUNTIME_SUPERVISOR_HOST || '127.0.0.1';
+          const supPort = process.env.AGLIT_RUNTIME_SUPERVISOR_PORT;
+          const url = `http://${supHost}:${supPort}/__aglit/deploy/report-desktop-ready`;
+          const body = JSON.stringify({ generationId: genId });
+          try {
+            if (typeof fetch === 'function') {
+              void fetch(url, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body,
+              }).catch(() => {});
+            } else {
+              const httpMod = require('http');
+              const req = httpMod.request(
+                url,
+                { method: 'POST', headers: { 'content-type': 'application/json' } },
+                () => {}
+              );
+              req.on('error', () => {});
+              req.write(body);
+              req.end();
+            }
+          } catch {}
+        }
       }
+      return { success: true };
     }
-    return { success: true };
-  });
+  );
 
   ipcMain.removeHandler('remote-desktop:webrtc-capture-frame');
   ipcMain.handle(

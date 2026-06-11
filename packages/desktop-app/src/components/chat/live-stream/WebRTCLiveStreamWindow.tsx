@@ -12,9 +12,9 @@ import {
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { getRemoteRuntime } from '../../../config/remote-runtime';
 import { p1_browserTools, p1_desktopTools } from '../../../generated/tool-client';
+import { useAttachmentStore } from '../../../stores/attachmentStore';
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
-import { useAttachmentStore } from '../../../stores/attachmentStore';
 import {
   AppControlPickerDialog,
   type AppControlTarget,
@@ -47,10 +47,7 @@ import {
   isLowLevelInteractionAnnotation,
   isScopedRemoteChat,
 } from './webRtcLiveStreamShared';
-import {
-  claimWebRtcViewerForStream,
-  releaseWebRtcViewerForStream,
-} from './webRtcLiveStreamState';
+import { claimWebRtcViewerForStream, releaseWebRtcViewerForStream } from './webRtcLiveStreamState';
 
 const buildActionFrameMap = (
   visualFrames: ReturnType<typeof getVisualFrames>,
@@ -156,6 +153,8 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     onOpenStream,
     allowOpenChatButton = false,
     onOpenChat,
+    onToggleFullscreen,
+    isFullscreenOverride,
     workspaceId,
     deviceId,
     attachmentSessionId,
@@ -455,35 +454,38 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
 
   const setPendingAttachment = useAttachmentStore(state => state.setPendingAttachment);
 
-  const handleDropFilesForStream = useCallback((files: File[], clientX: number, clientY: number) => {
-    const normalizedAttachmentSessionId =
-      typeof attachmentSessionId === 'string' && attachmentSessionId.trim().length > 0
-        ? attachmentSessionId.trim()
-        : null;
+  const handleDropFilesForStream = useCallback(
+    (files: File[], clientX: number, clientY: number) => {
+      const normalizedAttachmentSessionId =
+        typeof attachmentSessionId === 'string' && attachmentSessionId.trim().length > 0
+          ? attachmentSessionId.trim()
+          : null;
 
-    if (normalizedAttachmentSessionId && files.length > 0) {
-      const f = files[0];
-      if (f) {
-        const previewUrl = URL.createObjectURL(f);
-        const pending: any = {
-          file: f,
-          previewUrl,
-          name: f.name,
-          mimeType: f.type || 'application/octet-stream',
-          size: f.size || 0,
-          source: 'webrtc-live-stream-drop',
-          windowName: (event as any)?.title || (event as any)?.appName || undefined,
-        };
-        setPendingAttachment(normalizedAttachmentSessionId, pending);
+      if (normalizedAttachmentSessionId && files.length > 0) {
+        const f = files[0];
+        if (f) {
+          const previewUrl = URL.createObjectURL(f);
+          const pending: any = {
+            file: f,
+            previewUrl,
+            name: f.name,
+            mimeType: f.type || 'application/octet-stream',
+            size: f.size || 0,
+            source: 'webrtc-live-stream-drop',
+            windowName: (event as any)?.title || (event as any)?.appName || undefined,
+          };
+          setPendingAttachment(normalizedAttachmentSessionId, pending);
+        }
       }
-    }
 
-    // Deliver the file(s) to the remote device too, so drops both attach to chat
-    // and land in ~/Desktop/Aglit-Transfers on the guest as focused app input.
-    if (handleFileDrop) {
-      void handleFileDrop(files, clientX, clientY);
-    }
-  }, [attachmentSessionId, event, handleFileDrop, setPendingAttachment]);
+      // Deliver the file(s) to the remote device too, so drops both attach to chat
+      // and land in ~/Desktop/Aglit-Transfers on the guest as focused app input.
+      if (handleFileDrop) {
+        void handleFileDrop(files, clientX, clientY);
+      }
+    },
+    [attachmentSessionId, event, handleFileDrop, setPendingAttachment]
+  );
 
   const formatTimestamp = useCallback((ts: number) => {
     const date = new Date(ts);
@@ -874,7 +876,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         interactionBlocked={interactionBlocked || appControlPickerOpen}
         streamType={streamType}
         interactiveContainerRef={interactiveContainerRef}
-        localCursorOverlay={localCursorOverlay}
+        localCursorOverlay={streamType === 'desktop' ? undefined : localCursorOverlay}
         onClick={isRtcInteractive && !appControlPickerOpen ? handleClick : undefined}
         onMouseDown={isRtcInteractive && !appControlPickerOpen ? handleMouseDown : undefined}
         onMouseMove={isRtcInteractive && !appControlPickerOpen ? handleMouseMove : undefined}
@@ -893,7 +895,9 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         onTouchEnd={isRtcInteractive && !appControlPickerOpen ? handleTouchEnd : undefined}
         onTouchCancel={isRtcInteractive && !appControlPickerOpen ? handleTouchCancel : undefined}
         onKeyDown={isRtcInteractive && !appControlPickerOpen ? handleKeyDown : undefined}
-        onDropFiles={isRtcInteractive && !appControlPickerOpen ? handleDropFilesForStream : undefined}
+        onDropFiles={
+          isRtcInteractive && !appControlPickerOpen ? handleDropFilesForStream : undefined
+        }
         attachmentSessionId={attachmentSessionId}
         webRtcConnected={webRtcConnected}
         webRtcRemoteStream={webRtcRemoteStream}
@@ -915,6 +919,8 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         formatTimestamp={formatTimestamp}
         footerText={footerText}
         showFooter={showFooter}
+        onToggleFullscreen={onToggleFullscreen}
+        isFullscreenOverride={isFullscreenOverride}
       />
       <AppControlPickerDialog
         agentId={agentId}

@@ -169,7 +169,7 @@ export function VoiceWaveButton({
       return 'bg-slate-700 focus:ring-slate-500';
     }
     if (hasLabel) {
-      return 'aglit-accent-primary-button ring-2 ring-offset-2 ring-offset-slate-950 animate-pulse-glow focus:ring-sky-400';
+      return 'border border-white/10 bg-[linear-gradient(135deg,#0b0b0d_0%,#242429_52%,#050506_100%)] text-white shadow-[0_14px_30px_-18px_rgba(0,0,0,0.88),inset_0_1px_0_rgba(255,255,255,0.16)] hover:from-neutral-900 hover:to-black focus:ring-neutral-800';
     }
     // Idle state
     return 'bg-slate-800/80 hover:bg-slate-700 border border-slate-600/60 focus:ring-slate-500';

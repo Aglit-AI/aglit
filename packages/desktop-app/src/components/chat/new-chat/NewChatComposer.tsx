@@ -1,14 +1,15 @@
+import { useToast } from '@/hooks/useToast';
 import { useAttachmentStore } from '@/stores/attachmentStore';
 
 import React from 'react';
 import { flushSync } from 'react-dom';
 
 import type { HomePersonalizationTheme } from '@aglit-ai/types';
-import { Send } from 'lucide-react';
+import { Send, Sparkles } from 'lucide-react';
 
 import { PastedContentInput } from '../PastedContentInput';
 import { ChatAttachmentControls } from '../shared/ChatAttachmentControls';
-import { formatFileSize } from '../shared/chatInputAttachmentUtils';
+import { buildAttachmentFromFile, formatFileSize } from '../shared/chatInputAttachmentUtils';
 import { VoiceWaveButton } from '../voice/VoiceWaveButton';
 import { NewChatAttachmentChip } from './NewChatAttachmentChip';
 
@@ -44,12 +45,14 @@ export const NewChatComposer = React.memo(function NewChatComposer({
   theme,
 }: NewChatComposerProps) {
   const inputRef = React.useRef<HTMLDivElement | null>(null);
+  const { error: showError } = useToast();
   const isDev = typeof process !== 'undefined' ? process.env.NODE_ENV !== 'production' : false;
   const [liveDraftValue, setLiveDraftValue] = React.useState(draft);
   const pendingAttachment = useAttachmentStore(
     state => state.attachments[attachmentSessionId] ?? null
   );
   const clearPendingAttachment = useAttachmentStore(state => state.clearPendingAttachment);
+  const setPendingAttachment = useAttachmentStore(state => state.setPendingAttachment);
   const effectiveDraft = liveDraftValue.length > 0 ? liveDraftValue : draft;
   const hasTextDraft = effectiveDraft.trim().length > 0;
   const canSendNow = canSend || effectiveDraft.trim().length > 0 || Boolean(pendingAttachment);
@@ -186,12 +189,12 @@ export const NewChatComposer = React.memo(function NewChatComposer({
   const containerClassName = React.useMemo(() => {
     switch (theme?.accentPreset) {
       case 'ocean-mint':
-        return 'border-white/80 bg-white/86 focus-within:border-teal-200 focus-within:ring-teal-300/25';
+        return 'border-neutral-300 bg-white focus-within:border-teal-300 focus-within:ring-teal-300/25';
       case 'sunrise':
-        return 'border-white/80 bg-white/86 focus-within:border-orange-200 focus-within:ring-orange-300/25';
+        return 'border-neutral-300 bg-white focus-within:border-orange-300 focus-within:ring-orange-300/25';
       case 'blue-sky':
       default:
-        return 'border-white/80 bg-white/88 focus-within:border-neutral-200 focus-within:ring-neutral-900/10';
+        return 'border-neutral-300 bg-white focus-within:border-neutral-500 focus-within:ring-neutral-900/10';
     }
   }, [theme?.accentPreset]);
 
@@ -200,7 +203,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       return undefined;
     }
     return {
-      ...(theme.composerBackground ? { background: theme.composerBackground } : {}),
+      background: '#ffffff',
       ...(theme.composerBorderColor
         ? { borderColor: theme.composerBorderColor }
         : theme.borderColor
@@ -221,6 +224,24 @@ export const NewChatComposer = React.memo(function NewChatComposer({
     };
   }, [theme]);
 
+  const handlePasteFiles = React.useCallback(
+    (files: File[]) => {
+      const imageFile = files.find(file => file.type.toLowerCase().startsWith('image/'));
+      if (!imageFile) {
+        return false;
+      }
+      const result = buildAttachmentFromFile(imageFile);
+      if ('error' in result) {
+        showError(result.error ?? 'Attachment error');
+        clearPendingAttachment(attachmentSessionId);
+        return true;
+      }
+      setPendingAttachment(attachmentSessionId, result.attachment);
+      return true;
+    },
+    [attachmentSessionId, clearPendingAttachment, setPendingAttachment, showError]
+  );
+
   const sendButtonStyle = React.useMemo<React.CSSProperties | undefined>(() => {
     if (!theme) {
       return undefined;
@@ -237,7 +258,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
 
   return (
     <div
-      className={`relative min-h-[76px] rounded-[26px] border px-3 py-3 shadow-[0_20px_60px_-36px_rgba(15,23,42,0.48),inset_0_1px_0_rgba(255,255,255,0.95)] backdrop-blur-[22px] transition-colors focus-within:ring-2 ${containerClassName}`}
+      className={`relative min-h-[76px] rounded-[26px] border px-3 py-3 shadow-[0_22px_62px_-34px_rgba(15,23,42,0.5),0_0_0_1px_rgba(255,255,255,0.82),inset_0_1px_0_rgba(255,255,255,0.95)] transition-colors focus-within:ring-2 ${containerClassName}`}
       style={containerStyle}
     >
       {attachedInput ? (
@@ -254,6 +275,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       <PastedContentInput
         value={effectiveDraft}
         onChange={handleDraftChange}
+        onPasteFiles={handlePasteFiles}
         inputRef={inputRef}
         onKeyDown={event => {
           if (event.key === 'Enter' && !event.shiftKey) {
@@ -267,26 +289,26 @@ export const NewChatComposer = React.memo(function NewChatComposer({
             : `Message ${agentDisplayName}`
         }
         placeholderMaxLines={2}
-        className="min-h-[48px] w-full resize-none bg-transparent px-14 py-3 pr-[11.5rem] text-[15px] leading-6 text-neutral-950 outline-none transition-colors placeholder:text-neutral-400"
+        className="min-h-[48px] w-full resize-none bg-transparent px-14 py-3 pr-[11.5rem] text-[15px] leading-6 text-neutral-950 outline-none transition-colors placeholder:text-neutral-500"
         style={inputStyle}
       />
 
       <div className="absolute bottom-1/2 left-4 flex translate-y-1/2 items-center">
-        <span className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-neutral-100 text-neutral-950">
-          *
+        <span className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-[#eef5fb] text-[#0f3554]">
+          <Sparkles size={15} aria-hidden="true" />
         </span>
       </div>
 
       <div className="absolute bottom-1/2 right-4 flex translate-y-1/2 items-center gap-2">
         <div className="flex items-center gap-1.5">
-            <ChatAttachmentControls
-              sessionId={attachmentSessionId}
-              isInlineLayout={false}
-              isSending={launchingText || launchingVoice || initializingSession}
-              isStreaming={false}
-              showAttachmentSummary={false}
-              onSelectSketchClick={onOpenSketch}
-            />
+          <ChatAttachmentControls
+            sessionId={attachmentSessionId}
+            isInlineLayout={false}
+            isSending={launchingText || launchingVoice || initializingSession}
+            isStreaming={false}
+            showAttachmentSummary={false}
+            onSelectSketchClick={onOpenSketch}
+          />
         </div>
 
         {shouldShowSpeakAction ? (
@@ -317,8 +339,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
                     boxShadow:
                       '0 18px 32px -18px rgba(0,0,0,0.82), inset 0 1px 0 rgba(255,255,255,0.18)',
                     borderColor: 'rgba(0,0,0,0.08)',
-                    ['--tw-ring-color' as any]:
-                      'rgba(0,0,0,0.12)',
+                    ['--tw-ring-color' as any]: 'rgba(0,0,0,0.12)',
                   }) ?? {}),
             }}
             aria-label="Send message"

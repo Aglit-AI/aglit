@@ -742,6 +742,28 @@ export const useWebRtcLiveStreamViewer = ({
       webRtcInputVolatileChannelRef.current = volatileInputChannel;
 
       let hasRemoteVideoTrack = false;
+      let offerSubmitted = false;
+      const pendingViewerIceCandidates: RTCIceCandidateInit[] = [];
+
+      const submitViewerIceCandidate = (candidate: RTCIceCandidateInit): void => {
+        void getRuntimeAPI()
+          .requestEndpoint(RuntimeApiEndpoint.ADD_REMOTE_DESKTOP_WEB_RTC_ICE_CANDIDATE, {
+            input: {
+              sessionId: resolvedWebRtcChatSessionId,
+              webrtcSessionId,
+              agentId: resolvedWebRtcAgentId,
+              from: 'viewer',
+              candidate,
+            },
+            query: signalingQuery,
+          })
+          .catch(error => {
+            if (!isCurrentWebRtcInstance(instanceToken, peer)) {
+              return;
+            }
+            console.warn('[WebRTCLiveStreamWindow] Failed to submit viewer ICE candidate:', error);
+          });
+      };
 
       const hasOpenInputChannel = (): boolean =>
         webRtcInputReliableChannelRef.current?.readyState === 'open' ||
@@ -1119,23 +1141,12 @@ export const useWebRtcLiveStreamViewer = ({
           viewerCandidateCount,
           candidate: summarizeWebRtcIceCandidate(event.candidate),
         });
-        void getRuntimeAPI()
-          .requestEndpoint(RuntimeApiEndpoint.ADD_REMOTE_DESKTOP_WEB_RTC_ICE_CANDIDATE, {
-            input: {
-              sessionId: resolvedWebRtcChatSessionId,
-              webrtcSessionId: webRtcSessionIdRef.current,
-              agentId: resolvedWebRtcAgentId,
-              from: 'viewer',
-              candidate: event.candidate.toJSON(),
-            },
-            query: signalingQuery,
-          })
-          .catch(error => {
-            if (!isCurrentWebRtcInstance(instanceToken, peer)) {
-              return;
-            }
-            console.warn('[WebRTCLiveStreamWindow] Failed to submit viewer ICE candidate:', error);
-          });
+        const candidate = event.candidate.toJSON();
+        if (!offerSubmitted) {
+          pendingViewerIceCandidates.push(candidate);
+          return;
+        }
+        submitViewerIceCandidate(candidate);
       };
 
       const offer = await peer.createOffer();
@@ -1212,6 +1223,8 @@ export const useWebRtcLiveStreamViewer = ({
         WEBRTC_SIGNALING_REQUEST_TIMEOUT_MS
       );
       recordViewerDebugStep('after-offer-submit', { webrtcSessionId });
+      offerSubmitted = true;
+      pendingViewerIceCandidates.splice(0).forEach(submitViewerIceCandidate);
       if (!isUsablePeerConnection(peer)) {
         clearStaleStartupLock();
         return;

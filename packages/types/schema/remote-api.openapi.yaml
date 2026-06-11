@@ -1819,6 +1819,18 @@ paths:
             type: string
             format: uuid
             description: Chat session identifier
+        - name: deviceId
+          in: query
+          required: false
+          schema:
+            type: string
+            description: Remote device identifier for scoped public access
+        - name: workspaceId
+          in: query
+          required: false
+          schema:
+            type: string
+            description: Workspace identifier for scoped public access
       requestBody:
         required: true
         content:

@@ -11,7 +11,7 @@ import {
   type TranslationKey,
   isBrowserHostedAppHostname,
 } from '@aglit-ai/types';
-import { Copy, Eye, Loader2 } from 'lucide-react';
+import { Copy, Eye } from 'lucide-react';
 
 import type { ScreenOverlayState } from '../shared/screen-overlay';
 // Load debug tools
@@ -299,7 +299,7 @@ function RemoteScopedApp() {
 
   if (isNoRemoteWorkspacesError) {
     return (
-      <div className="safe-area-container relative flex h-screen min-h-screen w-full flex-col bg-slate-950">
+      <div className="safe-area-container relative flex h-screen min-h-screen w-full flex-col bg-[#fbfbfc]">
         <AppShell remoteScoped={true} />
       </div>
     );
@@ -307,12 +307,12 @@ function RemoteScopedApp() {
 
   if (shouldRenderShellWithErrorDialog) {
     return (
-      <div className="safe-area-container relative flex h-screen min-h-screen w-full flex-col bg-slate-950">
+      <div className="safe-area-container relative flex h-screen min-h-screen w-full flex-col bg-[#fbfbfc]">
         <AppShell remoteScoped={true} />
-        <div className="pointer-events-none fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/78 p-4 backdrop-blur-[6px]">
-          <div className="pointer-events-auto max-w-md rounded-xl border border-slate-700/70 bg-slate-900/80 p-6 text-slate-100 shadow-2xl">
+        <div className="pointer-events-none fixed inset-0 z-[70] flex items-center justify-center bg-white/78 p-4 backdrop-blur-[6px]">
+          <div className="pointer-events-auto max-w-md rounded-xl border border-neutral-200 bg-white/88 p-6 text-neutral-950 shadow-2xl">
             <h2 className="text-lg font-semibold">Anywhere Access</h2>
-            <p className="mt-2 text-sm text-slate-300">{remote.error}</p>
+            <p className="mt-2 text-sm text-neutral-600">{remote.error}</p>
           </div>
         </div>
       </div>
@@ -321,7 +321,7 @@ function RemoteScopedApp() {
 
   if (remote.status === 'error') {
     return (
-      <div className="safe-area-container flex min-h-screen w-full items-center justify-center bg-slate-950 px-6 text-slate-100">
+      <div className="safe-area-container flex min-h-screen w-full items-center justify-center bg-[#fbfbfc] px-6 text-neutral-950">
         {remote.shouldShowMobileAppHint ? (
           <RemoteMobileAppDownloadHint
             bestExperienceLabel={t('home.anywhereAccess.bestExperience')}
@@ -331,9 +331,9 @@ function RemoteScopedApp() {
             onDownloadClick={remote.onDownloadClick}
           />
         ) : null}
-        <div className="max-w-md rounded-xl border border-slate-700/70 bg-slate-900/80 p-6">
+        <div className="max-w-md rounded-xl border border-neutral-200 bg-white/88 p-6 shadow-[0_24px_80px_-42px_rgba(15,23,42,0.38)]">
           <h2 className="text-lg font-semibold">Error</h2>
-          <p className="mt-2 text-sm text-slate-300">{remote.error}</p>
+          <p className="mt-2 text-sm text-neutral-600">{remote.error}</p>
         </div>
       </div>
     );
@@ -341,7 +341,7 @@ function RemoteScopedApp() {
 
   if (remote.status !== 'authenticated') {
     return (
-      <div className="safe-area-container relative flex h-screen min-h-screen w-full flex-col bg-slate-950">
+      <div className="safe-area-container relative flex h-screen min-h-screen w-full flex-col bg-[#fbfbfc]">
         {remote.shouldShowMobileAppHint && !remote.showLoginDialog ? (
           <RemoteMobileAppDownloadHint
             bestExperienceLabel={t('home.anywhereAccess.bestExperience')}
@@ -352,7 +352,7 @@ function RemoteScopedApp() {
           />
         ) : null}
         {remote.showLoginDialog ? (
-          <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/78 p-4 backdrop-blur-[6px]">
+          <div className="fixed inset-0 z-[60] flex items-center justify-center bg-white/78 p-4 backdrop-blur-[6px]">
             <CompanyEmailLoginDialog
               isOpen={remote.showLoginDialog}
               onSuccess={remote.onLoginSuccess}
@@ -361,10 +361,7 @@ function RemoteScopedApp() {
         ) : null}
         {!remote.showLoginDialog && !remote.shouldShowMobileAppHint ? (
           <div className="flex flex-1 items-center justify-center">
-            <div className="flex flex-col items-center gap-3 text-slate-300">
-              <Loader2 className="h-7 w-7 animate-spin text-blue-400" />
-              <p className="text-sm">Loading...</p>
-            </div>
+            <div className="aglit-remote-loading-mark" aria-label="Loading Aglit" />
           </div>
         ) : null}
       </div>
@@ -373,7 +370,7 @@ function RemoteScopedApp() {
 
   if (shouldRenderShellForUnavailableDevice) {
     return (
-      <div className="safe-area-container relative flex h-screen min-h-screen w-full flex-col bg-slate-950">
+      <div className="safe-area-container relative flex h-screen min-h-screen w-full flex-col bg-[#fbfbfc]">
         <AppShell remoteScoped={true} />
         {remote.error ? (
           <div className="pointer-events-none fixed inset-x-0 top-0 z-[70] flex justify-center p-4">
@@ -1352,7 +1349,7 @@ function AppShell({
       }
 
       if (view === 'chat') {
-        setCurrentView('chat');
+        setCurrentView(remoteScoped ? 'new-chat' : 'chat');
         const query = typeof data.searchQuery === 'string' ? data.searchQuery.trim() : '';
         if (query) {
           window.dispatchEvent(
@@ -3003,8 +3000,8 @@ function AppShell({
                     isMockChatSurface
                       ? 'border-0 bg-transparent shadow-none backdrop-blur-none'
                       : isMobileEmbeddedRemote
-                      ? 'border-0 bg-slate-950 shadow-none backdrop-blur-none'
-                      : 'rounded-[28px] border border-white/25 bg-[rgba(15,23,42,0.04)] shadow-[0_28px_90px_rgba(15,23,42,0.28)] backdrop-blur-[26px] dark:border-white/14 dark:bg-slate-950/80'
+                        ? 'border-0 bg-slate-950 shadow-none backdrop-blur-none'
+                        : 'rounded-[28px] border border-white/25 bg-[rgba(15,23,42,0.04)] shadow-[0_28px_90px_rgba(15,23,42,0.28)] backdrop-blur-[26px] dark:border-white/14 dark:bg-slate-950/80'
                   }`}
                 >
                   <div
@@ -3038,16 +3035,18 @@ function AppShell({
                     className="relative z-10 h-full w-full"
                     style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
                   >
-                    {effectiveView === 'new-chat' && (
-                      <div className="absolute inset-0 animate-page-transition">
+                    {(effectiveView === 'new-chat' || isMockChatSurface) && (
+                      <div
+                        className={`absolute inset-0 ${
+                          remoteScoped ? '' : 'animate-page-transition'
+                        }`}
+                      >
                         {!hasMountedNewChatOnce ? (
                           <div className="flex h-full w-full items-center justify-center px-6">
-                            <div className="w-full max-w-md rounded-2xl border border-white/15 bg-slate-950/35 px-5 py-6 text-center shadow-[0_18px_60px_-34px_rgba(15,23,42,0.9)] backdrop-blur-md">
-                              <div className="mx-auto mb-3 h-7 w-7 animate-spin rounded-full border-2 border-cyan-200/35 border-t-cyan-200" />
-                              <p className="text-sm font-medium text-slate-100/92">
-                                Preparing new chat...
-                              </p>
-                            </div>
+                            <div
+                              className="aglit-remote-loading-mark"
+                              aria-label="Preparing chat"
+                            />
                           </div>
                         ) : (
                           <NewChatPage />
@@ -3059,22 +3058,22 @@ function AppShell({
                         <DashboardPage onNavigateToAgents={handleNavigateToAgents} />
                       </div>
                     )}
-                    {(effectiveView === 'chat' ||
-                      (remoteScoped &&
-                        (effectiveView === 'computer' || effectiveView === 'terminal'))) && (
-                      <div
-                        className={`absolute inset-0 ${
-                          isMockChatSurface
-                            ? 'animate-chat-panel-enter'
-                            : 'animate-page-transition'
-                        }`}
-                      >
-                        <RemoteChatPage
-                          initialSurface={remoteChatInitialSurface}
-                          initialSessionContext={remoteChatInitialSessionContext}
-                        />
-                      </div>
-                    )}
+                    {effectiveView !== 'chat' &&
+                      remoteScoped &&
+                      (effectiveView === 'computer' || effectiveView === 'terminal') && (
+                        <div
+                          className={`absolute inset-0 ${
+                            isMockChatSurface
+                              ? 'animate-chat-panel-enter'
+                              : 'animate-page-transition'
+                          }`}
+                        >
+                          <RemoteChatPage
+                            initialSurface={remoteChatInitialSurface}
+                            initialSessionContext={remoteChatInitialSessionContext}
+                          />
+                        </div>
+                      )}
                     {effectiveView === 'aglits' && (
                       <div className="absolute inset-0 animate-page-transition">
                         <WorkspacePage />
@@ -3194,49 +3193,49 @@ function AppShell({
         >
           {activeChallenge ? (
             <div className="space-y-6">
-              <p className="text-sm text-blue-100/80 leading-relaxed">
+              <p className="text-sm text-neutral-600 leading-relaxed">
                 {t('dialogs.remoteDevice.enterCode', {
                   device: activeChallenge.deviceLabel || t('dialogs.remoteDevice.theRemoteDevice'),
                 })}
               </p>
               <div className="flex items-center gap-3">
-                <div className="flex-1 rounded-2xl border border-blue-500/40 bg-slate-950/80 px-4 py-4 text-center text-4xl font-semibold tracking-[0.45em] text-blue-100">
+                <div className="flex-1 rounded-2xl border border-neutral-200 bg-neutral-50 px-4 py-4 text-center text-4xl font-semibold tracking-[0.45em] text-neutral-950">
                   {activeChallenge.code ?? '------'}
                 </div>
                 <button
                   type="button"
                   onClick={handleCopyChallengeCode}
-                  className="inline-flex h-11 w-11 items-center justify-center rounded-2xl border border-blue-400/40 bg-slate-900/70 text-blue-100 transition hover:border-blue-300 hover:text-white"
+                  className="inline-flex h-11 w-11 items-center justify-center rounded-2xl border border-neutral-200 bg-white text-neutral-700 transition hover:border-neutral-300 hover:text-neutral-950"
                   title={t('common.action.copy')}
                 >
                   <Copy className="h-4 w-4" />
                 </button>
               </div>
-              <div className="space-y-1 text-xs text-blue-200/70">
+              <div className="space-y-1 text-xs text-neutral-500">
                 <p>
                   {t('dialogs.remoteDevice.userEmail')}:{' '}
-                  <span className="font-medium text-blue-50">{activeChallenge.userEmail}</span>
+                  <span className="font-medium text-neutral-900">{activeChallenge.userEmail}</span>
                 </p>
                 <p>
                   {t('dialogs.remoteDevice.device')}:{' '}
-                  <span className="font-medium text-blue-50">
+                  <span className="font-medium text-neutral-900">
                     {activeChallenge.deviceLabel || t('dialogs.remoteDevice.unnamedDevice')}
                   </span>
                 </p>
                 {activeChallenge.userAgentSummary ? (
                   <p>
                     {t('dialogs.remoteDevice.client')}:{' '}
-                    <span className="font-medium text-blue-50">
+                    <span className="font-medium text-neutral-900">
                       {activeChallenge.userAgentSummary}
                     </span>
                   </p>
                 ) : null}
               </div>
-              <div className="flex justify-between gap-3 pt-4 border-t border-blue-400/20">
+              <div className="flex justify-between gap-3 pt-4 border-t border-neutral-200">
                 <button
                   type="button"
                   onClick={handleDismissChallenge}
-                  className="inline-flex items-center justify-center rounded-full border border-slate-600/60 px-4 py-2 text-xs font-medium text-blue-100 transition hover:bg-slate-800/70"
+                  className="inline-flex items-center justify-center rounded-full border border-neutral-200 px-4 py-2 text-xs font-medium text-neutral-700 transition hover:bg-neutral-100"
                 >
                   {t('common.action.hide')}
                 </button>

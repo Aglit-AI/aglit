@@ -10,8 +10,10 @@ import {
   ChevronRight,
   Cpu,
   HardDrive,
+  Mail,
   MemoryStick,
   MonitorSmartphone,
+  Plus,
   RefreshCw,
   Trash2,
   User,
@@ -30,8 +32,12 @@ interface RemoteWorkspaceDeviceSelectorProps {
   onSelectWorkspace: (workspaceId: string) => void;
   onRefresh?: () => Promise<void> | void;
   refreshing?: boolean;
+  onNewHire?: () => void;
   flattenWorkspaces?: boolean;
   workspaceDeviceLabels?: Record<string, string>;
+  workspaceDeviceDescriptions?: Record<string, string>;
+  workspaceDeviceEmails?: Record<string, string>;
+  devicePreviewSrcs?: Record<string, string>;
 }
 
 type WorkspaceSectionKey = 'company' | 'organization' | 'team' | 'personal';
@@ -237,6 +243,16 @@ const formatDeviceHardwareLine = (device: RemoteHeaderDeviceOption): string | nu
   return parts.length > 0 ? parts.join(' • ') : null;
 };
 
+const formatDeviceTypeLine = (device: RemoteHeaderDeviceOption): string => {
+  if (device.registrationType === 'shared' || device.shared) {
+    return 'Shared computer';
+  }
+  if (device.registrationType === 'managed') {
+    return 'Computer';
+  }
+  return 'Personal computer';
+};
+
 const getDeviceSectionKey = (device: RemoteHeaderDeviceOption): DeviceSectionKey => {
   const normalizedName = device.deviceName.trim().toLowerCase();
   if (
@@ -344,21 +360,21 @@ const getDeviceHealthClasses = (
   }
   if (isHealthy === false) {
     return {
-      icon: 'text-slate-300/80',
-      ring: 'ring-slate-500/20',
+      icon: 'text-neutral-500',
+      ring: 'ring-neutral-300/80',
     };
   }
   return {
-    icon: 'text-slate-300/80',
-    ring: 'ring-slate-500/20',
+    icon: 'text-neutral-500',
+    ring: 'ring-neutral-300/80',
   };
 };
 
 const getDeviceIconClasses = (device: RemoteHeaderDeviceOption): string => {
   if (isDeviceOffline(device)) {
-    return 'text-slate-400';
+    return 'text-neutral-500';
   }
-  return 'text-sky-300';
+  return 'text-neutral-800';
 };
 
 export function RemoteWorkspaceDeviceSelector({
@@ -372,8 +388,12 @@ export function RemoteWorkspaceDeviceSelector({
   onSelectWorkspace,
   onRefresh,
   refreshing = false,
+  onNewHire,
   flattenWorkspaces = false,
   workspaceDeviceLabels,
+  workspaceDeviceDescriptions,
+  workspaceDeviceEmails,
+  devicePreviewSrcs,
 }: RemoteWorkspaceDeviceSelectorProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [activePanel, setActivePanel] = useState<'device' | 'workspace'>('device');
@@ -487,10 +507,22 @@ export function RemoteWorkspaceDeviceSelector({
               workspaceDeviceLabels?.[workspace.id]?.trim() ||
               workspace.primaryAssistantName?.trim() ||
               toPrimaryWorkspaceName(workspace),
+            description:
+              workspaceDeviceDescriptions?.[workspace.id]?.trim() ||
+              workspace.primaryAssistantShortDescription?.trim() ||
+              '',
+            email: workspaceDeviceEmails?.[workspace.id]?.trim() || '',
           };
         })
         .filter(option => option.device),
-    [normalizedDevices, selectedDevice, workspaceDeviceLabels, workspaces]
+    [
+      normalizedDevices,
+      selectedDevice,
+      workspaceDeviceDescriptions,
+      workspaceDeviceEmails,
+      workspaceDeviceLabels,
+      workspaces,
+    ]
   );
   const flattenedSelectedOption =
     flattenedWorkspaceOptions.find(option => option.workspace.id === selectedWorkspace?.id) ??
@@ -513,13 +545,9 @@ export function RemoteWorkspaceDeviceSelector({
     const selectedLabel =
       flattenedSelectedOption?.label ||
       (selectedWorkspace ? toPrimaryWorkspaceName(selectedWorkspace) : selectedDeviceLabel);
-    const selectedScope = flattenedSelectedOption?.workspace
-      ? toWorkspaceScopeLine(flattenedSelectedOption.workspace) ||
-        getWorkspaceScopeFallback(flattenedSelectedOption.workspace)
-      : selectedDeviceLabel;
 
     return (
-      <div ref={containerRef} className="relative w-full max-w-[18rem] shrink-0">
+      <div ref={containerRef} className="relative w-full max-w-[14rem] shrink-0">
         <button
           type="button"
           onClick={() => {
@@ -529,12 +557,12 @@ export function RemoteWorkspaceDeviceSelector({
               void onRefreshDevices?.();
             }
           }}
-          className="flex h-11 w-full items-center gap-2 rounded-full border border-neutral-200/80 bg-white/72 px-3 text-left text-neutral-950 shadow-[0_18px_44px_-34px_rgba(15,23,42,0.42),inset_0_1px_0_rgba(255,255,255,0.92)] backdrop-blur-[18px] transition hover:border-neutral-300 hover:bg-white/88 focus:outline-none focus-visible:border-neutral-400 focus-visible:ring-2 focus-visible:ring-neutral-900/10"
+          className="flex h-11 w-full items-center gap-2 rounded-full border border-neutral-200/80 bg-white/82 px-3 text-left text-neutral-950 shadow-[0_14px_36px_-30px_rgba(15,23,42,0.46),inset_0_1px_0_rgba(255,255,255,0.96)] backdrop-blur-[18px] transition hover:border-neutral-300 hover:bg-white/95 focus:outline-none focus-visible:border-neutral-400 focus-visible:ring-2 focus-visible:ring-neutral-900/10"
           aria-haspopup="dialog"
           aria-expanded={isOpen}
           aria-label="Select employee"
         >
-          <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-neutral-200 bg-neutral-50 text-neutral-900">
+          <span className="inline-flex h-7 w-5 shrink-0 items-center justify-center text-neutral-900">
             <User size={15} aria-hidden="true" />
           </span>
           <span className="min-w-0 flex-1">
@@ -546,9 +574,6 @@ export function RemoteWorkspaceDeviceSelector({
                 {selectedLabel}
               </span>
             </span>
-            <span className="mt-0.5 block truncate text-[10px] font-medium text-neutral-500">
-              {selectedScope}
-            </span>
           </span>
           <ChevronDown
             size={15}
@@ -557,26 +582,23 @@ export function RemoteWorkspaceDeviceSelector({
         </button>
 
         {isOpen ? (
-          <div className="absolute left-0 top-[calc(100%+0.6rem)] z-[1000] flex max-h-[min(30rem,calc(100vh-7rem))] w-[24rem] max-w-[min(24rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-[20px] border border-neutral-200/80 bg-white/92 p-2 text-neutral-950 shadow-[0_30px_90px_-34px_rgba(15,23,42,0.42),inset_0_1px_0_rgba(255,255,255,0.92)] backdrop-blur-[24px]">
+          <div className="absolute left-0 top-[calc(100%+0.6rem)] z-[1000] flex max-h-[min(30rem,calc(100vh-7rem))] w-[24rem] max-w-[min(24rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-[20px] border border-white/90 bg-white/96 p-2 text-neutral-950 shadow-[0_30px_90px_-34px_rgba(15,23,42,0.54),0_0_0_1px_rgba(15,23,42,0.04),inset_0_1px_0_rgba(255,255,255,0.98)] backdrop-blur-[28px]">
             <div className="flex items-center justify-between gap-3 px-2 py-1.5">
               <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-neutral-500">
                 Employees
               </div>
-              {onRefresh ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    void onRefreshDevices?.();
-                    void onRefresh();
-                  }}
-                  disabled={refreshing}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-neutral-200 bg-white px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-neutral-600 shadow-sm transition hover:border-neutral-300 hover:text-neutral-950 disabled:cursor-wait disabled:opacity-70"
-                  aria-label="Refresh employees"
-                >
-                  <RefreshCw size={12} className={refreshing ? 'animate-spin' : ''} />
-                  Refresh
-                </button>
-              ) : null}
+              <button
+                type="button"
+                onClick={() => {
+                  onNewHire?.();
+                  setIsOpen(false);
+                }}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-neutral-950 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-white shadow-[0_12px_28px_-20px_rgba(0,0,0,0.85)] transition hover:bg-neutral-800"
+                aria-label="New Hire"
+              >
+                <Plus size={12} />
+                New Hire
+              </button>
             </div>
             <div className="min-h-0 overflow-y-auto overscroll-contain pr-1">
               <div className="space-y-1">
@@ -586,10 +608,11 @@ export function RemoteWorkspaceDeviceSelector({
                   const isSelected =
                     workspace.id === selectedWorkspace?.id &&
                     device.deviceId === selectedDevice?.deviceId;
-                  const metaLine =
-                    toWorkspaceScopeLine(workspace) ||
-                    getWorkspaceScopeFallback(workspace) ||
-                    toDeviceMetaLine(device);
+                  const metaLine = option.description.trim();
+                  const devicePreviewSrc = devicePreviewSrcs?.[device.deviceId];
+                  const specsLine = formatDeviceSpecsLine(device);
+                  const hardwareLine = formatDeviceHardwareLine(device);
+                  const deviceDetailsLine = toDeviceMetaLine(device);
                   return (
                     <button
                       key={`${device.deviceId}:${workspace.id}`}
@@ -599,27 +622,61 @@ export function RemoteWorkspaceDeviceSelector({
                         onSelectWorkspace(workspace.id);
                         setIsOpen(false);
                       }}
-                      className={`flex w-full items-center gap-3 rounded-[14px] border px-3 py-2.5 text-left transition ${
+                      className={`group flex w-full items-center gap-3 rounded-[14px] border px-3 py-2.5 text-left transition ${
                         isSelected
                           ? 'border-neutral-950/12 bg-neutral-950/[0.055] shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]'
                           : 'border-transparent bg-transparent hover:border-neutral-200 hover:bg-neutral-50'
                       }`}
                     >
-                      <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-neutral-200 bg-white text-neutral-800">
-                        <DevicePlatformBrandIcon
-                          platform={device.platform}
-                          className="h-4 w-4"
-                        />
+                      <span className="inline-flex h-12 w-16 shrink-0 items-center justify-center overflow-hidden rounded-[10px] border border-neutral-200 bg-neutral-100 text-neutral-800">
+                        {devicePreviewSrc ? (
+                          <img
+                            src={devicePreviewSrc}
+                            alt=""
+                            className="h-full w-full object-cover"
+                            draggable={false}
+                          />
+                        ) : (
+                          <DevicePlatformBrandIcon platform={device.platform} className="h-4 w-4" />
+                        )}
                       </span>
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-[13px] font-semibold text-neutral-950">
                           {option.label}
                         </span>
-                        <span className="mt-0.5 block truncate text-[11px] text-neutral-500">
-                          {metaLine}
+                        {metaLine ? (
+                          <span className="mt-0.5 block truncate text-[11px] text-neutral-500">
+                            {metaLine}
+                          </span>
+                        ) : null}
+                        {option.email ? (
+                          <span className="mt-1 flex min-w-0 items-center gap-1.5 text-[11px] text-neutral-500">
+                            <Mail size={12} className="shrink-0" aria-hidden="true" />
+                            <span className="truncate">{option.email}</span>
+                          </span>
+                        ) : null}
+                        <span className="mt-1 flex min-w-0 items-center gap-1.5 text-[11px] text-neutral-500">
+                          <DevicePlatformBrandIcon
+                            platform={device.platform}
+                            className="h-3 w-3 shrink-0"
+                          />
+                          <span className="truncate">{formatDeviceTypeLine(device)}</span>
+                        </span>
+                        <span
+                          className={`mt-1.5 min-w-0 text-[10.5px] leading-4 text-neutral-500 ${
+                            isSelected ? 'block' : 'hidden group-hover:block'
+                          }`}
+                        >
+                          <span className="block truncate">{deviceDetailsLine}</span>
+                          {specsLine ? <span className="block truncate">{specsLine}</span> : null}
+                          {hardwareLine ? (
+                            <span className="block truncate">{hardwareLine}</span>
+                          ) : null}
                         </span>
                       </span>
-                      {isSelected ? <Check size={15} className="shrink-0 text-neutral-900" /> : null}
+                      {isSelected ? (
+                        <Check size={15} className="shrink-0 text-neutral-900" />
+                      ) : null}
                     </button>
                   );
                 })}
@@ -642,7 +699,7 @@ export function RemoteWorkspaceDeviceSelector({
             void onRefreshDevices?.();
           }
         }}
-        className="flex w-full items-center gap-2 rounded-[18px] border border-slate-600/30 bg-slate-950/35 px-3 py-2 text-left shadow-[0_18px_38px_-24px_rgba(2,6,23,0.88),inset_0_1px_0_rgba(148,163,184,0.08)] backdrop-blur-[18px] transition hover:border-sky-300/24 hover:bg-slate-900/45 focus:outline-none focus-visible:border-sky-300/35 focus-visible:ring-1 focus-visible:ring-sky-300/20"
+        className="flex w-full items-center gap-2 rounded-[18px] border border-white/80 bg-white/72 px-3 py-2 text-left shadow-[0_18px_38px_-28px_rgba(15,23,42,0.22),inset_0_1px_0_rgba(255,255,255,0.92)] backdrop-blur-[18px] transition hover:border-neutral-200 hover:bg-white/92 focus:outline-none focus-visible:border-neutral-300 focus-visible:ring-2 focus-visible:ring-neutral-900/10"
         aria-haspopup="dialog"
         aria-expanded={isOpen}
         aria-label="Select computer and workspace"
@@ -654,46 +711,50 @@ export function RemoteWorkspaceDeviceSelector({
             className="h-[18px] w-[18px] shrink-0 rounded object-contain"
           />
         ) : selectedWorkspaceIsPersonal ? (
-          <User size={18} className="h-[18px] w-[18px] shrink-0 text-white" aria-hidden="true" />
+          <User
+            size={18}
+            className="h-[18px] w-[18px] shrink-0 text-neutral-800"
+            aria-hidden="true"
+          />
         ) : (
           <DefaultWorkspaceIcon className="h-[18px] w-[18px] shrink-0 bg-white" />
         )}
         <span className="min-w-0 flex-1">
           <span className="flex min-w-0 items-center gap-1.5">
             {selectedDeviceNameLoading ? (
-              <RefreshCw size={11} className="shrink-0 animate-spin text-sky-300" />
+              <RefreshCw size={11} className="shrink-0 animate-spin text-neutral-700" />
             ) : null}
-            <span className="block truncate text-[11px] font-semibold leading-[1.2] text-slate-100">
+            <span className="block truncate text-[11px] font-semibold leading-[1.2] text-neutral-950">
               {selectedDeviceLabel}
             </span>
           </span>
-          <span className="mt-0.5 block truncate text-[9px] font-semibold uppercase tracking-[0.1em] text-sky-300/80">
+          <span className="mt-0.5 block truncate text-[9px] font-semibold uppercase tracking-[0.1em] text-neutral-500">
             {selectedWorkspace ? toPrimaryWorkspaceName(selectedWorkspace) : 'Workspace'}
           </span>
         </span>
         <ChevronDown
           size={15}
-          className={`shrink-0 text-sky-300 transition ${isOpen ? 'rotate-180' : ''}`}
+          className={`shrink-0 text-neutral-600 transition ${isOpen ? 'rotate-180' : ''}`}
         />
       </button>
 
       {isOpen ? (
-        <div className="absolute right-0 top-[calc(100%+0.6rem)] z-[1000] flex max-h-[min(30rem,calc(100vh-7rem))] w-[24rem] max-w-[min(24rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-[20px] border border-slate-600/30 bg-slate-950/82 p-2 shadow-[0_30px_80px_-28px_rgba(2,6,23,0.88),inset_0_1px_0_rgba(148,163,184,0.08)] backdrop-blur-[24px]">
+        <div className="absolute right-0 top-[calc(100%+0.6rem)] z-[1000] flex max-h-[min(30rem,calc(100vh-7rem))] w-[24rem] max-w-[min(24rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-[20px] border border-white/86 bg-white/82 p-2 shadow-[0_30px_80px_-32px_rgba(15,23,42,0.34),inset_0_1px_0_rgba(255,255,255,0.95)] backdrop-blur-[24px]">
           <div className="relative px-2 pb-2 pt-1">
             <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400/70">
+              <div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-neutral-500">
                 <button
                   type="button"
                   onClick={() => setActivePanel('device')}
                   className={`rounded-full px-2 py-1 transition ${
                     activePanel === 'device'
-                      ? 'bg-slate-700/55 text-sky-200'
-                      : 'text-slate-400/70 hover:text-slate-200'
+                      ? 'bg-neutral-950 text-white'
+                      : 'text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900'
                   }`}
                 >
                   Computer
                 </button>
-                <ChevronRight size={12} className="text-slate-500" />
+                <ChevronRight size={12} className="text-neutral-400" />
                 <button
                   type="button"
                   onClick={() => {
@@ -705,10 +766,10 @@ export function RemoteWorkspaceDeviceSelector({
                   disabled={!deviceStepCompleted}
                   className={`rounded-full px-2 py-1 transition ${
                     activePanel === 'workspace'
-                      ? 'bg-slate-700/55 text-sky-200'
+                      ? 'bg-neutral-950 text-white'
                       : deviceStepCompleted
-                        ? 'text-slate-400/70 hover:text-slate-200'
-                        : 'cursor-not-allowed text-slate-500/60'
+                        ? 'text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900'
+                        : 'cursor-not-allowed text-neutral-400'
                   }`}
                 >
                   Workspace
@@ -722,7 +783,7 @@ export function RemoteWorkspaceDeviceSelector({
                     void onRefresh();
                   }}
                   disabled={refreshing}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-slate-600/35 bg-slate-800/45 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-sky-200/90 shadow-[inset_0_1px_0_rgba(148,163,184,0.08)] transition hover:border-sky-300/25 hover:bg-slate-700/45 hover:text-white disabled:cursor-wait disabled:opacity-70"
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-neutral-200 bg-white/72 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-neutral-700 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)] transition hover:border-neutral-300 hover:bg-white hover:text-neutral-950 disabled:cursor-wait disabled:opacity-70"
                   aria-label="Refresh remote workspaces"
                 >
                   <RefreshCw size={12} className={refreshing ? 'animate-spin' : ''} />
@@ -730,7 +791,7 @@ export function RemoteWorkspaceDeviceSelector({
                 </button>
               ) : null}
             </div>
-            <p className="mt-2 text-[11px] leading-4 text-slate-300/72">
+            <p className="mt-2 text-[11px] leading-4 text-neutral-500">
               {activePanel === 'device'
                 ? 'Choose the computer for this remote session first.'
                 : 'Choose the workspace for the selected computer.'}
@@ -741,7 +802,7 @@ export function RemoteWorkspaceDeviceSelector({
               <section className="pb-2">
                 {deviceSections.map(section => (
                   <div key={section.key} className="pb-2 last:pb-0">
-                    <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400/70">
+                    <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-neutral-500">
                       {section.label}
                     </div>
                     <div className="space-y-1">
@@ -765,12 +826,12 @@ export function RemoteWorkspaceDeviceSelector({
                               }}
                               className={`flex w-full items-center gap-3 rounded-[14px] border py-2.5 pl-3 text-left shadow-[inset_0_1px_0_rgba(148,163,184,0.06)] transition ${
                                 isSelected
-                                  ? 'border-sky-300/24 bg-sky-300/[0.085] shadow-[0_18px_40px_-28px_rgba(125,211,252,0.72),inset_0_1px_0_rgba(125,211,252,0.15)] backdrop-blur-[18px]'
-                                  : 'border-slate-700/45 bg-slate-900/28 hover:border-slate-500/45 hover:bg-slate-800/40'
+                                  ? 'border-neutral-300 bg-neutral-950/[0.04] shadow-[0_18px_40px_-30px_rgba(15,23,42,0.32),inset_0_1px_0_rgba(255,255,255,0.9)] backdrop-blur-[18px]'
+                                  : 'border-neutral-200/80 bg-white/52 hover:border-neutral-300 hover:bg-white/82'
                               } ${onDeleteDevice && isDeletable ? 'pr-12' : 'pr-3'}`}
                             >
                               <span
-                                className={`inline-grid h-9 w-9 shrink-0 place-items-center rounded-[10px] bg-slate-950/45 ring-1 ${healthClasses.ring}`}
+                                className={`inline-grid h-9 w-9 shrink-0 place-items-center rounded-[10px] bg-white/76 ring-1 ${healthClasses.ring}`}
                               >
                                 <DevicePlatformBrandIcon
                                   platform={device.platform}
@@ -779,7 +840,7 @@ export function RemoteWorkspaceDeviceSelector({
                               </span>
                               <span className="min-w-0 flex-1">
                                 <span className="flex items-center justify-between gap-2">
-                                  <span className="truncate text-[12px] font-semibold text-slate-50">
+                                  <span className="truncate text-[12px] font-semibold text-neutral-950">
                                     {toDeviceLabel(device)}
                                   </span>
                                   <span
@@ -788,24 +849,27 @@ export function RemoteWorkspaceDeviceSelector({
                                   />
                                 </span>
                                 {formatDeviceSpecsLine(device) ? (
-                                  <span className="mt-0.5 block truncate text-[10px] text-slate-200/80">
+                                  <span className="mt-0.5 block truncate text-[10px] text-neutral-600">
                                     {formatDeviceSpecsLine(device)}
                                   </span>
                                 ) : null}
                                 {formatDeviceHardwareLine(device) ? (
-                                  <span className="mt-0.5 flex items-center gap-2 text-[10px] text-slate-300/72">
+                                  <span className="mt-0.5 flex items-center gap-2 text-[10px] text-neutral-500">
                                     {typeof device.specs?.memoryGb === 'number' ? (
                                       <span className="inline-flex min-w-0 items-center gap-1 truncate">
                                         <MemoryStick
                                           size={12}
-                                          className="shrink-0 text-sky-300/80"
+                                          className="shrink-0 text-neutral-500"
                                         />
                                         <span className="truncate">{device.specs.memoryGb} GB</span>
                                       </span>
                                     ) : null}
                                     {typeof device.specs?.storageGb === 'number' ? (
                                       <span className="inline-flex min-w-0 items-center gap-1 truncate">
-                                        <HardDrive size={12} className="shrink-0 text-sky-300/80" />
+                                        <HardDrive
+                                          size={12}
+                                          className="shrink-0 text-neutral-500"
+                                        />
                                         <span className="truncate">
                                           {device.specs.storageGb} GB
                                         </span>
@@ -813,7 +877,7 @@ export function RemoteWorkspaceDeviceSelector({
                                     ) : null}
                                     {typeof device.specs?.cpuCores === 'number' ? (
                                       <span className="inline-flex min-w-0 items-center gap-1 truncate">
-                                        <Cpu size={12} className="shrink-0 text-sky-300/80" />
+                                        <Cpu size={12} className="shrink-0 text-neutral-500" />
                                         <span className="truncate">
                                           {device.specs.cpuCores} cores
                                         </span>
@@ -821,13 +885,13 @@ export function RemoteWorkspaceDeviceSelector({
                                     ) : null}
                                   </span>
                                 ) : null}
-                                <span className="block truncate text-[11px] text-slate-300/72">
+                                <span className="block truncate text-[11px] text-neutral-500">
                                   {toDeviceMetaLine(device)}
                                 </span>
                               </span>
                               <span className="flex shrink-0 items-center gap-2">
                                 {isSelected ? (
-                                  <Check size={15} className="shrink-0 text-sky-200" />
+                                  <Check size={15} className="shrink-0 text-neutral-950" />
                                 ) : null}
                               </span>
                             </button>
@@ -838,7 +902,7 @@ export function RemoteWorkspaceDeviceSelector({
                                   event.stopPropagation();
                                   void onDeleteDevice(device.deviceId);
                                 }}
-                                className="absolute right-2 top-1/2 inline-grid h-7 w-7 -translate-y-1/2 place-items-center rounded-[8px] text-slate-500 opacity-0 transition hover:bg-rose-400/12 hover:text-rose-200 focus:bg-rose-400/12 focus:text-rose-200 focus:opacity-100 focus:outline-none group-hover:opacity-100"
+                                className="absolute right-2 top-1/2 inline-grid h-7 w-7 -translate-y-1/2 place-items-center rounded-[8px] text-neutral-400 opacity-0 transition hover:bg-rose-50 hover:text-rose-600 focus:bg-rose-50 focus:text-rose-600 focus:opacity-100 focus:outline-none group-hover:opacity-100"
                                 aria-label={`Remove ${toDeviceLabel(device)}`}
                                 title={`Remove ${toDeviceLabel(device)}`}
                               >
@@ -856,7 +920,7 @@ export function RemoteWorkspaceDeviceSelector({
             {activePanel === 'workspace'
               ? sections.map(section => (
                   <section key={section.key} className="pb-2 last:pb-0">
-                    <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400/70">
+                    <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-neutral-500">
                       {section.label}
                     </div>
                     <div className="space-y-1">
@@ -874,8 +938,8 @@ export function RemoteWorkspaceDeviceSelector({
                             }}
                             className={`flex w-full items-center gap-3 rounded-[14px] border px-3 py-2.5 text-left shadow-[inset_0_1px_0_rgba(148,163,184,0.06)] transition ${
                               isSelected
-                                ? 'border-sky-300/24 bg-sky-300/[0.085] shadow-[0_18px_40px_-28px_rgba(125,211,252,0.72),inset_0_1px_0_rgba(125,211,252,0.15)] backdrop-blur-[18px]'
-                                : 'border-slate-700/45 bg-slate-900/28 hover:border-slate-500/45 hover:bg-slate-800/40'
+                                ? 'border-neutral-300 bg-neutral-950/[0.04] shadow-[0_18px_40px_-30px_rgba(15,23,42,0.32),inset_0_1px_0_rgba(255,255,255,0.9)] backdrop-blur-[18px]'
+                                : 'border-neutral-200/80 bg-white/52 hover:border-neutral-300 hover:bg-white/82'
                             }`}
                           >
                             {workspaceIconSrc ? (
@@ -887,23 +951,23 @@ export function RemoteWorkspaceDeviceSelector({
                             ) : isPersonalWorkspace ? (
                               <User
                                 size={20}
-                                className="h-5 w-5 shrink-0 text-white"
+                                className="h-5 w-5 shrink-0 text-neutral-800"
                                 aria-hidden="true"
                               />
                             ) : (
                               <DefaultWorkspaceIcon className="h-5 w-5 shrink-0 bg-white" />
                             )}
                             <span className="min-w-0 flex-1">
-                              <span className="block truncate text-[10px] font-semibold uppercase tracking-[0.16em] text-sky-200/70">
+                              <span className="block truncate text-[10px] font-semibold uppercase tracking-[0.16em] text-neutral-500">
                                 {toWorkspaceScopeLine(workspace) ??
                                   getWorkspaceScopeFallback(workspace)}
                               </span>
-                              <span className="block truncate text-[13px] font-semibold text-slate-50">
+                              <span className="block truncate text-[13px] font-semibold text-neutral-950">
                                 {toPrimaryWorkspaceName(workspace)}
                               </span>
                             </span>
                             {isSelected ? (
-                              <Check size={16} className="shrink-0 text-sky-200" />
+                              <Check size={16} className="shrink-0 text-neutral-950" />
                             ) : null}
                           </button>
                         );

@@ -37,6 +37,19 @@ const getDesktopService = () => container.resolve(DesktopService);
 const getBrowserService = () => container.resolve(BrowserService);
 const getStreamStateRepository = () => container.resolve(StreamStateRepository);
 const WORKER_WEBRTC_ICE_SERVERS_HEADER = 'x-aglit-worker-webrtc-ice-servers';
+const WEBRTC_HOST_READY_TIMEOUT_MS = 8000;
+
+const waitForWebRtcHostReady = async (webrtcSessionId: string): Promise<boolean> =>
+  new Promise<boolean>(resolve => {
+    const pendingMap =
+      (globalThis as any).pendingWebrtcHostReady ||
+      ((globalThis as any).pendingWebrtcHostReady = new Map());
+    const timer = setTimeout(() => {
+      pendingMap.delete(webrtcSessionId);
+      resolve(false);
+    }, WEBRTC_HOST_READY_TIMEOUT_MS);
+    pendingMap.set(webrtcSessionId, { resolve, timer });
+  });
 
 const readWorkerIceServersHeader = (req: RemoteAccessRequest): unknown => {
   const raw = req.headers[WORKER_WEBRTC_ICE_SERVERS_HEADER];
@@ -479,6 +492,9 @@ export function addRemoteDesktopWebRtcRoutes(
           ...(requestedTarget?.windowTitle ? { windowTitle: requestedTarget.windowTitle } : {}),
           ...(requestedTarget?.displayId != null ? { displayId: requestedTarget.displayId } : {}),
         });
+
+        await waitForWebRtcHostReady(session.sessionId);
+
         console.log(`📡 [${logPrefix}] Device WebRTC host connect:complete`, {
           chatSessionId: hostContext.chatSessionId,
           agentId: hostContext.agentId,
@@ -590,6 +606,7 @@ export function addRemoteDesktopWebRtcRoutes(
           ...(requestedTarget?.windowTitle ? { windowTitle: requestedTarget.windowTitle } : {}),
           ...(requestedTarget?.displayId != null ? { displayId: requestedTarget.displayId } : {}),
         });
+        await waitForWebRtcHostReady(session.sessionId);
         console.log(
           `📡 [${logPrefix}] Created remote desktop WebRTC session ${session.sessionId} for ${chatSessionId}/${streamId}`
         );

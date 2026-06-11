@@ -73,6 +73,8 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
   availableVisualStreams,
   allowOpenChatButton,
   onOpenChat,
+  onToggleFullscreen,
+  isFullscreenOverride,
 }: LiveStreamWindowProps) {
   const liveTargetEvent = useLiveStreamStore(
     useCallback(
@@ -229,6 +231,8 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
           availableVisualStreams={availableVisualStreams}
           allowOpenChatButton={allowOpenChatButton}
           onOpenChat={onOpenChat}
+          onToggleFullscreen={onToggleFullscreen}
+          isFullscreenOverride={isFullscreenOverride}
         />
       );
 

@@ -283,23 +283,13 @@ module.exports = async function beforePack(context) {
   if (fs.existsSync(rootImgDir)) {
     const imgPackages = fs.readdirSync(rootImgDir);
     for (const pkg of imgPackages) {
-      const sourcePkg = path.join(rootImgDir, pkg);
-      const targetPkg = path.join(imgDir, pkg);
-
-      // Skip if already exists (not a symlink)
-      if (fs.existsSync(targetPkg)) {
-        const stats = fs.lstatSync(targetPkg);
-        if (!stats.isSymbolicLink()) {
-          log(`  ✅ @img/${pkg} already exists`);
-          continue;
-        }
-        // Remove symlink, we need real files for packaging
-        fs.unlinkSync(targetPkg);
-      }
-
-      log(`  Copying @img/${pkg}...`);
-      copyRecursive(sourcePkg, targetPkg);
-      log(`  ✅ Copied @img/${pkg}`);
+      ensureLocalPackageFromRoot({
+        projectRoot,
+        packageNodeModules,
+        packageName: `@img/${pkg}`,
+        required: true,
+        sourcePath: path.join(rootImgDir, pkg),
+      });
     }
   } else {
     warn('  ⚠️  @img packages not found in root node_modules');
@@ -357,7 +347,7 @@ module.exports = async function beforePack(context) {
     { name: 'ws', required: process.platform === 'win32' },
     { name: '@google/gemini-cli', required: true },
     { name: '@google/gemini-cli-core', required: true },
-    { name: '@ffmpeg-installer', required: true },
+    { name: '@ffmpeg-installer/ffmpeg', required: true },
     { name: '@xenova/transformers', required: true },
     { name: 'playwright', required: true },
     { name: 'playwright-core', required: true },
@@ -537,16 +527,31 @@ function ensureLocalPackageFromRoot({
     return;
   }
 
+  const sourceContentIssues = getPackageContentIssues(packageName, sourcePath);
+  if (sourceContentIssues.length > 0) {
+    const message =
+      `Package "${packageName}" is incomplete at ${sourcePath}:\n` +
+      sourceContentIssues.map(issue => `- ${issue}`).join('\n') +
+      `\nRun pnpm install from repo root before packaging.`;
+    if (required) {
+      throw new Error(message);
+    }
+    warn(`  Optional package ${packageName} is incomplete: ${sourceContentIssues.join('; ')}`);
+    return;
+  }
+
   if (pathExistsNoFollow(targetPath)) {
     const stats = fs.lstatSync(targetPath);
     if (!stats.isSymbolicLink()) {
       const sourceIdentity = readPackageIdentity(sourcePath);
       const targetIdentity = readPackageIdentity(targetPath);
+      const targetContentIssues = getPackageContentIssues(packageName, targetPath);
       const isUpToDate =
         sourceIdentity &&
         targetIdentity &&
         sourceIdentity.name === targetIdentity.name &&
-        sourceIdentity.version === targetIdentity.version;
+        sourceIdentity.version === targetIdentity.version &&
+        targetContentIssues.length === 0;
 
       if (isUpToDate) {
         log(`  ${packageName} already exists`);
@@ -554,7 +559,9 @@ function ensureLocalPackageFromRoot({
       }
 
       fs.rmSync(targetPath, { recursive: true, force: true });
-      if (sourceIdentity && targetIdentity) {
+      if (targetContentIssues.length > 0) {
+        log(`  Refreshing ${packageName} (incomplete copy: ${targetContentIssues.join('; ')})`);
+      } else if (sourceIdentity && targetIdentity) {
         log(
           `  Refreshing ${packageName} (${targetIdentity.version || 'unknown'} -> ${sourceIdentity.version || 'unknown'})`
         );
@@ -576,6 +583,35 @@ function ensureLocalPackageFromRoot({
     errorOnExist: false,
   });
   log(`  Copied ${packageName}`);
+}
+
+function getPackageContentIssues(packageName, packageDir) {
+  const issues = [];
+  const packageJsonPath = path.join(packageDir, 'package.json');
+  if (!fs.existsSync(packageJsonPath)) {
+    issues.push('missing package.json');
+  }
+
+  if (packageName.startsWith('@img/sharp-libvips-')) {
+    const libDir = path.join(packageDir, 'lib');
+    const platformRuntimePattern = packageName.includes('win32')
+      ? /\.dll$/i
+      : packageName.includes('darwin')
+        ? /\.dylib$/i
+        : /\.so(\.|$)/i;
+    const libEntries = fs.existsSync(libDir) ? fs.readdirSync(libDir) : [];
+    if (!libEntries.some(entry => platformRuntimePattern.test(entry))) {
+      issues.push(`missing libvips runtime in ${libDir} (${platformRuntimePattern})`);
+    }
+  } else if (packageName.startsWith('@img/sharp-')) {
+    const binaryName = `${packageName.slice('@img/'.length)}.node`;
+    const binaryPath = path.join(packageDir, 'lib', binaryName);
+    if (!fs.existsSync(binaryPath)) {
+      issues.push(`missing sharp native binary ${binaryPath}`);
+    }
+  }
+
+  return issues;
 }
 
 function resolvePackageSourceDir({ projectRoot, packageName }) {

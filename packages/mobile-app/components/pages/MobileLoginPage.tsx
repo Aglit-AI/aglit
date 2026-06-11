@@ -5,6 +5,190 @@ import { LogoBadge } from '../common/LogoBadge';
 import { MobileEmailAuthDialog } from '../dialogs/MobileEmailAuthDialog';
 import { MobileUnauthenticatedHero } from '../home/MobileUnauthenticatedHero';
 
+const monochromeLoginStyles = {
+  ...styles,
+  heroCard: [
+    styles.heroCard,
+    {
+      borderRadius: 0,
+      borderColor: '#ffffff',
+      backgroundColor: '#000000',
+      shadowOpacity: 0,
+      elevation: 0,
+    },
+  ],
+  heroCardGradient: [
+    styles.heroCardGradient,
+    {
+      borderRadius: 0,
+      backgroundColor: '#000000',
+      opacity: 1,
+    },
+  ],
+  heroCardAccent: [
+    styles.heroCardAccent,
+    {
+      opacity: 0,
+    },
+  ],
+  logoBadgeHero: [
+    styles.logoBadgeHero,
+    {
+      borderColor: '#ffffff',
+      backgroundColor: '#000000',
+    },
+  ],
+  logoBadgeTextHero: [
+    styles.logoBadgeTextHero,
+    {
+      color: '#ffffff',
+      letterSpacing: 2,
+    },
+  ],
+  heroTitle: [
+    styles.heroTitle,
+    {
+      color: '#ffffff',
+    },
+  ],
+  heroTitleAccent: [
+    styles.heroTitleAccent,
+    {
+      color: '#ffffff',
+    },
+  ],
+  heroSubtitle: [
+    styles.heroSubtitle,
+    {
+      color: '#d4d4d4',
+    },
+  ],
+  emailButton: [
+    styles.emailButton,
+    {
+      borderWidth: 1,
+      borderColor: '#ffffff',
+      backgroundColor: '#ffffff',
+      shadowOpacity: 0,
+      elevation: 0,
+    },
+  ],
+  emailButtonLabel: [
+    styles.emailButtonLabel,
+    {
+      color: '#000000',
+      fontWeight: '700',
+    },
+  ],
+  legalLink: [
+    styles.legalLink,
+    {
+      color: '#ffffff',
+    },
+  ],
+  legalSeparator: [
+    styles.legalSeparator,
+    {
+      color: '#737373',
+    },
+  ],
+  footerCopyright: [
+    styles.footerCopyright,
+    {
+      color: '#737373',
+    },
+  ],
+  anywhereAccessOverlay: [
+    styles.anywhereAccessOverlay,
+    {
+      backgroundColor: 'rgba(0, 0, 0, 0.88)',
+    },
+  ],
+  anywhereAccessContainer: [
+    styles.anywhereAccessContainer,
+    {
+      borderColor: '#ffffff',
+      backgroundColor: '#000000',
+    },
+  ],
+  anywhereAccessTitleBlue: [
+    styles.anywhereAccessTitleBlue,
+    {
+      color: '#ffffff',
+    },
+  ],
+  anywhereAccessSubtitleBlue: [
+    styles.anywhereAccessSubtitleBlue,
+    {
+      color: '#d4d4d4',
+    },
+  ],
+  shieldIconContainer: [
+    styles.shieldIconContainer,
+    {
+      backgroundColor: '#111111',
+      borderWidth: 1,
+      borderColor: '#ffffff',
+    },
+  ],
+  twoFactorLabelBlue: [
+    styles.twoFactorLabelBlue,
+    {
+      color: '#d4d4d4',
+    },
+  ],
+  twoFactorDeviceInput: [
+    styles.twoFactorDeviceInput,
+    {
+      borderColor: '#ffffff',
+      backgroundColor: '#000000',
+      color: '#ffffff',
+    },
+  ],
+  twoFactorCodeInput: [
+    styles.twoFactorCodeInput,
+    {
+      borderColor: '#ffffff',
+      backgroundColor: '#000000',
+      color: '#ffffff',
+    },
+  ],
+  twoFactorHintBlue: [
+    styles.twoFactorHintBlue,
+    {
+      color: '#d4d4d4',
+    },
+  ],
+  twoFactorInstructions: [
+    styles.twoFactorInstructions,
+    {
+      color: '#d4d4d4',
+    },
+  ],
+  twoFactorFooterHint: [
+    styles.twoFactorFooterHint,
+    {
+      color: '#d4d4d4',
+    },
+  ],
+  twoFactorGradientButton: [
+    styles.twoFactorGradientButton,
+    {
+      borderWidth: 1,
+      borderColor: '#ffffff',
+      shadowOpacity: 0,
+      elevation: 0,
+    },
+  ],
+  twoFactorGradientButtonText: [
+    styles.twoFactorGradientButtonText,
+    {
+      color: '#000000',
+      fontWeight: '700',
+    },
+  ],
+};
+
 export function MobileLoginPage() {
   const { t } = useTypedTranslation();
   const state = useMobileLoginPageStore(store => store.pageState);
@@ -15,14 +199,14 @@ export function MobileLoginPage() {
   return (
     <>
       <MobileUnauthenticatedHero
-        styles={styles}
-        titleFirstAccent="Real"
-        titleFirstRest="computers."
-        titleSecondAccent="Real"
-        titleSecondRest="agents."
-        titleThirdAccent="Real"
-        titleThirdRest="results."
-        subtitle="Have your own AI worker do anything, anytime, anywhere."
+        styles={monochromeLoginStyles}
+        titleFirstAccent="Aglit"
+        titleFirstRest="mobile."
+        titleSecondAccent=""
+        titleSecondRest=""
+        titleThirdAccent=""
+        titleThirdRest=""
+        subtitle="Sign in to continue."
         termsLabel={t('settings.terms')}
         privacyLabel={t('settings.privacy')}
         googleLabel={t('common.auth.signInWithGoogle')}
@@ -34,11 +218,12 @@ export function MobileLoginPage() {
           year: new Date().getFullYear(),
         })}
         logoBadge={<LogoBadge variant="hero" />}
+        showSocialButtons={false}
         {...state}
       />
       <MobileEmailAuthDialog
         visible={state.isEmailLoginVisible}
-        styles={styles}
+        styles={monochromeLoginStyles}
         authError={state.authError}
         isSigningIn={state.isSigningIn}
         isEmailCodeSent={state.isEmailCodeSent}
