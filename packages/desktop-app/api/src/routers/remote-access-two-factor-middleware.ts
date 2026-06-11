@@ -17,6 +17,29 @@ import type { EncryptedPayloadEnvelope } from '../services/remote/remote-session
 import { verifyRemoteWorkerEmailIdentity } from '../utils/remote-worker-identity';
 import { RemoteAccessAssetsServer } from './remote-access-assets-server';
 
+/**
+ * @deprecated / implementation detail only.
+ *
+ * All usage of remote auth enforcement now goes through the SINGLE CONSOLIDATED
+ * `remoteAccessSecurity` (in remote-api-access-security-middleware.ts).
+ *
+ * The router applies ONLY that one middleware.
+ *
+ * Key flow (per requirement):
+ * - If 2FA required (isAnywhereAccessTwoFactorRequired, unless AGLIT_MANAGED_DEVICE bypass):
+ *     2FA code (challenge verify) MUST happen BEFORE any E2E key exchange
+ *     (client sending encryptionPublicKey to get serverEncryptionPublicKey + token).
+ * - If not required: key exchange is immediate; server generates its ECDH pair,
+ *   registers client's pub, returns its pub, both derive the AES-GCM key and sync.
+ * - Subsequent /remote-access/api calls (init, execute, getAgent for streams, etc.)
+ *   then get proper remoteSession + encryptionKey attached, with signing + body
+ *   crypto.
+ *
+ * This (plus the cache invalidation on key rotation and client-side repair robustness)
+ * resolves the repeated "aes/gcm: invalid ghash tag", repair storms, and 4xx on
+ * scoped desktop live stream paths.
+ */
+
 const AUTH_ROUTE = '/auth';
 const HEADER_REMOTE_SESSION = 'x-aglit-remote-session';
 const HEADER_CLIENT_INSTANCE = 'x-aglit-client-instance';
@@ -137,8 +160,9 @@ const wrapResponseEncryption = (
       return originalJson(body);
     }
     const activeEncryptionKey =
-      ((res as unknown as Record<symbol, unknown>)[RESPONSE_ENCRYPTION_KEY] as Buffer | undefined) ??
-      encryptionKey;
+      ((res as unknown as Record<symbol, unknown>)[RESPONSE_ENCRYPTION_KEY] as
+        | Buffer
+        | undefined) ?? encryptionKey;
     const encrypted = sessionService.encryptPayloadWithKey(activeEncryptionKey, body);
     res.setHeader(ENCRYPTED_RESPONSE_HEADER, '1');
     ensureExposedHeaders(res, ['X-Aglit-Encrypted']);
@@ -220,7 +244,9 @@ const decryptRequestBodyIfNeeded = async (
       method: req.method,
       sessionId: req.remoteSession?.sessionId ?? null,
       encryptionKeyFingerprint: fingerprintBufferForLog(encryptionKey),
-      clientEncryptionKeyFingerprint: fingerprintValueForLog(req.remoteSession?.encryptionPublicKey),
+      clientEncryptionKeyFingerprint: fingerprintValueForLog(
+        req.remoteSession?.encryptionPublicKey
+      ),
       serverEncryptionKeyFingerprint: fingerprintValueForLog(
         req.remoteSession?.encryptionServerPublicKey
       ),
@@ -458,16 +484,31 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
     const isAuthPostRequest = req.path === AUTH_ROUTE && method === 'POST';
 
     twoFactorRequired = await resolveTwoFactorRequirement();
+    // Note: managed device default (no 2FA) is now handled inside
+    // SystemSettingsService.isAnywhereAccessTwoFactorRequired() so that explicit
+    // user configuration to require 2FA on a managed device is respected.
 
     // Always run remote session binding + E2E encryption key validation/bootstrap
     // for remote access (this provides the server public key on 'no_encryption_key'
     // so clients can complete the binding). Only the additional user 2FA *challenge*
     // (code entry) is gated by the setting.
-    // For managed devices (twoFactorRequired=false) we still enforce E2E session
-    // keys but set requiresTwoFactor:false in responses so the client does auto-repair
-    // without showing the 2FA UI.
+    // twoFactorRequired comes from the service, which now honors per-device
+    // managed config via AGLIT_MANAGED_REQUIRE_TWO_FACTOR env (set from that
+    // device's config) + explicit setting + managed default.
+    // When false we still enforce E2E but return requiresTwoFactor:false.
 
     if (isAuthGetRequest || isAuthPostRequest) {
+      return next();
+    }
+
+    const workerEmailIdentityVerification = verifyRemoteWorkerEmailIdentity(
+      remoteReq,
+      remoteUserEmail
+    );
+    const hasScopedPublicChatSession =
+      typeof remoteReq.headers?.['x-aglit-public-chat-session'] === 'string' &&
+      remoteReq.headers['x-aglit-public-chat-session'].trim().length > 0;
+    if (hasScopedPublicChatSession && workerEmailIdentityVerification.ok) {
       return next();
     }
 
@@ -488,11 +529,6 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
       if (isUnsignedSessionAssetSafeRequest(req, isSafeMethod)) {
         return next();
       }
-
-      const workerEmailIdentityVerification = verifyRemoteWorkerEmailIdentity(
-        remoteReq,
-        remoteUserEmail
-      );
 
       // Cookie-authenticated safe reads should not require per-request signing,
       // but they still need the session encryption context for encrypted SSE/JSON.
@@ -600,16 +636,52 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
             response.setHeader(HEADER_SERVER_ENCRYPTION_KEY, repair.serverPublicKey);
             ensureExposedHeaders(response, [HEADER_SERVER_ENCRYPTION_KEY]);
           }
+          const repairedContext = await remoteSessionService.getEncryptionContext(
+            session.sessionId
+          );
+          const serverPublicKey = await remoteSessionService.getServerEncryptionPublicKey(
+            session.sessionId
+          );
+          if (serverPublicKey) {
+            response.setHeader(HEADER_SERVER_ENCRYPTION_KEY, serverPublicKey);
+            ensureExposedHeaders(response, [HEADER_SERVER_ENCRYPTION_KEY, 'X-Aglit-Encrypted']);
+          }
+          remoteReq.encryptionKey = repairedContext.key;
+          remoteReq.encryptionKeyAlgorithm = repairedContext.algorithm as EncryptionKeyAlgorithm;
+          wrapResponseEncryption(response, repairedContext.key, remoteSessionService);
+          if (!isSafeMethod && !isAuthPostRequest) {
+            const payload = remoteReq.body as EncryptedPayloadEnvelope | undefined;
+            if (!remoteSessionService.isEncryptedEnvelope(payload)) {
+              return response.status(400).json({
+                authenticated: false,
+                requiresTwoFactor: twoFactorRequired,
+                reason: 'encryption_required' as RemoteSessionFailureReason,
+                message: 'End-to-end encrypted payload is required for this request.',
+              });
+            }
+          }
+          const payload = remoteReq.body as EncryptedPayloadEnvelope | undefined;
+          if (remoteSessionService.isEncryptedEnvelope(payload)) {
+            const decrypted = await decryptRequestBodyIfNeeded(
+              remoteReq,
+              response,
+              repairedContext.key,
+              remoteSessionService
+            );
+            if (!decrypted) {
+              return;
+            }
+          }
         } catch (repairError) {
           console.error('❌ [RemoteAccess] Failed to repair encryption keys:', repairError);
+          return response.status(401).json({
+            authenticated: false,
+            requiresTwoFactor: twoFactorRequired,
+            reason: 'no_encryption_key',
+            serverEncryptionPublicKey: rotatedKey ?? undefined,
+            sessionId: session.sessionId,
+          });
         }
-        return response.status(401).json({
-          authenticated: false,
-          requiresTwoFactor: twoFactorRequired,
-          reason: 'no_encryption_key',
-          serverEncryptionPublicKey: rotatedKey ?? undefined,
-          sessionId: session.sessionId,
-        });
       }
 
       return next();

@@ -102,7 +102,9 @@ const readTaskWorkspaceMediaUrl = (task: Record<string, unknown>): string | unde
 
   if (companyLogoUrl) {
     if (isReferenceRelativeAssetPath(companyLogoUrl)) {
-      return workspaceId ? buildWorkspaceReferenceAssetPath(workspaceId, companyLogoUrl) : undefined;
+      return workspaceId
+        ? buildWorkspaceReferenceAssetPath(workspaceId, companyLogoUrl)
+        : undefined;
     }
     return companyLogoUrl;
   }
@@ -113,7 +115,7 @@ const readTaskWorkspaceMediaUrl = (task: Record<string, unknown>): string | unde
 const resolveMobileTaskImageUrl = (
   task: Record<string, unknown>,
   remoteRuntimeBaseUrl: string,
-  activeDeviceId: string | null,
+  activeDeviceId: string | null
 ): string | undefined => {
   const previewUrl = readTaskPreviewMediaUrl(task) ?? readTaskWorkspaceMediaUrl(task);
   const rawUrl = previewUrl ?? '';
@@ -377,7 +379,8 @@ export function useMobileHomeResources(props: any) {
 
   const loadTasks = useCallback(async () => {
     if (!hasSession || !effectiveRemoteAuthBootstrapReady) {
-      setTasks([]);
+      // Keep any cached tasks from previous successful load (for snappy UI on re-entry or transient auth hiccups);
+      // still allow the caller to decide, but don't wipe the cache here.
       setTasksLoading(false);
       return;
     }
@@ -389,7 +392,17 @@ export function useMobileHomeResources(props: any) {
       return;
     }
 
-    setTasksLoading(true);
+    const currentTasks = useMobileHomeResourceStore.getState().tasks || [];
+    const hasCachedTasks = currentTasks.length > 0;
+    // Cache support: if we have previous data, show it immediately (no skeleton) and do the fetch
+    // for fresh data in background. This preserves the exact current fetch lifecycle (the request,
+    // parsing, setTasks on success, error handling) while making repeated navigations / scope changes
+    // feel cached. The store acts as the in-memory cache; components already render from store state.
+    if (hasCachedTasks) {
+      setTasksLoading(false);
+    } else {
+      setTasksLoading(true);
+    }
     try {
       const currentSelection = useMobileRemoteSelectionStore.getState().selectedWorkspaceId.trim();
       const resolvedWorkspaceId =
@@ -436,7 +449,7 @@ export function useMobileHomeResources(props: any) {
               });
               return null;
             }
-        })()
+          })()
         : Promise.resolve(null);
 
       const taskListPromise = executeTaskTool(
@@ -461,11 +474,7 @@ export function useMobileHomeResources(props: any) {
       const activeDeviceId = activeRemoteDeviceIdRef.current?.trim() || null;
       setTasks(
         nextTasks.map((task: Record<string, unknown>) => {
-          const imageUrl = resolveMobileTaskImageUrl(
-            task,
-            remoteRuntimeBaseUrl,
-            activeDeviceId
-          );
+          const imageUrl = resolveMobileTaskImageUrl(task, remoteRuntimeBaseUrl, activeDeviceId);
           return imageUrl ? { ...task, imageUrl } : task;
         })
       );

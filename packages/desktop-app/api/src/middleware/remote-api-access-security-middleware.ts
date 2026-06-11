@@ -43,6 +43,33 @@ import {
 } from '../routers/remote-access-public-auth';
 
 /**
+ * Consolidated single auth middleware for all remote-access concerns.
+ *
+ * This is THE one middleware applied to remote paths (see remote-access-router.ts).
+ * It covers:
+ * - Context (agent, workspace, device, public chat session, user email)
+ * - Remote session token validation + attachment
+ * - E2E encryption (ECDH key derivation, req body decrypt, res encryption wrapping)
+ * - Signing verification
+ * - 2FA / device approval gating (delegated for full logic)
+ *
+ * Per the requirement: when 2FA is required (system setting, unless managed device bypass),
+ * a valid 2FA code must be provided and verified *before* E2E key exchange (the
+ * encryptionPublicKey <-> serverEncryptionPublicKey bootstrap) is allowed.
+ * When 2FA is not required, key exchange is direct: keys are generated on server,
+ * client pub registered, server pub returned, and both sides derive + sync the AES key.
+ *
+ * The bootstrap enforcement lives in the /auth handlers (public-auth.ts), which
+ * now gate the mint/create paths. The runtime enforcement (for subsequent init/execute/
+ * stream calls) is here + the delegated logic.
+ *
+ * This eliminates the previous split (security + separate two-factor + public-auth
+ * concerns) that caused inconsistent bindings, post-repair decrypt failures (ghash tag),
+ * and flakiness on scoped workspace desktop live streams / init / execute.
+ */
+import { requireTwoFactorSession } from '../routers/remote-access-two-factor-middleware';
+
+/**
  * Canonical security modes for remote access endpoints.
  */
 export type RemoteAccessSecurityMode = 'mcp' | 'remote';
@@ -1968,6 +1995,19 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         // Use agentId as subdomainHash since we resolved via query param not subdomain
         req.resolvedAgent = { agentId, subdomainHash: agentId, isVerified: true };
       }
+
+      // CONSOLIDATED AUTH: For 'remote' mode (the main remote-access API and desktop stream
+      // paths), delegate to the (former) two-factor enforcement. This ensures that the
+      // single `remoteAccessSecurity` middleware always performs the full remote session
+      // + E2E key derivation/attachment + signing + 2FA requirement checks.
+      //
+      // There is now only one auth middleware the caller applies. The two-factor file
+      // is an implementation detail under this consolidated entry point.
+      if (mode === 'remote' && !isRemoteAccessAuthPath(req.path || req.originalUrl || '')) {
+        // requireTwoFactorSession will call next() or send 401 and not call next.
+        return requireTwoFactorSession(req, res, next);
+      }
+
       next();
     } catch (error) {
       console.error(`❌ [RemoteAccessSec] [${requestId}] Security middleware error:`, error);

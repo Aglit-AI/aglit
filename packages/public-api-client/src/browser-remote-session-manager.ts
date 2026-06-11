@@ -10,6 +10,7 @@ import {
   generateEncryptionKeyPair,
   getDerivedAesKeyBase64,
   getEncryptionKeyInfo,
+  getStoredEncryptionKeyPair,
   getStoredServerPublicKey,
   hasEncryptionKey,
   isE2EEncryptionReady,
@@ -30,6 +31,7 @@ import {
   importAndStoreKeyPair,
   signUrl,
   storeKeyPair,
+  getSigningKeyInfo,
   urlNeedsSigning,
 } from '@aglit-ai/crypto/request-signing';
 
@@ -251,7 +253,7 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
     if (bootstrap.authenticatedEmail) {
       bindings.setRemoteUserEmail(bootstrap.authenticatedEmail);
     }
-    if (bootstrap.sessionId && options.persistChatAuthSession) {
+    if (bootstrap.sessionId && options.persistChatAuthSession !== false) {
       bindings.setPublicChatAuthSessionId(bootstrap.sessionId);
     }
     if (sessionOwnerSessionId && bootstrap.sessionOwnerToken) {
@@ -264,7 +266,7 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
       }
     }
 
-    if (bootstrap.serverEncryptionPublicKey && options.persistServerEncryptionKey === true) {
+    if (bootstrap.serverEncryptionPublicKey && options.persistServerEncryptionKey !== false) {
       try {
         await setServerEncryptionPublicKey(bootstrap.serverEncryptionPublicKey);
       } catch (error) {
@@ -283,6 +285,18 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
     bindings.clearRemoteSessionToken();
     bindings.clearRemoteSessionId();
     bindings.clearPublicChatAuthSessionId();
+  };
+
+  const getReusableEncryptionKeyPair = async (
+    logPrefix: string
+  ): Promise<PublicApiSecurityEncryptionKeyPair | null> => {
+    try {
+      return await getStoredEncryptionKeyPair();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.warn(`${logPrefix} Failed to load stored remote encryption keypair:`, message);
+      return null;
+    }
   };
 
   const commitAuthenticatedBootstrap = async (
@@ -334,7 +348,7 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
       return applyBootstrapPayload(payload, {
         logPrefix: options.logPrefix,
         persistChatAuthSession: options.persistChatAuthSession,
-        persistServerEncryptionKey: false,
+        persistServerEncryptionKey: true,
       });
     });
 
@@ -353,19 +367,27 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
     authenticateAndCommitInflight = (async () => {
       await waitForRemoteSessionCredentialUpdate();
       const externalSigningPublicKey = readTrimmedString(options.externalSigningPublicKey);
-      const signingKeyPair = externalSigningPublicKey
-        ? null
-        : await generateSigningKeyPair(
-            options.signingKeyExtractable,
-            options.signingKeyPreferredAlgorithm
-          );
-      const encryptionKeyPair = await generateEncryptionKeyPair();
+      const storedSigningKeyInfo = externalSigningPublicKey ? null : await getSigningKeyInfo();
+      const signingKeyPair =
+        externalSigningPublicKey || storedSigningKeyInfo
+          ? null
+          : await generateSigningKeyPair(
+              options.signingKeyExtractable,
+              options.signingKeyPreferredAlgorithm
+            );
+      const encryptionKeyPair =
+        (await getReusableEncryptionKeyPair(options.logPrefix)) ??
+        (await generateEncryptionKeyPair());
       const payload = await options.request({
         clientInstanceId,
-        signingPublicKey: externalSigningPublicKey ?? signingKeyPair?.publicKeyBase64 ?? '',
+        signingPublicKey:
+          externalSigningPublicKey ??
+          storedSigningKeyInfo?.publicKeyBase64 ??
+          signingKeyPair?.publicKeyBase64 ??
+          '',
         signingKeyAlgorithm: externalSigningPublicKey
           ? readTrimmedString(options.externalSigningKeyAlgorithm)
-          : signingKeyPair?.algorithm,
+          : (storedSigningKeyInfo?.algorithm ?? signingKeyPair?.algorithm ?? null),
         encryptionPublicKey: encryptionKeyPair.publicKeyBase64,
         encryptionKeyAlgorithm: 'ECDH-P256',
       });

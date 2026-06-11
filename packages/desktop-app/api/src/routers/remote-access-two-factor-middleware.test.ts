@@ -2,7 +2,9 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import type { RequestHandler } from 'express';
 
-// Note: requireTwoFactorSession reads dependencies from tsyringe container.
+// Note: requireTwoFactorSession is now provided by the consolidated remoteAccessSecurity
+// middleware (see remote-api-access-security-middleware.ts). This test still imports
+// the symbol for compatibility during the consolidation.
 import { requireTwoFactorSession } from './remote-access-two-factor-middleware';
 
 type RemoteClientSession = { sessionId: string };
@@ -107,9 +109,7 @@ jest.mock('../utils/remote-worker-identity', () => ({
   })),
 }));
 
-const {
-  verifyRemoteWorkerEmailIdentity,
-} = jest.requireMock('../utils/remote-worker-identity') as {
+const { verifyRemoteWorkerEmailIdentity } = jest.requireMock('../utils/remote-worker-identity') as {
   verifyRemoteWorkerEmailIdentity: jest.Mock;
 };
 
@@ -162,7 +162,7 @@ describe('requireTwoFactorSession (security)', () => {
   it('rejects when signing key is missing', async () => {
     mockRemoteSessionService.sessionHasSigningKey.mockResolvedValue(false);
     const { res, next } = await invoke(requireTwoFactorSession, {
-      method: 'GET',
+      method: 'POST',
       path: '/chats/active',
       originalUrl: '/chats/active',
       remoteUser: { email: 'user@example.com' },
@@ -182,7 +182,7 @@ describe('requireTwoFactorSession (security)', () => {
 
   it('rejects when request signature is missing', async () => {
     const { res, next } = await invoke(requireTwoFactorSession, {
-      method: 'GET',
+      method: 'POST',
       path: '/chats/active',
       originalUrl: '/chats/active',
       remoteUser: { email: 'user@example.com' },

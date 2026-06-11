@@ -291,7 +291,6 @@ export function useRemoteSurfaceAuthGate(
             });
             const bootstrapResult = await runtimeAPI.applySecurityBootstrapPayload(payload, {
               logPrefix: '[useRemoteSurfaceAuthGate]',
-              persistChatAuthSession: true,
             });
             const hasBootstrapMaterial = Boolean(
               bootstrapResult.sessionId && bootstrapResult.sessionToken
@@ -385,7 +384,6 @@ export function useRemoteSurfaceAuthGate(
                     authenticatePayload,
                     {
                       logPrefix: '[useRemoteSurfaceAuthGate]',
-                      persistChatAuthSession: true,
                     }
                   );
                   const nextEncryptionReady = await runtimeAPI.hasSecurityEncryptionKey();
@@ -483,7 +481,6 @@ export function useRemoteSurfaceAuthGate(
                 if (ok && payload?.authenticated === true) {
                   const retryBootstrap = await runtimeAPI.applySecurityBootstrapPayload(payload, {
                     logPrefix: '[useRemoteSurfaceAuthGate]',
-                    persistChatAuthSession: true,
                   });
                   const retryHasBootstrapMaterial = Boolean(
                     retryBootstrap.sessionId && retryBootstrap.sessionToken
@@ -513,8 +510,6 @@ export function useRemoteSurfaceAuthGate(
                 const result = await runtimeAPI.authenticateAndCommitSecurityBootstrap({
                   clientInstanceId,
                   logPrefix: '[useRemoteSurfaceAuthGate]',
-                  persistChatAuthSession: true,
-                  persistServerEncryptionKey: false,
                   request: async authBody => {
                     const authenticateResult = await authenticateRemoteSurface({
                       workspaceId,

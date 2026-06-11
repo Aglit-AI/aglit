@@ -4,18 +4,15 @@ import { FormEvent, useCallback, useEffect, useId, useRef, useState } from 'reac
 
 import { CheckCircle2, Loader2, ShieldCheck } from 'lucide-react';
 
-import { OneTimeCodeField } from '../components/shared/OneTimeCodeField';
 import { runtimeAPI } from '../api/runtime-api';
+import { OneTimeCodeField } from '../components/shared/OneTimeCodeField';
 import {
   getRemoteDeviceId,
   getRemoteSessionClientId,
   getRemoteWorkspaceIdFromLocation,
   isRemoteUserChat,
 } from '../config/api';
-import {
-  authenticateRemoteSurface,
-  checkRemoteSurfaceAuth,
-} from '../utils/remoteSurfaceAuthApi';
+import { authenticateRemoteSurface, checkRemoteSurfaceAuth } from '../utils/remoteSurfaceAuthApi';
 
 interface TwoFactorChallengePayload {
   challengeId: string;
@@ -188,7 +185,6 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
           setIsComplete(true);
           void runtimeAPI.applySecurityBootstrapPayload(payload, {
             logPrefix: '[RemoteTwoFactor]',
-            persistChatAuthSession: true,
           });
           if (onComplete) {
             onComplete({
@@ -323,7 +319,6 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
         const authResult = await runtimeAPI.authenticateAndCommitSecurityBootstrap({
           clientInstanceId,
           logPrefix: '[RemoteTwoFactor]',
-          persistChatAuthSession: true,
           externalSigningPublicKey: useExternalKey ? externalPublicKey : null,
           request: async authBody => {
             const requestBody: Record<string, string | undefined> = {
@@ -354,8 +349,10 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
         payload = authResult?.payload ?? payload;
 
         if (payload?.authenticated) {
-          const sessionToken = authResult?.bootstrap?.sessionToken ?? authPayloadString(payload.sessionToken);
-          const sessionId = authResult?.bootstrap?.sessionId ?? authPayloadString(payload.sessionId);
+          const sessionToken =
+            authResult?.bootstrap?.sessionToken ?? authPayloadString(payload.sessionToken);
+          const sessionId =
+            authResult?.bootstrap?.sessionId ?? authPayloadString(payload.sessionId);
 
           if (
             !payload.serverEncryptionPublicKey ||

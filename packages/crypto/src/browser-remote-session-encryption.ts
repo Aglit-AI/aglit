@@ -35,7 +35,10 @@ export function configureRemoteSessionEncryptionRuntimeContext(
 }
 
 const normalizeStorageKeyPart = (value: string): string =>
-  value.trim().replace(/[^a-zA-Z0-9._:-]/g, '_').slice(0, 160);
+  value
+    .trim()
+    .replace(/[^a-zA-Z0-9._:-]/g, '_')
+    .slice(0, 160);
 
 const getStorageKey = (): string => {
   const configured = runtimeContext.getStorageKey?.();
@@ -170,6 +173,23 @@ export async function generateEncryptionKeyPair(): Promise<{
   return {
     privateKey: keyPair.privateKey,
     publicKeyBase64,
+  };
+}
+
+/**
+ * Load the stored device encryption keypair without rotating it.
+ */
+export async function getStoredEncryptionKeyPair(): Promise<{
+  privateKey: CryptoKey;
+  publicKeyBase64: string;
+} | null> {
+  const entry = await getDeviceEntry();
+  if (!entry?.privateKey || !entry.publicKeyBase64) {
+    return null;
+  }
+  return {
+    privateKey: entry.privateKey,
+    publicKeyBase64: entry.publicKeyBase64,
   };
 }
 
@@ -623,9 +643,7 @@ export async function waitForRemoteSessionCredentialUpdate(): Promise<void> {
   });
 }
 
-export async function runRemoteSessionCredentialUpdate<T>(
-  operation: () => Promise<T>
-): Promise<T> {
+export async function runRemoteSessionCredentialUpdate<T>(operation: () => Promise<T>): Promise<T> {
   const previous = credentialUpdatePromise;
   let releaseCurrent: () => void = () => {};
   const current = new Promise<void>(resolve => {

@@ -1625,7 +1625,10 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         typeof req.baseUrl === 'string' && req.baseUrl.startsWith(REMOTE_ACCESS_API_PREFIX);
       const hasWorkspaceOrDeviceScope =
         isWorkspaceScopeRequest &&
-        (req.query?.workspaceId || req.query?.deviceId || req.params?.workspaceId || req.params?.deviceId);
+        (req.query?.workspaceId ||
+          req.query?.deviceId ||
+          req.params?.workspaceId ||
+          req.params?.deviceId);
       if (hasRemoteSessionBindingHeader && hasWorkspaceOrDeviceScope) {
         return true;
       }
@@ -1803,14 +1806,18 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     // For workspace/device-scoped remote access using the remote session binding
     // (from web remote RuntimeAPI or similar), bypass the public/owner resolve
     // so the request reaches the consolidated inner middlewares
-    // (remoteAccessSecurity + requireTwoFactorSession + decrypt) which properly
+    // (the single consolidated remoteAccessSecurity which now internally includes
+    // the former two-factor + E2E + session enforcement + decrypt) which properly
     // validate the X-Aglit-Remote-Session token and E2E key.
     const hasRemoteSessionBindingHeader =
       typeof req.headers?.['x-aglit-remote-session'] === 'string' &&
       req.headers['x-aglit-remote-session'].trim().length > 0;
     const hasWorkspaceOrDeviceScope =
       isWorkspaceScopeRequest &&
-      (req.query?.workspaceId || req.query?.deviceId || req.params?.workspaceId || req.params?.deviceId);
+      (req.query?.workspaceId ||
+        req.query?.deviceId ||
+        req.params?.workspaceId ||
+        req.params?.deviceId);
     if (hasRemoteSessionBindingHeader && hasWorkspaceOrDeviceScope) {
       if (isChatsInitRequest) {
         console.log('[RemoteAccess] chats/init auth gate:remote-session-binding', {
@@ -2488,15 +2495,95 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       activeSessionIds.add(session.streamId);
     });
 
+    // Include active remote E2E sessions so the supervisor can pin them to the draining
+    // generation and (with carry-over) migrate their key material. This lets remote-access
+    // sessions participate in the "keep old gen alive until carry-over completes" flow.
+    let remoteSessionIds: string[] = [];
+    try {
+      const rss = container.resolve(RemoteSessionService);
+      remoteSessionIds =
+        typeof (rss as any).getActiveRemoteSessionIds === 'function'
+          ? (rss as any).getActiveRemoteSessionIds()
+          : [];
+      remoteSessionIds.forEach((id: string) => activeSessionIds.add(id));
+    } catch {
+      remoteSessionIds = [];
+    }
+
     return res.json({
       activeProviderInvocations: activeProviderInvocations.length,
       activeTerminalSessions: terminalSessions.length,
       activeWebRtcSessions: webRtcSessions.length,
+      activeRemoteSessions: remoteSessionIds.length,
       activeSessionIds: [...activeSessionIds],
       generationId: process.env.AGLIT_DEPLOY_GENERATION_ID || null,
       timestamp: new Date().toISOString(),
     });
   });
+
+  // Loopback-only endpoints for supervisor generation carry-over of remote E2E sessions.
+  // These allow the supervisor to migrate active remote session state (including the
+  // server ECDH private key material) from a draining generation to the new active one.
+  // Once migrated + pins updated, the old gen can fully drain and stop; the new gen
+  // continues the live remote-access E2E sessions seamlessly.
+  const isLocalRequest = (r: any) => {
+    const ra = String(r.socket?.remoteAddress || '');
+    const ff = String(r.headers?.['x-forwarded-for'] || '');
+    return (
+      ra === '127.0.0.1' ||
+      ra === '::1' ||
+      ra === '::ffff:127.0.0.1' ||
+      ff === '127.0.0.1' ||
+      ff === '::1'
+    );
+  };
+
+  app.get('/__aglit/runtime/export-active-remote-sessions', (req: any, res: any) => {
+    if (!isLocalRequest(req)) return res.status(404).json({ error: 'Not Found' });
+    const rss = container.resolve(RemoteSessionService);
+    (rss as any)
+      .exportActiveRemoteSessionsForCarryOver()
+      .then((sessions: any[]) => {
+        res.json({
+          sessions,
+          generationId: process.env.AGLIT_DEPLOY_GENERATION_ID || null,
+          timestamp: new Date().toISOString(),
+        });
+      })
+      .catch((e: any) => res.status(500).json({ error: String(e) }));
+  });
+
+  app.post(
+    '/__aglit/runtime/import-remote-sessions',
+    express.json({ limit: '10mb' }),
+    (req: any, res: any) => {
+      if (!isLocalRequest(req)) return res.status(404).json({ error: 'Not Found' });
+      const { sessions } = req.body || {};
+      const rss = container.resolve(RemoteSessionService);
+      (rss as any)
+        .importRemoteSessionsForCarryOver(sessions || [])
+        .then((count: number) => {
+          res.json({ success: true, imported: count });
+        })
+        .catch((e: any) => res.status(500).json({ error: String(e) }));
+    }
+  );
+
+  app.post(
+    '/__aglit/runtime/prune-migrated-remote-sessions',
+    express.json(),
+    (req: any, res: any) => {
+      if (!isLocalRequest(req)) return res.status(404).json({ error: 'Not Found' });
+      const { sessionIds } = req.body || {};
+      const rss = container.resolve(RemoteSessionService);
+      (rss as any)
+        .pruneMigratedRemoteSessions(sessionIds || [])
+        .then(() => {
+          res.json({ success: true });
+        })
+        .catch((e: any) => res.status(500).json({ error: String(e) }));
+    }
+  );
 
   // Canonical remote runtime API
   app.use(REMOTE_ACCESS_API_PREFIX, requireApiKey, workspaceRuntimeApiRouter);

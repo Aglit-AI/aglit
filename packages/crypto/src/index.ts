@@ -38,6 +38,7 @@ export {
   generateEncryptionKeyPair,
   getDerivedAesKeyBase64,
   getEncryptionKeyInfo,
+  getStoredEncryptionKeyPair,
   getStoredServerPublicKey,
   hasEncryptionKey,
   isE2EEncryptionReady,
@@ -50,3 +51,11 @@ export {
   type EncryptedPayloadEnvelope,
   type RemoteSessionEncryptionRuntimeContext,
 } from './browser-remote-session-encryption';
+
+// Remote session E2E primitives (ECDH + AES-GCM) — single source for algorithms,
+// derive, encrypt/decrypt envelopes used by both client (via public-api-client
+// wrappers + storage providers) and server runtimes (desktop guest, etc.).
+// Storage is runtime-specific (IndexedDB/browser provider on client; durable
+// device-keyed store on server via FileStorage + AGLIT_USER_DATA_PATH).
+// This is the centralized place for "where it's stored, algorithms supported".
+export * from './remote-session-crypto';

@@ -884,10 +884,19 @@ const parseResponsePayload = async (
       try {
         return await decryptPayloadWithAesKeyBase64(envelope, null);
       } catch (retryError) {
-        console.warn('[RuntimeAPI] Failed to decrypt response with current encryption key:', {
-          originalError: decryptError,
-          retryError,
-        });
+        // Only warn for unexpected decrypt failures on successful responses.
+        // 4xx auth failures (e.g. 401 from server when remote session binding is invalid or
+        // during repair) often come back as (or are treated as) encrypted envelopes under a
+        // key the current client context doesn't have yet; the tag mismatch is expected noise
+        // during recovery and the upper layer will trigger repair based on the 401 status.
+        // Also skip the noisy warn if a repair is already in flight so we don't spam during
+        // the recovery window for in-flight responses that crossed the key rotation.
+        if (response.status < 400 && !remoteSessionRepairInflight) {
+          console.warn('[RuntimeAPI] Failed to decrypt response with current encryption key:', {
+            originalError: decryptError,
+            retryError,
+          });
+        }
       }
       throw decryptError;
     }
@@ -936,7 +945,18 @@ const parseResponsePayload = async (
           );
         }
       }
-      console.warn('[RuntimeAPI] Failed to decrypt response:', decryptError);
+      // Avoid scary decrypt warnings for auth error responses (401/403) — these are
+      // expected during remote session repair when the server returns a plain or
+      // differently-keyed error body for 'invalid_session' / 'no_encryption_key' etc.
+      // The status + reason in the response will drive the repair/retry at the call site.
+      if (response.status >= 400) {
+        // Return the parsed (or raw) error body so callers see the 401 + requiresTwoFactor/reason
+        // and can decide on repair without throwing a decrypt error.
+        return parsed;
+      }
+      if (!remoteSessionRepairInflight) {
+        console.warn('[RuntimeAPI] Failed to decrypt response:', decryptError);
+      }
       const error = new Error('Failed to decrypt encrypted response');
       (error as any).code = 'encrypted_response_decrypt_failed';
       throw error;
@@ -1250,8 +1270,6 @@ const repairRemoteSessionAuth = async (
     const result = await requireRuntimePublicApiSecurity().authenticateAndCommitBootstrap({
       clientInstanceId,
       logPrefix: '[RuntimeAPI]',
-      persistChatAuthSession: true,
-      persistServerEncryptionKey: false,
       request: async authBody => {
         const response = await fetch(buildUrlForContext(context, authPath), {
           method: 'POST',
@@ -1277,6 +1295,14 @@ const repairRemoteSessionAuth = async (
     });
 
     clearDerivedKeyCache();
+    // Pre-warm the derived AES key under the (possibly new) storage key so the
+    // immediate retry picks up the freshly stored client+server key material
+    // without an extra async derivation window that could race with headers.
+    try {
+      await tryGetDerivedAesKeyBase64();
+    } catch {
+      // Non-fatal; the retry path will derive on demand.
+    }
     console.warn('[RuntimeAPI] Remote session auth repair committed', {
       reason,
       path: sourcePath,
@@ -1334,11 +1360,11 @@ const getRemoteSessionFreshBindingKey = (): string | null => {
   return `${deviceId}:${workspaceId}:${clientInstanceId}`;
 };
 
-const ensureFreshRemoteSessionBindingForEncryptedRequest = async (
+const ensureFreshRemoteSessionBindingForRequest = async (
   context: ChatContext,
   path: string
 ): Promise<void> => {
-  if (context !== 'remote') {
+  if (context !== 'remote' || isPublicAuthPath(path)) {
     return;
   }
 
@@ -1360,7 +1386,7 @@ const ensureFreshRemoteSessionBindingForEncryptedRequest = async (
         return repaired;
       })
       .catch(error => {
-        console.warn('[RuntimeAPI] Fresh remote session binding failed before encrypted request:', {
+        console.warn('[RuntimeAPI] Fresh remote session binding failed before request:', {
           path,
           error,
         });
@@ -1537,8 +1563,12 @@ const makeRequest = async <T>(
 
   const willEncryptRemotePayload = shouldEncryptRemote && payload !== undefined;
 
+  if (shouldEncryptRemote) {
+    await ensureFreshRemoteSessionBindingForRequest(context, path);
+    await waitForStableRemoteSessionCredentials(context, path, 'before-protected-request');
+  }
+
   if (willEncryptRemotePayload) {
-    await ensureFreshRemoteSessionBindingForEncryptedRequest(context, path);
     await waitForStableRemoteSessionCredentials(context, path, 'before-encrypt');
   }
 
@@ -1593,7 +1623,7 @@ const makeRequest = async <T>(
       });
     } catch (encryptError) {
       console.warn('[RuntimeAPI] Failed to encrypt request payload:', encryptError);
-      if (!remoteDecryptRecoveryAttempted) {
+      if (!remoteDecryptRecoveryAttempted && !remoteSessionRepairInflight) {
         const repaired = await repairRemoteSessionAuth(context, 'no_encryption_key', path).catch(
           error => {
             console.warn(
@@ -1724,7 +1754,7 @@ const makeRequest = async <T>(
       parseErrorCode === 'encrypted_response_decrypt_failed' &&
       typeof window !== 'undefined'
     ) {
-      if (!remoteDecryptRecoveryAttempted) {
+      if (!remoteDecryptRecoveryAttempted && !remoteSessionRepairInflight) {
         const repaired = await repairRemoteSessionAuth(context, 'e2e_decrypt_failed', path).catch(
           error => {
             console.warn('[RuntimeAPI] Remote session repair after decrypt failure failed:', error);
@@ -1737,6 +1767,12 @@ const makeRequest = async <T>(
             path,
             sessionId: requestSessionId,
           });
+          // Ensure the just-committed credentials (new derived AES from the repair bootstrap)
+          // are stable in the security layer before the recursive retry attempts response decrypt.
+          // This helps when the original call had no request payload (GETs like /agents /session-assets)
+          // so the normal willEncryptRemotePayload waits were skipped, avoiding a race where the
+          // retry uses a stale derived key and immediately hits ghash mismatch again.
+          await waitForStableRemoteSessionCredentials(context, path, 'post-repair-retry');
           return makeRequest<T>(context, method, path, body, options, {
             publicAuthRecoveryAttempted,
             publicOwnerRecoveryAttempted,
@@ -1745,7 +1781,13 @@ const makeRequest = async <T>(
           });
         }
       }
-      dispatchRemoteSessionAuthRequired('runtime-api', 'e2e_decrypt_failed');
+      // Avoid dispatching/throwing repeatedly while a repair is already in flight or
+      // this request chain already attempted recovery. The inflight dedupe + the
+      // attempted flag prevent repair storms; we still want the caller to see a
+      // terminal auth error for this particular request.
+      if (!remoteDecryptRecoveryAttempted) {
+        dispatchRemoteSessionAuthRequired('runtime-api', 'e2e_decrypt_failed');
+      }
       const authError = new Error('Encryption key missing or invalid - please re-authenticate');
       (authError as any).status = 401;
       (authError as any).body = { reason: 'e2e_decrypt_failed' };
@@ -1801,7 +1843,11 @@ const makeRequest = async <T>(
       reason === 'no_encryption_key' &&
       typeof parsedBody?.serverEncryptionPublicKey === 'string' &&
       parsedBody.serverEncryptionPublicKey.trim().length > 0;
-    if (isRemoteEncryptionBootstrapRepair && !remoteDecryptRecoveryAttempted) {
+    if (
+      isRemoteEncryptionBootstrapRepair &&
+      !remoteDecryptRecoveryAttempted &&
+      !remoteSessionRepairInflight
+    ) {
       const repaired = await repairRemoteSessionAuth(context, 'no_encryption_key', path).catch(
         error => {
           console.warn('[RuntimeAPI] Remote session repair after missing key failed:', error);
@@ -1822,7 +1868,7 @@ const makeRequest = async <T>(
         });
       }
     }
-    if (isRemoteDecryptFailure && !remoteDecryptRecoveryAttempted) {
+    if (isRemoteDecryptFailure && !remoteDecryptRecoveryAttempted && !remoteSessionRepairInflight) {
       const repaired = await repairRemoteSessionAuth(
         context,
         reason ?? 'e2e_decrypt_failed',
@@ -1965,8 +2011,12 @@ const makeRawRequest = async (
   const willEncryptRemotePayload =
     isRemoteSessionContext && !isPublicAuthPath(path) && payload !== undefined;
 
+  if (isRemoteSessionContext && !isPublicAuthPath(path)) {
+    await ensureFreshRemoteSessionBindingForRequest(context, path);
+    await waitForStableRemoteSessionCredentials(context, path, 'raw-before-protected-request');
+  }
+
   if (willEncryptRemotePayload) {
-    await ensureFreshRemoteSessionBindingForEncryptedRequest(context, path);
     await waitForStableRemoteSessionCredentials(context, path, 'raw-before-encrypt');
   }
 
@@ -2012,7 +2062,7 @@ const makeRawRequest = async (
       }
     } catch (encryptError) {
       console.warn('[RuntimeAPI] Failed to encrypt raw request payload:', encryptError);
-      if (!remoteDecryptRecoveryAttempted) {
+      if (!remoteDecryptRecoveryAttempted && !remoteSessionRepairInflight) {
         const repaired = await repairRemoteSessionAuth(context, 'no_encryption_key', path).catch(
           error => {
             console.warn(
@@ -3183,6 +3233,14 @@ export class RuntimeAPI {
     body?: any,
     options?: { agentId?: string; contentType?: string; sessionId?: string; path?: string }
   ): Promise<Record<string, string>> {
+    if (this.context === 'remote' && options?.path && !isPublicAuthPath(options.path)) {
+      await ensureFreshRemoteSessionBindingForRequest(this.context, options.path);
+      await waitForStableRemoteSessionCredentials(
+        this.context,
+        options.path,
+        'headers-before-protected-request'
+      );
+    }
     const headers = await buildHeaders(this.context, options?.path ?? '', method, body, {
       sessionId: options?.sessionId,
     });
@@ -3822,6 +3880,15 @@ export const runtimeAPI = {
 
   hasSecurityEncryptionKey(): Promise<boolean> {
     return requireRuntimePublicApiSecurity().hasEncryptionKey();
+  },
+
+  waitForSecurityCredentialUpdate(): Promise<void> {
+    const sec = requireRuntimePublicApiSecurity();
+    const waiter = (sec as any)?.waitForCredentialUpdate;
+    if (typeof waiter === 'function') {
+      return waiter.call(sec).catch(() => {});
+    }
+    return Promise.resolve();
   },
 
   getSecurityEncryptionKeyInfo(): ReturnType<typeof getEncryptionKeyInfo> {

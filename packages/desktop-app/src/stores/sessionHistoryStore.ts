@@ -45,6 +45,7 @@ interface SessionHistoryState {
   loadConversation: (sessionId: string, agentId: string) => Promise<void>;
   refreshHistory: () => Promise<void>;
   clearCurrentConversation: () => void;
+  loadPersistedRemoteRecents: (deviceId?: string | null, workspaceId?: string | null) => boolean;
 }
 
 type RemoteSummaryLike = {
@@ -126,6 +127,73 @@ const shouldSuppressRemoteHistory = (): boolean => {
   // Suppressing here leaves stale or empty recents when users switch surfaces.
   return false;
 };
+
+const REMOTE_RECENTS_STORAGE_KEY_PREFIX = 'aglit-remote-recents-';
+
+function getRemoteRecentsStorageKey(deviceId: string | null, workspaceId: string | null): string {
+  const d = deviceId ? deviceId.trim() : '';
+  const w = workspaceId ? workspaceId.trim() : '';
+  return `${REMOTE_RECENTS_STORAGE_KEY_PREFIX}${d}:${w}`;
+}
+
+function persistRemoteRecents(
+  deviceId: string | null,
+  workspaceId: string | null,
+  data: {
+    summaries: P1ChatConversationSummary[];
+    totalCount: number;
+    hasMore: boolean;
+    lastScanTime: Date | null;
+  }
+) {
+  if (!deviceId && !workspaceId) return;
+  const key = getRemoteRecentsStorageKey(deviceId, workspaceId);
+  try {
+    localStorage.setItem(
+      key,
+      JSON.stringify({
+        summaries: data.summaries,
+        totalCount: data.totalCount,
+        hasMore: data.hasMore,
+        lastScanTime: data.lastScanTime ? data.lastScanTime.toISOString() : null,
+        savedAt: Date.now(),
+      })
+    );
+  } catch {
+    // ignore quota or other storage errors
+  }
+}
+
+function loadPersistedRemoteRecents(
+  deviceId: string | null,
+  workspaceId: string | null
+): {
+  summaries: P1ChatConversationSummary[];
+  totalCount: number;
+  hasMore: boolean;
+  lastScanTime: Date | null;
+} | null {
+  if (!deviceId && !workspaceId) return null;
+  const key = getRemoteRecentsStorageKey(deviceId, workspaceId);
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || !Array.isArray(parsed.summaries) || parsed.summaries.length === 0) return null;
+    if (parsed.savedAt && Date.now() - parsed.savedAt > 24 * 60 * 60 * 1000) return null; // 1 day expiry
+    const summaries = parsed.summaries
+      .map((s: any) => normalizeSummary(s))
+      .filter((s: any): s is P1ChatConversationSummary => !!s);
+    return {
+      summaries,
+      totalCount: typeof parsed.totalCount === 'number' ? parsed.totalCount : summaries.length,
+      hasMore: !!parsed.hasMore,
+      lastScanTime: parsed.lastScanTime ? new Date(parsed.lastScanTime) : null,
+    };
+  } catch {
+    return null;
+  }
+}
 
 const normalizeSummary = (summary: RemoteSummaryLike): P1ChatConversationSummary | null => {
   const id = typeof summary.id === 'string' ? summary.id.trim() : '';
@@ -355,6 +423,37 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
     }
 
     const normalizedOffset = Math.max(0, Math.trunc(offset ?? 0));
+
+    // Auto-seed persisted remote recents (device+ws keyed localStorage) into the store
+    // the first time a load is requested for a remote workspace and we have no data yet.
+    // This ensures *any* remote UI that calls loadRecentConversations (panel, Dashboard home,
+    // etc.) immediately shows the last known chats on refresh/reload, while we still fetch
+    // fresh below. Previously the seed was only in the panel, so other remote surfaces
+    // (workspace home, etc.) would always start from scratch.
+    if (isWorkspaceRemote && normalizedOffset === 0 && get().summaries.length === 0) {
+      const wsId = resolveRemoteWorkspaceId();
+      const devId = getRemoteDeviceId() || null;
+      if (devId || wsId) {
+        const seeded = loadPersistedRemoteRecents(devId, wsId); // the helper, not the action
+        if (seeded && seeded.summaries.length > 0) {
+          set({
+            summaries: seeded.summaries,
+            totalCount: seeded.totalCount,
+            hasMore: seeded.hasMore,
+            lastScanTime: seeded.lastScanTime,
+          });
+          console.log(
+            '[sessionHistoryStore] auto-seeded remote recents on loadRecent (before fetch)',
+            {
+              devId,
+              wsId,
+              count: seeded.summaries.length,
+            }
+          );
+        }
+      }
+    }
+
     if (recentConversationsLoadPromise && normalizedOffset > 0) {
       return recentConversationsLoadPromise;
     }
@@ -370,13 +469,17 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
     }
     const requestKey = buildRecentConversationRequestKey(limit, agentId, normalizedOffset, options);
     const now = Date.now();
-    if (
+    // For remote workspace, do not short-circuit the fetch using the in-memory recent cache.
+    // We want to refresh (to keep the persisted blob up to date) even right after seeding.
+    // The panel for remote also intentionally bypasses its "using cached data" skip.
+    const isMemoryCacheSkippable =
+      !isWorkspaceRemote &&
       normalizedOffset === 0 &&
       options?.force !== true &&
       get().summaries.length > 0 &&
       recentConversationsLastRequestKey === requestKey &&
-      now - recentConversationsLastRequestAt < RECENT_CONVERSATIONS_MEMORY_CACHE_MS
-    ) {
+      now - recentConversationsLastRequestAt < RECENT_CONVERSATIONS_MEMORY_CACHE_MS;
+    if (isMemoryCacheSkippable) {
       return { success: true, skipped: true };
     }
     if (
@@ -420,6 +523,28 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
             loading: false,
           };
         });
+
+        // Persist for remote scopes so recents survive refresh and show immediately on next load
+        // while still fetching fresh in background.
+        if (isWorkspaceRemote) {
+          const wsId = resolveRemoteWorkspaceId();
+          const devId = getRemoteDeviceId() || null;
+          const final = get();
+          if (devId || wsId) {
+            persistRemoteRecents(devId, wsId, {
+              summaries: final.summaries,
+              totalCount: final.totalCount,
+              hasMore: final.hasMore,
+              lastScanTime: final.lastScanTime,
+            });
+            console.log('[sessionHistoryStore] persisted remote recents', {
+              devId,
+              wsId,
+              count: final.summaries.length,
+            });
+          }
+        }
+
         return { success: true };
       } catch (error) {
         if (isRemoteChatMode() && isUnsupportedRemotePublicHistoryError(error)) {
@@ -503,6 +628,20 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
     } catch (error) {
       console.error('Failed to refresh session history:', error);
     }
+  },
+
+  loadPersistedRemoteRecents(deviceId?: string | null, workspaceId?: string | null) {
+    const persisted = loadPersistedRemoteRecents(deviceId || null, workspaceId || null);
+    if (persisted) {
+      set({
+        summaries: persisted.summaries,
+        totalCount: persisted.totalCount,
+        hasMore: persisted.hasMore,
+        lastScanTime: persisted.lastScanTime,
+      });
+      return true;
+    }
+    return false;
   },
 
   clearCurrentConversation: () => {

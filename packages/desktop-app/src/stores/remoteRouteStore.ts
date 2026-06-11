@@ -10,7 +10,14 @@ import { ROOT_AGENT_ID } from '../components/chat/dialog/types';
 import { matchRemoteRoute } from '../config/remote-route-paths';
 import { useRemoteScopeStore } from './remoteScopeStore';
 
-export type RemoteRouteView = 'new-chat' | 'home' | 'chat' | 'container' | 'computer' | 'terminal';
+export type RemoteRouteView =
+  | 'new-chat'
+  | 'home'
+  | 'chat'
+  | 'container'
+  | 'computer'
+  | 'terminal'
+  | 'file-editor';
 
 export type RemoteRouteState = {
   deviceId: string | null;
@@ -185,7 +192,8 @@ const normalizeRemoteRouteView = (value: unknown): RemoteRouteView | null => {
     normalized === 'chat' ||
     normalized === 'container' ||
     normalized === 'computer' ||
-    normalized === 'terminal'
+    normalized === 'terminal' ||
+    normalized === 'file-editor'
   ) {
     return normalized;
   }

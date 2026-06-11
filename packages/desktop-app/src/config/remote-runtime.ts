@@ -1,7 +1,7 @@
 import { isVanityWorkspaceHostname } from '@aglit-ai/types';
 
 import { isRemoteAccessPagePath, REMOTE_API_PREFIX, resolveRemoteRuntimeApiBaseUrl } from './api';
-import { isRemoteDevHostLocation } from './remote-route-paths';
+import { isRemoteDevHostLocation, matchRemoteRoute } from './remote-route-paths';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 
 export interface RemoteRuntimeState {
@@ -62,6 +62,13 @@ const readInjectedRemoteWorkspaceId = (): string | null => {
     return normalizeText((bootstrap as Record<string, unknown>).workspaceId);
   }
   return null;
+};
+
+const readRouteRemoteWorkspaceId = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  return normalizeText(matchRemoteRoute(window.location.pathname || '').workspaceId);
 };
 
 const hasInjectedRemoteSurface = (): boolean => {
@@ -183,7 +190,9 @@ export const getRemoteRuntime = (): RemoteRuntimeState => {
   const injectedEnabled = injectedRuntime?.enabled === true;
   const enabled = remoteScopeState.enabled || injectedEnabled || Boolean(apiBasePath);
   const workspaceId =
-    normalizeText(remoteScopeState.workspaceId) ?? readInjectedRemoteWorkspaceId();
+    normalizeText(remoteScopeState.workspaceId) ??
+    readInjectedRemoteWorkspaceId() ??
+    readRouteRemoteWorkspaceId();
   const pageBasePath =
     normalizeText(remoteScopeState.pageBasePath) ?? derivePageBasePath(apiBasePath);
 
@@ -195,7 +204,11 @@ export const getRemoteRuntime = (): RemoteRuntimeState => {
       remoteScopeState.authReady ||
       ((typeof injectedRuntime?.authReady === 'boolean' ? injectedRuntime.authReady : false) &&
         hasRemoteSessionBootstrap()) ||
-      deriveAuthReady(),
+      // Scoped remote workspaces must become auth-ready through the bootstrap flow.
+      // A stale session id/token in localStorage is not enough: the active
+      // signing/encryption material may belong to an older device/session and can
+      // otherwise trigger protected GET/SSE calls before repair commits.
+      (!workspaceId && deriveAuthReady()),
     pageBasePath,
   };
 };

@@ -2827,7 +2827,6 @@ export function RemoteChatPage({
         if (isPublicChat && payload?.sessionId && typeof payload.sessionId === 'string') {
           await runtimeAPI.applySecurityBootstrapPayload(payload, {
             logPrefix: '[RemoteChat]',
-            persistChatAuthSession: true,
           });
           if (payload?.cryptoEnabled === true) {
             publicCryptoUpgradeAttemptedRef.current = false;
@@ -3057,7 +3056,6 @@ export function RemoteChatPage({
           reconnectableAuthRetryRef.current = 0;
           const bootstrapResult = await runtimeAPI.applySecurityBootstrapPayload(payload, {
             logPrefix: '[RemoteChat]',
-            persistChatAuthSession: isPublicChat,
           });
           const sessionTokenFromPayload = bootstrapResult.sessionToken ?? getRemoteSessionToken();
           const sessionIdFromPayload = bootstrapResult.sessionId ?? getRemoteSessionId();
@@ -3129,7 +3127,6 @@ export function RemoteChatPage({
                 const repairResult = await runtimeAPI.authenticateAndCommitSecurityBootstrap({
                   clientInstanceId: repairClientInstanceId ?? getRemoteSessionClientId(),
                   logPrefix: '[RemoteChat]',
-                  persistChatAuthSession: true,
                   signingKeyExtractable: isMobileEmbed,
                   signingKeyPreferredAlgorithm: isMobileEmbed ? 'RSA-SHA256' : undefined,
                   externalSigningPublicKey: usingRestoredSigningKeys
@@ -3362,22 +3359,27 @@ export function RemoteChatPage({
         const requiresTwoFactorAuth =
           !isPublicChat &&
           !isTunnelUnreachable &&
+          // If the server explicitly says requiresTwoFactor: false (e.g. managed device via env),
+          // do not treat binding failure reasons as "2FA auth required". This prevents the 2FA
+          // form from showing for managed devices during remote session repair/binding.
+          // The server (with our managed bypass) will send false + reason for repair-only cases.
           (payload?.requiresTwoFactor === true ||
-            reason === 'challenge_required' ||
-            reason === 'missing_session' ||
-            reason === 'invalid_session' ||
-            reason === 'revoked' ||
-            reason === 'expired' ||
-            reason === 'no_encryption_key' ||
-            reason === 'client_key_mismatch' ||
-            reason === 'e2e_decrypt_failed' ||
-            reason === 'signature_required' ||
-            reason === 'invalid_signature' ||
-            reason === 'signature_expired' ||
-            reason === 'invalid_timestamp' ||
-            reason === 'nonce_reused' ||
-            reason === 'no_signing_key' ||
-            reason === 'signing_key_missing');
+            (payload?.requiresTwoFactor !== false &&
+              (reason === 'challenge_required' ||
+                reason === 'missing_session' ||
+                reason === 'invalid_session' ||
+                reason === 'revoked' ||
+                reason === 'expired' ||
+                reason === 'no_encryption_key' ||
+                reason === 'client_key_mismatch' ||
+                reason === 'e2e_decrypt_failed' ||
+                reason === 'signature_required' ||
+                reason === 'invalid_signature' ||
+                reason === 'signature_expired' ||
+                reason === 'invalid_timestamp' ||
+                reason === 'nonce_reused' ||
+                reason === 'no_signing_key' ||
+                reason === 'signing_key_missing')));
 
         if (
           !isPublicChat &&
@@ -3799,9 +3801,26 @@ export function RemoteChatPage({
         SCOPED_WORKSPACE_IGNORED_E2E_REASONS.has(reason) &&
         hasRemoteWorkspaceContext(getRemoteRuntime())
       ) {
-        console.log('[RemoteChatPage] Ignoring E2E auth event for scoped workspace chat', {
-          reason,
-        });
+        console.log(
+          '[RemoteChatPage] Ignoring E2E auth event for scoped workspace chat (suppressing UI/dialogs)',
+          {
+            reason,
+          }
+        );
+        // Still trigger silent validation/repair for the E2E/remote session binding.
+        // Scoped desktop/remote views (e.g. device workspace desktop stream pages) rely on
+        // a valid remote E2E binding for their /remote-access/... calls including /chats/init.
+        // The ignore above prevents unwanted login/2FA UI, but we must still recover the
+        // binding so that the scoped chat's remote requests (and thus the desktop stream UI)
+        // can succeed without looping on 401 + decrypt tag mismatches.
+        if (!hasCompletedInitialAuthValidation) {
+          void runSessionValidation({ silent: true, bypassInFlightGuard: true });
+        } else {
+          // Even after initial, an E2E key/session loss (e.g. after deploy churn, process
+          // restart, or key rotation) requires re-validation to re-establish the binding
+          // for this scoped context and retry its /chats/init.
+          void runSessionValidation({ silent: true, bypassInFlightGuard: true });
+        }
         return;
       }
 

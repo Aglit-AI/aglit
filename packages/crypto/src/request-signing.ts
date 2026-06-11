@@ -725,6 +725,7 @@ export async function deleteAllSigningKeysForUser(_userEmail: string): Promise<v
 export async function getSigningKeyInfo(): Promise<{
   publicKeyBase64: string;
   createdAt: string;
+  algorithm: SigningKeyAlgorithm;
 } | null> {
   try {
     const db = await openDatabase();
@@ -745,6 +746,7 @@ export async function getSigningKeyInfo(): Promise<{
     return {
       publicKeyBase64: entry.publicKeyBase64,
       createdAt: entry.createdAt,
+      algorithm: entry.algorithm ?? resolveSigningAlgorithm(entry.privateKey),
     };
   } catch {
     return null;

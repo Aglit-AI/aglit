@@ -2321,6 +2321,24 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         ...(windowTitle ? { windowTitle } : {}),
         ...(displayId != null ? { displayId } : {}),
       });
+
+      // Await the renderer host (RemoteDesktopWebRtcHost) to process the request and create its peer.
+      // The host will invoke 'remote-desktop:webrtc-host-ready' (via preload) when ready.
+      // This eliminates the race where the connect returns the webrtcSessionId immediately, the viewer
+      // creates peer and sends offer, but the host peer (and capture) isn't created yet -- causing
+      // intermittent "desktop stream fails sometimes" (especially for desktop webrtc where capture setup can have timing variance).
+      const webrtcSessionId = session.sessionId;
+      await new Promise<boolean>(resolve => {
+        const pendingMap =
+          (globalThis as any).pendingWebrtcHostReady ||
+          ((globalThis as any).pendingWebrtcHostReady = new Map());
+        const timer = setTimeout(() => {
+          pendingMap.delete(webrtcSessionId);
+          resolve(false);
+        }, 8000);
+        pendingMap.set(webrtcSessionId, { resolve, timer });
+      });
+
       return res.json({
         success: true,
         sessionId: session.sessionId,

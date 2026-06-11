@@ -315,7 +315,9 @@ const buildRemoteSessionAuthSuccessPayload = (
   ...(session.encryptionServerPublicKey
     ? { serverEncryptionPublicKey: session.encryptionServerPublicKey }
     : {}),
-  ...(session.encryptionPublicKey ? { clientEncryptionPublicKey: session.encryptionPublicKey } : {}),
+  ...(session.encryptionPublicKey
+    ? { clientEncryptionPublicKey: session.encryptionPublicKey }
+    : {}),
   signingKeyRegistered: Boolean(session.signingPublicKey),
   encryptionKeyRegistered: Boolean(session.encryptionPublicKey),
 });
@@ -495,10 +497,13 @@ const resolveWorkspaceRemoteSessionBootstrap = async (
     }
   }
   if (!shouldForceNewSession && existingToken && hasFreshEncryptionBootstrap) {
-    console.log('[RemoteAccessAuth] remote-session-bootstrap:skip-existing-token-for-key-bootstrap', {
-      ...logContext,
-      reason: 'fresh_encryption_public_key',
-    });
+    console.log(
+      '[RemoteAccessAuth] remote-session-bootstrap:skip-existing-token-for-key-bootstrap',
+      {
+        ...logContext,
+        reason: 'fresh_encryption_public_key',
+      }
+    );
   }
 
   if (!shouldForceNewSession && !hasFreshEncryptionBootstrap) {
@@ -537,6 +542,22 @@ const resolveWorkspaceRemoteSessionBootstrap = async (
 
   if (!encryptionPublicKey) {
     throw new Error('Encryption public key is required.');
+  }
+
+  // Use the service (single source of truth). For managed devices it defaults to
+  // false (no 2FA) unless the user has explicitly configured requireAnywhereAccessTwoFactor=true
+  // in settings -- that config is now respected.
+  const twoFactorRequired = await getSystemSettingsService().isAnywhereAccessTwoFactorRequired();
+  const codeInBody = typeof body?.code === 'string' ? body.code.trim() : '';
+  const challengeIdInBody = typeof body?.challengeId === 'string' ? body.challengeId.trim() : '';
+  if (twoFactorRequired && !(challengeIdInBody && codeInBody)) {
+    console.log('[RemoteAccessAuth] remote-session-bootstrap:2fa-required-before-key-exchange', {
+      ...logContext,
+    });
+    // Defer key exchange. Do not call create with encryption keys.
+    // The outer auth flow should have presented a challenge; client submits code first.
+    // Return null so caller knows no bootstrap keys yet (will surface requiresTwoFactor in response).
+    return null;
   }
 
   const deviceFingerprint = remoteSessionService.computeDeviceFingerprint(
@@ -729,15 +750,60 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
     return true;
   }
 
+  // Single source of truth from SystemSettingsService (respects explicit user
+  // configuration of requireAnywhereAccessTwoFactor even on managed devices;
+  // only defaults to false for managed when the setting is not explicitly set).
+  const twoFactorRequired = await getSystemSettingsService().isAnywhereAccessTwoFactorRequired();
+
   const encryptionPublicKey =
     typeof body?.encryptionPublicKey === 'string' ? body.encryptionPublicKey.trim() : '';
   if (!encryptionPublicKey) {
-    const twoFactorRequired = await getSystemSettingsService().isAnywhereAccessTwoFactorRequired();
     res.status(400).json({
       authenticated: false,
       requiresTwoFactor: twoFactorRequired,
       reason: 'challenge_required',
       message: 'Encryption public key is required.',
+    });
+    return true;
+  }
+
+  // Enforce: if 2FA is required for this remote access, a valid 2FA code (via challenge)
+  // must be provided *before* key exchange (the encryptionPublicKey) can occur.
+  // This prevents setting up E2E keys for a binding that hasn't been 2FA-approved.
+  // When not required (e.g. managed devices), key exchange happens directly and keys
+  // are generated + synced.
+  // (twoFactorRequired already computed above)
+  const challengeIdForCheck = typeof body?.challengeId === 'string' ? body.challengeId.trim() : '';
+  const codeForCheck = typeof body?.code === 'string' ? body.code.trim() : '';
+  if (twoFactorRequired && !(challengeIdForCheck && codeForCheck)) {
+    console.log('[RemoteAccessAuth] device-remote-auth:2fa-code-required-before-key-exchange', {
+      authenticatedEmail: maskRemoteAuthEmailForLog(trustedOAuthEmail),
+      hasEncryptionPublicKey: true,
+      clientInstanceId: getClientInstanceId(req, body),
+    });
+    // Do not perform key exchange. Return requires 2FA + a (new or pending) challenge.
+    // Client must submit code first (the verify path will then include the pubkey).
+    const remoteSessionService = getRemoteSessionService();
+    const userAgent = req.get('user-agent') ?? undefined;
+    const clientIp = getClientIpAddress(req);
+    const clientInstanceId = getClientInstanceId(req, body);
+    const deviceFingerprint = remoteSessionService.computeDeviceFingerprint(
+      trustedOAuthEmail,
+      userAgent,
+      clientInstanceId
+    );
+    const challenge = await remoteSessionService.ensurePendingChallenge({
+      userEmail: trustedOAuthEmail,
+      deviceFingerprint,
+      deviceLabel: getRemoteDeviceLabel(req, body),
+      userAgent,
+      ipAddress: clientIp,
+    });
+    res.json({
+      authenticated: false,
+      requiresTwoFactor: true,
+      reason: 'challenge_required',
+      challenge,
     });
     return true;
   }
@@ -844,7 +910,6 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
     return true;
   }
 
-  const twoFactorRequired = await getSystemSettingsService().isAnywhereAccessTwoFactorRequired();
   res.status(401).json({
     authenticated: false,
     requiresTwoFactor: twoFactorRequired,

@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   type PublicApiDeviceListResponse,
   createPublicApiClient,
-  isRemoteSessionSetupRequiredReason,
 } from '@aglit-ai/public-api-client';
 import { type PublicApiSecurityBootstrapResult } from '@aglit-ai/public-api-client';
 import {
@@ -1775,8 +1774,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
             const result = await runtimeAPI.authenticateAndCommitSecurityBootstrap({
               clientInstanceId: authenticateClientInstanceId,
               logPrefix: '[RemoteSurface]',
-              persistChatAuthSession: true,
-              persistServerEncryptionKey: false,
               authenticatedEmail: fallbackAuthenticatedEmail,
               request: async authBody => {
                 const authenticateResult = await authenticateRemoteSurface({
@@ -1888,6 +1885,12 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
             logHydrationPhase('key-bootstrap-done', {
               success: Boolean(bootstrap?.sessionId && bootstrap?.sessionToken),
             });
+            // Ensure the encryption key from the fresh binding commit is fully stored before
+            // marking the surface ready. This prevents races where remoteRuntimeAuthReady becomes
+            // true but getDerivedAesKey still sees missing material (leading to "no_encryption_key"
+            // on subsequent /remote-access requests, chat loads, session-assets, and webrtc signaling
+            // for rdw-* streams).
+            await runtimeAPI.waitForSecurityCredentialUpdate();
           } catch (repairError) {
             console.warn('[RemoteSurface] Key repair failed:', repairError);
             logHydrationPhase('key-bootstrap-error', {
@@ -1900,12 +1903,13 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           logHydrationPhase('apply-bootstrap-payload-start');
           bootstrap = await runtimeAPI.applySecurityBootstrapPayload(payload, {
             logPrefix: '[RemoteSurface]',
-            persistChatAuthSession: true,
-            persistServerEncryptionKey: false,
           });
           logHydrationPhase('apply-bootstrap-payload-done', {
             success: Boolean(bootstrap?.sessionId && bootstrap?.sessionToken),
           });
+          // Same wait after direct payload apply (e.g. when server provided bootstrap in initial payload)
+          // to guarantee encryption material is persisted before enabling remote requests/streams.
+          await runtimeAPI.waitForSecurityCredentialUpdate();
         }
 
         const finalRemoteSessionId = bootstrap.sessionId ?? getRemoteSessionId();
@@ -1925,8 +1929,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
             'no_encryption_key';
           const requiresEmail = payload?.requiresEmail === true;
           // Only the explicit server flag for 2FA challenge. Setup reasons are for repair, not 2FA UI.
-          const requiresTwoFactor =
-            !tunnelUnreachable && payload?.requiresTwoFactor === true;
+          const requiresTwoFactor = !tunnelUnreachable && payload?.requiresTwoFactor === true;
           console.warn(
             '[RemoteSurface] Authenticated response missing runtime bootstrap material',
             {
@@ -2031,7 +2034,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         return;
       }
 
-      const reason = readTrimmedString(payload?.reason);
       // Only the explicit server flag for 2FA challenge. Setup reasons trigger repair in lower layers.
       const requiresTwoFactor = payload?.requiresTwoFactor === true;
       const requiresEmail = payload?.requiresEmail === true;
@@ -2200,14 +2202,14 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           ? 'booting'
           : isRemoteScopeSwitching
             ? 'booting'
-          : isAuthenticated ||
-              canOptimisticallyRenderMobileRemoteApp ||
-              hasOptimisticRemoteShellContext ||
-              canRenderShellForSelectedDeviceError
-            ? 'authenticated'
-            : isInitializing
-              ? 'booting'
-              : 'needs_email';
+            : isAuthenticated ||
+                canOptimisticallyRenderMobileRemoteApp ||
+                hasOptimisticRemoteShellContext ||
+                canRenderShellForSelectedDeviceError
+              ? 'authenticated'
+              : isInitializing
+                ? 'booting'
+                : 'needs_email';
 
   useEffect(() => {
     console.info('[RemoteSurface] bootstrapStatus', {

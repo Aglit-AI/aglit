@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { components } from '@aglit-ai/types/generated/desktop-api-types';
 import { runtimeAPI } from '../api/runtime-api';
 import { getRemoteDeviceId } from '../config/api';
-import { hasRemoteWorkspaceContext } from '../config/remote-runtime';
+import { getRemoteRuntime, hasRemoteWorkspaceContext } from '../config/remote-runtime';
+import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { executeTool } from './useToolsAPI';
 import { buildManagedSourceStableKey, resolveManagedTaskSource } from '../utils/aglitWorkspace';
 import {
@@ -268,6 +269,11 @@ export function useTasks(options?: {
       ? options.deviceId.trim()
       : null;
   const LIVE_TASKS_POLL_INTERVAL_MS = 10_000;
+  const remoteScopeAuthReady = useRemoteScopeStore(state => state.authReady);
+  const remoteRuntime = getRemoteRuntime();
+  const remoteWorkspaceContext = hasRemoteWorkspaceContext(remoteRuntime);
+  const remoteWorkspaceAuthReady =
+    !remoteWorkspaceContext || remoteScopeAuthReady || remoteRuntime.authReady;
   const [isVisible, setIsVisible] = useState(() => {
     if (typeof document === 'undefined') {
       return true;
@@ -290,6 +296,15 @@ export function useTasks(options?: {
     };
   }, []);
 
+  // For remote workspace contexts, seed last-known tasks from localStorage immediately.
+  // This lets task lists (Dashboard, Tasks page, etc) show previous data on refresh/reload
+  // without waiting for the network roundtrip (or during transient E2E/repair). The query
+  // still executes to refresh with latest, matching the requested "fetch new data like current lifecycle".
+  const remoteTasksPersisted = useMemo(() => {
+    if (!remoteWorkspaceContext) return null;
+    return loadPersistedRemoteTasks(workspaceId, deviceId);
+  }, [deviceId, remoteWorkspaceContext, workspaceId]);
+
   return useQuery({
     queryKey: taskKeys.list(workspaceId, agentId, deviceId),
     queryFn: async (): Promise<Task[]> => {
@@ -305,7 +320,8 @@ export function useTasks(options?: {
           deviceId: requestDeviceId,
           enabled: options?.enabled ?? true,
           live,
-          remoteWorkspaceContext: hasRemoteWorkspaceContext(),
+          remoteWorkspaceContext,
+          remoteWorkspaceAuthReady,
         });
       }
       const result = await executeTool({
@@ -355,12 +371,29 @@ export function useTasks(options?: {
           })),
         });
       }
+
+      // Persist for remote so tasks UI shows last known list immediately on next load/refresh.
+      if (remoteWorkspaceContext) {
+        const wsId = workspaceId;
+        const devId = requestDeviceId || getRemoteDeviceId() || null;
+        if (devId || wsId) {
+          persistRemoteTasks(devId, wsId, tasks);
+          console.log('[useTasks] persisted remote tasks', { devId, wsId, count: tasks.length });
+        }
+      }
+
       return tasks;
     },
-    enabled: isVisible && (options?.enabled ?? true),
-    retry: hasRemoteWorkspaceContext() ? false : undefined,
+    enabled: isVisible && remoteWorkspaceAuthReady && (options?.enabled ?? true),
+    retry: remoteWorkspaceContext ? false : undefined,
     staleTime: live ? 0 : 60 * 1000,
     refetchInterval: live && isVisible ? LIVE_TASKS_POLL_INTERVAL_MS : false,
+    // Provide persisted data (if any) so remote workspace UIs render previous tasks list
+    // right away on mount/refresh instead of starting empty/loading. Query will still
+    // fetch fresh in background per staleTime/lifecycle.
+    ...(remoteTasksPersisted
+      ? { initialData: remoteTasksPersisted, initialDataUpdatedAt: Date.now() - 5 * 60 * 1000 }
+      : {}),
   });
 }
 
@@ -620,4 +653,53 @@ export function useRecordTaskRun() {
       queryClient.invalidateQueries({ queryKey: taskKeys.detail(variables.taskId) });
     },
   });
+}
+
+// --- Remote workspace tasks caching (localStorage) ---
+// Mirrors the recents pattern: persist successful task lists per (device,workspace) so that
+// on remote web/mobile refresh the last known tasks are shown immediately (via initialData),
+// while the query still runs to fetch fresh data per its lifecycle (staleTime etc).
+// Survives full page reloads; 24h expiry. Only for remote workspace contexts.
+
+const REMOTE_TASKS_STORAGE_KEY_PREFIX = 'aglit-remote-tasks-';
+
+function getRemoteTasksStorageKey(deviceId: string | null, workspaceId: string | null): string {
+  const d = deviceId ? deviceId.trim() : '';
+  const w = workspaceId ? workspaceId.trim() : '';
+  return `${REMOTE_TASKS_STORAGE_KEY_PREFIX}${d}:${w}`;
+}
+
+function persistRemoteTasks(deviceId: string | null, workspaceId: string | null, tasks: Task[]) {
+  if (!deviceId && !workspaceId) return;
+  const key = getRemoteTasksStorageKey(deviceId, workspaceId);
+  try {
+    localStorage.setItem(
+      key,
+      JSON.stringify({
+        tasks,
+        savedAt: Date.now(),
+      })
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function loadPersistedRemoteTasks(
+  deviceId: string | null,
+  workspaceId: string | null
+): Task[] | null {
+  if (!deviceId && !workspaceId) return null;
+  const key = getRemoteTasksStorageKey(deviceId, workspaceId);
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || !Array.isArray(parsed.tasks)) return null;
+    if (parsed.savedAt && Date.now() - parsed.savedAt > 24 * 60 * 60 * 1000) return null; // 1 day expiry
+    // tasks are already normalized Task shape from prior successful query
+    return parsed.tasks as Task[];
+  } catch {
+    return null;
+  }
 }

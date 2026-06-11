@@ -44,7 +44,26 @@ import {
   handleGetPublicRouteAuthState,
 } from './remote-access-public-auth';
 import { RemoteAccessAssetsServer } from './remote-access-assets-server';
-import { requireTwoFactorSession } from './remote-access-two-factor-middleware';
+
+/**
+ * remoteAccessSecurity (from remote-api-access-security-middleware) is the
+ * SINGLE CONSOLIDATED auth middleware for remote access.
+ *
+ * It handles (in one place):
+ *  - Remote runtime context (device/workspace scoping)
+ *  - Public chat / user email sessions
+ *  - Remote session token validation + attachment (X-Aglit-Remote-Session)
+ *  - E2E encryption key derivation + req/res wrapping (the ECDH AES-GCM material)
+ *  - Request signature verification (when required)
+ *  - Encrypted body decryption (with repair/recovery paths)
+ *  - 2FA / device approval requirement gating (previously in separate two-factor middleware)
+ *  - Proper 401 + reason payloads so clients can do targeted repair (e2e_decrypt_failed, client_key_mismatch, no_encryption_key, etc.)
+ *
+ * There should be no other auth middlewares applied to remote-access routes.
+ * This eliminates parallel state, ordering bugs, and inconsistent key/session
+ * attachment that caused repeated "aes/gcm: invalid ghash tag" and repair loops
+ * on init/execute/getAgent for scoped desktop live streams.
+ */
 
 export type RemoteAccessRouters = {
   staticRouter: Router;
@@ -378,7 +397,9 @@ const decryptRemoteBodyIfNeeded = async (req: Request, res: Response): Promise<b
   }
 
   if (!remoteReq.encryptionKey) {
-    const twoFactorRequired = await container.resolve(SystemSettingsService).isAnywhereAccessTwoFactorRequired();
+    const twoFactorRequired = await container
+      .resolve(SystemSettingsService)
+      .isAnywhereAccessTwoFactorRequired();
     res.status(401).json({
       authenticated: false,
       requiresTwoFactor: twoFactorRequired,
@@ -813,7 +834,9 @@ const createSurfaceApiRouter = (): Router => {
   router.get('/auth', async (req, res) => {
     await handleGetPublicRouteAuthState(req as RemoteAccessRequest, res);
   });
-  router.use(requireTwoFactorSession);
+  // NOTE: No separate two-factor middleware. The consolidated remoteAccessSecurity
+  // (applied above on the surface router and here for the API surface) handles
+  // the full auth + 2FA requirement + E2E context for all protected paths.
   router.use((req, _res, next) => {
     if (req.path === '/chats/init') {
       console.log('[RemoteAccessRouter] chats/init:after-two-factor', {

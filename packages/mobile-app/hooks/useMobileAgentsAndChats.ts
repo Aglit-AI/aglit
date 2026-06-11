@@ -633,8 +633,9 @@ export function useMobileAgentsAndChats(props: any) {
 
       const requestGeneration = ++chatsRequestGenerationRef.current;
       if (!hasSession || !effectiveRemoteAuthBootstrapReady) {
-        setChats([]);
-        setTotalChatCount(0);
+        // Keep any previously cached chats (store is the cache) instead of wiping on transient
+        // no-session (e.g. during remote auth repair or device switch). The current fetch
+        // lifecycle will still run when ready and overwrite with fresh data.
         setChatFetchLimit(chatFetchLimitDefault);
         setChatsLoading(false);
         setIsLoadingMoreChats(false);
@@ -706,7 +707,19 @@ export function useMobileAgentsAndChats(props: any) {
       if (incremental) {
         setIsLoadingMoreChats(true);
       } else {
-        setChatsLoading(true);
+        // Cache support for chats (like tasks): if the store already has previous data from a prior
+        // successful load (the store persists across navigations/mounts as the in-memory cache),
+        // skip the full loading state so the UI keeps showing the cached recent chats immediately.
+        // We still perform the exact same fetch/request lifecycle for fresh data (per current
+        // polling/mount/scope-change logic) and update the store on success. This makes the
+        // remote workspace chat lists feel cached/snappy while keeping the existing data
+        // fetching behavior unchanged.
+        const currentChats = chats || [];
+        if (currentChats.length > 0) {
+          setChatsLoading(false);
+        } else {
+          setChatsLoading(true);
+        }
       }
 
       let attemptedDeviceIdForRequest: string | null = null;
