@@ -223,6 +223,14 @@ const buildPersistedWebRtcUserAction = (
           ...(message.modifiers ? { modifiers: message.modifiers } : {}),
         },
       };
+    case 'fileDrop':
+      return {
+        ...base,
+        details: {
+          name: message.name,
+          ...(typeof message.size === 'number' ? { size: message.size } : {}),
+        },
+      };
     case 'move':
       return {
         ...base,
@@ -821,23 +829,49 @@ export const dispatchWebRtcInput = async (
     return;
   }
 
-  const target = await resolveDesktopInputTarget(message.target);
-  // Only (re)focus the target window for pointer actions that are intended to activate
-  // a specific app/window. For 'key'/'type' (and scroll), do not re-focus on every
-  // keystroke: it adds await latency (applescript/AX), can interfere with the remote
-  // app's own focus state, and makes rapid typing feel laggy or drop inputs.
-  // The remote side keeps its own focused control; keys go to frontmost.
-  const isActivationPointer =
-    message.type === 'click' ||
-    message.type === 'mouseDown' ||
-    message.type === 'mouseUp' ||
-    message.type === 'mouseDrag' ||
-    message.type === 'drag' ||
-    message.type === 'focus';
-  if (isActivationPointer && target.windowId !== null) {
-    await desktopService.focusWindow(target.appId, target.windowId, target.ownerName);
+  if (message.type === 'fileDrop') {
+    try {
+      const transfersDir = path.join(os.homedir(), 'Desktop', 'Aglit-Transfers');
+      await fs.promises.mkdir(transfersDir, { recursive: true });
+
+      const safeName = (message.name || 'dropped-file').replace(/[\\/:*?"<>|]/g, '_');
+      const destPath = path.join(transfersDir, safeName);
+
+      if (message.dataBase64) {
+        const buffer = Buffer.from(message.dataBase64, 'base64');
+        await fs.promises.writeFile(destPath, buffer);
+      }
+
+      if (typeof message.x === 'number' && typeof message.y === 'number') {
+        const point = await toScreenPoint(
+          message.target,
+          { x: message.x, y: message.y },
+          message.coordinateSystem
+        );
+        await desktopService.moveCursor(point.x, point.y);
+      }
+
+      const t = await resolveDesktopInputTarget(message.target);
+      if (t.windowId !== null) {
+        await desktopService.focusWindow(t.appId, t.windowId, t.ownerName);
+      }
+
+      const quoted = destPath.includes(' ') ? `"${destPath}"` : destPath;
+      await desktopService.type(quoted);
+
+      persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
+        directDesktop: false,
+      });
+    } catch (err) {
+      console.warn('[remote-desktop-webrtc-input] fileDrop handling failed', err);
+    }
+    return;
   }
 
+  // Note: pointer activations (click/mouse*/drag/focus) and fileDrop/scroll all handled + returned above.
+  // We intentionally do *not* force focusWindow here for 'key'/'type' (see comment in prior
+  // versions); the remote desktop/app keeps its own active control. This also avoids the
+  // TS narrowing issues and latency for rapid typing.
   if (message.type === 'type') {
     await desktopService.type(message.text);
     persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
@@ -855,50 +889,6 @@ export const dispatchWebRtcInput = async (
     persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
       directDesktop: false,
     });
-  }
-
-  if (message.type === 'fileDrop') {
-    try {
-      const transfersDir = path.join(os.homedir(), 'Desktop', 'Aglit-Transfers');
-      await fs.promises.mkdir(transfersDir, { recursive: true });
-
-      const safeName = (message.name || 'dropped-file').replace(/[\\/:*?"<>|]/g, '_');
-      const destPath = path.join(transfersDir, safeName);
-
-      if (message.dataBase64) {
-        const buffer = Buffer.from(message.dataBase64, 'base64');
-        await fs.promises.writeFile(destPath, buffer);
-      }
-
-      // Make the file "input" to the focused app/terminal:
-      // move to the provided point (if any), focus the target window, then type the
-      // remote path (terminals commonly treat this as the desired "drop" result;
-      // GUI apps get the file in a discoverable place + the app focused).
-      if (typeof message.x === 'number' && typeof message.y === 'number') {
-        const point = await toScreenPoint(
-          message.target,
-          { x: message.x, y: message.y },
-          message.coordinateSystem
-        );
-        await desktopService.moveCursor(point.x, point.y);
-      }
-
-      const target = await resolveDesktopInputTarget(message.target);
-      if (target.windowId !== null) {
-        await desktopService.focusWindow(target.appId, target.windowId, target.ownerName);
-      }
-
-      // Type/paste the path so it becomes immediate input in the focused control (terminal especially).
-      const quoted = destPath.includes(' ') ? `"${destPath}"` : destPath;
-      await desktopService.type(quoted);
-
-      persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
-        directDesktop: false,
-      });
-    } catch (err) {
-      console.warn('[remote-desktop-webrtc-input] fileDrop handling failed', err);
-    }
-    return;
   }
 };
 

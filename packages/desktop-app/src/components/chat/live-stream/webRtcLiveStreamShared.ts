@@ -359,6 +359,8 @@ export const mapSpecialKeyFromKeyboardEvent = (key: string): string | null => {
     option: 'option',
     shift: 'shift',
     fn: 'fn',
+    backspace: 'backspace',
+    delete: 'delete',
   };
 
   return specialMap[normalized] ?? null;

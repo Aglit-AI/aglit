@@ -158,6 +158,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     onOpenChat,
     workspaceId,
     deviceId,
+    attachmentSessionId,
   } = props;
   const {
     streamId,
@@ -461,9 +462,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         : null;
 
     if (normalizedAttachmentSessionId && files.length > 0) {
-      // Treat the dropped (local) file as a chat attachment for the current session.
-      // This makes "drag a file ... onto the webrtc" result in it being "treated as an attachment"
-      // for the agent (reuses the same store + composer path as sketches/camera/audio).
       const f = files[0];
       if (f) {
         const previewUrl = URL.createObjectURL(f);
@@ -480,12 +478,12 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       }
     }
 
-    // Also deliver the file to the *remote* device so it becomes input to whatever
-    // app/terminal is focused there (writes to FS + pastes path or equivalent at the drop point).
+    // Deliver the file(s) to the remote device too, so drops both attach to chat
+    // and land in ~/Desktop/Aglit-Transfers on the guest as focused app input.
     if (handleFileDrop) {
       void handleFileDrop(files, clientX, clientY);
     }
-  }, [attachmentSessionId, handleFileDrop, setPendingAttachment, (event as any)?.title]);
+  }, [attachmentSessionId, event, handleFileDrop, setPendingAttachment]);
 
   const formatTimestamp = useCallback((ts: number) => {
     const date = new Date(ts);

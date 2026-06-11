@@ -2852,7 +2852,11 @@ export const useWebRtcLiveStreamInteractions = ({
       // never "stays on the host" even if hover/focus detection is momentarily off.
       const isModifiedShortcut =
         (event.metaKey || event.ctrlKey || event.altKey) && event.key.length === 1;
-      if (!wantsKeyboard && !(isModifiedShortcut && interactiveContainerRef.current != null)) {
+      // Editing keys like Backspace/Delete should also be lenient (common in remote
+      // desktop after a click to focus a field; user may not have recent pointer
+      // hover if they've moved the mouse away or are purely keyboard editing).
+      const isEditingKey = event.key === 'Backspace' || event.key === 'Delete';
+      if (!wantsKeyboard && !(isModifiedShortcut && interactiveContainerRef.current != null) && !isEditingKey) {
         return;
       }
 

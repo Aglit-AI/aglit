@@ -104,6 +104,18 @@ export interface KeyParams {
   };
 }
 
+/** File drop event parameters */
+export interface FileDropParams {
+  name: string;
+  mimeType?: string;
+  size?: number;
+  dataBase64?: string;
+  x?: number;
+  y?: number;
+  coordinateSystem?: 'viewport' | 'window' | 'display' | 'screen';
+  reason?: string;
+}
+
 /** Result from the hook */
 export interface UseVisualStreamInteractionResult {
   /** Send a mouse move event */
@@ -130,12 +142,14 @@ export interface UseVisualStreamInteractionResult {
   type: (params: TypeParams) => Promise<void>;
   /** Send a key event */
   key: (params: KeyParams) => Promise<void>;
+  /** Send a file drop event */
+  fileDrop: (params: FileDropParams) => Promise<void>;
   /** Whether the hook is ready for interactions */
   isReady: boolean;
 }
 
 const warnDirectInputUnavailable = (
-  action: 'move' | 'click' | 'scroll' | 'type' | 'key',
+  action: 'move' | 'click' | 'scroll' | 'type' | 'key' | 'fileDrop',
   streamType: VisualStreamType
 ): void => {
   console.warn('[VisualStreamInteraction] WebRTC direct input unavailable', {
@@ -145,7 +159,16 @@ const warnDirectInputUnavailable = (
 };
 
 const logDirectInputDispatch = (
-  action: 'mouseDown' | 'mouseDrag' | 'mouseUp' | 'click' | 'drag' | 'scroll' | 'type' | 'key',
+  action:
+    | 'mouseDown'
+    | 'mouseDrag'
+    | 'mouseUp'
+    | 'click'
+    | 'drag'
+    | 'scroll'
+    | 'type'
+    | 'key'
+    | 'fileDrop',
   payload: Record<string, unknown>
 ): void => {
   console.log('[VisualStreamInteraction] WebRTC direct input dispatched', {
@@ -725,6 +748,51 @@ export function useVisualStreamInteraction({
     [effectiveDirectInputStreamType, isReady, sendDirectInput, sendFallbackInput]
   );
 
+  // File drop: delivers local file(s) over the direct (WebRTC) transport so the
+  // remote host can write them to FS and feed them as input (path or DnD) to the
+  // focused app/terminal at the provided coords. MVP uses inline base64 for the
+  // content; the attachment side (chat) is handled by callers that have the
+  // attachmentSessionId (they can setPendingAttachment with the original File).
+  const fileDrop = useCallback(
+    async (params: FileDropParams) => {
+      if (!isReady) {
+        console.warn('[VisualStreamInteraction] Not ready for file drop');
+        return;
+      }
+
+      const resolvedCoordinateSystem =
+        params.coordinateSystem ??
+        (effectiveDirectInputStreamType === 'browser' ? 'viewport' : 'window');
+
+      const payload: Record<string, unknown> = {
+        type: 'fileDrop',
+        name: params.name,
+        ...(params.mimeType ? { mimeType: params.mimeType } : {}),
+        ...(typeof params.size === 'number' ? { size: params.size } : {}),
+        ...(params.dataBase64 ? { dataBase64: params.dataBase64 } : {}),
+        ...(typeof params.x === 'number' ? { x: Math.round(params.x) } : {}),
+        ...(typeof params.y === 'number' ? { y: Math.round(params.y) } : {}),
+        coordinateSystem: resolvedCoordinateSystem,
+      };
+
+      if (sendDirectInput('reliable', payload)) {
+        logDirectInputDispatch('fileDrop', {
+          streamType: effectiveDirectInputStreamType,
+          name: params.name,
+          size: params.size ?? null,
+        });
+        return;
+      }
+      if (
+        await sendFallbackInput(payload)
+      ) {
+        return;
+      }
+      warnDirectInputUnavailable('fileDrop', effectiveDirectInputStreamType);
+    },
+    [effectiveDirectInputStreamType, isReady, sendDirectInput, sendFallbackInput]
+  );
+
   return {
     move,
     mouseDown,
@@ -735,6 +803,7 @@ export function useVisualStreamInteraction({
     scroll,
     type,
     key,
+    fileDrop,
     isReady,
   };
 }

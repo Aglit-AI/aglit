@@ -1484,6 +1484,16 @@ export function RemoteDesktopWebRtcHostProvider({
           },
         };
         activeHostsRef.current.set(request.webrtcSessionId, connection);
+        // Notify main process (and any awaiting connect handler) that the host peer is ready for this webrtcSessionId.
+        // This allows the connectRemoteDesktopWebRtcHostHandler to await and return only after host setup, preventing
+        // the viewer from sending offer before the host peer exists (race condition causing intermittent desktop stream failures).
+        const invoke = getElectronInvoke();
+        if (invoke) {
+          void invoke('remote-desktop:webrtc-host-ready', {
+            webrtcSessionId: request.webrtcSessionId,
+            success: true,
+          }).catch(() => {});
+        }
         startingHostSessionIdsRef.current.delete(request.webrtcSessionId);
         connection.perfStatsTimer = window.setInterval(() => {
           void logWebRtcHostPerfStats(connection);

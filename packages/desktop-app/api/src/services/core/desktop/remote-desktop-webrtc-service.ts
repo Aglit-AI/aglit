@@ -1,9 +1,10 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { singleton } from 'tsyringe';
+import { container, singleton } from 'tsyringe';
 
 import { PathManager } from '../../../utils/path-manager';
 import { buildRuntimeGenerationPinKeys } from '../../deploy/runtime-generation-supervisor';
+import { FileStorageManager } from '../file-storage-manager';
 
 type WebRtcRole = 'host' | 'viewer';
 type RemoteDesktopWebRtcStreamType = 'desktop' | 'app' | 'browser';
@@ -83,6 +84,13 @@ const UNANSWERED_SESSION_VIEWER_IDLE_TTL_MS = HOST_DISCOVERY_PENDING_WINDOW_MS +
 const SIGNALING_HEARTBEAT_PERSIST_INTERVAL_MS = 15 * 1000;
 const DISK_SESSION_CACHE_TTL_MS = 100;
 const HMR_STATE_KEY = '__aglit_remote_desktop_webrtc_hmr_state__';
+
+// Unified storage (FileStorageManager) coordinates for remote/E2E-related webrtc signaling state.
+// Using the same storage abstraction as remote-session-service so there is no ad-hoc plaintext
+// remote-desktop-webrtc.json separate from the db files that back E2E remote access flows.
+// The legacy dedicated file path (if present) is read once for migration then unlinked.
+const WEBRTC_STORAGE_DB = 'remote-access';
+const WEBRTC_STORAGE_KEY = 'remote-desktop-webrtc';
 const DEFAULT_WEBRTC_ICE_SERVERS: RemoteDesktopWebRtcIceServer[] = [
   { urls: 'stun:stun.l.google.com:19302' },
 ];
@@ -553,8 +561,10 @@ export class RemoteDesktopWebRtcService {
   // Persist active WebRTC sessions across API HMR so in-flight viewers do not lose their session.
   private readonly sessions = globalWithState[HMR_STATE_KEY]!.sessions;
   private readonly storageFilePath: string | null;
+  private readonly explicitStorageFilePath: boolean;
   private readonly processStartedAt: number;
   private readonly explicitProcessStartedAt: boolean;
+  private readonly storageManager: FileStorageManager;
   private diskSessionCache:
     | {
         loadedAt: number;
@@ -567,12 +577,22 @@ export class RemoteDesktopWebRtcService {
   constructor(options: RemoteDesktopWebRtcServiceOptions = {}) {
     this.explicitProcessStartedAt = options.processStartedAt !== undefined;
     this.processStartedAt = options.processStartedAt ?? Date.now();
+    this.explicitStorageFilePath = options.storageFilePath !== undefined;
     this.storageFilePath =
       options.storageFilePath !== undefined
         ? options.storageFilePath
         : process.env.NODE_ENV === 'test'
           ? null
           : path.join(PathManager.getUserDataPath(), 'remote-access', 'remote-desktop-webrtc.json');
+    this.storageManager = this.resolveStorageManagerSafe();
+  }
+
+  private resolveStorageManagerSafe(): FileStorageManager {
+    try {
+      return container.resolve(FileStorageManager);
+    } catch {
+      return new FileStorageManager();
+    }
   }
 
   private getEventKey(event: RemoteDesktopWebRtcSignalEvent): string {
@@ -625,57 +645,248 @@ export class RemoteDesktopWebRtcService {
     };
   }
 
+  private getWebrtcStorageDbPath(): string {
+    const normalized = WEBRTC_STORAGE_DB.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase();
+    return path.join(PathManager.getUserDataPath(), `${normalized}.json`);
+  }
+
+  private async migrateWebrtcStateToStorage(parsed: PersistedRemoteDesktopWebRtcState | null): Promise<void> {
+    if (!parsed || !this.storageFilePath) return;
+    try {
+      await this.storageManager.put(WEBRTC_STORAGE_DB, WEBRTC_STORAGE_KEY, parsed);
+      try {
+        if (fs.existsSync(this.storageFilePath)) {
+          fs.unlinkSync(this.storageFilePath);
+          console.log(
+            '[RemoteDesktopWebRtcService] Migrated webrtc signaling state from legacy plaintext remote-desktop-webrtc.json into unified FileStorageManager. Legacy file removed.'
+          );
+        }
+      } catch (unlinkErr) {
+        console.warn('[RemoteDesktopWebRtcService] Migrated webrtc state but failed to unlink legacy file:', unlinkErr);
+      }
+    } catch (putErr) {
+      console.warn('[RemoteDesktopWebRtcService] Failed to migrate webrtc state into storage:', putErr);
+    }
+  }
+
   private loadSessionsFromDisk(): Map<string, RemoteDesktopWebRtcSession> {
+    // Explicit storageFilePath provided (unit tests, overrides): use dedicated file exactly as before.
+    // This keeps the "does not reuse across process restart" test using its temp file unchanged.
+    if (this.explicitStorageFilePath && this.storageFilePath) {
+      if (!this.storageFilePath) {
+        return new Map(this.sessions);
+      }
+      try {
+        let stat: fs.Stats;
+        try {
+          stat = fs.statSync(this.storageFilePath);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
+            this.diskSessionCache = null;
+            return new Map();
+          }
+          throw error;
+        }
+        const now = Date.now();
+        if (
+          this.diskSessionCache &&
+          this.diskSessionCache.mtimeMs === stat.mtimeMs &&
+          this.diskSessionCache.size === stat.size
+        ) {
+          this.diskSessionCache.loadedAt = now;
+          return new Map(this.diskSessionCache.sessions);
+        }
+        if (
+          this.diskSessionCache &&
+          now - this.diskSessionCache.loadedAt < DISK_SESSION_CACHE_TTL_MS
+        ) {
+          return new Map(this.diskSessionCache.sessions);
+        }
+        if (!stat.isFile()) {
+          this.diskSessionCache = null;
+          return new Map();
+        }
+        const raw = fs.readFileSync(this.storageFilePath, 'utf8').trim();
+        if (!raw) {
+          this.diskSessionCache = {
+            loadedAt: now,
+            mtimeMs: stat.mtimeMs,
+            size: stat.size,
+            sessions: new Map(),
+          };
+          return new Map();
+        }
+        const parsed = JSON.parse(raw) as Partial<PersistedRemoteDesktopWebRtcState>;
+        if (
+          parsed.version !== 2 ||
+          typeof parsed.ownerPid !== 'number' ||
+          typeof parsed.processStartedAt !== 'number'
+        ) {
+          return new Map();
+        }
+        const ownerPid = parsed.ownerPid;
+        const samePid = ownerPid === process.pid;
+        if (!samePid && !isProcessAlive(ownerPid)) {
+          return new Map();
+        }
+        if (samePid && parsed.processStartedAt !== this.processStartedAt) {
+          if (this.explicitProcessStartedAt) {
+            return new Map();
+          }
+          return new Map(this.sessions);
+        }
+        const entries =
+          parsed &&
+          typeof parsed === 'object' &&
+          parsed.sessions &&
+          typeof parsed.sessions === 'object'
+            ? Object.entries(parsed.sessions)
+            : [];
+        const loadedSessions = new Map(
+          entries.filter((entry): entry is [string, RemoteDesktopWebRtcSession] => {
+            const [sessionId, session] = entry;
+            return (
+              typeof sessionId === 'string' &&
+              !!session &&
+              typeof session === 'object' &&
+              typeof (session as RemoteDesktopWebRtcSession).sessionId === 'string' &&
+              typeof (session as RemoteDesktopWebRtcSession).chatSessionId === 'string' &&
+              typeof (session as RemoteDesktopWebRtcSession).streamId === 'string'
+            );
+          })
+        );
+        this.diskSessionCache = {
+          loadedAt: now,
+          mtimeMs: stat.mtimeMs,
+          size: stat.size,
+          sessions: new Map(loadedSessions),
+        };
+        return loadedSessions;
+      } catch (error) {
+        console.warn('⚠️ [RemoteDesktopWebRtcService] Failed to load persisted sessions (explicit path):', error);
+        return new Map(this.sessions);
+      }
+    }
+
+    // Normal (prod/dev) path: prefer unified FileStorageManager-backed state (no separate plaintext file).
+    // Fall back to reading legacy dedicated file (if present at default path), migrate it into storage,
+    // then unlink the ad-hoc remote-desktop-webrtc.json. Load from storage db json directly for sync callers.
     if (!this.storageFilePath) {
       return new Map(this.sessions);
     }
 
     try {
-      let stat: fs.Stats;
-      try {
-        stat = fs.statSync(this.storageFilePath);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
-          this.diskSessionCache = null;
-          return new Map();
+      // Legacy dedicated file present? Read it (for cross-proc/HMR compat + migration), then migrate.
+      if (fs.existsSync(this.storageFilePath)) {
+        const now0 = Date.now();
+        const rawLegacy = fs.readFileSync(this.storageFilePath, 'utf8').trim();
+        if (rawLegacy) {
+          try {
+            const parsedLegacy = JSON.parse(rawLegacy) as Partial<PersistedRemoteDesktopWebRtcState>;
+            if (
+              parsedLegacy.version === 2 &&
+              typeof parsedLegacy.ownerPid === 'number' &&
+              typeof parsedLegacy.processStartedAt === 'number'
+            ) {
+              // Schedule migration (fire and forget); load will continue from this parse result.
+              void this.migrateWebrtcStateToStorage(parsedLegacy as PersistedRemoteDesktopWebRtcState);
+              // Treat as the source for this load (ownerPid / process checks same as before).
+              const ownerPid = parsedLegacy.ownerPid;
+              const samePid = ownerPid === process.pid;
+              if (!samePid && !isProcessAlive(ownerPid)) {
+                // Stale owner, treat as empty but still attempt migrate above (will have unlinked after put).
+                this.diskSessionCache = null;
+                return new Map();
+              }
+              if (samePid && parsedLegacy.processStartedAt !== this.processStartedAt) {
+                if (this.explicitProcessStartedAt) {
+                  return new Map();
+                }
+                return new Map(this.sessions);
+              }
+              const entries =
+                parsedLegacy.sessions && typeof parsedLegacy.sessions === 'object'
+                  ? Object.entries(parsedLegacy.sessions)
+                  : [];
+              const loaded = new Map(
+                entries.filter((entry): entry is [string, RemoteDesktopWebRtcSession] => {
+                  const [sid, s] = entry;
+                  return (
+                    typeof sid === 'string' &&
+                    !!s &&
+                    typeof s === 'object' &&
+                    typeof (s as any).sessionId === 'string' &&
+                    typeof (s as any).chatSessionId === 'string' &&
+                    typeof (s as any).streamId === 'string'
+                  );
+                })
+              );
+              // Update cache using the legacy file stat (will be unlinked soon).
+              try {
+                const st = fs.statSync(this.storageFilePath);
+                this.diskSessionCache = { loadedAt: now0, mtimeMs: st.mtimeMs, size: st.size, sessions: new Map(loaded) };
+              } catch {}
+              return loaded;
+            }
+          } catch {}
         }
-        throw error;
+        // If legacy existed but was unusable, fall through to try storage db (or empty).
+      }
+
+      // Read from the unified storage db file directly (keeps this sync method working for signaling paths).
+      // The data for webrtc lives under the same storage mechanism as other remote/E2E state.
+      const dbPath = this.getWebrtcStorageDbPath();
+      let dbStat: fs.Stats | null = null;
+      try {
+        dbStat = fs.statSync(dbPath);
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException)?.code !== 'ENOENT') throw e;
       }
       const now = Date.now();
-      if (
-        this.diskSessionCache &&
-        this.diskSessionCache.mtimeMs === stat.mtimeMs &&
-        this.diskSessionCache.size === stat.size
-      ) {
-        this.diskSessionCache.loadedAt = now;
-        return new Map(this.diskSessionCache.sessions);
+      if (dbStat) {
+        if (
+          this.diskSessionCache &&
+          this.diskSessionCache.mtimeMs === dbStat.mtimeMs &&
+          this.diskSessionCache.size === dbStat.size
+        ) {
+          this.diskSessionCache.loadedAt = now;
+          return new Map(this.diskSessionCache.sessions);
+        }
+        if (
+          this.diskSessionCache &&
+          now - this.diskSessionCache.loadedAt < DISK_SESSION_CACHE_TTL_MS
+        ) {
+          return new Map(this.diskSessionCache.sessions);
+        }
       }
-      if (
-        this.diskSessionCache &&
-        now - this.diskSessionCache.loadedAt < DISK_SESSION_CACHE_TTL_MS
-      ) {
-        return new Map(this.diskSessionCache.sessions);
-      }
-      if (!stat.isFile()) {
+      if (!dbStat || !dbStat.isFile()) {
         this.diskSessionCache = null;
         return new Map();
       }
-      const raw = fs.readFileSync(this.storageFilePath, 'utf8').trim();
-      if (!raw) {
+      const dbRaw = fs.readFileSync(dbPath, 'utf8').trim();
+      if (!dbRaw) {
         this.diskSessionCache = {
           loadedAt: now,
-          mtimeMs: stat.mtimeMs,
-          size: stat.size,
+          mtimeMs: dbStat.mtimeMs,
+          size: dbStat.size,
           sessions: new Map(),
         };
         return new Map();
       }
-      const parsed = JSON.parse(raw) as Partial<PersistedRemoteDesktopWebRtcState>;
+      const dbContent = JSON.parse(dbRaw) as Record<string, any>;
+      const parsed = (dbContent && dbContent[WEBRTC_STORAGE_KEY]) as Partial<PersistedRemoteDesktopWebRtcState> | undefined;
       if (
+        !parsed ||
         parsed.version !== 2 ||
         typeof parsed.ownerPid !== 'number' ||
         typeof parsed.processStartedAt !== 'number'
       ) {
+        this.diskSessionCache = {
+          loadedAt: now,
+          mtimeMs: dbStat.mtimeMs,
+          size: dbStat.size,
+          sessions: new Map(),
+        };
         return new Map();
       }
       const ownerPid = parsed.ownerPid;
@@ -683,13 +894,6 @@ export class RemoteDesktopWebRtcService {
       if (!samePid && !isProcessAlive(ownerPid)) {
         return new Map();
       }
-      // API HMR can re-evaluate this singleton within the same PID, producing a fresh
-      // constructor-time processStartedAt while the global session map is still valid.
-      // Treat same-PID state as compatible so a newer generation does not clear sessions
-      // that an older route closure just created.
-      // Electron main and the API server are separate live processes in dev/prod. They
-      // intentionally share this file-backed signaling store so the viewer-created
-      // session can be picked up by the local WebRTC host bridge.
       if (samePid && parsed.processStartedAt !== this.processStartedAt) {
         if (this.explicitProcessStartedAt) {
           return new Map();
@@ -697,12 +901,7 @@ export class RemoteDesktopWebRtcService {
         return new Map(this.sessions);
       }
       const entries =
-        parsed &&
-        typeof parsed === 'object' &&
-        parsed.sessions &&
-        typeof parsed.sessions === 'object'
-          ? Object.entries(parsed.sessions)
-          : [];
+        parsed.sessions && typeof parsed.sessions === 'object' ? Object.entries(parsed.sessions) : [];
       const loadedSessions = new Map(
         entries.filter((entry): entry is [string, RemoteDesktopWebRtcSession] => {
           const [sessionId, session] = entry;
@@ -718,8 +917,8 @@ export class RemoteDesktopWebRtcService {
       );
       this.diskSessionCache = {
         loadedAt: now,
-        mtimeMs: stat.mtimeMs,
-        size: stat.size,
+        mtimeMs: dbStat.mtimeMs,
+        size: dbStat.size,
         sessions: new Map(loadedSessions),
       };
       return loadedSessions;
@@ -735,7 +934,6 @@ export class RemoteDesktopWebRtcService {
     }
 
     try {
-      fs.mkdirSync(path.dirname(this.storageFilePath), { recursive: true });
       const existing = this.loadSessionsFromDisk();
       const merged = new Map<string, RemoteDesktopWebRtcSession>();
       for (const [sessionId, session] of this.sessions) {
@@ -750,33 +948,87 @@ export class RemoteDesktopWebRtcService {
         processStartedAt: this.processStartedAt,
         sessions: Object.fromEntries(merged.entries()),
       };
-      const tempPath = `${this.storageFilePath}.${process.pid}.${Date.now()}.tmp`;
-      const serialized = JSON.stringify(payload);
-      fs.writeFileSync(tempPath, serialized, 'utf8');
-      try {
-        fs.renameSync(tempPath, this.storageFilePath);
-      } catch (renameError) {
-        fs.writeFileSync(this.storageFilePath, serialized, 'utf8');
-        console.warn(
-          '⚠️ [RemoteDesktopWebRtcService] Falling back to direct write after rename failure:',
-          renameError
-        );
-      } finally {
+
+      // storageFilePath is non-null here (early return above if it was null).
+      const persistPath = this.storageFilePath!;
+
+      if (this.explicitStorageFilePath) {
+        // Test/override path: keep exact prior dedicated-file behavior (temp+rename to the provided path).
+        fs.mkdirSync(path.dirname(persistPath), { recursive: true });
+        const tempPath = `${persistPath}.${process.pid}.${Date.now()}.tmp`;
+        const serialized = JSON.stringify(payload);
+        fs.writeFileSync(tempPath, serialized, 'utf8');
         try {
-          if (fs.existsSync(tempPath)) {
-            fs.unlinkSync(tempPath);
+          fs.renameSync(tempPath, persistPath);
+        } catch (renameError) {
+          fs.writeFileSync(persistPath, serialized, 'utf8');
+          console.warn(
+            '⚠️ [RemoteDesktopWebRtcService] Falling back to direct write after rename failure:',
+            renameError
+          );
+        } finally {
+          try {
+            if (fs.existsSync(tempPath)) {
+              fs.unlinkSync(tempPath);
+            }
+          } catch {
+            // ignore temp cleanup failures
           }
-        } catch {
-          // ignore temp cleanup failures
         }
+        try {
+          const stat = fs.statSync(persistPath);
+          this.diskSessionCache = {
+            loadedAt: Date.now(),
+            mtimeMs: stat.mtimeMs,
+            size: stat.size,
+            sessions: new Map(merged),
+          };
+        } catch {}
+        return;
       }
-      const stat = fs.statSync(this.storageFilePath);
-      this.diskSessionCache = {
-        loadedAt: Date.now(),
-        mtimeMs: stat.mtimeMs,
-        size: stat.size,
-        sessions: new Map(merged),
-      };
+
+      // Normal path: write through unified storage (primary). Data lands in the storage db file
+      // (remote-access.json under key), not a dedicated plaintext remote-desktop-webrtc.json.
+      // This matches the contract for all remote/E2E state (pins, sessions, keys) used by the
+      // remote-access middleware and remote-session-service.
+      void this.storageManager
+        .put(WEBRTC_STORAGE_DB, WEBRTC_STORAGE_KEY, payload)
+        .then(() => {
+          // Refresh cache from the storage db mtime (other writers to same db may bump mtime).
+          try {
+            const dbPath = this.getWebrtcStorageDbPath();
+            const stat = fs.statSync(dbPath);
+            this.diskSessionCache = {
+              loadedAt: Date.now(),
+              mtimeMs: stat.mtimeMs,
+              size: stat.size,
+              sessions: new Map(merged),
+            };
+          } catch {}
+        })
+        .catch((err) => {
+          console.warn(
+            '[RemoteDesktopWebRtcService] Unified storage put for webrtc state failed; legacy dedicated file fallback for this write only:',
+            err
+          );
+          // Fallback: still ensure the signaling data is on disk for this process lifetime
+          // (and for any not-yet-updated peer process). Use the old path as emergency only.
+          try {
+            fs.mkdirSync(path.dirname(persistPath), { recursive: true });
+            const tempPath = `${persistPath}.${process.pid}.${Date.now()}.tmp`;
+            const serialized = JSON.stringify(payload);
+            fs.writeFileSync(tempPath, serialized, 'utf8');
+            try {
+              fs.renameSync(tempPath, persistPath);
+            } catch {
+              fs.writeFileSync(persistPath, serialized, 'utf8');
+            } finally {
+              if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
+            }
+          } catch (fsErr) {
+            console.error('[RemoteDesktopWebRtcService] Legacy fallback write also failed:', fsErr);
+          }
+        });
     } catch (error) {
       console.warn('⚠️ [RemoteDesktopWebRtcService] Failed to persist sessions:', error);
     }

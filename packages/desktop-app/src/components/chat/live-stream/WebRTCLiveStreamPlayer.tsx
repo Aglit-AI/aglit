@@ -192,7 +192,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   onTouchCancel,
   onKeyDown,
   onDropFiles,
-  attachmentSessionId,
   webRtcConnected,
   webRtcRemoteStream,
   webRtcBootstrapping,
