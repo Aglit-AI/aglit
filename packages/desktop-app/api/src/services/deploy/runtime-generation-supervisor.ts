@@ -30,10 +30,9 @@ type RuntimeGeneration = {
   stoppedAt?: number;
   lastHealth?: RuntimeHealth;
   lastError?: string;
-  /** Set to true by the gen itself (via /report-desktop-ready or when a desktop webrtc host succeeds without error).
-   * Used to gate desktop-remote (rdw-*, remote-desktop) routing and reaping so that live remote desktop
-   * viewers only move to a new gen after its capture/webrtc host is proven working. This is part of making
-   * deploys graceful for live remote desktop streams without breaking the viewer's connection or input.
+  /**
+   * Set to true by the gen itself via /report-desktop-ready or when a desktop webrtc host
+   * succeeds without error. This is informational readiness state for deploy validation.
    */
   desktopCaptureReady?: boolean;
 };
@@ -127,59 +126,7 @@ const CLOUDFLARE_TUNNEL_STARTUP_VERIFY_TIMEOUT_MS = 45_000;
 const CLOUDFLARE_TUNNEL_STARTUP_VERIFY_INTERVAL_MS = 1_000;
 const RSA_KEY_SIZE = 4096;
 const RSA_PUBLIC_EXPONENT = 65537;
-const ROUTING_PIN_KEY_PREFIXES = [
-  'sessionId',
-  'chatSessionId',
-  'streamId',
-  'webrtcSessionId',
-  'windowId',
-] as const;
 const MAC_APP_BUNDLE_SUFFIX = '.app';
-
-const isDurableRuntimeGenerationPinId = (rawId: string): boolean => {
-  const trimmed = rawId.trim();
-  return trimmed.length > 0 && trimmed !== 'active';
-};
-
-const isDurableRuntimeGenerationPinKey = (key: string): boolean => {
-  const separator = key.indexOf(':');
-  if (separator < 0) {
-    return false;
-  }
-  return isDurableRuntimeGenerationPinId(key.slice(separator + 1));
-};
-
-export const buildRuntimeGenerationPinKeys = (rawId: string): string[] => {
-  const trimmed = rawId.trim();
-  if (!isDurableRuntimeGenerationPinId(trimmed)) {
-    return [];
-  }
-
-  const ids = new Set<string>([trimmed]);
-  const prefixed = trimmed.match(/^[A-Za-z][A-Za-z0-9_-]*:(.+)$/);
-  if (prefixed?.[1]?.trim()) {
-    ids.add(prefixed[1].trim());
-  }
-
-  const keys = new Set<string>();
-  for (const id of ids) {
-    for (const prefix of ROUTING_PIN_KEY_PREFIXES) {
-      keys.add(`${prefix}:${id}`);
-    }
-  }
-  return [...keys];
-};
-
-const isDesktopRemotePinKey = (key: string): boolean => {
-  const k = key.toLowerCase();
-  return (
-    k.includes('remote-desktop') ||
-    k.startsWith('webrtcSessionId:rdw-') ||
-    k.includes('rdw-') ||
-    k.startsWith('webrtcSessionId:terminal-') ||
-    k.includes('terminal-')
-  );
-};
 
 const readIntEnv = (name: string, fallback: number): number => {
   const parsed = Number.parseInt((process.env[name] || '').trim(), 10);
@@ -737,82 +684,6 @@ export const shouldInstallManagedAppViaCanonicalPath = (
   return normalizePathForCompare(requested) !== normalizePathForCompare(canonical);
 };
 
-const extractRoutingKeys = (req: http.IncomingMessage): string[] => {
-  const keys = new Set<string>();
-  const rawUrl = req.url || '/';
-  let parsed: URL;
-  try {
-    parsed = new URL(rawUrl, `http://${req.headers.host || '127.0.0.1'}`);
-  } catch {
-    parsed = new URL('/', 'http://127.0.0.1');
-  }
-
-  for (const param of [
-    'sessionId',
-    'chatSessionId',
-    'streamId',
-    'webrtcSessionId',
-    'windowId',
-    'remoteSessionId',
-    'remote_session_id',
-    'session',
-  ]) {
-    const value = parsed.searchParams.get(param)?.trim();
-    if (value) {
-      keys.add(`${param}:${value}`);
-    }
-  }
-
-  const pathSegments = parsed.pathname.split('/').filter(Boolean).map(decodeURIComponent);
-  for (let index = 0; index < pathSegments.length; index += 1) {
-    const segment = pathSegments[index];
-    const next = pathSegments[index + 1];
-    if (!next) {
-      continue;
-    }
-    if (segment === 'chats') {
-      keys.add(`sessionId:${next}`);
-    } else if (segment === 'sessions') {
-      keys.add(`webrtcSessionId:${next}`);
-    } else if (segment === 'terminal-sessions') {
-      keys.add(`windowId:${next}`);
-    }
-  }
-
-  // Also pull from Cookie header (remote access / public remote sessions commonly use
-  // aglit_session_id, x-aglit-public-chat-session, remote session cookies etc.).
-  // Treat values that look like session tokens as sessionId: for pinning purposes.
-  // This helps general remote-access E2E sessions (the "remote endpoint") get durable
-  // pins so the supervisor can keep the owning old gen alive during handoff.
-  const cookieHeader = (req.headers['cookie'] || req.headers['Cookie'] || '') as string;
-  if (cookieHeader) {
-    cookieHeader.split(';').forEach(part => {
-      const [k, ...vparts] = part.trim().split('=');
-      const ck = (k || '').toLowerCase();
-      const cv = vparts.join('=').trim();
-      if (cv && (ck.includes('session') || ck.includes('remote') || ck.includes('aglit'))) {
-        // Normalize to a durable sessionId-style key so build/ isDurable treat it as pinable.
-        keys.add(`sessionId:${cv}`);
-      }
-    });
-  }
-
-  // Also check a few common headers the remote access layer may use for the binding.
-  const hdrCandidates = [
-    'x-aglit-session-id',
-    'x-aglit-public-chat-session',
-    'x-aglit-remote-session',
-  ];
-  for (const h of hdrCandidates) {
-    const hv = (req.headers[h] || req.headers[h.toUpperCase()] || '') as string;
-    if (hv) {
-      keys.add(`sessionId:${hv.trim()}`);
-    }
-  }
-
-  return [...keys];
-};
-
 const clonePublicState = (state: SupervisorState): SupervisorState => ({
   activeGenerationId: state.activeGenerationId,
   updatedAt: state.updatedAt,
@@ -904,8 +775,8 @@ export class RuntimeGenerationSupervisor {
   async start(): Promise<void> {
     // Ensure any prior/legacy state (including plaintext runtime-generations.json) has been
     // loaded and migrated into the unified FileStorageManager before we start spawning or
-    // serving traffic. All remote/E2E-related deploy state (pins, generations for rdw-*/remote-desktop)
-    // must live under the same storage path as remote-session-service (security/remoteAccess etc).
+    // serving traffic. Supervisor state lives in unified storage; legacy route pins are cleared
+    // on load because sessions are portable across generations.
     await this.stateLoadPromise;
 
     // For managed devices, ensure a sane default (2FA not required) is in persisted
@@ -1139,6 +1010,7 @@ export class RuntimeGenerationSupervisor {
           if (typeof (g as any).desktopCaptureReady !== 'boolean')
             (g as any).desktopCaptureReady = false;
         }
+        this.clearLegacyRoutingPinsOnLoad();
         return;
       }
       if (!fs.existsSync(this.statePath)) {
@@ -1179,32 +1051,7 @@ export class RuntimeGenerationSupervisor {
           }
         }
       }
-      for (const [key, generationId] of Object.entries(this.state.sessionPins)) {
-        const pinned = this.state.generations[generationId];
-        if (
-          !isDurableRuntimeGenerationPinKey(key) ||
-          !pinned ||
-          pinned.status === 'failed' ||
-          pinned.status === 'stopped'
-        ) {
-          delete this.state.sessionPins[key];
-        }
-      }
-      // On load, drop any desktop-remote pins that do not target the current active
-      // generation. These must not keep old processes alive after their sessions end.
-      const loadedActive = this.state.activeGenerationId;
-      let desktopCleanedOnLoad = 0;
-      for (const [key, gid] of Object.entries(this.state.sessionPins)) {
-        if (isDesktopRemotePinKey(key) && gid !== loadedActive) {
-          delete this.state.sessionPins[key];
-          desktopCleanedOnLoad++;
-        }
-      }
-      if (desktopCleanedOnLoad > 0) {
-        console.log(
-          `[DeploySupervisor] On load, cleared ${desktopCleanedOnLoad} desktop-remote pin(s) not targeting active generation.`
-        );
-      }
+      this.clearLegacyRoutingPinsOnLoad();
       const active = this.state.activeGenerationId
         ? this.state.generations[this.state.activeGenerationId]
         : null;
@@ -1214,7 +1061,7 @@ export class RuntimeGenerationSupervisor {
 
       // Migrate legacy plaintext file into unified storage (same path used by remote-session-service
       // and E2E remote-access middleware flows). Unlink the ad-hoc runtime-generations.json so disk
-      // no longer contains separate plaintext supervisor state for remote desktop/webrtc pins/gens.
+      // no longer contains separate plaintext supervisor state.
       if (fs.existsSync(this.statePath)) {
         try {
           await this.storageManager.put('deploy', 'runtime-generations', { ...this.state });
@@ -1241,23 +1088,31 @@ export class RuntimeGenerationSupervisor {
     }
   }
 
+  private clearLegacyRoutingPinsOnLoad(): void {
+    const clearedPinsOnLoad = Object.keys(this.state.sessionPins).length;
+    if (clearedPinsOnLoad === 0) {
+      return;
+    }
+    this.state.sessionPins = {};
+    console.log(
+      `[DeploySupervisor] Cleared ${clearedPinsOnLoad} legacy routing pin(s) on load. Runtime sessions are portable across generations.`
+    );
+    this.persistState();
+  }
+
   private persistState(): void {
     this.pruneTerminalGenerations();
     this.state.updatedAt = now();
 
     // Persist via the unified FileStorageManager (db: 'deploy', key: 'runtime-generations').
-    // This ensures supervisor state for remote-desktop/webrtc (pins like webrtcSessionId:rdw-*,
-    // generations, active) goes through the exact same storage path and atomic write discipline
-    // as remote-session-service (security/remoteAccess + twoFactorState) and other E2E/remote
-    // middleware state. No more ad-hoc direct plaintext runtime-generations.json on disk.
+    // Legacy direct plaintext runtime-generations.json is fallback-only.
     const stateSnapshot = { ...this.state };
     void this.storageManager.put('deploy', 'runtime-generations', stateSnapshot).catch(err => {
       console.warn(
         '[DeploySupervisor] Unified storage put failed for runtime state; using legacy plaintext fallback only for this write:',
         err
       );
-      // Last-resort fallback so a storage hiccup does not lose supervisor pin/gen tracking
-      // (which would cause remote desktop webrtc sessions to flap or get reaped).
+      // Last-resort fallback so a storage hiccup does not lose supervisor generation state.
       try {
         fs.mkdirSync(path.dirname(this.statePath), { recursive: true });
         fs.writeFileSync(this.statePath, JSON.stringify(stateSnapshot, null, 2));
@@ -1269,12 +1124,10 @@ export class RuntimeGenerationSupervisor {
 
   private pruneTerminalGenerations(): void {
     const activeId = this.state.activeGenerationId;
-    const pinnedGenerationIds = new Set(Object.values(this.state.sessionPins));
     const terminalGenerations = Object.values(this.state.generations)
       .filter(
         generation =>
           generation.id !== activeId &&
-          !pinnedGenerationIds.has(generation.id) &&
           (generation.status === 'failed' || generation.status === 'stopped')
       )
       .sort((a, b) => {
@@ -1420,9 +1273,8 @@ export class RuntimeGenerationSupervisor {
         // point to the identical directory/file for all generations. Remote E2E sessions and their
         // key material (encryptionServerPrivateKey etc.) are therefore read from the *same file store*
         // by the new generation on startup — no explicit "migrate" of keys is required at promote time.
-        // The supervisor's pin updates + promote handoff take care of routing traffic to the gen
-        // that has loaded the shared state. Old gens can drain and stop cleanly once their per-gen
-        // work (webrtc hosts etc.) finishes and pins have moved.
+        // Sessions can route to whichever generation is active after promote. Old generations
+        // remain alive only while drain-status reports unsafe provider work.
         AGLIT_USER_DATA_PATH: PathManager.getUserDataPath(),
         SERVER_PORT: String(ports.mainPort),
         REMOTE_ACCESS_SERVER_PORT: String(ports.remotePort),
@@ -1499,20 +1351,7 @@ export class RuntimeGenerationSupervisor {
     }
     this.children.delete(id);
 
-    // Aggressively drop any desktop-remote pins (rdw-*, remote-desktop) that targeted this gen.
-    // A dead gen cannot answer /remote-access/api/chats/... or webrtc ice or host the capture stream.
-    // Leaving pins pointing at exited children causes the 404 "Conversation not found" and
-    // webrtc session 404s the viewer sees after deploys/kills. Clearing here forces the next
-    // desktop page load or stream subscribe to get a fresh rdw-* on a live gen.
-    const clearedDesktopPins = this.clearRoutingPinsForGeneration(
-      id,
-      Object.keys(this.state.sessionPins).filter(k => isDesktopRemotePinKey(k))
-    );
-    if (clearedDesktopPins > 0) {
-      console.log(
-        `[DeploySupervisor] Cleared ${clearedDesktopPins} desktop-remote pin(s) for exited gen ${id} (prevents 404s on stale rdw- sessions/chats)`
-      );
-    }
+    this.clearRoutingPinsForGeneration(id);
 
     if (shouldRecover && generation) {
       void this.recoverActiveGenerationAfterExit(generation);
@@ -1825,18 +1664,11 @@ export class RuntimeGenerationSupervisor {
     if (!generation || generation.status === 'stopped' || generation.status === 'failed') {
       return false;
     }
-    if (this.hasRoutingPinsForGeneration(generation.id)) {
-      return true;
-    }
     const drainStatus = await this.getDrainStatus(generation);
     if (!drainStatus) {
       return false;
     }
-    const activeCount =
-      drainStatus.activeProviderInvocations +
-      drainStatus.activeTerminalSessions +
-      drainStatus.activeWebRtcSessions;
-    return activeCount > 0 || drainStatus.activeSessionIds.length > 0;
+    return drainStatus.activeProviderInvocations > 0;
   }
 
   private async checkGenerationHealth(
@@ -2001,113 +1833,6 @@ export class RuntimeGenerationSupervisor {
     return cleared;
   }
 
-  private hasRoutingPinsForGeneration(generationId: string): boolean {
-    return Object.values(this.state.sessionPins).some(
-      pinnedGenerationId => pinnedGenerationId === generationId
-    );
-  }
-
-  /**
-   * Remove pins that target this generation but no longer correspond to live sessions
-   * reported by the generation itself (via its drain-status activeSessionIds).
-   * Always drops desktop/terminal/remote webrtc pins for non-active generations
-   * (policy: those must target the current active generation for up-to-date code
-   * and to allow old processes to be reaped once their remote sessions finish).
-   */
-  private prunePinsTargetingGeneration(
-    generationId: string,
-    activeSessionIds: string[] = []
-  ): number {
-    const activeSet = new Set(activeSessionIds);
-    let cleared = 0;
-    for (const [key, gid] of Object.entries(this.state.sessionPins)) {
-      if (gid !== generationId) continue;
-      let shouldClear = false;
-      if (isDesktopRemotePinKey(key)) {
-        // Desktop remote (rdw- webrtc, terminal webrtc, remote-desktop session)
-        // must always target the active generation. Drop any that point elsewhere
-        // so the old generation is no longer "targeted" and can be stopped once
-        // its sessions finish.
-        shouldClear = true;
-      } else {
-        // For regular session pins, clear if the session id is no longer listed
-        // as active by the generation that the pin points to. This is the key
-        // to stopping old processes "once any sessions targeting that process finish".
-        // If the generation reports no active session ids at all, every regular
-        // pin targeting it is stale.
-        const correspondsToActive = activeSessionIds.some(sid => {
-          if (key.includes(sid)) return true;
-          try {
-            return buildRuntimeGenerationPinKeys(sid).includes(key);
-          } catch {
-            return false;
-          }
-        });
-        if (!correspondsToActive) {
-          shouldClear = true;
-        }
-      }
-      if (shouldClear) {
-        delete this.state.sessionPins[key];
-        cleared += 1;
-      }
-    }
-    if (cleared > 0) {
-      console.log(
-        `[DeploySupervisor] Pruned ${cleared} stale pin(s) targeting generation ${generationId} (sessions finished or desktop-remote policy)`
-      );
-    }
-    return cleared;
-  }
-
-  private async pinActiveDrainSessionsToGeneration(generation: RuntimeGeneration): Promise<number> {
-    const drainStatus = await this.getDrainStatus(generation);
-    const activeSessionIds = Array.isArray(drainStatus?.activeSessionIds)
-      ? drainStatus.activeSessionIds
-      : [];
-    let pinned = 0;
-    for (const sessionId of activeSessionIds) {
-      for (const key of buildRuntimeGenerationPinKeys(sessionId)) {
-        if (isDesktopRemotePinKey(key)) {
-          // Desktop/terminal remote views must target the active generation only.
-          // Do not (re)pin them to a draining generation.
-          continue;
-        }
-        if (this.state.sessionPins[key] !== generation.id) {
-          this.state.sessionPins[key] = generation.id;
-          pinned += 1;
-        }
-      }
-    }
-    if (pinned > 0) {
-      console.log(
-        `[DeploySupervisor] Pinned ${pinned} active routing keys to draining generation ${generation.id}`
-      );
-    }
-    return pinned;
-  }
-
-  private async refreshRoutingPinsFromDrainingGenerations(): Promise<number> {
-    let pinned = 0;
-    for (const generation of Object.values(this.state.generations)) {
-      if (generation.status !== 'draining' || !this.isGenerationRoutable(generation)) {
-        continue;
-      }
-      try {
-        pinned += await this.pinActiveDrainSessionsToGeneration(generation);
-      } catch (error) {
-        console.warn(
-          `[DeploySupervisor] Failed to refresh routing pins for draining generation ${generation.id}:`,
-          error
-        );
-      }
-    }
-    if (pinned > 0) {
-      this.persistState();
-    }
-    return pinned;
-  }
-
   private async promoteGeneration(id: string): Promise<void> {
     const next = this.state.generations[id];
     if (!next) {
@@ -2130,43 +1855,8 @@ export class RuntimeGenerationSupervisor {
           `[DeploySupervisor] Carried ${carriedRemoteSessions.length} remote session(s) from ${previous.id} to ${next.id}.`
         );
       }
-      await this.pinActiveDrainSessionsToGeneration(previous);
       previous.status = 'draining';
       previous.drainingSince = now();
-      // Desktop remote views (webrtcSessionId:rdw-*, remote-desktop, etc.) are special for
-      // graceful deploys: live viewer sessions (the pinned rdw-* the user has open) must
-      // continue on the gen whose capture/webrtc host is actually working, without breakage
-      // during/after deploy. We only clear desktop-remote pins from the draining previous
-      // *after* the new active has explicitly reported desktopCaptureReady (via the new
-      // /report-desktop-ready control, or when its first desktop webrtc host succeeds
-      // without error). Until then, live pinned sessions stay on the previous gen (which
-      // keeps it from being reaped), and new desktop-remote opens will still prefer the
-      // pinned/old gen if a matching pin exists. This is the core of building the "no
-      // breakage for live remote desktop during deploy" into the supervisor/app logic itself.
-      let cleared = 0;
-      const newReady = !!next.desktopCaptureReady;
-      for (const key of Object.keys(this.state.sessionPins)) {
-        if (isDesktopRemotePinKey(key) && this.state.sessionPins[key] === previous.id) {
-          if (newReady) {
-            delete this.state.sessionPins[key];
-            cleared += 1;
-          }
-          // else: leave the pin on previous so the live viewer tab keeps its working host
-        }
-      }
-      if (cleared > 0) {
-        console.log(
-          `[DeploySupervisor] Cleared ${cleared} desktop/terminal remote pin(s) from previous generation ${previous.id} (new gen is desktopCaptureReady).`
-        );
-      } else if (
-        Object.keys(this.state.sessionPins).some(
-          k => isDesktopRemotePinKey(k) && this.state.sessionPins[k] === previous.id
-        )
-      ) {
-        console.log(
-          `[DeploySupervisor] Keeping desktop-remote pins on previous generation ${previous.id} until new active ${id} reports desktopCaptureReady.`
-        );
-      }
     }
     next.status = 'ready';
     next.promotedAt = now();
@@ -2186,43 +1876,15 @@ export class RuntimeGenerationSupervisor {
       await this.reapDrainedGenerations();
     }
 
-    // With AGLIT_USER_DATA_PATH forced to the supervisor's root in every child generation env,
-    // PathManager.getUserDataPath() (and thus FileStorageManager) in all generations resolves to
-    // the *exact same* userDataRoot as the supervisor. Consequently, the 'security/remoteAccess'
-    // store (where RemoteSessionService persists StoredSessions, including the server-side ECDH
-    // private key material for each remote E2E session) is the *same physical .json file* for the
-    // supervisor and every generation under it.
-    //
-    // When a new generation starts (during promote), its RemoteSessionService will call
-    // ensureInitialized() → load the persisted state from that shared file, and the existing
-    // load-time logic will pre-populate the in-memory encryptionKeyCache for active sessions
-    // that have the material (by deriving from client pub + server priv).
-    //
-    // Therefore, the new gen "inherits" the keys for all existing remote sessions simply by
-    // reading the common file store on startup. No explicit "migrate keys at promote" step is
-    // needed for the remote E2E material.
-    //
-    // The supervisor's carry-over responsibilities for remote sessions are then:
-    // - Ensure the new gen is up, healthy on remoteOk, and has loaded its (shared) service.
-    // - Update routing pins (via the existing pinActiveDrain + selectGeneration logic, which now
-    //   also captures remote session identifiers thanks to cookie/header extraction and drain-status
-    //   reporting remote sessions) so that requests for those sessions are proxied to the new gen's
-    //   remotePort.
-    // - Keep the previous gen alive (isRecentlyDemoted + isNewActiveStableForReap based on recent
-    //   remoteOk health from the new active) until the switch is stable and pins have moved.
-    // - Once pins no longer target the old gen and its drain-status shows no remaining activity,
-    //   reap the old process.
-    //
-    // This gives the desired zero-outage remote access during deploys: key material lives in the
-    // shared file store across processes; the new gen reads it on startup; routing switches at
-    // promote; old gen drains and stops cleanly when no longer needed.
+    // Runtime session state is portable across generations. Old generations stay alive only for
+    // drain-status work that is unsafe to interrupt, such as provider processes still executing.
+    // Auth sessions, desktop viewers, terminal windows, and route pins do not keep an old app
+    // process alive by themselves.
   }
 
-  /** Called by a gen (via control POST /report-desktop-ready or internally when its first
-   * remote-desktop webrtc host starts successfully without error) to signal that its desktop
-   * capture/webrtc host stack is working. This gates desktop-remote pin migration and reaping
-   * so live remote desktop viewers only move to a new gen after it is proven ready.
-   * This is the key piece for building graceful deploys into the supervisor/app logic.
+  /**
+   * Called by a gen via control POST /report-desktop-ready or internally when its first
+   * remote-desktop webrtc host starts successfully without error.
    */
   markDesktopCaptureReady(generationId: string): void {
     const g = this.state.generations[generationId];
@@ -2741,79 +2403,7 @@ export class RuntimeGenerationSupervisor {
     }
   }
 
-  private async selectGeneration(req: http.IncomingMessage): Promise<RuntimeGeneration | null> {
-    const keys = extractRoutingKeys(req).filter(isDurableRuntimeGenerationPinKey);
-    if (keys.length > 0 && !keys.some(key => this.state.sessionPins[key])) {
-      await this.refreshRoutingPinsFromDrainingGenerations();
-    }
-
-    // Desktop remote views must always use the current active generation (to get latest
-    // code, fixes, etc.). Force any desktop-related keys (remote-desktop, rdw- webrtc,
-    // terminal webrtc) to the active, ignoring/clearing old pins. This prevents old
-    // generations from being kept alive indefinitely just for the desktop/terminal remote
-    // view, which was causing multiple old processes in the tray and stale code for remote
-    // auth/binding.
-    for (const key of keys) {
-      if (isDesktopRemotePinKey(key)) {
-        const active = this.getActiveGeneration();
-        if (active && this.isGenerationRoutable(active)) {
-          if (this.state.sessionPins[key] !== active.id) {
-            this.state.sessionPins[key] = active.id;
-            this.persistState();
-          }
-          // Aggressively drop any other desktop-remote pins pointing at non-active
-          // generations. Combined with the prune in reap, this ensures that once a
-          // remote desktop/terminal/webrtc session finishes, the old generation it
-          // was targeting is no longer referenced by pins and can be stopped.
-          let cleanedDesktopPins = 0;
-          for (const [k, gid] of Object.entries(this.state.sessionPins)) {
-            if (isDesktopRemotePinKey(k) && gid !== active.id) {
-              delete this.state.sessionPins[k];
-              cleanedDesktopPins++;
-            }
-          }
-          if (cleanedDesktopPins > 0) {
-            this.persistState();
-          }
-          return active;
-        }
-      }
-    }
-
-    let selectedPinnedGeneration: RuntimeGeneration | null = null;
-    for (const key of keys) {
-      const generationId = this.state.sessionPins[key];
-      const pinned = generationId ? this.state.generations[generationId] : null;
-      if (pinned && this.isGenerationRoutable(pinned)) {
-        if (await this.isPinnedGenerationHealthy(pinned)) {
-          const selectedIsActive = selectedPinnedGeneration?.id === this.state.activeGenerationId;
-          const pinnedIsDraining = pinned.status === 'draining';
-          if (!selectedPinnedGeneration || (selectedIsActive && pinnedIsDraining)) {
-            selectedPinnedGeneration = pinned;
-          }
-          continue;
-        }
-        const cleared = this.clearRoutingPinsForGeneration(pinned.id, keys);
-        console.warn(
-          `[DeploySupervisor] Cleared ${cleared} stale routing pin(s) for unhealthy generation ${pinned.id}`
-        );
-        this.persistState();
-      }
-    }
-    if (selectedPinnedGeneration) {
-      let changed = false;
-      for (const key of keys) {
-        if (this.state.sessionPins[key] !== selectedPinnedGeneration.id) {
-          this.state.sessionPins[key] = selectedPinnedGeneration.id;
-          changed = true;
-        }
-      }
-      if (changed) {
-        this.persistState();
-      }
-      return selectedPinnedGeneration;
-    }
-
+  private async selectGeneration(_req: http.IncomingMessage): Promise<RuntimeGeneration | null> {
     const active = this.getActiveGeneration();
     if (active && this.isGenerationRoutable(active)) {
       if (!(await this.isActiveGenerationHealthyForRouting(active))) {
@@ -2821,12 +2411,6 @@ export class RuntimeGenerationSupervisor {
           `[DeploySupervisor] Refusing to route request to unhealthy active generation ${active.id}`
         );
         return null;
-      }
-      for (const key of keys) {
-        this.state.sessionPins[key] = active.id;
-      }
-      if (keys.length > 0) {
-        this.persistState();
       }
       return active;
     }
@@ -3197,8 +2781,7 @@ export class RuntimeGenerationSupervisor {
   }
 
   /**
-   * Tell a (draining) generation to prune the migrated remote sessions from its local
-   * active/drain view so reaping can proceed after carry-over.
+   * Tell a draining generation to prune migrated remote sessions from its local active view.
    */
   private async pruneMigratedRemoteSessionsOnGeneration(
     generation: RuntimeGeneration,
@@ -3271,11 +2854,8 @@ export class RuntimeGenerationSupervisor {
       }
     }
 
-    // Broad pass over non-active generations: prune stale pins based on what the
-    // generation itself reports as still active. Then, if a generation has no
-    // remaining pins *and* no live work/sessions targeting it, stop the process.
-    // This is the core of "stop the old process once any sessions targeting that
-    // process finish".
+    // Broad pass over non-active generations. Only active provider work blocks shutdown.
+    const liveDrainWorkGenerationIds = new Set<string>();
     for (const generation of Object.values(this.state.generations)) {
       if (generation.id === activeId) continue;
       if (generation.status === 'stopped' || generation.status === 'failed') continue;
@@ -3289,42 +2869,16 @@ export class RuntimeGenerationSupervisor {
         continue;
       }
 
-      // Extra gate for desktop-remote: if this gen ever carried live remote desktop/webrtc
-      // viewers (rdw-*, remote-desktop pins), only reap it after the *current active* has
-      // desktopCaptureReady (in addition to the normal remoteOk stability). This prevents
-      // killing the gen that is still serving a live viewer's pinned webrtc session + input.
-      const hadDesktop =
-        Object.keys(this.state.sessionPins || {}).some(
-          k => isDesktopRemotePinKey(k) && this.state.sessionPins[k] === generation.id
-        ) || (generation as any)._hadDesktopRemote; // legacy marker if needed
-      if (
-        hadDesktop &&
-        !this.state.generations[this.state.activeGenerationId!]?.desktopCaptureReady
-      ) {
-        continue;
-      }
-
       try {
         const drainStatus = await this.getDrainStatus(generation).catch(() => null as any);
-        const activeIds: string[] = Array.isArray(drainStatus?.activeSessionIds)
-          ? drainStatus.activeSessionIds
-          : [];
+        const hasLiveWorkFromDrain = (drainStatus?.activeProviderInvocations || 0) > 0;
 
-        const pruned = this.prunePinsTargetingGeneration(generation.id, activeIds);
-        if (pruned > 0) {
-          this.persistState();
+        if (hasLiveWorkFromDrain) {
+          liveDrainWorkGenerationIds.add(generation.id);
         }
 
-        const stillHasPins = this.hasRoutingPinsForGeneration(generation.id);
-        const activeCount = drainStatus
-          ? (drainStatus.activeProviderInvocations || 0) +
-            (drainStatus.activeTerminalSessions || 0) +
-            (drainStatus.activeWebRtcSessions || 0)
-          : 0;
-        const hasLiveWorkFromDrain = activeCount > 0 || activeIds.length > 0;
-
-        if (!stillHasPins && !hasLiveWorkFromDrain) {
-          // No more sessions/pins targeting this old generation -> stop it now.
+        if (!hasLiveWorkFromDrain) {
+          // No unsafe provider/tool work remains in this old generation -> stop it now.
           const child = this.children.get(generation.id);
           await terminateCloudflaredDescendants(child?.pid || generation.pid);
           await terminateProcessTree(child?.pid || generation.pid);
@@ -3332,9 +2886,9 @@ export class RuntimeGenerationSupervisor {
           generation.status = 'stopped';
           generation.stoppedAt = now();
           console.log(
-            `[DeploySupervisor] Stopped old generation ${generation.id} (no remaining sessions or pins targeting it).`
+            `[DeploySupervisor] Stopped old generation ${generation.id} (no drain-blocking provider work remains).`
           );
-          // Final pin cleanup for this gen.
+          // Final cleanup for legacy pins that may still exist on disk.
           for (const [key, gid] of Object.entries(this.state.sessionPins)) {
             if (gid === generation.id) {
               delete this.state.sessionPins[key];
@@ -3348,18 +2902,13 @@ export class RuntimeGenerationSupervisor {
       }
     }
 
-    // Original draining-specific path (kept for the explicit draining lifecycle,
-    // pinActive for draining gens, TTLs, etc.). Desktop-remote pins are already
-    // aggressively pruned above and in selectGeneration / promote.
+    // Original draining-specific path kept for timeout-based cleanup when a
+    // generation cannot report drain status.
     for (const generation of Object.values(this.state.generations)) {
       if (generation.id === activeId || generation.status !== 'draining') {
         continue;
       }
-      const refreshedPins = await this.pinActiveDrainSessionsToGeneration(generation);
-      if (refreshedPins > 0) {
-        this.persistState();
-      }
-      if (this.hasRoutingPinsForGeneration(generation.id)) {
+      if (liveDrainWorkGenerationIds.has(generation.id)) {
         continue;
       }
       const drainStatus = await this.getDrainStatus(generation);
@@ -3368,20 +2917,8 @@ export class RuntimeGenerationSupervisor {
       if (!force && !drainStatus && drainingFor < DRAIN_MAX_TTL_MS) {
         continue;
       }
-      const activeCount = drainStatus
-        ? drainStatus.activeProviderInvocations +
-          drainStatus.activeTerminalSessions +
-          drainStatus.activeWebRtcSessions
-        : 0;
-      if (activeCount > 0) {
-        await this.pinActiveDrainSessionsToGeneration(generation);
-        if (this.hasRoutingPinsForGeneration(generation.id)) {
-          continue;
-        }
-        // activeCount may have been from desktop/terminal remotes (which we deliberately
-        // do not pin to draining gens); if no (non-desktop) pins resulted, do not keep
-        // this draining gen alive -- let the timeout checks decide, so old processes
-        // for desktop views get reaped.
+      if ((drainStatus?.activeProviderInvocations || 0) > 0) {
+        continue;
       }
       if (!force && !drainStatus && drainingFor < DRAIN_IDLE_TTL_MS) {
         continue;

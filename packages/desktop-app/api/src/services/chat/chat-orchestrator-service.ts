@@ -345,10 +345,7 @@ type SessionEventSubscriber = (event: Record<string, unknown>) => void;
 const IDLE_SESSION_MAX_AGE_MS = 4 * 60 * 60 * 1000; // 4 hours
 const IDLE_SESSION_SWEEP_INTERVAL_MS = 10 * 60 * 1000; // every 10 minutes
 
-function parsePositiveIntOrFallback(
-  rawValue: string | undefined,
-  fallbackValue: number
-): number {
+function parsePositiveIntOrFallback(rawValue: string | undefined, fallbackValue: number): number {
   const parsed = Number.parseInt(rawValue ?? '', 10);
   if (!Number.isFinite(parsed) || parsed <= 0) {
     return fallbackValue;
@@ -1663,6 +1660,52 @@ export function getActiveProviderInvocations(includeHidden = false): ActiveSessi
       streamId,
       agentId: entry.agentId,
       sessionId: entry.sessionId,
+      startTime: entry.startTime,
+      status: entry.status ?? 'active',
+      lastActivity: entry.lastActivity,
+      agentName: entry.agentName,
+      title: entry.title,
+      provider: entry.provider,
+      prewarm: entry.prewarm,
+      awaitingUserMessage: entry.awaitingUserMessage ?? false,
+      hasPendingApproval: entry.hasPendingApproval ?? false,
+      pausedAction: entry.pausedAction ?? null,
+      pausedByUser: entry.pausedByUser ?? false,
+    });
+  }
+
+  return result;
+}
+
+export function getDrainBlockingProviderInvocations(): ActiveSessionSnapshot[] {
+  const result: ActiveSessionSnapshot[] = [];
+
+  for (const [streamId, entry] of activeProviderInvocations.entries()) {
+    const sessionId = entry.sessionId;
+    if (entry.status && entry.status !== 'active') {
+      continue;
+    }
+    if (
+      entry.finalized ||
+      entry.pausedByUser ||
+      entry.hasPendingApproval ||
+      entry.syntheticPendingApproval ||
+      entry.hiddenUntilUserMessage ||
+      entry.awaitingUserMessage ||
+      entry.prewarm
+    ) {
+      continue;
+    }
+    if (
+      sessionId &&
+      (wasSessionFinalized(sessionId) || wasSessionClarificationRequested(sessionId))
+    ) {
+      continue;
+    }
+    result.push({
+      streamId,
+      agentId: entry.agentId,
+      sessionId,
       startTime: entry.startTime,
       status: entry.status ?? 'active',
       lastActivity: entry.lastActivity,
@@ -3617,9 +3660,7 @@ export class ChatOrchestratorService {
         rawSystemPrompt?.includes('aglit-self') ||
         rawSystemPrompt?.includes('electron-automation') ||
         false;
-      const versionLabel = effectiveAgentConfig.version
-        ? `v${effectiveAgentConfig.version}`
-        : 'v?';
+      const versionLabel = effectiveAgentConfig.version ? `v${effectiveAgentConfig.version}` : 'v?';
       console.log(
         `📋 [ChatOrchestratorService] Built system prompt for agent ${effectiveAgentConfig.id} (${versionLabel}) — self-automation hint: ${containsSelfAutomation ? 'present' : 'absent'}`
       );
@@ -3936,8 +3977,7 @@ export class ChatOrchestratorService {
           id: effectiveAgentConfig.id,
           displayName: effectiveAgentConfig.name,
           toolIds: effectiveAgentConfig.toolIds,
-          toolIdToAgentSpecificToolContext:
-            effectiveAgentConfig.toolIdToAgentSpecificToolContext,
+          toolIdToAgentSpecificToolContext: effectiveAgentConfig.toolIdToAgentSpecificToolContext,
         };
         const configJson = JSON.stringify(minimalConfig);
 

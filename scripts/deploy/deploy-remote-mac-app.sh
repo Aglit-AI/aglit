@@ -322,79 +322,9 @@ if [[ -n "$local_tailscale_dns" && "$host_endpoint" == "$local_tailscale_dns" ]]
   host_payload_app="$SOURCE_APP"
 fi
 
-# Graceful and seamless deploys without breaking live remote desktop/webrtc streams
-# (the rdw-* viewers, input passthrough like typing/backspace/remote clipboard, etc.).
-#
-# How it works today (and why it mostly works):
-# - Supervisor pins (webrtcSessionId:rdw-*, sessionId:remote-desktop, etc.) keep live sessions
-#   routed to + hosted by the gen that created them (the one with the working capture/webrtc host).
-# - On promote, active drain sessions (including desktop webrtc) are pinned to the previous gen.
-# - Old gen is kept alive (not reaped) while it has desktop-remote pins or drain-status shows
-#   activeWebRtcSessions > 0 for desktop type (see isDesktopRemotePinKey, prunePinsTargetingGeneration,
-#   hasLiveWorkFromDrain, isRecentlyDemoted, isNewActiveStableForReap requiring remoteOk age).
-# - New sessions (new page load / new remote desktop view) land on the current active gen.
-# - Result: a live tab's stream + input continues on the old gen's capture peer even while a deploy
-#   happens and the active gen changes. No breakage for the pinned live viewer.
-#
-# What breaks "this" (the live stream):
-# - Heavy resource work inside the live guest while it is serving capture for remote viewers
-#   (the rsync of a full bundle from inside the guest during deploy starves the renderer/capture
-#   in the current running gen -> "nothing is responding", host WebRTC errors, stuck connecting).
-# - New gen promoted but its desktop capture / webrtc host (RemoteDesktopWebRtcHost + capture stack)
-#   not fully ready yet when new sessions land on it (stuck connecting, host error for rdw-*).
-# - The promote or post-promote steps (install, focus, TCC, host init) not completing cleanly.
-#
-# How to have truly graceful/seamless deploys:
-# - If the guest has live remote desktop (rdw- pins or active desktop webrtc), the deploy command
-#   MUST be run from the *physical host*, never from inside the Tart guest (this sets HOST_LOCAL_MODE
-#   and causes the guest to do the rsync, starving itself). The host drives the payload copy.
-# - Use delta/unpacked-runtime-only modes whenever possible (much smaller/faster copy).
-# - The deploy script enforces the above (fatal for full deploys in the bad case) and adds extra
-#   waits + priming for the new gen to prove its desktop capture/webrtc host is working before
-#   the deploy is considered done for desktop-remote.
-# - Supervisor already has the pin protection; we can keep strengthening the desktop-remote case
-#   (longer stable window, explicit "desktopCaptureReady" per gen set on first successful desktop
-#   webrtc host without error).
-# - Viewer (WebRTCLiveStreamWindow etc.) auto-retries on host error and can poll supervisor status
-#   to detect pinned-gen change and offer seamless reconnect to a fresh session on the active gen.
-# - Post-promote, explicitly "prime" the new gen (focus + test desktop webrtc host) and wait for
-#   success before allowing new desktop-remote sessions or considering the deploy complete for them.
-#
-# The check + fatal below + the existing low-bwlimit/nice + the post-promote waits implement the
-# "run from host for live remote" and "new gen must be desktop-ready" rules.
-
-# Detect live remote desktop and enforce host-driven deploy.
-if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
-  STABLE_PORT=${REMOTE_ACCESS_SERVER_PORT:-49118}
-  STATUS_JSON=$(curl -s --max-time 5 "http://127.0.0.1:${STABLE_PORT}/__aglit/deploy/status" 2>/dev/null || echo '{}')
-  if echo "$STATUS_JSON" | grep -qE '"webrtcSessionId:rdw-|"sessionId:remote-desktop|remote-desktop'; then
-    echo "FATAL: This managed guest has active live remote desktop/webrtc viewers (detected rdw-* or remote-desktop pins)."
-    echo "Running a full managed deploy from *inside the guest* (HOST_LOCAL_MODE) will rsync the bundle and starve the live capture/renderer/webrtc host in the current gen, breaking the live streams for those viewers (the exact problem you reported)."
-    echo ""
-    echo "How to do graceful and seamless deploys without breaking live remote desktop streams:"
-    echo "  - If the guest has live remote desktop (rdw- pins or active desktop webrtc in supervisor status), ALWAYS run the deploy command from the *physical host* (not from inside the Tart guest/this dev environment)."
-    echo "  - The host will drive the copy/payload staging without loading the guest's CPU while the app inside is serving live screen capture for remote viewers."
-    echo "  - Prefer delta/unpacked-runtime-only modes (--managed-unpacked-runtime-only or the fast path) to keep the copy window tiny."
-    echo "  - The supervisor already protects live sessions: they stay pinned to their creation gen; the old gen is not reaped while it has desktop-remote pins or drain-status.activeWebRtcSessions > 0 for desktop type. New sessions only land on the new active gen after promote + desktop-capture ready."
-    echo "  - After promote we explicitly wait for the new gen to have working desktop capture/webrtc host (focus + successful host without error) before the deploy is considered complete for desktop-remote."
-    echo "  - Viewer side auto-retries on host error and can handoff to a fresh session on the active gen."
-    echo ""
-    echo "If you absolutely must, set AGLIT_FORCE_INSIDE_GUEST_DESKTOP_DEPLOY=1 (not recommended)."
-    if [[ "${AGLIT_FORCE_INSIDE_GUEST_DESKTOP_DEPLOY:-0}" != "1" ]]; then
-      exit 1
-    fi
-    echo "WARNING: proceeding under force flag for a live remote desktop guest."
-  fi
-fi
-
-# Prevent app downtime during rollouts (especially when the deploy runs *inside* a live
-# guest VM, e.g. Tart-managed dev boxes for --managed-device). A full bundle rsync
-# originating from inside the guest saturates guest CPU/IO and starves the live
-# renderer + capture + webrtc streams (the exact symptom: "nothing is responding"
-# on the remote desktop viewer even though supervisor pins and remoteOk are healthy).
-# Default a conservative --bwlimit + nice the rsync. The supervisor (see
-# runtime-generation-supervisor.ts) already keeps >=2 gens and webrtc/remote-desktop
-# pins on the previous active until the new one is stable (remoteOk + mainOk age).
+# Prevent app downtime during rollouts, especially when the deploy runs from inside a live
+# guest VM. A full bundle rsync originating from the guest can saturate CPU/IO and starve
+# renderer capture/webrtc. Default to a conservative --bwlimit + nice for that path.
 # Override with AGLIT_MANAGED_MAC_HOST_RSYNC_BWLIMIT_KBPS=0 (or higher value) if needed.
 DEFAULT_RSYNC_BWLIMIT_KBPS=4096  # ~4MB/s conservative default for dev/unsupervised rollouts
 if [[ -z "${AGLIT_MANAGED_MAC_HOST_RSYNC_BWLIMIT_KBPS:-}" ]]; then
@@ -404,7 +334,7 @@ if [[ -z "${AGLIT_MANAGED_MAC_HOST_RSYNC_BWLIMIT_KBPS:-}" ]]; then
     # the renderer/capture/webrtc for remote-desktop viewers. Run the deploy command from the
     # physical host instead when possible.
     DEFAULT_RSYNC_BWLIMIT_KBPS=2048
-    echo "WARNING: full bundle copy from *inside live guest* (HOST_LOCAL_MODE). This can cause temporary unresponsiveness for remote webrtc/desktop streams even with supervisor keeping old gens. Using low bwlimit."
+    echo "WARNING: full bundle copy from *inside live guest* (HOST_LOCAL_MODE). This can cause temporary unresponsiveness for remote webrtc/desktop streams. Using low bwlimit."
   fi
   if [[ "$HOST_LOCAL_MODE" == "1" ]] || [[ "${ALLOW_UNSUPERVISED_CUTOVER:-0}" == "1" ]]; then
     AGLIT_MANAGED_MAC_HOST_RSYNC_BWLIMIT_KBPS="$DEFAULT_RSYNC_BWLIMIT_KBPS"
@@ -2054,6 +1984,57 @@ with urllib.request.urlopen(req, timeout=5) as response:
 '''.encode('utf-8')
     tart_python(vm_name, [str(remote_port), generation_id], script, timeout=10)
 
+def restart_supervisor(vm_name, remote_port):
+    script = r'''
+import json
+import sys
+import time
+import urllib.request
+
+remote_port = int(sys.argv[1])
+req = urllib.request.Request(
+    f"http://127.0.0.1:{remote_port}/__aglit/deploy/restart-supervisor",
+    data=b"{}",
+    headers={"Content-Type": "application/json", "Accept": "application/json"},
+    method="POST",
+)
+with urllib.request.urlopen(req, timeout=10) as response:
+    text = response.read().decode()
+    if response.status != 200:
+        raise RuntimeError(f"status={response.status} body={text[:400]!r}")
+    print(text)
+time.sleep(2)
+'''.encode('utf-8')
+    result = tart_python(vm_name, [str(remote_port)], script, timeout=20)
+    parsed = json.loads(result.stdout.decode('utf-8'))
+    if not supervisor_available(vm_name, remote_port, wait_seconds=45):
+        raise RuntimeError(f'supervisor did not restart on port {remote_port}')
+    return parsed
+
+def reap_supervisor(vm_name, remote_port, force=False):
+    script = r'''
+import json
+import sys
+import urllib.request
+
+remote_port = int(sys.argv[1])
+force = sys.argv[2] == "1"
+body = json.dumps({"force": force}).encode("utf-8")
+req = urllib.request.Request(
+    f"http://127.0.0.1:{remote_port}/__aglit/deploy/reap",
+    data=body,
+    headers={"Content-Type": "application/json", "Accept": "application/json"},
+    method="POST",
+)
+with urllib.request.urlopen(req, timeout=60) as response:
+    text = response.read().decode()
+    if response.status != 200:
+        raise RuntimeError(f"status={response.status} body={text[:400]!r}")
+    print(text)
+'''.encode('utf-8')
+    result = tart_python(vm_name, [str(remote_port), '1' if force else '0'], script, timeout=75)
+    return json.loads(result.stdout.decode('utf-8'))
+
 
 def wait_for_public_alias_health(device_id, device_name, vm_name, generation_id):
     external_health_url = f"https://{device_id}-api.aglit.ai/remote-access/api/health"
@@ -2772,10 +2753,8 @@ mkdir -p {q(stage_dir)}
                     # If remoteOk is still good, we're in good shape for new desktop-remote sessions.
                     print("Desktop capture readiness nudge complete for new gen.")
 
-                    # Report to the (top) supervisor that this new gen is now desktop-capture / webrtc-host ready.
-                    # This sets the desktopCaptureReady flag in the supervisor, which gates clearing of
-                    # desktop-remote pins from the previous gen and allows reaping of the old gen for desktop.
-                    # This is the piece that is "built into the app logic with the supervisor".
+                    # Report to the supervisor that this new gen is now desktop-capture / webrtc-host ready.
+                    # Reaping is provider-drain based; this readiness marker is deploy validation metadata.
                     try:
                         report_desktop_ready(vm_name, supervisor_port, generation_id)
                         print("Reported desktopCaptureReady to supervisor for", generation_id)
@@ -2794,6 +2773,10 @@ printf '%s\\n' {q(target_app)} > {q(os.path.join(deploy_root, 'current', f'{slug
 ''',
                         timeout=20,
                     )
+                    print("Restarting runtime supervisor so supervisor-code updates take effect...")
+                    restart_supervisor(vm_name, supervisor_port)
+                    print("Runtime supervisor restarted; forcing stale generation reap...")
+                    reap_supervisor(vm_name, supervisor_port, force=True)
                 else:
                     if not allow_unsupervised_cutover:
                         raise RuntimeError(
@@ -2912,7 +2895,7 @@ rmdir {q(stage_dir)} || true
                 # the new generation ready + remoteOk true). In that case we still want to treat the guest
                 # step as success so the overall deploy doesn't fail and the new gen becomes active for
                 # desktop-remote.
-                # The supervisor already logged the success and switched the active gen + pins.
+                # The supervisor already logged the success and switched the active gen.
                 stdout_text = getattr(locals().get('result', None), 'stdout', b'') or b''
                 if b'"success": true' in stdout_text or b'success":true' in stdout_text:
                     print('supervised promotion reported success in stdout (client script had a post-success exception); treating as successful for desktop-remote handoff')
@@ -4157,6 +4140,57 @@ with urllib.request.urlopen(req, timeout=5) as response:
 '''.encode('utf-8')
     tart_python(vm_name, [str(remote_port), generation_id], script, timeout=10)
 
+def restart_supervisor(vm_name, remote_port):
+    script = r'''
+import json
+import sys
+import time
+import urllib.request
+
+remote_port = int(sys.argv[1])
+req = urllib.request.Request(
+    f"http://127.0.0.1:{remote_port}/__aglit/deploy/restart-supervisor",
+    data=b"{}",
+    headers={"Content-Type": "application/json", "Accept": "application/json"},
+    method="POST",
+)
+with urllib.request.urlopen(req, timeout=10) as response:
+    text = response.read().decode()
+    if response.status != 200:
+        raise RuntimeError(f"status={response.status} body={text[:400]!r}")
+    print(text)
+time.sleep(2)
+'''.encode('utf-8')
+    result = tart_python(vm_name, [str(remote_port)], script, timeout=20)
+    parsed = json.loads(result.stdout.decode('utf-8'))
+    if not supervisor_available(vm_name, remote_port, wait_seconds=45):
+        raise RuntimeError(f'supervisor did not restart on port {remote_port}')
+    return parsed
+
+def reap_supervisor(vm_name, remote_port, force=False):
+    script = r'''
+import json
+import sys
+import urllib.request
+
+remote_port = int(sys.argv[1])
+force = sys.argv[2] == "1"
+body = json.dumps({"force": force}).encode("utf-8")
+req = urllib.request.Request(
+    f"http://127.0.0.1:{remote_port}/__aglit/deploy/reap",
+    data=body,
+    headers={"Content-Type": "application/json", "Accept": "application/json"},
+    method="POST",
+)
+with urllib.request.urlopen(req, timeout=60) as response:
+    text = response.read().decode()
+    if response.status != 200:
+        raise RuntimeError(f"status={response.status} body={text[:400]!r}")
+    print(text)
+'''.encode('utf-8')
+    result = tart_python(vm_name, [str(remote_port), '1' if force else '0'], script, timeout=75)
+    return json.loads(result.stdout.decode('utf-8'))
+
 def wait_for_public_alias_health(device_id, device_name, vm_name, generation_id):
     external_health_url = f"https://{device_id}-api.aglit.ai/remote-access/api/health"
     deadline = time.time() + max(60, smoke_wait_seconds)
@@ -4861,10 +4895,8 @@ mkdir -p {q(stage_dir)}
                     # If remoteOk is still good, we're in good shape for new desktop-remote sessions.
                     print("Desktop capture readiness nudge complete for new gen.")
 
-                    # Report to the (top) supervisor that this new gen is now desktop-capture / webrtc-host ready.
-                    # This sets the desktopCaptureReady flag in the supervisor, which gates clearing of
-                    # desktop-remote pins from the previous gen and allows reaping of the old gen for desktop.
-                    # This is the piece that is "built into the app logic with the supervisor".
+                    # Report to the supervisor that this new gen is now desktop-capture / webrtc-host ready.
+                    # Reaping is provider-drain based; this readiness marker is deploy validation metadata.
                     try:
                         report_desktop_ready(vm_name, supervisor_port, generation_id)
                         print("Reported desktopCaptureReady to supervisor for", generation_id)
@@ -4883,6 +4915,10 @@ printf '%s\\n' {q(target_app)} > {q(os.path.join(deploy_root, 'current', f'{slug
 ''',
                         timeout=20,
                     )
+                    print("Restarting runtime supervisor so supervisor-code updates take effect...")
+                    restart_supervisor(vm_name, supervisor_port)
+                    print("Runtime supervisor restarted; forcing stale generation reap...")
+                    reap_supervisor(vm_name, supervisor_port, force=True)
                 else:
                     if not allow_unsupervised_cutover:
                         raise RuntimeError(
@@ -4998,7 +5034,7 @@ rmdir {q(stage_dir)} || true
                 # the new generation ready + remoteOk true). In that case we still want to treat the guest
                 # step as success so the overall deploy doesn't fail and the new gen becomes active for
                 # desktop-remote.
-                # The supervisor already logged the success and switched the active gen + pins.
+                # The supervisor already logged the success and switched the active gen.
                 stdout_text = getattr(locals().get('result', None), 'stdout', b'') or b''
                 if b'"success": true' in stdout_text or b'success":true' in stdout_text:
                     print('supervised promotion reported success in stdout (client script had a post-success exception); treating as successful for desktop-remote handoff')

@@ -3,7 +3,6 @@ import * as path from 'node:path';
 import { container, singleton } from 'tsyringe';
 
 import { PathManager } from '../../../utils/path-manager';
-import { buildRuntimeGenerationPinKeys } from '../../deploy/runtime-generation-supervisor';
 import { FileStorageManager } from '../file-storage-manager';
 
 type WebRtcRole = 'host' | 'viewer';
@@ -11,7 +10,6 @@ type RemoteDesktopWebRtcStreamType = 'desktop' | 'app' | 'browser';
 
 type SupervisorRoutingState = {
   activeGenerationId: string | null;
-  sessionPins: Record<string, string>;
 };
 
 type WebRtcSessionRoutingKeys = {
@@ -97,12 +95,10 @@ const DEFAULT_WEBRTC_ICE_SERVERS: RemoteDesktopWebRtcIceServer[] = [
 const CLOUDFLARE_TURN_CREDENTIAL_TIMEOUT_MS = 2500;
 const SUPERVISOR_ROUTING_STATUS_TTL_MS = 500;
 
-let supervisorRoutingStatusCache:
-  | {
-      fetchedAt: number;
-      state: SupervisorRoutingState | null;
-    }
-  | null = null;
+let supervisorRoutingStatusCache: {
+  fetchedAt: number;
+  state: SupervisorRoutingState | null;
+} | null = null;
 
 const randomId = (): string =>
   `rdw-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
@@ -124,10 +120,7 @@ const fetchSupervisorRoutingState = async (): Promise<SupervisorRoutingState | n
     return supervisorRoutingStatusCache.state;
   }
 
-  const supervisorPort = Number.parseInt(
-    process.env.AGLIT_RUNTIME_SUPERVISOR_PORT || '49118',
-    10
-  );
+  const supervisorPort = Number.parseInt(process.env.AGLIT_RUNTIME_SUPERVISOR_PORT || '49118', 10);
   const supervisorHost = process.env.AGLIT_RUNTIME_SUPERVISOR_HOST || '127.0.0.1';
   if (!Number.isFinite(supervisorPort) || supervisorPort <= 0) {
     return null;
@@ -151,19 +144,13 @@ const fetchSupervisorRoutingState = async (): Promise<SupervisorRoutingState | n
     const payload = (await response.json()) as {
       supervisor?: {
         activeGenerationId?: unknown;
-        sessionPins?: unknown;
       };
     };
-    const sessionPins =
-      payload.supervisor?.sessionPins && typeof payload.supervisor.sessionPins === 'object'
-        ? (payload.supervisor.sessionPins as Record<string, string>)
-        : {};
     const state: SupervisorRoutingState = {
       activeGenerationId:
         typeof payload.supervisor?.activeGenerationId === 'string'
           ? payload.supervisor.activeGenerationId
           : null,
-      sessionPins,
     };
     supervisorRoutingStatusCache = { fetchedAt: now, state };
     return state;
@@ -173,25 +160,6 @@ const fetchSupervisorRoutingState = async (): Promise<SupervisorRoutingState | n
   } finally {
     clearTimeout(timeout);
   }
-};
-
-const resolvePinnedGenerationForWebRtcSession = (
-  session: WebRtcSessionRoutingKeys,
-  sessionPins: Record<string, string>
-): string | null => {
-  const keys = new Set<string>();
-  for (const id of [session.sessionId, session.chatSessionId, session.streamId]) {
-    for (const key of buildRuntimeGenerationPinKeys(id)) {
-      keys.add(key);
-    }
-  }
-  for (const key of keys) {
-    const generationId = sessionPins[key];
-    if (typeof generationId === 'string' && generationId.trim()) {
-      return generationId;
-    }
-  }
-  return null;
 };
 
 export const filterWebRtcSessionsForCurrentRuntimeGeneration = async <
@@ -210,16 +178,7 @@ export const filterWebRtcSessionsForCurrentRuntimeGeneration = async <
   if (!supervisor) {
     return sessions;
   }
-  return sessions.filter(session => {
-    const pinnedGeneration = resolvePinnedGenerationForWebRtcSession(
-      session,
-      supervisor.sessionPins
-    );
-    if (pinnedGeneration) {
-      return pinnedGeneration === currentGeneration;
-    }
-    return supervisor.activeGenerationId === currentGeneration;
-  });
+  return supervisor.activeGenerationId === currentGeneration ? sessions : [];
 };
 
 const splitDelimitedEnvList = (value: string | undefined): string[] =>
@@ -230,8 +189,7 @@ const splitDelimitedEnvList = (value: string | undefined): string[] =>
         .filter(Boolean)
     : [];
 
-const isValidIceServerUrl = (url: string): boolean =>
-  /^(stun|stuns|turn|turns):/i.test(url);
+const isValidIceServerUrl = (url: string): boolean => /^(stun|stuns|turn|turns):/i.test(url);
 
 const normalizeIceUrls = (urls: unknown): string | string[] | null => {
   if (typeof urls === 'string') {
@@ -295,12 +253,18 @@ const parseIceServersJson = (value: string | undefined): RemoteDesktopWebRtcIceS
   try {
     const parsed = JSON.parse(value) as unknown;
     if (!Array.isArray(parsed)) {
-      console.warn('[RemoteDesktopWebRtcService] Ignoring ICE server JSON because it is not an array');
+      console.warn(
+        '[RemoteDesktopWebRtcService] Ignoring ICE server JSON because it is not an array'
+      );
       return null;
     }
-    const normalized = parsed.map(normalizeIceServer).filter(Boolean) as RemoteDesktopWebRtcIceServer[];
+    const normalized = parsed
+      .map(normalizeIceServer)
+      .filter(Boolean) as RemoteDesktopWebRtcIceServer[];
     if (normalized.length === 0) {
-      console.warn('[RemoteDesktopWebRtcService] Ignoring ICE server JSON because no valid ICE server URLs remained');
+      console.warn(
+        '[RemoteDesktopWebRtcService] Ignoring ICE server JSON because no valid ICE server URLs remained'
+      );
       return null;
     }
     return normalized;
@@ -327,8 +291,7 @@ export const getRemoteDesktopWebRtcIceServers = (): RemoteDesktopWebRtcIceServer
     ...splitDelimitedEnvList(process.env.AGLIT_WEBRTC_TURN_URLS),
   ].filter(isValidIceServerUrl);
   const turnUsername =
-    process.env.AGLIT_REMOTE_DESKTOP_WEBRTC_TURN_USERNAME ??
-    process.env.AGLIT_WEBRTC_TURN_USERNAME;
+    process.env.AGLIT_REMOTE_DESKTOP_WEBRTC_TURN_USERNAME ?? process.env.AGLIT_WEBRTC_TURN_USERNAME;
   const turnCredential =
     process.env.AGLIT_REMOTE_DESKTOP_WEBRTC_TURN_CREDENTIAL ??
     process.env.AGLIT_WEBRTC_TURN_CREDENTIAL;
@@ -387,7 +350,9 @@ const fetchCloudflareTurnIceServers = async (): Promise<RemoteDesktopWebRtcIceSe
     }
     const payload = (await response.json().catch(() => null)) as { iceServers?: unknown } | null;
     const iceServers = Array.isArray(payload?.iceServers)
-      ? (payload.iceServers.map(normalizeIceServer).filter(Boolean) as RemoteDesktopWebRtcIceServer[])
+      ? (payload.iceServers
+          .map(normalizeIceServer)
+          .filter(Boolean) as RemoteDesktopWebRtcIceServer[])
       : [];
     return iceServers.length > 0 ? cloneIceServers(iceServers) : null;
   } catch (error) {
@@ -565,14 +530,12 @@ export class RemoteDesktopWebRtcService {
   private readonly processStartedAt: number;
   private readonly explicitProcessStartedAt: boolean;
   private readonly storageManager: FileStorageManager;
-  private diskSessionCache:
-    | {
-        loadedAt: number;
-        mtimeMs: number;
-        size: number;
-        sessions: Map<string, RemoteDesktopWebRtcSession>;
-      }
-    | null = null;
+  private diskSessionCache: {
+    loadedAt: number;
+    mtimeMs: number;
+    size: number;
+    sessions: Map<string, RemoteDesktopWebRtcSession>;
+  } | null = null;
 
   constructor(options: RemoteDesktopWebRtcServiceOptions = {}) {
     this.explicitProcessStartedAt = options.processStartedAt !== undefined;
@@ -650,7 +613,9 @@ export class RemoteDesktopWebRtcService {
     return path.join(PathManager.getUserDataPath(), `${normalized}.json`);
   }
 
-  private async migrateWebrtcStateToStorage(parsed: PersistedRemoteDesktopWebRtcState | null): Promise<void> {
+  private async migrateWebrtcStateToStorage(
+    parsed: PersistedRemoteDesktopWebRtcState | null
+  ): Promise<void> {
     if (!parsed || !this.storageFilePath) return;
     try {
       await this.storageManager.put(WEBRTC_STORAGE_DB, WEBRTC_STORAGE_KEY, parsed);
@@ -662,10 +627,16 @@ export class RemoteDesktopWebRtcService {
           );
         }
       } catch (unlinkErr) {
-        console.warn('[RemoteDesktopWebRtcService] Migrated webrtc state but failed to unlink legacy file:', unlinkErr);
+        console.warn(
+          '[RemoteDesktopWebRtcService] Migrated webrtc state but failed to unlink legacy file:',
+          unlinkErr
+        );
       }
     } catch (putErr) {
-      console.warn('[RemoteDesktopWebRtcService] Failed to migrate webrtc state into storage:', putErr);
+      console.warn(
+        '[RemoteDesktopWebRtcService] Failed to migrate webrtc state into storage:',
+        putErr
+      );
     }
   }
 
@@ -763,7 +734,10 @@ export class RemoteDesktopWebRtcService {
         };
         return loadedSessions;
       } catch (error) {
-        console.warn('⚠️ [RemoteDesktopWebRtcService] Failed to load persisted sessions (explicit path):', error);
+        console.warn(
+          '⚠️ [RemoteDesktopWebRtcService] Failed to load persisted sessions (explicit path):',
+          error
+        );
         return new Map(this.sessions);
       }
     }
@@ -782,14 +756,18 @@ export class RemoteDesktopWebRtcService {
         const rawLegacy = fs.readFileSync(this.storageFilePath, 'utf8').trim();
         if (rawLegacy) {
           try {
-            const parsedLegacy = JSON.parse(rawLegacy) as Partial<PersistedRemoteDesktopWebRtcState>;
+            const parsedLegacy = JSON.parse(
+              rawLegacy
+            ) as Partial<PersistedRemoteDesktopWebRtcState>;
             if (
               parsedLegacy.version === 2 &&
               typeof parsedLegacy.ownerPid === 'number' &&
               typeof parsedLegacy.processStartedAt === 'number'
             ) {
               // Schedule migration (fire and forget); load will continue from this parse result.
-              void this.migrateWebrtcStateToStorage(parsedLegacy as PersistedRemoteDesktopWebRtcState);
+              void this.migrateWebrtcStateToStorage(
+                parsedLegacy as PersistedRemoteDesktopWebRtcState
+              );
               // Treat as the source for this load (ownerPid / process checks same as before).
               const ownerPid = parsedLegacy.ownerPid;
               const samePid = ownerPid === process.pid;
@@ -824,7 +802,12 @@ export class RemoteDesktopWebRtcService {
               // Update cache using the legacy file stat (will be unlinked soon).
               try {
                 const st = fs.statSync(this.storageFilePath);
-                this.diskSessionCache = { loadedAt: now0, mtimeMs: st.mtimeMs, size: st.size, sessions: new Map(loaded) };
+                this.diskSessionCache = {
+                  loadedAt: now0,
+                  mtimeMs: st.mtimeMs,
+                  size: st.size,
+                  sessions: new Map(loaded),
+                };
               } catch {}
               return loaded;
             }
@@ -874,7 +857,9 @@ export class RemoteDesktopWebRtcService {
         return new Map();
       }
       const dbContent = JSON.parse(dbRaw) as Record<string, any>;
-      const parsed = (dbContent && dbContent[WEBRTC_STORAGE_KEY]) as Partial<PersistedRemoteDesktopWebRtcState> | undefined;
+      const parsed = (dbContent && dbContent[WEBRTC_STORAGE_KEY]) as
+        | Partial<PersistedRemoteDesktopWebRtcState>
+        | undefined;
       if (
         !parsed ||
         parsed.version !== 2 ||
@@ -901,7 +886,9 @@ export class RemoteDesktopWebRtcService {
         return new Map(this.sessions);
       }
       const entries =
-        parsed.sessions && typeof parsed.sessions === 'object' ? Object.entries(parsed.sessions) : [];
+        parsed.sessions && typeof parsed.sessions === 'object'
+          ? Object.entries(parsed.sessions)
+          : [];
       const loadedSessions = new Map(
         entries.filter((entry): entry is [string, RemoteDesktopWebRtcSession] => {
           const [sessionId, session] = entry;
@@ -989,7 +976,7 @@ export class RemoteDesktopWebRtcService {
 
       // Normal path: write through unified storage (primary). Data lands in the storage db file
       // (remote-access.json under key), not a dedicated plaintext remote-desktop-webrtc.json.
-      // This matches the contract for all remote/E2E state (pins, sessions, keys) used by the
+      // This matches the contract for remote/E2E session and key state used by the
       // remote-access middleware and remote-session-service.
       void this.storageManager
         .put(WEBRTC_STORAGE_DB, WEBRTC_STORAGE_KEY, payload)
@@ -1006,7 +993,7 @@ export class RemoteDesktopWebRtcService {
             };
           } catch {}
         })
-        .catch((err) => {
+        .catch(err => {
           console.warn(
             '[RemoteDesktopWebRtcService] Unified storage put for webrtc state failed; legacy dedicated file fallback for this write only:',
             err

@@ -44,10 +44,9 @@ type StoredSession = RemoteClientSession & {
   encryptionServerPublicKey?: string | null;
   encryptionKeyAlgorithm?: EncryptionKeyAlgorithm | null;
   /**
-   * Server-side private key material, base64 PKCS8 (kept for compat with getActiveRemoteSessionIds
-   * and some legacy readers). The source of truth for remote E2E keys is the deviceKeys map
-   * (per deviceFingerprint) persisted to the shared store. Primitives (derive/encrypt/decrypt)
-   * are centralized in @aglit-ai/crypto (re-exported for client management via public-api-client).
+   * Server-side private key material, base64 PKCS8. The source of truth for remote E2E keys is
+   * the deviceKeys map persisted to the shared store. Primitives are centralized in
+   * @aglit-ai/crypto and re-exported for client management via public-api-client.
    */
   encryptionServerPrivateKey?: string | null;
 };
@@ -1787,20 +1786,6 @@ export class RemoteSessionService {
       return null;
     }
     return session.encryptionServerPublicKey ?? null;
-  }
-
-  /**
-   * Public helper for supervisor drain-status and pinning: list active remote E2E session ids.
-   * These get included so remote-access sessions participate in generation pinning/carry-over.
-   * Note: E2E *keys* are now device-based (deviceKeys map by fingerprint, loadable from shared FS);
-   * the sessionIds here are for routing/token pinning of the remote sessions themselves.
-   */
-  getActiveRemoteSessionIds(): string[] {
-    // Include active sessions; we keep encryption* fields in sync on the session from deviceKeys,
-    // so sessions that have a current device binding will naturally be considered for E2E pinning.
-    return Array.from(this.sessions.values())
-      .filter((s: StoredSession) => s.status === 'active')
-      .map((s: StoredSession) => s.sessionId);
   }
 
   /**

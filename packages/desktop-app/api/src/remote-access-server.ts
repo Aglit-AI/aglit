@@ -50,11 +50,9 @@ import {
 } from '@aglit-ai/types';
 import { AgentManagementService } from './services/agent/agent-management-service';
 import { ChatHistoryService } from './services/chat/chat-history-service';
-import { getActiveProviderInvocations } from './services/chat/chat-orchestrator-service';
+import { getDrainBlockingProviderInvocations } from './services/chat/chat-orchestrator-service';
 import { ComputerMetricsService } from './services/core/computer-metrics-service';
 import { FileStorageManager } from './services/core/file-storage-manager';
-import { RemoteDesktopWebRtcService } from './services/core/desktop/remote-desktop-webrtc-service';
-import { TerminalService } from './services/core/terminal/terminal-automation-service';
 import { resolveAglitReferenceAccessByReferenceId } from './services/package/aglit-reference-api-key-service';
 import { resolveManagedWorkspacePrimaryAgentId } from './services/workspace/workspace-service';
 import {
@@ -2456,65 +2454,19 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       return res.status(404).json({ error: 'Not Found' });
     }
 
-    const activeProviderInvocations = getActiveProviderInvocations(true);
-    let terminalSessions: Array<{ sessionId?: string; windowId?: string; isActive?: boolean }> = [];
-    try {
-      const terminalService = container.resolve(TerminalService);
-      terminalSessions = terminalService
-        .listSessions()
-        .filter(session => session.isActive)
-        .map(session => ({
-          sessionId: session.sessionId,
-          windowId: session.windowId,
-          isActive: session.isActive,
-        }));
-    } catch {
-      terminalSessions = [];
-    }
-
-    let webRtcSessions: Array<{ sessionId: string; chatSessionId: string; streamId: string }> = [];
-    try {
-      const webRtcService = container.resolve(RemoteDesktopWebRtcService);
-      webRtcSessions = webRtcService.listActiveSessions();
-    } catch {
-      webRtcSessions = [];
-    }
+    const activeProviderInvocations = getDrainBlockingProviderInvocations();
 
     const activeSessionIds = new Set<string>();
     activeProviderInvocations.forEach(invocation => {
       if (invocation.streamId) activeSessionIds.add(invocation.streamId);
       if (invocation.sessionId) activeSessionIds.add(invocation.sessionId);
     });
-    terminalSessions.forEach(session => {
-      if (session.sessionId) activeSessionIds.add(session.sessionId);
-      if (session.windowId) activeSessionIds.add(session.windowId);
-    });
-    webRtcSessions.forEach(session => {
-      activeSessionIds.add(session.sessionId);
-      activeSessionIds.add(session.chatSessionId);
-      activeSessionIds.add(session.streamId);
-    });
-
-    // Include active remote E2E sessions so the supervisor can pin them to the draining
-    // generation and (with carry-over) migrate their key material. This lets remote-access
-    // sessions participate in the "keep old gen alive until carry-over completes" flow.
-    let remoteSessionIds: string[] = [];
-    try {
-      const rss = container.resolve(RemoteSessionService);
-      remoteSessionIds =
-        typeof (rss as any).getActiveRemoteSessionIds === 'function'
-          ? (rss as any).getActiveRemoteSessionIds()
-          : [];
-      remoteSessionIds.forEach((id: string) => activeSessionIds.add(id));
-    } catch {
-      remoteSessionIds = [];
-    }
 
     return res.json({
       activeProviderInvocations: activeProviderInvocations.length,
-      activeTerminalSessions: terminalSessions.length,
-      activeWebRtcSessions: webRtcSessions.length,
-      activeRemoteSessions: remoteSessionIds.length,
+      activeTerminalSessions: 0,
+      activeWebRtcSessions: 0,
+      activeRemoteSessions: 0,
       activeSessionIds: [...activeSessionIds],
       generationId: process.env.AGLIT_DEPLOY_GENERATION_ID || null,
       timestamp: new Date().toISOString(),

@@ -1,37 +1,7 @@
 import {
-  buildRuntimeGenerationPinKeys,
   RuntimeGenerationSupervisor,
   shouldInstallManagedAppViaCanonicalPath,
 } from './runtime-generation-supervisor';
-
-describe('RuntimeGenerationSupervisor routing pins', () => {
-  it('pins drain-reported ids across every routed session key namespace', () => {
-    expect(buildRuntimeGenerationPinKeys('session-123').sort()).toEqual(
-      [
-        'chatSessionId:session-123',
-        'sessionId:session-123',
-        'streamId:session-123',
-        'webrtcSessionId:session-123',
-        'windowId:session-123',
-      ].sort()
-    );
-  });
-
-  it('pins both raw and unprefixed values when drain reports a prefixed id', () => {
-    expect(buildRuntimeGenerationPinKeys('provider-invocations:stream-456')).toEqual(
-      expect.arrayContaining([
-        'streamId:provider-invocations:stream-456',
-        'streamId:stream-456',
-        'sessionId:stream-456',
-        'windowId:stream-456',
-      ])
-    );
-  });
-
-  it('ignores empty drain ids', () => {
-    expect(buildRuntimeGenerationPinKeys('   ')).toEqual([]);
-  });
-});
 
 describe('RuntimeGenerationSupervisor managed app paths', () => {
   it('keeps canonical mac app launches on the canonical path', () => {
@@ -66,20 +36,18 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     return supervisor;
   };
 
-  const request = (url: string) =>
+  const request = (url: string, headers: Record<string, string> = {}) =>
     ({
       url,
-      headers: { host: '127.0.0.1:49118' },
+      headers: { host: '127.0.0.1:49118', ...headers },
     }) as any;
 
-  it('keeps existing active session traffic on the draining generation and sends new sessions to the promoted generation', async () => {
+  it('routes stale pinned session traffic to the promoted active generation', async () => {
     const supervisor = makeSupervisor();
     supervisor.state = {
       activeGenerationId: 'old',
       updatedAt: Date.now(),
-      sessionPins: Object.fromEntries(
-        buildRuntimeGenerationPinKeys('chat-old').map(key => [key, 'old'])
-      ),
+      sessionPins: { 'sessionId:chat-old': 'old', 'streamId:stream-old': 'old' },
       generations: {
         old: {
           id: 'old',
@@ -126,7 +94,7 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     expect(supervisor.state.generations.old.status).toBe('draining');
     await expect(
       supervisor.selectGeneration(request('/devices/demo/workspaces/root/chats/chat-old'))
-    ).resolves.toMatchObject({ id: 'old' });
+    ).resolves.toMatchObject({ id: 'next' });
     expect(
       await supervisor.selectGeneration(
         request('/remote-access/api/terminal-sessions/terminal-old?windowId=terminal-old')
@@ -134,20 +102,55 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     ).toMatchObject({ id: 'next' });
     expect(
       await supervisor.selectGeneration(request('/remote-access/api/sessions/stream-old'))
-    ).toMatchObject({ id: 'old' });
+    ).toMatchObject({ id: 'next' });
     expect(
       await supervisor.selectGeneration(request('/devices/demo/workspaces/root/chats/chat-new'))
     ).toMatchObject({ id: 'next' });
   });
 
-  it('does not route pinned traffic to a generation whose saved process has exited', async () => {
+  it('does not create routing pins from public or remote auth cookies and headers', async () => {
+    const supervisor = makeSupervisor();
+    supervisor.state = {
+      activeGenerationId: 'active',
+      updatedAt: Date.now(),
+      sessionPins: {},
+      generations: {
+        active: {
+          id: 'active',
+          appPath: '/Applications/Aglit AI.app',
+          mainPort: 49217,
+          remotePort: 49218,
+          status: 'ready',
+          startedAt: Date.now() - 60_000,
+          lastHealth: {
+            ok: true,
+            mainOk: true,
+            remoteOk: true,
+            checkedAt: Date.now(),
+          },
+        },
+      },
+    };
+
+    await expect(
+      supervisor.selectGeneration(
+        request('/remote-access/api/health', {
+          cookie: 'aglit_session_id=auth-cookie; aglit_remote_session=remote-auth',
+          'x-aglit-public-chat-session': 'public-auth-header',
+          'x-aglit-remote-session': 'remote-auth-header',
+        })
+      )
+    ).resolves.toMatchObject({ id: 'active' });
+
+    expect(supervisor.state.sessionPins).toEqual({});
+  });
+
+  it('ignores stale pins that target a non-active generation', async () => {
     const supervisor = makeSupervisor();
     supervisor.state = {
       activeGenerationId: 'next',
       updatedAt: Date.now(),
-      sessionPins: Object.fromEntries(
-        buildRuntimeGenerationPinKeys('chat-old').map(key => [key, 'old'])
-      ),
+      sessionPins: { 'sessionId:chat-old': 'old' },
       generations: {
         old: {
           id: 'old',
@@ -180,8 +183,8 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     await expect(
       supervisor.selectGeneration(request('/devices/demo/workspaces/root/chats/chat-old'))
     ).resolves.toMatchObject({ id: 'next' });
-    expect(supervisor.state.generations.old.status).toBe('failed');
-    expect(supervisor.state.sessionPins['sessionId:chat-old']).toBe('next');
+    expect(supervisor.state.generations.old.status).toBe('draining');
+    expect(supervisor.state.sessionPins['sessionId:chat-old']).toBe('old');
   });
 
   it('keeps routing to the active generation during transient fresh remote health failure', async () => {
@@ -355,12 +358,6 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     supervisor.lastPromoteTimestamp = 0;
     supervisor.getDrainStatus = jest
       .fn()
-      .mockResolvedValueOnce({
-        activeProviderInvocations: 1,
-        activeTerminalSessions: 0,
-        activeWebRtcSessions: 0,
-        activeSessionIds: ['chat-old'],
-      })
       .mockResolvedValueOnce({
         activeProviderInvocations: 1,
         activeTerminalSessions: 0,
