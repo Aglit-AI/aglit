@@ -453,7 +453,13 @@ export function WebRtcLiveStreamE2EPage() {
           </header>
           <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-3">
             <div className="aspect-video min-h-[360px]">
-              {mocksInstalled ? <WebRTCLiveStreamWindow event={stream} variant="full" /> : null}
+              {mocksInstalled ? (
+                <WebRTCLiveStreamWindow
+                  event={stream}
+                  variant="full"
+                  onChangeStartFrame={() => {}}
+                />
+              ) : null}
             </div>
           </div>
           <div data-testid="webrtc-e2e-ready" className="text-xs text-slate-400">
