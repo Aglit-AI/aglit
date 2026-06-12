@@ -29,11 +29,6 @@ export type DeepLinkTarget =
       loginToken?: string | null;
     }
   | {
-      type: 'dashboard';
-      deviceId?: string | null;
-      workspaceId?: string | null;
-    }
-  | {
       type: 'remote-surface';
       deviceId: string;
       surface: 'computer' | 'terminal';
@@ -99,8 +94,9 @@ export function parseDeepLink(url: string): DeepLinkTarget {
 
     if (host === 'dashboard' || host === 'home') {
       return {
-        type: 'dashboard',
+        type: 'start',
         deviceId,
+        mode: mode ?? DEFAULT_TEXT_CHAT_MODE,
         workspaceId,
       };
     }

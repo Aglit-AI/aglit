@@ -202,6 +202,13 @@ const normalizeRemoteDesktopDevice = (
     agentEmailBoxes: normalizeAgentEmailBoxes(
       (device as { agentEmailBoxes?: unknown } | null | undefined)?.agentEmailBoxes
     ),
+    lastDesktopFrameUrl: normalizeString(
+      (device as { lastDesktopFrameUrl?: unknown } | null | undefined)?.lastDesktopFrameUrl
+    ),
+    lastDesktopFrameUpdatedAt: normalizeString(
+      (device as { lastDesktopFrameUpdatedAt?: unknown } | null | undefined)
+        ?.lastDesktopFrameUpdatedAt
+    ),
     managedWorkspaces: normalizeManagedWorkspaces(
       (device as { managedWorkspaces?: unknown } | null | undefined)?.managedWorkspaces
     ),

@@ -3344,10 +3344,15 @@ export const mobileAppStyles = StyleSheet.create({
     gap: 8,
   },
   devicePickerPlatformIcon: {
-    width: 18,
-    height: 18,
+    width: 58,
+    height: 38,
+    borderRadius: 8,
+    overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
+    backgroundColor: 'rgba(15, 23, 42, 0.72)',
+    borderWidth: 1,
+    borderColor: 'rgba(148, 163, 184, 0.22)',
   },
   devicePickerItemTitle: {
     color: '#f8fafc',

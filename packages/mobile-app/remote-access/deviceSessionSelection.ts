@@ -6,6 +6,8 @@ export type RemoteDesktopDevice = {
     actualEmail?: string;
     emailAlias?: string;
   }>;
+  lastDesktopFrameUrl?: string;
+  lastDesktopFrameUpdatedAt?: string;
   platform?: 'mac' | 'win' | 'linux';
   enabled?: boolean;
   isHealthy?: boolean;
@@ -77,14 +79,13 @@ export const pickPreferredRemoteDesktopDeviceId = (
   excludeId?: string | null
 ): string | null => {
   const normalizedExcludeId = typeof excludeId === 'string' ? excludeId.trim() : '';
-  const enabledCandidates = devices
-    .filter(device => {
-      const deviceId = device.deviceId?.trim();
-      return Boolean(deviceId) && device.enabled !== false && deviceId !== normalizedExcludeId;
-    });
+  const enabledCandidates = devices.filter(device => {
+    const deviceId = device.deviceId?.trim();
+    return Boolean(deviceId) && device.enabled !== false && deviceId !== normalizedExcludeId;
+  });
   const candidates = enabledCandidates.filter(device => device.isHealthy !== false);
-  const sortedCandidates = (candidates.length > 0 ? candidates : enabledCandidates)
-    .sort((left, right) => {
+  const sortedCandidates = (candidates.length > 0 ? candidates : enabledCandidates).sort(
+    (left, right) => {
       const leftHasSession = hasStoredRemoteSessionForDevice(sessionMap, left.deviceId);
       const rightHasSession = hasStoredRemoteSessionForDevice(sessionMap, right.deviceId);
       if (leftHasSession !== rightHasSession) {
@@ -97,7 +98,8 @@ export const pickPreferredRemoteDesktopDeviceId = (
         right.lastSeen || right.lastUpdated || right.registeredAt || 0
       ).getTime();
       return rightTime - leftTime;
-    });
+    }
+  );
 
   return sortedCandidates[0]?.deviceId ?? null;
 };

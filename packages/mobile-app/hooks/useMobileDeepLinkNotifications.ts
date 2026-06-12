@@ -276,22 +276,6 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
         void openRemoteSurfaceInChatWebView(target.surface, target.deviceId);
         return;
       }
-      if (target.type === 'dashboard') {
-        logAppEvent('deep_link_opened', {
-          target_type: 'dashboard',
-          has_device_id: Boolean(target.deviceId),
-          has_workspace_id: Boolean(target.workspaceId),
-        });
-        if (target.deviceId) {
-          setSelectedDeviceId(target.deviceId);
-          applyRemoteSessionForDevice(target.deviceId, { reloadWebView: false });
-        }
-        if (target.workspaceId) {
-          selectDeepLinkWorkspaceId(target.workspaceId);
-        }
-        setSelectedMainSection('dashboard');
-        return;
-      }
       if (target.type === 'session') {
         const resolvedDeviceId = target.deviceId || activeRemoteDeviceIdRef.current;
         if (!resolvedDeviceId) {
@@ -885,7 +869,7 @@ export function useMobileDeepLinkNotifications(props: UseMobileDeepLinkNotificat
       return;
     }
     if (!hasSession && !canOpenDeepLinkWithoutPublicSession(target)) {
-      if (target.type === 'start' || target.type === 'dashboard') {
+      if (target.type === 'start') {
         return;
       }
       const targetDeviceId =

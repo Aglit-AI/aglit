@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 
-type MainSection = 'chat' | 'dashboard';
+type MainSection = 'chat';
 
 type MainSectionUpdater = MainSection | ((current: MainSection) => MainSection);
 

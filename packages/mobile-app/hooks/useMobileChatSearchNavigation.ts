@@ -237,7 +237,7 @@ export function useMobileChatSearchNavigation(props: UseMobileChatSearchNavigati
   }, [clearSearch, logAppEvent, setShowNavDrawer]);
 
   const handleSelectMainSection = useCallback(
-    (section: 'chat' | 'dashboard') => {
+    (section: 'chat') => {
       setSelectedMainSection(section);
       closeNavDrawer();
     },

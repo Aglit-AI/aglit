@@ -13,7 +13,6 @@ import type { SessionContext } from '@aglit-ai/types';
 import {
   AlertTriangle,
   Bot,
-  Home,
   MessageSquare,
   Monitor,
   Plus,
@@ -43,11 +42,14 @@ const getRemoteAuthInitiatorLabel = (
   return pickRemoteAuthValue(remoteAuth.userEmail);
 };
 
-const formatRecentChatsError = (error: unknown, reasons: {
-  connectionLostReason?: string | null;
-  deviceSetupRequiredReason?: string | null;
-  desktopUnreachableReason?: string | null;
-}): string => {
+const formatRecentChatsError = (
+  error: unknown,
+  reasons: {
+    connectionLostReason?: string | null;
+    deviceSetupRequiredReason?: string | null;
+    desktopUnreachableReason?: string | null;
+  }
+): string => {
   const rawError = typeof error === 'string' ? error.trim() : String(error ?? '').trim();
   const normalizedError = rawError.toLowerCase();
   if (
@@ -134,28 +136,6 @@ export function MobileNavigationDrawer(props: any) {
             ]}
           >
             Chat
-          </Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={[
-            styles.drawerPrimaryNavButton,
-            selectedMainSection === 'dashboard' && styles.drawerPrimaryNavButtonActive,
-          ]}
-          onPress={() => onSelectMainSection('dashboard')}
-          activeOpacity={0.85}
-        >
-          <Home
-            size={16}
-            color={selectedMainSection === 'dashboard' ? '#e0f2fe' : '#94a3b8'}
-            strokeWidth={2.2}
-          />
-          <Text
-            style={[
-              styles.drawerPrimaryNavLabel,
-              selectedMainSection === 'dashboard' && styles.drawerPrimaryNavLabelActive,
-            ]}
-          >
-            Dashboard
           </Text>
         </TouchableOpacity>
         <TouchableOpacity

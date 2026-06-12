@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Animated,
   Easing,
+  Image,
   PanResponder,
   ScrollView,
   Text,
@@ -13,15 +14,22 @@ import {
 
 import { ChevronRight, Trash2, WifiOff, X } from 'lucide-react-native';
 
+import { APP_HOST_URL } from '../../config/mobileRuntimeConfig';
 import { isRemoteDesktopDeviceUnavailable } from '../../remote-access/deviceSessionSelection';
 import { MobileAppModal } from '../common/MobileAppModal';
-import { DevicePlatformBrandIcon } from '../icons/DevicePlatformBrandIcon';
 
 const DEVICE_SWIPE_ACTION_WIDTH = 86;
 
 export type RemoteDevicePickerEntry = {
   deviceId: string;
   deviceName: string;
+  agentEmailBoxes?: Array<{
+    agentId?: string;
+    actualEmail?: string;
+    emailAlias?: string;
+  }>;
+  lastDesktopFrameUrl?: string;
+  lastDesktopFrameUpdatedAt?: string;
   platform?: 'mac' | 'win' | 'linux';
   enabled?: boolean;
   isHealthy?: boolean;
@@ -46,8 +54,76 @@ export type RemoteDevicePickerEntry = {
   };
 };
 
-const renderDevicePlatformIcon = (platform: RemoteDevicePickerEntry['platform'], color: string) => {
-  return <DevicePlatformBrandIcon platform={platform} size={17} color={color} />;
+const resolvePreviewUrl = (value: string | undefined): string | null => {
+  const trimmed = typeof value === 'string' ? value.trim() : '';
+  if (!trimmed) {
+    return null;
+  }
+  if (/^https?:\/\//i.test(trimmed)) {
+    return trimmed;
+  }
+  return `${APP_HOST_URL.replace(/\/+$/, '')}/${trimmed.replace(/^\/+/, '')}`;
+};
+
+const getDeviceEmployeeEmail = (device: RemoteDevicePickerEntry): string | null => {
+  const boxes = Array.isArray(device.agentEmailBoxes) ? device.agentEmailBoxes : [];
+  for (const box of boxes) {
+    const emailAlias = box.emailAlias?.trim();
+    if (emailAlias) {
+      return emailAlias;
+    }
+    const actualEmail = box.actualEmail?.trim();
+    if (actualEmail) {
+      return actualEmail;
+    }
+  }
+  return null;
+};
+
+const getDeviceSpecText = (device: RemoteDevicePickerEntry, ...keys: string[]): string | null => {
+  const specs = device.specs as
+    | (Record<string, unknown> & RemoteDevicePickerEntry['specs'])
+    | undefined;
+  if (!specs) {
+    return null;
+  }
+  for (const key of keys) {
+    const value = specs[key];
+    if (typeof value === 'string' && value.trim().length > 0) {
+      return value.trim();
+    }
+  }
+  return null;
+};
+
+const formatDeviceTypeLine = (device: RemoteDevicePickerEntry): string => {
+  const modelLabel = getDeviceSpecText(
+    device,
+    'modelName',
+    'model',
+    'hardwareModel',
+    'productName',
+    'marketingName'
+  );
+  if (modelLabel) {
+    return modelLabel;
+  }
+  if (device.platform === 'mac') {
+    return 'Mac computer';
+  }
+  if (device.platform === 'win') {
+    return 'Windows computer';
+  }
+  if (device.platform === 'linux') {
+    return 'Linux computer';
+  }
+  if (device.registrationType === 'shared' || device.shared) {
+    return 'Shared computer';
+  }
+  if (device.registrationType === 'managed') {
+    return 'Managed computer';
+  }
+  return 'Personal computer';
 };
 
 const formatDeviceLastSeen = (value: string | undefined): string | null => {
@@ -166,11 +242,14 @@ const DeviceSwipeRow = ({
 }: DeviceSwipeRowProps): React.JSX.Element => {
   const translateX = useRef(new Animated.Value(0)).current;
   const [isOpen, setIsOpen] = useState(false);
+  const [previewLoadFailed, setPreviewLoadFailed] = useState(false);
   const isPersonalDevice =
     device.registrationType === 'personal' || (!device.registrationType && device.shared !== true);
   const canDelete = !!allowSwipe && !!onDelete && isPersonalDevice;
   const isSwipeEnabled = canDelete && !isSelectionInProgress;
   const isRowDisabled = !!isDeleting || !!isSelectionInProgress;
+  const previewUrl = previewLoadFailed ? null : resolvePreviewUrl(device.lastDesktopFrameUrl);
+  const employeeEmail = getDeviceEmployeeEmail(device);
 
   const animateTo = useCallback(
     (value: number) => {
@@ -270,14 +349,23 @@ const DeviceSwipeRow = ({
         >
           <View style={styles.devicePickerItemText}>
             <View style={styles.devicePickerItemTitleRow}>
-              <View style={styles.devicePickerPlatformIcon}>
-                {renderDevicePlatformIcon(
-                  device.platform,
-                  isRemoteDesktopDeviceUnavailable(device) ? '#94a3b8' : '#7dd3fc'
-                )}
-              </View>
-              <Text style={styles.devicePickerItemTitle}>{device.deviceName}</Text>
+              {previewUrl ? (
+                <View style={styles.devicePickerPlatformIcon}>
+                  <Image
+                    source={{ uri: previewUrl }}
+                    style={{ width: '100%', height: '100%' }}
+                    resizeMode="cover"
+                    onError={() => setPreviewLoadFailed(true)}
+                  />
+                </View>
+              ) : null}
+              <Text style={styles.devicePickerItemTitle}>{formatDeviceTypeLine(device)}</Text>
             </View>
+            {employeeEmail ? (
+              <Text style={styles.devicePickerItemMeta} numberOfLines={1}>
+                {employeeEmail}
+              </Text>
+            ) : null}
             {formatDeviceSpecsLine(device) ? (
               <Text style={styles.devicePickerItemMeta} numberOfLines={1}>
                 {formatDeviceSpecsLine(device)}
