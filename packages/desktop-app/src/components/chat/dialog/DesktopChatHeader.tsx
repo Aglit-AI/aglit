@@ -887,7 +887,7 @@ export function DesktopChatHeader({
       });
   }, [stickyChatWindowEnabled, stickyChatWindowLoading, supportsStickyChatWindow]);
 
-  const showLiveStreamControlsInHeader = variant === 'publicChat' || variant === 'windowed';
+  const showLiveStreamControlsInHeader = false;
 
   return (
     <>

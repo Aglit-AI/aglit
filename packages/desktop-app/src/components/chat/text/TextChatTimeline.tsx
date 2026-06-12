@@ -492,18 +492,39 @@ export function buildTimelineItems(
     }
     return toolTimestamp < firstUserMessageTimestamp;
   };
-  const resolveContentText = (content: unknown): string => {
+  const resolveContentText = (content: unknown, depth = 0): string => {
+    if (depth > 4 || content == null) {
+      return '';
+    }
     if (typeof content === 'string') {
       return content;
     }
     if (Array.isArray(content)) {
       return content
-        .filter(
-          (item): item is { type: string; text?: string } =>
-            Boolean(item) && typeof item === 'object' && (item as any).type === 'text'
-        )
-        .map(item => (typeof item.text === 'string' ? item.text : ''))
+        .map(item => resolveContentText(item, depth + 1))
+        .filter(Boolean)
         .join('\n');
+    }
+    if (typeof content === 'object') {
+      const record = content as Record<string, unknown>;
+      const directText =
+        typeof record.text === 'string'
+          ? record.text
+          : typeof record.value === 'string'
+            ? record.value
+            : typeof record.output_text === 'string'
+              ? record.output_text
+              : typeof record.outputText === 'string'
+                ? record.outputText
+                : '';
+      if (directText) {
+        return directText;
+      }
+      const nestedContent = resolveContentText(record.content, depth + 1);
+      if (nestedContent) {
+        return nestedContent;
+      }
+      return resolveContentText(record.parts, depth + 1);
     }
     return '';
   };
@@ -702,7 +723,7 @@ export function buildTimelineItems(
           return;
         }
       }
-      const messageText = resolveContentText(displayMessage.content).trim();
+      let messageText = resolveContentText(displayMessage.content).trim();
       if (displayMessage.role === 'user') {
         hasSeenDisplayUserMessage = true;
         const clientMessageId =
@@ -732,6 +753,7 @@ export function buildTimelineItems(
                 }
               : displayMessage.metadata,
           };
+          messageText = resolveContentText(displayMessage.content).trim();
         }
       }
 
@@ -3324,8 +3346,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const thinkingText = t('chat.thinking');
   const thinkingBannerElement = showThinkingBanner ? (
     <div className={`pb-2 last:pb-0 flex w-full justify-start ${timelineMessagePaddingClass}`}>
-      <div className="chat-message-agent-bubble chat-message-font w-full max-w-[720px] rounded-3xl border px-4 py-4">
-        <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-slate-200/90">
+      <div className="chat-message-assistant-plain chat-message-font w-full px-1 py-3">
+        <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-neutral-500">
           <Bot size={14} className="aglit-accent-icon" />
           <span className="aglit-accent-text text-xs font-semibold uppercase">
             {derivedAgentName}
@@ -3394,8 +3416,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     const thinkingBanner =
       showStreamingBanner && !shouldShowPendingApprovalBanner ? (
         <div className={`mt-4 flex w-full justify-start ${timelineMessagePaddingClass}`}>
-          <div className="chat-message-agent-bubble chat-message-font w-full max-w-[720px] rounded-3xl border px-4 py-4">
-            <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-slate-200/90">
+          <div className="chat-message-assistant-plain chat-message-font w-full px-1 py-3">
+            <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-neutral-500">
               <Bot size={14} className="aglit-accent-icon" />
               <span className="aglit-accent-text text-xs font-semibold uppercase">
                 {derivedAgentName}
@@ -3588,16 +3610,16 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const streamingTextElement = streamingPreviewVisible ? (
     <div className="pb-2 last:pb-0">
       <div className={`flex justify-start ${timelineMessagePaddingClass}`}>
-        <div className="chat-message-agent-bubble chat-message-font w-full max-w-[720px] rounded-3xl border px-4 py-4 break-words relative overflow-hidden transition-all duration-150">
+        <div className="chat-message-assistant-plain chat-message-font w-full px-1 py-3 break-words relative overflow-hidden transition-all duration-150">
           <div className="relative z-10">
-            <div className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wide text-slate-400">
-              <MessageCircle size={16} className="aglit-accent-icon" />
-              <span className="text-slate-200 font-semibold">{derivedAgentName}</span>
-              <span className="text-[11px] text-slate-500">{formatTimestamp(new Date())}</span>
+            <div className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wide text-neutral-500">
+              <MessageCircle size={16} className="text-neutral-500" />
+              <span className="font-semibold text-neutral-700">{derivedAgentName}</span>
+              <span className="text-[11px] text-neutral-400">{formatTimestamp(new Date())}</span>
             </div>
             <div className="relative break-words">
               <div
-                className={`${assistantStreamingTextClass} text-slate-200 whitespace-pre-wrap break-words italic assistant-text-glow transition-opacity duration-100 line-clamp-3`}
+                className={`${assistantStreamingTextClass} whitespace-pre-wrap break-words text-neutral-600 italic assistant-text-glow transition-opacity duration-100 line-clamp-3`}
               >
                 {cleanStreamingText}
               </div>

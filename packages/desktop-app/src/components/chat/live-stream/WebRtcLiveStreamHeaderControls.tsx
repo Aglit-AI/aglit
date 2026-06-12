@@ -7,9 +7,13 @@ import {
   Clipboard,
   History,
   Keyboard,
+  Maximize,
+  Minimize,
   MessageCircle,
+  Monitor,
   Mouse,
   Search,
+  Terminal,
 } from 'lucide-react';
 
 import { detectMobileEmbed } from '../../../utils/mobileEmbed';
@@ -27,6 +31,9 @@ type WebRtcLiveStreamHeaderControlsProps = {
   modifierPanelRows: Array<{ key: string; label: string }>;
   onOpenAppPicker?: () => void;
   onOpenChat?: () => void;
+  onOpenComputer?: () => void;
+  onOpenTerminal?: () => void;
+  onToggleFullscreen?: () => void;
   onToggleFramesVisible?: () => void;
   pendingModifier: string | null;
   pendingModifierLabel: string | null;
@@ -37,6 +44,7 @@ type WebRtcLiveStreamHeaderControlsProps = {
   setShowTypePanel: React.Dispatch<React.SetStateAction<boolean>>;
   setTypeInput: React.Dispatch<React.SetStateAction<string>>;
   showTypePanel: boolean;
+  isFullscreenLike?: boolean;
   typeInput: string;
   typeInputRef: React.MutableRefObject<HTMLInputElement | null>;
 };
@@ -53,6 +61,9 @@ export function WebRtcLiveStreamHeaderControls({
   modifierPanelRows,
   onOpenAppPicker,
   onOpenChat,
+  onOpenComputer,
+  onOpenTerminal,
+  onToggleFullscreen,
   onToggleFramesVisible,
   pendingModifier,
   pendingModifierLabel,
@@ -63,6 +74,7 @@ export function WebRtcLiveStreamHeaderControls({
   setShowTypePanel,
   setTypeInput,
   showTypePanel,
+  isFullscreenLike = false,
   typeInput,
   typeInputRef,
 }: WebRtcLiveStreamHeaderControlsProps) {
@@ -122,7 +134,15 @@ export function WebRtcLiveStreamHeaderControls({
     }
   }, [isTouchLayout, pointerMode, setPointerMode]);
 
-  if (isPreview || (!isInteractive && !onToggleFramesVisible && !canUseAppPicker && !onOpenChat)) {
+  if (
+    !isInteractive &&
+    !onToggleFramesVisible &&
+    !canUseAppPicker &&
+    !onOpenChat &&
+    !onOpenComputer &&
+    !onOpenTerminal &&
+    !onToggleFullscreen
+  ) {
     return undefined;
   }
 
@@ -220,41 +240,88 @@ export function WebRtcLiveStreamHeaderControls({
               : renderActionContent('Right', <Mouse className="h-4 w-4" aria-hidden="true" />)}
           </button>
         ) : null}
-        <button
-          type="button"
-          disabled={!canUseAppPicker}
-          {...buildActionButtonHandlers(() => {
-            setShowTypePanel(false);
-            onOpenAppPicker?.();
-          })}
-          className={interactiveActionButtonClass()}
-          title="Select app to control"
-          aria-label="Select app to control"
-        >
-          {renderActionContent('App', <AppWindow className="h-4 w-4" aria-hidden="true" />)}
-        </button>
-        <button
-          type="button"
-          disabled={!isInteractive}
-          {...buildActionButtonHandlers(handleSearchShortcut)}
-          className={interactiveActionButtonClass()}
-          title="Open search"
-          aria-label="Open apps or search"
-        >
-          {renderActionContent('Search', <Search className="h-4 w-4" aria-hidden="true" />)}
-        </button>
-        <button
-          type="button"
-          disabled={!isInteractive}
-          {...buildActionButtonHandlers(() => {
-            setShowTypePanel(value => !value);
-          })}
-          className={interactiveActionButtonClass(showTypePanel)}
-          title={t('liveStream.visualWindow.typeAndKeysTitle')}
-          aria-label={t('liveStream.visualWindow.typeAndKeysTitle')}
-        >
-          {renderActionContent('Keyboard', <Keyboard className="h-4 w-4" aria-hidden="true" />)}
-        </button>
+        {onToggleFullscreen ? (
+          <button
+            type="button"
+            {...buildActionButtonHandlers(onToggleFullscreen)}
+            className={actionButtonClass(isFullscreenLike)}
+            title={isFullscreenLike ? 'Exit full screen' : 'Enter full screen'}
+            aria-label={isFullscreenLike ? 'Exit full screen' : 'Enter full screen'}
+          >
+            {renderActionContent(
+              isFullscreenLike ? 'Collapse' : 'Expand',
+              isFullscreenLike ? (
+                <Minimize className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <Maximize className="h-4 w-4" aria-hidden="true" />
+              )
+            )}
+          </button>
+        ) : null}
+        {onOpenComputer ? (
+          <button
+            type="button"
+            {...buildActionButtonHandlers(onOpenComputer)}
+            className={actionButtonClass()}
+            title="Open computer"
+            aria-label="Open computer"
+          >
+            {renderActionContent('Desktop', <Monitor className="h-4 w-4" aria-hidden="true" />)}
+          </button>
+        ) : null}
+        {onOpenTerminal ? (
+          <button
+            type="button"
+            {...buildActionButtonHandlers(onOpenTerminal)}
+            className={actionButtonClass()}
+            title="Open terminal"
+            aria-label="Open terminal"
+          >
+            {renderActionContent(
+              'Terminal',
+              <Terminal className="h-4 w-4" aria-hidden="true" />
+            )}
+          </button>
+        ) : null}
+        {!isPreview ? (
+          <>
+            <button
+              type="button"
+              disabled={!canUseAppPicker}
+              {...buildActionButtonHandlers(() => {
+                setShowTypePanel(false);
+                onOpenAppPicker?.();
+              })}
+              className={interactiveActionButtonClass()}
+              title="Select app to control"
+              aria-label="Select app to control"
+            >
+              {renderActionContent('App', <AppWindow className="h-4 w-4" aria-hidden="true" />)}
+            </button>
+            <button
+              type="button"
+              disabled={!isInteractive}
+              {...buildActionButtonHandlers(handleSearchShortcut)}
+              className={interactiveActionButtonClass()}
+              title="Open search"
+              aria-label="Open apps or search"
+            >
+              {renderActionContent('Search', <Search className="h-4 w-4" aria-hidden="true" />)}
+            </button>
+            <button
+              type="button"
+              disabled={!isInteractive}
+              {...buildActionButtonHandlers(() => {
+                setShowTypePanel(value => !value);
+              })}
+              className={interactiveActionButtonClass(showTypePanel)}
+              title={t('liveStream.visualWindow.typeAndKeysTitle')}
+              aria-label={t('liveStream.visualWindow.typeAndKeysTitle')}
+            >
+              {renderActionContent('Keyboard', <Keyboard className="h-4 w-4" aria-hidden="true" />)}
+            </button>
+          </>
+        ) : null}
         {onToggleFramesVisible ? (
           <button
             type="button"

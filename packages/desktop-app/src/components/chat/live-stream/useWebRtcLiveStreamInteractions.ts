@@ -59,7 +59,7 @@ const TWO_FINGER_PINCH_DISTANCE_THRESHOLD_PX = 12;
 const TWO_FINGER_SCROLL_THRESHOLD_PX = 6;
 const TOUCH_DRAG_THRESHOLD_PX = 4;
 const TOUCH_HOLD_DRAG_DELAY_MS = 320;
-const KEYBOARD_TYPE_BATCH_DELAY_MS = 0;
+const KEYBOARD_TYPE_BATCH_DELAY_MS = 24;
 
 const shouldLogInputDebug = (): boolean =>
   typeof window !== 'undefined' &&
@@ -84,6 +84,13 @@ const isEditableKeyboardTarget = (target: EventTarget | null): boolean => {
     tagName === 'select' ||
     target.isContentEditable
   );
+};
+
+const isLocalEditableElementFocused = (): boolean => {
+  if (typeof document === 'undefined') {
+    return false;
+  }
+  return isEditableKeyboardTarget(document.activeElement);
 };
 
 const resolveRemoteDesktopPlatform = (
@@ -153,7 +160,6 @@ export const useWebRtcLiveStreamInteractions = ({
   // interactions, or page focus changes). This fixes "sudden typing stops" and "copy
   // stays on host".
   const lastPointerActivityRef = useRef<number>(0);
-  const suppressLocalPasteRef = useRef(false);
   const pointerDragStartRef = useRef<{
     x: number;
     y: number;
@@ -352,11 +358,6 @@ export const useWebRtcLiveStreamInteractions = ({
     };
   }, [flushPendingKeyboardType]);
 
-  useEffect(() => {
-    if (isInteractive && interactiveContainerRef.current) {
-      interactiveContainerRef.current.focus();
-    }
-  }, [isInteractive]);
 
   useEffect(() => {
     return () => {
@@ -1096,8 +1097,10 @@ export const useWebRtcLiveStreamInteractions = ({
     if (!isInteractive || !interaction.isReady) {
       return;
     }
+    if (isLocalEditableElementFocused()) {
+      return;
+    }
     lastPointerActivityRef.current = Date.now();
-    interactiveContainerRef.current?.focus();
     updateHoverFocus(true);
   }, [interaction.isReady, isInteractive, updateHoverFocus]);
 
@@ -1493,6 +1496,75 @@ export const useWebRtcLiveStreamInteractions = ({
     [convertToVideoCoordinates, resolveInteractionPoints, updateLocalCursorOverlay]
   );
 
+  const releaseActiveRemoteMouseButton = useCallback(
+    (reason: string, clientX?: number, clientY?: number): boolean => {
+      const touchDragStart = touchDragStartRef.current;
+      const hadActiveDown =
+        pointerMouseButtonDownRef.current ||
+        mouseFallbackButtonDownRef.current ||
+        touchDragStart?.active === true;
+      if (!hadActiveDown) {
+        return false;
+      }
+
+      const coords =
+        typeof clientX === 'number' && typeof clientY === 'number'
+          ? convertToVideoCoordinates(clientX, clientY)
+          : null;
+      const { target, coordinateSystem } = resolveInteractionPoints(coords);
+      const releaseTarget = target
+        ? { x: target.x, y: target.y, coordinateSystem }
+        : (pointerDragLastTargetRef.current ??
+          (touchDragStart
+            ? {
+                x: touchDragStart.x,
+                y: touchDragStart.y,
+                coordinateSystem: touchDragStart.coordinateSystem,
+              }
+            : null));
+
+      const currentInteraction = interactionRef.current;
+      if (releaseTarget && currentInteraction.isReady) {
+        logInputDebug('releaseActiveRemoteMouseButton', {
+          reason,
+          x: releaseTarget.x,
+          y: releaseTarget.y,
+          coordinateSystem: releaseTarget.coordinateSystem,
+        });
+        void currentInteraction.mouseUp({
+          x: releaseTarget.x,
+          y: releaseTarget.y,
+          clickType: 'left',
+          coordinateSystem: releaseTarget.coordinateSystem,
+        });
+      }
+
+      pointerMouseButtonDownRef.current = false;
+      mouseFallbackButtonDownRef.current = false;
+      mouseDragStartRef.current = null;
+      mouseDragActiveRef.current = false;
+      pointerDragStartRef.current = null;
+      pointerDragStartClientRef.current = null;
+      pointerDragLastTargetRef.current = null;
+      pointerDragMovedRef.current = false;
+      touchDragStartRef.current = null;
+      if (touchDragHoldTimerRef.current != null) {
+        window.clearTimeout(touchDragHoldTimerRef.current);
+        touchDragHoldTimerRef.current = null;
+      }
+      if (typeof clientX === 'number' && typeof clientY === 'number') {
+        updateLocalCursorOverlay(clientX, clientY, {
+          visible: true,
+          pressed: false,
+        });
+      } else {
+        setLocalCursorOverlay(prev => (prev.pressed ? { ...prev, pressed: false } : prev));
+      }
+      return true;
+    },
+    [convertToVideoCoordinates, resolveInteractionPoints, updateLocalCursorOverlay]
+  );
+
   const handlePointerUp = useCallback(
     (event: PointerEvent<HTMLDivElement>) => {
       if (event.pointerType === 'touch') {
@@ -1749,6 +1821,25 @@ export const useWebRtcLiveStreamInteractions = ({
       updateHoverFocus,
       getMediaContentRect,
       webRtcVideoRef,
+    ]
+  );
+
+  const handlePointerCancel = useCallback(
+    (event: PointerEvent<HTMLDivElement>) => {
+      releaseActiveRemoteMouseButton('pointer cancel', event.clientX, event.clientY);
+      activeTouchGestureRef.current = null;
+      clearPendingTouchTap();
+      pointerCaptureRef.current = null;
+      updateHoverFocus(false);
+      hideLocalCursorOverlay();
+      event.currentTarget.releasePointerCapture?.(event.pointerId);
+      event.preventDefault();
+    },
+    [
+      clearPendingTouchTap,
+      hideLocalCursorOverlay,
+      releaseActiveRemoteMouseButton,
+      updateHoverFocus,
     ]
   );
 
@@ -2272,9 +2363,10 @@ export const useWebRtcLiveStreamInteractions = ({
         return;
       }
       event.preventDefault();
+      releaseActiveRemoteMouseButton('context menu before right-click', event.clientX, event.clientY);
       triggerInteractionClick(event.clientX, event.clientY, 'right', 'User right-click');
     },
-    [interaction.isReady, isInteractive, triggerInteractionClick]
+    [interaction.isReady, isInteractive, releaseActiveRemoteMouseButton, triggerInteractionClick]
   );
 
   const handleWheel = useCallback(
@@ -2777,7 +2869,7 @@ export const useWebRtcLiveStreamInteractions = ({
   const handleTouchCancel = useCallback(
     (event?: TouchEvent<HTMLDivElement>) => {
       const touch = event?.changedTouches[0] ?? event?.touches[0];
-      releaseActiveTouchMouseButton(touch?.clientX, touch?.clientY);
+      releaseActiveRemoteMouseButton('touch cancel', touch?.clientX, touch?.clientY);
       if (event && shouldDeferSingleTouchToPointerPath(event.touches.length)) {
         event.preventDefault();
       }
@@ -2794,8 +2886,51 @@ export const useWebRtcLiveStreamInteractions = ({
       touchDragStartRef.current = null;
       pointerMouseButtonDownRef.current = false;
     },
-    [clearPendingTouchTap, releaseActiveTouchMouseButton, shouldDeferSingleTouchToPointerPath]
+    [clearPendingTouchTap, releaseActiveRemoteMouseButton, shouldDeferSingleTouchToPointerPath]
   );
+
+  useEffect(() => {
+    if (!isInteractive) {
+      return undefined;
+    }
+
+    const releaseForWindowEvent = (reason: string) => {
+      releaseActiveRemoteMouseButton(reason);
+      pointerCaptureRef.current = null;
+    };
+
+    const handleWindowMouseUp = (event: globalThis.MouseEvent) => {
+      releaseActiveRemoteMouseButton('window mouseup', event.clientX, event.clientY);
+    };
+    const handleWindowPointerUp = (event: globalThis.PointerEvent) => {
+      releaseActiveRemoteMouseButton('window pointerup', event.clientX, event.clientY);
+    };
+    const handleWindowPointerCancel = (event: globalThis.PointerEvent) => {
+      releaseActiveRemoteMouseButton('window pointercancel', event.clientX, event.clientY);
+      pointerCaptureRef.current = null;
+    };
+    const handleBlur = () => releaseForWindowEvent('window blur');
+    const handleVisibilityChange = () => {
+      if (document.visibilityState !== 'visible') {
+        releaseForWindowEvent('document hidden');
+      }
+    };
+
+    window.addEventListener('mouseup', handleWindowMouseUp, true);
+    window.addEventListener('pointerup', handleWindowPointerUp, true);
+    window.addEventListener('pointercancel', handleWindowPointerCancel, true);
+    window.addEventListener('blur', handleBlur);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      window.removeEventListener('mouseup', handleWindowMouseUp, true);
+      window.removeEventListener('pointerup', handleWindowPointerUp, true);
+      window.removeEventListener('pointercancel', handleWindowPointerCancel, true);
+      window.removeEventListener('blur', handleBlur);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      releaseForWindowEvent('stream input cleanup');
+    };
+  }, [isInteractive, releaseActiveRemoteMouseButton]);
 
   useEffect(() => {
     return () => {
@@ -2807,6 +2942,7 @@ export const useWebRtcLiveStreamInteractions = ({
       mouseDragActiveRef.current = false;
       mouseFallbackButtonDownRef.current = false;
       pointerDragMovedRef.current = false;
+      releaseActiveRemoteMouseButton('stream interaction unmount');
       if (pendingMoveTimeoutRef.current != null) {
         window.clearTimeout(pendingMoveTimeoutRef.current);
       }
@@ -2822,6 +2958,9 @@ export const useWebRtcLiveStreamInteractions = ({
   }, []);
 
   const hasStreamInputFocus = useCallback(() => {
+    if (isLocalEditableElementFocused()) {
+      return false;
+    }
     const container = interactiveContainerRef.current;
     const streamHasDomFocus =
       typeof document !== 'undefined' &&
@@ -2841,15 +2980,14 @@ export const useWebRtcLiveStreamInteractions = ({
       if (event.defaultPrevented) {
         return;
       }
-      if (isEditableKeyboardTarget(event.target)) {
+      if (isEditableKeyboardTarget(event.target) || isLocalEditableElementFocused()) {
         return;
       }
 
       const wantsKeyboard = hasStreamInputFocus();
       // For modified shortcuts (Cmd/Ctrl + letter like C/V for clipboard ops), be
       // extra permissive: if we have an interactive container at all, forward the
-      // chord so remote performs the op against *its* clipboard. This ensures copy
-      // never "stays on the host" even if hover/focus detection is momentarily off.
+      // chord even if hover/focus detection is momentarily off.
       const isModifiedShortcut =
         (event.metaKey || event.ctrlKey || event.altKey) && event.key.length === 1;
       // Editing keys like Backspace/Delete should also be lenient (common in remote
@@ -2899,16 +3037,29 @@ export const useWebRtcLiveStreamInteractions = ({
           },
         });
       } else if (event.key.length === 1 && (event.metaKey || event.ctrlKey || event.altKey)) {
+        const isPasteShortcut = (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'v';
+        if (isPasteShortcut && !event.altKey) {
+          event.preventDefault();
+          flushPendingKeyboardType();
+          if (typeof navigator !== 'undefined' && typeof navigator.clipboard?.readText === 'function') {
+            void navigator.clipboard.readText().then(text => {
+              if (!text) {
+                return;
+              }
+              void interaction.type({
+                text,
+                reason: 'User pasted local clipboard into live stream',
+              });
+            }).catch(error => {
+              console.warn('[WebRtcInputDebug] Failed to read local clipboard for stream paste', {
+                error,
+              });
+            });
+          }
+          return;
+        }
         event.preventDefault();
         flushPendingKeyboardType();
-        const isPasteShortcut = (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'v';
-        if (isPasteShortcut) {
-          suppressLocalPasteRef.current = true;
-          // clear after a short window so subsequent paste events from the browser don't inject local clipboard
-          setTimeout(() => {
-            suppressLocalPasteRef.current = false;
-          }, 200);
-        }
         void interaction.key({
           key: event.key,
           reason: 'User modified key press',
@@ -3018,14 +3169,6 @@ export const useWebRtcLiveStreamInteractions = ({
   const handlePaste = useCallback(
     (event: React.ClipboardEvent | ClipboardEvent) => {
       if (!isInteractive) return;
-      if (suppressLocalPasteRef.current) {
-        // Cmd+V (or Ctrl+V) was just pressed on the viewer keyboard.
-        // We already forwarded the key combo so the *remote host* will paste
-        // from the remote device's own clipboard (ideal behavior for remote desktop).
-        // Do not inject the *local* (viewer's) clipboard text.
-        event.preventDefault();
-        return;
-      }
       const text = (event as any).clipboardData?.getData('text/plain') ?? '';
       if (text) {
         event.preventDefault();
@@ -3344,6 +3487,7 @@ export const useWebRtcLiveStreamInteractions = ({
     handlePointerEnter,
     handlePointerLeave,
     handlePointerMove,
+    handlePointerCancel,
     handlePointerUp,
     handlePlatformShortcut,
     handleReturnKeySubmit,

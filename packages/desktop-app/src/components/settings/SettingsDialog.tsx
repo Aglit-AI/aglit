@@ -2173,16 +2173,16 @@ export const SettingsDialog = memo(function SettingsDialog({
               </button>
             </div>
 
-            <div className="rounded-xl border border-red-200 bg-red-50/70 p-4">
+            <div className="rounded-xl border border-red-200 bg-white p-4 shadow-sm">
               <div className="flex items-start gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-red-100">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-red-200 bg-white">
                   <Trash2 size={18} className="text-red-700" />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium text-neutral-950">
+                  <p className="text-sm font-medium text-red-700">
                     {t('settings.deleteAccount')}
                   </p>
-                  <p className="mt-1 text-[11px] leading-5 text-neutral-600">
+                  <p className="mt-1 text-[11px] leading-5 text-neutral-700">
                     {t('settingsDialog.deleteAccountDescription')}
                   </p>
                 </div>

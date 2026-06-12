@@ -233,13 +233,13 @@ export const Dialog = memo(function Dialog({
             <div
               className={`${contentScrollable ? 'overflow-y-auto' : 'overflow-hidden'} flex-1 min-h-0 ${
                 contentClassName ?? 'px-4 py-4 sm:px-6 sm:py-6'
-              } ${liquidGlassTextClassName}`.trim()}
+              }`.trim()}
             >
               {children}
             </div>
             {footer ? (
               <div
-                className={`flex-shrink-0 border-t border-slate-700/70 bg-slate-900/95 ${liquidGlassTextClassName} ${
+                className={`flex-shrink-0 border-t border-slate-700/70 bg-slate-900/95 ${
                   footerClassName ?? ''
                 }`.trim()}
               >

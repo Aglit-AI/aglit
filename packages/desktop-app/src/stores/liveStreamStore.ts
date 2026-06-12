@@ -244,7 +244,11 @@ function mergeEvents(existing: LiveStream | undefined, incoming: LiveStream): Li
   // Status handling is done at the end of the merge.
 
   const resolvedAppId = preferIdentityValue(incoming.appId, existing.appId, 'app', ['app']);
-  const resolvedAppName = preferIdentityValue(incoming.appName, existing.appName, 'App', ['app']);
+  const incomingIsDesktop = resolvedAppId === WELL_KNOWN_APP_IDS.DESKTOP;
+  const incomingDesktopAppName = incomingIsDesktop ? sanitizeIdentityValue(incoming.appName) : null;
+  const incomingDesktopWindowName = incomingIsDesktop ? sanitizeIdentityValue(incoming.windowName) : null;
+  const resolvedAppName =
+    incomingDesktopAppName ?? preferIdentityValue(incoming.appName, existing.appName, 'App', ['app']);
   const resolvedWindowId = preferIdentityValue(
     incoming.windowId,
     existing.windowId,
@@ -254,12 +258,9 @@ function mergeEvents(existing: LiveStream | undefined, incoming: LiveStream): Li
     sanitizeIdentityValue(incoming.tabId) ?? sanitizeIdentityValue(existing.tabId) ?? undefined;
   const resolvedTabName =
     sanitizeIdentityValue(incoming.tabName) ?? sanitizeIdentityValue(existing.tabName) ?? undefined;
-  const resolvedWindowName = preferIdentityValue(
-    incoming.windowName,
-    existing.windowName,
-    'Window',
-    ['window']
-  );
+  const resolvedWindowName =
+    incomingDesktopWindowName ??
+    preferIdentityValue(incoming.windowName, existing.windowName, 'Window', ['window']);
 
   const mergedFrames = mergeFrames(existing.frames, incoming.frames);
   const mergedAnnotations = mergeAnnotations(existing.annotations, incoming.annotations);

@@ -87,35 +87,63 @@ type MessageContentItem = {
   value?: unknown;
 };
 
+const resolveContentText = (content: unknown, depth = 0): string => {
+  if (depth > 5 || content == null) {
+    return '';
+  }
+  if (typeof content === 'string') {
+    return content;
+  }
+  if (Array.isArray(content)) {
+    return content
+      .map(item => resolveContentText(item, depth + 1))
+      .filter(Boolean)
+      .join('\n');
+  }
+  if (typeof content === 'object') {
+    const record = content as Record<string, unknown>;
+    if (record.type === 'json') {
+      try {
+        return JSON.stringify(record.json ?? record.value, null, 2);
+      } catch {
+        return String(record.json ?? record.value ?? '');
+      }
+    }
+    const directText =
+      typeof record.text === 'string'
+        ? record.text
+        : typeof record.value === 'string'
+          ? record.value
+          : typeof record.output_text === 'string'
+            ? record.output_text
+            : typeof record.outputText === 'string'
+              ? record.outputText
+              : '';
+    if (directText) {
+      return directText;
+    }
+    const nestedContent = resolveContentText(record.content, depth + 1);
+    if (nestedContent) {
+      return nestedContent;
+    }
+    const nestedParts = resolveContentText(record.parts, depth + 1);
+    if (nestedParts) {
+      return nestedParts;
+    }
+    return resolveContentText(record.items, depth + 1);
+  }
+  return '';
+};
+
 const getMessageText = (message: ReasoningMessage): string => {
   if (typeof message.content === 'string') {
     return stripPastedTags(message.content);
   }
   if (Array.isArray(message.content)) {
     const contentItems = message.content as MessageContentItem[];
-    return stripPastedTags(
-      contentItems
-        .map((contentItem: MessageContentItem) => {
-          if (!contentItem || typeof contentItem !== 'object') {
-            return '';
-          }
-          if (contentItem.type === 'text' && typeof contentItem.text === 'string') {
-            return contentItem.text;
-          }
-          if (contentItem.type === 'json') {
-            try {
-              return JSON.stringify(contentItem.json ?? contentItem.value, null, 2);
-            } catch {
-              return String(contentItem.json ?? contentItem.value ?? '');
-            }
-          }
-          return '';
-        })
-        .filter(Boolean)
-        .join('\n')
-    );
+    return stripPastedTags(contentItems.map(item => resolveContentText(item)).filter(Boolean).join('\n'));
   }
-  return '';
+  return stripPastedTags(resolveContentText(message.content));
 };
 
 const buildMessageSignature = (message: ReasoningMessage, index: number): string => {
@@ -681,7 +709,7 @@ export const AssistantReasoningTimeline = memo(
     if (rows.length === 0) {
       return (
         <div ref={setRefs} className={containerClassName}>
-          <div className="rounded-[18px] border border-white/10 bg-[linear-gradient(180deg,rgba(15,23,42,0.44),rgba(2,6,23,0.42))] px-6 py-4 text-sm text-slate-200 shadow-[0_18px_42px_-32px_rgba(2,6,23,0.92),inset_0_1px_0_rgba(255,255,255,0.05)] backdrop-blur-[18px]">
+          <div className="rounded-[18px] border border-neutral-200 bg-white px-6 py-4 text-sm text-neutral-700 shadow-sm">
             No reasoning steps were captured for this session.
           </div>
         </div>
@@ -691,7 +719,7 @@ export const AssistantReasoningTimeline = memo(
     return (
       <div ref={setRefs} className={containerClassName}>
         <div className="relative">
-          <div className="pointer-events-none absolute bottom-2 left-2 top-2 w-px -translate-x-1/2 bg-sky-300/15" />
+          <div className="pointer-events-none absolute bottom-2 left-2 top-2 w-px -translate-x-1/2 bg-neutral-200" />
           {rows.map(row => {
             const isMessage = row.kind === 'message';
             const isFinalRow = isMessage ? row.isFinal : false;
@@ -703,21 +731,21 @@ export const AssistantReasoningTimeline = memo(
                     <span
                       className={`h-2.5 w-2.5 rounded-full border-2 ${
                         isMessage && isFinalRow
-                          ? 'border-emerald-400 bg-emerald-300'
-                          : 'border-sky-300/80 bg-slate-950/70'
+                          ? 'border-neutral-950 bg-neutral-950'
+                          : 'border-neutral-400 bg-white'
                       }`}
                     />
                   </span>
-                  <div className="rounded-[14px] border border-white/10 bg-[linear-gradient(180deg,rgba(15,23,42,0.38),rgba(2,6,23,0.34))] px-3 py-2.5 text-sm text-slate-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] backdrop-blur-[12px]">
+                  <div className="rounded-[14px] border border-neutral-200 bg-white px-3 py-2.5 text-sm text-neutral-950 shadow-sm">
                     <div className="flex items-start gap-2">
                       <div className="flex-1 min-w-0">
                         <MarkdownRenderer
                           content={row.text}
-                          className="prose prose-invert prose-sm max-w-none"
+                          className="prose prose-neutral prose-sm max-w-none"
                           enableBreaks
                         />
                       </div>
-                      <span className="shrink-0 text-right text-[8px] text-slate-500 leading-tight">
+                      <span className="shrink-0 text-right text-[8px] text-neutral-400 leading-tight">
                         {(() => {
                           // Split into date and time parts, keep time+AM/PM together
                           const clean = timestampLabel.replace(/,/g, '');

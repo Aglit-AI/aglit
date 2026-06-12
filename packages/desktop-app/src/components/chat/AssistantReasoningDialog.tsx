@@ -69,13 +69,13 @@ export function AssistantReasoningDialog({
 
   const resolvedTimelineClassName =
     timelineClassName ??
-    (compact ? 'max-h-[58vh] sm:max-h-[64vh]' : 'max-h-[72vh] sm:max-h-[76vh]');
+    (compact ? 'max-h-[70vh]' : 'max-h-[78vh] sm:max-h-[82vh]');
   const headerTitleClass = compact
-    ? 'text-sm font-semibold text-slate-50'
-    : 'text-xs font-semibold text-slate-100';
+    ? 'text-sm font-semibold text-neutral-950'
+    : 'text-xs font-semibold text-neutral-950';
   const badgeClass = compact
-    ? 'inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.06] px-2 py-0.5 text-xs font-medium text-slate-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-[12px]'
-    : 'inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-medium text-slate-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-[12px]';
+    ? 'inline-flex items-center gap-1 rounded-full border border-neutral-200 bg-neutral-50 px-2 py-0.5 text-xs font-medium text-neutral-700'
+    : 'inline-flex items-center gap-1 rounded-full border border-neutral-200 bg-neutral-50 px-1.5 py-0.5 text-[10px] font-medium text-neutral-700';
 
   return (
     <Dialog
@@ -86,29 +86,29 @@ export function AssistantReasoningDialog({
       headerContent={null}
       overlayPaddingClassName="px-2 sm:px-4 pt-[calc(env(safe-area-inset-top)+0.5rem)] pb-[calc(env(safe-area-inset-bottom)+0.5rem)]"
       contentClassName="p-0"
-      className="overflow-hidden rounded-[22px] border border-white/10 bg-[linear-gradient(135deg,rgba(15,23,42,0.36),rgba(15,23,42,0.18))] shadow-[0_24px_60px_-34px_rgba(2,6,23,0.92),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-[20px]"
+      className="overflow-hidden rounded-[22px] border border-neutral-200 bg-white text-neutral-950 shadow-[0_24px_60px_-34px_rgba(15,23,42,0.42)]"
     >
       {/* Header with close button */}
       <div
-        className={`flex items-center gap-2 border-b border-white/10 bg-[linear-gradient(180deg,rgba(15,23,42,0.52),rgba(2,6,23,0.42))] ${compact ? 'px-4 py-2.5' : 'px-3 py-2'}`}
+        className={`flex items-center gap-2 border-b border-neutral-200 bg-white ${compact ? 'px-4 py-2.5' : 'px-3 py-2'}`}
       >
         <p className={`flex-1 min-w-0 ${headerTitleClass}`}>
           {t('common.assistantReasoningDialog.title')}
         </p>
         <div className="flex items-center gap-1.5">
           <span className={badgeClass}>
-            <Sparkles className={`${compact ? 'h-3 w-3' : 'h-2.5 w-2.5'} text-sky-300`} />
+            <Sparkles className={`${compact ? 'h-3 w-3' : 'h-2.5 w-2.5'} text-neutral-600`} />
             {stepCount}
           </span>
           <span className={badgeClass}>
-            <ClipboardList className={`${compact ? 'h-3 w-3' : 'h-2.5 w-2.5'} text-emerald-300`} />
+            <ClipboardList className={`${compact ? 'h-3 w-3' : 'h-2.5 w-2.5'} text-neutral-600`} />
             {toolCount}
           </span>
           {onOpenTodoDialog ? (
             <button
               type="button"
               onClick={onOpenTodoDialog}
-              className={`inline-flex items-center justify-center gap-1 rounded-md border border-white/10 bg-white/[0.05] text-slate-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-[12px] transition-colors hover:border-sky-300/30 hover:bg-sky-300/10 hover:text-sky-100 ${
+              className={`inline-flex items-center justify-center gap-1 rounded-md border border-neutral-200 bg-white text-neutral-800 transition-colors hover:bg-neutral-50 ${
                 compact ? 'px-2.5 py-1 text-xs font-semibold' : 'px-2 py-1 text-[10px] font-medium'
               }`}
             >
@@ -119,7 +119,7 @@ export function AssistantReasoningDialog({
           <button
             type="button"
             onClick={onClose}
-            className={`rounded-full border border-white/10 bg-white/[0.05] text-slate-300 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-[12px] transition-colors hover:border-slate-200/30 hover:bg-white/[0.1] hover:text-slate-100 ${compact ? 'p-1.5' : 'p-1'}`}
+            className={`rounded-full border border-neutral-200 bg-white text-neutral-700 transition-colors hover:bg-neutral-50 ${compact ? 'p-1.5' : 'p-1'}`}
             aria-label={t('common.assistantReasoningDialog.closeAriaLabel')}
           >
             <X size={compact ? 16 : 14} />
@@ -131,7 +131,7 @@ export function AssistantReasoningDialog({
         <button
           type="button"
           onClick={quotaNotice.onClick}
-          className={`mx-3 mt-2 rounded-lg border border-amber-300/25 bg-amber-300/10 px-3 py-2 text-left font-medium text-amber-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-[12px] transition hover:border-amber-200/45 hover:bg-amber-300/15 ${
+          className={`mx-3 mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-left font-medium text-amber-900 transition hover:bg-amber-100 ${
             compact ? 'text-sm' : 'text-xs'
           }`}
         >

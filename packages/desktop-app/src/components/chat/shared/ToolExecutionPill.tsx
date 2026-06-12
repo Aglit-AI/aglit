@@ -35,15 +35,15 @@ const resolveToolExecutionPillClassName = ({
   isExecuteToolsGroup?: boolean;
 }): string => {
   if (isError) {
-    return 'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-red-500/60 bg-red-500/10 px-2.5 py-1 text-xs text-red-200 transition';
+    return 'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-red-300 bg-red-50 px-2.5 py-1 text-xs font-medium text-red-700 transition';
   }
   if (timedOut || showLoadingState) {
-    return 'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-amber-500/60 bg-amber-500/10 px-2.5 py-1 text-xs text-amber-200 transition';
+    return 'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800 transition';
   }
   if (isExecuteToolsGroup) {
-    return 'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-1 text-xs text-cyan-100 transition hover:border-cyan-400/70 hover:bg-cyan-500/15';
+    return 'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-cyan-300 bg-cyan-50 px-2.5 py-1 text-xs font-medium text-cyan-800 transition hover:border-cyan-400 hover:bg-cyan-100';
   }
-  return 'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-slate-600/60 bg-slate-800/60 px-2.5 py-1 text-xs text-slate-200 transition hover:border-sky-500/60 hover:text-sky-100';
+  return 'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:border-sky-300 hover:bg-sky-50 hover:text-sky-800';
 };
 
 export const isToolExecutionHiddenFromPill = (
@@ -161,11 +161,11 @@ export const ToolExecutionPill: React.FC<ToolExecutionPillProps> = ({
     <>
       <ToolPillDisplay model={pillModel} maxLabelLength={maxLabelLength} />
       {visualState?.isError ? (
-        <AlertCircle size={12} className="text-red-300" aria-hidden="true" />
+        <AlertCircle size={12} className="text-red-600" aria-hidden="true" />
       ) : visualState?.timedOut ? (
-        <Clock size={12} className="text-amber-300" aria-hidden="true" />
+        <Clock size={12} className="text-amber-700" aria-hidden="true" />
       ) : showLoadingState ? (
-        <Loader2 size={12} className="text-amber-300 animate-spin" aria-hidden="true" />
+        <Loader2 size={12} className="animate-spin text-amber-700" aria-hidden="true" />
       ) : null}
     </>
   );

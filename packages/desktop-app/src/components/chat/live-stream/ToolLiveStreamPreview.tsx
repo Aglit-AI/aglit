@@ -6,7 +6,7 @@ import { LiveStream } from '@aglit-ai/types';
 import log from 'electron-log/renderer';
 import { Loader2, Terminal } from 'lucide-react';
 
-import { isTerminalStream, useLiveStreamStore } from '../../../stores/liveStreamStore';
+import { isFileStream, isTerminalStream, useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { SecureImage } from '../../shared/SecureMedia';
 import { StreamFooter } from '../../shared/StreamFooter';
 import { TerminalStreamView } from './TerminalStreamView';
@@ -139,6 +139,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
       [preferredSessionId, streamId]
     )
   );
+  const isFilePreviewStream = Boolean(liveStreamEntry && isFileStream(liveStreamEntry));
   const terminalChunkSnapshot = useLiveStreamStore(
     useCallback(
       state => {
@@ -233,6 +234,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
     if (shouldReadFromStream) {
       const stream =
         liveStreamEntry ?? (resolveStreamById && streamId ? resolveStreamById(streamId) : null);
+      const streamIsFile = Boolean(stream && isFileStream(stream));
       if (stream?.frames?.length) {
         // Look for visual frame first (most recent)
         for (let i = stream.frames.length - 1; i >= 0; i--) {
@@ -252,11 +254,13 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
           }
         }
 
-        // Find the most recent terminal frame with .ansi content
-        for (let i = stream.frames.length - 1; i >= 0; i--) {
-          const frame = stream.frames[i];
-          if (frame?.type === 'terminal' && 'path' in frame && frame.path) {
-            return { type: 'terminal' as const, src: null, terminalPath: frame.path };
+        if (!streamIsFile) {
+          // Find the most recent terminal frame with .ansi content
+          for (let i = stream.frames.length - 1; i >= 0; i--) {
+            const frame = stream.frames[i];
+            if (frame?.type === 'terminal' && 'path' in frame && frame.path) {
+              return { type: 'terminal' as const, src: null, terminalPath: frame.path };
+            }
           }
         }
       }
@@ -333,7 +337,9 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
 
   const displayFrameSrc = effectiveFrameSrc ?? stableVisualFrameSrc;
   const displayFrameAssetId = effectiveFrameAssetId ?? stableVisualAssetId;
-  const displayTerminalFramePath = terminalFramePath ?? stableTerminalFramePath;
+  const displayTerminalFramePath = isFilePreviewStream
+    ? null
+    : (terminalFramePath ?? stableTerminalFramePath);
   const explicitTerminalSessionId =
     normalizeTerminalIdentifier(terminalSessionId) ??
     normalizeTerminalIdentifier(liveStreamEntry?.windowId) ??

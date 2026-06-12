@@ -73,6 +73,8 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
   availableVisualStreams,
   allowOpenChatButton,
   onOpenChat,
+  onOpenComputer,
+  onOpenTerminal,
   onToggleFullscreen,
   isFullscreenOverride,
 }: LiveStreamWindowProps) {
@@ -231,6 +233,8 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
           availableVisualStreams={availableVisualStreams}
           allowOpenChatButton={allowOpenChatButton}
           onOpenChat={onOpenChat}
+          onOpenComputer={onOpenComputer}
+          onOpenTerminal={onOpenTerminal}
           onToggleFullscreen={onToggleFullscreen}
           isFullscreenOverride={isFullscreenOverride}
         />
@@ -330,6 +334,10 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
           availableVisualStreams={availableVisualStreams}
           allowOpenChatButton={allowOpenChatButton}
           onOpenChat={onOpenChat}
+          onOpenComputer={onOpenComputer}
+          onOpenTerminal={onOpenTerminal}
+          onToggleFullscreen={onToggleFullscreen}
+          isFullscreenOverride={isFullscreenOverride}
         />
       ) : (
         <VisualLiveStreamWindow
@@ -353,6 +361,8 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
           availableVisualStreams={availableVisualStreams}
           allowOpenChatButton={allowOpenChatButton}
           onOpenChat={onOpenChat}
+          onOpenComputer={onOpenComputer}
+          onOpenTerminal={onOpenTerminal}
         />
       );
   }

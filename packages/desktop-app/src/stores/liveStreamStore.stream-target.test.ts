@@ -1,6 +1,10 @@
-import { describe, expect, it } from '@jest/globals';
+import { beforeEach, describe, expect, it } from '@jest/globals';
 
-import { deriveStreamTargetHints, findStreamForToolPreview } from './liveStreamStore';
+import {
+  deriveStreamTargetHints,
+  findStreamForToolPreview,
+  useLiveStreamStore,
+} from './liveStreamStore';
 
 const makeBrowserStream = (
   streamId: string,
@@ -60,6 +64,10 @@ const makeDesktopStream = (streamId: string) =>
   }) as any;
 
 describe('liveStreamStore stream targeting', () => {
+  beforeEach(() => {
+    useLiveStreamStore.getState().clearAll();
+  });
+
   it('derives and normalizes tabId/windowId hints', () => {
     const hints = deriveStreamTargetHints({
       appId: 'com.google.Chrome',
@@ -155,5 +163,28 @@ describe('liveStreamStore stream targeting', () => {
 
     const match = findStreamForToolPreview('custom_web_meridian', streams, hints);
     expect(match).toBeNull();
+  });
+
+  it('updates stale desktop stream labels from incoming desktop identity', () => {
+    const sessionId = 'chat-session-1';
+    const staleStream = {
+      ...makeDesktopStream('desktop-stream-1'),
+      appName: 'Dev Box',
+      windowName: 'Dev Box',
+    };
+    const incomingDesktopStream = {
+      ...makeDesktopStream('desktop-stream-1'),
+      appName: 'Desktop',
+      windowName: 'Desktop',
+      timestamp: staleStream.timestamp + 1,
+      updatedAt: staleStream.updatedAt + 1,
+    };
+
+    useLiveStreamStore.getState().ingestEvent(sessionId, staleStream);
+    useLiveStreamStore.getState().ingestEvent(sessionId, incomingDesktopStream);
+
+    const stream = useLiveStreamStore.getState().getStream(sessionId, 'desktop-stream-1');
+    expect(stream?.appName).toBe('Desktop');
+    expect(stream?.windowName).toBe('Desktop');
   });
 });

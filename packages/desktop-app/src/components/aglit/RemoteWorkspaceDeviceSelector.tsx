@@ -16,6 +16,8 @@ import {
   RefreshCw,
   Trash2,
   User,
+  UserPlus,
+  X,
 } from 'lucide-react';
 
 import type { RemoteHeaderDeviceOption } from './RemoteDeviceSelector';
@@ -257,17 +259,6 @@ const getDeviceSpecText = (device: RemoteHeaderDeviceOption, ...keys: string[]):
   return null;
 };
 
-const isGenericDeviceName = (value: string): boolean => {
-  const normalized = value.trim().toLowerCase();
-  return (
-    normalized.length === 0 ||
-    normalized === 'computer' ||
-    normalized === 'personal computer' ||
-    normalized === 'shared computer' ||
-    normalized === 'this computer'
-  );
-};
-
 const formatDeviceTypeLine = (device: RemoteHeaderDeviceOption): string => {
   const modelLabel = getDeviceSpecText(
     device,
@@ -280,19 +271,80 @@ const formatDeviceTypeLine = (device: RemoteHeaderDeviceOption): string => {
   if (modelLabel) {
     return modelLabel;
   }
-  if (device.specs?.cpuModel?.trim()) {
-    return device.specs.cpuModel.trim();
+  if (device.platform === 'mac') {
+    return 'Mac computer';
   }
-  if (!isGenericDeviceName(device.deviceName)) {
-    return device.deviceName.trim();
+  if (device.platform === 'win') {
+    return 'Windows computer';
+  }
+  if (device.platform === 'linux') {
+    return 'Linux computer';
   }
   if (device.registrationType === 'shared' || device.shared) {
     return 'Shared computer';
   }
   if (device.registrationType === 'managed') {
-    return 'Computer';
+    return 'Managed computer';
+  }
+  if (device.specs?.cpuModel?.trim()) {
+    return device.specs.cpuModel.trim();
   }
   return 'Personal computer';
+};
+
+const getDeviceEmployeeEmail = (
+  device: RemoteHeaderDeviceOption,
+  preferredLocalPart?: string | null
+): string | null => {
+  const boxes = Array.isArray(device.agentEmailBoxes) ? device.agentEmailBoxes : [];
+  const normalizedPreferredLocalPart = preferredLocalPart?.trim().toLowerCase() || '';
+  if (normalizedPreferredLocalPart) {
+    const preferredBox = boxes.find(box => {
+      const emailAlias = box.emailAlias?.trim().toLowerCase() || '';
+      return emailAlias === `${normalizedPreferredLocalPart}@aglit.ai`;
+    });
+    if (preferredBox?.emailAlias?.trim()) {
+      return preferredBox.emailAlias.trim();
+    }
+  }
+  for (const box of boxes) {
+    const emailAlias = box.emailAlias?.trim();
+    if (emailAlias) {
+      return emailAlias;
+    }
+    const actualEmail = box.actualEmail?.trim();
+    if (actualEmail) {
+      return actualEmail;
+    }
+  }
+  return null;
+};
+
+const toEmployeeNameFromDevice = (device: RemoteHeaderDeviceOption): string => {
+  const normalizedName = device.deviceName.trim();
+  if (!normalizedName) {
+    return toFallbackDeviceLabel(device.deviceId);
+  }
+  return (
+    normalizedName.replace(/\s+(mac|windows|linux|computer|pc)$/i, '').trim() || normalizedName
+  );
+};
+
+const toEmailLocalPart = (value: string): string =>
+  value
+    .trim()
+    .toLowerCase()
+    .replace(/['']/g, '')
+    .replace(/[^a-z0-9]+/g, '.')
+    .replace(/^\.+|\.+$/g, '')
+    .replace(/\.+/g, '.');
+
+const isMillyEnterpriseDevice = (device: RemoteHeaderDeviceOption): boolean => {
+  const normalizedName = device.deviceName.trim().toLowerCase();
+  return (
+    normalizedName === 'milly' ||
+    device.tags?.some(tag => tag.trim().toLowerCase() === 'milly') === true
+  );
 };
 
 const getDeviceTooltip = (
@@ -456,6 +508,8 @@ export function RemoteWorkspaceDeviceSelector({
   const [isOpen, setIsOpen] = useState(false);
   const [activePanel, setActivePanel] = useState<'device' | 'workspace'>('device');
   const [deviceStepCompleted, setDeviceStepCompleted] = useState(false);
+  const [newHireDialogOpen, setNewHireDialogOpen] = useState(false);
+  const [failedPreviewSrcs, setFailedPreviewSrcs] = useState<ReadonlySet<string>>(() => new Set());
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   useEscapeToClose(isOpen, () => setIsOpen(false), 1000);
@@ -550,39 +604,70 @@ export function RemoteWorkspaceDeviceSelector({
     : false;
   const shouldRequireDeviceStep = normalizedDevices.length > 1;
 
-  const flattenedWorkspaceOptions = useMemo(
-    () =>
-      workspaces
-        .map(workspace => {
-          const compatibleDevice =
-            normalizedDevices.find(device => isWorkspaceCompatibleWithDevice(workspace, device)) ??
-            selectedDevice ??
-            normalizedDevices[0];
-          return {
-            workspace,
-            device: compatibleDevice,
-            label:
-              workspaceDeviceLabels?.[workspace.id]?.trim() ||
+  const flattenedWorkspaceOptions = useMemo(() => {
+    const options: Array<{
+      workspace: AglitWorkspace;
+      device: RemoteHeaderDeviceOption;
+      label: string;
+      description: string;
+      email: string;
+    }> = [];
+    const defaultWorkspace =
+      workspaces.find(workspace => isDefaultWorkspace(workspace)) ??
+      workspaces.find(workspace => workspace.slug?.trim().toLowerCase() === 'default-workspace');
+    normalizedDevices.forEach(device => {
+      const compatibleWorkspaces = workspaces.filter(workspace =>
+        isWorkspaceCompatibleWithDevice(workspace, device)
+      );
+      const isEnterpriseDevice = isMillyEnterpriseDevice(device);
+      const optionWorkspaces =
+        isEnterpriseDevice && compatibleWorkspaces.length > 0
+          ? compatibleWorkspaces.filter(workspace => !isDefaultWorkspace(workspace))
+          : [defaultWorkspace ?? compatibleWorkspaces[0]].filter(
+              (workspace): workspace is AglitWorkspace => Boolean(workspace)
+            );
+      optionWorkspaces.forEach(workspace => {
+        const employeeName = toEmployeeNameFromDevice(device);
+        const preferredEmailLocalPart = isEnterpriseDevice
+          ? toEmailLocalPart(
               workspace.primaryAssistantName?.trim() ||
-              toPrimaryWorkspaceName(workspace),
-            description:
-              workspaceDeviceDescriptions?.[workspace.id]?.trim() ||
-              workspace.primaryAssistantShortDescription?.trim() ||
-              '',
-            email: workspaceDeviceEmails?.[workspace.id]?.trim() || '',
-          };
-        })
-        .filter(option => option.device),
-    [
-      normalizedDevices,
-      selectedDevice,
-      workspaceDeviceDescriptions,
-      workspaceDeviceEmails,
-      workspaceDeviceLabels,
-      workspaces,
-    ]
-  );
+                workspaceDeviceLabels?.[workspace.id]?.trim() ||
+                toPrimaryWorkspaceName(workspace)
+            )
+          : toEmailLocalPart(employeeName);
+        options.push({
+          workspace,
+          device,
+          label: isEnterpriseDevice
+            ? workspaceDeviceLabels?.[workspace.id]?.trim() ||
+              workspace.primaryAssistantName?.trim() ||
+              toPrimaryWorkspaceName(workspace)
+            : employeeName,
+          description:
+            workspaceDeviceDescriptions?.[workspace.id]?.trim() ||
+            (isEnterpriseDevice ? workspace.primaryAssistantShortDescription?.trim() : '') ||
+            '',
+          email:
+            getDeviceEmployeeEmail(device, preferredEmailLocalPart) ||
+            workspaceDeviceEmails?.[workspace.id]?.trim() ||
+            '',
+        });
+      });
+    });
+    return options;
+  }, [
+    normalizedDevices,
+    workspaceDeviceDescriptions,
+    workspaceDeviceEmails,
+    workspaceDeviceLabels,
+    workspaces,
+  ]);
   const flattenedSelectedOption =
+    flattenedWorkspaceOptions.find(
+      option =>
+        option.workspace.id === selectedWorkspace?.id &&
+        option.device.deviceId === selectedDevice?.deviceId
+    ) ??
     flattenedWorkspaceOptions.find(option => option.workspace.id === selectedWorkspace?.id) ??
     flattenedWorkspaceOptions[0];
 
@@ -610,7 +695,6 @@ export function RemoteWorkspaceDeviceSelector({
           flattenedSelectedOption.description
         )
       : selectedLabel;
-
     return (
       <div ref={containerRef} className="relative w-full max-w-[14rem] shrink-0">
         <button
@@ -628,8 +712,8 @@ export function RemoteWorkspaceDeviceSelector({
           aria-label="Select employee"
           title={selectedTooltip}
         >
-          <span className="inline-flex h-7 w-5 shrink-0 items-center justify-center text-neutral-900">
-            <User size={15} aria-hidden="true" />
+          <span className="inline-flex h-8 w-12 shrink-0 items-center justify-center overflow-hidden rounded-[8px] border border-neutral-200 bg-neutral-100 text-neutral-800">
+            <MonitorSmartphone size={15} aria-hidden="true" />
           </span>
           <span className="min-w-0 flex-1">
             <span className="flex min-w-0 items-center gap-1.5">
@@ -669,7 +753,14 @@ export function RemoteWorkspaceDeviceSelector({
                     workspace.id === selectedWorkspace?.id &&
                     device.deviceId === selectedDevice?.deviceId;
                   const metaLine = option.description.trim();
-                  const devicePreviewSrc = devicePreviewSrcs?.[device.deviceId];
+                  const devicePreviewSrc =
+                    devicePreviewSrcs?.[device.deviceId] || device.lastDesktopFrameUrl;
+                  const visibleDevicePreviewSrc =
+                    typeof devicePreviewSrc === 'string' &&
+                    devicePreviewSrc.trim().length > 0 &&
+                    !failedPreviewSrcs.has(devicePreviewSrc)
+                      ? devicePreviewSrc
+                      : null;
                   const deviceTypeLine = formatDeviceTypeLine(device);
                   const tooltip = getDeviceTooltip(device, option.email, metaLine);
                   return (
@@ -688,18 +779,26 @@ export function RemoteWorkspaceDeviceSelector({
                           : 'border-transparent bg-white hover:border-neutral-200 hover:bg-neutral-50'
                       }`}
                     >
-                      <span className="inline-flex h-12 w-16 shrink-0 items-center justify-center overflow-hidden rounded-[10px] border border-neutral-200 bg-neutral-100 text-neutral-800">
-                        {devicePreviewSrc ? (
+                      {visibleDevicePreviewSrc ? (
+                        <span className="inline-flex h-12 w-16 shrink-0 items-center justify-center overflow-hidden rounded-[10px] border border-neutral-200 bg-neutral-100 text-neutral-800">
                           <img
-                            src={devicePreviewSrc}
+                            src={visibleDevicePreviewSrc}
                             alt=""
                             className="h-full w-full object-cover"
                             draggable={false}
+                            onError={() => {
+                              setFailedPreviewSrcs(previous => {
+                                if (previous.has(visibleDevicePreviewSrc)) {
+                                  return previous;
+                                }
+                                const next = new Set(previous);
+                                next.add(visibleDevicePreviewSrc);
+                                return next;
+                              });
+                            }}
                           />
-                        ) : (
-                          <DevicePlatformBrandIcon platform={device.platform} className="h-4 w-4" />
-                        )}
-                      </span>
+                        </span>
+                      ) : null}
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-[13px] font-semibold text-neutral-950">
                           {option.label}
@@ -716,10 +815,6 @@ export function RemoteWorkspaceDeviceSelector({
                           </span>
                         ) : null}
                         <span className="mt-1 flex min-w-0 items-center gap-1.5 text-[11px] text-neutral-500">
-                          <DevicePlatformBrandIcon
-                            platform={device.platform}
-                            className="h-3 w-3 shrink-0"
-                          />
                           <span className="truncate">{deviceTypeLine}</span>
                         </span>
                       </span>
@@ -729,6 +824,63 @@ export function RemoteWorkspaceDeviceSelector({
                     </button>
                   );
                 })}
+              </div>
+            </div>
+            <div className="border-t border-neutral-200 px-2 pb-1.5 pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setNewHireDialogOpen(true);
+                  setIsOpen(false);
+                }}
+                className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-[12px] bg-neutral-950 px-3 text-[12px] font-semibold text-white shadow-sm transition hover:bg-neutral-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20"
+              >
+                <UserPlus size={15} aria-hidden="true" />
+                New Hire
+              </button>
+            </div>
+          </div>
+        ) : null}
+        {newHireDialogOpen ? (
+          <div className="fixed inset-0 z-[1200] flex items-center justify-center bg-neutral-950/35 px-4">
+            <div className="w-full max-w-[26rem] rounded-[18px] border border-neutral-200 bg-white p-5 text-neutral-950 shadow-2xl">
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <h2 className="text-[15px] font-semibold">New hire setup</h2>
+                  <p className="mt-1 text-[12px] leading-5 text-neutral-600">
+                    Email allen@aglit.ai to acquire a new employee profile.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setNewHireDialogOpen(false)}
+                  className="inline-grid h-8 w-8 shrink-0 place-items-center rounded-full text-neutral-500 transition hover:bg-neutral-100 hover:text-neutral-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/10"
+                  aria-label="Close new hire dialog"
+                >
+                  <X size={16} aria-hidden="true" />
+                </button>
+              </div>
+              <div className="mt-4 rounded-[12px] border border-neutral-200 bg-neutral-50 p-3">
+                <p className="text-[12px] font-semibold text-neutral-900">Employee bundle</p>
+                <p className="mt-1 text-[12px] leading-5 text-neutral-600">
+                  Email account, managed computer, phone number, printers, workspace access, app
+                  access, device enrollment, and security policy setup.
+                </p>
+              </div>
+              <div className="mt-4 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setNewHireDialogOpen(false)}
+                  className="rounded-[10px] border border-neutral-200 bg-white px-3 py-2 text-[12px] font-semibold text-neutral-700 transition hover:bg-neutral-50"
+                >
+                  Close
+                </button>
+                <a
+                  href="mailto:allen@aglit.ai?subject=New%20hire%20employee%20setup"
+                  className="rounded-[10px] bg-neutral-950 px-3 py-2 text-[12px] font-semibold text-white transition hover:bg-neutral-800"
+                >
+                  Email allen@aglit.ai
+                </a>
               </div>
             </div>
           </div>

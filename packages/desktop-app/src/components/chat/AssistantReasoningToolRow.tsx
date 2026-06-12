@@ -75,8 +75,8 @@ const LazyPreview = ({
 
   return (
     <div ref={containerRef} className="w-full" style={{ minHeight }}>
-      <div className="h-full w-full rounded-[14px] border border-white/10 bg-[linear-gradient(180deg,rgba(15,23,42,0.34),rgba(2,6,23,0.28))] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] backdrop-blur-[12px]">
-        <div className="h-full w-full animate-pulse rounded-[14px] bg-white/[0.04]" />
+      <div className="h-full w-full rounded-[14px] border border-neutral-200 bg-neutral-50">
+        <div className="h-full w-full animate-pulse rounded-[14px] bg-neutral-100" />
       </div>
     </div>
   );
@@ -172,7 +172,7 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
 
   const previewNode = hasFormatted ? (
     <LazyPreview minHeight={previewMinHeight}>
-      <div className="w-full rounded-[14px] border border-white/10 bg-[linear-gradient(180deg,rgba(15,23,42,0.4),rgba(2,6,23,0.35))] p-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] backdrop-blur-[14px]">
+      <div className="w-full rounded-[14px] border border-neutral-200 bg-white p-3 shadow-sm">
         <FormattedToolRequestAndResponse
           execution={row.tool}
           showResponse={true}
@@ -180,14 +180,14 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
           preferImageOnly={preferImageOnly}
         />
         {canOpenStream && (
-          <div className="mt-2 border-t border-white/10 pt-2">
+          <div className="mt-2 border-t border-neutral-200 pt-2">
             <button
               type="button"
               onClick={e => {
                 e.stopPropagation();
                 onStreamPreviewClick?.(row.streamId!, row.frameTimestamp);
               }}
-              className="flex items-center gap-1.5 text-xs text-sky-300 transition-colors hover:text-sky-200"
+              className="flex items-center gap-1.5 text-xs text-neutral-700 transition-colors hover:text-neutral-950"
             >
               <ExternalLink size={12} />
               View live stream
@@ -198,16 +198,16 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
     </LazyPreview>
   ) : canOpenStream ? (
     <LazyPreview minHeight={previewMinHeight}>
-      <div className="w-full rounded-[14px] border border-white/10 bg-[linear-gradient(180deg,rgba(15,23,42,0.4),rgba(2,6,23,0.35))] p-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] backdrop-blur-[14px]">
-        <div className="py-2 text-center text-xs text-slate-300">{row.toolDisplayName}</div>
-        <div className="mt-2 border-t border-white/10 pt-2">
+      <div className="w-full rounded-[14px] border border-neutral-200 bg-white p-3 shadow-sm">
+        <div className="py-2 text-center text-xs text-neutral-600">{row.toolDisplayName}</div>
+        <div className="mt-2 border-t border-neutral-200 pt-2">
           <button
             type="button"
             onClick={e => {
               e.stopPropagation();
               onStreamPreviewClick?.(row.streamId!, row.frameTimestamp);
             }}
-            className="flex items-center gap-1.5 text-xs text-sky-300 transition-colors hover:text-sky-200"
+            className="flex items-center gap-1.5 text-xs text-neutral-700 transition-colors hover:text-neutral-950"
           >
             <ExternalLink size={12} />
             View live stream
@@ -218,17 +218,17 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
   ) : null;
 
   const dotColorClass = row.isError
-    ? 'border-red-400 bg-red-400/20'
+    ? 'border-red-500 bg-red-500/20'
     : row.timedOut
-      ? 'border-amber-400 bg-amber-400/20'
-      : 'border-sky-300/80 bg-slate-950/70';
+      ? 'border-amber-500 bg-amber-500/20'
+      : 'border-neutral-400 bg-white';
 
   return (
     <div className="relative pb-6 pl-6 last:pb-2">
       <span className="pointer-events-none absolute left-2 top-3 inline-flex h-4 w-4 -translate-x-1/2 -translate-y-1/2 items-center justify-center">
         <span className={`h-2.5 w-2.5 rounded-full border-2 ${dotColorClass}`} />
       </span>
-      <div className="rounded-[14px] border border-white/10 bg-[linear-gradient(180deg,rgba(15,23,42,0.38),rgba(2,6,23,0.34))] px-3 py-2.5 text-[11px] text-slate-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] backdrop-blur-[12px] sm:text-xs">
+      <div className="rounded-[14px] border border-neutral-200 bg-white px-3 py-2.5 text-[11px] text-neutral-800 shadow-sm sm:text-xs">
         <div
           ref={summaryRef}
           className={
@@ -241,8 +241,8 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
             ref={reasoningRef}
             className={
               stackSummary
-                ? 'w-full text-[11px] italic leading-relaxed text-slate-300 sm:text-xs'
-                : 'min-w-0 flex-1 text-[11px] italic leading-relaxed text-slate-300 sm:text-xs'
+                ? 'w-full text-[11px] italic leading-relaxed text-neutral-600 sm:text-xs'
+                : 'min-w-0 flex-1 text-[11px] italic leading-relaxed text-neutral-600 sm:text-xs'
             }
           >
             {row.text}
@@ -288,8 +288,8 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
             ref={timestampRef}
             className={
               stackSummary
-                ? 'w-full text-[8px] leading-tight text-slate-500'
-                : 'shrink-0 self-center whitespace-nowrap text-right text-[8px] leading-tight text-slate-500'
+                ? 'w-full text-[8px] leading-tight text-neutral-400'
+                : 'shrink-0 self-center whitespace-nowrap text-right text-[8px] leading-tight text-neutral-400'
             }
           >
             {cleanedTimestampLabel}

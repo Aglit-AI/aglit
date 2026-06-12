@@ -4340,18 +4340,25 @@ export function RemoteChatPage({
       return;
     }
 
+    const trimmedPendingMessage = pendingLaunch.message.trim();
+    if (!trimmedPendingMessage) {
+      useRemoteNewChatLaunchStore.getState().clearLaunch(normalizedSessionId);
+      setRemoteNewChatLaunchGateVersion(version => version + 1);
+      return;
+    }
+    const pendingLaunchAgentId = pendingLaunch.agentId?.trim() || agent?.id || agentId || null;
+    if (!pendingLaunchAgentId) {
+      console.warn('[RemoteChatPage] Delaying pending remote new-chat launch until agent is loaded', {
+        sessionId: normalizedSessionId,
+      });
+      return;
+    }
+
     pendingRemoteNewChatLaunchSessionIdRef.current = normalizedSessionId;
     setProcessingRemoteNewChatLaunchSessionId(normalizedSessionId);
     void (async () => {
       const consumedLaunch =
         useRemoteNewChatLaunchStore.getState().consumeLaunch(normalizedSessionId) ?? pendingLaunch;
-      if (!consumedLaunch) {
-        pendingRemoteNewChatLaunchSessionIdRef.current = null;
-        setProcessingRemoteNewChatLaunchSessionId(null);
-        setRemoteNewChatLaunchGateVersion(version => version + 1);
-        return;
-      }
-
       const trimmedMessage = consumedLaunch.message.trim();
       const clientMessageId = trimmedMessage ? `remote-new-chat-${normalizedSessionId}` : null;
       const hasMatchingOptimisticUserMessage = (initialSessionSnapshot?.messages ?? []).some(
@@ -4397,7 +4404,8 @@ export function RemoteChatPage({
 
       try {
         const runtimeApi = getRuntimeAPI();
-        const launchAgentId = consumedLaunch.agentId?.trim() || agent?.id || agentId || null;
+        const launchAgentId =
+          consumedLaunch.agentId?.trim() || pendingLaunchAgentId || agent?.id || agentId || null;
         if (!launchAgentId) {
           throw new Error('Agent ID is required for pending remote new-chat launch');
         }

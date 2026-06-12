@@ -249,12 +249,16 @@ export function getVisibleCollapsedStreams({
   livePublicPaneStream: LiveStream | null;
 }): LiveStream[] {
   const renderableStreams = orderedStreams.filter(stream => canRenderInLiveStreamSurface(stream));
-  if (!isPublicLayout || !shouldRenderPublicSplitLayout || !livePublicPaneStream?.streamId) {
+  if (!isPublicLayout || !shouldRenderPublicSplitLayout) {
     return renderableStreams;
+  }
+  const desktopStreams = renderableStreams.filter(stream => isDesktopStream(stream));
+  if (!livePublicPaneStream?.streamId) {
+    return desktopStreams;
   }
   const activeStreamId = livePublicPaneStream.streamId;
   const activeSessionId = livePublicPaneStream.sessionId ?? null;
-  return renderableStreams.filter(stream => {
+  return desktopStreams.filter(stream => {
     if (stream.streamId !== activeStreamId) {
       return true;
     }

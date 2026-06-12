@@ -72,7 +72,7 @@ import {
   normalizeExamplePhraseList,
   normalizeSessionProvider,
 } from '@aglit-ai/types';
-import { AlertTriangle, ListTodo, Loader2, Mail, Sparkles, Terminal } from 'lucide-react';
+import { AlertTriangle, ListTodo, Loader2, Mail, Sparkles, Terminal, X } from 'lucide-react';
 
 import { type SendMessageAttachmentInput, runtimeAPI } from '../api/runtime-api';
 import { RecentConversationsPanel } from '../components/RecentConversationsPanel';
@@ -90,11 +90,12 @@ import {
   normalizeTodos,
 } from '../components/chat/new-chat/newChatUtils';
 import { TodoListDialog } from '../components/chat/shared/TodoListDialog';
-import { p1_todoTools } from '../generated/tool-client';
+import { p1_terminalTools, p1_todoTools } from '../generated/tool-client';
 import { useToast } from '../hooks/useToast';
 import { RemoteChatPage } from '../pages/RemoteChatPage';
 import { useAgentStore } from '../stores/agentStore';
 import { type PendingAttachmentState, useAttachmentStore } from '../stores/attachmentStore';
+import { useFocusedLiveStreamStore } from '../stores/focusedLiveStreamStore';
 import { getLatestVisualPath, useLiveStreamStore } from '../stores/liveStreamStore';
 import { usePageStore } from '../stores/pageStore';
 import { useProviderSettingsStore } from '../stores/providerSettingsStore';
@@ -124,6 +125,9 @@ const readTaskPreviewString = (
     : undefined;
 
 const NEW_CHAT_RAIL_SKELETON_IDS = ['rail-skeleton-1', 'rail-skeleton-2', 'rail-skeleton-3'];
+const NEW_CHAT_PANEL_DEFAULT_WIDTH_PX = 440;
+const NEW_CHAT_PANEL_MIN_WIDTH_PX = 320;
+const NEW_CHAT_PANEL_MAX_WIDTH_PX = 720;
 
 function NewChatRailSkeleton() {
   return (
@@ -140,6 +144,64 @@ function NewChatRailSkeleton() {
           />
         ))}
       </div>
+    </div>
+  );
+}
+
+function NewChatSideDrawer({
+  open,
+  title,
+  subtitle,
+  className = '',
+  children,
+  onClose,
+}: {
+  open: boolean;
+  title: string;
+  subtitle?: string;
+  className?: string;
+  children: React.ReactNode;
+  onClose: () => void;
+}) {
+  return (
+    <div
+      className={`aglit-new-chat-side-drawer-root fixed inset-0 z-40 transition ${
+        open ? '' : 'pointer-events-none'
+      }`}
+      aria-hidden={!open}
+    >
+      <button
+        type="button"
+        className={`absolute inset-0 bg-neutral-950/28 transition-opacity duration-300 ${
+          open ? 'opacity-100' : 'opacity-0'
+        }`}
+        aria-label={`Close ${title}`}
+        onClick={onClose}
+        tabIndex={open ? 0 : -1}
+      />
+      <aside
+        className={`aglit-new-chat-standard-drawer absolute bottom-0 right-0 top-0 flex w-[min(420px,calc(100vw-1rem))] flex-col overflow-hidden border-l border-neutral-200 bg-white text-neutral-950 shadow-[0_24px_80px_-34px_rgba(15,23,42,0.42)] transition-transform duration-300 ease-out ${
+          open ? 'translate-x-0' : 'translate-x-[calc(100%+2rem)]'
+        } ${className}`}
+      >
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-neutral-200 px-4 py-3">
+          <div className="min-w-0">
+            <div className="truncate text-sm font-semibold text-neutral-950">{title}</div>
+            {subtitle ? (
+              <div className="mt-0.5 truncate text-[11px] text-neutral-500">{subtitle}</div>
+            ) : null}
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-neutral-200 text-neutral-700 transition hover:bg-neutral-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/15"
+            aria-label={`Close ${title}`}
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-hidden">{children}</div>
+      </aside>
     </div>
   );
 }
@@ -859,6 +921,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
     isResolvingRoutedWorkspace,
     setSelectedWorkspaceId,
   } = useWorkspace({ forcedReferenceId });
+  const { workspaces: allHeaderWorkspaces, refreshWorkspaces: refreshAllHeaderWorkspaces } =
+    useWorkspace();
   const selectedWorkspaceSelectionMode = useSelectedWorkspaceStore(state => state.selectionMode);
   const remoteHeaderWorkspaces = React.useMemo(
     () =>
@@ -1432,7 +1496,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
     Awaited<ReturnType<typeof sampleLibraryPhotos>>
   >([]);
   const [suggestionRailItems, setSuggestionRailItems] = React.useState<AglitCardRailItem[]>([]);
-  const [activeLiveStreamId, setActiveLiveStreamId] = React.useState<string | null>(null);
+  const [focusedLiveStreamId, setFocusedLiveStreamId] = React.useState<string | null>(null);
+  const [fullscreenLiveStreamId, setFullscreenLiveStreamId] = React.useState<string | null>(null);
+  const [chatPanelWidth, setChatPanelWidth] = React.useState(NEW_CHAT_PANEL_DEFAULT_WIDTH_PX);
   const [chatsDrawerOpen, setChatsDrawerOpen] = React.useState(false);
   const [tasksDrawerOpen, setTasksDrawerOpen] = React.useState(false);
   const personalizationReferenceId = isDefaultSelectedWorkspace ? null : selectedWorkspace.id;
@@ -1621,12 +1687,25 @@ export const NewChatPage = React.memo(function NewChatPage() {
     () => (liveStreamMap ? Object.values(liveStreamMap) : []),
     [liveStreamMap]
   );
-  const activeLiveStream = React.useMemo(
-    () => liveStreams.find(stream => stream.streamId === activeLiveStreamId) ?? null,
-    [activeLiveStreamId, liveStreams]
+  const focusedLiveStreamRequest = useFocusedLiveStreamStore(state => state.request);
+  const clearFocusedLiveStreamRequest = useFocusedLiveStreamStore(state => state.clearRequest);
+  const focusedLiveStream = React.useMemo(
+    () => liveStreams.find(stream => stream.streamId === focusedLiveStreamId) ?? null,
+    [focusedLiveStreamId, liveStreams]
+  );
+  const fullscreenLiveStream = React.useMemo(
+    () => liveStreams.find(stream => stream.streamId === fullscreenLiveStreamId) ?? null,
+    [fullscreenLiveStreamId, liveStreams]
   );
   React.useEffect(() => {
-    if (!activeLiveStream) {
+    if (!focusedLiveStreamRequest || focusedLiveStreamRequest.sessionId !== streamSessionId) {
+      return;
+    }
+    setFocusedLiveStreamId(focusedLiveStreamRequest.streamId);
+    clearFocusedLiveStreamRequest(focusedLiveStreamRequest.nonce);
+  }, [clearFocusedLiveStreamRequest, focusedLiveStreamRequest, streamSessionId]);
+  React.useEffect(() => {
+    if (!focusedLiveStream && !focusedLiveStreamRequest) {
       return;
     }
     if (typeof document === 'undefined' || typeof window === 'undefined') {
@@ -1644,14 +1723,14 @@ export const NewChatPage = React.memo(function NewChatPage() {
       window.cancelAnimationFrame(frameId);
       window.clearTimeout(timerId);
     };
-  }, [activeLiveStream]);
+  }, [focusedLiveStream, focusedLiveStreamRequest]);
   const embeddedLiveStream = React.useMemo(
     () =>
-      activeLiveStream ??
+      focusedLiveStream ??
       liveStreams.find(stream => stream.appId === 'desktop' || stream.type === 'desktop') ??
       liveStreams[0] ??
       null,
-    [activeLiveStream, liveStreams]
+    [focusedLiveStream, liveStreams]
   );
   const workspaceDeviceLabels = React.useMemo(
     () =>
@@ -1691,10 +1770,22 @@ export const NewChatPage = React.memo(function NewChatPage() {
       },
     ];
   }, [agentDisplayName, fallbackHeaderDeviceId, remoteHeaderDevices]);
-  const headerSelectorWorkspaces = React.useMemo(
-    () => (remoteHeaderWorkspaces.length > 0 ? remoteHeaderWorkspaces : [selectedWorkspace]),
-    [remoteHeaderWorkspaces, selectedWorkspace]
-  );
+  const headerSelectorWorkspaces = React.useMemo(() => {
+    const baseWorkspaces =
+      allHeaderWorkspaces.length > 0 ? allHeaderWorkspaces : remoteHeaderWorkspaces;
+    const byId = new Map<string, (typeof baseWorkspaces)[number]>();
+    baseWorkspaces.forEach(workspace => byId.set(workspace.id, workspace));
+    if (!byId.has(selectedWorkspace.id)) {
+      byId.set(selectedWorkspace.id, selectedWorkspace);
+    }
+    return Array.from(byId.values());
+  }, [allHeaderWorkspaces, remoteHeaderWorkspaces, selectedWorkspace]);
+  const refreshHeaderWorkspaces = React.useCallback(async () => {
+    await Promise.all([
+      Promise.resolve(refreshWorkspaces()),
+      Promise.resolve(refreshAllHeaderWorkspaces()),
+    ]);
+  }, [refreshAllHeaderWorkspaces, refreshWorkspaces]);
   const workspaceDeviceDescriptions = React.useMemo(
     () => ({
       ...Object.fromEntries(
@@ -1721,6 +1812,15 @@ export const NewChatPage = React.memo(function NewChatPage() {
     headerSelectorDevices[0]?.deviceId ||
     fallbackHeaderDeviceId;
   const devicePreviewSrcs = React.useMemo(() => {
+    const previewByDeviceId = Object.fromEntries(
+      headerSelectorDevices
+        .map(device => {
+          const previewUrl =
+            typeof device.lastDesktopFrameUrl === 'string' ? device.lastDesktopFrameUrl.trim() : '';
+          return previewUrl ? [device.deviceId, previewUrl] : null;
+        })
+        .filter((entry): entry is [string, string] => entry !== null)
+    );
     const latestDesktopFramePath =
       embeddedLiveStream &&
       (embeddedLiveStream.appId === WELL_KNOWN_APP_IDS.DESKTOP ||
@@ -1728,14 +1828,15 @@ export const NewChatPage = React.memo(function NewChatPage() {
         ? getLatestVisualPath(embeddedLiveStream)
         : null;
     if (!latestDesktopFramePath) {
-      return {};
+      return previewByDeviceId;
     }
     const resolvedFrameSrc =
       resolveSessionAssetSrc([latestDesktopFramePath]) ?? latestDesktopFramePath;
     return {
+      ...previewByDeviceId,
       [headerSelectorSelectedDeviceId]: resolvedFrameSrc,
     };
-  }, [embeddedLiveStream, headerSelectorSelectedDeviceId]);
+  }, [embeddedLiveStream, headerSelectorDevices, headerSelectorSelectedDeviceId]);
   const headerSelectorSelectedWorkspaceId =
     headerSelectorWorkspaces.find(workspace => workspace.id === selectedRemoteHeaderWorkspaceId)
       ?.id ??
@@ -2937,6 +3038,185 @@ export const NewChatPage = React.memo(function NewChatPage() {
     sessionLaunchAgentId,
   ]);
 
+  const handleFocusedDesktopAction = React.useCallback(async () => {
+    const existingDesktopStream = liveStreams.find(
+      stream => stream.appId === WELL_KNOWN_APP_IDS.DESKTOP && stream.status === 'running'
+    );
+    if (existingDesktopStream?.streamId) {
+      setFocusedLiveStreamId(existingDesktopStream.streamId);
+      return;
+    }
+
+    const sessionId = activeRouteSessionId ?? (await ensureDraftSession());
+    if (!sessionId || !agentId) {
+      showError('Unable to start the desktop stream.');
+      return;
+    }
+    const targetAgentId =
+      getCreatedSessionAgentId(sessionId, sessionLaunchAgentId || agentId) ||
+      routeChatAgentId ||
+      sessionLaunchAgentId ||
+      agentId;
+    const deviceId =
+      remoteHeaderSelectedDeviceId?.trim() || remoteScopeDeviceId?.trim() || routeDeviceId?.trim();
+    const workspaceId =
+      resolvedRemoteWorkspaceId || (!isDefaultSelectedWorkspace ? selectedWorkspace.id : undefined);
+    const result = await runtimeAPI.requestEndpoint(RuntimeApiEndpoint.START_DESKTOP_LIVE_STREAM, {
+      input: {
+        sessionId,
+        displayId: 1,
+        streamTransport: 'webrtc',
+        reason: 'UI: Open desktop stream from focused stream action rail',
+        agentId: targetAgentId,
+        ...(deviceId ? { deviceId } : {}),
+      },
+      query: {
+        ...(workspaceId ? { workspaceId } : {}),
+        ...(deviceId ? { deviceId } : {}),
+      },
+    });
+    if (!result?.success) {
+      showError(
+        typeof result?.error === 'string' && result.error.trim()
+          ? result.error.trim()
+          : 'Unable to start the desktop stream.'
+      );
+      return;
+    }
+    const streamId =
+      typeof result.streamId === 'string' && result.streamId.trim() ? result.streamId.trim() : 'display-1';
+    const now = Date.now();
+    useLiveStreamStore.getState().updateStream(
+      sessionId,
+      {
+        streamId,
+        appId: WELL_KNOWN_APP_IDS.DESKTOP,
+        appName: 'Desktop',
+        appIcon: null,
+        windowId: 'display:1',
+        windowName: 'Desktop',
+        sessionId,
+        agentId: targetAgentId,
+        timestamp: now,
+        createdAt: now,
+        updatedAt: now,
+        status: 'running',
+        type: 'desktop',
+        frames: [],
+        annotations: [],
+      },
+      targetAgentId
+    );
+    requestWebRtcRetryForStream(getWebRtcLiveStreamKey(sessionId, streamId));
+    setFocusedLiveStreamId(streamId);
+  }, [
+    activeRouteSessionId,
+    agentId,
+    ensureDraftSession,
+    getCreatedSessionAgentId,
+    isDefaultSelectedWorkspace,
+    liveStreams,
+    remoteHeaderSelectedDeviceId,
+    remoteScopeDeviceId,
+    resolvedRemoteWorkspaceId,
+    routeChatAgentId,
+    routeDeviceId,
+    selectedWorkspace.id,
+    sessionLaunchAgentId,
+    showError,
+  ]);
+
+  const handleFocusedTerminalAction = React.useCallback(async () => {
+    const existingTerminalStream = liveStreams.find(
+      stream => stream.appId === WELL_KNOWN_APP_IDS.TERMINAL && stream.status === 'running'
+    );
+    if (existingTerminalStream?.streamId) {
+      setFocusedLiveStreamId(existingTerminalStream.streamId);
+      return;
+    }
+
+    const sessionId = activeRouteSessionId ?? (await ensureDraftSession());
+    if (!sessionId || !agentId) {
+      showError('Unable to open terminal.');
+      return;
+    }
+    const workspaceId =
+      resolvedRemoteWorkspaceId || (!isDefaultSelectedWorkspace ? selectedWorkspace.id : undefined);
+    const targetAgentId =
+      getCreatedSessionAgentId(sessionId, sessionLaunchAgentId || agentId) ||
+      routeChatAgentId ||
+      sessionLaunchAgentId ||
+      agentId;
+    const result = await p1_terminalTools.terminal(
+      { action: 'open' },
+      'UI: Open terminal stream from focused stream action rail',
+      {
+        agentId: workspaceId ? undefined : targetAgentId,
+        sessionId,
+        workspaceId,
+        source: 'user',
+        userInitiated: true,
+        hiddenFromConversation: true,
+      }
+    );
+    if (!result.success || !result.data) {
+      showError(result.error || 'Unable to open terminal.');
+      return;
+    }
+    const data = result.data as { windowId?: string; sessionId?: string };
+    const terminalSessionId =
+      typeof data.windowId === 'string' && data.windowId.trim()
+        ? data.windowId.trim()
+        : typeof data.sessionId === 'string' && data.sessionId.trim()
+          ? data.sessionId.trim()
+          : sessionId;
+    const outputSessionId =
+      typeof data.sessionId === 'string' && data.sessionId.trim() ? data.sessionId.trim() : sessionId;
+    const now = Date.now();
+    useLiveStreamStore.getState().updateStream(
+      outputSessionId,
+      {
+        streamId: terminalSessionId,
+        appId: WELL_KNOWN_APP_IDS.TERMINAL,
+        appName: 'Terminal',
+        appIcon: null,
+        windowId: terminalSessionId,
+        windowName: 'Terminal',
+        sessionId: outputSessionId,
+        agentId: targetAgentId,
+        timestamp: now,
+        createdAt: now,
+        updatedAt: now,
+        status: 'running',
+        type: 'terminal',
+        frames: [],
+        annotations: [],
+      },
+      targetAgentId
+    );
+    setFocusedLiveStreamId(terminalSessionId);
+  }, [
+    activeRouteSessionId,
+    agentId,
+    ensureDraftSession,
+    getCreatedSessionAgentId,
+    isDefaultSelectedWorkspace,
+    liveStreams,
+    resolvedRemoteWorkspaceId,
+    routeChatAgentId,
+    selectedWorkspace.id,
+    sessionLaunchAgentId,
+    showError,
+  ]);
+
+  const handleFocusLiveStream = React.useCallback((targetSessionId: string, streamId: string) => {
+    if (!streamId) {
+      return;
+    }
+    setFocusedLiveStreamId(streamId);
+    requestWebRtcRetryForStream(getWebRtcLiveStreamKey(targetSessionId, streamId));
+  }, []);
+
   const refreshQueuedMessages = React.useCallback(
     async (sessionIdOverride?: string | null) => {
       const activeSessionId = sessionIdOverride ?? draftSessionId;
@@ -3454,7 +3734,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       annotations: [],
     });
 
-    setActiveLiveStreamId(streamId);
+    setFocusedLiveStreamId(streamId);
   }, [ensureDraftSession]);
 
   const handleAddTodo = React.useCallback(
@@ -3572,6 +3852,57 @@ export const NewChatPage = React.memo(function NewChatPage() {
       agentId
     : agentId;
   const rightChatPanelOpen = Boolean(activeChatSessionId);
+  const handleChatPanelResizePointerDown = React.useCallback(
+    (event: React.PointerEvent<HTMLButtonElement>) => {
+      if (typeof window === 'undefined') {
+        return;
+      }
+      if (!rightChatPanelOpen) {
+        return;
+      }
+      const frameElement = event.currentTarget.closest('.aglit-new-chat-desktop-frame');
+      if (!(frameElement instanceof HTMLElement)) {
+        return;
+      }
+
+      event.preventDefault();
+      event.stopPropagation();
+
+      const frameRect = frameElement.getBoundingClientRect();
+      const maxPanelWidth = Math.max(
+        NEW_CHAT_PANEL_MIN_WIDTH_PX,
+        Math.min(NEW_CHAT_PANEL_MAX_WIDTH_PX, frameRect.width - 360)
+      );
+      const previousCursor = document.body.style.cursor;
+      const previousUserSelect = document.body.style.userSelect;
+      document.body.style.cursor = 'col-resize';
+      document.body.style.userSelect = 'none';
+
+      const setWidthFromClientX = (clientX: number) => {
+        const rawWidth = frameRect.right - clientX;
+        const nextWidth = Math.min(maxPanelWidth, Math.max(NEW_CHAT_PANEL_MIN_WIDTH_PX, rawWidth));
+        setChatPanelWidth(nextWidth);
+      };
+
+      const handlePointerMove = (moveEvent: PointerEvent) => {
+        setWidthFromClientX(moveEvent.clientX);
+      };
+
+      const handlePointerUp = () => {
+        document.body.style.cursor = previousCursor;
+        document.body.style.userSelect = previousUserSelect;
+        window.removeEventListener('pointermove', handlePointerMove);
+        window.removeEventListener('pointerup', handlePointerUp);
+        window.removeEventListener('pointercancel', handlePointerUp);
+      };
+
+      setWidthFromClientX(event.clientX);
+      window.addEventListener('pointermove', handlePointerMove);
+      window.addEventListener('pointerup', handlePointerUp, { once: true });
+      window.addEventListener('pointercancel', handlePointerUp, { once: true });
+    },
+    [rightChatPanelOpen]
+  );
   const closeActiveChatPanel = React.useCallback(() => {
     setChatsDrawerOpen(false);
     replaceRemoteRoute({
@@ -3620,6 +3951,37 @@ export const NewChatPage = React.memo(function NewChatPage() {
     selectedWorkspace,
   ]);
 
+  const remoteWorkspaceHeaderSelector = (
+    <RemoteWorkspaceDeviceSelector
+      devices={headerSelectorDevices}
+      selectedDeviceId={headerSelectorSelectedDeviceId}
+      onRefreshDevices={onRefreshRemoteHeaderDevices ?? undefined}
+      onSelectDevice={deviceId => {
+        onSelectRemoteHeaderDevice?.(deviceId);
+      }}
+      onDeleteDevice={deviceId => {
+        void onDeleteRemoteHeaderDevice?.(deviceId);
+      }}
+      workspaces={headerSelectorWorkspaces}
+      selectedWorkspaceId={headerSelectorSelectedWorkspaceId}
+      onSelectWorkspace={workspaceId => {
+        const nextWorkspace = headerSelectorWorkspaces.find(workspace => workspace.id === workspaceId);
+        if (hasRoutedWorkspaceScope && nextWorkspace?.id && onSelectRemoteHeaderWorkspace) {
+          onSelectRemoteHeaderWorkspace(nextWorkspace.id);
+          return;
+        }
+        setSelectedWorkspaceId(workspaceId);
+      }}
+      onRefresh={refreshHeaderWorkspaces}
+      refreshing={refreshingWorkspaces}
+      flattenWorkspaces={true}
+      workspaceDeviceLabels={workspaceDeviceLabels}
+      workspaceDeviceDescriptions={workspaceDeviceDescriptions}
+      workspaceDeviceEmails={workspaceDeviceEmails}
+      devicePreviewSrcs={devicePreviewSrcs}
+    />
+  );
+
   if (shouldShowWorkspaceLoading) {
     return (
       <div
@@ -3632,8 +3994,25 @@ export const NewChatPage = React.memo(function NewChatPage() {
         }
       >
         <div className="aglit-new-chat-grain pointer-events-none fixed inset-0" />
-        <div className="relative z-10 mx-auto flex w-full max-w-[760px] flex-1 flex-col px-6 pb-4 pt-3 sm:px-10 sm:pb-6 sm:pt-5 lg:px-12">
-          <RemoteWorkspaceLoadingState />
+        <div className="relative z-20 flex h-full min-h-0 w-full flex-col px-5 pb-5 pt-4 sm:px-7 sm:pb-7">
+          <RemoteWorkspaceHeader
+            selector={remoteWorkspaceHeaderSelector}
+            chatsOpen={chatsDrawerOpen}
+            tasksOpen={tasksDrawerOpen}
+            chatMode={activeChatSessionId ? 'existing' : 'new'}
+            onToggleChats={() => {
+              setTasksDrawerOpen(false);
+              setChatsDrawerOpen(open => !open);
+            }}
+            onToggleTasks={() => {
+              setChatsDrawerOpen(false);
+              setTasksDrawerOpen(open => !open);
+            }}
+            onNewTask={activeChatSessionId ? closeActiveChatPanel : undefined}
+          />
+          <div className="mx-auto flex w-full max-w-[760px] flex-1 flex-col px-1">
+            <RemoteWorkspaceLoadingState />
+          </div>
         </div>
       </div>
     );
@@ -3661,38 +4040,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       <div className="aglit-new-chat-grain pointer-events-none fixed inset-0" />
       <div className="relative z-20 flex h-full min-h-0 w-full flex-col px-5 pb-5 pt-4 sm:px-7 sm:pb-7">
         <RemoteWorkspaceHeader
-          selector={
-            <RemoteWorkspaceDeviceSelector
-              devices={headerSelectorDevices}
-              selectedDeviceId={headerSelectorSelectedDeviceId}
-              onRefreshDevices={onRefreshRemoteHeaderDevices ?? undefined}
-              onSelectDevice={deviceId => {
-                onSelectRemoteHeaderDevice?.(deviceId);
-              }}
-              onDeleteDevice={deviceId => {
-                void onDeleteRemoteHeaderDevice?.(deviceId);
-              }}
-              workspaces={headerSelectorWorkspaces}
-              selectedWorkspaceId={headerSelectorSelectedWorkspaceId}
-              onSelectWorkspace={workspaceId => {
-                const nextWorkspace = headerSelectorWorkspaces.find(
-                  workspace => workspace.id === workspaceId
-                );
-                if (hasRoutedWorkspaceScope && nextWorkspace?.id && onSelectRemoteHeaderWorkspace) {
-                  onSelectRemoteHeaderWorkspace(nextWorkspace.id);
-                  return;
-                }
-                setSelectedWorkspaceId(workspaceId);
-              }}
-              onRefresh={refreshWorkspaces}
-              refreshing={refreshingWorkspaces}
-              flattenWorkspaces={true}
-              workspaceDeviceLabels={workspaceDeviceLabels}
-              workspaceDeviceDescriptions={workspaceDeviceDescriptions}
-              workspaceDeviceEmails={workspaceDeviceEmails}
-              devicePreviewSrcs={devicePreviewSrcs}
-            />
-          }
+          selector={remoteWorkspaceHeaderSelector}
           chatsOpen={chatsDrawerOpen}
           tasksOpen={tasksDrawerOpen}
           chatMode={activeChatSessionId ? 'existing' : 'new'}
@@ -3711,7 +4059,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
           <section
             className={`aglit-new-chat-desktop-frame relative h-full min-h-[420px] overflow-visible rounded-[28px] border border-white/70 bg-[#b9dcfb] shadow-[0_28px_80px_-44px_rgba(15,23,42,0.42)] ${
               rightChatPanelOpen ? 'is-chat-open' : ''
-            }`}
+            } ${embeddedLiveStream ? 'is-mobile-stream-fullscreen' : ''}`}
+            style={
+              {
+                '--aglit-new-chat-panel-width': `${chatPanelWidth}px`,
+              } as React.CSSProperties
+            }
           >
             <div
               className={`aglit-new-chat-stream-stage ${rightChatPanelOpen ? 'is-chat-open' : ''}`}
@@ -3723,12 +4076,20 @@ export const NewChatPage = React.memo(function NewChatPage() {
                   variant="full"
                   showControls={true}
                   borderless={true}
-                  onToggleFullscreen={() => setActiveLiveStreamId(embeddedLiveStream.streamId)}
+                  onToggleFullscreen={() => setFullscreenLiveStreamId(embeddedLiveStream.streamId)}
                   isFullscreenOverride={false}
                   workspaceId={embeddedStreamWorkspaceId}
                   deviceId={headerSelectorSelectedDeviceId}
-                  className="h-full overflow-hidden rounded-[28px] border-0 bg-transparent shadow-none"
-                  onClose={() => setActiveLiveStreamId(null)}
+                  className="h-full overflow-hidden border-0 bg-transparent shadow-none"
+                  onClose={() => setFocusedLiveStreamId(null)}
+                  onOpenStream={handleFocusLiveStream}
+                  availableVisualStreams={liveStreams}
+                  onOpenComputer={() => {
+                    void handleFocusedDesktopAction();
+                  }}
+                  onOpenTerminal={() => {
+                    void handleFocusedTerminalAction();
+                  }}
                 />
               ) : (
                 <div className="aglit-new-chat-stream-placeholder absolute inset-0 flex items-center justify-center">
@@ -3751,6 +4112,19 @@ export const NewChatPage = React.memo(function NewChatPage() {
                   </div>
                 </div>
               )}
+              {embeddedLiveStream ? (
+                <button
+                  type="button"
+                  className="aglit-new-chat-mobile-stream-exit absolute right-3 top-3 z-40 hidden h-10 w-10 items-center justify-center rounded-full border border-white/25 bg-black/70 text-white shadow-[0_12px_34px_-18px_rgba(0,0,0,0.9)] backdrop-blur transition hover:bg-black/82 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
+                  aria-label="Exit live stream"
+                  onClick={() => {
+                    setFocusedLiveStreamId(null);
+                    setFullscreenLiveStreamId(null);
+                  }}
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              ) : null}
 
               {demoDeviceHint || emailTriggerHint ? (
                 <div className="absolute left-4 top-4 z-20 flex items-center gap-2">
@@ -3773,7 +4147,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             </div>
 
             {!activeChatSessionId ? (
-              <div className="pointer-events-none absolute inset-x-0 bottom-[-48px] z-20 flex flex-col items-center gap-3 px-4">
+              <div className="aglit-new-chat-composer-dock pointer-events-none absolute inset-x-0 bottom-[-48px] z-20 flex flex-col items-center gap-3 px-4">
                 {displayedRailItems.length > 0 && !embeddedLiveStream ? (
                   <section className="pointer-events-auto w-full max-w-[680px]">
                     <AglitCardRail
@@ -3823,13 +4197,23 @@ export const NewChatPage = React.memo(function NewChatPage() {
             ) : null}
 
             <aside
-              className={`aglit-new-chat-drawer absolute right-0 top-0 z-30 h-full w-[min(380px,calc(100vw-2rem))] rounded-[28px] border border-neutral-200 bg-white shadow-[0_24px_80px_-38px_rgba(15,23,42,0.44)] transition-all duration-300 ease-out ${
+              className={`aglit-new-chat-drawer absolute right-0 top-0 z-30 h-full rounded-[28px] border border-neutral-200 bg-white shadow-[0_24px_80px_-38px_rgba(15,23,42,0.44)] transition-all duration-300 ease-out ${
                 rightChatPanelOpen
                   ? 'translate-x-0 opacity-100'
                   : 'pointer-events-none translate-x-[calc(100%+2rem)] opacity-0'
               }`}
               aria-hidden={!rightChatPanelOpen}
             >
+              {rightChatPanelOpen ? (
+                <button
+                  type="button"
+                  className="aglit-new-chat-panel-resize-handle absolute -left-2 top-5 z-40 h-[calc(100%-2.5rem)] w-4 cursor-col-resize rounded-full text-transparent outline-none transition focus-visible:ring-2 focus-visible:ring-neutral-900/20"
+                  aria-label="Resize chat panel"
+                  onPointerDown={handleChatPanelResizePointerDown}
+                >
+                  Resize chat panel
+                </button>
+              ) : null}
               {activeChatSessionId ? (
                 <RemoteChatPage
                   key={`${activeChatAgentId}:${activeChatSessionId}:${routeMode}`}
@@ -3841,44 +4225,30 @@ export const NewChatPage = React.memo(function NewChatPage() {
           </section>
         </main>
       </div>
-      <aside
-        className={`aglit-new-chat-recents-drawer fixed bottom-0 right-0 top-[72px] z-40 w-[min(380px,calc(100vw-1rem))] rounded-l-[24px] border border-r-0 border-neutral-200 bg-white shadow-[0_24px_80px_-34px_rgba(15,23,42,0.32)] transition-transform duration-300 ease-out ${
-          chatsDrawerOpen ? 'translate-x-0' : 'pointer-events-none translate-x-[calc(100%+2rem)]'
-        }`}
-        aria-hidden={!chatsDrawerOpen}
+      <NewChatSideDrawer
+        open={chatsDrawerOpen}
+        title="Chats"
+        onClose={() => setChatsDrawerOpen(false)}
+        className="aglit-new-chat-recents-drawer"
       >
         {chatsDrawerOpen ? (
           <RecentConversationsPanel
             agentId={agentId}
-            title="Chats"
+            hideHeader={true}
             onConversationClick={summary => {
               setChatsDrawerOpen(false);
               handleRecentConversationClick(summary);
             }}
           />
         ) : null}
-      </aside>
-      <aside
-        className={`aglit-new-chat-tasks-drawer fixed bottom-0 right-0 top-[72px] z-40 flex w-[min(380px,calc(100vw-1rem))] flex-col overflow-hidden rounded-l-[24px] border border-r-0 border-neutral-200 bg-white text-neutral-950 shadow-[0_24px_80px_-34px_rgba(15,23,42,0.32)] transition-transform duration-300 ease-out ${
-          tasksDrawerOpen ? 'translate-x-0' : 'pointer-events-none translate-x-[calc(100%+2rem)]'
-        }`}
-        aria-hidden={!tasksDrawerOpen}
+      </NewChatSideDrawer>
+      <NewChatSideDrawer
+        open={tasksDrawerOpen}
+        title="Tasks"
+        subtitle={selectedWorkspace.label}
+        onClose={() => setTasksDrawerOpen(false)}
+        className="aglit-new-chat-tasks-drawer"
       >
-        <div className="flex shrink-0 items-center justify-between border-b border-neutral-200 px-4 py-3">
-          <div className="min-w-0">
-            <div className="text-sm font-semibold text-neutral-950">Tasks</div>
-            <div className="mt-0.5 truncate text-[11px] text-neutral-500">
-              {selectedWorkspace.label}
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => setTasksDrawerOpen(false)}
-            className="rounded-full border border-neutral-200 px-3 py-1.5 text-[11px] font-semibold text-neutral-700 transition hover:bg-neutral-50"
-          >
-            Close
-          </button>
-        </div>
         <div className="min-h-0 flex-1 overflow-y-auto p-3">
           {effectiveWorkspaceTaskEntries.length > 0 ? (
             <div className="space-y-2">
@@ -3931,8 +4301,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
             </div>
           )}
         </div>
-      </aside>
-      {activeLiveStream ? (
+      </NewChatSideDrawer>
+      {fullscreenLiveStream ? (
         <div
           className="fixed inset-0 z-40 bg-black"
           onKeyDownCapture={event => {
@@ -3944,17 +4314,23 @@ export const NewChatPage = React.memo(function NewChatPage() {
           }}
         >
           <LiveStreamWindow
-            event={activeLiveStream}
+            event={fullscreenLiveStream}
             attachmentSessionId={attachmentSessionId}
             variant="full"
             showControls={true}
             borderless={true}
-            onToggleFullscreen={() => setActiveLiveStreamId(null)}
+            onToggleFullscreen={() => setFullscreenLiveStreamId(null)}
             isFullscreenOverride={true}
-            onClose={() => setActiveLiveStreamId(null)}
+            onClose={() => setFullscreenLiveStreamId(null)}
             workspaceId={embeddedStreamWorkspaceId}
             deviceId={headerSelectorSelectedDeviceId}
             className="h-screen w-screen rounded-none border-0 bg-black shadow-none"
+            onOpenComputer={() => {
+              void handleFocusedDesktopAction();
+            }}
+            onOpenTerminal={() => {
+              void handleFocusedTerminalAction();
+            }}
           />
         </div>
       ) : null}

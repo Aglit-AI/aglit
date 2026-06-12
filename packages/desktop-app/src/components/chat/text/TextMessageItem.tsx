@@ -83,6 +83,43 @@ const isSameAssistantMessage = (
   return false;
 };
 
+const resolveMessageContentText = (content: unknown, depth = 0): string => {
+  if (depth > 4 || content == null) {
+    return '';
+  }
+  if (typeof content === 'string') {
+    return content;
+  }
+  if (Array.isArray(content)) {
+    return content
+      .map(item => resolveMessageContentText(item, depth + 1))
+      .filter(Boolean)
+      .join('\n');
+  }
+  if (typeof content === 'object') {
+    const record = content as Record<string, unknown>;
+    const directText =
+      typeof record.text === 'string'
+        ? record.text
+        : typeof record.value === 'string'
+          ? record.value
+          : typeof record.output_text === 'string'
+            ? record.output_text
+            : typeof record.outputText === 'string'
+              ? record.outputText
+              : '';
+    if (directText) {
+      return directText;
+    }
+    const nestedContent = resolveMessageContentText(record.content, depth + 1);
+    if (nestedContent) {
+      return nestedContent;
+    }
+    return resolveMessageContentText(record.parts, depth + 1);
+  }
+  return '';
+};
+
 const resolveSubtaskIconPresentation = (subtask: SubsessionSummary) => {
   const appIcon = subtask.toolPresentation?.appIcon ?? null;
   const resolvedToolId = subtask.toolPresentation?.resolvedToolId ?? 'p1_chat';
@@ -386,15 +423,7 @@ export const MessageItem = memo(function MessageItem({
     }
     return buildAssistantMessageKey(message);
   }, [isAssistantMessage, message]);
-  const rawMessageText =
-    typeof message.content === 'string'
-      ? message.content
-      : Array.isArray(message.content)
-        ? (message.content as any[])
-            .filter((item: any) => item && item.type === 'text' && typeof item.text === 'string')
-            .map((item: any) => item.text as string)
-            .join('\n')
-        : '';
+  const rawMessageText = resolveMessageContentText(message.content);
   const messageText = stripPastedTags(rawMessageText);
 
   const attachments: SessionMessageAttachment[] = Array.isArray(message.attachments)
@@ -411,8 +440,8 @@ export const MessageItem = memo(function MessageItem({
         : 'flex justify-end px-1 sm:px-3';
   const baseBubbleClass = isAssistantMessage
     ? isCardInteractive
-      ? 'chat-dialog-card-theme chat-dialog-card-interactive chat-message-font w-full rounded-3xl border px-4 py-4 break-words relative overflow-hidden'
-      : 'chat-message-agent-bubble chat-message-font w-full rounded-3xl border px-4 py-4 break-words relative overflow-hidden transition-shadow'
+      ? 'chat-message-assistant-plain chat-dialog-card-interactive chat-message-font w-full px-1 py-3 break-words relative overflow-hidden'
+      : 'chat-message-assistant-plain chat-message-font w-full px-1 py-3 break-words relative overflow-hidden transition-shadow'
     : 'chat-message-user-bubble chat-message-font w-full max-w-[640px] rounded-3xl border px-4 py-4 break-words relative overflow-hidden';
   const bubbleClass = [baseBubbleClass, isCardInteractive ? 'cursor-pointer' : '']
     .filter(Boolean)
@@ -448,7 +477,7 @@ export const MessageItem = memo(function MessageItem({
   };
 
   const iconNode = isAssistantMessage ? (
-    <Bot size={16} className="text-sky-300" />
+    <Bot size={16} className="text-neutral-500" />
   ) : isUserMessage ? (
     <User size={16} className="text-sky-200" />
   ) : (
@@ -526,10 +555,10 @@ export const MessageItem = memo(function MessageItem({
     ? 'text-sky-100 text-sm leading-relaxed'
     : 'text-sky-100 text-sm';
   const assistantTextBaseClass = isFinalMessage
-    ? `text-white ${assistantMessageTextClass}`
+    ? `text-neutral-950 ${assistantMessageTextClass}`
     : showAssistantThinkingStyle
-      ? `text-slate-200/85 ${assistantMessageTextClass} italic`
-      : `text-slate-100 ${assistantMessageTextClass}`;
+      ? `text-neutral-600 ${assistantMessageTextClass} italic`
+      : `text-neutral-950 ${assistantMessageTextClass}`;
   const assistantTextClass = [
     assistantTextBaseClass,
     isActiveThinkingAssistant ? 'assistant-text-glow italic' : '',
@@ -755,12 +784,12 @@ export const MessageItem = memo(function MessageItem({
         onKeyDown={isCardInteractive ? handleAssistantKeyDown : undefined}
       >
         <div className="relative z-10">
-          <div className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wide text-slate-400">
+          <div className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wide text-neutral-500">
             {iconNode}
             <span
               className={
                 isAssistantMessage
-                  ? 'text-slate-200 font-semibold'
+                  ? 'text-neutral-700 font-semibold'
                   : isUserMessage
                     ? 'text-sky-100 font-semibold'
                     : 'text-slate-300 font-semibold'
@@ -768,7 +797,9 @@ export const MessageItem = memo(function MessageItem({
             >
               {labelText}
             </span>
-            <span className="text-[11px] text-slate-500">{formatTimestamp(message.timestamp)}</span>
+            <span className="text-[11px] text-neutral-400">
+              {formatTimestamp(message.timestamp)}
+            </span>
           </div>
 
           <div className="relative break-words">
@@ -787,7 +818,7 @@ export const MessageItem = memo(function MessageItem({
             ) : hasMarkdown(messageText) && !isThinkingAssistant ? (
               <MarkdownRenderer
                 content={renderedContent}
-                className={`prose prose-invert prose-xs max-w-none break-words ${thoughtClampClass} ${
+                className={`prose prose-neutral prose-xs max-w-none break-words ${thoughtClampClass} ${
                   isAssistantMessage ? assistantTextClass : userMessageTextClass
                 }`}
                 enableBreaks

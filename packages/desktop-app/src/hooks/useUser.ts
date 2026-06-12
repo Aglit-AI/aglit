@@ -9,16 +9,25 @@ import { MCPTool } from '../types/toolTypes';
 import { executeTool } from './useToolsAPI';
 
 const normalizeToolObject = (tool: any): MCPTool => {
-  const canonicalName = tool.name || tool.id;
-  const displayName = tool.displayName || tool.humanReadableName || canonicalName;
+  const toolShape = tool?.tool && typeof tool.tool === 'object' ? tool.tool : (tool ?? {});
+  const canonicalName = toolShape.name || toolShape.id || tool?.name || tool?.id || 'unknown-tool';
+  const normalizedName = toolShape.name || toolShape.id || canonicalName;
+  const displayName = toolShape.displayName || toolShape.humanReadableName || normalizedName;
 
   return {
-    ...tool,
-    id: tool.id || canonicalName,
-    name: canonicalName,
+    ...toolShape,
+    id: toolShape.id || tool.id || normalizedName,
+    name: normalizedName,
     displayName,
     humanReadableName: displayName,
   };
+};
+
+const normalizeToolListPayload = (payload: any): MCPTool[] => {
+  const availableTools = Array.isArray(payload?.tools) ? payload.tools : [];
+  const customTools = Array.isArray(payload?.customTools) ? payload.customTools : [];
+  const unavailableTools = Array.isArray(payload?.unavailableTools) ? payload.unavailableTools : [];
+  return [...availableTools, ...customTools, ...unavailableTools].map(normalizeToolObject);
 };
 
 // ============================================================================
@@ -41,9 +50,7 @@ export function useAllTools() {
         args: { action: 'list' },
         x_aglit_ai_tool_reason: 'UI: Load all tools',
       });
-      const rawTools = response.data?.tools ?? [];
-      // API should provide id already, but fallback to name if needed for backwards compatibility
-      const tools = rawTools.map(normalizeToolObject);
+      const tools = normalizeToolListPayload(response.data);
       setTools(tools);
       return tools;
     } catch (err: unknown) {
@@ -63,7 +70,10 @@ export function useAllTools() {
           args: { action: 'list' },
           x_aglit_ai_tool_reason: 'UI: Load available tools',
         });
-        const available = (response.data?.tools ?? []).map(normalizeToolObject);
+        const available = [
+          ...(Array.isArray(response.data?.tools) ? response.data.tools : []),
+          ...(Array.isArray(response.data?.customTools) ? response.data.customTools : []),
+        ].map(normalizeToolObject);
         const unavailable = (response.data?.unavailableTools ?? []).map(normalizeToolObject);
         return {
           available,

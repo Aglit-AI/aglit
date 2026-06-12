@@ -153,6 +153,8 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     onOpenStream,
     allowOpenChatButton = false,
     onOpenChat,
+    onOpenComputer,
+    onOpenTerminal,
     onToggleFullscreen,
     isFullscreenOverride,
     workspaceId,
@@ -408,6 +410,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     handlePointerEnter,
     handlePointerLeave,
     handlePointerMove,
+    handlePointerCancel,
     handlePointerUp,
     handlePlatformShortcut,
     handleReturnKeySubmit,
@@ -818,6 +821,9 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
             }))
           : undefined
       }
+      onOpenComputer={onOpenComputer}
+      onOpenTerminal={onOpenTerminal}
+      onToggleFullscreen={onToggleFullscreen}
       onToggleFramesVisible={
         canToggleFramesVisible ? () => setFramesVisible(value => !value) : undefined
       }
@@ -830,6 +836,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       setShowTypePanel={setShowTypePanel}
       setTypeInput={setTypeInput}
       showTypePanel={showTypePanel}
+      isFullscreenLike={Boolean(isFullscreenOverride)}
       typeInput={typeInput}
       typeInputRef={typeInputRef}
     />
@@ -886,7 +893,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         onPointerLeave={isRtcInteractive && !appControlPickerOpen ? handlePointerLeave : undefined}
         onPointerMove={isRtcInteractive && !appControlPickerOpen ? handlePointerMove : undefined}
         onPointerUp={isRtcInteractive && !appControlPickerOpen ? handlePointerUp : undefined}
-        onPointerCancel={isRtcInteractive && !appControlPickerOpen ? handlePointerUp : undefined}
+        onPointerCancel={isRtcInteractive && !appControlPickerOpen ? handlePointerCancel : undefined}
         onDoubleClick={isRtcInteractive && !appControlPickerOpen ? handleDoubleClick : undefined}
         onContextMenu={isRtcInteractive && !appControlPickerOpen ? handleContextMenu : undefined}
         onWheel={isRtcInteractive && !appControlPickerOpen ? handleWheel : undefined}

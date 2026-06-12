@@ -161,9 +161,8 @@ const DESKTOP_WEBRTC_MIN_CAPTURE_HEIGHT = 800;
 const DESKTOP_WEBRTC_MAX_BITRATE_BPS = 8_000_000;
 const DESKTOP_WEBRTC_NATIVE_SOURCE_LOOKUP_TIMEOUT_MS = 20_000;
 const DESKTOP_WEBRTC_NATIVE_PROGRESS_TIMEOUT_MS = 2_500;
-const WEBRTC_MOVE_COALESCE_DELAY_MS = 4;
-const WEBRTC_TYPE_BATCH_DELAY_MS = 0;
-const WEBRTC_SCROLL_BATCH_DELAY_MS = 4;
+const WEBRTC_TYPE_BATCH_DELAY_MS = 24;
+const WEBRTC_SCROLL_BATCH_DELAY_MS = 0;
 const WEBRTC_HOST_PERF_LOG_INTERVAL_MS = 5_000;
 const WEBRTC_MOVE_INPUT_PERF_LOG_INTERVAL_MS = 1_000;
 const WEBRTC_HOST_ANSWER_TIMEOUT_MS = 8_000;
@@ -1079,45 +1078,52 @@ export function RemoteDesktopWebRtcHostProvider({
     [flushPendingScrollInput]
   );
 
+  const flushPendingMoveInput = useCallback((connection: ActiveWebRtcHostConnection) => {
+    if (connection.moveDispatchTimer != null) {
+      window.clearTimeout(connection.moveDispatchTimer);
+      connection.moveDispatchTimer = null;
+    }
+    const pending = connection.pendingMoveMessage;
+    connection.pendingMoveMessage = null;
+    if (!pending) {
+      return;
+    }
+    const dispatchStartedAt = Date.now();
+    void dispatchWebRtcInputMessage(pending.message, pending.sessionId, connection.agentId)
+      .then(() => {
+        logWebRtcInputPerf(connection, pending.message, {
+          transport: 'volatile',
+          sessionId: pending.sessionId,
+          dispatchMs: Date.now() - dispatchStartedAt,
+          receivedAgeMs: Math.max(0, dispatchStartedAt - pending.receivedAt),
+        });
+        if (shouldLogInputDebug()) {
+          console.log('[RemoteDesktopWebRtcHost] Dispatched coalesced move input', {
+            type: pending.message.type,
+            target: pending.message.target,
+            sessionId: pending.sessionId,
+            webrtcSessionId: connection.request.webrtcSessionId,
+          });
+        }
+      })
+      .catch(error => {
+        console.warn('[RemoteDesktopWebRtcHost] Failed to dispatch coalesced move input', {
+          type: pending.message.type,
+          target: pending.message.target,
+          webrtcSessionId: connection.request.webrtcSessionId,
+          error,
+        });
+      });
+  }, []);
+
   const scheduleMoveDispatch = useCallback((connection: ActiveWebRtcHostConnection) => {
     if (connection.moveDispatchTimer != null) {
       return;
     }
     connection.moveDispatchTimer = window.setTimeout(() => {
-      connection.moveDispatchTimer = null;
-      const pending = connection.pendingMoveMessage;
-      connection.pendingMoveMessage = null;
-      if (!pending) {
-        return;
-      }
-      const dispatchStartedAt = Date.now();
-      void dispatchWebRtcInputMessage(pending.message, pending.sessionId, connection.agentId)
-        .then(() => {
-          logWebRtcInputPerf(connection, pending.message, {
-            transport: 'volatile',
-            sessionId: pending.sessionId,
-            dispatchMs: Date.now() - dispatchStartedAt,
-            receivedAgeMs: Math.max(0, dispatchStartedAt - pending.receivedAt),
-          });
-          if (shouldLogInputDebug()) {
-            console.log('[RemoteDesktopWebRtcHost] Dispatched coalesced move input', {
-              type: pending.message.type,
-              target: pending.message.target,
-              sessionId: pending.sessionId,
-              webrtcSessionId: connection.request.webrtcSessionId,
-            });
-          }
-        })
-        .catch(error => {
-          console.warn('[RemoteDesktopWebRtcHost] Failed to dispatch coalesced move input', {
-            type: pending.message.type,
-            target: pending.message.target,
-            webrtcSessionId: connection.request.webrtcSessionId,
-            error,
-          });
-        });
-    }, WEBRTC_MOVE_COALESCE_DELAY_MS);
-  }, []);
+      flushPendingMoveInput(connection);
+    }, 0);
+  }, [flushPendingMoveInput]);
 
   const stopPendingSessionPolling = useCallback(() => {
     if (pendingSessionPollTimerRef.current != null) {
@@ -1750,8 +1756,9 @@ export function RemoteDesktopWebRtcHostProvider({
               if (
                 pending &&
                 pending.sessionId === currentSessionId &&
-                pending.message.sensitive === parsed.sensitive &&
-                areWebRtcInputTargetsEqual(pending.message.target, parsed.target)
+                areWebRtcInputTargetsEqual(pending.message.target, parsed.target) &&
+                pending.message.sensitive !== true &&
+                parsed.sensitive !== true
               ) {
                 connection.pendingTypeInputBatch = {
                   ...pending,
@@ -2322,6 +2329,32 @@ export function RemoteDesktopWebRtcHostProvider({
       stopPendingSessionPolling();
     };
   }, [requestPendingSessionPolling, stopPendingSessionPolling]);
+
+  useEffect(() => {
+    if (!canRunLocalWebRtcHost()) {
+      return;
+    }
+    const requestForegroundPoll = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return;
+      }
+      requestPendingSessionPolling();
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        requestForegroundPoll();
+      }
+    };
+
+    window.addEventListener('focus', requestForegroundPoll);
+    window.addEventListener('pageshow', requestForegroundPoll);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.removeEventListener('focus', requestForegroundPoll);
+      window.removeEventListener('pageshow', requestForegroundPoll);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [requestPendingSessionPolling]);
 
   useEffect(() => {
     const handleSessionEvent = (event: CustomEvent<{ type: string; data?: unknown }>) => {

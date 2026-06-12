@@ -68,7 +68,7 @@ describe('useLiveStreamUI helper logic', () => {
     ).toBe(false);
   });
 
-  it('keeps the desktop thumbnail visible when desktop is open in the remote split pane', () => {
+  it('hides the active desktop thumbnail when desktop is open in the remote split pane', () => {
     const desktopStream = {
       streamId: 'display-1',
       appId: 'desktop',
@@ -91,7 +91,7 @@ describe('useLiveStreamUI helper logic', () => {
       livePublicPaneStream: desktopStream,
     });
 
-    expect(result.map(stream => stream.streamId)).toEqual(['display-1', 'browser-1']);
+    expect(result.map(stream => stream.streamId)).toEqual([]);
   });
 
   it('keeps the non-desktop thumbnail visible when that stream is open in the remote split pane', () => {
@@ -117,6 +117,6 @@ describe('useLiveStreamUI helper logic', () => {
       livePublicPaneStream: browserStream,
     });
 
-    expect(result.map(stream => stream.streamId)).toEqual(['display-1', 'browser-1']);
+    expect(result.map(stream => stream.streamId)).toEqual(['display-1']);
   });
 });

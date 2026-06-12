@@ -1,10 +1,7 @@
 /// <reference types="jest" />
 /**
- * sessionConversationStore.test.ts
- *
  * Unit tests for session conversation store merge behavior.
  */
-
 import type { SessionConversation, SessionMessage } from '@aglit-ai/types';
 
 let useSessionConversationStore: typeof import('./sessionConversationStore').useSessionConversationStore;
@@ -38,7 +35,6 @@ describe('sessionConversationStore', () => {
         close() {}
       } as typeof BroadcastChannel;
     }
-
     ({ useSessionConversationStore } = await import('./sessionConversationStore'));
   });
 
@@ -61,8 +57,7 @@ describe('sessionConversationStore', () => {
       },
     });
 
-    const incoming = makeConversation(sessionId, []);
-    useSessionConversationStore.getState().updateConversation(sessionId, incoming);
+    useSessionConversationStore.getState().updateConversation(sessionId, makeConversation(sessionId, []));
 
     const updated = useSessionConversationStore.getState().conversations[sessionId];
     expect(updated.messages?.length).toBe(1);
@@ -71,16 +66,18 @@ describe('sessionConversationStore', () => {
 
   it('avoids duplicating local client messages when server message matches', () => {
     const sessionId = 'session-2';
+    const timestamp = new Date('2026-06-12T16:00:00.000Z');
     const localMessage: SessionMessage = {
       role: 'user',
       content: 'Same content',
-      timestamp: new Date(),
+      timestamp,
       clientMessageId: 'client-2',
+      status: 'sent',
     };
     const serverMessage: SessionMessage = {
       role: 'user',
       content: 'Same content',
-      timestamp: new Date(),
+      timestamp: new Date(timestamp.getTime() + 250),
     };
 
     useSessionConversationStore.setState({
@@ -89,12 +86,68 @@ describe('sessionConversationStore', () => {
       },
     });
 
-    const incoming = makeConversation(sessionId, [serverMessage]);
-    useSessionConversationStore.getState().updateConversation(sessionId, incoming);
+    useSessionConversationStore
+      .getState()
+      .updateConversation(sessionId, makeConversation(sessionId, [serverMessage]));
 
     const updated = useSessionConversationStore.getState().conversations[sessionId];
     expect(updated.messages?.length).toBe(1);
     expect(updated.messages?.[0].content).toBe('Same content');
+    expect(updated.messages?.[0].clientMessageId).toBeUndefined();
+  });
+
+  it('dedupes repeated incoming user echoes within the duplicate window', () => {
+    const sessionId = 'session-duplicate-incoming';
+    const firstTimestamp = new Date('2026-06-12T16:00:00.000Z');
+    const messages: SessionMessage[] = [
+      {
+        role: 'user',
+        content: 'Also I see my same message rendered 3 times',
+        timestamp: firstTimestamp,
+      },
+      {
+        role: 'user',
+        content: 'Also I see my same message rendered 3 times',
+        timestamp: new Date(firstTimestamp.getTime() + 250),
+      },
+      {
+        role: 'user',
+        content: 'Also I see my same message rendered 3 times',
+        timestamp: new Date(firstTimestamp.getTime() + 500),
+      },
+    ];
+
+    useSessionConversationStore
+      .getState()
+      .updateConversation(sessionId, makeConversation(sessionId, messages));
+
+    const updated = useSessionConversationStore.getState().conversations[sessionId];
+    expect(updated.messages?.length).toBe(1);
+    expect(updated.messages?.[0].content).toBe('Also I see my same message rendered 3 times');
+  });
+
+  it('keeps intentional repeated user messages outside the duplicate window', () => {
+    const sessionId = 'session-intentional-repeat';
+    const firstTimestamp = new Date('2026-06-12T16:00:00.000Z');
+    const messages: SessionMessage[] = [
+      {
+        role: 'user',
+        content: 'ping',
+        timestamp: firstTimestamp,
+      },
+      {
+        role: 'user',
+        content: 'ping',
+        timestamp: new Date(firstTimestamp.getTime() + 20_000),
+      },
+    ];
+
+    useSessionConversationStore
+      .getState()
+      .updateConversation(sessionId, makeConversation(sessionId, messages));
+
+    const updated = useSessionConversationStore.getState().conversations[sessionId];
+    expect(updated.messages?.length).toBe(2);
   });
 
   it('preserves assistant message timestamp when updating content', () => {

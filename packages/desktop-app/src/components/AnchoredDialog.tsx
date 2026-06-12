@@ -152,13 +152,11 @@ export const AnchoredDialog = memo(function AnchoredDialog({
         </div>
       ) : null}
       {resolvedContent ? (
-        <div className={`${liquidGlassTextClassName} ${bodyClassName ?? 'px-4 py-4'}`.trim()}>
-          {resolvedContent}
-        </div>
+        <div className={bodyClassName ?? 'px-4 py-4'}>{resolvedContent}</div>
       ) : null}
       {resolvedFooter ? (
         <div
-          className={`${liquidGlassTextClassName} ${uniformSurface ? '' : anchoredDialogFooterSectionClassName} px-4 py-4 ${footerClassName ?? ''}`.trim()}
+          className={`${uniformSurface ? '' : anchoredDialogFooterSectionClassName} px-4 py-4 ${footerClassName ?? ''}`.trim()}
         >
           {resolvedFooter}
         </div>

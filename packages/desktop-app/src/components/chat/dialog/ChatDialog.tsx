@@ -17,7 +17,7 @@ import type {
   SessionMessage,
 } from '@aglit-ai/types';
 import { normalizeProviderInput } from '@aglit-ai/types';
-import { Loader2, X } from 'lucide-react';
+import { Loader2, Monitor, X } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
 import { runtimeAPI } from '../../../api/runtime-api';
@@ -35,6 +35,7 @@ import { useTypedTranslation } from '../../../i18n';
 import { RemoteFileEditorPage } from '../../../pages/RemoteFileEditorPage';
 import { type Agent, useAgentStore } from '../../../stores/agentStore';
 import { useAttachmentStore } from '../../../stores/attachmentStore';
+import { useFocusedLiveStreamStore } from '../../../stores/focusedLiveStreamStore';
 import {
   type SessionStreamMap,
   isStreamRunning,
@@ -75,7 +76,6 @@ import {
   type RemoteCameraRequest,
 } from '../RemoteCameraCapture';
 import { CollapsedStreamPreview } from '../live-stream/CollapsedStreamPreview';
-import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
 import { canRenderInLiveStreamSurface } from '../live-stream/liveStreamSurfaceEligibility';
 import { ChatInputPanel } from '../shared/ChatInputPanel';
 import {
@@ -93,7 +93,6 @@ import { ChatRenameDialog } from './ChatRenameDialog';
 import { ChatSettingsDialogPortal } from './ChatSettingsDialogPortal';
 import { ChatToolApprovalDialog } from './ChatToolApprovalDialog';
 import { DesktopChatHeader } from './DesktopChatHeader';
-import { DesktopMirroringDialog } from './DesktopMirroringDialog';
 import { ProviderQuotaDialog } from './ProviderQuotaDialog';
 import { TerminalMirroringDialog } from './TerminalMirroringDialog';
 import {
@@ -3475,10 +3474,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       });
     },
   });
-  const liveStreamInteractionBlocked = Boolean(
-    !isPublicLayout && shouldShowApprovalDialog && effectivePendingApproval
-  );
-
   const shouldVoiceShowLoading = loading && effectivePendingApproval?.status !== 'pending';
 
   const { requestToolRejection, rejectReasonDialog } = useRejectReasonDialog({
@@ -5195,6 +5190,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         source,
         stream_id: streamId,
       });
+      useFocusedLiveStreamStore.getState().focusStream({
+        sessionId: targetSessionId,
+        streamId,
+        source,
+      });
       handleOpenLiveStream(targetSessionId, streamId);
     },
     [handleOpenLiveStream, trackChatInteraction]
@@ -6549,22 +6549,45 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           useUniversalWindowedSizing={useUniversalWindowedSizing}
         />
       ) : livePublicPaneStream ? (
-        <LiveStreamWindow
-          event={livePublicPaneStream}
-          workspaceId={workspaceId}
-          interactionBlocked={liveStreamInteractionBlocked}
-          attachmentSessionId={attachmentSessionId ?? undefined}
-          variant="full"
-          showControls
-          allowOpenChatButton={allowRemoteSurfaceOpenChatButton}
-          onOpenChat={handleRemoteSurfaceOpenChat}
-          borderless={false}
-          className="remote-stream-pane-window h-full w-full max-h-none rounded-none border-0 shadow-none"
-          onClose={closeLiveStreamWithTracking}
-          onOpenStream={openLiveStreamWithTracking}
-          availableVisualStreams={visualStreams}
-          suppressInternalLandscapeRotation={isMobileEmbeddedPublicChat}
-        />
+        <div
+          className={`flex h-full w-full items-center justify-center px-6 text-slate-200 ${
+            workspaceThemeActive ? '' : 'bg-slate-950'
+          }`}
+          style={
+            workspaceThemeActive ? { background: 'var(--aglit-theme-app-bg, #020617)' } : undefined
+          }
+        >
+          <div className="flex max-w-sm flex-col items-center gap-3 text-center">
+            <Monitor className="h-8 w-8 text-slate-300" />
+            <div className="text-sm font-medium">{livePublicPaneStream.windowName || 'Stream'}</div>
+            <button
+              type="button"
+              onClick={() => {
+                const targetSessionId =
+                  livePublicPaneStream.sessionId ??
+                  sessionIdForStreams ??
+                  sessionForTimeline.id ??
+                  sessionId ??
+                  null;
+                if (!targetSessionId) {
+                  return;
+                }
+                openLiveStreamWithTracking(
+                  targetSessionId,
+                  livePublicPaneStream.streamId,
+                  'public_stream_pane_focus'
+                );
+              }}
+              className={`mt-1 rounded-full px-4 py-2 text-xs font-semibold transition ${
+                workspaceThemeActive
+                  ? 'chat-dialog-action-theme'
+                  : 'border border-slate-700/70 bg-slate-900/70 text-slate-100 hover:bg-slate-800'
+              }`}
+            >
+              Focus stream
+            </button>
+          </div>
+        </div>
       ) : (
         <div
           className={`flex h-full w-full items-center justify-center px-6 text-slate-200 ${
@@ -6797,29 +6820,27 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     setShowAvatarApprovalDialog(false);
   }, [clearStickyApproval, dismissApproval, setShowAvatarApprovalDialog]);
 
-  const expandedDialogStream = canRenderInLiveStreamSurface(activeStream) ? activeStream : null;
-  const shouldRenderExpandedStreamDialog =
-    expandedDialogStream !== null &&
-    (!isPublicLayout || (!shouldRenderPublicSplitLayout && !shouldRenderPublicStreamOnlyLayout));
-  const expandedStreamDialog = shouldRenderExpandedStreamDialog ? (
-    <DesktopMirroringDialog
-      isOpen={true}
-      isPublicLayout={isPublicLayout}
-      activeStream={expandedDialogStream}
-      interactionBlocked={liveStreamInteractionBlocked}
-      visualStreams={visualStreams}
-      attachmentSessionId={attachmentSessionId}
-      targetSessionId={sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? null}
-      agentId={agentId ?? null}
-      workspaceId={workspaceId}
-      allowSessionActions={allowSessionActions}
-      showInfo={showInfo}
-      ensureSessionId={ensureSessionForVoice}
-      onClose={closeLiveStreamWithTracking}
-      onOpenStream={openLiveStreamWithTracking}
-      useUniversalWindowedSizing={useUniversalWindowedSizing}
-    />
-  ) : null;
+  const lastFocusedDialogStreamKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!activeStream || !canRenderInLiveStreamSurface(activeStream)) {
+      return;
+    }
+    const targetSessionId =
+      activeStream.sessionId ?? sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? null;
+    if (!targetSessionId) {
+      return;
+    }
+    const focusedStreamKey = `${targetSessionId}:${activeStream.streamId}`;
+    if (lastFocusedDialogStreamKeyRef.current === focusedStreamKey) {
+      return;
+    }
+    lastFocusedDialogStreamKeyRef.current = focusedStreamKey;
+    useFocusedLiveStreamStore.getState().focusStream({
+      sessionId: targetSessionId,
+      streamId: activeStream.streamId,
+      source: 'chat_dialog_active_stream',
+    });
+  }, [activeStream, sessionForTimeline.id, sessionId, sessionIdForStreams]);
   const shouldRenderTerminalDialog =
     terminalDialogOpen &&
     (!isPublicLayout || (!shouldRenderPublicSplitLayout && !shouldRenderPublicStreamOnlyLayout));
@@ -6970,7 +6991,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         ) : null}
         {!hideOverlayDialogs ? rejectReasonDialog : null}
         {isSplitLayoutEnabled ? terminalStreamDialog : null}
-        {expandedStreamDialog}
       </>
     </RemoteCameraProvider>
   );

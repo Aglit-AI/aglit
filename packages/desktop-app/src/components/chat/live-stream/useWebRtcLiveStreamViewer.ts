@@ -59,9 +59,11 @@ const WEBRTC_HEARTBEAT_POLL_MS = 5_000;
 const WEBRTC_CONNECTED_POLL_FAILURE_BACKOFF_MS = 750;
 const WEBRTC_CONNECTED_POLL_MAX_DELAY_MS = 5_000;
 const WEBRTC_DISCONNECTED_RESTART_GRACE_MS = 10_000;
+const WEBRTC_FOCUSED_DISCONNECTED_RESTART_GRACE_MS = 2_500;
 const WEBRTC_MEDIA_PROGRESS_GRACE_MS = 7_000;
 const WEBRTC_MEDIA_PROGRESS_POLL_MS = 1_500;
 const WEBRTC_MEDIA_STALLED_SAMPLE_LIMIT = 3;
+const WEBRTC_FOCUS_RETRY_COOLDOWN_MS = 5_000;
 const MOBILE_WEBRTC_HANDSHAKE_TIMEOUT_MS = 65_000;
 const MOBILE_WEBRTC_SIGNALING_POLL_MS = 250;
 const sanitizeRemoteAnswerSdp = (sdp: string): string =>
@@ -259,6 +261,8 @@ export const useWebRtcLiveStreamViewer = ({
   const viewerAuthPrimedSessionRef = useRef<string | null>(null);
   const webRtcResolvedAgentIdRef = useRef<string | null>(null);
   const webRtcResolvedChatSessionIdRef = useRef<string | null>(null);
+  const webRtcWasBackgroundedRef = useRef(false);
+  const webRtcLastFocusRetryAtRef = useRef(0);
   const preferStableFrameFallback = false;
   const isTerminalWebRtcHostError = useCallback(
     (payload: { message?: string; code?: string } | null): boolean => {
@@ -831,6 +835,10 @@ export const useWebRtcLiveStreamViewer = ({
       };
 
       const scheduleDisconnectedPeerRestart = (reason: string): void => {
+        const restartGraceMs =
+          typeof document !== 'undefined' && document.visibilityState === 'visible'
+            ? WEBRTC_FOCUSED_DISCONNECTED_RESTART_GRACE_MS
+            : WEBRTC_DISCONNECTED_RESTART_GRACE_MS;
         window.setTimeout(() => {
           if (!isCurrentWebRtcInstance(instanceToken, peer)) {
             return;
@@ -844,9 +852,23 @@ export const useWebRtcLiveStreamViewer = ({
           const stillDisconnected =
             peer.connectionState === 'disconnected' || peer.iceConnectionState === 'disconnected';
           if (stillDisconnected) {
+            console.warn(
+              '[WebRTCLiveStreamWindow] Restarting stale disconnected WebRTC viewer',
+              formatWebRtcDebugPayload({
+                sessionId,
+                streamId,
+                webrtcSessionId,
+                reason,
+                restartGraceMs,
+                documentVisibility:
+                  typeof document !== 'undefined' ? document.visibilityState : 'unknown',
+                iceConnectionState: peer.iceConnectionState,
+                connectionState: peer.connectionState,
+              })
+            );
             restartDisconnectedPeer(reason);
           }
-        }, WEBRTC_DISCONNECTED_RESTART_GRACE_MS);
+        }, restartGraceMs);
       };
 
       const installInputChannelDiagnostics = (
@@ -1048,6 +1070,9 @@ export const useWebRtcLiveStreamViewer = ({
             }
           }
         } else if (peer.connectionState === 'failed' || peer.connectionState === 'closed') {
+          webRtcConnectedRef.current = false;
+          setWebRtcConnected(false);
+        } else if (peer.connectionState === 'disconnected') {
           webRtcConnectedRef.current = false;
           setWebRtcConnected(false);
         }
@@ -1645,6 +1670,97 @@ export const useWebRtcLiveStreamViewer = ({
   }, [stopWebRtcViewer]);
 
   useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    if (!webRtcClientActive || !shouldUseDedicatedWebRtc || !webRtcStateKey) {
+      return;
+    }
+    if (preferStableFrameFallback) {
+      return;
+    }
+
+    const markBackgrounded = () => {
+      webRtcWasBackgroundedRef.current = true;
+    };
+
+    const retryAfterFocus = (reason: string) => {
+      const isVisible =
+        typeof document === 'undefined' || document.visibilityState !== 'hidden';
+      if (!isVisible) {
+        webRtcWasBackgroundedRef.current = true;
+        return;
+      }
+      const shouldRetry =
+        webRtcWasBackgroundedRef.current ||
+        fallbackToFrames ||
+        Boolean(webRtcUnavailableMessage) ||
+        (!webRtcConnectedRef.current && Boolean(webRtcPeerRef.current || webRtcSessionIdRef.current));
+      webRtcWasBackgroundedRef.current = false;
+      if (!shouldRetry) {
+        return;
+      }
+      const now = Date.now();
+      if (now - webRtcLastFocusRetryAtRef.current < WEBRTC_FOCUS_RETRY_COOLDOWN_MS) {
+        return;
+      }
+      webRtcLastFocusRetryAtRef.current = now;
+      recordViewerDebugStep('focus-retry-requested', {
+        reason,
+        hadPeer: Boolean(webRtcPeerRef.current),
+        hadWebRtcSessionId: Boolean(webRtcSessionIdRef.current),
+        fallbackToFrames,
+        unavailable: Boolean(webRtcUnavailableMessage),
+      });
+      stopWebRtcViewer({ reason: 'focus-retry', terminateRemoteSession: true });
+      setWebRtcUnavailableMessage(null);
+      setWebRtcBootstrapping(true);
+      setFallbackToFrames(false);
+      clearWebRtcAttemptForStream(webRtcStateKey);
+      viewerStartAttemptKeyRef.current = null;
+      requestWebRtcRetryForStream(webRtcStateKey);
+      setRestartNonce(version => version + 1);
+    };
+
+    const handleFocus = () => retryAfterFocus('focus');
+    const handlePageShow = () => retryAfterFocus('pageshow');
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        markBackgrounded();
+        return;
+      }
+      retryAfterFocus('visibilitychange');
+    };
+
+    window.addEventListener('blur', markBackgrounded);
+    window.addEventListener('focus', handleFocus);
+    window.addEventListener('pageshow', handlePageShow);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.removeEventListener('blur', markBackgrounded);
+      window.removeEventListener('focus', handleFocus);
+      window.removeEventListener('pageshow', handlePageShow);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [
+    fallbackToFrames,
+    preferStableFrameFallback,
+    recordViewerDebugStep,
+    setFallbackToFrames,
+    setRestartNonce,
+    setWebRtcBootstrapping,
+    setWebRtcUnavailableMessage,
+    shouldUseDedicatedWebRtc,
+    stopWebRtcViewer,
+    webRtcClientActive,
+    webRtcConnectedRef,
+    webRtcPeerRef,
+    webRtcSessionIdRef,
+    webRtcStateKey,
+    webRtcUnavailableMessage,
+  ]);
+
+  useEffect(() => {
     const nextTargetKey = buildWebRtcViewerTargetKey({
       browserInteractionWindowId,
       browserTabId,
@@ -1951,7 +2067,11 @@ export const useWebRtcLiveStreamViewer = ({
       }
       setWebRtcUnavailableMessage(null);
       setWebRtcBootstrapping(true);
+      setFallbackToFrames(false);
+      clearWebRtcAttemptForStream(webRtcStateKey);
+      viewerStartAttemptKeyRef.current = null;
       requestWebRtcRetryForStream(webRtcStateKey);
+      setRestartNonce(version => version + 1);
     }, ACTIVE_RECONNECT_INTERVAL_MS);
 
     return () => {
@@ -1960,8 +2080,10 @@ export const useWebRtcLiveStreamViewer = ({
   }, [
     fallbackToFrames,
     preferStableFrameFallback,
+    setFallbackToFrames,
     setWebRtcBootstrapping,
     setWebRtcUnavailableMessage,
+    setRestartNonce,
     shouldUseDedicatedWebRtc,
     webRtcClientActive,
     webRtcConnectTimeoutRef,
@@ -1985,7 +2107,11 @@ export const useWebRtcLiveStreamViewer = ({
         setWebRtcUnavailableMessage(null);
         setWebRtcBootstrapping(true);
       }
+      setFallbackToFrames(false);
+      clearWebRtcAttemptForStream(webRtcStateKey);
+      viewerStartAttemptKeyRef.current = null;
       requestWebRtcRetryForStream(webRtcStateKey);
+      setRestartNonce(version => version + 1);
       return;
     }
 
@@ -2004,6 +2130,7 @@ export const useWebRtcLiveStreamViewer = ({
   }, [
     fallbackToFrames,
     preferStableFrameFallback,
+    setFallbackToFrames,
     setWebRtcBootstrapping,
     setWebRtcUnavailableMessage,
     setRestartNonce,

@@ -133,12 +133,15 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   const displayEntry = liveEntry ?? previewEntry;
   const displayTerminalEntry = displayEntry && isTerminalStream(displayEntry) ? displayEntry : null;
   const shouldRenderTerminalPreview = Boolean(
-    displayTerminalEntry || (!displayFrameSrc && displayTerminalFramePath)
+    displayTerminalEntry ||
+      (displayEntry?.appId !== WELL_KNOWN_APP_IDS.FILE && !displayFrameSrc && displayTerminalFramePath)
   );
   if (!displayEntry && !displayFrameSrc && !displayTerminalFramePath) return null;
 
   const { appIcon } = displayEntry ?? {};
   const isDesktopPreviewStream = displayEntry ? isDesktopLiveStream(displayEntry) : false;
+  const shouldRenderDesktopPlaceholder =
+    isDesktopPreviewStream && !displayFrameSrc && !shouldRenderTerminalPreview;
   const scale = emphasized ? EMPHASIZED_SCALE : DEFAULT_SCALE;
   const previewWidth = Math.ceil(INNER_WIDTH * scale);
   const previewHeight = Math.ceil(INNER_HEIGHT * scale);
@@ -149,7 +152,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
       }
     : { width: previewWidth, height: previewHeight };
 
-  if (!displayFrameSrc && !shouldRenderTerminalPreview) {
+  if (!displayFrameSrc && !shouldRenderTerminalPreview && !shouldRenderDesktopPlaceholder) {
     return null;
   }
 
@@ -204,6 +207,13 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
             draggable={false}
             className="h-full w-full object-contain"
           />
+        ) : shouldRenderDesktopPlaceholder ? (
+          <div className="flex h-full w-full items-center justify-center bg-slate-950 text-slate-400">
+            <DevicePlatformIcon
+              platform={normalizeDesktopPlatform(displayEntry?.desktopPlatform)}
+              className="h-8 w-8 shrink-0 text-slate-500"
+            />
+          </div>
         ) : null}
       </div>
     </button>
