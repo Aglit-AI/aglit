@@ -57,6 +57,7 @@ type DeviceSection = {
 };
 
 const DEVICE_OFFLINE_AFTER_MS = 5 * 60 * 1000;
+const DEVICE_PREVIEW_REFRESH_MS = 15_000;
 
 const isDefaultScopePlaceholder = (value: string | undefined): boolean => {
   const normalized = value?.trim().toLowerCase() || '';
@@ -82,6 +83,25 @@ const toMeaningfulScopePart = (...values: Array<string | undefined>): string | n
 };
 
 const toPrimaryWorkspaceName = (workspace: AglitWorkspace): string => workspace.label;
+
+const appendDevicePreviewRefreshParam = (src: string, refreshTick: number): string => {
+  if (!src || refreshTick <= 0 || src.startsWith('data:') || src.startsWith('blob:')) {
+    return src;
+  }
+  try {
+    const url = new URL(
+      src,
+      typeof window !== 'undefined' ? window.location.origin : 'http://aglit.local'
+    );
+    url.searchParams.set('devicePreviewTs', String(refreshTick));
+    return /^https?:\/\//i.test(src)
+      ? url.toString()
+      : `${url.pathname}${url.search}${url.hash}`;
+  } catch {
+    const joiner = src.includes('?') ? '&' : '?';
+    return `${src}${joiner}devicePreviewTs=${encodeURIComponent(String(refreshTick))}`;
+  }
+};
 
 const toWorkspaceScopeLine = (workspace: AglitWorkspace): string | null => {
   const scopeParts: string[] = [];
@@ -510,9 +530,25 @@ export function RemoteWorkspaceDeviceSelector({
   const [deviceStepCompleted, setDeviceStepCompleted] = useState(false);
   const [newHireDialogOpen, setNewHireDialogOpen] = useState(false);
   const [failedPreviewSrcs, setFailedPreviewSrcs] = useState<ReadonlySet<string>>(() => new Set());
+  const [previewRefreshTick, setPreviewRefreshTick] = useState(() => Date.now());
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   useEscapeToClose(isOpen, () => setIsOpen(false), 1000);
+
+  useEffect(() => {
+    if (!isOpen) {
+      return;
+    }
+    setPreviewRefreshTick(Date.now());
+    setFailedPreviewSrcs(new Set());
+    const timer = window.setInterval(() => {
+      setPreviewRefreshTick(Date.now());
+      setFailedPreviewSrcs(new Set());
+    }, DEVICE_PREVIEW_REFRESH_MS);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen || typeof document === 'undefined') {
@@ -753,8 +789,15 @@ export function RemoteWorkspaceDeviceSelector({
                     workspace.id === selectedWorkspace?.id &&
                     device.deviceId === selectedDevice?.deviceId;
                   const metaLine = option.description.trim();
-                  const devicePreviewSrc =
+                  const rawDevicePreviewSrc =
                     devicePreviewSrcs?.[device.deviceId] || device.lastDesktopFrameUrl;
+                  const devicePreviewSrc =
+                    typeof rawDevicePreviewSrc === 'string' && rawDevicePreviewSrc.trim().length > 0
+                      ? appendDevicePreviewRefreshParam(
+                          rawDevicePreviewSrc.trim(),
+                          previewRefreshTick
+                        )
+                      : null;
                   const visibleDevicePreviewSrc =
                     typeof devicePreviewSrc === 'string' &&
                     devicePreviewSrc.trim().length > 0 &&

@@ -58,8 +58,8 @@ const WEBRTC_SIGNALING_POLL_MS = 80;
 const WEBRTC_HEARTBEAT_POLL_MS = 5_000;
 const WEBRTC_CONNECTED_POLL_FAILURE_BACKOFF_MS = 750;
 const WEBRTC_CONNECTED_POLL_MAX_DELAY_MS = 5_000;
-const WEBRTC_DISCONNECTED_RESTART_GRACE_MS = 10_000;
-const WEBRTC_FOCUSED_DISCONNECTED_RESTART_GRACE_MS = 2_500;
+const WEBRTC_DISCONNECTED_RESTART_GRACE_MS = 25_000;
+const WEBRTC_FOCUSED_DISCONNECTED_RESTART_GRACE_MS = 20_000;
 const WEBRTC_MEDIA_PROGRESS_GRACE_MS = 7_000;
 const WEBRTC_MEDIA_PROGRESS_POLL_MS = 1_500;
 const WEBRTC_MEDIA_STALLED_SAMPLE_LIMIT = 3;
@@ -263,6 +263,7 @@ export const useWebRtcLiveStreamViewer = ({
   const webRtcResolvedChatSessionIdRef = useRef<string | null>(null);
   const webRtcWasBackgroundedRef = useRef(false);
   const webRtcLastFocusRetryAtRef = useRef(0);
+  const webRtcDisconnectedRestartTimerRef = useRef<number | null>(null);
   const preferStableFrameFallback = false;
   const isTerminalWebRtcHostError = useCallback(
     (payload: { message?: string; code?: string } | null): boolean => {
@@ -360,6 +361,10 @@ export const useWebRtcLiveStreamViewer = ({
         window.clearTimeout(webRtcStartTimerRef.current);
         webRtcStartTimerRef.current = null;
       }
+      if (webRtcDisconnectedRestartTimerRef.current != null) {
+        window.clearTimeout(webRtcDisconnectedRestartTimerRef.current);
+        webRtcDisconnectedRestartTimerRef.current = null;
+      }
       try {
         webRtcInputReliableChannelRef.current?.close();
       } catch {
@@ -426,6 +431,7 @@ export const useWebRtcLiveStreamViewer = ({
       webRtcSessionIdRef,
       webRtcSinceRef,
       webRtcStartingRef,
+      webRtcDisconnectedRestartTimerRef,
       sessionId,
       agentId,
       recordViewerDebugStep,
@@ -835,11 +841,15 @@ export const useWebRtcLiveStreamViewer = ({
       };
 
       const scheduleDisconnectedPeerRestart = (reason: string): void => {
+        if (webRtcDisconnectedRestartTimerRef.current != null) {
+          return;
+        }
         const restartGraceMs =
           typeof document !== 'undefined' && document.visibilityState === 'visible'
             ? WEBRTC_FOCUSED_DISCONNECTED_RESTART_GRACE_MS
             : WEBRTC_DISCONNECTED_RESTART_GRACE_MS;
-        window.setTimeout(() => {
+        webRtcDisconnectedRestartTimerRef.current = window.setTimeout(() => {
+          webRtcDisconnectedRestartTimerRef.current = null;
           if (!isCurrentWebRtcInstance(instanceToken, peer)) {
             return;
           }
@@ -1004,6 +1014,10 @@ export const useWebRtcLiveStreamViewer = ({
           (peer.iceConnectionState === 'connected' || peer.iceConnectionState === 'completed') &&
           hasEstablishedRemoteVideo()
         ) {
+          if (webRtcDisconnectedRestartTimerRef.current != null) {
+            window.clearTimeout(webRtcDisconnectedRestartTimerRef.current);
+            webRtcDisconnectedRestartTimerRef.current = null;
+          }
           markMediaConnectionReady();
           if (hasOpenInputChannel()) {
             markInteractiveConnectionReady();
@@ -1014,8 +1028,6 @@ export const useWebRtcLiveStreamViewer = ({
           setWebRtcConnected(false);
           restartDisconnectedPeer(`ice connection ${peer.iceConnectionState}`);
         } else if (peer.iceConnectionState === 'disconnected') {
-          webRtcConnectedRef.current = false;
-          setWebRtcConnected(false);
           scheduleDisconnectedPeerRestart('ice connection disconnected');
         }
         console.log('[WebRTCLiveStreamWindow] ICE connection state changed', {
@@ -1063,6 +1075,10 @@ export const useWebRtcLiveStreamViewer = ({
           return;
         }
         if (peer.connectionState === 'connected') {
+          if (webRtcDisconnectedRestartTimerRef.current != null) {
+            window.clearTimeout(webRtcDisconnectedRestartTimerRef.current);
+            webRtcDisconnectedRestartTimerRef.current = null;
+          }
           if (hasEstablishedRemoteVideo()) {
             markMediaConnectionReady();
             if (hasOpenInputChannel()) {
@@ -1073,8 +1089,7 @@ export const useWebRtcLiveStreamViewer = ({
           webRtcConnectedRef.current = false;
           setWebRtcConnected(false);
         } else if (peer.connectionState === 'disconnected') {
-          webRtcConnectedRef.current = false;
-          setWebRtcConnected(false);
+          scheduleDisconnectedPeerRestart('peer connection disconnected');
         }
         console.log('[WebRTCLiveStreamWindow] Peer connection state changed', {
           sessionId,
@@ -1101,8 +1116,6 @@ export const useWebRtcLiveStreamViewer = ({
           }
           stopWebRtcViewer({ reason: 'peer-connection-failed' });
           void startFrameFallbackForCurrentStream();
-        } else if (peer.connectionState === 'disconnected') {
-          scheduleDisconnectedPeerRestart('peer connection disconnected');
         }
       };
 
@@ -1526,6 +1539,28 @@ export const useWebRtcLiveStreamViewer = ({
             peer.connectionState === 'connected' ||
             peer.iceConnectionState === 'connected' ||
             peer.iceConnectionState === 'completed';
+          if (connectionEstablished && !staleSessionFailure && !hardFailure) {
+            const retryDelayMs = Math.min(
+              WEBRTC_CONNECTED_POLL_MAX_DELAY_MS,
+              WEBRTC_HEARTBEAT_POLL_MS +
+                WEBRTC_CONNECTED_POLL_FAILURE_BACKOFF_MS * consecutivePollFailures
+            );
+            nextPollDelayMs = retryDelayMs;
+            console.warn(
+              '[WebRTCLiveStreamWindow] WebRTC signaling poll failed after connection; keeping peer alive and retrying:',
+              {
+                error: getWebRtcErrorMessage(error) || error,
+                sessionId,
+                streamId,
+                webrtcSessionId: webRtcSessionIdRef.current,
+                consecutivePollFailures,
+                retryDelayMs,
+                connectionState: peer.connectionState,
+                iceConnectionState: peer.iceConnectionState,
+              }
+            );
+            return;
+          }
           if (staleSessionFailure || hardFailure || exceededFailureLimit) {
             shouldScheduleNextPoll = false;
             webRtcStartingRef.current = false;
@@ -1554,28 +1589,6 @@ export const useWebRtcLiveStreamViewer = ({
             });
             stopWebRtcViewer({ reason: 'poll-failure' });
             void startFrameFallbackForCurrentStream();
-            return;
-          }
-          if (connectionEstablished) {
-            const retryDelayMs = Math.min(
-              WEBRTC_CONNECTED_POLL_MAX_DELAY_MS,
-              WEBRTC_HEARTBEAT_POLL_MS +
-                WEBRTC_CONNECTED_POLL_FAILURE_BACKOFF_MS * consecutivePollFailures
-            );
-            nextPollDelayMs = retryDelayMs;
-            console.warn(
-              '[WebRTCLiveStreamWindow] WebRTC signaling poll failed after connection; keeping peer alive and retrying:',
-              {
-                error: getWebRtcErrorMessage(error) || error,
-                sessionId,
-                streamId,
-                webrtcSessionId: webRtcSessionIdRef.current,
-                consecutivePollFailures,
-                retryDelayMs,
-                connectionState: peer.connectionState,
-                iceConnectionState: peer.iceConnectionState,
-              }
-            );
             return;
           }
           console.warn('[WebRTCLiveStreamWindow] WebRTC event polling failed:', error);
@@ -1712,7 +1725,7 @@ export const useWebRtcLiveStreamViewer = ({
         fallbackToFrames,
         unavailable: Boolean(webRtcUnavailableMessage),
       });
-      stopWebRtcViewer({ reason: 'focus-retry', terminateRemoteSession: true });
+      stopWebRtcViewer({ reason: 'focus-retry', terminateRemoteSession: false });
       setWebRtcUnavailableMessage(null);
       setWebRtcBootstrapping(true);
       setFallbackToFrames(false);

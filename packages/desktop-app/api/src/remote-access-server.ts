@@ -53,6 +53,7 @@ import { ChatHistoryService } from './services/chat/chat-history-service';
 import { getDrainBlockingProviderInvocations } from './services/chat/chat-orchestrator-service';
 import { ComputerMetricsService } from './services/core/computer-metrics-service';
 import { FileStorageManager } from './services/core/file-storage-manager';
+import { WindowRecordingService } from './services/core/window/window-recording-service';
 import { resolveAglitReferenceAccessByReferenceId } from './services/package/aglit-reference-api-key-service';
 import { resolveManagedWorkspacePrimaryAgentId } from './services/workspace/workspace-service';
 import {
@@ -82,6 +83,14 @@ const REMOTE_ACCESS_API_PREFIX = '/remote-access/api';
 const REMOTE_ACCESS_SHELL_PREFIX = '/remote-access';
 const LOOPBACK_SESSION_ASSETS_PROXY_PREFIX = '/session-assets-proxy';
 const LOOPBACK_HOST_WEBRTC_PROXY_PREFIX = '/remote-desktop-host';
+const DEVICE_LATEST_FRAME_AGENT_ID = ROOT_AGENT_ID;
+const DEVICE_LATEST_FRAME_SESSION_ID = 'device-latest-frame';
+const DEVICE_LATEST_FRAME_SEGMENTS = [
+  DEVICE_LATEST_FRAME_AGENT_ID,
+  DEVICE_LATEST_FRAME_SESSION_ID,
+  'desktop',
+  'latest.png',
+] as const;
 
 type RemoteAccessResourceHealth = {
   capturedAt: string;
@@ -3061,6 +3070,57 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       }
 
       const segments = normalizedPath.split('/').filter(Boolean);
+      const isDeviceLatestFrameRequest =
+        req.method === 'GET' &&
+        DEVICE_LATEST_FRAME_SEGMENTS.every((segment, index) => segments[index] === segment) &&
+        segments.length === DEVICE_LATEST_FRAME_SEGMENTS.length;
+
+      if (isDeviceLatestFrameRequest) {
+        try {
+          const windowRecordingService =
+            container.resolve<WindowRecordingService>(WindowRecordingService);
+          const buffer = await windowRecordingService.captureDisplayScreenshotBuffer(1, {
+            format: 'jpeg',
+            quality: 82,
+            width: 360,
+            height: 225,
+            sessionId: DEVICE_LATEST_FRAME_SESSION_ID,
+          });
+          res.setHeader('Cache-Control', 'no-store, max-age=0');
+          res.setHeader('Content-Type', 'image/jpeg');
+          res.setHeader('X-Aglit-Device-Latest-Frame', 'live-capture');
+          return res.status(200).end(buffer);
+        } catch (error) {
+          console.warn('[RemoteAccess] Failed to capture latest device thumbnail:', {
+            error: error instanceof Error ? error.message : String(error),
+          });
+
+          const queryParams = new URLSearchParams();
+          for (const [key, value] of Object.entries(req.query || {})) {
+            if (Array.isArray(value)) {
+              value.forEach(entry => queryParams.append(key, String(entry)));
+            } else if (value !== undefined && value !== null) {
+              queryParams.append(key, String(value));
+            }
+          }
+          const targetUrl = buildLocalSessionAssetsTargetUrl(req, normalizedPath, queryParams);
+          const response = await fetch(targetUrl, {
+            method: req.method,
+            headers: buildSessionAssetProxyHeaders(req),
+          });
+          if (response.ok || response.status === 304) {
+            const buffer = Buffer.from(await response.arrayBuffer());
+            res.status(response.status);
+            response.headers.forEach((value, key) => {
+              res.setHeader(key, value);
+            });
+            res.setHeader('Cache-Control', 'no-store, max-age=0');
+            res.setHeader('X-Aglit-Device-Latest-Frame', 'persisted-fallback');
+            return res.end(buffer);
+          }
+        }
+      }
+
       if (!agentId || segments.length < 2 || segments[0] !== agentId) {
         return res.status(403).json({
           error: 'Forbidden',
