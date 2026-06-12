@@ -6024,6 +6024,7 @@ function toManagedRolloutHosts(entry) {
 function toManagedRolloutHostsFromFlatDevice(entry) {
   const platform = entry.platform;
   const dns = normalizeOptionalString(entry.dns);
+  const rolloutHostDns = normalizeOptionalString(entry.rolloutHostDns) || dns;
   const vmName = normalizeOptionalString(entry.vmName);
   if (
     !['mac', 'win', 'linux'].includes(platform) ||
@@ -6040,12 +6041,12 @@ function toManagedRolloutHostsFromFlatDevice(entry) {
 
   return [
     {
-      hostId: dns,
+      hostId: rolloutHostDns,
       deviceName,
       tags: normalizeTags(entry.tags),
       platform,
-      endpoint: dns,
-      user: 'aglit',
+      endpoint: rolloutHostDns,
+      user: platform === 'mac' && rolloutHostDns.startsWith('allens-') ? 'allen' : 'aglit',
       devices: [
         {
           deviceId,

@@ -266,7 +266,18 @@ function collectExpectedGroups() {
 
   for (const device of devices) {
     for (const workspace of device.workspaces || []) {
-      const manifest = manifests.get(workspace.workspaceId);
+      const manifest =
+        manifests.get(workspace.workspaceId) ||
+        (workspace.primaryAssistantName
+          ? {
+              workspaceId: workspace.workspaceId,
+              slug: workspace.slug,
+              companyId: workspace.companyId,
+              companyName: workspace.companyName,
+              primaryAssistantName: workspace.primaryAssistantName,
+              source: path.relative(REPO_ROOT, MANAGED_DEVICE_REGISTRY_PATH),
+            }
+          : null);
       if (!manifest) {
         skippedWorkspaces.push({
           deviceId: device.deviceId,
@@ -277,7 +288,7 @@ function collectExpectedGroups() {
         });
         continue;
       }
-      if (manifest.companyId === 'aglit.ai') {
+      if (manifest.companyId === 'aglit.ai' && manifest.primaryAssistantName === 'Lucas') {
         skippedWorkspaces.push({
           deviceId: device.deviceId,
           deviceName: device.deviceName,

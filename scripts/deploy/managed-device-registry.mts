@@ -28,6 +28,7 @@ type ManagedRegistryDevice = {
   deviceId?: string;
   deviceName: string;
   dns: string;
+  rolloutHostDns?: string;
   tags?: string[];
   platform: Platform;
   rolloutEnabled?: boolean;
@@ -64,8 +65,13 @@ const normalizeWorkspaceIds = (device: ManagedRegistryDevice): string[] =>
 const normalizeManagedRequireTwoFactor = (device: ManagedRegistryDevice): boolean =>
   device.remoteAccess?.requireTwoFactor === true;
 
+const resolveRolloutHostDns = (device: ManagedRegistryDevice): string =>
+  normalizeString(device.rolloutHostDns) || device.dns;
+
 const resolveHostUser = (device: ManagedRegistryDevice): string =>
-  device.platform === 'mac' && device.dns.startsWith('allens-') ? 'allen' : DEFAULT_HOST_USER;
+  device.platform === 'mac' && resolveRolloutHostDns(device).startsWith('allens-')
+    ? 'allen'
+    : DEFAULT_HOST_USER;
 
 const normalizeDevice = (value: unknown): ManagedRegistryDevice | null => {
   if (!value || typeof value !== 'object') {
@@ -78,6 +84,7 @@ const normalizeDevice = (value: unknown): ManagedRegistryDevice | null => {
       : null;
   const deviceName = normalizeString(record.deviceName);
   const dns = normalizeString(record.dns);
+  const rolloutHostDns = normalizeString(record.rolloutHostDns);
   const rolloutEnabled = record.rolloutEnabled === true;
   const vmName = normalizeString(record.vmName);
 
@@ -89,6 +96,7 @@ const normalizeDevice = (value: unknown): ManagedRegistryDevice | null => {
     deviceId: normalizeString(record.deviceId) || undefined,
     deviceName,
     dns,
+    rolloutHostDns: rolloutHostDns || undefined,
     tags: Array.isArray(record.tags) ? record.tags.map(normalizeString).filter(Boolean) : [],
     platform,
     rolloutEnabled,
@@ -212,7 +220,7 @@ const findRolloutDevice = (
       if (normalizedDeviceId) {
         return device.deviceId === normalizedDeviceId;
       }
-      return device.dns === normalizedHostId;
+      return resolveRolloutHostDns(device) === normalizedHostId;
     }) ?? null
   );
 };
@@ -254,10 +262,10 @@ if (command === 'resolve-windows') {
   }
   process.stdout.write(
     JSON.stringify({
-      sshHost: `${resolveHostUser(device)}@${device.dns}`,
+      sshHost: `${resolveHostUser(device)}@${resolveRolloutHostDns(device)}`,
       hostUser: resolveHostUser(device),
-      hostId: device.dns,
-      hostName: device.dns,
+      hostId: resolveRolloutHostDns(device),
+      hostName: resolveRolloutHostDns(device),
       vmName: device.vmName,
       managedDeviceId: device.deviceId ?? '',
       managedDeviceName: device.deviceName,
@@ -281,7 +289,7 @@ if (command === 'resolve-windows') {
         device.platform === 'mac' &&
         device.rolloutEnabled === true &&
         device.vmName &&
-        device.dns === selectedDevice.dns
+        resolveRolloutHostDns(device) === resolveRolloutHostDns(selectedDevice)
     )
     .map(device => {
       const privateKeyBase64 = loadPrivateKeyBase64(device);
@@ -310,9 +318,9 @@ if (command === 'resolve-windows') {
     });
   process.stdout.write(
     JSON.stringify({
-      sshHost: `${resolveHostUser(selectedDevice)}@${selectedDevice.dns}`,
-      hostId: selectedDevice.dns,
-      hostName: selectedDevice.dns,
+      sshHost: `${resolveHostUser(selectedDevice)}@${resolveRolloutHostDns(selectedDevice)}`,
+      hostId: resolveRolloutHostDns(selectedDevice),
+      hostName: resolveRolloutHostDns(selectedDevice),
       guestTargets,
     })
   );
@@ -330,10 +338,10 @@ if (command === 'resolve-windows') {
   }
   process.stdout.write(
     JSON.stringify({
-      sshHost: `${resolveHostUser(device)}@${device.dns}`,
+      sshHost: `${resolveHostUser(device)}@${resolveRolloutHostDns(device)}`,
       hostUser: resolveHostUser(device),
-      hostId: device.dns,
-      hostName: device.dns,
+      hostId: resolveRolloutHostDns(device),
+      hostName: resolveRolloutHostDns(device),
       vmName: device.vmName,
       managedDeviceId: device.deviceId ?? '',
       managedDeviceName: device.deviceName,

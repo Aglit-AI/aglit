@@ -35,7 +35,7 @@ Options:
 
 Examples:
   scripts/deploy/deploy-remote-mac-app.sh \
-    --host-id lucas.tailnet.ts.net
+    --host-id agle.tailnet.ts.net
 
   scripts/deploy/deploy-remote-mac-app.sh \
     --device-id 6ff440cb793a8849
