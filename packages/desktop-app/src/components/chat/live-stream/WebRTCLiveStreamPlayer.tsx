@@ -409,10 +409,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   }, [webRtcRemoteStream, stream.sessionId, stream.streamId]);
 
   useEffect(() => {
-    setFallbackFrameRefreshTick(0);
-  }, [stream.sessionId, stream.streamId]);
-
-  useEffect(() => {
     if (!webRtcRemoteStream) {
       return;
     }
