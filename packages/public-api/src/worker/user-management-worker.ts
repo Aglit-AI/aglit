@@ -44,6 +44,7 @@ import {
 import { BUILTIN_COMPANY_ALLOWLIST } from './builtin-company-allowlist';
 import managedDeviceRegistryRaw from './managed-device-registry.json';
 import { normalizeManagedDeviceRegistry as normalizeManagedDeviceRegistryEntries } from './managed-device-registry-types';
+import { buildManagedDeviceAgentEmailBoxes } from './managed-device-email-boxes';
 import { verifyModelProxyAuthToken } from './model-proxy-auth-token';
 import {
   buildRouteMatcher,
@@ -388,6 +389,11 @@ const deleteDemoSubdomainRegistrationByHash = async (
 const normalizeRemoteDeviceId = (deviceId: string): string => {
   return deviceId.trim();
 };
+
+const buildLatestDesktopFrameUrl = (deviceId: string): string =>
+  `/devices/${encodeURIComponent(
+    deviceId
+  )}/remote-access/api/session-assets/root-agent/device-latest-frame/desktop/latest.png`;
 
 const syncDemoSubdomainRegistration = async (
   env: Env,
@@ -1869,10 +1875,13 @@ const listManagedRegistryDevicesForUser = (
       return [];
     }
 
+    const agentEmailBoxes = buildManagedDeviceAgentEmailBoxes(device);
+
     return [
       {
         deviceId,
         deviceName: device.deviceName,
+        ...(agentEmailBoxes ? { agentEmailBoxes } : {}),
         ...(device.platform ? { platform: device.platform } : {}),
         ...(device.remoteAccess?.scopeType ? { scopeType: device.remoteAccess.scopeType } : {}),
         ...(device.remoteAccess?.scopeId ? { scopeId: device.remoteAccess.scopeId } : {}),
@@ -6330,6 +6339,8 @@ app.get('/me/devices', requireAuth, async c => {
         registeredAt?: string;
         lastUpdated?: string;
         lastSeen?: string;
+        lastDesktopFrameUrl?: string;
+        lastDesktopFrameUpdatedAt?: string;
         isHealthy?: boolean;
         managedWorkspaces?: unknown[];
       }
@@ -6349,6 +6360,8 @@ app.get('/me/devices', requireAuth, async c => {
         registeredAt: device.registeredAt,
         lastUpdated: device.lastUpdated,
         lastSeen: device.lastSeen,
+        lastDesktopFrameUrl: buildLatestDesktopFrameUrl(device.deviceId),
+        lastDesktopFrameUpdatedAt: device.lastSeen ?? device.lastUpdated,
       });
     }
 
@@ -6378,6 +6391,8 @@ app.get('/me/devices', requireAuth, async c => {
         registeredAt: device.registeredAt,
         lastUpdated: device.lastUpdated,
         lastSeen: device.lastSeen,
+        lastDesktopFrameUrl: buildLatestDesktopFrameUrl(device.deviceId),
+        lastDesktopFrameUpdatedAt: device.lastSeen ?? device.lastUpdated,
       });
     }
 
@@ -6399,6 +6414,8 @@ app.get('/me/devices', requireAuth, async c => {
           tags: Array.from(new Set([...(existing.tags ?? []), ...(device.tags ?? [])])),
           lastUpdated: existing.lastUpdated,
           lastSeen: existing.lastSeen,
+          lastDesktopFrameUrl: buildLatestDesktopFrameUrl(device.deviceId),
+          lastDesktopFrameUpdatedAt: existing.lastSeen ?? existing.lastUpdated,
         });
         continue;
       }
@@ -6431,6 +6448,8 @@ app.get('/me/devices', requireAuth, async c => {
         registeredAt: d.registeredAt,
         lastUpdated: d.lastUpdated,
         lastSeen: d.lastSeen,
+        lastDesktopFrameUrl: d.lastDesktopFrameUrl ?? buildLatestDesktopFrameUrl(d.deviceId),
+        lastDesktopFrameUpdatedAt: d.lastDesktopFrameUpdatedAt ?? d.lastSeen ?? d.lastUpdated,
         isHealthy: d.isHealthy,
         managedWorkspaces: d.managedWorkspaces,
       })),

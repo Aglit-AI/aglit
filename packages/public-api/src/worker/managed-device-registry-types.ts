@@ -54,6 +54,7 @@ export type ManagedDeviceRegistryEntry = {
   deviceId?: string;
   deviceName: string;
   dns?: string;
+  rolloutHostDns?: string;
   tags?: string[];
   platform: ManagedRegistryPlatform;
   specs?: ManagedRegistryDeviceSpecs;
@@ -91,6 +92,7 @@ const normalizeFlatDevice = (value: unknown): ManagedDeviceRegistryEntry | null 
     deviceId: normalizeOptionalString(record.deviceId) || undefined,
     deviceName,
     dns: normalizeOptionalString(record.dns) || undefined,
+    rolloutHostDns: normalizeOptionalString(record.rolloutHostDns) || undefined,
     tags: normalizeStringArray(record.tags),
     platform,
     ...(record.specs && typeof record.specs === 'object'

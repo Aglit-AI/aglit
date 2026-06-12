@@ -49,6 +49,11 @@ if (!(globalThis as any)[recordingRegistryKey]) {
   (globalThis as any)[recordingRegistryKey] = sharedRecordingRegistry;
 }
 
+const DEVICE_LATEST_FRAME_AGENT_ID = 'root-agent';
+const DEVICE_LATEST_FRAME_SESSION_ID = 'device-latest-frame';
+const DEVICE_LATEST_FRAME_RELATIVE_PATH = ['desktop', 'latest.png'];
+const DEVICE_LATEST_FRAME_METADATA_RELATIVE_PATH = ['desktop', 'latest.json'];
+
 type PersistedRecordingState = {
   sessionId: string;
   agentId?: string;
@@ -819,6 +824,60 @@ export class DesktopService {
     return undefined;
   }
 
+  private async persistLatestDeviceDesktopFrame(params: {
+    hostPath: string;
+    sourceAgentId: string;
+    sourceSessionId: string;
+    sourceStreamId: string;
+    sourceFramePath: string;
+    timestamp: number;
+  }): Promise<void> {
+    try {
+      const latestFramePath = this.storageManager.getFullFilePath(
+        [
+          'agents',
+          DEVICE_LATEST_FRAME_AGENT_ID,
+          'sessions',
+          DEVICE_LATEST_FRAME_SESSION_ID,
+          ...DEVICE_LATEST_FRAME_RELATIVE_PATH,
+        ],
+        { ensureParent: true }
+      );
+      const latestMetadataPath = this.storageManager.getFullFilePath(
+        [
+          'agents',
+          DEVICE_LATEST_FRAME_AGENT_ID,
+          'sessions',
+          DEVICE_LATEST_FRAME_SESSION_ID,
+          ...DEVICE_LATEST_FRAME_METADATA_RELATIVE_PATH,
+        ],
+        { ensureParent: true }
+      );
+      await fs.promises.copyFile(params.hostPath, latestFramePath);
+      await fs.promises.writeFile(
+        latestMetadataPath,
+        JSON.stringify(
+          {
+            updatedAt: new Date(params.timestamp).toISOString(),
+            sourceAgentId: params.sourceAgentId,
+            sourceSessionId: params.sourceSessionId,
+            sourceStreamId: params.sourceStreamId,
+            sourceFramePath: params.sourceFramePath,
+            latestFramePath: `/session-assets/${encodeURIComponent(
+              DEVICE_LATEST_FRAME_AGENT_ID
+            )}/${encodeURIComponent(DEVICE_LATEST_FRAME_SESSION_ID)}/${DEVICE_LATEST_FRAME_RELATIVE_PATH.map(
+              segment => encodeURIComponent(segment)
+            ).join('/')}`,
+          },
+          null,
+          2
+        )
+      );
+    } catch (error) {
+      console.warn('⚠️ [DesktopService] Failed to persist latest device desktop frame:', error);
+    }
+  }
+
   public async ensureDesktopStreamStarted(params: {
     agentId: string;
     sessionId: string;
@@ -1254,6 +1313,17 @@ export class DesktopService {
         frames: [frameEntry],
       },
     });
+
+    if (streamType === 'desktop') {
+      void this.persistLatestDeviceDesktopFrame({
+        hostPath,
+        sourceAgentId: agentId,
+        sourceSessionId: sessionId,
+        sourceStreamId: streamId,
+        sourceFramePath: framePath,
+        timestamp,
+      });
+    }
   }
 
   async stopDesktopStream(

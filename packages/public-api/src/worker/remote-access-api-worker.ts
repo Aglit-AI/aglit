@@ -36,6 +36,8 @@ import {
   normalizeManagedDeviceRegistry as normalizeManagedDeviceRegistryEntries,
   type ManagedDeviceRegistryEntry,
 } from './managed-device-registry-types';
+import { buildManagedDeviceAgentEmailBoxes } from './managed-device-email-boxes';
+import type { AgentEmailBox } from './remote-access-device-types';
 import { createModelProxyAuthToken } from './model-proxy-auth-token';
 import { createHash, createPrivateKey, createPublicKey } from 'node:crypto';
 
@@ -49,6 +51,7 @@ const WORKSPACE_COLOR_THEMES_ENABLED = false;
 type DeviceRegistration = {
   deviceId: string;
   deviceName: string;
+  agentEmailBoxes?: AgentEmailBox[];
   platform?: 'mac' | 'win' | 'linux';
   managedByRegistry?: boolean;
   specs?: {
@@ -70,6 +73,19 @@ type DeviceRegistration = {
   registeredAt: string;
   lastUpdated: string;
   lastSeen?: string;
+  managedWorkspaces?: ScopedRemoteDeviceRecord['managedWorkspaces'];
+};
+
+type PublicRemoteBootstrapDevice = {
+  deviceId: string;
+  deviceName: string;
+  isHealthy: boolean;
+  agentEmailBoxes?: AgentEmailBox[];
+  platform?: 'mac' | 'win' | 'linux';
+  specs?: DeviceRegistration['specs'];
+  lastSeen?: string;
+  lastDesktopFrameUrl: string;
+  lastDesktopFrameUpdatedAt?: string;
   managedWorkspaces?: ScopedRemoteDeviceRecord['managedWorkspaces'];
 };
 
@@ -606,7 +622,9 @@ const resolveManagedRegistryDeviceMetadata = (
   managedByRegistry: boolean | null | undefined
 ):
   | (Pick<DeviceRegistration, 'deviceName'> &
-      Partial<Pick<DeviceRegistration, 'platform' | 'specs' | 'managedWorkspaces'>>)
+      Partial<
+        Pick<DeviceRegistration, 'agentEmailBoxes' | 'platform' | 'specs' | 'managedWorkspaces'>
+      >)
   | null => {
   const normalizedDeviceId = typeof deviceId === 'string' ? deviceId.trim() : '';
   if (!normalizedDeviceId) {
@@ -623,8 +641,10 @@ const resolveManagedRegistryDeviceMetadata = (
   if (!deviceName) {
     return null;
   }
+  const agentEmailBoxes = entry ? buildManagedDeviceAgentEmailBoxes(entry) : undefined;
   return {
     deviceName,
+    ...(agentEmailBoxes ? { agentEmailBoxes } : {}),
     ...(entry?.platform ? { platform: entry.platform } : {}),
     ...(entry?.specs ? { specs: entry.specs } : {}),
     ...(entry?.workspaces?.length
@@ -694,10 +714,12 @@ const loadManagedRegistryDeviceForViewer = (
         workspace.remoteAccessAllowedEmailPatterns
       ),
     })) ?? [];
+  const agentEmailBoxes = buildManagedDeviceAgentEmailBoxes(entry);
 
   return {
     deviceId: normalizedDeviceId,
     deviceName: entry.deviceName.trim(),
+    ...(agentEmailBoxes ? { agentEmailBoxes } : {}),
     ...(entry.platform ? { platform: entry.platform } : {}),
     enabled: true,
     managedByRegistry: true,
@@ -2782,6 +2804,11 @@ const extractChallengeIdFromAuthPayload = (payload: unknown): string | null => {
   return null;
 };
 
+const buildLatestDesktopFrameUrl = (deviceId: string): string =>
+  `/devices/${encodeURIComponent(
+    deviceId
+  )}/remote-access/api/session-assets/root-agent/device-latest-frame/desktop/latest.png`;
+
 const attachDeviceInfoToAuthPayload = (
   payload: Record<string, unknown>,
   device?: DeviceRegistration | null
@@ -2830,7 +2857,7 @@ const attachAvailableDevicesToAuthPayload = (
   const now = Date.now();
   const normalizedDevices = Array.isArray(devices)
     ? devices
-        .map(device => {
+        .map((device): PublicRemoteBootstrapDevice | null => {
           const deviceId = typeof device.deviceId === 'string' ? device.deviceId.trim() : '';
           const deviceName = typeof device.deviceName === 'string' ? device.deviceName.trim() : '';
           if (!deviceId || !deviceName) {
@@ -2848,35 +2875,20 @@ const attachAvailableDevicesToAuthPayload = (
             deviceId,
             deviceName,
             isHealthy: isRemoteDeviceHealthy(device, now),
+            ...(Array.isArray(device.agentEmailBoxes) && device.agentEmailBoxes.length > 0
+              ? { agentEmailBoxes: device.agentEmailBoxes }
+              : {}),
             ...(device.platform ? { platform: device.platform } : {}),
             ...(device.specs ? { specs: device.specs } : {}),
             ...(lastSeen ? { lastSeen } : {}),
+            lastDesktopFrameUrl: buildLatestDesktopFrameUrl(deviceId),
+            ...(lastSeen ? { lastDesktopFrameUpdatedAt: lastSeen } : {}),
             ...(Array.isArray(device.managedWorkspaces) && device.managedWorkspaces.length > 0
               ? { managedWorkspaces: device.managedWorkspaces }
               : {}),
           };
         })
-        .filter(
-          (
-            device
-          ): device is {
-            deviceId: string;
-            deviceName: string;
-            isHealthy: boolean;
-            platform?: 'mac' | 'win' | 'linux';
-            specs?: {
-              architecture?: string;
-              osVersion?: string;
-              cpuModel?: string;
-              cpuCores?: number;
-              memoryGb?: number;
-              storageGb?: number;
-              battery?: DeviceSpecs['battery'];
-            };
-            lastSeen?: string;
-            managedWorkspaces?: ScopedRemoteDeviceRecord['managedWorkspaces'];
-          } => device !== null
-        )
+        .filter((device): device is PublicRemoteBootstrapDevice => device !== null)
         .sort((left, right) => {
           if (left.isHealthy !== right.isHealthy) {
             return left.isHealthy ? -1 : 1;
@@ -2905,23 +2917,7 @@ const buildPublicRemoteBootstrapPayload = (options: {
     options.devices ?? null
   );
   const rawAvailableDevices = Array.isArray(payload.availableDevices)
-    ? (payload.availableDevices as Array<{
-        deviceId: string;
-        deviceName: string;
-        isHealthy: boolean;
-        platform?: 'mac' | 'win' | 'linux';
-        specs?: {
-          architecture?: string;
-          osVersion?: string;
-          cpuModel?: string;
-          cpuCores?: number;
-          memoryGb?: number;
-          storageGb?: number;
-          battery?: DeviceSpecs['battery'];
-        };
-        lastSeen?: string;
-        managedWorkspaces?: ScopedRemoteDeviceRecord['managedWorkspaces'];
-      }>)
+    ? (payload.availableDevices as PublicRemoteBootstrapDevice[])
     : [];
   const availableDevices = Array.from(
     rawAvailableDevices

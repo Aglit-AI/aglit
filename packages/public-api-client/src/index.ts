@@ -66,6 +66,13 @@ export type RemoteDesktopDevice = {
   registeredAt?: string;
   lastUpdated?: string;
   lastSeen?: string;
+  lastDesktopFrameUrl?: string;
+  lastDesktopFrameUpdatedAt?: string;
+  agentEmailBoxes?: Array<{
+    agentId?: string;
+    actualEmail?: string;
+    emailAlias?: string;
+  }>;
   platform?: 'mac' | 'win' | 'linux';
   specs?: Record<string, unknown>;
   managedWorkspaces?: PublicApiManagedWorkspace[];

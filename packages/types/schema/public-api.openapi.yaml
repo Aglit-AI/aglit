@@ -1611,6 +1611,10 @@ components:
           type: string
         lastSeen:
           type: string
+        lastDesktopFrameUrl:
+          type: string
+        lastDesktopFrameUpdatedAt:
+          type: string
         agentEmailBoxes:
           type: array
           items:
