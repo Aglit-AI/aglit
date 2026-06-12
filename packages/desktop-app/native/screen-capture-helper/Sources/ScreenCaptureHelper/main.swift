@@ -35,6 +35,13 @@ private func sckLogSlow(_ label: String, start: CFAbsoluteTime, thresholdMs: Dou
     }
 }
 
+private func ensureInputTrusted() throws {
+    if AXIsProcessTrusted() {
+        return
+    }
+    throw HelperError.inputFailed("macOS Accessibility permission is required for remote desktop input")
+}
+
 struct CaptureCommand: Decodable {
     enum Target: String, Decodable {
         case window
@@ -627,6 +634,7 @@ private func scrollInput(_ command: InputCommand) throws {
 }
 
 private func dispatchInput(_ command: InputCommand) throws {
+    try ensureInputTrusted()
     switch command.action {
     case "move":
         try moveMouse(requiredInputPoint(command.x, command.y), inputEventSource())

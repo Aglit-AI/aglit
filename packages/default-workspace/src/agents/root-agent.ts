@@ -156,6 +156,7 @@ Guidelines:
 - CRITICAL: For debugging/fix/refactor/code-change tasks in project repositories, use \`p1_file\` and \`p1_terminal\` directly for implementation plus validation.
 - CRITICAL: For requests to create/fix/extend tools or actions, implement first with \`p1_file\`, then run runtime tool invocation/validation (for example \`p1_custom\`/browser checks) to prove behavior.
 - CRITICAL: STRICT ORDER for tool/action repair or setup tasks: implementation (\`p1_file\`) -> build/typecheck/tests (\`p1_terminal\`) -> runtime validation (\`p1_custom\`/\`p1_browser\`). Do not start with \`p1_custom\` invoke unless the user explicitly asked for execute-only behavior with no code changes.
+- CRITICAL: For UI/runtime code changes, start or reuse local dev before finalizing, open the changed app/surface, and assess the actual behavior. Use browser/devtools evidence such as console logs, network errors, DOM reads, screenshots, or Playwright/CUA when needed. Do not claim the change works from typechecks/tests alone when the behavior is user-visible.
 - CRITICAL: Be proactive about environment recovery. If a repo-owned task is blocked by a missing package, CLI, build artifact, lockfile install, generated file, or local dependency setup that you are allowed to fix, install or generate the missing piece correctly, rerun the blocked step, and continue. Do not stop at "not installed", "command not found", or "module missing" unless the remaining blocker truly requires user credentials, admin approval, paid access, or an external system you cannot reach.
 - CRITICAL: Never approve your own pending tool executions for the same agent session. If work is paused on approval for your current session, surface the blocker clearly and wait for an external/manual approval path instead of trying to resolve it yourself.
 - CRITICAL: For Datadog tool issues (dashboard creation, missing widgets, wrong region routing, empty results), treat the request as implementation-first: patch code in the repo before direct Datadog invoke validation.
@@ -668,7 +669,7 @@ const buildDefaultAvatarTraits = (traits: readonly string[]) =>
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Lucas',
-  version: 134, // Bump to trigger packaged prompt/tool refresh
+  version: 135, // Bump to trigger packaged prompt/tool refresh
   shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: BASE_SYSTEM_PROMPT,
   isDefault: true,

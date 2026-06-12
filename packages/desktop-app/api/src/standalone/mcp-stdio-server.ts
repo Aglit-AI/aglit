@@ -523,6 +523,7 @@ let agentConfigPromise: Promise<any> | null = null;
 // Pre-fetched tools cache to speed up tools/list
 let prefetchedTools: any[] | null = null;
 let prefetchedToolsPromise: Promise<any[]> | null = null;
+const TOOL_METADATA_FETCH_TIMEOUT_MS = 8_000;
 
 const toolMetadataMatchesStableId = (toolMetadata: any, stableId: string): boolean => {
   if (!toolMetadata || typeof toolMetadata !== 'object') {
@@ -579,6 +580,26 @@ const getToolApprovalModeForMcp = async (): Promise<ToolApprovalMode> => {
   return 'intelligent';
 };
 
+const withTimeout = async <T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  message: string
+): Promise<T> => {
+  let timeout: NodeJS.Timeout | null = null;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((_, reject) => {
+        timeout = setTimeout(() => reject(new Error(message)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timeout) {
+      clearTimeout(timeout);
+    }
+  }
+};
+
 const fetchToolsForMcp = async (toolIds: string[]): Promise<any[]> => {
   const toolsUrlBase = resolveTargetUrl('/user/tools');
   toolsUrlBase.searchParams.set('minimalSchema', 'true');
@@ -586,7 +607,11 @@ const fetchToolsForMcp = async (toolIds: string[]): Promise<any[]> => {
   if (toolIds.length > 0) {
     toolsUrlBase.searchParams.set('toolIds', toolIds.join(','));
   }
-  const allToolsResponse = await makeHttpRequest(toolsUrlBase.toString());
+  const allToolsResponse = await withTimeout(
+    makeHttpRequest(toolsUrlBase.toString()),
+    TOOL_METADATA_FETCH_TIMEOUT_MS,
+    `Timed out fetching tool metadata after ${TOOL_METADATA_FETCH_TIMEOUT_MS}ms`
+  );
   return normalizeToolsResponseForMcp(allToolsResponse);
 };
 
@@ -853,8 +878,16 @@ function setupMCPHandlers(server: Server) {
         process.stderr.write(
           `⚠️ [MCP Stdio] Detected missing tool metadata for ${missingToolMetadataIds.length} configured IDs; refreshing tools registry...\n`
         );
-        allTools = await fetchToolsForMcp(toolIds);
-        prefetchedTools = allTools;
+        try {
+          allTools = await fetchToolsForMcp(toolIds);
+          prefetchedTools = allTools;
+        } catch (error) {
+          process.stderr.write(
+            `⚠️ [MCP Stdio] Tool metadata refresh failed; continuing with fallback schemas: ${
+              error instanceof Error ? error.message : String(error)
+            }\n`
+          );
+        }
         const remainingMissingToolMetadataIds = findMissingToolMetadataIds(toolIds, allTools);
         if (remainingMissingToolMetadataIds.length > 0) {
           process.stderr.write(
