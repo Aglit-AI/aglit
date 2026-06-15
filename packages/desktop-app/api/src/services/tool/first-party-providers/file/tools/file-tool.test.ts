@@ -69,6 +69,43 @@ describe('FileTool', () => {
     expect(viewExecute.mock.calls[0]?.[1]?.open_in_ide).toBe(true);
   });
 
+  it('defaults local mutating file actions to open in the IDE', async () => {
+    const tool = new FileTool();
+    const delegatedResult = { content: [{ type: 'text', text: 'ok' }], isError: false };
+    const updateExecute = jest
+      .spyOn((tool as any).updateTool, 'execute')
+      .mockResolvedValue(delegatedResult);
+
+    await tool.execute(
+      {} as any,
+      {
+        action: 'update',
+        path: 'src/file.ts',
+        old_string: 'old value',
+        new_string: 'new value',
+      },
+      { provider: 'codex' } as any
+    );
+
+    expect(updateExecute).toHaveBeenCalledTimes(1);
+    expect(updateExecute.mock.calls[0]?.[1]?.open_in_ide).toBe(true);
+  });
+
+  it('does not default local view actions to open in the IDE', async () => {
+    const tool = new FileTool();
+    const delegatedResult = { content: [{ type: 'text', text: 'ok' }], isError: false };
+    const viewExecute = jest
+      .spyOn((tool as any).viewTool, 'execute')
+      .mockResolvedValue(delegatedResult);
+
+    await tool.execute({} as any, { action: 'view', path: 'docs/readme.md' }, {
+      provider: 'codex',
+    } as any);
+
+    expect(viewExecute).toHaveBeenCalledTimes(1);
+    expect(viewExecute.mock.calls[0]?.[1]?.open_in_ide).toBeUndefined();
+  });
+
   it('respects explicit remote open_in_ide opt-out', async () => {
     const tool = new FileTool();
     const delegatedResult = { content: [{ type: 'text', text: 'ok' }], isError: false };
