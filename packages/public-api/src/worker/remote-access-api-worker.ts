@@ -2037,20 +2037,6 @@ const emailDomainForLog = (value: unknown): string | null => {
   const atIndex = normalized.indexOf('@');
   return atIndex >= 0 ? normalized.slice(atIndex + 1) || null : null;
 };
-const isTransientNetworkError = (error: unknown): boolean => {
-  if (!(error instanceof Error)) {
-    return false;
-  }
-  const message = error.message.trim().toLowerCase();
-  return (
-    message.includes('fetch') ||
-    message.includes('network') ||
-    message.includes('dns') ||
-    message.includes('timed out') ||
-    message.includes('refused') ||
-    message.includes('reset')
-  );
-};
 const normalizeRemoteAccessAllowedEmailPatterns = (value: unknown): string[] => {
   const unique = new Set<string>();
   if (Array.isArray(value)) {
@@ -2232,8 +2218,6 @@ const buildRequestScopedWorkspaceAccessPayload = (params: {
 const WORKSPACE_BRANDING_LOGO_PATH = '/api/workspace-branding/logo';
 const WORKSPACE_BRANDING_CACHE_CONTROL =
   'public, max-age=86400, s-maxage=86400, stale-while-revalidate=604800';
-const WORKSPACE_BOOTSTRAP_RETRY_DELAYS_MS = [400, 900, 1500];
-
 const stripBootstrapResources = (
   payload: Record<string, unknown> | null | undefined
 ): Record<string, unknown> | null => {
@@ -2365,116 +2349,6 @@ export const materializeWorkspaceAccessPayloadForPublicRequest = (
   return nextPayload;
 };
 
-const buildWorkspaceResourcesUrlForPublicRequest = (
-  origin: string,
-  workspaceId: string,
-  params: {
-    companyId?: string | null;
-    organizationId?: string | null;
-    teamId?: string | null;
-    deviceId?: string | null;
-  } = {}
-): string => {
-  const search = new URLSearchParams({ workspaceId: workspaceId.trim() });
-  const companyId = trimOptionalString(params.companyId);
-  const organizationId = trimOptionalString(params.organizationId);
-  const teamId = trimOptionalString(params.teamId);
-  const deviceId = trimOptionalString(params.deviceId);
-
-  if (companyId) {
-    search.set('companyId', companyId);
-  }
-  if (organizationId) {
-    search.set('organizationId', organizationId);
-  }
-  if (teamId) {
-    search.set('teamId', teamId);
-  }
-  if (deviceId) {
-    search.set('deviceId', deviceId);
-  }
-
-  return `${origin.replace(/\/$/, '')}/remote-access/api/workspaces/${encodeURIComponent(
-    workspaceId.trim()
-  )}/resources?${search.toString()}`;
-};
-
-const isWorkspaceBootstrapTunnelFailure = (status: number, bodyText: string): boolean => {
-  if (TRANSIENT_TUNNEL_STATUS_CODES.has(status)) {
-    return true;
-  }
-  const normalized = bodyText.trim().toLowerCase();
-  return (
-    normalized.includes('tunnel_unreachable') ||
-    normalized.includes('tunnel not ready') ||
-    normalized.includes('remote tunnel not ready') ||
-    normalized.includes('has not finished serving the chat page')
-  );
-};
-
-const buildWorkspaceBootstrapHeaders = (): Headers => {
-  const headers = new Headers({
-    Accept: 'application/json',
-    'x-aglit-bootstrap-fetch': '1',
-  });
-  return headers;
-};
-
-const loadWorkspaceBootstrapResourcesForPublicRequest = async (
-  requestUrl: URL,
-  workspaceId: string,
-  params: {
-    companyId?: string | null;
-    organizationId?: string | null;
-    teamId?: string | null;
-    deviceId?: string | null;
-  } = {}
-): Promise<Record<string, unknown> | null> => {
-  if (!workspaceId.trim()) {
-    return null;
-  }
-
-  const headers = buildWorkspaceBootstrapHeaders();
-
-  const targetUrl = buildWorkspaceResourcesUrlForPublicRequest(
-    requestUrl.origin,
-    workspaceId,
-    params
-  );
-
-  for (let attempt = 0; attempt <= WORKSPACE_BOOTSTRAP_RETRY_DELAYS_MS.length; attempt += 1) {
-    try {
-      const response = await fetch(targetUrl, {
-        method: 'GET',
-        headers,
-        signal: AbortSignal.timeout(5000),
-      });
-      const bodyText = await response.text().catch(() => '');
-
-      if (response.ok) {
-        const parsed = bodyText.trim().length > 0 ? JSON.parse(bodyText) : null;
-        if (isRecord(parsed) && parsed.success === true && isRecord(parsed.resources)) {
-          return parsed.resources as Record<string, unknown>;
-        }
-        return null;
-      }
-
-      if (!isWorkspaceBootstrapTunnelFailure(response.status, bodyText)) {
-        return null;
-      }
-    } catch (error) {
-      if (!isTransientNetworkError(error)) {
-        return null;
-      }
-    }
-
-    if (attempt < WORKSPACE_BOOTSTRAP_RETRY_DELAYS_MS.length) {
-      await delay(WORKSPACE_BOOTSTRAP_RETRY_DELAYS_MS[attempt]);
-    }
-  }
-
-  return null;
-};
 const REMOTE_SESSION_COOKIE_NAMES = new Set(['aglit_remote_session', 'aglit_remote_session_token']);
 const SAFE_COOKIE_NAMES = new Set([...REMOTE_SESSION_COOKIE_NAMES]);
 const REMOTE_WORKER_IDENTITY_PRIVATE_KEY_ENV = 'AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY';
@@ -5948,19 +5822,6 @@ const resolveAnonymousWorkspaceTunnelRegistration = async (
     };
   }
 
-  const globalDeviceRegistration = await loadGlobalDeviceRegistrationByDeviceId(
-    getRemoteEnv(c),
-    effectiveRequestedDeviceId
-  );
-  const scopedDeviceRegistration = await loadScopedSharedDeviceByDeviceId(
-    getRemoteEnv(c),
-    effectiveRequestedDeviceId
-  );
-  const registrationSortTimestamp = (device: ScopedRemoteDeviceRecord | null): number =>
-    Date.parse(device?.lastUpdated || device?.lastSeen || device?.registeredAt || '') || 0;
-  const candidateSharedDevices = [scopedDeviceRegistration, globalDeviceRegistration].filter(
-    (device): device is ScopedRemoteDeviceRecord => Boolean(device)
-  );
   const deterministicDevice =
     requestedDeviceId && effectiveRequestedDeviceId === requestedDeviceId.trim()
       ? buildDeterministicDeviceRegistration(
@@ -5969,7 +5830,7 @@ const resolveAnonymousWorkspaceTunnelRegistration = async (
           resolveDeterministicDeviceOverrides(effectiveRequestedDeviceId)
         )
       : null;
-  if (candidateSharedDevices.length === 0 && deterministicDevice) {
+  if (deterministicDevice) {
     console.log('[RemoteChatProxy] Anonymous workspace tunnel selection', {
       branch: 'deterministic_device_api',
       workspaceId,
@@ -5985,6 +5846,20 @@ const resolveAnonymousWorkspaceTunnelRegistration = async (
       sharedDevice: null,
     };
   }
+
+  const globalDeviceRegistration = await loadGlobalDeviceRegistrationByDeviceId(
+    getRemoteEnv(c),
+    effectiveRequestedDeviceId
+  );
+  const scopedDeviceRegistration = await loadScopedSharedDeviceByDeviceId(
+    getRemoteEnv(c),
+    effectiveRequestedDeviceId
+  );
+  const registrationSortTimestamp = (device: ScopedRemoteDeviceRecord | null): number =>
+    Date.parse(device?.lastUpdated || device?.lastSeen || device?.registeredAt || '') || 0;
+  const candidateSharedDevices = [scopedDeviceRegistration, globalDeviceRegistration].filter(
+    (device): device is ScopedRemoteDeviceRecord => Boolean(device)
+  );
   const effectiveSharedDevice = await (async (): Promise<ScopedRemoteDeviceRecord | null> => {
     if (candidateSharedDevices.length === 0) {
       return null;
@@ -7244,10 +7119,11 @@ const serveRemoteAccessPageEntry = async (
       vanitySubdomain,
     }
   );
-  if (isScopedAccessRoute && workspaceId && authenticatedUser) {
-    const scopedDeviceRecord = deviceId
-      ? await loadScopedSharedDeviceByDeviceId(getRemoteEnv(c), deviceId)
-      : await loadPreferredScopedWorkspaceDevice(getRemoteEnv(c), workspaceId);
+  if (isScopedAccessRoute && workspaceId && authenticatedUser && !deviceId) {
+    const scopedDeviceRecord = await loadPreferredScopedWorkspaceDevice(
+      getRemoteEnv(c),
+      workspaceId
+    );
     const managedWorkspaceAccessPatch = resolveManagedWorkspaceAccessPatch(
       scopedDeviceRecord,
       workspaceId
@@ -7257,48 +7133,6 @@ const serveRemoteAccessPageEntry = async (
         ...(publishedWorkspaceAccessPayload ?? {}),
         ...managedWorkspaceAccessPatch,
       };
-    }
-  }
-  if (isScopedAccessRoute && workspaceId) {
-    try {
-      const workspaceBootstrapUrl = new URL(url.toString());
-      if (isDev && isLocalDevRequest) {
-        const localPublicApiOrigin = getLocalPublicApiOrigin(localPublicApiHostname);
-        const localPublicApiUrl = new URL(localPublicApiOrigin);
-        workspaceBootstrapUrl.protocol = localPublicApiUrl.protocol;
-        workspaceBootstrapUrl.host = localPublicApiUrl.host;
-      }
-      console.info('[RemoteChatProxy] Loading workspace bootstrap resources for page entry', {
-        workspaceId,
-        deviceId,
-        origin: workspaceBootstrapUrl.origin,
-        isLocalDevRequest,
-      });
-      const bootstrapResources = await loadWorkspaceBootstrapResourcesForPublicRequest(
-        workspaceBootstrapUrl,
-        workspaceId,
-        {
-          companyId: trimOptionalString(publishedWorkspaceAccessPayload?.companyId),
-          organizationId: trimOptionalString(publishedWorkspaceAccessPayload?.organizationId),
-          teamId: trimOptionalString(publishedWorkspaceAccessPayload?.teamId),
-          deviceId,
-        }
-      );
-      if (bootstrapResources) {
-        publishedWorkspaceAccessPayload = {
-          ...(publishedWorkspaceAccessPayload ?? {}),
-          bootstrapResources,
-        };
-      }
-    } catch (error) {
-      console.warn(
-        '[RemoteChatProxy] Failed to load workspace bootstrap resources for page entry',
-        {
-          workspaceId,
-          deviceId,
-          error: error instanceof Error ? error.message : String(error),
-        }
-      );
     }
   }
   const exposeScopedIds = Boolean(authenticatedUser);
@@ -7342,22 +7176,26 @@ const serveRemoteAccessPageEntry = async (
           resolveDeterministicDeviceOverrides(requestedDeviceId)
         )
       : null;
-    let availableWorkspaceDevices: DeviceRegistration[] = [];
-    try {
-      availableWorkspaceDevices = await listAvailablePublishedWorkspaceDevices(
-        getRemoteEnv(c),
-        workspaceId
-      );
-    } catch (error) {
-      console.warn('[RemoteChatProxy] Failed to list published workspace devices for page entry', {
-        workspaceId,
-        deviceId,
-        error: error instanceof Error ? error.message : String(error),
-      });
-      availableWorkspaceDevices = [];
-    }
-    if (availableWorkspaceDevices.length === 0 && deterministicRequestedDevice) {
-      availableWorkspaceDevices = [deterministicRequestedDevice];
+    let availableWorkspaceDevices: DeviceRegistration[] = deterministicRequestedDevice
+      ? [deterministicRequestedDevice]
+      : [];
+    if (!deterministicRequestedDevice) {
+      try {
+        availableWorkspaceDevices = await listAvailablePublishedWorkspaceDevices(
+          getRemoteEnv(c),
+          workspaceId
+        );
+      } catch (error) {
+        console.warn(
+          '[RemoteChatProxy] Failed to list published workspace devices for page entry',
+          {
+            workspaceId,
+            deviceId,
+            error: error instanceof Error ? error.message : String(error),
+          }
+        );
+        availableWorkspaceDevices = [];
+      }
     }
     const orderedWorkspaceDevices = orderDevicesByHealthAndRecency(availableWorkspaceDevices);
     const requestedDevice =
@@ -8186,9 +8024,8 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         vanitySubdomain,
       }
     );
-    const scopedDeviceRecord = requestedDeviceId
-      ? await loadScopedSharedDeviceByDeviceId(getRemoteEnv(c), requestedDeviceId)
-      : authenticatedUser
+    const scopedDeviceRecord =
+      !requestedDeviceId && authenticatedUser
         ? await loadPreferredScopedWorkspaceDevice(getRemoteEnv(c), requestedWorkspaceId)
         : null;
     const managedWorkspaceAccessPatch = resolveManagedWorkspaceAccessPatch(
@@ -8203,23 +8040,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       publishedWorkspaceAccessPayload = stripBootstrapResources(mergedScopedPayload);
       return publishedWorkspaceAccessPayload;
     }
-    const bootstrapResources = await loadWorkspaceBootstrapResourcesForPublicRequest(
-      url,
-      requestedWorkspaceId,
-      {
-        companyId: trimOptionalString(mergedScopedPayload?.companyId),
-        organizationId: trimOptionalString(mergedScopedPayload?.organizationId),
-        teamId: trimOptionalString(mergedScopedPayload?.teamId),
-        deviceId: requestedDeviceId,
-      }
-    );
-    publishedWorkspaceAccessPayload =
-      bootstrapResources && mergedScopedPayload
-        ? {
-            ...mergedScopedPayload,
-            bootstrapResources,
-          }
-        : mergedScopedPayload;
+    publishedWorkspaceAccessPayload = mergedScopedPayload;
     return publishedWorkspaceAccessPayload;
   };
   const buildWorkspaceTunnelFallbackResponse = async (
@@ -8336,7 +8157,14 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     const buildPublicTunnelRecoveryMetadata = async (): Promise<Record<string, unknown>> => {
       const recoveryWorkspaceId = fallbackWorkspaceId ?? requestedWorkspaceId;
       let recoveryDevices: DeviceRegistration[] = [];
-      if (recoveryWorkspaceId) {
+      if (requestedDeviceId) {
+        const deterministicDevice = buildDeterministicDeviceRegistration(
+          getRemoteEnv(c),
+          requestedDeviceId,
+          resolveDeterministicDeviceOverrides(requestedDeviceId)
+        );
+        recoveryDevices = deterministicDevice ? [deterministicDevice] : [];
+      } else if (recoveryWorkspaceId) {
         try {
           recoveryDevices = await listAvailablePublishedWorkspaceDevices(
             getRemoteEnv(c),
@@ -8349,14 +8177,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
             error: error instanceof Error ? error.message : String(error),
           });
         }
-      }
-      if (recoveryDevices.length === 0 && requestedDeviceId) {
-        const deterministicDevice = buildDeterministicDeviceRegistration(
-          getRemoteEnv(c),
-          requestedDeviceId,
-          resolveDeterministicDeviceOverrides(requestedDeviceId)
-        );
-        recoveryDevices = deterministicDevice ? [deterministicDevice] : [];
       }
       const orderedBootstrapDevices = orderDevicesByHealthAndRecency(recoveryDevices);
       const now = Date.now();
@@ -8967,10 +8787,10 @@ const handleChatRequest = async (c: HonoRequestContext) => {
             resolveDeterministicDeviceOverrides(requestedDeviceId)
           )
         : null;
-    const availableWorkspaceDevices: DeviceRegistration[] = hasScopedAccessContext
-      ? await listAvailablePublishedWorkspaceDevices(env, requestedWorkspaceId)
-      : deterministicRequestedAuthDevice
-        ? [deterministicRequestedAuthDevice]
+    const availableWorkspaceDevices: DeviceRegistration[] = deterministicRequestedAuthDevice
+      ? [deterministicRequestedAuthDevice]
+      : hasScopedAccessContext
+        ? await listAvailablePublishedWorkspaceDevices(env, requestedWorkspaceId)
         : [];
     let parsedAuthBody: Record<string, unknown> | null = null;
     let challengeDeviceId: string | null = null;

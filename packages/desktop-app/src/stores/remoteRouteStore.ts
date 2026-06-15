@@ -344,8 +344,7 @@ const shouldPreserveRemoteSurfaceChatOpen = (
   isRemoteSurfaceView(next.view) &&
   current.view === next.view &&
   current.deviceId === next.deviceId &&
-  current.workspaceId === next.workspaceId &&
-  current.sessionId === next.sessionId;
+  current.workspaceId === next.workspaceId;
 
 export const useRemoteRouteStore = create<RemoteRouteState>((set, get) => ({
   ...initialState,

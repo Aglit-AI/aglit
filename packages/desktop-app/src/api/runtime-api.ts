@@ -546,6 +546,7 @@ type RuntimeRequestRetryState = {
   remoteTunnelRetryAttempt?: number;
 };
 
+const DEFAULT_REMOTE_TUNNEL_RETRY_LIMIT = 2;
 const REMOTE_TUNNEL_RETRY_DELAYS_MS = [1500, 4000, 8000, 12000];
 const REMOTE_TRANSIENT_TUNNEL_STATUS_CODES = new Set([
   502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 530,
@@ -553,10 +554,10 @@ const REMOTE_TRANSIENT_TUNNEL_STATUS_CODES = new Set([
 
 const getRemoteTunnelRetryLimit = (options?: RuntimeRequestOptions): number => {
   if (typeof options?.remoteTunnelRetryLimit !== 'number') {
-    return REMOTE_TUNNEL_RETRY_DELAYS_MS.length;
+    return DEFAULT_REMOTE_TUNNEL_RETRY_LIMIT;
   }
   if (!Number.isFinite(options.remoteTunnelRetryLimit)) {
-    return REMOTE_TUNNEL_RETRY_DELAYS_MS.length;
+    return DEFAULT_REMOTE_TUNNEL_RETRY_LIMIT;
   }
   return Math.max(
     0,
@@ -634,7 +635,10 @@ const isRetryableRemoteTunnelPath = (method: string, path: string): boolean => {
     return false;
   }
   if (method === 'GET') {
-    return routePath === '/chats/active';
+    return true;
+  }
+  if (method === 'POST' && routePath === '/chats/remote-desktop/webrtc/connect') {
+    return true;
   }
   return (
     routePath === '/tools/execute' ||

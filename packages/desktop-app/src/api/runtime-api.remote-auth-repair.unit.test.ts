@@ -256,6 +256,77 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
     expect(mockSecurity.encryptPayload).not.toHaveBeenCalled();
   });
 
+  it('retries remote GET tunnel failures twice before succeeding', async () => {
+    jest.useFakeTimers();
+    mockRemoteSessionToken = null;
+    mockRemoteSessionId = null;
+    let stateRequestCount = 0;
+    (global.fetch as jest.Mock).mockReset();
+    (global.fetch as jest.Mock).mockImplementation(async (url: string) => {
+      if (String(url).includes('/remote-access/api/auth')) {
+        const next = Math.max(1, mockAuthBootstrapCount);
+        return createMockResponse(200, {
+          authenticated: true,
+          authenticatedEmail: 'qa@example.com',
+          sessionId: `session-${next}`,
+          sessionToken: `token-${next}`,
+          serverEncryptionPublicKey: `server-public-${next}`,
+        });
+      }
+
+      if (!String(url).includes('/remote-access/api/session-assets/sessions/session-test')) {
+        throw new Error(`Unexpected fetch: ${url}`);
+      }
+
+      stateRequestCount += 1;
+      if (stateRequestCount <= 2) {
+        return createMockResponse(502, {
+          error: 'tunnel_unreachable',
+          message: 'We couldn’t reach the remote tunnel for this agent.',
+        });
+      }
+      return createMockResponse(200, { ok: true });
+    });
+
+    try {
+      const api = new RuntimeAPI({ context: 'remote', agentId: 'agent-test' });
+      const request = api.fetchJson(
+        'GET',
+        '/session-assets/sessions/session-test/live-streams/state.json?workspaceId=workspace-test'
+      );
+
+      await jest.advanceTimersByTimeAsync(1500);
+      await jest.advanceTimersByTimeAsync(4000);
+
+      await expect(request).resolves.toEqual({ ok: true });
+      expect(stateRequestCount).toBe(3);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('does not retry WebRTC input tunnel failures to avoid duplicate input events', async () => {
+    (global.fetch as jest.Mock).mockReset();
+    (global.fetch as jest.Mock).mockResolvedValue(
+      createMockResponse(502, {
+        error: 'tunnel_unreachable',
+        message: 'We couldn’t reach the remote tunnel for this agent.',
+      })
+    );
+
+    const api = new RuntimeAPI({ context: 'remote', agentId: 'agent-test' });
+    const response = await api.fetchRaw('POST', '/chats/session-test/remote-desktop/webrtc/input', {
+      type: 'click',
+      agentId: 'agent-test',
+    });
+
+    expect(response.status).toBe(502);
+    const inputCalls = (global.fetch as jest.Mock).mock.calls.filter(([url]) =>
+      String(url).includes('/remote-access/api/chats/session-test/remote-desktop/webrtc/input')
+    );
+    expect(inputCalls).toHaveLength(1);
+  });
+
   it('does not sign the public remote auth endpoint before key bootstrap exists', async () => {
     mockSecurity.getSigningHeaders.mockClear();
     (global.fetch as jest.Mock).mockImplementation(async (url: string) => {

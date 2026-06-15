@@ -11,7 +11,7 @@ jest.mock('../config/remote-route-paths', () => ({
   }),
 }));
 
-import { parseRemoteRouteFromWindow } from './remoteRouteStore';
+import { parseRemoteRouteFromWindow, useRemoteRouteStore } from './remoteRouteStore';
 
 describe('parseRemoteRouteFromWindow', () => {
   it('maps query-form remote-access computer URLs to the computer view', () => {
@@ -28,5 +28,22 @@ describe('parseRemoteRouteFromWindow', () => {
       sessionId: null,
       mode: 'text',
     });
+  });
+});
+
+describe('useRemoteRouteStore', () => {
+  it('preserves the remote surface chat overlay when a stream route gets a new session id', () => {
+    const store = useRemoteRouteStore.getState();
+    store.replaceRoute({
+      deviceId: 'device-1',
+      workspaceId: 'workspace-1',
+      view: 'computer',
+      sessionId: 'session-1',
+    });
+    useRemoteRouteStore.getState().setRemoteSurfaceChatOpen(true);
+
+    useRemoteRouteStore.getState().replaceRoute({ sessionId: 'session-2' });
+
+    expect(useRemoteRouteStore.getState().remoteSurfaceChatOpen).toBe(true);
   });
 });

@@ -5055,7 +5055,7 @@ export function RemoteChatPage({
     let cancelled = false;
     let pollTimer: number | null = null;
     let hostedPollAttempts = 0;
-    const hostedPollLimit = 180;
+    const hostedFastPollLimit = 180;
 
     const pollConversation = async () => {
       try {
@@ -5109,20 +5109,6 @@ export function RemoteChatPage({
               .hydrateStreams(normalizedConversation.id, snapshots, normalizedConversation.agentId);
           }
         }
-        if (
-          isHostedRemoteRoute &&
-          !isAuditMode &&
-          ((normalizedConversation.messages ?? []).some(message => {
-            if (message.hidden === true) {
-              return false;
-            }
-            return message.role !== 'user';
-          }) ||
-            (normalizedConversation.toolExecutions?.length ?? 0) > 0 ||
-            normalizedConversation.pausedAction != null)
-        ) {
-          hostedPollAttempts = hostedPollLimit;
-        }
       } catch (error) {
         if (!cancelled && !isHostedRemoteRoute) {
           console.warn('[RemoteChatPage] Conversation poll failed:', error);
@@ -5131,9 +5117,8 @@ export function RemoteChatPage({
         if (!cancelled) {
           if (isHostedRemoteRoute) {
             hostedPollAttempts += 1;
-            if (hostedPollAttempts < hostedPollLimit) {
-              pollTimer = window.setTimeout(pollConversation, 500);
-            }
+            const nextDelay = hostedPollAttempts < hostedFastPollLimit ? 500 : 2500;
+            pollTimer = window.setTimeout(pollConversation, nextDelay);
           } else {
             pollTimer = window.setTimeout(pollConversation, 2000);
           }
