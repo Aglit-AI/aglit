@@ -54,6 +54,7 @@ import {
 import { useToastStore } from './hooks/useToast';
 import executeTool from './hooks/useToolsAPI';
 import { useSubscriptionSync, useUserContext } from './hooks/useUser';
+import { useWebPushNotifications } from './hooks/useWebPushNotifications';
 import { useWorkspace } from './hooks/useWorkspace';
 import { useWorkspaceBranding, useWorkspaceThemeStyle } from './hooks/useWorkspaceBranding';
 import { NewChatPage } from './pages/NewChatPage';
@@ -679,6 +680,7 @@ function AppShell({
   const isAuthResolved = remoteScoped ? storeRemoteAuthResolved : storeIsAuthResolved;
   const isBootstrapping = !initialSetupChecked || !dependencyInstallChecked;
   const lastAglitSyncIdentityRef = useRef<string | null>(null);
+  useWebPushNotifications(!isElectronDesktopContext() && isAuthResolved && isAuthenticated);
 
   // Hide HTML splash when app is ready (APIs loaded)
   useEffect(() => {
@@ -908,13 +910,6 @@ function AppShell({
       void window.electronAPI.invoke('interactive-learning:close', {});
     }
   }, [interactiveLearningEnabled, isDesktop]);
-
-  useEffect(() => {
-    if (!isDesktop || !window.electronAPI?.invoke) return;
-    if (!proactiveUILearningEnabled) {
-      void window.electronAPI.invoke('proactive-learning:close', {});
-    }
-  }, [proactiveUILearningEnabled, isDesktop]);
 
   useEffect(() => {
     if (!isDesktop || !window.electronAPI?.on) {

@@ -1942,6 +1942,36 @@ const makeRequest = async <T>(
       response.status === 401 &&
       reason &&
       publicApiClient.isRemoteSessionSetupRequiredReason(reason) &&
+      isMobileRemoteEmbedContext() &&
+      !remoteCredentialDriftRecoveryAttempted
+    ) {
+      const repaired = await repairRemoteSessionAuth(context, reason, path).catch(error => {
+        console.warn('[RuntimeAPI] Mobile remote session material refresh failed:', error);
+        return false;
+      });
+      if (repaired) {
+        console.warn('[RuntimeAPI] Retrying remote request after mobile session material refresh', {
+          method,
+          path,
+          reason,
+          sessionId: getRemoteSessionId() ?? null,
+          hasSessionToken: Boolean(getRemoteSessionToken()),
+        });
+        return makeRequest<T>(context, method, path, body, options, {
+          publicAuthRecoveryAttempted,
+          publicOwnerRecoveryAttempted,
+          remoteDecryptRecoveryAttempted,
+          remoteCredentialDriftRecoveryAttempted: true,
+          remoteTunnelRetryAttempt,
+        });
+      }
+    }
+
+    if (
+      isRemoteSessionContext &&
+      response.status === 401 &&
+      reason &&
+      publicApiClient.isRemoteSessionSetupRequiredReason(reason) &&
       typeof window !== 'undefined'
     ) {
       dispatchRemoteSessionAuthRequired('runtime-api', reason);
@@ -2633,12 +2663,9 @@ export class RuntimeAPI {
     }
 
     const isScopedRemoteAccessRoute = this.context === 'remote' && hasRemoteAccessContext();
-    const path = isScopedRemoteAccessRoute
-      ? `/chats/${encodeURIComponent(targetSessionId)}/voice-mode`
-      : this.getRoutePath(RuntimeApiEndpoint.UPDATE_VOICE_MODE, {
-          agentId: targetAgentId,
-          sessionId: targetSessionId,
-        });
+    const path = this.getRoutePath(RuntimeApiEndpoint.UPDATE_VOICE_MODE, {
+      sessionId: targetSessionId,
+    });
     return makeRequest<UpdateVoiceModeResponse>(
       this.context,
       'POST',
@@ -2757,24 +2784,15 @@ export class RuntimeAPI {
     agentId: string,
     workspaceId?: string | null
   ): Promise<Record<string, any> | null> {
-    let path: string;
     const targetAgentId = normalizeRuntimeAgentId(agentId ?? this.agentId ?? null);
     const targetWorkspaceId = workspaceId ?? getScopedAglitReferenceId();
     const isScopedRemoteAccessRoute = this.context === 'remote' && hasRemoteAccessContext();
     if (!targetAgentId) {
       throw new Error('Agent ID is required');
     }
-    if (this.isSharedRemoteContext() || isScopedRemoteAccessRoute) {
-      path = this.getRoutePath(RuntimeApiEndpoint.GET_LIVE_STREAM_STATE, {
-        agentId: targetAgentId,
-        sessionId,
-      });
-    } else {
-      path = this.getRoutePath(RuntimeApiEndpoint.GET_LIVE_STREAM_STATE, {
-        agentId: targetAgentId,
-        sessionId,
-      });
-    }
+    const path = this.getRoutePath(RuntimeApiEndpoint.GET_LIVE_STREAM_STATE, {
+      sessionId,
+    });
 
     try {
       if (isScopedRemoteAccessRoute && typeof window !== 'undefined') {
@@ -2788,7 +2806,10 @@ export class RuntimeAPI {
       return await makeRequest<Record<string, any>>(
         this.context,
         'GET',
-        appendWorkspaceIdIfProvided(path, targetWorkspaceId),
+        appendWorkspaceIdIfProvided(
+          appendQueryParamIfMissing(path, 'agentId', targetAgentId),
+          targetWorkspaceId
+        ),
         undefined,
         {
           sessionId,
@@ -2850,16 +2871,16 @@ export class RuntimeAPI {
         return null;
       }
     } else {
-      // Desktop and agent-bound remote sessions: use full snapshots endpoint (agentId in path)
+      // Desktop and agent-bound remote sessions: use full snapshots endpoint.
       if (!targetAgentId) {
         throw new Error('Agent ID is required');
       }
 
       const path = this.getRoutePath(RuntimeApiEndpoint.GET_SESSION_LIVE_STREAMS, {
-        agentId: targetAgentId,
         sessionId,
       });
       const params = new URLSearchParams();
+      params.set('agentId', targetAgentId);
       if (typeof options?.tail === 'number' && Number.isFinite(options.tail) && options.tail > 0) {
         params.set('tail', String(Math.floor(options.tail)));
       }
@@ -3669,7 +3690,7 @@ export class RuntimeAPI {
    * signed when 2FA is enabled.
    *
    * @param method - HTTP method (GET, POST, etc.)
-   * @param path - API path (e.g., '/session-assets/agent/session/...')
+   * @param path - API path (e.g., '/session-assets/sessions/session/...')
    * @param body - Optional request body
    * @returns Parsed JSON response
    */

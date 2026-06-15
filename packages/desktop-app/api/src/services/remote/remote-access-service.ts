@@ -128,6 +128,11 @@ export function getManagedRemoteAccessDeviceOverrides(): {
 export type RegisteredDevicePlatform = 'mac' | 'win' | 'linux';
 
 export type RegisteredDeviceSpecs = {
+  modelName?: string;
+  model?: string;
+  hardwareModel?: string;
+  productName?: string;
+  marketingName?: string;
   architecture?: string;
   osVersion?: string;
   cpuModel?: string;
@@ -197,6 +202,129 @@ const getRegisteredDeviceBatterySpecs = (): RegisteredDeviceSpecs['battery'] | u
   }
 };
 
+const sanitizeRegisteredDeviceModelText = (
+  value: string | null | undefined
+): string | undefined => {
+  const trimmed = typeof value === 'string' ? value.trim() : '';
+  if (!trimmed) {
+    return undefined;
+  }
+  if (
+    /\b(virtual machine|virtualmac|vmware|virtualbox|parallels|hyper-v|qemu|utm|kvm)\b/i.test(
+      trimmed
+    )
+  ) {
+    return undefined;
+  }
+  const sanitized = trimmed
+    .replace(/\s*\(virtual\)\s*/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return sanitized || undefined;
+};
+
+const parseSystemProfilerField = (raw: string, label: string): string | undefined => {
+  const escapedLabel = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = raw.match(new RegExp(`^\\s*${escapedLabel}:\\s*(.+?)\\s*$`, 'im'));
+  return match?.[1]?.trim() || undefined;
+};
+
+const getMacDeviceModelSpecs = (): Partial<RegisteredDeviceSpecs> => {
+  try {
+    const raw = execSync('/usr/sbin/system_profiler SPHardwareDataType', {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 3000,
+    });
+    const modelName = sanitizeRegisteredDeviceModelText(
+      parseSystemProfilerField(raw, 'Model Name')
+    );
+    const model = sanitizeRegisteredDeviceModelText(
+      parseSystemProfilerField(raw, 'Model Identifier')
+    );
+    const cpuModel = sanitizeRegisteredDeviceModelText(
+      parseSystemProfilerField(raw, 'Chip') || parseSystemProfilerField(raw, 'Processor Name')
+    );
+    return {
+      ...(modelName ? { modelName } : {}),
+      ...(model ? { model } : {}),
+      ...(cpuModel ? { cpuModel } : {}),
+    };
+  } catch {
+    return {};
+  }
+};
+
+const getWindowsDeviceModelSpecs = (): Partial<RegisteredDeviceSpecs> => {
+  try {
+    const raw = execSync(
+      [
+        'powershell.exe',
+        '-NoProfile',
+        '-Command',
+        '"$cs=Get-CimInstance Win32_ComputerSystem; $cpu=Get-CimInstance Win32_Processor | Select-Object -First 1; @{Model=$cs.Model; Manufacturer=$cs.Manufacturer; Cpu=$cpu.Name} | ConvertTo-Json -Compress"',
+      ].join(' '),
+      {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+        timeout: 3000,
+      }
+    );
+    const parsed = JSON.parse(raw) as { Model?: string; Manufacturer?: string; Cpu?: string };
+    const modelName = sanitizeRegisteredDeviceModelText(parsed.Model);
+    const productName = sanitizeRegisteredDeviceModelText(
+      [parsed.Manufacturer, parsed.Model].filter(Boolean).join(' ')
+    );
+    const cpuModel = sanitizeRegisteredDeviceModelText(parsed.Cpu);
+    return {
+      ...(modelName ? { modelName } : {}),
+      ...(productName && productName !== modelName ? { productName } : {}),
+      ...(cpuModel ? { cpuModel } : {}),
+    };
+  } catch {
+    return {};
+  }
+};
+
+const readTrimmedSystemFile = (filePath: string): string | undefined => {
+  try {
+    const value = fs.readFileSync(filePath, 'utf8').trim();
+    return value || undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const getLinuxDeviceModelSpecs = (): Partial<RegisteredDeviceSpecs> => {
+  const productName = sanitizeRegisteredDeviceModelText(
+    readTrimmedSystemFile('/sys/class/dmi/id/product_name')
+  );
+  const productVersion = sanitizeRegisteredDeviceModelText(
+    readTrimmedSystemFile('/sys/class/dmi/id/product_version')
+  );
+  const sysVendor = sanitizeRegisteredDeviceModelText(
+    readTrimmedSystemFile('/sys/class/dmi/id/sys_vendor')
+  );
+  return {
+    ...(productName ? { modelName: productName } : {}),
+    ...(productVersion && productVersion !== productName ? { model: productVersion } : {}),
+    ...(sysVendor && productName ? { productName: `${sysVendor} ${productName}` } : {}),
+  };
+};
+
+const getRegisteredDeviceModelSpecs = (): Partial<RegisteredDeviceSpecs> => {
+  switch (process.platform) {
+    case 'darwin':
+      return getMacDeviceModelSpecs();
+    case 'win32':
+      return getWindowsDeviceModelSpecs();
+    case 'linux':
+      return getLinuxDeviceModelSpecs();
+    default:
+      return {};
+  }
+};
+
 const resolveRootStoragePath = (): string => {
   if (process.platform === 'win32') {
     return process.env.SystemDrive || 'C:\\';
@@ -226,14 +354,18 @@ export async function getDetailedDeviceInfo(deviceNameOverride?: string | null):
   const cpuModel = os.cpus()[0]?.model?.trim() || undefined;
   const osVersion = os.release().trim() || undefined;
   const battery = getRegisteredDeviceBatterySpecs();
+  const modelSpecs = getRegisteredDeviceModelSpecs();
+  const sanitizedCpuModel =
+    modelSpecs.cpuModel ?? sanitizeRegisteredDeviceModelText(cpuModel) ?? undefined;
 
   return {
     ...baseInfo,
     platform: toRegisteredDevicePlatform(),
     specs: {
+      ...modelSpecs,
       architecture: os.arch(),
       ...(osVersion ? { osVersion } : {}),
-      ...(cpuModel ? { cpuModel } : {}),
+      ...(sanitizedCpuModel ? { cpuModel: sanitizedCpuModel } : {}),
       ...(os.cpus().length > 0 ? { cpuCores: os.cpus().length } : {}),
       memoryGb: roundSpecNumber(os.totalmem() / 1024 ** 3),
       ...(storageGb ? { storageGb } : {}),

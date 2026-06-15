@@ -213,7 +213,7 @@ export class AgentSyncService {
           continue;
         }
         const targetPath = this.storageManager.getFullFilePath(
-          ['agents', targetAgentId, 'sessions', INTRO_PHRASE_SESSION_ID, normalized],
+          ['sessions', INTRO_PHRASE_SESSION_ID, normalized],
           { ensureParent: true }
         );
         await fsPromises.mkdir(path.dirname(targetPath), { recursive: true });

@@ -14,6 +14,7 @@ type MacWebRtcInputCommand = {
     | 'click'
     | 'drag'
     | 'scroll'
+    | 'gesture'
     | 'type'
     | 'key';
   x?: number;
@@ -24,6 +25,7 @@ type MacWebRtcInputCommand = {
   toY?: number;
   deltaX?: number;
   deltaY?: number;
+  gestureType?: 'touchpad_expand' | 'show_desktop';
   clickType?: 'left' | 'right' | 'double';
   pid?: number;
   text?: string;

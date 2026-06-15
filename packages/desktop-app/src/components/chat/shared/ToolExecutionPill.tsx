@@ -126,6 +126,32 @@ export const isToolExecutionHiddenFromPill = (
   return false;
 };
 
+export const isToolExecutionPendingOrExecuting = (
+  tool: ToolExecutionRecord | null | undefined
+): boolean => {
+  if (!tool || typeof tool !== 'object') {
+    return false;
+  }
+  const metadata =
+    tool.metadata && typeof tool.metadata === 'object'
+      ? (tool.metadata as Record<string, unknown>)
+      : null;
+  const executionStatus =
+    typeof tool.toolExecutionContext?.status === 'string'
+      ? tool.toolExecutionContext.status.trim().toLowerCase()
+      : '';
+  const metadataStatus =
+    typeof metadata?.status === 'string' ? metadata.status.trim().toLowerCase() : '';
+  return (
+    metadata?.isExecuting === true ||
+    executionStatus === 'pending' ||
+    executionStatus === 'executing' ||
+    metadataStatus === 'pending' ||
+    metadataStatus === 'executing' ||
+    tool.approvalStatus === 'pending'
+  );
+};
+
 export const ToolExecutionPill: React.FC<ToolExecutionPillProps> = ({
   tool,
   pendingToolApproval,
@@ -145,11 +171,8 @@ export const ToolExecutionPill: React.FC<ToolExecutionPillProps> = ({
     executeToolsChildren: visibleExecuteToolsChildren,
   });
 
-  const executionStatus = tool.toolExecutionContext?.status;
-  const isExecutionPending = executionStatus === 'pending' || executionStatus === 'executing';
-  const isApprovalPending = tool.approvalStatus === 'pending';
-  const showLoadingState =
-    pillModel.isPendingApproval || isApproving || isExecutionPending || isApprovalPending;
+  const isExecutionPending = isToolExecutionPendingOrExecuting(tool);
+  const showLoadingState = pillModel.isPendingApproval || isApproving || isExecutionPending;
   const pillClass = resolveToolExecutionPillClassName({
     isError: visualState?.isError,
     timedOut: visualState?.timedOut,

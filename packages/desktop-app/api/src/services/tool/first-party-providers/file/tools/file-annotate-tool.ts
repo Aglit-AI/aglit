@@ -224,7 +224,7 @@ export class FileAnnotateTool {
     const annotationSegments = [...baseSegments, 'annotations', annotationFileName];
 
     const annotationAbsolutePath = this.getStorageManager().getFullFilePath(
-      ['agents', agentId, 'sessions', sessionId, ...annotationSegments],
+      ['sessions', sessionId, ...annotationSegments],
       { ensureParent: true }
     );
 
@@ -532,7 +532,7 @@ export class FileAnnotateTool {
         .filter(Boolean);
 
       if (agentId && sessionId && relativeSegments.length > 0) {
-        const normalizedPath = `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(sessionId)}/${relativeSegments
+        const normalizedPath = `/session-assets/sessions/${encodeURIComponent(sessionId)}/${relativeSegments
           .map(part => encodeURIComponent(part))
           .join('/')}`;
 
@@ -572,16 +572,16 @@ export class FileAnnotateTool {
 
     if (!agentId || !sessionId || segments.length === 0) {
       throw new Error(
-        `assetPath must include agent ID, session ID, and asset file path (e.g., ${SESSION_ASSET_SCHEME}agents/agent/sessions/session/file.png)`
+        `assetPath must include session ID and asset file path (e.g., ${SESSION_ASSET_SCHEME}sessions/session/file.png)`
       );
     }
 
-    const normalizedPath = `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(sessionId)}/${segments
+    const normalizedPath = `/session-assets/sessions/${encodeURIComponent(sessionId)}/${segments
       .map(part => encodeURIComponent(part))
       .join('/')}`;
 
     const absolutePath = this.getStorageManager().getFullFilePath(
-      ['agents', agentId, 'sessions', sessionId, ...segments],
+      ['sessions', sessionId, ...segments],
       { ensureParent: false }
     );
 
@@ -599,7 +599,7 @@ export class FileAnnotateTool {
     sessionId: string,
     segments: string[]
   ): string {
-    return `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(sessionId)}/${segments
+    return `/session-assets/sessions/${encodeURIComponent(sessionId)}/${segments
       .map(segment => encodeURIComponent(segment))
       .join('/')}`;
   }

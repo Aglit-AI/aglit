@@ -533,16 +533,10 @@ export class PersonalizationService {
 
   private rewriteScopeReferences<T>(value: T, sourceScopeId: string, targetScopeId: string): T {
     if (typeof value === 'string') {
-      const sourceAssetPrefix = `/session-assets/${encodeURIComponent(sourceScopeId)}/`;
-      const targetAssetPrefix = `/session-assets/${encodeURIComponent(targetScopeId)}/`;
       const sourcePathMarker = `${path.sep}agents${path.sep}${sourceScopeId}${path.sep}`;
       const targetPathMarker = `${path.sep}agents${path.sep}${targetScopeId}${path.sep}`;
 
-      return value
-        .split(sourceAssetPrefix)
-        .join(targetAssetPrefix)
-        .split(sourcePathMarker)
-        .join(targetPathMarker) as T;
+      return value.split(sourcePathMarker).join(targetPathMarker) as T;
     }
 
     if (Array.isArray(value)) {
@@ -986,7 +980,7 @@ export class PersonalizationService {
       .join('/');
     return {
       filePath: targetFilePath,
-      assetUrl: `/session-assets/${encodeURIComponent(scopeId)}/${encodeURIComponent(HOME_PERSONALIZATION_SESSION_ID)}/${relativePath}`,
+      assetUrl: `/session-assets/sessions/${encodeURIComponent(HOME_PERSONALIZATION_SESSION_ID)}/${relativePath}`,
     };
   }
 

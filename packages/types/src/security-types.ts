@@ -146,7 +146,7 @@ export interface RemoteChallengeVerificationResult {
 
 export type PushNotificationPlatform = 'ios' | 'android' | 'web';
 
-export type PushNotificationService = 'apns' | 'fcm' | 'expo';
+export type PushNotificationService = 'apns' | 'fcm' | 'expo' | 'webpush';
 
 export type PushNotificationStatus = 'active' | 'revoked' | 'expired';
 
@@ -160,6 +160,11 @@ export interface RegisteredPushDevice {
   deviceFingerprint?: string | null;
   /** Base64 SPKI DER public key for notification payload encryption */
   encryptionPublicKey?: string | null;
+  /** Web Push subscription keys for browser notification subscriptions */
+  webPushKeys?: {
+    p256dh: string;
+    auth: string;
+  } | null;
   appVersion?: string | null;
   osVersion?: string | null;
   createdAt: string;
@@ -272,6 +277,11 @@ export interface DeviceRegistrationRequest {
   deviceFingerprint?: string;
   /** Base64 SPKI DER public key for notification payload encryption */
   encryptionPublicKey?: string | null;
+  /** Web Push subscription keys for browser notification subscriptions */
+  webPushKeys?: {
+    p256dh: string;
+    auth: string;
+  };
   appVersion?: string;
   osVersion?: string;
 }

@@ -13,6 +13,7 @@ export type PushNotificationManagementWorkerDependencies = {
   generateDeviceId: () => string;
   getExistingCreatedAt: (c: Context, userId: string, deviceId: string) => Promise<string | null>;
   resolveFcmServiceAccount: (env: unknown) => unknown | null;
+  resolveWebPushPublicKey: (env: unknown) => string | null;
   buildAPNsPayload: (payload: PushNotificationPayload) => Record<string, unknown>;
   sendAPNsNotification: (
     env: unknown,
@@ -24,9 +25,14 @@ export type PushNotificationManagementWorkerDependencies = {
     deviceToken: string,
     payload: PushNotificationPayload
   ) => Promise<{ success: boolean; error?: string; statusCode?: number }>;
+  sendWebPushNotification: (
+    env: unknown,
+    endpoint: string
+  ) => Promise<{ success: boolean; error?: string; statusCode?: number }>;
   pushDevicePrefix: string;
   pushUserDevicesPrefix: string;
   pushTokenToDevicePrefix: string;
+  pushLatestNotificationPrefix: string;
 };
 
 type AuthenticatedUserLike = {
@@ -36,6 +42,15 @@ type AuthenticatedUserLike = {
 
 const getAuthenticatedUser = (c: Context): AuthenticatedUserLike | undefined =>
   c.get('authenticatedUser') as AuthenticatedUserLike | undefined;
+
+const buildLatestNotificationRecord = (payload: PushNotificationPayload) => ({
+  type: payload.type,
+  title: payload.title,
+  body: payload.body,
+  imageUrl: payload.imageUrl ?? null,
+  data: payload.data ?? {},
+  createdAt: new Date().toISOString(),
+});
 
 export const createPushNotificationManagementWorker = (
   deps: PushNotificationManagementWorkerDependencies
@@ -51,6 +66,15 @@ export const createPushNotificationManagementWorker = (
       console.error('❌ [Push Diagnostic] Error:', error);
       return c.json({ success: false, error: 'Failed to process diagnostic' }, 500);
     }
+  });
+
+  app.get('/me/push/webpush-config', deps.requireAuth, c => {
+    const publicKey = deps.resolveWebPushPublicKey(c.env);
+    return c.json({
+      success: true,
+      supported: Boolean(publicKey),
+      publicKey,
+    });
   });
 
   app.post('/me/push/devices', deps.requireAuth, async c => {
@@ -97,7 +121,9 @@ export const createPushNotificationManagementWorker = (
       }
 
       const now = new Date().toISOString();
-      const service = body.service ?? (body.platform === 'ios' ? 'apns' : 'fcm');
+      const service =
+        body.service ??
+        (body.platform === 'ios' ? 'apns' : body.platform === 'web' ? 'webpush' : 'fcm');
       if (isUpdate) {
         const deviceKey = `${deps.pushDevicePrefix}${userId}:${deviceId}`;
         const deviceData = await (c.env as { PUSH_DEVICES: KVNamespace }).PUSH_DEVICES.get(
@@ -124,6 +150,7 @@ export const createPushNotificationManagementWorker = (
           typeof body.encryptionPublicKey === 'string'
             ? body.encryptionPublicKey
             : (existingDevice?.encryptionPublicKey ?? null),
+        webPushKeys: body.webPushKeys ?? existingDevice?.webPushKeys ?? null,
         appVersion: body.appVersion ?? null,
         osVersion: body.osVersion ?? null,
         createdAt: isUpdate ? ((await deps.getExistingCreatedAt(c, userId, deviceId)) ?? now) : now,
@@ -248,6 +275,27 @@ export const createPushNotificationManagementWorker = (
     }
   });
 
+  app.get('/me/push/notifications/latest', deps.requireAuth, async c => {
+    try {
+      const authenticatedUser = getAuthenticatedUser(c);
+      const userId = authenticatedUser?.id;
+
+      if (!userId) {
+        return c.json({ success: false, error: 'Missing authentication data' }, 403);
+      }
+
+      const latestKey = `${deps.pushLatestNotificationPrefix}${userId}`;
+      const latest = await (c.env as { PUSH_DEVICES: KVNamespace }).PUSH_DEVICES.get(latestKey);
+      return c.json({
+        success: true,
+        notification: latest ? JSON.parse(latest) : null,
+      });
+    } catch (error) {
+      console.error('❌ [Push] Latest notification read error:', error);
+      return c.json({ success: false, error: 'Failed to read latest notification' }, 500);
+    }
+  });
+
   app.post('/me/push/send', deps.requireAuth, async c => {
     try {
       const authenticatedUser = getAuthenticatedUser(c);
@@ -265,6 +313,7 @@ export const createPushNotificationManagementWorker = (
       };
       const hasApnsConfig = !!(env.APNS_KEY && env.APNS_KEY_ID && env.APNS_TEAM_ID);
       const hasFcmConfig = deps.resolveFcmServiceAccount(c.env) !== null;
+      const hasWebPushConfig = deps.resolveWebPushPublicKey(c.env) !== null;
 
       const body = await c.req.json<{
         payload?: PushNotificationPayload;
@@ -349,6 +398,35 @@ export const createPushNotificationManagementWorker = (
           } else {
             results.push({ deviceId, success: false, error: result.error });
             if (result.statusCode === 404) {
+              device.status = 'expired';
+              await env.PUSH_DEVICES.put(deviceKey, JSON.stringify(device));
+            }
+          }
+          continue;
+        }
+
+        if (device.platform === 'web' && device.service === 'webpush') {
+          if (!hasWebPushConfig) {
+            results.push({ deviceId, success: false, error: 'Web Push not configured on server' });
+            continue;
+          }
+
+          const latestKey = `${deps.pushLatestNotificationPrefix}${userId}`;
+          await env.PUSH_DEVICES.put(
+            latestKey,
+            JSON.stringify(buildLatestNotificationRecord(payloadForDevice)),
+            { expirationTtl: 60 * 60 * 24 * 7 }
+          );
+
+          const result = await deps.sendWebPushNotification(c.env, device.pushToken);
+          if (result.success) {
+            successCount += 1;
+            results.push({ deviceId, success: true });
+            device.lastNotificationAt = new Date().toISOString();
+            await env.PUSH_DEVICES.put(deviceKey, JSON.stringify(device));
+          } else {
+            results.push({ deviceId, success: false, error: result.error });
+            if (result.statusCode === 404 || result.statusCode === 410) {
               device.status = 'expired';
               await env.PUSH_DEVICES.put(deviceKey, JSON.stringify(device));
             }

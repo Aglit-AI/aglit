@@ -1,7 +1,5 @@
-import { BrowserWindow, ipcMain, screen, app, shell } from 'electron';
-import { execFile } from 'child_process';
+import { ipcMain, app } from 'electron';
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 import { container } from 'tsyringe';
 import type { DesktopService } from '../api/src/services/core/desktop-automation-service';
@@ -22,35 +20,11 @@ type ProactiveLearningFramePayload = {
 };
 
 const DEFAULT_LIMIT = 200;
-let proactiveLearningWindow: BrowserWindow | null = null;
 let handlersRegistered = false;
-let allowClose = false;
-const GLOBAL_WINDOW_KEY = '__proactiveLearningWindow__';
 
 export function setupProactiveLearningHandlers(): void {
   if (handlersRegistered) return;
   handlersRegistered = true;
-
-  app.on('before-quit', () => {
-    allowClose = true;
-    if (proactiveLearningWindow && !proactiveLearningWindow.isDestroyed()) {
-      proactiveLearningWindow.close();
-    }
-  });
-
-  ipcMain.handle('proactive-learning:open', () => {
-    openProactiveLearningWindow();
-    return { success: true };
-  });
-
-  ipcMain.handle('proactive-learning:close', () => {
-    closeProactiveLearningWindow();
-    return { success: true };
-  });
-
-  ipcMain.handle('proactive-learning:get-state', () => {
-    return { open: proactiveLearningWindow !== null && !proactiveLearningWindow.isDestroyed() };
-  });
 
   ipcMain.handle(
     'proactive-learning:list-frames',
@@ -74,35 +48,11 @@ export function setupProactiveLearningHandlers(): void {
     }
   );
 
-  ipcMain.handle('proactive-learning:open-json', async (_event, args?: { jsonPath?: string }) => {
-    if (!args?.jsonPath) {
-      return { success: false, error: 'jsonPath required' };
-    }
-    const jsonPath = expandHomeDir(args.jsonPath);
-    try {
-      await new Promise<void>((resolve, reject) => {
-        execFile('open', ['-a', 'TextEdit', jsonPath], error => {
-          if (error) {
-            reject(error);
-            return;
-          }
-          resolve();
-        });
-      });
-    } catch {
-      const result = await shell.openPath(jsonPath);
-      if (result) {
-        return { success: false, error: result };
-      }
-    }
-    return { success: true };
-  });
-
   ipcMain.handle('proactive-learning:get-frame', (_event, args?: { jsonPath?: string }) => {
     if (!args?.jsonPath) {
       return { success: false, error: 'jsonPath required' };
     }
-    const jsonPath = expandHomeDir(args.jsonPath);
+    const jsonPath = args.jsonPath;
     if (!fs.existsSync(jsonPath)) {
       return { success: false, error: 'Frame not found' };
     }
@@ -148,103 +98,6 @@ export function setupProactiveLearningHandlers(): void {
   ipcMain.handle('proactive-learning:get-history', () => {
     return getProactiveHistory();
   });
-}
-
-export function openProactiveLearningWindow(): void {
-  const existing = getExistingProactiveWindow();
-  if (existing) {
-    proactiveLearningWindow = existing;
-    existing.show();
-    existing.focus();
-    return;
-  }
-
-  const preloadPath = path.join(__dirname, 'preload.js');
-  const disableBackgroundThrottling =
-    (process.env.AGLIT_DISABLE_BACKGROUND_THROTTLING || '').trim() === '1';
-  const { height: screenHeight } = screen.getPrimaryDisplay().workAreaSize;
-  const windowWidth = 380;
-  const windowHeight = Math.max(260, Math.round(screenHeight / 2.6));
-  proactiveLearningWindow = new BrowserWindow({
-    width: windowWidth,
-    height: windowHeight,
-    frame: false,
-    backgroundColor: '#0f172a',
-    title: 'Proactive Learning',
-    resizable: false,
-    minimizable: true,
-    maximizable: false,
-    closable: true,
-    alwaysOnTop: true,
-    webPreferences: {
-      preload: preloadPath,
-      contextIsolation: true,
-      nodeIntegration: false,
-      webSecurity: true,
-      allowRunningInsecureContent: false,
-      backgroundThrottling: !disableBackgroundThrottling,
-    },
-  });
-
-  // Use path-based detection to match main.ts behavior
-  const execPath = process.execPath || process.argv[0] || '';
-  const isDev = (() => {
-    if (process.env.NODE_ENV === 'production') return false;
-    if (process.env.NODE_ENV === 'development') return true;
-    // If running from a bundled .app, it's production
-    if (execPath.includes('.app/Contents/MacOS/')) return false;
-    // If running from dist-electron or node_modules/.bin, it's likely development
-    if (execPath.includes('dist-electron') || execPath.includes('node_modules/.bin/electron'))
-      return true;
-    return true;
-  })();
-
-  if (isDev) {
-    const devURL =
-      process.env.VITE_DEV_SERVER_URL ||
-      `http://localhost:${process.env.VITE_DESKTOP_APP_PORT || '5174'}`;
-    void proactiveLearningWindow.loadURL(`${devURL}/proactive-learning.html`);
-  } else {
-    // In production, load from Express server (same as main window)
-    const serverPort = parseInt(process.env.SERVER_PORT || '49117');
-    void proactiveLearningWindow.loadURL(`http://localhost:${serverPort}/proactive-learning.html`);
-  }
-
-  proactiveLearningWindow.on('close', event => {
-    if (!allowClose) {
-      event.preventDefault();
-      return;
-    }
-  });
-
-  proactiveLearningWindow.on('closed', () => {
-    proactiveLearningWindow = null;
-    const globalAny = global as typeof globalThis & Record<string, BrowserWindow | undefined>;
-    globalAny[GLOBAL_WINDOW_KEY] = undefined;
-  });
-
-  const globalAny = global as typeof globalThis & Record<string, BrowserWindow | undefined>;
-  globalAny[GLOBAL_WINDOW_KEY] = proactiveLearningWindow;
-}
-
-function closeProactiveLearningWindow(): void {
-  const existing = getExistingProactiveWindow();
-  if (existing && !existing.isDestroyed()) {
-    allowClose = true;
-    existing.close();
-    allowClose = false;
-  }
-}
-
-function getExistingProactiveWindow(): BrowserWindow | null {
-  const globalAny = global as typeof globalThis & Record<string, BrowserWindow | undefined>;
-  const cached = globalAny[GLOBAL_WINDOW_KEY];
-  if (cached && !cached.isDestroyed()) {
-    return cached;
-  }
-  const windows = BrowserWindow.getAllWindows();
-  const found = windows.find(win => win.getTitle() === 'Proactive Learning');
-  return found ?? null;
 }
 
 function recordProactiveFrame(args: { action: string; timestamp: number; payload: unknown }): {
@@ -365,16 +218,6 @@ function ensureDir(targetPath: string): void {
   }
 }
 
-function isDevMode(): boolean {
-  const execPath = process.execPath || process.argv[0] || '';
-  if (process.env.NODE_ENV === 'production') return false;
-  if (process.env.NODE_ENV === 'development') return true;
-  if (execPath.includes('.app/Contents/MacOS/')) return false;
-  if (execPath.includes('dist-electron') || execPath.includes('node_modules/.bin/electron'))
-    return true;
-  return true;
-}
-
 function resolveUserDataRoot(): string {
   // Use Electron's app.getPath which respects app.setName() from main.ts
   return app.getPath('userData');
@@ -386,11 +229,4 @@ function resolveLogsRoot(): string {
     return baseDir;
   }
   return path.join(baseDir, 'logs');
-}
-
-function expandHomeDir(inputPath: string): string {
-  if (inputPath.startsWith('~/')) {
-    return path.join(os.homedir(), inputPath.slice(2));
-  }
-  return inputPath;
 }

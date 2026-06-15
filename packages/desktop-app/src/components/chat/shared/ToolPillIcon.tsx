@@ -1,17 +1,17 @@
 import React, { useEffect, useState } from 'react';
 
-import { REMOTE_DEVICE_PATH_PREFIX } from '../../../config/remote-route-paths';
-
 interface ToolPillIconProps {
   src?: string | null;
   sizeClassName?: string;
   className?: string;
   fallback?: React.ReactNode;
   forceWhite?: boolean;
+  showIconWell?: boolean;
 }
 
 const LOCALHOST_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]']);
 const EMOJI_ICON_PATTERN = /\p{Extended_Pictographic}/u;
+const REMOTE_DEVICE_PATH_PREFIX = '/devices';
 
 export const sanitizeToolPillIconSrc = (src?: string | null): string | null => {
   if (typeof src !== 'string') {
@@ -92,6 +92,7 @@ export const ToolPillIcon: React.FC<ToolPillIconProps> = ({
   className = '',
   fallback = null,
   forceWhite = false,
+  showIconWell = false,
 }) => {
   const [didFail, setDidFail] = useState(false);
   const safeSrc = resolveToolPillIconSrc(src);
@@ -122,7 +123,7 @@ export const ToolPillIcon: React.FC<ToolPillIconProps> = ({
     return fallback ? <>{fallback}</> : null;
   }
 
-  return (
+  const image = (
     <img
       src={safeSrc}
       alt=""
@@ -140,5 +141,15 @@ export const ToolPillIcon: React.FC<ToolPillIconProps> = ({
         setDidFail(true);
       }}
     />
+  );
+
+  if (!showIconWell || forceWhite) {
+    return image;
+  }
+
+  return (
+    <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-slate-900/10 bg-slate-900/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]">
+      {image}
+    </span>
   );
 };

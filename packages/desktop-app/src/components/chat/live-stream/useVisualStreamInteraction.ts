@@ -11,6 +11,7 @@ export type VisualStreamType = 'desktop' | 'app' | 'browser';
 
 /** Click types supported by desktop and app tools */
 export type ClickType = 'left' | 'right' | 'double';
+export type GestureType = 'touchpad_expand' | 'show_desktop';
 
 /** Scroll direction for desktop and app tools */
 export type ScrollDirection = 'up' | 'down' | 'left' | 'right';
@@ -41,7 +42,7 @@ export interface UseVisualStreamInteractionParams {
   directInputTransport?: {
     isReady: () => boolean;
     sendReliable: (payload: Record<string, unknown>) => boolean;
-    sendVolatile: (payload: Record<string, unknown>) => boolean;
+    sendVolatile?: (payload: Record<string, unknown>) => boolean;
   };
   /** Optional fallback when WebRTC direct input transport is unavailable */
   directInputFallback?: (payload: Record<string, unknown>) => Promise<void>;
@@ -76,6 +77,13 @@ export interface ScrollParams {
   /** Y coordinate for scroll origin */
   y?: number;
   /** Coordinate system for the optional scroll origin */
+  coordinateSystem?: 'viewport' | 'window' | 'display' | 'screen';
+}
+
+export interface GestureParams {
+  gestureType: GestureType;
+  x?: number;
+  y?: number;
   coordinateSystem?: 'viewport' | 'window' | 'display' | 'screen';
 }
 
@@ -138,6 +146,8 @@ export interface UseVisualStreamInteractionResult {
   }) => Promise<void>;
   /** Send a scroll event */
   scroll: (params: ScrollParams) => Promise<void>;
+  /** Send a desktop gesture event */
+  gesture: (params: GestureParams) => Promise<void>;
   /** Send a type event */
   type: (params: TypeParams) => Promise<void>;
   /** Send a key event */
@@ -148,10 +158,23 @@ export interface UseVisualStreamInteractionResult {
   isReady: boolean;
 }
 
+const directInputUnavailableLastWarnAt = new Map<string, number>();
+
 const warnDirectInputUnavailable = (
   action: 'move' | 'click' | 'scroll' | 'type' | 'key' | 'fileDrop',
   streamType: VisualStreamType
 ): void => {
+  if (action === 'move') {
+    return;
+  }
+  const key = `${streamType}:${action}`;
+  const now = Date.now();
+  const minIntervalMs = action === 'scroll' ? 5_000 : 1_000;
+  const lastWarnAt = directInputUnavailableLastWarnAt.get(key) ?? 0;
+  if (now - lastWarnAt < minIntervalMs) {
+    return;
+  }
+  directInputUnavailableLastWarnAt.set(key, now);
   console.warn('[VisualStreamInteraction] WebRTC direct input unavailable', {
     action,
     streamType,
@@ -166,6 +189,7 @@ const logDirectInputDispatch = (
     | 'click'
     | 'drag'
     | 'scroll'
+    | 'gesture'
     | 'type'
     | 'key'
     | 'fileDrop',
@@ -312,20 +336,27 @@ export function useVisualStreamInteraction({
   );
 
   const sendDirectInput = useCallback(
-    (transport: 'reliable' | 'volatile', payload: Record<string, unknown>): boolean => {
+    (
+      payload: Record<string, unknown>,
+      options: { transport?: 'reliable' | 'volatile' } = {}
+    ): boolean => {
       if (!directInputTransport?.isReady()) {
         return false;
       }
       const enrichedPayload = buildDirectInputPayload(payload);
       try {
-        return transport === 'reliable'
-          ? directInputTransport.sendReliable(enrichedPayload)
-          : directInputTransport.sendVolatile(enrichedPayload);
+        if (options.transport === 'volatile' && directInputTransport.sendVolatile) {
+          return directInputTransport.sendVolatile(enrichedPayload);
+        }
+        return directInputTransport.sendReliable(enrichedPayload);
       } catch (error) {
-        console.warn('[VisualStreamInteraction] WebRTC direct input send failed', {
-          transport,
-          error,
-        });
+        const type = typeof payload.type === 'string' ? payload.type : 'unknown';
+        if (type !== 'move' && type !== 'mouseDrag' && type !== 'scroll') {
+          console.warn('[VisualStreamInteraction] WebRTC direct input send failed', {
+            type,
+            error,
+          });
+        }
         return false;
       }
     },
@@ -357,12 +388,15 @@ export function useVisualStreamInteraction({
       const normalizedY = Math.round(y);
 
       if (
-        sendDirectInput('volatile', {
-          type: 'move',
-          x: normalizedX,
-          y: normalizedY,
-          coordinateSystem,
-        })
+        sendDirectInput(
+          {
+            type: 'move',
+            x: normalizedX,
+            y: normalizedY,
+            coordinateSystem,
+          },
+          { transport: 'volatile' }
+        )
       ) {
         return;
       }
@@ -383,7 +417,7 @@ export function useVisualStreamInteraction({
       const normalizedY = Math.round(y);
 
       if (
-        sendDirectInput('reliable', {
+        sendDirectInput({
           type: 'click',
           x: normalizedX,
           y: normalizedY,
@@ -434,7 +468,7 @@ export function useVisualStreamInteraction({
       const resolvedCoordinateSystem =
         coordinateSystem ?? (effectiveDirectInputStreamType === 'browser' ? 'viewport' : 'window');
       if (
-        sendDirectInput('reliable', {
+        sendDirectInput({
           type: 'mouseDown',
           x: normalizedX,
           y: normalizedY,
@@ -478,7 +512,7 @@ export function useVisualStreamInteraction({
       const resolvedCoordinateSystem =
         coordinateSystem ?? (effectiveDirectInputStreamType === 'browser' ? 'viewport' : 'window');
       if (
-        sendDirectInput('reliable', {
+        sendDirectInput({
           type: 'mouseUp',
           x: normalizedX,
           y: normalizedY,
@@ -522,13 +556,16 @@ export function useVisualStreamInteraction({
       const resolvedCoordinateSystem =
         coordinateSystem ?? (effectiveDirectInputStreamType === 'browser' ? 'viewport' : 'window');
       if (
-        sendDirectInput('volatile', {
-          type: 'mouseDrag',
-          x: normalizedX,
-          y: normalizedY,
-          clickType: clickType === 'right' ? 'right' : 'left',
-          coordinateSystem: resolvedCoordinateSystem,
-        })
+        sendDirectInput(
+          {
+            type: 'mouseDrag',
+            x: normalizedX,
+            y: normalizedY,
+            clickType: clickType === 'right' ? 'right' : 'left',
+            coordinateSystem: resolvedCoordinateSystem,
+          },
+          { transport: 'volatile' }
+        )
       ) {
         logDirectInputDispatch('mouseDrag', {
           streamType: effectiveDirectInputStreamType,
@@ -539,20 +576,9 @@ export function useVisualStreamInteraction({
         });
         return;
       }
-      if (
-        await sendFallbackInput({
-          type: 'mouseDrag',
-          x: normalizedX,
-          y: normalizedY,
-          clickType: clickType === 'right' ? 'right' : 'left',
-          coordinateSystem: resolvedCoordinateSystem,
-        })
-      ) {
-        return;
-      }
       warnDirectInputUnavailable('move', effectiveDirectInputStreamType);
     },
-    [effectiveDirectInputStreamType, isReady, sendDirectInput, sendFallbackInput]
+    [effectiveDirectInputStreamType, isReady, sendDirectInput]
   );
 
   const drag = useCallback(
@@ -575,7 +601,7 @@ export function useVisualStreamInteraction({
       }
 
       if (
-        sendDirectInput('reliable', {
+        sendDirectInput({
           type: 'drag',
           fromX: Math.round(fromX),
           fromY: Math.round(fromY),
@@ -637,14 +663,17 @@ export function useVisualStreamInteraction({
         coordinateSystem ?? (effectiveDirectInputStreamType === 'browser' ? 'viewport' : 'window');
 
       if (
-        sendDirectInput('volatile', {
-          type: 'scroll',
-          deltaX,
-          deltaY,
-          ...(typeof x === 'number' ? { x: Math.round(x) } : {}),
-          ...(typeof y === 'number' ? { y: Math.round(y) } : {}),
-          coordinateSystem: resolvedCoordinateSystem,
-        })
+        sendDirectInput(
+          {
+            type: 'scroll',
+            deltaX,
+            deltaY,
+            ...(typeof x === 'number' ? { x: Math.round(x) } : {}),
+            ...(typeof y === 'number' ? { y: Math.round(y) } : {}),
+            coordinateSystem: resolvedCoordinateSystem,
+          },
+          { transport: 'volatile' }
+        )
       ) {
         logDirectInputDispatch('scroll', {
           streamType: effectiveDirectInputStreamType,
@@ -656,23 +685,46 @@ export function useVisualStreamInteraction({
         });
         return;
       }
-      if (
-        await sendFallbackInput({
-          type: 'scroll',
-          deltaX,
-          deltaY,
-          ...(typeof x === 'number' ? { x: Math.round(x) } : {}),
-          ...(typeof y === 'number' ? { y: Math.round(y) } : {}),
-          coordinateSystem: resolvedCoordinateSystem,
-        })
-      ) {
-        return;
-      }
       void derivedDirection;
       void scrollAmount;
       void x;
       void y;
       warnDirectInputUnavailable('scroll', effectiveDirectInputStreamType);
+    },
+    [effectiveDirectInputStreamType, isReady, sendDirectInput]
+  );
+
+  const gesture = useCallback(
+    async ({ gestureType, x, y, coordinateSystem }: GestureParams) => {
+      if (!isReady) {
+        console.warn('[VisualStreamInteraction] Not ready for interactions');
+        return;
+      }
+
+      const resolvedCoordinateSystem =
+        coordinateSystem ?? (effectiveDirectInputStreamType === 'browser' ? 'viewport' : 'window');
+      const payload = {
+        type: 'gesture',
+        gestureType,
+        ...(typeof x === 'number' ? { x: Math.round(x) } : {}),
+        ...(typeof y === 'number' ? { y: Math.round(y) } : {}),
+        coordinateSystem: resolvedCoordinateSystem,
+      };
+
+      if (sendDirectInput(payload)) {
+        logDirectInputDispatch('gesture', {
+          streamType: effectiveDirectInputStreamType,
+          gestureType,
+          x: typeof x === 'number' ? Math.round(x) : null,
+          y: typeof y === 'number' ? Math.round(y) : null,
+          coordinateSystem: resolvedCoordinateSystem,
+        });
+        return;
+      }
+      if (await sendFallbackInput(payload)) {
+        return;
+      }
+      warnDirectInputUnavailable('click', effectiveDirectInputStreamType);
     },
     [effectiveDirectInputStreamType, isReady, sendDirectInput, sendFallbackInput]
   );
@@ -686,7 +738,7 @@ export function useVisualStreamInteraction({
       }
 
       if (
-        sendDirectInput('reliable', {
+        sendDirectInput({
           type: 'type',
           text,
           ...(sensitive ? { sensitive: true } : {}),
@@ -725,7 +777,7 @@ export function useVisualStreamInteraction({
       }
 
       if (
-        sendDirectInput('reliable', {
+        sendDirectInput({
           type: 'key',
           key: key.trim(),
           ...(modifiers ? { modifiers } : {}),
@@ -782,7 +834,7 @@ export function useVisualStreamInteraction({
         coordinateSystem: resolvedCoordinateSystem,
       };
 
-      if (sendDirectInput('reliable', payload)) {
+      if (sendDirectInput(payload)) {
         logDirectInputDispatch('fileDrop', {
           streamType: effectiveDirectInputStreamType,
           name: params.name,
@@ -806,6 +858,7 @@ export function useVisualStreamInteraction({
     click,
     drag,
     scroll,
+    gesture,
     type,
     key,
     fileDrop,

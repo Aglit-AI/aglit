@@ -900,20 +900,25 @@ const createSurfaceApiRouter = (): Router => {
     });
     await forwardProxyResponse(upstream, res);
   });
-  router.post('/chats/:agentId/:sessionId/voice-mode', async (req, res) => {
-    const agentId = req.params.agentId?.trim();
+  router.post('/chats/:sessionId/voice-mode', async (req, res) => {
+    const agentId =
+      typeof (req.body as { agentId?: unknown } | undefined)?.agentId === 'string'
+        ? (req.body as { agentId?: string }).agentId!.trim()
+        : typeof (req as typeof req & { agentId?: unknown }).agentId === 'string'
+          ? (req as typeof req & { agentId?: string }).agentId!.trim()
+          : '';
     const sessionId = req.params.sessionId?.trim();
     const voiceMode = (req.body as { voiceMode?: unknown } | undefined)?.voiceMode;
-    if (!agentId || !sessionId || typeof voiceMode !== 'boolean') {
+    if (!sessionId || typeof voiceMode !== 'boolean') {
       return res.status(400).json({
         success: false,
-        error: 'agentId, sessionId, and boolean voiceMode are required',
+        error: 'sessionId and boolean voiceMode are required',
       });
     }
     const storageManager = container.resolve<FileStorageManager>('StorageManager');
     const sessionPath = storageManager.getFullFilePath(['sessions', sessionId]);
     await updateSessionVoiceMode(sessionPath, voiceMode);
-    return res.json({ success: true, voiceMode });
+    return res.json({ success: true, voiceMode, ...(agentId ? { agentId } : {}) });
   });
   router.get('/agents', async (req, res) => {
     const storageManager = container.resolve<FileStorageManager>('StorageManager');
@@ -1096,6 +1101,17 @@ const createSurfaceApiRouter = (): Router => {
         {
           storageManager,
           liveStreamStateService: container.resolve(StreamStateRepository),
+          captureLatestDeviceFrame: async () => {
+            const windowRecordingService = container.resolve(WindowRecordingService);
+            const displayIndex = windowRecordingService.getPrimaryDisplayIndex();
+            return windowRecordingService.captureDisplayScreenshotBuffer(displayIndex, {
+              format: 'jpeg',
+              quality: 82,
+              width: 360,
+              height: 225,
+              sessionId: 'device-latest-frame',
+            });
+          },
         },
         { prefix: 'session-assets' }
       );

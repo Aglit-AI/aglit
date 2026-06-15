@@ -3842,12 +3842,9 @@ class VoiceWebSocketService {
   ): Promise<string | null> {
     try {
       const storageManager = container.resolve<FileStorageManager>('FileStorageManager');
-      const sessionPath = storageManager.getFullFilePath(
-        ['agents', agentId, 'sessions', chatSessionId],
-        {
-          ensureParent: false,
-        }
-      );
+      const sessionPath = storageManager.getFullFilePath(['sessions', chatSessionId], {
+        ensureParent: false,
+      });
       const configPath = path.join(sessionPath, 'session-config.json');
       if (!fs.existsSync(configPath)) {
         return null;
@@ -3894,12 +3891,9 @@ class VoiceWebSocketService {
     }
     try {
       const storageManager = container.resolve<FileStorageManager>('FileStorageManager');
-      const sessionPath = storageManager.getFullFilePath(
-        ['agents', agentId, 'sessions', chatSessionId],
-        {
-          ensureParent: false,
-        }
-      );
+      const sessionPath = storageManager.getFullFilePath(['sessions', chatSessionId], {
+        ensureParent: false,
+      });
       if (this.hasAnyAssistantMessage(sessionPath)) {
         return false;
       }
@@ -4231,7 +4225,7 @@ class VoiceWebSocketService {
       }
     }
 
-    const sessionAssetsPrefix = `/session-assets/${agentId}/${sessionId}/`;
+    const sessionAssetsPrefix = `/session-assets/sessions/${sessionId}/`;
     if (trimmed.startsWith(sessionAssetsPrefix)) {
       const rest = trimmed.slice(sessionAssetsPrefix.length);
       return path.join(
@@ -4423,10 +4417,9 @@ class VoiceWebSocketService {
         }
 
         const storageManager = container.resolve<FileStorageManager>('FileStorageManager');
-        const sessionPath = storageManager.getFullFilePath(
-          ['agents', agentId, 'sessions', chatSessionId],
-          { ensureParent: false }
-        );
+        const sessionPath = storageManager.getFullFilePath(['sessions', chatSessionId], {
+          ensureParent: false,
+        });
         const configPath = path.join(sessionPath, 'session-config.json');
         if (fs.existsSync(configPath)) {
           const rawConfig = fs.readFileSync(configPath, 'utf-8');
@@ -5441,10 +5434,9 @@ class VoiceWebSocketService {
 
     try {
       const storageManager = container.resolve<FileStorageManager>('FileStorageManager');
-      const sessionPath = storageManager.getFullFilePath(
-        ['agents', agentId, 'sessions', sessionId],
-        { ensureParent: false }
-      );
+      const sessionPath = storageManager.getFullFilePath(['sessions', sessionId], {
+        ensureParent: false,
+      });
       const configPath = path.join(sessionPath, 'session-config.json');
 
       if (!fs.existsSync(configPath)) {
@@ -5867,7 +5859,7 @@ class VoiceWebSocketService {
     try {
       const storageManager = container.resolve<FileStorageManager>('FileStorageManager');
       const clipsDir = storageManager.getFullFilePath(
-        ['agents', agentId, 'sessions', chatSessionId, 'artifacts', 'voice-clips'],
+        ['sessions', chatSessionId, 'artifacts', 'voice-clips'],
         { ensureDirectory: true }
       );
 
@@ -5879,7 +5871,7 @@ class VoiceWebSocketService {
       writeWavFile(localPath, audio, session.config.sampleRate || SAMPLE_RATE);
 
       // Build a session-assets path (works in desktop + remote chat).
-      const sessionAssetPath = `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(
+      const sessionAssetPath = `/session-assets/sessions/${encodeURIComponent(
         chatSessionId
       )}/artifacts/voice-clips/${encodeURIComponent(filename)}`;
 
@@ -6244,7 +6236,7 @@ class VoiceWebSocketService {
       }> = [];
 
       const scanAgentSessions = (agentId: string): void => {
-        const sessionsRoot = storageManager.getFullFilePath(['agents', agentId, 'sessions'], {
+        const sessionsRoot = storageManager.getFullFilePath(['sessions'], {
           ensureParent: false,
         });
         if (!fs.existsSync(sessionsRoot)) {
@@ -6480,12 +6472,9 @@ class VoiceWebSocketService {
 
     try {
       const storageManager = container.resolve<FileStorageManager>('FileStorageManager');
-      const sessionPath = storageManager.getFullFilePath(
-        ['agents', agentId, 'sessions', chatSessionId],
-        {
-          ensureParent: false,
-        }
-      );
+      const sessionPath = storageManager.getFullFilePath(['sessions', chatSessionId], {
+        ensureParent: false,
+      });
       const configPath = path.join(sessionPath, 'session-config.json');
       if (!fs.existsSync(configPath)) {
         return;
@@ -6730,10 +6719,9 @@ class VoiceWebSocketService {
           }
           try {
             const storageManager = container.resolve<FileStorageManager>('FileStorageManager');
-            const sessionPath = storageManager.getFullFilePath(
-              ['agents', agentId, 'sessions', chatSessionId],
-              { ensureParent: false }
-            );
+            const sessionPath = storageManager.getFullFilePath(['sessions', chatSessionId], {
+              ensureParent: false,
+            });
             const configPath = path.join(sessionPath, 'session-config.json');
             if (fs.existsSync(configPath)) {
               const rawConfig = fs.readFileSync(configPath, 'utf-8');

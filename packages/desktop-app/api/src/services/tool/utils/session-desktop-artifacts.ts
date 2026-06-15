@@ -3,6 +3,7 @@ import * as path from 'path';
 
 import type { ToolExecutionContext } from '../tool-provider-types';
 import { FileStorageManager } from '../../core/file-storage-manager';
+import { getCanonicalSessionPath } from '../../chat/session-path-resolver';
 
 export interface SessionDirectoryInfo {
   sessionPath: string;
@@ -38,43 +39,36 @@ const storageManager = new FileStorageManager();
 export const resolveSessionDirectories = (
   context?: ToolExecutionContext
 ): SessionDirectoryInfo | null => {
-  const agentId = context?.agentId;
   const sessionId = context?.sessionId;
 
-  if (!agentId || !sessionId) {
+  if (!sessionId) {
     return null;
   }
 
-  const sessionPath = storageManager.getFullFilePath(['agents', agentId, 'sessions', sessionId], {
+  const sessionPath = getCanonicalSessionPath(storageManager, sessionId, {
     ensureDirectory: true,
   });
-  const appsDir = storageManager.getFullFilePath(
-    ['agents', agentId, 'sessions', sessionId, 'apps'],
-    { ensureDirectory: true }
-  );
+  const appsDir = storageManager.getFullFilePath(['sessions', sessionId, 'apps'], {
+    ensureDirectory: true,
+  });
   const screenshotsDir = storageManager.getFullFilePath(
-    ['agents', agentId, 'sessions', sessionId, 'apps', 'screenshots'],
+    ['sessions', sessionId, 'apps', 'screenshots'],
     { ensureDirectory: true }
   );
-  const desktopDir = storageManager.getFullFilePath(
-    ['agents', agentId, 'sessions', sessionId, 'desktop'],
-    { ensureDirectory: true }
-  );
+  const desktopDir = storageManager.getFullFilePath(['sessions', sessionId, 'desktop'], {
+    ensureDirectory: true,
+  });
   const desktopScreensDir = storageManager.getFullFilePath(
-    ['agents', agentId, 'sessions', sessionId, 'desktop', 'screens'],
+    ['sessions', sessionId, 'desktop', 'screens'],
     { ensureDirectory: true }
   );
   const latestMetadataPath = storageManager.getFullFilePath([
-    'agents',
-    agentId,
     'sessions',
     sessionId,
     'apps',
     'latest-screenshot.json',
   ]);
   const latestIndexPath = storageManager.getFullFilePath([
-    'agents',
-    agentId,
     'sessions',
     sessionId,
     'apps',
@@ -93,10 +87,9 @@ export const resolveSessionDirectories = (
 };
 
 export const ensureDetachedSessionDirectories = (): SessionDirectoryInfo => {
-  const baseDir = storageManager.getFullFilePath(
-    ['agents', '_shared', 'sessions', 'desktop-tools'],
-    { ensureDirectory: true }
-  );
+  const baseDir = storageManager.getFullFilePath(['sessions', 'desktop-tools'], {
+    ensureDirectory: true,
+  });
   const appsDir = path.join(baseDir, 'apps');
   const screenshotsDir = path.join(appsDir, 'screenshots');
   const desktopDir = path.join(baseDir, 'desktop');

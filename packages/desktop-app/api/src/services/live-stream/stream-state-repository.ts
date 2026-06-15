@@ -448,7 +448,7 @@ export class StreamStateRepository {
           ],
           { ensureDirectory: false }
         );
-        uriBase = `${APP_SCHEME}://session/agents/${agent}/sessions/${session}/browsers/${encodeURIComponent(
+        uriBase = `${APP_SCHEME}://session/sessions/${session}/browsers/${encodeURIComponent(
           sanitizedStreamId
         )}/live-stream/browser/${encodeURIComponent(sanitizedStreamId)}`;
       } else if (streamType === 'desktop' || streamType === 'app') {
@@ -479,7 +479,7 @@ export class StreamStateRepository {
           );
           if (fs.existsSync(candidateDir)) {
             resolvedFramesDir = candidateDir;
-            resolvedUriBase = `${APP_SCHEME}://session/agents/${agent}/sessions/${session}/${streamType}/${resourceId}/live-stream/${streamType}/${encodeURIComponent(
+            resolvedUriBase = `${APP_SCHEME}://session/sessions/${session}/${streamType}/${resourceId}/live-stream/${streamType}/${encodeURIComponent(
               sanitizedStreamId
             )}`;
             break;
@@ -496,7 +496,7 @@ export class StreamStateRepository {
         const { baseDir } = this.getStatePaths(agent, session);
         const sanitizedStreamId = this.sanitizeBrowserStreamIdForPath(streamId);
         framesDir = path.join(baseDir, sanitizedStreamId, 'frames');
-        uriBase = `${APP_SCHEME}://session/agents/${agent}/sessions/${session}/live-streams/${encodeURIComponent(
+        uriBase = `${APP_SCHEME}://session/sessions/${session}/live-streams/${encodeURIComponent(
           sanitizedStreamId
         )}/frames`;
       }
@@ -540,7 +540,7 @@ export class StreamStateRepository {
           ],
           { ensureDirectory: false }
         );
-        uriBase = `${APP_SCHEME}://session/agents/${agent}/sessions/${session}/browsers/${encodeURIComponent(
+        uriBase = `${APP_SCHEME}://session/sessions/${session}/browsers/${encodeURIComponent(
           sanitizedStreamId
         )}/live-stream/browser/${encodeURIComponent(sanitizedStreamId)}`;
       } else if (streamType === 'desktop' || streamType === 'app') {
@@ -569,7 +569,7 @@ export class StreamStateRepository {
           );
           if (fs.existsSync(candidateDir)) {
             framesDir = candidateDir;
-            uriBase = `${APP_SCHEME}://session/agents/${agent}/sessions/${session}/${streamType}/${resourceId}/live-stream/${streamType}/${encodeURIComponent(
+            uriBase = `${APP_SCHEME}://session/sessions/${session}/${streamType}/${resourceId}/live-stream/${streamType}/${encodeURIComponent(
               sanitizedStreamId
             )}`;
             break;
@@ -1465,7 +1465,7 @@ export class StreamStateRepository {
           );
         }
       );
-      const sessionUri = `${APP_SCHEME}://session/agents/${agent}/sessions/${session}/live-streams/${encodeURIComponent(
+      const sessionUri = `${APP_SCHEME}://session/sessions/${session}/live-streams/${encodeURIComponent(
         sanitizedStreamId
       )}/frames/${frameFileName}`;
       return { path: sessionUri, mimeType, localPath: assetPath };
@@ -1660,7 +1660,7 @@ export class StreamStateRepository {
           const match = entry.name.match(/frame-(\d+)\./);
           const index = match ? Number.parseInt(match[1], 10) : -1;
           const localPath = path.join(framesDir, entry.name);
-          const sessionUri = `${APP_SCHEME}://session/agents/${agent}/sessions/${session}/live-streams/${encodeURIComponent(
+          const sessionUri = `${APP_SCHEME}://session/sessions/${session}/live-streams/${encodeURIComponent(
             sanitizedStreamId
           )}/frames/${entry.name}`;
 

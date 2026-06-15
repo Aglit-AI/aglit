@@ -45,6 +45,7 @@ type SessionTimelineWritableEntry = Record<string, unknown> & {
 
 type ReadTimelineOptions = {
   limit?: number;
+  offset?: number;
   newestFirst?: boolean;
   predicate?: (entry: SessionTimelineLogEntry) => boolean;
 };
@@ -355,6 +356,10 @@ export const readRecentSessionTimelineEntries = (
   options: ReadTimelineOptions
 ): SessionTimelineLogEntry[] => {
   const manifest = loadSessionTimelineManifest(sessionPath);
+  const offset =
+    typeof options.offset === 'number' && Number.isFinite(options.offset)
+      ? Math.max(0, Math.trunc(options.offset))
+      : 0;
   const target =
     typeof options.limit === 'number' && Number.isFinite(options.limit)
       ? Math.max(0, Math.trunc(options.limit))
@@ -365,6 +370,7 @@ export const readRecentSessionTimelineEntries = (
 
   const collected: SessionTimelineLogEntry[] = [];
   const predicate = options.predicate;
+  let skipped = 0;
 
   for (let chunkIndex = manifest.chunks.length - 1; chunkIndex >= 0; chunkIndex -= 1) {
     const chunk = manifest.chunks[chunkIndex];
@@ -391,6 +397,10 @@ export const readRecentSessionTimelineEntries = (
       if (predicate && !predicate(entry)) {
         continue;
       }
+      if (skipped < offset) {
+        skipped += 1;
+        continue;
+      }
       collected.push(entry);
       if (collected.length >= target) {
         break;
@@ -403,6 +413,17 @@ export const readRecentSessionTimelineEntries = (
   }
 
   return options.newestFirst ? collected : collected.reverse();
+};
+
+export const getSessionTimelineRoleCounts = (sessionPath: string): TimelineRoleCounts => {
+  const manifest = loadSessionTimelineManifest(sessionPath);
+  return manifest.chunks.reduce((total, chunk) => {
+    total.user += chunk.counts.user;
+    total.assistant += chunk.counts.assistant;
+    total.system += chunk.counts.system;
+    total.tool += chunk.counts.tool;
+    return total;
+  }, emptyCounts());
 };
 
 export const getSessionTimelineLastModified = (sessionPath: string): number => {

@@ -334,7 +334,7 @@ export abstract class ChatInvocationTool extends BaseTool {
     const absolutePath = path.join(assetDir, fileName);
     fs.writeFileSync(absolutePath, `${transcript}\n`, 'utf-8');
 
-    const assetPath = `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(
+    const assetPath = `/session-assets/sessions/${encodeURIComponent(
       sessionId
     )}/${CHAT_STREAM_ASSET_DIR}/${encodeURIComponent(fileName)}`;
 

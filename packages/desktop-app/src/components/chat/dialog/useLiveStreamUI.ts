@@ -71,8 +71,6 @@ interface UseLiveStreamUIOptions {
   visualStreams: LiveStream[];
   desktopStream: LiveStream | null;
   preferredTransitionDesktopStream?: LiveStream | null;
-  sessionIdForStreams: string | null;
-  timelineSessionId: string | null;
   getStreamFromStore: (sessionId: string, streamId: string) => LiveStream | null;
   isPublicLayout: boolean;
   enablePublicDesktopAutostart?: boolean;
@@ -81,7 +79,6 @@ interface UseLiveStreamUIOptions {
   lockVisibleStreamSelection?: boolean;
   windowed?: boolean;
   allowSessionActions: boolean;
-  fallbackSessionId: string | null;
   ensureSessionForVoice: () => Promise<string | null>;
   showInfo: (message: string) => void;
   forceHydrateLiveStreams?: (
@@ -119,8 +116,6 @@ export function useLiveStreamUI({
   visualStreams,
   desktopStream,
   preferredTransitionDesktopStream = null,
-  sessionIdForStreams,
-  timelineSessionId,
   getStreamFromStore,
   isPublicLayout,
   enablePublicDesktopAutostart = true,
@@ -129,7 +124,6 @@ export function useLiveStreamUI({
   lockVisibleStreamSelection = false,
   windowed = false,
   allowSessionActions,
-  fallbackSessionId,
   ensureSessionForVoice,
   showInfo,
   forceHydrateLiveStreams,
@@ -246,10 +240,7 @@ export function useLiveStreamUI({
     }),
     [t]
   );
-  const streamSelectionSessionId = useMemo(
-    () => sessionIdForStreams ?? timelineSessionId ?? fallbackSessionId ?? sessionId ?? null,
-    [fallbackSessionId, sessionId, sessionIdForStreams, timelineSessionId]
-  );
+  const streamSelectionSessionId = sessionId;
   const streamMatchesSelectionSession = useCallback(
     (stream: LiveStream | null | undefined): stream is LiveStream => {
       if (!stream) {
@@ -331,18 +322,11 @@ export function useLiveStreamUI({
       if (!current) {
         return current;
       }
-      const targetSessionId = sessionIdForStreams ?? timelineSessionId ?? fallbackSessionId ?? null;
+      const targetSessionId = sessionId;
       const currentStream = targetSessionId ? getStreamFromStore(targetSessionId, current) : null;
       return currentStream && isDesktopStream(currentStream) ? null : current;
     });
-  }, [
-    fallbackSessionId,
-    getStreamFromStore,
-    isPublicLayout,
-    preferTerminalOpen,
-    sessionIdForStreams,
-    timelineSessionId,
-  ]);
+  }, [getStreamFromStore, isPublicLayout, preferTerminalOpen, sessionId]);
   const suppressAutomaticPublicStreamSelectionRef = useRef(false);
   const skipPersistedRestoreRef = useRef(false);
   const missingActiveStreamTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -352,7 +336,7 @@ export function useLiveStreamUI({
     sessionId: null,
     streamId: null,
   });
-  const voiceSessionKey = sessionIdForStreams ?? timelineSessionId ?? '';
+  const voiceSessionKey = sessionId ?? '';
   const pendingStreamClick = useVoiceSessionStore(
     state => state.sessions[voiceSessionKey]?.pendingStreamClick ?? null
   );
@@ -390,7 +374,7 @@ export function useLiveStreamUI({
   ]);
   const findSelectableStreamById = useCallback(
     (streamId: string): LiveStream | null => {
-      const localSessionId = sessionIdForStreams ?? timelineSessionId ?? streamSelectionSessionId;
+      const localSessionId = streamSelectionSessionId;
       const streamFromStore = localSessionId ? getStreamFromStore(localSessionId, streamId) : null;
       return (
         streamFromStore ??
@@ -403,9 +387,7 @@ export function useLiveStreamUI({
       getStreamFromStore,
       liveStreams,
       orderedStreams,
-      sessionIdForStreams,
       streamSelectionSessionId,
-      timelineSessionId,
     ]
   );
   const openStreamOrQueue = useCallback(
@@ -562,7 +544,7 @@ export function useLiveStreamUI({
   }, [orderedStreams]);
 
   const scopedVisualCandidates = useMemo(() => {
-    const localSessionId = sessionIdForStreams ?? timelineSessionId ?? null;
+    const localSessionId = sessionId;
     return orderedStreams.filter(stream => {
       if (isTerminalStream(stream) || isFileStream(stream)) {
         return false;
@@ -575,7 +557,7 @@ export function useLiveStreamUI({
       }
       return true;
     });
-  }, [orderedStreams, sessionIdForStreams, timelineSessionId]);
+  }, [orderedStreams, sessionId]);
 
   const { preferredPublicVisualStream, publicToolHoldState } = usePreferredPublicVisualStream({
     isPublicLayout,
@@ -599,7 +581,7 @@ export function useLiveStreamUI({
       setPublicStatePreferredVisualStream(null);
       return;
     }
-    const targetSessionId = sessionIdForStreams ?? timelineSessionId ?? fallbackSessionId ?? null;
+    const targetSessionId = sessionId;
     const targetAgentId =
       typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null;
     if (!targetSessionId || !targetAgentId) {
@@ -672,18 +654,16 @@ export function useLiveStreamUI({
   }, [
     agentId,
     effectivePreferredPublicVisualStream,
-    fallbackSessionId,
     isPublicLayout,
     normalizePublicStateStream,
-    sessionIdForStreams,
-    timelineSessionId,
+    sessionId,
     workspaceId,
     isFreshPublicVisualStream,
     isUsablePublicPreferredStream,
   ]);
 
   const publicSelectedVisualStream = useMemo(() => {
-    const localSessionId = sessionIdForStreams ?? timelineSessionId ?? null;
+    const localSessionId = sessionId;
     const findVisualStreamById = (streamId: string): LiveStream | null => {
       const match = orderedStreams.find(stream => {
         if (stream.streamId !== streamId) {
@@ -737,8 +717,8 @@ export function useLiveStreamUI({
     orderedStreams,
     effectivePreferredPublicVisualStream,
     selectPublicDesktopAutostart,
-    sessionIdForStreams,
-    timelineSessionId,
+    sessionId,
+    sessionId,
     visualStreams,
   ]);
 
@@ -746,7 +726,7 @@ export function useLiveStreamUI({
     if (!activeStreamId) {
       return null;
     }
-    const localSessionId = sessionIdForStreams ?? timelineSessionId ?? null;
+    const localSessionId = sessionId;
     const streamFromStore = localSessionId
       ? getStreamFromStore(localSessionId, activeStreamId)
       : null;
@@ -844,8 +824,8 @@ export function useLiveStreamUI({
     isReadyDesktopStream,
     isPublicLayout,
     effectivePreferredPublicVisualStream,
-    sessionIdForStreams,
-    timelineSessionId,
+    sessionId,
+    sessionId,
   ]);
 
   const latestPublicTerminalStream = useMemo(() => {
@@ -938,7 +918,7 @@ export function useLiveStreamUI({
     activeStreamId,
     desktopStream,
     desktopStreamPinned,
-    fallbackSessionId,
+    sessionId,
     isPublicLayout,
     isReadyDesktopStream,
     latestPublicTerminalStream,
@@ -947,9 +927,9 @@ export function useLiveStreamUI({
     resolveStreamEntryRecency,
     selectPublicDesktopAutostart,
     sessionId,
-    sessionIdForStreams,
+    sessionId,
     streamMatchesSelectionSession,
-    timelineSessionId,
+    sessionId,
   ]);
 
   const preferredPublicForegroundStreamId = useMemo(() => {
@@ -1084,7 +1064,7 @@ export function useLiveStreamUI({
     if (!isPublicLayout || !forceHydrateLiveStreams) {
       return;
     }
-    const targetSessionId = sessionIdForStreams ?? timelineSessionId ?? fallbackSessionId ?? null;
+    const targetSessionId = sessionId;
     const publicVisualPaneStream = activeStream ?? publicSelectedVisualStream;
     if (!targetSessionId || publicVisualPaneStream) {
       return;
@@ -1092,13 +1072,13 @@ export function useLiveStreamUI({
     forceHydrateLiveStreams(targetSessionId, agentId ?? null);
   }, [
     agentId,
-    fallbackSessionId,
+    sessionId,
     forceHydrateLiveStreams,
     isPublicLayout,
     activeStream,
     publicSelectedVisualStream,
-    sessionIdForStreams,
-    timelineSessionId,
+    sessionId,
+    sessionId,
   ]);
 
   useEffect(() => {
@@ -1155,19 +1135,19 @@ export function useLiveStreamUI({
   }, [activeStreamId, streamSelectionSessionId]);
 
   useEffect(() => {
-    if (!activeStreamId || !sessionIdForStreams || !forceHydrateLiveStreams) {
+    if (!activeStreamId || !sessionId || !forceHydrateLiveStreams) {
       return;
     }
     const frameCount = activeStream?.frames?.length ?? 0;
     if (frameCount <= 1) {
-      forceHydrateLiveStreams(sessionIdForStreams, agentId ?? null);
+      forceHydrateLiveStreams(sessionId, agentId ?? null);
     }
   }, [
     activeStream?.frames?.length,
     activeStreamId,
     agentId,
     forceHydrateLiveStreams,
-    sessionIdForStreams,
+    sessionId,
   ]);
 
   useEffect(() => {
@@ -1241,7 +1221,7 @@ export function useLiveStreamUI({
     if (!pendingStreamClick) {
       return;
     }
-    const targetSessionId = sessionIdForStreams ?? timelineSessionId ?? null;
+    const targetSessionId = sessionId;
     if (!targetSessionId) {
       return;
     }
@@ -1251,13 +1231,12 @@ export function useLiveStreamUI({
     clearStreamClick,
     handleOpenLiveStream,
     pendingStreamClick,
-    sessionIdForStreams,
-    timelineSessionId,
+    sessionId,
   ]);
 
   const resolveStreamSessionId = useCallback((): string | null => {
-    return sessionIdForStreams ?? timelineSessionId ?? fallbackSessionId ?? null;
-  }, [fallbackSessionId, sessionIdForStreams, timelineSessionId]);
+    return sessionId;
+  }, [sessionId]);
 
   const resolveResolvedStreamSessionId = useCallback((): string | null => {
     const candidate = resolveStreamSessionId();
@@ -1574,9 +1553,9 @@ export function useLiveStreamUI({
     if (!isReadyDesktopStream(desktopStream)) return;
     const targetSessionId =
       desktopStream.sessionId ??
-      sessionIdForStreams ??
-      timelineSessionId ??
-      fallbackSessionId ??
+      sessionId ??
+      sessionId ??
+      sessionId ??
       null;
     if (!targetSessionId) return;
     if (!isPublicLayout || selectPublicDesktopAutostart || pendingDesktopOpenRef.current) {
@@ -1592,12 +1571,12 @@ export function useLiveStreamUI({
     }
   }, [
     desktopStream,
-    fallbackSessionId,
+    sessionId,
     isReadyDesktopStream,
     isPublicLayout,
     selectPublicDesktopAutostart,
-    sessionIdForStreams,
-    timelineSessionId,
+    sessionId,
+    sessionId,
   ]);
 
   useEffect(() => {

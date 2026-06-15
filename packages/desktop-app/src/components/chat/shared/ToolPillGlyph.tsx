@@ -48,6 +48,10 @@ export const resolveCoreToolPillGlyph = (
   if (
     normalized.startsWith('p1_terminal_') ||
     normalized === 'p1_terminal' ||
+    normalized === 'p1_file' ||
+    normalized === 'p1_file_search' ||
+    normalized === 'p1_file_search_content' ||
+    normalized === 'p1_file_search_paths' ||
     normalized.includes('terminal_profile') ||
     normalized.includes('container_profile')
   ) {

@@ -449,10 +449,12 @@ export class PushNotificationService {
         const updatedDevice: RegisteredPushDevice = {
           ...existingDevice,
           userEmail,
+          service: request.service ?? existingDevice.service,
           deviceLabel: request.deviceLabel,
           deviceFingerprint: request.deviceFingerprint ?? existingDevice.deviceFingerprint,
           encryptionPublicKey:
             request.encryptionPublicKey ?? existingDevice.encryptionPublicKey ?? null,
+          webPushKeys: request.webPushKeys ?? existingDevice.webPushKeys ?? null,
           appVersion: request.appVersion ?? existingDevice.appVersion,
           osVersion: request.osVersion ?? existingDevice.osVersion,
           updatedAt: new Date().toISOString(),
@@ -472,7 +474,9 @@ export class PushNotificationService {
       const now = new Date().toISOString();
 
       // Infer service from platform if not provided
-      const service: PushService = request.service ?? (request.platform === 'ios' ? 'apns' : 'fcm');
+      const service: PushService =
+        request.service ??
+        (request.platform === 'ios' ? 'apns' : request.platform === 'web' ? 'webpush' : 'fcm');
 
       const device: RegisteredPushDevice = {
         deviceId,
@@ -483,6 +487,7 @@ export class PushNotificationService {
         deviceLabel: request.deviceLabel,
         deviceFingerprint: request.deviceFingerprint ?? null,
         encryptionPublicKey: request.encryptionPublicKey ?? null,
+        webPushKeys: request.webPushKeys ?? null,
         appVersion: request.appVersion ?? null,
         osVersion: request.osVersion ?? null,
         createdAt: now,
@@ -714,6 +719,35 @@ export class PushNotificationService {
         perDevicePayloads = devices
           .filter(device => device.status === 'active')
           .flatMap(device => {
+            if (device.platform === 'web' && device.service === 'webpush') {
+              const sensitiveTitle =
+                typeof sensitivePayload.title === 'string' ? sensitivePayload.title : payload.title;
+              const sensitiveBody =
+                typeof sensitivePayload.body === 'string' ? sensitivePayload.body : payload.body;
+              const sensitiveImageUrl =
+                typeof sensitivePayload.imageUrl === 'string'
+                  ? sensitivePayload.imageUrl
+                  : payload.imageUrl;
+              const webPayload: PushNotificationPayload = {
+                ...payload,
+                title: sensitiveTitle,
+                body: sensitiveBody,
+                data: {
+                  ...baseData,
+                  ...sensitivePayload,
+                },
+              };
+              if (sensitiveImageUrl) {
+                webPayload.imageUrl = sensitiveImageUrl;
+              }
+              return [
+                {
+                  deviceId: device.deviceId,
+                  payload: webPayload,
+                },
+              ];
+            }
+
             if (!device.encryptionPublicKey) {
               console.warn(
                 `🔔 [PushNotificationService] Device missing encryption key, skipping: ${device.deviceId}`

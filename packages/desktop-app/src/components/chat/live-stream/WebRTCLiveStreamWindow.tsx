@@ -228,10 +228,14 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     (streamType === 'desktop' || streamType === 'app' || streamType === 'browser') &&
     Boolean(sessionId) &&
     Boolean(streamId);
-  const shouldAttachDedicatedWebRtc =
-    shouldUseDedicatedWebRtc && (!isDeadStreamStatus || shouldReconnectScopedRemoteDesktop);
-  useRemoteScopeStore(state => state.authReady);
   const remoteRuntimeState = getRemoteRuntime();
+  const canAttachDedicatedWebRtcViewer =
+    remoteRuntimeState.enabled || Boolean(workspaceId) || shouldReconnectScopedRemoteDesktop;
+  const shouldAttachDedicatedWebRtc =
+    canAttachDedicatedWebRtcViewer &&
+    shouldUseDedicatedWebRtc &&
+    (!isDeadStreamStatus || shouldReconnectScopedRemoteDesktop);
+  useRemoteScopeStore(state => state.authReady);
   const remoteRuntimeAuthReady = !remoteRuntimeState.enabled || remoteRuntimeState.authReady;
   const { browserTabId, browserInteractionWindowId } = useMemo(
     () =>
@@ -292,6 +296,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       streamType,
       status,
       shouldUseDedicatedWebRtc,
+      canAttachDedicatedWebRtcViewer,
       shouldAttachDedicatedWebRtc,
       isDeadStreamStatus,
       shouldReconnectScopedRemoteDesktop,
@@ -322,6 +327,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     allowScopedRemoteVisualFrameFallback,
     appId,
     isDeadStreamStatus,
+    canAttachDedicatedWebRtcViewer,
     shouldReconnectScopedRemoteDesktop,
     sessionId,
     shouldAttachDedicatedWebRtc,
@@ -848,14 +854,22 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   const containerClasses = isPreview
     ? `stream-window-shell ${
         borderless
-          ? 'stream-window-shell-borderless h-full rounded-none border-0 bg-transparent shadow-none'
+          ? `stream-window-shell-borderless h-full rounded-none border-0 ${
+              streamType === 'desktop' ? 'bg-black' : 'bg-transparent'
+            } shadow-none`
           : 'stream-window-shell-preview rounded-xl'
       } relative overflow-hidden flex flex-col`
     : `stream-window-shell ${
         borderless
-          ? 'stream-window-shell-borderless rounded-none border-0 bg-transparent shadow-none'
+          ? `stream-window-shell-borderless rounded-none border-0 ${
+              streamType === 'desktop' ? 'bg-black' : 'bg-transparent'
+            } shadow-none`
           : 'rounded-xl'
       } flex h-full min-h-0 flex-col ${borderless ? 'overflow-hidden' : 'overflow-visible'}`;
+
+  if (shouldAttachDedicatedWebRtc && !shouldAttachOwnedDedicatedWebRtc) {
+    return null;
+  }
 
   if (!shouldAttachOwnedDedicatedWebRtc) {
     return <VisualLiveStreamWindow {...props} />;
@@ -893,7 +907,9 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         onPointerLeave={isRtcInteractive && !appControlPickerOpen ? handlePointerLeave : undefined}
         onPointerMove={isRtcInteractive && !appControlPickerOpen ? handlePointerMove : undefined}
         onPointerUp={isRtcInteractive && !appControlPickerOpen ? handlePointerUp : undefined}
-        onPointerCancel={isRtcInteractive && !appControlPickerOpen ? handlePointerCancel : undefined}
+        onPointerCancel={
+          isRtcInteractive && !appControlPickerOpen ? handlePointerCancel : undefined
+        }
         onDoubleClick={isRtcInteractive && !appControlPickerOpen ? handleDoubleClick : undefined}
         onContextMenu={isRtcInteractive && !appControlPickerOpen ? handleContextMenu : undefined}
         onWheel={isRtcInteractive && !appControlPickerOpen ? handleWheel : undefined}

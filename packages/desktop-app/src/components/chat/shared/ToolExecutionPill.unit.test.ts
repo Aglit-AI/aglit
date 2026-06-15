@@ -12,7 +12,10 @@ jest.mock('./toolPillStoreSelectors', () => ({
   }),
 }));
 
-import { isToolExecutionHiddenFromPill } from './ToolExecutionPill';
+import {
+  isToolExecutionHiddenFromPill,
+  isToolExecutionPendingOrExecuting,
+} from './ToolExecutionPill';
 
 describe('isToolExecutionHiddenFromPill', () => {
   it('hides p1_memory search executions', () => {
@@ -154,5 +157,39 @@ describe('isToolExecutionHiddenFromPill', () => {
     } as unknown as ToolExecutionRecord;
 
     expect(isToolExecutionHiddenFromPill(tool)).toBe(false);
+  });
+
+  it('treats MCP pending metadata as an executing pill state', () => {
+    const tool = {
+      toolName: 'p1_browser',
+      toolId: 'p1_browser',
+      arguments: { action: 'view' },
+      metadata: { isExecuting: true },
+    } as unknown as ToolExecutionRecord;
+
+    expect(isToolExecutionPendingOrExecuting(tool)).toBe(true);
+  });
+
+  it('treats metadata status executing as an executing pill state', () => {
+    const tool = {
+      toolName: 'p1_desktop',
+      toolId: 'p1_desktop',
+      arguments: { action: 'view' },
+      metadata: { status: 'executing' },
+    } as unknown as ToolExecutionRecord;
+
+    expect(isToolExecutionPendingOrExecuting(tool)).toBe(true);
+  });
+
+  it('does not treat completed metadata as an executing pill state', () => {
+    const tool = {
+      toolName: 'p1_desktop',
+      toolId: 'p1_desktop',
+      arguments: { action: 'view' },
+      metadata: { isExecuting: false, status: 'completed' },
+      toolExecutionContext: { status: 'completed' },
+    } as unknown as ToolExecutionRecord;
+
+    expect(isToolExecutionPendingOrExecuting(tool)).toBe(false);
   });
 });

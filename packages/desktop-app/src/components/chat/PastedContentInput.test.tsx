@@ -17,6 +17,11 @@ const renderInput = async (element: ReactElement) => {
 
   return {
     host,
+    render: async (nextElement: ReactElement) => {
+      await act(async () => {
+        root.render(nextElement);
+      });
+    },
     cleanup: async () => {
       await act(async () => {
         root.unmount();
@@ -31,6 +36,17 @@ const placeCaretAtEnd = (container: HTMLElement) => {
   if (!selection) return;
   const range = document.createRange();
   range.setStart(container, container.childNodes.length);
+  range.collapse(true);
+  selection.removeAllRanges();
+  selection.addRange(range);
+};
+
+const placeCaretAtTextOffset = (container: HTMLElement, offset: number) => {
+  const selection = window.getSelection();
+  const textNode = container.firstChild;
+  if (!selection || !textNode) return;
+  const range = document.createRange();
+  range.setStart(textNode, offset);
   range.collapse(true);
   selection.removeAllRanges();
   selection.addRange(range);
@@ -137,6 +153,101 @@ describe('PastedContentInput', () => {
     });
 
     expect(onDropFiles).toHaveBeenCalledWith([file]);
+
+    await cleanup();
+  });
+
+  it('preserves caret position when external value sync rewrites text', async () => {
+    const onChange = jest.fn();
+    const { host, render, cleanup } = await renderInput(
+      <PastedContentInput value="Hello" onChange={onChange} placeholder="Type here" />
+    );
+
+    const editable = host.querySelector('.pasted-content-input') as HTMLDivElement;
+    editable.focus();
+    placeCaretAtTextOffset(editable, 2);
+
+    await render(
+      <PastedContentInput value="Hello world" onChange={onChange} placeholder="Type here" />
+    );
+
+    const selection = window.getSelection();
+    expect(editable.textContent).toBe('Hello world');
+    expect(selection?.focusNode).toBe(editable.firstChild);
+    expect(selection?.focusOffset).toBe(2);
+
+    await cleanup();
+  });
+
+  it('does not overwrite an active local edit when the parent rerenders with the same stale value', async () => {
+    const onChange = jest.fn();
+    const { host, render, cleanup } = await renderInput(
+      <PastedContentInput value="Hello" onChange={onChange} placeholder="Type here" />
+    );
+
+    const editable = host.querySelector('.pasted-content-input') as HTMLDivElement;
+    editable.focus();
+    editable.textContent = 'Hello!';
+    placeCaretAtTextOffset(editable, 'Hello!'.length);
+
+    await act(async () => {
+      editable.dispatchEvent(
+        new InputEvent('input', { bubbles: true, inputType: 'insertText', data: '!' })
+      );
+    });
+    expect(onChange).toHaveBeenLastCalledWith('Hello!');
+
+    await render(<PastedContentInput value="Hello" onChange={onChange} placeholder="Type here" />);
+
+    const selection = window.getSelection();
+    expect(editable.textContent).toBe('Hello!');
+    expect(selection?.focusNode).toBe(editable.firstChild);
+    expect(selection?.focusOffset).toBe('Hello!'.length);
+
+    await cleanup();
+  });
+
+  it('places caret at the end when focused input hydrates from an empty value', async () => {
+    const onChange = jest.fn();
+    const { host, render, cleanup } = await renderInput(
+      <PastedContentInput value="" onChange={onChange} placeholder="Type here" />
+    );
+
+    const editable = host.querySelector('.pasted-content-input') as HTMLDivElement;
+    editable.focus();
+    placeCaretAtEnd(editable);
+
+    await render(
+      <PastedContentInput value="Queued draft" onChange={onChange} placeholder="Type here" />
+    );
+
+    const selection = window.getSelection();
+    expect(editable.textContent).toBe('Queued draft');
+    expect(selection?.focusNode).toBe(editable.firstChild);
+    expect(selection?.focusOffset).toBe('Queued draft'.length);
+
+    await cleanup();
+  });
+
+  it('preserves typed spaces in single-line input', async () => {
+    const onChange = jest.fn();
+    const { host, cleanup } = await renderInput(
+      <PastedContentInput value="Hello" onChange={onChange} placeholder="Type here" singleLine />
+    );
+
+    const editable = host.querySelector('.pasted-content-input') as HTMLDivElement;
+    editable.textContent = 'Hello world';
+    editable.focus();
+    placeCaretAtTextOffset(editable, 6);
+
+    await act(async () => {
+      editable.dispatchEvent(
+        new InputEvent('input', { bubbles: true, inputType: 'insertText', data: ' ' })
+      );
+    });
+
+    expect(onChange).toHaveBeenLastCalledWith('Hello world');
+    expect(editable.textContent).toBe('Hello world');
 
     await cleanup();
   });

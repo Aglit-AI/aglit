@@ -322,7 +322,7 @@ export class ImageTool extends BaseTool {
     fs.copyFileSync(params.sourcePath, destPath);
 
     const sessionAssetUri = buildSessionAssetUri(
-      `agents/${params.agentId}/sessions/${params.sessionId}/artifacts/${fileName}`
+      `sessions/${params.sessionId}/artifacts/${fileName}`
     );
     return { sessionAssetUri, absolutePath: destPath, fileName };
   }

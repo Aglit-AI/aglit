@@ -5,13 +5,19 @@ import type WebView from 'react-native-webview';
 import {
   arrayBufferToBase64,
   deriveAESKey,
+  deriveECDHPublicKeyBase64,
+  generateECDHKeyPair,
+  generateEd25519KeyPair,
   generateNonce,
   signRaw as signRawWithKey,
   signRequest as signRequestWithKey,
 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
+import { RuntimeApiEndpoint, createRuntimeApiClient } from '@aglit-ai/types';
 import { useFonts } from 'expo-font';
 import { useKeepAwake } from 'expo-keep-awake';
+import { LinearGradient } from 'expo-linear-gradient';
 import * as Linking from 'expo-linking';
+import * as SecureStore from 'expo-secure-store';
 import { StatusBar } from 'expo-status-bar';
 
 import { type MobileAnalyticsParams, initMobileAnalytics, trackMobileEvent } from './analytics';
@@ -23,10 +29,17 @@ import {
 import { MobileAuthenticatedWebViewPage } from './components/pages/MobileAuthenticatedWebViewPage';
 import { MobileLoginPage } from './components/pages/MobileLoginPage';
 import {
+  ACTIVE_REMOTE_DEVICE_STORAGE_KEY,
   APP_VERSION,
+  CLIENT_INSTANCE_STORAGE_KEY,
   DESKTOP_BODY_FONT_FAMILY,
   DESKTOP_TITLE_FONT_FAMILY,
+  ENCRYPTION_KEYS_STORAGE_KEY,
+  REMOTE_SESSION_ID_STORAGE_KEY,
+  REMOTE_SESSION_MAP_STORAGE_KEY,
+  REMOTE_SESSION_TOKEN_STORAGE_KEY,
   ROOT_AGENT_ID,
+  SIGNING_KEYS_STORAGE_KEY,
   SharedKeychainModule,
   inferSigningAlgorithm,
 } from './config/mobileAppConstants';
@@ -34,6 +47,7 @@ import {
   ANDROID_GA_MEASUREMENT_ID,
   API_BASE_URL,
   IOS_GA_MEASUREMENT_ID,
+  REMOTE_SURFACE_HOST_URL,
   WEB_GA_MEASUREMENT_ID,
   getMobileWebAppUrl,
   resolveRemoteAccessApiUrlForDevice,
@@ -57,8 +71,13 @@ import { useMobileRemoteAuthStore } from './stores/mobile-remote-auth-store';
 import { useMobileRemoteSelectionStore } from './stores/mobile-remote-selection-store';
 import { mobileAppStyles as styles } from './styles/mobileAppStyles';
 import type { ActiveChatTarget } from './types/mobileApp';
+import { injectMobileWebViewBridgeRepair } from './utils/mobileWebViewBridgeRepair';
 
 const MOBILE_KEEP_AWAKE_TAG = 'aglit-mobile-app-keep-awake';
+const remoteRuntimeClient = createRuntimeApiClient({
+  baseUrl: REMOTE_SURFACE_HOST_URL,
+  context: 'remote',
+});
 
 const noop = () => {};
 const noopAsync = async () => {};
@@ -87,6 +106,56 @@ function pickStoredDeviceId(
     }
   }
   return null;
+}
+
+function parseScopedMobileChatUrl(url: string): { deviceId: string; workspaceId: string } | null {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'aglit-ai:' || parsed.hostname !== 'devices') {
+      return null;
+    }
+    const pathParts = parsed.pathname.split('/').filter(Boolean);
+    if (pathParts.length < 4 || pathParts[1] !== 'workspaces' || pathParts[3] !== 'chats') {
+      return null;
+    }
+    const deviceId = pathParts[0]?.trim();
+    const workspaceId = pathParts[2]?.trim();
+    return deviceId && workspaceId ? { deviceId, workspaceId } : null;
+  } catch {
+    return null;
+  }
+}
+
+async function requestRemoteAuthenticate(
+  targetDeviceId: string | null,
+  targetWorkspaceId: string | null,
+  options: {
+    headers?: Record<string, string>;
+    body?: unknown;
+    credentials?: 'omit' | 'same-origin' | 'include';
+  }
+): Promise<Response> {
+  return fetch(
+    remoteRuntimeClient.url(
+      RuntimeApiEndpoint.AUTHENTICATE,
+      {},
+      {
+        query: {
+          ...(targetDeviceId ? { deviceId: targetDeviceId } : {}),
+          ...(targetWorkspaceId ? { workspaceId: targetWorkspaceId } : {}),
+        },
+      }
+    ),
+    {
+      method: 'POST',
+      headers: {
+        ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        ...(options.headers ?? {}),
+      },
+      ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+      credentials: options.credentials ?? 'include',
+    }
+  );
 }
 
 function AppContent(): React.JSX.Element {
@@ -120,6 +189,9 @@ function AppContent(): React.JSX.Element {
   const activeRemoteDeviceId = useMobileRemoteSelectionStore(state => state.selectedDeviceId);
   const setActiveRemoteDeviceId = useMobileRemoteSelectionStore(state => state.setSelectedDeviceId);
   const selectedWorkspaceId = useMobileRemoteSelectionStore(state => state.selectedWorkspaceId);
+  const setSelectedWorkspaceId = useMobileRemoteSelectionStore(
+    state => state.setSelectedWorkspaceId
+  );
   const activeRemoteDeviceIdRef = useRef<string | null>(null);
   const webViewAuthVersionRef = useRef(0);
   const webViewUserEmailRef = useRef<string | null>(null);
@@ -183,6 +255,83 @@ function AppContent(): React.JSX.Element {
   useEffect(() => {
     activeRemoteDeviceIdRef.current = activeRemoteDeviceId;
   }, [activeRemoteDeviceId]);
+
+  useEffect(() => {
+    const openScopedChatUrl = (url: string | null | undefined) => {
+      const target = typeof url === 'string' ? parseScopedMobileChatUrl(url) : null;
+      if (!target) {
+        return;
+      }
+      activeRemoteDeviceIdRef.current = target.deviceId;
+      setActiveRemoteDeviceId(target.deviceId);
+      setSelectedWorkspaceId(target.workspaceId);
+      void SecureStore.setItemAsync(ACTIVE_REMOTE_DEVICE_STORAGE_KEY, target.deviceId).catch(
+        () => {}
+      );
+
+      const remoteSession = remoteSessionByDeviceRef.current[target.deviceId];
+      if (remoteSession?.sessionId && remoteSession.sessionToken) {
+        remoteSessionIdRef.current = remoteSession.sessionId;
+        remoteSessionTokenRef.current = remoteSession.sessionToken;
+        void SecureStore.setItemAsync(REMOTE_SESSION_ID_STORAGE_KEY, remoteSession.sessionId).catch(
+          () => {}
+        );
+        void SecureStore.setItemAsync(
+          REMOTE_SESSION_TOKEN_STORAGE_KEY,
+          remoteSession.sessionToken
+        ).catch(() => {});
+
+        const serverPublicKey =
+          typeof remoteSession.serverPublicKey === 'string' &&
+          remoteSession.serverPublicKey.trim().length > 0
+            ? remoteSession.serverPublicKey.trim()
+            : null;
+        const currentEncryptionKeys = encryptionKeysRef.current;
+        if (serverPublicKey && currentEncryptionKeys?.privateKeyBase64) {
+          encryptionKeysRef.current = {
+            ...currentEncryptionKeys,
+            serverPublicKeyBase64: serverPublicKey,
+          };
+          try {
+            derivedAesKeyRef.current = deriveAESKey(
+              currentEncryptionKeys.privateKeyBase64,
+              serverPublicKey
+            );
+            void SecureStore.setItemAsync(
+              ENCRYPTION_KEYS_STORAGE_KEY,
+              JSON.stringify(encryptionKeysRef.current)
+            ).catch(() => {});
+          } catch (error) {
+            derivedAesKeyRef.current = null;
+            console.warn('[DeepLink] Failed to derive scoped route AES key', error);
+          }
+        }
+      }
+      setWebViewReloadKey(key => key + 1);
+      console.log('[DeepLink] Selected scoped mobile chat route', target);
+    };
+
+    const subscription = Linking.addEventListener('url', event => {
+      openScopedChatUrl(event.url);
+    });
+
+    void Linking.getInitialURL()
+      .then(openScopedChatUrl)
+      .catch(() => {});
+
+    return () => {
+      subscription.remove();
+    };
+  }, [
+    deriveAESKey,
+    derivedAesKeyRef,
+    encryptionKeysRef,
+    remoteSessionByDeviceRef,
+    remoteSessionIdRef,
+    remoteSessionTokenRef,
+    setActiveRemoteDeviceId,
+    setSelectedWorkspaceId,
+  ]);
 
   useEffect(() => {
     void initMobileAnalytics({
@@ -369,7 +518,7 @@ function AppContent(): React.JSX.Element {
       return null;
     }
     return {
-      agentId: ROOT_AGENT_ID,
+      agentId: '',
       title: 'Chat',
       deviceId: mobileWebChatDeviceId,
       workspaceId: mobileWebChatWorkspaceId ?? undefined,
@@ -381,7 +530,7 @@ function AppContent(): React.JSX.Element {
       return null;
     }
     const uri = mobileWebChatDeviceId
-      ? buildMobileRemoteChatUrl(ROOT_AGENT_ID, {
+      ? buildMobileRemoteChatUrl('', {
           deviceId: mobileWebChatDeviceId,
           workspaceId: mobileWebChatWorkspaceId,
         })
@@ -446,6 +595,317 @@ function AppContent(): React.JSX.Element {
     ]
   );
 
+  const persistRemoteSessionMap = useCallback(
+    (nextMap: Record<string, RemoteSessionRecord>) => {
+      remoteSessionByDeviceRef.current = nextMap;
+      setRemoteSessionByDevice(nextMap);
+      void SecureStore.setItemAsync(REMOTE_SESSION_MAP_STORAGE_KEY, JSON.stringify(nextMap)).catch(
+        error => console.warn('[mobile-web-shell] Failed to persist remote session map', error)
+      );
+    },
+    [remoteSessionByDeviceRef, setRemoteSessionByDevice]
+  );
+
+  const applyRemoteSessionForDevice = useCallback(
+    (
+      deviceId: string,
+      session: { sessionId: string; sessionToken: string; serverPublicKey: string },
+      options?: { reloadWebView?: boolean }
+    ) => {
+      activeRemoteDeviceIdRef.current = deviceId;
+      setActiveRemoteDeviceId(deviceId);
+      remoteSessionIdRef.current = session.sessionId;
+      remoteSessionTokenRef.current = session.sessionToken;
+
+      void SecureStore.setItemAsync(ACTIVE_REMOTE_DEVICE_STORAGE_KEY, deviceId).catch(() => {});
+      void SecureStore.setItemAsync(REMOTE_SESSION_ID_STORAGE_KEY, session.sessionId).catch(
+        () => {}
+      );
+      void SecureStore.setItemAsync(REMOTE_SESSION_TOKEN_STORAGE_KEY, session.sessionToken).catch(
+        () => {}
+      );
+
+      const currentEncryptionKeys = encryptionKeysRef.current;
+      const privateKeyBase64 =
+        typeof currentEncryptionKeys?.privateKeyBase64 === 'string'
+          ? currentEncryptionKeys.privateKeyBase64
+          : null;
+      if (currentEncryptionKeys && privateKeyBase64) {
+        const nextEncryptionKeys = {
+          ...currentEncryptionKeys,
+          serverPublicKeyBase64: session.serverPublicKey,
+        };
+        encryptionKeysRef.current = nextEncryptionKeys;
+        try {
+          derivedAesKeyRef.current = deriveAESKey(privateKeyBase64, session.serverPublicKey);
+          void SecureStore.setItemAsync(
+            ENCRYPTION_KEYS_STORAGE_KEY,
+            JSON.stringify(nextEncryptionKeys)
+          ).catch(() => {});
+        } catch (error) {
+          derivedAesKeyRef.current = null;
+          console.warn('[mobile-web-shell] Failed to derive repaired remote AES key', {
+            deviceId,
+            error,
+          });
+        }
+      }
+
+      setRemoteSessionCookieResetKey(value => value + 1);
+      if (options?.reloadWebView === true) {
+        setWebViewReloadKey(value => value + 1);
+      } else {
+        injectMobileWebViewBridgeRepair(chatWebViewRef, 'mobile-web-shell-remote-session-applied');
+      }
+    },
+    [
+      activeRemoteDeviceIdRef,
+      chatWebViewRef,
+      deriveAESKey,
+      derivedAesKeyRef,
+      encryptionKeysRef,
+      remoteSessionIdRef,
+      remoteSessionTokenRef,
+      setActiveRemoteDeviceId,
+      setRemoteSessionCookieResetKey,
+      setWebViewReloadKey,
+    ]
+  );
+
+  const repairMobileWebRemoteSessionAuth = useCallback(
+    async (reason?: string): Promise<boolean> => {
+      const deviceId = mobileWebChatDeviceId?.trim() || activeRemoteDeviceIdRef.current?.trim();
+      if (!deviceId) {
+        console.warn('[mobile-web-shell] Cannot repair remote session without a device id', {
+          reason,
+        });
+        return false;
+      }
+
+      const workspaceId = mobileWebChatWorkspaceId ?? selectedWorkspaceId ?? null;
+      const existingSession = remoteSessionByDeviceRef.current[deviceId];
+      const existingSigningKeys = signingKeysRef.current;
+      let existingEncryptionKeys = encryptionKeysRef.current;
+      if (existingEncryptionKeys?.privateKeyBase64 && !existingEncryptionKeys.publicKeyBase64) {
+        try {
+          existingEncryptionKeys = {
+            ...existingEncryptionKeys,
+            publicKeyBase64: deriveECDHPublicKeyBase64(existingEncryptionKeys.privateKeyBase64),
+          };
+          encryptionKeysRef.current = existingEncryptionKeys;
+          void SecureStore.setItemAsync(
+            ENCRYPTION_KEYS_STORAGE_KEY,
+            JSON.stringify(existingEncryptionKeys)
+          ).catch(() => {});
+        } catch (error) {
+          console.warn('[mobile-web-shell] Failed to recover encryption public key', {
+            deviceId,
+            reason,
+            error,
+          });
+        }
+      }
+
+      const inferredAlgorithm = existingSigningKeys?.publicKeyBase64
+        ? inferSigningAlgorithm(existingSigningKeys.publicKeyBase64)
+        : undefined;
+      const reusableSigningKeys =
+        existingSigningKeys?.privateKeyBase64 && existingSigningKeys?.publicKeyBase64
+          ? existingSigningKeys
+          : null;
+      const reusableEncryptionKeys =
+        existingEncryptionKeys?.privateKeyBase64 && existingEncryptionKeys?.publicKeyBase64
+          ? existingEncryptionKeys
+          : null;
+      const canReuseKeys = Boolean(reusableSigningKeys && reusableEncryptionKeys);
+      const signingKeys = reusableSigningKeys ?? generateEd25519KeyPair();
+      const signingKeyAlgorithm = canReuseKeys
+        ? (existingSigningKeys?.algorithm ?? inferredAlgorithm ?? 'Ed25519')
+        : 'Ed25519';
+      const encryptionKeys = reusableEncryptionKeys ?? generateECDHKeyPair();
+      const clientInstanceId =
+        clientInstanceIdRef.current && clientInstanceIdRef.current.trim().length > 0
+          ? clientInstanceIdRef.current.trim()
+          : generateNonce();
+      clientInstanceIdRef.current = clientInstanceId;
+      void SecureStore.setItemAsync(CLIENT_INSTANCE_STORAGE_KEY, clientInstanceId).catch(() => {});
+
+      const body = {
+        deviceLabel: 'Mobile Device',
+        clientInstanceId,
+        signingPublicKey: signingKeys.publicKeyBase64,
+        signingKeyAlgorithm,
+        encryptionPublicKey: encryptionKeys.publicKeyBase64,
+      };
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+        'Cache-Control': 'no-cache',
+        'X-Aglit-Client-Instance': clientInstanceId,
+        'X-Aglit-Device-Label': 'Mobile Device',
+        ...buildAuthHeaders(),
+      };
+      delete headers['X-Aglit-Remote-Session'];
+      delete headers['x-aglit-remote-session'];
+      delete headers['x-aglit-request-nonce'];
+      delete headers['X-Aglit-Request-Nonce'];
+      delete headers['x-aglit-request-signature'];
+      delete headers['X-Aglit-Request-Signature'];
+      delete headers['X-Aglit-Encrypted'];
+      delete headers['x-aglit-encrypted'];
+
+      try {
+        console.log('[mobile-web-shell] Repairing remote session auth', {
+          deviceId,
+          workspaceId,
+          reason,
+          hadExistingSession: Boolean(existingSession?.sessionId && existingSession?.sessionToken),
+          reusingKeys: canReuseKeys,
+        });
+        let response = await requestRemoteAuthenticate(deviceId, workspaceId, {
+          headers,
+          body,
+          credentials: 'include',
+        });
+        let payload = await response.json().catch(() => null);
+
+        if (response.status === 401 && typeof refreshAccessTokenSafely === 'function') {
+          await refreshAccessTokenSafely().catch(error => {
+            console.warn('[mobile-web-shell] Public auth refresh before remote repair failed', {
+              deviceId,
+              error,
+            });
+          });
+          response = await requestRemoteAuthenticate(deviceId, workspaceId, {
+            headers: {
+              ...headers,
+              ...buildAuthHeaders(),
+            },
+            body,
+            credentials: 'include',
+          });
+          payload = await response.json().catch(() => null);
+        }
+
+        if (
+          !response.ok ||
+          !payload?.authenticated ||
+          !payload?.sessionId ||
+          !payload?.sessionToken ||
+          !payload?.serverEncryptionPublicKey
+        ) {
+          console.warn('[mobile-web-shell] Remote session repair failed', {
+            deviceId,
+            workspaceId,
+            status: response.status,
+            payloadCode: payload?.code,
+            payloadReason: payload?.reason,
+            payloadMessage: payload?.message,
+            requiresTwoFactor: payload?.requiresTwoFactor,
+          });
+          return false;
+        }
+
+        const session = {
+          sessionId: String(payload.sessionId),
+          sessionToken: String(payload.sessionToken),
+          serverPublicKey: String(payload.serverEncryptionPublicKey),
+        };
+        const signingPrivateKey = signingKeys.privateKeyBase64;
+        const signingPublicKey = signingKeys.publicKeyBase64;
+        const encryptionPrivateKey = encryptionKeys.privateKeyBase64;
+        const encryptionPublicKey = encryptionKeys.publicKeyBase64;
+        if (
+          !signingPrivateKey ||
+          !signingPublicKey ||
+          !encryptionPrivateKey ||
+          !encryptionPublicKey
+        ) {
+          console.warn('[mobile-web-shell] Remote session repair produced incomplete local keys', {
+            deviceId,
+            workspaceId,
+            reason,
+          });
+          return false;
+        }
+        signingKeysRef.current = {
+          privateKeyBase64: signingPrivateKey,
+          publicKeyBase64: signingPublicKey,
+          algorithm: signingKeyAlgorithm,
+        };
+        encryptionKeysRef.current = {
+          privateKeyBase64: encryptionPrivateKey,
+          publicKeyBase64: encryptionPublicKey,
+          serverPublicKeyBase64: session.serverPublicKey,
+        };
+        derivedAesKeyRef.current = deriveAESKey(encryptionPrivateKey, session.serverPublicKey);
+
+        await Promise.all([
+          SecureStore.setItemAsync(
+            SIGNING_KEYS_STORAGE_KEY,
+            JSON.stringify(signingKeysRef.current)
+          ),
+          SecureStore.setItemAsync(
+            ENCRYPTION_KEYS_STORAGE_KEY,
+            JSON.stringify(encryptionKeysRef.current)
+          ),
+          SecureStore.setItemAsync(REMOTE_SESSION_ID_STORAGE_KEY, session.sessionId),
+          SecureStore.setItemAsync(REMOTE_SESSION_TOKEN_STORAGE_KEY, session.sessionToken),
+        ]).catch(error =>
+          console.warn('[mobile-web-shell] Failed to persist repaired remote session keys', {
+            deviceId,
+            error,
+          })
+        );
+        if (SharedKeychainModule) {
+          void SharedKeychainModule.storeEncryptionKey(encryptionPrivateKey).catch(error =>
+            console.warn('[mobile-web-shell] Failed to persist repaired keychain material', {
+              deviceId,
+              error,
+            })
+          );
+        }
+
+        persistRemoteSessionMap({
+          ...remoteSessionByDeviceRef.current,
+          [deviceId]: session,
+        });
+        applyRemoteSessionForDevice(deviceId, session, { reloadWebView: false });
+        console.log('[mobile-web-shell] Remote session repair succeeded', {
+          deviceId,
+          workspaceId,
+          reason,
+          sessionId: session.sessionId,
+        });
+        return true;
+      } catch (error) {
+        console.warn('[mobile-web-shell] Remote session repair threw', {
+          deviceId,
+          workspaceId,
+          reason,
+          error,
+        });
+        return false;
+      }
+    },
+    [
+      activeRemoteDeviceIdRef,
+      applyRemoteSessionForDevice,
+      buildAuthHeaders,
+      clientInstanceIdRef,
+      deriveAESKey,
+      derivedAesKeyRef,
+      encryptionKeysRef,
+      mobileWebChatDeviceId,
+      mobileWebChatWorkspaceId,
+      persistRemoteSessionMap,
+      refreshAccessTokenSafely,
+      remoteSessionByDeviceRef,
+      selectedWorkspaceId,
+      signingKeysRef,
+    ]
+  );
+
   const runtime = {
     ...anywhereAccess,
     remoteSessionTokenRef,
@@ -484,7 +944,7 @@ function AppContent(): React.JSX.Element {
     activeRemoteDeviceIdRef,
     remoteSessionByDeviceRef,
     buildAuthHeaders,
-    repairRemoteSessionAuth: async () => false,
+    repairRemoteSessionAuth: repairMobileWebRemoteSessionAuth,
     setWebViewReloadKey,
     isRemoteSurface: false,
     mountedChatTarget: null,
@@ -495,8 +955,10 @@ function AppContent(): React.JSX.Element {
   if (!hasSession) {
     return (
       <View style={styles.safeArea}>
-        <StatusBar style="light" backgroundColor="#000000" />
-        <SafeAreaView style={[styles.safeAreaInset, styles.mobileWebShell]}>
+        <StatusBar style="dark" backgroundColor="#e8e8e8" />
+        <SafeAreaView
+          style={[styles.safeAreaInset, styles.mobileWebShell, styles.mobileLoginShell]}
+        >
           <ScrollView
             style={styles.mainScrollView}
             keyboardShouldPersistTaps="always"
@@ -512,27 +974,29 @@ function AppContent(): React.JSX.Element {
 
   return (
     <View style={styles.safeArea}>
-      <StatusBar style="light" backgroundColor="#000000" />
-      <SafeAreaView style={[styles.safeAreaInset, styles.mobileWebShell]}>
-        <MobileAuthenticatedWebViewPage
-          styles={styles}
-          source={mobileWebChatSource}
-          webViewRef={chatWebViewRef}
-          bridgeScript={mobileWebBridgeScript}
-          reloadKey={webViewReloadKey}
-          loadingLabel={isRestoringSession || !remoteAuthBootstrapReady ? 'Opening chat' : 'Chat'}
-          onMessage={handleWebViewMessage}
-          onLoadEnd={() => setIsRestoringSession(false)}
-          onError={event => {
-            console.warn('[mobile-web-shell] WebView error', event?.nativeEvent ?? event);
-            setIsRestoringSession(false);
-          }}
-          onHttpError={event => {
-            console.warn('[mobile-web-shell] WebView HTTP error', event?.nativeEvent ?? event);
-            setIsRestoringSession(false);
-          }}
-        />
-      </SafeAreaView>
+      <StatusBar style="light" backgroundColor="#020617" />
+      <LinearGradient colors={['#020617', '#0f172a', '#082f49']} style={styles.safeArea}>
+        <SafeAreaView style={[styles.safeAreaInset, styles.mobileWebShell]}>
+          <MobileAuthenticatedWebViewPage
+            styles={styles}
+            source={mobileWebChatSource}
+            webViewRef={chatWebViewRef}
+            bridgeScript={mobileWebBridgeScript}
+            reloadKey={webViewReloadKey}
+            loadingLabel={isRestoringSession || !remoteAuthBootstrapReady ? 'Opening chat' : 'Chat'}
+            onMessage={handleWebViewMessage}
+            onLoadEnd={() => setIsRestoringSession(false)}
+            onError={event => {
+              console.warn('[mobile-web-shell] WebView error', event?.nativeEvent ?? event);
+              setIsRestoringSession(false);
+            }}
+            onHttpError={event => {
+              console.warn('[mobile-web-shell] WebView HTTP error', event?.nativeEvent ?? event);
+              setIsRestoringSession(false);
+            }}
+          />
+        </SafeAreaView>
+      </LinearGradient>
     </View>
   );
 }

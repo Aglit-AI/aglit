@@ -91,6 +91,12 @@ const DEVICE_LATEST_FRAME_SEGMENTS = [
   'desktop',
   'latest.png',
 ] as const;
+const DEVICE_LATEST_FRAME_SESSION_SEGMENTS = [
+  'sessions',
+  DEVICE_LATEST_FRAME_SESSION_ID,
+  'desktop',
+  'latest.png',
+] as const;
 
 type RemoteAccessResourceHealth = {
   capturedAt: string;
@@ -2604,7 +2610,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   };
 
   app.use('/agents/:agentId/chats', handleChatRoutes);
-  app.use('/agents/:agentId/sessions/:sessionId/chat', handleChatRoutes);
+  app.use('/sessions/:sessionId/chat', handleChatRoutes);
 
   // Serve static assets BEFORE mounting application routers so hashed bundles never hit API routes
   const screenshotDir = path.join(os.tmpdir(), 'aglit-ai-screenshots');
@@ -3072,14 +3078,19 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       const segments = normalizedPath.split('/').filter(Boolean);
       const isDeviceLatestFrameRequest =
         req.method === 'GET' &&
-        DEVICE_LATEST_FRAME_SEGMENTS.every((segment, index) => segments[index] === segment) &&
-        segments.length === DEVICE_LATEST_FRAME_SEGMENTS.length;
+        ((DEVICE_LATEST_FRAME_SEGMENTS.every((segment, index) => segments[index] === segment) &&
+          segments.length === DEVICE_LATEST_FRAME_SEGMENTS.length) ||
+          (DEVICE_LATEST_FRAME_SESSION_SEGMENTS.every(
+            (segment, index) => segments[index] === segment
+          ) &&
+            segments.length === DEVICE_LATEST_FRAME_SESSION_SEGMENTS.length));
 
       if (isDeviceLatestFrameRequest) {
         try {
           const windowRecordingService =
             container.resolve<WindowRecordingService>(WindowRecordingService);
-          const buffer = await windowRecordingService.captureDisplayScreenshotBuffer(1, {
+          const displayIndex = windowRecordingService.getPrimaryDisplayIndex();
+          const buffer = await windowRecordingService.captureDisplayScreenshotBuffer(displayIndex, {
             format: 'jpeg',
             quality: 82,
             width: 360,
@@ -3698,7 +3709,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     res.send(html);
   };
 
-  app.get(['/host-remote-desktop', '/e2e/webrtc-live-stream'], (req, res) => {
+  app.get('/host-remote-desktop', (req, res) => {
     const queryApiKey =
       typeof req?.query?.apiKey === 'string'
         ? req.query.apiKey.trim()

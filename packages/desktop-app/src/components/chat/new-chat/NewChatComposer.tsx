@@ -342,17 +342,17 @@ export const NewChatComposer = React.memo(function NewChatComposer({
             : `Message ${agentDisplayName}`
         }
         placeholderMaxLines={2}
-        className="min-h-[48px] w-full resize-none bg-transparent px-14 py-3 pr-[11.5rem] text-[15px] leading-6 text-neutral-950 outline-none transition-colors placeholder:text-neutral-500"
+        className="min-h-10 max-h-[8rem] w-full resize-none overflow-y-auto bg-transparent px-14 py-2 pr-[11.5rem] text-[15px] leading-6 text-neutral-950 outline-none transition-colors placeholder:text-neutral-500"
         style={inputStyle}
       />
 
-      <div className="absolute bottom-1/2 left-4 flex translate-y-1/2 items-center">
+      <div className="absolute bottom-3 left-4 flex items-center">
         <span className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-[#eef5fb] text-[#0f3554]">
           <Sparkles size={15} aria-hidden="true" />
         </span>
       </div>
 
-      <div className="absolute bottom-1/2 right-4 flex translate-y-1/2 items-center gap-2">
+      <div className="absolute bottom-3 right-4 flex items-center gap-2">
         <div className="flex items-center gap-1.5">
           <ChatAttachmentControls
             sessionId={attachmentSessionId}

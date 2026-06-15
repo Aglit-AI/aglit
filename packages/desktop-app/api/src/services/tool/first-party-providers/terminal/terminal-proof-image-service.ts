@@ -506,9 +506,7 @@ export const ensureSyntheticPtyProofImage = async ({
   try {
     const stats = await fsPromises.stat(outputPath);
     if (stats.isFile() && stats.size > 0) {
-      return `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(
-        sessionId
-      )}/proofs/pty-proof.png`;
+      return `/session-assets/sessions/${encodeURIComponent(sessionId)}/proofs/pty-proof.png`;
     }
   } catch {
     // File does not exist yet.
@@ -522,9 +520,7 @@ export const ensureSyntheticPtyProofImage = async ({
     const png = await sharp(Buffer.from(svg)).png({ compressionLevel: 9 }).toBuffer();
     await fsPromises.writeFile(outputPath, png);
     if (fs.existsSync(outputPath)) {
-      return `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(
-        sessionId
-      )}/proofs/pty-proof.png`;
+      return `/session-assets/sessions/${encodeURIComponent(sessionId)}/proofs/pty-proof.png`;
     }
   } catch (error) {
     console.warn('[PTYProofImage] Failed to create synthetic PTY proof image:', error);
@@ -575,7 +571,7 @@ export const ensureSyntheticNonImageProofImage = async ({
   try {
     const existing = await fsPromises.stat(outputPath);
     if (existing.isFile() && existing.size > 0) {
-      return `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(sessionId)}/proofs/${encodeURIComponent(fileName)}`;
+      return `/session-assets/sessions/${encodeURIComponent(sessionId)}/proofs/${encodeURIComponent(fileName)}`;
     }
   } catch {
     // Not generated yet.
@@ -596,7 +592,7 @@ export const ensureSyntheticNonImageProofImage = async ({
     const png = await sharp(Buffer.from(svg)).png({ compressionLevel: 9 }).toBuffer();
     await fsPromises.writeFile(outputPath, png);
     if (fs.existsSync(outputPath)) {
-      return `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(sessionId)}/proofs/${encodeURIComponent(fileName)}`;
+      return `/session-assets/sessions/${encodeURIComponent(sessionId)}/proofs/${encodeURIComponent(fileName)}`;
     }
   } catch (error) {
     console.warn('[PTYProofImage] Failed to create synthetic non-image proof image:', error);

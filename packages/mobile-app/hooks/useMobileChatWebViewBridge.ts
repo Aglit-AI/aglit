@@ -763,6 +763,39 @@ export function useMobileChatWebViewBridge(props: any) {
         return;
       }
 
+      if (parsed.type === 'remoteSessionWebRepairSucceeded') {
+        console.log('[remote auth] WebView remote session repair succeeded', {
+          reason: parsed.reason ?? null,
+          sessionId: parsed.sessionId ?? null,
+        });
+        authRepairInProgressRef.current = false;
+        pendingSilentTwoFactorRequestRef.current = false;
+        reconnectAttemptRef.current = 0;
+        if (reconnectTimeoutRef.current) {
+          clearTimeout(reconnectTimeoutRef.current);
+          reconnectTimeoutRef.current = null;
+        }
+        if (typeof setWebViewReloadKey === 'function') {
+          setTimeout(() => {
+            setWebViewReloadKey((value: number) => value + 1);
+          }, 100);
+        } else if (responseWebViewRef.current?.reload) {
+          responseWebViewRef.current.reload();
+        }
+        return;
+      }
+
+      if (parsed.type === 'remoteSessionWebRepairFailed') {
+        console.warn('[remote auth] WebView remote session repair failed', {
+          reason: parsed.reason ?? null,
+          status: parsed.status ?? null,
+          payloadReason: parsed.payloadReason ?? null,
+          payloadMessage: parsed.payloadMessage ?? null,
+          errorMessage: parsed.errorMessage ?? null,
+        });
+        return;
+      }
+
       if (parsed.type === 'signRequest') {
         const id = typeof parsed.id === 'string' ? parsed.id : null;
         const nonce = typeof parsed.nonce === 'string' ? parsed.nonce : null;
@@ -918,7 +951,14 @@ export function useMobileChatWebViewBridge(props: any) {
         }
 
         const repairDecision = decideRemoteSessionRepair({ reason });
-        const canRepairSilently = repairDecision.action === 'bootstrap_or_regenerate_keys';
+        const canAttemptSessionReauth =
+          reason === 'missing_session' ||
+          reason === 'invalid_session' ||
+          reason === 'expired' ||
+          reason === 'revoked';
+        const canRepairSilently =
+          repairDecision.action === 'bootstrap_or_regenerate_keys' ||
+          (canAttemptSessionReauth && typeof repairRemoteSessionAuth === 'function');
         const shouldKeepSilentRefreshMounted =
           pendingSilentTwoFactorRequestRef.current &&
           (reason === 'invalid_session' ||

@@ -214,7 +214,6 @@ export const useChatInputActions = ({
       sessionId: activeSessionId,
       clearInput: true,
       toolReason: 'UI: Queue message for next tool response',
-      toast: 'Message queued for next tool response.',
     });
   }, [
     agentId,
@@ -260,7 +259,6 @@ export const useChatInputActions = ({
       sessionId: activeSessionId,
       clearInput: true,
       toolReason: 'UI: Queue pending message for next tool response',
-      toast: 'Message queued for next tool response.',
     });
   }, [
     agentId,

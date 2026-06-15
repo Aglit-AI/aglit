@@ -54,13 +54,11 @@ paths:
   # are now via p1_system_agent tool. Tool approval is via p1_system_core tool.
   # Only tool execution, session init, and chat-config routes remain here.
 
-  /agents/{agentId}/sessions/init:
+  /sessions/init:
     post:
       operationId: initializeSession
       summary: Initialize a new session for an agent (SSE)
       tags: [Agents]
-      parameters:
-        - $ref: '#/components/parameters/AgentId'
       requestBody:
         content:
           application/json:
@@ -180,20 +178,20 @@ paths:
                   agentId:
                     type: string
 
-  /session-live-streams/{agentId}/{sessionId}:
+  /session-live-streams/sessions/{sessionId}:
     get:
       operationId: getSessionLiveStreams
       summary: Get live stream events for a session
       tags: [Chats]
       parameters:
-        - name: agentId
+        - name: sessionId
           in: path
           required: true
           schema:
             type: string
-        - name: sessionId
-          in: path
-          required: true
+        - name: agentId
+          in: query
+          required: false
           schema:
             type: string
       responses:
@@ -2955,6 +2953,13 @@ paths:
           default: 50
           minimum: 1
           maximum: 200
+      - name: offset
+        in: query
+        description: Number of newest matching sessions to skip
+        schema:
+          type: integer
+          default: 0
+          minimum: 0
       - name: remoteAuthUserEmail
         in: query
         description: Filter chats to sessions launched by this authenticated remote user email
@@ -2980,6 +2985,8 @@ paths:
                     $ref: '#/components/schemas/RemoteConversationSummary'
                 totalCount:
                   type: integer
+                hasMore:
+                  type: boolean
                 lastScanTime:
                   type: string
                   format: date-time
@@ -4543,6 +4550,9 @@ components:
         - PublicChatInitInput (public chat - subdomain resolution)
         - UserChatInitInput (user chat - query param)
       properties:
+        agentId:
+          type: string
+          description: Agent ID to initialize the session for
         provider:
           $ref: '#/components/schemas/Provider'
         model:

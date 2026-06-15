@@ -14,13 +14,15 @@ const mockRemoteSessionService = {
     session: { sessionId: 's1' } as RemoteClientSession,
   })),
   findActiveSessionForDevice: jest.fn(async () => ({ session: null })),
+  findActiveSessionsForDevice: jest.fn(async () => []),
   findSessionBySignature: jest.fn(async () => ({ session: null })),
   sessionHasSigningKey: jest.fn(async () => true),
   verifyRequestSignature: jest.fn(async () => ({ valid: true })),
   verifyUrlSignature: jest.fn(async () => ({ valid: true })),
-  getEncryptionContext: jest.fn(async () => ({ key: 'k', algorithm: 'aes-256-gcm' })),
+  getEncryptionContext: jest.fn(async () => ({ key: Buffer.from('k'), algorithm: 'aes-256-gcm' })),
   getServerEncryptionPublicKey: jest.fn(async () => null),
   isEncryptedEnvelope: jest.fn(() => false),
+  decryptPayloadWithKey: jest.fn((_key: Buffer, payload: any) => payload),
   encryptPayloadWithKey: jest.fn((_key: string, payload: any) => payload),
 };
 
@@ -119,6 +121,7 @@ const invoke = async (handler: RequestHandler, req: any) => {
     headers: new Map<string, string>(),
     setHeader: jest.fn((k: string, v: string) => res.headers.set(k, v)),
     getHeader: jest.fn((k: string) => res.headers.get(k)),
+    removeHeader: jest.fn((k: string) => res.headers.delete(k)),
     status: jest.fn((code: number) => {
       res.statusCode = code;
       return res;
@@ -143,6 +146,11 @@ describe('requireTwoFactorSession (security)', () => {
     mockRemoteSessionService.sessionHasSigningKey.mockResolvedValue(true);
     mockRemoteSessionService.verifyRequestSignature.mockResolvedValue({ valid: true });
     mockRemoteSessionService.isEncryptedEnvelope.mockReturnValue(false);
+    mockRemoteSessionService.decryptPayloadWithKey.mockImplementation(
+      (_key: Buffer, payload: any) => payload
+    );
+    mockRemoteSessionService.getServerEncryptionPublicKey.mockResolvedValue(null);
+    mockRemoteSessionService.findActiveSessionsForDevice.mockResolvedValue([]);
   });
 
   it('bypasses when remoteUser email is missing', async () => {
@@ -227,6 +235,52 @@ describe('requireTwoFactorSession (security)', () => {
     expect(next).not.toHaveBeenCalled();
     expect(res.statusCode).toBe(400);
     expect(res.body?.reason).toBe('encryption_required');
+  });
+
+  it('returns plaintext repair metadata when encrypted payload decrypt fails', async () => {
+    const encryptedBody = {
+      _aglitEncrypted: true,
+      nonce: 'nonce',
+      ciphertext: 'ciphertext',
+      tag: 'tag',
+    };
+    mockRemoteSessionService.isEncryptedEnvelope.mockImplementation(
+      (payload: unknown) => payload === encryptedBody
+    );
+    mockRemoteSessionService.decryptPayloadWithKey.mockImplementation(() => {
+      throw new Error('aes/gcm: invalid ghash tag');
+    });
+    mockRemoteSessionService.getServerEncryptionPublicKey.mockResolvedValue('server-public-key');
+
+    const { res, next } = await invoke(requireTwoFactorSession, {
+      method: 'POST',
+      path: '/chats/stream',
+      originalUrl: '/chats/stream',
+      remoteUser: { email: 'user@example.com' },
+      body: encryptedBody,
+      get: (name: string) => {
+        const key = name.toLowerCase();
+        if (key === 'x-aglit-remote-session') return 'remote';
+        if (key === 'x-aglit-request-nonce') return 'nonce';
+        if (key === 'x-aglit-request-signature') return 'sig';
+        if (key === 'user-agent') return 'test-agent';
+        return undefined;
+      },
+      query: {},
+      headers: {
+        'x-aglit-remote-session': 'remote',
+        'x-aglit-request-nonce': 'nonce',
+        'x-aglit-request-signature': 'sig',
+      },
+      ip: '1.2.3.4',
+      socket: { remoteAddress: '1.2.3.4' },
+    });
+
+    expect(next).not.toHaveBeenCalled();
+    expect(res.statusCode).toBe(401);
+    expect(res.body?.reason).toBe('client_key_mismatch');
+    expect(res.body?.serverEncryptionPublicKey).toBe('server-public-key');
+    expect(res.headers.get('x-aglit-encrypted')).toBeUndefined();
   });
 
   it('bypasses two-factor session lookup for scoped worker-signed remote requests', async () => {

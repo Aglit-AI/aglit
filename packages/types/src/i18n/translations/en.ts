@@ -1059,9 +1059,6 @@ export const en = {
       enterpriseExtensionSetupHint:
         'If your company MDM policy blocks Chrome or Edge extension installs, open app setup and enable the packaged extension option in the app.',
       openAppSetup: 'Open app setup',
-      proactiveLearning: 'Proactive learning',
-      proactiveLearningDescription: 'Open proactive learning controls and diagnostics.',
-      openProactiveLearningWindow: 'Open proactive learning window',
       noBugReportsFound: 'No bug reports found.',
       copySubmitApi: 'Copy Submit API',
       openGetApi: 'Open Get API',
@@ -3048,11 +3045,9 @@ export const en = {
         startingDesktopStream: 'Connecting to interactive desktop...',
         desktopAccessUnavailable: 'Computer access is not available for this session.',
         noActiveSessionOpenComputer: 'No active session to open the computer.',
-        desktopStreamDidNotStart:
-          'Computer stream did not start. Try again.',
+        desktopStreamDidNotStart: 'Computer stream did not start. Try again.',
         unableStartDesktopStream: 'Unable to start the computer stream.',
-        unableStartDesktopStreamAskAgent:
-          'Unable to start the computer stream.',
+        unableStartDesktopStreamAskAgent: 'Unable to start the computer stream.',
         waitingForDesktopStream: 'Connecting to interactive desktop...',
         computer: 'Computer',
         startingDesktopStreamEllipsis: 'Connecting to interactive desktop...',

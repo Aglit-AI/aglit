@@ -811,6 +811,30 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GenericObject'
+  /api/users/me/push/webpush-config:
+    get:
+      operationId: get_api_users_me_push_webpush_config
+      summary: GET /api/users/me/push/webpush-config
+      description: Schema entry for GET /api/users/me/push/webpush-config.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /api/users/me/push/notifications/latest:
+    get:
+      operationId: get_api_users_me_push_notifications_latest
+      summary: GET /api/users/me/push/notifications/latest
+      description: Schema entry for GET /api/users/me/push/notifications/latest.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
   /api/users/me/push/send:
     post:
       operationId: post_api_users_me_push_send
@@ -1363,6 +1387,30 @@ paths:
       operationId: post_me_push_diagnostic
       summary: POST /me/push/diagnostic
       description: Schema entry for POST /me/push/diagnostic.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /me/push/webpush-config:
+    get:
+      operationId: get_me_push_webpush_config
+      summary: GET /me/push/webpush-config
+      description: Schema entry for GET /me/push/webpush-config.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericObject'
+  /me/push/notifications/latest:
+    get:
+      operationId: get_me_push_notifications_latest
+      summary: GET /me/push/notifications/latest
+      description: Schema entry for GET /me/push/notifications/latest.
       responses:
         '200':
           description: Success

@@ -83,6 +83,8 @@ describe('ExecuteToolsTool', () => {
     expect((result as any)._meta?.result?.results).toHaveLength(2);
     expect((result as any)._meta?.result?.successCount).toBe(2);
     expect((result as any)._meta?.result?.failureCount).toBe(0);
+    expect((result as any)._meta?.result?.deferredResults).toEqual([]);
+    expect((result as any)._meta?.result?.nextStep).toContain('All child results are complete');
 
     expect(handleApiRequestSpy).toHaveBeenCalledTimes(2);
     const firstCall = handleApiRequestSpy.mock.calls[0]?.[0] as any;
@@ -160,6 +162,8 @@ describe('ExecuteToolsTool', () => {
     expect(result.isError).toBe(false);
     expect(metaResult?.mode).toBe('await_results');
     expect(metaResult?.deferredCount).toBe(1);
+    expect(metaResult?.deferredResults).toHaveLength(1);
+    expect(metaResult?.nextStep).toContain('Only call p1_system wait/view_tool_result');
     expect(metaResult?.results?.[0]).toMatchObject({
       toolExecutionId: 'stalled-child-1',
       isError: false,

@@ -228,9 +228,7 @@ function stageGeneratedImageForSessionAssets(params: {
     .filter(Boolean)
     .map(segment => encodeURIComponent(segment))
     .join('/');
-  return `/session-assets/${encodeURIComponent(params.agentId)}/${encodeURIComponent(
-    params.sessionId
-  )}/${encodedRelative}`;
+  return `/session-assets/sessions/${encodeURIComponent(params.sessionId)}/${encodedRelative}`;
 }
 
 function buildGeneratedImageAssistantResponse(
@@ -1101,6 +1099,7 @@ class CodexInvocationRuntime {
   private hasEmittedAssistantMessage = false;
   private hasSpecificTurnFailureMessage = false;
   private lastAssistantMessageText: string | null = null;
+  private finalAssistantMessageText: string | null = null;
   private appendedOutputLength = 0;
   private reasoningSegments: Array<{ start: number; end: number }> = [];
   private invocationStartedAtMs = Date.now();
@@ -1115,6 +1114,7 @@ class CodexInvocationRuntime {
     this.hasEmittedAssistantMessage = false;
     this.hasSpecificTurnFailureMessage = false;
     this.lastAssistantMessageText = null;
+    this.finalAssistantMessageText = null;
     this.appendedOutputLength = 0;
     this.reasoningSegments = [];
 
@@ -1590,7 +1590,7 @@ class CodexInvocationRuntime {
             this.hasEmittedAssistantMessage = true;
             this.lastAssistantMessageText = item.text;
             this.context.verboseLog(
-              'ℹ️ [CodexAdapter] Buffered assistant text item without final phase; deferring visibility until process exit.',
+              'ℹ️ [CodexAdapter] Buffered assistant text item without final phase; not treating it as final.',
               {
                 preview: item.text.slice(0, 160),
               }
@@ -1610,6 +1610,7 @@ class CodexInvocationRuntime {
           this.invocationStartedAtMs
         );
         this.lastAssistantMessageText = finalText;
+        this.finalAssistantMessageText = finalText;
         logAssistantMessage(finalText);
         safeWrite({
           type: 'session_finalized',
@@ -1656,11 +1657,11 @@ class CodexInvocationRuntime {
       return undefined;
     }
 
-    const lastAssistantMessage = this.lastAssistantMessageText?.trim();
-    if (lastAssistantMessage) {
+    const finalAssistantMessage = this.finalAssistantMessageText?.trim();
+    if (finalAssistantMessage) {
       return {
         assistantResponse: replaceGeneratedImageAttachmentLinks(
-          lastAssistantMessage,
+          finalAssistantMessage,
           this.context,
           this.invocationStartedAtMs
         ),

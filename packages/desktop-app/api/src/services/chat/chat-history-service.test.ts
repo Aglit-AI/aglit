@@ -39,6 +39,7 @@ const createService = async (
     getFullFilePath(parts: string[]) {
       return path.join(tmpRoot, ...parts);
     },
+    get: async () => null,
   } as any;
   const liveStreamController =
     liveStreamControllerOverride ?? ({ getStreamState: () => ({}) } as any);
@@ -49,10 +50,10 @@ const createService = async (
 };
 
 describe('ChatHistoryService', () => {
-  const toExpectedHostFilePreviewUri = (agentId: string, sessionId: string, filePath: string) =>
-    `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(
-      sessionId
-    )}/host-file?path=${encodeURIComponent(filePath)}`;
+  const toExpectedHostFilePreviewUri = (_agentId: string, sessionId: string, filePath: string) =>
+    `/session-assets/sessions/${encodeURIComponent(sessionId)}/host-file?path=${encodeURIComponent(
+      filePath
+    )}`;
 
   it('restores a canonical session by session id without requiring an agent id', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
@@ -108,6 +109,78 @@ describe('ChatHistoryService', () => {
       ]);
     }
   });
+
+  it('hydrates only the requested newest message and tool windows for large sessions', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
+    const agentId = 'agent-test';
+    const sessionId = 'large-windowed-session';
+    const sessionPath = path.join(tmpRoot, 'sessions', sessionId);
+
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionPath, 'session-config.json'),
+      JSON.stringify(
+        { agentId, providerSettings: { chatProvider: 'codex', chatModel: 'test' } },
+        null,
+        2
+      ),
+      'utf-8'
+    );
+
+    const { ensureSessionTimeline, appendSessionTimelineEntry } =
+      await import('./session-timeline-log');
+    ensureSessionTimeline(sessionPath);
+    for (let index = 0; index < 240; index += 1) {
+      appendSessionTimelineEntry(sessionPath, {
+        role: index % 4 === 0 ? 'tool' : index % 2 === 0 ? 'assistant' : 'user',
+        content: `entry-${index}`,
+        timestamp: new Date(1780000000000 + index).toISOString(),
+        ...(index % 4 === 0
+          ? {
+              tool_name: 'p1_terminal',
+              tool_use_id: `tool-${index}`,
+              arguments: { action: 'view' },
+              metadata: { displayName: 'Terminal' },
+            }
+          : {}),
+      } as any);
+    }
+
+    const service = await createService(tmpRoot);
+    const nodeFs = require('fs') as typeof import('fs');
+    const originalReadFileSync = nodeFs.readFileSync;
+    const timelineChunkReads: string[] = [];
+    nodeFs.readFileSync = ((filePath: fs.PathOrFileDescriptor, ...args: any[]) => {
+      const normalizedPath = typeof filePath === 'string' ? filePath : String(filePath);
+      if (normalizedPath.includes(`${path.sep}timeline${path.sep}chunk-`)) {
+        timelineChunkReads.push(normalizedPath);
+      }
+      return originalReadFileSync.call(nodeFs, filePath as any, ...args);
+    }) as typeof nodeFs.readFileSync;
+    try {
+      const conversation = await service.getConversationById(sessionId, agentId, {
+        includeMessages: true,
+        includeToolExecutions: true,
+        includeFullToolData: false,
+        messageLimit: 20,
+        messageOffset: 0,
+        toolExecutionLimit: 10,
+        toolExecutionOffset: 0,
+      });
+
+      expect(conversation).not.toBeNull();
+      expect(conversation?.messages).toHaveLength(20);
+      expect(conversation?.messages.at(-1)?.content).toBe('entry-239');
+      expect(conversation?.toolExecutions).toHaveLength(10);
+      expect(conversation?.sessionContext?.hasOlderMessages).toBe(true);
+      expect(conversation?.sessionContext?.hasOlderToolExecutions).toBe(true);
+      expect(conversation?.sessionContext?.nextMessageOffset).toBe(20);
+      expect(conversation?.sessionContext?.nextToolExecutionOffset).toBe(10);
+      expect(timelineChunkReads.length).toBeLessThan(4);
+    } finally {
+      nodeFs.readFileSync = originalReadFileSync;
+    }
+  }, 30_000);
 
   it('treats PENDING_EXECUTION tool log entries as executing (not completed)', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
@@ -208,14 +281,8 @@ describe('ChatHistoryService', () => {
     const childAgentId = 'child-agent';
     const parentSessionId = 'session-parent';
     const childSessionId = 'session-child';
-    const parentSessionPath = path.join(
-      tmpRoot,
-      'agents',
-      parentAgentId,
-      'sessions',
-      parentSessionId
-    );
-    const childSessionPath = path.join(tmpRoot, 'agents', childAgentId, 'sessions', childSessionId);
+    const parentSessionPath = path.join(tmpRoot, 'sessions', parentSessionId);
+    const childSessionPath = path.join(tmpRoot, 'sessions', childSessionId);
 
     fs.mkdirSync(parentSessionPath, { recursive: true });
     fs.mkdirSync(childSessionPath, { recursive: true });
@@ -223,12 +290,20 @@ describe('ChatHistoryService', () => {
     fs.writeFileSync(childSessionPath + '/agents.md', '- **Agent Name**: Child Agent\n', 'utf-8');
     fs.writeFileSync(
       path.join(parentSessionPath, 'session-config.json'),
-      JSON.stringify({ providerSettings: { chatProvider: 'codex', chatModel: 'test' } }, null, 2),
+      JSON.stringify(
+        { agentId: parentAgentId, providerSettings: { chatProvider: 'codex', chatModel: 'test' } },
+        null,
+        2
+      ),
       'utf-8'
     );
     fs.writeFileSync(
       path.join(childSessionPath, 'session-config.json'),
-      JSON.stringify({ providerSettings: { chatProvider: 'codex', chatModel: 'test' } }, null, 2),
+      JSON.stringify(
+        { agentId: childAgentId, providerSettings: { chatProvider: 'codex', chatModel: 'test' } },
+        null,
+        2
+      ),
       'utf-8'
     );
 
@@ -312,7 +387,7 @@ describe('ChatHistoryService', () => {
     });
     expect(recent.conversations.map(item => item.id)).toContain(parentSessionId);
     expect(recent.conversations.map(item => item.id)).not.toContain(childSessionId);
-  });
+  }, 30_000);
 
   it('loads recent conversation agent names from session config and agent snapshot', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
@@ -997,6 +1072,57 @@ describe('ChatHistoryService', () => {
     );
   });
 
+  it('bounds live stream snapshot frames in fully loaded conversations', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
+    const agentId = 'agent-test';
+    const sessionId = 'session-bounded-live-stream-snapshot';
+    const sessionPath = path.join(tmpRoot, 'sessions', sessionId);
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.writeFileSync(sessionPath + '/agents.md', '- **Agent Name**: Test Agent\n', 'utf-8');
+    fs.writeFileSync(
+      path.join(sessionPath, 'session-config.json'),
+      JSON.stringify(
+        { agentId, providerSettings: { chatProvider: 'codex', chatModel: 'test' } },
+        null,
+        2
+      ),
+      'utf-8'
+    );
+
+    const { ensureSessionTimeline, appendSessionTimelineEntry } =
+      await import('./session-timeline-log');
+    ensureSessionTimeline(sessionPath);
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'user',
+      content: 'show latest media',
+      timestamp: '2026-03-11T12:00:00.000Z',
+    });
+
+    const frames = Array.from({ length: 20 }, (_, index) => ({
+      type: 'visual' as const,
+      path: path.join(sessionPath, 'file-previews', `frame-${index}.jpg`),
+      timestamp: index,
+    }));
+    const service = await createService(tmpRoot, {
+      getStreamState: () => ({
+        'stream-1': {
+          streamId: 'stream-1',
+          appId: 'file',
+          appName: 'File',
+          frames,
+        },
+      }),
+    });
+
+    const conversation = await service.getConversationById(sessionId, agentId);
+    const snapshotFrames = conversation?.liveStreamSnapshots?.['stream-1']?.frames ?? [];
+
+    expect(snapshotFrames).toHaveLength(12);
+    expect(snapshotFrames.map(frame => frame.timestamp)).toEqual([
+      8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
+    ]);
+  });
+
   it('normalizes external host-file preview frames into session-assets URLs', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
     const agentId = 'agent-test';
@@ -1037,9 +1163,7 @@ describe('ChatHistoryService', () => {
     const conversation = result.conversations.find(item => item.id === sessionId);
 
     expect(conversation?.sessionContext?.recentPreviewFramePath).toBe(
-      `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(
-        sessionId
-      )}/host-file?path=${encodeURIComponent(hostFilePreviewPath)}`
+      toExpectedHostFilePreviewUri(agentId, sessionId, hostFilePreviewPath)
     );
   });
 

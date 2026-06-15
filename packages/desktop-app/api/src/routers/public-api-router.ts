@@ -73,6 +73,14 @@ export function createPublicApiRouter(
   // Create middleware chain: rate limit → auth → plan gate → CSRF
   const authMiddleware = oauthAuth(storageManager, false);
   const rateLimitMiddleware = standardRateLimit;
+  const parseNonNegativeIntQuery = (value: Request['query'][string], fallback: number): number => {
+    const rawValue = Array.isArray(value) ? value[0] : value;
+    if (typeof rawValue !== 'string' || rawValue.trim().length === 0) {
+      return fallback;
+    }
+    const parsed = Number.parseInt(rawValue.trim(), 10);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+  };
 
   // Helper function to get current authenticated user email from Google OAuth
   const getCurrentUserEmail = async (): Promise<string | null> => {
@@ -200,6 +208,7 @@ export function createPublicApiRouter(
    *
    * Query parameters:
    * - limit: number of conversations to return (default: 20)
+   * - offset: number of newest matching conversations to skip (default: 0)
    * - agentId: filter by specific agent
    * - sortBy: 'lastActivity' | 'startTime' | 'title'
    * - sortOrder: 'asc' | 'desc'
@@ -225,7 +234,8 @@ export function createPublicApiRouter(
 
       const query: SessionHistoryQuery = {
         agentId: req.query.agentId as string | undefined,
-        limit: req.query.limit ? parseInt(req.query.limit as string, 10) : 20,
+        limit: parseNonNegativeIntQuery(req.query.limit, 20),
+        offset: parseNonNegativeIntQuery(req.query.offset, 0),
         sortBy: (req.query.sortBy as any) || 'lastActivity',
         sortOrder: (req.query.sortOrder as any) || 'desc',
         includeMessages: false, // Don't include full messages in list view
@@ -254,6 +264,7 @@ export function createPublicApiRouter(
         conversations: conversationsWithStatus,
         totalCount: result.totalCount,
         lastScanTime: result.lastScanTime,
+        hasMore: result.hasMore,
         userEmail: req.userEmail,
       });
     } catch (error: any) {

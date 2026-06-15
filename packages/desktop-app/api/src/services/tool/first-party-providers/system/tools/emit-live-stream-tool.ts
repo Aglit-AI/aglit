@@ -1,12 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 
-import {
-  LiveStream,
-  ManagedStreamType,
-  VisualFrame,
-  getDefaultAppName,
-} from '@aglit-ai/types';
+import { LiveStream, ManagedStreamType, VisualFrame, getDefaultAppName } from '@aglit-ai/types';
 
 import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../../../../../config/app-scheme';
 import { PathManager } from '../../../../../utils/path-manager';
@@ -55,7 +50,7 @@ const resolveSessionAssetUri = (
   const encodedSegments = relativeSegments.map(segment =>
     encodeURIComponent(segment).replace(/%2F/gi, '/')
   );
-  return `/session-assets/${encodedAgent}/${encodedSession}/${encodedSegments.join('/')}`;
+  return `/session-assets/sessions/${encodedSession}/${encodedSegments.join('/')}`;
 };
 
 const resolveSessionAssetHostPath = (

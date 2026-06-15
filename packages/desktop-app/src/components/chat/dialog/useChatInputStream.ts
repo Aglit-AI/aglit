@@ -165,7 +165,6 @@ export const useChatInputStream = (
             sessionId: activeSessionId,
             agentId: currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null,
             toolReason: 'UI: Queue follow-up while tool approval pending',
-            toast: 'Message queued until the pending approval is resolved.',
             noSessionMessage: 'Start a session before sending another message.',
           });
           return;
@@ -217,7 +216,6 @@ export const useChatInputStream = (
             sessionId: activeSessionId,
             agentId: currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null,
             toolReason: 'UI: Queue follow-up while session active',
-            toast: 'Message queued for the active session.',
             noSessionMessage: 'Start a session before sending another message.',
           });
           return;
@@ -242,7 +240,6 @@ export const useChatInputStream = (
           sessionId: queuedSessionId,
           agentId: currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null,
           toolReason: 'UI: Queue follow-up while session active',
-          toast: 'Message queued for the next tool response.',
           noSessionMessage: 'Start a session before sending another message.',
         });
         return;
@@ -316,11 +313,10 @@ export const useChatInputStream = (
             });
           } else {
             init = await typedApi.post(
-              '/agents/{agentId}/sessions/init',
+              '/sessions/init',
               normalizedSessionContext
-                ? { context: normalizedSessionContext, userInitiated: true }
-                : { userInitiated: true },
-              { params: { agentId } }
+                ? { agentId, context: normalizedSessionContext, userInitiated: true }
+                : { agentId, userInitiated: true }
             );
           }
           console.log(

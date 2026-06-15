@@ -234,14 +234,11 @@ async function testChatSendMessage(text: string): Promise<{
 
   try {
     // First, initialize a session
-    const initResponse = await fetch(
-      `${CONFIG.baseUrl}/agents/${encodeURIComponent(CONFIG.agentId)}/sessions/init`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({}),
-      }
-    );
+    const initResponse = await fetch(`${CONFIG.baseUrl}/sessions/init`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ agentId: CONFIG.agentId }),
+    });
 
     if (!initResponse.ok) {
       const errorText = await initResponse.text();

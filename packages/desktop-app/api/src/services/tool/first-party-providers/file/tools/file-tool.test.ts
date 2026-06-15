@@ -53,6 +53,39 @@ describe('FileTool', () => {
     expect(delegatedArgs?.windowId).toBe('term-123');
   });
 
+  it('defaults remote file-facing actions to open in the IDE', async () => {
+    const tool = new FileTool();
+    const delegatedResult = { content: [{ type: 'text', text: 'ok' }], isError: false };
+    const viewExecute = jest
+      .spyOn((tool as any).viewTool, 'execute')
+      .mockResolvedValue(delegatedResult);
+
+    await tool.execute({} as any, { action: 'view', path: 'docs/readme.md' }, {
+      provider: 'codex',
+      isRemoteSession: true,
+    } as any);
+
+    expect(viewExecute).toHaveBeenCalledTimes(1);
+    expect(viewExecute.mock.calls[0]?.[1]?.open_in_ide).toBe(true);
+  });
+
+  it('respects explicit remote open_in_ide opt-out', async () => {
+    const tool = new FileTool();
+    const delegatedResult = { content: [{ type: 'text', text: 'ok' }], isError: false };
+    const openExecute = jest
+      .spyOn((tool as any).openTool, 'execute')
+      .mockResolvedValue(delegatedResult);
+
+    await tool.execute(
+      {} as any,
+      { action: 'open', file_path: 'docs/readme.md', open_in_ide: false },
+      { provider: 'codex', isRemoteSession: true } as any
+    );
+
+    expect(openExecute).toHaveBeenCalledTimes(1);
+    expect(openExecute.mock.calls[0]?.[1]?.open_in_ide).toBe(false);
+  });
+
   it('maps `new_string` to `content` for update actions', async () => {
     const tool = new FileTool();
     const delegatedResult = { content: [{ type: 'text', text: 'ok' }], isError: false };
@@ -180,11 +213,9 @@ describe('FileTool', () => {
       .spyOn((tool as any).searchTool, 'execute')
       .mockResolvedValue(delegatedResult);
 
-    await tool.execute(
-      {} as any,
-      { action: 'search_paths', pattern: '*linkedin*' },
-      { provider: 'codex' } as any
-    );
+    await tool.execute({} as any, { action: 'search_paths', pattern: '*linkedin*' }, {
+      provider: 'codex',
+    } as any);
 
     const delegatedArgs = searchExecute.mock.calls[0]?.[1];
     expect(delegatedArgs?.file_pattern).toBe('*linkedin*');
@@ -197,11 +228,9 @@ describe('FileTool', () => {
       .spyOn((tool as any).searchTool, 'execute')
       .mockResolvedValue(delegatedResult);
 
-    await tool.execute(
-      {} as any,
-      { action: 'search_content', query: 'linkedin oauth' },
-      { provider: 'codex' } as any
-    );
+    await tool.execute({} as any, { action: 'search_content', query: 'linkedin oauth' }, {
+      provider: 'codex',
+    } as any);
 
     const delegatedArgs = searchExecute.mock.calls[0]?.[1];
     expect(delegatedArgs?.pattern).toBe('linkedin oauth');

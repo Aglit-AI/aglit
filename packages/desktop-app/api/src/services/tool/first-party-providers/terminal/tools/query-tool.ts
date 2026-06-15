@@ -113,6 +113,10 @@ const READ_ONLY_BASE_COMMANDS = new Set([
   'whoami',
   'id',
   'hostname',
+  'jobs',
+  'lsof',
+  'pgrep',
+  'ps',
   // Git (validated separately for subcommands)
   'git',
 ]);
@@ -174,15 +178,10 @@ const DANGEROUS_PATTERNS: Array<{ pattern: RegExp; reason: string }> = [
     pattern: /\|\|/,
     reason: 'Command chaining (||) not allowed. Use && only for read-only commands.',
   },
-  {
-    pattern: /(?:^|[^|]);/,
-    reason: 'Command chaining (;) not allowed. Use && only for read-only commands.',
-  },
   { pattern: /\bsed\s+[^|]*-i/, reason: 'sed with -i (in-place edit) not allowed' },
   { pattern: /\bfind\s+[^|]*-exec/, reason: 'find with -exec not allowed' },
   { pattern: /\bfind\s+[^|]*-delete/, reason: 'find with -delete not allowed' },
   { pattern: /\bfind\s+[^|]*-ok/, reason: 'find with -ok not allowed' },
-  { pattern: /\bxargs\b/, reason: 'xargs not allowed (can execute arbitrary commands)' },
   { pattern: /\btee\b/, reason: 'tee not allowed (writes to files)' },
   { pattern: /\bawk\s+[^|]*>/, reason: 'awk with output redirection not allowed' },
 ];
@@ -337,9 +336,8 @@ function getLatestMatchingCommandEntry(
   history: CommandHistoryEntry[],
   commandForExecution: string | string[]
 ): CommandHistoryEntry | undefined {
-  const normalizedTargets = (Array.isArray(commandForExecution)
-    ? commandForExecution
-    : [commandForExecution]
+  const normalizedTargets = (
+    Array.isArray(commandForExecution) ? commandForExecution : [commandForExecution]
   )
     .map(candidate => normalizeRecordedCommand(candidate))
     .filter(Boolean);
@@ -525,8 +523,13 @@ function parseSafeCdPrefix(command: string): {
   };
 }
 
-function splitReadOnlyChain(command: string): { segments: string[]; error?: string } {
+function splitReadOnlyChain(command: string): {
+  segments: string[];
+  separators: string[];
+  error?: string;
+} {
   const segments: string[] = [];
+  const separators: string[] = [];
   let current = '';
   let inSingleQuote = false;
   let inDoubleQuote = false;
@@ -564,34 +567,46 @@ function splitReadOnlyChain(command: string): { segments: string[]; error?: stri
       if (next === '&') {
         const segment = current.trim();
         if (!segment) {
-          return { segments: [], error: INVALID_CHAINING_REASON };
+          return { segments: [], separators: [], error: INVALID_CHAINING_REASON };
         }
         segments.push(segment);
+        separators.push('&&');
         current = '';
         index += 1;
         continue;
       }
-      return { segments: [], error: SINGLE_AMPERSAND_REASON };
+      return { segments: [], separators: [], error: SINGLE_AMPERSAND_REASON };
+    }
+
+    if (!inSingleQuote && !inDoubleQuote && character === ';') {
+      const segment = current.trim();
+      if (!segment) {
+        return { segments: [], separators: [], error: INVALID_CHAINING_REASON };
+      }
+      segments.push(segment);
+      separators.push(';');
+      current = '';
+      continue;
     }
 
     current += character;
   }
 
   if (inSingleQuote || inDoubleQuote) {
-    return { segments: [], error: 'Unterminated quote in command.' };
+    return { segments: [], separators: [], error: 'Unterminated quote in command.' };
   }
 
   const lastSegment = current.trim();
   if (!lastSegment) {
-    return { segments: [], error: INVALID_CHAINING_REASON };
+    return { segments: [], separators: [], error: INVALID_CHAINING_REASON };
   }
   segments.push(lastSegment);
 
   if (segments.length > MAX_CHAINED_READ_ONLY_COMMANDS) {
-    return { segments: [], error: CHAIN_LIMIT_REASON };
+    return { segments: [], separators: [], error: CHAIN_LIMIT_REASON };
   }
 
-  return { segments };
+  return { segments, separators };
 }
 
 function splitPipelineSegments(command: string): { segments: string[]; error?: string } {
@@ -686,7 +701,12 @@ function ensureGitNoPagerAcrossChain(command: string): string {
     return ensureGitNoPager(command);
   }
 
-  return split.segments.map(segment => ensureGitNoPager(segment)).join(' && ');
+  return split.segments
+    .map((segment, index) => {
+      const separator = index === 0 ? '' : ` ${split.separators[index - 1] ?? '&&'} `;
+      return `${separator}${ensureGitNoPager(segment)}`;
+    })
+    .join('');
 }
 
 function quoteShellPathForCd(targetPath: string): string {
@@ -770,6 +790,43 @@ function extractBaseCommand(cmd: string): string {
   const command = stripEnvironmentPrefix(cmd);
   const match = command.match(/^(\S+)/);
   return match ? match[1].toLowerCase() : '';
+}
+
+function validateXargsReadOnlyCommand(command: string): QueryValidationResult {
+  const tokens = tokenizeCommand(stripEnvironmentPrefix(command));
+  const xargsIndex = tokens.findIndex(token => token.toLowerCase() === 'xargs');
+  if (xargsIndex < 0) {
+    return { valid: true };
+  }
+
+  let index = xargsIndex + 1;
+  while (index < tokens.length && tokens[index].startsWith('-')) {
+    index += 1;
+  }
+
+  const childCommand = tokens[index]?.toLowerCase();
+  const allowedChildren = new Set([
+    'cat',
+    'cut',
+    'du',
+    'file',
+    'head',
+    'jq',
+    'sed',
+    'sort',
+    'stat',
+    'tail',
+    'wc',
+  ]);
+  if (!childCommand || !allowedChildren.has(childCommand)) {
+    return {
+      valid: false,
+      reason:
+        'xargs is only allowed when it dispatches a constrained read-only command such as stat, wc, du, file, jq, sed, head, or tail.',
+    };
+  }
+
+  return { valid: true };
 }
 
 function validateResourceEfficientReadOnlyCommand(command: string): QueryValidationResult {
@@ -947,6 +1004,14 @@ export function validateReadOnlyCommand(command: string): QueryValidationResult 
           }
         }
 
+        continue;
+      }
+
+      if (baseCommand === 'xargs') {
+        const xargsValidation = validateXargsReadOnlyCommand(segmentTrimmed);
+        if (!xargsValidation.valid) {
+          return xargsValidation;
+        }
         continue;
       }
 
@@ -1170,8 +1235,7 @@ Use \`p1_terminal\` with \`action: "type"\` only for non-file mutating commands 
           });
 
         const sendInputOutcome = await Promise.race<
-          | { type: 'result'; value: { output?: string; duration: number } }
-          | { type: 'timeout' }
+          { type: 'result'; value: { output?: string; duration: number } } | { type: 'timeout' }
         >([
           sendInputPromise.then(value => ({ type: 'result' as const, value })),
           sleep(SEND_INPUT_STALL_TIMEOUT_MS).then(() => ({ type: 'timeout' as const })),

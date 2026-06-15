@@ -37,7 +37,8 @@ const getDesktopService = () => container.resolve(DesktopService);
 const getBrowserService = () => container.resolve(BrowserService);
 const getStreamStateRepository = () => container.resolve(StreamStateRepository);
 const WORKER_WEBRTC_ICE_SERVERS_HEADER = 'x-aglit-worker-webrtc-ice-servers';
-const WEBRTC_HOST_READY_TIMEOUT_MS = 8000;
+const WEBRTC_HOST_READY_TIMEOUT_MS = 30_000;
+const WEBRTC_HOST_READY_FAST_ACK_TIMEOUT_MS = 500;
 const ROOT_AGENT_ID = 'root-agent';
 
 const waitForWebRtcHostReady = async (webrtcSessionId: string): Promise<boolean> =>
@@ -51,6 +52,14 @@ const waitForWebRtcHostReady = async (webrtcSessionId: string): Promise<boolean>
     }, WEBRTC_HOST_READY_TIMEOUT_MS);
     pendingMap.set(webrtcSessionId, { resolve, timer });
   });
+
+const peekWebRtcHostReady = async (hostReadyPromise: Promise<boolean>): Promise<boolean> =>
+  Promise.race([
+    hostReadyPromise,
+    new Promise<boolean>(resolve => {
+      setTimeout(() => resolve(false), WEBRTC_HOST_READY_FAST_ACK_TIMEOUT_MS);
+    }),
+  ]);
 
 const readWorkerIceServersHeader = (req: RemoteAccessRequest): unknown => {
   const raw = req.headers[WORKER_WEBRTC_ICE_SERVERS_HEADER];
@@ -370,6 +379,23 @@ const parseWebRtcInputMessage = (body: unknown): WebRtcInputMessage | null => {
         ...(toFiniteNumber(record.y) !== null ? { y: toFiniteNumber(record.y) ?? 0 } : {}),
         ...(coordinateSystem ? { coordinateSystem } : {}),
       };
+    case 'gesture': {
+      const gestureType =
+        record.gestureType === 'touchpad_expand' || record.gestureType === 'show_desktop'
+          ? record.gestureType
+          : null;
+      if (!gestureType) {
+        return null;
+      }
+      return {
+        type: 'gesture',
+        target,
+        gestureType,
+        ...(toFiniteNumber(record.x) !== null ? { x: toFiniteNumber(record.x) ?? 0 } : {}),
+        ...(toFiniteNumber(record.y) !== null ? { y: toFiniteNumber(record.y) ?? 0 } : {}),
+        ...(coordinateSystem ? { coordinateSystem } : {}),
+      };
+    }
     case 'type':
       return typeof record.text === 'string'
         ? {
@@ -481,6 +507,7 @@ export function addRemoteDesktopWebRtcRoutes(
           iceServers
         );
         const sessionIceServers = session.iceServers ?? getRemoteDesktopWebRtcIceServers();
+        const hostReadyPromise = waitForWebRtcHostReady(session.sessionId);
         emitEventToSession(hostContext.chatSessionId, {
           type: 'remote_desktop_webrtc_request',
           sessionId: hostContext.chatSessionId,
@@ -513,7 +540,20 @@ export function addRemoteDesktopWebRtcRoutes(
           ...(requestedTarget?.displayId != null ? { displayId: requestedTarget.displayId } : {}),
         });
 
-        await waitForWebRtcHostReady(session.sessionId);
+        hostReadyPromise.then(hostReady => {
+          if (!hostReady) {
+            console.warn(`⚠️ [${logPrefix}] Device WebRTC host readiness timed out`, {
+              chatSessionId: hostContext.chatSessionId,
+              agentId: hostContext.agentId,
+              streamId: hostContext.streamId,
+              webrtcSessionId: session.sessionId,
+              elapsedMs: Date.now() - startedAt,
+              host: getRemoteDesktopHostService().getStatus(webrtc),
+            });
+          }
+        });
+        const hostReady = await peekWebRtcHostReady(hostReadyPromise);
+        const hostStatus = getRemoteDesktopHostService().getStatus(webrtc);
 
         console.log(`📡 [${logPrefix}] Device WebRTC host connect:complete`, {
           chatSessionId: hostContext.chatSessionId,
@@ -521,6 +561,7 @@ export function addRemoteDesktopWebRtcRoutes(
           streamId: hostContext.streamId,
           webrtcSessionId: session.sessionId,
           elapsedMs: Date.now() - startedAt,
+          hostReady,
         });
         return res.json({
           success: true,
@@ -531,7 +572,8 @@ export function addRemoteDesktopWebRtcRoutes(
           target: session.target,
           iceServers: sessionIceServers,
           createdAt: session.createdAt,
-          host: getRemoteDesktopHostService().getStatus(webrtc),
+          hostReady,
+          host: hostStatus,
         });
       } catch (error: any) {
         console.error(`❌ [${logPrefix}] Failed to connect remote desktop WebRTC host:`, error);
@@ -595,6 +637,7 @@ export function addRemoteDesktopWebRtcRoutes(
           iceServers
         );
         const sessionIceServers = session.iceServers ?? getRemoteDesktopWebRtcIceServers();
+        const hostReadyPromise = waitForWebRtcHostReady(session.sessionId);
         emitEventToSession(chatSessionId, {
           type: 'remote_desktop_webrtc_request',
           sessionId: chatSessionId,
@@ -626,7 +669,19 @@ export function addRemoteDesktopWebRtcRoutes(
           ...(requestedTarget?.windowTitle ? { windowTitle: requestedTarget.windowTitle } : {}),
           ...(requestedTarget?.displayId != null ? { displayId: requestedTarget.displayId } : {}),
         });
-        await waitForWebRtcHostReady(session.sessionId);
+        hostReadyPromise.then(hostReady => {
+          if (!hostReady) {
+            console.warn(`⚠️ [${logPrefix}] WebRTC session create host readiness timed out`, {
+              chatSessionId,
+              agentId: requestAgentId,
+              streamId,
+              webrtcSessionId: session.sessionId,
+              elapsedMs: Date.now() - startedAt,
+              host: getRemoteDesktopHostService().getStatus(webrtc),
+            });
+          }
+        });
+        const hostReady = await peekWebRtcHostReady(hostReadyPromise);
         console.log(
           `📡 [${logPrefix}] Created remote desktop WebRTC session ${session.sessionId} for ${chatSessionId}/${streamId}`
         );
@@ -637,6 +692,7 @@ export function addRemoteDesktopWebRtcRoutes(
           webrtcSessionId: session.sessionId,
           iceServers: summarizeRemoteDesktopWebRtcIceServers(sessionIceServers),
           elapsedMs: Date.now() - startedAt,
+          hostReady,
         });
         return res.json({
           success: true,
@@ -646,6 +702,7 @@ export function addRemoteDesktopWebRtcRoutes(
           target: session.target,
           iceServers: sessionIceServers,
           createdAt: session.createdAt,
+          hostReady,
         });
       } catch (error: any) {
         console.error(`❌ [${logPrefix}] Failed to create remote desktop WebRTC session:`, error);

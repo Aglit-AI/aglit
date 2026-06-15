@@ -107,6 +107,7 @@ const PROXY_REQUEST_TIMEOUT_MS = 30_000;
 const PROMOTE_TIMEOUT_MS = 180_000;
 const CANDIDATE_VERIFY_TIMEOUT_MS = 120_000;
 const ROUTED_VERIFY_TIMEOUT_MS = 120_000;
+const PUBLIC_CANARY_VERIFY_TIMEOUT_MS = 120_000;
 const DRAIN_IDLE_TTL_MS = 30_000;
 const DRAIN_MAX_TTL_MS = 30 * 60_000;
 const ACTIVE_GENERATION_RESTART_LIMIT = 3;
@@ -177,6 +178,52 @@ const isAglitRuntimeSupervisorCommand = (command: string): boolean => {
   const normalized = command.toLowerCase();
   return normalized.includes('aglit') && normalized.includes('--aglit-runtime-supervisor');
 };
+
+const isManagedRuntimeSupervisor = (): boolean =>
+  readBoolEnv('AGLIT_MANAGED_DEVICE') ||
+  !!process.env.AGLIT_MANAGED_DEVICE_ID ||
+  !!process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID;
+
+const parseProcessList = (): Array<{ pid: number; ppid: number; command: string }> => {
+  const psPath = fs.existsSync('/bin/ps') ? '/bin/ps' : 'ps';
+  const result = spawnSync(psPath, ['-axo', 'pid=,ppid=,command='], { encoding: 'utf8' });
+  if (result.status !== 0) {
+    return [];
+  }
+  return String(result.stdout || '')
+    .split(/\r?\n/)
+    .map(line => {
+      const match = line.match(/^\s*(\d+)\s+(\d+)\s+(.*)$/);
+      if (!match) {
+        return null;
+      }
+      const pid = Number.parseInt(match[1]!, 10);
+      const ppid = Number.parseInt(match[2]!, 10);
+      const command = match[3] || '';
+      return Number.isFinite(pid) && pid > 0 && Number.isFinite(ppid) && ppid >= 0
+        ? { pid, ppid, command }
+        : null;
+    })
+    .filter((entry): entry is { pid: number; ppid: number; command: string } => Boolean(entry));
+};
+
+const isAglitAppRootCommand = (command: string): boolean => {
+  const normalized = command.toLowerCase();
+  if (normalized.includes('/contents/frameworks/')) {
+    return false;
+  }
+  return (
+    normalized.includes('aglit') &&
+    (normalized.includes('/contents/macos/aglit ai') ||
+      normalized.includes('/contents/macos/electron')) &&
+    (normalized.includes('.app/contents/macos/') || normalized.includes('dev-electron-dist'))
+  );
+};
+
+const listAglitAppRootPids = (): number[] =>
+  parseProcessList()
+    .filter(entry => entry.pid !== process.pid && isAglitAppRootCommand(entry.command))
+    .map(entry => entry.pid);
 
 export class RuntimeSupervisorAlreadyRunningError extends Error {
   constructor(port: number, pids: number[]) {
@@ -595,6 +642,20 @@ const getPublicAliasHealthUrl = (): string | null => {
   return `https://${deviceId}-api.aglit.ai/remote-access/api/health?__aglit_public_alias_probe=1`;
 };
 
+const getGenerationCanaryPath = (generationId: string): string =>
+  `${CONTROL_PREFIX}/canary/${encodeURIComponent(generationId)}/health`;
+
+const getPublicAliasCanaryUrl = (generationId: string): string | null => {
+  const healthUrl = getPublicAliasHealthUrl();
+  if (!healthUrl) {
+    return null;
+  }
+  const url = new URL(healthUrl);
+  url.pathname = getGenerationCanaryPath(generationId);
+  url.search = '';
+  return url.toString();
+};
+
 const defaultAppPath = (): string => {
   const managedAppPath = (process.env.AGLIT_MANAGED_APP_PATH || '').trim();
   if (managedAppPath) {
@@ -657,6 +718,30 @@ const resolveAppExecutable = (appPath: string): string => {
   return appPath;
 };
 
+const resolveRuntimeRootForAppPath = (appPath: string): string => {
+  const executablePath = resolveAppExecutable(appPath);
+  const candidates = appPath.endsWith('.app')
+    ? [path.join(appPath, 'Contents', 'Resources', 'app')]
+    : [
+        path.join(path.dirname(executablePath), 'resources', 'app'),
+        path.join(path.dirname(executablePath), 'Resources', 'app'),
+        path.join(path.dirname(executablePath), '..', 'resources', 'app'),
+        path.join(path.dirname(executablePath), '..', 'Resources', 'app'),
+        appPath,
+      ];
+
+  for (const candidate of candidates) {
+    if (
+      fs.existsSync(path.join(candidate, 'dist-electron')) &&
+      fs.existsSync(path.join(candidate, 'node_modules'))
+    ) {
+      return path.resolve(candidate);
+    }
+  }
+
+  return path.resolve(candidates[0] ?? appPath);
+};
+
 const assertLaunchableAppPath = (appPath: string): void => {
   if (appPath.endsWith('.app') && !fs.existsSync(appPath)) {
     throw new Error(`Generation app bundle does not exist: ${appPath}`);
@@ -668,6 +753,23 @@ const assertLaunchableAppPath = (appPath: string): void => {
 };
 
 const normalizePathForCompare = (targetPath: string): string => path.resolve(targetPath);
+
+const safeGenerationLogName = (generationId: string): string =>
+  generationId.replace(/[^A-Za-z0-9._-]+/g, '-');
+
+const getGenerationLogPaths = (
+  generationId: string
+): { stdoutPath: string; stderrPath: string } => {
+  const logDir =
+    process.platform === 'darwin'
+      ? path.join(os.homedir(), 'Library', 'Logs', 'Aglit AI', 'deploy-generations')
+      : path.join(PathManager.getUserDataPath(), 'logs', 'deploy-generations');
+  const safeId = safeGenerationLogName(generationId);
+  return {
+    stdoutPath: path.join(logDir, `${safeId}.out.log`),
+    stderrPath: path.join(logDir, `${safeId}.err.log`),
+  };
+};
 
 export const shouldInstallManagedAppViaCanonicalPath = (
   requestedAppPath: string,
@@ -681,7 +783,7 @@ export const shouldInstallManagedAppViaCanonicalPath = (
   if (!requested.endsWith(MAC_APP_BUNDLE_SUFFIX) || !canonical.endsWith(MAC_APP_BUNDLE_SUFFIX)) {
     return false;
   }
-  return normalizePathForCompare(requested) !== normalizePathForCompare(canonical);
+  return normalizePathForCompare(requested) === normalizePathForCompare(canonical);
 };
 
 const clonePublicState = (state: SupervisorState): SupervisorState => ({
@@ -819,12 +921,14 @@ export class RuntimeGenerationSupervisor {
     // Clean any stale cloudflared left from previous hard supervisor kills/restarts.
     // Duplicates cause stale tunnel problems leading to remote access unresponsiveness.
     await terminateStaleSupervisorCloudflareConnectors({ keepPid: null });
+    await this.reapUntrackedAglitAppRoots('startup');
 
     await this.listenOnStablePort();
 
     if (this.options.autostartGeneration !== false && !this.getActiveGeneration()) {
       await this.ensureActiveGeneration('startup');
     }
+    await this.reapUntrackedAglitAppRoots('post-startup-active-generation');
 
     // After supervisor (re)start, if we loaded/re-attached an "active" generation (pid alive from state),
     // proactively verify its remote health. The child pid being alive does NOT guarantee its
@@ -1235,6 +1339,7 @@ export class RuntimeGenerationSupervisor {
     const appPath = options.appPath || this.appPath;
     assertLaunchableAppPath(appPath);
     const executablePath = resolveAppExecutable(appPath);
+    const runtimeRoot = resolveRuntimeRootForAppPath(appPath);
     const args = process.argv.filter(
       arg => arg !== '--aglit-runtime-supervisor' && arg !== '--aglit-managed-start-hidden'
     );
@@ -1266,8 +1371,10 @@ export class RuntimeGenerationSupervisor {
         AGLIT_ALLOW_MULTIPLE_INSTANCES: '1',
         AGLIT_RUNTIME_SUPERVISOR: '0',
         AGLIT_MANAGED_APP_PATH: appPath,
+        AGLIT_RUNTIME_ROOT: runtimeRoot,
         AGLIT_RUNTIME_SUPERVISOR_HOST: this.host === '0.0.0.0' ? '127.0.0.1' : this.host,
         AGLIT_RUNTIME_SUPERVISOR_PORT: String(this.stableRemotePort),
+        PYTHONDONTWRITEBYTECODE: process.env.PYTHONDONTWRITEBYTECODE || '1',
         // Force all supervised generations to use the *exact same* userData root as the supervisor.
         // This makes FileStorageManager (and thus 'security/remoteAccess' for RemoteSessionService)
         // point to the identical directory/file for all generations. Remote E2E sessions and their
@@ -1284,22 +1391,39 @@ export class RuntimeGenerationSupervisor {
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
+    const generationLogs = getGenerationLogPaths(id);
+    fs.mkdirSync(path.dirname(generationLogs.stdoutPath), { recursive: true });
+    const stdoutLog = fs.createWriteStream(generationLogs.stdoutPath, { flags: 'a' });
+    const stderrLog = fs.createWriteStream(generationLogs.stderrPath, { flags: 'a' });
+    const logHeader = `[${new Date().toISOString()}] generation=${id} pid=${child.pid ?? 'unknown'} appPath=${appPath} mainPort=${ports.mainPort} remotePort=${ports.remotePort}\n`;
+    stdoutLog.write(logHeader);
+    stderrLog.write(logHeader);
     child.stderr?.setEncoding('utf8');
     child.stdout?.setEncoding('utf8');
     child.stdout?.on('data', chunk => {
+      stdoutLog.write(String(chunk));
       String(chunk)
         .split(/\r?\n/)
         .filter(Boolean)
         .forEach(line => console.log(`[DeploySupervisor:${id}] ${line}`));
     });
     child.stderr?.on('data', chunk => {
+      stderrLog.write(String(chunk));
       String(chunk)
         .split(/\r?\n/)
         .filter(Boolean)
         .forEach(line => console.warn(`[DeploySupervisor:${id}] ${line}`));
     });
-    child.on('exit', (code, signal) => this.handleGenerationExit(id, code, signal));
+    child.on('exit', (code, signal) => {
+      const exitLine = `[${new Date().toISOString()}] child exit code=${code ?? 'null'} signal=${signal ?? 'null'}\n`;
+      stdoutLog.end(exitLine);
+      stderrLog.end(exitLine);
+      this.handleGenerationExit(id, code, signal);
+    });
     child.on('error', error => {
+      const errorLine = `[${new Date().toISOString()}] child spawn error: ${error.message}\n`;
+      stdoutLog.end(errorLine);
+      stderrLog.end(errorLine);
       const generation = this.state.generations[id];
       if (generation && generation.status !== 'stopped') {
         generation.status = 'failed';
@@ -1392,7 +1516,10 @@ export class RuntimeGenerationSupervisor {
     return generations[0] ?? null;
   }
 
-  private async ensureActiveGeneration(reason: string): Promise<void> {
+  private async ensureActiveGeneration(
+    reason: string,
+    options: { resetRestartLimiter?: boolean } = {}
+  ): Promise<void> {
     if (this.isClosing || this.getActiveGeneration()) {
       return;
     }
@@ -1400,6 +1527,9 @@ export class RuntimeGenerationSupervisor {
       return this.activeRecoveryPromise;
     }
 
+    if (options.resetRestartLimiter) {
+      this.activeRestartAttempts = [];
+    }
     this.lastMissingActiveRecoveryAt = now();
     this.activeRecoveryPromise = (async () => {
       const seed = this.selectRecoverySeedGeneration();
@@ -1580,7 +1710,7 @@ export class RuntimeGenerationSupervisor {
       if (code !== 'EXDEV') {
         throw error;
       }
-      fs.cpSync(sourcePath, destinationPath, { recursive: true });
+      fs.cpSync(sourcePath, destinationPath, { recursive: true, verbatimSymlinks: true });
       fs.rmSync(sourcePath, { recursive: true, force: true });
     }
   }
@@ -1590,14 +1720,6 @@ export class RuntimeGenerationSupervisor {
     generationId: string,
     options: PrepareGenerationAppPathOptions = {}
   ): PreparedGenerationApp {
-    if (!shouldInstallManagedAppViaCanonicalPath(requestedAppPath, this.appPath)) {
-      return {
-        appPath: requestedAppPath,
-        commit: () => {},
-        rollback: () => {},
-      };
-    }
-
     const deployRoot = path.join(path.dirname(this.appPath), '.aglit-deploys');
     const backupRoot = path.join(deployRoot, 'backups');
     const generationsRoot = path.join(deployRoot, 'generations');
@@ -1615,46 +1737,52 @@ export class RuntimeGenerationSupervisor {
     fs.rmSync(backupPath, { recursive: true, force: true });
     fs.rmSync(immutableGenerationPath, { recursive: true, force: true });
 
-    this.movePathReplacing(requestedAppPath, incomingPath);
-    if (options.preserveCanonicalApp) {
+    const isCanonicalManagedApp = shouldInstallManagedAppViaCanonicalPath(
+      requestedAppPath,
+      this.appPath
+    );
+    if (isCanonicalManagedApp && !options.preserveCanonicalApp) {
+      this.movePathReplacing(requestedAppPath, incomingPath);
       this.movePathReplacing(incomingPath, immutableGenerationPath);
-      let committed = false;
-      return {
-        appPath: immutableGenerationPath,
-        commit: () => {
-          committed = true;
-        },
-        rollback: () => {
-          if (committed) {
-            return;
-          }
-          fs.rmSync(immutableGenerationPath, { recursive: true, force: true });
-          fs.rmSync(path.dirname(immutableGenerationPath), { recursive: true, force: true });
-          fs.rmSync(incomingPath, { recursive: true, force: true });
-        },
-      };
+    } else {
+      fs.cpSync(requestedAppPath, immutableGenerationPath, {
+        recursive: true,
+        verbatimSymlinks: true,
+      });
     }
-
-    if (fs.existsSync(this.appPath)) {
-      this.movePathReplacing(this.appPath, backupPath);
-    }
-    this.movePathReplacing(incomingPath, this.appPath);
 
     let committed = false;
     return {
-      appPath: this.appPath,
+      appPath: immutableGenerationPath,
       commit: () => {
         committed = true;
+        if (!isCanonicalManagedApp) {
+          return;
+        }
         fs.rmSync(backupPath, { recursive: true, force: true });
+        if (fs.existsSync(this.appPath)) {
+          this.movePathReplacing(this.appPath, backupPath);
+        }
+        try {
+          fs.cpSync(immutableGenerationPath, this.appPath, {
+            recursive: true,
+            verbatimSymlinks: true,
+          });
+          fs.rmSync(backupPath, { recursive: true, force: true });
+        } catch (error) {
+          fs.rmSync(this.appPath, { recursive: true, force: true });
+          if (fs.existsSync(backupPath)) {
+            this.movePathReplacing(backupPath, this.appPath);
+          }
+          throw error;
+        }
       },
       rollback: () => {
         if (committed) {
           return;
         }
-        fs.rmSync(this.appPath, { recursive: true, force: true });
-        if (fs.existsSync(backupPath)) {
-          this.movePathReplacing(backupPath, this.appPath);
-        }
+        fs.rmSync(immutableGenerationPath, { recursive: true, force: true });
+        fs.rmSync(path.dirname(immutableGenerationPath), { recursive: true, force: true });
         fs.rmSync(incomingPath, { recursive: true, force: true });
       },
     };
@@ -1779,6 +1907,17 @@ export class RuntimeGenerationSupervisor {
       throw new Error(`Generation not found: ${id}`);
     }
     while (now() < deadline) {
+      if (generation.status === 'failed' || generation.status === 'stopped') {
+        throw new Error(generation.lastError || `Generation ${id} stopped before becoming healthy`);
+      }
+      if (generation.pid && !isPidAlive(generation.pid)) {
+        generation.status = 'failed';
+        generation.stoppedAt = now();
+        generation.lastError = generation.lastError || 'Generation process exited before health';
+        this.children.delete(id);
+        this.persistState();
+        throw new Error(generation.lastError);
+      }
       const health = await this.checkGenerationHealth(generation);
       if (health.ok) {
         return generation;
@@ -1900,6 +2039,7 @@ export class RuntimeGenerationSupervisor {
   private async promoteGenerationWithRollback(id: string): Promise<void> {
     const previousId = this.state.activeGenerationId;
     await this.verifyCandidateGenerationRouting(id, CANDIDATE_VERIFY_TIMEOUT_MS);
+    await this.verifyPublicCandidateCanary(id, PUBLIC_CANARY_VERIFY_TIMEOUT_MS);
     await this.promoteGeneration(id);
     try {
       await this.verifyActiveGenerationRouting(id, ROUTED_VERIFY_TIMEOUT_MS);
@@ -1976,6 +2116,28 @@ export class RuntimeGenerationSupervisor {
     }
 
     throw new Error(`Generation ${id} did not pass candidate verification: ${lastError}`);
+  }
+
+  private async verifyPublicCandidateCanary(id: string, timeoutMs: number): Promise<void> {
+    const publicCanaryUrl = getPublicAliasCanaryUrl(id);
+    if (!publicCanaryUrl) {
+      return;
+    }
+
+    const deadline = now() + timeoutMs;
+    let lastStatus: number | null = null;
+    while (now() < deadline) {
+      lastStatus = await fetchStatus(publicCanaryUrl, 5000);
+      if (lastStatus === 200) {
+        console.log(`[DeploySupervisor] Public canary verified for ${id} at ${publicCanaryUrl}`);
+        return;
+      }
+      await sleep(1000);
+    }
+
+    throw new Error(
+      `Generation ${id} public canary did not become healthy before promotion; last status ${lastStatus ?? 'no response'}`
+    );
   }
 
   private async verifyActiveGenerationRouting(id: string, timeoutMs: number): Promise<void> {
@@ -2425,9 +2587,57 @@ export class RuntimeGenerationSupervisor {
   ): Promise<void> {
     const method = req.method || 'GET';
     const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
+    const canaryMatch = url.pathname.match(
+      new RegExp(`^${CONTROL_PREFIX.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/canary/([^/]+)/health$`)
+    );
+    if (method === 'GET' && canaryMatch) {
+      const generationId = decodeURIComponent(canaryMatch[1] || '');
+      const generation = this.state.generations[generationId];
+      if (!generation || !this.isGenerationRoutable(generation)) {
+        jsonResponse(res, 404, {
+          success: false,
+          error: 'generation_not_found_or_not_routable',
+          generationId,
+          activeGenerationId: this.state.activeGenerationId,
+        });
+        return;
+      }
+      const health = await this.checkGenerationHealth(generation, {
+        includePublicAlias: false,
+        recoveryMode: 'none',
+      });
+      jsonResponse(res, health.ok ? 200 : 503, {
+        success: health.ok,
+        status: health.ok ? 'ok' : 'unavailable',
+        server: 'deploy-supervisor-canary',
+        generationId,
+        activeGenerationId: this.state.activeGenerationId,
+        generationHealth: health,
+        timestamp: new Date().toISOString(),
+      });
+      return;
+    }
     if (method === 'GET' && url.pathname === `${CONTROL_PREFIX}/status`) {
+      if (!this.getActiveGeneration()) {
+        this.maybeRecoverMissingActiveGeneration('status probe');
+      }
       jsonResponse(res, 200, {
         success: true,
+        supervisor: {
+          ...clonePublicState(this.state),
+          cloudflareTunnel: this.getCloudflareTunnelState(),
+        },
+      });
+      return;
+    }
+    if (method === 'POST' && url.pathname === `${CONTROL_PREFIX}/recover-active`) {
+      await this.ensureActiveGeneration('manual recover-active request', {
+        resetRestartLimiter: true,
+      });
+      const active = this.getActiveGeneration();
+      jsonResponse(res, active ? 200 : 503, {
+        success: Boolean(active),
+        status: active ? 'ok' : 'unavailable',
         supervisor: {
           ...clonePublicState(this.state),
           cloudflareTunnel: this.getCloudflareTunnelState(),
@@ -2454,10 +2664,14 @@ export class RuntimeGenerationSupervisor {
             ? body.generationId.trim()
             : `gen-${Date.now().toString(36)}`;
         const previousActive = this.getActiveGeneration();
-        const preserveCanonicalApp = await this.generationHasActiveWork(previousActive);
+        const preserveCanonicalApp = Boolean(
+          previousActive &&
+          previousActive.status !== 'stopped' &&
+          previousActive.status !== 'failed'
+        );
         if (preserveCanonicalApp && previousActive) {
           console.warn(
-            `[DeploySupervisor] Preserving canonical app bundle for active generation ${previousActive.id}; starting ${generationId} from an immutable generation app path`
+            `[DeploySupervisor] Preserving canonical app bundle for active generation ${previousActive.id}; starting ${generationId} from an immutable candidate app path`
           );
         }
         preparedApp = this.prepareGenerationAppPath(appPath, generationId, {
@@ -2836,8 +3050,53 @@ export class RuntimeGenerationSupervisor {
     return h.remoteOk === true && h.mainOk !== false && age <= 90_000;
   }
 
+  private isReapEligibleGeneration(generation: RuntimeGeneration): boolean {
+    // Candidates are spawned as `starting` and only become `ready` after the
+    // health/canary path succeeds. Reaping them during that window kills the
+    // candidate before promotion and creates false deploy failures.
+    return generation.status === 'ready' || generation.status === 'draining';
+  }
+
+  private getTrackedAppRootPids(): Set<number> {
+    const pids = new Set<number>([process.pid]);
+    for (const generation of Object.values(this.state.generations)) {
+      if (generation.status === 'stopped' || generation.status === 'failed') {
+        continue;
+      }
+      const childPid = this.children.get(generation.id)?.pid;
+      if (childPid && isPidAlive(childPid)) {
+        pids.add(childPid);
+      }
+      if (generation.pid && isPidAlive(generation.pid)) {
+        pids.add(generation.pid);
+      }
+    }
+    return pids;
+  }
+
+  private async reapUntrackedAglitAppRoots(reason: string): Promise<number> {
+    if (process.platform !== 'darwin' || !isManagedRuntimeSupervisor()) {
+      return 0;
+    }
+
+    const trackedPids = this.getTrackedAppRootPids();
+    const stalePids = listAglitAppRootPids().filter(pid => !trackedPids.has(pid));
+    if (stalePids.length === 0) {
+      return 0;
+    }
+
+    console.warn(
+      `[DeploySupervisor] Reaping untracked Aglit app root(s) during ${reason}: ${stalePids.join(', ')}`
+    );
+    for (const pid of stalePids) {
+      await terminateProcessTree(pid);
+    }
+    return stalePids.length;
+  }
+
   private async reapDrainedGenerations(force = false): Promise<void> {
     const activeId = this.state.activeGenerationId;
+    await this.reapUntrackedAglitAppRoots('generation-reap');
 
     // First pass: hard cleanup of any already-stopped/failed pids.
     for (const generation of Object.values(this.state.generations)) {
@@ -2859,6 +3118,7 @@ export class RuntimeGenerationSupervisor {
     for (const generation of Object.values(this.state.generations)) {
       if (generation.id === activeId) continue;
       if (generation.status === 'stopped' || generation.status === 'failed') continue;
+      if (!this.isReapEligibleGeneration(generation)) continue;
 
       // Keep at least 2 processes (current active + previous) until the new active
       // has proven stable remote health (remoteOk + mainOk recent). This prevents

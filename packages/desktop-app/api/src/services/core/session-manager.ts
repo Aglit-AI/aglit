@@ -117,16 +117,16 @@ Replace \`<browser-id>\` with the folder name found under \`browsers/\` (typical
 
 All session data is stored using the StorageManager service with the following namespace:
 
-**Base Namespace**: \`agents/${agentId}/sessions/${sessionId}\`
+**Base Namespace**: \`sessions/${sessionId}\`
 
 ### Browser Data
-- **Namespace**: \`agents/${agentId}/sessions/${sessionId}/browsers\`
-- **Access**: Use \`storageManager.list('agents/${agentId}/sessions/${sessionId}/browsers')\`
+- **Namespace**: \`sessions/${sessionId}/browsers\`
+- **Access**: Use \`storageManager.list('sessions/${sessionId}/browsers')\`
 - **Note**: Playwright implementations create rich capture folders under \`browsers/<browser-id>/\`. Desktop-automation providers only persist the files referenced in each tool response (screenshots, recordings, etc.).
 
 ### Terminal Data
-- **Namespace**: \`agents/${agentId}/sessions/${sessionId}/terminal\`
-- **Access**: Use \`storageManager.get('agents/${agentId}/sessions/${sessionId}/terminal', 'metadata')\`
+- **Namespace**: \`sessions/${sessionId}/terminal\`
+- **Access**: Use \`storageManager.get('sessions/${sessionId}/terminal', 'metadata')\`
 
 ## Common Analysis Tasks
 

@@ -28,9 +28,15 @@ export interface RemoteHeaderDeviceOption {
     slug?: string;
     companyId?: string;
     companyName?: string;
+    remoteAccessAllowedEmailPatterns?: string[];
   }>;
   tags?: string[];
   specs?: {
+    modelName?: string;
+    model?: string;
+    hardwareModel?: string;
+    productName?: string;
+    marketingName?: string;
     architecture?: string;
     osVersion?: string;
     cpuModel?: string;
@@ -119,7 +125,13 @@ const DevicePlatformBrandIcon = ({
   if (platform === 'linux') {
     return (
       <svg viewBox="0 0 24 24" className={className} aria-hidden="true" fill="currentColor">
-        <path d="M12 2.2c-2.1 0-3.8 1.8-3.8 4.1 0 1.1.2 2.1.6 3-.9 1.2-1.4 2.9-1.4 4.8v1.1L5 18.7c-.5.7-.3 1.7.4 2.1.7.5 1.6.3 2.1-.4l1.2-1.8c.9.6 2 .9 3.3.9s2.4-.3 3.3-.9l1.2 1.8c.5.7 1.4.9 2.1.4.7-.5.9-1.4.4-2.1l-2.4-3.5v-1.1c0-1.9-.5-3.6-1.4-4.8.4-.9.6-1.9.6-3 0-2.3-1.7-4.1-3.8-4.1zm-1.4 4.4c.4 0 .8.4.8.9s-.4.9-.8.9-.8-.4-.8-.9.4-.9.8-.9zm2.8 0c.4 0 .8.4.8.9s-.4.9-.8.9-.8-.4-.8-.9.4-.9.8-.9zm-3.5 7.9h4.2c-.2 1-1 1.7-2.1 1.7s-1.9-.7-2.1-1.7z" />
+        <circle cx="12" cy="12" r="2.6" />
+        <circle cx="12" cy="4.8" r="2.1" />
+        <circle cx="18.2" cy="15.6" r="2.1" />
+        <circle cx="5.8" cy="15.6" r="2.1" />
+        <path d="M10.8 7.2a5.6 5.6 0 0 0-3.2 5.6 3.5 3.5 0 0 1-2.2.1 7.8 7.8 0 0 1 4.4-7.7 3.4 3.4 0 0 0 1 2z" />
+        <path d="M14.2 5.2a7.8 7.8 0 0 1 4.4 7.7 3.5 3.5 0 0 0-2.2-.1 5.6 5.6 0 0 0-3.2-5.6 3.4 3.4 0 0 0 1-2z" />
+        <path d="M15.5 17.2a7.8 7.8 0 0 1-7 0 3.5 3.5 0 0 0 1.1-1.9 5.6 5.6 0 0 0 4.8 0 3.5 3.5 0 0 0 1.1 1.9z" />
       </svg>
     );
   }

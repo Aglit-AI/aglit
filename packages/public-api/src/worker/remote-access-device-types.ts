@@ -7,6 +7,11 @@ export type AgentEmailBox = {
 export type RegisteredDevicePlatform = 'mac' | 'win' | 'linux';
 
 export type RegisteredDeviceSpecs = {
+  modelName?: string;
+  model?: string;
+  hardwareModel?: string;
+  productName?: string;
+  marketingName?: string;
   architecture?: string;
   osVersion?: string;
   cpuModel?: string;

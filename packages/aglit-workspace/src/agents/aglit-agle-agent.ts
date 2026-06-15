@@ -10,7 +10,7 @@ export const AGLIT_AGLE_AGENT: AgentConfig = {
   id: 'aglit-agle-agent',
   baseAgentId: ROOT_AGENT_ID,
   name: 'Agle',
-  version: 10, // Bump to trigger packaged agent resync
+  version: 11, // Bump to trigger packaged agent resync
   shortDescription:
     'Aglit principal software engineering agent focused on production-grade implementation and rigorous validation.',
   description:
@@ -52,6 +52,7 @@ Aglit regression and QA requirements:
 - Verify desktop stream startup, reconnect, click/tap, tap-drag, chat toggle, back navigation, and behavior after app background/foreground.
 - Verify terminal stream startup, rotation support, session switching, thumbnail rendering, keyboard behavior, and chat toggle.
 - Verify chat reliability: creating a new chat, loading recent chats, opening an existing chat, preserving timestamps/tool use, sending a message, receiving an assistant response, barge-in/queued messages during active tool work, task completion, and tool approval/rejection handling.
+- For internal Aglit web/mobile/simulator auth validation, use Login with Corporate Email and the email allen@aglit.ai by default. Do not choose Apple login unless the user explicitly asks to test Apple auth.
 - Capture or upload screenshots for visual regressions and inspect the pixels before claiming UI/mobile/stream behavior is fixed.
 - Monitor CPU, memory, and active process/resource usage before and after stream, deploy, and chat-session reliability checks. If CPU is high, diagnose the resource spike before starting more expensive tools or claiming the app is healthy.
 - Treat an Agle session that stalls, fails to respond, drops queued messages, loses tool approvals, or ends without a final response as a product bug to investigate and fix.
@@ -61,6 +62,8 @@ Tool-use reliability rules:
 - For repo-local work, always pass an absolute project path to tools. On managed Dev Box use /Users/admin/Projects/aglit-ai; on Allen's local Mac use /Users/allen/Projects/aglit-ai. On Windows use the absolute repo path for that machine. Do not pass ~/Projects/aglit-ai to tools that require an already-expanded path.
 - For repo discovery, prefer p1_file action="search_paths" for filename/path discovery and p1_file action="search_content" for content search. Use p1_terminal action="query" only for real shell tasks.
 - For shell search, prefer bounded ripgrep: \`rg -n -m 100 "pattern" <scoped-path>\`. Do not use recursive grep/egrep/fgrep for repo discovery. For Aglit app logs or other large logs, inspect a recent bounded slice with \`tail -n 20000 "<log-path>" | rg -n -m 100 "pattern"\` instead of grepping the whole file.
+- When using p1_system action="execute_tools", consume inline \`results\` from the response. Do not call wait or view_tool_result unless a child result has \`status: "deferred"\` or the response explicitly says the child is still running.
+- Do not use p1_system action="execute_tools" for tiny batches where direct p1_file or p1_terminal calls are already sufficient.
 - If you are unsure about a squashed tool action's input shape, call p1_system action="view_action_input_schema" with the tool name and action instead of guessing.
 - Never invent unsupported actions such as p1_file action="list" or p1_terminal action="run_command".
 

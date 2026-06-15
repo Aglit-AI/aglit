@@ -106,6 +106,16 @@ const parseCoordinateSystem = (value: unknown): WebRtcInputCoordinateSystem | un
     ? value
     : undefined;
 const WORKER_WEBRTC_ICE_SERVERS_HEADER = 'x-aglit-worker-webrtc-ice-servers';
+const WEBRTC_HOST_READY_TIMEOUT_MS = 30_000;
+const WEBRTC_HOST_READY_FAST_ACK_TIMEOUT_MS = 2_500;
+
+const peekWebRtcHostReady = async (hostReadyPromise: Promise<boolean>): Promise<boolean> =>
+  Promise.race([
+    hostReadyPromise,
+    new Promise<boolean>(resolve => {
+      setTimeout(() => resolve(false), WEBRTC_HOST_READY_FAST_ACK_TIMEOUT_MS);
+    }),
+  ]);
 
 const readWorkerWebRtcIceServersHeader = (req: Request): unknown => {
   const raw = req.headers[WORKER_WEBRTC_ICE_SERVERS_HEADER];
@@ -309,6 +319,23 @@ const parseWebRtcInputMessage = (body: unknown): WebRtcInputMessage | null => {
         ...(toFiniteNumber(record.y) !== null ? { y: toFiniteNumber(record.y) ?? 0 } : {}),
         ...(coordinateSystem ? { coordinateSystem } : {}),
       };
+    case 'gesture': {
+      const gestureType =
+        record.gestureType === 'touchpad_expand' || record.gestureType === 'show_desktop'
+          ? record.gestureType
+          : null;
+      if (!gestureType) {
+        return null;
+      }
+      return {
+        type: 'gesture',
+        target,
+        gestureType,
+        ...(toFiniteNumber(record.x) !== null ? { x: toFiniteNumber(record.x) ?? 0 } : {}),
+        ...(toFiniteNumber(record.y) !== null ? { y: toFiniteNumber(record.y) ?? 0 } : {}),
+        ...(coordinateSystem ? { coordinateSystem } : {}),
+      };
+    }
     case 'type':
       return typeof record.text === 'string'
         ? {
@@ -1817,12 +1844,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       method: 'POST',
       handler: updateVoiceModeHandler,
     },
-    // Update voice mode preference for a session
-    {
-      path: '/:agentId/:sessionId/voice-mode',
-      method: 'POST',
-      handler: updateVoiceModeHandler,
-    },
     // Queue a pending user message to be injected into the next tool response
     {
       path: '/:sessionId/pending-message',
@@ -2256,6 +2277,19 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         iceServers
       );
       const sessionIceServers = session.iceServers ?? getRemoteDesktopWebRtcIceServers();
+      // Register the waiter before emitting. The renderer can acknowledge immediately via IPC,
+      // and registering afterward can miss the ready signal and incorrectly fail with 503.
+      const webrtcSessionId = session.sessionId;
+      const hostReadyPromise = new Promise<boolean>(resolve => {
+        const pendingMap =
+          (globalThis as any).pendingWebrtcHostReady ||
+          ((globalThis as any).pendingWebrtcHostReady = new Map());
+        const timer = setTimeout(() => {
+          pendingMap.delete(webrtcSessionId);
+          resolve(false);
+        }, WEBRTC_HOST_READY_TIMEOUT_MS);
+        pendingMap.set(webrtcSessionId, { resolve, timer });
+      });
       emitEventToSession(hostContext.chatSessionId, {
         type: 'remote_desktop_webrtc_request',
         sessionId: hostContext.chatSessionId,
@@ -2288,22 +2322,19 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         ...(displayId != null ? { displayId } : {}),
       });
 
-      // Await the renderer host (RemoteDesktopWebRtcHost) to process the request and create its peer.
-      // The host will invoke 'remote-desktop:webrtc-host-ready' (via preload) when ready.
-      // This eliminates the race where the connect returns the webrtcSessionId immediately, the viewer
-      // creates peer and sends offer, but the host peer (and capture) isn't created yet -- causing
-      // intermittent "desktop stream fails sometimes" (especially for desktop webrtc where capture setup can have timing variance).
-      const webrtcSessionId = session.sessionId;
-      await new Promise<boolean>(resolve => {
-        const pendingMap =
-          (globalThis as any).pendingWebrtcHostReady ||
-          ((globalThis as any).pendingWebrtcHostReady = new Map());
-        const timer = setTimeout(() => {
-          pendingMap.delete(webrtcSessionId);
-          resolve(false);
-        }, 8000);
-        pendingMap.set(webrtcSessionId, { resolve, timer });
+      hostReadyPromise.then(hostReady => {
+        if (!hostReady) {
+          console.warn('[ChatsRouter] WebRTC host readiness timed out', {
+            chatSessionId: hostContext.chatSessionId,
+            agentId: hostContext.agentId,
+            streamId: hostContext.streamId,
+            webrtcSessionId: session.sessionId,
+            host: remoteDesktopHostService.getStatus(remoteDesktopWebRtcService),
+          });
+        }
       });
+      const hostReady = await peekWebRtcHostReady(hostReadyPromise);
+      const hostStatus = remoteDesktopHostService.getStatus(remoteDesktopWebRtcService);
 
       return res.json({
         success: true,
@@ -2314,7 +2345,8 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         target: session.target,
         iceServers: sessionIceServers,
         createdAt: session.createdAt,
-        host: remoteDesktopHostService.getStatus(remoteDesktopWebRtcService),
+        hostReady,
+        host: hostStatus,
       });
     } catch (error: any) {
       console.error('❌ [ChatsRouter] Failed to connect WebRTC host:', error);

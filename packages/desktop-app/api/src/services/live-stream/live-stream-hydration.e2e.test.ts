@@ -97,7 +97,7 @@ describeLiveStream('Live stream hydration E2E', () => {
       await new Promise(resolve => setTimeout(resolve, 1000));
 
       const response = await fetch(
-        `${harness.baseUrl}/session-live-streams/${encodeURIComponent(agentId)}/${encodeURIComponent(sessionId)}`
+        `${harness.baseUrl}/session-live-streams/sessions/${encodeURIComponent(sessionId)}?agentId=${encodeURIComponent(agentId)}`
       );
       expect(response.ok).toBe(true);
       const payload = (await response.json()) as {

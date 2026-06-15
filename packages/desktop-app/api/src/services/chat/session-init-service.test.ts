@@ -31,27 +31,20 @@ const createStorageManager = (root: string): StorageManagerStub => ({
 
 const readSessionConfig = async (
   root: string,
-  agentId: string,
+  _agentId: string,
   sessionId: string
 ): Promise<Record<string, any>> => {
-  const configPath = path.join(
-    root,
-    'agents',
-    agentId,
-    'sessions',
-    sessionId,
-    'session-config.json'
-  );
+  const configPath = path.join(root, 'sessions', sessionId, 'session-config.json');
   const raw = await fsPromises.readFile(configPath, 'utf-8');
   return JSON.parse(raw) as Record<string, any>;
 };
 
 const readSessionAgentSnapshot = async (
   root: string,
-  agentId: string,
+  _agentId: string,
   sessionId: string
 ): Promise<Record<string, any>> => {
-  const agentPath = path.join(root, 'agents', agentId, 'sessions', sessionId, 'agent.json');
+  const agentPath = path.join(root, 'sessions', sessionId, 'agent.json');
   const raw = await fsPromises.readFile(agentPath, 'utf-8');
   return JSON.parse(raw) as Record<string, any>;
 };
@@ -62,11 +55,11 @@ const writeSessionConfig = async (
   sessionId: string,
   sessionConfig: Record<string, any>
 ): Promise<void> => {
-  const sessionDir = path.join(root, 'agents', agentId, 'sessions', sessionId);
+  const sessionDir = path.join(root, 'sessions', sessionId);
   await fsPromises.mkdir(sessionDir, { recursive: true });
   await fsPromises.writeFile(
     path.join(sessionDir, 'session-config.json'),
-    JSON.stringify(sessionConfig, null, 2),
+    JSON.stringify({ agentId, ...sessionConfig }, null, 2),
     'utf-8'
   );
 };
@@ -232,7 +225,7 @@ describe('initializeAgentSession', () => {
     expect(sessionConfig.context).toBe('write an email');
     expect(sessionConfig.userInitiated).toBe(true);
     expect(sessionConfig.agentFilePath).toBe(
-      path.join(root, 'agents', 'agent-xyz', 'sessions', result.body.sessionId, 'agent.json')
+      path.join(root, 'sessions', result.body.sessionId, 'agent.json')
     );
 
     expect(sessionConfig.toolIds).toEqual(

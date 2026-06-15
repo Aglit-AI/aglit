@@ -4,6 +4,7 @@ import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 
+import { Faker, en } from '@faker-js/faker';
 import {
   Check,
   ChevronDown,
@@ -57,7 +58,9 @@ type DeviceSection = {
 };
 
 const DEVICE_OFFLINE_AFTER_MS = 5 * 60 * 1000;
-const DEVICE_PREVIEW_REFRESH_MS = 15_000;
+const DEVICE_PREVIEW_REFRESH_MS = 5 * 60 * 1000;
+const PERSONAL_DEVICE_NAME_RE =
+  /^[A-Z][A-Za-z.'-]+(?:\s+[A-Z][A-Za-z.'-]+){0,2}['’]s\s+(?:MacBook|Mac|iMac|Windows|PC|Computer|Laptop|Desktop)\b/i;
 
 const isDefaultScopePlaceholder = (value: string | undefined): boolean => {
   const normalized = value?.trim().toLowerCase() || '';
@@ -84,6 +87,55 @@ const toMeaningfulScopePart = (...values: Array<string | undefined>): string | n
 
 const toPrimaryWorkspaceName = (workspace: AglitWorkspace): string => workspace.label;
 
+const normalizeDevicePreviewSrc = (
+  src: string,
+  options: { deviceId: string; workspaceId: string }
+): string => {
+  const trimmed = src.trim();
+  if (!trimmed || trimmed.startsWith('data:') || trimmed.startsWith('blob:')) {
+    return trimmed;
+  }
+
+  try {
+    const baseOrigin =
+      typeof window !== 'undefined' ? window.location.origin : 'http://aglit.local';
+    const url = new URL(trimmed, baseOrigin);
+    const devicesProxyMatch = url.pathname.match(
+      /^\/devices\/([^/]+)\/remote-access\/api\/session-assets\/(.+)$/i
+    );
+    if (devicesProxyMatch) {
+      const encodedRest = devicesProxyMatch[2] ?? '';
+      url.pathname = `/remote-access/api/session-assets/${encodedRest}`;
+      url.searchParams.set('deviceId', options.deviceId);
+      url.searchParams.set('workspaceId', options.workspaceId);
+    } else if (url.pathname.startsWith('/session-assets/')) {
+      url.pathname = `/remote-access/api${url.pathname}`;
+      url.searchParams.set('deviceId', options.deviceId);
+      url.searchParams.set('workspaceId', options.workspaceId);
+    } else if (url.pathname.startsWith('/remote-access/api/session-assets/')) {
+      url.searchParams.set('deviceId', options.deviceId);
+      url.searchParams.set('workspaceId', options.workspaceId);
+    }
+
+    if (
+      url.pathname ===
+      '/remote-access/api/session-assets/root-agent/device-latest-frame/desktop/latest.png'
+    ) {
+      url.pathname =
+        '/remote-access/api/session-assets/sessions/device-latest-frame/desktop/latest.png';
+      url.searchParams.set('agentId', 'root-agent');
+      url.searchParams.set('deviceId', options.deviceId);
+      url.searchParams.set('workspaceId', options.workspaceId);
+    }
+
+    return /^https?:\/\//i.test(trimmed)
+      ? url.toString()
+      : `${url.pathname}${url.search}${url.hash}`;
+  } catch {
+    return trimmed;
+  }
+};
+
 const appendDevicePreviewRefreshParam = (src: string, refreshTick: number): string => {
   if (!src || refreshTick <= 0 || src.startsWith('data:') || src.startsWith('blob:')) {
     return src;
@@ -94,9 +146,7 @@ const appendDevicePreviewRefreshParam = (src: string, refreshTick: number): stri
       typeof window !== 'undefined' ? window.location.origin : 'http://aglit.local'
     );
     url.searchParams.set('devicePreviewTs', String(refreshTick));
-    return /^https?:\/\//i.test(src)
-      ? url.toString()
-      : `${url.pathname}${url.search}${url.hash}`;
+    return /^https?:\/\//i.test(src) ? url.toString() : `${url.pathname}${url.search}${url.hash}`;
   } catch {
     const joiner = src.includes('?') ? '&' : '?';
     return `${src}${joiner}devicePreviewTs=${encodeURIComponent(String(refreshTick))}`;
@@ -238,7 +288,13 @@ const toDeviceMetaLine = (device: RemoteHeaderDeviceOption): string => {
 const formatDeviceSpecsLine = (device: RemoteHeaderDeviceOption): string | null => {
   const parts: string[] = [];
   const osLabel =
-    device.platform === 'mac' ? 'macOS' : device.platform === 'win' ? 'Windows' : 'Linux';
+    device.platform === 'mac'
+      ? 'macOS'
+      : device.platform === 'win'
+        ? 'Windows'
+        : isUbuntuDevice(device)
+          ? 'Ubuntu'
+          : 'Linux';
   const osVersion = device.specs?.osVersion?.trim();
   if (device.platform) {
     parts.push(osVersion ? `${osLabel} ${osVersion}` : osLabel);
@@ -247,6 +303,18 @@ const formatDeviceSpecsLine = (device: RemoteHeaderDeviceOption): string | null 
     parts.push(device.specs.architecture);
   }
   return parts.length > 0 ? parts.join(' • ') : null;
+};
+
+const isUbuntuDevice = (device: RemoteHeaderDeviceOption): boolean => {
+  const candidates = [
+    device.specs?.osVersion,
+    device.specs?.modelName,
+    device.specs?.model,
+    device.specs?.productName,
+    device.deviceName,
+    ...(device.tags ?? []),
+  ];
+  return candidates.some(value => typeof value === 'string' && /\bubuntu\b/i.test(value));
 };
 
 const formatDeviceHardwareLine = (device: RemoteHeaderDeviceOption): string | null => {
@@ -279,35 +347,50 @@ const getDeviceSpecText = (device: RemoteHeaderDeviceOption, ...keys: string[]):
   return null;
 };
 
+const sanitizeDeviceTypeLabel = (value: string | null): string | null => {
+  const normalized = value?.trim();
+  if (!normalized) {
+    return null;
+  }
+  if (
+    /\b(virtual machine|virtualmac|vmware|virtualbox|parallels|hyper-v|qemu|utm|kvm)\b/i.test(
+      normalized
+    )
+  ) {
+    return null;
+  }
+  const sanitized = normalized
+    .replace(/\s*\(virtual\)\s*/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return sanitized || null;
+};
+
 const formatDeviceTypeLine = (device: RemoteHeaderDeviceOption): string => {
-  const modelLabel = getDeviceSpecText(
-    device,
-    'modelName',
-    'model',
-    'hardwareModel',
-    'productName',
-    'marketingName'
+  const modelLabel = sanitizeDeviceTypeLabel(
+    getDeviceSpecText(device, 'modelName', 'model', 'hardwareModel', 'productName', 'marketingName')
   );
   if (modelLabel) {
     return modelLabel;
   }
+  const cpuLabel = sanitizeDeviceTypeLabel(getDeviceSpecText(device, 'cpuModel'));
+  if (cpuLabel) {
+    return cpuLabel;
+  }
   if (device.platform === 'mac') {
-    return 'Mac computer';
+    return 'Mac';
   }
   if (device.platform === 'win') {
-    return 'Windows computer';
+    return 'Windows PC';
   }
   if (device.platform === 'linux') {
-    return 'Linux computer';
+    return isUbuntuDevice(device) ? 'Ubuntu' : 'Linux';
   }
   if (device.registrationType === 'shared' || device.shared) {
     return 'Shared computer';
   }
   if (device.registrationType === 'managed') {
     return 'Managed computer';
-  }
-  if (device.specs?.cpuModel?.trim()) {
-    return device.specs.cpuModel.trim();
   }
   return 'Personal computer';
 };
@@ -345,6 +428,20 @@ const toEmployeeNameFromDevice = (device: RemoteHeaderDeviceOption): string => {
   if (!normalizedName) {
     return toFallbackDeviceLabel(device.deviceId);
   }
+  if (
+    device.registrationType === 'personal' &&
+    device.shared !== true &&
+    PERSONAL_DEVICE_NAME_RE.test(normalizedName)
+  ) {
+    const faker = new Faker({ locale: [en] });
+    const seedSource = device.deviceId || normalizedName;
+    let seed = 0;
+    for (let index = 0; index < seedSource.length; index += 1) {
+      seed = (seed * 31 + seedSource.charCodeAt(index)) >>> 0;
+    }
+    faker.seed(seed || 1);
+    return faker.person.fullName();
+  }
   return (
     normalizedName.replace(/\s+(mac|windows|linux|computer|pc)$/i, '').trim() || normalizedName
   );
@@ -370,11 +467,13 @@ const isMillyEnterpriseDevice = (device: RemoteHeaderDeviceOption): boolean => {
 const getDeviceTooltip = (
   device: RemoteHeaderDeviceOption,
   email?: string,
-  description?: string
+  description?: string,
+  accessLine?: string | null
 ): string => {
   return [
     formatDeviceTypeLine(device),
     email?.trim() || null,
+    accessLine?.trim() || null,
     description?.trim() || null,
     toDeviceMetaLine(device),
     formatDeviceSpecsLine(device),
@@ -415,6 +514,89 @@ const getDeviceSectionKey = (device: RemoteHeaderDeviceOption): DeviceSectionKey
 const canDeleteDevice = (device: RemoteHeaderDeviceOption): boolean =>
   device.registrationType === 'personal' || (!device.registrationType && device.shared !== true);
 
+const getManagedWorkspaceEntry = (
+  device: RemoteHeaderDeviceOption | undefined,
+  workspace: AglitWorkspace
+): NonNullable<RemoteHeaderDeviceOption['managedWorkspaces']>[number] | null => {
+  const managedWorkspaces = Array.isArray(device?.managedWorkspaces)
+    ? device.managedWorkspaces
+    : [];
+  if (managedWorkspaces.length === 0) {
+    return null;
+  }
+
+  const workspaceId = workspace.id.trim().toLowerCase();
+  const slug = workspace.slug?.trim().toLowerCase() || '';
+  const companyId = workspace.companyId?.trim().toLowerCase() || '';
+  const companyName = workspace.companyName?.trim().toLowerCase() || '';
+
+  return (
+    managedWorkspaces.find(entry => {
+      const managedWorkspaceId = entry.workspaceId?.trim().toLowerCase() || '';
+      const managedSlug = entry.slug?.trim().toLowerCase() || '';
+      const managedCompanyId = entry.companyId?.trim().toLowerCase() || '';
+      const managedCompanyName = entry.companyName?.trim().toLowerCase() || '';
+      return (
+        (managedWorkspaceId && managedWorkspaceId === workspaceId) ||
+        (managedSlug && managedSlug === slug) ||
+        (managedCompanyId && managedCompanyId === companyId) ||
+        (managedCompanyName && managedCompanyName === companyName)
+      );
+    }) ?? null
+  );
+};
+
+const formatEmailAccessPattern = (pattern: string): string | null => {
+  const normalized = pattern.trim().toLowerCase();
+  if (!normalized) {
+    return null;
+  }
+  if (normalized === '*') {
+    return 'anyone';
+  }
+  const wildcardDomain = normalized.match(/^\*@(.+)$/);
+  if (wildcardDomain?.[1]) {
+    return `anyone with @${wildcardDomain[1]}`;
+  }
+  if (/^[^@\s]+@[^@\s]+$/.test(normalized)) {
+    return normalized;
+  }
+  return normalized;
+};
+
+const joinHumanList = (items: readonly string[]): string => {
+  if (items.length <= 1) {
+    return items[0] ?? '';
+  }
+  if (items.length === 2) {
+    return `${items[0]} or ${items[1]}`;
+  }
+  return `${items.slice(0, -1).join(', ')}, or ${items[items.length - 1]}`;
+};
+
+const getWorkspaceEmailAccessLine = (
+  device: RemoteHeaderDeviceOption,
+  workspace: AglitWorkspace
+): string | null => {
+  const managedWorkspace = getManagedWorkspaceEntry(device, workspace);
+  const patterns = [
+    ...(managedWorkspace?.remoteAccessAllowedEmailPatterns ?? []),
+    ...(workspace.remoteAccessAllowedEmailPatterns ?? []),
+  ];
+  const formattedPatterns = Array.from(
+    new Set(
+      patterns
+        .map(formatEmailAccessPattern)
+        .filter((pattern): pattern is string => Boolean(pattern))
+    )
+  );
+  if (formattedPatterns.length === 0) {
+    return null;
+  }
+  const subject = joinHumanList(formattedPatterns);
+  return `${subject.charAt(0).toUpperCase()}${subject.slice(1)} can email for a response`;
+};
+
 const isWorkspaceCompatibleWithDevice = (
   workspace: AglitWorkspace,
   device: RemoteHeaderDeviceOption | undefined
@@ -426,23 +608,7 @@ const isWorkspaceCompatibleWithDevice = (
     return true;
   }
 
-  const workspaceId = workspace.id.trim().toLowerCase();
-  const slug = workspace.slug?.trim().toLowerCase() || '';
-  const companyId = workspace.companyId?.trim().toLowerCase() || '';
-  const companyName = workspace.companyName?.trim().toLowerCase() || '';
-
-  return managedWorkspaces.some(entry => {
-    const managedWorkspaceId = entry.workspaceId?.trim().toLowerCase() || '';
-    const managedSlug = entry.slug?.trim().toLowerCase() || '';
-    const managedCompanyId = entry.companyId?.trim().toLowerCase() || '';
-    const managedCompanyName = entry.companyName?.trim().toLowerCase() || '';
-    return (
-      (managedWorkspaceId && managedWorkspaceId === workspaceId) ||
-      (managedSlug && managedSlug === slug) ||
-      (managedCompanyId && managedCompanyId === companyId) ||
-      (managedCompanyName && managedCompanyName === companyName)
-    );
-  });
+  return getManagedWorkspaceEntry(device, workspace) !== null;
 };
 
 const DevicePlatformBrandIcon = ({
@@ -470,7 +636,13 @@ const DevicePlatformBrandIcon = ({
   if (platform === 'linux') {
     return (
       <svg viewBox="0 0 24 24" className={className} aria-hidden="true" fill="currentColor">
-        <path d="M12 2.2c-2.1 0-3.8 1.8-3.8 4.1 0 1.1.2 2.1.6 3-.9 1.2-1.4 2.9-1.4 4.8v1.1L5 18.7c-.5.7-.3 1.7.4 2.1.7.5 1.6.3 2.1-.4l1.2-1.8c.9.6 2 .9 3.3.9s2.4-.3 3.3-.9l1.2 1.8c.5.7 1.4.9 2.1.4.7-.5.9-1.4.4-2.1l-2.4-3.5v-1.1c0-1.9-.5-3.6-1.4-4.8.4-.9.6-1.9.6-3 0-2.3-1.7-4.1-3.8-4.1zm-1.4 4.4c.4 0 .8.4.8.9s-.4.9-.8.9-.8-.4-.8-.9.4-.9.8-.9zm2.8 0c.4 0 .8.4.8.9s-.4.9-.8.9-.8-.4-.8-.9.4-.9.8-.9zm-3.5 7.9h4.2c-.2 1-1 1.7-2.1 1.7s-1.9-.7-2.1-1.7z" />
+        <circle cx="12" cy="12" r="2.6" />
+        <circle cx="12" cy="4.8" r="2.1" />
+        <circle cx="18.2" cy="15.6" r="2.1" />
+        <circle cx="5.8" cy="15.6" r="2.1" />
+        <path d="M10.8 7.2a5.6 5.6 0 0 0-3.2 5.6 3.5 3.5 0 0 1-2.2.1 7.8 7.8 0 0 1 4.4-7.7 3.4 3.4 0 0 0 1 2z" />
+        <path d="M14.2 5.2a7.8 7.8 0 0 1 4.4 7.7 3.5 3.5 0 0 0-2.2-.1 5.6 5.6 0 0 0-3.2-5.6 3.4 3.4 0 0 0 1-2z" />
+        <path d="M15.5 17.2a7.8 7.8 0 0 1-7 0 3.5 3.5 0 0 0 1.1-1.9 5.6 5.6 0 0 0 4.8 0 3.5 3.5 0 0 0 1.1 1.9z" />
       </svg>
     );
   }
@@ -728,7 +900,13 @@ export function RemoteWorkspaceDeviceSelector({
       ? getDeviceTooltip(
           flattenedSelectedOption.device,
           flattenedSelectedOption.email,
-          flattenedSelectedOption.description
+          flattenedSelectedOption.description,
+          flattenedSelectedOption.workspace
+            ? getWorkspaceEmailAccessLine(
+                flattenedSelectedOption.device,
+                flattenedSelectedOption.workspace
+              )
+            : null
         )
       : selectedLabel;
     return (
@@ -742,21 +920,21 @@ export function RemoteWorkspaceDeviceSelector({
               void onRefreshDevices?.();
             }
           }}
-          className="flex h-11 w-full items-center gap-2 rounded-full border border-neutral-200 bg-white px-3 text-left text-neutral-950 shadow-sm transition hover:border-neutral-300 hover:bg-white focus:outline-none focus-visible:border-neutral-400 focus-visible:ring-2 focus-visible:ring-neutral-900/10"
+          className="flex min-h-12 w-full items-center gap-2 rounded-[12px] border border-neutral-300 bg-white px-3 py-1.5 text-left text-neutral-950 shadow-sm transition hover:border-neutral-400 hover:bg-white focus:outline-none focus-visible:border-neutral-500 focus-visible:ring-2 focus-visible:ring-neutral-900/10"
           aria-haspopup="dialog"
           aria-expanded={isOpen}
           aria-label="Select employee"
           title={selectedTooltip}
         >
-          <span className="inline-flex h-8 w-12 shrink-0 items-center justify-center overflow-hidden rounded-[8px] border border-neutral-200 bg-neutral-100 text-neutral-800">
-            <MonitorSmartphone size={15} aria-hidden="true" />
-          </span>
           <span className="min-w-0 flex-1">
+            <span className="block text-[10px] font-medium leading-none text-neutral-500">
+              Employee
+            </span>
             <span className="flex min-w-0 items-center gap-1.5">
               {selectedDeviceNameLoading ? (
                 <RefreshCw size={11} className="shrink-0 animate-spin text-neutral-500" />
               ) : null}
-              <span className="block truncate text-[13px] font-semibold leading-[1.2]">
+              <span className="mt-1 block truncate text-[13px] font-semibold leading-[1.2]">
                 {selectedLabel}
               </span>
             </span>
@@ -791,13 +969,19 @@ export function RemoteWorkspaceDeviceSelector({
                   const metaLine = option.description.trim();
                   const rawDevicePreviewSrc =
                     devicePreviewSrcs?.[device.deviceId] || device.lastDesktopFrameUrl;
-                  const devicePreviewSrc =
+                  const normalizedDevicePreviewSrc =
                     typeof rawDevicePreviewSrc === 'string' && rawDevicePreviewSrc.trim().length > 0
-                      ? appendDevicePreviewRefreshParam(
-                          rawDevicePreviewSrc.trim(),
-                          previewRefreshTick
-                        )
+                      ? normalizeDevicePreviewSrc(rawDevicePreviewSrc, {
+                          deviceId: device.deviceId,
+                          workspaceId: workspace.id,
+                        })
                       : null;
+                  const devicePreviewSrc = normalizedDevicePreviewSrc
+                    ? appendDevicePreviewRefreshParam(
+                        normalizedDevicePreviewSrc,
+                        previewRefreshTick
+                      )
+                    : null;
                   const visibleDevicePreviewSrc =
                     typeof devicePreviewSrc === 'string' &&
                     devicePreviewSrc.trim().length > 0 &&
@@ -805,66 +989,93 @@ export function RemoteWorkspaceDeviceSelector({
                       ? devicePreviewSrc
                       : null;
                   const deviceTypeLine = formatDeviceTypeLine(device);
-                  const tooltip = getDeviceTooltip(device, option.email, metaLine);
+                  const accessLine = getWorkspaceEmailAccessLine(device, workspace);
+                  const tooltip = getDeviceTooltip(device, option.email, metaLine, accessLine);
+                  const isDeletable = canDeleteDevice(device);
                   return (
-                    <button
-                      key={`${device.deviceId}:${workspace.id}`}
-                      type="button"
-                      title={tooltip}
-                      onClick={() => {
-                        onSelectDevice(device.deviceId);
-                        onSelectWorkspace(workspace.id);
-                        setIsOpen(false);
-                      }}
-                      className={`group flex w-full items-center gap-3 rounded-[14px] border px-3 py-2.5 text-left transition ${
-                        isSelected
-                          ? 'border-neutral-300 bg-neutral-100'
-                          : 'border-transparent bg-white hover:border-neutral-200 hover:bg-neutral-50'
-                      }`}
-                    >
-                      {visibleDevicePreviewSrc ? (
-                        <span className="inline-flex h-12 w-16 shrink-0 items-center justify-center overflow-hidden rounded-[10px] border border-neutral-200 bg-neutral-100 text-neutral-800">
-                          <img
-                            src={visibleDevicePreviewSrc}
-                            alt=""
-                            className="h-full w-full object-cover"
-                            draggable={false}
-                            onError={() => {
-                              setFailedPreviewSrcs(previous => {
-                                if (previous.has(visibleDevicePreviewSrc)) {
-                                  return previous;
-                                }
-                                const next = new Set(previous);
-                                next.add(visibleDevicePreviewSrc);
-                                return next;
-                              });
-                            }}
-                          />
-                        </span>
-                      ) : null}
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[13px] font-semibold text-neutral-950">
-                          {option.label}
-                        </span>
-                        {metaLine ? (
-                          <span className="mt-0.5 block truncate text-[11px] text-neutral-500">
-                            {metaLine}
+                    <div key={`${device.deviceId}:${workspace.id}`} className="group relative">
+                      <button
+                        type="button"
+                        title={tooltip}
+                        onClick={() => {
+                          onSelectDevice(device.deviceId);
+                          onSelectWorkspace(workspace.id);
+                          setIsOpen(false);
+                        }}
+                        className={`flex w-full items-center gap-3 rounded-[14px] border py-2.5 pl-3 text-left transition ${
+                          isSelected
+                            ? 'border-neutral-300 bg-neutral-100'
+                            : 'border-transparent bg-white hover:border-neutral-200 hover:bg-neutral-50'
+                        } ${onDeleteDevice && isDeletable ? 'pr-12' : 'pr-3'}`}
+                      >
+                        {visibleDevicePreviewSrc ? (
+                          <span className="inline-flex h-12 w-16 shrink-0 items-center justify-center overflow-hidden rounded-[10px] border border-neutral-200 bg-neutral-100 text-neutral-800">
+                            <img
+                              src={visibleDevicePreviewSrc}
+                              alt=""
+                              className="h-full w-full object-cover"
+                              draggable={false}
+                              onError={() => {
+                                setFailedPreviewSrcs(previous => {
+                                  if (previous.has(visibleDevicePreviewSrc)) {
+                                    return previous;
+                                  }
+                                  const next = new Set(previous);
+                                  next.add(visibleDevicePreviewSrc);
+                                  return next;
+                                });
+                              }}
+                            />
                           </span>
                         ) : null}
-                        {option.email ? (
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-[13px] font-semibold text-neutral-950">
+                            {option.label}
+                          </span>
+                          {metaLine ? (
+                            <span className="mt-0.5 block truncate text-[11px] text-neutral-500">
+                              {metaLine}
+                            </span>
+                          ) : null}
+                          {option.email ? (
+                            <span className="mt-1 flex min-w-0 items-center gap-1.5 text-[11px] text-neutral-500">
+                              <Mail size={12} className="shrink-0" aria-hidden="true" />
+                              <span className="truncate">{option.email}</span>
+                            </span>
+                          ) : null}
+                          {accessLine ? (
+                            <span className="mt-1 block truncate text-[11px] text-neutral-500 opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100">
+                              {accessLine}
+                            </span>
+                          ) : null}
                           <span className="mt-1 flex min-w-0 items-center gap-1.5 text-[11px] text-neutral-500">
-                            <Mail size={12} className="shrink-0" aria-hidden="true" />
-                            <span className="truncate">{option.email}</span>
+                            <DevicePlatformBrandIcon
+                              platform={device.platform}
+                              className="h-3 w-3 shrink-0 text-neutral-500"
+                            />
+                            <span className="truncate">{deviceTypeLine}</span>
                           </span>
-                        ) : null}
-                        <span className="mt-1 flex min-w-0 items-center gap-1.5 text-[11px] text-neutral-500">
-                          <span className="truncate">{deviceTypeLine}</span>
                         </span>
-                      </span>
-                      {isSelected ? (
-                        <Check size={15} className="shrink-0 text-neutral-900" />
+                        {isSelected ? (
+                          <Check size={15} className="shrink-0 text-neutral-900" />
+                        ) : null}
+                      </button>
+                      {onDeleteDevice && isDeletable ? (
+                        <button
+                          type="button"
+                          title={`Terminate ${option.label}`}
+                          aria-label={`Terminate ${option.label}`}
+                          onClick={event => {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            void onDeleteDevice(device.deviceId);
+                          }}
+                          className="absolute right-2 top-1/2 inline-grid h-8 w-8 -translate-y-1/2 place-items-center rounded-[10px] text-neutral-400 opacity-0 transition hover:bg-red-50 hover:text-red-600 focus:bg-red-50 focus:text-red-600 focus:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500/20 group-hover:opacity-100 group-focus-within:opacity-100"
+                        >
+                          <Trash2 size={14} aria-hidden="true" />
+                        </button>
                       ) : null}
-                    </button>
+                    </div>
                   );
                 })}
               </div>

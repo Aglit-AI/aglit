@@ -94,6 +94,7 @@ import {
   wasSessionFinalized,
   wasSessionUserCancelled,
 } from '../chat/chat-orchestrator-service';
+
 import type { PendingUserMessageService } from '../chat/pending-user-message-service';
 import type { SessionTodoService } from '../chat/session-todo-service';
 import type { BrowserService } from '../core/browser/browser-automation-service';
@@ -784,7 +785,7 @@ const buildSessionAssetUri = (agentId: string, sessionId: string, relativePath: 
     .filter(Boolean)
     .map(segment => encodeURIComponent(segment))
     .join('/');
-  return `/session-assets/${encodedAgentId}/${encodedSessionId}/${encodedRelativePath}`;
+  return `/session-assets/sessions/${encodedSessionId}/${encodedRelativePath}`;
 };
 
 const persistRequestAttachments = async (params: {
@@ -5332,11 +5333,21 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                   }
                 }
 
-                const hasUnresolvedTodos = currentTodos.some(todo => {
+                let hasUnresolvedTodos = currentTodos.some(todo => {
                   const status =
                     typeof todo.status === 'string' ? todo.status.trim().toLowerCase() : '';
                   return status !== 'completed' && status !== 'cancelled';
                 });
+                try {
+                  hasUnresolvedTodos =
+                    hasUnresolvedTodos ||
+                    sessionTodoService.hasUnresolvedTodosSync(agentId, actualSessionId);
+                } catch (error) {
+                  verboseLog(
+                    '⚠️ [ProviderInvocationRouter] Failed to refresh todo finalization state at provider exit:',
+                    error
+                  );
+                }
                 const shouldAutoFinalize = shouldAutoFinalizeProviderExit({
                   success,
                   assistantResponse: trimmedAssistantResponse,

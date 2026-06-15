@@ -34,20 +34,17 @@ const sanitizeStreamId = (value: string): string => value.replace(/[^a-zA-Z0-9_-
 
 export const generateLiveStreamThumbnailPath = (
   streamId?: string | null,
-  agentId?: string | null,
+  _agentId?: string | null,
   sessionId?: string | null
 ): string | undefined => {
   if (typeof streamId !== 'string' || streamId.trim().length === 0) {
-    return undefined;
-  }
-  if (typeof agentId !== 'string' || agentId.trim().length === 0) {
     return undefined;
   }
   if (typeof sessionId !== 'string' || sessionId.trim().length === 0) {
     return undefined;
   }
   const sanitized = sanitizeStreamId(streamId.trim());
-  return `${SESSION_ASSET_SCHEME}agents/${encodeURIComponent(agentId)}/sessions/${encodeURIComponent(sessionId)}/live-streams/${sanitized}/latest.webp`;
+  return `${SESSION_ASSET_SCHEME}sessions/${encodeURIComponent(sessionId)}/live-streams/${sanitized}/latest.webp`;
 };
 
 export function formatRelativeTime(dateString: string, t: TranslationFn): string {

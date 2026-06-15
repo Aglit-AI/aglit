@@ -36,8 +36,6 @@ describe('StreamStateRepository browser frame hydration', () => {
 
     const framesDir = path.join(
       tempRoot,
-      'agents',
-      agentId,
       'sessions',
       sessionId,
       'browsers',
@@ -50,7 +48,7 @@ describe('StreamStateRepository browser frame hydration', () => {
     const frameName = 'frame-123.png';
     fs.writeFileSync(path.join(framesDir, frameName), '');
 
-    const stateDir = path.join(tempRoot, 'agents', agentId, 'sessions', sessionId, 'live-streams');
+    const stateDir = path.join(tempRoot, 'sessions', sessionId, 'live-streams');
     fs.mkdirSync(stateDir, { recursive: true });
     const statePath = path.join(stateDir, 'state.json');
     fs.writeFileSync(
@@ -70,9 +68,7 @@ describe('StreamStateRepository browser frame hydration', () => {
 
     const hydrated = repository.loadStateWithFrames(agentId, sessionId);
     const entry = hydrated[streamId] as { frames?: Array<{ path?: string }> };
-    const expectedPath = `${APP_SCHEME}://session/agents/${encodeURIComponent(
-      agentId
-    )}/sessions/${encodeURIComponent(sessionId)}/browsers/${encodeURIComponent(
+    const expectedPath = `${APP_SCHEME}://session/sessions/${encodeURIComponent(sessionId)}/browsers/${encodeURIComponent(
       sanitized
     )}/live-stream/browser/${encodeURIComponent(sanitized)}/${frameName}`;
 
@@ -94,8 +90,6 @@ describe('StreamStateRepository browser frame hydration', () => {
 
     const framesDir = path.join(
       tempRoot,
-      'agents',
-      agentId,
       'sessions',
       sessionId,
       'app',
@@ -108,7 +102,7 @@ describe('StreamStateRepository browser frame hydration', () => {
     const frameName = 'frame-456.png';
     fs.writeFileSync(path.join(framesDir, frameName), '');
 
-    const stateDir = path.join(tempRoot, 'agents', agentId, 'sessions', sessionId, 'live-streams');
+    const stateDir = path.join(tempRoot, 'sessions', sessionId, 'live-streams');
     fs.mkdirSync(stateDir, { recursive: true });
     const statePath = path.join(stateDir, 'state.json');
     fs.writeFileSync(
@@ -127,9 +121,7 @@ describe('StreamStateRepository browser frame hydration', () => {
 
     const hydrated = repository.loadStateWithFrames(agentId, sessionId);
     const entry = hydrated[streamId] as { frames?: Array<{ path?: string }> };
-    const expectedPath = `${APP_SCHEME}://session/agents/${encodeURIComponent(
-      agentId
-    )}/sessions/${encodeURIComponent(sessionId)}/app/${encodeURIComponent(
+    const expectedPath = `${APP_SCHEME}://session/sessions/${encodeURIComponent(sessionId)}/app/${encodeURIComponent(
       streamId
     )}/live-stream/app/${encodeURIComponent(sanitized)}/${frameName}`;
 
@@ -171,7 +163,7 @@ describe('StreamStateRepository browser frame hydration', () => {
     const sessionId = 'session-3';
     const streamId = 'display-1';
 
-    const stateDir = path.join(tempRoot, 'agents', agentId, 'sessions', sessionId, 'live-streams');
+    const stateDir = path.join(tempRoot, 'sessions', sessionId, 'live-streams');
     fs.mkdirSync(stateDir, { recursive: true });
     fs.writeFileSync(
       path.join(stateDir, 'state.json'),

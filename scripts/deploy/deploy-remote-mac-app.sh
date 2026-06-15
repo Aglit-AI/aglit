@@ -735,8 +735,9 @@ fi
 echo "Deploying from host into managed guest VMs..."
 host_fanout_python="$host_payload_app/Contents/Resources/python-standalone/python/bin/python3.11"
 remote_env_cmd="$(
-  printf 'env PATH=%q HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_HOST_IDENTIFIER=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_GUEST_TARGETS_B64=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_ALLOW_UNSUPERVISED_CUTOVER=%q HOST_FANOUT_CAPTURE_DISPLAY=%q AGLIT_CLOUDFLARE_TURN_KEY_ID=%q AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q %q -' \
+  printf 'env PATH=%q PYTHONDONTWRITEBYTECODE=%q HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_HOST_IDENTIFIER=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_GUEST_TARGETS_B64=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_ALLOW_UNSUPERVISED_CUTOVER=%q HOST_FANOUT_FORCE_LEGACY_CUTOVER=%q HOST_FANOUT_CAPTURE_DISPLAY=%q AGLIT_CLOUDFLARE_TURN_KEY_ID=%q AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q %q -' \
     '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin' \
+    '1' \
     "$DEPLOY_ROOT" \
     "$deploy_id" \
     "$HOST_IDENTIFIER" \
@@ -750,6 +751,7 @@ remote_env_cmd="$(
     "$DELTA_JS_ONLY" \
     "$DELTA_UNPACKED_RUNTIME_ONLY" \
     "$ALLOW_UNSUPERVISED_CUTOVER" \
+    "${AGLIT_MANAGED_MAC_FORCE_LEGACY_CUTOVER:-0}" \
     "$CAPTURE_DISPLAY" \
     "${AGLIT_CLOUDFLARE_TURN_KEY_ID:-}" \
     "${AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN:-}" \
@@ -758,6 +760,7 @@ remote_env_cmd="$(
 )"
 if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
   env \
+    PYTHONDONTWRITEBYTECODE=1 \
     HOST_FANOUT_DEPLOY_ROOT="$DEPLOY_ROOT" \
     HOST_FANOUT_DEPLOY_ID="$deploy_id" \
     HOST_FANOUT_HOST_IDENTIFIER="$HOST_IDENTIFIER" \
@@ -771,6 +774,7 @@ if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
     HOST_FANOUT_DELTA_JS_ONLY="$DELTA_JS_ONLY" \
     HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY="$DELTA_UNPACKED_RUNTIME_ONLY" \
     HOST_FANOUT_ALLOW_UNSUPERVISED_CUTOVER="$ALLOW_UNSUPERVISED_CUTOVER" \
+    HOST_FANOUT_FORCE_LEGACY_CUTOVER="${AGLIT_MANAGED_MAC_FORCE_LEGACY_CUTOVER:-0}" \
     HOST_FANOUT_CAPTURE_DISPLAY="$CAPTURE_DISPLAY" \
     AGLIT_CLOUDFLARE_TURN_KEY_ID="${AGLIT_CLOUDFLARE_TURN_KEY_ID:-}" \
     AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN="${AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN:-}" \
@@ -803,6 +807,13 @@ sign_identity = os.environ['HOST_FANOUT_SIGN_IDENTITY']
 delta_js_only = os.environ.get('HOST_FANOUT_DELTA_JS_ONLY') == '1'
 delta_unpacked_runtime_only = os.environ.get('HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY') == '1'
 allow_unsupervised_cutover = os.environ.get('HOST_FANOUT_ALLOW_UNSUPERVISED_CUTOVER') == '1'
+force_legacy_cutover_requested = os.environ.get('HOST_FANOUT_FORCE_LEGACY_CUTOVER') == '1'
+if force_legacy_cutover_requested and not allow_unsupervised_cutover:
+    raise RuntimeError(
+        'AGLIT_MANAGED_MAC_FORCE_LEGACY_CUTOVER requires --allow-unsupervised-cutover; '
+        'normal managed mac deploys must promote through the runtime supervisor'
+    )
+force_legacy_cutover = force_legacy_cutover_requested and allow_unsupervised_cutover
 capture_display = os.environ.get('HOST_FANOUT_CAPTURE_DISPLAY', '1920x1200px').strip() or '1920x1200px'
 guest_full_bundle_min_free_kib = 12 * 1024 * 1024
 http_payload_dir = os.path.join(deploy_root, deploy_id, 'http-payload')
@@ -1488,11 +1499,33 @@ def prune_guest_deploy_cache(vm_name, current_stage_dir):
 set -e
 deploy_root={q(deploy_root)}
 current_stage_dir={q(current_stage_dir)}
+generations_keep=2
 mkdir -p "$deploy_root/backups"
 find "$deploy_root" -maxdepth 1 -type d \\( -name 'deploy-*.stage' -o -name 'manual-canonical-repair-*' \\) ! -path "$current_stage_dir" -exec rm -rf {{}} +
 find "$deploy_root/backups" -mindepth 1 -maxdepth 1 -exec rm -rf {{}} +
+if [ -d "$deploy_root/generations" ]; then
+  keep_file="$(mktemp)"
+  if [ -d "$deploy_root/current" ]; then
+    find "$deploy_root/current" -maxdepth 1 -type f -name '*.app-path' -exec cat {{}} \\; 2>/dev/null |
+      sed 's#/Aglit AI\\.app$##' >> "$keep_file" || true
+  fi
+  find "$deploy_root/generations" -maxdepth 1 -mindepth 1 -type d -print |
+    sort -r |
+    head -n "$generations_keep" >> "$keep_file"
+  find "$deploy_root/generations" -maxdepth 1 -mindepth 1 -type d -print |
+    while IFS= read -r generation_dir; do
+      if grep -Fxq "$generation_dir" "$keep_file"; then
+        continue
+      fi
+      if pgrep -f "$generation_dir/Aglit AI.app/Contents/MacOS/Aglit AI" >/dev/null 2>&1; then
+        continue
+      fi
+      rm -rf "$generation_dir"
+    done
+  rm -f "$keep_file"
+fi
 ''',
-        timeout=300,
+        timeout=900,
     )
 
 def sync_host_app_to_guest(vm_name, guest_stage_dir, http_port):
@@ -1905,6 +1938,12 @@ def ensure_guest_managed_supervisor_preflight(vm_name, app_path, remote_port, de
     cleanup_unmanaged_aglit_stable_port(vm_name, app_path, remote_port)
     if supervisor_available(vm_name, remote_port, wait_seconds=8):
         return
+    if not allow_unsupervised_cutover:
+        raise RuntimeError(
+            f'managed supervisor is unavailable on {vm_name}; refusing LaunchAgent repair during '
+            'normal deploy because it would stop the active runtime. Use --allow-unsupervised-cutover '
+            'only for an explicit one-time supervisor bootstrap.'
+        )
     print(f'managed supervisor unavailable on {vm_name}; repairing LaunchAgent without touching Tart or TCC')
     install_guest_managed_launch_agent(
         vm_name,
@@ -1915,6 +1954,11 @@ def ensure_guest_managed_supervisor_preflight(vm_name, app_path, remote_port, de
         email_task_triggers_enabled,
         managed_workspace_ids,
     )
+    if not supervisor_available(vm_name, remote_port, wait_seconds=60):
+        raise RuntimeError(
+            f'managed supervisor did not become available on {vm_name} after LaunchAgent repair; '
+            'refusing deploy before any app cutover'
+        )
 
 def promote_supervised_generation(vm_name, app_path, remote_port, generation_id):
     script = r'''
@@ -2457,6 +2501,7 @@ payload = {{
         'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
         'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
         'AGLIT_SDK_XPC_ONLY': '0',
+        'PYTHONDONTWRITEBYTECODE': '1',
         'AGLIT_REMOTE_ACCESS_DEVICE_ID': device_id,
         'AGLIT_MANAGED_DEVICE_ID': device_id,
         'AGLIT_REMOTE_ACCESS_DEVICE_NAME': device_name,
@@ -2776,47 +2821,29 @@ mkdir -p {q(stage_dir)}
                         timeout=GUEST_SIGN_TIMEOUT_SECONDS,
                     )
 
-                if supervisor_available(vm_name, supervisor_port):
+                if supervisor_available(vm_name, supervisor_port) and not force_legacy_cutover:
                     generation_id = re.sub(r'[^A-Za-z0-9._-]+', '-', f'{deploy_id}-{slug}')
-                    safe_for_cutover, cutover_status = supervisor_safe_for_managed_cutover(
-                        vm_name,
-                        supervisor_port,
-                    )
-                    if not safe_for_cutover:
-                        raise RuntimeError(
-                            'refusing managed cutover while active provider work is running: '
-                            + json.dumps(cutover_status, sort_keys=True)
-                        )
                     print(
-                        f'active runtime has no provider work; replacing canonical app via managed LaunchAgent restart for {generation_id}'
+                        f'promoting staged app through managed runtime supervisor for {generation_id}; '
+                        'active runtime stays online until candidate canary passes'
                     )
-                    legacy_cutover_started = True
-                    stop_guest_managed_runtime_for_cutover(vm_name, target_app)
-                    install_staged_app_for_supervised_promotion(
+                    supervised_promote_attempted = True
+                    result = promote_supervised_generation(
                         vm_name,
                         stage_app,
-                        target_app,
-                        backup_app,
+                        supervisor_port,
+                        generation_id,
                     )
-                    install_guest_managed_launch_agent(
-                        vm_name,
-                        target_app,
-                        device_id,
-                        device_name,
-                        require_two_factor,
-                        email_task_triggers_enabled,
-                        guest.get('managedWorkspaceIds') or [],
-                    )
-                    smoke_check(vm_name, target_app, remote_port)
                     wait_for_public_alias_health(device_id, device_name, vm_name, generation_id)
                     finalize_supervised_canonical_app(vm_name, stage_dir, backup_app)
-                    legacy_cutover_started = False
+                    supervised_promote_attempted = False
+                    generation_app_path = ((result or {}).get('generation') or {}).get('appPath') or target_app
                     tart_shell(
                         vm_name,
                         f'''
 set -e
 mkdir -p {q(deploy_root)}/current
-printf '%s\\n' {q(target_app)} > {q(os.path.join(deploy_root, 'current', f'{slug}.app-path'))}
+printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current', f'{slug}.app-path'))}
                         ''',
                         timeout=20,
                     )
@@ -2944,6 +2971,41 @@ rmdir {q(stage_dir)} || true
                     print('supervised promotion reported success in stdout (client script had a post-success exception); treating as successful for desktop-remote handoff')
                 else:
                     print('supervised promotion failed or became uncertain; preserving existing active generation and staged app')
+                    try:
+                        status_after_failure = supervisor_status(vm_name, supervisor_port)
+                        supervisor = (status_after_failure or {}).get('supervisor') or {}
+                        active_generation_id = supervisor.get('activeGenerationId')
+                        if not active_generation_id:
+                            print(
+                                'managed supervisor has no active generation after failed promotion; '
+                                'preserving LaunchAgent state during normal deploy'
+                            )
+                            if not allow_unsupervised_cutover:
+                                raise RuntimeError(
+                                    'supervised promotion failed and no active generation was reported; '
+                                    'refusing LaunchAgent restart without --allow-unsupervised-cutover'
+                                )
+                            print('restarting managed LaunchAgent under explicit --allow-unsupervised-cutover')
+                            install_guest_managed_launch_agent(
+                                vm_name,
+                                target_app,
+                                device_id,
+                                device_name,
+                                require_two_factor,
+                                email_task_triggers_enabled,
+                                guest.get('managedWorkspaceIds') or [],
+                            )
+                            wait_for_public_alias_health(
+                                device_id,
+                                device_name,
+                                vm_name,
+                                'recover-active-after-failed-promote',
+                            )
+                    except Exception as recovery_exc:
+                        print(
+                            f'managed LaunchAgent recovery after failed promotion also failed: {recovery_exc}',
+                            file=sys.stderr,
+                        )
                     if legacy_cutover_started:
                         rollback_guest(vm_name, stage_dir, backup_app, require_two_factor)
                     else:
@@ -3001,6 +3063,13 @@ sign_identity = os.environ['HOST_FANOUT_SIGN_IDENTITY']
 delta_js_only = os.environ.get('HOST_FANOUT_DELTA_JS_ONLY') == '1'
 delta_unpacked_runtime_only = os.environ.get('HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY') == '1'
 allow_unsupervised_cutover = os.environ.get('HOST_FANOUT_ALLOW_UNSUPERVISED_CUTOVER') == '1'
+force_legacy_cutover_requested = os.environ.get('HOST_FANOUT_FORCE_LEGACY_CUTOVER') == '1'
+if force_legacy_cutover_requested and not allow_unsupervised_cutover:
+    raise RuntimeError(
+        'AGLIT_MANAGED_MAC_FORCE_LEGACY_CUTOVER requires --allow-unsupervised-cutover; '
+        'normal managed mac deploys must promote through the runtime supervisor'
+    )
+force_legacy_cutover = force_legacy_cutover_requested and allow_unsupervised_cutover
 capture_display = os.environ.get('HOST_FANOUT_CAPTURE_DISPLAY', '1920x1200px').strip() or '1920x1200px'
 guest_full_bundle_min_free_kib = 12 * 1024 * 1024
 http_payload_dir = os.path.join(deploy_root, deploy_id, 'http-payload')
@@ -3687,11 +3756,33 @@ def prune_guest_deploy_cache(vm_name, current_stage_dir):
 set -e
 deploy_root={q(deploy_root)}
 current_stage_dir={q(current_stage_dir)}
+generations_keep=2
 mkdir -p "$deploy_root/backups"
 find "$deploy_root" -maxdepth 1 -type d \\( -name 'deploy-*.stage' -o -name 'manual-canonical-repair-*' \\) ! -path "$current_stage_dir" -exec rm -rf {{}} +
 find "$deploy_root/backups" -mindepth 1 -maxdepth 1 -exec rm -rf {{}} +
+if [ -d "$deploy_root/generations" ]; then
+  keep_file="$(mktemp)"
+  if [ -d "$deploy_root/current" ]; then
+    find "$deploy_root/current" -maxdepth 1 -type f -name '*.app-path' -exec cat {{}} \\; 2>/dev/null |
+      sed 's#/Aglit AI\\.app$##' >> "$keep_file" || true
+  fi
+  find "$deploy_root/generations" -maxdepth 1 -mindepth 1 -type d -print |
+    sort -r |
+    head -n "$generations_keep" >> "$keep_file"
+  find "$deploy_root/generations" -maxdepth 1 -mindepth 1 -type d -print |
+    while IFS= read -r generation_dir; do
+      if grep -Fxq "$generation_dir" "$keep_file"; then
+        continue
+      fi
+      if pgrep -f "$generation_dir/Aglit AI.app/Contents/MacOS/Aglit AI" >/dev/null 2>&1; then
+        continue
+      fi
+      rm -rf "$generation_dir"
+    done
+  rm -f "$keep_file"
+fi
 ''',
-        timeout=300,
+        timeout=900,
     )
 
 def sync_host_app_to_guest(vm_name, guest_stage_dir, http_port):
@@ -4104,6 +4195,12 @@ def ensure_guest_managed_supervisor_preflight(vm_name, app_path, remote_port, de
     cleanup_unmanaged_aglit_stable_port(vm_name, app_path, remote_port)
     if supervisor_available(vm_name, remote_port, wait_seconds=8):
         return
+    if not allow_unsupervised_cutover:
+        raise RuntimeError(
+            f'managed supervisor is unavailable on {vm_name}; refusing LaunchAgent repair during '
+            'normal deploy because it would stop the active runtime. Use --allow-unsupervised-cutover '
+            'only for an explicit one-time supervisor bootstrap.'
+        )
     print(f'managed supervisor unavailable on {vm_name}; repairing LaunchAgent without touching Tart or TCC')
     install_guest_managed_launch_agent(
         vm_name,
@@ -4114,6 +4211,11 @@ def ensure_guest_managed_supervisor_preflight(vm_name, app_path, remote_port, de
         email_task_triggers_enabled,
         managed_workspace_ids,
     )
+    if not supervisor_available(vm_name, remote_port, wait_seconds=60):
+        raise RuntimeError(
+            f'managed supervisor did not become available on {vm_name} after LaunchAgent repair; '
+            'refusing deploy before any app cutover'
+        )
 
 def promote_supervised_generation(vm_name, app_path, remote_port, generation_id):
     script = r'''
@@ -4642,6 +4744,7 @@ payload = {{
         'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
         'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
         'AGLIT_SDK_XPC_ONLY': '0',
+        'PYTHONDONTWRITEBYTECODE': '1',
         'AGLIT_REMOTE_ACCESS_DEVICE_ID': device_id,
         'AGLIT_MANAGED_DEVICE_ID': device_id,
         'AGLIT_REMOTE_ACCESS_DEVICE_NAME': device_name,
@@ -4961,47 +5064,29 @@ mkdir -p {q(stage_dir)}
                         timeout=GUEST_SIGN_TIMEOUT_SECONDS,
                     )
 
-                if supervisor_available(vm_name, supervisor_port):
+                if supervisor_available(vm_name, supervisor_port) and not force_legacy_cutover:
                     generation_id = re.sub(r'[^A-Za-z0-9._-]+', '-', f'{deploy_id}-{slug}')
-                    safe_for_cutover, cutover_status = supervisor_safe_for_managed_cutover(
-                        vm_name,
-                        supervisor_port,
-                    )
-                    if not safe_for_cutover:
-                        raise RuntimeError(
-                            'refusing managed cutover while active provider work is running: '
-                            + json.dumps(cutover_status, sort_keys=True)
-                        )
                     print(
-                        f'active runtime has no provider work; replacing canonical app via managed LaunchAgent restart for {generation_id}'
+                        f'promoting staged app through managed runtime supervisor for {generation_id}; '
+                        'active runtime stays online until candidate canary passes'
                     )
-                    legacy_cutover_started = True
-                    stop_guest_managed_runtime_for_cutover(vm_name, target_app)
-                    install_staged_app_for_supervised_promotion(
+                    supervised_promote_attempted = True
+                    result = promote_supervised_generation(
                         vm_name,
                         stage_app,
-                        target_app,
-                        backup_app,
+                        supervisor_port,
+                        generation_id,
                     )
-                    install_guest_managed_launch_agent(
-                        vm_name,
-                        target_app,
-                        device_id,
-                        device_name,
-                        require_two_factor,
-                        email_task_triggers_enabled,
-                        guest.get('managedWorkspaceIds') or [],
-                    )
-                    smoke_check(vm_name, target_app, remote_port)
                     wait_for_public_alias_health(device_id, device_name, vm_name, generation_id)
                     finalize_supervised_canonical_app(vm_name, stage_dir, backup_app)
-                    legacy_cutover_started = False
+                    supervised_promote_attempted = False
+                    generation_app_path = ((result or {}).get('generation') or {}).get('appPath') or target_app
                     tart_shell(
                         vm_name,
                         f'''
 set -e
 mkdir -p {q(deploy_root)}/current
-printf '%s\\n' {q(target_app)} > {q(os.path.join(deploy_root, 'current', f'{slug}.app-path'))}
+printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current', f'{slug}.app-path'))}
                         ''',
                         timeout=20,
                     )
@@ -5126,6 +5211,41 @@ rmdir {q(stage_dir)} || true
                     print('supervised promotion reported success in stdout (client script had a post-success exception); treating as successful for desktop-remote handoff')
                 else:
                     print('supervised promotion failed or became uncertain; preserving existing active generation and staged app')
+                    try:
+                        status_after_failure = supervisor_status(vm_name, supervisor_port)
+                        supervisor = (status_after_failure or {}).get('supervisor') or {}
+                        active_generation_id = supervisor.get('activeGenerationId')
+                        if not active_generation_id:
+                            print(
+                                'managed supervisor has no active generation after failed promotion; '
+                                'preserving LaunchAgent state during normal deploy'
+                            )
+                            if not allow_unsupervised_cutover:
+                                raise RuntimeError(
+                                    'supervised promotion failed and no active generation was reported; '
+                                    'refusing LaunchAgent restart without --allow-unsupervised-cutover'
+                                )
+                            print('restarting managed LaunchAgent under explicit --allow-unsupervised-cutover')
+                            install_guest_managed_launch_agent(
+                                vm_name,
+                                target_app,
+                                device_id,
+                                device_name,
+                                require_two_factor,
+                                email_task_triggers_enabled,
+                                guest.get('managedWorkspaceIds') or [],
+                            )
+                            wait_for_public_alias_health(
+                                device_id,
+                                device_name,
+                                vm_name,
+                                'recover-active-after-failed-promote',
+                            )
+                    except Exception as recovery_exc:
+                        print(
+                            f'managed LaunchAgent recovery after failed promotion also failed: {recovery_exc}',
+                            file=sys.stderr,
+                        )
                     if legacy_cutover_started:
                         rollback_guest(vm_name, stage_dir, backup_app, require_two_factor)
                     else:

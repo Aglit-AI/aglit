@@ -72,26 +72,23 @@ export class AssetProvider {
       throw new Error('assetPath is required');
     }
 
-    // Handle absolute paths that point directly to session assets
-    // Pattern: /path/to/.aglit-ai/agents/{agentId}/sessions/{sessionId}/...
-    const absoluteSessionPathMatch = raw.match(
-      /[\/\\]agents[\/\\]([^\/\\]+)[\/\\]sessions[\/\\]([^\/\\]+)[\/\\](.+)$/
-    );
+    // Handle absolute paths that point directly to canonical session assets.
+    const absoluteSessionPathMatch = raw.match(/[\/\\]sessions[\/\\]([^\/\\]+)[\/\\](.+)$/);
     if (absoluteSessionPathMatch) {
-      const [, agentId, sessionId, relativePath] = absoluteSessionPathMatch;
+      const [, sessionId, relativePath] = absoluteSessionPathMatch;
       const relativeSegments = relativePath
         .split(/[\/\\]/)
         .map(seg => decodeURIComponent(seg))
         .filter(Boolean);
 
-      if (agentId && sessionId && relativeSegments.length > 0) {
-        const normalizedPath = `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(sessionId)}/${relativeSegments
+      if (sessionId && relativeSegments.length > 0) {
+        const normalizedPath = `/session-assets/sessions/${encodeURIComponent(sessionId)}/${relativeSegments
           .map(part => encodeURIComponent(part))
           .join('/')}`;
 
         // Use the original absolute path directly since it's already absolute
         return {
-          agentId,
+          agentId: context?.agentId || '',
           sessionId,
           relativeSegments,
           normalizedPath,
@@ -124,23 +121,23 @@ export class AssetProvider {
       .map(seg => decodeURIComponent(seg))
       .filter(Boolean);
 
-    const agentId = segments.shift() || context?.agentId || '';
-    const sessionId = segments.shift() || context?.sessionId || '';
+    const scope = segments.shift();
+    const sessionId = scope === 'sessions' ? segments.shift() || context?.sessionId || '' : '';
+    const agentId = context?.agentId || '';
 
-    if (!agentId || !sessionId || segments.length === 0) {
+    if (!sessionId || segments.length === 0) {
       throw new Error(
-        `assetPath must include agent ID, session ID, and asset file path (e.g., ${SESSION_ASSET_SCHEME}agents/agent/sessions/session/file.png)`
+        `assetPath must include session ID and asset file path (e.g., ${SESSION_ASSET_SCHEME}sessions/session/file.png)`
       );
     }
 
-    const normalizedPath = `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(sessionId)}/${segments
+    const normalizedPath = `/session-assets/sessions/${encodeURIComponent(sessionId)}/${segments
       .map(part => encodeURIComponent(part))
       .join('/')}`;
 
-    const absolutePath = this.storageManager.getFullFilePath(
-      ['agents', agentId, 'sessions', sessionId, ...segments],
-      { ensureParent: false }
-    );
+    const absolutePath = this.storageManager.getFullFilePath(['sessions', sessionId, ...segments], {
+      ensureParent: false,
+    });
 
     return {
       agentId,
@@ -156,7 +153,7 @@ export class AssetProvider {
     sessionId: string,
     segments: string[]
   ): string {
-    return `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(sessionId)}/${segments
+    return `/session-assets/sessions/${encodeURIComponent(sessionId)}/${segments
       .map(segment => encodeURIComponent(segment))
       .join('/')}`;
   }
@@ -277,7 +274,7 @@ export class AssetProvider {
       const annotationSegments = [...baseSegments, 'annotations', annotationFileName];
 
       const annotationAbsolutePath = this.storageManager.getFullFilePath(
-        ['agents', agentId, 'sessions', sessionId, ...annotationSegments],
+        ['sessions', sessionId, ...annotationSegments],
         { ensureParent: true }
       );
 

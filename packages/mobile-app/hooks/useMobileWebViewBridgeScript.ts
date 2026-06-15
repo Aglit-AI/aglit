@@ -1055,9 +1055,140 @@ export function buildMobileWebViewBridgeScript(params: any): string {
     });
     window.addEventListener('remoteSessionAuthRequired', function(event) {
       if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+        var detail = event && event.detail && typeof event.detail === 'object' ? event.detail : {};
+        var reason = typeof detail.reason === 'string' ? detail.reason : null;
+        var canRepairInWebView =
+          reason === 'missing_session' ||
+          reason === 'invalid_session' ||
+          reason === 'expired' ||
+          reason === 'revoked';
+        if (canRepairInWebView && !window.__aglitMobileWebViewRemoteAuthRepairInFlight) {
+          var signingKeys = window.__AGLIT_RESTORED_SIGNING_KEYS__;
+          var encryptionKeys = window.__AGLIT_RESTORED_ENCRYPTION_KEYS__;
+          var deviceId = ${JSON.stringify(embeddedDeviceId)};
+          var workspaceId = ${JSON.stringify(embeddedWorkspaceId)};
+          var clientInstanceId =
+            window.__AGLIT_REMOTE_CLIENT_ID__ ||
+            (typeof crypto !== 'undefined' && crypto.randomUUID
+              ? crypto.randomUUID()
+              : String(Date.now()) + '-' + Math.random().toString(36).slice(2));
+          if (
+            deviceId &&
+            signingKeys &&
+            signingKeys.publicKeyBase64 &&
+            encryptionKeys &&
+            encryptionKeys.publicKeyBase64
+          ) {
+            window.__aglitMobileWebViewRemoteAuthRepairInFlight = true;
+            var authUrl =
+              '/remote-access/api/auth?deviceId=' +
+              encodeURIComponent(deviceId) +
+              (workspaceId ? '&workspaceId=' + encodeURIComponent(workspaceId) : '');
+            fetch(authUrl, {
+              method: 'POST',
+              credentials: 'include',
+              headers: {
+                'Content-Type': 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+                'Cache-Control': 'no-cache',
+                'X-Aglit-Client-Instance': clientInstanceId,
+                'X-Aglit-Device-Label': 'Mobile Device'
+              },
+              body: JSON.stringify({
+                deviceLabel: 'Mobile Device',
+                clientInstanceId: clientInstanceId,
+                signingPublicKey: signingKeys.publicKeyBase64,
+                signingKeyAlgorithm: signingKeys.algorithm || 'Ed25519',
+                encryptionPublicKey: encryptionKeys.publicKeyBase64
+              })
+            })
+              .then(function(response) {
+                return response
+                  .json()
+                  .catch(function() { return null; })
+                  .then(function(payload) {
+                    return { response: response, payload: payload };
+                  });
+              })
+              .then(function(result) {
+                var payload = result.payload || {};
+                if (
+                  !result.response.ok ||
+                  !payload.authenticated ||
+                  !payload.sessionId ||
+                  !payload.sessionToken ||
+                  !payload.serverEncryptionPublicKey
+                ) {
+                  window.ReactNativeWebView.postMessage(JSON.stringify({
+                    type: 'remoteSessionWebRepairFailed',
+                    reason: reason,
+                    status: result.response.status,
+                    payloadReason: payload.reason || payload.code || null,
+                    payloadMessage: payload.message || payload.error || null
+                  }));
+                  window.ReactNativeWebView.postMessage(JSON.stringify({
+                    type: 'remoteSessionAuthRequired',
+                    detail: detail
+                  }));
+                  return;
+                }
+
+                window.__AGLIT_RESTORED_REMOTE_SESSION_ID__ = String(payload.sessionId);
+                window.__AGLIT_REMOTE_SESSION_ID__ = String(payload.sessionId);
+                window.__AGLIT_REMOTE_SESSION_TOKEN__ = String(payload.sessionToken);
+                window.__AGLIT_REMOTE_CLIENT_ID__ = clientInstanceId;
+                window.__AGLIT_RESTORED_ENCRYPTION_KEYS__ = Object.assign({}, encryptionKeys, {
+                  serverPublicKeyBase64: String(payload.serverEncryptionPublicKey),
+                  aesKeyBase64: undefined
+                });
+                try {
+                  window.localStorage.setItem('aglit.remoteSession.sessionId', String(payload.sessionId));
+                  window.localStorage.setItem('aglit.remoteSession.token', String(payload.sessionToken));
+                  window.localStorage.setItem('aglit.remoteSession.clientId', clientInstanceId);
+                } catch (error) {}
+                document.cookie = 'aglit_remote_session=' + encodeURIComponent(String(payload.sessionToken)) + '; path=/; SameSite=Lax';
+                document.cookie = 'aglit_remote_session_token=' + encodeURIComponent(String(payload.sessionToken)) + '; path=/; SameSite=Lax';
+                window.ReactNativeWebView.postMessage(JSON.stringify({
+                  type: 'remoteSessionId',
+                  sessionId: String(payload.sessionId)
+                }));
+                window.ReactNativeWebView.postMessage(JSON.stringify({
+                  type: 'remoteSessionToken',
+                  token: String(payload.sessionToken)
+                }));
+                window.ReactNativeWebView.postMessage(JSON.stringify({
+                  type: 'serverEncryptionPublicKey',
+                  serverPublicKeyBase64: String(payload.serverEncryptionPublicKey)
+                }));
+                window.ReactNativeWebView.postMessage(JSON.stringify({
+                  type: 'remoteSessionWebRepairSucceeded',
+                  reason: reason,
+                  sessionId: String(payload.sessionId)
+                }));
+                window.dispatchEvent(new CustomEvent('aglitMobileBridgeRuntimeUpdated', {
+                  detail: { source: 'remoteSessionWebRepair', reason: reason }
+                }));
+              })
+              .catch(function(error) {
+                window.ReactNativeWebView.postMessage(JSON.stringify({
+                  type: 'remoteSessionWebRepairFailed',
+                  reason: reason,
+                  errorMessage: error && error.message ? String(error.message) : String(error)
+                }));
+                window.ReactNativeWebView.postMessage(JSON.stringify({
+                  type: 'remoteSessionAuthRequired',
+                  detail: detail
+                }));
+              })
+              .finally(function() {
+                window.__aglitMobileWebViewRemoteAuthRepairInFlight = false;
+              });
+            return;
+          }
+        }
         window.ReactNativeWebView.postMessage(JSON.stringify({
           type: 'remoteSessionAuthRequired',
-          detail: event.detail || {}
+          detail: detail
         }));
       }
     });

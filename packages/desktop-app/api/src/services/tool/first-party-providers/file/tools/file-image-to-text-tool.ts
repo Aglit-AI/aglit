@@ -199,13 +199,13 @@ export class ImageToTextTool {
     const relativeSegments = ['image-to-text', folderName];
 
     const outputDir = this.storageManager.getFullFilePath(
-      ['agents', agentId, 'sessions', sessionId, ...relativeSegments],
+      ['sessions', sessionId, ...relativeSegments],
       { ensureDirectory: true }
     );
 
-    const indexUri = `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(
-      sessionId
-    )}/${relativeSegments.map(segment => encodeURIComponent(segment)).join('/')}/index.json`;
+    const indexUri = `/session-assets/sessions/${encodeURIComponent(sessionId)}/${relativeSegments
+      .map(segment => encodeURIComponent(segment))
+      .join('/')}/index.json`;
 
     return { outputDir, indexUri };
   }

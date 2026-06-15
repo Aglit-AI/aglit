@@ -1476,6 +1476,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   const handleKeyDown = useCallback(
     (e: KeyboardEvent<HTMLDivElement>) => {
       if (!isInteractive || !interaction.isReady) return;
+      if (e.target !== e.currentTarget) return;
 
       const mappedSpecialKey = mapSpecialKeyFromKeyboardEvent(e.key);
       if (mappedSpecialKey && platformModifierKeys.has(mappedSpecialKey)) {
@@ -1521,7 +1522,14 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
 
   // Focus the interactive container when entering interact mode
   useEffect(() => {
-    if (isInteractive && interactiveContainerRef.current) {
+    const activeElement = typeof document !== 'undefined' ? document.activeElement : null;
+    if (
+      isInteractive &&
+      interactiveContainerRef.current &&
+      (activeElement == null ||
+        activeElement === document.body ||
+        activeElement === document.documentElement)
+    ) {
       interactiveContainerRef.current.focus();
     }
   }, [isInteractive]);

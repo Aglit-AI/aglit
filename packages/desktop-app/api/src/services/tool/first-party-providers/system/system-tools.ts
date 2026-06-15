@@ -4236,18 +4236,11 @@ export class SystemToolsProvider {
       if (copyToSession && requesterSessionId && audioExists) {
         try {
           const userDataDir = PathManager.getUserDataPath();
-          const artifactsDir = path.join(
-            userDataDir,
-            'agents',
-            requesterAgentId,
-            'sessions',
-            requesterSessionId,
-            'artifacts'
-          );
+          const artifactsDir = path.join(userDataDir, 'sessions', requesterSessionId, 'artifacts');
           fs.mkdirSync(artifactsDir, { recursive: true });
           const filename = path.basename(clip.audioPath);
           fs.copyFileSync(clip.audioPath, path.join(artifactsDir, filename));
-          sessionAssetUri = `aglit-ai-dev://session/agents/${requesterAgentId}/sessions/${requesterSessionId}/artifacts/${filename}`;
+          sessionAssetUri = `aglit-ai-dev://session/sessions/${requesterSessionId}/artifacts/${filename}`;
         } catch (err) {
           console.warn('[SystemToolsProvider] Failed to copy speech clip to session:', err);
         }
@@ -5041,7 +5034,7 @@ export class SystemToolsProvider {
     if (copyToSession && sessionId) {
       try {
         const userDataDir = PathManager.getUserDataPath();
-        const sessionPath = path.join(userDataDir, 'agents', agentId, 'sessions', sessionId);
+        const sessionPath = path.join(userDataDir, 'sessions', sessionId);
         const artifactsDir = path.join(sessionPath, 'artifacts');
         fs.mkdirSync(artifactsDir, { recursive: true });
 
@@ -5049,7 +5042,7 @@ export class SystemToolsProvider {
         const destPath = path.join(artifactsDir, filename);
         fs.copyFileSync(expandedPath, destPath);
 
-        sessionAssetUri = `aglit-ai-dev://session/agents/${agentId}/sessions/${sessionId}/artifacts/${filename}`;
+        sessionAssetUri = `aglit-ai-dev://session/sessions/${sessionId}/artifacts/${filename}`;
       } catch (err) {
         console.warn('[SystemToolsProvider] Failed to copy audio to session:', err);
       }
@@ -5340,14 +5333,15 @@ export class SystemToolsProvider {
 
       // Convert session-asset URIs to local file paths.
       // Supports:
-      // - aglit-ai://session/agents/{agentId}/sessions/{sessionId}/...
-      // - aglit-ai-dev://session/agents/{agentId}/sessions/{sessionId}/...
+      // - aglit-ai://session/sessions/{sessionId}/...
+      // - aglit-ai-dev://session/sessions/{sessionId}/...
       if (isAnySessionAssetUri(trimmed)) {
         const stripped = stripAnySessionAssetScheme(trimmed);
         if (stripped) {
-          const match = stripped.match(/^agents\/([^/]+)\/sessions\/([^/]+)\/(.+)$/);
-          if (match) {
-            const [, resolvedAgentId, resolvedSessionId, rest] = match;
+          const canonicalMatch = stripped.match(/^sessions\/([^/]+)\/(.+)$/);
+          if (canonicalMatch) {
+            const resolvedSessionId = canonicalMatch[1];
+            const rest = canonicalMatch[2];
             const restSegments = rest
               .split('/')
               .filter(Boolean)
@@ -5360,8 +5354,6 @@ export class SystemToolsProvider {
               });
             return path.join(
               PathManager.getUserDataPath(),
-              'agents',
-              resolvedAgentId,
               'sessions',
               resolvedSessionId,
               ...restSegments
@@ -5370,10 +5362,9 @@ export class SystemToolsProvider {
         }
       }
 
-      // Convert /session-assets/{agentId}/{sessionId}/... to local file path.
-      const sessionAssetsMatch = trimmed.match(/^\/session-assets\/([^/]+)\/([^/]+)\/(.+)$/);
+      const sessionAssetsMatch = trimmed.match(/^\/session-assets\/sessions\/([^/]+)\/(.+)$/);
       if (sessionAssetsMatch) {
-        const [, resolvedAgentIdRaw, resolvedSessionIdRaw, rest] = sessionAssetsMatch;
+        const [, resolvedSessionIdRaw, rest] = sessionAssetsMatch;
         const decodeSafe = (segment: string): string => {
           try {
             return decodeURIComponent(segment);
@@ -5384,8 +5375,6 @@ export class SystemToolsProvider {
         const restSegments = rest.split('/').filter(Boolean).map(decodeSafe);
         return path.join(
           PathManager.getUserDataPath(),
-          'agents',
-          decodeSafe(resolvedAgentIdRaw),
           'sessions',
           decodeSafe(resolvedSessionIdRaw),
           ...restSegments
@@ -5477,7 +5466,7 @@ export class SystemToolsProvider {
     if (copyToSession && sessionId) {
       try {
         const userDataDir = PathManager.getUserDataPath();
-        const sessionPath = path.join(userDataDir, 'agents', agentId, 'sessions', sessionId);
+        const sessionPath = path.join(userDataDir, 'sessions', sessionId);
         const artifactsDir = path.join(sessionPath, 'artifacts');
         fs.mkdirSync(artifactsDir, { recursive: true });
 
@@ -5485,9 +5474,7 @@ export class SystemToolsProvider {
         const destPath = path.join(artifactsDir, filename);
         fs.copyFileSync(expandedPath, destPath);
 
-        sessionAssetUri = buildSessionAssetUri(
-          `agents/${agentId}/sessions/${sessionId}/artifacts/${filename}`
-        );
+        sessionAssetUri = buildSessionAssetUri(`sessions/${sessionId}/artifacts/${filename}`);
 
         const subtitleCandidates = resolveSubtitleCandidates();
         const collectedTracks: LiveStreamSubtitleTrack[] = [];
@@ -5511,7 +5498,7 @@ export class SystemToolsProvider {
             // Best-effort.
           }
           const subSessionAssetUri = buildSessionAssetUri(
-            `agents/${agentId}/sessions/${sessionId}/artifacts/${subFileName}`
+            `sessions/${sessionId}/artifacts/${subFileName}`
           );
           const language = extractLanguageFromFileName(subFileName);
           collectedTracks.push({
@@ -7259,7 +7246,7 @@ export class SystemToolsProvider {
                 .filter(segment => segment.length > 0)
                 .map(segment => encodeURIComponent(segment))
                 .join('/');
-              const sessionAssetsPath = `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(proofSessionId)}/${encodedRestPath}`;
+              const sessionAssetsPath = `/session-assets/sessions/${encodeURIComponent(proofSessionId)}/${encodedRestPath}`;
               proofImageUrl = `${remoteInfo.tunnelUrl}${sessionAssetsPath}`;
               console.log(`[SystemTools] Found proof image URL: ${proofImageUrl}`);
             } else {
@@ -7681,9 +7668,7 @@ export class SystemToolsProvider {
       fs.copyFileSync(absolutePath, destinationPath);
 
       const relativePath = `artifacts/${destinationName}`;
-      const sessionAssetUri = buildSessionAssetUri(
-        `agents/${agentId}/sessions/${sessionId}/${relativePath}`
-      );
+      const sessionAssetUri = buildSessionAssetUri(`sessions/${sessionId}/${relativePath}`);
       uiAttachments.push({
         name,
         mimeType,

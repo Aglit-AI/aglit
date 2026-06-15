@@ -151,6 +151,30 @@ const isChatSendMessageExecution = (tool: ToolExecutionRecord | null | undefined
   return action === 'send_message' || action === 'send_messages';
 };
 
+const isToolExecutionInProgress = (tool: ToolExecutionRecord | null | undefined): boolean => {
+  if (!tool || typeof tool !== 'object') {
+    return false;
+  }
+  const metadata =
+    tool.metadata && typeof tool.metadata === 'object'
+      ? (tool.metadata as Record<string, unknown>)
+      : null;
+  const executionStatus =
+    typeof tool.toolExecutionContext?.status === 'string'
+      ? tool.toolExecutionContext.status.trim().toLowerCase()
+      : '';
+  const metadataStatus =
+    typeof metadata?.status === 'string' ? metadata.status.trim().toLowerCase() : '';
+  return (
+    metadata?.isExecuting === true ||
+    executionStatus === 'pending' ||
+    executionStatus === 'executing' ||
+    metadataStatus === 'pending' ||
+    metadataStatus === 'executing' ||
+    tool.approvalStatus === 'pending'
+  );
+};
+
 // ==================== Message Sanitization Helpers ====================
 
 /**
@@ -999,10 +1023,7 @@ export function buildTimelineItems(
       )
     );
   });
-  const pendingTools = actionableTools.filter(tool => {
-    const status = tool.toolExecutionContext?.status;
-    return status === 'pending' || status === 'executing' || tool.approvalStatus === 'pending';
-  });
+  const pendingTools = actionableTools.filter(isToolExecutionInProgress);
   const pendingToolsAfterLastAssistant =
     lastAssistantTimestamp !== null
       ? pendingTools.filter(tool => resolveToolTimestamp(tool) > lastAssistantTimestamp)
@@ -2245,10 +2266,14 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       : '';
   const hasUserMessage = hasVisibleUserMessage;
   const hasLocalPendingRequest = effectiveRequestInFlight;
+  const hasInProgressToolExecution = useMemo(
+    () => (session.toolExecutions ?? []).some(isToolExecutionInProgress),
+    [session.toolExecutions]
+  );
   const sessionActivityActive = isChatActiveOverride ?? isSessionActive;
   // Show the thinking banner when session is active but no messages have arrived yet
   const showStreamingBanner =
-    (sessionActivityActive || hasLocalPendingRequest) &&
+    (sessionActivityActive || hasLocalPendingRequest || hasInProgressToolExecution) &&
     !wasSessionManuallyStopped &&
     !effectiveIsAwaitingUserMessage &&
     (hasUserMessage || hasLocalPendingRequest || Boolean(effectiveStreamingText.trim().length));
@@ -2256,6 +2281,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     !wasSessionManuallyStopped &&
     (sessionActivityActive ||
       hasLocalPendingRequest ||
+      hasInProgressToolExecution ||
       shouldShowPendingApprovalBanner ||
       Boolean(effectiveStreamingText.trim().length));
 
@@ -3346,7 +3372,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const thinkingText = t('chat.thinking');
   const thinkingBannerElement = showThinkingBanner ? (
     <div className={`pb-2 last:pb-0 flex w-full justify-start ${timelineMessagePaddingClass}`}>
-      <div className="chat-message-assistant-plain chat-message-font w-full px-1 py-3">
+      <div className="chat-message-assistant-plain chat-message-font w-full pl-4 pr-1 py-3">
         <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-neutral-500">
           <Bot size={14} className="aglit-accent-icon" />
           <span className="aglit-accent-text text-xs font-semibold uppercase">
@@ -3416,7 +3442,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     const thinkingBanner =
       showStreamingBanner && !shouldShowPendingApprovalBanner ? (
         <div className={`mt-4 flex w-full justify-start ${timelineMessagePaddingClass}`}>
-          <div className="chat-message-assistant-plain chat-message-font w-full px-1 py-3">
+          <div className="chat-message-assistant-plain chat-message-font w-full pl-4 pr-1 py-3">
             <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-neutral-500">
               <Bot size={14} className="aglit-accent-icon" />
               <span className="aglit-accent-text text-xs font-semibold uppercase">
@@ -3610,7 +3636,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const streamingTextElement = streamingPreviewVisible ? (
     <div className="pb-2 last:pb-0">
       <div className={`flex justify-start ${timelineMessagePaddingClass}`}>
-        <div className="chat-message-assistant-plain chat-message-font w-full px-1 py-3 break-words relative overflow-hidden transition-all duration-150">
+        <div className="chat-message-assistant-plain chat-message-font w-full pl-4 pr-1 py-3 break-words relative overflow-hidden transition-all duration-150">
           <div className="relative z-10">
             <div className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wide text-neutral-500">
               <MessageCircle size={16} className="text-neutral-500" />

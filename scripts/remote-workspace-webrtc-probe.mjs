@@ -12,6 +12,12 @@ const verificationCodeFile = process.env.VERIFICATION_CODE_FILE?.trim() || '';
 const chromeExecutablePath = process.env.CHROME_EXECUTABLE_PATH?.trim() || '';
 const probeTimeoutMs = Number(process.env.PROBE_TIMEOUT_MS || 90000);
 const webRtcConnectTimeoutMs = Number(process.env.WEBRTC_CONNECT_TIMEOUT_MS || 90000);
+const keyboardProbeText = process.env.WEBRTC_PROBE_TYPED_TEXT ?? '';
+const submitKeyboardProbeText = process.env.WEBRTC_PROBE_SUBMIT_TEXT === '1';
+const probeCommandKeys = process.env.WEBRTC_PROBE_COMMAND_KEYS === '1';
+const postInteractionStabilityMs = Number(process.env.POST_INTERACTION_STABILITY_MS || 0);
+const requireMoveInput = process.env.WEBRTC_REQUIRE_MOVE_INPUT !== '0';
+const requireNonBlackVideo = process.env.WEBRTC_REQUIRE_NON_BLACK_VIDEO !== '0';
 const preflightAuth = process.env.PREFLIGHT_AUTH === '1';
 const publicPreflightAuth = process.env.PUBLIC_PREFLIGHT_AUTH === '1';
 const publicAuthSessionId = process.env.PUBLIC_AUTH_SESSION_ID?.trim() || '';
@@ -718,6 +724,88 @@ const getWebRtcProbeState = async () => {
   };
 };
 
+const sampleWebRtcVideoPixels = async () =>
+  page.evaluate(() => {
+    const video = document.querySelector('[data-testid="webrtc-live-stream-video"]');
+    if (!(video instanceof HTMLVideoElement) || video.videoWidth <= 0 || video.videoHeight <= 0) {
+      return null;
+    }
+    const canvas = document.createElement('canvas');
+    const width = Math.min(160, video.videoWidth);
+    const height = Math.min(100, video.videoHeight);
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) {
+      return null;
+    }
+    try {
+      ctx.drawImage(video, 0, 0, width, height);
+      const data = ctx.getImageData(0, 0, width, height).data;
+      let nonBlackPixels = 0;
+      let luminanceTotal = 0;
+      for (let index = 0; index < data.length; index += 4) {
+        const r = data[index] ?? 0;
+        const g = data[index + 1] ?? 0;
+        const b = data[index + 2] ?? 0;
+        const luminance = (r + g + b) / 3;
+        luminanceTotal += luminance;
+        if (luminance > 12) {
+          nonBlackPixels += 1;
+        }
+      }
+      const pixelCount = data.length / 4;
+      return {
+        width,
+        height,
+        pixelCount,
+        nonBlackPixels,
+        nonBlackRatio: pixelCount > 0 ? nonBlackPixels / pixelCount : 0,
+        averageLuminance: pixelCount > 0 ? luminanceTotal / pixelCount : 0,
+      };
+    } catch (error) {
+      return {
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  });
+
+const getDataChannelSendTypes = sends => {
+  if (!Array.isArray(sends)) {
+    return [];
+  }
+  return sends
+    .map(send => {
+      if (!send || typeof send.sample !== 'string') {
+        return null;
+      }
+      try {
+        return JSON.parse(send.sample).type ?? null;
+      } catch {
+        return null;
+      }
+    })
+    .filter(Boolean);
+};
+
+const parseDataChannelSendSamples = sends => {
+  if (!Array.isArray(sends)) {
+    return [];
+  }
+  return sends
+    .map(send => {
+      if (!send || typeof send.sample !== 'string') {
+        return null;
+      }
+      try {
+        return JSON.parse(send.sample);
+      } catch {
+        return null;
+      }
+    })
+    .filter(Boolean);
+};
+
 const state = await page.evaluate(() => {
   const video = document.querySelector('[data-testid="webrtc-live-stream-video"]');
   const surface = document.querySelector('[data-testid="webrtc-live-stream-surface"]');
@@ -760,8 +848,33 @@ try {
   throw new Error(`WebRTC did not reach connected state within ${connectTimeout}ms`);
 }
 
+try {
+  await page.waitForFunction(
+    () => {
+      const video = document.querySelector('[data-testid="webrtc-live-stream-video"]');
+      return (
+        video instanceof HTMLVideoElement &&
+        video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
+        video.videoWidth > 0 &&
+        video.videoHeight > 0
+      );
+    },
+    { timeout: Math.min(connectTimeout, 45000) }
+  );
+} catch (error) {
+  const failedState = await page.evaluate(getWebRtcProbeState);
+  const failedVideoPixels = await sampleWebRtcVideoPixels();
+  console.log(
+    JSON.stringify({ phase: 'webrtc-video-decode-timeout', failedState, failedVideoPixels }, null, 2)
+  );
+  throw new Error('WebRTC connected but video did not become renderable');
+}
+
 const connectedState = await page.evaluate(getWebRtcProbeState);
-console.log(JSON.stringify({ phase: 'webrtc-connected', connectedState }, null, 2));
+const connectedVideoPixels = await sampleWebRtcVideoPixels();
+console.log(
+  JSON.stringify({ phase: 'webrtc-connected', connectedState, connectedVideoPixels }, null, 2)
+);
 
 const interactiveTarget =
   (await container.count()) > 0
@@ -788,12 +901,31 @@ if (interactiveTarget) {
     await page.mouse.up();
   }
   await page.waitForTimeout(1000);
-  await page.keyboard.press('Tab').catch(() => {});
-  await page.waitForTimeout(300);
-  await page.keyboard.type('playwright typed text');
-  await page.waitForTimeout(1000);
-  await page.keyboard.press('Enter');
-  await page.waitForTimeout(300);
+  if (keyboardProbeText) {
+    await page.keyboard.type(keyboardProbeText);
+    await page.waitForTimeout(1000);
+    if (submitKeyboardProbeText) {
+      await page.keyboard.press('Enter');
+      await page.waitForTimeout(300);
+    }
+  }
+  if (probeCommandKeys) {
+    await page.keyboard.press('Meta+ArrowRight');
+    await page.waitForTimeout(300);
+    await page.keyboard.press('Meta+Space').catch(error => {
+      console.log(
+        JSON.stringify(
+          {
+            phase: 'command-space-probe-warning',
+            message: error instanceof Error ? error.message : String(error),
+          },
+          null,
+          2
+        )
+      );
+    });
+    await page.waitForTimeout(500);
+  }
   await page.mouse.wheel(0, 420);
   await page.waitForTimeout(3000);
   collectPostInteractionRequests = false;
@@ -809,6 +941,75 @@ if (await surface.count()) {
     );
     await page.waitForTimeout(300);
   }
+}
+
+let stabilityStart = null;
+let stabilityEnd = null;
+if (postInteractionStabilityMs > 0) {
+  stabilityStart = await page.evaluate(async () => {
+    const video = document.querySelector('[data-testid="webrtc-live-stream-video"]');
+    const pcState = window.__aglitRemoteDesktopWebRtcDebugState ?? null;
+    const pcProbe =
+      typeof window.__aglitCollectWebRtcProbeStats === 'function'
+        ? await window.__aglitCollectWebRtcProbeStats()
+        : (window.__aglitWebRtcPeerConnections ?? null);
+    return {
+      videoState: video
+        ? {
+            readyState: video.readyState,
+            paused: video.paused,
+            currentTime: video.currentTime,
+            videoWidth: video.videoWidth,
+            videoHeight: video.videoHeight,
+          }
+        : null,
+      pcState,
+      pcProbe,
+      dataChannelSends: window.__aglitWebRtcDataChannelSends ?? [],
+    };
+  });
+
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < postInteractionStabilityMs) {
+    if (await surface.count()) {
+      const surfaceBox = await surface.boundingBox();
+      if (surfaceBox) {
+        const elapsed = Date.now() - startedAt;
+        const xRatio = elapsed % 20_000 < 10_000 ? 0.35 : 0.55;
+        const yRatio = elapsed % 30_000 < 15_000 ? 0.35 : 0.5;
+        await page.mouse.move(
+          Math.round(surfaceBox.x + Math.min(surfaceBox.width - 20, Math.max(20, surfaceBox.width * xRatio))),
+          Math.round(surfaceBox.y + Math.min(surfaceBox.height - 20, Math.max(20, surfaceBox.height * yRatio))),
+          { steps: 4 }
+        );
+      }
+    }
+    await page.waitForTimeout(Math.min(5000, Math.max(250, postInteractionStabilityMs - (Date.now() - startedAt))));
+  }
+
+  stabilityEnd = await page.evaluate(async () => {
+    const video = document.querySelector('[data-testid="webrtc-live-stream-video"]');
+    const pcState = window.__aglitRemoteDesktopWebRtcDebugState ?? null;
+    const pcProbe =
+      typeof window.__aglitCollectWebRtcProbeStats === 'function'
+        ? await window.__aglitCollectWebRtcProbeStats()
+        : (window.__aglitWebRtcPeerConnections ?? null);
+    return {
+      videoState: video
+        ? {
+            readyState: video.readyState,
+            paused: video.paused,
+            currentTime: video.currentTime,
+            videoWidth: video.videoWidth,
+            videoHeight: video.videoHeight,
+          }
+        : null,
+      pcState,
+      pcProbe,
+      dataChannelSends: window.__aglitWebRtcDataChannelSends ?? [],
+    };
+  });
+  console.log(JSON.stringify({ phase: 'stability', stabilityStart, stabilityEnd }, null, 2));
 }
 
 const postInteraction = await page.evaluate(async () => {
@@ -848,15 +1049,96 @@ const postInteraction = await page.evaluate(async () => {
     text: document.body.innerText.slice(0, 5000),
   };
 });
+const postInteractionVideoPixels = await sampleWebRtcVideoPixels();
 
-console.log(JSON.stringify({ phase: 'post-interaction', postInteraction }, null, 2));
+console.log(
+  JSON.stringify(
+    { phase: 'post-interaction', postInteraction, postInteractionVideoPixels },
+    null,
+    2
+  )
+);
 console.log(JSON.stringify({ phase: 'post-interaction-requests', postInteractionRequests }, null, 2));
 
 if (!postInteraction.pcState?.viewerState?.webRtcConnected && !postInteraction.pcState?.player?.webRtcConnected) {
   throw new Error('WebRTC was not connected after interaction');
 }
 if (!Array.isArray(postInteraction.dataChannelSends) || postInteraction.dataChannelSends.length === 0) {
-  throw new Error('No WebRTC data-channel sends were observed after click/type/scroll interaction');
+  throw new Error('No WebRTC data-channel sends were observed after click/scroll interaction');
+}
+const dataChannelSendTypes = getDataChannelSendTypes(postInteraction.dataChannelSends);
+const dataChannelSendSamples = parseDataChannelSendSamples(postInteraction.dataChannelSends);
+if (requireMoveInput && !dataChannelSendTypes.includes('move')) {
+  throw new Error(
+    `No WebRTC mouse move input was sent; observed sends: ${dataChannelSendTypes.join(', ')}`
+  );
+}
+if (keyboardProbeText && !dataChannelSendTypes.includes('type')) {
+  throw new Error(
+    `No WebRTC keyboard type input was sent; observed sends: ${dataChannelSendTypes.join(', ')}`
+  );
+}
+if (probeCommandKeys) {
+  const hasCommandRight = dataChannelSendSamples.some(
+    sample =>
+      sample?.type === 'key' &&
+      sample?.key === 'right' &&
+      sample?.modifiers?.command === true
+  );
+  const hasCommandSpace = dataChannelSendSamples.some(
+    sample =>
+      sample?.type === 'key' &&
+      sample?.key === 'space' &&
+      sample?.modifiers?.command === true
+  );
+  if (!hasCommandRight) {
+    throw new Error('No WebRTC Meta+ArrowRight key packet was observed');
+  }
+  if (!hasCommandSpace) {
+    console.log(
+      JSON.stringify(
+        {
+          phase: 'command-space-not-observed',
+          note: 'Local macOS may intercept physical Command+Space before Chrome receives it.',
+        },
+        null,
+        2
+      )
+    );
+  }
+}
+if (
+  requireNonBlackVideo &&
+  (!postInteractionVideoPixels ||
+    typeof postInteractionVideoPixels.nonBlackRatio !== 'number' ||
+    postInteractionVideoPixels.nonBlackRatio < 0.02)
+) {
+  throw new Error(
+    `WebRTC video pixel sample appears black: ${JSON.stringify(postInteractionVideoPixels)}`
+  );
+}
+if (postInteractionStabilityMs > 0) {
+  const startTime = stabilityStart?.videoState?.currentTime;
+  const endTime = stabilityEnd?.videoState?.currentTime;
+  if (
+    typeof startTime !== 'number' ||
+    typeof endTime !== 'number' ||
+    endTime <= startTime + Math.min(5, postInteractionStabilityMs / 3000)
+  ) {
+    throw new Error('WebRTC video did not advance during post-interaction stability window');
+  }
+  const endPeerConnected =
+    stabilityEnd?.pcState?.viewerState?.webRtcConnected === true ||
+    stabilityEnd?.pcState?.player?.webRtcConnected === true;
+  if (!endPeerConnected) {
+    throw new Error('WebRTC was not connected at the end of the stability window');
+  }
+  const endDataChannelSends = Array.isArray(stabilityEnd?.dataChannelSends)
+    ? stabilityEnd.dataChannelSends
+    : [];
+  if (endDataChannelSends.length < postInteraction.dataChannelSends.length) {
+    throw new Error('WebRTC data-channel send tracking regressed during stability window');
+  }
 }
 clearTimeout(hardTimeout);
 await shutdown(0);

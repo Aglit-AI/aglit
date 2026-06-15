@@ -2915,6 +2915,25 @@ export class WindowRecordingService {
     return 1;
   }
 
+  getPrimaryDisplayIndex(): number {
+    if (!this.screen) {
+      return 1;
+    }
+
+    try {
+      const displays = this.screen.getAllDisplays();
+      const primaryDisplay = this.screen.getPrimaryDisplay() ?? displays[0];
+      if (!primaryDisplay) {
+        return 1;
+      }
+      const primaryIndex = displays.findIndex(display => display.id === primaryDisplay.id);
+      return primaryIndex >= 0 ? primaryIndex + 1 : 1;
+    } catch (error) {
+      console.warn('⚠️ [WindowRecordingService] Unable to resolve primary display index:', error);
+      return 1;
+    }
+  }
+
   /**
    * Determine the current screen recording permission status, if available
    */

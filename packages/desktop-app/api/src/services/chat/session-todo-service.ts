@@ -108,6 +108,28 @@ export class SessionTodoService {
     return todoList.items.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
   }
 
+  hasUnresolvedTodosSync(agentId: string, sessionId: string): boolean {
+    const todoPath = this.getTodoPath(agentId, sessionId);
+    try {
+      const data = fs.readFileSync(todoPath, 'utf-8');
+      const parsed = JSON.parse(data) as Partial<TodoListFile> | null;
+      const items = Array.isArray(parsed?.items) ? parsed.items : [];
+      return items.some(item => {
+        if (!item || item.type !== 'todo') {
+          return false;
+        }
+        return (
+          item.status === 'pending' || item.status === 'in_progress' || item.status === 'processing'
+        );
+      });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        console.warn('⚠️ [SessionTodo] Failed to synchronously load todo file:', error);
+      }
+      return false;
+    }
+  }
+
   /**
    * Add a queued message (legacy API for backwards compatibility)
    */

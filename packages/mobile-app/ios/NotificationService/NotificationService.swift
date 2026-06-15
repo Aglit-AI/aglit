@@ -47,7 +47,7 @@ class NotificationService: UNNotificationServiceExtension {
             if let title = decryptedData["title"] as? String {
                 bestAttemptContent.title = title
             }
-            if let body = decryptedData["body"] as? String {
+            if let body = notificationBody(from: decryptedData) {
                 bestAttemptContent.body = body
             }
             if let subtitle = decryptedData["subtitle"] as? String {
@@ -65,8 +65,8 @@ class NotificationService: UNNotificationServiceExtension {
         }
 
         // Check for image URL in the notification payload (from encrypted or plain data)
-        let imageUrl = (bestAttemptContent.userInfo["imageUrl"] as? String)
-            ?? (request.content.userInfo["imageUrl"] as? String)
+        let imageUrl = notificationImageUrl(from: bestAttemptContent.userInfo)
+            ?? notificationImageUrl(from: request.content.userInfo)
 
         NSLog("[NotificationService] Checking for imageUrl...")
         NSLog("[NotificationService] userInfo keys: %@", bestAttemptContent.userInfo.keys.map { String(describing: $0) }.joined(separator: ", "))
@@ -128,6 +128,53 @@ class NotificationService: UNNotificationServiceExtension {
            let encrypted = json["encryptedPayload"] as? [String: Any] {
             return encrypted
         }
+        return nil
+    }
+
+    private func nonEmptyString(_ value: Any?) -> String? {
+        guard let string = value as? String else {
+            return nil
+        }
+        let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    private func notificationBody(from data: [String: Any]) -> String? {
+        return nonEmptyString(data["message"]) ?? nonEmptyString(data["body"])
+    }
+
+    private func notificationImageUrl(from userInfo: [AnyHashable: Any]) -> String? {
+        if let imageUrl = nonEmptyString(userInfo["imageUrl"]) {
+            return imageUrl
+        }
+        if let imageUrl = nonEmptyString(userInfo["image_url"]) {
+            return imageUrl
+        }
+        if let imageUrl = nonEmptyString(userInfo["attachment-url"]) {
+            return imageUrl
+        }
+        if let imageUrl = nonEmptyString(userInfo["mutable-content-url"]) {
+            return imageUrl
+        }
+
+        if let data = userInfo["data"] as? [String: Any] {
+            return notificationImageUrl(from: data)
+        }
+        if let dataString = userInfo["data"] as? String,
+           let data = dataString.data(using: .utf8),
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            return notificationImageUrl(from: json)
+        }
+
+        if let body = userInfo["body"] as? [String: Any] {
+            return notificationImageUrl(from: body)
+        }
+        if let bodyString = userInfo["body"] as? String,
+           let data = bodyString.data(using: .utf8),
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            return notificationImageUrl(from: json)
+        }
+
         return nil
     }
 

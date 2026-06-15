@@ -15,8 +15,8 @@ import {
 } from '../../../stores/liveStreamStore';
 import { SecureImage, resolveSessionAssetSrc } from '../../shared/SecureMedia';
 import { ToolPillIcon } from '../shared/ToolPillIcon';
-import { isDesktopLiveStream } from './liveStreamSurfaceEligibility';
 import { TerminalStreamView } from './TerminalStreamView';
+import { isDesktopLiveStream } from './liveStreamSurfaceEligibility';
 import {
   getTerminalFrames,
   hasVisibleTerminalText,
@@ -64,9 +64,11 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   const terminalFrame = previewEntry ? getLatestRenderableTerminalFrame(previewEntry) : null;
   const [stablePreviewFramePath, setStablePreviewFramePath] = useState<string | null>(null);
   const [stablePreviewFrameSrc, setStablePreviewFrameSrc] = useState<string | null>(null);
+  const [failedPreviewFrameSrc, setFailedPreviewFrameSrc] = useState<string | null>(null);
   const [stableTerminalFramePath, setStableTerminalFramePath] = useState<string | null>(null);
   const [terminalContent, setTerminalContent] = useState<string | null>(null);
   const stableCacheKeyRef = useRef(`${sessionId}:${streamId}`);
+  const stablePreviewFrameSrcRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (previewFrame?.path) {
@@ -80,24 +82,48 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
     }
   }, [terminalFrame?.path]);
 
-  const displayFramePath = previewFrame?.path ?? stablePreviewFramePath;
-  const previewFrameSrc = displayFramePath
-    ? (resolveSessionAssetSrc([displayFramePath], {
+  const latestFramePath = previewFrame?.path ?? null;
+  const previewFrameSrc = latestFramePath
+    ? (resolveSessionAssetSrc([latestFramePath], {
         hostFileContext: {
           agentId: previewEntry?.agentId,
           sessionId: previewEntry?.sessionId,
         },
-      }) ?? displayFramePath)
+      }) ?? latestFramePath)
     : undefined;
   useEffect(() => {
-    if (previewFrameSrc) {
+    if (!previewFrameSrc) {
+      return;
+    }
+    let cancelled = false;
+    const commitLoadedFrame = () => {
+      if (cancelled) {
+        return;
+      }
+      stablePreviewFrameSrcRef.current = previewFrameSrc;
       setStablePreviewFrameSrc(previewFrameSrc);
+      setFailedPreviewFrameSrc(null);
       stableCollapsedPreviewFrames.set(stableCacheKeyRef.current, {
-        path: displayFramePath ?? previewFrameSrc,
+        path: latestFramePath ?? previewFrameSrc,
         src: previewFrameSrc,
       });
+    };
+    if (typeof Image === 'undefined') {
+      commitLoadedFrame();
+      return;
     }
-  }, [displayFramePath, previewFrameSrc]);
+    const image = new Image();
+    image.onload = commitLoadedFrame;
+    image.onerror = () => {
+      if (!stablePreviewFrameSrcRef.current) {
+        setFailedPreviewFrameSrc(previewFrameSrc);
+      }
+    };
+    image.src = previewFrameSrc;
+    return () => {
+      cancelled = true;
+    };
+  }, [latestFramePath, previewFrameSrc]);
 
   useEffect(() => {
     const cached = stableCollapsedPreviewFrames.get(stableCacheKeyRef.current);
@@ -105,10 +131,16 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
       return;
     }
     setStablePreviewFramePath(previous => previous ?? cached.path);
-    setStablePreviewFrameSrc(previous => previous ?? cached.src ?? cached.path);
+    setStablePreviewFrameSrc(previous => {
+      const next = previous ?? cached.src ?? cached.path;
+      stablePreviewFrameSrcRef.current = next;
+      return next;
+    });
   }, []);
 
-  const displayFrameSrc = previewFrameSrc ?? stablePreviewFrameSrc;
+  const displayFrameSrc =
+    stablePreviewFrameSrc ?? (failedPreviewFrameSrc === previewFrameSrc ? null : previewFrameSrc);
+  const displayFrameAssetId = stablePreviewFrameSrc ? stablePreviewFramePath : latestFramePath;
   const displayTerminalFramePath = terminalFrame?.path ?? stableTerminalFramePath;
 
   useEffect(() => {
@@ -134,25 +166,23 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   const displayTerminalEntry = displayEntry && isTerminalStream(displayEntry) ? displayEntry : null;
   const shouldRenderTerminalPreview = Boolean(
     displayTerminalEntry ||
-      (displayEntry?.appId !== WELL_KNOWN_APP_IDS.FILE && !displayFrameSrc && displayTerminalFramePath)
+    (displayEntry?.appId !== WELL_KNOWN_APP_IDS.FILE &&
+      !displayFrameSrc &&
+      displayTerminalFramePath)
   );
   if (!displayEntry && !displayFrameSrc && !displayTerminalFramePath) return null;
 
   const { appIcon } = displayEntry ?? {};
   const isDesktopPreviewStream = displayEntry ? isDesktopLiveStream(displayEntry) : false;
-  const shouldRenderDesktopPlaceholder =
-    isDesktopPreviewStream && !displayFrameSrc && !shouldRenderTerminalPreview;
   const scale = emphasized ? EMPHASIZED_SCALE : DEFAULT_SCALE;
   const previewWidth = Math.ceil(INNER_WIDTH * scale);
   const previewHeight = Math.ceil(INNER_HEIGHT * scale);
-  const frameStyle = shouldRenderTerminalPreview
-    ? {
-        height: `min(18vh, ${previewHeight}px)`,
-        aspectRatio: `${INNER_WIDTH} / ${INNER_HEIGHT}`,
-      }
-    : { width: previewWidth, height: previewHeight };
+  const frameStyle = { width: previewWidth, height: previewHeight };
 
-  if (!displayFrameSrc && !shouldRenderTerminalPreview && !shouldRenderDesktopPlaceholder) {
+  const shouldRenderFallbackPreview = Boolean(
+    displayEntry && !displayFrameSrc && !shouldRenderTerminalPreview
+  );
+  if (!displayFrameSrc && !shouldRenderTerminalPreview && !shouldRenderFallbackPreview) {
     return null;
   }
 
@@ -202,17 +232,36 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
         ) : displayFrameSrc ? (
           <SecureImage
             src={displayFrameSrc}
-            assetId={displayFramePath ?? undefined}
+            assetId={displayFrameAssetId ?? undefined}
             alt=""
             draggable={false}
             className="h-full w-full object-contain"
           />
-        ) : shouldRenderDesktopPlaceholder ? (
-          <div className="flex h-full w-full items-center justify-center bg-slate-950 text-slate-400">
-            <DevicePlatformIcon
-              platform={normalizeDesktopPlatform(displayEntry?.desktopPlatform)}
-              className="h-8 w-8 shrink-0 text-slate-500"
-            />
+        ) : shouldRenderFallbackPreview ? (
+          <div
+            className="flex h-full w-full items-center justify-center bg-slate-900 text-slate-300"
+            data-testid="collapsed-preview-fallback"
+          >
+            <div className="flex flex-col items-center gap-2">
+              <div className="flex h-8 w-8 items-center justify-center rounded-md bg-slate-800 text-slate-200 shadow-inner">
+                {isDesktopPreviewStream ? (
+                  <DevicePlatformIcon
+                    platform={normalizeDesktopPlatform(displayEntry?.desktopPlatform)}
+                    className="h-5 w-5 shrink-0 text-slate-200"
+                  />
+                ) : (
+                  <ToolPillIcon
+                    src={appIcon}
+                    sizeClassName="h-5 w-5"
+                    fallback={<MonitorSmartphone className="h-5 w-5 shrink-0 text-slate-200" />}
+                    className="rounded-sm"
+                  />
+                )}
+              </div>
+              <span className="max-w-[150px] truncate text-[10px] font-medium leading-none text-slate-300">
+                {displayEntry.appName || displayEntry.windowName || 'Live stream'}
+              </span>
+            </div>
           </div>
         ) : null}
       </div>

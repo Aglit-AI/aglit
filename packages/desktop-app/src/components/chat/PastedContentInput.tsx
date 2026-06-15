@@ -32,6 +32,7 @@ interface PastedContentInputProps {
   onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
   placeholder?: string;
   placeholderMaxLines?: number;
+  singleLine?: boolean;
   className?: string;
   style?: CSSProperties;
   disabled?: boolean;
@@ -53,13 +54,102 @@ function placeCaretAtEnd(container: HTMLElement): void {
   const selection = window.getSelection();
   if (!selection) return;
   const range = document.createRange();
-  const length = container.textContent?.length ?? 0;
-  range.setStart(container, 0);
-  range.setEnd(container, length);
+  const lastChild = container.lastChild;
+  if (lastChild?.nodeType === Node.TEXT_NODE) {
+    range.setStart(lastChild, lastChild.textContent?.length ?? 0);
+  } else {
+    range.setStart(container, container.childNodes.length);
+  }
   range.collapse(false);
   selection.removeAllRanges();
   selection.addRange(range);
 }
+
+type TextSelectionOffsets = {
+  anchorOffset: number;
+  focusOffset: number;
+};
+
+const isSelectionInside = (container: HTMLElement, node: Node | null): boolean =>
+  Boolean(node && (node === container || container.contains(node)));
+
+const getTextOffset = (container: HTMLElement, node: Node, offset: number): number => {
+  if (node === container) {
+    let textOffset = 0;
+    const childLimit = Math.min(offset, container.childNodes.length);
+    for (let index = 0; index < childLimit; index += 1) {
+      textOffset += container.childNodes[index]?.textContent?.length ?? 0;
+    }
+    return textOffset;
+  }
+
+  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+  let textOffset = 0;
+  let current = walker.nextNode();
+  while (current) {
+    if (current === node) {
+      return textOffset + offset;
+    }
+    textOffset += current.textContent?.length ?? 0;
+    current = walker.nextNode();
+  }
+  return container.textContent?.length ?? 0;
+};
+
+const getActiveTextSelectionOffsets = (container: HTMLElement): TextSelectionOffsets | null => {
+  if (document.activeElement !== container) {
+    return null;
+  }
+  const selection = window.getSelection();
+  if (
+    !selection ||
+    selection.rangeCount === 0 ||
+    !isSelectionInside(container, selection.anchorNode) ||
+    !isSelectionInside(container, selection.focusNode)
+  ) {
+    return null;
+  }
+  return {
+    anchorOffset: getTextOffset(container, selection.anchorNode!, selection.anchorOffset),
+    focusOffset: getTextOffset(container, selection.focusNode!, selection.focusOffset),
+  };
+};
+
+const getTextNodePosition = (
+  container: HTMLElement,
+  offset: number
+): { node: Node; offset: number } => {
+  const clampedOffset = Math.max(0, Math.min(offset, container.textContent?.length ?? 0));
+  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+  let remaining = clampedOffset;
+  let current = walker.nextNode();
+  while (current) {
+    const textLength = current.textContent?.length ?? 0;
+    if (remaining <= textLength) {
+      return { node: current, offset: remaining };
+    }
+    remaining -= textLength;
+    current = walker.nextNode();
+  }
+  return { node: container, offset: container.childNodes.length };
+};
+
+const restoreTextSelectionOffsets = (
+  container: HTMLElement,
+  offsets: TextSelectionOffsets | null
+): void => {
+  if (!offsets) {
+    return;
+  }
+  const selection = window.getSelection();
+  if (!selection) {
+    return;
+  }
+  const anchor = getTextNodePosition(container, offsets.anchorOffset);
+  const focus = getTextNodePosition(container, offsets.focusOffset);
+  selection.removeAllRanges();
+  selection.setBaseAndExtent(anchor.node, anchor.offset, focus.node, focus.offset);
+};
 
 function getClipboardImageFiles(event: ClipboardEvent<HTMLDivElement>): File[] {
   const files = Array.from(event.clipboardData.files || []).filter(file =>
@@ -84,6 +174,7 @@ export const PastedContentInput = memo(function PastedContentInput({
   onKeyDown,
   placeholder,
   placeholderMaxLines,
+  singleLine,
   className,
   style,
   disabled,
@@ -92,6 +183,7 @@ export const PastedContentInput = memo(function PastedContentInput({
   const internalRef = useRef<HTMLDivElement>(null);
   const containerRef = inputRef || internalRef;
   const lastValueRef = useRef(value);
+  const lastPropValueRef = useRef(value);
   const isDev = typeof process !== 'undefined' ? process.env.NODE_ENV !== 'production' : false;
 
   // Sync external value into the contenteditable
@@ -99,7 +191,19 @@ export const PastedContentInput = memo(function PastedContentInput({
     const container = containerRef.current;
     if (!container) return;
     const domValue = container.textContent ?? '';
-    if (value === lastValueRef.current && value === domValue) return;
+    if (value === lastValueRef.current && value === domValue) {
+      lastPropValueRef.current = value;
+      return;
+    }
+    if (
+      document.activeElement === container &&
+      value === lastPropValueRef.current &&
+      domValue === lastValueRef.current &&
+      domValue !== value
+    ) {
+      return;
+    }
+    lastPropValueRef.current = value;
     if (isDev) {
       console.log('[PastedContentInput] sync external value', {
         nextValueLength: value.length,
@@ -109,14 +213,28 @@ export const PastedContentInput = memo(function PastedContentInput({
     }
     lastValueRef.current = value;
     if (domValue !== value) {
+      const selectionOffsets = getActiveTextSelectionOffsets(container);
+      const shouldRestoreSelection = Boolean(selectionOffsets && domValue.length > 0);
       container.textContent = value;
+      if (shouldRestoreSelection) {
+        restoreTextSelectionOffsets(container, selectionOffsets);
+      } else if (document.activeElement === container && value.length > 0) {
+        placeCaretAtEnd(container);
+      }
     }
   }, [containerRef, isDev, value]);
 
   const emitChange = useCallback(() => {
     const container = containerRef.current;
     if (!container) return;
-    const text = container.textContent ?? '';
+    const text = singleLine
+      ? (container.textContent ?? '').replace(/[\r\n]+/g, ' ')
+      : (container.textContent ?? '');
+    if (singleLine && container.textContent !== text) {
+      const selectionOffsets = getActiveTextSelectionOffsets(container);
+      container.textContent = text;
+      restoreTextSelectionOffsets(container, selectionOffsets);
+    }
     if (text === lastValueRef.current && text === value) {
       return;
     }
@@ -140,7 +258,7 @@ export const PastedContentInput = memo(function PastedContentInput({
         onInputLatencySample({ latencyMs, textLength: text.length });
       });
     }
-  }, [containerRef, isDev, onChange, onInputLatencySample, value]);
+  }, [containerRef, isDev, onChange, onInputLatencySample, singleLine, value]);
 
   const handlePaste = useCallback(
     (event: ClipboardEvent<HTMLDivElement>) => {
@@ -154,7 +272,9 @@ export const PastedContentInput = memo(function PastedContentInput({
       }
 
       event.preventDefault();
-      const text = sanitizeText(event.clipboardData.getData('text/plain') ?? '');
+      const text = singleLine
+        ? sanitizeText(event.clipboardData.getData('text/plain') ?? '').replace(/\s+/g, ' ')
+        : sanitizeText(event.clipboardData.getData('text/plain') ?? '');
       const container = containerRef.current;
       if (!container) return;
       const selection = window.getSelection();
@@ -170,7 +290,7 @@ export const PastedContentInput = memo(function PastedContentInput({
       }
       emitChange();
     },
-    [containerRef, emitChange, onPasteFiles]
+    [containerRef, emitChange, onPasteFiles, singleLine]
   );
 
   const handleDragOver = useCallback(
@@ -209,6 +329,10 @@ export const PastedContentInput = memo(function PastedContentInput({
     (event: KeyboardEvent<HTMLDivElement>) => {
       // On mobile (touch devices), Enter inserts a newline instead of sending
       // On desktop, Shift+Enter inserts a newline
+      if (singleLine && event.key === 'Enter') {
+        onKeyDown?.(event);
+        return;
+      }
       const shouldInsertNewline = event.key === 'Enter' && (event.shiftKey || isTouchDevice());
       if (shouldInsertNewline) {
         event.preventDefault();
@@ -244,7 +368,7 @@ export const PastedContentInput = memo(function PastedContentInput({
       }
       onKeyDown?.(event);
     },
-    [emitChange, onKeyDown]
+    [emitChange, onKeyDown, singleLine]
   );
 
   const handleClick = useCallback(
@@ -314,8 +438,9 @@ export const PastedContentInput = memo(function PastedContentInput({
                 ['--pasted-placeholder-lines' as string]: String(placeholderMaxLines),
               } as CSSProperties)
             : {}),
-          whiteSpace: 'pre-wrap',
+          whiteSpace: singleLine ? 'nowrap' : 'pre-wrap',
           wordBreak: 'break-word',
+          textOverflow: singleLine ? 'ellipsis' : undefined,
           overflowY: 'auto',
           cursor: 'text',
           ...style,

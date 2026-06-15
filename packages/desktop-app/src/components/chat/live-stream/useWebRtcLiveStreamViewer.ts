@@ -11,9 +11,14 @@ import {
   clearWebRtcAttemptForStream,
   disableWebRtcForStream,
   enableWebRtcForStream,
-  isWebRtcDisabledForStream,
   requestWebRtcRetryForStream,
 } from './webRtcLiveStreamState';
+import {
+  getWebRtcVideoProgressSample,
+  hasWebRtcVideoProgressAdvanced,
+  isWebRtcVideoProgressMeasurable,
+  type WebRtcVideoProgressSample,
+} from './webRtcMediaProgress';
 import {
   buildWebRtcViewerTargetKey,
   startFrameFallbackForStream,
@@ -24,12 +29,6 @@ import {
   shouldTerminateWebRtcSessionOnStop,
 } from './webRtcLiveStreamViewerStopPolicy';
 import {
-  getWebRtcVideoProgressSample,
-  hasWebRtcVideoProgressAdvanced,
-  isWebRtcVideoProgressMeasurable,
-  type WebRtcVideoProgressSample,
-} from './webRtcMediaProgress';
-import {
   compactMobileWebRtcIceServers as compactMobileWebRtcIceServersForClient,
   createWebRtcPeerConnectionConfiguration,
   getWebRtcErrorMessage,
@@ -38,32 +37,29 @@ import {
   isHardWebRtcPollingFailure,
   isScopedRemoteChat,
   isStaleWebRtcSessionFailure,
-  isTransientWebRtcFailure,
   isUsablePeerConnection,
   isWorkspaceRemoteChat,
   normalizeWebRtcIceServers,
   summarizeWebRtcIceCandidate,
   summarizeWebRtcIceServers,
   summarizeWebRtcSelectedCandidatePairs,
+  waitForIceGatheringComplete,
   WEBRTC_INPUT_RELIABLE_CHANNEL_LABEL,
-  WEBRTC_INPUT_VOLATILE_CHANNEL_LABEL,
-  WEBRTC_SOFT_RETRY_DELAY_MS,
-  WEBRTC_SOFT_RETRY_LIMIT,
 } from './webRtcLiveStreamShared';
 
-const ACTIVE_RECONNECT_INTERVAL_MS = 1_500;
 const WEBRTC_CREATE_SESSION_TIMEOUT_MS = 20_000;
 const WEBRTC_SIGNALING_REQUEST_TIMEOUT_MS = 20_000;
 const WEBRTC_SIGNALING_POLL_MS = 80;
 const WEBRTC_HEARTBEAT_POLL_MS = 5_000;
 const WEBRTC_CONNECTED_POLL_FAILURE_BACKOFF_MS = 750;
 const WEBRTC_CONNECTED_POLL_MAX_DELAY_MS = 5_000;
-const WEBRTC_DISCONNECTED_RESTART_GRACE_MS = 25_000;
-const WEBRTC_FOCUSED_DISCONNECTED_RESTART_GRACE_MS = 20_000;
-const WEBRTC_MEDIA_PROGRESS_GRACE_MS = 7_000;
-const WEBRTC_MEDIA_PROGRESS_POLL_MS = 1_500;
+const WEBRTC_DISCONNECTED_RESTART_GRACE_MS = 75_000;
+const WEBRTC_FOCUSED_DISCONNECTED_RESTART_GRACE_MS = 60_000;
+const WEBRTC_FOCUS_RETRY_COOLDOWN_MS = 1_000;
+const WEBRTC_ACTIVE_RECONNECT_INTERVAL_MS = 5_000;
+const WEBRTC_MEDIA_PROGRESS_GRACE_MS = 6_000;
+const WEBRTC_MEDIA_PROGRESS_POLL_MS = 2_000;
 const WEBRTC_MEDIA_STALLED_SAMPLE_LIMIT = 3;
-const WEBRTC_FOCUS_RETRY_COOLDOWN_MS = 5_000;
 const MOBILE_WEBRTC_HANDSHAKE_TIMEOUT_MS = 65_000;
 const MOBILE_WEBRTC_SIGNALING_POLL_MS = 250;
 const sanitizeRemoteAnswerSdp = (sdp: string): string =>
@@ -453,55 +449,6 @@ export const useWebRtcLiveStreamViewer = ({
     [webRtcInstanceTokenRef, webRtcPeerRef]
   );
 
-  const scheduleWebRtcRestart = useCallback(
-    (error: unknown, source: 'startup' | 'poll'): boolean => {
-      if (preferStableFrameFallback) {
-        return false;
-      }
-      if (!shouldUseDedicatedWebRtc || fallbackToFrames || !isTransientWebRtcFailure(error)) {
-        return false;
-      }
-      if (webRtcSoftRetryCountRef.current >= WEBRTC_SOFT_RETRY_LIMIT) {
-        return false;
-      }
-
-      webRtcSoftRetryCountRef.current += 1;
-      const attemptNumber = webRtcSoftRetryCountRef.current;
-      stopWebRtcViewer({ reason: `soft-retry-${source}` });
-      setWebRtcUnavailableMessage(null);
-      setWebRtcBootstrapping(true);
-      webRtcRestartTimerRef.current = window.setTimeout(() => {
-        webRtcRestartTimerRef.current = null;
-        clearWebRtcAttemptForStream(webRtcStateKey);
-        if (!isWebRtcDisabledForStream(webRtcStateKey)) {
-          setRestartNonce(value => value + 1);
-          return;
-        }
-        enableWebRtcForStream(webRtcStateKey);
-        setFallbackToFrames(false);
-        setRestartNonce(value => value + 1);
-      }, WEBRTC_SOFT_RETRY_DELAY_MS * attemptNumber);
-      console.warn(
-        `[WebRTCLiveStreamWindow] Retrying WebRTC viewer after ${source} failure (attempt ${attemptNumber}/${WEBRTC_SOFT_RETRY_LIMIT}):`,
-        getWebRtcErrorMessage(error) || error
-      );
-      return true;
-    },
-    [
-      fallbackToFrames,
-      setFallbackToFrames,
-      setWebRtcBootstrapping,
-      setWebRtcUnavailableMessage,
-      setRestartNonce,
-      shouldUseDedicatedWebRtc,
-      stopWebRtcViewer,
-      preferStableFrameFallback,
-      webRtcRestartTimerRef,
-      webRtcSoftRetryCountRef,
-      webRtcStateKey,
-    ]
-  );
-
   const startFrameFallbackForCurrentStream = useCallback(async () => {
     if (preferStableFrameFallback) {
       disableWebRtcForStream(webRtcStateKey);
@@ -744,12 +691,8 @@ export const useWebRtcLiveStreamViewer = ({
       const reliableInputChannel = peer.createDataChannel(WEBRTC_INPUT_RELIABLE_CHANNEL_LABEL, {
         ordered: true,
       });
-      const volatileInputChannel = peer.createDataChannel(WEBRTC_INPUT_VOLATILE_CHANNEL_LABEL, {
-        ordered: false,
-        maxRetransmits: 0,
-      });
       webRtcInputReliableChannelRef.current = reliableInputChannel;
-      webRtcInputVolatileChannelRef.current = volatileInputChannel;
+      webRtcInputVolatileChannelRef.current = null;
 
       let hasRemoteVideoTrack = false;
       let offerSubmitted = false;
@@ -776,8 +719,7 @@ export const useWebRtcLiveStreamViewer = ({
       };
 
       const hasOpenInputChannel = (): boolean =>
-        webRtcInputReliableChannelRef.current?.readyState === 'open' ||
-        webRtcInputVolatileChannelRef.current?.readyState === 'open';
+        webRtcInputReliableChannelRef.current?.readyState === 'open';
 
       const hasEstablishedRemoteVideo = (): boolean => {
         if (hasRemoteVideoTrack) {
@@ -826,18 +768,21 @@ export const useWebRtcLiveStreamViewer = ({
         setWebRtcUnavailableMessage(null);
       };
 
-      const restartDisconnectedPeer = (reason: string): void => {
+      const stopFailedPeer = (reason: string): void => {
         if (!isCurrentWebRtcInstance(instanceToken, peer)) {
           return;
         }
-        const reconnectError = new Error(reason);
-        if (scheduleWebRtcRestart(reconnectError, 'poll')) {
-          return;
-        }
+        console.warn('[WebRTCLiveStreamWindow] Stopping failed WebRTC viewer', {
+          sessionId,
+          streamId,
+          webrtcSessionId,
+          reason,
+          iceConnectionState: peer.iceConnectionState,
+          connectionState: peer.connectionState,
+        });
         webRtcStartingRef.current = false;
         setWebRtcBootstrapping(false);
         stopWebRtcViewer({ reason: 'peer-connection-failed' });
-        void startFrameFallbackForCurrentStream();
       };
 
       const scheduleDisconnectedPeerRestart = (reason: string): void => {
@@ -876,7 +821,7 @@ export const useWebRtcLiveStreamViewer = ({
                 connectionState: peer.connectionState,
               })
             );
-            restartDisconnectedPeer(reason);
+            stopFailedPeer(reason);
           }
         }, restartGraceMs);
       };
@@ -911,6 +856,15 @@ export const useWebRtcLiveStreamViewer = ({
           });
         };
         channel.onclose = () => {
+          console.warn('[WebRTCLiveStreamWindow] Input data channel closed', {
+            label,
+            kind,
+            sessionId,
+            streamId,
+            webrtcSessionId,
+            iceConnectionState: peer.iceConnectionState,
+            connectionState: peer.connectionState,
+          });
           if (
             (kind === 'reliable' ? webRtcInputReliableChannelRef : webRtcInputVolatileChannelRef)
               .current === channel
@@ -928,6 +882,10 @@ export const useWebRtcLiveStreamViewer = ({
             sessionId,
             streamId,
             webrtcSessionId,
+            readyState: channel.readyState,
+            bufferedAmount: channel.bufferedAmount,
+            iceConnectionState: peer.iceConnectionState,
+            connectionState: peer.connectionState,
             error,
           });
         };
@@ -936,11 +894,6 @@ export const useWebRtcLiveStreamViewer = ({
         WEBRTC_INPUT_RELIABLE_CHANNEL_LABEL,
         reliableInputChannel,
         'reliable'
-      );
-      installInputChannelDiagnostics(
-        WEBRTC_INPUT_VOLATILE_CHANNEL_LABEL,
-        volatileInputChannel,
-        'volatile'
       );
       let viewerCandidateCount = 0;
       let remoteCandidateCount = 0;
@@ -1026,7 +979,7 @@ export const useWebRtcLiveStreamViewer = ({
         if (peer.iceConnectionState === 'failed' || peer.iceConnectionState === 'closed') {
           webRtcConnectedRef.current = false;
           setWebRtcConnected(false);
-          restartDisconnectedPeer(`ice connection ${peer.iceConnectionState}`);
+          stopFailedPeer(`ice connection ${peer.iceConnectionState}`);
         } else if (peer.iceConnectionState === 'disconnected') {
           scheduleDisconnectedPeerRestart('ice connection disconnected');
         }
@@ -1109,13 +1062,7 @@ export const useWebRtcLiveStreamViewer = ({
         ) {
           webRtcStartingRef.current = false;
           setWebRtcBootstrapping(false);
-          if (
-            scheduleWebRtcRestart(new Error(`peer connection ${peer.connectionState}`), 'startup')
-          ) {
-            return;
-          }
           stopWebRtcViewer({ reason: 'peer-connection-failed' });
-          void startFrameFallbackForCurrentStream();
         }
       };
 
@@ -1241,6 +1188,17 @@ export const useWebRtcLiveStreamViewer = ({
         iceGatheringState: peer.iceGatheringState,
         hasLocalDescription: Boolean(peer.localDescription?.sdp),
       });
+      await waitForIceGatheringComplete(peer, {
+        timeoutMs: 350,
+        sessionId,
+        streamId,
+        webrtcSessionId,
+      });
+      recordViewerDebugStep('after-ice-gathering-for-offer', {
+        webrtcSessionId,
+        iceGatheringState: peer.iceGatheringState,
+        hasLocalDescription: Boolean(peer.localDescription?.sdp),
+      });
       if (!isUsablePeerConnection(peer)) {
         clearStaleStartupLock();
         return;
@@ -1301,7 +1259,6 @@ export const useWebRtcLiveStreamViewer = ({
         if (!webRtcConnectedRef.current) {
           webRtcStartingRef.current = false;
           setWebRtcBootstrapping(false);
-          const timeoutError = new Error('WebRTC handshake timed out waiting for remote track');
           console.warn(
             '[WebRTCLiveStreamWindow] WebRTC handshake timed out waiting for remote track',
             {
@@ -1323,9 +1280,6 @@ export const useWebRtcLiveStreamViewer = ({
             connectionState: peer.connectionState,
             handshakeTimeoutMs,
           });
-          if (scheduleWebRtcRestart(timeoutError, 'startup')) {
-            return;
-          }
           if (!allowFrameFallback) {
             setWebRtcUnavailableMessage(
               'Live stream unavailable. The app, browser tab, or window is no longer active.'
@@ -1508,16 +1462,13 @@ export const useWebRtcLiveStreamViewer = ({
               webRtcStartingRef.current = false;
               setWebRtcBootstrapping(false);
               if (payload?.recoverable === true && !isTerminalWebRtcHostError(payload)) {
-                const hostError = new Error(message);
-                if (scheduleWebRtcRestart(hostError, 'poll')) {
-                  return;
-                }
+                console.warn('[WebRTCLiveStreamWindow] Recoverable host WebRTC error reported', {
+                  message,
+                  code: payload?.code ?? null,
+                });
               }
               setWebRtcUnavailableMessage(message);
               stopWebRtcViewer({ reason: 'host-error' });
-              if (allowFrameFallback) {
-                setFallbackToFrames(true);
-              }
               return;
             }
           }
@@ -1565,21 +1516,14 @@ export const useWebRtcLiveStreamViewer = ({
             shouldScheduleNextPoll = false;
             webRtcStartingRef.current = false;
             setWebRtcBootstrapping(false);
-            if (!hardFailure && scheduleWebRtcRestart(error, 'poll')) {
-              return;
-            }
             console.warn(
               '[WebRTCLiveStreamWindow] Stopping WebRTC viewer after polling failure:',
               getWebRtcErrorMessage(error) || error
             );
-            if (!allowFrameFallback) {
-              setWebRtcUnavailableMessage(
-                getWebRtcErrorMessage(error) ||
-                  'Live stream unavailable. The app, browser tab, or window is no longer active.'
-              );
-              stopWebRtcViewer({ reason: 'poll-failure' });
-              return;
-            }
+            setWebRtcUnavailableMessage(
+              getWebRtcErrorMessage(error) ||
+                'Live stream unavailable. The app, browser tab, or window is no longer active.'
+            );
             recordViewerDebugStep('poll-failure', {
               webrtcSessionId: webRtcSessionIdRef.current,
               staleSessionFailure,
@@ -1588,7 +1532,6 @@ export const useWebRtcLiveStreamViewer = ({
               consecutivePollFailures,
             });
             stopWebRtcViewer({ reason: 'poll-failure' });
-            void startFrameFallbackForCurrentStream();
             return;
           }
           console.warn('[WebRTCLiveStreamWindow] WebRTC event polling failed:', error);
@@ -1619,9 +1562,6 @@ export const useWebRtcLiveStreamViewer = ({
       webRtcStartingRef.current = false;
       console.warn('[WebRTCLiveStreamWindow] Failed to start WebRTC viewer:', error);
       setWebRtcBootstrapping(false);
-      if (scheduleWebRtcRestart(error, 'startup')) {
-        return;
-      }
       if (!allowFrameFallback) {
         setWebRtcUnavailableMessage(
           getWebRtcErrorMessage(error) ||
@@ -1647,7 +1587,6 @@ export const useWebRtcLiveStreamViewer = ({
     isTerminalWebRtcHostError,
     restartNonce,
     remoteRuntimeAuthReady,
-    scheduleWebRtcRestart,
     sessionId,
     setFallbackToFrames,
     setRestartNonce,
@@ -1671,7 +1610,6 @@ export const useWebRtcLiveStreamViewer = ({
     webRtcSessionIdRef,
     webRtcSinceRef,
     recordViewerDebugStep,
-    webRtcSoftRetryCountRef,
     webRtcStartingRef,
     webRtcStateKey,
     windowId,
@@ -1686,10 +1624,7 @@ export const useWebRtcLiveStreamViewer = ({
     if (typeof window === 'undefined') {
       return;
     }
-    if (!webRtcClientActive || !shouldUseDedicatedWebRtc || !webRtcStateKey) {
-      return;
-    }
-    if (preferStableFrameFallback) {
+    if (!webRtcClientActive || !shouldUseDedicatedWebRtc) {
       return;
     }
 
@@ -1697,20 +1632,32 @@ export const useWebRtcLiveStreamViewer = ({
       webRtcWasBackgroundedRef.current = true;
     };
 
-    const retryAfterFocus = (reason: string) => {
-      const isVisible =
-        typeof document === 'undefined' || document.visibilityState !== 'hidden';
-      if (!isVisible) {
-        webRtcWasBackgroundedRef.current = true;
+    const requestForegroundReconnect = (reason: string) => {
+      if (
+        !webRtcClientActive ||
+        !remoteRuntimeAuthReady ||
+        !shouldUseDedicatedWebRtc ||
+        !sessionId ||
+        !streamId
+      ) {
         return;
       }
-      const shouldRetry =
-        webRtcWasBackgroundedRef.current ||
-        fallbackToFrames ||
-        Boolean(webRtcUnavailableMessage) ||
-        (!webRtcConnectedRef.current && Boolean(webRtcPeerRef.current || webRtcSessionIdRef.current));
-      webRtcWasBackgroundedRef.current = false;
-      if (!shouldRetry) {
+      const peer = webRtcPeerRef.current;
+      const missingViewer = !peer && !webRtcSessionIdRef.current && !webRtcStartingRef.current;
+      const brokenViewer =
+        peer?.connectionState === 'failed' ||
+        peer?.connectionState === 'closed' ||
+        peer?.connectionState === 'disconnected' ||
+        peer?.iceConnectionState === 'failed' ||
+        peer?.iceConnectionState === 'closed' ||
+        peer?.iceConnectionState === 'disconnected';
+      const hasUnavailableState = Boolean(webRtcUnavailableMessage);
+      if (!missingViewer && !brokenViewer && !fallbackToFrames && !hasUnavailableState) {
+        recordViewerDebugStep('foreground-reconnect-skipped', {
+          reason,
+          connectionState: peer?.connectionState ?? null,
+          iceConnectionState: peer?.iceConnectionState ?? null,
+        });
         return;
       }
       const now = Date.now();
@@ -1718,59 +1665,86 @@ export const useWebRtcLiveStreamViewer = ({
         return;
       }
       webRtcLastFocusRetryAtRef.current = now;
-      recordViewerDebugStep('focus-retry-requested', {
+      console.warn('[WebRTCLiveStreamWindow] Reconnecting WebRTC viewer after foreground focus', {
         reason,
-        hadPeer: Boolean(webRtcPeerRef.current),
-        hadWebRtcSessionId: Boolean(webRtcSessionIdRef.current),
+        sessionId,
+        streamId,
         fallbackToFrames,
-        unavailable: Boolean(webRtcUnavailableMessage),
+        hasUnavailableState,
+        connectionState: peer?.connectionState ?? null,
+        iceConnectionState: peer?.iceConnectionState ?? null,
       });
-      stopWebRtcViewer({ reason: 'focus-retry', terminateRemoteSession: false });
-      setWebRtcUnavailableMessage(null);
-      setWebRtcBootstrapping(true);
-      setFallbackToFrames(false);
-      clearWebRtcAttemptForStream(webRtcStateKey);
+      recordViewerDebugStep('foreground-reconnect-requested', {
+        reason,
+        fallbackToFrames,
+        hasUnavailableState,
+        hadPeer: Boolean(peer),
+        hadWebRtcSessionId: Boolean(webRtcSessionIdRef.current),
+        connectionState: peer?.connectionState ?? null,
+        iceConnectionState: peer?.iceConnectionState ?? null,
+      });
       viewerStartAttemptKeyRef.current = null;
+      enableWebRtcForStream(webRtcStateKey);
+      clearWebRtcAttemptForStream(webRtcStateKey);
       requestWebRtcRetryForStream(webRtcStateKey);
+      setWebRtcUnavailableMessage(null);
+      if (fallbackToFrames) {
+        setFallbackToFrames(false);
+      }
+      if (brokenViewer || peer || webRtcSessionIdRef.current || hasUnavailableState) {
+        stopWebRtcViewer({ reason: `foreground-reconnect:${reason}` });
+      }
       setRestartNonce(version => version + 1);
     };
 
-    const handleFocus = () => retryAfterFocus('focus');
-    const handlePageShow = () => retryAfterFocus('pageshow');
+    const markForegrounded = (reason = 'focus') => {
+      const isVisible = typeof document === 'undefined' || document.visibilityState !== 'hidden';
+      if (!isVisible) {
+        webRtcWasBackgroundedRef.current = true;
+        return;
+      }
+      const wasBackgrounded = webRtcWasBackgroundedRef.current;
+      webRtcWasBackgroundedRef.current = false;
+      requestForegroundReconnect(wasBackgrounded ? reason : `${reason}:already-visible`);
+    };
+
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
         markBackgrounded();
         return;
       }
-      retryAfterFocus('visibilitychange');
+      markForegrounded('visibilitychange');
     };
+    const handleWindowFocus = () => markForegrounded('focus');
+    const handlePageShow = () => markForegrounded('pageshow');
 
     window.addEventListener('blur', markBackgrounded);
-    window.addEventListener('focus', handleFocus);
+    window.addEventListener('focus', handleWindowFocus);
     window.addEventListener('pageshow', handlePageShow);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => {
       window.removeEventListener('blur', markBackgrounded);
-      window.removeEventListener('focus', handleFocus);
+      window.removeEventListener('focus', handleWindowFocus);
       window.removeEventListener('pageshow', handlePageShow);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, [
     fallbackToFrames,
-    preferStableFrameFallback,
-    recordViewerDebugStep,
+    remoteRuntimeAuthReady,
+    sessionId,
     setFallbackToFrames,
     setRestartNonce,
-    setWebRtcBootstrapping,
     setWebRtcUnavailableMessage,
     shouldUseDedicatedWebRtc,
     stopWebRtcViewer,
+    streamId,
     webRtcClientActive,
-    webRtcConnectedRef,
     webRtcPeerRef,
     webRtcSessionIdRef,
+    webRtcStartingRef,
     webRtcStateKey,
     webRtcUnavailableMessage,
+    recordViewerDebugStep,
   ]);
 
   useEffect(() => {
@@ -1897,12 +1871,6 @@ export const useWebRtcLiveStreamViewer = ({
   ]);
 
   useEffect(() => {
-    return () => {
-      stopWebRtcViewerRef.current?.({ reason: 'viewer-unmount' });
-    };
-  }, []);
-
-  useEffect(() => {
     if (
       typeof window === 'undefined' ||
       !webRtcConnected ||
@@ -1915,7 +1883,6 @@ export const useWebRtcLiveStreamViewer = ({
 
     let progressTimer: number | null = null;
     let progressInterval: number | null = null;
-    let baselineSample: WebRtcVideoProgressSample | null = null;
     let lastProgressSample: WebRtcVideoProgressSample | null = null;
     let stalledSampleCount = 0;
     let stalledReported = false;
@@ -1944,15 +1911,37 @@ export const useWebRtcLiveStreamViewer = ({
         readyState: sample.readyState,
         videoWidth: sample.videoWidth,
         videoHeight: sample.videoHeight,
+        connectionState: webRtcPeerRef.current?.connectionState ?? null,
+        iceConnectionState: webRtcPeerRef.current?.iceConnectionState ?? null,
       });
+      console.warn('[WebRTCLiveStreamWindow] Native desktop WebRTC capture stalled; reconnecting', {
+        reason,
+        sessionId,
+        streamId,
+        currentTime: sample.currentTime,
+        decodedFrames: sample.decodedFrames,
+        readyState: sample.readyState,
+        videoWidth: sample.videoWidth,
+        videoHeight: sample.videoHeight,
+      });
+      webRtcStartingRef.current = false;
+      webRtcConnectedRef.current = false;
       setWebRtcBootstrapping(false);
+      setWebRtcConnected(false);
       if (allowFrameFallback) {
         void startFrameFallbackForCurrentStream();
       } else {
-        setWebRtcUnavailableMessage(
-          'Live connection is connected, but this browser is not rendering video.'
-        );
+        setWebRtcUnavailableMessage('Live connection stalled. Reconnecting to the desktop stream.');
       }
+      stopWebRtcViewer({
+        reason: `media-progress-stalled:${reason}`,
+        terminateRemoteSession: false,
+      });
+      enableWebRtcForStream(webRtcStateKey);
+      clearWebRtcAttemptForStream(webRtcStateKey);
+      requestWebRtcRetryForStream(webRtcStateKey);
+      viewerStartAttemptKeyRef.current = null;
+      setRestartNonce(version => version + 1);
     };
 
     const checkMediaProgress = () => {
@@ -1963,6 +1952,7 @@ export const useWebRtcLiveStreamViewer = ({
       const sample = getWebRtcVideoProgressSample(webRtcVideoRef.current);
       if (!sample) {
         stalledSampleCount = 0;
+        lastProgressSample = null;
         return;
       }
 
@@ -1983,12 +1973,13 @@ export const useWebRtcLiveStreamViewer = ({
           return;
         }
         stalledSampleCount = 0;
+        lastProgressSample = null;
         return;
       }
 
-      if (!baselineSample || !lastProgressSample) {
-        baselineSample = sample;
+      if (!lastProgressSample) {
         lastProgressSample = sample;
+        stalledSampleCount = 0;
         recordViewerDebugStep('media-progress-baseline', {
           currentTime: sample.currentTime,
           decodedFrames: sample.decodedFrames,
@@ -2000,18 +1991,6 @@ export const useWebRtcLiveStreamViewer = ({
       }
 
       if (hasWebRtcVideoProgressAdvanced(lastProgressSample, sample)) {
-        if (stalledReported) {
-          stalledReported = false;
-          setWebRtcUnavailableMessage(null);
-          recordViewerDebugStep('media-progress-recovered', {
-            currentTime: sample.currentTime,
-            decodedFrames: sample.decodedFrames,
-            readyState: sample.readyState,
-            videoWidth: sample.videoWidth,
-            videoHeight: sample.videoHeight,
-          });
-        }
-        baselineSample = sample;
         lastProgressSample = sample;
         stalledSampleCount = 0;
         return;
@@ -2026,7 +2005,6 @@ export const useWebRtcLiveStreamViewer = ({
         videoWidth: sample.videoWidth,
         videoHeight: sample.videoHeight,
       });
-
       if (stalledSampleCount >= WEBRTC_MEDIA_STALLED_SAMPLE_LIMIT) {
         reportStalledMedia(sample, 'flat-video-progress');
       }
@@ -2042,30 +2020,32 @@ export const useWebRtcLiveStreamViewer = ({
     allowFrameFallback,
     fallbackToFrames,
     recordViewerDebugStep,
-    setWebRtcConnected,
+    setRestartNonce,
     setWebRtcBootstrapping,
+    setWebRtcConnected,
     setWebRtcUnavailableMessage,
     shouldUseDedicatedWebRtc,
     startFrameFallbackForCurrentStream,
     stopWebRtcViewer,
+    streamId,
+    sessionId,
     webRtcClientActive,
     webRtcConnected,
     webRtcConnectedRef,
     webRtcPeerRef,
+    webRtcStartingRef,
+    webRtcStateKey,
     webRtcVideoRef,
   ]);
 
   useEffect(() => {
-    if (typeof window === 'undefined') {
-      return;
-    }
-    if (!webRtcClientActive || !shouldUseDedicatedWebRtc || !webRtcStateKey) {
-      return;
-    }
-    if (preferStableFrameFallback) {
-      return;
-    }
-    if (!fallbackToFrames && !webRtcUnavailableMessage) {
+    if (
+      typeof window === 'undefined' ||
+      !webRtcClientActive ||
+      !remoteRuntimeAuthReady ||
+      !shouldUseDedicatedWebRtc ||
+      !webRtcStateKey
+    ) {
       return;
     }
 
@@ -2078,75 +2058,36 @@ export const useWebRtcLiveStreamViewer = ({
       ) {
         return;
       }
+      if (!fallbackToFrames && !webRtcUnavailableMessage && webRtcPeerRef.current) {
+        return;
+      }
+      recordViewerDebugStep('active-reconnect-requested', {
+        fallbackToFrames,
+        hasUnavailableState: Boolean(webRtcUnavailableMessage),
+        hasPeer: Boolean(webRtcPeerRef.current),
+        hasWebRtcSessionId: Boolean(webRtcSessionIdRef.current),
+      });
       setWebRtcUnavailableMessage(null);
       setWebRtcBootstrapping(true);
       setFallbackToFrames(false);
+      enableWebRtcForStream(webRtcStateKey);
       clearWebRtcAttemptForStream(webRtcStateKey);
-      viewerStartAttemptKeyRef.current = null;
       requestWebRtcRetryForStream(webRtcStateKey);
+      viewerStartAttemptKeyRef.current = null;
       setRestartNonce(version => version + 1);
-    }, ACTIVE_RECONNECT_INTERVAL_MS);
+    }, WEBRTC_ACTIVE_RECONNECT_INTERVAL_MS);
 
     return () => {
       window.clearInterval(timer);
     };
   }, [
     fallbackToFrames,
-    preferStableFrameFallback,
+    remoteRuntimeAuthReady,
+    recordViewerDebugStep,
     setFallbackToFrames,
+    setRestartNonce,
     setWebRtcBootstrapping,
     setWebRtcUnavailableMessage,
-    setRestartNonce,
-    shouldUseDedicatedWebRtc,
-    webRtcClientActive,
-    webRtcConnectTimeoutRef,
-    webRtcConnectedRef,
-    webRtcRestartTimerRef,
-    webRtcStartingRef,
-    webRtcStateKey,
-    webRtcUnavailableMessage,
-  ]);
-
-  useEffect(() => {
-    if (!webRtcClientActive || !shouldUseDedicatedWebRtc || !webRtcStateKey) {
-      return;
-    }
-    if (preferStableFrameFallback) {
-      return;
-    }
-
-    if (fallbackToFrames || webRtcUnavailableMessage) {
-      if (!webRtcConnectedRef.current && !webRtcStartingRef.current) {
-        setWebRtcUnavailableMessage(null);
-        setWebRtcBootstrapping(true);
-      }
-      setFallbackToFrames(false);
-      clearWebRtcAttemptForStream(webRtcStateKey);
-      viewerStartAttemptKeyRef.current = null;
-      requestWebRtcRetryForStream(webRtcStateKey);
-      setRestartNonce(version => version + 1);
-      return;
-    }
-
-    if (
-      !webRtcConnectedRef.current &&
-      !webRtcStartingRef.current &&
-      !webRtcPeerRef.current &&
-      !webRtcSessionIdRef.current &&
-      webRtcStartTimerRef.current == null &&
-      webRtcRestartTimerRef.current == null &&
-      webRtcConnectTimeoutRef.current == null
-    ) {
-      viewerStartAttemptKeyRef.current = null;
-      setRestartNonce(version => version + 1);
-    }
-  }, [
-    fallbackToFrames,
-    preferStableFrameFallback,
-    setFallbackToFrames,
-    setWebRtcBootstrapping,
-    setWebRtcUnavailableMessage,
-    setRestartNonce,
     shouldUseDedicatedWebRtc,
     webRtcClientActive,
     webRtcConnectTimeoutRef,
@@ -2154,9 +2095,14 @@ export const useWebRtcLiveStreamViewer = ({
     webRtcPeerRef,
     webRtcRestartTimerRef,
     webRtcSessionIdRef,
-    webRtcStartTimerRef,
     webRtcStartingRef,
     webRtcStateKey,
     webRtcUnavailableMessage,
   ]);
+
+  useEffect(() => {
+    return () => {
+      stopWebRtcViewerRef.current?.({ reason: 'viewer-unmount' });
+    };
+  }, []);
 };

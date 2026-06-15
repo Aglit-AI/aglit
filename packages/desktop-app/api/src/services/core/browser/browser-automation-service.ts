@@ -1635,7 +1635,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
   private ensureDesktopSessionPath(sessionId: string, agentId: string, windowId: string): string {
     const sanitizedWindowId = this.sanitizeWindowIdForPath(windowId);
     return this.storageManagerRef.getFullFilePath(
-      ['agents', agentId, 'sessions', sessionId, 'browsers', sanitizedWindowId],
+      ['sessions', sessionId, 'browsers', sanitizedWindowId],
       { ensureDirectory: true }
     );
   }

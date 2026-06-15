@@ -1,28 +1,77 @@
+import 'reflect-metadata';
+
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+
 import {
   RuntimeGenerationSupervisor,
   shouldInstallManagedAppViaCanonicalPath,
 } from './runtime-generation-supervisor';
 
 describe('RuntimeGenerationSupervisor managed app paths', () => {
-  it('keeps canonical mac app launches on the canonical path', () => {
+  it('does not treat staged mac app bundles as the canonical app path', () => {
     expect(
       shouldInstallManagedAppViaCanonicalPath(
         '/Applications/.aglit-deploys/deploy-1.stage/Aglit AI.app',
         '/Applications/Aglit AI.app'
       )
-    ).toBe(process.platform === 'darwin');
+    ).toBe(false);
   });
 
-  it('does not canonicalize non-app executables or already canonical bundles', () => {
+  it('identifies the canonical managed mac app path', () => {
     expect(
       shouldInstallManagedAppViaCanonicalPath(
         '/Applications/Aglit AI.app',
         '/Applications/Aglit AI.app'
       )
-    ).toBe(false);
+    ).toBe(process.platform === 'darwin');
+  });
+
+  it('does not canonicalize non-app executables', () => {
     expect(
       shouldInstallManagedAppViaCanonicalPath('/tmp/aglit-runtime', '/Applications/Aglit AI.app')
     ).toBe(false);
+  });
+
+  it('preserves relative framework symlinks when copying staged app bundles', () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-supervisor-app-copy-'));
+    try {
+      const sourceApp = path.join(tempRoot, 'deploy.stage', 'Aglit AI.app');
+      const frameworkRoot = path.join(
+        sourceApp,
+        'Contents',
+        'Frameworks',
+        'Electron Framework.framework'
+      );
+      fs.mkdirSync(path.join(frameworkRoot, 'Versions', 'A', 'Resources'), { recursive: true });
+      fs.writeFileSync(path.join(frameworkRoot, 'Versions', 'A', 'Resources', 'icudtl.dat'), 'icu');
+      fs.symlinkSync('A', path.join(frameworkRoot, 'Versions', 'Current'));
+      fs.symlinkSync('Versions/Current/Resources', path.join(frameworkRoot, 'Resources'));
+
+      const supervisor = new RuntimeGenerationSupervisor({
+        autostartGeneration: false,
+        startTunnel: false,
+      }) as any;
+      supervisor.appPath = path.join(tempRoot, 'Aglit AI.app');
+
+      const prepared = supervisor.prepareGenerationAppPath(sourceApp, 'deploy-test', {
+        preserveCanonicalApp: true,
+      });
+      const copiedFrameworkRoot = path.join(
+        prepared.appPath,
+        'Contents',
+        'Frameworks',
+        'Electron Framework.framework'
+      );
+
+      expect(fs.readlinkSync(path.join(copiedFrameworkRoot, 'Resources'))).toBe(
+        'Versions/Current/Resources'
+      );
+      expect(fs.existsSync(path.join(copiedFrameworkRoot, 'Resources', 'icudtl.dat'))).toBe(true);
+    } finally {
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
   });
 });
 
@@ -106,6 +155,47 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     expect(
       await supervisor.selectGeneration(request('/devices/demo/workspaces/root/chats/chat-new'))
     ).toMatchObject({ id: 'next' });
+  });
+
+  it('refuses to promote a candidate before its public canary passes', async () => {
+    const supervisor = makeSupervisor();
+    supervisor.state = {
+      activeGenerationId: 'old',
+      updatedAt: Date.now(),
+      sessionPins: {},
+      generations: {
+        old: {
+          id: 'old',
+          appPath: '/Applications/Aglit AI.app',
+          mainPort: 49217,
+          remotePort: 49218,
+          status: 'ready',
+          startedAt: Date.now() - 60_000,
+        },
+        next: {
+          id: 'next',
+          appPath: '/Applications/.aglit-deploys/deploy-next.stage/Aglit AI.app',
+          mainPort: 49237,
+          remotePort: 49238,
+          status: 'ready',
+          startedAt: Date.now(),
+        },
+      },
+    };
+    supervisor.verifyCandidateGenerationRouting = jest.fn().mockResolvedValue(undefined);
+    supervisor.verifyPublicCandidateCanary = jest
+      .fn()
+      .mockRejectedValue(new Error('public canary failed'));
+    supervisor.promoteGeneration = jest.fn().mockResolvedValue(undefined);
+
+    await expect(supervisor.promoteGenerationWithRollback('next')).rejects.toThrow(
+      'public canary failed'
+    );
+
+    expect(supervisor.verifyCandidateGenerationRouting).toHaveBeenCalledWith('next', 120_000);
+    expect(supervisor.verifyPublicCandidateCanary).toHaveBeenCalledWith('next', 120_000);
+    expect(supervisor.promoteGeneration).not.toHaveBeenCalled();
+    expect(supervisor.state.activeGenerationId).toBe('old');
   });
 
   it('does not create routing pins from public or remote auth cookies and headers', async () => {
@@ -380,6 +470,50 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     expect(supervisor.state.sessionPins).toEqual({});
   });
 
+  it('does not reap a starting deploy candidate before health can pass', async () => {
+    const supervisor = makeSupervisor();
+    const candidateChild = { kill: jest.fn() };
+    supervisor.state = {
+      activeGenerationId: 'active',
+      updatedAt: Date.now(),
+      sessionPins: {},
+      generations: {
+        active: {
+          id: 'active',
+          appPath: '/Applications/Aglit AI.app',
+          mainPort: 49217,
+          remotePort: 49218,
+          status: 'ready',
+          startedAt: Date.now() - 60_000,
+          lastHealth: {
+            ok: true,
+            mainOk: true,
+            remoteOk: true,
+            checkedAt: Date.now(),
+          },
+        },
+        candidate: {
+          id: 'candidate',
+          appPath: '/Applications/.aglit-deploys/generations/candidate/Aglit AI.app',
+          mainPort: 49237,
+          remotePort: 49238,
+          status: 'starting',
+          startedAt: Date.now(),
+        },
+      },
+    };
+    supervisor.children.set('candidate', candidateChild);
+    supervisor.getDrainStatus = jest.fn();
+
+    await supervisor.reapDrainedGenerations();
+
+    expect(candidateChild.kill).not.toHaveBeenCalled();
+    expect(supervisor.getDrainStatus).not.toHaveBeenCalledWith(
+      supervisor.state.generations.candidate
+    );
+    expect(supervisor.state.generations.candidate.status).toBe('starting');
+  });
+
   it('restarts the active generation after an unexpected child exit', async () => {
     jest.useFakeTimers();
     try {
@@ -574,5 +708,32 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it('reports recover-active failure when no active generation is restored', async () => {
+    const supervisor = makeSupervisor();
+    supervisor.ensureActiveGeneration = jest.fn().mockResolvedValue(undefined);
+    supervisor.state = {
+      activeGenerationId: null,
+      updatedAt: Date.now(),
+      sessionPins: {},
+      generations: {},
+    };
+    const res = {
+      statusCode: 200,
+      setHeader: jest.fn(),
+      end: jest.fn(),
+    };
+
+    await supervisor.handleControlRequest(
+      { ...request('/__aglit/deploy/recover-active'), method: 'POST' },
+      res
+    );
+
+    expect(res.statusCode).toBe(503);
+    expect(JSON.parse(res.end.mock.calls[0][0])).toMatchObject({
+      success: false,
+      status: 'unavailable',
+    });
   });
 });

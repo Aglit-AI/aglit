@@ -1,5 +1,8 @@
+import type { ComponentProps } from 'react';
+import { flushSync } from 'react-dom';
+import { createRoot } from 'react-dom/client';
+
 import type { LiveStream } from '@aglit-ai/types';
-import { render } from '@testing-library/react';
 
 import { CollapsedStreamPreview } from './CollapsedStreamPreview';
 
@@ -30,6 +33,13 @@ jest.mock('./useTerminalStream', () => ({
     sendInput: jest.fn(),
     resize: jest.fn(),
   }),
+}));
+
+jest.mock('./terminalLiveStreamUtils', () => ({
+  getTerminalFrames: (frames: LiveStream['frames']) =>
+    (frames ?? []).filter(frame => frame?.type === 'terminal'),
+  hasVisibleTerminalText: (content: string) => content.trim().length > 0,
+  loadTerminalContent: () => Promise.resolve(mockTerminalStreamContent),
 }));
 
 jest.mock('../../shared/SecureMedia', () => ({
@@ -75,7 +85,10 @@ jest.mock('../shared/ToolPillIcon', () => ({
     ),
 }));
 
-const buildMeridianStream = (): LiveStream =>
+const buildMeridianStream = (
+  framePath = '/frames/meridian.png',
+  frameTimestamp = 100
+): LiveStream =>
   ({
     streamId: 'meridian-stream',
     appId: 'com.meridian.desktop',
@@ -84,17 +97,17 @@ const buildMeridianStream = (): LiveStream =>
     windowId: 'window-1',
     windowName: 'Meridian',
     status: 'running',
-    timestamp: 100,
+    timestamp: frameTimestamp,
     createdAt: 100,
-    updatedAt: 100,
+    updatedAt: frameTimestamp,
     sessionId: 'session-1',
     agentId: 'agent-1',
     annotations: [],
     frames: [
       {
         type: 'visual',
-        path: '/frames/meridian.png',
-        timestamp: 100,
+        path: framePath,
+        timestamp: frameTimestamp,
       },
     ],
   }) as LiveStream;
@@ -128,7 +141,60 @@ const buildTerminalStreamWithVisualFrame = (): LiveStream =>
     ],
   }) as LiveStream;
 
+type CollapsedStreamPreviewTestProps = ComponentProps<typeof CollapsedStreamPreview>;
+
+async function renderCollapsedStreamPreview(
+  props: Omit<CollapsedStreamPreviewTestProps, 'onExpand'> & {
+    onExpand?: CollapsedStreamPreviewTestProps['onExpand'];
+  }
+) {
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const renderWithProps = (nextProps: typeof props) => {
+    flushSync(() => {
+      root.render(<CollapsedStreamPreview onExpand={() => {}} {...nextProps} />);
+    });
+  };
+  renderWithProps(props);
+  return {
+    container,
+    getByTestId: (testId: string) => {
+      const element = container.querySelector(`[data-testid="${testId}"]`);
+      if (!element) {
+        throw new Error(`Unable to find element by test id: ${testId}`);
+      }
+      return element as HTMLElement;
+    },
+    queryByTestId: (testId: string) =>
+      container.querySelector(`[data-testid="${testId}"]`) as HTMLElement | null,
+    rerender: renderWithProps,
+    cleanup: () => {
+      flushSync(() => {
+        root.unmount();
+      });
+      container.remove();
+    },
+  };
+}
+
+async function flushEffects() {
+  await Promise.resolve();
+}
+
+async function waitForTextContent(element: HTMLElement, expected: string) {
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    if (element.textContent === expected) {
+      return;
+    }
+    await new Promise(resolve => setTimeout(resolve, 0));
+  }
+  expect(element.textContent).toBe(expected);
+}
+
 describe('CollapsedStreamPreview', () => {
+  const originalImage = global.Image;
+
   beforeEach(() => {
     mockTerminalStreamContent = '';
     mockLiveStreamState = {
@@ -140,14 +206,15 @@ describe('CollapsedStreamPreview', () => {
     };
   });
 
-  it('keeps the Meridian app icon size stable when the thumbnail is emphasized', () => {
-    const { container, rerender } = render(
-      <CollapsedStreamPreview
-        sessionId="session-1"
-        streamId="meridian-stream"
-        onExpand={() => {}}
-      />
-    );
+  afterEach(() => {
+    global.Image = originalImage;
+  });
+
+  it('keeps the Meridian app icon size stable when the thumbnail is emphasized', async () => {
+    const { container, rerender, cleanup } = await renderCollapsedStreamPreview({
+      sessionId: 'session-1',
+      streamId: 'meridian-stream',
+    });
 
     const normalIcon = getMeridianIcon(container);
     const normalIconBox = normalIcon.closest('span');
@@ -157,14 +224,11 @@ describe('CollapsedStreamPreview', () => {
     expect(normalIconBox?.style.width).toBe('14px');
     expect(normalIconBox?.style.height).toBe('14px');
 
-    rerender(
-      <CollapsedStreamPreview
-        sessionId="session-1"
-        streamId="meridian-stream"
-        emphasized
-        onExpand={() => {}}
-      />
-    );
+    await rerender({
+      sessionId: 'session-1',
+      streamId: 'meridian-stream',
+      emphasized: true,
+    });
 
     const emphasizedIcon = getMeridianIcon(container);
     const emphasizedIconBox = emphasizedIcon.closest('span');
@@ -173,9 +237,10 @@ describe('CollapsedStreamPreview', () => {
     expect(emphasizedIcon.className).toContain('w-full');
     expect(emphasizedIconBox?.style.width).toBe('14px');
     expect(emphasizedIconBox?.style.height).toBe('14px');
+    await cleanup();
   });
 
-  it('uses the PTY renderer for terminal previews even when a visual frame exists', () => {
+  it('uses the PTY renderer for terminal previews even when a visual frame exists', async () => {
     mockTerminalStreamContent = 'live pty output';
     mockLiveStreamState = {
       streams: {
@@ -185,19 +250,127 @@ describe('CollapsedStreamPreview', () => {
       },
     };
 
-    const { queryByTestId, getByTestId } = render(
-      <CollapsedStreamPreview
-        sessionId="session-1"
-        streamId="terminal-stream"
-        onExpand={() => {}}
-      />
-    );
+    const { queryByTestId, getByTestId, cleanup } = await renderCollapsedStreamPreview({
+      sessionId: 'session-1',
+      streamId: 'terminal-stream',
+    });
 
     expect(queryByTestId('collapsed-preview-frame')).toBeNull();
-    expect(getByTestId('collapsed-terminal-pty').textContent).toBe('live pty output');
+    await flushEffects();
+    const terminalPreview = getByTestId('collapsed-terminal-pty');
+    await waitForTextContent(terminalPreview, 'live pty output');
     expect(getByTestId('collapsed-terminal-pty').getAttribute('data-auto-focus-terminal')).toBe(
       'false'
     );
+    const frame = getByTestId('collapsed-terminal-pty').closest('.stream-preview-frame');
+    expect(frame).toBeInstanceOf(HTMLDivElement);
+    expect((frame as HTMLDivElement).style.width).toBe('193px');
+    expect((frame as HTMLDivElement).style.height).toBe('111px');
+    expect((frame as HTMLDivElement).getAttribute('style')).not.toContain('aspect-ratio');
+    await cleanup();
+  });
+
+  it('keeps showing the last loaded visual thumbnail until the next frame loads', async () => {
+    const createdImages: Array<{
+      src: string;
+      onload: (() => void) | null;
+      onerror: (() => void) | null;
+    }> = [];
+    global.Image = class {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      private _src = '';
+
+      set src(value: string) {
+        this._src = value;
+        createdImages.push(this);
+      }
+
+      get src() {
+        return this._src;
+      }
+    } as unknown as typeof Image;
+
+    const { getByTestId, rerender, cleanup } = await renderCollapsedStreamPreview({
+      sessionId: 'session-1',
+      streamId: 'meridian-stream',
+    });
+
+    flushSync(() => {
+      createdImages[0]?.onload?.();
+    });
+    expect(getByTestId('collapsed-preview-frame').getAttribute('src')).toBe('/frames/meridian.png');
+
+    mockLiveStreamState = {
+      streams: {
+        'session-1': {
+          'meridian-stream': buildMeridianStream('/frames/meridian-next.png', 200),
+        },
+      },
+    };
+    await rerender({
+      sessionId: 'session-1',
+      streamId: 'meridian-stream',
+    });
+
+    expect(getByTestId('collapsed-preview-frame').getAttribute('src')).toBe('/frames/meridian.png');
+
+    flushSync(() => {
+      createdImages[1]?.onload?.();
+    });
+    expect(getByTestId('collapsed-preview-frame').getAttribute('src')).toBe(
+      '/frames/meridian-next.png'
+    );
+    await cleanup();
+  });
+
+  it('renders a fallback preview when the latest visual thumbnail fails to load', async () => {
+    const createdImages: Array<{
+      src: string;
+      onload: (() => void) | null;
+      onerror: (() => void) | null;
+    }> = [];
+    global.Image = class {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      private _src = '';
+
+      set src(value: string) {
+        this._src = value;
+        createdImages.push(this);
+      }
+
+      get src() {
+        return this._src;
+      }
+    } as unknown as typeof Image;
+
+    mockLiveStreamState = {
+      streams: {
+        'session-fallback': {
+          'fallback-stream': {
+            ...buildMeridianStream('/frames/fallback-source.png', 300),
+            streamId: 'fallback-stream',
+            sessionId: 'session-fallback',
+          } as LiveStream,
+        },
+      },
+    };
+
+    const { getByTestId, queryByTestId, cleanup } = await renderCollapsedStreamPreview({
+      sessionId: 'session-fallback',
+      streamId: 'fallback-stream',
+    });
+
+    expect(getByTestId('collapsed-preview-frame').getAttribute('src')).toBe(
+      '/frames/fallback-source.png'
+    );
+    flushSync(() => {
+      createdImages[0]?.onerror?.();
+    });
+    expect(queryByTestId('collapsed-preview-frame')).toBeNull();
+    expect(getByTestId('collapsed-preview-fallback').textContent).toContain('Meridian');
+    await cleanup();
   });
 });
 

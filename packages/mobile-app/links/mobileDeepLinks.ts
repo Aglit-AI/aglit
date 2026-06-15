@@ -101,6 +101,25 @@ export function parseDeepLink(url: string): DeepLinkTarget {
       };
     }
 
+    if (host === 'devices' && pathParts.length >= 4) {
+      const [deviceIdFromPath, workspacesSegment, workspaceIdFromPath, chatsSegment] = pathParts;
+      if (
+        typeof deviceIdFromPath === 'string' &&
+        deviceIdFromPath.trim().length > 0 &&
+        workspacesSegment === 'workspaces' &&
+        typeof workspaceIdFromPath === 'string' &&
+        workspaceIdFromPath.trim().length > 0 &&
+        chatsSegment === 'chats'
+      ) {
+        return {
+          type: 'start',
+          deviceId: deviceIdFromPath.trim(),
+          mode: mode ?? DEFAULT_TEXT_CHAT_MODE,
+          workspaceId: workspaceIdFromPath.trim(),
+        };
+      }
+    }
+
     if (host !== 'session' || pathParts.length < 2) {
       if (host === 'remote' && pathParts.length >= 2) {
         const surface = pathParts[0];

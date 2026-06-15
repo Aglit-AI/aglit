@@ -80,6 +80,9 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   APNS_KEY_ID?: string;
   APNS_TEAM_ID?: string;
   APNS_USE_SANDBOX?: string;
+  WEB_PUSH_VAPID_PUBLIC_KEY?: string;
+  WEB_PUSH_VAPID_PRIVATE_KEY?: string;
+  WEB_PUSH_VAPID_SUBJECT?: string;
 }
 
 // Create main Hono app
@@ -158,8 +161,7 @@ const isLocalViteAssetPath = (pathname: string): boolean =>
   DEV_REMOTE_SURFACE_ROOT_ASSET_PATHS.has(pathname);
 
 const isDevRemoteSurfaceApiPath = (pathname: string): boolean =>
-  pathname.startsWith('/remote-access/api/') ||
-  pathname.startsWith('/workspaces/');
+  pathname.startsWith('/remote-access/api/') || pathname.startsWith('/workspaces/');
 
 const buildDevRemoteSurfaceProxyUrl = (url: URL, env: Env): URL | null => {
   if (isLocalViteAssetPath(url.pathname)) {

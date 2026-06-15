@@ -437,7 +437,7 @@ export class EvaluationRunnerService {
 
           if (frame?.path) {
             // Convert to session-assets URL format
-            proofAssetUrl = `/session-assets/${agentId}/${sessionId}/${path.basename(frame.path)}`;
+            proofAssetUrl = `/session-assets/sessions/${sessionId}/${path.basename(frame.path)}`;
           }
         } catch (error) {
           console.warn(`[EvaluationRunner] Failed to get proof frame: ${error}`);

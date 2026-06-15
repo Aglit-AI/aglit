@@ -217,19 +217,14 @@ const normalizeAssetPathForRequest = (
     return value;
   }
 
-  // Re-scope session-assets URLs to the requested agent so remote-access
-  // middleware does not reject cross-agent asset paths.
-  const scopedMatch = value.match(/^\/session-assets\/([^/]+)\/([^/]+)\/(.+)$/);
+  const scopedMatch = value.match(/^\/session-assets\/sessions\/([^/]+)\/(.+)$/);
   if (scopedMatch) {
-    const [, sourceAgentId, rawSessionId, remainder] = scopedMatch;
+    const [, rawSessionId] = scopedMatch;
     let decodedSessionId = rawSessionId;
     try {
       decodedSessionId = decodeURIComponent(rawSessionId);
     } catch {
       decodedSessionId = rawSessionId;
-    }
-    if (decodedSessionId === sessionId && sourceAgentId !== requestedAgentId) {
-      return `/session-assets/${encodeURIComponent(requestedAgentId)}/${rawSessionId}/${remainder}`;
     }
     return value;
   }
@@ -237,7 +232,7 @@ const normalizeAssetPathForRequest = (
   // Absolute host paths cannot be fetched by the browser directly; route through
   // session-assets host-file proxy for safe access.
   if (path.isAbsolute(value) && !value.startsWith('/session-assets/')) {
-    return `/session-assets/${encodeURIComponent(requestedAgentId)}/${encodeURIComponent(sessionId)}/host-file?path=${encodeURIComponent(value)}`;
+    return `/session-assets/sessions/${encodeURIComponent(sessionId)}/host-file?path=${encodeURIComponent(value)}`;
   }
 
   return value;
@@ -573,12 +568,19 @@ export function createSessionLiveStreamRouter(
     res: Response,
     specificStreamId?: string
   ): Promise<void> => {
-    const { agentId, sessionId } = req.params;
-    if (!agentId || !sessionId) {
+    const { sessionId } = req.params;
+    const agentId =
+      typeof req.query.agentId === 'string' && req.query.agentId.trim().length > 0
+        ? req.query.agentId.trim()
+        : typeof (req as Request & { agentId?: unknown }).agentId === 'string' &&
+            (req as Request & { agentId?: string }).agentId!.trim().length > 0
+          ? (req as Request & { agentId?: string }).agentId!.trim()
+          : 'root-agent';
+    if (!sessionId) {
       res.status(400).json({
         success: false,
         error: 'missing_parameters',
-        message: 'agentId and sessionId are required',
+        message: 'sessionId is required',
       });
       return;
     }
@@ -650,13 +652,13 @@ export function createSessionLiveStreamRouter(
   };
 
   baseRouter.registerRoute({
-    path: '/:agentId/:sessionId',
+    path: '/sessions/:sessionId',
     method: 'GET',
     handler: (req: Request, res: Response) => handleFetchEvents(req, res),
   });
 
   baseRouter.registerRoute({
-    path: '/:agentId/:sessionId/streams/:streamId',
+    path: '/sessions/:sessionId/streams/:streamId',
     method: 'GET',
     handler: (req: Request, res: Response) => {
       const streamId = typeof req.params?.streamId === 'string' ? req.params.streamId : undefined;
@@ -666,15 +668,22 @@ export function createSessionLiveStreamRouter(
 
   // Get streams by app ID (browser, terminal, desktop, app)
   baseRouter.registerRoute({
-    path: '/:agentId/:sessionId/apps/:appId',
+    path: '/sessions/:sessionId/apps/:appId',
     method: 'GET',
     handler: async (req: Request, res: Response) => {
-      const { agentId, sessionId, appId } = req.params;
-      if (!agentId || !sessionId || !appId) {
+      const { sessionId, appId } = req.params;
+      const agentId =
+        typeof req.query.agentId === 'string' && req.query.agentId.trim().length > 0
+          ? req.query.agentId.trim()
+          : typeof (req as Request & { agentId?: unknown }).agentId === 'string' &&
+              (req as Request & { agentId?: string }).agentId!.trim().length > 0
+            ? (req as Request & { agentId?: string }).agentId!.trim()
+            : 'root-agent';
+      if (!sessionId || !appId) {
         res.status(400).json({
           success: false,
           error: 'missing_parameters',
-          message: 'agentId, sessionId, and appId are required',
+          message: 'sessionId and appId are required',
         });
         return;
       }
@@ -719,24 +728,37 @@ export function createSessionLiveStreamRouter(
 
   if (terminalService) {
     baseRouter.registerRoute({
-      path: '/:agentId/:sessionId/terminals/:windowId/history',
+      path: '/sessions/:sessionId/terminals/:windowId/history',
       method: 'GET',
       handler: async (req: Request, res: Response) => {
-        const { agentId, sessionId, windowId } = req.params;
-        if (!agentId || !sessionId || !windowId) {
+        const { sessionId, windowId } = req.params;
+        const agentId =
+          typeof req.query.agentId === 'string' && req.query.agentId.trim().length > 0
+            ? req.query.agentId.trim()
+            : typeof (req as Request & { agentId?: unknown }).agentId === 'string' &&
+                (req as Request & { agentId?: string }).agentId!.trim().length > 0
+              ? (req as Request & { agentId?: string }).agentId!.trim()
+              : 'root-agent';
+        if (!sessionId || !windowId) {
           res.status(400).json({
             success: false,
             error: 'missing_parameters',
-            message: 'agentId, sessionId, and windowId are required',
+            message: 'sessionId and windowId are required',
           });
           return;
         }
 
         try {
+          const tailBytes = parsePositiveInt(req.query.tailBytes, 2_000_000) ?? undefined;
+          const maxLines = parsePositiveInt(req.query.maxLines, 20_000) ?? undefined;
           const record = await terminalService.getTerminalHistoryRecord(
             windowId,
             sessionId,
-            agentId
+            agentId,
+            {
+              tailBytes,
+              maxLines,
+            }
           );
           res.json({ success: true, data: record });
         } catch (error) {

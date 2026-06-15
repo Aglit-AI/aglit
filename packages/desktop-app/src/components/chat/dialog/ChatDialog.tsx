@@ -544,6 +544,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     wakeWords: wakeWordsProp,
     onModeChange,
     initialActiveStreamId = null,
+    publicStreamSessionId = null,
     suppressPublicStreamPane = false,
     voiceInputModeOverride,
     allowAppCapture,
@@ -3286,14 +3287,23 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
 
   const voiceServiceActiveSessionId = useVoiceServiceStore(state => state.activeSessionId);
+  const shouldDecoupleScopedChatStreamSession =
+    isRemoteScopedPublicLayout && isRemoteScopedWorkspaceChatSurface;
   const sessionIdForStreams = useMemo(() => {
-    const normalizedSessionId = normalizeChatSessionId(sessionId);
-    if (normalizedSessionId) {
-      return normalizedSessionId;
+    const normalizedPublicStreamSessionId = normalizeChatSessionId(publicStreamSessionId);
+    if (normalizedPublicStreamSessionId) {
+      return normalizedPublicStreamSessionId;
     }
     const normalizedVoiceActive = normalizeChatSessionId(voiceServiceActiveSessionId);
     if (normalizedVoiceActive) {
       return normalizedVoiceActive;
+    }
+    if (shouldDecoupleScopedChatStreamSession) {
+      return null;
+    }
+    const normalizedSessionId = normalizeChatSessionId(sessionId);
+    if (normalizedSessionId) {
+      return normalizedSessionId;
     }
     const normalizedCurrent = normalizeChatSessionId(currentSession?.id);
     if (normalizedCurrent) {
@@ -3305,7 +3315,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     currentSession?.id,
     initialSession?.id,
     normalizeChatSessionId,
+    publicStreamSessionId,
     sessionId,
+    shouldDecoupleScopedChatStreamSession,
     voiceServiceActiveSessionId,
   ]);
 
@@ -5156,7 +5168,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     handleOpenTerminal,
   } = useLiveStreamUI({
     initialActiveStreamId,
-    sessionId: sessionIdForStreams ?? sessionForTimeline.id ?? null,
+    sessionId: sessionIdForStreams,
     agentId: layoutAgentId,
     workspaceId,
     isOpen,
@@ -5165,8 +5177,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     visualStreams,
     desktopStream,
     preferredTransitionDesktopStream,
-    sessionIdForStreams,
-    timelineSessionId: sessionForTimeline.id,
     getStreamFromStore,
     isPublicLayout: enableInlineRemoteStreamLayout,
     enablePublicDesktopAutostart: enablePublicDesktopAutostart && !preferTerminalStreamOpen,
@@ -5176,7 +5186,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     lockVisibleStreamSelection: Boolean(shouldShowApprovalDialog && effectivePendingApproval),
     windowed,
     allowSessionActions,
-    fallbackSessionId: sessionId ?? null,
     ensureSessionForVoice,
     showInfo,
     forceHydrateLiveStreams,

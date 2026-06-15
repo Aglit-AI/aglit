@@ -1,5 +1,6 @@
 param(
   [string]$HostUser = 'aglit',
+  [string]$WifiProfileName = 'Aglit Labs Device Farm',
   [string]$AuthorizedPublicKey = '',
   [string]$AuthorizedPublicKeyBase64 = ''
 )
@@ -118,6 +119,8 @@ if ($sshd.Status -ne 'Running') {
 
 try {
   Set-Service -Name Tailscale -StartupType Automatic -ErrorAction SilentlyContinue
+  Invoke-Native sc.exe failure Tailscale 'reset=' '60' 'actions=' 'restart/1000/restart/5000/restart/15000'
+  Invoke-Native sc.exe failureflag Tailscale 1
   $tailscale = Get-Service -Name Tailscale -ErrorAction SilentlyContinue
   if ($tailscale -and $tailscale.Status -ne 'Running') {
     Start-Service -Name Tailscale -ErrorAction SilentlyContinue
@@ -127,6 +130,8 @@ try {
 try {
   powercfg /change standby-timeout-ac 0 | Out-Null
   powercfg /change standby-timeout-dc 0 | Out-Null
+  powercfg /change monitor-timeout-ac 0 | Out-Null
+  powercfg /change monitor-timeout-dc 0 | Out-Null
   powercfg /change hibernate-timeout-ac 0 | Out-Null
   powercfg /change hibernate-timeout-dc 0 | Out-Null
   powercfg /hibernate off | Out-Null
@@ -134,11 +139,65 @@ try {
   Write-Warning "Unable to apply host keep-awake power settings: $($_.Exception.Message)"
 }
 
+try {
+  powercfg /setacvalueindex SCHEME_CURRENT SUB_NONE CONSOLELOCK 0 | Out-Null
+  powercfg /setdcvalueindex SCHEME_CURRENT SUB_NONE CONSOLELOCK 0 | Out-Null
+  powercfg /setactive SCHEME_CURRENT | Out-Null
+} catch {}
+
+try {
+  $wifiProfiles = @(netsh wlan show profiles 2>$null)
+  if ($wifiProfiles -join "`n" -match [regex]::Escape($WifiProfileName)) {
+    netsh wlan set profileparameter name="$WifiProfileName" connectionmode=auto | Out-Null
+  }
+} catch {
+  Write-Warning "Unable to verify or update Wi-Fi auto-reconnect profile: $($_.Exception.Message)"
+}
+
+$aglitProgramData = Join-Path $env:ProgramData 'Aglit'
+$keepAwakeScript = Join-Path $aglitProgramData 'keep-awake.ps1'
+$keepAwakeTask = $null
+try {
+  Ensure-Directory -Path $aglitProgramData
+  @'
+$ErrorActionPreference = 'SilentlyContinue'
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+
+public static class AglitKeepAwake {
+  [DllImport("kernel32.dll", SetLastError = true)]
+  public static extern uint SetThreadExecutionState(uint esFlags);
+}
+"@
+
+$ES_CONTINUOUS = [uint32]2147483648
+$ES_SYSTEM_REQUIRED = [uint32]1
+$ES_DISPLAY_REQUIRED = [uint32]2
+
+while ($true) {
+  [AglitKeepAwake]::SetThreadExecutionState($ES_CONTINUOUS -bor $ES_SYSTEM_REQUIRED -bor $ES_DISPLAY_REQUIRED) | Out-Null
+  Start-Sleep -Seconds 55
+}
+'@ | Set-Content -LiteralPath $keepAwakeScript -Encoding UTF8
+
+  $taskAction = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$keepAwakeScript`""
+  $taskTrigger = New-ScheduledTaskTrigger -AtStartup
+  $taskSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)
+  Register-ScheduledTask -TaskName 'Aglit Keep Awake' -Action $taskAction -Trigger $taskTrigger -Settings $taskSettings -User 'SYSTEM' -RunLevel Highest -Force | Out-Null
+  Start-ScheduledTask -TaskName 'Aglit Keep Awake' -ErrorAction SilentlyContinue
+  $keepAwakeTask = Get-ScheduledTask -TaskName 'Aglit Keep Awake' -ErrorAction SilentlyContinue
+} catch {
+  Write-Warning "Unable to install keep-awake scheduled task: $($_.Exception.Message)"
+}
+
 [ordered]@{
   host = $env:COMPUTERNAME
   hostUser = $HostUser
   sshdStatus = (Get-Service -Name sshd).Status.ToString()
   tailscaleStatus = (Get-Service -Name Tailscale -ErrorAction SilentlyContinue).Status.ToString()
+  wifiProfileName = $WifiProfileName
+  keepAwakeTaskState = if ($keepAwakeTask) { $keepAwakeTask.State.ToString() } else { 'missing' }
   userAuthorizedKeysExists = Test-Path -LiteralPath $userAuthorizedKeys
   adminAuthorizedKeysExists = Test-Path -LiteralPath $adminAuthorizedKeys
   keyAddedToUserAuthorizedKeys = $keyAddedToUser

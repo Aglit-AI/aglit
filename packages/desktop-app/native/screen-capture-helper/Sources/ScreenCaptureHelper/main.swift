@@ -93,6 +93,7 @@ struct InputCommand: Decodable {
     let toY: Double?
     let deltaX: Double?
     let deltaY: Double?
+    let gestureType: String?
     let clickType: String?
     let text: String?
     let key: String?
@@ -499,6 +500,8 @@ private func keyCodeFor(_ rawKey: String) -> CGKeyCode? {
         "up": 126, "arrowup": 126, "down": 125, "arrowdown": 125,
         "left": 123, "arrowleft": 123, "right": 124, "arrowright": 124,
         "space": 49, " ": 49,
+        "f1": 122, "f2": 120, "f3": 99, "f4": 118, "f5": 96, "f6": 97,
+        "f7": 98, "f8": 100, "f9": 101, "f10": 109, "f11": 103, "f12": 111,
         "command": 55, "cmd": 55, "shift": 56, "option": 58, "alt": 58,
         "control": 59, "ctrl": 59, "right_shift": 60, "right_option": 61,
         "right_alt": 61, "right_control": 62
@@ -519,6 +522,23 @@ private func flagsFor(_ modifiers: InputModifiers?) -> CGEventFlags {
     if modifiers?.option == true { raw |= CGEventFlags.maskAlternate.rawValue }
     if modifiers?.command == true { raw |= CGEventFlags.maskCommand.rawValue }
     return CGEventFlags(rawValue: raw)
+}
+
+private func modifierKeyCodes(_ modifiers: InputModifiers?) -> [CGKeyCode] {
+    var codes: [CGKeyCode] = []
+    if modifiers?.command == true { codes.append(55) }
+    if modifiers?.option == true { codes.append(58) }
+    if modifiers?.control == true { codes.append(59) }
+    if modifiers?.shift == true { codes.append(56) }
+    return codes
+}
+
+private func postModifierKey(_ code: CGKeyCode, keyDown: Bool, flags: CGEventFlags, pid: Int32? = nil) throws {
+    guard let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: keyDown) else {
+        throw HelperError.inputFailed("Failed to create modifier key event")
+    }
+    event.flags = flags
+    postKeyboardEvent(event, pid: pid)
 }
 
 private func postKey(_ key: String, keyDown: Bool, modifiers: InputModifiers?, pid: Int32? = nil) throws {
@@ -565,9 +585,31 @@ private func pressKey(_ key: String, modifiers: InputModifiers?, pid: Int32? = n
         typeText(key, pid: pid)
         return
     }
-    try postKey(key, keyDown: true, modifiers: modifiers, pid: pid)
-    usleep(useconds_t(max(0, holdMs ?? 18) * 1000))
-    try postKey(key, keyDown: false, modifiers: modifiers, pid: pid)
+    let modifierCodes = modifierKeyCodes(modifiers)
+    if modifierCodes.isEmpty {
+        try postKey(key, keyDown: true, modifiers: modifiers, pid: pid)
+        usleep(useconds_t(max(0, holdMs ?? 18) * 1000))
+        try postKey(key, keyDown: false, modifiers: modifiers, pid: pid)
+        return
+    }
+
+    let modifierFlags = flagsFor(modifiers)
+    for code in modifierCodes {
+        try postModifierKey(code, keyDown: true, flags: modifierFlags, pid: pid)
+    }
+    do {
+        try postKey(key, keyDown: true, modifiers: modifiers, pid: pid)
+        usleep(useconds_t(max(0, holdMs ?? 18) * 1000))
+        try postKey(key, keyDown: false, modifiers: modifiers, pid: pid)
+    } catch {
+        for code in modifierCodes.reversed() {
+            try? postModifierKey(code, keyDown: false, flags: [], pid: pid)
+        }
+        throw error
+    }
+    for code in modifierCodes.reversed() {
+        try postModifierKey(code, keyDown: false, flags: [], pid: pid)
+    }
 }
 
 private func selectAllFocusedText(pid: Int32?) -> Bool {
@@ -633,6 +675,41 @@ private func scrollInput(_ command: InputCommand) throws {
     postMouseEvent(event, pid: command.pid)
 }
 
+private func touchpadExpandInput(_ command: InputCommand) throws {
+    let source = try inputEventSource()
+    let point = try requiredInputPoint(command.x, command.y)
+    try moveMouse(point, source)
+    let timestamp = ProcessInfo.processInfo.systemUptime
+    guard let smartEvent = NSEvent.otherEvent(
+        with: .smartMagnify,
+        location: point,
+        modifierFlags: [],
+        timestamp: timestamp,
+        windowNumber: 0,
+        context: nil,
+        subtype: 0,
+        data1: 0,
+        data2: 0
+    ) else {
+        throw HelperError.inputFailed("Failed to create smart magnify event")
+    }
+    guard let event = smartEvent.cgEvent else {
+        throw HelperError.inputFailed("Failed to convert smart magnify event")
+    }
+    event.post(tap: .cghidEventTap)
+}
+
+private func gestureInput(_ command: InputCommand) throws {
+    switch (command.gestureType ?? "").lowercased() {
+    case "touchpad_expand":
+        try touchpadExpandInput(command)
+    case "show_desktop":
+        try pressKey("f11", modifiers: nil)
+    default:
+        throw HelperError.inputFailed("Unsupported gesture: \(command.gestureType ?? "")")
+    }
+}
+
 private func dispatchInput(_ command: InputCommand) throws {
     try ensureInputTrusted()
     switch command.action {
@@ -650,6 +727,8 @@ private func dispatchInput(_ command: InputCommand) throws {
         try dragMouse(from: requiredInputPoint(command.fromX, command.fromY), to: requiredInputPoint(command.toX, command.toY), pid: command.pid)
     case "scroll":
         try scrollInput(command)
+    case "gesture":
+        try gestureInput(command)
     case "type":
         typeText(command.text ?? "", pid: command.pid)
     case "key":

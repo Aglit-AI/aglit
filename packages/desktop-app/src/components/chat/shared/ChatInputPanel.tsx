@@ -410,15 +410,15 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   }, [sessionId]);
   const isInlineLayout = layout === 'inline';
   const textareaBaseClasses =
-    'chat-input-textarea-theme flex-1 rounded-xl border text-sm leading-5 resize-none transition-colors pointer-events-auto focus:outline-none';
+    'chat-input-textarea-theme min-w-0 flex-1 rounded-xl border text-sm leading-5 resize-none transition-colors pointer-events-auto focus:outline-none';
   const hasContent = followUpMessage.trim().length > 0;
   const textareaSizeClasses = hasContent
     ? isInlineLayout
       ? 'min-h-[2.5rem] max-h-[7rem] px-3 py-2 overflow-y-auto'
       : 'min-h-9 max-h-[6rem] px-3 py-2 overflow-y-auto'
     : isInlineLayout
-      ? 'h-10 px-3 py-2 overflow-hidden'
-      : 'h-9 px-3 py-2 overflow-hidden';
+      ? 'min-h-10 px-3 py-2 overflow-y-auto'
+      : 'min-h-9 px-3 py-2 overflow-y-auto';
   const hasAttachment = Boolean(pendingAttachment);
   const shouldShowSpeakAction = !hasContent && !hasAttachment && !onAbort;
   const primaryActionDisabled = shouldShowSpeakAction ? false : followUpDisabled;

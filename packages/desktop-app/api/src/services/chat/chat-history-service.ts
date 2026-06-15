@@ -44,9 +44,11 @@ import {
 import {
   appendSessionTimelineEntry,
   ensureSessionTimeline,
+  getSessionTimelineRoleCounts,
   getSessionTimelineLastModified,
   hasSessionTimelineEntries,
   readAllSessionTimelineEntries,
+  readRecentSessionTimelineEntries,
 } from './session-timeline-log';
 import { readSessionAgentIdFromPath, resolveSessionPath } from './session-path-resolver';
 import { isSessionActive, wasSessionFinalized } from './chat-orchestrator-service';
@@ -59,6 +61,10 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
 const MAX_FINALIZE_FOLLOW_UPS = 6;
 const RECENT_PREVIEW_TEXT_LIMIT = 200;
 const TOOL_USE_PREVIEW_SCAN_LIMIT = 40;
+const LIVE_STREAM_SNAPSHOT_FRAME_LIMIT = 12;
+const SESSION_DETAIL_TOOL_STATE_SCAN_LIMIT = 200;
+const TOOL_RESULT_PROJECTION_TEXT_LIMIT = 20_000;
+const SPAWNED_SUBSESSION_TOOL_SCAN_LIMIT = 80;
 const PREVIEW_IMAGE_EXTENSION_REGEX = /\.(png|jpe?g|webp|gif|bmp|avif|svg)$/i;
 const PREVIEW_NON_IMAGE_HINTS = [
   '/terminal-assets/',
@@ -301,7 +307,7 @@ const buildSessionHostFileUri = (sessionPath: string, absolutePath: string): str
   if (!sessionIdentity) {
     return undefined;
   }
-  return `/session-assets/${encodeURIComponent(sessionIdentity.agentId)}/${encodeURIComponent(
+  return `/session-assets/sessions/${encodeURIComponent(
     sessionIdentity.sessionId
   )}/host-file?path=${encodeURIComponent(absolutePath)}`;
 };
@@ -962,10 +968,10 @@ export class ChatHistoryService {
         continue;
       }
       visitedSessionPaths.add(metadata.sessionPath);
-      for (const entry of this.readSessionTimelineEntries(metadata.sessionPath)) {
-        if (entry.role !== 'tool') {
-          continue;
-        }
+      for (const entry of readRecentSessionTimelineEntries(metadata.sessionPath, {
+        limit: SPAWNED_SUBSESSION_TOOL_SCAN_LIMIT,
+        predicate: candidate => candidate.role === 'tool',
+      })) {
         const toolName = pickNonEmptyString(entry.tool_name, entry.toolName);
         if (toolName !== 'p1_chat') {
           continue;
@@ -2212,10 +2218,30 @@ export class ChatHistoryService {
     let allToolExecutions: ToolExecutionRecord[] = [];
     let msgTime = 0;
     let toolTime = 0;
+    const timelineRoleCounts = getSessionTimelineRoleCounts(sessionPath);
+    const messageCountEstimate =
+      timelineRoleCounts.user + timelineRoleCounts.assistant + timelineRoleCounts.system;
+    const toolExecutionCountEstimate = timelineRoleCounts.tool;
+    const messageWindowLimit =
+      hasPagedRequest && options.includeMessages && options.messageLimit !== undefined
+        ? toNonNegativeInt(options.messageOffset, 0) + Math.max(0, options.messageLimit) + 1
+        : undefined;
+    const toolExecutionWindowLimit =
+      hasPagedRequest &&
+      (options.includeToolExecutions || hasToolUseData) &&
+      options.toolExecutionLimit !== undefined
+        ? toNonNegativeInt(options.toolExecutionOffset, 0) +
+          Math.max(0, options.toolExecutionLimit) +
+          1
+        : hasPagedRequest && !options.includeToolExecutions && hasToolUseData
+          ? SESSION_DETAIL_TOOL_STATE_SCAN_LIMIT
+          : undefined;
 
     if (shouldLoadMessages) {
       const t2 = Date.now();
-      allMessages = await this.loadConversationMessages(sessionPath, []);
+      allMessages = await this.loadConversationMessages(sessionPath, [], {
+        readLimit: messageWindowLimit,
+      });
       msgTime = Date.now() - t2;
     }
 
@@ -2223,6 +2249,7 @@ export class ChatHistoryService {
       const t3 = Date.now();
       allToolExecutions = await this.loadToolExecutions(sessionPath, {
         includeFullToolData: options.includeToolExecutions && options.includeFullToolData,
+        readLimit: toolExecutionWindowLimit,
       });
       toolTime = Date.now() - t3;
     }
@@ -2566,7 +2593,10 @@ export class ChatHistoryService {
       await this.attachSubtasksToMessages(agentId, sessionId, allMessages, allToolExecutions);
     }
 
-    const totalToolExecutions = allToolExecutions.length;
+    const totalToolExecutions =
+      toolExecutionWindowLimit !== undefined
+        ? Math.max(toolExecutionCountEstimate, allToolExecutions.length)
+        : allToolExecutions.length;
     const pagedToolExecutions = paginateFromNewest(allToolExecutions, {
       limit: options.toolExecutionLimit,
       offset: options.toolExecutionOffset,
@@ -2576,7 +2606,10 @@ export class ChatHistoryService {
       : [];
 
     // Use messages based on options
-    const totalMessages = allMessages.length;
+    const totalMessages =
+      messageWindowLimit !== undefined
+        ? Math.max(messageCountEstimate, allMessages.length)
+        : allMessages.length;
     const pagedMessages = paginateFromNewest(allMessages, {
       limit: options.messageLimit,
       offset: options.messageOffset,
@@ -2818,13 +2851,22 @@ ${toolsList}
     }
 
     return toolExecutions.map(record => {
-      if (!('fullToolData' in record)) {
-        return record;
-      }
-
       const { fullToolData: _ignored, ...rest } = record as ToolExecutionRecord & {
         fullToolData?: unknown;
       };
+      if (
+        typeof rest.result === 'string' &&
+        rest.result.length > TOOL_RESULT_PROJECTION_TEXT_LIMIT
+      ) {
+        rest.result =
+          `${rest.result.slice(0, TOOL_RESULT_PROJECTION_TEXT_LIMIT)}` +
+          `\n\n[Output truncated for fast chat loading. Open the tool details or terminal history for the full output.]`;
+        rest.metadata = {
+          ...((rest.metadata as Record<string, unknown> | undefined) ?? {}),
+          resultTruncated: true,
+          originalResultLength: record.result.length,
+        } as ToolExecutionRecord['metadata'];
+      }
       return rest as ToolExecutionRecord;
     });
   }
@@ -2845,7 +2887,7 @@ ${toolsList}
 
   private async loadToolExecutions(
     sessionPath: string,
-    options: { includeFullToolData: boolean }
+    options: { includeFullToolData: boolean; readLimit?: number }
   ): Promise<ToolExecutionRecord[]> {
     const executions: ToolExecutionRecord[] = [];
     const isBlankResult = (value: unknown): boolean => {
@@ -2891,7 +2933,13 @@ ${toolsList}
       }
     };
 
-    const timelineEntries = this.readSessionTimelineEntries(sessionPath);
+    const timelineEntries =
+      options.readLimit !== undefined
+        ? readRecentSessionTimelineEntries(sessionPath, {
+            limit: options.readLimit,
+            predicate: entry => entry.role === 'tool' && !this.isConversationEntryHidden(entry),
+          })
+        : this.readSessionTimelineEntries(sessionPath);
     if (timelineEntries.length === 0) {
       return executions;
     }
@@ -3138,7 +3186,7 @@ ${toolsList}
         ) {
           continue;
         }
-        const liveStream = entry as LiveStream;
+        const liveStream = this.limitLiveStreamSnapshotFrames(entry as LiveStream);
         result[streamId] =
           managedDeviceNameOverride && liveStream.appId === 'desktop'
             ? {
@@ -3180,6 +3228,19 @@ ${toolsList}
     loadSnapshotsForAgent(agentId, sessionPath);
 
     return result;
+  }
+
+  private limitLiveStreamSnapshotFrames(liveStream: LiveStream): LiveStream {
+    if (!Array.isArray(liveStream.frames)) {
+      return liveStream;
+    }
+    if (liveStream.frames.length <= LIVE_STREAM_SNAPSHOT_FRAME_LIMIT) {
+      return liveStream;
+    }
+    return {
+      ...liveStream,
+      frames: liveStream.frames.slice(-LIVE_STREAM_SNAPSHOT_FRAME_LIMIT),
+    };
   }
 
   private resolveManagedRemoteAccessDeviceNameOverride(): string {
@@ -3229,11 +3290,9 @@ ${toolsList}
       if (path.isAbsolute(trimmed) && !trimmed.startsWith('/session-assets/')) {
         const sessionIdentity = resolveSessionIdentityFromSessionPath(sessionPath);
         if (sessionIdentity) {
-          return `/session-assets/${encodeURIComponent(
-            sessionIdentity.agentId
-          )}/${encodeURIComponent(sessionIdentity.sessionId)}/host-file?path=${encodeURIComponent(
-            trimmed
-          )}`;
+          return `/session-assets/sessions/${encodeURIComponent(
+            sessionIdentity.sessionId
+          )}/host-file?path=${encodeURIComponent(trimmed)}`;
         }
       }
       return trimmed;
@@ -3319,13 +3378,25 @@ ${toolsList}
    */
   private async loadConversationMessages(
     sessionPath: string,
-    toolExecutions: ToolExecutionRecord[]
+    toolExecutions: ToolExecutionRecord[],
+    options: { readLimit?: number } = {}
   ): Promise<SessionMessage[]> {
     const messages: SessionMessage[] = [];
     const sessionId = path.basename(sessionPath);
-    const agentId = path.basename(path.dirname(path.dirname(sessionPath))) || 'unknown-agent';
+    const agentId =
+      readSessionAgentIdFromPath(sessionPath) ||
+      path.basename(path.dirname(path.dirname(sessionPath))) ||
+      'unknown-agent';
 
-    for (const entry of this.readSessionTimelineEntries(sessionPath)) {
+    const timelineEntries =
+      options.readLimit !== undefined
+        ? readRecentSessionTimelineEntries(sessionPath, {
+            limit: options.readLimit,
+            predicate: entry => entry.role !== 'tool' && !this.isConversationEntryHidden(entry),
+          })
+        : this.readSessionTimelineEntries(sessionPath);
+
+    for (const entry of timelineEntries) {
       try {
         if (entry.role === 'tool' || this.isConversationEntryHidden(entry)) {
           continue;
@@ -3585,6 +3656,14 @@ ${toolsList}
     childAgentId: string,
     childSessionId: string
   ): { agentId: string; sessionPath: string } | null {
+    const canonicalPath = this.storageManager.getFullFilePath(['sessions', childSessionId]);
+    if (fs.existsSync(canonicalPath)) {
+      return {
+        agentId: readSessionAgentIdFromPath(canonicalPath) ?? childAgentId,
+        sessionPath: canonicalPath,
+      };
+    }
+
     const directPath = this.storageManager.getFullFilePath([
       'agents',
       childAgentId,
@@ -4704,21 +4783,43 @@ ${toolsList}
     }
 
     const sessionsPath = this.storageManager.getFullFilePath(['sessions']);
+    const legacyAgentsPath = this.storageManager.getFullFilePath(['agents'], {
+      ensureParent: false,
+    });
     let deletedCount = 0;
     let stubCount = 0;
 
-    if (!fs.existsSync(sessionsPath)) {
-      console.warn(`⚠️  [SessionHistoryService] Sessions directory not found: ${sessionsPath}`);
+    const sessionPaths: Array<{ id: string; path: string }> = [];
+    if (fs.existsSync(sessionsPath)) {
+      for (const name of fs.readdirSync(sessionsPath)) {
+        const sessionPath = path.join(sessionsPath, name);
+        if (fs.statSync(sessionPath).isDirectory()) {
+          sessionPaths.push({ id: name, path: sessionPath });
+        }
+      }
+    }
+    if (fs.existsSync(legacyAgentsPath)) {
+      for (const agentId of fs.readdirSync(legacyAgentsPath)) {
+        const legacySessionsPath = path.join(legacyAgentsPath, agentId, 'sessions');
+        if (!fs.existsSync(legacySessionsPath)) {
+          continue;
+        }
+        for (const name of fs.readdirSync(legacySessionsPath)) {
+          const sessionPath = path.join(legacySessionsPath, name);
+          if (fs.statSync(sessionPath).isDirectory()) {
+            sessionPaths.push({ id: `${agentId}/${name}`, path: sessionPath });
+          }
+        }
+      }
+    }
+
+    if (sessionPaths.length === 0) {
+      console.warn(`⚠️  [SessionHistoryService] No session directories found to delete`);
       return 0;
     }
 
-    const sessionDirs = fs.readdirSync(sessionsPath).filter(name => {
-      const sessionPath = path.join(sessionsPath, name);
-      return fs.statSync(sessionPath).isDirectory();
-    });
-
-    for (const sessionDir of sessionDirs) {
-      const sessionPath = path.join(sessionsPath, sessionDir);
+    for (const sessionEntry of sessionPaths) {
+      const sessionPath = sessionEntry.path;
       try {
         // Delete the session directory recursively
         fs.rmSync(sessionPath, { recursive: true, force: true });
@@ -4727,9 +4828,12 @@ ${toolsList}
         } else {
           deletedCount++;
         }
-        verboseLog(`🗑️  [SessionHistoryService] Deleted session: ${sessionDir}`);
+        verboseLog(`🗑️  [SessionHistoryService] Deleted session: ${sessionEntry.id}`);
       } catch (error) {
-        console.error(`❌ [SessionHistoryService] Failed to delete session ${sessionDir}:`, error);
+        console.error(
+          `❌ [SessionHistoryService] Failed to delete session ${sessionEntry.id}:`,
+          error
+        );
       }
     }
 

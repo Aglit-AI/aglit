@@ -24,23 +24,26 @@ export const mobileAppStyles = StyleSheet.create({
   },
   mobileWebShell: {
     flex: 1,
-    backgroundColor: '#000000',
+    backgroundColor: '#020617',
   },
   mobileWebShellWebView: {
     flex: 1,
-    backgroundColor: '#000000',
+    backgroundColor: '#020617',
   },
   mobileWebShellLoading: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 12,
-    backgroundColor: '#000000',
+    backgroundColor: '#020617',
   },
   mobileWebShellLoadingText: {
     color: '#ffffff',
     fontSize: 13,
     fontWeight: '600',
+  },
+  mobileLoginShell: {
+    backgroundColor: '#eff6ff',
   },
   safeArea: {
     flex: 1,

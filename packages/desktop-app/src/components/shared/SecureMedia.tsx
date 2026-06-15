@@ -8,11 +8,33 @@
  *
  * These components handle the async signing transparently.
  */
-import { AudioHTMLAttributes, ImgHTMLAttributes, TrackHTMLAttributes, VideoHTMLAttributes, forwardRef, memo, useEffect, useRef, useState, } from 'react';
-
 import {
-  API_CONFIG, REMOTE_API_PREFIX, ensureRemoteAgentContext, getApiUrl, getPublicChatSessionOwnerToken, getRemoteSessionClientId, getRemoteSessionToken, getRemoteUserAuthHeaders, isRemoteAccessAuthReady, isRemoteAccessPagePath, isRemoteChatPagePath, isRemoteUserChat, readMetaContent, } from '../../config/api';
-import { runtimeAPI, type RuntimeEncryptedPayloadEnvelope } from '../../api/runtime-api';
+  AudioHTMLAttributes,
+  ImgHTMLAttributes,
+  TrackHTMLAttributes,
+  VideoHTMLAttributes,
+  forwardRef,
+  memo,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
+
+import { type RuntimeEncryptedPayloadEnvelope, runtimeAPI } from '../../api/runtime-api';
+import {
+  API_CONFIG,
+  REMOTE_API_PREFIX,
+  ensureRemoteAgentContext,
+  getApiUrl,
+  getPublicChatSessionOwnerToken,
+  getRemoteSessionClientId,
+  getRemoteSessionToken,
+  getRemoteUserAuthHeaders,
+  isRemoteAccessAuthReady,
+  isRemoteAccessPagePath,
+  isRemoteChatPagePath,
+  isRemoteUserChat,
+} from '../../config/api';
 import { getRemoteRuntime } from '../../config/remote-runtime';
 import { useRemoteScopeStore } from '../../stores/remoteScopeStore';
 
@@ -151,130 +173,30 @@ const ensureLeadingSlash = (value: string) => (value.startsWith('/') ? value : `
 
 const absoluteSessionPathToSessionAssets = (value: string): string | undefined => {
   const normalized = value.replace(/\\/g, '/');
-  const markerIndex = normalized.indexOf('/agents/');
-  if (markerIndex < 0) {
-    return undefined;
+  const canonicalMarkerIndex = normalized.indexOf('/sessions/');
+  if (canonicalMarkerIndex >= 0) {
+    const tail = normalized.slice(canonicalMarkerIndex + 1);
+    const segments = tail.split('/').filter(Boolean);
+    if (segments.length >= 3 && segments[0] === 'sessions') {
+      const [, sessionId, ...rest] = segments;
+      if (sessionId && rest.length > 0) {
+        return `${getRemoteSessionAssetPrefix()}/session-assets/sessions/${encodeURIComponent(
+          sessionId
+        )}/${rest.map(part => encodeURIComponent(part)).join('/')}`;
+      }
+    }
   }
-
-  const tail = normalized.slice(markerIndex + 1);
-  const segments = tail.split('/').filter(Boolean);
-  if (segments.length < 5 || segments[0] !== 'agents' || segments[2] !== 'sessions') {
-    return undefined;
-  }
-
-  const [, agentId, , sessionId, ...rest] = segments;
-  if (!agentId || !sessionId || rest.length === 0) {
-    return undefined;
-  }
-
-  return `${getRemoteSessionAssetPrefix()}/session-assets/${encodeURIComponent(
-    agentId
-  )}/${encodeURIComponent(sessionId)}/${rest.map(part => encodeURIComponent(part)).join('/')}`;
-};
-
-const getCurrentRemoteAssetAgentId = (): string | null => {
-  if (typeof window === 'undefined') {
-    return null;
-  }
-  const meta = readMetaContent('aglit-remote-agent-id');
-  const candidate = meta;
-  return typeof candidate === 'string' && candidate.trim().length > 0 ? candidate.trim() : null;
+  return undefined;
 };
 
 const rescopeRemoteSessionAssetAgent = (value: string): string => {
-  if (!isRemoteChatMode()) {
-    return value;
-  }
-
-  const match = value.match(
-    /^((?:\/remote-access\/(?:public|workspaces?|user)(?:\/api)?)?)\/session-assets\/([^/]+)\/([^/]+)(\/.+)?$/i
-  );
-  if (!match) {
-    return value;
-  }
-
-  const [, prefix = '', sourceAgentId, sessionId, suffix = ''] = match;
-  let decodedSourceAgentId = sourceAgentId;
-  try {
-    decodedSourceAgentId = decodeURIComponent(sourceAgentId);
-  } catch {
-    decodedSourceAgentId = sourceAgentId;
-  }
-
-  const currentAgentId = getCurrentRemoteAssetAgentId();
-  if (!currentAgentId) {
-    return value;
-  }
-
-  if (!decodedSourceAgentId || decodedSourceAgentId === currentAgentId) {
-    return value;
-  }
-
-  return `${prefix}/session-assets/${encodeURIComponent(currentAgentId)}/${sessionId}${suffix}`;
+  return value;
 };
 
 const SESSION_OWNER_QUERY_PARAM = 'sessionOwnerToken';
 
 const appendRemoteSessionAssetAgentQueryIfNeeded = (path: string): string => {
-  if (!isRemoteChatMode()) {
-    return path;
-  }
-
-  const routing = getRemoteMediaRouting();
-  if (!routing.apiPrefix && !routing.pagePrefix) {
-    return path;
-  }
-
-  const appendAgentId = (target: URL, originalIsAbsolute: boolean, originalValue: string) => {
-    const match = target.pathname.match(
-      /\/(?:remote-access\/(?:public|workspaces?|user)\/api\/)?session-assets\/([^/]+)\/[^/]+(?:\/|$)/i
-    );
-    if (!match?.[1] || target.searchParams.has('agentId')) {
-      return originalValue;
-    }
-
-    let decodedAgentId = match[1];
-    try {
-      decodedAgentId = decodeURIComponent(match[1]);
-    } catch {
-      decodedAgentId = match[1];
-    }
-    if (!decodedAgentId.trim()) {
-      return originalValue;
-    }
-
-    target.searchParams.set('agentId', decodedAgentId.trim());
-    return originalIsAbsolute
-      ? target.toString()
-      : `${target.pathname}${target.search}${target.hash}`;
-  };
-
-  try {
-    const base =
-      typeof window !== 'undefined' && window.location?.origin
-        ? window.location.origin
-        : URL_FALLBACK_BASE;
-    const isAbsolute = /^https?:\/\//i.test(path);
-    return appendAgentId(new URL(path, base), isAbsolute, path);
-  } catch {
-    const [pathAndQuery, hash] = path.split('#', 2);
-    const [basePath, queryString] = pathAndQuery.split('?', 2);
-    const match = basePath.match(
-      /\/(?:remote-access\/(?:public|workspaces?|user)\/api\/)?session-assets\/([^/]+)\/[^/]+(?:\/|$)/i
-    );
-    if (!match?.[1]) {
-      return path;
-    }
-
-    const params = new URLSearchParams(queryString ?? '');
-    if (params.has('agentId')) {
-      return path;
-    }
-    params.set('agentId', match[1]);
-    const query = params.toString();
-    const rebuilt = query ? `${basePath}?${query}` : basePath;
-    return hash ? `${rebuilt}#${hash}` : rebuilt;
-  }
+  return path;
 };
 
 export function resolveScopedSecureMediaUrl(url: string | undefined): string | undefined {
@@ -360,21 +282,24 @@ const parseSessionAssetUri = (uri: string): string | undefined => {
   }
 
   const segments = relative.split('/').filter(Boolean);
-  if (segments.length < 4) {
+  if (segments.length < 3) {
     return undefined;
   }
 
-  const [scope, agentId, sessionsLabel, sessionId, ...rest] = segments;
-  if (scope !== 'agents' || sessionsLabel !== 'sessions') {
-    return undefined;
+  if (segments[0] === 'sessions') {
+    const [, sessionId, ...rest] = segments;
+    if (!sessionId) {
+      return undefined;
+    }
+    const basePath = `${getRemoteSessionAssetPrefix()}/session-assets/sessions/${encodeURIComponent(
+      sessionId
+    )}`;
+    return rest.length > 0
+      ? `${basePath}/${rest.map(part => encodeURIComponent(part)).join('/')}`
+      : basePath;
   }
 
-  const basePath = `${getRemoteSessionAssetPrefix()}/session-assets/${encodeURIComponent(
-    agentId
-  )}/${encodeURIComponent(sessionId)}`;
-  return rest.length > 0
-    ? `${basePath}/${rest.map(part => encodeURIComponent(part)).join('/')}`
-    : basePath;
+  return undefined;
 };
 
 async function ensurePublicOwnerTokenForSession(sessionId: string | null): Promise<string | null> {
@@ -405,21 +330,11 @@ function extractSessionIdFromSessionAssetUrl(url: string): string | null {
   }
   const extractFromPathname = (pathname: string): string | null => {
     const normalizedPathname = ensureLeadingSlash(pathname);
-    const workspaceMatch = normalizedPathname.match(
-      /\/remote-access\/workspaces(?:\/api)?\/session-assets\/([^/]+)/i
+    const canonicalMatch = normalizedPathname.match(
+      /\/(?:remote-access\/(?:public|workspaces?|user)(?:\/api)?\/)?session-assets\/sessions\/([^/]+)/i
     );
-    if (workspaceMatch?.[1]) {
-      return decodeURIComponent(workspaceMatch[1]);
-    }
-
-    const directWorkspaceMatch = normalizedPathname.match(/\/session-assets\/([^/]+)\/desktop\//i);
-    if (directWorkspaceMatch?.[1]) {
-      return decodeURIComponent(directWorkspaceMatch[1]);
-    }
-
-    const agentScopedMatch = normalizedPathname.match(/\/session-assets\/[^/]+\/([^/]+)/i);
-    if (agentScopedMatch?.[1]) {
-      return decodeURIComponent(agentScopedMatch[1]);
+    if (canonicalMatch?.[1]) {
+      return decodeURIComponent(canonicalMatch[1]);
     }
 
     return null;
@@ -473,17 +388,13 @@ const absoluteHostFilePathToSessionAssets = (
     return undefined;
   }
 
-  const agentId =
-    typeof hostFileContext?.agentId === 'string' ? hostFileContext.agentId.trim() : '';
   const sessionId =
     typeof hostFileContext?.sessionId === 'string' ? hostFileContext.sessionId.trim() : '';
-  if (!agentId || !sessionId) {
+  if (!sessionId) {
     return undefined;
   }
 
-  return `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(
-    sessionId
-  )}/host-file?path=${encodeURIComponent(value)}`;
+  return `/session-assets/sessions/${encodeURIComponent(sessionId)}/host-file?path=${encodeURIComponent(value)}`;
 };
 
 export function buildSessionAssetUrl(

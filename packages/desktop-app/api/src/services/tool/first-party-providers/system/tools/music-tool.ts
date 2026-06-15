@@ -947,9 +947,7 @@ console.log(
       fs.copyFileSync(raw, dstAbs);
     }
 
-    return buildSessionAssetUri(
-      `agents/${agentId}/sessions/${sessionId}/artifacts/music/${safeSong}/${fileName}`
-    );
+    return buildSessionAssetUri(`sessions/${sessionId}/artifacts/music/${safeSong}/${fileName}`);
   }
 
   private async publishPreview(

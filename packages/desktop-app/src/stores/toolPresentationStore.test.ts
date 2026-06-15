@@ -29,7 +29,8 @@ jest.mock('../components/chat/shared/toolPresentationModel', () => ({
 }));
 
 jest.mock('../components/chat/shared/ToolPillGlyph', () => ({
-  resolveCoreToolPillGlyph: () => 'GEAR_GLYPH',
+  resolveCoreToolPillGlyph: (_toolName: string, className?: string) =>
+    `GEAR_GLYPH:${className ?? ''}`,
 }));
 
 jest.mock('../components/chat/utils/toolReason', () => ({
@@ -146,7 +147,7 @@ describe('resolveToolPresentationModel wait glyph', () => {
       } as any,
     });
 
-    expect(presentation.glyph).toBe('GEAR_GLYPH');
+    expect(presentation.glyph).toBe('GEAR_GLYPH:h-3.5 w-3.5 shrink-0 text-current');
   });
 
   it('uses eye glyph for view actions', () => {
@@ -170,6 +171,6 @@ describe('resolveToolPresentationModel wait glyph', () => {
       } as any,
     });
 
-    expect(presentation.glyph).toBe('GEAR_GLYPH');
+    expect(presentation.glyph).toBe('GEAR_GLYPH:h-3.5 w-3.5 shrink-0 text-current');
   });
 });

@@ -2,7 +2,15 @@ import type { LiveStream, LiveStreamController } from '@aglit-ai/types';
 import { DEFAULT_TERMINAL_PROFILE_IDS } from '@aglit-ai/types';
 import { ChildProcess, exec, spawn } from 'child_process';
 import { randomUUID } from 'crypto';
-import { existsSync, mkdirSync, promises as fs, readdirSync, statSync, writeFileSync } from 'fs';
+import {
+  existsSync,
+  mkdirSync,
+  promises as fs,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { container, inject, singleton } from 'tsyringe';
@@ -214,10 +222,18 @@ export interface TerminalHistoryRecord {
   sessionId: string;
   agentId?: string;
   content: string;
+  totalContentLength?: number;
+  contentStartOffset?: number;
+  hasOlderContent?: boolean;
   sequence: number;
   updatedAt?: string;
   rawContent?: string;
   rawContentEncoding?: 'base64';
+}
+
+interface TerminalHistoryReadOptions {
+  tailBytes?: number;
+  maxLines?: number;
 }
 
 export interface CommandHistoryEntry {
@@ -293,15 +309,11 @@ export class TerminalService {
     sessionId: string | undefined,
     windowId: string
   ): string {
-    if (!agentId || agentId.trim().length === 0) {
-      throw new Error(`Agent id is required to resolve storage path for terminal ${windowId}.`);
-    }
-    const resolvedAgentId = agentId.trim();
     const resolvedTerminalId =
       windowId && windowId.trim().length > 0 ? windowId.trim() : this.defaultSessionId;
     const resolvedSessionId =
       sessionId && sessionId.trim().length > 0 ? sessionId.trim() : resolvedTerminalId;
-    return `agents/${resolvedAgentId}/sessions/${resolvedSessionId}/terminals/${resolvedTerminalId}/terminal`;
+    return `sessions/${resolvedSessionId}/terminals/${resolvedTerminalId}/terminal`;
   }
 
   constructor(
@@ -347,7 +359,7 @@ export class TerminalService {
     try {
       const backlogFilename = `${streamId}.ansi`;
       const backlogPath = this.storageManager.getFullFilePath(
-        ['agents', agentId, 'sessions', sessionId, 'terminal-assets', backlogFilename],
+        ['sessions', sessionId, 'terminal-assets', backlogFilename],
         { ensureParent: true }
       );
       const terminalAssetsDir = path.dirname(backlogPath);
@@ -358,7 +370,7 @@ export class TerminalService {
       this.maybePruneLegacyTimestampedBacklogFiles(terminalAssetsDir, streamId);
 
       // Return the session-assets URI path
-      return `/session-assets/${agentId}/${sessionId}/terminal-assets/${backlogFilename}`;
+      return `/session-assets/sessions/${sessionId}/terminal-assets/${backlogFilename}`;
     } catch (error) {
       console.warn(
         `⚠️ [TerminalService] Failed to write terminal backlog asset for ${streamId}:`,
@@ -4293,7 +4305,7 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
   }
 
   private buildTerminalBacklogPath(agentId: string, sessionId: string, streamId: string): string {
-    return `/session-assets/${agentId}/${sessionId}/terminal-assets/${streamId}.ansi`;
+    return `/session-assets/sessions/${sessionId}/terminal-assets/${streamId}.ansi`;
   }
 
   private async publishTerminalEvent(
@@ -4486,8 +4498,9 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
     return chunk
       .replace(/\r\n/g, '\n')
       .split('\n')
-      .filter(line =>
-        !TerminalService.AGLIT_QUERY_MARKER_LINE_PATTERN.test(line.replace(/\r/g, '').trim())
+      .filter(
+        line =>
+          !TerminalService.AGLIT_QUERY_MARKER_LINE_PATTERN.test(line.replace(/\r/g, '').trim())
       )
       .join('\n');
   }
@@ -4665,19 +4678,10 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
     }
 
     try {
-      const agentsRoot = path.join(this.storageManager.userDataPath, 'agents');
-      const agentDirs = await fs.readdir(agentsRoot);
-
-      for (const agentId of agentDirs) {
-        if (!agentId || agentId.startsWith('.')) {
-          continue;
-        }
-
-        const storageNamespace = `agents/${agentId}/sessions/${sessionId}/terminals/${windowId}/terminal`;
-        const metadata = await this.storageManager.get(storageNamespace, 'metadata');
-        if (metadata) {
-          return agentId;
-        }
+      const storageNamespace = `sessions/${sessionId}/terminals/${windowId}/terminal`;
+      const metadata = await this.storageManager.get(storageNamespace, 'metadata');
+      if (metadata && typeof (metadata as { agentId?: unknown }).agentId === 'string') {
+        return (metadata as { agentId: string }).agentId;
       }
     } catch (error) {
       console.warn(
@@ -4813,20 +4817,57 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
   async getTerminalHistoryRecord(
     windowId: string,
     sessionId?: string,
-    agentId?: string
+    agentId?: string,
+    options?: TerminalHistoryReadOptions
   ): Promise<TerminalHistoryRecord> {
+    const projectContent = (
+      content: string
+    ): Pick<
+      TerminalHistoryRecord,
+      'content' | 'totalContentLength' | 'contentStartOffset' | 'hasOlderContent'
+    > => {
+      let projected = content;
+      const totalContentLength = content.length;
+      const tailBytes =
+        typeof options?.tailBytes === 'number' && Number.isFinite(options.tailBytes)
+          ? Math.max(0, Math.trunc(options.tailBytes))
+          : 0;
+      if (tailBytes > 0 && projected.length > tailBytes) {
+        projected = projected.slice(-tailBytes);
+      }
+      const maxLines =
+        typeof options?.maxLines === 'number' && Number.isFinite(options.maxLines)
+          ? Math.max(0, Math.trunc(options.maxLines))
+          : 0;
+      if (maxLines > 0) {
+        const lines = projected.split('\n');
+        if (lines.length > maxLines) {
+          projected = lines.slice(-maxLines).join('\n');
+        }
+      }
+      const contentStartOffset = Math.max(0, totalContentLength - projected.length);
+      return {
+        content: projected,
+        totalContentLength,
+        contentStartOffset,
+        hasOlderContent: contentStartOffset > 0,
+      };
+    };
+
     const activeSession = this.sessions.get(windowId);
     if (activeSession) {
       const rawValue = activeSession.rawPtyBacklog ?? activeSession.ptyBacklog ?? '';
+      const visibleContent = this.stripExitMarkers(activeSession.ptyBacklog ?? '');
+      const projected = projectContent(visibleContent);
       const rawContentBase64 =
-        rawValue && rawValue.length > 0
+        rawValue && rawValue.length > 0 && !projected.hasOlderContent
           ? Buffer.from(rawValue, 'utf8').toString('base64')
           : undefined;
       return {
         windowId,
         sessionId: activeSession.sessionId,
         agentId: activeSession.agentId,
-        content: this.stripExitMarkers(activeSession.ptyBacklog ?? ''),
+        ...projected,
         sequence: activeSession.terminalSequence ?? 0,
         updatedAt: activeSession.lastActivity?.toISOString(),
         rawContent: rawContentBase64,
@@ -4860,11 +4901,14 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
       windowId,
       sessionId: resolvedSessionId,
       agentId: resolvedAgentId,
-      content: persisted.content,
+      ...projectContent(persisted.content),
       sequence: persisted.sequence,
       updatedAt: persisted.updatedAt,
-      rawContent: persisted.rawContentBase64,
-      rawContentEncoding: persisted.rawContentBase64 ? 'base64' : undefined,
+      rawContent: options?.tailBytes || options?.maxLines ? undefined : persisted.rawContentBase64,
+      rawContentEncoding:
+        options?.tailBytes || options?.maxLines || !persisted.rawContentBase64
+          ? undefined
+          : 'base64',
     };
   }
 
@@ -5199,7 +5243,7 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
   getTerminalIdsFromStorage(agentId: string, sessionId: string): string[] {
     try {
       const terminalsPath = this.storageManager.getFullFilePath(
-        ['agents', agentId, 'sessions', sessionId, 'terminals'],
+        ['sessions', sessionId, 'terminals'],
         { ensureParent: false }
       );
 
@@ -5248,137 +5292,145 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
     try {
       verboseLog('🔄 [TerminalService] Restoring persisted terminal sessions...');
 
-      // Get all agent directories from storage
       const storagePath = this.storageManager.getFullFilePath([], { ensureParent: false });
-      const agentsPath = path.join(storagePath, 'agents');
+      const sessionsPath = path.join(storagePath, 'sessions');
 
-      if (!existsSync(agentsPath)) {
-        verboseLog('ℹ️ [TerminalService] No agents directory found, skipping session restoration');
+      if (!existsSync(sessionsPath)) {
+        verboseLog(
+          'ℹ️ [TerminalService] No sessions directory found, skipping session restoration'
+        );
         return;
       }
 
       let restoredCount = 0;
       let reconnectedCount = 0;
 
-      // Scan all agents/{agentId}/sessions/{sessionId}/terminals/{windowId}
-      const agentDirs = readdirSync(agentsPath);
+      const sessionDirs = readdirSync(sessionsPath);
 
-      for (const agentId of agentDirs) {
-        const sessionsPath = path.join(agentsPath, agentId, 'sessions');
-        if (!existsSync(sessionsPath)) continue;
+      for (const sessionId of sessionDirs) {
+        const sessionPath = path.join(sessionsPath, sessionId);
+        const terminalsPath = path.join(sessionPath, 'terminals');
+        if (!existsSync(terminalsPath)) continue;
 
-        const sessionDirs = readdirSync(sessionsPath);
-
-        for (const sessionId of sessionDirs) {
-          const terminalsPath = path.join(sessionsPath, sessionId, 'terminals');
-          if (!existsSync(terminalsPath)) continue;
-
-          const terminalDirs = readdirSync(terminalsPath);
-
-          for (const windowId of terminalDirs) {
-            try {
-              // Skip if session already exists in memory
-              if (this.sessions.has(windowId)) {
-                continue;
-              }
-
-              const baseKey = this.getSessionStorageBase(agentId, sessionId, windowId);
-
-              // Try to load metadata
-              const metadata = await this.storageManager.get<any>(baseKey, 'metadata');
-
-              // Reconstruct terminal session
-              const createdAt =
-                typeof metadata?.createdAt === 'string' ? new Date(metadata.createdAt) : new Date();
-              const lastActivity =
-                typeof metadata?.lastActivity === 'string'
-                  ? new Date(metadata.lastActivity)
-                  : new Date();
-
-              const session: TerminalSession = {
-                windowId,
-                sessionId,
-                agentId,
-                commandHistory: [],
-                eventHistory: [],
-                workingDirectory:
-                  typeof metadata?.workingDirectory === 'string'
-                    ? metadata.workingDirectory
-                    : os.homedir(),
-                executionMode:
-                  metadata?.executionMode === 'container' ? 'container' : 'unrestricted',
-                environmentVariables: {} as Record<string, string>,
-                profileId: typeof metadata?.profileId === 'string' ? metadata.profileId : undefined,
-                createdAt,
-                lastActivity,
-                isActive: false, // Will check if PTY is alive
-                shell:
-                  typeof metadata?.shell === 'string' && metadata.shell.length > 0
-                    ? metadata.shell
-                    : this.getDefaultShell(),
-                headless: metadata?.headless ?? true,
-                allowedReadDirectories: Array.isArray(metadata?.allowedReadDirectories)
-                  ? metadata.allowedReadDirectories
-                  : [],
-                allowedWriteDirectories: Array.isArray(metadata?.allowedWriteDirectories)
-                  ? metadata.allowedWriteDirectories
-                  : [],
-                allowedCommands: Array.isArray(metadata?.allowedCommands)
-                  ? metadata.allowedCommands
-                  : undefined,
-                ptyBacklog: '',
-                rawPtyBacklog: '',
-                pendingOperations: 0,
-                backlogPersistTimer: null,
-                backlogDirty: false,
-                privacyMode:
-                  metadata?.privacyMode === 'private'
-                    ? 'private'
-                    : (metadata?.privacyMode ?? 'standard'),
-                activeCommandEntryId: undefined,
-                activeCommandStarted: false,
-                activeCommandCreatedAt: undefined,
-                streamParser: new TerminalStreamParser(),
-                lastDeliveredEventIndex:
-                  typeof metadata?.lastDeliveredEventIndex === 'number'
-                    ? metadata.lastDeliveredEventIndex
-                    : 0,
-                lastDeliveredCommandIndex:
-                  typeof metadata?.lastDeliveredCommandIndex === 'number'
-                    ? metadata.lastDeliveredCommandIndex
-                    : 0,
-                lastViewTimestamp:
-                  typeof metadata?.lastViewTimestamp === 'string'
-                    ? new Date(metadata.lastViewTimestamp)
-                    : undefined,
-                terminalSequence:
-                  typeof metadata?.terminalSequence === 'number' ? metadata.terminalSequence : 0,
-              };
-
-              // Restore backlog and command history
-              await this.restorePersistedBacklog(session);
-              await this.restoreCommandHistory(session);
-              await this.restoreEventHistory(session);
-
-              // Check if PTY is still alive
-              const isLive = this.hasLiveSession(windowId);
-
-              if (isLive) {
-                // Reconnect to live PTY
-                session.isActive = true;
-                reconnectedCount++;
-                verboseLog(`✅ [TerminalService] Reconnected to live PTY session: ${windowId}`);
-              } else {
-                // Mark as inactive - history only
-                session.isActive = false;
-                verboseLog(`📜 [TerminalService] Restored history-only session: ${windowId}`);
-              }
-
-              this.sessions.set(windowId, session);
-              restoredCount++;
-            } catch (err) {
-              console.warn(`⚠️ [TerminalService] Failed to restore terminal ${windowId}:`, err);
+        let agentId = 'root-agent';
+        try {
+          const sessionConfigPath = path.join(sessionPath, 'session-config.json');
+          if (existsSync(sessionConfigPath)) {
+            const sessionConfig = JSON.parse(readFileSync(sessionConfigPath, 'utf-8')) as {
+              agentId?: unknown;
+            };
+            if (typeof sessionConfig.agentId === 'string' && sessionConfig.agentId.trim()) {
+              agentId = sessionConfig.agentId.trim();
             }
+          }
+        } catch {
+          // Keep the root-agent fallback for older terminal-only records.
+        }
+
+        const terminalDirs = readdirSync(terminalsPath);
+
+        for (const windowId of terminalDirs) {
+          try {
+            // Skip if session already exists in memory
+            if (this.sessions.has(windowId)) {
+              continue;
+            }
+
+            const baseKey = this.getSessionStorageBase(agentId, sessionId, windowId);
+
+            // Try to load metadata
+            const metadata = await this.storageManager.get<any>(baseKey, 'metadata');
+
+            // Reconstruct terminal session
+            const createdAt =
+              typeof metadata?.createdAt === 'string' ? new Date(metadata.createdAt) : new Date();
+            const lastActivity =
+              typeof metadata?.lastActivity === 'string'
+                ? new Date(metadata.lastActivity)
+                : new Date();
+
+            const session: TerminalSession = {
+              windowId,
+              sessionId,
+              agentId,
+              commandHistory: [],
+              eventHistory: [],
+              workingDirectory:
+                typeof metadata?.workingDirectory === 'string'
+                  ? metadata.workingDirectory
+                  : os.homedir(),
+              executionMode: metadata?.executionMode === 'container' ? 'container' : 'unrestricted',
+              environmentVariables: {} as Record<string, string>,
+              profileId: typeof metadata?.profileId === 'string' ? metadata.profileId : undefined,
+              createdAt,
+              lastActivity,
+              isActive: false, // Will check if PTY is alive
+              shell:
+                typeof metadata?.shell === 'string' && metadata.shell.length > 0
+                  ? metadata.shell
+                  : this.getDefaultShell(),
+              headless: metadata?.headless ?? true,
+              allowedReadDirectories: Array.isArray(metadata?.allowedReadDirectories)
+                ? metadata.allowedReadDirectories
+                : [],
+              allowedWriteDirectories: Array.isArray(metadata?.allowedWriteDirectories)
+                ? metadata.allowedWriteDirectories
+                : [],
+              allowedCommands: Array.isArray(metadata?.allowedCommands)
+                ? metadata.allowedCommands
+                : undefined,
+              ptyBacklog: '',
+              rawPtyBacklog: '',
+              pendingOperations: 0,
+              backlogPersistTimer: null,
+              backlogDirty: false,
+              privacyMode:
+                metadata?.privacyMode === 'private'
+                  ? 'private'
+                  : (metadata?.privacyMode ?? 'standard'),
+              activeCommandEntryId: undefined,
+              activeCommandStarted: false,
+              activeCommandCreatedAt: undefined,
+              streamParser: new TerminalStreamParser(),
+              lastDeliveredEventIndex:
+                typeof metadata?.lastDeliveredEventIndex === 'number'
+                  ? metadata.lastDeliveredEventIndex
+                  : 0,
+              lastDeliveredCommandIndex:
+                typeof metadata?.lastDeliveredCommandIndex === 'number'
+                  ? metadata.lastDeliveredCommandIndex
+                  : 0,
+              lastViewTimestamp:
+                typeof metadata?.lastViewTimestamp === 'string'
+                  ? new Date(metadata.lastViewTimestamp)
+                  : undefined,
+              terminalSequence:
+                typeof metadata?.terminalSequence === 'number' ? metadata.terminalSequence : 0,
+            };
+
+            // Restore backlog and command history
+            await this.restorePersistedBacklog(session);
+            await this.restoreCommandHistory(session);
+            await this.restoreEventHistory(session);
+
+            // Check if PTY is still alive
+            const isLive = this.hasLiveSession(windowId);
+
+            if (isLive) {
+              // Reconnect to live PTY
+              session.isActive = true;
+              reconnectedCount++;
+              verboseLog(`✅ [TerminalService] Reconnected to live PTY session: ${windowId}`);
+            } else {
+              // Mark as inactive - history only
+              session.isActive = false;
+              verboseLog(`📜 [TerminalService] Restored history-only session: ${windowId}`);
+            }
+
+            this.sessions.set(windowId, session);
+            restoredCount++;
+          } catch (err) {
+            console.warn(`⚠️ [TerminalService] Failed to restore terminal ${windowId}:`, err);
           }
         }
       }

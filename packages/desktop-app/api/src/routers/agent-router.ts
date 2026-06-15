@@ -87,97 +87,6 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
     return agentManagementService.executeAgentTool(req, res);
   };
 
-  // Execute one-shot command handler with streaming
-  const initializeSessionHandler = createTypedHandler<'/agents/{agentId}/sessions/init', 'post'>(
-    async (req, res) => {
-      const { agentId } = req.params;
-      const requestBody = (req.body ?? {}) as Record<string, unknown>;
-      const provider = typeof requestBody.provider === 'string' ? requestBody.provider : undefined;
-      const model = typeof requestBody.model === 'string' ? requestBody.model : undefined;
-      const context =
-        typeof requestBody.context === 'string' || requestBody.context === null
-          ? (requestBody.context as string | null)
-          : undefined;
-      const userInitiated =
-        typeof requestBody.userInitiated === 'boolean' ? requestBody.userInitiated : undefined;
-      const remotelyInitiated =
-        typeof requestBody.remotelyInitiated === 'boolean'
-          ? requestBody.remotelyInitiated
-          : undefined;
-      const autoApproveTools =
-        typeof requestBody.autoApproveTools === 'boolean'
-          ? requestBody.autoApproveTools
-          : undefined;
-      const focus = typeof requestBody.focus === 'boolean' ? requestBody.focus : undefined;
-      const bodyAglitReferenceId =
-        typeof requestBody.workspaceId === 'string' &&
-        requestBody.workspaceId.trim().length > 0
-          ? requestBody.workspaceId.trim()
-          : undefined;
-      const queryAglitReferenceId =
-        typeof req.query?.workspaceId === 'string' &&
-        req.query.workspaceId.trim().length > 0
-          ? req.query.workspaceId.trim()
-          : undefined;
-      const workspaceId = bodyAglitReferenceId ?? queryAglitReferenceId;
-      const focusRequested = parseSessionFocusFlag(focus);
-      const result = await initializeAgentSession(
-        {
-          agentId,
-          provider,
-          model,
-          context,
-          workspaceId,
-          userInitiated,
-          remotelyInitiated,
-          autoApproveTools,
-        },
-        {
-          agentManagementService,
-          systemSettingsService,
-          storageManager,
-          warmSessionManager,
-          pendingUserMessageService,
-          agentLearningService,
-        }
-      );
-
-      if (
-        result.status >= 200 &&
-        result.status < 300 &&
-        result.body &&
-        typeof result.body.sessionId === 'string' &&
-        result.body.sessionId.trim().length > 0
-      ) {
-        const isRemoteAccessRequest =
-          typeof req.originalUrl === 'string' && req.originalUrl.includes('/remote-access/');
-        const focusResult =
-          remotelyInitiated === true || isRemoteAccessRequest
-            ? {
-                requested: false,
-                deepLinkUrl: null,
-                opened: false,
-              }
-            : await openChatSessionDeepLink({
-                desktopService,
-                agentId,
-                sessionId: result.body.sessionId.trim(),
-                focusRequested,
-              });
-        if (focusRequested && !focusResult.opened) {
-          console.warn('⚠️ [AgentRouter] Requested session focus but deep link open failed:', {
-            agentId,
-            sessionId: result.body.sessionId.trim(),
-            deepLinkUrl: focusResult.deepLinkUrl,
-            error: focusResult.error ?? 'unknown',
-          });
-        }
-      }
-
-      res.status(result.status).json(result.body as any);
-    }
-  );
-
   // Get all memories for an agent (app, website, overall, facts)
   const getAgentMemoriesHandler = async (req: any, res: any) => {
     try {
@@ -491,11 +400,6 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
     { path: '/:agentId/latest/tools/execute', method: 'POST', handler: executeLatestToolHandler },
   ];
 
-  // Session routes - available via both IPC and REST (needed for remote access proxy)
-  const sessionRoutes: RouteDefinition[] = [
-    { path: '/:agentId/sessions/init', method: 'POST', handler: initializeSessionHandler },
-  ];
-
   // Memory endpoints - available via both IPC and REST
   const memoryRoutes: RouteDefinition[] = [
     { path: '/:agentId/memories', method: 'GET', handler: getAgentMemoriesHandler },
@@ -530,12 +434,9 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   ];
 
   ipcRouter.registerRoutes(toolExecutionRoutes);
-  ipcRouter.registerRoutes(sessionRoutes);
   ipcRouter.registerRoutes(memoryRoutes);
   // NOTE: Tool execution routes are IPC-only for security.
   // Remote access uses agentManagementService directly, not localhost HTTP.
-  // Session routes are available via REST for remote access proxy.
-  restRouter.registerRoutes(sessionRoutes);
   restRouter.registerRoutes(memoryRoutes);
 
   return restRouter.getRouter();

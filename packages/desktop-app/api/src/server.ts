@@ -39,6 +39,7 @@ import { createRemoteAccessManagementRouter } from './routers/remote-access-mana
 import { createSetupRouter } from './routers/setup-router';
 import { createDesktopSessionRouter } from './routers/desktop-session-router';
 import { createChatsRouter } from './routers/chats-router';
+import { createSessionsRouter } from './routers/sessions-router';
 import { createBugReportRouter } from './routers/bug-report-router';
 import { createSessionAssetsRouter } from './routers/session-assets-router';
 import { createSessionLiveStreamRouter } from './routers/session-live-stream-router';
@@ -121,6 +122,8 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
 
   const buildAgentRouter = () =>
     createAgentRouter({ agentManagementService }, { prefix: 'agents' });
+  const buildSessionsRouter = () =>
+    createSessionsRouter({ agentManagementService }, { prefix: 'sessions' });
   const buildUserRouter = () =>
     createUserRouter(
       { oauthManager, toolsProviderService, toolMetricsService },
@@ -183,6 +186,7 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
   const buildWorkspaceRouter = () => createWorkspaceRouter(undefined, { prefix: 'workspaces' });
 
   return [
+    { path: '/sessions', name: 'Sessions', aliases: ['/api/sessions'], build: buildSessionsRouter },
     { path: '/agents', name: 'Agents', aliases: ['/api/agents'], build: buildAgentRouter },
     { path: '/user/settings', name: 'User Settings', build: buildUserSettingsRouter },
     { path: '/user', name: 'User', build: buildUserRouter },

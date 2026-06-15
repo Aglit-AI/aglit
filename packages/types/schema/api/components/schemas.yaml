@@ -1172,6 +1172,9 @@ components:
         - PublicChatInitInput (public chat - subdomain resolution)
         - UserChatInitInput (user chat - query param)
       properties:
+        agentId:
+          type: string
+          description: Agent ID to initialize the session for
         provider:
           $ref: '#/components/schemas/Provider'
         model:

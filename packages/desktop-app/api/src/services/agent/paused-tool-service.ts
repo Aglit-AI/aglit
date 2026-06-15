@@ -3,6 +3,7 @@ import path from 'path';
 import type { SessionPausedAction, ToolPresentation } from '@aglit-ai/types';
 import { container, inject, singleton } from 'tsyringe';
 import { setSessionPendingApproval, wasSessionFinalized } from '../chat/chat-orchestrator-service';
+import { resolveSessionPath } from '../chat/session-path-resolver';
 import { FileStorageManager } from '../core/file-storage-manager';
 
 export type PausedActionType = 'tool' | 'manual';
@@ -38,6 +39,7 @@ export interface PendingApprovalEntry {
   tabId?: string;
   tabName?: string;
   windowName?: string;
+  isRemoteSession?: boolean;
   pausedType?: PausedActionType;
   manualActions?: ManualActionChoice[];
   chosenActionId?: string;
@@ -413,10 +415,7 @@ export class PausedToolService {
       return null;
     }
     try {
-      const resolvedPath = this.storageManager.getFullFilePath(
-        ['agents', entry.agentId, 'sessions', entry.sessionId],
-        { ensureParent: false }
-      );
+      const resolvedPath = resolveSessionPath(this.storageManager, { sessionId: entry.sessionId });
       return typeof resolvedPath === 'string' && resolvedPath.trim().length > 0
         ? resolvedPath
         : null;
@@ -870,8 +869,7 @@ export class PausedToolService {
             typeof presentationSource?.appIcon === 'string' ? presentationSource.appIcon : null,
           appId: typeof presentationSource?.appId === 'string' ? presentationSource.appId : null,
         },
-        arguments:
-          requestArguments && typeof requestArguments === 'object' ? requestArguments : {},
+        arguments: requestArguments && typeof requestArguments === 'object' ? requestArguments : {},
         sessionId,
         sessionPath,
         requestedAt,

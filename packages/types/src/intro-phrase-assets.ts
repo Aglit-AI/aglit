@@ -42,13 +42,12 @@ export const buildIntroPhraseAssetRelativePath = (
 };
 
 export const buildIntroPhraseAssetPath = (
-  agentId: string,
+  _agentId: string,
   phrase: string,
   voiceId?: string,
   speed?: number
 ): string => {
-  const encodedAgent = encodeURIComponent(agentId);
-  return `/session-assets/${encodedAgent}/${INTRO_PHRASE_SESSION_ID}/${buildIntroPhraseAssetRelativePath(
+  return `/session-assets/sessions/${INTRO_PHRASE_SESSION_ID}/${buildIntroPhraseAssetRelativePath(
     phrase,
     voiceId,
     speed

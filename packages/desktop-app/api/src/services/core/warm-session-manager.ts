@@ -554,7 +554,7 @@ export class WarmSessionManager {
     agentKey: string
   ): Promise<void> {
     const { userDataDir } = resolveSharedCliPaths();
-    const sessionsRoot = path.join(userDataDir, 'agents', agentId, 'sessions');
+    const sessionsRoot = path.join(userDataDir, 'sessions');
     let entries: FsDirent[];
 
     try {
@@ -591,12 +591,17 @@ export class WarmSessionManager {
         updatedAt?: string | null;
         createdAt?: string | null;
         agentVersion?: string | number | null;
+        agentId?: string | null;
       } | null = null;
 
       try {
         const raw = await fs.readFile(configPath, 'utf-8');
         config = JSON.parse(raw);
       } catch (error) {
+        continue;
+      }
+
+      if (typeof config?.agentId === 'string' && config.agentId !== agentId) {
         continue;
       }
 
@@ -791,7 +796,7 @@ export class WarmSessionManager {
 
     try {
       const { userDataDir } = resolveSharedCliPaths();
-      const sessionsRoot = path.join(userDataDir, 'agents', agentId, 'sessions');
+      const sessionsRoot = path.join(userDataDir, 'sessions');
       const entries = await fs.readdir(sessionsRoot, { withFileTypes: true });
 
       await Promise.all(
@@ -809,13 +814,21 @@ export class WarmSessionManager {
               }
 
               const configPath = path.join(sessionPath, 'session-config.json');
-              let config: { model?: string | null; updatedAt?: string | null } | null = null;
+              let config: {
+                model?: string | null;
+                updatedAt?: string | null;
+                agentId?: string | null;
+              } | null = null;
               try {
                 const raw = await fs.readFile(configPath, 'utf-8');
                 config = JSON.parse(raw);
               } catch (configError) {
                 // Missing or malformed config implies the folder isn't an active session
                 config = null;
+              }
+
+              if (typeof config?.agentId === 'string' && config.agentId !== agentId) {
+                return;
               }
 
               const model = config?.model ?? null;

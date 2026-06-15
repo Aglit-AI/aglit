@@ -1409,32 +1409,17 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
 
     // Decode URI components and build path
     const segments = relativePath.split('/').map(s => decodeURIComponent(s));
-    if (segments.length < 4) {
+    if (segments.length < 3) {
       return undefined;
     }
 
-    // Path format: agents/{agentId}/sessions/{sessionId}/...rest
-    const [scope, agentId, sessionsLabel, sessionId, ...rest] = segments;
-    if (
-      scope !== 'agents' ||
-      sessionsLabel !== 'sessions' ||
-      !agentId ||
-      !sessionId ||
-      rest.length === 0
-    ) {
+    // Path format: sessions/{sessionId}/...rest
+    const [scope, sessionId, ...rest] = segments;
+    if (scope !== 'sessions' || !sessionId || rest.length === 0) {
       return undefined;
     }
 
-    // Build local path: ~/.aglit-ai/agents/{agentId}/sessions/{sessionId}/{...rest}
-    const localPath = path.join(
-      os.homedir(),
-      '.aglit-ai',
-      'agents',
-      agentId,
-      'sessions',
-      sessionId,
-      ...rest
-    );
+    const localPath = path.join(os.homedir(), '.aglit-ai', 'sessions', sessionId, ...rest);
 
     return localPath;
   }

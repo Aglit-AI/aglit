@@ -726,17 +726,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
 
-  /chats/{agentId}/{sessionId}/voice-mode:
+  /chats/{sessionId}/voice-mode:
     post:
       operationId: updateVoiceMode
       summary: Update voice mode for a session
       tags: [Session]
       parameters:
-        - name: agentId
-          in: path
-          required: true
-          schema:
-            $ref: '#/components/schemas/AgentId'
         - name: sessionId
           in: path
           required: true
@@ -748,6 +743,8 @@ paths:
             schema:
               type: object
               properties:
+                agentId:
+                  $ref: '#/components/schemas/AgentId'
                 voiceMode:
                   type: boolean
               required: [voiceMode]
@@ -1023,6 +1020,33 @@ paths:
                     $ref: '#/components/schemas/AgentId'
                   chatConfig:
                     $ref: '#/components/schemas/AgentChatConfig'
+
+  /agents/{agentId}/tools/execute:
+    post:
+      operationId: executeAgentTool
+      summary: Execute an agent tool
+      tags: [Agents]
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/AgentId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: Tool execution result
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
 
   # ---------------------------------------------------------------------------
   # Auth
@@ -1305,6 +1329,59 @@ paths:
                   success:
                     type: boolean
 
+  /chats/{sessionId}/live-streams/desktop/start:
+    post:
+      operationId: startDesktopLiveStream
+      summary: Start desktop live stream
+      description: |
+        Start an interactive desktop display stream for the session.
+      tags: [Session]
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/SessionId'
+        - name: agentId
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/AgentId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                agentId:
+                  type: string
+                displayId:
+                  type: integer
+                streamTransport:
+                  type: string
+                  enum: [webrtc, frames, frame]
+                reason:
+                  type: string
+      responses:
+        '200':
+          description: Desktop live stream started
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  streamId:
+                    type: string
+                  displayId:
+                    type: integer
+                  streamTransport:
+                    type: string
+                  error:
+                    type: string
+
   /chats/{sessionId}/live-streams/desktop/stop:
     post:
       operationId: stopDesktopLiveStream
@@ -1355,6 +1432,19 @@ paths:
   # ---------------------------------------------------------------------------
   # Remote Desktop WebRTC Signaling
   # ---------------------------------------------------------------------------
+  /chats/remote-desktop/webrtc/host:
+    get:
+      operationId: getRemoteDesktopWebRtcHostStatus
+      summary: Get remote desktop WebRTC host status and active sessions
+      tags: [Session]
+      responses:
+        '200':
+          description: WebRTC host status
+          content:
+            application/json:
+              schema:
+                type: object
+
   /chats/remote-desktop/webrtc/sessions:
     get:
       operationId: listAllRemoteDesktopWebRtcSessions
@@ -1734,15 +1824,16 @@ paths:
   # ---------------------------------------------------------------------------
   # Session Assets
   # ---------------------------------------------------------------------------
-  /session-assets/{agentId}/{sessionId}/live-streams/state.json:
+  /session-assets/sessions/{sessionId}/live-streams/state.json:
     get:
+      x-remote-access: true
       operationId: getLiveStreamState
       summary: Get live stream state for a session
       tags: [Session]
       parameters:
         - name: agentId
-          in: path
-          required: true
+          in: query
+          required: false
           schema:
             $ref: '#/components/schemas/AgentId'
         - name: sessionId
@@ -1758,15 +1849,16 @@ paths:
               schema:
                 type: object
 
-  /session-assets/{agentId}/{sessionId}/{assetPath}:
+  /session-assets/sessions/{sessionId}/{assetPath}:
     get:
+      x-remote-access: true
       operationId: getSessionAsset
       summary: Get a session asset (screenshot, trace, etc.)
       tags: [Session]
       parameters:
         - name: agentId
-          in: path
-          required: true
+          in: query
+          required: false
           schema:
             $ref: '#/components/schemas/AgentId'
         - name: sessionId
@@ -1782,6 +1874,73 @@ paths:
       responses:
         '200':
           description: Asset file
+
+  # ---------------------------------------------------------------------------
+  # Terminal Sessions
+  # ---------------------------------------------------------------------------
+  /terminal/sessions/{windowId}/input:
+    post:
+      operationId: sendTerminalInputPublic
+      summary: Send input to a terminal session
+      tags: [Session]
+      parameters:
+        - name: windowId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                input:
+                  type: string
+                waitForOutput:
+                  type: boolean
+                sessionId:
+                  type: string
+              required: [input]
+      responses:
+        '200':
+          description: Terminal input accepted
+          content:
+            application/json:
+              schema:
+                type: object
+
+  /terminal/sessions/{windowId}/resize:
+    post:
+      operationId: resizeTerminalSessionPublic
+      summary: Resize a terminal session
+      tags: [Session]
+      parameters:
+        - name: windowId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                cols:
+                  type: integer
+                rows:
+                  type: integer
+              required: [cols, rows]
+      responses:
+        '200':
+          description: Terminal resized
+          content:
+            application/json:
+              schema:
+                type: object
 
   # ---------------------------------------------------------------------------
   # Voice Session (client-side audio capture, server-side processing)

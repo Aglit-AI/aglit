@@ -77,6 +77,14 @@ export function createRemoteUserAccessRouter(
 
   // Create middleware chain: rate limit → auth
   const rateLimitMiddleware: RequestHandler = standardRateLimit;
+  const parseNonNegativeIntQuery = (value: Request['query'][string], fallback: number): number => {
+    const rawValue = Array.isArray(value) ? value[0] : value;
+    if (typeof rawValue !== 'string' || rawValue.trim().length === 0) {
+      return fallback;
+    }
+    const parsed = Number.parseInt(rawValue.trim(), 10);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+  };
 
   const requireCloudflareIdentity: RequestHandler = (
     req: Request,
@@ -262,6 +270,7 @@ export function createRemoteUserAccessRouter(
    *
    * Query parameters:
    * - limit: number of conversations to return (default: 20)
+   * - offset: number of newest matching conversations to skip (default: 0)
    * - agentId: filter by specific agent
    * - sortBy: 'lastActivity' | 'startTime' | 'title'
    * - sortOrder: 'asc' | 'desc'
@@ -290,7 +299,8 @@ export function createRemoteUserAccessRouter(
 
       const query: SessionHistoryQuery = {
         agentId: req.query.agentId as string | undefined,
-        limit: req.query.limit ? parseInt(req.query.limit as string, 10) : 20,
+        limit: parseNonNegativeIntQuery(req.query.limit, 20),
+        offset: parseNonNegativeIntQuery(req.query.offset, 0),
         sortBy: (req.query.sortBy as any) || 'lastActivity',
         sortOrder: (req.query.sortOrder as any) || 'desc',
         includeMessages: false, // Don't include full messages in list view
@@ -339,6 +349,7 @@ export function createRemoteUserAccessRouter(
         conversations: filteredConversations,
         totalCount: result.totalCount,
         lastScanTime: result.lastScanTime,
+        hasMore: result.hasMore,
         userEmail: cloudflareReq.userEmail,
       });
     } catch (error: any) {

@@ -66,7 +66,7 @@ export class CameraCaptureService {
   }): Promise<CameraStreamState> {
     const streamId = params.streamId ?? randomUUID();
     const outputDir = this.storageManager.getFullFilePath(
-      ['agents', params.agentId, 'sessions', params.sessionId, 'camera', streamId, 'frames'],
+      ['sessions', params.sessionId, 'camera', streamId, 'frames'],
       { ensureDirectory: true }
     );
 
@@ -324,8 +324,8 @@ export class CameraCaptureService {
             .join('/')
         : '';
       return encodedRest
-        ? `/session-assets/${encodedAgent}/${encodedSession}/${encodedRest}`
-        : `/session-assets/${encodedAgent}/${encodedSession}`;
+        ? `/session-assets/sessions/${encodedSession}/${encodedRest}`
+        : `/session-assets/sessions/${encodedSession}`;
     }
     return undefined;
   }

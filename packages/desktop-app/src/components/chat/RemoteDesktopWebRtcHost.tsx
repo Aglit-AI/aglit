@@ -14,6 +14,7 @@ import {
   summarizeWebRtcIceCandidate,
   summarizeWebRtcIceServers,
   summarizeWebRtcSelectedCandidatePairs,
+  waitForIceGatheringComplete,
 } from './live-stream/webRtcLiveStreamShared';
 
 type RemoteDesktopWebRtcRequest = {
@@ -100,10 +101,14 @@ type ActiveWebRtcHostConnection = {
   pollTimer: number | null;
   perfStatsTimer: number | null;
   lastHostStatsSample: HostWebRtcPerfSample | null;
+  stalledCaptureSampleCount: number;
+  recoveringStalledCapture: boolean;
+  recoverStalledCapture: ((reason: string, payload: Record<string, unknown>) => void) | null;
   since: number;
   token: number;
   agentId: string;
   lastHostEventAt: number;
+  disconnectedAt: number | null;
   pendingMoveMessage: { message: WebRtcInputMessage; sessionId: string; receivedAt: number } | null;
   moveDispatchTimer: number | null;
   pendingTypeInputBatch: PendingTypeInputBatch | null;
@@ -142,16 +147,17 @@ type HostWebRtcInputPerfBucket = {
 };
 
 const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS = 250;
-const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_ACTIVE = 500;
-const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_WARM_IDLE = 1000;
-const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_COLD_IDLE = 5000;
-const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_HIDDEN = 5000;
-const DISCONNECTED_GRACE_PERIOD_MS = 15_000;
-const DATA_CHANNEL_CLOSE_GRACE_PERIOD_MS = 15_000;
+const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_ACTIVE = 250;
+const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_WARM_IDLE = 500;
+const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_COLD_IDLE = 500;
+const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_HIDDEN = 500;
+const DISCONNECTED_GRACE_PERIOD_MS = 60_000;
+const PENDING_WEBRTC_SESSION_RETRY_TTL_MS = 30_000;
+const REMOTE_DESKTOP_HOST_DEFAULT_SESSION_ID = 'remote-desktop-host';
 const HOST_SESSION_NOT_FOUND_RETRY_LIMIT = 8;
 const HOST_SESSION_NOT_FOUND_RETRY_DELAY_MS = 100;
-const MAX_WEBRTC_HOSTS_PER_STREAM = 1;
-const MAX_WEBRTC_HOSTS_TOTAL = 8;
+const MAX_WEBRTC_HOSTS_PER_STREAM = 16;
+const MAX_WEBRTC_HOSTS_TOTAL = 32;
 const DESKTOP_WEBRTC_TARGET_FPS = 24;
 const DESKTOP_WEBRTC_MAX_FPS = 30;
 const DESKTOP_WEBRTC_CAPTURE_WIDTH = 1920;
@@ -161,11 +167,13 @@ const DESKTOP_WEBRTC_MIN_CAPTURE_HEIGHT = 800;
 const DESKTOP_WEBRTC_MAX_BITRATE_BPS = 8_000_000;
 const DESKTOP_WEBRTC_NATIVE_SOURCE_LOOKUP_TIMEOUT_MS = 20_000;
 const DESKTOP_WEBRTC_NATIVE_PROGRESS_TIMEOUT_MS = 2_500;
-const WEBRTC_TYPE_BATCH_DELAY_MS = 24;
+const WEBRTC_TYPE_BATCH_DELAY_MS = 16;
 const WEBRTC_SCROLL_BATCH_DELAY_MS = 0;
 const WEBRTC_HOST_PERF_LOG_INTERVAL_MS = 5_000;
+const WEBRTC_HOST_STALLED_CAPTURE_SAMPLE_LIMIT = 2;
 const WEBRTC_MOVE_INPUT_PERF_LOG_INTERVAL_MS = 1_000;
-const WEBRTC_HOST_ANSWER_TIMEOUT_MS = 8_000;
+const WEBRTC_HOST_ANSWER_ICE_GATHERING_TIMEOUT_MS = 150;
+const WEBRTC_HOST_ANSWER_TIMEOUT_MS = 6_000;
 
 const shouldLogInputDebug = (): boolean =>
   typeof window !== 'undefined' &&
@@ -595,6 +603,22 @@ const logWebRtcHostPerfStats = async (connection: ActiveWebRtcHostConnection): P
     captureTrack && typeof captureTrack.getSettings === 'function'
       ? captureTrack.getSettings()
       : {};
+  const captureFrameRate = getFiniteNumber(captureSettings.frameRate);
+  const captureLooksStalled =
+    captureTrack?.readyState === 'live' &&
+    (captureTrack.muted === true || captureFrameRate === 0) &&
+    (encodedFrameDelta ?? 0) <= 0 &&
+    (sentFrameDelta ?? 0) <= 0 &&
+    previous != null &&
+    (connection.peer.connectionState === 'connected' ||
+      connection.peer.iceConnectionState === 'connected' ||
+      connection.peer.iceConnectionState === 'completed');
+
+  if (captureLooksStalled) {
+    connection.stalledCaptureSampleCount += 1;
+  } else {
+    connection.stalledCaptureSampleCount = 0;
+  }
 
   console.log('[RemoteDesktopWebRtcHost][Perf] Host video stats', {
     streamId: connection.request.streamId,
@@ -606,8 +630,9 @@ const logWebRtcHostPerfStats = async (connection: ActiveWebRtcHostConnection): P
       muted: captureTrack?.muted,
       width: captureSettings.width,
       height: captureSettings.height,
-      frameRate: captureSettings.frameRate,
+      frameRate: captureFrameRate,
       displaySurface: (captureSettings as any).displaySurface,
+      stalledSampleCount: connection.stalledCaptureSampleCount,
     },
     outbound: {
       frameWidth: getFiniteNumber(outboundVideo?.frameWidth),
@@ -655,6 +680,29 @@ const logWebRtcHostPerfStats = async (connection: ActiveWebRtcHostConnection): P
   });
 
   connection.lastHostStatsSample = sample;
+  if (
+    captureLooksStalled &&
+    connection.stalledCaptureSampleCount >= WEBRTC_HOST_STALLED_CAPTURE_SAMPLE_LIMIT &&
+    !connection.recoveringStalledCapture
+  ) {
+    connection.recoveringStalledCapture = true;
+    const payload = {
+      streamId: connection.request.streamId,
+      webrtcSessionId: connection.request.webrtcSessionId,
+      peerConnectionState: connection.peer.connectionState,
+      iceConnectionState: connection.peer.iceConnectionState,
+      captureReadyState: captureTrack?.readyState,
+      captureMuted: captureTrack?.muted,
+      captureFrameRate,
+      framesEncoded: sample.framesEncoded,
+      framesSent: sample.framesSent,
+      encodedFrameDelta,
+      sentFrameDelta,
+      stalledSampleCount: connection.stalledCaptureSampleCount,
+    };
+    console.warn('[RemoteDesktopWebRtcHost] Recovering stalled capture track', payload);
+    connection.recoverStalledCapture?.('stalled-capture-track', payload);
+  }
 };
 
 const getElectronInvoke = (): ((channel: string, ...args: any[]) => Promise<unknown>) | null => {
@@ -1116,14 +1164,17 @@ export function RemoteDesktopWebRtcHostProvider({
       });
   }, []);
 
-  const scheduleMoveDispatch = useCallback((connection: ActiveWebRtcHostConnection) => {
-    if (connection.moveDispatchTimer != null) {
-      return;
-    }
-    connection.moveDispatchTimer = window.setTimeout(() => {
-      flushPendingMoveInput(connection);
-    }, 0);
-  }, [flushPendingMoveInput]);
+  const scheduleMoveDispatch = useCallback(
+    (connection: ActiveWebRtcHostConnection) => {
+      if (connection.moveDispatchTimer != null) {
+        return;
+      }
+      connection.moveDispatchTimer = window.setTimeout(() => {
+        flushPendingMoveInput(connection);
+      }, 0);
+    },
+    [flushPendingMoveInput]
+  );
 
   const stopPendingSessionPolling = useCallback(() => {
     if (pendingSessionPollTimerRef.current != null) {
@@ -1154,10 +1205,13 @@ export function RemoteDesktopWebRtcHostProvider({
       ['connected'].includes(connection.peer.connectionState);
     const hasRecentHostActivity =
       connection.lastHostEventAt > 0 && Date.now() - connection.lastHostEventAt < 2500;
+    const isInDisconnectedGracePeriod =
+      connection.disconnectedAt != null &&
+      Date.now() - connection.disconnectedAt < DISCONNECTED_GRACE_PERIOD_MS;
     return (
-      !['failed', 'closed', 'disconnected'].includes(connection.peer.connectionState) &&
-      !['failed', 'closed', 'disconnected'].includes(connection.peer.iceConnectionState) &&
-      (peerTransportConnected || hasRecentHostActivity)
+      !['failed', 'closed'].includes(connection.peer.connectionState) &&
+      !['failed', 'closed'].includes(connection.peer.iceConnectionState) &&
+      (peerTransportConnected || hasRecentHostActivity || isInDisconnectedGracePeriod)
     );
   }
 
@@ -1191,6 +1245,15 @@ export function RemoteDesktopWebRtcHostProvider({
             }
           );
         }
+        return false;
+      }
+      if (currentSessionId === REMOTE_DESKTOP_HOST_DEFAULT_SESSION_ID) {
+        console.warn('[RemoteDesktopWebRtcHost] Ignoring default self-viewer WebRTC session', {
+          webrtcSessionId: request.webrtcSessionId,
+          streamId: request.streamId,
+          streamType: request.streamType,
+          appId: request.appId,
+        });
         return false;
       }
       if (!request?.webrtcSessionId || !request.streamId) {
@@ -1396,7 +1459,12 @@ export function RemoteDesktopWebRtcHostProvider({
                   typeof nativeTrack?.getSettings === 'function' ? nativeTrack.getSettings() : null,
               });
               const nativeTrackLive = nativeTrack?.readyState === 'live';
-              if (!nativeProgress.ok && nativeTrackLive) {
+              const nativeTrackSettings =
+                typeof nativeTrack?.getSettings === 'function' ? nativeTrack.getSettings() : {};
+              const nativeTrackFrameRate = getFiniteNumber(nativeTrackSettings.frameRate);
+              const nativeTrackLooksUsable =
+                nativeTrackLive && nativeTrack?.muted !== true && nativeTrackFrameRate !== 0;
+              if (!nativeProgress.ok && nativeTrackLooksUsable) {
                 console.warn(
                   '[RemoteDesktopWebRtcHost] Native capture progress probe was slow; continuing with live track',
                   {
@@ -1404,14 +1472,11 @@ export function RemoteDesktopWebRtcHostProvider({
                     webrtcSessionId: request.webrtcSessionId,
                     streamId: request.streamId,
                     progress: nativeProgress,
-                    trackSettings:
-                      typeof nativeTrack?.getSettings === 'function'
-                        ? nativeTrack.getSettings()
-                        : null,
+                    trackSettings: nativeTrackSettings,
                   }
                 );
               }
-              if (!nativeProgress.ok && !nativeTrackLive) {
+              if (!nativeProgress.ok && !nativeTrackLooksUsable) {
                 for (const track of displayStream.getTracks()) {
                   try {
                     track.stop();
@@ -1484,10 +1549,14 @@ export function RemoteDesktopWebRtcHostProvider({
           pollTimer: null,
           perfStatsTimer: null,
           lastHostStatsSample: null,
+          stalledCaptureSampleCount: 0,
+          recoveringStalledCapture: false,
+          recoverStalledCapture: null,
           since: 0,
           token: hostToken,
           agentId: activeAgentId,
           lastHostEventAt: 0,
+          disconnectedAt: null,
           pendingMoveMessage: null,
           moveDispatchTimer: null,
           pendingTypeInputBatch: null,
@@ -1557,6 +1626,58 @@ export function RemoteDesktopWebRtcHostProvider({
           }
           cleanupHostConnection(request.webrtcSessionId);
         };
+        const markDisconnectedGraceStarted = () => {
+          if (connection.disconnectedAt == null) {
+            connection.disconnectedAt = Date.now();
+          }
+        };
+        const clearDisconnectedGrace = () => {
+          connection.disconnectedAt = null;
+          if (disconnectedCleanupTimer != null) {
+            window.clearTimeout(disconnectedCleanupTimer);
+            disconnectedCleanupTimer = null;
+          }
+        };
+        connection.recoverStalledCapture = (reason, payload) => {
+          if (!isCurrentHost()) {
+            return;
+          }
+          void reportHostError({
+            message: `Native ${request.streamType ?? 'desktop'} WebRTC capture stalled`,
+            code: reason,
+            recoverable: true,
+          }).catch(() => {});
+          console.warn('[RemoteDesktopWebRtcHost] Closing stalled host session for recovery', {
+            sessionId: currentSessionId,
+            streamId: request.streamId,
+            webrtcSessionId: request.webrtcSessionId,
+            reason,
+            ...payload,
+          });
+          stopHostForCurrentRequest({ markSessionClosed: true });
+        };
+        for (const track of displayStream.getVideoTracks()) {
+          track.addEventListener('mute', () => {
+            window.setTimeout(() => {
+              if (
+                !isCurrentHost() ||
+                track.readyState !== 'live' ||
+                track.muted !== true ||
+                connection.recoveringStalledCapture
+              ) {
+                return;
+              }
+              connection.recoveringStalledCapture = true;
+              connection.recoverStalledCapture?.('muted-capture-track', {
+                streamId: request.streamId,
+                webrtcSessionId: request.webrtcSessionId,
+                trackReadyState: track.readyState,
+                trackMuted: track.muted,
+                trackSettings: typeof track.getSettings === 'function' ? track.getSettings() : null,
+              });
+            }, WEBRTC_HOST_PERF_LOG_INTERVAL_MS);
+          });
+        }
         const flushPendingViewerIceCandidates = async (): Promise<void> => {
           if (!isCurrentHost() || !peer.currentRemoteDescription) {
             return;
@@ -1612,6 +1733,9 @@ export function RemoteDesktopWebRtcHostProvider({
             });
           }
           if (peer.iceConnectionState === 'failed' || peer.iceConnectionState === 'disconnected') {
+            if (peer.iceConnectionState === 'disconnected') {
+              markDisconnectedGraceStarted();
+            }
             void summarizeWebRtcSelectedCandidatePairs(peer)
               .then(selectedCandidatePairs => {
                 console.warn(
@@ -1638,6 +1762,12 @@ export function RemoteDesktopWebRtcHostProvider({
                 });
               });
           }
+          if (
+            ['connected', 'completed'].includes(peer.iceConnectionState) &&
+            peer.connectionState !== 'disconnected'
+          ) {
+            clearDisconnectedGrace();
+          }
         };
 
         peer.onconnectionstatechange = () => {
@@ -1649,13 +1779,11 @@ export function RemoteDesktopWebRtcHostProvider({
             });
           }
           if (peer.connectionState === 'connected') {
-            if (disconnectedCleanupTimer != null) {
-              window.clearTimeout(disconnectedCleanupTimer);
-              disconnectedCleanupTimer = null;
-            }
+            clearDisconnectedGrace();
             return;
           }
           if (peer.connectionState === 'disconnected') {
+            markDisconnectedGraceStarted();
             if (disconnectedCleanupTimer == null) {
               disconnectedCleanupTimer = window.setTimeout(() => {
                 disconnectedCleanupTimer = null;
@@ -1682,6 +1810,14 @@ export function RemoteDesktopWebRtcHostProvider({
           const markChannelOpen = () => {
             if (isCurrentHost()) {
               openInputChannels.add(channel);
+              console.log('[RemoteDesktopWebRtcHost] Input data channel opened', {
+                label: channel.label,
+                webrtcSessionId: request.webrtcSessionId,
+                streamId: request.streamId,
+                readyState: channel.readyState,
+                iceConnectionState: peer.iceConnectionState,
+                connectionState: peer.connectionState,
+              });
             }
           };
           if (channel.readyState === 'open') {
@@ -1690,20 +1826,24 @@ export function RemoteDesktopWebRtcHostProvider({
           channel.onopen = markChannelOpen;
           channel.onclose = () => {
             openInputChannels.delete(channel);
-            if (!isCurrentHost()) {
-              return;
-            }
-            window.setTimeout(() => {
-              if (!isCurrentHost()) {
-                return;
-              }
-              if (openInputChannels.size > 0) {
-                return;
-              }
-              stopHostForCurrentRequest();
-            }, DATA_CHANNEL_CLOSE_GRACE_PERIOD_MS);
+            console.warn('[RemoteDesktopWebRtcHost] Input data channel closed', {
+              label: channel.label,
+              webrtcSessionId: request.webrtcSessionId,
+              streamId: request.streamId,
+              iceConnectionState: peer.iceConnectionState,
+              connectionState: peer.connectionState,
+            });
           };
           channel.onerror = () => {
+            console.warn('[RemoteDesktopWebRtcHost] Input data channel error', {
+              label: channel.label,
+              webrtcSessionId: request.webrtcSessionId,
+              streamId: request.streamId,
+              readyState: channel.readyState,
+              bufferedAmount: channel.bufferedAmount,
+              iceConnectionState: peer.iceConnectionState,
+              connectionState: peer.connectionState,
+            });
             if (
               isCurrentHost() &&
               (peer.connectionState === 'failed' || peer.iceConnectionState === 'failed')
@@ -1965,6 +2105,12 @@ export function RemoteDesktopWebRtcHostProvider({
                     await flushPendingViewerIceCandidates();
                     const answer = await peer.createAnswer();
                     await peer.setLocalDescription(answer);
+                    await waitForIceGatheringComplete(peer, {
+                      timeoutMs: WEBRTC_HOST_ANSWER_ICE_GATHERING_TIMEOUT_MS,
+                      sessionId: currentSessionId,
+                      streamId: request.streamId,
+                      webrtcSessionId: request.webrtcSessionId,
+                    });
                     return peer.localDescription?.sdp ?? answer.sdp ?? '';
                   })(),
                   WEBRTC_HOST_ANSWER_TIMEOUT_MS,
@@ -2201,7 +2347,27 @@ export function RemoteDesktopWebRtcHostProvider({
           if (!sessionKey) {
             continue;
           }
+          const chatSessionId = String(sessionRecord?.chatSessionId ?? '');
+          if (chatSessionId === REMOTE_DESKTOP_HOST_DEFAULT_SESSION_ID) {
+            nextDiscoverySince = Math.max(nextDiscoverySince, discoveryTimestamp);
+            continue;
+          }
+          const sessionAgeMs = createdAt > 0 ? Date.now() - createdAt : 0;
+          const isFreshPendingSession =
+            createdAt <= 0 || sessionAgeMs <= PENDING_WEBRTC_SESSION_RETRY_TTL_MS;
           if (closedHostSessionIdsRef.current.has(sessionKey)) {
+            nextDiscoverySince = Math.max(nextDiscoverySince, discoveryTimestamp);
+            continue;
+          }
+          if (!isFreshPendingSession) {
+            if ((window as any).__AGLIT_DEBUG_WEBRTC__ === true) {
+              console.log('[RemoteDesktopWebRtcHost] Skipping stale pending WebRTC session', {
+                sessionId: sessionKey,
+                chatSessionId: sessionRecord?.chatSessionId,
+                streamId: sessionRecord?.streamId,
+                ageMs: sessionAgeMs,
+              });
+            }
             nextDiscoverySince = Math.max(nextDiscoverySince, discoveryTimestamp);
             continue;
           }
@@ -2210,20 +2376,24 @@ export function RemoteDesktopWebRtcHostProvider({
               nextDiscoverySince = Math.max(nextDiscoverySince, discoveryTimestamp);
               continue;
             }
-            console.warn(
-              '[RemoteDesktopWebRtcHost] Retrying stale previously seen pending WebRTC session',
-              {
-                sessionId: sessionKey,
-                chatSessionId: sessionRecord?.chatSessionId,
-                streamId: sessionRecord?.streamId,
-              }
-            );
-            seenPendingSessionIdsRef.current.delete(sessionKey);
+            if ((window as any).__AGLIT_DEBUG_WEBRTC__ === true) {
+              console.log(
+                '[RemoteDesktopWebRtcHost] Skipping previously handled pending WebRTC session',
+                {
+                  sessionId: sessionKey,
+                  chatSessionId: sessionRecord?.chatSessionId,
+                  streamId: sessionRecord?.streamId,
+                  ageMs: sessionAgeMs,
+                }
+              );
+            }
+            nextDiscoverySince = Math.max(nextDiscoverySince, discoveryTimestamp);
+            continue;
           }
           const request: RemoteDesktopWebRtcRequest = {
             streamId: String(sessionRecord?.streamId ?? ''),
             webrtcSessionId: sessionKey,
-            chatSessionId: String(sessionRecord?.chatSessionId ?? ''),
+            chatSessionId,
             agentId: typeof sessionRecord?.agentId === 'string' ? sessionRecord.agentId : undefined,
             iceServers: normalizeWebRtcIceServers(sessionRecord?.iceServers),
             createdAt,

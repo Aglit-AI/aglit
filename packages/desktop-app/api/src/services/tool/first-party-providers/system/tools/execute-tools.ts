@@ -1095,6 +1095,7 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
       );
       const failureCount = results.filter(result => result.isError).length;
       const deferredCount = results.filter(result => result.status === 'deferred').length;
+      const deferredResults = results.filter(result => result.status === 'deferred');
       const successCount = results.filter(
         result => !result.isError && result.status === 'completed'
       ).length;
@@ -1117,9 +1118,16 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
           deferredCount,
           errorCount: failureCount,
           results,
+          deferredResults,
+          nextStep:
+            deferredCount > 0
+              ? 'Completed child results are inline. Only call p1_system wait/view_tool_result for deferredResults toolExecutionIds.'
+              : 'All child results are complete and inline. Do not call p1_system wait or view_tool_result for this batch.',
         },
         'system',
-        `Executed ${toolExecutionIds.length} tools in parallel (${successCount} succeeded, ${failureCount} failed)`
+        deferredCount > 0
+          ? `Executed ${toolExecutionIds.length} tools in parallel (${successCount} succeeded, ${failureCount} failed, ${deferredCount} deferred; completed results are inline)`
+          : `Executed ${toolExecutionIds.length} tools in parallel (${successCount} succeeded, ${failureCount} failed; results are inline)`
       );
     } catch (error: any) {
       return this.createErrorResult(`Failed to execute tools: ${error.message || error}`, {

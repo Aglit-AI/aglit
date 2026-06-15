@@ -76,7 +76,6 @@ interface RemoteDesktopWebRtcSession {
 const SESSION_TTL_MS = 10 * 60 * 1000;
 const ANSWERED_SESSION_VIEWER_IDLE_TTL_MS = 2 * 60 * 1000;
 const VIEWER_HEARTBEAT_PERSIST_INTERVAL_MS = 5 * 1000;
-const SESSION_CREATE_DEDUPE_WINDOW_MS = 5 * 1000;
 const HOST_DISCOVERY_PENDING_WINDOW_MS = 2 * 60 * 1000;
 const UNANSWERED_SESSION_VIEWER_IDLE_TTL_MS = HOST_DISCOVERY_PENDING_WINDOW_MS + 30 * 1000;
 const SIGNALING_HEARTBEAT_PERSIST_INTERVAL_MS = 15 * 1000;
@@ -92,7 +91,7 @@ const WEBRTC_STORAGE_KEY = 'remote-desktop-webrtc';
 const DEFAULT_WEBRTC_ICE_SERVERS: RemoteDesktopWebRtcIceServer[] = [
   { urls: 'stun:stun.l.google.com:19302' },
 ];
-const CLOUDFLARE_TURN_CREDENTIAL_TIMEOUT_MS = 2500;
+const CLOUDFLARE_TURN_CREDENTIAL_TIMEOUT_MS = 8000;
 const SUPERVISOR_ROUTING_STATUS_TTL_MS = 500;
 
 let supervisorRoutingStatusCache: {
@@ -260,6 +259,87 @@ const iceServerHasTurnUrl = (server: RemoteDesktopWebRtcIceServer): boolean => {
   return urls.some(url => /^turns?:/i.test(url));
 };
 
+const isRemoteDesktopTurnRequired = (): boolean =>
+  process.env.AGLIT_REMOTE_DESKTOP_WEBRTC_REQUIRE_TURN === '1';
+
+const iceServerUrls = (server: RemoteDesktopWebRtcIceServer): string[] =>
+  typeof server.urls === 'string' ? [server.urls] : server.urls;
+
+const isCloudflareStunUrl = (url: string): boolean =>
+  /^stuns?:/i.test(url) && /(?:^|:)stun\.cloudflare\.com|(?:^|:)turn\.cloudflare\.com/i.test(url);
+
+const isTurnUrl = (url: string): boolean => /^turns?:/i.test(url);
+
+const cloudflareTurnUrlPriority = (url: string): number => {
+  const isUdp = /transport=udp/i.test(url) || !/transport=tcp/i.test(url);
+  const isTcp = /transport=tcp/i.test(url);
+  if (isUdp && /:3478\b/i.test(url)) {
+    return 0;
+  }
+  if (isTcp && /:443\b/i.test(url)) {
+    return 1;
+  }
+  if (isTcp && /:5349\b/i.test(url)) {
+    return 2;
+  }
+  if (isTcp && /:80\b/i.test(url)) {
+    return 3;
+  }
+  if (isTcp && /:3478\b/i.test(url)) {
+    return 4;
+  }
+  return 5;
+};
+
+const compactWorkerIceServers = (
+  iceServers: readonly RemoteDesktopWebRtcIceServer[]
+): RemoteDesktopWebRtcIceServer[] => {
+  const stunServers = iceServers
+    .map(server => ({
+      ...server,
+      urls: iceServerUrls(server).filter(url => /^stuns?:/i.test(url) && !isCloudflareStunUrl(url)),
+    }))
+    .filter(server => server.urls.length > 0)
+    .map(server => ({
+      ...server,
+      urls: server.urls.length === 1 ? server.urls[0] : server.urls,
+    }));
+
+  const turnEntries = iceServers.flatMap((server, serverIndex) =>
+    iceServerUrls(server)
+      .filter(isTurnUrl)
+      .map((url, urlIndex) => ({ server, url, serverIndex, urlIndex }))
+  );
+  const uniqueTurnEntries = turnEntries.filter(
+    (entry, index, entries) => entries.findIndex(candidate => candidate.url === entry.url) === index
+  );
+  uniqueTurnEntries.sort((left, right) => {
+    const priorityDelta =
+      cloudflareTurnUrlPriority(left.url) - cloudflareTurnUrlPriority(right.url);
+    if (priorityDelta !== 0) {
+      return priorityDelta;
+    }
+    const serverDelta = left.serverIndex - right.serverIndex;
+    if (serverDelta !== 0) {
+      return serverDelta;
+    }
+    return left.urlIndex - right.urlIndex;
+  });
+
+  const compactTurnServers = uniqueTurnEntries.slice(0, 2).map(entry => ({
+    urls: entry.url,
+    ...(entry.server.username ? { username: entry.server.username } : {}),
+    ...(entry.server.credential ? { credential: entry.server.credential } : {}),
+    ...(entry.server.credentialType ? { credentialType: entry.server.credentialType } : {}),
+  }));
+
+  const hasStun = stunServers.length > 0;
+  return cloneIceServers([
+    ...(hasStun ? stunServers : DEFAULT_WEBRTC_ICE_SERVERS),
+    ...compactTurnServers,
+  ]);
+};
+
 const cloneIceServers = (
   iceServers: readonly RemoteDesktopWebRtcIceServer[]
 ): RemoteDesktopWebRtcIceServer[] =>
@@ -407,7 +487,7 @@ export const resolveRemoteDesktopWebRtcIceServers = (
       .map(normalizeIceServer)
       .filter(Boolean) as RemoteDesktopWebRtcIceServer[];
     if (normalized.length > 0) {
-      return cloneIceServers(normalized);
+      return compactWorkerIceServers(normalized);
     }
   }
   return getRemoteDesktopWebRtcIceServers();
@@ -421,7 +501,7 @@ export const resolveRemoteDesktopWebRtcIceServersAsync = async (
       .map(normalizeIceServer)
       .filter(Boolean) as RemoteDesktopWebRtcIceServer[];
     if (normalized.length > 0) {
-      return cloneIceServers(normalized);
+      return compactWorkerIceServers(normalized);
     }
   }
 
@@ -431,7 +511,17 @@ export const resolveRemoteDesktopWebRtcIceServersAsync = async (
   }
 
   const cloudflareIceServers = await fetchCloudflareTurnIceServers();
-  return cloudflareIceServers ?? configured;
+  if (cloudflareIceServers) {
+    return compactWorkerIceServers(cloudflareIceServers);
+  }
+
+  if (isRemoteDesktopTurnRequired()) {
+    throw new Error(
+      'Remote desktop WebRTC requires TURN, but no TURN ICE servers could be resolved'
+    );
+  }
+
+  return configured;
 };
 
 const isProcessAlive = (pid: number): boolean => {
@@ -1052,67 +1142,6 @@ export class RemoteDesktopWebRtcService {
     this.cleanupExpiredSessions(now);
   }
 
-  private normalizeTargetValue(value: string | number | null | undefined): string {
-    if (typeof value === 'number' && Number.isFinite(value)) {
-      return String(value);
-    }
-    if (typeof value === 'string') {
-      return value.trim();
-    }
-    return '';
-  }
-
-  private targetsMatch(
-    left?: RemoteDesktopWebRtcSessionTarget,
-    right?: RemoteDesktopWebRtcSessionTarget
-  ): boolean {
-    return (
-      this.normalizeTargetValue(left?.streamType) ===
-        this.normalizeTargetValue(right?.streamType) &&
-      this.normalizeTargetValue(left?.appId) === this.normalizeTargetValue(right?.appId) &&
-      this.normalizeTargetValue(left?.windowId) === this.normalizeTargetValue(right?.windowId) &&
-      this.normalizeTargetValue(left?.displayId) === this.normalizeTargetValue(right?.displayId)
-    );
-  }
-
-  private findReusableSession(
-    agentId: string,
-    chatSessionId: string,
-    streamId: string,
-    target: RemoteDesktopWebRtcSessionTarget | undefined,
-    now: number
-  ): RemoteDesktopWebRtcSession | null {
-    let newestMatch: RemoteDesktopWebRtcSession | null = null;
-    for (const session of this.sessions.values()) {
-      if (
-        session.chatSessionId !== chatSessionId ||
-        session.streamId !== streamId ||
-        session.agentId !== agentId
-      ) {
-        continue;
-      }
-      if (
-        session.offerSdp ||
-        session.answerSdp ||
-        session.hostCandidates.length > 0 ||
-        session.viewerCandidates.length > 0 ||
-        session.events.some(event => event.type === 'error')
-      ) {
-        continue;
-      }
-      if (!this.targetsMatch(session.target, target)) {
-        continue;
-      }
-      if (now - session.createdAt > SESSION_CREATE_DEDUPE_WINDOW_MS) {
-        continue;
-      }
-      if (!newestMatch || session.createdAt > newestMatch.createdAt) {
-        newestMatch = session;
-      }
-    }
-    return newestMatch;
-  }
-
   private cleanupExpiredSessions(now = Date.now()): void {
     let removed = false;
     for (const [id, session] of this.sessions) {
@@ -1168,23 +1197,6 @@ export class RemoteDesktopWebRtcService {
     if (!normalizedAgentId) {
       throw new Error('agentId is required');
     }
-    const reusableSession = this.findReusableSession(
-      normalizedAgentId,
-      chatSessionId,
-      streamId,
-      target,
-      now
-    );
-    if (reusableSession) {
-      reusableSession.updatedAt = now;
-      reusableSession.discoveryUpdatedAt = now;
-      reusableSession.viewerLastSeenAt = now;
-      if (Array.isArray(iceServers) && iceServers.length > 0) {
-        reusableSession.iceServers = cloneIceServers(iceServers);
-      }
-      this.persistSessionsToDisk();
-      return reusableSession;
-    }
     const session: RemoteDesktopWebRtcSession = {
       sessionId: randomId(),
       chatSessionId,
@@ -1219,6 +1231,13 @@ export class RemoteDesktopWebRtcService {
     return this.sessions.get(sessionId) ?? null;
   }
 
+  private nextSignalEventTimestamp(session: RemoteDesktopWebRtcSession, now = Date.now()): number {
+    const lastEvent = session.events[session.events.length - 1];
+    const lastTimestamp =
+      lastEvent && typeof lastEvent.timestamp === 'number' ? lastEvent.timestamp : 0;
+    return Math.max(now, lastTimestamp + 1);
+  }
+
   deleteSession(sessionId: string): RemoteDesktopWebRtcSession | null {
     this.syncSessions();
     const session = this.sessions.get(sessionId) ?? null;
@@ -1234,8 +1253,9 @@ export class RemoteDesktopWebRtcService {
     this.syncSessions();
     const session = this.sessions.get(sessionId) ?? null;
     if (!session) return null;
+    const eventTimestamp = this.nextSignalEventTimestamp(session);
     session.offerSdp = sdp;
-    session.updatedAt = Date.now();
+    session.updatedAt = eventTimestamp;
     if (from === 'viewer') {
       session.viewerLastSeenAt = session.updatedAt;
     } else {
@@ -1245,7 +1265,7 @@ export class RemoteDesktopWebRtcService {
       type: 'offer',
       from,
       payload: { sdp },
-      timestamp: session.updatedAt,
+      timestamp: eventTimestamp,
     });
     this.persistSessionsToDisk();
     console.log('[RemoteDesktopWebRtcService] set-offer', {
@@ -1290,8 +1310,9 @@ export class RemoteDesktopWebRtcService {
         session.hostUfrag = nextUfrag;
       }
     }
+    const eventTimestamp = this.nextSignalEventTimestamp(session);
     session.answerSdp = sdp;
-    session.updatedAt = Date.now();
+    session.updatedAt = eventTimestamp;
     if (from === 'viewer') {
       session.viewerLastSeenAt = session.updatedAt;
     } else {
@@ -1301,7 +1322,7 @@ export class RemoteDesktopWebRtcService {
       type: 'answer',
       from,
       payload: { sdp },
-      timestamp: session.updatedAt,
+      timestamp: eventTimestamp,
     });
     this.persistSessionsToDisk();
     console.log('[RemoteDesktopWebRtcService] set-answer', {
@@ -1325,6 +1346,7 @@ export class RemoteDesktopWebRtcService {
     this.syncSessions();
     const session = this.sessions.get(sessionId) ?? null;
     if (!session) return null;
+    const eventTimestamp = this.nextSignalEventTimestamp(session);
     if (from === 'host') {
       const candidateUfrag = parseIceUfragFromCandidate(candidate);
       if (session.hostUfrag && candidateUfrag && session.hostUfrag !== candidateUfrag) {
@@ -1345,7 +1367,7 @@ export class RemoteDesktopWebRtcService {
     } else {
       session.viewerCandidates.push(candidate);
     }
-    session.updatedAt = Date.now();
+    session.updatedAt = eventTimestamp;
     if (from === 'viewer') {
       session.viewerLastSeenAt = session.updatedAt;
     } else {
@@ -1355,7 +1377,7 @@ export class RemoteDesktopWebRtcService {
       type: 'ice',
       from,
       payload: { candidate },
-      timestamp: session.updatedAt,
+      timestamp: eventTimestamp,
     });
     this.persistSessionsToDisk();
     console.log('[RemoteDesktopWebRtcService] add-ice-candidate', {
@@ -1379,7 +1401,8 @@ export class RemoteDesktopWebRtcService {
     this.syncSessions();
     const session = this.sessions.get(sessionId) ?? null;
     if (!session) return null;
-    session.updatedAt = Date.now();
+    const eventTimestamp = this.nextSignalEventTimestamp(session);
+    session.updatedAt = eventTimestamp;
     if (from === 'viewer') {
       session.viewerLastSeenAt = session.updatedAt;
     } else {
@@ -1389,7 +1412,7 @@ export class RemoteDesktopWebRtcService {
       type: 'error',
       from,
       payload,
-      timestamp: session.updatedAt,
+      timestamp: eventTimestamp,
     });
     this.persistSessionsToDisk();
     return session;

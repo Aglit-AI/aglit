@@ -816,7 +816,7 @@ describe('CodexAdapter prepareSession', () => {
     );
   });
 
-  it('buffers assistant messages without a phase until process exit', () => {
+  it('does not return assistant messages without a phase as final answers on process exit', () => {
     const adapter = new CodexAdapter();
     const safeWrite = jest.fn();
     const logAssistantMessage = jest.fn();
@@ -855,13 +855,11 @@ describe('CodexAdapter prepareSession', () => {
     );
     expect(verboseLog).toHaveBeenCalledWith(
       expect.stringContaining(
-        'Buffered assistant text item without final phase; deferring visibility until process exit.'
+        'Buffered assistant text item without final phase; not treating it as final.'
       ),
       expect.any(Object)
     );
-    expect(adapter.handleProcessExit(context)).toEqual({
-      assistantResponse: 'The Berlin Wall fell in 1989.',
-    });
+    expect(adapter.handleProcessExit(context)).toBeUndefined();
   });
 
   it('returns generated image artifacts as the final response when Codex exits without text', () => {
@@ -895,7 +893,7 @@ describe('CodexAdapter prepareSession', () => {
     expect(adapter.handleProcessExit(context)).toEqual({
       assistantResponse:
         'Done. I generated the image:\n\n' +
-        '![Generated image 1](/session-assets/agent-test/session-test/generated-images/codex/run-1/edited.png)',
+        '![Generated image 1](/session-assets/sessions/session-test/generated-images/codex/run-1/edited.png)',
     });
     expect(
       fs.readFileSync(
@@ -938,6 +936,7 @@ describe('CodexAdapter prepareSession', () => {
         item: {
           type: 'agent_message',
           text: '![Edited photo](attachment://generated-image.png)',
+          phase: 'final_answer',
         },
       },
       context
@@ -945,7 +944,7 @@ describe('CodexAdapter prepareSession', () => {
 
     expect(adapter.handleProcessExit(context)).toEqual({
       assistantResponse:
-        '![Edited photo](/session-assets/agent-test/session-test/generated-images/codex/run-2/edited.png)',
+        '![Edited photo](/session-assets/sessions/session-test/generated-images/codex/run-2/edited.png)',
     });
   });
 

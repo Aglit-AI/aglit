@@ -57,9 +57,12 @@ type LocalCursorOverlayState = {
 const POINTER_MOVE_THROTTLE_MS = 8;
 const TWO_FINGER_PINCH_DISTANCE_THRESHOLD_PX = 12;
 const TWO_FINGER_SCROLL_THRESHOLD_PX = 6;
+const FOUR_FINGER_SPREAD_THRESHOLD_PX = 28;
+const FOUR_FINGER_SWIPE_THRESHOLD_PX = 44;
 const TOUCH_DRAG_THRESHOLD_PX = 4;
 const TOUCH_HOLD_DRAG_DELAY_MS = 320;
 const KEYBOARD_TYPE_BATCH_DELAY_MS = 24;
+const KEYBOARD_INPUT_FOCUS_LEASE_MS = 10 * 60_000;
 
 const shouldLogInputDebug = (): boolean =>
   typeof window !== 'undefined' &&
@@ -71,6 +74,36 @@ const logInputDebug = (event: string, details: Record<string, unknown>): void =>
     return;
   }
   console.log('[WebRtcInputDebug]', event, details);
+};
+
+type TouchPointList = ArrayLike<{ clientX: number; clientY: number }>;
+
+const getTouchListCentroid = (touches: TouchPointList): { x: number; y: number } | null => {
+  if (touches.length === 0) {
+    return null;
+  }
+  let x = 0;
+  let y = 0;
+  for (let index = 0; index < touches.length; index += 1) {
+    x += touches[index]?.clientX ?? 0;
+    y += touches[index]?.clientY ?? 0;
+  }
+  return { x: x / touches.length, y: y / touches.length };
+};
+
+const getTouchListSpread = (
+  touches: TouchPointList,
+  centroid: { x: number; y: number }
+): number => {
+  let spread = 0;
+  for (let index = 0; index < touches.length; index += 1) {
+    const touch = touches[index];
+    if (!touch) {
+      continue;
+    }
+    spread += Math.hypot(touch.clientX - centroid.x, touch.clientY - centroid.y);
+  }
+  return spread / Math.max(1, touches.length);
 };
 
 const isEditableKeyboardTarget = (target: EventTarget | null): boolean => {
@@ -202,6 +235,7 @@ export const useWebRtcLiveStreamInteractions = ({
   const releaseCursorPressTimerRef = useRef<number | null>(null);
   const pendingKeyboardTextRef = useRef('');
   const pendingKeyboardTypeTimerRef = useRef<number | null>(null);
+  const lastKeyboardInputForwardedAtRef = useRef(0);
   const trackpadTouchStartTimerRef = useRef<number | null>(null);
   const pendingTouchTapTimerRef = useRef<number | null>(null);
   const pendingTouchTapRef = useRef<{ x: number; y: number; timestamp: number } | null>(null);
@@ -248,13 +282,13 @@ export const useWebRtcLiveStreamInteractions = ({
       (frameImageNaturalSize.height > 0 ? frameImageNaturalSize.height : undefined),
     enabled: isInteractive && hasInteractionContext,
     directInputTransport: {
-      isReady: () =>
-        (webRtcInputReliableChannelRef.current?.readyState === 'open' &&
-          webRtcInputVolatileChannelRef.current?.readyState === 'open') ||
-        webRtcInputReliableChannelRef.current?.readyState === 'open',
+      isReady: () => webRtcInputReliableChannelRef.current?.readyState === 'open',
       sendReliable: payload => {
         const channel = webRtcInputReliableChannelRef.current;
         if (!channel || channel.readyState !== 'open') {
+          return false;
+        }
+        if (channel.bufferedAmount > 256 * 1024) {
           return false;
         }
         try {
@@ -265,11 +299,14 @@ export const useWebRtcLiveStreamInteractions = ({
         }
       },
       sendVolatile: payload => {
-        const channel = webRtcInputVolatileChannelRef.current;
+        const channel =
+          webRtcInputVolatileChannelRef.current ?? webRtcInputReliableChannelRef.current;
         if (!channel || channel.readyState !== 'open') {
           return false;
         }
-        if (channel.bufferedAmount > 64 * 1024) {
+        const maxBufferedAmount =
+          channel === webRtcInputReliableChannelRef.current ? 256 * 1024 : 64 * 1024;
+        if (channel.bufferedAmount > maxBufferedAmount) {
           return false;
         }
         try {
@@ -338,6 +375,20 @@ export const useWebRtcLiveStreamInteractions = ({
     [flushPendingKeyboardType]
   );
 
+  const sendKeyboardTypeNow = useCallback(
+    (text: string) => {
+      if (!text) {
+        return;
+      }
+      flushPendingKeyboardType();
+      if (!interaction.isReady) {
+        return;
+      }
+      void interaction.type({ text, reason: 'User typed into live stream' });
+    },
+    [flushPendingKeyboardType, interaction]
+  );
+
   useEffect(() => {
     return () => {
       if (trackpadTouchStartTimerRef.current != null) {
@@ -357,7 +408,6 @@ export const useWebRtcLiveStreamInteractions = ({
       touchDragStartRef.current = null;
     };
   }, [flushPendingKeyboardType]);
-
 
   useEffect(() => {
     return () => {
@@ -949,7 +999,7 @@ export const useWebRtcLiveStreamInteractions = ({
       const nextY = Math.min(Math.max(originY + delta.y, 0), containerRect.height);
       const { target, coordinateSystem } = convertContainerPointToTarget(nextX, nextY);
       if (target && isInteractive && interaction.isReady) {
-        // Send the latest position (volatile channel will drop intermediates if congested)
+        // Send the latest position; the host coalesces high-rate move input before dispatch.
         void interaction.move({
           x: target.x,
           y: target.y,
@@ -1109,6 +1159,7 @@ export const useWebRtcLiveStreamInteractions = ({
       if (!isInteractive || event.button !== 0) {
         return;
       }
+      event.currentTarget.focus();
       lastPointerActivityRef.current = Date.now();
       logInputDebug('mouseDown', {
         button: event.button,
@@ -1835,12 +1886,7 @@ export const useWebRtcLiveStreamInteractions = ({
       event.currentTarget.releasePointerCapture?.(event.pointerId);
       event.preventDefault();
     },
-    [
-      clearPendingTouchTap,
-      hideLocalCursorOverlay,
-      releaseActiveRemoteMouseButton,
-      updateHoverFocus,
-    ]
+    [clearPendingTouchTap, hideLocalCursorOverlay, releaseActiveRemoteMouseButton, updateHoverFocus]
   );
 
   const flushPendingPointerMove = useCallback(() => {
@@ -2363,7 +2409,11 @@ export const useWebRtcLiveStreamInteractions = ({
         return;
       }
       event.preventDefault();
-      releaseActiveRemoteMouseButton('context menu before right-click', event.clientX, event.clientY);
+      releaseActiveRemoteMouseButton(
+        'context menu before right-click',
+        event.clientX,
+        event.clientY
+      );
       triggerInteractionClick(event.clientX, event.clientY, 'right', 'User right-click');
     },
     [interaction.isReady, isInteractive, releaseActiveRemoteMouseButton, triggerInteractionClick]
@@ -2434,6 +2484,29 @@ export const useWebRtcLiveStreamInteractions = ({
             });
           }
         }
+        event.preventDefault();
+        return;
+      }
+
+      if (event.touches.length >= 4) {
+        clearPendingTouchTap();
+        if (touchDragHoldTimerRef.current != null) {
+          window.clearTimeout(touchDragHoldTimerRef.current);
+          touchDragHoldTimerRef.current = null;
+        }
+        releaseActiveRemoteMouseButton('four-finger gesture start');
+        touchDragStartRef.current = null;
+        const centroid = getTouchListCentroid(event.touches);
+        if (!centroid) {
+          return;
+        }
+        activeTouchGestureRef.current = {
+          kind: 'four-finger',
+          initialSpread: getTouchListSpread(event.touches, centroid),
+          initialCentroidX: centroid.x,
+          initialCentroidY: centroid.y,
+          triggered: false,
+        };
         event.preventDefault();
         return;
       }
@@ -2534,6 +2607,7 @@ export const useWebRtcLiveStreamInteractions = ({
       interaction.isReady,
       interactiveContainerRef,
       isInteractive,
+      releaseActiveRemoteMouseButton,
       resolveInteractionPoints,
       shouldDeferSingleTouchToPointerPath,
       updateLocalCursorOverlay,
@@ -2628,6 +2702,59 @@ export const useWebRtcLiveStreamInteractions = ({
           lastCentroidY: centroid.y,
           mode: nextMode,
         };
+        event.preventDefault();
+        return;
+      }
+
+      if (activeGesture.kind === 'four-finger') {
+        if (event.touches.length < 4 || activeGesture.triggered) {
+          return;
+        }
+        const centroid = getTouchListCentroid(event.touches);
+        if (!centroid) {
+          return;
+        }
+        const spreadDelta =
+          getTouchListSpread(event.touches, centroid) - activeGesture.initialSpread;
+        const deltaX = centroid.x - activeGesture.initialCentroidX;
+        const deltaY = centroid.y - activeGesture.initialCentroidY;
+        const absDeltaX = Math.abs(deltaX);
+        const absDeltaY = Math.abs(deltaY);
+        if (spreadDelta >= FOUR_FINGER_SPREAD_THRESHOLD_PX) {
+          const coords = convertToVideoCoordinates(centroid.x, centroid.y);
+          const { target, screen, coordinateSystem } = resolveInteractionPoints(coords);
+          const gestureOrigin =
+            coordinateSystem === 'viewport' ||
+            coordinateSystem === 'window' ||
+            coordinateSystem === 'display'
+              ? target
+              : screen;
+          if (gestureOrigin) {
+            void interaction.gesture({
+              gestureType: 'show_desktop',
+              x: gestureOrigin.x,
+              y: gestureOrigin.y,
+              coordinateSystem,
+            });
+          } else {
+            void interaction.gesture({ gestureType: 'show_desktop' });
+          }
+          activeTouchGestureRef.current = {
+            ...activeGesture,
+            triggered: true,
+          };
+        } else if (Math.max(absDeltaX, absDeltaY) >= FOUR_FINGER_SWIPE_THRESHOLD_PX) {
+          const horizontal = absDeltaX >= absDeltaY;
+          void interaction.key({
+            key: horizontal ? (deltaX < 0 ? 'right' : 'left') : deltaY < 0 ? 'up' : 'down',
+            reason: 'User four-finger swipe from live stream',
+            modifiers: { control: true },
+          });
+          activeTouchGestureRef.current = {
+            ...activeGesture,
+            triggered: true,
+          };
+        }
         event.preventDefault();
         return;
       }
@@ -2736,6 +2863,51 @@ export const useWebRtcLiveStreamInteractions = ({
       updateZoom,
     ]
   );
+
+  useEffect(() => {
+    const container = interactiveContainerRef.current;
+    if (!container || !isInteractive) {
+      return;
+    }
+
+    const preventPageZoom = (event: globalThis.TouchEvent) => {
+      if (event.touches.length >= 2) {
+        event.preventDefault();
+      }
+    };
+    const preventGestureZoom = (event: Event) => {
+      event.preventDefault();
+    };
+
+    container.addEventListener('touchstart', preventPageZoom, {
+      capture: true,
+      passive: false,
+    });
+    container.addEventListener('touchmove', preventPageZoom, {
+      capture: true,
+      passive: false,
+    });
+    container.addEventListener('gesturestart', preventGestureZoom, {
+      capture: true,
+      passive: false,
+    });
+    container.addEventListener('gesturechange', preventGestureZoom, {
+      capture: true,
+      passive: false,
+    });
+    container.addEventListener('gestureend', preventGestureZoom, {
+      capture: true,
+      passive: false,
+    });
+
+    return () => {
+      container.removeEventListener('touchstart', preventPageZoom, { capture: true });
+      container.removeEventListener('touchmove', preventPageZoom, { capture: true });
+      container.removeEventListener('gesturestart', preventGestureZoom, { capture: true });
+      container.removeEventListener('gesturechange', preventGestureZoom, { capture: true });
+      container.removeEventListener('gestureend', preventGestureZoom, { capture: true });
+    };
+  }, [isInteractive]);
 
   const handleTouchEnd = useCallback(
     (event: TouchEvent<HTMLDivElement>) => {
@@ -2957,10 +3129,7 @@ export const useWebRtcLiveStreamInteractions = ({
     // active drag state between mousemove and mouseup, which turns drags into clicks.
   }, []);
 
-  const hasStreamInputFocus = useCallback(() => {
-    if (isLocalEditableElementFocused()) {
-      return false;
-    }
+  const hasStreamInputFocus = useCallback((options?: { allowEditableOverride?: boolean }) => {
     const container = interactiveContainerRef.current;
     const streamHasDomFocus =
       typeof document !== 'undefined' &&
@@ -2968,8 +3137,14 @@ export const useWebRtcLiveStreamInteractions = ({
       (document.activeElement === container || container.contains(document.activeElement));
     const hover = hoverFocusedRef.current;
     const capture = pointerCaptureRef.current != null;
-    const recent = Date.now() - lastPointerActivityRef.current < 4000;
-    return hover || capture || streamHasDomFocus || recent;
+    const now = Date.now();
+    const recent = now - lastPointerActivityRef.current < 4000;
+    const recentKeyboard =
+      now - lastKeyboardInputForwardedAtRef.current < KEYBOARD_INPUT_FOCUS_LEASE_MS;
+    if (isLocalEditableElementFocused() && !options?.allowEditableOverride) {
+      return false;
+    }
+    return hover || capture || streamHasDomFocus || recent || recentKeyboard;
   }, []);
 
   const processKeyboardEvent = useCallback(
@@ -2980,16 +3155,23 @@ export const useWebRtcLiveStreamInteractions = ({
       if (event.defaultPrevented) {
         return;
       }
-      if (isEditableKeyboardTarget(event.target) || isLocalEditableElementFocused()) {
+      const container = interactiveContainerRef.current;
+      if (container && event.target !== container) {
         return;
       }
-
+      const editableTarget = isEditableKeyboardTarget(event.target);
+      const editableFocused = isLocalEditableElementFocused();
+      if (editableTarget || editableFocused) {
+        return;
+      }
       const wantsKeyboard = hasStreamInputFocus();
+      const mappedSpecialKey = mapSpecialKeyFromKeyboardEvent(event.key);
       // For modified shortcuts (Cmd/Ctrl + letter like C/V for clipboard ops), be
       // extra permissive: if we have an interactive container at all, forward the
       // chord even if hover/focus detection is momentarily off.
       const isModifiedShortcut =
-        (event.metaKey || event.ctrlKey || event.altKey) && event.key.length === 1;
+        (event.metaKey || event.ctrlKey || event.altKey) &&
+        (event.key.length === 1 || mappedSpecialKey != null);
       // Editing keys like Backspace/Delete should also be lenient (common in remote
       // desktop after a click to focus a field; user may not have recent pointer
       // hover if they've moved the mouse away or are purely keyboard editing).
@@ -3017,8 +3199,8 @@ export const useWebRtcLiveStreamInteractions = ({
       ) {
         interactiveContainerRef.current.focus();
       }
+      lastKeyboardInputForwardedAtRef.current = Date.now();
 
-      const mappedSpecialKey = mapSpecialKeyFromKeyboardEvent(event.key);
       if (mappedSpecialKey && platformModifierKeys.has(mappedSpecialKey)) {
         return;
       }
@@ -3041,20 +3223,26 @@ export const useWebRtcLiveStreamInteractions = ({
         if (isPasteShortcut && !event.altKey) {
           event.preventDefault();
           flushPendingKeyboardType();
-          if (typeof navigator !== 'undefined' && typeof navigator.clipboard?.readText === 'function') {
-            void navigator.clipboard.readText().then(text => {
-              if (!text) {
-                return;
-              }
-              void interaction.type({
-                text,
-                reason: 'User pasted local clipboard into live stream',
+          if (
+            typeof navigator !== 'undefined' &&
+            typeof navigator.clipboard?.readText === 'function'
+          ) {
+            void navigator.clipboard
+              .readText()
+              .then(text => {
+                if (!text) {
+                  return;
+                }
+                void interaction.type({
+                  text,
+                  reason: 'User pasted local clipboard into live stream',
+                });
+              })
+              .catch(error => {
+                console.warn('[WebRtcInputDebug] Failed to read local clipboard for stream paste', {
+                  error,
+                });
               });
-            }).catch(error => {
-              console.warn('[WebRtcInputDebug] Failed to read local clipboard for stream paste', {
-                error,
-              });
-            });
           }
           return;
         }
@@ -3144,21 +3332,6 @@ export const useWebRtcLiveStreamInteractions = ({
     [processKeyboardEvent]
   );
 
-  useEffect(() => {
-    if (!isInteractive) {
-      return;
-    }
-
-    const handleDocumentKeyDown = (event: globalThis.KeyboardEvent) => {
-      processKeyboardEvent(event);
-    };
-
-    document.addEventListener('keydown', handleDocumentKeyDown, true);
-    return () => {
-      document.removeEventListener('keydown', handleDocumentKeyDown, true);
-    };
-  }, [isInteractive, processKeyboardEvent]);
-
   // Support pasting into the desktop (and other visual) stream.
   // When the stream has focus/hover, a paste event will inject the clipboard text
   // by queuing it as keyboard type input. This types the pasted content into whatever
@@ -3172,13 +3345,10 @@ export const useWebRtcLiveStreamInteractions = ({
       const text = (event as any).clipboardData?.getData('text/plain') ?? '';
       if (text) {
         event.preventDefault();
-        flushPendingKeyboardType();
-        for (const char of text) {
-          queueKeyboardType(char);
-        }
+        sendKeyboardTypeNow(text);
       }
     },
-    [isInteractive, flushPendingKeyboardType, queueKeyboardType]
+    [isInteractive, sendKeyboardTypeNow]
   );
 
   const handleCopy = useCallback(
@@ -3204,6 +3374,9 @@ export const useWebRtcLiveStreamInteractions = ({
     if (!container) return;
 
     const onPaste = (ev: ClipboardEvent) => {
+      if (isEditableKeyboardTarget(ev.target) || isLocalEditableElementFocused()) {
+        return;
+      }
       // Only if the stream looks focused for input (use same broad check as keys)
       const streamHasDomFocus =
         typeof document !== 'undefined' &&
@@ -3221,26 +3394,9 @@ export const useWebRtcLiveStreamInteractions = ({
     };
 
     container.addEventListener('paste', onPaste as any);
-    // Also listen on document for paste when the stream is the active input surface
-    const onDocPaste = (ev: ClipboardEvent) => {
-      const streamHasDomFocus =
-        typeof document !== 'undefined' &&
-        (document.activeElement === container || container.contains(document.activeElement));
-      const recent = Date.now() - lastPointerActivityRef.current < 4000;
-      if (
-        hoverFocusedRef.current ||
-        pointerCaptureRef.current != null ||
-        streamHasDomFocus ||
-        recent
-      ) {
-        handlePaste(ev as any);
-      }
-    };
-    document.addEventListener('paste', onDocPaste as any);
 
     return () => {
       container.removeEventListener('paste', onPaste as any);
-      document.removeEventListener('paste', onDocPaste as any);
     };
   }, [isInteractive, handlePaste, interactiveContainerRef]);
 
@@ -3255,6 +3411,9 @@ export const useWebRtcLiveStreamInteractions = ({
     if (!container) return;
 
     const onCopy = (ev: ClipboardEvent) => {
+      if (isEditableKeyboardTarget(ev.target) || isLocalEditableElementFocused()) {
+        return;
+      }
       const streamHasDomFocus =
         typeof document !== 'undefined' &&
         (document.activeElement === container || container.contains(document.activeElement));
@@ -3272,25 +3431,8 @@ export const useWebRtcLiveStreamInteractions = ({
 
     container.addEventListener('copy', onCopy as any);
 
-    const onDocCopy = (ev: ClipboardEvent) => {
-      const streamHasDomFocus =
-        typeof document !== 'undefined' &&
-        (document.activeElement === container || container.contains(document.activeElement));
-      const recent = Date.now() - lastPointerActivityRef.current < 4000;
-      if (
-        hoverFocusedRef.current ||
-        pointerCaptureRef.current != null ||
-        streamHasDomFocus ||
-        recent
-      ) {
-        handleCopy(ev as any);
-      }
-    };
-    document.addEventListener('copy', onDocCopy as any);
-
     return () => {
       container.removeEventListener('copy', onCopy as any);
-      document.removeEventListener('copy', onDocCopy as any);
     };
   }, [isInteractive, handleCopy, interactiveContainerRef]);
 
@@ -3436,7 +3578,7 @@ export const useWebRtcLiveStreamInteractions = ({
       void interaction.key({
         key: 'space',
         reason: 'User Finder search shortcut from live stream toolbar',
-        modifiers: { command: true, option: true },
+        modifiers: { command: true },
       });
       return;
     }

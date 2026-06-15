@@ -33,6 +33,7 @@ import {
   updateSessionProfiles,
   updateSessionTitle,
 } from '../chat/chat-history-service';
+import { resolveSessionPath } from '../chat/session-path-resolver';
 import { persistSessionAgentSnapshot } from '../chat/session-agent-snapshot';
 import { writeSessionConfigFile } from '../chat/session-config-utils';
 import { stampDeferredToolSoftTimeout } from '../tool/deferred-tool-execution-hints';
@@ -1847,7 +1848,7 @@ try {
       return null;
     }
 
-    return `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(sessionId)}/${encodedRelativePath}`;
+    return `/session-assets/sessions/${encodeURIComponent(sessionId)}/${encodedRelativePath}`;
   }
 
   private normalizeAgentAssets(assets?: AgentAsset[] | null): AgentAsset[] {
@@ -4742,10 +4743,7 @@ try {
         sessionPath = sessionPathFromMeta;
       } else if (requestSessionId) {
         // Use storageManager to get correct base path (handles dev/prod environments)
-        sessionPath = this.storageManager.getFullFilePath(
-          ['agents', agentId, 'sessions', requestSessionId],
-          { ensureDirectory: false }
-        );
+        sessionPath = resolveSessionPath(this.storageManager, { sessionId: requestSessionId });
       }
 
       if (requestSessionId && sessionPath) {
@@ -5216,6 +5214,7 @@ try {
               : {}),
             ...(pendingToolAppId ? { appId: pendingToolAppId } : {}),
             ...(pendingToolPreviewPayload ? { previewPayload: pendingToolPreviewPayload } : {}),
+            isRemoteSession: Boolean((req as any).remoteSession),
             pausedType: 'manual',
             manualActions: [
               { id: 'resume', label: 'Resume' },
@@ -5461,6 +5460,7 @@ try {
             : {}),
           ...(pendingToolAppId ? { appId: pendingToolAppId } : {}),
           ...(pendingToolPreviewPayload ? { previewPayload: pendingToolPreviewPayload } : {}),
+          isRemoteSession: Boolean((req as any).remoteSession),
           ...streamIdentityHints,
         };
 
@@ -6732,10 +6732,7 @@ try {
     }
 
     try {
-      const sessionPath = this.storageManager.getFullFilePath(
-        ['agents', agentId, 'sessions', sessionId],
-        { ensureDirectory: false }
-      );
+      const sessionPath = resolveSessionPath(this.storageManager, { sessionId });
 
       if (!sessionPath || !fs.existsSync(sessionPath)) {
         console.warn(
@@ -8509,10 +8506,9 @@ try {
       return false;
     }
 
-    const expectedSessionPath = this.storageManager.getFullFilePath(
-      ['agents', params.agentId, 'sessions', requestSessionId],
-      { ensureDirectory: false }
-    );
+    const expectedSessionPath = resolveSessionPath(this.storageManager, {
+      sessionId: requestSessionId,
+    });
     const absoluteSessionPath = path.resolve(expectedSessionPath);
     const approvedSessionRoots = new Set<string>([absoluteSessionPath]);
     try {
@@ -8732,9 +8728,7 @@ try {
 
       const sessionPath =
         this.storageManager && typeof this.storageManager.getFullFilePath === 'function'
-          ? this.storageManager.getFullFilePath(['agents', agentId, 'sessions', params.sessionId], {
-              ensureDirectory: false,
-            })
+          ? resolveSessionPath(this.storageManager, { sessionId: params.sessionId })
           : null;
       const sessionConfig = sessionPath ? readSessionConfig(sessionPath) : null;
       if (sessionConfig?.autoApproveTools === true) {
@@ -9073,12 +9067,12 @@ try {
         try {
           const backlogFilename = `${context.streamId}.ansi`;
           const backlogFullPath = this.storageManager.getFullFilePath(
-            ['agents', agentId, 'sessions', sessionId, 'terminal-assets', backlogFilename],
+            ['sessions', sessionId, 'terminal-assets', backlogFilename],
             { ensureParent: true }
           );
           const fsSync = require('fs');
           fsSync.writeFileSync(backlogFullPath, message, 'utf-8');
-          terminalPath = `/session-assets/${agentId}/${sessionId}/terminal-assets/${backlogFilename}`;
+          terminalPath = `/session-assets/sessions/${sessionId}/terminal-assets/${backlogFilename}`;
         } catch (writeError) {
           console.warn(
             '⚠️ [AgentManagementService] Failed to write terminal asset file:',
@@ -9509,6 +9503,7 @@ try {
           ...(metadataRecord.previewPayload && typeof metadataRecord.previewPayload === 'object'
             ? { previewPayload: metadataRecord.previewPayload as Record<string, unknown> }
             : {}),
+          ...(metadataRecord.isRemoteSession === true ? { isRemoteSession: true } : {}),
         };
         void this.notifyEmailRelayPendingApproval(pendingEntry);
       }
@@ -10126,6 +10121,7 @@ try {
           id: toolExecutionId,
           agentId,
           sessionId,
+          isRemoteSession: entry.isRemoteSession === true,
           timeoutMs: toolTimeoutMs ?? undefined,
           toolContext: approvedExecutionToolContext,
           abortSignal,
@@ -10228,7 +10224,7 @@ try {
               sessionPath ||
               container
                 .resolve<FileStorageManager>('StorageManager')
-                .getFullFilePath(['agents', agentId, 'sessions', sessionId], {
+                .getFullFilePath(['sessions', sessionId], {
                   ensureParent: false,
                 });
             void this.triggerSessionResume({
@@ -10269,7 +10265,7 @@ try {
                 sessionPath ||
                 container
                   .resolve<FileStorageManager>('StorageManager')
-                  .getFullFilePath(['agents', agentId, 'sessions', sessionId], {
+                  .getFullFilePath(['sessions', sessionId], {
                     ensureParent: false,
                   });
               void this.triggerSessionResume({
@@ -10381,7 +10377,7 @@ try {
               sessionPath ||
               container
                 .resolve<FileStorageManager>('StorageManager')
-                .getFullFilePath(['agents', agentId, 'sessions', sessionId], {
+                .getFullFilePath(['sessions', sessionId], {
                   ensureParent: false,
                 });
             void this.triggerSessionResume({
@@ -10410,7 +10406,7 @@ try {
               sessionPath ||
               container
                 .resolve<FileStorageManager>('StorageManager')
-                .getFullFilePath(['agents', agentId, 'sessions', sessionId], {
+                .getFullFilePath(['sessions', sessionId], {
                   ensureParent: false,
                 });
             void this.triggerSessionResume({
@@ -10454,7 +10450,7 @@ try {
   ): Promise<CallToolResult> {
     const toolsProviderService = this.requireToolsProviderService();
     const storageManager = container.resolve<FileStorageManager>('StorageManager');
-    const sessionPath = storageManager.getFullFilePath(['agents', agentId, 'sessions', sessionId], {
+    const sessionPath = storageManager.getFullFilePath(['sessions', sessionId], {
       ensureParent: false,
     });
 
@@ -10564,6 +10560,7 @@ try {
           id: toolExecutionId,
           agentId,
           sessionId,
+          isRemoteSession: false,
           timeoutMs: toolTimeoutMs ?? undefined,
           toolContext: fallbackExecutionToolContext,
           abortSignal,
@@ -10663,7 +10660,7 @@ try {
     hideReasonFromConversation?: boolean
   ): Promise<void> {
     const storageManager = container.resolve<FileStorageManager>('StorageManager');
-    const sessionPath = storageManager.getFullFilePath(['agents', agentId, 'sessions', sessionId], {
+    const sessionPath = storageManager.getFullFilePath(['sessions', sessionId], {
       ensureParent: false,
     });
 

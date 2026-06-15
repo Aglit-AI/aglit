@@ -95,14 +95,11 @@ interface ChatSession {
 }
 
 async function initSession(agentId: string): Promise<ChatSession> {
-  const response = await fetch(
-    `${CONFIG.baseUrl}/agents/${encodeURIComponent(agentId)}/sessions/init`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({}),
-    }
-  );
+  const response = await fetch(`${CONFIG.baseUrl}/sessions/init`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ agentId }),
+  });
 
   if (!response.ok) {
     const error = await response.text();
@@ -430,10 +427,10 @@ async function main(): Promise<void> {
   // Check server availability
   console.log(`Checking server at ${CONFIG.baseUrl}...`);
   try {
-    const response = await fetch(`${CONFIG.baseUrl}/agents/root-agent/sessions/init`, {
+    const response = await fetch(`${CONFIG.baseUrl}/sessions/init`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({}),
+      body: JSON.stringify({ agentId: 'root-agent' }),
     });
     if (!response.ok) {
       throw new Error(`Server returned ${response.status}`);

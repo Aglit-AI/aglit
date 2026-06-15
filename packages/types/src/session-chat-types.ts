@@ -122,7 +122,7 @@ export function isValidChatModeParam(value: unknown): value is ChatModeParam {
  * from filesystem session data.
  *
  * These types are used to build the recent conversations UI by scanning
- * ~/.aglit-ai/agents/<agent-id>/sessions/<session-id>/ directories.
+ * ~/.aglit-ai/sessions/<session-id>/ directories.
  */
 
 /**

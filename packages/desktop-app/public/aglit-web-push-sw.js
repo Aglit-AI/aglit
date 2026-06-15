@@ -1,0 +1,112 @@
+const LATEST_NOTIFICATION_URL = '/api/users/me/push/notifications/latest';
+const DEFAULT_ICON_URL = '/logo-icon.png';
+
+const buildNotificationUrl = data => {
+  if (!data || typeof data !== 'object') {
+    return '/';
+  }
+  const deepLink = typeof data.deepLink === 'string' ? data.deepLink : '';
+  if (
+    deepLink.startsWith('/') ||
+    deepLink.startsWith('https://') ||
+    deepLink.startsWith('http://')
+  ) {
+    return deepLink;
+  }
+  const agentId = typeof data.agentId === 'string' ? data.agentId : '';
+  const sessionId = typeof data.sessionId === 'string' ? data.sessionId : '';
+  if (agentId && sessionId) {
+    return `/agents/${encodeURIComponent(agentId)}/chats/${encodeURIComponent(sessionId)}`;
+  }
+  return '/';
+};
+
+const fetchLatestNotification = async () => {
+  const response = await fetch(LATEST_NOTIFICATION_URL, {
+    credentials: 'include',
+    cache: 'no-store',
+  });
+  if (!response.ok) {
+    throw new Error(`Latest notification fetch failed: ${response.status}`);
+  }
+  const payload = await response.json();
+  return payload && typeof payload === 'object' ? payload.notification : null;
+};
+
+const getWindowClients = () => self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+
+const postToVisibleClients = async notification => {
+  const windowClients = await getWindowClients();
+  let posted = false;
+  for (const client of windowClients) {
+    if (client.visibilityState === 'visible') {
+      client.postMessage({
+        type: 'aglit:task-notification',
+        notification,
+      });
+      posted = true;
+    }
+  }
+  return posted;
+};
+
+self.addEventListener('push', event => {
+  event.waitUntil(
+    (async () => {
+      let notification = null;
+      try {
+        notification = await fetchLatestNotification();
+      } catch (error) {
+        console.warn('[AglitWebPush] Failed to fetch latest notification', error);
+      }
+
+      if (!notification) {
+        notification = {
+          title: 'Aglit AI',
+          body: 'Your task is complete',
+          data: {},
+        };
+      }
+
+      const handledByVisibleClient = await postToVisibleClients(notification);
+      if (handledByVisibleClient) {
+        return;
+      }
+
+      const data = notification.data || {};
+      const targetUrl = buildNotificationUrl(data);
+      await self.registration.showNotification(notification.title || 'Aglit AI', {
+        body: notification.body || 'Your task is complete',
+        icon: DEFAULT_ICON_URL,
+        badge: DEFAULT_ICON_URL,
+        image: notification.imageUrl || undefined,
+        tag:
+          typeof data.sessionId === 'string'
+            ? `aglit-session-${data.sessionId}`
+            : 'aglit-session-completed',
+        renotify: true,
+        data: {
+          targetUrl,
+          notification,
+        },
+      });
+    })()
+  );
+});
+
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  event.waitUntil(
+    (async () => {
+      const targetUrl = event.notification.data?.targetUrl || '/';
+      const absoluteUrl = new URL(targetUrl, self.location.origin).toString();
+      const windowClients = await getWindowClients();
+      for (const client of windowClients) {
+        if ('focus' in client && client.url === absoluteUrl) {
+          return client.focus();
+        }
+      }
+      return self.clients.openWindow(absoluteUrl);
+    })()
+  );
+});

@@ -212,10 +212,7 @@ export function useRemoteCameraCapture({
       // Notify server that camera started
       const deviceLabel = stream.getVideoTracks()[0]?.label ?? 'Camera';
       deviceLabelRef.current = deviceLabel;
-      const startEndpoint = runtimeAPI.isSharedRemoteContext()
-        ? RuntimeApiEndpoint.START_REMOTE_CAMERA_PUBLIC
-        : RuntimeApiEndpoint.START_REMOTE_CAMERA;
-      await runtimeAPI.requestEndpoint(startEndpoint, {
+      await runtimeAPI.requestEndpoint(RuntimeApiEndpoint.START_REMOTE_CAMERA, {
         input: {
           sessionId,
           streamId: request.streamId,
@@ -268,10 +265,7 @@ export function useRemoteCameraCapture({
       // Notify server about permission denied
       if (sessionId && request.streamId) {
         try {
-          const stopEndpoint = runtimeAPI.isSharedRemoteContext()
-            ? RuntimeApiEndpoint.STOP_REMOTE_CAMERA_PUBLIC
-            : RuntimeApiEndpoint.STOP_REMOTE_CAMERA;
-          await runtimeAPI.requestEndpoint(stopEndpoint, {
+          await runtimeAPI.requestEndpoint(RuntimeApiEndpoint.STOP_REMOTE_CAMERA, {
             input: {
               sessionId,
               streamId: request.streamId,
@@ -315,28 +309,27 @@ export function useRemoteCameraCapture({
         const frameTimestamp = Date.now();
 
         // Send frame to server using JSON with base64-encoded data
-        const uploadEndpoint = runtimeAPI.isSharedRemoteContext()
-          ? RuntimeApiEndpoint.UPLOAD_REMOTE_CAMERA_FRAME_PUBLIC
-          : RuntimeApiEndpoint.UPLOAD_REMOTE_CAMERA_FRAME;
-        const uploadResponse = await runtimeAPI.requestEndpoint(uploadEndpoint, {
-          input: {
-            sessionId,
-            streamId,
-            frame: dataUrl, // Send as data URL, server will extract base64
-            timestamp: frameTimestamp,
-            width: canvas.width,
-            height: canvas.height,
-          },
-        });
+        const uploadResponse = await runtimeAPI.requestEndpoint(
+          RuntimeApiEndpoint.UPLOAD_REMOTE_CAMERA_FRAME,
+          {
+            input: {
+              sessionId,
+              streamId,
+              frame: dataUrl, // Send as data URL, server will extract base64
+              timestamp: frameTimestamp,
+              width: canvas.width,
+              height: canvas.height,
+            },
+          }
+        );
 
         const frameId =
           uploadResponse && uploadResponse.success !== false ? uploadResponse.frameId : undefined;
         if (frameId && agentId) {
-          const encodedAgent = encodeURIComponent(agentId);
           const encodedSession = encodeURIComponent(sessionId);
           const encodedStream = encodeURIComponent(streamId);
           const encodedFrame = encodeURIComponent(frameId);
-          const framePath = `/session-assets/${encodedAgent}/${encodedSession}/remote-camera/${encodedStream}/frames/${encodedFrame}.jpg`;
+          const framePath = `/session-assets/sessions/${encodedSession}/remote-camera/${encodedStream}/frames/${encodedFrame}.jpg`;
           const deviceLabel = deviceLabelRef.current ?? 'Camera';
           useLiveStreamStore.getState().ingestEvent(
             sessionId,
@@ -403,10 +396,7 @@ export function useRemoteCameraCapture({
       // Notify server
       if (sessionId && streamId) {
         try {
-          const stopEndpoint = runtimeAPI.isSharedRemoteContext()
-            ? RuntimeApiEndpoint.STOP_REMOTE_CAMERA_PUBLIC
-            : RuntimeApiEndpoint.STOP_REMOTE_CAMERA;
-          await runtimeAPI.requestEndpoint(stopEndpoint, {
+          await runtimeAPI.requestEndpoint(RuntimeApiEndpoint.STOP_REMOTE_CAMERA, {
             input: {
               sessionId,
               streamId,
@@ -459,11 +449,8 @@ export function useRemoteCameraCapture({
       const currentStreamId =
         stateRef.current.streamId ?? pendingRequestRef.current?.streamId ?? null;
       if (currentSessionId && currentStreamId) {
-        const stopEndpoint = runtimeAPI.isSharedRemoteContext()
-          ? RuntimeApiEndpoint.STOP_REMOTE_CAMERA_PUBLIC
-          : RuntimeApiEndpoint.STOP_REMOTE_CAMERA;
         runtimeAPI
-          .requestEndpoint(stopEndpoint, {
+          .requestEndpoint(RuntimeApiEndpoint.STOP_REMOTE_CAMERA, {
             input: {
               sessionId: currentSessionId,
               streamId: currentStreamId,

@@ -171,6 +171,9 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   FCM_CLIENT_EMAIL?: string;
   FCM_PRIVATE_KEY?: string;
   FCM_TOKEN_URI?: string;
+  WEB_PUSH_VAPID_PUBLIC_KEY?: string;
+  WEB_PUSH_VAPID_PRIVATE_KEY?: string;
+  WEB_PUSH_VAPID_SUBJECT?: string;
   DEBUG?: string;
 }
 
@@ -287,6 +290,21 @@ const normalizeRegisteredDeviceSpecs = (value: unknown): RegisteredDeviceSpecs |
         }
       : undefined;
   const specs: RegisteredDeviceSpecs = {
+    ...(typeof record.modelName === 'string' && record.modelName.trim().length > 0
+      ? { modelName: record.modelName.trim() }
+      : {}),
+    ...(typeof record.model === 'string' && record.model.trim().length > 0
+      ? { model: record.model.trim() }
+      : {}),
+    ...(typeof record.hardwareModel === 'string' && record.hardwareModel.trim().length > 0
+      ? { hardwareModel: record.hardwareModel.trim() }
+      : {}),
+    ...(typeof record.productName === 'string' && record.productName.trim().length > 0
+      ? { productName: record.productName.trim() }
+      : {}),
+    ...(typeof record.marketingName === 'string' && record.marketingName.trim().length > 0
+      ? { marketingName: record.marketingName.trim() }
+      : {}),
     ...(typeof record.architecture === 'string' && record.architecture.trim().length > 0
       ? { architecture: record.architecture.trim() }
       : {}),
@@ -391,9 +409,9 @@ const normalizeRemoteDeviceId = (deviceId: string): string => {
 };
 
 const buildLatestDesktopFrameUrl = (deviceId: string): string =>
-  `/devices/${encodeURIComponent(
+  `/remote-access/api/session-assets/sessions/device-latest-frame/desktop/latest.png?agentId=root-agent&deviceId=${encodeURIComponent(
     deviceId
-  )}/remote-access/api/session-assets/root-agent/device-latest-frame/desktop/latest.png`;
+  )}`;
 
 const syncDemoSubdomainRegistration = async (
   env: Env,
@@ -1247,6 +1265,88 @@ async function sendFcmNotification(
     // Ignore JSON parse errors
   }
 
+  return { success: false, error: errorMessage, statusCode: response.status };
+}
+
+const resolveWebPushPublicKey = (env: Env): string | null => {
+  const publicKey = env.WEB_PUSH_VAPID_PUBLIC_KEY?.trim();
+  const privateKey = env.WEB_PUSH_VAPID_PRIVATE_KEY?.trim();
+  if (!publicKey || !privateKey) {
+    return null;
+  }
+  return publicKey;
+};
+
+async function generateWebPushVapidJwt(env: Env, endpoint: string): Promise<string | null> {
+  const privateKeyPem = env.WEB_PUSH_VAPID_PRIVATE_KEY?.trim();
+  if (!privateKeyPem) {
+    return null;
+  }
+
+  const aud = new URL(endpoint).origin;
+  const subject = env.WEB_PUSH_VAPID_SUBJECT?.trim() || 'mailto:support@aglit.ai';
+  const header = { typ: 'JWT', alg: 'ES256' };
+  const payload = {
+    aud,
+    exp: Math.floor(Date.now() / 1000) + 12 * 60 * 60,
+    sub: subject,
+  };
+  const signatureInput = `${base64urlEncode(JSON.stringify(header))}.${base64urlEncode(
+    JSON.stringify(payload)
+  )}`;
+  const privateKey = await importAPNsKey(privateKeyPem);
+  const signature = await crypto.subtle.sign(
+    { name: 'ECDSA', hash: 'SHA-256' },
+    privateKey,
+    new TextEncoder().encode(signatureInput)
+  );
+  return `${signatureInput}.${base64urlEncode(new Uint8Array(signature))}`;
+}
+
+async function sendWebPushNotification(
+  env: Env,
+  endpoint: string
+): Promise<{ success: boolean; error?: string; statusCode?: number }> {
+  const publicKey = resolveWebPushPublicKey(env);
+  if (!publicKey) {
+    return { success: false, error: 'Web Push not configured on server' };
+  }
+
+  let jwt: string | null = null;
+  try {
+    jwt = await generateWebPushVapidJwt(env, endpoint);
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Failed to sign Web Push request',
+    };
+  }
+  if (!jwt) {
+    return { success: false, error: 'Web Push VAPID private key missing' };
+  }
+
+  const response = await fetch(endpoint, {
+    method: 'POST',
+    headers: {
+      TTL: '2419200',
+      Urgency: 'normal',
+      Authorization: `vapid t=${jwt}, k=${publicKey}`,
+    },
+  });
+
+  if (response.ok || response.status === 201 || response.status === 202) {
+    return { success: true, statusCode: response.status };
+  }
+
+  let errorMessage = `Web Push returned ${response.status}`;
+  try {
+    const errorText = await response.text();
+    if (errorText.trim()) {
+      errorMessage = `${errorMessage}: ${errorText.slice(0, 300)}`;
+    }
+  } catch {
+    // Ignore body read errors.
+  }
   return { success: false, error: errorMessage, statusCode: response.status };
 }
 
@@ -6399,10 +6499,12 @@ app.get('/me/devices', requireAuth, async c => {
     for (const device of managedDevices) {
       const existing = visibleDevices.get(device.deviceId);
       const managedWorkspaces = (device as { managedWorkspaces?: unknown[] }).managedWorkspaces;
+      const agentEmailBoxes = (device as { agentEmailBoxes?: AgentEmailBox[] }).agentEmailBoxes;
       if (existing) {
         visibleDevices.set(device.deviceId, {
           ...existing,
           deviceName: device.deviceName || existing.deviceName,
+          agentEmailBoxes: agentEmailBoxes ?? existing.agentEmailBoxes,
           platform: existing.platform ?? device.platform,
           specs: existing.specs ?? device.specs,
           registrationType: 'managed',
@@ -6531,14 +6633,17 @@ export const createPushNotificationManagementWorkerDependencies =
     getExistingCreatedAt: (c, userId, deviceId) =>
       getExistingCreatedAt(c as WorkerContext, userId, deviceId),
     resolveFcmServiceAccount: env => resolveFcmServiceAccount(env as Env),
+    resolveWebPushPublicKey: env => resolveWebPushPublicKey(env as Env),
     buildAPNsPayload: payload => buildAPNsPayload(payload),
     sendAPNsNotification: (env, deviceToken, apnsPayload) =>
       sendAPNsNotification(env as Env, deviceToken, apnsPayload as APNsPayload),
     sendFcmNotification: (env, deviceToken, payload) =>
       sendFcmNotification(env as Env, deviceToken, payload),
+    sendWebPushNotification: (env, endpoint) => sendWebPushNotification(env as Env, endpoint),
     pushDevicePrefix: PUSH_DEVICE_PREFIX,
     pushUserDevicesPrefix: PUSH_USER_DEVICES_PREFIX,
     pushTokenToDevicePrefix: PUSH_TOKEN_TO_DEVICE_PREFIX,
+    pushLatestNotificationPrefix: 'push-latest-notification:',
   });
 
 export const createAuthenticatedPublicApiWorkerDependencies = (): {

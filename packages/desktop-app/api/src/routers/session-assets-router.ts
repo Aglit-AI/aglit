@@ -12,11 +12,15 @@ import { PathManager } from '../utils/path-manager';
 export interface SessionAssetsRouterDependencies {
   storageManager: FileStorageManager;
   liveStreamStateService?: StreamStateRepository;
+  captureLatestDeviceFrame?: () => Promise<Buffer>;
 }
 
 const HEIC_EXTENSIONS = new Set(['.heic', '.heif']);
 const HEIC_FTYP_BRANDS = new Set(['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis', 'mif1', 'msf1']);
 const MAX_JSON_PRETTY_PRINT_BYTES = 5 * 1024 * 1024;
+const DEVICE_LATEST_FRAME_AGENT_ID = 'root-agent';
+const DEVICE_LATEST_FRAME_SESSION_ID = 'device-latest-frame';
+const DEVICE_LATEST_FRAME_RELATIVE_PATH = ['desktop', 'latest.png'];
 const HOST_FILE_TEXT_EXTENSIONS = new Set([
   '.txt',
   '.log',
@@ -526,9 +530,14 @@ const normalizeAssetPathForRequest = (
     return value;
   }
 
-  const scopedMatch = value.match(/^\/session-assets\/([^/]+)\/([^/]+)\/(.+)$/);
+  const scopedMatch = value.match(/^\/session-assets\/sessions\/([^/]+)\/(.+)$/);
   if (scopedMatch) {
-    const [, sourceAgentId, rawSessionId, remainder] = scopedMatch;
+    return value;
+  }
+
+  const legacyScopedMatch = value.match(/^\/session-assets\/([^/]+)\/([^/]+)\/(.+)$/);
+  if (legacyScopedMatch) {
+    const [, sourceAgentId, rawSessionId, remainder] = legacyScopedMatch;
     let decodedSessionId = rawSessionId;
     try {
       decodedSessionId = decodeURIComponent(rawSessionId);
@@ -542,7 +551,7 @@ const normalizeAssetPathForRequest = (
   }
 
   if (path.isAbsolute(value) && !value.startsWith('/session-assets/')) {
-    return `/session-assets/${encodeURIComponent(requestedAgentId)}/${encodeURIComponent(sessionId)}/${HOST_FILE_SEGMENT}?path=${encodeURIComponent(value)}`;
+    return `/session-assets/sessions/${encodeURIComponent(sessionId)}/${HOST_FILE_SEGMENT}?path=${encodeURIComponent(value)}`;
   }
 
   return value;
@@ -750,7 +759,20 @@ export function createSessionAssetsRouter(
 
   const serveAssetHandler = async (req: Request, res: Response) => {
     try {
-      const { agentId, sessionId } = req.params;
+      const sessionId = req.params.sessionId;
+      const agentId =
+        (typeof req.params.agentId === 'string' && req.params.agentId.trim().length > 0
+          ? req.params.agentId.trim()
+          : null) ||
+        (sessionId
+          ? readSessionAgentIdFromPath(
+              deps.storageManager.getFullFilePath(['sessions', sessionId], {
+                ensureParent: false,
+              })
+            )
+          : null) ||
+        (typeof req.query.agentId === 'string' ? req.query.agentId : '') ||
+        'root-agent';
       const rawAssetPath = (req.params as unknown as { assetPath?: string | string[] }).assetPath;
 
       verboseLog(
@@ -772,8 +794,31 @@ export function createSessionAssetsRouter(
         JSON.stringify({ relativeSegments }, null, 2)
       );
 
-      if (!agentId || !sessionId || relativeSegments.length === 0) {
+      if (!sessionId || relativeSegments.length === 0) {
         return res.status(400).json({ error: 'Invalid session asset path' });
+      }
+
+      const isDeviceLatestFrameRequest =
+        req.method === 'GET' &&
+        agentId === DEVICE_LATEST_FRAME_AGENT_ID &&
+        sessionId === DEVICE_LATEST_FRAME_SESSION_ID &&
+        relativeSegments.length === DEVICE_LATEST_FRAME_RELATIVE_PATH.length &&
+        DEVICE_LATEST_FRAME_RELATIVE_PATH.every(
+          (segment, index) => relativeSegments[index] === segment
+        );
+
+      if (isDeviceLatestFrameRequest && deps.captureLatestDeviceFrame) {
+        try {
+          const buffer = await deps.captureLatestDeviceFrame();
+          res.setHeader('Cache-Control', 'no-store, max-age=0');
+          res.setHeader('Content-Type', 'image/jpeg');
+          res.setHeader('X-Aglit-Device-Latest-Frame', 'live-capture');
+          return res.status(200).end(buffer);
+        } catch (error) {
+          console.warn('[SessionAssetsRouter] Failed to capture latest device frame:', {
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
       }
 
       if (isLiveStreamStateRequest(relativeSegments)) {
@@ -797,7 +842,6 @@ export function createSessionAssetsRouter(
       }
 
       const isHostFile = isHostFileRequest(relativeSegments);
-      let resolvedAgentIdForAsset = agentId;
       let sessionRoot: string | null = null;
       let relativeAssetPath: string | null = null;
       let assetPath: string;
@@ -922,7 +966,6 @@ export function createSessionAssetsRouter(
             sessionRoot = candidateRoot;
             assetPath = candidateAssetPath;
             stat = candidateStat;
-            resolvedAgentIdForAsset = candidateAgentId;
             break;
           } catch {
             // Continue scanning sibling agents.
@@ -936,7 +979,6 @@ export function createSessionAssetsRouter(
           JSON.stringify(
             {
               agentId,
-              resolvedAgentIdForAsset,
               sessionId,
               assetPath,
               sessionRoot,
@@ -1047,7 +1089,12 @@ export function createSessionAssetsRouter(
 
   baseRouter.registerRoutes([
     {
-      // Note: Using /*assetPath syntax for path-to-regexp v8+ compatibility
+      path: '/sessions/:sessionId/*assetPath',
+      method: 'GET',
+      handler: serveAssetHandler,
+      requireCSRF: false,
+    },
+    {
       path: '/:agentId/:sessionId/*assetPath',
       method: 'GET',
       handler: serveAssetHandler,

@@ -428,7 +428,7 @@ export const resolveToolPresentationModel = ({
       : null;
   const glyph =
     actionGlyph ??
-    (icon ? null : resolveCoreToolPillGlyph(rawToolName, 'h-3.5 w-3.5 shrink-0 text-white'));
+    (icon ? null : resolveCoreToolPillGlyph(rawToolName, 'h-3.5 w-3.5 shrink-0 text-current'));
   const approvalRequest = pendingApproval ? resolvePendingApprovalRequest(pendingApproval) : null;
   const reason = pendingApproval
     ? resolvePendingToolReason(pendingApproval)

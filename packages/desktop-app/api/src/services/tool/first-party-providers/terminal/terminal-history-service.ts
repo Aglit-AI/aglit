@@ -45,15 +45,14 @@ export function buildTerminalHistoryPaths(
     throw new Error('windowId is required to build terminal history paths.');
   }
 
-  const resolvedAgentId = agentId && agentId.trim() ? agentId : 'default';
   const resolvedSessionId = sessionId.trim();
   const resolvedTerminalId = windowId.trim();
-  const storageNamespace = `agents/${resolvedAgentId}/sessions/${resolvedSessionId}/terminals/${resolvedTerminalId}/terminal`;
+  const storageNamespace = `sessions/${resolvedSessionId}/terminals/${resolvedTerminalId}/terminal`;
 
   return {
     sessionId: resolvedSessionId,
     windowId: resolvedTerminalId,
-    agentId: resolvedAgentId,
+    agentId: agentId && agentId.trim() ? agentId.trim() : 'default',
     storageNamespace,
     terminalJsonPath: `${storageNamespace}.json`,
     metadataPath: `${storageNamespace}/metadata.json`,

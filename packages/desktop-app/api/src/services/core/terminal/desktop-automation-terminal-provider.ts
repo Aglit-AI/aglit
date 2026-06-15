@@ -902,7 +902,7 @@ export class DesktopAutomationTerminalProvider implements IExternalTerminalProvi
         }
       } catch {}
 
-      const assetPath = `${APP_SCHEME}://session/agents/${session.agentId}/sessions/${session.parentSessionId}/terminals/terminal-${session.cgWindowId}/live-stream/terminal/${encodeURIComponent(streamId)}/${filename}`;
+      const assetPath = `${APP_SCHEME}://session/sessions/${session.parentSessionId}/terminals/terminal-${session.cgWindowId}/live-stream/terminal/${encodeURIComponent(streamId)}/${filename}`;
       const windowName = session.title || `${session.appName} Terminal`;
       const frameEntry: VisualFrame = { type: 'visual', path: assetPath, timestamp };
 

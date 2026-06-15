@@ -560,10 +560,9 @@ export class BrowserDownloadManager {
 
   private getSessionDownloadsDirectory(agentId: string, sessionId: string): string {
     try {
-      return this.storageManager.getFullFilePath(
-        ['agents', agentId, 'sessions', sessionId, 'downloads'],
-        { ensureDirectory: true }
-      );
+      return this.storageManager.getFullFilePath(['sessions', sessionId, 'downloads'], {
+        ensureDirectory: true,
+      });
     } catch {
       const fallback = path.join(os.tmpdir(), 'aglit-downloads', agentId, sessionId);
       fs.mkdirSync(fallback, { recursive: true });

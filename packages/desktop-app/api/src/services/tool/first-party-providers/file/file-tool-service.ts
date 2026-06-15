@@ -140,16 +140,13 @@ export function normalizeInputPath(filePath: string): string {
 
   if (candidate.startsWith('/session-assets/')) {
     const parts = candidate.split('/').filter(Boolean);
-    if (parts.length >= 3) {
-      const [, agentSegment, sessionSegment, ...rest] = parts;
-      if (agentSegment && sessionSegment && rest.length > 0) {
+    if (parts.length >= 4 && parts[1] === 'sessions') {
+      const [, , sessionSegment, ...rest] = parts;
+      if (sessionSegment && rest.length > 0) {
         const basePath = PathManager.getUserDataPath();
-        const decodedAgent = decodeURIComponent(agentSegment);
         const decodedSession = decodeURIComponent(sessionSegment);
         const decodedRest = rest.map(segment => decodeURIComponent(segment));
-        return finalizePath(
-          path.join(basePath, 'agents', decodedAgent, 'sessions', decodedSession, ...decodedRest)
-        );
+        return finalizePath(path.join(basePath, 'sessions', decodedSession, ...decodedRest));
       }
     }
   }
@@ -260,7 +257,7 @@ export function resolveAbsoluteFilePath(
  */
 export function buildSessionPath(agentId: string, sessionId: string): string {
   const basePath = PathManager.getUserDataPath();
-  return path.join(basePath, 'agents', agentId, 'sessions', sessionId);
+  return path.join(basePath, 'sessions', sessionId);
 }
 
 export type SessionReadLinkType = 'source' | 'existing' | 'symlink' | 'hardlink' | 'copy';
@@ -465,10 +462,9 @@ export function createSessionFileBackup(params: {
 }): string | null {
   const { sourcePath, agentId, sessionId } = params;
   try {
-    const backupDir = storageManager.getFullFilePath(
-      ['agents', agentId, 'sessions', sessionId, 'file-backups'],
-      { ensureDirectory: true }
-    );
+    const backupDir = storageManager.getFullFilePath(['sessions', sessionId, 'file-backups'], {
+      ensureDirectory: true,
+    });
     return createFileBackup(sourcePath, {
       backupDirectory: backupDir,
       includePathHash: true,
@@ -679,8 +675,8 @@ export async function persistFilePreviewAsset(params: {
   destinationPath: string;
   fileName: string;
 }> {
-  const { sourcePath, agentId, sessionId, subdirectory } = params;
-  const targetSegments = ['agents', agentId, 'sessions', sessionId];
+  const { sourcePath, sessionId, subdirectory } = params;
+  const targetSegments = ['sessions', sessionId];
   const relativeSegments = (
     subdirectory ? subdirectory.split('/') : ['terminal', 'shared-files']
   ).filter(Boolean);
@@ -692,21 +688,12 @@ export async function persistFilePreviewAsset(params: {
   const destinationPath = path.join(targetDir, fileName);
   await fs.promises.copyFile(sourcePath, destinationPath);
 
-  const encodedAgent = encodeURIComponent(agentId);
   const encodedSession = encodeURIComponent(sessionId);
   const encodedRelative = relativeSegments.map(segment => encodeURIComponent(segment)).join('/');
   const sessionAssetUri = encodedRelative
-    ? `/session-assets/${encodedAgent}/${encodedSession}/${encodedRelative}/${encodeURIComponent(fileName)}`
-    : `/session-assets/${encodedAgent}/${encodedSession}/${encodeURIComponent(fileName)}`;
-  const sharedPath = path.join(
-    '~/.aglit-ai',
-    'agents',
-    agentId,
-    'sessions',
-    sessionId,
-    ...relativeSegments,
-    fileName
-  );
+    ? `/session-assets/sessions/${encodedSession}/${encodedRelative}/${encodeURIComponent(fileName)}`
+    : `/session-assets/sessions/${encodedSession}/${encodeURIComponent(fileName)}`;
+  const sharedPath = path.join('~/.aglit-ai', 'sessions', sessionId, ...relativeSegments, fileName);
 
   return {
     sessionAssetUri,

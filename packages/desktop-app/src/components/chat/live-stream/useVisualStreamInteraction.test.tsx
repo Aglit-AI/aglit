@@ -89,6 +89,18 @@ const DirectInputHarness = ({
       <button
         type="button"
         onClick={() =>
+          void interaction.move({
+            x: 100,
+            y: 120,
+            coordinateSystem: 'display',
+          })
+        }
+      >
+        Direct move
+      </button>
+      <button
+        type="button"
+        onClick={() =>
           void interaction.drag({
             fromX: 100,
             fromY: 120,
@@ -113,6 +125,17 @@ const DirectInputHarness = ({
         }
       >
         Direct scroll
+      </button>
+      <button
+        type="button"
+        onClick={() =>
+          void interaction.key({
+            key: 'c',
+            modifiers: { control: true },
+          })
+        }
+      >
+        Direct control key
       </button>
     </>
   );
@@ -292,6 +315,35 @@ describe('useVisualStreamInteraction', () => {
     );
   });
 
+  it('sends desktop display-coordinate moves over the volatile WebRTC channel', async () => {
+    const sendVolatile = jest.fn(() => true);
+    render(
+      <DirectInputHarness
+        directInputTransport={{
+          isReady: () => true,
+          sendReliable: jest.fn(() => true),
+          sendVolatile,
+        }}
+      />
+    );
+
+    fireEvent.click(screen.getByText('Direct move'));
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    expect(sendVolatile).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'move',
+        x: 100,
+        y: 120,
+        coordinateSystem: 'display',
+        target: expect.objectContaining({
+          streamType: 'desktop',
+          displayId: 2,
+        }),
+      })
+    );
+  });
+
   it('sends desktop display-coordinate scroll origins over the volatile WebRTC channel', async () => {
     const sendVolatile = jest.fn(() => true);
     render(
@@ -315,6 +367,34 @@ describe('useVisualStreamInteraction', () => {
         x: 100,
         y: 120,
         coordinateSystem: 'display',
+        target: expect.objectContaining({
+          streamType: 'desktop',
+          displayId: 2,
+        }),
+      })
+    );
+  });
+
+  it('sends aggregate keyboard commands over the reliable WebRTC channel', async () => {
+    const sendReliable = jest.fn(() => true);
+    render(
+      <DirectInputHarness
+        directInputTransport={{
+          isReady: () => true,
+          sendReliable,
+          sendVolatile: jest.fn(() => true),
+        }}
+      />
+    );
+
+    fireEvent.click(screen.getByText('Direct control key'));
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    expect(sendReliable).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'key',
+        key: 'c',
+        modifiers: { control: true },
         target: expect.objectContaining({
           streamType: 'desktop',
           displayId: 2,

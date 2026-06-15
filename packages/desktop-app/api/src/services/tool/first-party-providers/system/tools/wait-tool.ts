@@ -455,7 +455,11 @@ export class WaitTool extends BaseTool {
           ? 'The execution still appears active. This is not a failure. Keep waiting on the same tool_execution_id and then call p1_system action="view_tool_result" again.'
           : null,
         !lastKnownIsExecuting ? fallbackHint || null : null,
-        `Call p1_system wait again${lastKnownIsExecuting ? ' on the same execution' : ' (or use a larger seconds)'} to continue.`,
+        lastKnownIsExecuting
+          ? 'Call p1_system wait again on the same execution to continue.'
+          : lastKnownIsExecuting === null
+            ? 'Execution status is unknown. Do not call wait again blindly; call p1_system action="view_tool_result" once to inspect any persisted result, then recover or retry deliberately.'
+            : 'The execution no longer appears active. Do not call wait again; inspect the persisted result once with p1_system action="view_tool_result" or recover deliberately.',
       ].filter(Boolean) as string[];
 
       if (lastKnownIsExecuting) {
@@ -483,7 +487,9 @@ export class WaitTool extends BaseTool {
         windowId: 'system',
         toolExecutionId,
         toolUseFilePath,
-        isExecuting: true,
+        isExecuting: false,
+        executionStatusUnknown: lastKnownIsExecuting === null,
+        timedOut: true,
       });
     }
 

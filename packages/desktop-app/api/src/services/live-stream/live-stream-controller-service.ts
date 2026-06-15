@@ -1184,7 +1184,7 @@ export class LiveStreamControllerService implements LiveStreamController {
 
   private buildTerminalBacklogPath(agentId: string, sessionId: string, streamId: string): string {
     const filename = `${streamId}.ansi`;
-    return `/session-assets/${agentId}/${sessionId}/terminal-assets/${filename}`;
+    return `/session-assets/sessions/${sessionId}/terminal-assets/${filename}`;
   }
 
   private maybePruneTimestampedTerminalBacklogs(directory: string, streamId: string): void {
@@ -2459,7 +2459,7 @@ export class LiveStreamControllerService implements LiveStreamController {
         frameTimestampsForSnapshot[i] = timestampInMs;
 
         // Generate aglit-ai://session/ URL
-        const aglitSessionUrl = `${APP_SCHEME}://session/agents/${agentId}/sessions/${sessionId}/live-streams/${encodeURIComponent(
+        const aglitSessionUrl = `${APP_SCHEME}://session/sessions/${sessionId}/live-streams/${encodeURIComponent(
           sanitizedStreamId
         )}/frames/${destFilename}`;
         framePaths.push(aglitSessionUrl);
@@ -2758,7 +2758,7 @@ export class LiveStreamControllerService implements LiveStreamController {
     const encodedSegments = segments.map(segment =>
       encodeURIComponent(segment).replace(/%2F/gi, '/')
     );
-    return `/session-assets/${encodedAgent}/${encodedSession}/${encodedSegments.join('/')}`;
+    return `/session-assets/sessions/${encodedSession}/${encodedSegments.join('/')}`;
   }
 
   private resolveTurnIndex(agentId: string, sessionId: string, timestampMs: number): number | null {

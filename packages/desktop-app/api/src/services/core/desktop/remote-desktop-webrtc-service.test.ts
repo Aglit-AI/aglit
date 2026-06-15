@@ -6,6 +6,7 @@ import path from 'node:path';
 import {
   RemoteDesktopWebRtcService,
   getRemoteDesktopWebRtcIceServers,
+  resolveRemoteDesktopWebRtcIceServersAsync,
 } from './remote-desktop-webrtc-service';
 
 describe('RemoteDesktopWebRtcService.createSession', () => {
@@ -32,9 +33,10 @@ describe('RemoteDesktopWebRtcService.createSession', () => {
     delete process.env.AGLIT_WEBRTC_TURN_USERNAME;
     delete process.env.AGLIT_REMOTE_DESKTOP_WEBRTC_TURN_CREDENTIAL;
     delete process.env.AGLIT_WEBRTC_TURN_CREDENTIAL;
+    delete process.env.AGLIT_REMOTE_DESKTOP_WEBRTC_REQUIRE_TURN;
   });
 
-  it('reuses a just-created session for the same chat stream target', () => {
+  it('creates distinct sessions for concurrent viewers on the same chat stream target', () => {
     const first = service.createSession(agentId, 'chat-1', 'display-1', {
       streamType: 'desktop',
       displayId: 1,
@@ -44,10 +46,10 @@ describe('RemoteDesktopWebRtcService.createSession', () => {
       displayId: 1,
     });
 
-    expect(second.sessionId).toBe(first.sessionId);
+    expect(second.sessionId).not.toBe(first.sessionId);
   });
 
-  it('reuses a just-created session when only presentation labels change', () => {
+  it('creates distinct sessions even when only presentation labels change', () => {
     const first = service.createSession(agentId, 'chat-1', 'display-1', {
       streamType: 'browser',
       appId: 'com.google.Chrome',
@@ -63,7 +65,7 @@ describe('RemoteDesktopWebRtcService.createSession', () => {
       windowTitle: 'Docs - Edited',
     });
 
-    expect(second.sessionId).toBe(first.sessionId);
+    expect(second.sessionId).not.toBe(first.sessionId);
   });
 
   it('creates a distinct session when the target changes', () => {
@@ -79,7 +81,7 @@ describe('RemoteDesktopWebRtcService.createSession', () => {
     expect(second.sessionId).not.toBe(first.sessionId);
   });
 
-  it('re-emits reused sessions from listSessionsSince using updatedAt', () => {
+  it('emits each concurrent viewer session from listSessionsSince', () => {
     jest.useFakeTimers();
     const now = new Date('2026-04-24T12:00:00.000Z');
     jest.setSystemTime(now);
@@ -92,19 +94,17 @@ describe('RemoteDesktopWebRtcService.createSession', () => {
 
     jest.advanceTimersByTime(1_000);
 
-    const reused = service.createSession(agentId, 'chat-1', 'display-1', {
+    const second = service.createSession(agentId, 'chat-1', 'display-1', {
       streamType: 'desktop',
       displayId: 1,
     });
 
-    expect(reused.sessionId).toBe(first.sessionId);
-    expect(reused.updatedAt).toBeGreaterThan(initialDiscoverySince);
+    expect(second.sessionId).not.toBe(first.sessionId);
 
     const sessions = service.listSessionsSince(initialDiscoverySince);
     expect(sessions).toHaveLength(1);
-    expect(sessions[0]?.sessionId).toBe(first.sessionId);
-    expect(sessions[0]?.updatedAt).toBe(reused.updatedAt);
-    expect(sessions[0]?.discoveryUpdatedAt).toBe(reused.updatedAt);
+    expect(sessions[0]?.sessionId).toBe(second.sessionId);
+    expect(sessions[0]?.discoveryUpdatedAt).toBe(second.discoveryUpdatedAt);
   });
 
   it('does not re-emit a discovered session just because event polling refreshed its heartbeat', () => {
@@ -228,6 +228,45 @@ describe('RemoteDesktopWebRtcService.createSession', () => {
     });
   });
 
+  it('does not drop same-millisecond signaling events when polling by timestamp cursor', () => {
+    jest.useFakeTimers();
+    const now = new Date('2026-04-24T12:00:00.000Z');
+    jest.setSystemTime(now);
+
+    const session = service.createSession(agentId, 'chat-1', 'display-1', {
+      streamType: 'desktop',
+      displayId: 1,
+    });
+
+    service.addIceCandidate(session.sessionId, 'host', {
+      candidate: 'candidate:1 1 udp 1 127.0.0.1 1 typ host',
+    });
+    service.addIceCandidate(session.sessionId, 'host', {
+      candidate: 'candidate:2 1 udp 1 127.0.0.1 2 typ host',
+    });
+    service.addIceCandidate(session.sessionId, 'host', {
+      candidate: 'candidate:3 1 udp 1 127.0.0.1 3 typ host',
+    });
+
+    const firstPoll = service.getEventsSince(session.sessionId, 0, 'viewer');
+    expect(firstPoll?.events.map(event => event.payload?.candidate?.candidate)).toEqual([
+      'candidate:1 1 udp 1 127.0.0.1 1 typ host',
+      'candidate:2 1 udp 1 127.0.0.1 2 typ host',
+      'candidate:3 1 udp 1 127.0.0.1 3 typ host',
+    ]);
+
+    const firstCursor = Math.max(...(firstPoll?.events ?? []).map(event => event.timestamp));
+
+    service.addIceCandidate(session.sessionId, 'host', {
+      candidate: 'candidate:4 1 udp 1 127.0.0.1 4 typ host',
+    });
+
+    const secondPoll = service.getEventsSince(session.sessionId, firstCursor, 'viewer');
+    expect(secondPoll?.events.map(event => event.payload?.candidate?.candidate)).toEqual([
+      'candidate:4 1 udp 1 127.0.0.1 4 typ host',
+    ]);
+  });
+
   it('stops advertising sessions after a host startup error', () => {
     const session = service.createSession(agentId, 'chat-1', 'display-1', {
       streamType: 'desktop',
@@ -321,6 +360,9 @@ describe('getRemoteDesktopWebRtcIceServers', () => {
     delete process.env.AGLIT_REMOTE_DESKTOP_WEBRTC_TURN_URLS;
     delete process.env.AGLIT_REMOTE_DESKTOP_WEBRTC_TURN_USERNAME;
     delete process.env.AGLIT_REMOTE_DESKTOP_WEBRTC_TURN_CREDENTIAL;
+    delete process.env.AGLIT_CLOUDFLARE_TURN_KEY_ID;
+    delete process.env.AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN;
+    delete process.env.AGLIT_REMOTE_DESKTOP_WEBRTC_REQUIRE_TURN;
   });
 
   it('uses the existing STUN default when no relay is configured', () => {
@@ -362,6 +404,75 @@ describe('getRemoteDesktopWebRtcIceServers', () => {
         username: 'managed-user',
         credential: 'managed-secret',
       },
+    ]);
+  });
+});
+
+describe('resolveRemoteDesktopWebRtcIceServersAsync', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+    delete process.env.AGLIT_REMOTE_DESKTOP_WEBRTC_ICE_SERVERS_JSON;
+    delete process.env.AGLIT_WEBRTC_ICE_SERVERS_JSON;
+    delete process.env.AGLIT_REMOTE_DESKTOP_WEBRTC_STUN_URLS;
+    delete process.env.AGLIT_WEBRTC_STUN_URLS;
+    delete process.env.AGLIT_REMOTE_DESKTOP_WEBRTC_TURN_URLS;
+    delete process.env.AGLIT_WEBRTC_TURN_URLS;
+    delete process.env.AGLIT_REMOTE_DESKTOP_WEBRTC_TURN_USERNAME;
+    delete process.env.AGLIT_WEBRTC_TURN_USERNAME;
+    delete process.env.AGLIT_REMOTE_DESKTOP_WEBRTC_TURN_CREDENTIAL;
+    delete process.env.AGLIT_WEBRTC_TURN_CREDENTIAL;
+    delete process.env.AGLIT_CLOUDFLARE_TURN_KEY_ID;
+    delete process.env.AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN;
+    delete process.env.AGLIT_REMOTE_DESKTOP_WEBRTC_REQUIRE_TURN;
+  });
+
+  it('compacts worker-provided Cloudflare ICE servers for lower signaling churn', async () => {
+    await expect(
+      resolveRemoteDesktopWebRtcIceServersAsync([
+        { urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.cloudflare.com:53'] },
+        {
+          urls: [
+            'turn:turn.cloudflare.com:3478?transport=udp',
+            'turn:turn.cloudflare.com:3478?transport=tcp',
+            'turns:turn.cloudflare.com:5349?transport=tcp',
+            'turn:turn.cloudflare.com:53?transport=udp',
+            'turn:turn.cloudflare.com:80?transport=tcp',
+            'turns:turn.cloudflare.com:443?transport=tcp',
+          ],
+          username: 'cf-user',
+          credential: 'cf-secret',
+        },
+      ])
+    ).resolves.toEqual([
+      { urls: 'stun:stun.l.google.com:19302' },
+      {
+        urls: 'turn:turn.cloudflare.com:3478?transport=udp',
+        username: 'cf-user',
+        credential: 'cf-secret',
+      },
+      {
+        urls: 'turns:turn.cloudflare.com:443?transport=tcp',
+        username: 'cf-user',
+        credential: 'cf-secret',
+      },
+    ]);
+  });
+
+  it('fails remote desktop WebRTC setup instead of falling back to STUN-only ICE', async () => {
+    delete process.env.AGLIT_CLOUDFLARE_TURN_KEY_ID;
+    delete process.env.AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN;
+    process.env.AGLIT_REMOTE_DESKTOP_WEBRTC_REQUIRE_TURN = '1';
+
+    await expect(resolveRemoteDesktopWebRtcIceServersAsync()).rejects.toThrow(
+      'Remote desktop WebRTC requires TURN'
+    );
+  });
+
+  it('allows STUN-only ICE only when the remote desktop TURN requirement is explicitly disabled', async () => {
+    process.env.AGLIT_REMOTE_DESKTOP_WEBRTC_REQUIRE_TURN = '0';
+
+    await expect(resolveRemoteDesktopWebRtcIceServersAsync()).resolves.toEqual([
+      { urls: 'stun:stun.l.google.com:19302' },
     ]);
   });
 });

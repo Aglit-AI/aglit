@@ -8,7 +8,7 @@ import { shouldQueueTextInputForPendingApproval } from './useToolApproval';
 import { ENABLE_SESSION_DEBUG_LOGS } from '../../../utils/debugFlags';
 export const LIVE_STREAM_HYDRATION_TAIL = 120;
 export const OLDER_SESSION_HISTORY_PAGE_SIZE = 40;
-export const INITIAL_SESSION_HISTORY_PAGE_SIZE = 80;
+export const INITIAL_SESSION_HISTORY_PAGE_SIZE = 40;
 const AUTH_ERROR_TOKENS = [
   'unauthorized',
   'unauthorised',

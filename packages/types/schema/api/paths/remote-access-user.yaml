@@ -173,6 +173,13 @@
           default: 50
           minimum: 1
           maximum: 200
+      - name: offset
+        in: query
+        description: Number of newest matching sessions to skip
+        schema:
+          type: integer
+          default: 0
+          minimum: 0
       - name: remoteAuthUserEmail
         in: query
         description: Filter chats to sessions launched by this authenticated remote user email
@@ -198,6 +205,8 @@
                     $ref: '#/components/schemas/RemoteConversationSummary'
                 totalCount:
                   type: integer
+                hasMore:
+                  type: boolean
                 lastScanTime:
                   type: string
                   format: date-time

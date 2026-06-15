@@ -28,12 +28,10 @@ const encodeSessionAssetPathSegment = (value: string): string =>
   encodeURIComponent(decodeUriComponentSafe(value));
 
 const buildSessionAssetPathForRemote = (
-  agentId: string,
   sessionId: string,
   pathSegments: string[],
   search = ''
 ): string => {
-  const encodedAgent = encodeURIComponent(agentId);
   const encodedSession = encodeURIComponent(sessionId);
   const encodedRest = pathSegments
     .filter(segment => segment.length > 0)
@@ -44,16 +42,8 @@ const buildSessionAssetPathForRemote = (
     return '';
   }
 
-  return `/session-assets/${encodedAgent}/${encodedSession}/${encodedRest}${search}`;
+  return `/session-assets/sessions/${encodedSession}/${encodedRest}${search}`;
 };
-
-const WORKSPACE_SESSION_FIRST_SEGMENTS = new Set([
-  'desktop',
-  'app',
-  'apps',
-  'browsers',
-  'live-streams',
-]);
 
 const parseOptionalNonEmptyString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') {
@@ -548,90 +538,40 @@ export const normalizePreviewFramePathForRemote = (
     : trimmed;
 
   if (normalizedSessionAssetInput.startsWith('/session-assets/')) {
-    const legacySessionPathMatch = normalizedSessionAssetInput.match(
-      /^\/session-assets\/agents\/([^/]+)\/sessions\/([^/]+)\/(.+)$/
-    );
-    if (legacySessionPathMatch) {
-      const agentId = decodeUriComponentSafe(legacySessionPathMatch[1] ?? '');
-      const sessionId = decodeUriComponentSafe(legacySessionPathMatch[2] ?? '');
-      const normalized = buildSessionAssetPathForRemote(
-        agentId,
-        sessionId,
-        legacySessionPathMatch[3]?.split('/') ?? []
-      );
-      return normalized || undefined;
-    }
-
     try {
       const parsed = new URL(normalizedSessionAssetInput, 'http://aglit.local');
-      const match = parsed.pathname.match(/^\/session-assets\/([^/]+)\/([^/]+)\/(.+)$/);
+      const match = parsed.pathname.match(/^\/session-assets\/sessions\/([^/]+)\/(.+)$/);
       if (match) {
-        const agentId = decodeUriComponentSafe(match[1]);
-        const sessionId = decodeUriComponentSafe(match[2]);
-        const restOfPath = match[3];
-
-        const workspaceSessionFirst = (() => {
-          const normalizedSessionCandidate = sessionId.toLowerCase();
-          const hasRelativePath = restOfPath.trim().length > 0;
-          const looksLikeWorkspaceSession = WORKSPACE_SESSION_FIRST_SEGMENTS.has(
-            normalizedSessionCandidate
-          );
-          return hasRelativePath && looksLikeWorkspaceSession;
-        })();
-        if (workspaceSessionFirst) {
-          return `/session-assets/${match[1]}/${match[2]}/${match[3]}${parsed.search}`;
-        }
-
+        const sessionId = decodeUriComponentSafe(match[1]);
+        const restOfPath = match[2];
         if (restOfPath === 'host-file') {
           const hostFilePath = parsed.searchParams.get('path')?.trim();
           if (!hostFilePath) {
             return undefined;
           }
-          return `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(
+          return `/session-assets/sessions/${encodeURIComponent(
             sessionId
           )}/host-file?path=${encodeURIComponent(hostFilePath)}`;
         }
 
         const search = parsed.search || '';
-        const normalized = buildSessionAssetPathForRemote(
-          agentId,
-          sessionId,
-          restOfPath.split('/'),
-          search
-        );
+        const normalized = buildSessionAssetPathForRemote(sessionId, restOfPath.split('/'), search);
         return normalized || undefined;
       }
     } catch {
-      // Fall through to legacy path parsing.
+      return undefined;
     }
   }
 
-  const normalizedAbsolute = trimmed.replace(/\\/g, '/');
-  const absoluteMatch = normalizedAbsolute.match(/\/agents\/([^/]+)\/sessions\/([^/]+)\/(.+)$/);
-  if (absoluteMatch) {
-    const agentId = decodeUriComponentSafe(absoluteMatch[1]);
-    const sessionId = decodeUriComponentSafe(absoluteMatch[2]);
-    const normalized = buildSessionAssetPathForRemote(
-      agentId,
-      sessionId,
-      absoluteMatch[3].split('/')
-    );
-    return normalized || undefined;
-  }
-
   if (path.isAbsolute(trimmed) && fallbackAgentId && fallbackSessionId) {
-    return `/session-assets/${encodeURIComponent(fallbackAgentId)}/${encodeURIComponent(
+    return `/session-assets/sessions/${encodeURIComponent(
       fallbackSessionId
     )}/host-file?path=${encodeURIComponent(trimmed)}`;
   }
 
   if (fallbackAgentId && fallbackSessionId && !trimmed.startsWith('/')) {
     const fallbackRest = trimmed.replace(/^\.?\/*/, '').replace(/\\/g, '/');
-    const normalized = buildSessionAssetPathForRemote(
-      fallbackAgentId,
-      fallbackSessionId,
-      fallbackRest.split('/')
-    );
+    const normalized = buildSessionAssetPathForRemote(fallbackSessionId, fallbackRest.split('/'));
     return normalized || undefined;
   }
 
@@ -648,50 +588,13 @@ export const parseSessionAssetFramePath = (
 
   const normalizedPath = latestFramePath.trim();
   const normalizedPathWithoutQuery = (normalizedPath.split('?')[0] ?? '').trim();
-  const legacyDirectMatch = normalizedPathWithoutQuery.match(
-    /^\/session-assets\/agents\/([^/]+)\/sessions\/([^/]+)\/(.+)$/i
-  );
-  if (legacyDirectMatch) {
-    const frameAgentId = decodeUriComponentSafe(legacyDirectMatch[1] ?? '');
-    const frameSessionId = decodeUriComponentSafe(legacyDirectMatch[2] ?? '');
-    const relativeFramePath = legacyDirectMatch[3] ?? '';
-    if (frameAgentId && frameSessionId && relativeFramePath) {
-      return {
-        frameAgentId,
-        frameSessionId,
-        relativeFramePath,
-        isWorkspaceSessionFirstShape: false,
-      };
-    }
-  }
-
-  const directMatch = normalizedPathWithoutQuery.match(
-    /^\/session-assets\/([^/]+)\/([^/]+)\/(.+)$/i
-  );
-  if (directMatch) {
-    const frameAgentId = decodeUriComponentSafe(directMatch[1] ?? '');
-    const frameSessionId = decodeUriComponentSafe(directMatch[2] ?? '');
-    const relativeFramePath = directMatch[3] ?? '';
-    if (frameAgentId && frameSessionId && relativeFramePath) {
-      const looksLikeWorkspaceSession = WORKSPACE_SESSION_FIRST_SEGMENTS.has(
-        frameSessionId.trim().toLowerCase()
-      );
-      if (!looksLikeWorkspaceSession) {
-        return {
-          frameAgentId,
-          frameSessionId,
-          relativeFramePath,
-          isWorkspaceSessionFirstShape: false,
-        };
-      }
-    }
-  }
-
   if (!fallbackAgentId) {
     return null;
   }
 
-  const workspaceMatch = normalizedPathWithoutQuery.match(/^\/session-assets\/([^/]+)\/(.+)$/i);
+  const workspaceMatch = normalizedPathWithoutQuery.match(
+    /^\/session-assets\/sessions\/([^/]+)\/(.+)$/i
+  );
   if (!workspaceMatch) {
     return null;
   }

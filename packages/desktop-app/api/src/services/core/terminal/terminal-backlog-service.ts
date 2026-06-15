@@ -158,12 +158,6 @@ export class TerminalBacklogService {
         path.join(basePath, 'backlog.txt'),
       ];
 
-      if (agentId) {
-        possiblePaths.unshift(
-          path.join(basePath, 'agents', agentId, 'sessions', sessionId, 'terminals', `terminal-${windowId}`, 'backlog.txt')
-        );
-      }
-
       for (const persistPath of possiblePaths) {
         try {
           if (fs.existsSync(persistPath)) {

@@ -3,7 +3,10 @@ jest.mock('../../../config/remote-runtime', () => ({
   isPublicRemoteRuntime: jest.fn(() => false),
 }));
 
-import { compactMobileWebRtcIceServers } from './webRtcLiveStreamShared';
+import {
+  compactMobileWebRtcIceServers,
+  mapSpecialKeyFromKeyboardEvent,
+} from './webRtcLiveStreamShared';
 
 describe('compactMobileWebRtcIceServers', () => {
   it('preserves mobile TURN relay fallbacks and prioritizes TCP 443 before 5349', () => {
@@ -38,5 +41,23 @@ describe('compactMobileWebRtcIceServers', () => {
     const iceServers = [{ urls: 'stun:stun.l.google.com:19302' }];
 
     expect(compactMobileWebRtcIceServers(iceServers)).toBe(iceServers);
+  });
+});
+
+describe('mapSpecialKeyFromKeyboardEvent', () => {
+  it('normalizes space key variants for remote desktop shortcuts', () => {
+    expect(mapSpecialKeyFromKeyboardEvent(' ')).toBe('space');
+    expect(mapSpecialKeyFromKeyboardEvent('Spacebar')).toBe('space');
+    expect(mapSpecialKeyFromKeyboardEvent('Space')).toBe('space');
+  });
+
+  it('normalizes arrow keys for modified remote desktop shortcuts', () => {
+    expect(mapSpecialKeyFromKeyboardEvent('ArrowRight')).toBe('right');
+    expect(mapSpecialKeyFromKeyboardEvent('ArrowLeft')).toBe('left');
+  });
+
+  it('normalizes Enter and Return for modifier-preserving desktop shortcuts', () => {
+    expect(mapSpecialKeyFromKeyboardEvent('Enter')).toBe('enter');
+    expect(mapSpecialKeyFromKeyboardEvent('Return')).toBe('enter');
   });
 });

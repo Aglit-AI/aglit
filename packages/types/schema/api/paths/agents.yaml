@@ -2,13 +2,11 @@
   # are now via p1_system_agent tool. Tool approval is via p1_system_core tool.
   # Only tool execution, session init, and chat-config routes remain here.
 
-  /agents/{agentId}/sessions/init:
+  /sessions/init:
     post:
       operationId: initializeSession
       summary: Initialize a new session for an agent (SSE)
       tags: [Agents]
-      parameters:
-        - $ref: '#/components/parameters/AgentId'
       requestBody:
         content:
           application/json:

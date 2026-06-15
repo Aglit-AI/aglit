@@ -1,3 +1,5 @@
+import 'reflect-metadata';
+
 const { ReadableStream, WritableStream, TransformStream } = require('node:stream/web');
 const { MessageChannel, MessagePort } = require('node:worker_threads');
 
@@ -74,12 +76,45 @@ describe('session-assets-router host-file text serving', () => {
     );
 
     const response = await request(app)
-      .get('/session-assets/root-agent/test-session/host-file')
+      .get('/session-assets/sessions/test-session/host-file')
       .set('x-aglit-vm-proxy', '1')
       .query({ path: sourceFilePath });
 
     expect(response.status).toBe(200);
     expect(String(response.headers['content-type'] || '')).toContain('text/plain');
     expect(response.text).toContain('export const hello');
+  });
+
+  it('serves latest device frame from the session asset path used by device previews', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'session-assets-router-'));
+    const storageManager = {
+      userDataPath: tempRoot,
+      getFullFilePath: (segments: string[]) => path.join(tempRoot, ...segments),
+    } as any;
+    const captureLatestDeviceFrame = jest.fn(async () => Buffer.from('jpeg-bytes'));
+
+    const app = express();
+    app.use(
+      '/session-assets',
+      createSessionAssetsRouter(
+        { storageManager, captureLatestDeviceFrame },
+        {
+          prefix: 'session-assets',
+          mode: 'rest',
+          vmProxyDefault: false,
+        }
+      )
+    );
+
+    const currentResponse = await request(app)
+      .get('/session-assets/sessions/device-latest-frame/desktop/latest.png')
+      .set('x-aglit-vm-proxy', '1')
+      .query({ agentId: 'root-agent' });
+    expect(currentResponse.status).toBe(200);
+    expect(String(currentResponse.headers['content-type'] || '')).toContain('image/jpeg');
+    expect(String(currentResponse.headers['x-aglit-device-latest-frame'] || '')).toBe(
+      'live-capture'
+    );
+    expect(captureLatestDeviceFrame).toHaveBeenCalledTimes(1);
   });
 });

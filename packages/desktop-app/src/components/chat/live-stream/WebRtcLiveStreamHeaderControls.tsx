@@ -8,8 +8,8 @@ import {
   History,
   Keyboard,
   Maximize,
-  Minimize,
   MessageCircle,
+  Minimize,
   Monitor,
   Mouse,
   Search,
@@ -173,6 +173,10 @@ export function WebRtcLiveStreamHeaderControls({
   const interactiveActionButtonClass = (isActive = false) =>
     `${actionButtonClass(isActive)} disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:scale-100 disabled:hover:bg-black/60`;
   const lastPointerActivationRef = useRef(0);
+  const rootDockClass =
+    panelPlacement === 'dock-left'
+      ? 'relative flex w-full min-w-0 justify-center'
+      : 'relative min-w-0 pr-1';
 
   const buildActionButtonHandlers = (action: () => void) => {
     const runAction = (event: React.SyntheticEvent<HTMLButtonElement>) => {
@@ -218,10 +222,10 @@ export function WebRtcLiveStreamHeaderControls({
   );
 
   return (
-    <div className="relative min-w-0 pr-1">
+    <div className={rootDockClass}>
       <div
         className={
-          'flex max-h-[min(20rem,calc(100vh-7rem))] min-w-0 flex-col items-center gap-2 overflow-y-auto py-0.5 scrollbar-none'
+          'flex w-full max-h-[min(20rem,calc(100vh-7rem))] min-w-0 flex-col items-center gap-2 overflow-y-auto py-0.5 scrollbar-none'
         }
       >
         {isTouchLayout ? (
@@ -277,10 +281,7 @@ export function WebRtcLiveStreamHeaderControls({
             title="Open terminal"
             aria-label="Open terminal"
           >
-            {renderActionContent(
-              'Terminal',
-              <Terminal className="h-4 w-4" aria-hidden="true" />
-            )}
+            {renderActionContent('Terminal', <Terminal className="h-4 w-4" aria-hidden="true" />)}
           </button>
         ) : null}
         {!isPreview ? (

@@ -28,7 +28,7 @@ const buildSessionAssetPathForRemote = (
     return '';
   }
 
-  return `/session-assets/${encodedAgent}/${encodedSession}/${encodedRest}${search}`;
+  return `/session-assets/sessions/${encodedSession}/${encodedRest}${search}`;
 };
 
 export const normalizePreviewFramePathForRemote = (
@@ -66,7 +66,7 @@ export const normalizePreviewFramePathForRemote = (
           if (!hostFilePath) {
             return undefined;
           }
-          return `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(
+          return `/session-assets/sessions/${encodeURIComponent(
             sessionId
           )}/host-file?path=${encodeURIComponent(hostFilePath)}`;
         }

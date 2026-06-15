@@ -23,11 +23,13 @@ export const ToolIcon: React.FC<ToolIconProps> = ({
   }
 
   const fallbackIcon = fallback ?? (
-    <Wrench className="h-3.5 w-3.5 shrink-0 text-white" aria-hidden="true" />
+    <Wrench className="h-3.5 w-3.5 shrink-0 text-slate-600" aria-hidden="true" />
   );
   const iconSrc = src ?? presentation?.icon ?? null;
   if (!iconSrc) {
     return <>{fallbackIcon}</>;
   }
-  return <ToolPillIcon src={iconSrc} className={iconClassName} fallback={fallbackIcon} />;
+  return (
+    <ToolPillIcon src={iconSrc} className={iconClassName} fallback={fallbackIcon} showIconWell />
+  );
 };

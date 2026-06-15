@@ -84,14 +84,11 @@ interface ChatSession {
  * Initialize a new chat session (visible in UI)
  */
 async function initSession(agentId: string): Promise<ChatSession> {
-  const response = await fetch(
-    `${CONFIG.baseUrl}/agents/${encodeURIComponent(agentId)}/sessions/init`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({}),
-    }
-  );
+  const response = await fetch(`${CONFIG.baseUrl}/sessions/init`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ agentId }),
+  });
 
   if (!response.ok) {
     const error = await response.text();
@@ -109,12 +106,12 @@ async function initSession(agentId: string): Promise<ChatSession> {
  * Set voice mode for a session (enables avatar with TTS)
  */
 async function setVoiceMode(session: ChatSession, enabled: boolean): Promise<void> {
-  // Use the /chats/:agentId/:sessionId/voice-mode endpoint
+  // Use the /chats/:sessionId/voice-mode endpoint with agent scope in the body.
   const response = await requestRuntimeApi({
     baseUrl: CONFIG.baseUrl,
     endpoint: RuntimeApiEndpoint.UPDATE_VOICE_MODE,
-    params: { agentId: session.agentId, sessionId: session.sessionId },
-    body: { voiceMode: enabled },
+    params: { sessionId: session.sessionId },
+    body: { agentId: session.agentId, voiceMode: enabled },
   });
 
   if (!response.ok) {
@@ -573,10 +570,10 @@ async function main(): Promise<void> {
   // Check server availability using CONFIG.baseUrl
   console.log(`Checking server at ${CONFIG.baseUrl}...`);
   try {
-    const response = await fetch(`${CONFIG.baseUrl}/agents/root-agent/sessions/init`, {
+    const response = await fetch(`${CONFIG.baseUrl}/sessions/init`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({}),
+      body: JSON.stringify({ agentId: 'root-agent' }),
     });
     if (!response.ok) {
       throw new Error(`Server returned ${response.status}`);

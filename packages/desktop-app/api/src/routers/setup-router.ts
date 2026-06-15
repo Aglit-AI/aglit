@@ -1490,9 +1490,21 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
     }
 
     try {
+      const parsePositiveIntQuery = (value: unknown, max: number): number | undefined => {
+        if (typeof value !== 'string') {
+          return undefined;
+        }
+        const parsed = Number.parseInt(value, 10);
+        return Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, max) : undefined;
+      };
       const record = await activeTerminalService.getTerminalHistoryRecord(
         windowId,
-        typeof req.query.sessionId === 'string' ? req.query.sessionId : windowId
+        typeof req.query.sessionId === 'string' ? req.query.sessionId : windowId,
+        undefined,
+        {
+          tailBytes: parsePositiveIntQuery(req.query.tailBytes, 2_000_000),
+          maxLines: parsePositiveIntQuery(req.query.maxLines, 20_000),
+        }
       );
       res.json({ success: true, data: record });
     } catch (error) {

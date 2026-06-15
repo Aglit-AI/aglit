@@ -25,6 +25,7 @@ import {
   ensureSessionTimeline,
   readRecentSessionTimelineEntries,
 } from '../../../../chat/session-timeline-log';
+import { getCanonicalSessionPath } from '../../../../chat/session-path-resolver';
 import { resolveOsLabel } from '../../../../agent/agent-system-prompt-service';
 import { TaskEmailRelayService } from '../../../../task/task-email-relay-service';
 
@@ -247,6 +248,14 @@ function normalizeSpeechTimelineText(text: string): string {
   return text.trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
+const avatarSessionStorageManager = new FileStorageManager();
+
+function resolveCanonicalAvatarSessionPath(sessionId: string): string {
+  return getCanonicalSessionPath(avatarSessionStorageManager, sessionId, {
+    ensureDirectory: true,
+  });
+}
+
 function persistAvatarSpeechToTimeline(options: {
   agentId?: string;
   sessionId?: string;
@@ -260,13 +269,7 @@ function persistAvatarSpeechToTimeline(options: {
     return;
   }
 
-  const sessionPath = path.join(
-    PathManager.getUserDataPath(),
-    'agents',
-    agentId,
-    'sessions',
-    sessionId
-  );
+  const sessionPath = resolveCanonicalAvatarSessionPath(sessionId);
   const normalized = normalizeSpeechTimelineText(displayText);
 
   try {
@@ -361,7 +364,6 @@ import {
   endpointSupportsTTS,
 } from './custom-tts-bridge';
 import { resolveSessionDirectories } from '../../../utils/session-desktop-artifacts';
-import { PathManager } from '../../../../../utils/path-manager';
 import { AgentManagementService } from '../../../../agent/agent-management-service';
 import { SystemSettingsService } from '../../../../system-settings-service';
 import {
@@ -371,12 +373,6 @@ import {
   DEFAULT_NEW_AGENT_VOICE_ID,
 } from '@aglit-ai/types';
 import { voiceWebSocketService } from '../../../../voice/voice-websocket-service';
-
-/** Get the sessions directory path for an agent */
-function getAgentSessionsPath(agentId: string): string {
-  const userDataDir = PathManager.getUserDataPath();
-  return path.join(userDataDir, 'agents', agentId, 'sessions');
-}
 
 // NOTE: Cartesia warmup is handled by voice-websocket-service.initialize() and server.ts.
 
@@ -1192,9 +1188,7 @@ export class AvatarTool extends BaseTool {
                 fs.mkdirSync(sessionDir, { recursive: true });
                 const fileName = `speak-${Date.now()}.wav`;
                 outputPath = path.join(sessionDir, fileName);
-                audioPath = `/session-assets/${encodeURIComponent(
-                  context.agentId
-                )}/${encodeURIComponent(context.sessionId)}/artifacts/speech/${encodeURIComponent(
+                audioPath = `/session-assets/sessions/${encodeURIComponent(context.sessionId)}/artifacts/speech/${encodeURIComponent(
                   fileName
                 )}`;
               } else {
@@ -1511,13 +1505,7 @@ export class AvatarTool extends BaseTool {
           }
           // Persist dialog content for session reopen (same pattern as scene state)
           if (context?.agentId && context?.sessionId && displayText) {
-            const sessionPath = path.join(
-              PathManager.getUserDataPath(),
-              'agents',
-              context.agentId,
-              'sessions',
-              context.sessionId
-            );
+            const sessionPath = resolveCanonicalAvatarSessionPath(context.sessionId);
             void updateSessionDialogContent(sessionPath, displayText, {
               audioPath: streamed || audioSkipped || ttsDegradedReason ? null : audioPath,
               kind: 'spoken',
@@ -1535,7 +1523,7 @@ export class AvatarTool extends BaseTool {
                 ? 'avatar_speak_stream'
                 : 'avatar_speak',
           });
-          await this.postEmailRelayForSpeak(displayText, context);
+          void this.postEmailRelayForSpeak(displayText, context);
           break;
         }
         case 'look_at':
@@ -1577,13 +1565,7 @@ export class AvatarTool extends BaseTool {
           resultData.background = background;
           // Persist background to session config
           if (context?.agentId && context?.sessionId && background) {
-            const sessionPath = path.join(
-              PathManager.getUserDataPath(),
-              'agents',
-              context.agentId,
-              'sessions',
-              context.sessionId
-            );
+            const sessionPath = resolveCanonicalAvatarSessionPath(context.sessionId);
             void updateSessionBackground(sessionPath, background);
           }
           break;
@@ -1596,13 +1578,7 @@ export class AvatarTool extends BaseTool {
           resultData.lighting = lighting;
           // Persist lighting to session config
           if (context?.agentId && context?.sessionId && lighting) {
-            const sessionPath = path.join(
-              PathManager.getUserDataPath(),
-              'agents',
-              context.agentId,
-              'sessions',
-              context.sessionId
-            );
+            const sessionPath = resolveCanonicalAvatarSessionPath(context.sessionId);
             void updateSessionLighting(sessionPath, lighting);
           }
           break;
@@ -1613,13 +1589,7 @@ export class AvatarTool extends BaseTool {
           resultData.object = spawnObject;
           // Persist spawned object to session config
           if (context?.agentId && context?.sessionId && spawnObject && objectId) {
-            const sessionPath = path.join(
-              PathManager.getUserDataPath(),
-              'agents',
-              context.agentId,
-              'sessions',
-              context.sessionId
-            );
+            const sessionPath = resolveCanonicalAvatarSessionPath(context.sessionId);
             void addSpawnedObjectToSession(sessionPath, {
               id: objectId,
               type: spawnObject.type as 'box' | 'sphere' | 'cylinder' | 'plane' | 'model',
@@ -1649,13 +1619,7 @@ export class AvatarTool extends BaseTool {
           resultData.objectId = object?.id;
           // Remove spawned object from session config
           if (context?.agentId && context?.sessionId && object?.id) {
-            const sessionPath = path.join(
-              PathManager.getUserDataPath(),
-              'agents',
-              context.agentId,
-              'sessions',
-              context.sessionId
-            );
+            const sessionPath = resolveCanonicalAvatarSessionPath(context.sessionId);
             void removeSpawnedObjectFromSession(sessionPath, object.id);
           }
           break;
@@ -2368,7 +2332,7 @@ export class AvatarTool extends BaseTool {
 
     const modelsDir = path.join(sessionDirs.sessionPath, 'artifacts', 'models');
     const outPath = path.join(modelsDir, fileName);
-    const assetUrl = `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(
+    const assetUrl = `/session-assets/sessions/${encodeURIComponent(
       sessionId
     )}/artifacts/models/${encodeURIComponent(fileName)}`;
 
@@ -2506,7 +2470,7 @@ export class AvatarTool extends BaseTool {
       return null;
     }
 
-    return `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(
+    return `/session-assets/sessions/${encodeURIComponent(
       sessionId
     )}/artifacts/captures/${encodeURIComponent(fileName)}`;
   }
@@ -2571,9 +2535,7 @@ export class AvatarTool extends BaseTool {
         fs.mkdirSync(sessionDir, { recursive: true });
         const fileName = `test-avatar-${Date.now()}.wav`;
         outputPath = path.join(sessionDir, fileName);
-        audioPath = `/session-assets/${encodeURIComponent(
-          context.agentId
-        )}/${encodeURIComponent(context.sessionId)}/artifacts/speech/${encodeURIComponent(
+        audioPath = `/session-assets/sessions/${encodeURIComponent(context.sessionId)}/artifacts/speech/${encodeURIComponent(
           fileName
         )}`;
       } else {

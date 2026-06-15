@@ -35,6 +35,11 @@ export type ManagedRegistryEmailTaskTriggers = {
 };
 
 export type ManagedRegistryDeviceSpecs = {
+  modelName?: string;
+  model?: string;
+  hardwareModel?: string;
+  productName?: string;
+  marketingName?: string;
   architecture?: string;
   osVersion?: string;
   cpuModel?: string;
@@ -53,6 +58,11 @@ export type ManagedRegistryDeviceSpecs = {
 export type ManagedDeviceRegistryEntry = {
   deviceId?: string;
   deviceName: string;
+  agentEmailBoxes?: Array<{
+    agentId?: string;
+    actualEmail?: string;
+    emailAlias?: string;
+  }>;
   dns?: string;
   rolloutHostDns?: string;
   tags?: string[];
@@ -91,6 +101,13 @@ const normalizeFlatDevice = (value: unknown): ManagedDeviceRegistryEntry | null 
   return {
     deviceId: normalizeOptionalString(record.deviceId) || undefined,
     deviceName,
+    ...(Array.isArray(record.agentEmailBoxes)
+      ? {
+          agentEmailBoxes: record.agentEmailBoxes.filter(
+            box => box && typeof box === 'object'
+          ) as ManagedDeviceRegistryEntry['agentEmailBoxes'],
+        }
+      : {}),
     dns: normalizeOptionalString(record.dns) || undefined,
     rolloutHostDns: normalizeOptionalString(record.rolloutHostDns) || undefined,
     tags: normalizeStringArray(record.tags),

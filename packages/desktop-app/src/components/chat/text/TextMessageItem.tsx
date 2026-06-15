@@ -147,9 +147,9 @@ const formatAttachmentUrl = (
     typeof rawRelative === 'string' &&
     (/^\//.test(rawRelative) || /^[a-zA-Z]:[\\/]/.test(rawRelative));
   const hostFileUri = isAbsoluteHostPath
-    ? `/session-assets/${encodeURIComponent(session.agentId)}/${encodeURIComponent(
-        session.id
-      )}/host-file?path=${encodeURIComponent(rawRelative)}`
+    ? `/session-assets/sessions/${encodeURIComponent(session.id)}/host-file?path=${encodeURIComponent(
+        rawRelative
+      )}`
     : undefined;
   const relative =
     rawRelative && !isAbsoluteHostPath
@@ -157,7 +157,7 @@ const formatAttachmentUrl = (
       : undefined;
   const sessionScopedUri =
     relative && relative.length > 0
-      ? `${SESSION_ASSET_SCHEME}agents/${session.agentId}/sessions/${session.id}/${relative}`
+      ? `${SESSION_ASSET_SCHEME}sessions/${session.id}/${relative}`
       : undefined;
   const candidates = [
     attachment.sessionAssetUri,
@@ -440,8 +440,8 @@ export const MessageItem = memo(function MessageItem({
         : 'flex justify-end px-1 sm:px-3';
   const baseBubbleClass = isAssistantMessage
     ? isCardInteractive
-      ? 'chat-message-assistant-plain chat-dialog-card-interactive chat-message-font w-full px-1 py-3 break-words relative overflow-hidden'
-      : 'chat-message-assistant-plain chat-message-font w-full px-1 py-3 break-words relative overflow-hidden transition-shadow'
+      ? 'chat-message-assistant-plain chat-dialog-card-interactive chat-message-font w-full pl-4 pr-1 py-3 break-words relative overflow-hidden'
+      : 'chat-message-assistant-plain chat-message-font w-full pl-4 pr-1 py-3 break-words relative overflow-hidden transition-shadow'
     : 'chat-message-user-bubble chat-message-font w-full max-w-[640px] rounded-3xl border px-4 py-4 break-words relative overflow-hidden';
   const bubbleClass = [baseBubbleClass, isCardInteractive ? 'cursor-pointer' : '']
     .filter(Boolean)

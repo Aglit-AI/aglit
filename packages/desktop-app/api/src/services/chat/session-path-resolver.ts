@@ -23,17 +23,55 @@ export const getCanonicalSessionPath = (
 export const readSessionAgentIdFromPath = (sessionPath: string): string | null => {
   const config = readJsonObject(path.join(sessionPath, 'session-config.json'));
   const agentId = config && typeof config.agentId === 'string' ? config.agentId.trim() : '';
-  return agentId || null;
+  if (agentId) {
+    return agentId;
+  }
+
+  const parts = sessionPath.split(path.sep);
+  const sessionsIndex = parts.lastIndexOf('sessions');
+  if (sessionsIndex > 1 && parts[sessionsIndex - 2] === 'agents') {
+    const legacyAgentId = parts[sessionsIndex - 1]?.trim();
+    return legacyAgentId || null;
+  }
+
+  return null;
 };
 
 export const resolveSessionPath = (
   storageManager: FileStorageManager,
   params: { sessionId: string; ensureDirectory?: boolean }
-): string =>
-  getCanonicalSessionPath(storageManager, params.sessionId, {
+): string => {
+  const canonicalPath = getCanonicalSessionPath(storageManager, params.sessionId, {
     ensureDirectory: params.ensureDirectory,
     ensureParent: params.ensureDirectory,
   });
+  if (params.ensureDirectory || fs.existsSync(canonicalPath)) {
+    return canonicalPath;
+  }
+
+  try {
+    const agentsPath = storageManager.getFullFilePath(['agents'], { ensureParent: false });
+    const agentEntries = fs.readdirSync(agentsPath, { withFileTypes: true });
+    for (const agentEntry of agentEntries) {
+      if (!agentEntry.isDirectory() || agentEntry.name.startsWith('.')) {
+        continue;
+      }
+      const legacyPath = storageManager.getFullFilePath([
+        'agents',
+        agentEntry.name,
+        'sessions',
+        params.sessionId,
+      ]);
+      if (fs.existsSync(legacyPath)) {
+        return legacyPath;
+      }
+    }
+  } catch {
+    // Fall through to canonical path so callers keep their existing not-found behavior.
+  }
+
+  return canonicalPath;
+};
 
 export const discoverCanonicalSessionAgentIds = (
   storageManager: FileStorageManager,

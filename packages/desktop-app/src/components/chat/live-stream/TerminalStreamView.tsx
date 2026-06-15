@@ -7,13 +7,13 @@ import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { Loader2 } from 'lucide-react';
 
+import { useAttachmentStore } from '../../../stores/attachmentStore';
 import { appendTerminalChunk, capTerminalContentForVariant } from './terminalContentLimits';
 import {
   hasVisibleTerminalText,
   isPromptLikeTerminalLine,
   sanitizeTerminalContentForDisplay,
 } from './terminalTextUtils';
-import { useAttachmentStore } from '../../../stores/attachmentStore';
 
 type TerminalStreamVariant = 'full' | 'compact';
 
@@ -46,6 +46,8 @@ const HEADER_CLASSES =
 // min-h-0 is required for flex children to shrink below content size
 // overflow-hidden prevents terminal from overflowing container bounds
 const BODY_BASE_CLASSES = 'relative flex-1 min-h-0 overflow-hidden bg-[#181a1e]';
+const TERMINAL_HOST_BASE_CLASSES = 'h-full w-full min-w-0 overflow-hidden text-left';
+const TERMINAL_HOST_COMPACT_CLASSES = 'terminal-stream-host--compact flex flex-col';
 const CONTROL_COLORS = ['#ff5f56', '#ffbd2e', '#27c93f'];
 const COMPACT_PREVIEW_UPWARD_LINE_OFFSET = 5;
 
@@ -507,46 +509,52 @@ export const TerminalStreamView = memo(function TerminalStreamView({
 
   const setPendingAttachment = useAttachmentStore(state => state.setPendingAttachment);
 
-  const handleDragOver = useCallback((e: ReactDragEvent) => {
-    if (!interactive) return;
-    e.preventDefault();
-    e.dataTransfer.dropEffect = 'copy';
-  }, [interactive]);
+  const handleDragOver = useCallback(
+    (e: ReactDragEvent) => {
+      if (!interactive) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+    },
+    [interactive]
+  );
 
-  const handleDrop = useCallback((e: ReactDragEvent) => {
-    if (!interactive) return;
-    e.preventDefault();
-    const files = Array.from(e.dataTransfer.files || []);
-    if (files.length === 0) return;
+  const handleDrop = useCallback(
+    (e: ReactDragEvent) => {
+      if (!interactive) return;
+      e.preventDefault();
+      const files = Array.from(e.dataTransfer.files || []);
+      if (files.length === 0) return;
 
-    // Register as chat attachment(s) if we have a session key (same pattern as webrtc/desktop drops and sketches).
-    if (attachmentSessionId) {
-      const normalized = attachmentSessionId.trim();
-      if (normalized) {
-        const f = files[0];
-        if (f) {
-          const previewUrl = URL.createObjectURL(f);
-          const pending: any = {
-            file: f,
-            previewUrl,
-            name: f.name,
-            mimeType: f.type || 'application/octet-stream',
-            size: f.size || 0,
-            source: 'terminal-stream-drop',
-          };
-          setPendingAttachment(normalized, pending);
+      // Register as chat attachment(s) if we have a session key (same pattern as webrtc/desktop drops and sketches).
+      if (attachmentSessionId) {
+        const normalized = attachmentSessionId.trim();
+        if (normalized) {
+          const f = files[0];
+          if (f) {
+            const previewUrl = URL.createObjectURL(f);
+            const pending: any = {
+              file: f,
+              previewUrl,
+              name: f.name,
+              mimeType: f.type || 'application/octet-stream',
+              size: f.size || 0,
+              source: 'terminal-stream-drop',
+            };
+            setPendingAttachment(normalized, pending);
+          }
         }
       }
-    }
 
-    // For the terminal itself: "drop" means paste the filename(s) as input (conventional for terminal emulators).
-    // The actual file bytes are available to the agent via the attachment above.
-    // (For full remote FS transfer + path when the terminal is inside a webrtc desktop stream, the WebRTCLiveStreamPlayer drop handles the rich case.)
-    if (onInput) {
-      const text = files.map(f => (f.name.includes(' ') ? `"${f.name}"` : f.name)).join(' ');
-      onInput(text);
-    }
-  }, [interactive, attachmentSessionId, onInput, setPendingAttachment]);
+      // For the terminal itself: "drop" means paste the filename(s) as input (conventional for terminal emulators).
+      // The actual file bytes are available to the agent via the attachment above.
+      // (For full remote FS transfer + path when the terminal is inside a webrtc desktop stream, the WebRTCLiveStreamPlayer drop handles the rich case.)
+      if (onInput) {
+        const text = files.map(f => (f.name.includes(' ') ? `"${f.name}"` : f.name)).join(' ');
+        onInput(text);
+      }
+    },
+    [interactive, attachmentSessionId, onInput, setPendingAttachment]
+  );
 
   useEffect(() => {
     if (!containerRef.current) {
@@ -861,7 +869,30 @@ export const TerminalStreamView = memo(function TerminalStreamView({
         onDragOver={interactive ? handleDragOver : undefined}
         onDrop={interactive ? handleDrop : undefined}
       >
-        <div ref={containerRef} className="h-full w-full text-left flex flex-col" />
+        {isCompact ? (
+          <style>
+            {`
+              .terminal-stream-host--compact .xterm {
+                padding-left: 0 !important;
+                width: 100% !important;
+              }
+              .terminal-stream-host--compact .xterm-screen,
+              .terminal-stream-host--compact .xterm-viewport {
+                left: 0 !important;
+                width: 100% !important;
+              }
+              .terminal-stream-host--compact .xterm-rows {
+                left: 0 !important;
+              }
+            `}
+          </style>
+        ) : null}
+        <div
+          ref={containerRef}
+          className={`${TERMINAL_HOST_BASE_CLASSES} ${
+            isCompact ? TERMINAL_HOST_COMPACT_CLASSES : 'flex flex-col'
+          }`}
+        />
         {/* Only show loading spinner if terminal hasn't initialized yet (no terminal ref) */}
         {!terminal && (!memoizedContent || memoizedContent.trim().length === 0) ? (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-slate-950/40 backdrop-blur-sm">

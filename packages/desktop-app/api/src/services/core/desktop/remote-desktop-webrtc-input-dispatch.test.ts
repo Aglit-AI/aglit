@@ -240,6 +240,38 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
     });
   });
 
+  it('preserves Shift+Enter modifiers for macOS desktop WebRTC key dispatch', async () => {
+    setProcessPlatform('darwin');
+    const browserService = {};
+    const desktopService = {};
+
+    (container.resolve as jest.Mock).mockImplementation((token: unknown) => {
+      if (token === BrowserService) {
+        return browserService;
+      }
+      if (token === DesktopService) {
+        return desktopService;
+      }
+      throw new Error(`Unexpected resolve token: ${String(token)}`);
+    });
+
+    await dispatchWebRtcInput('agent-1', 'session-1', {
+      type: 'key',
+      target: {
+        streamType: 'desktop',
+        displayId: 1,
+      },
+      key: 'enter',
+      modifiers: { shift: true },
+    });
+
+    expect(dispatchMacWebRtcInput).toHaveBeenCalledWith({
+      type: 'key',
+      key: 'enter',
+      modifiers: { shift: true },
+    });
+  });
+
   it('does not direct-dispatch critical macOS input from preflight callers', async () => {
     setProcessPlatform('darwin');
 
@@ -343,6 +375,53 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
     );
   });
 
+  it('routes macOS desktop WebRTC gestures through the direct worker', async () => {
+    setProcessPlatform('darwin');
+    const browserService = {};
+    const desktopService = {
+      getDisplays: jest.fn(async () => [
+        {
+          id: '1',
+          bounds: { x: 100, y: 50, width: 1440, height: 900 },
+        },
+      ]),
+    };
+
+    (container.resolve as jest.Mock).mockImplementation((token: unknown) => {
+      if (token === BrowserService) {
+        return browserService;
+      }
+      if (token === DesktopService) {
+        return desktopService;
+      }
+      throw new Error(`Unexpected resolve token: ${String(token)}`);
+    });
+
+    const handled = await tryDispatchDirectDesktopWebRtcInput(
+      'session-1',
+      {
+        type: 'gesture',
+        target: {
+          streamType: 'desktop',
+          displayId: 1,
+        },
+        gestureType: 'show_desktop',
+        x: 10,
+        y: 20,
+        coordinateSystem: 'display',
+      },
+      { allowCriticalInput: true }
+    );
+
+    expect(handled).toBe(true);
+    expect(dispatchMacWebRtcInput).toHaveBeenCalledWith({
+      type: 'gesture',
+      gestureType: 'show_desktop',
+      x: 110,
+      y: 70,
+    });
+  });
+
   it('buffers and flushes persisted user actions to the session user-actions file', async () => {
     jest.useRealTimers();
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-webrtc-user-actions-'));
@@ -380,7 +459,8 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
 
       await new Promise(resolve => setTimeout(resolve, 1800));
 
-      const userActionsPath = path.join(
+      const userActionsPath = path.join(tempRoot, 'sessions', 'session-1', 'user-actions.json');
+      const legacyUserActionsPath = path.join(
         tempRoot,
         'agents',
         'agent-1',
@@ -406,6 +486,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
           clickType: 'left',
         },
       });
+      expect(fs.existsSync(legacyUserActionsPath)).toBe(false);
     } finally {
       process.env.AGLIT_USER_DATA_PATH = priorUserDataPath;
       fs.rmSync(tempRoot, { recursive: true, force: true });
@@ -448,14 +529,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
 
       await jest.advanceTimersByTimeAsync(2000);
 
-      const userActionsPath = path.join(
-        tempRoot,
-        'agents',
-        'agent-1',
-        'sessions',
-        'session-1',
-        'user-actions.json'
-      );
+      const userActionsPath = path.join(tempRoot, 'sessions', 'session-1', 'user-actions.json');
       expect(fs.existsSync(userActionsPath)).toBe(false);
     } finally {
       process.env.AGLIT_USER_DATA_PATH = priorUserDataPath;

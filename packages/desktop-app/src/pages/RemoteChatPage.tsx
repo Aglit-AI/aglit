@@ -266,6 +266,9 @@ const logRemoteChatDebug = (event: string, payload: Record<string, unknown>): vo
   console.log(`[RemoteChatDebug] ${event}`, payload);
 };
 
+const REMOTE_EXISTING_CHAT_INITIAL_MESSAGE_LIMIT = 24;
+const REMOTE_EXISTING_CHAT_INITIAL_TOOL_LIMIT = 16;
+
 interface TwoFactorChallengePayload {
   challengeId: string;
   deviceLabel: string;
@@ -4348,9 +4351,12 @@ export function RemoteChatPage({
     }
     const pendingLaunchAgentId = pendingLaunch.agentId?.trim() || agent?.id || agentId || null;
     if (!pendingLaunchAgentId) {
-      console.warn('[RemoteChatPage] Delaying pending remote new-chat launch until agent is loaded', {
-        sessionId: normalizedSessionId,
-      });
+      console.warn(
+        '[RemoteChatPage] Delaying pending remote new-chat launch until agent is loaded',
+        {
+          sessionId: normalizedSessionId,
+        }
+      );
       return;
     }
 
@@ -4927,9 +4933,9 @@ export function RemoteChatPage({
               includeMessages: true,
               includeToolExecutions: true,
               includeFullToolData: false,
-              messageLimit: 80,
+              messageLimit: REMOTE_EXISTING_CHAT_INITIAL_MESSAGE_LIMIT,
               messageOffset: 0,
-              toolExecutionLimit: 80,
+              toolExecutionLimit: REMOTE_EXISTING_CHAT_INITIAL_TOOL_LIMIT,
               toolExecutionOffset: 0,
             },
             effectiveWorkspaceId
@@ -5061,9 +5067,9 @@ export function RemoteChatPage({
             includeMessages: true,
             includeToolExecutions: true,
             includeFullToolData: false,
-            messageLimit: 120,
+            messageLimit: REMOTE_EXISTING_CHAT_INITIAL_MESSAGE_LIMIT,
             messageOffset: 0,
-            toolExecutionLimit: 80,
+            toolExecutionLimit: REMOTE_EXISTING_CHAT_INITIAL_TOOL_LIMIT,
             toolExecutionOffset: 0,
           },
           effectiveWorkspaceId
@@ -5458,12 +5464,19 @@ export function RemoteChatPage({
   const hasInitialSessionData =
     (initialSessionSnapshot?.messages?.length ?? 0) > 0 ||
     (initialSessionSnapshot?.toolExecutions?.length ?? 0) > 0;
+  const currentPathname = typeof window !== 'undefined' ? window.location.pathname || '' : '';
+  const hasHostedExistingChatRoute = Boolean(
+    sessionIdParam &&
+    explicitSessionIdsRef.current.has(sessionIdParam) &&
+    isRemoteAccessPagePath(currentPathname)
+  );
   const resolvedAgentId =
     normalizePrimaryAssistantAgentId(agentId) ??
     normalizePrimaryAssistantAgentId(initialSessionSnapshot?.agentId ?? null) ??
     normalizePrimaryAssistantAgentId(remoteRouteSessionInitAgentId) ??
     normalizePrimaryAssistantAgentId(remoteResolvedContext?.resolvedAgentId ?? null) ??
     remoteWorkspacePrimaryAssistantAgentId ??
+    (hasHostedExistingChatRoute ? 'root-agent' : null) ??
     null;
   const hasChatShellContent = Boolean(isAuthenticated && resolvedAgentId);
   const hasMainContent = hasChatShellContent;
@@ -5836,6 +5849,7 @@ export function RemoteChatPage({
             forkSessionId={forkSessionId}
             allowSessionActions={true}
             streamPreferencesOverride={streamPreferencesOverride ?? undefined}
+            publicStreamSessionId={persistedSnapshotConfig?.activeSessionId ?? null}
             hideToolEvents={isAuditMode ? false : streamPreferencesOverride?.hideToolUse === true}
             showHiddenMessagesOverride={isAuditMode ? true : undefined}
             agentConfigOverride={agent}

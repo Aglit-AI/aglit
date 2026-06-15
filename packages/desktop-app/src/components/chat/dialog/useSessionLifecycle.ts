@@ -874,11 +874,10 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
         });
       } else {
         init = await typedApi.post(
-          '/agents/{agentId}/sessions/init',
+          '/sessions/init',
           normalizedSessionContext
-            ? { context: normalizedSessionContext, userInitiated: true }
-            : { userInitiated: true },
-          { params: { agentId } }
+            ? { agentId, context: normalizedSessionContext, userInitiated: true }
+            : { agentId, userInitiated: true }
         );
       }
 
@@ -951,8 +950,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
 
       return newSessionId;
     } catch (error) {
-      const reason =
-        (error as any)?.body?.reason ?? (error as any)?.reason ?? null;
+      const reason = (error as any)?.body?.reason ?? (error as any)?.reason ?? null;
       if (isRemoteSessionSetupRequiredReason(reason)) {
         console.warn(
           '[ensureSessionForVoice] Remote session setup required (pending 2FA or binding not complete); auth event dispatched by lower layers. Voice start will be skipped while 2FA form is shown.'

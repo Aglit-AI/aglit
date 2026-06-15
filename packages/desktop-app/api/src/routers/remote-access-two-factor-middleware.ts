@@ -50,6 +50,7 @@ const HEADER_SERVER_ENCRYPTION_KEY = 'x-aglit-server-encryption-key';
 const ENCRYPTED_RESPONSE_HEADER = 'x-aglit-encrypted';
 const RESPONSE_ENCRYPTION_FLAG = Symbol('aglitResponseEncryption');
 const RESPONSE_ENCRYPTION_KEY = Symbol('aglitResponseEncryptionKey');
+const RESPONSE_ENCRYPTION_BYPASS = Symbol('aglitResponseEncryptionBypass');
 
 type RemoteAccessEncryptedBodyRequest = RemoteAccessRequest & {
   decryptedBody?: unknown;
@@ -154,6 +155,10 @@ const wrapResponseEncryption = (
 
   const originalJson = res.json.bind(res);
   res.json = (body: unknown) => {
+    if ((res as unknown as Record<symbol, unknown>)[RESPONSE_ENCRYPTION_BYPASS]) {
+      res.removeHeader(ENCRYPTED_RESPONSE_HEADER);
+      return originalJson(body);
+    }
     if (sessionService.isEncryptedEnvelope(body)) {
       res.setHeader(ENCRYPTED_RESPONSE_HEADER, '1');
       ensureExposedHeaders(res, ['X-Aglit-Encrypted']);
@@ -238,6 +243,14 @@ const decryptRequestBodyIfNeeded = async (
       }
     }
 
+    const serverPublicKey = req.remoteSession?.sessionId
+      ? await sessionService.getServerEncryptionPublicKey(req.remoteSession.sessionId)
+      : null;
+    if (serverPublicKey) {
+      res.setHeader(HEADER_SERVER_ENCRYPTION_KEY, serverPublicKey);
+      ensureExposedHeaders(res, [HEADER_SERVER_ENCRYPTION_KEY]);
+    }
+    (res as unknown as Record<symbol, unknown>)[RESPONSE_ENCRYPTION_BYPASS] = true;
     console.error('❌ [RemoteAccess] Failed to decrypt request payload:', error);
     const logContext = {
       path: req.originalUrl ?? req.url,
@@ -264,6 +277,8 @@ const decryptRequestBodyIfNeeded = async (
       requiresTwoFactor: true,
       reason: 'client_key_mismatch' as RemoteSessionFailureReason,
       message: 'Encrypted payload could not be decrypted with the active session key.',
+      serverEncryptionPublicKey: serverPublicKey ?? undefined,
+      sessionId: req.remoteSession?.sessionId ?? undefined,
     });
     return false;
   }

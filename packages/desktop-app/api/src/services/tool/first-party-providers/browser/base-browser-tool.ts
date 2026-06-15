@@ -1638,7 +1638,7 @@ export abstract class BaseBrowserTool extends BaseTool {
     if (!encodedSegments) {
       return null;
     }
-    return `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(sessionId)}/${encodedSegments}`;
+    return `/session-assets/sessions/${encodeURIComponent(sessionId)}/${encodedSegments}`;
   }
 
   private humanizeElectronAppToken(value: string): string {
@@ -2029,18 +2029,17 @@ export abstract class BaseBrowserTool extends BaseTool {
       return existsSync(resolved) ? resolved : null;
     }
 
-    // Convert /session-assets/{agentId}/{sessionId}/{...} to local session file path.
-    const match = trimmed.match(/^\/session-assets\/([^/]+)\/([^/]+)\/(.+)$/);
-    if (!match) {
+    // Convert /session-assets/sessions/{sessionId}/{...} to local session file path.
+    const canonicalMatch = trimmed.match(/^\/session-assets\/sessions\/([^/]+)\/(.+)$/);
+    if (!canonicalMatch) {
       return null;
     }
     if (!userDataPath) {
       return null;
     }
 
-    const encodedAgentId = match[1];
-    const encodedSessionId = match[2];
-    const encodedRest = match[3];
+    const encodedSessionId = canonicalMatch[1];
+    const encodedRest = canonicalMatch[2];
     const decode = (value: string): string => {
       try {
         return decodeURIComponent(value);
@@ -2048,13 +2047,12 @@ export abstract class BaseBrowserTool extends BaseTool {
         return value;
       }
     };
-    const agentId = decode(encodedAgentId);
     const sessionId = decode(encodedSessionId);
     const rest = encodedRest
       .split('/')
       .filter(Boolean)
       .map(segment => decode(segment));
-    const resolved = path.join(userDataPath, 'agents', agentId, 'sessions', sessionId, ...rest);
+    const resolved = path.join(userDataPath, 'sessions', sessionId, ...rest);
     return existsSync(resolved) ? resolved : null;
   }
 

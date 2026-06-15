@@ -1,5 +1,6 @@
 import { exec, execSync } from 'child_process';
 import * as fs from 'fs';
+import * as path from 'path';
 import { promisify } from 'util';
 
 const execAsync = promisify(exec);
@@ -343,6 +344,8 @@ const IDE_PRIORITY: SupportedIDE[] = [
 export interface OpenInEditorOptions {
   /** File path to open */
   filePath: string;
+  /** Workspace folder or .code-workspace file to open/reuse before opening the file */
+  workspacePath?: string;
   /** Line number (1-indexed for display, will be converted as needed) */
   line?: number;
   /** Column number (1-indexed) */
@@ -367,6 +370,19 @@ export class FileEditorUIService {
   private static runningIDECache: { ide: SupportedIDE; timestamp: number } | null = null;
   private static installedIDECache: { ides: SupportedIDE[]; timestamp: number } | null = null;
   private static readonly CACHE_TTL_MS = 30000; // 30 seconds
+  private static readonly WORKSPACE_MARKERS = [
+    '.git',
+    'pnpm-workspace.yaml',
+    'package.json',
+    'pyproject.toml',
+    'Cargo.toml',
+    'go.mod',
+    'Gemfile',
+    'composer.json',
+    'build.gradle',
+    'settings.gradle',
+    'pom.xml',
+  ];
 
   /**
    * Open a file in an IDE at a specific line/column.
@@ -378,6 +394,7 @@ export class FileEditorUIService {
    */
   static async openInEditor(options: OpenInEditorOptions): Promise<OpenInEditorResult> {
     const { filePath, line, column, focus = true } = options;
+    const workspacePath = options.workspacePath ?? this.resolveWorkspacePath(filePath);
 
     try {
       // Build list of IDEs to try in priority order
@@ -400,7 +417,7 @@ export class FileEditorUIService {
       // Try each IDE's CLI command until one works
       for (const ideToUse of idesToTry) {
         const config = IDE_CONFIGS[ideToUse];
-        const args = config.buildArgs(filePath, line, column);
+        const args = this.buildOpenArgs(ideToUse, filePath, line, column, workspacePath);
         const argsStr = args.map(a => `"${a.replace(/"/g, '\\"')}"`).join(' ');
 
         // Try short CLI command first
@@ -529,6 +546,65 @@ export class FileEditorUIService {
     }
 
     return null;
+  }
+
+  private static buildOpenArgs(
+    ide: SupportedIDE,
+    filePath: string,
+    line?: number,
+    column?: number,
+    workspacePath?: string
+  ): string[] {
+    const fileArgs = IDE_CONFIGS[ide].buildArgs(filePath, line, column);
+    if (!workspacePath || workspacePath === filePath) {
+      return fileArgs;
+    }
+
+    if (ide === 'cursor' || ide === 'vscode' || ide === 'vscode-insiders' || ide === 'windsurf') {
+      return ['--reuse-window', workspacePath, ...fileArgs];
+    }
+
+    return fileArgs;
+  }
+
+  static resolveWorkspacePath(filePath: string): string | undefined {
+    const normalizedFilePath = path.resolve(filePath);
+    if (normalizedFilePath.endsWith('.code-workspace')) {
+      return normalizedFilePath;
+    }
+
+    let currentDir =
+      fs.existsSync(normalizedFilePath) && fs.statSync(normalizedFilePath).isDirectory()
+        ? normalizedFilePath
+        : path.dirname(normalizedFilePath);
+    const homeDir = path.resolve(
+      process.env.HOME || process.env.USERPROFILE || path.parse(currentDir).root
+    );
+
+    while (currentDir && currentDir !== path.dirname(currentDir)) {
+      try {
+        const workspaceFile = fs
+          .readdirSync(currentDir)
+          .filter(entry => entry.endsWith('.code-workspace'))
+          .sort()[0];
+        if (workspaceFile) {
+          return path.join(currentDir, workspaceFile);
+        }
+
+        if (this.WORKSPACE_MARKERS.some(marker => fs.existsSync(path.join(currentDir, marker)))) {
+          return currentDir;
+        }
+      } catch {
+        // Keep walking up; inaccessible parent directories are not fatal.
+      }
+
+      if (currentDir === homeDir) {
+        break;
+      }
+      currentDir = path.dirname(currentDir);
+    }
+
+    return path.dirname(normalizedFilePath);
   }
 
   /**

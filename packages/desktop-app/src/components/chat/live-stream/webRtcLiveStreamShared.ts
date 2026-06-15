@@ -3,7 +3,7 @@ import type { LiveStream, ToolAnnotation, VisualFrame } from '@aglit-ai/types';
 import { hasRemoteWorkspaceContext, isPublicRemoteRuntime } from '../../../config/remote-runtime';
 
 export const CHROME_APP_ID = 'com.google.Chrome';
-const ICE_GATHERING_TIMEOUT_MS = 1500;
+const ICE_GATHERING_TIMEOUT_MS = 1_500;
 export const FUNCTION_KEYS = Array.from({ length: 12 }, (_, index) => `F${index + 1}`);
 export const WEBRTC_SOFT_RETRY_DELAY_MS = 450;
 export const WEBRTC_SOFT_RETRY_LIMIT = 3;
@@ -89,20 +89,10 @@ export const isWebRtcTurnIceServerUrl = (url: string): boolean => /^turns?:/i.te
 export const hasWebRtcTurnIceServer = (iceServers: RTCIceServer[]): boolean =>
   iceServers.some(server => getWebRtcIceServerUrls(server).some(isWebRtcTurnIceServerUrl));
 
-const isWebRtcRelayOnlyEnabled = (): boolean => {
-  if (typeof process === 'undefined') {
-    return false;
-  }
-  return process.env?.AGLIT_WEBRTC_RELAY_ONLY === '1';
-};
-
 export const createWebRtcPeerConnectionConfiguration = (
   iceServers: RTCIceServer[]
 ): RTCConfiguration => ({
   iceServers,
-  ...(isWebRtcRelayOnlyEnabled() && hasWebRtcTurnIceServer(iceServers)
-    ? { iceTransportPolicy: 'relay' as RTCIceTransportPolicy }
-    : {}),
 });
 
 const cloneIceServerWithUrl = (server: RTCIceServer, url: string): RTCIceServer => ({
@@ -191,6 +181,32 @@ export const summarizeWebRtcIceCandidate = (
     protocol: protocolMatch?.[1]?.toLowerCase() ?? null,
     tcpType: tcpTypeMatch?.[1]?.toLowerCase() ?? null,
     hasCandidate: rawCandidate.length > 0,
+  };
+};
+
+export const summarizeWebRtcSdp = (sdp: string): Record<string, unknown> => {
+  const candidateLines = sdp
+    .split(/\r?\n/)
+    .map(line => line.trim())
+    .filter(line => /^a=candidate:/i.test(line));
+  const candidatesByType = candidateLines.reduce<Record<string, number>>((counts, line) => {
+    const type = line.match(/\btyp\s+([a-z0-9]+)/i)?.[1]?.toLowerCase() ?? 'unknown';
+    counts[type] = (counts[type] ?? 0) + 1;
+    return counts;
+  }, {});
+  return {
+    length: sdp.length,
+    candidateCount: candidateLines.length,
+    candidatesByType,
+    hasRelayCandidate: (candidatesByType.relay ?? 0) > 0,
+    hasHostCandidate: (candidatesByType.host ?? 0) > 0,
+    hasSrflxCandidate: (candidatesByType.srflx ?? 0) > 0,
+    hasUdpRelayCandidate: candidateLines.some(
+      line => /\btyp\s+relay\b/i.test(line) && /\budp\b/i.test(line)
+    ),
+    hasTcpRelayCandidate: candidateLines.some(
+      line => /\btyp\s+relay\b/i.test(line) && /\btcp\b/i.test(line)
+    ),
   };
 };
 
@@ -340,6 +356,8 @@ export const mapSpecialKeyFromKeyboardEvent = (key: string): string | null => {
 
   const specialMap: Record<string, string> = {
     escape: 'escape',
+    enter: 'enter',
+    return: 'enter',
     home: 'home',
     end: 'end',
     pageup: 'pageup',
@@ -359,6 +377,9 @@ export const mapSpecialKeyFromKeyboardEvent = (key: string): string | null => {
     option: 'option',
     shift: 'shift',
     fn: 'fn',
+    ' ': 'space',
+    spacebar: 'space',
+    space: 'space',
     backspace: 'backspace',
     delete: 'delete',
   };
@@ -419,6 +440,13 @@ export type ActiveTouchGestureState =
       lastCentroidX: number;
       lastCentroidY: number;
       mode: 'pending' | 'pan' | 'pinch' | 'scroll';
+    }
+  | {
+      kind: 'four-finger';
+      initialSpread: number;
+      initialCentroidX: number;
+      initialCentroidY: number;
+      triggered: boolean;
     }
   | {
       kind: 'pinch';
@@ -636,6 +664,14 @@ export type WebRtcInputScrollMessage = WebRtcInputMessageBase & {
   coordinateSystem?: WebRtcInputCoordinateSystem;
 };
 
+export type WebRtcInputGestureMessage = WebRtcInputMessageBase & {
+  type: 'gesture';
+  gestureType: 'touchpad_expand' | 'show_desktop';
+  x?: number;
+  y?: number;
+  coordinateSystem?: WebRtcInputCoordinateSystem;
+};
+
 export type WebRtcInputTypeMessage = WebRtcInputMessageBase & {
   type: 'type';
   text: string;
@@ -674,6 +710,7 @@ export type WebRtcInputMessage =
   | WebRtcInputClickMessage
   | WebRtcInputDragMessage
   | WebRtcInputScrollMessage
+  | WebRtcInputGestureMessage
   | WebRtcInputTypeMessage
   | WebRtcInputKeyMessage
   | WebRtcInputFileDropMessage;

@@ -65,6 +65,7 @@ export function MobileAuthenticatedWebViewPage({
       mediaCapturePermissionGrantType="grant"
       cacheEnabled
       bounces={false}
+      scalesPageToFit={false}
       originWhitelist={['https://*', 'http://*', 'blob:*', 'about:blank']}
       allowUniversalAccessFromFileURLs={true}
       allowFileAccess={true}

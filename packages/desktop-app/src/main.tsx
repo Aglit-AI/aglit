@@ -24,7 +24,6 @@ import i18n from './i18n';
 import './index.css';
 import { AvatarTestPage } from './pages/AvatarTestPage';
 import { RemoteTwoFactorPage } from './pages/RemoteTwoFactorPage';
-import { WebRtcLiveStreamE2EPage } from './pages/WebRtcLiveStreamE2EPage';
 import { useThemeStore } from './stores/themeStore';
 
 if (typeof window !== 'undefined') {
@@ -104,11 +103,9 @@ if (!isRemotePageMode && !shouldTreatAsRemoteChat && !isTwoFactorMode) {
   }
 }
 const isAvatarTestMode = window.location.pathname === '/avatar-test';
-const isWebRtcLiveStreamE2EMode = window.location.pathname === '/e2e/webrtc-live-stream';
 
 // Only add minimum splash time for desktop app, not remote chat (which had issues with delays)
-const MIN_STARTUP_SCREEN_MS =
-  isRemotePageMode || isAvatarTestMode || isWebRtcLiveStreamE2EMode ? 0 : 5000;
+const MIN_STARTUP_SCREEN_MS = isRemotePageMode || isAvatarTestMode ? 0 : 5000;
 const splashShownAt = performance.now();
 const SPLASH_DEPENDENCY_STATUS_RATIO = 0.5;
 
@@ -219,8 +216,6 @@ root.render(
       </RemoteDesktopWebRtcHostProvider>
     ) : isAvatarTestMode ? (
       <AvatarTestPage />
-    ) : isWebRtcLiveStreamE2EMode ? (
-      <WebRtcLiveStreamE2EPage />
     ) : (
       <>
         <WakeWordSummonListener />

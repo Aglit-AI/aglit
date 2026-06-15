@@ -59,20 +59,20 @@
                   agentId:
                     type: string
 
-  /session-live-streams/{agentId}/{sessionId}:
+  /session-live-streams/sessions/{sessionId}:
     get:
       operationId: getSessionLiveStreams
       summary: Get live stream events for a session
       tags: [Chats]
       parameters:
-        - name: agentId
+        - name: sessionId
           in: path
           required: true
           schema:
             type: string
-        - name: sessionId
-          in: path
-          required: true
+        - name: agentId
+          in: query
+          required: false
           schema:
             type: string
       responses:

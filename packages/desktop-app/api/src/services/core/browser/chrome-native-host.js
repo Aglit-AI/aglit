@@ -743,9 +743,10 @@ async function fetchDesktopApiCsrfToken(baseUrl) {
 }
 
 async function initializeFocusedCreateWebToolSessionViaDesktopApi(baseUrl, csrfToken) {
-  const initResponse = await httpJsonRequest(baseUrl, '/agents/root-agent/sessions/init', {
+  const initResponse = await httpJsonRequest(baseUrl, '/sessions/init', {
     method: 'POST',
     body: {
+      agentId: 'root-agent',
       focus: true,
       userInitiated: true,
     },

@@ -1728,11 +1728,9 @@ export class GeminiAdapter implements ProviderAdapter {
     // Check if imagePath is within an aglit session directory
     const aglitBaseDir = PathManager.getUserDataPath();
     if (imagePath.startsWith(aglitBaseDir)) {
-      // Find the session root: ~/.aglit-ai/agents/{agentId}/sessions/{sessionId}
+      // Find the canonical session root.
       const sessionMatch = imagePath.match(
-        new RegExp(
-          `^(${aglitBaseDir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/agents/[^/]+/sessions/[^/]+)`
-        )
+        new RegExp(`^(${aglitBaseDir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/sessions/[^/]+)`)
       );
       if (sessionMatch) {
         const sessionRoot = sessionMatch[1];

@@ -31,7 +31,7 @@ export type InitialRemoteSurface = 'computer' | 'terminal' | 'file-editor';
 type ChatDialogApiConfig = {
   /**
    * Build the REST path for creating a new session.
-   * Return a truthy string to override the default `/agents/:agentId/sessions/init` endpoint.
+   * Return a truthy string to override the default `/sessions/init` endpoint.
    */
   buildInitSessionPath?: (
     agentId: string | null | undefined,

@@ -97,7 +97,7 @@ export class FileTool implements FileToolInterface {
       return this.createErrorResult('action is required');
     }
 
-    const normalizedArgs = this.normalizeArgsForAction(action, args);
+    const normalizedArgs = this.normalizeArgsForAction(action, args, context);
 
     try {
       switch (action) {
@@ -242,9 +242,18 @@ export class FileTool implements FileToolInterface {
 
   private normalizeArgsForAction(
     action: CanonicalFileAction,
-    args: Record<string, any>
+    args: Record<string, any>,
+    context?: ToolExecutionContext
   ): Record<string, any> {
     const normalized = { ...args };
+
+    if (
+      context?.isRemoteSession === true &&
+      normalized.open_in_ide === undefined &&
+      this.shouldOpenInIdeByDefaultForRemote(action)
+    ) {
+      normalized.open_in_ide = true;
+    }
 
     if (typeof normalized.path === 'string' && typeof normalized.file_path !== 'string') {
       normalized.file_path = normalized.path;
@@ -302,5 +311,16 @@ export class FileTool implements FileToolInterface {
     }
 
     return normalized;
+  }
+
+  private shouldOpenInIdeByDefaultForRemote(action: CanonicalFileAction): boolean {
+    return (
+      action === 'view' ||
+      action === 'write' ||
+      action === 'update' ||
+      action === 'patch' ||
+      action === 'revert' ||
+      action === 'open'
+    );
   }
 }

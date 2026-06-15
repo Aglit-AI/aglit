@@ -95,7 +95,7 @@ export class RemoteCameraService {
   async createPendingStream(params: RemoteCameraStartParams): Promise<RemoteCameraStreamState> {
     const streamId = params.streamId ?? randomUUID();
     const outputDir = this.storageManager.getFullFilePath(
-      ['agents', params.agentId, 'sessions', params.sessionId, 'remote-camera', streamId, 'frames'],
+      ['sessions', params.sessionId, 'remote-camera', streamId, 'frames'],
       { ensureDirectory: true }
     );
 
@@ -466,8 +466,8 @@ export class RemoteCameraService {
             .join('/')
         : '';
       return encodedRest
-        ? `/session-assets/${encodedAgent}/${encodedSession}/${encodedRest}`
-        : `/session-assets/${encodedAgent}/${encodedSession}`;
+        ? `/session-assets/sessions/${encodedSession}/${encodedRest}`
+        : `/session-assets/sessions/${encodedSession}`;
     }
     return undefined;
   }

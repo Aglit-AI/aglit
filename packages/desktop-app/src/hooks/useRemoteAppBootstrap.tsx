@@ -653,6 +653,16 @@ const normalizeRemoteHeaderDevices = (
               const companyId = typeof record.companyId === 'string' ? record.companyId.trim() : '';
               const companyName =
                 typeof record.companyName === 'string' ? record.companyName.trim() : '';
+              const remoteAccessAllowedEmailPatterns = Array.isArray(
+                record.remoteAccessAllowedEmailPatterns
+              )
+                ? record.remoteAccessAllowedEmailPatterns
+                    .filter(
+                      (pattern): pattern is string =>
+                        typeof pattern === 'string' && pattern.trim().length > 0
+                    )
+                    .map(pattern => pattern.trim())
+                : [];
               if (!workspaceId && !slug && !companyId && !companyName) {
                 return null;
               }
@@ -661,6 +671,9 @@ const normalizeRemoteHeaderDevices = (
                 ...(slug ? { slug } : {}),
                 ...(companyId ? { companyId } : {}),
                 ...(companyName ? { companyName } : {}),
+                ...(remoteAccessAllowedEmailPatterns.length > 0
+                  ? { remoteAccessAllowedEmailPatterns }
+                  : {}),
               };
             })
             .filter(
@@ -671,6 +684,7 @@ const normalizeRemoteHeaderDevices = (
                 slug?: string;
                 companyId?: string;
                 companyName?: string;
+                remoteAccessAllowedEmailPatterns?: string[];
               } => workspace !== null
             )
         : undefined;
@@ -762,7 +776,53 @@ const normalizeRemoteHeaderDevicesFromUserDeviceList = (
           lastDesktopFrameUrl?: unknown;
           lastDesktopFrameUpdatedAt?: unknown;
           isHealthy?: unknown;
+          managedWorkspaces?: unknown;
         };
+        const managedWorkspaces = Array.isArray(extendedDevice.managedWorkspaces)
+          ? extendedDevice.managedWorkspaces
+              .map(workspace => {
+                if (!workspace || typeof workspace !== 'object') {
+                  return null;
+                }
+                const record = workspace as Record<string, unknown>;
+                const workspaceId =
+                  typeof record.workspaceId === 'string' ? record.workspaceId.trim() : '';
+                const slug = typeof record.slug === 'string' ? record.slug.trim() : '';
+                const companyId =
+                  typeof record.companyId === 'string' ? record.companyId.trim() : '';
+                const companyName =
+                  typeof record.companyName === 'string' ? record.companyName.trim() : '';
+                const remoteAccessAllowedEmailPatterns = Array.isArray(
+                  record.remoteAccessAllowedEmailPatterns
+                )
+                  ? record.remoteAccessAllowedEmailPatterns
+                      .filter(
+                        (pattern): pattern is string =>
+                          typeof pattern === 'string' && pattern.trim().length > 0
+                      )
+                      .map(pattern => pattern.trim())
+                  : [];
+                if (!workspaceId && !slug && !companyId && !companyName) {
+                  return null;
+                }
+                return {
+                  ...(workspaceId ? { workspaceId } : {}),
+                  ...(slug ? { slug } : {}),
+                  ...(companyId ? { companyId } : {}),
+                  ...(companyName ? { companyName } : {}),
+                  ...(remoteAccessAllowedEmailPatterns.length > 0
+                    ? { remoteAccessAllowedEmailPatterns }
+                    : {}),
+                };
+              })
+              .filter(
+                (
+                  workspace
+                ): workspace is NonNullable<
+                  RemoteHeaderDeviceOption['managedWorkspaces']
+                >[number] => workspace !== null
+              )
+          : undefined;
         const rawIsHealthy = extendedDevice.isHealthy;
         return {
           deviceId,
@@ -786,6 +846,7 @@ const normalizeRemoteHeaderDevicesFromUserDeviceList = (
           ...(device.companyId ? { companyId: device.companyId } : {}),
           ...(device.organizationId ? { organizationId: device.organizationId } : {}),
           ...(device.teamId ? { teamId: device.teamId } : {}),
+          ...(managedWorkspaces && managedWorkspaces.length > 0 ? { managedWorkspaces } : {}),
           ...(Array.isArray(device.tags) && device.tags.length > 0 ? { tags: device.tags } : {}),
           ...(device.platform ? { platform: device.platform } : {}),
           ...(device.specs ? { specs: device.specs as RemoteHeaderDeviceOption['specs'] } : {}),
@@ -2142,6 +2203,14 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         return;
       }
 
+      if (effectiveDeviceId && status >= 500) {
+        await renderShellForUnavailableSelectedDevice(
+          payload,
+          payloadDeviceId || effectiveDeviceId || null
+        );
+        return;
+      }
+
       lastAuthenticatedScopeRef.current = null;
       setAuthenticatedAccountLabel(null);
       setAuthenticatedAccountSecondaryLabel(null);
@@ -2158,6 +2227,10 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       );
     } catch (authError) {
       console.error('[RemoteSurface] Auth check failed:', authError);
+      if (effectiveDeviceId) {
+        await renderShellForUnavailableSelectedDevice(null, effectiveDeviceId);
+        return;
+      }
       lastAuthenticatedScopeRef.current = null;
       clearStaleRemoteWorkspaceSessionState();
       setAuthenticatedAccountLabel(null);
@@ -2424,12 +2497,11 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       clearRemoteResolvedContext();
       setRemoteHeaderSelectedDeviceId(normalized);
       const targetDevice = remoteHeaderDevices.find(device => device.deviceId === normalized);
-      const targetWorkspaceId =
-        isMillyEnterpriseDevice(targetDevice)
-          ? targetDevice?.managedWorkspaces
-              ?.find(workspace => workspace.workspaceId?.trim())
-              ?.workspaceId?.trim() || null
-          : null;
+      const targetWorkspaceId = isMillyEnterpriseDevice(targetDevice)
+        ? targetDevice?.managedWorkspaces
+            ?.find(workspace => workspace.workspaceId?.trim())
+            ?.workspaceId?.trim() || null
+        : null;
       if (targetWorkspaceId) {
         replaceRoute({
           deviceId: normalized,
@@ -2468,12 +2540,11 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
 
         const switchedDevice =
           refreshedDevices.find(device => device.deviceId === normalized) ?? targetDevice;
-        const managedWorkspaceId =
-          isMillyEnterpriseDevice(switchedDevice)
-            ? switchedDevice?.managedWorkspaces
-                ?.find(workspace => workspace.workspaceId?.trim())
-                ?.workspaceId?.trim() || null
-            : null;
+        const managedWorkspaceId = isMillyEnterpriseDevice(switchedDevice)
+          ? switchedDevice?.managedWorkspaces
+              ?.find(workspace => workspace.workspaceId?.trim())
+              ?.workspaceId?.trim() || null
+          : null;
         if (managedWorkspaceId) {
           replaceRoute({
             deviceId: normalized,

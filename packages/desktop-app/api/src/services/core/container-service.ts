@@ -989,7 +989,7 @@ export class PodmanContainerBackend implements ContainerBackend {
   }
 
   private getAgentSessionsRoot(agentId: string, userDataDir: string): string {
-    const sessionsRoot = path.join(userDataDir, 'agents', agentId, 'sessions');
+    const sessionsRoot = path.join(userDataDir, 'sessions');
     try {
       fs.mkdirSync(sessionsRoot, { recursive: true });
     } catch {

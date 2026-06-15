@@ -202,6 +202,29 @@ describe('WaitTool', () => {
     expect((result as any)._meta?.result?.timedOut).toBe(true);
     expect((result as any)._meta?.result?.isExecuting).toBe(true);
     expect((result as any).content?.[0]?.text).toContain('This is not a failure');
-    expect((result as any).content?.[0]?.text).toContain('Keep waiting on the same tool_execution_id');
+    expect((result as any).content?.[0]?.text).toContain(
+      'Keep waiting on the same tool_execution_id'
+    );
+  });
+
+  it('does not recommend another blind wait when execution status is unknown', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'wait-tool-'));
+    process.env.AGLIT_TEST_USER_DATA_PATH = tmp;
+
+    const agentId = 'agent-1';
+    const sessionId = 'session-1';
+    const toolExecutionId = 'd6e43545-2d88-4a83-bd76-1a6a3f601909';
+
+    const tool = new WaitTool();
+    const result = await tool.execute(
+      { seconds: 1, tool_execution_id: toolExecutionId, poll_interval_ms: 25 },
+      { sessionId, agentId } as any
+    );
+
+    expect(result.isError).toBe(true);
+    expect((result as any)._meta?.executionStatusUnknown).toBe(true);
+    expect((result as any)._meta?.isExecuting).toBe(false);
+    expect((result as any).content?.[0]?.text).toContain('Execution status is unknown');
+    expect((result as any).content?.[0]?.text).toContain('Do not call wait again blindly');
   });
 });

@@ -122,13 +122,17 @@ export function useMobileBootstrapAndWebViewRuntime(props: any) {
 
   const markPublicAuthInactive = useCallback(
     (reason: string, options?: { preserveChatSurface?: boolean }) => {
-      setHasSession(false);
       setAuthError(null);
       setIsRestoringSession(false);
       if (options?.preserveChatSurface) {
-        console.warn('[auth] Public auth inactive; preserving mobile chat surface', { reason });
-        return;
+        console.warn(
+          '[auth] Public auth inactive; remote material restored but public login is required',
+          {
+            reason,
+          }
+        );
       }
+      setHasSession(false);
       setChatReady(false);
       if (typeof closeChatModal === 'function') {
         closeChatModal();
@@ -879,31 +883,27 @@ true;
             } else {
               if (hasRecoverableLocalSessionState()) {
                 console.warn(
-                  `[auth] /users/me bootstrap probe returned ${response.status}; preserving locally restored remote session state without marking public auth as active`
+                  `[auth] /users/me bootstrap probe returned ${response.status}; remote material is present but public login is required`
                 );
                 markPublicAuthInactive(`bootstrap_probe_rejected:${response.status}`, {
                   preserveChatSurface: true,
                 });
                 return;
               }
-              markPublicAuthInactive(`bootstrap_probe_rejected:${response.status}`, {
-                preserveChatSurface: true,
-              });
+              markPublicAuthInactive(`bootstrap_probe_rejected:${response.status}`);
             }
           } catch (error) {
             console.warn('[auth] Failed cookie-backed bootstrap probe:', error);
             if (hasRecoverableLocalSessionState()) {
               console.warn(
-                '[auth] Preserving locally restored remote session state after bootstrap probe failure without marking public auth as active'
+                '[auth] Remote material is present after bootstrap probe failure, but public login is required'
               );
               markPublicAuthInactive('bootstrap_probe_failed_with_recoverable_remote_state', {
                 preserveChatSurface: true,
               });
               return;
             }
-            markPublicAuthInactive('bootstrap_probe_failed', {
-              preserveChatSurface: true,
-            });
+            markPublicAuthInactive('bootstrap_probe_failed');
           }
         }
       } catch (error) {

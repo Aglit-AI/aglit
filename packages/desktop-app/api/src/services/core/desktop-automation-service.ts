@@ -370,6 +370,13 @@ export class DesktopService {
   private static readonly ORPHAN_SCREENRECORDING_PURGE_MS = 24 * 60 * 60 * 1000;
   private static readonly SCREENRECORDING_MATCH_WINDOW_MS = 10 * 60 * 1000;
   private static readonly RECORDING_LIVENESS_SWEEP_MS = 5000;
+  private static readonly DEVICE_THUMBNAIL_CAPTURE_INTERVAL_MS = (() => {
+    const parsed = Number(process.env.AGLIT_DEVICE_THUMBNAIL_CAPTURE_INTERVAL_MS);
+    if (!Number.isNaN(parsed) && Number.isFinite(parsed) && parsed >= 30000) {
+      return parsed;
+    }
+    return 2 * 60 * 1000;
+  })();
   private readonly desktopStreamCaptureTargets = new Map<string, DesktopStreamCaptureTarget>();
   private readonly desktopStreamLabels = new Map<string, string>();
   private readonly desktopStreamCaptureLoopHandles = new Map<string, NodeJS.Timeout | null>();
@@ -407,6 +414,8 @@ export class DesktopService {
   private displayInfoCache: { displays: DisplayInfo[]; expiresAt: number } | null = null;
   private readonly streamErrorCounts = new Map<string, number>();
   private recordingLivenessSweepHandle: NodeJS.Timeout | null = null;
+  private deviceThumbnailCaptureHandle: NodeJS.Timeout | null = null;
+  private deviceThumbnailCaptureInFlight = false;
 
   private getCaptureIntervalMs(
     key: string,
@@ -459,6 +468,7 @@ export class DesktopService {
     void this.reconcilePersistedRecordingsOnStartup();
     void this.cleanupStaleMacScreenRecordingArtifacts();
     this.startRecordingLivenessSweep();
+    this.startDeviceThumbnailCaptureLoop();
   }
 
   private getRecordingRegistryPath(): string {
@@ -595,6 +605,95 @@ export class DesktopService {
 
     if (changed) {
       await this.savePersistedRecordings();
+    }
+  }
+
+  private startDeviceThumbnailCaptureLoop(): void {
+    if (this.deviceThumbnailCaptureHandle) {
+      return;
+    }
+
+    const capture = () => {
+      void this.captureLatestDeviceDesktopThumbnail();
+    };
+    this.deviceThumbnailCaptureHandle = setInterval(
+      capture,
+      DesktopService.DEVICE_THUMBNAIL_CAPTURE_INTERVAL_MS
+    );
+    this.deviceThumbnailCaptureHandle.unref?.();
+    setTimeout(capture, 15000).unref?.();
+  }
+
+  private async captureLatestDeviceDesktopThumbnail(): Promise<void> {
+    if (this.deviceThumbnailCaptureInFlight || !this.desktopCapturerService) {
+      return;
+    }
+
+    this.deviceThumbnailCaptureInFlight = true;
+    try {
+      const displays = await this.getCachedDisplays();
+      const primaryDisplayIndex = displays.findIndex(display => display.primary);
+      const selectedDisplayIndex = primaryDisplayIndex >= 0 ? primaryDisplayIndex : 0;
+      const primaryDisplay = displays[selectedDisplayIndex];
+      if (!primaryDisplay) {
+        return;
+      }
+
+      const timestamp = Date.now();
+      const latestFramePath = this.storageManager.getFullFilePath(
+        [
+          'agents',
+          DEVICE_LATEST_FRAME_AGENT_ID,
+          'sessions',
+          DEVICE_LATEST_FRAME_SESSION_ID,
+          ...DEVICE_LATEST_FRAME_RELATIVE_PATH,
+        ],
+        { ensureParent: true }
+      );
+      const latestMetadataPath = this.storageManager.getFullFilePath(
+        [
+          'agents',
+          DEVICE_LATEST_FRAME_AGENT_ID,
+          'sessions',
+          DEVICE_LATEST_FRAME_SESSION_ID,
+          ...DEVICE_LATEST_FRAME_METADATA_RELATIVE_PATH,
+        ],
+        { ensureParent: true }
+      );
+
+      const buffer = await this.desktopCapturerService.captureDisplayScreenshotBuffer(
+        selectedDisplayIndex + 1,
+        {
+          format: 'png',
+          quality: 100,
+          width: 960,
+          sessionId: DEVICE_LATEST_FRAME_SESSION_ID,
+          allowRetry: false,
+        }
+      );
+      await fs.promises.writeFile(latestFramePath, buffer);
+      await fs.promises.writeFile(
+        latestMetadataPath,
+        JSON.stringify(
+          {
+            updatedAt: new Date(timestamp).toISOString(),
+            source: 'periodic_device_thumbnail',
+            displayId: primaryDisplay.id,
+            displayBounds: primaryDisplay.bounds,
+            latestFramePath: `/session-assets/${encodeURIComponent(
+              DEVICE_LATEST_FRAME_AGENT_ID
+            )}/${encodeURIComponent(DEVICE_LATEST_FRAME_SESSION_ID)}/${DEVICE_LATEST_FRAME_RELATIVE_PATH.map(
+              segment => encodeURIComponent(segment)
+            ).join('/')}`,
+          },
+          null,
+          2
+        )
+      );
+    } catch (error) {
+      console.warn('⚠️ [DesktopService] Failed to capture latest device desktop thumbnail:', error);
+    } finally {
+      this.deviceThumbnailCaptureInFlight = false;
     }
   }
 
@@ -818,8 +917,8 @@ export class DesktopService {
             .join('/')
         : '';
       return encodedRest
-        ? `/session-assets/${encodedAgent}/${encodedSession}/${encodedRest}`
-        : `/session-assets/${encodedAgent}/${encodedSession}`;
+        ? `/session-assets/sessions/${encodedSession}/${encodedRest}`
+        : `/session-assets/sessions/${encodedSession}`;
     }
     return undefined;
   }
@@ -2214,8 +2313,8 @@ export class DesktopService {
       }
       const baseSegments =
         params.streamType === 'desktop'
-          ? ['agents', params.agentId, 'sessions', params.sessionId, 'desktop', resourceId]
-          : ['agents', params.agentId, 'sessions', params.sessionId, 'app', resourceId];
+          ? ['sessions', params.sessionId, 'desktop', resourceId]
+          : ['sessions', params.sessionId, 'app', resourceId];
 
       const framesDir = this.storageManager.getFullFilePath(
         [...baseSegments, 'live-stream', params.streamType, sanitizedStreamId],
@@ -2805,8 +2904,8 @@ export class DesktopService {
 
     const baseSegments =
       params.streamType === 'desktop'
-        ? ['agents', params.agentId, 'sessions', params.sessionId, 'desktop', resourceId]
-        : ['agents', params.agentId, 'sessions', params.sessionId, 'app', resourceId];
+        ? ['sessions', params.sessionId, 'desktop', resourceId]
+        : ['sessions', params.sessionId, 'app', resourceId];
     const framesDir = this.storageManager.getFullFilePath(
       [...baseSegments, 'live-stream', params.streamType, sanitizedStreamId],
       { ensureDirectory: true }
@@ -3009,8 +3108,8 @@ export class DesktopService {
 
     const baseSegments =
       streamType === 'desktop'
-        ? ['agents', agentId, 'sessions', sessionId, 'desktop', resourceId]
-        : ['agents', agentId, 'sessions', sessionId, 'app', resourceId];
+        ? ['sessions', sessionId, 'desktop', resourceId]
+        : ['sessions', sessionId, 'app', resourceId];
 
     return this.storageManager.getFullFilePath(
       [...baseSegments, 'live-stream', streamType, sanitizedStreamId],
@@ -4106,10 +4205,9 @@ export class DesktopService {
       throw new Error('Agent ID is required for desktop session management');
     }
     const categoryDir = category === 'app' ? 'apps' : 'desktop';
-    return this.storageManager.getFullFilePath(
-      ['agents', agentId, 'sessions', sessionId, categoryDir],
-      { ensureDirectory: true }
-    );
+    return this.storageManager.getFullFilePath(['sessions', sessionId, categoryDir], {
+      ensureDirectory: true,
+    });
   }
 
   /**
@@ -4125,7 +4223,7 @@ export class DesktopService {
     const encodedSession = encodeURIComponent(sessionId);
     const encodedFilename = encodeURIComponent(filename);
     const categorySegment = category === 'app' ? 'apps' : 'desktop';
-    return `/session-assets/${encodedAgent}/${encodedSession}/${categorySegment}/${encodedFilename}`;
+    return `/session-assets/sessions/${encodedSession}/${categorySegment}/${encodedFilename}`;
   }
 
   /**
@@ -4339,7 +4437,7 @@ export class DesktopService {
 
     const sanitizedStreamId = this.sanitizeFilenameSegment(streamId, 'stream');
     const frameAssetsDir = this.storageManager.getFullFilePath(
-      ['agents', agentId, 'sessions', sessionId, 'live-streams', sanitizedStreamId, 'frames'],
+      ['sessions', sessionId, 'live-streams', sanitizedStreamId, 'frames'],
       { ensureDirectory: false }
     );
     const frameFiles = await this.collectFrameFiles(frameAssetsDir);

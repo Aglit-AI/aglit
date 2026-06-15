@@ -1339,12 +1339,6 @@ export const SettingsDialog = memo(function SettingsDialog({
             description: t('settingsDialog.enterpriseExtensionSetupDescription'),
             Icon: Eye,
           },
-          {
-            id: 'developer-proactive-learning',
-            label: t('settingsDialog.proactiveLearning'),
-            description: t('settingsDialog.proactiveLearningDescription'),
-            Icon: Eye,
-          },
         ];
       default:
         return [];
@@ -2179,9 +2173,7 @@ export const SettingsDialog = memo(function SettingsDialog({
                   <Trash2 size={18} className="text-red-700" />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium text-red-700">
-                    {t('settings.deleteAccount')}
-                  </p>
+                  <p className="text-sm font-medium text-red-700">{t('settings.deleteAccount')}</p>
                   <p className="mt-1 text-[11px] leading-5 text-neutral-700">
                     {t('settingsDialog.deleteAccountDescription')}
                   </p>
@@ -3157,33 +3149,6 @@ export const SettingsDialog = memo(function SettingsDialog({
               className="mt-5 w-full rounded-lg border border-slate-600/40 bg-slate-700/50 px-3 py-2 text-sm font-medium text-slate-100 transition-colors hover:bg-slate-700/70"
             >
               {t('settingsDialog.openAppSetup')}
-            </button>
-          </div>
-        );
-      case 'developer-proactive-learning':
-        return (
-          <div className={settingsCardClassName}>
-            <div className="flex items-start gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-violet-500/10">
-                <Eye size={18} className="text-violet-300" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-medium text-slate-100">
-                  {t('settingsDialog.proactiveLearning')}
-                </p>
-                <p className="mt-1 text-[11px] leading-5 text-slate-400">
-                  {t('settingsDialog.proactiveLearningDescription')}
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                window.electronAPI?.invoke?.('proactive-learning:open', {});
-              }}
-              className="mt-5 w-full rounded-lg border border-slate-600/40 bg-slate-700/50 px-3 py-2 text-sm font-medium text-slate-100 transition-colors hover:bg-slate-700/70"
-            >
-              {t('settingsDialog.openProactiveLearningWindow')}
             </button>
           </div>
         );

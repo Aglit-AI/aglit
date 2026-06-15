@@ -64,8 +64,19 @@ describe('validateReadOnlyCommand', () => {
     expect(result.valid).toBe(true);
   });
 
+  it('allows read-only semicolon chains without cd prefix', () => {
+    const result = validateReadOnlyCommand('git status --short; git log -n 5 --oneline');
+    expect(result.valid).toBe(true);
+  });
+
   it('rejects && chains containing non-read-only commands', () => {
     const result = validateReadOnlyCommand('git status && rm -rf /tmp/demo');
+    expect(result.valid).toBe(false);
+    expect(result.reason).toContain('not a read-only command');
+  });
+
+  it('rejects semicolon chains containing non-read-only commands', () => {
+    const result = validateReadOnlyCommand('git status; rm -rf /tmp/demo');
     expect(result.valid).toBe(false);
     expect(result.reason).toContain('not a read-only command');
   });
@@ -104,6 +115,26 @@ describe('validateReadOnlyCommand', () => {
   it('allows sed when used without in-place edits', () => {
     const result = validateReadOnlyCommand('sed -n "1,20p" packages/desktop-app/api/src/server.ts');
     expect(result.valid).toBe(true);
+  });
+
+  it('allows process diagnostics that are read-only', () => {
+    expect(
+      validateReadOnlyCommand('ps -Ao pid,pcpu,pmem,comm,args | sort -k2 -nr | head -25').valid
+    ).toBe(true);
+    expect(validateReadOnlyCommand('pgrep -af "rg --line-number" | head -n 20').valid).toBe(true);
+  });
+
+  it('allows constrained xargs read-only commands', () => {
+    const result = validateReadOnlyCommand(
+      'find "/tmp" -maxdepth 1 -type f -print0 | xargs -0 stat'
+    );
+    expect(result.valid).toBe(true);
+  });
+
+  it('rejects unconstrained xargs commands', () => {
+    const result = validateReadOnlyCommand('find "/tmp" -type f -print0 | xargs -0 rm');
+    expect(result.valid).toBe(false);
+    expect(result.reason).toContain('xargs is only allowed');
   });
 
   it('rejects recursive grep in query mode', () => {
@@ -324,10 +355,7 @@ describe('QueryTool backlog fallback', () => {
     };
     const terminalService = {
       generateTerminalId: jest.fn().mockReturnValue('terminal-generated'),
-      getSession: jest
-        .fn()
-        .mockReturnValueOnce(undefined)
-        .mockReturnValue(createdSession),
+      getSession: jest.fn().mockReturnValueOnce(undefined).mockReturnValue(createdSession),
       getOrCreateSession: jest.fn().mockResolvedValue(createdSession),
       assertSessionCommandAllowed: jest.fn(),
       executeCommandInTerminal: jest.fn().mockResolvedValue({
@@ -366,8 +394,9 @@ describe('QueryTool backlog fallback', () => {
   it('extracts only the tracked output for reused terminal queries', async () => {
     const tool = new QueryTool();
     const terminalService = makeTerminalService({ output: '', backlog: '' });
-    terminalService.sendInput = jest.fn().mockImplementation(
-      async (_windowId: string, input: string) => {
+    terminalService.sendInput = jest
+      .fn()
+      .mockImplementation(async (_windowId: string, input: string) => {
         const normalized = input.replace(/\r/g, '');
         const startMatch = normalized.match(/__AGLIT_QUERY_[A-Z0-9a-z_]+_START__/);
         const endMatch = normalized.match(/__AGLIT_QUERY_[A-Z0-9a-z_]+_END__/);
@@ -384,8 +413,7 @@ describe('QueryTool backlog fallback', () => {
           ].join('\r\n'),
           duration: 12,
         };
-      }
-    );
+      });
 
     const result = await tool.execute(
       terminalService,
@@ -414,19 +442,21 @@ describe('QueryTool backlog fallback', () => {
       const commandForExecution =
         process.platform === 'win32' ? command : `env PAGER=cat GIT_PAGER=cat LESS=FRX ${command}`;
       const terminalService = makeTerminalService({ output: '', backlog: '' });
-      terminalService.sendInput = jest.fn().mockImplementation(
-        () => new Promise<{ output?: string; duration: number }>(() => {})
-      );
-      terminalService.getTerminalBacklogSnapshot = jest.fn().mockResolvedValue(
-        [
-          commandForExecution,
-          'const state = { selectedLabel: "inbox" };',
-          'function renderThreadList() {',
-          '  return state.selectedLabel;',
-          '}',
-          '➜ repo %',
-        ].join('\r\n')
-      );
+      terminalService.sendInput = jest
+        .fn()
+        .mockImplementation(() => new Promise<{ output?: string; duration: number }>(() => {}));
+      terminalService.getTerminalBacklogSnapshot = jest
+        .fn()
+        .mockResolvedValue(
+          [
+            commandForExecution,
+            'const state = { selectedLabel: "inbox" };',
+            'function renderThreadList() {',
+            '  return state.selectedLabel;',
+            '}',
+            '➜ repo %',
+          ].join('\r\n')
+        );
 
       const executionPromise = tool.execute(
         terminalService,
@@ -443,8 +473,7 @@ describe('QueryTool backlog fallback', () => {
       await jest.advanceTimersByTimeAsync(4500);
       const result = await executionPromise;
 
-      const text =
-        (result.content?.[0] as { type: 'text'; text: string } | undefined)?.text ?? '';
+      const text = (result.content?.[0] as { type: 'text'; text: string } | undefined)?.text ?? '';
       expect(text).toContain('renderThreadList');
       expect(text).toContain('latest available history/backlog');
       expect(result._meta?.outputFromBacklogFallback).toBe(true);

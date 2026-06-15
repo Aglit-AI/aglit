@@ -141,7 +141,15 @@ export interface GeneratedPublicApiRoutes {
     input: {};
     output: components['schemas']['GenericObject'];
   };
+  '/users/me/push/notifications/latest': {
+    input: {};
+    output: components['schemas']['GenericObject'];
+  };
   '/users/me/push/send': {
+    input: {};
+    output: components['schemas']['GenericObject'];
+  };
+  '/users/me/push/webpush-config': {
     input: {};
     output: components['schemas']['GenericObject'];
   };
@@ -250,7 +258,15 @@ export interface GeneratedPublicApiRoutes {
     input: {};
     output: components['schemas']['GenericObject'];
   };
+  '/me/push/notifications/latest': {
+    input: {};
+    output: components['schemas']['GenericObject'];
+  };
   '/me/push/send': {
+    input: {};
+    output: components['schemas']['GenericObject'];
+  };
+  '/me/push/webpush-config': {
     input: {};
     output: components['schemas']['GenericObject'];
   };
@@ -478,10 +494,24 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'api',
     responseKind: 'json',
   },
+  '/users/me/push/notifications/latest': {
+    pathTemplate: '/users/me/push/notifications/latest',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'json',
+  },
   '/users/me/push/send': {
     pathTemplate: '/users/me/push/send',
     method: 'POST',
     methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+  },
+  '/users/me/push/webpush-config': {
+    pathTemplate: '/users/me/push/webpush-config',
+    method: 'GET',
+    methods: ["GET"],
     target: 'api',
     responseKind: 'json',
   },
@@ -632,10 +662,24 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'root',
     responseKind: 'json',
   },
+  '/me/push/notifications/latest': {
+    pathTemplate: '/me/push/notifications/latest',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'root',
+    responseKind: 'json',
+  },
   '/me/push/send': {
     pathTemplate: '/me/push/send',
     method: 'POST',
     methods: ["POST"],
+    target: 'root',
+    responseKind: 'json',
+  },
+  '/me/push/webpush-config': {
+    pathTemplate: '/me/push/webpush-config',
+    method: 'GET',
+    methods: ["GET"],
     target: 'root',
     responseKind: 'json',
   },

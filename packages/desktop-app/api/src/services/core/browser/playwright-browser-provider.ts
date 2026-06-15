@@ -2026,7 +2026,7 @@ export class PlaywrightBrowserProvider {
     }
     const normalizedBrowserId = this.normalizeBrowserId(windowId);
     return this.storageManager.getFullFilePath(
-      ['agents', agentId, 'sessions', sessionId, 'browsers', normalizedBrowserId],
+      ['sessions', sessionId, 'browsers', normalizedBrowserId],
       { ensureDirectory: true }
     );
   }
@@ -5579,7 +5579,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
         if (shouldFork) {
           // Fork mode: Clone profile to isolated session directory
           const sessionProfilePath = this.storageManager.getFullFilePath(
-            ['agents', agentId, 'sessions', sessionId, 'browser', 'profile'],
+            ['sessions', sessionId, 'browser', 'profile'],
             { ensureDirectory: true }
           );
 
@@ -5622,7 +5622,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
 
     // Fallback to temporary session profile
     const sessionProfilePath = this.storageManager.getFullFilePath(
-      ['agents', agentId, 'sessions', sessionId, 'browser', 'profile'],
+      ['sessions', sessionId, 'browser', 'profile'],
       { ensureDirectory: true }
     );
     // Reduced verbosity: profile path logging
@@ -7551,7 +7551,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
           const match = command.match(/user-data-dir=([^\s]+)/);
           if (match) {
             const userDataDir = match[1];
-            // Extract session ID from path like .../agents/{agent}/sessions/{sessionId}/browser/profile
+            // Extract session ID from path like .../sessions/{sessionId}/browser/profile
             // or .../sessions/{sessionId}/browser/profile
             const sessionMatch = userDataDir.match(/\/sessions\/([^\/]+)/);
             if (sessionMatch) {
@@ -9046,8 +9046,8 @@ Remember: This data persists until the browser session is closed. Use it to unde
             .join('/')
         : '';
       return encodedRest
-        ? `/session-assets/${encodedAgent}/${encodedSession}/${encodedRest}`
-        : `/session-assets/${encodedAgent}/${encodedSession}`;
+        ? `/session-assets/sessions/${encodedSession}/${encodedRest}`
+        : `/session-assets/sessions/${encodedSession}`;
     }
 
     return `${APP_SCHEME}://session/${relative}`;

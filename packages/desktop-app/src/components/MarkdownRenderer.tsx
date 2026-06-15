@@ -438,16 +438,15 @@ const extractNodeText = (node: any): string => {
 /**
  * Convert session asset URIs to HTTP URLs that can be loaded by the browser.
  *
- * Format: {scheme}://session/agents/{agentId}/sessions/{sessionId}/{path}
- * Output: /session-assets/{agentId}/{sessionId}/{path}
+ * Format: {scheme}://session/sessions/{sessionId}/{path}
+ * Output: /session-assets/sessions/{sessionId}/{path}
  *
  * Handles both aglit-ai:// and aglit-ai-dev:// schemes.
  */
 const resolveImageSrc = (src: string | undefined): string | undefined => {
   if (!src || src.trim() === '') return undefined;
 
-  // Normalize all known session-asset forms, including absolute host paths:
-  // /Users/.../agents/{agentId}/sessions/{sessionId}/... -> /session-assets/{agentId}/{sessionId}/...
+  // Normalize known canonical session-asset forms, including absolute host paths.
   const resolved = resolveSessionAssetSrc([src]);
   if (resolved) {
     return resolved;

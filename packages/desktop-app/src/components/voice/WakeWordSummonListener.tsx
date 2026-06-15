@@ -311,11 +311,7 @@ export function WakeWordSummonListener() {
         // Update cooldown timestamp now that we're proceeding with summon
         lastSummonRef.current[target.id] = now;
 
-        const init = await typedApi.post(
-          '/agents/{agentId}/sessions/init',
-          {},
-          { params: { agentId: target.id } }
-        );
+        const init = await typedApi.post('/sessions/init', { agentId: target.id });
         if (!init?.success || !init.sessionId) {
           console.warn('[WakeWordSummon] Failed to init session:', init);
           showErrorToast('Wake word summon failed to start a session.');

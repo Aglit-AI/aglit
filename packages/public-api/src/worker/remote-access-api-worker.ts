@@ -55,6 +55,11 @@ type DeviceRegistration = {
   platform?: 'mac' | 'win' | 'linux';
   managedByRegistry?: boolean;
   specs?: {
+    modelName?: string;
+    model?: string;
+    hardwareModel?: string;
+    productName?: string;
+    marketingName?: string;
     architecture?: string;
     osVersion?: string;
     cpuModel?: string;
@@ -141,6 +146,11 @@ type PublicRemoteBootstrapPayload = {
     isHealthy: boolean;
     platform?: 'mac' | 'win' | 'linux';
     specs?: {
+      modelName?: string;
+      model?: string;
+      hardwareModel?: string;
+      productName?: string;
+      marketingName?: string;
       architecture?: string;
       osVersion?: string;
       cpuModel?: string;
@@ -2805,9 +2815,9 @@ const extractChallengeIdFromAuthPayload = (payload: unknown): string | null => {
 };
 
 const buildLatestDesktopFrameUrl = (deviceId: string): string =>
-  `/devices/${encodeURIComponent(
+  `/remote-access/api/session-assets/sessions/device-latest-frame/desktop/latest.png?agentId=root-agent&deviceId=${encodeURIComponent(
     deviceId
-  )}/remote-access/api/session-assets/root-agent/device-latest-frame/desktop/latest.png`;
+  )}`;
 
 const attachDeviceInfoToAuthPayload = (
   payload: Record<string, unknown>,
@@ -3291,45 +3301,6 @@ const canonicalizeRemoteAccessPath = (pathname: string): string => {
     return REMOTE_ACCESS_PAGE_PREFIX;
   }
   return normalizedPath;
-};
-
-const UUID_SEGMENT_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-const normalizeScopedSessionAssetForwardPath = (
-  pathname: string,
-  agentId: string | null,
-  searchParams: URLSearchParams
-): string => {
-  const targetAgentId =
-    trimOptionalString(searchParams.get('agentId')) ?? trimOptionalString(agentId);
-  if (!targetAgentId) {
-    return pathname;
-  }
-
-  const prefix = `${REMOTE_API_PREFIX}/session-assets/`;
-  if (!pathname.startsWith(prefix)) {
-    return pathname;
-  }
-
-  const remainder = pathname.slice(prefix.length);
-  const slashIndex = remainder.indexOf('/');
-  if (slashIndex <= 0) {
-    return pathname;
-  }
-
-  const firstSegment = remainder.slice(0, slashIndex);
-  let decodedFirstSegment = firstSegment;
-  try {
-    decodedFirstSegment = decodeURIComponent(firstSegment);
-  } catch {
-    decodedFirstSegment = firstSegment;
-  }
-
-  if (decodedFirstSegment === targetAgentId || !UUID_SEGMENT_PATTERN.test(decodedFirstSegment)) {
-    return pathname;
-  }
-
-  return `${prefix}${encodeURIComponent(targetAgentId)}/${remainder}`;
 };
 
 const ensureCanonicalRemotePath = (rawPath: string, basePrefix: string): string => {
@@ -9985,14 +9956,9 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   };
   const agentBaseUrl = normalizeLoopbackBaseUrl(agentBaseOrResponse);
 
-  let forwardedPath = pageEntryMatch
+  const forwardedPath = pageEntryMatch
     ? REMOTE_ACCESS_PAGE_PREFIX
     : canonicalizeRemoteAccessPath(url.pathname || '/');
-  forwardedPath = normalizeScopedSessionAssetForwardPath(
-    forwardedPath,
-    agentId,
-    forwardedSearchParams
-  );
   infoLog('[RemoteChatProxy] Prepared upstream route', {
     method: c.req.raw.method.toUpperCase(),
     path: url.pathname,

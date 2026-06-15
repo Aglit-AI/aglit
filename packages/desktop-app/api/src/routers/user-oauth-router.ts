@@ -64,6 +64,14 @@ const GOOGLE_GMAIL_SEND_WITH_LOGIN_SCOPES = [
   ...GOOGLE_LOGIN_SCOPES,
   ...GOOGLE_GMAIL_SEND_ONLY_SCOPES,
 ];
+const parseNonNegativeIntQuery = (value: Request['query'][string], fallback: number): number => {
+  const rawValue = Array.isArray(value) ? value[0] : value;
+  if (typeof rawValue !== 'string' || rawValue.trim().length === 0) {
+    return fallback;
+  }
+  const parsed = Number.parseInt(rawValue.trim(), 10);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+};
 type GoogleOAuthCredentialSource = 'login_explicit' | 'workspace_full_access' | 'gmail_send';
 const GOOGLE_SCOPE_ALIAS_MAP = new Map<string, string>(
   [...GOOGLE_LOGIN_SCOPES, ...GOOGLE_ADDITIONAL_TOOL_SCOPES].flatMap(scope => {
@@ -541,7 +549,8 @@ export class UserOAuthRouter {
     const sessionsService = container.resolve(ChatHistoryService);
     const query = {
       agentId: typeof req.query.agentId === 'string' ? req.query.agentId : undefined,
-      limit: req.query.limit ? parseInt(req.query.limit as string, 10) : 20,
+      limit: parseNonNegativeIntQuery(req.query.limit, 20),
+      offset: parseNonNegativeIntQuery(req.query.offset, 0),
       sortBy: (req.query.sortBy as any) || 'lastActivity',
       sortOrder: (req.query.sortOrder as any) || 'desc',
       includeMessages: false,
@@ -582,6 +591,7 @@ export class UserOAuthRouter {
       conversations,
       totalCount: result.totalCount,
       lastScanTime: result.lastScanTime,
+      hasMore: result.hasMore,
       userEmail,
     };
   }
