@@ -24,6 +24,21 @@ const isResolvedChatSessionId = (value: string | null | undefined): value is str
   return trimmed.length > 0 && !trimmed.startsWith('pending-session-');
 };
 
+export const publicStreamMatchesSession = (
+  stream: LiveStream,
+  sessionId: string | null | undefined
+): boolean => {
+  if (!sessionId) {
+    return true;
+  }
+  return stream.sessionId === sessionId;
+};
+
+export const filterPublicStreamsForSession = (
+  streams: LiveStream[],
+  sessionId: string | null | undefined
+): LiveStream[] => streams.filter(stream => publicStreamMatchesSession(stream, sessionId));
+
 export type UseChatDialogLiveStreamsViewParams = {
   liveStreamMap: Record<string, LiveStream> | null | undefined;
   sessionId: string | null;
@@ -56,6 +71,13 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
   } = params;
   const publicStateBackfillAttemptAtRef = useRef<Record<string, number>>({});
   const [retainedPublicStreams, setRetainedPublicStreams] = useState<LiveStream[]>([]);
+  const retainedPublicStreamSessionId = sessionId ?? currentSession?.id ?? null;
+
+  const matchesRetainedPublicStreamSession = useCallback(
+    (stream: LiveStream): boolean =>
+      publicStreamMatchesSession(stream, retainedPublicStreamSessionId),
+    [retainedPublicStreamSessionId]
+  );
 
   const resolveActivityTimestamp = useCallback((entry: LiveStream): number => {
     if (
@@ -102,19 +124,26 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
       return;
     }
     const visualStoreStreams = storeLiveStreams.filter(
-      stream => getVisualFrames(stream).length > 0
+      stream => matchesRetainedPublicStreamSession(stream) && getVisualFrames(stream).length > 0
     );
     if (visualStoreStreams.length > 0) {
       setRetainedPublicStreams(visualStoreStreams);
     }
-  }, [isPublicLayout, storeLiveStreams]);
+  }, [isPublicLayout, matchesRetainedPublicStreamSession, storeLiveStreams]);
+
+  useEffect(() => {
+    setRetainedPublicStreams(current => current.filter(matchesRetainedPublicStreamSession));
+  }, [matchesRetainedPublicStreamSession]);
 
   const liveStreams = useMemo<LiveStream[]>(() => {
-    if (!isPublicLayout || storeLiveStreams.length > 0) {
+    if (!isPublicLayout) {
       return storeLiveStreams;
     }
-    return retainedPublicStreams;
-  }, [isPublicLayout, retainedPublicStreams, storeLiveStreams]);
+    if (storeLiveStreams.length > 0) {
+      return filterPublicStreamsForSession(storeLiveStreams, retainedPublicStreamSessionId);
+    }
+    return filterPublicStreamsForSession(retainedPublicStreams, retainedPublicStreamSessionId);
+  }, [isPublicLayout, retainedPublicStreamSessionId, retainedPublicStreams, storeLiveStreams]);
 
   const resolveStreamEntryRecency = useCallback((entry: LiveStream): number => {
     if (

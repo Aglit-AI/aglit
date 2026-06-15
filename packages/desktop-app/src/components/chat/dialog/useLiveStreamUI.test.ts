@@ -94,6 +94,61 @@ describe('useLiveStreamUI helper logic', () => {
     expect(result.map(stream => stream.streamId)).toEqual([]);
   });
 
+  it('hides all desktop thumbnails while the public split pane is already showing desktop', () => {
+    const activeDesktopStream = {
+      streamId: 'display-1',
+      sessionId: 'session-current',
+      appId: 'desktop',
+      type: 'visual',
+      status: 'running',
+      frames: [{ type: 'visual', path: 'desktop-current.jpg', timestamp: 1 }],
+    } as any;
+    const staleDesktopThumbnail = {
+      streamId: 'display-2',
+      sessionId: 'session-previous',
+      appId: 'desktop',
+      type: 'visual',
+      status: 'running',
+      frames: [{ type: 'visual', path: 'desktop-previous.jpg', timestamp: 2 }],
+    } as any;
+
+    const result = getVisibleCollapsedStreams({
+      orderedStreams: [staleDesktopThumbnail, activeDesktopStream],
+      isPublicLayout: true,
+      shouldRenderPublicSplitLayout: true,
+      livePublicPaneStream: activeDesktopStream,
+    });
+
+    expect(result).toEqual([]);
+  });
+
+  it('hides stale same-session desktop thumbnails when any desktop is open in the remote split pane', () => {
+    const activeDesktopStream = {
+      streamId: 'display-1',
+      appId: 'desktop',
+      type: 'visual',
+      status: 'running',
+      sessionId: 'session-1',
+      frames: [{ type: 'visual', path: 'desktop.jpg', timestamp: 1 }],
+    } as any;
+    const staleDesktopStream = {
+      streamId: 'dev-box-display',
+      appId: 'desktop',
+      type: 'visual',
+      status: 'running',
+      sessionId: 'session-1',
+      frames: [{ type: 'visual', path: 'dev-box.jpg', timestamp: 2 }],
+    } as any;
+    const result = getVisibleCollapsedStreams({
+      orderedStreams: [activeDesktopStream, staleDesktopStream],
+      isPublicLayout: true,
+      shouldRenderPublicSplitLayout: true,
+      livePublicPaneStream: activeDesktopStream,
+    });
+
+    expect(result.map(stream => stream.streamId)).toEqual([]);
+  });
+
   it('keeps the non-desktop thumbnail visible when that stream is open in the remote split pane', () => {
     const desktopStream = {
       streamId: 'display-1',

@@ -9,6 +9,7 @@ export const WEBRTC_SOFT_RETRY_DELAY_MS = 450;
 export const WEBRTC_SOFT_RETRY_LIMIT = 3;
 export const WEBRTC_INPUT_RELIABLE_CHANNEL_LABEL = 'aglit-input-reliable';
 export const WEBRTC_INPUT_VOLATILE_CHANNEL_LABEL = 'aglit-input-volatile';
+
 export const DEFAULT_WEBRTC_ICE_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun.l.google.com:19302' },
 ];
@@ -547,13 +548,7 @@ export const getWebRtcErrorMessage = (error: unknown): string => {
 
 export const isHardWebRtcPollingFailure = (error: unknown): boolean => {
   const message = getWebRtcErrorMessage(error).toLowerCase();
-  return (
-    message.includes('agent_error') ||
-    message.includes('bad gateway') ||
-    message.includes('gateway timeout') ||
-    message.includes('http 502') ||
-    message.includes('http 504')
-  );
+  return message.includes('agent_error');
 };
 
 export const isStaleWebRtcSessionFailure = (error: unknown): boolean => {
@@ -568,7 +563,16 @@ export const isTransientWebRtcFailure = (error: unknown): boolean => {
   return (
     message.length === 0 ||
     message.includes('tunnel_unreachable') ||
+    message.includes('remote tunnel') ||
     message.includes('remote tunnel not ready') ||
+    message.includes('bad gateway') ||
+    message.includes('gateway timeout') ||
+    message.includes('http 502') ||
+    message.includes('http 503') ||
+    message.includes('http 504') ||
+    message.includes('http 524') ||
+    message.includes('http 530') ||
+    message.includes('dns') ||
     message.includes('client_key_mismatch') ||
     message.includes('no_encryption_key') ||
     message.includes('encryption_required') ||

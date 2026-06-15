@@ -597,6 +597,7 @@ private func pressKey(_ key: String, modifiers: InputModifiers?, pid: Int32? = n
     for code in modifierCodes {
         try postModifierKey(code, keyDown: true, flags: modifierFlags, pid: pid)
     }
+    usleep(2_000)
     do {
         try postKey(key, keyDown: true, modifiers: modifiers, pid: pid)
         usleep(useconds_t(max(0, holdMs ?? 18) * 1000))
@@ -607,6 +608,7 @@ private func pressKey(_ key: String, modifiers: InputModifiers?, pid: Int32? = n
         }
         throw error
     }
+    usleep(2_000)
     for code in modifierCodes.reversed() {
         try postModifierKey(code, keyDown: false, flags: [], pid: pid)
     }

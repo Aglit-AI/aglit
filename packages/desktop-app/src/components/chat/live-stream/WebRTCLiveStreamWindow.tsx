@@ -430,7 +430,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     handleWheel,
     interactiveContainerRef,
     keyPanelRows,
-    localCursorOverlay,
     modifierPanelRows,
     pendingModifier,
     panOffset,
@@ -897,7 +896,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         interactionBlocked={interactionBlocked || appControlPickerOpen}
         streamType={streamType}
         interactiveContainerRef={interactiveContainerRef}
-        localCursorOverlay={streamType === 'desktop' ? undefined : localCursorOverlay}
         onClick={isRtcInteractive && !appControlPickerOpen ? handleClick : undefined}
         onMouseDown={isRtcInteractive && !appControlPickerOpen ? handleMouseDown : undefined}
         onMouseMove={isRtcInteractive && !appControlPickerOpen ? handleMouseMove : undefined}

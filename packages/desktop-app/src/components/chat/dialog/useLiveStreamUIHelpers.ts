@@ -256,6 +256,9 @@ export function getVisibleCollapsedStreams({
   if (!livePublicPaneStream?.streamId) {
     return desktopStreams;
   }
+  if (isDesktopStream(livePublicPaneStream)) {
+    return [];
+  }
   const activeStreamId = livePublicPaneStream.streamId;
   const activeSessionId = livePublicPaneStream.sessionId ?? null;
   return desktopStreams.filter(stream => {

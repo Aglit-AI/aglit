@@ -1,0 +1,262 @@
+/**
+ * @jest-environment jsdom
+ */
+/// <reference types="jest" />
+import { fireEvent, render, screen } from '@testing-library/react';
+import { createElement, useRef } from 'react';
+
+import { type VisualFrame } from '@aglit-ai/types';
+
+import { useWebRtcLiveStreamInteractions } from './useWebRtcLiveStreamInteractions';
+
+jest.mock('../../../config/api', () => ({}));
+jest.mock('../../../config/remote-route-paths', () => ({
+  REMOTE_DEVICE_PATH_PREFIX: '/devices',
+  extractRemoteDeviceRouteParams: jest.fn(() => null),
+  isRemoteBrowserRoutePath: jest.fn(() => false),
+  isRemoteChatRoutePath: jest.fn(() => false),
+  isRemoteDevHostLocation: jest.fn(() => false),
+  isRemoteDeviceOnlySurfaceRoutePath: jest.fn(() => false),
+  isRemoteDeviceRoutePath: jest.fn(() => false),
+  matchRemoteRoute: jest.fn(() => ({
+    matched: false,
+    routeId: null,
+    page: 'new-chat',
+    sessionId: null,
+    deviceId: null,
+    workspaceId: null,
+  })),
+}));
+jest.mock('../../../config/remote-runtime', () => ({
+  hasRemoteWorkspaceContext: jest.fn(() => false),
+  isPublicRemoteRuntime: jest.fn(() => false),
+}));
+
+jest.mock('../../../api/runtime-api', () => ({
+  runtimeAPI: {
+    requestEndpoint: jest.fn(),
+  },
+}));
+
+type SentInputPayload = Record<string, unknown> & {
+  type?: string;
+};
+
+const frame = {
+  captureWidth: 100,
+  captureHeight: 100,
+  viewportWidth: 100,
+  viewportHeight: 100,
+  displayBounds: {
+    x: 0,
+    y: 0,
+    width: 100,
+    height: 100,
+  },
+  devicePixelRatio: 1,
+} as unknown as VisualFrame;
+
+type TestRect = {
+  x?: number;
+  y?: number;
+  left?: number;
+  top?: number;
+  width: number;
+  height: number;
+};
+
+const defineRect = (element: Element, rect: TestRect): void => {
+  const left = rect.x ?? rect.left ?? 0;
+  const top = rect.y ?? rect.top ?? 0;
+  const width = rect.width ?? 0;
+  const height = rect.height ?? 0;
+  Object.defineProperty(element, 'getBoundingClientRect', {
+    configurable: true,
+    value: () =>
+      ({
+        x: left,
+        y: top,
+        left,
+        top,
+        right: left + width,
+        bottom: top + height,
+        width,
+        height,
+        toJSON: () => ({}),
+      }) as DOMRect,
+  });
+};
+
+const makeDataChannel = (payloads: SentInputPayload[]): RTCDataChannel =>
+  ({
+    readyState: 'open',
+    bufferedAmount: 0,
+    send: jest.fn((raw: string) => {
+      payloads.push(JSON.parse(raw) as SentInputPayload);
+    }),
+  }) as unknown as RTCDataChannel;
+
+const InteractionHarness = ({ payloads }: { payloads: SentInputPayload[] }) => {
+  const reliableChannelRef = useRef<RTCDataChannel | null>(makeDataChannel(payloads));
+  const volatileChannelRef = useRef<RTCDataChannel | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+
+  const interactions = useWebRtcLiveStreamInteractions({
+    agentId: 'agent-1',
+    appId: 'desktop',
+    currentFrame: frame,
+    desktopDisplayId: 1,
+    hasInteractionContext: true,
+    isInteractive: true,
+    isPreview: false,
+    sessionId: 'session-1',
+    streamType: 'desktop',
+    remotePlatform: 'macos',
+    webRtcInputReliableChannelRef: reliableChannelRef,
+    webRtcInputVolatileChannelRef: volatileChannelRef,
+    webRtcVideoRef: videoRef,
+  });
+
+  return createElement(
+    'div',
+    {
+      'data-testid': 'stream',
+      ref: (node: HTMLDivElement | null) => {
+        interactions.interactiveContainerRef.current = node;
+        if (node) {
+          defineRect(node, { x: 0, y: 0, width: 100, height: 100 });
+          node.setPointerCapture = jest.fn();
+          node.releasePointerCapture = jest.fn();
+        }
+      },
+      tabIndex: 0,
+      onClick: interactions.handleClick,
+      onDoubleClick: interactions.handleDoubleClick,
+      onMouseDown: interactions.handleMouseDown,
+      onMouseMove: interactions.handleMouseMove,
+      onMouseUp: interactions.handleMouseUp,
+      onPointerDown: interactions.handlePointerDown,
+      onPointerMove: interactions.handlePointerMove,
+      onPointerUp: interactions.handlePointerUp,
+    },
+    createElement('video', {
+      ref: (node: HTMLVideoElement | null) => {
+        videoRef.current = node;
+        if (node) {
+          defineRect(node, { x: 0, y: 0, width: 100, height: 100 });
+        }
+      },
+      style: { objectFit: 'fill' },
+    })
+  );
+};
+
+const inputTypes = (payloads: SentInputPayload[]): string[] =>
+  payloads.flatMap(payload => (typeof payload.type === 'string' ? [payload.type] : []));
+
+const nonFocusInputTypes = (payloads: SentInputPayload[]): string[] =>
+  inputTypes(payloads).filter(type => type !== 'focus');
+
+describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
+  it('sends exactly one remote click for a stationary mouse click', () => {
+    const payloads: SentInputPayload[] = [];
+    render(createElement(InteractionHarness, { payloads }));
+    const stream = screen.getByTestId('stream');
+
+    fireEvent.pointerDown(stream, {
+      pointerId: 1,
+      pointerType: 'mouse',
+      button: 0,
+      buttons: 1,
+      clientX: 50,
+      clientY: 60,
+    });
+    fireEvent.mouseDown(stream, { button: 0, buttons: 1, clientX: 50, clientY: 60 });
+    fireEvent.pointerUp(stream, {
+      pointerId: 1,
+      pointerType: 'mouse',
+      button: 0,
+      buttons: 0,
+      clientX: 50,
+      clientY: 60,
+    });
+    fireEvent.mouseUp(stream, { button: 0, buttons: 0, clientX: 50, clientY: 60 });
+    fireEvent.click(stream, { button: 0, clientX: 50, clientY: 60 });
+
+    expect(nonFocusInputTypes(payloads)).toEqual(['click']);
+    expect(payloads.find(payload => payload.type === 'click')).toEqual(
+      expect.objectContaining({
+        type: 'click',
+        x: 50,
+        y: 60,
+        clickType: 'left',
+        coordinateSystem: 'display',
+      })
+    );
+  });
+
+  it('keeps drag input from producing a click', () => {
+    const payloads: SentInputPayload[] = [];
+    render(createElement(InteractionHarness, { payloads }));
+    const stream = screen.getByTestId('stream');
+
+    fireEvent.pointerDown(stream, {
+      pointerId: 2,
+      pointerType: 'mouse',
+      button: 0,
+      buttons: 1,
+      clientX: 20,
+      clientY: 25,
+    });
+    fireEvent.mouseDown(stream, { button: 0, buttons: 1, clientX: 20, clientY: 25 });
+    fireEvent.mouseMove(stream, { buttons: 1, clientX: 40, clientY: 45 });
+    fireEvent.pointerUp(stream, {
+      pointerId: 2,
+      pointerType: 'mouse',
+      button: 0,
+      buttons: 0,
+      clientX: 40,
+      clientY: 45,
+    });
+    fireEvent.mouseUp(stream, { button: 0, buttons: 0, clientX: 40, clientY: 45 });
+    fireEvent.click(stream, { button: 0, clientX: 40, clientY: 45 });
+
+    expect(nonFocusInputTypes(payloads)).not.toContain('click');
+    expect(nonFocusInputTypes(payloads).some(type => type === 'drag' || type === 'mouseDrag')).toBe(
+      true
+    );
+  });
+
+  it('does not add extra remote clicks for browser double-click events', () => {
+    const payloads: SentInputPayload[] = [];
+    render(createElement(InteractionHarness, { payloads }));
+    const stream = screen.getByTestId('stream');
+
+    for (let i = 0; i < 2; i += 1) {
+      fireEvent.pointerDown(stream, {
+        pointerId: i + 3,
+        pointerType: 'mouse',
+        button: 0,
+        buttons: 1,
+        clientX: 44,
+        clientY: 55,
+      });
+      fireEvent.mouseDown(stream, { button: 0, buttons: 1, clientX: 44, clientY: 55 });
+      fireEvent.pointerUp(stream, {
+        pointerId: i + 3,
+        pointerType: 'mouse',
+        button: 0,
+        buttons: 0,
+        clientX: 44,
+        clientY: 55,
+      });
+      fireEvent.mouseUp(stream, { button: 0, buttons: 0, clientX: 44, clientY: 55 });
+      fireEvent.click(stream, { button: 0, clientX: 44, clientY: 55 });
+    }
+    fireEvent.doubleClick(stream, { button: 0, clientX: 44, clientY: 55 });
+
+    expect(nonFocusInputTypes(payloads)).toEqual(['click', 'click']);
+    expect(payloads.filter(payload => payload.type === 'click')).toHaveLength(2);
+    expect(payloads.some(payload => payload.clickType === 'double')).toBe(false);
+  });
+});

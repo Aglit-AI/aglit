@@ -167,10 +167,11 @@ const DESKTOP_WEBRTC_MIN_CAPTURE_HEIGHT = 800;
 const DESKTOP_WEBRTC_MAX_BITRATE_BPS = 8_000_000;
 const DESKTOP_WEBRTC_NATIVE_SOURCE_LOOKUP_TIMEOUT_MS = 20_000;
 const DESKTOP_WEBRTC_NATIVE_PROGRESS_TIMEOUT_MS = 2_500;
-const WEBRTC_TYPE_BATCH_DELAY_MS = 16;
+const WEBRTC_TYPE_BATCH_DELAY_MS = 4;
 const WEBRTC_SCROLL_BATCH_DELAY_MS = 0;
 const WEBRTC_HOST_PERF_LOG_INTERVAL_MS = 5_000;
-const WEBRTC_HOST_STALLED_CAPTURE_SAMPLE_LIMIT = 2;
+const WEBRTC_HOST_STALLED_CAPTURE_SAMPLE_LIMIT = 6;
+const WEBRTC_HOST_MUTED_CAPTURE_RECOVERY_DELAY_MS = 20_000;
 const WEBRTC_MOVE_INPUT_PERF_LOG_INTERVAL_MS = 1_000;
 const WEBRTC_HOST_ANSWER_ICE_GATHERING_TIMEOUT_MS = 150;
 const WEBRTC_HOST_ANSWER_TIMEOUT_MS = 6_000;
@@ -382,6 +383,7 @@ const buildDesktopCaptureConstraints = (sourceId: string): MediaStreamConstraint
         minHeight: DESKTOP_WEBRTC_MIN_CAPTURE_HEIGHT,
         maxWidth: DESKTOP_WEBRTC_CAPTURE_WIDTH,
         maxHeight: DESKTOP_WEBRTC_CAPTURE_HEIGHT,
+        cursor: 'always',
       },
     },
   }) as MediaStreamConstraints;
@@ -1675,7 +1677,7 @@ export function RemoteDesktopWebRtcHostProvider({
                 trackMuted: track.muted,
                 trackSettings: typeof track.getSettings === 'function' ? track.getSettings() : null,
               });
-            }, WEBRTC_HOST_PERF_LOG_INTERVAL_MS);
+            }, WEBRTC_HOST_MUTED_CAPTURE_RECOVERY_DELAY_MS);
           });
         }
         const flushPendingViewerIceCandidates = async (): Promise<void> => {

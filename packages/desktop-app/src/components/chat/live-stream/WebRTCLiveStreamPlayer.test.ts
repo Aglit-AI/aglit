@@ -1,4 +1,5 @@
 import { shouldUseTinyLandscapeVisualStreamLayout } from './tinyLandscapeVisualStreamLayout';
+import { getLatestVisualFramePath } from './webRtcLiveStreamPlayerFrames';
 
 describe('shouldUseTinyLandscapeVisualStreamLayout', () => {
   const portraitPhone = { width: 390, height: 844 };
@@ -37,5 +38,26 @@ describe('shouldUseTinyLandscapeVisualStreamLayout', () => {
         viewportSize: portraitPhone,
       })
     ).toBe(false);
+  });
+});
+
+describe('getLatestVisualFramePath', () => {
+  it('uses the newest visual frame path when explicit last-frame state is missing', () => {
+    expect(
+      getLatestVisualFramePath([
+        { type: 'visual', path: 'frame-old.webp', timestamp: 1 },
+        { type: 'visual', path: '', timestamp: 2 },
+        { type: 'visual', path: 'frame-new.webp', timestamp: 3 },
+      ])
+    ).toBe('frame-new.webp');
+  });
+
+  it('returns null when no frame has a usable path', () => {
+    expect(
+      getLatestVisualFramePath([
+        { type: 'visual', path: '', timestamp: 1 },
+        { type: 'visual', path: '   ', timestamp: 2 },
+      ])
+    ).toBeNull();
   });
 });

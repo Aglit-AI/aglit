@@ -5,6 +5,8 @@ jest.mock('../../../config/remote-runtime', () => ({
 
 import {
   compactMobileWebRtcIceServers,
+  isHardWebRtcPollingFailure,
+  isTransientWebRtcFailure,
   mapSpecialKeyFromKeyboardEvent,
 } from './webRtcLiveStreamShared';
 
@@ -59,5 +61,30 @@ describe('mapSpecialKeyFromKeyboardEvent', () => {
   it('normalizes Enter and Return for modifier-preserving desktop shortcuts', () => {
     expect(mapSpecialKeyFromKeyboardEvent('Enter')).toBe('enter');
     expect(mapSpecialKeyFromKeyboardEvent('Return')).toBe('enter');
+  });
+});
+
+describe('WebRTC polling failure classification', () => {
+  it('treats gateway and remote tunnel failures as transient polling failures', () => {
+    for (const message of [
+      'HTTP 502 Bad Gateway',
+      'HTTP 504 Gateway Timeout',
+      'HTTP 524 A timeout occurred',
+      'HTTP 530 Origin DNS error',
+      'DNS lookup failed for remote tunnel',
+      'We couldn’t reach the remote tunnel for this agent.',
+      "We couldn't reach the remote tunnel for this agent.",
+    ]) {
+      const error = new Error(message);
+
+      expect(isHardWebRtcPollingFailure(error)).toBe(false);
+      expect(isTransientWebRtcFailure(error)).toBe(true);
+    }
+  });
+
+  it('keeps agent errors classified as hard polling failures', () => {
+    const error = new Error('agent_error: host rejected WebRTC request');
+
+    expect(isHardWebRtcPollingFailure(error)).toBe(true);
   });
 });

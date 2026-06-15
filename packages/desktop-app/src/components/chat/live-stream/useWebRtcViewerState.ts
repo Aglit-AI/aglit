@@ -149,7 +149,7 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
     if (!video) {
       return;
     }
-    if (webRtcConnected && webRtcRemoteStream) {
+    if (webRtcRemoteStream) {
       video.srcObject = webRtcRemoteStream;
       void video.play().catch(() => {
         // ignore autoplay race
@@ -157,7 +157,7 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
       return;
     }
     video.srcObject = null;
-  }, [webRtcConnected, webRtcRemoteStream]);
+  }, [webRtcRemoteStream]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
