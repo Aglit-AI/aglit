@@ -561,14 +561,26 @@ const cleanupArchivedLogs = (
   }
 };
 
-const ORPHAN_PROCESS_PATTERNS = [
-  'mcp-stdio-server',
-  'standalone/mcp-stdio-server.js',
+const PROVIDER_PROCESS_PATTERNS = [
+  '@anthropic-ai/claude-code/cli.js',
+  '@anthropic-ai/claude-code/bin/claude',
+  'node_modules/.bin/claude',
+  'node_modules/.bin/codex',
+  '@openai/codex/bin/codex.js',
   'node_modules/.bin/gemini',
   '@google/gemini-cli/dist/index.js',
   '@google/gemini-cli/bundle/gemini.js',
-  'node_modules/.bin/codex',
-  '@openai/codex/bin/codex.js',
+  'node_modules/.bin/qwen',
+  '@qwen-code/qwen-code/cli.js',
+  '@qwen-code/qwen-code/bin/qwen',
+  'node_modules/.bin/copilot',
+  '@github/copilot/npm-loader.js',
+  '@github/copilot/bin/copilot',
+];
+const ORPHAN_PROCESS_PATTERNS = [
+  'mcp-stdio-server',
+  'standalone/mcp-stdio-server.js',
+  ...PROVIDER_PROCESS_PATTERNS,
   'screen-capture-helper',
   'chrome-native-host.js',
 ];
@@ -578,6 +590,43 @@ const ORPHAN_PROCESS_LIST_COMMAND =
 
 const normalizeProcessCommand = (command: string): string =>
   (command || '').toLowerCase().replace(/\\/g, '/');
+
+const parseEarlyBoolEnv = (value: string | undefined, defaultValue = false): boolean => {
+  if (typeof value !== 'string') {
+    return defaultValue;
+  }
+  const normalized = value.trim().toLowerCase();
+  if (!normalized) {
+    return defaultValue;
+  }
+  if (['1', 'true', 'yes', 'on'].includes(normalized)) {
+    return true;
+  }
+  if (['0', 'false', 'no', 'off'].includes(normalized)) {
+    return false;
+  }
+  return defaultValue;
+};
+
+const shouldPreserveProviderProcessesOnAppRestart = (): boolean => {
+  const managedDefault =
+    process.env.AGLIT_MANAGED_DEVICE === '1' ||
+    process.env.AGLIT_SUPERVISED_GENERATION === '1' ||
+    Boolean(process.env.AGLIT_DEPLOY_GENERATION_ID?.trim());
+  return parseEarlyBoolEnv(
+    process.env.AGLIT_PRESERVE_PROVIDERS_ON_APP_RESTART ??
+      process.env.AGLIT_PRESERVE_CODEX_ON_APP_RESTART,
+    managedDefault
+  );
+};
+
+const isPreservedProviderProcessCommand = (command: string): boolean => {
+  if (!shouldPreserveProviderProcessesOnAppRestart()) {
+    return false;
+  }
+  const normalized = normalizeProcessCommand(command);
+  return PROVIDER_PROCESS_PATTERNS.some(pattern => normalized.includes(pattern));
+};
 
 const isLikelyAglitProcessCommand = (command: string): boolean => {
   if (!command) return false;
@@ -622,11 +671,15 @@ const isLikelyAglitCloudflaredCommand = (command: string): boolean => {
 
 /**
  * Kill orphan child processes that may have been left behind.
- * This includes mcp-stdio-server, gemini, codex, and screen-capture-helper processes.
+ * This includes mcp-stdio-server and screen-capture-helper processes.
+ * CLI provider processes are preserved during configured startup/shutdown paths
+ * so long-running sessions can survive app generation swaps and reconnect.
  */
 const killOrphanChildProcesses = async (
-  phase: 'startup' | 'shutdown' = 'shutdown'
+  phase: 'startup' | 'shutdown' = 'shutdown',
+  options: { includePreservedProviders?: boolean } = {}
 ): Promise<void> => {
+  const { includePreservedProviders = false } = options;
   if (process.platform === 'win32') {
     try {
       const psCommand =
@@ -659,9 +712,11 @@ const killOrphanChildProcesses = async (
         }
 
         const normalizedCommand = normalizeProcessCommand(command);
-        const isPatternMatch = ORPHAN_PROCESS_PATTERNS.some(pattern =>
-          normalizedCommand.includes(pattern)
-        );
+        const isPreservedProvider =
+          !includePreservedProviders && isPreservedProviderProcessCommand(command);
+        const isPatternMatch =
+          !isPreservedProvider &&
+          ORPHAN_PROCESS_PATTERNS.some(pattern => normalizedCommand.includes(pattern));
         const isRendererLike =
           normalizedCommand.includes('aglit ai.exe" --type=') ||
           normalizedCommand.includes('aglit ai (dev).exe" --type=');
@@ -744,15 +799,15 @@ const killOrphanChildProcesses = async (
         normalizedCommand,
         isStopped: stat.includes('T'),
         isParentOrphaned: Number.isFinite(ppid) && ppid === 1,
-        isPatternMatch: ORPHAN_PROCESS_PATTERNS.some(pattern =>
-          normalizedCommand.includes(pattern)
-        ),
+        isPatternMatch:
+          (includePreservedProviders || !isPreservedProviderProcessCommand(command)) &&
+          ORPHAN_PROCESS_PATTERNS.some(pattern => normalizedCommand.includes(pattern)),
         isAglitProcess:
           isLikelyAglitProcessCommand(command) || isLikelyAglitCloudflaredCommand(command),
       });
     }
 
-    // On startup, first identify parent/root stale candidates (usually orphaned codex/gemini).
+    // On startup, first identify parent/root stale candidates (usually orphaned provider CLIs).
     // Then also terminate matched children in the same pass so stale process chains are removed
     // without requiring another restart cycle.
     const startupRootCandidates = new Set<number>();
@@ -939,13 +994,15 @@ const emergencyKillAllAglitProcesses = async (): Promise<{
 }> => {
   let providerInvocationsKilled = 0;
   try {
-    providerInvocationsKilled = killAllProviderInvocations('SIGKILL');
+    providerInvocationsKilled = killAllProviderInvocations('SIGKILL', {
+      includePreservedProviders: true,
+    });
   } catch (error) {
     console.warn('⚠️ [EmergencyKill] Failed to kill provider invocations:', error);
   }
 
   try {
-    await killOrphanChildProcesses('shutdown');
+    await killOrphanChildProcesses('shutdown', { includePreservedProviders: true });
   } catch (error) {
     console.warn('⚠️ [EmergencyKill] Failed orphan child cleanup:', error);
   }
@@ -10516,7 +10573,9 @@ if (shouldStartElectronApp) {
           }
         }
 
-        // Kill all active provider invocations (gemini, codex, claude, etc.)
+        // Kill active provider invocations that should not survive app shutdown.
+        // CLI providers can be preserved so long-running sessions can reconnect
+        // after managed generation swaps.
         try {
           killAllProviderInvocations(isUpdaterQuit ? 'SIGKILL' : 'SIGTERM');
         } catch (error) {

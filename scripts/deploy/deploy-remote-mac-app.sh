@@ -781,6 +781,8 @@ if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
     AGLIT_CLOUDFLARE_TURN_TTL_SECONDS="${AGLIT_CLOUDFLARE_TURN_TTL_SECONDS:-}" \
     python3 - <<'PY'
 import base64
+import contextlib
+import fcntl
 import json
 import os
 import re
@@ -1210,14 +1212,35 @@ def find_tart_binary():
 
 tart = find_tart_binary()
 
+TART_LOCKED_SUBCOMMANDS = {'exec', 'get', 'set', 'stop'}
+
+def tart_lock_path(vm_name):
+    safe_name = re.sub(r'[^A-Za-z0-9._-]+', '-', vm_name)
+    return os.path.join('/tmp', f'aglit-tart-{safe_name}.lock')
+
+@contextlib.contextmanager
+def maybe_tart_cli_lock(cmd):
+    if len(cmd) >= 3 and cmd[0] == tart and cmd[1] in TART_LOCKED_SUBCOMMANDS:
+        vm_name = cmd[2]
+        os.makedirs('/tmp', exist_ok=True)
+        with open(tart_lock_path(vm_name), 'w', encoding='utf-8') as lock_file:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+        return
+    yield
+
 def run(cmd, *, input_bytes=None, timeout=None, check=True):
-    result = subprocess.run(
-        cmd,
-        input=input_bytes,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        timeout=timeout,
-    )
+    with maybe_tart_cli_lock(cmd):
+        result = subprocess.run(
+            cmd,
+            input=input_bytes,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=timeout,
+        )
     if check and result.returncode != 0:
         command = ' '.join(shlex.quote(part) for part in cmd)
         stdout_text = result.stdout.decode(errors="replace")[:400]
@@ -1970,6 +1993,7 @@ import urllib.request
 
 remote_port = int(sys.argv[1])
 payload = json.loads(sys.argv[2])
+promote_timeout = int(sys.argv[3])
 body = json.dumps(payload).encode("utf-8")
 req = urllib.request.Request(
     f"http://127.0.0.1:{remote_port}/__aglit/deploy/promote",
@@ -1981,7 +2005,7 @@ last_err = None
 success = False
 for attempt in range(1, 3):
     try:
-        with urllib.request.urlopen(req, timeout=210) as response:
+        with urllib.request.urlopen(req, timeout=promote_timeout) as response:
             text = response.read().decode()
             if response.status != 200:
                 raise RuntimeError(f"status={response.status} body={text[:400]!r}")
@@ -2002,7 +2026,8 @@ if not success and last_err:
 # success if we broke without raising
 '''.encode('utf-8')
     payload = json.dumps({'appPath': app_path, 'generationId': generation_id})
-    result = tart_python(vm_name, [str(remote_port), payload], script, timeout=240)
+    promote_timeout = 660
+    result = tart_python(vm_name, [str(remote_port), payload, str(promote_timeout)], script, timeout=promote_timeout + 90)
     return json.loads(result.stdout.decode('utf-8'))
 
 def report_desktop_ready(vm_name, remote_port, generation_id):
@@ -3037,6 +3062,8 @@ PY
 else
   ssh "$TAILSCALE_HOST" "$remote_env_cmd" <<'PY'
 import base64
+import contextlib
+import fcntl
 import json
 import os
 import re
@@ -3482,14 +3509,35 @@ def find_tart_binary():
 
 tart = find_tart_binary()
 
+TART_LOCKED_SUBCOMMANDS = {'exec', 'get', 'set', 'stop'}
+
+def tart_lock_path(vm_name):
+    safe_name = re.sub(r'[^A-Za-z0-9._-]+', '-', vm_name)
+    return os.path.join('/tmp', f'aglit-tart-{safe_name}.lock')
+
+@contextlib.contextmanager
+def maybe_tart_cli_lock(cmd):
+    if len(cmd) >= 3 and cmd[0] == tart and cmd[1] in TART_LOCKED_SUBCOMMANDS:
+        vm_name = cmd[2]
+        os.makedirs('/tmp', exist_ok=True)
+        with open(tart_lock_path(vm_name), 'w', encoding='utf-8') as lock_file:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+        return
+    yield
+
 def run(cmd, *, input_bytes=None, timeout=None, check=True):
-    result = subprocess.run(
-        cmd,
-        input=input_bytes,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        timeout=timeout,
-    )
+    with maybe_tart_cli_lock(cmd):
+        result = subprocess.run(
+            cmd,
+            input=input_bytes,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=timeout,
+        )
     if check and result.returncode != 0:
         command = ' '.join(shlex.quote(part) for part in cmd)
         stdout_text = result.stdout.decode(errors="replace")[:400]
@@ -4227,6 +4275,7 @@ import urllib.request
 
 remote_port = int(sys.argv[1])
 payload = json.loads(sys.argv[2])
+promote_timeout = int(sys.argv[3])
 body = json.dumps(payload).encode("utf-8")
 req = urllib.request.Request(
     f"http://127.0.0.1:{remote_port}/__aglit/deploy/promote",
@@ -4238,7 +4287,7 @@ last_err = None
 success = False
 for attempt in range(1, 3):
     try:
-        with urllib.request.urlopen(req, timeout=210) as response:
+        with urllib.request.urlopen(req, timeout=promote_timeout) as response:
             text = response.read().decode()
             if response.status != 200:
                 raise RuntimeError(f"status={response.status} body={text[:400]!r}")
@@ -4259,7 +4308,8 @@ if not success and last_err:
 # success if we broke without raising
 '''.encode('utf-8')
     payload = json.dumps({'appPath': app_path, 'generationId': generation_id})
-    result = tart_python(vm_name, [str(remote_port), payload], script, timeout=240)
+    promote_timeout = 660
+    result = tart_python(vm_name, [str(remote_port), payload, str(promote_timeout)], script, timeout=promote_timeout + 90)
     return json.loads(result.stdout.decode('utf-8'))
 
 def report_desktop_ready(vm_name, remote_port, generation_id):

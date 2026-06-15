@@ -228,8 +228,11 @@ remote_env_cmd="$(
 
 ssh "$TAILSCALE_HOST" "$remote_env_cmd" <<'PY'
 import base64
+import contextlib
+import fcntl
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -262,16 +265,37 @@ def find_tart_binary():
 
 tart = find_tart_binary()
 
+TART_LOCKED_SUBCOMMANDS = {'exec', 'get', 'set', 'stop'}
+
+def tart_lock_path(vm_name):
+    safe_name = re.sub(r'[^A-Za-z0-9._-]+', '-', vm_name)
+    return os.path.join('/tmp', f'aglit-tart-{safe_name}.lock')
+
+@contextlib.contextmanager
+def maybe_tart_cli_lock(cmd):
+    if len(cmd) >= 3 and cmd[0] == tart and cmd[1] in TART_LOCKED_SUBCOMMANDS:
+        vm_name = cmd[2]
+        os.makedirs('/tmp', exist_ok=True)
+        with open(tart_lock_path(vm_name), 'w', encoding='utf-8') as lock_file:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+        return
+    yield
+
 def run(cmd, *, input_text=None, input_bytes=None, timeout=None, check=True):
     if input_text is not None and input_bytes is not None:
         raise RuntimeError('run received both input_text and input_bytes')
-    result = subprocess.run(
-        cmd,
-        input=input_bytes if input_bytes is not None else (None if input_text is None else input_text.encode('utf-8')),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        timeout=timeout,
-    )
+    with maybe_tart_cli_lock(cmd):
+        result = subprocess.run(
+            cmd,
+            input=input_bytes if input_bytes is not None else (None if input_text is None else input_text.encode('utf-8')),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=timeout,
+        )
     if check and result.returncode != 0:
         command = ' '.join(shlex.quote(part) for part in cmd)
         stdout_text = result.stdout.decode(errors='replace')[:600]

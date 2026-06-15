@@ -12,6 +12,7 @@ type OrchestratorModule = typeof import('./chat-orchestrator-service');
 let orchestrator: OrchestratorModule;
 
 const TEST_STREAM_PREFIX = 'test-orchestrator-shutdown-stream-';
+const originalPreserveProvidersEnv = process.env.AGLIT_PRESERVE_PROVIDERS_ON_APP_RESTART;
 
 const cleanupTestStreams = () => {
   if (!orchestrator) {
@@ -32,6 +33,11 @@ describe('chat-orchestrator shutdown cleanup', () => {
 
   afterEach(() => {
     cleanupTestStreams();
+    if (originalPreserveProvidersEnv === undefined) {
+      delete process.env.AGLIT_PRESERVE_PROVIDERS_ON_APP_RESTART;
+    } else {
+      process.env.AGLIT_PRESERVE_PROVIDERS_ON_APP_RESTART = originalPreserveProvidersEnv;
+    }
     const registry = (globalThis as any).__AGLIT_DESKTOP_RECORDINGS__;
     if (registry instanceof Map) {
       registry.clear();
@@ -72,5 +78,85 @@ describe('chat-orchestrator shutdown cleanup', () => {
 
     expect(processKillSpy).toHaveBeenCalledWith(81001, 'SIGINT');
     expect(processKillSpy).toHaveBeenCalledWith(81002, 'SIGINT');
+  });
+
+  it('preserves CLI provider invocations during env-enabled app shutdown', () => {
+    process.env.AGLIT_PRESERVE_PROVIDERS_ON_APP_RESTART = '1';
+    const codexKill = jest.fn();
+    const geminiKill = jest.fn();
+    const mockKill = jest.fn();
+    const codexStreamId = `${TEST_STREAM_PREFIX}${Date.now()}-codex`;
+    const geminiStreamId = `${TEST_STREAM_PREFIX}${Date.now()}-gemini`;
+    const mockStreamId = `${TEST_STREAM_PREFIX}${Date.now()}-mock`;
+
+    orchestrator.registerProviderInvocation(
+      codexStreamId,
+      {
+        agentId: 'root-agent',
+        sessionId: 'shutdown-codex-session',
+        startTime: Date.now(),
+        provider: 'codex',
+        process: { kill: codexKill },
+        status: 'active',
+      },
+      { persist: false }
+    );
+    orchestrator.registerProviderInvocation(
+      geminiStreamId,
+      {
+        agentId: 'root-agent',
+        sessionId: 'shutdown-gemini-session',
+        startTime: Date.now(),
+        provider: 'gemini',
+        process: { kill: geminiKill },
+        status: 'active',
+      },
+      { persist: false }
+    );
+    orchestrator.registerProviderInvocation(
+      mockStreamId,
+      {
+        agentId: 'root-agent',
+        sessionId: 'shutdown-mock-session',
+        startTime: Date.now(),
+        provider: 'mock',
+        process: { kill: mockKill },
+        status: 'active',
+      },
+      { persist: false }
+    );
+
+    orchestrator.killAllProviderInvocations('SIGTERM');
+
+    expect(codexKill).not.toHaveBeenCalled();
+    expect(geminiKill).not.toHaveBeenCalled();
+    expect(mockKill).toHaveBeenCalledWith('SIGTERM');
+    expect(orchestrator.getProviderInvocationEntry(codexStreamId)?.status).toBe('active');
+    expect(orchestrator.getProviderInvocationEntry(geminiStreamId)?.status).toBe('active');
+    expect(orchestrator.getProviderInvocationEntry(mockStreamId)?.status).toBe('stopped');
+  });
+
+  it('kills preserved provider invocations when explicitly included', () => {
+    process.env.AGLIT_PRESERVE_PROVIDERS_ON_APP_RESTART = '1';
+    const geminiKill = jest.fn();
+    const geminiStreamId = `${TEST_STREAM_PREFIX}${Date.now()}-gemini-include`;
+
+    orchestrator.registerProviderInvocation(
+      geminiStreamId,
+      {
+        agentId: 'root-agent',
+        sessionId: 'shutdown-gemini-include-session',
+        startTime: Date.now(),
+        provider: 'gemini',
+        process: { kill: geminiKill },
+        status: 'active',
+      },
+      { persist: false }
+    );
+
+    orchestrator.killAllProviderInvocations('SIGKILL', { includePreservedProviders: true });
+
+    expect(geminiKill).toHaveBeenCalledWith('SIGKILL');
+    expect(orchestrator.getProviderInvocationEntry(geminiStreamId)?.status).toBe('stopped');
   });
 });

@@ -215,6 +215,54 @@ interface ProviderInvocationRegistryEntry {
   suppressStopEvent?: boolean;
 }
 
+interface KillAllProviderInvocationsOptions {
+  includePreservedProviders?: boolean;
+}
+
+const PRESERVED_PROVIDER_INVOCATIONS = new Set(['claude', 'codex', 'copilot', 'gemini', 'qwen']);
+
+const parseProviderPreservationBoolEnv = (
+  value: string | undefined,
+  defaultValue = false
+): boolean => {
+  if (typeof value !== 'string') {
+    return defaultValue;
+  }
+  const normalized = value.trim().toLowerCase();
+  if (!normalized) {
+    return defaultValue;
+  }
+  if (['1', 'true', 'yes', 'on'].includes(normalized)) {
+    return true;
+  }
+  if (['0', 'false', 'no', 'off'].includes(normalized)) {
+    return false;
+  }
+  return defaultValue;
+};
+
+const shouldPreserveProviderInvocationsOnAppRestart = (): boolean => {
+  const managedDefault =
+    process.env.AGLIT_MANAGED_DEVICE === '1' ||
+    process.env.AGLIT_SUPERVISED_GENERATION === '1' ||
+    Boolean(process.env.AGLIT_DEPLOY_GENERATION_ID?.trim());
+  return parseProviderPreservationBoolEnv(
+    process.env.AGLIT_PRESERVE_PROVIDERS_ON_APP_RESTART ??
+      process.env.AGLIT_PRESERVE_CODEX_ON_APP_RESTART,
+    managedDefault
+  );
+};
+
+const isPreservedProviderInvocation = (
+  entry: ProviderInvocationRegistryEntry | undefined
+): boolean => {
+  if (!shouldPreserveProviderInvocationsOnAppRestart()) {
+    return false;
+  }
+  const provider = typeof entry?.provider === 'string' ? entry.provider.toLowerCase() : '';
+  return PRESERVED_PROVIDER_INVOCATIONS.has(provider);
+};
+
 // ============================================================================
 // HMR-SAFE STATE STORAGE
 // ============================================================================
@@ -1457,15 +1505,23 @@ export function killProviderInvocation(
 
 /**
  * Kill all active provider invocations.
- * Used during app shutdown to ensure no orphan processes remain.
+ * Used during app shutdown to ensure no orphan processes remain. CLI provider
+ * invocations are preserved on configured restart paths so long-running
+ * sessions can reconnect after managed generation swaps.
  */
-export function killAllProviderInvocations(signal: NodeJS.Signals = 'SIGTERM'): number {
-  const streamIds = Array.from(activeProviderInvocations.keys());
+export function killAllProviderInvocations(
+  signal: NodeJS.Signals = 'SIGTERM',
+  options: KillAllProviderInvocationsOptions = {}
+): number {
+  const { includePreservedProviders = false } = options;
+  const streamIds = Array.from(activeProviderInvocations.entries())
+    .filter(([, entry]) => includePreservedProviders || !isPreservedProviderInvocation(entry))
+    .map(([streamId]) => streamId);
   const sessionIds = new Set<string>();
   let killedCount = 0;
 
   console.log(
-    `🛑 [ProviderInvocationRegistry] Killing all ${streamIds.length} active invocations on shutdown`
+    `🛑 [ProviderInvocationRegistry] Killing ${streamIds.length} active invocations on shutdown`
   );
 
   for (const streamId of streamIds) {
