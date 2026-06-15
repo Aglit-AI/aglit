@@ -3,7 +3,7 @@ import { useSettingsStore } from '@/stores/settingsStore';
 
 import React from 'react';
 
-import { ListTodo, MessageSquare, Plus } from 'lucide-react';
+import { ListTodo, MessageSquare } from 'lucide-react';
 
 import { SettingsDialog } from '../settings/SettingsDialog';
 
@@ -14,6 +14,8 @@ type RemoteWorkspaceHeaderProps = {
   onToggleChats: () => void;
   onToggleTasks?: () => void;
   onNewTask?: () => void;
+  newTaskHref?: string;
+  todoCount?: number;
   chatMode: 'new' | 'existing';
 };
 
@@ -59,6 +61,8 @@ export function RemoteWorkspaceHeader({
   onToggleChats,
   onToggleTasks,
   onNewTask,
+  newTaskHref,
+  todoCount = 0,
   chatMode,
 }: RemoteWorkspaceHeaderProps) {
   const { user } = useAuth();
@@ -76,32 +80,38 @@ export function RemoteWorkspaceHeader({
   return (
     <>
       <header className="flex h-14 shrink-0 items-center gap-4">
-        <div className="select-none text-[18px] font-medium uppercase tracking-[0.32em] text-neutral-950">
+        <a
+          href={newTaskHref ?? '#'}
+          onClick={event => {
+            if (!onNewTask || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+              return;
+            }
+            event.preventDefault();
+            onNewTask();
+          }}
+          className="select-none text-[18px] font-medium uppercase tracking-[0.32em] text-neutral-950 no-underline transition hover:text-neutral-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20"
+          aria-label={chatMode === 'existing' ? 'Start a new task' : 'New task'}
+        >
           Aglit
-        </div>
+        </a>
         <div className="h-9 w-px bg-neutral-200" />
         <div className="min-w-0">{selector}</div>
-        {chatMode === 'existing' && onNewTask ? (
-          <button
-            type="button"
-            onClick={onNewTask}
-            className="hidden h-11 items-center gap-2 rounded-full bg-neutral-950 px-5 text-[13px] font-semibold text-white shadow-[0_16px_38px_-22px_rgba(0,0,0,0.85)] transition hover:bg-neutral-800 sm:inline-flex"
-          >
-            <Plus className="h-4 w-4" />
-            New Task
-          </button>
-        ) : null}
         <div className="ml-auto flex items-center gap-3">
           {onToggleTasks ? (
             <button
               type="button"
               onClick={onToggleTasks}
-              className={`aglit-remote-header-icon-button ${tasksOpen ? 'is-active' : ''}`}
+              className={`aglit-remote-header-icon-button relative ${tasksOpen ? 'is-active' : ''}`}
               aria-label="Tasks"
               aria-pressed={tasksOpen}
               title="Tasks"
             >
               <ListTodo className="h-4 w-4" />
+              {todoCount > 0 ? (
+                <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-neutral-950 px-1 text-[10px] font-semibold leading-none text-white ring-2 ring-white">
+                  {todoCount > 9 ? '9+' : todoCount}
+                </span>
+              ) : null}
             </button>
           ) : null}
           <button

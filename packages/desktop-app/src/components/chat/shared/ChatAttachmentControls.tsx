@@ -8,7 +8,7 @@ import { Camera, Mic, Monitor, Paperclip, PencilLine, Upload, Video, X } from 'l
 
 import analyticsService from '../../../analytics';
 import { useToast } from '../../../hooks/useToast';
-import { useAttachmentStore } from '../../../stores/attachmentStore';
+import { normalizePendingAttachments, useAttachmentStore } from '../../../stores/attachmentStore';
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { AppPickerDialog, type CapturedScreenshot } from '../AppPickerDialog';
 import { AudioCaptureDialog, type CapturedAudioClip } from '../AudioCaptureDialog';
@@ -113,8 +113,12 @@ export function ChatAttachmentControls({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const lastHandledAttachmentIntentRef = useRef<string | null>(null);
 
-  const pendingAttachment = useAttachmentStore(state => state.attachments[sessionId] ?? null);
+  const pendingAttachments = useAttachmentStore(state =>
+    normalizePendingAttachments(state.attachments[sessionId])
+  );
+  const pendingAttachment = pendingAttachments[0] ?? null;
   const setPendingAttachment = useAttachmentStore(state => state.setPendingAttachment);
+  const addPendingAttachments = useAttachmentStore(state => state.addPendingAttachments);
   const clearPendingAttachment = useAttachmentStore(state => state.clearPendingAttachment);
   const trackAttachmentEvent = (eventName: string, params?: Record<string, unknown>) => {
     analyticsService.trackEvent(eventName, {
@@ -229,7 +233,7 @@ export function ChatAttachmentControls({
       subtitle: pendingAttachment.windowName ?? pendingAttachment.appName ?? null,
     };
   }, [pendingAttachment]);
-  const hasAttachment = Boolean(pendingAttachment);
+  const hasAttachment = pendingAttachments.length > 0;
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -251,22 +255,36 @@ export function ChatAttachmentControls({
     if (!files || files.length === 0) {
       return;
     }
-    const file = files[0];
-    const result = buildAttachmentFromFile(file);
-    if ('error' in result) {
+    const attachments = [];
+    let failedCount = 0;
+    for (const file of Array.from(files)) {
+      const result = buildAttachmentFromFile(file);
+      if ('error' in result) {
+        failedCount += 1;
+        continue;
+      }
+      attachments.push(result.attachment);
+    }
+    if (attachments.length === 0) {
       trackAttachmentEvent('chat_attachment_failed', {
         source: 'file_upload',
+        failed_count: failedCount,
       });
-      showError(result.error ?? 'Attachment error');
+      showError(failedCount > 1 ? 'Could not attach those files.' : 'Attachment error');
       event.target.value = '';
       clearPendingAttachment(sessionId);
       return;
     }
-    setPendingAttachment(sessionId, result.attachment);
-    const attachmentType = resolveAttachmentSelectionType(result.attachment);
+    addPendingAttachments(sessionId, attachments);
+    const attachmentType = attachments.some(attachment =>
+      attachment.mimeType.toLowerCase().startsWith('image/')
+    )
+      ? 'image'
+      : resolveAttachmentSelectionType(attachments[0]!);
     trackAttachmentEvent('chat_attachment_selected', {
       source: 'file_upload',
       attachment_type: attachmentType,
+      attachment_count: attachments.length,
     });
     trackInputTypeUsed(attachmentType, 'file_upload');
     event.target.value = '';
@@ -654,6 +672,7 @@ export function ChatAttachmentControls({
         onChange={resolvedAttachment.onFileSelect}
         className="hidden"
         accept="*/*"
+        multiple
       />
 
       {showAttachmentSummary && hasAttachment && attachedInput ? (

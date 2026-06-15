@@ -4,7 +4,7 @@
  * Manages pending attachment state for chat input, keyed by session ID.
  * Extracted from ChatDialog to reduce prop drilling and component complexity.
  *
- * Each chat session has its own pending attachment, allowing multiple
+ * Each chat session has its own pending attachments, allowing multiple
  * chat windows to work independently.
  */
 import { create } from 'zustand';
@@ -19,6 +19,17 @@ export type PendingAttachmentState = SessionMessageAttachment & {
   previewUrl: string | null;
 };
 
+type PendingAttachmentEntry = PendingAttachmentState | PendingAttachmentState[] | null | undefined;
+
+export const normalizePendingAttachments = (
+  attachmentEntry: PendingAttachmentEntry
+): PendingAttachmentState[] => {
+  if (!attachmentEntry) {
+    return [];
+  }
+  return Array.isArray(attachmentEntry) ? attachmentEntry : [attachmentEntry];
+};
+
 /** Computed summary for displaying attachment info */
 export interface AttachmentSummary {
   name: string;
@@ -29,13 +40,22 @@ export interface AttachmentSummary {
 
 interface AttachmentState {
   /** Pending attachments keyed by session ID */
-  attachments: Record<string, PendingAttachmentState>;
+  attachments: Record<string, PendingAttachmentState[]>;
 
   /** Set a pending attachment for a session */
   setPendingAttachment: (sessionId: string, attachment: PendingAttachmentState | null) => void;
 
+  /** Append pending attachments for a session */
+  addPendingAttachments: (sessionId: string, attachments: PendingAttachmentState[]) => void;
+
   /** Get pending attachment for a session */
   getPendingAttachment: (sessionId: string) => PendingAttachmentState | null;
+
+  /** Get pending attachments for a session */
+  getPendingAttachments: (sessionId: string) => PendingAttachmentState[];
+
+  /** Remove a pending attachment by index for a session */
+  removePendingAttachment: (sessionId: string, index: number) => void;
 
   /** Clear the pending attachment for a session */
   clearPendingAttachment: (sessionId: string) => void;
@@ -71,14 +91,14 @@ export const useAttachmentStore = create<AttachmentState>()(
     attachments: {},
 
     setPendingAttachment: (sessionId, attachment) => {
-      const current = get().attachments[sessionId];
-      // Revoke old preview URL if replacing
-      if (current?.previewUrl) {
-        URL.revokeObjectURL(current.previewUrl);
-      }
+      const current = normalizePendingAttachments(get().attachments[sessionId]);
+      current.forEach(entry => {
+        if (entry.previewUrl) {
+          URL.revokeObjectURL(entry.previewUrl);
+        }
+      });
 
       if (attachment === null) {
-        // Remove from map
         set(state => {
           const next = { ...state.attachments };
           delete next[sessionId];
@@ -86,20 +106,66 @@ export const useAttachmentStore = create<AttachmentState>()(
         });
       } else {
         set(state => ({
-          attachments: { ...state.attachments, [sessionId]: attachment },
+          attachments: { ...state.attachments, [sessionId]: [attachment] },
         }));
       }
     },
 
+    addPendingAttachments: (sessionId, nextAttachments) => {
+      const validAttachments = nextAttachments.filter(Boolean);
+      if (validAttachments.length === 0) {
+        return;
+      }
+      set(state => ({
+        attachments: {
+          ...state.attachments,
+          [sessionId]: [
+            ...normalizePendingAttachments(state.attachments[sessionId]),
+            ...validAttachments,
+          ],
+        },
+      }));
+    },
+
     getPendingAttachment: sessionId => {
-      return get().attachments[sessionId] ?? null;
+      return normalizePendingAttachments(get().attachments[sessionId])[0] ?? null;
+    },
+
+    getPendingAttachments: sessionId => {
+      return normalizePendingAttachments(get().attachments[sessionId]);
+    },
+
+    removePendingAttachment: (sessionId, index) => {
+      const current = normalizePendingAttachments(get().attachments[sessionId]);
+      const attachment = current[index];
+      if (!attachment) {
+        return;
+      }
+      if (attachment.previewUrl) {
+        URL.revokeObjectURL(attachment.previewUrl);
+      }
+      set(state => {
+        const currentForState = normalizePendingAttachments(state.attachments[sessionId]);
+        const nextAttachments = currentForState.filter(
+          (_, attachmentIndex) => attachmentIndex !== index
+        );
+        const next = { ...state.attachments };
+        if (nextAttachments.length === 0) {
+          delete next[sessionId];
+        } else {
+          next[sessionId] = nextAttachments;
+        }
+        return { attachments: next };
+      });
     },
 
     clearPendingAttachment: sessionId => {
-      const current = get().attachments[sessionId];
-      if (current?.previewUrl) {
-        URL.revokeObjectURL(current.previewUrl);
-      }
+      const current = normalizePendingAttachments(get().attachments[sessionId]);
+      current.forEach(entry => {
+        if (entry.previewUrl) {
+          URL.revokeObjectURL(entry.previewUrl);
+        }
+      });
       set(state => {
         const next = { ...state.attachments };
         delete next[sessionId];
@@ -108,7 +174,8 @@ export const useAttachmentStore = create<AttachmentState>()(
     },
 
     getAttachmentSummary: sessionId => {
-      const pendingAttachment = get().attachments[sessionId];
+      const pendingAttachment =
+        normalizePendingAttachments(get().attachments[sessionId])[0] ?? null;
       if (!pendingAttachment) {
         return null;
       }

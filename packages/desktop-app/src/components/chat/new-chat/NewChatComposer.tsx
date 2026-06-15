@@ -1,5 +1,5 @@
 import { useToast } from '@/hooks/useToast';
-import { useAttachmentStore } from '@/stores/attachmentStore';
+import { normalizePendingAttachments, useAttachmentStore } from '@/stores/attachmentStore';
 
 import React from 'react';
 import { flushSync } from 'react-dom';
@@ -33,6 +33,7 @@ interface NewChatComposerProps {
   initializingSession: boolean;
   canSend: boolean;
   theme?: HomePersonalizationTheme;
+  autoFocus?: boolean;
 }
 
 export const NewChatComposer = React.memo(function NewChatComposer({
@@ -49,24 +50,48 @@ export const NewChatComposer = React.memo(function NewChatComposer({
   initializingSession,
   canSend,
   theme,
+  autoFocus = false,
 }: NewChatComposerProps) {
   const inputRef = React.useRef<HTMLDivElement | null>(null);
   const { error: showError } = useToast();
   const isDev = typeof process !== 'undefined' ? process.env.NODE_ENV !== 'production' : false;
   const [liveDraftValue, setLiveDraftValue] = React.useState(draft);
-  const pendingAttachment = useAttachmentStore(
-    state => state.attachments[attachmentSessionId] ?? null
+  const pendingAttachments = useAttachmentStore(state =>
+    normalizePendingAttachments(state.attachments[attachmentSessionId])
   );
   const clearPendingAttachment = useAttachmentStore(state => state.clearPendingAttachment);
-  const setPendingAttachment = useAttachmentStore(state => state.setPendingAttachment);
+  const addPendingAttachments = useAttachmentStore(state => state.addPendingAttachments);
+  const removePendingAttachment = useAttachmentStore(state => state.removePendingAttachment);
   const effectiveDraft = liveDraftValue.length > 0 ? liveDraftValue : draft;
   const hasTextDraft = effectiveDraft.trim().length > 0;
-  const canSendNow = canSend || effectiveDraft.trim().length > 0 || Boolean(pendingAttachment);
+  const hasPendingAttachments = pendingAttachments.length > 0;
+  const canSendNow = canSend || effectiveDraft.trim().length > 0 || hasPendingAttachments;
   const hasActiveLaunch = launchingText || launchingVoice || initializingSession;
-  const shouldShowSpeakAction = !hasTextDraft && !pendingAttachment && !hasActiveLaunch;
+  const shouldShowSpeakAction = !hasTextDraft && !hasPendingAttachments && !hasActiveLaunch;
   const primaryDisabled = shouldShowSpeakAction
     ? launchingVoice || initializingSession
     : launchingText || !canSendNow;
+
+  React.useEffect(() => {
+    if (!autoFocus || typeof window === 'undefined') {
+      return;
+    }
+    const frameId = window.requestAnimationFrame(() => {
+      const activeElement = document.activeElement as HTMLElement | null;
+      if (
+        activeElement &&
+        activeElement !== document.body &&
+        (activeElement.isContentEditable ||
+          ['INPUT', 'TEXTAREA', 'SELECT'].includes(activeElement.tagName))
+      ) {
+        return;
+      }
+      inputRef.current?.focus({ preventScroll: true });
+    });
+    return () => {
+      window.cancelAnimationFrame(frameId);
+    };
+  }, [autoFocus]);
 
   React.useEffect(() => {
     setLiveDraftValue(draft);
@@ -83,13 +108,13 @@ export const NewChatComposer = React.memo(function NewChatComposer({
   const resolveSubmitPayload = React.useCallback(() => {
     const liveDraft = inputRef.current?.textContent ?? '';
     const normalizedDraft = liveDraft.trim().length > 0 ? liveDraft : effectiveDraft;
-    const hasSubmitPayload = normalizedDraft.trim().length > 0 || Boolean(pendingAttachment);
+    const hasSubmitPayload = normalizedDraft.trim().length > 0 || hasPendingAttachments;
     return {
       hasSubmitPayload,
       normalizedDraft,
       liveDraft,
     };
-  }, [effectiveDraft, pendingAttachment]);
+  }, [effectiveDraft, hasPendingAttachments]);
 
   const submitWithLiveDraft = React.useCallback(() => {
     const { hasSubmitPayload, liveDraft, normalizedDraft } = resolveSubmitPayload();
@@ -105,7 +130,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
         launchingText,
         launchingVoice,
         initializingSession,
-        hasPendingAttachment: Boolean(pendingAttachment),
+        attachmentCount: pendingAttachments.length,
         liveDraftPreview: liveDraft.slice(0, 120),
       });
     }
@@ -130,7 +155,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
     launchingText,
     launchingVoice,
     onSubmit,
-    pendingAttachment,
+    pendingAttachments.length,
   ]);
 
   React.useEffect(() => {
@@ -150,7 +175,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       launchingText,
       launchingVoice,
       initializingSession,
-      hasPendingAttachment: Boolean(pendingAttachment),
+      attachmentCount: pendingAttachments.length,
     });
     if (domDraft.trim().length > 0 && !canSend) {
       console.warn('[NewChatComposer] dom draft present while canSend=false', {
@@ -168,31 +193,33 @@ export const NewChatComposer = React.memo(function NewChatComposer({
     liveDraftValue.length,
     launchingText,
     launchingVoice,
-    pendingAttachment,
+    pendingAttachments.length,
   ]);
 
-  const attachedInput = React.useMemo(() => {
-    if (!pendingAttachment) {
-      return null;
-    }
+  const attachedInputs = React.useMemo(
+    () =>
+      pendingAttachments.map(pendingAttachment => {
+        const rawName =
+          typeof pendingAttachment.name === 'string' && pendingAttachment.name.trim().length > 0
+            ? pendingAttachment.name.trim()
+            : null;
+        const name = rawName ?? pendingAttachment.file?.name ?? 'attachment';
+        const size = pendingAttachment.size;
+        const sizeLabel =
+          typeof size === 'number' && Number.isFinite(size) && size > 0
+            ? formatFileSize(size)
+            : null;
+        const preview = resolveAttachmentPreview(pendingAttachment);
 
-    const rawName =
-      typeof pendingAttachment.name === 'string' && pendingAttachment.name.trim().length > 0
-        ? pendingAttachment.name.trim()
-        : null;
-    const name = rawName ?? pendingAttachment.file?.name ?? 'attachment';
-    const size = pendingAttachment.size;
-    const sizeLabel =
-      typeof size === 'number' && Number.isFinite(size) && size > 0 ? formatFileSize(size) : null;
-    const preview = resolveAttachmentPreview(pendingAttachment);
-
-    return {
-      name: sizeLabel ? `${name} (${sizeLabel})` : name,
-      subtitle: pendingAttachment.windowName ?? pendingAttachment.appName ?? null,
-      icon: preview.src,
-      showPreviewIcon: preview.isImagePreview,
-    };
-  }, [pendingAttachment]);
+        return {
+          name: sizeLabel ? `${name} (${sizeLabel})` : name,
+          subtitle: pendingAttachment.windowName ?? pendingAttachment.appName ?? null,
+          icon: preview.src,
+          showPreviewIcon: preview.isImagePreview,
+        };
+      }),
+    [pendingAttachments]
+  );
 
   const containerClassName = React.useMemo(() => {
     switch (theme?.accentPreset) {
@@ -234,38 +261,51 @@ export const NewChatComposer = React.memo(function NewChatComposer({
 
   const handlePasteFiles = React.useCallback(
     (files: File[]) => {
-      const imageFile = files.find(file => file.type.toLowerCase().startsWith('image/'));
-      if (!imageFile) {
+      const imageFiles = files.filter(file => file.type.toLowerCase().startsWith('image/'));
+      if (imageFiles.length === 0) {
         return false;
       }
-      const result = buildAttachmentFromFile(imageFile);
-      if ('error' in result) {
-        showError(result.error ?? 'Attachment error');
+      const attachments = [];
+      for (const file of imageFiles) {
+        const result = buildAttachmentFromFile(file);
+        if ('error' in result) {
+          continue;
+        }
+        attachments.push(result.attachment);
+      }
+      if (attachments.length === 0) {
+        showError('Attachment error');
         clearPendingAttachment(attachmentSessionId);
         return true;
       }
-      setPendingAttachment(attachmentSessionId, result.attachment);
+      addPendingAttachments(attachmentSessionId, attachments);
       return true;
     },
-    [attachmentSessionId, clearPendingAttachment, setPendingAttachment, showError]
+    [addPendingAttachments, attachmentSessionId, clearPendingAttachment, showError]
   );
 
   const handleDroppedFiles = React.useCallback(
     (files: File[]) => {
-      const file = files[0];
-      if (!file) {
+      if (files.length === 0) {
         return false;
       }
-      const result = buildAttachmentFromFile(file);
-      if ('error' in result) {
-        showError(result.error ?? 'Attachment error');
+      const attachments = [];
+      for (const file of files) {
+        const result = buildAttachmentFromFile(file);
+        if ('error' in result) {
+          continue;
+        }
+        attachments.push(result.attachment);
+      }
+      if (attachments.length === 0) {
+        showError('Attachment error');
         clearPendingAttachment(attachmentSessionId);
         return true;
       }
-      setPendingAttachment(attachmentSessionId, result.attachment);
+      addPendingAttachments(attachmentSessionId, attachments);
       return true;
     },
-    [attachmentSessionId, clearPendingAttachment, setPendingAttachment, showError]
+    [addPendingAttachments, attachmentSessionId, clearPendingAttachment, showError]
   );
 
   const handleComposerDragOver = React.useCallback((event: React.DragEvent<HTMLDivElement>) => {
@@ -312,15 +352,18 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       onDragOver={handleComposerDragOver}
       onDrop={handleComposerDrop}
     >
-      {attachedInput ? (
-        <div className="px-2 pb-3">
-          <NewChatAttachmentChip
-            name={attachedInput.name}
-            subtitle={attachedInput.subtitle}
-            iconSrc={attachedInput.icon}
-            showPreviewIcon={attachedInput.showPreviewIcon}
-            onRemove={() => clearPendingAttachment(attachmentSessionId)}
-          />
+      {attachedInputs.length > 0 ? (
+        <div className="flex gap-2 overflow-x-auto px-2 pb-3">
+          {attachedInputs.map((input, index) => (
+            <NewChatAttachmentChip
+              key={`${input.name}-${index}`}
+              name={input.name}
+              subtitle={input.subtitle}
+              iconSrc={input.icon}
+              showPreviewIcon={input.showPreviewIcon}
+              onRemove={() => removePendingAttachment(attachmentSessionId, index)}
+            />
+          ))}
         </div>
       ) : null}
 

@@ -23,6 +23,7 @@ import {
 } from '@/components/chat/sketch/sketchConstants';
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import {
+  buildRemoteAccessViewPath,
   getRemoteDeviceId,
   getRemoteSessionClientId,
   getRemoteSessionId,
@@ -31,6 +32,7 @@ import {
   resolveWorkspaceIconUrl,
   setRemoteUserEmail,
 } from '@/config/api';
+import { isElectronDesktopContext } from '@/config/app-execution-context';
 import { matchRemoteRoute } from '@/config/remote-route-paths';
 import { useActiveSessionsStream } from '@/hooks/useActiveSessionsStream';
 import { useHomePersonalization } from '@/hooks/useHomePersonalization';
@@ -67,6 +69,7 @@ import {
   HOME_PERSONALIZATION_SESSION_ID,
   RuntimeApiEndpoint,
   WELL_KNOWN_APP_IDS,
+  buildRemoteBrowserRoutePath,
   examplePhrasesToStrings,
   filterExamplePhrasesByTags,
   normalizeExamplePhraseList,
@@ -94,7 +97,11 @@ import { p1_terminalTools, p1_todoTools } from '../generated/tool-client';
 import { useToast } from '../hooks/useToast';
 import { RemoteChatPage } from '../pages/RemoteChatPage';
 import { useAgentStore } from '../stores/agentStore';
-import { type PendingAttachmentState, useAttachmentStore } from '../stores/attachmentStore';
+import {
+  type PendingAttachmentState,
+  normalizePendingAttachments,
+  useAttachmentStore,
+} from '../stores/attachmentStore';
 import { useFocusedLiveStreamStore } from '../stores/focusedLiveStreamStore';
 import { getLatestVisualPath, useLiveStreamStore } from '../stores/liveStreamStore';
 import { usePageStore } from '../stores/pageStore';
@@ -116,6 +123,9 @@ import {
 import { authenticateRemoteSurface } from '../utils/remoteSurfaceAuthApi';
 import { markOptimisticRemoteSessionActive } from '../utils/sessionStreaming';
 import { getTaskRunSessionIdFromRunResponse } from '../utils/taskRunSession';
+
+const hasLiveStreamEntries = (streams: Record<string, LiveStream> | null | undefined): boolean =>
+  Boolean(streams && Object.keys(streams).length > 0);
 
 const readTaskPreviewString = (
   record: Record<string, unknown> | null | undefined,
@@ -774,6 +784,7 @@ const buildDevNewChatDebugPayload = (payload: unknown): string => {
 };
 
 export const NewChatPage = React.memo(function NewChatPage() {
+  const [showDesktopBrowserShortcutHint, setShowDesktopBrowserShortcutHint] = React.useState(false);
   const remoteHeaderDevices = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
   const remoteHeaderSelectedDeviceId = useRemoteBootstrapStore(
     state => state.remoteHeaderSelectedDeviceId
@@ -820,6 +831,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
   }, []);
 
   const { error: showError } = useToast();
+
+  React.useEffect(() => {
+    setShowDesktopBrowserShortcutHint(!isElectronDesktopContext());
+  }, []);
+
   const appendConversationMessage = useSessionConversationStore(state => state.appendMessage);
   const queuePendingRemoteNewChatLaunch = React.useCallback(
     (input: {
@@ -1516,6 +1532,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const [, setSuggestionRailItems] = React.useState<AglitCardRailItem[]>([]);
   const [focusedLiveStreamId, setFocusedLiveStreamId] = React.useState<string | null>(null);
   const [fullscreenLiveStreamId, setFullscreenLiveStreamId] = React.useState<string | null>(null);
+  const [preservedStreamSessionId, setPreservedStreamSessionId] = React.useState<string | null>(
+    null
+  );
   const [chatPanelWidth, setChatPanelWidth] = React.useState(NEW_CHAT_PANEL_DEFAULT_WIDTH_PX);
   const [chatsDrawerOpen, setChatsDrawerOpen] = React.useState(false);
   const [tasksDrawerOpen, setTasksDrawerOpen] = React.useState(false);
@@ -1692,12 +1711,20 @@ export const NewChatPage = React.memo(function NewChatPage() {
     };
   }, [bodyFontStyle, theme, workspaceBranding.backgroundLayer, workspaceBranding.fontFamily]);
 
-  const streamSessionId = activeRouteSessionId ?? draftSessionId;
+  const preferredStreamSessionId = activeRouteSessionId ?? draftSessionId;
+  const preferredLiveStreamMap = useLiveStreamStore(state =>
+    preferredStreamSessionId ? (state.streams[preferredStreamSessionId] ?? null) : null
+  );
+  const streamSessionId = hasLiveStreamEntries(preferredLiveStreamMap)
+    ? preferredStreamSessionId
+    : (preservedStreamSessionId ?? preferredStreamSessionId);
+  const todoSessionId = activeRouteSessionId ?? draftSessionId;
   const attachmentSessionId =
     activeRouteSessionId ?? draftSessionId ?? PENDING_NEW_CHAT_SESSION_KEY;
-  const pendingAttachment = useAttachmentStore(
-    state => state.attachments[attachmentSessionId] ?? null
+  const pendingAttachments = useAttachmentStore(state =>
+    normalizePendingAttachments(state.attachments[attachmentSessionId])
   );
+  const pendingAttachment = pendingAttachments[0] ?? null;
   const liveStreamMap = useLiveStreamStore(state =>
     streamSessionId ? (state.streams[streamSessionId] ?? null) : null
   );
@@ -1705,6 +1732,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
     () => (liveStreamMap ? Object.values(liveStreamMap) : []),
     [liveStreamMap]
   );
+  React.useEffect(() => {
+    if (streamSessionId && liveStreams.length > 0) {
+      setPreservedStreamSessionId(streamSessionId);
+    }
+  }, [liveStreams.length, streamSessionId]);
   const focusedLiveStreamRequest = useFocusedLiveStreamStore(state => state.request);
   const clearFocusedLiveStreamRequest = useFocusedLiveStreamStore(state => state.clearRequest);
   const focusedLiveStream = React.useMemo(
@@ -1719,13 +1751,21 @@ export const NewChatPage = React.memo(function NewChatPage() {
     clearFocusedLiveStreamRequest(focusedLiveStreamRequest.nonce);
   }, [clearFocusedLiveStreamRequest, focusedLiveStreamRequest, streamSessionId]);
   React.useEffect(() => {
-    if (!focusedLiveStream && !focusedLiveStreamRequest) {
+    if (!focusedLiveStream || !focusedLiveStreamRequest) {
       return;
     }
     if (typeof document === 'undefined' || typeof window === 'undefined') {
       return;
     }
     const focusStream = () => {
+      const activeElement = document.activeElement;
+      if (
+        activeElement instanceof HTMLElement &&
+        (activeElement.matches('input, textarea, [contenteditable="true"]') ||
+          activeElement.closest('[contenteditable="true"]'))
+      ) {
+        return;
+      }
       const streamContainer = document.querySelector<HTMLElement>(
         '[data-testid="webrtc-live-stream-interactive-container"]'
       );
@@ -1859,6 +1899,40 @@ export const NewChatPage = React.memo(function NewChatPage() {
     selectedWorkspace.id;
   const embeddedStreamWorkspaceId =
     resolvedRemoteWorkspaceId || selectedWorkspaceTaskScopeId || forcedReferenceId;
+  const newTaskHref = React.useMemo(() => {
+    if (typeof window === 'undefined') {
+      return '#';
+    }
+    const url = new URL(window.location.href);
+    const deviceId =
+      remoteHeaderSelectedDeviceId?.trim() ||
+      remoteScopeDeviceId?.trim() ||
+      routeDeviceId?.trim() ||
+      '';
+    if (deviceId && embeddedStreamWorkspaceId) {
+      url.pathname = buildRemoteAccessViewPath(deviceId, embeddedStreamWorkspaceId, {
+        page: 'new-chat',
+        sessionId: null,
+      });
+    } else if (deviceId) {
+      url.pathname = buildRemoteBrowserRoutePath('deviceChat', { deviceId });
+    }
+    for (const key of [
+      'sessionId',
+      'session',
+      'sessionOwnerToken',
+      'auditToken',
+      'scenarioId',
+      'scenario',
+      'sceenario',
+      'examplePhraseFilter',
+      'cacheBust',
+    ]) {
+      url.searchParams.delete(key);
+    }
+    url.searchParams.delete('mode');
+    return `${url.pathname}${url.search}${url.hash}`;
+  }, [embeddedStreamWorkspaceId, remoteHeaderSelectedDeviceId, remoteScopeDeviceId, routeDeviceId]);
   const canUseWindowedOverlay =
     typeof window !== 'undefined' &&
     !isRemoteScopedLocation() &&
@@ -2835,11 +2909,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
       try {
         const nextSessionId = await createSession();
         const attachmentStore = useAttachmentStore.getState();
-        const pendingAttachmentState = attachmentStore.getPendingAttachment(
+        const pendingAttachmentState = attachmentStore.getPendingAttachments(
           PENDING_NEW_CHAT_SESSION_KEY
         );
-        if (pendingAttachmentState) {
-          attachmentStore.setPendingAttachment(nextSessionId, pendingAttachmentState);
+        if (pendingAttachmentState.length > 0) {
+          attachmentStore.addPendingAttachments(nextSessionId, pendingAttachmentState);
           attachmentStore.clearPendingAttachment(PENDING_NEW_CHAT_SESSION_KEY);
         }
         setDraftSessionId(nextSessionId);
@@ -3189,7 +3263,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
   const refreshQueuedMessages = React.useCallback(
     async (sessionIdOverride?: string | null) => {
-      const activeSessionId = sessionIdOverride ?? draftSessionId;
+      const activeSessionId = sessionIdOverride ?? todoSessionId;
       if (!activeSessionId) {
         setQueuedMessages([]);
         return;
@@ -3216,7 +3290,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         console.error('[NewChatPage] Failed to refresh todos:', error);
       }
     },
-    [agentId, draftSessionId]
+    [agentId, todoSessionId]
   );
 
   React.useEffect(() => {
@@ -3231,11 +3305,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
   }, [selectedWorkspace.id]);
 
   React.useEffect(() => {
-    if (!draftSessionId) {
+    if (!todoSessionId) {
       return;
     }
-    void refreshQueuedMessages(draftSessionId);
-  }, [draftSessionId, refreshQueuedMessages]);
+    void refreshQueuedMessages(todoSessionId);
+  }, [refreshQueuedMessages, todoSessionId]);
 
   React.useEffect(() => {
     if (useWorkspaceTaskRailOnly) {
@@ -3477,12 +3551,14 @@ export const NewChatPage = React.memo(function NewChatPage() {
     async (draftOverride?: string) => {
       const effectiveDraft = typeof draftOverride === 'string' ? draftOverride : draft;
       const hasLaunchContent =
-        effectiveDraft.trim().length > 0 || Boolean(pendingAttachment) || queuedMessages.length > 0;
+        effectiveDraft.trim().length > 0 ||
+        pendingAttachments.length > 0 ||
+        queuedMessages.length > 0;
       writeDevNewChatDebug({
         stage: 'handleSubmitStart',
         hasLaunchContent,
         draftLength: effectiveDraft.trim().length,
-        hasPendingAttachment: Boolean(pendingAttachment),
+        attachmentCount: pendingAttachments.length,
         queuedMessageCount: queuedMessages.length,
         canUseWindowedOverlay,
         agentId,
@@ -3496,7 +3572,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       console.log('[NewChatPage] handleSubmit:start', {
         hasLaunchContent,
         draftLength: effectiveDraft.trim().length,
-        hasPendingAttachment: Boolean(pendingAttachment),
+        attachmentCount: pendingAttachments.length,
         queuedMessageCount: queuedMessages.length,
         canUseWindowedOverlay,
         agentId,
@@ -3516,8 +3592,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
         try {
           const trimmedDraft = effectiveDraft.trim();
           const initialAttachments =
-            pendingAttachment && trimmedDraft.length > 0
-              ? [await buildAttachmentPayloadFromPending(pendingAttachment)]
+            pendingAttachments.length > 0
+              ? await Promise.all(pendingAttachments.map(buildAttachmentPayloadFromPending))
               : undefined;
           console.log('[NewChatPage] handleSubmit:createSession', {
             draftLength: trimmedDraft.length,
@@ -3546,6 +3622,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
               attachments: initialAttachments,
             });
           }
+          useAttachmentStore.getState().clearPendingAttachment(attachmentSessionId);
           setDraft('');
           setQueuedMessages([]);
           setDraftSessionId(null);
@@ -3562,7 +3639,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           console.error('[NewChatPage] Failed to launch scoped remote chat:', {
             agentId: sessionLaunchAgentId,
             draftLength: effectiveDraft.trim().length,
-            hasPendingAttachment: Boolean(pendingAttachment),
+            attachmentCount: pendingAttachments.length,
             queuedMessageCount: queuedMessages.length,
             canUseWindowedOverlay,
             chatContext: runtimeAPI.getContext(),
@@ -3625,7 +3702,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
       agentId,
       openChatViewForSession,
       openOverlay,
-      pendingAttachment,
+      attachmentSessionId,
+      pendingAttachments,
       primaryAssistantId,
       queuePendingRemoteNewChatLaunch,
       queuedMessages.length,
@@ -3709,7 +3787,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
   const handleAddTodo = React.useCallback(
     async (content: string) => {
-      const sessionId = await ensureDraftSession();
+      const sessionId = activeRouteSessionId ?? (await ensureDraftSession());
       if (!sessionId) {
         return;
       }
@@ -3741,12 +3819,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
         showError('Failed to add todo.');
       }
     },
-    [agentId, ensureDraftSession, refreshQueuedMessages, showError]
+    [activeRouteSessionId, agentId, ensureDraftSession, refreshQueuedMessages, showError]
   );
 
   const handleCancelTodo = React.useCallback(
     async (todoId: string) => {
-      const sessionId = draftSessionId;
+      const sessionId = todoSessionId;
       if (!sessionId) {
         return;
       }
@@ -3776,12 +3854,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
         showError('Failed to cancel task.');
       }
     },
-    [agentId, draftSessionId, refreshQueuedMessages, showError]
+    [agentId, refreshQueuedMessages, showError, todoSessionId]
   );
 
   const handleMarkTodoDone = React.useCallback(
     async (todoId: string) => {
-      const sessionId = draftSessionId;
+      const sessionId = todoSessionId;
       if (!sessionId) {
         return;
       }
@@ -3810,10 +3888,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
         showError('Failed to mark todo as done.');
       }
     },
-    [agentId, draftSessionId, refreshQueuedMessages, showError]
+    [agentId, refreshQueuedMessages, showError, todoSessionId]
   );
 
-  const canSend = draft.trim().length > 0 || Boolean(pendingAttachment);
+  const canSend = draft.trim().length > 0 || pendingAttachments.length > 0;
   const activeChatSessionId = activeRouteSessionId;
   const activeChatAgentId = activeChatSessionId
     ? getCreatedSessionAgentId(activeChatSessionId, routeChatAgentId || sessionLaunchAgentId) ||
@@ -3874,6 +3952,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
     [rightChatPanelOpen]
   );
   const closeActiveChatPanel = React.useCallback(() => {
+    if (activeRouteSessionId && liveStreams.length > 0) {
+      setPreservedStreamSessionId(activeRouteSessionId);
+    }
     setChatsDrawerOpen(false);
     replaceRemoteRoute({
       view: 'new-chat',
@@ -3882,7 +3963,14 @@ export const NewChatPage = React.memo(function NewChatPage() {
       agentId: routeChatAgentId || agentId,
     });
     setCurrentView('new-chat');
-  }, [agentId, replaceRemoteRoute, routeChatAgentId, setCurrentView]);
+  }, [
+    activeRouteSessionId,
+    agentId,
+    liveStreams.length,
+    replaceRemoteRoute,
+    routeChatAgentId,
+    setCurrentView,
+  ]);
 
   React.useEffect(() => {
     if (process.env.NODE_ENV === 'production' || typeof window === 'undefined') {
@@ -3971,6 +4059,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             selector={remoteWorkspaceHeaderSelector}
             chatsOpen={chatsDrawerOpen}
             tasksOpen={tasksDrawerOpen}
+            todoCount={queuedMessages.length}
             chatMode={activeChatSessionId ? 'existing' : 'new'}
             onToggleChats={() => {
               setTasksDrawerOpen(false);
@@ -3981,6 +4070,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
               setTasksDrawerOpen(open => !open);
             }}
             onNewTask={activeChatSessionId ? closeActiveChatPanel : undefined}
+            newTaskHref={newTaskHref}
           />
           <div className="mx-auto flex w-full max-w-[760px] flex-1 flex-col px-1">
             <RemoteWorkspaceLoadingState />
@@ -4015,6 +4105,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           selector={remoteWorkspaceHeaderSelector}
           chatsOpen={chatsDrawerOpen}
           tasksOpen={tasksDrawerOpen}
+          todoCount={queuedMessages.length}
           chatMode={activeChatSessionId ? 'existing' : 'new'}
           onToggleChats={() => {
             setTasksDrawerOpen(false);
@@ -4025,6 +4116,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             setTasksDrawerOpen(open => !open);
           }}
           onNewTask={activeChatSessionId ? closeActiveChatPanel : undefined}
+          newTaskHref={newTaskHref}
         />
 
         <main className="relative min-h-0 flex-1 pb-12 pt-4">
@@ -4106,7 +4198,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             </div>
 
             {!activeChatSessionId ? (
-              <div className="aglit-new-chat-composer-dock pointer-events-none absolute inset-x-0 bottom-[-48px] z-20 flex flex-col items-center gap-3 px-4">
+              <div className="aglit-new-chat-composer-dock pointer-events-none absolute inset-x-0 bottom-[-56px] z-20 flex flex-col items-center gap-2 px-4">
                 <div className="pointer-events-auto w-full max-w-[960px]">
                   <NewChatComposer
                     agentDisplayName={agentDisplayName}
@@ -4128,8 +4220,15 @@ export const NewChatPage = React.memo(function NewChatPage() {
                     initializingSession={initializingSession}
                     canSend={canSend}
                     theme={theme}
+                    autoFocus
                   />
                 </div>
+                {showDesktopBrowserShortcutHint ? (
+                  <p className="aglit-new-chat-shortcut-hint text-center text-[12px] font-medium leading-5 text-neutral-500">
+                    For OS-level keyboard shortcuts, hold fn on Mac or Win on Windows while using
+                    the shortcut.
+                  </p>
+                ) : null}
               </div>
             ) : null}
 
@@ -4214,7 +4313,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         isOpen={todoDialogOpen}
         onClose={() => setTodoDialogOpen(false)}
         todos={queuedMessages}
-        sessionId={draftSessionId}
+        sessionId={todoSessionId}
         onAddTodo={content => {
           void handleAddTodo(content);
         }}

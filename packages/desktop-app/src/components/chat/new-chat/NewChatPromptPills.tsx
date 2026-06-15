@@ -47,7 +47,9 @@ export const NewChatPromptPills = React.memo(function NewChatPromptPills({
           return;
         }
         container.scrollLeft += event.deltaY;
-        event.preventDefault();
+        if (event.cancelable) {
+          event.preventDefault();
+        }
       }}
     >
       <style>

@@ -45,6 +45,8 @@ type DesktopChatHeaderBarProps = {
   resolvedAgentName?: string | null;
   allowSessionActions: boolean;
   onAgentClick?: () => void;
+  logoHref?: string | null;
+  onLogoClick?: (event: ReactMouseEvent<HTMLAnchorElement>) => void;
   autopilotEnabled?: boolean;
   metadataTooltip?: string | null;
   currentSession?: SessionConversation | null;
@@ -82,6 +84,8 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
   resolvedAgentName = null,
   allowSessionActions,
   onAgentClick,
+  logoHref = null,
+  onLogoClick,
   autopilotEnabled = false,
   metadataTooltip = null,
   currentSession = null,
@@ -388,12 +392,30 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
             </button>
           ) : null}
           {avatarSrc ? (
-            <img
-              src={avatarSrc}
-              alt={agentDisplayName}
-              className={`flex-shrink-0 border object-cover shadow-[0_0_35px_rgb(var(--aglit-theme-primary-rgb,56_189_248)/0.25)] transition-all duration-300 ${iconSize} ${iconRounding}`}
-              style={{ borderColor: 'rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.26)' }}
-            />
+            logoHref ? (
+              <a
+                href={logoHref}
+                onClick={onLogoClick}
+                className="inline-flex flex-shrink-0"
+                aria-label="New chat"
+                title="New chat"
+                style={noDrag}
+              >
+                <img
+                  src={avatarSrc}
+                  alt={agentDisplayName}
+                  className={`border object-cover shadow-[0_0_35px_rgb(var(--aglit-theme-primary-rgb,56_189_248)/0.25)] transition-all duration-300 ${iconSize} ${iconRounding}`}
+                  style={{ borderColor: 'rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.26)' }}
+                />
+              </a>
+            ) : (
+              <img
+                src={avatarSrc}
+                alt={agentDisplayName}
+                className={`flex-shrink-0 border object-cover shadow-[0_0_35px_rgb(var(--aglit-theme-primary-rgb,56_189_248)/0.25)] transition-all duration-300 ${iconSize} ${iconRounding}`}
+                style={{ borderColor: 'rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.26)' }}
+              />
+            )
           ) : null}
           <div className={`min-w-0 flex-1 ${stackSpacing}`} style={dragStyle}>
             <>
@@ -679,6 +701,8 @@ export function DesktopChatHeader({
   initialSession,
   variant = 'default',
   onBack,
+  logoHref,
+  onLogoClick,
   chatTitle,
   chatSubtitle,
   suppressSubtitleFallback,
@@ -896,6 +920,8 @@ export function DesktopChatHeader({
         resolvedAgentName={resolvedAgentName ?? agent?.name ?? agentId}
         allowSessionActions={allowSessionActions}
         onAgentClick={onAgentClick}
+        logoHref={logoHref}
+        onLogoClick={onLogoClick}
         autopilotEnabled={autopilotEnabled}
         metadataTooltip={metadataTooltip}
         currentSession={currentSession}

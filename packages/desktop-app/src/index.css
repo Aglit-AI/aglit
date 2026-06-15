@@ -2023,6 +2023,10 @@ h6 {
 }
 
 @media (max-width: 720px), (max-height: 560px) {
+  .aglit-new-chat-shortcut-hint {
+    display: none !important;
+  }
+
   .aglit-new-chat-desktop-frame.is-mobile-stream-fullscreen {
     position: fixed;
     inset: 0;

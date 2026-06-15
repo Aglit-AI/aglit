@@ -64,7 +64,7 @@ const normalizeTodos = (items: unknown[]): SessionTodoItem[] => {
 };
 
 export const useChatTodo = ({
-  agentId: _agentId,
+  agentId,
   sessionId,
   sessionIdRef,
   currentSession,
@@ -77,7 +77,7 @@ export const useChatTodo = ({
     async (targetSessionId?: string, options?: { force?: boolean }) => {
       const activeSessionId =
         targetSessionId ?? sessionIdRef.current ?? sessionId ?? currentSession?.id ?? null;
-      const effectiveAgentId = currentSession?.agentId ?? null;
+      const effectiveAgentId = currentSession?.agentId ?? agentId ?? null;
       if (!activeSessionId) {
         setQueuedMessages([]);
         setQueuedPendingCount(0);
@@ -171,6 +171,7 @@ export const useChatTodo = ({
     [
       currentSession?.id,
       currentSession?.agentId,
+      agentId,
       queuedTodoRefreshCache,
       queuedTodoRefreshInflight,
       sessionId,

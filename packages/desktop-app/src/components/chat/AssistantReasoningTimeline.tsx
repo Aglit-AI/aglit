@@ -61,6 +61,7 @@ interface AssistantReasoningTimelineProps {
   scrollRef?: Ref<HTMLDivElement | null>;
   className?: string;
   fallbackToolExecutions?: ToolExecutionRecord[];
+  maxRows?: number;
   sessionId?: string | null;
   onToolClick?: (tool: ToolExecutionRecord) => void;
   onStreamPreviewClick?: (streamId: string, frameTimestamp?: number | null) => void;
@@ -141,7 +142,12 @@ const getMessageText = (message: ReasoningMessage): string => {
   }
   if (Array.isArray(message.content)) {
     const contentItems = message.content as MessageContentItem[];
-    return stripPastedTags(contentItems.map(item => resolveContentText(item)).filter(Boolean).join('\n'));
+    return stripPastedTags(
+      contentItems
+        .map(item => resolveContentText(item))
+        .filter(Boolean)
+        .join('\n')
+    );
   }
   return stripPastedTags(resolveContentText(message.content));
 };
@@ -247,6 +253,7 @@ export const AssistantReasoningTimeline = memo(
     scrollRef,
     className,
     fallbackToolExecutions = [],
+    maxRows,
     sessionId = null,
     onToolClick,
     onStreamPreviewClick,
@@ -399,8 +406,15 @@ export const AssistantReasoningTimeline = memo(
         return byIndex;
       }
 
+      const finiteMaxRows =
+        typeof maxRows === 'number' && Number.isFinite(maxRows) && maxRows > 0
+          ? Math.floor(maxRows)
+          : Number.POSITIVE_INFINITY;
+      const fallbackCandidates = Number.isFinite(finiteMaxRows)
+        ? fallbackToolExecutions.slice(-Math.max(finiteMaxRows * 4, finiteMaxRows + 50))
+        : fallbackToolExecutions;
       const visibleFallbackTools = dedupeFallbackTools(
-        fallbackToolExecutions.filter(
+        fallbackCandidates.filter(
           (tool): tool is ToolExecutionRecord =>
             Boolean(tool) && !isToolHiddenFromConversation(tool)
         )
@@ -436,7 +450,7 @@ export const AssistantReasoningTimeline = memo(
       });
 
       return byIndex;
-    }, [messagesSignature, fallbackToolExecutions]);
+    }, [messagesSignature, fallbackToolExecutions, maxRows]);
 
     const resolveStreamCandidate = useCallback(
       (candidate: unknown): LiveStream | null => {
@@ -488,8 +502,16 @@ export const AssistantReasoningTimeline = memo(
 
     const rows = useMemo<TimelineRow[]>(() => {
       const flattened: TimelineRow[] = [];
+      const finiteMaxRows =
+        typeof maxRows === 'number' && Number.isFinite(maxRows) && maxRows > 0
+          ? Math.floor(maxRows)
+          : Number.POSITIVE_INFINITY;
       // Chain already contains only assistant messages from collapseAssistantTimelineItems
-      messages.forEach((message, idx) => {
+      for (let idx = messages.length - 1; idx >= 0; idx -= 1) {
+        if (flattened.length >= finiteMaxRows) {
+          break;
+        }
+        const message = messages[idx];
         const timestamp =
           message.timestamp instanceof Date
             ? message.timestamp
@@ -497,13 +519,15 @@ export const AssistantReasoningTimeline = memo(
         const baseKey = `${message.id ?? `reason-${idx}`}-${timestamp.getTime()}`;
         const messageText = getMessageText(message);
         if (messageText) {
-          flattened.push({
-            key: `${baseKey}-message`,
-            timestamp,
-            kind: 'message',
-            text: messageText,
-            isFinal: (message as any)?.messageType === 'message',
-          });
+          if (flattened.length < finiteMaxRows) {
+            flattened.push({
+              key: `${baseKey}-message`,
+              timestamp,
+              kind: 'message',
+              text: messageText,
+              isFinal: (message as any)?.messageType === 'message',
+            });
+          }
         }
 
         const explicitTools = Array.isArray(message.tools)
@@ -517,7 +541,11 @@ export const AssistantReasoningTimeline = memo(
           )
         );
 
-        tools.forEach((tool, toolIndex) => {
+        for (let toolIndex = tools.length - 1; toolIndex >= 0; toolIndex -= 1) {
+          if (flattened.length >= finiteMaxRows) {
+            break;
+          }
+          const tool = tools[toolIndex];
           const normalizedToolId = normalizeToolIdentifier(
             ((tool.metadata as Record<string, unknown>)?.resolvedToolId as string) ??
               tool.toolName ??
@@ -659,8 +687,8 @@ export const AssistantReasoningTimeline = memo(
             isError,
             timedOut,
           });
-        });
-      });
+        }
+      }
 
       return flattened.sort((a, b) => {
         const diff = a.timestamp.getTime() - b.timestamp.getTime();
@@ -676,6 +704,7 @@ export const AssistantReasoningTimeline = memo(
       pendingToolApproval,
       resolveStreamCandidate,
       findStreamByExecutionId,
+      maxRows,
     ]);
     const containerClassName = className
       ? `max-h-[70vh] overflow-y-auto pr-1 ${className}`

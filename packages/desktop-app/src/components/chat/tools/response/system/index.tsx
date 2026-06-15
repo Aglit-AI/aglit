@@ -1014,7 +1014,7 @@ export const ExecuteToolsResponse = memo(({ args, isError, result, _meta }: Tool
           <ExecuteToolsBatchIcons
             items={groupedToolIconItems}
             totalCount={groupedToolIconItems.length}
-            avatarClassName="inline-flex h-5 w-5 items-center justify-center rounded-full border border-emerald-400/30 bg-slate-950/85"
+            avatarClassName="inline-flex h-5 w-5 items-center justify-center rounded-full border border-black bg-white text-black"
             overflowClassName="ml-1 text-[10px] text-emerald-200"
           />
         ) : null}

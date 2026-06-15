@@ -55,6 +55,8 @@ interface DialogProps {
   footerClassName?: string;
   /** Whether the content area should scroll vertically. */
   contentScrollable?: boolean;
+  /** Expand to the full viewport in compact/mobile layouts. */
+  fullScreenOnCompact?: boolean;
 }
 
 export const Dialog = memo(function Dialog({
@@ -77,6 +79,7 @@ export const Dialog = memo(function Dialog({
   footer,
   footerClassName,
   contentScrollable = true,
+  fullScreenOnCompact = false,
 }: DialogProps) {
   const { t } = useTypedTranslation();
   const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>(() => ({
@@ -204,6 +207,7 @@ export const Dialog = memo(function Dialog({
     overlayPaddingClassName ??
     'px-2 sm:px-4 pt-[calc(env(safe-area-inset-top)+0.5rem)] pb-[calc(env(safe-area-inset-bottom)+0.5rem)]';
 
+  const compactFullscreen = fullScreenOnCompact && isCompact;
   const dialogContent = (
     <DialogLayoutContext.Provider value={dialogLayoutContextValue}>
       <div
@@ -213,13 +217,21 @@ export const Dialog = memo(function Dialog({
       >
         {/* Inner container for positioning content with topOffset */}
         <div
-          className={`absolute inset-0 flex items-center justify-center ${overlayPadding}`}
+          className={`absolute inset-0 flex items-center justify-center ${
+            compactFullscreen ? 'p-0' : overlayPadding
+          }`}
           style={{ top: topOffset ?? 0 }}
         >
           <div
-            className={`relative w-full flex flex-col overflow-hidden ${containerBaseClasses} ${maxWidthClass} ${className || ''} pointer-events-auto`.trim()}
+            className={`relative w-full flex flex-col overflow-hidden ${containerBaseClasses} ${
+              compactFullscreen ? 'h-[100dvh] max-w-none rounded-none' : maxWidthClass
+            } ${className || ''} pointer-events-auto`.trim()}
             style={{
-              maxHeight: topOffset ? `calc(96vh - ${topOffset})` : '96vh',
+              maxHeight: compactFullscreen
+                ? '100dvh'
+                : topOffset
+                  ? `calc(96vh - ${topOffset})`
+                  : '96vh',
             }}
             onClick={e => e.stopPropagation()}
           >

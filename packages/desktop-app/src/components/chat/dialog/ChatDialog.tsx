@@ -1,6 +1,7 @@
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 
 import {
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   memo,
   useCallback,
@@ -21,7 +22,7 @@ import { Loader2, Monitor, X } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
 import { runtimeAPI } from '../../../api/runtime-api';
-import { getRemoteRouteState } from '../../../config/api';
+import { buildRemoteAccessViewPath, getRemoteRouteState } from '../../../config/api';
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
 import { useConversationPipeline } from '../../../hooks/useConversationPipeline';
 import { useEscapeToClose } from '../../../hooks/useEscapeToClose';
@@ -35,6 +36,7 @@ import { useTypedTranslation } from '../../../i18n';
 import { RemoteFileEditorPage } from '../../../pages/RemoteFileEditorPage';
 import { type Agent, useAgentStore } from '../../../stores/agentStore';
 import { useAttachmentStore } from '../../../stores/attachmentStore';
+import type { PendingAttachmentState } from '../../../stores/attachmentStore';
 import { useFocusedLiveStreamStore } from '../../../stores/focusedLiveStreamStore';
 import {
   type SessionStreamMap,
@@ -125,6 +127,7 @@ import {
   shouldSuppressSlowTextFillers,
   toAgentSummary,
 } from './chatDialogStateHelpers';
+import { stripSystemPromptPrefix } from './chatDialogStateText';
 import { useChatSettingsStore } from './chatSettingsStore';
 import {
   type ChatStreamEventEnvelope,
@@ -614,6 +617,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     isMobileLandscapeViewport()
   );
   const [isSplitStreamPaneCollapsed, setIsSplitStreamPaneCollapsed] = useState(false);
+  const remoteRouteDeviceId = useRemoteRouteStore(state => state.deviceId);
+  const remoteRouteWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
+  const pushRemoteRoute = useRemoteRouteStore(state => state.pushRoute);
   const routeRemoteSurfaceChatOpen = useRemoteRouteStore(state => state.remoteSurfaceChatOpen);
   const setRouteRemoteSurfaceChatOpen = useRemoteRouteStore(
     state => state.setRemoteSurfaceChatOpen
@@ -3286,13 +3292,18 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     [normalizeChatSessionId]
   );
 
+  const previousPublicStreamSessionIdRef = useRef<string | null>(null);
   const voiceServiceActiveSessionId = useVoiceServiceStore(state => state.activeSessionId);
   const shouldDecoupleScopedChatStreamSession =
     isRemoteScopedPublicLayout && isRemoteScopedWorkspaceChatSurface;
   const sessionIdForStreams = useMemo(() => {
     const normalizedPublicStreamSessionId = normalizeChatSessionId(publicStreamSessionId);
     if (normalizedPublicStreamSessionId) {
+      previousPublicStreamSessionIdRef.current = normalizedPublicStreamSessionId;
       return normalizedPublicStreamSessionId;
+    }
+    if (isRemoteScopedWorkspaceStreamSurface && previousPublicStreamSessionIdRef.current) {
+      return previousPublicStreamSessionIdRef.current;
     }
     const normalizedVoiceActive = normalizeChatSessionId(voiceServiceActiveSessionId);
     if (normalizedVoiceActive) {
@@ -3314,6 +3325,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [
     currentSession?.id,
     initialSession?.id,
+    isRemoteScopedWorkspaceStreamSurface,
     normalizeChatSessionId,
     publicStreamSessionId,
     sessionId,
@@ -4543,15 +4555,19 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     const messagesToAppend = matchingOptimisticMessages
       .map(entry => entry.message)
       .filter(message => {
-        const normalizedContent = message.content.trim();
+        const normalizedContent = stripSystemPromptPrefix(message.content).trim();
         return !existingMessages.some(existing => {
           if (existing.clientMessageId && existing.clientMessageId === message.clientMessageId) {
             return true;
           }
+          const existingContent =
+            typeof existing.content === 'string'
+              ? stripSystemPromptPrefix(existing.content).trim()
+              : '';
           return (
             existing.role === message.role &&
-            typeof existing.content === 'string' &&
-            existing.content.trim() === normalizedContent
+            existingContent.length > 0 &&
+            existingContent === normalizedContent
           );
         });
       });
@@ -5508,7 +5524,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const timelineContainerRef = useRef<HTMLDivElement | null>(null);
   const attachmentSessionId =
     sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? agentId ?? 'pending-session';
-  const getPendingAttachment = useAttachmentStore(state => state.getPendingAttachment);
+  const getPendingAttachments = useAttachmentStore(state => state.getPendingAttachments);
   const clearPendingAttachment = useAttachmentStore(state => state.clearPendingAttachment);
   const readAttachmentAsBase64 = useAttachmentStore(state => state.readAttachmentAsBase64);
 
@@ -5634,23 +5650,25 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }
 
       let summonAttachments: AttachmentPayload[] | undefined;
-      const pendingAttachment = getPendingAttachment(ensuredSessionId);
-      if (pendingAttachment) {
+      const pendingAttachments = getPendingAttachments(ensuredSessionId);
+      if (pendingAttachments.length > 0) {
         try {
-          const base64 = await readAttachmentAsBase64(pendingAttachment.file);
-          summonAttachments = [
-            {
-              ...pendingAttachment,
-              name: pendingAttachment.name || pendingAttachment.file.name || 'attachment',
-              mimeType:
-                pendingAttachment.mimeType ||
-                pendingAttachment.file.type ||
-                'application/octet-stream',
-              size: pendingAttachment.size ?? pendingAttachment.file.size,
-              base64,
-              localUri: pendingAttachment.previewUrl ?? undefined,
-            },
-          ];
+          summonAttachments = await Promise.all(
+            pendingAttachments.map(async pendingAttachment => {
+              const base64 = await readAttachmentAsBase64(pendingAttachment.file);
+              return {
+                ...pendingAttachment,
+                name: pendingAttachment.name || pendingAttachment.file.name || 'attachment',
+                mimeType:
+                  pendingAttachment.mimeType ||
+                  pendingAttachment.file.type ||
+                  'application/octet-stream',
+                size: pendingAttachment.size ?? pendingAttachment.file.size,
+                base64,
+                localUri: pendingAttachment.previewUrl ?? undefined,
+              };
+            })
+          );
         } catch (error) {
           console.error('[ChatDialog] sendSummonMessage failed to read attachment:', error);
           showError(t('chat.dialogErrors.failedPrepareAttachment'));
@@ -5685,7 +5703,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     sendUserText,
     sendVoiceMessage,
     sendTextMessage,
-    getPendingAttachment,
+    getPendingAttachments,
     readAttachmentAsBase64,
     clearPendingAttachment,
     setLastSummonKey,
@@ -5831,89 +5849,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     voiceStoreSessionId,
   ]);
 
-  const handleSend = useCallback(async () => {
-    const trimmedMessage = message.trim();
-    const pendingAttachment = getPendingAttachment(attachmentSessionId);
-    const pendingApproval = visiblePendingApproval ?? effectivePendingApproval ?? null;
-    const canSubmitPendingApprovalMessage = Boolean(
-      pendingApproval && trimmedMessage && !isPublicLayout
-    );
-
-    if (!canSend && !canSubmitPendingApprovalMessage) {
-      return;
-    }
-
-    if (canSubmitPendingApprovalMessage && pendingApproval) {
-      if (pendingAttachment) {
-        showError('Attachments are not supported while a tool approval is pending.');
-        return;
-      }
-      if (shouldShowTransientVoiceUserMessage) {
-        stopTTSPlayback();
-        showTransientLastUserMessage(trimmedMessage, { persistToStore: true });
-      }
-      const followUpText = trimmedMessage;
-      setMessage('');
-      clearPendingAttachment(attachmentSessionId);
-      const rejected = await handleRejectTool(pendingApproval.id, undefined, pendingApproval);
-      if (rejected) {
-        clearStickyApproval();
-        suppressPendingApproval(pendingApproval.id);
-        acknowledgeApprovalResolution(pendingApproval.id, {
-          sessionId:
-            pendingApproval.sessionId ?? sessionIdForStreams ?? currentSession?.id ?? sessionId,
-        });
-        const activeSessionId = sessionIdForStreams ?? currentSession?.id ?? sessionId ?? null;
-        if (activeSessionId) {
-          updateLocalSessionContext(activeSessionId, {
-            awaitingUserMessage: false,
-            hiddenUntilUserMessage: false,
-          });
-        }
-        if (isVoiceMode) {
-          if (voiceServerLoopEnabled) {
-            if (activeSessionId) {
-              markSessionActive(activeSessionId, {
-                agentId,
-                agentName: resolvedAgentName,
-                lastActivity: Date.now(),
-                isStreaming: true,
-              });
-            }
-            await sendUserText(followUpText, { source: 'voice-input' });
-          } else {
-            await sendVoiceMessage(followUpText);
-          }
-        } else {
-          await sendTextMessage(followUpText);
-        }
-      }
-      return;
-    }
-
-    if (
-      trimmedMessage &&
-      isChatActive &&
-      !isConnectionDegraded &&
-      !pendingAttachment &&
-      !isPublicLayout
-    ) {
-      if (shouldShowTransientVoiceUserMessage) {
-        stopTTSPlayback();
-        showTransientLastUserMessage(trimmedMessage, { persistToStore: true });
-      }
-      trackChatInteraction('chat_follow_up_queued', {
-        source: 'send_during_active_run',
-        message_length: trimmedMessage.length,
-      });
-      await handleQueuePendingMessage();
-      return;
-    }
-
-    let attachmentPayloads: AttachmentPayload[] = [];
-
-    if (pendingAttachment) {
-      try {
+  const buildAttachmentPayloads = useCallback(
+    async (pendingAttachments: PendingAttachmentState[]): Promise<AttachmentPayload[]> => {
+      const attachmentPayloads: AttachmentPayload[] = [];
+      for (const pendingAttachment of pendingAttachments) {
         const base64 = await readAttachmentAsBase64(pendingAttachment.file);
         const primaryAttachmentPayload: AttachmentPayload = {
           ...pendingAttachment,
@@ -5924,7 +5863,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           base64,
           localUri: pendingAttachment.previewUrl ?? undefined,
         };
-        attachmentPayloads = [primaryAttachmentPayload];
+        attachmentPayloads.push(primaryAttachmentPayload);
 
         if (isSketchAttachmentPayload(primaryAttachmentPayload)) {
           try {
@@ -5987,6 +5926,97 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             );
           }
         }
+      }
+      return attachmentPayloads;
+    },
+    [readAttachmentAsBase64]
+  );
+
+  const handleSend = useCallback(async () => {
+    const trimmedMessage = message.trim();
+    const pendingAttachments = getPendingAttachments(attachmentSessionId);
+    const hasPendingAttachments = pendingAttachments.length > 0;
+    const pendingApproval = visiblePendingApproval ?? effectivePendingApproval ?? null;
+    const canSubmitPendingApprovalMessage = Boolean(
+      pendingApproval && trimmedMessage && !isPublicLayout
+    );
+
+    if (!canSend && !canSubmitPendingApprovalMessage) {
+      return;
+    }
+
+    if (canSubmitPendingApprovalMessage && pendingApproval) {
+      if (hasPendingAttachments) {
+        showError('Attachments are not supported while a tool approval is pending.');
+        return;
+      }
+      if (shouldShowTransientVoiceUserMessage) {
+        stopTTSPlayback();
+        showTransientLastUserMessage(trimmedMessage, { persistToStore: true });
+      }
+      const followUpText = trimmedMessage;
+      setMessage('');
+      clearPendingAttachment(attachmentSessionId);
+      const rejected = await handleRejectTool(pendingApproval.id, undefined, pendingApproval);
+      if (rejected) {
+        clearStickyApproval();
+        suppressPendingApproval(pendingApproval.id);
+        acknowledgeApprovalResolution(pendingApproval.id, {
+          sessionId:
+            pendingApproval.sessionId ?? sessionIdForStreams ?? currentSession?.id ?? sessionId,
+        });
+        const activeSessionId = sessionIdForStreams ?? currentSession?.id ?? sessionId ?? null;
+        if (activeSessionId) {
+          updateLocalSessionContext(activeSessionId, {
+            awaitingUserMessage: false,
+            hiddenUntilUserMessage: false,
+          });
+        }
+        if (isVoiceMode) {
+          if (voiceServerLoopEnabled) {
+            if (activeSessionId) {
+              markSessionActive(activeSessionId, {
+                agentId,
+                agentName: resolvedAgentName,
+                lastActivity: Date.now(),
+                isStreaming: true,
+              });
+            }
+            await sendUserText(followUpText, { source: 'voice-input' });
+          } else {
+            await sendVoiceMessage(followUpText);
+          }
+        } else {
+          await sendTextMessage(followUpText);
+        }
+      }
+      return;
+    }
+
+    if (
+      trimmedMessage &&
+      isChatActive &&
+      !isConnectionDegraded &&
+      !hasPendingAttachments &&
+      !isPublicLayout
+    ) {
+      if (shouldShowTransientVoiceUserMessage) {
+        stopTTSPlayback();
+        showTransientLastUserMessage(trimmedMessage, { persistToStore: true });
+      }
+      trackChatInteraction('chat_follow_up_queued', {
+        source: 'send_during_active_run',
+        message_length: trimmedMessage.length,
+      });
+      await handleQueuePendingMessage();
+      return;
+    }
+
+    let attachmentPayloads: AttachmentPayload[] = [];
+
+    if (hasPendingAttachments) {
+      try {
+        attachmentPayloads = await buildAttachmentPayloads(pendingAttachments);
       } catch (error) {
         console.error('❌ [ChatDialog] Failed to read attachment:', error);
         showError(t('chat.dialogErrors.failedPrepareAttachment'));
@@ -6089,9 +6119,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     markSessionActive,
     updateLocalSessionContext,
     attachmentSessionId,
+    buildAttachmentPayloads,
     clearPendingAttachment,
-    getPendingAttachment,
-    readAttachmentAsBase64,
+    getPendingAttachments,
     showError,
     isVoiceMode,
     shouldShowTransientVoiceUserMessage,
@@ -6464,6 +6494,42 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     onBack?.();
   }, [handleClosePublicStreamPane, onBack, shouldRenderPublicSplitLayout]);
 
+  const remoteNewChatWorkspaceId = workspaceId ?? remoteRouteWorkspaceId ?? null;
+  const remoteNewChatHref = useMemo(() => {
+    if (!isRemoteScopedPublicLayout || !remoteRouteDeviceId || !remoteNewChatWorkspaceId) {
+      return null;
+    }
+    return buildRemoteAccessViewPath(remoteRouteDeviceId, remoteNewChatWorkspaceId, {
+      page: 'new-chat',
+      sessionId: null,
+    });
+  }, [isRemoteScopedPublicLayout, remoteNewChatWorkspaceId, remoteRouteDeviceId]);
+  const handleLogoNewChatClick = useCallback(
+    (event: ReactMouseEvent<HTMLAnchorElement>) => {
+      if (
+        !remoteNewChatHref ||
+        !remoteRouteDeviceId ||
+        !remoteNewChatWorkspaceId ||
+        event.defaultPrevented ||
+        event.button !== 0 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey
+      ) {
+        return;
+      }
+      event.preventDefault();
+      pushRemoteRoute({
+        deviceId: remoteRouteDeviceId,
+        workspaceId: remoteNewChatWorkspaceId,
+        view: 'new-chat',
+        sessionId: null,
+      });
+    },
+    [pushRemoteRoute, remoteNewChatHref, remoteNewChatWorkspaceId, remoteRouteDeviceId]
+  );
+
   const closePublicStreamPaneButton = (
     <button
       type="button"
@@ -6661,6 +6727,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       chatTitle={sessionTitle}
       onExpand={!windowed && hasElectronOverlay ? openOverlay : undefined}
       onAgentClick={allowAgentNavigation ? handleAgentClick : undefined}
+      logoHref={remoteNewChatHref}
+      onLogoClick={remoteNewChatHref ? handleLogoNewChatClick : undefined}
       autopilotEnabled={autoApproveTools}
       onAutopilotToggle={value => {
         void handleAutoApproveToggle(value, 'header');

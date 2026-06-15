@@ -19,7 +19,7 @@ import { ListChecks, Loader2, Plus, Send } from 'lucide-react';
 import analyticsService from '../../../analytics';
 import { useIntervalRotation } from '../../../hooks/useIntervalRotation';
 import { useToast } from '../../../hooks/useToast';
-import { useAttachmentStore } from '../../../stores/attachmentStore';
+import { normalizePendingAttachments, useAttachmentStore } from '../../../stores/attachmentStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { useVoiceSession, useVoiceSessionStore } from '../../../stores/voiceSessionStore';
 import { ENABLE_QUEUE_BUTTON_DEBUG_LOGS } from '../../../utils/debugFlags';
@@ -173,8 +173,12 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   const audioLevel = voiceState.micAudioLevel;
   const isVoiceActive = isVoiceMode || recordingState !== 'idle';
   const activeSessionEntry = useSessionStreamingStore(state => state.activeSessions[sessionId]);
-  const pendingAttachment = useAttachmentStore(state => state.attachments[sessionId] ?? null);
-  const setPendingAttachment = useAttachmentStore(state => state.setPendingAttachment);
+  const pendingAttachments = useAttachmentStore(state =>
+    normalizePendingAttachments(state.attachments[sessionId])
+  );
+  const pendingAttachment = pendingAttachments[0] ?? null;
+  const addPendingAttachments = useAttachmentStore(state => state.addPendingAttachments);
+  const removePendingAttachment = useAttachmentStore(state => state.removePendingAttachment);
   const clearPendingAttachment = useAttachmentStore(state => state.clearPendingAttachment);
   const activeSessionCanShowRunControls =
     activeSessionEntry?.status !== 'stopped' && activeSessionEntry?.status !== 'ended';
@@ -419,58 +423,69 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     : isInlineLayout
       ? 'min-h-10 px-3 py-2 overflow-y-auto'
       : 'min-h-9 px-3 py-2 overflow-y-auto';
-  const hasAttachment = Boolean(pendingAttachment);
+  const hasAttachment = pendingAttachments.length > 0;
   const shouldShowSpeakAction = !hasContent && !hasAttachment && !onAbort;
   const primaryActionDisabled = shouldShowSpeakAction ? false : followUpDisabled;
   const actionButtonSizeClass = isInlineLayout ? 'h-9 w-9' : 'h-9 w-9';
   const actionIconSize = isInlineLayout ? 15 : 14;
-  const attachedInput = useMemo(() => {
-    if (!pendingAttachment) {
-      return null;
-    }
-    const rawName =
-      typeof pendingAttachment.name === 'string' && pendingAttachment.name.trim().length > 0
-        ? pendingAttachment.name.trim()
-        : null;
-    const name = rawName ?? pendingAttachment.file?.name ?? 'attachment';
-    const size = pendingAttachment.size;
-    const sizeLabel =
-      typeof size === 'number' && Number.isFinite(size) && size > 0 ? formatFileSize(size) : null;
-    const preview = resolveAttachmentPreview(pendingAttachment);
-    return {
-      name,
-      sizeLabel,
-      icon: preview.src,
-      showPreviewIcon: preview.isImagePreview,
-      subtitle: pendingAttachment.windowName ?? pendingAttachment.appName ?? null,
-    };
-  }, [pendingAttachment]);
+  const attachedInputs = useMemo(() => {
+    return pendingAttachments.map(pendingAttachment => {
+      const rawName =
+        typeof pendingAttachment.name === 'string' && pendingAttachment.name.trim().length > 0
+          ? pendingAttachment.name.trim()
+          : null;
+      const name = rawName ?? pendingAttachment.file?.name ?? 'attachment';
+      const size = pendingAttachment.size;
+      const sizeLabel =
+        typeof size === 'number' && Number.isFinite(size) && size > 0 ? formatFileSize(size) : null;
+      const preview = resolveAttachmentPreview(pendingAttachment);
+      return {
+        name,
+        sizeLabel,
+        icon: preview.src,
+        showPreviewIcon: preview.isImagePreview,
+        subtitle: pendingAttachment.windowName ?? pendingAttachment.appName ?? null,
+      };
+    });
+  }, [pendingAttachments]);
+  const attachmentCount = pendingAttachments.length;
 
   const handleDroppedFiles = useCallback(
     (files: File[]) => {
-      const file = files[0];
-      if (!file) {
+      if (files.length === 0) {
         return false;
       }
-      const result = buildAttachmentFromFile(file);
-      if ('error' in result) {
+      const attachments = [];
+      let failedCount = 0;
+      for (const file of files) {
+        const result = buildAttachmentFromFile(file);
+        if ('error' in result) {
+          failedCount += 1;
+          continue;
+        }
+        attachments.push(result.attachment);
+      }
+      if (attachments.length === 0) {
         analyticsService.trackEvent('chat_attachment_failed', {
           session_id: sessionId,
           source: 'chat_input_drop',
         });
-        showError(result.error ?? 'Attachment error');
+        showError(failedCount > 1 ? 'Could not attach those files.' : 'Attachment error');
         clearPendingAttachment(sessionId);
         return true;
       }
-      setPendingAttachment(sessionId, result.attachment);
+      addPendingAttachments(sessionId, attachments);
       analyticsService.trackEvent('chat_attachment_selected', {
         session_id: sessionId,
         source: 'chat_input_drop',
-        attachment_type: result.attachment.mimeType.startsWith('image/') ? 'image' : 'file',
+        attachment_count: attachments.length,
+        attachment_type: attachments.some(attachment => attachment.mimeType.startsWith('image/'))
+          ? 'image'
+          : 'file',
       });
       return true;
     },
-    [clearPendingAttachment, sessionId, setPendingAttachment, showError]
+    [addPendingAttachments, clearPendingAttachment, sessionId, showError]
   );
   const handleComposerDragOver = useCallback((event: DragEvent<HTMLDivElement>) => {
     if (!dataTransferHasFiles(event.dataTransfer)) {
@@ -493,16 +508,19 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     },
     [handleDroppedFiles]
   );
-  const handleAttachmentRemove = useCallback(() => {
-    analyticsService.trackEvent('chat_attachment_removed', {
-      session_id: sessionId,
-    });
-    if (attachment?.onAttachmentRemove) {
-      attachment.onAttachmentRemove();
-      return;
-    }
-    clearPendingAttachment(sessionId);
-  }, [attachment, clearPendingAttachment, sessionId]);
+  const handleAttachmentRemove = useCallback(
+    (index = 0) => {
+      analyticsService.trackEvent('chat_attachment_removed', {
+        session_id: sessionId,
+      });
+      if (attachment?.onAttachmentRemove) {
+        attachment.onAttachmentRemove();
+        return;
+      }
+      removePendingAttachment(sessionId, index);
+    },
+    [attachment, removePendingAttachment, sessionId]
+  );
   const sketchStreamId = useMemo(() => {
     if (!pendingAttachment) {
       return null;
@@ -554,9 +572,11 @@ export const ChatInputPanel = memo(function ChatInputPanel({
       session_id: sessionId,
       message_length: followUpMessage.trim().length,
       has_attachment: pendingAttachment ? 1 : 0,
+      attachment_count: attachmentCount,
     });
     onSendClick();
   }, [
+    attachmentCount,
     followUpMessage,
     isVoiceActive,
     onSendClick,
@@ -632,22 +652,21 @@ export const ChatInputPanel = memo(function ChatInputPanel({
           </button>
         )}
         {renderSuggestionChips()}
-        {hasAttachment && attachedInput ? (
+        {hasAttachment ? (
           <div className="-mx-1 flex overflow-x-auto pb-2">
             <div className="flex flex-nowrap items-center gap-2 px-1">
-              <AttachmentPill
-                name={attachedInput.name}
-                title={
-                  attachedInput.subtitle
-                    ? `${attachedInput.name} - ${attachedInput.subtitle}`
-                    : attachedInput.name
-                }
-                iconSrc={attachedInput.icon}
-                showPreviewIcon={attachedInput.showPreviewIcon}
-                onClick={sketchStreamId ? handleAttachmentChipClick : undefined}
-                onRemove={handleAttachmentRemove}
-                removeLabel={t('chat.removeAttachment')}
-              />
+              {attachedInputs.map((input, index) => (
+                <AttachmentPill
+                  key={`${input.name}-${index}`}
+                  name={input.name}
+                  title={input.subtitle ? `${input.name} - ${input.subtitle}` : input.name}
+                  iconSrc={input.icon}
+                  showPreviewIcon={input.showPreviewIcon}
+                  onClick={index === 0 && sketchStreamId ? handleAttachmentChipClick : undefined}
+                  onRemove={() => handleAttachmentRemove(index)}
+                  removeLabel={t('chat.removeAttachment')}
+                />
+              ))}
             </div>
           </div>
         ) : null}
@@ -739,7 +758,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
                   <ListChecks size={actionIconSize} />
                 )}
                 {(todo.queuedPendingCount ?? 0) > 0 ? (
-                  <span className="aglit-accent-badge absolute -right-1 -top-1 inline-flex min-h-[16px] min-w-[16px] items-center justify-center rounded-full px-0.5 text-[10px] font-semibold">
+                  <span className="aglit-accent-badge absolute -right-1 -top-1 inline-flex min-h-[16px] min-w-[16px] items-center justify-center rounded-full px-0.5 text-[10px] font-semibold text-white">
                     {todo.queuedPendingCount}
                   </span>
                 ) : null}
