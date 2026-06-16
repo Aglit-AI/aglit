@@ -4,6 +4,7 @@ import * as path from 'path';
 
 jest.mock('@aglit-ai/types', () => ({
   WELL_KNOWN_APP_IDS: {
+    FILE: 'file',
     TERMINAL: 'terminal',
   },
   deriveToolIcon: (name: string) => `icon:${name}`,
@@ -308,5 +309,83 @@ describe('resolveToolPreviewFrame', () => {
     expect(result.stream?.streamId).toBe('terminal-session-1');
     expect(result.stream?.appId).toBe('terminal');
     expect(result.frame).toBeNull();
+  });
+
+  it('does not attach live stream previews to terminal query searches', () => {
+    const terminalStream = {
+      streamId: 'terminal-query-1',
+      appId: 'terminal',
+      appName: 'Terminal',
+      windowId: 'terminal-query-1',
+      updatedAt: 100,
+      timestamp: 100,
+      status: 'ended',
+      frames: [{ type: 'terminal', path: path.join(os.tmpdir(), 'query.ansi'), timestamp: 100 }],
+    } as any;
+
+    const result = resolveToolPreviewFrame({
+      normalizedToolId: 'p1_terminal',
+      args: {
+        action: 'query',
+        streamId: 'terminal-query-1',
+      },
+      metadata: {
+        streamId: 'terminal-query-1',
+      },
+      streams: [terminalStream],
+    });
+
+    expect(result.stream).toBeNull();
+    expect(result.streamId).toBe('terminal-query-1');
+    expect(result.frame).toBeNull();
+  });
+
+  it('prefers file streams for file mutation previews', () => {
+    const terminalStream = {
+      streamId: 'terminal-session-1',
+      appId: 'terminal',
+      appName: 'Terminal',
+      windowId: 'terminal-session-1',
+      updatedAt: 200,
+      timestamp: 200,
+      status: 'running',
+      frames: [{ type: 'terminal', path: path.join(os.tmpdir(), 'terminal.ansi'), timestamp: 200 }],
+    } as any;
+    const fileStream = {
+      streamId: 'file-src-app-tsx',
+      appId: 'file',
+      appName: 'File',
+      windowId: '/repo/src/App.tsx',
+      updatedAt: 100,
+      timestamp: 100,
+      status: 'ended',
+      frames: [
+        {
+          type: 'file',
+          operation: 'update',
+          summary: 'Updated file',
+          before: 'old',
+          after: 'new',
+          diff: '-old\n+new',
+          timestamp: 100,
+        },
+      ],
+    } as any;
+
+    const result = resolveToolPreviewFrame({
+      normalizedToolId: 'p1_file',
+      args: {
+        action: 'write',
+        path: '/repo/src/App.tsx',
+      },
+      metadata: {
+        action: 'write',
+        windowId: 'file-src-app-tsx',
+      },
+      streams: [terminalStream, fileStream],
+    });
+
+    expect(result.stream?.streamId).toBe('file-src-app-tsx');
+    expect(result.stream?.appId).toBe('file');
   });
 });

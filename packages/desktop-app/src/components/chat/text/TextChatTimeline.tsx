@@ -1088,6 +1088,43 @@ export function buildTimelineItems(
       });
     }
   }
+  const latestToolReasonThought =
+    !hidePrewarmAssistant && !lastAssistantIsFinal && actionableTools.length > 0
+      ? resolveFallbackToolThought(actionableTools)
+      : null;
+  if (latestToolReasonThought?.text) {
+    const normalizedLatestThought = latestToolReasonThought.text.trim().toLowerCase();
+    const hasVisibleMatchingThought = items.some(item => {
+      if (item.type !== 'message' || item.data?.role !== 'assistant') {
+        return false;
+      }
+      if (!isAssistantThoughtMessage(item.data as SessionConversation['messages'][number])) {
+        return false;
+      }
+      return resolveContentText(item.data.content).trim().toLowerCase() === normalizedLatestThought;
+    });
+    if (!hasVisibleMatchingThought) {
+      const maxToolTimestamp = actionableTools.reduce((latest, tool) => {
+        const toolTime = resolveToolTimestamp(tool);
+        return toolTime > latest ? toolTime : latest;
+      }, 0);
+      const baseTimestamp =
+        maxToolTimestamp > 0 ? maxToolTimestamp : new Date(session.lastActivity).getTime();
+      const messageTimestamp = new Date(baseTimestamp + 1);
+      items.push({
+        type: 'message',
+        timestamp: messageTimestamp,
+        data: {
+          role: 'assistant',
+          content: latestToolReasonThought.text,
+          timestamp: messageTimestamp,
+          messageType: latestToolReasonThought.isReasoning ? 'thought' : undefined,
+          metadata: latestToolReasonThought.isReasoning ? { isReasoning: true } : undefined,
+          tools: actionableTools,
+        },
+      });
+    }
+  }
 
   const resolveItemTimestamp = (item: TextChatTimelineItem): number => {
     const ms = item.timestamp instanceof Date ? item.timestamp.getTime() : 0;
@@ -1682,6 +1719,7 @@ export const collapseAssistantTimelineItems = (
   let activeAssistant: {
     startIndex: number;
     chainEntries: AssistantChainMessage[];
+    chainItems: TextChatTimelineItem[];
     lastItem: TextChatTimelineItem;
   } | null = null;
   const mergeChainTools = (chainEntries: AssistantChainMessage[]): ToolExecutionRecord[] => {
@@ -1727,10 +1765,16 @@ export const collapseAssistantTimelineItems = (
     }
     const chainSnapshots = cloneAssistantChainMessages(activeAssistant.chainEntries);
     const latestSnapshot = chainSnapshots[chainSnapshots.length - 1];
-    const preferredDisplaySnapshot =
-      [...chainSnapshots]
-        .reverse()
-        .find(candidate => isAssistantFinalMessage(candidate as SessionMessage)) ?? latestSnapshot;
+    let preferredDisplayIndex = chainSnapshots.length - 1;
+    for (let index = chainSnapshots.length - 1; index >= 0; index -= 1) {
+      if (isAssistantFinalMessage(chainSnapshots[index] as SessionMessage)) {
+        preferredDisplayIndex = index;
+        break;
+      }
+    }
+    const preferredDisplaySnapshot = chainSnapshots[preferredDisplayIndex] ?? latestSnapshot;
+    const preferredDisplayItem =
+      activeAssistant.chainItems[preferredDisplayIndex] ?? activeAssistant.lastItem;
     if (preferredDisplaySnapshot) {
       const mergedTools = mergeChainTools(chainSnapshots);
       const mergedSubtasks = mergeChainSubtasks(chainSnapshots);
@@ -1741,7 +1785,7 @@ export const collapseAssistantTimelineItems = (
         __assistantChain: chainSnapshots,
       };
       collapsed[activeAssistant.startIndex] = {
-        ...activeAssistant.lastItem,
+        ...preferredDisplayItem,
         data: decoratedMessage,
       };
     }
@@ -1762,11 +1806,13 @@ export const collapseAssistantTimelineItems = (
         activeAssistant = {
           startIndex: collapsed.length,
           chainEntries: [],
+          chainItems: [],
           lastItem: item,
         };
         collapsed.push(item);
       }
       activeAssistant.chainEntries.push(cloneAssistantMessageForChain(message));
+      activeAssistant.chainItems.push(item);
       activeAssistant.lastItem = item;
       return;
     }

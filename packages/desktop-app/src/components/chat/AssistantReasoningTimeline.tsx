@@ -506,12 +506,33 @@ export const AssistantReasoningTimeline = memo(
         typeof maxRows === 'number' && Number.isFinite(maxRows) && maxRows > 0
           ? Math.floor(maxRows)
           : Number.POSITIVE_INFINITY;
+      const visibleFallbackOnlyTools =
+        messages.length === 0 && fallbackToolExecutions.length > 0
+          ? dedupeFallbackTools(
+              fallbackToolExecutions.filter(
+                (tool): tool is ToolExecutionRecord =>
+                  Boolean(tool) && !isToolHiddenFromConversation(tool)
+              )
+            )
+          : [];
+      const timelineMessages: ReasoningMessage[] =
+        messages.length > 0 || visibleFallbackOnlyTools.length === 0
+          ? messages
+          : [
+              {
+                id: 'fallback-tool-executions',
+                role: 'assistant',
+                content: '',
+                timestamp: new Date(resolveToolTimelineTimestamp(visibleFallbackOnlyTools[0])),
+                tools: visibleFallbackOnlyTools,
+              } as ReasoningMessage,
+            ];
       // Chain already contains only assistant messages from collapseAssistantTimelineItems
-      for (let idx = messages.length - 1; idx >= 0; idx -= 1) {
+      for (let idx = timelineMessages.length - 1; idx >= 0; idx -= 1) {
         if (flattened.length >= finiteMaxRows) {
           break;
         }
-        const message = messages[idx];
+        const message = timelineMessages[idx];
         const timestamp =
           message.timestamp instanceof Date
             ? message.timestamp
@@ -533,7 +554,8 @@ export const AssistantReasoningTimeline = memo(
         const explicitTools = Array.isArray(message.tools)
           ? (message.tools as ToolExecutionRecord[]).filter(Boolean)
           : [];
-        const fallbackTools = fallbackToolsByMessageIndex.get(idx) ?? [];
+        const fallbackTools =
+          messages.length > 0 ? (fallbackToolsByMessageIndex.get(idx) ?? []) : [];
         const tools = dedupeFallbackTools(
           [...explicitTools, ...fallbackTools].filter(
             (tool): tool is ToolExecutionRecord =>
@@ -699,6 +721,7 @@ export const AssistantReasoningTimeline = memo(
       });
     }, [
       messagesSignature,
+      fallbackToolExecutions,
       liveStreamsSignature,
       fallbackToolsByMessageIndex,
       pendingToolApproval,

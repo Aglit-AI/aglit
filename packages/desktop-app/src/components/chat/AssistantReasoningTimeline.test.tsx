@@ -308,4 +308,31 @@ describe('AssistantReasoningTimeline', () => {
 
     await cleanup();
   });
+
+  it('renders fallback tool reasons even when no assistant messages were captured', async () => {
+    const { host, cleanup } = await renderTimeline(
+      <AssistantReasoningTimeline
+        messages={[]}
+        fallbackToolExecutions={[
+          {
+            id: 'tool-orphan',
+            toolName: 'p1_file',
+            toolId: 'p1_file',
+            timestamp: new Date('2024-01-01T00:00:04.000Z'),
+            arguments: {
+              action: 'view',
+              file_path: '/tmp/demo.txt',
+              x_aglit_ai_tool_reason: 'Reading the selected file',
+            },
+          } as any,
+        ]}
+        formatTimestamp={date => date.toISOString()}
+      />
+    );
+
+    expect(host.textContent).toContain('Reading the selected file');
+    expect(host.textContent).not.toContain('No reasoning steps were captured');
+
+    await cleanup();
+  });
 });

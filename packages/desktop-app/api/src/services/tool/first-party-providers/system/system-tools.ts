@@ -7559,6 +7559,18 @@ export class SystemToolsProvider {
         : null;
     const uiAttachments: SessionMessageAttachment[] = [];
     const emailAttachments: EmailRelayAttachment[] = [];
+    const normalizeRenderAs = (
+      value: RespondToUserAttachmentInput['renderAs']
+    ): SessionMessageAttachment['renderAs'] | undefined => {
+      return value === 'image' ||
+        value === 'audio' ||
+        value === 'video' ||
+        value === 'html' ||
+        value === 'model3d' ||
+        value === 'file'
+        ? value
+        : undefined;
+    };
 
     const resolveAttachmentName = (attachment: RespondToUserAttachmentInput): string => {
       const explicitName =
@@ -7617,10 +7629,31 @@ export class SystemToolsProvider {
         typeof attachment.mimeType === 'string' && attachment.mimeType.trim().length > 0
           ? attachment.mimeType.trim()
           : undefined;
+      const renderAs = normalizeRenderAs(attachment.renderAs);
+      const previewUrl =
+        typeof attachment.previewUrl === 'string' && attachment.previewUrl.trim().length > 0
+          ? attachment.previewUrl.trim()
+          : undefined;
+      const rawPreviewPath =
+        typeof attachment.previewPath === 'string' && attachment.previewPath.trim().length > 0
+          ? attachment.previewPath.trim()
+          : '';
 
       if (rawUrl) {
-        uiAttachments.push({ name, mimeType, url: rawUrl });
-        emailAttachments.push({ name, mimeType, url: rawUrl });
+        uiAttachments.push({
+          name,
+          mimeType,
+          url: rawUrl,
+          ...(renderAs ? { renderAs } : {}),
+          ...(previewUrl ? { previewUrl } : {}),
+        });
+        emailAttachments.push({
+          name,
+          mimeType,
+          url: rawUrl,
+          ...(renderAs ? { renderAs } : {}),
+          ...(previewUrl ? { previewUrl } : {}),
+        });
         continue;
       }
 
@@ -7669,10 +7702,46 @@ export class SystemToolsProvider {
 
       const relativePath = `artifacts/${destinationName}`;
       const sessionAssetUri = buildSessionAssetUri(`sessions/${sessionId}/${relativePath}`);
+      let previewRelativePath: string | undefined;
+      let previewSessionAssetUri: string | undefined;
+      let previewLocalPath: string | undefined;
+      if (rawPreviewPath) {
+        const expandedPreviewPath = rawPreviewPath.startsWith('~')
+          ? path.join(process.env.HOME || '', rawPreviewPath.slice(1))
+          : rawPreviewPath;
+        const absolutePreviewPath = path.resolve(expandedPreviewPath);
+        if (!fs.existsSync(absolutePreviewPath)) {
+          return {
+            uiAttachments: [],
+            emailAttachments: [],
+            error: `Attachment preview file not found: ${rawPreviewPath}`,
+          };
+        }
+        const previewStats = fs.statSync(absolutePreviewPath);
+        if (!previewStats.isFile()) {
+          return {
+            uiAttachments: [],
+            emailAttachments: [],
+            error: `Attachment preview path is not a file: ${rawPreviewPath}`,
+          };
+        }
+        const parsedPreview = path.parse(absolutePreviewPath);
+        const destinationPreviewName = `${parsedPreview.name}-${Date.now().toString(36)}-preview${parsedPreview.ext}`;
+        previewLocalPath = path.join(artifactsDir, destinationPreviewName);
+        fs.copyFileSync(absolutePreviewPath, previewLocalPath);
+        previewRelativePath = `artifacts/${destinationPreviewName}`;
+        previewSessionAssetUri = buildSessionAssetUri(
+          `sessions/${sessionId}/${previewRelativePath}`
+        );
+      }
       uiAttachments.push({
         name,
         mimeType,
         size: stats.size,
+        ...(renderAs ? { renderAs } : {}),
+        ...(previewUrl ? { previewUrl } : {}),
+        ...(previewRelativePath ? { previewRelativePath } : {}),
+        ...(previewSessionAssetUri ? { previewSessionAssetUri } : {}),
         relativePath,
         sessionAssetUri,
       });
@@ -7680,6 +7749,9 @@ export class SystemToolsProvider {
         name,
         mimeType,
         size: stats.size,
+        ...(renderAs ? { renderAs } : {}),
+        ...(previewUrl ? { previewUrl } : {}),
+        ...(previewLocalPath ? { previewLocalPath } : {}),
         localPath: destinationPath,
       });
     }

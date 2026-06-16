@@ -10,12 +10,23 @@ import type {
   SubsessionSummary,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
-import { Bot, MessageCircle, Paperclip, User } from 'lucide-react';
+import {
+  Bot,
+  Box,
+  FileText,
+  ImageIcon,
+  MessageCircle,
+  Music,
+  Paperclip,
+  Play,
+  User,
+  Video,
+} from 'lucide-react';
 
 import { useToolPresentationStore } from '../../../stores/toolPresentationStore';
 import { openExternalUrl } from '../../../utils/externalLinks';
 import MarkdownRenderer from '../../MarkdownRenderer';
-import { SecureImage } from '../../shared/SecureMedia';
+import { SecureAudio, SecureImage, SecureVideo } from '../../shared/SecureMedia';
 import { stripPastedTags } from '../PastedContentInput';
 import { ToolExecutionPill, isToolExecutionHiddenFromPill } from '../shared/ToolExecutionPill';
 import { ToolIcon } from '../shared/ToolIcon';
@@ -168,6 +179,22 @@ const formatAttachmentUrl = (
   return resolveSessionAssetSrc(candidates);
 };
 
+const formatAttachmentPreviewUrl = (
+  session: SessionConversation,
+  attachment: SessionMessageAttachment
+): string | undefined => {
+  if (typeof attachment.previewUrl === 'string' && attachment.previewUrl.trim().length > 0) {
+    return attachment.previewUrl.trim();
+  }
+  const previewAttachment: SessionMessageAttachment = {
+    name: attachment.name,
+    mimeType: attachment.mimeType,
+    sessionAssetUri: attachment.previewSessionAssetUri,
+    relativePath: attachment.previewRelativePath ?? attachment.previewPath,
+  };
+  return formatAttachmentUrl(session, previewAttachment);
+};
+
 const formatAttachmentSize = (bytes?: number): string | null => {
   if (typeof bytes !== 'number' || !Number.isFinite(bytes)) return null;
   if (bytes <= 0) return '0 B';
@@ -197,6 +224,10 @@ const IMAGE_ATTACHMENT_EXTENSIONS = new Set([
   'tif',
   'tiff',
 ]);
+const AUDIO_ATTACHMENT_EXTENSIONS = new Set(['mp3', 'wav', 'm4a', 'aac', 'ogg', 'oga', 'flac']);
+const VIDEO_ATTACHMENT_EXTENSIONS = new Set(['mp4', 'webm', 'mov', 'm4v', 'avi', 'mkv']);
+const HTML_ATTACHMENT_EXTENSIONS = new Set(['html', 'htm', 'xhtml']);
+const MODEL_3D_ATTACHMENT_EXTENSIONS = new Set(['glb', 'gltf', 'stl', 'fbx']);
 
 const looksLikeOpaqueAttachmentName = (value: string): boolean => {
   const trimmed = value.trim();
@@ -226,24 +257,41 @@ const getAttachmentBasename = (value?: string | null): string | null => {
   return basename || null;
 };
 
-const isImageAttachment = (attachment: SessionMessageAttachment): boolean => {
-  if (
-    typeof attachment.mimeType === 'string' &&
-    attachment.mimeType.toLowerCase().startsWith('image/')
-  ) {
-    return true;
-  }
+const getAttachmentExtension = (attachment: SessionMessageAttachment): string => {
   const basename =
     getAttachmentBasename(attachment.name) ??
     getAttachmentBasename(attachment.url) ??
     getAttachmentBasename(attachment.relativePath) ??
     getAttachmentBasename(attachment.localUri) ??
     getAttachmentBasename(attachment.sessionAssetUri);
-  if (!basename) {
-    return false;
+  return basename?.split('.').pop()?.toLowerCase() ?? '';
+};
+
+const resolveAttachmentRenderKind = (
+  attachment: SessionMessageAttachment
+): NonNullable<SessionMessageAttachment['renderAs']> => {
+  if (attachment.renderAs) {
+    return attachment.renderAs;
   }
-  const extension = basename.split('.').pop()?.toLowerCase() ?? '';
-  return IMAGE_ATTACHMENT_EXTENSIONS.has(extension);
+  const mimeType = attachment.mimeType?.toLowerCase() ?? '';
+  if (mimeType.startsWith('image/')) return 'image';
+  if (mimeType.startsWith('audio/')) return 'audio';
+  if (mimeType.startsWith('video/')) return 'video';
+  if (mimeType.includes('html')) return 'html';
+  if (mimeType.includes('gltf') || mimeType.includes('stl') || mimeType.includes('fbx')) {
+    return 'model3d';
+  }
+  const extension = getAttachmentExtension(attachment);
+  if (IMAGE_ATTACHMENT_EXTENSIONS.has(extension)) return 'image';
+  if (AUDIO_ATTACHMENT_EXTENSIONS.has(extension)) return 'audio';
+  if (VIDEO_ATTACHMENT_EXTENSIONS.has(extension)) return 'video';
+  if (HTML_ATTACHMENT_EXTENSIONS.has(extension)) return 'html';
+  if (MODEL_3D_ATTACHMENT_EXTENSIONS.has(extension)) return 'model3d';
+  return 'file';
+};
+
+const isImageAttachment = (attachment: SessionMessageAttachment): boolean => {
+  return resolveAttachmentRenderKind(attachment) === 'image';
 };
 
 const resolveAttachmentDisplayName = (
@@ -308,44 +356,116 @@ const AttachmentList = ({
 
   return (
     <div className="mt-3">
-      <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-thin scrollbar-thumb-slate-700/40 scrollbar-track-transparent">
+      <div className="flex flex-col gap-2">
         {attachments.map((attachment, attachmentIdx) => {
           const href = formatAttachmentUrl(session, attachment);
+          const previewHref = formatAttachmentPreviewUrl(session, attachment);
           const displayName = resolveAttachmentDisplayName(attachment, attachmentIdx);
           const sizeLabel = formatAttachmentSize(attachment.size);
           const metaLabel = [sizeLabel, attachment.mimeType].filter(Boolean).join(' · ');
-          const imageAttachment = isImageAttachment(attachment);
-          const pillClass = [
-            'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors shrink-0',
-            href ? 'chat-message-attachment-pill' : 'chat-message-attachment-pill-disabled',
-          ].join(' ');
-          const imageCardClass = [
-            'inline-flex items-center gap-2 rounded-2xl border p-1.5 text-xs transition-colors shrink-0',
-            href ? 'chat-message-attachment-pill' : 'chat-message-attachment-pill-disabled',
-          ].join(' ');
-          const commonContent = imageAttachment ? (
-            <>
-              <div className="h-14 w-14 overflow-hidden rounded-xl border border-slate-700/60 bg-slate-950/70">
-                {href ? (
+          const renderKind = resolveAttachmentRenderKind(attachment);
+          const isPlayable = renderKind !== 'file' && renderKind !== 'model3d';
+          const Icon =
+            renderKind === 'image'
+              ? ImageIcon
+              : renderKind === 'audio'
+                ? Music
+                : renderKind === 'video'
+                  ? Video
+                  : renderKind === 'model3d'
+                    ? Box
+                    : renderKind === 'html'
+                      ? FileText
+                      : Paperclip;
+          const key =
+            attachment.sessionAssetUri ??
+            attachment.relativePath ??
+            attachment.url ??
+            attachmentIdx;
+
+          if (isPlayable) {
+            const mediaBody = (() => {
+              if (!href) {
+                return <div className="px-3 py-2 text-xs text-slate-400">Asset unavailable</div>;
+              }
+              if (renderKind === 'image') {
+                return (
                   <SecureImage
                     src={href}
                     alt={displayName}
-                    className="h-full w-full object-cover"
+                    className="max-h-[360px] w-full rounded-b-xl object-contain bg-slate-950"
                     loading="lazy"
                     decoding="async"
                   />
-                ) : (
-                  <div className="flex h-full w-full items-center justify-center text-[10px] text-slate-500">
-                    IMG
+                );
+              }
+              if (renderKind === 'audio') {
+                return (
+                  <div className="p-3">
+                    <SecureAudio src={href} controls className="w-full" />
                   </div>
-                )}
-              </div>
-              <div className="flex min-w-0 flex-col pr-1 text-left">
-                <span className="max-w-[10rem] truncate font-medium">{displayName}</span>
-                {metaLabel ? <span className="text-[10px] text-slate-400">{metaLabel}</span> : null}
-              </div>
-            </>
-          ) : (
+                );
+              }
+              if (renderKind === 'video') {
+                return (
+                  <SecureVideo
+                    src={href}
+                    poster={previewHref}
+                    controls
+                    className="max-h-[360px] w-full rounded-b-xl bg-slate-950"
+                  />
+                );
+              }
+              if (renderKind === 'html') {
+                return (
+                  <iframe
+                    src={href}
+                    title={displayName}
+                    sandbox="allow-downloads allow-forms allow-popups allow-scripts"
+                    className="h-[360px] w-full rounded-b-xl border-0 bg-white"
+                  />
+                );
+              }
+              return null;
+            })();
+
+            return (
+              <details
+                key={key}
+                open={renderKind === 'image'}
+                className="overflow-hidden rounded-xl border border-slate-700/60 bg-slate-950/40 text-xs"
+              >
+                <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-slate-200 hover:bg-slate-800/60 [&::-webkit-details-marker]:hidden">
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-slate-700/60 bg-slate-900">
+                    {previewHref && renderKind !== 'audio' ? (
+                      <SecureImage
+                        src={previewHref}
+                        alt=""
+                        className="h-full w-full object-cover"
+                        loading="lazy"
+                      />
+                    ) : (
+                      <Icon size={16} className="text-slate-300" />
+                    )}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-medium">{displayName}</span>
+                    {metaLabel ? (
+                      <span className="block truncate text-[10px] text-slate-400">{metaLabel}</span>
+                    ) : null}
+                  </span>
+                  <Play size={13} className="shrink-0 text-slate-400" />
+                </summary>
+                {mediaBody}
+              </details>
+            );
+          }
+
+          const pillClass = [
+            'inline-flex w-fit items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors',
+            href ? 'chat-message-attachment-pill' : 'chat-message-attachment-pill-disabled',
+          ].join(' ');
+          const commonContent = (
             <>
               <Paperclip size={11} className="text-slate-400" />
               <span className="font-medium">
@@ -354,7 +474,6 @@ const AttachmentList = ({
               {metaLabel ? <span className="text-[10px] text-slate-400">{metaLabel}</span> : null}
             </>
           );
-          const key = attachment.sessionAssetUri ?? attachment.relativePath ?? attachmentIdx;
           if (href) {
             return (
               <a
@@ -362,7 +481,7 @@ const AttachmentList = ({
                 href={href}
                 rel="noreferrer"
                 download
-                className={imageAttachment ? imageCardClass : pillClass}
+                className={pillClass}
                 title={`Download ${displayName}`}
                 onClick={event => {
                   if (openExternalUrl(href)) {
@@ -375,11 +494,7 @@ const AttachmentList = ({
             );
           }
           return (
-            <span
-              key={key}
-              className={imageAttachment ? imageCardClass : pillClass}
-              title={`${displayName} (unavailable)`}
-            >
+            <span key={key} className={pillClass} title={`${displayName} (unavailable)`}>
               {commonContent}
             </span>
           );

@@ -347,7 +347,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
 
   return (
     <div
-      className={`relative min-h-[76px] rounded-[26px] border px-3 py-3 shadow-[0_22px_62px_-34px_rgba(15,23,42,0.5),0_0_0_1px_rgba(255,255,255,0.82),inset_0_1px_0_rgba(255,255,255,0.95)] transition-colors focus-within:ring-2 ${containerClassName}`}
+      className={`relative min-h-[68px] rounded-[26px] border px-3 py-2 shadow-[0_22px_62px_-34px_rgba(15,23,42,0.5),0_0_0_1px_rgba(255,255,255,0.82),inset_0_1px_0_rgba(255,255,255,0.95)] transition-colors focus-within:ring-2 ${containerClassName}`}
       style={containerStyle}
       onDragOver={handleComposerDragOver}
       onDrop={handleComposerDrop}
@@ -385,23 +385,24 @@ export const NewChatComposer = React.memo(function NewChatComposer({
             : `Message ${agentDisplayName}`
         }
         placeholderMaxLines={2}
-        className="min-h-10 max-h-[8rem] w-full resize-none overflow-y-auto bg-transparent px-14 py-2 pr-[11.5rem] text-[15px] leading-6 text-neutral-950 outline-none transition-colors placeholder:text-neutral-500"
+        className="aglit-new-chat-composer-input min-h-[52px] max-h-[8rem] w-full resize-none overflow-y-auto bg-transparent pb-[9px] pl-[3.25rem] pr-[11.25rem] pt-[7px] text-[15px] leading-6 text-neutral-950 outline-none transition-colors placeholder:text-neutral-500"
         style={inputStyle}
       />
 
-      <div className="absolute bottom-3 left-4 flex items-center">
-        <span className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-[#eef5fb] text-[#0f3554]">
+      <div className="absolute bottom-3 left-3 flex items-center">
+        <span className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-[#eef5fb] text-[#0f3554]">
           <Sparkles size={15} aria-hidden="true" />
         </span>
       </div>
 
-      <div className="absolute bottom-3 right-4 flex items-center gap-2">
+      <div className="absolute bottom-3 right-3 flex items-center gap-2">
         <div className="flex items-center gap-1.5">
           <ChatAttachmentControls
             sessionId={attachmentSessionId}
             isInlineLayout={false}
             isSending={launchingText || launchingVoice || initializingSession}
             isStreaming={false}
+            iconButtonSizeClass="h-10 w-10"
             showAttachmentSummary={false}
             onSelectSketchClick={onOpenSketch}
           />
@@ -413,7 +414,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
             disabled={primaryDisabled}
             recordingState={launchingVoice ? 'connecting' : 'idle'}
             audioLevel={0}
-            size={32}
+            size={40}
             label="Speak"
             isVoiceMode={launchingVoice}
           />

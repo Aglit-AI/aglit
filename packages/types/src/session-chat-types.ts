@@ -396,6 +396,11 @@ export interface SessionMessageAttachment extends AttachmentIdentity {
   name: string;
   mimeType?: string;
   size?: number;
+  renderAs?: 'image' | 'audio' | 'video' | 'html' | 'model3d' | 'file';
+  previewUrl?: string;
+  previewPath?: string;
+  previewSessionAssetUri?: string;
+  previewRelativePath?: string;
   sessionAssetUri?: string;
   relativePath?: string;
   localUri?: string | null;
@@ -408,6 +413,9 @@ export interface RespondToUserAttachmentInput {
   name?: string;
   label?: string;
   mimeType?: string;
+  renderAs?: 'image' | 'audio' | 'video' | 'html' | 'model3d' | 'file';
+  previewUrl?: string;
+  previewPath?: string;
 }
 
 /**

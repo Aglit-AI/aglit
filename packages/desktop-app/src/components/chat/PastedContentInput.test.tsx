@@ -157,6 +157,79 @@ describe('PastedContentInput', () => {
     await cleanup();
   });
 
+  it('forwards pasted files from clipboard files and items', async () => {
+    const onPasteFiles = jest.fn(() => true);
+    const { host, cleanup } = await renderInput(
+      <PastedContentInput value="" onChange={jest.fn()} onPasteFiles={onPasteFiles} />
+    );
+
+    const editable = host.querySelector('.pasted-content-input') as HTMLDivElement;
+    const firstFile = new File(['first'], 'first.png', { type: 'image/png' });
+    const secondFile = new File(['second'], 'second.png', { type: 'image/png' });
+    const fileList = {
+      0: firstFile,
+      length: 1,
+      item: (index: number) => (index === 0 ? firstFile : null),
+    };
+    const pasteEvent = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent;
+    Object.defineProperty(pasteEvent, 'clipboardData', {
+      value: {
+        files: fileList,
+        items: [
+          { kind: 'file', getAsFile: () => firstFile },
+          { kind: 'file', getAsFile: () => secondFile },
+        ],
+        getData: () => '',
+      },
+    });
+
+    await act(async () => {
+      editable.dispatchEvent(pasteEvent);
+    });
+
+    expect(onPasteFiles).toHaveBeenCalledWith([firstFile, secondFile]);
+
+    await cleanup();
+  });
+
+  it('deduplicates the same pasted file exposed through clipboard files and items', async () => {
+    const onPasteFiles = jest.fn(() => true);
+    const { host, cleanup } = await renderInput(
+      <PastedContentInput value="" onChange={jest.fn()} onPasteFiles={onPasteFiles} />
+    );
+
+    const editable = host.querySelector('.pasted-content-input') as HTMLDivElement;
+    const fileFromFiles = new File(['image'], 'image.png', {
+      type: 'image/png',
+      lastModified: 100,
+    });
+    const fileFromItems = new File(['image'], 'image.png', {
+      type: 'image/png',
+      lastModified: 200,
+    });
+    const fileList = {
+      0: fileFromFiles,
+      length: 1,
+      item: (index: number) => (index === 0 ? fileFromFiles : null),
+    };
+    const pasteEvent = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent;
+    Object.defineProperty(pasteEvent, 'clipboardData', {
+      value: {
+        files: fileList,
+        items: [{ kind: 'file', getAsFile: () => fileFromItems }],
+        getData: () => '',
+      },
+    });
+
+    await act(async () => {
+      editable.dispatchEvent(pasteEvent);
+    });
+
+    expect(onPasteFiles).toHaveBeenCalledWith([fileFromFiles]);
+
+    await cleanup();
+  });
+
   it('preserves caret position when external value sync rewrites text', async () => {
     const onChange = jest.fn();
     const { host, render, cleanup } = await renderInput(

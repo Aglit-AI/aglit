@@ -686,7 +686,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
         )}
         {/* Messenger-style input bar */}
         <div
-          className={`chat-input-mobile-friendly flex items-end ${isInlineLayout ? 'gap-1' : 'gap-2'}`}
+          className={`chat-input-mobile-friendly flex ${hasContent ? 'items-end' : 'items-center'} ${isInlineLayout ? 'gap-1' : 'gap-2'}`}
         >
           {/* Left buttons */}
           <div className="chat-input-mobile-actions flex flex-col items-start gap-1">
@@ -710,6 +710,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
               value={followUpMessage}
               onChange={onMessageChange}
               onInputLatencySample={handleInputLatencySample}
+              onPasteFiles={handleDroppedFiles}
               onDropFiles={handleDroppedFiles}
               onKeyDown={handleKeyDown}
               placeholder={resolvedPlaceholder}

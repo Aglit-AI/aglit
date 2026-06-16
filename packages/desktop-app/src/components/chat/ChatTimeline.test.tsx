@@ -5,6 +5,7 @@ import { act } from 'react-dom/test-utils';
 import { describe, expect, it, jest } from '@jest/globals';
 
 import { ChatTimeline } from './ChatTimeline';
+import { type TextChatTimelineItem, collapseAssistantTimelineItems } from './text/TextChatTimeline';
 
 Object.defineProperty(HTMLElement.prototype, 'scrollTo', {
   configurable: true,
@@ -53,6 +54,12 @@ jest.mock('../Dialog', () => ({
 jest.mock('./AssistantReasoningTimeline', () => ({
   __esModule: true,
   default: () => <div>AssistantReasoningTimeline</div>,
+}));
+
+jest.mock('./AssistantReasoningDialog', () => ({
+  __esModule: true,
+  default: ({ isOpen }: { isOpen?: boolean }) =>
+    isOpen ? <div>AssistantReasoningTimeline</div> : null,
 }));
 
 jest.mock('./ToolDetailDialog', () => ({
@@ -328,6 +335,60 @@ describe('ChatTimeline', () => {
     await cleanup();
   });
 
+  it('keeps the collapsed assistant card anchored to the final response before the next user turn', () => {
+    const finalTimestamp = new Date('2026-02-25T16:52:29.771Z');
+    const placeholderTimestamp = new Date('2026-02-25T16:52:30.488Z');
+    const nextUserTimestamp = new Date('2026-02-25T16:52:35.000Z');
+    const timelineItems: TextChatTimelineItem[] = [
+      {
+        type: 'message',
+        timestamp: new Date('2026-02-25T16:52:15.081Z'),
+        data: {
+          role: 'user',
+          content: 'hi',
+          timestamp: new Date('2026-02-25T16:52:15.081Z'),
+        },
+      },
+      {
+        type: 'message',
+        timestamp: finalTimestamp,
+        data: {
+          role: 'assistant',
+          content: 'Final answer',
+          timestamp: finalTimestamp,
+          messageType: 'message',
+        },
+      },
+      {
+        type: 'message',
+        timestamp: placeholderTimestamp,
+        data: {
+          role: 'assistant',
+          content: 'Thinking about follow-up metadata',
+          timestamp: placeholderTimestamp,
+          messageType: 'thought',
+        },
+      },
+      {
+        type: 'message',
+        timestamp: nextUserTimestamp,
+        data: {
+          role: 'user',
+          content: 'next question',
+          timestamp: nextUserTimestamp,
+        },
+      },
+    ];
+
+    const collapsed = collapseAssistantTimelineItems(timelineItems);
+
+    expect(collapsed).toHaveLength(3);
+    expect(collapsed[1].timestamp).toBe(finalTimestamp);
+    expect(collapsed[1].data.content).toBe('Final answer');
+    expect(collapsed[1].data.timestamp).toBe(finalTimestamp);
+    expect(collapsed[2].data.content).toBe('next question');
+  });
+
   it('renders assistant updates that arrive after the user in timeline order even with skewed timestamps', async () => {
     const session = {
       id: 'session-1',
@@ -548,6 +609,52 @@ describe('ChatTimeline', () => {
 
     expect(host.textContent).toContain('Completed the sheet and attached proof.');
     expect(host.textContent).not.toContain('Waiting for the Sheets creation call to finish');
+
+    await cleanup();
+  });
+
+  it('shows the latest backend tool reason as an assistant thought in the main timeline', async () => {
+    const session = {
+      id: 'session-1',
+      agentId: 'test-agent',
+      agentName: 'Test Agent',
+      sessionPath: '',
+      startTime: new Date('2026-02-25T16:52:10.000Z'),
+      lastActivity: new Date('2026-02-25T16:53:00.000Z'),
+      title: 'Test Session',
+      messages: [
+        {
+          role: 'user',
+          content: 'Read the file',
+          timestamp: new Date('2026-02-25T16:52:15.081Z'),
+        },
+        {
+          role: 'assistant',
+          content: '',
+          timestamp: new Date('2026-02-25T16:52:16.000Z'),
+        },
+      ],
+      toolExecutions: [
+        {
+          id: 'read-1',
+          toolName: 'p1_file',
+          toolId: 'p1_file',
+          arguments: {
+            action: 'read',
+            file_path: '/tmp/example.txt',
+            x_aglit_ai_tool_reason: 'Reading example.txt',
+          },
+          timestamp: new Date('2026-02-25T16:52:17.000Z'),
+        },
+      ],
+      sessionContext: {},
+    };
+
+    const { host, cleanup } = await renderTimeline(
+      <ChatTimeline {...baseProps()} sessionProp={session as any} />
+    );
+
+    expect(host.textContent).toContain('Reading example.txt');
 
     await cleanup();
   });

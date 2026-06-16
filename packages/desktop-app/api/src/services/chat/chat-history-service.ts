@@ -3440,6 +3440,33 @@ ${toolsList}
               typeof record.url === 'string' && record.url.trim().length > 0
                 ? record.url.trim()
                 : undefined;
+            const renderAs =
+              record.renderAs === 'image' ||
+              record.renderAs === 'audio' ||
+              record.renderAs === 'video' ||
+              record.renderAs === 'html' ||
+              record.renderAs === 'model3d' ||
+              record.renderAs === 'file'
+                ? record.renderAs
+                : undefined;
+            const previewUrl =
+              typeof record.previewUrl === 'string' && record.previewUrl.trim().length > 0
+                ? record.previewUrl.trim()
+                : undefined;
+            const previewSessionAssetUri =
+              typeof record.previewSessionAssetUri === 'string' &&
+              record.previewSessionAssetUri.trim().length > 0
+                ? record.previewSessionAssetUri.trim()
+                : undefined;
+            const previewRelativePath =
+              typeof record.previewRelativePath === 'string' &&
+              record.previewRelativePath.trim().length > 0
+                ? record.previewRelativePath.trim()
+                : undefined;
+            const previewPath =
+              typeof record.previewPath === 'string' && record.previewPath.trim().length > 0
+                ? record.previewPath.trim()
+                : undefined;
             if (!sessionAssetUri && !hostFileSessionAssetUri && !relativePath && !url) {
               return;
             }
@@ -3455,6 +3482,11 @@ ${toolsList}
               name,
               mimeType,
               size,
+              ...(renderAs ? { renderAs } : {}),
+              ...(previewUrl ? { previewUrl } : {}),
+              ...(previewPath ? { previewPath } : {}),
+              ...(previewSessionAssetUri ? { previewSessionAssetUri } : {}),
+              ...(previewRelativePath ? { previewRelativePath } : {}),
               sessionAssetUri: sessionAssetUri ?? hostFileSessionAssetUri,
               relativePath,
               url,

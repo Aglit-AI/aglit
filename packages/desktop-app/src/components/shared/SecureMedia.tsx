@@ -150,7 +150,8 @@ function getRemoteMediaRouting(): RemoteMediaRouting {
 
 const isRemoteChatMode = (): boolean => Boolean(getRemoteMediaRouting().pagePrefix);
 
-const isWorkspaceMediaAuthReady = (): boolean => isRemoteAccessAuthReady();
+const isWorkspaceMediaAuthReady = (): boolean =>
+  isRemoteAccessAuthReady() || getRemoteRuntime().authReady;
 
 const getRemoteSessionAssetPrefix = (): string => {
   return getRemoteMediaRouting().pagePrefix ?? '';

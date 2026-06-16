@@ -578,10 +578,35 @@ export const resolveToolPreviewFrame = ({
   const metadataStreamId = resolveMetadataStreamId(metadata);
   const metadataIcon = resolveMetadataIcon(metadata) ?? resolveToolDefaultIcon(normalizedToolId);
   const metadataFrame = resolveFrameFromMetadata(metadata);
+  const action = toTrimmedString(args.action ?? metadata?.action)?.toLowerCase() ?? null;
+  const isTerminalTool =
+    normalizedToolId === 'p1_terminal' || normalizedToolId.startsWith('p1_terminal_');
+  const isFileTool = normalizedToolId === 'p1_file' || normalizedToolId.startsWith('p1_file_');
+  const isReadOnlySearchPreview =
+    (isTerminalTool && action === 'query') || (isFileTool && action === 'search');
+  const isFileMutationPreview =
+    isFileTool &&
+    (action === 'write' ||
+      action === 'update' ||
+      action === 'patch' ||
+      action === 'delete' ||
+      action === 'replace' ||
+      action === 'create');
+
+  if (isReadOnlySearchPreview) {
+    return {
+      stream: null,
+      frame: metadataFrame,
+      streamId: metadataStreamId ?? null,
+      streamIcon: metadataIcon,
+      metadataLabel,
+    };
+  }
 
   const hints = deriveStreamTargetHints(args, metadata ? [metadata] : undefined);
   const rawCandidates = [
     toIdentifierString(args.streamId),
+    metadataStreamId,
     typeof hints.streamId === 'string' ? hints.streamId : null,
   ];
   const candidateStreamIds = rawCandidates
@@ -633,8 +658,6 @@ export const resolveToolPreviewFrame = ({
     }
   }
 
-  const isTerminalTool =
-    normalizedToolId === 'p1_terminal' || normalizedToolId.startsWith('p1_terminal_');
   const resolvedAliasIdentity =
     parseTabIdentity(hints.tabId) ??
     parseTabIdentity((metadata as Record<string, unknown> | undefined)?.tabId) ??
@@ -662,6 +685,16 @@ export const resolveToolPreviewFrame = ({
       stream: null,
       frame: metadataFrame,
       streamId: resolvedStreamId ?? metadataStreamId ?? null,
+      streamIcon: metadataIcon,
+      metadataLabel,
+    };
+  }
+
+  if (isFileMutationPreview && resolvedStream.appId !== WELL_KNOWN_APP_IDS.FILE) {
+    return {
+      stream: null,
+      frame: metadataFrame,
+      streamId: metadataStreamId ?? null,
       streamIcon: metadataIcon,
       metadataLabel,
     };

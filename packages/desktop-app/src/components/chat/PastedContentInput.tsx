@@ -151,18 +151,21 @@ const restoreTextSelectionOffsets = (
   selection.setBaseAndExtent(anchor.node, anchor.offset, focus.node, focus.offset);
 };
 
-function getClipboardImageFiles(event: ClipboardEvent<HTMLDivElement>): File[] {
-  const files = Array.from(event.clipboardData.files || []).filter(file =>
-    file.type.toLowerCase().startsWith('image/')
-  );
-  if (files.length > 0) {
-    return files;
-  }
-
-  return Array.from(event.clipboardData.items || [])
-    .filter(item => item.kind === 'file' && item.type.toLowerCase().startsWith('image/'))
+function getClipboardFiles(event: ClipboardEvent<HTMLDivElement>): File[] {
+  const files = Array.from(event.clipboardData.files || []);
+  const itemFiles = Array.from(event.clipboardData.items || [])
+    .filter(item => item.kind === 'file')
     .map(item => item.getAsFile())
     .filter((file): file is File => file instanceof File);
+  const seen = new Set<string>();
+  return [...files, ...itemFiles].filter(file => {
+    const key = `${file.name}:${file.type}:${file.size}`;
+    if (seen.has(key)) {
+      return false;
+    }
+    seen.add(key);
+    return true;
+  });
 }
 
 export const PastedContentInput = memo(function PastedContentInput({
@@ -262,10 +265,10 @@ export const PastedContentInput = memo(function PastedContentInput({
 
   const handlePaste = useCallback(
     (event: ClipboardEvent<HTMLDivElement>) => {
-      const imageFiles = getClipboardImageFiles(event);
-      if (imageFiles.length > 0 && onPasteFiles) {
+      const pastedFiles = getClipboardFiles(event);
+      if (pastedFiles.length > 0 && onPasteFiles) {
         event.preventDefault();
-        const handled = onPasteFiles(imageFiles);
+        const handled = onPasteFiles(pastedFiles);
         if (handled !== false) {
           return;
         }
@@ -405,7 +408,13 @@ export const PastedContentInput = memo(function PastedContentInput({
           .pasted-content-input:empty::before {
             content: attr(data-placeholder);
             color: rgba(82, 82, 91, 0.68);
+            display: block;
+            line-height: inherit;
             pointer-events: none;
+          }
+          .pasted-content-input:empty {
+            display: flex;
+            align-items: center;
           }
           .pasted-content-input:focus {
             outline: none;

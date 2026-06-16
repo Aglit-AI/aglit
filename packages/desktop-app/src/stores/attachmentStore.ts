@@ -21,13 +21,25 @@ export type PendingAttachmentState = SessionMessageAttachment & {
 
 type PendingAttachmentEntry = PendingAttachmentState | PendingAttachmentState[] | null | undefined;
 
+const EMPTY_PENDING_ATTACHMENTS: PendingAttachmentState[] = [];
+const SINGLE_PENDING_ATTACHMENT_CACHE = new WeakMap<PendingAttachmentState, PendingAttachmentState[]>();
+
 export const normalizePendingAttachments = (
   attachmentEntry: PendingAttachmentEntry
 ): PendingAttachmentState[] => {
   if (!attachmentEntry) {
-    return [];
+    return EMPTY_PENDING_ATTACHMENTS;
   }
-  return Array.isArray(attachmentEntry) ? attachmentEntry : [attachmentEntry];
+  if (Array.isArray(attachmentEntry)) {
+    return attachmentEntry;
+  }
+  const cachedEntry = SINGLE_PENDING_ATTACHMENT_CACHE.get(attachmentEntry);
+  if (cachedEntry) {
+    return cachedEntry;
+  }
+  const normalizedEntry = [attachmentEntry];
+  SINGLE_PENDING_ATTACHMENT_CACHE.set(attachmentEntry, normalizedEntry);
+  return normalizedEntry;
 };
 
 /** Computed summary for displaying attachment info */

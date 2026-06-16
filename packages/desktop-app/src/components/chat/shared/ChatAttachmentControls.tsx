@@ -57,6 +57,7 @@ interface ChatAttachmentControlsProps {
   buttonVariant?: 'icon' | 'pill';
   buttonTone?: 'default' | 'light';
   buttonLabel?: string;
+  iconButtonSizeClass?: string;
   attachmentOverride?: AttachmentProps;
   allowAppCapture?: boolean;
   allowCameraCapture?: boolean;
@@ -92,6 +93,7 @@ export function ChatAttachmentControls({
   buttonVariant = 'icon',
   buttonTone = 'default',
   buttonLabel,
+  iconButtonSizeClass: iconButtonSizeClassOverride,
   attachmentOverride,
   allowAppCapture = true,
   allowCameraCapture = true,
@@ -403,17 +405,18 @@ export function ChatAttachmentControls({
     hasSketchCaptureOption;
   const isPillVariant = buttonVariant === 'pill';
   const isLightTone = buttonTone === 'light';
+  const iconButtonSizeClass = iconButtonSizeClassOverride ?? (isInlineLayout ? 'h-8 w-8' : 'h-9 w-9');
   const attachmentButtonClasses = isPillVariant
     ? `relative inline-flex h-10 items-center gap-2 rounded-full border px-3 text-sm font-medium transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
         hasAttachment || attachmentMenuOpen
-          ? 'border-sky-400/70 bg-sky-500/15 text-sky-700 shadow-[0_0_14px_rgba(56,189,248,0.18)] hover:bg-sky-500/20 dark:text-sky-100 dark:hover:text-white'
+          ? 'border-slate-400/80 bg-slate-100 text-slate-800 shadow-[0_10px_24px_rgba(15,23,42,0.10)] hover:bg-slate-200 dark:border-white/20 dark:bg-slate-800/80 dark:text-slate-100 dark:hover:bg-slate-700'
           : 'border-slate-300/80 bg-white/90 text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:bg-slate-900/80 dark:text-slate-200 dark:hover:bg-slate-800'
       }`
-    : `relative inline-flex h-8 w-8 items-center justify-center rounded-full border transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
+    : `relative inline-flex ${iconButtonSizeClass} items-center justify-center rounded-full border transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
         hasAttachment || attachmentMenuOpen
           ? isLightTone
-            ? 'border-sky-300/70 bg-sky-50 text-sky-600 shadow-[0_0_14px_rgba(56,189,248,0.18)] hover:bg-sky-100 dark:border-sky-400/40 dark:bg-sky-500/15 dark:text-sky-200 dark:hover:bg-sky-500/20'
-            : 'border-sky-400/70 bg-sky-500/20 text-sky-100 shadow-[0_0_14px_rgba(56,189,248,0.35)] hover:bg-sky-500/30 hover:text-white'
+            ? 'border-slate-300/90 bg-slate-100 text-slate-700 shadow-[0_10px_24px_rgba(15,23,42,0.10)] hover:bg-slate-200 dark:border-white/20 dark:bg-slate-800/80 dark:text-slate-100 dark:hover:bg-slate-700'
+            : 'border-slate-500/70 bg-slate-700/70 text-slate-100 shadow-[0_10px_24px_rgba(0,0,0,0.22)] hover:bg-slate-700 hover:text-white'
           : isLightTone
             ? 'border-slate-300/80 bg-white text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:bg-slate-900/80 dark:text-slate-200 dark:hover:bg-slate-800'
             : 'border-slate-600/60 bg-slate-800/60 text-slate-200 hover:bg-slate-700/80 hover:text-white'
@@ -595,7 +598,7 @@ export function ChatAttachmentControls({
             <Paperclip size={14} />
             {isPillVariant ? <span>{buttonLabel ?? t('chat.attachContent')}</span> : null}
             {hasAttachment ? (
-              <span className="absolute -right-1 -top-1 inline-flex h-2 w-2 rounded-full bg-sky-400 shadow-[0_0_10px_rgba(56,189,248,0.55)]" />
+              <span className="absolute -right-1 -top-1 inline-flex h-2 w-2 rounded-full bg-slate-400 shadow-[0_0_10px_rgba(148,163,184,0.45)]" />
             ) : null}
           </button>
 
@@ -606,7 +609,7 @@ export function ChatAttachmentControls({
                 onClick={handleUploadFileClick}
                 className="flex w-full items-center gap-3 px-4 py-2.5 text-sm text-slate-200 transition-colors hover:bg-slate-700/80 hover:text-white"
               >
-                <Upload size={16} className="text-sky-300" />
+                <Upload size={16} className="text-slate-300" />
                 {t('chat.uploadFile')}
               </button>
               {hasAppCaptureOption ? (
@@ -615,7 +618,7 @@ export function ChatAttachmentControls({
                   onClick={handleSelectAppClick}
                   className="flex w-full items-center gap-3 px-4 py-2.5 text-sm text-slate-200 transition-colors hover:bg-slate-700/80 hover:text-white"
                 >
-                  <Monitor size={16} className="text-sky-300" />
+                  <Monitor size={16} className="text-slate-300" />
                   {t('chat.captureApp')}
                 </button>
               ) : null}
@@ -625,7 +628,7 @@ export function ChatAttachmentControls({
                   onClick={handleSelectCameraClick}
                   className="flex w-full items-center gap-3 px-4 py-2.5 text-sm text-slate-200 transition-colors hover:bg-slate-700/80 hover:text-white"
                 >
-                  <Camera size={16} className="text-sky-300" />
+                  <Camera size={16} className="text-slate-300" />
                   {t('chat.captureCamera')}
                 </button>
               ) : null}
@@ -635,7 +638,7 @@ export function ChatAttachmentControls({
                   onClick={handleSelectAudioClick}
                   className="flex w-full items-center gap-3 px-4 py-2.5 text-sm text-slate-200 transition-colors hover:bg-slate-700/80 hover:text-white"
                 >
-                  <Mic size={16} className="text-sky-300" />
+                  <Mic size={16} className="text-slate-300" />
                   {t('chat.captureAudio')}
                 </button>
               ) : null}
@@ -645,7 +648,7 @@ export function ChatAttachmentControls({
                   onClick={handleSelectVideoClick}
                   className="flex w-full items-center gap-3 px-4 py-2.5 text-sm text-slate-200 transition-colors hover:bg-slate-700/80 hover:text-white"
                 >
-                  <Video size={16} className="text-sky-300" />
+                  <Video size={16} className="text-slate-300" />
                   {t('chat.captureVideo')}
                 </button>
               ) : null}
@@ -655,7 +658,7 @@ export function ChatAttachmentControls({
                   onClick={handleSelectSketchClick}
                   className="flex w-full items-center gap-3 px-4 py-2.5 text-sm text-slate-200 transition-colors hover:bg-slate-700/80 hover:text-white"
                 >
-                  <PencilLine size={16} className="text-sky-300" />
+                  <PencilLine size={16} className="text-slate-300" />
                   {t('chat.sketchPad')}
                 </button>
               ) : null}
@@ -677,29 +680,33 @@ export function ChatAttachmentControls({
 
       {showAttachmentSummary && hasAttachment && attachedInput ? (
         <div
-          className={`flex items-center gap-2 rounded-lg border border-sky-400/40 bg-sky-500/10 text-xs text-sky-100 ${isInlineLayout ? 'px-2 py-1' : 'px-3 py-2'}`}
+          className={`flex items-center gap-2 rounded-lg border border-slate-500/40 bg-slate-800/60 text-xs text-slate-100 ${isInlineLayout ? 'px-2 py-1' : 'px-3 py-2'}`}
         >
-          {attachedInput.icon ? (
+          {attachedInput.icon && attachedInput.showPreviewIcon ? (
             <img
               src={attachedInput.icon}
               alt=""
-              className={`h-6 w-6 flex-shrink-0 rounded-lg border border-sky-400/40 ${
-                attachedInput.showPreviewIcon ? 'object-cover' : 'object-contain'
-              }`}
+              className="h-12 w-16 flex-shrink-0 rounded-md border border-slate-500/40 bg-slate-950 object-cover"
+            />
+          ) : attachedInput.icon ? (
+            <img
+              src={attachedInput.icon}
+              alt=""
+              className="h-6 w-6 flex-shrink-0 rounded-lg border border-slate-500/40 object-contain"
             />
           ) : (
-            <Paperclip size={14} className="flex-shrink-0 text-sky-200" />
+            <Paperclip size={14} className="flex-shrink-0 text-slate-300" />
           )}
           <div className="flex-1 min-w-0">
             <span className="block truncate">{attachedInput.name}</span>
             {attachedInput.subtitle ? (
-              <span className="block truncate text-[11px] text-sky-200/70">
+              <span className="block truncate text-[11px] text-slate-300/70">
                 {attachedInput.subtitle}
               </span>
             ) : null}
           </div>
           {attachedInput.sizeLabel ? (
-            <span className="text-[11px] text-sky-200/80">{attachedInput.sizeLabel}</span>
+            <span className="text-[11px] text-slate-300/80">{attachedInput.sizeLabel}</span>
           ) : null}
           {resolvedAttachment.onAttachmentRemove ? (
             <button
@@ -708,7 +715,7 @@ export function ChatAttachmentControls({
                 trackAttachmentEvent('chat_attachment_removed');
               }}
               type="button"
-              className="rounded-full p-1 text-sky-200/80 transition-colors hover:bg-sky-500/20 hover:text-white"
+              className="rounded-full p-1 text-slate-300/80 transition-colors hover:bg-slate-700/80 hover:text-white"
               aria-label={t('chat.removeAttachment')}
               title={t('chat.removeAttachment')}
             >

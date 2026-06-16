@@ -159,6 +159,9 @@ export interface EmailRelayAttachment {
   name: string;
   mimeType?: string;
   size?: number;
+  renderAs?: 'image' | 'audio' | 'video' | 'html' | 'model3d' | 'file';
+  previewUrl?: string;
+  previewLocalPath?: string;
   localPath?: string;
   url?: string;
 }
@@ -1310,6 +1313,27 @@ function guessMimeType(
       return 'image/webp';
     case '.svg':
       return 'image/svg+xml';
+    case '.html':
+    case '.htm':
+      return 'text/html';
+    case '.mp3':
+      return 'audio/mpeg';
+    case '.wav':
+      return 'audio/wav';
+    case '.webm':
+      return 'video/webm';
+    case '.mp4':
+      return 'video/mp4';
+    case '.mov':
+      return 'video/quicktime';
+    case '.glb':
+      return 'model/gltf-binary';
+    case '.gltf':
+      return 'model/gltf+json';
+    case '.stl':
+      return 'model/stl';
+    case '.fbx':
+      return 'model/vnd.autodesk.fbx';
     case '.zip':
       return 'application/zip';
     default:
@@ -1349,11 +1373,55 @@ function extensionForMimeType(mimeType?: string): string {
       return '.webp';
     case 'image/svg+xml':
       return '.svg';
+    case 'text/html':
+      return '.html';
+    case 'audio/mpeg':
+      return '.mp3';
+    case 'audio/wav':
+      return '.wav';
+    case 'video/mp4':
+      return '.mp4';
+    case 'video/webm':
+      return '.webm';
+    case 'video/quicktime':
+      return '.mov';
+    case 'model/gltf-binary':
+      return '.glb';
+    case 'model/gltf+json':
+      return '.gltf';
+    case 'model/stl':
+      return '.stl';
+    case 'model/vnd.autodesk.fbx':
+      return '.fbx';
     case 'application/zip':
       return '.zip';
     default:
       return '';
   }
+}
+
+function inferAttachmentRenderKind(
+  attachment: Pick<EmailRelayAttachment, 'name' | 'mimeType' | 'renderAs' | 'url' | 'localPath'>
+): NonNullable<EmailRelayAttachment['renderAs']> {
+  if (attachment.renderAs) {
+    return attachment.renderAs;
+  }
+  const mimeType = (attachment.mimeType ?? '').toLowerCase();
+  if (mimeType.startsWith('image/')) return 'image';
+  if (mimeType.startsWith('audio/')) return 'audio';
+  if (mimeType.startsWith('video/')) return 'video';
+  if (mimeType.includes('html')) return 'html';
+  if (mimeType.includes('gltf') || mimeType.includes('stl') || mimeType.includes('fbx')) {
+    return 'model3d';
+  }
+  const source =
+    `${attachment.name} ${attachment.url ?? ''} ${attachment.localPath ?? ''}`.toLowerCase();
+  if (/\.(?:png|jpe?g|gif|webp|svg)(?:[?#]|$)/.test(source)) return 'image';
+  if (/\.(?:mp3|wav|m4a|aac|ogg|flac)(?:[?#]|$)/.test(source)) return 'audio';
+  if (/\.(?:mp4|webm|mov|m4v|avi|mkv)(?:[?#]|$)/.test(source)) return 'video';
+  if (/\.(?:html?|xhtml)(?:[?#]|$)/.test(source)) return 'html';
+  if (/\.(?:glb|gltf|stl|fbx)(?:[?#]|$)/.test(source)) return 'model3d';
+  return 'file';
 }
 
 function filenameFromAttachmentSource(source?: string): string {
@@ -1441,6 +1509,9 @@ function normalizeEmailRelayAttachments(
         typeof attachment.size === 'number' && Number.isFinite(attachment.size)
           ? attachment.size
           : undefined,
+      ...(attachment.renderAs ? { renderAs: attachment.renderAs } : {}),
+      ...(attachment.previewUrl ? { previewUrl: attachment.previewUrl } : {}),
+      ...(attachment.previewLocalPath ? { previewLocalPath: attachment.previewLocalPath } : {}),
       ...(url ? { url } : {}),
       ...(localPath ? { localPath } : {}),
     });
@@ -1475,18 +1546,38 @@ function appendOutboundEmailSections(
 ): string {
   const trimmedMarkdown = markdown.trim();
   const normalizedAttachments = normalizeEmailRelayAttachments(options?.attachments);
-  const linkAttachments = normalizedAttachments.filter(
-    attachment => typeof attachment.url === 'string'
-  );
   const sections = [trimmedMarkdown];
 
-  if (linkAttachments.length > 0) {
-    sections.push(
-      [
-        '## Shared assets',
-        ...linkAttachments.map(attachment => `- [${attachment.name}](${attachment.url})`),
-      ].join('\n')
-    );
+  const assetLines = normalizedAttachments
+    .map(attachment => {
+      const renderKind = inferAttachmentRenderKind(attachment);
+      const action =
+        renderKind === 'audio'
+          ? 'Play'
+          : renderKind === 'video'
+            ? 'Play'
+            : renderKind === 'model3d'
+              ? 'View'
+              : renderKind === 'html'
+                ? 'Open'
+                : renderKind === 'image'
+                  ? 'View'
+                  : 'Open';
+      const kindLabel =
+        renderKind === 'model3d' ? '3D model' : renderKind === 'html' ? 'HTML page' : renderKind;
+      const previewLine =
+        attachment.previewUrl && /^https?:\/\//i.test(attachment.previewUrl)
+          ? `\n  ![${attachment.name} preview](${attachment.previewUrl})`
+          : '';
+      if (typeof attachment.url === 'string') {
+        return `- **${kindLabel}:** [${action} ${attachment.name}](${attachment.url})${previewLine}`;
+      }
+      return `- **${kindLabel}:** ${attachment.name} is attached.${previewLine}`;
+    })
+    .filter(Boolean);
+
+  if (assetLines.length > 0) {
+    sections.push(['## Assets', ...assetLines].join('\n'));
   }
 
   return appendInlineEmailAssetSection(sections.filter(Boolean).join('\n\n').trim(), inlineAssets);
