@@ -18,7 +18,7 @@ const {
 } = require('./utils/provider-runtime-deps');
 
 function lowerDeployProcessPriority() {
-  if (process.env.AGLIT_DEPLOY_KEEP_PRIORITY === '1') {
+  if (process.env.AGLIT_DEPLOY_LOWER_PRIORITY !== '1') {
     return;
   }
   try {
@@ -35,7 +35,7 @@ function lowerDeployProcessPriority() {
 lowerDeployProcessPriority();
 
 function shouldLowerDeployCommandPriority() {
-  return process.env.AGLIT_DEPLOY_KEEP_PRIORITY !== '1' && process.platform !== 'win32';
+  return process.env.AGLIT_DEPLOY_LOWER_PRIORITY === '1' && process.platform !== 'win32';
 }
 
 function shellQuote(value) {
@@ -50,7 +50,7 @@ function lowerPriorityCommand(command) {
 }
 
 function deployCommandEnv(env = process.env) {
-  if (process.env.AGLIT_DEPLOY_KEEP_PRIORITY === '1') {
+  if (process.env.AGLIT_DEPLOY_LOWER_PRIORITY !== '1') {
     return env;
   }
   return {

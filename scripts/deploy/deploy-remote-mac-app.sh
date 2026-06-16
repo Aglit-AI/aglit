@@ -66,6 +66,8 @@ TAILSCALE_HOST=""
 HOST_LOCAL_MODE=0
 GUEST_SIGN_TIMEOUT_SECONDS=900
 REMOTE_LOCK_TTL_SECONDS="${AGLIT_MANAGED_MAC_DEPLOY_LOCK_TTL_SECONDS:-1200}"
+GUEST_LOCK_TTL_SECONDS="${AGLIT_MANAGED_MAC_GUEST_DEPLOY_LOCK_TTL_SECONDS:-1800}"
+PROMOTE_TIMEOUT_SECONDS="${AGLIT_MANAGED_MAC_PROMOTE_TIMEOUT_SECONDS:-150}"
 DELTA_JS_ONLY=0
 DELTA_UNPACKED_RUNTIME_ONLY=0
 ALLOW_UNSUPERVISED_CUTOVER=0
@@ -321,31 +323,12 @@ if [[ -n "$local_tailscale_dns" && "$host_endpoint" == "$local_tailscale_dns" ]]
   host_payload_root="$(cd "$(dirname "$SOURCE_APP")" && pwd)"
   host_payload_app="$SOURCE_APP"
 fi
-
-# Prevent app downtime during rollouts, especially when the deploy runs from inside a live
-# guest VM. A full bundle rsync originating from the guest can saturate CPU/IO and starve
-# renderer capture/webrtc. Default to a conservative --bwlimit + nice for that path.
-# Override with AGLIT_MANAGED_MAC_HOST_RSYNC_BWLIMIT_KBPS=0 (or higher value) if needed.
-DEFAULT_RSYNC_BWLIMIT_KBPS=4096  # ~4MB/s conservative default for dev/unsupervised rollouts
-if [[ -z "${AGLIT_MANAGED_MAC_HOST_RSYNC_BWLIMIT_KBPS:-}" ]]; then
-  if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
-    # Extra conservative when the deploy is running *inside* the live guest (common for Tart dev boxes).
-    # This is the case that caused the recent "app down time" — the guest-originated rsync starves
-    # the renderer/capture/webrtc for remote-desktop viewers. Run the deploy command from the
-    # physical host instead when possible.
-    DEFAULT_RSYNC_BWLIMIT_KBPS=2048
-    echo "WARNING: full bundle copy from *inside live guest* (HOST_LOCAL_MODE). This can cause temporary unresponsiveness for remote webrtc/desktop streams. Using low bwlimit."
-  fi
-  if [[ "$HOST_LOCAL_MODE" == "1" ]] || [[ "${ALLOW_UNSUPERVISED_CUTOVER:-0}" == "1" ]]; then
-    AGLIT_MANAGED_MAC_HOST_RSYNC_BWLIMIT_KBPS="$DEFAULT_RSYNC_BWLIMIT_KBPS"
-    echo "Defaulting full-bundle rsync --bwlimit to ${DEFAULT_RSYNC_BWLIMIT_KBPS} kB/s + nice to protect live guest streams during inside-guest or unsupervised managed rollout."
-  fi
+RUNNING_INSIDE_TART_GUEST=0
+if pgrep -f '[t]art-guest-agent' >/dev/null 2>&1; then
+  RUNNING_INSIDE_TART_GUEST=1
 fi
 
 RSYNC_BASE_CMD=(rsync)
-if command -v nice >/dev/null 2>&1; then
-  RSYNC_BASE_CMD=(nice -n 10 rsync)
-fi
 
 echo "Deploy host: $TAILSCALE_HOST"
 echo "Host identifier: ${HOST_ID:-$HOST_IDENTIFIER}"
@@ -735,7 +718,7 @@ fi
 echo "Deploying from host into managed guest VMs..."
 host_fanout_python="$host_payload_app/Contents/Resources/python-standalone/python/bin/python3.11"
 remote_env_cmd="$(
-  printf 'env PATH=%q PYTHONDONTWRITEBYTECODE=%q HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_HOST_IDENTIFIER=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_GUEST_TARGETS_B64=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_ALLOW_UNSUPERVISED_CUTOVER=%q HOST_FANOUT_FORCE_LEGACY_CUTOVER=%q HOST_FANOUT_CAPTURE_DISPLAY=%q AGLIT_CLOUDFLARE_TURN_KEY_ID=%q AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q %q -' \
+  printf 'env PATH=%q PYTHONDONTWRITEBYTECODE=%q HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_HOST_IDENTIFIER=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_GUEST_TARGETS_B64=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_ALLOW_UNSUPERVISED_CUTOVER=%q HOST_FANOUT_FORCE_LEGACY_CUTOVER=%q HOST_FANOUT_CAPTURE_DISPLAY=%q HOST_FANOUT_GUEST_LOCK_TTL_SECONDS=%q HOST_FANOUT_PROMOTE_TIMEOUT_SECONDS=%q AGLIT_CLOUDFLARE_TURN_KEY_ID=%q AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q %q -' \
     '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin' \
     '1' \
     "$DEPLOY_ROOT" \
@@ -753,6 +736,8 @@ remote_env_cmd="$(
     "$ALLOW_UNSUPERVISED_CUTOVER" \
     "${AGLIT_MANAGED_MAC_FORCE_LEGACY_CUTOVER:-0}" \
     "$CAPTURE_DISPLAY" \
+    "$GUEST_LOCK_TTL_SECONDS" \
+    "$PROMOTE_TIMEOUT_SECONDS" \
     "${AGLIT_CLOUDFLARE_TURN_KEY_ID:-}" \
     "${AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN:-}" \
     "${AGLIT_CLOUDFLARE_TURN_TTL_SECONDS:-}" \
@@ -776,6 +761,8 @@ if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
     HOST_FANOUT_ALLOW_UNSUPERVISED_CUTOVER="$ALLOW_UNSUPERVISED_CUTOVER" \
     HOST_FANOUT_FORCE_LEGACY_CUTOVER="${AGLIT_MANAGED_MAC_FORCE_LEGACY_CUTOVER:-0}" \
     HOST_FANOUT_CAPTURE_DISPLAY="$CAPTURE_DISPLAY" \
+    HOST_FANOUT_GUEST_LOCK_TTL_SECONDS="$GUEST_LOCK_TTL_SECONDS" \
+    HOST_FANOUT_PROMOTE_TIMEOUT_SECONDS="$PROMOTE_TIMEOUT_SECONDS" \
     AGLIT_CLOUDFLARE_TURN_KEY_ID="${AGLIT_CLOUDFLARE_TURN_KEY_ID:-}" \
     AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN="${AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN:-}" \
     AGLIT_CLOUDFLARE_TURN_TTL_SECONDS="${AGLIT_CLOUDFLARE_TURN_TTL_SECONDS:-}" \
@@ -826,6 +813,9 @@ http_unpack_archive_path = os.path.join(http_payload_dir, http_unpack_archive_na
 http_frameworks_archive_name = 'frameworks-libvips.tar'
 http_frameworks_archive_path = os.path.join(http_payload_dir, http_frameworks_archive_name)
 http_gateway_candidates = ['192.168.64.1', '192.168.64.2']
+GUEST_SIGN_TIMEOUT_SECONDS = 900
+GUEST_DEPLOY_LOCK_TTL_SECONDS = int(os.environ.get('HOST_FANOUT_GUEST_LOCK_TTL_SECONDS', '1800') or '1800')
+PROMOTE_TIMEOUT_SECONDS = int(os.environ.get('HOST_FANOUT_PROMOTE_TIMEOUT_SECONDS', '150') or '150')
 
 smoke_script = r'''
 import json
@@ -1212,7 +1202,7 @@ def find_tart_binary():
 
 tart = find_tart_binary()
 
-TART_LOCKED_SUBCOMMANDS = {'exec', 'get', 'set', 'stop'}
+TART_LOCKED_SUBCOMMANDS = {'exec', 'get', 'run', 'set', 'stop'}
 
 def tart_lock_path(vm_name):
     safe_name = re.sub(r'[^A-Za-z0-9._-]+', '-', vm_name)
@@ -1439,12 +1429,13 @@ def ensure_vm_running(vm_name):
     info = tart_get(vm_name)
     if info.get('Running') is True:
         try:
-            tart_shell(vm_name, 'true', timeout=15)
+            tart_shell(vm_name, 'true', timeout=5)
             return
         except Exception as exc:
             raise RuntimeError(
                 f'Tart VM "{vm_name}" is running but the guest agent is unreachable; '
-                f'refusing to restart VM during deploy: {exc}'
+                f'refusing to restart or repair a running VM during deploy. '
+                f'Recover the guest agent out-of-band, then rerun deploy: {exc}'
             ) from exc
     raise RuntimeError(f'Tart VM "{vm_name}" is not running; refusing to start VM during deploy.')
 
@@ -1513,6 +1504,78 @@ def tart_python(vm_name, argv, script_bytes, *, timeout=None):
     return run(
         [tart, 'exec', vm_name, 'python3', '-c', runner, encoded_script, *argv],
         timeout=timeout,
+    )
+
+def guest_deploy_lock_dir(slug):
+    return os.path.join(deploy_root, f'.guest-deploy-lock-{slug}')
+
+def acquire_guest_deploy_lock(vm_name, slug, device_name):
+    lock_dir = guest_deploy_lock_dir(slug)
+    result = tart_shell(
+        vm_name,
+        f'''
+set -e
+lock_dir={q(lock_dir)}
+now="$(date +%s)"
+if mkdir "$lock_dir" 2>/dev/null; then
+  printf '%s\\n' "$now" > "$lock_dir/created_at"
+  printf '%s\\n' {q(deploy_id)} > "$lock_dir/deploy_id"
+  exit 0
+fi
+created="$(cat "$lock_dir/created_at" 2>/dev/null || stat -f %m "$lock_dir" 2>/dev/null || echo 0)"
+case "$created" in
+  ''|*[!0-9]*) created=0 ;;
+esac
+age=$((now - created))
+owner="$(cat "$lock_dir/deploy_id" 2>/dev/null || true)"
+if [ "$age" -gt {int(GUEST_DEPLOY_LOCK_TTL_SECONDS)} ]; then
+  rm -rf "$lock_dir"
+  mkdir "$lock_dir"
+  printf '%s\\n' "$now" > "$lock_dir/created_at"
+  printf '%s\\n' {q(deploy_id)} > "$lock_dir/deploy_id"
+  echo "reclaimed stale guest deploy lock for {device_name} (previous deploy $owner, age ${{age}}s)" >&2
+  exit 0
+fi
+echo "another managed deploy is already mutating this guest ({device_name}; owner ${{owner:-unknown}}; age ${{age}}s; ttl {int(GUEST_DEPLOY_LOCK_TTL_SECONDS)}s)" >&2
+exit 75
+''',
+        timeout=20,
+        check=False,
+    )
+    if result.returncode != 0:
+        stderr_text = result.stderr.decode(errors='replace').strip()
+        stdout_text = result.stdout.decode(errors='replace').strip()
+        raise RuntimeError(stderr_text or stdout_text or f'guest deploy lock failed with exit {result.returncode}')
+    print(f'acquired guest deploy lock for {device_name} [{vm_name}]')
+
+def release_guest_deploy_lock(vm_name, slug):
+    lock_dir = guest_deploy_lock_dir(slug)
+    tart_shell(
+        vm_name,
+        f'''
+lock_dir={q(lock_dir)}
+if [ ! -f "$lock_dir/deploy_id" ] || [ "$(cat "$lock_dir/deploy_id" 2>/dev/null || true)" = {q(deploy_id)} ]; then
+  rm -rf "$lock_dir"
+fi
+''',
+        timeout=10,
+        check=False,
+    )
+
+def verify_staged_app_bundle(vm_name, stage_app):
+    tart_shell(
+        vm_name,
+        f'''
+set -e
+stage_app={q(stage_app)}
+test -d "$stage_app"
+test -x "$stage_app/Contents/MacOS/Aglit AI"
+test -d "$stage_app/Contents/Resources"
+test -e "$stage_app/Contents/Frameworks/Electron Framework.framework/Electron Framework"
+test -d "$stage_app/Contents/Frameworks/Aglit AI Helper.app"
+test -x "$stage_app/Contents/Frameworks/Aglit AI Helper.app/Contents/MacOS/Aglit AI Helper"
+''',
+        timeout=30,
     )
 
 def prune_guest_deploy_cache(vm_name, current_stage_dir):
@@ -2026,7 +2089,7 @@ if not success and last_err:
 # success if we broke without raising
 '''.encode('utf-8')
     payload = json.dumps({'appPath': app_path, 'generationId': generation_id})
-    promote_timeout = 660
+    promote_timeout = max(30, int(PROMOTE_TIMEOUT_SECONDS))
     result = tart_python(vm_name, [str(remote_port), payload, str(promote_timeout)], script, timeout=promote_timeout + 90)
     return json.loads(result.stdout.decode('utf-8'))
 
@@ -2768,11 +2831,14 @@ try:
         supervised_promote_attempted = False
         supervised_canonical_replaced = False
         legacy_cutover_started = False
+        guest_lock_acquired = False
         started_at = time.time()
         print(f'==> Deploying to guest {device_name} [{vm_name}] ({device_id})')
         ensure_vm_running(vm_name)
         ensure_guest_display_capture_ready(vm_name)
         try:
+            acquire_guest_deploy_lock(vm_name, slug, device_name)
+            guest_lock_acquired = True
             seed_remote_access_device(vm_name, device_id, device_name, require_two_factor)
             seed_guest_device_identity(vm_name, guest)
             seed_guest_managed_accounts(vm_name, guest)
@@ -2845,6 +2911,7 @@ mkdir -p {q(stage_dir)}
                         f'codesign --force --deep --sign {q(sign_identity)} {q(stage_app)} && codesign --verify --deep --strict {q(stage_app)}',
                         timeout=GUEST_SIGN_TIMEOUT_SECONDS,
                     )
+                verify_staged_app_bundle(vm_name, stage_app)
 
                 if supervisor_available(vm_name, supervisor_port) and not force_legacy_cutover:
                     generation_id = re.sub(r'[^A-Za-z0-9._-]+', '-', f'{deploy_id}-{slug}')
@@ -2966,6 +3033,9 @@ rmdir {q(stage_dir)} || true
                     )
             elapsed_ms = int((time.time() - started_at) * 1000)
             print(f'guest deploy succeeded in {elapsed_ms / 1000:.1f}s')
+            if guest_lock_acquired:
+                release_guest_deploy_lock(vm_name, slug)
+                guest_lock_acquired = False
             results.append({
                 'deviceId': device_id,
                 'deviceName': device_name,
@@ -3038,6 +3108,9 @@ rmdir {q(stage_dir)} || true
                             tart_shell(vm_name, f'rm -rf {q(stage_dir)}', timeout=20)
                         except Exception:
                             pass
+                    if guest_lock_acquired:
+                        release_guest_deploy_lock(vm_name, slug)
+                        guest_lock_acquired = False
                     raise SystemExit(
                         f'guest deploy failed for {device_name} [{vm_name}] ({device_id}): {exc}'
                     ) from exc
@@ -3048,8 +3121,12 @@ rmdir {q(stage_dir)} || true
                     tart_shell(vm_name, f'rm -rf {q(stage_dir)}', timeout=20)
                 except Exception:
                     pass
-            # If we reach here via the success-in-stdout path, continue (the new gen is active).
-            pass
+            if guest_lock_acquired:
+                release_guest_deploy_lock(vm_name, slug)
+                guest_lock_acquired = False
+            raise SystemExit(
+                f'guest deploy failed for {device_name} [{vm_name}] ({device_id}): {exc}'
+            ) from exc
 finally:
     try:
         http_server.terminate()
@@ -3108,6 +3185,8 @@ http_frameworks_archive_name = 'frameworks-libvips.tar'
 http_frameworks_archive_path = os.path.join(http_payload_dir, http_frameworks_archive_name)
 http_gateway_candidates = ['192.168.64.1', '192.168.64.2']
 GUEST_SIGN_TIMEOUT_SECONDS = 900
+GUEST_DEPLOY_LOCK_TTL_SECONDS = int(os.environ.get('HOST_FANOUT_GUEST_LOCK_TTL_SECONDS', '1800') or '1800')
+PROMOTE_TIMEOUT_SECONDS = int(os.environ.get('HOST_FANOUT_PROMOTE_TIMEOUT_SECONDS', '150') or '150')
 
 def sync_vm_guest_time(vm_name):
     host_epoch = int(time.time())
@@ -3509,7 +3588,7 @@ def find_tart_binary():
 
 tart = find_tart_binary()
 
-TART_LOCKED_SUBCOMMANDS = {'exec', 'get', 'set', 'stop'}
+TART_LOCKED_SUBCOMMANDS = {'exec', 'get', 'run', 'set', 'stop'}
 
 def tart_lock_path(vm_name):
     safe_name = re.sub(r'[^A-Za-z0-9._-]+', '-', vm_name)
@@ -3721,12 +3800,13 @@ def ensure_vm_running(vm_name):
     info = tart_get(vm_name)
     if info.get('Running') is True:
         try:
-            tart_shell(vm_name, 'true', timeout=15)
+            tart_shell(vm_name, 'true', timeout=5)
             return
         except Exception as exc:
             raise RuntimeError(
                 f'Tart VM "{vm_name}" is running but the guest agent is unreachable; '
-                f'refusing to restart VM during deploy: {exc}'
+                f'refusing to restart or repair a running VM during deploy. '
+                f'Recover the guest agent out-of-band, then rerun deploy: {exc}'
             ) from exc
     raise RuntimeError(f'Tart VM "{vm_name}" is not running; refusing to start VM during deploy.')
 
@@ -3795,6 +3875,78 @@ def tart_python(vm_name, argv, script_bytes, *, timeout=None):
     return run(
         [tart, 'exec', vm_name, 'python3', '-c', runner, encoded_script, *argv],
         timeout=timeout,
+    )
+
+def guest_deploy_lock_dir(slug):
+    return os.path.join(deploy_root, f'.guest-deploy-lock-{slug}')
+
+def acquire_guest_deploy_lock(vm_name, slug, device_name):
+    lock_dir = guest_deploy_lock_dir(slug)
+    result = tart_shell(
+        vm_name,
+        f'''
+set -e
+lock_dir={q(lock_dir)}
+now="$(date +%s)"
+if mkdir "$lock_dir" 2>/dev/null; then
+  printf '%s\\n' "$now" > "$lock_dir/created_at"
+  printf '%s\\n' {q(deploy_id)} > "$lock_dir/deploy_id"
+  exit 0
+fi
+created="$(cat "$lock_dir/created_at" 2>/dev/null || stat -f %m "$lock_dir" 2>/dev/null || echo 0)"
+case "$created" in
+  ''|*[!0-9]*) created=0 ;;
+esac
+age=$((now - created))
+owner="$(cat "$lock_dir/deploy_id" 2>/dev/null || true)"
+if [ "$age" -gt {int(GUEST_DEPLOY_LOCK_TTL_SECONDS)} ]; then
+  rm -rf "$lock_dir"
+  mkdir "$lock_dir"
+  printf '%s\\n' "$now" > "$lock_dir/created_at"
+  printf '%s\\n' {q(deploy_id)} > "$lock_dir/deploy_id"
+  echo "reclaimed stale guest deploy lock for {device_name} (previous deploy $owner, age ${{age}}s)" >&2
+  exit 0
+fi
+echo "another managed deploy is already mutating this guest ({device_name}; owner ${{owner:-unknown}}; age ${{age}}s; ttl {int(GUEST_DEPLOY_LOCK_TTL_SECONDS)}s)" >&2
+exit 75
+''',
+        timeout=20,
+        check=False,
+    )
+    if result.returncode != 0:
+        stderr_text = result.stderr.decode(errors='replace').strip()
+        stdout_text = result.stdout.decode(errors='replace').strip()
+        raise RuntimeError(stderr_text or stdout_text or f'guest deploy lock failed with exit {result.returncode}')
+    print(f'acquired guest deploy lock for {device_name} [{vm_name}]')
+
+def release_guest_deploy_lock(vm_name, slug):
+    lock_dir = guest_deploy_lock_dir(slug)
+    tart_shell(
+        vm_name,
+        f'''
+lock_dir={q(lock_dir)}
+if [ ! -f "$lock_dir/deploy_id" ] || [ "$(cat "$lock_dir/deploy_id" 2>/dev/null || true)" = {q(deploy_id)} ]; then
+  rm -rf "$lock_dir"
+fi
+''',
+        timeout=10,
+        check=False,
+    )
+
+def verify_staged_app_bundle(vm_name, stage_app):
+    tart_shell(
+        vm_name,
+        f'''
+set -e
+stage_app={q(stage_app)}
+test -d "$stage_app"
+test -x "$stage_app/Contents/MacOS/Aglit AI"
+test -d "$stage_app/Contents/Resources"
+test -e "$stage_app/Contents/Frameworks/Electron Framework.framework/Electron Framework"
+test -d "$stage_app/Contents/Frameworks/Aglit AI Helper.app"
+test -x "$stage_app/Contents/Frameworks/Aglit AI Helper.app/Contents/MacOS/Aglit AI Helper"
+''',
+        timeout=30,
     )
 
 def prune_guest_deploy_cache(vm_name, current_stage_dir):
@@ -4308,7 +4460,7 @@ if not success and last_err:
 # success if we broke without raising
 '''.encode('utf-8')
     payload = json.dumps({'appPath': app_path, 'generationId': generation_id})
-    promote_timeout = 660
+    promote_timeout = max(30, int(PROMOTE_TIMEOUT_SECONDS))
     result = tart_python(vm_name, [str(remote_port), payload, str(promote_timeout)], script, timeout=promote_timeout + 90)
     return json.loads(result.stdout.decode('utf-8'))
 
@@ -5036,11 +5188,14 @@ try:
         supervised_promote_attempted = False
         supervised_canonical_replaced = False
         legacy_cutover_started = False
+        guest_lock_acquired = False
         started_at = time.time()
         print(f'==> Deploying to guest {device_name} [{vm_name}] ({device_id})')
         ensure_vm_running(vm_name)
         ensure_guest_display_capture_ready(vm_name)
         try:
+            acquire_guest_deploy_lock(vm_name, slug, device_name)
+            guest_lock_acquired = True
             seed_remote_access_device(vm_name, device_id, device_name, require_two_factor)
             seed_guest_device_identity(vm_name, guest)
             seed_guest_managed_accounts(vm_name, guest)
@@ -5113,6 +5268,7 @@ mkdir -p {q(stage_dir)}
                         f'codesign --force --deep --sign {q(sign_identity)} {q(stage_app)} && codesign --verify --deep --strict {q(stage_app)}',
                         timeout=GUEST_SIGN_TIMEOUT_SECONDS,
                     )
+                verify_staged_app_bundle(vm_name, stage_app)
 
                 if supervisor_available(vm_name, supervisor_port) and not force_legacy_cutover:
                     generation_id = re.sub(r'[^A-Za-z0-9._-]+', '-', f'{deploy_id}-{slug}')
@@ -5231,6 +5387,9 @@ rmdir {q(stage_dir)} || true
                     )
             elapsed_ms = int((time.time() - started_at) * 1000)
             print(f'guest deploy succeeded in {elapsed_ms / 1000:.1f}s')
+            if guest_lock_acquired:
+                release_guest_deploy_lock(vm_name, slug)
+                guest_lock_acquired = False
             results.append({
                 'deviceId': device_id,
                 'deviceName': device_name,
@@ -5303,6 +5462,9 @@ rmdir {q(stage_dir)} || true
                             tart_shell(vm_name, f'rm -rf {q(stage_dir)}', timeout=20)
                         except Exception:
                             pass
+                    if guest_lock_acquired:
+                        release_guest_deploy_lock(vm_name, slug)
+                        guest_lock_acquired = False
                     raise SystemExit(
                         f'guest deploy failed for {device_name} [{vm_name}] ({device_id}): {exc}'
                     ) from exc
@@ -5313,8 +5475,12 @@ rmdir {q(stage_dir)} || true
                     tart_shell(vm_name, f'rm -rf {q(stage_dir)}', timeout=20)
                 except Exception:
                     pass
-            # If we reach here via the success-in-stdout path, continue (the new gen is active).
-            pass
+            if guest_lock_acquired:
+                release_guest_deploy_lock(vm_name, slug)
+                guest_lock_acquired = False
+            raise SystemExit(
+                f'guest deploy failed for {device_name} [{vm_name}] ({device_id}): {exc}'
+            ) from exc
 finally:
     try:
         http_server.terminate()

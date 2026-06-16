@@ -43,6 +43,14 @@ import { setupScreenOverlayHandlers } from './screen-overlay';
 import { setupInteractiveLearningHandlers } from './interactive-learning-window';
 import { setupProactiveLearningHandlers } from './proactive-learning-window';
 import { RemoteDesktopWebRtcService } from '../api/src/services/core/desktop/remote-desktop-webrtc-service';
+import {
+  ORPHAN_PROCESS_PATTERNS,
+  isBridgeResourceProcessCommand,
+  isProviderProcessCommand,
+  isPreservedRestartResourceProcessCommand,
+  selectStaleBridgeResourcePids,
+  normalizeProcessCommand,
+} from './restart-resource-preservation';
 export const logger = log;
 const execAsync = promisify(exec);
 const WINDOWS_STARTUP_PROCESS_COMMAND_TIMEOUT_MS = 2500;
@@ -561,72 +569,20 @@ const cleanupArchivedLogs = (
   }
 };
 
-const PROVIDER_PROCESS_PATTERNS = [
-  '@anthropic-ai/claude-code/cli.js',
-  '@anthropic-ai/claude-code/bin/claude',
-  'node_modules/.bin/claude',
-  'node_modules/.bin/codex',
-  '@openai/codex/bin/codex.js',
-  'node_modules/.bin/gemini',
-  '@google/gemini-cli/dist/index.js',
-  '@google/gemini-cli/bundle/gemini.js',
-  'node_modules/.bin/qwen',
-  '@qwen-code/qwen-code/cli.js',
-  '@qwen-code/qwen-code/bin/qwen',
-  'node_modules/.bin/copilot',
-  '@github/copilot/npm-loader.js',
-  '@github/copilot/bin/copilot',
-];
-const ORPHAN_PROCESS_PATTERNS = [
-  'mcp-stdio-server',
-  'standalone/mcp-stdio-server.js',
-  ...PROVIDER_PROCESS_PATTERNS,
-  'screen-capture-helper',
-  'chrome-native-host.js',
-];
 const ORPHAN_PROCESS_LIST_MAX_BUFFER_BYTES = 16 * 1024 * 1024;
 const ORPHAN_PROCESS_LIST_COMMAND =
   '/bin/ps -ax -o pid=,ppid=,stat=,command= | /usr/bin/cut -c 1-240';
-
-const normalizeProcessCommand = (command: string): string =>
-  (command || '').toLowerCase().replace(/\\/g, '/');
-
-const parseEarlyBoolEnv = (value: string | undefined, defaultValue = false): boolean => {
-  if (typeof value !== 'string') {
-    return defaultValue;
-  }
-  const normalized = value.trim().toLowerCase();
-  if (!normalized) {
-    return defaultValue;
-  }
-  if (['1', 'true', 'yes', 'on'].includes(normalized)) {
-    return true;
-  }
-  if (['0', 'false', 'no', 'off'].includes(normalized)) {
-    return false;
-  }
-  return defaultValue;
-};
-
-const shouldPreserveProviderProcessesOnAppRestart = (): boolean => {
-  const managedDefault =
-    process.env.AGLIT_MANAGED_DEVICE === '1' ||
-    process.env.AGLIT_SUPERVISED_GENERATION === '1' ||
-    Boolean(process.env.AGLIT_DEPLOY_GENERATION_ID?.trim());
-  return parseEarlyBoolEnv(
-    process.env.AGLIT_PRESERVE_PROVIDERS_ON_APP_RESTART ??
-      process.env.AGLIT_PRESERVE_CODEX_ON_APP_RESTART,
-    managedDefault
-  );
-};
-
-const isPreservedProviderProcessCommand = (command: string): boolean => {
-  if (!shouldPreserveProviderProcessesOnAppRestart()) {
-    return false;
-  }
-  const normalized = normalizeProcessCommand(command);
-  return PROVIDER_PROCESS_PATTERNS.some(pattern => normalized.includes(pattern));
-};
+const STALE_RESTART_RESOURCE_REAPER_INITIAL_DELAY_MS = Math.max(
+  15_000,
+  Number.parseInt(process.env.AGLIT_STALE_RESTART_RESOURCE_REAPER_INITIAL_DELAY_MS || '', 10) ||
+    60_000
+);
+const STALE_RESTART_RESOURCE_REAPER_INTERVAL_MS = Math.max(
+  60_000,
+  Number.parseInt(process.env.AGLIT_STALE_RESTART_RESOURCE_REAPER_INTERVAL_MS || '', 10) ||
+    5 * 60_000
+);
+let staleRestartResourceReaperStarted = false;
 
 const isLikelyAglitProcessCommand = (command: string): boolean => {
   if (!command) return false;
@@ -671,9 +627,9 @@ const isLikelyAglitCloudflaredCommand = (command: string): boolean => {
 
 /**
  * Kill orphan child processes that may have been left behind.
- * This includes mcp-stdio-server and screen-capture-helper processes.
- * CLI provider processes are preserved during configured startup/shutdown paths
- * so long-running sessions can survive app generation swaps and reconnect.
+ * This includes mcp-stdio-server, browser native-host, and capture-helper processes.
+ * CLI provider and tool-side resource processes are preserved during configured
+ * startup/shutdown paths so long-running sessions can survive app generation swaps.
  */
 const killOrphanChildProcesses = async (
   phase: 'startup' | 'shutdown' = 'shutdown',
@@ -712,10 +668,10 @@ const killOrphanChildProcesses = async (
         }
 
         const normalizedCommand = normalizeProcessCommand(command);
-        const isPreservedProvider =
-          !includePreservedProviders && isPreservedProviderProcessCommand(command);
+        const isPreservedRestartResource =
+          !includePreservedProviders && isPreservedRestartResourceProcessCommand(command);
         const isPatternMatch =
-          !isPreservedProvider &&
+          !isPreservedRestartResource &&
           ORPHAN_PROCESS_PATTERNS.some(pattern => normalizedCommand.includes(pattern));
         const isRendererLike =
           normalizedCommand.includes('aglit ai.exe" --type=') ||
@@ -800,7 +756,7 @@ const killOrphanChildProcesses = async (
         isStopped: stat.includes('T'),
         isParentOrphaned: Number.isFinite(ppid) && ppid === 1,
         isPatternMatch:
-          (includePreservedProviders || !isPreservedProviderProcessCommand(command)) &&
+          (includePreservedProviders || !isPreservedRestartResourceProcessCommand(command)) &&
           ORPHAN_PROCESS_PATTERNS.some(pattern => normalizedCommand.includes(pattern)),
         isAglitProcess:
           isLikelyAglitProcessCommand(command) || isLikelyAglitCloudflaredCommand(command),
@@ -858,6 +814,137 @@ const killOrphanChildProcesses = async (
   } catch (error) {
     console.warn('⚠️ [DesktopApp] Failed to enumerate orphan processes:', error);
   }
+};
+
+const reapStaleRestartResourceProcesses = async (): Promise<number> => {
+  if (!isPreservedRestartResourceProcessCommand('mcp-stdio-server')) {
+    return 0;
+  }
+
+  if (process.platform === 'win32') {
+    try {
+      const psCommand =
+        'Get-CimInstance Win32_Process | Select-Object ProcessId,CommandLine | ConvertTo-Json -Compress';
+      const stdout = await execWindowsStartupProcessCommand(
+        `powershell -NoProfile -Command "${psCommand}"`
+      );
+      const raw = (stdout || '').trim();
+      if (!raw) {
+        return 0;
+      }
+
+      const parsed = JSON.parse(raw);
+      const entries = (Array.isArray(parsed) ? parsed : [parsed])
+        .map(entry => ({
+          pid: Number.parseInt(String(entry?.ProcessId ?? ''), 10),
+          command: String(entry?.CommandLine ?? ''),
+        }))
+        .filter(entry => Number.isFinite(entry.pid) && entry.pid > 0 && entry.pid !== process.pid)
+        .filter(
+          entry =>
+            isProviderProcessCommand(entry.command) ||
+            (isBridgeResourceProcessCommand(entry.command) &&
+              isLikelyAglitProcessCommand(entry.command))
+        );
+
+      const pids = selectStaleBridgeResourcePids(entries);
+      for (const pid of pids) {
+        try {
+          process.kill(pid, 'SIGTERM');
+          setTimeout(() => {
+            try {
+              process.kill(pid, 'SIGKILL');
+            } catch {
+              // Process may have already exited.
+            }
+          }, 1000);
+        } catch {
+          // Process may have already exited.
+        }
+      }
+      if (pids.length > 0) {
+        console.log(`🧹 [DesktopApp] Reaped ${pids.length} stale restart resource processes`);
+      }
+      return pids.length;
+    } catch (error) {
+      console.warn('⚠️ [DesktopApp] Failed to reap stale Windows restart resources:', error);
+      return 0;
+    }
+  }
+
+  try {
+    const { stdout } = await execAsync(
+      '/bin/ps -ax -o pid=,stat=,command= | /usr/bin/cut -c 1-360',
+      {
+        maxBuffer: ORPHAN_PROCESS_LIST_MAX_BUFFER_BYTES,
+      }
+    );
+    const entries = (stdout || '')
+      .split(/\r?\n/)
+      .map(line => line.trim())
+      .filter(Boolean)
+      .map(line => {
+        const match = line.match(/^(\d+)\s+(\S+)\s+(.*)$/);
+        if (!match) {
+          return null;
+        }
+        const [, pidStr, stat, command] = match;
+        return {
+          pid: Number.parseInt(pidStr, 10),
+          stat,
+          command,
+        };
+      })
+      .filter(
+        (entry): entry is { pid: number; stat: string; command: string } =>
+          entry !== null &&
+          Number.isFinite(entry.pid) &&
+          entry.pid > 0 &&
+          entry.pid !== process.pid &&
+          (isProviderProcessCommand(entry.command) ||
+            (isBridgeResourceProcessCommand(entry.command) &&
+              isLikelyAglitProcessCommand(entry.command)))
+      );
+
+    const pids = selectStaleBridgeResourcePids(entries);
+    for (const pid of pids) {
+      try {
+        process.kill(pid, 'SIGTERM');
+        setTimeout(() => {
+          try {
+            process.kill(pid, 'SIGKILL');
+          } catch {
+            // Process may have already exited.
+          }
+        }, 1000);
+      } catch {
+        // Process may have already exited.
+      }
+    }
+    if (pids.length > 0) {
+      console.log(`🧹 [DesktopApp] Reaped ${pids.length} stale restart resource processes`);
+    }
+    return pids.length;
+  } catch (error) {
+    console.warn('⚠️ [DesktopApp] Failed to reap stale restart resources:', error);
+    return 0;
+  }
+};
+
+const startStaleRestartResourceReaper = (): void => {
+  if (staleRestartResourceReaperStarted) {
+    return;
+  }
+  staleRestartResourceReaperStarted = true;
+
+  const runReaper = () => {
+    void reapStaleRestartResourceProcesses();
+  };
+
+  const initialTimer = setTimeout(runReaper, STALE_RESTART_RESOURCE_REAPER_INITIAL_DELAY_MS);
+  initialTimer.unref?.();
+  const interval = setInterval(runReaper, STALE_RESTART_RESOURCE_REAPER_INTERVAL_MS);
+  interval.unref?.();
 };
 
 const killCloudflaredProcesses = (): boolean => {
@@ -9721,6 +9808,7 @@ if (shouldRunRuntimeSupervisor) {
         logStartupMilestone('initializeServices_end', { durationMs: Date.now() - start });
       }
       servicesInitialized = true;
+      startStaleRestartResourceReaper();
 
       const demoModeState = await syncMacDemoModeForStartup();
       if (!demoModeState.success) {

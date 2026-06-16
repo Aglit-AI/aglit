@@ -3,6 +3,7 @@ import 'reflect-metadata';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { Readable } from 'stream';
 
 import {
   RuntimeGenerationSupervisor,
@@ -196,6 +197,103 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     expect(supervisor.verifyPublicCandidateCanary).toHaveBeenCalledWith('next', 120_000);
     expect(supervisor.promoteGeneration).not.toHaveBeenCalled();
     expect(supervisor.state.activeGenerationId).toBe('old');
+  });
+
+  it('does not commit canonical app replacement when deploy candidate validation fails', async () => {
+    const supervisor = makeSupervisor();
+    const commit = jest.fn();
+    const rollback = jest.fn();
+    supervisor.state = {
+      activeGenerationId: 'old',
+      updatedAt: Date.now(),
+      sessionPins: {},
+      generations: {
+        old: {
+          id: 'old',
+          appPath: '/Applications/Aglit AI.app',
+          mainPort: 49217,
+          remotePort: 49218,
+          pid: process.pid,
+          status: 'ready',
+          startedAt: Date.now() - 60_000,
+          lastHealth: {
+            ok: true,
+            mainOk: true,
+            remoteOk: true,
+            checkedAt: Date.now(),
+          },
+        },
+      },
+    };
+    supervisor.prepareGenerationAppPath = jest.fn().mockReturnValue({
+      appPath: '/Applications/.aglit-deploys/generations/next/Aglit AI.app',
+      commit,
+      rollback,
+    });
+    supervisor.spawnGeneration = jest.fn().mockImplementation(async ({ id, appPath }) => {
+      const generation = {
+        id,
+        appPath,
+        mainPort: 49237,
+        remotePort: 49238,
+        pid: process.pid,
+        status: 'starting',
+        startedAt: Date.now(),
+      };
+      supervisor.state.generations[id] = generation;
+      return generation;
+    });
+    supervisor.waitForGenerationReady = jest.fn().mockImplementation(async (id: string) => {
+      const generation = supervisor.state.generations[id];
+      generation.status = 'ready';
+      generation.lastHealth = {
+        ok: true,
+        mainOk: true,
+        remoteOk: true,
+        checkedAt: Date.now(),
+      };
+      return generation;
+    });
+    supervisor.promoteGenerationWithRollback = jest
+      .fn()
+      .mockRejectedValue(new Error('candidate routed verification failed'));
+
+    const req = Readable.from([
+      JSON.stringify({ appPath: '/Applications/Aglit AI.app', generationId: 'next' }),
+    ]) as any;
+    req.method = 'POST';
+    req.url = '/__aglit/deploy/promote';
+    req.headers = { host: '127.0.0.1:49118' };
+    const res = {
+      statusCode: 0,
+      headers: {} as Record<string, string>,
+      body: '',
+      setHeader(name: string, value: string) {
+        this.headers[name] = value;
+      },
+      end(payload: string) {
+        this.body = payload;
+      },
+    };
+
+    await supervisor.handleRequest(req, res as any);
+
+    expect(res.statusCode).toBe(500);
+    expect(JSON.parse(res.body)).toMatchObject({
+      success: false,
+      error: 'Generation promotion failed; active generation was preserved',
+      activeGenerationId: 'old',
+    });
+    expect(supervisor.prepareGenerationAppPath).toHaveBeenCalledWith(
+      '/Applications/Aglit AI.app',
+      'next',
+      { preserveCanonicalApp: true }
+    );
+    expect(supervisor.promoteGenerationWithRollback).toHaveBeenCalledWith('next');
+    expect(commit).not.toHaveBeenCalled();
+    expect(rollback).toHaveBeenCalled();
+    expect(supervisor.state.activeGenerationId).toBe('old');
+    expect(supervisor.state.generations.next.status).toBe('failed');
   });
 
   it('does not create routing pins from public or remote auth cookies and headers', async () => {
@@ -409,6 +507,37 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     }
   });
 
+  it('does not restart the Cloudflare connector when public alias reaches the supervisor with 503', async () => {
+    const previousAliasUrl = process.env.AGLIT_PUBLIC_REMOTE_ACCESS_HEALTH_URL;
+    process.env.AGLIT_PUBLIC_REMOTE_ACCESS_HEALTH_URL =
+      'https://device-api.aglit.ai/remote-access/api/health';
+    const originalFetch = global.fetch;
+    global.fetch = jest.fn(async (url: URL | RequestInfo) => {
+      const rawUrl = String(url);
+      if (rawUrl.startsWith('https://device-api.aglit.ai/')) {
+        return { ok: false, status: 503, json: async () => ({ status: 'unavailable' }) } as any;
+      }
+      return { ok: true, status: 200, json: async () => ({ status: 'ok' }) } as any;
+    }) as any;
+    try {
+      const supervisor = makeSupervisor();
+      supervisor.tunnelProcess = { pid: process.pid };
+      supervisor.ensureCloudflareTunnel = jest.fn().mockResolvedValue(undefined);
+
+      await supervisor.monitorCloudflareTunnel();
+
+      expect(supervisor.ensureCloudflareTunnel).not.toHaveBeenCalled();
+      expect(supervisor.cloudflarePublicAliasFailures).toBeNull();
+    } finally {
+      global.fetch = originalFetch;
+      if (previousAliasUrl === undefined) {
+        delete process.env.AGLIT_PUBLIC_REMOTE_ACCESS_HEALTH_URL;
+      } else {
+        process.env.AGLIT_PUBLIC_REMOTE_ACCESS_HEALTH_URL = previousAliasUrl;
+      }
+    }
+  });
+
   it('does not kill a draining generation until drain status is idle', async () => {
     const supervisor = makeSupervisor();
     const child = { kill: jest.fn() };
@@ -468,6 +597,64 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     await supervisor.reapDrainedGenerations();
     expect(supervisor.state.generations.old.status).toBe('stopped');
     expect(supervisor.state.sessionPins).toEqual({});
+  });
+
+  it('keeps the previous generation during deploy until the public alias is healthy', async () => {
+    const supervisor = makeSupervisor();
+    supervisor.state = {
+      activeGenerationId: 'next',
+      updatedAt: Date.now(),
+      sessionPins: {},
+      generations: {
+        old: {
+          id: 'old',
+          appPath: '/Applications/Aglit AI.app',
+          mainPort: 49217,
+          remotePort: 49218,
+          status: 'draining',
+          startedAt: Date.now() - 120_000,
+          drainingSince: Date.now() - 1_000,
+        },
+        next: {
+          id: 'next',
+          appPath: '/Applications/.aglit-deploys/generations/next/Aglit AI.app',
+          mainPort: 49237,
+          remotePort: 49238,
+          status: 'ready',
+          startedAt: Date.now(),
+          lastHealth: {
+            ok: true,
+            mainOk: true,
+            remoteOk: true,
+            publicAliasOk: false,
+            publicAliasUrl: 'https://device-api.aglit.ai/remote-access/api/health',
+            publicAliasStatus: 530,
+            checkedAt: Date.now(),
+          },
+        },
+      },
+    };
+    supervisor.previousActiveGenerationId = 'old';
+    supervisor.lastPromoteTimestamp = Date.now();
+    supervisor.getDrainStatus = jest.fn().mockResolvedValue({
+      activeProviderInvocations: 0,
+      activeTerminalSessions: 0,
+      activeWebRtcSessions: 0,
+      activeSessionIds: [],
+    });
+
+    await supervisor.reapDrainedGenerations();
+
+    expect(supervisor.getDrainStatus).not.toHaveBeenCalled();
+    expect(supervisor.state.generations.old.status).toBe('draining');
+
+    supervisor.state.generations.next.lastHealth.publicAliasOk = true;
+    supervisor.state.generations.next.lastHealth.publicAliasStatus = 200;
+
+    await supervisor.reapDrainedGenerations();
+
+    expect(supervisor.getDrainStatus).toHaveBeenCalledWith(supervisor.state.generations.old);
+    expect(supervisor.state.generations.old.status).toBe('stopped');
   });
 
   it('does not reap a starting deploy candidate before health can pass', async () => {

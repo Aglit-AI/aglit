@@ -561,6 +561,9 @@ const fetchStatus = async (url: string, timeoutMs = HEALTH_TIMEOUT_MS): Promise<
   }
 };
 
+const isPublicAliasTransportReachable = (status: number | null): boolean =>
+  status === 200 || status === 503;
+
 const getManagedRemoteAccessDeviceId = (): string | null => {
   const raw =
     process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID ||
@@ -2205,11 +2208,18 @@ export class RuntimeGenerationSupervisor {
       ? await fetchStatus(publicAliasUrl, CLOUDFLARE_TUNNEL_PUBLIC_HEALTH_TIMEOUT_MS)
       : null;
     const processAlive = this.tunnelProcess?.pid ? isPidAlive(this.tunnelProcess.pid) : false;
-    if (!processAlive && publicAliasUrl && publicAliasStatus === 200) {
+    if (
+      !processAlive &&
+      publicAliasUrl &&
+      isPublicAliasTransportReachable(publicAliasStatus)
+    ) {
       this.cloudflarePublicAliasFailures = null;
       return;
     }
-    if (processAlive && (!publicAliasUrl || publicAliasStatus === 200)) {
+    if (
+      processAlive &&
+      (!publicAliasUrl || isPublicAliasTransportReachable(publicAliasStatus))
+    ) {
       this.cloudflarePublicAliasFailures = null;
       return;
     }
@@ -2247,7 +2257,7 @@ export class RuntimeGenerationSupervisor {
         publicAliasUrl,
         CLOUDFLARE_TUNNEL_PUBLIC_HEALTH_TIMEOUT_MS
       );
-      if (publicAliasStatus === 200) {
+      if (isPublicAliasTransportReachable(publicAliasStatus)) {
         const directConnectorPids = listDirectSupervisorCloudflaredConnectorPids();
         if (directConnectorPids.length === 1) {
           this.cloudflarePublicAliasFailures = null;
@@ -2298,7 +2308,6 @@ export class RuntimeGenerationSupervisor {
         },
       } as any);
       candidateTunnelProcess = tunnelProcess;
-      this.tunnelProcess = tunnelProcess;
       tunnelProcess.on('exit', () => {
         if (this.tunnelProcess === tunnelProcess) {
           this.tunnelProcess = null;
@@ -2313,6 +2322,7 @@ export class RuntimeGenerationSupervisor {
         `[DeploySupervisor] Started supervisor-owned Cloudflare connector for ${deviceId} (${reason})`
       );
       await this.waitForCloudflareTunnelReady(tunnelProcess);
+      this.tunnelProcess = tunnelProcess;
       const terminated = await terminateStaleSupervisorCloudflareConnectors({
         keepPid: tunnelProcess.pid ?? null,
         connectorToken,
@@ -3051,7 +3061,11 @@ export class RuntimeGenerationSupervisor {
     const h = gen.lastHealth;
     const age = now() - h.checkedAt;
     // Require recent solid remote health on the new active before allowing reaping of old.
-    return h.remoteOk === true && h.mainOk !== false && age <= 90_000;
+    // If the public alias is known/configured, it must also be healthy; localhost-only health
+    // is not enough to prove that app.aglit.ai traffic has a live transport after deploy.
+    const publicAliasRequired = Boolean(h.publicAliasUrl || getPublicAliasHealthUrl());
+    const publicAliasReady = !publicAliasRequired || h.publicAliasOk === true;
+    return h.remoteOk === true && h.mainOk !== false && publicAliasReady && age <= 90_000;
   }
 
   private isReapEligibleGeneration(generation: RuntimeGeneration): boolean {
@@ -3170,6 +3184,9 @@ export class RuntimeGenerationSupervisor {
     // generation cannot report drain status.
     for (const generation of Object.values(this.state.generations)) {
       if (generation.id === activeId || generation.status !== 'draining') {
+        continue;
+      }
+      if (this.isRecentlyDemotedGeneration(generation.id) && !this.isNewActiveStableForReap()) {
         continue;
       }
       if (liveDrainWorkGenerationIds.has(generation.id)) {
