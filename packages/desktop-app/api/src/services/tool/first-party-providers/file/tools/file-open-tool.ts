@@ -17,7 +17,7 @@ export class FileOpenTool {
   async execute(
     _terminalService: TerminalService,
     args: Record<string, any>,
-    context?: ToolExecutionContext
+    _context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const { file_path: filePath } = args;
 
@@ -34,10 +34,7 @@ export class FileOpenTool {
     }
 
     try {
-      if (
-        args.open_in_ide === true ||
-        (context?.isRemoteSession === true && args.open_in_ide !== false)
-      ) {
+      if (args.open_in_ide === true) {
         const ideResult = await FileEditorUIService.openInEditor({
           filePath: absolutePath,
           line: 1,

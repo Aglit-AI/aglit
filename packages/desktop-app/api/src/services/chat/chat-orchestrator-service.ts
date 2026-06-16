@@ -3792,7 +3792,10 @@ export class ChatOrchestratorService {
     });
     if (provider === 'codex') {
       providerArgs = providerArgs.filter(arg => arg !== '--aglit-enable-native-edit-tools');
-      if (codexFileWriteEnabled) {
+      if (
+        codexFileWriteEnabled &&
+        process.env.AGLIT_ENABLE_CODEX_NATIVE_EDIT_TOOLS === '1'
+      ) {
         providerArgs.push('--aglit-enable-native-edit-tools');
       }
     }

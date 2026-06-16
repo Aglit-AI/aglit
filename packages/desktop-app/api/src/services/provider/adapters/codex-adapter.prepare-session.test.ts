@@ -273,13 +273,32 @@ describe('CodexAdapter prepareSession', () => {
     expect(sanitized.cliArgs).not.toContain('--aglit-disable-tools');
   });
 
-  it('enables native apply_patch tool when explicitly requested', () => {
+  it('keeps native apply_patch disabled when requested without the env escape hatch', () => {
     const adapter = new CodexAdapter();
     const sanitized = adapter.sanitizeArgs(['--aglit-enable-native-edit-tools'], 'hello');
 
-    expect(sanitized.cliArgs).toContain('include_apply_patch_tool=true');
-    expect(sanitized.cliArgs).toContain('features.apply_patch_freeform=true');
+    expect(sanitized.cliArgs).toContain('include_apply_patch_tool=false');
+    expect(sanitized.cliArgs).toContain('features.apply_patch_freeform=false');
     expect(sanitized.cliArgs).not.toContain('--aglit-enable-native-edit-tools');
+  });
+
+  it('enables native apply_patch tool only when explicitly requested with the env escape hatch', () => {
+    const previous = process.env.AGLIT_ENABLE_CODEX_NATIVE_EDIT_TOOLS;
+    process.env.AGLIT_ENABLE_CODEX_NATIVE_EDIT_TOOLS = '1';
+    try {
+      const adapter = new CodexAdapter();
+      const sanitized = adapter.sanitizeArgs(['--aglit-enable-native-edit-tools'], 'hello');
+
+      expect(sanitized.cliArgs).toContain('include_apply_patch_tool=true');
+      expect(sanitized.cliArgs).toContain('features.apply_patch_freeform=true');
+      expect(sanitized.cliArgs).not.toContain('--aglit-enable-native-edit-tools');
+    } finally {
+      if (previous === undefined) {
+        delete process.env.AGLIT_ENABLE_CODEX_NATIVE_EDIT_TOOLS;
+      } else {
+        process.env.AGLIT_ENABLE_CODEX_NATIVE_EDIT_TOOLS = previous;
+      }
+    }
   });
 
   it('strips null bytes from prompt and provider args before spawn', () => {
@@ -816,7 +835,7 @@ describe('CodexAdapter prepareSession', () => {
     );
   });
 
-  it('does not return assistant messages without a phase as final answers on process exit', () => {
+  it('streams assistant messages without a phase as thoughts but not final answers', () => {
     const adapter = new CodexAdapter();
     const safeWrite = jest.fn();
     const logAssistantMessage = jest.fn();
@@ -847,7 +866,22 @@ describe('CodexAdapter prepareSession', () => {
       context
     );
 
-    expect(logAssistantMessage).not.toHaveBeenCalled();
+    expect(logAssistantMessage).toHaveBeenCalledWith('The Berlin Wall fell in 1989.', {
+      metadata: {
+        messageType: 'thought',
+        providerItemType: 'agent_message',
+      },
+    });
+    expect(safeWrite).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'message_added',
+        message: expect.objectContaining({
+          role: 'assistant',
+          content: 'The Berlin Wall fell in 1989.',
+          messageType: 'thought',
+        }),
+      })
+    );
     expect(safeWrite).not.toHaveBeenCalledWith(
       expect.objectContaining({
         type: 'session_finalized',
@@ -855,7 +889,7 @@ describe('CodexAdapter prepareSession', () => {
     );
     expect(verboseLog).toHaveBeenCalledWith(
       expect.stringContaining(
-        'Buffered assistant text item without final phase; not treating it as final.'
+        'Streamed assistant text item without final phase as thought; not treating it as final.'
       ),
       expect.any(Object)
     );

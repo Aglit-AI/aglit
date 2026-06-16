@@ -383,6 +383,7 @@ export class CodexAdapter implements ProviderAdapter {
       typeof prompt === 'string' && prompt.includes('\u0000') ? stripNullBytes(prompt) : prompt;
     let disableAllTools = false;
     let enableNativeEditTools = false;
+    const allowNativeEditTools = process.env.AGLIT_ENABLE_CODEX_NATIVE_EDIT_TOOLS === '1';
     let bypassApprovals = true;
     const sessionArgumentPrefixes = ['--session', '--session-id'];
     const sessionArgMatches = providerArgs.filter(arg =>
@@ -413,7 +414,12 @@ export class CodexAdapter implements ProviderAdapter {
         continue;
       }
       if (current === '--aglit-enable-native-edit-tools') {
-        enableNativeEditTools = true;
+        enableNativeEditTools = allowNativeEditTools;
+        if (!allowNativeEditTools) {
+          console.warn(
+            '[CodexAdapter] Ignoring native edit tools flag because AGLIT_ENABLE_CODEX_NATIVE_EDIT_TOOLS is not enabled.'
+          );
+        }
         continue;
       }
       if (current === bypassFlag) {
@@ -1589,8 +1595,26 @@ class CodexInvocationRuntime {
           if (itemPhase.length === 0) {
             this.hasEmittedAssistantMessage = true;
             this.lastAssistantMessageText = item.text;
+            logAssistantMessage(item.text, {
+              metadata: {
+                messageType: 'thought',
+                providerItemType: normalizedItemType || rawItemType || 'agent_message',
+              },
+            });
+            safeWrite({
+              type: 'message_added',
+              message: {
+                role: 'assistant',
+                content: item.text,
+                timestamp: new Date(),
+                messageType: 'thought',
+                metadata: {
+                  providerItemType: normalizedItemType || rawItemType || 'agent_message',
+                },
+              },
+            });
             this.context.verboseLog(
-              'ℹ️ [CodexAdapter] Buffered assistant text item without final phase; not treating it as final.',
+              'ℹ️ [CodexAdapter] Streamed assistant text item without final phase as thought; not treating it as final.',
               {
                 preview: item.text.slice(0, 160),
               }

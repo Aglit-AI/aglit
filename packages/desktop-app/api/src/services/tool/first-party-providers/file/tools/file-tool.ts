@@ -248,9 +248,7 @@ export class FileTool implements FileToolInterface {
     const normalized = { ...args };
 
     if (normalized.open_in_ide === undefined) {
-      if (context?.isRemoteSession === true && this.shouldOpenInIdeByDefaultForRemote(action)) {
-        normalized.open_in_ide = true;
-      } else if (this.shouldOpenInIdeByDefaultForLocalMutation(action)) {
+      if (context?.isRemoteSession !== true && this.shouldOpenInIdeByDefaultForLocalMutation(action)) {
         normalized.open_in_ide = true;
       }
     }
@@ -313,16 +311,6 @@ export class FileTool implements FileToolInterface {
     return normalized;
   }
 
-  private shouldOpenInIdeByDefaultForRemote(action: CanonicalFileAction): boolean {
-    return (
-      action === 'view' ||
-      action === 'write' ||
-      action === 'update' ||
-      action === 'patch' ||
-      action === 'revert' ||
-      action === 'open'
-    );
-  }
   private shouldOpenInIdeByDefaultForLocalMutation(action: CanonicalFileAction): boolean {
     return (
       action === 'write' ||

@@ -1789,7 +1789,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               ? req.headers.authorization
               : null
       );
+      const hasRemoteAccessRequestHeader =
+        typeof req.headers['x-aglit-remote-access-request'] === 'string' &&
+        req.headers['x-aglit-remote-access-request'].trim() === '1';
       const isRemoteAccessProviderRequest =
+        hasRemoteAccessRequestHeader ||
         Boolean(requestScopedModelProxyToken) ||
         Boolean(requestScopedUserToken) ||
         Boolean((req as any).remoteSession) ||
@@ -1805,6 +1809,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         hasModelProxyToken: Boolean(requestScopedModelProxyToken),
         hasUserToken: Boolean(requestScopedUserToken),
         hasPublicApiToken: Boolean(requestScopedPublicApiToken),
+        hasRemoteAccessRequestHeader,
         isRemoteAccessProviderRequest,
         originalUrl: typeof req.originalUrl === 'string' ? req.originalUrl : null,
       });
@@ -2431,7 +2436,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
       // Use provided sessionId or generate one
       const actualSessionId = sessionId || crypto.randomUUID();
-      const focusRequested = parseSessionFocusFlag(focus);
+      const focusRequested = isRemoteAccessProviderRequest ? false : parseSessionFocusFlag(focus);
       const focusMode: 'text' | 'voice' = mode === 'voice' ? 'voice' : 'text';
       if (DEBUG_REJECTION_REASON && pendingUserMessageService.hasPending(actualSessionId)) {
         console.log('🔎 [RejectionReason] Starting provider invocation with pending follow-up', {
@@ -3183,6 +3188,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         hasModelProxyToken: Boolean(requestScopedModelProxyToken),
         hasUserToken: Boolean(requestScopedUserToken),
         hasPublicApiToken: Boolean(requestScopedPublicApiToken),
+        hasRemoteAccessRequestHeader,
         isRemoteAccessProviderRequest,
       });
       const sessionConfigPath = path.join(sessionPath, 'session-config.json');

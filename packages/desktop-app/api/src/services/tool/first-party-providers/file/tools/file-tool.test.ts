@@ -53,7 +53,7 @@ describe('FileTool', () => {
     expect(delegatedArgs?.windowId).toBe('term-123');
   });
 
-  it('defaults remote file-facing actions to open in the IDE', async () => {
+  it('does not default remote file-facing actions to open in the IDE', async () => {
     const tool = new FileTool();
     const delegatedResult = { content: [{ type: 'text', text: 'ok' }], isError: false };
     const viewExecute = jest
@@ -66,7 +66,29 @@ describe('FileTool', () => {
     } as any);
 
     expect(viewExecute).toHaveBeenCalledTimes(1);
-    expect(viewExecute.mock.calls[0]?.[1]?.open_in_ide).toBe(true);
+    expect(viewExecute.mock.calls[0]?.[1]?.open_in_ide).toBeUndefined();
+  });
+
+  it('does not default remote mutating file actions to open in the IDE', async () => {
+    const tool = new FileTool();
+    const delegatedResult = { content: [{ type: 'text', text: 'ok' }], isError: false };
+    const updateExecute = jest
+      .spyOn((tool as any).updateTool, 'execute')
+      .mockResolvedValue(delegatedResult);
+
+    await tool.execute(
+      {} as any,
+      {
+        action: 'update',
+        path: 'src/file.ts',
+        old_string: 'old value',
+        new_string: 'new value',
+      },
+      { provider: 'codex', isRemoteSession: true } as any
+    );
+
+    expect(updateExecute).toHaveBeenCalledTimes(1);
+    expect(updateExecute.mock.calls[0]?.[1]?.open_in_ide).toBeUndefined();
   });
 
   it('defaults local mutating file actions to open in the IDE', async () => {
@@ -121,6 +143,23 @@ describe('FileTool', () => {
 
     expect(openExecute).toHaveBeenCalledTimes(1);
     expect(openExecute.mock.calls[0]?.[1]?.open_in_ide).toBe(false);
+  });
+
+  it('respects explicit remote open_in_ide opt-in', async () => {
+    const tool = new FileTool();
+    const delegatedResult = { content: [{ type: 'text', text: 'ok' }], isError: false };
+    const openExecute = jest
+      .spyOn((tool as any).openTool, 'execute')
+      .mockResolvedValue(delegatedResult);
+
+    await tool.execute(
+      {} as any,
+      { action: 'open', file_path: 'docs/readme.md', open_in_ide: true },
+      { provider: 'codex', isRemoteSession: true } as any
+    );
+
+    expect(openExecute).toHaveBeenCalledTimes(1);
+    expect(openExecute.mock.calls[0]?.[1]?.open_in_ide).toBe(true);
   });
 
   it('maps `new_string` to `content` for update actions', async () => {
