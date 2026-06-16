@@ -90,6 +90,8 @@ const getMainServerHost = (): string => {
 const getMainServerUrl = (): string =>
   `http://${getMainServerHost()}:${process.env.SERVER_PORT || process.env.PORT || '49117'}`;
 
+const REMOTE_ACCESS_REQUEST_HEADER = 'x-aglit-remote-access-request';
+
 const buildProxyHeaders = (req: Request): Record<string, string> => {
   const headers: Record<string, string> = {};
   for (const [rawKey, rawValue] of Object.entries(req.headers ?? {})) {
@@ -104,6 +106,8 @@ const buildProxyHeaders = (req: Request): Record<string, string> => {
       headers[key] = rawValue;
     }
   }
+  headers[REMOTE_ACCESS_REQUEST_HEADER] = '1';
+  headers['x-aglit-remote-access-source'] = headers['x-aglit-remote-access-source'] || 'desktop';
   return headers;
 };
 
@@ -1242,10 +1246,12 @@ export function createRemoteAccessRouter(): RemoteAccessRouters {
       '/:deviceId',
       '/:deviceId/desktop',
       '/:deviceId/terminal',
+      '/:deviceId/tasks',
       '/:deviceId/chats',
       '/:deviceId/chats/:sessionId',
       '/:deviceId/workspaces/:workspaceId',
       '/:deviceId/workspaces/:workspaceId/desktop',
+      '/:deviceId/workspaces/:workspaceId/tasks',
       '/:deviceId/workspaces/:workspaceId/chats',
       '/:deviceId/workspaces/:workspaceId/chats/:sessionId',
       '/:deviceId/workspaces/:workspaceId/dashboard',

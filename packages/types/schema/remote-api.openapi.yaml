@@ -70,6 +70,12 @@ x-aglit-browser-routes:
   deviceWorkspaceFileEditor:
     path: /devices/{deviceId}/workspaces/{workspaceId}/files
     page: file-editor
+  deviceTasks:
+    path: /devices/{deviceId}/tasks
+    page: tasks
+  deviceWorkspaceTasks:
+    path: /devices/{deviceId}/workspaces/{workspaceId}/tasks
+    page: tasks
   deviceChat:
     path: /devices/{deviceId}/chats
     page: new-chat
@@ -134,6 +140,13 @@ components:
         schema:
           type: string
         description: Canonical remote device identifier for machine-scoped remote access routes.
+      RemoteWorkspaceIdQuery:
+        name: workspaceId
+        in: query
+        required: false
+        schema:
+          type: string
+        description: Workspace reference identifier used to scope remote workspace session history.
   schemas:
     AgentId:
       $ref: runtime-api.openapi.yaml#/components/schemas/AgentId
@@ -1596,6 +1609,8 @@ paths:
       tags:
         - Management
       parameters:
+        - $ref: '#/components/parameters/RemoteDeviceIdQuery'
+        - $ref: '#/components/parameters/RemoteWorkspaceIdQuery'
         - name: agentId
           in: query
           schema:

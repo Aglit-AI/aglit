@@ -112,6 +112,10 @@ const resolveWorkspaceAgentId = (workspace: ManagedRegistryWorkspace): string | 
 export const buildManagedDeviceAgentEmailBoxes = (
   device: ManagedDeviceRegistryEntry
 ): AgentEmailBox[] | undefined => {
+  if (device.emailTaskTriggers?.enabled !== true) {
+    return undefined;
+  }
+
   const explicitBoxes = normalizeExplicitAgentEmailBoxes(
     (device as ManagedDeviceRegistryEntry & { agentEmailBoxes?: unknown }).agentEmailBoxes
   );
@@ -122,10 +126,6 @@ export const buildManagedDeviceAgentEmailBoxes = (
       boxesByAlias.set(key, box);
     }
   });
-
-  if (device.emailTaskTriggers?.enabled !== true) {
-    return boxesByAlias.size > 0 ? Array.from(boxesByAlias.values()) : undefined;
-  }
 
   for (const workspace of device.workspaces ?? []) {
     const assistantName = resolveWorkspaceAssistantName(device, workspace);

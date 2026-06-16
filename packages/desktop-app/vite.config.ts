@@ -42,6 +42,7 @@ export default defineConfig(async ({ mode, command }) => {
   // so root-relative asset URLs are correct there; packaged Electron still needs
   // relative paths for file/asar delivery.
   const isBundledBuild = mode === 'production';
+  const jsxRuntimeNodeEnv = command === 'serve' ? 'development' : 'production';
   const serverPort = env.SERVER_PORT || '49117';
   const loopbackHost = env.VITE_LOOPBACK_HOST || '127.0.0.1';
   const apiBaseUrl = env.VITE_API_BASE_URL || `http://${loopbackHost}:${serverPort}`;
@@ -351,6 +352,9 @@ export default defineConfig(async ({ mode, command }) => {
       force: true,
       esbuildOptions: {
         target: 'esnext',
+        define: {
+          'process.env.NODE_ENV': JSON.stringify(jsxRuntimeNodeEnv),
+        },
       },
     },
     // Enable better caching for faster rebuilds

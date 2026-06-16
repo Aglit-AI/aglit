@@ -8,6 +8,7 @@ export interface ActiveWorkspaceAccess {
   workspaceId: string;
   slug: string;
   displayName?: string;
+  taskIdPrefix?: string;
   companyId?: string;
   organizationId?: string;
   teamId?: string;
@@ -32,6 +33,7 @@ type WorkspaceAccessPayloadLike = Partial<{
   workspaceId: string;
   slug: string;
   displayName: string;
+  taskIdPrefix: string;
   companyId: string;
   organizationId: string;
   teamId: string;
@@ -154,6 +156,7 @@ export const applyWorkspaceAccessPayload = (value: unknown): ActiveWorkspaceAcce
     workspaceId,
     slug,
     displayName: payload.displayName,
+    taskIdPrefix: payload.taskIdPrefix,
     companyId: payload.companyId,
     organizationId: payload.organizationId,
     teamId: payload.teamId,

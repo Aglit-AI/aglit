@@ -18,7 +18,10 @@ import {
 } from '@aglit-ai/types';
 import { UserInformationService } from '../core/services/user-information-service';
 import { AuthorizationService } from '../services/authorization-service';
-import { hasAglitInternalAdminAccess } from '../services/company-scope-access-service';
+import {
+  AGLIT_INTERNAL_ADMIN_EMAILS,
+  hasAglitInternalAdminAccess,
+} from '../services/company-scope-access-service';
 import { infoLog, initializeInfoLogging } from '../core/info-logging';
 import {
   EmailLoginError,
@@ -44,6 +47,7 @@ import { createHash, createPrivateKey, createPublicKey } from 'node:crypto';
 type HonoRequestContext = Context;
 
 const WORKSPACE_COLOR_THEMES_ENABLED = false;
+const AGLIT_REMOTE_ACCESS_ALLOWED_EMAIL_PATTERNS = [...AGLIT_INTERNAL_ADMIN_EMAILS];
 
 /**
  * Single device registration for multi-device support.
@@ -217,6 +221,19 @@ const buildPublicLoginHintPayload = (
   return Object.keys(hint).length > 0 ? hint : null;
 };
 
+const buildRemoteAccessAllowedEmailPatternsForCompanyDomain = (
+  companyDomain: string | null | undefined
+): string[] => {
+  const normalizedDomain = normalizeCompanyDomain(companyDomain);
+  if (!normalizedDomain) {
+    return [];
+  }
+  if (normalizedDomain === 'aglit.ai') {
+    return AGLIT_REMOTE_ACCESS_ALLOWED_EMAIL_PATTERNS;
+  }
+  return [`*@${normalizedDomain}`];
+};
+
 const buildVanityPublicLoginHintPayload = (
   vanitySubdomain: string | null | undefined
 ): Record<string, unknown> | null => {
@@ -241,7 +258,8 @@ const buildVanityPublicLoginHintPayload = (
     if (generatedCompanyDomain && !Array.isArray(generatedHint.remoteAccessAllowedEmailPatterns)) {
       return {
         ...generatedHint,
-        remoteAccessAllowedEmailPatterns: [`*@${generatedCompanyDomain}`],
+        remoteAccessAllowedEmailPatterns:
+          buildRemoteAccessAllowedEmailPatternsForCompanyDomain(generatedCompanyDomain),
       };
     }
     return generatedHint;
@@ -251,7 +269,8 @@ const buildVanityPublicLoginHintPayload = (
   const companyDomain = normalizeCompanyDomain(company?.companyId) ?? `${token}.com`;
   const companyLogoUrl = normalizeCompanyAssetLogoUrl(company?.companyLogoUrl);
   const hint: Record<string, unknown> = {
-    remoteAccessAllowedEmailPatterns: [`*@${companyDomain}`],
+    remoteAccessAllowedEmailPatterns:
+      buildRemoteAccessAllowedEmailPatternsForCompanyDomain(companyDomain),
   };
   if (companyLogoUrl) {
     hint.companyLogoUrl = companyLogoUrl;
@@ -333,6 +352,8 @@ const orderDevicesForFallback = (devices: DeviceRegistration[]): DeviceRegistrat
 
 const TRANSIENT_TUNNEL_STATUS_CODES = new Set([502, 503, 504, 524, 530]);
 const AUTH_PROXY_RETRY_DELAYS_MS = [500, 1000, 1500, 2000];
+const REMOTE_PROXY_IDEMPOTENT_RETRY_DELAYS_MS = [750, 1500, 3000, 5000];
+const REMOTE_ACCESS_REQUEST_HEADER = 'x-aglit-remote-access-request';
 
 const delay = async (ms: number): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, ms));
@@ -456,6 +477,7 @@ type ScopedRemoteDeviceRecord = {
   managedWorkspaces?: Array<{
     slug?: string;
     workspaceId?: string;
+    taskIdPrefix?: string;
     companyId?: string;
     companyName?: string;
     companyLogoUrl?: string;
@@ -661,6 +683,10 @@ const resolveManagedRegistryDeviceMetadata = (
       ? {
           managedWorkspaces: entry.workspaces.map(workspace => ({
             slug: workspace.slug,
+            ...(typeof workspace.taskIdPrefix === 'string' &&
+            workspace.taskIdPrefix.trim().length > 0
+              ? { taskIdPrefix: workspace.taskIdPrefix.trim() }
+              : {}),
             ...(typeof workspace.workspaceId === 'string' && workspace.workspaceId.trim().length > 0
               ? { workspaceId: workspace.workspaceId.trim() }
               : {}),
@@ -711,6 +737,9 @@ const loadManagedRegistryDeviceForViewer = (
   const managedWorkspaces =
     entry.workspaces?.map(workspace => ({
       slug: workspace.slug,
+      ...(typeof workspace.taskIdPrefix === 'string' && workspace.taskIdPrefix.trim().length > 0
+        ? { taskIdPrefix: workspace.taskIdPrefix.trim() }
+        : {}),
       ...(typeof workspace.workspaceId === 'string' && workspace.workspaceId.trim().length > 0
         ? { workspaceId: workspace.workspaceId.trim() }
         : {}),
@@ -768,6 +797,9 @@ const normalizeManagedRegistryWorkspaceRecord = (
   }
   return {
     slug,
+    ...(typeof workspace.taskIdPrefix === 'string' && workspace.taskIdPrefix.trim().length > 0
+      ? { taskIdPrefix: workspace.taskIdPrefix.trim() }
+      : {}),
     ...(typeof workspace.workspaceId === 'string' && workspace.workspaceId.trim().length > 0
       ? { workspaceId: workspace.workspaceId.trim() }
       : {}),
@@ -979,6 +1011,7 @@ type GeneratedEnterpriseWorkspaceBootstrap = {
   companyId: string;
   companyName: string;
   companyLogoUrl?: string;
+  taskIdPrefix?: string;
   primaryAssistantAgentId?: string;
   primaryAssistantName?: string;
   primaryAssistantShortDescription?: string;
@@ -1026,7 +1059,7 @@ function resolveWorkspaceRemoteAccessAllowedEmailPatterns(
     return explicit;
   }
   const companyDomain = normalizeCompanyDomain(workspace.companyId);
-  return companyDomain ? [`*@${companyDomain}`] : [];
+  return buildRemoteAccessAllowedEmailPatternsForCompanyDomain(companyDomain);
 }
 
 const BUILTIN_COMPANY_BY_SUBDOMAIN_TOKEN = (() => {
@@ -1114,6 +1147,7 @@ const resolveBuiltinPublicWorkspaceBootstrap = (params: {
       workspaceId: match.workspaceId,
       slug: match.slug,
       displayName: match.displayName,
+      ...(match.taskIdPrefix ? { taskIdPrefix: match.taskIdPrefix } : {}),
       companyId: match.companyId,
       companyName: match.companyName,
       ...(companyLogoUrl ? { companyLogoUrl } : {}),
@@ -1172,6 +1206,7 @@ const buildGeneratedEnterpriseWorkspaceReference = (
     workspaceId: workspace.workspaceId,
     slug: workspace.slug,
     displayName: workspace.displayName,
+    ...(workspace.taskIdPrefix ? { taskIdPrefix: workspace.taskIdPrefix } : {}),
     scopeType: 'company',
     scopeId: workspace.companyId,
     companyId: workspace.companyId,
@@ -2285,6 +2320,9 @@ const resolveManagedWorkspaceAccessPatch = (
       : {}),
     ...(trimOptionalString(match.companyName)
       ? { companyName: trimOptionalString(match.companyName) }
+      : {}),
+    ...(trimOptionalString(match.taskIdPrefix)
+      ? { taskIdPrefix: trimOptionalString(match.taskIdPrefix) }
       : {}),
     ...(normalizeCompanyAssetLogoUrl(match.companyLogoUrl)
       ? { companyLogoUrl: normalizeCompanyAssetLogoUrl(match.companyLogoUrl) }
@@ -4244,8 +4282,8 @@ const applyWorkspaceVanityHtmlPresentation = (
   let output = html;
   const title = toTrimmedString(options.title);
   const iconHref = toTrimmedString(options.iconHref);
-  const iconType = iconHref?.toLowerCase().endsWith('.ico') ? 'image/x-icon' : null;
-  const appleIconHref = iconHref;
+  const faviconHref = '/favicon.png';
+  const iconType = 'image/png';
 
   if (title) {
     if (/<title>.*?<\/title>/is.test(output)) {
@@ -4258,10 +4296,10 @@ const applyWorkspaceVanityHtmlPresentation = (
     }
   }
 
-  if (iconHref) {
-    const iconTag = `<link rel="icon"${iconType ? ` type="${iconType}"` : ''} href="${escapeHtml(iconHref)}" />`;
-    const shortcutTag = `<link rel="shortcut icon"${iconType ? ` type="${iconType}"` : ''} href="${escapeHtml(iconHref)}" />`;
-    const appleTag = `<link rel="apple-touch-icon" href="${escapeHtml(appleIconHref ?? iconHref)}" />`;
+  if (iconHref || title) {
+    const iconTag = `<link rel="icon" type="${iconType}" href="${escapeHtml(faviconHref)}" />`;
+    const shortcutTag = `<link rel="shortcut icon" type="${iconType}" href="${escapeHtml(faviconHref)}" />`;
+    const appleTag = `<link rel="apple-touch-icon" href="${escapeHtml(faviconHref)}" />`;
 
     output = /<link rel="icon"[^>]*>/i.test(output)
       ? output.replace(/<link rel="icon"[^>]*>/i, iconTag)
@@ -4324,7 +4362,7 @@ const applyWorkspaceVanityHtmlPresentation = (
               window.addEventListener('load', apply, { once: true });
               window.setTimeout(apply, 1500);
             };
-          }).toString()})(${safeJson(title)}, ${safeJson(iconHref)}, ${safeJson(iconType)}, ${safeJson(appleIconHref)});</script>`
+          }).toString()})(${safeJson(title)}, ${safeJson(faviconHref)}, ${safeJson(iconType)}, ${safeJson(faviconHref)});</script>`
         : '',
       '',
     ]
@@ -6726,6 +6764,8 @@ const createProxiedRequest = async (
   headers.delete(AGLIT_PROXY_TARGET_HOST_HEADER);
   headers.delete('x-aglit-remote-session');
   headers.delete('X-Aglit-Remote-Session');
+  headers.set(REMOTE_ACCESS_REQUEST_HEADER, '1');
+  headers.set('x-aglit-remote-access-source', 'public-api');
   if (isBootstrapAuthRequest) {
     headers.delete('if-none-match');
     headers.delete('If-None-Match');
@@ -7150,22 +7190,6 @@ const serveRemoteAccessPageEntry = async (
   const workspaceDocumentTitle = workspaceBrandLabel
     ? `${workspaceBrandLabel} Workspace`
     : 'Aglit AI';
-  const workspaceIconHref =
-    trimOptionalString(publishedWorkspaceAccessPayload?.companyLogoUrl) || null;
-  const publicLoginIconHref = trimOptionalString(publicLoginHint?.companyLogoUrl);
-  const publicLoginIconIsScopedApi =
-    publicLoginIconHref?.startsWith('/api/workspace-branding') === true ||
-    publicLoginIconHref?.startsWith('/remote-access/api/workspace-branding') === true;
-  const rawEffectiveWorkspaceIconHref = exposeScopedIds
-    ? workspaceIconHref
-    : publicLoginIconIsScopedApi
-      ? null
-      : publicLoginIconHref;
-  const effectiveWorkspaceIconHref = rawEffectiveWorkspaceIconHref?.startsWith(
-    '/api/workspace-branding/'
-  )
-    ? `${apiPath}${rawEffectiveWorkspaceIconHref.slice('/api'.length)}`
-    : rawEffectiveWorkspaceIconHref;
   let remoteBootstrap: PublicRemoteBootstrapPayload | null = null;
   if (isScopedAccessRoute && workspaceId && exposeScopedIds) {
     const requestedDeviceId = normalizeRequestedRemoteDeviceId(trimOptionalString(deviceId));
@@ -7270,22 +7294,14 @@ const serveRemoteAccessPageEntry = async (
       window.__AGLIT_DEMO_COMPUTER__ = ${safeJson(builtinWorkspaceBootstrap.isDemoComputer === true)};
       (function() {
         var title = ${safeJson(workspaceDocumentTitle)};
-        var iconHref = ${safeJson(effectiveWorkspaceIconHref)};
+        var iconHref = '/favicon.png';
         var applyBranding = function() {
           try {
             if (title) {
               document.title = title;
             }
-            if (!iconHref) {
-              return;
-            }
-            var normalizedIconHref =
-              typeof iconHref === 'string' ? iconHref.split('?')[0].toLowerCase() : '';
             var appleIconHref = iconHref;
-            var iconMimeType =
-              normalizedIconHref.endsWith('.ico')
-                ? 'image/x-icon'
-                : null;
+            var iconMimeType = 'image/png';
             var ensureLink = function(rel) {
               var link = document.querySelector('link[rel="' + rel + '"]');
               if (!link) {
@@ -7397,30 +7413,33 @@ const serveRemoteAccessPageEntry = async (
     /<title>[^<]*<\/title>/i,
     `<title>${escapeHtml(workspaceDocumentTitle)}</title>`
   );
-  if (effectiveWorkspaceIconHref) {
-    const workspaceIconType = effectiveWorkspaceIconHref.toLowerCase().endsWith('.ico')
-      ? 'image/x-icon'
-      : 'image/png';
-    const workspaceAppleIconHref = effectiveWorkspaceIconHref;
+  {
+    const faviconHref = '/favicon.png';
+    const faviconType = 'image/png';
     html = html.replace(
       /<link rel="icon"[^>]*href="[^"]*"[^>]*>/i,
-      `<link rel="icon" type="${workspaceIconType}" href="${escapeHtml(effectiveWorkspaceIconHref)}" />`
+      `<link rel="icon" type="${faviconType}" href="${escapeHtml(faviconHref)}" />`
     );
     if (/<link rel="shortcut icon"[^>]*href="[^"]*"[^>]*>/i.test(html)) {
       html = html.replace(
         /<link rel="shortcut icon"[^>]*href="[^"]*"[^>]*>/i,
-        `<link rel="shortcut icon" type="${workspaceIconType}" href="${escapeHtml(effectiveWorkspaceIconHref)}" />`
+        `<link rel="shortcut icon" type="${faviconType}" href="${escapeHtml(faviconHref)}" />`
       );
     } else {
       html = html.replace(
         /<link rel="icon"[^>]*href="[^"]*"[^>]*>/i,
-        `<link rel="icon" type="${workspaceIconType}" href="${escapeHtml(effectiveWorkspaceIconHref)}" />\n<link rel="shortcut icon" type="${workspaceIconType}" href="${escapeHtml(effectiveWorkspaceIconHref)}" />`
+        `<link rel="icon" type="${faviconType}" href="${escapeHtml(faviconHref)}" />\n<link rel="shortcut icon" type="${faviconType}" href="${escapeHtml(faviconHref)}" />`
       );
     }
-    html = html.replace(
-      /<link rel="apple-touch-icon"[^>]*href="[^"]*"[^>]*>/i,
-      `<link rel="apple-touch-icon" href="${escapeHtml(workspaceAppleIconHref)}" />`
-    );
+    html = /<link rel="apple-touch-icon"[^>]*href="[^"]*"[^>]*>/i.test(html)
+      ? html.replace(
+          /<link rel="apple-touch-icon"[^>]*href="[^"]*"[^>]*>/i,
+          `<link rel="apple-touch-icon" href="${escapeHtml(faviconHref)}" />`
+        )
+      : html.replace(
+          /<\/head>/i,
+          `<link rel="apple-touch-icon" href="${escapeHtml(faviconHref)}" />\n</head>`
+        );
   }
   const headInjection = `${surfaceMetaTag}\n${agentMetaTag}\n${deviceMetaTag}\n${bootstrapStyle}\n${bootstrapScript}`;
   if (/<head[^>]*>/i.test(html)) {
@@ -7638,6 +7657,13 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   );
   const rawPathname = url.pathname;
   const earlyNormalizedPathname = normalizeScopedPrefix(rawPathname || '/');
+  const isPrimaryAppRootRequest =
+    requestHostname === 'app.aglit.ai' && earlyNormalizedPathname === '/';
+  const isPrimaryAppUnscopedRemoteAccessPageRequest =
+    requestHostname === 'app.aglit.ai' &&
+    (earlyNormalizedPathname === '/' ||
+      earlyNormalizedPathname === REMOTE_ACCESS_PAGE_PREFIX ||
+      earlyNormalizedPathname === `${REMOTE_ACCESS_PAGE_PREFIX}/`);
   const earlyAllowViteDev =
     url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '::1';
   const respondWithMissingRemoteAsset = (): Response => {
@@ -7673,7 +7699,9 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     );
     return assetResponse ?? respondWithMissingRemoteAsset();
   }
-  const canonicalPathname = canonicalizeRemoteAccessPath(rawPathname);
+  const canonicalPathname = isPrimaryAppRootRequest
+    ? REMOTE_ACCESS_PAGE_PREFIX
+    : canonicalizeRemoteAccessPath(rawPathname);
   if (canonicalPathname === REMOTE_ACCESS_LEGACY_CHAT_AUTH_PATH) {
     return c.json(
       {
@@ -7924,16 +7952,17 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     null;
   const hasScopedAccessContext = Boolean(requestedWorkspaceId);
   const hasVanityPublicLoginHint = Boolean(buildVanityPublicLoginHintPayload(vanitySubdomain));
+  const allowPublicUnauthenticatedPageEntry =
+    isPageEntryRequest && (hasVanityPublicLoginHint || isPrimaryAppUnscopedRemoteAccessPageRequest);
   if (isLocalDevRequestHost && url.pathname === `${REMOTE_API_PREFIX}/system/remote-user-access`) {
     const targetUrl = `${getLocalDevMainApiOrigin(env)}/system/remote-user-access${url.search}`;
     return fetch(new Request(targetUrl, c.req.raw));
   }
   const authenticatedUser = await resolveAuthenticatedUser(c);
-  if (
-    !authenticatedUser &&
-    !hasScopedAccessContext &&
-    !(isPageEntryRequest && hasVanityPublicLoginHint)
-  ) {
+  if (!authenticatedUser && requestHostname === 'app.aglit.ai' && isPageEntryRequest) {
+    return Response.redirect('https://aglit.ai', 302);
+  }
+  if (!authenticatedUser && !hasScopedAccessContext && !allowPublicUnauthenticatedPageEntry) {
     console.warn('[RemoteChatProxy] Authentication failed for request', {
       reason: 'resolveAuthenticatedUser returned null',
       hasSessionCookie: Boolean(
@@ -10407,30 +10436,42 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         .toLowerCase()
         .includes('text/event-stream');
 
-      let response: Response;
-      try {
-        response = await executeFetch();
-      } catch (error) {
-        if (canUseWorkspaceTunnelFallback(forwardedPath)) {
-          throw error;
+      const retryDelays = allowSignedTransportRetry ? REMOTE_PROXY_IDEMPOTENT_RETRY_DELAYS_MS : [0];
+      let response: Response | null = null;
+      let lastFetchError: unknown = null;
+      for (let attempt = 0; attempt <= retryDelays.length; attempt += 1) {
+        if (attempt > 0) {
+          await delay(retryDelays[attempt - 1] ?? 0);
         }
-        if (hasSignedNonce && !allowSignedTransportRetry) {
+        try {
+          response = await executeFetch();
+        } catch (error) {
+          lastFetchError = error;
+          if (canUseWorkspaceTunnelFallback(forwardedPath)) {
+            throw error;
+          }
+          if (hasSignedNonce && !allowSignedTransportRetry) {
+            console.warn(
+              '[RemoteChatProxy] Upstream fetch failed for signed request, not retrying',
+              error
+            );
+            throw error;
+          }
+          if (attempt >= retryDelays.length) {
+            break;
+          }
           console.warn(
-            '[RemoteChatProxy] Upstream fetch failed for signed request, not retrying',
-            error
+            allowSignedTransportRetry
+              ? '[RemoteChatProxy] Upstream fetch failed for signed idempotent request, retrying'
+              : '[RemoteChatProxy] Upstream fetch failed, retrying',
+            { attempt: attempt + 1, maxAttempts: retryDelays.length + 1, error }
           );
-          throw error;
+          continue;
         }
-        console.warn(
-          allowSignedTransportRetry
-            ? '[RemoteChatProxy] Upstream fetch failed for signed idempotent request, retrying once...'
-            : '[RemoteChatProxy] Upstream fetch failed, retrying once...',
-          error
-        );
-        response = await executeFetch();
-      }
 
-      if (isTransientTunnelStatus(response.status)) {
+        if (!isTransientTunnelStatus(response.status)) {
+          break;
+        }
         if (canUseWorkspaceTunnelFallback(forwardedPath)) {
           const workspaceTunnelFallback = await buildWorkspaceTunnelFallbackResponse(
             forwardedPath,
@@ -10441,29 +10482,35 @@ const handleChatRequest = async (c: HonoRequestContext) => {
             return workspaceTunnelFallback;
           }
         }
-        if (isEventStreamRequest && allowTunnelRefreshRetry) {
-          const transientStatus = response.status;
-          await response.body?.cancel();
-          throw new TunnelRefreshRequiredError(
-            `Remote tunnel returned status ${transientStatus} for event stream`
-          );
-        }
         if (hasSignedNonce && !allowSignedTransportRetry) {
           console.warn(
             '[RemoteChatProxy] Upstream returned',
             response.status,
             'for signed request, not retrying'
           );
+          break;
+        }
+        if (attempt >= retryDelays.length) {
+          if (isEventStreamRequest && allowTunnelRefreshRetry) {
+            const transientStatus = response.status;
+            await response.body?.cancel();
+            throw new TunnelRefreshRequiredError(
+              `Remote tunnel returned status ${transientStatus} for event stream`
+            );
+          }
+          break;
         } else {
           console.warn(
             allowSignedTransportRetry
-              ? '[RemoteChatProxy] Upstream returned retryable status for signed idempotent request, retrying once'
-              : '[RemoteChatProxy] Upstream returned retryable status, retrying once',
-            response.status
+              ? '[RemoteChatProxy] Upstream returned retryable status for signed idempotent request, retrying'
+              : '[RemoteChatProxy] Upstream returned retryable status, retrying',
+            { status: response.status, attempt: attempt + 1, maxAttempts: retryDelays.length + 1 }
           );
           await response.body?.cancel();
-          response = await executeFetch();
         }
+      }
+      if (!response) {
+        throw lastFetchError ?? new Error('Remote tunnel fetch failed before receiving a response');
       }
 
       // Handle 304 Not Modified - pass through directly without body

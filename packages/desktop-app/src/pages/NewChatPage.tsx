@@ -75,7 +75,16 @@ import {
   normalizeExamplePhraseList,
   normalizeSessionProvider,
 } from '@aglit-ai/types';
-import { AlertTriangle, ListTodo, Mail, Sparkles, Terminal, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  Globe2,
+  ListTodo,
+  Mail,
+  Monitor,
+  Sparkles,
+  Terminal,
+  X,
+} from 'lucide-react';
 
 import { type SendMessageAttachmentInput, runtimeAPI } from '../api/runtime-api';
 import { RecentConversationsPanel } from '../components/RecentConversationsPanel';
@@ -94,6 +103,7 @@ import {
 } from '../components/chat/new-chat/newChatUtils';
 import { TodoListDialog } from '../components/chat/shared/TodoListDialog';
 import { p1_terminalTools, p1_todoTools } from '../generated/tool-client';
+import { useRemoteWorkspaceSelection } from '../hooks/useRemoteWorkspaceSelection';
 import { useToast } from '../hooks/useToast';
 import { RemoteChatPage } from '../pages/RemoteChatPage';
 import { useAgentStore } from '../stores/agentStore';
@@ -111,7 +121,6 @@ import { useRemoteNewChatLaunchStore } from '../stores/remoteNewChatLaunchStore'
 import { useRemoteResolvedContextStore } from '../stores/remoteResolvedContextStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
-import { useSelectedWorkspaceStore } from '../stores/selectedWorkspaceStore';
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
 import { useSessionNavigationStore } from '../stores/sessionNavigationStore';
 import type { ApiAgent } from '../types/api';
@@ -126,6 +135,40 @@ import { getTaskRunSessionIdFromRunResponse } from '../utils/taskRunSession';
 
 const hasLiveStreamEntries = (streams: Record<string, LiveStream> | null | undefined): boolean =>
   Boolean(streams && Object.keys(streams).length > 0);
+
+const isDesktopLiveStream = (stream: LiveStream | null | undefined): boolean =>
+  Boolean(
+    stream &&
+    (stream.appId === WELL_KNOWN_APP_IDS.DESKTOP ||
+      stream.type === 'desktop' ||
+      stream.streamId === 'display-1')
+  );
+
+type DesktopBrowserShortcutKey = {
+  passthroughKey: 'fn' | 'Win';
+};
+
+const resolveDesktopBrowserShortcutKey = (): DesktopBrowserShortcutKey | null => {
+  if (typeof navigator === 'undefined') {
+    return null;
+  }
+  const nav = navigator as Navigator & { userAgentData?: { platform?: string } };
+  const platformSource = [nav.userAgentData?.platform, nav.platform, nav.userAgent]
+    .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
+    .join(' ')
+    .toLowerCase();
+  if (platformSource.includes('mac')) {
+    return {
+      passthroughKey: 'fn',
+    };
+  }
+  if (platformSource.includes('win')) {
+    return {
+      passthroughKey: 'Win',
+    };
+  }
+  return null;
+};
 
 const readTaskPreviewString = (
   record: Record<string, unknown> | null | undefined,
@@ -784,7 +827,8 @@ const buildDevNewChatDebugPayload = (payload: unknown): string => {
 };
 
 export const NewChatPage = React.memo(function NewChatPage() {
-  const [showDesktopBrowserShortcutHint, setShowDesktopBrowserShortcutHint] = React.useState(false);
+  const [desktopBrowserShortcutKey, setDesktopBrowserShortcutKey] =
+    React.useState<DesktopBrowserShortcutKey | null>(null);
   const remoteHeaderDevices = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
   const remoteHeaderSelectedDeviceId = useRemoteBootstrapStore(
     state => state.remoteHeaderSelectedDeviceId
@@ -833,7 +877,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const { error: showError } = useToast();
 
   React.useEffect(() => {
-    setShowDesktopBrowserShortcutHint(!isElectronDesktopContext());
+    setDesktopBrowserShortcutKey(
+      isElectronDesktopContext() ? null : resolveDesktopBrowserShortcutKey()
+    );
   }, []);
 
   const appendConversationMessage = useSessionConversationStore(state => state.appendMessage);
@@ -899,62 +945,28 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const routeAgentId = useRemoteRouteStore(state => state.agentId);
   const routeSessionInitAgentId = useRemoteRouteStore(state => state.sessionInitAgentId);
   const replaceRemoteRoute = useRemoteRouteStore(state => state.replaceRoute);
-  const isRemoteScopedPage = isRemoteScopedLocation();
-  const forcedReferenceId = React.useMemo(() => {
-    return remoteScopeWorkspaceId?.trim() || routeWorkspaceId?.trim() || null;
-  }, [remoteScopeWorkspaceId, routeWorkspaceId]);
   const {
     references,
     refreshing: refreshingWorkspaces,
     refreshWorkspaces,
-    workspaces,
     selectedWorkspace,
     isResolvingRoutedWorkspace,
     setSelectedWorkspaceId,
-  } = useWorkspace({ forcedReferenceId });
-  const { workspaces: allHeaderWorkspaces, refreshWorkspaces: refreshAllHeaderWorkspaces } =
-    useWorkspace();
-  const selectedWorkspaceSelectionMode = useSelectedWorkspaceStore(state => state.selectionMode);
-  const remoteHeaderWorkspaces = React.useMemo(
-    () =>
-      isRemoteScopedLocation()
-        ? workspaces.filter(
-            workspace =>
-              !isDefaultWorkspace(workspace) &&
-              workspace.slug?.trim().toLowerCase() !== 'default-workspace'
-          )
-        : workspaces,
-    [isRemoteScopedPage, workspaces]
-  );
+    forcedReferenceId,
+    headerWorkspaces: remoteHeaderWorkspaces,
+    selectedHeaderWorkspaceId: selectedRemoteHeaderWorkspaceId,
+    isRemoteScopedPage,
+  } = useRemoteWorkspaceSelection();
+  const {
+    workspaces: allHeaderWorkspaces,
+    refreshWorkspaces: refreshAllHeaderWorkspaces,
+    refreshing: refreshingAllHeaderWorkspaces,
+  } = useWorkspace();
   const hasRoutedWorkspaceScope = Boolean(
     (routeWorkspaceId && routeWorkspaceId.trim().length > 0) ||
     (remoteScopeWorkspaceId && remoteScopeWorkspaceId.trim().length > 0) ||
     (forcedReferenceId && forcedReferenceId.trim().length > 0)
   );
-  const selectedRemoteHeaderWorkspaceId = React.useMemo(() => {
-    const matchingWorkspace = remoteHeaderWorkspaces.find(
-      workspace => workspace.id === selectedWorkspace.id
-    );
-    return matchingWorkspace?.id ?? remoteHeaderWorkspaces[0]?.id ?? selectedWorkspace.id;
-  }, [remoteHeaderWorkspaces, selectedWorkspace.id]);
-  React.useEffect(() => {
-    if (!routeWorkspaceId || selectedWorkspaceSelectionMode !== 'auto') {
-      return;
-    }
-    const matchingWorkspace = workspaces.find(
-      workspace => !isDefaultWorkspace(workspace) && workspace.id === routeWorkspaceId
-    );
-    if (!matchingWorkspace || matchingWorkspace.id === selectedWorkspace.id) {
-      return;
-    }
-    setSelectedWorkspaceId(matchingWorkspace.id, { selectionMode: 'auto' });
-  }, [
-    routeWorkspaceId,
-    selectedWorkspace.id,
-    selectedWorkspaceSelectionMode,
-    setSelectedWorkspaceId,
-    workspaces,
-  ]);
   const resolvedRemoteWorkspaceId = forcedReferenceId || routeWorkspaceId || null;
   const isDefaultSelectedWorkspace = isDefaultWorkspace(selectedWorkspace);
   const canonicalSelectedWorkspaceId = isDefaultSelectedWorkspace
@@ -1537,7 +1549,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
   );
   const [chatPanelWidth, setChatPanelWidth] = React.useState(NEW_CHAT_PANEL_DEFAULT_WIDTH_PX);
   const [chatsDrawerOpen, setChatsDrawerOpen] = React.useState(false);
-  const [tasksDrawerOpen, setTasksDrawerOpen] = React.useState(false);
   const personalizationReferenceId = isDefaultSelectedWorkspace ? null : selectedWorkspace.id;
   const personalizationEnabled = !isRemoteScopedLocation() && isDefaultSelectedWorkspace;
   const { personalization: homePersonalization, setPersonalization: setHomePersonalization } =
@@ -1738,10 +1749,20 @@ export const NewChatPage = React.memo(function NewChatPage() {
     }
   }, [liveStreams.length, streamSessionId]);
   const focusedLiveStreamRequest = useFocusedLiveStreamStore(state => state.request);
+  const selectedLiveStreamId = useFocusedLiveStreamStore(state =>
+    streamSessionId ? (state.selectedStreamIds[streamSessionId] ?? null) : null
+  );
   const clearFocusedLiveStreamRequest = useFocusedLiveStreamStore(state => state.clearRequest);
   const focusedLiveStream = React.useMemo(
     () => liveStreams.find(stream => stream.streamId === focusedLiveStreamId) ?? null,
     [focusedLiveStreamId, liveStreams]
+  );
+  const desktopLiveStream = React.useMemo(
+    () =>
+      liveStreams.find(stream => isDesktopLiveStream(stream) && stream.status === 'running') ??
+      liveStreams.find(stream => isDesktopLiveStream(stream)) ??
+      null,
+    [liveStreams]
   );
   React.useEffect(() => {
     if (!focusedLiveStreamRequest || focusedLiveStreamRequest.sessionId !== streamSessionId) {
@@ -1750,6 +1771,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
     setFocusedLiveStreamId(focusedLiveStreamRequest.streamId);
     clearFocusedLiveStreamRequest(focusedLiveStreamRequest.nonce);
   }, [clearFocusedLiveStreamRequest, focusedLiveStreamRequest, streamSessionId]);
+  React.useEffect(() => {
+    if (!selectedLiveStreamId) {
+      return;
+    }
+    setFocusedLiveStreamId(selectedLiveStreamId);
+  }, [selectedLiveStreamId]);
   React.useEffect(() => {
     if (!focusedLiveStream || !focusedLiveStreamRequest) {
       return;
@@ -1779,13 +1806,20 @@ export const NewChatPage = React.memo(function NewChatPage() {
     };
   }, [focusedLiveStream, focusedLiveStreamRequest]);
   const embeddedLiveStream = React.useMemo(
-    () =>
-      focusedLiveStream ??
-      liveStreams.find(stream => stream.appId === 'desktop' || stream.type === 'desktop') ??
-      liveStreams[0] ??
-      null,
-    [focusedLiveStream, liveStreams]
+    () => focusedLiveStream ?? desktopLiveStream ?? liveStreams[0] ?? null,
+    [desktopLiveStream, focusedLiveStream, liveStreams]
   );
+  const embeddedLiveStreamIsDesktop = isDesktopLiveStream(embeddedLiveStream);
+  const shouldShowDesktopStreamThumb = Boolean(
+    embeddedLiveStream && !embeddedLiveStreamIsDesktop && desktopLiveStream
+  );
+  const desktopStreamThumbSrc = React.useMemo(() => {
+    if (!desktopLiveStream) {
+      return null;
+    }
+    const latestPath = getLatestVisualPath(desktopLiveStream);
+    return latestPath ? (resolveSessionAssetSrc([latestPath]) ?? latestPath) : null;
+  }, [desktopLiveStream]);
   const workspaceDeviceLabels = React.useMemo(
     () =>
       Object.fromEntries(
@@ -1840,6 +1874,20 @@ export const NewChatPage = React.memo(function NewChatPage() {
       Promise.resolve(refreshAllHeaderWorkspaces()),
     ]);
   }, [refreshAllHeaderWorkspaces, refreshWorkspaces]);
+  React.useEffect(() => {
+    if (!isRemoteScopedPage) {
+      return;
+    }
+    if (allHeaderWorkspaces.length > remoteHeaderWorkspaces.length) {
+      return;
+    }
+    void refreshAllHeaderWorkspaces();
+  }, [
+    allHeaderWorkspaces.length,
+    isRemoteScopedPage,
+    refreshAllHeaderWorkspaces,
+    remoteHeaderWorkspaces.length,
+  ]);
   const workspaceDeviceDescriptions = React.useMemo(
     () => ({
       ...Object.fromEntries(
@@ -1897,9 +1945,26 @@ export const NewChatPage = React.memo(function NewChatPage() {
     headerSelectorWorkspaces.find(workspace => workspace.id === selectedWorkspace.id)?.id ??
     headerSelectorWorkspaces[0]?.id ??
     selectedWorkspace.id;
+  const fallbackRemoteWorkspaceId = React.useMemo(
+    () =>
+      headerSelectorWorkspaces.find(
+        workspace =>
+          !isDefaultWorkspace(workspace) && workspace.id === selectedRemoteHeaderWorkspaceId
+      )?.id ??
+      headerSelectorWorkspaces.find(workspace => !isDefaultWorkspace(workspace))?.id ??
+      null,
+    [headerSelectorWorkspaces, selectedRemoteHeaderWorkspaceId]
+  );
+  const headerSelectorOptionsPending =
+    isRemoteScopedPage &&
+    allHeaderWorkspaces.length <= remoteHeaderWorkspaces.length &&
+    (refreshingAllHeaderWorkspaces || allHeaderWorkspaces.length === 0);
   const embeddedStreamWorkspaceId =
-    resolvedRemoteWorkspaceId || selectedWorkspaceTaskScopeId || forcedReferenceId;
-  const newTaskHref = React.useMemo(() => {
+    resolvedRemoteWorkspaceId ||
+    selectedWorkspaceTaskScopeId ||
+    forcedReferenceId ||
+    fallbackRemoteWorkspaceId;
+  const newChatHref = React.useMemo(() => {
     if (typeof window === 'undefined') {
       return '#';
     }
@@ -1927,10 +1992,47 @@ export const NewChatPage = React.memo(function NewChatPage() {
       'sceenario',
       'examplePhraseFilter',
       'cacheBust',
+      'remoteLaunched',
     ]) {
       url.searchParams.delete(key);
     }
     url.searchParams.delete('mode');
+    return `${url.pathname}${url.search}${url.hash}`;
+  }, [embeddedStreamWorkspaceId, remoteHeaderSelectedDeviceId, remoteScopeDeviceId, routeDeviceId]);
+  const tasksHref = React.useMemo(() => {
+    if (typeof window === 'undefined') {
+      return '#';
+    }
+    const url = new URL(window.location.href);
+    const deviceId =
+      remoteHeaderSelectedDeviceId?.trim() ||
+      remoteScopeDeviceId?.trim() ||
+      routeDeviceId?.trim() ||
+      '';
+    if (deviceId && embeddedStreamWorkspaceId) {
+      url.pathname = buildRemoteAccessViewPath(deviceId, embeddedStreamWorkspaceId, {
+        page: 'tasks',
+        sessionId: null,
+      });
+    } else if (deviceId) {
+      url.pathname = buildRemoteBrowserRoutePath('deviceTasks', { deviceId });
+    }
+    for (const key of [
+      'sessionId',
+      'session',
+      'sessionOwnerToken',
+      'auditToken',
+      'scenarioId',
+      'scenario',
+      'sceenario',
+      'examplePhraseFilter',
+      'cacheBust',
+      'remoteLaunched',
+      'mode',
+      'view',
+    ]) {
+      url.searchParams.delete(key);
+    }
     return `${url.pathname}${url.search}${url.hash}`;
   }, [embeddedStreamWorkspaceId, remoteHeaderSelectedDeviceId, remoteScopeDeviceId, routeDeviceId]);
   const canUseWindowedOverlay =
@@ -2941,7 +3043,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     ) {
       return;
     }
-    if (embeddedLiveStream?.streamId && embeddedLiveStream.status === 'running') {
+    if (desktopLiveStream?.streamId && desktopLiveStream.status === 'running') {
       setDesktopStreamStartState('ready');
       setDesktopStreamStartMessage(null);
       return;
@@ -3063,8 +3165,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
     activeRouteSessionId,
     agentId,
     canUseWindowedOverlay,
-    embeddedLiveStream?.status,
-    embeddedLiveStream?.streamId,
+    desktopLiveStream?.status,
+    desktopLiveStream?.streamId,
     getCreatedSessionAgentId,
     isDefaultSelectedWorkspace,
     isRemoteScopedRoute,
@@ -3079,9 +3181,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
   ]);
 
   const handleFocusedDesktopAction = React.useCallback(async () => {
-    const existingDesktopStream = liveStreams.find(
-      stream => stream.appId === WELL_KNOWN_APP_IDS.DESKTOP && stream.status === 'running'
-    );
+    const existingDesktopStream =
+      desktopLiveStream?.status === 'running' ? desktopLiveStream : null;
     if (existingDesktopStream?.streamId) {
       setFocusedLiveStreamId(existingDesktopStream.streamId);
       return;
@@ -3154,10 +3255,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
   }, [
     activeRouteSessionId,
     agentId,
+    desktopLiveStream,
     ensureDraftSession,
     getCreatedSessionAgentId,
     isDefaultSelectedWorkspace,
-    liveStreams,
     remoteHeaderSelectedDeviceId,
     remoteScopeDeviceId,
     resolvedRemoteWorkspaceId,
@@ -3682,6 +3783,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
         if (!opened) {
           return;
         }
+        useAttachmentStore.getState().clearPendingAttachment(sessionId);
+        if (attachmentSessionId !== sessionId) {
+          useAttachmentStore.getState().clearPendingAttachment(attachmentSessionId);
+        }
         setDraft('');
         setQueuedMessages([]);
         setDraftSessionId(null);
@@ -3971,6 +4076,46 @@ export const NewChatPage = React.memo(function NewChatPage() {
     routeChatAgentId,
     setCurrentView,
   ]);
+  const handleOpenNewChatPage = React.useCallback(() => {
+    if (activeChatSessionId) {
+      closeActiveChatPanel();
+      return;
+    }
+    replaceRemoteRoute({
+      view: 'new-chat',
+      sessionId: null,
+      mode: 'text',
+      agentId: routeChatAgentId || agentId,
+    });
+    setCurrentView('new-chat');
+  }, [
+    activeChatSessionId,
+    agentId,
+    closeActiveChatPanel,
+    replaceRemoteRoute,
+    routeChatAgentId,
+    setCurrentView,
+  ]);
+  const handleOpenTasksPage = React.useCallback(() => {
+    setChatsDrawerOpen(false);
+    if (activeChatSessionId) {
+      closeActiveChatPanel();
+    }
+    replaceRemoteRoute({
+      view: 'tasks',
+      sessionId: null,
+      mode: 'text',
+      agentId: routeChatAgentId || agentId,
+    });
+    setCurrentView('tasks');
+  }, [
+    activeChatSessionId,
+    agentId,
+    closeActiveChatPanel,
+    replaceRemoteRoute,
+    routeChatAgentId,
+    setCurrentView,
+  ]);
 
   React.useEffect(() => {
     if (process.env.NODE_ENV === 'production' || typeof window === 'undefined') {
@@ -4039,6 +4184,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       workspaceDeviceDescriptions={workspaceDeviceDescriptions}
       workspaceDeviceEmails={workspaceDeviceEmails}
       devicePreviewSrcs={devicePreviewSrcs}
+      deferOpenUntilOptionsReady={headerSelectorOptionsPending}
     />
   );
 
@@ -4058,19 +4204,19 @@ export const NewChatPage = React.memo(function NewChatPage() {
           <RemoteWorkspaceHeader
             selector={remoteWorkspaceHeaderSelector}
             chatsOpen={chatsDrawerOpen}
-            tasksOpen={tasksDrawerOpen}
+            tasksOpen={false}
+            showChatToggle={false}
             todoCount={queuedMessages.length}
             chatMode={activeChatSessionId ? 'existing' : 'new'}
             onToggleChats={() => {
-              setTasksDrawerOpen(false);
               setChatsDrawerOpen(open => !open);
             }}
-            onToggleTasks={() => {
-              setChatsDrawerOpen(false);
-              setTasksDrawerOpen(open => !open);
-            }}
-            onNewTask={activeChatSessionId ? closeActiveChatPanel : undefined}
-            newTaskHref={newTaskHref}
+            onToggleTasks={handleOpenTasksPage}
+            tasksHref={tasksHref}
+            brandHref={newChatHref}
+            onBrandClick={handleOpenNewChatPage}
+            onNewChat={handleOpenNewChatPage}
+            newChatHref={newChatHref}
           />
           <div className="mx-auto flex w-full max-w-[760px] flex-1 flex-col px-1">
             <RemoteWorkspaceLoadingState />
@@ -4104,19 +4250,19 @@ export const NewChatPage = React.memo(function NewChatPage() {
         <RemoteWorkspaceHeader
           selector={remoteWorkspaceHeaderSelector}
           chatsOpen={chatsDrawerOpen}
-          tasksOpen={tasksDrawerOpen}
+          tasksOpen={false}
+          showChatToggle={false}
           todoCount={queuedMessages.length}
           chatMode={activeChatSessionId ? 'existing' : 'new'}
           onToggleChats={() => {
-            setTasksDrawerOpen(false);
             setChatsDrawerOpen(open => !open);
           }}
-          onToggleTasks={() => {
-            setChatsDrawerOpen(false);
-            setTasksDrawerOpen(open => !open);
-          }}
-          onNewTask={activeChatSessionId ? closeActiveChatPanel : undefined}
-          newTaskHref={newTaskHref}
+          onToggleTasks={handleOpenTasksPage}
+          tasksHref={tasksHref}
+          brandHref={newChatHref}
+          onBrandClick={handleOpenNewChatPage}
+          onNewChat={handleOpenNewChatPage}
+          newChatHref={newChatHref}
         />
 
         <main className="relative min-h-0 flex-1 pb-12 pt-4">
@@ -4162,6 +4308,25 @@ export const NewChatPage = React.memo(function NewChatPage() {
                     void handleFocusedTerminalAction();
                   }}
                 />
+              ) : null}
+              {shouldShowDesktopStreamThumb && desktopLiveStream ? (
+                <button
+                  type="button"
+                  className="aglit-new-chat-desktop-thumb"
+                  onClick={() => {
+                    void handleFocusedDesktopAction();
+                  }}
+                  aria-label="Show desktop stream"
+                  title="Desktop"
+                >
+                  <span className="aglit-new-chat-desktop-thumb-frame">
+                    {desktopStreamThumbSrc ? (
+                      <img src={desktopStreamThumbSrc} alt="" draggable={false} />
+                    ) : (
+                      <Monitor className="h-5 w-5" aria-hidden="true" />
+                    )}
+                  </span>
+                </button>
               ) : null}
               {embeddedLiveStream ? (
                 <button
@@ -4223,10 +4388,16 @@ export const NewChatPage = React.memo(function NewChatPage() {
                     autoFocus
                   />
                 </div>
-                {showDesktopBrowserShortcutHint ? (
+                {desktopBrowserShortcutKey ? (
                   <p className="aglit-new-chat-shortcut-hint text-center text-[12px] font-medium leading-5 text-neutral-500">
-                    For OS-level keyboard shortcuts, hold fn on Mac or Win on Windows while using
-                    the shortcut.
+                    For OS-level keyboard shortcuts, hold{' '}
+                    <kbd className="inline-flex items-center gap-1 rounded border border-neutral-300 bg-white px-1.5 py-0.5 font-semibold text-neutral-700 shadow-sm">
+                      {desktopBrowserShortcutKey.passthroughKey === 'fn' ? (
+                        <Globe2 className="h-3 w-3" aria-hidden="true" />
+                      ) : null}
+                      {desktopBrowserShortcutKey.passthroughKey}
+                    </kbd>{' '}
+                    while using the shortcut.
                   </p>
                 ) : null}
               </div>
@@ -4278,16 +4449,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
           />
         ) : null}
       </NewChatSideDrawer>
-      <NewChatSideDrawer
-        open={tasksDrawerOpen}
-        title="Tasks"
-        subtitle={selectedWorkspace.label}
-        onClose={() => setTasksDrawerOpen(false)}
-        className="aglit-new-chat-tasks-drawer"
-      >
-        <div className="min-h-0 flex-1" />
-      </NewChatSideDrawer>
-
       {inlineVoiceSession ? (
         <div className="fixed inset-0 z-50 bg-slate-950">
           <ChatDialog

@@ -24,6 +24,7 @@ import i18n from './i18n';
 import './index.css';
 import { AvatarTestPage } from './pages/AvatarTestPage';
 import { RemoteTwoFactorPage } from './pages/RemoteTwoFactorPage';
+import type { View } from './stores/pageStore';
 import { useThemeStore } from './stores/themeStore';
 
 if (typeof window !== 'undefined') {
@@ -103,6 +104,33 @@ if (!isRemotePageMode && !shouldTreatAsRemoteChat && !isTwoFactorMode) {
   }
 }
 const isAvatarTestMode = window.location.pathname === '/avatar-test';
+
+const resolveInitialLocalView = (pathname: string): View | undefined => {
+  switch (pathname) {
+    case '/home':
+      return 'home';
+    case '/aglits':
+      return 'aglits';
+    case '/tasks':
+      return 'tasks';
+    case '/skills':
+      return 'skills';
+    case '/devices':
+      return 'devices';
+    case '/apps':
+      return 'apps';
+    case '/browser':
+      return 'browser';
+    case '/containers':
+      return 'container';
+    case '/chat':
+      return 'chat';
+    case '/settings':
+      return 'settings';
+    default:
+      return undefined;
+  }
+};
 
 // Only add minimum splash time for desktop app, not remote chat (which had issues with delays)
 const MIN_STARTUP_SCREEN_MS = isRemotePageMode || isAvatarTestMode ? 0 : 5000;
@@ -219,7 +247,7 @@ root.render(
     ) : (
       <>
         <WakeWordSummonListener />
-        <App />
+        <App initialView={resolveInitialLocalView(startupPathname)} />
       </>
     )}
     {/* Temporarily disabled ReactQueryDevtools to prevent forced display */}

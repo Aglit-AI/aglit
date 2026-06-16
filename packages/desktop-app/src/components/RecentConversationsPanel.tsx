@@ -775,6 +775,10 @@ interface RecentConversationsPanelProps {
     summary: P1ChatConversationSummary,
     context: RecentConversationContext
   ) => string | undefined;
+  isConversationHighlighted?: (
+    summary: P1ChatConversationSummary,
+    context: RecentConversationContext
+  ) => boolean;
   title?: string;
   emptyStateMessage?: string;
   customEntries?: CustomConversationEntry[];
@@ -793,6 +797,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   agentId,
   onConversationClick,
   getConversationHref,
+  isConversationHighlighted,
   title,
   emptyStateMessage,
   customEntries = [],
@@ -816,7 +821,11 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   }, []);
   const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
   const remoteScopeDeviceId = useRemoteScopeStore(state => state.deviceId);
-  const isSharedRemoteWorkspaceContext = Boolean(remoteScopeWorkspaceId);
+  const remoteRouteWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
+  const remoteRouteDeviceId = useRemoteRouteStore(state => state.deviceId);
+  const effectiveRemoteWorkspaceId = remoteScopeWorkspaceId || remoteRouteWorkspaceId;
+  const effectiveRemoteDeviceId = remoteScopeDeviceId || remoteRouteDeviceId;
+  const isSharedRemoteWorkspaceContext = Boolean(effectiveRemoteWorkspaceId);
   const remoteScopeAuthReady = useRemoteScopeStore(state => state.authReady);
   const remoteWorkspaceAuthReady =
     !isSharedRemoteWorkspaceContext || remoteScopeAuthReady || isRemoteAccessAuthReady();
@@ -840,8 +849,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     if (isRemoteWorkspaceContext) {
       return JSON.stringify({
         remote: true,
-        deviceId: remoteScopeDeviceId?.trim() || null,
-        workspaceId: remoteScopeWorkspaceId?.trim() || null,
+        deviceId: effectiveRemoteDeviceId?.trim() || null,
+        workspaceId: effectiveRemoteWorkspaceId?.trim() || null,
         agentId: normalizedAgentId,
       });
     }
@@ -850,7 +859,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       remote: false,
       agentId: normalizedAgentId,
     });
-  }, [agentId, isRemoteWorkspaceContext, remoteScopeDeviceId, remoteScopeWorkspaceId]);
+  }, [agentId, effectiveRemoteDeviceId, effectiveRemoteWorkspaceId, isRemoteWorkspaceContext]);
   const lastIdentityFetchKeyRef = React.useRef<string | null>(null);
   const [requestedLimit, setRequestedLimit] = React.useState(RECENT_CONVERSATIONS_PAGE_SIZE);
   const conversationListRef = React.useRef<HTMLDivElement>(null);
@@ -1030,8 +1039,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     // previous data remains visible. We seed before the lastIdentity guard (the guard only
     // suppresses redundant *fetches* for stable non-remote identities).
     if (isRemoteWorkspaceContext) {
-      const devId = remoteScopeDeviceId;
-      const wsId = remoteScopeWorkspaceId;
+      const devId = effectiveRemoteDeviceId;
+      const wsId = effectiveRemoteWorkspaceId;
       if (devId && wsId) {
         const seeded = useSessionHistoryStore.getState().loadPersistedRemoteRecents(devId, wsId);
         if (seeded) {
@@ -1073,6 +1082,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     remoteWorkspaceAuthReady,
     requestedLimit,
     summaries.length,
+    effectiveRemoteDeviceId,
+    effectiveRemoteWorkspaceId,
   ]);
 
   // Fallback polling only when SSE is disconnected
@@ -1837,7 +1848,10 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                 );
                 const assistantPreviewText =
                   previewParts.latestMessage ?? previewParts.fallbackText;
-                const isSelectedConversation = selectedConversationId === summary.id;
+                const isHighlightedConversation =
+                  isConversationHighlighted?.(summary, context) === true;
+                const isSelectedConversation =
+                  selectedConversationId === summary.id || isHighlightedConversation;
                 const tooltipParts = [displayTitle];
                 if (assistantPreviewText) {
                   tooltipParts.push(stripPastedTags(assistantPreviewText));
@@ -1852,6 +1866,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                   {
                     key: summary.id,
                     'data-testid': 'recent-conversation-row',
+                    'data-focused-conversation': isHighlightedConversation ? 'true' : undefined,
                     ...(conversationHref
                       ? { href: conversationHref }
                       : { type: 'button' as const, disabled }),
@@ -2126,7 +2141,10 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                 const assistantPreviewText =
                   previewParts.latestMessage ?? previewParts.fallbackText;
                 const hasPreviewText = Boolean(assistantPreviewText);
-                const isSelectedConversation = selectedConversationId === summary.id;
+                const isHighlightedConversation =
+                  isConversationHighlighted?.(summary, context) === true;
+                const isSelectedConversation =
+                  selectedConversationId === summary.id || isHighlightedConversation;
                 const sessionRemoteAuth = (
                   summary.sessionContext as
                     | { remoteAuth?: SessionContext['remoteAuth'] }
@@ -2150,6 +2168,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                   {
                     key: summary.id,
                     'data-testid': 'recent-conversation-row',
+                    'data-focused-conversation': isHighlightedConversation ? 'true' : undefined,
                     ...(conversationHref
                       ? { href: conversationHref }
                       : { type: 'button' as const, disabled }),

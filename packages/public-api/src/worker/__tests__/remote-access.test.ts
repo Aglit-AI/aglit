@@ -1583,6 +1583,80 @@ describe('Multi-device remote access', () => {
     fetchSpy.mockRestore();
   });
 
+  it('does not use aglit.ai wildcard patterns to expose managed devices in GET /me/devices', async () => {
+    const env = createEnv();
+
+    currentUserId = 'aglit-employee-viewer';
+    currentUserEmail = 'employee@aglit.ai';
+
+    const response = await app.request(
+      '/me/devices',
+      {
+        method: 'GET',
+        headers: baseHeaders,
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    const json = (await response.json()) as {
+      success: boolean;
+      devices: Array<{
+        deviceId: string;
+        deviceName: string;
+        shared: boolean;
+      }>;
+    };
+
+    expect(json.success).toBe(true);
+    expect(json.devices.map(device => device.deviceId)).not.toEqual(
+      expect.arrayContaining(['6ff440cb793a8849', '7ff0961a4b103a28', '17c125cde5b5f413'])
+    );
+  });
+
+  it('includes all managed registry devices for allen@aglit.ai in GET /me/devices', async () => {
+    const env = createEnv();
+
+    currentUserId = 'google_100000000000000000001';
+    currentUserEmail = 'allen@aglit.ai';
+
+    const response = await app.request(
+      '/me/devices',
+      {
+        method: 'GET',
+        headers: baseHeaders,
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    const json = (await response.json()) as {
+      success: boolean;
+      devices: Array<{
+        deviceId: string;
+        deviceName: string;
+        shared: boolean;
+        managedWorkspaces?: unknown[];
+      }>;
+    };
+
+    expect(json.success).toBe(true);
+    expect(json.devices.map(device => device.deviceId)).toEqual(
+      expect.arrayContaining([
+        '6274c588cc041450',
+        '6ff440cb793a8849',
+        '7ff0961a4b103a28',
+        '17c125cde5b5f413',
+      ])
+    );
+    expect(json.devices.find(device => device.deviceId === '6ff440cb793a8849')?.shared).toBe(false);
+    expect(
+      Array.isArray(
+        json.devices.find(device => device.deviceId === '6ff440cb793a8849')?.managedWorkspaces
+      )
+    ).toBe(true);
+  });
+
   it('migrates legacy single-device record to multi-device format', async () => {
     // Set up legacy single-device record
     await tunnelRegistry.put(

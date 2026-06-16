@@ -9,7 +9,6 @@ import {
   RemoteSessionSummary,
   RemoteTwoFactorChallenge,
   type TranslationKey,
-  isBrowserHostedAppHostname,
 } from '@aglit-ai/types';
 import { Copy, Eye } from 'lucide-react';
 
@@ -26,14 +25,16 @@ import { UpdateDialogContainer } from './components/UpdateDialog';
 import { UpgradePlanDialog } from './components/UpgradePlanDialog';
 import { RemoteDesktopWebRtcHostProvider } from './components/chat/RemoteDesktopWebRtcHost';
 import { preloadVRM } from './components/chat/voice';
-import { SettingsLoginDialog } from './components/settings/SettingsLoginDialog';
 import {
   ProviderSetupDialog,
   VisionProviderSetupDialog,
 } from './components/setup/ProviderSetupDialog';
 import { UnifiedSetupWizard } from './components/setup/wizard/UnifiedSetupWizard';
 import { getApiBaseUrl } from './config/api';
-import { isElectronDesktopContext } from './config/app-execution-context';
+import {
+  isBrowserHostedAppContext,
+  isElectronDesktopContext,
+} from './config/app-execution-context';
 import { matchRemoteRoute } from './config/remote-route-paths';
 import {
   clearRemoteRuntimeWindowState,
@@ -60,6 +61,7 @@ import { useWorkspaceBranding, useWorkspaceThemeStyle } from './hooks/useWorkspa
 import { NewChatPage } from './pages/NewChatPage';
 import { RemoteChatPage } from './pages/RemoteChatPage';
 import { RemoteTwoFactorPage } from './pages/RemoteTwoFactorPage';
+import { TasksPage } from './pages/TasksPage';
 import { WorkspacePage } from './pages/aglits/WorkspacePage';
 import { AppsPage } from './pages/apps/AppsPage';
 import { BrowserPage } from './pages/browser/BrowserPage';
@@ -212,7 +214,6 @@ const isDeveloperOnlyView = (view: View): boolean => DEVELOPER_ONLY_VIEWS.includ
 
 const RETIRED_PAGE_VIEWS: View[] = [
   'agents',
-  'tasks',
   'tools-builtin',
   'tools-custom',
   'tools-mcp',
@@ -226,6 +227,7 @@ const isRemoteRouteBoundView = (view: View): boolean =>
   view === 'new-chat' ||
   view === 'home' ||
   view === 'chat' ||
+  view === 'tasks' ||
   view === 'computer' ||
   view === 'terminal';
 
@@ -501,7 +503,9 @@ function AppShell({
       : remoteChatInitialSurface === 'terminal'
         ? 'remote-terminal'
         : null;
-  const isMockChatSurface = effectiveView === 'new-chat' || effectiveView === 'chat';
+  const isTasksSurface = effectiveView === 'tasks';
+  const isMockChatSurface =
+    effectiveView === 'new-chat' || effectiveView === 'chat' || isTasksSurface;
   const showSharedShell = effectiveShowShell && !isMobileEmbeddedRemote && !isMockChatSurface;
 
   // Set platform CSS class on <html> for platform-specific styling (e.g., title bar padding)
@@ -553,6 +557,8 @@ function AppShell({
     switch (view) {
       case 'aglits':
         return '/aglits';
+      case 'tasks':
+        return '/tasks';
       case 'skills':
         return '/skills';
       case 'devices':
@@ -669,12 +675,6 @@ function AppShell({
     user,
     isAuthenticated: storeIsAuthenticated,
     isAuthResolved: storeIsAuthResolved,
-    isSigningIn,
-    signIn,
-    signInWithApple,
-    signInWithFacebook,
-    signInWithMicrosoft,
-    signInWithX,
   } = useAuth();
   const isAuthenticated = remoteScoped ? storeRemoteRuntimeAuthReady : storeIsAuthenticated;
   const isAuthResolved = remoteScoped ? storeRemoteAuthResolved : storeIsAuthResolved;
@@ -732,11 +732,8 @@ function AppShell({
   // Desktop: enable once auth resolves (login not required for local use)
   // Remote: require authentication
   const isDesktop = isElectronDesktopContext();
-  const isBrowserHostedAppShell =
-    !isDesktop &&
-    typeof window !== 'undefined' &&
-    isBrowserHostedAppHostname(window.location.hostname);
-  const shouldShowBrowserLoginDialog =
+  const isBrowserHostedAppShell = !isDesktop && isBrowserHostedAppContext();
+  const shouldRedirectBrowserHostedLogin =
     isBrowserHostedAppShell && !remoteScoped && isAuthResolved && !isAuthenticated;
   const remoteRuntime = typeof window !== 'undefined' ? getRemoteRuntime() : null;
   const isWorkspaceRemoteContext =
@@ -777,7 +774,7 @@ function AppShell({
   const voiceIsCapturing = useVoiceServiceStore(state => state.isCapturing);
 
   useEffect(() => {
-    if (!remoteScoped || !effectiveInitialView) {
+    if (!effectiveInitialView) {
       return;
     }
     if (initialRemoteViewAppliedRef.current) {
@@ -785,9 +782,9 @@ function AppShell({
     }
     initialRemoteViewAppliedRef.current = true;
     if (currentView !== effectiveInitialView) {
-      setCurrentView(effectiveInitialView);
+      setCurrentView(resolveActiveView(effectiveInitialView));
     }
-  }, [currentView, effectiveInitialView, remoteScoped, setCurrentView]);
+  }, [currentView, effectiveInitialView, setCurrentView]);
 
   useEffect(() => {
     if (remoteScoped) {
@@ -1271,7 +1268,7 @@ function AppShell({
       }
 
       if (view === 'tasks') {
-        setCurrentView('new-chat');
+        setCurrentView('tasks');
         return;
       }
 
@@ -2632,25 +2629,15 @@ function AppShell({
     }
   }, [activeChallenge]);
 
-  const handleBrowserGoogleSignIn = useCallback(async () => {
-    await signIn();
-  }, [signIn]);
-
-  const handleBrowserXSignIn = useCallback(async () => {
-    await signInWithX();
-  }, [signInWithX]);
-
-  const handleBrowserFacebookSignIn = useCallback(async () => {
-    await signInWithFacebook();
-  }, [signInWithFacebook]);
-
-  const handleBrowserAppleSignIn = useCallback(async () => {
-    await signInWithApple();
-  }, [signInWithApple]);
-
-  const handleBrowserMicrosoftSignIn = useCallback(async () => {
-    await signInWithMicrosoft();
-  }, [signInWithMicrosoft]);
+  useEffect(() => {
+    if (!shouldRedirectBrowserHostedLogin || typeof window === 'undefined') {
+      return;
+    }
+    const loginUrl = new URL('/', 'https://aglit.ai');
+    loginUrl.searchParams.set('login', '1');
+    loginUrl.searchParams.set('redirectTo', window.location.href);
+    window.location.replace(loginUrl.toString());
+  }, [shouldRedirectBrowserHostedLogin]);
 
   // Handle sidebar navigation
   const handleSidebarClick = useCallback(
@@ -2786,6 +2773,7 @@ function AppShell({
       effectiveView !== 'new-chat' &&
       effectiveView !== 'home' &&
       effectiveView !== 'chat' &&
+      effectiveView !== 'tasks' &&
       effectiveView !== 'computer' &&
       effectiveView !== 'terminal'
     ) {
@@ -3022,26 +3010,36 @@ function AppShell({
                     className="relative z-10 h-full w-full"
                     style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
                   >
-                    {(effectiveView === 'new-chat' ||
-                      effectiveView === 'home' ||
-                      isMockChatSurface) && (
+                    {isTasksSurface ? (
                       <div
                         className={`absolute inset-0 ${
                           remoteScoped ? '' : 'animate-page-transition'
                         }`}
                       >
-                        {!hasMountedNewChatOnce ? (
-                          <div className="flex h-full w-full items-center justify-center px-6">
-                            <div
-                              className="aglit-remote-loading-mark"
-                              aria-label="Preparing chat"
-                            />
-                          </div>
-                        ) : (
-                          <NewChatPage />
-                        )}
+                        <TasksPage />
                       </div>
-                    )}
+                    ) : null}
+                    {!isTasksSurface &&
+                      (effectiveView === 'new-chat' ||
+                        effectiveView === 'home' ||
+                        isMockChatSurface) && (
+                        <div
+                          className={`absolute inset-0 ${
+                            remoteScoped ? '' : 'animate-page-transition'
+                          }`}
+                        >
+                          {!hasMountedNewChatOnce ? (
+                            <div className="flex h-full w-full items-center justify-center px-6">
+                              <div
+                                className="aglit-remote-loading-mark"
+                                aria-label="Preparing chat"
+                              />
+                            </div>
+                          ) : (
+                            <NewChatPage />
+                          )}
+                        </div>
+                      )}
                     {effectiveView !== 'chat' &&
                       remoteScoped &&
                       (effectiveView === 'computer' || effectiveView === 'terminal') && (
@@ -3286,16 +3284,9 @@ function AppShell({
           hideTrigger
         />
 
-        <SettingsLoginDialog
-          isOpen={shouldShowBrowserLoginDialog}
-          onClose={() => {}}
-          isSigningIn={isSigningIn}
-          onGoogleSignIn={handleBrowserGoogleSignIn}
-          onXSignIn={handleBrowserXSignIn}
-          onFacebookSignIn={handleBrowserFacebookSignIn}
-          onAppleSignIn={handleBrowserAppleSignIn}
-          onMicrosoftSignIn={handleBrowserMicrosoftSignIn}
-        />
+        {shouldRedirectBrowserHostedLogin ? (
+          <div className="fixed inset-0 z-[2000] bg-white" aria-hidden="true" />
+        ) : null}
       </div>
     </RemoteDesktopWebRtcHostProvider>
   );

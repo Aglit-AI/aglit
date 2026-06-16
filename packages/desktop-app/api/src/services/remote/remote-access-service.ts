@@ -202,18 +202,17 @@ const getRegisteredDeviceBatterySpecs = (): RegisteredDeviceSpecs['battery'] | u
   }
 };
 
-const sanitizeRegisteredDeviceModelText = (
+const VIRTUAL_DEVICE_MODEL_RE =
+  /\b(virtual machine|vmware|virtualbox|parallels|hyper-v|qemu|utm|kvm)\b|virtualmac/i;
+
+export const sanitizeRegisteredDeviceModelText = (
   value: string | null | undefined
 ): string | undefined => {
   const trimmed = typeof value === 'string' ? value.trim() : '';
   if (!trimmed) {
     return undefined;
   }
-  if (
-    /\b(virtual machine|virtualmac|vmware|virtualbox|parallels|hyper-v|qemu|utm|kvm)\b/i.test(
-      trimmed
-    )
-  ) {
+  if (VIRTUAL_DEVICE_MODEL_RE.test(trimmed)) {
     return undefined;
   }
   const sanitized = trimmed
@@ -507,7 +506,6 @@ const MANAGED_TUNNEL_ORIGIN_HEALTH_PATH = '/remote-access/api/health';
 const CLOUDFLARE_ORIGIN_FAILURE_STATUSES = new Set([
   502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 530, 1033,
 ]);
-const USER_REMOTE_ACCESS_TUNNEL_MAX_CONSECUTIVE_FAILURES = 3;
 const readPositiveIntegerEnv = (name: string, fallback: number): number => {
   const raw = process.env[name]?.trim();
   if (!raw) {
@@ -516,6 +514,10 @@ const readPositiveIntegerEnv = (name: string, fallback: number): number => {
   const parsed = Number.parseInt(raw, 10);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 };
+const USER_REMOTE_ACCESS_TUNNEL_MAX_CONSECUTIVE_FAILURES = readPositiveIntegerEnv(
+  'AGLIT_REMOTE_ACCESS_TUNNEL_MAX_CONSECUTIVE_FAILURES',
+  2
+);
 const USER_REMOTE_ACCESS_HEARTBEAT_INTERVAL_MS = readPositiveIntegerEnv(
   'AGLIT_REMOTE_ACCESS_HEARTBEAT_INTERVAL_MS',
   15_000
@@ -538,7 +540,7 @@ const USER_REMOTE_ACCESS_TUNNEL_STARTUP_REACHABILITY_INTERVAL_MS = readPositiveI
 );
 const USER_REMOTE_ACCESS_PENDING_VERIFICATION_RETRY_MS = readPositiveIntegerEnv(
   'AGLIT_REMOTE_ACCESS_PENDING_VERIFICATION_RETRY_MS',
-  USER_REMOTE_ACCESS_TUNNEL_RECOVERY_RETRY_MS
+  10_000
 );
 const USER_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS_ENABLED =
   process.env.AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS === '1' ||
@@ -6593,8 +6595,8 @@ export class RemoteAccessService extends EventEmitter {
     let skipNetworkCheck = false;
 
     if (isManagedTunnelHostname) {
-      // Only skip health check if we verified the tunnel very recently (within last 30 seconds)
-      // This prevents reusing stale/dead tunnels
+      // Agent-scoped tunnels can reuse a very recent health check. The managed user/device API
+      // tunnel is checked every heartbeat because stale origins break the stable device alias.
       const HEALTH_CHECK_INTERVAL_MS = 30000; // 30 seconds
 
       if (agentId === USER_REMOTE_ACCESS_AGENT_ID) {
@@ -6602,21 +6604,12 @@ export class RemoteAccessService extends EventEmitter {
           this.userRemoteAccessTunnel?.info?.url &&
           this.normalizeTunnelHostname(this.userRemoteAccessTunnel.info.url);
         if (currentUrl === hostname && this.userRemoteAccessTunnel?.info?.lastHeartbeat) {
-          if (!this.userRemoteAccessPendingReachabilityVerification) {
-            const lastHeartbeatTime = new Date(
-              this.userRemoteAccessTunnel.info.lastHeartbeat
-            ).getTime();
-            const timeSinceHeartbeat = Date.now() - lastHeartbeatTime;
-            skipNetworkCheck = timeSinceHeartbeat < HEALTH_CHECK_INTERVAL_MS;
-            if (skipNetworkCheck) {
-              verboseLog(
-                `🔁 [Reachability] Reusing ${this.tunnelProviderLabel()} tunnel ${hostname} (verified ${Math.round(timeSinceHeartbeat / 1000)}s ago)`
-              );
-            }
-          } else {
+          if (this.userRemoteAccessPendingReachabilityVerification) {
             verboseLog(
               `🔍 [Reachability] Pending verification for restored user tunnel ${hostname}; forcing network health check`
             );
+          } else {
+            verboseLog(`🔍 [Reachability] Verifying managed user tunnel ${hostname} on heartbeat`);
           }
         }
       } else if (agentId) {
@@ -6982,7 +6975,7 @@ export class RemoteAccessService extends EventEmitter {
       info: tunnelInfo,
     };
 
-    this.userTunnelCooldownUntil = Date.now() + 60000;
+    this.userTunnelCooldownUntil = Date.now() + 10_000;
     this.userRemoteAccessPendingReachabilityVerification = deferredReachabilityVerification;
     this.schedulePendingUserTunnelVerification();
     verboseLog('⏳ [UserRemoteAccess] Warming restored tunnel; skipping restarts for 30s');

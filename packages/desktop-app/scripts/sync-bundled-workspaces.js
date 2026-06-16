@@ -19,9 +19,7 @@ function parseArgs(argv) {
     }
     if (arg === '--app') {
       const appPathArg = argv[++index];
-      args.appPath = path.isAbsolute(appPathArg)
-        ? appPathArg
-        : path.resolve(repoRoot, appPathArg);
+      args.appPath = path.isAbsolute(appPathArg) ? appPathArg : path.resolve(repoRoot, appPathArg);
       continue;
     }
     if (arg === '--skip-export') {
@@ -75,6 +73,21 @@ function copyDirectory(sourceDir, targetDir) {
   fs.cpSync(sourceDir, targetDir, { recursive: true });
 }
 
+function ensureDefaultWorkspaceDistEntrypoint() {
+  const entrypoint = path.join(
+    repoRoot,
+    'packages',
+    'default-workspace',
+    'dist',
+    'src',
+    'index.js'
+  );
+  if (fs.existsSync(entrypoint)) {
+    return;
+  }
+  runPnpmScript('@aglit-ai/default-workspace', 'build');
+}
+
 function syncWorkspacesIntoApp(appPath) {
   const resourcesRoot = path.join(appPath, 'Contents', 'Resources');
   if (!fs.existsSync(resourcesRoot)) {
@@ -109,6 +122,7 @@ function main() {
   if (!args.skipExport) {
     fixWorkspaceEsmImports('template-workspace');
     fixWorkspaceEsmImports('default-workspace');
+    ensureDefaultWorkspaceDistEntrypoint();
     fixWorkspaceEsmImports('aglit-workspace');
     fixWorkspaceEsmImports('enterprise-workspace');
     runPnpmScript('@aglit-ai/aglit-workspace', 'export:defaults');

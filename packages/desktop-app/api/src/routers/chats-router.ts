@@ -106,6 +106,7 @@ const parseCoordinateSystem = (value: unknown): WebRtcInputCoordinateSystem | un
     ? value
     : undefined;
 const WORKER_WEBRTC_ICE_SERVERS_HEADER = 'x-aglit-worker-webrtc-ice-servers';
+const REMOTE_ACCESS_REQUEST_HEADER = 'x-aglit-remote-access-request';
 const WEBRTC_HOST_READY_TIMEOUT_MS = 30_000;
 const WEBRTC_HOST_READY_FAST_ACK_TIMEOUT_MS = 2_500;
 
@@ -167,6 +168,12 @@ export const buildProviderStreamForwardHeaders = (req: Request): Record<string, 
   copyStringHeader(req, headers, 'x-aglit-session-owner', 'x-aglit-session-owner');
   copyStringHeader(req, headers, 'x-aglit-client-instance', 'x-aglit-client-instance');
   copyStringHeader(req, headers, 'x-aglit-device-label', 'x-aglit-device-label');
+  copyStringHeader(req, headers, REMOTE_ACCESS_REQUEST_HEADER, REMOTE_ACCESS_REQUEST_HEADER);
+  copyStringHeader(req, headers, 'x-aglit-remote-access-source', 'x-aglit-remote-access-source');
+  if (!headers[REMOTE_ACCESS_REQUEST_HEADER] && req.originalUrl?.includes('/remote-access/')) {
+    headers[REMOTE_ACCESS_REQUEST_HEADER] = '1';
+    headers['x-aglit-remote-access-source'] = 'desktop';
+  }
 
   return headers;
 };
@@ -1671,7 +1678,8 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       result.body.sessionId.trim().length > 0
     ) {
       const isRemoteAccessRequest =
-        typeof req.originalUrl === 'string' && req.originalUrl.includes('/remote-access/');
+        req.headers[REMOTE_ACCESS_REQUEST_HEADER] === '1' ||
+        (typeof req.originalUrl === 'string' && req.originalUrl.includes('/remote-access/'));
       const focusResult =
         remotelyInitiated === true || isRemoteAccessRequest
           ? {

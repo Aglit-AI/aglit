@@ -188,6 +188,7 @@ const normalizeReferences = (references: unknown): AglitReferenceSummary[] => {
       scopeType,
       scopeId,
       displayName: toTrimmedString(value.displayName),
+      taskIdPrefix: toTrimmedString(value.taskIdPrefix),
       packageName: toTrimmedString(value.packageName),
       repositoryUrl: toTrimmedString(value.repositoryUrl),
       clonePath: toTrimmedString(value.clonePath),
@@ -345,6 +346,7 @@ const buildReferenceFromActiveAccess = (
     workspaceId,
     slug,
     displayName: toTrimmedString(access.displayName),
+    taskIdPrefix: toTrimmedString(access.taskIdPrefix),
     scopeType: scope.scopeType,
     scopeId: scope.scopeId,
     companyId: toTrimmedString(access.companyId),
@@ -371,6 +373,7 @@ const mergeReferenceWithActiveAccess = (
 ): AglitReferenceSummary => {
   const scope = resolveScopeFromActiveAccess(access);
   const accessDisplayName = toTrimmedString(access.displayName);
+  const accessTaskIdPrefix = toTrimmedString(access.taskIdPrefix);
   const accessCompanyId = toTrimmedString(access.companyId);
   const accessOrganizationId = toTrimmedString(access.organizationId);
   const accessTeamId = toTrimmedString(access.teamId);
@@ -397,6 +400,7 @@ const mergeReferenceWithActiveAccess = (
     scopeType: reference.scopeType ?? scope.scopeType,
     scopeId: reference.scopeId ?? scope.scopeId,
     displayName: accessDisplayName || reference.displayName,
+    taskIdPrefix: accessTaskIdPrefix || reference.taskIdPrefix,
     companyId: accessCompanyId || reference.companyId,
     organizationId: accessOrganizationId || reference.organizationId,
     teamId: accessTeamId || reference.teamId,
@@ -962,6 +966,9 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
   );
 
   const selectedWorkspace = useMemo<AglitWorkspace>(() => {
+    if (routedWorkspace) {
+      return routedWorkspace;
+    }
     return (
       stabilizedWorkspaces.find(workspace => workspace.id === selectedWorkspaceId) ||
       stabilizedWorkspaces.find(workspace => workspace.id === preferredWorkspaceId) ||
@@ -975,7 +982,7 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
         primaryAssistantExamplePhrases: [],
       }
     );
-  }, [preferredWorkspaceId, selectedWorkspaceId, stabilizedWorkspaces]);
+  }, [preferredWorkspaceId, routedWorkspace, selectedWorkspaceId, stabilizedWorkspaces]);
 
   useEffect(() => {
     if (loading || !hasLoadedReferences) {

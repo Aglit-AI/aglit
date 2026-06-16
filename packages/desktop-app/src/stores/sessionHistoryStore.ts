@@ -20,6 +20,7 @@ type LoadRecentConversationsResult = {
 let recentConversationsLoadPromise: Promise<LoadRecentConversationsResult> | null = null;
 let recentConversationsLastRequestKey: string | null = null;
 let recentConversationsLastRequestAt = 0;
+let recentConversationsActiveScopeKey: string | null = null;
 const RECENT_CONVERSATIONS_REQUEST_DEDUPE_MS = 750;
 const RECENT_CONVERSATIONS_MEMORY_CACHE_MS = 30000;
 
@@ -402,6 +403,15 @@ const buildRecentConversationRequestKey = (
   });
 };
 
+const buildRecentConversationScopeKey = (): string => {
+  const isRemote = isRemoteChatMode();
+  return JSON.stringify({
+    remote: isRemote,
+    deviceId: isRemote ? (getRemoteDeviceId() ?? null) : null,
+    workspaceId: isRemote ? resolveRemoteWorkspaceId() : null,
+  });
+};
+
 export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => ({
   summaries: [],
   currentConversation: null,
@@ -442,6 +452,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
             hasMore: seeded.hasMore,
             lastScanTime: seeded.lastScanTime,
           });
+          recentConversationsActiveScopeKey = buildRecentConversationScopeKey();
           console.log(
             '[sessionHistoryStore] auto-seeded remote recents on loadRecent (before fetch)',
             {
@@ -468,6 +479,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
       return { success: true, skipped: true };
     }
     const requestKey = buildRecentConversationRequestKey(limit, agentId, normalizedOffset, options);
+    const scopeKey = buildRecentConversationScopeKey();
     const now = Date.now();
     // For remote workspace, do not short-circuit the fetch using the in-memory recent cache.
     // We want to refresh (to keep the persisted blob up to date) even right after seeding.
@@ -505,6 +517,12 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
           return { success: false, skipped: true };
         }
         set(state => {
+          const shouldPreserveRemoteRows =
+            isWorkspaceRemote &&
+            normalizedOffset === 0 &&
+            data.summaries.length === 0 &&
+            state.summaries.length > 0 &&
+            recentConversationsActiveScopeKey === scopeKey;
           const mergedSummaries =
             normalizedOffset > 0
               ? [
@@ -513,16 +531,19 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
                     summary => !state.summaries.some(existing => existing.id === summary.id)
                   ),
                 ]
-              : data.summaries;
+              : shouldPreserveRemoteRows
+                ? state.summaries
+                : data.summaries;
 
           return {
             summaries: mergedSummaries,
-            totalCount: data.totalCount,
+            totalCount: shouldPreserveRemoteRows ? state.totalCount : data.totalCount,
             lastScanTime: data.lastScanTime,
-            hasMore: data.hasMore,
+            hasMore: shouldPreserveRemoteRows ? state.hasMore : data.hasMore,
             loading: false,
           };
         });
+        recentConversationsActiveScopeKey = scopeKey;
 
         // Persist for remote scopes so recents survive refresh and show immediately on next load
         // while still fetching fresh in background.

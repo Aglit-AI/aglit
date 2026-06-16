@@ -132,6 +132,7 @@ interface WorkspaceAccessPayload {
   workspaceId: string;
   slug: string;
   displayName?: string;
+  taskIdPrefix?: string;
   companyId?: string;
   organizationId?: string;
   teamId?: string;
@@ -2657,14 +2658,21 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       setShowLoginDialog(false);
       setShowTwoFactorPage(false);
       clearRemoteResolvedContext();
+      const nextView = routeView === 'chat' ? 'new-chat' : routeView;
       replaceRoute({
         deviceId: remoteHeaderSelectedDeviceId,
         workspaceId: normalized,
-        view: 'new-chat',
+        view: nextView,
         sessionId: null,
       });
     },
-    [clearRemoteResolvedContext, remoteHeaderSelectedDeviceId, replaceRoute, workspaceReferenceId]
+    [
+      clearRemoteResolvedContext,
+      remoteHeaderSelectedDeviceId,
+      replaceRoute,
+      routeView,
+      workspaceReferenceId,
+    ]
   );
 
   const handleDownloadClick = useCallback((platform: 'ios' | 'android') => {

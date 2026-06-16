@@ -3,7 +3,7 @@ import { useSettingsStore } from '@/stores/settingsStore';
 
 import React from 'react';
 
-import { ListTodo, MessageSquare } from 'lucide-react';
+import { ListTodo, MessageSquare, Plus } from 'lucide-react';
 
 import { SettingsDialog } from '../settings/SettingsDialog';
 
@@ -11,8 +11,14 @@ type RemoteWorkspaceHeaderProps = {
   selector: React.ReactNode;
   chatsOpen: boolean;
   tasksOpen?: boolean;
-  onToggleChats: () => void;
+  showChatToggle?: boolean;
+  brandHref?: string;
+  onBrandClick?: () => void;
+  onNewChat?: () => void;
+  newChatHref?: string;
+  onToggleChats?: () => void;
   onToggleTasks?: () => void;
+  tasksHref?: string;
   onNewTask?: () => void;
   newTaskHref?: string;
   todoCount?: number;
@@ -58,8 +64,14 @@ export function RemoteWorkspaceHeader({
   selector,
   chatsOpen,
   tasksOpen = false,
+  showChatToggle = true,
+  brandHref,
+  onBrandClick,
+  onNewChat,
+  newChatHref,
   onToggleChats,
   onToggleTasks,
+  tasksHref,
   onNewTask,
   newTaskHref,
   todoCount = 0,
@@ -74,33 +86,102 @@ export function RemoteWorkspaceHeader({
     user && (user.firstName || user.lastName)
       ? [user.firstName, user.lastName].filter(Boolean).join(' ')
       : user?.email || remoteUserEmail || 'Account';
-  const accountSubtitle = user?.email || remoteUserEmail || '';
   const initials = getInitials(accountName);
+  const newChatActive = chatMode === 'new' && !tasksOpen;
 
   return (
     <>
       <header className="flex h-14 shrink-0 items-center gap-4">
         <a
-          href={newTaskHref ?? '#'}
+          href={brandHref ?? newChatHref ?? newTaskHref ?? '#'}
           onClick={event => {
-            if (!onNewTask || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+            const handler = onBrandClick ?? onNewChat;
+            if (!handler || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
               return;
             }
             event.preventDefault();
-            onNewTask();
+            handler();
           }}
           className="select-none text-[18px] font-medium uppercase tracking-[0.32em] text-neutral-950 no-underline transition hover:text-neutral-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20"
-          aria-label={chatMode === 'existing' ? 'Start a new task' : 'New task'}
+          aria-label={chatMode === 'existing' ? 'Open new chat' : 'New chat'}
         >
           Aglit
         </a>
         <div className="h-9 w-px bg-neutral-200" />
         <div className="min-w-0">{selector}</div>
         <div className="ml-auto flex items-center gap-3">
-          {onToggleTasks ? (
-            <button
-              type="button"
-              onClick={onToggleTasks}
+          {onNewChat || newChatHref ? (
+            <a
+              href={newChatHref ?? '#'}
+              onClick={event => {
+                if (newChatActive) {
+                  event.preventDefault();
+                  return;
+                }
+                if (
+                  !onNewChat ||
+                  event.metaKey ||
+                  event.ctrlKey ||
+                  event.shiftKey ||
+                  event.altKey
+                ) {
+                  return;
+                }
+                event.preventDefault();
+                onNewChat();
+              }}
+              className={`inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold no-underline transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20 ${
+                newChatActive
+                  ? 'cursor-default bg-neutral-800 text-white/75 shadow-none'
+                  : 'bg-neutral-950 text-white shadow-sm hover:bg-neutral-800'
+              }`}
+              aria-label="New chat"
+              aria-disabled={newChatActive}
+              title="New chat"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              <span>New Chat</span>
+            </a>
+          ) : null}
+          {onNewTask || newTaskHref ? (
+            <a
+              href={newTaskHref ?? '#'}
+              onClick={event => {
+                if (
+                  !onNewTask ||
+                  event.metaKey ||
+                  event.ctrlKey ||
+                  event.shiftKey ||
+                  event.altKey
+                ) {
+                  return;
+                }
+                event.preventDefault();
+                onNewTask();
+              }}
+              className="aglit-remote-header-icon-button inline-flex no-underline"
+              aria-label="New task"
+              title="New task"
+            >
+              <Plus className="h-4 w-4" />
+            </a>
+          ) : null}
+          {onToggleTasks || tasksHref ? (
+            <a
+              href={tasksHref ?? '#'}
+              onClick={event => {
+                if (
+                  !onToggleTasks ||
+                  event.metaKey ||
+                  event.ctrlKey ||
+                  event.shiftKey ||
+                  event.altKey
+                ) {
+                  return;
+                }
+                event.preventDefault();
+                onToggleTasks();
+              }}
               className={`aglit-remote-header-icon-button relative ${tasksOpen ? 'is-active' : ''}`}
               aria-label="Tasks"
               aria-pressed={tasksOpen}
@@ -112,23 +193,25 @@ export function RemoteWorkspaceHeader({
                   {todoCount > 9 ? '9+' : todoCount}
                 </span>
               ) : null}
+            </a>
+          ) : null}
+          {showChatToggle && onToggleChats ? (
+            <button
+              type="button"
+              onClick={onToggleChats}
+              className={`aglit-remote-header-icon-button ${chatsOpen ? 'is-active' : ''}`}
+              aria-label="Chats"
+              aria-pressed={chatsOpen}
+            >
+              <MessageSquare className="h-4 w-4" />
             </button>
           ) : null}
           <button
             type="button"
-            onClick={onToggleChats}
-            className={`aglit-remote-header-icon-button ${chatsOpen ? 'is-active' : ''}`}
-            aria-label="Chats"
-            aria-pressed={chatsOpen}
-          >
-            <MessageSquare className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
             onClick={() => openSettings('account')}
             className="aglit-new-chat-account-button"
-            aria-label={accountSubtitle ? `Account: ${accountSubtitle}` : 'Account'}
-            title={accountSubtitle || accountName}
+            aria-label="Account"
+            title="Account"
           >
             <span className="aglit-new-chat-account-avatar">{initials}</span>
           </button>

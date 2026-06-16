@@ -35,6 +35,7 @@ export type AglitReferenceSummary = {
   workspaceId?: string;
   slug: string;
   displayName?: string;
+  taskIdPrefix?: string;
   packageName?: string;
   repositoryUrl?: string;
   clonePath?: string;
@@ -60,6 +61,7 @@ export type AglitWorkspace = {
   id: string;
   label: string;
   slug?: string;
+  taskIdPrefix?: string;
   scopeType?: 'company' | 'organization' | 'team';
   scopeId?: string;
   companyId?: string;
@@ -115,6 +117,42 @@ const firstNonEmptyString = (...values: Array<string | null | undefined>): strin
     }
   }
   return undefined;
+};
+
+export const normalizeWorkspaceTaskIdPrefix = (
+  value: string | null | undefined
+): string | undefined => {
+  const normalized =
+    value
+      ?.trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, '') ?? '';
+  return normalized.length > 0 ? normalized.slice(0, 8) : undefined;
+};
+
+export const deriveWorkspaceTaskIdPrefix = (
+  workspace: Partial<
+    Pick<
+      AglitWorkspace,
+      'taskIdPrefix' | 'label' | 'companyName' | 'organizationName' | 'teamName' | 'slug'
+    >
+  >
+): string => {
+  const configured = normalizeWorkspaceTaskIdPrefix(workspace.taskIdPrefix);
+  if (configured) {
+    return configured;
+  }
+  return (
+    normalizeWorkspaceTaskIdPrefix(
+      firstNonEmptyString(
+        workspace.label,
+        workspace.companyName,
+        workspace.organizationName,
+        workspace.teamName,
+        workspace.slug
+      )?.slice(0, 4)
+    ) || 'TASK'
+  );
 };
 
 export const normalizePrimaryAssistantAgentId = (
@@ -380,6 +418,15 @@ export const createReferenceWorkspaces = (
         id: resolveReferenceWorkspaceId(reference),
         label: workspaceLabel,
         slug: reference.slug,
+        taskIdPrefix:
+          normalizeWorkspaceTaskIdPrefix(reference.taskIdPrefix) ||
+          deriveWorkspaceTaskIdPrefix({
+            label: workspaceLabel,
+            companyName: reference.companyName,
+            organizationName: reference.organizationName,
+            teamName: reference.teamName,
+            slug: reference.slug,
+          }),
         scopeType: reference.scopeType,
         scopeId: reference.scopeId,
         companyId: reference.companyId,

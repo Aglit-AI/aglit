@@ -190,3 +190,11 @@ export function getDomainSuffix(): string {
 export function getManagementApiBaseUrl(): string {
   return getRemoteInfraConfig().managementApiUrl;
 }
+
+export function getPublicApiBaseUrl(): string {
+  const config = getRemoteInfraConfig();
+  if (config.publicApiUrl) {
+    return config.publicApiUrl;
+  }
+  return config.managementApiUrl.replace(/\/api\/?$/, '');
+}

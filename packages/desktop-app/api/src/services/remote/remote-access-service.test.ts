@@ -18,8 +18,12 @@ import { MessageChannel, MessagePort } from 'node:worker_threads';
 
 const remoteAccessModule =
   require('./remote-access-service') as typeof import('./remote-access-service');
-const { PUBLIC_CHAT_EMAIL_SESSION_TTL_MS, PUBLIC_CHAT_SESSION_TTL_MS, RemoteAccessService } =
-  remoteAccessModule;
+const {
+  PUBLIC_CHAT_EMAIL_SESSION_TTL_MS,
+  PUBLIC_CHAT_SESSION_TTL_MS,
+  RemoteAccessService,
+  sanitizeRegisteredDeviceModelText,
+} = remoteAccessModule;
 type RemoteAccessServiceInstance = InstanceType<typeof remoteAccessModule.RemoteAccessService>;
 
 const previousRemoteAccessSkipAutoInit = process.env.AGLIT_REMOTE_ACCESS_SKIP_AUTO_INIT;
@@ -34,6 +38,13 @@ afterEach(() => {
   } else {
     process.env.AGLIT_REMOTE_ACCESS_SKIP_AUTO_INIT = previousRemoteAccessSkipAutoInit;
   }
+});
+
+describe('sanitizeRegisteredDeviceModelText', () => {
+  test('removes Tart virtual Mac model identifiers so chip labels can be used instead', () => {
+    expect(sanitizeRegisteredDeviceModelText('VirtualMac2,1')).toBeUndefined();
+    expect(sanitizeRegisteredDeviceModelText('Apple M1 Pro')).toBe('Apple M1 Pro');
+  });
 });
 
 // Simple mock for StorageManager
@@ -397,8 +408,12 @@ describe('getUserRemoteAccessSetting', () => {
 
   test('allows managed devices when system anywhere access is enabled', async () => {
     const originalManagedDevice = process.env.AGLIT_MANAGED_DEVICE;
+    const originalIsPackaged = process.env.AGLIT_IS_PACKAGED;
+    const originalRuntimeMode = process.env.AGLIT_RUNTIME_MODE;
     try {
       process.env.AGLIT_MANAGED_DEVICE = '1';
+      process.env.AGLIT_IS_PACKAGED = '1';
+      process.env.AGLIT_RUNTIME_MODE = 'production';
       (remoteAccessService as any).resolveSystemSettingsService = jest
         .fn<() => Promise<{ isAnywhereAccessEnabled: () => Promise<boolean> }>>()
         .mockResolvedValue({
@@ -413,6 +428,16 @@ describe('getUserRemoteAccessSetting', () => {
         delete process.env.AGLIT_MANAGED_DEVICE;
       } else {
         process.env.AGLIT_MANAGED_DEVICE = originalManagedDevice;
+      }
+      if (originalIsPackaged === undefined) {
+        delete process.env.AGLIT_IS_PACKAGED;
+      } else {
+        process.env.AGLIT_IS_PACKAGED = originalIsPackaged;
+      }
+      if (originalRuntimeMode === undefined) {
+        delete process.env.AGLIT_RUNTIME_MODE;
+      } else {
+        process.env.AGLIT_RUNTIME_MODE = originalRuntimeMode;
       }
     }
   });
@@ -701,6 +726,7 @@ describe('User remote access tunnel restoration', () => {
     remoteAccessService = new RemoteAccessService(storageManager);
     (remoteAccessService as any).userRemoteAccessUserId = 'test-user';
     (remoteAccessService as any).remoteGatewayReady = true;
+    (remoteAccessService as any).tunnelProvider = null;
   });
 
   afterEach(async () => {
@@ -828,7 +854,8 @@ describe('User remote access tunnel restoration', () => {
       getConfiguredTunnelUrl: () => staleUrl,
       normalizeUrl: (value: string) => value,
     };
-    (remoteAccessService as any).getRegisteredDeviceInfo = jest.fn<() => Promise<any>>()
+    (remoteAccessService as any).getRegisteredDeviceInfo = jest
+      .fn<() => Promise<any>>()
       .mockResolvedValue({
         deviceId: 'managed-device',
         deviceName: 'Managed Device',
@@ -1072,7 +1099,7 @@ describe('User remote access tunnel restoration', () => {
     expect(reachabilitySpy).toHaveBeenCalledTimes(2);
   });
 
-  test('re-arms connector recovery every minute while verification remains pending', async () => {
+  test('re-arms connector recovery while verification remains pending', async () => {
     jest.useFakeTimers();
     const remoteAccessServiceAny = remoteAccessService as any;
 
@@ -1086,7 +1113,7 @@ describe('User remote access tunnel restoration', () => {
 
     expect(remoteAccessServiceAny.userRemoteAccessRecoveryTimer).not.toBeNull();
 
-    await jest.advanceTimersByTimeAsync(60_000);
+    await jest.advanceTimersByTimeAsync(10_000);
 
     expect(monitorSpy).toHaveBeenCalledTimes(1);
     expect(remoteAccessServiceAny.userRemoteAccessRecoveryTimer).not.toBeNull();

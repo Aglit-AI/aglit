@@ -8,7 +8,7 @@ const STATIC_VANITY_BRANDING: Record<string, VanityBrandingConfig> = {
   aglit: {
     companyName: 'Aglit AI',
     companyLogoUrl: '/remote-access/assets/company-assets/aglit/company-logo.png',
-    remoteAccessAllowedEmailPatterns: ['*@aglit.ai'],
+    remoteAccessAllowedEmailPatterns: ['allen@aglit.ai'],
   },
   openai: {
     companyName: 'OpenAI',

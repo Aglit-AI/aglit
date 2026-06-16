@@ -20,14 +20,18 @@ const createEnv = () => ({
 });
 
 describe('Public API worker security and CORS', () => {
-  it('serves the app shell at the root instead of requiring API auth', async () => {
+  it('serves the remote access page at the production app root without a vanity login hint', async () => {
     const env = {
       ...createEnv(),
+      ENVIRONMENT: 'production',
       ASSETS: {
         fetch: jest.fn(async () => {
-          return new Response('<!doctype html><div id="root"></div>', {
-            headers: { 'Content-Type': 'text/html; charset=utf-8' },
-          });
+          return new Response(
+            '<!doctype html><html><head></head><body>workspace-page</body></html>',
+            {
+              headers: { 'Content-Type': 'text/html; charset=utf-8' },
+            }
+          );
         }),
       },
     };
@@ -36,7 +40,11 @@ describe('Public API worker security and CORS', () => {
 
     expect(response.status).toBe(200);
     expect(response.headers.get('Content-Type')).toContain('text/html');
-    expect(await response.text()).toContain('<div id="root"></div>');
+    const body = await response.text();
+    expect(body).toContain('workspace-page');
+    expect(body).toContain('window.__AGLIT_PUBLIC_LOGIN_HINT__ = null');
+    expect(body).not.toContain('allen@aglit.ai');
+    expect(body).not.toContain('*@aglit.ai');
     expect(env.ASSETS.fetch).toHaveBeenCalledTimes(1);
   });
 

@@ -3652,7 +3652,8 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
     const body = await response.text();
     expect(body).toContain('workspace-page');
     expect(body).not.toContain('5c380cb04542b8c3a1d56ae108cd7c7d');
-    expect(body).toContain('*@aglit.ai');
+    expect(body).toContain('allen@aglit.ai');
+    expect(body).not.toContain('*@aglit.ai');
     expect(body).toContain(
       '\\u002fremote-access\\u002fassets\\u002fcompany-assets\\u002faglit\\u002fcompany-logo.png'
     );

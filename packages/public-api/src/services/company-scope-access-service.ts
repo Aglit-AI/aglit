@@ -53,9 +53,6 @@ const toHex = (bytes: ArrayBuffer): string =>
     .map(byte => byte.toString(16).padStart(2, '0'))
     .join('');
 
-export const isAglitEmail = (email: string | null | undefined): boolean =>
-  typeof email === 'string' && email.trim().toLowerCase().endsWith('@aglit.ai');
-
 export const normalizeEmail = (value: unknown): string =>
   typeof value === 'string' ? value.trim().toLowerCase() : '';
 

@@ -548,9 +548,12 @@ type RuntimeRequestRetryState = {
 
 const DEFAULT_REMOTE_TUNNEL_RETRY_LIMIT = 2;
 const REMOTE_TUNNEL_RETRY_DELAYS_MS = [1500, 4000, 8000, 12000];
+const REMOTE_TUNNEL_DEVICE_COOLDOWN_MS = 4500;
+const REMOTE_TUNNEL_DEVICE_COOLDOWN_MAX_MS = 15000;
 const REMOTE_TRANSIENT_TUNNEL_STATUS_CODES = new Set([
   502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 530,
 ]);
+const remoteTunnelCooldownByDevice = new Map<string, { until: number; failures: number }>();
 
 const getRemoteTunnelRetryLimit = (options?: RuntimeRequestOptions): number => {
   if (typeof options?.remoteTunnelRetryLimit !== 'number') {
@@ -580,6 +583,73 @@ const sleepForRemoteTunnelRetry = async (delayMs: number, signal?: AbortSignal):
     };
     signal?.addEventListener('abort', onAbort, { once: true });
   });
+};
+
+const getRemoteTunnelDeviceCooldownKey = (path: string, body?: unknown): string | null => {
+  const values: string[] = [];
+  try {
+    const url = new URL(path, typeof window !== 'undefined' ? window.location.origin : undefined);
+    const queryDeviceId = url.searchParams.get('deviceId');
+    if (queryDeviceId) {
+      values.push(queryDeviceId);
+    }
+  } catch {
+    const query = path.split('?', 2)[1];
+    if (query) {
+      const params = new URLSearchParams(query);
+      const queryDeviceId = params.get('deviceId');
+      if (queryDeviceId) {
+        values.push(queryDeviceId);
+      }
+    }
+  }
+  if (body && typeof body === 'object') {
+    const bodyDeviceId = (body as Record<string, unknown>).deviceId;
+    if (typeof bodyDeviceId === 'string') {
+      values.push(bodyDeviceId);
+    }
+  }
+  const deviceId = values.find(value => value.trim().length > 0)?.trim();
+  return deviceId ? `device:${deviceId}` : null;
+};
+
+const waitForSharedRemoteTunnelCooldown = async (
+  path: string,
+  body: unknown,
+  signal?: AbortSignal
+): Promise<void> => {
+  const cooldownKey = getRemoteTunnelDeviceCooldownKey(path, body);
+  if (!cooldownKey) {
+    return;
+  }
+  const cooldown = remoteTunnelCooldownByDevice.get(cooldownKey);
+  const now = Date.now();
+  if (!cooldown || cooldown.until <= now) {
+    return;
+  }
+  await sleepForRemoteTunnelRetry(cooldown.until - now, signal);
+};
+
+const noteRemoteTunnelFailureCooldown = (path: string, body: unknown): void => {
+  const cooldownKey = getRemoteTunnelDeviceCooldownKey(path, body);
+  if (!cooldownKey) {
+    return;
+  }
+  const now = Date.now();
+  const previous = remoteTunnelCooldownByDevice.get(cooldownKey);
+  const failures = previous && previous.until > now ? previous.failures + 1 : 1;
+  const delayMs = Math.min(
+    REMOTE_TUNNEL_DEVICE_COOLDOWN_MAX_MS,
+    REMOTE_TUNNEL_DEVICE_COOLDOWN_MS * failures
+  );
+  remoteTunnelCooldownByDevice.set(cooldownKey, { failures, until: now + delayMs });
+};
+
+const clearRemoteTunnelFailureCooldown = (path: string, body: unknown): void => {
+  const cooldownKey = getRemoteTunnelDeviceCooldownKey(path, body);
+  if (cooldownKey) {
+    remoteTunnelCooldownByDevice.delete(cooldownKey);
+  }
 };
 
 const getRemoteTunnelFailureText = (value: unknown): string => {
@@ -1719,6 +1789,10 @@ const makeRequest = async <T>(
     ? (remoteSessionAesKeyForEncryptedPayload ?? (await tryGetDerivedAesKeyBase64()))
     : null;
 
+  if (isRemoteSessionContext) {
+    await waitForSharedRemoteTunnelCooldown(path, body, options?.signal);
+  }
+
   let response: Response;
   try {
     response = await fetch(url, {
@@ -1800,7 +1874,11 @@ const makeRequest = async <T>(
     throw parseError;
   }
 
-  if (!response.ok) {
+  if (response.ok) {
+    if (isRemoteSessionContext) {
+      clearRemoteTunnelFailureCooldown(path, body);
+    }
+  } else {
     const topLevelMessage = typeof parsedBody?.message === 'string' ? parsedBody.message : null;
     const topLevelError =
       typeof parsedBody?.error === 'string' && parsedBody.error.trim().length > 0
@@ -1911,6 +1989,7 @@ const makeRequest = async <T>(
       )
     ) {
       const delayMs = REMOTE_TUNNEL_RETRY_DELAYS_MS[remoteTunnelRetryAttempt] ?? 0;
+      noteRemoteTunnelFailureCooldown(path, body);
       console.warn('[RuntimeAPI] Retrying remote request after transient tunnel failure', {
         method,
         path,
@@ -2154,6 +2233,10 @@ const makeRawRequest = async (
     }
   }
 
+  if (isRemoteSessionContext) {
+    await waitForSharedRemoteTunnelCooldown(path, body, options?.signal);
+  }
+
   const response = await fetch(buildUrlForContext(context, path, options), {
     method,
     headers,
@@ -2166,6 +2249,10 @@ const makeRawRequest = async (
   const proxiedOrigin = response.headers.get('x-aglit-proxied-origin');
   if (proxiedOrigin) {
     setDesktopDirectUrl(proxiedOrigin);
+  }
+
+  if (response.ok && isRemoteSessionContext) {
+    clearRemoteTunnelFailureCooldown(path, body);
   }
 
   if (!response.ok && isRemoteSessionContext) {
@@ -2233,6 +2320,7 @@ const makeRawRequest = async (
       )
     ) {
       const delayMs = REMOTE_TUNNEL_RETRY_DELAYS_MS[remoteTunnelRetryAttempt] ?? 0;
+      noteRemoteTunnelFailureCooldown(path, body);
       console.warn('[RuntimeAPI] Retrying remote raw request after transient tunnel failure', {
         method,
         path,
@@ -2798,6 +2886,10 @@ export class RuntimeAPI {
       sessionId,
     });
 
+    const fallbackPath = this.getRoutePath(RuntimeApiEndpoint.GET_SESSION_LIVE_STREAMS, {
+      sessionId,
+    });
+
     try {
       if (isScopedRemoteAccessRoute && typeof window !== 'undefined') {
         console.log('[RuntimeAPI] getLiveStreamState scoped request', {
@@ -2820,7 +2912,26 @@ export class RuntimeAPI {
         }
       );
     } catch {
-      return null;
+      if (!isScopedRemoteAccessRoute && !this.isSharedRemoteContext()) {
+        return null;
+      }
+      try {
+        const params = new URLSearchParams();
+        params.set('agentId', targetAgentId);
+        const fallbackRequestPath = appendWorkspaceIdIfProvided(
+          `${fallbackPath}?${params.toString()}`,
+          targetWorkspaceId
+        );
+        const fallbackResponse = await makeRequest<{
+          snapshots?: Record<string, any>;
+          events?: any[];
+        }>(this.context, 'GET', fallbackRequestPath, undefined, {
+          sessionId,
+        });
+        return fallbackResponse?.snapshots ?? null;
+      } catch {
+        return null;
+      }
     }
   }
 
@@ -2851,6 +2962,9 @@ export class RuntimeAPI {
         agentId: targetAgentId,
         sessionId,
       });
+      const fallbackPath = this.getRoutePath(RuntimeApiEndpoint.GET_SESSION_LIVE_STREAMS, {
+        sessionId,
+      });
 
       try {
         if (isScopedRemoteAccessRoute && typeof window !== 'undefined') {
@@ -2872,7 +2986,39 @@ export class RuntimeAPI {
         );
         return { events: [], snapshots: state };
       } catch {
-        return null;
+        try {
+          const params = new URLSearchParams();
+          params.set('agentId', targetAgentId);
+          if (
+            typeof options?.tail === 'number' &&
+            Number.isFinite(options.tail) &&
+            options.tail > 0
+          ) {
+            params.set('tail', String(Math.floor(options.tail)));
+          }
+          if (
+            typeof options?.since === 'number' &&
+            Number.isFinite(options.since) &&
+            options.since > 0
+          ) {
+            params.set('since', String(Math.floor(options.since)));
+          }
+          const fallbackRequestPath = appendWorkspaceIdIfProvided(
+            `${fallbackPath}?${params.toString()}`,
+            targetWorkspaceId
+          );
+          return await makeRequest<{ events?: any[]; snapshots?: Record<string, any> }>(
+            this.context,
+            'GET',
+            fallbackRequestPath,
+            undefined,
+            {
+              sessionId,
+            }
+          );
+        } catch {
+          return null;
+        }
       }
     } else {
       // Desktop and agent-bound remote sessions: use full snapshots endpoint.

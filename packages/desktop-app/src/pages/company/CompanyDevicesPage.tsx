@@ -58,9 +58,14 @@ type CompanyOverviewResponse = {
 };
 
 type CompanyDeviceRegistrationRecord = {
-  registrationType: 'personal' | 'scoped';
+  registrationType: 'personal' | 'scoped' | 'managed';
   deviceId: string;
   deviceName: string;
+  agentEmailBoxes?: Array<{
+    agentId?: string;
+    actualEmail?: string;
+    emailAlias?: string;
+  }>;
   shared?: boolean;
   enabled?: boolean;
   registeredAt?: string;
@@ -235,13 +240,30 @@ const buildDeviceDescription = (
   fallbackText: string
 ): string => {
   const registrationLabel =
-    device.registrationType === 'personal' ? 'Personal registration' : 'Shared override';
-  const parts = [device.ownerEmail, device.registeredByEmail].filter(
+    device.registrationType === 'personal'
+      ? 'Personal registration'
+      : device.registrationType === 'managed'
+        ? 'Managed device'
+        : 'Shared override';
+  const allocatedEmails = getDeviceAllocatedEmails(device);
+  const parts = [...allocatedEmails, device.ownerEmail, device.registeredByEmail].filter(
     (value, index, array): value is string => Boolean(value) && array.indexOf(value) === index
   );
   return parts.length > 0
     ? [registrationLabel, ...parts].join(' · ')
     : registrationLabel || fallbackText;
+};
+
+const getDeviceAllocatedEmails = (device: CompanyDeviceRegistrationRecord): string[] =>
+  (device.agentEmailBoxes ?? [])
+    .flatMap(box => [box.emailAlias, box.actualEmail])
+    .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
+    .map(value => value.trim().toLowerCase())
+    .filter((value, index, array) => array.indexOf(value) === index);
+
+const formatDeviceAllocatedEmails = (device: CompanyDeviceRegistrationRecord): string => {
+  const emails = getDeviceAllocatedEmails(device);
+  return emails.length > 0 ? emails.join(', ') : '-';
 };
 
 const deriveVisibleCompanyIds = (input: {
@@ -443,7 +465,9 @@ function CompanyDeviceOverviewTab({ item }: { item: CompanyDeviceListItem }) {
                 value={
                   device.registrationType === 'personal'
                     ? t('security.companyDevices.personalRegistration')
-                    : t('security.companyDevices.scopedShare')
+                    : device.registrationType === 'managed'
+                      ? 'Managed device'
+                      : t('security.companyDevices.scopedShare')
                 }
               />
               <InfoRow label={t('security.companyDevices.deviceId')} value={device.deviceId} />
@@ -455,6 +479,7 @@ function CompanyDeviceOverviewTab({ item }: { item: CompanyDeviceListItem }) {
                     : t('security.companyDevices.enabled')
                 }
               />
+              <InfoRow label="Allocated emails" value={formatDeviceAllocatedEmails(device)} />
               <InfoRow
                 label={t('security.companyDevices.owner')}
                 value={device.ownerEmail || '—'}
@@ -641,6 +666,7 @@ function CompanyDevicesPageContent({
         item.name,
         item.description,
         item.device.deviceId,
+        ...getDeviceAllocatedEmails(item.device),
         item.device.ownerEmail,
         item.device.registeredByEmail,
         item.scope.companyId,

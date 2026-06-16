@@ -22,6 +22,7 @@ import {
 import { Loader2, Monitor, ShieldCheck } from 'lucide-react';
 
 import analyticsService from '../analytics';
+import type { SendMessageAttachmentInput } from '../api/runtime-api';
 import { getRuntimeAPI } from '../api/runtime-api';
 import { runtimeAPI } from '../api/runtime-api';
 import {
@@ -727,7 +728,7 @@ const readMobilePendingNewChatLaunch = (
   agentId: string | null;
   workspaceId: string | null;
   message: string;
-  attachments?: null;
+  attachments?: SendMessageAttachmentInput[] | null;
   createdAt: number;
 } | null => {
   if (typeof window === 'undefined') {
@@ -749,6 +750,9 @@ const readMobilePendingNewChatLaunch = (
     return null;
   }
   const createdAt = typeof pending.createdAt === 'number' ? pending.createdAt : Date.now();
+  const attachments = Array.isArray(pending.attachments)
+    ? (pending.attachments as SendMessageAttachmentInput[])
+    : null;
   if (Date.now() - createdAt > MOBILE_PENDING_NEW_CHAT_LAUNCH_TTL_MS) {
     try {
       delete (window as any).__AGLIT_MOBILE_PENDING_NEW_CHAT_LAUNCH__;
@@ -775,7 +779,7 @@ const readMobilePendingNewChatLaunch = (
         ? pending.workspaceId.trim()
         : null,
     message,
-    attachments: null,
+    attachments,
     createdAt,
   };
 };
@@ -5821,6 +5825,7 @@ export function RemoteChatPage({
             workspaceId={effectiveWorkspaceId}
             mode={chatModeParam}
             initialMessage={mobilePendingInitialLaunch?.message ?? ''}
+            initialAttachments={mobilePendingInitialLaunch?.attachments ?? null}
             autoLaunch={Boolean(mobilePendingInitialLaunch?.message)}
             onAutoLaunchComplete={() => {
               if (sessionIdParam) {

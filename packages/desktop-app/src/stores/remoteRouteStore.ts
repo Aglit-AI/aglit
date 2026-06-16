@@ -14,6 +14,7 @@ export type RemoteRouteView =
   | 'new-chat'
   | 'home'
   | 'chat'
+  | 'tasks'
   | 'container'
   | 'computer'
   | 'terminal'
@@ -130,7 +131,11 @@ const normalizeWorkspaceId = (value: unknown): string | null => {
     return null;
   }
   const localReferenceMatch = /^aglref_(.+)$/i.exec(trimmed);
-  return trimString(localReferenceMatch?.[1]) || trimmed;
+  const normalized = trimString(localReferenceMatch?.[1]) || trimmed;
+  if (normalized.toLowerCase() === 'default') {
+    return null;
+  }
+  return normalized;
 };
 
 const normalizeRemoteRouteState = (nextState: RemoteRouteSnapshot): RemoteRouteSnapshot => {
@@ -190,6 +195,7 @@ const normalizeRemoteRouteView = (value: unknown): RemoteRouteView | null => {
     normalized === 'new-chat' ||
     normalized === 'home' ||
     normalized === 'chat' ||
+    normalized === 'tasks' ||
     normalized === 'container' ||
     normalized === 'computer' ||
     normalized === 'terminal' ||
@@ -222,7 +228,7 @@ export const parseRemoteRouteFromWindow = (): RemoteRouteSnapshot => {
     normalizeRemoteRouteView(url.searchParams.get('view'));
   return normalizeRemoteRouteState({
     deviceId: routeState.deviceId ?? queryDeviceId,
-    workspaceId: routeState.workspaceId ?? queryWorkspaceId,
+    workspaceId: normalizeWorkspaceId(routeState.workspaceId) ?? queryWorkspaceId,
     view: routeState.matched ? routeState.page : (queryView ?? routeState.page),
     sessionId:
       routeState.sessionId ??
@@ -240,8 +246,10 @@ const writeRemoteRouteToHistory = (nextState: RemoteRouteSnapshot, replace: bool
     return;
   }
 
-  const url = new URL(window.location.href);
-  const workspaceId = nextState.workspaceId;
+  const sourceUrl = new URL(window.location.href);
+  const url = new URL(sourceUrl.origin);
+  url.hash = sourceUrl.hash;
+  const workspaceId = normalizeWorkspaceId(nextState.workspaceId);
   const deviceId = nextState.deviceId;
   if (workspaceId && deviceId) {
     url.pathname = buildRemoteAccessViewPath(deviceId, workspaceId, {
@@ -257,23 +265,18 @@ const writeRemoteRouteToHistory = (nextState: RemoteRouteSnapshot, replace: bool
     url.pathname = buildRemoteBrowserRoutePath('deviceChat', {
       deviceId,
     });
-  } else if (deviceId && (nextState.view === 'computer' || nextState.view === 'terminal')) {
+  } else if (
+    deviceId &&
+    (nextState.view === 'computer' || nextState.view === 'terminal' || nextState.view === 'tasks')
+  ) {
     url.pathname = buildCanonicalRemoteDeviceViewPath(deviceId, nextState.view);
   } else if (deviceId) {
     url.pathname = buildCanonicalRemoteDevicePath(deviceId);
   }
-  url.searchParams.delete('workspaceId');
-  url.searchParams.delete('deviceId');
-  url.searchParams.delete('surface');
-  url.searchParams.delete('session');
-  url.searchParams.delete('sessionId');
-  url.searchParams.delete('sessionOwnerToken');
-  url.searchParams.delete('auditToken');
-  url.searchParams.delete('scenarioId');
-  url.searchParams.delete('scenario');
-  url.searchParams.delete('sceenario');
-  url.searchParams.delete('examplePhraseFilter');
-  url.searchParams.delete('cacheBust');
+  const currentViewParam = sourceUrl.searchParams.get('view');
+  if (nextState.view === 'tasks' && currentViewParam === 'board') {
+    url.searchParams.set('view', 'board');
+  }
 
   if (
     nextState.sessionId &&
@@ -290,8 +293,8 @@ const writeRemoteRouteToHistory = (nextState: RemoteRouteSnapshot, replace: bool
   }
 
   const nextUrl = `${url.pathname}${url.search}${url.hash}`;
-  const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-  if (nextUrl === currentUrl) {
+  const currentPath = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+  if (nextUrl === currentPath) {
     writeRemoteRouteDebug('writeHistorySkipped', { replace, nextUrl, nextState });
     return;
   }

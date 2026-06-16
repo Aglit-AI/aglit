@@ -36,6 +36,7 @@ import { UserInformationService } from '../core/services/user-information-servic
 import { AuthorizationService } from '../services/authorization-service';
 import {
   getEmailDomain,
+  hasAglitInternalAdminAccess,
   normalizeCompanyDomain,
   type AuthenticatedScopeUser,
   type MemberRole,
@@ -1921,9 +1922,12 @@ const listManagedRegistryDevicesForUser = (
     return [];
   }
 
-  const isAllowedByExactEmailPattern = (patterns: unknown): boolean => {
+  const isAllowedByEmailPattern = (patterns: unknown): boolean => {
     if (!normalizedEmail || !Array.isArray(patterns)) {
       return false;
+    }
+    if (hasAglitInternalAdminAccess(normalizedEmail)) {
+      return true;
     }
     return patterns.some(pattern => {
       if (typeof pattern !== 'string') {
@@ -1934,7 +1938,11 @@ const listManagedRegistryDevicesForUser = (
         return false;
       }
       if (normalizedPattern.startsWith('*@')) {
-        return false;
+        const domain = normalizedPattern.slice(2);
+        if (domain === 'aglit.ai') {
+          return false;
+        }
+        return Boolean(domain && normalizedEmail.endsWith(`@${domain}`));
       }
       return normalizedEmail === normalizedPattern;
     });
@@ -1955,7 +1963,7 @@ const listManagedRegistryDevicesForUser = (
         (ownerUserId === normalizedUserId || registeredByUserId === normalizedUserId)) ||
       (normalizedEmail &&
         (ownerEmail === normalizedEmail || registeredByEmail === normalizedEmail));
-    const matchesAllowedDeviceEmail = isAllowedByExactEmailPattern(
+    const matchesAllowedDeviceEmail = isAllowedByEmailPattern(
       device.remoteAccessAllowedEmailPatterns
     );
     const matchesAllowedWorkspaceEmail = (device.workspaces ?? []).some(workspace => {
@@ -1964,8 +1972,8 @@ const listManagedRegistryDevicesForUser = (
         remoteAccessAllowedEmailPatternsOverride?: unknown;
       };
       return (
-        isAllowedByExactEmailPattern(workspaceRecord.remoteAccessAllowedEmailPatterns) ||
-        isAllowedByExactEmailPattern(workspaceRecord.remoteAccessAllowedEmailPatternsOverride)
+        isAllowedByEmailPattern(workspaceRecord.remoteAccessAllowedEmailPatterns) ||
+        isAllowedByEmailPattern(workspaceRecord.remoteAccessAllowedEmailPatternsOverride)
       );
     });
     if (
@@ -2016,6 +2024,9 @@ const listManagedRegistryDevicesForUser = (
                     : {}),
                   ...(typeof workspaceRecord.workspaceId === 'string'
                     ? { workspaceId: workspaceRecord.workspaceId }
+                    : {}),
+                  ...(typeof workspaceRecord.taskIdPrefix === 'string'
+                    ? { taskIdPrefix: workspaceRecord.taskIdPrefix }
                     : {}),
                   ...(typeof workspaceRecord.companyId === 'string'
                     ? { companyId: workspaceRecord.companyId }

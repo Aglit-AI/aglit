@@ -11,6 +11,7 @@ const REMOTE_SCOPED_VIEWS = new Set<View>([
   'new-chat',
   'home',
   'chat',
+  'tasks',
   'container',
   'computer',
   'terminal',
@@ -39,7 +40,7 @@ export function isRemoteScopedLocation(): boolean {
 
 function toSurface(
   view: View
-): 'home' | 'chat' | 'new-chat' | 'container' | 'computer' | 'terminal' | null {
+): 'home' | 'chat' | 'new-chat' | 'tasks' | 'container' | 'computer' | 'terminal' | null {
   if (view === 'home') {
     return 'home';
   }
@@ -48,6 +49,9 @@ function toSurface(
   }
   if (view === 'chat') {
     return 'chat';
+  }
+  if (view === 'tasks') {
+    return 'tasks';
   }
   if (view === 'container') {
     return 'terminal';
