@@ -13,6 +13,7 @@ import { AGLIT_WIDGETS } from './widgets/index';
 export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
   slug: 'aglit-workspace',
   displayName: 'Aglit',
+  taskIdPrefix: 'AGLI',
   companyId: 'aglit.ai',
   companyName: 'Aglit AI',
   companyLogoUrl: 'assets/company-logo.png',

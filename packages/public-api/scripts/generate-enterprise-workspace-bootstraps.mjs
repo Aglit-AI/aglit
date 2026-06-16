@@ -357,6 +357,9 @@ const buildWorkspaceEntry = async workspaceDirName => {
     vanitySubdomains,
     slug: metadata.slug,
     displayName: metadata.displayName,
+    ...(typeof metadata.taskIdPrefix === 'string' && metadata.taskIdPrefix.trim().length > 0
+      ? { taskIdPrefix: metadata.taskIdPrefix.trim() }
+      : {}),
     companyId: metadata.companyId,
     companyName: metadata.companyName,
     ...(companyLogoUrl ? { companyLogoUrl } : {}),
@@ -433,6 +436,9 @@ const buildStandaloneWorkspaceEntry = async config => {
       vanitySubdomains,
       slug: metadata.slug,
       displayName: metadata.displayName,
+      ...(typeof metadata.taskIdPrefix === 'string' && metadata.taskIdPrefix.trim().length > 0
+        ? { taskIdPrefix: metadata.taskIdPrefix.trim() }
+        : {}),
       companyId: metadata.companyId,
       companyName: metadata.companyName,
       ...(companyLogoUrl ? { companyLogoUrl } : {}),

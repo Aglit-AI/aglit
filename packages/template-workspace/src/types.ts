@@ -71,6 +71,7 @@ export interface AglitRepoPackageManifest {
   workspaceId?: string;
   slug: string;
   displayName: string;
+  taskIdPrefix?: string;
   companyId: string;
   companyName: string;
   remoteAccessAllowedEmailPatterns?: string[];

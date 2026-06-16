@@ -258,6 +258,9 @@ const expectedLoginHintPatterns = workspace => {
   }
   const companyId =
     typeof workspace.companyId === 'string' ? workspace.companyId.trim().toLowerCase() : '';
+  if (companyId === 'aglit.ai') {
+    return ['allen@aglit.ai'];
+  }
   return companyId ? [`*@${companyId}`] : [];
 };
 

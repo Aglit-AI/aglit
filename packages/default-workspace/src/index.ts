@@ -26,6 +26,11 @@ export {
   MYRA_LINKED_GLOBAL_SKILL_IDS,
   MYRA_PERSONALIZATION_PROFILES,
 } from './agents/myra-personalization';
+export {
+  TASK_RUNNER_AGENT,
+  TASK_RUNNER_AGENT_ID,
+  TASK_RUNNER_PROFILES,
+} from './agents/task-runner';
 export { GIZMO_AGENT, GIZMO_AGENT_ID } from './agents/gizmo';
 export {
   DEFAULT_WORKSPACE_TASKS,
@@ -72,6 +77,11 @@ import {
   MYRA_PERSONALIZATION_AGENT_ID,
   MYRA_PERSONALIZATION_PROFILES,
 } from './agents/myra-personalization';
+import {
+  TASK_RUNNER_AGENT,
+  TASK_RUNNER_AGENT_ID,
+  TASK_RUNNER_PROFILES,
+} from './agents/task-runner';
 import { GIZMO_AGENT, GIZMO_AGENT_ID } from './agents/gizmo';
 import { ROOT_AGENT_CUSTOM_TOOLS } from './tools/root-agent-tools';
 
@@ -118,6 +128,10 @@ export const DEFAULT_WORKSPACE_AGENTS: Record<string, DefaultWorkspaceAgent> = {
     agent: MYRA_PERSONALIZATION_AGENT,
     profiles: MYRA_PERSONALIZATION_PROFILES,
     customTools: MYRA_CUSTOM_TOOLS,
+  },
+  [TASK_RUNNER_AGENT_ID]: {
+    agent: TASK_RUNNER_AGENT,
+    profiles: TASK_RUNNER_PROFILES,
   },
   [GIZMO_AGENT_ID]: {
     agent: GIZMO_AGENT,

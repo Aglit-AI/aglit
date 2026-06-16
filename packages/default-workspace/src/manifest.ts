@@ -6,6 +6,7 @@ import {
   MYRA_PERSONALIZATION_PROFILES,
 } from './agents/myra-personalization';
 import { ROOT_AGENT, ROOT_AGENT_ID, ROOT_AGENT_PROFILES } from './agents/root-agent';
+import { TASK_RUNNER_AGENT, TASK_RUNNER_PROFILES } from './agents/task-runner';
 import { DEFAULT_WORKSPACE_TASKS } from './tasks/index';
 import { MYRA_CUSTOM_TOOLS } from './tools/myra-tools';
 import { ROOT_AGENT_CUSTOM_TOOLS } from './tools/root-agent-tools';
@@ -48,7 +49,7 @@ export const DEFAULT_WORKSPACE_PACKAGE = {
     ?.map(example => example.phrase)
     .filter((phrase): phrase is string => typeof phrase === 'string' && phrase.trim().length > 0),
   resources: {
-    agents: [ROOT_AGENT, GIZMO_AGENT, MYRA_PERSONALIZATION_AGENT],
+    agents: [ROOT_AGENT, GIZMO_AGENT, MYRA_PERSONALIZATION_AGENT, TASK_RUNNER_AGENT],
     tasks: DEFAULT_WORKSPACE_TASKS,
     customTools: [...ROOT_AGENT_CUSTOM_TOOLS, ...MYRA_CUSTOM_TOOLS],
     widgets: [],
@@ -57,14 +58,17 @@ export const DEFAULT_WORKSPACE_PACKAGE = {
       resolveManagedBrowserProfile(DEFAULT_BROWSER_PROFILE_IDS.NO_SANDBOX),
       ROOT_AGENT_PROFILES.browserProfile,
       MYRA_PERSONALIZATION_PROFILES.browserProfile,
+      TASK_RUNNER_PROFILES.browserProfile,
     ]),
     containerProfiles: dedupeById([
       ROOT_AGENT_PROFILES.terminalProfile,
       MYRA_PERSONALIZATION_PROFILES.terminalProfile,
+      TASK_RUNNER_PROFILES.terminalProfile,
     ]),
     desktopAppProfiles: dedupeById([
       ROOT_AGENT_PROFILES.desktopAppProfile,
       MYRA_PERSONALIZATION_PROFILES.desktopAppProfile,
+      TASK_RUNNER_PROFILES.desktopAppProfile,
     ]),
   },
 };

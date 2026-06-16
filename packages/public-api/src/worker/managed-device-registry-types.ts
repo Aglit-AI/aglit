@@ -3,6 +3,7 @@ export type ManagedRegistryPlatform = 'mac' | 'win' | 'linux';
 export type ManagedRegistryWorkspace = {
   slug: string;
   workspaceId?: string;
+  taskIdPrefix?: string;
   companyId?: string;
   companyName?: string;
   companyLogoUrl?: string;
