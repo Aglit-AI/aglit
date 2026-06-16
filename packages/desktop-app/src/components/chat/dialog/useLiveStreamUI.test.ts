@@ -299,7 +299,7 @@ describe('useLiveStreamUI helper logic', () => {
     expect(result.map(stream => stream.streamId)).toEqual(['display-1', 'dev-box-display']);
   });
 
-  it('keeps same stream ID thumbnails from other sessions out of the active pane suppression', () => {
+  it('keeps same stream ID thumbnails from all sessions when multiple streams exist', () => {
     const activeDesktopStream = {
       streamId: 'display-1',
       appId: 'desktop',
@@ -325,6 +325,7 @@ describe('useLiveStreamUI helper logic', () => {
     });
 
     expect(result.map(stream => `${stream.sessionId}:${stream.streamId}`)).toEqual([
+      'session-current:display-1',
       'session-previous:display-1',
     ]);
   });
