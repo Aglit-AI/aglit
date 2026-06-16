@@ -1,7 +1,7 @@
-import { type ReactNode, memo, useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { type TerminalFrame, type VisualFrame, WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
-import { Apple, MonitorSmartphone, PanelsTopLeft } from 'lucide-react';
+import { Apple, Files, MonitorSmartphone, PanelsTopLeft } from 'lucide-react';
 
 import {
   type SessionStreamMap,
@@ -13,10 +13,16 @@ import {
   streamMatchesTargetTuple,
   useLiveStreamStore,
 } from '../../../stores/liveStreamStore';
+import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
 import { SecureImage, resolveSessionAssetSrc } from '../../shared/SecureMedia';
 import { ToolPillIcon } from '../shared/ToolPillIcon';
 import { TerminalStreamView } from './TerminalStreamView';
 import { isDesktopLiveStream } from './liveStreamSurfaceEligibility';
+import {
+  type SessionFileActivityItem,
+  getSessionFileActivityItems,
+  isSessionFileActivityStreamId,
+} from './sessionFileActivityStream';
 import {
   getTerminalFrames,
   hasVisibleTerminalText,
@@ -59,16 +65,41 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
       [liveEntry, sessionId, streamId]
     )
   );
+  const sessionFileActivityStreams = useLiveStreamStore(
+    useCallback(
+      state =>
+        isSessionFileActivityStreamId(streamId) ? (state.streams[sessionId] ?? null) : null,
+      [sessionId, streamId]
+    )
+  );
+  const sessionFileActivityItems = useMemo(
+    () =>
+      getSessionFileActivityItems(
+        sessionFileActivityStreams ? Object.values(sessionFileActivityStreams) : [],
+        sessionId
+      ),
+    [sessionFileActivityStreams, sessionId]
+  );
 
+  const stableCacheKey = `${sessionId}:${streamId}`;
+  const cachedStableFrame = stableCollapsedPreviewFrames.get(stableCacheKey) ?? null;
   const previewFrame = previewEntry ? getLatestRenderableVisualFrame(previewEntry) : null;
   const terminalFrame = previewEntry ? getLatestRenderableTerminalFrame(previewEntry) : null;
-  const [stablePreviewFramePath, setStablePreviewFramePath] = useState<string | null>(null);
-  const [stablePreviewFrameSrc, setStablePreviewFrameSrc] = useState<string | null>(null);
+  const [stablePreviewFramePath, setStablePreviewFramePath] = useState<string | null>(
+    cachedStableFrame?.path ?? null
+  );
+  const [stablePreviewFrameSrc, setStablePreviewFrameSrc] = useState<string | null>(
+    cachedStableFrame?.src ?? cachedStableFrame?.path ?? null
+  );
   const [failedPreviewFrameSrc, setFailedPreviewFrameSrc] = useState<string | null>(null);
   const [stableTerminalFramePath, setStableTerminalFramePath] = useState<string | null>(null);
   const [terminalContent, setTerminalContent] = useState<string | null>(null);
-  const stableCacheKeyRef = useRef(`${sessionId}:${streamId}`);
   const stablePreviewFrameSrcRef = useRef<string | null>(null);
+  const remoteScopeAuthReady = useRemoteScopeStore(state => state.authReady);
+
+  useEffect(() => {
+    stablePreviewFrameSrcRef.current = stablePreviewFrameSrc;
+  }, [stablePreviewFrameSrc]);
 
   useEffect(() => {
     if (previewFrame?.path) {
@@ -82,7 +113,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
     }
   }, [terminalFrame?.path]);
 
-  const latestFramePath = previewFrame?.path ?? null;
+  const latestFramePath = previewFrame ? getVisualFrameAssetCandidate(previewFrame) : null;
   const previewFrameSrc = latestFramePath
     ? (resolveSessionAssetSrc([latestFramePath], {
         hostFileContext: {
@@ -103,12 +134,16 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
       stablePreviewFrameSrcRef.current = previewFrameSrc;
       setStablePreviewFrameSrc(previewFrameSrc);
       setFailedPreviewFrameSrc(null);
-      stableCollapsedPreviewFrames.set(stableCacheKeyRef.current, {
+      stableCollapsedPreviewFrames.set(stableCacheKey, {
         path: latestFramePath ?? previewFrameSrc,
         src: previewFrameSrc,
       });
     };
     if (typeof Image === 'undefined') {
+      commitLoadedFrame();
+      return;
+    }
+    if (shouldTrustSecureImageLoader(previewFrameSrc)) {
       commitLoadedFrame();
       return;
     }
@@ -123,10 +158,10 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
     return () => {
       cancelled = true;
     };
-  }, [latestFramePath, previewFrameSrc]);
+  }, [latestFramePath, previewFrameSrc, stableCacheKey]);
 
   useEffect(() => {
-    const cached = stableCollapsedPreviewFrames.get(stableCacheKeyRef.current);
+    const cached = stableCollapsedPreviewFrames.get(stableCacheKey);
     if (!cached) {
       return;
     }
@@ -136,7 +171,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
       stablePreviewFrameSrcRef.current = next;
       return next;
     });
-  }, []);
+  }, [stableCacheKey]);
 
   const displayFrameSrc =
     stablePreviewFrameSrc ?? (failedPreviewFrameSrc === previewFrameSrc ? null : previewFrameSrc);
@@ -160,9 +195,37 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
     return () => {
       cancelled = true;
     };
-  }, [displayTerminalFramePath]);
+  }, [displayTerminalFramePath, remoteScopeAuthReady]);
 
   const displayEntry = liveEntry ?? previewEntry;
+  if (isSessionFileActivityStreamId(streamId) && sessionFileActivityItems.length > 0) {
+    const aggregateScale = emphasized ? EMPHASIZED_SCALE : DEFAULT_SCALE;
+    const aggregateFrameStyle = {
+      width: Math.ceil(INNER_WIDTH * aggregateScale),
+      height: Math.ceil(INNER_HEIGHT * aggregateScale),
+    };
+    return (
+      <button
+        onClick={onExpand}
+        aria-pressed={selected}
+        className="stream-preview-card group relative flex flex-shrink-0 items-center overflow-visible rounded-lg transition-all duration-200 focus:outline-none"
+      >
+        <div className="pointer-events-none absolute left-1 top-1.5 z-20 flex h-6 w-6 items-center justify-center rounded-md bg-slate-950/80 text-slate-100 shadow-sm">
+          <CollapsedPreviewIconBox>
+            <Files className="h-full w-full shrink-0 text-slate-100" />
+          </CollapsedPreviewIconBox>
+        </div>
+        <div
+          className={`stream-preview-frame relative flex-shrink-0 overflow-hidden rounded-lg border ${
+            selected ? 'border-sky-400/90' : 'border-slate-700/70'
+          } bg-slate-950`}
+          style={aggregateFrameStyle}
+        >
+          <SessionFileActivityCollapsedPreview items={sessionFileActivityItems} />
+        </div>
+      </button>
+    );
+  }
   const displayTerminalEntry = displayEntry && isTerminalStream(displayEntry) ? displayEntry : null;
   const shouldRenderTerminalPreview = Boolean(
     displayTerminalEntry ||
@@ -287,6 +350,65 @@ function CollapsedPreviewIconBox({ children }: { children: ReactNode }) {
   );
 }
 
+function SessionFileActivityCollapsedPreview({ items }: { items: SessionFileActivityItem[] }) {
+  const visibleItems = items.slice(0, 4);
+  const latestItem = items[0];
+  return (
+    <div className="relative h-full w-full overflow-hidden bg-slate-950 p-3 text-slate-100">
+      <div className="absolute inset-x-5 top-4 h-20">
+        {visibleItems.map((item, index) => (
+          <div
+            key={item.stream.streamId}
+            className="absolute h-16 w-[78%] rounded-md border border-slate-700/80 bg-slate-900 shadow-lg"
+            style={{
+              left: `${index * 12}px`,
+              top: `${index * 7}px`,
+              transform: `rotate(${(index - 1) * 2}deg)`,
+              zIndex: visibleItems.length - index,
+            }}
+          >
+            <div className="flex items-center gap-1.5 border-b border-slate-800 px-2 py-1">
+              <span className="h-2 w-2 rounded-full bg-sky-400" />
+              <span className="truncate text-[10px] font-semibold text-slate-200">
+                {item.fileName}
+              </span>
+            </div>
+            <div className="space-y-1 px-2 py-1.5">
+              <div className="h-1 w-full rounded bg-slate-700" />
+              <div className="h-1 w-4/5 rounded bg-slate-800" />
+              <div className="h-1 w-2/3 rounded bg-slate-800" />
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="absolute inset-x-3 bottom-3 rounded-md border border-slate-800/90 bg-slate-950/90 p-2 backdrop-blur-sm">
+        <div className="flex items-center justify-between gap-2">
+          <span className="truncate text-[11px] font-semibold text-slate-100">
+            {items.length} session file{items.length === 1 ? '' : 's'}
+          </span>
+          <span className="rounded-full bg-slate-800 px-1.5 py-0.5 text-[9px] uppercase tracking-normal text-slate-300">
+            {latestItem?.operation ?? 'read'}
+          </span>
+        </div>
+        <div className="mt-1 truncate font-mono text-[10px] text-slate-400">
+          {latestItem?.displayPath ?? 'File activity'}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function shouldTrustSecureImageLoader(src: string): boolean {
+  if (typeof src !== 'string' || src.trim().length === 0) {
+    return false;
+  }
+  return (
+    /\/(?:remote-access\/(?:public|workspaces?|user)?(?:\/api)?\/)?session-assets\//i.test(src) ||
+    src.startsWith('aglit-ai://session/') ||
+    src.startsWith('aglit-ai-dev://session/')
+  );
+}
+
 function resolveCollapsedPreviewEntry(
   streamsBySession: Record<string, SessionStreamMap>,
   sessionId: string,
@@ -367,9 +489,23 @@ function resolveCrossSessionPreviewEntry(
 }
 
 function getRenderableVisualFrames(entry: NonNullable<SessionStreamMap[string]>) {
-  return getVisualFrames(entry).filter(
-    frame => typeof frame.path === 'string' && frame.path.trim().length > 0
-  );
+  return getVisualFrames(entry).filter(frame => getVisualFrameAssetCandidate(frame) !== null);
+}
+
+function getVisualFrameAssetCandidate(frame: VisualFrame): string | null {
+  const record = frame as VisualFrame & {
+    sessionAssetUri?: unknown;
+    url?: unknown;
+    localUri?: unknown;
+    path?: unknown;
+  };
+  const candidates = [record.sessionAssetUri, record.path, record.url, record.localUri];
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string' && candidate.trim().length > 0) {
+      return candidate;
+    }
+  }
+  return null;
 }
 
 function getLatestRenderableVisualFrame(

@@ -6,6 +6,7 @@ import { deriveStreamTitle } from '@aglit-ai/types';
 import type { TerminalFrame, ToolAnnotation } from '@aglit-ai/types';
 import { Terminal } from 'lucide-react';
 
+import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
 import { LiveStreamWindowFooter, PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindowFooter';
 import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';
 import { TerminalStreamView } from './TerminalStreamView';
@@ -118,6 +119,7 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
 
   // Previews are passive thumbnails; never open a live PTY stream or input path there.
   const shouldStreamLiveTerminal = !isPreview && hasInteractionContext;
+  const remoteScopeAuthReady = useRemoteScopeStore(state => state.authReady);
 
   // Use terminal stream hook for interactive mode
   // Only enable when we have all required context
@@ -375,7 +377,7 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
     loadTerminalContent(currentFrame.path).then(content => {
       setLoadedFrameContent(content);
     });
-  }, [currentFrame?.path]);
+  }, [currentFrame?.path, remoteScopeAuthReady]);
 
   // Terminal content to display
   const terminalContent = useMemo(() => {

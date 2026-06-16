@@ -3132,7 +3132,12 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         }
       }
 
-      if (!agentId || segments.length < 2 || segments[0] !== agentId) {
+      const isCanonicalSessionAssetPath =
+        segments.length >= 3 && segments[0] === 'sessions' && Boolean(segments[1]);
+      const isLegacyAgentSessionAssetPath =
+        Boolean(agentId) && segments.length >= 3 && segments[0] === agentId;
+
+      if (!isCanonicalSessionAssetPath && !isLegacyAgentSessionAssetPath) {
         return res.status(403).json({
           error: 'Forbidden',
           message: 'Agent ID mismatch for session asset request',
@@ -3140,10 +3145,11 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       }
 
       let requestedSessionId: string | null = null;
+      const requestedSessionIdSegment = segments[1] ?? '';
       try {
-        requestedSessionId = decodeURIComponent(segments[1] ?? '').trim() || null;
+        requestedSessionId = decodeURIComponent(requestedSessionIdSegment).trim() || null;
       } catch {
-        requestedSessionId = (segments[1] ?? '').trim() || null;
+        requestedSessionId = requestedSessionIdSegment.trim() || null;
       }
 
       if (!requestedSessionId) {

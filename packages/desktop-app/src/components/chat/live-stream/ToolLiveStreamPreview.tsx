@@ -632,7 +632,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
               </div>
             ) : terminalPreviewState.primaryContent !== null ? (
               <div
-                className="relative h-[min(32vh,14rem)] min-h-[8rem] overflow-hidden bg-black px-2 py-1.5"
+                className="relative h-[min(32vh,14rem)] min-h-[8rem] overflow-hidden bg-black py-1.5"
                 style={maxHeight ? { maxHeight } : undefined}
               >
                 <TerminalStreamView

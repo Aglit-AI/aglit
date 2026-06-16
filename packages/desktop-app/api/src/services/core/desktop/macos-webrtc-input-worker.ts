@@ -27,6 +27,7 @@ type MacWebRtcInputCommand = {
   deltaY?: number;
   gestureType?: 'touchpad_expand' | 'show_desktop';
   clickType?: 'left' | 'right' | 'double';
+  forceHid?: boolean;
   pid?: number;
   text?: string;
   key?: string;

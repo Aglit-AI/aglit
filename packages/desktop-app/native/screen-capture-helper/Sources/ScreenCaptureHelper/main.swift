@@ -95,6 +95,7 @@ struct InputCommand: Decodable {
     let deltaY: Double?
     let gestureType: String?
     let clickType: String?
+    let forceHid: Bool?
     let text: String?
     let key: String?
     let keyEvent: String?
@@ -178,10 +179,13 @@ private func requiredInputPoint(_ x: Double?, _ y: Double?) throws -> CGPoint {
 }
 
 private func inputEventSource() throws -> CGEventSource {
-    guard let source = CGEventSource(stateID: .combinedSessionState) else {
-        throw HelperError.inputFailed("Unable to create event source")
+    if let source = CGEventSource(stateID: .hidSystemState) {
+        return source
     }
-    return source
+    if let source = CGEventSource(stateID: .combinedSessionState) {
+        return source
+    }
+    throw HelperError.inputFailed("Unable to create event source")
 }
 
 private func moveMouse(_ point: CGPoint, _ source: CGEventSource) throws {
@@ -356,7 +360,7 @@ private func pressAccessibilityElement(at point: CGPoint) -> Bool {
     return false
 }
 
-private func clickMouse(_ point: CGPoint, clickType: String?, pid: Int32? = nil) throws {
+private func clickMouse(_ point: CGPoint, clickType: String?, pid: Int32? = nil, forceHid: Bool = false) throws {
     let source = try inputEventSource()
     if let pid = pid, pid > 0 {
         try postMouseMove(point, source, pid: pid)
@@ -364,7 +368,9 @@ private func clickMouse(_ point: CGPoint, clickType: String?, pid: Int32? = nil)
         try moveMouse(point, source)
     }
     usleep(8_000)
-    if pid == nil, clickType != "right", pressAccessibilityElement(at: point) {
+    // WebRTC desktop stream clicks pass forceHid so the remote click is delivered
+    // as mouse movement/down/up CGEvents instead of an Accessibility AXPress.
+    if !forceHid, pid == nil, clickType != "right", pressAccessibilityElement(at: point) {
         return
     }
     let rightClick = clickType == "right"
@@ -724,7 +730,7 @@ private func dispatchInput(_ command: InputCommand) throws {
     case "mouseUp":
         try postMouseButton(requiredInputPoint(command.x, command.y), clickType: command.clickType, down: false, pid: command.pid)
     case "click":
-        try clickMouse(requiredInputPoint(command.x, command.y), clickType: command.clickType, pid: command.pid)
+        try clickMouse(requiredInputPoint(command.x, command.y), clickType: command.clickType, pid: command.pid, forceHid: command.forceHid == true)
     case "drag":
         try dragMouse(from: requiredInputPoint(command.fromX, command.fromY), to: requiredInputPoint(command.toX, command.toY), pid: command.pid)
     case "scroll":

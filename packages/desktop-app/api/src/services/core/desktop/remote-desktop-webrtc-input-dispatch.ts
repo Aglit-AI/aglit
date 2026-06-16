@@ -1034,6 +1034,7 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
         x: point.x,
         y: point.y,
         clickType: message.clickType ?? 'left',
+        forceHid: true,
       });
       return true;
     } catch (error) {
@@ -1117,10 +1118,14 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
 
   if (message.type === 'type') {
     try {
-      await dispatchMacWebRtcInput({
-        type: 'type',
-        text: message.text,
-      });
+      await dispatchMacWebRtcInput(
+        {
+          type: 'type',
+          text: message.text,
+        },
+        undefined,
+        { waitForResponse: false }
+      );
       return true;
     } catch (error) {
       console.warn(

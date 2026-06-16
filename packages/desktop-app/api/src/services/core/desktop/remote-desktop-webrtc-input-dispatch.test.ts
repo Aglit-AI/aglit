@@ -163,6 +163,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       x: 110,
       y: 70,
       clickType: 'left',
+      forceHid: true,
     });
   });
 
@@ -234,10 +235,14 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       text: 'hello',
     });
 
-    expect(dispatchMacWebRtcInput).toHaveBeenCalledWith({
-      type: 'type',
-      text: 'hello',
-    });
+    expect(dispatchMacWebRtcInput).toHaveBeenCalledWith(
+      {
+        type: 'type',
+        text: 'hello',
+      },
+      undefined,
+      { waitForResponse: false }
+    );
   });
 
   it('preserves Shift+Enter modifiers for macOS desktop WebRTC key dispatch', async () => {

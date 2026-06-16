@@ -2,7 +2,7 @@
  * @jest-environment jsdom
  */
 /// <reference types="jest" />
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { createElement, useRef } from 'react';
 
 import { type VisualFrame } from '@aglit-ai/types';
@@ -138,6 +138,7 @@ const InteractionHarness = ({ payloads }: { payloads: SentInputPayload[] }) => {
       onPointerDown: interactions.handlePointerDown,
       onPointerMove: interactions.handlePointerMove,
       onPointerUp: interactions.handlePointerUp,
+      onKeyDown: interactions.handleKeyDown,
     },
     createElement('video', {
       ref: (node: HTMLVideoElement | null) => {
@@ -192,6 +193,105 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
         clickType: 'left',
         coordinateSystem: 'display',
       })
+    );
+  });
+
+  it('pastes clipboard event text into the remote stream after Command+V', () => {
+    const payloads: SentInputPayload[] = [];
+    render(createElement(InteractionHarness, { payloads }));
+    const stream = screen.getByTestId('stream');
+
+    stream.focus();
+    fireEvent.keyDown(stream, {
+      key: 'v',
+      code: 'KeyV',
+      metaKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+
+    fireEvent.paste(stream, {
+      clipboardData: {
+        getData: (type: string) => (type === 'text/plain' ? 'pasted text' : ''),
+      },
+    });
+
+    expect(payloads).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'type',
+          text: 'pasted text',
+        }),
+      ])
+    );
+  });
+
+  it('coalesces fast character typing into one remote type payload', () => {
+    jest.useFakeTimers();
+    try {
+      const payloads: SentInputPayload[] = [];
+      render(createElement(InteractionHarness, { payloads }));
+      const stream = screen.getByTestId('stream');
+
+      stream.focus();
+      fireEvent.keyDown(stream, { key: 'a', code: 'KeyA', bubbles: true, cancelable: true });
+      fireEvent.keyDown(stream, { key: 'b', code: 'KeyB', bubbles: true, cancelable: true });
+      fireEvent.keyDown(stream, { key: 'c', code: 'KeyC', bubbles: true, cancelable: true });
+
+      expect(payloads.filter(payload => payload.type === 'type')).toHaveLength(0);
+
+      act(() => {
+        jest.advanceTimersByTime(24);
+      });
+
+      expect(payloads).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: 'type',
+            text: 'abc',
+          }),
+        ])
+      );
+      expect(payloads.filter(payload => payload.type === 'type')).toHaveLength(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('uses fn as a local passthrough indicator for browser-reserved modified arrow chords', () => {
+    const payloads: SentInputPayload[] = [];
+    render(createElement(InteractionHarness, { payloads }));
+    const stream = screen.getByTestId('stream');
+
+    stream.focus();
+    fireEvent.keyDown(window, {
+      key: 'Fn',
+      code: 'Fn',
+      bubbles: true,
+      cancelable: true,
+    });
+    fireEvent.keyDown(window, {
+      key: 'ArrowLeft',
+      code: 'ArrowLeft',
+      metaKey: true,
+      altKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    fireEvent.keyUp(window, {
+      key: 'Fn',
+      code: 'Fn',
+      bubbles: true,
+      cancelable: true,
+    });
+
+    expect(payloads).not.toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'key',
+          key: 'left',
+        }),
+      ])
     );
   });
 

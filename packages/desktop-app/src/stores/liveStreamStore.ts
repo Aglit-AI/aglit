@@ -849,7 +849,18 @@ export function getLatestVisualPath(event: LiveStream): string | null {
   for (let i = frames.length - 1; i >= 0; i--) {
     const frame = frames[i];
     if (frame.type === 'visual') {
-      return (frame as VisualFrame).path;
+      const record = frame as VisualFrame & {
+        sessionAssetUri?: unknown;
+        url?: unknown;
+        localUri?: unknown;
+        path?: unknown;
+      };
+      const candidates = [record.sessionAssetUri, record.path, record.url, record.localUri];
+      for (const candidate of candidates) {
+        if (typeof candidate === 'string' && candidate.trim().length > 0) {
+          return candidate;
+        }
+      }
     }
   }
   return null;

@@ -507,7 +507,7 @@ export const TerminalStreamView = memo(function TerminalStreamView({
     latestOnResizeRef.current = onResize;
   }, [onResize]);
 
-  const setPendingAttachment = useAttachmentStore(state => state.setPendingAttachment);
+  const addPendingAttachments = useAttachmentStore(state => state.addPendingAttachments);
 
   const handleDragOver = useCallback(
     (e: ReactDragEvent) => {
@@ -529,19 +529,15 @@ export const TerminalStreamView = memo(function TerminalStreamView({
       if (attachmentSessionId) {
         const normalized = attachmentSessionId.trim();
         if (normalized) {
-          const f = files[0];
-          if (f) {
-            const previewUrl = URL.createObjectURL(f);
-            const pending: any = {
-              file: f,
-              previewUrl,
-              name: f.name,
-              mimeType: f.type || 'application/octet-stream',
-              size: f.size || 0,
-              source: 'terminal-stream-drop',
-            };
-            setPendingAttachment(normalized, pending);
-          }
+          const pendingAttachments = files.map(f => ({
+            file: f,
+            previewUrl: URL.createObjectURL(f),
+            name: f.name,
+            mimeType: f.type || 'application/octet-stream',
+            size: f.size || 0,
+            source: 'terminal-stream-drop',
+          }));
+          addPendingAttachments(normalized, pendingAttachments as any);
         }
       }
 
@@ -553,7 +549,7 @@ export const TerminalStreamView = memo(function TerminalStreamView({
         onInput(text);
       }
     },
-    [interactive, attachmentSessionId, onInput, setPendingAttachment]
+    [addPendingAttachments, interactive, attachmentSessionId, onInput]
   );
 
   useEffect(() => {

@@ -735,7 +735,10 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     hasConnectedRemoteVideoTrack,
     hasRenderableVideo,
     allowLiveFrameFallback:
-      (isPreview && !useStableDesktopMediaSurface) || streamType === 'desktop',
+      (isPreview && !useStableDesktopMediaSurface) ||
+      streamType === 'desktop' ||
+      streamType === 'app' ||
+      streamType === 'browser',
   });
 
   const renderSurfaceAspectRatio =
@@ -906,7 +909,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           {controlsContent ? (
             <div
               data-dock-action="true"
-              className="pointer-events-auto absolute right-3 top-[9rem] z-[80] w-[5.75rem] rounded-2xl px-1.5 py-1.5 backdrop-blur-md"
+              className="pointer-events-none absolute right-3 top-[9rem] z-[80] w-[5.75rem] rounded-2xl px-1.5 py-1.5 backdrop-blur-md"
               onPointerDown={stopControlEvent}
               onPointerUp={stopControlEvent}
               onClick={stopControlEvent}
@@ -924,7 +927,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                 color: '#ffffff',
               }}
             >
-              {controlsContent}
+              <div className="pointer-events-auto">{controlsContent}</div>
             </div>
           ) : null}
         </>
@@ -947,7 +950,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           <div
             data-dock-action="true"
             data-testid="webrtc-live-stream-action-rail"
-            className={`pointer-events-auto absolute z-[70] touch-none max-h-[calc(100%-4.5rem)] ${dockPositionClassName}`}
+            className={`pointer-events-none absolute z-[70] touch-none max-h-[calc(100%-4.5rem)] ${dockPositionClassName}`}
             style={{
               transform: `translate(${actionRailOffset.x}px, ${actionRailOffset.y}px)`,
             }}
@@ -962,7 +965,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             onMouseUp={stopControlEvent}
           >
             <div
-              className="flex max-h-[inherit] w-14 flex-col items-center overflow-visible rounded-2xl px-1 py-1 backdrop-blur-md"
+              className="pointer-events-auto flex max-h-[inherit] w-14 flex-col items-center overflow-visible rounded-2xl px-1 py-1 backdrop-blur-md"
               style={{
                 background: 'rgba(30, 41, 59, 0.92)',
                 border: '1px solid rgba(15, 23, 42, 0.5)',

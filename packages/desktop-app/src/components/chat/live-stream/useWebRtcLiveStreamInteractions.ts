@@ -61,7 +61,9 @@ const FOUR_FINGER_SPREAD_THRESHOLD_PX = 28;
 const FOUR_FINGER_SWIPE_THRESHOLD_PX = 44;
 const TOUCH_DRAG_THRESHOLD_PX = 4;
 const TOUCH_HOLD_DRAG_DELAY_MS = 320;
-const KEYBOARD_TYPE_BATCH_DELAY_MS = 8;
+const KEYBOARD_TYPE_BATCH_DELAY_MS = 24;
+const KEYBOARD_TYPE_BATCH_MAX_DELAY_MS = 64;
+const KEYBOARD_TYPE_BATCH_MAX_CHARS = 32;
 const KEYBOARD_INPUT_FOCUS_LEASE_MS = 10 * 60_000;
 
 const preventDefaultIfAllowed = (event: Pick<Event, 'cancelable' | 'preventDefault'>): void => {
@@ -130,6 +132,14 @@ const isLocalEditableElementFocused = (): boolean => {
     return false;
   }
   return isEditableKeyboardTarget(document.activeElement);
+};
+
+const isFnProxyKeyboardEvent = (
+  event: Pick<globalThis.KeyboardEvent, 'key' | 'code'>
+): boolean => {
+  const key = event.key.trim().toLowerCase();
+  const code = event.code.trim().toLowerCase();
+  return key === 'fn' || key === 'function' || code === 'fn' || code === 'function';
 };
 
 const resolveRemoteDesktopPlatform = (
@@ -241,7 +251,10 @@ export const useWebRtcLiveStreamInteractions = ({
   const releaseCursorPressTimerRef = useRef<number | null>(null);
   const pendingKeyboardTextRef = useRef('');
   const pendingKeyboardTypeTimerRef = useRef<number | null>(null);
+  const pendingKeyboardBatchStartedAtRef = useRef<number | null>(null);
   const lastKeyboardInputForwardedAtRef = useRef(0);
+  const lastPasteHandledAtRef = useRef(0);
+  const fnProxyActiveRef = useRef(false);
   const trackpadTouchStartTimerRef = useRef<number | null>(null);
   const pendingTouchTapTimerRef = useRef<number | null>(null);
   const pendingTouchTapRef = useRef<{ x: number; y: number; timestamp: number } | null>(null);
@@ -359,9 +372,11 @@ export const useWebRtcLiveStreamInteractions = ({
       pendingKeyboardTypeTimerRef.current = null;
     }
     if (!text) {
+      pendingKeyboardBatchStartedAtRef.current = null;
       return;
     }
     pendingKeyboardTextRef.current = '';
+    pendingKeyboardBatchStartedAtRef.current = null;
     if (!interaction.isReady) {
       return;
     }
@@ -370,13 +385,33 @@ export const useWebRtcLiveStreamInteractions = ({
 
   const queueKeyboardType = useCallback(
     (text: string) => {
+      const now = Date.now();
+      if (
+        pendingKeyboardTextRef.current.length === 0 ||
+        pendingKeyboardBatchStartedAtRef.current == null
+      ) {
+        pendingKeyboardBatchStartedAtRef.current = now;
+      }
       pendingKeyboardTextRef.current += text;
       if (pendingKeyboardTypeTimerRef.current != null) {
         window.clearTimeout(pendingKeyboardTypeTimerRef.current);
       }
+      const batchStartedAt = pendingKeyboardBatchStartedAtRef.current;
+      const elapsedMs = Math.max(0, now - batchStartedAt);
+      if (
+        pendingKeyboardTextRef.current.length >= KEYBOARD_TYPE_BATCH_MAX_CHARS ||
+        elapsedMs >= KEYBOARD_TYPE_BATCH_MAX_DELAY_MS
+      ) {
+        flushPendingKeyboardType();
+        return;
+      }
+      const delayMs = Math.min(
+        KEYBOARD_TYPE_BATCH_DELAY_MS,
+        KEYBOARD_TYPE_BATCH_MAX_DELAY_MS - elapsedMs
+      );
       pendingKeyboardTypeTimerRef.current = window.setTimeout(() => {
         flushPendingKeyboardType();
-      }, KEYBOARD_TYPE_BATCH_DELAY_MS);
+      }, delayMs);
     },
     [flushPendingKeyboardType]
   );
@@ -1350,13 +1385,30 @@ export const useWebRtcLiveStreamInteractions = ({
         preventDefaultIfAllowed(event);
         event.stopPropagation();
         suppressNextSyntheticClick();
-        void interaction.click({
-          x: endTarget.x,
-          y: endTarget.y,
-          clickType: 'left',
-          reason: 'User click',
-          coordinateSystem,
-        });
+        if (streamType === 'desktop') {
+          void interaction.click({
+            x: endTarget.x,
+            y: endTarget.y,
+            clickType: 'left',
+            reason: 'User click',
+            coordinateSystem,
+          });
+        } else {
+          void interaction.mouseDown({
+            x: endTarget.x,
+            y: endTarget.y,
+            clickType: 'left',
+            coordinateSystem,
+          });
+          window.setTimeout(() => {
+            void interactionRef.current.mouseUp({
+              x: endTarget.x,
+              y: endTarget.y,
+              clickType: 'left',
+              coordinateSystem,
+            });
+          }, 16);
+        }
         return;
       }
       logInputDebug('mouseUp.drag', {
@@ -1384,6 +1436,7 @@ export const useWebRtcLiveStreamInteractions = ({
       isInteractive,
       resolveInteractionPoints,
       suppressNextSyntheticClick,
+      streamType,
     ]
   );
 
@@ -3105,6 +3158,7 @@ export const useWebRtcLiveStreamInteractions = ({
     const releaseForWindowEvent = (reason: string) => {
       releaseActiveRemoteMouseButton(reason);
       pointerCaptureRef.current = null;
+      fnProxyActiveRef.current = false;
     };
 
     const handleWindowMouseUp = (event: globalThis.MouseEvent) => {
@@ -3190,7 +3244,10 @@ export const useWebRtcLiveStreamInteractions = ({
   }, []);
 
   const processKeyboardEvent = useCallback(
-    (event: ReactKeyboardEvent<HTMLDivElement> | globalThis.KeyboardEvent) => {
+    (
+      event: ReactKeyboardEvent<HTMLDivElement> | globalThis.KeyboardEvent,
+      options?: { allowGlobalFnProxy?: boolean }
+    ) => {
       if (!isInteractive || !interaction.isReady) {
         return;
       }
@@ -3198,12 +3255,21 @@ export const useWebRtcLiveStreamInteractions = ({
         return;
       }
       const container = interactiveContainerRef.current;
-      if (container && event.target !== container) {
+      const isFnProxyEvent = isFnProxyKeyboardEvent(event);
+      if (isFnProxyEvent) {
+        fnProxyActiveRef.current = true;
+        return;
+      }
+      if (fnProxyActiveRef.current) {
+        return;
+      }
+      const allowGlobalFnProxy = options?.allowGlobalFnProxy === true && isFnProxyEvent;
+      if (container && event.target !== container && !allowGlobalFnProxy) {
         return;
       }
       const editableTarget = isEditableKeyboardTarget(event.target);
       const editableFocused = isLocalEditableElementFocused();
-      if (editableTarget || editableFocused) {
+      if ((editableTarget || editableFocused) && !allowGlobalFnProxy) {
         return;
       }
       const wantsKeyboard = hasStreamInputFocus();
@@ -3227,6 +3293,7 @@ export const useWebRtcLiveStreamInteractions = ({
         !wantsKeyboard &&
         !pageHasNoFocusedInput &&
         !(isModifiedShortcut && interactiveContainerRef.current != null) &&
+        !allowGlobalFnProxy &&
         !isEditingKey
       ) {
         return;
@@ -3244,6 +3311,9 @@ export const useWebRtcLiveStreamInteractions = ({
       lastKeyboardInputForwardedAtRef.current = Date.now();
 
       if (mappedSpecialKey && platformModifierKeys.has(mappedSpecialKey)) {
+        if (mappedSpecialKey === 'fn') {
+          preventDefaultIfAllowed(event);
+        }
         return;
       }
 
@@ -3263,18 +3333,28 @@ export const useWebRtcLiveStreamInteractions = ({
       } else if (event.key.length === 1 && (event.metaKey || event.ctrlKey || event.altKey)) {
         const isPasteShortcut = (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'v';
         if (isPasteShortcut && !event.altKey) {
-          preventDefaultIfAllowed(event);
           flushPendingKeyboardType();
-          if (
-            typeof navigator !== 'undefined' &&
-            typeof navigator.clipboard?.readText === 'function'
-          ) {
+          const pasteRequestAt = Date.now();
+          if (interactiveContainerRef.current) {
+            interactiveContainerRef.current.focus();
+          }
+          window.setTimeout(() => {
+            if (lastPasteHandledAtRef.current >= pasteRequestAt) {
+              return;
+            }
+            if (
+              typeof navigator === 'undefined' ||
+              typeof navigator.clipboard?.readText !== 'function'
+            ) {
+              return;
+            }
             void navigator.clipboard
               .readText()
               .then(text => {
-                if (!text) {
+                if (!text || lastPasteHandledAtRef.current >= pasteRequestAt) {
                   return;
                 }
+                lastPasteHandledAtRef.current = Date.now();
                 void interaction.type({
                   text,
                   reason: 'User pasted local clipboard into live stream',
@@ -3285,7 +3365,7 @@ export const useWebRtcLiveStreamInteractions = ({
                   error,
                 });
               });
-          }
+          }, 60);
           return;
         }
         preventDefaultIfAllowed(event);
@@ -3374,6 +3454,55 @@ export const useWebRtcLiveStreamInteractions = ({
     [processKeyboardEvent]
   );
 
+  useEffect(() => {
+    if (!isInteractive) {
+      fnProxyActiveRef.current = false;
+      return undefined;
+    }
+
+    const handleWindowKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (isFnProxyKeyboardEvent(event)) {
+        if (!hasStreamInputFocus()) {
+          return;
+        }
+        fnProxyActiveRef.current = true;
+        return;
+      }
+      if (!fnProxyActiveRef.current) {
+        return;
+      }
+    };
+
+    const handleWindowKeyUp = (event: globalThis.KeyboardEvent) => {
+      if (isFnProxyKeyboardEvent(event)) {
+        fnProxyActiveRef.current = false;
+      }
+    };
+
+    const handleWindowBlur = () => {
+      fnProxyActiveRef.current = false;
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState !== 'visible') {
+        fnProxyActiveRef.current = false;
+      }
+    };
+
+    window.addEventListener('keydown', handleWindowKeyDown, true);
+    window.addEventListener('keyup', handleWindowKeyUp, true);
+    window.addEventListener('blur', handleWindowBlur);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      window.removeEventListener('keydown', handleWindowKeyDown, true);
+      window.removeEventListener('keyup', handleWindowKeyUp, true);
+      window.removeEventListener('blur', handleWindowBlur);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      fnProxyActiveRef.current = false;
+    };
+  }, [hasStreamInputFocus, isInteractive, processKeyboardEvent]);
+
   // Support pasting into the desktop (and other visual) stream.
   // When the stream has focus/hover, a paste event will inject the clipboard text
   // by queuing it as keyboard type input. This types the pasted content into whatever
@@ -3387,6 +3516,7 @@ export const useWebRtcLiveStreamInteractions = ({
       const text = (event as any).clipboardData?.getData('text/plain') ?? '';
       if (text) {
         preventDefaultIfAllowed(event);
+        lastPasteHandledAtRef.current = Date.now();
         sendKeyboardTypeNow(text);
       }
     },

@@ -24,6 +24,11 @@ jest.mock('../../../stores/liveStreamStore', () => ({
   streamMatchesTargetTuple: () => false,
 }));
 
+jest.mock('../../../stores/remoteScopeStore', () => ({
+  useRemoteScopeStore: (selector: (state: { authReady: boolean }) => unknown) =>
+    selector({ authReady: true }),
+}));
+
 jest.mock('./useTerminalStream', () => ({
   useTerminalStream: () => ({
     content: mockTerminalStreamContent,
@@ -270,6 +275,69 @@ describe('CollapsedStreamPreview', () => {
     await cleanup();
   });
 
+  it('renders visual thumbnails from session asset URIs when frame path is missing', async () => {
+    mockLiveStreamState = {
+      streams: {
+        'session-1': {
+          'meridian-stream': {
+            ...buildMeridianStream('', 200),
+            frames: [
+              {
+                type: 'visual',
+                path: '',
+                sessionAssetUri: '/frames/session-asset-frame.png',
+                timestamp: 200,
+              } as any,
+            ],
+          } as LiveStream,
+        },
+      },
+    };
+
+    const { getByTestId, cleanup } = await renderCollapsedStreamPreview({
+      sessionId: 'session-1',
+      streamId: 'meridian-stream',
+    });
+
+    expect(getByTestId('collapsed-preview-frame').getAttribute('src')).toBe(
+      '/frames/session-asset-frame.png'
+    );
+    await cleanup();
+  });
+
+  it('trusts SecureImage for remote session asset thumbnails instead of unauthenticated image preload', async () => {
+    const createdImages: string[] = [];
+    global.Image = class {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+
+      set src(value: string) {
+        createdImages.push(value);
+        this.onerror?.();
+      }
+    } as unknown as typeof Image;
+    const remoteFramePath =
+      '/remote-access/api/session-assets/sessions/session-1/live-streams/chrome/frame.png';
+    mockLiveStreamState = {
+      streams: {
+        'session-1': {
+          'meridian-stream': buildMeridianStream(remoteFramePath, 200),
+        },
+      },
+    };
+
+    const { getByTestId, queryByTestId, cleanup } = await renderCollapsedStreamPreview({
+      sessionId: 'session-1',
+      streamId: 'meridian-stream',
+    });
+
+    await flushEffects();
+    expect(createdImages).toEqual([]);
+    expect(queryByTestId('collapsed-preview-fallback')).toBeNull();
+    expect(getByTestId('collapsed-preview-frame').getAttribute('src')).toBe(remoteFramePath);
+    await cleanup();
+  });
+
   it('keeps showing the last loaded visual thumbnail until the next frame loads', async () => {
     const createdImages: Array<{
       src: string;
@@ -322,6 +390,68 @@ describe('CollapsedStreamPreview', () => {
       '/frames/meridian-next.png'
     );
     await cleanup();
+  });
+
+  it('initializes from the last stable visual thumbnail after remount', async () => {
+    const createdImages: Array<{
+      src: string;
+      onload: (() => void) | null;
+      onerror: (() => void) | null;
+    }> = [];
+    global.Image = class {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      private _src = '';
+
+      set src(value: string) {
+        this._src = value;
+        createdImages.push(this);
+      }
+
+      get src() {
+        return this._src;
+      }
+    } as unknown as typeof Image;
+
+    mockLiveStreamState = {
+      streams: {
+        'cache-session': {
+          'cache-stream': {
+            ...buildMeridianStream('/frames/cached.png', 400),
+            sessionId: 'cache-session',
+            streamId: 'cache-stream',
+          } as LiveStream,
+        },
+      },
+    };
+
+    const first = await renderCollapsedStreamPreview({
+      sessionId: 'cache-session',
+      streamId: 'cache-stream',
+    });
+    flushSync(() => {
+      createdImages[0]?.onload?.();
+    });
+    expect(first.getByTestId('collapsed-preview-frame').getAttribute('src')).toBe(
+      '/frames/cached.png'
+    );
+    await first.cleanup();
+
+    mockLiveStreamState = {
+      streams: {
+        'cache-session': {},
+      },
+    };
+    const second = await renderCollapsedStreamPreview({
+      sessionId: 'cache-session',
+      streamId: 'cache-stream',
+    });
+
+    expect(second.queryByTestId('collapsed-preview-fallback')).toBeNull();
+    expect(second.getByTestId('collapsed-preview-frame').getAttribute('src')).toBe(
+      '/frames/cached.png'
+    );
+    await second.cleanup();
   });
 
   it('renders a fallback preview when the latest visual thumbnail fails to load', async () => {

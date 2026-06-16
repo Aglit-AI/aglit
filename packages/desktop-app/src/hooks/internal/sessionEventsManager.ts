@@ -65,6 +65,7 @@ const PROVIDER_ERROR_EVENT_TYPES = new Set(['provider_error', 'provider_quota_ex
 const MIN_RETRY_DELAY_MS = 1000;
 const MAX_RETRY_DELAY_MS = 30000;
 const MAX_RETRY_ATTEMPTS = 10;
+const REMOTE_MAX_RETRY_ATTEMPTS = 120;
 const TOOL_EVENT_STALE_MS = 30000;
 const TOOL_EVENT_WATCHDOG_INTERVAL_MS = 5000;
 const TOOL_EVENT_TYPES = new Set([
@@ -211,6 +212,13 @@ const isBenignSessionStreamError = (error: unknown): boolean => {
     message.includes('network error') ||
     message.includes('the network connection was lost')
   );
+};
+
+const isRemoteSessionEventsContext = (): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  return isRemoteAccessPagePath(window.location.pathname) || getRemoteRuntime().enabled;
 };
 
 /**
@@ -703,9 +711,12 @@ class SessionEventsManager {
     }
 
     // Check retry limit
-    if (store.retryAttempt >= MAX_RETRY_ATTEMPTS) {
+    const maxRetryAttempts = isRemoteSessionEventsContext()
+      ? REMOTE_MAX_RETRY_ATTEMPTS
+      : MAX_RETRY_ATTEMPTS;
+    if (store.retryAttempt >= maxRetryAttempts) {
       sessionEventsDebugWarn(
-        `⚠️ [SessionEventsManager] Max retry attempts (${MAX_RETRY_ATTEMPTS}) reached for session ${sessionId}`
+        `⚠️ [SessionEventsManager] Max retry attempts (${maxRetryAttempts}) reached for session ${sessionId}`
       );
       this.updateConnectionState(sessionId, 'disconnected');
       return;
@@ -720,7 +731,7 @@ class SessionEventsManager {
     this.updateConnectionState(sessionId, 'reconnecting');
 
     sessionEventsDebugLog(
-      `🔄 [SessionEventsManager] Scheduling reconnect for session ${sessionId} in ${delay}ms (attempt ${store.retryAttempt}/${MAX_RETRY_ATTEMPTS})`
+      `🔄 [SessionEventsManager] Scheduling reconnect for session ${sessionId} in ${delay}ms (attempt ${store.retryAttempt}/${maxRetryAttempts})`
     );
 
     const timer = window.setTimeout(() => {

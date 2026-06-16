@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from '@jest/globals';
 import {
   deriveStreamTargetHints,
   findStreamForToolPreview,
+  getLatestVisualPath,
   useLiveStreamStore,
 } from './liveStreamStore';
 
@@ -186,5 +187,21 @@ describe('liveStreamStore stream targeting', () => {
     const stream = useLiveStreamStore.getState().getStream(sessionId, 'desktop-stream-1');
     expect(stream?.appName).toBe('Desktop');
     expect(stream?.windowName).toBe('Desktop');
+  });
+
+  it('returns session asset URIs for visual frames without paths', () => {
+    const stream = {
+      ...makeDesktopStream('desktop-stream-asset'),
+      frames: [
+        {
+          type: 'visual',
+          path: '',
+          sessionAssetUri: 'aglit-session-asset://frames/latest.webp',
+          timestamp: Date.now(),
+        },
+      ],
+    } as any;
+
+    expect(getLatestVisualPath(stream)).toBe('aglit-session-asset://frames/latest.webp');
   });
 });

@@ -10,6 +10,7 @@ import { SKETCH_APP_ID } from '../sketch/sketchConstants';
 import { FileLiveStreamWindow } from './FileLiveStreamWindow';
 import { type LiveStreamWindowVariant } from './LiveStreamWindowHeader';
 import { MusicLiveStreamWindow } from './MusicLiveStreamWindow';
+import { SessionFileActivityStreamWindow } from './SessionFileActivityStreamWindow';
 import { SketchLiveStreamWindow } from './SketchLiveStreamWindow';
 import { TerminalLiveStreamWindow } from './TerminalLiveStreamWindow';
 import { VisualLiveStreamWindow } from './VisualLiveStreamWindow';
@@ -22,6 +23,7 @@ import {
   isWebRtcDisabledForStream,
   requestWebRtcRetryForStream,
 } from './webRtcLiveStreamState';
+import { isSessionFileActivityStream } from './sessionFileActivityStream';
 
 export type { LiveStreamWindowVariant, StartFrameSpec };
 
@@ -209,6 +211,28 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
 
   const shouldRenderDedicatedWebRtcViewer =
     eligibleForDedicatedWebRtcViewer && selectedStartFrame == null;
+
+  if (isSessionFileActivityStream(effectiveLiveEvent)) {
+    return (
+      <SessionFileActivityStreamWindow
+        event={effectiveLiveEvent}
+        fitPreviewToContent={fitPreviewToContent}
+        browserProfileId={browserProfileId}
+        variant={variant}
+        onClose={onClose}
+        showControls={showControls}
+        className={className}
+        hideUserActionsFromAgent={hideUserActionsFromAgent}
+        startFrame={selectedStartFrame ?? undefined}
+        onChangeStartFrame={handleChangeStartFrame}
+        zIndex={zIndex}
+        compact={compact}
+        borderless={borderless}
+        onOpenStream={onOpenStream}
+        availableVisualStreams={availableVisualStreams}
+      />
+    );
+  }
 
   // Discriminate by appId
   switch (appId) {

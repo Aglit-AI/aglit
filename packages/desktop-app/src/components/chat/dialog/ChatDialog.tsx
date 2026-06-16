@@ -6332,8 +6332,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       isPublicLayout,
       shouldRenderPublicSplitLayout,
       livePublicPaneStream,
+      intendedPublicPaneStream: publicPaneStream,
     });
-  }, [isPublicLayout, livePublicPaneStream, orderedStreams, shouldRenderPublicSplitLayout]);
+  }, [
+    isPublicLayout,
+    livePublicPaneStream,
+    orderedStreams,
+    publicPaneStream,
+    shouldRenderPublicSplitLayout,
+  ]);
 
   const chatPaneContent = (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">

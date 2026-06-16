@@ -460,7 +460,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     workspaceId,
   });
 
-  const setPendingAttachment = useAttachmentStore(state => state.setPendingAttachment);
+  const addPendingAttachments = useAttachmentStore(state => state.addPendingAttachments);
 
   const handleDropFilesForStream = useCallback(
     (files: File[], clientX: number, clientY: number) => {
@@ -470,20 +470,16 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
           : null;
 
       if (normalizedAttachmentSessionId && files.length > 0) {
-        const f = files[0];
-        if (f) {
-          const previewUrl = URL.createObjectURL(f);
-          const pending: any = {
-            file: f,
-            previewUrl,
-            name: f.name,
-            mimeType: f.type || 'application/octet-stream',
-            size: f.size || 0,
-            source: 'webrtc-live-stream-drop',
-            windowName: (event as any)?.title || (event as any)?.appName || undefined,
-          };
-          setPendingAttachment(normalizedAttachmentSessionId, pending);
-        }
+        const pendingAttachments = files.map(f => ({
+          file: f,
+          previewUrl: URL.createObjectURL(f),
+          name: f.name,
+          mimeType: f.type || 'application/octet-stream',
+          size: f.size || 0,
+          source: 'webrtc-live-stream-drop',
+          windowName: (event as any)?.title || (event as any)?.appName || undefined,
+        }));
+        addPendingAttachments(normalizedAttachmentSessionId, pendingAttachments as any);
       }
 
       // Deliver the file(s) to the remote device too, so drops both attach to chat
@@ -492,7 +488,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         void handleFileDrop(files, clientX, clientY);
       }
     },
-    [attachmentSessionId, event, handleFileDrop, setPendingAttachment]
+    [addPendingAttachments, attachmentSessionId, event, handleFileDrop]
   );
 
   const formatTimestamp = useCallback((ts: number) => {

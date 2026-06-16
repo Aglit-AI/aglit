@@ -242,34 +242,38 @@ export function getVisibleCollapsedStreams({
   isPublicLayout,
   shouldRenderPublicSplitLayout,
   livePublicPaneStream,
+  intendedPublicPaneStream,
 }: {
   orderedStreams: LiveStream[];
   isPublicLayout: boolean;
   shouldRenderPublicSplitLayout: boolean;
   livePublicPaneStream: LiveStream | null;
+  intendedPublicPaneStream?: LiveStream | null;
 }): LiveStream[] {
   const renderableStreams = orderedStreams.filter(stream => canRenderInLiveStreamSurface(stream));
   if (!isPublicLayout || !shouldRenderPublicSplitLayout) {
     return renderableStreams;
   }
-  const desktopStreams = renderableStreams.filter(stream => isDesktopStream(stream));
-  if (!livePublicPaneStream?.streamId) {
-    return desktopStreams;
+  const suppressPaneStream = livePublicPaneStream ?? intendedPublicPaneStream ?? null;
+  if (!suppressPaneStream || renderableStreams.length > 1) {
+    return renderableStreams;
   }
-  if (isDesktopStream(livePublicPaneStream)) {
-    return [];
-  }
-  const activeStreamId = livePublicPaneStream.streamId;
-  const activeSessionId = livePublicPaneStream.sessionId ?? null;
-  return desktopStreams.filter(stream => {
-    if (stream.streamId !== activeStreamId) {
+  const isPrimaryPaneStream = (stream: LiveStream): boolean => {
+    if (!suppressPaneStream || stream.streamId !== suppressPaneStream.streamId) {
+      return false;
+    }
+    if (!stream.sessionId || !suppressPaneStream.sessionId) {
       return true;
     }
-    if (activeSessionId && stream.sessionId && stream.sessionId !== activeSessionId) {
-      return true;
-    }
-    return false;
-  });
+    return stream.sessionId === suppressPaneStream.sessionId;
+  };
+  const desktopStreams = orderedStreams.filter(
+    stream =>
+      isDesktopStream(stream) &&
+      !isPrimaryPaneStream(stream) &&
+      (canRenderInLiveStreamSurface(stream) || getVisualFrames(stream).length > 0)
+  );
+  return desktopStreams;
 }
 
 export function getPersistedLastLiveStreamId(sessionId: string | null | undefined): string | null {

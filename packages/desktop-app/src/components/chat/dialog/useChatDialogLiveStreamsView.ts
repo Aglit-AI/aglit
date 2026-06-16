@@ -9,6 +9,7 @@ import {
   isStreamRunning,
   isTerminalStream,
 } from '../../../stores/liveStreamStore';
+import { collapseSessionFileActivityStreams } from '../live-stream/sessionFileActivityStream';
 
 type SessionContextEntry = {
   liveStreamSnapshots?: Record<string, LiveStream> | null;
@@ -319,10 +320,11 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
       (a, b) => resolveStreamEntryRecency(b) - resolveStreamEntryRecency(a)
     );
     const desktopStreams = sortedStreams.filter(isDesktopStream);
-    if (desktopStreams.length === 0) {
-      return sortedStreams;
-    }
-    return [...desktopStreams, ...sortedStreams.filter(stream => !isDesktopStream(stream))];
+    const prioritizedStreams =
+      desktopStreams.length === 0
+        ? sortedStreams
+        : [...desktopStreams, ...sortedStreams.filter(stream => !isDesktopStream(stream))];
+    return collapseSessionFileActivityStreams(prioritizedStreams);
   }, [liveStreams, resolveStreamEntryRecency]);
 
   const visualStreams = useMemo(() => {

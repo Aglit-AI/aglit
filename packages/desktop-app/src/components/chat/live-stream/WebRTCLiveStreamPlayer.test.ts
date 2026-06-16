@@ -52,6 +52,20 @@ describe('getLatestVisualFramePath', () => {
     ).toBe('frame-new.webp');
   });
 
+  it('uses a session asset URI when a visual frame has no path', () => {
+    expect(
+      getLatestVisualFramePath([
+        { type: 'visual', path: '', timestamp: 1 },
+        {
+          type: 'visual',
+          path: '',
+          sessionAssetUri: 'aglit-session-asset://frames/frame-new.webp',
+          timestamp: 2,
+        } as any,
+      ])
+    ).toBe('aglit-session-asset://frames/frame-new.webp');
+  });
+
   it('returns null when no frame has a usable path', () => {
     expect(
       getLatestVisualFramePath([
