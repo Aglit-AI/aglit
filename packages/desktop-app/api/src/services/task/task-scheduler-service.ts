@@ -1154,6 +1154,12 @@ export class TaskSchedulerService {
     if (!task) {
       throw new Error(`Task not found: ${taskId}`);
     }
+    const incompleteDependencyIds = await this.taskService.getIncompleteDependencyIds(task);
+    if (incompleteDependencyIds.length > 0) {
+      throw new Error(
+        `Task "${task.name || task.id}" is blocked by incomplete task(s): ${incompleteDependencyIds.join(', ')}`
+      );
+    }
 
     const triggerEvent = options?.triggerEvent
       ? {
@@ -1350,6 +1356,10 @@ export class TaskSchedulerService {
 
     for (const task of matchingTasks) {
       const singleFlightKey = this.getTaskSingleFlightKey(task.id);
+      const incompleteDependencyIds = await this.taskService.getIncompleteDependencyIds(task);
+      if (incompleteDependencyIds.length > 0) {
+        continue;
+      }
       if (this.hasActiveRun(task.id) || this.hasActiveRunForKey(singleFlightKey)) {
         continue;
       }
@@ -1687,6 +1697,12 @@ export class TaskSchedulerService {
       emailReplyMailbox?: string | null;
     }
   ): Promise<{ runId: string; sessionId: string; agentId?: string; completion: Promise<void> }> {
+    const incompleteDependencyIds = await this.taskService.getIncompleteDependencyIds(task);
+    if (incompleteDependencyIds.length > 0) {
+      throw new Error(
+        `Task "${task.name || task.id}" is blocked by incomplete task(s): ${incompleteDependencyIds.join(', ')}`
+      );
+    }
     const startedAt = new Date();
     const runId = randomUUID();
     const taskSessionId = `task-${task.id}-${runId}`;

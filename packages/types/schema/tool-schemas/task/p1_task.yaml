@@ -309,6 +309,14 @@ p1_task:
               - active
               - paused
             description: Status.
+          parentTaskId:
+            type: string
+            description: Parent task/session ticket id or task id for hierarchy display.
+          blockedByTaskIds:
+            type: array
+            items:
+              type: string
+            description: Task or ticket ids that must complete before this task should run.
           trigger:
             type: array
             items:

@@ -19,6 +19,14 @@ $defs:
       name:
         type: string
         description: Optional name for the cloned task.
+      parentTaskId:
+        type: string
+        description: Optional parent task/session ticket id or task id for hierarchy display.
+      blockedByTaskIds:
+        type: array
+        items:
+          type: string
+        description: Task or ticket ids that must complete before this task should run.
   P1TaskCloneOutput:
     type: object
     required:

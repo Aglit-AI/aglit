@@ -27,13 +27,21 @@ import { useSessionStreamingStore } from '../../stores/sessionStreamingStore';
 import { approvePendingToolRequest } from '../../utils/chatApprovalRequests';
 import { SecureImage, resolveSessionAssetSrc } from '../shared/SecureMedia';
 import { isTaskSummaryFocused } from './taskFocus';
-import { type TaskStatusBucket, getTaskStatusBucket } from './taskStatus';
+import {
+  type TaskStatusBucket,
+  getTaskDependencyIds,
+  getTaskParentId,
+  getTaskStatusBucket,
+} from './taskStatus';
 
 type TaskBoardPanelProps = {
   issuePrefix?: string;
+  agentName?: string;
   focusedTaskId?: string | null;
   onTaskClick?: (summary: P1ChatConversationSummary) => void;
   summaries?: P1ChatConversationSummary[];
+  dependencySummaries?: P1ChatConversationSummary[];
+  issueKeyBySummaryId?: Map<string, string>;
   searchQuery?: string;
   showHeader?: boolean;
   boardHref?: string;
@@ -86,6 +94,25 @@ const getSummaryContext = (summary: P1ChatConversationSummary): Record<string, u
   summary.sessionContext && typeof summary.sessionContext === 'object'
     ? (summary.sessionContext as Record<string, unknown>)
     : null;
+
+const getSummaryTicketId = (summary: P1ChatConversationSummary): string | null => {
+  const context = getSummaryContext(summary);
+  const directTicketId =
+    typeof context?.ticketId === 'string' && context.ticketId.trim()
+      ? context.ticketId.trim()
+      : null;
+  if (directTicketId) {
+    return directTicketId;
+  }
+  const task = context?.task;
+  if (task && typeof task === 'object') {
+    const taskTicketId = (task as Record<string, unknown>).ticketId;
+    if (typeof taskTicketId === 'string' && taskTicketId.trim()) {
+      return taskTicketId.trim();
+    }
+  }
+  return null;
+};
 
 const getTaskCardPreviewParts = (summary: P1ChatConversationSummary): TaskCardPreviewParts => {
   const context = getSummaryContext(summary);
@@ -170,8 +197,18 @@ const getSummaryPreview = (summary: P1ChatConversationSummary): string => {
 
 const getPreviewFrameSrc = (summary: P1ChatConversationSummary): string | undefined => {
   const context = getSummaryContext(summary);
+  const latestKind =
+    typeof context?.recentPreviewLatestKind === 'string'
+      ? context.recentPreviewLatestKind.trim().toLowerCase()
+      : '';
+  if (latestKind === 'task_definition' || latestKind === 'draft_task') {
+    return undefined;
+  }
   const framePath =
     typeof context?.recentPreviewFramePath === 'string' ? context.recentPreviewFramePath : null;
+  if (framePath && framePath.includes('/live-stream/')) {
+    return undefined;
+  }
   return resolveSessionAssetSrc([framePath]);
 };
 
@@ -229,15 +266,39 @@ export const getTaskTriggerTags = (summary: P1ChatConversationSummary): string[]
   return tags.size > 0 ? Array.from(tags) : ['Ad hoc'];
 };
 
-const buildIssueKeyMap = (
+export const buildTaskIssueKeyMap = (
   summaries: P1ChatConversationSummary[],
   issuePrefix: string
 ): Map<string, string> => {
   const sorted = [...summaries].sort((a, b) => getLastActivityMs(a) - getLastActivityMs(b));
-  return new Map(sorted.map((summary, index) => [summary.id, `${issuePrefix}-${index + 1}`]));
+  return new Map(
+    sorted.map((summary, index) => [
+      summary.id,
+      getSummaryTicketId(summary) ?? `${issuePrefix}-${index + 1}`,
+    ])
+  );
 };
 
-const buildColumns = (summaries: P1ChatConversationSummary[]): TaskBoardColumn[] => {
+const formatTaskReference = (
+  taskId: string | null,
+  issueKeyBySummaryId: Map<string, string>
+): string | null => {
+  if (!taskId) {
+    return null;
+  }
+  return issueKeyBySummaryId.get(taskId) ?? taskId;
+};
+
+const formatTaskReferences = (
+  taskIds: string[],
+  issueKeyBySummaryId: Map<string, string>
+): string[] => taskIds.map(taskId => issueKeyBySummaryId.get(taskId) ?? taskId);
+
+const buildColumns = (
+  summaries: P1ChatConversationSummary[],
+  issueKeyBySummaryId: Map<string, string>,
+  dependencySummaries: P1ChatConversationSummary[] = summaries
+): TaskBoardColumn[] => {
   const sorted = [...summaries].sort((a, b) => getLastActivityMs(b) - getLastActivityMs(a));
   const notStarted: P1ChatConversationSummary[] = [];
   const inProgress: P1ChatConversationSummary[] = [];
@@ -246,7 +307,7 @@ const buildColumns = (summaries: P1ChatConversationSummary[]): TaskBoardColumn[]
   const recurring: P1ChatConversationSummary[] = [];
 
   for (const summary of sorted) {
-    switch (getTaskStatusBucket(summary)) {
+    switch (getTaskStatusBucket(summary, { summaries: dependencySummaries, issueKeyBySummaryId })) {
       case 'not-started':
         notStarted.push(summary);
         break;
@@ -302,9 +363,12 @@ const buildColumns = (summaries: P1ChatConversationSummary[]): TaskBoardColumn[]
 
 export function TaskBoardPanel({
   issuePrefix = 'TASK',
+  agentName = 'Aglit AI',
   focusedTaskId,
   onTaskClick,
   summaries: summariesOverride,
+  dependencySummaries: dependencySummariesOverride,
+  issueKeyBySummaryId: providedIssueKeyBySummaryId,
   searchQuery = '',
   showHeader = true,
   boardHref,
@@ -312,6 +376,7 @@ export function TaskBoardPanel({
   onViewChange,
   onNewTask,
 }: TaskBoardPanelProps) {
+  const taskAgentName = agentName.trim() || 'Aglit AI';
   const storeSummaries = useSessionHistoryStore(state => state.summaries);
   const loading = useSessionHistoryStore(state => state.loading);
   const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
@@ -345,11 +410,24 @@ export function TaskBoardPanel({
       return searchable.includes(query);
     });
   }, [searchQuery, storeSummaries, summariesOverride]);
-  const columns = React.useMemo(() => buildColumns(summaries), [summaries]);
-  const issueKeyBySummaryId = React.useMemo(
-    () => buildIssueKeyMap(summaries, issuePrefix),
+  const fallbackIssueKeyBySummaryId = React.useMemo(
+    () => buildTaskIssueKeyMap(summaries, issuePrefix),
     [issuePrefix, summaries]
   );
+  const issueKeyBySummaryId = providedIssueKeyBySummaryId ?? fallbackIssueKeyBySummaryId;
+  const dependencySummaries = dependencySummariesOverride ?? summaries;
+  const columns = React.useMemo(
+    () => buildColumns(summaries, issueKeyBySummaryId, dependencySummaries),
+    [dependencySummaries, issueKeyBySummaryId, summaries]
+  );
+  const [activeMobileColumnId, setActiveMobileColumnId] =
+    React.useState<TaskStatusBucket>('in-progress');
+  React.useEffect(() => {
+    if (columns.some(column => column.id === activeMobileColumnId)) {
+      return;
+    }
+    setActiveMobileColumnId(columns[0]?.id ?? 'in-progress');
+  }, [activeMobileColumnId, columns]);
 
   React.useEffect(() => {
     if (getRemoteRuntime().enabled && !isRemoteAccessAuthReady()) {
@@ -395,7 +473,8 @@ export function TaskBoardPanel({
           <div>
             <h1 className="text-[28px] font-semibold leading-8 text-neutral-950">Tasks</h1>
             <p className="mt-1 text-[15px] font-medium leading-6 text-slate-700">
-              Track work across Aglit AI. Move tasks, add context, ship faster.
+              Track work across {taskAgentName}. Manage recurring work, scheduled work, and ad hoc
+              work.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -499,11 +578,40 @@ export function TaskBoardPanel({
           </div>
         </div>
       ) : null}
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-5 overflow-auto pb-2 md:grid-cols-5">
+      <div className="mb-3 flex shrink-0 gap-2 overflow-x-auto pb-1 md:hidden">
+        {columns.map(column => {
+          const selected = column.id === activeMobileColumnId;
+          return (
+            <button
+              key={column.id}
+              type="button"
+              onClick={() => setActiveMobileColumnId(column.id)}
+              className={`inline-flex h-9 shrink-0 items-center gap-2 rounded-lg border px-3 text-xs font-semibold transition ${
+                selected
+                  ? 'border-neutral-950 bg-neutral-950 text-white'
+                  : 'border-neutral-200 bg-white text-neutral-700'
+              }`}
+              aria-pressed={selected}
+            >
+              <span>{column.title}</span>
+              <span
+                className={`rounded-full px-1.5 py-0.5 text-[10px] ${
+                  selected ? 'bg-white/16 text-white' : 'bg-neutral-100 text-neutral-500'
+                }`}
+              >
+                {column.items.length}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-5 overflow-y-auto overflow-x-hidden pb-2 md:grid-cols-5 md:overflow-auto">
         {columns.map(column => (
           <section
             key={column.id}
-            className="flex min-h-[220px] min-w-0 flex-col rounded-lg border border-neutral-200 bg-white/82 shadow-[0_18px_70px_-50px_rgba(15,23,42,0.44)]"
+            className={`min-h-[220px] min-w-0 flex-col rounded-lg border border-neutral-200 bg-white/82 shadow-[0_18px_70px_-50px_rgba(15,23,42,0.44)] md:flex ${
+              column.id === activeMobileColumnId ? 'flex' : 'hidden'
+            }`}
           >
             <div className="flex h-14 shrink-0 items-center gap-2 border-b border-neutral-100 px-4 text-sm font-semibold text-neutral-900">
               <span className="text-neutral-500">{column.icon}</span>
@@ -512,7 +620,7 @@ export function TaskBoardPanel({
                 {column.items.length}
               </span>
             </div>
-            <div className="min-h-0 flex-1 space-y-3 overflow-auto p-3">
+            <div className="min-h-0 flex-1 space-y-3 p-3 md:overflow-auto">
               {loading && summaries.length === 0 ? (
                 <div className="flex h-24 items-center justify-center rounded-md border border-dashed border-neutral-200 bg-white text-xs text-neutral-400">
                   Loading
@@ -530,6 +638,14 @@ export function TaskBoardPanel({
                     column.id === 'blocked' ? getPendingApprovalId(summary) : null;
                   const previewFrameSrc = getPreviewFrameSrc(summary);
                   const issueKey = issueKeyBySummaryId.get(summary.id) ?? `${issuePrefix}-?`;
+                  const parentTaskId = formatTaskReference(
+                    getTaskParentId(summary),
+                    issueKeyBySummaryId
+                  );
+                  const blockedByTaskIds = formatTaskReferences(
+                    getTaskDependencyIds(summary),
+                    issueKeyBySummaryId
+                  );
                   const isFocusedTask = isTaskSummaryFocused(summary, focusedTaskId);
                   const triggerTags = getTaskTriggerTags(summary);
                   return (
@@ -548,6 +664,11 @@ export function TaskBoardPanel({
                         <span>{issueKey}</span>
                         <span>{formatRelativeActivity(summary)}</span>
                       </div>
+                      {parentTaskId ? (
+                        <div className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-neutral-400">
+                          Parent {parentTaskId}
+                        </div>
+                      ) : null}
                       <div className="truncate text-sm font-medium text-neutral-950">
                         {summary.title || summary.id}
                       </div>
@@ -584,6 +705,11 @@ export function TaskBoardPanel({
                               {approvingId === pendingApprovalId ? 'Approving' : 'Approve'}
                             </button>
                           ) : null}
+                        </div>
+                      ) : null}
+                      {blockedByTaskIds.length > 0 ? (
+                        <div className="mt-2 text-[11px] font-medium text-neutral-500">
+                          Blocked by {blockedByTaskIds.join(', ')}
                         </div>
                       ) : null}
                       {previewFrameSrc || agentUpdate || fallbackPreview ? (

@@ -36,6 +36,14 @@ $defs:
       systemTaskKey:
         type: string
         description: Stable identity used to dedupe app-managed system tasks.
+      parentTaskId:
+        type: string
+        description: Optional parent task/session ticket id or task id for hierarchy display.
+      blockedByTaskIds:
+        type: array
+        items:
+          type: string
+        description: Task or ticket ids that must complete before this task should run.
       status:
         type: string
         enum:

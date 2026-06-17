@@ -302,7 +302,7 @@ export function useTasks(options?: {
   // still executes to refresh with latest, matching the requested "fetch new data like current lifecycle".
   const remoteTasksPersisted = useMemo(() => {
     if (!remoteWorkspaceContext) return null;
-    return loadPersistedRemoteTasks(workspaceId, deviceId);
+    return loadPersistedRemoteTasks(deviceId, workspaceId);
   }, [deviceId, remoteWorkspaceContext, workspaceId]);
 
   return useQuery({
@@ -332,6 +332,7 @@ export function useTasks(options?: {
         },
         x_aglit_ai_tool_reason: 'UI: List tasks',
         ...(agentId ? { agentId } : {}),
+        ...(workspaceId ? { workspaceId } : {}),
       });
       if (requestDeviceId && getRemoteDeviceId() !== requestDeviceId) {
         throw new Error('Ignored stale task response for previous remote device.');

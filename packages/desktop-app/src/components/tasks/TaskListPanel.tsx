@@ -4,13 +4,16 @@ import {
   type RecentConversationContext,
   RecentConversationsPanel,
 } from '../RecentConversationsPanel';
-import { getTaskTriggerTags } from './TaskBoardPanel';
+import { buildTaskIssueKeyMap, getTaskTriggerTags } from './TaskBoardPanel';
 import { isTaskSummaryFocused } from './taskFocus';
+import { getTaskDependencyIds, getTaskParentId } from './taskStatus';
 
 type TaskListPanelProps = {
   onTaskClick?: (summary: P1ChatConversationSummary, context: RecentConversationContext) => void;
   focusedTaskId?: string | null;
   summaries?: P1ChatConversationSummary[];
+  issuePrefix?: string;
+  issueKeyBySummaryId?: Map<string, string>;
   loading?: boolean;
 };
 
@@ -51,6 +54,8 @@ export function TaskListPanel({
   onTaskClick,
   focusedTaskId,
   summaries,
+  issuePrefix = 'TASK',
+  issueKeyBySummaryId: providedIssueKeyBySummaryId,
   loading = false,
 }: TaskListPanelProps) {
   if (!summaries) {
@@ -65,10 +70,12 @@ export function TaskListPanel({
       </div>
     );
   }
+  const fallbackIssueKeyBySummaryId = buildTaskIssueKeyMap(summaries, issuePrefix);
+  const issueKeyBySummaryId = providedIssueKeyBySummaryId ?? fallbackIssueKeyBySummaryId;
 
   return (
-    <div className="h-full min-h-0 overflow-auto rounded-lg border border-neutral-200 bg-white/86 text-neutral-950 shadow-[0_18px_70px_-50px_rgba(15,23,42,0.44)]">
-      <div className="grid min-w-[760px] grid-cols-[minmax(220px,1.6fr)_minmax(260px,2fr)_160px_140px] border-b border-neutral-100 px-4 py-3 text-xs font-semibold uppercase tracking-wide text-neutral-400">
+    <div className="h-full min-h-0 overflow-y-auto overflow-x-hidden rounded-lg border border-neutral-200 bg-white/86 text-neutral-950 shadow-[0_18px_70px_-50px_rgba(15,23,42,0.44)]">
+      <div className="hidden grid-cols-[minmax(220px,1.6fr)_minmax(260px,2fr)_160px_140px] border-b border-neutral-100 px-4 py-3 text-xs font-semibold uppercase tracking-wide text-neutral-400 md:grid">
         <div>Task</div>
         <div>Latest update</div>
         <div>Agent</div>
@@ -83,11 +90,19 @@ export function TaskListPanel({
           No tasks found
         </div>
       ) : (
-        <div className="min-w-[760px] divide-y divide-neutral-100">
+        <div className="divide-y divide-neutral-100">
           {summaries.map(summary => {
             const focused = isTaskSummaryFocused(summary, focusedTaskId);
             const preview = getTaskPreview(summary);
             const triggerTags = getTaskTriggerTags(summary);
+            const issueKey = issueKeyBySummaryId.get(summary.id) ?? summary.id;
+            const parentTaskId = getTaskParentId(summary);
+            const parentIssueKey = parentTaskId
+              ? (issueKeyBySummaryId.get(parentTaskId) ?? parentTaskId)
+              : null;
+            const blockedByTaskIds = getTaskDependencyIds(summary).map(
+              taskId => issueKeyBySummaryId.get(taskId) ?? taskId
+            );
             return (
               <button
                 key={summary.id}
@@ -99,17 +114,26 @@ export function TaskListPanel({
                     source: 'history',
                   })
                 }
-                className={`grid w-full grid-cols-[minmax(220px,1.6fr)_minmax(260px,2fr)_160px_140px] gap-4 px-4 py-4 text-left transition hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/10 ${
+                className={`grid w-full grid-cols-1 gap-3 px-4 py-4 text-left transition hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/10 md:grid-cols-[minmax(220px,1.6fr)_minmax(260px,2fr)_160px_140px] md:gap-4 ${
                   focused ? 'bg-cyan-50/70' : 'bg-transparent'
                 }`}
               >
                 <div className="min-w-0">
+                  <div className="mb-2 flex items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-wide text-neutral-400 md:hidden">
+                    <span>{issueKey}</span>
+                    <span>{formatTaskListDate(summary.lastActivity) || 'No activity'}</span>
+                  </div>
                   <div className="truncate text-sm font-semibold text-neutral-950">
                     {summary.title || summary.id}
                   </div>
-                  <div className="mt-1 truncate text-xs font-medium text-neutral-400">
-                    {summary.id}
+                  <div className="mt-1 hidden truncate text-xs font-medium text-neutral-400 md:block">
+                    {issueKey}
                   </div>
+                  {parentIssueKey ? (
+                    <div className="mt-1 truncate text-xs font-medium text-neutral-500">
+                      Parent {parentIssueKey}
+                    </div>
+                  ) : null}
                   {triggerTags.length > 0 ? (
                     <div className="mt-2 flex flex-wrap gap-1.5">
                       {triggerTags.map(tag => (
@@ -122,14 +146,19 @@ export function TaskListPanel({
                       ))}
                     </div>
                   ) : null}
+                  {blockedByTaskIds.length > 0 ? (
+                    <div className="mt-2 truncate text-xs font-medium text-red-600">
+                      Blocked by {blockedByTaskIds.join(', ')}
+                    </div>
+                  ) : null}
                 </div>
-                <div className="min-w-0 line-clamp-2 text-sm leading-5 text-neutral-600">
+                <div className="min-w-0 line-clamp-3 text-sm leading-5 text-neutral-600 md:line-clamp-2">
                   {preview || 'No update yet'}
                 </div>
                 <div className="truncate text-sm font-medium text-neutral-600">
                   {summary.agentName || summary.agentId || 'Aglit'}
                 </div>
-                <div className="truncate text-sm font-medium text-neutral-500">
+                <div className="hidden truncate text-sm font-medium text-neutral-500 md:block">
                   {formatTaskListDate(summary.lastActivity) || 'No activity'}
                 </div>
               </button>

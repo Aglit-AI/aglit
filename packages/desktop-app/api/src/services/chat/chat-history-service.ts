@@ -337,6 +337,11 @@ const sanitizeRecoveryScaffoldContent = (value: string): string => {
 type ExtractedLLMInfo = {
   providerSettings: ProviderModelSettings;
   workspaceId?: string;
+  taskId?: string;
+  ticketId?: string;
+  ticketNumber?: number;
+  parentTaskId?: string;
+  blockedByTaskIds?: string[];
   agentVersion?: number;
   title?: string | null;
   source?: string;
@@ -1839,6 +1844,35 @@ export class ChatHistoryService {
       typeof sessionConfig?.workspaceId === 'string' && sessionConfig.workspaceId.trim().length > 0
         ? sessionConfig.workspaceId.trim()
         : undefined;
+    const taskId =
+      typeof sessionConfig?.taskId === 'string' && sessionConfig.taskId.trim().length > 0
+        ? sessionConfig.taskId.trim()
+        : undefined;
+    const ticketId =
+      typeof sessionConfig?.ticketId === 'string' && sessionConfig.ticketId.trim().length > 0
+        ? sessionConfig.ticketId.trim()
+        : undefined;
+    const ticketNumber =
+      typeof sessionConfig?.ticketNumber === 'number' &&
+      Number.isInteger(sessionConfig.ticketNumber) &&
+      sessionConfig.ticketNumber > 0
+        ? sessionConfig.ticketNumber
+        : undefined;
+    const parentTaskId =
+      typeof sessionConfig?.parentTaskId === 'string' &&
+      sessionConfig.parentTaskId.trim().length > 0
+        ? sessionConfig.parentTaskId.trim()
+        : undefined;
+    const blockedByTaskIds = Array.isArray(sessionConfig?.blockedByTaskIds)
+      ? Array.from(
+          new Set(
+            sessionConfig.blockedByTaskIds
+              .filter((id: unknown): id is string => typeof id === 'string')
+              .map(id => id.trim())
+              .filter(Boolean)
+          )
+        )
+      : undefined;
     if (lightweight) {
       const sessionStat = await fsPromises.stat(sessionPath);
       const lastModifiedMs = await Promise.resolve(this.getSessionLastModified(sessionPath));
@@ -2149,6 +2183,14 @@ export class ChatHistoryService {
         hasError: logScan.hasToolError,
         providerSettings,
         ...(agentVersion ? { agentVersion } : {}),
+        ...(extractedInfo.workspaceId ? { workspaceId: extractedInfo.workspaceId } : {}),
+        ...(extractedInfo.taskId ? { taskId: extractedInfo.taskId } : {}),
+        ...(extractedInfo.ticketId ? { ticketId: extractedInfo.ticketId } : {}),
+        ...(extractedInfo.ticketNumber ? { ticketNumber: extractedInfo.ticketNumber } : {}),
+        ...(extractedInfo.parentTaskId ? { parentTaskId: extractedInfo.parentTaskId } : {}),
+        ...(extractedInfo.blockedByTaskIds && extractedInfo.blockedByTaskIds.length > 0
+          ? { blockedByTaskIds: extractedInfo.blockedByTaskIds }
+          : {}),
         ...(profiles ? { profiles } : {}),
         ...(toolIds ? { toolIds } : {}),
         ...(securitySnapshot ? { securitySnapshot } : {}),
@@ -2736,6 +2778,13 @@ ${toolsList}
       providerSettings,
       ...(agentVersion ? { agentVersion } : {}),
       ...(extractedInfo.workspaceId ? { workspaceId: extractedInfo.workspaceId } : {}),
+      ...(extractedInfo.taskId ? { taskId: extractedInfo.taskId } : {}),
+      ...(extractedInfo.ticketId ? { ticketId: extractedInfo.ticketId } : {}),
+      ...(extractedInfo.ticketNumber ? { ticketNumber: extractedInfo.ticketNumber } : {}),
+      ...(extractedInfo.parentTaskId ? { parentTaskId: extractedInfo.parentTaskId } : {}),
+      ...(extractedInfo.blockedByTaskIds && extractedInfo.blockedByTaskIds.length > 0
+        ? { blockedByTaskIds: extractedInfo.blockedByTaskIds }
+        : {}),
       ...(derivedSource ? { source: derivedSource } : {}),
       hasPendingApproval,
       ...(profiles ? { profiles } : {}),
@@ -4468,6 +4517,35 @@ ${toolsList}
       typeof sessionConfig?.workspaceId === 'string' && sessionConfig.workspaceId.trim().length > 0
         ? sessionConfig.workspaceId.trim()
         : undefined;
+    const taskId =
+      typeof sessionConfig?.taskId === 'string' && sessionConfig.taskId.trim().length > 0
+        ? sessionConfig.taskId.trim()
+        : undefined;
+    const ticketId =
+      typeof sessionConfig?.ticketId === 'string' && sessionConfig.ticketId.trim().length > 0
+        ? sessionConfig.ticketId.trim()
+        : undefined;
+    const ticketNumber =
+      typeof sessionConfig?.ticketNumber === 'number' &&
+      Number.isInteger(sessionConfig.ticketNumber) &&
+      sessionConfig.ticketNumber > 0
+        ? sessionConfig.ticketNumber
+        : undefined;
+    const parentTaskId =
+      typeof sessionConfig?.parentTaskId === 'string' &&
+      sessionConfig.parentTaskId.trim().length > 0
+        ? sessionConfig.parentTaskId.trim()
+        : undefined;
+    const blockedByTaskIds = Array.isArray(sessionConfig?.blockedByTaskIds)
+      ? Array.from(
+          new Set(
+            sessionConfig.blockedByTaskIds
+              .filter((id: unknown): id is string => typeof id === 'string')
+              .map(id => id.trim())
+              .filter(Boolean)
+          )
+        )
+      : undefined;
     const configTitle =
       typeof sessionConfig?.title === 'string' && sessionConfig.title.trim().length > 0
         ? stripPastedTags(sessionConfig.title).trim()
@@ -4543,6 +4621,11 @@ ${toolsList}
           },
           ...(agentVersion ? { agentVersion } : {}),
           ...(workspaceId ? { workspaceId } : {}),
+          ...(taskId ? { taskId } : {}),
+          ...(ticketId ? { ticketId } : {}),
+          ...(ticketNumber ? { ticketNumber } : {}),
+          ...(parentTaskId ? { parentTaskId } : {}),
+          ...(blockedByTaskIds && blockedByTaskIds.length > 0 ? { blockedByTaskIds } : {}),
           ...(configTitle ? { title: configTitle } : {}),
           ...(configProfiles ? { profiles: configProfiles } : {}),
           ...(configToolIds ? { toolIds: configToolIds } : {}),
@@ -4607,6 +4690,11 @@ ${toolsList}
                   visionModel,
                 },
                 ...(workspaceId ? { workspaceId } : {}),
+                ...(taskId ? { taskId } : {}),
+                ...(ticketId ? { ticketId } : {}),
+                ...(ticketNumber ? { ticketNumber } : {}),
+                ...(parentTaskId ? { parentTaskId } : {}),
+                ...(blockedByTaskIds && blockedByTaskIds.length > 0 ? { blockedByTaskIds } : {}),
                 ...(configTitle ? { title: configTitle } : {}),
                 ...(configProfiles ? { profiles: configProfiles } : {}),
                 ...(configToolIds ? { toolIds: configToolIds } : {}),
@@ -4643,6 +4731,11 @@ ${toolsList}
               ...(visionModel ? { visionModel } : {}),
             },
             ...(workspaceId ? { workspaceId } : {}),
+            ...(taskId ? { taskId } : {}),
+            ...(ticketId ? { ticketId } : {}),
+            ...(ticketNumber ? { ticketNumber } : {}),
+            ...(parentTaskId ? { parentTaskId } : {}),
+            ...(blockedByTaskIds && blockedByTaskIds.length > 0 ? { blockedByTaskIds } : {}),
             ...(configTitle ? { title: configTitle } : {}),
             ...(configProfiles ? { profiles: configProfiles } : {}),
             ...(configToolIds ? { toolIds: configToolIds } : {}),
@@ -4679,6 +4772,11 @@ ${toolsList}
         ...(visionModel ? { visionModel } : {}),
       },
       ...(workspaceId ? { workspaceId } : {}),
+      ...(taskId ? { taskId } : {}),
+      ...(ticketId ? { ticketId } : {}),
+      ...(ticketNumber ? { ticketNumber } : {}),
+      ...(parentTaskId ? { parentTaskId } : {}),
+      ...(blockedByTaskIds && blockedByTaskIds.length > 0 ? { blockedByTaskIds } : {}),
       ...(sessionSource ? { source: sessionSource } : {}),
       ...(remoteAuth ? { remoteAuth } : {}),
       ...(configProfiles ? { profiles: configProfiles } : {}),

@@ -2,17 +2,7 @@ import React from 'react';
 
 import type { P1ChatConversationSummary } from '@aglit-ai/types';
 import { buildRemoteBrowserRoutePath } from '@aglit-ai/types';
-import {
-  ChevronLeft,
-  ChevronRight,
-  Filter,
-  Grid3X3,
-  ListFilter,
-  MoreHorizontal,
-  Plus,
-  Search,
-  Terminal,
-} from 'lucide-react';
+import { ChevronLeft, ChevronRight, Filter, Grid3X3, ListFilter, Plus, Search } from 'lucide-react';
 
 import type { RemoteHeaderDeviceOption } from '../components/aglit/RemoteDeviceSelector';
 import { RemoteWorkspaceDeviceSelector } from '../components/aglit/RemoteWorkspaceDeviceSelector';
@@ -22,8 +12,9 @@ import {
   deriveWorkspaceTaskIdPrefix,
   isDefaultWorkspace,
 } from '../components/aglit/aglitWorkspaceModel';
-import { TaskBoardPanel } from '../components/tasks/TaskBoardPanel';
+import { TaskBoardPanel, buildTaskIssueKeyMap } from '../components/tasks/TaskBoardPanel';
 import { TaskListPanel } from '../components/tasks/TaskListPanel';
+import { type TaskStatusBucket, getTaskStatusBucket } from '../components/tasks/taskStatus';
 import { buildRemoteAccessViewPath } from '../config/api';
 import { useRemoteWorkspaceSelection } from '../hooks/useRemoteWorkspaceSelection';
 import { type Task as UITask, useTasks } from '../hooks/useTasks';
@@ -81,6 +72,32 @@ const taskToSummary = (
 ): P1ChatConversationSummary => {
   const updatedAt = task.updatedAt || task.lastRunAt || task.createdAt || new Date().toISOString();
   const previewText = task.description?.trim() || task.preview?.subtitle?.trim() || '';
+  const taskRecord = task as Record<string, unknown>;
+  const ticketId =
+    typeof taskRecord.ticketId === 'string' && taskRecord.ticketId.trim()
+      ? taskRecord.ticketId.trim()
+      : undefined;
+  const ticketNumber =
+    typeof taskRecord.ticketNumber === 'number' && Number.isInteger(taskRecord.ticketNumber)
+      ? taskRecord.ticketNumber
+      : undefined;
+  const workspaceId =
+    typeof taskRecord.workspaceId === 'string' && taskRecord.workspaceId.trim()
+      ? taskRecord.workspaceId.trim()
+      : undefined;
+  const chatSessionId =
+    typeof taskRecord.chatSessionId === 'string' && taskRecord.chatSessionId.trim()
+      ? taskRecord.chatSessionId.trim()
+      : undefined;
+  const parentTaskId =
+    typeof taskRecord.parentTaskId === 'string' && taskRecord.parentTaskId.trim()
+      ? taskRecord.parentTaskId.trim()
+      : undefined;
+  const blockedByTaskIds = Array.isArray(taskRecord.blockedByTaskIds)
+    ? taskRecord.blockedByTaskIds
+        .map(value => (typeof value === 'string' ? value.trim() : ''))
+        .filter(Boolean)
+    : [];
   return {
     id: task.id,
     agentId: getTaskAgentId(task, options.fallbackAgentId),
@@ -95,6 +112,10 @@ const taskToSummary = (
     status: taskStatusToSummaryStatus(task),
     sessionContext: {
       taskId: task.id,
+      ...(ticketId ? { ticketId } : {}),
+      ...(ticketNumber ? { ticketNumber } : {}),
+      ...(workspaceId ? { workspaceId } : {}),
+      ...(chatSessionId ? { chatSessionId } : {}),
       task,
       status: task.status,
       trigger: task.trigger,
@@ -102,6 +123,8 @@ const taskToSummary = (
       recentPreviewLatestMessage: task.preview?.subtitle || previewText,
       recentPreviewLatestKind: task.status === 'draft' ? 'draft_task' : 'task_definition',
       isRecurring: Array.isArray(task.trigger) && task.trigger.length > 0,
+      ...(parentTaskId ? { parentTaskId } : {}),
+      ...(blockedByTaskIds.length > 0 ? { blockedByTaskIds } : {}),
       createdAt: task.createdAt,
       updatedAt: task.updatedAt,
     } as P1ChatConversationSummary['sessionContext'],
@@ -155,6 +178,59 @@ const summaryMatchesWorkspace = (
   return isDefaultWorkspace(selectedWorkspace);
 };
 
+const startOfWeek = (date: Date): Date => {
+  const result = new Date(date);
+  result.setHours(0, 0, 0, 0);
+  const day = result.getDay();
+  result.setDate(result.getDate() - day);
+  return result;
+};
+
+const addWeeks = (date: Date, weeks: number): Date => {
+  const result = new Date(date);
+  result.setDate(result.getDate() + weeks * 7);
+  return result;
+};
+
+const getSummaryActivityMs = (summary: P1ChatConversationSummary): number => {
+  const parsed = summary.lastActivity ? Date.parse(String(summary.lastActivity)) : NaN;
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+
+const getSummaryWeekStartMs = (summary: P1ChatConversationSummary): number | null => {
+  const activityMs = getSummaryActivityMs(summary);
+  return activityMs > 0 ? startOfWeek(new Date(activityMs)).getTime() : null;
+};
+
+const formatWeekRange = (weekStartMs: number): string => {
+  const start = new Date(weekStartMs);
+  const end = addWeeks(start, 1);
+  end.setDate(end.getDate() - 1);
+  const sameYear = start.getFullYear() === end.getFullYear();
+  const formatter = new Intl.DateTimeFormat(undefined, {
+    month: 'short',
+    day: 'numeric',
+    ...(sameYear ? {} : { year: 'numeric' }),
+  });
+  const endFormatter = new Intl.DateTimeFormat(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+  return `${formatter.format(start)} - ${endFormatter.format(end)}`;
+};
+
+type TaskStatusFilter = 'all' | TaskStatusBucket;
+
+const TASK_STATUS_FILTER_OPTIONS: Array<{ id: TaskStatusFilter; label: string }> = [
+  { id: 'all', label: 'All statuses' },
+  { id: 'in-progress', label: 'In progress' },
+  { id: 'blocked', label: 'Blocked' },
+  { id: 'not-started', label: 'Not started' },
+  { id: 'done', label: 'Completed' },
+  { id: 'recurring', label: 'Recurring' },
+];
+
 export const TasksPage = React.memo(function TasksPage() {
   const tasksView = useTasksSurfaceStore(state => state.view);
   const setTasksView = useTasksSurfaceStore(state => state.setView);
@@ -195,6 +271,11 @@ export const TasksPage = React.memo(function TasksPage() {
     isResolvingRoutedWorkspace,
   } = useRemoteWorkspaceSelection();
   const [taskSearch, setTaskSearch] = React.useState('');
+  const currentWeekStartMs = React.useMemo(() => startOfWeek(new Date()).getTime(), []);
+  const [selectedWeekStartMs, setSelectedWeekStartMs] = React.useState(currentWeekStartMs);
+  const [userSelectedWeek, setUserSelectedWeek] = React.useState(false);
+  const [taskStatusFilter, setTaskStatusFilter] = React.useState<TaskStatusFilter>('all');
+  const tasksAgentName = primaryAgentName?.trim() || 'Aglit AI';
 
   React.useEffect(() => {
     if (typeof window === 'undefined') {
@@ -389,6 +470,87 @@ export const TasksPage = React.memo(function TasksPage() {
     () => combinedTaskSummaries.filter(summary => summaryMatchesSearch(summary, taskSearch)),
     [combinedTaskSummaries, taskSearch]
   );
+  const availableWeekStarts = React.useMemo(() => {
+    const starts = new Set<number>();
+    for (const summary of filteredTaskSummaries) {
+      const weekStart = getSummaryWeekStartMs(summary);
+      if (weekStart != null) {
+        starts.add(weekStart);
+      }
+    }
+    return Array.from(starts).sort((a, b) => a - b);
+  }, [filteredTaskSummaries]);
+  React.useEffect(() => {
+    if (userSelectedWeek) {
+      return;
+    }
+    if (availableWeekStarts.includes(currentWeekStartMs)) {
+      setSelectedWeekStartMs(currentWeekStartMs);
+      return;
+    }
+    const latestWeek = availableWeekStarts[availableWeekStarts.length - 1];
+    if (latestWeek != null) {
+      setSelectedWeekStartMs(latestWeek);
+    }
+  }, [availableWeekStarts, currentWeekStartMs, userSelectedWeek]);
+  const selectedWeekEndMs = React.useMemo(
+    () => addWeeks(new Date(selectedWeekStartMs), 1).getTime(),
+    [selectedWeekStartMs]
+  );
+  const selectedWeekTaskSummaries = React.useMemo(
+    () =>
+      filteredTaskSummaries.filter(summary => {
+        const activityMs = getSummaryActivityMs(summary);
+        return activityMs >= selectedWeekStartMs && activityMs < selectedWeekEndMs;
+      }),
+    [filteredTaskSummaries, selectedWeekEndMs, selectedWeekStartMs]
+  );
+  const issueKeyBySummaryId = React.useMemo(
+    () => buildTaskIssueKeyMap(combinedTaskSummaries, taskIssuePrefix),
+    [combinedTaskSummaries, taskIssuePrefix]
+  );
+  const statusFilteredTaskSummaries = React.useMemo(() => {
+    if (taskStatusFilter === 'all') {
+      return selectedWeekTaskSummaries;
+    }
+    return selectedWeekTaskSummaries.filter(
+      summary =>
+        getTaskStatusBucket(summary, {
+          summaries: combinedTaskSummaries,
+          issueKeyBySummaryId,
+        }) === taskStatusFilter
+    );
+  }, [combinedTaskSummaries, issueKeyBySummaryId, selectedWeekTaskSummaries, taskStatusFilter]);
+  const statusFilterCounts = React.useMemo(() => {
+    const counts = new Map<TaskStatusFilter, number>([['all', selectedWeekTaskSummaries.length]]);
+    for (const summary of selectedWeekTaskSummaries) {
+      const bucket = getTaskStatusBucket(summary, {
+        summaries: combinedTaskSummaries,
+        issueKeyBySummaryId,
+      });
+      counts.set(bucket, (counts.get(bucket) ?? 0) + 1);
+    }
+    return counts;
+  }, [combinedTaskSummaries, issueKeyBySummaryId, selectedWeekTaskSummaries]);
+  const previousTaskWeekStart = React.useMemo(() => {
+    const previous = availableWeekStarts.filter(weekStart => weekStart < selectedWeekStartMs);
+    return previous[previous.length - 1] ?? null;
+  }, [availableWeekStarts, selectedWeekStartMs]);
+  const nextTaskWeekStart = React.useMemo(
+    () => availableWeekStarts.find(weekStart => weekStart > selectedWeekStartMs) ?? null,
+    [availableWeekStarts, selectedWeekStartMs]
+  );
+  const handleSelectWeek = React.useCallback((weekStart: number | null) => {
+    if (weekStart == null) {
+      return;
+    }
+    setUserSelectedWeek(true);
+    setSelectedWeekStartMs(weekStart);
+  }, []);
+  const handleSelectCurrentWeek = React.useCallback(() => {
+    setUserSelectedWeek(true);
+    setSelectedWeekStartMs(currentWeekStartMs);
+  }, [currentWeekStartMs]);
   const handleTasksViewChange = React.useCallback(
     (nextView: TasksSurfaceView) => {
       setTasksView(nextView);
@@ -424,7 +586,7 @@ export const TasksPage = React.memo(function TasksPage() {
       selectedWorkspaceId={selectedHeaderWorkspaceId}
       onSelectWorkspace={workspaceId => {
         onSelectRemoteHeaderWorkspace?.(workspaceId);
-        setSelectedWorkspaceId(workspaceId);
+        setSelectedWorkspaceId(workspaceId, { selectionMode: 'auto' });
       }}
       onRefresh={refreshWorkspaces}
       refreshing={refreshing}
@@ -460,31 +622,39 @@ export const TasksPage = React.memo(function TasksPage() {
             <div>
               <h1 className="text-[28px] font-semibold leading-8 text-neutral-950">Tasks</h1>
               <p className="mt-1 text-[15px] font-medium leading-6 text-slate-700">
-                Track work across Aglit AI. Move tasks, add context, ship faster.
+                Track work across {tasksAgentName}. Manage recurring work, scheduled work, and ad
+                hoc work.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-neutral-200 bg-white text-neutral-700 shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50"
+                onClick={() => handleSelectWeek(previousTaskWeekStart)}
+                disabled={previousTaskWeekStart == null}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-neutral-200 bg-white text-neutral-700 shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:border-neutral-100 disabled:bg-neutral-50 disabled:text-neutral-300 disabled:shadow-none"
                 aria-label="Previous week"
               >
                 <ChevronLeft className="h-4 w-4" />
               </button>
               <button
                 type="button"
+                onClick={handleSelectCurrentWeek}
                 className="inline-flex h-10 items-center gap-2 rounded-lg border border-neutral-200 bg-white px-3 text-sm font-semibold text-neutral-900 shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50"
               >
                 <span>This week</span>
               </button>
               <button
                 type="button"
-                className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-neutral-200 bg-white text-neutral-700 shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50"
+                onClick={() => handleSelectWeek(nextTaskWeekStart)}
+                disabled={nextTaskWeekStart == null}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-neutral-200 bg-white text-neutral-700 shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:border-neutral-100 disabled:bg-neutral-50 disabled:text-neutral-300 disabled:shadow-none"
                 aria-label="Next week"
               >
                 <ChevronRight className="h-4 w-4" />
               </button>
-              <span className="px-2 text-sm font-medium text-slate-500">May 12 - May 18, 2025</span>
+              <span className="px-2 text-sm font-medium text-slate-500">
+                {formatWeekRange(selectedWeekStartMs)}
+              </span>
               <label className="inline-flex h-10 min-w-[210px] items-center gap-2 rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-900 shadow-sm focus-within:ring-2 focus-within:ring-neutral-900/10">
                 <Search className="h-4 w-4 text-neutral-500" aria-hidden="true" />
                 <input
@@ -495,13 +665,24 @@ export const TasksPage = React.memo(function TasksPage() {
                   aria-label="Search tasks"
                 />
               </label>
-              <button
-                type="button"
-                className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-neutral-200 bg-white text-neutral-700 shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50"
-                aria-label="Filter tasks"
-              >
+              <label className="inline-flex h-10 min-w-[152px] items-center gap-2 rounded-lg border border-neutral-200 bg-white px-3 text-sm font-semibold text-neutral-900 shadow-sm focus-within:ring-2 focus-within:ring-neutral-900/10">
                 <Filter className="h-4 w-4" />
-              </button>
+                <select
+                  value={taskStatusFilter}
+                  onChange={event => setTaskStatusFilter(event.target.value as TaskStatusFilter)}
+                  className="min-w-0 flex-1 appearance-none bg-transparent text-sm outline-none"
+                  aria-label="Filter tasks by status"
+                >
+                  {TASK_STATUS_FILTER_OPTIONS.map(option => {
+                    const count = statusFilterCounts.get(option.id) ?? 0;
+                    return (
+                      <option key={option.id} value={option.id}>
+                        {option.label} ({count})
+                      </option>
+                    );
+                  })}
+                </select>
+              </label>
               <a
                 href={tasksBoardHref}
                 onClick={event => {
@@ -542,20 +723,6 @@ export const TasksPage = React.memo(function TasksPage() {
               </a>
               <button
                 type="button"
-                className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-neutral-200 bg-white text-neutral-700 shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50"
-                aria-label="Terminal"
-              >
-                <Terminal className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-neutral-200 bg-white text-neutral-700 shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50"
-                aria-label="More actions"
-              >
-                <MoreHorizontal className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
                 onClick={handleNewTask}
                 className="inline-flex h-10 items-center gap-2 rounded-lg bg-neutral-950 px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-neutral-800"
               >
@@ -568,9 +735,12 @@ export const TasksPage = React.memo(function TasksPage() {
             {tasksView === 'board' ? (
               <TaskBoardPanel
                 issuePrefix={taskIssuePrefix}
+                agentName={tasksAgentName}
+                issueKeyBySummaryId={issueKeyBySummaryId}
                 focusedTaskId={focusedTaskId}
                 onTaskClick={handleTaskClick}
-                summaries={filteredTaskSummaries}
+                summaries={statusFilteredTaskSummaries}
+                dependencySummaries={combinedTaskSummaries}
                 searchQuery=""
                 showHeader={false}
               />
@@ -578,7 +748,9 @@ export const TasksPage = React.memo(function TasksPage() {
               <TaskListPanel
                 focusedTaskId={focusedTaskId}
                 onTaskClick={handleTaskClick}
-                summaries={filteredTaskSummaries}
+                summaries={statusFilteredTaskSummaries}
+                issuePrefix={taskIssuePrefix}
+                issueKeyBySummaryId={issueKeyBySummaryId}
                 loading={tasksLoading}
               />
             )}

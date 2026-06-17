@@ -40,6 +40,7 @@ const DEFAULT_TASK_LIFECYCLE_METADATA: TaskLifecycleMetadata = {
 };
 const TASK_DATABASE = 'tasks';
 const TASK_KEY_PREFIX = 'task:';
+const TASK_COUNTER_KEY_PREFIX = 'counter:';
 const RUN_KEY_PREFIX = 'run:';
 const MANAGED_TASK_RUNTIME_DATABASE = 'managed-task-runtime';
 const MANAGED_TASK_RUNTIME_KEY_PREFIX = 'runtime:';
@@ -61,6 +62,25 @@ type EmailTriggerRuntimeState = {
 type ListTasksOptions = {
   workspaceId?: string;
   defaultWorkspaceId?: string;
+};
+
+export type EnsureTaskForChatSessionParams = {
+  sessionId: string;
+  agentId: string;
+  workspaceId?: string | null;
+  agentName?: string | null;
+  title?: string | null;
+  parentTaskId?: string | null;
+  blockedByTaskIds?: string[] | null;
+};
+
+export type ChatSessionTaskMetadata = {
+  taskId: string;
+  ticketId: string;
+  ticketNumber: number;
+  workspaceId?: string;
+  parentTaskId?: string;
+  blockedByTaskIds?: string[];
 };
 
 type ResolvedEmailTriggerRuntimeState = {
@@ -129,6 +149,61 @@ function toOptionalSystemTaskKey(value: unknown): string | undefined {
 
 function toIsSystemTask(value: unknown): boolean | undefined {
   return typeof value === 'boolean' ? value : undefined;
+}
+
+function toOptionalTaskId(value: unknown): string | undefined {
+  return toTrimmedString(value) ?? undefined;
+}
+
+function toTaskIdList(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  const normalized = Array.from(
+    new Set(value.map(item => (typeof item === 'string' ? item.trim() : '')).filter(Boolean))
+  );
+  return normalized.length > 0 ? normalized : [];
+}
+
+function deriveWorkspaceTicketPrefix(
+  workspaceId: string | undefined,
+  fallbackName?: string | null
+): string {
+  const source = (fallbackName ?? workspaceId ?? 'TASK').trim();
+  const normalized = source.replace(/[^a-z0-9]/gi, '').toUpperCase();
+  return (normalized || 'TASK').slice(0, 4);
+}
+
+function normalizeWorkspaceCounterKey(workspaceId: string | undefined): string {
+  return workspaceId ? workspaceId.trim() : 'default';
+}
+
+function toPositiveInteger(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) {
+    return null;
+  }
+  return value;
+}
+
+function getTaskTicketId(task: Task): string | null {
+  return toTrimmedString((task as Record<string, unknown>).ticketId);
+}
+
+function getTaskTicketNumber(task: Task): number | null {
+  return toPositiveInteger((task as Record<string, unknown>).ticketNumber);
+}
+
+function getTaskWorkspaceId(task: Task): string | null {
+  return toTrimmedString((task as Record<string, unknown>).workspaceId);
+}
+
+function getTaskChatSessionId(task: Task): string | null {
+  return toTrimmedString((task as Record<string, unknown>).chatSessionId);
+}
+
+function readTaskDependencyIds(task: Task): string[] {
+  const record = task as Record<string, unknown>;
+  return toTaskIdList(record.blockedByTaskIds) ?? toTaskIdList(record.dependsOnTaskIds) ?? [];
 }
 
 function toTaskExecutionMetadata(value: unknown): TaskExecutionMetadata {
@@ -270,6 +345,10 @@ export class TaskService {
     return `${TASK_KEY_PREFIX}${taskId}`;
   }
 
+  private getTaskCounterKey(workspaceId: string | undefined): string {
+    return `${TASK_COUNTER_KEY_PREFIX}${normalizeWorkspaceCounterKey(workspaceId)}`;
+  }
+
   private getRunsDatabase(taskId: string): string {
     return `task-runs/${taskId}`;
   }
@@ -296,6 +375,76 @@ export class TaskService {
     }
     const systemTaskKey = toOptionalSystemTaskKey(task.systemTaskKey);
     return systemTaskKey ? `system:${systemTaskKey}` : null;
+  }
+
+  private async listLocalTasks(): Promise<Task[]> {
+    const keys = await this.storageManager.list(TASK_DATABASE, TASK_KEY_PREFIX);
+    const tasks = await Promise.all(
+      keys.map(async key => {
+        const task = await this.storageManager.get<Task>(TASK_DATABASE, key);
+        return task ? normalizeTask(task) : null;
+      })
+    );
+    return tasks.filter((task): task is Task => task !== null);
+  }
+
+  private async getNextTicketNumber(workspaceId: string | undefined): Promise<number> {
+    const counterKey = this.getTaskCounterKey(workspaceId);
+    const counter = await this.storageManager.get<{ nextNumber?: number }>(
+      TASK_DATABASE,
+      counterKey
+    );
+    const storedNext = toPositiveInteger(counter?.nextNumber);
+    if (storedNext) {
+      await this.storageManager.put(TASK_DATABASE, counterKey, { nextNumber: storedNext + 1 });
+      return storedNext;
+    }
+
+    const workspaceKey = normalizeWorkspaceCounterKey(workspaceId);
+    const existingTasks = await this.listLocalTasks();
+    const highestExistingNumber = existingTasks.reduce((highest, task) => {
+      const taskWorkspaceKey = normalizeWorkspaceCounterKey(getTaskWorkspaceId(task) ?? undefined);
+      if (taskWorkspaceKey !== workspaceKey) {
+        return highest;
+      }
+      return Math.max(highest, getTaskTicketNumber(task) ?? 0);
+    }, 0);
+    const nextNumber = highestExistingNumber + 1;
+    await this.storageManager.put(TASK_DATABASE, counterKey, { nextNumber: nextNumber + 1 });
+    return nextNumber;
+  }
+
+  private async assignTaskTicketFields(
+    task: Task,
+    options?: {
+      workspaceId?: string | null;
+      prefixName?: string | null;
+      now?: string;
+    }
+  ): Promise<Task> {
+    const record = task as Record<string, unknown>;
+    const existingTicketId = toTrimmedString(record.ticketId);
+    const existingTicketNumber = toPositiveInteger(record.ticketNumber);
+    const workspaceId =
+      toTrimmedString(options?.workspaceId) ?? getTaskWorkspaceId(task) ?? undefined;
+
+    if (existingTicketId && existingTicketNumber) {
+      return {
+        ...task,
+        ...(workspaceId ? { workspaceId } : {}),
+      } as Task;
+    }
+
+    const ticketNumber = existingTicketNumber ?? (await this.getNextTicketNumber(workspaceId));
+    const prefix = deriveWorkspaceTicketPrefix(workspaceId, options?.prefixName);
+    const ticketId = existingTicketId ?? `${prefix}-${ticketNumber}`;
+    return {
+      ...task,
+      ...(workspaceId ? { workspaceId } : {}),
+      ticketId,
+      ticketNumber,
+      updatedAt: options?.now ?? task.updatedAt,
+    } as Task;
   }
 
   private async resolveEmailTriggerRuntimeKeys(taskId: string): Promise<{
@@ -462,13 +611,15 @@ export class TaskService {
     for (const key of taskKeys) {
       const localTask = await this.storageManager.get<Task>(TASK_DATABASE, key);
       const localRecord = asRecord(localTask);
-      if (!localRecord) {
+      if (!localTask || !localRecord) {
         continue;
       }
       const localTaskId = toTrimmedString(localRecord.id);
       if (
         localTaskId === normalizedTaskId ||
-        matchesLegacyImportedTaskId(localTaskId, normalizedTaskId)
+        matchesLegacyImportedTaskId(localTaskId, normalizedTaskId) ||
+        getTaskTicketId(localTask) === normalizedTaskId ||
+        getTaskChatSessionId(localTask) === normalizedTaskId
       ) {
         return localTaskId ?? normalizedTaskId;
       }
@@ -483,6 +634,33 @@ export class TaskService {
     }
 
     return normalizedTaskId;
+  }
+
+  async resolveTaskBySessionId(sessionId: string): Promise<Task | null> {
+    const normalizedSessionId = toTrimmedString(sessionId);
+    if (!normalizedSessionId) {
+      return null;
+    }
+    const localTasks = await this.listLocalTasks();
+    const match = localTasks.find(task => getTaskChatSessionId(task) === normalizedSessionId);
+    return match ?? null;
+  }
+
+  async resolveTaskByTicketId(ticketId: string, workspaceId?: string | null): Promise<Task | null> {
+    const normalizedTicketId = toTrimmedString(ticketId);
+    if (!normalizedTicketId) {
+      return null;
+    }
+    const normalizedWorkspaceId = toTrimmedString(workspaceId);
+    const localTasks = await this.listLocalTasks();
+    return (
+      localTasks.find(task => {
+        if (getTaskTicketId(task) !== normalizedTicketId) {
+          return false;
+        }
+        return !normalizedWorkspaceId || getTaskWorkspaceId(task) === normalizedWorkspaceId;
+      }) ?? null
+    );
   }
 
   private async getManagedTaskRuntimeState(
@@ -886,8 +1064,13 @@ export class TaskService {
   async createTask(payload: CreateTaskRequest): Promise<Task> {
     const id = randomUUID();
     const now = new Date().toISOString();
+    const payloadRecord = payload as Record<string, unknown>;
+    const workspaceId = toTrimmedString(payloadRecord.workspaceId);
+    const chatSessionId = toTrimmedString(payloadRecord.chatSessionId);
+    const parentTaskId = toOptionalTaskId(payloadRecord.parentTaskId);
+    const blockedByTaskIds = toTaskIdList(payloadRecord.blockedByTaskIds);
 
-    const task: Task = {
+    const taskWithoutTicket: Task = {
       id: ensureTaskId(id),
       name: payload.name || 'Untitled Task',
       description: payload.description || '',
@@ -903,6 +1086,10 @@ export class TaskService {
       ...(toOptionalSystemTaskKey(payload.systemTaskKey)
         ? { systemTaskKey: toOptionalSystemTaskKey(payload.systemTaskKey) }
         : {}),
+      ...(workspaceId ? { workspaceId } : {}),
+      ...(chatSessionId ? { chatSessionId } : {}),
+      ...(parentTaskId ? { parentTaskId } : {}),
+      ...(blockedByTaskIds ? { blockedByTaskIds } : {}),
       trigger: normalizeTaskTriggers(payload.trigger ?? this.createDefaultTrigger()),
       sequence: payload.sequence
         ? withDefaultTaskExecutionMetadata(payload.sequence)
@@ -912,9 +1099,120 @@ export class TaskService {
       lastRunAt: undefined,
       nextRunAt: undefined,
     };
+    const task = await this.assignTaskTicketFields(taskWithoutTicket, {
+      workspaceId,
+      prefixName: payload.name,
+      now,
+    });
 
     await this.storageManager.put(TASK_DATABASE, this.getTaskKey(id), task);
     return task;
+  }
+
+  async ensureTaskForChatSession(
+    params: EnsureTaskForChatSessionParams
+  ): Promise<ChatSessionTaskMetadata | null> {
+    const sessionId = toTrimmedString(params.sessionId);
+    const agentId = toTrimmedString(params.agentId);
+    if (!sessionId || !agentId) {
+      return null;
+    }
+
+    const workspaceId = toTrimmedString(params.workspaceId) ?? undefined;
+    const parentTaskId = toOptionalTaskId(params.parentTaskId);
+    const blockedByTaskIds = toTaskIdList(params.blockedByTaskIds);
+    const existing = await this.resolveTaskBySessionId(sessionId);
+    const now = new Date().toISOString();
+
+    if (existing) {
+      const existingRecord = existing as Record<string, unknown>;
+      const shouldPatch =
+        !getTaskTicketId(existing) ||
+        !getTaskTicketNumber(existing) ||
+        (workspaceId && getTaskWorkspaceId(existing) !== workspaceId) ||
+        (parentTaskId && existingRecord.parentTaskId !== parentTaskId) ||
+        (blockedByTaskIds !== undefined &&
+          JSON.stringify(existingRecord.blockedByTaskIds ?? []) !==
+            JSON.stringify(blockedByTaskIds));
+
+      const patched = shouldPatch
+        ? await this.assignTaskTicketFields(
+            {
+              ...existing,
+              ...(workspaceId ? { workspaceId } : {}),
+              ...(parentTaskId ? { parentTaskId } : {}),
+              ...(blockedByTaskIds !== undefined ? { blockedByTaskIds } : {}),
+              updatedAt: now,
+            } as Task,
+            { workspaceId, prefixName: params.agentName ?? params.title, now }
+          )
+        : existing;
+
+      if (shouldPatch) {
+        await this.storageManager.put(TASK_DATABASE, this.getTaskKey(patched.id), patched);
+      }
+
+      const ticketId = getTaskTicketId(patched);
+      const ticketNumber = getTaskTicketNumber(patched);
+      if (!ticketId || !ticketNumber) {
+        return null;
+      }
+      return {
+        taskId: patched.id,
+        ticketId,
+        ticketNumber,
+        ...(getTaskWorkspaceId(patched) ? { workspaceId: getTaskWorkspaceId(patched)! } : {}),
+        ...(toOptionalTaskId((patched as Record<string, unknown>).parentTaskId)
+          ? { parentTaskId: toOptionalTaskId((patched as Record<string, unknown>).parentTaskId) }
+          : {}),
+        ...(toTaskIdList((patched as Record<string, unknown>).blockedByTaskIds)?.length
+          ? {
+              blockedByTaskIds: toTaskIdList((patched as Record<string, unknown>).blockedByTaskIds),
+            }
+          : {}),
+      };
+    }
+
+    const id = randomUUID();
+    const title = toTrimmedString(params.title);
+    const taskWithoutTicket: Task = {
+      id: ensureTaskId(id),
+      name: title ?? `Chat with ${params.agentName ?? agentId}`,
+      description: 'Chat session task',
+      categories: ['Ad hoc'],
+      status: 'active',
+      source: 'chat-session',
+      ...(workspaceId ? { workspaceId } : {}),
+      chatSessionId: sessionId,
+      ...(parentTaskId ? { parentTaskId } : {}),
+      ...(blockedByTaskIds !== undefined ? { blockedByTaskIds } : {}),
+      trigger: [],
+      sequence: this.createDefaultSequence(),
+      createdAt: now,
+      updatedAt: now,
+      lastRunAt: undefined,
+      nextRunAt: undefined,
+    } as Task;
+    const task = await this.assignTaskTicketFields(taskWithoutTicket, {
+      workspaceId,
+      prefixName: params.agentName ?? title,
+      now,
+    });
+    await this.storageManager.put(TASK_DATABASE, this.getTaskKey(id), task);
+
+    const ticketId = getTaskTicketId(task);
+    const ticketNumber = getTaskTicketNumber(task);
+    if (!ticketId || !ticketNumber) {
+      return null;
+    }
+    return {
+      taskId: task.id,
+      ticketId,
+      ticketNumber,
+      ...(workspaceId ? { workspaceId } : {}),
+      ...(parentTaskId ? { parentTaskId } : {}),
+      ...(blockedByTaskIds?.length ? { blockedByTaskIds } : {}),
+    };
   }
 
   async updateTask(taskId: string, updates: UpdateTaskRequest): Promise<Task> {
@@ -960,8 +1258,25 @@ export class TaskService {
     }
 
     const now = new Date().toISOString();
+    const updateRecord = updates as Record<string, unknown>;
+    const workspaceId =
+      updateRecord.workspaceId === undefined
+        ? toTrimmedString((existing as Record<string, unknown>).workspaceId)
+        : toTrimmedString(updateRecord.workspaceId);
+    const chatSessionId =
+      updateRecord.chatSessionId === undefined
+        ? toTrimmedString((existing as Record<string, unknown>).chatSessionId)
+        : toTrimmedString(updateRecord.chatSessionId);
+    const parentTaskId =
+      updateRecord.parentTaskId === undefined
+        ? toOptionalTaskId((existing as Record<string, unknown>).parentTaskId)
+        : toOptionalTaskId(updateRecord.parentTaskId);
+    const blockedByTaskIds =
+      updateRecord.blockedByTaskIds === undefined
+        ? toTaskIdList((existing as Record<string, unknown>).blockedByTaskIds)
+        : toTaskIdList(updateRecord.blockedByTaskIds);
 
-    const merged: Task = {
+    const mergedWithoutTicket: Task = {
       ...existing,
       ...updates,
       // nextRunAt is allowed to be explicitly cleared with null
@@ -980,6 +1295,10 @@ export class TaskService {
         updates.systemTaskKey === undefined
           ? existing.systemTaskKey
           : toOptionalSystemTaskKey(updates.systemTaskKey),
+      ...(workspaceId ? { workspaceId } : {}),
+      ...(chatSessionId ? { chatSessionId } : {}),
+      ...(parentTaskId ? { parentTaskId } : {}),
+      ...(blockedByTaskIds ? { blockedByTaskIds } : {}),
       trigger: normalizeTaskTriggers(updates.trigger ?? existing.trigger),
       sequence: updates.sequence
         ? withDefaultTaskExecutionMetadata(updates.sequence)
@@ -987,6 +1306,11 @@ export class TaskService {
       status: (updates.status ?? existing.status) as TaskStatus,
       updatedAt: now,
     };
+    const merged = await this.assignTaskTicketFields(mergedWithoutTicket, {
+      workspaceId: toTrimmedString(updateRecord.workspaceId) ?? getTaskWorkspaceId(existing),
+      prefixName: mergedWithoutTicket.name,
+      now,
+    });
 
     await this.storageManager.put(TASK_DATABASE, this.getTaskKey(canonicalTaskId), merged);
     return merged;
@@ -1181,6 +1505,29 @@ export class TaskService {
       taskId: ensureTaskId(canonicalTaskId),
       runs,
     };
+  }
+
+  async getIncompleteDependencyIds(task: Task): Promise<string[]> {
+    const dependencyIds = readTaskDependencyIds(task);
+    const incomplete: string[] = [];
+
+    for (const dependencyId of dependencyIds) {
+      if (!dependencyId || dependencyId === task.id) {
+        continue;
+      }
+      const dependencyTask = await this.getTask(dependencyId).catch(() => null);
+      if (!dependencyTask) {
+        incomplete.push(dependencyId);
+        continue;
+      }
+      const runs = await this.listTaskRuns(dependencyTask.id);
+      const latestRun = runs[0];
+      if (latestRun?.status !== 'succeeded') {
+        incomplete.push(dependencyId);
+      }
+    }
+
+    return incomplete;
   }
 
   async getTaskRunDetail(taskId: string, runId: string): Promise<TaskRunResponse | null> {

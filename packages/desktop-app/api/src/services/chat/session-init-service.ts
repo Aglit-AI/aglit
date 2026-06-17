@@ -19,6 +19,7 @@ import type { FileStorageManager } from '../core/file-storage-manager';
 import type { WarmSessionManager } from '../core/warm-session-manager';
 import type { TerminalProfileService } from '../profile/terminal-profile-service';
 import type { SystemSettingsService } from '../system-settings-service';
+import type { TaskService } from '../task/task-service';
 import type { PendingUserMessageService } from './pending-user-message-service';
 import { persistSessionAgentSnapshot } from './session-agent-snapshot';
 import { writeSessionConfigFile } from './session-config-utils';
@@ -37,6 +38,7 @@ export interface InitSessionDeps {
   pendingUserMessageService: PendingUserMessageService;
   agentLearningService: AgentLearningService;
   terminalProfileService?: TerminalProfileService;
+  taskService?: TaskService;
 }
 
 export interface InitSessionParams {
@@ -582,6 +584,22 @@ export async function initializeAgentSession(
 
     const sessionConfigPath = path.join(sessionPath, 'session-config.json');
     const now = new Date().toISOString();
+    const taskMetadata = await deps.taskService
+      ?.ensureTaskForChatSession({
+        sessionId,
+        agentId,
+        workspaceId: normalizedAglitReferenceId,
+        agentName: resolvedAgentName,
+      })
+      .catch(error => {
+        console.warn('[SessionInit] Failed to create chat task mapping:', {
+          agentId,
+          sessionId,
+          workspaceId: normalizedAglitReferenceId,
+          error,
+        });
+        return null;
+      });
     const sessionConfig = {
       agentId,
       providerSettings: {
@@ -598,6 +616,17 @@ export async function initializeAgentSession(
       ...(agentFilePath ? { agentFilePath } : {}),
       ...(resolvedAgentName ? { agentName: resolvedAgentName } : {}),
       ...(normalizedAglitReferenceId ? { workspaceId: normalizedAglitReferenceId } : {}),
+      ...(taskMetadata
+        ? {
+            taskId: taskMetadata.taskId,
+            ticketId: taskMetadata.ticketId,
+            ticketNumber: taskMetadata.ticketNumber,
+            ...(taskMetadata.parentTaskId ? { parentTaskId: taskMetadata.parentTaskId } : {}),
+            ...(taskMetadata.blockedByTaskIds
+              ? { blockedByTaskIds: taskMetadata.blockedByTaskIds }
+              : {}),
+          }
+        : {}),
       userInitiated: userInitiated === true,
       remotelyInitiated: remotelyInitiated === true,
       remoteLaunched: remotelyInitiated === true,
@@ -633,6 +662,7 @@ export async function initializeAgentSession(
         provider: normalizedProvider,
         model: normalizedModel,
         ...(resolvedAgentName ? { agentName: resolvedAgentName } : {}),
+        ...(taskMetadata ? { task: taskMetadata } : {}),
       },
     };
   } catch (error) {

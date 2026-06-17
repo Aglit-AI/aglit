@@ -285,6 +285,20 @@ const readNonEmptyString = (value: unknown): string | undefined => {
   return trimmed.length > 0 ? trimmed : undefined;
 };
 
+const readStringList = (value: unknown): string[] | undefined => {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  const normalized = Array.from(
+    new Set(
+      value
+        .map(item => (typeof item === 'string' ? item.trim() : ''))
+        .filter(Boolean)
+    )
+  );
+  return normalized.length > 0 ? normalized : [];
+};
+
 const readRecord = (value: unknown): Record<string, unknown> | undefined =>
   value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -497,6 +511,8 @@ export class TaskTool extends BaseTool {
       source: workspaceSource || explicitSource,
       ...(typeof args.isSystemTask === 'boolean' ? { isSystemTask: args.isSystemTask } : {}),
       systemTaskKey: parseOptionalNonEmptyString(args.systemTaskKey),
+      parentTaskId: parseOptionalNonEmptyString((args as Record<string, unknown>).parentTaskId),
+      blockedByTaskIds: readStringList((args as Record<string, unknown>).blockedByTaskIds),
       status: status as TaskStatus | undefined,
       trigger: trigger as CreateTaskRequest['trigger'],
       sequence: sequenceWithPreview as CreateTaskRequest['sequence'],
@@ -942,6 +958,14 @@ export class TaskTool extends BaseTool {
       updateRequest.isSystemTask = cleanUpdates.isSystemTask;
     if (cleanUpdates.systemTaskKey !== undefined)
       updateRequest.systemTaskKey = parseOptionalNonEmptyString(cleanUpdates.systemTaskKey);
+    if ((cleanUpdates as Record<string, unknown>).parentTaskId !== undefined)
+      (updateRequest as Record<string, unknown>).parentTaskId = parseOptionalNonEmptyString(
+        (cleanUpdates as Record<string, unknown>).parentTaskId
+      );
+    if ((cleanUpdates as Record<string, unknown>).blockedByTaskIds !== undefined)
+      (updateRequest as Record<string, unknown>).blockedByTaskIds = readStringList(
+        (cleanUpdates as Record<string, unknown>).blockedByTaskIds
+      );
     if (cleanUpdates.status !== undefined) updateRequest.status = cleanUpdates.status as TaskStatus;
     if (cleanUpdates.trigger !== undefined) {
       updateRequest.trigger = cleanUpdates.trigger as UpdateTaskRequest['trigger'];
@@ -1039,6 +1063,8 @@ export class TaskTool extends BaseTool {
         description: sourceTask.description,
         categories: sourceTask.categories,
         status: sourceTask.status,
+        parentTaskId: (sourceTask as Record<string, unknown>).parentTaskId,
+        blockedByTaskIds: (sourceTask as Record<string, unknown>).blockedByTaskIds,
         trigger: sourceTask.trigger,
         sequence: sourceTask.sequence,
       },
@@ -1058,6 +1084,10 @@ export class TaskTool extends BaseTool {
         buildTaskWorkspaceSource(scopedWorkspaceId) ||
         parseOptionalNonEmptyString(cleanOverrides.source) ||
         parseOptionalNonEmptyString(sourceTask.source),
+      parentTaskId: parseOptionalNonEmptyString(
+        (mergedConfig as Record<string, unknown>).parentTaskId
+      ),
+      blockedByTaskIds: readStringList((mergedConfig as Record<string, unknown>).blockedByTaskIds),
       status: (cleanOverrides.status ?? sourceTask.status) as TaskStatus | undefined,
       trigger: mergedConfig.trigger,
       sequence: mergedConfig.sequence,
