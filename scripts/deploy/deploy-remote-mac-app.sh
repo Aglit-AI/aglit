@@ -2211,15 +2211,11 @@ pkill -TERM -f {q(app_path + '/Contents/MacOS/Aglit AI')} >/dev/null 2>&1 || tru
 pkill -TERM -f '/Applications/.aglit-deploys/backups/Aglit AI-.*\\.app/Contents/MacOS/Aglit AI' >/dev/null 2>&1 || true
 pkill -TERM -f '/Applications/.aglit-deploys/generations/.*/Aglit AI\\.app/Contents/MacOS/Aglit AI' >/dev/null 2>&1 || true
 pkill -TERM -f 'chrome-native-host' >/dev/null 2>&1 || true
-pkill -TERM -f 'screen-capture-helper' >/dev/null 2>&1 || true
-pkill -TERM -f 'cloudflared tunnel .* run .*--token' >/dev/null 2>&1 || true
 sleep 3
 pkill -KILL -f {q(app_path + '/Contents/MacOS/Aglit AI')} >/dev/null 2>&1 || true
 pkill -KILL -f '/Applications/.aglit-deploys/backups/Aglit AI-.*\\.app/Contents/MacOS/Aglit AI' >/dev/null 2>&1 || true
 pkill -KILL -f '/Applications/.aglit-deploys/generations/.*/Aglit AI\\.app/Contents/MacOS/Aglit AI' >/dev/null 2>&1 || true
 pkill -KILL -f 'chrome-native-host' >/dev/null 2>&1 || true
-pkill -KILL -f 'screen-capture-helper' >/dev/null 2>&1 || true
-pkill -KILL -f 'cloudflared tunnel .* run .*--token' >/dev/null 2>&1 || true
 ''',
         timeout=20,
     )
@@ -2541,6 +2537,99 @@ label={q(label)}
 plist_path="$HOME/Library/LaunchAgents/$label.plist"
 log_dir="$HOME/Library/Logs/Aglit AI"
 mkdir -p "$(dirname "$plist_path")" "$log_dir"
+audio_guard="$HOME/Library/Application Support/Aglit AI/managed-audio-output-guard.sh"
+mkdir -p "$(dirname "$audio_guard")"
+cat > "$audio_guard" <<'AUDIO_GUARD'
+#!/bin/zsh
+set +e
+switch_audio=""
+for candidate in /opt/homebrew/bin/SwitchAudioSource /usr/local/bin/SwitchAudioSource; do
+  if [ -x "$candidate" ]; then
+    switch_audio="$candidate"
+    break
+  fi
+done
+blackhole_selected=0
+if [ -n "$switch_audio" ]; then
+  virtual_output="$("$switch_audio" -a -t output 2>/dev/null | /usr/bin/grep -Ei '^(BlackHole|Apple Virtual Sound Device)' | /usr/bin/head -1)"
+  if [ -n "$virtual_output" ]; then
+    "$switch_audio" -s "$virtual_output" -t output >/dev/null 2>&1 || true
+    "$switch_audio" -s "$virtual_output" -t system >/dev/null 2>&1 || true
+    blackhole_selected=1
+  fi
+fi
+if [ "$blackhole_selected" = "1" ]; then
+  /usr/bin/osascript -e 'set volume output volume 100' -e 'set volume input volume 0' -e 'set volume alert volume 0' -e 'set volume without output muted' >/dev/null 2>&1 || true
+else
+  /usr/bin/osascript -e 'set volume output volume 0' -e 'set volume input volume 0' -e 'set volume alert volume 0' -e 'set volume with output muted' >/dev/null 2>&1 || true
+fi
+/usr/bin/defaults write com.apple.systemsound "com.apple.sound.uiaudio.enabled" -int 0 >/dev/null 2>&1 || true
+/usr/bin/tccutil reset Microphone ai.aglit.desktop >/dev/null 2>&1 || true
+/usr/bin/python3 <<'TCC_MIC_DENY' >/dev/null 2>&1 || true
+import os
+import sqlite3
+import time
+
+db_path = os.path.expanduser('~/Library/Application Support/com.apple.TCC/TCC.db')
+if os.path.exists(db_path):
+    con = sqlite3.connect(db_path)
+    try:
+        columns = [row[1] for row in con.execute('PRAGMA table_info(access)')]
+        values = {
+            'service': 'kTCCServiceMicrophone',
+            'client': 'ai.aglit.desktop',
+            'client_type': 0,
+            'auth_value': 0,
+            'auth_reason': 4,
+            'auth_version': 1,
+            'allowed': 0,
+            'prompt_count': 1,
+            'csreq': None,
+            'policy_id': None,
+            'indirect_object_identifier_type': 0,
+            'indirect_object_identifier': 'UNUSED',
+            'indirect_object_code_identity': None,
+            'flags': 0,
+            'last_modified': int(time.time()),
+        }
+        con.execute(
+            "DELETE FROM access WHERE service = ? AND client = ?",
+            ('kTCCServiceMicrophone', 'ai.aglit.desktop'),
+        )
+        insert_columns = [column for column in columns if column in values]
+        placeholders = ','.join('?' for _ in insert_columns)
+        con.execute(
+            f"INSERT INTO access ({','.join(insert_columns)}) VALUES ({placeholders})",
+            [values[column] for column in insert_columns],
+        )
+        con.commit()
+    finally:
+        con.close()
+TCC_MIC_DENY
+AUDIO_GUARD
+chmod 755 "$audio_guard"
+audio_label="ai.aglit.desktop.audio-output-guard"
+audio_plist="$HOME/Library/LaunchAgents/$audio_label.plist"
+cat > "$audio_plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$audio_label</string>
+  <key>ProgramArguments</key>
+  <array><string>$audio_guard</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>StartInterval</key><integer>30</integer>
+  <key>StandardOutPath</key><string>$log_dir/audio-output-guard.out.log</string>
+  <key>StandardErrorPath</key><string>$log_dir/audio-output-guard.err.log</string>
+</dict>
+</plist>
+PLIST
+launchctl bootout "gui/$uid/$audio_label" >/dev/null 2>&1 || true
+launchctl enable "gui/$uid/$audio_label" >/dev/null 2>&1 || true
+launchctl bootstrap "gui/$uid" "$audio_plist" || launchctl load -w "$audio_plist" || true
+launchctl kickstart -k "gui/$uid/$audio_label" >/dev/null 2>&1 || true
+"$audio_guard" >/dev/null 2>&1 || true
 AGLIT_MANAGED_APP_PATH={q(app_path)} AGLIT_MANAGED_DEVICE_ID={q(device_id)} AGLIT_MANAGED_DEVICE_NAME={q(device_name)} AGLIT_MANAGED_REQUIRE_TWO_FACTOR={q('1' if require_two_factor else '0')} AGLIT_EMAIL_TASK_TRIGGERS_ENABLED={q('1' if email_task_triggers_enabled else '0')} AGLIT_MANAGED_WORKSPACE_IDS={q(managed_workspace_ids_csv)} AGLIT_CLOUDFLARE_TURN_KEY_ID={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_ID', ''))} AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN', ''))} AGLIT_CLOUDFLARE_TURN_TTL_SECONDS={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', ''))} AGLIT_PROXY_DUMMY_TOKEN={q(os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'))} AGLIT_LOCAL_MODEL_PROXY_BASE_URL={q(os.environ.get('AGLIT_LOCAL_MODEL_PROXY_BASE_URL', 'http://127.0.0.1:49281/v1'))} AGLIT_MANAGED_PLIST_PATH="$plist_path" python3 - <<'AGLIT_MANAGED_PLIST_PY'
 import os
 import plistlib
@@ -2681,7 +2770,7 @@ def stop_guest_processes(vm_name, path_hint=None):
     commands.extend([
         "pkill -f 'Aglit AI' || true",
         "pkill -f 'chrome-native-host' || true",
-        "pkill -f 'screen-capture-helper' || true",
+        "[ \"${AGLIT_RESTART_SCREEN_CAPTURE_HELPER:-0}\" = \"1\" ] && pkill -f 'screen-capture-helper' || true",
     ])
     tart_shell(vm_name, 'set -e; ' + '; '.join(commands), timeout=20)
 
@@ -2753,7 +2842,9 @@ def rollback_guest(vm_name, stage_dir, backup_app, require_two_factor=False):
 set -e
 pkill -f 'Aglit AI' || true
 pkill -f 'chrome-native-host' || true
-pkill -f 'screen-capture-helper' || true
+if [ "${{AGLIT_RESTART_SCREEN_CAPTURE_HELPER:-0}}" = "1" ]; then
+  pkill -f 'screen-capture-helper' || true
+fi
 if [ -d {q(backup_app)} ]; then
   rm -rf {q(target_app)}
   mv {q(backup_app)} {q(target_app)}
@@ -3101,6 +3192,30 @@ rmdir {q(stage_dir)} || true
                             f'managed LaunchAgent recovery after failed promotion also failed: {recovery_exc}',
                             file=sys.stderr,
                         )
+                        if allow_unsupervised_cutover:
+                            print(
+                                'managed supervisor status is unavailable after failed promotion; '
+                                'restarting managed LaunchAgent under explicit --allow-unsupervised-cutover'
+                            )
+                            install_guest_managed_launch_agent(
+                                vm_name,
+                                target_app,
+                                device_id,
+                                device_name,
+                                require_two_factor,
+                                email_task_triggers_enabled,
+                                guest.get('managedWorkspaceIds') or [],
+                            )
+                            if not supervisor_available(vm_name, supervisor_port, wait_seconds=60):
+                                raise RuntimeError(
+                                    'managed supervisor did not become available after failed-promote LaunchAgent restart'
+                                )
+                            wait_for_public_alias_health(
+                                device_id,
+                                device_name,
+                                vm_name,
+                                'recover-supervisor-unavailable-after-failed-promote',
+                            )
                     if legacy_cutover_started:
                         rollback_guest(vm_name, stage_dir, backup_app, require_two_factor)
                     else:
@@ -4582,15 +4697,11 @@ pkill -TERM -f {q(app_path + '/Contents/MacOS/Aglit AI')} >/dev/null 2>&1 || tru
 pkill -TERM -f '/Applications/.aglit-deploys/backups/Aglit AI-.*\\.app/Contents/MacOS/Aglit AI' >/dev/null 2>&1 || true
 pkill -TERM -f '/Applications/.aglit-deploys/generations/.*/Aglit AI\\.app/Contents/MacOS/Aglit AI' >/dev/null 2>&1 || true
 pkill -TERM -f 'chrome-native-host' >/dev/null 2>&1 || true
-pkill -TERM -f 'screen-capture-helper' >/dev/null 2>&1 || true
-pkill -TERM -f 'cloudflared tunnel .* run .*--token' >/dev/null 2>&1 || true
 sleep 3
 pkill -KILL -f {q(app_path + '/Contents/MacOS/Aglit AI')} >/dev/null 2>&1 || true
 pkill -KILL -f '/Applications/.aglit-deploys/backups/Aglit AI-.*\\.app/Contents/MacOS/Aglit AI' >/dev/null 2>&1 || true
 pkill -KILL -f '/Applications/.aglit-deploys/generations/.*/Aglit AI\\.app/Contents/MacOS/Aglit AI' >/dev/null 2>&1 || true
 pkill -KILL -f 'chrome-native-host' >/dev/null 2>&1 || true
-pkill -KILL -f 'screen-capture-helper' >/dev/null 2>&1 || true
-pkill -KILL -f 'cloudflared tunnel .* run .*--token' >/dev/null 2>&1 || true
 ''',
         timeout=20,
     )
@@ -4898,6 +5009,99 @@ label={q(label)}
 plist_path="$HOME/Library/LaunchAgents/$label.plist"
 log_dir="$HOME/Library/Logs/Aglit AI"
 mkdir -p "$(dirname "$plist_path")" "$log_dir"
+audio_guard="$HOME/Library/Application Support/Aglit AI/managed-audio-output-guard.sh"
+mkdir -p "$(dirname "$audio_guard")"
+cat > "$audio_guard" <<'AUDIO_GUARD'
+#!/bin/zsh
+set +e
+switch_audio=""
+for candidate in /opt/homebrew/bin/SwitchAudioSource /usr/local/bin/SwitchAudioSource; do
+  if [ -x "$candidate" ]; then
+    switch_audio="$candidate"
+    break
+  fi
+done
+blackhole_selected=0
+if [ -n "$switch_audio" ]; then
+  virtual_output="$("$switch_audio" -a -t output 2>/dev/null | /usr/bin/grep -Ei '^(BlackHole|Apple Virtual Sound Device)' | /usr/bin/head -1)"
+  if [ -n "$virtual_output" ]; then
+    "$switch_audio" -s "$virtual_output" -t output >/dev/null 2>&1 || true
+    "$switch_audio" -s "$virtual_output" -t system >/dev/null 2>&1 || true
+    blackhole_selected=1
+  fi
+fi
+if [ "$blackhole_selected" = "1" ]; then
+  /usr/bin/osascript -e 'set volume output volume 100' -e 'set volume input volume 0' -e 'set volume alert volume 0' -e 'set volume without output muted' >/dev/null 2>&1 || true
+else
+  /usr/bin/osascript -e 'set volume output volume 0' -e 'set volume input volume 0' -e 'set volume alert volume 0' -e 'set volume with output muted' >/dev/null 2>&1 || true
+fi
+/usr/bin/defaults write com.apple.systemsound "com.apple.sound.uiaudio.enabled" -int 0 >/dev/null 2>&1 || true
+/usr/bin/tccutil reset Microphone ai.aglit.desktop >/dev/null 2>&1 || true
+/usr/bin/python3 <<'TCC_MIC_DENY' >/dev/null 2>&1 || true
+import os
+import sqlite3
+import time
+
+db_path = os.path.expanduser('~/Library/Application Support/com.apple.TCC/TCC.db')
+if os.path.exists(db_path):
+    con = sqlite3.connect(db_path)
+    try:
+        columns = [row[1] for row in con.execute('PRAGMA table_info(access)')]
+        values = {
+            'service': 'kTCCServiceMicrophone',
+            'client': 'ai.aglit.desktop',
+            'client_type': 0,
+            'auth_value': 0,
+            'auth_reason': 4,
+            'auth_version': 1,
+            'allowed': 0,
+            'prompt_count': 1,
+            'csreq': None,
+            'policy_id': None,
+            'indirect_object_identifier_type': 0,
+            'indirect_object_identifier': 'UNUSED',
+            'indirect_object_code_identity': None,
+            'flags': 0,
+            'last_modified': int(time.time()),
+        }
+        con.execute(
+            "DELETE FROM access WHERE service = ? AND client = ?",
+            ('kTCCServiceMicrophone', 'ai.aglit.desktop'),
+        )
+        insert_columns = [column for column in columns if column in values]
+        placeholders = ','.join('?' for _ in insert_columns)
+        con.execute(
+            f"INSERT INTO access ({','.join(insert_columns)}) VALUES ({placeholders})",
+            [values[column] for column in insert_columns],
+        )
+        con.commit()
+    finally:
+        con.close()
+TCC_MIC_DENY
+AUDIO_GUARD
+chmod 755 "$audio_guard"
+audio_label="ai.aglit.desktop.audio-output-guard"
+audio_plist="$HOME/Library/LaunchAgents/$audio_label.plist"
+cat > "$audio_plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$audio_label</string>
+  <key>ProgramArguments</key>
+  <array><string>$audio_guard</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>StartInterval</key><integer>30</integer>
+  <key>StandardOutPath</key><string>$log_dir/audio-output-guard.out.log</string>
+  <key>StandardErrorPath</key><string>$log_dir/audio-output-guard.err.log</string>
+</dict>
+</plist>
+PLIST
+launchctl bootout "gui/$uid/$audio_label" >/dev/null 2>&1 || true
+launchctl enable "gui/$uid/$audio_label" >/dev/null 2>&1 || true
+launchctl bootstrap "gui/$uid" "$audio_plist" || launchctl load -w "$audio_plist" || true
+launchctl kickstart -k "gui/$uid/$audio_label" >/dev/null 2>&1 || true
+"$audio_guard" >/dev/null 2>&1 || true
 AGLIT_MANAGED_APP_PATH={q(app_path)} AGLIT_MANAGED_DEVICE_ID={q(device_id)} AGLIT_MANAGED_DEVICE_NAME={q(device_name)} AGLIT_MANAGED_REQUIRE_TWO_FACTOR={q('1' if require_two_factor else '0')} AGLIT_EMAIL_TASK_TRIGGERS_ENABLED={q('1' if email_task_triggers_enabled else '0')} AGLIT_MANAGED_WORKSPACE_IDS={q(managed_workspace_ids_csv)} AGLIT_CLOUDFLARE_TURN_KEY_ID={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_ID', ''))} AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN', ''))} AGLIT_CLOUDFLARE_TURN_TTL_SECONDS={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', ''))} AGLIT_PROXY_DUMMY_TOKEN={q(os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'))} AGLIT_LOCAL_MODEL_PROXY_BASE_URL={q(os.environ.get('AGLIT_LOCAL_MODEL_PROXY_BASE_URL', 'http://127.0.0.1:49281/v1'))} AGLIT_MANAGED_PLIST_PATH="$plist_path" python3 - <<'AGLIT_MANAGED_PLIST_PY'
 import os
 import plistlib
@@ -5038,7 +5242,7 @@ def stop_guest_processes(vm_name, path_hint=None):
     commands.extend([
         "pkill -f 'Aglit AI' || true",
         "pkill -f 'chrome-native-host' || true",
-        "pkill -f 'screen-capture-helper' || true",
+        "[ \"${AGLIT_RESTART_SCREEN_CAPTURE_HELPER:-0}\" = \"1\" ] && pkill -f 'screen-capture-helper' || true",
     ])
     tart_shell(vm_name, 'set -e; ' + '; '.join(commands), timeout=20)
 
@@ -5110,7 +5314,9 @@ def rollback_guest(vm_name, stage_dir, backup_app, require_two_factor=False):
 set -e
 pkill -f 'Aglit AI' || true
 pkill -f 'chrome-native-host' || true
-pkill -f 'screen-capture-helper' || true
+if [ "${{AGLIT_RESTART_SCREEN_CAPTURE_HELPER:-0}}" = "1" ]; then
+  pkill -f 'screen-capture-helper' || true
+fi
 if [ -d {q(backup_app)} ]; then
   rm -rf {q(target_app)}
   mv {q(backup_app)} {q(target_app)}
@@ -5455,6 +5661,30 @@ rmdir {q(stage_dir)} || true
                             f'managed LaunchAgent recovery after failed promotion also failed: {recovery_exc}',
                             file=sys.stderr,
                         )
+                        if allow_unsupervised_cutover:
+                            print(
+                                'managed supervisor status is unavailable after failed promotion; '
+                                'restarting managed LaunchAgent under explicit --allow-unsupervised-cutover'
+                            )
+                            install_guest_managed_launch_agent(
+                                vm_name,
+                                target_app,
+                                device_id,
+                                device_name,
+                                require_two_factor,
+                                email_task_triggers_enabled,
+                                guest.get('managedWorkspaceIds') or [],
+                            )
+                            if not supervisor_available(vm_name, supervisor_port, wait_seconds=60):
+                                raise RuntimeError(
+                                    'managed supervisor did not become available after failed-promote LaunchAgent restart'
+                                )
+                            wait_for_public_alias_health(
+                                device_id,
+                                device_name,
+                                vm_name,
+                                'recover-supervisor-unavailable-after-failed-promote',
+                            )
                     if legacy_cutover_started:
                         rollback_guest(vm_name, stage_dir, backup_app, require_two_factor)
                     else:

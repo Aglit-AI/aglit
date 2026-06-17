@@ -1,21 +1,46 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
-const DEFAULT_PLUGIN_DIR = '/Users/allen/.codex/computer-use';
+const DEFAULT_PLUGIN_DIR = path.join(os.homedir(), '.codex', 'computer-use');
 const DEFAULT_CLIENT_RELATIVE_PATH =
   'Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient';
 const DEFAULT_CODEX_CLI_PATH = '/Applications/Codex.app/Contents/Resources/codex';
 const DEFAULT_PATH =
   '/Applications/Codex.app/Contents/Resources:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin';
 
+const resolveDefaultClientLocation = (pluginDir) => {
+  const pluginDirs = [
+    pluginDir,
+    path.join(os.homedir(), '.codex', 'plugins', 'cache', 'openai-bundled', 'computer-use', '1.0.799'),
+    path.join(
+      os.homedir(),
+      '.codex',
+      '.tmp',
+      'bundled-marketplaces',
+      'openai-bundled',
+      'plugins',
+      'computer-use'
+    ),
+  ];
+  const resolvedPluginDir =
+    pluginDirs.find(candidate => fs.existsSync(path.join(candidate, DEFAULT_CLIENT_RELATIVE_PATH))) ??
+    pluginDirs[0];
+  return {
+    pluginDir: resolvedPluginDir,
+    clientPath: path.join(resolvedPluginDir, DEFAULT_CLIENT_RELATIVE_PATH),
+  };
+};
+
 export class CuaMcpClient {
   constructor(options = {}) {
-    this.pluginDir = options.pluginDir ?? process.env.CUA_PLUGIN_DIR ?? DEFAULT_PLUGIN_DIR;
+    const requestedPluginDir = options.pluginDir ?? process.env.CUA_PLUGIN_DIR ?? DEFAULT_PLUGIN_DIR;
+    const defaultLocation = resolveDefaultClientLocation(requestedPluginDir);
+    this.pluginDir = options.pluginDir ?? process.env.CUA_PLUGIN_DIR ?? defaultLocation.pluginDir;
     this.clientPath =
-      options.clientPath ??
-      process.env.CUA_CLIENT_PATH ??
-      path.join(this.pluginDir, DEFAULT_CLIENT_RELATIVE_PATH);
+      options.clientPath ?? process.env.CUA_CLIENT_PATH ?? defaultLocation.clientPath;
     this.requestTimeoutMs = Number(options.requestTimeoutMs ?? process.env.CUA_TIMEOUT_MS ?? 90000);
     this.nextId = 1;
     this.pending = new Map();
@@ -26,6 +51,9 @@ export class CuaMcpClient {
   async start() {
     if (this.child) {
       return;
+    }
+    if (!fs.existsSync(this.clientPath)) {
+      throw new Error(`CUA MCP client not found at ${this.clientPath}`);
     }
     this.child = spawn(this.clientPath, ['mcp'], {
       cwd: this.pluginDir,
@@ -44,6 +72,14 @@ export class CuaMcpClient {
       if (process.env.CUA_DEBUG_STDERR === '1') {
         process.stderr.write(chunk);
       }
+    });
+    this.child.on('error', error => {
+      for (const entry of this.pending.values()) {
+        clearTimeout(entry.timeout);
+        entry.reject(error);
+      }
+      this.pending.clear();
+      this.child = null;
     });
     this.child.on('exit', (code, signal) => {
       const error = new Error(`CUA MCP client exited (code=${code ?? 'null'}, signal=${signal ?? 'null'})`);

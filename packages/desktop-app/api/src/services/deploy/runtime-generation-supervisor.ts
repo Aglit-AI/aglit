@@ -86,8 +86,8 @@ type SupervisorOptions = {
 
 type PreparedGenerationApp = {
   appPath: string;
-  commit: () => void;
-  rollback: () => void;
+  commit: () => Promise<void>;
+  rollback: () => Promise<void>;
 };
 
 type PrepareGenerationAppPathOptions = {
@@ -103,6 +103,7 @@ const SUPERVISOR_HEALTH_REFRESH_MS = 2_000;
 const ACTIVE_ROUTING_HEALTH_MAX_AGE_MS = 2_000;
 const ACTIVE_ROUTING_STALE_HEALTH_GRACE_MS = 60_000;
 const ROUTING_HEALTH_TIMEOUT_MS = 10_000;
+const GENERATION_HANDOFF_TIMEOUT_MS = 3_000;
 const PROXY_REQUEST_TIMEOUT_MS = 30_000;
 const PROMOTE_TIMEOUT_MS = 180_000;
 const CANDIDATE_VERIFY_TIMEOUT_MS = 120_000;
@@ -187,6 +188,9 @@ const isManagedRuntimeSupervisor = (): boolean =>
   readBoolEnv('AGLIT_MANAGED_DEVICE') ||
   !!process.env.AGLIT_MANAGED_DEVICE_ID ||
   !!process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID;
+
+const shouldNiceManagedGeneration = (): boolean =>
+  process.platform === 'darwin' && isManagedRuntimeSupervisor() && fs.existsSync('/usr/bin/nice');
 
 const parseProcessList = (): Array<{ pid: number; ppid: number; command: string }> => {
   const psPath = fs.existsSync('/bin/ps') ? '/bin/ps' : 'ps';
@@ -564,6 +568,134 @@ const fetchStatus = async (url: string, timeoutMs = HEALTH_TIMEOUT_MS): Promise<
 const isPublicAliasTransportReachable = (status: number | null): boolean =>
   status === 200 || status === 503;
 
+const withTimeout = async <T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> =>
+  new Promise<T>((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      reject(new Error(`${label} timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+    timeout.unref?.();
+    promise.then(
+      value => {
+        clearTimeout(timeout);
+        resolve(value);
+      },
+      error => {
+        clearTimeout(timeout);
+        reject(error);
+      }
+    );
+  });
+
+const runProcess = async (
+  command: string,
+  args: string[],
+  options: { timeoutMs?: number } = {}
+): Promise<void> =>
+  new Promise<void>((resolve, reject) => {
+    const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    const stderrChunks: Buffer[] = [];
+    const stdoutChunks: Buffer[] = [];
+    let settled = false;
+    let timedOut = false;
+    const timeout =
+      options.timeoutMs && options.timeoutMs > 0
+        ? setTimeout(() => {
+            timedOut = true;
+            child.kill('SIGTERM');
+            setTimeout(() => {
+              if (!settled && isPidAlive(child.pid)) {
+                child.kill('SIGKILL');
+              }
+            }, 1500).unref?.();
+          }, options.timeoutMs)
+        : null;
+    timeout?.unref?.();
+    child.stdout?.on('data', chunk => stdoutChunks.push(Buffer.from(chunk)));
+    child.stderr?.on('data', chunk => stderrChunks.push(Buffer.from(chunk)));
+    child.on('error', error => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      if (timeout) {
+        clearTimeout(timeout);
+      }
+      reject(error);
+    });
+    child.on('exit', (code, signal) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      if (timeout) {
+        clearTimeout(timeout);
+      }
+      if (code === 0) {
+        resolve();
+        return;
+      }
+      const stderr = Buffer.concat(stderrChunks).toString('utf8').trim();
+      const stdout = Buffer.concat(stdoutChunks).toString('utf8').trim();
+      reject(
+        new Error(
+          `${command} exited ${code ?? signal ?? 'unknown'}${timedOut ? ' after timeout' : ''}${
+            stderr || stdout ? `: ${(stderr || stdout).slice(0, 1000)}` : ''
+          }`
+        )
+      );
+    });
+  });
+
+const copyPathRecursive = async (sourcePath: string, destinationPath: string): Promise<void> => {
+  await fs.promises.rm(destinationPath, { recursive: true, force: true });
+  const cpPath = fs.existsSync('/bin/cp') ? '/bin/cp' : 'cp';
+  if (process.platform === 'darwin') {
+    await runProcess(cpPath, ['-cR', sourcePath, destinationPath], { timeoutMs: 180_000 });
+    return;
+  }
+  await runProcess(cpPath, ['-R', sourcePath, destinationPath], { timeoutMs: 180_000 });
+};
+
+const extractRuntimeRouteIds = (req: http.IncomingMessage): string[] => {
+  const ids = new Set<string>();
+  const add = (value: string | null | undefined) => {
+    const trimmed = typeof value === 'string' ? value.trim() : '';
+    if (trimmed) {
+      ids.add(trimmed);
+    }
+  };
+
+  const parsed = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
+  add(parsed.searchParams.get('sessionId'));
+  add(parsed.searchParams.get('chatId'));
+  add(parsed.searchParams.get('windowId'));
+  add(parsed.searchParams.get('streamId'));
+
+  const path = parsed.pathname;
+  const chatMatch =
+    path.match(/\/chats\/([^/?#]+)/) ||
+    path.match(/\/devices\/[^/]+\/workspaces\/[^/]+\/chats\/([^/?#]+)/);
+  add(chatMatch?.[1] ? decodeURIComponent(chatMatch[1]) : null);
+
+  const terminalMatch = path.match(/\/terminal-sessions\/([^/?#]+)/);
+  add(terminalMatch?.[1] ? decodeURIComponent(terminalMatch[1]) : null);
+
+  const sessionMatch = path.match(/\/sessions\/([^/?#]+)/);
+  add(sessionMatch?.[1] ? decodeURIComponent(sessionMatch[1]) : null);
+
+  return Array.from(ids);
+};
+
+const buildRoutingPinKeysForId = (id: string): string[] => [
+  `sessionId:${id}`,
+  `streamId:${id}`,
+  `terminalId:${id}`,
+  `windowId:${id}`,
+];
+
+const resolveRoutingPinKeys = (req: http.IncomingMessage): string[] =>
+  extractRuntimeRouteIds(req).flatMap(buildRoutingPinKeysForId);
+
 const getManagedRemoteAccessDeviceId = (): string | null => {
   const raw =
     process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID ||
@@ -925,9 +1057,11 @@ export class RuntimeGenerationSupervisor {
       }
     }
 
-    // Clean any stale cloudflared left from previous hard supervisor kills/restarts.
-    // Duplicates cause stale tunnel problems leading to remote access unresponsiveness.
-    await terminateStaleSupervisorCloudflareConnectors({ keepPid: null });
+    // Do not kill existing Cloudflare connectors during supervisor startup. They may be
+    // the only live origin for the named tunnel while this replacement supervisor is
+    // binding 49118 and recovering state. ensureCloudflareTunnel() will preserve a
+    // healthy orphaned connector, or replace it and reap stale connectors only after
+    // the new connector has verified public health.
     await this.reapUntrackedAglitAppRoots('startup');
 
     await this.listenOnStablePort();
@@ -1080,7 +1214,9 @@ export class RuntimeGenerationSupervisor {
       this.tunnelMonitorTimer = null;
     }
     if (this.preserveGenerationsOnClose) {
-      await terminateStaleSupervisorCloudflareConnectors({ keepPid: null });
+      // A restart-supervisor deploy is supposed to preserve the public origin while
+      // the replacement supervisor comes up. Leaving the connector alive here avoids
+      // the Cloudflare 530 "origin has been unregistered from Argo Tunnel" window.
       await new Promise<void>(resolve => this.server.close(() => resolve()));
       return;
     }
@@ -1357,7 +1493,11 @@ export class RuntimeGenerationSupervisor {
     if (shouldStartHidden) {
       args.push('--aglit-managed-start-hidden');
     }
-    const child = spawn(executablePath, args.slice(1), {
+    const useNice = shouldNiceManagedGeneration();
+    const child = spawn(
+      useNice ? '/usr/bin/nice' : executablePath,
+      useNice ? ['-n', '10', executablePath, ...args.slice(1)] : args.slice(1),
+      {
       cwd: path.dirname(executablePath),
       env: {
         ...process.env,
@@ -1397,7 +1537,8 @@ export class RuntimeGenerationSupervisor {
         ELECTRON_BRIDGE_PORT: String(ports.remotePort + 3),
       },
       stdio: ['ignore', 'pipe', 'pipe'],
-    });
+      }
+    );
     const generationLogs = getGenerationLogPaths(id);
     fs.mkdirSync(path.dirname(generationLogs.stdoutPath), { recursive: true });
     const stdoutLog = fs.createWriteStream(generationLogs.stdoutPath, { flags: 'a' });
@@ -1708,25 +1849,25 @@ export class RuntimeGenerationSupervisor {
     return this.activeRecoveryPromise;
   }
 
-  private movePathReplacing(sourcePath: string, destinationPath: string): void {
-    fs.rmSync(destinationPath, { recursive: true, force: true });
+  private async movePathReplacing(sourcePath: string, destinationPath: string): Promise<void> {
+    await fs.promises.rm(destinationPath, { recursive: true, force: true });
     try {
-      fs.renameSync(sourcePath, destinationPath);
+      await fs.promises.rename(sourcePath, destinationPath);
     } catch (error) {
       const code = (error as NodeJS.ErrnoException)?.code;
       if (code !== 'EXDEV') {
         throw error;
       }
-      fs.cpSync(sourcePath, destinationPath, { recursive: true, verbatimSymlinks: true });
-      fs.rmSync(sourcePath, { recursive: true, force: true });
+      await copyPathRecursive(sourcePath, destinationPath);
+      await fs.promises.rm(sourcePath, { recursive: true, force: true });
     }
   }
 
-  private prepareGenerationAppPath(
+  private async prepareGenerationAppPath(
     requestedAppPath: string,
     generationId: string,
     options: PrepareGenerationAppPathOptions = {}
-  ): PreparedGenerationApp {
+  ): Promise<PreparedGenerationApp> {
     const deployRoot = path.join(path.dirname(this.appPath), '.aglit-deploys');
     const backupRoot = path.join(deployRoot, 'backups');
     const generationsRoot = path.join(deployRoot, 'generations');
@@ -1738,59 +1879,68 @@ export class RuntimeGenerationSupervisor {
       safeGenerationId,
       path.basename(this.appPath)
     );
-    fs.mkdirSync(backupRoot, { recursive: true });
-    fs.mkdirSync(path.dirname(immutableGenerationPath), { recursive: true });
-    fs.rmSync(incomingPath, { recursive: true, force: true });
-    fs.rmSync(backupPath, { recursive: true, force: true });
-    fs.rmSync(immutableGenerationPath, { recursive: true, force: true });
+    await fs.promises.mkdir(backupRoot, { recursive: true });
+    await fs.promises.mkdir(path.dirname(immutableGenerationPath), { recursive: true });
+    await fs.promises.rm(incomingPath, { recursive: true, force: true });
+    await fs.promises.rm(backupPath, { recursive: true, force: true });
+    await fs.promises.rm(immutableGenerationPath, { recursive: true, force: true });
 
     const isCanonicalManagedApp = shouldInstallManagedAppViaCanonicalPath(
       requestedAppPath,
       this.appPath
     );
     if (isCanonicalManagedApp && !options.preserveCanonicalApp) {
-      this.movePathReplacing(requestedAppPath, incomingPath);
-      this.movePathReplacing(incomingPath, immutableGenerationPath);
+      await this.movePathReplacing(requestedAppPath, incomingPath);
+      await this.movePathReplacing(incomingPath, immutableGenerationPath);
     } else {
-      fs.cpSync(requestedAppPath, immutableGenerationPath, {
-        recursive: true,
-        verbatimSymlinks: true,
-      });
+      await copyPathRecursive(requestedAppPath, immutableGenerationPath);
     }
 
     let committed = false;
     return {
       appPath: immutableGenerationPath,
-      commit: () => {
+      commit: async () => {
         committed = true;
-        if (!isCanonicalManagedApp) {
+        if (!isCanonicalManagedApp || options.preserveCanonicalApp) {
           return;
         }
-        fs.rmSync(backupPath, { recursive: true, force: true });
-        if (fs.existsSync(this.appPath)) {
-          this.movePathReplacing(this.appPath, backupPath);
+        await fs.promises.rm(backupPath, { recursive: true, force: true });
+        try {
+          await fs.promises.access(this.appPath);
+          await this.movePathReplacing(this.appPath, backupPath);
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException)?.code;
+          if (code !== 'ENOENT') {
+            throw error;
+          }
         }
         try {
-          fs.cpSync(immutableGenerationPath, this.appPath, {
-            recursive: true,
-            verbatimSymlinks: true,
-          });
-          fs.rmSync(backupPath, { recursive: true, force: true });
+          await copyPathRecursive(immutableGenerationPath, this.appPath);
+          await fs.promises.rm(backupPath, { recursive: true, force: true });
         } catch (error) {
-          fs.rmSync(this.appPath, { recursive: true, force: true });
-          if (fs.existsSync(backupPath)) {
-            this.movePathReplacing(backupPath, this.appPath);
+          await fs.promises.rm(this.appPath, { recursive: true, force: true });
+          try {
+            await fs.promises.access(backupPath);
+            await this.movePathReplacing(backupPath, this.appPath);
+          } catch (restoreError) {
+            const code = (restoreError as NodeJS.ErrnoException)?.code;
+            if (code !== 'ENOENT') {
+              throw restoreError;
+            }
           }
           throw error;
         }
       },
-      rollback: () => {
+      rollback: async () => {
         if (committed) {
           return;
         }
-        fs.rmSync(immutableGenerationPath, { recursive: true, force: true });
-        fs.rmSync(path.dirname(immutableGenerationPath), { recursive: true, force: true });
-        fs.rmSync(incomingPath, { recursive: true, force: true });
+        await fs.promises.rm(immutableGenerationPath, { recursive: true, force: true });
+        await fs.promises.rm(path.dirname(immutableGenerationPath), {
+          recursive: true,
+          force: true,
+        });
+        await fs.promises.rm(incomingPath, { recursive: true, force: true });
       },
     };
   }
@@ -1979,6 +2129,19 @@ export class RuntimeGenerationSupervisor {
     return cleared;
   }
 
+  private pinActiveSessionIdsToGeneration(generationId: string, sessionIds: string[]): number {
+    let pinned = 0;
+    for (const sessionId of sessionIds) {
+      for (const key of buildRoutingPinKeysForId(sessionId)) {
+        if (this.state.sessionPins[key] !== generationId) {
+          this.state.sessionPins[key] = generationId;
+          pinned += 1;
+        }
+      }
+    }
+    return pinned;
+  }
+
   private async promoteGeneration(id: string): Promise<void> {
     const next = this.state.generations[id];
     if (!next) {
@@ -1986,8 +2149,43 @@ export class RuntimeGenerationSupervisor {
     }
     const previous = this.getActiveGeneration();
     let carriedRemoteSessionIds: string[] = [];
+    let activeDrainSessionIds: string[] = [];
     if (previous && previous.id !== id && previous.status !== 'stopped') {
-      const carriedRemoteSessions = await this.exportRemoteSessionsFromGeneration(previous);
+      const drainStatus = await withTimeout(
+        this.getDrainStatus(previous, GENERATION_HANDOFF_TIMEOUT_MS),
+        GENERATION_HANDOFF_TIMEOUT_MS,
+        `drain-status for ${previous.id}`
+      ).catch(error => {
+        console.warn(
+          `[DeploySupervisor] Unable to read drain status from previous generation ${previous.id}; promoting without active-session pins:`,
+          error
+        );
+        return null;
+      });
+      activeDrainSessionIds = Array.from(
+        new Set(
+          (drainStatus?.activeSessionIds ?? [])
+            .map(sessionId => (typeof sessionId === 'string' ? sessionId.trim() : ''))
+            .filter(Boolean)
+        )
+      );
+      if (activeDrainSessionIds.length > 0) {
+        const pinned = this.pinActiveSessionIdsToGeneration(previous.id, activeDrainSessionIds);
+        console.log(
+          `[DeploySupervisor] Pinned ${activeDrainSessionIds.length} active session(s) (${pinned} route key(s)) to draining generation ${previous.id}.`
+        );
+      }
+      const carriedRemoteSessions = await withTimeout(
+        this.exportRemoteSessionsFromGeneration(previous, GENERATION_HANDOFF_TIMEOUT_MS),
+        GENERATION_HANDOFF_TIMEOUT_MS,
+        `export-active-remote-sessions for ${previous.id}`
+      ).catch(error => {
+        console.warn(
+          `[DeploySupervisor] Unable to export remote sessions from previous generation ${previous.id}; promoting without remote-session carry-over:`,
+          error
+        );
+        return [];
+      });
       carriedRemoteSessionIds = carriedRemoteSessions
         .map(session =>
           typeof session?.sessionId === 'string' && session.sessionId.trim().length > 0
@@ -1996,10 +2194,26 @@ export class RuntimeGenerationSupervisor {
         )
         .filter((sessionId): sessionId is string => Boolean(sessionId));
       if (carriedRemoteSessions.length > 0) {
-        await this.importRemoteSessionsToGeneration(next, carriedRemoteSessions);
-        console.log(
-          `[DeploySupervisor] Carried ${carriedRemoteSessions.length} remote session(s) from ${previous.id} to ${next.id}.`
-        );
+        try {
+          await withTimeout(
+            this.importRemoteSessionsToGeneration(
+              next,
+              carriedRemoteSessions,
+              GENERATION_HANDOFF_TIMEOUT_MS
+            ),
+            GENERATION_HANDOFF_TIMEOUT_MS,
+            `import-remote-sessions for ${next.id}`
+          );
+          console.log(
+            `[DeploySupervisor] Carried ${carriedRemoteSessions.length} remote session(s) from ${previous.id} to ${next.id}.`
+          );
+        } catch (error) {
+          carriedRemoteSessionIds = [];
+          console.warn(
+            `[DeploySupervisor] Unable to import remote sessions into ${next.id}; keeping previous generation session state intact:`,
+            error
+          );
+        }
       }
       previous.status = 'draining';
       previous.drainingSince = now();
@@ -2015,17 +2229,24 @@ export class RuntimeGenerationSupervisor {
     this.persistState();
 
     if (previous && previous.id !== id && carriedRemoteSessionIds.length > 0) {
-      await this.pruneMigratedRemoteSessionsOnGeneration(previous, carriedRemoteSessionIds);
+      await withTimeout(
+        this.pruneMigratedRemoteSessionsOnGeneration(
+          previous,
+          carriedRemoteSessionIds,
+          GENERATION_HANDOFF_TIMEOUT_MS
+        ),
+        GENERATION_HANDOFF_TIMEOUT_MS,
+        `prune-migrated-remote-sessions for ${previous.id}`
+      );
       console.log(
         `[DeploySupervisor] Pruned ${carriedRemoteSessionIds.length} migrated remote session(s) from previous generation ${previous.id}.`
       );
       await this.reapDrainedGenerations();
     }
 
-    // Runtime session state is portable across generations. Old generations stay alive only for
-    // drain-status work that is unsafe to interrupt, such as provider processes still executing.
-    // Auth sessions, desktop viewers, terminal windows, and route pins do not keep an old app
-    // process alive by themselves.
+    // New sessions route to the promoted generation immediately. Sessions reported as active by
+    // the previous generation remain pinned there until drain status says the reply/tool work has
+    // finished and reapDrainedGenerations clears those pins.
   }
 
   /**
@@ -2579,7 +2800,22 @@ export class RuntimeGenerationSupervisor {
     }
   }
 
-  private async selectGeneration(_req: http.IncomingMessage): Promise<RuntimeGeneration | null> {
+  private async selectGeneration(req: http.IncomingMessage): Promise<RuntimeGeneration | null> {
+    for (const key of resolveRoutingPinKeys(req)) {
+      const pinnedGenerationId = this.state.sessionPins[key];
+      if (!pinnedGenerationId || pinnedGenerationId === this.state.activeGenerationId) {
+        continue;
+      }
+      const pinnedGeneration = this.state.generations[pinnedGenerationId];
+      if (
+        pinnedGeneration &&
+        this.isGenerationRoutable(pinnedGeneration) &&
+        (await this.isPinnedGenerationHealthy(pinnedGeneration))
+      ) {
+        return pinnedGeneration;
+      }
+    }
+
     const active = this.getActiveGeneration();
     if (active && this.isGenerationRoutable(active)) {
       if (!(await this.isActiveGenerationHealthyForRouting(active))) {
@@ -2688,7 +2924,7 @@ export class RuntimeGenerationSupervisor {
             `[DeploySupervisor] Preserving canonical app bundle for active generation ${previousActive.id}; starting ${generationId} from an immutable candidate app path`
           );
         }
-        preparedApp = this.prepareGenerationAppPath(appPath, generationId, {
+        preparedApp = await this.prepareGenerationAppPath(appPath, generationId, {
           preserveCanonicalApp,
         });
         generation = await this.spawnGeneration({
@@ -2697,14 +2933,14 @@ export class RuntimeGenerationSupervisor {
         });
         await this.waitForGenerationReady(generation.id, PROMOTE_TIMEOUT_MS);
         await this.promoteGenerationWithRollback(generation.id);
-        preparedApp.commit();
+        await preparedApp.commit();
         jsonResponse(res, 200, {
           success: true,
           generation: this.state.generations[generation.id],
         });
       } catch (error) {
         const failedGeneration = generation ? this.failGeneration(generation.id, error) : null;
-        preparedApp?.rollback();
+        await preparedApp?.rollback();
         jsonResponse(res, 500, {
           success: false,
           error: 'Generation promotion failed; active generation was preserved',
@@ -2939,9 +3175,13 @@ export class RuntimeGenerationSupervisor {
     upstream.end();
   }
 
-  private async getDrainStatus(generation: RuntimeGeneration): Promise<RuntimeDrainStatus | null> {
+  private async getDrainStatus(
+    generation: RuntimeGeneration,
+    timeoutMs = HEALTH_TIMEOUT_MS
+  ): Promise<RuntimeDrainStatus | null> {
     return fetchJson<RuntimeDrainStatus>(
-      `http://127.0.0.1:${generation.remotePort}/__aglit/runtime/drain-status`
+      `http://127.0.0.1:${generation.remotePort}/__aglit/runtime/drain-status`,
+      timeoutMs
     );
   }
 
@@ -2949,10 +3189,14 @@ export class RuntimeGenerationSupervisor {
    * Export active remote E2E sessions (with key material) from a generation for carry-over.
    * Used at promote time so the new gen can take over live remote-access sessions.
    */
-  private async exportRemoteSessionsFromGeneration(generation: RuntimeGeneration): Promise<any[]> {
+  private async exportRemoteSessionsFromGeneration(
+    generation: RuntimeGeneration,
+    timeoutMs = HEALTH_TIMEOUT_MS
+  ): Promise<any[]> {
     try {
       const data: any = await fetchJson(
-        `http://127.0.0.1:${generation.remotePort}/__aglit/runtime/export-active-remote-sessions`
+        `http://127.0.0.1:${generation.remotePort}/__aglit/runtime/export-active-remote-sessions`,
+        timeoutMs
       );
       return (data && data.sessions) || [];
     } catch (e) {
@@ -2969,7 +3213,8 @@ export class RuntimeGenerationSupervisor {
    */
   private async importRemoteSessionsToGeneration(
     generation: RuntimeGeneration,
-    sessions: any[]
+    sessions: any[],
+    timeoutMs = HEALTH_TIMEOUT_MS
   ): Promise<void> {
     if (!sessions || sessions.length === 0) return;
     const url = `http://127.0.0.1:${generation.remotePort}/__aglit/runtime/import-remote-sessions`;
@@ -2998,6 +3243,9 @@ export class RuntimeGenerationSupervisor {
             res.resume();
           }
         );
+        req.setTimeout(timeoutMs, () => {
+          req.destroy(new Error(`import-remote-sessions timed out after ${timeoutMs}ms`));
+        });
         req.on('error', reject);
         req.write(body);
         req.end();
@@ -3013,7 +3261,8 @@ export class RuntimeGenerationSupervisor {
    */
   private async pruneMigratedRemoteSessionsOnGeneration(
     generation: RuntimeGeneration,
-    sessionIds: string[]
+    sessionIds: string[],
+    timeoutMs = HEALTH_TIMEOUT_MS
   ): Promise<void> {
     if (!sessionIds || sessionIds.length === 0) return;
     const url = `http://127.0.0.1:${generation.remotePort}/__aglit/runtime/prune-migrated-remote-sessions`;
@@ -3037,6 +3286,9 @@ export class RuntimeGenerationSupervisor {
             res.resume();
           }
         );
+        req.setTimeout(timeoutMs, () => {
+          req.destroy(new Error(`prune-migrated-remote-sessions timed out after ${timeoutMs}ms`));
+        });
         req.on('error', reject);
         req.write(body);
         req.end();

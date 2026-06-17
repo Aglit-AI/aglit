@@ -2,6 +2,9 @@ export type ComputerMetricsSource = 'electron-app' | 'node-process';
 
 export interface ComputerMetricsSystemUsage {
   cpuPercent: number | null;
+  cpuCoreCount: number | null;
+  saturatedCpuCoreCount: number | null;
+  cpuCorePercents: number[] | null;
   memoryUsedBytes: number | null;
   memoryTotalBytes: number | null;
   memoryPercent: number | null;

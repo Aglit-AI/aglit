@@ -103,6 +103,8 @@ const RESOURCE_HEALTH_HINT_COOLDOWN_MS = 15_000;
 const HIGH_SYSTEM_CPU_PERCENT = Number(process.env.AGLIT_TOOL_HINT_SYSTEM_CPU_PERCENT ?? 85);
 const HIGH_AGLIT_CPU_PERCENT = Number(process.env.AGLIT_TOOL_HINT_AGLIT_CPU_PERCENT ?? 40);
 const HIGH_SYSTEM_MEMORY_PERCENT = Number(process.env.AGLIT_TOOL_HINT_MEMORY_PERCENT ?? 90);
+const HIGH_CPU_CORE_PERCENT = Number(process.env.AGLIT_TOOL_HINT_CPU_CORE_PERCENT ?? 90);
+const HIGH_CPU_CORE_RATIO = Number(process.env.AGLIT_TOOL_HINT_CPU_CORE_RATIO ?? 0.8);
 
 const tokenizeRecommendationText = (value: string): string[] =>
   (value.toLowerCase().replace(/_/g, ' ').match(RECOMMENDED_TOOL_TOKEN_REGEX) || []) as string[];
@@ -224,6 +226,7 @@ export class ToolsProviderService {
   private buildResourceHealthHint(context?: ToolExecutionContext): {
     text: string;
     metadata: Record<string, unknown>;
+    warning: Record<string, unknown>;
   } | null {
     if (!this.computerMetricsService) {
       return null;
@@ -241,10 +244,19 @@ export class ToolsProviderService {
       const systemCpu = metrics.system.cpuPercent;
       const aglitCpu = metrics.aglit.cpuPercent;
       const memoryPercent = metrics.system.memoryPercent;
+      const cpuCoreCount = metrics.system.cpuCoreCount;
+      const saturatedCpuCoreCount = Array.isArray(metrics.system.cpuCorePercents)
+        ? metrics.system.cpuCorePercents.filter(percent => percent >= HIGH_CPU_CORE_PERCENT).length
+        : metrics.system.saturatedCpuCoreCount;
       const highSystemCpu =
         typeof systemCpu === 'number' &&
         Number.isFinite(systemCpu) &&
         systemCpu >= HIGH_SYSTEM_CPU_PERCENT;
+      const highCpuCoreSaturation =
+        typeof cpuCoreCount === 'number' &&
+        cpuCoreCount > 0 &&
+        typeof saturatedCpuCoreCount === 'number' &&
+        saturatedCpuCoreCount / cpuCoreCount >= HIGH_CPU_CORE_RATIO;
       const highAglitCpu =
         typeof aglitCpu === 'number' &&
         Number.isFinite(aglitCpu) &&
@@ -254,7 +266,7 @@ export class ToolsProviderService {
         Number.isFinite(memoryPercent) &&
         memoryPercent >= HIGH_SYSTEM_MEMORY_PERCENT;
 
-      if (!highSystemCpu && !highAglitCpu && !highMemory) {
+      if (!highSystemCpu && !highCpuCoreSaturation && !highAglitCpu && !highMemory) {
         return null;
       }
 
@@ -262,6 +274,9 @@ export class ToolsProviderService {
 
       const parts = [
         typeof systemCpu === 'number' ? `system CPU ${systemCpu}%` : null,
+        highCpuCoreSaturation && typeof saturatedCpuCoreCount === 'number'
+          ? `${saturatedCpuCoreCount}/${cpuCoreCount} CPU cores >= ${HIGH_CPU_CORE_PERCENT}%`
+          : null,
         typeof aglitCpu === 'number' ? `Aglit CPU ${aglitCpu}%` : null,
         typeof memoryPercent === 'number' ? `memory ${memoryPercent}%` : null,
       ].filter(Boolean);
@@ -280,14 +295,36 @@ export class ToolsProviderService {
         metadata: {
           capturedAt: metrics.capturedAt,
           systemCpuPercent: systemCpu,
+          cpuCoreCount,
+          saturatedCpuCoreCount,
+          cpuCorePercents: metrics.system.cpuCorePercents,
           aglitCpuPercent: aglitCpu,
           memoryPercent,
           aglitProcessCount: metrics.aglit.processCount,
           thresholds: {
             systemCpuPercent: HIGH_SYSTEM_CPU_PERCENT,
+            cpuCorePercent: HIGH_CPU_CORE_PERCENT,
+            cpuCoreRatio: HIGH_CPU_CORE_RATIO,
             aglitCpuPercent: HIGH_AGLIT_CPU_PERCENT,
             memoryPercent: HIGH_SYSTEM_MEMORY_PERCENT,
           },
+        },
+        warning: {
+          type: 'resource_pressure',
+          severity: 'warning',
+          message: text,
+          reasons: {
+            highSystemCpu,
+            highCpuCoreSaturation,
+            highAglitCpu,
+            highMemory,
+          },
+          capturedAt: metrics.capturedAt,
+          systemCpuPercent: systemCpu,
+          cpuCoreCount,
+          saturatedCpuCoreCount,
+          aglitCpuPercent: aglitCpu,
+          memoryPercent,
         },
       };
     } catch (error) {
@@ -579,6 +616,7 @@ export class ToolsProviderService {
             ],
             _meta: {
               ...finalResult._meta,
+              x_aglit_ai_warning: resourceHint.warning,
               x_aglit_resource_hint: resourceHint.text,
               x_aglit_resource_health: resourceHint.metadata,
             },

@@ -5,6 +5,9 @@ restart_chrome=0
 stop_screen_sharing=0
 keep_simulator=0
 dry_run=0
+monitor_only=0
+watch_mode=0
+interval=10
 
 usage() {
   cat <<'EOF'
@@ -14,6 +17,9 @@ Keeps a macOS dev VM in the expected lean state: local dev Aglit plus Chrome,
 with packaged managed Aglit, stale simulator workers, and log probes stopped.
 
 Options:
+  --monitor              Print one non-mutating resource report and exit.
+  --watch                Print a non-mutating resource report every interval.
+  --interval SECONDS     Watch interval in seconds. Default: 10.
   --restart-chrome       Quit and reopen Chrome to clear runaway renderers.
   --stop-screen-sharing  Stop Remote Management / Screen Sharing if sudo permits.
   --keep-simulator       Leave booted iOS simulators running.
@@ -40,8 +46,35 @@ run_shell() {
   fi
 }
 
+positive_integer() {
+  case "$1" in
+    ''|*[!0-9]*)
+      return 1
+      ;;
+    *)
+      [ "$1" -gt 0 ]
+      ;;
+  esac
+}
+
 while [ "$#" -gt 0 ]; do
   case "$1" in
+    --monitor)
+      monitor_only=1
+      ;;
+    --watch)
+      monitor_only=1
+      watch_mode=1
+      ;;
+    --interval)
+      if [ "$#" -lt 2 ] || ! positive_integer "$2"; then
+        printf 'Expected a positive integer after --interval\n\n' >&2
+        usage >&2
+        exit 2
+      fi
+      interval="$2"
+      shift
+      ;;
     --restart-chrome)
       restart_chrome=1
       ;;
@@ -68,6 +101,38 @@ while [ "$#" -gt 0 ]; do
   esac
   shift
 done
+
+print_host_summary() {
+  local cpu_count load_1 load_5 load_15
+
+  printf '\n== Host pressure ==\n'
+  printf 'Timestamp: %s\n' "$(date '+%Y-%m-%d %H:%M:%S %Z')"
+
+  cpu_count="$(sysctl -n hw.ncpu 2>/dev/null || printf 'unknown')"
+  set -- $(uptime | sed -E 's/.*load averages?: //; s/,//g' 2>/dev/null || true)
+  load_1="${1:-unknown}"
+  load_5="${2:-unknown}"
+  load_15="${3:-unknown}"
+  printf 'CPU cores: %s\n' "$cpu_count"
+  printf 'Load average: %s %s %s\n' "$load_1" "$load_5" "$load_15"
+
+  if [ "$cpu_count" != "unknown" ] && [ "$load_1" != "unknown" ]; then
+    awk -v load="$load_1" -v cores="$cpu_count" 'BEGIN {
+      ratio = load / cores
+      if (ratio >= 2.0) {
+        printf "CPU pressure: HIGH (1m load %.2fx core count)\n", ratio
+      } else if (ratio >= 1.0) {
+        printf "CPU pressure: elevated (1m load %.2fx core count)\n", ratio
+      } else {
+        printf "CPU pressure: normal (1m load %.2fx core count)\n", ratio
+      }
+    }' 2>/dev/null || true
+  fi
+
+  if command -v memory_pressure >/dev/null 2>&1; then
+    memory_pressure -Q 2>/dev/null | sed -n '1,8p' || true
+  fi
+}
 
 print_memory_summary() {
   local label="$1"
@@ -99,18 +164,93 @@ print_memory_summary() {
       count[key]++
     }
     END {
-      for (key in sum) {
-        printf "%8.1f MB  %4d  %s\n", sum[key]/1024, count[key], key
+      order[1]="iOS Simulator runtime"
+      order[2]="Chrome"
+      order[3]="Aglit Electron dev"
+      order[4]="Packaged managed Aglit"
+      order[5]="Node/dev servers"
+      order[6]="Screen Sharing"
+      order[7]="Other"
+      for (i=1; i<=7; i++) {
+        key=order[i]
+        if (key in sum) {
+          printf "%8.1f MB  %4d  %s\n", sum[key]/1024, count[key], key
+        }
       }
-    }' | sort -nr || true
+    }' || true
 }
 
 print_top_processes() {
   printf '\n== Top relevant processes ==\n'
   ps axo pid=,pcpu=,rss=,comm= |
-    egrep 'CoreSimulator|Simulator|simctl|log stream|osascript|Applications/Aglit AI.app|Google Chrome|Electron|Screen Sharing|screensharingd|RemoteManagement' |
+    egrep 'CoreSimulator|Simulator|simctl|log stream|osascript|Applications/Aglit AI.app|Aglit AI \(Dev\)|Google Chrome|Electron|node|workerd|wrangler|esbuild|vite|Metro|Screen Sharing|screensharingd|RemoteManagement' |
     sort -k2 -nr |
     sed -n '1,40p' || true
+}
+
+print_process_presence() {
+  printf '\n== Watch targets ==\n'
+  ps axo pid=,pcpu=,rss=,comm= | awk '
+    function seen(key, label, pid, cpu, rss, command) {
+      count[key]++
+      total_cpu[key]+=cpu
+      total_rss[key]+=rss
+      if (sample[key] == "") {
+        sample[key]=sprintf("pid=%s cpu=%.1f rss=%.1fMB %s", pid, cpu, rss/1024, command)
+      }
+      labels[key]=label
+    }
+    {
+      pid=$1
+      cpu=$2
+      rss=$3
+      $1=$2=$3=""
+      command=$0
+      if (command ~ /CoreSimulator|Library\/Developer\/CoreSimulator|\/Simulator\.app|simctl/) {
+        seen("sim", "iOS Simulator", pid, cpu, rss, command)
+      }
+      if (command ~ /Google Chrome/) {
+        seen("chrome", "Chrome", pid, cpu, rss, command)
+      }
+      if (command ~ /packages\/desktop-app\/\.cache\/dev-electron-dist|Aglit AI \(Dev\)|Electron/) {
+        seen("electron", "Aglit Electron dev", pid, cpu, rss, command)
+      }
+      if (command ~ /\/Applications\/Aglit AI\.app/) {
+        seen("packaged", "Packaged Aglit", pid, cpu, rss, command)
+      }
+      if (command ~ /node|workerd|wrangler|esbuild|vite|Metro/) {
+        seen("node", "Node/dev servers", pid, cpu, rss, command)
+      }
+    }
+    END {
+      order[1]="sim"
+      order[2]="chrome"
+      order[3]="electron"
+      order[4]="packaged"
+      order[5]="node"
+      default_label["sim"]="iOS Simulator"
+      default_label["chrome"]="Chrome"
+      default_label["electron"]="Aglit Electron dev"
+      default_label["packaged"]="Packaged Aglit"
+      default_label["node"]="Node/dev servers"
+      for (i=1; i<=5; i++) {
+        key=order[i]
+        label=(labels[key] != "" ? labels[key] : default_label[key])
+        if (count[key] > 0) {
+          printf "present   %5.1f%% CPU  %8.1f MB  %4d  %s\n", total_cpu[key], total_rss[key]/1024, count[key], label
+          printf "          sample: %s\n", sample[key]
+        } else {
+          printf "absent                                      %s\n", label
+        }
+      }
+    }' || true
+}
+
+print_monitor_report() {
+  print_host_summary
+  print_memory_summary 'Process memory by group'
+  print_process_presence
+  print_top_processes
 }
 
 stop_packaged_managed_app() {
@@ -184,11 +324,13 @@ stop_screen_sharing_if_requested() {
 
 check_dev_health() {
   printf '\n== Dev endpoint health ==\n'
-  for port in 49217 49218; do
+  for port in 49117 49118 49217 49218 8081; do
     if curl -fsS --max-time 4 "http://localhost:${port}/health" >/dev/null 2>&1; then
       printf 'localhost:%s/health OK\n' "$port"
+    elif [ "$port" = "8081" ] && curl -fsS --max-time 4 "http://localhost:${port}/status" >/dev/null 2>&1; then
+      printf 'localhost:%s/status OK\n' "$port"
     else
-      printf 'localhost:%s/health not responding\n' "$port"
+      printf 'localhost:%s not responding\n' "$port"
     fi
   done
 }
@@ -202,6 +344,20 @@ Host: Codex + Tart VM. Avoid host Chrome/Screen Sharing unless actively needed.
 Use --restart-chrome for pegged Chrome renderers and --stop-screen-sharing when CUA/screenshots are sufficient.
 EOF
 }
+
+if [ "$monitor_only" -eq 1 ]; then
+  if [ "$watch_mode" -eq 1 ]; then
+    log "Starting non-mutating monitor; press Ctrl+C to stop. Interval: ${interval}s"
+    while true; do
+      print_monitor_report
+      sleep "$interval"
+    done
+  fi
+
+  print_monitor_report
+  print_recommendation
+  exit 0
+fi
 
 print_memory_summary 'Before cleanup'
 print_top_processes

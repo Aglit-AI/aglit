@@ -113,6 +113,60 @@ set_xfconf_property xsettings /Xft/DPI int 120
 set_xfconf_property xfce4-desktop /desktop-icons/icon-size int 64
 set_xfconf_property xfce4-desktop /desktop-icons/font-size int 12
 
+mkdir -p "$HOME/.local/bin" "$HOME/.config/systemd/user"
+cat > "$HOME/.local/bin/aglit-managed-audio-output-guard" <<'GUARD'
+#!/usr/bin/env bash
+set +e
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+if command -v pactl >/dev/null 2>&1; then
+  pactl set-sink-mute @DEFAULT_SINK@ 1 >/dev/null 2>&1 || true
+  pactl set-sink-volume @DEFAULT_SINK@ 0% >/dev/null 2>&1 || true
+  pactl set-source-mute @DEFAULT_SOURCE@ 1 >/dev/null 2>&1 || true
+  pactl set-source-volume @DEFAULT_SOURCE@ 0% >/dev/null 2>&1 || true
+  pactl list short sinks 2>/dev/null | awk '{print $1}' | while read -r sink_id; do
+    [ -n "$sink_id" ] || continue
+    pactl set-sink-mute "$sink_id" 1 >/dev/null 2>&1 || true
+    pactl set-sink-volume "$sink_id" 0% >/dev/null 2>&1 || true
+  done
+  pactl list short sources 2>/dev/null | awk '{print $1}' | while read -r source_id; do
+    [ -n "$source_id" ] || continue
+    pactl set-source-mute "$source_id" 1 >/dev/null 2>&1 || true
+    pactl set-source-volume "$source_id" 0% >/dev/null 2>&1 || true
+  done
+fi
+if command -v wpctl >/dev/null 2>&1; then
+  wpctl set-mute @DEFAULT_AUDIO_SINK@ 1 >/dev/null 2>&1 || true
+  wpctl set-volume @DEFAULT_AUDIO_SINK@ 0% >/dev/null 2>&1 || true
+  wpctl set-mute @DEFAULT_AUDIO_SOURCE@ 1 >/dev/null 2>&1 || true
+  wpctl set-volume @DEFAULT_AUDIO_SOURCE@ 0% >/dev/null 2>&1 || true
+fi
+GUARD
+chmod 755 "$HOME/.local/bin/aglit-managed-audio-output-guard"
+cat > "$HOME/.config/systemd/user/aglit-managed-audio-output-guard.service" <<'SERVICE'
+[Unit]
+Description=Aglit managed guest audio output guard
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/aglit-managed-audio-output-guard
+SERVICE
+cat > "$HOME/.config/systemd/user/aglit-managed-audio-output-guard.timer" <<'TIMER'
+[Unit]
+Description=Re-apply Aglit managed guest audio output guard
+
+[Timer]
+OnBootSec=10s
+OnUnitActiveSec=30s
+AccuracySec=5s
+Unit=aglit-managed-audio-output-guard.service
+
+[Install]
+WantedBy=timers.target
+TIMER
+systemctl --user daemon-reload >/dev/null 2>&1 || true
+systemctl --user enable --now aglit-managed-audio-output-guard.timer >/dev/null 2>&1 || true
+"$HOME/.local/bin/aglit-managed-audio-output-guard" >/dev/null 2>&1 || true
+
 # The managed Linux desktop runs its own Xvfb/Xfce session for remote control.
 # Disable heavyweight distro desktop/background services that otherwise compete
 # with the managed runtime inside the small demo VM.

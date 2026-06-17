@@ -11,6 +11,10 @@ import { PathManager } from '../../utils/path-manager';
 type CpuSnapshot = {
   idleMs: number;
   totalMs: number;
+  cores: Array<{
+    idleMs: number;
+    totalMs: number;
+  }>;
   capturedAtMs: number;
 };
 
@@ -72,15 +76,24 @@ const sampleSystemCpu = (): CpuSnapshot => {
   const cpus = os.cpus();
   let idleMs = 0;
   let totalMs = 0;
+  const cores: CpuSnapshot['cores'] = [];
 
   for (const cpu of cpus) {
-    idleMs += cpu.times.idle;
-    totalMs += cpu.times.user + cpu.times.nice + cpu.times.sys + cpu.times.irq + cpu.times.idle;
+    const coreIdleMs = cpu.times.idle;
+    const coreTotalMs =
+      cpu.times.user + cpu.times.nice + cpu.times.sys + cpu.times.irq + cpu.times.idle;
+    idleMs += coreIdleMs;
+    totalMs += coreTotalMs;
+    cores.push({
+      idleMs: coreIdleMs,
+      totalMs: coreTotalMs,
+    });
   }
 
   return {
     idleMs,
     totalMs,
+    cores,
     capturedAtMs: Date.now(),
   };
 };
@@ -101,6 +114,29 @@ const computeSystemCpuPercent = (
 
   const activeRatio = Math.max(0, Math.min(1, (totalDelta - idleDelta) / totalDelta));
   return roundToTenth(activeRatio * 100);
+};
+
+const computeSystemCpuCorePercents = (
+  previous: CpuSnapshot | null,
+  current: CpuSnapshot
+): number[] | null => {
+  if (!previous || previous.cores.length !== current.cores.length) {
+    return null;
+  }
+
+  const corePercents: number[] = [];
+  for (let index = 0; index < current.cores.length; index += 1) {
+    const previousCore = previous.cores[index];
+    const currentCore = current.cores[index];
+    const totalDelta = currentCore.totalMs - previousCore.totalMs;
+    const idleDelta = currentCore.idleMs - previousCore.idleMs;
+    if (totalDelta <= 0) {
+      return null;
+    }
+    const activeRatio = Math.max(0, Math.min(1, (totalDelta - idleDelta) / totalDelta));
+    corePercents.push(roundToTenth(activeRatio * 100));
+  }
+  return corePercents;
 };
 
 const computeProcessCpuPercent = (
@@ -216,6 +252,13 @@ export class ComputerMetricsService {
       this.previousSystemCpuSnapshot,
       systemCpuSnapshot
     );
+    const systemCpuCorePercents = computeSystemCpuCorePercents(
+      this.previousSystemCpuSnapshot,
+      systemCpuSnapshot
+    );
+    const saturatedCpuCoreCount = Array.isArray(systemCpuCorePercents)
+      ? systemCpuCorePercents.filter(percent => percent >= 90).length
+      : null;
     this.previousSystemCpuSnapshot = systemCpuSnapshot;
 
     const totalMemoryBytes = os.totalmem();
@@ -288,6 +331,9 @@ export class ComputerMetricsService {
       capturedAt: new Date(now).toISOString(),
       system: {
         cpuPercent: systemCpuPercent,
+        cpuCoreCount,
+        saturatedCpuCoreCount,
+        cpuCorePercents: systemCpuCorePercents,
         memoryUsedBytes: usedMemoryBytes,
         memoryTotalBytes: totalMemoryBytes,
         memoryPercent,

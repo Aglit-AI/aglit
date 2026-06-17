@@ -138,6 +138,116 @@ Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -ScriptBlock {
     Write-Warning "Unable to apply managed Windows readability defaults: $($_.Exception.Message)"
   }
   try {
+    $privacyPolicyKey = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+    New-Item -Path $privacyPolicyKey -Force | Out-Null
+    New-ItemProperty -Path $privacyPolicyKey -Name 'LetAppsAccessCamera' -PropertyType DWord -Value 2 -Force | Out-Null
+    New-ItemProperty -Path $privacyPolicyKey -Name 'LetAppsAccessMicrophone' -PropertyType DWord -Value 2 -Force | Out-Null
+
+    foreach ($capability in @('webcam', 'microphone')) {
+      $consentRoot = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\$capability"
+      $nonPackagedRoot = Join-Path $consentRoot 'NonPackaged'
+      New-Item -Path $consentRoot -Force | Out-Null
+      New-ItemProperty -Path $consentRoot -Name 'Value' -PropertyType String -Value 'Deny' -Force | Out-Null
+      New-Item -Path $nonPackagedRoot -Force | Out-Null
+      New-ItemProperty -Path $nonPackagedRoot -Name 'Value' -PropertyType String -Value 'Deny' -Force | Out-Null
+    }
+  } catch {
+    Write-Warning "Unable to apply managed Windows microphone/camera privacy policy: $($_.Exception.Message)"
+  }
+  try {
+    $guardDir = Join-Path $env:ProgramData 'Aglit AI'
+    New-Item -Path $guardDir -ItemType Directory -Force | Out-Null
+    $guardPath = Join-Path $guardDir 'managed-audio-output-guard.ps1'
+    @'
+param([switch]$Loop)
+
+$ErrorActionPreference = 'SilentlyContinue'
+
+$source = @"
+using System;
+using System.Runtime.InteropServices;
+
+namespace AglitManagedAudio {
+  [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
+  public class MMDeviceEnumerator {}
+
+  public enum EDataFlow { eRender = 0, eCapture = 1, eAll = 2 }
+  public enum ERole { eConsole = 0, eMultimedia = 1, eCommunications = 2 }
+
+  [Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  public interface IMMDeviceEnumerator {
+    int EnumAudioEndpoints(EDataFlow dataFlow, int dwStateMask, IntPtr ppDevices);
+    int GetDefaultAudioEndpoint(EDataFlow dataFlow, ERole role, out IMMDevice ppDevice);
+  }
+
+  [Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  public interface IMMDevice {
+    int Activate(ref Guid iid, int dwClsCtx, IntPtr pActivationParams, out IAudioEndpointVolume ppInterface);
+  }
+
+  [Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  public interface IAudioEndpointVolume {
+    int RegisterControlChangeNotify(IntPtr pNotify);
+    int UnregisterControlChangeNotify(IntPtr pNotify);
+    int GetChannelCount(out uint pnChannelCount);
+    int SetMasterVolumeLevel(float fLevelDB, Guid pguidEventContext);
+    int SetMasterVolumeLevelScalar(float fLevel, Guid pguidEventContext);
+    int GetMasterVolumeLevel(out float pfLevelDB);
+    int GetMasterVolumeLevelScalar(out float pfLevel);
+    int SetChannelVolumeLevel(uint nChannel, float fLevelDB, Guid pguidEventContext);
+    int SetChannelVolumeLevelScalar(uint nChannel, float fLevel, Guid pguidEventContext);
+    int GetChannelVolumeLevel(uint nChannel, out float pfLevelDB);
+    int GetChannelVolumeLevelScalar(uint nChannel, out float pfLevel);
+    int SetMute(bool bMute, Guid pguidEventContext);
+    int GetMute(out bool pbMute);
+  }
+
+  public static class OutputGuard {
+    public static void Apply() {
+      IMMDeviceEnumerator enumerator = (IMMDeviceEnumerator)(new MMDeviceEnumerator());
+      foreach (ERole role in new ERole[] { ERole.eConsole, ERole.eMultimedia, ERole.eCommunications }) {
+        try {
+          IMMDevice device;
+          if (enumerator.GetDefaultAudioEndpoint(EDataFlow.eRender, role, out device) != 0 || device == null) {
+            continue;
+          }
+          Guid iid = typeof(IAudioEndpointVolume).GUID;
+          IAudioEndpointVolume endpoint;
+          if (device.Activate(ref iid, 23, IntPtr.Zero, out endpoint) != 0 || endpoint == null) {
+            continue;
+          }
+          Guid context = Guid.Empty;
+          endpoint.SetMasterVolumeLevelScalar(0.0f, context);
+          endpoint.SetMute(true, context);
+        } catch {}
+      }
+    }
+  }
+}
+"@
+
+if (-not ('AglitManagedAudio.OutputGuard' -as [type])) {
+  Add-Type -TypeDefinition $source | Out-Null
+}
+
+do {
+  [AglitManagedAudio.OutputGuard]::Apply()
+  if ($Loop) {
+    Start-Sleep -Seconds 30
+  }
+} while ($Loop)
+'@ | Set-Content -LiteralPath $guardPath -Encoding UTF8
+
+    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}" -Loop' -f $guardPath)
+    $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
+    $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Highest
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
+    Register-ScheduledTask -TaskName 'AglitManagedAudioOutputGuard' -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $guardPath | Out-Null
+  } catch {
+    Write-Warning "Unable to install managed Windows audio output guard: $($_.Exception.Message)"
+  }
+  try {
     $partition = Get-Partition -DriveLetter C -ErrorAction Stop
     $supportedSize = Get-PartitionSupportedSize -DriveLetter C -ErrorAction Stop
     if ($supportedSize.SizeMax -gt $partition.Size) {

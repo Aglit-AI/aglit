@@ -92,7 +92,7 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
       headers: { host: '127.0.0.1:49118', ...headers },
     }) as any;
 
-  it('routes stale pinned session traffic to the promoted active generation', async () => {
+  it('keeps active pinned session traffic on the draining generation after promotion', async () => {
     const supervisor = makeSupervisor();
     supervisor.state = {
       activeGenerationId: 'old',
@@ -144,18 +144,70 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     expect(supervisor.state.generations.old.status).toBe('draining');
     await expect(
       supervisor.selectGeneration(request('/devices/demo/workspaces/root/chats/chat-old'))
-    ).resolves.toMatchObject({ id: 'next' });
+    ).resolves.toMatchObject({ id: 'old' });
     expect(
       await supervisor.selectGeneration(
         request('/remote-access/api/terminal-sessions/terminal-old?windowId=terminal-old')
       )
-    ).toMatchObject({ id: 'next' });
+    ).toMatchObject({ id: 'old' });
     expect(
       await supervisor.selectGeneration(request('/remote-access/api/sessions/stream-old'))
-    ).toMatchObject({ id: 'next' });
+    ).toMatchObject({ id: 'old' });
     expect(
       await supervisor.selectGeneration(request('/devices/demo/workspaces/root/chats/chat-new'))
     ).toMatchObject({ id: 'next' });
+  });
+
+  it('promotes a healthy candidate when previous generation handoff is unresponsive', async () => {
+    jest.useFakeTimers();
+    try {
+      const supervisor = makeSupervisor();
+      supervisor.state = {
+        activeGenerationId: 'old',
+        updatedAt: Date.now(),
+        sessionPins: {},
+        generations: {
+          old: {
+            id: 'old',
+            appPath: '/Applications/Aglit AI.app',
+            mainPort: 49217,
+            remotePort: 49218,
+            status: 'ready',
+            startedAt: Date.now() - 60_000,
+          },
+          next: {
+            id: 'next',
+            appPath: '/Applications/Aglit AI.app',
+            mainPort: 49237,
+            remotePort: 49238,
+            status: 'ready',
+            startedAt: Date.now(),
+            desktopCaptureReady: true,
+            lastHealth: {
+              ok: true,
+              mainOk: true,
+              remoteOk: true,
+              checkedAt: Date.now(),
+            },
+          },
+        },
+      };
+      supervisor.getDrainStatus = jest.fn().mockReturnValue(new Promise(() => {}));
+      supervisor.exportRemoteSessionsFromGeneration = jest.fn().mockResolvedValue([]);
+
+      const promote = supervisor.promoteGeneration('next');
+      await jest.advanceTimersByTimeAsync(3_100);
+      await promote;
+
+      expect(supervisor.state.activeGenerationId).toBe('next');
+      expect(supervisor.state.generations.old.status).toBe('draining');
+      expect(supervisor.state.sessionPins).toEqual({});
+      expect(
+        await supervisor.selectGeneration(request('/devices/demo/workspaces/root/chats/chat-new'))
+      ).toMatchObject({ id: 'next' });
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('refuses to promote a candidate before its public canary passes', async () => {
@@ -333,7 +385,7 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     expect(supervisor.state.sessionPins).toEqual({});
   });
 
-  it('ignores stale pins that target a non-active generation', async () => {
+  it('ignores stale pins when their draining generation is no longer routable', async () => {
     const supervisor = makeSupervisor();
     supervisor.state = {
       activeGenerationId: 'next',
@@ -371,8 +423,8 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     await expect(
       supervisor.selectGeneration(request('/devices/demo/workspaces/root/chats/chat-old'))
     ).resolves.toMatchObject({ id: 'next' });
-    expect(supervisor.state.generations.old.status).toBe('draining');
-    expect(supervisor.state.sessionPins['sessionId:chat-old']).toBe('old');
+    expect(supervisor.state.generations.old.status).toBe('failed');
+    expect(supervisor.state.sessionPins['sessionId:chat-old']).toBeUndefined();
   });
 
   it('keeps routing to the active generation during transient fresh remote health failure', async () => {
