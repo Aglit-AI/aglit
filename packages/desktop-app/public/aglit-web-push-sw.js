@@ -33,6 +33,16 @@ const fetchLatestNotification = async () => {
   return payload && typeof payload === 'object' ? payload.notification : null;
 };
 
+const parsePushNotification = event => {
+  try {
+    const payload = event.data?.json?.();
+    return payload && typeof payload === 'object' ? payload : null;
+  } catch (error) {
+    console.warn('[AglitWebPush] Failed to parse push payload', error);
+    return null;
+  }
+};
+
 const getWindowClients = () => self.clients.matchAll({ type: 'window', includeUncontrolled: true });
 
 const postToVisibleClients = async notification => {
@@ -54,11 +64,13 @@ self.addEventListener('push', event => {
   event.waitUntil(
     (async () => {
       let notification = null;
+      const pushedNotification = parsePushNotification(event);
       try {
         notification = await fetchLatestNotification();
       } catch (error) {
         console.warn('[AglitWebPush] Failed to fetch latest notification', error);
       }
+      notification = notification || pushedNotification;
 
       if (!notification) {
         notification = {

@@ -62,6 +62,7 @@ export function MobileUnauthenticatedHero({
     { accent: titleSecondAccent, rest: titleSecondRest },
     { accent: titleThirdAccent, rest: titleThirdRest },
   ].filter(segment => segment.accent.trim().length > 0 || segment.rest.trim().length > 0);
+  const hasTitle = titleSegments.length > 0;
 
   return (
     <View style={styles.heroCard}>
@@ -69,18 +70,20 @@ export function MobileUnauthenticatedHero({
       <View style={styles.heroCardAccent} />
       <View style={styles.heroContent}>
         {logoBadge}
-        <Text style={styles.heroTitle}>
-          {titleSegments.map((segment, index) => (
-            <Text key={`${segment.accent}-${segment.rest}-${index}`}>
-              {index > 0 ? ' ' : null}
-              {segment.accent.trim().length > 0 ? (
-                <Text style={styles.heroTitleAccent}>{segment.accent}</Text>
-              ) : null}
-              {segment.accent.trim().length > 0 && segment.rest.trim().length > 0 ? ' ' : null}
-              {segment.rest}
-            </Text>
-          ))}
-        </Text>
+        {hasTitle ? (
+          <Text style={styles.heroTitle}>
+            {titleSegments.map((segment, index) => (
+              <Text key={`${segment.accent}-${segment.rest}-${index}`}>
+                {index > 0 ? ' ' : null}
+                {segment.accent.trim().length > 0 ? (
+                  <Text style={styles.heroTitleAccent}>{segment.accent}</Text>
+                ) : null}
+                {segment.accent.trim().length > 0 && segment.rest.trim().length > 0 ? ' ' : null}
+                {segment.rest}
+              </Text>
+            ))}
+          </Text>
+        ) : null}
         <Text style={styles.heroSubtitle}>{subtitle}</Text>
         {requirementNote ? <Text style={styles.requirementNote}>{requirementNote}</Text> : null}
 

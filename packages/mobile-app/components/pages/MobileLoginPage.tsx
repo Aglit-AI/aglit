@@ -6,8 +6,7 @@ import { mobileAppStyles as styles } from '../../styles/mobileAppStyles';
 import { MobileEmailAuthDialog } from '../dialogs/MobileEmailAuthDialog';
 import { MobileUnauthenticatedHero } from '../home/MobileUnauthenticatedHero';
 
-const AGLIT_BLUE = '#2563eb';
-const AGLIT_BLUE_DARK = '#1d4ed8';
+const AGLIT_BLUE = '#38bdf8';
 
 const newChatLoginStyles = {
   ...styles,
@@ -57,8 +56,8 @@ const newChatLoginStyles = {
   logoBadgeHero: [
     styles.logoBadgeHero,
     {
-      borderColor: 'rgba(37, 99, 235, 0.22)',
-      backgroundColor: '#eff6ff',
+      borderColor: 'rgba(14, 165, 233, 0.18)',
+      backgroundColor: '#f0f9ff',
       paddingVertical: 7,
       paddingHorizontal: 14,
     },
@@ -72,7 +71,7 @@ const newChatLoginStyles = {
   logoBadgeTextHero: [
     styles.logoBadgeTextHero,
     {
-      color: AGLIT_BLUE_DARK,
+      color: '#111827',
       letterSpacing: 2.4,
     },
   ],
@@ -304,8 +303,8 @@ function NewChatLoginLogoBadge() {
         styles.logoBadge,
         styles.logoBadgeHero,
         {
-          borderColor: 'rgba(37, 99, 235, 0.22)',
-          backgroundColor: '#eff6ff',
+          borderColor: 'rgba(14, 165, 233, 0.18)',
+          backgroundColor: '#f0f9ff',
           paddingVertical: 7,
           paddingHorizontal: 14,
         },
@@ -321,7 +320,7 @@ function NewChatLoginLogoBadge() {
           styles.logoBadgeText,
           styles.logoBadgeTextHero,
           {
-            color: AGLIT_BLUE_DARK,
+            color: '#111827',
             letterSpacing: 2.4,
           },
         ]}
@@ -343,7 +342,7 @@ export function MobileLoginPage() {
     <>
       <MobileUnauthenticatedHero
         styles={newChatLoginStyles}
-        titleFirstAccent="Aglit AI"
+        titleFirstAccent=""
         titleFirstRest=""
         titleSecondAccent=""
         titleSecondRest=""
