@@ -43,7 +43,7 @@ export function MobileAuthenticatedWebViewPage({
   if (!source) {
     return (
       <View style={styles.mobileWebShellLoading}>
-        <ActivityIndicator color="#ffffff" />
+        <ActivityIndicator color="#0ea5e9" />
         <Text style={styles.mobileWebShellLoadingText}>{loadingLabel}</Text>
       </View>
     );

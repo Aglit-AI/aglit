@@ -2711,6 +2711,52 @@ export const NewChatPage = React.memo(function NewChatPage() {
       return;
     }
 
+    const waitForMobileRemoteRuntimeUpdate = (timeoutMs = 1800): Promise<void> => {
+      if (typeof window === 'undefined') {
+        return Promise.resolve();
+      }
+      return new Promise(resolve => {
+        let settled = false;
+        const finish = () => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          window.removeEventListener('aglitMobileBridgeRuntimeUpdated', finish);
+          window.clearTimeout(timeoutId);
+          resolve();
+        };
+        const timeoutId = window.setTimeout(finish, timeoutMs);
+        window.addEventListener('aglitMobileBridgeRuntimeUpdated', finish, { once: true });
+      });
+    };
+
+    const ensureRemoteScopedEncryptionReady = async (stage: string): Promise<void> => {
+      let encryptionStatus = await runtimeAPI.ensureRemoteSessionEncryptionReady({
+        source: `new-chat:${stage}`,
+      });
+      if (!encryptionStatus.ready && hasMobileRemoteAuthMaterial()) {
+        await waitForMobileRemoteRuntimeUpdate();
+        encryptionStatus = await runtimeAPI.ensureRemoteSessionEncryptionReady({
+          source: `new-chat:${stage}:retry`,
+        });
+      }
+      if (!encryptionStatus.ready) {
+        console.warn('[NewChatPage] remote encryption not ready', {
+          stage,
+          reason: encryptionStatus.reason ?? null,
+          e2eEnabled: encryptionStatus.e2eEnabled,
+          hasSessionToken: Boolean(getRemoteSessionToken()?.trim()),
+          hasSessionId: Boolean(getRemoteSessionId()?.trim()),
+        });
+        throw new Error(
+          encryptionStatus.reason === 'client_key_mismatch'
+            ? 'Remote chat encryption keys need to be re-verified.'
+            : 'Remote chat encryption is not ready.'
+        );
+      }
+    };
+
     const existingSessionToken = getRemoteSessionToken()?.trim() || '';
     const existingSessionId = getRemoteSessionId()?.trim() || '';
     if (
@@ -2718,6 +2764,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       existingSessionId.length > 0 &&
       hasMobileRemoteAuthMaterial()
     ) {
+      await ensureRemoteScopedEncryptionReady('reuse-mobile-bootstrap');
       console.log('[NewChatPage] ensureRemoteScopedSession:reuse-mobile-bootstrap', {
         hasSessionToken: true,
         hasSessionId: true,
@@ -2736,6 +2783,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       existingEncryptionKey &&
       isRemoteAccessAuthReady()
     ) {
+      await ensureRemoteScopedEncryptionReady('reuse');
       console.log('[NewChatPage] ensureRemoteScopedSession:reuse', {
         authReady: isRemoteAccessAuthReady(),
         hasSessionToken: existingSessionToken.length > 0,
@@ -2787,6 +2835,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     if (!result?.bootstrap?.sessionId || !result.bootstrap.sessionToken) {
       throw new Error('Failed to establish remote session.');
     }
+    await ensureRemoteScopedEncryptionReady('post-authenticate');
     const payload = result?.payload;
     const authenticatedEmail =
       typeof payload?.authenticatedEmail === 'string' ? payload.authenticatedEmail.trim() : '';

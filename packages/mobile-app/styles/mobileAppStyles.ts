@@ -9,36 +9,39 @@ const CHAT_LANDING_SUGGESTION_TALL_CARD_WIDTH = 224;
 const CHAT_LANDING_SUGGESTION_TALL_CARD_HEIGHT = 88;
 const CHAT_LANDING_SUGGESTION_CARD_GAP = 10;
 const DEVICE_SWIPE_ACTION_WIDTH = 86;
-const CHAT_OVERLAY_BACKGROUND = '#020617';
+const APP_SURFACE_BACKGROUND = '#f8fbff';
+const APP_SURFACE_TOP_BACKGROUND = '#ffffff';
+const TRANSPARENT_BACKGROUND = 'transparent';
+const CHAT_OVERLAY_BACKGROUND = APP_SURFACE_BACKGROUND;
 
 const ANDROID_STATUS_BAR_HEIGHT = Platform.OS === 'android' ? (RNStatusBar.currentHeight ?? 0) : 0;
 
 export const mobileAppStyles = StyleSheet.create({
   webViewOnlySafeArea: {
     flex: 1,
-    backgroundColor: '#020617',
+    backgroundColor: TRANSPARENT_BACKGROUND,
   },
   webViewOnly: {
     flex: 1,
-    backgroundColor: '#020617',
+    backgroundColor: TRANSPARENT_BACKGROUND,
   },
   mobileWebShell: {
     flex: 1,
-    backgroundColor: '#020617',
+    backgroundColor: TRANSPARENT_BACKGROUND,
   },
   mobileWebShellWebView: {
     flex: 1,
-    backgroundColor: '#020617',
+    backgroundColor: TRANSPARENT_BACKGROUND,
   },
   mobileWebShellLoading: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 12,
-    backgroundColor: '#020617',
+    backgroundColor: TRANSPARENT_BACKGROUND,
   },
   mobileWebShellLoadingText: {
-    color: '#ffffff',
+    color: '#171717',
     fontSize: 13,
     fontWeight: '600',
   },
@@ -47,16 +50,16 @@ export const mobileAppStyles = StyleSheet.create({
   },
   safeArea: {
     flex: 1,
-    backgroundColor: '#020617',
+    backgroundColor: APP_SURFACE_TOP_BACKGROUND,
   },
   safeAreaInset: {
     flex: 1,
-    backgroundColor: '#020617',
+    backgroundColor: TRANSPARENT_BACKGROUND,
     paddingTop: ANDROID_STATUS_BAR_HEIGHT,
   },
   gradientBackground: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: '#020617',
+    backgroundColor: APP_SURFACE_TOP_BACKGROUND,
   },
   personalizedBackgroundLayer: {
     ...StyleSheet.absoluteFillObject,
@@ -2253,7 +2256,7 @@ export const mobileAppStyles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(4,12,24,0.8)',
+    backgroundColor: APP_SURFACE_BACKGROUND,
     borderRadius: 20,
   },
   footerNote: {
@@ -3053,9 +3056,9 @@ export const mobileAppStyles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 12,
-    backgroundColor: '#020617',
+    backgroundColor: APP_SURFACE_BACKGROUND,
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(148,163,184,0.18)',
+    borderBottomColor: 'rgba(15,23,42,0.1)',
   },
   remoteOverlayBackButton: {
     minWidth: 36,
@@ -3069,7 +3072,7 @@ export const mobileAppStyles = StyleSheet.create({
   remoteOverlayTitle: {
     flex: 1,
     marginHorizontal: 12,
-    color: '#f8fafc',
+    color: '#171717',
     fontSize: 14,
     fontWeight: '700',
     textAlign: 'center',
@@ -3082,7 +3085,7 @@ export const mobileAppStyles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#020617',
+    backgroundColor: APP_SURFACE_BACKGROUND,
     position: 'absolute',
     top: 0,
     left: 0,
@@ -3093,7 +3096,7 @@ export const mobileAppStyles = StyleSheet.create({
   },
   loaderBackground: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: '#020617',
+    backgroundColor: APP_SURFACE_BACKGROUND,
   },
   loaderGrid: {
     ...StyleSheet.absoluteFillObject,

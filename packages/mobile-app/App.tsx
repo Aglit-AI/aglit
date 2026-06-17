@@ -974,8 +974,12 @@ function AppContent(): React.JSX.Element {
 
   return (
     <View style={styles.safeArea}>
-      <StatusBar style="light" backgroundColor="#020617" />
-      <LinearGradient colors={['#020617', '#0f172a', '#082f49']} style={styles.safeArea}>
+      <StatusBar style="dark" backgroundColor="#ffffff" />
+      <LinearGradient
+        colors={['#ffffff', '#f8fbff', '#eef6ff']}
+        locations={[0, 0.48, 1]}
+        style={styles.safeArea}
+      >
         <SafeAreaView style={[styles.safeAreaInset, styles.mobileWebShell]}>
           <MobileAuthenticatedWebViewPage
             styles={styles}

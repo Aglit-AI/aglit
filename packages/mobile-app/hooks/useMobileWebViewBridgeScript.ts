@@ -833,13 +833,37 @@ export function buildMobileWebViewBridgeScript(params: any): string {
     // iOS WKWebView sometimes fails to reflow vh/vw on rotation inside a WebView.
     // Use a JS-driven viewport unit and apply it to the main chat container.
     try {
-      var setVhVar = function () {
+          var getMobileSurfaceBackground = function () {
+            return ${JSON.stringify(isRemoteControlSurface)}
+              ? '#020617'
+              : 'linear-gradient(180deg, #ffffff 0%, #f8fbff 48%, #eef6ff 100%)';
+          };
+          var isTextEntryActive = function () {
+            try {
+              var active = document.activeElement;
+              if (!active || !active.matches) {
+                return false;
+              }
+              return active.matches('input, textarea, [contenteditable="true"]');
+            } catch (activeError) {
+              return false;
+            }
+          };
+          var setVhVar = function () {
         try {
           var visualViewport = window.visualViewport || null;
+          var keyboardLikelyOpen =
+            visualViewport &&
+            window.innerHeight > 0 &&
+            visualViewport.height > 0 &&
+            window.innerHeight - visualViewport.height > 120 &&
+            isTextEntryActive();
           var w =
             visualViewport && visualViewport.width > 0 ? visualViewport.width : window.innerWidth;
           var h =
-            visualViewport && visualViewport.height > 0 ? visualViewport.height : window.innerHeight;
+            keyboardLikelyOpen || !visualViewport || visualViewport.height <= 0
+              ? window.innerHeight
+              : visualViewport.height;
           var vh = h * 0.01;
           var vw = w * 0.01;
           document.documentElement && document.documentElement.style.setProperty('--aglit-vh', vh + 'px');
@@ -862,21 +886,22 @@ export function buildMobileWebViewBridgeScript(params: any): string {
           }
           var style = document.createElement('style');
           style.id = 'aglit-mobile-viewport-style';
+          var mobileSurfaceBackground = getMobileSurfaceBackground();
           // Pin the embedded page to the WebView viewport so rotation cannot leave
           // transparent gaps or stale portrait-sized containers behind.
           style.textContent =
             ':root{--safe-area-inset-top:0px;--safe-area-inset-right:0px;--safe-area-inset-bottom:0px;--safe-area-inset-left:0px;' +
-            'background:#020617!important;' +
+            'background:' + mobileSurfaceBackground + '!important;' +
             '}' +
             'html,body{width:100%!important;height:calc(var(--aglit-vh, 1vh) * 100)!important;min-height:calc(var(--aglit-vh, 1vh) * 100)!important;max-width:100%!important;margin:0!important;padding:0!important;' +
-            'background:#020617!important;' +
+            'background:' + mobileSurfaceBackground + '!important;' +
             (${JSON.stringify(isRemoteControlSurface)}
               ? ''
               : 'overflow-x:hidden!important;') +
             '}' +
             'body{min-width:calc(var(--aglit-vw, 1vw) * 100)!important;}' +
             '.remote-chat-page,.safe-area-container,#root{width:100%!important;height:calc(var(--aglit-vh, 1vh) * 100)!important;min-height:calc(var(--aglit-vh, 1vh) * 100)!important;max-width:100%!important;padding:0!important;margin:0!important;' +
-            'background:#020617!important;' +
+            'background:' + mobileSurfaceBackground + '!important;' +
             (${JSON.stringify(isRemoteControlSurface)}
               ? ''
               : 'overflow-x:hidden!important;') +
@@ -1061,7 +1086,10 @@ export function buildMobileWebViewBridgeScript(params: any): string {
           reason === 'missing_session' ||
           reason === 'invalid_session' ||
           reason === 'expired' ||
-          reason === 'revoked';
+          reason === 'revoked' ||
+          reason === 'no_encryption_key' ||
+          reason === 'e2e_decrypt_failed' ||
+          reason === 'client_key_mismatch';
         if (canRepairInWebView && !window.__aglitMobileWebViewRemoteAuthRepairInFlight) {
           var signingKeys = window.__AGLIT_RESTORED_SIGNING_KEYS__;
           var encryptionKeys = window.__AGLIT_RESTORED_ENCRYPTION_KEYS__;
