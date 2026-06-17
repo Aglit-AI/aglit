@@ -136,6 +136,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   const {
     event,
     interactionBlocked = false,
+    suppressInteractionBlockedNotice = false,
     variant = 'full',
     fitPreviewToContent = false,
     showControls = true,
@@ -157,6 +158,8 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     onOpenTerminal,
     onToggleFullscreen,
     isFullscreenOverride,
+    showDesktopActionControls = true,
+    showAppPickerControl = true,
     workspaceId,
     deviceId,
     attachmentSessionId,
@@ -179,6 +182,8 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   const isPreview = variant === 'preview';
   const [framesVisible, setFramesVisible] = useState(false);
   const [appControlPickerOpen, setAppControlPickerOpen] = useState(false);
+  const [speakerAudioEnabled, setSpeakerAudioEnabled] = useState(false);
+  const [viewerMicrophoneEnabled, setViewerMicrophoneEnabled] = useState(false);
   const sideHeight = compact ? PREVIEW_HEIGHT_SIDE_COMPACT : PREVIEW_HEIGHT_SIDE;
   const basePreviewHeight = sideHeight;
   const previewHeight = borderless ? PREVIEW_HEIGHT_BORDERLESS : basePreviewHeight;
@@ -373,6 +378,25 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   });
   const webRtcViewerOwnerTokenRef = useRef(Symbol('WebRTC live stream viewer'));
   const [webRtcViewerClaimed, setWebRtcViewerClaimed] = useState(false);
+  const handleToggleSpeakerAudio = useCallback(() => {
+    setSpeakerAudioEnabled(value => {
+      const nextValue = !value;
+      const video = webRtcVideoRef.current;
+      if (nextValue && video) {
+        video.muted = false;
+        video.defaultMuted = false;
+        video.volume = 1;
+        void video.play().catch(error => {
+          console.warn('[WebRTCLiveStreamWindow] Remote audio playback was blocked:', {
+            sessionId,
+            streamId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        });
+      }
+      return nextValue;
+    });
+  }, [sessionId, streamId, webRtcVideoRef]);
   useEffect(() => {
     if (!shouldAttachDedicatedWebRtc || !webRtcStateKey) {
       setWebRtcViewerClaimed(false);
@@ -430,6 +454,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     handleWheel,
     interactiveContainerRef,
     keyPanelRows,
+    localCursorOverlay,
     modifierPanelRows,
     pendingModifier,
     panOffset,
@@ -510,6 +535,8 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     deviceId,
     desktopDisplayId,
     fallbackToFrames,
+    speakerAudioEnabled,
+    viewerMicrophoneEnabled,
     restartNonce,
     remoteRuntimeAuthReady,
     sessionId,
@@ -825,6 +852,8 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       onOpenComputer={onOpenComputer}
       onOpenTerminal={onOpenTerminal}
       onToggleFullscreen={onToggleFullscreen}
+      onToggleMicrophone={() => setViewerMicrophoneEnabled(value => !value)}
+      onToggleSpeaker={handleToggleSpeakerAudio}
       onToggleFramesVisible={
         canToggleFramesVisible ? () => setFramesVisible(value => !value) : undefined
       }
@@ -838,6 +867,10 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       setTypeInput={setTypeInput}
       showTypePanel={showTypePanel}
       isFullscreenLike={Boolean(isFullscreenOverride)}
+      showDesktopActionControls={showDesktopActionControls}
+      showAppPickerControl={showAppPickerControl}
+      microphoneEnabled={viewerMicrophoneEnabled}
+      speakerEnabled={speakerAudioEnabled}
       typeInput={typeInput}
       typeInputRef={typeInputRef}
     />
@@ -890,6 +923,8 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         isPreview={isPreview}
         isInteractive={isRtcInteractive && !appControlPickerOpen}
         interactionBlocked={interactionBlocked || appControlPickerOpen}
+        suppressInteractionBlockedNotice={suppressInteractionBlockedNotice}
+        localCursorOverlay={localCursorOverlay}
         streamType={streamType}
         interactiveContainerRef={interactiveContainerRef}
         onClick={isRtcInteractive && !appControlPickerOpen ? handleClick : undefined}
@@ -918,6 +953,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         attachmentSessionId={attachmentSessionId}
         webRtcConnected={webRtcConnected}
         webRtcRemoteStream={webRtcRemoteStream}
+        speakerAudioEnabled={speakerAudioEnabled}
         webRtcBootstrapping={webRtcBootstrapping}
         webRtcUnavailableMessage={webRtcUnavailableMessage}
         webRtcVideoRef={webRtcVideoRef}

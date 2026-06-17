@@ -1667,6 +1667,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         pendingUserMessageService,
         agentLearningService,
         terminalProfileService,
+        taskService,
       }
     );
 
@@ -2146,6 +2147,14 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         typeof req.body?.displayId === 'number' && Number.isFinite(req.body.displayId)
           ? req.body.displayId
           : null;
+      const captureSpeakerAudio =
+        typeof req.body?.captureSpeakerAudio === 'boolean'
+          ? req.body.captureSpeakerAudio
+          : undefined;
+      const sendViewerMicrophoneAudio =
+        typeof req.body?.sendViewerMicrophoneAudio === 'boolean'
+          ? req.body.sendViewerMicrophoneAudio
+          : undefined;
       const target = {
         ...(streamType ? { streamType } : {}),
         ...(appId ? { appId } : {}),
@@ -2153,6 +2162,8 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         ...(windowId ? { windowId } : {}),
         ...(windowTitle ? { windowTitle } : {}),
         ...(displayId != null ? { displayId } : {}),
+        ...(captureSpeakerAudio !== undefined ? { captureSpeakerAudio } : {}),
+        ...(sendViewerMicrophoneAudio !== undefined ? { sendViewerMicrophoneAudio } : {}),
       };
       const hostContext = remoteDesktopHostService.resolveConnectContext({
         agentId: toTrimmedString(req.body?.agentId),
@@ -2201,6 +2212,8 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           ...(windowId ? { windowId } : {}),
           ...(windowTitle ? { windowTitle } : {}),
           ...(displayId != null ? { displayId } : {}),
+          ...(captureSpeakerAudio !== undefined ? { captureSpeakerAudio } : {}),
+          ...(sendViewerMicrophoneAudio !== undefined ? { sendViewerMicrophoneAudio } : {}),
         },
         timestamp: new Date().toISOString(),
       });
@@ -2216,6 +2229,8 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         ...(windowId ? { windowId } : {}),
         ...(windowTitle ? { windowTitle } : {}),
         ...(displayId != null ? { displayId } : {}),
+        ...(captureSpeakerAudio !== undefined ? { captureSpeakerAudio } : {}),
+        ...(sendViewerMicrophoneAudio !== undefined ? { sendViewerMicrophoneAudio } : {}),
       });
       return res.json({
         success: true,
@@ -2259,6 +2274,14 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         typeof req.body?.displayId === 'number' && Number.isFinite(req.body.displayId)
           ? req.body.displayId
           : null;
+      const captureSpeakerAudio =
+        typeof req.body?.captureSpeakerAudio === 'boolean'
+          ? req.body.captureSpeakerAudio
+          : undefined;
+      const sendViewerMicrophoneAudio =
+        typeof req.body?.sendViewerMicrophoneAudio === 'boolean'
+          ? req.body.sendViewerMicrophoneAudio
+          : undefined;
       const target = {
         ...(streamType ? { streamType } : {}),
         ...(appId ? { appId } : {}),
@@ -2266,6 +2289,8 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         ...(windowId ? { windowId } : {}),
         ...(windowTitle ? { windowTitle } : {}),
         ...(displayId != null ? { displayId } : {}),
+        ...(captureSpeakerAudio !== undefined ? { captureSpeakerAudio } : {}),
+        ...(sendViewerMicrophoneAudio !== undefined ? { sendViewerMicrophoneAudio } : {}),
       };
       const hostContext = remoteDesktopHostService.resolveConnectContext({
         agentId: toTrimmedString(req.body?.agentId),
@@ -2313,6 +2338,8 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           ...(windowId ? { windowId } : {}),
           ...(windowTitle ? { windowTitle } : {}),
           ...(displayId != null ? { displayId } : {}),
+          ...(captureSpeakerAudio !== undefined ? { captureSpeakerAudio } : {}),
+          ...(sendViewerMicrophoneAudio !== undefined ? { sendViewerMicrophoneAudio } : {}),
         },
         timestamp: new Date().toISOString(),
       });
@@ -2328,6 +2355,8 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         ...(windowId ? { windowId } : {}),
         ...(windowTitle ? { windowTitle } : {}),
         ...(displayId != null ? { displayId } : {}),
+        ...(captureSpeakerAudio !== undefined ? { captureSpeakerAudio } : {}),
+        ...(sendViewerMicrophoneAudio !== undefined ? { sendViewerMicrophoneAudio } : {}),
       });
 
       hostReadyPromise.then(hostReady => {

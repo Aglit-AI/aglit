@@ -568,6 +568,7 @@
       "extendInfo": {
         "LSUIElement": true,
         "NSCameraUsageDescription": "Aglit AI needs camera access to capture desktop video streams.",
+        "NSAudioCaptureUsageDescription": "Aglit AI needs system audio access to share remote desktop speaker output.",
         "NSMicrophoneUsageDescription": "Aglit AI needs microphone access to capture audio when recording the screen.",
         "NSPhotoLibraryUsageDescription": "Aglit AI needs photo library access to show your photo suggestions and run photo workflows.",
         "NSAppleEventsUsageDescription": "Aglit AI needs to control other apps for desktop automation workflows.",

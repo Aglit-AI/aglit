@@ -32,6 +32,8 @@ export interface RemoteDesktopWebRtcSessionTarget {
   windowId?: string;
   windowTitle?: string;
   displayId?: number | null;
+  captureSpeakerAudio?: boolean;
+  sendViewerMicrophoneAudio?: boolean;
 }
 
 export interface RemoteDesktopWebRtcSignalEvent {

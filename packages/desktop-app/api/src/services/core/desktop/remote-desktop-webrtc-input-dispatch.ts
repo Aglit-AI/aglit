@@ -527,6 +527,110 @@ const mapBrowserKey = (rawKey: string): string => {
   return /^f\d{1,2}$/i.test(rawKey) ? rawKey.toUpperCase() : rawKey;
 };
 
+const writeDroppedFileToTransferDirectory = async (
+  message: Extract<WebRtcInputMessage, { type: 'fileDrop' }>
+): Promise<string> => {
+  const transfersDir = path.join(os.homedir(), 'Desktop', 'Aglit-Transfers');
+  await fs.promises.mkdir(transfersDir, { recursive: true });
+
+  const safeName = (message.name || 'dropped-file').replace(/[\\/:*?"<>|]/g, '_');
+  const destPath = path.join(transfersDir, safeName);
+
+  if (message.dataBase64) {
+    const buffer = Buffer.from(message.dataBase64, 'base64');
+    await fs.promises.writeFile(destPath, buffer);
+  }
+
+  return destPath;
+};
+
+const buildBrowserFileDropScript = (
+  message: Extract<WebRtcInputMessage, { type: 'fileDrop' }>
+): string => {
+  const payload = {
+    name: message.name || 'dropped-file',
+    mimeType: message.mimeType || 'application/octet-stream',
+    dataBase64: message.dataBase64 || '',
+    x: typeof message.x === 'number' ? Math.round(message.x) : null,
+    y: typeof message.y === 'number' ? Math.round(message.y) : null,
+  };
+
+  return `
+const payload = ${JSON.stringify(payload)};
+const decodeBase64 = value => {
+  const binary = atob(value || '');
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return bytes;
+};
+const file = new File([decodeBase64(payload.dataBase64)], payload.name, {
+  type: payload.mimeType || 'application/octet-stream',
+});
+const dataTransfer = new DataTransfer();
+dataTransfer.items.add(file);
+const x = Number.isFinite(payload.x) ? payload.x : Math.floor(window.innerWidth / 2);
+const y = Number.isFinite(payload.y) ? payload.y : Math.floor(window.innerHeight / 2);
+const pointTarget = document.elementFromPoint(x, y) || document.body || document.documentElement;
+const fileInput =
+  pointTarget?.matches?.('input[type="file"]')
+    ? pointTarget
+    : pointTarget?.closest?.('label,[data-testid],[role="button"],form,body')
+        ?.querySelector?.('input[type="file"]:not([disabled])') ||
+      document.querySelector('input[type="file"]:not([disabled])');
+if (fileInput) {
+  fileInput.files = dataTransfer.files;
+  fileInput.dispatchEvent(new Event('input', { bubbles: true }));
+  fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+  return { ok: true, mode: 'file-input', fileName: file.name };
+}
+for (const type of ['dragenter', 'dragover', 'drop']) {
+  const event = new DragEvent(type, {
+    bubbles: true,
+    cancelable: true,
+    clientX: x,
+    clientY: y,
+    dataTransfer,
+  });
+  pointTarget.dispatchEvent(event);
+}
+return { ok: true, mode: 'drop-event', fileName: file.name };
+`;
+};
+
+const tryDispatchBrowserFileDrop = async (
+  sessionId: string,
+  message: Extract<WebRtcInputMessage, { type: 'fileDrop' }>
+): Promise<boolean> => {
+  if (!message.dataBase64) {
+    return false;
+  }
+  const browserService = getBrowserService();
+  const targetWindowId =
+    typeof message.target.windowId === 'string' && message.target.windowId.trim().length > 0
+      ? message.target.windowId.trim()
+      : sessionId;
+  const result = await browserService.executeJavaScript(
+    targetWindowId,
+    buildBrowserFileDropScript(message),
+    {
+      ...(typeof message.target.tabId === 'number' ? { tabId: message.target.tabId } : {}),
+      timeoutMs: 15_000,
+    }
+  );
+  if (!result.success) {
+    console.warn('[remote-desktop-webrtc-input] browser fileDrop injection failed', {
+      sessionId,
+      windowId: targetWindowId,
+      tabId: message.target.tabId,
+      error: result.error,
+    });
+    return false;
+  }
+  return true;
+};
+
 export const dispatchWebRtcInput = async (
   agentId: string | null | undefined,
   sessionId: string,
@@ -659,6 +763,21 @@ export const dispatchWebRtcInput = async (
         specialKeys: [mapBrowserKey(message.key)],
         ...(typeof message.target.tabId === 'number' ? { tabId: message.target.tabId } : {}),
       } as any);
+      persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
+        directDesktop: false,
+      });
+    }
+    if (message.type === 'fileDrop') {
+      await writeDroppedFileToTransferDirectory(message);
+      if (!(await tryDispatchBrowserFileDrop(sessionId, message))) {
+        console.warn(
+          '[remote-desktop-webrtc-input] browser fileDrop fell back to transfer directory only',
+          {
+            sessionId,
+            fileName: message.name,
+          }
+        );
+      }
       persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
         directDesktop: false,
       });
@@ -875,16 +994,7 @@ export const dispatchWebRtcInput = async (
 
   if (message.type === 'fileDrop') {
     try {
-      const transfersDir = path.join(os.homedir(), 'Desktop', 'Aglit-Transfers');
-      await fs.promises.mkdir(transfersDir, { recursive: true });
-
-      const safeName = (message.name || 'dropped-file').replace(/[\\/:*?"<>|]/g, '_');
-      const destPath = path.join(transfersDir, safeName);
-
-      if (message.dataBase64) {
-        const buffer = Buffer.from(message.dataBase64, 'base64');
-        await fs.promises.writeFile(destPath, buffer);
-      }
+      const destPath = await writeDroppedFileToTransferDirectory(message);
 
       if (typeof message.x === 'number' && typeof message.y === 'number') {
         const point = await toScreenPoint(

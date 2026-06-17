@@ -46,7 +46,7 @@ type UseWebRtcLiveStreamInteractionsOptions = {
   workspaceId?: string | null;
 };
 
-type LocalCursorOverlayState = {
+export type LocalCursorOverlayState = {
   visible: boolean;
   x: number;
   y: number;
@@ -188,7 +188,7 @@ export const useWebRtcLiveStreamInteractions = ({
   const [pointerMode, setPointerMode] = useState<'touch' | 'trackpad'>('touch');
   const [pendingModifier, setPendingModifier] = useState<string | null>(null);
   const [frameImageNaturalSize, setFrameImageNaturalSize] = useState({ width: 0, height: 0 });
-  const [, setLocalCursorOverlay] = useState<LocalCursorOverlayState>({
+  const [localCursorOverlay, setLocalCursorOverlay] = useState<LocalCursorOverlayState>({
     visible: false,
     x: 0,
     y: 0,
@@ -3816,6 +3816,7 @@ export const useWebRtcLiveStreamInteractions = ({
     interactiveContainerRef,
     isInteractive: mode === 'interact' && !isPreview,
     keyPanelRows,
+    localCursorOverlay,
     modifierPanelRows,
     pendingModifier,
     pointerMode,

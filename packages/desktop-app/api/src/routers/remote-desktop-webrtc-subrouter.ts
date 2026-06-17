@@ -134,8 +134,23 @@ const getRequestedTarget = (body: unknown): RemoteDesktopWebRtcSessionTarget | u
     typeof payload.displayId === 'number' && Number.isFinite(payload.displayId)
       ? payload.displayId
       : null;
+  const captureSpeakerAudio =
+    typeof payload.captureSpeakerAudio === 'boolean' ? payload.captureSpeakerAudio : undefined;
+  const sendViewerMicrophoneAudio =
+    typeof payload.sendViewerMicrophoneAudio === 'boolean'
+      ? payload.sendViewerMicrophoneAudio
+      : undefined;
 
-  if (!streamType && !appId && !appName && !windowId && !windowTitle && displayId == null) {
+  if (
+    !streamType &&
+    !appId &&
+    !appName &&
+    !windowId &&
+    !windowTitle &&
+    displayId == null &&
+    captureSpeakerAudio === undefined &&
+    sendViewerMicrophoneAudio === undefined
+  ) {
     return undefined;
   }
 
@@ -146,6 +161,8 @@ const getRequestedTarget = (body: unknown): RemoteDesktopWebRtcSessionTarget | u
     ...(windowId ? { windowId } : {}),
     ...(windowTitle ? { windowTitle } : {}),
     ...(displayId != null ? { displayId } : {}),
+    ...(captureSpeakerAudio !== undefined ? { captureSpeakerAudio } : {}),
+    ...(sendViewerMicrophoneAudio !== undefined ? { sendViewerMicrophoneAudio } : {}),
   };
 };
 
@@ -523,6 +540,12 @@ export function addRemoteDesktopWebRtcRoutes(
             ...(requestedTarget?.windowId ? { windowId: requestedTarget.windowId } : {}),
             ...(requestedTarget?.windowTitle ? { windowTitle: requestedTarget.windowTitle } : {}),
             ...(requestedTarget?.displayId != null ? { displayId: requestedTarget.displayId } : {}),
+            ...(requestedTarget?.captureSpeakerAudio !== undefined
+              ? { captureSpeakerAudio: requestedTarget.captureSpeakerAudio }
+              : {}),
+            ...(requestedTarget?.sendViewerMicrophoneAudio !== undefined
+              ? { sendViewerMicrophoneAudio: requestedTarget.sendViewerMicrophoneAudio }
+              : {}),
           },
           timestamp: new Date().toISOString(),
         });
@@ -538,6 +561,12 @@ export function addRemoteDesktopWebRtcRoutes(
           ...(requestedTarget?.windowId ? { windowId: requestedTarget.windowId } : {}),
           ...(requestedTarget?.windowTitle ? { windowTitle: requestedTarget.windowTitle } : {}),
           ...(requestedTarget?.displayId != null ? { displayId: requestedTarget.displayId } : {}),
+          ...(requestedTarget?.captureSpeakerAudio !== undefined
+            ? { captureSpeakerAudio: requestedTarget.captureSpeakerAudio }
+            : {}),
+          ...(requestedTarget?.sendViewerMicrophoneAudio !== undefined
+            ? { sendViewerMicrophoneAudio: requestedTarget.sendViewerMicrophoneAudio }
+            : {}),
         });
 
         hostReadyPromise.then(hostReady => {
@@ -653,6 +682,12 @@ export function addRemoteDesktopWebRtcRoutes(
             ...(requestedTarget?.windowId ? { windowId: requestedTarget.windowId } : {}),
             ...(requestedTarget?.windowTitle ? { windowTitle: requestedTarget.windowTitle } : {}),
             ...(requestedTarget?.displayId != null ? { displayId: requestedTarget.displayId } : {}),
+            ...(requestedTarget?.captureSpeakerAudio !== undefined
+              ? { captureSpeakerAudio: requestedTarget.captureSpeakerAudio }
+              : {}),
+            ...(requestedTarget?.sendViewerMicrophoneAudio !== undefined
+              ? { sendViewerMicrophoneAudio: requestedTarget.sendViewerMicrophoneAudio }
+              : {}),
           },
           timestamp: new Date().toISOString(),
         });
@@ -668,6 +703,12 @@ export function addRemoteDesktopWebRtcRoutes(
           ...(requestedTarget?.windowId ? { windowId: requestedTarget.windowId } : {}),
           ...(requestedTarget?.windowTitle ? { windowTitle: requestedTarget.windowTitle } : {}),
           ...(requestedTarget?.displayId != null ? { displayId: requestedTarget.displayId } : {}),
+          ...(requestedTarget?.captureSpeakerAudio !== undefined
+            ? { captureSpeakerAudio: requestedTarget.captureSpeakerAudio }
+            : {}),
+          ...(requestedTarget?.sendViewerMicrophoneAudio !== undefined
+            ? { sendViewerMicrophoneAudio: requestedTarget.sendViewerMicrophoneAudio }
+            : {}),
         });
         hostReadyPromise.then(hostReady => {
           if (!hostReady) {

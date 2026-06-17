@@ -648,7 +648,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
   const isDesktopSplitLayout = isSplitLayoutEnabled && isSplitWideViewport;
   const shouldUseDesktopSplitLayout = isDesktopSplitLayout && !isSplitStreamPaneCollapsed;
-  const enablePublicDesktopAutostart = enableInlineRemoteStreamLayout;
+  const shouldKeepPrimaryStreamClosedByDefault =
+    isMobileEmbeddedPublicChat && !isMobileLandscapeSplitViewport;
+  const enablePublicDesktopAutostart =
+    enableInlineRemoteStreamLayout && !shouldKeepPrimaryStreamClosedByDefault;
   const useUniversalWindowedSizing = windowed || isPublicLayout;
   const hidePrewarmGreeting = Boolean(summonedViaWakeWord || summonMessage);
   const resolvedVoiceInputMode = voiceInputModeOverride ?? (windowed ? 'voice' : 'dictation');

@@ -323,6 +323,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   event,
   workspaceId,
   interactionBlocked = false,
+  suppressInteractionBlockedNotice = false,
   browserProfileId,
   hideUserActionsFromAgent: _hideUserActionsFromAgent,
   variant = 'full',
@@ -1886,10 +1887,10 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
             : undefined
         }
       >
-        {interactionBlocked ? (
+        {interactionBlocked && !suppressInteractionBlockedNotice ? (
           <div className="pointer-events-none absolute inset-x-4 top-4 z-20 flex justify-center">
             <div className="rounded-full border border-amber-400/40 bg-slate-950/88 px-3 py-1 text-[11px] font-medium text-amber-200 shadow-lg backdrop-blur">
-              Approve or reject the pending tool to control the live stream.
+              Remote control is paused until the pending approval is resolved.
             </div>
           </div>
         ) : null}

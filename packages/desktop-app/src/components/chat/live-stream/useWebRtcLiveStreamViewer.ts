@@ -218,6 +218,8 @@ export const useWebRtcLiveStreamViewer = ({
   deviceId,
   desktopDisplayId,
   fallbackToFrames,
+  speakerAudioEnabled = false,
+  viewerMicrophoneEnabled = false,
   restartNonce,
   remoteRuntimeAuthReady,
   sessionId,
@@ -262,6 +264,7 @@ export const useWebRtcLiveStreamViewer = ({
   const webRtcStartTimerRef = useRef<number | null>(null);
   const viewerTargetKeyRef = useRef<string | null>(null);
   const viewerStartAttemptKeyRef = useRef<string | null>(null);
+  const viewerMicrophoneStreamRef = useRef<MediaStream | null>(null);
   const viewerAuthPrimedSessionRef = useRef<string | null>(null);
   const webRtcResolvedAgentIdRef = useRef<string | null>(null);
   const webRtcResolvedChatSessionIdRef = useRef<string | null>(null);
@@ -391,6 +394,16 @@ export const useWebRtcLiveStreamViewer = ({
         webRtcInputVolatileChannelRef.current?.close();
       } catch {
         // ignore
+      }
+      if (viewerMicrophoneStreamRef.current) {
+        for (const track of viewerMicrophoneStreamRef.current.getTracks()) {
+          try {
+            track.stop();
+          } catch {
+            // ignore
+          }
+        }
+        viewerMicrophoneStreamRef.current = null;
       }
       webRtcInputReliableChannelRef.current = null;
       webRtcInputVolatileChannelRef.current = null;
@@ -610,6 +623,8 @@ export const useWebRtcLiveStreamViewer = ({
         windowId: windowId ?? null,
         windowName: windowName ?? null,
         desktopDisplayId: desktopDisplayId ?? null,
+        speakerAudioEnabled,
+        viewerMicrophoneEnabled,
       });
       recordViewerDebugStep('before-create-session', {
         createPath,
@@ -628,6 +643,8 @@ export const useWebRtcLiveStreamViewer = ({
                 : {}),
               ...(typeof windowId === 'string' && windowId.trim().length > 0 ? { windowId } : {}),
               ...(desktopDisplayId != null ? { displayId: desktopDisplayId } : {}),
+              captureSpeakerAudio: speakerAudioEnabled,
+              sendViewerMicrophoneAudio: viewerMicrophoneEnabled,
               ...(targetAgentId ? { agentId: targetAgentId } : {}),
             },
             query: scopedQuery,
@@ -689,6 +706,8 @@ export const useWebRtcLiveStreamViewer = ({
               : {}),
             ...(typeof windowId === 'string' && windowId.trim().length > 0 ? { windowId } : {}),
             ...(desktopDisplayId != null ? { displayId: desktopDisplayId } : {}),
+            captureSpeakerAudio: speakerAudioEnabled,
+            sendViewerMicrophoneAudio: viewerMicrophoneEnabled,
           },
           sessionId: resolvedWebRtcChatSessionId,
         };
@@ -973,6 +992,33 @@ export const useWebRtcLiveStreamViewer = ({
 
       const videoTransceiver = peer.addTransceiver('video', { direction: 'recvonly' });
       preferMobileRenderableVideoCodecs(videoTransceiver);
+      peer.addTransceiver('audio', { direction: 'recvonly' });
+      if (viewerMicrophoneEnabled) {
+        try {
+          const microphoneStream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true,
+            },
+            video: false,
+          });
+          viewerMicrophoneStreamRef.current = microphoneStream;
+          for (const track of microphoneStream.getAudioTracks()) {
+            peer.addTrack(track, microphoneStream);
+          }
+          recordViewerDebugStep('viewer-microphone-track-added', {
+            webrtcSessionId,
+            audioTrackCount: microphoneStream.getAudioTracks().length,
+          });
+        } catch (error) {
+          console.warn('[WebRTCLiveStreamWindow] Failed to capture viewer microphone:', error);
+          recordViewerDebugStep('viewer-microphone-capture-failed', {
+            webrtcSessionId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
 
       peer.onicegatheringstatechange = () => {
         if (!isCurrentWebRtcInstance(instanceToken, peer)) {
@@ -1149,12 +1195,16 @@ export const useWebRtcLiveStreamViewer = ({
           trackKind: event.track?.kind ?? null,
           streamCount: Array.isArray(event.streams) ? event.streams.length : 0,
           streamTrackCount: stream.getTracks?.().length ?? 0,
+          audioTrackCount: stream.getAudioTracks?.().length ?? 0,
+          videoTrackCount: stream.getVideoTracks?.().length ?? 0,
         });
         recordViewerDebugStep('remote-track', {
           webrtcSessionId,
           trackKind: event.track?.kind ?? null,
           streamCount: Array.isArray(event.streams) ? event.streams.length : 0,
           streamTrackCount: stream.getTracks?.().length ?? 0,
+          audioTrackCount: stream.getAudioTracks?.().length ?? 0,
+          videoTrackCount: stream.getVideoTracks?.().length ?? 0,
         });
         webRtcSoftRetryCountRef.current = 0;
         enableWebRtcForStream(webRtcStateKey);
@@ -1669,6 +1719,8 @@ export const useWebRtcLiveStreamViewer = ({
     deviceId,
     desktopDisplayId,
     fallbackToFrames,
+    speakerAudioEnabled,
+    viewerMicrophoneEnabled,
     isCurrentWebRtcInstance,
     isTerminalWebRtcHostError,
     restartNonce,
@@ -1843,6 +1895,8 @@ export const useWebRtcLiveStreamViewer = ({
       browserTabId,
       deviceId,
       desktopDisplayId,
+      speakerAudioEnabled,
+      viewerMicrophoneEnabled,
       sessionId,
       shouldUseDedicatedWebRtc,
       streamId,
@@ -1871,6 +1925,8 @@ export const useWebRtcLiveStreamViewer = ({
     browserTabId,
     deviceId,
     desktopDisplayId,
+    speakerAudioEnabled,
+    viewerMicrophoneEnabled,
     sessionId,
     shouldUseDedicatedWebRtc,
     stopWebRtcViewer,
@@ -1907,6 +1963,8 @@ export const useWebRtcLiveStreamViewer = ({
       browserTabId,
       deviceId,
       desktopDisplayId,
+      speakerAudioEnabled,
+      viewerMicrophoneEnabled,
       sessionId,
       shouldUseDedicatedWebRtc,
       streamId,
@@ -1925,6 +1983,8 @@ export const useWebRtcLiveStreamViewer = ({
       sessionId,
       streamId,
       allowFrameFallback,
+      speakerAudioEnabled,
+      viewerMicrophoneEnabled,
     });
     if (webRtcStartTimerRef.current != null) {
       window.clearTimeout(webRtcStartTimerRef.current);
@@ -1947,6 +2007,8 @@ export const useWebRtcLiveStreamViewer = ({
     browserTabId,
     deviceId,
     desktopDisplayId,
+    speakerAudioEnabled,
+    viewerMicrophoneEnabled,
     setWebRtcBootstrapping,
     setWebRtcUnavailableMessage,
     restartNonce,

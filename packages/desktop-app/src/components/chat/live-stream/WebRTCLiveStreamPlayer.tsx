@@ -29,6 +29,7 @@ import { LiveStreamWindowFooter } from './LiveStreamWindowFooter';
 import type { LiveStreamWindowVariant } from './live-stream-props';
 import { shouldUseTinyLandscapeVisualStreamLayout } from './tinyLandscapeVisualStreamLayout';
 import type { VisualStreamType } from './useVisualStreamInteraction';
+import type { LocalCursorOverlayState } from './useWebRtcLiveStreamInteractions';
 import { getLatestVisualFramePath } from './webRtcLiveStreamPlayerFrames';
 import { resolveWebRtcLiveStreamRenderState } from './webRtcLiveStreamRenderState';
 
@@ -49,7 +50,9 @@ type WebRTCLiveStreamPlayerProps = {
   previewBodyHeight: number;
   isPreview: boolean;
   isInteractive: boolean;
+  localCursorOverlay?: LocalCursorOverlayState;
   interactionBlocked?: boolean;
+  suppressInteractionBlockedNotice?: boolean;
   streamType: VisualStreamType;
   interactiveContainerRef: RefObject<HTMLDivElement | null>;
   onClick?: (event: MouseEvent<HTMLDivElement>) => void;
@@ -78,6 +81,7 @@ type WebRTCLiveStreamPlayerProps = {
   attachmentSessionId?: string;
   webRtcConnected: boolean;
   webRtcRemoteStream: MediaStream | null;
+  speakerAudioEnabled?: boolean;
   webRtcBootstrapping: boolean;
   webRtcUnavailableMessage?: string | null;
   webRtcVideoRef: RefObject<HTMLVideoElement | null>;
@@ -208,7 +212,9 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   previewBodyHeight,
   isPreview,
   isInteractive,
+  localCursorOverlay,
   interactionBlocked = false,
+  suppressInteractionBlockedNotice = false,
   streamType,
   interactiveContainerRef,
   onClick,
@@ -232,6 +238,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   onDropFiles,
   webRtcConnected,
   webRtcRemoteStream,
+  speakerAudioEnabled = false,
   webRtcBootstrapping,
   webRtcUnavailableMessage,
   webRtcVideoRef,
@@ -538,13 +545,20 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       captureStableVideoFrame(video);
     }
     if (typeof video.play === 'function' && video.paused) {
-      void video.play().catch(() => {
-        // Ignore autoplay races; the next user gesture will recover.
+      video.muted = !speakerAudioEnabled;
+      video.defaultMuted = !speakerAudioEnabled;
+      video.volume = speakerAudioEnabled ? 1 : 0;
+      void video.play().catch(error => {
+        console.warn('[WebRTCLiveStreamWindow] Failed to resume WebRTC media element:', {
+          speakerAudioEnabled,
+          error: error instanceof Error ? error.message : String(error),
+        });
       });
     }
   }, [
     captureStableVideoFrame,
     onLoadedMetadata,
+    speakerAudioEnabled,
     stream.sessionId,
     webRtcVideoElement,
     webRtcVideoRef,
@@ -670,13 +684,27 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     if (webRtcRemoteStream) {
       if (video.srcObject !== webRtcRemoteStream) {
         video.srcObject = webRtcRemoteStream;
+        const audioTracks = webRtcRemoteStream.getAudioTracks();
         console.log('[WebRTCLiveStreamWindow] Attached remote stream to video element', {
           trackCount: webRtcRemoteStream.getTracks().length,
+          audioTrackCount: audioTracks.length,
+          audioTracks: audioTracks.map(track => ({
+            enabled: track.enabled,
+            muted: track.muted,
+            readyState: track.readyState,
+            settings: typeof track.getSettings === 'function' ? track.getSettings() : null,
+          })),
           active: webRtcRemoteStream.active,
         });
       }
-      void video.play().catch(() => {
-        // Ignore autoplay races; the next user gesture will recover.
+      video.muted = !speakerAudioEnabled;
+      video.defaultMuted = !speakerAudioEnabled;
+      video.volume = speakerAudioEnabled ? 1 : 0;
+      void video.play().catch(error => {
+        console.warn('[WebRTCLiveStreamWindow] Failed to play WebRTC media element:', {
+          speakerAudioEnabled,
+          error: error instanceof Error ? error.message : String(error),
+        });
       });
       return;
     }
@@ -684,26 +712,34 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     if (video.srcObject) {
       video.srcObject = null;
     }
-  }, [webRtcRemoteStream, webRtcVideoElement, webRtcVideoRef]);
+  }, [speakerAudioEnabled, webRtcRemoteStream, webRtcVideoElement, webRtcVideoRef]);
 
   const setPrimaryVideoRef = useCallback(
     (node: HTMLVideoElement | null) => {
       (webRtcVideoRef as unknown as { current: HTMLVideoElement | null }).current = node;
       setWebRtcVideoElement(node);
       if (node) {
-        node.muted = true;
+        node.muted = !speakerAudioEnabled;
+        node.defaultMuted = !speakerAudioEnabled;
+        node.volume = speakerAudioEnabled ? 1 : 0;
         node.playsInline = true;
         node.setAttribute('playsinline', 'true');
         node.setAttribute('webkit-playsinline', 'true');
       }
       if (node && webRtcRemoteStream && node.srcObject !== webRtcRemoteStream) {
         node.srcObject = webRtcRemoteStream;
-        void node.play().catch(() => {
-          // Ignore autoplay races; the next user gesture will recover.
+        node.muted = !speakerAudioEnabled;
+        node.defaultMuted = !speakerAudioEnabled;
+        node.volume = speakerAudioEnabled ? 1 : 0;
+        void node.play().catch(error => {
+          console.warn('[WebRTCLiveStreamWindow] Failed to play WebRTC media element:', {
+            speakerAudioEnabled,
+            error: error instanceof Error ? error.message : String(error),
+          });
         });
       }
     },
-    [webRtcRemoteStream, webRtcVideoRef]
+    [speakerAudioEnabled, webRtcRemoteStream, webRtcVideoRef]
   );
 
   const shouldUseImageFallback =
@@ -1253,14 +1289,46 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             </div>
           </div>
         ) : null}
-        {interactionBlocked ? (
+        {interactionBlocked && !suppressInteractionBlockedNotice ? (
           <div
             className={`pointer-events-none absolute inset-x-4 z-20 flex justify-center ${
               otherDesktopControllerCount > 0 ? 'top-12' : 'top-4'
             }`}
           >
             <div className="rounded-full border border-amber-400/40 bg-slate-950/88 px-3 py-1 text-[11px] font-medium text-amber-200 shadow-lg backdrop-blur">
-              Approve or reject the pending tool to control the live stream.
+              Remote control is paused until the pending approval is resolved.
+            </div>
+          </div>
+        ) : null}
+        {isInteractive && localCursorOverlay?.visible ? (
+          <div
+            className="pointer-events-none absolute left-0 top-0 z-[70]"
+            style={{
+              transform: `translate3d(${localCursorOverlay.x}px, ${localCursorOverlay.y}px, 0)`,
+              willChange: 'transform',
+            }}
+            aria-hidden="true"
+          >
+            <div
+              className={`relative h-5 w-5 ${
+                localCursorOverlay.pressed ? 'scale-90' : 'scale-100'
+              } transition-transform duration-75`}
+            >
+              <svg
+                viewBox="0 0 24 24"
+                className="absolute -left-0.5 -top-0.5 h-5 w-5 drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]"
+              >
+                <path
+                  d="M4 2.5 18.5 13 12 14.25 15.5 21 12.75 22.4 9.25 15.8 4 20.2z"
+                  fill="white"
+                  stroke="black"
+                  strokeWidth="1.4"
+                  strokeLinejoin="round"
+                />
+              </svg>
+              {localCursorOverlay.pressed ? (
+                <span className="absolute left-1 top-1 h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/70 bg-white/10" />
+              ) : null}
             </div>
           </div>
         ) : null}
@@ -1332,7 +1400,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                     : null),
                   ...(shouldRevealVideoSurface ? null : { opacity: 0 }),
                 }}
-                muted
+                muted={!speakerAudioEnabled}
                 playsInline
                 autoPlay
                 onLoadedMetadata={handleVideoMeasurement}

@@ -1,19 +1,24 @@
 import { useTypedTranslation } from '@/i18n';
 
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   AppWindow,
+  ChevronDown,
   Clipboard,
   History,
   Keyboard,
   Maximize,
   MessageCircle,
+  Mic,
+  MicOff,
   Minimize,
   Monitor,
   Mouse,
   Search,
   Terminal,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 
 import { detectMobileEmbed } from '../../../utils/mobileEmbed';
@@ -35,6 +40,8 @@ type WebRtcLiveStreamHeaderControlsProps = {
   onOpenTerminal?: () => void;
   onToggleFullscreen?: () => void;
   onToggleFramesVisible?: () => void;
+  onToggleMicrophone?: () => void;
+  onToggleSpeaker?: () => void;
   pendingModifier: string | null;
   pendingModifierLabel: string | null;
   panelPlacement?: 'header' | 'dock-left';
@@ -45,6 +52,10 @@ type WebRtcLiveStreamHeaderControlsProps = {
   setTypeInput: React.Dispatch<React.SetStateAction<string>>;
   showTypePanel: boolean;
   isFullscreenLike?: boolean;
+  showDesktopActionControls?: boolean;
+  showAppPickerControl?: boolean;
+  microphoneEnabled?: boolean;
+  speakerEnabled?: boolean;
   typeInput: string;
   typeInputRef: React.MutableRefObject<HTMLInputElement | null>;
 };
@@ -65,6 +76,8 @@ export function WebRtcLiveStreamHeaderControls({
   onOpenTerminal,
   onToggleFullscreen,
   onToggleFramesVisible,
+  onToggleMicrophone,
+  onToggleSpeaker,
   pendingModifier,
   pendingModifierLabel,
   panelPlacement = 'header',
@@ -75,6 +88,10 @@ export function WebRtcLiveStreamHeaderControls({
   setTypeInput,
   showTypePanel,
   isFullscreenLike = false,
+  showDesktopActionControls = true,
+  showAppPickerControl = true,
+  microphoneEnabled = false,
+  speakerEnabled = false,
   typeInput,
   typeInputRef,
 }: WebRtcLiveStreamHeaderControlsProps) {
@@ -129,10 +146,20 @@ export function WebRtcLiveStreamHeaderControls({
   const canUseAppPicker = Boolean(onOpenAppPicker);
 
   useEffect(() => {
+    if (!showDesktopActionControls && showTypePanel) {
+      setShowTypePanel(false);
+    }
+  }, [setShowTypePanel, showDesktopActionControls, showTypePanel]);
+
+  useEffect(() => {
     if (!isTouchLayout && pointerMode !== 'touch') {
       setPointerMode('touch');
     }
   }, [isTouchLayout, pointerMode, setPointerMode]);
+
+  if (!showDesktopActionControls && !onToggleFullscreen) {
+    return undefined;
+  }
 
   if (
     !isInteractive &&
@@ -141,7 +168,9 @@ export function WebRtcLiveStreamHeaderControls({
     !onOpenChat &&
     !onOpenComputer &&
     !onOpenTerminal &&
-    !onToggleFullscreen
+    !onToggleFullscreen &&
+    !onToggleMicrophone &&
+    !onToggleSpeaker
   ) {
     return undefined;
   }
@@ -173,6 +202,7 @@ export function WebRtcLiveStreamHeaderControls({
   const interactiveActionButtonClass = (isActive = false) =>
     `${actionButtonClass(isActive)} disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:scale-100 disabled:hover:bg-black/60`;
   const lastPointerActivationRef = useRef(0);
+  const [actionPage, setActionPage] = useState(0);
   const rootDockClass =
     panelPlacement === 'dock-left'
       ? 'relative flex w-full min-w-0 justify-center'
@@ -221,6 +251,219 @@ export function WebRtcLiveStreamHeaderControls({
     </span>
   );
 
+  const actionItems: React.ReactNode[] = [];
+  const pushAction = (key: string, node: React.ReactNode) => {
+    actionItems.push(<div key={key}>{node}</div>);
+  };
+
+  if (showDesktopActionControls && isTouchLayout) {
+    pushAction(
+      'pointer-mode',
+      <button
+        type="button"
+        disabled={!isInteractive}
+        {...buildActionButtonHandlers(() =>
+          setPointerMode(value => (value === 'touch' ? 'trackpad' : 'touch'))
+        )}
+        className={interactiveActionButtonClass(pointerMode !== 'touch')}
+        title={pointerMode === 'touch' ? 'Switch to right click' : 'Switch to left click'}
+        aria-label={pointerMode === 'touch' ? 'Switch to right click' : 'Switch to left click'}
+      >
+        {pointerMode === 'touch'
+          ? renderActionContent('Left', <Mouse className="h-4 w-4" aria-hidden="true" />)
+          : renderActionContent('Right', <Mouse className="h-4 w-4" aria-hidden="true" />)}
+      </button>
+    );
+  }
+  if (showDesktopActionControls && !isPreview) {
+    pushAction(
+      'keyboard',
+      <button
+        type="button"
+        disabled={!isInteractive}
+        {...buildActionButtonHandlers(() => {
+          setShowTypePanel(value => !value);
+        })}
+        className={interactiveActionButtonClass(showTypePanel)}
+        title={t('liveStream.visualWindow.typeAndKeysTitle')}
+        aria-label={t('liveStream.visualWindow.typeAndKeysTitle')}
+      >
+        {renderActionContent('Keyboard', <Keyboard className="h-4 w-4" aria-hidden="true" />)}
+      </button>
+    );
+  }
+  if (onToggleFullscreen) {
+    pushAction(
+      'fullscreen',
+      <button
+        type="button"
+        {...buildActionButtonHandlers(onToggleFullscreen)}
+        className={actionButtonClass(isFullscreenLike)}
+        title={isFullscreenLike ? 'Exit full screen' : 'Enter full screen'}
+        aria-label={isFullscreenLike ? 'Exit full screen' : 'Enter full screen'}
+      >
+        {renderActionContent(
+          isFullscreenLike ? 'Collapse' : 'Expand',
+          isFullscreenLike ? (
+            <Minimize className="h-4 w-4" aria-hidden="true" />
+          ) : (
+            <Maximize className="h-4 w-4" aria-hidden="true" />
+          )
+        )}
+      </button>
+    );
+  }
+  if (showDesktopActionControls && !isPreview) {
+    pushAction(
+      'search',
+      <button
+        type="button"
+        disabled={!isInteractive}
+        {...buildActionButtonHandlers(handleSearchShortcut)}
+        className={interactiveActionButtonClass()}
+        title="Open search"
+        aria-label="Open apps or search"
+      >
+        {renderActionContent('Search', <Search className="h-4 w-4" aria-hidden="true" />)}
+      </button>
+    );
+  }
+  if (showDesktopActionControls && onToggleSpeaker) {
+    pushAction(
+      'speaker',
+      <button
+        type="button"
+        {...buildActionButtonHandlers(onToggleSpeaker)}
+        className={actionButtonClass(speakerEnabled)}
+        title={speakerEnabled ? 'Mute remote audio' : 'Play remote audio'}
+        aria-pressed={speakerEnabled}
+        aria-label={speakerEnabled ? 'Mute remote audio' : 'Play remote audio'}
+      >
+        {renderActionContent(
+          'Speaker',
+          speakerEnabled ? (
+            <Volume2 className="h-4 w-4" aria-hidden="true" />
+          ) : (
+            <VolumeX className="h-4 w-4" aria-hidden="true" />
+          )
+        )}
+      </button>
+    );
+  }
+  if (showDesktopActionControls && onToggleMicrophone) {
+    pushAction(
+      'microphone',
+      <button
+        type="button"
+        {...buildActionButtonHandlers(onToggleMicrophone)}
+        className={actionButtonClass(microphoneEnabled)}
+        title={microphoneEnabled ? 'Stop sharing microphone' : 'Share microphone'}
+        aria-pressed={microphoneEnabled}
+        aria-label={microphoneEnabled ? 'Stop sharing microphone' : 'Share microphone'}
+      >
+        {renderActionContent(
+          'Microphone',
+          microphoneEnabled ? (
+            <Mic className="h-4 w-4" aria-hidden="true" />
+          ) : (
+            <MicOff className="h-4 w-4" aria-hidden="true" />
+          )
+        )}
+      </button>
+    );
+  }
+  if (showDesktopActionControls && onOpenComputer) {
+    pushAction(
+      'computer',
+      <button
+        type="button"
+        {...buildActionButtonHandlers(onOpenComputer)}
+        className={actionButtonClass()}
+        title="Open computer"
+        aria-label="Open computer"
+      >
+        {renderActionContent('Desktop', <Monitor className="h-4 w-4" aria-hidden="true" />)}
+      </button>
+    );
+  }
+  if (showDesktopActionControls && onOpenTerminal) {
+    pushAction(
+      'terminal',
+      <button
+        type="button"
+        {...buildActionButtonHandlers(onOpenTerminal)}
+        className={actionButtonClass()}
+        title="Open terminal"
+        aria-label="Open terminal"
+      >
+        {renderActionContent('Terminal', <Terminal className="h-4 w-4" aria-hidden="true" />)}
+      </button>
+    );
+  }
+  if (showDesktopActionControls && showAppPickerControl && !isPreview) {
+    pushAction(
+      'app-picker',
+      <button
+        type="button"
+        disabled={!canUseAppPicker}
+        {...buildActionButtonHandlers(() => {
+          setShowTypePanel(false);
+          onOpenAppPicker?.();
+        })}
+        className={interactiveActionButtonClass()}
+        title="Select app to control"
+        aria-label="Select app to control"
+      >
+        {renderActionContent('App', <AppWindow className="h-4 w-4" aria-hidden="true" />)}
+      </button>
+    );
+  }
+  if (showDesktopActionControls && onToggleFramesVisible) {
+    pushAction(
+      'audit',
+      <button
+        type="button"
+        {...buildActionButtonHandlers(onToggleFramesVisible)}
+        className={actionButtonClass(framesVisible)}
+        title={
+          framesVisible
+            ? t('liveStream.windowHeader.hideFrames')
+            : t('liveStream.windowHeader.showFrames')
+        }
+        aria-pressed={framesVisible}
+        aria-label={
+          framesVisible
+            ? t('liveStream.windowHeader.hideFrames')
+            : t('liveStream.windowHeader.showFrames')
+        }
+      >
+        {renderActionContent('Audit', <History className="h-4 w-4" aria-hidden="true" />)}
+      </button>
+    );
+  }
+  if (showDesktopActionControls && onOpenChat) {
+    pushAction(
+      'chat',
+      <button
+        type="button"
+        {...buildActionButtonHandlers(onOpenChat)}
+        className={actionButtonClass()}
+        title="Open chat"
+        aria-label="Open chat"
+      >
+        {renderActionContent('Chat', <MessageCircle className="h-4 w-4" aria-hidden="true" />)}
+      </button>
+    );
+  }
+
+  const visibleActionCount = 4;
+  const pageCount = Math.max(1, Math.ceil(actionItems.length / visibleActionCount));
+  const safeActionPage = Math.min(actionPage, pageCount - 1);
+  const visibleActions = actionItems.slice(
+    safeActionPage * visibleActionCount,
+    safeActionPage * visibleActionCount + visibleActionCount
+  );
+
   return (
     <div className={rootDockClass}>
       <div
@@ -228,134 +471,20 @@ export function WebRtcLiveStreamHeaderControls({
           'flex w-full max-h-[min(20rem,calc(100vh-7rem))] min-w-0 flex-col items-center gap-2 overflow-y-auto py-0.5 scrollbar-none'
         }
       >
-        {isTouchLayout ? (
+        {visibleActions}
+        {pageCount > 1 ? (
           <button
             type="button"
-            disabled={!isInteractive}
-            {...buildActionButtonHandlers(() =>
-              setPointerMode(value => (value === 'touch' ? 'trackpad' : 'touch'))
-            )}
-            className={interactiveActionButtonClass(pointerMode !== 'touch')}
-            title={pointerMode === 'touch' ? 'Switch to right click' : 'Switch to left click'}
-            aria-label={pointerMode === 'touch' ? 'Switch to right click' : 'Switch to left click'}
-          >
-            {pointerMode === 'touch'
-              ? renderActionContent('Left', <Mouse className="h-4 w-4" aria-hidden="true" />)
-              : renderActionContent('Right', <Mouse className="h-4 w-4" aria-hidden="true" />)}
-          </button>
-        ) : null}
-        {onToggleFullscreen ? (
-          <button
-            type="button"
-            {...buildActionButtonHandlers(onToggleFullscreen)}
-            className={actionButtonClass(isFullscreenLike)}
-            title={isFullscreenLike ? 'Exit full screen' : 'Enter full screen'}
-            aria-label={isFullscreenLike ? 'Exit full screen' : 'Enter full screen'}
-          >
-            {renderActionContent(
-              isFullscreenLike ? 'Collapse' : 'Expand',
-              isFullscreenLike ? (
-                <Minimize className="h-4 w-4" aria-hidden="true" />
-              ) : (
-                <Maximize className="h-4 w-4" aria-hidden="true" />
-              )
-            )}
-          </button>
-        ) : null}
-        {onOpenComputer ? (
-          <button
-            type="button"
-            {...buildActionButtonHandlers(onOpenComputer)}
+            {...buildActionButtonHandlers(() => setActionPage(page => (page + 1) % pageCount))}
             className={actionButtonClass()}
-            title="Open computer"
-            aria-label="Open computer"
+            title="More actions"
+            aria-label="More actions"
           >
-            {renderActionContent('Desktop', <Monitor className="h-4 w-4" aria-hidden="true" />)}
-          </button>
-        ) : null}
-        {onOpenTerminal ? (
-          <button
-            type="button"
-            {...buildActionButtonHandlers(onOpenTerminal)}
-            className={actionButtonClass()}
-            title="Open terminal"
-            aria-label="Open terminal"
-          >
-            {renderActionContent('Terminal', <Terminal className="h-4 w-4" aria-hidden="true" />)}
-          </button>
-        ) : null}
-        {!isPreview ? (
-          <>
-            <button
-              type="button"
-              disabled={!canUseAppPicker}
-              {...buildActionButtonHandlers(() => {
-                setShowTypePanel(false);
-                onOpenAppPicker?.();
-              })}
-              className={interactiveActionButtonClass()}
-              title="Select app to control"
-              aria-label="Select app to control"
-            >
-              {renderActionContent('App', <AppWindow className="h-4 w-4" aria-hidden="true" />)}
-            </button>
-            <button
-              type="button"
-              disabled={!isInteractive}
-              {...buildActionButtonHandlers(handleSearchShortcut)}
-              className={interactiveActionButtonClass()}
-              title="Open search"
-              aria-label="Open apps or search"
-            >
-              {renderActionContent('Search', <Search className="h-4 w-4" aria-hidden="true" />)}
-            </button>
-            <button
-              type="button"
-              disabled={!isInteractive}
-              {...buildActionButtonHandlers(() => {
-                setShowTypePanel(value => !value);
-              })}
-              className={interactiveActionButtonClass(showTypePanel)}
-              title={t('liveStream.visualWindow.typeAndKeysTitle')}
-              aria-label={t('liveStream.visualWindow.typeAndKeysTitle')}
-            >
-              {renderActionContent('Keyboard', <Keyboard className="h-4 w-4" aria-hidden="true" />)}
-            </button>
-          </>
-        ) : null}
-        {onToggleFramesVisible ? (
-          <button
-            type="button"
-            {...buildActionButtonHandlers(onToggleFramesVisible)}
-            className={actionButtonClass(framesVisible)}
-            title={
-              framesVisible
-                ? t('liveStream.windowHeader.hideFrames')
-                : t('liveStream.windowHeader.showFrames')
-            }
-            aria-pressed={framesVisible}
-            aria-label={
-              framesVisible
-                ? t('liveStream.windowHeader.hideFrames')
-                : t('liveStream.windowHeader.showFrames')
-            }
-          >
-            {renderActionContent('Audit', <History className="h-4 w-4" aria-hidden="true" />)}
-          </button>
-        ) : null}
-        {onOpenChat ? (
-          <button
-            type="button"
-            {...buildActionButtonHandlers(onOpenChat)}
-            className={actionButtonClass()}
-            title="Open chat"
-            aria-label="Open chat"
-          >
-            {renderActionContent('Chat', <MessageCircle className="h-4 w-4" aria-hidden="true" />)}
+            {renderActionContent('More', <ChevronDown className="h-4 w-4" aria-hidden="true" />)}
           </button>
         ) : null}
       </div>
-      {showTypePanel ? (
+      {showDesktopActionControls && showTypePanel ? (
         <div
           className={`stream-window-panel absolute ${panelPositionClass} z-40 rounded-2xl p-2 shadow-2xl ${
             typePanelWidthClass

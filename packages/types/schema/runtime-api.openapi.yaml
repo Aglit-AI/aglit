@@ -1506,6 +1506,12 @@ paths:
                   type: string
                 displayId:
                   type: integer
+                captureSpeakerAudio:
+                  type: boolean
+                  description: Request host speaker/system audio as a WebRTC audio track.
+                sendViewerMicrophoneAudio:
+                  type: boolean
+                  description: Request a viewer microphone audio track to be sent to the host.
                 chatSessionId:
                   type: string
       responses:
@@ -1549,6 +1555,12 @@ paths:
                   type: string
                 displayId:
                   type: integer
+                captureSpeakerAudio:
+                  type: boolean
+                  description: Request host speaker/system audio as a WebRTC audio track.
+                sendViewerMicrophoneAudio:
+                  type: boolean
+                  description: Request a viewer microphone audio track to be sent to the host.
                 agentId:
                   $ref: '#/components/schemas/AgentId'
               required: [streamId, agentId]

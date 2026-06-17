@@ -1436,6 +1436,7 @@ let BrowserWindow: any,
   electronDesktopCapturer: any,
   BrowserView: any,
   protocol: any,
+  electronSession: any,
   systemPreferences: any,
   powerSaveBlocker: any,
   powerMonitor: any,
@@ -1487,6 +1488,7 @@ try {
 
   ipcMain = electron.ipcMain;
   electronDesktopCapturer = electron.desktopCapturer;
+  electronSession = electron.session;
   BrowserView = electron.BrowserView;
   protocol = electron.protocol;
   powerMonitor = electron.powerMonitor;
@@ -2004,6 +2006,162 @@ const resolveDesktopCaptureSourceForStream = async (params: {
     : null;
 };
 
+type PendingDisplayMediaTarget = {
+  streamId: string;
+  streamType?: 'desktop' | 'app' | 'browser';
+  appId?: string;
+  appName?: string;
+  windowId?: string;
+  windowTitle?: string;
+  displayId?: number | null;
+  captureSpeakerAudio?: boolean;
+  requestedAt: number;
+};
+
+const pendingDisplayMediaTargetsByWebContentsId = new Map<number, PendingDisplayMediaTarget>();
+let displayMediaRequestHandlerConfigured = false;
+
+const getDisplayMediaRequestWebContentsId = (request: any): number | null => {
+  const frame = request?.frame;
+  const candidates = [
+    frame?.top?.hostWebContents,
+    frame?.hostWebContents,
+    frame?.webContents,
+    request?.webContents,
+  ];
+  for (const candidate of candidates) {
+    const id =
+      typeof candidate?.id === 'number'
+        ? candidate.id
+        : typeof candidate?.id === 'function'
+          ? candidate.id()
+          : null;
+    if (typeof id === 'number' && Number.isFinite(id)) {
+      return id;
+    }
+  }
+  return null;
+};
+
+const cleanupPendingDisplayMediaTargets = (): void => {
+  const staleBefore = Date.now() - 30_000;
+  for (const [id, target] of pendingDisplayMediaTargetsByWebContentsId.entries()) {
+    if (target.requestedAt < staleBefore) {
+      pendingDisplayMediaTargetsByWebContentsId.delete(id);
+    }
+  }
+};
+
+const configureDesktopDisplayMediaRequestHandler = (): void => {
+  if (displayMediaRequestHandlerConfigured || !electronSession?.defaultSession) {
+    return;
+  }
+  const setHandler = electronSession.defaultSession.setDisplayMediaRequestHandler;
+  if (typeof setHandler !== 'function') {
+    console.warn(
+      '[DesktopCapture] Electron session.setDisplayMediaRequestHandler is unavailable; WebRTC speaker audio will use legacy capture fallback.'
+    );
+    displayMediaRequestHandlerConfigured = true;
+    return;
+  }
+
+  try {
+    setHandler.call(
+      electronSession.defaultSession,
+      async (request: any, callback: (selection: any) => void) => {
+        cleanupPendingDisplayMediaTargets();
+        const webContentsId = getDisplayMediaRequestWebContentsId(request);
+        const pendingTarget =
+          webContentsId != null ? pendingDisplayMediaTargetsByWebContentsId.get(webContentsId) : null;
+
+        try {
+          const source = pendingTarget
+            ? await resolveDesktopCaptureSourceForStream({
+                streamId: pendingTarget.streamId,
+                streamType: pendingTarget.streamType,
+                appId: pendingTarget.appId,
+                appName: pendingTarget.appName,
+                windowId: pendingTarget.windowId,
+                windowTitle: pendingTarget.windowTitle,
+                displayId:
+                  typeof pendingTarget.displayId === 'number' &&
+                  Number.isFinite(pendingTarget.displayId)
+                    ? pendingTarget.displayId
+                    : null,
+              })
+            : null;
+
+          let selectedSource: any = null;
+          if (source && electronDesktopCapturer?.getSources) {
+            const resolvedSources = await electronDesktopCapturer.getSources({
+              types: [source.targetType],
+              thumbnailSize: { width: 0, height: 0 },
+              fetchWindowIcons: false,
+            });
+            selectedSource =
+              resolvedSources.find((candidate: any) => String(candidate?.id) === source.sourceId) ??
+              null;
+          }
+          if (!selectedSource && source) {
+            selectedSource = {
+              id: source.sourceId,
+              name: source.sourceName,
+            };
+          }
+          if (!selectedSource && electronDesktopCapturer?.getSources) {
+            const fallbackSources = await electronDesktopCapturer.getSources({
+              types: ['screen'],
+              thumbnailSize: { width: 0, height: 0 },
+              fetchWindowIcons: false,
+            });
+            selectedSource = fallbackSources[0] ?? null;
+          }
+          if (!selectedSource) {
+            console.warn('[DesktopCapture] No source available for getDisplayMedia request', {
+              webContentsId,
+              hasPendingTarget: Boolean(pendingTarget),
+            });
+            callback({});
+            return;
+          }
+
+          const wantsAudio =
+            pendingTarget?.captureSpeakerAudio === true && request?.audioRequested !== false;
+          console.log('[DesktopCapture] Granting getDisplayMedia request', {
+            webContentsId,
+            streamId: pendingTarget?.streamId ?? null,
+            streamType: pendingTarget?.streamType ?? null,
+            sourceId: selectedSource.id ?? null,
+            sourceName: selectedSource.name ?? null,
+            audio: wantsAudio ? 'loopback' : false,
+          });
+          callback({
+            video: selectedSource,
+            ...(wantsAudio ? { audio: 'loopback' } : {}),
+          });
+        } catch (error) {
+          console.warn('[DesktopCapture] getDisplayMedia request handler failed', {
+            webContentsId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+          callback({});
+        } finally {
+          if (webContentsId != null) {
+            pendingDisplayMediaTargetsByWebContentsId.delete(webContentsId);
+          }
+        }
+      },
+      { useSystemPicker: false }
+    );
+    displayMediaRequestHandlerConfigured = true;
+  } catch (error) {
+    displayMediaRequestHandlerConfigured = true;
+    console.warn('[DesktopCapture] Failed to configure getDisplayMedia request handler', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+};
+
 const withTimeout = async <T>(
   promise: Promise<T>,
   timeoutMs: number,
@@ -2254,6 +2412,7 @@ import {
   ToolsProviderService,
   UserInformationService,
   WarmSessionManager,
+  WorkspaceStartStreamHeartbeatService,
   WindowRecordingService,
 } from '../api/src';
 import { FileStorageManager } from '../api/src/services/core/file-storage-manager';
@@ -5619,6 +5778,51 @@ const registerAppLevelIpcHandlers = () => {
     }
   );
 
+  configureDesktopDisplayMediaRequestHandler();
+  ipcMain.removeHandler('desktop-capture:set-display-media-target-for-stream');
+  ipcMain.handle(
+    'desktop-capture:set-display-media-target-for-stream',
+    async (
+      event: IpcMainInvokeEvent,
+      payload?: {
+        streamId?: string;
+        streamType?: 'desktop' | 'app' | 'browser';
+        appId?: string;
+        appName?: string;
+        windowId?: string;
+        windowTitle?: string;
+        displayId?: number | null;
+        captureSpeakerAudio?: boolean;
+      }
+    ) => {
+      const streamId = typeof payload?.streamId === 'string' ? payload.streamId.trim() : '';
+      if (!streamId) {
+        return { success: false, error: 'streamId is required' };
+      }
+      pendingDisplayMediaTargetsByWebContentsId.set(event.sender.id, {
+        streamId,
+        streamType:
+          payload?.streamType === 'desktop' ||
+          payload?.streamType === 'app' ||
+          payload?.streamType === 'browser'
+            ? payload.streamType
+            : undefined,
+        appId: typeof payload?.appId === 'string' ? payload.appId : undefined,
+        appName: typeof payload?.appName === 'string' ? payload.appName : undefined,
+        windowId: typeof payload?.windowId === 'string' ? payload.windowId : undefined,
+        windowTitle: typeof payload?.windowTitle === 'string' ? payload.windowTitle : undefined,
+        displayId:
+          typeof payload?.displayId === 'number' && Number.isFinite(payload.displayId)
+            ? payload.displayId
+            : null,
+        captureSpeakerAudio: payload?.captureSpeakerAudio === true,
+        requestedAt: Date.now(),
+      });
+      cleanupPendingDisplayMediaTargets();
+      return { success: true };
+    }
+  );
+
   // Quit handler
   ipcMain.removeHandler('app:quit');
   ipcMain.handle('app:quit', async () => {
@@ -6949,6 +7153,9 @@ async function initializeServices() {
       console.log('🔧 Creating tasks router...');
       const taskService = container.resolve<TaskService>(TaskService);
       const taskScheduler = container.resolve(TaskSchedulerService);
+      const workspaceStartStreamHeartbeatService = container.resolve(
+        WorkspaceStartStreamHeartbeatService
+      );
       const disableTaskScheduler =
         process.env.AGLIT_DISABLE_TASK_SCHEDULER === '1' ||
         process.env.AGLIT_SUPERVISED_GENERATION === '1';
@@ -6966,7 +7173,15 @@ async function initializeServices() {
       if (!disableTaskScheduler) {
         taskScheduler.start();
       }
+      if (
+        process.env.AGLIT_ENABLE_WORKSPACE_START_STREAM_HEARTBEAT === '1' &&
+        process.env.AGLIT_DISABLE_WORKSPACE_START_STREAM_HEARTBEAT !== '1' &&
+        process.env.AGLIT_SUPERVISED_GENERATION !== '1'
+      ) {
+        workspaceStartStreamHeartbeatService.start();
+      }
       app?.on?.('before-quit', async () => {
+        workspaceStartStreamHeartbeatService.stop();
         if (proactiveIdlePollInterval) {
           clearInterval(proactiveIdlePollInterval);
           proactiveIdlePollInterval = null;

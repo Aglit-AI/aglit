@@ -91,6 +91,61 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
     });
   });
 
+  it('injects browser WebRTC file drops as page upload/drop events', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-webrtc-file-drop-'));
+    const homedirSpy = jest.spyOn(os, 'homedir').mockReturnValue(tempRoot);
+    const browserService = {
+      hasSession: jest.fn(() => true),
+      executeJavaScript: jest.fn(async () => ({ success: true, returnValue: { ok: true } })),
+    };
+    const desktopService = {};
+
+    (container.resolve as jest.Mock).mockImplementation((token: unknown) => {
+      if (token === BrowserService) {
+        return browserService;
+      }
+      if (token === DesktopService) {
+        return desktopService;
+      }
+      throw new Error(`Unexpected resolve token: ${String(token)}`);
+    });
+
+    try {
+      await dispatchWebRtcInput('agent-1', 'session-1', {
+        type: 'fileDrop',
+        target: {
+          streamType: 'browser',
+          tabId: 42,
+          windowId: 'window-1',
+        },
+        name: 'resume.pdf',
+        mimeType: 'application/pdf',
+        size: 5,
+        dataBase64: Buffer.from('hello').toString('base64'),
+        x: 120,
+        y: 240,
+        coordinateSystem: 'viewport',
+      });
+
+      expect(browserService.executeJavaScript).toHaveBeenCalledWith(
+        'window-1',
+        expect.stringContaining('new File'),
+        {
+          tabId: 42,
+          timeoutMs: 15_000,
+        }
+      );
+      expect(browserService.executeJavaScript.mock.calls[0][1]).toContain('resume.pdf');
+      expect(browserService.executeJavaScript.mock.calls[0][1]).toContain('dragenter');
+      expect(
+        fs.existsSync(path.join(tempRoot, 'Desktop', 'Aglit-Transfers', 'resume.pdf'))
+      ).toBe(true);
+    } finally {
+      homedirSpy.mockRestore();
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
   it('focuses the requested desktop app window for WebRTC focus input', async () => {
     const browserService = {};
     const desktopService = {

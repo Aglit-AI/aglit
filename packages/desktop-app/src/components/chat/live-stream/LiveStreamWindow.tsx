@@ -16,6 +16,7 @@ import { TerminalLiveStreamWindow } from './TerminalLiveStreamWindow';
 import { VisualLiveStreamWindow } from './VisualLiveStreamWindow';
 import { WebRTCLiveStreamWindow } from './WebRTCLiveStreamWindow';
 import type { LiveStreamWindowBaseProps, StartFrameSpec } from './live-stream-props';
+import { isSessionFileActivityStream } from './sessionFileActivityStream';
 import { getVisualStreamType } from './useVisualStreamInteraction';
 import { shouldUseDedicatedWebRtcVisualStream } from './visualStreamIdentity';
 import {
@@ -23,7 +24,6 @@ import {
   isWebRtcDisabledForStream,
   requestWebRtcRetryForStream,
 } from './webRtcLiveStreamState';
-import { isSessionFileActivityStream } from './sessionFileActivityStream';
 
 export type { LiveStreamWindowVariant, StartFrameSpec };
 
@@ -51,6 +51,7 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
   workspaceId,
   deviceId,
   interactionBlocked = false,
+  suppressInteractionBlockedNotice = false,
   attachmentSessionId,
   fitPreviewToContent = false,
   browserProfileId,
@@ -79,6 +80,8 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
   onOpenTerminal,
   onToggleFullscreen,
   isFullscreenOverride,
+  showDesktopActionControls,
+  showAppPickerControl,
 }: LiveStreamWindowProps) {
   const liveTargetEvent = useLiveStreamStore(
     useCallback(
@@ -261,6 +264,8 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
           onOpenTerminal={onOpenTerminal}
           onToggleFullscreen={onToggleFullscreen}
           isFullscreenOverride={isFullscreenOverride}
+          showDesktopActionControls={showDesktopActionControls}
+          showAppPickerControl={showAppPickerControl}
         />
       );
 
@@ -334,6 +339,7 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
         <WebRTCLiveStreamWindow
           event={effectiveLiveEvent}
           interactionBlocked={interactionBlocked}
+          suppressInteractionBlockedNotice={suppressInteractionBlockedNotice}
           fitPreviewToContent={fitPreviewToContent}
           browserProfileId={browserProfileId}
           hideUserActionsFromAgent={hideUserActionsFromAgent}
@@ -362,11 +368,14 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
           onOpenTerminal={onOpenTerminal}
           onToggleFullscreen={onToggleFullscreen}
           isFullscreenOverride={isFullscreenOverride}
+          showDesktopActionControls={showDesktopActionControls}
+          showAppPickerControl={showAppPickerControl}
         />
       ) : (
         <VisualLiveStreamWindow
           event={effectiveLiveEvent}
           interactionBlocked={interactionBlocked}
+          suppressInteractionBlockedNotice={suppressInteractionBlockedNotice}
           fitPreviewToContent={fitPreviewToContent}
           browserProfileId={browserProfileId}
           hideUserActionsFromAgent={hideUserActionsFromAgent}

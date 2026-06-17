@@ -32,6 +32,8 @@ type RemoteDesktopWebRtcRequest = {
   windowId?: string;
   windowTitle?: string;
   displayId?: number | null;
+  captureSpeakerAudio?: boolean;
+  sendViewerMicrophoneAudio?: boolean;
 };
 
 type LocalWebRtcPendingSessionsResult = {
@@ -52,6 +54,8 @@ type LocalWebRtcPendingSessionsResult = {
       windowId?: string;
       windowTitle?: string;
       displayId?: number | null;
+      captureSpeakerAudio?: boolean;
+      sendViewerMicrophoneAudio?: boolean;
     };
   }>;
   error?: string;
@@ -358,21 +362,32 @@ const buildWebRtcCaptureTargetKey = (request: RemoteDesktopWebRtcRequest): strin
   const appId = normalizeCaptureTargetPart(request.appId);
   const windowId = normalizeCaptureTargetPart(request.windowId);
   const streamId = normalizeCaptureTargetPart(request.streamId);
+  const speakerAudio = request.captureSpeakerAudio ? 'speaker:on' : 'speaker:off';
+  const viewerMic = request.sendViewerMicrophoneAudio ? 'viewer-mic:on' : 'viewer-mic:off';
 
   if (streamType === 'desktop') {
-    return `desktop:display:${displayId || streamId || '1'}`;
+    return `desktop:display:${displayId || streamId || '1'}:${speakerAudio}:${viewerMic}`;
   }
 
   if (streamType === 'browser') {
-    return `browser:${appId || 'browser'}:${windowId || streamId}`;
+    return `browser:${appId || 'browser'}:${windowId || streamId}:${speakerAudio}:${viewerMic}`;
   }
 
-  return `app:${appId || 'app'}:${windowId || streamId}`;
+  return `app:${appId || 'app'}:${windowId || streamId}:${speakerAudio}:${viewerMic}`;
 };
 
-const buildDesktopCaptureConstraints = (sourceId: string): MediaStreamConstraints =>
+const buildDesktopCaptureConstraints = (
+  sourceId: string,
+  captureSpeakerAudio: boolean
+): MediaStreamConstraints =>
   ({
-    audio: false,
+    audio: captureSpeakerAudio
+      ? ({
+          mandatory: {
+            chromeMediaSource: 'desktop',
+          },
+        } as MediaTrackConstraints)
+      : false,
     video: {
       mandatory: {
         chromeMediaSource: 'desktop',
@@ -383,10 +398,29 @@ const buildDesktopCaptureConstraints = (sourceId: string): MediaStreamConstraint
         minHeight: DESKTOP_WEBRTC_MIN_CAPTURE_HEIGHT,
         maxWidth: DESKTOP_WEBRTC_CAPTURE_WIDTH,
         maxHeight: DESKTOP_WEBRTC_CAPTURE_HEIGHT,
-        cursor: 'always',
+        cursor: 'never',
       },
     },
   }) as MediaStreamConstraints;
+
+const buildDesktopDisplayMediaConstraints = (captureSpeakerAudio: boolean): DisplayMediaStreamOptions =>
+  ({
+    audio: captureSpeakerAudio,
+    video: {
+      frameRate: {
+        ideal: DESKTOP_WEBRTC_TARGET_FPS,
+        max: DESKTOP_WEBRTC_MAX_FPS,
+      },
+      width: {
+        min: DESKTOP_WEBRTC_MIN_CAPTURE_WIDTH,
+        max: DESKTOP_WEBRTC_CAPTURE_WIDTH,
+      },
+      height: {
+        min: DESKTOP_WEBRTC_MIN_CAPTURE_HEIGHT,
+        max: DESKTOP_WEBRTC_CAPTURE_HEIGHT,
+      },
+    },
+  }) as DisplayMediaStreamOptions;
 
 const applyDesktopVideoSenderQualityProfile = (peer: RTCPeerConnection): void => {
   for (const sender of peer.getSenders()) {
@@ -1384,6 +1418,8 @@ export function RemoteDesktopWebRtcHostProvider({
           appId: request.appId,
           windowId: request.windowId,
           displayId: request.displayId,
+          captureSpeakerAudio: request.captureSpeakerAudio === true,
+          sendViewerMicrophoneAudio: request.sendViewerMicrophoneAudio === true,
           hostStartDelayMs: Date.now() - hostStartRequestedAt,
         });
 
@@ -1404,6 +1440,7 @@ export function RemoteDesktopWebRtcHostProvider({
             windowId: request.windowId,
             windowTitle: request.windowTitle,
             displayId: request.displayId,
+            captureSpeakerAudio: request.captureSpeakerAudio === true,
           };
           const sourceLookup =
             typeof window !== 'undefined'
@@ -1443,10 +1480,20 @@ export function RemoteDesktopWebRtcHostProvider({
           if (sourceResult?.success && typeof sourceResult.sourceId === 'string') {
             try {
               const getUserMediaStartedAt = Date.now();
-              displayStream = await navigator.mediaDevices.getUserMedia(
-                buildDesktopCaptureConstraints(sourceResult.sourceId)
-              );
+              if (
+                request.captureSpeakerAudio === true &&
+                typeof navigator.mediaDevices.getDisplayMedia === 'function'
+              ) {
+                displayStream = await navigator.mediaDevices.getDisplayMedia(
+                  buildDesktopDisplayMediaConstraints(true)
+                );
+              } else {
+                displayStream = await navigator.mediaDevices.getUserMedia(
+                  buildDesktopCaptureConstraints(sourceResult.sourceId, false)
+                );
+              }
               const [nativeTrack] = displayStream.getVideoTracks();
+              const audioTracks = displayStream.getAudioTracks();
               const nativeProgress = await waitForNativeCaptureProgress(displayStream);
               logWebRtcHostInfo('Native desktop capture ready', {
                 sessionId: currentSessionId,
@@ -1456,6 +1503,8 @@ export function RemoteDesktopWebRtcHostProvider({
                 startupMs: Date.now() - hostStartRequestedAt,
                 trackReadyState: nativeTrack?.readyState ?? null,
                 trackMuted: nativeTrack?.muted ?? null,
+                audioTrackCount: audioTracks.length,
+                requestedSpeakerAudio: request.captureSpeakerAudio === true,
                 progress: nativeProgress,
                 trackSettings:
                   typeof nativeTrack?.getSettings === 'function' ? nativeTrack.getSettings() : null,
@@ -1975,6 +2024,34 @@ export function RemoteDesktopWebRtcHostProvider({
           };
         };
 
+        peer.ontrack = event => {
+          if (!isCurrentHost()) {
+            return;
+          }
+          if (event.track.kind !== 'audio') {
+            return;
+          }
+          console.log('[RemoteDesktopWebRtcHost] Received viewer audio track', {
+            sessionId: currentSessionId,
+            streamId: request.streamId,
+            webrtcSessionId: request.webrtcSessionId,
+            trackReadyState: event.track.readyState,
+            streamCount: event.streams.length,
+            enabled: event.track.enabled,
+          });
+          event.track.addEventListener(
+            'ended',
+            () => {
+              console.log('[RemoteDesktopWebRtcHost] Viewer audio track ended', {
+                sessionId: currentSessionId,
+                streamId: request.streamId,
+                webrtcSessionId: request.webrtcSessionId,
+              });
+            },
+            { once: true }
+          );
+        };
+
         for (const track of displayStream.getTracks()) {
           peer.addTrack(track, displayStream);
         }
@@ -2422,6 +2499,14 @@ export function RemoteDesktopWebRtcHostProvider({
             windowTitle:
               typeof (sessionRecord?.target as any)?.windowTitle === 'string'
                 ? (sessionRecord?.target as any).windowTitle
+                : undefined,
+            captureSpeakerAudio:
+              typeof (sessionRecord?.target as any)?.captureSpeakerAudio === 'boolean'
+                ? (sessionRecord?.target as any).captureSpeakerAudio
+                : undefined,
+            sendViewerMicrophoneAudio:
+              typeof (sessionRecord?.target as any)?.sendViewerMicrophoneAudio === 'boolean'
+                ? (sessionRecord?.target as any).sendViewerMicrophoneAudio
                 : undefined,
             displayId:
               typeof sessionRecord?.target?.displayId === 'number'

@@ -76,6 +76,8 @@ export interface LiveStreamWindowBaseProps {
   deviceId?: string | null;
   /** Disable direct interaction while another modal owns input focus */
   interactionBlocked?: boolean;
+  /** Hide the interaction-blocked overlay while still disabling direct input */
+  suppressInteractionBlockedNotice?: boolean;
   /** Session ID key to use for pending attachments in chat input */
   attachmentSessionId?: string;
   /** Shrink preview width to match the rendered content when true */
@@ -135,6 +137,10 @@ export interface LiveStreamWindowBaseProps {
   onToggleFullscreen?: () => void;
   /** Whether the parent surface currently presents this stream fullscreen */
   isFullscreenOverride?: boolean;
+  /** Whether to show desktop interaction controls beyond fullscreen/expand */
+  showDesktopActionControls?: boolean;
+  /** Whether to show the app picker button in desktop interaction controls */
+  showAppPickerControl?: boolean;
 }
 
 // ============================================================================
