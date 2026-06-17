@@ -17,7 +17,10 @@ import analyticsService from '../analytics';
 import { runtimeAPI } from '../api/runtime-api';
 import type { CompanyEmailLoginSuccessPayload } from '../components/CompanyEmailLoginDialog';
 import type { RemoteHeaderDeviceOption } from '../components/aglit/RemoteDeviceSelector';
-import type { AglitWebsiteBranding } from '../components/aglit/aglitWorkspaceModel';
+import type {
+  AglitWebsiteBranding,
+  AglitWorkspaceRuntimeConfig,
+} from '../components/aglit/aglitWorkspaceModel';
 import { ROOT_AGENT_ID } from '../components/chat/dialog/types';
 import {
   REMOTE_API_PREFIX,
@@ -142,6 +145,7 @@ interface WorkspaceAccessPayload {
   companyLogoUrl?: string;
   remoteAccessAllowedEmailPatterns?: string[];
   websiteBranding?: AglitWebsiteBranding;
+  runtimeConfig?: AglitWorkspaceRuntimeConfig;
   primaryAssistantAgentId?: string;
   primaryAssistantName?: string;
   primaryAssistantShortDescription?: string;
@@ -654,6 +658,12 @@ const normalizeRemoteHeaderDevices = (
               const companyId = typeof record.companyId === 'string' ? record.companyId.trim() : '';
               const companyName =
                 typeof record.companyName === 'string' ? record.companyName.trim() : '';
+              const runtimeConfig =
+                record.runtimeConfig &&
+                typeof record.runtimeConfig === 'object' &&
+                !Array.isArray(record.runtimeConfig)
+                  ? (record.runtimeConfig as Record<string, unknown>)
+                  : undefined;
               const remoteAccessAllowedEmailPatterns = Array.isArray(
                 record.remoteAccessAllowedEmailPatterns
               )
@@ -672,6 +682,7 @@ const normalizeRemoteHeaderDevices = (
                 ...(slug ? { slug } : {}),
                 ...(companyId ? { companyId } : {}),
                 ...(companyName ? { companyName } : {}),
+                ...(runtimeConfig ? { runtimeConfig } : {}),
                 ...(remoteAccessAllowedEmailPatterns.length > 0
                   ? { remoteAccessAllowedEmailPatterns }
                   : {}),
@@ -685,6 +696,7 @@ const normalizeRemoteHeaderDevices = (
                 slug?: string;
                 companyId?: string;
                 companyName?: string;
+                runtimeConfig?: Record<string, unknown>;
                 remoteAccessAllowedEmailPatterns?: string[];
               } => workspace !== null
             )
@@ -793,6 +805,12 @@ const normalizeRemoteHeaderDevicesFromUserDeviceList = (
                   typeof record.companyId === 'string' ? record.companyId.trim() : '';
                 const companyName =
                   typeof record.companyName === 'string' ? record.companyName.trim() : '';
+                const runtimeConfig =
+                  record.runtimeConfig &&
+                  typeof record.runtimeConfig === 'object' &&
+                  !Array.isArray(record.runtimeConfig)
+                    ? (record.runtimeConfig as Record<string, unknown>)
+                    : undefined;
                 const remoteAccessAllowedEmailPatterns = Array.isArray(
                   record.remoteAccessAllowedEmailPatterns
                 )
@@ -811,6 +829,7 @@ const normalizeRemoteHeaderDevicesFromUserDeviceList = (
                   ...(slug ? { slug } : {}),
                   ...(companyId ? { companyId } : {}),
                   ...(companyName ? { companyName } : {}),
+                  ...(runtimeConfig ? { runtimeConfig } : {}),
                   ...(remoteAccessAllowedEmailPatterns.length > 0
                     ? { remoteAccessAllowedEmailPatterns }
                     : {}),
@@ -1069,9 +1088,11 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     };
 
     window.addEventListener('aglit:remote-route-change', syncRouteState as EventListener);
+    window.addEventListener('aglit:remote-url-changed', syncRouteState as EventListener);
     window.addEventListener('popstate', syncRouteState);
     return () => {
       window.removeEventListener('aglit:remote-route-change', syncRouteState as EventListener);
+      window.removeEventListener('aglit:remote-url-changed', syncRouteState as EventListener);
       window.removeEventListener('popstate', syncRouteState);
     };
   }, [hydrateRemoteRouteFromLocation]);
@@ -1083,6 +1104,14 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   const routeView = useRemoteRouteStore(state => state.view);
   const routeAgentId = useRemoteRouteStore(state => state.agentId);
   const requestedSessionId = useRemoteRouteStore(state => state.sessionId);
+  const routeFromLocation = useMemo(() => {
+    if (typeof window === 'undefined') {
+      return null;
+    }
+    return matchRemoteRoute(window.location.pathname ?? '');
+  }, [requestedSessionId, routeDeviceId, routeView, routeWorkspaceId]);
+  const effectiveRouteDeviceId = routeDeviceId ?? routeFromLocation?.deviceId ?? null;
+  const effectiveRouteWorkspaceId = routeWorkspaceId ?? routeFromLocation?.workspaceId ?? null;
   const remoteResolvedContext = useRemoteResolvedContextStore(state => state.activeContext);
   const clearRemoteResolvedContext = useRemoteResolvedContextStore(state => state.clearContext);
   const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
@@ -1095,20 +1124,20 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     [routeAgentId]
   );
   const isCanonicalDeviceSurface = isCanonicalRemoteDeviceSurface({
-    deviceId: routeDeviceId,
+    deviceId: effectiveRouteDeviceId,
     view: routeView,
   });
   const isConcreteChatSessionWithoutWorkspace =
     routeView === 'chat' &&
     typeof requestedSessionId === 'string' &&
     requestedSessionId.trim().length > 0 &&
-    !routeWorkspaceId;
+    !effectiveRouteWorkspaceId;
   const workspaceReferenceId =
     (isCanonicalDeviceSurface || isConcreteChatSessionWithoutWorkspace) &&
     detectMobileEmbed() &&
-    !routeWorkspaceId
+    !effectiveRouteWorkspaceId
       ? null
-      : (routeWorkspaceId ?? scopedWorkspaceIdFromAgent ?? remoteScopeWorkspaceId);
+      : (effectiveRouteWorkspaceId ?? scopedWorkspaceIdFromAgent ?? remoteScopeWorkspaceId);
   const explicitRouteAgentId = normalizeExplicitNonRootAgentId(routeAgentId);
   const explicitWorkspaceAssistantAgentId = normalizeExplicitNonRootAgentId(
     remoteResolvedContext?.resolvedAgentId
@@ -1116,15 +1145,9 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   const resolvedSessionInitAgentId =
     firstMeaningfulLabel(explicitRouteAgentId, explicitWorkspaceAssistantAgentId) ||
     (workspaceReferenceId ? null : ROOT_AGENT_ID);
-  const deviceId = routeDeviceId;
+  const deviceId = effectiveRouteDeviceId;
   const initialView = routeView as View;
   const localVanityRemoteWorkspaceHost = useMemo(() => isLocalVanityRemoteWorkspaceHost(), []);
-  const routeFromLocation = useMemo(() => {
-    if (typeof window === 'undefined') {
-      return null;
-    }
-    return matchRemoteRoute(window.location.pathname ?? '');
-  }, [requestedSessionId, routeView]);
   const bootstrapRouteTarget = useMemo(
     () =>
       routeFromLocation?.matched && routeFromLocation.page === 'chat' && routeFromLocation.sessionId
@@ -1371,6 +1394,20 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       view: routeView,
       sessionId: requestedSessionId,
     });
+    const liveRoute = matchRemoteRoute(window.location.pathname ?? '');
+    if (
+      liveRoute.matched &&
+      liveRoute.deviceId &&
+      liveRoute.workspaceId &&
+      effectiveRouteDeviceId &&
+      effectiveRouteWorkspaceId &&
+      liveRoute.deviceId === effectiveRouteDeviceId &&
+      liveRoute.workspaceId === effectiveRouteWorkspaceId &&
+      liveRoute.deviceId !== remoteHeaderSelectedDeviceId
+    ) {
+      setRemoteHeaderSelectedDeviceId(liveRoute.deviceId);
+      return;
+    }
     const nextPath = buildRemoteAccessViewPath(remoteHeaderSelectedDeviceId, workspaceReferenceId, {
       page: routeTarget.view,
       sessionId: routeTarget.sessionId,
@@ -1386,6 +1423,8 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   }, [
     isCanonicalDeviceSurface,
     isAuthenticated,
+    effectiveRouteDeviceId,
+    effectiveRouteWorkspaceId,
     remoteHeaderSelectedDeviceId,
     replaceRoute,
     requestedSessionId,

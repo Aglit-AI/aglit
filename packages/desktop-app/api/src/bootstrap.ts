@@ -75,6 +75,7 @@ import { BugReportService } from './services/bug/bug-report-service';
 import { TaskService } from './services/task/task-service';
 import { TaskSchedulerService } from './services/task/task-scheduler-service';
 import { TaskSlackSocketModeService } from './services/task/task-slack-socket-mode-service';
+import { WorkspaceStartStreamHeartbeatService } from './services/workspace/workspace-start-stream-heartbeat-service';
 import { SemanticMatchingService } from './services/tool/semantic-matching-service';
 import {
   prewarmRandomPhotoRailAssets,
@@ -525,6 +526,9 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   const taskService = container.resolve<TaskService>(TaskService);
   const taskScheduler = container.resolve(TaskSchedulerService);
   const taskSlackSocketModeService = container.resolve(TaskSlackSocketModeService);
+  const workspaceStartStreamHeartbeatService = container.resolve(
+    WorkspaceStartStreamHeartbeatService
+  );
 
   const disableTaskScheduler =
     process.env.AGLIT_DISABLE_TASK_SCHEDULER === '1' ||
@@ -546,6 +550,13 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
     void taskSlackSocketModeService.start().catch(error => {
       console.warn('[Bootstrap] Failed to start Slack Socket Mode bridge:', error);
     });
+  }
+  if (
+    process.env.AGLIT_ENABLE_WORKSPACE_START_STREAM_HEARTBEAT === '1' &&
+    process.env.AGLIT_DISABLE_WORKSPACE_START_STREAM_HEARTBEAT !== '1' &&
+    process.env.AGLIT_SUPERVISED_GENERATION !== '1'
+  ) {
+    workspaceStartStreamHeartbeatService.start();
   }
 
   // STT/TTS are disabled by default while voice is not in active use.

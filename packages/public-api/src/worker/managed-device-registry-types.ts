@@ -7,6 +7,7 @@ export type ManagedRegistryWorkspace = {
   companyId?: string;
   companyName?: string;
   companyLogoUrl?: string;
+  runtimeConfig?: Record<string, unknown>;
   remoteAccessAllowedEmailPatterns?: string[];
 };
 

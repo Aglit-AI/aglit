@@ -1,5 +1,8 @@
 import { create } from 'zustand';
-import type { AglitWebsiteBranding } from '@/components/aglit/aglitWorkspaceModel';
+import type {
+  AglitWebsiteBranding,
+  AglitWorkspaceRuntimeConfig,
+} from '@/components/aglit/aglitWorkspaceModel';
 import { useSelectedWorkspaceStore } from './selectedWorkspaceStore';
 
 const STORAGE_KEY = 'aglit-active-access';
@@ -19,6 +22,7 @@ export interface ActiveWorkspaceAccess {
   documentIconUrl?: string;
   remoteAccessAllowedEmailPatterns?: string[];
   websiteBranding?: AglitWebsiteBranding;
+  runtimeConfig?: AglitWorkspaceRuntimeConfig;
   primaryAssistantAgentId?: string;
   primaryAssistantName?: string;
   primaryAssistantShortDescription?: string;
@@ -44,6 +48,7 @@ type WorkspaceAccessPayloadLike = Partial<{
   documentIconUrl: string;
   remoteAccessAllowedEmailPatterns: string[];
   websiteBranding: AglitWebsiteBranding;
+  runtimeConfig: AglitWorkspaceRuntimeConfig;
   primaryAssistantAgentId: string;
   primaryAssistantName: string;
   primaryAssistantShortDescription: string;
@@ -152,6 +157,9 @@ export const applyWorkspaceAccessPayload = (value: unknown): ActiveWorkspaceAcce
     useWorkspaceAccessStore.getState().clearActiveAccess();
     return null;
   }
+  const currentAccess = useWorkspaceAccessStore.getState().activeAccess;
+  const preservedRuntimeConfig =
+    currentAccess?.workspaceId === workspaceId ? currentAccess.runtimeConfig : undefined;
   const normalized: ActiveWorkspaceAccess = {
     workspaceId,
     slug,
@@ -167,6 +175,7 @@ export const applyWorkspaceAccessPayload = (value: unknown): ActiveWorkspaceAcce
     documentIconUrl: payload.documentIconUrl,
     remoteAccessAllowedEmailPatterns: payload.remoteAccessAllowedEmailPatterns,
     websiteBranding: payload.websiteBranding,
+    runtimeConfig: payload.runtimeConfig ?? preservedRuntimeConfig,
     primaryAssistantAgentId: payload.primaryAssistantAgentId,
     primaryAssistantName: payload.primaryAssistantName,
     primaryAssistantShortDescription: payload.primaryAssistantShortDescription,
@@ -176,7 +185,6 @@ export const applyWorkspaceAccessPayload = (value: unknown): ActiveWorkspaceAcce
     bootstrapResources: payload.bootstrapResources,
     activatedAt: Date.now(),
   };
-  const currentAccess = useWorkspaceAccessStore.getState().activeAccess;
   if (accessPayloadSignature(currentAccess) === accessPayloadSignature(normalized)) {
     return currentAccess;
   }

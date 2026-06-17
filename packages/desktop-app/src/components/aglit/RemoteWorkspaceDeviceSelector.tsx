@@ -480,11 +480,24 @@ const toEmailLocalPart = (value: string): string =>
     .replace(/^\.+|\.+$/g, '')
     .replace(/\.+/g, '.');
 
-const isMillyEnterpriseDevice = (device: RemoteHeaderDeviceOption): boolean => {
+const isManagedWorkspaceDevice = (device: RemoteHeaderDeviceOption): boolean => {
+  if (Array.isArray(device.managedWorkspaces) && device.managedWorkspaces.length > 0) {
+    return true;
+  }
   const normalizedName = device.deviceName.trim().toLowerCase();
   return (
     normalizedName === 'milly' ||
     device.tags?.some(tag => tag.trim().toLowerCase() === 'milly') === true
+  );
+};
+
+const isDemoDevice = (device: RemoteHeaderDeviceOption | undefined): boolean => {
+  const normalizedName = device?.deviceName.trim().toLowerCase() || '';
+  return (
+    normalizedName === 'demo mac' ||
+    normalizedName === 'demo windows' ||
+    normalizedName === 'demo linux' ||
+    normalizedName.startsWith('demo ')
   );
 };
 
@@ -619,6 +632,10 @@ const isWorkspaceCompatibleWithDevice = (
   workspace: AglitWorkspace,
   device: RemoteHeaderDeviceOption | undefined
 ): boolean => {
+  if (isDemoDevice(device)) {
+    return true;
+  }
+
   const managedWorkspaces = Array.isArray(device?.managedWorkspaces)
     ? device.managedWorkspaces
     : [];
@@ -852,34 +869,45 @@ export function RemoteWorkspaceDeviceSelector({
       email: string;
     }> = [];
     const defaultWorkspace = workspaces.find(workspace => isDefaultWorkspace(workspace));
-    normalizedDevices.forEach(device => {
+    const getOptionWorkspaces = (device: RemoteHeaderDeviceOption): AglitWorkspace[] => {
       const compatibleWorkspaces = workspaces.filter(workspace =>
         isWorkspaceCompatibleWithDevice(workspace, device)
       );
-      const isEnterpriseDevice = isMillyEnterpriseDevice(device);
-      const optionWorkspaces =
-        isEnterpriseDevice && compatibleWorkspaces.length > 0
-          ? compatibleWorkspaces.filter(workspace => !isDefaultWorkspace(workspace))
-          : [defaultWorkspace ?? compatibleWorkspaces[0]].filter(
-              (workspace): workspace is AglitWorkspace => Boolean(workspace)
-            );
+      const isEnterpriseDevice = isManagedWorkspaceDevice(device);
+      return isEnterpriseDevice && compatibleWorkspaces.length > 0
+        ? compatibleWorkspaces.filter(workspace => !isDefaultWorkspace(workspace))
+        : [defaultWorkspace ?? compatibleWorkspaces[0]].filter(
+            (workspace): workspace is AglitWorkspace => Boolean(workspace)
+          );
+    };
+    const workspaceOptionDeviceCounts = new Map<string, number>();
+    normalizedDevices.forEach(device => {
+      getOptionWorkspaces(device).forEach(workspace => {
+        workspaceOptionDeviceCounts.set(
+          workspace.id,
+          (workspaceOptionDeviceCounts.get(workspace.id) ?? 0) + 1
+        );
+      });
+    });
+    normalizedDevices.forEach(device => {
+      const isEnterpriseDevice = isManagedWorkspaceDevice(device);
+      const optionWorkspaces = getOptionWorkspaces(device);
       optionWorkspaces.forEach(workspace => {
         const employeeName = toEmployeeNameFromDevice(device);
+        const hasMultipleDevicesForWorkspace =
+          (workspaceOptionDeviceCounts.get(workspace.id) ?? 0) > 1;
+        const workspaceLabel =
+          workspaceDeviceLabels?.[workspace.id]?.trim() ||
+          workspace.primaryAssistantName?.trim() ||
+          toPrimaryWorkspaceName(workspace);
         const preferredEmailLocalPart = isEnterpriseDevice
-          ? toEmailLocalPart(
-              workspace.primaryAssistantName?.trim() ||
-                workspaceDeviceLabels?.[workspace.id]?.trim() ||
-                toPrimaryWorkspaceName(workspace)
-            )
+          ? toEmailLocalPart(hasMultipleDevicesForWorkspace ? employeeName : workspaceLabel)
           : toEmailLocalPart(employeeName);
         options.push({
           workspace,
           device,
-          label: isEnterpriseDevice
-            ? workspaceDeviceLabels?.[workspace.id]?.trim() ||
-              workspace.primaryAssistantName?.trim() ||
-              toPrimaryWorkspaceName(workspace)
-            : employeeName,
+          label:
+            isEnterpriseDevice && !hasMultipleDevicesForWorkspace ? workspaceLabel : employeeName,
           description:
             workspaceDeviceDescriptions?.[workspace.id]?.trim() ||
             (isEnterpriseDevice ? workspace.primaryAssistantShortDescription?.trim() : '') ||

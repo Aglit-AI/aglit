@@ -30,6 +30,86 @@ export type AglitWebsiteBranding = {
   fonts?: AglitWebsiteBrandingFont[];
 };
 
+export type AglitWorkspaceDefaultStreamType =
+  | 'desktop'
+  | 'mobile-app'
+  | 'web-app'
+  | 'browser'
+  | 'terminal'
+  | 'terminal-log';
+export type AglitWorkspaceDefaultStreamMode = 'thumbnail-warm' | 'tab-warm' | 'lazy';
+export type AglitWorkspaceStreamLayout = 'focused' | 'side' | 'hidden';
+
+export type AglitWorkspaceStartScript = {
+  id: string;
+  displayName: string;
+  command?: string;
+  macCommand?: string;
+  windowsCommand?: string;
+  linuxCommand?: string;
+  cwd?: string;
+  macCwd?: string;
+  windowsCwd?: string;
+  linuxCwd?: string;
+  runPolicy?: 'once-per-session' | 'ensure-running' | 'manual';
+  ptyId?: string;
+  processId?: string;
+  healthCheckUrl?: string;
+  healthCheckCommand?: string;
+  macHealthCheckCommand?: string;
+  windowsHealthCheckCommand?: string;
+  linuxHealthCheckCommand?: string;
+  description?: string;
+};
+
+export type AglitWorkspaceStreamBase = {
+  id: string;
+  displayName: string;
+  type: AglitWorkspaceDefaultStreamType;
+  mode?: AglitWorkspaceDefaultStreamMode;
+  layout?: AglitWorkspaceStreamLayout;
+  target?: string;
+  appId?: string;
+  website?: string;
+  url?: string;
+  startScriptId?: string;
+  ptyId?: string;
+  processId?: string;
+  sourceProcessId?: string;
+  logPath?: string;
+  description?: string;
+};
+
+export type AglitWorkspaceDefaultStream = AglitWorkspaceStreamBase & {
+  mode: AglitWorkspaceDefaultStreamMode;
+};
+
+export type AglitWorkspaceStartStream = AglitWorkspaceStreamBase & {
+  startScript?: AglitWorkspaceStartScript | string;
+  healthCheckUrl?: string;
+  healthCheckCommand?: string;
+  macHealthCheckCommand?: string;
+  windowsHealthCheckCommand?: string;
+  linuxHealthCheckCommand?: string;
+  heartbeatIntervalMs?: number;
+};
+
+export type AglitWorkspaceResourcePolicy = {
+  maxConcurrentLiveStreams?: number;
+  keepLastFrameThumbnails?: boolean;
+  lazyStartMobileSimulator?: boolean;
+  shutdownMobileSimulatorWhenIdle?: boolean;
+  simulatorIdleTimeoutMs?: number;
+};
+
+export type AglitWorkspaceRuntimeConfig = {
+  defaultFocusedStreamId?: string;
+  startScripts?: AglitWorkspaceStartScript[];
+  startStreams?: AglitWorkspaceStartStream[];
+  defaultStreams?: AglitWorkspaceDefaultStream[];
+  resourcePolicy?: AglitWorkspaceResourcePolicy;
+};
+
 export type AglitReferenceSummary = {
   id: string;
   workspaceId?: string;
@@ -55,6 +135,7 @@ export type AglitReferenceSummary = {
   primaryAssistantName?: string;
   primaryAssistantShortDescription?: string;
   primaryAssistantExamplePhrases?: string[];
+  runtimeConfig?: AglitWorkspaceRuntimeConfig;
 };
 
 export type AglitWorkspace = {
@@ -77,6 +158,7 @@ export type AglitWorkspace = {
   primaryAssistantName: string;
   primaryAssistantShortDescription: string;
   primaryAssistantExamplePhrases: string[];
+  runtimeConfig?: AglitWorkspaceRuntimeConfig;
 };
 
 export const resolveReferenceWorkspaceId = (
@@ -438,6 +520,7 @@ export const createReferenceWorkspaces = (
         companyLogoUrl: reference.companyLogoUrl,
         remoteAccessAllowedEmailPatterns: reference.remoteAccessAllowedEmailPatterns,
         websiteBranding: reference.websiteBranding,
+        runtimeConfig: reference.runtimeConfig,
         ...assistant,
       };
     })

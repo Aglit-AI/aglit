@@ -293,6 +293,89 @@ describe('agent system prompt tool approval guidance', () => {
     );
   });
 
+  it('injects workspace default streams and current open stream identifiers', () => {
+    const prompt = buildSystemPromptWithAssets(
+      {
+        id: ROOT_AGENT_ID,
+        name: 'Root Agent',
+        systemPrompt: '${knowledge:workspaceStreams}',
+        toolIds: [],
+      } as any,
+      {
+        workspaceStreams: {
+          workspaceId: 'aglit-workspace',
+          workspaceName: 'Aglit',
+          defaultFocusedStreamId: 'aglit-desktop',
+          defaultStreams: [
+            {
+              id: 'aglit-desktop',
+              displayName: 'Full desktop',
+              type: 'desktop',
+              mode: 'thumbnail-warm',
+              layout: 'focused',
+              description: 'Keep the last captured desktop frame warm.',
+            },
+            {
+              id: 'aglit-web-dev-logs',
+              displayName: 'Web logs',
+              type: 'terminal-log',
+              mode: 'lazy',
+              layout: 'side',
+              ptyId: 'aglit-web-dev',
+              sourceProcessId: 'aglit-web-dev',
+            },
+          ],
+          startStreams: [
+            {
+              id: 'aglit-web-app',
+              displayName: 'Web app',
+              type: 'web-app',
+              mode: 'tab-warm',
+              layout: 'side',
+              website: 'Aglit web app',
+              url: 'http://localhost:6173',
+              startScriptId: 'aglit-web-dev',
+              processId: 'aglit-web-dev',
+              healthCheckUrl: 'http://localhost:6173',
+              heartbeatIntervalMs: 30000,
+            },
+          ],
+          openStreams: [
+            {
+              streamId: 'browser:123',
+              windowId: '123',
+              tabId: '456',
+              appName: 'Chrome',
+              windowName: 'Aglit',
+              status: 'running',
+              type: 'browser',
+            },
+          ],
+        },
+      }
+    );
+
+    expect(prompt).toContain('Workspace Streams Context:');
+    expect(prompt).toContain('Workspace: Aglit');
+    expect(prompt).toContain('Default focused stream: aglit-desktop');
+    expect(prompt).toContain('Default streams:');
+    expect(prompt).toContain(
+      '- aglit-desktop (Full desktop; type=desktop; mode=thumbnail-warm; layout=focused; Keep the last captured desktop frame warm.)'
+    );
+    expect(prompt).toContain(
+      '- aglit-web-dev-logs (Web logs; type=terminal-log; mode=lazy; layout=side; ptyId=aglit-web-dev; sourceProcessId=aglit-web-dev)'
+    );
+    expect(prompt).toContain('Start streams:');
+    expect(prompt).toContain(
+      '- aglit-web-app (Web app; type=web-app; mode=tab-warm; layout=side; website=Aglit web app; url=http://localhost:6173; startScriptId=aglit-web-dev; processId=aglit-web-dev; healthCheckUrl=http://localhost:6173; heartbeatIntervalMs=30000)'
+    );
+    expect(prompt).toContain('Currently open user streams:');
+    expect(prompt).toContain(
+      '- streamId=browser:123 (type=browser; windowId=123; tabId=456; app=Chrome; window=Aglit; status=running)'
+    );
+    expect(prompt).not.toContain('${knowledge:workspaceStreams}');
+  });
+
   it('injects delegation agent hints from short descriptions when the macro is present', () => {
     const prompt = buildSystemPromptWithAssets(
       {
@@ -377,9 +460,13 @@ describe('agent system prompt tool approval guidance', () => {
     expect(prompt).toContain('inspect that screenshot/image yourself');
     expect(prompt).toContain('satisfies the user request');
     expect(prompt).toContain('look intentional, polished, and useful');
-    expect(prompt).toContain('verify the main visible surfaces, navigation, hero/content areas, buttons, contrast');
+    expect(prompt).toContain(
+      'verify the main visible surfaces, navigation, hero/content areas, buttons, contrast'
+    );
     expect(prompt).toContain('do not ship a superficial hue/filter overlay or tiny badge');
-    expect(prompt).toContain('If the screenshot shows a mediocre, partial, obscured, or low-quality result, iterate');
+    expect(prompt).toContain(
+      'If the screenshot shows a mediocre, partial, obscured, or low-quality result, iterate'
+    );
     expect(prompt).toContain(
       'For HTML/site/app and 3D model deliverables, attach both the generated file and the inspected screenshot/preview'
     );

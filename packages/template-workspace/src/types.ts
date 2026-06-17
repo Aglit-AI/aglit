@@ -55,6 +55,86 @@ export interface AglitRepoSkill {
   [key: string]: unknown;
 }
 
+export type AglitWorkspaceDefaultStreamType =
+  | 'desktop'
+  | 'mobile-app'
+  | 'web-app'
+  | 'browser'
+  | 'terminal'
+  | 'terminal-log';
+export type AglitWorkspaceDefaultStreamMode = 'thumbnail-warm' | 'tab-warm' | 'lazy';
+export type AglitWorkspaceStreamLayout = 'focused' | 'side' | 'hidden';
+
+export interface AglitWorkspaceStartScript {
+  id: string;
+  displayName: string;
+  command?: string;
+  macCommand?: string;
+  windowsCommand?: string;
+  linuxCommand?: string;
+  cwd?: string;
+  macCwd?: string;
+  windowsCwd?: string;
+  linuxCwd?: string;
+  runPolicy?: 'once-per-session' | 'ensure-running' | 'manual';
+  ptyId?: string;
+  processId?: string;
+  healthCheckUrl?: string;
+  healthCheckCommand?: string;
+  macHealthCheckCommand?: string;
+  windowsHealthCheckCommand?: string;
+  linuxHealthCheckCommand?: string;
+  description?: string;
+}
+
+export interface AglitWorkspaceStreamBase {
+  id: string;
+  displayName: string;
+  type: AglitWorkspaceDefaultStreamType;
+  mode?: AglitWorkspaceDefaultStreamMode;
+  layout?: AglitWorkspaceStreamLayout;
+  target?: string;
+  appId?: string;
+  website?: string;
+  url?: string;
+  startScriptId?: string;
+  ptyId?: string;
+  processId?: string;
+  sourceProcessId?: string;
+  logPath?: string;
+  description?: string;
+}
+
+export interface AglitWorkspaceDefaultStream extends AglitWorkspaceStreamBase {
+  mode: AglitWorkspaceDefaultStreamMode;
+}
+
+export interface AglitWorkspaceStartStream extends AglitWorkspaceStreamBase {
+  startScript?: AglitWorkspaceStartScript | string;
+  healthCheckUrl?: string;
+  healthCheckCommand?: string;
+  macHealthCheckCommand?: string;
+  windowsHealthCheckCommand?: string;
+  linuxHealthCheckCommand?: string;
+  heartbeatIntervalMs?: number;
+}
+
+export interface AglitWorkspaceResourcePolicy {
+  maxConcurrentLiveStreams?: number;
+  keepLastFrameThumbnails?: boolean;
+  lazyStartMobileSimulator?: boolean;
+  shutdownMobileSimulatorWhenIdle?: boolean;
+  simulatorIdleTimeoutMs?: number;
+}
+
+export interface AglitWorkspaceRuntimeConfig {
+  defaultFocusedStreamId?: string;
+  startScripts?: AglitWorkspaceStartScript[];
+  startStreams?: AglitWorkspaceStartStream[];
+  defaultStreams?: AglitWorkspaceDefaultStream[];
+  resourcePolicy?: AglitWorkspaceResourcePolicy;
+}
+
 export interface AglitRepoResources {
   agents: AgentConfig[];
   tasks: AglitTaskTemplate[];
@@ -85,6 +165,7 @@ export interface AglitRepoPackageManifest {
   teamName?: string;
   companyLogoUrl?: string;
   websiteBranding?: AglitWebsiteBranding;
+  runtime?: AglitWorkspaceRuntimeConfig;
   conventions: AglitRepoConventions;
   resources: AglitRepoResources;
 }

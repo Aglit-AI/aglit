@@ -147,6 +147,7 @@ async function run(): Promise<void> {
     ...(AGLIT_AGLIT_PACKAGE.companyLogoUrl
       ? { companyLogoUrl: AGLIT_AGLIT_PACKAGE.companyLogoUrl }
       : {}),
+    ...(AGLIT_AGLIT_PACKAGE.runtime ? { runtime: AGLIT_AGLIT_PACKAGE.runtime } : {}),
     ...(Array.isArray(resources.agentOverrides) && resources.agentOverrides.length > 0
       ? { resources: { agentOverrides: resources.agentOverrides } }
       : {}),

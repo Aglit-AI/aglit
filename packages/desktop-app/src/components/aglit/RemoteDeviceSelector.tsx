@@ -28,6 +28,7 @@ export interface RemoteHeaderDeviceOption {
     slug?: string;
     companyId?: string;
     companyName?: string;
+    runtimeConfig?: Record<string, unknown>;
     remoteAccessAllowedEmailPatterns?: string[];
   }>;
   tags?: string[];

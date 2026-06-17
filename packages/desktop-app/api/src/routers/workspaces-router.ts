@@ -408,6 +408,7 @@ interface PackageResourceManifest {
   primaryAssistantShortDescription?: string;
   primaryAssistantExamplePhrases?: string[];
   websiteBranding?: WebsiteBrandingConfig;
+  runtimeConfig?: Record<string, unknown>;
   resources: {
     agents: Array<Record<string, unknown>>;
     tasks: Array<Record<string, unknown>>;
@@ -529,6 +530,7 @@ interface PackageReferenceRecord {
   primaryAssistantShortDescription?: string;
   primaryAssistantExamplePhrases?: string[];
   websiteBranding?: WebsiteBrandingConfig;
+  runtimeConfig?: Record<string, unknown>;
   resourceSelection?: ReferenceResourceSelection;
   lastPublishedAt?: string;
   lastPublishedContentHash?: string;
@@ -2042,6 +2044,7 @@ async function loadManifestFromDefaults(
     metadata.primaryAssistantExamplePhrases
   );
   const websiteBranding = normalizeWebsiteBranding(metadata.websiteBranding);
+  const runtimeConfig = toRecord(metadata.runtime) ?? undefined;
 
   const agents = (await readJson('agents/user-agents.json', [])) as Array<Record<string, unknown>>;
   const tasks = normalizeTasks(await readJson('tasks/tasks.json', []));
@@ -2085,6 +2088,7 @@ async function loadManifestFromDefaults(
     ...(primaryAssistantShortDescription ? { primaryAssistantShortDescription } : {}),
     ...(primaryAssistantExamplePhrases.length > 0 ? { primaryAssistantExamplePhrases } : {}),
     ...(websiteBranding ? { websiteBranding } : {}),
+    ...(runtimeConfig ? { runtimeConfig } : {}),
     resources: {
       agents: Array.isArray(agents) ? agents : [],
       tasks,
@@ -2142,6 +2146,7 @@ async function loadPackageManifest(
         resolvedCompanyId
       );
       const normalizedRawWebsiteBranding = normalizeWebsiteBranding(rawManifest?.websiteBranding);
+      const rawRuntimeConfig = toRecord(rawManifest?.runtime);
       const fallbackSkills = defaultsManifest.resources.skills;
       const fallbackWidgets = defaultsManifest.resources.widgets;
 
@@ -2233,6 +2238,11 @@ async function loadPackageManifest(
           ? { websiteBranding: normalizedRawWebsiteBranding }
           : defaultsManifest.websiteBranding
             ? { websiteBranding: defaultsManifest.websiteBranding }
+            : {}),
+        ...(rawRuntimeConfig
+          ? { runtimeConfig: rawRuntimeConfig }
+          : defaultsManifest.runtimeConfig
+            ? { runtimeConfig: defaultsManifest.runtimeConfig }
             : {}),
         resources: {
           agents: Array.isArray(resources.agents)
@@ -4432,6 +4442,7 @@ async function listReferences(
         websiteBranding:
           normalizeWebsiteBranding(context.manifest.websiteBranding) ||
           normalizeWebsiteBranding(record.websiteBranding),
+        runtimeConfig: context.manifest.runtimeConfig ?? record.runtimeConfig,
       };
     })
   );
@@ -4495,6 +4506,7 @@ async function listReferences(
         record.primaryAssistantExamplePhrases
       ),
       websiteBranding: normalizeWebsiteBranding(record.websiteBranding),
+      runtimeConfig: toRecord(record.runtimeConfig) ?? undefined,
     };
   });
 
@@ -4891,6 +4903,7 @@ async function buildReferenceRecordFromContext(
     websiteBranding:
       normalizeWebsiteBranding(context.manifest.websiteBranding) ||
       normalizeWebsiteBranding(existing?.websiteBranding),
+    runtimeConfig: context.manifest.runtimeConfig ?? existing?.runtimeConfig,
     resourceSelection: normalizeReferenceResourceSelection(existing?.resourceSelection),
     lastPublishedAt: existing?.lastPublishedAt,
     lastPublishedContentHash: existing?.lastPublishedContentHash,
@@ -5050,6 +5063,7 @@ async function refreshReference(
       websiteBranding:
         normalizeWebsiteBranding(context.manifest.websiteBranding) ||
         normalizeWebsiteBranding(record.websiteBranding),
+      runtimeConfig: context.manifest.runtimeConfig ?? record.runtimeConfig,
       lastError: undefined,
     };
     updatedRecord = appendReferenceHistory(
@@ -5311,6 +5325,10 @@ async function buildServerReferenceRecord(
       normalizeWebsiteBranding(resolvedContext?.manifest.websiteBranding) ||
       normalizeWebsiteBranding((toRecord(payload.metadata) || {}).websiteBranding) ||
       normalizeWebsiteBranding(existing?.websiteBranding),
+    runtimeConfig:
+      resolvedContext?.manifest.runtimeConfig ??
+      toRecord((toRecord(payload.metadata) || {}).runtime) ??
+      existing?.runtimeConfig,
     packageName: firstNonEmptyString(
       resolvedContext
         ? await readPackageNameFromPackageJson(resolvedContext.packageRoot)
@@ -6097,6 +6115,7 @@ async function publishReferenceToServer(
             .filter((entry): entry is string => entry.length > 0),
         }
       : {}),
+    ...(toRecord(reference.runtimeConfig) ? { runtime: reference.runtimeConfig } : {}),
   };
 
   const baseUrl = resolvePublicApiBaseUrl();
@@ -7104,6 +7123,8 @@ export function createWorkspaceRouter(
             normalizeWebsiteBranding(context.manifest.websiteBranding) ||
             normalizeWebsiteBranding(existing?.websiteBranding) ||
             normalizeWebsiteBranding(record.websiteBranding),
+          runtimeConfig:
+            context.manifest.runtimeConfig ?? existing?.runtimeConfig ?? record.runtimeConfig,
         };
         scopedRecord = appendReferenceHistory(
           scopedRecord,

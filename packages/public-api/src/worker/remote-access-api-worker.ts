@@ -485,6 +485,7 @@ type ScopedRemoteDeviceRecord = {
     primaryAssistantName?: string;
     primaryAssistantShortDescription?: string;
     primaryAssistantExamplePhrases?: string[];
+    runtimeConfig?: Record<string, unknown>;
     remoteAccessAllowedEmailPatterns?: string[];
   }>;
 };
@@ -696,6 +697,9 @@ const resolveManagedRegistryDeviceMetadata = (
             ...(typeof workspace.companyName === 'string' && workspace.companyName.trim().length > 0
               ? { companyName: workspace.companyName.trim() }
               : {}),
+            ...(asRecord(workspace.runtimeConfig)
+              ? { runtimeConfig: workspace.runtimeConfig }
+              : {}),
             remoteAccessAllowedEmailPatterns: normalizeRemoteAccessAllowedEmailPatterns(
               workspace.remoteAccessAllowedEmailPatterns
             ),
@@ -749,6 +753,7 @@ const loadManagedRegistryDeviceForViewer = (
       ...(typeof workspace.companyName === 'string' && workspace.companyName.trim().length > 0
         ? { companyName: workspace.companyName.trim() }
         : {}),
+      ...(asRecord(workspace.runtimeConfig) ? { runtimeConfig: workspace.runtimeConfig } : {}),
       remoteAccessAllowedEmailPatterns: normalizeRemoteAccessAllowedEmailPatterns(
         workspace.remoteAccessAllowedEmailPatterns
       ),
@@ -812,6 +817,7 @@ const normalizeManagedRegistryWorkspaceRecord = (
     ...(typeof workspace.companyLogoUrl === 'string' && workspace.companyLogoUrl.trim().length > 0
       ? { companyLogoUrl: workspace.companyLogoUrl.trim() }
       : {}),
+    ...(asRecord(workspace.runtimeConfig) ? { runtimeConfig: workspace.runtimeConfig } : {}),
     remoteAccessAllowedEmailPatterns: normalizeRemoteAccessAllowedEmailPatterns(
       workspace.remoteAccessAllowedEmailPatterns
     ),
@@ -1018,6 +1024,7 @@ type GeneratedEnterpriseWorkspaceBootstrap = {
   primaryAssistantExamplePhrases?: string[];
   remoteAccessAllowedEmailPatterns?: string[];
   websiteBranding?: Record<string, unknown>;
+  runtimeConfig?: Record<string, unknown>;
   bootstrapResources?: Record<string, unknown>;
   isDemoComputer?: boolean;
 };
@@ -1163,6 +1170,7 @@ const resolveBuiltinPublicWorkspaceBootstrap = (params: {
         : {}),
       ...(remoteAccessAllowedEmailPatterns.length > 0 ? { remoteAccessAllowedEmailPatterns } : {}),
       ...(match.websiteBranding ? { websiteBranding: match.websiteBranding } : {}),
+      ...(match.runtimeConfig ? { runtimeConfig: match.runtimeConfig } : {}),
       ...(match.bootstrapResources ? { bootstrapResources: match.bootstrapResources } : {}),
     },
     isDemoComputer: match.isDemoComputer === true,
@@ -2309,6 +2317,14 @@ const resolveManagedWorkspaceAccessPatch = (
       ),
     ])
   );
+  const runtimeConfig =
+    asRecord(match.runtimeConfig) ??
+    (managedWorkspaces.some(workspace => trimOptionalString(workspace.slug) === 'aglit-workspace')
+      ? asRecord(
+          GENERATED_ENTERPRISE_WORKSPACES.find(workspace => workspace.slug === 'aglit-workspace')
+            ?.runtimeConfig
+        )
+      : null);
 
   return {
     ...(trimOptionalString(match.slug) ? { slug: trimOptionalString(match.slug) } : {}),
@@ -2343,6 +2359,7 @@ const resolveManagedWorkspaceAccessPatch = (
     ...(Array.isArray(match.primaryAssistantExamplePhrases)
       ? { primaryAssistantExamplePhrases: match.primaryAssistantExamplePhrases }
       : {}),
+    ...(runtimeConfig ? { runtimeConfig } : {}),
     ...(remoteAccessAllowedEmailPatterns.length > 0
       ? { remoteAccessAllowedEmailPatterns }
       : Array.isArray(scopedDeviceRecord.remoteAccessAllowedEmailPatterns)
@@ -7159,11 +7176,10 @@ const serveRemoteAccessPageEntry = async (
       vanitySubdomain,
     }
   );
-  if (isScopedAccessRoute && workspaceId && authenticatedUser && !deviceId) {
-    const scopedDeviceRecord = await loadPreferredScopedWorkspaceDevice(
-      getRemoteEnv(c),
-      workspaceId
-    );
+  if (isScopedAccessRoute && workspaceId && authenticatedUser) {
+    const scopedDeviceRecord = deviceId
+      ? await loadGlobalDeviceRegistrationByDeviceId(getRemoteEnv(c), deviceId)
+      : await loadPreferredScopedWorkspaceDevice(getRemoteEnv(c), workspaceId);
     const managedWorkspaceAccessPatch = resolveManagedWorkspaceAccessPatch(
       scopedDeviceRecord,
       workspaceId
@@ -7959,7 +7975,12 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     return fetch(new Request(targetUrl, c.req.raw));
   }
   const authenticatedUser = await resolveAuthenticatedUser(c);
-  if (!authenticatedUser && requestHostname === 'app.aglit.ai' && isPageEntryRequest) {
+  if (
+    !authenticatedUser &&
+    requestHostname === 'app.aglit.ai' &&
+    isPageEntryRequest &&
+    !hasScopedAccessContext
+  ) {
     return Response.redirect('https://aglit.ai', 302);
   }
   if (!authenticatedUser && !hasScopedAccessContext && !allowPublicUnauthenticatedPageEntry) {
@@ -8053,10 +8074,11 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         vanitySubdomain,
       }
     );
-    const scopedDeviceRecord =
-      !requestedDeviceId && authenticatedUser
-        ? await loadPreferredScopedWorkspaceDevice(getRemoteEnv(c), requestedWorkspaceId)
-        : null;
+    const scopedDeviceRecord = authenticatedUser
+      ? requestedDeviceId
+        ? await loadGlobalDeviceRegistrationByDeviceId(getRemoteEnv(c), requestedDeviceId)
+        : await loadPreferredScopedWorkspaceDevice(getRemoteEnv(c), requestedWorkspaceId)
+      : null;
     const managedWorkspaceAccessPatch = resolveManagedWorkspaceAccessPatch(
       scopedDeviceRecord,
       requestedWorkspaceId
@@ -8174,6 +8196,9 @@ const handleChatRequest = async (c: HonoRequestContext) => {
                   primaryAssistantExamplePhrases:
                     publishedWorkspaceAccess.primaryAssistantExamplePhrases,
                 }
+              : {}),
+            ...(asRecord(publishedWorkspaceAccess?.runtimeConfig)
+              ? { runtimeConfig: publishedWorkspaceAccess?.runtimeConfig }
               : {}),
           }
         : null;

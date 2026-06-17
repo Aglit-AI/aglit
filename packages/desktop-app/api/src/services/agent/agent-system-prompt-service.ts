@@ -45,7 +45,7 @@ const USER_FOLLOWUP_GUIDANCE =
   'User follow-ups: If a tool response contains _meta.x_aglit_user_msg, the user sent a message during tool execution. STOP your current task, acknowledge their message immediately, and address their new request. If they said "nvm" or similar, abandon the current task entirely and pivot to what they asked for. If the new request is complex or multi-step, add todos via p1_todo after acknowledging so it is tracked, then work through it. respond_to_user tool responses may include nextUserMessage and/or _meta.x_aglit_user_msg; treat either as the new user message. If it also includes openApps, recommendedCustomTools, or recommendedSkills, treat them as the latest context and prefer them over earlier prompt context.';
 
 const RESOURCE_HEALTH_GUIDANCE =
-  'Resource health hints: If a tool response contains _meta.x_aglit_resource_hint or a [RESOURCE HEALTH HINT] block, treat it as current device health context from Aglit. When CPU or memory is high, avoid starting expensive duplicate browser/desktop/terminal/stream/deploy work until you have checked active processes, captures, streams, or stuck tools. For reliability, performance, stream, deploy, or stuck-session tasks, prioritize diagnosing and reducing the resource spike before continuing.';
+  'Resource health hints: If a tool response contains _meta.x_aglit_ai_warning, _meta.x_aglit_resource_hint, or a [RESOURCE HEALTH HINT] block, treat it as current device health context from Aglit. When CPU or memory is high, avoid starting expensive duplicate browser/desktop/terminal/stream/deploy work until you have checked active processes, captures, streams, or stuck tools. For reliability, performance, stream, deploy, or stuck-session tasks, prioritize diagnosing and reducing the resource spike before continuing.';
 
 const IMAGE_TO_3D_GUIDANCE =
   'IMAGE-TO-3D: Preferred workflow order is: (1) capture/read the referenced image first (frontmost screen/tab when the user says "this"), (2) run the primary cleanup/edit tool path to isolate the subject and produce a clean image asset, then (3) run the primary 3D generation tool path using that cleaned asset. For 3D requests that need an anime, T-pose, pose-normalized, or cleaned reference image, prefer ChatGPT/custom_web_chatgpt or provider-native image generation/editing for that initial image edit/generation step when available; do not skip straight to the 3D generator with a messy source image unless no image-editing path is available. When cleanup/edit prompts are needed, be explicit: remove background to transparent PNG, keep only the subject, remove non-subject accessories/straps/text overlays, keep the full body visible and centered, and normalize to a neutral front-facing stance when the subject is character/plush/humanoid. If recommended skills are present, read them early and use them to guide the exact site/workflow instead of improvising brand-specific steps from memory. Do not hand-build primitive meshes or generate ad-hoc STL via browser execute_javascript unless the user explicitly wants a quick local/offline draft or the primary workflow is unavailable/blocked. If the user references an already-open browser tab/page, inspect that current tab first and continue there; do not start in a new tab unless the active tab cannot complete the task. Minimize tool count and tab churn: avoid repeated list_tabs/switch_tab loops after a valid tab is established, avoid repeated DOM re-scans once a valid control is found, use CSS-valid selectors only (no :has-text in query_dom), and only call check_download_progress when you have a streamId from download_file.';
@@ -608,6 +608,50 @@ export interface SimilarSession {
   score: number;
 }
 
+export interface WorkspaceDefaultStreamPromptInfo {
+  id: string;
+  displayName?: string;
+  type?: string;
+  mode?: string;
+  layout?: string;
+  target?: string;
+  appId?: string;
+  website?: string;
+  url?: string;
+  startScriptId?: string;
+  ptyId?: string;
+  processId?: string;
+  sourceProcessId?: string;
+  logPath?: string;
+  description?: string;
+}
+
+export interface WorkspaceStartStreamPromptInfo extends WorkspaceDefaultStreamPromptInfo {
+  startScript?: string;
+  healthCheckUrl?: string;
+  healthCheckCommand?: string;
+  heartbeatIntervalMs?: number;
+}
+
+export interface OpenWorkspaceStreamPromptInfo {
+  streamId: string;
+  windowId?: string | number | null;
+  tabId?: string | number | null;
+  appName?: string | null;
+  windowName?: string | null;
+  status?: string | null;
+  type?: string | null;
+}
+
+export interface WorkspaceStreamsPromptInfo {
+  workspaceId?: string | null;
+  workspaceName?: string | null;
+  defaultFocusedStreamId?: string | null;
+  startStreams?: WorkspaceStartStreamPromptInfo[] | null;
+  defaultStreams?: WorkspaceDefaultStreamPromptInfo[] | null;
+  openStreams?: OpenWorkspaceStreamPromptInfo[] | null;
+}
+
 /**
  * Options for building system prompt
  */
@@ -628,6 +672,8 @@ export interface BuildSystemPromptOptions {
   delegationAgents?: DelegationAgent[] | null;
   /** Similar past sessions based on user query (FTS5 search results) */
   similarSessions?: SimilarSession[] | null;
+  /** Workspace default streams and currently open stream identifiers */
+  workspaceStreams?: WorkspaceStreamsPromptInfo | null;
 }
 
 /**
@@ -755,6 +801,142 @@ function formatSimilarSessionsForSystemPrompt(sessions?: SimilarSession[] | null
   return lines.join('\n');
 }
 
+function stringifyPromptValue(value: unknown): string | null {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return String(value);
+  }
+  return null;
+}
+
+function formatWorkspaceStreamsForSystemPrompt(
+  workspaceStreams?: WorkspaceStreamsPromptInfo | null
+): string | null {
+  if (!workspaceStreams) {
+    return null;
+  }
+
+  const defaultStreams = Array.isArray(workspaceStreams.defaultStreams)
+    ? workspaceStreams.defaultStreams
+    : [];
+  const startStreams = Array.isArray(workspaceStreams.startStreams)
+    ? workspaceStreams.startStreams
+    : [];
+  const openStreams = Array.isArray(workspaceStreams.openStreams)
+    ? workspaceStreams.openStreams
+    : [];
+  if (defaultStreams.length === 0 && startStreams.length === 0 && openStreams.length === 0) {
+    return null;
+  }
+
+  const lines: string[] = ['Workspace Streams Context:'];
+  const workspaceLabel =
+    stringifyPromptValue(workspaceStreams.workspaceName) ??
+    stringifyPromptValue(workspaceStreams.workspaceId);
+  if (workspaceLabel) {
+    lines.push(`Workspace: ${workspaceLabel}`);
+  }
+  const defaultFocusedStreamId = stringifyPromptValue(workspaceStreams.defaultFocusedStreamId);
+  if (defaultFocusedStreamId) {
+    lines.push(`Default focused stream: ${defaultFocusedStreamId}`);
+  }
+
+  if (defaultStreams.length > 0) {
+    lines.push('Default streams:');
+    for (const stream of defaultStreams) {
+      const id = stringifyPromptValue(stream.id);
+      if (!id) {
+        continue;
+      }
+      const detailParts = [
+        stringifyPromptValue(stream.displayName),
+        stringifyPromptValue(stream.type) ? `type=${stream.type}` : null,
+        stringifyPromptValue(stream.mode) ? `mode=${stream.mode}` : null,
+        stringifyPromptValue(stream.layout) ? `layout=${stream.layout}` : null,
+        stringifyPromptValue(stream.target) ? `target=${stream.target}` : null,
+        stringifyPromptValue(stream.appId) ? `appId=${stream.appId}` : null,
+        stringifyPromptValue(stream.website) ? `website=${stream.website}` : null,
+        stringifyPromptValue(stream.url) ? `url=${stream.url}` : null,
+        stringifyPromptValue(stream.startScriptId) ? `startScriptId=${stream.startScriptId}` : null,
+        stringifyPromptValue(stream.ptyId) ? `ptyId=${stream.ptyId}` : null,
+        stringifyPromptValue(stream.processId) ? `processId=${stream.processId}` : null,
+        stringifyPromptValue(stream.sourceProcessId)
+          ? `sourceProcessId=${stream.sourceProcessId}`
+          : null,
+        stringifyPromptValue(stream.logPath) ? `logPath=${stream.logPath}` : null,
+        stringifyPromptValue(stream.description),
+      ].filter((part): part is string => Boolean(part));
+      lines.push(`- ${id}${detailParts.length > 0 ? ` (${detailParts.join('; ')})` : ''}`);
+    }
+  }
+
+  if (startStreams.length > 0) {
+    lines.push('Start streams:');
+    for (const stream of startStreams) {
+      const id = stringifyPromptValue(stream.id);
+      if (!id) {
+        continue;
+      }
+      const detailParts = [
+        stringifyPromptValue(stream.displayName),
+        stringifyPromptValue(stream.type) ? `type=${stream.type}` : null,
+        stringifyPromptValue(stream.mode) ? `mode=${stream.mode}` : null,
+        stringifyPromptValue(stream.layout) ? `layout=${stream.layout}` : null,
+        stringifyPromptValue(stream.target) ? `target=${stream.target}` : null,
+        stringifyPromptValue(stream.appId) ? `appId=${stream.appId}` : null,
+        stringifyPromptValue(stream.website) ? `website=${stream.website}` : null,
+        stringifyPromptValue(stream.url) ? `url=${stream.url}` : null,
+        stringifyPromptValue(stream.startScriptId) ? `startScriptId=${stream.startScriptId}` : null,
+        stringifyPromptValue(stream.ptyId) ? `ptyId=${stream.ptyId}` : null,
+        stringifyPromptValue(stream.processId) ? `processId=${stream.processId}` : null,
+        stringifyPromptValue(stream.sourceProcessId)
+          ? `sourceProcessId=${stream.sourceProcessId}`
+          : null,
+        stringifyPromptValue(stream.logPath) ? `logPath=${stream.logPath}` : null,
+        stringifyPromptValue(stream.startScript) ? `startScript=${stream.startScript}` : null,
+        stringifyPromptValue(stream.healthCheckUrl)
+          ? `healthCheckUrl=${stream.healthCheckUrl}`
+          : null,
+        stringifyPromptValue(stream.healthCheckCommand)
+          ? `healthCheckCommand=${stream.healthCheckCommand}`
+          : null,
+        typeof stream.heartbeatIntervalMs === 'number' &&
+        Number.isFinite(stream.heartbeatIntervalMs)
+          ? `heartbeatIntervalMs=${stream.heartbeatIntervalMs}`
+          : null,
+        stringifyPromptValue(stream.description),
+      ].filter((part): part is string => Boolean(part));
+      lines.push(`- ${id}${detailParts.length > 0 ? ` (${detailParts.join('; ')})` : ''}`);
+    }
+  }
+
+  if (openStreams.length > 0) {
+    lines.push('Currently open user streams:');
+    for (const stream of openStreams) {
+      const streamId = stringifyPromptValue(stream.streamId);
+      if (!streamId) {
+        continue;
+      }
+      const detailParts = [
+        stringifyPromptValue(stream.type) ? `type=${stream.type}` : null,
+        stringifyPromptValue(stream.windowId) ? `windowId=${stream.windowId}` : null,
+        stringifyPromptValue(stream.tabId) ? `tabId=${stream.tabId}` : null,
+        stringifyPromptValue(stream.appName) ? `app=${stream.appName}` : null,
+        stringifyPromptValue(stream.windowName) ? `window=${stream.windowName}` : null,
+        stringifyPromptValue(stream.status) ? `status=${stream.status}` : null,
+      ].filter((part): part is string => Boolean(part));
+      lines.push(
+        `- streamId=${streamId}${detailParts.length > 0 ? ` (${detailParts.join('; ')})` : ''}`
+      );
+    }
+  }
+
+  return lines.length > 1 ? lines.join('\n') : null;
+}
+
 /**
  * Build the voice mode prompt section
  */
@@ -814,6 +996,7 @@ export function buildSystemPromptWithAssets(
   let recommendedSkills: RecommendedSkill[] | null | undefined;
   let delegationAgents: DelegationAgent[] | null | undefined;
   let similarSessions: SimilarSession[] | null | undefined;
+  let workspaceStreams: WorkspaceStreamsPromptInfo | null | undefined;
 
   if (typeof memoriesOrOptions === 'string' || memoriesOrOptions === null) {
     memories = memoriesOrOptions;
@@ -830,12 +1013,14 @@ export function buildSystemPromptWithAssets(
     recommendedSkills = memoriesOrOptions.recommendedSkills;
     delegationAgents = memoriesOrOptions.delegationAgents;
     similarSessions = memoriesOrOptions.similarSessions;
+    workspaceStreams = memoriesOrOptions.workspaceStreams;
   }
 
   let basePrompt = agent.systemPrompt?.trim();
   const recommendedSkillsContent =
     formatRecommendedSkillsForSystemPrompt(recommendedSkills) || null;
   const delegationAgentsContent = formatDelegationAgentsForSystemPrompt(delegationAgents) || null;
+  const workspaceStreamsContent = formatWorkspaceStreamsForSystemPrompt(workspaceStreams) || null;
   const basePromptUsesRecommendedSkillsMacro =
     typeof basePrompt === 'string' && basePrompt.includes('${knowledge:recommendedSkills}');
   const hasAvatarTool = Array.isArray(agent.toolIds) && agent.toolIds.includes('p1_avatar');
@@ -844,9 +1029,7 @@ export function buildSystemPromptWithAssets(
   const hasCreationToolSurface =
     Array.isArray(agent.toolIds) &&
     agent.toolIds.some(toolId =>
-      ['p1_custom', 'p1_file', 'custom_web_chatgpt', 'custom_web_meshy_ai'].includes(
-        String(toolId)
-      )
+      ['p1_custom', 'p1_file', 'custom_web_chatgpt', 'custom_web_meshy_ai'].includes(String(toolId))
     );
   const assetsSection = formatAgentAssetsForPrompt(agent.assets);
   const memoriesSection = formatMemoriesForSystemPrompt(memories);
@@ -888,6 +1071,14 @@ export function buildSystemPromptWithAssets(
     const readOnlyToolsContent =
       formatReadOnlyToolsAndActionsForSystemPrompt(recommendedCustomTools);
     basePrompt = basePrompt.replace(/\$\{knowledge:getP1ReadOnlyTools\}/g, readOnlyToolsContent);
+  }
+
+  // Substitute ${knowledge:workspaceStreams} macro in base prompt if present
+  if (basePrompt && basePrompt.includes('${knowledge:workspaceStreams}')) {
+    basePrompt = basePrompt.replace(
+      /\$\{knowledge:workspaceStreams\}/g,
+      workspaceStreamsContent ?? ''
+    );
   }
 
   // Similar sessions macro is deprecated; always remove it to avoid blocking searches.

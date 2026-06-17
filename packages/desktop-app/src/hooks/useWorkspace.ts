@@ -9,6 +9,7 @@ import {
   type AglitWebsiteBranding,
   type AglitWebsiteBrandingFont,
   type AglitWorkspace,
+  type AglitWorkspaceRuntimeConfig,
 } from '@/components/aglit/aglitWorkspaceModel';
 import { getDesktopLocalPackageResourceUrl, getRemoteSessionToken } from '@/config/api';
 import { isElectronDesktopContext } from '@/config/app-execution-context';
@@ -159,6 +160,13 @@ const normalizeWebsiteBranding = (value: unknown): AglitWebsiteBranding | undefi
   };
 };
 
+const normalizeRuntimeConfig = (value: unknown): AglitWorkspaceRuntimeConfig | undefined => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return undefined;
+  }
+  return value as AglitWorkspaceRuntimeConfig;
+};
+
 const normalizeReferences = (references: unknown): AglitReferenceSummary[] => {
   if (!Array.isArray(references)) {
     return [];
@@ -213,6 +221,7 @@ const normalizeReferences = (references: unknown): AglitReferenceSummary[] => {
       primaryAssistantName: toTrimmedString(value.primaryAssistantName),
       primaryAssistantShortDescription: toTrimmedString(value.primaryAssistantShortDescription),
       primaryAssistantExamplePhrases: normalizePhraseList(value.primaryAssistantExamplePhrases),
+      runtimeConfig: normalizeRuntimeConfig((reference as Record<string, unknown>).runtimeConfig),
     };
 
     if (normalizedReference.id.length === 0 || normalizedReference.slug.length === 0) {
@@ -360,6 +369,7 @@ const buildReferenceFromActiveAccess = (
       access.remoteAccessAllowedEmailPatterns
     ),
     websiteBranding: access.websiteBranding,
+    runtimeConfig: access.runtimeConfig,
     primaryAssistantAgentId: normalizedPrimaryAssistantAgentId,
     primaryAssistantName: toTrimmedString(access.primaryAssistantName),
     primaryAssistantShortDescription: toTrimmedString(access.primaryAssistantShortDescription),
@@ -413,6 +423,7 @@ const mergeReferenceWithActiveAccess = (
         ? accessRemoteAccessAllowedEmailPatterns
         : reference.remoteAccessAllowedEmailPatterns,
     websiteBranding: access.websiteBranding ?? reference.websiteBranding,
+    runtimeConfig: access.runtimeConfig ?? reference.runtimeConfig,
     primaryAssistantAgentId:
       accessPrimaryAssistantAgentId ||
       normalizePrimaryAssistantAgentId(reference.primaryAssistantAgentId),

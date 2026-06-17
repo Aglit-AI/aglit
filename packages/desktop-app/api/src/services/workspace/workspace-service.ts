@@ -54,6 +54,7 @@ interface PackageResourceManifest {
   primaryAssistantShortDescription?: string;
   primaryAssistantExamplePhrases?: string[];
   websiteBranding?: Record<string, unknown>;
+  runtimeConfig?: Record<string, unknown>;
   resources: {
     agents: Array<Record<string, unknown>>;
     tasks: Array<Record<string, unknown>>;
@@ -176,6 +177,7 @@ function buildEffectiveReference(
       context.manifest.websiteBranding && typeof context.manifest.websiteBranding === 'object'
         ? context.manifest.websiteBranding
         : reference.websiteBranding,
+    runtimeConfig: toRecord(context.manifest.runtimeConfig) ?? reference.runtimeConfig,
   };
 }
 
@@ -302,6 +304,7 @@ export interface PackageReferenceRecord {
   primaryAssistantShortDescription?: string;
   primaryAssistantExamplePhrases?: string[];
   websiteBranding?: Record<string, unknown>;
+  runtimeConfig?: Record<string, unknown>;
   resourceSelection?: ReferenceResourceSelection;
 }
 
@@ -702,6 +705,7 @@ function mergeStoredWorkspaceMetadataIntoCodeReference(
         ? codeReference.primaryAssistantExamplePhrases
         : storedReference.primaryAssistantExamplePhrases,
     websiteBranding: codeReference.websiteBranding ?? storedReference.websiteBranding,
+    runtimeConfig: codeReference.runtimeConfig ?? storedReference.runtimeConfig,
   };
 }
 
@@ -1169,6 +1173,7 @@ async function loadManifestFromDefaults(defaultsRoot: string): Promise<PackageRe
     metadata.websiteBranding && typeof metadata.websiteBranding === 'object'
       ? (metadata.websiteBranding as Record<string, unknown>)
       : undefined;
+  const runtimeConfig = toRecord(metadata.runtime) ?? undefined;
 
   const agents = (await readJson('agents/user-agents.json', [])) as Array<Record<string, unknown>>;
   const tasks = normalizeTasks(await readJson('tasks/tasks.json', []));
@@ -1198,6 +1203,7 @@ async function loadManifestFromDefaults(defaultsRoot: string): Promise<PackageRe
     ...(primaryAssistantShortDescription ? { primaryAssistantShortDescription } : {}),
     ...(primaryAssistantExamplePhrases.length > 0 ? { primaryAssistantExamplePhrases } : {}),
     ...(websiteBranding ? { websiteBranding } : {}),
+    ...(runtimeConfig ? { runtimeConfig } : {}),
     resources: {
       agents: Array.isArray(agents) ? agents : [],
       tasks,
@@ -1343,6 +1349,7 @@ async function listBundledPackageReferencesUncached(): Promise<PackageReferenceR
             ? { primaryAssistantExamplePhrases: manifest.primaryAssistantExamplePhrases }
             : {}),
           ...(manifest.websiteBranding ? { websiteBranding: manifest.websiteBranding } : {}),
+          ...(manifest.runtimeConfig ? { runtimeConfig: manifest.runtimeConfig } : {}),
         });
         logWorkspaceServiceTrace('listBundledPackageReferences:entry:done', {
           entry,
@@ -1528,6 +1535,7 @@ async function loadPackageManifestUncached(
             rawManifest?.websiteBranding && typeof rawManifest.websiteBranding === 'object'
               ? (rawManifest.websiteBranding as PackageResourceManifest['websiteBranding'])
               : defaultsManifest.websiteBranding,
+          runtimeConfig: toRecord(rawManifest?.runtime) ?? defaultsManifest.runtimeConfig,
           resources: {
             agents: Array.isArray(resources.agents)
               ? (resources.agents as Array<Record<string, unknown>>)

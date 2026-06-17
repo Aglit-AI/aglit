@@ -43,11 +43,15 @@ import { listGlobalSkillsForAgent } from '../skills/global-skills-service';
 import {
   buildSystemPromptWithAssets,
   type DelegationAgent,
+  type OpenWorkspaceStreamPromptInfo,
   type OpenAppInfo,
   type RecommendedSkill,
   type SimilarSession,
   type UserInfo,
   type VoicePersonality,
+  type WorkspaceDefaultStreamPromptInfo,
+  type WorkspaceStartStreamPromptInfo,
+  type WorkspaceStreamsPromptInfo,
   resolveOsLabel,
 } from '../agent/agent-system-prompt-service';
 import { getFrontmostAppsContext } from '../agent/frontmost-window-context-service';
@@ -109,6 +113,7 @@ import type { BrowserProfileService } from '../profile/browser-profile-service';
 import type { DesktopAppProfileService } from '../profile/desktop-app-profile-service';
 import type { TerminalProfileService } from '../profile/terminal-profile-service';
 import { SystemSettingsService } from '../system-settings-service';
+import { listPackageReferences } from '../workspace/workspace-service';
 import type { DesktopWindow } from '../tool/first-party-providers/desktop/types';
 import { ScreenVisionService } from '../vision/screen-vision-service';
 import { getTelemetryProxyService } from '../core/telemetry-proxy-service';
@@ -897,6 +902,237 @@ const normalizeRequestImageAttachment = (
   return { path: rawPath, mimeType };
 };
 
+const normalizePromptString = (value: unknown): string | undefined => {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+};
+
+const normalizePromptNumber = (value: unknown): number | undefined => {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return undefined;
+  }
+  return value;
+};
+
+const normalizeWorkspaceStreamCommon = (
+  stream: unknown
+): WorkspaceDefaultStreamPromptInfo | null => {
+  if (!stream || typeof stream !== 'object') {
+    return null;
+  }
+  const record = stream as Record<string, unknown>;
+  const id = normalizePromptString(record.id);
+  if (!id) {
+    return null;
+  }
+  return {
+    id,
+    ...(normalizePromptString(record.displayName)
+      ? { displayName: normalizePromptString(record.displayName) }
+      : {}),
+    ...(normalizePromptString(record.type) ? { type: normalizePromptString(record.type) } : {}),
+    ...(normalizePromptString(record.mode) ? { mode: normalizePromptString(record.mode) } : {}),
+    ...(normalizePromptString(record.layout)
+      ? { layout: normalizePromptString(record.layout) }
+      : {}),
+    ...(normalizePromptString(record.target)
+      ? { target: normalizePromptString(record.target) }
+      : {}),
+    ...(normalizePromptString(record.appId) ? { appId: normalizePromptString(record.appId) } : {}),
+    ...(normalizePromptString(record.website)
+      ? { website: normalizePromptString(record.website) }
+      : {}),
+    ...(normalizePromptString(record.url) ? { url: normalizePromptString(record.url) } : {}),
+    ...(normalizePromptString(record.startScriptId)
+      ? { startScriptId: normalizePromptString(record.startScriptId) }
+      : {}),
+    ...(normalizePromptString(record.ptyId) ? { ptyId: normalizePromptString(record.ptyId) } : {}),
+    ...(normalizePromptString(record.processId)
+      ? { processId: normalizePromptString(record.processId) }
+      : {}),
+    ...(normalizePromptString(record.sourceProcessId)
+      ? { sourceProcessId: normalizePromptString(record.sourceProcessId) }
+      : {}),
+    ...(normalizePromptString(record.logPath)
+      ? { logPath: normalizePromptString(record.logPath) }
+      : {}),
+    ...(normalizePromptString(record.description)
+      ? { description: normalizePromptString(record.description) }
+      : {}),
+  };
+};
+
+const normalizeWorkspaceDefaultStreams = (
+  runtimeConfig: Record<string, unknown> | undefined
+): WorkspaceDefaultStreamPromptInfo[] => {
+  const streams = Array.isArray(runtimeConfig?.defaultStreams) ? runtimeConfig.defaultStreams : [];
+  const normalized: WorkspaceDefaultStreamPromptInfo[] = [];
+  for (const stream of streams) {
+    const normalizedStream = normalizeWorkspaceStreamCommon(stream);
+    if (normalizedStream) {
+      normalized.push(normalizedStream);
+    }
+  }
+  return normalized;
+};
+
+const normalizeWorkspaceStartStreams = (
+  runtimeConfig: Record<string, unknown> | undefined
+): WorkspaceStartStreamPromptInfo[] => {
+  const streams = Array.isArray(runtimeConfig?.startStreams) ? runtimeConfig.startStreams : [];
+  const normalized: WorkspaceStartStreamPromptInfo[] = [];
+  for (const stream of streams) {
+    const normalizedStream = normalizeWorkspaceStreamCommon(stream);
+    if (!normalizedStream || !stream || typeof stream !== 'object') {
+      continue;
+    }
+    const record = stream as Record<string, unknown>;
+    const inlineStartScript =
+      normalizePromptString(record.startScript) ??
+      (record.startScript && typeof record.startScript === 'object'
+        ? normalizePromptString((record.startScript as Record<string, unknown>).command)
+        : undefined);
+    normalized.push({
+      ...normalizedStream,
+      ...(inlineStartScript ? { startScript: inlineStartScript } : {}),
+      ...(normalizePromptString(record.healthCheckUrl)
+        ? { healthCheckUrl: normalizePromptString(record.healthCheckUrl) }
+        : {}),
+      ...(normalizePromptString(record.healthCheckCommand)
+        ? { healthCheckCommand: normalizePromptString(record.healthCheckCommand) }
+        : {}),
+      ...(normalizePromptNumber(record.heartbeatIntervalMs)
+        ? { heartbeatIntervalMs: normalizePromptNumber(record.heartbeatIntervalMs) }
+        : {}),
+    });
+  }
+  return normalized;
+};
+
+const resolveWorkspaceDefaultStreamsForPrompt = async (
+  storageManager: FileStorageManager,
+  workspaceId: string | undefined
+): Promise<{
+  workspaceId?: string;
+  workspaceName?: string;
+  defaultFocusedStreamId?: string;
+  startStreams: WorkspaceStartStreamPromptInfo[];
+  defaultStreams: WorkspaceDefaultStreamPromptInfo[];
+}> => {
+  const normalizedWorkspaceId = normalizePromptString(workspaceId);
+  if (!normalizedWorkspaceId) {
+    return { startStreams: [], defaultStreams: [] };
+  }
+
+  try {
+    const references = await listPackageReferences(storageManager);
+    const reference = references.find(candidate => {
+      return (
+        candidate.id === normalizedWorkspaceId ||
+        candidate.slug === normalizedWorkspaceId ||
+        candidate.companyId === normalizedWorkspaceId
+      );
+    });
+    return {
+      workspaceId: reference?.id ?? normalizedWorkspaceId,
+      workspaceName: reference?.displayName,
+      defaultFocusedStreamId: normalizePromptString(
+        reference?.runtimeConfig?.defaultFocusedStreamId
+      ),
+      startStreams: normalizeWorkspaceStartStreams(reference?.runtimeConfig),
+      defaultStreams: normalizeWorkspaceDefaultStreams(reference?.runtimeConfig),
+    };
+  } catch (error) {
+    console.warn('[ProviderInvocationRouter] Failed to resolve workspace default streams:', error);
+    return { workspaceId: normalizedWorkspaceId, startStreams: [], defaultStreams: [] };
+  }
+};
+
+const resolveOpenWorkspaceStreamsForPrompt = (
+  liveStreamStateService: StreamStateRepository,
+  agentId: string,
+  sessionId: string
+): OpenWorkspaceStreamPromptInfo[] => {
+  try {
+    const state = liveStreamStateService.loadState(agentId, sessionId);
+    const openStreams: OpenWorkspaceStreamPromptInfo[] = [];
+    for (const [stateKey, rawEntry] of Object.entries(state)) {
+      if (!rawEntry || typeof rawEntry !== 'object') {
+        continue;
+      }
+      const entry = rawEntry as Record<string, unknown>;
+      const status = normalizePromptString(entry.status) ?? 'unknown';
+      if (status === 'ended') {
+        continue;
+      }
+      const streamId = normalizePromptString(entry.streamId) ?? normalizePromptString(stateKey);
+      if (!streamId) {
+        continue;
+      }
+      const windowId =
+        normalizePromptString(entry.windowId) ??
+        (typeof entry.windowId === 'number' && Number.isFinite(entry.windowId)
+          ? entry.windowId
+          : undefined);
+      const tabId =
+        normalizePromptString(entry.tabId) ??
+        (typeof entry.tabId === 'number' && Number.isFinite(entry.tabId) ? entry.tabId : undefined);
+      const type = normalizePromptString(entry.type);
+      const appName = normalizePromptString(entry.appName);
+      const windowName =
+        normalizePromptString(entry.windowName) ??
+        normalizePromptString(entry.title) ??
+        normalizePromptString(entry.url);
+      openStreams.push({
+        streamId,
+        ...(type ? { type } : {}),
+        ...(windowId !== undefined ? { windowId } : {}),
+        ...(tabId !== undefined ? { tabId } : {}),
+        ...(appName ? { appName } : {}),
+        ...(windowName ? { windowName } : {}),
+        status,
+      });
+    }
+    return openStreams.sort((left, right) => left.streamId.localeCompare(right.streamId));
+  } catch (error) {
+    console.warn('[ProviderInvocationRouter] Failed to load workspace stream state:', error);
+    return [];
+  }
+};
+
+const buildWorkspaceStreamsPromptInfo = async (
+  storageManager: FileStorageManager,
+  liveStreamStateService: StreamStateRepository,
+  agentId: string,
+  sessionId: string,
+  workspaceId: string | undefined
+): Promise<WorkspaceStreamsPromptInfo | null> => {
+  const [defaultStreamContext, openStreams] = await Promise.all([
+    resolveWorkspaceDefaultStreamsForPrompt(storageManager, workspaceId),
+    Promise.resolve(
+      resolveOpenWorkspaceStreamsForPrompt(liveStreamStateService, agentId, sessionId)
+    ),
+  ]);
+  if (
+    defaultStreamContext.defaultStreams.length === 0 &&
+    defaultStreamContext.startStreams.length === 0 &&
+    openStreams.length === 0
+  ) {
+    return null;
+  }
+  return {
+    workspaceId: defaultStreamContext.workspaceId ?? workspaceId ?? null,
+    workspaceName: defaultStreamContext.workspaceName ?? null,
+    defaultFocusedStreamId: defaultStreamContext.defaultFocusedStreamId ?? null,
+    startStreams: defaultStreamContext.startStreams,
+    defaultStreams: defaultStreamContext.defaultStreams,
+    openStreams,
+  };
+};
+
 export interface ProviderRequestHandlerDependencies {
   agentManagementService: AgentManagementService;
   sessionOrchestratorService: ChatOrchestratorService;
@@ -925,7 +1161,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     storageManager,
     toolApprovalService,
     apiKeyService,
-    // liveStreamStateService,
+    liveStreamStateService,
     // liveStreamEventStore,
     sessionTodoService,
     pendingUserMessageService,
@@ -3841,6 +4077,16 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
       // Similar sessions macro removed; skip search to avoid blocking the stream.
       const similarSessions: SimilarSession[] = [];
+      const workspaceStreams =
+        prewarm === true
+          ? null
+          : await buildWorkspaceStreamsPromptInfo(
+              storageManager,
+              liveStreamStateService,
+              agentConfig?.id ?? agentId,
+              actualSessionId,
+              sessionAglitReferenceId
+            );
 
       const endBuildSystemPrompt = timeStart('buildSystemPromptWithAssets');
       if (prewarm === true) {
@@ -3876,6 +4122,7 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
               recommendedSkills: recommendedSkills.length > 0 ? recommendedSkills : null,
               delegationAgents: delegationAgents.length > 0 ? delegationAgents : null,
               similarSessions: similarSessions.length > 0 ? similarSessions : null,
+              workspaceStreams,
             })
           : undefined;
         if (!customToolsEnabled && systemPromptForSession) {

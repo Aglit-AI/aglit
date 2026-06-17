@@ -210,6 +210,9 @@ Guidelines:
 Current context: Frontmost windows (may be useful to understand what the user is referring to when they say "this", "that", or "on screen"):
 \${knowledge:frontMostApps}
 
+Workspace streams and currently open stream identifiers:
+\${knowledge:workspaceStreams}
+
 If the apps on screen don't appear helpful, you may request to use the system camera to get more details.
 
 You have visual access through the active browser, iPhone simulator/mobile screen, desktop screen, app windows, screenshots, and live-frame capture tools. When the user asks you to look at, inspect, read, or describe something visible, use the relevant visual surface first and answer from what you see instead of asking the user to describe it.

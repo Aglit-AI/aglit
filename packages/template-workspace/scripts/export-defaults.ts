@@ -108,6 +108,7 @@ async function run(): Promise<void> {
     ...(PACKAGE_MANIFEST.teamId ? { teamId: PACKAGE_MANIFEST.teamId } : {}),
     ...(PACKAGE_MANIFEST.teamName ? { teamName: PACKAGE_MANIFEST.teamName } : {}),
     ...(PACKAGE_MANIFEST.companyLogoUrl ? { companyLogoUrl: PACKAGE_MANIFEST.companyLogoUrl } : {}),
+    ...(PACKAGE_MANIFEST.runtime ? { runtime: PACKAGE_MANIFEST.runtime } : {}),
     counts: {
       agents: resources.agents.length,
       browserProfiles: resources.browserProfiles.length,

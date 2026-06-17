@@ -40,13 +40,19 @@ export function useRemoteWorkspaceSelection() {
     [isRemoteScopedPage, workspaceState.workspaces]
   );
   const selectedHeaderWorkspaceId = React.useMemo(() => {
+    if (
+      forcedReferenceId &&
+      remoteHeaderWorkspaces.some(workspace => workspace.id === forcedReferenceId)
+    ) {
+      return forcedReferenceId;
+    }
     const matchingWorkspace = remoteHeaderWorkspaces.find(
       workspace => workspace.id === workspaceState.selectedWorkspace.id
     );
     return (
       matchingWorkspace?.id ?? remoteHeaderWorkspaces[0]?.id ?? workspaceState.selectedWorkspace.id
     );
-  }, [remoteHeaderWorkspaces, workspaceState.selectedWorkspace.id]);
+  }, [forcedReferenceId, remoteHeaderWorkspaces, workspaceState.selectedWorkspace.id]);
   const headerWorkspaces = React.useMemo(
     () =>
       remoteHeaderWorkspaces.some(workspace => workspace.id === workspaceState.selectedWorkspace.id)

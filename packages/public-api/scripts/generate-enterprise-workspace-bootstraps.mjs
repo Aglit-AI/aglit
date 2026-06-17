@@ -383,6 +383,9 @@ const buildWorkspaceEntry = async workspaceDirName => {
         }
       : {}),
     ...(metadata.websiteBranding ? { websiteBranding: metadata.websiteBranding } : {}),
+    ...(metadata.runtime && typeof metadata.runtime === 'object'
+      ? { runtimeConfig: metadata.runtime }
+      : {}),
     ...(Array.isArray(override.remoteAccessAllowedEmailPatterns) &&
     override.remoteAccessAllowedEmailPatterns.length > 0
       ? { remoteAccessAllowedEmailPatterns: override.remoteAccessAllowedEmailPatterns }
@@ -453,6 +456,9 @@ const buildStandaloneWorkspaceEntry = async config => {
         : {}),
       ...(Array.isArray(metadata.primaryAssistantExamplePhrases) && metadata.primaryAssistantExamplePhrases.length > 0
         ? { primaryAssistantExamplePhrases: uniqueStrings(metadata.primaryAssistantExamplePhrases) }
+        : {}),
+      ...(metadata.runtime && typeof metadata.runtime === 'object'
+        ? { runtimeConfig: metadata.runtime }
         : {}),
       remoteAccessAllowedEmailPatterns:
         Array.isArray(config.remoteAccessAllowedEmailPatterns) &&

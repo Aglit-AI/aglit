@@ -125,6 +125,7 @@ type RemoteResolvedContextPayload = {
   companyLogoUrl?: string;
   remoteAccessAllowedEmailPatterns?: string[];
   websiteBranding?: unknown;
+  runtimeConfig?: Record<string, unknown>;
 };
 
 export interface PublicAuthRequestBody {
@@ -409,6 +410,7 @@ const buildRemoteResolvedContextPayload = ({
   payload.companyLogoUrl = referenceAccess.companyLogoUrl;
   payload.remoteAccessAllowedEmailPatterns = referenceAccess.remoteAccessAllowedEmailPatterns;
   payload.websiteBranding = referenceAccess.websiteBranding;
+  payload.runtimeConfig = referenceAccess.runtimeConfig;
   payload.resolvedAgentId = normalizedResolvedAgentId ?? referenceAccess.primaryAssistantAgentId;
   payload.resolvedAgentName = referenceAccess.primaryAssistantName;
   payload.resolvedAgentShortDescription = referenceAccess.primaryAssistantShortDescription;

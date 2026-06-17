@@ -3,7 +3,7 @@ import { useSettingsStore } from '@/stores/settingsStore';
 
 import React from 'react';
 
-import { ListTodo, MessageSquare, Plus } from 'lucide-react';
+import { ListTodo, MessageSquare, Plus, SquarePen } from 'lucide-react';
 
 import { SettingsDialog } from '../settings/SettingsDialog';
 
@@ -91,7 +91,7 @@ export function RemoteWorkspaceHeader({
 
   return (
     <>
-      <header className="flex h-14 shrink-0 items-center gap-4">
+      <header className="aglit-remote-workspace-header flex h-14 shrink-0 items-center gap-2 sm:gap-4">
         <a
           href={brandHref ?? newChatHref ?? newTaskHref ?? '#'}
           onClick={event => {
@@ -102,14 +102,14 @@ export function RemoteWorkspaceHeader({
             event.preventDefault();
             handler();
           }}
-          className="select-none text-[18px] font-medium uppercase tracking-[0.32em] text-neutral-950 no-underline transition hover:text-neutral-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20"
+          className="aglit-remote-workspace-brand select-none text-[15px] font-medium uppercase tracking-[0.24em] text-neutral-950 no-underline transition hover:text-neutral-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20 sm:text-[18px] sm:tracking-[0.32em]"
           aria-label={chatMode === 'existing' ? 'Open new chat' : 'New chat'}
         >
           Aglit
         </a>
-        <div className="h-9 w-px bg-neutral-200" />
-        <div className="min-w-0">{selector}</div>
-        <div className="ml-auto flex items-center gap-3">
+        <div className="hidden h-9 w-px bg-neutral-200 sm:block" />
+        <div className="aglit-remote-workspace-selector min-w-0 flex-1">{selector}</div>
+        <div className="aglit-remote-workspace-actions ml-auto flex shrink-0 items-center gap-2 sm:gap-3">
           {onNewChat || newChatHref ? (
             <a
               href={newChatHref ?? '#'}
@@ -130,7 +130,7 @@ export function RemoteWorkspaceHeader({
                 event.preventDefault();
                 onNewChat();
               }}
-              className={`inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold no-underline transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20 ${
+              className={`aglit-remote-new-chat-link inline-flex h-9 items-center justify-center gap-1.5 rounded-full px-3 text-[13px] font-semibold no-underline transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20 ${
                 newChatActive
                   ? 'cursor-default bg-neutral-800 text-white/75 shadow-none'
                   : 'bg-neutral-950 text-white shadow-sm hover:bg-neutral-800'
@@ -140,7 +140,7 @@ export function RemoteWorkspaceHeader({
               title="New chat"
             >
               <Plus className="h-4 w-4" aria-hidden="true" />
-              <span>New Chat</span>
+              <span className="aglit-remote-new-chat-label">New Chat</span>
             </a>
           ) : null}
           {onNewTask || newTaskHref ? (
@@ -163,7 +163,7 @@ export function RemoteWorkspaceHeader({
               aria-label="New task"
               title="New task"
             >
-              <Plus className="h-4 w-4" />
+              <SquarePen className="h-4 w-4" />
             </a>
           ) : null}
           {onToggleTasks || tasksHref ? (

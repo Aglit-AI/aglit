@@ -5,11 +5,14 @@ import { RemoteWorkspaceDeviceSelector } from '@/components/aglit/RemoteWorkspac
 import { RemoteWorkspaceHeader } from '@/components/aglit/RemoteWorkspaceHeader';
 import { RemoteWorkspaceLoadingState } from '@/components/aglit/RemoteWorkspaceLoadingState';
 import {
+  type AglitWorkspaceDefaultStream,
+  type AglitWorkspaceStartStream,
   isDefaultWorkspace,
   normalizePrimaryAssistantAgentId,
   resolveWorkspaceCanonicalId,
 } from '@/components/aglit/aglitWorkspaceModel';
 import { type AttachmentPayload, ROOT_AGENT_ID } from '@/components/chat/dialog/types';
+import { CollapsedStreamPreview } from '@/components/chat/live-stream/CollapsedStreamPreview';
 import { LiveStreamWindow } from '@/components/chat/live-stream/LiveStreamWindow';
 import {
   getWebRtcLiveStreamKey,
@@ -75,16 +78,7 @@ import {
   normalizeExamplePhraseList,
   normalizeSessionProvider,
 } from '@aglit-ai/types';
-import {
-  AlertTriangle,
-  Globe2,
-  ListTodo,
-  Mail,
-  Monitor,
-  Sparkles,
-  Terminal,
-  X,
-} from 'lucide-react';
+import { AlertTriangle, Globe2, ListTodo, Mail, Sparkles, Terminal, X } from 'lucide-react';
 
 import { type SendMessageAttachmentInput, runtimeAPI } from '../api/runtime-api';
 import { RecentConversationsPanel } from '../components/RecentConversationsPanel';
@@ -102,7 +96,12 @@ import {
   normalizeTodos,
 } from '../components/chat/new-chat/newChatUtils';
 import { TodoListDialog } from '../components/chat/shared/TodoListDialog';
-import { p1_terminalTools, p1_todoTools } from '../generated/tool-client';
+import {
+  p1_browserTools,
+  p1_desktopTools,
+  p1_terminalTools,
+  p1_todoTools,
+} from '../generated/tool-client';
 import { useRemoteWorkspaceSelection } from '../hooks/useRemoteWorkspaceSelection';
 import { useToast } from '../hooks/useToast';
 import { RemoteChatPage } from '../pages/RemoteChatPage';
@@ -143,6 +142,308 @@ const isDesktopLiveStream = (stream: LiveStream | null | undefined): boolean =>
       stream.type === 'desktop' ||
       stream.streamId === 'display-1')
   );
+
+const getLiveStreamTileLabel = (stream: LiveStream): string => {
+  const candidates = [
+    stream.windowName,
+    stream.tabName,
+    stream.appName,
+    stream.type,
+    stream.streamId,
+  ];
+  return (
+    candidates.find(value => typeof value === 'string' && value.trim().length > 0) ?? 'Live stream'
+  );
+};
+
+type WorkspaceConfiguredStream = (AglitWorkspaceDefaultStream | AglitWorkspaceStartStream) & {
+  id: string;
+  displayName: string;
+  startScript?: AglitWorkspaceStartStream['startScript'];
+};
+
+const isWorkspaceConfiguredStream = (value: unknown): value is WorkspaceConfiguredStream => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return false;
+  }
+  const record = value as Record<string, unknown>;
+  return typeof record.id === 'string' && typeof record.displayName === 'string';
+};
+
+const getConfiguredStreamLabel = (stream: WorkspaceConfiguredStream): string =>
+  stream.displayName.trim() || stream.id;
+
+const isStartScriptObject = (
+  value: unknown
+): value is AglitWorkspaceStartStream['startScript'] & {
+  id?: string;
+  command?: string;
+  macCommand?: string;
+  windowsCommand?: string;
+  linuxCommand?: string;
+  cwd?: string;
+  macCwd?: string;
+  windowsCwd?: string;
+  linuxCwd?: string;
+} => Boolean(value && typeof value === 'object' && !Array.isArray(value));
+
+const getConfiguredStreamUrl = (stream: WorkspaceConfiguredStream): string | null => {
+  const candidates = [stream.url, stream.website];
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string' && /^https?:\/\//i.test(candidate.trim())) {
+      return candidate.trim();
+    }
+  }
+  return null;
+};
+
+const getToolPayload = (result: { data?: unknown; raw?: unknown }): Record<string, unknown> => {
+  if (result.data && typeof result.data === 'object') {
+    return result.data as Record<string, unknown>;
+  }
+  if (result.raw && typeof result.raw === 'object') {
+    const meta = (result.raw as { _meta?: unknown })._meta;
+    if (meta && typeof meta === 'object') {
+      const metaRecord = meta as Record<string, unknown>;
+      const nestedResult = metaRecord.result;
+      if (nestedResult && typeof nestedResult === 'object') {
+        return nestedResult as Record<string, unknown>;
+      }
+      return metaRecord;
+    }
+  }
+  return {};
+};
+
+const configuredStreamHasLiveMatch = (
+  configuredStream: WorkspaceConfiguredStream,
+  liveStreams: LiveStream[]
+): boolean => {
+  if (configuredStream.type === 'desktop') {
+    return liveStreams.some(stream => isDesktopLiveStream(stream));
+  }
+  const configuredId = configuredStream.id.trim();
+  const configuredAppId = configuredStream.appId?.trim();
+  const configuredUrl = configuredStream.url?.trim();
+  const configuredIdentifiers = [
+    configuredId,
+    configuredStream.ptyId,
+    configuredStream.sourceProcessId,
+    configuredStream.processId,
+    configuredStream.startScriptId,
+  ]
+    .map(value => (typeof value === 'string' ? value.trim() : ''))
+    .filter(Boolean);
+  return liveStreams.some(stream => {
+    const streamRecord = stream as LiveStream & {
+      url?: unknown;
+      tabUrl?: unknown;
+      windowId?: unknown;
+      terminalSessionId?: unknown;
+      processId?: unknown;
+      ptyId?: unknown;
+      sourceProcessId?: unknown;
+    };
+    const streamIdentifiers = [
+      stream.streamId,
+      streamRecord.windowId,
+      streamRecord.terminalSessionId,
+      streamRecord.processId,
+      streamRecord.ptyId,
+      streamRecord.sourceProcessId,
+    ]
+      .map(value => (typeof value === 'string' ? value.trim() : ''))
+      .filter(Boolean);
+    if (configuredIdentifiers.some(identifier => streamIdentifiers.includes(identifier))) {
+      return true;
+    }
+    if (configuredAppId && stream.appId === configuredAppId) {
+      return true;
+    }
+    if (
+      configuredUrl &&
+      (streamRecord.url === configuredUrl || streamRecord.tabUrl === configuredUrl)
+    ) {
+      return true;
+    }
+    return false;
+  });
+};
+
+const getConfiguredStreamForLiveStream = (
+  stream: LiveStream,
+  configuredStreams: WorkspaceConfiguredStream[]
+): WorkspaceConfiguredStream | null =>
+  configuredStreams.find(configuredStream =>
+    configuredStreamHasLiveMatch(configuredStream, [stream])
+  ) ?? null;
+
+type NewChatSideStreamTileProps = {
+  stream: LiveStream;
+  streamSessionId: string | null;
+  selected: boolean;
+  workspaceId?: string | null;
+  configuredStreams: WorkspaceConfiguredStream[];
+  onSelect: (streamId: string) => void;
+};
+
+const NewChatSideStreamTile = React.memo(function NewChatSideStreamTile({
+  stream,
+  streamSessionId,
+  selected,
+  workspaceId,
+  configuredStreams,
+  onSelect,
+}: NewChatSideStreamTileProps) {
+  const configuredStream = getConfiguredStreamForLiveStream(stream, configuredStreams);
+  const tileLabel = configuredStream
+    ? getConfiguredStreamLabel(configuredStream)
+    : getLiveStreamTileLabel(stream);
+  const previewSessionId = streamSessionId ?? stream.sessionId ?? '';
+  return (
+    <div className="aglit-new-chat-stream-side-tile">
+      {previewSessionId ? (
+        <CollapsedStreamPreview
+          sessionId={previewSessionId}
+          streamId={stream.streamId}
+          selected={selected}
+          workspaceId={workspaceId}
+          onExpand={() => {
+            onSelect(stream.streamId);
+          }}
+        />
+      ) : null}
+      <span className="aglit-new-chat-stream-side-label">{tileLabel}</span>
+    </div>
+  );
+}, areEqualNewChatSideStreamTileProps);
+
+function areEqualNewChatSideStreamTileProps(
+  previous: NewChatSideStreamTileProps,
+  next: NewChatSideStreamTileProps
+): boolean {
+  return (
+    previous.stream === next.stream &&
+    previous.streamSessionId === next.streamSessionId &&
+    previous.selected === next.selected &&
+    previous.workspaceId === next.workspaceId &&
+    previous.configuredStreams === next.configuredStreams &&
+    previous.onSelect === next.onSelect
+  );
+}
+
+type NewChatFocusedStreamStageProps = {
+  primaryStream: LiveStream | null;
+  sideStreams: LiveStream[];
+  expanded: boolean;
+  attachmentSessionId: string | null;
+  streamSessionId: string | null;
+  focusedLiveStreamId: string | null;
+  fullscreenLiveStreamId: string | null;
+  workspaceId?: string | null;
+  deviceId?: string | null;
+  configuredStreams: WorkspaceConfiguredStream[];
+  allStreams: LiveStream[];
+  onToggleFullscreen: (streamId: string) => void;
+  onClose: () => void;
+  onOpenStream: (targetSessionId: string, streamId: string) => void;
+  onOpenComputer: () => void;
+  onSelectSideStream: (streamId: string) => void;
+};
+
+const NewChatFocusedStreamStage = React.memo(function NewChatFocusedStreamStage({
+  primaryStream,
+  sideStreams,
+  expanded,
+  attachmentSessionId,
+  streamSessionId,
+  focusedLiveStreamId,
+  fullscreenLiveStreamId,
+  workspaceId,
+  deviceId,
+  configuredStreams,
+  allStreams,
+  onToggleFullscreen,
+  onClose,
+  onOpenStream,
+  onOpenComputer,
+  onSelectSideStream,
+}: NewChatFocusedStreamStageProps) {
+  if (!primaryStream) {
+    return null;
+  }
+  return (
+    <div
+      className={`aglit-new-chat-stream-focused-layout ${
+        sideStreams.length > 0 ? 'has-side-streams' : ''
+      }`}
+    >
+      <div className="aglit-new-chat-stream-primary">
+        <LiveStreamWindow
+          event={primaryStream}
+          attachmentSessionId={attachmentSessionId ?? undefined}
+          variant="full"
+          showControls={true}
+          borderless={true}
+          interactionBlocked={false}
+          suppressInteractionBlockedNotice={false}
+          onToggleFullscreen={() => {
+            onToggleFullscreen(primaryStream.streamId);
+          }}
+          isFullscreenOverride={fullscreenLiveStreamId === primaryStream.streamId}
+          showDesktopActionControls={true}
+          showAppPickerControl={false}
+          workspaceId={workspaceId}
+          deviceId={deviceId}
+          className="h-full overflow-hidden border-0 bg-transparent shadow-none"
+          onClose={onClose}
+          onOpenStream={onOpenStream}
+          availableVisualStreams={allStreams}
+          onOpenComputer={onOpenComputer}
+        />
+      </div>
+      {!expanded && sideStreams.length > 0 ? (
+        <div className="aglit-new-chat-stream-side-rail" aria-label="Other live streams">
+          {sideStreams.map(stream => (
+            <NewChatSideStreamTile
+              key={`${stream.sessionId ?? streamSessionId ?? 'stream'}:${stream.streamId}`}
+              stream={stream}
+              streamSessionId={streamSessionId}
+              selected={stream.streamId === focusedLiveStreamId}
+              workspaceId={workspaceId}
+              configuredStreams={configuredStreams}
+              onSelect={onSelectSideStream}
+            />
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}, areEqualNewChatFocusedStreamStageProps);
+
+function areEqualNewChatFocusedStreamStageProps(
+  previous: NewChatFocusedStreamStageProps,
+  next: NewChatFocusedStreamStageProps
+): boolean {
+  return (
+    previous.primaryStream === next.primaryStream &&
+    previous.sideStreams === next.sideStreams &&
+    previous.expanded === next.expanded &&
+    previous.attachmentSessionId === next.attachmentSessionId &&
+    previous.streamSessionId === next.streamSessionId &&
+    previous.focusedLiveStreamId === next.focusedLiveStreamId &&
+    previous.fullscreenLiveStreamId === next.fullscreenLiveStreamId &&
+    previous.workspaceId === next.workspaceId &&
+    previous.deviceId === next.deviceId &&
+    previous.configuredStreams === next.configuredStreams &&
+    previous.allStreams === next.allStreams &&
+    previous.onToggleFullscreen === next.onToggleFullscreen &&
+    previous.onClose === next.onClose &&
+    previous.onOpenStream === next.onOpenStream &&
+    previous.onOpenComputer === next.onOpenComputer &&
+    previous.onSelectSideStream === next.onSelectSideStream
+  );
+}
 
 type DesktopBrowserShortcutKey = {
   passthroughKey: 'fn' | 'Win';
@@ -1544,6 +1845,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const [, setSuggestionRailItems] = React.useState<AglitCardRailItem[]>([]);
   const [focusedLiveStreamId, setFocusedLiveStreamId] = React.useState<string | null>(null);
   const [fullscreenLiveStreamId, setFullscreenLiveStreamId] = React.useState<string | null>(null);
+  const [configuredStreamLaunchState, setConfiguredStreamLaunchState] = React.useState<
+    Record<string, 'starting' | 'error'>
+  >({});
+  const configuredStreamAutostartKeysRef = React.useRef<Set<string>>(new Set());
   const [preservedStreamSessionId, setPreservedStreamSessionId] = React.useState<string | null>(
     null
   );
@@ -1805,21 +2110,113 @@ export const NewChatPage = React.memo(function NewChatPage() {
       window.clearTimeout(timerId);
     };
   }, [focusedLiveStream, focusedLiveStreamRequest]);
-  const embeddedLiveStream = React.useMemo(
-    () => focusedLiveStream ?? desktopLiveStream ?? liveStreams[0] ?? null,
-    [desktopLiveStream, focusedLiveStream, liveStreams]
+  const visibleConfiguredStreams = React.useMemo(
+    () =>
+      [
+        ...(Array.isArray(selectedWorkspace.runtimeConfig?.startStreams)
+          ? selectedWorkspace.runtimeConfig.startStreams
+          : []),
+        ...(Array.isArray(selectedWorkspace.runtimeConfig?.defaultStreams)
+          ? selectedWorkspace.runtimeConfig.defaultStreams
+          : []),
+      ].filter(
+        (stream, index, streams): stream is WorkspaceConfiguredStream =>
+          isWorkspaceConfiguredStream(stream) &&
+          stream.layout !== 'hidden' &&
+          streams.findIndex(
+            candidate => isWorkspaceConfiguredStream(candidate) && candidate.id === stream.id
+          ) === index
+      ),
+    [selectedWorkspace.runtimeConfig]
   );
-  const embeddedLiveStreamIsDesktop = isDesktopLiveStream(embeddedLiveStream);
-  const shouldShowDesktopStreamThumb = Boolean(
-    embeddedLiveStream && !embeddedLiveStreamIsDesktop && desktopLiveStream
-  );
-  const desktopStreamThumbSrc = React.useMemo(() => {
-    if (!desktopLiveStream) {
-      return null;
+  const configuredPrimaryLiveStream = React.useMemo(() => {
+    for (const configuredStream of visibleConfiguredStreams) {
+      const match = liveStreams.find(liveStream =>
+        configuredStreamHasLiveMatch(configuredStream, [liveStream])
+      );
+      if (match) {
+        return match;
+      }
     }
-    const latestPath = getLatestVisualPath(desktopLiveStream);
-    return latestPath ? (resolveSessionAssetSrc([latestPath]) ?? latestPath) : null;
-  }, [desktopLiveStream]);
+    return null;
+  }, [liveStreams, visibleConfiguredStreams]);
+  const hasConfiguredWorkspaceStreams = visibleConfiguredStreams.length > 0;
+  const embeddedLiveStream = React.useMemo(
+    () =>
+      focusedLiveStream ??
+      configuredPrimaryLiveStream ??
+      (!hasConfiguredWorkspaceStreams ? desktopLiveStream : null) ??
+      liveStreams[0] ??
+      null,
+    [
+      configuredPrimaryLiveStream,
+      desktopLiveStream,
+      focusedLiveStream,
+      hasConfiguredWorkspaceStreams,
+      liveStreams,
+    ]
+  );
+  const startScriptsById = React.useMemo(() => {
+    const scripts = new Map<string, NonNullable<AglitWorkspaceStartStream['startScript']>>();
+    const runtimeScripts = selectedWorkspace.runtimeConfig?.startScripts;
+    if (Array.isArray(runtimeScripts)) {
+      for (const script of runtimeScripts) {
+        if (isStartScriptObject(script) && typeof script.id === 'string' && script.id.trim()) {
+          scripts.set(script.id.trim(), script);
+        }
+      }
+    }
+    return scripts;
+  }, [selectedWorkspace.runtimeConfig?.startScripts]);
+  const expandedLiveStream = React.useMemo(
+    () => liveStreams.find(stream => stream.streamId === fullscreenLiveStreamId) ?? null,
+    [fullscreenLiveStreamId, liveStreams]
+  );
+  const shouldFullscreenStreamOnSelect = React.useCallback(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return false;
+    }
+    return window.matchMedia('(max-width: 720px), (max-height: 560px)').matches;
+  }, []);
+  const handleSelectLiveStreamTile = React.useCallback(
+    (streamId: string) => {
+      setFocusedLiveStreamId(streamId);
+      if (shouldFullscreenStreamOnSelect()) {
+        setFullscreenLiveStreamId(streamId);
+      }
+    },
+    [shouldFullscreenStreamOnSelect]
+  );
+  const embeddedLiveStreamExpanded = Boolean(expandedLiveStream);
+  const streamStagePrimaryStream = expandedLiveStream ?? embeddedLiveStream;
+  const streamStageSideStreams = React.useMemo(
+    () =>
+      streamStagePrimaryStream && !expandedLiveStream
+        ? liveStreams.filter(stream => stream.streamId !== streamStagePrimaryStream.streamId)
+        : [],
+    [expandedLiveStream, liveStreams, streamStagePrimaryStream]
+  );
+  const streamStageStreams = expandedLiveStream
+    ? [expandedLiveStream]
+    : streamStagePrimaryStream
+      ? [streamStagePrimaryStream, ...streamStageSideStreams]
+      : [];
+  const streamStageMode = expandedLiveStream ? 'expanded' : 'grid';
+  const handleToggleLiveStreamFullscreen = React.useCallback((streamId: string) => {
+    setFullscreenLiveStreamId(current => (current === streamId ? null : streamId));
+  }, []);
+  const handleCloseEmbeddedLiveStream = React.useCallback(() => {
+    setFocusedLiveStreamId(null);
+    setFullscreenLiveStreamId(null);
+  }, []);
+  React.useEffect(() => {
+    if (!fullscreenLiveStreamId) {
+      return;
+    }
+    if (!liveStreams.some(stream => stream.streamId === fullscreenLiveStreamId)) {
+      setFullscreenLiveStreamId(null);
+    }
+  }, [fullscreenLiveStreamId, liveStreams]);
   const workspaceDeviceLabels = React.useMemo(
     () =>
       Object.fromEntries(
@@ -1940,6 +2337,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
     };
   }, [embeddedLiveStream, headerSelectorDevices, headerSelectorSelectedDeviceId]);
   const headerSelectorSelectedWorkspaceId =
+    (resolvedRemoteWorkspaceId &&
+    headerSelectorWorkspaces.some(workspace => workspace.id === resolvedRemoteWorkspaceId)
+      ? resolvedRemoteWorkspaceId
+      : null) ??
     headerSelectorWorkspaces.find(workspace => workspace.id === selectedRemoteHeaderWorkspaceId)
       ?.id ??
     headerSelectorWorkspaces.find(workspace => workspace.id === selectedWorkspace.id)?.id ??
@@ -3229,179 +3630,112 @@ export const NewChatPage = React.memo(function NewChatPage() {
     sessionLaunchAgentId,
   ]);
 
-  const handleFocusedDesktopAction = React.useCallback(async () => {
-    const existingDesktopStream =
-      desktopLiveStream?.status === 'running' ? desktopLiveStream : null;
-    if (existingDesktopStream?.streamId) {
-      setFocusedLiveStreamId(existingDesktopStream.streamId);
-      return;
-    }
-
-    const sessionId = activeRouteSessionId ?? (await ensureDraftSession());
-    if (!sessionId || !agentId) {
-      showError('Unable to start the desktop stream.');
-      return;
-    }
-    const targetAgentId =
-      getCreatedSessionAgentId(sessionId, sessionLaunchAgentId || agentId) ||
-      routeChatAgentId ||
-      sessionLaunchAgentId ||
-      agentId;
-    const deviceId =
-      remoteHeaderSelectedDeviceId?.trim() || remoteScopeDeviceId?.trim() || routeDeviceId?.trim();
-    const workspaceId =
-      resolvedRemoteWorkspaceId || (!isDefaultSelectedWorkspace ? selectedWorkspace.id : undefined);
-    const result = await runtimeAPI.requestEndpoint(RuntimeApiEndpoint.START_DESKTOP_LIVE_STREAM, {
-      input: {
-        sessionId,
-        displayId: 1,
-        streamTransport: 'webrtc',
-        reason: 'UI: Open desktop stream from focused stream action rail',
-        agentId: targetAgentId,
-        ...(deviceId ? { deviceId } : {}),
-      },
-      query: {
-        ...(workspaceId ? { workspaceId } : {}),
-        ...(deviceId ? { deviceId } : {}),
-      },
-    });
-    if (!result?.success) {
-      showError(
-        typeof result?.error === 'string' && result.error.trim()
-          ? result.error.trim()
-          : 'Unable to start the desktop stream.'
-      );
-      return;
-    }
-    const streamId =
-      typeof result.streamId === 'string' && result.streamId.trim()
-        ? result.streamId.trim()
-        : 'display-1';
-    const now = Date.now();
-    useLiveStreamStore.getState().updateStream(
-      sessionId,
-      {
-        streamId,
-        appId: WELL_KNOWN_APP_IDS.DESKTOP,
-        appName: 'Desktop',
-        appIcon: null,
-        windowId: 'display:1',
-        windowName: 'Desktop',
-        sessionId,
-        agentId: targetAgentId,
-        timestamp: now,
-        createdAt: now,
-        updatedAt: now,
-        status: 'running',
-        type: 'desktop',
-        frames: [],
-        annotations: [],
-      },
-      targetAgentId
-    );
-    requestWebRtcRetryForStream(getWebRtcLiveStreamKey(sessionId, streamId));
-    setFocusedLiveStreamId(streamId);
-  }, [
-    activeRouteSessionId,
-    agentId,
-    desktopLiveStream,
-    ensureDraftSession,
-    getCreatedSessionAgentId,
-    isDefaultSelectedWorkspace,
-    remoteHeaderSelectedDeviceId,
-    remoteScopeDeviceId,
-    resolvedRemoteWorkspaceId,
-    routeChatAgentId,
-    routeDeviceId,
-    selectedWorkspace.id,
-    sessionLaunchAgentId,
-    showError,
-  ]);
-
-  const handleFocusedTerminalAction = React.useCallback(async () => {
-    const existingTerminalStream = liveStreams.find(
-      stream => stream.appId === WELL_KNOWN_APP_IDS.TERMINAL && stream.status === 'running'
-    );
-    if (existingTerminalStream?.streamId) {
-      setFocusedLiveStreamId(existingTerminalStream.streamId);
-      return;
-    }
-
-    const sessionId = activeRouteSessionId ?? (await ensureDraftSession());
-    if (!sessionId || !agentId) {
-      showError('Unable to open terminal.');
-      return;
-    }
-    const workspaceId =
-      resolvedRemoteWorkspaceId || (!isDefaultSelectedWorkspace ? selectedWorkspace.id : undefined);
-    const targetAgentId =
-      getCreatedSessionAgentId(sessionId, sessionLaunchAgentId || agentId) ||
-      routeChatAgentId ||
-      sessionLaunchAgentId ||
-      agentId;
-    const result = await p1_terminalTools.terminal(
-      { action: 'open' },
-      'UI: Open terminal stream from focused stream action rail',
-      {
-        agentId: workspaceId ? undefined : targetAgentId,
-        sessionId,
-        workspaceId,
-        source: 'user',
-        userInitiated: true,
-        hiddenFromConversation: true,
+  const handleFocusedDesktopAction = React.useCallback(
+    async (options?: { focusStream?: boolean }) => {
+      const shouldFocusStream = options?.focusStream !== false;
+      const existingDesktopStream =
+        desktopLiveStream?.status === 'running' ? desktopLiveStream : null;
+      if (existingDesktopStream?.streamId) {
+        if (shouldFocusStream) {
+          setFocusedLiveStreamId(existingDesktopStream.streamId);
+        }
+        return;
       }
-    );
-    if (!result.success || !result.data) {
-      showError(result.error || 'Unable to open terminal.');
-      return;
-    }
-    const data = result.data as { windowId?: string; sessionId?: string };
-    const terminalSessionId =
-      typeof data.windowId === 'string' && data.windowId.trim()
-        ? data.windowId.trim()
-        : typeof data.sessionId === 'string' && data.sessionId.trim()
-          ? data.sessionId.trim()
-          : sessionId;
-    const outputSessionId =
-      typeof data.sessionId === 'string' && data.sessionId.trim()
-        ? data.sessionId.trim()
-        : sessionId;
-    const now = Date.now();
-    useLiveStreamStore.getState().updateStream(
-      outputSessionId,
-      {
-        streamId: terminalSessionId,
-        appId: WELL_KNOWN_APP_IDS.TERMINAL,
-        appName: 'Terminal',
-        appIcon: null,
-        windowId: terminalSessionId,
-        windowName: 'Terminal',
-        sessionId: outputSessionId,
-        agentId: targetAgentId,
-        timestamp: now,
-        createdAt: now,
-        updatedAt: now,
-        status: 'running',
-        type: 'terminal',
-        frames: [],
-        annotations: [],
-      },
-      targetAgentId
-    );
-    setFocusedLiveStreamId(terminalSessionId);
-  }, [
-    activeRouteSessionId,
-    agentId,
-    ensureDraftSession,
-    getCreatedSessionAgentId,
-    isDefaultSelectedWorkspace,
-    liveStreams,
-    resolvedRemoteWorkspaceId,
-    routeChatAgentId,
-    selectedWorkspace.id,
-    sessionLaunchAgentId,
-    showError,
-  ]);
+
+      const sessionId = activeRouteSessionId ?? (await ensureDraftSession());
+      if (!sessionId || !agentId) {
+        showError('Unable to start the desktop stream.');
+        return;
+      }
+      const targetAgentId =
+        getCreatedSessionAgentId(sessionId, sessionLaunchAgentId || agentId) ||
+        routeChatAgentId ||
+        sessionLaunchAgentId ||
+        agentId;
+      const deviceId =
+        remoteHeaderSelectedDeviceId?.trim() ||
+        remoteScopeDeviceId?.trim() ||
+        routeDeviceId?.trim();
+      const workspaceId =
+        resolvedRemoteWorkspaceId ||
+        (!isDefaultSelectedWorkspace ? selectedWorkspace.id : undefined);
+      const result = await runtimeAPI.requestEndpoint(
+        RuntimeApiEndpoint.START_DESKTOP_LIVE_STREAM,
+        {
+          input: {
+            sessionId,
+            displayId: 1,
+            streamTransport: 'webrtc',
+            reason: 'UI: Open desktop stream from focused stream action rail',
+            agentId: targetAgentId,
+            ...(deviceId ? { deviceId } : {}),
+          },
+          query: {
+            ...(workspaceId ? { workspaceId } : {}),
+            ...(deviceId ? { deviceId } : {}),
+          },
+        }
+      );
+      if (!result?.success) {
+        showError(
+          typeof result?.error === 'string' && result.error.trim()
+            ? result.error.trim()
+            : 'Unable to start the desktop stream.'
+        );
+        return;
+      }
+      const streamId =
+        typeof result.streamId === 'string' && result.streamId.trim()
+          ? result.streamId.trim()
+          : 'display-1';
+      const now = Date.now();
+      useLiveStreamStore.getState().updateStream(
+        sessionId,
+        {
+          streamId,
+          appId: WELL_KNOWN_APP_IDS.DESKTOP,
+          appName: 'Desktop',
+          appIcon: null,
+          windowId: 'display:1',
+          windowName: 'Desktop',
+          sessionId,
+          agentId: targetAgentId,
+          timestamp: now,
+          createdAt: now,
+          updatedAt: now,
+          status: 'running',
+          type: 'desktop',
+          frames: [],
+          annotations: [],
+        },
+        targetAgentId
+      );
+      requestWebRtcRetryForStream(getWebRtcLiveStreamKey(sessionId, streamId));
+      if (shouldFocusStream) {
+        setFocusedLiveStreamId(streamId);
+      }
+    },
+    [
+      activeRouteSessionId,
+      agentId,
+      desktopLiveStream,
+      ensureDraftSession,
+      getCreatedSessionAgentId,
+      isDefaultSelectedWorkspace,
+      remoteHeaderSelectedDeviceId,
+      remoteScopeDeviceId,
+      resolvedRemoteWorkspaceId,
+      routeChatAgentId,
+      routeDeviceId,
+      selectedWorkspace.id,
+      sessionLaunchAgentId,
+      showError,
+    ]
+  );
+
+  const handleOpenComputerFromStreamStage = React.useCallback(() => {
+    void handleFocusedDesktopAction();
+  }, [handleFocusedDesktopAction]);
 
   const handleFocusLiveStream = React.useCallback((targetSessionId: string, streamId: string) => {
     if (!streamId) {
@@ -3410,6 +3744,349 @@ export const NewChatPage = React.memo(function NewChatPage() {
     setFocusedLiveStreamId(streamId);
     requestWebRtcRetryForStream(getWebRtcLiveStreamKey(targetSessionId, streamId));
   }, []);
+
+  const handleConfiguredStreamAction = React.useCallback(
+    async (
+      stream: WorkspaceConfiguredStream,
+      options?: { focusStream?: boolean; runStartScript?: boolean }
+    ) => {
+      const shouldFocusStream = options?.focusStream !== false;
+      const shouldRunStartScript = options?.runStartScript !== false;
+      const existingMatch = liveStreams.find(liveStream =>
+        configuredStreamHasLiveMatch(stream, [liveStream])
+      );
+      if (existingMatch?.streamId) {
+        if (shouldFocusStream) {
+          handleSelectLiveStreamTile(existingMatch.streamId);
+        }
+        return;
+      }
+
+      if (stream.type === 'desktop') {
+        await handleFocusedDesktopAction({ focusStream: shouldFocusStream });
+        return;
+      }
+
+      const sessionId = activeRouteSessionId ?? (await ensureDraftSession());
+      if (!sessionId || !agentId) {
+        showError(`Unable to start ${getConfiguredStreamLabel(stream)}.`);
+        return;
+      }
+      const targetAgentId =
+        getCreatedSessionAgentId(sessionId, sessionLaunchAgentId || agentId) ||
+        routeChatAgentId ||
+        sessionLaunchAgentId ||
+        agentId;
+      const workspaceId =
+        resolvedRemoteWorkspaceId ||
+        (!isDefaultSelectedWorkspace ? selectedWorkspace.id : undefined);
+      const script = isStartScriptObject(stream.startScript)
+        ? stream.startScript
+        : stream.startScriptId
+          ? startScriptsById.get(stream.startScriptId.trim())
+          : null;
+      const command =
+        (script && isStartScriptObject(script)
+          ? script.command || script.macCommand || script.windowsCommand || script.linuxCommand
+          : typeof stream.startScript === 'string'
+            ? stream.startScript
+            : '') || '';
+      const cwd =
+        (script && isStartScriptObject(script)
+          ? script.cwd || script.macCwd || script.windowsCwd || script.linuxCwd
+          : '') || undefined;
+      const terminalWindowId =
+        stream.ptyId ||
+        stream.sourceProcessId ||
+        stream.processId ||
+        stream.startScriptId ||
+        stream.id;
+      const reason = `UI: Start workspace stream ${getConfiguredStreamLabel(stream)}`;
+      const setLaunchState = (state: 'starting' | 'error' | null) => {
+        setConfiguredStreamLaunchState(current => {
+          const next = { ...current };
+          if (state) {
+            next[stream.id] = state;
+          } else {
+            delete next[stream.id];
+          }
+          return next;
+        });
+      };
+
+      setLaunchState('starting');
+      try {
+        let terminalStreamId: string | null = null;
+        if (
+          command ||
+          stream.type === 'terminal' ||
+          stream.type === 'terminal-log' ||
+          stream.type === 'mobile-app'
+        ) {
+          const openResult = await p1_terminalTools.terminal(
+            {
+              action: 'open',
+              windowId: terminalWindowId,
+              ...(cwd ? { workingDirectory: cwd, cwd } : {}),
+            } as any,
+            reason,
+            {
+              agentId: targetAgentId,
+              hiddenFromConversation: true,
+              sessionId,
+              source: 'user',
+              userHidden: true,
+              userInitiated: true,
+              workspaceId,
+            }
+          );
+          if (!openResult.success) {
+            throw new Error(
+              openResult.error || `Failed to open ${getConfiguredStreamLabel(stream)}.`
+            );
+          }
+          const openPayload = getToolPayload(openResult);
+          terminalStreamId =
+            typeof openPayload.windowId === 'string' && openPayload.windowId.trim()
+              ? openPayload.windowId.trim()
+              : terminalWindowId;
+          const outputSessionId =
+            typeof openPayload.sessionId === 'string' && openPayload.sessionId.trim()
+              ? openPayload.sessionId.trim()
+              : sessionId;
+          const now = Date.now();
+          useLiveStreamStore.getState().updateStream(
+            outputSessionId,
+            {
+              streamId: terminalStreamId,
+              appId: WELL_KNOWN_APP_IDS.TERMINAL,
+              appName: 'Terminal',
+              appIcon: null,
+              windowId: terminalStreamId,
+              windowName: getConfiguredStreamLabel(stream),
+              sessionId: outputSessionId,
+              agentId: targetAgentId,
+              timestamp: now,
+              createdAt: now,
+              updatedAt: now,
+              status: 'running',
+              type: 'terminal',
+              ptyId: terminalWindowId,
+              sourceProcessId: stream.sourceProcessId || stream.processId || stream.startScriptId,
+              processId: stream.processId || stream.startScriptId,
+              frames: [],
+              annotations: [],
+            } as LiveStream,
+            targetAgentId
+          );
+
+          if (command && shouldRunStartScript) {
+            const typeResult = await p1_terminalTools.terminal(
+              {
+                action: 'type',
+                windowId: terminalStreamId,
+                text: command,
+                submit_command: true,
+              } as any,
+              `${reason}: run start script`,
+              {
+                agentId: targetAgentId,
+                hiddenFromConversation: true,
+                sessionId,
+                source: 'user',
+                userHidden: true,
+                userInitiated: true,
+                workspaceId,
+              }
+            );
+            if (!typeResult.success) {
+              throw new Error(
+                typeResult.error ||
+                  `Failed to run ${getConfiguredStreamLabel(stream)} start script.`
+              );
+            }
+          }
+        }
+
+        if (stream.type === 'web-app' || stream.type === 'browser') {
+          const url = getConfiguredStreamUrl(stream);
+          if (!url) {
+            throw new Error(`${getConfiguredStreamLabel(stream)} does not have a URL.`);
+          }
+          const browserResult = await p1_browserTools.browser(
+            { action: 'navigate', url } as any,
+            reason,
+            {
+              agentId: targetAgentId,
+              hiddenFromConversation: true,
+              sessionId,
+              source: 'user',
+              userHidden: true,
+              userInitiated: true,
+              workspaceId,
+            }
+          );
+          if (!browserResult.success) {
+            throw new Error(browserResult.error || `Failed to open ${url}.`);
+          }
+          const browserPayload = getToolPayload(browserResult);
+          const streamId =
+            (typeof browserPayload.streamId === 'string' && browserPayload.streamId.trim()) ||
+            (typeof browserPayload.windowId === 'string' && browserPayload.windowId.trim()) ||
+            (typeof browserPayload.tabId === 'string' && browserPayload.tabId.trim()) ||
+            null;
+          if (streamId) {
+            const outputSessionId =
+              typeof browserPayload.sessionId === 'string' && browserPayload.sessionId.trim()
+                ? browserPayload.sessionId.trim()
+                : sessionId;
+            const now = Date.now();
+            useLiveStreamStore.getState().updateStream(
+              outputSessionId,
+              {
+                streamId,
+                appId: stream.appId || 'browser',
+                appName: getConfiguredStreamLabel(stream),
+                appIcon: null,
+                windowId:
+                  typeof browserPayload.windowId === 'string' && browserPayload.windowId.trim()
+                    ? browserPayload.windowId.trim()
+                    : streamId,
+                windowName: getConfiguredStreamLabel(stream),
+                tabName: getConfiguredStreamLabel(stream),
+                url,
+                tabUrl: url,
+                sessionId: outputSessionId,
+                agentId: targetAgentId,
+                timestamp: now,
+                createdAt: now,
+                updatedAt: now,
+                status: 'running',
+                type: 'browser',
+                processId: stream.processId || stream.startScriptId,
+                frames: [],
+                annotations: [],
+              } as LiveStream,
+              targetAgentId
+            );
+          }
+          if (streamId && shouldFocusStream) {
+            handleFocusLiveStream(sessionId, streamId);
+          }
+        } else if (stream.type === 'mobile-app') {
+          try {
+            const desktopResult = await p1_desktopTools.desktop(
+              {
+                action: 'focus',
+                appId: stream.appId || 'com.apple.iphonesimulator',
+              } as any,
+              `${reason}: focus mobile simulator`,
+              {
+                agentId: targetAgentId,
+                hiddenFromConversation: true,
+                sessionId,
+                source: 'user',
+                userHidden: true,
+                userInitiated: true,
+                workspaceId,
+              }
+            );
+            const desktopPayload = getToolPayload(desktopResult);
+            const streamId =
+              (typeof desktopPayload.streamId === 'string' && desktopPayload.streamId.trim()) ||
+              (typeof desktopPayload.windowId === 'string' && desktopPayload.windowId.trim()) ||
+              null;
+            if (desktopResult.success && streamId && shouldFocusStream) {
+              handleFocusLiveStream(sessionId, streamId);
+            } else if (terminalStreamId && shouldFocusStream) {
+              handleSelectLiveStreamTile(terminalStreamId);
+            }
+          } catch {
+            if (terminalStreamId && shouldFocusStream) {
+              handleSelectLiveStreamTile(terminalStreamId);
+            }
+          }
+        } else if (terminalStreamId && shouldFocusStream) {
+          handleSelectLiveStreamTile(terminalStreamId);
+        }
+
+        setLaunchState(null);
+      } catch (error) {
+        console.warn('[NewChatPage] Failed to start configured workspace stream:', error);
+        setLaunchState('error');
+        showError(
+          error instanceof Error && error.message
+            ? error.message
+            : `Unable to start ${getConfiguredStreamLabel(stream)}.`
+        );
+      }
+    },
+    [
+      activeRouteSessionId,
+      agentId,
+      ensureDraftSession,
+      getCreatedSessionAgentId,
+      handleFocusLiveStream,
+      handleFocusedDesktopAction,
+      handleSelectLiveStreamTile,
+      isDefaultSelectedWorkspace,
+      liveStreams,
+      resolvedRemoteWorkspaceId,
+      routeChatAgentId,
+      selectedWorkspace.id,
+      sessionLaunchAgentId,
+      showError,
+      startScriptsById,
+    ]
+  );
+
+  React.useEffect(() => {
+    if (visibleConfiguredStreams.length === 0) {
+      return;
+    }
+    const workspaceKey =
+      resolvedRemoteWorkspaceId || (!isDefaultSelectedWorkspace ? selectedWorkspace.id : 'default');
+    const streamsToStart = visibleConfiguredStreams.filter(stream => {
+      if (configuredStreamLaunchState[stream.id] === 'starting') {
+        return false;
+      }
+      if (configuredStreamHasLiveMatch(stream, liveStreams)) {
+        return false;
+      }
+      const autostartKey = `${workspaceKey}:${stream.id}`;
+      if (configuredStreamAutostartKeysRef.current.has(autostartKey)) {
+        return false;
+      }
+      configuredStreamAutostartKeysRef.current.add(autostartKey);
+      return true;
+    });
+    if (streamsToStart.length === 0) {
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      for (const stream of streamsToStart) {
+        if (cancelled) {
+          return;
+        }
+        await handleConfiguredStreamAction(stream, {
+          focusStream: false,
+          runStartScript: stream.type !== 'terminal-log',
+        });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    configuredStreamLaunchState,
+    handleConfiguredStreamAction,
+    isDefaultSelectedWorkspace,
+    liveStreams,
+    resolvedRemoteWorkspaceId,
+    selectedWorkspace.id,
+    visibleConfiguredStreams,
+  ]);
 
   const refreshQueuedMessages = React.useCallback(
     async (sessionIdOverride?: string | null) => {
@@ -4054,6 +4731,18 @@ export const NewChatPage = React.memo(function NewChatPage() {
       agentId
     : agentId;
   const rightChatPanelOpen = Boolean(activeChatSessionId);
+  React.useEffect(() => {
+    if (!rightChatPanelOpen || typeof window === 'undefined') {
+      return;
+    }
+    if (!window.matchMedia('(max-width: 720px), (max-height: 560px)').matches) {
+      return;
+    }
+    const frameElement = document.querySelector<HTMLElement>('.aglit-new-chat-desktop-frame');
+    window.requestAnimationFrame(() => {
+      frameElement?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    });
+  }, [rightChatPanelOpen, activeChatSessionId]);
   const handleChatPanelResizePointerDown = React.useCallback(
     (event: React.PointerEvent<HTMLButtonElement>) => {
       if (typeof window === 'undefined') {
@@ -4221,6 +4910,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           workspace => workspace.id === workspaceId
         );
         if (hasRoutedWorkspaceScope && nextWorkspace?.id && onSelectRemoteHeaderWorkspace) {
+          setSelectedWorkspaceId(nextWorkspace.id, { selectionMode: 'auto' });
           onSelectRemoteHeaderWorkspace(nextWorkspace.id);
           return;
         }
@@ -4316,9 +5006,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
         <main className="relative min-h-0 flex-1 pb-12 pt-4">
           <section
-            className={`aglit-new-chat-desktop-frame relative h-full min-h-[420px] overflow-visible rounded-[28px] border border-white/70 bg-transparent shadow-[0_28px_80px_-44px_rgba(15,23,42,0.42)] ${
+            className={`aglit-new-chat-desktop-frame relative h-full min-h-[420px] overflow-visible rounded-[20px] border-0 bg-transparent ${
               rightChatPanelOpen ? 'is-chat-open' : ''
-            } ${embeddedLiveStream ? 'is-mobile-stream-fullscreen' : ''}`}
+            } ${embeddedLiveStream ? 'has-mobile-stream' : ''} ${
+              embeddedLiveStreamExpanded ? 'is-mobile-stream-expanded' : ''
+            }`}
             style={
               {
                 '--aglit-new-chat-panel-width': `${chatPanelWidth}px`,
@@ -4327,56 +5019,27 @@ export const NewChatPage = React.memo(function NewChatPage() {
           >
             <div
               className={`aglit-new-chat-stream-stage ${rightChatPanelOpen ? 'is-chat-open' : ''}`}
+              data-stream-count={streamStageStreams.length}
+              data-stream-mode={streamStageMode}
             >
-              {embeddedLiveStream ? (
-                <LiveStreamWindow
-                  event={embeddedLiveStream}
-                  attachmentSessionId={attachmentSessionId}
-                  variant="full"
-                  showControls={true}
-                  borderless={true}
-                  onToggleFullscreen={() =>
-                    setFullscreenLiveStreamId(current =>
-                      current === embeddedLiveStream.streamId ? null : embeddedLiveStream.streamId
-                    )
-                  }
-                  isFullscreenOverride={fullscreenLiveStreamId === embeddedLiveStream.streamId}
-                  workspaceId={embeddedStreamWorkspaceId}
-                  deviceId={headerSelectorSelectedDeviceId}
-                  className="h-full overflow-hidden border-0 bg-transparent shadow-none"
-                  onClose={() => {
-                    setFocusedLiveStreamId(null);
-                    setFullscreenLiveStreamId(null);
-                  }}
-                  onOpenStream={handleFocusLiveStream}
-                  availableVisualStreams={liveStreams}
-                  onOpenComputer={() => {
-                    void handleFocusedDesktopAction();
-                  }}
-                  onOpenTerminal={() => {
-                    void handleFocusedTerminalAction();
-                  }}
-                />
-              ) : null}
-              {shouldShowDesktopStreamThumb && desktopLiveStream ? (
-                <button
-                  type="button"
-                  className="aglit-new-chat-desktop-thumb"
-                  onClick={() => {
-                    void handleFocusedDesktopAction();
-                  }}
-                  aria-label="Show desktop stream"
-                  title="Desktop"
-                >
-                  <span className="aglit-new-chat-desktop-thumb-frame">
-                    {desktopStreamThumbSrc ? (
-                      <img src={desktopStreamThumbSrc} alt="" draggable={false} />
-                    ) : (
-                      <Monitor className="h-5 w-5" aria-hidden="true" />
-                    )}
-                  </span>
-                </button>
-              ) : null}
+              <NewChatFocusedStreamStage
+                primaryStream={streamStagePrimaryStream}
+                sideStreams={streamStageSideStreams}
+                expanded={embeddedLiveStreamExpanded}
+                attachmentSessionId={attachmentSessionId}
+                streamSessionId={streamSessionId}
+                focusedLiveStreamId={focusedLiveStreamId}
+                fullscreenLiveStreamId={fullscreenLiveStreamId}
+                workspaceId={embeddedStreamWorkspaceId}
+                deviceId={headerSelectorSelectedDeviceId}
+                configuredStreams={visibleConfiguredStreams}
+                allStreams={liveStreams}
+                onToggleFullscreen={handleToggleLiveStreamFullscreen}
+                onClose={handleCloseEmbeddedLiveStream}
+                onOpenStream={handleFocusLiveStream}
+                onOpenComputer={handleOpenComputerFromStreamStage}
+                onSelectSideStream={handleSelectLiveStreamTile}
+              />
               {embeddedLiveStream ? (
                 <button
                   type="button"

@@ -166,6 +166,7 @@ type EffectiveAglitsPayload = {
     displayName?: string;
     companyLogoUrl?: string;
     metadata?: Record<string, unknown>;
+    runtimeConfig?: Record<string, unknown>;
   }>;
   deviceId?: string;
   routingTarget?: WorkspaceRoutingTargetPayload;
@@ -183,6 +184,7 @@ type RemoteWorkspaceReferencesPayload = {
     source?: string;
     displayName?: string;
     metadata?: Record<string, unknown>;
+    runtimeConfig?: Record<string, unknown>;
     companyId?: string;
     companyName?: string;
     companyLogoUrl?: string;
@@ -337,6 +339,7 @@ const selectPreferredWorkspaceReference = (
   slug?: string;
   source?: string;
   metadata?: Record<string, unknown>;
+  runtimeConfig?: Record<string, unknown>;
 } | null => {
   if (!Array.isArray(references) || references.length === 0) {
     return null;
