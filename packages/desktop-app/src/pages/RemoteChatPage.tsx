@@ -2071,6 +2071,14 @@ export function RemoteChatPage({
       return;
     }
     window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+    window.dispatchEvent(
+      new CustomEvent('aglit:remote-url-changed', {
+        detail: {
+          href: window.location.href,
+          replace: true,
+        },
+      })
+    );
   }, []);
 
   const clearPublicApiKeyState = useCallback(() => {

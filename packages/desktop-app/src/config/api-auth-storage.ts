@@ -374,6 +374,17 @@ export const clearPublicRuntimeApiKey = (): void => {
   }
 };
 
+const notifyRemoteUrlChanged = (): void => {
+  window.dispatchEvent(
+    new CustomEvent('aglit:remote-url-changed', {
+      detail: {
+        href: window.location.href,
+        replace: true,
+      },
+    })
+  );
+};
+
 export const setPublicChatAuthSessionId = (sessionId: string | null | undefined): void => {
   if (typeof window === 'undefined') {
     return;
@@ -394,6 +405,7 @@ export const setPublicChatAuthSessionId = (sessionId: string | null | undefined)
         }
         if (mutated) {
           window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+          notifyRemoteUrlChanged();
         }
         return;
       }
@@ -417,6 +429,7 @@ export const setPublicChatAuthSessionId = (sessionId: string | null | undefined)
       }
 
       window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+      notifyRemoteUrlChanged();
     } catch {
       // Ignore URL sync failures and preserve auth state in storage.
     }

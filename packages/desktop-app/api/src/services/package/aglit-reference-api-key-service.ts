@@ -28,6 +28,7 @@ interface PackageReferenceRecord {
   primaryAssistantShortDescription?: string;
   primaryAssistantExamplePhrases?: string[];
   websiteBranding?: unknown;
+  runtimeConfig?: Record<string, unknown>;
 }
 
 interface AglitWebsiteBrandingBackground {
@@ -67,6 +68,7 @@ export interface AglitReferenceAccess {
   primaryAssistantShortDescription?: string;
   primaryAssistantExamplePhrases?: string[];
   websiteBranding?: AglitWebsiteBranding;
+  runtimeConfig?: Record<string, unknown>;
   apiKeyId?: string;
   apiKeyName?: string;
 }
@@ -261,6 +263,7 @@ const toAglitReferenceAccess = (
         .filter((entry): entry is string => entry.length > 0)
     : undefined,
   websiteBranding: normalizeWebsiteBranding(record.websiteBranding),
+  runtimeConfig: record.runtimeConfig,
   apiKeyId: trimOptionalString(apiKeyId),
   apiKeyName: trimOptionalString(apiKeyName),
 });

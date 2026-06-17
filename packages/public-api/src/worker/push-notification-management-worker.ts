@@ -27,7 +27,9 @@ export type PushNotificationManagementWorkerDependencies = {
   ) => Promise<{ success: boolean; error?: string; statusCode?: number }>;
   sendWebPushNotification: (
     env: unknown,
-    endpoint: string
+    endpoint: string,
+    payload?: PushNotificationPayload,
+    webPushKeys?: { p256dh: string; auth: string } | null
   ) => Promise<{ success: boolean; error?: string; statusCode?: number }>;
   pushDevicePrefix: string;
   pushUserDevicesPrefix: string;
@@ -418,7 +420,12 @@ export const createPushNotificationManagementWorker = (
             { expirationTtl: 60 * 60 * 24 * 7 }
           );
 
-          const result = await deps.sendWebPushNotification(c.env, device.pushToken);
+          const result = await deps.sendWebPushNotification(
+            c.env,
+            device.pushToken,
+            payloadForDevice,
+            device.webPushKeys ?? null
+          );
           if (result.success) {
             successCount += 1;
             results.push({ deviceId, success: true });

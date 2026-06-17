@@ -1649,6 +1649,14 @@ describe('Multi-device remote access', () => {
         '17c125cde5b5f413',
       ])
     );
+    const agleDevice = json.devices.find(device => device.deviceId === '6274c588cc041450');
+    expect(agleDevice?.managedWorkspaces).toEqual([
+      expect.objectContaining({
+        slug: 'aglit-workspace',
+        workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
+        companyId: 'aglit.ai',
+      }),
+    ]);
     expect(json.devices.find(device => device.deviceId === '6ff440cb793a8849')?.shared).toBe(false);
     expect(
       Array.isArray(

@@ -1304,9 +1304,117 @@ async function generateWebPushVapidJwt(env: Env, endpoint: string): Promise<stri
   return `${signatureInput}.${base64urlEncode(new Uint8Array(signature))}`;
 }
 
+const base64UrlToBytes = (value: string): Uint8Array => {
+  const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, '=');
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return bytes;
+};
+
+const concatBytes = (...parts: Uint8Array[]): Uint8Array => {
+  const totalLength = parts.reduce((sum, part) => sum + part.byteLength, 0);
+  const output = new Uint8Array(totalLength);
+  let offset = 0;
+  for (const part of parts) {
+    output.set(part, offset);
+    offset += part.byteLength;
+  }
+  return output;
+};
+
+const toArrayBuffer = (bytes: Uint8Array): ArrayBuffer =>
+  bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+
+const hmacSha256 = async (keyBytes: Uint8Array, data: Uint8Array): Promise<Uint8Array> => {
+  const key = await crypto.subtle.importKey(
+    'raw',
+    toArrayBuffer(keyBytes),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  return new Uint8Array(await crypto.subtle.sign('HMAC', key, toArrayBuffer(data)));
+};
+
+const hkdfExpand = async (
+  pseudoRandomKey: Uint8Array,
+  info: string | Uint8Array,
+  length: number
+): Promise<Uint8Array> => {
+  const infoBytes = typeof info === 'string' ? new TextEncoder().encode(info) : info;
+  const block = await hmacSha256(pseudoRandomKey, concatBytes(infoBytes, new Uint8Array([1])));
+  return block.slice(0, length);
+};
+
+async function encryptWebPushPayload(
+  payload: PushNotificationPayload,
+  webPushKeys: { p256dh: string; auth: string }
+): Promise<Uint8Array> {
+  const receiverPublicKeyBytes = base64UrlToBytes(webPushKeys.p256dh);
+  const authSecret = base64UrlToBytes(webPushKeys.auth);
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const senderKeys = await crypto.subtle.generateKey(
+    { name: 'ECDH', namedCurve: 'P-256' },
+    true,
+    ['deriveBits']
+  );
+  const senderPublicKeyBytes = new Uint8Array(
+    await crypto.subtle.exportKey('raw', senderKeys.publicKey)
+  );
+  const receiverPublicKey = await crypto.subtle.importKey(
+    'raw',
+    toArrayBuffer(receiverPublicKeyBytes),
+    { name: 'ECDH', namedCurve: 'P-256' },
+    false,
+    []
+  );
+  const sharedSecret = new Uint8Array(
+    await crypto.subtle.deriveBits(
+      { name: 'ECDH', public: receiverPublicKey },
+      senderKeys.privateKey,
+      256
+    )
+  );
+  const authPrk = await hmacSha256(authSecret, sharedSecret);
+  const keyInfo = concatBytes(
+    new TextEncoder().encode('WebPush: info\0'),
+    receiverPublicKeyBytes,
+    senderPublicKeyBytes
+  );
+  const ikm = await hkdfExpand(authPrk, keyInfo, 32);
+  const prk = await hmacSha256(salt, ikm);
+  const contentEncryptionKey = await hkdfExpand(prk, 'Content-Encoding: aes128gcm\0', 16);
+  const nonce = await hkdfExpand(prk, 'Content-Encoding: nonce\0', 12);
+  const aesKey = await crypto.subtle.importKey(
+    'raw',
+    toArrayBuffer(contentEncryptionKey),
+    'AES-GCM',
+    false,
+    ['encrypt']
+  );
+  const payloadBytes = new TextEncoder().encode(JSON.stringify(payload));
+  const plaintext = concatBytes(payloadBytes, new Uint8Array([2]));
+  const ciphertext = new Uint8Array(
+    await crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv: toArrayBuffer(nonce) },
+      aesKey,
+      toArrayBuffer(plaintext)
+    )
+  );
+  const recordSize = new Uint8Array([0, 0, 16, 0]);
+  const keyIdLength = new Uint8Array([senderPublicKeyBytes.byteLength]);
+  return concatBytes(salt, recordSize, keyIdLength, senderPublicKeyBytes, ciphertext);
+}
+
 async function sendWebPushNotification(
   env: Env,
-  endpoint: string
+  endpoint: string,
+  payload?: PushNotificationPayload,
+  webPushKeys?: { p256dh: string; auth: string } | null
 ): Promise<{ success: boolean; error?: string; statusCode?: number }> {
   const publicKey = resolveWebPushPublicKey(env);
   if (!publicKey) {
@@ -1326,13 +1434,26 @@ async function sendWebPushNotification(
     return { success: false, error: 'Web Push VAPID private key missing' };
   }
 
+  let body: ArrayBuffer | undefined;
+  const headers: Record<string, string> = {
+    TTL: '2419200',
+    Urgency: 'normal',
+    Authorization: `vapid t=${jwt}, k=${publicKey}`,
+  };
+  if (payload && webPushKeys?.p256dh && webPushKeys.auth) {
+    try {
+      body = toArrayBuffer(await encryptWebPushPayload(payload, webPushKeys));
+      headers['Content-Encoding'] = 'aes128gcm';
+      headers['Content-Type'] = 'application/octet-stream';
+    } catch (error) {
+      console.warn('⚠️ [Push] Failed to encrypt Web Push payload, sending trigger only:', error);
+    }
+  }
+
   const response = await fetch(endpoint, {
     method: 'POST',
-    headers: {
-      TTL: '2419200',
-      Urgency: 'normal',
-      Authorization: `vapid t=${jwt}, k=${publicKey}`,
-    },
+    headers,
+    body,
   });
 
   if (response.ok || response.status === 201 || response.status === 202) {
@@ -2036,6 +2157,11 @@ const listManagedRegistryDevicesForUser = (
                     : {}),
                   ...(typeof workspaceRecord.companyLogoUrl === 'string'
                     ? { companyLogoUrl: workspaceRecord.companyLogoUrl }
+                    : {}),
+                  ...(workspaceRecord.runtimeConfig &&
+                  typeof workspaceRecord.runtimeConfig === 'object' &&
+                  !Array.isArray(workspaceRecord.runtimeConfig)
+                    ? { runtimeConfig: workspaceRecord.runtimeConfig }
                     : {}),
                   ...(typeof workspaceRecord.primaryAssistantAgentId === 'string'
                     ? { primaryAssistantAgentId: workspaceRecord.primaryAssistantAgentId }
@@ -6650,7 +6776,8 @@ export const createPushNotificationManagementWorkerDependencies =
       sendAPNsNotification(env as Env, deviceToken, apnsPayload as APNsPayload),
     sendFcmNotification: (env, deviceToken, payload) =>
       sendFcmNotification(env as Env, deviceToken, payload),
-    sendWebPushNotification: (env, endpoint) => sendWebPushNotification(env as Env, endpoint),
+    sendWebPushNotification: (env, endpoint, payload, webPushKeys) =>
+      sendWebPushNotification(env as Env, endpoint, payload, webPushKeys),
     pushDevicePrefix: PUSH_DEVICE_PREFIX,
     pushUserDevicesPrefix: PUSH_USER_DEVICES_PREFIX,
     pushTokenToDevicePrefix: PUSH_TOKEN_TO_DEVICE_PREFIX,
