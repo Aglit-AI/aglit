@@ -1247,8 +1247,22 @@ export class StreamStateRepository {
           ? lastAnnotation.timestamp
           : (existing.latestAnnotationTimestamp ?? null));
 
+      const updateMetadata = update as LiveStream & { displayName?: unknown; alias?: unknown };
+      const existingMetadata = existing as LiveStream & { displayName?: unknown; alias?: unknown };
       const next: LiveStream = {
         streamId: normalizedStreamId,
+        ...(typeof updateMetadata.displayName === 'string' &&
+        updateMetadata.displayName.trim().length > 0
+          ? { displayName: updateMetadata.displayName.trim() }
+          : typeof existingMetadata.displayName === 'string' &&
+              existingMetadata.displayName.trim().length > 0
+            ? { displayName: existingMetadata.displayName.trim() }
+            : {}),
+        ...(typeof updateMetadata.alias === 'string' && updateMetadata.alias.trim().length > 0
+          ? { alias: updateMetadata.alias.trim() }
+          : typeof existingMetadata.alias === 'string' && existingMetadata.alias.trim().length > 0
+            ? { alias: existingMetadata.alias.trim() }
+            : {}),
         appId: resolvedAppId,
         appName: resolvedAppName,
         windowId: resolvedWindowId,

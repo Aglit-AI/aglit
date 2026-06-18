@@ -1,0 +1,46 @@
+$defs:
+  P1SystemUpdateLiveStreamInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - stream_id
+    properties:
+      action:
+        type: string
+        const: update_live_stream
+        description: Update presentation metadata for an active live stream.
+      stream_id:
+        type: string
+        minLength: 1
+        description: Stream identifier to update.
+      display_name:
+        type: string
+        minLength: 1
+        maxLength: 80
+        description: Human-readable display name for the stream.
+      alias:
+        type: string
+        minLength: 1
+        maxLength: 80
+        pattern: '^[A-Za-z0-9][A-Za-z0-9_.:-]*$'
+        description: Stable stream alias for tracking and reuse.
+  P1SystemUpdateLiveStreamOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: update_live_stream
+      success:
+        type: boolean
+      stream_id:
+        type: string
+      display_name:
+        type: string
+      alias:
+        type: string
+    required:
+      - action
+      - success
+      - stream_id
+    additionalProperties: true

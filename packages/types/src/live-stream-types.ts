@@ -932,6 +932,12 @@ export interface LiveStream {
   /** Unique stream identifier */
   streamId: string;
 
+  /** Backend-provided human display name. UI should prefer this over derived titles. */
+  displayName?: string;
+
+  /** Stable backend-provided stream alias for tracking/reuse. */
+  alias?: string;
+
   // ---- Unified App/Window Identity ----
 
   /**

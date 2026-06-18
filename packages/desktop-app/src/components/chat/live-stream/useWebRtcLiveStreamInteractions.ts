@@ -84,6 +84,10 @@ const logInputDebug = (event: string, details: Record<string, unknown>): void =>
   console.log('[WebRtcInputDebug]', event, details);
 };
 
+const INPUT_COORDINATE_DEBUG_INTERVAL_MS = 250;
+
+const roundDebugNumber = (value: number): number => Math.round(value * 100) / 100;
+
 type TouchPointList = ArrayLike<{ clientX: number; clientY: number }>;
 
 const getTouchListCentroid = (touches: TouchPointList): { x: number; y: number } | null => {
@@ -239,6 +243,7 @@ export const useWebRtcLiveStreamInteractions = ({
   const pointerDragMovedRef = useRef(false);
   const pendingMoveTimeoutRef = useRef<number | null>(null);
   const lastPointerMoveSentAtRef = useRef(0);
+  const lastCoordinateDebugLoggedAtRef = useRef(0);
   const pendingMoveEventRef = useRef<{
     x: number;
     y: number;
@@ -915,10 +920,69 @@ export const useWebRtcLiveStreamInteractions = ({
         }
       }
 
+      if (shouldLogInputDebug()) {
+        const now = Date.now();
+        if (now - lastCoordinateDebugLoggedAtRef.current >= INPUT_COORDINATE_DEBUG_INTERVAL_MS) {
+          lastCoordinateDebugLoggedAtRef.current = now;
+          const mediaRect = media.getBoundingClientRect();
+          logInputDebug('coordinateMapping', {
+            streamType,
+            desktopDisplayId,
+            client: { x: clientX, y: clientY },
+            relative: {
+              x: roundDebugNumber(relX),
+              y: roundDebugNumber(relY),
+              width: roundDebugNumber(position.width),
+              height: roundDebugNumber(position.height),
+            },
+            mediaRect: {
+              left: roundDebugNumber(mediaRect.left),
+              top: roundDebugNumber(mediaRect.top),
+              width: roundDebugNumber(mediaRect.width),
+              height: roundDebugNumber(mediaRect.height),
+            },
+            natural: {
+              width: naturalWidth,
+              height: naturalHeight,
+              intrinsicWidth,
+              intrinsicHeight,
+              frameImageWidth: frameImageNaturalSize.width,
+              frameImageHeight: frameImageNaturalSize.height,
+            },
+            frame: currentFrame
+              ? {
+                  captureWidth: currentFrame.captureWidth,
+                  captureHeight: currentFrame.captureHeight,
+                  viewportWidth: currentFrame.viewportWidth,
+                  viewportHeight: currentFrame.viewportHeight,
+                  displayBounds: currentFrame.displayBounds,
+                  devicePixelRatio,
+                }
+              : null,
+            encoded: {
+              encodedSurfaceWidth,
+              encodedSurfaceHeight,
+              sourceEncodedWidth,
+              sourceEncodedHeight,
+              contentRect: {
+                left: roundDebugNumber(encodedContentRect.left),
+                top: roundDebugNumber(encodedContentRect.top),
+                width: roundDebugNumber(encodedContentRect.width),
+                height: roundDebugNumber(encodedContentRect.height),
+              },
+              activeCaptureX: roundDebugNumber(activeCaptureX),
+              activeCaptureY: roundDebugNumber(activeCaptureY),
+            },
+            coords,
+          });
+        }
+      }
+
       return coords.viewport || coords.window || coords.display || coords.screen ? coords : null;
     },
     [
       currentFrame,
+      desktopDisplayId,
       frameImageNaturalSize.height,
       frameImageNaturalSize.width,
       getMediaClientPosition,

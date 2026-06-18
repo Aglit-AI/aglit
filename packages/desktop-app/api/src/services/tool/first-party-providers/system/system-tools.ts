@@ -667,6 +667,7 @@ export class SystemToolsProvider {
           case 'update':
             return this.updateSystemTool.execute(args, context);
           case 'view_live_streams':
+          case 'update_live_stream':
             return this.viewLiveStreamsTool.execute(args, context);
           case 'emit_live_stream': {
             const { action: _action, ...emitArgs } = args ?? {};

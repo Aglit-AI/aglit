@@ -474,7 +474,10 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       ? metadataSurfaceSize
       : renderSurfaceSize;
   const encodedFrameCropStyle =
-    shouldRenderInMetadataAspect && renderSurfaceSize && metadataSurfaceSize
+    shouldRenderInMetadataAspect &&
+    !useStableDesktopMediaSurface &&
+    renderSurfaceSize &&
+    metadataSurfaceSize
       ? {
           height: '100%',
           width: `${(renderSurfaceSize.width / metadataSurfaceSize.width) * 100}%`,

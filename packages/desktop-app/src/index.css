@@ -2034,6 +2034,67 @@ h6 {
   border: 0 !important;
 }
 
+.aglit-new-chat-stream-pending-card {
+  display: flex;
+  width: 100%;
+  min-height: 74px;
+  aspect-ratio: 16 / 9;
+  align-items: center;
+  gap: 9px;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-radius: 12px;
+  background:
+    linear-gradient(135deg, rgba(248, 250, 252, 0.92), rgba(241, 245, 249, 0.72)),
+    repeating-linear-gradient(
+      -45deg,
+      rgba(148, 163, 184, 0.09) 0,
+      rgba(148, 163, 184, 0.09) 1px,
+      transparent 1px,
+      transparent 9px
+    );
+  color: rgba(51, 65, 85, 0.94);
+  cursor: default;
+  padding: 10px;
+  text-align: left;
+}
+
+.aglit-new-chat-stream-pending-card:disabled {
+  opacity: 1;
+}
+
+.aglit-new-chat-stream-side-tile.is-error .aglit-new-chat-stream-pending-card {
+  border-color: rgba(248, 113, 113, 0.28);
+  background:
+    linear-gradient(135deg, rgba(254, 242, 242, 0.94), rgba(255, 247, 237, 0.78)),
+    repeating-linear-gradient(
+      -45deg,
+      rgba(248, 113, 113, 0.1) 0,
+      rgba(248, 113, 113, 0.1) 1px,
+      transparent 1px,
+      transparent 9px
+    );
+}
+
+.aglit-new-chat-stream-pending-icon {
+  display: inline-flex;
+  width: 30px;
+  height: 30px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.07);
+  color: rgba(30, 41, 59, 0.86);
+}
+
+.aglit-new-chat-stream-pending-copy {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 5px;
+}
+
 .aglit-new-chat-stream-side-label {
   display: block;
   max-width: 100%;
@@ -2045,6 +2106,44 @@ h6 {
   font-weight: 600;
   line-height: 1.2;
   color: rgba(51, 65, 85, 0.9);
+}
+
+.aglit-new-chat-stream-pending-card .aglit-new-chat-stream-side-label {
+  padding: 0;
+}
+
+.aglit-new-chat-stream-side-alias {
+  margin-left: 5px;
+  color: rgba(100, 116, 139, 0.72);
+  font-weight: 500;
+}
+
+.aglit-new-chat-stream-pending-state {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  color: rgba(100, 116, 139, 0.82);
+}
+
+.aglit-new-chat-stream-side-tile:not(.is-error) .aglit-new-chat-stream-pending-state svg {
+  animation: aglit-new-chat-stream-pending-spin 900ms linear infinite;
+}
+
+.aglit-new-chat-stream-side-tile.is-error .aglit-new-chat-stream-pending-state {
+  color: rgba(185, 28, 28, 0.78);
+}
+
+@keyframes aglit-new-chat-stream-pending-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .aglit-new-chat-stream-stage.is-chat-open {

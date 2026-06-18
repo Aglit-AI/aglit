@@ -173,7 +173,7 @@ const DESKTOP_WEBRTC_NATIVE_SOURCE_LOOKUP_TIMEOUT_MS = 20_000;
 const DESKTOP_WEBRTC_NATIVE_PROGRESS_TIMEOUT_MS = 2_500;
 const WEBRTC_TYPE_BATCH_DELAY_MS = 16;
 const WEBRTC_SCROLL_BATCH_DELAY_MS = 0;
-const WEBRTC_HOST_PERF_LOG_INTERVAL_MS = 5_000;
+const WEBRTC_HOST_PERF_LOG_INTERVAL_MS = 15_000;
 const WEBRTC_HOST_STALLED_CAPTURE_SAMPLE_LIMIT = 6;
 const WEBRTC_HOST_MUTED_CAPTURE_RECOVERY_DELAY_MS = 20_000;
 const WEBRTC_MOVE_INPUT_PERF_LOG_INTERVAL_MS = 1_000;
@@ -183,6 +183,12 @@ const WEBRTC_HOST_ANSWER_TIMEOUT_MS = 6_000;
 const shouldLogInputDebug = (): boolean =>
   typeof window !== 'undefined' &&
   (window.location.search.includes('debugInputEvents=1') ||
+    window.localStorage.getItem('aglit.debugInputEvents') === '1');
+
+const shouldLogWebRtcHostDebug = (): boolean =>
+  typeof window !== 'undefined' &&
+  ((window as any).__AGLIT_DEBUG_WEBRTC__ === true ||
+    window.location.search.includes('debugInputEvents=1') ||
     window.localStorage.getItem('aglit.debugInputEvents') === '1');
 
 const getFiniteNumber = (value: unknown): number | undefined =>
@@ -211,6 +217,9 @@ const canRunLocalWebRtcHost = (): boolean =>
   typeof window !== 'undefined' && Boolean((window as any).electronAPI?.invoke);
 
 const logWebRtcHostInfo = (message: string, payload: Record<string, unknown>): void => {
+  if (!shouldLogWebRtcHostDebug()) {
+    return;
+  }
   console.log(`[RemoteDesktopWebRtcHost] ${message} ${JSON.stringify(payload)}`);
 };
 
@@ -447,11 +456,13 @@ const findVirtualSystemAudioInput = async (): Promise<MediaDeviceInfo | null> =>
     audioInputDevices.find(device =>
       VIRTUAL_SYSTEM_AUDIO_DEVICE_PATTERN.test(getDeviceLabel(device))
     ) ?? null;
-  console.log('[RemoteDesktopWebRtcHost] macOS audio input devices for speaker fallback', {
-    inputCount: audioInputDevices.length,
-    selectedVirtualInput: virtualInput ? summarizeAudioInputDevice(virtualInput) : null,
-    inputs: audioInputDevices.map(summarizeAudioInputDevice),
-  });
+  if (shouldLogWebRtcHostDebug()) {
+    console.log('[RemoteDesktopWebRtcHost] macOS audio input devices for speaker fallback', {
+      inputCount: audioInputDevices.length,
+      selectedVirtualInput: virtualInput ? summarizeAudioInputDevice(virtualInput) : null,
+      inputs: audioInputDevices.map(summarizeAudioInputDevice),
+    });
+  }
   return virtualInput;
 };
 
@@ -730,64 +741,68 @@ const logWebRtcHostPerfStats = async (connection: ActiveWebRtcHostConnection): P
     connection.stalledCaptureSampleCount = 0;
   }
 
-  console.log('[RemoteDesktopWebRtcHost][Perf] Host video stats', {
-    streamId: connection.request.streamId,
-    webrtcSessionId: connection.request.webrtcSessionId,
-    peerConnectionState: connection.peer.connectionState,
-    iceConnectionState: connection.peer.iceConnectionState,
-    capture: {
-      readyState: captureTrack?.readyState,
-      muted: captureTrack?.muted,
-      width: captureSettings.width,
-      height: captureSettings.height,
-      frameRate: captureFrameRate,
-      displaySurface: (captureSettings as any).displaySurface,
-      stalledSampleCount: connection.stalledCaptureSampleCount,
-    },
-    outbound: {
-      frameWidth: getFiniteNumber(outboundVideo?.frameWidth),
-      frameHeight: getFiniteNumber(outboundVideo?.frameHeight),
-      framesEncoded: sample.framesEncoded,
-      framesSent: sample.framesSent,
-      framesPerSecond: getFiniteNumber(outboundVideo?.framesPerSecond),
-      bitrateKbps:
-        elapsedSeconds && byteDelta !== undefined
-          ? roundNumber((byteDelta * 8) / elapsedSeconds / 1000, 1)
-          : undefined,
-      encodedFps:
-        elapsedSeconds && encodedFrameDelta !== undefined
-          ? roundNumber(encodedFrameDelta / elapsedSeconds, 1)
-          : undefined,
-      sentFps:
-        elapsedSeconds && sentFrameDelta !== undefined
-          ? roundNumber(sentFrameDelta / elapsedSeconds, 1)
-          : undefined,
-      encodeMsPerFrame:
-        encodeTimeDelta !== undefined && encodedFrameDelta && encodedFrameDelta > 0
-          ? roundNumber((encodeTimeDelta * 1000) / encodedFrameDelta, 1)
-          : undefined,
-      avgQp:
-        qpDelta !== undefined && encodedFrameDelta && encodedFrameDelta > 0
-          ? roundNumber(qpDelta / encodedFrameDelta, 1)
-          : undefined,
-      qualityLimitationReason: outboundVideo?.qualityLimitationReason,
-      encoderImplementation: outboundVideo?.encoderImplementation,
-    },
-    selectedCandidatePair: selectedCandidatePair
-      ? {
-          state: selectedCandidatePair.state,
-          currentRoundTripTime: roundNumber(
-            getFiniteNumber(selectedCandidatePair.currentRoundTripTime),
-            3
-          ),
-          availableOutgoingBitrate: getFiniteNumber(selectedCandidatePair.availableOutgoingBitrate),
-          bytesSent: getFiniteNumber(selectedCandidatePair.bytesSent),
-          bytesReceived: getFiniteNumber(selectedCandidatePair.bytesReceived),
-          localCandidateId: selectedCandidatePair.localCandidateId,
-          remoteCandidateId: selectedCandidatePair.remoteCandidateId,
-        }
-      : null,
-  });
+  if (shouldLogWebRtcHostDebug()) {
+    console.log('[RemoteDesktopWebRtcHost][Perf] Host video stats', {
+      streamId: connection.request.streamId,
+      webrtcSessionId: connection.request.webrtcSessionId,
+      peerConnectionState: connection.peer.connectionState,
+      iceConnectionState: connection.peer.iceConnectionState,
+      capture: {
+        readyState: captureTrack?.readyState,
+        muted: captureTrack?.muted,
+        width: captureSettings.width,
+        height: captureSettings.height,
+        frameRate: captureFrameRate,
+        displaySurface: (captureSettings as any).displaySurface,
+        stalledSampleCount: connection.stalledCaptureSampleCount,
+      },
+      outbound: {
+        frameWidth: getFiniteNumber(outboundVideo?.frameWidth),
+        frameHeight: getFiniteNumber(outboundVideo?.frameHeight),
+        framesEncoded: sample.framesEncoded,
+        framesSent: sample.framesSent,
+        framesPerSecond: getFiniteNumber(outboundVideo?.framesPerSecond),
+        bitrateKbps:
+          elapsedSeconds && byteDelta !== undefined
+            ? roundNumber((byteDelta * 8) / elapsedSeconds / 1000, 1)
+            : undefined,
+        encodedFps:
+          elapsedSeconds && encodedFrameDelta !== undefined
+            ? roundNumber(encodedFrameDelta / elapsedSeconds, 1)
+            : undefined,
+        sentFps:
+          elapsedSeconds && sentFrameDelta !== undefined
+            ? roundNumber(sentFrameDelta / elapsedSeconds, 1)
+            : undefined,
+        encodeMsPerFrame:
+          encodeTimeDelta !== undefined && encodedFrameDelta && encodedFrameDelta > 0
+            ? roundNumber((encodeTimeDelta * 1000) / encodedFrameDelta, 1)
+            : undefined,
+        avgQp:
+          qpDelta !== undefined && encodedFrameDelta && encodedFrameDelta > 0
+            ? roundNumber(qpDelta / encodedFrameDelta, 1)
+            : undefined,
+        qualityLimitationReason: outboundVideo?.qualityLimitationReason,
+        encoderImplementation: outboundVideo?.encoderImplementation,
+      },
+      selectedCandidatePair: selectedCandidatePair
+        ? {
+            state: selectedCandidatePair.state,
+            currentRoundTripTime: roundNumber(
+              getFiniteNumber(selectedCandidatePair.currentRoundTripTime),
+              3
+            ),
+            availableOutgoingBitrate: getFiniteNumber(
+              selectedCandidatePair.availableOutgoingBitrate
+            ),
+            bytesSent: getFiniteNumber(selectedCandidatePair.bytesSent),
+            bytesReceived: getFiniteNumber(selectedCandidatePair.bytesReceived),
+            localCandidateId: selectedCandidatePair.localCandidateId,
+            remoteCandidateId: selectedCandidatePair.remoteCandidateId,
+          }
+        : null,
+    });
+  }
 
   connection.lastHostStatsSample = sample;
   if (

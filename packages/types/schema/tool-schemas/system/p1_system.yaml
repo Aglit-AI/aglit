@@ -23,6 +23,7 @@ p1_system:
     - list_tools
     - view_action_input_schema
     - get_system_prompt
+    - update_live_stream
   inputSchema:
     oneOf:
       - $ref: ./wait.yaml#/$defs/P1SystemWaitInput
@@ -46,6 +47,7 @@ p1_system:
       - $ref: ./view_action_input_schema.yaml#/$defs/P1SystemViewActionInputSchemaInput
       - $ref: ./get_system_prompt.yaml#/$defs/P1SystemGetSystemPromptInput
       - $ref: ./view_live_streams.yaml#/$defs/P1SystemViewLiveStreamsInput
+      - $ref: ./update_live_stream.yaml#/$defs/P1SystemUpdateLiveStreamInput
       - $ref: ./set_chat_title.yaml#/$defs/P1SystemSetChatTitleInput
       - $ref: ./approve.yaml#/$defs/P1SystemApproveInput
       - $ref: ./reject.yaml#/$defs/P1SystemRejectInput
@@ -96,6 +98,7 @@ p1_system:
         view_action_input_schema: ./view_action_input_schema.yaml#/$defs/P1SystemViewActionInputSchemaInput
         get_system_prompt: ./get_system_prompt.yaml#/$defs/P1SystemGetSystemPromptInput
         view_live_streams: ./view_live_streams.yaml#/$defs/P1SystemViewLiveStreamsInput
+        update_live_stream: ./update_live_stream.yaml#/$defs/P1SystemUpdateLiveStreamInput
         set_chat_title: ./set_chat_title.yaml#/$defs/P1SystemSetChatTitleInput
         approve: ./approve.yaml#/$defs/P1SystemApproveInput
         reject: ./reject.yaml#/$defs/P1SystemRejectInput
@@ -155,6 +158,7 @@ p1_system:
       - $ref: ./emit_live_stream.yaml#/$defs/P1SystemEmitLiveStreamOutput
       - $ref: ./expand_live_stream.yaml#/$defs/P1SystemExpandLiveStreamOutput
       - $ref: ./view_live_streams.yaml#/$defs/P1SystemViewLiveStreamsOutput
+      - $ref: ./update_live_stream.yaml#/$defs/P1SystemUpdateLiveStreamOutput
       - $ref: ./play_audio.yaml#/$defs/P1SystemPlayAudioOutput
       - $ref: ./start_audio_recording.yaml#/$defs/P1SystemStartAudioRecordingOutput
       - $ref: ./end_audio_recording.yaml#/$defs/P1SystemEndAudioRecordingOutput
