@@ -590,6 +590,7 @@ export async function initializeAgentSession(
         agentId,
         workspaceId: normalizedAglitReferenceId,
         agentName: resolvedAgentName,
+        requestedByEmail: normalizedRemoteAuth?.userEmail,
       })
       .catch(error => {
         console.warn('[SessionInit] Failed to create chat task mapping:', {

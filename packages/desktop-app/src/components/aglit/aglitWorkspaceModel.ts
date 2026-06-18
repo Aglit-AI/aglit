@@ -65,6 +65,7 @@ export type AglitWorkspaceStartScript = {
 export type AglitWorkspaceStreamBase = {
   id: string;
   displayName: string;
+  alias?: string;
   type: AglitWorkspaceDefaultStreamType;
   mode?: AglitWorkspaceDefaultStreamMode;
   layout?: AglitWorkspaceStreamLayout;
@@ -73,6 +74,7 @@ export type AglitWorkspaceStreamBase = {
   website?: string;
   url?: string;
   startScriptId?: string;
+  runPolicy?: 'once-per-session' | 'ensure-running' | 'manual';
   ptyId?: string;
   processId?: string;
   sourceProcessId?: string;

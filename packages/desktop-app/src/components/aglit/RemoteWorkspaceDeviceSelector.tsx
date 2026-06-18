@@ -388,11 +388,11 @@ const getSanitizedDeviceSpecText = (
 const formatDeviceTypeLine = (device: RemoteHeaderDeviceOption): string => {
   const modelLabel = getSanitizedDeviceSpecText(
     device,
+    'marketingName',
     'modelName',
     'model',
     'hardwareModel',
-    'productName',
-    'marketingName'
+    'productName'
   );
   if (modelLabel) {
     return modelLabel;
@@ -439,10 +439,6 @@ const getDeviceEmployeeEmail = (
     if (emailAlias) {
       return emailAlias;
     }
-    const actualEmail = box.actualEmail?.trim();
-    if (actualEmail) {
-      return actualEmail;
-    }
   }
   return null;
 };
@@ -481,24 +477,7 @@ const toEmailLocalPart = (value: string): string =>
     .replace(/\.+/g, '.');
 
 const isManagedWorkspaceDevice = (device: RemoteHeaderDeviceOption): boolean => {
-  if (Array.isArray(device.managedWorkspaces) && device.managedWorkspaces.length > 0) {
-    return true;
-  }
-  const normalizedName = device.deviceName.trim().toLowerCase();
-  return (
-    normalizedName === 'milly' ||
-    device.tags?.some(tag => tag.trim().toLowerCase() === 'milly') === true
-  );
-};
-
-const isDemoDevice = (device: RemoteHeaderDeviceOption | undefined): boolean => {
-  const normalizedName = device?.deviceName.trim().toLowerCase() || '';
-  return (
-    normalizedName === 'demo mac' ||
-    normalizedName === 'demo windows' ||
-    normalizedName === 'demo linux' ||
-    normalizedName.startsWith('demo ')
-  );
+  return Array.isArray(device.managedWorkspaces) && device.managedWorkspaces.length > 0;
 };
 
 const getDeviceTooltip = (
@@ -632,10 +611,6 @@ const isWorkspaceCompatibleWithDevice = (
   workspace: AglitWorkspace,
   device: RemoteHeaderDeviceOption | undefined
 ): boolean => {
-  if (isDemoDevice(device)) {
-    return true;
-  }
-
   const managedWorkspaces = Array.isArray(device?.managedWorkspaces)
     ? device.managedWorkspaces
     : [];
@@ -893,10 +868,12 @@ export function RemoteWorkspaceDeviceSelector({
       const isEnterpriseDevice = isManagedWorkspaceDevice(device);
       const optionWorkspaces = getOptionWorkspaces(device);
       optionWorkspaces.forEach(workspace => {
+        const managedWorkspace = getManagedWorkspaceEntry(device, workspace);
         const employeeName = toEmployeeNameFromDevice(device);
         const hasMultipleDevicesForWorkspace =
           (workspaceOptionDeviceCounts.get(workspace.id) ?? 0) > 1;
         const workspaceLabel =
+          managedWorkspace?.primaryAssistantName?.trim() ||
           workspaceDeviceLabels?.[workspace.id]?.trim() ||
           workspace.primaryAssistantName?.trim() ||
           toPrimaryWorkspaceName(workspace);
@@ -909,6 +886,7 @@ export function RemoteWorkspaceDeviceSelector({
           label:
             isEnterpriseDevice && !hasMultipleDevicesForWorkspace ? workspaceLabel : employeeName,
           description:
+            managedWorkspace?.primaryAssistantShortDescription?.trim() ||
             workspaceDeviceDescriptions?.[workspace.id]?.trim() ||
             (isEnterpriseDevice ? workspace.primaryAssistantShortDescription?.trim() : '') ||
             '',
@@ -927,17 +905,41 @@ export function RemoteWorkspaceDeviceSelector({
     workspaceDeviceLabels,
     workspaces,
   ]);
+  const lastNonEmptyFlattenedWorkspaceOptionsRef = useRef(flattenedWorkspaceOptions);
+  useEffect(() => {
+    const previousOptions = lastNonEmptyFlattenedWorkspaceOptionsRef.current;
+    const shouldKeepPreviousOpenOptions =
+      isOpen &&
+      previousOptions.length > 0 &&
+      flattenedWorkspaceOptions.length < previousOptions.length;
+    if (flattenedWorkspaceOptions.length > 0 && !shouldKeepPreviousOpenOptions) {
+      lastNonEmptyFlattenedWorkspaceOptionsRef.current = flattenedWorkspaceOptions;
+    }
+  }, [flattenedWorkspaceOptions, isOpen]);
+  const visibleFlattenedWorkspaceOptions =
+    isOpen &&
+    flattenedWorkspaceOptions.length < lastNonEmptyFlattenedWorkspaceOptionsRef.current.length &&
+    lastNonEmptyFlattenedWorkspaceOptionsRef.current.length > 0
+      ? lastNonEmptyFlattenedWorkspaceOptionsRef.current
+      : flattenedWorkspaceOptions;
   const flattenedSelectedOption =
-    flattenedWorkspaceOptions.find(
+    visibleFlattenedWorkspaceOptions.find(
       option =>
         option.workspace.id === selectedWorkspace?.id &&
         option.device.deviceId === selectedDevice?.deviceId
     ) ??
-    flattenedWorkspaceOptions.find(option => option.workspace.id === selectedWorkspace?.id) ??
-    flattenedWorkspaceOptions[0];
+    visibleFlattenedWorkspaceOptions.find(option => option.workspace.id === selectedWorkspace?.id) ??
+    visibleFlattenedWorkspaceOptions[0];
   const selectedLabel =
     flattenedSelectedOption?.label ||
     (selectedWorkspace ? toPrimaryWorkspaceName(selectedWorkspace) : selectedDeviceLabel);
+
+  const refreshSelectorOptions = async () => {
+    await Promise.all([
+      Promise.resolve(onRefreshDevices?.()),
+      Promise.resolve(onRefresh?.()),
+    ]);
+  };
 
   useEffect(() => {
     if (!pendingOpen || deferOpenUntilOptionsReady) {
@@ -962,7 +964,11 @@ export function RemoteWorkspaceDeviceSelector({
     setActivePanel(nextDeviceStepCompleted ? 'workspace' : 'device');
   }, [isOpen, shouldRequireDeviceStep]);
 
-  if (!selectedDevice && !selectedWorkspace) {
+  if (
+    !selectedDevice &&
+    !selectedWorkspace &&
+    !(flattenWorkspaces && visibleFlattenedWorkspaceOptions.length > 0)
+  ) {
     return null;
   }
 
@@ -1001,10 +1007,20 @@ export function RemoteWorkspaceDeviceSelector({
             if (openingSelectorRefresh) {
               return;
             }
-            if (deferOpenUntilOptionsReady) {
+            if (deferOpenUntilOptionsReady && flattenedWorkspaceOptions.length === 0) {
               setOpeningSelectorRefresh(true);
               setOpeningSelectedLabel(selectedLabel);
               setPendingOpen(true);
+              void refreshSelectorOptions().finally(() => {
+                if (pendingOpenFallbackTimerRef.current !== null) {
+                  window.clearTimeout(pendingOpenFallbackTimerRef.current);
+                  pendingOpenFallbackTimerRef.current = null;
+                }
+                setPendingOpen(false);
+                setOpeningSelectorRefresh(false);
+                setOpeningSelectedLabel(null);
+                setIsOpen(true);
+              });
               if (pendingOpenFallbackTimerRef.current !== null) {
                 window.clearTimeout(pendingOpenFallbackTimerRef.current);
               }
@@ -1017,6 +1033,7 @@ export function RemoteWorkspaceDeviceSelector({
               }, 1200);
               return;
             }
+            void refreshSelectorOptions();
             setIsOpen(true);
           }}
           className="flex min-h-12 w-full items-center gap-2 rounded-[12px] border border-neutral-300 bg-white px-3 py-1.5 text-left text-neutral-950 shadow-sm transition hover:border-neutral-400 hover:bg-white focus:outline-none focus-visible:border-neutral-500 focus-visible:ring-2 focus-visible:ring-neutral-900/10"
@@ -1053,7 +1070,7 @@ export function RemoteWorkspaceDeviceSelector({
             </div>
             <div className="min-h-0 overflow-y-auto overscroll-contain pr-1">
               <div className="space-y-1">
-                {flattenedWorkspaceOptions.map(option => {
+                {visibleFlattenedWorkspaceOptions.map(option => {
                   const workspace = option.workspace;
                   const device = option.device;
                   const isSelected =
@@ -1164,9 +1181,6 @@ export function RemoteWorkspaceDeviceSelector({
                             </span>
                           ) : null}
                         </span>
-                        {isSelected ? (
-                          <Check size={15} className="shrink-0 text-neutral-900" />
-                        ) : null}
                       </button>
                       {onDeleteDevice && isDeletable ? (
                         <button

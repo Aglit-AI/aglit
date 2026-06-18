@@ -189,13 +189,13 @@ const isWorkspaceBootstrapFallbackPayload = (
   payload: RemoteSurfaceAuthPayload | null | undefined
 ): boolean => payload?.fallback === 'workspace_bootstrap';
 
-const isMillyEnterpriseDevice = (device: RemoteHeaderDeviceOption | null | undefined): boolean => {
-  const normalizedName = device?.deviceName?.trim().toLowerCase() || '';
-  return (
-    normalizedName === 'milly' ||
-    device?.tags?.some(tag => tag.trim().toLowerCase() === 'milly') === true
+const hasManagedWorkspaceOptions = (
+  device: RemoteHeaderDeviceOption | null | undefined
+): boolean =>
+  Array.isArray(device?.managedWorkspaces) &&
+  device.managedWorkspaces.some(
+    workspace => workspace.workspaceId?.trim() || workspace.slug?.trim()
   );
-};
 
 const TRANSIENT_REMOTE_DEVICE_TRANSPORT_STATUSES = new Set([502, 503, 504, 524, 530]);
 
@@ -658,6 +658,32 @@ const normalizeRemoteHeaderDevices = (
               const companyId = typeof record.companyId === 'string' ? record.companyId.trim() : '';
               const companyName =
                 typeof record.companyName === 'string' ? record.companyName.trim() : '';
+              const companyLogoUrl =
+                typeof record.companyLogoUrl === 'string' ? record.companyLogoUrl.trim() : '';
+              const primaryAssistantAgentId =
+                typeof record.primaryAssistantAgentId === 'string'
+                  ? record.primaryAssistantAgentId.trim()
+                  : '';
+              const primaryAssistantName =
+                typeof record.primaryAssistantName === 'string'
+                  ? record.primaryAssistantName.trim()
+                  : '';
+              const primaryAssistantShortDescription =
+                typeof record.primaryAssistantShortDescription === 'string'
+                  ? record.primaryAssistantShortDescription.trim()
+                  : '';
+              const primaryAssistantExamplePhrases = Array.isArray(
+                record.primaryAssistantExamplePhrases
+              )
+                ? record.primaryAssistantExamplePhrases
+                    .filter(
+                      (phrase): phrase is string =>
+                        typeof phrase === 'string' && phrase.trim().length > 0
+                    )
+                    .map(phrase => phrase.trim())
+                : [];
+              const taskIdPrefix =
+                typeof record.taskIdPrefix === 'string' ? record.taskIdPrefix.trim() : '';
               const runtimeConfig =
                 record.runtimeConfig &&
                 typeof record.runtimeConfig === 'object' &&
@@ -682,10 +708,20 @@ const normalizeRemoteHeaderDevices = (
                 ...(slug ? { slug } : {}),
                 ...(companyId ? { companyId } : {}),
                 ...(companyName ? { companyName } : {}),
+                ...(companyLogoUrl ? { companyLogoUrl } : {}),
                 ...(runtimeConfig ? { runtimeConfig } : {}),
                 ...(remoteAccessAllowedEmailPatterns.length > 0
                   ? { remoteAccessAllowedEmailPatterns }
                   : {}),
+                ...(primaryAssistantAgentId ? { primaryAssistantAgentId } : {}),
+                ...(primaryAssistantName ? { primaryAssistantName } : {}),
+                ...(primaryAssistantShortDescription
+                  ? { primaryAssistantShortDescription }
+                  : {}),
+                ...(primaryAssistantExamplePhrases.length > 0
+                  ? { primaryAssistantExamplePhrases }
+                  : {}),
+                ...(taskIdPrefix ? { taskIdPrefix } : {}),
               };
             })
             .filter(
@@ -696,8 +732,14 @@ const normalizeRemoteHeaderDevices = (
                 slug?: string;
                 companyId?: string;
                 companyName?: string;
+                companyLogoUrl?: string;
                 runtimeConfig?: Record<string, unknown>;
                 remoteAccessAllowedEmailPatterns?: string[];
+                primaryAssistantAgentId?: string;
+                primaryAssistantName?: string;
+                primaryAssistantShortDescription?: string;
+                primaryAssistantExamplePhrases?: string[];
+                taskIdPrefix?: string;
               } => workspace !== null
             )
         : undefined;
@@ -805,6 +847,32 @@ const normalizeRemoteHeaderDevicesFromUserDeviceList = (
                   typeof record.companyId === 'string' ? record.companyId.trim() : '';
                 const companyName =
                   typeof record.companyName === 'string' ? record.companyName.trim() : '';
+                const companyLogoUrl =
+                  typeof record.companyLogoUrl === 'string' ? record.companyLogoUrl.trim() : '';
+                const primaryAssistantAgentId =
+                  typeof record.primaryAssistantAgentId === 'string'
+                    ? record.primaryAssistantAgentId.trim()
+                    : '';
+                const primaryAssistantName =
+                  typeof record.primaryAssistantName === 'string'
+                    ? record.primaryAssistantName.trim()
+                    : '';
+                const primaryAssistantShortDescription =
+                  typeof record.primaryAssistantShortDescription === 'string'
+                    ? record.primaryAssistantShortDescription.trim()
+                    : '';
+                const primaryAssistantExamplePhrases = Array.isArray(
+                  record.primaryAssistantExamplePhrases
+                )
+                  ? record.primaryAssistantExamplePhrases
+                      .filter(
+                        (phrase): phrase is string =>
+                          typeof phrase === 'string' && phrase.trim().length > 0
+                      )
+                      .map(phrase => phrase.trim())
+                  : [];
+                const taskIdPrefix =
+                  typeof record.taskIdPrefix === 'string' ? record.taskIdPrefix.trim() : '';
                 const runtimeConfig =
                   record.runtimeConfig &&
                   typeof record.runtimeConfig === 'object' &&
@@ -829,10 +897,20 @@ const normalizeRemoteHeaderDevicesFromUserDeviceList = (
                   ...(slug ? { slug } : {}),
                   ...(companyId ? { companyId } : {}),
                   ...(companyName ? { companyName } : {}),
+                  ...(companyLogoUrl ? { companyLogoUrl } : {}),
                   ...(runtimeConfig ? { runtimeConfig } : {}),
                   ...(remoteAccessAllowedEmailPatterns.length > 0
                     ? { remoteAccessAllowedEmailPatterns }
                     : {}),
+                  ...(primaryAssistantAgentId ? { primaryAssistantAgentId } : {}),
+                  ...(primaryAssistantName ? { primaryAssistantName } : {}),
+                  ...(primaryAssistantShortDescription
+                    ? { primaryAssistantShortDescription }
+                    : {}),
+                  ...(primaryAssistantExamplePhrases.length > 0
+                    ? { primaryAssistantExamplePhrases }
+                    : {}),
+                  ...(taskIdPrefix ? { taskIdPrefix } : {}),
                 };
               })
               .filter(
@@ -2537,7 +2615,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       clearRemoteResolvedContext();
       setRemoteHeaderSelectedDeviceId(normalized);
       const targetDevice = remoteHeaderDevices.find(device => device.deviceId === normalized);
-      const targetWorkspaceId = isMillyEnterpriseDevice(targetDevice)
+      const targetWorkspaceId = hasManagedWorkspaceOptions(targetDevice)
         ? targetDevice?.managedWorkspaces
             ?.find(workspace => workspace.workspaceId?.trim())
             ?.workspaceId?.trim() || null
@@ -2580,7 +2658,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
 
         const switchedDevice =
           refreshedDevices.find(device => device.deviceId === normalized) ?? targetDevice;
-        const managedWorkspaceId = isMillyEnterpriseDevice(switchedDevice)
+        const managedWorkspaceId = hasManagedWorkspaceOptions(switchedDevice)
           ? switchedDevice?.managedWorkspaces
               ?.find(workspace => workspace.workspaceId?.trim())
               ?.workspaceId?.trim() || null

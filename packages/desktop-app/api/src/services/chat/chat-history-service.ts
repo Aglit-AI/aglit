@@ -35,6 +35,7 @@ import { PausedToolService } from '../agent/paused-tool-service';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { PerformanceMetricsService } from '../core/performance-metrics-service';
 import { WarmSessionManager } from '../core/warm-session-manager';
+import { TaskService } from '../task/task-service';
 import { stripPastedTags } from '../../utils/text-utils';
 import {
   parseSessionConfigPayload,
@@ -627,6 +628,7 @@ export class ChatHistoryService {
     @inject('LiveStreamControllerService')
     private liveStreamController: LiveStreamController,
     @inject(PausedToolService) private pausedToolService: PausedToolService,
+    @inject(TaskService) private taskService: TaskService,
     @inject('WarmSessionManager') private warmSessionManager?: WarmSessionManager,
     @inject(PerformanceMetricsService) private performanceMetrics?: PerformanceMetricsService
   ) {}
@@ -4893,6 +4895,11 @@ ${toolsList}
     await fs.promises.mkdir(sessionPath, { recursive: true });
     await writeSessionConfigFile(configPath, config);
     this.clearCache();
+    void this.taskService
+      .syncChatSessionTaskMetadata(sessionId, { title: trimmedTitle })
+      .catch(error => {
+        console.warn('[SessionHistoryService] Failed to sync chat task title:', error);
+      });
     verboseLog(`✏️  [SessionHistoryService] Updated session title for ${agentId}/${sessionId}`);
     return trimmedTitle;
   }
@@ -5141,6 +5148,13 @@ ${toolsList}
         50
       )}...`
     );
+    void this.taskService
+      .syncChatSessionTaskMetadata(sessionId, {
+        latestUpdate: message.content,
+      })
+      .catch(error => {
+        console.warn('[ChatHistoryService] Failed to sync chat task latest update:', error);
+      });
   }
 
   private isConversationEntryHidden(entry: ConversationLogEntry): boolean {

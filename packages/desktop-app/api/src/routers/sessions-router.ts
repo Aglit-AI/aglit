@@ -32,6 +32,22 @@ export function createSessionsRouter(deps: SessionsRouterDependencies, config: B
     desktopService = undefined;
   }
 
+  const readRequesterRemoteAuth = (req: { headers?: Record<string, unknown> }) => {
+    const headers = req.headers ?? {};
+    const candidates = [
+      headers['x-aglit-user-email'],
+      headers['x-cloudflare-oauth-email'],
+      headers['cf-access-authenticated-user-email'],
+    ];
+    for (const candidate of candidates) {
+      const value = Array.isArray(candidate) ? candidate[0] : candidate;
+      if (typeof value === 'string' && value.trim().length > 0) {
+        return { authMode: 'email' as const, userEmail: value.trim().toLowerCase() };
+      }
+    }
+    return undefined;
+  };
+
   const initializeSessionHandler = createTypedHandler<'/sessions/init', 'post'>(
     async (req, res) => {
       const requestBody = (req.body ?? {}) as Record<string, unknown>;
@@ -68,6 +84,7 @@ export function createSessionsRouter(deps: SessionsRouterDependencies, config: B
             ? req.query.workspaceId.trim()
             : undefined;
       const focusRequested = parseSessionFocusFlag(focus);
+      const headerRemoteAuth = readRequesterRemoteAuth(req);
       const result = await initializeAgentSession(
         {
           agentId,
@@ -78,6 +95,10 @@ export function createSessionsRouter(deps: SessionsRouterDependencies, config: B
           userInitiated,
           remotelyInitiated,
           autoApproveTools,
+          remoteAuth:
+            requestBody.remoteAuth && typeof requestBody.remoteAuth === 'object'
+              ? requestBody.remoteAuth
+              : headerRemoteAuth,
         },
         {
           agentManagementService,

@@ -610,13 +610,19 @@ const syncDirectRemoteReferences = async (
   }
 };
 
-export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
+export function useWorkspace(options?: {
+  forcedReferenceId?: string | null;
+  includeAllRemoteReferences?: boolean;
+}) {
   const queryClient = useQueryClient();
   const remoteRuntime = getRemoteRuntime();
+  const includeAllRemoteReferences = options?.includeAllRemoteReferences === true;
   const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
   const remoteScopeContext = useRemoteScopeStore(state => state.activeContext);
-  const scopedWorkspaceId = remoteScopeWorkspaceId;
-  const routedWorkspaceId = options?.forcedReferenceId?.trim() || scopedWorkspaceId?.trim() || null;
+  const scopedWorkspaceId = includeAllRemoteReferences ? null : remoteScopeWorkspaceId;
+  const routedWorkspaceId = includeAllRemoteReferences
+    ? null
+    : options?.forcedReferenceId?.trim() || scopedWorkspaceId?.trim() || null;
   const agents = useAgentStore(state => state.agents);
   const refreshAgents = useAgentStore(state => state.refreshAgents);
   const activeAccess = useWorkspaceAccessStore(state => state.activeAccess);
@@ -656,6 +662,9 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
     };
   }, [remoteScopeContext]);
   const effectiveActiveAccess = useMemo<ActiveWorkspaceAccess | null>(() => {
+    if (includeAllRemoteReferences) {
+      return null;
+    }
     if (
       routedWorkspaceId &&
       activeAccess?.workspaceId?.trim() &&
@@ -670,7 +679,7 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
       return activeAccess;
     }
     return bootstrappedAccess;
-  }, [activeAccess, bootstrappedAccess, routedWorkspaceId]);
+  }, [activeAccess, bootstrappedAccess, includeAllRemoteReferences, routedWorkspaceId]);
   const activeAccessActivationToken =
     typeof effectiveActiveAccess?.activatedAt === 'number'
       ? effectiveActiveAccess.activatedAt
@@ -687,13 +696,15 @@ export function useWorkspace(options?: { forcedReferenceId?: string | null }) {
   const [hasLoadedReferences, setHasLoadedReferences] = useState(
     () => lastLoadedWorkspaceReferencesCache !== null
   );
-  const shouldUseBootstrapOnlyReferences = shouldUseBootstrapOnlyWorkspaceReferences();
+  const shouldUseBootstrapOnlyReferences =
+    !includeAllRemoteReferences && shouldUseBootstrapOnlyWorkspaceReferences();
   const scopeFilters = useMemo(
     () =>
-      shouldUseDirectRemoteReferenceFetch()
+      includeAllRemoteReferences || shouldUseDirectRemoteReferenceFetch()
         ? {}
         : buildScopeFilterPayloadFromActiveAccess(effectiveActiveAccess),
     [
+      includeAllRemoteReferences,
       effectiveActiveAccess?.companyId,
       effectiveActiveAccess?.organizationId,
       effectiveActiveAccess?.teamId,

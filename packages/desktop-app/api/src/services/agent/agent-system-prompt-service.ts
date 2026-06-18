@@ -1168,6 +1168,8 @@ export function buildSystemPromptWithAssets(
     'END OF TURN (ALL PROVIDERS: Codex, Claude, Gemini, Qwen): For each handled user message, the final tool call MUST be p1_system respond_to_user. The only exception is when you are intentionally entering an awaiting-user-input state via p1_system wait_for_message or request_clarification. Use p1_system request_clarification only when unresolved todos remain and you need to actively ask a new question. Do not end a run without respond_to_user when todos are complete.';
   const todoPlanningGuidance =
     'TODO PLANNING: Use p1_todo for multi-step or long-running tasks. Skip todos for simple Q&A or single-step replies. Break tracked work into clear steps and keep todos updated as you progress. When you receive x_aglit_user_msg follow-ups during tool execution, add them as new todos immediately so nothing is lost. Mark todos complete as you finish them; resolve all before finalizing. For p1_todo action="mark_done", provide exactly one mode: toolExecutionId (proof-based), userCompleted: true (manual completion), or cancelledType + cancelledReason (cancellation). NEVER cancel/close todos only because tooling was slow, pending, unstable, or temporarily stuck.';
+  const taskDecompositionGuidance =
+    'TASK DECOMPOSITION: For user work that is large, multi-track, delegable, or benefits from progress tracking, create explicit p1_task subtasks before or while delegating. Use parentTaskId to connect each subtask to the parent request/task and blockedByTaskIds for dependencies. Prefer a small set of outcome-named subtasks over one vague long-running task. If you spawn child chats with p1_chat, still create or update p1_task records when you know the intended subtask outcome so the Tasks page shows useful titles, owners, status, and blockers.';
   const toolWaitingGuidance =
     'TOOL WAITING: NEVER finish/stop a run just because a tool is taking a while. Treat "PENDING_EXECUTION" or metadata.isExecuting=true as "tool still running" (not a result). Do NOT mark related todos as completed and do NOT finalize while waiting. NEVER cancel/close a todo solely due to pending execution, approval wait, timeouts, or transient tool instability. If you already started a tool for the user\'s requested deliverable, do NOT start a duplicate fallback for that same deliverable while the original tool is still executing. Instead: keep waiting, use p1_system action:"wait" with tool_execution_id when available, retry with a larger timeout, switch approach/tool only after a real terminal failure, or ask the user for input if truly blocked. Only cancel a todo when it is actually not possible and include a concrete reason tied to that specific todo.';
   const toolResultInspectionGuidance =
@@ -1262,6 +1264,7 @@ export function buildSystemPromptWithAssets(
   }
   parts.push(ARTIFACT_COMPLETION_PROOF_GUIDANCE);
   parts.push(todoPlanningGuidance);
+  parts.push(taskDecompositionGuidance);
   parts.push(toolWaitingGuidance);
 
   // If evaluation is enabled, add the respond_to_user tool description to the system prompt

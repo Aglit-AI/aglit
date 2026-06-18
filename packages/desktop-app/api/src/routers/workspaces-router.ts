@@ -7510,22 +7510,22 @@ export function createWorkspaceRouter(
           typeof requestBody.workspaceId === 'string' ? requestBody.workspaceId.trim() : '';
         const applyUpdates = requestBody.applyUpdates !== false;
 
-        if (applyUpdates) {
-          try {
-            await ensureNoManagedResourceConflicts(storageManager);
-          } catch (error) {
-            res.status(409).json({
-              success: false,
-              error:
-                error instanceof Error
-                  ? error.message
-                  : 'Conflicting managed resource ids detected.',
-            });
-            return;
-          }
-        }
-
         if (all) {
+          if (applyUpdates) {
+            try {
+              await ensureNoManagedResourceConflicts(storageManager);
+            } catch (error) {
+              res.status(409).json({
+                success: false,
+                error:
+                  error instanceof Error
+                    ? error.message
+                    : 'Conflicting managed resource ids detected.',
+              });
+              return;
+            }
+          }
+
           const references = await listReferences(storageManager);
           const results = await Promise.all(
             references.map(record =>

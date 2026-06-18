@@ -228,6 +228,19 @@ const parseSystemProfilerField = (raw: string, label: string): string | undefine
   return match?.[1]?.trim() || undefined;
 };
 
+const readCommandOutput = (command: string, timeout = 2000): string | undefined => {
+  try {
+    const output = execSync(command, {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout,
+    }).trim();
+    return output || undefined;
+  } catch {
+    return undefined;
+  }
+};
+
 const getMacDeviceModelSpecs = (): Partial<RegisteredDeviceSpecs> => {
   try {
     const raw = execSync('/usr/sbin/system_profiler SPHardwareDataType', {
@@ -241,12 +254,21 @@ const getMacDeviceModelSpecs = (): Partial<RegisteredDeviceSpecs> => {
     const model = sanitizeRegisteredDeviceModelText(
       parseSystemProfilerField(raw, 'Model Identifier')
     );
+    const hardwareModel = sanitizeRegisteredDeviceModelText(
+      readCommandOutput('/usr/sbin/sysctl -n hw.model')
+    );
     const cpuModel = sanitizeRegisteredDeviceModelText(
       parseSystemProfilerField(raw, 'Chip') || parseSystemProfilerField(raw, 'Processor Name')
     );
+    const marketingName =
+      modelName && cpuModel && !modelName.toLowerCase().includes(cpuModel.toLowerCase())
+        ? `${modelName} (${cpuModel})`
+        : undefined;
     return {
+      ...(marketingName ? { marketingName } : {}),
       ...(modelName ? { modelName } : {}),
       ...(model ? { model } : {}),
+      ...(hardwareModel && hardwareModel !== model ? { hardwareModel } : {}),
       ...(cpuModel ? { cpuModel } : {}),
     };
   } catch {

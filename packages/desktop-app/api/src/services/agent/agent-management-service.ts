@@ -57,6 +57,7 @@ import { FileStorageManager } from '../core/file-storage-manager';
 import { SessionManager } from '../core/session-manager';
 import { normalizeToolName, ProviderTool } from '../tool/tool-provider-types';
 import { ToolsProviderService } from '../tool/tools-provider-service';
+import { TaskService } from '../task/task-service';
 import { requireBiometricToolApproval } from '../tool/first-party-providers/system/tools/biometric-approval';
 import { validateToolInputArgs } from '../tool/first-party-providers/system/tools/execute-tools';
 import type { AgentLearningService } from './agent-learning-service';
@@ -5870,6 +5871,12 @@ try {
           void updateSessionTitle(sessionPath, requestedChatTitle).then(appliedTitle => {
             if (appliedTitle) {
               setSessionTitle(requestSessionId!, appliedTitle);
+              void container
+                .resolve(TaskService)
+                .syncChatSessionTaskMetadata(requestSessionId!, { title: appliedTitle })
+                .catch(error => {
+                  console.warn('[AgentManagementService] Failed to sync chat task title:', error);
+                });
               emitEventToSession(requestSessionId!, {
                 type: 'session_title_updated',
                 title: appliedTitle,
@@ -6423,6 +6430,12 @@ try {
         void updateSessionTitle(sessionPath, requestedChatTitle).then(appliedTitle => {
           if (appliedTitle) {
             setSessionTitle(requestSessionId!, appliedTitle);
+            void container
+              .resolve(TaskService)
+              .syncChatSessionTaskMetadata(requestSessionId!, { title: appliedTitle })
+              .catch(error => {
+                console.warn('[AgentManagementService] Failed to sync chat task title:', error);
+              });
             emitEventToSession(requestSessionId!, {
               type: 'session_title_updated',
               title: appliedTitle,

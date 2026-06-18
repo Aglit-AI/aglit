@@ -28,8 +28,14 @@ export interface RemoteHeaderDeviceOption {
     slug?: string;
     companyId?: string;
     companyName?: string;
+    companyLogoUrl?: string;
     runtimeConfig?: Record<string, unknown>;
     remoteAccessAllowedEmailPatterns?: string[];
+    primaryAssistantAgentId?: string;
+    primaryAssistantName?: string;
+    primaryAssistantShortDescription?: string;
+    primaryAssistantExamplePhrases?: string[];
+    taskIdPrefix?: string;
   }>;
   tags?: string[];
   specs?: {
