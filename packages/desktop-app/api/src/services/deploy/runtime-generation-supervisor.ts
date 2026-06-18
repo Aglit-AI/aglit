@@ -185,10 +185,53 @@ const isAglitRuntimeSupervisorCommand = (command: string): boolean => {
   return normalized.includes('aglit') && normalized.includes('--aglit-runtime-supervisor');
 };
 
+const readManagedLaunchAgentEnvValue = (key: string): string | null => {
+  if (process.platform !== 'darwin' || !/^[A-Z0-9_]+$/.test(key)) {
+    return null;
+  }
+  const plistPath = path.join(
+    os.homedir(),
+    'Library',
+    'LaunchAgents',
+    'ai.aglit.desktop.managed.plist'
+  );
+  if (!fs.existsSync(plistPath)) {
+    return null;
+  }
+  const result = spawnSync(
+    '/usr/libexec/PlistBuddy',
+    ['-c', `Print :EnvironmentVariables:${key}`, plistPath],
+    {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }
+  );
+  if (result.status !== 0) {
+    return null;
+  }
+  const value = result.stdout.trim();
+  return value.length > 0 ? value : null;
+};
+
+const getManagedLaunchEnvValue = (...keys: string[]): string | null => {
+  for (const key of keys) {
+    const value = (process.env[key] || '').trim();
+    if (value) {
+      return value;
+    }
+  }
+  for (const key of keys) {
+    const value = readManagedLaunchAgentEnvValue(key);
+    if (value) {
+      return value;
+    }
+  }
+  return null;
+};
+
 const isManagedRuntimeSupervisor = (): boolean =>
   readBoolEnv('AGLIT_MANAGED_DEVICE') ||
-  !!process.env.AGLIT_MANAGED_DEVICE_ID ||
-  !!process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID;
+  !!getManagedLaunchEnvValue('AGLIT_MANAGED_DEVICE_ID', 'AGLIT_REMOTE_ACCESS_DEVICE_ID');
 
 const getManagedGenerationNiceValue = (): number | null => {
   if (
@@ -753,17 +796,15 @@ const resolveRoutingPinKeys = (req: http.IncomingMessage): string[] =>
   extractRuntimeRouteIds(req).flatMap(buildRoutingPinKeysForId);
 
 const getManagedRemoteAccessDeviceId = (): string | null => {
-  const raw =
-    process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID ||
-    process.env.AGLIT_MANAGED_DEVICE_ID ||
-    process.env.MANAGED_DEVICE_ID ||
-    '';
-  const trimmed = raw.trim();
-  return trimmed.length > 0 ? trimmed : null;
+  return getManagedLaunchEnvValue(
+    'AGLIT_REMOTE_ACCESS_DEVICE_ID',
+    'AGLIT_MANAGED_DEVICE_ID',
+    'MANAGED_DEVICE_ID'
+  );
 };
 
 const getManagedRemoteAccessDeviceName = (): string => {
-  const configured = (process.env.AGLIT_REMOTE_ACCESS_DEVICE_NAME || '').trim();
+  const configured = getManagedLaunchEnvValue('AGLIT_REMOTE_ACCESS_DEVICE_NAME');
   if (configured) {
     return configured;
   }
@@ -1562,6 +1603,8 @@ export class RuntimeGenerationSupervisor {
     if (shouldStartHidden) {
       args.push('--aglit-managed-start-hidden');
     }
+    const managedDeviceId = getManagedRemoteAccessDeviceId();
+    const managedDeviceName = getManagedRemoteAccessDeviceName();
     const niceValue = getManagedGenerationNiceValue();
     const launchCommand = buildManagedGenerationLaunchCommand(executablePath, args, niceValue);
     const child = spawn(launchCommand.command, launchCommand.args, {
@@ -1573,6 +1616,13 @@ export class RuntimeGenerationSupervisor {
             ? {
                 AGLIT_MANAGED_DEVICE: process.env.AGLIT_MANAGED_DEVICE || '1',
                 AGLIT_MANAGED_START_HIDDEN: process.env.AGLIT_MANAGED_START_HIDDEN || '1',
+                ...(managedDeviceId
+                  ? {
+                      AGLIT_REMOTE_ACCESS_DEVICE_ID: managedDeviceId,
+                      AGLIT_MANAGED_DEVICE_ID: managedDeviceId,
+                    }
+                  : {}),
+                ...(managedDeviceName ? { AGLIT_REMOTE_ACCESS_DEVICE_NAME: managedDeviceName } : {}),
                 ...(process.env.AGLIT_MANAGED_REQUIRE_TWO_FACTOR != null
                   ? {
                       AGLIT_MANAGED_REQUIRE_TWO_FACTOR:
@@ -1584,6 +1634,8 @@ export class RuntimeGenerationSupervisor {
           AGLIT_DISABLE_TASK_SCHEDULER: '1',
           AGLIT_DISABLE_SLACK_SOCKET_MODE: '1',
           AGLIT_DISABLE_EVALUATION_PUBLISHER: '1',
+          AGLIT_ENABLE_WORKSPACE_START_STREAM_HEARTBEAT:
+            process.env.AGLIT_ENABLE_WORKSPACE_START_STREAM_HEARTBEAT || '0',
           AGLIT_DEPLOY_GENERATION_ID: id,
           AGLIT_ALLOW_MULTIPLE_INSTANCES: '1',
           AGLIT_RUNTIME_SUPERVISOR: '0',

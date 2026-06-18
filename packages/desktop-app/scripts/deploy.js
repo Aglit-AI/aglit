@@ -36,10 +36,8 @@ lowerDeployProcessPriority();
 
 function enableLowResourceManagedFastDefaults({
   managedRollout = false,
-  managedUnpackedRuntimeOnly = false,
-  skipChecks = false,
 } = {}) {
-  if (!managedRollout || !managedUnpackedRuntimeOnly || !skipChecks) {
+  if (!managedRollout) {
     return;
   }
   if (process.env.AGLIT_DEPLOY_FAST_LOW_RESOURCE === '0') {
@@ -56,9 +54,11 @@ function enableLowResourceManagedFastDefaults({
     process.env.ROLLUP_MAX_PARALLEL_FILE_OPS || process.env.AGLIT_VITE_MAX_PARALLEL_FILE_OPS;
   process.env.AGLIT_MANAGED_GENERATION_NICE =
     process.env.AGLIT_MANAGED_GENERATION_NICE || '10';
+  process.env.AGLIT_MANAGED_MAC_HOST_RSYNC_BWLIMIT_KBPS =
+    process.env.AGLIT_MANAGED_MAC_HOST_RSYNC_BWLIMIT_KBPS || '30000';
   lowerDeployProcessPriority();
   log(
-    'Managed fast deploy low-resource mode enabled (nice +10, NX_DAEMON=false, limited Vite/Rollup file parallelism, generation nice +10).'
+    'Managed fast deploy low-resource mode enabled (nice +10, NX_DAEMON=false, limited Vite/Rollup file parallelism, rsync bwlimit, generation nice +10).'
   );
 }
 
@@ -1901,7 +1901,7 @@ function getReleaseAssetNames(tagName, repo) {
         stdio: 'pipe',
         cwd: process.cwd(),
         encoding: 'utf8',
-        env: process.env,
+        env: deployCommandEnv(process.env),
         maxBuffer: 50 * 1024 * 1024,
       }
     );
@@ -3228,7 +3228,7 @@ async function runCheckAsync(name, command, options = {}) {
     const isWindows = process.platform === 'win32';
     const child = require('child_process').spawn(
       isWindows ? 'cmd.exe' : 'sh',
-      isWindows ? ['/d', '/s', '/c', command] : ['-c', command],
+      isWindows ? ['/d', '/s', '/c', command] : ['-c', lowerPriorityCommand(command)],
       {
         cwd: options.cwd || process.cwd(),
         env: process.env,
@@ -3385,17 +3385,29 @@ function buildApp() {
   success('Application built and validated successfully');
 }
 
-function buildManagedMacBundleArtifacts({ env, changedFiles = null }) {
+function buildManagedMacBundleArtifacts({
+  env,
+  changedFiles = null,
+  reuseManagedFastPathArtifacts = false,
+}) {
   log('Building managed macOS app artifacts without rerunning full prebuild...');
 
-  run('pnpm run clean:dist', { env, cwd: DESKTOP_APP_DIR });
-  run(`node -e "require('fs').rmSync('node_modules/.cache',{recursive:true,force:true})"`, {
-    env,
-    cwd: DESKTOP_APP_DIR,
-  });
+  if (reuseManagedFastPathArtifacts) {
+    log('Reusing managed fast-path dist/cache artifacts for macOS packaging.');
+  } else {
+    run('pnpm run clean:dist', { env, cwd: DESKTOP_APP_DIR });
+    run(`node -e "require('fs').rmSync('node_modules/.cache',{recursive:true,force:true})"`, {
+      env,
+      cwd: DESKTOP_APP_DIR,
+    });
+  }
   run('node scripts/ensure-sharp-deps.js', { env, cwd: DESKTOP_APP_DIR });
   run('pnpm run install:electron', { env, cwd: DESKTOP_APP_DIR });
-  runManagedNxWorkspaceBuilds({ files: changedFiles, env });
+  if (reuseManagedFastPathArtifacts) {
+    log('Skipping managed workspace package rebuilds; fast-path artifacts are already prepared.');
+  } else {
+    runManagedNxWorkspaceBuilds({ files: changedFiles, env });
+  }
   ensureManagedMacSigningPrivateKeyReady();
 
   const helperBuildEnv = {
@@ -3411,23 +3423,32 @@ function buildManagedMacBundleArtifacts({ env, changedFiles = null }) {
     delete helperBuildEnv.SKIP_CODE_SIGNING;
   }
   delete helperBuildEnv.CSC_FOR_PULL_REQUEST;
-  run('pnpm run build:screen-capture-helper', { env: helperBuildEnv, cwd: DESKTOP_APP_DIR });
-  run('pnpm run build:camera-capture-helper', { env, cwd: DESKTOP_APP_DIR });
-  if (process.env.AGLIT_ENABLE_HOME_ASSISTANT_HELPER_BUILD === '1') {
-    run('pnpm run build:home-assistant-helper', { env, cwd: DESKTOP_APP_DIR });
+  if (reuseManagedFastPathArtifacts) {
+    log('Skipping helper rebuilds; fast-path helper artifacts are already prepared.');
   } else {
-    log('Skipping home-assistant-helper build (disabled by default)');
+    run('pnpm run build:screen-capture-helper', { env: helperBuildEnv, cwd: DESKTOP_APP_DIR });
+    run('pnpm run build:camera-capture-helper', { env, cwd: DESKTOP_APP_DIR });
+    if (process.env.AGLIT_ENABLE_HOME_ASSISTANT_HELPER_BUILD === '1') {
+      run('pnpm run build:home-assistant-helper', { env, cwd: DESKTOP_APP_DIR });
+    } else {
+      log('Skipping home-assistant-helper build (disabled by default)');
+    }
+    run('pnpm run build:sdk-xpc-client', { env, cwd: DESKTOP_APP_DIR });
+    run('pnpm run build:sdk-xpc-broker', { env, cwd: DESKTOP_APP_DIR });
   }
-  run('pnpm run build:sdk-xpc-client', { env, cwd: DESKTOP_APP_DIR });
-  run('pnpm run build:sdk-xpc-broker', { env, cwd: DESKTOP_APP_DIR });
   run('pnpm run patch:gradient-string', { env, cwd: DESKTOP_APP_DIR });
-  if (shouldRunManagedDesktopTarget('sync-interfaces', changedFiles)) {
+  if (reuseManagedFastPathArtifacts) {
+    log('Skipping sync-interfaces; fast-path artifacts are already prepared.');
+  } else if (shouldRunManagedDesktopTarget('sync-interfaces', changedFiles)) {
     run('pnpm run sync:interfaces', { env, cwd: DESKTOP_APP_DIR });
   } else {
     log('Skipping sync-interfaces; no relevant tracked changes for managed rollout.');
   }
   const distIndexHtml = path.join(DESKTOP_APP_DIR, 'dist', 'index.html');
-  if (shouldRunManagedDesktopTarget('build-ui', changedFiles) || !fs.existsSync(distIndexHtml)) {
+  if (
+    (!reuseManagedFastPathArtifacts && shouldRunManagedDesktopTarget('build-ui', changedFiles)) ||
+    !fs.existsSync(distIndexHtml)
+  ) {
     if (!fs.existsSync(distIndexHtml)) {
       log('Running build-ui because dist/index.html is missing after clean:dist.');
     }
@@ -3447,7 +3468,9 @@ function buildManagedMacBundleArtifacts({ env, changedFiles = null }) {
   if (!fs.existsSync(distIndexHtml)) {
     throw new Error('dist/index.html is still missing after forced build:ui in managed fast-path packaging. Run pnpm run clean:dist && pnpm run build:ui locally and retry the deploy.');
   }
-  if (shouldRunManagedDesktopTarget('build-api', changedFiles)) {
+  if (reuseManagedFastPathArtifacts) {
+    log('Skipping build-api; fast-path API artifacts are already prepared.');
+  } else if (shouldRunManagedDesktopTarget('build-api', changedFiles)) {
     run('pnpm run build:api', { env, cwd: DESKTOP_APP_DIR });
   } else {
     log('Skipping build-api; no relevant tracked changes for managed rollout.');
@@ -5052,6 +5075,7 @@ async function prepareManagedMacFastPayload({
   const managedBundle = await packageManagedMacBundle({
     changedFiles,
     managedPlainFiles: true,
+    reuseManagedFastPathArtifacts: true,
   });
   success(
     `Prepared managed macOS staged full-bundle payload in ${((Date.now() - startedAt) / 1000).toFixed(1)}s`
@@ -6393,7 +6417,11 @@ async function packageInstallers({ noSign = false, version = '' } = {}) {
   }
 }
 
-async function packageManagedMacBundle({ changedFiles = null, managedPlainFiles = false } = {}) {
+async function packageManagedMacBundle({
+  changedFiles = null,
+  managedPlainFiles = false,
+  reuseManagedFastPathArtifacts = false,
+} = {}) {
   if (process.platform !== 'darwin') {
     throw new Error('Managed rollout packaging is currently supported only on macOS.');
   }
@@ -6421,7 +6449,7 @@ async function packageManagedMacBundle({ changedFiles = null, managedPlainFiles 
 
   log('Packaging managed macOS bundle (dir target only, legacy release flow disabled)...');
   const packageStartMs = Date.now();
-  buildManagedMacBundleArtifacts({ env, changedFiles });
+  buildManagedMacBundleArtifacts({ env, changedFiles, reuseManagedFastPathArtifacts });
   syncManagedActionToolsDist();
   run(
     'node scripts/run-electron-builder-with-retry.js --config electron-builder.config.cjs --mac --dir',

@@ -718,7 +718,7 @@ fi
 echo "Deploying from host into managed guest VMs..."
 host_fanout_python="$host_payload_app/Contents/Resources/python-standalone/python/bin/python3.11"
 remote_env_cmd="$(
-  printf 'env PATH=%q PYTHONDONTWRITEBYTECODE=%q HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_HOST_IDENTIFIER=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_GUEST_TARGETS_B64=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_ALLOW_UNSUPERVISED_CUTOVER=%q HOST_FANOUT_FORCE_LEGACY_CUTOVER=%q HOST_FANOUT_CAPTURE_DISPLAY=%q HOST_FANOUT_GUEST_LOCK_TTL_SECONDS=%q HOST_FANOUT_PROMOTE_TIMEOUT_SECONDS=%q AGLIT_CLOUDFLARE_TURN_KEY_ID=%q AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q AGLIT_MANAGED_GENERATION_NICE=%q %q -' \
+  printf 'env PATH=%q PYTHONDONTWRITEBYTECODE=%q HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_HOST_IDENTIFIER=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_GUEST_TARGETS_B64=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_ALLOW_UNSUPERVISED_CUTOVER=%q HOST_FANOUT_FORCE_LEGACY_CUTOVER=%q HOST_FANOUT_CAPTURE_DISPLAY=%q HOST_FANOUT_GUEST_LOCK_TTL_SECONDS=%q HOST_FANOUT_PROMOTE_TIMEOUT_SECONDS=%q AGLIT_CLOUDFLARE_TURN_KEY_ID=%q AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q AGLIT_MANAGED_GENERATION_NICE=%q AGLIT_MANAGED_GENERATIONS_KEEP=%q %q -' \
     '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin' \
     '1' \
     "$DEPLOY_ROOT" \
@@ -742,6 +742,7 @@ remote_env_cmd="$(
     "${AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN:-}" \
     "${AGLIT_CLOUDFLARE_TURN_TTL_SECONDS:-}" \
     "${AGLIT_MANAGED_GENERATION_NICE:-}" \
+    "${AGLIT_MANAGED_GENERATIONS_KEEP:-2}" \
     "$host_fanout_python"
 )"
 if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
@@ -768,6 +769,7 @@ if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
     AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN="${AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN:-}" \
     AGLIT_CLOUDFLARE_TURN_TTL_SECONDS="${AGLIT_CLOUDFLARE_TURN_TTL_SECONDS:-}" \
     AGLIT_MANAGED_GENERATION_NICE="${AGLIT_MANAGED_GENERATION_NICE:-}" \
+    AGLIT_MANAGED_GENERATIONS_KEEP="${AGLIT_MANAGED_GENERATIONS_KEEP:-2}" \
     python3 - <<'PY'
 import base64
 import contextlib
@@ -1175,6 +1177,7 @@ payload = {
         'AGLIT_MANAGED_START_HIDDEN': '1',
         'AGLIT_DISABLE_BACKGROUND_THROTTLING': '0',
         'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
+        'AGLIT_ENABLE_WORKSPACE_START_STREAM_HEARTBEAT': '0',
         'AGLIT_MANAGED_GENERATION_NICE': os.environ.get('AGLIT_MANAGED_GENERATION_NICE', ''),
         'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
         'AGLIT_SDK_XPC_ONLY': '0',
@@ -1582,13 +1585,14 @@ test -x "$stage_app/Contents/Frameworks/Aglit AI Helper.app/Contents/MacOS/Aglit
     )
 
 def prune_guest_deploy_cache(vm_name, current_stage_dir):
+    generations_keep = os.environ.get("AGLIT_MANAGED_GENERATIONS_KEEP", "2")
     tart_shell(
         vm_name,
         f'''
 set -e
 deploy_root={q(deploy_root)}
 current_stage_dir={q(current_stage_dir)}
-generations_keep=2
+generations_keep={q(generations_keep)}
 mkdir -p "$deploy_root/backups"
 find "$deploy_root" -maxdepth 1 -type d \\( -name 'deploy-*.stage' -o -name 'manual-canonical-repair-*' \\) ! -path "$current_stage_dir" -exec rm -rf {{}} +
 find "$deploy_root/backups" -mindepth 1 -maxdepth 1 -exec rm -rf {{}} +
@@ -2592,6 +2596,64 @@ launchctl enable "gui/$uid/$audio_label" >/dev/null 2>&1 || true
 launchctl bootstrap "gui/$uid" "$audio_plist" || launchctl load -w "$audio_plist" || true
 launchctl kickstart -k "gui/$uid/$audio_label" >/dev/null 2>&1 || true
 "$audio_guard" >/dev/null 2>&1 || true
+watchdog_label="ai.aglit.desktop.managed-supervisor-watchdog"
+watchdog_script="$HOME/Library/Application Support/Aglit AI/managed-supervisor-watchdog.sh"
+watchdog_plist="$HOME/Library/LaunchAgents/$watchdog_label.plist"
+cat > "$watchdog_script" <<'WATCHDOG'
+#!/bin/zsh
+set +e
+label="ai.aglit.desktop.managed"
+uid="$(id -u)"
+plist="$HOME/Library/LaunchAgents/$label.plist"
+log_file="$HOME/Library/Logs/Aglit AI/managed-supervisor-watchdog.log"
+mkdir -p "$(dirname "$log_file")"
+audit() {{
+  printf '%s %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$*" >> "$log_file"
+}}
+if [ ! -f "$plist" ]; then
+  audit "managed plist missing; cannot recover supervisor"
+  exit 0
+fi
+if launchctl print-disabled "gui/$uid" 2>/dev/null | /usr/bin/grep -F "\"$label\" => disabled" >/dev/null 2>&1; then
+  audit "detected disabled managed LaunchAgent; running launchctl enable"
+  launchctl enable "gui/$uid/$label" >> "$log_file" 2>&1 || true
+fi
+if ! launchctl print "gui/$uid/$label" >/dev/null 2>&1; then
+  audit "managed LaunchAgent not loaded; bootstrapping"
+  launchctl bootstrap "gui/$uid" "$plist" >> "$log_file" 2>&1 ||
+    launchctl load -w "$plist" >> "$log_file" 2>&1 ||
+    true
+fi
+if ! launchctl print "gui/$uid/$label" >/dev/null 2>&1; then
+  audit "managed LaunchAgent still unavailable after bootstrap attempt"
+  exit 0
+fi
+service_state="$(launchctl print "gui/$uid/$label" 2>/dev/null | /usr/bin/sed -n 's/.*state = //p' | /usr/bin/head -1)"
+if [ "$service_state" != "running" ] && [ "$service_state" != "xpcproxy" ]; then
+  audit "managed LaunchAgent state is $service_state; kickstarting"
+  launchctl kickstart -k "gui/$uid/$label" >> "$log_file" 2>&1 || true
+fi
+WATCHDOG
+chmod 755 "$watchdog_script"
+cat > "$watchdog_plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$watchdog_label</string>
+  <key>ProgramArguments</key>
+  <array><string>$watchdog_script</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>StartInterval</key><integer>60</integer>
+  <key>StandardOutPath</key><string>$log_dir/managed-supervisor-watchdog.out.log</string>
+  <key>StandardErrorPath</key><string>$log_dir/managed-supervisor-watchdog.err.log</string>
+</dict>
+</plist>
+PLIST
+launchctl bootout "gui/$uid/$watchdog_label" >/dev/null 2>&1 || true
+launchctl enable "gui/$uid/$watchdog_label" >/dev/null 2>&1 || true
+launchctl bootstrap "gui/$uid" "$watchdog_plist" || launchctl load -w "$watchdog_plist" || true
+launchctl kickstart -k "gui/$uid/$watchdog_label" >/dev/null 2>&1 || true
 AGLIT_MANAGED_APP_PATH={q(app_path)} AGLIT_MANAGED_DEVICE_ID={q(device_id)} AGLIT_MANAGED_DEVICE_NAME={q(device_name)} AGLIT_MANAGED_REQUIRE_TWO_FACTOR={q('1' if require_two_factor else '0')} AGLIT_EMAIL_TASK_TRIGGERS_ENABLED={q('1' if email_task_triggers_enabled else '0')} AGLIT_MANAGED_WORKSPACE_IDS={q(managed_workspace_ids_csv)} AGLIT_CLOUDFLARE_TURN_KEY_ID={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_ID', ''))} AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN', ''))} AGLIT_CLOUDFLARE_TURN_TTL_SECONDS={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', ''))} AGLIT_PROXY_DUMMY_TOKEN={q(os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'))} AGLIT_LOCAL_MODEL_PROXY_BASE_URL={q(os.environ.get('AGLIT_LOCAL_MODEL_PROXY_BASE_URL', 'http://127.0.0.1:49281/v1'))} AGLIT_MANAGED_PLIST_PATH="$plist_path" python3 - <<'AGLIT_MANAGED_PLIST_PY'
 import os
 import plistlib
@@ -2638,6 +2700,7 @@ payload = {{
         'AGLIT_MANAGED_START_HIDDEN': '1',
         'AGLIT_DISABLE_BACKGROUND_THROTTLING': '0',
         'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
+        'AGLIT_ENABLE_WORKSPACE_START_STREAM_HEARTBEAT': '0',
         'AGLIT_MANAGED_GENERATION_NICE': os.environ.get('AGLIT_MANAGED_GENERATION_NICE', ''),
         'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
         'AGLIT_SDK_XPC_ONLY': '0',
@@ -2764,6 +2827,7 @@ def clear_guest_launch_env_overrides(vm_name):
         'AGLIT_USER_DATA_PATH',
         'AGLIT_PROXY_DUMMY_TOKEN',
         'AGLIT_LOCAL_MODEL_PROXY_BASE_URL',
+        'AGLIT_ENABLE_WORKSPACE_START_STREAM_HEARTBEAT',
     ]
     tart_shell(
         vm_name,
@@ -2783,6 +2847,7 @@ def open_guest_app(vm_name, app_path, env_overrides=None):
         'AGLIT_MANAGED_START_HIDDEN': '1',
         'AGLIT_DISABLE_BACKGROUND_THROTTLING': '0',
         'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
+        'AGLIT_ENABLE_WORKSPACE_START_STREAM_HEARTBEAT': '0',
         'AGLIT_MANAGED_GENERATION_NICE': os.environ.get('AGLIT_MANAGED_GENERATION_NICE', ''),
         'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
         'AGLIT_PROXY_DUMMY_TOKEN': os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'),
@@ -2809,9 +2874,7 @@ def rollback_guest(vm_name, stage_dir, backup_app, require_two_factor=False):
 set -e
 pkill -f 'Aglit AI' || true
 pkill -f 'chrome-native-host' || true
-if [ "${{AGLIT_RESTART_SCREEN_CAPTURE_HELPER:-0}}" = "1" ]; then
-  pkill -f 'screen-capture-helper' || true
-fi
+pkill -f 'screen-capture-helper' || true
 if [ -d {q(backup_app)} ]; then
   rm -rf {q(target_app)}
   mv {q(backup_app)} {q(target_app)}
@@ -2829,6 +2892,7 @@ if [ -d {q(target_app)} ]; then
   launchctl setenv AGLIT_MANAGED_START_HIDDEN 1
   launchctl setenv AGLIT_DISABLE_BACKGROUND_THROTTLING 0
   launchctl setenv AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS 1
+  launchctl setenv AGLIT_ENABLE_WORKSPACE_START_STREAM_HEARTBEAT 0
   launchctl setenv AGLIT_MANAGED_GENERATION_NICE {q(os.environ.get('AGLIT_MANAGED_GENERATION_NICE', ''))}
   launchctl setenv AGLIT_SKIP_STARTUP_RUNTIME_ENSURE 1
   launchctl setenv AGLIT_PROXY_DUMMY_TOKEN local-signed-proxy
@@ -2859,6 +2923,34 @@ fi
         tart_shell(vm_name, rollback_command, timeout=30)
     except Exception:
         return
+
+def recover_guest_managed_launch_agent(vm_name, device_id, device_name, require_two_factor, email_task_triggers_enabled, managed_workspace_ids, supervisor_port):
+    try:
+        if not guest_target_app_exists(vm_name, target_app):
+            print(
+                f'cannot recover managed LaunchAgent for {device_name} [{vm_name}]: canonical app is missing',
+                file=sys.stderr,
+            )
+            return
+        install_guest_managed_launch_agent(
+            vm_name,
+            target_app,
+            device_id,
+            device_name,
+            require_two_factor,
+            email_task_triggers_enabled,
+            managed_workspace_ids,
+        )
+        if not supervisor_available(vm_name, supervisor_port, wait_seconds=60):
+            print(
+                f'managed LaunchAgent recovery did not expose supervisor for {device_name} [{vm_name}]',
+                file=sys.stderr,
+            )
+    except Exception as recovery_exc:
+        print(
+            f'managed LaunchAgent recovery failed for {device_name} [{vm_name}]: {recovery_exc}',
+            file=sys.stderr,
+        )
 
 if delta_js_only:
     for guest in guest_targets:
@@ -2927,7 +3019,10 @@ try:
                     )
                 use_asar_patch = False
             else:
-                prune_guest_deploy_cache(vm_name, stage_dir)
+                try:
+                    prune_guest_deploy_cache(vm_name, stage_dir)
+                except Exception as exc:
+                    print(f'warning: guest deploy cache prune failed; continuing rollout: {exc}')
                 free_kib = guest_free_kib(vm_name)
                 use_asar_patch = delta_js_only or free_kib < guest_full_bundle_min_free_kib
             if use_asar_patch:
@@ -3206,6 +3301,15 @@ rmdir {q(stage_dir)} || true
                     tart_shell(vm_name, f'rm -rf {q(stage_dir)}', timeout=20)
                 except Exception:
                     pass
+            recover_guest_managed_launch_agent(
+                vm_name,
+                device_id,
+                device_name,
+                require_two_factor,
+                email_task_triggers_enabled,
+                guest.get('managedWorkspaceIds') or [],
+                supervisor_port,
+            )
             if guest_lock_acquired:
                 release_guest_deploy_lock(vm_name, slug)
                 guest_lock_acquired = False
@@ -3644,6 +3748,7 @@ payload = {
         'AGLIT_MANAGED_START_HIDDEN': '1',
         'AGLIT_DISABLE_BACKGROUND_THROTTLING': '0',
         'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
+        'AGLIT_ENABLE_WORKSPACE_START_STREAM_HEARTBEAT': '0',
         'AGLIT_MANAGED_GENERATION_NICE': os.environ.get('AGLIT_MANAGED_GENERATION_NICE', ''),
         'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
         'AGLIT_SDK_XPC_ONLY': '0',
@@ -4036,13 +4141,14 @@ test -x "$stage_app/Contents/Frameworks/Aglit AI Helper.app/Contents/MacOS/Aglit
     )
 
 def prune_guest_deploy_cache(vm_name, current_stage_dir):
+    generations_keep = os.environ.get("AGLIT_MANAGED_GENERATIONS_KEEP", "2")
     tart_shell(
         vm_name,
         f'''
 set -e
 deploy_root={q(deploy_root)}
 current_stage_dir={q(current_stage_dir)}
-generations_keep=2
+generations_keep={q(generations_keep)}
 mkdir -p "$deploy_root/backups"
 find "$deploy_root" -maxdepth 1 -type d \\( -name 'deploy-*.stage' -o -name 'manual-canonical-repair-*' \\) ! -path "$current_stage_dir" -exec rm -rf {{}} +
 find "$deploy_root/backups" -mindepth 1 -maxdepth 1 -exec rm -rf {{}} +
@@ -5032,6 +5138,64 @@ launchctl enable "gui/$uid/$audio_label" >/dev/null 2>&1 || true
 launchctl bootstrap "gui/$uid" "$audio_plist" || launchctl load -w "$audio_plist" || true
 launchctl kickstart -k "gui/$uid/$audio_label" >/dev/null 2>&1 || true
 "$audio_guard" >/dev/null 2>&1 || true
+watchdog_label="ai.aglit.desktop.managed-supervisor-watchdog"
+watchdog_script="$HOME/Library/Application Support/Aglit AI/managed-supervisor-watchdog.sh"
+watchdog_plist="$HOME/Library/LaunchAgents/$watchdog_label.plist"
+cat > "$watchdog_script" <<'WATCHDOG'
+#!/bin/zsh
+set +e
+label="ai.aglit.desktop.managed"
+uid="$(id -u)"
+plist="$HOME/Library/LaunchAgents/$label.plist"
+log_file="$HOME/Library/Logs/Aglit AI/managed-supervisor-watchdog.log"
+mkdir -p "$(dirname "$log_file")"
+audit() {{
+  printf '%s %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$*" >> "$log_file"
+}}
+if [ ! -f "$plist" ]; then
+  audit "managed plist missing; cannot recover supervisor"
+  exit 0
+fi
+if launchctl print-disabled "gui/$uid" 2>/dev/null | /usr/bin/grep -F "\"$label\" => disabled" >/dev/null 2>&1; then
+  audit "detected disabled managed LaunchAgent; running launchctl enable"
+  launchctl enable "gui/$uid/$label" >> "$log_file" 2>&1 || true
+fi
+if ! launchctl print "gui/$uid/$label" >/dev/null 2>&1; then
+  audit "managed LaunchAgent not loaded; bootstrapping"
+  launchctl bootstrap "gui/$uid" "$plist" >> "$log_file" 2>&1 ||
+    launchctl load -w "$plist" >> "$log_file" 2>&1 ||
+    true
+fi
+if ! launchctl print "gui/$uid/$label" >/dev/null 2>&1; then
+  audit "managed LaunchAgent still unavailable after bootstrap attempt"
+  exit 0
+fi
+service_state="$(launchctl print "gui/$uid/$label" 2>/dev/null | /usr/bin/sed -n 's/.*state = //p' | /usr/bin/head -1)"
+if [ "$service_state" != "running" ] && [ "$service_state" != "xpcproxy" ]; then
+  audit "managed LaunchAgent state is $service_state; kickstarting"
+  launchctl kickstart -k "gui/$uid/$label" >> "$log_file" 2>&1 || true
+fi
+WATCHDOG
+chmod 755 "$watchdog_script"
+cat > "$watchdog_plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$watchdog_label</string>
+  <key>ProgramArguments</key>
+  <array><string>$watchdog_script</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>StartInterval</key><integer>60</integer>
+  <key>StandardOutPath</key><string>$log_dir/managed-supervisor-watchdog.out.log</string>
+  <key>StandardErrorPath</key><string>$log_dir/managed-supervisor-watchdog.err.log</string>
+</dict>
+</plist>
+PLIST
+launchctl bootout "gui/$uid/$watchdog_label" >/dev/null 2>&1 || true
+launchctl enable "gui/$uid/$watchdog_label" >/dev/null 2>&1 || true
+launchctl bootstrap "gui/$uid" "$watchdog_plist" || launchctl load -w "$watchdog_plist" || true
+launchctl kickstart -k "gui/$uid/$watchdog_label" >/dev/null 2>&1 || true
 AGLIT_MANAGED_APP_PATH={q(app_path)} AGLIT_MANAGED_DEVICE_ID={q(device_id)} AGLIT_MANAGED_DEVICE_NAME={q(device_name)} AGLIT_MANAGED_REQUIRE_TWO_FACTOR={q('1' if require_two_factor else '0')} AGLIT_EMAIL_TASK_TRIGGERS_ENABLED={q('1' if email_task_triggers_enabled else '0')} AGLIT_MANAGED_WORKSPACE_IDS={q(managed_workspace_ids_csv)} AGLIT_CLOUDFLARE_TURN_KEY_ID={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_ID', ''))} AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN', ''))} AGLIT_CLOUDFLARE_TURN_TTL_SECONDS={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', ''))} AGLIT_PROXY_DUMMY_TOKEN={q(os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'))} AGLIT_LOCAL_MODEL_PROXY_BASE_URL={q(os.environ.get('AGLIT_LOCAL_MODEL_PROXY_BASE_URL', 'http://127.0.0.1:49281/v1'))} AGLIT_MANAGED_PLIST_PATH="$plist_path" python3 - <<'AGLIT_MANAGED_PLIST_PY'
 import os
 import plistlib
@@ -5078,6 +5242,7 @@ payload = {{
         'AGLIT_MANAGED_START_HIDDEN': '1',
         'AGLIT_DISABLE_BACKGROUND_THROTTLING': '0',
         'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
+        'AGLIT_ENABLE_WORKSPACE_START_STREAM_HEARTBEAT': '0',
         'AGLIT_MANAGED_GENERATION_NICE': os.environ.get('AGLIT_MANAGED_GENERATION_NICE', ''),
         'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
         'AGLIT_SDK_XPC_ONLY': '0',
@@ -5204,6 +5369,7 @@ def clear_guest_launch_env_overrides(vm_name):
         'AGLIT_USER_DATA_PATH',
         'AGLIT_PROXY_DUMMY_TOKEN',
         'AGLIT_LOCAL_MODEL_PROXY_BASE_URL',
+        'AGLIT_ENABLE_WORKSPACE_START_STREAM_HEARTBEAT',
     ]
     tart_shell(
         vm_name,
@@ -5223,6 +5389,7 @@ def open_guest_app(vm_name, app_path, env_overrides=None):
         'AGLIT_MANAGED_START_HIDDEN': '1',
         'AGLIT_DISABLE_BACKGROUND_THROTTLING': '0',
         'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
+        'AGLIT_ENABLE_WORKSPACE_START_STREAM_HEARTBEAT': '0',
         'AGLIT_MANAGED_GENERATION_NICE': os.environ.get('AGLIT_MANAGED_GENERATION_NICE', ''),
         'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
         'AGLIT_PROXY_DUMMY_TOKEN': os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'),
@@ -5249,9 +5416,7 @@ def rollback_guest(vm_name, stage_dir, backup_app, require_two_factor=False):
 set -e
 pkill -f 'Aglit AI' || true
 pkill -f 'chrome-native-host' || true
-if [ "${{AGLIT_RESTART_SCREEN_CAPTURE_HELPER:-0}}" = "1" ]; then
-  pkill -f 'screen-capture-helper' || true
-fi
+pkill -f 'screen-capture-helper' || true
 if [ -d {q(backup_app)} ]; then
   rm -rf {q(target_app)}
   mv {q(backup_app)} {q(target_app)}
@@ -5269,6 +5434,7 @@ if [ -d {q(target_app)} ]; then
   launchctl setenv AGLIT_MANAGED_START_HIDDEN 1
   launchctl setenv AGLIT_DISABLE_BACKGROUND_THROTTLING 0
   launchctl setenv AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS 1
+  launchctl setenv AGLIT_ENABLE_WORKSPACE_START_STREAM_HEARTBEAT 0
   launchctl setenv AGLIT_MANAGED_GENERATION_NICE {q(os.environ.get('AGLIT_MANAGED_GENERATION_NICE', ''))}
   launchctl setenv AGLIT_SKIP_STARTUP_RUNTIME_ENSURE 1
   launchctl setenv AGLIT_PROXY_DUMMY_TOKEN local-signed-proxy
@@ -5299,6 +5465,34 @@ fi
         tart_shell(vm_name, rollback_command, timeout=30)
     except Exception:
         return
+
+def recover_guest_managed_launch_agent(vm_name, device_id, device_name, require_two_factor, email_task_triggers_enabled, managed_workspace_ids, supervisor_port):
+    try:
+        if not guest_target_app_exists(vm_name, target_app):
+            print(
+                f'cannot recover managed LaunchAgent for {device_name} [{vm_name}]: canonical app is missing',
+                file=sys.stderr,
+            )
+            return
+        install_guest_managed_launch_agent(
+            vm_name,
+            target_app,
+            device_id,
+            device_name,
+            require_two_factor,
+            email_task_triggers_enabled,
+            managed_workspace_ids,
+        )
+        if not supervisor_available(vm_name, supervisor_port, wait_seconds=60):
+            print(
+                f'managed LaunchAgent recovery did not expose supervisor for {device_name} [{vm_name}]',
+                file=sys.stderr,
+            )
+    except Exception as recovery_exc:
+        print(
+            f'managed LaunchAgent recovery failed for {device_name} [{vm_name}]: {recovery_exc}',
+            file=sys.stderr,
+        )
 
 if delta_js_only:
     for guest in guest_targets:
@@ -5367,7 +5561,10 @@ try:
                     )
                 use_asar_patch = False
             else:
-                prune_guest_deploy_cache(vm_name, stage_dir)
+                try:
+                    prune_guest_deploy_cache(vm_name, stage_dir)
+                except Exception as exc:
+                    print(f'warning: guest deploy cache prune failed; continuing rollout: {exc}')
                 free_kib = guest_free_kib(vm_name)
                 use_asar_patch = delta_js_only or free_kib < guest_full_bundle_min_free_kib
             if use_asar_patch:
@@ -5643,6 +5840,15 @@ rmdir {q(stage_dir)} || true
                     tart_shell(vm_name, f'rm -rf {q(stage_dir)}', timeout=20)
                 except Exception:
                     pass
+            recover_guest_managed_launch_agent(
+                vm_name,
+                device_id,
+                device_name,
+                require_two_factor,
+                email_task_triggers_enabled,
+                guest.get('managedWorkspaceIds') or [],
+                supervisor_port,
+            )
             if guest_lock_acquired:
                 release_guest_deploy_lock(vm_name, slug)
                 guest_lock_acquired = False

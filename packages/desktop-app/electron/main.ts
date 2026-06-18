@@ -42,7 +42,10 @@ import {
 import { setupScreenOverlayHandlers } from './screen-overlay';
 import { setupInteractiveLearningHandlers } from './interactive-learning-window';
 import { setupProactiveLearningHandlers } from './proactive-learning-window';
-import { RemoteDesktopWebRtcService } from '../api/src/services/core/desktop/remote-desktop-webrtc-service';
+import {
+  RemoteDesktopWebRtcService,
+  filterWebRtcSessionsForCurrentRuntimeGeneration,
+} from '../api/src/services/core/desktop/remote-desktop-webrtc-service';
 import {
   ORPHAN_PROCESS_PATTERNS,
   isBridgeResourceProcessCommand,
@@ -5354,7 +5357,9 @@ const registerAppLevelIpcHandlers = () => {
         const webrtc = container.resolve(RemoteDesktopWebRtcService);
         const since =
           typeof payload?.since === 'number' && Number.isFinite(payload.since) ? payload.since : 0;
-        const sessions = webrtc.listSessionsSince(since);
+        const sessions = await filterWebRtcSessionsForCurrentRuntimeGeneration(
+          webrtc.listSessionsSince(since)
+        );
         return {
           success: true,
           sessions,
@@ -7210,8 +7215,7 @@ async function initializeServices() {
       }
       if (
         process.env.AGLIT_ENABLE_WORKSPACE_START_STREAM_HEARTBEAT === '1' &&
-        process.env.AGLIT_DISABLE_WORKSPACE_START_STREAM_HEARTBEAT !== '1' &&
-        process.env.AGLIT_SUPERVISED_GENERATION !== '1'
+        process.env.AGLIT_DISABLE_WORKSPACE_START_STREAM_HEARTBEAT !== '1'
       ) {
         workspaceStartStreamHeartbeatService.start();
       }
