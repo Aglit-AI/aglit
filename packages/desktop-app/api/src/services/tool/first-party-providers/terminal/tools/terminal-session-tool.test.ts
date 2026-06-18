@@ -12,6 +12,8 @@ if (!(global as any).MessageChannel) {
 }
 
 import { TerminalSessionTool } from './terminal-session-tool';
+import { container } from 'tsyringe';
+import { OpenTerminalTool } from './open-terminal';
 
 describe('TerminalSessionTool type argument normalization', () => {
   const makeResult = () => ({
@@ -72,6 +74,38 @@ describe('TerminalSessionTool type argument normalization', () => {
         windowId: 'terminal-2',
       }),
       { sessionId: 'session-2' }
+    );
+  });
+
+  it('passes explicit windowId through open so configured PTYs can be reused', async () => {
+    const tool = new TerminalSessionTool();
+    const executeMock = jest.fn().mockResolvedValue(makeResult());
+    const resolveMock = jest.spyOn(container, 'resolve').mockImplementation(token => {
+      if (token === OpenTerminalTool) {
+        return { execute: executeMock } as unknown as OpenTerminalTool;
+      }
+      return jest.requireActual('tsyringe').container.resolve(token as any);
+    });
+
+    try {
+      await tool.execute(
+        {} as any,
+        {
+          action: 'open',
+          windowId: 'aglit-web-dev',
+        },
+        { sessionId: 'session-open' } as any
+      );
+    } finally {
+      resolveMock.mockRestore();
+    }
+
+    expect(executeMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        windowId: 'aglit-web-dev',
+      }),
+      { sessionId: 'session-open' }
     );
   });
 

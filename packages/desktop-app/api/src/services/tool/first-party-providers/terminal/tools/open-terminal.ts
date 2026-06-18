@@ -123,10 +123,16 @@ export class OpenTerminalTool {
         }
       }
 
+      const requestedWindowId =
+        typeof args.windowId === 'string' && args.windowId.trim().length > 0
+          ? args.windowId.trim()
+          : undefined;
+
       const securityOptions: any = {
         workingDirectory: resolvedWorkingDirectory,
         environmentVariables: {},
         profileId: args.terminalProfileId,
+        ...(requestedWindowId ? { windowId: requestedWindowId } : {}),
       };
 
       // Use terminal profile settings from context if available (already loaded by terminal-provider)
@@ -259,9 +265,7 @@ export class OpenTerminalTool {
 
       // Final check after wait loop
       if (!terminalService.hasLiveSession(session.windowId)) {
-        throw new Error(
-          `Terminal ${session.windowId} was created but no live PTY was attached.`
-        );
+        throw new Error(`Terminal ${session.windowId} was created but no live PTY was attached.`);
       }
 
       // Flush terminal session backlog to ensure persistence after terminal creation
