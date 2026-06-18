@@ -97,6 +97,43 @@ const DEVICE_LATEST_FRAME_SESSION_SEGMENTS = [
   'desktop',
   'latest.png',
 ] as const;
+const DEVICE_LATEST_FRAME_CACHE_MS = Math.max(
+  0,
+  Number.parseInt(process.env.AGLIT_DEVICE_LATEST_FRAME_CACHE_MS || '750', 10) || 750
+);
+let latestDeviceFrameCache: { buffer: Buffer; capturedAt: number } | null = null;
+let latestDeviceFrameInFlight: Promise<Buffer> | null = null;
+
+const captureLatestDeviceFrameCached = async (): Promise<Buffer> => {
+  const now = Date.now();
+  if (
+    latestDeviceFrameCache &&
+    now - latestDeviceFrameCache.capturedAt <= DEVICE_LATEST_FRAME_CACHE_MS
+  ) {
+    return latestDeviceFrameCache.buffer;
+  }
+  if (latestDeviceFrameInFlight) {
+    return latestDeviceFrameInFlight;
+  }
+
+  latestDeviceFrameInFlight = (async () => {
+    const windowRecordingService =
+      container.resolve<WindowRecordingService>(WindowRecordingService);
+    const displayIndex = windowRecordingService.getPrimaryDisplayIndex();
+    const buffer = await windowRecordingService.captureDisplayScreenshotBuffer(displayIndex, {
+      format: 'jpeg',
+      quality: 82,
+      width: 360,
+      height: 225,
+      sessionId: DEVICE_LATEST_FRAME_SESSION_ID,
+    });
+    latestDeviceFrameCache = { buffer, capturedAt: Date.now() };
+    return buffer;
+  })().finally(() => {
+    latestDeviceFrameInFlight = null;
+  });
+  return latestDeviceFrameInFlight;
+};
 
 type RemoteAccessResourceHealth = {
   capturedAt: string;
@@ -3087,16 +3124,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
       if (isDeviceLatestFrameRequest) {
         try {
-          const windowRecordingService =
-            container.resolve<WindowRecordingService>(WindowRecordingService);
-          const displayIndex = windowRecordingService.getPrimaryDisplayIndex();
-          const buffer = await windowRecordingService.captureDisplayScreenshotBuffer(displayIndex, {
-            format: 'jpeg',
-            quality: 82,
-            width: 360,
-            height: 225,
-            sessionId: DEVICE_LATEST_FRAME_SESSION_ID,
-          });
+          const buffer = await captureLatestDeviceFrameCached();
           res.setHeader('Cache-Control', 'no-store, max-age=0');
           res.setHeader('Content-Type', 'image/jpeg');
           res.setHeader('X-Aglit-Device-Latest-Frame', 'live-capture');

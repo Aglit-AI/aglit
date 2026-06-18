@@ -840,13 +840,9 @@ export function createSessionAssetsRouter(
           (segment, index) => relativeSegments[index] === segment
         );
 
-      if (
-        isDeviceLatestFrameRequest &&
-        deps.captureLatestDeviceFrame &&
-        deps.shouldCaptureLatestDeviceFrame?.() !== false
-      ) {
+      if (isDeviceLatestFrameRequest && deps.captureLatestDeviceFrame) {
         try {
-          const buffer = await deps.captureLatestDeviceFrame();
+          const buffer = await captureLatestDeviceFrameCached();
           res.setHeader('Cache-Control', 'no-store, max-age=0');
           res.setHeader('Content-Type', 'image/jpeg');
           res.setHeader('X-Aglit-Device-Latest-Frame', 'live-capture');
