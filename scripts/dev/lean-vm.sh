@@ -266,9 +266,10 @@ stop_packaged_managed_app() {
 
   local uid
   uid="$(id -u)"
+  local audit_log="${HOME}/Library/Logs/Aglit AI/managed-supervisor-watchdog.log"
 
   log 'Stopping packaged managed Aglit app so it cannot compete with dev Electron'
-  run_shell "launchctl disable 'gui/${uid}/ai.aglit.desktop.managed' 2>/dev/null || true"
+  run_shell "mkdir -p '${HOME}/Library/Logs/Aglit AI'; printf '%s lean-vm --stop-managed-app requested by pid=%s ppid=%s; booting out without persistent launchctl disable\\n' \"\$(date -u '+%Y-%m-%dT%H:%M:%SZ')\" \"\$\$\" \"\$PPID\" >> '${audit_log}'"
   run_shell "launchctl bootout 'gui/${uid}/ai.aglit.desktop.managed' 2>/dev/null || true"
   run_shell "launchctl bootout 'gui/${uid}' '${HOME}/Library/LaunchAgents/ai.aglit.desktop.managed.plist' 2>/dev/null || true"
   run_shell "launchctl remove ai.aglit.desktop.managed 2>/dev/null || true"

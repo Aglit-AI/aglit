@@ -221,21 +221,48 @@ env.AGLIT_DISABLE_DIST_CACHE = env.AGLIT_DISABLE_DIST_CACHE || '1';
 env.AGLIT_DISABLE_GOOGLE_ANALYTICS = env.AGLIT_DISABLE_GOOGLE_ANALYTICS || '1';
 // Local dev should not emit Cloudflare Web Analytics traffic by default.
 env.AGLIT_DISABLE_CLOUDFLARE_ANALYTICS = env.AGLIT_DISABLE_CLOUDFLARE_ANALYTICS || '1';
-env.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL =
-  env.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL ||
-  `http://127.0.0.1:${env.AGLIT_LOCAL_PUBLIC_API_PORT || env.PUBLIC_API_PORT || '8787'}/api/models/v1`;
-
 const enableWorkspaceWatchers = String(env.AGLIT_DEV_WATCH_WORKSPACES || '0') !== '0';
 const enableInterfaceWatchers = String(env.AGLIT_DEV_WATCH_INTERFACES || '0') !== '0';
 const enablePublicChatWatch = String(env.AGLIT_DEV_WATCH_PUBLIC_CHAT || '0') !== '0';
 const enableWebAppWatch = String(env.AGLIT_DEV_WATCH_WEB_APP || '0') !== '0';
+const enablePublicApiDev = String(env.AGLIT_DEV_WITH_PUBLIC_API || '0') === '1';
+const enableElectronDev = String(env.AGLIT_DEV_WITH_ELECTRON || '1') !== '0';
+
+if (enablePublicApiDev) {
+  env.AGLIT_DEV_WITH_PUBLIC_API = '1';
+  env.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL =
+    env.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL ||
+    `http://127.0.0.1:${env.AGLIT_LOCAL_PUBLIC_API_PORT || env.PUBLIC_API_PORT || '8787'}/api/models/v1`;
+} else {
+  env.AGLIT_DEV_WITH_PUBLIC_API = '0';
+}
 
 const commands = [
   'node scripts/run-dev-service.js --label update-feed --port 5500 --host localhost -- pnpm run dev:update-server',
-  `node scripts/run-dev-service.js --label public-api --port ${env.AGLIT_LOCAL_PUBLIC_API_PORT || env.PUBLIC_API_PORT || '8787'} --host localhost -- pnpm --filter @aglit-ai/public-api run dev`,
   'node scripts/run-dev-service.js --label desktop-vite --port 5174 --host 127.0.0.1 -- pnpm run dev:web',
-  'node scripts/wait-for-dev-service.js --label desktop-vite --port 5174 --host 127.0.0.1 --timeout-ms 180000 && pnpm run dev:electron',
 ];
+
+if (enableElectronDev) {
+  commands.push(
+    'node scripts/wait-for-dev-service.js --label desktop-vite --port 5174 --host 127.0.0.1 --timeout-ms 180000 && pnpm run dev:electron'
+  );
+} else {
+  console.log(
+    '[run-dev] Dev Electron disabled. Set AGLIT_DEV_WITH_ELECTRON=1 when actively editing desktop main/preload/API behavior.'
+  );
+}
+
+if (enablePublicApiDev) {
+  commands.splice(
+    1,
+    0,
+    `node scripts/run-dev-service.js --label public-api --port ${env.AGLIT_LOCAL_PUBLIC_API_PORT || env.PUBLIC_API_PORT || '8787'} --host localhost -- bash ${path.join(repoRoot, 'scripts', 'dev', 'run-public-api-stack.sh')}`
+  );
+} else {
+  console.log(
+    '[run-dev] Public API/Wrangler dev disabled. Set AGLIT_DEV_WITH_PUBLIC_API=1 when editing public API routes or workers.'
+  );
+}
 
 if (enableWebAppWatch) {
   commands.splice(

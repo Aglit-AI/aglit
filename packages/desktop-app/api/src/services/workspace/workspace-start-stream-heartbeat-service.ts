@@ -96,6 +96,56 @@ const START_COOLDOWN_MS = 120000;
 const HEALTH_TIMEOUT_MS = 5000;
 const HEALTH_COMMAND_TIMEOUT_MS = 10000;
 
+const isPublicApiDevTarget = (target: Pick<HeartbeatTarget, 'processId' | 'ptyId' | 'command'>): boolean => {
+  const fields = [target.processId, target.ptyId, target.command].filter(
+    (value): value is string => typeof value === 'string'
+  );
+  return fields.some(value => {
+    const normalized = value.toLowerCase();
+    return (
+      normalized.includes('aglit-public-api-dev') ||
+      normalized.includes('@aglit-ai/public-api') ||
+      normalized.includes('packages/public-api')
+    );
+  });
+};
+
+const isMobileDevTarget = (
+  target: Pick<HeartbeatTarget, 'processId' | 'ptyId' | 'command' | 'appId'>
+): boolean => {
+  const fields = [target.processId, target.ptyId, target.command, target.appId].filter(
+    (value): value is string => typeof value === 'string'
+  );
+  return fields.some(value => {
+    const normalized = value.toLowerCase();
+    return (
+      normalized.includes('aglit-mobile-dev') ||
+      normalized.includes('@aglit-ai/mobile-app') ||
+      normalized.includes('com.apple.iphonesimulator') ||
+      normalized.includes('ios-simulator')
+    );
+  });
+};
+
+const shouldAutoStartTarget = (target: HeartbeatTarget): boolean => {
+  const explicitlyEnsureRunning = target.runPolicy === 'ensure-running';
+  if (
+    !explicitlyEnsureRunning &&
+    isPublicApiDevTarget(target) &&
+    process.env.AGLIT_DEV_WITH_PUBLIC_API !== '1'
+  ) {
+    return false;
+  }
+  if (
+    !explicitlyEnsureRunning &&
+    isMobileDevTarget(target) &&
+    process.env.AGLIT_DEV_WITH_MOBILE !== '1'
+  ) {
+    return false;
+  }
+  return true;
+};
+
 const toRecord = (value: unknown): Record<string, unknown> | null => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return null;
@@ -265,7 +315,7 @@ export class WorkspaceStartStreamHeartbeatService {
           toStringValue(streamRecord?.sourceProcessId) ??
           toStringValue(startScript?.processId) ??
           toStringValue(startScript?.id);
-        targets.push({
+        const target: HeartbeatTarget = {
           workspaceId: reference.id,
           workspaceName: reference.displayName ?? reference.slug ?? reference.id,
           streamId,
@@ -283,7 +333,11 @@ export class WorkspaceStartStreamHeartbeatService {
             MIN_INTERVAL_MS,
             toPositiveNumber(streamRecord?.heartbeatIntervalMs) ?? DEFAULT_INTERVAL_MS
           ),
-        });
+        };
+        if (!shouldAutoStartTarget(target)) {
+          continue;
+        }
+        targets.push(target);
       }
     }
     return targets;

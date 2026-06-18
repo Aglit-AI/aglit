@@ -144,6 +144,9 @@ const API_DIR = path.join(DESKTOP_APP_DIR, 'api');
 const API_DIST_INDEX = path.join(API_DIR, 'dist', 'index.js');
 const API_TSBUILDINFO = path.join(API_DIR, 'tsconfig.tsbuildinfo');
 const DESKTOP_ONLY_MODE = String(process.env.AGLIT_DEV_DESKTOP_ONLY || '0') === '1';
+const WITH_PUBLIC_API = String(process.env.AGLIT_DEV_WITH_PUBLIC_API || '0') === '1';
+const WITH_MOBILE = String(process.env.AGLIT_DEV_WITH_MOBILE || '0') === '1';
+const BOOT_MOBILE_SIMULATOR = String(process.env.AGLIT_DEV_BOOT_MOBILE_SIMULATOR || '0') === '1';
 
 // Ports used by dev servers that should be cleaned up before starting.
 // Defaults are dev-safe and avoid touching production's 49117-series ports.
@@ -1099,15 +1102,19 @@ async function main() {
     );
 
     if (DESKTOP_ONLY_MODE) {
-      watchers.push(
-        runCommandBackground(
-          'pnpm',
-          ['--filter', '@aglit-ai/public-api', 'run', 'dev'],
-          ROOT_DIR,
-          'PUBLIC-API',
-          { failOnExit: false }
-        )
-      );
+      if (WITH_PUBLIC_API) {
+        watchers.push(
+          runCommandBackground(
+            'pnpm',
+          ['exec', 'bash', 'scripts/dev/run-public-api-stack.sh'],
+            ROOT_DIR,
+            'PUBLIC-API',
+            { failOnExit: false }
+          )
+        );
+      } else {
+        log('PUBLIC-API', 'Skipping public API dev server (set AGLIT_DEV_WITH_PUBLIC_API=1 to enable).', colors.yellow);
+      }
 
       watchers.push(
         runCommandBackground(
@@ -1129,15 +1136,19 @@ async function main() {
         )
       );
 
-      watchers.push(
-        runCommandBackground(
-          'pnpm',
-          ['--filter', '@aglit-ai/public-api', 'run', 'dev'],
-          ROOT_DIR,
-          'PUBLIC-API',
-          { failOnExit: false }
-        )
-      );
+      if (WITH_PUBLIC_API) {
+        watchers.push(
+          runCommandBackground(
+            'pnpm',
+          ['exec', 'bash', 'scripts/dev/run-public-api-stack.sh'],
+            ROOT_DIR,
+            'PUBLIC-API',
+            { failOnExit: false }
+          )
+        );
+      } else {
+        log('PUBLIC-API', 'Skipping public API dev server (set AGLIT_DEV_WITH_PUBLIC_API=1 to enable).', colors.yellow);
+      }
 
       watchers.push(
         runCommandBackground(
@@ -1149,16 +1160,24 @@ async function main() {
         )
       );
 
-      const mobileScript = process.platform === 'win32' ? 'dev:android' : 'dev';
-      watchers.push(
-        runCommandBackground(
-          'pnpm',
-          ['--filter', '@aglit-ai/mobile-app', 'run', mobileScript],
-          ROOT_DIR,
-          `MOBILE-APP${process.platform === 'win32' ? '-ANDROID' : ''}`,
-          { failOnExit: false }
-        )
-      );
+      if (WITH_MOBILE) {
+        const mobileScript = BOOT_MOBILE_SIMULATOR
+          ? process.platform === 'win32'
+            ? 'dev:android'
+            : 'dev'
+          : 'dev:metro-only';
+        watchers.push(
+          runCommandBackground(
+            'pnpm',
+            ['--filter', '@aglit-ai/mobile-app', 'run', mobileScript],
+            ROOT_DIR,
+            `MOBILE-APP${BOOT_MOBILE_SIMULATOR && process.platform === 'win32' ? '-ANDROID' : ''}`,
+            { failOnExit: false }
+          )
+        );
+      } else {
+        log('MOBILE-APP', 'Skipping mobile dev server (set AGLIT_DEV_WITH_MOBILE=1 to enable).', colors.yellow);
+      }
     }
 
     const extensionWatcher = DESKTOP_ONLY_MODE ? null : watchChromeExtensionChanges();

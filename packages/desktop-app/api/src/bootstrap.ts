@@ -551,11 +551,7 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
       console.warn('[Bootstrap] Failed to start Slack Socket Mode bridge:', error);
     });
   }
-  if (
-    process.env.AGLIT_ENABLE_WORKSPACE_START_STREAM_HEARTBEAT === '1' &&
-    process.env.AGLIT_DISABLE_WORKSPACE_START_STREAM_HEARTBEAT !== '1' &&
-    process.env.AGLIT_SUPERVISED_GENERATION !== '1'
-  ) {
+  if (process.env.AGLIT_DISABLE_WORKSPACE_START_STREAM_HEARTBEAT !== '1') {
     workspaceStartStreamHeartbeatService.start();
   }
 

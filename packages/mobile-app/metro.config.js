@@ -134,9 +134,12 @@ config.watchFolders = Array.from(
     cryptoPackageRoot,
     reactNativePackageRoot,
     expoModulesCorePackageRoot,
-    ...Object.values(mobileDependencyModuleMap),
   ])
 );
+const configuredMaxWorkers = Number.parseInt(process.env.AGLIT_METRO_MAX_WORKERS || '', 10);
+if (Number.isFinite(configuredMaxWorkers) && configuredMaxWorkers > 0) {
+  config.maxWorkers = configuredMaxWorkers;
+}
 config.resolver.nodeModulesPaths = [
   path.resolve(__dirname, 'node_modules'),
   path.resolve(monorepoRoot, 'node_modules'),

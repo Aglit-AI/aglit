@@ -1,7 +1,8 @@
 #!/bin/bash
-# Development script with tmux 4-panel layout
-# Runs: Desktop | Public API
-#       Web App | Mobile
+# Development script with tmux layout
+# Runs by default: Desktop | Web App.
+# Set AGLIT_DEV_WITH_PUBLIC_API=1 / AGLIT_DEV_WITH_MOBILE=1 for staging-like full stack,
+# and AGLIT_DEV_BOOT_MOBILE_SIMULATOR=1 to also boot the mobile simulator/emulator.
 #
 # Logs are written to ~/Library/Application Support/Aglit AI (Dev)/logs/dev-*.log
 # Use `pnpm run dev:logs` to view all logs for LLM analysis
@@ -19,9 +20,12 @@ export ELECTRON_BRIDGE_PORT="${ELECTRON_BRIDGE_PORT:-49221}"
 export MODEL_PROXY_PORT="${MODEL_PROXY_PORT:-49280}"
 export VITE_REMOTE_ACCESS_SERVER_PORT="${VITE_REMOTE_ACCESS_SERVER_PORT:-49218}"
 export AGLIT_DEV_WITH_WEB="${AGLIT_DEV_WITH_WEB:-1}"
-export AGLIT_DEV_WATCH_WORKSPACES="${AGLIT_DEV_WATCH_WORKSPACES:-1}"
-export AGLIT_DEV_WATCH_INTERFACES="${AGLIT_DEV_WATCH_INTERFACES:-1}"
-export AGLIT_DEV_WATCH_PUBLIC_CHAT="${AGLIT_DEV_WATCH_PUBLIC_CHAT:-1}"
+export AGLIT_DEV_WITH_PUBLIC_API="${AGLIT_DEV_WITH_PUBLIC_API:-0}"
+export AGLIT_DEV_WITH_MOBILE="${AGLIT_DEV_WITH_MOBILE:-0}"
+export AGLIT_DEV_BOOT_MOBILE_SIMULATOR="${AGLIT_DEV_BOOT_MOBILE_SIMULATOR:-0}"
+export AGLIT_DEV_WATCH_WORKSPACES="${AGLIT_DEV_WATCH_WORKSPACES:-0}"
+export AGLIT_DEV_WATCH_INTERFACES="${AGLIT_DEV_WATCH_INTERFACES:-0}"
+export AGLIT_DEV_WATCH_PUBLIC_CHAT="${AGLIT_DEV_WATCH_PUBLIC_CHAT:-0}"
 export AGLIT_SKIP_GCP_SETUP="${AGLIT_SKIP_GCP_SETUP:-1}"
 export AGLIT_SKIP_GCP_CHECK="${AGLIT_SKIP_GCP_CHECK:-1}"
 
@@ -121,8 +125,15 @@ echo "✅ All native binaries built successfully"
 # Create log directory
 mkdir -p "$LOG_DIR"
 
-# Kill existing session if it exists
-tmux kill-session -t "$SESSION_NAME" 2>/dev/null || true
+if tmux has-session -t "$SESSION_NAME" 2>/dev/null; then
+  if [[ "${AGLIT_DEV_RESTART:-0}" == "1" ]]; then
+    tmux kill-session -t "$SESSION_NAME" 2>/dev/null || true
+  else
+    echo "Reusing existing tmux dev session: $SESSION_NAME"
+    echo "Attach with: tmux attach -t $SESSION_NAME"
+    exit 0
+  fi
+fi
 
 # Kill stale dev processes from previous sessions
 pkill -9 -f "sync-.*-interface.js" 2>/dev/null || true
@@ -206,8 +217,12 @@ fi
 # Pane 0 (top-left): Desktop (Electron + API + UI)
 tmux send-keys -t "$SESSION_NAME:0.0" "cd '$PROJECT_ROOT' && echo '=== DESKTOP ===' && AGLIT_LEAN_VM_PREFLIGHT_DONE=1 pnpm --filter @aglit-ai/desktop-app run dev" C-m
 
-# Pane 1 (top-right): Public API + Model Proxy
-tmux send-keys -t "$SESSION_NAME:0.1" "cd '$PROJECT_ROOT' && echo '=== PUBLIC API + MODEL PROXY ===' && bash '$PROJECT_ROOT/scripts/dev/run-public-api-stack.sh'" C-m
+# Pane 1 (top-right): Public API + Model Proxy (opt-in)
+if [[ "$AGLIT_DEV_WITH_PUBLIC_API" == "1" ]]; then
+  tmux send-keys -t "$SESSION_NAME:0.1" "cd '$PROJECT_ROOT' && echo '=== PUBLIC API + MODEL PROXY ===' && bash '$PROJECT_ROOT/scripts/dev/run-public-api-stack.sh'" C-m
+else
+  tmux send-keys -t "$SESSION_NAME:0.1" "cd '$PROJECT_ROOT' && echo '=== PUBLIC API DISABLED (set AGLIT_DEV_WITH_PUBLIC_API=1 to enable) ==='" C-m
+fi
 
 # Pane 2 (bottom-left): Web App
 if [[ "$AGLIT_DEV_WITH_WEB" == "1" ]]; then
@@ -216,13 +231,21 @@ else
   tmux send-keys -t "$SESSION_NAME:0.2" "cd '$PROJECT_ROOT' && echo '=== WEB APP DISABLED (set AGLIT_DEV_WITH_WEB=1 to enable) ==='" C-m
 fi
 
-# Pane 3 (bottom-right): Mobile (platform-specific)
-if [[ "$MOBILE_PLATFORM" == "ios" ]]; then
-  # iOS on Mac: Metro + iOS simulator
-  tmux send-keys -t "$SESSION_NAME:0.3" "cd '$PROJECT_ROOT' && echo '=== MOBILE (iOS) ===' && pnpm --filter @aglit-ai/mobile-app run dev -- --skip-build" C-m
+# Pane 3 (bottom-right): Mobile (platform-specific, opt-in)
+if [[ "$AGLIT_DEV_WITH_MOBILE" != "1" ]]; then
+  tmux send-keys -t "$SESSION_NAME:0.3" "cd '$PROJECT_ROOT' && echo '=== MOBILE DISABLED (set AGLIT_DEV_WITH_MOBILE=1 to enable) ==='" C-m
+elif [[ "$MOBILE_PLATFORM" == "ios" ]]; then
+  if [[ "$AGLIT_DEV_BOOT_MOBILE_SIMULATOR" == "1" ]]; then
+    tmux send-keys -t "$SESSION_NAME:0.3" "cd '$PROJECT_ROOT' && echo '=== MOBILE (iOS simulator) ===' && pnpm --filter @aglit-ai/mobile-app run dev -- --skip-build" C-m
+  else
+    tmux send-keys -t "$SESSION_NAME:0.3" "cd '$PROJECT_ROOT' && echo '=== MOBILE (Metro only; set AGLIT_DEV_BOOT_MOBILE_SIMULATOR=1 for simulator) ===' && pnpm --filter @aglit-ai/mobile-app run dev:metro-only" C-m
+  fi
 else
-  # Android on Windows/Linux: Metro + Android emulator
-  tmux send-keys -t "$SESSION_NAME:0.3" "cd '$PROJECT_ROOT' && echo '=== MOBILE (Android) ===' && pnpm --filter @aglit-ai/mobile-app run dev -- --android" C-m
+  if [[ "$AGLIT_DEV_BOOT_MOBILE_SIMULATOR" == "1" ]]; then
+    tmux send-keys -t "$SESSION_NAME:0.3" "cd '$PROJECT_ROOT' && echo '=== MOBILE (Android emulator) ===' && pnpm --filter @aglit-ai/mobile-app run dev -- --android" C-m
+  else
+    tmux send-keys -t "$SESSION_NAME:0.3" "cd '$PROJECT_ROOT' && echo '=== MOBILE (Metro only; set AGLIT_DEV_BOOT_MOBILE_SIMULATOR=1 for emulator) ===' && pnpm --filter @aglit-ai/mobile-app run dev:metro-only" C-m
+  fi
 fi
 
 # Select pane 0 (desktop) as the active pane
@@ -230,9 +253,17 @@ tmux select-pane -t "$SESSION_NAME:0.0"
 
 echo "Logs are being written to:"
 echo "  $LOG_DIR/dev-desktop.log"
-echo "  $LOG_DIR/dev-public-api.log"
+if [[ "$AGLIT_DEV_WITH_PUBLIC_API" == "1" ]]; then
+  echo "  $LOG_DIR/dev-public-api.log"
+else
+  echo "  $LOG_DIR/dev-public-api.log (disabled unless AGLIT_DEV_WITH_PUBLIC_API=1)"
+fi
 echo "  $LOG_DIR/dev-web.log"
-if [[ "$MOBILE_PLATFORM" == "ios" ]]; then
+if [[ "$AGLIT_DEV_WITH_MOBILE" != "1" ]]; then
+  echo "  $LOG_DIR/dev-mobile.log (disabled unless AGLIT_DEV_WITH_MOBILE=1)"
+elif [[ "$AGLIT_DEV_BOOT_MOBILE_SIMULATOR" != "1" ]]; then
+  echo "  $LOG_DIR/dev-mobile.log (Metro only; simulator disabled unless AGLIT_DEV_BOOT_MOBILE_SIMULATOR=1)"
+elif [[ "$MOBILE_PLATFORM" == "ios" ]]; then
   echo "  $LOG_DIR/dev-mobile.log"
 else
   echo "  $LOG_DIR/dev-mobile-android.log"

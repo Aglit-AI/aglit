@@ -18,7 +18,7 @@ const requestedArgs = (process.env.AGLIT_LEAN_VM_ARGS || '')
   .split(/\s+/)
   .map(arg => arg.trim())
   .filter(Boolean);
-const extraArgs = requestedArgs.length > 0 ? requestedArgs : ['--stop-managed-app'];
+const extraArgs = requestedArgs;
 
 console.log('[dev] Running lean VM preflight before local dev startup.');
 const result = spawnSync('bash', [leanVmScript, ...extraArgs], {
