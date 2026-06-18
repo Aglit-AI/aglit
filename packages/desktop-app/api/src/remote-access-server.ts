@@ -54,6 +54,7 @@ import { getDrainBlockingProviderInvocations } from './services/chat/chat-orches
 import { ComputerMetricsService } from './services/core/computer-metrics-service';
 import { FileStorageManager } from './services/core/file-storage-manager';
 import { WindowRecordingService } from './services/core/window/window-recording-service';
+import { getRemoteDesktopWebRtcService } from './services/core/desktop/remote-desktop-webrtc-service';
 import { resolveAglitReferenceAccessByReferenceId } from './services/package/aglit-reference-api-key-service';
 import { resolveManagedWorkspacePrimaryAgentId } from './services/workspace/workspace-service';
 import {
@@ -97,6 +98,10 @@ const DEVICE_LATEST_FRAME_SESSION_SEGMENTS = [
   'desktop',
   'latest.png',
 ] as const;
+const hasActiveDesktopWebRtcSession = (): boolean =>
+  getRemoteDesktopWebRtcService()
+    .listActiveSessions()
+    .some(session => session.target?.streamType === 'desktop');
 
 type RemoteAccessResourceHealth = {
   capturedAt: string;
@@ -3085,7 +3090,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
           ) &&
             segments.length === DEVICE_LATEST_FRAME_SESSION_SEGMENTS.length));
 
-      if (isDeviceLatestFrameRequest) {
+      if (isDeviceLatestFrameRequest && !hasActiveDesktopWebRtcSession()) {
         try {
           const windowRecordingService =
             container.resolve<WindowRecordingService>(WindowRecordingService);

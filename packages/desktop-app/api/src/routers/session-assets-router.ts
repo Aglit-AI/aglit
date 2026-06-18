@@ -13,6 +13,7 @@ export interface SessionAssetsRouterDependencies {
   storageManager: FileStorageManager;
   liveStreamStateService?: StreamStateRepository;
   captureLatestDeviceFrame?: () => Promise<Buffer>;
+  shouldCaptureLatestDeviceFrame?: () => boolean;
 }
 
 const HEIC_EXTENSIONS = new Set(['.heic', '.heif']);
@@ -807,7 +808,11 @@ export function createSessionAssetsRouter(
           (segment, index) => relativeSegments[index] === segment
         );
 
-      if (isDeviceLatestFrameRequest && deps.captureLatestDeviceFrame) {
+      if (
+        isDeviceLatestFrameRequest &&
+        deps.captureLatestDeviceFrame &&
+        deps.shouldCaptureLatestDeviceFrame?.() !== false
+      ) {
         try {
           const buffer = await deps.captureLatestDeviceFrame();
           res.setHeader('Cache-Control', 'no-store, max-age=0');

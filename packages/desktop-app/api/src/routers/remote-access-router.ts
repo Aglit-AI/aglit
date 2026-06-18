@@ -12,6 +12,7 @@ import { createSessionLiveStreamRouter } from './session-live-stream-router';
 import { createWorkspaceRouter } from './workspaces-router';
 import { addRemoteCameraRoutes } from './remote-camera-subrouter';
 import { addRemoteDesktopWebRtcRoutes } from './remote-desktop-webrtc-subrouter';
+import { getRemoteDesktopWebRtcService } from '../services/core/desktop/remote-desktop-webrtc-service';
 import { addVoiceRoutes } from './voice-subrouter';
 import { addMimicRoutes } from './mimic-subrouter';
 import { DesktopService } from '../services/core/desktop-automation-service';
@@ -1141,6 +1142,10 @@ const createSurfaceApiRouter = (): Router => {
         {
           storageManager,
           liveStreamStateService: container.resolve(StreamStateRepository),
+          shouldCaptureLatestDeviceFrame: () =>
+            !getRemoteDesktopWebRtcService()
+              .listActiveSessions()
+              .some(session => session.target?.streamType === 'desktop'),
           captureLatestDeviceFrame: async () => {
             const windowRecordingService = container.resolve(WindowRecordingService);
             const displayIndex = windowRecordingService.getPrimaryDisplayIndex();
