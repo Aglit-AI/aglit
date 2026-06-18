@@ -13,7 +13,6 @@ export interface SessionAssetsRouterDependencies {
   storageManager: FileStorageManager;
   liveStreamStateService?: StreamStateRepository;
   captureLatestDeviceFrame?: () => Promise<Buffer>;
-  shouldCaptureLatestDeviceFrame?: () => boolean;
 }
 
 const HEIC_EXTENSIONS = new Set(['.heic', '.heif']);
@@ -22,6 +21,10 @@ const MAX_JSON_PRETTY_PRINT_BYTES = 5 * 1024 * 1024;
 const DEVICE_LATEST_FRAME_AGENT_ID = 'root-agent';
 const DEVICE_LATEST_FRAME_SESSION_ID = 'device-latest-frame';
 const DEVICE_LATEST_FRAME_RELATIVE_PATH = ['desktop', 'latest.png'];
+const DEVICE_LATEST_FRAME_CACHE_MS = Math.max(
+  0,
+  Number.parseInt(process.env.AGLIT_DEVICE_LATEST_FRAME_CACHE_MS || '750', 10) || 750
+);
 const HOST_FILE_TEXT_EXTENSIONS = new Set([
   '.txt',
   '.log',
@@ -751,6 +754,35 @@ export function createSessionAssetsRouter(
   deps: SessionAssetsRouterDependencies,
   config?: BaseRouterConfig
 ) {
+  let latestDeviceFrameCache: { buffer: Buffer; capturedAt: number } | null = null;
+  let latestDeviceFrameInFlight: Promise<Buffer> | null = null;
+
+  const captureLatestDeviceFrameCached = async (): Promise<Buffer> => {
+    const now = Date.now();
+    if (
+      latestDeviceFrameCache &&
+      now - latestDeviceFrameCache.capturedAt <= DEVICE_LATEST_FRAME_CACHE_MS
+    ) {
+      return latestDeviceFrameCache.buffer;
+    }
+    if (latestDeviceFrameInFlight) {
+      return latestDeviceFrameInFlight;
+    }
+    if (!deps.captureLatestDeviceFrame) {
+      throw new Error('Latest device frame capture is unavailable');
+    }
+    latestDeviceFrameInFlight = deps
+      .captureLatestDeviceFrame()
+      .then(buffer => {
+        latestDeviceFrameCache = { buffer, capturedAt: Date.now() };
+        return buffer;
+      })
+      .finally(() => {
+        latestDeviceFrameInFlight = null;
+      });
+    return latestDeviceFrameInFlight;
+  };
+
   const baseRouter = new BaseRouter({
     prefix: config?.prefix ?? 'session-assets',
     mode: config?.mode,
