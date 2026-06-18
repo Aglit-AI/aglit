@@ -13,7 +13,6 @@ import {
 } from '@/components/aglit/aglitWorkspaceModel';
 import { type AttachmentPayload, ROOT_AGENT_ID } from '@/components/chat/dialog/types';
 import { useLiveStreams } from '@/components/chat/dialog/useLiveStreams';
-import { CollapsedStreamPreview } from '@/components/chat/live-stream/CollapsedStreamPreview';
 import { LiveStreamWindow } from '@/components/chat/live-stream/LiveStreamWindow';
 import {
   getWebRtcLiveStreamKey,
@@ -85,8 +84,6 @@ import {
   ListTodo,
   Loader2,
   Mail,
-  MonitorSmartphone,
-  PanelsTopLeft,
   Sparkles,
   Terminal,
   X,
@@ -157,20 +154,6 @@ const isDesktopLiveStream = (stream: LiveStream | null | undefined): boolean =>
       stream.type === 'desktop' ||
       stream.streamId === 'display-1')
   );
-
-const getLiveStreamTileLabel = (stream: LiveStream): string => {
-  const candidates = [
-    stream.displayName,
-    stream.windowName,
-    stream.tabName,
-    stream.appName,
-    stream.type,
-    stream.streamId,
-  ];
-  return (
-    candidates.find(value => typeof value === 'string' && value.trim().length > 0) ?? 'Live stream'
-  );
-};
 
 type WorkspaceConfiguredStream = (AglitWorkspaceDefaultStream | AglitWorkspaceStartStream) & {
   id: string;
@@ -369,14 +352,6 @@ const configuredStreamHasLiveMatch = (
   });
 };
 
-const getConfiguredStreamForLiveStream = (
-  stream: LiveStream,
-  configuredStreams: WorkspaceConfiguredStream[]
-): WorkspaceConfiguredStream | null =>
-  configuredStreams.find(configuredStream =>
-    configuredStreamHasLiveMatch(configuredStream, [stream])
-  ) ?? null;
-
 const getConfiguredStreamPlaceholderId = (stream: WorkspaceConfiguredStream): string =>
   stream.ptyId ||
   stream.sourceProcessId ||
@@ -487,13 +462,6 @@ const getMaxAutostartWorkspaceVisualStreams = (
   return Math.floor(value);
 };
 
-const getConfiguredSideStreamSortPriority = (stream: WorkspaceConfiguredStream): number => {
-  if (stream.type === 'browser' || stream.type === 'app') {
-    return 0;
-  }
-  return 1;
-};
-
 const getConfiguredStreamAutostartPriority = (stream: WorkspaceConfiguredStream): number => {
   if (stream.type === 'browser') {
     return 0;
@@ -534,137 +502,6 @@ const waitForConfiguredStreamAutostart = (delayMs: number): Promise<void> =>
     window.setTimeout(resolve, delayMs);
   });
 
-type NewChatSideStreamTileProps = {
-  stream: LiveStream | null;
-  configuredStream: WorkspaceConfiguredStream | null;
-  launchState?: 'starting' | 'error' | null;
-  streamSessionId: string | null;
-  selected: boolean;
-  workspaceId?: string | null;
-  configuredStreams: WorkspaceConfiguredStream[];
-  onSelect: (streamId: string) => void;
-};
-
-const NewChatSideStreamTile = React.memo(function NewChatSideStreamTile({
-  stream,
-  configuredStream,
-  launchState,
-  streamSessionId,
-  selected,
-  workspaceId,
-  configuredStreams,
-  onSelect,
-}: NewChatSideStreamTileProps) {
-  const matchedConfiguredStream =
-    configuredStream ??
-    (stream ? getConfiguredStreamForLiveStream(stream, configuredStreams) : null);
-  const backendDisplayName =
-    stream && typeof stream.displayName === 'string' && stream.displayName.trim().length > 0
-      ? stream.displayName.trim()
-      : null;
-  const streamAlias =
-    stream && typeof stream.alias === 'string' && stream.alias.trim().length > 0
-      ? stream.alias.trim()
-      : null;
-  const configuredStreamAlias =
-    matchedConfiguredStream &&
-    typeof matchedConfiguredStream.alias === 'string' &&
-    matchedConfiguredStream.alias.trim().length > 0
-      ? matchedConfiguredStream.alias.trim()
-      : null;
-  const tileLabel =
-    backendDisplayName ??
-    (matchedConfiguredStream
-      ? getConfiguredStreamLabel(matchedConfiguredStream)
-      : stream
-        ? getLiveStreamTileLabel(stream)
-        : 'Stream');
-  const previewSessionId = stream?.sessionId ?? streamSessionId ?? '';
-  const pendingType = matchedConfiguredStream?.type ?? 'desktop';
-  const PendingIcon =
-    pendingType === 'browser'
-      ? Globe2
-      : pendingType === 'app'
-        ? MonitorSmartphone
-        : pendingType === 'terminal' || pendingType === 'terminal-log'
-          ? Terminal
-          : PanelsTopLeft;
-  const pendingStateText = launchState === 'error' ? 'Needs attention' : 'Starting...';
-  return (
-    <div
-      className={`aglit-new-chat-stream-side-tile ${
-        stream ? 'is-live' : 'is-pending'
-      } ${launchState === 'error' ? 'is-error' : ''}`}
-    >
-      {stream && previewSessionId ? (
-        <CollapsedStreamPreview
-          sessionId={previewSessionId}
-          streamId={stream.streamId}
-          displayName={backendDisplayName ?? matchedConfiguredStream?.displayName ?? null}
-          selected={selected}
-          workspaceId={workspaceId}
-          onExpand={() => {
-            onSelect(stream.streamId);
-          }}
-        />
-      ) : null}
-      {!stream ? (
-        <button
-          type="button"
-          className="aglit-new-chat-stream-pending-card"
-          disabled
-          aria-label={`${tileLabel} ${pendingStateText}`}
-        >
-          <span className="aglit-new-chat-stream-pending-icon" aria-hidden="true">
-            <PendingIcon size={16} strokeWidth={1.8} />
-          </span>
-          <span className="aglit-new-chat-stream-pending-copy">
-            <span className="aglit-new-chat-stream-side-label">
-              {tileLabel}
-              {(streamAlias ?? configuredStreamAlias) ? (
-                <span className="aglit-new-chat-stream-side-alias">
-                  {streamAlias ?? configuredStreamAlias}
-                </span>
-              ) : null}
-            </span>
-            <span className="aglit-new-chat-stream-pending-state">
-              {launchState === 'error' ? (
-                <AlertTriangle size={12} strokeWidth={2} aria-hidden="true" />
-              ) : (
-                <Loader2 size={12} strokeWidth={2} aria-hidden="true" />
-              )}
-              {pendingStateText}
-            </span>
-          </span>
-        </button>
-      ) : null}
-    </div>
-  );
-}, areEqualNewChatSideStreamTileProps);
-
-function areEqualNewChatSideStreamTileProps(
-  previous: NewChatSideStreamTileProps,
-  next: NewChatSideStreamTileProps
-): boolean {
-  return (
-    previous.stream === next.stream &&
-    previous.configuredStream === next.configuredStream &&
-    previous.launchState === next.launchState &&
-    previous.streamSessionId === next.streamSessionId &&
-    previous.selected === next.selected &&
-    previous.workspaceId === next.workspaceId &&
-    previous.configuredStreams === next.configuredStreams &&
-    previous.onSelect === next.onSelect
-  );
-}
-
-type NewChatSideStreamSlot = {
-  key: string;
-  stream: LiveStream | null;
-  configuredStream: WorkspaceConfiguredStream | null;
-  launchState?: 'starting' | 'error' | null;
-};
-
 type DesktopStreamStartResult = {
   sessionId: string;
   streamId: string;
@@ -696,57 +533,46 @@ type NewChatFocusedStreamStageProps = {
   primaryStream: LiveStream | null;
   primaryConfiguredStream: WorkspaceConfiguredStream | null;
   primaryLaunchState?: 'starting' | 'error' | null;
-  sideStreamSlots: NewChatSideStreamSlot[];
-  expanded: boolean;
   chatOpen: boolean;
   attachmentSessionId: string | null;
-  streamSessionId: string | null;
-  focusedLiveStreamId: string | null;
   fullscreenLiveStreamId: string | null;
   workspaceId?: string | null;
   deviceId?: string | null;
-  configuredStreams: WorkspaceConfiguredStream[];
   allStreams: LiveStream[];
   onToggleFullscreen: (streamId: string) => void;
   onClose: () => void;
   onOpenStream: (targetSessionId: string, streamId: string) => void;
   onOpenComputer: () => void;
-  onSelectSideStream: (streamId: string) => void;
 };
 
 const NewChatFocusedStreamStage = React.memo(function NewChatFocusedStreamStage({
   primaryStream,
   primaryConfiguredStream,
   primaryLaunchState,
-  sideStreamSlots,
-  expanded,
   chatOpen,
   attachmentSessionId,
-  streamSessionId,
-  focusedLiveStreamId,
   fullscreenLiveStreamId,
   workspaceId,
   deviceId,
-  configuredStreams,
   allStreams,
   onToggleFullscreen,
   onClose,
   onOpenStream,
   onOpenComputer,
-  onSelectSideStream,
 }: NewChatFocusedStreamStageProps) {
+  if (chatOpen) {
+    return null;
+  }
+
   const hasPrimarySurface = Boolean(primaryStream || primaryConfiguredStream);
-  const showSideRail = !expanded && !chatOpen && sideStreamSlots.length > 0;
-  if (!hasPrimarySurface && !showSideRail) {
+  if (!hasPrimarySurface) {
     return null;
   }
   const primaryLabel = primaryConfiguredStream ? getConfiguredStreamLabel(primaryConfiguredStream) : 'Desktop';
   const primaryStateText = primaryLaunchState === 'error' ? 'Needs attention' : 'Connecting...';
   return (
     <div
-      className={`aglit-new-chat-stream-focused-layout ${
-        showSideRail ? 'has-side-streams' : ''
-      } ${hasPrimarySurface ? '' : 'is-waiting-for-primary'}`}
+      className="aglit-new-chat-stream-focused-layout"
     >
       {primaryStream ? (
         <div className="aglit-new-chat-stream-primary">
@@ -796,23 +622,6 @@ const NewChatFocusedStreamStage = React.memo(function NewChatFocusedStreamStage(
           </div>
         </div>
       ) : null}
-      {showSideRail ? (
-        <div className="aglit-new-chat-stream-side-rail" aria-label="Other live streams">
-          {sideStreamSlots.map(slot => (
-            <NewChatSideStreamTile
-              key={slot.key}
-              stream={slot.stream}
-              configuredStream={slot.configuredStream}
-              launchState={slot.launchState}
-              streamSessionId={streamSessionId}
-              selected={Boolean(slot.stream && slot.stream.streamId === focusedLiveStreamId)}
-              workspaceId={workspaceId}
-              configuredStreams={configuredStreams}
-              onSelect={onSelectSideStream}
-            />
-          ))}
-        </div>
-      ) : null}
     </div>
   );
 }, areEqualNewChatFocusedStreamStageProps);
@@ -825,22 +634,16 @@ function areEqualNewChatFocusedStreamStageProps(
     previous.primaryStream === next.primaryStream &&
     previous.primaryConfiguredStream === next.primaryConfiguredStream &&
     previous.primaryLaunchState === next.primaryLaunchState &&
-    previous.sideStreamSlots === next.sideStreamSlots &&
-    previous.expanded === next.expanded &&
     previous.chatOpen === next.chatOpen &&
     previous.attachmentSessionId === next.attachmentSessionId &&
-    previous.streamSessionId === next.streamSessionId &&
-    previous.focusedLiveStreamId === next.focusedLiveStreamId &&
     previous.fullscreenLiveStreamId === next.fullscreenLiveStreamId &&
     previous.workspaceId === next.workspaceId &&
     previous.deviceId === next.deviceId &&
-    previous.configuredStreams === next.configuredStreams &&
     previous.allStreams === next.allStreams &&
     previous.onToggleFullscreen === next.onToggleFullscreen &&
     previous.onClose === next.onClose &&
     previous.onOpenStream === next.onOpenStream &&
-    previous.onOpenComputer === next.onOpenComputer &&
-    previous.onSelectSideStream === next.onSelectSideStream
+    previous.onOpenComputer === next.onOpenComputer
   );
 }
 
@@ -2659,74 +2462,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const streamStagePrimaryLaunchState = streamStagePrimaryConfiguredStream
     ? (configuredStreamLaunchState[streamStagePrimaryConfiguredStream.id] ?? 'starting')
     : null;
-  const streamStageSideStreams = React.useMemo(
-    () =>
-      streamStagePrimaryStream && !expandedLiveStream
-        ? liveStreams.filter(stream => stream.streamId !== streamStagePrimaryStream.streamId)
-        : [],
-    [expandedLiveStream, liveStreams, streamStagePrimaryStream]
-  );
-  const streamStageSideStreamSlots = React.useMemo<NewChatSideStreamSlot[]>(() => {
-    if (expandedLiveStream) {
-      return [];
-    }
-    const sideConfiguredStreams = visibleConfiguredStreams
-      .map((stream, index) => ({ stream, index }))
-      .filter(entry => entry.stream.layout === 'side')
-      .sort((left, right) => {
-        const priorityDelta =
-          getConfiguredSideStreamSortPriority(left.stream) -
-          getConfiguredSideStreamSortPriority(right.stream);
-        return priorityDelta || left.index - right.index;
-      })
-      .map(entry => entry.stream);
-    const matchedLiveStreamIds = new Set<string>();
-    const matchableLiveStreams =
-      streamStageSideStreams.length > 0 || streamStagePrimaryStream
-        ? streamStageSideStreams
-        : liveStreams;
-    const slots: NewChatSideStreamSlot[] = [];
-    for (const configuredStream of sideConfiguredStreams) {
-      const matchedStream = getBestConfiguredLiveStreamMatch(
-        configuredStream,
-        matchableLiveStreams
-      );
-      if (matchedStream) {
-        matchedLiveStreamIds.add(matchedStream.streamId);
-      }
-      const launchState = configuredStreamLaunchState[configuredStream.id] ?? null;
-      slots.push({
-        key: `configured:${configuredStream.id}`,
-        stream: matchedStream,
-        configuredStream,
-        launchState,
-      });
-    }
-    for (const stream of streamStageSideStreams) {
-      if (matchedLiveStreamIds.has(stream.streamId)) {
-        continue;
-      }
-      slots.push({
-        key: `live:${stream.sessionId ?? streamSessionId ?? 'stream'}:${stream.streamId}`,
-        stream,
-        configuredStream: null,
-        launchState: null,
-      });
-    }
-    return slots;
-  }, [
-    configuredStreamLaunchState,
-    expandedLiveStream,
-    liveStreams,
-    streamSessionId,
-    streamStagePrimaryStream,
-    streamStageSideStreams,
-    visibleConfiguredStreams,
-  ]);
   const streamStageStreams = expandedLiveStream
     ? [expandedLiveStream]
     : streamStagePrimaryStream
-      ? [streamStagePrimaryStream, ...streamStageSideStreams]
+      ? [streamStagePrimaryStream]
       : [];
   const streamStageMode = expandedLiveStream ? 'expanded' : 'grid';
   React.useEffect(() => {
@@ -2742,34 +2481,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
     streamSessionId,
   ]);
   React.useEffect(() => {
-    if (!streamSessionId || !sessionLaunchAgentId) {
-      return;
-    }
-    const hasPendingAutostartSlot = streamStageSideStreamSlots.some(
-      slot =>
-        slot.configuredStream &&
-        !slot.stream &&
-        shouldAutostartConfiguredStream(slot.configuredStream)
-    );
-    if (!hasPendingAutostartSlot) {
-      return;
-    }
-    const targetAgentId = routeChatAgentId || sessionLaunchAgentId;
-    forceHydrateLiveStreams(streamSessionId, targetAgentId);
-    const interval = window.setInterval(() => {
-      forceHydrateLiveStreams(streamSessionId, targetAgentId);
-    }, 1_500);
-    return () => {
-      window.clearInterval(interval);
-    };
-  }, [
-    forceHydrateLiveStreams,
-    routeChatAgentId,
-    sessionLaunchAgentId,
-    streamSessionId,
-    streamStageSideStreamSlots,
-  ]);
-  React.useEffect(() => {
     if (typeof window === 'undefined') {
       return;
     }
@@ -2782,13 +2493,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
       visibleConfiguredStreamIds: visibleConfiguredStreams.map(stream => stream.id),
       focusedConfiguredStreamIds: configuredFocusedStreams.map(stream => stream.id),
       primaryStreamId: streamStagePrimaryStream?.streamId ?? null,
-      sideSlotCount: streamStageSideStreamSlots.length,
-      sideSlots: streamStageSideStreamSlots.map(slot => ({
-        key: slot.key,
-        configuredStreamId: slot.configuredStream?.id ?? null,
-        streamId: slot.stream?.streamId ?? null,
-        launchState: slot.launchState ?? null,
-      })),
       streamSessionId,
       liveStreamIds: liveStreams.map(stream => stream.streamId),
       updatedAt: Date.now(),
@@ -2807,7 +2511,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
     selectedWorkspace.runtimeConfig,
     streamSessionId,
     streamStagePrimaryStream,
-    streamStageSideStreamSlots,
     visibleConfiguredStreams,
   ]);
   const handleToggleLiveStreamFullscreen = React.useCallback((streamId: string) => {
@@ -5953,22 +5656,16 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 primaryStream={streamStagePrimaryStream}
                 primaryConfiguredStream={streamStagePrimaryConfiguredStream}
                 primaryLaunchState={streamStagePrimaryLaunchState}
-                sideStreamSlots={streamStageSideStreamSlots}
-                expanded={embeddedLiveStreamExpanded}
                 chatOpen={rightChatPanelOpen}
                 attachmentSessionId={attachmentSessionId}
-                streamSessionId={streamSessionId}
-                focusedLiveStreamId={focusedLiveStreamId}
                 fullscreenLiveStreamId={fullscreenLiveStreamId}
                 workspaceId={embeddedStreamWorkspaceId}
                 deviceId={headerSelectorSelectedDeviceId}
-                configuredStreams={visibleConfiguredStreams}
                 allStreams={liveStreams}
                 onToggleFullscreen={handleToggleLiveStreamFullscreen}
                 onClose={handleCloseEmbeddedLiveStream}
                 onOpenStream={handleFocusLiveStream}
                 onOpenComputer={handleOpenComputerFromStreamStage}
-                onSelectSideStream={handleSelectLiveStreamTile}
               />
               {embeddedLiveStream ? (
                 <button
@@ -6082,7 +5779,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
       >
         {chatsDrawerOpen ? (
           <RecentConversationsPanel
-            agentId={agentId}
             hideHeader={true}
             onConversationClick={summary => {
               setChatsDrawerOpen(false);

@@ -31,6 +31,7 @@ const {
   isConversationHistoryFullyHydrated,
   getUnprocessedSessionEventStartIndex,
   shouldSuppressSlowTextFillers,
+  snapshotToLiveStreamEvent,
   toAgentSummary,
 } = require('./chatDialogStateHelpers');
 const {
@@ -51,6 +52,27 @@ describe('isTerminalCapacityMessage', () => {
       false
     );
     expect(isTerminalCapacityMessage('HTTP 429 Too Many Requests')).toBe(false);
+  });
+});
+
+describe('snapshotToLiveStreamEvent', () => {
+  it('preserves backend stream presentation metadata from snapshots', () => {
+    const stream = snapshotToLiveStreamEvent(
+      {
+        streamId: 'stream-1',
+        appId: 'desktop',
+        appName: 'Desktop',
+        windowName: 'Display 1',
+        displayName: 'Main Display',
+        alias: 'primary-display',
+        status: 'running',
+      },
+      'session-1',
+      'agent-1'
+    );
+
+    expect(stream?.displayName).toBe('Main Display');
+    expect(stream?.alias).toBe('primary-display');
   });
 });
 
@@ -320,7 +342,7 @@ describe('isConversationHistoryFullyHydrated', () => {
 });
 
 describe('sanitizeConversationUserMessages', () => {
-  const buildConversation = messages => ({
+  const buildConversation = (messages: any[]) => ({
     id: 'session-1',
     agentId: 'root-agent',
     agentName: 'Assistant',

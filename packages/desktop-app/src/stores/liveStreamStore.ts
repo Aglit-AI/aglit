@@ -261,6 +261,10 @@ function mergeEvents(existing: LiveStream | undefined, incoming: LiveStream): Li
   const resolvedWindowName =
     incomingDesktopWindowName ??
     preferIdentityValue(incoming.windowName, existing.windowName, 'Window', ['window']);
+  const resolvedDisplayName =
+    sanitizeIdentityValue(incoming.displayName) ?? sanitizeIdentityValue(existing.displayName);
+  const resolvedAlias =
+    sanitizeIdentityValue(incoming.alias) ?? sanitizeIdentityValue(existing.alias);
 
   const mergedFrames = mergeFrames(existing.frames, incoming.frames);
   const mergedAnnotations = mergeAnnotations(existing.annotations, incoming.annotations);
@@ -302,6 +306,8 @@ function mergeEvents(existing: LiveStream | undefined, incoming: LiveStream): Li
   return {
     // Identity from incoming (fallback to existing snapshot)
     streamId: incoming.streamId,
+    ...(resolvedDisplayName ? { displayName: resolvedDisplayName } : {}),
+    ...(resolvedAlias ? { alias: resolvedAlias } : {}),
     appId: resolvedAppId,
     appName: resolvedAppName,
     appIcon: isMeaningfulIcon(incoming.appIcon)
@@ -342,6 +348,8 @@ const hasStreamChanged = (
     return true;
   }
   const primitiveKeys: Array<keyof LiveStream> = [
+    'displayName',
+    'alias',
     'appId',
     'appName',
     'appIcon',

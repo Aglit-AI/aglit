@@ -90,6 +90,12 @@ export const snapshotToLiveStreamEvent = (
 
   return {
     streamId,
+    ...(typeof snapshot.displayName === 'string' && snapshot.displayName.trim().length > 0
+      ? { displayName: snapshot.displayName.trim() }
+      : {}),
+    ...(typeof snapshot.alias === 'string' && snapshot.alias.trim().length > 0
+      ? { alias: snapshot.alias.trim() }
+      : {}),
     appId: snapshot.appId,
     appName: snapshot.appName,
     appIcon: snapshot.appIcon ?? null,

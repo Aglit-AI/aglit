@@ -189,6 +189,39 @@ describe('liveStreamStore stream targeting', () => {
     expect(stream?.windowName).toBe('Desktop');
   });
 
+  it('preserves stream presentation metadata when later frame updates omit it', () => {
+    const sessionId = 'chat-session-1';
+    const initialStream = {
+      ...makeDesktopStream('desktop-stream-1'),
+      displayName: 'Main Display',
+      alias: 'primary-display',
+    };
+    const frameOnlyUpdate = {
+      ...makeDesktopStream('desktop-stream-1'),
+      frames: [
+        {
+          type: 'visual',
+          path: '/tmp/desktop-stream-1-later.png',
+          timestamp: initialStream.timestamp + 1,
+        },
+      ],
+      timestamp: initialStream.timestamp + 1,
+      updatedAt: initialStream.updatedAt + 1,
+    };
+    delete (frameOnlyUpdate as { displayName?: string }).displayName;
+    delete (frameOnlyUpdate as { alias?: string }).alias;
+
+    useLiveStreamStore.getState().ingestEvent(sessionId, initialStream);
+    useLiveStreamStore.getState().ingestEvent(sessionId, frameOnlyUpdate);
+
+    const stream = useLiveStreamStore.getState().getStream(sessionId, 'desktop-stream-1');
+    expect(stream?.displayName).toBe('Main Display');
+    expect(stream?.alias).toBe('primary-display');
+    expect(stream?.frames?.map(frame => (frame as any).path)).toContain(
+      '/tmp/desktop-stream-1-later.png'
+    );
+  });
+
   it('returns session asset URIs for visual frames without paths', () => {
     const stream = {
       ...makeDesktopStream('desktop-stream-asset'),
