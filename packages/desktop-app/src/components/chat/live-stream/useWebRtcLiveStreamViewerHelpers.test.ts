@@ -8,7 +8,7 @@ import {
 } from './useWebRtcLiveStreamViewerHelpers';
 
 describe('startFrameFallbackForStream', () => {
-  it('enables frame fallback when fallback is allowed', async () => {
+  it('reports the stream as unavailable instead of entering frame fallback', async () => {
     const setFallbackToFrames = jest.fn();
     const setWebRtcUnavailableMessage = jest.fn();
 
@@ -19,9 +19,9 @@ describe('startFrameFallbackForStream', () => {
       streamType: 'browser',
     });
 
-    expect(setFallbackToFrames).toHaveBeenCalledWith(true);
+    expect(setFallbackToFrames).toHaveBeenCalledWith(false);
     expect(setWebRtcUnavailableMessage).toHaveBeenCalledWith(
-      'Live connection interrupted. Showing the latest captured frame while reconnecting.'
+      'Live stream unavailable. The app, browser tab, or window is no longer active.'
     );
   });
 

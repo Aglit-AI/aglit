@@ -322,18 +322,8 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
 
   const canToggleFramesVisible = !isPreview && typeof onChangeStartFrame === 'function';
   const showTimeline = canToggleFramesVisible && framesVisible;
-  const allowScopedRemoteVisualFrameFallback =
-    isScopedRemoteChat() &&
-    (streamType === 'desktop' || streamType === 'app' || streamType === 'browser') &&
-    Boolean(sessionId) &&
-    Boolean(streamId);
-  const hasVisualFrameFallback = visualFrames.length > 0;
-  const allowFrameFallback =
-    (allowFrameFallbackOverride ?? hasVisualFrameFallback) &&
-    hasVisualFrameFallback &&
-    (!isScopedRemoteChat() ||
-      (streamType !== 'desktop' && streamType !== 'app' && streamType !== 'browser') ||
-      allowScopedRemoteVisualFrameFallback);
+  void allowFrameFallbackOverride;
+  const allowFrameFallback = false;
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -351,7 +341,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       shouldAttachDedicatedWebRtc,
       isDeadStreamStatus,
       shouldReconnectScopedRemoteDesktop,
-      allowScopedRemoteVisualFrameFallback,
       allowFrameFallback,
       visualFrameCount: visualFrames.length,
       auditFrameCount: auditFrames.length,
@@ -375,7 +364,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     console.log('[WebRTCLiveStreamWindow] Frame fallback state', debugState);
   }, [
     allowFrameFallback,
-    allowScopedRemoteVisualFrameFallback,
     appId,
     isDeadStreamStatus,
     canAttachDedicatedWebRtcViewer,
@@ -1038,7 +1026,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         allowFrameFallback={allowFrameFallback}
         suppressInternalLandscapeRotation={suppressInternalLandscapeRotation}
         suppressStatusOverlay={suppressStatusOverlay}
-        lastVisibleFramePath={currentFrame?.path ?? null}
         latestAnnotationReason={latestAnnotation?.toolReason}
         showTimeline={showTimeline}
         visualFrames={auditFrames}

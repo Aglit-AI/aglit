@@ -145,20 +145,11 @@ type StartFrameFallbackOptions = {
 };
 
 export const startFrameFallbackForStream = async ({
-  allowFrameFallback,
   setFallbackToFrames,
   setWebRtcUnavailableMessage,
 }: StartFrameFallbackOptions): Promise<void> => {
-  if (!allowFrameFallback) {
-    setFallbackToFrames(false);
-    setWebRtcUnavailableMessage(
-      'Live stream unavailable. The app, browser tab, or window is no longer active.'
-    );
-    return;
-  }
-
-  setFallbackToFrames(true);
+  setFallbackToFrames(false);
   setWebRtcUnavailableMessage(
-    'Live connection interrupted. Showing the latest captured frame while reconnecting.'
+    'Live stream unavailable. The app, browser tab, or window is no longer active.'
   );
 };
