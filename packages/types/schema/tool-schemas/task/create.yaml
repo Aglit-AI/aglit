@@ -35,12 +35,12 @@ $defs:
         description: Stable identity used to dedupe app-managed system tasks.
       parentTaskId:
         type: string
-        description: Optional parent task/session ticket id or task id for hierarchy display.
+        description: Optional parent task/session ticket id or task id. Set this when creating a subtask for a larger user request so delegated work stays grouped on the Tasks page.
       blockedByTaskIds:
         type: array
         items:
           type: string
-        description: Task or ticket ids that must complete before this task should run.
+        description: Task or ticket ids that must complete before this task should run. Use this to express dependencies between subtasks.
       status:
         type: string
         enum:
@@ -52,9 +52,9 @@ $defs:
         type: array
         description: Task trigger configuration (schedule, events, etc.).
         items:
-          $ref: "#/$defs/TaskTrigger"
+          $ref: '#/$defs/TaskTrigger'
       sequence:
-        $ref: "#/$defs/TaskSequenceGraph"
+        $ref: '#/$defs/TaskSequenceGraph'
         description: Sequence of actions to execute.
       imageUrl:
         type: string
@@ -81,6 +81,6 @@ $defs:
         type: string
         description: Task ID.
       task:
-        $ref: "#/$defs/TaskDef"
+        $ref: '#/$defs/TaskDef'
         description: Task.
     additionalProperties: false

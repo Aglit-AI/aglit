@@ -208,6 +208,7 @@ import {
   synthesizeCartesiaToFile,
 } from '../../../../voice/cartesia-speech-service';
 import { ChatHistoryService } from '../../../../chat/chat-history-service';
+import { type ChatSessionTaskMetadata, TaskService } from '../../../../task/task-service';
 
 /**
  * Unified tool for chat management
@@ -682,6 +683,7 @@ export class ChatTool extends ChatInvocationTool {
     let createdSessionId = sessionId;
     let createdNewSession = false;
     let effectiveAgentId = agentId;
+    let taskMetadata: ChatSessionTaskMetadata | null = null;
     if (sessionId) {
       const existingSessionPath =
         resolvedExistingSession?.sessionPath ?? this.getSessionPath(agentId, sessionId);
@@ -741,6 +743,15 @@ export class ChatTool extends ChatInvocationTool {
         visionModelForSession,
         agentConfig.version ?? null
       );
+      if (createdSessionId) {
+        taskMetadata = await this.ensureTaskForNewChatSession({
+          sessionId: createdSessionId,
+          sessionPath,
+          agentId,
+          agentName: agentConfig.name ?? agentId,
+          context,
+        });
+      }
 
       if (this.isAutopilotEnabled(args) && createdSessionId) {
         await this.enableAgentMode(createdSessionId, sessionPath);
@@ -805,6 +816,7 @@ export class ChatTool extends ChatInvocationTool {
         awaitFinalMessage,
         awaitFinalMessageTimedOut: finalTimedOut,
         awaitFinalMessagePartials: finalPartials,
+        ...(taskMetadata ? { task: taskMetadata } : {}),
       },
     };
   }
@@ -893,6 +905,14 @@ export class ChatTool extends ChatInvocationTool {
       normalizeExplicitToolIds(agentConfig.toolIds),
       reasoningEffortForSession
     );
+    const taskMetadata = await this.ensureTaskForNewChatSession({
+      sessionId,
+      sessionPath,
+      agentId,
+      agentName: agentConfig.name ?? agentId,
+      title: message,
+      context,
+    });
 
     if (this.isAutopilotEnabled(args)) {
       await this.enableAgentMode(sessionId, sessionPath);
@@ -1006,6 +1026,7 @@ export class ChatTool extends ChatInvocationTool {
           awaitFinalMessage: true,
           awaitFinalMessageTimedOut: finalization.timedOut,
           awaitFinalMessagePartials: finalization.partials,
+          ...(taskMetadata ? { task: taskMetadata } : {}),
         },
       };
     }
@@ -1083,6 +1104,7 @@ export class ChatTool extends ChatInvocationTool {
           awaitFinalMessage: true,
           awaitFinalMessageTimedOut: finalization.timedOut,
           awaitFinalMessagePartials: finalization.partials,
+          ...(taskMetadata ? { task: taskMetadata } : {}),
         },
       };
     }
@@ -1118,6 +1140,7 @@ export class ChatTool extends ChatInvocationTool {
         focusDeepLinkUrl: focusResult.deepLinkUrl,
         focusError: focusResult.error,
         ...(spawnedSubsession ? { spawnedSubsession } : {}),
+        ...(taskMetadata ? { task: taskMetadata } : {}),
       },
     };
   }
@@ -2341,6 +2364,156 @@ export class ChatTool extends ChatInvocationTool {
       tools: agentConfig.toolIds ?? [],
     });
     return { sessionId, sessionPath };
+  }
+
+  private resolveTaskService(): TaskService | null {
+    try {
+      return container.resolve(TaskService);
+    } catch (error) {
+      console.warn(
+        '[ChatTool] Unable to resolve TaskService for chat-session task mapping:',
+        error instanceof Error ? error.message : error
+      );
+      return null;
+    }
+  }
+
+  private async persistChatSessionTaskMetadata(
+    sessionPath: string,
+    taskMetadata: ChatSessionTaskMetadata | null,
+    requestedByEmail?: string | null
+  ): Promise<void> {
+    if (!taskMetadata) {
+      return;
+    }
+
+    const configPath = path.join(sessionPath, 'session-config.json');
+    let existing: Record<string, unknown> = {};
+    if (fs.existsSync(configPath)) {
+      try {
+        existing = JSON.parse(await fs.promises.readFile(configPath, 'utf-8'));
+      } catch (error) {
+        console.warn('[ChatTool] Failed to parse session config while mapping task:', error);
+      }
+    }
+
+    await writeSessionConfigFile(configPath, {
+      ...existing,
+      taskId: taskMetadata.taskId,
+      ticketId: taskMetadata.ticketId,
+      ticketNumber: taskMetadata.ticketNumber,
+      ...(taskMetadata.workspaceId ? { workspaceId: taskMetadata.workspaceId } : {}),
+      ...(taskMetadata.parentTaskId ? { parentTaskId: taskMetadata.parentTaskId } : {}),
+      ...(taskMetadata.blockedByTaskIds && taskMetadata.blockedByTaskIds.length > 0
+        ? { blockedByTaskIds: taskMetadata.blockedByTaskIds }
+        : {}),
+      ...(requestedByEmail ? { requestedByEmail } : {}),
+      updatedAt: new Date().toISOString(),
+    });
+  }
+
+  private readSessionRequestedByEmail(sessionPath: string): string | null {
+    const sessionConfig = readSessionConfig(sessionPath);
+    const remoteAuth =
+      sessionConfig?.remoteAuth &&
+      typeof sessionConfig.remoteAuth === 'object' &&
+      !Array.isArray(sessionConfig.remoteAuth)
+        ? (sessionConfig.remoteAuth as Record<string, unknown>)
+        : null;
+    const candidates = [
+      sessionConfig?.requestedByEmail,
+      remoteAuth?.userEmail,
+      remoteAuth?.email,
+      remoteAuth?.apiKeyEmail,
+    ];
+
+    for (const candidate of candidates) {
+      if (typeof candidate !== 'string') {
+        continue;
+      }
+      const normalized = candidate.trim().toLowerCase();
+      if (normalized) {
+        return normalized;
+      }
+    }
+    return null;
+  }
+
+  private async ensureTaskForNewChatSession(params: {
+    sessionId: string;
+    sessionPath: string;
+    agentId: string;
+    agentName?: string | null;
+    title?: string | null;
+    context?: ToolExecutionContext;
+  }): Promise<ChatSessionTaskMetadata | null> {
+    const taskService = this.resolveTaskService();
+    if (!taskService) {
+      return null;
+    }
+
+    const parentSessionId = params.context?.sessionId?.trim();
+    const parentAgentId = params.context?.agentId?.trim();
+    let parentTaskId: string | null = null;
+    let workspaceId: string | null = null;
+    let requestedByEmail = this.readSessionRequestedByEmail(params.sessionPath);
+
+    if (parentSessionId && parentSessionId !== 'hidden' && parentSessionId !== params.sessionId) {
+      const parentTask = await taskService.resolveTaskBySessionId(parentSessionId);
+      if (parentTask) {
+        parentTaskId = parentTask.id;
+        const parentRecord = parentTask as Record<string, unknown>;
+        workspaceId =
+          typeof parentRecord.workspaceId === 'string' && parentRecord.workspaceId.trim()
+            ? parentRecord.workspaceId.trim()
+            : null;
+      } else if (parentAgentId) {
+        const parentSessionPath = this.getSessionPath(parentAgentId, parentSessionId);
+        const parentConfig = readSessionConfig(parentSessionPath);
+        const parentRequestedByEmail = this.readSessionRequestedByEmail(parentSessionPath);
+        const parentWorkspaceId =
+          typeof parentConfig?.workspaceId === 'string' && parentConfig.workspaceId.trim()
+            ? parentConfig.workspaceId.trim()
+            : null;
+        const parentMetadata = await taskService.ensureTaskForChatSession({
+          sessionId: parentSessionId,
+          agentId: parentAgentId,
+          workspaceId: parentWorkspaceId,
+          agentName:
+            typeof parentConfig?.agentName === 'string' && parentConfig.agentName.trim()
+              ? parentConfig.agentName.trim()
+              : parentAgentId,
+          title:
+            typeof parentConfig?.title === 'string' && parentConfig.title.trim()
+              ? parentConfig.title.trim()
+              : null,
+          requestedByEmail: parentRequestedByEmail,
+        });
+        parentTaskId = parentMetadata?.taskId ?? null;
+        workspaceId = parentMetadata?.workspaceId ?? parentWorkspaceId;
+        requestedByEmail = requestedByEmail ?? parentRequestedByEmail;
+      }
+    }
+
+    if (!workspaceId) {
+      const sessionConfig = readSessionConfig(params.sessionPath);
+      workspaceId =
+        typeof sessionConfig?.workspaceId === 'string' && sessionConfig.workspaceId.trim()
+          ? sessionConfig.workspaceId.trim()
+          : null;
+    }
+
+    const taskMetadata = await taskService.ensureTaskForChatSession({
+      sessionId: params.sessionId,
+      agentId: params.agentId,
+      workspaceId,
+      agentName: params.agentName,
+      title: params.title,
+      requestedByEmail,
+      parentTaskId,
+    });
+    await this.persistChatSessionTaskMetadata(params.sessionPath, taskMetadata, requestedByEmail);
+    return taskMetadata;
   }
 
   private resolveInvocationAgentConfig(

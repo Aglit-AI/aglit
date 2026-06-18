@@ -1,6 +1,10 @@
 import React from 'react';
 
-import type { P1ChatConversationSummary } from '@aglit-ai/types';
+import type {
+  P1ChatConversationSummary,
+  SessionConversation,
+  ToolExecutionRecord,
+} from '@aglit-ai/types';
 import {
   AlertCircle,
   Bot,
@@ -16,15 +20,21 @@ import {
   Plus,
   Repeat2,
   Search,
+  Settings2,
+  Square,
   Terminal,
+  Trash2,
 } from 'lucide-react';
 
 import { isRemoteAccessAuthReady } from '../../config/api';
 import { getRemoteRuntime } from '../../config/remote-runtime';
 import { useToast } from '../../hooks/useToast';
+import { executeTool } from '../../hooks/useToolsAPI';
+import { useSessionConversationStore } from '../../stores/sessionConversationStore';
 import { useSessionHistoryStore } from '../../stores/sessionHistoryStore';
 import { useSessionStreamingStore } from '../../stores/sessionStreamingStore';
 import { approvePendingToolRequest } from '../../utils/chatApprovalRequests';
+import { resolveToolReason } from '../chat/utils/toolReason';
 import { SecureImage, resolveSessionAssetSrc } from '../shared/SecureMedia';
 import { isTaskSummaryFocused } from './taskFocus';
 import {
@@ -42,12 +52,15 @@ type TaskBoardPanelProps = {
   summaries?: P1ChatConversationSummary[];
   dependencySummaries?: P1ChatConversationSummary[];
   issueKeyBySummaryId?: Map<string, string>;
+  visibleColumnIds?: TaskStatusBucket[];
+  loading?: boolean;
   searchQuery?: string;
   showHeader?: boolean;
   boardHref?: string;
   listHref?: string;
   onViewChange?: (view: 'board' | 'list') => void;
   onNewTask?: () => void;
+  onTasksChanged?: () => void | Promise<void>;
 };
 
 type TaskBoardColumn = {
@@ -56,6 +69,8 @@ type TaskBoardColumn = {
   icon: React.ReactNode;
   items: P1ChatConversationSummary[];
 };
+
+const TASK_BOARD_RICH_CONVERSATION_LIMIT = 12;
 
 const getLastActivityMs = (summary: P1ChatConversationSummary): number => {
   const value = summary.lastActivity;
@@ -88,7 +103,12 @@ type TaskCardPreviewParts = {
   description: string;
   agentUpdate: string;
   latestKind: string;
+  latestIsReasoning: boolean;
 };
+
+const TOOL_EXECUTION_PREVIEW_SCAN_LIMIT = 30;
+const PREVIEW_IMAGE_EXTENSION_REGEX = /\.(?:png|jpe?g|webp|gif|avif|bmp)$/i;
+const PREVIEW_NON_IMAGE_HINTS = ['.ansi', '.txt', '.json', '.html', '.pdf'];
 
 const getSummaryContext = (summary: P1ChatConversationSummary): Record<string, unknown> | null =>
   summary.sessionContext && typeof summary.sessionContext === 'object'
@@ -114,21 +134,376 @@ const getSummaryTicketId = (summary: P1ChatConversationSummary): string | null =
   return null;
 };
 
-const getTaskCardPreviewParts = (summary: P1ChatConversationSummary): TaskCardPreviewParts => {
+const getRequesterEmail = (summary: P1ChatConversationSummary): string | null => {
   const context = getSummaryContext(summary);
-  const description =
-    typeof context?.recentPreviewFirstMessage === 'string'
-      ? context.recentPreviewFirstMessage.trim()
-      : summary.preview?.trim() || '';
-  const agentUpdate =
-    typeof context?.recentPreviewLatestMessage === 'string'
-      ? context.recentPreviewLatestMessage.trim()
-      : '';
+  const task =
+    context?.task && typeof context.task === 'object'
+      ? (context.task as Record<string, unknown>)
+      : null;
+  const remoteAuth =
+    context?.remoteAuth && typeof context.remoteAuth === 'object'
+      ? (context.remoteAuth as Record<string, unknown>)
+      : null;
+  for (const value of [
+    context?.requestedByEmail,
+    context?.requestedBy,
+    task?.requestedByEmail,
+    task?.requestedBy,
+    remoteAuth?.userEmail,
+  ]) {
+    if (typeof value === 'string' && value.trim()) {
+      return value.trim().toLowerCase();
+    }
+  }
+  return null;
+};
+
+const isGenericChatTaskText = (value: string | null | undefined): boolean => {
+  const normalized = value?.trim().toLowerCase() ?? '';
+  return (
+    normalized.length === 0 ||
+    normalized === 'chat session task' ||
+    normalized === 'chat task' ||
+    normalized.startsWith('chat with ')
+  );
+};
+
+const asRecord = (value: unknown): Record<string, unknown> | null => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null;
+  }
+  return value as Record<string, unknown>;
+};
+
+const pickNonEmptyString = (...candidates: unknown[]): string | undefined => {
+  for (const candidate of candidates) {
+    if (typeof candidate !== 'string') {
+      continue;
+    }
+    const trimmed = candidate.trim();
+    if (trimmed.length > 0) {
+      return trimmed;
+    }
+  }
+  return undefined;
+};
+
+const getChatSessionId = (summary: P1ChatConversationSummary): string => {
+  const context = getSummaryContext(summary);
+  const chatSessionId = pickNonEmptyString(context?.chatSessionId, context?.sessionId);
+  return chatSessionId ?? summary.id;
+};
+
+const getTaskActionId = (summary: P1ChatConversationSummary): string | null => {
+  const context = getSummaryContext(summary);
+  const task = context?.task && typeof context.task === 'object' ? asRecord(context.task) : null;
+  return (
+    pickNonEmptyString(
+      context?.taskId,
+      task?.id,
+      task?.taskId,
+      context?.sourceTaskId,
+      summary.id
+    ) ?? null
+  );
+};
+
+const isRenderablePreviewFramePath = (value?: string | null): boolean => {
+  const trimmed = typeof value === 'string' ? value.trim() : '';
+  if (!trimmed) {
+    return false;
+  }
+  if (/^data:image\//i.test(trimmed)) {
+    return true;
+  }
+  const normalized = trimmed.split('#')[0]?.split('?')[0]?.toLowerCase() ?? trimmed.toLowerCase();
+  if (!normalized) {
+    return false;
+  }
+  if (PREVIEW_IMAGE_EXTENSION_REGEX.test(normalized)) {
+    return true;
+  }
+  if (normalized.includes('/session-assets/') && normalized.includes('/host-file')) {
+    try {
+      const parsed = new URL(trimmed, window.location.origin);
+      const hostFilePath = parsed.searchParams.get('path')?.trim();
+      if (hostFilePath && PREVIEW_IMAGE_EXTENSION_REGEX.test(hostFilePath.toLowerCase())) {
+        return true;
+      }
+    } catch {
+      const hostFileMatch = trimmed.match(/[?&]path=([^&]+)/i);
+      const decodedHostFilePath = hostFileMatch?.[1]
+        ? decodeURIComponent(hostFileMatch[1]).trim()
+        : '';
+      if (
+        decodedHostFilePath &&
+        PREVIEW_IMAGE_EXTENSION_REGEX.test(decodedHostFilePath.toLowerCase())
+      ) {
+        return true;
+      }
+    }
+  }
+  if (PREVIEW_NON_IMAGE_HINTS.some(hint => normalized.includes(hint))) {
+    return false;
+  }
+  return (
+    normalized.includes('/live-stream/') &&
+    (normalized.includes('/frame') || normalized.includes('/frames/'))
+  );
+};
+
+const isVisibleToolExecutionRecord = (
+  tool: ToolExecutionRecord | null | undefined
+): tool is ToolExecutionRecord => {
+  if (!tool || typeof tool !== 'object') {
+    return false;
+  }
+  if (tool.hiddenFromConversation === true) {
+    return false;
+  }
+  const metadata = asRecord(tool.metadata);
+  return !(
+    metadata?.hiddenFromConversation === true || metadata?.hidden_from_conversation === true
+  );
+};
+
+const extractPreviewFramePathFromMeta = (
+  metadata?: Record<string, unknown> | null
+): string | undefined => {
+  if (!metadata) {
+    return undefined;
+  }
+  const afterFrame = asRecord(metadata.afterFrame);
+  const latestFrame = asRecord(metadata.latestFrame);
+  const frame = asRecord(metadata.frame);
+  const visualFrame = asRecord(metadata.visualFrame);
+  return pickNonEmptyString(
+    afterFrame?.path,
+    latestFrame?.path,
+    frame?.path,
+    visualFrame?.path,
+    metadata.latestFramePath,
+    metadata.framePath,
+    metadata.screenshotPath,
+    metadata.thumbnailPath,
+    metadata.sessionAssetUri
+  );
+};
+
+const parseToolExecutionPreviewMetadata = (
+  execution: ToolExecutionRecord
+): {
+  framePath?: string;
+  isRespondToUser: boolean;
+  respondToUserProofExecutionId?: string;
+} => {
+  const executionArgs = asRecord(execution.arguments);
+  const fullToolData = asRecord(execution.fullToolData);
+  const request = asRecord(fullToolData?.request);
+  const requestArguments = asRecord(request?.arguments);
+
+  const toolName = pickNonEmptyString(execution.toolName, request?.toolName);
+  const action = pickNonEmptyString(executionArgs?.action, requestArguments?.action);
+  const hasFinalMessage =
+    typeof executionArgs?.finalMessage === 'string' ||
+    typeof requestArguments?.finalMessage === 'string';
+  const isRespondToUser =
+    toolName === 'p1_system' && (action === 'respond_to_user' || hasFinalMessage);
+
+  const result = asRecord(execution.result);
+  const resultMeta = asRecord(result?._meta);
+  const fullResponse = asRecord(fullToolData?.response);
+  const fullResponseMeta = asRecord(fullResponse?._meta);
+  const metadata = asRecord(execution.metadata);
+  const rawFramePath =
+    extractPreviewFramePathFromMeta(resultMeta) ??
+    extractPreviewFramePathFromMeta(fullResponseMeta) ??
+    extractPreviewFramePathFromMeta(metadata);
+  const framePath = isRenderablePreviewFramePath(rawFramePath) ? rawFramePath : undefined;
+
+  const respondToUserProofExecutionId = isRespondToUser
+    ? pickNonEmptyString(
+        executionArgs?.toolExecutionId,
+        executionArgs?.tool_execution_id,
+        requestArguments?.toolExecutionId,
+        requestArguments?.tool_execution_id
+      )
+    : undefined;
+
+  return {
+    framePath,
+    isRespondToUser,
+    respondToUserProofExecutionId,
+  };
+};
+
+const resolvePreviewFramePathFromToolExecutions = (
+  toolExecutions?: ToolExecutionRecord[]
+): string | undefined => {
+  if (!toolExecutions || toolExecutions.length === 0) {
+    return undefined;
+  }
+
+  let latestFramePath: string | undefined;
+  let latestRespondFramePath: string | undefined;
+  let respondToUserProofExecutionId: string | undefined;
+  const framePathByExecutionId = new Map<string, string>();
+
+  for (
+    let i = toolExecutions.length - 1, scanned = 0;
+    i >= 0 && scanned < TOOL_EXECUTION_PREVIEW_SCAN_LIMIT;
+    i -= 1, scanned += 1
+  ) {
+    const execution = toolExecutions[i];
+    if (!isVisibleToolExecutionRecord(execution)) {
+      continue;
+    }
+
+    const metadata = parseToolExecutionPreviewMetadata(execution);
+    if (metadata.framePath) {
+      if (!latestFramePath) {
+        latestFramePath = metadata.framePath;
+      }
+      framePathByExecutionId.set(execution.id, metadata.framePath);
+    }
+
+    if (!metadata.isRespondToUser) {
+      continue;
+    }
+    if (!latestRespondFramePath && metadata.framePath) {
+      latestRespondFramePath = metadata.framePath;
+    }
+    if (!respondToUserProofExecutionId && metadata.respondToUserProofExecutionId) {
+      respondToUserProofExecutionId = metadata.respondToUserProofExecutionId;
+    }
+    if (latestRespondFramePath && respondToUserProofExecutionId) {
+      break;
+    }
+  }
+
+  if (respondToUserProofExecutionId) {
+    const proofFramePath = framePathByExecutionId.get(respondToUserProofExecutionId);
+    if (proofFramePath) {
+      return proofFramePath;
+    }
+  }
+
+  return latestRespondFramePath ?? latestFramePath;
+};
+
+const resolveLatestVisibleToolReason = (
+  toolExecutions?: ToolExecutionRecord[]
+): string | undefined => {
+  if (!toolExecutions || toolExecutions.length === 0) {
+    return undefined;
+  }
+
+  for (
+    let i = toolExecutions.length - 1, scanned = 0;
+    i >= 0 && scanned < TOOL_EXECUTION_PREVIEW_SCAN_LIMIT;
+    i -= 1, scanned += 1
+  ) {
+    const execution = toolExecutions[i];
+    if (!isVisibleToolExecutionRecord(execution)) {
+      continue;
+    }
+    const reason = resolveToolReason(execution);
+    if (reason) {
+      return reason;
+    }
+  }
+
+  return undefined;
+};
+
+const getTaskCardPreviewParts = (
+  summary: P1ChatConversationSummary,
+  conversation?: SessionConversation
+): TaskCardPreviewParts => {
+  const context = getSummaryContext(summary);
+  let description = pickNonEmptyString(context?.recentPreviewFirstMessage, summary.preview) ?? '';
+  let agentUpdate = pickNonEmptyString(context?.recentPreviewLatestMessage) ?? '';
+  const fallbackText = pickNonEmptyString(summary.preview);
   const latestKind =
     typeof context?.recentPreviewLatestKind === 'string'
       ? context.recentPreviewLatestKind.trim().toLowerCase()
       : '';
-  return { description, agentUpdate, latestKind };
+  let latestIsReasoning = context?.recentPreviewLatestIsReasoning === true;
+
+  if ((!description || !agentUpdate) && fallbackText && fallbackText.includes('->')) {
+    const separatorIndex = fallbackText.indexOf('->');
+    if (separatorIndex > 0 && separatorIndex < fallbackText.length - 2) {
+      const parsedFirst = fallbackText.slice(0, separatorIndex).trim();
+      const parsedLatest = fallbackText.slice(separatorIndex + 2).trim();
+      if (!description && parsedFirst.length > 0) {
+        description = parsedFirst;
+      }
+      if (!agentUpdate && parsedLatest.length > 0) {
+        agentUpdate = parsedLatest;
+      }
+    }
+  }
+
+  if (conversation) {
+    const liveContext = asRecord(conversation.sessionContext);
+    const visibleMessages = Array.isArray(conversation.messages)
+      ? conversation.messages.filter(
+          message =>
+            message &&
+            message.hidden !== true &&
+            typeof message.content === 'string' &&
+            message.content.trim().length > 0
+        )
+      : [];
+
+    const liveFirstUserMessage = visibleMessages.find(message => message.role === 'user');
+    const liveLatestAssistantMessage = [...visibleMessages]
+      .reverse()
+      .find(message => message.role === 'assistant');
+
+    if (liveFirstUserMessage?.content) {
+      description = liveFirstUserMessage.content.trim();
+    }
+
+    if (liveLatestAssistantMessage?.content) {
+      agentUpdate = liveLatestAssistantMessage.content.trim();
+      const messageMetadata = asRecord(liveLatestAssistantMessage.metadata);
+      latestIsReasoning =
+        liveLatestAssistantMessage.messageType === 'thought' ||
+        messageMetadata?.isReasoning === true;
+    } else {
+      const liveDialogContent = pickNonEmptyString(liveContext?.lastDialogContent);
+      const liveDialogKind =
+        typeof liveContext?.lastDialogKind === 'string' ? liveContext.lastDialogKind : undefined;
+      const liveToolReason = resolveLatestVisibleToolReason(conversation.toolExecutions);
+      if (liveDialogContent) {
+        agentUpdate = liveDialogContent;
+        latestIsReasoning = liveDialogKind === 'reasoning';
+      } else if (liveToolReason) {
+        agentUpdate = liveToolReason;
+        latestIsReasoning = false;
+      }
+    }
+  }
+
+  return { description, agentUpdate, latestKind, latestIsReasoning };
+};
+
+const getTaskCardTitle = (
+  summary: P1ChatConversationSummary,
+  previewParts: TaskCardPreviewParts
+): string => {
+  const title = summary.title?.trim();
+  if (title && !isGenericChatTaskText(title)) {
+    return title;
+  }
+  if (previewParts.description && !isGenericChatTaskText(previewParts.description)) {
+    return previewParts.description;
+  }
+  if (previewParts.agentUpdate && !isGenericChatTaskText(previewParts.agentUpdate)) {
+    return previewParts.agentUpdate;
+  }
+  return title || summary.id;
 };
 
 const getBlockedReason = (summary: P1ChatConversationSummary): string | null => {
@@ -195,7 +570,10 @@ const getSummaryPreview = (summary: P1ChatConversationSummary): string => {
   return latest || first || summary.preview?.trim() || '';
 };
 
-const getPreviewFrameSrc = (summary: P1ChatConversationSummary): string | undefined => {
+const getPreviewFrameSrc = (
+  summary: P1ChatConversationSummary,
+  conversation?: SessionConversation
+): string | undefined => {
   const context = getSummaryContext(summary);
   const latestKind =
     typeof context?.recentPreviewLatestKind === 'string'
@@ -204,12 +582,20 @@ const getPreviewFrameSrc = (summary: P1ChatConversationSummary): string | undefi
   if (latestKind === 'task_definition' || latestKind === 'draft_task') {
     return undefined;
   }
-  const framePath =
-    typeof context?.recentPreviewFramePath === 'string' ? context.recentPreviewFramePath : null;
-  if (framePath && framePath.includes('/live-stream/')) {
+  const summaryFramePath = pickNonEmptyString(context?.recentPreviewFramePath);
+  const activeFramePath = resolvePreviewFramePathFromToolExecutions(conversation?.toolExecutions);
+  const framePath = activeFramePath ?? summaryFramePath;
+  if (!isRenderablePreviewFramePath(framePath)) {
     return undefined;
   }
-  return resolveSessionAssetSrc([framePath]);
+  return (
+    resolveSessionAssetSrc([framePath], {
+      hostFileContext: {
+        agentId: conversation?.agentId ?? summary.agentId,
+        sessionId: getChatSessionId(summary),
+      },
+    }) ?? framePath
+  );
 };
 
 export const getTaskTriggerTags = (summary: P1ChatConversationSummary): string[] => {
@@ -369,20 +755,30 @@ export function TaskBoardPanel({
   summaries: summariesOverride,
   dependencySummaries: dependencySummariesOverride,
   issueKeyBySummaryId: providedIssueKeyBySummaryId,
+  visibleColumnIds,
+  loading: loadingOverride,
   searchQuery = '',
   showHeader = true,
   boardHref,
   listHref,
   onViewChange,
   onNewTask,
+  onTasksChanged,
 }: TaskBoardPanelProps) {
   const taskAgentName = agentName.trim() || 'Aglit AI';
   const storeSummaries = useSessionHistoryStore(state => state.summaries);
-  const loading = useSessionHistoryStore(state => state.loading);
+  const storeLoading = useSessionHistoryStore(state => state.loading);
+  const loading = loadingOverride ?? storeLoading;
   const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
+  const conversations = useSessionConversationStore(state => state.conversations);
   const clearPausedAction = useSessionStreamingStore(state => state.clearPausedAction);
   const { success: showSuccess, error: showError } = useToast();
   const [approvingId, setApprovingId] = React.useState<string | null>(null);
+  const [openColumnMenuId, setOpenColumnMenuId] = React.useState<TaskStatusBucket | null>(null);
+  const [columnActionState, setColumnActionState] = React.useState<{
+    columnId: TaskStatusBucket;
+    action: 'stop' | 'delete';
+  } | null>(null);
   const summaries = React.useMemo(() => {
     const source = summariesOverride ?? storeSummaries;
     const query = searchQuery.trim().toLowerCase();
@@ -420,20 +816,28 @@ export function TaskBoardPanel({
     () => buildColumns(summaries, issueKeyBySummaryId, dependencySummaries),
     [dependencySummaries, issueKeyBySummaryId, summaries]
   );
+  const visibleColumnIdSet = React.useMemo(
+    () => (visibleColumnIds ? new Set(visibleColumnIds) : null),
+    [visibleColumnIds]
+  );
+  const visibleColumns = React.useMemo(
+    () => columns.filter(column => !visibleColumnIdSet || visibleColumnIdSet.has(column.id)),
+    [columns, visibleColumnIdSet]
+  );
   const [activeMobileColumnId, setActiveMobileColumnId] =
     React.useState<TaskStatusBucket>('in-progress');
   React.useEffect(() => {
-    if (columns.some(column => column.id === activeMobileColumnId)) {
+    if (visibleColumns.some(column => column.id === activeMobileColumnId)) {
       return;
     }
-    setActiveMobileColumnId(columns[0]?.id ?? 'in-progress');
-  }, [activeMobileColumnId, columns]);
+    setActiveMobileColumnId(visibleColumns[0]?.id ?? 'in-progress');
+  }, [activeMobileColumnId, visibleColumns]);
 
   React.useEffect(() => {
     if (getRemoteRuntime().enabled && !isRemoteAccessAuthReady()) {
       return;
     }
-    void loadRecentConversations(40, undefined, 0, { force: true });
+    void loadRecentConversations(TASK_BOARD_RICH_CONVERSATION_LIMIT, undefined, 0, { force: true });
   }, [loadRecentConversations]);
 
   const handleApproveTask = React.useCallback(
@@ -454,7 +858,9 @@ export function TaskBoardPanel({
           throw new Error(result.error || 'Approval failed');
         }
         clearPausedAction(summary.id);
-        await loadRecentConversations(40, undefined, 0, { force: true });
+        await loadRecentConversations(TASK_BOARD_RICH_CONVERSATION_LIMIT, undefined, 0, {
+          force: true,
+        });
         showSuccess('Approved.');
       } catch (error) {
         console.error('[TaskBoardPanel] Failed to approve task card action', error);
@@ -464,6 +870,135 @@ export function TaskBoardPanel({
       }
     },
     [approvingId, clearPausedAction, loadRecentConversations, showError, showSuccess]
+  );
+
+  const refreshTasksBoard = React.useCallback(async () => {
+    await Promise.allSettled([
+      loadRecentConversations(TASK_BOARD_RICH_CONVERSATION_LIMIT, undefined, 0, { force: true }),
+      Promise.resolve(onTasksChanged?.()),
+    ]);
+  }, [loadRecentConversations, onTasksChanged]);
+
+  const stopColumnTasks = React.useCallback(
+    async (column: TaskBoardColumn) => {
+      const count = column.items.length;
+      if (count === 0 || columnActionState) {
+        return;
+      }
+      const confirmed = window.confirm(
+        `Stop ${count} ${count === 1 ? 'task' : 'tasks'} in ${column.title}?`
+      );
+      if (!confirmed) {
+        return;
+      }
+
+      setColumnActionState({ columnId: column.id, action: 'stop' });
+      setOpenColumnMenuId(null);
+      try {
+        const operations: Promise<unknown>[] = [];
+        const taskIds = new Set<string>();
+        const sessionIds = new Set<string>();
+        for (const summary of column.items) {
+          const taskId = getTaskActionId(summary);
+          if (taskId && !taskIds.has(taskId)) {
+            taskIds.add(taskId);
+            operations.push(
+              executeTool({
+                toolName: 'p1_task',
+                args: { action: 'cancel', taskId },
+                x_aglit_ai_tool_reason: 'UI: Stop task column tasks',
+              })
+            );
+          }
+
+          const sessionId = getChatSessionId(summary);
+          if (sessionId && !sessionIds.has(sessionId)) {
+            sessionIds.add(sessionId);
+            operations.push(
+              executeTool({
+                toolName: 'p1_system',
+                args: { action: 'stop_session', sessionId },
+                agentId: summary.agentId?.trim() || undefined,
+                x_aglit_ai_tool_reason: 'UI: Stop task column sessions',
+              })
+            );
+          }
+        }
+
+        const results = await Promise.allSettled(operations);
+        const failed = results.filter(
+          result =>
+            result.status === 'rejected' ||
+            (result.status === 'fulfilled' &&
+              (!result.value ||
+                typeof result.value !== 'object' ||
+                (result.value as { success?: boolean }).success === false))
+        );
+        await refreshTasksBoard();
+        if (failed.length > 0) {
+          showError(`Stopped some tasks, but ${failed.length} action failed.`);
+          return;
+        }
+        showSuccess(`Stopped ${count} ${count === 1 ? 'task' : 'tasks'}.`);
+      } catch (error) {
+        console.error('[TaskBoardPanel] Failed to stop column tasks', error);
+        showError('Unable to stop tasks. Please try again.');
+      } finally {
+        setColumnActionState(null);
+      }
+    },
+    [columnActionState, refreshTasksBoard, showError, showSuccess]
+  );
+
+  const deleteColumnTasks = React.useCallback(
+    async (column: TaskBoardColumn) => {
+      const taskIds = Array.from(
+        new Set(column.items.map(summary => getTaskActionId(summary)).filter(Boolean))
+      ) as string[];
+      if (taskIds.length === 0 || columnActionState) {
+        return;
+      }
+      const confirmed = window.confirm(
+        `Delete ${taskIds.length} ${taskIds.length === 1 ? 'task' : 'tasks'} from ${column.title}? This cannot be undone.`
+      );
+      if (!confirmed) {
+        return;
+      }
+
+      setColumnActionState({ columnId: column.id, action: 'delete' });
+      setOpenColumnMenuId(null);
+      try {
+        const results = await Promise.allSettled(
+          taskIds.map(taskId =>
+            executeTool({
+              toolName: 'p1_task',
+              args: { action: 'delete', taskId },
+              x_aglit_ai_tool_reason: 'UI: Delete task column tasks',
+            })
+          )
+        );
+        const failed = results.filter(
+          result =>
+            result.status === 'rejected' ||
+            (result.status === 'fulfilled' &&
+              (!result.value ||
+                typeof result.value !== 'object' ||
+                (result.value as { success?: boolean }).success === false))
+        );
+        await refreshTasksBoard();
+        if (failed.length > 0) {
+          showError(`Deleted some tasks, but ${failed.length} failed.`);
+          return;
+        }
+        showSuccess(`Deleted ${taskIds.length} ${taskIds.length === 1 ? 'task' : 'tasks'}.`);
+      } catch (error) {
+        console.error('[TaskBoardPanel] Failed to delete column tasks', error);
+        showError('Unable to delete tasks. Please try again.');
+      } finally {
+        setColumnActionState(null);
+      }
+    },
+    [columnActionState, refreshTasksBoard, showError, showSuccess]
   );
 
   return (
@@ -579,7 +1114,7 @@ export function TaskBoardPanel({
         </div>
       ) : null}
       <div className="mb-3 flex shrink-0 gap-2 overflow-x-auto pb-1 md:hidden">
-        {columns.map(column => {
+        {visibleColumns.map(column => {
           const selected = column.id === activeMobileColumnId;
           return (
             <button
@@ -605,25 +1140,82 @@ export function TaskBoardPanel({
           );
         })}
       </div>
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-5 overflow-y-auto overflow-x-hidden pb-2 md:grid-cols-5 md:overflow-auto">
-        {columns.map(column => (
+      <div
+        className="grid min-h-0 flex-1 grid-cols-1 gap-5 overflow-y-auto overflow-x-hidden pb-2 md:[grid-template-columns:repeat(var(--task-column-count),minmax(0,1fr))] md:overflow-auto"
+        style={{ '--task-column-count': Math.max(visibleColumns.length, 1) } as React.CSSProperties}
+      >
+        {visibleColumns.length === 0 ? (
+          <div className="flex h-32 items-center justify-center rounded-lg border border-dashed border-neutral-200 bg-white text-sm text-neutral-400">
+            No columns selected
+          </div>
+        ) : null}
+        {visibleColumns.map(column => (
           <section
             key={column.id}
             className={`min-h-[220px] min-w-0 flex-col rounded-lg border border-neutral-200 bg-white/82 shadow-[0_18px_70px_-50px_rgba(15,23,42,0.44)] md:flex ${
               column.id === activeMobileColumnId ? 'flex' : 'hidden'
             }`}
           >
-            <div className="flex h-14 shrink-0 items-center gap-2 border-b border-neutral-100 px-4 text-sm font-semibold text-neutral-900">
+            <div className="relative flex h-14 shrink-0 items-center gap-2 border-b border-neutral-100 px-4 text-sm font-semibold text-neutral-900">
               <span className="text-neutral-500">{column.icon}</span>
               <span className="min-w-0 truncate">{column.title}</span>
               <span className="ml-auto rounded-full bg-white px-2 py-0.5 text-xs text-neutral-500 ring-1 ring-neutral-200">
                 {column.items.length}
               </span>
+              <button
+                type="button"
+                onClick={event => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setOpenColumnMenuId(current => (current === column.id ? null : column.id));
+                }}
+                disabled={columnActionState != null}
+                className="inline-flex h-7 w-7 items-center justify-center rounded-md text-neutral-400 transition hover:bg-neutral-100 hover:text-neutral-700 disabled:cursor-wait disabled:opacity-50"
+                aria-label={`${column.title} settings`}
+                aria-expanded={openColumnMenuId === column.id}
+              >
+                {columnActionState?.columnId === column.id ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Settings2 className="h-3.5 w-3.5" />
+                )}
+              </button>
+              {openColumnMenuId === column.id ? (
+                <div className="absolute right-3 top-11 z-20 w-44 overflow-hidden rounded-lg border border-neutral-200 bg-white py-1 text-left shadow-xl">
+                  <button
+                    type="button"
+                    onClick={event => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      void stopColumnTasks(column);
+                    }}
+                    disabled={column.items.length === 0 || columnActionState != null}
+                    className="flex w-full items-center gap-2 px-3 py-2 text-xs font-semibold text-neutral-700 transition hover:bg-neutral-50 disabled:cursor-not-allowed disabled:text-neutral-300"
+                  >
+                    <Square className="h-3.5 w-3.5" />
+                    <span>Stop tasks</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={event => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      void deleteColumnTasks(column);
+                    }}
+                    disabled={column.items.length === 0 || columnActionState != null}
+                    className="flex w-full items-center gap-2 px-3 py-2 text-xs font-semibold text-red-600 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:text-neutral-300"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Delete tasks</span>
+                  </button>
+                </div>
+              ) : null}
             </div>
             <div className="min-h-0 flex-1 space-y-3 p-3 md:overflow-auto">
               {loading && summaries.length === 0 ? (
-                <div className="flex h-24 items-center justify-center rounded-md border border-dashed border-neutral-200 bg-white text-xs text-neutral-400">
-                  Loading
+                <div className="flex h-24 items-center justify-center gap-2 rounded-md border border-dashed border-neutral-200 bg-white text-xs text-neutral-400">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <span>Loading</span>
                 </div>
               ) : column.items.length === 0 ? (
                 <div className="flex h-24 items-center justify-center rounded-md border border-dashed border-neutral-200 bg-white text-xs text-neutral-400">
@@ -631,12 +1223,16 @@ export function TaskBoardPanel({
                 </div>
               ) : (
                 column.items.map(summary => {
-                  const { description, agentUpdate, latestKind } = getTaskCardPreviewParts(summary);
+                  const conversation =
+                    conversations[getChatSessionId(summary)] ?? conversations[summary.id];
+                  const previewParts = getTaskCardPreviewParts(summary, conversation);
+                  const { description, agentUpdate, latestKind, latestIsReasoning } = previewParts;
+                  const displayTitle = getTaskCardTitle(summary, previewParts);
                   const fallbackPreview = getSummaryPreview(summary);
                   const blockedReason = column.id === 'blocked' ? getBlockedReason(summary) : null;
                   const pendingApprovalId =
                     column.id === 'blocked' ? getPendingApprovalId(summary) : null;
-                  const previewFrameSrc = getPreviewFrameSrc(summary);
+                  const previewFrameSrc = getPreviewFrameSrc(summary, conversation);
                   const issueKey = issueKeyBySummaryId.get(summary.id) ?? `${issuePrefix}-?`;
                   const parentTaskId = formatTaskReference(
                     getTaskParentId(summary),
@@ -648,6 +1244,7 @@ export function TaskBoardPanel({
                   );
                   const isFocusedTask = isTaskSummaryFocused(summary, focusedTaskId);
                   const triggerTags = getTaskTriggerTags(summary);
+                  const requesterEmail = getRequesterEmail(summary);
                   return (
                     <button
                       key={summary.id}
@@ -670,7 +1267,7 @@ export function TaskBoardPanel({
                         </div>
                       ) : null}
                       <div className="truncate text-sm font-medium text-neutral-950">
-                        {summary.title || summary.id}
+                        {displayTitle}
                       </div>
                       {triggerTags.length > 0 ? (
                         <div className="mt-2 flex flex-wrap gap-1.5">
@@ -732,7 +1329,12 @@ export function TaskBoardPanel({
                             </div>
                             <div
                               className={`line-clamp-3 text-xs leading-5 text-neutral-600 ${
-                                latestKind === 'thought' || latestKind === 'reason' ? 'italic' : ''
+                                latestIsReasoning ||
+                                latestKind === 'thought' ||
+                                latestKind === 'reason' ||
+                                latestKind === 'reasoning'
+                                  ? 'italic'
+                                  : ''
                               }`}
                             >
                               {agentUpdate || fallbackPreview}
@@ -741,7 +1343,9 @@ export function TaskBoardPanel({
                         </div>
                       ) : null}
                       <div className="mt-3 flex items-center justify-between gap-2 text-[11px] font-medium text-neutral-400">
-                        <span className="truncate">{summary.agentName || summary.agentId}</span>
+                        <span className="truncate">
+                          {requesterEmail ? `Requested by ${requesterEmail}` : null}
+                        </span>
                         <span className="shrink-0">{summary.messageCount ?? 0} messages</span>
                       </div>
                     </button>

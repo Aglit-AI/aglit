@@ -1,4 +1,6 @@
 import { randomUUID } from 'crypto';
+import * as fs from 'fs';
+import * as path from 'path';
 import { inject, singleton } from 'tsyringe';
 
 import {
@@ -14,6 +16,8 @@ import {
   FirstPartyToolId,
 } from '@aglit-ai/types';
 import { FileStorageManager } from '../core/file-storage-manager';
+import { resolveSessionPath } from '../chat/session-path-resolver';
+import { readRecentSessionTimelineEntries } from '../chat/session-timeline-log';
 import { getManagedResourcesSnapshot, isManagedTaskId } from '../workspace/workspace-service';
 import { isTaskAccessibleForWorkspaceScope } from '../tool/first-party-providers/system/tools/workspace-scope';
 
@@ -38,6 +42,7 @@ const DEFAULT_TASK_EXECUTION_METADATA: TaskExecutionMetadata = {
 const DEFAULT_TASK_LIFECYCLE_METADATA: TaskLifecycleMetadata = {
   ephemeral: false,
 };
+const SESSION_CONFIG_FILENAME = 'session-config.json';
 const TASK_DATABASE = 'tasks';
 const TASK_KEY_PREFIX = 'task:';
 const TASK_COUNTER_KEY_PREFIX = 'counter:';
@@ -64,12 +69,19 @@ type ListTasksOptions = {
   defaultWorkspaceId?: string;
 };
 
+type ChatSessionTaskMetadataUpdate = {
+  title?: string | null;
+  latestUpdate?: string | null;
+  requestedByEmail?: string | null;
+};
+
 export type EnsureTaskForChatSessionParams = {
   sessionId: string;
   agentId: string;
   workspaceId?: string | null;
   agentName?: string | null;
   title?: string | null;
+  requestedByEmail?: string | null;
   parentTaskId?: string | null;
   blockedByTaskIds?: string[] | null;
 };
@@ -646,6 +658,185 @@ export class TaskService {
     return match ?? null;
   }
 
+  private readChatSessionConfigForTask(task: Task): Record<string, unknown> | null {
+    const sessionId = getTaskChatSessionId(task);
+    if (!sessionId) {
+      return null;
+    }
+    try {
+      const sessionPath = resolveSessionPath(this.storageManager, { sessionId });
+      const configPath = path.join(sessionPath, SESSION_CONFIG_FILENAME);
+      const parsed = JSON.parse(fs.readFileSync(configPath, 'utf-8')) as unknown;
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private readChatSessionPreviewForTask(task: Task): {
+    firstUserMessage?: string;
+    latestMessage?: string;
+  } {
+    const sessionId = getTaskChatSessionId(task);
+    if (!sessionId) {
+      return {};
+    }
+    try {
+      const sessionPath = resolveSessionPath(this.storageManager, { sessionId });
+      const entries = readRecentSessionTimelineEntries(sessionPath, {
+        limit: 80,
+        newestFirst: false,
+        predicate: entry => {
+          const record = entry as unknown as Record<string, unknown>;
+          if (record.hiddenFromConversation === true || record.hidden_from_conversation === true) {
+            return false;
+          }
+          return entry.role === 'user' || entry.role === 'assistant';
+        },
+      });
+      let firstUserMessage: string | undefined;
+      let latestMessage: string | undefined;
+      for (const entry of entries) {
+        const content = toTrimmedString((entry as unknown as Record<string, unknown>).content);
+        if (!content) {
+          continue;
+        }
+        if (!firstUserMessage && entry.role === 'user') {
+          firstUserMessage = content;
+        }
+        latestMessage = content;
+      }
+      return { firstUserMessage, latestMessage };
+    } catch {
+      return {};
+    }
+  }
+
+  private buildChatTaskTitleFromMessage(message: string | undefined): string | undefined {
+    const normalized = toTrimmedString(message)?.replace(/\s+/g, ' ');
+    if (!normalized) {
+      return undefined;
+    }
+    const words = normalized
+      .replace(/[.!?]+$/g, '')
+      .split(' ')
+      .filter(Boolean)
+      .slice(0, 8);
+    if (words.length === 0) {
+      return undefined;
+    }
+    const title = words.join(' ');
+    return title.length > 72 ? `${title.slice(0, 69).trim()}...` : title;
+  }
+
+  private async enrichChatSessionTaskFromSessionConfig(task: Task): Promise<Task> {
+    const sessionConfig = this.readChatSessionConfigForTask(task);
+    const remoteAuth = asRecord(sessionConfig?.remoteAuth);
+    const title = toTrimmedString(sessionConfig?.title);
+    const requestedByEmail = toTrimmedString(remoteAuth?.userEmail)?.toLowerCase();
+    const taskRecord = task as Record<string, unknown>;
+    const currentName = toTrimmedString(task.name);
+    const currentDescription = toTrimmedString(task.description);
+    const currentRequestedByEmail =
+      toTrimmedString(taskRecord.requestedByEmail)?.toLowerCase() ??
+      toTrimmedString(taskRecord.requestedBy)?.toLowerCase();
+    const isGenericChatTaskName =
+      !currentName ||
+      currentName.toLowerCase() === 'untitled task' ||
+      currentName.toLowerCase().startsWith('chat with ');
+    const isGenericChatTaskDescription =
+      !currentDescription || currentDescription.toLowerCase() === 'chat session task';
+    const timelinePreview =
+      isGenericChatTaskName || isGenericChatTaskDescription
+        ? this.readChatSessionPreviewForTask(task)
+        : {};
+    const inferredTitle = this.buildChatTaskTitleFromMessage(timelinePreview.firstUserMessage);
+    const nextName =
+      title && isGenericChatTaskName && !title.toLowerCase().startsWith('chat with ')
+        ? title
+        : inferredTitle && isGenericChatTaskName
+          ? inferredTitle
+          : task.name;
+    const nextDescription =
+      timelinePreview.latestMessage && isGenericChatTaskDescription
+        ? timelinePreview.latestMessage
+        : task.description;
+    const shouldSetRequester = requestedByEmail && requestedByEmail !== currentRequestedByEmail;
+
+    if (nextName === task.name && nextDescription === task.description && !shouldSetRequester) {
+      return task;
+    }
+
+    const nextTask = {
+      ...task,
+      name: nextName,
+      description: nextDescription,
+      ...(requestedByEmail ? { requestedByEmail } : {}),
+      updatedAt: new Date().toISOString(),
+    } as Task;
+    await this.storageManager.put(TASK_DATABASE, this.getTaskKey(task.id), nextTask);
+    return nextTask;
+  }
+
+  async syncChatSessionTaskMetadata(
+    sessionId: string,
+    updates: ChatSessionTaskMetadataUpdate
+  ): Promise<Task | null> {
+    const normalizedSessionId = toTrimmedString(sessionId);
+    if (!normalizedSessionId) {
+      return null;
+    }
+    const task = await this.resolveTaskBySessionId(normalizedSessionId);
+    if (!task) {
+      return null;
+    }
+
+    const title = toTrimmedString(updates.title);
+    const latestUpdate = toTrimmedString(updates.latestUpdate);
+    const requestedByEmail = toTrimmedString(updates.requestedByEmail)?.toLowerCase();
+    const currentName = toTrimmedString(task.name);
+    const currentDescription = toTrimmedString(task.description);
+    const taskRecord = task as Record<string, unknown>;
+    const currentRequestedByEmail =
+      toTrimmedString(taskRecord.requestedByEmail)?.toLowerCase() ??
+      toTrimmedString(taskRecord.requestedBy)?.toLowerCase();
+    const isGenericChatTaskName =
+      !currentName ||
+      currentName.toLowerCase() === 'untitled task' ||
+      currentName.toLowerCase().startsWith('chat with ');
+    const isGenericChatTaskDescription =
+      !currentDescription || currentDescription.toLowerCase() === 'chat session task';
+    const nextName = title && (isGenericChatTaskName || currentName !== title) ? title : task.name;
+    const nextDescription =
+      latestUpdate && (isGenericChatTaskDescription || currentDescription !== latestUpdate)
+        ? latestUpdate
+        : task.description;
+    const nextRequestedByEmail =
+      requestedByEmail && requestedByEmail !== currentRequestedByEmail
+        ? requestedByEmail
+        : currentRequestedByEmail;
+    if (
+      nextName === task.name &&
+      nextDescription === task.description &&
+      nextRequestedByEmail === currentRequestedByEmail
+    ) {
+      return task;
+    }
+
+    const nextTask: Task = {
+      ...task,
+      name: nextName,
+      description: nextDescription,
+      ...(nextRequestedByEmail ? { requestedByEmail: nextRequestedByEmail } : {}),
+      updatedAt: new Date().toISOString(),
+    } as Task;
+
+    await this.storageManager.put(TASK_DATABASE, this.getTaskKey(task.id), nextTask);
+    return nextTask;
+  }
+
   async resolveTaskByTicketId(ticketId: string, workspaceId?: string | null): Promise<Task | null> {
     const normalizedTicketId = toTrimmedString(ticketId);
     if (!normalizedTicketId) {
@@ -908,7 +1099,12 @@ export class TaskService {
         if (isTaskExpired(normalizedTask, now)) {
           return { task: null, expiredTaskId: normalizedTask.id };
         }
-        return { task: normalizedTask, expiredTaskId: null as string | null };
+        const enrichedTask =
+          getTaskChatSessionId(normalizedTask) &&
+          asRecord(normalizedTask)?.source === 'chat-session'
+            ? await this.enrichChatSessionTaskFromSessionConfig(normalizedTask)
+            : normalizedTask;
+        return { task: enrichedTask, expiredTaskId: null as string | null };
       })
     );
     const localTasksLoadedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -1119,6 +1315,7 @@ export class TaskService {
     }
 
     const workspaceId = toTrimmedString(params.workspaceId) ?? undefined;
+    const requestedByEmail = toTrimmedString(params.requestedByEmail)?.toLowerCase();
     const parentTaskId = toOptionalTaskId(params.parentTaskId);
     const blockedByTaskIds = toTaskIdList(params.blockedByTaskIds);
     const existing = await this.resolveTaskBySessionId(sessionId);
@@ -1130,6 +1327,9 @@ export class TaskService {
         !getTaskTicketId(existing) ||
         !getTaskTicketNumber(existing) ||
         (workspaceId && getTaskWorkspaceId(existing) !== workspaceId) ||
+        (requestedByEmail &&
+          toTrimmedString((existingRecord as Record<string, unknown>).requestedByEmail) !==
+            requestedByEmail) ||
         (parentTaskId && existingRecord.parentTaskId !== parentTaskId) ||
         (blockedByTaskIds !== undefined &&
           JSON.stringify(existingRecord.blockedByTaskIds ?? []) !==
@@ -1140,6 +1340,7 @@ export class TaskService {
             {
               ...existing,
               ...(workspaceId ? { workspaceId } : {}),
+              ...(requestedByEmail ? { requestedByEmail } : {}),
               ...(parentTaskId ? { parentTaskId } : {}),
               ...(blockedByTaskIds !== undefined ? { blockedByTaskIds } : {}),
               updatedAt: now,
@@ -1183,6 +1384,7 @@ export class TaskService {
       status: 'active',
       source: 'chat-session',
       ...(workspaceId ? { workspaceId } : {}),
+      ...(requestedByEmail ? { requestedByEmail } : {}),
       chatSessionId: sessionId,
       ...(parentTaskId ? { parentTaskId } : {}),
       ...(blockedByTaskIds !== undefined ? { blockedByTaskIds } : {}),

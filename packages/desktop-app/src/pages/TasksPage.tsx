@@ -12,7 +12,11 @@ import {
   deriveWorkspaceTaskIdPrefix,
   isDefaultWorkspace,
 } from '../components/aglit/aglitWorkspaceModel';
-import { TaskBoardPanel, buildTaskIssueKeyMap } from '../components/tasks/TaskBoardPanel';
+import {
+  TaskBoardPanel,
+  buildTaskIssueKeyMap,
+  getTaskTriggerTags,
+} from '../components/tasks/TaskBoardPanel';
 import { TaskListPanel } from '../components/tasks/TaskListPanel';
 import { type TaskStatusBucket, getTaskStatusBucket } from '../components/tasks/taskStatus';
 import { buildRemoteAccessViewPath } from '../config/api';
@@ -31,6 +35,177 @@ const getSummaryContext = (summary: P1ChatConversationSummary): Record<string, u
   summary.sessionContext && typeof summary.sessionContext === 'object'
     ? (summary.sessionContext as Record<string, unknown>)
     : null;
+
+const readTrimmedString = (value: unknown): string | undefined =>
+  typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
+
+const getSummaryTaskId = (summary: P1ChatConversationSummary): string | undefined => {
+  const context = getSummaryContext(summary);
+  const contextTask =
+    context?.task && typeof context.task === 'object'
+      ? (context.task as Record<string, unknown>)
+      : null;
+  const summaryRecord = summary as unknown as Record<string, unknown>;
+  return (
+    readTrimmedString(context?.taskId) ??
+    readTrimmedString(context?.task_id) ??
+    readTrimmedString(contextTask?.id) ??
+    readTrimmedString(contextTask?.taskId) ??
+    readTrimmedString(summaryRecord.taskId) ??
+    readTrimmedString(summaryRecord.task_id)
+  );
+};
+
+const getSummaryChatSessionId = (summary: P1ChatConversationSummary): string | undefined => {
+  const context = getSummaryContext(summary);
+  return (
+    readTrimmedString(context?.chatSessionId) ??
+    readTrimmedString(context?.sessionId) ??
+    readTrimmedString((summary as unknown as Record<string, unknown>).chatSessionId)
+  );
+};
+
+const isGenericTaskTitle = (title: string | undefined): boolean => {
+  const normalized = title?.trim().toLowerCase() ?? '';
+  return (
+    normalized.length === 0 ||
+    normalized === 'untitled task' ||
+    normalized === 'chat session task' ||
+    normalized.startsWith('chat with ') ||
+    normalized.startsWith('session ')
+  );
+};
+
+const buildTitleFromMessage = (message: string | undefined): string | undefined => {
+  const normalized = message?.replace(/\s+/g, ' ').trim();
+  if (!normalized) {
+    return undefined;
+  }
+  const withoutPunctuation = normalized.replace(/[.!?]+$/g, '').trim();
+  const words = withoutPunctuation.split(' ').filter(Boolean).slice(0, 8);
+  if (words.length === 0) {
+    return undefined;
+  }
+  const title = words.join(' ');
+  return title.length > 72 ? `${title.slice(0, 69).trim()}...` : title;
+};
+
+const isGenericChatTaskText = (value: string | undefined): boolean => {
+  const normalized = value?.trim().toLowerCase() ?? '';
+  return normalized === 'chat session task';
+};
+
+const getBetterTaskTitle = (
+  taskSummary: P1ChatConversationSummary,
+  sessionSummary: P1ChatConversationSummary,
+  sessionFirstMessage?: string,
+  sessionLatestMessage?: string
+): string => {
+  const taskTitle = taskSummary.title?.trim() || taskSummary.id;
+  const sessionTitle = sessionSummary.title?.trim();
+  if (
+    sessionTitle &&
+    !isGenericTaskTitle(sessionTitle) &&
+    (isGenericTaskTitle(taskTitle) || taskTitle !== sessionTitle)
+  ) {
+    return sessionTitle;
+  }
+  const inferredTitle =
+    buildTitleFromMessage(sessionFirstMessage) ?? buildTitleFromMessage(sessionLatestMessage);
+  if (inferredTitle && isGenericTaskTitle(taskTitle)) {
+    return inferredTitle;
+  }
+  return taskTitle;
+};
+
+const getLatestSummary = (
+  current: P1ChatConversationSummary | undefined,
+  candidate: P1ChatConversationSummary
+): P1ChatConversationSummary => {
+  if (!current) {
+    return candidate;
+  }
+  const currentMs = Date.parse(String(current.lastActivity ?? ''));
+  const candidateMs = Date.parse(String(candidate.lastActivity ?? ''));
+  return (Number.isFinite(candidateMs) ? candidateMs : 0) >=
+    (Number.isFinite(currentMs) ? currentMs : 0)
+    ? candidate
+    : current;
+};
+
+const buildSessionSummaryLookupByTaskId = (
+  summaries: P1ChatConversationSummary[]
+): Map<string, P1ChatConversationSummary> => {
+  const byTaskId = new Map<string, P1ChatConversationSummary>();
+  for (const summary of summaries) {
+    const taskId = getSummaryTaskId(summary);
+    if (!taskId) {
+      continue;
+    }
+    byTaskId.set(taskId, getLatestSummary(byTaskId.get(taskId), summary));
+  }
+  return byTaskId;
+};
+
+const mergeTaskDefinitionWithSessionSummary = (
+  taskSummary: P1ChatConversationSummary,
+  sessionSummary: P1ChatConversationSummary
+): P1ChatConversationSummary => {
+  const taskContext = getSummaryContext(taskSummary) ?? {};
+  const sessionContext = getSummaryContext(sessionSummary) ?? {};
+  const taskLatestMessage = readTrimmedString(taskContext.recentPreviewLatestMessage);
+  const sessionLatestMessage = readTrimmedString(sessionContext.recentPreviewLatestMessage);
+  const taskFirstMessage = readTrimmedString(taskContext.recentPreviewFirstMessage);
+  const sessionFirstMessage = readTrimmedString(sessionContext.recentPreviewFirstMessage);
+  const meaningfulTaskLatestMessage = isGenericChatTaskText(taskLatestMessage)
+    ? undefined
+    : taskLatestMessage;
+  const meaningfulTaskFirstMessage = isGenericChatTaskText(taskFirstMessage)
+    ? undefined
+    : taskFirstMessage;
+  const taskLatestKind = readTrimmedString(taskContext.recentPreviewLatestKind);
+  const sessionLatestKind = readTrimmedString(sessionContext.recentPreviewLatestKind);
+  const taskPreviewFramePath = readTrimmedString(taskContext.recentPreviewFramePath);
+  const sessionPreviewFramePath = readTrimmedString(sessionContext.recentPreviewFramePath);
+  const sessionId = sessionSummary.id?.trim();
+
+  return {
+    ...taskSummary,
+    agentId: sessionSummary.agentId || taskSummary.agentId,
+    agentName: sessionSummary.agentName || taskSummary.agentName,
+    title: getBetterTaskTitle(
+      taskSummary,
+      sessionSummary,
+      sessionFirstMessage,
+      sessionLatestMessage
+    ),
+    lastActivity: sessionSummary.lastActivity || taskSummary.lastActivity,
+    messageCount: sessionSummary.messageCount ?? taskSummary.messageCount,
+    toolExecutionCount: sessionSummary.toolExecutionCount ?? taskSummary.toolExecutionCount,
+    hasErrors: taskSummary.hasErrors || sessionSummary.hasErrors,
+    hasPendingApproval: taskSummary.hasPendingApproval || sessionSummary.hasPendingApproval,
+    preview:
+      sessionSummary.preview?.trim() ||
+      sessionLatestMessage ||
+      sessionFirstMessage ||
+      (isGenericChatTaskText(taskSummary.preview) ? undefined : taskSummary.preview),
+    status: sessionSummary.status || taskSummary.status,
+    sessionContext: {
+      ...sessionContext,
+      ...taskContext,
+      ...(sessionId ? { chatSessionId: sessionId } : {}),
+      recentPreviewFirstMessage: sessionFirstMessage || meaningfulTaskFirstMessage || '',
+      recentPreviewLatestMessage: sessionLatestMessage || meaningfulTaskLatestMessage || '',
+      recentPreviewLatestKind: sessionLatestKind || taskLatestKind || '',
+      ...(typeof sessionContext.recentPreviewLatestIsReasoning === 'boolean'
+        ? { recentPreviewLatestIsReasoning: sessionContext.recentPreviewLatestIsReasoning }
+        : {}),
+      ...(sessionPreviewFramePath || taskPreviewFramePath
+        ? { recentPreviewFramePath: sessionPreviewFramePath || taskPreviewFramePath }
+        : {}),
+    } as P1ChatConversationSummary['sessionContext'],
+  };
+};
 
 const getTaskAgentId = (task: UITask, fallbackAgentId: string): string => {
   const directAgentId = (task as Record<string, unknown>).agentId;
@@ -71,7 +246,14 @@ const taskToSummary = (
   }
 ): P1ChatConversationSummary => {
   const updatedAt = task.updatedAt || task.lastRunAt || task.createdAt || new Date().toISOString();
-  const previewText = task.description?.trim() || task.preview?.subtitle?.trim() || '';
+  const descriptionText = task.description?.trim() || '';
+  const previewSubtitle = task.preview?.subtitle?.trim() || '';
+  const previewText =
+    isGenericChatTaskText(descriptionText) && previewSubtitle
+      ? previewSubtitle
+      : isGenericChatTaskText(descriptionText)
+        ? ''
+        : descriptionText || previewSubtitle;
   const taskRecord = task as Record<string, unknown>;
   const ticketId =
     typeof taskRecord.ticketId === 'string' && taskRecord.ticketId.trim()
@@ -93,6 +275,12 @@ const taskToSummary = (
     typeof taskRecord.parentTaskId === 'string' && taskRecord.parentTaskId.trim()
       ? taskRecord.parentTaskId.trim()
       : undefined;
+  const requestedByEmail =
+    typeof taskRecord.requestedByEmail === 'string' && taskRecord.requestedByEmail.trim()
+      ? taskRecord.requestedByEmail.trim().toLowerCase()
+      : typeof taskRecord.requestedBy === 'string' && taskRecord.requestedBy.trim()
+        ? taskRecord.requestedBy.trim().toLowerCase()
+        : undefined;
   const blockedByTaskIds = Array.isArray(taskRecord.blockedByTaskIds)
     ? taskRecord.blockedByTaskIds
         .map(value => (typeof value === 'string' ? value.trim() : ''))
@@ -116,6 +304,7 @@ const taskToSummary = (
       ...(ticketNumber ? { ticketNumber } : {}),
       ...(workspaceId ? { workspaceId } : {}),
       ...(chatSessionId ? { chatSessionId } : {}),
+      ...(requestedByEmail ? { requestedByEmail } : {}),
       task,
       status: task.status,
       trigger: task.trigger,
@@ -220,16 +409,15 @@ const formatWeekRange = (weekStartMs: number): string => {
   return `${formatter.format(start)} - ${endFormatter.format(end)}`;
 };
 
-type TaskStatusFilter = 'all' | TaskStatusBucket;
-
-const TASK_STATUS_FILTER_OPTIONS: Array<{ id: TaskStatusFilter; label: string }> = [
-  { id: 'all', label: 'All statuses' },
-  { id: 'in-progress', label: 'In progress' },
+const TASK_STATUS_COLUMN_OPTIONS: Array<{ id: TaskStatusBucket; label: string }> = [
+  { id: 'not-started', label: 'Not Started' },
+  { id: 'in-progress', label: 'In Progress' },
   { id: 'blocked', label: 'Blocked' },
-  { id: 'not-started', label: 'Not started' },
-  { id: 'done', label: 'Completed' },
+  { id: 'done', label: 'Done' },
   { id: 'recurring', label: 'Recurring' },
 ];
+
+const DEFAULT_VISIBLE_TASK_COLUMNS = TASK_STATUS_COLUMN_OPTIONS.map(option => option.id);
 
 export const TasksPage = React.memo(function TasksPage() {
   const tasksView = useTasksSurfaceStore(state => state.view);
@@ -274,7 +462,11 @@ export const TasksPage = React.memo(function TasksPage() {
   const currentWeekStartMs = React.useMemo(() => startOfWeek(new Date()).getTime(), []);
   const [selectedWeekStartMs, setSelectedWeekStartMs] = React.useState(currentWeekStartMs);
   const [userSelectedWeek, setUserSelectedWeek] = React.useState(false);
-  const [taskStatusFilter, setTaskStatusFilter] = React.useState<TaskStatusFilter>('all');
+  const [visibleTaskColumns, setVisibleTaskColumns] = React.useState<Set<TaskStatusBucket>>(
+    () => new Set(DEFAULT_VISIBLE_TASK_COLUMNS)
+  );
+  const [selectedTaskTags, setSelectedTaskTags] = React.useState<Set<string>>(() => new Set());
+  const [taskFiltersOpen, setTaskFiltersOpen] = React.useState(false);
   const tasksAgentName = primaryAgentName?.trim() || 'Aglit AI';
 
   React.useEffect(() => {
@@ -389,16 +581,34 @@ export const TasksPage = React.memo(function TasksPage() {
     );
   }, [primaryAgentName, shouldLoadTasks, taskAgentId, tasksQuery.data]);
   const combinedTaskSummaries = React.useMemo(() => {
+    const workspaceSessionSummaries = taskSummaries.filter(summary =>
+      summaryMatchesWorkspace(summary, selectedWorkspace)
+    );
+    const sessionSummaryByTaskId = buildSessionSummaryLookupByTaskId(workspaceSessionSummaries);
+    const sessionSummaryById = new Map(
+      workspaceSessionSummaries.map(summary => [summary.id, summary])
+    );
     const taskIdsWithDefinitions = new Set(taskDefinitionSummaries.map(summary => summary.id));
-    const sessionSummaries = taskSummaries.filter(summary => {
-      if (!summaryMatchesWorkspace(summary, selectedWorkspace)) {
+    const consumedSessionIds = new Set<string>();
+    const mergedTaskDefinitionSummaries = taskDefinitionSummaries.map(taskSummary => {
+      const chatSessionId = getSummaryChatSessionId(taskSummary);
+      const matchingSession =
+        sessionSummaryByTaskId.get(taskSummary.id) ??
+        (chatSessionId ? sessionSummaryById.get(chatSessionId) : undefined);
+      if (!matchingSession) {
+        return taskSummary;
+      }
+      consumedSessionIds.add(matchingSession.id);
+      return mergeTaskDefinitionWithSessionSummary(taskSummary, matchingSession);
+    });
+    const sessionSummaries = workspaceSessionSummaries.filter(summary => {
+      if (consumedSessionIds.has(summary.id)) {
         return false;
       }
-      const context = getSummaryContext(summary);
-      const taskId = typeof context?.taskId === 'string' ? context.taskId.trim() : '';
+      const taskId = getSummaryTaskId(summary);
       return !taskId || !taskIdsWithDefinitions.has(taskId);
     });
-    return [...taskDefinitionSummaries, ...sessionSummaries];
+    return [...mergedTaskDefinitionSummaries, ...sessionSummaries];
   }, [selectedWorkspace, taskDefinitionSummaries, taskSummaries]);
   const tasksLoading =
     tasksQuery.isLoading || (sessionTasksLoading && combinedTaskSummaries.length === 0);
@@ -409,7 +619,7 @@ export const TasksPage = React.memo(function TasksPage() {
       if (context?.task && (summary.messageCount ?? 0) === 0) {
         return;
       }
-      const sessionId = summary.id?.trim();
+      const sessionId = getSummaryChatSessionId(summary) ?? summary.id?.trim();
       if (!sessionId) {
         return;
       }
@@ -448,6 +658,9 @@ export const TasksPage = React.memo(function TasksPage() {
   const handleNewTask = React.useCallback(() => {
     handleOpenNewChatPage();
   }, [handleOpenNewChatPage]);
+  const handleTasksChanged = React.useCallback(async () => {
+    await tasksQuery.refetch();
+  }, [tasksQuery]);
   const tasksBoardHref = React.useMemo(() => {
     const deviceId = taskDeviceId?.trim();
     const workspaceId = selectedWorkspaceTaskScopeId?.trim();
@@ -509,20 +722,46 @@ export const TasksPage = React.memo(function TasksPage() {
     () => buildTaskIssueKeyMap(combinedTaskSummaries, taskIssuePrefix),
     [combinedTaskSummaries, taskIssuePrefix]
   );
-  const statusFilteredTaskSummaries = React.useMemo(() => {
-    if (taskStatusFilter === 'all') {
-      return selectedWeekTaskSummaries;
+  const visibleTaskColumnIds = React.useMemo(
+    () =>
+      TASK_STATUS_COLUMN_OPTIONS.map(option => option.id).filter(id => visibleTaskColumns.has(id)),
+    [visibleTaskColumns]
+  );
+  const activeTaskFilterCount =
+    TASK_STATUS_COLUMN_OPTIONS.length - visibleTaskColumnIds.length + selectedTaskTags.size;
+  const availableTaskTags = React.useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const summary of selectedWeekTaskSummaries) {
+      for (const tag of getTaskTriggerTags(summary)) {
+        counts.set(tag, (counts.get(tag) ?? 0) + 1);
+      }
     }
-    return selectedWeekTaskSummaries.filter(
-      summary =>
-        getTaskStatusBucket(summary, {
-          summaries: combinedTaskSummaries,
-          issueKeyBySummaryId,
-        }) === taskStatusFilter
-    );
-  }, [combinedTaskSummaries, issueKeyBySummaryId, selectedWeekTaskSummaries, taskStatusFilter]);
+    return Array.from(counts.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+  }, [selectedWeekTaskSummaries]);
+  const statusFilteredTaskSummaries = React.useMemo(() => {
+    const selectedTags = selectedTaskTags;
+    return selectedWeekTaskSummaries.filter(summary => {
+      const statusBucket = getTaskStatusBucket(summary, {
+        summaries: combinedTaskSummaries,
+        issueKeyBySummaryId,
+      });
+      if (!visibleTaskColumns.has(statusBucket)) {
+        return false;
+      }
+      if (selectedTags.size === 0) {
+        return true;
+      }
+      return getTaskTriggerTags(summary).some(tag => selectedTags.has(tag));
+    });
+  }, [
+    combinedTaskSummaries,
+    issueKeyBySummaryId,
+    selectedTaskTags,
+    selectedWeekTaskSummaries,
+    visibleTaskColumns,
+  ]);
   const statusFilterCounts = React.useMemo(() => {
-    const counts = new Map<TaskStatusFilter, number>([['all', selectedWeekTaskSummaries.length]]);
+    const counts = new Map<TaskStatusBucket, number>();
     for (const summary of selectedWeekTaskSummaries) {
       const bucket = getTaskStatusBucket(summary, {
         summaries: combinedTaskSummaries,
@@ -532,6 +771,28 @@ export const TasksPage = React.memo(function TasksPage() {
     }
     return counts;
   }, [combinedTaskSummaries, issueKeyBySummaryId, selectedWeekTaskSummaries]);
+  const toggleTaskColumn = React.useCallback((columnId: TaskStatusBucket) => {
+    setVisibleTaskColumns(current => {
+      const next = new Set(current);
+      if (next.has(columnId)) {
+        next.delete(columnId);
+      } else {
+        next.add(columnId);
+      }
+      return next;
+    });
+  }, []);
+  const toggleTaskTag = React.useCallback((tag: string) => {
+    setSelectedTaskTags(current => {
+      const next = new Set(current);
+      if (next.has(tag)) {
+        next.delete(tag);
+      } else {
+        next.add(tag);
+      }
+      return next;
+    });
+  }, []);
   const previousTaskWeekStart = React.useMemo(() => {
     const previous = availableWeekStarts.filter(weekStart => weekStart < selectedWeekStartMs);
     return previous[previous.length - 1] ?? null;
@@ -614,8 +875,6 @@ export const TasksPage = React.memo(function TasksPage() {
           onBrandClick={handleOpenNewChatPage}
           onNewChat={handleOpenNewChatPage}
           newChatHref={newChatHref}
-          onNewTask={handleNewTask}
-          newTaskHref={newChatHref}
         />
         <main className="relative flex min-h-0 flex-1 flex-col pt-4">
           <div className="flex shrink-0 flex-wrap items-end justify-between gap-4 pb-5">
@@ -655,34 +914,131 @@ export const TasksPage = React.memo(function TasksPage() {
               <span className="px-2 text-sm font-medium text-slate-500">
                 {formatWeekRange(selectedWeekStartMs)}
               </span>
-              <label className="inline-flex h-10 min-w-[210px] items-center gap-2 rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-900 shadow-sm focus-within:ring-2 focus-within:ring-neutral-900/10">
+              <label className="inline-flex h-10 min-w-[220px] items-center gap-2 rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-900 shadow-sm focus-within:ring-2 focus-within:ring-neutral-900/10">
                 <Search className="h-4 w-4 text-neutral-500" aria-hidden="true" />
                 <input
                   value={taskSearch}
                   onChange={event => setTaskSearch(event.target.value)}
-                  placeholder="Search"
+                  placeholder="Search tasks"
                   className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-neutral-400"
                   aria-label="Search tasks"
                 />
               </label>
-              <label className="inline-flex h-10 min-w-[152px] items-center gap-2 rounded-lg border border-neutral-200 bg-white px-3 text-sm font-semibold text-neutral-900 shadow-sm focus-within:ring-2 focus-within:ring-neutral-900/10">
-                <Filter className="h-4 w-4" />
-                <select
-                  value={taskStatusFilter}
-                  onChange={event => setTaskStatusFilter(event.target.value as TaskStatusFilter)}
-                  className="min-w-0 flex-1 appearance-none bg-transparent text-sm outline-none"
-                  aria-label="Filter tasks by status"
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setTaskFiltersOpen(open => !open)}
+                  className={`inline-flex h-10 items-center gap-2 rounded-lg border px-3 text-sm font-semibold shadow-sm transition ${
+                    taskFiltersOpen || activeTaskFilterCount > 0
+                      ? 'border-neutral-950 bg-neutral-950 text-white'
+                      : 'border-neutral-200 bg-white text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50'
+                  }`}
+                  aria-expanded={taskFiltersOpen}
+                  aria-label="Filter tasks"
                 >
-                  {TASK_STATUS_FILTER_OPTIONS.map(option => {
-                    const count = statusFilterCounts.get(option.id) ?? 0;
-                    return (
-                      <option key={option.id} value={option.id}>
-                        {option.label} ({count})
-                      </option>
-                    );
-                  })}
-                </select>
-              </label>
+                  <Filter className="h-4 w-4" />
+                  <span>Filter</span>
+                  {activeTaskFilterCount > 0 ? (
+                    <span
+                      className={`rounded-full px-1.5 py-0.5 text-[10px] ${
+                        taskFiltersOpen
+                          ? 'bg-white/16 text-white'
+                          : 'bg-neutral-100 text-neutral-500'
+                      }`}
+                    >
+                      {activeTaskFilterCount}
+                    </span>
+                  ) : null}
+                </button>
+                {taskFiltersOpen ? (
+                  <div className="absolute right-0 z-30 mt-2 w-[min(92vw,430px)] rounded-lg border border-neutral-200 bg-white p-3 text-neutral-950 shadow-xl">
+                    <div className="mb-3">
+                      <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-neutral-400">
+                        Columns
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {TASK_STATUS_COLUMN_OPTIONS.map(option => {
+                          const selected = visibleTaskColumns.has(option.id);
+                          const count = statusFilterCounts.get(option.id) ?? 0;
+                          return (
+                            <button
+                              key={option.id}
+                              type="button"
+                              onClick={() => toggleTaskColumn(option.id)}
+                              className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition ${
+                                selected
+                                  ? 'border-neutral-950 bg-neutral-950 text-white'
+                                  : 'border-neutral-200 bg-white text-neutral-600 hover:border-neutral-300'
+                              }`}
+                              aria-pressed={selected}
+                            >
+                              <span>{option.label}</span>
+                              <span
+                                className={`rounded-full px-1.5 py-0.5 text-[10px] ${
+                                  selected
+                                    ? 'bg-white/16 text-white'
+                                    : 'bg-neutral-100 text-neutral-500'
+                                }`}
+                              >
+                                {count}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="mb-2 flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold uppercase tracking-wide text-neutral-400">
+                          Tags
+                        </span>
+                        {selectedTaskTags.size > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedTaskTags(new Set())}
+                            className="text-xs font-semibold text-neutral-500 transition hover:text-neutral-900"
+                          >
+                            Clear
+                          </button>
+                        ) : null}
+                      </div>
+                      {availableTaskTags.length === 0 ? (
+                        <span className="text-xs font-medium text-neutral-400">No tags</span>
+                      ) : (
+                        <div className="flex flex-wrap gap-2">
+                          {availableTaskTags.map(([tag, count]) => {
+                            const selected = selectedTaskTags.has(tag);
+                            return (
+                              <button
+                                key={tag}
+                                type="button"
+                                onClick={() => toggleTaskTag(tag)}
+                                className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition ${
+                                  selected
+                                    ? 'border-cyan-700 bg-cyan-700 text-white'
+                                    : 'border-neutral-200 bg-white text-neutral-600 hover:border-neutral-300'
+                                }`}
+                                aria-pressed={selected}
+                              >
+                                <span>{tag}</span>
+                                <span
+                                  className={`rounded-full px-1.5 py-0.5 text-[10px] ${
+                                    selected
+                                      ? 'bg-white/16 text-white'
+                                      : 'bg-neutral-100 text-neutral-500'
+                                  }`}
+                                >
+                                  {count}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
               <a
                 href={tasksBoardHref}
                 onClick={event => {
@@ -741,8 +1097,11 @@ export const TasksPage = React.memo(function TasksPage() {
                 onTaskClick={handleTaskClick}
                 summaries={statusFilteredTaskSummaries}
                 dependencySummaries={combinedTaskSummaries}
+                visibleColumnIds={visibleTaskColumnIds}
+                loading={tasksLoading}
                 searchQuery=""
                 showHeader={false}
+                onTasksChanged={handleTasksChanged}
               />
             ) : (
               <TaskListPanel

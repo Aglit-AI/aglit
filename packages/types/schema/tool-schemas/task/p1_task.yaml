@@ -1,6 +1,6 @@
 p1_task:
   displayName: Task
-  description: Unified automation task management.
+  description: Unified automation task management. For multi-step work, create explicit subtasks with parentTaskId and blockedByTaskIds before delegating or running independent work so progress and dependencies are visible on the Tasks page.
   x_aglit_ai_autoexecute:
     - get
     - list
@@ -8,9 +8,9 @@ p1_task:
     $defs:
       TaskTrigger:
         oneOf:
-          - $ref: "#/$defs/TimeBasedTrigger"
-          - $ref: "#/$defs/WebhookTrigger"
-          - $ref: "#/$defs/EmailTrigger"
+          - $ref: '#/$defs/TimeBasedTrigger'
+          - $ref: '#/$defs/WebhookTrigger'
+          - $ref: '#/$defs/EmailTrigger'
       TimeBasedTrigger:
         type: object
         additionalProperties: false
@@ -153,11 +153,11 @@ p1_task:
           - tool
         properties:
           tool:
-            $ref: "#/$defs/ToolActionNode"
+            $ref: '#/$defs/ToolActionNode'
             description: |
               Single task entry point. Use one of: (1) create chat (`p1_chat` send_message), (2) lambda inline (`p1_system` execute_app_js with lambda metadata), (3) lambda entry path (`p1_system` execute_app_js with lambda metadata).
       TaskActionNode:
-        $ref: "#/$defs/ToolActionNode"
+        $ref: '#/$defs/ToolActionNode'
       TaskActionNodeBase:
         type: object
         additionalProperties: false
@@ -179,7 +179,7 @@ p1_task:
             description: Description.
       ToolActionNode:
         allOf:
-          - $ref: "#/$defs/TaskActionNodeBase"
+          - $ref: '#/$defs/TaskActionNodeBase'
           - type: object
             required:
               - type
@@ -311,19 +311,19 @@ p1_task:
             description: Status.
           parentTaskId:
             type: string
-            description: Parent task/session ticket id or task id for hierarchy display.
+            description: Parent task/session ticket id or task id. Use this whenever creating a subtask for a larger user request so the Tasks page can group delegated work.
           blockedByTaskIds:
             type: array
             items:
               type: string
-            description: Task or ticket ids that must complete before this task should run.
+            description: Task or ticket ids that must complete before this task should run. Use this to model dependencies between subtasks.
           trigger:
             type: array
             items:
-              $ref: "#/p1_task/inputSchema/$defs/TaskTrigger"
+              $ref: '#/p1_task/inputSchema/$defs/TaskTrigger'
             description: Trigger.
           sequence:
-            $ref: "#/p1_task/inputSchema/$defs/TaskSequenceGraph"
+            $ref: '#/p1_task/inputSchema/$defs/TaskSequenceGraph'
             description: Sequence.
           nextRunAt:
             type: string

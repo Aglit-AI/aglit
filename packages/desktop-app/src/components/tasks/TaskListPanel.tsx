@@ -1,4 +1,5 @@
 import type { P1ChatConversationSummary } from '@aglit-ai/types';
+import { Loader2 } from 'lucide-react';
 
 import {
   type RecentConversationContext,
@@ -50,6 +51,33 @@ const getTaskPreview = (summary: P1ChatConversationSummary): string => {
   );
 };
 
+const getRequesterEmail = (summary: P1ChatConversationSummary): string | null => {
+  const context =
+    summary.sessionContext && typeof summary.sessionContext === 'object'
+      ? (summary.sessionContext as Record<string, unknown>)
+      : null;
+  const task =
+    context?.task && typeof context.task === 'object'
+      ? (context.task as Record<string, unknown>)
+      : null;
+  const remoteAuth =
+    context?.remoteAuth && typeof context.remoteAuth === 'object'
+      ? (context.remoteAuth as Record<string, unknown>)
+      : null;
+  for (const value of [
+    context?.requestedByEmail,
+    context?.requestedBy,
+    task?.requestedByEmail,
+    task?.requestedBy,
+    remoteAuth?.userEmail,
+  ]) {
+    if (typeof value === 'string' && value.trim()) {
+      return value.trim().toLowerCase();
+    }
+  }
+  return null;
+};
+
 export function TaskListPanel({
   onTaskClick,
   focusedTaskId,
@@ -82,8 +110,9 @@ export function TaskListPanel({
         <div>Activity</div>
       </div>
       {loading && summaries.length === 0 ? (
-        <div className="flex h-32 items-center justify-center text-sm text-neutral-400">
-          Loading tasks
+        <div className="flex h-32 items-center justify-center gap-2 text-sm text-neutral-400">
+          <Loader2 className="h-4 w-4 animate-spin" />
+          <span>Loading tasks</span>
         </div>
       ) : summaries.length === 0 ? (
         <div className="flex h-32 items-center justify-center text-sm text-neutral-400">
@@ -94,6 +123,7 @@ export function TaskListPanel({
           {summaries.map(summary => {
             const focused = isTaskSummaryFocused(summary, focusedTaskId);
             const preview = getTaskPreview(summary);
+            const requesterEmail = getRequesterEmail(summary);
             const triggerTags = getTaskTriggerTags(summary);
             const issueKey = issueKeyBySummaryId.get(summary.id) ?? summary.id;
             const parentTaskId = getTaskParentId(summary);
@@ -156,7 +186,7 @@ export function TaskListPanel({
                   {preview || 'No update yet'}
                 </div>
                 <div className="truncate text-sm font-medium text-neutral-600">
-                  {summary.agentName || summary.agentId || 'Aglit'}
+                  {requesterEmail ? `Requested by ${requesterEmail}` : null}
                 </div>
                 <div className="hidden truncate text-sm font-medium text-neutral-500 md:block">
                   {formatTaskListDate(summary.lastActivity) || 'No activity'}

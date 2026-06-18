@@ -90,6 +90,7 @@ export interface AglitWorkspaceStartScript {
 export interface AglitWorkspaceStreamBase {
   id: string;
   displayName: string;
+  alias?: string;
   type: AglitWorkspaceDefaultStreamType;
   mode?: AglitWorkspaceDefaultStreamMode;
   layout?: AglitWorkspaceStreamLayout;
@@ -98,6 +99,7 @@ export interface AglitWorkspaceStreamBase {
   website?: string;
   url?: string;
   startScriptId?: string;
+  runPolicy?: 'once-per-session' | 'ensure-running' | 'manual';
   ptyId?: string;
   processId?: string;
   sourceProcessId?: string;

@@ -290,11 +290,7 @@ const readStringList = (value: unknown): string[] | undefined => {
     return undefined;
   }
   const normalized = Array.from(
-    new Set(
-      value
-        .map(item => (typeof item === 'string' ? item.trim() : ''))
-        .filter(Boolean)
-    )
+    new Set(value.map(item => (typeof item === 'string' ? item.trim() : '')).filter(Boolean))
   );
   return normalized.length > 0 ? normalized : [];
 };
@@ -358,7 +354,7 @@ export class TaskTool extends BaseTool {
   }
 
   get description(): string {
-    return 'Unified automation task management. Use this directly when the user asks to create, list, update, delete, clone, run, schedule, or manage reusable tasks/automations inside Aglit. Actions: create, create_ephemeral_browser_link_task, create_ephemeral_native_link_task, create_ephemeral_play_music_task, create_ephemeral_play_video_task, update, delete, clone, list, get, run, and webhook/socket config.';
+    return 'Unified automation task management. Use this directly when the user asks to create, list, update, delete, clone, run, schedule, or manage reusable tasks/automations inside Aglit. For multi-step work, create explicit subtasks with parentTaskId and blockedByTaskIds before delegating or running independent work so the Tasks page can track progress and dependencies. Actions: create, create_ephemeral_browser_link_task, create_ephemeral_native_link_task, create_ephemeral_play_music_task, create_ephemeral_play_video_task, update, delete, clone, list, get, run, cancel, and webhook/socket config.';
   }
 
   get shortDescription(): string {
