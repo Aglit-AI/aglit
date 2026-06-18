@@ -3032,6 +3032,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [localOptimisticTextMessages, setLocalOptimisticTextMessages] = useState<
     Array<{ sessionId: string; message: SessionMessage }>
   >([]);
+  const normalizeLocalUserMessageContent = useCallback((content: unknown): string => {
+    if (typeof content !== 'string') {
+      return '';
+    }
+    return stripPastedTags(stripSystemPromptPrefix(content)).replace(/\s+/g, ' ').trim();
+  }, []);
   const addLocalOptimisticTextMessage = useCallback((sessionId: string, text: string) => {
     const trimmed = text.trim();
     if (!sessionId || !trimmed) {
@@ -4558,15 +4564,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     const messagesToAppend = matchingOptimisticMessages
       .map(entry => entry.message)
       .filter(message => {
-        const normalizedContent = stripSystemPromptPrefix(message.content).trim();
+        const normalizedContent = normalizeLocalUserMessageContent(message.content);
         return !existingMessages.some(existing => {
           if (existing.clientMessageId && existing.clientMessageId === message.clientMessageId) {
             return true;
           }
-          const existingContent =
-            typeof existing.content === 'string'
-              ? stripSystemPromptPrefix(existing.content).trim()
-              : '';
+          const existingContent = normalizeLocalUserMessageContent(existing.content);
           return (
             existing.role === message.role &&
             existingContent.length > 0 &&
@@ -4588,9 +4591,69 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     currentSession,
     initialSession,
     localOptimisticTextMessages,
+    normalizeLocalUserMessageContent,
     normalizeChatSessionId,
     resolvedAgentName,
     sessionId,
+  ]);
+  useEffect(() => {
+    if (localOptimisticTextMessages.length === 0) {
+      return;
+    }
+    const confirmedUserMessagesBySession = new Map<string, Set<string>>();
+    for (const sessionCandidate of [conversationFromStore, currentSession, initialSession]) {
+      if (!sessionCandidate?.id) {
+        continue;
+      }
+      const confirmedMessages =
+        confirmedUserMessagesBySession.get(sessionCandidate.id) ?? new Set<string>();
+      for (const message of sessionCandidate.messages ?? []) {
+        if (message.role !== 'user' || message.hidden === true) {
+          continue;
+        }
+        const normalizedContent = normalizeLocalUserMessageContent(message.content);
+        if (normalizedContent) {
+          confirmedMessages.add(normalizedContent);
+        }
+      }
+      confirmedUserMessagesBySession.set(sessionCandidate.id, confirmedMessages);
+    }
+    if (confirmedUserMessagesBySession.size === 0) {
+      return;
+    }
+    setLocalOptimisticTextMessages(previous => {
+      const retained = previous.filter(entry => {
+        const confirmedMessages = confirmedUserMessagesBySession.get(entry.sessionId);
+        if (!confirmedMessages) {
+          return true;
+        }
+        return !confirmedMessages.has(normalizeLocalUserMessageContent(entry.message.content));
+      });
+      if (retained.length === previous.length) {
+        return previous;
+      }
+      const retainedIds = new Set(
+        retained.map(entry => entry.message.clientMessageId).filter(Boolean)
+      );
+      for (const entry of previous) {
+        const clientMessageId = entry.message.clientMessageId;
+        if (!clientMessageId || retainedIds.has(clientMessageId)) {
+          continue;
+        }
+        const timer = localOptimisticTextMessageTimersRef.current[clientMessageId];
+        if (timer) {
+          clearTimeout(timer);
+          delete localOptimisticTextMessageTimersRef.current[clientMessageId];
+        }
+      }
+      return retained;
+    });
+  }, [
+    conversationFromStore,
+    currentSession,
+    initialSession,
+    localOptimisticTextMessages.length,
+    normalizeLocalUserMessageContent,
   ]);
   useEffect(() => {
     if (
@@ -6369,6 +6432,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                       key={`${previewSessionId}:${stream.streamId}`}
                       sessionId={previewSessionId}
                       streamId={stream.streamId}
+                      displayName={
+                        stream.displayName ?? stream.windowName ?? stream.appName ?? null
+                      }
                       workspaceId={workspaceId}
                       emphasized={useUniversalWindowedSizing}
                       selected={stream.streamId === livePublicPaneStream?.streamId}

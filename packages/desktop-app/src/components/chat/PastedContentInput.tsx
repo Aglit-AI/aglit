@@ -413,8 +413,7 @@ export const PastedContentInput = memo(function PastedContentInput({
             pointer-events: none;
           }
           .pasted-content-input:empty {
-            display: flex;
-            align-items: center;
+            display: block;
           }
           .pasted-content-input:focus {
             outline: none;

@@ -39,6 +39,9 @@ const getSummaryContext = (summary: P1ChatConversationSummary): Record<string, u
 const readTrimmedString = (value: unknown): string | undefined =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
 
+const readContextValue = (context: Record<string, unknown>, key: string): unknown | undefined =>
+  Object.prototype.hasOwnProperty.call(context, key) ? context[key] : undefined;
+
 const getSummaryTaskId = (summary: P1ChatConversationSummary): string | undefined => {
   const context = getSummaryContext(summary);
   const contextTask =
@@ -168,6 +171,8 @@ const mergeTaskDefinitionWithSessionSummary = (
   const taskPreviewFramePath = readTrimmedString(taskContext.recentPreviewFramePath);
   const sessionPreviewFramePath = readTrimmedString(sessionContext.recentPreviewFramePath);
   const sessionId = sessionSummary.id?.trim();
+  const taskOwnedContextValue = (key: string) =>
+    readContextValue(taskContext, key) ?? readContextValue(sessionContext, key);
 
   return {
     ...taskSummary,
@@ -191,8 +196,17 @@ const mergeTaskDefinitionWithSessionSummary = (
       (isGenericChatTaskText(taskSummary.preview) ? undefined : taskSummary.preview),
     status: sessionSummary.status || taskSummary.status,
     sessionContext: {
-      ...sessionContext,
       ...taskContext,
+      ...sessionContext,
+      taskId: taskOwnedContextValue('taskId'),
+      task: taskOwnedContextValue('task'),
+      status: taskOwnedContextValue('status'),
+      trigger: taskOwnedContextValue('trigger'),
+      isRecurring: taskOwnedContextValue('isRecurring'),
+      createdAt: taskOwnedContextValue('createdAt'),
+      updatedAt: taskOwnedContextValue('updatedAt'),
+      parentTaskId: taskOwnedContextValue('parentTaskId'),
+      blockedByTaskIds: taskOwnedContextValue('blockedByTaskIds'),
       ...(sessionId ? { chatSessionId: sessionId } : {}),
       recentPreviewFirstMessage: sessionFirstMessage || meaningfulTaskFirstMessage || '',
       recentPreviewLatestMessage: sessionLatestMessage || meaningfulTaskLatestMessage || '',
@@ -418,6 +432,7 @@ const TASK_STATUS_COLUMN_OPTIONS: Array<{ id: TaskStatusBucket; label: string }>
 ];
 
 const DEFAULT_VISIBLE_TASK_COLUMNS = TASK_STATUS_COLUMN_OPTIONS.map(option => option.id);
+const TASK_SESSION_HISTORY_LIMIT = 100;
 
 export const TasksPage = React.memo(function TasksPage() {
   const tasksView = useTasksSurfaceStore(state => state.view);
@@ -444,6 +459,7 @@ export const TasksPage = React.memo(function TasksPage() {
   const replaceRemoteRoute = useRemoteRouteStore(state => state.replaceRoute);
   const taskSummaries = useSessionHistoryStore(state => state.summaries);
   const sessionTasksLoading = useSessionHistoryStore(state => state.loading);
+  const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
   const {
     selectedWorkspace,
     refreshWorkspaces,
@@ -569,6 +585,31 @@ export const TasksPage = React.memo(function TasksPage() {
     agentId: taskAgentId,
     deviceId: taskDeviceId,
   });
+  const taskSessionHistoryLoadKeyRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (!shouldLoadTasks || !taskAgentId) {
+      return;
+    }
+    const workspaceKey = selectedWorkspaceTaskScopeId?.trim() || 'default-workspace';
+    const deviceKey = taskDeviceId?.trim() || 'local-device';
+    const requestKey = `${workspaceKey}:${deviceKey}:${taskAgentId}`;
+    if (taskSessionHistoryLoadKeyRef.current === requestKey) {
+      return;
+    }
+    taskSessionHistoryLoadKeyRef.current = requestKey;
+    void loadRecentConversations(TASK_SESSION_HISTORY_LIMIT, taskAgentId, 0, {
+      force: true,
+    }).catch(error => {
+      taskSessionHistoryLoadKeyRef.current = null;
+      console.warn('[TasksPage] Failed to load task chat session summaries:', error);
+    });
+  }, [
+    loadRecentConversations,
+    selectedWorkspaceTaskScopeId,
+    shouldLoadTasks,
+    taskAgentId,
+    taskDeviceId,
+  ]);
   const taskDefinitionSummaries = React.useMemo(() => {
     if (!shouldLoadTasks) {
       return [];
@@ -659,8 +700,13 @@ export const TasksPage = React.memo(function TasksPage() {
     handleOpenNewChatPage();
   }, [handleOpenNewChatPage]);
   const handleTasksChanged = React.useCallback(async () => {
-    await tasksQuery.refetch();
-  }, [tasksQuery]);
+    await Promise.all([
+      tasksQuery.refetch(),
+      taskAgentId
+        ? loadRecentConversations(TASK_SESSION_HISTORY_LIMIT, taskAgentId, 0, { force: true })
+        : Promise.resolve({ success: true }),
+    ]);
+  }, [loadRecentConversations, taskAgentId, tasksQuery]);
   const tasksBoardHref = React.useMemo(() => {
     const deviceId = taskDeviceId?.trim();
     const workspaceId = selectedWorkspaceTaskScopeId?.trim();
