@@ -1125,6 +1125,7 @@ const run = () => {
       }
     }
 
+    ensureToolWebSdkBridges(pkg, toolDirs);
     ensureWebToolsRuntimeBridge(pkg);
     verifyDistRelativeImports(pkg.distToolsRoot, pkg.id);
     verifyNoBlockedToolArtifacts(pkg.distToolsRoot, pkg.id);
