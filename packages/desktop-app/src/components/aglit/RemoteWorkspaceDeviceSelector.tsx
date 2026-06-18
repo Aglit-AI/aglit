@@ -1,4 +1,5 @@
 import { type AglitWorkspace, isDefaultWorkspace } from '@/components/aglit/aglitWorkspaceModel';
+import { SecureImage } from '@/components/shared/SecureMedia';
 import { resolveWorkspaceIconUrl } from '@/config/api';
 import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 
@@ -1131,7 +1132,7 @@ export function RemoteWorkspaceDeviceSelector({
                         {hasDevicePreviewSrc ? (
                           <span className="inline-flex h-12 w-16 shrink-0 items-center justify-center overflow-hidden rounded-[10px] border border-neutral-200 bg-neutral-100 text-neutral-800">
                             {visibleDevicePreviewSrc ? (
-                              <img
+                              <SecureImage
                                 src={visibleDevicePreviewSrc}
                                 alt=""
                                 className="h-full w-full object-cover"
