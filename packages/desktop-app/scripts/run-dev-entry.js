@@ -21,6 +21,19 @@ const run = args => {
   }
 };
 
+if (process.env.AGLIT_SKIP_LEAN_VM !== '1') {
+  const leanVmPreflight = path.join(repoRoot, 'scripts', 'dev', 'run-lean-vm-preflight.js');
+  const result = spawnSync(process.execPath, [leanVmPreflight], {
+    cwd: repoRoot,
+    stdio: 'inherit',
+    env: process.env,
+  });
+  if (result.error) {
+    console.warn(`[dev] Lean VM preflight could not start: ${result.error.message}`);
+  }
+  process.env.AGLIT_LEAN_VM_PREFLIGHT_DONE = '1';
+}
+
 const electronInstallRelativePath = path.join(
   'node_modules',
   'electron',

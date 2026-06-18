@@ -34,6 +34,34 @@ function lowerDeployProcessPriority() {
 
 lowerDeployProcessPriority();
 
+function enableLowResourceManagedFastDefaults({
+  managedRollout = false,
+  managedUnpackedRuntimeOnly = false,
+  skipChecks = false,
+} = {}) {
+  if (!managedRollout || !managedUnpackedRuntimeOnly || !skipChecks) {
+    return;
+  }
+  if (process.env.AGLIT_DEPLOY_FAST_LOW_RESOURCE === '0') {
+    return;
+  }
+
+  process.env.AGLIT_DEPLOY_LOWER_PRIORITY = process.env.AGLIT_DEPLOY_LOWER_PRIORITY || '1';
+  process.env.NX_DAEMON = process.env.NX_DAEMON || 'false';
+  process.env.AGLIT_VITE_MAX_PARALLEL_FILE_OPS =
+    process.env.AGLIT_VITE_MAX_PARALLEL_FILE_OPS || '2';
+  process.env.AGLIT_VITE_REPORT_COMPRESSED_SIZE =
+    process.env.AGLIT_VITE_REPORT_COMPRESSED_SIZE || '0';
+  process.env.ROLLUP_MAX_PARALLEL_FILE_OPS =
+    process.env.ROLLUP_MAX_PARALLEL_FILE_OPS || process.env.AGLIT_VITE_MAX_PARALLEL_FILE_OPS;
+  process.env.AGLIT_MANAGED_GENERATION_NICE =
+    process.env.AGLIT_MANAGED_GENERATION_NICE || '10';
+  lowerDeployProcessPriority();
+  log(
+    'Managed fast deploy low-resource mode enabled (nice +10, NX_DAEMON=false, limited Vite/Rollup file parallelism, generation nice +10).'
+  );
+}
+
 function shouldLowerDeployCommandPriority() {
   return process.env.AGLIT_DEPLOY_LOWER_PRIORITY === '1' && process.platform !== 'win32';
 }
@@ -45,6 +73,9 @@ function shellQuote(value) {
 function lowerPriorityCommand(command) {
   if (!shouldLowerDeployCommandPriority()) {
     return command;
+  }
+  if (process.platform === 'darwin') {
+    return `taskpolicy -b nice -n 10 sh -c ${shellQuote(command)}`;
   }
   return `nice -n 10 sh -c ${shellQuote(command)}`;
 }
@@ -7726,6 +7757,12 @@ async function main() {
   const skipChecks = args.includes('--skip-checks');
   const forceSignInBuildOnly =
     args.includes('--sign') || (process.env.AGLIT_BUILD_ONLY_SIGN || '').trim() === '1';
+
+  enableLowResourceManagedFastDefaults({
+    managedRollout,
+    managedUnpackedRuntimeOnly,
+    skipChecks,
+  });
 
   if (
     (managedHostId || managedDeviceId || managedTags.length > 0 || managedOs || managedAll) &&

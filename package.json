@@ -5,6 +5,9 @@
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
   "scripts": {
+    "dev": "node scripts/dev/dev.js",
+    "dev:all": "node scripts/dev/dev.js",
+    "dev:desktop-only": "node scripts/dev-desktop-only.js",
     "dev:lean-vm": "bash scripts/dev/lean-vm.sh",
     "dev:monitor-vm": "bash scripts/dev/lean-vm.sh --watch",
     "deploy:desktop:managed": "pnpm --filter @aglit-ai/desktop-app run deploy:managed",

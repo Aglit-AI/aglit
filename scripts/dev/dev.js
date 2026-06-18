@@ -11,9 +11,19 @@ const args = isWin
   ? [path.join('scripts', 'dev', 'dev-windows-terminal.js')]
   : [path.join('scripts', 'dev', 'dev-tmux.sh')];
 
+process.env.AGLIT_SKIP_GCP_SETUP = process.env.AGLIT_SKIP_GCP_SETUP || '1';
+process.env.AGLIT_SKIP_GCP_CHECK = process.env.AGLIT_SKIP_GCP_CHECK || '1';
+
 const shouldSetupGcp = process.env.AGLIT_SKIP_GCP_SETUP !== '1';
 const shouldPullEnv =
   process.env.AGLIT_SKIP_GCP_CHECK !== '1' && process.env.AGLIT_SKIP_GCP_PULL !== '1';
+
+spawnSync(process.execPath, ['scripts/dev/run-lean-vm-preflight.js'], {
+  cwd: root,
+  stdio: 'inherit',
+  shell: isWin,
+});
+process.env.AGLIT_LEAN_VM_PREFLIGHT_DONE = '1';
 
 // On macOS/Linux, dev-tmux handles GCP preflight before tmux starts.
 if (isWin) {

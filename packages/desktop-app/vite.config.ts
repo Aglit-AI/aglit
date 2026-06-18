@@ -16,6 +16,15 @@ const micromarkUtilSymbolConstantsPath = path.resolve(micromarkUtilSymbolDir, 'c
 const micromarkUtilSymbolTypesPath = path.resolve(micromarkUtilSymbolDir, 'types.js');
 const micromarkUtilSymbolValuesPath = path.resolve(micromarkUtilSymbolDir, 'values.js');
 
+const parsePositiveInteger = (value: string | undefined): number | undefined => {
+  const parsed = Number.parseInt(String(value || '').trim(), 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+};
+
+const isDisabledFlag = (value: string | undefined): boolean => {
+  return ['0', 'false', 'no', 'off'].includes(String(value || '').trim().toLowerCase());
+};
+
 const loadMonorepoEnv = (mode: string): Record<string, string> => {
   const envFileName = mode === 'production' ? '.env.production' : '.env.development';
   const envFilePath = path.resolve(__dirname, '..', '..', envFileName);
@@ -56,6 +65,10 @@ export default defineConfig(async ({ mode, command }) => {
     env.VITE_REMOTE_ACCESS_SERVER_PORT ||
     env.REMOTE_ACCESS_SERVER_PORT ||
     (isBundledBuild ? '49118' : '49218');
+  const maxParallelFileOps = parsePositiveInteger(
+    env.AGLIT_VITE_MAX_PARALLEL_FILE_OPS || env.ROLLUP_MAX_PARALLEL_FILE_OPS
+  );
+  const reportCompressedSize = !isDisabledFlag(env.AGLIT_VITE_REPORT_COMPRESSED_SIZE);
 
   console.log(`📦 Vite config (mode: ${mode}):`);
   console.log(`   API Base URL: ${apiBaseUrl}`);
@@ -261,6 +274,7 @@ export default defineConfig(async ({ mode, command }) => {
       minify: mode === 'production' ? 'esbuild' : false, // Minify production builds
       target: 'esnext',
       rollupOptions: {
+        ...(maxParallelFileOps ? { maxParallelFileOps } : {}),
         // Multiple entry points for main app and overlay windows
         input: {
           main: path.resolve(__dirname, 'index.html'),
@@ -288,7 +302,7 @@ export default defineConfig(async ({ mode, command }) => {
         },
       },
       // Enable additional compression
-      reportCompressedSize: true,
+      reportCompressedSize,
       chunkSizeWarningLimit: 1000,
     },
     base: '/',

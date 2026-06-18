@@ -569,57 +569,16 @@ if [ -n "$switch_audio" ]; then
   if [ -n "$virtual_output" ]; then
     "$switch_audio" -s "$virtual_output" -t output >/dev/null 2>&1 || true
     "$switch_audio" -s "$virtual_output" -t system >/dev/null 2>&1 || true
+    "$switch_audio" -s "$virtual_output" -t input >/dev/null 2>&1 || true
     blackhole_selected=1
   fi
 fi
 if [ "$blackhole_selected" = "1" ]; then
-  /usr/bin/osascript -e 'set volume output volume 100' -e 'set volume input volume 0' -e 'set volume alert volume 0' -e 'set volume without output muted' >/dev/null 2>&1 || true
+  /usr/bin/osascript -e 'set volume output volume 100' -e 'set volume input volume 100' -e 'set volume alert volume 0' -e 'set volume without output muted' >/dev/null 2>&1 || true
 else
   /usr/bin/osascript -e 'set volume output volume 0' -e 'set volume input volume 0' -e 'set volume alert volume 0' -e 'set volume with output muted' >/dev/null 2>&1 || true
 fi
 /usr/bin/defaults write com.apple.systemsound "com.apple.sound.uiaudio.enabled" -int 0 >/dev/null 2>&1 || true
-/usr/bin/tccutil reset Microphone ai.aglit.desktop >/dev/null 2>&1 || true
-/usr/bin/python3 <<'TCC_MIC_DENY' >/dev/null 2>&1 || true
-import os
-import sqlite3
-import time
-
-db_path = os.path.expanduser('~/Library/Application Support/com.apple.TCC/TCC.db')
-if os.path.exists(db_path):
-    con = sqlite3.connect(db_path)
-    try:
-        columns = [row[1] for row in con.execute('PRAGMA table_info(access)')]
-        values = {
-            'service': 'kTCCServiceMicrophone',
-            'client': 'ai.aglit.desktop',
-            'client_type': 0,
-            'auth_value': 0,
-            'auth_reason': 4,
-            'auth_version': 1,
-            'allowed': 0,
-            'prompt_count': 1,
-            'csreq': None,
-            'policy_id': None,
-            'indirect_object_identifier_type': 0,
-            'indirect_object_identifier': 'UNUSED',
-            'indirect_object_code_identity': None,
-            'flags': 0,
-            'last_modified': int(time.time()),
-        }
-        con.execute(
-            "DELETE FROM access WHERE service = ? AND client = ?",
-            ('kTCCServiceMicrophone', 'ai.aglit.desktop'),
-        )
-        insert_columns = [column for column in columns if column in values]
-        placeholders = ','.join('?' for _ in insert_columns)
-        con.execute(
-            f"INSERT INTO access ({','.join(insert_columns)}) VALUES ({placeholders})",
-            [values[column] for column in insert_columns],
-        )
-        con.commit()
-    finally:
-        con.close()
-TCC_MIC_DENY
 AUDIO_GUARD
 chmod 755 "$audio_guard"
 audio_label="ai.aglit.desktop.audio-output-guard"

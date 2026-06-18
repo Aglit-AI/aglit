@@ -131,7 +131,7 @@ function appHtmlPlugin(): Plugin {
 // Vite configuration for app.aglit.ai (authenticated app)
 // Runs on port 6173 in development
 // https://vitejs.dev/config/
-export default defineConfig(({ mode }) => ({
+export default defineConfig(({ mode, command }) => ({
   plugins: [
     appHtmlPlugin(),
     micromarkUtilSymbolAlias(),
@@ -320,5 +320,11 @@ export default defineConfig(({ mode }) => ({
       'micromark-util-symbol',
     ],
     force: true, // Always re-optimize deps to prevent stale cache issues
+    esbuildOptions: {
+      define: {
+        'process.env.NODE_ENV': JSON.stringify(command === 'serve' ? 'development' : 'production'),
+      },
+    },
   },
+  cacheDir: 'node_modules/.vite-web-app',
 }));

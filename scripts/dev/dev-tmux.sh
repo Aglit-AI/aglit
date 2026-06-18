@@ -22,6 +22,13 @@ export AGLIT_DEV_WITH_WEB="${AGLIT_DEV_WITH_WEB:-1}"
 export AGLIT_DEV_WATCH_WORKSPACES="${AGLIT_DEV_WATCH_WORKSPACES:-1}"
 export AGLIT_DEV_WATCH_INTERFACES="${AGLIT_DEV_WATCH_INTERFACES:-1}"
 export AGLIT_DEV_WATCH_PUBLIC_CHAT="${AGLIT_DEV_WATCH_PUBLIC_CHAT:-1}"
+export AGLIT_SKIP_GCP_SETUP="${AGLIT_SKIP_GCP_SETUP:-1}"
+export AGLIT_SKIP_GCP_CHECK="${AGLIT_SKIP_GCP_CHECK:-1}"
+
+if [[ "$OSTYPE" == "darwin"* && "${AGLIT_SKIP_LEAN_VM}" != "1" && "${AGLIT_LEAN_VM_PREFLIGHT_DONE}" != "1" ]]; then
+  node "$PROJECT_ROOT/scripts/dev/run-lean-vm-preflight.js" || true
+fi
+export AGLIT_LEAN_VM_PREFLIGHT_DONE=1
 
 # Run GCP setup/check before tmux so prompts stay in the main terminal
 if [[ "${AGLIT_SKIP_GCP_SETUP}" != "1" ]]; then
@@ -197,7 +204,7 @@ fi
 
 # Send commands to each pane
 # Pane 0 (top-left): Desktop (Electron + API + UI)
-tmux send-keys -t "$SESSION_NAME:0.0" "cd '$PROJECT_ROOT' && echo '=== DESKTOP ===' && pnpm --filter @aglit-ai/desktop-app run dev" C-m
+tmux send-keys -t "$SESSION_NAME:0.0" "cd '$PROJECT_ROOT' && echo '=== DESKTOP ===' && AGLIT_LEAN_VM_PREFLIGHT_DONE=1 pnpm --filter @aglit-ai/desktop-app run dev" C-m
 
 # Pane 1 (top-right): Public API + Model Proxy
 tmux send-keys -t "$SESSION_NAME:0.1" "cd '$PROJECT_ROOT' && echo '=== PUBLIC API + MODEL PROXY ===' && bash '$PROJECT_ROOT/scripts/dev/run-public-api-stack.sh'" C-m

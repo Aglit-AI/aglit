@@ -718,7 +718,7 @@ fi
 echo "Deploying from host into managed guest VMs..."
 host_fanout_python="$host_payload_app/Contents/Resources/python-standalone/python/bin/python3.11"
 remote_env_cmd="$(
-  printf 'env PATH=%q PYTHONDONTWRITEBYTECODE=%q HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_HOST_IDENTIFIER=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_GUEST_TARGETS_B64=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_ALLOW_UNSUPERVISED_CUTOVER=%q HOST_FANOUT_FORCE_LEGACY_CUTOVER=%q HOST_FANOUT_CAPTURE_DISPLAY=%q HOST_FANOUT_GUEST_LOCK_TTL_SECONDS=%q HOST_FANOUT_PROMOTE_TIMEOUT_SECONDS=%q AGLIT_CLOUDFLARE_TURN_KEY_ID=%q AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q %q -' \
+  printf 'env PATH=%q PYTHONDONTWRITEBYTECODE=%q HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_HOST_IDENTIFIER=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_GUEST_TARGETS_B64=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_ALLOW_UNSUPERVISED_CUTOVER=%q HOST_FANOUT_FORCE_LEGACY_CUTOVER=%q HOST_FANOUT_CAPTURE_DISPLAY=%q HOST_FANOUT_GUEST_LOCK_TTL_SECONDS=%q HOST_FANOUT_PROMOTE_TIMEOUT_SECONDS=%q AGLIT_CLOUDFLARE_TURN_KEY_ID=%q AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q AGLIT_MANAGED_GENERATION_NICE=%q %q -' \
     '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin' \
     '1' \
     "$DEPLOY_ROOT" \
@@ -741,6 +741,7 @@ remote_env_cmd="$(
     "${AGLIT_CLOUDFLARE_TURN_KEY_ID:-}" \
     "${AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN:-}" \
     "${AGLIT_CLOUDFLARE_TURN_TTL_SECONDS:-}" \
+    "${AGLIT_MANAGED_GENERATION_NICE:-}" \
     "$host_fanout_python"
 )"
 if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
@@ -766,6 +767,7 @@ if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
     AGLIT_CLOUDFLARE_TURN_KEY_ID="${AGLIT_CLOUDFLARE_TURN_KEY_ID:-}" \
     AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN="${AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN:-}" \
     AGLIT_CLOUDFLARE_TURN_TTL_SECONDS="${AGLIT_CLOUDFLARE_TURN_TTL_SECONDS:-}" \
+    AGLIT_MANAGED_GENERATION_NICE="${AGLIT_MANAGED_GENERATION_NICE:-}" \
     python3 - <<'PY'
 import base64
 import contextlib
@@ -1173,6 +1175,7 @@ payload = {
         'AGLIT_MANAGED_START_HIDDEN': '1',
         'AGLIT_DISABLE_BACKGROUND_THROTTLING': '0',
         'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
+        'AGLIT_MANAGED_GENERATION_NICE': os.environ.get('AGLIT_MANAGED_GENERATION_NICE', ''),
         'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
         'AGLIT_SDK_XPC_ONLY': '0',
         'AGLIT_REMOTE_ACCESS_DEVICE_NAME': device_name,
@@ -2555,57 +2558,16 @@ if [ -n "$switch_audio" ]; then
   if [ -n "$virtual_output" ]; then
     "$switch_audio" -s "$virtual_output" -t output >/dev/null 2>&1 || true
     "$switch_audio" -s "$virtual_output" -t system >/dev/null 2>&1 || true
+    "$switch_audio" -s "$virtual_output" -t input >/dev/null 2>&1 || true
     blackhole_selected=1
   fi
 fi
 if [ "$blackhole_selected" = "1" ]; then
-  /usr/bin/osascript -e 'set volume output volume 100' -e 'set volume input volume 0' -e 'set volume alert volume 0' -e 'set volume without output muted' >/dev/null 2>&1 || true
+  /usr/bin/osascript -e 'set volume output volume 100' -e 'set volume input volume 100' -e 'set volume alert volume 0' -e 'set volume without output muted' >/dev/null 2>&1 || true
 else
   /usr/bin/osascript -e 'set volume output volume 0' -e 'set volume input volume 0' -e 'set volume alert volume 0' -e 'set volume with output muted' >/dev/null 2>&1 || true
 fi
 /usr/bin/defaults write com.apple.systemsound "com.apple.sound.uiaudio.enabled" -int 0 >/dev/null 2>&1 || true
-/usr/bin/tccutil reset Microphone ai.aglit.desktop >/dev/null 2>&1 || true
-/usr/bin/python3 <<'TCC_MIC_DENY' >/dev/null 2>&1 || true
-import os
-import sqlite3
-import time
-
-db_path = os.path.expanduser('~/Library/Application Support/com.apple.TCC/TCC.db')
-if os.path.exists(db_path):
-    con = sqlite3.connect(db_path)
-    try:
-        columns = [row[1] for row in con.execute('PRAGMA table_info(access)')]
-        values = {
-            'service': 'kTCCServiceMicrophone',
-            'client': 'ai.aglit.desktop',
-            'client_type': 0,
-            'auth_value': 0,
-            'auth_reason': 4,
-            'auth_version': 1,
-            'allowed': 0,
-            'prompt_count': 1,
-            'csreq': None,
-            'policy_id': None,
-            'indirect_object_identifier_type': 0,
-            'indirect_object_identifier': 'UNUSED',
-            'indirect_object_code_identity': None,
-            'flags': 0,
-            'last_modified': int(time.time()),
-        }
-        con.execute(
-            "DELETE FROM access WHERE service = ? AND client = ?",
-            ('kTCCServiceMicrophone', 'ai.aglit.desktop'),
-        )
-        insert_columns = [column for column in columns if column in values]
-        placeholders = ','.join('?' for _ in insert_columns)
-        con.execute(
-            f"INSERT INTO access ({','.join(insert_columns)}) VALUES ({placeholders})",
-            [values[column] for column in insert_columns],
-        )
-        con.commit()
-    finally:
-        con.close()
-TCC_MIC_DENY
 AUDIO_GUARD
 chmod 755 "$audio_guard"
 audio_label="ai.aglit.desktop.audio-output-guard"
@@ -2676,6 +2638,7 @@ payload = {{
         'AGLIT_MANAGED_START_HIDDEN': '1',
         'AGLIT_DISABLE_BACKGROUND_THROTTLING': '0',
         'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
+        'AGLIT_MANAGED_GENERATION_NICE': os.environ.get('AGLIT_MANAGED_GENERATION_NICE', ''),
         'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
         'AGLIT_SDK_XPC_ONLY': '0',
         'PYTHONDONTWRITEBYTECODE': '1',
@@ -2723,6 +2686,9 @@ launch_agent_ready() {{
     pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI" >/dev/null 2>&1
 }}
 prioritize_managed_app() {{
+  if [ "${{AGLIT_MANAGED_APP_RENICE:-0}}" != "1" ]; then
+    return 0
+  fi
   pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI" | while IFS= read -r app_pid; do
     [ -n "$app_pid" ] || continue
     if command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then
@@ -2770,7 +2736,7 @@ def stop_guest_processes(vm_name, path_hint=None):
     commands.extend([
         "pkill -f 'Aglit AI' || true",
         "pkill -f 'chrome-native-host' || true",
-        "[ \"${AGLIT_RESTART_SCREEN_CAPTURE_HELPER:-0}\" = \"1\" ] && pkill -f 'screen-capture-helper' || true",
+        "pkill -f 'screen-capture-helper' || true",
     ])
     tart_shell(vm_name, 'set -e; ' + '; '.join(commands), timeout=20)
 
@@ -2817,6 +2783,7 @@ def open_guest_app(vm_name, app_path, env_overrides=None):
         'AGLIT_MANAGED_START_HIDDEN': '1',
         'AGLIT_DISABLE_BACKGROUND_THROTTLING': '0',
         'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
+        'AGLIT_MANAGED_GENERATION_NICE': os.environ.get('AGLIT_MANAGED_GENERATION_NICE', ''),
         'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
         'AGLIT_PROXY_DUMMY_TOKEN': os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'),
         'AGLIT_LOCAL_MODEL_PROXY_BASE_URL': os.environ.get(
@@ -2862,6 +2829,7 @@ if [ -d {q(target_app)} ]; then
   launchctl setenv AGLIT_MANAGED_START_HIDDEN 1
   launchctl setenv AGLIT_DISABLE_BACKGROUND_THROTTLING 0
   launchctl setenv AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS 1
+  launchctl setenv AGLIT_MANAGED_GENERATION_NICE {q(os.environ.get('AGLIT_MANAGED_GENERATION_NICE', ''))}
   launchctl setenv AGLIT_SKIP_STARTUP_RUNTIME_ENSURE 1
   launchctl setenv AGLIT_PROXY_DUMMY_TOKEN local-signed-proxy
   launchctl setenv AGLIT_LOCAL_MODEL_PROXY_BASE_URL http://127.0.0.1:49281/v1
@@ -2873,16 +2841,18 @@ if [ -d {q(target_app)} ]; then
   else
     echo "Managed LaunchAgent plist is missing after rollback; refusing to launch unmanaged app with open -na." >&2
   fi
-  pgrep -f {q(target_app + '/Contents/MacOS/Aglit AI')} | while IFS= read -r app_pid; do
-    [ -n "$app_pid" ] || continue
-    if command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then
-      sudo -n renice -n -5 -p "$app_pid" >/dev/null 2>&1 ||
-        echo "Unable to elevate Aglit AI priority for pid $app_pid" >&2
-    else
-      renice -n -5 -p "$app_pid" >/dev/null 2>&1 ||
-        echo "Unable to elevate Aglit AI priority for pid $app_pid; sudo is unavailable" >&2
-    fi
-  done
+  if [ "${{AGLIT_MANAGED_APP_RENICE:-0}}" = "1" ]; then
+    pgrep -f {q(target_app + '/Contents/MacOS/Aglit AI')} | while IFS= read -r app_pid; do
+      [ -n "$app_pid" ] || continue
+      if command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then
+        sudo -n renice -n -5 -p "$app_pid" >/dev/null 2>&1 ||
+          echo "Unable to elevate Aglit AI priority for pid $app_pid" >&2
+      else
+        renice -n -5 -p "$app_pid" >/dev/null 2>&1 ||
+          echo "Unable to elevate Aglit AI priority for pid $app_pid; sudo is unavailable" >&2
+      fi
+    done
+  fi
 fi
 '''
     try:
@@ -3674,6 +3644,7 @@ payload = {
         'AGLIT_MANAGED_START_HIDDEN': '1',
         'AGLIT_DISABLE_BACKGROUND_THROTTLING': '0',
         'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
+        'AGLIT_MANAGED_GENERATION_NICE': os.environ.get('AGLIT_MANAGED_GENERATION_NICE', ''),
         'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
         'AGLIT_SDK_XPC_ONLY': '0',
         'AGLIT_REMOTE_ACCESS_DEVICE_NAME': device_name,
@@ -5027,57 +4998,16 @@ if [ -n "$switch_audio" ]; then
   if [ -n "$virtual_output" ]; then
     "$switch_audio" -s "$virtual_output" -t output >/dev/null 2>&1 || true
     "$switch_audio" -s "$virtual_output" -t system >/dev/null 2>&1 || true
+    "$switch_audio" -s "$virtual_output" -t input >/dev/null 2>&1 || true
     blackhole_selected=1
   fi
 fi
 if [ "$blackhole_selected" = "1" ]; then
-  /usr/bin/osascript -e 'set volume output volume 100' -e 'set volume input volume 0' -e 'set volume alert volume 0' -e 'set volume without output muted' >/dev/null 2>&1 || true
+  /usr/bin/osascript -e 'set volume output volume 100' -e 'set volume input volume 100' -e 'set volume alert volume 0' -e 'set volume without output muted' >/dev/null 2>&1 || true
 else
   /usr/bin/osascript -e 'set volume output volume 0' -e 'set volume input volume 0' -e 'set volume alert volume 0' -e 'set volume with output muted' >/dev/null 2>&1 || true
 fi
 /usr/bin/defaults write com.apple.systemsound "com.apple.sound.uiaudio.enabled" -int 0 >/dev/null 2>&1 || true
-/usr/bin/tccutil reset Microphone ai.aglit.desktop >/dev/null 2>&1 || true
-/usr/bin/python3 <<'TCC_MIC_DENY' >/dev/null 2>&1 || true
-import os
-import sqlite3
-import time
-
-db_path = os.path.expanduser('~/Library/Application Support/com.apple.TCC/TCC.db')
-if os.path.exists(db_path):
-    con = sqlite3.connect(db_path)
-    try:
-        columns = [row[1] for row in con.execute('PRAGMA table_info(access)')]
-        values = {
-            'service': 'kTCCServiceMicrophone',
-            'client': 'ai.aglit.desktop',
-            'client_type': 0,
-            'auth_value': 0,
-            'auth_reason': 4,
-            'auth_version': 1,
-            'allowed': 0,
-            'prompt_count': 1,
-            'csreq': None,
-            'policy_id': None,
-            'indirect_object_identifier_type': 0,
-            'indirect_object_identifier': 'UNUSED',
-            'indirect_object_code_identity': None,
-            'flags': 0,
-            'last_modified': int(time.time()),
-        }
-        con.execute(
-            "DELETE FROM access WHERE service = ? AND client = ?",
-            ('kTCCServiceMicrophone', 'ai.aglit.desktop'),
-        )
-        insert_columns = [column for column in columns if column in values]
-        placeholders = ','.join('?' for _ in insert_columns)
-        con.execute(
-            f"INSERT INTO access ({','.join(insert_columns)}) VALUES ({placeholders})",
-            [values[column] for column in insert_columns],
-        )
-        con.commit()
-    finally:
-        con.close()
-TCC_MIC_DENY
 AUDIO_GUARD
 chmod 755 "$audio_guard"
 audio_label="ai.aglit.desktop.audio-output-guard"
@@ -5148,6 +5078,7 @@ payload = {{
         'AGLIT_MANAGED_START_HIDDEN': '1',
         'AGLIT_DISABLE_BACKGROUND_THROTTLING': '0',
         'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
+        'AGLIT_MANAGED_GENERATION_NICE': os.environ.get('AGLIT_MANAGED_GENERATION_NICE', ''),
         'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
         'AGLIT_SDK_XPC_ONLY': '0',
         'PYTHONDONTWRITEBYTECODE': '1',
@@ -5195,6 +5126,9 @@ launch_agent_ready() {{
     pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI" >/dev/null 2>&1
 }}
 prioritize_managed_app() {{
+  if [ "${{AGLIT_MANAGED_APP_RENICE:-0}}" != "1" ]; then
+    return 0
+  fi
   pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI" | while IFS= read -r app_pid; do
     [ -n "$app_pid" ] || continue
     if command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then
@@ -5242,7 +5176,7 @@ def stop_guest_processes(vm_name, path_hint=None):
     commands.extend([
         "pkill -f 'Aglit AI' || true",
         "pkill -f 'chrome-native-host' || true",
-        "[ \"${AGLIT_RESTART_SCREEN_CAPTURE_HELPER:-0}\" = \"1\" ] && pkill -f 'screen-capture-helper' || true",
+        "pkill -f 'screen-capture-helper' || true",
     ])
     tart_shell(vm_name, 'set -e; ' + '; '.join(commands), timeout=20)
 
@@ -5289,6 +5223,7 @@ def open_guest_app(vm_name, app_path, env_overrides=None):
         'AGLIT_MANAGED_START_HIDDEN': '1',
         'AGLIT_DISABLE_BACKGROUND_THROTTLING': '0',
         'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
+        'AGLIT_MANAGED_GENERATION_NICE': os.environ.get('AGLIT_MANAGED_GENERATION_NICE', ''),
         'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
         'AGLIT_PROXY_DUMMY_TOKEN': os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'),
         'AGLIT_LOCAL_MODEL_PROXY_BASE_URL': os.environ.get(
@@ -5334,6 +5269,7 @@ if [ -d {q(target_app)} ]; then
   launchctl setenv AGLIT_MANAGED_START_HIDDEN 1
   launchctl setenv AGLIT_DISABLE_BACKGROUND_THROTTLING 0
   launchctl setenv AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS 1
+  launchctl setenv AGLIT_MANAGED_GENERATION_NICE {q(os.environ.get('AGLIT_MANAGED_GENERATION_NICE', ''))}
   launchctl setenv AGLIT_SKIP_STARTUP_RUNTIME_ENSURE 1
   launchctl setenv AGLIT_PROXY_DUMMY_TOKEN local-signed-proxy
   launchctl setenv AGLIT_LOCAL_MODEL_PROXY_BASE_URL http://127.0.0.1:49281/v1
@@ -5345,16 +5281,18 @@ if [ -d {q(target_app)} ]; then
   else
     echo "Managed LaunchAgent plist is missing after rollback; refusing to launch unmanaged app with open -na." >&2
   fi
-  pgrep -f {q(target_app + '/Contents/MacOS/Aglit AI')} | while IFS= read -r app_pid; do
-    [ -n "$app_pid" ] || continue
-    if command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then
-      sudo -n renice -n -5 -p "$app_pid" >/dev/null 2>&1 ||
-        echo "Unable to elevate Aglit AI priority for pid $app_pid" >&2
-    else
-      renice -n -5 -p "$app_pid" >/dev/null 2>&1 ||
-        echo "Unable to elevate Aglit AI priority for pid $app_pid; sudo is unavailable" >&2
-    fi
-  done
+  if [ "${{AGLIT_MANAGED_APP_RENICE:-0}}" = "1" ]; then
+    pgrep -f {q(target_app + '/Contents/MacOS/Aglit AI')} | while IFS= read -r app_pid; do
+      [ -n "$app_pid" ] || continue
+      if command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then
+        sudo -n renice -n -5 -p "$app_pid" >/dev/null 2>&1 ||
+          echo "Unable to elevate Aglit AI priority for pid $app_pid" >&2
+      else
+        renice -n -5 -p "$app_pid" >/dev/null 2>&1 ||
+          echo "Unable to elevate Aglit AI priority for pid $app_pid; sudo is unavailable" >&2
+      fi
+    done
+  fi
 fi
 '''
     try:

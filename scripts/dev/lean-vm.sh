@@ -3,6 +3,7 @@ set -euo pipefail
 
 restart_chrome=0
 stop_screen_sharing=0
+stop_managed_app=0
 keep_simulator=0
 dry_run=0
 monitor_only=0
@@ -22,6 +23,7 @@ Options:
   --interval SECONDS     Watch interval in seconds. Default: 10.
   --restart-chrome       Quit and reopen Chrome to clear runaway renderers.
   --stop-screen-sharing  Stop Remote Management / Screen Sharing if sudo permits.
+  --stop-managed-app     Stop packaged managed Aglit. Off by default so remote access stays up.
   --keep-simulator       Leave booted iOS simulators running.
   --dry-run              Print actions without changing processes.
   -h, --help             Show this help.
@@ -80,6 +82,9 @@ while [ "$#" -gt 0 ]; do
       ;;
     --stop-screen-sharing)
       stop_screen_sharing=1
+      ;;
+    --stop-managed-app)
+      stop_managed_app=1
       ;;
     --keep-simulator)
       keep_simulator=1
@@ -151,7 +156,7 @@ print_memory_summary() {
         key="Chrome"
       } else if (command ~ /packages\/desktop-app\/\.cache\/dev-electron-dist|Aglit AI \(Dev\)|Electron/) {
         key="Aglit Electron dev"
-      } else if (command ~ /\/Applications\/Aglit AI\.app/) {
+      } else if (command ~ /\/Applications\/Aglit AI\.app|\/Applications\/\.aglit-deploys\//) {
         key="Packaged managed Aglit"
       } else if (command ~ /node|workerd|wrangler|esbuild|vite|Metro/) {
         key="Node/dev servers"
@@ -183,7 +188,7 @@ print_memory_summary() {
 print_top_processes() {
   printf '\n== Top relevant processes ==\n'
   ps axo pid=,pcpu=,rss=,comm= |
-    egrep 'CoreSimulator|Simulator|simctl|log stream|osascript|Applications/Aglit AI.app|Aglit AI \(Dev\)|Google Chrome|Electron|node|workerd|wrangler|esbuild|vite|Metro|Screen Sharing|screensharingd|RemoteManagement' |
+    egrep 'CoreSimulator|Simulator|simctl|log stream|osascript|Applications/Aglit AI.app|Applications/\.aglit-deploys/|Aglit AI \(Dev\)|Google Chrome|Electron|node|workerd|wrangler|esbuild|vite|Metro|Screen Sharing|screensharingd|RemoteManagement' |
     sort -k2 -nr |
     sed -n '1,40p' || true
 }
@@ -215,7 +220,7 @@ print_process_presence() {
       if (command ~ /packages\/desktop-app\/\.cache\/dev-electron-dist|Aglit AI \(Dev\)|Electron/) {
         seen("electron", "Aglit Electron dev", pid, cpu, rss, command)
       }
-      if (command ~ /\/Applications\/Aglit AI\.app/) {
+      if (command ~ /\/Applications\/Aglit AI\.app|\/Applications\/\.aglit-deploys\//) {
         seen("packaged", "Packaged Aglit", pid, cpu, rss, command)
       }
       if (command ~ /node|workerd|wrangler|esbuild|vite|Metro/) {
@@ -254,18 +259,24 @@ print_monitor_report() {
 }
 
 stop_packaged_managed_app() {
+  if [ "$stop_managed_app" -eq 0 ]; then
+    log 'Leaving packaged managed Aglit running so the remote supervisor and tunnel stay up'
+    return
+  fi
+
   local uid
   uid="$(id -u)"
 
   log 'Stopping packaged managed Aglit app so it cannot compete with dev Electron'
+  run_shell "launchctl disable 'gui/${uid}/ai.aglit.desktop.managed' 2>/dev/null || true"
   run_shell "launchctl bootout 'gui/${uid}/ai.aglit.desktop.managed' 2>/dev/null || true"
   run_shell "launchctl bootout 'gui/${uid}' '${HOME}/Library/LaunchAgents/ai.aglit.desktop.managed.plist' 2>/dev/null || true"
   run_shell "launchctl remove ai.aglit.desktop.managed 2>/dev/null || true"
-  run_shell "pkill -TERM -f '/Applications/Aglit AI.app' 2>/dev/null || true"
+  run_shell "pkill -TERM -f '/Applications/Aglit AI.app|/Applications/.aglit-deploys/' 2>/dev/null || true"
   if [ "$dry_run" -eq 0 ]; then
     sleep 1
   fi
-  run_shell "pkill -KILL -f '/Applications/Aglit AI.app' 2>/dev/null || true"
+  run_shell "pkill -KILL -f '/Applications/Aglit AI.app|/Applications/.aglit-deploys/' 2>/dev/null || true"
 }
 
 stop_stale_probe_processes() {

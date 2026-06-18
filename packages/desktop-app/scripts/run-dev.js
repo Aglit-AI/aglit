@@ -225,10 +225,10 @@ env.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL =
   env.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL ||
   `http://127.0.0.1:${env.AGLIT_LOCAL_PUBLIC_API_PORT || env.PUBLIC_API_PORT || '8787'}/api/models/v1`;
 
-const enableWorkspaceWatchers = String(env.AGLIT_DEV_WATCH_WORKSPACES || '1') !== '0';
+const enableWorkspaceWatchers = String(env.AGLIT_DEV_WATCH_WORKSPACES || '0') !== '0';
 const enableInterfaceWatchers = String(env.AGLIT_DEV_WATCH_INTERFACES || '0') !== '0';
-const enablePublicChatWatch = String(env.AGLIT_DEV_WATCH_PUBLIC_CHAT || '1') !== '0';
-const enableWebAppWatch = String(env.AGLIT_DEV_WATCH_WEB_APP || '1') !== '0';
+const enablePublicChatWatch = String(env.AGLIT_DEV_WATCH_PUBLIC_CHAT || '0') !== '0';
+const enableWebAppWatch = String(env.AGLIT_DEV_WATCH_WEB_APP || '0') !== '0';
 
 const commands = [
   'node scripts/run-dev-service.js --label update-feed --port 5500 --host localhost -- pnpm run dev:update-server',
@@ -275,6 +275,10 @@ if (enableInterfaceWatchers) {
 
 if (enablePublicChatWatch) {
   commands.push('pnpm run dev:public-chat');
+} else {
+  console.log(
+    '[run-dev] Public chat build watcher disabled. Set AGLIT_DEV_WATCH_PUBLIC_CHAT=1 when editing public chat assets.'
+  );
 }
 
 const pnpmExecPath = process.env.npm_execpath;

@@ -40,7 +40,12 @@ const standaloneWorkspaceRoots = {
 };
 const shouldSkipBuild = process.env.AGLIT_SKIP_DESKTOP_CHAT_BUILD === '1';
 const shouldForceBuild = process.env.AGLIT_FORCE_DESKTOP_CHAT_BUILD === '1';
-const shouldAlwaysBuildDesktopBundle = !args.has('--dev');
+const shouldForceProductionBuild = process.env.AGLIT_ALWAYS_BUILD_DESKTOP_CHAT === '1';
+
+function parsePositiveInt(value, fallback) {
+  const parsed = Number.parseInt(String(value ?? ''), 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
 
 function getFileMtime(filePath) {
   try {
@@ -75,6 +80,47 @@ function hasUsableDesktopBundle() {
   return Boolean(getDesktopDistIndex());
 }
 
+function getNewestMtime(rootPath) {
+  if (!existsSync(rootPath)) {
+    return 0;
+  }
+  const stat = statSync(rootPath);
+  if (!stat.isDirectory()) {
+    return stat.mtimeMs;
+  }
+  let newest = stat.mtimeMs;
+  for (const entry of readdirSync(rootPath, { withFileTypes: true })) {
+    if (
+      entry.name === 'node_modules' ||
+      entry.name === 'dist' ||
+      entry.name === 'dist-dev' ||
+      entry.name === 'dist-electron' ||
+      entry.name === '.vite'
+    ) {
+      continue;
+    }
+    newest = Math.max(newest, getNewestMtime(path.join(rootPath, entry.name)));
+  }
+  return newest;
+}
+
+function isDesktopBundleStale() {
+  const desktopIndexPath = getDesktopDistIndex();
+  if (!desktopIndexPath) {
+    return true;
+  }
+  const bundleMtime = getFileMtime(desktopIndexPath);
+  const trackedInputs = [
+    path.resolve(__dirname, '../../desktop-app/src'),
+    path.resolve(__dirname, '../../desktop-app/public'),
+    path.resolve(__dirname, '../../desktop-app/index.html'),
+    path.resolve(__dirname, '../../desktop-app/vite.config.ts'),
+    path.resolve(__dirname, '../../desktop-app/package.json'),
+    path.resolve(__dirname, '../../desktop-app/tsconfig.json'),
+  ];
+  return trackedInputs.some(inputPath => getNewestMtime(inputPath) > bundleMtime);
+}
+
 function bundlesMatch() {
   const desktopIndexPath = getDesktopDistIndex();
   const publicIndexPath = getPublicDistIndex();
@@ -88,21 +134,42 @@ function bundlesMatch() {
 
 const shouldBuildDesktopBundle =
   !shouldSkipBuild &&
-  (shouldForceBuild || shouldAlwaysBuildDesktopBundle || !hasUsableDesktopBundle());
+  (shouldForceBuild ||
+    shouldForceProductionBuild ||
+    !hasUsableDesktopBundle() ||
+    isDesktopBundleStale());
 
 if (shouldBuildDesktopBundle) {
   const buildScript = args.has('--dev') ? 'build:ui:dev' : 'build:ui';
   console.log(`[copy-chat-dist] Building desktop chat bundle (${buildScript})...`);
-  const buildResult = spawnSync(
-    'pnpm',
-    ['--filter', '@aglit-ai/desktop-app', 'run', buildScript],
-    {
-      cwd: repoRoot,
-      stdio: 'inherit',
-      env: process.env,
-      shell: process.platform === 'win32',
-    }
-  );
+  const buildEnv = {
+    ...process.env,
+    NODE_OPTIONS:
+      process.env.NODE_OPTIONS ||
+      `--max-old-space-size=${parsePositiveInt(
+        process.env.AGLIT_REMOTE_CHAT_BUILD_MAX_OLD_SPACE_MB,
+        3072
+      )}`,
+  };
+  const buildCommand = process.platform === 'win32' ? 'pnpm' : 'nice';
+  const buildArgs =
+    process.platform === 'win32'
+      ? ['--filter', '@aglit-ai/desktop-app', 'run', buildScript]
+      : [
+          '-n',
+          String(parsePositiveInt(process.env.AGLIT_REMOTE_CHAT_BUILD_NICE, 10)),
+          'pnpm',
+          '--filter',
+          '@aglit-ai/desktop-app',
+          'run',
+          buildScript,
+        ];
+  const buildResult = spawnSync(buildCommand, buildArgs, {
+    cwd: repoRoot,
+    stdio: 'inherit',
+    env: buildEnv,
+    shell: process.platform === 'win32',
+  });
 
   if (buildResult.error) {
     console.error('[copy-chat-dist] Failed to start desktop chat build:', buildResult.error.message);
@@ -127,7 +194,7 @@ if (shouldBuildDesktopBundle) {
   if (bundlesMatch()) {
     console.log('[copy-chat-dist] Using existing desktop bundle (already synced)');
   } else {
-    console.log('[copy-chat-dist] Using existing desktop bundle');
+    console.log('[copy-chat-dist] Using existing fresh desktop bundle');
   }
 } else {
   console.error('[copy-chat-dist] Desktop dist not found at', desktopDist);
