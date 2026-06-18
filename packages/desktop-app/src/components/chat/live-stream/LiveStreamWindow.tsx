@@ -243,6 +243,8 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
       return (
         <TerminalLiveStreamWindow
           event={effectiveLiveEvent}
+          workspaceId={workspaceId}
+          deviceId={deviceId}
           fitPreviewToContent={fitPreviewToContent}
           browserProfileId={browserProfileId}
           variant={variant}
@@ -273,6 +275,8 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
       return (
         <FileLiveStreamWindow
           event={effectiveLiveEvent}
+          workspaceId={workspaceId}
+          deviceId={deviceId}
           fitPreviewToContent={fitPreviewToContent}
           browserProfileId={browserProfileId}
           variant={variant}

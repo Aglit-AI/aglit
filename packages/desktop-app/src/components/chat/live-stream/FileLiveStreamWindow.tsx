@@ -758,6 +758,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
   onClose,
   showControls = true,
   className,
+  deviceId,
   fitPreviewToContent = false,
   hideUserActionsFromAgent,
   startFrame,
@@ -1328,7 +1329,8 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
   ]);
 
   // Determine if open button should be shown
-  const canOpenInEditor = Boolean(filePath);
+  const isRemoteScopedStream = Boolean(typeof deviceId === 'string' && deviceId.trim().length > 0);
+  const canOpenInEditor = Boolean(filePath && !isRemoteScopedStream);
 
   // Check if content has been modified
   const hasUnsavedChanges = editedContent !== null && editedContent !== latestContent;

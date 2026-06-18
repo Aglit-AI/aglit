@@ -53,7 +53,7 @@ describe('FileTool', () => {
     expect(delegatedArgs?.windowId).toBe('term-123');
   });
 
-  it('does not default remote file-facing actions to open in the IDE', async () => {
+  it('forces remote file-facing actions not to open in the IDE', async () => {
     const tool = new FileTool();
     const delegatedResult = { content: [{ type: 'text', text: 'ok' }], isError: false };
     const viewExecute = jest
@@ -66,10 +66,10 @@ describe('FileTool', () => {
     } as any);
 
     expect(viewExecute).toHaveBeenCalledTimes(1);
-    expect(viewExecute.mock.calls[0]?.[1]?.open_in_ide).toBeUndefined();
+    expect(viewExecute.mock.calls[0]?.[1]?.open_in_ide).toBe(false);
   });
 
-  it('does not default remote mutating file actions to open in the IDE', async () => {
+  it('forces remote mutating file actions not to open in the IDE', async () => {
     const tool = new FileTool();
     const delegatedResult = { content: [{ type: 'text', text: 'ok' }], isError: false };
     const updateExecute = jest
@@ -88,7 +88,7 @@ describe('FileTool', () => {
     );
 
     expect(updateExecute).toHaveBeenCalledTimes(1);
-    expect(updateExecute.mock.calls[0]?.[1]?.open_in_ide).toBeUndefined();
+    expect(updateExecute.mock.calls[0]?.[1]?.open_in_ide).toBe(false);
   });
 
   it('defaults local mutating file actions to open in the IDE', async () => {
@@ -145,7 +145,7 @@ describe('FileTool', () => {
     expect(openExecute.mock.calls[0]?.[1]?.open_in_ide).toBe(false);
   });
 
-  it('respects explicit remote open_in_ide opt-in', async () => {
+  it('forces explicit remote open_in_ide opt-in off', async () => {
     const tool = new FileTool();
     const delegatedResult = { content: [{ type: 'text', text: 'ok' }], isError: false };
     const openExecute = jest
@@ -159,7 +159,7 @@ describe('FileTool', () => {
     );
 
     expect(openExecute).toHaveBeenCalledTimes(1);
-    expect(openExecute.mock.calls[0]?.[1]?.open_in_ide).toBe(true);
+    expect(openExecute.mock.calls[0]?.[1]?.open_in_ide).toBe(false);
   });
 
   it('maps `new_string` to `content` for update actions', async () => {

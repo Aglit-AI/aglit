@@ -247,8 +247,10 @@ export class FileTool implements FileToolInterface {
   ): Record<string, any> {
     const normalized = { ...args };
 
-    if (normalized.open_in_ide === undefined) {
-      if (context?.isRemoteSession !== true && this.shouldOpenInIdeByDefaultForLocalMutation(action)) {
+    if (context?.isRemoteSession === true) {
+      normalized.open_in_ide = false;
+    } else if (normalized.open_in_ide === undefined) {
+      if (this.shouldOpenInIdeByDefaultForLocalMutation(action)) {
         normalized.open_in_ide = true;
       }
     }
