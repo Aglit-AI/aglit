@@ -1,3 +1,5 @@
+/** @jest-environment jsdom */
+
 import {
   getMostRecentStream,
   getVisibleCollapsedStreams,
@@ -258,6 +260,26 @@ describe('useLiveStreamUI helper logic', () => {
     });
 
     expect(result.map(stream => stream.streamId)).toEqual([]);
+  });
+
+  it('keeps public thumbnails visible when the public stream pane is suppressed', () => {
+    const desktopStream = {
+      streamId: 'display-1',
+      appId: 'desktop',
+      type: 'visual',
+      status: 'running',
+      frames: [{ type: 'visual', path: 'desktop.jpg', timestamp: 1 }],
+    } as any;
+
+    const result = getVisibleCollapsedStreams({
+      orderedStreams: [desktopStream],
+      isPublicLayout: true,
+      suppressPublicStreamPane: true,
+      shouldRenderPublicSplitLayout: true,
+      livePublicPaneStream: desktopStream,
+    });
+
+    expect(result.map(stream => stream.streamId)).toEqual(['display-1']);
   });
 
   it('keeps all desktop thumbnails while the public split pane has multiple desktop streams', () => {

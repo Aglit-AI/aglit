@@ -240,18 +240,20 @@ export function resolvePendingStreamActivation(
 export function getVisibleCollapsedStreams({
   orderedStreams,
   isPublicLayout,
+  suppressPublicStreamPane = false,
   shouldRenderPublicSplitLayout,
   livePublicPaneStream,
   intendedPublicPaneStream,
 }: {
   orderedStreams: LiveStream[];
   isPublicLayout: boolean;
+  suppressPublicStreamPane?: boolean;
   shouldRenderPublicSplitLayout: boolean;
   livePublicPaneStream: LiveStream | null;
   intendedPublicPaneStream?: LiveStream | null;
 }): LiveStream[] {
   const renderableStreams = orderedStreams.filter(stream => canRenderInLiveStreamSurface(stream));
-  if (!isPublicLayout || !shouldRenderPublicSplitLayout) {
+  if (!isPublicLayout || suppressPublicStreamPane || !shouldRenderPublicSplitLayout) {
     return renderableStreams;
   }
   const suppressPaneStream = livePublicPaneStream ?? intendedPublicPaneStream ?? null;

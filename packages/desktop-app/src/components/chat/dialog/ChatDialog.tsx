@@ -5408,6 +5408,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         (isStreamRunning(livePublicPaneStream) && isFreshPublicVisualStream(livePublicPaneStream)))
     : false;
   const shouldRenderPublicSplitLayout = Boolean(
+    !suppressPublicStreamPaneResolved &&
     shouldUseDesktopSplitLayout &&
     (!isRemoteScopedWorkspaceStreamSurface || isRemoteSurfaceChatOpen) &&
     (isTerminalVisibleInPublicPane ||
@@ -5415,6 +5416,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       livePublicPaneStream)
   );
   const shouldRenderPublicStreamOnlyLayout = Boolean(
+    !suppressPublicStreamPaneResolved &&
     enableInlineRemoteStreamLayout &&
     isRemoteScopedWorkspaceStreamSurface &&
     !isRemoteSurfaceChatOpen
@@ -6396,6 +6398,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     return getVisibleCollapsedStreams({
       orderedStreams,
       isPublicLayout,
+      suppressPublicStreamPane: suppressPublicStreamPaneResolved,
       shouldRenderPublicSplitLayout,
       livePublicPaneStream,
       intendedPublicPaneStream: publicPaneStream,
@@ -6405,6 +6408,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     livePublicPaneStream,
     orderedStreams,
     publicPaneStream,
+    suppressPublicStreamPaneResolved,
     shouldRenderPublicSplitLayout,
   ]);
 
