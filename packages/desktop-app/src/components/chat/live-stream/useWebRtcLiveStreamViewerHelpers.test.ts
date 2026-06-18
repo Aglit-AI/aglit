@@ -105,6 +105,52 @@ describe('buildWebRtcViewerTargetKey', () => {
     expect(firstDeviceKey).not.toBe(secondDeviceKey);
   });
 
+  it('keeps local speaker playback out of the viewer target identity', () => {
+    const mutedPlaybackKey = buildWebRtcViewerTargetKey({
+      shouldUseDedicatedWebRtc: true,
+      sessionId: 'session_demo',
+      streamId: 'display-1',
+      streamType: 'desktop',
+      deviceId: 'device_a',
+      desktopDisplayId: 1,
+      speakerAudioEnabled: false,
+    } as any);
+
+    const enabledPlaybackKey = buildWebRtcViewerTargetKey({
+      shouldUseDedicatedWebRtc: true,
+      sessionId: 'session_demo',
+      streamId: 'display-1',
+      streamType: 'desktop',
+      deviceId: 'device_a',
+      desktopDisplayId: 1,
+      speakerAudioEnabled: true,
+    } as any);
+
+    expect(enabledPlaybackKey).toBe(mutedPlaybackKey);
+  });
+
+  it('changes when viewer microphone capture changes', () => {
+    const microphoneOffKey = buildWebRtcViewerTargetKey({
+      shouldUseDedicatedWebRtc: true,
+      sessionId: 'session_demo',
+      streamId: 'display-1',
+      streamType: 'desktop',
+      deviceId: 'device_a',
+      viewerMicrophoneEnabled: false,
+    });
+
+    const microphoneOnKey = buildWebRtcViewerTargetKey({
+      shouldUseDedicatedWebRtc: true,
+      sessionId: 'session_demo',
+      streamId: 'display-1',
+      streamType: 'desktop',
+      deviceId: 'device_a',
+      viewerMicrophoneEnabled: true,
+    });
+
+    expect(microphoneOnKey).not.toBe(microphoneOffKey);
+  });
+
   it('returns null when dedicated webrtc is not active', () => {
     expect(
       buildWebRtcViewerTargetKey({

@@ -162,13 +162,13 @@ const HOST_SESSION_NOT_FOUND_RETRY_LIMIT = 8;
 const HOST_SESSION_NOT_FOUND_RETRY_DELAY_MS = 100;
 const MAX_WEBRTC_HOSTS_PER_STREAM = 16;
 const MAX_WEBRTC_HOSTS_TOTAL = 32;
-const DESKTOP_WEBRTC_TARGET_FPS = 24;
+const DESKTOP_WEBRTC_TARGET_FPS = 30;
 const DESKTOP_WEBRTC_MAX_FPS = 30;
 const DESKTOP_WEBRTC_CAPTURE_WIDTH = 1920;
 const DESKTOP_WEBRTC_CAPTURE_HEIGHT = 1200;
 const DESKTOP_WEBRTC_MIN_CAPTURE_WIDTH = 1280;
 const DESKTOP_WEBRTC_MIN_CAPTURE_HEIGHT = 800;
-const DESKTOP_WEBRTC_MAX_BITRATE_BPS = 8_000_000;
+const DESKTOP_WEBRTC_MAX_BITRATE_BPS = 16_000_000;
 const DESKTOP_WEBRTC_NATIVE_SOURCE_LOOKUP_TIMEOUT_MS = 20_000;
 const DESKTOP_WEBRTC_NATIVE_PROGRESS_TIMEOUT_MS = 2_500;
 const WEBRTC_TYPE_BATCH_DELAY_MS = 16;
@@ -403,24 +403,98 @@ const buildDesktopCaptureConstraints = (
     },
   }) as MediaStreamConstraints;
 
-const buildDesktopDisplayMediaConstraints = (captureSpeakerAudio: boolean): DisplayMediaStreamOptions =>
-  ({
-    audio: captureSpeakerAudio,
-    video: {
-      frameRate: {
-        ideal: DESKTOP_WEBRTC_TARGET_FPS,
-        max: DESKTOP_WEBRTC_MAX_FPS,
-      },
-      width: {
-        min: DESKTOP_WEBRTC_MIN_CAPTURE_WIDTH,
-        max: DESKTOP_WEBRTC_CAPTURE_WIDTH,
-      },
-      height: {
-        min: DESKTOP_WEBRTC_MIN_CAPTURE_HEIGHT,
-        max: DESKTOP_WEBRTC_CAPTURE_HEIGHT,
-      },
-    },
-  }) as DisplayMediaStreamOptions;
+const stopMediaStreamTracks = (stream: MediaStream | null | undefined): void => {
+  for (const track of stream?.getTracks() ?? []) {
+    try {
+      track.stop();
+    } catch {
+      // Ignore cleanup races.
+    }
+  }
+};
+
+const VIRTUAL_SYSTEM_AUDIO_DEVICE_PATTERN = /blackhole|loopback|soundflower|virtual|aggregate/i;
+
+const getDeviceLabel = (device: MediaDeviceInfo): string =>
+  [device.label, device.groupId, device.deviceId].filter(Boolean).join(' ');
+
+const summarizeAudioInputDevice = (device: MediaDeviceInfo): Record<string, unknown> => ({
+  kind: device.kind,
+  label: device.label || null,
+  hasDeviceId: Boolean(device.deviceId),
+  hasGroupId: Boolean(device.groupId),
+  isVirtualSystemAudio: VIRTUAL_SYSTEM_AUDIO_DEVICE_PATTERN.test(getDeviceLabel(device)),
+});
+
+const buildMacSystemAudioConstraints = (deviceId?: string | null): MediaStreamConstraints => ({
+  audio: {
+    echoCancellation: false,
+    noiseSuppression: false,
+    autoGainControl: false,
+    ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
+  },
+  video: false,
+});
+
+const findVirtualSystemAudioInput = async (): Promise<MediaDeviceInfo | null> => {
+  if (typeof navigator.mediaDevices.enumerateDevices !== 'function') {
+    return null;
+  }
+
+  const devices = await navigator.mediaDevices.enumerateDevices();
+  const audioInputDevices = devices.filter(device => device.kind === 'audioinput');
+  const virtualInput =
+    audioInputDevices.find(device =>
+      VIRTUAL_SYSTEM_AUDIO_DEVICE_PATTERN.test(getDeviceLabel(device))
+    ) ?? null;
+  console.log('[RemoteDesktopWebRtcHost] macOS audio input devices for speaker fallback', {
+    inputCount: audioInputDevices.length,
+    selectedVirtualInput: virtualInput ? summarizeAudioInputDevice(virtualInput) : null,
+    inputs: audioInputDevices.map(summarizeAudioInputDevice),
+  });
+  return virtualInput;
+};
+
+const captureMacVirtualSystemAudio = async (): Promise<MediaStream | null> => {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    return null;
+  }
+
+  let initialVirtualInput: MediaDeviceInfo | null = null;
+  try {
+    initialVirtualInput = await findVirtualSystemAudioInput();
+  } catch (error) {
+    console.warn('[RemoteDesktopWebRtcHost] Failed to enumerate audio input devices', {
+      phase: 'before-permission',
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+
+  const provisionalStream = await navigator.mediaDevices.getUserMedia(
+    buildMacSystemAudioConstraints(initialVirtualInput?.deviceId || null)
+  );
+
+  if (initialVirtualInput?.deviceId) {
+    return provisionalStream;
+  }
+
+  try {
+    const virtualInputAfterPermission = await findVirtualSystemAudioInput();
+    if (virtualInputAfterPermission?.deviceId) {
+      stopMediaStreamTracks(provisionalStream);
+      return await navigator.mediaDevices.getUserMedia(
+        buildMacSystemAudioConstraints(virtualInputAfterPermission.deviceId)
+      );
+    }
+  } catch (error) {
+    console.warn('[RemoteDesktopWebRtcHost] Failed to enumerate audio input devices', {
+      phase: 'after-permission',
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+
+  return provisionalStream;
+};
 
 const applyDesktopVideoSenderQualityProfile = (peer: RTCPeerConnection): void => {
   for (const sender of peer.getSenders()) {
@@ -448,11 +522,11 @@ const applyDesktopVideoSenderQualityProfile = (peer: RTCPeerConnection): void =>
     void sender
       .setParameters({
         ...parameters,
-        degradationPreference: 'balanced',
+        degradationPreference: 'maintain-resolution',
         encodings: nextEncodings,
       })
       .catch(error => {
-        console.warn('[RemoteDesktopWebRtcHost] Failed to raise video sender quality profile', {
+        console.warn('[RemoteDesktopWebRtcHost] Failed to apply video sender quality profile', {
           error,
         });
       });
@@ -1480,20 +1554,53 @@ export function RemoteDesktopWebRtcHostProvider({
           if (sourceResult?.success && typeof sourceResult.sourceId === 'string') {
             try {
               const getUserMediaStartedAt = Date.now();
+              displayStream = await navigator.mediaDevices.getUserMedia(
+                buildDesktopCaptureConstraints(
+                  sourceResult.sourceId,
+                  request.captureSpeakerAudio === true
+                )
+              );
+              const [nativeTrack] = displayStream.getVideoTracks();
+              let audioTracks = displayStream.getAudioTracks();
               if (
                 request.captureSpeakerAudio === true &&
-                typeof navigator.mediaDevices.getDisplayMedia === 'function'
+                audioTracks.length === 0 &&
+                /mac/i.test(navigator.platform || '')
               ) {
-                displayStream = await navigator.mediaDevices.getDisplayMedia(
-                  buildDesktopDisplayMediaConstraints(true)
-                );
-              } else {
-                displayStream = await navigator.mediaDevices.getUserMedia(
-                  buildDesktopCaptureConstraints(sourceResult.sourceId, false)
-                );
+                try {
+                  const macVirtualAudioStream = await captureMacVirtualSystemAudio();
+                  if (!macVirtualAudioStream) {
+                    throw new Error('No macOS virtual/default audio input stream was available');
+                  }
+                  const [virtualAudioTrack] = macVirtualAudioStream.getAudioTracks();
+                  if (virtualAudioTrack) {
+                    displayStream.addTrack(virtualAudioTrack);
+                    audioTracks = displayStream.getAudioTracks();
+                    logWebRtcHostInfo('Attached macOS virtual system audio track', {
+                      sessionId: currentSessionId,
+                      webrtcSessionId: request.webrtcSessionId,
+                      streamId: request.streamId,
+                      audioTrackCount: audioTracks.length,
+                      settings:
+                        typeof virtualAudioTrack.getSettings === 'function'
+                          ? virtualAudioTrack.getSettings()
+                          : null,
+                    });
+                  } else {
+                    stopMediaStreamTracks(macVirtualAudioStream);
+                  }
+                } catch (error) {
+                  console.warn(
+                    '[RemoteDesktopWebRtcHost] macOS virtual system audio capture failed',
+                    {
+                      sessionId: currentSessionId,
+                      webrtcSessionId: request.webrtcSessionId,
+                      streamId: request.streamId,
+                      error: error instanceof Error ? error.message : String(error),
+                    }
+                  );
+                }
               }
-              const [nativeTrack] = displayStream.getVideoTracks();
-              const audioTracks = displayStream.getAudioTracks();
               const nativeProgress = await waitForNativeCaptureProgress(displayStream);
               logWebRtcHostInfo('Native desktop capture ready', {
                 sessionId: currentSessionId,
@@ -1509,6 +1616,20 @@ export function RemoteDesktopWebRtcHostProvider({
                 trackSettings:
                   typeof nativeTrack?.getSettings === 'function' ? nativeTrack.getSettings() : null,
               });
+              if (request.captureSpeakerAudio === true && audioTracks.length === 0) {
+                console.warn(
+                  '[RemoteDesktopWebRtcHost] Speaker audio requested but no host audio track is available',
+                  {
+                    sessionId: currentSessionId,
+                    webrtcSessionId: request.webrtcSessionId,
+                    streamId: request.streamId,
+                    streamType: request.streamType,
+                    platform: navigator.platform,
+                    reason:
+                      'The captured MediaStream only contains video tracks, so the viewer speaker button has no remote audio to play.',
+                  }
+                );
+              }
               const nativeTrackLive = nativeTrack?.readyState === 'live';
               const nativeTrackSettings =
                 typeof nativeTrack?.getSettings === 'function' ? nativeTrack.getSettings() : {};
@@ -2052,7 +2173,23 @@ export function RemoteDesktopWebRtcHostProvider({
           );
         };
 
-        for (const track of displayStream.getTracks()) {
+        const hostTracks = displayStream.getTracks();
+        console.log('[RemoteDesktopWebRtcHost] Adding host media tracks to peer', {
+          sessionId: currentSessionId,
+          streamId: request.streamId,
+          webrtcSessionId: request.webrtcSessionId,
+          trackCount: hostTracks.length,
+          audioTrackCount: displayStream.getAudioTracks().length,
+          videoTrackCount: displayStream.getVideoTracks().length,
+          tracks: hostTracks.map(track => ({
+            kind: track.kind,
+            enabled: track.enabled,
+            muted: track.muted,
+            readyState: track.readyState,
+            settings: typeof track.getSettings === 'function' ? track.getSettings() : null,
+          })),
+        });
+        for (const track of hostTracks) {
           peer.addTrack(track, displayStream);
         }
         applyDesktopVideoSenderQualityProfile(peer);

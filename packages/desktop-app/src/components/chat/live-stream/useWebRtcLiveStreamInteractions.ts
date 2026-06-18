@@ -134,9 +134,7 @@ const isLocalEditableElementFocused = (): boolean => {
   return isEditableKeyboardTarget(document.activeElement);
 };
 
-const isFnProxyKeyboardEvent = (
-  event: Pick<globalThis.KeyboardEvent, 'key' | 'code'>
-): boolean => {
+const isFnProxyKeyboardEvent = (event: Pick<globalThis.KeyboardEvent, 'key' | 'code'>): boolean => {
   const key = event.key.trim().toLowerCase();
   const code = event.code.trim().toLowerCase();
   return key === 'fn' || key === 'function' || code === 'fn' || code === 'function';
@@ -253,7 +251,6 @@ export const useWebRtcLiveStreamInteractions = ({
   const pendingKeyboardTypeTimerRef = useRef<number | null>(null);
   const pendingKeyboardBatchStartedAtRef = useRef<number | null>(null);
   const lastKeyboardInputForwardedAtRef = useRef(0);
-  const lastPasteHandledAtRef = useRef(0);
   const fnProxyActiveRef = useRef(false);
   const trackpadTouchStartTimerRef = useRef<number | null>(null);
   const pendingTouchTapTimerRef = useRef<number | null>(null);
@@ -414,20 +411,6 @@ export const useWebRtcLiveStreamInteractions = ({
       }, delayMs);
     },
     [flushPendingKeyboardType]
-  );
-
-  const sendKeyboardTypeNow = useCallback(
-    (text: string) => {
-      if (!text) {
-        return;
-      }
-      flushPendingKeyboardType();
-      if (!interaction.isReady) {
-        return;
-      }
-      void interaction.type({ text, reason: 'User typed into live stream' });
-    },
-    [flushPendingKeyboardType, interaction]
   );
 
   useEffect(() => {
@@ -2509,6 +2492,7 @@ export const useWebRtcLiveStreamInteractions = ({
       }
 
       preventDefaultIfAllowed(event);
+      event.stopPropagation();
       if (event.ctrlKey || event.metaKey) {
         const zoomFactor = event.deltaY > 0 ? 0.92 : 1.08;
         updateZoom(zoomRef.current * zoomFactor);
@@ -3246,7 +3230,7 @@ export const useWebRtcLiveStreamInteractions = ({
   const processKeyboardEvent = useCallback(
     (
       event: ReactKeyboardEvent<HTMLDivElement> | globalThis.KeyboardEvent,
-      options?: { allowGlobalFnProxy?: boolean }
+      options?: { allowGlobalFnProxy?: boolean; allowGlobalKeyboard?: boolean }
     ) => {
       if (!isInteractive || !interaction.isReady) {
         return;
@@ -3264,7 +3248,8 @@ export const useWebRtcLiveStreamInteractions = ({
         return;
       }
       const allowGlobalFnProxy = options?.allowGlobalFnProxy === true && isFnProxyEvent;
-      if (container && event.target !== container && !allowGlobalFnProxy) {
+      const allowGlobalKeyboard = options?.allowGlobalKeyboard === true;
+      if (container && event.target !== container && !allowGlobalFnProxy && !allowGlobalKeyboard) {
         return;
       }
       const editableTarget = isEditableKeyboardTarget(event.target);
@@ -3331,43 +3316,6 @@ export const useWebRtcLiveStreamInteractions = ({
           },
         });
       } else if (event.key.length === 1 && (event.metaKey || event.ctrlKey || event.altKey)) {
-        const isPasteShortcut = (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'v';
-        if (isPasteShortcut && !event.altKey) {
-          flushPendingKeyboardType();
-          const pasteRequestAt = Date.now();
-          if (interactiveContainerRef.current) {
-            interactiveContainerRef.current.focus();
-          }
-          window.setTimeout(() => {
-            if (lastPasteHandledAtRef.current >= pasteRequestAt) {
-              return;
-            }
-            if (
-              typeof navigator === 'undefined' ||
-              typeof navigator.clipboard?.readText !== 'function'
-            ) {
-              return;
-            }
-            void navigator.clipboard
-              .readText()
-              .then(text => {
-                if (!text || lastPasteHandledAtRef.current >= pasteRequestAt) {
-                  return;
-                }
-                lastPasteHandledAtRef.current = Date.now();
-                void interaction.type({
-                  text,
-                  reason: 'User pasted local clipboard into live stream',
-                });
-              })
-              .catch(error => {
-                console.warn('[WebRtcInputDebug] Failed to read local clipboard for stream paste', {
-                  error,
-                });
-              });
-          }, 60);
-          return;
-        }
         preventDefaultIfAllowed(event);
         flushPendingKeyboardType();
         void interaction.key({
@@ -3469,8 +3417,13 @@ export const useWebRtcLiveStreamInteractions = ({
         return;
       }
       if (!fnProxyActiveRef.current) {
+        if (!hasStreamInputFocus()) {
+          return;
+        }
+        processKeyboardEvent(event, { allowGlobalKeyboard: true });
         return;
       }
+      processKeyboardEvent(event, { allowGlobalFnProxy: true, allowGlobalKeyboard: true });
     };
 
     const handleWindowKeyUp = (event: globalThis.KeyboardEvent) => {
@@ -3502,111 +3455,6 @@ export const useWebRtcLiveStreamInteractions = ({
       fnProxyActiveRef.current = false;
     };
   }, [hasStreamInputFocus, isInteractive, processKeyboardEvent]);
-
-  // Support pasting into the desktop (and other visual) stream.
-  // When the stream has focus/hover, a paste event will inject the clipboard text
-  // by queuing it as keyboard type input. This types the pasted content into whatever
-  // is focused on the remote desktop, effectively "accepting pasting" in the stream.
-  // The auth error you showed (missing_session) can occur if the remote binding
-  // isn't established for the page; the input over data channel (after WebRTC connect)
-  // should still work once connected, and this makes paste feed into the input path.
-  const handlePaste = useCallback(
-    (event: React.ClipboardEvent | ClipboardEvent) => {
-      if (!isInteractive) return;
-      const text = (event as any).clipboardData?.getData('text/plain') ?? '';
-      if (text) {
-        preventDefaultIfAllowed(event);
-        lastPasteHandledAtRef.current = Date.now();
-        sendKeyboardTypeNow(text);
-      }
-    },
-    [isInteractive, sendKeyboardTypeNow]
-  );
-
-  const handleCopy = useCallback(
-    (event: React.ClipboardEvent | ClipboardEvent) => {
-      if (!isInteractive) return;
-      // When the user presses Cmd+C / Ctrl+C while the desktop stream has focus,
-      // we forward the key combination (in the keydown handler) so the remote
-      // host performs the copy using the *remote device's own clipboard and
-      // keyboard shortcut*.
-      // We preventDefault on the copy event to stop the browser from trying
-      // to copy (usually nothing useful) from the viewer-side DOM into the
-      // local clipboard.
-      preventDefaultIfAllowed(event);
-    },
-    [isInteractive]
-  );
-
-  useEffect(() => {
-    if (!isInteractive) {
-      return;
-    }
-    const container = interactiveContainerRef.current;
-    if (!container) return;
-
-    const onPaste = (ev: ClipboardEvent) => {
-      if (isEditableKeyboardTarget(ev.target) || isLocalEditableElementFocused()) {
-        return;
-      }
-      // Only if the stream looks focused for input (use same broad check as keys)
-      const streamHasDomFocus =
-        typeof document !== 'undefined' &&
-        (document.activeElement === container || container.contains(document.activeElement));
-      const recent = Date.now() - lastPointerActivityRef.current < 4000;
-      if (
-        !hoverFocusedRef.current &&
-        pointerCaptureRef.current == null &&
-        !streamHasDomFocus &&
-        !recent
-      ) {
-        return;
-      }
-      handlePaste(ev as any);
-    };
-
-    container.addEventListener('paste', onPaste as any);
-
-    return () => {
-      container.removeEventListener('paste', onPaste as any);
-    };
-  }, [isInteractive, handlePaste, interactiveContainerRef]);
-
-  // Symmetric handling for copy (Cmd+C / Ctrl+C).
-  // Forward the shortcut to the remote so it copies to the remote device's clipboard.
-  // Suppress the browser's default copy-from-DOM behavior on the viewer side.
-  useEffect(() => {
-    if (!isInteractive) {
-      return;
-    }
-    const container = interactiveContainerRef.current;
-    if (!container) return;
-
-    const onCopy = (ev: ClipboardEvent) => {
-      if (isEditableKeyboardTarget(ev.target) || isLocalEditableElementFocused()) {
-        return;
-      }
-      const streamHasDomFocus =
-        typeof document !== 'undefined' &&
-        (document.activeElement === container || container.contains(document.activeElement));
-      const recent = Date.now() - lastPointerActivityRef.current < 4000;
-      if (
-        !hoverFocusedRef.current &&
-        pointerCaptureRef.current == null &&
-        !streamHasDomFocus &&
-        !recent
-      ) {
-        return;
-      }
-      handleCopy(ev as any);
-    };
-
-    container.addEventListener('copy', onCopy as any);
-
-    return () => {
-      container.removeEventListener('copy', onCopy as any);
-    };
-  }, [isInteractive, handleCopy, interactiveContainerRef]);
 
   const handleTypeSubmit = useCallback(() => {
     const value = typeInput;

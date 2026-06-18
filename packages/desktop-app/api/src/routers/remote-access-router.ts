@@ -79,6 +79,40 @@ type RemoteAccessBodyRequest = Request & {
   rawBody?: Buffer;
 };
 
+type DesktopDisplayBounds = { x?: number; y?: number; width: number; height: number };
+
+const resolveDesktopDisplayBounds = async (
+  desktopService: DesktopService,
+  displayId: number
+): Promise<DesktopDisplayBounds | undefined> => {
+  let displays: Awaited<ReturnType<DesktopService['getDisplays']>>;
+  try {
+    displays = await desktopService.getDisplays();
+  } catch (error) {
+    console.warn('[RemoteAccessRouter] Failed to resolve desktop display bounds:', error);
+    return undefined;
+  }
+  const display = displays.find(
+    candidate => Number.parseInt(String(candidate.id), 10) === displayId
+  );
+  const bounds = display?.bounds;
+  if (
+    !bounds ||
+    typeof bounds.width !== 'number' ||
+    typeof bounds.height !== 'number' ||
+    !Number.isFinite(bounds.width) ||
+    !Number.isFinite(bounds.height)
+  ) {
+    return undefined;
+  }
+  return {
+    ...(typeof bounds.x === 'number' && Number.isFinite(bounds.x) ? { x: bounds.x } : {}),
+    ...(typeof bounds.y === 'number' && Number.isFinite(bounds.y) ? { y: bounds.y } : {}),
+    width: bounds.width,
+    height: bounds.height,
+  };
+};
+
 const getMainServerHost = (): string => {
   const configuredHost = (process.env.SERVER_HOST || '').trim();
   if (configuredHost && configuredHost !== '0.0.0.0' && configuredHost !== '::') {
@@ -698,6 +732,7 @@ const handleStartDesktopLiveStream = async (req: Request, res: Response) => {
 
   try {
     const desktopService = container.resolve(DesktopService);
+    const displayBounds = await resolveDesktopDisplayBounds(desktopService, displayId);
     let ensureDesktopStreamMs = 0;
     if (streamTransport !== 'webrtc') {
       const ensureStartedAt = Date.now();
@@ -750,6 +785,7 @@ const handleStartDesktopLiveStream = async (req: Request, res: Response) => {
       success: true,
       streamId,
       displayId,
+      ...(displayBounds ? { displayBounds } : {}),
       streamTransport,
     });
   } catch (error) {

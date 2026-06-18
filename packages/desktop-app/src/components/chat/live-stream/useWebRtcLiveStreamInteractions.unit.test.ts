@@ -196,7 +196,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     );
   });
 
-  it('pastes clipboard event text into the remote stream after Command+V', () => {
+  it('forwards Command+V as a remote key chord', () => {
     const payloads: SentInputPayload[] = [];
     render(createElement(InteractionHarness, { payloads }));
     const stream = screen.getByTestId('stream');
@@ -210,17 +210,62 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
       cancelable: true,
     });
 
-    fireEvent.paste(stream, {
-      clipboardData: {
-        getData: (type: string) => (type === 'text/plain' ? 'pasted text' : ''),
-      },
+    expect(payloads).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'key',
+          key: 'v',
+          modifiers: expect.objectContaining({ command: true }),
+        }),
+      ])
+    );
+  });
+
+  it('forwards Shift+Return from the window when the stream owns input focus', () => {
+    const payloads: SentInputPayload[] = [];
+    render(createElement(InteractionHarness, { payloads }));
+    const stream = screen.getByTestId('stream');
+
+    stream.focus();
+    fireEvent.keyDown(window, {
+      key: 'Enter',
+      code: 'Enter',
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
     });
 
     expect(payloads).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          type: 'type',
-          text: 'pasted text',
+          type: 'key',
+          key: 'enter',
+          modifiers: expect.objectContaining({ shift: true }),
+        }),
+      ])
+    );
+  });
+
+  it('forwards Command+C from the window when the stream owns input focus', () => {
+    const payloads: SentInputPayload[] = [];
+    render(createElement(InteractionHarness, { payloads }));
+    const stream = screen.getByTestId('stream');
+
+    stream.focus();
+    fireEvent.keyDown(window, {
+      key: 'c',
+      code: 'KeyC',
+      metaKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+
+    expect(payloads).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'key',
+          key: 'c',
+          modifiers: expect.objectContaining({ command: true }),
         }),
       ])
     );

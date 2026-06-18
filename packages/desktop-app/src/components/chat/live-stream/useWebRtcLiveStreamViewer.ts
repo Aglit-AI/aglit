@@ -56,7 +56,7 @@ const WEBRTC_HEARTBEAT_POLL_MS = 5_000;
 const WEBRTC_CONNECTED_POLL_FAILURE_BACKOFF_MS = 750;
 const WEBRTC_CONNECTED_POLL_MAX_DELAY_MS = 5_000;
 const WEBRTC_DISCONNECTED_RESTART_GRACE_MS = 30_000;
-const WEBRTC_FOCUSED_DISCONNECTED_RESTART_GRACE_MS = 8_000;
+const WEBRTC_FOCUSED_DISCONNECTED_RESTART_GRACE_MS = 30_000;
 const WEBRTC_FOCUS_RETRY_COOLDOWN_MS = 1_000;
 const WEBRTC_ACTIVE_RECONNECT_INTERVAL_MS = 5_000;
 const WEBRTC_TRANSIENT_STARTUP_RETRY_MS = 5_000;
@@ -623,7 +623,7 @@ export const useWebRtcLiveStreamViewer = ({
         windowId: windowId ?? null,
         windowName: windowName ?? null,
         desktopDisplayId: desktopDisplayId ?? null,
-        speakerAudioEnabled,
+        captureSpeakerAudio: speakerAudioEnabled,
         viewerMicrophoneEnabled,
       });
       recordViewerDebugStep('before-create-session', {
@@ -1895,7 +1895,6 @@ export const useWebRtcLiveStreamViewer = ({
       browserTabId,
       deviceId,
       desktopDisplayId,
-      speakerAudioEnabled,
       viewerMicrophoneEnabled,
       sessionId,
       shouldUseDedicatedWebRtc,
@@ -1963,7 +1962,6 @@ export const useWebRtcLiveStreamViewer = ({
       browserTabId,
       deviceId,
       desktopDisplayId,
-      speakerAudioEnabled,
       viewerMicrophoneEnabled,
       sessionId,
       shouldUseDedicatedWebRtc,

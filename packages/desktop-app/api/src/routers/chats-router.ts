@@ -90,6 +90,40 @@ import {
   writeRemoteSseData,
 } from './remote-access-sse';
 
+type DesktopDisplayBounds = { x?: number; y?: number; width: number; height: number };
+
+const resolveDesktopDisplayBounds = async (
+  desktopService: DesktopService,
+  displayId: number
+): Promise<DesktopDisplayBounds | undefined> => {
+  let displays: Awaited<ReturnType<DesktopService['getDisplays']>>;
+  try {
+    displays = await desktopService.getDisplays();
+  } catch (error) {
+    console.warn('[DesktopChat] Failed to resolve desktop display bounds:', error);
+    return undefined;
+  }
+  const display = displays.find(
+    candidate => Number.parseInt(String(candidate.id), 10) === displayId
+  );
+  const bounds = display?.bounds;
+  if (
+    !bounds ||
+    typeof bounds.width !== 'number' ||
+    typeof bounds.height !== 'number' ||
+    !Number.isFinite(bounds.width) ||
+    !Number.isFinite(bounds.height)
+  ) {
+    return undefined;
+  }
+  return {
+    ...(typeof bounds.x === 'number' && Number.isFinite(bounds.x) ? { x: bounds.x } : {}),
+    ...(typeof bounds.y === 'number' && Number.isFinite(bounds.y) ? { y: bounds.y } : {}),
+    width: bounds.width,
+    height: bounds.height,
+  };
+};
+
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
   ? (...args) => console.log(...args)
@@ -143,6 +177,21 @@ const copyStringHeader = (
   if (typeof normalized === 'string' && normalized.trim().length > 0) {
     headers[targetName] = normalized;
   }
+};
+
+const readRequesterRemoteAuth = (req: Request) => {
+  const candidates = [
+    req.headers['x-aglit-user-email'],
+    req.headers['x-cloudflare-oauth-email'],
+    req.headers['cf-access-authenticated-user-email'],
+  ];
+  for (const candidate of candidates) {
+    const value = Array.isArray(candidate) ? candidate[0] : candidate;
+    if (typeof value === 'string' && value.trim().length > 0) {
+      return { authMode: 'email' as const, userEmail: value.trim().toLowerCase() };
+    }
+  }
+  return undefined;
 };
 
 export const buildProviderStreamForwardHeaders = (req: Request): Record<string, string> => {
@@ -1647,6 +1696,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       remoteAuth,
     } = req.body ?? {};
     const focusRequested = parseSessionFocusFlag(focus);
+    const headerRemoteAuth = readRequesterRemoteAuth(req);
     const result = await initializeAgentSession(
       {
         agentId: normalizedAgentId,
@@ -1657,7 +1707,10 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         userInitiated,
         remotelyInitiated,
         autoApproveTools,
-        remoteAuth,
+        remoteAuth:
+          remoteAuth && typeof remoteAuth === 'object' && !Array.isArray(remoteAuth)
+            ? remoteAuth
+            : headerRemoteAuth,
       },
       {
         agentManagementService,
@@ -2080,6 +2133,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       const streamId = `display-${resolvedDisplayId}`;
       const label = `Desktop #${resolvedDisplayId}`;
       const captureTarget = { type: 'display' as const, displayId: resolvedDisplayId };
+      const displayBounds = await resolveDesktopDisplayBounds(desktopService, resolvedDisplayId);
 
       if (streamTransport !== 'webrtc') {
         await desktopService.ensureDesktopStreamStarted({
@@ -2115,6 +2169,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         success: true,
         streamId,
         displayId: resolvedDisplayId,
+        ...(displayBounds ? { displayBounds } : {}),
         streamTransport,
       });
     } catch (error: any) {

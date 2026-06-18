@@ -969,6 +969,18 @@ export interface LiveStream {
   windowId: string;
 
   /**
+   * Numeric display identifier for full desktop streams.
+   * Used by WebRTC input routing to send display-scoped pointer coordinates.
+   */
+  displayId?: number;
+
+  /**
+   * Display bounds for full desktop streams.
+   * Used by live WebRTC input routing when no frame-backed metadata is available.
+   */
+  displayBounds?: { x?: number; y?: number; width: number; height: number };
+
+  /**
    * Optional browser tab identifier when available.
    * For extension-backed browser automation this is the canonical tab identity.
    */

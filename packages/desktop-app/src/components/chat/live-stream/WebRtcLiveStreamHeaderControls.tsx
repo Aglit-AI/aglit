@@ -15,7 +15,6 @@ import {
   Minimize,
   Monitor,
   Mouse,
-  Search,
   Terminal,
   Volume2,
   VolumeX,
@@ -64,7 +63,6 @@ export function WebRtcLiveStreamHeaderControls({
   handleFixedKey,
   handlePlatformShortcut,
   handleReturnKeySubmit,
-  handleSearchShortcut,
   handleTypeSubmit,
   framesVisible = false,
   isInteractive,
@@ -310,21 +308,6 @@ export function WebRtcLiveStreamHeaderControls({
             <Maximize className="h-4 w-4" aria-hidden="true" />
           )
         )}
-      </button>
-    );
-  }
-  if (showDesktopActionControls && !isPreview) {
-    pushAction(
-      'search',
-      <button
-        type="button"
-        disabled={!isInteractive}
-        {...buildActionButtonHandlers(handleSearchShortcut)}
-        className={interactiveActionButtonClass()}
-        title="Open search"
-        aria-label="Open apps or search"
-      >
-        {renderActionContent('Search', <Search className="h-4 w-4" aria-hidden="true" />)}
       </button>
     );
   }

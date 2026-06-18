@@ -2052,6 +2052,28 @@ const cleanupPendingDisplayMediaTargets = (): void => {
   }
 };
 
+const getPendingDisplayMediaTargetForRequest = (
+  webContentsId: number | null
+): { key: number | null; target: PendingDisplayMediaTarget | null; usedFallback: boolean } => {
+  if (webContentsId != null) {
+    const target = pendingDisplayMediaTargetsByWebContentsId.get(webContentsId);
+    if (target) {
+      return { key: webContentsId, target, usedFallback: false };
+    }
+  }
+
+  const now = Date.now();
+  const recentTargets = [...pendingDisplayMediaTargetsByWebContentsId.entries()]
+    .filter(([, target]) => now - target.requestedAt <= 5_000)
+    .sort((left, right) => right[1].requestedAt - left[1].requestedAt);
+  const [fallbackKey, fallbackTarget] = recentTargets[0] ?? [];
+  return {
+    key: typeof fallbackKey === 'number' ? fallbackKey : null,
+    target: fallbackTarget ?? null,
+    usedFallback: Boolean(fallbackTarget),
+  };
+};
+
 const configureDesktopDisplayMediaRequestHandler = (): void => {
   if (displayMediaRequestHandlerConfigured || !electronSession?.defaultSession) {
     return;
@@ -2071,8 +2093,8 @@ const configureDesktopDisplayMediaRequestHandler = (): void => {
       async (request: any, callback: (selection: any) => void) => {
         cleanupPendingDisplayMediaTargets();
         const webContentsId = getDisplayMediaRequestWebContentsId(request);
-        const pendingTarget =
-          webContentsId != null ? pendingDisplayMediaTargetsByWebContentsId.get(webContentsId) : null;
+        const pendingTargetMatch = getPendingDisplayMediaTargetForRequest(webContentsId);
+        const pendingTarget = pendingTargetMatch.target;
 
         try {
           const source = pendingTarget
@@ -2129,6 +2151,8 @@ const configureDesktopDisplayMediaRequestHandler = (): void => {
             pendingTarget?.captureSpeakerAudio === true && request?.audioRequested !== false;
           console.log('[DesktopCapture] Granting getDisplayMedia request', {
             webContentsId,
+            pendingTargetKey: pendingTargetMatch.key,
+            usedPendingTargetFallback: pendingTargetMatch.usedFallback,
             streamId: pendingTarget?.streamId ?? null,
             streamType: pendingTarget?.streamType ?? null,
             sourceId: selectedSource.id ?? null,
@@ -2146,8 +2170,8 @@ const configureDesktopDisplayMediaRequestHandler = (): void => {
           });
           callback({});
         } finally {
-          if (webContentsId != null) {
-            pendingDisplayMediaTargetsByWebContentsId.delete(webContentsId);
+          if (pendingTargetMatch.key != null) {
+            pendingDisplayMediaTargetsByWebContentsId.delete(pendingTargetMatch.key);
           }
         }
       },
@@ -5278,24 +5302,35 @@ const registerAppLevelIpcHandlers = () => {
         return { success: false, error: 'sessionId and message are required' };
       }
       try {
-        console.log('[remote-desktop:dispatch-webrtc-input] received', {
-          sessionId,
-          agentId: agentId || null,
-          type: payload.message.type,
-          target: payload.message.target,
-        });
-        if (await tryDispatchDirectDesktopWebRtcInput(sessionId, payload.message)) {
-          console.log('[remote-desktop:dispatch-webrtc-input] handled by direct preflight path', {
+        const shouldLogInputDispatch =
+          process.env.AGLIT_WEBRTC_INPUT_DEBUG === '1' ||
+          (payload.message.type !== 'move' &&
+            payload.message.type !== 'mouseDrag' &&
+            payload.message.type !== 'scroll');
+        if (shouldLogInputDispatch) {
+          console.log('[remote-desktop:dispatch-webrtc-input] received', {
             sessionId,
+            agentId: agentId || null,
             type: payload.message.type,
+            target: payload.message.target,
           });
+        }
+        if (await tryDispatchDirectDesktopWebRtcInput(sessionId, payload.message)) {
+          if (shouldLogInputDispatch) {
+            console.log('[remote-desktop:dispatch-webrtc-input] handled by direct preflight path', {
+              sessionId,
+              type: payload.message.type,
+            });
+          }
           return { success: true, directDesktop: true };
         }
         await dispatchWebRtcInput(agentId || null, sessionId, payload.message);
-        console.log('[remote-desktop:dispatch-webrtc-input] handled by dispatch path', {
-          sessionId,
-          type: payload.message.type,
-        });
+        if (shouldLogInputDispatch) {
+          console.log('[remote-desktop:dispatch-webrtc-input] handled by dispatch path', {
+            sessionId,
+            type: payload.message.type,
+          });
+        }
         return { success: true };
       } catch (error) {
         console.warn('[remote-desktop:dispatch-webrtc-input] failed', {

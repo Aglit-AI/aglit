@@ -153,6 +153,14 @@ const isRemoteChatMode = (): boolean => Boolean(getRemoteMediaRouting().pagePref
 const isWorkspaceMediaAuthReady = (): boolean =>
   isRemoteAccessAuthReady() || getRemoteRuntime().authReady;
 
+const shouldSignRemoteMediaRequest = (): boolean => {
+  if (isRemoteUserChat()) {
+    return true;
+  }
+  const runtime = getRemoteRuntime();
+  return runtime.enabled && runtime.authReady;
+};
+
 const getRemoteSessionAssetPrefix = (): string => {
   return getRemoteMediaRouting().pagePrefix ?? '';
 };
@@ -670,6 +678,53 @@ function urlNeedsSecureFetch(url: string): boolean {
   return isRemoteUserChat() || isRemotePublicChat();
 }
 
+const getRuntimeMediaRequestPath = (url: string): string | null => {
+  if (!shouldSignRemoteMediaRequest()) {
+    return null;
+  }
+  try {
+    const base = typeof window !== 'undefined' ? window.location.origin : URL_FALLBACK_BASE;
+    const parsed = new URL(url, base);
+    if (parsed.origin !== base && !parsed.pathname.startsWith('/remote-access/')) {
+      return null;
+    }
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    return url.startsWith('/') ? url : null;
+  }
+};
+
+const getRuntimeMediaRequestHeaders = (headers: Record<string, string>): Record<string, string> => {
+  const requestHeaders: Record<string, string> = {};
+  const encryptedHeader = headers['X-Aglit-Encrypted'] ?? headers['x-aglit-encrypted'];
+  if (encryptedHeader) {
+    requestHeaders['X-Aglit-Encrypted'] = encryptedHeader;
+  }
+  const ownerHeader = headers['x-aglit-session-owner'] ?? headers['X-Aglit-Session-Owner'];
+  if (ownerHeader) {
+    requestHeaders['x-aglit-session-owner'] = ownerHeader;
+  }
+  return requestHeaders;
+};
+
+const fetchRemoteMediaResponse = async (
+  targetUrl: string,
+  headers: Record<string, string>
+): Promise<Response> => {
+  const runtimePath = getRuntimeMediaRequestPath(targetUrl);
+  if (runtimePath) {
+    return runtimeAPI.fetchRaw('GET', runtimePath, undefined, {
+      headers: getRuntimeMediaRequestHeaders(headers),
+      remoteTunnelRetryLimit: 1,
+    });
+  }
+  return fetch(targetUrl, {
+    method: 'GET',
+    headers,
+    credentials: 'include',
+  });
+};
+
 /**
  * Compute a cache key for a session asset from its URL or explicit assetId.
  * - Prefer explicit assetId (if provided)
@@ -791,7 +846,7 @@ async function fetchWithSignedHeaders(
   options?: { assetId?: string }
 ): Promise<string> {
   const normalizedUrl = resolveSecureMediaRequestUrl(url) ?? url;
-  const shouldSign = isRemoteUserChat();
+  const shouldSign = shouldSignRemoteMediaRequest();
   const mediaRouting = getRemoteMediaRouting();
   const sessionToken = getRemoteSessionToken();
   const cacheKey = getAssetCacheKey(normalizedUrl, options?.assetId);
@@ -811,6 +866,7 @@ async function fetchWithSignedHeaders(
   const fetchPromise = (async () => {
     // Build the full URL
     const baseUrl = normalizedUrl.startsWith('http') ? normalizedUrl : getApiUrl(normalizedUrl);
+    const useRuntimeMediaRequest = getRuntimeMediaRequestPath(baseUrl) !== null;
     const addCacheBuster = (target: string) =>
       `${target}${target.includes('?') ? '&' : '?'}t=${Date.now()}`;
     const needsCacheBuster = baseUrl.includes('/session-assets/');
@@ -854,21 +910,23 @@ async function fetchWithSignedHeaders(
     const buildRequestHeaders = async (): Promise<Record<string, string>> => {
       const headers: Record<string, string> = { ...baseHeaders };
       if (shouldSign) {
-        try {
-          // Sign with empty body for GET requests.
-          // Generate per-attempt headers to avoid nonce replay on retries.
-          const signingHeaders = await runtimeAPI.getSecuritySigningHeaders({});
-          if (signingHeaders) {
-            headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
-            headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
-          } else if (!loggedMissingSigningKey) {
-            loggedMissingSigningKey = true;
-            console.warn(
-              '[SecureMedia] getSigningHeaders returned null - no signing key for device'
-            );
+        if (!useRuntimeMediaRequest) {
+          try {
+            // Sign with empty body for GET requests.
+            // Generate per-attempt headers to avoid nonce replay on retries.
+            const signingHeaders = await runtimeAPI.getSecuritySigningHeaders({});
+            if (signingHeaders) {
+              headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
+              headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
+            } else if (!loggedMissingSigningKey) {
+              loggedMissingSigningKey = true;
+              console.warn(
+                '[SecureMedia] getSigningHeaders returned null - no signing key for device'
+              );
+            }
+          } catch (error) {
+            console.warn('[SecureMedia] Failed to get signing headers:', error);
           }
-        } catch (error) {
-          console.warn('[SecureMedia] Failed to get signing headers:', error);
         }
         headers['X-Aglit-Encrypted'] = '1';
       }
@@ -897,11 +955,7 @@ async function fetchWithSignedHeaders(
 
         const requestHeaders = await buildRequestHeaders();
         lastRequestHeaders = requestHeaders;
-        response = await fetch(targetUrl, {
-          method: 'GET',
-          headers: requestHeaders,
-          credentials: 'include',
-        });
+        response = await fetchRemoteMediaResponse(targetUrl, requestHeaders);
 
         if (response.status !== ASSET_PROCESSING_STATUS) {
           break;
@@ -1055,12 +1109,13 @@ export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
     return response.text();
   }
 
-  const shouldSign = isRemoteUserChat();
+  const shouldSign = shouldSignRemoteMediaRequest();
   const mediaRouting = getRemoteMediaRouting();
   const sessionToken = getRemoteSessionToken();
 
   // Build the full URL
   const baseUrl = normalizedUrl.startsWith('http') ? normalizedUrl : getApiUrl(normalizedUrl);
+  const useRuntimeMediaRequest = getRuntimeMediaRequestPath(baseUrl) !== null;
   const addCacheBuster = (target: string) =>
     `${target}${target.includes('?') ? '&' : '?'}t=${Date.now()}`;
   const needsCacheBuster = baseUrl.includes('/session-assets/');
@@ -1102,14 +1157,16 @@ export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
   const buildRequestHeaders = async (): Promise<Record<string, string>> => {
     const headers: Record<string, string> = { ...baseHeaders };
     if (shouldSign) {
-      try {
-        const signingHeaders = await runtimeAPI.getSecuritySigningHeaders({});
-        if (signingHeaders) {
-          headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
-          headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
+      if (!useRuntimeMediaRequest) {
+        try {
+          const signingHeaders = await runtimeAPI.getSecuritySigningHeaders({});
+          if (signingHeaders) {
+            headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
+            headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
+          }
+        } catch (error) {
+          console.warn('[SecureMedia] Failed to get signing headers for text fetch:', error);
         }
-      } catch (error) {
-        console.warn('[SecureMedia] Failed to get signing headers for text fetch:', error);
       }
       headers['X-Aglit-Encrypted'] = '1';
     }
@@ -1137,11 +1194,7 @@ export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
       }
 
       const requestHeaders = await buildRequestHeaders();
-      response = await fetch(targetUrl, {
-        method: 'GET',
-        headers: requestHeaders,
-        credentials: 'include',
-      });
+      response = await fetchRemoteMediaResponse(targetUrl, requestHeaders);
 
       if (response.status !== ASSET_PROCESSING_STATUS) {
         break;
@@ -1217,11 +1270,12 @@ export async function fetchArrayBufferWithSignedHeaders(url: string): Promise<Ar
     return response.arrayBuffer();
   }
 
-  const shouldSign = isRemoteUserChat();
+  const shouldSign = shouldSignRemoteMediaRequest();
   const sessionToken = getRemoteSessionToken();
 
   // Build the full URL
   const baseUrl = normalizedUrl.startsWith('http') ? normalizedUrl : getApiUrl(normalizedUrl);
+  const useRuntimeMediaRequest = getRuntimeMediaRequestPath(baseUrl) !== null;
   const addCacheBuster = (target: string) =>
     `${target}${target.includes('?') ? '&' : '?'}t=${Date.now()}`;
   const needsCacheBuster = baseUrl.includes('/session-assets/');
@@ -1251,14 +1305,16 @@ export async function fetchArrayBufferWithSignedHeaders(url: string): Promise<Ar
   const buildRequestHeaders = async (): Promise<Record<string, string>> => {
     const headers: Record<string, string> = { ...baseHeaders };
     if (shouldSign) {
-      try {
-        const signingHeaders = await runtimeAPI.getSecuritySigningHeaders({});
-        if (signingHeaders) {
-          headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
-          headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
+      if (!useRuntimeMediaRequest) {
+        try {
+          const signingHeaders = await runtimeAPI.getSecuritySigningHeaders({});
+          if (signingHeaders) {
+            headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
+            headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
+          }
+        } catch (error) {
+          console.warn('[SecureMedia] Failed to get signing headers for binary fetch:', error);
         }
-      } catch (error) {
-        console.warn('[SecureMedia] Failed to get signing headers for binary fetch:', error);
       }
       headers['X-Aglit-Encrypted'] = '1';
     }
@@ -1286,11 +1342,7 @@ export async function fetchArrayBufferWithSignedHeaders(url: string): Promise<Ar
       }
 
       const requestHeaders = await buildRequestHeaders();
-      response = await fetch(targetUrl, {
-        method: 'GET',
-        headers: requestHeaders,
-        credentials: 'include',
-      });
+      response = await fetchRemoteMediaResponse(targetUrl, requestHeaders);
 
       if (response.status !== ASSET_PROCESSING_STATUS) {
         break;
@@ -1699,7 +1751,7 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
     }
 
     // If we already have a cached data URL for this asset, reuse it immediately
-    if (needsSecureFetch && cacheKey) {
+    if (cacheKey) {
       const cached = getCachedAssetDataUrl(cacheKey);
       if (cached) {
         setDataSrc(cached);
@@ -1750,7 +1802,7 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
           );
         }
         if (mountedRef.current && currentUrlRef.current === resolvedSrc) {
-          setDataSrc(lastGoodSrcRef.current ?? resolvedSrc);
+          setDataSrc(urlNeedsSecureFetch(resolvedSrc) ? lastGoodSrcRef.current : resolvedSrc);
         }
       });
     return () => {

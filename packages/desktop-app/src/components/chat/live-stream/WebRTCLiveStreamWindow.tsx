@@ -6,6 +6,7 @@ import {
   type LiveStream,
   RuntimeApiEndpoint,
   type ToolAnnotation,
+  type VisualFrame,
   WELL_KNOWN_APP_IDS,
 } from '@aglit-ai/types';
 
@@ -106,6 +107,28 @@ const buildActionFrameMap = (
   return map;
 };
 
+type DesktopDisplayBounds = { x?: number; y?: number; width: number; height: number };
+
+const normalizeDesktopDisplayBounds = (value: unknown): DesktopDisplayBounds | undefined => {
+  if (!value || typeof value !== 'object') {
+    return undefined;
+  }
+  const record = value as Record<string, unknown>;
+  const width =
+    typeof record.width === 'number' && Number.isFinite(record.width) ? record.width : 0;
+  const height =
+    typeof record.height === 'number' && Number.isFinite(record.height) ? record.height : 0;
+  if (width <= 0 || height <= 0) {
+    return undefined;
+  }
+  return {
+    ...(typeof record.x === 'number' && Number.isFinite(record.x) ? { x: record.x } : {}),
+    ...(typeof record.y === 'number' && Number.isFinite(record.y) ? { y: record.y } : {}),
+    width,
+    height,
+  };
+};
+
 const selectActionAuditFrames = (
   visualFrames: ReturnType<typeof getVisualFrames>,
   frameToActionMap: Map<number, ToolAnnotation>
@@ -201,6 +224,29 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     [visualFrames, frameToActionMap]
   );
   const currentFrame = visualFrames[visualFrames.length - 1] ?? null;
+  const desktopMetadataFrame = useMemo<VisualFrame | null>(() => {
+    if (streamType !== 'desktop' || currentFrame) {
+      return null;
+    }
+    const displayBounds = normalizeDesktopDisplayBounds(
+      (event as LiveStream & { displayBounds?: unknown }).displayBounds
+    );
+    if (!displayBounds) {
+      return null;
+    }
+    return {
+      type: 'visual',
+      path: '',
+      timestamp: event.updatedAt ?? event.timestamp ?? Date.now(),
+      viewportWidth: displayBounds.width,
+      viewportHeight: displayBounds.height,
+      captureWidth: displayBounds.width,
+      captureHeight: displayBounds.height,
+      displayBounds,
+      devicePixelRatio: 1,
+    };
+  }, [currentFrame, event, streamType]);
+  const currentInteractionFrame = currentFrame ?? desktopMetadataFrame;
   const latestAnnotation = useMemo(() => getLatestAnnotation(annotations), [annotations]);
   const filteredLatestAnnotation = useMemo(() => {
     if (!isScopedRemoteChat() || !isLowLevelInteractionAnnotation(latestAnnotation)) {
@@ -386,6 +432,32 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         video.muted = false;
         video.defaultMuted = false;
         video.volume = 1;
+        const remoteStream = video.srcObject instanceof MediaStream ? video.srcObject : null;
+        const audioTracks = remoteStream?.getAudioTracks() ?? [];
+        console.log('[WebRTCLiveStreamWindow] Speaker playback enabled', {
+          sessionId,
+          streamId,
+          audioTrackCount: audioTracks.length,
+          audioTracks: audioTracks.map(track => ({
+            enabled: track.enabled,
+            muted: track.muted,
+            readyState: track.readyState,
+            settings: typeof track.getSettings === 'function' ? track.getSettings() : null,
+          })),
+          videoMuted: video.muted,
+          videoVolume: video.volume,
+        });
+        if (audioTracks.length === 0) {
+          console.warn(
+            '[WebRTCLiveStreamWindow] Speaker playback enabled but the remote stream has no audio track',
+            {
+              sessionId,
+              streamId,
+              reason:
+                'The viewer media element is unmuted, but the host did not publish speaker audio into the WebRTC stream.',
+            }
+          );
+        }
         void video.play().catch(error => {
           console.warn('[WebRTCLiveStreamWindow] Remote audio playback was blocked:', {
             sessionId,
@@ -471,7 +543,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     appId,
     browserInteractionWindowId,
     browserTabId,
-    currentFrame,
+    currentFrame: currentInteractionFrame,
     desktopDisplayId,
     hasInteractionContext,
     isPreview,
@@ -632,6 +704,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
             typeof result.streamId === 'string' && result.streamId.trim().length > 0
               ? result.streamId.trim()
               : `display-${displayId}`;
+          const displayBounds = normalizeDesktopDisplayBounds(result.displayBounds);
           publishSelectedControlStream({
             streamId,
             appId: WELL_KNOWN_APP_IDS.DESKTOP,
@@ -639,6 +712,8 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
             appIcon: null,
             windowId: `display:${displayId}`,
             windowName: 'Desktop',
+            displayId,
+            ...(displayBounds ? { displayBounds } : {}),
             timestamp: now,
             createdAt: now,
             updatedAt: now,

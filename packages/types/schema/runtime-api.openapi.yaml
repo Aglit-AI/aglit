@@ -1377,6 +1377,18 @@ paths:
                     type: string
                   displayId:
                     type: integer
+                  displayBounds:
+                    type: object
+                    properties:
+                      x:
+                        type: number
+                      y:
+                        type: number
+                      width:
+                        type: number
+                      height:
+                        type: number
+                    required: [width, height]
                   streamTransport:
                     type: string
                   error:

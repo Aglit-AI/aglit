@@ -1954,6 +1954,11 @@ h6 {
   gap: 14px;
 }
 
+.aglit-new-chat-stream-focused-layout.is-waiting-for-primary.has-side-streams {
+  grid-template-columns: minmax(168px, 220px);
+  justify-content: end;
+}
+
 .aglit-new-chat-stream-primary {
   position: relative;
   min-height: 0;
