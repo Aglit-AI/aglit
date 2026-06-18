@@ -283,13 +283,15 @@ const configuredStreamHasLiveMatch = (
   }
   const isVisualConfiguredStream =
     configuredStream.type === 'browser' ||
-    configuredStream.type === 'web-app' ||
-    configuredStream.type === 'mobile-app';
+    configuredStream.type === 'app';
   const configuredId = configuredStream.id.trim();
   const configuredAlias = configuredStream.alias?.trim();
   const configuredAppId = configuredStream.appId?.trim();
   const configuredUrl = configuredStream.url?.trim();
-  const configuredIdentifiers = [
+  const configuredVisualIdentifiers = [configuredId, configuredAlias, configuredAppId]
+    .map(value => (typeof value === 'string' ? value.trim() : ''))
+    .filter(Boolean);
+  const configuredTerminalIdentifiers = [
     configuredId,
     configuredAlias,
     configuredStream.ptyId,
@@ -313,16 +315,17 @@ const configuredStreamHasLiveMatch = (
     const isTerminalStream =
       streamType === 'terminal' ||
       streamType === 'terminal-log' ||
+      stream.appId === WELL_KNOWN_APP_IDS.TERMINAL ||
       Boolean(streamRecord.terminalSessionId);
     if (isVisualConfiguredStream && isTerminalStream) {
       return false;
     }
-    if (configuredStream.type === 'browser' || configuredStream.type === 'web-app') {
-      if (streamType && streamType !== 'browser' && streamType !== 'web-app') {
+    if (configuredStream.type === 'browser') {
+      if (streamType && streamType !== 'browser' && streamType !== 'app') {
         return false;
       }
     }
-    if (configuredStream.type === 'mobile-app') {
+    if (configuredStream.type === 'app') {
       const streamAppId =
         typeof stream.appId === 'string' && stream.appId.trim().length > 0
           ? stream.appId.trim()
@@ -330,7 +333,7 @@ const configuredStreamHasLiveMatch = (
       if (configuredAppId && streamAppId && streamAppId !== configuredAppId) {
         return false;
       }
-      if (streamType && streamType !== 'app' && streamType !== 'mobile-app') {
+      if (streamType && streamType !== 'app') {
         return false;
       }
     }
@@ -344,15 +347,21 @@ const configuredStreamHasLiveMatch = (
     ]
       .map(value => (typeof value === 'string' ? value.trim() : ''))
       .filter(Boolean);
-    if (configuredIdentifiers.some(identifier => streamIdentifiers.includes(identifier))) {
+    const matchingConfiguredIdentifiers = isVisualConfiguredStream
+      ? configuredVisualIdentifiers
+      : configuredTerminalIdentifiers;
+    if (matchingConfiguredIdentifiers.some(identifier => streamIdentifiers.includes(identifier))) {
       return true;
     }
     if (configuredAppId && stream.appId === configuredAppId) {
       return true;
     }
+    const streamUrl = typeof streamRecord.url === 'string' ? streamRecord.url.trim() : '';
+    const streamTabUrl = typeof streamRecord.tabUrl === 'string' ? streamRecord.tabUrl.trim() : '';
     if (
       configuredUrl &&
-      (streamRecord.url === configuredUrl || streamRecord.tabUrl === configuredUrl)
+      ((streamUrl && urlsMatchForWorkspaceStream(streamUrl, configuredUrl)) ||
+        (streamTabUrl && urlsMatchForWorkspaceStream(streamTabUrl, configuredUrl)))
     ) {
       return true;
     }
@@ -379,6 +388,24 @@ const getConfiguredStreamPlaceholderId = (stream: WorkspaceConfiguredStream): st
 
 const getConfiguredStreamStartKey = (stream: WorkspaceConfiguredStream): string =>
   stream.processId || stream.sourceProcessId || stream.ptyId || stream.startScriptId || stream.id;
+
+const isTerminalCommandBlockedError = (value: unknown): boolean => {
+  const message =
+    value instanceof Error ? value.message : typeof value === 'string' ? value : String(value ?? '');
+  return /Terminal Command Blocked/i.test(message) || /previous command is still running/i.test(message);
+};
+
+const terminalOutputSuggestsCommandIsRunning = (output: unknown, command: string): boolean => {
+  if (typeof output !== 'string' || output.trim().length === 0 || command.trim().length === 0) {
+    return false;
+  }
+  const normalizedOutput = output.replace(/\s+/g, ' ');
+  const normalizedCommand = command.trim().replace(/\s+/g, ' ');
+  return normalizedOutput.includes(normalizedCommand);
+};
+
+const terminalPayloadIndicatesProcessRunning = (payload: Record<string, unknown>): boolean =>
+  payload.isProcessRunning === true || payload.processStatus === 'running';
 
 const scoreConfiguredLiveStreamMatch = (
   configuredStream: WorkspaceConfiguredStream,
@@ -417,11 +444,95 @@ const getBestConfiguredLiveStreamMatch = (
 };
 
 const shouldAutostartConfiguredStream = (stream: WorkspaceConfiguredStream): boolean => {
-  if (stream.runPolicy === 'manual' || stream.mode === 'lazy') {
+  if (stream.runPolicy === 'manual') {
     return false;
   }
   return true;
 };
+
+const isVisualConfiguredStream = (stream: WorkspaceConfiguredStream): boolean =>
+  stream.type === 'desktop' ||
+  stream.type === 'browser' ||
+  stream.type === 'app';
+
+const isTerminalLiveStream = (stream: LiveStream): boolean => {
+  const streamRecord = stream as LiveStream & {
+    terminalSessionId?: unknown;
+  };
+  return (
+    stream.type === 'terminal' ||
+    stream.type === 'terminal-log' ||
+    stream.appId === WELL_KNOWN_APP_IDS.TERMINAL ||
+    Boolean(streamRecord.terminalSessionId)
+  );
+};
+
+const isVisualLiveStream = (stream: LiveStream): boolean => {
+  if (isTerminalLiveStream(stream)) {
+    return false;
+  }
+  return (
+    isDesktopLiveStream(stream) ||
+    stream.type === 'browser' ||
+    stream.type === 'app'
+  );
+};
+
+const getMaxAutostartWorkspaceVisualStreams = (
+  value: unknown
+): number => {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    return Number.POSITIVE_INFINITY;
+  }
+  return Math.floor(value);
+};
+
+const getConfiguredSideStreamSortPriority = (stream: WorkspaceConfiguredStream): number => {
+  if (stream.type === 'browser' || stream.type === 'app') {
+    return 0;
+  }
+  return 1;
+};
+
+const getConfiguredStreamAutostartPriority = (stream: WorkspaceConfiguredStream): number => {
+  if (stream.type === 'browser') {
+    return 0;
+  }
+  if (stream.type === 'app') {
+    return 1;
+  }
+  if (stream.type === 'desktop') {
+    return 2;
+  }
+  if (stream.type === 'terminal' || stream.type === 'terminal-log') {
+    return 3;
+  }
+  return 3;
+};
+
+const getConfiguredStreamAutostartDelayMs = (
+  stream: WorkspaceConfiguredStream,
+  index: number
+): number => {
+  if (typeof stream.autostartDelayMs === 'number' && Number.isFinite(stream.autostartDelayMs)) {
+    return Math.max(0, stream.autostartDelayMs);
+  }
+  if (stream.type === 'browser') {
+    return index === 0 ? 1000 : 3000;
+  }
+  if (stream.type === 'app') {
+    return 8000;
+  }
+  if (stream.type === 'terminal' || stream.type === 'terminal-log') {
+    return 10000 + index * 2000;
+  }
+  return 0;
+};
+
+const waitForConfiguredStreamAutostart = (delayMs: number): Promise<void> =>
+  new Promise(resolve => {
+    window.setTimeout(resolve, delayMs);
+  });
 
 type NewChatSideStreamTileProps = {
   stream: LiveStream | null;
@@ -468,12 +579,12 @@ const NewChatSideStreamTile = React.memo(function NewChatSideStreamTile({
       : stream
         ? getLiveStreamTileLabel(stream)
         : 'Stream');
-  const previewSessionId = streamSessionId ?? stream?.sessionId ?? '';
+  const previewSessionId = stream?.sessionId ?? streamSessionId ?? '';
   const pendingType = matchedConfiguredStream?.type ?? 'desktop';
   const PendingIcon =
-    pendingType === 'browser' || pendingType === 'web-app'
+    pendingType === 'browser'
       ? Globe2
-      : pendingType === 'mobile-app'
+      : pendingType === 'app'
         ? MonitorSmartphone
         : pendingType === 'terminal' || pendingType === 'terminal-log'
           ? Terminal
@@ -583,8 +694,11 @@ const normalizeDesktopDisplayBounds = (value: unknown): DesktopDisplayBounds | u
 
 type NewChatFocusedStreamStageProps = {
   primaryStream: LiveStream | null;
+  primaryConfiguredStream: WorkspaceConfiguredStream | null;
+  primaryLaunchState?: 'starting' | 'error' | null;
   sideStreamSlots: NewChatSideStreamSlot[];
   expanded: boolean;
+  chatOpen: boolean;
   attachmentSessionId: string | null;
   streamSessionId: string | null;
   focusedLiveStreamId: string | null;
@@ -602,8 +716,11 @@ type NewChatFocusedStreamStageProps = {
 
 const NewChatFocusedStreamStage = React.memo(function NewChatFocusedStreamStage({
   primaryStream,
+  primaryConfiguredStream,
+  primaryLaunchState,
   sideStreamSlots,
   expanded,
+  chatOpen,
   attachmentSessionId,
   streamSessionId,
   focusedLiveStreamId,
@@ -618,15 +735,18 @@ const NewChatFocusedStreamStage = React.memo(function NewChatFocusedStreamStage(
   onOpenComputer,
   onSelectSideStream,
 }: NewChatFocusedStreamStageProps) {
-  if (!primaryStream && sideStreamSlots.length === 0) {
+  const hasPrimarySurface = Boolean(primaryStream || primaryConfiguredStream);
+  const showSideRail = !expanded && !chatOpen && sideStreamSlots.length > 0;
+  if (!hasPrimarySurface && !showSideRail) {
     return null;
   }
-  const showSideRail = !expanded && sideStreamSlots.length > 0;
+  const primaryLabel = primaryConfiguredStream ? getConfiguredStreamLabel(primaryConfiguredStream) : 'Desktop';
+  const primaryStateText = primaryLaunchState === 'error' ? 'Needs attention' : 'Connecting...';
   return (
     <div
       className={`aglit-new-chat-stream-focused-layout ${
         showSideRail ? 'has-side-streams' : ''
-      } ${primaryStream ? '' : 'is-waiting-for-primary'}`}
+      } ${hasPrimarySurface ? '' : 'is-waiting-for-primary'}`}
     >
       {primaryStream ? (
         <div className="aglit-new-chat-stream-primary">
@@ -652,6 +772,28 @@ const NewChatFocusedStreamStage = React.memo(function NewChatFocusedStreamStage(
             availableVisualStreams={allStreams}
             onOpenComputer={onOpenComputer}
           />
+        </div>
+      ) : primaryConfiguredStream ? (
+        <div className="aglit-new-chat-stream-primary aglit-new-chat-stream-primary-placeholder">
+          <div
+            className={`aglit-new-chat-primary-loading-card ${
+              primaryLaunchState === 'error' ? 'is-error' : ''
+            }`}
+            role="status"
+            aria-live="polite"
+          >
+            <span className="aglit-new-chat-primary-loading-icon" aria-hidden="true">
+              {primaryLaunchState === 'error' ? (
+                <AlertTriangle size={18} strokeWidth={2} />
+              ) : (
+                <Loader2 size={18} strokeWidth={2} />
+              )}
+            </span>
+            <span className="aglit-new-chat-primary-loading-copy">
+              <span className="aglit-new-chat-primary-loading-title">{primaryLabel}</span>
+              <span className="aglit-new-chat-primary-loading-state">{primaryStateText}</span>
+            </span>
+          </div>
         </div>
       ) : null}
       {showSideRail ? (
@@ -681,8 +823,11 @@ function areEqualNewChatFocusedStreamStageProps(
 ): boolean {
   return (
     previous.primaryStream === next.primaryStream &&
+    previous.primaryConfiguredStream === next.primaryConfiguredStream &&
+    previous.primaryLaunchState === next.primaryLaunchState &&
     previous.sideStreamSlots === next.sideStreamSlots &&
     previous.expanded === next.expanded &&
+    previous.chatOpen === next.chatOpen &&
     previous.attachmentSessionId === next.attachmentSessionId &&
     previous.streamSessionId === next.streamSessionId &&
     previous.focusedLiveStreamId === next.focusedLiveStreamId &&
@@ -2079,9 +2224,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
     ENABLE_NEW_CHAT_TASK_RAIL && (Boolean(forcedReferenceId) || !isDefaultSelectedWorkspace);
   const [draft, setDraft] = React.useState('');
   const [draftSessionId, setDraftSessionId] = React.useState<string | null>(null);
-  const [, setDesktopStreamStartState] = React.useState<'idle' | 'starting' | 'ready' | 'error'>(
-    'idle'
-  );
+  const [desktopStreamStartState, setDesktopStreamStartState] = React.useState<
+    'idle' | 'starting' | 'ready' | 'error'
+  >('idle');
   const [, setDesktopStreamStartMessage] = React.useState<string | null>(null);
   const desktopStreamAutostartSessionRef = React.useRef<string | null>(null);
   const desktopStreamStartPromiseRef =
@@ -2509,6 +2654,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
   );
   const embeddedLiveStreamExpanded = Boolean(expandedLiveStream);
   const streamStagePrimaryStream = expandedLiveStream ?? embeddedLiveStream;
+  const streamStagePrimaryConfiguredStream =
+    !expandedLiveStream && !streamStagePrimaryStream ? configuredFocusedStreams[0] ?? null : null;
+  const streamStagePrimaryLaunchState = streamStagePrimaryConfiguredStream
+    ? (configuredStreamLaunchState[streamStagePrimaryConfiguredStream.id] ?? 'starting')
+    : null;
   const streamStageSideStreams = React.useMemo(
     () =>
       streamStagePrimaryStream && !expandedLiveStream
@@ -2520,9 +2670,16 @@ export const NewChatPage = React.memo(function NewChatPage() {
     if (expandedLiveStream) {
       return [];
     }
-    const sideConfiguredStreams = visibleConfiguredStreams.filter(
-      stream => stream.layout === 'side'
-    );
+    const sideConfiguredStreams = visibleConfiguredStreams
+      .map((stream, index) => ({ stream, index }))
+      .filter(entry => entry.stream.layout === 'side')
+      .sort((left, right) => {
+        const priorityDelta =
+          getConfiguredSideStreamSortPriority(left.stream) -
+          getConfiguredSideStreamSortPriority(right.stream);
+        return priorityDelta || left.index - right.index;
+      })
+      .map(entry => entry.stream);
     const matchedLiveStreamIds = new Set<string>();
     const matchableLiveStreams =
       streamStageSideStreams.length > 0 || streamStagePrimaryStream
@@ -4098,8 +4255,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
   ]);
 
   const handleFocusedDesktopAction = React.useCallback(
-    async (options?: { focusStream?: boolean }): Promise<DesktopStreamStartResult | null> => {
+    async (options?: {
+      focusStream?: boolean;
+      suppressErrorToast?: boolean;
+    }): Promise<DesktopStreamStartResult | null> => {
       const shouldFocusStream = options?.focusStream !== false;
+      const shouldSuppressErrorToast = options?.suppressErrorToast === true;
       const existingDesktopStream =
         desktopLiveStream?.status === 'running' ? desktopLiveStream : null;
       if (existingDesktopStream?.streamId) {
@@ -4125,7 +4286,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
       const sessionId = activeRouteSessionId ?? (await ensureDraftSession());
       if (!sessionId || !agentId) {
-        showError('Unable to start the desktop stream.');
+        if (!shouldSuppressErrorToast) {
+          showError('Unable to start the desktop stream.');
+        }
         return null;
       }
       const targetAgentId =
@@ -4206,11 +4369,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
         }
         return result;
       } catch (error) {
-        showError(
-          error instanceof Error && error.message
-            ? error.message
-            : 'Unable to start the desktop stream.'
-        );
+        if (!shouldSuppressErrorToast) {
+          showError(
+            error instanceof Error && error.message
+              ? error.message
+              : 'Unable to start the desktop stream.'
+          );
+        }
         return null;
       } finally {
         if (desktopStreamStartPromiseRef.current === startPromise) {
@@ -4255,14 +4420,17 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const handleConfiguredStreamAction = React.useCallback(
     async (
       stream: WorkspaceConfiguredStream,
-      options?: { focusStream?: boolean; runStartScript?: boolean; openVisualSurface?: boolean }
+      options?: {
+        focusStream?: boolean;
+        runStartScript?: boolean;
+        openVisualSurface?: boolean;
+        suppressErrorToast?: boolean;
+      }
     ) => {
       const shouldFocusStream = options?.focusStream !== false;
       const shouldRunStartScript = options?.runStartScript !== false;
       const shouldOpenVisualSurface = options?.openVisualSurface !== false;
-      const existingMatch = liveStreams.find(liveStream =>
-        configuredStreamHasLiveMatch(stream, [liveStream])
-      );
+      const existingMatch = getBestConfiguredLiveStreamMatch(stream, liveStreams);
       if (existingMatch?.streamId) {
         if (shouldFocusStream) {
           handleSelectLiveStreamTile(existingMatch.streamId);
@@ -4271,8 +4439,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
       }
 
       if (stream.type === 'desktop') {
-        await handleFocusedDesktopAction({ focusStream: shouldFocusStream });
-        return true;
+        const result = await handleFocusedDesktopAction({
+          focusStream: shouldFocusStream,
+          suppressErrorToast: options?.suppressErrorToast === true,
+        });
+        return Boolean(result);
       }
 
       const sessionId = activeRouteSessionId ?? (await ensureDraftSession());
@@ -4332,8 +4503,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         if (
           command ||
           stream.type === 'terminal' ||
-          stream.type === 'terminal-log' ||
-          stream.type === 'mobile-app'
+          stream.type === 'terminal-log'
         ) {
           const openResult = await p1_terminalTools.terminal(
             {
@@ -4401,29 +4571,35 @@ export const NewChatPage = React.memo(function NewChatPage() {
           setPreservedStreamSessionId(outputSessionId);
 
           if (command && shouldRunStartScript) {
-            const typeResult = await p1_terminalTools.terminal(
-              {
-                action: 'type',
-                windowId: terminalStreamId,
-                text: command,
-                submit_command: true,
-              } as any,
-              `${reason}: run start script`,
-              {
-                agentId: targetAgentId,
-                hiddenFromConversation: true,
-                sessionId,
-                source: 'user',
-                userHidden: true,
-                userInitiated: true,
-                workspaceId,
-              }
-            );
-            if (!typeResult.success) {
-              throw new Error(
-                typeResult.error ||
-                  `Failed to run ${getConfiguredStreamLabel(stream)} start script.`
+            const shouldSkipAlreadyRunningCommand =
+              stream.runPolicy === 'ensure-running' &&
+              (terminalOutputSuggestsCommandIsRunning(viewPayload.output, command) ||
+                terminalPayloadIndicatesProcessRunning(viewPayload));
+            if (!shouldSkipAlreadyRunningCommand) {
+              const typeResult = await p1_terminalTools.terminal(
+                {
+                  action: 'type',
+                  windowId: terminalStreamId,
+                  text: command,
+                  submit_command: true,
+                } as any,
+                `${reason}: run start script`,
+                {
+                  agentId: targetAgentId,
+                  hiddenFromConversation: true,
+                  sessionId,
+                  source: 'user',
+                  userHidden: true,
+                  userInitiated: true,
+                  workspaceId,
+                }
               );
+              if (!typeResult.success && !isTerminalCommandBlockedError(typeResult.error)) {
+                throw new Error(
+                  typeResult.error ||
+                    `Failed to run ${getConfiguredStreamLabel(stream)} start script.`
+                );
+              }
             }
           }
         }
@@ -4434,7 +4610,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           return true;
         }
 
-        if (stream.type === 'web-app' || stream.type === 'browser') {
+        if (stream.type === 'browser') {
           const url = getConfiguredStreamUrl(stream);
           if (!url) {
             throw new Error(`${getConfiguredStreamLabel(stream)} does not have a URL.`);
@@ -4498,18 +4674,59 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 ? browserPayload.sessionId.trim()
                 : outputSessionId;
             setPreservedStreamSessionId(outputSessionId);
+            const now = Date.now();
+            const windowId =
+              (typeof browserPayload.windowId === 'string' && browserPayload.windowId.trim()) ||
+              streamId;
+            const tabId =
+              typeof browserPayload.tabId === 'string' && browserPayload.tabId.trim()
+                ? browserPayload.tabId.trim()
+                : undefined;
+            useLiveStreamStore.getState().updateStream(
+              outputSessionId,
+              {
+                streamId,
+                displayName: getConfiguredStreamLabel(stream),
+                alias: stream.alias?.trim() || stream.id,
+                appId: stream.appId || 'browser',
+                appName: getConfiguredStreamLabel(stream),
+                appIcon: null,
+                windowId,
+                windowName: getConfiguredStreamLabel(stream),
+                ...(tabId ? { tabId } : {}),
+                tabName: getConfiguredStreamLabel(stream),
+                sessionId: outputSessionId,
+                agentId: targetAgentId,
+                timestamp: now,
+                createdAt: now,
+                updatedAt: now,
+                status: 'running',
+                type: 'browser',
+                frames: [],
+                annotations: [],
+                url,
+                tabUrl: url,
+              } as LiveStream & { url: string; tabUrl: string },
+              targetAgentId
+            );
           }
           if (streamId && shouldFocusStream) {
-            handleFocusLiveStream(sessionId, streamId);
+            handleFocusLiveStream(outputSessionId, streamId);
           }
-        } else if (stream.type === 'mobile-app') {
+        } else if (stream.type === 'app') {
+          if (!stream.appId || !stream.appId.trim()) {
+            throw new Error(`${getConfiguredStreamLabel(stream)} does not have an appId.`);
+          }
           try {
             let desktopResult = await p1_desktopTools.desktop(
               {
-                action: 'focus',
-                appId: stream.appId || 'com.apple.iphonesimulator',
+                action: 'view',
+                appId: stream.appId.trim(),
+                visionMode: 'skip',
+                streamTransport: 'webrtc',
+                fast: true,
               } as any,
-              `${reason}: focus mobile simulator`,
+              `${reason}: view app stream`,
               {
                 agentId: targetAgentId,
                 hiddenFromConversation: true,
@@ -4521,14 +4738,36 @@ export const NewChatPage = React.memo(function NewChatPage() {
               }
             );
             if (!desktopResult.success) {
-              desktopResult = await p1_desktopTools.desktop(
+              const openResult = await p1_desktopTools.desktop(
                 {
                   action: 'open',
-                  appId: stream.appId || 'com.apple.iphonesimulator',
+                  appId: stream.appId.trim(),
                   waitForLaunch: true,
                   activateApp: false,
                 } as any,
-                `${reason}: open mobile simulator`,
+                `${reason}: open app`,
+                {
+                  agentId: targetAgentId,
+                  hiddenFromConversation: true,
+                  sessionId,
+                  source: 'user',
+                  userHidden: true,
+                  userInitiated: true,
+                  workspaceId,
+                }
+              );
+              if (!openResult.success) {
+                throw new Error(openResult.error || `Failed to open ${getConfiguredStreamLabel(stream)}.`);
+              }
+              desktopResult = await p1_desktopTools.desktop(
+                {
+                  action: 'view',
+                  appId: stream.appId.trim(),
+                  visionMode: 'skip',
+                  streamTransport: 'webrtc',
+                  fast: true,
+                } as any,
+                `${reason}: view app stream after open`,
                 {
                   agentId: targetAgentId,
                   hiddenFromConversation: true,
@@ -4546,7 +4785,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
               (typeof desktopPayload.windowId === 'string' && desktopPayload.windowId.trim()) ||
               null;
             if (desktopResult.success && streamId && shouldFocusStream) {
-              handleFocusLiveStream(sessionId, streamId);
+              handleFocusLiveStream(outputSessionId, streamId);
             } else if (terminalStreamId && shouldFocusStream) {
               handleSelectLiveStreamTile(terminalStreamId);
             }
@@ -4573,6 +4812,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       agentId,
       ensureDraftSession,
       getCreatedSessionAgentId,
+      hasConfiguredWorkspaceStreams,
       handleFocusLiveStream,
       handleFocusedDesktopAction,
       handleSelectLiveStreamTile,
@@ -4600,7 +4840,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
       if (configuredStreamLaunchState[stream.id] === 'starting') {
         return false;
       }
-      if (configuredStreamHasLiveMatch(stream, liveStreams)) {
+      if (
+        configuredStreamHasLiveMatch(stream, liveStreams)
+      ) {
         return false;
       }
       const autostartKey = `${workspaceKey}:${stream.id}`;
@@ -4614,9 +4856,40 @@ export const NewChatPage = React.memo(function NewChatPage() {
     }
     let cancelled = false;
     void (async () => {
+      const maxAutostartVisualStreams = getMaxAutostartWorkspaceVisualStreams(
+        selectedWorkspace.runtimeConfig?.resourcePolicy?.maxAutostartVisualStreams
+      );
+      const activeVisualStreamKeys = new Set<string>();
+      for (const stream of liveStreams) {
+        if (!isVisualLiveStream(stream)) {
+          continue;
+        }
+        activeVisualStreamKeys.add(
+          `${stream.sessionId ?? streamSessionId ?? ''}:${stream.streamId}`
+        );
+      }
+      let visualStartsRemaining = Math.max(
+        0,
+        maxAutostartVisualStreams -
+          activeVisualStreamKeys.size -
+          (desktopStreamStartState === 'starting' ? 1 : 0)
+      );
+      const shouldOpenVisualSurfaceForStream = (stream: WorkspaceConfiguredStream): boolean => {
+        if (!isVisualConfiguredStream(stream)) {
+          return false;
+        }
+        if (!Number.isFinite(maxAutostartVisualStreams)) {
+          return true;
+        }
+        if (visualStartsRemaining <= 0) {
+          return false;
+        }
+        visualStartsRemaining -= 1;
+        return true;
+      };
       const startedStartKeys = new Set<string>();
       const shouldRunStreamStartScript = (stream: WorkspaceConfiguredStream): boolean => {
-        if (stream.runPolicy === 'manual' || stream.mode === 'lazy') {
+        if (stream.runPolicy === 'manual') {
           return false;
         }
         const startKey = getConfiguredStreamStartKey(stream);
@@ -4627,40 +4900,48 @@ export const NewChatPage = React.memo(function NewChatPage() {
         return true;
       };
       const focusedStreamIds = new Set(configuredFocusedStreams.map(stream => stream.id));
-      const hasFocusedDesktopStream = configuredFocusedStreams.some(
-        stream => stream.type === 'desktop'
-      );
-      const focusedStreamsToStart = streamsToStart.filter(
-        stream => focusedStreamIds.has(stream.id) && stream.type !== 'desktop'
-      );
+      const focusedStreamsToStart = streamsToStart.filter(stream => focusedStreamIds.has(stream.id));
       const sideStreamsToStart = streamsToStart.filter(
         stream => !focusedStreamIds.has(stream.id) && stream.type !== 'desktop'
       );
+      sideStreamsToStart.sort((left, right) => {
+        const priorityDelta =
+          getConfiguredStreamAutostartPriority(left) -
+          getConfiguredStreamAutostartPriority(right);
+        return priorityDelta || visibleConfiguredStreams.indexOf(left) - visibleConfiguredStreams.indexOf(right);
+      });
 
-      if (hasFocusedDesktopStream && !liveStreams.some(stream => isDesktopLiveStream(stream))) {
-        await handleFocusedDesktopAction({ focusStream: false });
-      }
-
-      for (const stream of focusedStreamsToStart) {
+      for (const [index, stream] of focusedStreamsToStart.entries()) {
         if (cancelled) {
           return;
+        }
+        const delayMs = getConfiguredStreamAutostartDelayMs(stream, index);
+        if (delayMs > 0) {
+          await waitForConfiguredStreamAutostart(delayMs);
+          if (cancelled) {
+            return;
+          }
         }
         const autostartKey = `${workspaceKey}:${stream.id}`;
         if (configuredStreamAutostartKeysRef.current.has(autostartKey)) {
           continue;
         }
         configuredStreamAutostartKeysRef.current.add(autostartKey);
+        const shouldOpenVisualSurface = shouldOpenVisualSurfaceForStream(stream);
+        if (isVisualConfiguredStream(stream) && !shouldOpenVisualSurface) {
+          continue;
+        }
         const started = await handleConfiguredStreamAction(stream, {
           focusStream: false,
           runStartScript: shouldRunStreamStartScript(stream),
-          openVisualSurface: true,
+          openVisualSurface: shouldOpenVisualSurface,
+          suppressErrorToast: true,
         });
         if (!started) {
           configuredStreamAutostartKeysRef.current.delete(autostartKey);
         }
         if (
           !cancelled &&
-          stream.type !== 'web-app' &&
           stream.type !== 'browser' &&
           !configuredStreamHasLiveMatch(stream, liveStreamsRef.current)
         ) {
@@ -4671,27 +4952,39 @@ export const NewChatPage = React.memo(function NewChatPage() {
       if (cancelled) {
         return;
       }
-      for (const stream of sideStreamsToStart) {
+      for (const [index, stream] of sideStreamsToStart.entries()) {
         if (cancelled) {
           return;
+        }
+        const delayMs = getConfiguredStreamAutostartDelayMs(stream, index);
+        if (delayMs > 0) {
+          await waitForConfiguredStreamAutostart(delayMs);
+          if (cancelled) {
+            return;
+          }
         }
         const autostartKey = `${workspaceKey}:${stream.id}`;
         if (configuredStreamAutostartKeysRef.current.has(autostartKey)) {
           continue;
         }
         configuredStreamAutostartKeysRef.current.add(autostartKey);
+        const shouldOpenVisualSurface = isVisualConfiguredStream(stream)
+          ? shouldOpenVisualSurfaceForStream(stream)
+          : false;
+        if (isVisualConfiguredStream(stream) && !shouldOpenVisualSurface) {
+          continue;
+        }
         const started = await handleConfiguredStreamAction(stream, {
           focusStream: false,
           runStartScript: shouldRunStreamStartScript(stream),
-          openVisualSurface:
-            stream.type === 'browser' || stream.type === 'web-app' || stream.type === 'mobile-app',
+          openVisualSurface: shouldOpenVisualSurface,
+          suppressErrorToast: true,
         });
         if (!started) {
           configuredStreamAutostartKeysRef.current.delete(autostartKey);
         }
         if (
           !cancelled &&
-          stream.type !== 'web-app' &&
           stream.type !== 'browser' &&
           !configuredStreamHasLiveMatch(stream, liveStreamsRef.current)
         ) {
@@ -4707,14 +5000,18 @@ export const NewChatPage = React.memo(function NewChatPage() {
     configuredFocusedStreams,
     activeRouteSessionId,
     agentId,
+    desktopStreamStartState,
     draftSessionId,
     getCreatedSessionAgentId,
     handleConfiguredStreamAction,
+    hasConfiguredWorkspaceStreams,
     isDefaultSelectedWorkspace,
     liveStreams,
     liveStreamsRef,
     resolvedRemoteWorkspaceId,
     selectedWorkspace.id,
+    selectedWorkspace.runtimeConfig?.resourcePolicy?.maxAutostartVisualStreams,
+    streamSessionId,
     visibleConfiguredStreams,
   ]);
 
@@ -5654,8 +5951,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
             >
               <NewChatFocusedStreamStage
                 primaryStream={streamStagePrimaryStream}
+                primaryConfiguredStream={streamStagePrimaryConfiguredStream}
+                primaryLaunchState={streamStagePrimaryLaunchState}
                 sideStreamSlots={streamStageSideStreamSlots}
                 expanded={embeddedLiveStreamExpanded}
+                chatOpen={rightChatPanelOpen}
                 attachmentSessionId={attachmentSessionId}
                 streamSessionId={streamSessionId}
                 focusedLiveStreamId={focusedLiveStreamId}

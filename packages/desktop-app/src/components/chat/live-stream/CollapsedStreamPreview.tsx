@@ -179,9 +179,6 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
     stablePreviewFrameSrc ?? (failedPreviewFrameSrc === previewFrameSrc ? null : previewFrameSrc);
   const displayFrameAssetId = stablePreviewFrameSrc ? stablePreviewFramePath : latestFramePath;
   const displayTerminalFramePath = terminalFrame?.path ?? stableTerminalFramePath;
-  const previewDisplayName =
-    typeof displayName === 'string' && displayName.trim().length > 0 ? displayName.trim() : null;
-
   useEffect(() => {
     if (!displayTerminalFramePath) {
       return;
@@ -202,6 +199,9 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   }, [displayTerminalFramePath, remoteScopeAuthReady]);
 
   const displayEntry = liveEntry ?? previewEntry;
+  const previewDisplayName =
+    (typeof displayName === 'string' && displayName.trim().length > 0 ? displayName.trim() : null) ??
+    getCollapsedPreviewDisplayName(displayEntry);
   if (isSessionFileActivityStreamId(streamId) && sessionFileActivityItems.length > 0) {
     const aggregateScale = emphasized ? EMPHASIZED_SCALE : DEFAULT_SCALE;
     const aggregateFrameStyle = {
@@ -214,12 +214,12 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
         aria-pressed={selected}
         className="stream-preview-card group relative flex flex-shrink-0 items-center overflow-visible rounded-lg transition-all duration-200 focus:outline-none"
       >
-        <div className="pointer-events-none absolute left-1 top-1.5 z-20 flex h-6 max-w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-md bg-slate-950/80 px-1 text-slate-100 shadow-sm">
+        <div className="stream-preview-label pointer-events-none absolute left-1 top-1.5 z-20 flex h-6 max-w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-md shadow-sm">
           <CollapsedPreviewIconBox>
             <Files className="h-full w-full shrink-0 text-slate-100" />
           </CollapsedPreviewIconBox>
           {previewDisplayName ? (
-            <span className="min-w-0 truncate text-[10px] font-semibold leading-none text-slate-100">
+            <span className="stream-preview-label-text min-w-0 truncate text-[10px] font-semibold leading-none">
               {previewDisplayName}
             </span>
           ) : null}
@@ -227,7 +227,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
         <div
           className={`stream-preview-frame relative flex-shrink-0 overflow-hidden rounded-lg border ${
             selected ? 'border-sky-400/90' : 'border-slate-700/70'
-          } bg-slate-950`}
+          }`}
           style={aggregateFrameStyle}
         >
           <SessionFileActivityCollapsedPreview items={sessionFileActivityItems} />
@@ -264,7 +264,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
       aria-pressed={selected}
       className="stream-preview-card group relative flex flex-shrink-0 items-center overflow-visible rounded-lg transition-all duration-200 focus:outline-none"
     >
-      <div className="pointer-events-none absolute left-1 top-1.5 z-20 flex h-6 max-w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-md bg-slate-950/80 px-1 text-slate-100 shadow-sm">
+      <div className="stream-preview-label pointer-events-none absolute left-1 top-1.5 z-20 flex h-6 max-w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-md shadow-sm">
         {isDesktopPreviewStream ? (
           <CollapsedPreviewIconBox>
             <DevicePlatformIcon
@@ -283,7 +283,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
           </CollapsedPreviewIconBox>
         )}
         {previewDisplayName ? (
-          <span className="min-w-0 truncate text-[10px] font-semibold leading-none text-slate-100">
+          <span className="stream-preview-label-text min-w-0 truncate text-[10px] font-semibold leading-none">
             {previewDisplayName}
           </span>
         ) : null}
@@ -291,7 +291,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
       <div
         className={`stream-preview-frame relative flex-shrink-0 overflow-hidden rounded-lg border ${
           selected ? 'border-sky-400/90' : 'border-slate-700/70'
-        } bg-slate-950`}
+        }`}
         style={frameStyle}
       >
         {shouldRenderTerminalPreview ? (
@@ -362,6 +362,31 @@ function CollapsedPreviewIconBox({ children }: { children: ReactNode }) {
       {children}
     </span>
   );
+}
+
+function getCollapsedPreviewDisplayName(
+  entry: NonNullable<SessionStreamMap[string]> | null | undefined
+): string | null {
+  if (!entry) {
+    return null;
+  }
+  const record = entry as NonNullable<SessionStreamMap[string]> & {
+    displayName?: unknown;
+    tabName?: unknown;
+  };
+  const candidates = [
+    record.displayName,
+    entry.windowName,
+    record.tabName,
+    entry.appName,
+    entry.streamId,
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string' && candidate.trim().length > 0) {
+      return candidate.trim();
+    }
+  }
+  return null;
 }
 
 function SessionFileActivityCollapsedPreview({ items }: { items: SessionFileActivityItem[] }) {

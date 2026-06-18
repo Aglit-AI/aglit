@@ -29,17 +29,6 @@ jest.mock('../../../stores/remoteScopeStore', () => ({
     selector({ authReady: true }),
 }));
 
-jest.mock('./useTerminalStream', () => ({
-  useTerminalStream: () => ({
-    content: mockTerminalStreamContent,
-    status: 'running',
-    lastChunk: null,
-    lastChunkRevision: 0,
-    sendInput: jest.fn(),
-    resize: jest.fn(),
-  }),
-}));
-
 jest.mock('./terminalLiveStreamUtils', () => ({
   getTerminalFrames: (frames: LiveStream['frames']) =>
     (frames ?? []).filter(frame => frame?.type === 'terminal'),
@@ -242,6 +231,29 @@ describe('CollapsedStreamPreview', () => {
     expect(emphasizedIcon.className).toContain('w-full');
     expect(emphasizedIconBox?.style.width).toBe('14px');
     expect(emphasizedIconBox?.style.height).toBe('14px');
+    await cleanup();
+  });
+
+  it('uses the live stream display name for the collapsed thumbnail label', async () => {
+    mockLiveStreamState = {
+      streams: {
+        'session-1': {
+          'web-logs-stream': {
+            ...buildMeridianStream('/frames/web-logs.png', 200),
+            streamId: 'web-logs-stream',
+            displayName: 'Web Logs',
+            windowName: 'Terminal',
+          } as LiveStream,
+        },
+      },
+    };
+
+    const { container, cleanup } = await renderCollapsedStreamPreview({
+      sessionId: 'session-1',
+      streamId: 'web-logs-stream',
+    });
+
+    expect(container.textContent).toContain('Web Logs');
     await cleanup();
   });
 

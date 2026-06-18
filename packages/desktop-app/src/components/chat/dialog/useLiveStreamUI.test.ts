@@ -117,6 +117,62 @@ describe('useLiveStreamUI helper logic', () => {
     expect(items[0].displayPath).toBe('photo-preview.png');
   });
 
+  it('includes viewed image streams in the session file activity stack', () => {
+    const editedFile = {
+      streamId: 'file-edit',
+      sessionId: 'session-1',
+      appId: 'file',
+      appName: 'File',
+      windowId: '/repo/app.ts',
+      windowName: 'app.ts',
+      timestamp: 20,
+      frames: [
+        {
+          type: 'file',
+          operation: 'update',
+          summary: 'Updated app.ts',
+          after: 'export const value = 1;',
+          diff: '+export const value = 1;',
+          timestamp: 20,
+        },
+      ],
+    } as any;
+    const viewedImage = {
+      streamId: 'image-view',
+      sessionId: 'session-1',
+      appId: 'file',
+      appName: 'File',
+      windowId: '6d9f0aabed2efc21',
+      windowName: '6d9f0aabed2efc21',
+      timestamp: 30,
+      metadata: {
+        filePath: '/repo/screenshots/result.png',
+        mimeType: 'image/png',
+      },
+      frames: [
+        {
+          type: 'visual',
+          path: 'aglit-ai://session/session-1/live-streams/image-view/frame.png',
+          timestamp: 30,
+        },
+      ],
+    } as any;
+
+    const collapsed = collapseSessionFileActivityStreams([editedFile, viewedImage]);
+    const items = getSessionFileActivityItems([editedFile, viewedImage], 'session-1');
+
+    expect(collapsed.map(stream => stream.streamId)).toEqual([
+      `${SESSION_FILE_ACTIVITY_STREAM_ID_PREFIX}session-1`,
+    ]);
+    expect(collapsed[0].windowName).toBe('2 files in this session');
+    expect(items.map(item => item.fileName)).toEqual(['result.png', 'app.ts']);
+    expect(items[0].operation).toBe('read');
+    expect(items[0].mimeType).toBe('image/png');
+    expect(items[0].preferredPath).toBe(
+      'aglit-ai://session/session-1/live-streams/image-view/frame.png'
+    );
+  });
+
   it('activates pending stream only after hydration', () => {
     expect(resolvePendingStreamActivation('stream-1', [])).toBeNull();
     expect(resolvePendingStreamActivation('stream-1', [{ streamId: 'stream-1' }] as any)).toBe(

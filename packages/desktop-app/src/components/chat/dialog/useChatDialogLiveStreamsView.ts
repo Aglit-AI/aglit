@@ -257,6 +257,9 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
     };
 
     const resolvePriorityIdentityKey = (stream: LiveStream): string | null => {
+      if (isFileStream(stream)) {
+        return null;
+      }
       const appKey = resolveAppIdentity(stream);
       const streamFamily = isDesktopStream(stream)
         ? 'desktop'

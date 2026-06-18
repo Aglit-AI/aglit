@@ -869,16 +869,16 @@ export const TerminalStreamView = memo(function TerminalStreamView({
           <style>
             {`
               .terminal-stream-host--compact .xterm {
-                padding-left: 0 !important;
-                width: 100% !important;
+                padding-left: 4px !important;
+                width: calc(100% - 4px) !important;
               }
               .terminal-stream-host--compact .xterm-screen,
               .terminal-stream-host--compact .xterm-viewport {
-                left: 0 !important;
-                width: 100% !important;
+                left: 4px !important;
+                width: calc(100% - 4px) !important;
               }
               .terminal-stream-host--compact .xterm-rows {
-                left: 0 !important;
+                left: 4px !important;
               }
             `}
           </style>

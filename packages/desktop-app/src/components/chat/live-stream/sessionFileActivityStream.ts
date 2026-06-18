@@ -1,6 +1,10 @@
 import type { FileFrame, LiveStream } from '@aglit-ai/types';
 import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
-import { getFileFrames, isFileStream } from '../../../stores/liveStreamStore';
+import {
+  getFileFrames,
+  getVisualFrames,
+  isFileStream,
+} from '../../../stores/liveStreamStore';
 
 export const SESSION_FILE_ACTIVITY_STREAM_ID_PREFIX = 'session-file-activity:';
 
@@ -85,6 +89,17 @@ const getLatestFileFrame = (frames: FileFrame[]): FileFrame | null =>
     return latest;
   }, null);
 
+const getLatestVisualFrame = (stream: LiveStream) =>
+  getVisualFrames(stream).reduce<ReturnType<typeof getVisualFrames>[number] | null>(
+    (latest, frame) => {
+      if (!latest || frame.timestamp > latest.timestamp) {
+        return frame;
+      }
+      return latest;
+    },
+    null
+  );
+
 const resolveFramePath = (frame: FileFrame | null): string | null =>
   getMetadataString(frame, [
     'filePath',
@@ -97,6 +112,24 @@ const resolveFramePath = (frame: FileFrame | null): string | null =>
     'name',
   ]);
 
+const getStreamMetadataString = (stream: LiveStream, keys: string[]): string | null => {
+  const metadata = (stream as LiveStream & { metadata?: unknown }).metadata;
+  if (!metadata || typeof metadata !== 'object') {
+    return null;
+  }
+  const record = metadata as Record<string, unknown>;
+  for (const key of keys) {
+    const value = normalizeNonEmptyString(record[key]);
+    if (value) {
+      return value;
+    }
+  }
+  return null;
+};
+
+const isFileActivityStreamSource = (stream: LiveStream): boolean =>
+  isFileStream(stream) && !isSessionFileActivityStream(stream);
+
 export const getSessionFileActivityItems = (
   streams: LiveStream[],
   sessionId?: string | null
@@ -104,7 +137,7 @@ export const getSessionFileActivityItems = (
   const normalizedSessionId = normalizeNonEmptyString(sessionId);
   return streams
     .filter(stream => {
-      if (!isFileStream(stream) || isSessionFileActivityStream(stream)) {
+      if (!isFileActivityStreamSource(stream)) {
         return false;
       }
       if (!normalizedSessionId) {
@@ -116,8 +149,19 @@ export const getSessionFileActivityItems = (
     .map(stream => {
       const frames = getFileFrames(stream);
       const latestFrame = getLatestFileFrame(frames);
+      const latestVisualFrame = getLatestVisualFrame(stream);
       const pathCandidates = [
         resolveFramePath(latestFrame),
+        getStreamMetadataString(stream, [
+          'filePath',
+          'path',
+          'sourcePath',
+          'originalPath',
+          'previewPath',
+          'assetPath',
+          'relativePath',
+          'name',
+        ]),
         normalizeNonEmptyString(stream.windowName),
         normalizeNonEmptyString(stream.windowId),
         normalizeNonEmptyString(latestFrame?.summary),
@@ -128,6 +172,7 @@ export const getSessionFileActivityItems = (
         'Untitled file';
       const latestTimestamp = Math.max(
         latestFrame?.timestamp ?? 0,
+        latestVisualFrame?.timestamp ?? 0,
         stream.updatedAt ?? 0,
         stream.timestamp ?? 0,
         stream.createdAt ?? 0
@@ -143,7 +188,10 @@ export const getSessionFileActivityItems = (
         operation: latestFrame?.operation ?? 'read',
         summary: latestFrame?.summary ?? stream.windowName ?? filePath,
         diff: latestFrame?.diff ?? null,
-        mimeType: getMetadataString(latestFrame, ['mimeType', 'mime_type', 'contentType']) ?? null,
+        mimeType:
+          getMetadataString(latestFrame, ['mimeType', 'mime_type', 'contentType']) ??
+          getStreamMetadataString(stream, ['mimeType', 'mime_type', 'contentType']) ??
+          null,
         preferredPath:
           getMetadataString(latestFrame, [
             'previewUrl',
@@ -151,8 +199,18 @@ export const getSessionFileActivityItems = (
             'sourceUrl',
             'assetPath',
             'path',
-            'filePath',
-          ]) ?? null,
+          ]) ??
+          normalizeNonEmptyString(latestVisualFrame?.path) ??
+          getStreamMetadataString(stream, [
+            'previewUrl',
+            'previewPath',
+            'sourceUrl',
+            'assetPath',
+            'path',
+          ]) ??
+          getMetadataString(latestFrame, ['filePath']) ??
+          getStreamMetadataString(stream, ['filePath']) ??
+          null,
       };
     })
     .sort((a, b) => b.latestTimestamp - a.latestTimestamp);
@@ -193,7 +251,7 @@ export const buildSessionFileActivityStream = (
 export const collapseSessionFileActivityStreams = (streams: LiveStream[]): LiveStream[] => {
   const fileStreamsBySession = new Map<string, LiveStream[]>();
   streams.forEach(stream => {
-    if (!isFileStream(stream) || isSessionFileActivityStream(stream)) {
+    if (!isFileActivityStreamSource(stream)) {
       return;
     }
     const sessionId = getStreamSessionId(stream);
@@ -207,7 +265,7 @@ export const collapseSessionFileActivityStreams = (streams: LiveStream[]): LiveS
   const insertedSessionIds = new Set<string>();
   const collapsedStreams: LiveStream[] = [];
   streams.forEach(stream => {
-    if (!isFileStream(stream) || isSessionFileActivityStream(stream)) {
+    if (!isFileActivityStreamSource(stream)) {
       collapsedStreams.push(stream);
       return;
     }
