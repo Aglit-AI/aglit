@@ -2087,7 +2087,9 @@ h6 {
 }
 
 .aglit-new-chat-stream-stage.is-chat-open {
-  display: none;
+  right: calc(var(--aglit-new-chat-panel-width, 380px) + var(--aglit-new-chat-panel-gap, 32px));
+  border-bottom-right-radius: 20px;
+  border-top-right-radius: 20px;
 }
 
 .aglit-new-chat-desktop-thumb {

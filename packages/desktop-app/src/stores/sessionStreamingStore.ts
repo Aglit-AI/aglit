@@ -114,6 +114,54 @@ const toActiveSessionEntry = (session: ActiveSession): ActiveSessionEntry => {
 
 const LOCAL_ACTIVE_SSE_GRACE_MS = 5_000;
 
+const isSessionStreamingDebugLoggingEnabled = (): boolean => {
+  if (process.env.NODE_ENV === 'development') {
+    return true;
+  }
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  try {
+    return (
+      window.localStorage?.getItem('aglit:session-streaming-debug') === '1' ||
+      window.localStorage?.getItem('aglit:live-stream-debug') === '1' ||
+      (window as typeof window & { __AGLIT_SESSION_STREAMING_DEBUG_LOGS__?: boolean })
+        .__AGLIT_SESSION_STREAMING_DEBUG_LOGS__ === true
+    );
+  } catch {
+    return false;
+  }
+};
+
+const summarizeSessionEntryForDebug = (entry: ActiveSessionEntry | undefined | null) => {
+  if (!entry) {
+    return null;
+  }
+  return {
+    status: entry.status ?? null,
+    agentId: entry.agentId ?? null,
+    agentName: entry.agentName ?? null,
+    streamId: entry.streamId ?? null,
+    startedAt: entry.startedAt ?? null,
+    lastActivity: entry.lastActivity ?? null,
+    recentStopAt: entry.recentStopAt ?? null,
+    isStreaming: entry.isStreaming ?? null,
+    hasPendingApproval: entry.hasPendingApproval ?? null,
+    awaitingUserMessage: entry.awaitingUserMessage ?? null,
+    pausedAction: entry.pausedAction ? entry.pausedAction.type : null,
+  };
+};
+
+const debugSessionStreamingStore = (
+  source: string,
+  payload: Record<string, unknown>
+): void => {
+  if (!isSessionStreamingDebugLoggingEnabled()) {
+    return;
+  }
+  console.debug(`[SessionStreamingStore] ${source}`, payload);
+};
+
 const isActiveSessionEntry = (entry: ActiveSessionEntry | undefined): boolean => {
   if (!entry || entry.status === 'stopped' || entry.status === 'ended') {
     return false;
@@ -170,6 +218,10 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
     markSessionActive: (sessionId: string, metadata) => {
       if (!sessionId) return;
       if (sseSubscriptionManager.hasLocalStoppedSession(sessionId)) {
+        debugSessionStreamingStore('mark-active-skipped-local-stop', {
+          sessionId,
+          metadata,
+        });
         return;
       }
       const now = Date.now();
@@ -204,6 +256,13 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
         if (nextStatus === 'active' && nextEnded[sessionId]) {
           delete nextEnded[sessionId];
         }
+        debugSessionStreamingStore('mark-active', {
+          sessionId,
+          metadata,
+          existing: summarizeSessionEntryForDebug(existing),
+          next: summarizeSessionEntryForDebug(entry),
+          removedEndedFlag: nextStatus === 'active' && Boolean(state.endedSessions[sessionId]),
+        });
         return {
           activeSessions: { ...state.activeSessions, [sessionId]: entry },
           endedSessions: nextEnded,
@@ -217,8 +276,13 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
       }
       const current = get().endedSessions;
       if (current[sessionId]) {
+        debugSessionStreamingStore('mark-ended-noop', { sessionId });
         return;
       }
+      debugSessionStreamingStore('mark-ended', {
+        sessionId,
+        existing: summarizeSessionEntryForDebug(get().activeSessions[sessionId]),
+      });
       set({ endedSessions: { ...current, [sessionId]: true } });
     },
 
@@ -232,28 +296,35 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
         if (!options?.suppressEnded) {
           nextEnded[sessionId] = true;
         }
+        const stoppedEntry: ActiveSessionEntry = {
+          startedAt: existing?.startedAt ?? Date.now(),
+          agentId: existing?.agentId,
+          agentName: existing?.agentName,
+          title: existing?.title,
+          provider: existing?.provider,
+          lastActivity: Date.now(),
+          streamId: existing?.streamId ?? null,
+          recentStopAt: Date.now(),
+          status: 'stopped',
+          streamingOutput: existing?.streamingOutput ?? null,
+          streamingUpdatedAt: Date.now(),
+          isStreaming: false,
+          hasPendingApproval: false,
+          prewarm: existing?.prewarm ?? false,
+          awaitingUserMessage: false,
+          pausedAction: null,
+        };
+        debugSessionStreamingStore('mark-stopped-locally', {
+          sessionId,
+          suppressEnded: options?.suppressEnded === true,
+          existing: summarizeSessionEntryForDebug(existing),
+          next: summarizeSessionEntryForDebug(stoppedEntry),
+        });
         return {
           ...state,
           activeSessions: {
             ...state.activeSessions,
-            [sessionId]: {
-              startedAt: existing?.startedAt ?? Date.now(),
-              agentId: existing?.agentId,
-              agentName: existing?.agentName,
-              title: existing?.title,
-              provider: existing?.provider,
-              lastActivity: Date.now(),
-              streamId: existing?.streamId ?? null,
-              recentStopAt: Date.now(),
-              status: 'stopped',
-              streamingOutput: existing?.streamingOutput ?? null,
-              streamingUpdatedAt: Date.now(),
-              isStreaming: false,
-              hasPendingApproval: false,
-              prewarm: existing?.prewarm ?? false,
-              awaitingUserMessage: false,
-              pausedAction: null,
-            },
+            [sessionId]: stoppedEntry,
           },
           endedSessions: nextEnded,
         };
@@ -312,6 +383,9 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
     applySseSnapshot: (nextActiveSessions, recentlyEnded = []) => {
       set(currentState => {
         const nextEnded = { ...currentState.endedSessions };
+        const snapshotSessionIds = Object.keys(nextActiveSessions);
+        const currentSessionIds = Object.keys(currentState.activeSessions);
+        const decisions: Array<Record<string, unknown>> = [];
 
         for (const [sessionId, entry] of Object.entries(nextActiveSessions)) {
           if (entry.status === 'ended') {
@@ -365,8 +439,45 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
             (isSseMissing || isSseStaleInactive)
           ) {
             mergedActiveSessions[sessionId] = localEntry;
+            decisions.push({
+              sessionId,
+              decision: 'preserve-local-active',
+              isSseMissing,
+              isSseStaleInactive,
+              local: summarizeSessionEntryForDebug(localEntry),
+              sse: summarizeSessionEntryForDebug(sseEntry),
+            });
+          } else if (sseEntry || nextEnded[sessionId] || isSseMissing) {
+            decisions.push({
+              sessionId,
+              decision: isSseMissing
+                ? 'drop-or-omit-local'
+                : nextEnded[sessionId]
+                  ? 'mark-ended'
+                  : 'accept-sse',
+              isSseMissing,
+              isSseStoppedOrEnded,
+              isSseActive,
+              local: summarizeSessionEntryForDebug(localEntry),
+              sse: summarizeSessionEntryForDebug(sseEntry),
+              ended: Boolean(nextEnded[sessionId]),
+            });
           }
         }
+
+        debugSessionStreamingStore('apply-sse-snapshot', {
+          snapshotSessionIds,
+          currentSessionIds,
+          recentlyEnded,
+          endedSessionIds: Object.keys(nextEnded),
+          nextActiveSessions: Object.fromEntries(
+            Object.entries(nextActiveSessions).map(([sessionId, entry]) => [
+              sessionId,
+              summarizeSessionEntryForDebug(entry),
+            ])
+          ),
+          decisions,
+        });
 
         return {
           ...currentState,

@@ -27,6 +27,38 @@ const isResolvedChatSessionId = (value: string | null | undefined): value is str
   return trimmed.length > 0 && !trimmed.startsWith('pending-session-');
 };
 
+const summarizeHydratedLiveStream = (entry: LiveStream | null | undefined) => {
+  if (!entry) {
+    return null;
+  }
+  const frames = entry.frames ?? [];
+  const latestFrame = frames.length > 0 ? frames[frames.length - 1] : null;
+  return {
+    streamId: entry.streamId,
+    sessionId: entry.sessionId ?? null,
+    agentId: entry.agentId ?? null,
+    appId: entry.appId ?? null,
+    appName: entry.appName ?? null,
+    windowId: entry.windowId ?? null,
+    windowName: entry.windowName ?? null,
+    tabId: entry.tabId ?? null,
+    tabName: entry.tabName ?? null,
+    type: entry.type ?? null,
+    status: entry.status ?? null,
+    displayName: entry.displayName ?? null,
+    alias: entry.alias ?? null,
+    frameCount: frames.length,
+    visualFrameCount: frames.filter(frame => frame.type === 'visual').length,
+    latestFrameType: latestFrame?.type ?? null,
+    latestFrameTimestamp: latestFrame?.timestamp ?? null,
+    latestFramePath:
+      latestFrame && latestFrame.type === 'visual'
+        ? ((latestFrame as { path?: string | null }).path ?? null)
+        : null,
+    updatedAt: entry.updatedAt ?? null,
+  };
+};
+
 type UseLiveStreamsParams = {
   agentId: string | null | undefined;
   workspaceId?: string | null | undefined;
@@ -288,7 +320,8 @@ export const useLiveStreams = ({
           requestedAgentIds,
           events: events.length,
           snapshots: snapshotEntries.length,
-          snapshotEntries: snapshotEntries.length,
+          eventSummaries: events.map(summarizeHydratedLiveStream),
+          snapshotSummaries: snapshotEntries.map(summarizeHydratedLiveStream),
         });
 
         const stateAgentIds = requestedAgentIds;
@@ -352,6 +385,7 @@ export const useLiveStreams = ({
           visualFrames: snapshotEntries.filter(entry =>
             (entry.frames ?? []).some(frame => frame.type === 'visual')
           ).length,
+          snapshotSummaries: snapshotEntries.map(summarizeHydratedLiveStream),
         });
 
         if (snapshotEntries.length > 0) {

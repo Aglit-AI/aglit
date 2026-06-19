@@ -29,6 +29,66 @@ export type { LiveStreamWindowVariant, StartFrameSpec };
 
 const autoRequestedWebRtcStreamKeys = new Set<string>();
 
+const isLiveStreamWindowDebugLoggingEnabled = (): boolean => {
+  if (process.env.NODE_ENV === 'development') {
+    return true;
+  }
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  try {
+    return (
+      window.localStorage?.getItem('aglit:live-stream-debug') === '1' ||
+      (window as typeof window & { __AGLIT_LIVE_STREAM_DEBUG_LOGS__?: boolean })
+        .__AGLIT_LIVE_STREAM_DEBUG_LOGS__ === true
+    );
+  } catch {
+    return false;
+  }
+};
+
+const summarizeLiveStreamWindowEvent = (
+  event: LiveStreamWindowBaseProps['event'] | null | undefined
+) => {
+  if (!event) {
+    return null;
+  }
+  const frames = event.frames ?? [];
+  const latestVisualFrame = [...frames].reverse().find(frame => frame.type === 'visual') as
+    | { path?: string | null; timestamp?: number | null }
+    | undefined;
+  return {
+    streamId: event.streamId,
+    sessionId: event.sessionId ?? null,
+    agentId: event.agentId ?? null,
+    appId: event.appId ?? null,
+    appName: event.appName ?? null,
+    windowId: event.windowId ?? null,
+    windowName: event.windowName ?? null,
+    tabId: event.tabId ?? null,
+    tabName: event.tabName ?? null,
+    type: event.type ?? null,
+    status: event.status ?? null,
+    displayName: event.displayName ?? null,
+    alias: event.alias ?? null,
+    frameCount: frames.length,
+    visualFrameCount: frames.filter(frame => frame.type === 'visual').length,
+    latestVisualFrameTimestamp: latestVisualFrame?.timestamp ?? null,
+    latestVisualFramePath: latestVisualFrame?.path ?? null,
+    updatedAt: event.updatedAt ?? null,
+  };
+};
+
+const debugLiveStreamWindow = (
+  source: string,
+  payload: Record<string, unknown>
+): void => {
+  if (!isLiveStreamWindowDebugLoggingEnabled()) {
+    return;
+  }
+  console.debug(`[LiveStreamWindow] ${source}`, payload);
+};
+
 /**
  * Props for the main LiveStreamWindow discriminator component.
  * Extends base props with optional callbacks for stream-specific interactions.
@@ -214,6 +274,36 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
 
   const shouldRenderDedicatedWebRtcViewer =
     eligibleForDedicatedWebRtcViewer && selectedStartFrame == null;
+
+  useEffect(() => {
+    debugLiveStreamWindow('discriminator', {
+      input: summarizeLiveStreamWindowEvent(event),
+      effective: summarizeLiveStreamWindowEvent(effectiveLiveEvent),
+      usedStoreEvent: Boolean(liveTargetEvent),
+      variant,
+      effectiveVisualStreamType,
+      latestVisualFrameTimestamp,
+      eligibleForDedicatedWebRtcViewer,
+      selectedStartFrame,
+      shouldRenderDedicatedWebRtcViewer,
+      webRtcStreamKey,
+      allowFrameFallback: allowFrameFallback ?? null,
+      appId,
+    });
+  }, [
+    allowFrameFallback,
+    appId,
+    effectiveLiveEvent,
+    effectiveVisualStreamType,
+    eligibleForDedicatedWebRtcViewer,
+    event,
+    latestVisualFrameTimestamp,
+    liveTargetEvent,
+    selectedStartFrame,
+    shouldRenderDedicatedWebRtcViewer,
+    variant,
+    webRtcStreamKey,
+  ]);
 
   if (isSessionFileActivityStream(effectiveLiveEvent)) {
     return (

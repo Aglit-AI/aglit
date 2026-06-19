@@ -67,6 +67,7 @@ import type {
   Provider,
   SessionConversation,
   SessionTodoItem,
+  VisualFrame,
 } from '@aglit-ai/types';
 import {
   HOME_PERSONALIZATION_SESSION_ID,
@@ -154,6 +155,72 @@ const isDesktopLiveStream = (stream: LiveStream | null | undefined): boolean =>
       stream.type === 'desktop' ||
       stream.streamId === 'display-1')
   );
+
+const isNewChatStreamDebugLoggingEnabled = (): boolean => {
+  if (process.env.NODE_ENV === 'development') {
+    return true;
+  }
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  try {
+    return (
+      window.localStorage?.getItem('aglit:live-stream-debug') === '1' ||
+      (window as typeof window & { __AGLIT_LIVE_STREAM_DEBUG_LOGS__?: boolean })
+        .__AGLIT_LIVE_STREAM_DEBUG_LOGS__ === true
+    );
+  } catch {
+    return false;
+  }
+};
+
+const getNewChatDebugLatestVisualFrame = (stream: LiveStream | null | undefined) => {
+  const frames = stream?.frames ?? [];
+  for (let index = frames.length - 1; index >= 0; index -= 1) {
+    const frame = frames[index];
+    if (frame?.type === 'visual') {
+      return {
+        path: (frame as VisualFrame).path ?? null,
+        timestamp: frame.timestamp ?? null,
+      };
+    }
+  }
+  return { path: null, timestamp: null };
+};
+
+const summarizeNewChatStreamForDebug = (stream: LiveStream | null | undefined) => {
+  if (!stream) {
+    return null;
+  }
+  const latestVisualFrame = getNewChatDebugLatestVisualFrame(stream);
+  return {
+    streamId: stream.streamId,
+    sessionId: stream.sessionId ?? null,
+    agentId: stream.agentId ?? null,
+    appId: stream.appId ?? null,
+    appName: stream.appName ?? null,
+    windowId: stream.windowId ?? null,
+    windowName: stream.windowName ?? null,
+    tabId: stream.tabId ?? null,
+    tabName: stream.tabName ?? null,
+    type: stream.type ?? null,
+    status: stream.status ?? null,
+    displayName: stream.displayName ?? null,
+    alias: stream.alias ?? null,
+    frameCount: stream.frames?.length ?? 0,
+    visualFrameCount: stream.frames?.filter(frame => frame.type === 'visual').length ?? 0,
+    latestVisualFramePath: latestVisualFrame.path,
+    latestVisualFrameTimestamp: latestVisualFrame.timestamp,
+    updatedAt: stream.updatedAt ?? null,
+  };
+};
+
+const debugNewChatStreams = (source: string, payload: Record<string, unknown>): void => {
+  if (!isNewChatStreamDebugLoggingEnabled()) {
+    return;
+  }
+  console.debug(`[NewChatPage] ${source}`, payload);
+};
 
 type WorkspaceConfiguredStream = (AglitWorkspaceDefaultStream | AglitWorkspaceStartStream) & {
   id: string;
@@ -560,11 +627,37 @@ const NewChatFocusedStreamStage = React.memo(function NewChatFocusedStreamStage(
   onOpenStream,
   onOpenComputer,
 }: NewChatFocusedStreamStageProps) {
-  if (chatOpen) {
-    return null;
-  }
-
   const hasPrimarySurface = Boolean(primaryStream || primaryConfiguredStream);
+  React.useEffect(() => {
+    debugNewChatStreams('focused-stage-render', {
+      hasPrimarySurface,
+      rendersStream: Boolean(primaryStream),
+      rendersPlaceholder: Boolean(!primaryStream && primaryConfiguredStream),
+      primaryStream: summarizeNewChatStreamForDebug(primaryStream),
+      primaryConfiguredStreamId: primaryConfiguredStream?.id ?? null,
+      primaryConfiguredStreamLabel: primaryConfiguredStream
+        ? getConfiguredStreamLabel(primaryConfiguredStream)
+        : null,
+      primaryLaunchState: primaryLaunchState ?? null,
+      chatOpen,
+      attachmentSessionId,
+      fullscreenLiveStreamId,
+      workspaceId: workspaceId ?? null,
+      deviceId: deviceId ?? null,
+      allStreams: allStreams.map(summarizeNewChatStreamForDebug),
+    });
+  }, [
+    allStreams,
+    attachmentSessionId,
+    chatOpen,
+    deviceId,
+    fullscreenLiveStreamId,
+    hasPrimarySurface,
+    primaryConfiguredStream,
+    primaryLaunchState,
+    primaryStream,
+    workspaceId,
+  ]);
   if (!hasPrimarySurface) {
     return null;
   }
@@ -2462,12 +2555,57 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const streamStagePrimaryLaunchState = streamStagePrimaryConfiguredStream
     ? (configuredStreamLaunchState[streamStagePrimaryConfiguredStream.id] ?? 'starting')
     : null;
-  const streamStageStreams = expandedLiveStream
-    ? [expandedLiveStream]
-    : streamStagePrimaryStream
-      ? [streamStagePrimaryStream]
-      : [];
+  const streamStageStreams = React.useMemo(
+    () =>
+      expandedLiveStream
+        ? [expandedLiveStream]
+        : streamStagePrimaryStream
+          ? [streamStagePrimaryStream]
+          : [],
+    [expandedLiveStream, streamStagePrimaryStream]
+  );
   const streamStageMode = expandedLiveStream ? 'expanded' : 'grid';
+  React.useEffect(() => {
+    debugNewChatStreams('primary-selection', {
+      streamSessionId,
+      preferredStreamSessionId,
+      preservedStreamSessionId,
+      focusedLiveStreamId,
+      selectedLiveStreamId,
+      focusedStream: summarizeNewChatStreamForDebug(focusedLiveStream),
+      configuredPrimaryStream: summarizeNewChatStreamForDebug(configuredPrimaryLiveStream),
+      desktopStream: summarizeNewChatStreamForDebug(desktopLiveStream),
+      embeddedStream: summarizeNewChatStreamForDebug(embeddedLiveStream),
+      expandedStream: summarizeNewChatStreamForDebug(expandedLiveStream),
+      primaryStream: summarizeNewChatStreamForDebug(streamStagePrimaryStream),
+      primaryConfiguredStreamId: streamStagePrimaryConfiguredStream?.id ?? null,
+      primaryLaunchState: streamStagePrimaryLaunchState,
+      hasConfiguredWorkspaceStreams,
+      visibleConfiguredStreamIds: visibleConfiguredStreams.map(stream => stream.id),
+      focusedConfiguredStreamIds: configuredFocusedStreams.map(stream => stream.id),
+      streamStageStreamIds: streamStageStreams.map(stream => stream.streamId),
+      liveStreams: liveStreams.map(summarizeNewChatStreamForDebug),
+    });
+  }, [
+    configuredFocusedStreams,
+    configuredPrimaryLiveStream,
+    desktopLiveStream,
+    embeddedLiveStream,
+    expandedLiveStream,
+    focusedLiveStream,
+    focusedLiveStreamId,
+    hasConfiguredWorkspaceStreams,
+    liveStreams,
+    preferredStreamSessionId,
+    preservedStreamSessionId,
+    selectedLiveStreamId,
+    streamSessionId,
+    streamStagePrimaryConfiguredStream,
+    streamStagePrimaryLaunchState,
+    streamStagePrimaryStream,
+    streamStageStreams,
+    visibleConfiguredStreams,
+  ]);
   React.useEffect(() => {
     if (!streamSessionId || !hasConfiguredWorkspaceStreams || !sessionLaunchAgentId) {
       return;

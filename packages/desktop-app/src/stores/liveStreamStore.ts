@@ -25,6 +25,24 @@ import { WELL_KNOWN_APP_IDS, deriveStreamTitle } from '@aglit-ai/types';
 const MAX_FRAME_HISTORY_PER_STREAM = 120;
 const MAX_ANNOTATION_HISTORY_PER_STREAM = 200;
 
+const isLiveStreamDebugLoggingEnabled = (): boolean => {
+  if (process.env.NODE_ENV === 'development') {
+    return true;
+  }
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  try {
+    return (
+      window.localStorage?.getItem('aglit:live-stream-debug') === '1' ||
+      (window as typeof window & { __AGLIT_LIVE_STREAM_DEBUG_LOGS__?: boolean })
+        .__AGLIT_LIVE_STREAM_DEBUG_LOGS__ === true
+    );
+  } catch {
+    return false;
+  }
+};
+
 // ============================================================================
 // Types
 // ============================================================================
@@ -228,6 +246,70 @@ const getFramePath = (frame?: LiveStreamFrameEntry | null): string | null => {
   }
   return null;
 };
+
+const getLatestFrameSummary = (event: LiveStream | undefined | null) => {
+  const frames = event?.frames ?? [];
+  const latestFrame = frames.length > 0 ? frames[frames.length - 1] : null;
+  return {
+    frameCount: frames.length,
+    latestFrameType: latestFrame?.type ?? null,
+    latestFramePath: getFramePath(latestFrame),
+    latestFrameTimestamp: latestFrame?.timestamp ?? null,
+  };
+};
+
+const summarizeLiveStreamForDebug = (event: LiveStream | undefined | null) => {
+  if (!event) {
+    return null;
+  }
+  return {
+    streamId: event.streamId,
+    sessionId: event.sessionId ?? null,
+    agentId: event.agentId ?? null,
+    type: event.type ?? null,
+    appId: event.appId ?? null,
+    appName: event.appName ?? null,
+    windowId: event.windowId ?? null,
+    windowName: event.windowName ?? null,
+    tabId: event.tabId ?? null,
+    tabName: event.tabName ?? null,
+    displayName: event.displayName ?? null,
+    alias: event.alias ?? null,
+    status: event.status ?? null,
+    timestamp: event.timestamp ?? null,
+    updatedAt: event.updatedAt ?? null,
+    ...getLatestFrameSummary(event),
+  };
+};
+
+const debugLiveStreamStore = (
+  source: string,
+  payload: Record<string, unknown>
+): void => {
+  if (!isLiveStreamDebugLoggingEnabled()) {
+    return;
+  }
+  console.debug(`[LiveStreamStore] ${source}`, payload);
+};
+
+const getLiveStreamDebugChange = (
+  existing: LiveStream | undefined,
+  next: LiveStream
+): Record<string, unknown> => ({
+  isNew: !existing,
+  statusChanged: (existing?.status ?? null) !== (next.status ?? null),
+  frameCountChanged: (existing?.frames?.length ?? 0) !== (next.frames?.length ?? 0),
+  latestFramePathChanged:
+    getLatestFrameSummary(existing).latestFramePath !== getLatestFrameSummary(next).latestFramePath,
+  displayNameChanged: (existing?.displayName ?? null) !== (next.displayName ?? null),
+  aliasChanged: (existing?.alias ?? null) !== (next.alias ?? null),
+  appChanged:
+    (existing?.appId ?? null) !== (next.appId ?? null) ||
+    (existing?.appName ?? null) !== (next.appName ?? null),
+  windowChanged:
+    (existing?.windowId ?? null) !== (next.windowId ?? null) ||
+    (existing?.windowName ?? null) !== (next.windowName ?? null),
+});
 
 function mergeEvents(existing: LiveStream | undefined, incoming: LiveStream): LiveStream {
   if (!existing) {
@@ -648,9 +730,20 @@ export const useLiveStreamStore = create<LiveStreamState>()((set, get) => ({
   ingestEvent: (sessionId, event, agentId) => {
     // Skip session_stop pseudo-events - they shouldn't appear as streams
     if (event.appId === 'session' || (event as any).type === 'session_stop') {
+      debugLiveStreamStore('ignored-session-event', {
+        sessionId,
+        agentId: agentId ?? event.agentId ?? null,
+        event: summarizeLiveStreamForDebug(event),
+      });
       return;
     }
     if (shouldIgnoreLiveStreamEvent(event)) {
+      debugLiveStreamStore('ignored-stream-event', {
+        operation: 'ingestEvent',
+        sessionId,
+        agentId: agentId ?? event.agentId ?? null,
+        event: summarizeLiveStreamForDebug(event),
+      });
       return;
     }
 
@@ -665,7 +758,20 @@ export const useLiveStreamStore = create<LiveStreamState>()((set, get) => ({
         merged.agentId = agentId;
       }
 
-      if (!hasStreamChanged(existing, merged, true)) {
+      const changed = hasStreamChanged(existing, merged, true);
+      debugLiveStreamStore('store-merge', {
+        operation: 'ingestEvent',
+        sessionId,
+        agentId: agentId ?? event.agentId ?? null,
+        streamKeysBefore: Object.keys(sessionStreams),
+        changed,
+        change: getLiveStreamDebugChange(existing, merged),
+        incoming: summarizeLiveStreamForDebug(event),
+        existing: summarizeLiveStreamForDebug(existing),
+        merged: summarizeLiveStreamForDebug(merged),
+      });
+
+      if (!changed) {
         return state;
       }
 
@@ -683,6 +789,12 @@ export const useLiveStreamStore = create<LiveStreamState>()((set, get) => ({
 
   updateStream: (sessionId, event, agentId) => {
     if (shouldIgnoreLiveStreamEvent(event)) {
+      debugLiveStreamStore('ignored-stream-event', {
+        operation: 'updateStream',
+        sessionId,
+        agentId: agentId ?? event.agentId ?? null,
+        event: summarizeLiveStreamForDebug(event),
+      });
       return;
     }
     set(state => {
@@ -695,7 +807,20 @@ export const useLiveStreamStore = create<LiveStreamState>()((set, get) => ({
       };
       const merged = mergeEvents(existing, normalizedEvent);
 
-      if (!hasStreamChanged(existing, merged, true)) {
+      const changed = hasStreamChanged(existing, merged, true);
+      debugLiveStreamStore('store-merge', {
+        operation: 'updateStream',
+        sessionId,
+        agentId: agentId ?? event.agentId ?? null,
+        streamKeysBefore: Object.keys(sessionStreams),
+        changed,
+        change: getLiveStreamDebugChange(existing, merged),
+        incoming: summarizeLiveStreamForDebug(event),
+        existing: summarizeLiveStreamForDebug(existing),
+        merged: summarizeLiveStreamForDebug(merged),
+      });
+
+      if (!changed) {
         return state;
       }
 
@@ -736,9 +861,14 @@ export const useLiveStreamStore = create<LiveStreamState>()((set, get) => ({
       const currentSessionStreams = state.streams[sessionId] || {};
       let changed = false;
       const nextSessionStreams: SessionStreamMap = { ...currentSessionStreams };
+      const mergeSummaries: Array<Record<string, unknown>> = [];
 
       for (const event of events) {
         if (shouldIgnoreLiveStreamEvent(event)) {
+          mergeSummaries.push({
+            ignored: true,
+            incoming: summarizeLiveStreamForDebug(event),
+          });
           continue;
         }
         const normalized: LiveStream = {
@@ -748,12 +878,32 @@ export const useLiveStreamStore = create<LiveStreamState>()((set, get) => ({
         };
         const existing = nextSessionStreams[event.streamId];
         const merged = mergeEvents(existing, normalized);
-        if (!hasStreamChanged(existing, merged, true)) {
+        const eventChanged = hasStreamChanged(existing, merged, true);
+        mergeSummaries.push({
+          ignored: false,
+          changed: eventChanged,
+          change: getLiveStreamDebugChange(existing, merged),
+          incoming: summarizeLiveStreamForDebug(event),
+          existing: summarizeLiveStreamForDebug(existing),
+          merged: summarizeLiveStreamForDebug(merged),
+        });
+        if (!eventChanged) {
           continue;
         }
         changed = true;
         nextSessionStreams[event.streamId] = merged;
       }
+
+      debugLiveStreamStore('store-merge', {
+        operation: 'hydrateStreams',
+        sessionId,
+        agentId: agentId ?? null,
+        eventCount: events.length,
+        streamKeysBefore: Object.keys(currentSessionStreams),
+        streamKeysAfter: Object.keys(nextSessionStreams),
+        changed,
+        events: mergeSummaries,
+      });
 
       if (!changed) {
         return state;

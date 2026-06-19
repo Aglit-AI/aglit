@@ -21,6 +21,39 @@ type UseLiveStreamEnvelopeEventsParams = {
   >;
 };
 
+const summarizeEnvelopeLiveStream = (event: LiveStream | null | undefined) => {
+  if (!event) {
+    return null;
+  }
+  const frames = event.frames ?? [];
+  const latestFrame = frames.length > 0 ? frames[frames.length - 1] : null;
+  return {
+    streamId: event.streamId,
+    sessionId: event.sessionId ?? null,
+    agentId: event.agentId ?? null,
+    appId: event.appId ?? null,
+    appName: event.appName ?? null,
+    windowId: event.windowId ?? null,
+    windowName: event.windowName ?? null,
+    tabId: event.tabId ?? null,
+    tabName: event.tabName ?? null,
+    type: event.type ?? null,
+    status: event.status ?? null,
+    displayName: event.displayName ?? null,
+    alias: event.alias ?? null,
+    frameCount: frames.length,
+    visualFrameCount: frames.filter(frame => frame.type === 'visual').length,
+    latestFrameType: latestFrame?.type ?? null,
+    latestFrameTimestamp: latestFrame?.timestamp ?? null,
+    latestFramePath:
+      latestFrame && latestFrame.type === 'visual'
+        ? ((latestFrame as { path?: string | null }).path ?? null)
+        : null,
+    annotationCount: event.annotations?.length ?? 0,
+    updatedAt: event.updatedAt ?? null,
+  };
+};
+
 export const useLiveStreamEnvelopeEvents = (params: UseLiveStreamEnvelopeEventsParams) => {
   const { agentId, resolvedAgent, serializeEvent, lastLiveEventSignatureRef } = params;
 
@@ -58,6 +91,12 @@ export const useLiveStreamEnvelopeEvents = (params: UseLiveStreamEnvelopeEventsP
           const now = Date.now();
           const previous = lastLiveEventSignatureRef.current[targetSessionId];
           if (previous && previous.signature === signature && now - previous.timestamp < 5000) {
+            debugLogToMain('live_stream_event: deduped', {
+              targetSessionId,
+              trackedSessionId,
+              signatureAgeMs: now - previous.timestamp,
+              event: summarizeEnvelopeLiveStream(liveEvent),
+            });
             return true;
           }
           lastLiveEventSignatureRef.current[targetSessionId] = {
@@ -73,8 +112,10 @@ export const useLiveStreamEnvelopeEvents = (params: UseLiveStreamEnvelopeEventsP
 
         debugLogToMain('live_stream_event: ingesting', {
           targetSessionId,
-          streamId: liveEvent.streamId,
+          trackedSessionId,
+          envelopeSessionId: envelope.sessionId ?? null,
           agentId: envelopeAgentId,
+          event: summarizeEnvelopeLiveStream(liveEvent),
         });
         useLiveStreamStore.getState().ingestEvent(targetSessionId, liveEvent, envelopeAgentId);
 
@@ -108,12 +149,7 @@ export const useLiveStreamEnvelopeEvents = (params: UseLiveStreamEnvelopeEventsP
             : Object.values(snapshotPayload);
           debugLogToMain('Processing snapshots', {
             snapshotListLength: snapshotList.length,
-            snapshots: snapshotList.map(s => ({
-              streamId: s?.streamId,
-              appId: s?.appId,
-              appName: s?.appName,
-              status: s?.status,
-            })),
+            snapshots: snapshotList.map(summarizeEnvelopeLiveStream),
           });
           const normalizedSnapshots = snapshotList
             .map(snapshot =>
@@ -126,11 +162,7 @@ export const useLiveStreamEnvelopeEvents = (params: UseLiveStreamEnvelopeEventsP
             .filter((entry): entry is LiveStream => Boolean(entry));
           debugLogToMain('Normalized snapshots', {
             normalizedCount: normalizedSnapshots.length,
-            normalized: normalizedSnapshots.map(s => ({
-              streamId: s.streamId,
-              appId: s.appId,
-              status: s.status,
-            })),
+            normalized: normalizedSnapshots.map(summarizeEnvelopeLiveStream),
           });
           if (normalizedSnapshots.length > 0) {
             useLiveStreamStore
