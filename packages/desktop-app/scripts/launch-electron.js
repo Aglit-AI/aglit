@@ -12,6 +12,20 @@ if (rawArgs.length === 0) {
 }
 
 const env = { ...process.env };
+const appendNodeOldSpaceLimit = (targetEnv, limitMb) => {
+  const normalizedLimit = Number.parseInt(String(limitMb || ''), 10);
+  if (!Number.isFinite(normalizedLimit) || normalizedLimit <= 0) {
+    return;
+  }
+  const current = String(targetEnv.NODE_OPTIONS || '');
+  if (current.includes('--max-old-space-size=')) {
+    return;
+  }
+  targetEnv.NODE_OPTIONS = `${current} --max-old-space-size=${normalizedLimit}`.trim();
+};
+
+env.AGLIT_ELECTRON_MAIN_OLD_SPACE_MB = env.AGLIT_ELECTRON_MAIN_OLD_SPACE_MB || '2048';
+appendNodeOldSpaceLimit(env, env.AGLIT_ELECTRON_MAIN_OLD_SPACE_MB);
 const packageDir = path.resolve(__dirname, '..');
 let resolvedMainEntry = rawArgs[0];
 if (env.AGLIT_ELECTRON_DIST_DIR) {
@@ -151,6 +165,7 @@ function shouldRelaunchNow() {
 function spawnElectron() {
   currentChild = spawn(electronBin, args, { stdio: 'inherit', env });
   currentChild.on('exit', (code, signal) => {
+    console.log(`[launch-electron] Electron exited code=${code ?? 'null'} signal=${signal ?? 'null'}`);
     const exitedCleanly = code === 0 && !signal;
     if (exitedCleanly && shouldRelaunchNow()) {
       console.log('🔄 Electron exited cleanly in dev; relaunching for updater/dev continuity...');

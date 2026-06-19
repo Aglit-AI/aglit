@@ -19,15 +19,35 @@ export REMOTE_WEBHOOK_PORT="${REMOTE_WEBHOOK_PORT:-49220}"
 export ELECTRON_BRIDGE_PORT="${ELECTRON_BRIDGE_PORT:-49221}"
 export MODEL_PROXY_PORT="${MODEL_PROXY_PORT:-49280}"
 export VITE_REMOTE_ACCESS_SERVER_PORT="${VITE_REMOTE_ACCESS_SERVER_PORT:-49218}"
-export AGLIT_DEV_WITH_WEB="${AGLIT_DEV_WITH_WEB:-1}"
+export AGLIT_DEV_WITH_WEB="${AGLIT_DEV_WITH_WEB:-0}"
 export AGLIT_DEV_WITH_PUBLIC_API="${AGLIT_DEV_WITH_PUBLIC_API:-0}"
 export AGLIT_DEV_WITH_MOBILE="${AGLIT_DEV_WITH_MOBILE:-0}"
 export AGLIT_DEV_BOOT_MOBILE_SIMULATOR="${AGLIT_DEV_BOOT_MOBILE_SIMULATOR:-0}"
 export AGLIT_DEV_WATCH_WORKSPACES="${AGLIT_DEV_WATCH_WORKSPACES:-0}"
 export AGLIT_DEV_WATCH_INTERFACES="${AGLIT_DEV_WATCH_INTERFACES:-0}"
 export AGLIT_DEV_WATCH_PUBLIC_CHAT="${AGLIT_DEV_WATCH_PUBLIC_CHAT:-0}"
+export AGLIT_DEV_BUILD_NATIVE_HELPERS="${AGLIT_DEV_BUILD_NATIVE_HELPERS:-0}"
 export AGLIT_SKIP_GCP_SETUP="${AGLIT_SKIP_GCP_SETUP:-1}"
 export AGLIT_SKIP_GCP_CHECK="${AGLIT_SKIP_GCP_CHECK:-1}"
+export AGLIT_DEV_NODE_OLD_SPACE_MB="${AGLIT_DEV_NODE_OLD_SPACE_MB:-1536}"
+export AGLIT_LOW_RESOURCE_ALWAYS_YIELD="${AGLIT_LOW_RESOURCE_ALWAYS_YIELD:-0}"
+export AGLIT_LOW_RESOURCE_NICE="${AGLIT_LOW_RESOURCE_NICE:-18}"
+export AGLIT_LOW_RESOURCE_HIGH_RUN_MS="${AGLIT_LOW_RESOURCE_HIGH_RUN_MS:-350}"
+export AGLIT_LOW_RESOURCE_HIGH_PAUSE_MS="${AGLIT_LOW_RESOURCE_HIGH_PAUSE_MS:-3000}"
+export AGLIT_LOW_RESOURCE_EXTREME_RUN_MS="${AGLIT_LOW_RESOURCE_EXTREME_RUN_MS:-250}"
+export AGLIT_LOW_RESOURCE_EXTREME_PAUSE_MS="${AGLIT_LOW_RESOURCE_EXTREME_PAUSE_MS:-5000}"
+
+append_node_old_space_limit() {
+  local limit_mb="$1"
+  if [[ -z "$limit_mb" || "$limit_mb" == "0" ]]; then
+    return
+  fi
+  if [[ "${NODE_OPTIONS:-}" != *"--max-old-space-size="* ]]; then
+    export NODE_OPTIONS="${NODE_OPTIONS:-} --max-old-space-size=$limit_mb"
+  fi
+}
+
+append_node_old_space_limit "$AGLIT_DEV_NODE_OLD_SPACE_MB"
 
 if [[ "$OSTYPE" == "darwin"* && "${AGLIT_SKIP_LEAN_VM}" != "1" && "${AGLIT_LEAN_VM_PREFLIGHT_DONE}" != "1" ]]; then
   node "$PROJECT_ROOT/scripts/dev/run-lean-vm-preflight.js" || true
@@ -61,6 +81,32 @@ kill_listening_port() {
   fi
 }
 
+run_low_resource() {
+  if [[ -x "$PROJECT_ROOT/scripts/dev/low-resource-run.js" || -f "$PROJECT_ROOT/scripts/dev/low-resource-run.js" ]]; then
+    node "$PROJECT_ROOT/scripts/dev/low-resource-run.js" -- "$@"
+  else
+    "$@"
+  fi
+}
+
+cleanup_opt_out_services() {
+  if [[ "$AGLIT_DEV_WITH_PUBLIC_API" != "1" ]]; then
+    kill_listening_port 8787
+    kill_listening_port 8788
+    kill_listening_port 8789
+  fi
+
+  if [[ "$AGLIT_DEV_WITH_MOBILE" != "1" ]]; then
+    kill_listening_port 8081
+    if [[ "$OSTYPE" == "darwin"* ]] && command -v xcrun >/dev/null 2>&1; then
+      xcrun simctl shutdown all >/dev/null 2>&1 || true
+    fi
+  fi
+}
+
+cleanup_opt_out_services
+trap cleanup_opt_out_services EXIT
+
 # Use Electron's standard userData path for dev
 if [[ "$OSTYPE" == "darwin"* ]]; then
   LOG_DIR="$HOME/Library/Application Support/Aglit AI (Dev)/logs"
@@ -73,7 +119,7 @@ fi
 # Ensure default-workspace is built before starting panes (desktop depends on the package)
 cd "$PROJECT_ROOT"
 echo "🔨 Building @aglit-ai/default-workspace defaults..."
-pnpm --filter @aglit-ai/default-workspace run build:dev >/tmp/aglit-default-workspace-build.log 2>&1 || {
+run_low_resource pnpm --filter @aglit-ai/default-workspace run build:dev >/tmp/aglit-default-workspace-build.log 2>&1 || {
   echo "❌ Failed to build default-workspace. See /tmp/aglit-default-workspace-build.log"
   cat /tmp/aglit-default-workspace-build.log
   exit 1
@@ -87,35 +133,34 @@ echo "🔧 Ensuring native desktop helpers are available..."
 # Track build failures
 BUILD_FAILED=0
 
-# Start all helper builds in parallel through the desktop package scripts so they can skip
-# rebuilds when the existing binaries are still valid.
-(cd "$PROJECT_ROOT" && pnpm --filter @aglit-ai/desktop-app run build:sdk-xpc-broker -- --dev >/tmp/aglit-sdk-xpc-broker-build.log 2>&1) &
-XPC_BROKER_PID=$!
-
-(cd "$PROJECT_ROOT" && pnpm --filter @aglit-ai/desktop-app run build:sdk-xpc-client -- --dev >/tmp/aglit-sdk-xpc-client-build.log 2>&1) &
-XPC_CLIENT_PID=$!
-
-(cd "$PROJECT_ROOT" && pnpm --filter @aglit-ai/desktop-app run build:screen-capture-helper -- --dev >/tmp/aglit-screen-capture-helper-build.log 2>&1) &
-SCREEN_CAPTURE_PID=$!
-
-# Wait for all builds and check for failures
-wait $XPC_BROKER_PID || {
-  echo "❌ Failed to build sdk-xpc-broker. See /tmp/aglit-sdk-xpc-broker-build.log"
-  cat /tmp/aglit-sdk-xpc-broker-build.log
-  BUILD_FAILED=1
+run_helper_build() {
+  local label="$1"
+  local log_file="$2"
+  shift 2
+  (cd "$PROJECT_ROOT" && run_low_resource "$@" >"$log_file" 2>&1) || {
+    echo "❌ Failed to build $label. See $log_file"
+    cat "$log_file"
+    BUILD_FAILED=1
+  }
 }
 
-wait $XPC_CLIENT_PID || {
-  echo "❌ Failed to build sdk-xpc-client. See /tmp/aglit-sdk-xpc-client-build.log"
-  cat /tmp/aglit-sdk-xpc-client-build.log
-  BUILD_FAILED=1
-}
-
-wait $SCREEN_CAPTURE_PID || {
-  echo "❌ Failed to build screen-capture-helper. See /tmp/aglit-screen-capture-helper-build.log"
-  cat /tmp/aglit-screen-capture-helper-build.log
-  BUILD_FAILED=1
-}
+if [[ "${AGLIT_DEV_BUILD_NATIVE_HELPERS}" != "1" ]]; then
+  echo "⏭️  Skipping native helper builds. Set AGLIT_DEV_BUILD_NATIVE_HELPERS=1 when editing native helpers."
+elif [[ "${AGLIT_DEV_PARALLEL_HELPER_BUILDS:-0}" == "1" ]]; then
+  run_helper_build "sdk-xpc-broker" /tmp/aglit-sdk-xpc-broker-build.log pnpm --filter @aglit-ai/desktop-app run build:sdk-xpc-broker -- --dev &
+  XPC_BROKER_PID=$!
+  run_helper_build "sdk-xpc-client" /tmp/aglit-sdk-xpc-client-build.log pnpm --filter @aglit-ai/desktop-app run build:sdk-xpc-client -- --dev &
+  XPC_CLIENT_PID=$!
+  run_helper_build "screen-capture-helper" /tmp/aglit-screen-capture-helper-build.log pnpm --filter @aglit-ai/desktop-app run build:screen-capture-helper -- --dev &
+  SCREEN_CAPTURE_PID=$!
+  wait $XPC_BROKER_PID || BUILD_FAILED=1
+  wait $XPC_CLIENT_PID || BUILD_FAILED=1
+  wait $SCREEN_CAPTURE_PID || BUILD_FAILED=1
+else
+  run_helper_build "sdk-xpc-broker" /tmp/aglit-sdk-xpc-broker-build.log pnpm --filter @aglit-ai/desktop-app run build:sdk-xpc-broker -- --dev
+  run_helper_build "sdk-xpc-client" /tmp/aglit-sdk-xpc-client-build.log pnpm --filter @aglit-ai/desktop-app run build:sdk-xpc-client -- --dev
+  run_helper_build "screen-capture-helper" /tmp/aglit-screen-capture-helper-build.log pnpm --filter @aglit-ai/desktop-app run build:screen-capture-helper -- --dev
+fi
 
 if [[ "$BUILD_FAILED" == "1" ]]; then
   exit 1
@@ -154,6 +199,8 @@ kill_listening_port 49218
 kill_listening_port 49219
 kill_listening_port 49221
 kill_listening_port 49280
+
+cleanup_opt_out_services
 
 # Clear old logs
 > "$LOG_DIR/dev-desktop.log"
@@ -215,18 +262,18 @@ fi
 
 # Send commands to each pane
 # Pane 0 (top-left): Desktop (Electron + API + UI)
-tmux send-keys -t "$SESSION_NAME:0.0" "cd '$PROJECT_ROOT' && echo '=== DESKTOP ===' && AGLIT_LEAN_VM_PREFLIGHT_DONE=1 pnpm --filter @aglit-ai/desktop-app run dev" C-m
+tmux send-keys -t "$SESSION_NAME:0.0" "cd '$PROJECT_ROOT' && echo '=== DESKTOP ===' && AGLIT_LEAN_VM_PREFLIGHT_DONE=1 node '$PROJECT_ROOT/scripts/dev/low-resource-run.js' -- pnpm --filter @aglit-ai/desktop-app run dev" C-m
 
 # Pane 1 (top-right): Public API + Model Proxy (opt-in)
 if [[ "$AGLIT_DEV_WITH_PUBLIC_API" == "1" ]]; then
-  tmux send-keys -t "$SESSION_NAME:0.1" "cd '$PROJECT_ROOT' && echo '=== PUBLIC API + MODEL PROXY ===' && bash '$PROJECT_ROOT/scripts/dev/run-public-api-stack.sh'" C-m
+  tmux send-keys -t "$SESSION_NAME:0.1" "cd '$PROJECT_ROOT' && echo '=== PUBLIC API + MODEL PROXY ===' && node '$PROJECT_ROOT/scripts/dev/low-resource-run.js' -- bash '$PROJECT_ROOT/scripts/dev/run-public-api-stack.sh'" C-m
 else
   tmux send-keys -t "$SESSION_NAME:0.1" "cd '$PROJECT_ROOT' && echo '=== PUBLIC API DISABLED (set AGLIT_DEV_WITH_PUBLIC_API=1 to enable) ==='" C-m
 fi
 
 # Pane 2 (bottom-left): Web App
 if [[ "$AGLIT_DEV_WITH_WEB" == "1" ]]; then
-  tmux send-keys -t "$SESSION_NAME:0.2" "cd '$PROJECT_ROOT' && echo '=== WEB APP ===' && pnpm --filter @aglit-ai/web-app run dev" C-m
+  tmux send-keys -t "$SESSION_NAME:0.2" "cd '$PROJECT_ROOT' && echo '=== WEB APP ===' && node '$PROJECT_ROOT/scripts/dev/low-resource-run.js' -- pnpm --filter @aglit-ai/web-app run dev:app:local" C-m
 else
   tmux send-keys -t "$SESSION_NAME:0.2" "cd '$PROJECT_ROOT' && echo '=== WEB APP DISABLED (set AGLIT_DEV_WITH_WEB=1 to enable) ==='" C-m
 fi
@@ -236,15 +283,15 @@ if [[ "$AGLIT_DEV_WITH_MOBILE" != "1" ]]; then
   tmux send-keys -t "$SESSION_NAME:0.3" "cd '$PROJECT_ROOT' && echo '=== MOBILE DISABLED (set AGLIT_DEV_WITH_MOBILE=1 to enable) ==='" C-m
 elif [[ "$MOBILE_PLATFORM" == "ios" ]]; then
   if [[ "$AGLIT_DEV_BOOT_MOBILE_SIMULATOR" == "1" ]]; then
-    tmux send-keys -t "$SESSION_NAME:0.3" "cd '$PROJECT_ROOT' && echo '=== MOBILE (iOS simulator) ===' && pnpm --filter @aglit-ai/mobile-app run dev -- --skip-build" C-m
+    tmux send-keys -t "$SESSION_NAME:0.3" "cd '$PROJECT_ROOT' && echo '=== MOBILE (iOS simulator) ===' && AGLIT_METRO_MAX_WORKERS=1 EXPO_NO_TELEMETRY=1 node '$PROJECT_ROOT/scripts/dev/low-resource-run.js' -- pnpm --filter @aglit-ai/mobile-app run dev -- --skip-build" C-m
   else
-    tmux send-keys -t "$SESSION_NAME:0.3" "cd '$PROJECT_ROOT' && echo '=== MOBILE (Metro only; set AGLIT_DEV_BOOT_MOBILE_SIMULATOR=1 for simulator) ===' && pnpm --filter @aglit-ai/mobile-app run dev:metro-only" C-m
+    tmux send-keys -t "$SESSION_NAME:0.3" "cd '$PROJECT_ROOT' && echo '=== MOBILE (Metro only; set AGLIT_DEV_BOOT_MOBILE_SIMULATOR=1 for simulator) ===' && AGLIT_METRO_MAX_WORKERS=1 EXPO_NO_TELEMETRY=1 node '$PROJECT_ROOT/scripts/dev/low-resource-run.js' -- pnpm --filter @aglit-ai/mobile-app run dev:metro-only" C-m
   fi
 else
   if [[ "$AGLIT_DEV_BOOT_MOBILE_SIMULATOR" == "1" ]]; then
-    tmux send-keys -t "$SESSION_NAME:0.3" "cd '$PROJECT_ROOT' && echo '=== MOBILE (Android emulator) ===' && pnpm --filter @aglit-ai/mobile-app run dev -- --android" C-m
+    tmux send-keys -t "$SESSION_NAME:0.3" "cd '$PROJECT_ROOT' && echo '=== MOBILE (Android emulator) ===' && AGLIT_METRO_MAX_WORKERS=1 EXPO_NO_TELEMETRY=1 node '$PROJECT_ROOT/scripts/dev/low-resource-run.js' -- pnpm --filter @aglit-ai/mobile-app run dev -- --android" C-m
   else
-    tmux send-keys -t "$SESSION_NAME:0.3" "cd '$PROJECT_ROOT' && echo '=== MOBILE (Metro only; set AGLIT_DEV_BOOT_MOBILE_SIMULATOR=1 for emulator) ===' && pnpm --filter @aglit-ai/mobile-app run dev:metro-only" C-m
+    tmux send-keys -t "$SESSION_NAME:0.3" "cd '$PROJECT_ROOT' && echo '=== MOBILE (Metro only; set AGLIT_DEV_BOOT_MOBILE_SIMULATOR=1 for emulator) ===' && AGLIT_METRO_MAX_WORKERS=1 EXPO_NO_TELEMETRY=1 node '$PROJECT_ROOT/scripts/dev/low-resource-run.js' -- pnpm --filter @aglit-ai/mobile-app run dev:metro-only" C-m
   fi
 fi
 

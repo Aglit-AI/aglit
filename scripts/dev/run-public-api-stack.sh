@@ -10,6 +10,11 @@ export MODEL_PROXY_HOST="${MODEL_PROXY_HOST:-127.0.0.1}"
 export NX_DAEMON="${NX_DAEMON:-false}"
 export VITE_CJS_IGNORE_WARNING="${VITE_CJS_IGNORE_WARNING:-true}"
 export AGLIT_PUBLIC_API_DEV_LOW_RESOURCE="${AGLIT_PUBLIC_API_DEV_LOW_RESOURCE:-1}"
+export AGLIT_DEV_NODE_OLD_SPACE_MB="${AGLIT_DEV_NODE_OLD_SPACE_MB:-1536}"
+
+if [[ "$AGLIT_DEV_NODE_OLD_SPACE_MB" != "0" && "${NODE_OPTIONS:-}" != *"--max-old-space-size="* ]]; then
+  export NODE_OPTIONS="${NODE_OPTIONS:-} --max-old-space-size=$AGLIT_DEV_NODE_OLD_SPACE_MB"
+fi
 
 NICE_PREFIX=()
 if [[ "${AGLIT_PUBLIC_API_DEV_LOW_RESOURCE}" == "1" ]] && command -v nice >/dev/null 2>&1; then

@@ -45,7 +45,7 @@ export default defineConfig(async ({ mode, command }) => {
   // Load env file based on mode
   const monorepoEnv = loadMonorepoEnv(mode);
   const baseEnv = loadEnv(mode, process.cwd(), '');
-  const env = { ...baseEnv, ...monorepoEnv };
+  const env = { ...baseEnv, ...monorepoEnv, ...process.env };
 
   // Use bundled env vars for production builds. Local dev runtime is served over HTTP,
   // so root-relative asset URLs are correct there; packaged Electron still needs
@@ -69,6 +69,9 @@ export default defineConfig(async ({ mode, command }) => {
     env.AGLIT_VITE_MAX_PARALLEL_FILE_OPS || env.ROLLUP_MAX_PARALLEL_FILE_OPS
   );
   const reportCompressedSize = !isDisabledFlag(env.AGLIT_VITE_REPORT_COMPRESSED_SIZE);
+  const minifyBuild = mode === 'production' && !isDisabledFlag(env.AGLIT_VITE_MINIFY);
+  const forceOptimizeDeps = !isDisabledFlag(env.AGLIT_VITE_FORCE_OPTIMIZE_DEPS);
+  const enableChecker = !isDisabledFlag(env.AGLIT_VITE_ENABLE_CHECKER);
 
   console.log(`📦 Vite config (mode: ${mode}):`);
   console.log(`   API Base URL: ${apiBaseUrl}`);
@@ -101,7 +104,7 @@ export default defineConfig(async ({ mode, command }) => {
       react(),
       // Type-check in dev mode only (vite-plugin-checker is ESM-only, breaks prod builds)
       // Production builds should run tsc separately for type checking
-      ...(mode === 'development' && command === 'serve'
+      ...(mode === 'development' && command === 'serve' && enableChecker
         ? [
             // Dynamic import to avoid ESM/CJS issues in prod build
             (await import('vite-plugin-checker')).default({
@@ -124,9 +127,9 @@ export default defineConfig(async ({ mode, command }) => {
     },
     esbuild: {
       sourcemap: false, // Disable sourcemaps for faster dev builds
-      minifyIdentifiers: mode === 'production',
-      minifySyntax: mode === 'production',
-      minifyWhitespace: mode === 'production',
+      minifyIdentifiers: minifyBuild,
+      minifySyntax: minifyBuild,
+      minifyWhitespace: minifyBuild,
       legalComments: 'none', // Remove comments in production
       treeShaking: true,
       logLevel: 'error', // Reduce console noise
@@ -271,7 +274,7 @@ export default defineConfig(async ({ mode, command }) => {
       // Dev watch mode uses dist-dev/, production builds use dist/
       outDir: mode === 'production' ? 'dist' : 'dist-dev',
       sourcemap: false, // Disable for faster builds
-      minify: mode === 'production' ? 'esbuild' : false, // Minify production builds
+      minify: minifyBuild ? 'esbuild' : false, // Minify production builds unless disabled for managed fast deploys
       target: 'esnext',
       rollupOptions: {
         ...(maxParallelFileOps ? { maxParallelFileOps } : {}),
@@ -362,8 +365,8 @@ export default defineConfig(async ({ mode, command }) => {
         '@aglit-ai/public-api-client',
         'micromark-util-symbol',
       ],
-      // Enable dependency pre-bundling for faster dev startup
-      force: true,
+      // Forced pre-bundling is CPU/memory heavy; enable only when explicitly requested.
+      force: forceOptimizeDeps,
       esbuildOptions: {
         target: 'esnext',
         define: {

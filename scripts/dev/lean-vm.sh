@@ -9,6 +9,7 @@ dry_run=0
 monitor_only=0
 watch_mode=0
 interval=10
+project_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 
 usage() {
   cat <<'EOF'
@@ -334,6 +335,65 @@ stop_screen_sharing_if_requested() {
   run_shell "pkill -TERM -f 'Screen Sharing|screensharingd|ScreensharingAgent' 2>/dev/null || true"
 }
 
+renice_matching_processes() {
+  local nice_value="$1"
+  local pattern="$2"
+  local label="$3"
+  local pids
+
+  pids="$(
+    ps axo pid=,command= |
+      awk -v pattern="$pattern" '
+        $0 ~ pattern {
+          print $1
+        }' |
+      tr '\n' ' '
+  )"
+  if [ -z "${pids// }" ]; then
+    return
+  fi
+
+  log "Setting nice ${nice_value} for ${label}: ${pids}"
+  if [ "$dry_run" -eq 0 ]; then
+    # Positive nice values are allowed for the current user and reduce contention
+    # with the packaged managed app and remote stream encoder.
+    renice -n "$nice_value" -p $pids >/dev/null 2>&1 || true
+  fi
+}
+
+prioritize_managed_runtime() {
+  log 'Applying process priorities: keep packaged Aglit normal/high, push dev/build/simulator work lower'
+
+  local project_pattern
+  project_pattern="$(printf '%s' "$project_root" | sed -e 's/[.[\*^$()+?{}|\\]/\\&/g' -e 's#/#\\/#g')"
+
+  renice_matching_processes 15 "${project_pattern}.*(node|pnpm|vite|esbuild|wrangler|workerd|tsc|expo|xcodebuild)" 'repo dev/build processes'
+  renice_matching_processes 15 'node_modules/.bin/(tsc|vite|expo|wrangler)|/opt/homebrew/bin/pnpm exec (tsc|wrangler)' 'package tool runners'
+  renice_matching_processes 12 'CoreSimulator|/Simulator\\.app|simctl|xcodebuild' 'simulator and native mobile processes'
+  renice_matching_processes 8 '/Applications/Google Chrome\\.app/.*Google Chrome Helper' 'Chrome helper processes'
+
+  local packaged_pids
+  packaged_pids="$(
+    ps axo pid=,command= |
+      grep -E '/Applications/Aglit AI\.app|/Applications/\.aglit-deploys/' |
+      awk '{ print $1 }' |
+      tr '\n' ' '
+  )"
+  if [ -n "${packaged_pids// }" ]; then
+    log "Keeping packaged Aglit responsive: ${packaged_pids}"
+    if [ "$dry_run" -eq 0 ]; then
+      kill -CONT $packaged_pids 2>/dev/null || true
+      if command -v sudo >/dev/null 2>&1; then
+        sudo -n renice -n -10 -p $packaged_pids >/dev/null 2>&1 ||
+          sudo -n renice -n 0 -p $packaged_pids >/dev/null 2>&1 ||
+          true
+      else
+        renice -n 0 -p $packaged_pids >/dev/null 2>&1 || true
+      fi
+    fi
+  fi
+}
+
 check_dev_health() {
   printf '\n== Dev endpoint health ==\n'
   for port in 49117 49118 49217 49218 8081; do
@@ -373,11 +433,13 @@ fi
 
 print_memory_summary 'Before cleanup'
 print_top_processes
+prioritize_managed_runtime
 stop_packaged_managed_app
 stop_stale_probe_processes
 shutdown_simulators
 restart_chrome_if_requested
 stop_screen_sharing_if_requested
+prioritize_managed_runtime
 print_memory_summary 'After cleanup'
 print_top_processes
 check_dev_health

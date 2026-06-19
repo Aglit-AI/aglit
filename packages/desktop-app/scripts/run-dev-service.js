@@ -2,6 +2,9 @@
 
 const { spawn } = require('child_process');
 const net = require('net');
+const path = require('path');
+
+const repoRoot = path.resolve(__dirname, '../../..');
 
 function parseArgs(argv) {
   const parsed = {
@@ -102,7 +105,13 @@ async function main() {
     process.exit(0);
   }
 
-  const child = spawn(command, {
+  const shouldUseLowResource = process.env.AGLIT_DEV_SERVICE_LOW_RESOURCE !== '0';
+  const lowResourceRunner = path.join(repoRoot, 'scripts', 'dev', 'low-resource-run.js');
+  const childCommand = shouldUseLowResource
+    ? `"${process.execPath}" "${lowResourceRunner}" -- ${command}`
+    : command;
+
+  const child = spawn(childCommand, {
     stdio: ['inherit', 'pipe', 'pipe'],
     shell: true,
     env: process.env,

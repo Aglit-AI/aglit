@@ -5,10 +5,10 @@
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
   "scripts": {
-    "dev": "node scripts/dev/dev.js",
+    "dev": "AGLIT_DEV_WITH_PUBLIC_API=0 AGLIT_DEV_WITH_WEB=0 AGLIT_DEV_WITH_MOBILE=0 AGLIT_DEV_BOOT_MOBILE_SIMULATOR=0 node scripts/dev/dev.js",
     "dev:all": "AGLIT_DEV_WITH_PUBLIC_API=1 AGLIT_DEV_WITH_MOBILE=1 node scripts/dev/dev.js",
-    "dev:lean": "node scripts/dev/dev.js",
-    "dev:mobile-sim": "AGLIT_DEV_BOOT_MOBILE_SIMULATOR=1 node scripts/dev/dev.js",
+    "dev:lean": "AGLIT_DEV_WITH_PUBLIC_API=0 AGLIT_DEV_WITH_WEB=0 AGLIT_DEV_WITH_MOBILE=0 AGLIT_DEV_BOOT_MOBILE_SIMULATOR=0 node scripts/dev/dev.js",
+    "dev:mobile-sim": "AGLIT_DEV_WITH_MOBILE=1 AGLIT_DEV_BOOT_MOBILE_SIMULATOR=1 node scripts/dev/dev.js",
     "dev:desktop-only": "node scripts/dev-desktop-only.js",
     "dev:lean-vm": "bash scripts/dev/lean-vm.sh",
     "dev:monitor-vm": "bash scripts/dev/lean-vm.sh --watch",
@@ -17,7 +17,13 @@
     "deploy:desktop:managed:fast:canary": "pnpm --filter @aglit-ai/desktop-app run deploy:managed:fast -- --tags canary",
     "deploy:desktop:managed:fast:mac": "pnpm --filter @aglit-ai/desktop-app run deploy:managed:fast -- --os mac",
     "deploy:desktop:managed:fast:win": "pnpm --filter @aglit-ai/desktop-app run deploy:managed:fast -- --os win",
-    "bootstrap:managed-mac": "pnpm --filter @aglit-ai/vms run restore:mac -- --target-path Projects/aglit-mac/tahoe-base --replace --bootstrap --via-r2"
+    "bootstrap:managed-mac": "pnpm --filter @aglit-ai/vms run restore:mac -- --target-path Projects/aglit-mac/tahoe-base --replace --bootstrap --via-r2",
+    "vm:guardian": "node scripts/dev/vm-resource-guardian.js",
+    "vm:guardian:once": "AGLIT_VM_GUARDIAN_ONCE=1 node scripts/dev/vm-resource-guardian.js",
+    "vm:guardian:install": "bash scripts/dev/install-vm-resource-guardian-launch-agent.sh",
+    "vm:guardian:uninstall": "bash scripts/dev/install-vm-resource-guardian-launch-agent.sh --uninstall",
+    "dev:web": "AGLIT_DEV_WITH_PUBLIC_API=0 AGLIT_DEV_WITH_WEB=1 AGLIT_DEV_WITH_MOBILE=0 AGLIT_DEV_BOOT_MOBILE_SIMULATOR=0 node scripts/dev/dev.js",
+    "dev:full": "AGLIT_DEV_WITH_PUBLIC_API=1 AGLIT_DEV_WITH_WEB=1 AGLIT_DEV_WITH_MOBILE=0 AGLIT_DEV_BOOT_MOBILE_SIMULATOR=0 node scripts/dev/dev.js"
   },
   "main": "electron-bootstrap.js",
   "type": "commonjs",

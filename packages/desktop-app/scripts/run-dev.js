@@ -214,9 +214,31 @@ loadEnvFile(path.join(repoRoot, '.env.development'), '.env.development');
 loadEnvFile(path.join(localRoot, '.env.development'), 'packages/desktop-app/.env.development');
 
 const env = { ...process.env };
+const appendNodeOldSpaceLimit = (targetEnv, limitMb) => {
+  const normalizedLimit = Number.parseInt(String(limitMb || ''), 10);
+  if (!Number.isFinite(normalizedLimit) || normalizedLimit <= 0) {
+    return;
+  }
+  const current = String(targetEnv.NODE_OPTIONS || '');
+  if (current.includes('--max-old-space-size=')) {
+    return;
+  }
+  targetEnv.NODE_OPTIONS = `${current} --max-old-space-size=${normalizedLimit}`.trim();
+};
+
+env.AGLIT_DEV_NODE_OLD_SPACE_MB = env.AGLIT_DEV_NODE_OLD_SPACE_MB || '1024';
+appendNodeOldSpaceLimit(env, env.AGLIT_DEV_NODE_OLD_SPACE_MB);
+env.AGLIT_VITE_MAX_PARALLEL_FILE_OPS = env.AGLIT_VITE_MAX_PARALLEL_FILE_OPS || '1';
+env.ROLLUP_MAX_PARALLEL_FILE_OPS =
+  env.ROLLUP_MAX_PARALLEL_FILE_OPS || env.AGLIT_VITE_MAX_PARALLEL_FILE_OPS;
+env.AGLIT_VITE_FORCE_OPTIMIZE_DEPS = env.AGLIT_VITE_FORCE_OPTIMIZE_DEPS || '0';
+env.AGLIT_VITE_ENABLE_CHECKER = env.AGLIT_VITE_ENABLE_CHECKER || '0';
+env.AGLIT_VITE_REPORT_COMPRESSED_SIZE = env.AGLIT_VITE_REPORT_COMPRESSED_SIZE || '0';
 env.AGLIT_DESKTOP_DIST_DIR = env.AGLIT_DESKTOP_DIST_DIR || 'packages/desktop-app/dist-dev';
 env.AGLIT_ELECTRON_DIST_DIR = env.AGLIT_ELECTRON_DIST_DIR || 'dist-dev-electron';
 env.AGLIT_DISABLE_DIST_CACHE = env.AGLIT_DISABLE_DIST_CACHE || '1';
+env.AGLIT_DISABLE_CONTAINER_BACKEND = env.AGLIT_DISABLE_CONTAINER_BACKEND || '1';
+env.AGLIT_SKIP_STARTUP_RUNTIME_ENSURE = env.AGLIT_SKIP_STARTUP_RUNTIME_ENSURE || '1';
 // Local dev should not emit GA traffic by default.
 env.AGLIT_DISABLE_GOOGLE_ANALYTICS = env.AGLIT_DISABLE_GOOGLE_ANALYTICS || '1';
 // Local dev should not emit Cloudflare Web Analytics traffic by default.
