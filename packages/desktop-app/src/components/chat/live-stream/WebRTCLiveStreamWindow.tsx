@@ -706,8 +706,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
             createdAt: now,
             updatedAt: now,
             status: 'running',
-            frames: [],
-            annotations: [],
             sessionId,
             agentId,
             type: 'desktop',

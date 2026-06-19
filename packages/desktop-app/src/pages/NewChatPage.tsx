@@ -4348,6 +4348,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     activeRouteSessionId,
     agentId,
     canUseWindowedOverlay,
+    configuredDesktopStream,
     desktopLiveStream?.status,
     desktopLiveStream?.streamId,
     getCreatedSessionAgentId,
@@ -4501,6 +4502,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     [
       activeRouteSessionId,
       agentId,
+      configuredDesktopStream,
       desktopLiveStream,
       draftSessionId,
       ensureDraftSession,

@@ -112,6 +112,22 @@ const dedupeTasks = (tasks: Task[]): Task[] => {
   return Array.from(deduped.values());
 };
 
+const getTaskActivityTime = (task: Task): number =>
+  Math.max(
+    toTimestamp((task as { updatedAt?: unknown }).updatedAt),
+    toTimestamp((task as { lastRunAt?: unknown }).lastRunAt),
+    toTimestamp((task as { createdAt?: unknown }).createdAt)
+  );
+
+const sortTasksByActivity = (tasks: Task[]): Task[] =>
+  [...tasks].sort((a, b) => {
+    const activityDelta = getTaskActivityTime(b) - getTaskActivityTime(a);
+    if (activityDelta !== 0) {
+      return activityDelta;
+    }
+    return a.id.localeCompare(b.id);
+  });
+
 const mergeTaskIntoTaskList = (tasks: readonly Task[] | undefined, nextTask: Task): Task[] => {
   const currentTasks = tasks ? [...tasks] : [];
   const nextStableKey =
@@ -132,7 +148,7 @@ const mergeTaskIntoTaskList = (tasks: readonly Task[] | undefined, nextTask: Tas
     merged.push(nextTask);
   }
 
-  return dedupeTasks(merged);
+  return sortTasksByActivity(dedupeTasks(merged));
 };
 
 const normalizeTask = (task: ApiTask): Task => task;
@@ -352,7 +368,9 @@ export function useTasks(options?: {
         throw new Error(result.error || 'Failed to list tasks');
       }
       // Cast to ApiTask[] since P1SystemTaskOutput.tasks has compatible but structurally different types
-      const tasks = dedupeTasks(((result.data.tasks ?? []) as ApiTask[]).map(normalizeTask));
+      const tasks = sortTasksByActivity(
+        dedupeTasks(((result.data.tasks ?? []) as ApiTask[]).map(normalizeTask))
+      );
       const normalizedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
       if (shouldLogTaskTiming) {
         console.info('[desktop useTasks] request:result', {

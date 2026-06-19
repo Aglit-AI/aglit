@@ -26,6 +26,7 @@ import { usePageStore } from '../stores/pageStore';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
+import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import { useTasksSurfaceStore } from '../stores/tasksSurfaceStore';
 import type { TasksSurfaceView } from '../stores/tasksSurfaceStore';
 import { matchesWorkspace, resolveManagedTaskSource } from '../utils/aglitWorkspace';
@@ -585,6 +586,16 @@ export const TasksPage = React.memo(function TasksPage() {
     agentId: taskAgentId,
     deviceId: taskDeviceId,
   });
+  const taskStreamingRefreshKey = useSessionStreamingStore(state => {
+    const activeEntries = Object.entries(state.activeSessions)
+      .filter(([, entry]) => !taskAgentId || entry.agentId === taskAgentId)
+      .map(
+        ([sessionId, entry]) =>
+          `${sessionId}:${entry.lastActivity ?? entry.streamingUpdatedAt ?? entry.startedAt}:${entry.status ?? ''}`
+      );
+    const endedEntries = Object.keys(state.endedSessions).map(sessionId => `ended:${sessionId}`);
+    return [...activeEntries, ...endedEntries].sort().join('|');
+  });
   const taskSessionHistoryLoadKeyRef = React.useRef<string | null>(null);
   React.useEffect(() => {
     if (!shouldLoadTasks || !taskAgentId) {
@@ -649,8 +660,33 @@ export const TasksPage = React.memo(function TasksPage() {
       const taskId = getSummaryTaskId(summary);
       return !taskId || !taskIdsWithDefinitions.has(taskId);
     });
-    return [...mergedTaskDefinitionSummaries, ...sessionSummaries];
+    return [...mergedTaskDefinitionSummaries, ...sessionSummaries].sort(
+      (a, b) => getSummaryActivityMs(b) - getSummaryActivityMs(a)
+    );
   }, [selectedWorkspace, taskDefinitionSummaries, taskSummaries]);
+  React.useEffect(() => {
+    if (!shouldLoadTasks || !taskAgentId || !taskStreamingRefreshKey) {
+      return;
+    }
+    const timeout = window.setTimeout(() => {
+      void loadRecentConversations(TASK_SESSION_HISTORY_LIMIT, taskAgentId, 0, {
+        force: true,
+      }).catch(error => {
+        console.warn(
+          '[TasksPage] Failed to refresh task session summaries after stream update:',
+          error
+        );
+      });
+      void tasksQuery.refetch();
+    }, 1000);
+    return () => window.clearTimeout(timeout);
+  }, [
+    loadRecentConversations,
+    shouldLoadTasks,
+    taskAgentId,
+    taskStreamingRefreshKey,
+    tasksQuery.refetch,
+  ]);
   const tasksLoading =
     tasksQuery.isLoading || (sessionTasksLoading && combinedTaskSummaries.length === 0);
 
