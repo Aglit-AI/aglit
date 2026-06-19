@@ -71,7 +71,7 @@ PROMOTE_TIMEOUT_SECONDS="${AGLIT_MANAGED_MAC_PROMOTE_TIMEOUT_SECONDS:-150}"
 DELTA_JS_ONLY=0
 DELTA_UNPACKED_RUNTIME_ONLY=0
 ALLOW_UNSUPERVISED_CUTOVER=0
-CAPTURE_DISPLAY="${AGLIT_MANAGED_MAC_VM_DISPLAY:-1920x1200px}"
+CAPTURE_DISPLAY="${AGLIT_MANAGED_MAC_VM_DISPLAY:-2560x1600px}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -807,7 +807,7 @@ if force_legacy_cutover_requested and not allow_unsupervised_cutover:
         'normal managed mac deploys must promote through the runtime supervisor'
     )
 force_legacy_cutover = force_legacy_cutover_requested and allow_unsupervised_cutover
-capture_display = os.environ.get('HOST_FANOUT_CAPTURE_DISPLAY', '1920x1200px').strip() or '1920x1200px'
+capture_display = os.environ.get('HOST_FANOUT_CAPTURE_DISPLAY', '2560x1600px').strip() or '2560x1600px'
 guest_full_bundle_min_free_kib = 12 * 1024 * 1024
 http_payload_dir = os.path.join(deploy_root, deploy_id, 'http-payload')
 http_archive_name = 'Aglit-AI.app.tar'
@@ -1168,6 +1168,7 @@ payload = {
     'WorkingDirectory': os.path.dirname(executable_path),
     'RunAtLoad': True,
     'KeepAlive': True,
+    'Nice': int(os.environ.get('AGLIT_MANAGED_APP_NICE', '-20') or '-20'),
     'EnvironmentVariables': {
         'NODE_ENV': 'production',
         'AGLIT_RUNTIME_MODE': 'production',
@@ -1179,6 +1180,8 @@ payload = {
         'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
         'AGLIT_ENABLE_WORKSPACE_START_STREAM_HEARTBEAT': '0',
         'AGLIT_MANAGED_GENERATION_NICE': os.environ.get('AGLIT_MANAGED_GENERATION_NICE', ''),
+        'AGLIT_MANAGED_APP_RENICE': os.environ.get('AGLIT_MANAGED_APP_RENICE', '1'),
+        'AGLIT_MANAGED_APP_NICE': os.environ.get('AGLIT_MANAGED_APP_NICE', '-20'),
         'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
         'AGLIT_SDK_XPC_ONLY': '0',
         'AGLIT_REMOTE_ACCESS_DEVICE_NAME': device_name,
@@ -1457,9 +1460,62 @@ paravirt_display="$(ioreg -l 2>/dev/null | grep -c AppleParavirtDisplay || true)
 window_server="$(pgrep -x WindowServer 2>/dev/null | wc -l | tr -d ' ')"
 capture_path="/tmp/aglit-managed-display-preflight.png"
 capture_error_path="/tmp/aglit-managed-display-preflight.err"
-rm -f "$capture_path" "$capture_error_path"
+capture_bmp_path="/tmp/aglit-managed-display-preflight.bmp"
+rm -f "$capture_path" "$capture_error_path" "$capture_bmp_path"
 if /usr/sbin/screencapture -x "$capture_path" >"$capture_error_path" 2>&1 && [ -s "$capture_path" ]; then
-  exit 0
+  if /usr/bin/sips -s format bmp "$capture_path" --out "$capture_bmp_path" >/dev/null 2>&1; then
+    set +e
+    python3 - "$capture_bmp_path" <<'CAPTURE_PY'
+import struct
+import sys
+
+path = sys.argv[1]
+data = open(path, "rb").read()
+if len(data) < 54 or data[:2] != b"BM":
+    raise SystemExit(2)
+pixel_offset = struct.unpack_from("<I", data, 10)[0]
+dib_size = struct.unpack_from("<I", data, 14)[0]
+if dib_size < 40:
+    raise SystemExit(2)
+width = struct.unpack_from("<i", data, 18)[0]
+height = struct.unpack_from("<i", data, 22)[0]
+bpp = struct.unpack_from("<H", data, 28)[0]
+if width <= 0 or height == 0 or bpp not in (24, 32):
+    raise SystemExit(2)
+abs_height = abs(height)
+bytes_per_pixel = bpp // 8
+row_stride = ((width * bytes_per_pixel + 3) // 4) * 4
+total_pixels = width * abs_height
+sample_every = max(1, total_pixels // 4000)
+samples = 0
+non_black = 0
+for y in range(abs_height):
+    row = pixel_offset + y * row_stride
+    for x in range(width):
+        index = y * width + x
+        if index % sample_every:
+            continue
+        pos = row + x * bytes_per_pixel
+        if pos + 2 >= len(data):
+            continue
+        b, g, r = data[pos], data[pos + 1], data[pos + 2]
+        samples += 1
+        if r + g + b > 30:
+            non_black += 1
+if samples and non_black / samples >= 0.005:
+    raise SystemExit(0)
+print(f"capture appears black: non_black={non_black} samples={samples}", file=sys.stderr)
+raise SystemExit(65)
+CAPTURE_PY
+    capture_status=$?
+    set -e
+    if [ "$capture_status" -eq 0 ]; then
+      exit 0
+    fi
+    exit "$capture_status"
+  fi
+  printf 'Managed Mac guest display preflight failed: screenshot captured but BMP conversion failed.\n' >&2
+  exit 65
 fi
 capture_error="$(cat "$capture_error_path" 2>/dev/null || true)"
 if [ "${paravirt_display:-0}" -gt 0 ] && [ "${window_server:-0}" -gt 0 ]; then
@@ -2691,6 +2747,7 @@ payload = {{
     'WorkingDirectory': os.path.dirname(executable_path),
     'RunAtLoad': True,
     'KeepAlive': True,
+    'Nice': int(os.environ.get('AGLIT_MANAGED_APP_NICE', '-20') or '-20'),
     'EnvironmentVariables': {{
         'NODE_ENV': 'production',
         'AGLIT_RUNTIME_MODE': 'production',
@@ -2702,6 +2759,8 @@ payload = {{
         'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
         'AGLIT_ENABLE_WORKSPACE_START_STREAM_HEARTBEAT': '0',
         'AGLIT_MANAGED_GENERATION_NICE': os.environ.get('AGLIT_MANAGED_GENERATION_NICE', ''),
+        'AGLIT_MANAGED_APP_RENICE': os.environ.get('AGLIT_MANAGED_APP_RENICE', '1'),
+        'AGLIT_MANAGED_APP_NICE': os.environ.get('AGLIT_MANAGED_APP_NICE', '-20'),
         'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
         'AGLIT_SDK_XPC_ONLY': '0',
         'PYTHONDONTWRITEBYTECODE': '1',
@@ -2749,16 +2808,25 @@ launch_agent_ready() {{
     pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI" >/dev/null 2>&1
 }}
 prioritize_managed_app() {{
-  if [ "${{AGLIT_MANAGED_APP_RENICE:-0}}" != "1" ]; then
+  if [ "${{AGLIT_MANAGED_APP_RENICE:-1}}" != "1" ]; then
     return 0
   fi
-  pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI" | while IFS= read -r app_pid; do
+  target_nice="${{AGLIT_MANAGED_APP_NICE:--20}}"
+  {{
+    pgrep -f "$managed_app_path/Contents/" 2>/dev/null || true
+    pgrep -f "screen-capture-helper" 2>/dev/null || true
+  }} | sort -u | while IFS= read -r app_pid; do
     [ -n "$app_pid" ] || continue
+    taskpolicy -B -p "$app_pid" >/dev/null 2>&1 || true
     if command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then
-      sudo -n renice -n -5 -p "$app_pid" >/dev/null 2>&1 ||
+      sudo -n renice -n "$target_nice" -p "$app_pid" >/dev/null 2>&1 ||
+        sudo -n renice -n -10 -p "$app_pid" >/dev/null 2>&1 ||
+        sudo -n renice -n -5 -p "$app_pid" >/dev/null 2>&1 ||
         echo "Unable to elevate Aglit AI priority for pid $app_pid" >&2
     else
-      renice -n -5 -p "$app_pid" >/dev/null 2>&1 ||
+      renice -n "$target_nice" -p "$app_pid" >/dev/null 2>&1 ||
+        renice -n -10 -p "$app_pid" >/dev/null 2>&1 ||
+        renice -n -5 -p "$app_pid" >/dev/null 2>&1 ||
         echo "Unable to elevate Aglit AI priority for pid $app_pid; sudo is unavailable" >&2
     fi
   done
@@ -2894,6 +2962,8 @@ if [ -d {q(target_app)} ]; then
   launchctl setenv AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS 1
   launchctl setenv AGLIT_ENABLE_WORKSPACE_START_STREAM_HEARTBEAT 0
   launchctl setenv AGLIT_MANAGED_GENERATION_NICE {q(os.environ.get('AGLIT_MANAGED_GENERATION_NICE', ''))}
+  launchctl setenv AGLIT_MANAGED_APP_RENICE {q(os.environ.get('AGLIT_MANAGED_APP_RENICE', '1'))}
+  launchctl setenv AGLIT_MANAGED_APP_NICE {q(os.environ.get('AGLIT_MANAGED_APP_NICE', '-20'))}
   launchctl setenv AGLIT_SKIP_STARTUP_RUNTIME_ENSURE 1
   launchctl setenv AGLIT_PROXY_DUMMY_TOKEN local-signed-proxy
   launchctl setenv AGLIT_LOCAL_MODEL_PROXY_BASE_URL http://127.0.0.1:49281/v1
@@ -2905,14 +2975,23 @@ if [ -d {q(target_app)} ]; then
   else
     echo "Managed LaunchAgent plist is missing after rollback; refusing to launch unmanaged app with open -na." >&2
   fi
-  if [ "${{AGLIT_MANAGED_APP_RENICE:-0}}" = "1" ]; then
-    pgrep -f {q(target_app + '/Contents/MacOS/Aglit AI')} | while IFS= read -r app_pid; do
+  if [ "${{AGLIT_MANAGED_APP_RENICE:-1}}" = "1" ]; then
+    target_nice="${{AGLIT_MANAGED_APP_NICE:--20}}"
+    {{
+      pgrep -f {q(target_app + '/Contents/')} 2>/dev/null || true
+      pgrep -f "screen-capture-helper" 2>/dev/null || true
+    }} | sort -u | while IFS= read -r app_pid; do
       [ -n "$app_pid" ] || continue
+      taskpolicy -B -p "$app_pid" >/dev/null 2>&1 || true
       if command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then
-        sudo -n renice -n -5 -p "$app_pid" >/dev/null 2>&1 ||
+        sudo -n renice -n "$target_nice" -p "$app_pid" >/dev/null 2>&1 ||
+          sudo -n renice -n -10 -p "$app_pid" >/dev/null 2>&1 ||
+          sudo -n renice -n -5 -p "$app_pid" >/dev/null 2>&1 ||
           echo "Unable to elevate Aglit AI priority for pid $app_pid" >&2
       else
-        renice -n -5 -p "$app_pid" >/dev/null 2>&1 ||
+        renice -n "$target_nice" -p "$app_pid" >/dev/null 2>&1 ||
+          renice -n -10 -p "$app_pid" >/dev/null 2>&1 ||
+          renice -n -5 -p "$app_pid" >/dev/null 2>&1 ||
           echo "Unable to elevate Aglit AI priority for pid $app_pid; sudo is unavailable" >&2
       fi
     done
@@ -3363,7 +3442,7 @@ if force_legacy_cutover_requested and not allow_unsupervised_cutover:
         'normal managed mac deploys must promote through the runtime supervisor'
     )
 force_legacy_cutover = force_legacy_cutover_requested and allow_unsupervised_cutover
-capture_display = os.environ.get('HOST_FANOUT_CAPTURE_DISPLAY', '1920x1200px').strip() or '1920x1200px'
+capture_display = os.environ.get('HOST_FANOUT_CAPTURE_DISPLAY', '2560x1600px').strip() or '2560x1600px'
 guest_full_bundle_min_free_kib = 12 * 1024 * 1024
 http_payload_dir = os.path.join(deploy_root, deploy_id, 'http-payload')
 http_archive_name = 'Aglit-AI.app.tar'
@@ -4013,9 +4092,62 @@ paravirt_display="$(ioreg -l 2>/dev/null | grep -c AppleParavirtDisplay || true)
 window_server="$(pgrep -x WindowServer 2>/dev/null | wc -l | tr -d ' ')"
 capture_path="/tmp/aglit-managed-display-preflight.png"
 capture_error_path="/tmp/aglit-managed-display-preflight.err"
-rm -f "$capture_path" "$capture_error_path"
+capture_bmp_path="/tmp/aglit-managed-display-preflight.bmp"
+rm -f "$capture_path" "$capture_error_path" "$capture_bmp_path"
 if /usr/sbin/screencapture -x "$capture_path" >"$capture_error_path" 2>&1 && [ -s "$capture_path" ]; then
-  exit 0
+  if /usr/bin/sips -s format bmp "$capture_path" --out "$capture_bmp_path" >/dev/null 2>&1; then
+    set +e
+    python3 - "$capture_bmp_path" <<'CAPTURE_PY'
+import struct
+import sys
+
+path = sys.argv[1]
+data = open(path, "rb").read()
+if len(data) < 54 or data[:2] != b"BM":
+    raise SystemExit(2)
+pixel_offset = struct.unpack_from("<I", data, 10)[0]
+dib_size = struct.unpack_from("<I", data, 14)[0]
+if dib_size < 40:
+    raise SystemExit(2)
+width = struct.unpack_from("<i", data, 18)[0]
+height = struct.unpack_from("<i", data, 22)[0]
+bpp = struct.unpack_from("<H", data, 28)[0]
+if width <= 0 or height == 0 or bpp not in (24, 32):
+    raise SystemExit(2)
+abs_height = abs(height)
+bytes_per_pixel = bpp // 8
+row_stride = ((width * bytes_per_pixel + 3) // 4) * 4
+total_pixels = width * abs_height
+sample_every = max(1, total_pixels // 4000)
+samples = 0
+non_black = 0
+for y in range(abs_height):
+    row = pixel_offset + y * row_stride
+    for x in range(width):
+        index = y * width + x
+        if index % sample_every:
+            continue
+        pos = row + x * bytes_per_pixel
+        if pos + 2 >= len(data):
+            continue
+        b, g, r = data[pos], data[pos + 1], data[pos + 2]
+        samples += 1
+        if r + g + b > 30:
+            non_black += 1
+if samples and non_black / samples >= 0.005:
+    raise SystemExit(0)
+print(f"capture appears black: non_black={non_black} samples={samples}", file=sys.stderr)
+raise SystemExit(65)
+CAPTURE_PY
+    capture_status=$?
+    set -e
+    if [ "$capture_status" -eq 0 ]; then
+      exit 0
+    fi
+    exit "$capture_status"
+  fi
+  printf 'Managed Mac guest display preflight failed: screenshot captured but BMP conversion failed.\n' >&2
+  exit 65
 fi
 capture_error="$(cat "$capture_error_path" 2>/dev/null || true)"
 if [ "${paravirt_display:-0}" -gt 0 ] && [ "${window_server:-0}" -gt 0 ]; then
@@ -5233,6 +5365,7 @@ payload = {{
     'WorkingDirectory': os.path.dirname(executable_path),
     'RunAtLoad': True,
     'KeepAlive': True,
+    'Nice': int(os.environ.get('AGLIT_MANAGED_APP_NICE', '-20') or '-20'),
     'EnvironmentVariables': {{
         'NODE_ENV': 'production',
         'AGLIT_RUNTIME_MODE': 'production',
@@ -5244,6 +5377,8 @@ payload = {{
         'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
         'AGLIT_ENABLE_WORKSPACE_START_STREAM_HEARTBEAT': '0',
         'AGLIT_MANAGED_GENERATION_NICE': os.environ.get('AGLIT_MANAGED_GENERATION_NICE', ''),
+        'AGLIT_MANAGED_APP_RENICE': os.environ.get('AGLIT_MANAGED_APP_RENICE', '1'),
+        'AGLIT_MANAGED_APP_NICE': os.environ.get('AGLIT_MANAGED_APP_NICE', '-20'),
         'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
         'AGLIT_SDK_XPC_ONLY': '0',
         'PYTHONDONTWRITEBYTECODE': '1',
@@ -5291,16 +5426,25 @@ launch_agent_ready() {{
     pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI" >/dev/null 2>&1
 }}
 prioritize_managed_app() {{
-  if [ "${{AGLIT_MANAGED_APP_RENICE:-0}}" != "1" ]; then
+  if [ "${{AGLIT_MANAGED_APP_RENICE:-1}}" != "1" ]; then
     return 0
   fi
-  pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI" | while IFS= read -r app_pid; do
+  target_nice="${{AGLIT_MANAGED_APP_NICE:--20}}"
+  {{
+    pgrep -f "$managed_app_path/Contents/" 2>/dev/null || true
+    pgrep -f "screen-capture-helper" 2>/dev/null || true
+  }} | sort -u | while IFS= read -r app_pid; do
     [ -n "$app_pid" ] || continue
+    taskpolicy -B -p "$app_pid" >/dev/null 2>&1 || true
     if command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then
-      sudo -n renice -n -5 -p "$app_pid" >/dev/null 2>&1 ||
+      sudo -n renice -n "$target_nice" -p "$app_pid" >/dev/null 2>&1 ||
+        sudo -n renice -n -10 -p "$app_pid" >/dev/null 2>&1 ||
+        sudo -n renice -n -5 -p "$app_pid" >/dev/null 2>&1 ||
         echo "Unable to elevate Aglit AI priority for pid $app_pid" >&2
     else
-      renice -n -5 -p "$app_pid" >/dev/null 2>&1 ||
+      renice -n "$target_nice" -p "$app_pid" >/dev/null 2>&1 ||
+        renice -n -10 -p "$app_pid" >/dev/null 2>&1 ||
+        renice -n -5 -p "$app_pid" >/dev/null 2>&1 ||
         echo "Unable to elevate Aglit AI priority for pid $app_pid; sudo is unavailable" >&2
     fi
   done
@@ -5436,6 +5580,8 @@ if [ -d {q(target_app)} ]; then
   launchctl setenv AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS 1
   launchctl setenv AGLIT_ENABLE_WORKSPACE_START_STREAM_HEARTBEAT 0
   launchctl setenv AGLIT_MANAGED_GENERATION_NICE {q(os.environ.get('AGLIT_MANAGED_GENERATION_NICE', ''))}
+  launchctl setenv AGLIT_MANAGED_APP_RENICE {q(os.environ.get('AGLIT_MANAGED_APP_RENICE', '1'))}
+  launchctl setenv AGLIT_MANAGED_APP_NICE {q(os.environ.get('AGLIT_MANAGED_APP_NICE', '-20'))}
   launchctl setenv AGLIT_SKIP_STARTUP_RUNTIME_ENSURE 1
   launchctl setenv AGLIT_PROXY_DUMMY_TOKEN local-signed-proxy
   launchctl setenv AGLIT_LOCAL_MODEL_PROXY_BASE_URL http://127.0.0.1:49281/v1
@@ -5447,14 +5593,23 @@ if [ -d {q(target_app)} ]; then
   else
     echo "Managed LaunchAgent plist is missing after rollback; refusing to launch unmanaged app with open -na." >&2
   fi
-  if [ "${{AGLIT_MANAGED_APP_RENICE:-0}}" = "1" ]; then
-    pgrep -f {q(target_app + '/Contents/MacOS/Aglit AI')} | while IFS= read -r app_pid; do
+  if [ "${{AGLIT_MANAGED_APP_RENICE:-1}}" = "1" ]; then
+    target_nice="${{AGLIT_MANAGED_APP_NICE:--20}}"
+    {{
+      pgrep -f {q(target_app + '/Contents/')} 2>/dev/null || true
+      pgrep -f "screen-capture-helper" 2>/dev/null || true
+    }} | sort -u | while IFS= read -r app_pid; do
       [ -n "$app_pid" ] || continue
+      taskpolicy -B -p "$app_pid" >/dev/null 2>&1 || true
       if command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then
-        sudo -n renice -n -5 -p "$app_pid" >/dev/null 2>&1 ||
+        sudo -n renice -n "$target_nice" -p "$app_pid" >/dev/null 2>&1 ||
+          sudo -n renice -n -10 -p "$app_pid" >/dev/null 2>&1 ||
+          sudo -n renice -n -5 -p "$app_pid" >/dev/null 2>&1 ||
           echo "Unable to elevate Aglit AI priority for pid $app_pid" >&2
       else
-        renice -n -5 -p "$app_pid" >/dev/null 2>&1 ||
+        renice -n "$target_nice" -p "$app_pid" >/dev/null 2>&1 ||
+          renice -n -10 -p "$app_pid" >/dev/null 2>&1 ||
+          renice -n -5 -p "$app_pid" >/dev/null 2>&1 ||
           echo "Unable to elevate Aglit AI priority for pid $app_pid; sudo is unavailable" >&2
       fi
     done

@@ -140,6 +140,7 @@ if ($needsRecovery) {
 '@
 
 $keepAwakeBody = @'
+$Log = 'C:\ProgramData\Aglit\keep-awake.log'
 Add-Type @"
 using System;
 using System.Runtime.InteropServices;
@@ -154,8 +155,18 @@ $ES_SYSTEM_REQUIRED = 0x00000001
 $ES_DISPLAY_REQUIRED = 0x00000002
 $ES_AWAYMODE_REQUIRED = 0x00000040
 
+$lastLog = [datetime]::MinValue
 while ($true) {
-  [NativePower]::SetThreadExecutionState($ES_CONTINUOUS -bor $ES_SYSTEM_REQUIRED -bor $ES_DISPLAY_REQUIRED -bor $ES_AWAYMODE_REQUIRED) | Out-Null
+  $result = [NativePower]::SetThreadExecutionState($ES_CONTINUOUS -bor $ES_SYSTEM_REQUIRED -bor $ES_DISPLAY_REQUIRED -bor $ES_AWAYMODE_REQUIRED)
+  if (((Get-Date) - $lastLog).TotalMinutes -ge 5) {
+    $resultText = if ($null -eq $result) {
+      'null'
+    } else {
+      '0x' + [Convert]::ToString([uint32]$result, 16).PadLeft(8, '0')
+    }
+    "[$(Get-Date -Format s)] SetThreadExecutionState result=$resultText" | Out-File $Log -Append
+    $lastLog = Get-Date
+  }
   Start-Sleep -Seconds 20
 }
 '@
@@ -171,8 +182,25 @@ try {
   powercfg /change monitor-timeout-dc 0 | Out-Null
   powercfg /change hibernate-timeout-ac 0 | Out-Null
   powercfg /change hibernate-timeout-dc 0 | Out-Null
+  powercfg /setacvalueindex SCHEME_CURRENT SUB_SLEEP STANDBYIDLE 0 | Out-Null
+  powercfg /setdcvalueindex SCHEME_CURRENT SUB_SLEEP STANDBYIDLE 0 | Out-Null
+  powercfg /setacvalueindex SCHEME_CURRENT SUB_SLEEP HIBERNATEIDLE 0 | Out-Null
+  powercfg /setdcvalueindex SCHEME_CURRENT SUB_SLEEP HIBERNATEIDLE 0 | Out-Null
+  powercfg /setacvalueindex SCHEME_CURRENT 19cbb8fa-5279-450e-9fac-8a3d5fedd0c1 12bbebe6-58d6-4636-95bb-3217ef867c1a 0 | Out-Null
+  powercfg /setdcvalueindex SCHEME_CURRENT 19cbb8fa-5279-450e-9fac-8a3d5fedd0c1 12bbebe6-58d6-4636-95bb-3217ef867c1a 0 | Out-Null
+  powercfg /setacvalueindex SCHEME_CURRENT 501a4d13-42af-4429-9fd1-a8218c268e20 ee12f906-d277-404b-b6da-e5fa1a576df5 0 | Out-Null
+  powercfg /setdcvalueindex SCHEME_CURRENT 501a4d13-42af-4429-9fd1-a8218c268e20 ee12f906-d277-404b-b6da-e5fa1a576df5 0 | Out-Null
+  powercfg /setacvalueindex SCHEME_CURRENT SUB_NONE f15576e8-98b7-4186-b944-eafa664402d9 1 | Out-Null
+  powercfg /setdcvalueindex SCHEME_CURRENT SUB_NONE f15576e8-98b7-4186-b944-eafa664402d9 1 | Out-Null
   powercfg /hibernate off | Out-Null
   powercfg /setactive SCHEME_CURRENT | Out-Null
+} catch {}
+
+try {
+  $connectedStandbyPolicyPath = 'HKLM:\SOFTWARE\Policies\Microsoft\Power\PowerSettings\f15576e8-98b7-4186-b944-eafa664402d9'
+  New-Item -Path $connectedStandbyPolicyPath -Force | Out-Null
+  New-ItemProperty -Path $connectedStandbyPolicyPath -Name 'ACSettingIndex' -Value 1 -PropertyType DWord -Force | Out-Null
+  New-ItemProperty -Path $connectedStandbyPolicyPath -Name 'DCSettingIndex' -Value 1 -PropertyType DWord -Force | Out-Null
 } catch {}
 
 try {
@@ -188,22 +216,40 @@ try {
 } catch {}
 
 $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -RunLevel Highest
+$taskSettings = New-ScheduledTaskSettingsSet `
+  -AllowStartIfOnBatteries `
+  -DontStopIfGoingOnBatteries `
+  -ExecutionTimeLimit (New-TimeSpan -Hours 0) `
+  -MultipleInstances IgnoreNew
 $ensureAction = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$ensureScript`""
 $ensureTriggers = @(
   (New-ScheduledTaskTrigger -AtStartup),
   (New-ScheduledTaskTrigger -AtLogOn)
 )
-Register-ScheduledTask -TaskName 'TailscaleBootEnsure' -Action $ensureAction -Trigger $ensureTriggers -Principal $principal -Force | Out-Null
+Register-ScheduledTask -TaskName 'TailscaleBootEnsure' -Action $ensureAction -Trigger $ensureTriggers -Principal $principal -Settings $taskSettings -Force | Out-Null
 
 $watchdogAction = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$watchdogScript`""
-$watchdogTrigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 2) -RepetitionDuration ([TimeSpan]::MaxValue)
-Register-ScheduledTask -TaskName 'TailscaleWatchdog' -Action $watchdogAction -Trigger $watchdogTrigger -Principal $principal -Force | Out-Null
+$watchdogTrigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 2) -RepetitionDuration (New-TimeSpan -Days 3650)
+Register-ScheduledTask -TaskName 'TailscaleWatchdog' -Action $watchdogAction -Trigger $watchdogTrigger -Principal $principal -Settings $taskSettings -Force | Out-Null
 
 $keepAwakeAction = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$keepAwakeScript`""
-$keepAwakeTrigger = New-ScheduledTaskTrigger -AtLogOn
-Register-ScheduledTask -TaskName 'Aglit Keep Awake' -Action $keepAwakeAction -Trigger $keepAwakeTrigger -Principal $principal -Force | Out-Null
+$keepAwakeTrigger = @(
+  (New-ScheduledTaskTrigger -AtStartup),
+  (New-ScheduledTaskTrigger -AtLogOn)
+)
+Register-ScheduledTask -TaskName 'Aglit Keep Awake' -Action $keepAwakeAction -Trigger $keepAwakeTrigger -Principal $principal -Settings $taskSettings -Force | Out-Null
 
+$interactiveUser = "$env:COMPUTERNAME\aglit"
+try {
+  $interactivePrincipal = New-ScheduledTaskPrincipal -UserId $interactiveUser -LogonType Interactive -RunLevel Highest
+  Register-ScheduledTask -TaskName 'Aglit Keep Awake Interactive' -Action $keepAwakeAction -Trigger (New-ScheduledTaskTrigger -AtLogOn) -Principal $interactivePrincipal -Settings $taskSettings -Force | Out-Null
+} catch {}
+
+Stop-ScheduledTask -TaskName 'Aglit Keep Awake' -ErrorAction SilentlyContinue
+Stop-ScheduledTask -TaskName 'Aglit Keep Awake Interactive' -ErrorAction SilentlyContinue
+Start-Sleep -Seconds 2
 Start-ScheduledTask -TaskName 'Aglit Keep Awake' -ErrorAction SilentlyContinue
+Start-ScheduledTask -TaskName 'Aglit Keep Awake Interactive' -ErrorAction SilentlyContinue
 Start-ScheduledTask -TaskName 'TailscaleBootEnsure' -ErrorAction SilentlyContinue
 Start-ScheduledTask -TaskName 'TailscaleWatchdog' -ErrorAction SilentlyContinue
 
@@ -212,7 +258,10 @@ Start-Sleep -Seconds 5
 [ordered]@{
   host = $env:COMPUTERNAME
   services = @(Get-Service -Name Tailscale,sshd -ErrorAction SilentlyContinue | Select-Object Name,Status,StartType)
-  tasks = @(Get-ScheduledTask -TaskName 'Aglit Keep Awake','TailscaleBootEnsure','TailscaleEnsureBoot','TailscaleWatchdog','TailscaleClientWatchdog' -ErrorAction SilentlyContinue | Select-Object TaskName,State)
+  powerAvailable = ((powercfg /a 2>&1) -join "`n")
+  powerRequests = ((powercfg /requests 2>&1) -join "`n")
+  keepAwakeLogTail = if (Test-Path 'C:\ProgramData\Aglit\keep-awake.log') { (Get-Content 'C:\ProgramData\Aglit\keep-awake.log' -Tail 5) -join "`n" } else { '' }
+  tasks = @(Get-ScheduledTask -TaskName 'Aglit Keep Awake','Aglit Keep Awake Interactive','TailscaleBootEnsure','TailscaleEnsureBoot','TailscaleWatchdog','TailscaleClientWatchdog' -ErrorAction SilentlyContinue | Select-Object TaskName,State)
   tailscaleProcesses = @(Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'tailscale' } | Select-Object ProcessId,ParentProcessId,Name,CommandLine)
   tailscaleStatus = ((& 'C:\Program Files\Tailscale\tailscale.exe' status 2>&1) -join "`n")
   tailscaleIp = ((& 'C:\Program Files\Tailscale\tailscale.exe' ip -4 2>&1) -join "`n")

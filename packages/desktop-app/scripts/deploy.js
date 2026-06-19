@@ -12,6 +12,7 @@ const asar = require('@electron/asar');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const { withWorkspaceDistLock } = require('../../../scripts/build/workspace-dist-lock.cjs');
 const {
   DEFAULT_PROVIDER_ENTRY_PACKAGES,
   collectProviderRuntimeDependencyClosure,
@@ -45,20 +46,47 @@ function enableLowResourceManagedFastDefaults({
   }
 
   process.env.AGLIT_DEPLOY_LOWER_PRIORITY = process.env.AGLIT_DEPLOY_LOWER_PRIORITY || '1';
+  process.env.AGLIT_DEPLOY_CPU_GOVERNOR = process.env.AGLIT_DEPLOY_CPU_GOVERNOR || '1';
+  process.env.AGLIT_DEPLOY_NODE_OLD_SPACE_MB =
+    process.env.AGLIT_DEPLOY_NODE_OLD_SPACE_MB || '2048';
+  process.env.AGLIT_DEPLOY_HOST_PRESSURE_GUARD =
+    process.env.AGLIT_DEPLOY_HOST_PRESSURE_GUARD || '1';
+  process.env.AGLIT_DEPLOY_HOST_PRESSURE_MAX_WAIT_MS =
+    process.env.AGLIT_DEPLOY_HOST_PRESSURE_MAX_WAIT_MS || String(8 * 60 * 1000);
+  process.env.AGLIT_DEPLOY_HOST_PRESSURE_LOAD_RATIO =
+    process.env.AGLIT_DEPLOY_HOST_PRESSURE_LOAD_RATIO || '3.5';
+  process.env.AGLIT_DEPLOY_HOST_PRESSURE_FREE_MEM_MB =
+    process.env.AGLIT_DEPLOY_HOST_PRESSURE_FREE_MEM_MB || '1024';
+  process.env.AGLIT_LOW_RESOURCE_ALWAYS_YIELD =
+    process.env.AGLIT_LOW_RESOURCE_ALWAYS_YIELD || '1';
+  process.env.AGLIT_LOW_RESOURCE_THROTTLE =
+    process.env.AGLIT_LOW_RESOURCE_THROTTLE || '0';
+  process.env.AGLIT_LOW_RESOURCE_NICE = process.env.AGLIT_LOW_RESOURCE_NICE || '18';
+  process.env.AGLIT_LOW_RESOURCE_HIGH_RUN_MS =
+    process.env.AGLIT_LOW_RESOURCE_HIGH_RUN_MS || '350';
+  process.env.AGLIT_LOW_RESOURCE_HIGH_PAUSE_MS =
+    process.env.AGLIT_LOW_RESOURCE_HIGH_PAUSE_MS || '1400';
+  process.env.AGLIT_LOW_RESOURCE_EXTREME_RUN_MS =
+    process.env.AGLIT_LOW_RESOURCE_EXTREME_RUN_MS || '200';
+  process.env.AGLIT_LOW_RESOURCE_EXTREME_PAUSE_MS =
+    process.env.AGLIT_LOW_RESOURCE_EXTREME_PAUSE_MS || '2200';
   process.env.NX_DAEMON = process.env.NX_DAEMON || 'false';
   process.env.AGLIT_VITE_MAX_PARALLEL_FILE_OPS =
-    process.env.AGLIT_VITE_MAX_PARALLEL_FILE_OPS || '2';
+    process.env.AGLIT_VITE_MAX_PARALLEL_FILE_OPS || '1';
+  process.env.AGLIT_VITE_MINIFY = process.env.AGLIT_VITE_MINIFY || '0';
   process.env.AGLIT_VITE_REPORT_COMPRESSED_SIZE =
     process.env.AGLIT_VITE_REPORT_COMPRESSED_SIZE || '0';
   process.env.ROLLUP_MAX_PARALLEL_FILE_OPS =
     process.env.ROLLUP_MAX_PARALLEL_FILE_OPS || process.env.AGLIT_VITE_MAX_PARALLEL_FILE_OPS;
+  process.env.AGLIT_RELEASE_UPLOAD_CONCURRENCY =
+    process.env.AGLIT_RELEASE_UPLOAD_CONCURRENCY || '1';
   process.env.AGLIT_MANAGED_GENERATION_NICE =
-    process.env.AGLIT_MANAGED_GENERATION_NICE || '10';
+    process.env.AGLIT_MANAGED_GENERATION_NICE_OVERRIDE || '0';
   process.env.AGLIT_MANAGED_MAC_HOST_RSYNC_BWLIMIT_KBPS =
-    process.env.AGLIT_MANAGED_MAC_HOST_RSYNC_BWLIMIT_KBPS || '30000';
+    process.env.AGLIT_MANAGED_MAC_HOST_RSYNC_BWLIMIT_KBPS || '12000';
   lowerDeployProcessPriority();
   log(
-    'Managed fast deploy low-resource mode enabled (nice +10, NX_DAEMON=false, limited Vite/Rollup file parallelism, rsync bwlimit, generation nice +10).'
+    `Managed fast deploy low-resource mode enabled (background build priority, host pressure guard, CPU governor, NX_DAEMON=false, limited Vite/Rollup file parallelism, rsync bwlimit, managed generation nice ${process.env.AGLIT_MANAGED_GENERATION_NICE}).`
   );
 }
 
@@ -74,6 +102,20 @@ function lowerPriorityCommand(command) {
   if (!shouldLowerDeployCommandPriority()) {
     return command;
   }
+
+  if (process.env.AGLIT_DEPLOY_CPU_GOVERNOR === '1') {
+    const governorScript = path.resolve(
+      __dirname,
+      '..',
+      '..',
+      '..',
+      'scripts',
+      'dev',
+      'low-resource-run.js'
+    );
+    return `node ${shellQuote(governorScript)} -- sh -c ${shellQuote(command)}`;
+  }
+
   if (process.platform === 'darwin') {
     return `taskpolicy -b nice -n 10 sh -c ${shellQuote(command)}`;
   }
@@ -81,13 +123,112 @@ function lowerPriorityCommand(command) {
 }
 
 function deployCommandEnv(env = process.env) {
+  const nextEnv = { ...env };
+  const oldSpaceMb = Number.parseInt(
+    String(process.env.AGLIT_DEPLOY_NODE_OLD_SPACE_MB || nextEnv.AGLIT_DEPLOY_NODE_OLD_SPACE_MB || ''),
+    10
+  );
+  if (Number.isFinite(oldSpaceMb) && oldSpaceMb > 0) {
+    const nodeOptions = String(nextEnv.NODE_OPTIONS || '');
+    if (!nodeOptions.includes('--max-old-space-size=')) {
+      nextEnv.NODE_OPTIONS = `${nodeOptions} --max-old-space-size=${oldSpaceMb}`.trim();
+    }
+  }
   if (process.env.AGLIT_DEPLOY_LOWER_PRIORITY !== '1') {
-    return env;
+    return nextEnv;
   }
   return {
-    ...env,
-    NX_DAEMON: env.NX_DAEMON || 'false',
+    ...nextEnv,
+    NX_DAEMON: nextEnv.NX_DAEMON || 'false',
   };
+}
+
+function parseDeployNumber(value, fallback) {
+  const parsed = Number.parseFloat(String(value ?? '').trim());
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+function sleepSync(ms) {
+  if (!Number.isFinite(ms) || ms <= 0) {
+    return;
+  }
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.floor(ms));
+}
+
+function getHostPressureSnapshot() {
+  const cpuCount = Math.max(1, os.cpus().length);
+  return {
+    loadRatio: os.loadavg()[0] / cpuCount,
+    freeMemMb: os.freemem() / 1024 / 1024,
+  };
+}
+
+function waitForSafeHostPressure(commandLabel) {
+  if (process.env.AGLIT_DEPLOY_HOST_PRESSURE_GUARD !== '1') {
+    return;
+  }
+
+  const maxLoadRatio = parseDeployNumber(
+    process.env.AGLIT_DEPLOY_HOST_PRESSURE_LOAD_RATIO,
+    3.5
+  );
+  const minFreeMemMb = parseDeployNumber(
+    process.env.AGLIT_DEPLOY_HOST_PRESSURE_FREE_MEM_MB,
+    1024
+  );
+  const maxWaitMs = Math.max(
+    0,
+    Math.floor(parseDeployNumber(process.env.AGLIT_DEPLOY_HOST_PRESSURE_MAX_WAIT_MS, 8 * 60 * 1000))
+  );
+  const pollMs = Math.max(
+    1000,
+    Math.floor(parseDeployNumber(process.env.AGLIT_DEPLOY_HOST_PRESSURE_POLL_MS, 5000))
+  );
+
+  const startedAt = Date.now();
+  let lastLogAt = 0;
+  while (true) {
+    const snapshot = getHostPressureSnapshot();
+    const loadOk = snapshot.loadRatio <= maxLoadRatio;
+    const memoryOk = snapshot.freeMemMb >= minFreeMemMb;
+    if (loadOk && memoryOk) {
+      return;
+    }
+
+    const elapsedMs = Date.now() - startedAt;
+    const reason = `load=${snapshot.loadRatio.toFixed(2)}x/${maxLoadRatio.toFixed(
+      2
+    )}x, freeMem=${Math.round(snapshot.freeMemMb)}MB/${Math.round(minFreeMemMb)}MB`;
+    if (elapsedMs >= maxWaitMs) {
+      throw new Error(
+        `Refusing to start deploy command because host pressure stayed high for ${(
+          elapsedMs / 1000
+        ).toFixed(1)}s before ${commandLabel}: ${reason}. Wait for the machine to settle or set AGLIT_DEPLOY_HOST_PRESSURE_GUARD=0 for an intentional override.`
+      );
+    }
+
+    if (Date.now() - lastLogAt > 30000) {
+      warn(`Waiting before deploy command due to host pressure (${reason}): ${commandLabel}`);
+      lastLogAt = Date.now();
+    }
+    sleepSync(Math.min(pollMs, maxWaitMs - elapsedMs));
+  }
+}
+
+function terminateDeployChildren(signal = 'TERM') {
+  if (process.platform === 'win32') {
+    return;
+  }
+  try {
+    spawnSync('pkill', [`-${signal}`, '-P', String(process.pid)], { stdio: 'ignore' });
+  } catch {}
+}
+
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+  process.once(signal, () => {
+    terminateDeployChildren(signal.replace(/^SIG/, ''));
+    process.exit(128 + (os.constants.signals?.[signal] || 1));
+  });
 }
 
 // Configuration
@@ -326,6 +467,8 @@ const MANAGED_EMAIL_GROUP_CHECK_SCRIPT_PATH = path.join(
 const GITHUB_RELEASE_ASSET_MAX_BYTES = 2 * 1024 * 1024 * 1024;
 const DEFAULT_DEPLOY_LOCK_STALE_MS = 6 * 60 * 60 * 1000;
 const DEFAULT_ASYNC_COMMAND_TIMEOUT_MS = 0;
+const DEFAULT_MANAGED_UI_BUILD_TIMEOUT_MS = 8 * 60 * 1000;
+const DEFAULT_DEPLOY_PREFLIGHT_TIMEOUT_MS = 60 * 1000;
 const DEFAULT_RELEASE_UPLOAD_TIMEOUT_MS = 60 * 60 * 1000;
 const DEFAULT_DEPLOY_WORKSPACE_DIR = path.join(os.homedir(), '.aglit-ai', 'deploy', 'aglit-ai');
 const REPO_GENERATED_ARTIFACT_DIRS = [
@@ -866,7 +1009,10 @@ function acquireDeployLock({ forceUnlock = false } = {}) {
     const lockProcessAlive = processExists(lockPid);
     const lockIsStale = !lockProcessAlive || lockAgeMs > staleMs;
 
-    if (!forceUnlock && !lockIsStale) {
+    const allowLiveForceUnlock =
+      forceUnlock && (process.env.AGLIT_DEPLOY_FORCE_UNLOCK_LIVE || '').trim() === '1';
+
+    if ((!forceUnlock || !allowLiveForceUnlock) && !lockIsStale) {
       const lockSummary = [
         `pid=${existingLock.pid || 'unknown'}`,
         `startedAt=${existingLock.startedAt || 'unknown'}`,
@@ -874,7 +1020,11 @@ function acquireDeployLock({ forceUnlock = false } = {}) {
         `host=${existingLock.hostname || 'unknown'}`,
       ].join(', ');
       error(`Another deploy is already running (${lockSummary}).`);
-      error('If that process is gone, re-run with --force-unlock.');
+      error(
+        forceUnlock
+          ? 'Refusing to force-unlock a live deploy. Wait for it to finish, or set AGLIT_DEPLOY_FORCE_UNLOCK_LIVE=1 if you are deliberately taking over.'
+          : 'If that process is gone, re-run with --force-unlock.'
+      );
       process.exit(1);
     }
 
@@ -1540,12 +1690,14 @@ function ensureDesktopUpdateReposPrivate(version) {
 function tryRun(command, options = {}) {
   log(`Running (optional): ${command}`);
   try {
-    const result = execSync(lowerPriorityCommand(command), {
+    const commandToRun = options.lowerPriority === false ? command : lowerPriorityCommand(command);
+    const result = execSync(commandToRun, {
       stdio: options.stdio || 'pipe',
       cwd: options.cwd || process.cwd(),
       encoding: 'utf8',
       env: deployCommandEnv(options.env || process.env),
       maxBuffer: 50 * 1024 * 1024,
+      timeout: options.timeoutMs || 0,
     });
     if (result) {
       if (!options.silent) {
@@ -1733,12 +1885,14 @@ function warn(message) {
 function run(command, options = {}) {
   log(`Running: ${command}`);
   try {
+    waitForSafeHostPressure(options.label || command);
     const result = execSync(lowerPriorityCommand(command), {
       stdio: options.stdio || 'pipe',
       cwd: options.cwd || process.cwd(),
       encoding: 'utf8',
       env: deployCommandEnv(options.env || process.env),
       maxBuffer: 50 * 1024 * 1024,
+      timeout: options.timeoutMs || 0,
     });
     if (result) {
       if (!options.silent) {
@@ -1796,6 +1950,12 @@ function resolveAsyncCommandTimeoutMs(options = {}) {
 function runAsync(command, options = {}) {
   log(`Running: ${command}`);
   return new Promise((resolve, reject) => {
+    try {
+      waitForSafeHostPressure(options.label || command);
+    } catch (error) {
+      reject(error);
+      return;
+    }
     const child = spawn(lowerPriorityCommand(command), {
       shell: true,
       cwd: options.cwd || process.cwd(),
@@ -3452,7 +3612,11 @@ function buildManagedMacBundleArtifacts({
     if (!fs.existsSync(distIndexHtml)) {
       log('Running build-ui because dist/index.html is missing after clean:dist.');
     }
-    run('pnpm run build:ui', { env, cwd: DESKTOP_APP_DIR });
+    run('pnpm run build:ui:raw', {
+      env,
+      cwd: DESKTOP_APP_DIR,
+      timeoutMs: DEFAULT_MANAGED_UI_BUILD_TIMEOUT_MS,
+    });
   } else {
     log('Skipping build-ui; no relevant tracked changes for managed rollout.');
   }
@@ -3463,7 +3627,11 @@ function buildManagedMacBundleArtifacts({
   // delivery of the TCC cleanup code to the guest, leaving dozens of old Aglit grants in the DB).
   if (!fs.existsSync(distIndexHtml)) {
     log('dist/index.html still missing after the conditional build:ui; forcing another build:ui to unblock packaging...');
-    run('pnpm run build:ui', { env, cwd: DESKTOP_APP_DIR });
+    run('pnpm run build:ui:raw', {
+      env,
+      cwd: DESKTOP_APP_DIR,
+      timeoutMs: DEFAULT_MANAGED_UI_BUILD_TIMEOUT_MS,
+    });
   }
   if (!fs.existsSync(distIndexHtml)) {
     throw new Error('dist/index.html is still missing after forced build:ui in managed fast-path packaging. Run pnpm run clean:dist && pnpm run build:ui locally and retry the deploy.');
@@ -3471,12 +3639,12 @@ function buildManagedMacBundleArtifacts({
   if (reuseManagedFastPathArtifacts) {
     log('Skipping build-api; fast-path API artifacts are already prepared.');
   } else if (shouldRunManagedDesktopTarget('build-api', changedFiles)) {
-    run('pnpm run build:api', { env, cwd: DESKTOP_APP_DIR });
+    run('pnpm run build:api:raw', { env, cwd: DESKTOP_APP_DIR });
   } else {
     log('Skipping build-api; no relevant tracked changes for managed rollout.');
   }
   if (shouldRunManagedDesktopTarget('build-electron', changedFiles)) {
-    run('AGLIT_SKIP_ELECTRON_TYPE_CHECK=1 pnpm run build:electron', {
+    run('AGLIT_SKIP_ELECTRON_TYPE_CHECK=1 pnpm run build:electron:raw', {
       env,
       cwd: DESKTOP_APP_DIR,
     });
@@ -4030,7 +4198,11 @@ function buildManagedFastPathArtifacts({
   }
   if (shouldRunManagedDesktopTarget('build-ui', changedFiles)) {
     run('pnpm run clean:dist', { env, cwd: DESKTOP_APP_DIR });
-    run('pnpm run build:ui', { env, cwd: DESKTOP_APP_DIR });
+    run('pnpm run build:ui:raw', {
+      env,
+      cwd: DESKTOP_APP_DIR,
+      timeoutMs: DEFAULT_MANAGED_UI_BUILD_TIMEOUT_MS,
+    });
   } else {
     log('Skipping build-ui for managed fast path; no relevant tracked changes.');
   }
@@ -4041,7 +4213,7 @@ function buildManagedFastPathArtifacts({
     );
     removeManagedBuildOutput('desktop API dist output', path.join(DESKTOP_APP_DIR, 'api', 'dist'));
     run(
-      'AGLIT_SKIP_API_DECLARATIONS=1 AGLIT_BUILD_API_DIRECT_TO_DIST_ELECTRON=1 pnpm run build:api',
+      'AGLIT_SKIP_API_DECLARATIONS=1 AGLIT_BUILD_API_DIRECT_TO_DIST_ELECTRON=1 pnpm run build:api:raw',
       {
         env,
         cwd: DESKTOP_APP_DIR,
@@ -4055,7 +4227,7 @@ function buildManagedFastPathArtifacts({
       'managed Electron build output',
       path.join(DESKTOP_APP_DIR, 'dist-electron', 'desktop-app', 'electron')
     );
-    run('AGLIT_SKIP_ELECTRON_TYPE_CHECK=1 pnpm run build:electron', {
+    run('AGLIT_SKIP_ELECTRON_TYPE_CHECK=1 pnpm run build:electron:raw', {
       env,
       cwd: DESKTOP_APP_DIR,
     });
@@ -4681,7 +4853,27 @@ function syncManagedActionToolsDist() {
   if (!fs.existsSync(syncScript)) {
     throw new Error(`sync-action-tools script missing at ${syncScript}`);
   }
-  run(`node --experimental-strip-types ${quote(syncScript)}`, { cwd: REPO_ROOT });
+  run(`node --experimental-strip-types ${quote(syncScript)}`, {
+    cwd: REPO_ROOT,
+    lowerPriority: false,
+  });
+  validateManagedActionToolsDist();
+}
+
+function validateManagedActionToolsDist() {
+  const requiredFiles = [
+    path.join(REPO_ROOT, 'packages', 'default-workspace', 'dist', 'tools', 'package.json'),
+    path.join(REPO_ROOT, 'packages', 'default-workspace', 'dist', 'tools', 'web-actions.js'),
+    path.join(REPO_ROOT, 'packages', 'default-workspace', 'dist', 'tools', 'web-sdk.js'),
+  ];
+  const missing = requiredFiles.filter(filePath => !fs.existsSync(filePath));
+  if (missing.length > 0) {
+    throw new Error(
+      `Managed action-tools dist is incomplete after sync:\n${missing
+        .map(filePath => `- ${path.relative(REPO_ROOT, filePath)}`)
+        .join('\n')}`
+    );
+  }
 }
 
 function collectJavaScriptFiles(rootDir) {
@@ -6450,15 +6642,25 @@ async function packageManagedMacBundle({
   log('Packaging managed macOS bundle (dir target only, legacy release flow disabled)...');
   const packageStartMs = Date.now();
   buildManagedMacBundleArtifacts({ env, changedFiles, reuseManagedFastPathArtifacts });
-  syncManagedActionToolsDist();
-  run(
-    'node scripts/run-electron-builder-with-retry.js --config electron-builder.config.cjs --mac --dir',
-    {
-      env,
-      stdio: 'inherit',
-      cwd: DESKTOP_APP_DIR,
-    }
-  );
+  withWorkspaceDistLock('managed mac package action-tools read', () => {
+    syncManagedActionToolsDist();
+    const desktopDistSnapshot = path.join(releaseDir, '.desktop-dist-snapshot');
+    fs.rmSync(desktopDistSnapshot, { recursive: true, force: true });
+    fs.cpSync(path.join(DESKTOP_APP_DIR, 'dist'), desktopDistSnapshot, {
+      recursive: true,
+      dereference: true,
+    });
+    env.AGLIT_DESKTOP_DIST_SOURCE = desktopDistSnapshot;
+    log(`Using desktop UI dist snapshot for packaging: ${desktopDistSnapshot}`);
+    run(
+      'node scripts/run-electron-builder-with-retry.js --config electron-builder.config.cjs --mac --dir',
+      {
+        env,
+        stdio: 'inherit',
+        cwd: DESKTOP_APP_DIR,
+      }
+    );
+  });
 
   const appPath = getManagedMacAppPath(releaseDir);
   if (!fs.existsSync(appPath)) {
@@ -7930,13 +8132,16 @@ async function main() {
   if ((!buildOnly || runtimeAssetsOnly) && !isDryRun) {
     // Check if gh CLI is available
     try {
-      run('gh --version', { silent: true });
+      run('gh --version', { silent: true, timeoutMs: DEFAULT_DEPLOY_PREFLIGHT_TIMEOUT_MS });
     } catch (err) {
       error('GitHub CLI (gh) is required. Install it from: https://cli.github.com/');
       process.exit(1);
     }
     try {
-      run('gh auth status -h github.com', { silent: true });
+      run('gh auth status -h github.com', {
+        silent: true,
+        timeoutMs: DEFAULT_DEPLOY_PREFLIGHT_TIMEOUT_MS,
+      });
     } catch (err) {
       error('GitHub CLI is not authenticated. Run: gh auth login');
       process.exit(1);

@@ -18,7 +18,7 @@ Options:
   --ssh-host <user@host>          Direct pre-registry host target for VM-only bootstrap
   --vm-name <name>                Direct pre-registry Tart VM name
   --display <size>                Tart display setting
-                                  Default: 1280x800px
+                                  Default: 2560x1600px
   --cpu <count|auto>              Tart guest CPU count
                                   Default: auto (host logical cores minus 1)
   --disk-size-gb <gb>             Tart guest disk size in GiB
@@ -36,7 +36,7 @@ HOST_ID=""
 TARGET_DEVICE_ID=""
 DIRECT_SSH_HOST=""
 DIRECT_VM_NAME=""
-VM_DISPLAY="${AGLIT_MANAGED_MAC_VM_DISPLAY:-1280x800px}"
+VM_DISPLAY="${AGLIT_MANAGED_MAC_VM_DISPLAY:-2560x1600px}"
 VM_CPU_COUNT="${AGLIT_MANAGED_MAC_VM_CPU_COUNT:-auto}"
 VM_DISK_SIZE_GB="${AGLIT_MANAGED_MAC_VM_DISK_SIZE_GB:-200}"
 SOURCE_APP="${AGLIT_MANAGED_MAC_SOURCE_APP:-$ROOT_DIR/release/mac-arm64/Aglit AI.app}"
@@ -242,7 +242,7 @@ import time
 guest_targets = json.loads(
     base64.b64decode(os.environ['HOST_BOOTSTRAP_GUEST_TARGETS_B64']).decode('utf-8')
 )
-vm_display = os.environ.get('HOST_BOOTSTRAP_VM_DISPLAY', '1280x800px').strip()
+vm_display = os.environ.get('HOST_BOOTSTRAP_VM_DISPLAY', '2560x1600px').strip()
 vm_cpu_count = os.environ.get('HOST_BOOTSTRAP_VM_CPU_COUNT', 'auto').strip()
 vm_disk_size_gb = os.environ.get('HOST_BOOTSTRAP_VM_DISK_SIZE_GB', '200').strip()
 codex_setup_tar_path = os.environ.get('HOST_BOOTSTRAP_CODEX_SETUP_TAR_PATH', '').strip()
@@ -432,9 +432,62 @@ paravirt_display="$(ioreg -l 2>/dev/null | grep -c AppleParavirtDisplay || true)
 window_server="$(pgrep -x WindowServer 2>/dev/null | wc -l | tr -d ' ')"
 capture_path="/tmp/aglit-managed-display-preflight.png"
 capture_error_path="/tmp/aglit-managed-display-preflight.err"
-rm -f "$capture_path" "$capture_error_path"
+capture_bmp_path="/tmp/aglit-managed-display-preflight.bmp"
+rm -f "$capture_path" "$capture_error_path" "$capture_bmp_path"
 if /usr/sbin/screencapture -x "$capture_path" >"$capture_error_path" 2>&1 && [ -s "$capture_path" ]; then
-  exit 0
+  if /usr/bin/sips -s format bmp "$capture_path" --out "$capture_bmp_path" >/dev/null 2>&1; then
+    set +e
+    python3 - "$capture_bmp_path" <<'CAPTURE_PY'
+import struct
+import sys
+
+path = sys.argv[1]
+data = open(path, "rb").read()
+if len(data) < 54 or data[:2] != b"BM":
+    raise SystemExit(2)
+pixel_offset = struct.unpack_from("<I", data, 10)[0]
+dib_size = struct.unpack_from("<I", data, 14)[0]
+if dib_size < 40:
+    raise SystemExit(2)
+width = struct.unpack_from("<i", data, 18)[0]
+height = struct.unpack_from("<i", data, 22)[0]
+bpp = struct.unpack_from("<H", data, 28)[0]
+if width <= 0 or height == 0 or bpp not in (24, 32):
+    raise SystemExit(2)
+abs_height = abs(height)
+bytes_per_pixel = bpp // 8
+row_stride = ((width * bytes_per_pixel + 3) // 4) * 4
+total_pixels = width * abs_height
+sample_every = max(1, total_pixels // 4000)
+samples = 0
+non_black = 0
+for y in range(abs_height):
+    row = pixel_offset + y * row_stride
+    for x in range(width):
+        index = y * width + x
+        if index % sample_every:
+            continue
+        pos = row + x * bytes_per_pixel
+        if pos + 2 >= len(data):
+            continue
+        b, g, r = data[pos], data[pos + 1], data[pos + 2]
+        samples += 1
+        if r + g + b > 30:
+            non_black += 1
+if samples and non_black / samples >= 0.005:
+    raise SystemExit(0)
+print(f"capture appears black: non_black={non_black} samples={samples}", file=sys.stderr)
+raise SystemExit(65)
+CAPTURE_PY
+    capture_status=$?
+    set -e
+    if [ "$capture_status" -eq 0 ]; then
+      exit 0
+    fi
+    exit "$capture_status"
+  fi
+  printf 'Managed Mac guest display preflight failed: screenshot captured but BMP conversion failed.\n' >&2
+  exit 65
 fi
 capture_error="$(cat "$capture_error_path" 2>/dev/null || true)"
 if [ "${paravirt_display:-0}" -gt 0 ] && [ "${window_server:-0}" -gt 0 ]; then

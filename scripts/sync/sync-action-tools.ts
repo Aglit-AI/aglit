@@ -19,6 +19,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const ts = require('typescript');
+const { withWorkspaceDistLock } = require('../build/workspace-dist-lock.cjs');
 
 // Root of the monorepo
 const monorepoRoot = path.resolve(__dirname, '..', '..');
@@ -1134,4 +1135,4 @@ const run = () => {
   console.log(`Synced ${synced.length} action tool spec(s): ${synced.join(', ')}`);
 };
 
-run();
+withWorkspaceDistLock('sync action tools dist', run);

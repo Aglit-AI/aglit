@@ -1038,10 +1038,45 @@ const remoteWebhookServer = require('/home/aglit/Apps/squashfs-root/resources/ap
 JS
 }
 
+resolve_managed_app_cpu() {
+  local configured_cpu="${AGLIT_MANAGED_APP_CPU:-}"
+  if [[ -n "${configured_cpu}" && "${configured_cpu}" =~ ^[0-9]+$ ]]; then
+    printf '%s\n' "${configured_cpu}"
+    return 0
+  fi
+  local cpu_count
+  cpu_count="$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || printf '1')"
+  if [[ ! "${cpu_count}" =~ ^[0-9]+$ || "${cpu_count}" -le 1 ]]; then
+    printf '0\n'
+    return 0
+  fi
+  printf '%s\n' "$((cpu_count - 1))"
+}
+
+collect_process_tree_pids() {
+  local root_pid="${1:-}"
+  [[ -n "${root_pid}" ]] || return 0
+  printf '%s\n' "${root_pid}"
+  local child_pid
+  while IFS= read -r child_pid; do
+    [[ -n "${child_pid}" ]] || continue
+    collect_process_tree_pids "${child_pid}"
+  done < <(pgrep -P "${root_pid}" 2>/dev/null || true)
+}
+
 prioritize_aglit_process() {
   local app_pid="${1:-}"
   [[ -n "${app_pid}" ]] || return 0
-  renice -n -5 -p "${app_pid}" >/dev/null 2>&1 || true
+  local target_cpu
+  target_cpu="$(resolve_managed_app_cpu)"
+  local pid
+  while IFS= read -r pid; do
+    [[ -n "${pid}" ]] || continue
+    renice -n -20 -p "${pid}" >/dev/null 2>&1 || renice -n -10 -p "${pid}" >/dev/null 2>&1 || renice -n -5 -p "${pid}" >/dev/null 2>&1 || true
+    if command -v taskset >/dev/null 2>&1; then
+      taskset -pc "${target_cpu}" "${pid}" >/dev/null 2>&1 || true
+    fi
+  done < <(collect_process_tree_pids "${app_pid}" | sort -u)
   if [[ -w "/proc/${app_pid}/oom_score_adj" ]]; then
     printf '%s\n' -800 >"/proc/${app_pid}/oom_score_adj" 2>/dev/null || true
   elif command -v sudo >/dev/null 2>&1; then
@@ -1087,7 +1122,9 @@ launch_service_only() {
   ELECTRON_RUN_AS_NODE=1 \
   ELECTRON_ENABLE_STACK_DUMPING=1 \
   nohup "${service_app}" "${LOG_DIR}/aglit-managed-node-server.js" >"${STDOUT_LOG}" 2>"${STDERR_LOG}" &
-  prioritize_aglit_process "$!"
+  local launched_pid="$!"
+  prioritize_aglit_process "${launched_pid}"
+  ( sleep 3; prioritize_aglit_process "${launched_pid}" ) >/dev/null 2>&1 &
 }
 
 launch_electron_app() {
@@ -1113,7 +1150,9 @@ launch_electron_app() {
   ELECTRON_ENABLE_LOGGING=1 \
   ELECTRON_ENABLE_STACK_DUMPING=1 \
   nohup "${APP}" --enable-logging --v=1 --aglit-managed-start-hidden >"${STDOUT_LOG}" 2>"${STDERR_LOG}" &
-  prioritize_aglit_process "$!"
+  local launched_pid="$!"
+  prioritize_aglit_process "${launched_pid}"
+  ( sleep 3; prioritize_aglit_process "${launched_pid}" ) >/dev/null 2>&1 &
 }
 
 if [[ "${SERVICE_ONLY}" == "1" ]]; then

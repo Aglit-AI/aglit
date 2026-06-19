@@ -41,6 +41,17 @@ const config = {
   },
 };
 
+if (
+  (process.env.SKIP_CODE_SIGNING || '').trim() === '1' ||
+  (process.env.CSC_IDENTITY_AUTO_DISCOVERY || '').trim().toLowerCase() === 'false'
+) {
+  config.mac = {
+    ...(baseConfig.mac || {}),
+    identity: null,
+  };
+  console.log('[electron-builder] Code signing disabled for this package step');
+}
+
 const useManagedPlainFiles = (process.env.AGLIT_MANAGED_PLAIN_FILES || '').trim() === '1';
 if (useManagedPlainFiles) {
   config.asar = false;
@@ -139,6 +150,25 @@ if (shouldBundleRuntimeTools) {
 
 if (!Array.isArray(config.files)) {
   config.files = [];
+}
+
+const desktopDistSourceOverride = (process.env.AGLIT_DESKTOP_DIST_SOURCE || '').trim();
+if (desktopDistSourceOverride) {
+  const resolvedDesktopDistSource = path.isAbsolute(desktopDistSourceOverride)
+    ? desktopDistSourceOverride
+    : path.resolve(__dirname, desktopDistSourceOverride);
+  config.files = config.files.filter(pattern => {
+    if (typeof pattern !== 'string') {
+      return true;
+    }
+    return pattern !== 'dist/**' && pattern !== 'dist/**/*';
+  });
+  config.files.push({
+    from: resolvedDesktopDistSource,
+    to: 'dist',
+    filter: ['**/*'],
+  });
+  console.log(`[electron-builder] Using desktop dist snapshot: ${resolvedDesktopDistSource}`);
 }
 
 const requiredRuntimeKeepPatterns = ['node_modules/playwright/lib/mcp/test/**'];

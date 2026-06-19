@@ -1921,6 +1921,73 @@ $stderr = "__STDERR__"
 $managedDeviceId = "__MANAGED_DEVICE_ID__"
 $managedDeviceName = "__MANAGED_DEVICE_NAME__"
 $managedWorkspaceIds = "__MANAGED_WORKSPACE_IDS__"
+function Get-AglitManagedAffinityMask {
+  $rawMask = [Environment]::GetEnvironmentVariable('AGLIT_MANAGED_APP_AFFINITY_MASK', 'Machine')
+  if ([string]::IsNullOrWhiteSpace($rawMask)) {
+    $rawMask = [Environment]::GetEnvironmentVariable('AGLIT_MANAGED_APP_AFFINITY_MASK', 'User')
+  }
+  if ([string]::IsNullOrWhiteSpace($rawMask)) {
+    $rawMask = [Environment]::GetEnvironmentVariable('AGLIT_MANAGED_APP_AFFINITY_MASK', 'Process')
+  }
+  if (-not [string]::IsNullOrWhiteSpace($rawMask)) {
+    try {
+      if ($rawMask.Trim().StartsWith('0x')) {
+        return [Int64]::Parse($rawMask.Trim().Substring(2), [Globalization.NumberStyles]::HexNumber)
+      }
+      return [Int64]$rawMask.Trim()
+    } catch {
+      Add-Content -Path $log -Value ("affinity-mask-parse-error=" + $_.Exception.Message)
+    }
+  }
+
+  $rawCpu = [Environment]::GetEnvironmentVariable('AGLIT_MANAGED_APP_CPU', 'Machine')
+  if ([string]::IsNullOrWhiteSpace($rawCpu)) {
+    $rawCpu = [Environment]::GetEnvironmentVariable('AGLIT_MANAGED_APP_CPU', 'User')
+  }
+  if ([string]::IsNullOrWhiteSpace($rawCpu)) {
+    $rawCpu = [Environment]::GetEnvironmentVariable('AGLIT_MANAGED_APP_CPU', 'Process')
+  }
+  $cpuCount = [Math]::Max(1, [Environment]::ProcessorCount)
+  $cpuIndex = $cpuCount - 1
+  if (-not [string]::IsNullOrWhiteSpace($rawCpu)) {
+    try {
+      $candidate = [Int32]$rawCpu.Trim()
+      if ($candidate -ge 0 -and $candidate -lt 63) {
+        $cpuIndex = [Math]::Min($candidate, $cpuCount - 1)
+      }
+    } catch {
+      Add-Content -Path $log -Value ("affinity-cpu-parse-error=" + $_.Exception.Message)
+    }
+  }
+  if ($cpuIndex -ge 63) {
+    $cpuIndex = 62
+  }
+  return ([Int64]1 -shl $cpuIndex)
+}
+function Set-AglitManagedProcessPolicy {
+  param(
+    [System.Diagnostics.Process]$Process,
+    [string]$Label
+  )
+  if ($null -eq $Process) {
+    return
+  }
+  try {
+    $Process.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::AboveNormal
+    Add-Content -Path $log -Value ("priority-$Label=" + $Process.Id + ":AboveNormal")
+  } catch {
+    Add-Content -Path $log -Value ("priority-$Label-error=" + $Process.Id + ":" + $_.Exception.Message)
+  }
+  try {
+    $mask = Get-AglitManagedAffinityMask
+    if ($mask -gt 0) {
+      $Process.ProcessorAffinity = [IntPtr]$mask
+      Add-Content -Path $log -Value ("affinity-$Label=" + $Process.Id + ":0x" + $mask.ToString('x'))
+    }
+  } catch {
+    Add-Content -Path $log -Value ("affinity-$Label-error=" + $Process.Id + ":" + $_.Exception.Message)
+  }
+}
 Add-Content -Path $log -Value ("exe-exists=" + (Test-Path -LiteralPath $exe))
 Add-Content -Path $log -Value ("wd-exists=" + (Test-Path -LiteralPath $wd))
 try {
@@ -1968,12 +2035,7 @@ try {
       $cmdLine = "set NODE_ENV=production && set `"AGLIT_RUNTIME_MODE=production`" && set `"AGLIT_IS_PACKAGED=1`" && set `"AGLIT_MANAGED_DEVICE=1`" && set `"AGLIT_MANAGED_START_HIDDEN=1`" && set `"AGLIT_DISABLE_BACKGROUND_THROTTLING=1`" && set `"AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS=1`" && set `"AGLIT_SKIP_STARTUP_RUNTIME_ENSURE=1`" && set ELECTRON_ENABLE_LOGGING=1 && set ELECTRON_ENABLE_STACK_DUMPING=1 && ${managedDeviceIdCmd}${managedDeviceNameCmd}${managedWorkspaceIdsCmd}`"$exe`" --enable-logging --v=1 --aglit-managed-start-hidden 1>`"$stdout`" 2>`"$stderr`""
       $p = Start-Process -FilePath 'cmd.exe' -ArgumentList '/d', '/c', $cmdLine -WorkingDirectory $wd -PassThru
       Add-Content -Path $log -Value ("pid=" + $p.Id)
-      try {
-        $p.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::AboveNormal
-        Add-Content -Path $log -Value ("priority=cmd:AboveNormal")
-      } catch {
-        Add-Content -Path $log -Value ("priority-cmd-error=" + $_.Exception.Message)
-      }
+      Set-AglitManagedProcessPolicy -Process $p -Label 'cmd'
       Start-Sleep -Seconds 3
       try {
         Get-CimInstance Win32_Process |
@@ -1986,16 +2048,34 @@ try {
           ForEach-Object {
             try {
               $child = Get-Process -Id $_.ProcessId -ErrorAction Stop
-              $child.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::AboveNormal
-              Add-Content -Path $log -Value ("priority-app=" + $_.ProcessId + ":AboveNormal")
+              Set-AglitManagedProcessPolicy -Process $child -Label 'app'
             } catch {
-              Add-Content -Path $log -Value ("priority-app-error=" + $_.ProcessId + ":" + $_.Exception.Message)
+              Add-Content -Path $log -Value ("process-policy-app-error=" + $_.ProcessId + ":" + $_.Exception.Message)
             }
           }
       } catch {
         Add-Content -Path $log -Value ("priority-scan-error=" + $_.Exception.Message)
       }
       Start-Sleep -Seconds 12
+      try {
+        Get-CimInstance Win32_Process |
+          Where-Object {
+            $_.Name -eq 'Aglit AI.exe' -and (
+              $_.ExecutablePath -eq $exe -or
+              (-not [string]::IsNullOrWhiteSpace($_.CommandLine) -and $_.CommandLine -like "*$exe*")
+            )
+          } |
+          ForEach-Object {
+            try {
+              $child = Get-Process -Id $_.ProcessId -ErrorAction Stop
+              Set-AglitManagedProcessPolicy -Process $child -Label 'app-rescan'
+            } catch {
+              Add-Content -Path $log -Value ("process-policy-app-rescan-error=" + $_.ProcessId + ":" + $_.Exception.Message)
+            }
+          }
+      } catch {
+        Add-Content -Path $log -Value ("priority-rescan-error=" + $_.Exception.Message)
+      }
       $p.Refresh()
       Add-Content -Path $log -Value ("hasExited=" + $p.HasExited)
       if ($p.HasExited) {
