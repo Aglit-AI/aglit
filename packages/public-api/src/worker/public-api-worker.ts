@@ -166,7 +166,17 @@ const isLocalViteAssetPath = (pathname: string): boolean =>
 const isDevRemoteSurfaceApiPath = (pathname: string): boolean =>
   pathname.startsWith('/remote-access/api/') || pathname.startsWith('/workspaces/');
 
-const buildDevRemoteSurfaceProxyUrl = (url: URL, env: Env): URL | null => {
+const firstHeaderValue = (headers: Headers, ...names: string[]): string | null => {
+  for (const name of names) {
+    const value = headers.get(name)?.trim();
+    if (value) {
+      return value;
+    }
+  }
+  return null;
+};
+
+const buildDevRemoteSurfaceProxyUrl = (request: Request, url: URL, env: Env): URL | null => {
   if (isLocalViteAssetPath(url.pathname)) {
     const viteOrigin = env.DEV_VITE_SERVER_URL?.trim() || 'http://127.0.0.1:5174';
     return new URL(`${viteOrigin}${url.pathname}${url.search}`);
@@ -177,7 +187,25 @@ const buildDevRemoteSurfaceProxyUrl = (url: URL, env: Env): URL | null => {
     );
   }
   if (url.pathname === '/remote-access/api/workspaces') {
-    return new URL(`${getLocalDesktopRuntimeOrigin('localhost')}/workspaces${url.search}`);
+    const remoteAccessOrigin =
+      env.DEV_REMOTE_ACCESS_ORIGIN?.trim() ||
+      `http://127.0.0.1:${env.REMOTE_ACCESS_SERVER_PORT?.trim() || '49218'}`;
+    const scopedUrl = new URL(
+      `${remoteAccessOrigin.replace(/\/+$/, '')}/remote-access/api/workspaces${url.search}`
+    );
+    const workspaceId =
+      scopedUrl.searchParams.get('workspaceId') ||
+      firstHeaderValue(request.headers, 'x-aglit-workspace-id', 'X-Aglit-Workspace-Id');
+    const deviceId =
+      scopedUrl.searchParams.get('deviceId') ||
+      firstHeaderValue(request.headers, 'x-aglit-device-id', 'X-Aglit-Device-Id');
+    if (workspaceId) {
+      scopedUrl.searchParams.set('workspaceId', workspaceId);
+    }
+    if (deviceId) {
+      scopedUrl.searchParams.set('deviceId', deviceId);
+    }
+    return scopedUrl;
   }
   if (url.pathname.startsWith('/remote-access/api/')) {
     return null;
@@ -272,7 +300,7 @@ app.use('*', async (c, next) => {
   if (c.req.method !== 'GET' && c.req.method !== 'HEAD') {
     return next();
   }
-  const proxyUrl = buildDevRemoteSurfaceProxyUrl(url, env);
+  const proxyUrl = buildDevRemoteSurfaceProxyUrl(c.req.raw, url, env);
   if (!proxyUrl) {
     return next();
   }

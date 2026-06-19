@@ -480,6 +480,20 @@ const resolveTwoFactorRequirement = async (): Promise<boolean> => {
 const shouldBypassTwoFactorForRequest = (req: RemoteAccessRequest): boolean =>
   !req.remoteUser?.email;
 
+const isDeviceLatestFrameRequest = (req: Request): boolean => {
+  if (req.method.toUpperCase() !== 'GET') {
+    return false;
+  }
+  const candidates = [req.path, req.originalUrl, req.url]
+    .filter((value): value is string => typeof value === 'string' && value.length > 0)
+    .map(value => value.split('?')[0] ?? value);
+  return candidates.some(
+    pathname =>
+      pathname.endsWith('/session-assets/sessions/device-latest-frame/desktop/latest.png') ||
+      pathname.endsWith('/session-assets/root-agent/device-latest-frame/desktop/latest.png')
+  );
+};
+
 export const requireTwoFactorSession: RequestHandler = async (req, res, next) => {
   let twoFactorRequired = false;
   try {
@@ -523,7 +537,10 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
     const hasScopedPublicChatSession =
       typeof remoteReq.headers?.['x-aglit-public-chat-session'] === 'string' &&
       remoteReq.headers['x-aglit-public-chat-session'].trim().length > 0;
-    if (hasScopedPublicChatSession && workerEmailIdentityVerification.ok) {
+    if (
+      workerEmailIdentityVerification.ok &&
+      (hasScopedPublicChatSession || isDeviceLatestFrameRequest(req))
+    ) {
       return next();
     }
 

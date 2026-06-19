@@ -2669,6 +2669,65 @@ describe('Remote chat proxy session sync security', () => {
     }
   });
 
+  it('keeps legacy user token fallback on proxied workspace session-assets requests', async () => {
+    authState.session = {
+      sessionId: 'session-email-assets',
+      userId: 'google_123',
+      email: 'user@example.com',
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      isValid: true,
+      csrfToken: 'csrf-token',
+    };
+
+    const env = await createEnvWithRemoteWorkerIdentity();
+    await seedSharedWorkspaceDevice(env);
+
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const request = input instanceof Request ? input : new Request(input);
+      if (
+        request.url.includes(
+          '/remote-access/api/session-assets/sessions/device-latest-frame/desktop/latest.png'
+        )
+      ) {
+        expect(request.url).toContain('device-shared');
+        expect(request.headers.get('x-aglit-worker-email-signature')).toBeTruthy();
+        expect(request.headers.get('x-aglit-user-email')).toBe('user@example.com');
+        expect(request.headers.get('x-aglit-user-token')).toBe('access-token');
+        return new Response('png-bytes', {
+          status: 200,
+          headers: { 'Content-Type': 'image/png' },
+        });
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    try {
+      const app = createApp();
+      const response = await app.request(
+        'https://xai.aglit.ai/remote-access/api/session-assets/sessions/device-latest-frame/desktop/latest.png?agentId=root-agent&workspaceId=workspace123&deviceId=device-shared',
+        {
+          method: 'GET',
+          headers: {
+            Accept: 'image/png',
+            Cookie:
+              'aglit_session_id=session-email-assets; aglit_access_token=access-token; aglit_remote_session=remote-session-assets',
+          },
+        },
+        env
+      );
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get('content-type')).toContain('image/png');
+      expect(await response.text()).toBe('png-bytes');
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
   it('routes auth verify POST by challenge mapping when body has nested challenge shape', async () => {
     const env = createEnv();
     await env.USER_REGISTRY.put(

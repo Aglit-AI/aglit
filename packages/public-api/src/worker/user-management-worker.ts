@@ -2871,10 +2871,11 @@ const requireAuth = async (c: WorkerContext, next: () => Promise<void>) => {
       ? publicSessionHeader.trim()
       : null;
   if (publicSessionId && !hasBearerToken) {
+    const isSafeMethod = ['GET', 'HEAD', 'OPTIONS'].includes(c.req.method.toUpperCase());
     const headerToken = c.req.header('X-AGLIT-CSRF') ?? c.req.header('x-aglit-csrf') ?? '';
     const session = await authService.validateSession(publicSessionId);
     if (session) {
-      if (!authService.validateCsrfToken(session.csrfToken, headerToken)) {
+      if (!isSafeMethod && !authService.validateCsrfToken(session.csrfToken, headerToken)) {
         return c.json(
           {
             error: 'Forbidden',

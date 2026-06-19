@@ -30,54 +30,14 @@ const mockSystemSettingsService = {
   isAnywhereAccessTwoFactorRequired: jest.fn(async () => true),
 };
 
-// Prevent heavyweight imports during module init (some transitively pull in undici).
-jest.mock('../middleware/remote-api-access-security-middleware.js', () => ({
-  remoteAccessSecurity: (_req: any, _res: any, next: any) => next(),
-  mcpSecurity: (_req: any, _res: any, next: any) => next(),
-}));
-
-jest.mock('../services/system-settings-service.js', () => ({
+jest.mock('../services/system-settings-service', () => ({
   SystemSettingsService: class SystemSettingsService {},
 }));
 
-jest.mock('../services/remote/remote-session-service.js', () => ({
+jest.mock('../services/remote/remote-session-service', () => ({
   RemoteSessionService: class RemoteSessionService {},
   REMOTE_SESSION_COOKIE: 'aglit_remote_session',
 }));
-
-jest.mock('../services/chat/chat-history-service.js', () => ({
-  ChatHistoryService: class ChatHistoryService {
-    getConversationById = jest.fn(async () => null);
-    getRecentConversations = jest.fn(async () => ({ conversations: [], totalCount: 0 }));
-  },
-}));
-
-jest.mock('../services/agent/agent-management-service.js', () => ({
-  AgentManagementService: class AgentManagementService {},
-}));
-
-jest.mock('../services/chat/conversation-search-service.js', () => ({
-  ConversationSearchService: class ConversationSearchService {},
-}));
-
-jest.mock('../services/remote/remote-access-service.js', () => ({
-  RemoteAccessService: class RemoteAccessService {},
-}));
-
-jest.mock('../services/profile/desktop-app-profile-service.js', () => ({
-  DesktopAppProfileService: class DesktopAppProfileService {},
-}));
-
-jest.mock('../services/chat/chat-orchestrator-service.js', () => ({
-  setActiveSessionsChangeCallback: jest.fn(),
-  getActiveProviderInvocations: jest.fn(() => []),
-  subscribeToGlobalSessionEvents: jest.fn(),
-  unsubscribeFromGlobalSessionEvents: jest.fn(),
-}));
-
-jest.mock('./remote-camera-subrouter.js', () => ({ addRemoteCameraRoutes: jest.fn() }));
-jest.mock('./voice-subrouter.js', () => ({ addVoiceRoutes: jest.fn() }));
-jest.mock('./mimic-subrouter.js', () => ({ addMimicRoutes: jest.fn() }));
 
 jest.mock('tsyringe', () => ({
   container: {
@@ -245,12 +205,12 @@ describe('requireTwoFactorSession (security)', () => {
       tag: 'tag',
     };
     mockRemoteSessionService.isEncryptedEnvelope.mockImplementation(
-      (payload: unknown) => payload === encryptedBody
+      ((payload: unknown) => payload === encryptedBody) as any
     );
     mockRemoteSessionService.decryptPayloadWithKey.mockImplementation(() => {
       throw new Error('aes/gcm: invalid ghash tag');
     });
-    mockRemoteSessionService.getServerEncryptionPublicKey.mockResolvedValue('server-public-key');
+    mockRemoteSessionService.getServerEncryptionPublicKey.mockResolvedValue('server-public-key' as any);
 
     const { res, next } = await invoke(requireTwoFactorSession, {
       method: 'POST',
@@ -300,6 +260,36 @@ describe('requireTwoFactorSession (security)', () => {
       headers: {
         'x-aglit-public-chat-session': 'scoped-session-1',
       },
+      ip: '1.2.3.4',
+      socket: { remoteAddress: '1.2.3.4' },
+    });
+
+    expect(next).toHaveBeenCalled();
+    expect(res.body).toBeUndefined();
+    expect(mockRemoteSessionService.validateSessionToken).not.toHaveBeenCalled();
+    expect(mockRemoteSessionService.findActiveSessionForDevice).not.toHaveBeenCalled();
+  });
+
+  it('bypasses two-factor session lookup for worker-signed latest device frame reads', async () => {
+    verifyRemoteWorkerEmailIdentity.mockReturnValue({
+      ok: true,
+      claims: { email: 'user@example.com', userId: null, authMode: 'email' },
+    });
+
+    const { res, next } = await invoke(requireTwoFactorSession, {
+      method: 'GET',
+      path: '/remote-access/api/session-assets/sessions/device-latest-frame/desktop/latest.png',
+      originalUrl:
+        '/remote-access/api/session-assets/sessions/device-latest-frame/desktop/latest.png?agentId=root-agent&deviceId=device-1&workspaceId=workspace-1',
+      remoteUser: { email: 'user@example.com' },
+      body: undefined,
+      get: () => undefined,
+      query: {
+        agentId: 'root-agent',
+        deviceId: 'device-1',
+        workspaceId: 'workspace-1',
+      },
+      headers: {},
       ip: '1.2.3.4',
       socket: { remoteAddress: '1.2.3.4' },
     });

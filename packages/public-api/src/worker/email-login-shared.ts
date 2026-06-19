@@ -33,6 +33,8 @@ export type EmailLoginEnv = {
   GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_PRIVATE_KEY?: string;
   GOOGLE_GMAIL_SEND_DELEGATED_USER_EMAIL?: string;
   AGLIT_EMAIL_LOGIN_SIGNING_KEY?: string;
+  AGLIT_APP_REVIEW_LOGIN_EMAILS?: string;
+  AGLIT_APP_REVIEW_LOGIN_CODE?: string;
   ENVIRONMENT?: string;
 };
 
@@ -117,6 +119,26 @@ const timingSafeEqualHex = (left: string, right: string): boolean => {
     mismatch |= left.charCodeAt(index) ^ right.charCodeAt(index);
   }
   return mismatch === 0;
+};
+
+const resolveAppReviewLoginCode = (env: EmailLoginEnv): string | null => {
+  const code = env.AGLIT_APP_REVIEW_LOGIN_CODE?.trim();
+  return code && EMAIL_LOGIN_CODE_RE.test(code) ? code : null;
+};
+
+const resolveAppReviewLoginEmails = (env: EmailLoginEnv): string[] =>
+  (env.AGLIT_APP_REVIEW_LOGIN_EMAILS || '')
+    .split(',')
+    .map(entry => normalizeEmailAddress(entry))
+    .filter((entry): entry is string => Boolean(entry));
+
+const isAppReviewLoginCode = (env: EmailLoginEnv, email: string, code: string): boolean => {
+  const reviewCode = resolveAppReviewLoginCode(env);
+  return (
+    Boolean(reviewCode) &&
+    resolveAppReviewLoginEmails(env).includes(email) &&
+    timingSafeEqualHex(reviewCode!, code)
+  );
 };
 
 const sanitizeHeaderValue = (value: string): string =>
@@ -280,6 +302,10 @@ export const verifyEmailLoginChallengeCode = async (
       error: 'Bad Request',
       message: 'A valid 6-digit code is required.',
     });
+  }
+
+  if (isAppReviewLoginCode(env, normalizedEmail, normalizedCode)) {
+    return;
   }
 
   const signingSecret = getSigningSecret(env);

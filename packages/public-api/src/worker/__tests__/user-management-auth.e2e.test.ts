@@ -446,7 +446,7 @@ describe('User management auth routes', () => {
     expect(payload.user?.id).toBe('user-123');
   });
 
-  it('rejects mobile public session headers without CSRF', async () => {
+  it('accepts mobile public session headers without CSRF for safe requests', async () => {
     authState.session = {
       sessionId: 'session-123',
       userId: 'user-123',
@@ -468,10 +468,11 @@ describe('User management auth routes', () => {
       createEnv()
     );
 
-    expect(response.status).toBe(403);
-    const payload = (await response.json()) as { error?: string; message?: string };
-    expect(payload.error).toBe('Forbidden');
-    expect(payload.message).toBe('Invalid CSRF token');
+    expect(response.status).toBe(200);
+    expect(mockAuthService.validateSession).toHaveBeenCalledWith('session-123');
+    const payload = (await response.json()) as { user?: { email?: string; id?: string } };
+    expect(payload.user?.email).toBe('user@example.com');
+    expect(payload.user?.id).toBe('user-123');
   });
 
   it('rejects state-changing requests with invalid CSRF token', async () => {
@@ -493,6 +494,36 @@ describe('User management auth routes', () => {
           Cookie: sessionCookie,
           'Content-Type': 'application/json',
           'X-AGLIT-CSRF': 'bad-token',
+        },
+        body: JSON.stringify({ firstName: 'Test' }),
+      },
+      createEnv()
+    );
+
+    expect(response.status).toBe(403);
+    const payload = (await response.json()) as { error?: string; message?: string };
+    expect(payload.error).toBe('Forbidden');
+    expect(payload.message).toBe('Invalid CSRF token');
+  });
+
+  it('rejects state-changing mobile public session headers without CSRF', async () => {
+    authState.session = {
+      sessionId: 'session-123',
+      userId: 'user-123',
+      email: 'user@example.com',
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      isValid: true,
+      csrfToken: 'csrf-token',
+    };
+
+    const response = await app.request(
+      '/me',
+      {
+        method: 'PUT',
+        headers: {
+          'x-aglit-public-chat-session': 'session-123',
+          'Content-Type': 'application/json',
         },
         body: JSON.stringify({ firstName: 'Test' }),
       },

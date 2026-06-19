@@ -5173,10 +5173,14 @@ const resolveAuthenticatedUser = async (
       ? publicSessionHeader.trim()
       : null;
   if (publicSessionId) {
+    const isSafeMethod = ['GET', 'HEAD', 'OPTIONS'].includes(c.req.method.toUpperCase());
     const csrfHeader = c.req.header('X-AGLIT-CSRF') ?? c.req.header('x-aglit-csrf') ?? '';
     try {
       const session = await authService.validateSession(publicSessionId);
-      if (session?.email && authService.validateCsrfToken(session.csrfToken, csrfHeader)) {
+      if (
+        session?.email &&
+        (isSafeMethod || authService.validateCsrfToken(session.csrfToken, csrfHeader))
+      ) {
         return {
           email: session.email.toLowerCase(),
           id: session.userId || `session_${publicSessionId.substring(0, 8)}`,
@@ -6164,7 +6168,7 @@ const resolveWorkspaceTunnelBaseUrl = async (
   viewerEmail?: string | null
 ): Promise<string | Response> => {
   const env = getRemoteEnv(c);
-  if (isLocalDevRemoteSurfaceRequest(c.req.raw, env) && !workspaceId && !requestedDeviceId) {
+  if (isLocalDevRemoteSurfaceRequest(c.req.raw, env)) {
     return getLocalDevRemoteAccessOrigin(env);
   }
 
@@ -6806,9 +6810,14 @@ const createProxiedRequest = async (
   const normalizedAccept = originalAcceptHeader.toLowerCase();
   const wantsEventStream = normalizedAccept.includes('text/event-stream');
 
+  const normalizedTargetPathname = normalizeScopedPrefix(targetUrlObj.pathname || '/');
+  const isSessionAssetsProxyTarget =
+    normalizedTargetPathname === `${REMOTE_API_PREFIX}/session-assets` ||
+    normalizedTargetPathname.startsWith(`${REMOTE_API_PREFIX}/session-assets/`);
   const attachesRemoteWorkerIdentity = shouldAttachRemoteWorkerIdentity(targetUrl);
   const suppressUserAuthHeaders =
-    options?.suppressUserAuthHeaders === true || attachesRemoteWorkerIdentity;
+    options?.suppressUserAuthHeaders === true ||
+    (attachesRemoteWorkerIdentity && !isSessionAssetsProxyTarget);
   const workerIdentityEmail =
     options?.workerIdentity?.email?.trim().toLowerCase() ||
     user?.email?.trim().toLowerCase() ||
@@ -8772,8 +8781,26 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         !shouldStripLoginMetadata && isRecord(enriched)
           ? normalizeEmailAddress(enriched.authenticatedEmail)
           : null;
-      if (authenticatedEmail) {
+      if (authenticatedEmail && isRecord(enriched)) {
         setPublicEmailAuthCookie(headers, authenticatedEmail, url.protocol === 'https:');
+        if (!trimOptionalString(enriched.authSessionId)) {
+          try {
+            const publicAuthUser = await userService.getUserByEmail(authenticatedEmail);
+            if (publicAuthUser) {
+              const authService = c.get('authService') as AuthorizationService;
+              const publicAuthSession = await authService.createSession(publicAuthUser);
+              enriched = {
+                ...enriched,
+                authSessionId: publicAuthSession.sessionId,
+              };
+            }
+          } catch (error) {
+            console.warn('[RemoteChatProxy] Failed to create public auth session for remote auth', {
+              emailDomain: emailDomainForLog(authenticatedEmail),
+              error: error instanceof Error ? error.message : String(error),
+            });
+          }
+        }
       }
       headers.set('content-type', 'application/json; charset=UTF-8');
       headers.delete('content-length');

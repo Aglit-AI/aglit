@@ -41,6 +41,7 @@ export type PublicApiSecurityBootstrapPayload = {
   error?: unknown;
   reason?: unknown;
   sessionToken?: unknown;
+  authSessionId?: unknown;
   sessionId?: unknown;
   remoteSessionId?: unknown;
   sessionOwnerSessionId?: unknown;
@@ -58,6 +59,7 @@ export type PublicApiSecurityBootstrapPayload = {
 
 export type PublicApiSecurityBootstrapResult = {
   sessionToken: string | null;
+  authSessionId: string | null;
   sessionId: string | null;
   sessionOwnerToken: string | null;
   authenticatedEmail: string | null;
@@ -170,6 +172,7 @@ export function readPublicApiSecurityBootstrapPayload(
   payload: PublicApiSecurityBootstrapPayload | null | undefined
 ): PublicApiSecurityBootstrapResult {
   const sessionToken = readTrimmedString(payload?.sessionToken);
+  const authSessionId = readTrimmedString(payload?.authSessionId);
   const sessionId =
     readTrimmedString(payload?.remoteSessionId) ?? readTrimmedString(payload?.sessionId);
   const sessionOwnerToken = readTrimmedString(payload?.sessionOwnerToken);
@@ -178,6 +181,7 @@ export function readPublicApiSecurityBootstrapPayload(
 
   return {
     sessionToken,
+    authSessionId,
     sessionId,
     sessionOwnerToken,
     authenticatedEmail,
@@ -253,8 +257,8 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
     if (bootstrap.authenticatedEmail) {
       bindings.setRemoteUserEmail(bootstrap.authenticatedEmail);
     }
-    if (bootstrap.sessionId && options.persistChatAuthSession !== false) {
-      bindings.setPublicChatAuthSessionId(bootstrap.sessionId);
+    if (bootstrap.authSessionId && options.persistChatAuthSession !== false) {
+      bindings.setPublicChatAuthSessionId(bootstrap.authSessionId);
     }
     if (sessionOwnerSessionId && bootstrap.sessionOwnerToken) {
       bindings.setPublicChatSessionOwnerToken(sessionOwnerSessionId, bootstrap.sessionOwnerToken);
