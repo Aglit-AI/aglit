@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/mobile-app",
-  "version": "1.0.211",
+  "version": "1.0.212",
   "private": true,
   "main": "./index.js",
   "scripts": {
@@ -17,6 +17,12 @@
     "android": "expo run:android",
     "ios": "expo run:ios",
     "ios:device": "bash -lc 'nvm use 2>/dev/null; node ./scripts/run-ios-device.js'",
+    "ios:device:host": "bash -lc 'nvm use 2>/dev/null; node ./scripts/host-ios-device-client.js status'",
+    "ios:device:host:devices": "bash -lc 'nvm use 2>/dev/null; node ./scripts/host-ios-device-client.js devices'",
+    "ios:device:host:install": "bash -lc 'nvm use 2>/dev/null; node ./scripts/host-ios-device-client.js install-local'",
+    "ios:device:host:launch": "bash -lc 'nvm use 2>/dev/null; node ./scripts/host-ios-device-client.js launch'",
+    "ios:device:host:mcp": "bash -lc 'nvm use 2>/dev/null; node ./scripts/host-ios-device-client.js mcp-manifest'",
+    "host-ios:bridge": "bash -lc 'nvm use 2>/dev/null; node ./scripts/host-ios-device-bridge.js'",
     "ios:device:native": "expo run:ios --device",
     "web": "expo start --web",
     "deploy": "node scripts/deploy.js",

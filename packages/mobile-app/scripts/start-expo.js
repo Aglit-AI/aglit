@@ -1318,6 +1318,29 @@ if (filteredArgs.includes('--android')) {
   console.log('[mobile-app] Removed --android from Expo args; Android launch is handled manually.');
 }
 
+const truthyEnv = value =>
+  ['1', 'true', 'yes', 'on'].includes(
+    String(value || '')
+      .trim()
+      .toLowerCase()
+  );
+const managedRemoteVmMode =
+  truthyEnv(process.env.AGLIT_MANAGED_DEVICE) ||
+  truthyEnv(process.env.AGLIT_MANAGED_DEVICE_ID) ||
+  truthyEnv(process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID) ||
+  String(process.env.AGLIT_MANAGED_DEVICE_ID || '').trim().length > 1 ||
+  String(process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID || '').trim().length > 1;
+const allowManagedNativeMobile =
+  truthyEnv(process.env.AGLIT_MANAGED_MOBILE_NATIVE) ||
+  truthyEnv(process.env.AGLIT_ALLOW_MANAGED_MOBILE_SIMULATOR);
+
+if (managedRemoteVmMode && useDevClient && !skipBuild && !allowManagedNativeMobile) {
+  skipBuild = true;
+  console.log(
+    '[mobile-app] Managed remote VM detected; starting Metro only. Set AGLIT_MANAGED_MOBILE_NATIVE=1 to boot/build a simulator from this script.'
+  );
+}
+
 // On Windows, default to Android if no explicit platform was chosen.
 if (!targetAndroid && process.platform === 'win32') {
   targetAndroid = true;
@@ -1353,7 +1376,9 @@ if (useLocalEndpoints) {
   console.log('[mobile-app] Using explicit local API endpoint overrides.');
 } else {
   applyProductionEndpointDefaults({ override: true });
-  console.log('[mobile-app] Using production-shaped API endpoints. Pass --local-endpoints only for local proxy tests.');
+  console.log(
+    '[mobile-app] Using production-shaped API endpoints. Pass --local-endpoints only for local proxy tests.'
+  );
 }
 
 if (useDevClient) {
@@ -1379,7 +1404,9 @@ async function prepareDevClient() {
 
     if (skipBuild) {
       console.log('[mobile-app] --skip-build: Starting Metro immediately without booting Android.');
-      console.log('[mobile-app] Build Android manually with: cd packages/mobile-app && pnpm run android');
+      console.log(
+        '[mobile-app] Build Android manually with: cd packages/mobile-app && pnpm run android'
+      );
       return;
     }
 

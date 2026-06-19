@@ -858,7 +858,7 @@ function AppContent(): React.JSX.Element {
           })
         );
         if (SharedKeychainModule) {
-          void SharedKeychainModule.storeEncryptionKey(encryptionPrivateKey).catch(error =>
+          await SharedKeychainModule.storeEncryptionKey(encryptionPrivateKey).catch(error =>
             console.warn('[mobile-web-shell] Failed to persist repaired keychain material', {
               deviceId,
               error,

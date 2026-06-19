@@ -147,6 +147,7 @@ const METRO_STATUS_ENDPOINT =
 const SHOULD_SKIP_SERVER = process.env.EXPO_SKIP_AUTO_DEV_SERVER === '1';
 const HOST_TYPE = process.env.EXPO_DEV_SERVER_HOST ?? 'tunnel';
 const EXPLICIT_DEVICE = process.env.EXPO_IOS_DEVICE ?? process.env.EXPO_DEVICE ?? null;
+const HOST_IOS_BRIDGE_URL = process.env.AGLIT_HOST_IOS_DEVICE_BRIDGE_URL;
 
 function parseDeviceSpecifier(value) {
   if (!value) {
@@ -351,6 +352,18 @@ process.on('unhandledRejection', reason => {
 
 (async () => {
   try {
+    if (HOST_IOS_BRIDGE_URL) {
+      console.log('[mobile-app] Host iOS bridge configured:', HOST_IOS_BRIDGE_URL);
+      console.log(
+        '[mobile-app] This VM cannot install to a USB iPhone directly unless the device is visible inside the guest.'
+      );
+      console.log(
+        '[mobile-app] Use `pnpm run ios:device:host` to inspect the host-connected iPhone, then build/install from the host bridge once Xcode/WDA support is configured.'
+      );
+      await ensureMetro();
+      return;
+    }
+
     const destination = await resolveTargetDevice();
     if (!destination) {
       throw new Error(

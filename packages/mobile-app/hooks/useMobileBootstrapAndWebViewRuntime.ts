@@ -589,7 +589,7 @@ true;
                 ).catch(() => {});
               }
               if (sharedKeychainModule) {
-                void sharedKeychainModule
+                await sharedKeychainModule
                   .storeEncryptionKey(normalizedEncryptionKeys.privateKeyBase64)
                   .catch((err: unknown) =>
                     console.warn('[auth] Failed to sync encryption key to shared keychain:', err)

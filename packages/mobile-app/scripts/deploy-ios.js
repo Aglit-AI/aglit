@@ -33,6 +33,7 @@ function loadEnvFile(envPath, options = {}) {
 
 // Load env from repo root (shared first, then development, then local override)
 const repoRoot = path.join(__dirname, '..', '..', '..');
+const LOW_RESOURCE_RUN_PATH = path.join(repoRoot, 'scripts', 'dev', 'low-resource-run.js');
 loadEnvFile(path.join(repoRoot, '.env.shared'));
 const rawArgs = process.argv.slice(2);
 const envPreset =
@@ -239,6 +240,64 @@ function run(command, options = {}) {
 
 function quoteShellArg(value) {
   return "'" + String(value).replace(/'/g, "'\\''") + "'";
+}
+
+function resolveBoundedPositiveInt(value, fallback, min, max) {
+  const parsed = Number.parseInt(String(value || '').trim(), 10);
+  if (!Number.isFinite(parsed)) {
+    return fallback;
+  }
+  return Math.max(min, Math.min(max, parsed));
+}
+
+function resolveXcodeJobCount() {
+  const fallback = Math.max(1, Math.min(2, Math.floor(os.cpus().length / 4) || 1));
+  return resolveBoundedPositiveInt(
+    process.env.AGLIT_XCODE_JOBS || process.env.XCODE_JOBS,
+    fallback,
+    1,
+    4
+  );
+}
+
+function xcodebuildCommand(args) {
+  return `xcodebuild -jobs ${resolveXcodeJobCount()} ${args}`;
+}
+
+function withLowResourceXcode(command) {
+  if (process.env.AGLIT_DISABLE_LOW_RESOURCE_RUN === '1') {
+    return command;
+  }
+
+  if (!fs.existsSync(LOW_RESOURCE_RUN_PATH)) {
+    return command;
+  }
+
+  const jobCount = String(resolveXcodeJobCount());
+  const env = {
+    AGLIT_LOW_RESOURCE_THROTTLE: process.env.AGLIT_LOW_RESOURCE_THROTTLE || '1',
+    AGLIT_LOW_RESOURCE_ALWAYS_YIELD: process.env.AGLIT_LOW_RESOURCE_ALWAYS_YIELD || '1',
+    AGLIT_LOW_RESOURCE_NICE: process.env.AGLIT_LOW_RESOURCE_NICE || '20',
+    AGLIT_LOW_RESOURCE_LOAD_RATIO: process.env.AGLIT_LOW_RESOURCE_LOAD_RATIO || '0.45',
+    AGLIT_LOW_RESOURCE_EXTREME_LOAD_RATIO:
+      process.env.AGLIT_LOW_RESOURCE_EXTREME_LOAD_RATIO || '0.85',
+    AGLIT_LOW_RESOURCE_HIGH_RUN_MS: process.env.AGLIT_LOW_RESOURCE_HIGH_RUN_MS || '350',
+    AGLIT_LOW_RESOURCE_HIGH_PAUSE_MS: process.env.AGLIT_LOW_RESOURCE_HIGH_PAUSE_MS || '1200',
+    AGLIT_LOW_RESOURCE_EXTREME_RUN_MS: process.env.AGLIT_LOW_RESOURCE_EXTREME_RUN_MS || '200',
+    AGLIT_LOW_RESOURCE_EXTREME_PAUSE_MS: process.env.AGLIT_LOW_RESOURCE_EXTREME_PAUSE_MS || '2200',
+    IDEBuildOperationMaxNumberOfConcurrentCompileTasks:
+      process.env.IDEBuildOperationMaxNumberOfConcurrentCompileTasks || jobCount,
+    SWIFT_MAXIMUM_COMPILE_JOBS: process.env.SWIFT_MAXIMUM_COMPILE_JOBS || jobCount,
+    COMPILER_INDEX_STORE_ENABLE: process.env.COMPILER_INDEX_STORE_ENABLE || 'NO',
+    CLANG_INDEX_STORE_ENABLE: process.env.CLANG_INDEX_STORE_ENABLE || 'NO',
+  };
+
+  const envPrefix = Object.entries(env)
+    .map(([key, value]) => `${key}=${quoteShellArg(value)}`)
+    .join(' ');
+  return `${envPrefix} ${quoteShellArg(process.execPath)} ${quoteShellArg(
+    LOW_RESOURCE_RUN_PATH
+  )} -- bash -lc ${quoteShellArg(command)}`;
 }
 
 function resolveDefaultKeychainPath() {
@@ -776,7 +835,11 @@ function cleanBuild() {
   log('Cleaning previous builds...');
   // Use the installed iPhoneOS SDK; some Xcode installs reject generic iOS destinations.
   run(
-    `xcodebuild clean -workspace ${WORKSPACE} -scheme ${SCHEME} -configuration Release -sdk iphoneos`,
+    withLowResourceXcode(
+      xcodebuildCommand(
+        `clean -workspace ${WORKSPACE} -scheme ${SCHEME} -configuration Release -sdk iphoneos`
+      )
+    ),
     {
       cwd: IOS_PROJECT_PATH,
     }
@@ -786,13 +849,15 @@ function cleanBuild() {
 function buildArchiveCommand(archivePath, signingConfig, mode) {
   const xcodeAuthArgs = buildXcodeAuthenticationArgs();
   const quotedArchivePath = quoteShellArg(archivePath);
-  const commonArgs = `xcodebuild archive \
+  const commonArgs = xcodebuildCommand(`archive \
       -workspace ${WORKSPACE} \
       -scheme ${SCHEME} \
       -configuration Release \
       -archivePath ${quotedArchivePath} \
       -sdk iphoneos \
-      DEVELOPMENT_TEAM=${signingConfig.teamId}`;
+      COMPILER_INDEX_STORE_ENABLE=NO \
+      CLANG_INDEX_STORE_ENABLE=NO \
+      DEVELOPMENT_TEAM=${signingConfig.teamId}`);
 
   if (mode === 'unsigned') {
     return `${commonArgs} \
@@ -818,10 +883,13 @@ function buildArchive(exportPath, signingConfig) {
 
   // Try the normal signed archive first. If Xcode hits a keychain CodeSign failure,
   // retry with an unsigned archive and let exportArchive perform App Store signing.
-  const signedResult = runWithLog(buildArchiveCommand(archivePath, signingConfig, 'signed'), {
-    cwd: IOS_PROJECT_PATH,
-    logPath: path.join(logsDir, 'archive-signed.log'),
-  });
+  const signedResult = runWithLog(
+    withLowResourceXcode(buildArchiveCommand(archivePath, signingConfig, 'signed')),
+    {
+      cwd: IOS_PROJECT_PATH,
+      logPath: path.join(logsDir, 'archive-signed.log'),
+    }
+  );
 
   if (signedResult.ok) {
     success('Archive created successfully');
@@ -839,10 +907,13 @@ function buildArchive(exportPath, signingConfig) {
   );
   fs.rmSync(archivePath, { recursive: true, force: true });
 
-  const unsignedResult = runWithLog(buildArchiveCommand(archivePath, signingConfig, 'unsigned'), {
-    cwd: IOS_PROJECT_PATH,
-    logPath: path.join(logsDir, 'archive-unsigned.log'),
-  });
+  const unsignedResult = runWithLog(
+    withLowResourceXcode(buildArchiveCommand(archivePath, signingConfig, 'unsigned')),
+    {
+      cwd: IOS_PROJECT_PATH,
+      logPath: path.join(logsDir, 'archive-unsigned.log'),
+    }
+  );
 
   if (!unsignedResult.ok) {
     reportXcodeFailure(unsignedResult, 'Unsigned archive fallback');
@@ -896,13 +967,17 @@ ${manualProfileEntries}
   const xcodeCodeSignArgs = resolveXcodeCodeSignArgs();
 
   run(
-    `xcodebuild -exportArchive \
+    withLowResourceXcode(
+      xcodebuildCommand(
+        `-exportArchive \
       -archivePath "${archivePath}" \
       -exportPath "${exportPath}" \
       -exportOptionsPlist "${exportOptionsPlistPath}" \
       ${xcodeCodeSignArgs} \
       -allowProvisioningUpdates \
-      ${xcodeAuthArgs}`,
+      ${xcodeAuthArgs}`
+      )
+    ),
     { cwd: IOS_PROJECT_PATH }
   );
 
