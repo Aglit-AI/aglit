@@ -26,6 +26,7 @@ import {
   REMOTE_API_PREFIX,
   ensureRemoteAgentContext,
   getApiUrl,
+  getPublicChatAuthSessionId,
   getPublicChatSessionOwnerToken,
   getRemoteSessionClientId,
   getRemoteSessionToken,
@@ -694,15 +695,29 @@ const getRuntimeMediaRequestPath = (url: string): string | null => {
   }
 };
 
-const getRuntimeMediaRequestHeaders = (headers: Record<string, string>): Record<string, string> => {
+const isDeviceLatestFrameRequest = (targetUrl: string): boolean =>
+  targetUrl.includes('/session-assets/sessions/device-latest-frame/desktop/latest.png');
+
+const getRuntimeMediaRequestHeaders = (
+  headers: Record<string, string>,
+  targetUrl: string
+): Record<string, string> => {
   const requestHeaders: Record<string, string> = {};
+  const isLatestFrame = isDeviceLatestFrameRequest(targetUrl);
   const encryptedHeader = headers['X-Aglit-Encrypted'] ?? headers['x-aglit-encrypted'];
-  if (encryptedHeader) {
+  if (encryptedHeader && !isLatestFrame) {
     requestHeaders['X-Aglit-Encrypted'] = encryptedHeader;
   }
   const ownerHeader = headers['x-aglit-session-owner'] ?? headers['X-Aglit-Session-Owner'];
   if (ownerHeader) {
     requestHeaders['x-aglit-session-owner'] = ownerHeader;
+  }
+  if (isLatestFrame) {
+    const publicAuthSessionId = getPublicChatAuthSessionId();
+    if (publicAuthSessionId) {
+      requestHeaders['x-aglit-public-chat-session'] = publicAuthSessionId;
+      requestHeaders['X-Aglit-Auth-Mode'] = 'session';
+    }
   }
   return requestHeaders;
 };
@@ -714,7 +729,8 @@ const fetchRemoteMediaResponse = async (
   const runtimePath = getRuntimeMediaRequestPath(targetUrl);
   if (runtimePath) {
     return runtimeAPI.fetchRaw('GET', runtimePath, undefined, {
-      headers: getRuntimeMediaRequestHeaders(headers),
+      headers: getRuntimeMediaRequestHeaders(headers, targetUrl),
+      ...(isDeviceLatestFrameRequest(targetUrl) ? { remoteSessionTokenOverride: '' } : {}),
       remoteTunnelRetryLimit: 1,
     });
   }
@@ -759,6 +775,12 @@ function getAssetCacheKey(url: string | undefined, explicitAssetId?: string): st
     if (sessionIndex >= 0) {
       pathname = pathname.slice(sessionIndex);
     }
+    if (pathname === '/session-assets/sessions/device-latest-frame/desktop/latest.png') {
+      const deviceId = parsed.searchParams.get('deviceId')?.trim();
+      if (deviceId) {
+        return `${pathname}?deviceId=${deviceId}`;
+      }
+    }
     return pathname || parsed.href;
   } catch {
     const fallback = url.split('?')[0];
@@ -796,6 +818,22 @@ function hasUrlSignature(url: string): boolean {
     );
   } catch {
     return false;
+  }
+}
+
+function isSignedSessionAssetUrl(url: string | undefined): boolean {
+  if (!url || !hasUrlSignature(url)) {
+    return false;
+  }
+  try {
+    const base =
+      typeof window !== 'undefined' && window.location?.origin
+        ? window.location.origin
+        : URL_FALLBACK_BASE;
+    const parsed = new URL(url, base);
+    return parsed.pathname.includes('/session-assets/');
+  } catch {
+    return url.includes('/session-assets/');
   }
 }
 
@@ -1720,7 +1758,7 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
 
     const cacheKey = getAssetCacheKey(resolvedSrc, assetId);
     const isSameAsset = cacheKey && cacheKey === currentAssetKeyRef.current;
-    if (dataSrc && isSameAsset) {
+    if (dataSrc && isSameAsset && !isSignedSessionAssetUrl(dataSrc)) {
       currentUrlRef.current = resolvedSrc;
       currentAssetKeyRef.current = cacheKey;
       return;
@@ -1783,24 +1821,6 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
           return;
         }
         console.warn('[SecureImage] Failed to fetch with signed headers:', error);
-        try {
-          const signedUrl = await runtimeAPI.signSecurityUrl(resolvedSrc);
-          if (
-            mountedRef.current &&
-            currentUrlRef.current === resolvedSrc &&
-            hasUrlSignature(signedUrl)
-          ) {
-            setDataSrc(signedUrl);
-            lastGoodSrcRef.current = signedUrl;
-            onSignedUrlReady?.(signedUrl);
-            return;
-          }
-        } catch (signError) {
-          console.warn(
-            '[SecureImage] Failed to sign image URL after secure fetch failure:',
-            signError
-          );
-        }
         if (mountedRef.current && currentUrlRef.current === resolvedSrc) {
           setDataSrc(urlNeedsSecureFetch(resolvedSrc) ? lastGoodSrcRef.current : resolvedSrc);
         }

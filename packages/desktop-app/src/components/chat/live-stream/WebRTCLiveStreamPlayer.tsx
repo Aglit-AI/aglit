@@ -142,7 +142,7 @@ const applyWebRtcVideoAudioState = (
   video.volume = speakerAudioEnabled ? 1 : 0;
 };
 
-const WEBRTC_HOST_STATUS_POLL_INTERVAL_MS = 2_500;
+const WEBRTC_HOST_STATUS_POLL_INTERVAL_MS = 15_000;
 
 type WebRtcHostActiveSession = {
   sessionId?: string;
@@ -372,6 +372,11 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     let timerId: number | null = null;
 
     const pollHostStatus = async () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        setDesktopStreamPeerCount(0);
+        timerId = window.setTimeout(pollHostStatus, WEBRTC_HOST_STATUS_POLL_INTERVAL_MS);
+        return;
+      }
       try {
         const body = await getRuntimeAPI().requestEndpoint(
           RuntimeApiEndpoint.GET_REMOTE_DESKTOP_WEB_RTC_HOST_STATUS,
@@ -532,12 +537,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         });
       });
     }
-  }, [
-    onLoadedMetadata,
-    stream.sessionId,
-    webRtcVideoElement,
-    webRtcVideoRef,
-  ]);
+  }, [onLoadedMetadata, stream.sessionId, webRtcVideoElement, webRtcVideoRef]);
 
   useEffect(() => {
     if (!webRtcRemoteStream) {
@@ -593,7 +593,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     scheduleVideoFrameMeasurement();
     const rafId = window.requestAnimationFrame(measure);
     const delayedTimer = window.setTimeout(measure, 120);
-    const intervalId = window.setInterval(measure, 250);
+    const fallbackIntervalId =
+      typeof requestVideoFrameCallback === 'function' ? null : window.setInterval(measure, 1_000);
 
     const handleTrackUpdate = () => {
       measure();
@@ -625,7 +626,9 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       disposed = true;
       window.cancelAnimationFrame(rafId);
       window.clearTimeout(delayedTimer);
-      window.clearInterval(intervalId);
+      if (fallbackIntervalId !== null) {
+        window.clearInterval(fallbackIntervalId);
+      }
       if (videoFrameCallbackId !== null && typeof cancelVideoFrameCallback === 'function') {
         cancelVideoFrameCallback.call(video, videoFrameCallbackId);
       }
@@ -743,13 +746,11 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const prefersConnectedVideoSurface = hasConnectedRemoteVideoTrack;
   const shouldRevealVideoSurface = hasRenderableVideo;
 
-  const {
-    waitingForDecodedVideo,
-    showStatusOverlay: shouldShowStatusOverlay,
-  } = resolveWebRtcLiveStreamRenderState({
-    hasConnectedRemoteVideoTrack,
-    hasRenderableVideo,
-  });
+  const { waitingForDecodedVideo, showStatusOverlay: shouldShowStatusOverlay } =
+    resolveWebRtcLiveStreamRenderState({
+      hasConnectedRemoteVideoTrack,
+      hasRenderableVideo,
+    });
 
   const renderSurfaceAspectRatio =
     !useStableDesktopMediaSurface &&

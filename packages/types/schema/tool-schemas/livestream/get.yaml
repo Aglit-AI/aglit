@@ -1,0 +1,45 @@
+$defs:
+  P1LivestreamGetInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    anyOf:
+      - required:
+          - stream_id
+      - required:
+          - alias
+    properties:
+      action:
+        type: string
+        const: get
+        description: Get one live stream by stream ID or alias.
+      stream_id:
+        type: string
+        minLength: 1
+        description: Stream identifier to inspect.
+      alias:
+        type: string
+        minLength: 1
+        description: Stable stream alias to inspect.
+  P1LivestreamGetOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: get
+      success:
+        type: boolean
+      stream:
+        type: object
+      x_aglit_ai_hint:
+        type: string
+      warnings:
+        type: array
+        items:
+          type: string
+    required:
+      - action
+      - success
+      - stream
+    additionalProperties: true

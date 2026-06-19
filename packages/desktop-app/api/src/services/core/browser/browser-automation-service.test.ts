@@ -111,6 +111,8 @@ describe('BrowserAutomationService live stream presentation', () => {
         appName: 'ChatGPT',
         appIcon: 'https://www.google.com/s2/favicons?sz=64&domain_url=https%3A%2F%2Fchatgpt.com',
         tabName: 'ChatGPT',
+        url: 'https://chatgpt.com/c/example',
+        tabUrl: 'https://chatgpt.com/c/example',
         windowName: 'ChatGPT',
       })
     );
@@ -120,6 +122,8 @@ describe('BrowserAutomationService live stream presentation', () => {
           appName: 'ChatGPT',
           appIcon: 'https://www.google.com/s2/favicons?sz=64&domain_url=https%3A%2F%2Fchatgpt.com',
           tabName: 'ChatGPT',
+          url: 'https://chatgpt.com/c/example',
+          tabUrl: 'https://chatgpt.com/c/example',
           windowName: 'ChatGPT',
         }),
       })
@@ -175,6 +179,8 @@ describe('BrowserAutomationService live stream presentation', () => {
         appName: 'OpenAI',
         appIcon: 'https://www.google.com/s2/favicons?sz=64&domain_url=https%3A%2F%2Fopenai.com',
         tabName: 'OpenAI',
+        url: 'https://openai.com/index/hello',
+        tabUrl: 'https://openai.com/index/hello',
         windowName: 'OpenAI',
       })
     );
@@ -184,6 +190,8 @@ describe('BrowserAutomationService live stream presentation', () => {
           appName: 'OpenAI',
           appIcon: 'https://www.google.com/s2/favicons?sz=64&domain_url=https%3A%2F%2Fopenai.com',
           tabName: 'OpenAI',
+          url: 'https://openai.com/index/hello',
+          tabUrl: 'https://openai.com/index/hello',
           windowName: 'OpenAI',
         }),
       })

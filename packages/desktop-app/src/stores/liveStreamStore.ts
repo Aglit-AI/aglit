@@ -282,10 +282,7 @@ const summarizeLiveStreamForDebug = (event: LiveStream | undefined | null) => {
   };
 };
 
-const debugLiveStreamStore = (
-  source: string,
-  payload: Record<string, unknown>
-): void => {
+const debugLiveStreamStore = (source: string, payload: Record<string, unknown>): void => {
   if (!isLiveStreamDebugLoggingEnabled()) {
     return;
   }
@@ -328,9 +325,12 @@ function mergeEvents(existing: LiveStream | undefined, incoming: LiveStream): Li
   const resolvedAppId = preferIdentityValue(incoming.appId, existing.appId, 'app', ['app']);
   const incomingIsDesktop = resolvedAppId === WELL_KNOWN_APP_IDS.DESKTOP;
   const incomingDesktopAppName = incomingIsDesktop ? sanitizeIdentityValue(incoming.appName) : null;
-  const incomingDesktopWindowName = incomingIsDesktop ? sanitizeIdentityValue(incoming.windowName) : null;
+  const incomingDesktopWindowName = incomingIsDesktop
+    ? sanitizeIdentityValue(incoming.windowName)
+    : null;
   const resolvedAppName =
-    incomingDesktopAppName ?? preferIdentityValue(incoming.appName, existing.appName, 'App', ['app']);
+    incomingDesktopAppName ??
+    preferIdentityValue(incoming.appName, existing.appName, 'App', ['app']);
   const resolvedWindowId = preferIdentityValue(
     incoming.windowId,
     existing.windowId,
@@ -380,10 +380,9 @@ function mergeEvents(existing: LiveStream | undefined, incoming: LiveStream): Li
         ? lastMergedFrame.timestamp
         : (existing.timestamp ?? now)))
     : (existing.timestamp ?? incoming.timestamp ?? now);
-  const resolvedUpdatedAt =
-    incoming.updatedAt ??
-    incoming.timestamp ??
-    (shouldRefreshTiming ? now : (existing.updatedAt ?? now));
+  const resolvedUpdatedAt = shouldRefreshTiming
+    ? (incoming.updatedAt ?? incoming.timestamp ?? now)
+    : (existing.updatedAt ?? incoming.updatedAt ?? incoming.timestamp ?? now);
 
   return {
     // Identity from incoming (fallback to existing snapshot)

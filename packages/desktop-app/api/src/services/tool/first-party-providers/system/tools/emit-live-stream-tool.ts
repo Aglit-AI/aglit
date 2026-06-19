@@ -14,6 +14,9 @@ type EmitLiveStreamInput = {
   windowId: string;
   appName?: string;
   windowName?: string;
+  display_name?: string;
+  displayName?: string;
+  alias?: string;
   streamId?: string;
   streamType?: string;
   status?: 'running' | 'ended' | 'error';
@@ -116,11 +119,11 @@ export class EmitLiveStreamTool extends BaseTool {
   }
 
   get id(): string {
-    return 'p1_system_emit_live_stream';
+    return 'internal_livestream_emit_frame';
   }
 
   get name(): string {
-    return 'p1_system_emit_live_stream';
+    return 'internal_livestream_emit_frame';
   }
 
   get description(): string {
@@ -187,6 +190,12 @@ export class EmitLiveStreamTool extends BaseTool {
 
     const appName = args.appName?.trim() || getDefaultAppName(appId);
     const windowName = args.windowName?.trim() || appName || appId;
+    const displayName =
+      (typeof args.displayName === 'string' && args.displayName.trim()) ||
+      (typeof args.display_name === 'string' && args.display_name.trim()) ||
+      undefined;
+    const alias =
+      typeof args.alias === 'string' && args.alias.trim() ? args.alias.trim() : undefined;
 
     const frame: VisualFrame = {
       type: 'visual',
@@ -196,6 +205,8 @@ export class EmitLiveStreamTool extends BaseTool {
 
     const snapshot: LiveStream = {
       streamId,
+      ...(displayName ? { displayName } : {}),
+      ...(alias ? { alias } : {}),
       sessionId,
       agentId,
       appId,

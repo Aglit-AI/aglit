@@ -1,0 +1,40 @@
+$defs:
+  P1LivestreamViewInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: view
+        description: List visible and persisted live streams for the current session.
+  P1LivestreamViewOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: view
+      success:
+        type: boolean
+      streams:
+        type: array
+        items:
+          type: object
+      visibleStreams:
+        type: array
+        items:
+          type: object
+      visibleStreamCount:
+        type: number
+      x_aglit_ai_hint:
+        type: string
+      warnings:
+        type: array
+        items:
+          type: string
+    required:
+      - action
+      - success
+      - streams
+    additionalProperties: true

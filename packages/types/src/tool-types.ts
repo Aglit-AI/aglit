@@ -103,6 +103,14 @@ export interface ToolResultMeta {
   audience?: ('user' | 'assistant')[];
   /** Background execution metadata */
   backgroundExecution?: unknown;
+  /** Agent-facing operational hint attached by Aglit runtime/tooling */
+  x_aglit_ai_hint?: string;
+  /** Agent-facing warning attached by Aglit runtime/tooling */
+  x_aglit_ai_warning?: string | Record<string, unknown>;
+  /** Structured agent-facing warnings attached by Aglit runtime/tooling */
+  x_aglit_ai_warnings?: string[];
+  /** Resource-health hint text attached by Aglit runtime/tooling */
+  x_aglit_resource_hint?: string;
   /** Flag indicating tool execution error from agent */
   agentToolError?: boolean;
 
@@ -244,7 +252,11 @@ export const TODO_TOOL_IDS = ['p1_todo'] as const;
 export type TodoToolId = (typeof TODO_TOOL_IDS)[number];
 
 /** All always-enabled core tools that cannot be disabled by agent configuration */
-export const ALWAYS_ENABLED_TOOL_IDS = [FINALIZE_TOOL_ID, ...TODO_TOOL_IDS] as const;
+export const ALWAYS_ENABLED_TOOL_IDS = [
+  FINALIZE_TOOL_ID,
+  'p1_livestream',
+  ...TODO_TOOL_IDS,
+] as const;
 
 export type AlwaysEnabledToolId = (typeof ALWAYS_ENABLED_TOOL_IDS)[number];
 

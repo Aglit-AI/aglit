@@ -33,7 +33,7 @@ describe('System metadata tools E2E', () => {
         name: 'System Metadata Test Agent',
         shortDescription: 'Test agent for system metadata tools',
         provider: 'claude',
-        toolIds: ['p1_tool', 'p1_desktop', 'p1_chat'],
+        toolIds: ['p1_tool', 'p1_desktop', 'p1_chat', 'p1_livestream'],
         systemPrompt: 'You are a test agent.',
       });
       agentId = agent.id;
@@ -83,6 +83,70 @@ describe('System metadata tools E2E', () => {
       expect(streamsResult.success).toBe(true);
       const windows = streamsResult.rawResult?._meta?.result?.windows;
       expect(Array.isArray(windows)).toBe(true);
+    },
+    TEST_TIMEOUT_MS
+  );
+
+  it(
+    'emits, lists, labels, and gets live streams',
+    async () => {
+      if (!serverAvailable || !agentId) return;
+
+      const suffix = Date.now().toString(36);
+      const sessionId = `system-livestream-${suffix}`;
+      const streamId = `test-stream-${suffix}`;
+      const alias = `test-live-stream-${suffix}`;
+      const renamedDisplayName = 'Renamed E2E live stream';
+
+      const emitResult = await harness.executeTool(
+        'p1_livestream',
+        {
+          action: 'emit_frame',
+          appId: 'e2e-app',
+          appName: 'E2E App',
+          windowId: 'e2e-window',
+          windowName: 'E2E Window',
+          streamId,
+          streamType: 'app',
+          display_name: 'E2E live stream',
+          alias,
+          frameFormat: 'png',
+          frameBase64:
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=',
+        },
+        agentId,
+        { sessionId }
+      );
+      expect(emitResult.success).toBe(true);
+      expect(emitResult.rawResult?._meta?.result?.streamId).toBe(streamId);
+
+      const viewResult = await harness.executeTool('p1_livestream', { action: 'view' }, agentId, {
+        sessionId,
+      });
+      expect(viewResult.success).toBe(true);
+      const streams = viewResult.rawResult?._meta?.result?.streams ?? [];
+      expect(streams.some((stream: any) => stream?.streamId === streamId)).toBe(true);
+
+      const updateResult = await harness.executeTool(
+        'p1_livestream',
+        { action: 'update', stream_id: streamId, display_name: renamedDisplayName, alias },
+        agentId,
+        { sessionId }
+      );
+      expect(updateResult.success).toBe(true);
+      expect(updateResult.rawResult?._meta?.result?.stream_id).toBe(streamId);
+
+      const getResult = await harness.executeTool(
+        'p1_livestream',
+        { action: 'get', alias },
+        agentId,
+        { sessionId }
+      );
+      expect(getResult.success).toBe(true);
+      const stream = getResult.rawResult?._meta?.result?.stream;
+      expect(stream?.streamId).toBe(streamId);
+      expect(stream?.displayName).toBe(renamedDisplayName);
+      expect(stream?.alias).toBe(alias);
     },
     TEST_TIMEOUT_MS
   );

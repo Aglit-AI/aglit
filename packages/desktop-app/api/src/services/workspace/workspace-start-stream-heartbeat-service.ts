@@ -96,7 +96,9 @@ const START_COOLDOWN_MS = 120000;
 const HEALTH_TIMEOUT_MS = 5000;
 const HEALTH_COMMAND_TIMEOUT_MS = 10000;
 
-const isPublicApiDevTarget = (target: Pick<HeartbeatTarget, 'processId' | 'ptyId' | 'command'>): boolean => {
+const isPublicApiDevTarget = (
+  target: Pick<HeartbeatTarget, 'processId' | 'ptyId' | 'command'>
+): boolean => {
   const fields = [target.processId, target.ptyId, target.command].filter(
     (value): value is string => typeof value === 'string'
   );
@@ -246,6 +248,7 @@ export class WorkspaceStartStreamHeartbeatService {
   private async loadTargets(): Promise<HeartbeatTarget[]> {
     const references = await listPackageReferences(this.storageManager);
     const targets: HeartbeatTarget[] = [];
+    const targetsByProcessKey = new Map<string, HeartbeatTarget>();
     for (const reference of references) {
       const runtimeConfig = toRecord(reference.runtimeConfig);
       const startStreams = Array.isArray(runtimeConfig?.startStreams)
@@ -337,9 +340,28 @@ export class WorkspaceStartStreamHeartbeatService {
         if (!shouldAutoStartTarget(target)) {
           continue;
         }
-        targets.push(target);
+        const processKey = [
+          target.workspaceId,
+          target.processId ?? target.ptyId ?? target.streamId,
+          target.command,
+          target.cwd ?? '',
+        ].join(':');
+        const existingTarget = targetsByProcessKey.get(processKey);
+        if (!existingTarget) {
+          targetsByProcessKey.set(processKey, target);
+          continue;
+        }
+        targetsByProcessKey.set(processKey, {
+          ...existingTarget,
+          healthCheckUrl: existingTarget.healthCheckUrl ?? target.healthCheckUrl,
+          healthCheckCommand: existingTarget.healthCheckCommand ?? target.healthCheckCommand,
+          url: existingTarget.url ?? target.url,
+          appId: existingTarget.appId ?? target.appId,
+          intervalMs: Math.min(existingTarget.intervalMs, target.intervalMs),
+        });
       }
     }
+    targets.push(...targetsByProcessKey.values());
     return targets;
   }
 

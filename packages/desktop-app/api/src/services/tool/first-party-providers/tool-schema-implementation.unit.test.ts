@@ -38,6 +38,7 @@ const EXPECTED_TOOL_IDS = [
   'p1_code', // launch Claude/Codex/Gemini coding CLIs
   'p1_custom', // custom tools runner
   'p1_device', // device control (smart home/tv/printers)
+  'p1_livestream', // live stream listing, labeling, creation, and expansion
   'p1_mcp', // MCP server management
   'p1_memory', // memory operations
   'p1_office', // slides/spreadsheets/plot
@@ -154,8 +155,6 @@ describe('First-party tool schema coverage', () => {
       'p1_system',
       'p1_system_speak',
       'p1_system_wait',
-      'p1_system_view_live_streams',
-      'p1_system_emit_live_stream',
       'p1_system_chat_history',
       'p1_system_create_api_key',
       'p1_system_preview_agent',

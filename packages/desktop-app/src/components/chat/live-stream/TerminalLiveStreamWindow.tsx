@@ -56,6 +56,7 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
     windowId,
     appName,
     windowName,
+    displayName,
     frames,
     annotations,
     status,
@@ -134,7 +135,10 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
   });
 
   // Derive display title
-  const title = useMemo(() => deriveStreamTitle(appName, windowName), [appName, windowName]);
+  const title = useMemo(
+    () => displayName?.trim() || deriveStreamTitle(appName, windowName),
+    [appName, displayName, windowName]
+  );
 
   useEffect(() => {
     if (!isPreview && mode === 'interact' && !hasInteractionContext) {
@@ -635,9 +639,7 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
       )}
 
       {/* Footer with annotation - hidden in borderless mode */}
-      {!borderless && (
-        <LiveStreamWindowFooter text={footerText} variant={variant} />
-      )}
+      {!borderless && <LiveStreamWindowFooter text={footerText} variant={variant} />}
     </div>
   );
 });

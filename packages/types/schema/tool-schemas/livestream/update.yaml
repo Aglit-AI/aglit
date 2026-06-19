@@ -1,14 +1,19 @@
 $defs:
-  P1SystemUpdateLiveStreamInput:
+  P1LivestreamUpdateInput:
     type: object
     additionalProperties: false
     required:
       - action
       - stream_id
+    anyOf:
+      - required:
+          - display_name
+      - required:
+          - alias
     properties:
       action:
         type: string
-        const: update_live_stream
+        const: update
         description: Update presentation metadata for an active live stream.
       stream_id:
         type: string
@@ -25,12 +30,12 @@ $defs:
         maxLength: 80
         pattern: '^[A-Za-z0-9][A-Za-z0-9_.:-]*$'
         description: Stable stream alias for tracking and reuse.
-  P1SystemUpdateLiveStreamOutput:
+  P1LivestreamUpdateOutput:
     type: object
     properties:
       action:
         type: string
-        const: update_live_stream
+        const: update
       success:
         type: boolean
       stream_id:
@@ -39,6 +44,12 @@ $defs:
         type: string
       alias:
         type: string
+      x_aglit_ai_hint:
+        type: string
+      warnings:
+        type: array
+        items:
+          type: string
     required:
       - action
       - success

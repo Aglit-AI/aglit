@@ -37,6 +37,7 @@ interface CollapsedStreamPreviewProps {
   emphasized?: boolean;
   selected?: boolean;
   workspaceId?: string | null;
+  renderLivePreview?: (stream: SessionStreamMap[string]) => ReactNode;
 }
 
 const INNER_WIDTH = 260;
@@ -55,6 +56,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   displayName,
   emphasized = false,
   selected = false,
+  renderLivePreview,
 }: CollapsedStreamPreviewProps) {
   const liveEntry = useLiveStreamStore(
     useCallback(state => state.streams[sessionId]?.[streamId] ?? null, [sessionId, streamId])
@@ -200,8 +202,9 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
 
   const displayEntry = liveEntry ?? previewEntry;
   const previewDisplayName =
-    (typeof displayName === 'string' && displayName.trim().length > 0 ? displayName.trim() : null) ??
-    getCollapsedPreviewDisplayName(displayEntry);
+    (typeof displayName === 'string' && displayName.trim().length > 0
+      ? displayName.trim()
+      : null) ?? getCollapsedPreviewDisplayName(displayEntry);
   if (isSessionFileActivityStreamId(streamId) && sessionFileActivityItems.length > 0) {
     const aggregateScale = emphasized ? EMPHASIZED_SCALE : DEFAULT_SCALE;
     const aggregateFrameStyle = {
@@ -253,6 +256,15 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
 
   const shouldRenderFallbackPreview = Boolean(
     displayEntry && !displayFrameSrc && !shouldRenderTerminalPreview
+  );
+  const shouldRenderDesktopWebRtcPreview = Boolean(
+    displayEntry &&
+    isDesktopPreviewStream &&
+    !displayFrameSrc &&
+    !shouldRenderTerminalPreview &&
+    displayEntry.status === 'running' &&
+    displayEntry.sessionId &&
+    displayEntry.streamId
   );
   if (!displayFrameSrc && !shouldRenderTerminalPreview && !shouldRenderFallbackPreview) {
     return null;
@@ -314,6 +326,10 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
             draggable={false}
             className="h-full w-full object-contain"
           />
+        ) : shouldRenderDesktopWebRtcPreview && displayEntry && renderLivePreview ? (
+          <div className="pointer-events-none h-full w-full overflow-hidden bg-black">
+            {renderLivePreview(displayEntry)}
+          </div>
         ) : shouldRenderFallbackPreview ? (
           <div
             className="flex h-full w-full items-center justify-center bg-slate-900 text-slate-300"

@@ -1,10 +1,9 @@
 import { useTypedTranslation } from '@/i18n';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 
 import {
   AppWindow,
-  ChevronDown,
   Clipboard,
   History,
   Keyboard,
@@ -200,11 +199,13 @@ export function WebRtcLiveStreamHeaderControls({
   const interactiveActionButtonClass = (isActive = false) =>
     `${actionButtonClass(isActive)} disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:scale-100 disabled:hover:bg-black/60`;
   const lastPointerActivationRef = useRef(0);
-  const [actionPage, setActionPage] = useState(0);
   const rootDockClass =
     panelPlacement === 'dock-left'
       ? 'relative flex w-full min-w-0 justify-center'
       : 'relative min-w-0 pr-1';
+  const stopControlEvent = (event: React.SyntheticEvent<HTMLElement>) => {
+    event.stopPropagation();
+  };
 
   const buildActionButtonHandlers = (action: () => void) => {
     const runAction = (event: React.SyntheticEvent<HTMLButtonElement>) => {
@@ -254,6 +255,27 @@ export function WebRtcLiveStreamHeaderControls({
     actionItems.push(<div key={key}>{node}</div>);
   };
 
+  if (onToggleFullscreen) {
+    pushAction(
+      'fullscreen',
+      <button
+        type="button"
+        {...buildActionButtonHandlers(onToggleFullscreen)}
+        className={actionButtonClass(isFullscreenLike)}
+        title={isFullscreenLike ? 'Exit full screen' : 'Enter full screen'}
+        aria-label={isFullscreenLike ? 'Exit full screen' : 'Enter full screen'}
+      >
+        {renderActionContent(
+          isFullscreenLike ? 'Collapse' : 'Expand',
+          isFullscreenLike ? (
+            <Minimize className="h-4 w-4" aria-hidden="true" />
+          ) : (
+            <Maximize className="h-4 w-4" aria-hidden="true" />
+          )
+        )}
+      </button>
+    );
+  }
   if (showDesktopActionControls && isTouchLayout) {
     pushAction(
       'pointer-mode',
@@ -287,27 +309,6 @@ export function WebRtcLiveStreamHeaderControls({
         aria-label={t('liveStream.visualWindow.typeAndKeysTitle')}
       >
         {renderActionContent('Keyboard', <Keyboard className="h-4 w-4" aria-hidden="true" />)}
-      </button>
-    );
-  }
-  if (onToggleFullscreen) {
-    pushAction(
-      'fullscreen',
-      <button
-        type="button"
-        {...buildActionButtonHandlers(onToggleFullscreen)}
-        className={actionButtonClass(isFullscreenLike)}
-        title={isFullscreenLike ? 'Exit full screen' : 'Enter full screen'}
-        aria-label={isFullscreenLike ? 'Exit full screen' : 'Enter full screen'}
-      >
-        {renderActionContent(
-          isFullscreenLike ? 'Collapse' : 'Expand',
-          isFullscreenLike ? (
-            <Minimize className="h-4 w-4" aria-hidden="true" />
-          ) : (
-            <Maximize className="h-4 w-4" aria-hidden="true" />
-          )
-        )}
       </button>
     );
   }
@@ -439,39 +440,42 @@ export function WebRtcLiveStreamHeaderControls({
     );
   }
 
-  const visibleActionCount = 4;
-  const pageCount = Math.max(1, Math.ceil(actionItems.length / visibleActionCount));
-  const safeActionPage = Math.min(actionPage, pageCount - 1);
-  const visibleActions = actionItems.slice(
-    safeActionPage * visibleActionCount,
-    safeActionPage * visibleActionCount + visibleActionCount
-  );
-
   return (
-    <div className={rootDockClass}>
+    <div
+      className={rootDockClass}
+      onPointerDownCapture={stopControlEvent}
+      onPointerMoveCapture={stopControlEvent}
+      onPointerUpCapture={stopControlEvent}
+      onMouseDownCapture={stopControlEvent}
+      onMouseMoveCapture={stopControlEvent}
+      onMouseUpCapture={stopControlEvent}
+      onTouchStartCapture={stopControlEvent}
+      onTouchMoveCapture={stopControlEvent}
+      onTouchEndCapture={stopControlEvent}
+      onWheelCapture={stopControlEvent}
+    >
       <div
         className={
-          'flex w-full max-h-[min(20rem,calc(100vh-7rem))] min-w-0 flex-col items-center gap-2 overflow-y-auto py-0.5 scrollbar-none'
+          'flex w-full max-h-[calc(100vh-2rem)] min-w-0 flex-col items-center gap-2 overflow-y-auto py-0.5 scrollbar-none'
         }
       >
-        {visibleActions}
-        {pageCount > 1 ? (
-          <button
-            type="button"
-            {...buildActionButtonHandlers(() => setActionPage(page => (page + 1) % pageCount))}
-            className={actionButtonClass()}
-            title="More actions"
-            aria-label="More actions"
-          >
-            {renderActionContent('More', <ChevronDown className="h-4 w-4" aria-hidden="true" />)}
-          </button>
-        ) : null}
+        {actionItems}
       </div>
       {showDesktopActionControls && showTypePanel ? (
         <div
           className={`stream-window-panel absolute ${panelPositionClass} z-40 rounded-2xl p-2 shadow-2xl ${
             typePanelWidthClass
           }`}
+          onPointerDownCapture={stopControlEvent}
+          onPointerMoveCapture={stopControlEvent}
+          onPointerUpCapture={stopControlEvent}
+          onMouseDownCapture={stopControlEvent}
+          onMouseMoveCapture={stopControlEvent}
+          onMouseUpCapture={stopControlEvent}
+          onTouchStartCapture={stopControlEvent}
+          onTouchMoveCapture={stopControlEvent}
+          onTouchEndCapture={stopControlEvent}
+          onWheelCapture={stopControlEvent}
         >
           <div className="mb-2 grid grid-cols-[repeat(16,minmax(0,1fr))] gap-1">
             <button

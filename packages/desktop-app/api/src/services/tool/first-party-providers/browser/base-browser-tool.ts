@@ -1882,6 +1882,14 @@ export abstract class BaseBrowserTool extends BaseTool {
       (typeof meta.title === 'string' && meta.title.trim().length > 0
         ? meta.title.trim()
         : undefined);
+    const resolvedUrl =
+      (typeof meta.url === 'string' && meta.url.trim().length > 0 ? meta.url.trim() : undefined) ||
+      (typeof meta.tabUrl === 'string' && meta.tabUrl.trim().length > 0
+        ? meta.tabUrl.trim()
+        : undefined) ||
+      (typeof meta.pageUrl === 'string' && meta.pageUrl.trim().length > 0
+        ? meta.pageUrl.trim()
+        : undefined);
 
     let resolvedFramePaths =
       preferExistingFrame !== false
@@ -1957,6 +1965,7 @@ export abstract class BaseBrowserTool extends BaseTool {
         appName: resolvedAppName,
         tabId: resolvedTabId,
         tabName: resolvedTabName,
+        ...(resolvedUrl ? { url: resolvedUrl, tabUrl: resolvedUrl } : {}),
         windowId: targetWindowId,
         windowName: resolvedWindowName,
         timestamp,
@@ -1978,6 +1987,7 @@ export abstract class BaseBrowserTool extends BaseTool {
           appName: resolvedAppName,
           tabId: resolvedTabId,
           tabName: resolvedTabName,
+          ...(resolvedUrl ? { url: resolvedUrl, tabUrl: resolvedUrl } : {}),
           windowId: targetWindowId,
           windowName: resolvedWindowName,
           timestamp,

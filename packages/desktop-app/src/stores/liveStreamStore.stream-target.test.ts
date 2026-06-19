@@ -222,6 +222,38 @@ describe('liveStreamStore stream targeting', () => {
     );
   });
 
+  it('ignores duplicate placeholder updates that only refresh timestamps', () => {
+    const sessionId = 'chat-session-1';
+    const initialStream = {
+      ...makeDesktopStream('display-1'),
+      frames: [],
+      timestamp: 1000,
+      createdAt: 1000,
+      updatedAt: 1000,
+    };
+    const duplicatePlaceholder = {
+      ...initialStream,
+      timestamp: 2000,
+      createdAt: 2000,
+      updatedAt: 2000,
+    };
+
+    const updates: unknown[] = [];
+    const unsubscribe = useLiveStreamStore.subscribe(state => {
+      updates.push(state.streams[sessionId]?.['display-1']);
+    });
+
+    useLiveStreamStore.getState().updateStream(sessionId, initialStream);
+    useLiveStreamStore.getState().updateStream(sessionId, duplicatePlaceholder);
+    unsubscribe();
+
+    const stream = useLiveStreamStore.getState().getStream(sessionId, 'display-1');
+    expect(updates).toHaveLength(1);
+    expect(stream?.timestamp).toBe(1000);
+    expect(stream?.updatedAt).toBe(1000);
+    expect(stream?.createdAt).toBe(1000);
+  });
+
   it('returns session asset URIs for visual frames without paths', () => {
     const stream = {
       ...makeDesktopStream('desktop-stream-asset'),

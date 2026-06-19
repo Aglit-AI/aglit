@@ -352,6 +352,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     tabId,
     tabName,
     windowName,
+    displayName,
     frames,
     annotations,
     status,
@@ -477,8 +478,8 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
 
   // Derive display title
   const title = useMemo(
-    () => deriveStreamTitle(appName, windowName, tabName),
-    [appName, windowName, tabName]
+    () => displayName?.trim() || deriveStreamTitle(appName, windowName, tabName),
+    [appName, displayName, windowName, tabName]
   );
 
   // Get visual frames

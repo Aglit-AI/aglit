@@ -1,0 +1,30 @@
+p1_livestream:
+  displayName: Live Streams
+  description: List, inspect, label, emit frames for, and expand live stream proof surfaces.
+  x_aglit_ai_autoexecute:
+    - view
+    - get
+    - update
+    - expand
+  inputSchema:
+    oneOf:
+      - $ref: ./view.yaml#/$defs/P1LivestreamViewInput
+      - $ref: ./get.yaml#/$defs/P1LivestreamGetInput
+      - $ref: ./update.yaml#/$defs/P1LivestreamUpdateInput
+      - $ref: ./emit_frame.yaml#/$defs/P1LivestreamEmitFrameInput
+      - $ref: ./expand.yaml#/$defs/P1LivestreamExpandInput
+    discriminator:
+      propertyName: action
+      mapping:
+        view: ./view.yaml#/$defs/P1LivestreamViewInput
+        get: ./get.yaml#/$defs/P1LivestreamGetInput
+        update: ./update.yaml#/$defs/P1LivestreamUpdateInput
+        emit_frame: ./emit_frame.yaml#/$defs/P1LivestreamEmitFrameInput
+        expand: ./expand.yaml#/$defs/P1LivestreamExpandInput
+  outputSchema:
+    oneOf:
+      - $ref: ./view.yaml#/$defs/P1LivestreamViewOutput
+      - $ref: ./get.yaml#/$defs/P1LivestreamGetOutput
+      - $ref: ./update.yaml#/$defs/P1LivestreamUpdateOutput
+      - $ref: ./emit_frame.yaml#/$defs/P1LivestreamEmitFrameOutput
+      - $ref: ./expand.yaml#/$defs/P1LivestreamExpandOutput

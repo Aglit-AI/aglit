@@ -547,6 +547,7 @@ export class SystemToolsProvider {
       this.photosTool,
       this.passwordsTool,
       this.deviceTool,
+      this.viewLiveStreamsTool,
     ].map(tool => this.toProviderTool(tool));
 
     // Consolidated tools (Builder category)
@@ -623,6 +624,19 @@ export class SystemToolsProvider {
         return this.photosTool.execute(args, context);
       case 'p1_device':
         return this.deviceTool.execute(args, context);
+      case 'p1_livestream': {
+        const action = typeof args?.action === 'string' ? args.action : 'view';
+        switch (action) {
+          case 'emit_frame': {
+            const { action: _action, ...emitArgs } = args ?? {};
+            return this.emitLiveStreamTool.execute(emitArgs as any, context);
+          }
+          case 'expand':
+            return this.handleExpandLiveStream(args, context);
+          default:
+            return this.viewLiveStreamsTool.execute(args, context);
+        }
+      }
 
       // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
       // CONSOLIDATED CORE TOOL
@@ -666,15 +680,6 @@ export class SystemToolsProvider {
             return this.handleStopSession(args, context);
           case 'update':
             return this.updateSystemTool.execute(args, context);
-          case 'view_live_streams':
-          case 'update_live_stream':
-            return this.viewLiveStreamsTool.execute(args, context);
-          case 'emit_live_stream': {
-            const { action: _action, ...emitArgs } = args ?? {};
-            return this.emitLiveStreamTool.execute(emitArgs as any, context);
-          }
-          case 'expand_live_stream':
-            return this.handleExpandLiveStream(args, context);
           case 'replay_speech':
             return this.handleReplaySpeech(args, context);
           case 'view_speech':
@@ -4976,12 +4981,13 @@ export class SystemToolsProvider {
       expanded: true,
     });
 
+    const action = typeof args.action === 'string' ? args.action : 'expand';
     return {
       content: [
         {
           type: 'text',
           text: JSON.stringify({
-            action: 'expand_live_stream',
+            action,
             success: true,
             stream_id: streamId,
             message: `Expanded live stream ${streamId} to full screen`,
@@ -4990,7 +4996,7 @@ export class SystemToolsProvider {
       ],
       isError: false,
       _meta: {
-        action: 'expand_live_stream',
+        action,
         success: true,
         stream_id: streamId,
       },

@@ -1,5 +1,5 @@
 $defs:
-  P1SystemEmitLiveStreamInput:
+  P1LivestreamEmitFrameInput:
     type: object
     additionalProperties: false
     required:
@@ -14,36 +14,40 @@ $defs:
     properties:
       action:
         type: string
-        const: emit_live_stream
-        description: Action to perform.
+        const: emit_frame
+        description: Publish a frame to a live stream.
       appId:
         type: string
-        description: App ID for the stream.
       appName:
         type: string
-        description: Human-readable app name.
       windowId:
         type: string
-        description: Unique window ID for the stream.
       windowName:
         type: string
-        description: Window title shown in the UI.
+      display_name:
+        type: string
+        minLength: 1
+        maxLength: 80
+        description: Human-readable display name for the stream.
+      alias:
+        type: string
+        minLength: 1
+        maxLength: 80
+        pattern: '^[A-Za-z0-9][A-Za-z0-9_.:-]*$'
+        description: Stable stream alias for tracking and reuse.
       streamId:
         type: string
-        description: Optional stream ID override.
       streamType:
         type: string
-        description: Stream type override.
       status:
         type: string
         enum:
           - running
           - ended
           - error
-        description: Stream status.
       framePath:
         type: string
-        description: Path to an image file or.
+        description: Path to an image file or session asset.
       frameBase64:
         type: string
         description: Base64-encoded image data.
@@ -52,45 +56,32 @@ $defs:
         enum:
           - jpeg
           - png
-        description: Image format for base64 frames.
       frameTimestamp:
         type: number
-        description: Frame timestamp (ms since epoch).
-  P1SystemEmitLiveStreamOutput:
+  P1LivestreamEmitFrameOutput:
     type: object
     properties:
-      action:
-        type: string
-        const: emit_live_stream
-        description: Action to perform.
       success:
         type: boolean
-        description: Success.
       streamId:
         type: string
-        description: Stream ID.
       framePath:
         type: string
-        description: Frame path.
       appId:
         type: string
-        description: App ID.
       windowId:
         type: string
-        description: Window ID.
       status:
         type: string
         enum:
           - running
           - ended
           - error
-        description: Status.
     required:
-      - action
       - success
       - streamId
       - framePath
       - appId
       - windowId
       - status
-    additionalProperties: false
+    additionalProperties: true

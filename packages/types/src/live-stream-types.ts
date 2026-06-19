@@ -84,6 +84,18 @@ export interface WindowIdentity {
   tabName?: string;
 
   /**
+   * Current page URL for browser-backed streams.
+   * Used to match configured website streams to hydrated stream records.
+   */
+  url?: string;
+
+  /**
+   * Current tab URL for browser-backed streams.
+   * Kept separate from `url` for callers that distinguish page and tab identity.
+   */
+  tabUrl?: string;
+
+  /**
    * Human-readable window name/title.
    * - For native apps: window title
    * - For browser: page title or URL
@@ -997,6 +1009,18 @@ export interface LiveStream {
    * Kept distinct from windowName so tab identity and native window identity can both be preserved.
    */
   tabName?: string;
+
+  /**
+   * Current page URL for browser-backed streams.
+   * Used to match configured website streams to hydrated stream records.
+   */
+  url?: string;
+
+  /**
+   * Current tab URL for browser-backed streams.
+   * Kept separate from `url` for callers that distinguish page and tab identity.
+   */
+  tabUrl?: string;
 
   /**
    * Human-readable window name/title.

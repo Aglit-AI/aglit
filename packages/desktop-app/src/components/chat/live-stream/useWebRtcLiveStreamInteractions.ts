@@ -54,7 +54,7 @@ export type LocalCursorOverlayState = {
   pulseKey: number;
 };
 
-const POINTER_MOVE_THROTTLE_MS = 8;
+const POINTER_MOVE_THROTTLE_MS = 4;
 const TWO_FINGER_PINCH_DISTANCE_THRESHOLD_PX = 12;
 const TWO_FINGER_SCROLL_THRESHOLD_PX = 6;
 const FOUR_FINGER_SPREAD_THRESHOLD_PX = 28;
@@ -65,6 +65,8 @@ const KEYBOARD_TYPE_BATCH_DELAY_MS = 24;
 const KEYBOARD_TYPE_BATCH_MAX_DELAY_MS = 64;
 const KEYBOARD_TYPE_BATCH_MAX_CHARS = 32;
 const KEYBOARD_INPUT_FOCUS_LEASE_MS = 10 * 60_000;
+const WEBRTC_RELIABLE_INPUT_MAX_BUFFERED_AMOUNT = 64 * 1024;
+const WEBRTC_VOLATILE_INPUT_MAX_BUFFERED_AMOUNT = 16 * 1024;
 
 const preventDefaultIfAllowed = (event: Pick<Event, 'cancelable' | 'preventDefault'>): void => {
   if (event.cancelable) {
@@ -276,7 +278,11 @@ export const useWebRtcLiveStreamInteractions = ({
 
   const platformModifierKeys = useMemo(() => {
     const platform = remoteDesktopPlatform === 'mac' ? 'mac' : 'windows';
-    return new Set(fixedDesktopModifierKeyRows(platform).map(item => item.key));
+    return new Set(
+      fixedDesktopModifierKeyRows(platform)
+        .map(item => item.key)
+        .filter(key => key !== 'escape')
+    );
   }, [remoteDesktopPlatform]);
   const keyPanelRows = useMemo(() => {
     const platform = remoteDesktopPlatform === 'mac' ? 'mac' : 'windows';
@@ -309,7 +315,7 @@ export const useWebRtcLiveStreamInteractions = ({
         if (!channel || channel.readyState !== 'open') {
           return false;
         }
-        if (channel.bufferedAmount > 256 * 1024) {
+        if (channel.bufferedAmount > WEBRTC_RELIABLE_INPUT_MAX_BUFFERED_AMOUNT) {
           return false;
         }
         try {
@@ -326,7 +332,9 @@ export const useWebRtcLiveStreamInteractions = ({
           return false;
         }
         const maxBufferedAmount =
-          channel === webRtcInputReliableChannelRef.current ? 256 * 1024 : 64 * 1024;
+          channel === webRtcInputReliableChannelRef.current
+            ? WEBRTC_RELIABLE_INPUT_MAX_BUFFERED_AMOUNT
+            : WEBRTC_VOLATILE_INPUT_MAX_BUFFERED_AMOUNT;
         if (channel.bufferedAmount > maxBufferedAmount) {
           return false;
         }
@@ -691,7 +699,11 @@ export const useWebRtcLiveStreamInteractions = ({
       }
       hoverFocusedRef.current = focused;
       const channel = webRtcInputReliableChannelRef.current;
-      if (channel && channel.readyState === 'open') {
+      if (
+        channel &&
+        channel.readyState === 'open' &&
+        channel.bufferedAmount <= WEBRTC_RELIABLE_INPUT_MAX_BUFFERED_AMOUNT
+      ) {
         try {
           channel.send(
             JSON.stringify({

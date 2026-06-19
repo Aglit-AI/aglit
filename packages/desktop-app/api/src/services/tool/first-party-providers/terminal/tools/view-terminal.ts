@@ -558,6 +558,8 @@ Use \`p1_terminal\` with \`{"action":"type"}\` to send input (include \\n for En
       const lastView = session.lastViewTimestamp
         ? session.lastViewTimestamp.toISOString()
         : 'just now';
+      const isProcessRunning = !!session.activeCommandEntryId;
+      const processStatus = isProcessRunning ? 'running' : 'idle';
       session.lastViewTimestamp = new Date();
       session.lastDeliveredEventIndex = events.length;
       session.lastDeliveredCommandIndex = history.length;
@@ -586,6 +588,10 @@ Run another command or wait for more output before calling \`p1_terminal\` with 
           bufferSource: 'delta',
           delta: true,
           newBytes: 0,
+          processStatus,
+          isProcessRunning,
+          alternateScreenActive: session.alternateScreenActive || false,
+          terminalTitle: session.terminalTitle,
         },
       };
 

@@ -25,16 +25,6 @@ const RUN_GENERATE = process.env.P1_VIDEO_E2E_RUN_GENERATE === '1';
 
 const DEFAULT_COMFY_ROOT = 'C:\\Users\\Allen\\Projects\\ComfyUI';
 const DEFAULT_COMFY_PYTHON = path.join(DEFAULT_COMFY_ROOT, '.venv', 'Scripts', 'python.exe');
-const DEFAULT_START_IMAGE = path.join(
-  process.cwd(),
-  'packages',
-  'desktop-app',
-  'public',
-  'models',
-  'aglit-extract',
-  'image_07.png'
-);
-
 function extractToolData(harness: TestHarness, result: ToolExecutionResult): any {
   return (
     result.rawResult?._meta?.result ?? harness.parseStructuredResponse(result.response) ?? null
@@ -48,7 +38,7 @@ describe('p1_video E2E', () => {
 
   const comfyRoot = process.env.P1_VIDEO_E2E_COMFY_ROOT || DEFAULT_COMFY_ROOT;
   const pythonPath = process.env.P1_VIDEO_E2E_PYTHON_PATH || DEFAULT_COMFY_PYTHON;
-  const startImagePath = process.env.P1_VIDEO_E2E_START_IMAGE || DEFAULT_START_IMAGE;
+  const startImagePath = process.env.P1_VIDEO_E2E_START_IMAGE;
 
   beforeAll(async () => {
     jest.setTimeout(TEST_TIMEOUT_MS);
@@ -137,9 +127,9 @@ describe('p1_video E2E', () => {
         timeout_ms: 900_000,
       };
 
-      if (fs.existsSync(startImagePath)) {
+      if (startImagePath && fs.existsSync(startImagePath)) {
         args.start_image_path = startImagePath;
-      } else {
+      } else if (startImagePath) {
         console.warn(`start image not found (continuing without it): ${startImagePath}`);
       }
 

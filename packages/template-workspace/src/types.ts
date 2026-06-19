@@ -57,12 +57,10 @@ export interface AglitRepoSkill {
 
 export type AglitWorkspaceDefaultStreamType =
   | 'desktop'
-  | 'mobile-app'
-  | 'web-app'
+  | 'app'
   | 'browser'
   | 'terminal'
   | 'terminal-log';
-export type AglitWorkspaceDefaultStreamMode = 'thumbnail-warm' | 'tab-warm' | 'lazy';
 export type AglitWorkspaceStreamLayout = 'focused' | 'side' | 'hidden';
 
 export interface AglitWorkspaceStartScript {
@@ -92,7 +90,6 @@ export interface AglitWorkspaceStreamBase {
   displayName: string;
   alias?: string;
   type: AglitWorkspaceDefaultStreamType;
-  mode?: AglitWorkspaceDefaultStreamMode;
   layout?: AglitWorkspaceStreamLayout;
   target?: string;
   appId?: string;
@@ -104,12 +101,11 @@ export interface AglitWorkspaceStreamBase {
   processId?: string;
   sourceProcessId?: string;
   logPath?: string;
+  autostartDelayMs?: number;
   description?: string;
 }
 
-export interface AglitWorkspaceDefaultStream extends AglitWorkspaceStreamBase {
-  mode: AglitWorkspaceDefaultStreamMode;
-}
+export interface AglitWorkspaceDefaultStream extends AglitWorkspaceStreamBase {}
 
 export interface AglitWorkspaceStartStream extends AglitWorkspaceStreamBase {
   startScript?: AglitWorkspaceStartScript | string;
@@ -122,11 +118,8 @@ export interface AglitWorkspaceStartStream extends AglitWorkspaceStreamBase {
 }
 
 export interface AglitWorkspaceResourcePolicy {
-  maxConcurrentLiveStreams?: number;
+  maxAutostartVisualStreams?: number;
   keepLastFrameThumbnails?: boolean;
-  lazyStartMobileSimulator?: boolean;
-  shutdownMobileSimulatorWhenIdle?: boolean;
-  simulatorIdleTimeoutMs?: number;
 }
 
 export interface AglitWorkspaceRuntimeConfig {

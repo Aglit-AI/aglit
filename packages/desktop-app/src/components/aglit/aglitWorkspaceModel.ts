@@ -32,12 +32,10 @@ export type AglitWebsiteBranding = {
 
 export type AglitWorkspaceDefaultStreamType =
   | 'desktop'
-  | 'mobile-app'
-  | 'web-app'
+  | 'app'
   | 'browser'
   | 'terminal'
   | 'terminal-log';
-export type AglitWorkspaceDefaultStreamMode = 'thumbnail-warm' | 'tab-warm' | 'lazy';
 export type AglitWorkspaceStreamLayout = 'focused' | 'side' | 'hidden';
 
 export type AglitWorkspaceStartScript = {
@@ -67,7 +65,6 @@ export type AglitWorkspaceStreamBase = {
   displayName: string;
   alias?: string;
   type: AglitWorkspaceDefaultStreamType;
-  mode?: AglitWorkspaceDefaultStreamMode;
   layout?: AglitWorkspaceStreamLayout;
   target?: string;
   appId?: string;
@@ -79,12 +76,11 @@ export type AglitWorkspaceStreamBase = {
   processId?: string;
   sourceProcessId?: string;
   logPath?: string;
+  autostartDelayMs?: number;
   description?: string;
 };
 
-export type AglitWorkspaceDefaultStream = AglitWorkspaceStreamBase & {
-  mode: AglitWorkspaceDefaultStreamMode;
-};
+export type AglitWorkspaceDefaultStream = AglitWorkspaceStreamBase;
 
 export type AglitWorkspaceStartStream = AglitWorkspaceStreamBase & {
   startScript?: AglitWorkspaceStartScript | string;
@@ -97,11 +93,8 @@ export type AglitWorkspaceStartStream = AglitWorkspaceStreamBase & {
 };
 
 export type AglitWorkspaceResourcePolicy = {
-  maxConcurrentLiveStreams?: number;
+  maxAutostartVisualStreams?: number;
   keepLastFrameThumbnails?: boolean;
-  lazyStartMobileSimulator?: boolean;
-  shutdownMobileSimulatorWhenIdle?: boolean;
-  simulatorIdleTimeoutMs?: number;
 };
 
 export type AglitWorkspaceRuntimeConfig = {

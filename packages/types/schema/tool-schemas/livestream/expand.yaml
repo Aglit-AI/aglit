@@ -1,5 +1,5 @@
 $defs:
-  P1SystemExpandLiveStreamInput:
+  P1LivestreamExpandInput:
     type: object
     additionalProperties: false
     required:
@@ -8,27 +8,24 @@ $defs:
     properties:
       action:
         type: string
-        const: expand_live_stream
-        description: Action to perform.
+        const: expand
+        description: Expand a live stream in the current chat UI.
       stream_id:
         type: string
+        minLength: 1
         description: The ID of the live stream.
-  P1SystemExpandLiveStreamOutput:
+  P1LivestreamExpandOutput:
     type: object
     properties:
       action:
         type: string
-        const: expand_live_stream
-        description: Action to perform.
+        const: expand
       success:
         type: boolean
-        description: Success.
       stream_id:
         type: string
-        description: The stream ID that was expanded.
       message:
         type: string
-        description: Status message.
     required:
       - action
       - success
