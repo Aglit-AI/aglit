@@ -781,12 +781,39 @@ const handleStartDesktopLiveStream = async (req: Request, res: Response) => {
       });
     }
 
+    const seedStartedAt = Date.now();
+    const seededFirstFrame = await desktopService.seedInteractiveStreamFrame({
+      agentId: requestedAgentId,
+      sessionId,
+      streamId,
+      streamType: 'desktop',
+      captureTarget,
+      streamTransport,
+      label,
+      metadata: {
+        displayId,
+        displayBounds,
+        source: 'start_desktop_live_stream',
+      },
+    });
+    const seedFirstFrameMs = Date.now() - seedStartedAt;
+    console.log('[RemoteAccessRouter] Desktop live stream seeded first frame', {
+      sessionId,
+      streamId,
+      requestedAgentId,
+      displayId,
+      streamTransport,
+      seedFirstFrameMs,
+      seededFirstFrame: Boolean(seededFirstFrame),
+    });
+
     return res.json({
       success: true,
       streamId,
       displayId,
       ...(displayBounds ? { displayBounds } : {}),
       streamTransport,
+      seededFirstFrame: Boolean(seededFirstFrame),
     });
   } catch (error) {
     console.error('❌ [RemoteAccessRouter] Failed to start desktop live stream:', error);

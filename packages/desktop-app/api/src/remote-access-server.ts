@@ -61,6 +61,7 @@ import {
   RemoteAccessService,
 } from './services/remote/remote-access-service';
 import { RemoteSessionService } from './services/remote/remote-session-service';
+import { RemoteDesktopWebRtcService } from './services/core/desktop/remote-desktop-webrtc-service';
 import { PushNotificationService } from './services/remote/push-notification-service';
 import { PausedToolService } from './services/agent/paused-tool-service';
 import { resolveDesktopDistDir } from './utils/dist-path-resolver';
@@ -2507,19 +2508,37 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     }
 
     const activeProviderInvocations = getDrainBlockingProviderInvocations();
+    const activeWebRtcSessions = (() => {
+      try {
+        return container.resolve(RemoteDesktopWebRtcService).listActiveSessions();
+      } catch (error) {
+        console.warn(
+          '[RemoteAccessServer] Failed to include WebRTC sessions in drain status:',
+          error
+        );
+        return [];
+      }
+    })();
 
     const activeSessionIds = new Set<string>();
     activeProviderInvocations.forEach(invocation => {
       if (invocation.streamId) activeSessionIds.add(invocation.streamId);
       if (invocation.sessionId) activeSessionIds.add(invocation.sessionId);
     });
+    activeWebRtcSessions.forEach(session => {
+      activeSessionIds.add(session.sessionId);
+      activeSessionIds.add(session.chatSessionId);
+      activeSessionIds.add(session.streamId);
+      if (session.agentId) activeSessionIds.add(session.agentId);
+    });
 
     return res.json({
       activeProviderInvocations: activeProviderInvocations.length,
       activeTerminalSessions: 0,
-      activeWebRtcSessions: 0,
+      activeWebRtcSessions: activeWebRtcSessions.length,
       activeRemoteSessions: 0,
       activeSessionIds: [...activeSessionIds],
+      activeWebRtcSessionIds: activeWebRtcSessions.map(session => session.sessionId),
       generationId: process.env.AGLIT_DEPLOY_GENERATION_ID || null,
       timestamp: new Date().toISOString(),
     });

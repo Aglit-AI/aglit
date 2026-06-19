@@ -543,9 +543,23 @@ export class CodexAdapter implements ProviderAdapter {
 
     const sandboxBehavior: 'bypass' | 'sandbox' = 'bypass';
     const isInteractive = typeof normalizedPrompt === 'undefined';
+    const codexResumeSessionId =
+      typeof options?.codexResumeSessionId === 'string' &&
+      options.codexResumeSessionId.trim().length > 0
+        ? options.codexResumeSessionId.trim()
+        : null;
     const cliArgs = isInteractive
       ? [...sanitizedProviderArgs]
-      : ['exec', '--skip-git-repo-check', '--experimental-json', ...sanitizedProviderArgs];
+      : codexResumeSessionId
+        ? [
+            'exec',
+            'resume',
+            '--skip-git-repo-check',
+            '--json',
+            ...sanitizedProviderArgs,
+            codexResumeSessionId,
+          ]
+        : ['exec', '--skip-git-repo-check', '--experimental-json', ...sanitizedProviderArgs];
 
     if (!isInteractive && normalizedPrompt !== undefined) {
       const promptArg = options?.useStdinForPrompt ? '-' : normalizedPrompt;

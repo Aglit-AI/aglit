@@ -102,7 +102,8 @@ const HEALTH_TIMEOUT_MS = 15_000;
 const SUPERVISOR_HEALTH_REFRESH_MS = 2_000;
 const ACTIVE_ROUTING_HEALTH_MAX_AGE_MS = 2_000;
 const ACTIVE_ROUTING_STALE_HEALTH_GRACE_MS = 60_000;
-const ROUTING_HEALTH_TIMEOUT_MS = 10_000;
+const ROUTING_HEALTH_TIMEOUT_MS = 2_500;
+const SUPERVISOR_INLINE_HEALTH_TIMEOUT_MS = 2_000;
 const GENERATION_HANDOFF_TIMEOUT_MS = 3_000;
 const PROXY_REQUEST_TIMEOUT_MS = 30_000;
 const PROMOTE_TIMEOUT_MS = 180_000;
@@ -134,6 +135,25 @@ const CLOUDFLARE_TUNNEL_STARTUP_VERIFY_INTERVAL_MS = 1_000;
 const RSA_KEY_SIZE = 4096;
 const RSA_PUBLIC_EXPONENT = 65537;
 const MAC_APP_BUNDLE_SUFFIX = '.app';
+
+const normalizeManagedAppPath = (appPath: string): string => {
+  const resolvedAppPath = path.resolve(appPath);
+  const stagedMarker = `${path.sep}.aglit-deploys${path.sep}`;
+  if (resolvedAppPath.includes(stagedMarker) && resolvedAppPath.endsWith(MAC_APP_BUNDLE_SUFFIX)) {
+    return path.join(path.sep, 'Applications', path.basename(resolvedAppPath));
+  }
+  return appPath;
+};
+
+const resolveDeployRootForAppPath = (appPath: string): string => {
+  const resolvedAppPath = path.resolve(appPath);
+  const stagedMarker = `${path.sep}.aglit-deploys${path.sep}`;
+  const stagedIndex = resolvedAppPath.indexOf(stagedMarker);
+  if (stagedIndex >= 0) {
+    return path.join(resolvedAppPath.slice(0, stagedIndex), '.aglit-deploys');
+  }
+  return path.join(path.dirname(resolvedAppPath), '.aglit-deploys');
+};
 
 const readIntEnv = (name: string, fallback: number): number => {
   const parsed = Number.parseInt((process.env[name] || '').trim(), 10);
@@ -249,7 +269,8 @@ const getManagedGenerationNiceValue = (): number | null => {
   return Number.isFinite(parsed) ? parsed : null;
 };
 
-const hasTaskPolicy = (): boolean => process.platform === 'darwin' && fs.existsSync('/usr/sbin/taskpolicy');
+const hasTaskPolicy = (): boolean =>
+  process.platform === 'darwin' && fs.existsSync('/usr/sbin/taskpolicy');
 
 const buildManagedGenerationLaunchCommand = (
   executablePath: string,
@@ -257,7 +278,7 @@ const buildManagedGenerationLaunchCommand = (
   niceValue: number | null
 ): { command: string; args: string[] } => {
   const executableArgs = args.slice(1);
-  if (niceValue === null) {
+  if (niceValue === null || niceValue <= 0) {
     return { command: executablePath, args: executableArgs };
   }
   if (hasTaskPolicy()) {
@@ -382,7 +403,7 @@ const applyManagedGenerationPriority = (rootPid: number | undefined, niceValue: 
     spawnSync('/usr/bin/renice', ['-n', String(niceValue), '-p', String(pid)], {
       stdio: 'ignore',
     });
-    if (taskPolicyPath) {
+    if (taskPolicyPath && niceValue > 0) {
       spawnSync(taskPolicyPath, ['-b', '-p', String(pid)], { stdio: 'ignore' });
     }
   }
@@ -1089,7 +1110,7 @@ export class RuntimeGenerationSupervisor {
     this.host = options.host || process.env.REMOTE_ACCESS_HOST || '127.0.0.1';
     this.stableRemotePort =
       options.stableRemotePort ?? readIntEnv('REMOTE_ACCESS_SERVER_PORT', 49118);
-    this.appPath = options.appPath || defaultAppPath();
+    this.appPath = normalizeManagedAppPath(options.appPath || defaultAppPath());
     this.statePath = path.join(PathManager.getUserDataPath(), 'deploy', 'runtime-generations.json');
     this.storageManager = this.resolveStorageManagerSafe();
     this.stateLoadPromise = this.loadState();
@@ -1608,59 +1629,57 @@ export class RuntimeGenerationSupervisor {
     const niceValue = getManagedGenerationNiceValue();
     const launchCommand = buildManagedGenerationLaunchCommand(executablePath, args, niceValue);
     const child = spawn(launchCommand.command, launchCommand.args, {
-        cwd: path.dirname(executablePath),
-        env: {
-          ...process.env,
-          AGLIT_SUPERVISED_GENERATION: '1',
-          ...(shouldStartHidden
-            ? {
-                AGLIT_MANAGED_DEVICE: process.env.AGLIT_MANAGED_DEVICE || '1',
-                AGLIT_MANAGED_START_HIDDEN: process.env.AGLIT_MANAGED_START_HIDDEN || '1',
-                ...(managedDeviceId
-                  ? {
-                      AGLIT_REMOTE_ACCESS_DEVICE_ID: managedDeviceId,
-                      AGLIT_MANAGED_DEVICE_ID: managedDeviceId,
-                    }
-                  : {}),
-                ...(managedDeviceName ? { AGLIT_REMOTE_ACCESS_DEVICE_NAME: managedDeviceName } : {}),
-                ...(process.env.AGLIT_MANAGED_REQUIRE_TWO_FACTOR != null
-                  ? {
-                      AGLIT_MANAGED_REQUIRE_TWO_FACTOR:
-                        process.env.AGLIT_MANAGED_REQUIRE_TWO_FACTOR,
-                    }
-                  : {}),
-              }
-            : {}),
-          AGLIT_DISABLE_TASK_SCHEDULER: '1',
-          AGLIT_DISABLE_SLACK_SOCKET_MODE: '1',
-          AGLIT_DISABLE_EVALUATION_PUBLISHER: '1',
-          AGLIT_ENABLE_WORKSPACE_START_STREAM_HEARTBEAT:
-            process.env.AGLIT_ENABLE_WORKSPACE_START_STREAM_HEARTBEAT || '0',
-          AGLIT_DEPLOY_GENERATION_ID: id,
-          AGLIT_ALLOW_MULTIPLE_INSTANCES: '1',
-          AGLIT_RUNTIME_SUPERVISOR: '0',
-          AGLIT_MANAGED_APP_PATH: appPath,
-          AGLIT_RUNTIME_ROOT: runtimeRoot,
-          AGLIT_RUNTIME_SUPERVISOR_HOST: this.host === '0.0.0.0' ? '127.0.0.1' : this.host,
-          AGLIT_RUNTIME_SUPERVISOR_PORT: String(this.stableRemotePort),
-          PYTHONDONTWRITEBYTECODE: process.env.PYTHONDONTWRITEBYTECODE || '1',
-          // Force all supervised generations to use the *exact same* userData root as the supervisor.
-          // This makes FileStorageManager (and thus 'security/remoteAccess' for RemoteSessionService)
-          // point to the identical directory/file for all generations. Remote E2E sessions and their
-          // key material (encryptionServerPrivateKey etc.) are therefore read from the *same file store*
-          // by the new generation on startup — no explicit "migrate" of keys is required at promote time.
-          // Sessions can route to whichever generation is active after promote. Old generations
-          // remain alive only while drain-status reports unsafe provider work.
-          AGLIT_USER_DATA_PATH: PathManager.getUserDataPath(),
-          SERVER_PORT: String(ports.mainPort),
-          REMOTE_ACCESS_SERVER_PORT: String(ports.remotePort),
-          REMOTE_CHAT_PORT: String(ports.remotePort + 1),
-          REMOTE_WEBHOOK_PORT: String(ports.remotePort + 2),
-          ELECTRON_BRIDGE_PORT: String(ports.remotePort + 3),
-        },
-        stdio: ['ignore', 'pipe', 'pipe'],
-      }
-    );
+      cwd: path.dirname(executablePath),
+      env: {
+        ...process.env,
+        AGLIT_SUPERVISED_GENERATION: '1',
+        ...(shouldStartHidden
+          ? {
+              AGLIT_MANAGED_DEVICE: process.env.AGLIT_MANAGED_DEVICE || '1',
+              AGLIT_MANAGED_START_HIDDEN: process.env.AGLIT_MANAGED_START_HIDDEN || '1',
+              ...(managedDeviceId
+                ? {
+                    AGLIT_REMOTE_ACCESS_DEVICE_ID: managedDeviceId,
+                    AGLIT_MANAGED_DEVICE_ID: managedDeviceId,
+                  }
+                : {}),
+              ...(managedDeviceName ? { AGLIT_REMOTE_ACCESS_DEVICE_NAME: managedDeviceName } : {}),
+              ...(process.env.AGLIT_MANAGED_REQUIRE_TWO_FACTOR != null
+                ? {
+                    AGLIT_MANAGED_REQUIRE_TWO_FACTOR: process.env.AGLIT_MANAGED_REQUIRE_TWO_FACTOR,
+                  }
+                : {}),
+            }
+          : {}),
+        AGLIT_DISABLE_TASK_SCHEDULER: '1',
+        AGLIT_DISABLE_SLACK_SOCKET_MODE: '1',
+        AGLIT_DISABLE_EVALUATION_PUBLISHER: '1',
+        AGLIT_ENABLE_WORKSPACE_START_STREAM_HEARTBEAT:
+          process.env.AGLIT_ENABLE_WORKSPACE_START_STREAM_HEARTBEAT || '0',
+        AGLIT_DEPLOY_GENERATION_ID: id,
+        AGLIT_ALLOW_MULTIPLE_INSTANCES: '1',
+        AGLIT_RUNTIME_SUPERVISOR: '0',
+        AGLIT_MANAGED_APP_PATH: appPath,
+        AGLIT_RUNTIME_ROOT: runtimeRoot,
+        AGLIT_RUNTIME_SUPERVISOR_HOST: this.host === '0.0.0.0' ? '127.0.0.1' : this.host,
+        AGLIT_RUNTIME_SUPERVISOR_PORT: String(this.stableRemotePort),
+        PYTHONDONTWRITEBYTECODE: process.env.PYTHONDONTWRITEBYTECODE || '1',
+        // Force all supervised generations to use the *exact same* userData root as the supervisor.
+        // This makes FileStorageManager (and thus 'security/remoteAccess' for RemoteSessionService)
+        // point to the identical directory/file for all generations. Remote E2E sessions and their
+        // key material (encryptionServerPrivateKey etc.) are therefore read from the *same file store*
+        // by the new generation on startup — no explicit "migrate" of keys is required at promote time.
+        // Sessions can route to whichever generation is active after promote. Old generations
+        // remain alive only while drain-status reports unsafe provider work.
+        AGLIT_USER_DATA_PATH: PathManager.getUserDataPath(),
+        SERVER_PORT: String(ports.mainPort),
+        REMOTE_ACCESS_SERVER_PORT: String(ports.remotePort),
+        REMOTE_CHAT_PORT: String(ports.remotePort + 1),
+        REMOTE_WEBHOOK_PORT: String(ports.remotePort + 2),
+        ELECTRON_BRIDGE_PORT: String(ports.remotePort + 3),
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
     const generationLogs = getGenerationLogPaths(id);
     fs.mkdirSync(path.dirname(generationLogs.stdoutPath), { recursive: true });
     const stdoutLog = fs.createWriteStream(generationLogs.stdoutPath, { flags: 'a' });
@@ -1957,6 +1976,14 @@ export class RuntimeGenerationSupervisor {
       await this.waitForGenerationReady(replacement.id, PROMOTE_TIMEOUT_MS);
       await this.promoteGeneration(replacement.id);
       failedGeneration.lastError = `replaced after ${reason}`;
+      if (this.state.activeGenerationId !== failedGeneration.id) {
+        const failedChild = this.children.get(failedGeneration.id);
+        await terminateCloudflaredDescendants(failedChild?.pid || failedGeneration.pid);
+        await terminateProcessTree(failedChild?.pid || failedGeneration.pid);
+        this.children.delete(failedGeneration.id);
+        failedGeneration.status = 'stopped';
+        failedGeneration.stoppedAt = now();
+      }
       this.persistState();
       console.warn(
         `[DeploySupervisor] Restarted active generation ${failedGeneration.id} as ${replacement.id}`
@@ -1991,7 +2018,7 @@ export class RuntimeGenerationSupervisor {
     generationId: string,
     options: PrepareGenerationAppPathOptions = {}
   ): Promise<PreparedGenerationApp> {
-    const deployRoot = path.join(path.dirname(this.appPath), '.aglit-deploys');
+    const deployRoot = resolveDeployRootForAppPath(this.appPath);
     const backupRoot = path.join(deployRoot, 'backups');
     const generationsRoot = path.join(deployRoot, 'generations');
     const safeGenerationId = generationId.replace(/[^A-Za-z0-9._-]+/g, '-');
@@ -2076,7 +2103,7 @@ export class RuntimeGenerationSupervisor {
     if (!drainStatus) {
       return false;
     }
-    return drainStatus.activeProviderInvocations > 0;
+    return drainStatus.activeProviderInvocations > 0 || drainStatus.activeWebRtcSessions > 0;
   }
 
   private async checkGenerationHealth(
@@ -2879,6 +2906,14 @@ export class RuntimeGenerationSupervisor {
       return true;
     }
 
+    if (generation.status === 'ready' && this.state.activeGenerationId === generation.id) {
+      this.refreshActiveGenerationHealthInBackground(generation);
+      console.warn(
+        `[DeploySupervisor] Routing to active generation ${generation.id} without blocking on a fresh health probe; recovery remains threshold-gated`
+      );
+      return true;
+    }
+
     try {
       const health = await this.checkGenerationHealth(generation, {
         includePublicAlias: false,
@@ -3140,25 +3175,24 @@ export class RuntimeGenerationSupervisor {
     const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
     if (url.pathname === '/health' || url.pathname === '/remote-access/api/health') {
       const isPublicAliasProbe = url.searchParams.get('__aglit_public_alias_probe') === '1';
-      const publicAliasUrl = isPublicAliasProbe ? null : getPublicAliasHealthUrl();
       if (!this.getActiveGeneration()) {
         this.maybeRecoverMissingActiveGeneration('health probe');
       }
       const active = this.getActiveGeneration();
       let generationHealth = active?.lastHealth ?? null;
-      const requiresPublicAliasHealth =
-        Boolean(publicAliasUrl) && generationHealth?.publicAliasUrl !== publicAliasUrl;
       if (
         active &&
-        !isPublicAliasProbe &&
-        (!generationHealth ||
-          requiresPublicAliasHealth ||
-          now() - generationHealth.checkedAt > SUPERVISOR_HEALTH_REFRESH_MS)
+        (!generationHealth || now() - generationHealth.checkedAt > SUPERVISOR_HEALTH_REFRESH_MS)
       ) {
         try {
-          generationHealth = await this.checkGenerationHealth(active, { includePublicAlias: true });
+          generationHealth = await this.checkGenerationHealth(active, {
+            includePublicAlias: false,
+            timeoutMs: SUPERVISOR_INLINE_HEALTH_TIMEOUT_MS,
+            recoveryMode: 'threshold',
+          });
         } catch (error) {
-          console.warn('[DeploySupervisor] Background health refresh failed:', error);
+          console.warn('[DeploySupervisor] Inline health refresh failed:', error);
+          this.refreshActiveGenerationHealthInBackground(active);
         }
       }
       const healthy = isRemoteAccessHealthAvailable(generationHealth);
@@ -3531,7 +3565,9 @@ export class RuntimeGenerationSupervisor {
 
       try {
         const drainStatus = await this.getDrainStatus(generation).catch(() => null as any);
-        const hasLiveWorkFromDrain = (drainStatus?.activeProviderInvocations || 0) > 0;
+        const hasLiveWorkFromDrain =
+          (drainStatus?.activeProviderInvocations || 0) > 0 ||
+          (drainStatus?.activeWebRtcSessions || 0) > 0;
 
         if (hasLiveWorkFromDrain) {
           liveDrainWorkGenerationIds.add(generation.id);
@@ -3546,7 +3582,7 @@ export class RuntimeGenerationSupervisor {
           generation.status = 'stopped';
           generation.stoppedAt = now();
           console.log(
-            `[DeploySupervisor] Stopped old generation ${generation.id} (no drain-blocking provider work remains).`
+            `[DeploySupervisor] Stopped old generation ${generation.id} (no drain-blocking provider/WebRTC work remains).`
           );
           // Final cleanup for legacy pins that may still exist on disk.
           for (const [key, gid] of Object.entries(this.state.sessionPins)) {
@@ -3580,7 +3616,10 @@ export class RuntimeGenerationSupervisor {
       if (!force && !drainStatus && drainingFor < DRAIN_MAX_TTL_MS) {
         continue;
       }
-      if ((drainStatus?.activeProviderInvocations || 0) > 0) {
+      if (
+        (drainStatus?.activeProviderInvocations || 0) > 0 ||
+        (drainStatus?.activeWebRtcSessions || 0) > 0
+      ) {
         continue;
       }
       if (!force && !drainStatus && drainingFor < DRAIN_IDLE_TTL_MS) {

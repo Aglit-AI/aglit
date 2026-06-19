@@ -1922,6 +1922,54 @@ export class DesktopService {
     console.log(`🔄 [DesktopService] Stopped interactive capture for ${streamId}`);
   }
 
+  async seedInteractiveStreamFrame(params: {
+    agentId: string;
+    sessionId: string;
+    streamId: string;
+    streamType: VisualDesktopStreamType;
+    captureTarget: DesktopStreamCaptureTarget;
+    label?: string;
+    streamTransport?: StreamTransportMode;
+    metadata?: Record<string, unknown>;
+  }): Promise<{ hostPath: string; timestamp: number } | null> {
+    const label =
+      params.label ??
+      (params.captureTarget.type === 'display'
+        ? `Display ${params.captureTarget.displayId}`
+        : (params.captureTarget.appName ?? params.captureTarget.appId ?? 'App'));
+    try {
+      return await this.captureFrameForTarget({
+        agentId: params.agentId,
+        sessionId: params.sessionId,
+        streamId: params.streamId,
+        streamType: params.streamType,
+        label,
+        captureTarget: params.captureTarget,
+        streamTransport: params.streamTransport ?? 'webrtc',
+        metadata:
+          params.captureTarget.type === 'display'
+            ? {
+                displayId: params.captureTarget.displayId,
+                captureSource: 'interactive_stream_seed',
+                ...params.metadata,
+              }
+            : {
+                appId: params.captureTarget.appId,
+                windowId: params.captureTarget.windowId,
+                appName: params.captureTarget.appName,
+                captureSource: 'interactive_stream_seed',
+                ...params.metadata,
+              },
+      });
+    } catch (error) {
+      console.warn(
+        `⚠️ [DesktopService] Failed to seed interactive stream frame for ${params.streamId}:`,
+        error
+      );
+      return null;
+    }
+  }
+
   /**
    * Capture a desktop frame and write it to the source directory for continuous persistence
    */

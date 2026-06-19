@@ -465,11 +465,15 @@ const mergeConfiguredStreamMetadata = (
     displayName: label,
     alias,
     appName:
-      configuredStream.type === 'browser' || configuredStream.type === 'app'
+      configuredStream.type === 'desktop' ||
+      configuredStream.type === 'browser' ||
+      configuredStream.type === 'app'
         ? label
         : liveStream.appName,
     windowName:
-      configuredStream.type === 'browser' || configuredStream.type === 'app'
+      configuredStream.type === 'desktop' ||
+      configuredStream.type === 'browser' ||
+      configuredStream.type === 'app'
         ? label
         : liveStream.windowName,
     ...(configuredStream.type === 'browser' ? { tabName: label } : {}),
@@ -2630,6 +2634,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
     );
     return focused.length > 0 ? focused : visibleConfiguredStreams.slice(0, 1);
   }, [selectedWorkspace.runtimeConfig?.defaultFocusedStreamId, visibleConfiguredStreams]);
+  const configuredDesktopStream = React.useMemo(
+    () =>
+      configuredFocusedStreams.find(stream => stream.type === 'desktop') ??
+      visibleConfiguredStreams.find(stream => stream.type === 'desktop') ??
+      null,
+    [configuredFocusedStreams, visibleConfiguredStreams]
+  );
   const configuredPrimaryLiveStream = React.useMemo(() => {
     for (const configuredStream of configuredFocusedStreams) {
       const match = getBestConfiguredLiveStreamMatch(configuredStream, liveStreams);
@@ -4280,16 +4291,24 @@ export const NewChatPage = React.memo(function NewChatPage() {
             ? result.streamId.trim()
             : 'display-1';
         const displayBounds = normalizeDesktopDisplayBounds(result.displayBounds);
+        const desktopStreamLabel = configuredDesktopStream
+          ? getConfiguredStreamLabel(configuredDesktopStream)
+          : 'Desktop';
+        const desktopStreamAlias = configuredDesktopStream
+          ? getConfiguredStreamAlias(configuredDesktopStream)
+          : undefined;
         const now = Date.now();
         useLiveStreamStore.getState().updateStream(
           sessionId,
           {
             streamId,
+            displayName: desktopStreamLabel,
+            ...(desktopStreamAlias ? { alias: desktopStreamAlias } : {}),
             appId: WELL_KNOWN_APP_IDS.DESKTOP,
-            appName: 'Desktop',
+            appName: desktopStreamLabel,
             appIcon: null,
             windowId: 'display:1',
-            windowName: 'Desktop',
+            windowName: desktopStreamLabel,
             displayId: 1,
             ...(displayBounds ? { displayBounds } : {}),
             sessionId,
@@ -4299,8 +4318,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
             updatedAt: now,
             status: 'running',
             type: 'desktop',
-            frames: [],
-            annotations: [],
           },
           targetAgentId
         );
@@ -4425,16 +4442,24 @@ export const NewChatPage = React.memo(function NewChatPage() {
             ? result.streamId.trim()
             : 'display-1';
         const displayBounds = normalizeDesktopDisplayBounds(result.displayBounds);
+        const desktopStreamLabel = configuredDesktopStream
+          ? getConfiguredStreamLabel(configuredDesktopStream)
+          : 'Desktop';
+        const desktopStreamAlias = configuredDesktopStream
+          ? getConfiguredStreamAlias(configuredDesktopStream)
+          : undefined;
         const now = Date.now();
         useLiveStreamStore.getState().updateStream(
           sessionId,
           {
             streamId,
+            displayName: desktopStreamLabel,
+            ...(desktopStreamAlias ? { alias: desktopStreamAlias } : {}),
             appId: WELL_KNOWN_APP_IDS.DESKTOP,
-            appName: 'Desktop',
+            appName: desktopStreamLabel,
             appIcon: null,
             windowId: 'display:1',
-            windowName: 'Desktop',
+            windowName: desktopStreamLabel,
             displayId: 1,
             ...(displayBounds ? { displayBounds } : {}),
             sessionId,
@@ -4444,8 +4469,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
             updatedAt: now,
             status: 'running',
             type: 'desktop',
-            frames: [],
-            annotations: [],
           },
           targetAgentId
         );

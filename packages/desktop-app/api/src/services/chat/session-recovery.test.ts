@@ -14,6 +14,9 @@
 // Import reflect-metadata for tsyringe DI (required before importing services)
 import 'reflect-metadata';
 
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import { ReadableStream } from 'node:stream/web';
 import { MessageChannel, MessagePort } from 'node:worker_threads';
 
@@ -31,6 +34,7 @@ import {
   markSessionAsFinalized,
   markSessionAsUserCancelled,
   registerProviderInvocation,
+  setProviderNativeSessionId,
   shouldRetryOnError,
   shouldRestartForFinalization,
   skipScheduledRecoveryRestartIfUserCancelled,
@@ -42,6 +46,14 @@ import {
 describe('Session Recovery Mechanism', () => {
   const testSessionId = 'test-session-' + Date.now();
   const testStreamId = 'test-stream-' + Date.now();
+  const activeInvocationPath = (streamId: string): string =>
+    path.join(
+      os.homedir(),
+      '.aglit-ai',
+      'runtime',
+      'active-provider-invocations',
+      `${streamId.replace(/[^a-zA-Z0-9_-]+/g, '_')}.json`
+    );
 
   beforeEach(() => {
     // Clean up any lingering state
@@ -359,6 +371,50 @@ describe('Session Recovery Mechanism', () => {
       }
 
       expect(isSessionActive(testSessionId)).toBe(false);
+    });
+  });
+
+  describe('Codex native recovery state', () => {
+    it('stores the Codex native session id on the existing persisted invocation record', () => {
+      const streamId = `test-codex-native-${Date.now()}`;
+      const sessionId = `test-codex-session-${Date.now()}`;
+      const sessionPath = path.join(os.tmpdir(), sessionId);
+      const recordPath = activeInvocationPath(streamId);
+
+      try {
+        registerProviderInvocation(streamId, {
+          agentId: 'root-agent',
+          sessionId,
+          sessionPath,
+          startTime: Date.now(),
+          status: 'active',
+          provider: 'codex',
+          model: 'gpt-5',
+        });
+
+        expect(
+          setProviderNativeSessionId({
+            sessionId,
+            provider: 'codex',
+            nativeSessionId: '11111111-2222-3333-4444-555555555555',
+          })
+        ).toBe(true);
+
+        const persisted = JSON.parse(fs.readFileSync(recordPath, 'utf8')) as Record<
+          string,
+          unknown
+        >;
+        expect(persisted.streamId).toBe(streamId);
+        expect(persisted.sessionId).toBe(sessionId);
+        expect(persisted.sessionPath).toBe(sessionPath);
+        expect(persisted.provider).toBe('codex');
+        expect(persisted.model).toBe('gpt-5');
+        expect(persisted.codexSessionId).toBe('11111111-2222-3333-4444-555555555555');
+        expect(persisted.ownerProcessPid).toBe(process.pid);
+      } finally {
+        unregisterProviderInvocation(streamId);
+      }
+      expect(fs.existsSync(recordPath)).toBe(false);
     });
   });
 });

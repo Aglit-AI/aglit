@@ -42,6 +42,20 @@ describe('CodexAdapter prepareSession', () => {
     }
   });
 
+  it('builds non-interactive native resume args when a Codex session id is provided', () => {
+    const adapter = new CodexAdapter();
+
+    const sanitized = adapter.sanitizeArgs([], 'continue', {
+      codexResumeSessionId: '11111111-2222-3333-4444-555555555555',
+    });
+
+    expect(sanitized.isInteractive).toBe(false);
+    expect(sanitized.cliArgs.slice(0, 3)).toEqual(['exec', 'resume', '--skip-git-repo-check']);
+    expect(sanitized.cliArgs).toContain('--json');
+    expect(sanitized.cliArgs).toContain('11111111-2222-3333-4444-555555555555');
+    expect(sanitized.cliArgs[sanitized.cliArgs.length - 1]).toBe('continue');
+  });
+
   it('seeds session auth from app-managed Codex config before legacy home paths', () => {
     const appCodexDir = path.join(tempRoot, 'app-codex', '.codex');
     const appXdgCodexDir = path.join(tempRoot, 'app-codex', '.config', 'codex');

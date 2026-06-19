@@ -164,8 +164,9 @@ const MAX_WEBRTC_HOSTS_PER_STREAM = 16;
 const MAX_WEBRTC_HOSTS_TOTAL = 32;
 const DESKTOP_WEBRTC_TARGET_FPS = 30;
 const DESKTOP_WEBRTC_MAX_FPS = 30;
-const DESKTOP_WEBRTC_CAPTURE_WIDTH = 1920;
-const DESKTOP_WEBRTC_CAPTURE_HEIGHT = 1200;
+const DESKTOP_WEBRTC_MIN_FPS = 6;
+const DESKTOP_WEBRTC_CAPTURE_WIDTH = 2560;
+const DESKTOP_WEBRTC_CAPTURE_HEIGHT = 1600;
 const DESKTOP_WEBRTC_MIN_CAPTURE_WIDTH = 1280;
 const DESKTOP_WEBRTC_MIN_CAPTURE_HEIGHT = 800;
 const DESKTOP_WEBRTC_MAX_BITRATE_BPS = 16_000_000;
@@ -177,6 +178,7 @@ const WEBRTC_HOST_PERF_LOG_INTERVAL_MS = 15_000;
 const WEBRTC_HOST_STALLED_CAPTURE_SAMPLE_LIMIT = 6;
 const WEBRTC_HOST_MUTED_CAPTURE_RECOVERY_DELAY_MS = 20_000;
 const WEBRTC_MOVE_INPUT_PERF_LOG_INTERVAL_MS = 1_000;
+const WEBRTC_MOVE_INPUT_DISPATCH_DELAY_MS = 0;
 const WEBRTC_HOST_ANSWER_ICE_GATHERING_TIMEOUT_MS = 150;
 const WEBRTC_HOST_ANSWER_TIMEOUT_MS = 6_000;
 
@@ -401,7 +403,7 @@ const buildDesktopCaptureConstraints = (
       mandatory: {
         chromeMediaSource: 'desktop',
         chromeMediaSourceId: sourceId,
-        minFrameRate: DESKTOP_WEBRTC_TARGET_FPS,
+        minFrameRate: DESKTOP_WEBRTC_MIN_FPS,
         maxFrameRate: DESKTOP_WEBRTC_MAX_FPS,
         minWidth: DESKTOP_WEBRTC_MIN_CAPTURE_WIDTH,
         minHeight: DESKTOP_WEBRTC_MIN_CAPTURE_HEIGHT,
@@ -1296,7 +1298,7 @@ export function RemoteDesktopWebRtcHostProvider({
       }
       connection.moveDispatchTimer = window.setTimeout(() => {
         flushPendingMoveInput(connection);
-      }, 0);
+      }, WEBRTC_MOVE_INPUT_DISPATCH_DELAY_MS);
     },
     [flushPendingMoveInput]
   );
@@ -2031,12 +2033,8 @@ export function RemoteDesktopWebRtcHostProvider({
               iceConnectionState: peer.iceConnectionState,
               connectionState: peer.connectionState,
             });
-            if (
-              isCurrentHost() &&
-              (peer.connectionState === 'failed' || peer.iceConnectionState === 'failed')
-            ) {
-              stopHostForCurrentRequest();
-            }
+            // Data channel errors are not a capture failure. Let the peer connection's normal
+            // disconnected/failed handlers decide lifecycle so input bursts cannot tear down video.
           };
           channel.onmessage = nextEvent => {
             if (!isCurrentHost()) {
@@ -2141,13 +2139,15 @@ export function RemoteDesktopWebRtcHostProvider({
             flushPendingBufferedInput(connection);
             void enqueueReliableInput(connection, parsed, currentSessionId, receivedAt)
               .then(() => {
-                console.log('[RemoteDesktopWebRtcHost] Dispatched reliable input message', {
-                  label: channel.label,
-                  type: parsed.type,
-                  target: parsed.target,
-                  sessionId: currentSessionId,
-                  webrtcSessionId: request.webrtcSessionId,
-                });
+                if (shouldLogInputDebug()) {
+                  console.log('[RemoteDesktopWebRtcHost] Dispatched reliable input message', {
+                    label: channel.label,
+                    type: parsed.type,
+                    target: parsed.target,
+                    sessionId: currentSessionId,
+                    webrtcSessionId: request.webrtcSessionId,
+                  });
+                }
               })
               .catch(error => {
                 console.warn('[RemoteDesktopWebRtcHost] Failed to dispatch input message', {

@@ -1084,7 +1084,7 @@ export function RemoteWorkspaceDeviceSelector({
                     typeof rawDevicePreviewSrc === 'string' && rawDevicePreviewSrc.trim().length > 0
                       ? normalizeDevicePreviewSrc(rawDevicePreviewSrc, {
                           deviceId: device.deviceId,
-                          workspaceId: selectedWorkspaceId || workspace.id,
+                          workspaceId: workspace.id || selectedWorkspaceId,
                         })
                       : null;
                   const devicePreviewSrc = normalizedDevicePreviewSrc
@@ -1137,6 +1137,25 @@ export function RemoteWorkspaceDeviceSelector({
                                 alt=""
                                 className="h-full w-full object-cover"
                                 draggable={false}
+                                fallback={
+                                  <DevicePlatformBrandIcon
+                                    platform={device.platform}
+                                    className="h-5 w-5 text-neutral-500"
+                                  />
+                                }
+                                onLoad={() => {
+                                  if (!previewFailureKey) {
+                                    return;
+                                  }
+                                  setFailedPreviewSrcs(previous => {
+                                    if (!previous.has(previewFailureKey)) {
+                                      return previous;
+                                    }
+                                    const next = new Set(previous);
+                                    next.delete(previewFailureKey);
+                                    return next;
+                                  });
+                                }}
                                 onError={() => {
                                   const failedSrc = previewFailureKey ?? visibleDevicePreviewSrc;
                                   setFailedPreviewSrcs(previous => {

@@ -91,6 +91,7 @@ import {
   ProviderInvocationHandle,
   resumePausedSession,
   registerProviderInvocation,
+  setProviderNativeSessionId,
   setSessionHiddenUntilUserMessage,
   setSessionAutoApproveTools,
   unregisterProviderInvocation,
@@ -2006,7 +2007,12 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         prewarm, // Prewarm mode: use minimal prompt and tools for faster greeting generation
         attachments: requestAttachments,
         imageAttachment: requestBodyImageAttachment,
+        codexResumeSessionId,
       } = req.body ?? {};
+      const normalizedCodexResumeSessionId =
+        typeof codexResumeSessionId === 'string' && codexResumeSessionId.trim().length > 0
+          ? codexResumeSessionId.trim()
+          : null;
       const remoteUserAccessToken =
         typeof (req as any).remoteUserAccessToken === 'string'
           ? ((req as any).remoteUserAccessToken as string)
@@ -4665,6 +4671,7 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
             startTime,
             lastUserMessageAt: userMessageTimestamp,
             sessionId: actualSessionId,
+            sessionPath,
             writeEvent: safeWrite,
             lastActivity: Date.now(),
             agentName: agentConfig?.name,
@@ -4672,7 +4679,11 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
               ? String(agentConfig?.name || 'Session')
               : String(query || agentConfig?.name || 'Session'),
             provider: effectiveProviderForAgent,
+            model: effectiveModelForAgent ?? undefined,
             autoApproveTools: sessionAutoApproveTools,
+            ...(normalizedCodexResumeSessionId
+              ? { codexSessionId: normalizedCodexResumeSessionId }
+              : {}),
             ...(isPrewarmInvocation ? { hiddenUntilUserMessage: true, prewarm: true } : {}),
             // Status left undefined until process details are available
           },
@@ -4745,6 +4756,7 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
               toolCatalogSection,
               imageAttachment: requestImageAttachment,
               disableTools: disableToolsRequested,
+              codexResumeSessionId: normalizedCodexResumeSessionId,
               additionalEnv: additionalEnvForAttempt,
             })
             .then((invocationHandle: ProviderInvocationHandle) => {
@@ -4961,6 +4973,7 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                 startTime,
                 lastUserMessageAt: userMessageTimestamp,
                 sessionId: actualSessionId,
+                sessionPath,
                 writeEvent: safeWrite,
                 terminate: terminateChild,
                 stdinWrite: invocationHandle.write,
@@ -4972,7 +4985,11 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                   ? String(agentConfig?.name || 'Session')
                   : String(query || agentConfig?.name || 'Session'),
                 provider: effectiveProviderForAgent,
+                model: effectiveModelForAgent ?? undefined,
                 autoApproveTools: sessionAutoApproveTools,
+                ...(normalizedCodexResumeSessionId
+                  ? { codexSessionId: normalizedCodexResumeSessionId }
+                  : {}),
                 status: 'active', // Mark as fully active now that we have process details
                 // Do not re-apply prewarm hidden flags here: the entry may have already been
                 // claimed/unhidden by an incoming user message while the invocation was starting.
@@ -5114,6 +5131,23 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
               const handleInvocationEvent = (event: any) => {
                 if (!event || typeof event !== 'object') {
                   return;
+                }
+                if (
+                  effectiveProviderForAgent === 'codex' &&
+                  event.type === 'session.created' &&
+                  typeof event.session_id === 'string' &&
+                  event.session_id.trim().length > 0
+                ) {
+                  const stored = setProviderNativeSessionId({
+                    sessionId: actualSessionId,
+                    provider: 'codex',
+                    nativeSessionId: event.session_id.trim(),
+                  });
+                  if (!stored) {
+                    console.warn(
+                      `⚠️ [ProviderInvocationRouter] Could not persist Codex native session id for ${actualSessionId}`
+                    );
+                  }
                 }
                 if (!firstParsedEventLogged) {
                   firstParsedEventLogged = true;

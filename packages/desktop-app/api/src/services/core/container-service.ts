@@ -2260,6 +2260,9 @@ export class PodmanContainerBackend implements ContainerBackend {
 // DockerContainerBackend moved to docker-container-backend.ts (disabled)
 
 export class ContainerBackendManager {
+  private readonly disabled =
+    String(process.env.AGLIT_DISABLE_CONTAINER_BACKEND || '').trim() === '1';
+
   private readonly backends: Record<ContainerRuntime, ContainerBackend | undefined> = {
     podman: new PodmanContainerBackend(),
     docker: undefined,
@@ -2272,6 +2275,10 @@ export class ContainerBackendManager {
   }
 
   private buildPreferenceOrder(preferred?: ContainerRuntime): ContainerRuntime[] {
+    if (this.disabled) {
+      return [];
+    }
+
     const order: ContainerRuntime[] = [];
     const pushUnique = (runtime: ContainerRuntime | undefined) => {
       if (!runtime) {
@@ -2362,6 +2369,10 @@ export class ContainerBackendManager {
   }
 
   getBackendSync(runtime: ContainerRuntime): ContainerBackend | null {
+    if (this.disabled) {
+      return null;
+    }
+
     const backend = this.readyBackends.get(runtime);
     if (backend) {
       return backend;
@@ -2370,6 +2381,10 @@ export class ContainerBackendManager {
   }
 
   async cleanup(): Promise<void> {
+    if (this.disabled) {
+      return;
+    }
+
     await Promise.all(
       Object.values(this.backends).map(async backend => {
         try {

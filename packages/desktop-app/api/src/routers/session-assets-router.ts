@@ -25,6 +25,10 @@ const DEVICE_LATEST_FRAME_CACHE_MS = Math.max(
   0,
   Number.parseInt(process.env.AGLIT_DEVICE_LATEST_FRAME_CACHE_MS || '750', 10) || 750
 );
+const DEVICE_LATEST_FRAME_CAPTURE_TIMEOUT_MS = Math.max(
+  250,
+  Number.parseInt(process.env.AGLIT_DEVICE_LATEST_FRAME_CAPTURE_TIMEOUT_MS || '3000', 10) || 3000
+);
 const HOST_FILE_TEXT_EXTENSIONS = new Set([
   '.txt',
   '.log',
@@ -771,8 +775,17 @@ export function createSessionAssetsRouter(
     if (!deps.captureLatestDeviceFrame) {
       throw new Error('Latest device frame capture is unavailable');
     }
-    latestDeviceFrameInFlight = deps
-      .captureLatestDeviceFrame()
+    const captureLatestDeviceFrame = deps.captureLatestDeviceFrame;
+    latestDeviceFrameInFlight = new Promise<Buffer>((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        reject(
+          new Error(
+            `Latest device frame capture timed out after ${DEVICE_LATEST_FRAME_CAPTURE_TIMEOUT_MS}ms`
+          )
+        );
+      }, DEVICE_LATEST_FRAME_CAPTURE_TIMEOUT_MS);
+      captureLatestDeviceFrame().then(resolve, reject).finally(() => clearTimeout(timeout));
+    })
       .then(buffer => {
         latestDeviceFrameCache = { buffer, capturedAt: Date.now() };
         return buffer;

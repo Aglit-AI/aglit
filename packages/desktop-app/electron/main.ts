@@ -2408,6 +2408,7 @@ import {
   createTerminalSessionsRouter,
   createToolProvidersRouter,
   createUserOAuthRouter,
+  recoverStaleCodexProviderInvocations,
   createUserRouter,
   createUserSettingsRouter,
   DesktopAppProfileService,
@@ -2968,9 +2969,10 @@ const shouldKeepManagedRendererHotWhenHidden = (): boolean =>
   );
 
 const shouldSkipManagedLocalWindowAtStartup = (): boolean =>
+  parseBoolEnv(process.env.AGLIT_SKIP_LOCAL_WINDOW, false) ||
   shouldStartHiddenForManagedRuntime() &&
-  !parseBoolEnv(process.env.AGLIT_MANAGED_CREATE_LOCAL_WINDOW, false) &&
-  process.platform === 'linux';
+    !parseBoolEnv(process.env.AGLIT_MANAGED_CREATE_LOCAL_WINDOW, false) &&
+    process.platform === 'linux';
 
 // For managed remote/headless guests (and the supervisor process that orchestrates
 // zero-downtime generations), force the app to be an "accessory" with no Dock icon
@@ -3004,6 +3006,55 @@ if (readBooleanSystemSetting('runInVirtualMachine') === true && !process.env.AGL
 if (envPreset === 'development' && !process.env.AGLIT_SDK_XPC_ONLY) {
   process.env.AGLIT_SDK_XPC_ONLY = '0';
 }
+
+const appendRendererJsHeapLimit = (): void => {
+  if (!app?.commandLine) {
+    return;
+  }
+  const configuredLimit = (process.env.AGLIT_ELECTRON_RENDERER_OLD_SPACE_MB || '').trim();
+  const defaultLimit =
+    readBooleanSystemSetting('runInVirtualMachine') === true ||
+    process.env.AGLIT_MANAGED_RUNTIME === '1'
+      ? '2048'
+      : '';
+  const rawLimit = configuredLimit || defaultLimit;
+  const limitMb = Number.parseInt(rawLimit, 10);
+  if (!Number.isFinite(limitMb) || limitMb <= 0) {
+    return;
+  }
+  const boundedLimitMb = Math.max(512, Math.min(limitMb, 8192));
+  const extraJsFlags = (process.env.AGLIT_ELECTRON_JS_FLAGS || '').trim();
+  const jsFlags = [`--max-old-space-size=${boundedLimitMb}`, extraJsFlags]
+    .filter(Boolean)
+    .join(' ');
+  app.commandLine.appendSwitch('js-flags', jsFlags);
+  console.log(`[Performance] Electron renderer JS heap limit set to ${boundedLimitMb} MB`);
+};
+
+appendRendererJsHeapLimit();
+
+const disableElectronHardwareAcceleration = (): void => {
+  if (!parseBoolEnv(process.env.AGLIT_DISABLE_ELECTRON_HARDWARE_ACCELERATION, false)) {
+    return;
+  }
+  if (!app) {
+    return;
+  }
+  app.disableHardwareAcceleration?.();
+  if (!app.commandLine) {
+    return;
+  }
+  app.commandLine.appendSwitch('disable-gpu');
+  app.commandLine.appendSwitch('disable-gpu-compositing');
+  app.commandLine.appendSwitch('disable-accelerated-2d-canvas');
+  app.commandLine.appendSwitch('disable-accelerated-video-decode');
+  app.commandLine.appendSwitch('disable-accelerated-video-encode');
+  app.commandLine.appendSwitch('disable-webrtc-hw-decoding');
+  app.commandLine.appendSwitch('disable-webrtc-hw-encoding');
+  console.log('[Performance] Disabled Chromium GPU and hardware video acceleration');
+};
+
+disableElectronHardwareAcceleration();
 
 if (
   app?.commandLine &&
@@ -3606,6 +3657,7 @@ let processingPendingDeepLinks = false;
 const browserViews = new Map<string, any>();
 let autoUpdaterService: AutoUpdaterService | null = null;
 let sleepBlockerId: number | null = null;
+let appSuspensionBlockerId: number | null = null;
 let statusTray: any = null;
 let trayMenuUpdateTimer: NodeJS.Timeout | null = null;
 let trayDesktopActionRecordingEnabled = false;
@@ -3679,8 +3731,11 @@ function preventDisplaySleep(): void {
     return;
   }
   sleepBlockerId = powerSaveBlocker.start('prevent-display-sleep');
+  if (appSuspensionBlockerId === null || !powerSaveBlocker.isStarted(appSuspensionBlockerId)) {
+    appSuspensionBlockerId = powerSaveBlocker.start('prevent-app-suspension');
+  }
   console.log(
-    `🔋 [SleepPrevention] Display sleep prevention enabled (blocker ID: ${sleepBlockerId})`
+    `🔋 [SleepPrevention] Display sleep prevention enabled (display blocker ID: ${sleepBlockerId}, app blocker ID: ${appSuspensionBlockerId})`
   );
 }
 
@@ -3697,6 +3752,13 @@ function allowDisplaySleep(): void {
       `🔋 [SleepPrevention] Display sleep prevention disabled (blocker ID: ${sleepBlockerId})`
     );
     sleepBlockerId = null;
+  }
+  if (appSuspensionBlockerId !== null && powerSaveBlocker.isStarted(appSuspensionBlockerId)) {
+    powerSaveBlocker.stop(appSuspensionBlockerId);
+    console.log(
+      `🔋 [SleepPrevention] App suspension prevention disabled (blocker ID: ${appSuspensionBlockerId})`
+    );
+    appSuspensionBlockerId = null;
   }
 }
 
@@ -10063,6 +10125,15 @@ if (shouldRunRuntimeSupervisor) {
       }
       servicesInitialized = true;
       startStaleRestartResourceReaper();
+      void recoverStaleCodexProviderInvocations()
+        .then(result => {
+          if (result.attempted > 0) {
+            console.log('[Startup] Codex native recovery result:', result);
+          }
+        })
+        .catch(error => {
+          console.warn('⚠️ [Startup] Codex native recovery failed:', error);
+        });
 
       const demoModeState = await syncMacDemoModeForStartup();
       if (!demoModeState.success) {
@@ -10175,6 +10246,15 @@ if (shouldRunRuntimeSupervisor) {
     try {
       await initializeServices();
       servicesInitialized = true; // Mark as initialized
+      void recoverStaleCodexProviderInvocations()
+        .then(result => {
+          if (result.attempted > 0) {
+            console.log('[Startup] Codex native recovery result:', result);
+          }
+        })
+        .catch(error => {
+          console.warn('⚠️ [Startup] Codex native recovery failed:', error);
+        });
       console.log('✅ MCP Server started successfully in Node.js mode');
       // Keep process running for Claude Desktop stdio communication
     } catch (error) {

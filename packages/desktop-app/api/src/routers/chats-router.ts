@@ -2165,12 +2165,28 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         });
       }
 
+      const seededFirstFrame = await desktopService.seedInteractiveStreamFrame({
+        agentId: resolvedAgentId,
+        sessionId,
+        streamId,
+        streamType: 'desktop',
+        captureTarget,
+        streamTransport,
+        label,
+        metadata: {
+          displayId: resolvedDisplayId,
+          displayBounds,
+          source: 'start_desktop_live_stream',
+        },
+      });
+
       return res.json({
         success: true,
         streamId,
         displayId: resolvedDisplayId,
         ...(displayBounds ? { displayBounds } : {}),
         streamTransport,
+        seededFirstFrame: Boolean(seededFirstFrame),
       });
     } catch (error: any) {
       console.error('❌ [DesktopChat] Failed to start desktop live stream:', error);

@@ -2311,21 +2311,42 @@ export class WindowRecordingService {
 
     try {
       if (process.platform !== 'darwin' && !this.getScreenCaptureKitWorker()) {
-        if (process.platform === 'linux') {
-          return await this.captureDisplayScreenshotViaLinuxFallbackToBuffer(
+        try {
+          return await this.captureDisplayScreenshotViaDesktopCapturerToBuffer(
+            displayId,
             format,
             quality,
             width,
             height
           );
+        } catch (desktopCapturerError) {
+          if (process.platform === 'linux') {
+            console.warn(
+              '[WindowRecordingService] Linux desktopCapturer display capture failed; trying Linux screenshot fallback:',
+              desktopCapturerError
+            );
+            return await this.captureDisplayScreenshotViaLinuxFallbackToBuffer(
+              format,
+              quality,
+              width,
+              height
+            );
+          }
+          if (process.platform === 'win32') {
+            console.warn(
+              '[WindowRecordingService] Windows desktopCapturer display capture failed; trying CopyFromScreen fallback:',
+              desktopCapturerError
+            );
+            return await this.captureDisplayScreenshotViaWindowsFallbackToBuffer(
+              displayId,
+              format,
+              quality,
+              width,
+              height
+            );
+          }
+          throw desktopCapturerError;
         }
-        return await this.captureDisplayScreenshotViaDesktopCapturerToBuffer(
-          displayId,
-          format,
-          quality,
-          width,
-          height
-        );
       }
       return await captureDisplayViaScreenCaptureKit(5000);
     } catch (error) {
@@ -2397,6 +2418,15 @@ export class WindowRecordingService {
       }
       if (process.platform === 'linux') {
         return await this.captureDisplayScreenshotViaLinuxFallbackToBuffer(
+          format,
+          quality,
+          width,
+          height
+        );
+      }
+      if (process.platform === 'win32') {
+        return await this.captureDisplayScreenshotViaWindowsFallbackToBuffer(
+          displayId,
           format,
           quality,
           width,
@@ -2595,6 +2625,115 @@ export class WindowRecordingService {
       } else {
         return image.png({ compressionLevel: 9 }).toBuffer();
       }
+    } finally {
+      await fs.unlink(tempPngPath).catch(() => undefined);
+    }
+  }
+
+  private lookupDisplayCaptureBounds(
+    displayId: number | string
+  ): { x: number; y: number; width: number; height: number } | null {
+    if (!this.screen) {
+      return null;
+    }
+
+    try {
+      const displays = this.screen.getAllDisplays();
+      if (!displays.length) {
+        return null;
+      }
+
+      const targetId =
+        typeof displayId === 'number'
+          ? String(Math.trunc(displayId))
+          : typeof displayId === 'string'
+            ? displayId.trim()
+            : '';
+      const targetIndex =
+        typeof displayId === 'number' && Number.isFinite(displayId)
+          ? Math.max(0, Math.trunc(displayId) - 1)
+          : Number.isFinite(Number.parseInt(targetId, 10))
+            ? Math.max(0, Number.parseInt(targetId, 10) - 1)
+            : -1;
+
+      const selected =
+        displays.find(display => String(display.id) === targetId) ??
+        (targetIndex >= 0 ? displays[targetIndex] : undefined) ??
+        this.screen.getPrimaryDisplay() ??
+        displays[0];
+
+      if (!selected?.bounds) {
+        return null;
+      }
+
+      return {
+        x: Math.round(selected.bounds.x ?? 0),
+        y: Math.round(selected.bounds.y ?? 0),
+        width: Math.max(1, Math.round(selected.bounds.width)),
+        height: Math.max(1, Math.round(selected.bounds.height)),
+      };
+    } catch (error) {
+      console.warn('⚠️ [WindowRecordingService] Failed to resolve display capture bounds:', error);
+      return null;
+    }
+  }
+
+  private async captureDisplayScreenshotViaWindowsFallbackToBuffer(
+    displayId: number | string,
+    format: 'webp' | 'jpeg' | 'png',
+    quality: number,
+    width?: number,
+    height?: number
+  ): Promise<Buffer> {
+    if (process.platform !== 'win32') {
+      throw new Error('Windows display fallback is only available on Windows');
+    }
+
+    const bounds = this.lookupDisplayCaptureBounds(displayId);
+    if (!bounds) {
+      throw new Error('Display bounds unavailable for Windows fallback capture');
+    }
+
+    const targetWidth = Math.max(1, Math.round(width || bounds.width));
+    const targetHeight = Math.max(1, Math.round(height || bounds.height));
+    const tempPngPath = path.join(
+      os.tmpdir(),
+      `aglits-display-capture-${Date.now()}-${Math.random().toString(36).slice(2, 10)}.png`
+    );
+    const escapedTempPath = tempPngPath.replace(/'/g, "''");
+    const captureScript = [
+      '$ErrorActionPreference = "Stop"',
+      'Add-Type -AssemblyName System.Drawing',
+      `$bitmap = New-Object System.Drawing.Bitmap ${bounds.width}, ${bounds.height}`,
+      '$graphics = [System.Drawing.Graphics]::FromImage($bitmap)',
+      'try {',
+      `  $graphics.CopyFromScreen(${bounds.x}, ${bounds.y}, 0, 0, $bitmap.Size, [System.Drawing.CopyPixelOperation]::SourceCopy)`,
+      `  $bitmap.Save('${escapedTempPath}', [System.Drawing.Imaging.ImageFormat]::Png)`,
+      '} finally {',
+      '  $graphics.Dispose()',
+      '  $bitmap.Dispose()',
+      '}',
+    ].join('; ');
+
+    await execFileAsync(
+      'powershell',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', captureScript],
+      {
+        timeout: 10000,
+        maxBuffer: 4 * 1024 * 1024,
+      }
+    );
+
+    try {
+      return await this.convertImageBufferToTargetFormat(
+        await fs.readFile(tempPngPath),
+        format,
+        quality,
+        {
+          width: targetWidth,
+          height: targetHeight,
+        }
+      );
     } finally {
       await fs.unlink(tempPngPath).catch(() => undefined);
     }

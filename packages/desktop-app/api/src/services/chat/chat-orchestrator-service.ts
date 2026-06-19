@@ -149,6 +149,7 @@ export interface ProviderInvocationRequest {
    * the same sessionId as the main invocation but are independent processes.
    */
   isSubInvocation?: boolean;
+  codexResumeSessionId?: string | null;
 }
 
 export interface ProviderInvocationHandle {
@@ -172,6 +173,7 @@ interface ProviderInvocationRegistryEntry {
   startTime: number;
   lastUserMessageAt?: number;
   sessionId?: string;
+  sessionPath?: string;
   writeEvent?: (event: Record<string, unknown>) => void;
   subscribers?: Set<(event: Record<string, unknown>) => void>;
   terminate?: (signal?: NodeJS.Signals) => void;
@@ -183,6 +185,7 @@ interface ProviderInvocationRegistryEntry {
   title?: string;
   provider?: string;
   model?: string;
+  codexSessionId?: string;
   /** True if p1_system respond_to_user was called during this session */
   finalized?: boolean;
   /** True when session is waiting for user approval (tool or permission) */
@@ -935,20 +938,29 @@ export function notifyActiveSessionsChanged(
   }
 }
 
-const ACTIVE_INVOCATIONS_DIR = path.join(
-  os.homedir(),
-  '.aglit-ai',
-  'runtime',
-  'active-provider-invocations'
-);
+const ACTIVE_INVOCATIONS_DIR =
+  typeof process.env.AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR === 'string' &&
+  process.env.AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR.trim().length > 0
+    ? process.env.AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR.trim()
+    : path.join(os.homedir(), '.aglit-ai', 'runtime', 'active-provider-invocations');
 
 interface PersistedInvocationEntry {
   streamId: string;
   agentId: string;
   sessionId?: string;
+  sessionPath?: string;
   startTime: number;
   pid?: number;
+  ownerProcessPid?: number;
   status?: 'active' | 'stopped' | 'ended';
+  provider?: string;
+  model?: string;
+  codexSessionId?: string;
+  lastActivity?: number;
+  prewarm?: boolean;
+  hiddenUntilUserMessage?: boolean;
+  awaitingUserMessage?: boolean;
+  pausedByUser?: boolean;
 }
 
 const sanitizeStreamIdForFilename = (streamId: string): string =>
@@ -984,8 +996,19 @@ const persistActiveInvocationRecord = (
       streamId,
       agentId: entry.agentId,
       sessionId: entry.sessionId,
+      sessionPath: entry.sessionPath,
       startTime: entry.startTime,
       pid: entry.pid,
+      ownerProcessPid: process.pid,
+      status: entry.status,
+      provider: entry.provider,
+      model: entry.model,
+      codexSessionId: entry.codexSessionId,
+      lastActivity: entry.lastActivity,
+      prewarm: entry.prewarm,
+      hiddenUntilUserMessage: entry.hiddenUntilUserMessage,
+      awaitingUserMessage: entry.awaitingUserMessage,
+      pausedByUser: entry.pausedByUser,
     };
     fs.writeFileSync(getInvocationPath(streamId), JSON.stringify(record, null, 2), 'utf8');
   } catch (error) {
@@ -1072,6 +1095,134 @@ export const removePersistedInvocationsForSession = (sessionId: string): number 
   return removed;
 };
 
+const resolvePersistedInvocationSessionPath = (record: PersistedInvocationEntry): string | null => {
+  if (typeof record.sessionPath === 'string' && record.sessionPath.trim().length > 0) {
+    return record.sessionPath.trim();
+  }
+  if (!record.agentId || !record.sessionId) {
+    return null;
+  }
+  return path.join(
+    PathManager.getUserDataPath(),
+    'agents',
+    record.agentId,
+    'sessions',
+    record.sessionId
+  );
+};
+
+const terminatePersistedInvocationPid = (pid?: number): void => {
+  if (!pid || pid <= 0) {
+    return;
+  }
+  const target = process.platform !== 'win32' ? -pid : pid;
+  try {
+    process.kill(target, 'SIGTERM');
+  } catch {
+    // Already gone or not killable.
+  }
+};
+
+export async function recoverStaleCodexProviderInvocations(): Promise<{
+  attempted: number;
+  nativeStarted: number;
+  fallbackStarted: number;
+  failed: number;
+}> {
+  const records = readPersistedInvocationRecords();
+  let attempted = 0;
+  let nativeStarted = 0;
+  let fallbackStarted = 0;
+  let failed = 0;
+
+  for (const record of records) {
+    const provider = typeof record.provider === 'string' ? record.provider.trim().toLowerCase() : '';
+    const codexSessionId =
+      typeof record.codexSessionId === 'string' && record.codexSessionId.trim().length > 0
+        ? record.codexSessionId.trim()
+        : null;
+    if (provider !== 'codex' || !codexSessionId || !record.sessionId || !record.agentId) {
+      continue;
+    }
+    if (
+      record.prewarm === true ||
+      record.hiddenUntilUserMessage === true ||
+      record.awaitingUserMessage === true ||
+      record.pausedByUser === true
+    ) {
+      continue;
+    }
+
+    const hasLiveInvocation = Array.from(activeProviderInvocations.values()).some(
+      entry => entry.sessionId === record.sessionId && entry.status === 'active'
+    );
+    if (hasLiveInvocation) {
+      continue;
+    }
+    if (
+      record.ownerProcessPid &&
+      record.ownerProcessPid !== process.pid &&
+      isProcessAlive(record.ownerProcessPid)
+    ) {
+      continue;
+    }
+
+    const sessionPath = resolvePersistedInvocationSessionPath(record);
+    if (!sessionPath || !fs.existsSync(sessionPath)) {
+      removePersistedInvocationRecord(record.streamId);
+      continue;
+    }
+
+    attempted += 1;
+    terminatePersistedInvocationPid(record.pid);
+
+    console.log(
+      `🔄 [ProviderInvocationRegistry] Recovering stale Codex invocation session=${record.sessionId} codexSession=${codexSessionId}`
+    );
+
+    const nativeStartedOk = await invokeSession({
+      agentId: record.agentId,
+      sessionId: record.sessionId,
+      query: 'continue',
+      model: typeof record.model === 'string' ? record.model : null,
+      provider: 'codex',
+      suppressUserMessageLog: true,
+      recordUserMessage: false,
+      isRecoverySession: true,
+      codexResumeSessionId: codexSessionId,
+    });
+
+    if (nativeStartedOk) {
+      nativeStarted += 1;
+      continue;
+    }
+
+    console.warn(
+      `⚠️ [ProviderInvocationRegistry] Native Codex resume failed for ${record.sessionId}; falling back to Aglit transcript prefill`
+    );
+    const fallbackStartedOk = await invokeSession({
+      agentId: record.agentId,
+      sessionId: record.sessionId,
+      query:
+        'The previous app process stopped before this session finished. Continue the pending user request from the existing conversation context and call p1_system respond_to_user when finished or blocked.',
+      model: typeof record.model === 'string' ? record.model : null,
+      provider: 'codex',
+      suppressUserMessageLog: true,
+      recordUserMessage: false,
+      isRecoverySession: false,
+    });
+
+    if (fallbackStartedOk) {
+      fallbackStarted += 1;
+      continue;
+    }
+
+    failed += 1;
+  }
+
+  return { attempted, nativeStarted, fallbackStarted, failed };
+}
+
 // Disabled: Hydrating sessions on app restart causes auto-resume bugs where:
 // 1. Sessions appear "active" in UI but stdout/stderr are not reconnected
 // 2. Frontend polls /provider-invocations/active and shows zombie sessions
@@ -1142,6 +1293,33 @@ export function unregisterProviderInvocation(
   }
   // Notify subscribers that active sessions changed
   notifyActiveSessionsChanged('session-end');
+}
+
+export function setProviderNativeSessionId(params: {
+  sessionId: string;
+  provider: 'codex';
+  nativeSessionId: string;
+}): boolean {
+  const sessionId = params.sessionId.trim();
+  const nativeSessionId = params.nativeSessionId.trim();
+  if (!sessionId || !nativeSessionId) {
+    return false;
+  }
+
+  for (const [streamId, entry] of activeProviderInvocations.entries()) {
+    if (entry.sessionId !== sessionId) {
+      continue;
+    }
+    if (params.provider === 'codex') {
+      entry.codexSessionId = nativeSessionId;
+    }
+    entry.provider = params.provider;
+    entry.lastActivity = Date.now();
+    persistActiveInvocationRecord(streamId, entry);
+    return true;
+  }
+
+  return false;
 }
 
 const clearPauseTimeout = (sessionId: string): void => {
@@ -2754,6 +2932,7 @@ export interface InvokeSessionOptions {
   requestScopedPublicApiToken?: string | null;
   requestScopedModelProxyToken?: string | null;
   requestScopedUserToken?: string | null;
+  codexResumeSessionId?: string | null;
   /** Hidden mode: skip file I/O, capture response from stream. Returns response in result. */
   hidden?: boolean;
 }
@@ -2999,6 +3178,7 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
     requestScopedPublicApiToken = null,
     requestScopedModelProxyToken = null,
     requestScopedUserToken = null,
+    codexResumeSessionId = null,
   } = options;
 
   try {
@@ -3022,6 +3202,7 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
       reasoningEffort,
       isSubInvocation,
       isRecoverySession,
+      hasCodexResumeSessionId: Boolean(codexResumeSessionId),
     });
     const response = await fetch(
       `${getInternalServerUrl()}/chats/${encodeURIComponent(agentId)}/stream`,
@@ -3050,6 +3231,7 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
           isSubInvocation,
           voiceMode,
           prewarm,
+          codexResumeSessionId,
           imageAttachment: imageAttachment
             ? {
                 path: imageAttachment.path,
@@ -3871,7 +4053,10 @@ export class ChatOrchestratorService {
     // On Windows, prefer stdin for prompt delivery to avoid the ~32KB CreateProcess limit.
     const useStdinForPrompt =
       process.platform === 'win32' && typeof prompt === 'string' && prompt.length > 0;
-    let sanitized = adapter.sanitizeArgs(finalProviderArgs, prompt, { useStdinForPrompt });
+    let sanitized = adapter.sanitizeArgs(finalProviderArgs, prompt, {
+      useStdinForPrompt,
+      codexResumeSessionId: provider === 'codex' ? request.codexResumeSessionId : null,
+    });
     let promptStdinContent: string | null = null;
     if (useStdinForPrompt) {
       promptStdinContent = sanitized.promptText ?? prompt ?? null;
@@ -4271,6 +4456,12 @@ export class ChatOrchestratorService {
       };
 
       if (shouldRestart) {
+        const nativeCodexSessionId =
+          request.provider === 'codex' &&
+          typeof exitEntry?.[1]?.codexSessionId === 'string' &&
+          exitEntry[1].codexSessionId.trim().length > 0
+            ? exitEntry[1].codexSessionId.trim()
+            : null;
         const isErrorRetry = shouldRetryErrorOnce;
         const attemptNumber = isErrorRetry
           ? getAndIncrementErrorRetryAttempts(sessionId)
@@ -4349,6 +4540,33 @@ export class ChatOrchestratorService {
             // Drop the old invocation entry immediately before recovery restart so
             // the new stream can register cleanly for the same session.
             doUnregister();
+
+            if (nativeCodexSessionId) {
+              const nativeResumeStarted = await invokeSession({
+                agentId,
+                sessionId,
+                query: 'continue',
+                model: request.model ?? null,
+                provider: 'codex',
+                suppressUserMessageLog: true,
+                recordUserMessage: false,
+                isRecoverySession: true,
+                codexResumeSessionId: nativeCodexSessionId,
+                requestScopedPublicApiToken:
+                  typeof request.additionalEnv?.AGLIT_PUBLIC_API_ACCESS_TOKEN === 'string'
+                    ? request.additionalEnv.AGLIT_PUBLIC_API_ACCESS_TOKEN
+                    : null,
+              });
+              if (nativeResumeStarted) {
+                console.log(
+                  `✅ [ChatOrchestratorService] Restarted Codex session ${sessionId} via native resume`
+                );
+                return;
+              }
+              console.warn(
+                `⚠️ [ChatOrchestratorService] Codex native resume failed for ${sessionId}; falling back to Aglit transcript recovery`
+              );
+            }
 
             // Use invokeSession helper which goes through provider-request-handler
             // This ensures proper registration in activeProviderInvocations

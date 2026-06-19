@@ -89,7 +89,10 @@ export { BrowserProfileService } from './services/profile/browser-profile-servic
 export { TerminalProfileService } from './services/profile/terminal-profile-service';
 export { DesktopAppProfileService } from './services/profile/desktop-app-profile-service';
 export { OAuthCredentialService } from './services/remote/oauth-credential-service';
-export { ChatOrchestratorService } from './services/chat/chat-orchestrator-service';
+export {
+  ChatOrchestratorService,
+  recoverStaleCodexProviderInvocations,
+} from './services/chat/chat-orchestrator-service';
 export { ChatHistoryService } from './services/chat/chat-history-service';
 export { ConversationSearchService } from './services/chat/conversation-search-service';
 export { SubscriptionProxyService as SubscriptionService } from './services/subscription/subscription-proxy-service';

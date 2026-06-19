@@ -315,8 +315,9 @@ export class PushNotificationService {
         return null;
       }
 
-      const agentId = decodeURIComponent(segments[sessionAssetsIndex + 1]);
+      const scopeSegment = decodeURIComponent(segments[sessionAssetsIndex + 1]);
       const sessionId = decodeURIComponent(segments[sessionAssetsIndex + 2]);
+      const isScopedSessionAsset = scopeSegment === 'sessions';
       const restSegments = segments
         .slice(sessionAssetsIndex + 3)
         .map(segment => decodeURIComponent(segment));
@@ -324,14 +325,18 @@ export class PushNotificationService {
         return null;
       }
 
-      const localPath = path.join(
-        PathManager.getUserDataPath(),
-        'agents',
-        agentId,
-        'sessions',
-        sessionId,
-        ...restSegments
-      );
+      const localPath = isScopedSessionAsset
+        ? this.storageManager.getFullFilePath(['sessions', sessionId, ...restSegments], {
+            ensureDirectory: false,
+          })
+        : path.join(
+            PathManager.getUserDataPath(),
+            'agents',
+            scopeSegment,
+            'sessions',
+            sessionId,
+            ...restSegments
+          );
       if (!fs.existsSync(localPath)) {
         console.warn(
           `🔔 [PushNotificationService] Local notification image file missing: ${localPath}`
@@ -941,6 +946,7 @@ export class PushNotificationService {
       agentId,
       sessionId,
       deepLink: `${APP_SCHEME}://session/${agentId}/${sessionId}`,
+      ...(options?.imageUrl ? { imageUrl: options.imageUrl } : {}),
     };
 
     const payload: PushNotificationPayload = {
