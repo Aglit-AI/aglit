@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
 
@@ -161,7 +162,6 @@ function ensureMagick() {
 // Default paths relative to project root
 const PROJECT_ROOT = path.resolve(__dirname, '..', '..');
 const DEFAULT_VRM = path.join(PROJECT_ROOT, 'packages/desktop-app/public/models/aglit.vrm');
-const DEFAULT_LOGO = path.join(PROJECT_ROOT, 'packages/desktop-app/public/models/aglit-extract/star_logo.png');
 
 // Default parameters for Aglit avatar (bunny removal + logo placement)
 const DEFAULTS = {
@@ -187,7 +187,7 @@ function main() {
     console.log('  --image-index <n>    Texture index to patch (default: 7)');
     console.log('  --cover-circle x,y,r Circle to cover bunny (default: 3086,1183,70)');
     console.log('  --fill-color <color> Fill color for cover circle (default: #FDFAFB)');
-    console.log('  --logo <path>        Logo image path (default: star_logo.png)');
+    console.log('  --logo <path>        Optional logo image path');
     console.log('  --logo-size <n>      Logo size in pixels (default: 140)');
     console.log('  --logo-pos x,y       Logo position (default: 3016,1113)');
     console.log('  --out <file>         Output file (default: overwrite input)');
@@ -195,10 +195,11 @@ function main() {
   }
 
   const imageIndex = Number.parseInt(args['image-index'] || String(DEFAULTS.imageIndex), 10);
-  const workDir = args['workdir'] || path.join(path.dirname(vrmPath), 'aglit-extract');
+  const workDir =
+    args['workdir'] || path.join(os.tmpdir(), `aglit-vrm-texture-${Date.now().toString(36)}`);
   const fillColor = args['fill-color'] || DEFAULTS.fillColor;
   const coverCircle = args['cover-circle'] ? parseTuple(args['cover-circle'], 3) : DEFAULTS.coverCircle;
-  const logoPath = args.logo ? path.resolve(args.logo) : DEFAULT_LOGO;
+  const logoPath = args.logo ? path.resolve(args.logo) : null;
   const logoSize = Number.parseInt(args['logo-size'] || String(DEFAULTS.logoSize), 10);
   const logoPos = args['logo-pos'] ? parseTuple(args['logo-pos'], 2) : DEFAULTS.logoPos;
   const logoColor = args['logo-color'] || '#1a2a4d';

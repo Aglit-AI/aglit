@@ -202,7 +202,7 @@ if (shouldBuildDesktopBundle) {
   process.exit(1);
 }
 
-const reuseExistingChatDist = shouldSkipBuild && !existsSync(desktopDist) && getPublicDistIndex();
+const reuseExistingChatDist = shouldSkipBuild && getPublicDistIndex();
 
 if (!reuseExistingChatDist && !existsSync(desktopDist)) {
   console.error('[copy-chat-dist] Desktop dist not found at', desktopDist);
@@ -274,7 +274,7 @@ const copyWorkspaceCompanyAssets = (workspaceEntry, assetSourceDir) => {
   const destinationDir = path.join(staticCompanyAssetsDir, workspaceEntry.vanitySubdomains[0]);
   mkdirSync(destinationDir, { recursive: true });
   for (const entry of readdirSync(assetSourceDir, { withFileTypes: true })) {
-    if (!entry.isFile() || !entry.name.startsWith('company-logo.')) {
+    if (!entry.isFile()) {
       continue;
     }
     cpSync(path.join(assetSourceDir, entry.name), path.join(destinationDir, entry.name));

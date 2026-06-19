@@ -93,13 +93,17 @@ withLock(() => {
   fs.rmSync(backupRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   resetDirectory(stagingRoot);
 
-  const copyCompanyLogoFiles = (sourceDir, destinationDir) => {
+  const copyCompanyAssetFiles = (sourceDir, destinationDir, options = {}) => {
     if (!fs.existsSync(sourceDir)) {
       return;
     }
+    const { companyLogosOnly = false } = options;
     fs.mkdirSync(destinationDir, { recursive: true });
     for (const entry of fs.readdirSync(sourceDir, { withFileTypes: true })) {
-      if (!entry.isFile() || !entry.name.startsWith('company-logo.')) {
+      if (!entry.isFile()) {
+        continue;
+      }
+      if (companyLogosOnly && !entry.name.startsWith('company-logo.')) {
         continue;
       }
       fs.cpSync(path.join(sourceDir, entry.name), path.join(destinationDir, entry.name));
@@ -114,7 +118,7 @@ withLock(() => {
     ) {
       return;
     }
-    copyCompanyLogoFiles(
+    copyCompanyAssetFiles(
       assetSourceDir,
       path.join(stagingRoot, workspaceEntry.vanitySubdomains[0])
     );
@@ -146,7 +150,9 @@ withLock(() => {
     if (!entry.isDirectory()) {
       continue;
     }
-    copyCompanyLogoFiles(path.join(sourceRoot, entry.name), path.join(stagingRoot, entry.name));
+    copyCompanyAssetFiles(path.join(sourceRoot, entry.name), path.join(stagingRoot, entry.name), {
+      companyLogosOnly: true,
+    });
   }
 
   fs.mkdirSync(path.dirname(targetRoot), { recursive: true });
