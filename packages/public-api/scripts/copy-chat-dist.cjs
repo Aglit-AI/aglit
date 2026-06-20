@@ -132,6 +132,42 @@ function bundlesMatch() {
   return Buffer.compare(desktopIndex, publicIndex) === 0;
 }
 
+function shouldCopyDesktopDistEntry(sourcePath) {
+  const relativePath = path.relative(desktopDist, sourcePath);
+  if (!relativePath) {
+    return true;
+  }
+  const parts = relativePath.split(path.sep).filter(Boolean);
+  if (
+    parts[0] === 'remote-access' ||
+    parts[0] === 'remote-access-dev-dist' ||
+    parts[0] === targetDirName ||
+    parts.some(part => part.startsWith('.company-assets-staging-'))
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function copyDirectoryFiltered(sourceDir, destinationDir) {
+  if (!shouldCopyDesktopDistEntry(sourceDir)) {
+    return;
+  }
+  mkdirSync(destinationDir, { recursive: true });
+  for (const entry of readdirSync(sourceDir, { withFileTypes: true })) {
+    const sourcePath = path.join(sourceDir, entry.name);
+    if (!shouldCopyDesktopDistEntry(sourcePath)) {
+      continue;
+    }
+    const destinationPath = path.join(destinationDir, entry.name);
+    if (entry.isDirectory()) {
+      copyDirectoryFiltered(sourcePath, destinationPath);
+      continue;
+    }
+    cpSync(sourcePath, destinationPath);
+  }
+}
+
 const shouldBuildDesktopBundle =
   !shouldSkipBuild &&
   (shouldForceBuild ||
@@ -202,7 +238,7 @@ if (shouldBuildDesktopBundle) {
   process.exit(1);
 }
 
-const reuseExistingChatDist = shouldSkipBuild && getPublicDistIndex();
+const reuseExistingChatDist = shouldSkipBuild && !existsSync(desktopDist) && getPublicDistIndex();
 
 if (!reuseExistingChatDist && !existsSync(desktopDist)) {
   console.error('[copy-chat-dist] Desktop dist not found at', desktopDist);
@@ -212,8 +248,7 @@ if (!reuseExistingChatDist && !existsSync(desktopDist)) {
 if (!reuseExistingChatDist) {
   rmSync(stagingDir, { recursive: true, force: true });
   rmSync(backupDir, { recursive: true, force: true });
-  mkdirSync(stagingDir, { recursive: true });
-  cpSync(desktopDist, stagingDir, { recursive: true });
+  copyDirectoryFiltered(desktopDist, stagingDir);
   const currentDesktopDistIndex = getDesktopDistIndex();
   if (currentDesktopDistIndex && path.basename(currentDesktopDistIndex) !== 'index.html') {
     cpSync(currentDesktopDistIndex, path.join(stagingDir, 'index.html'));
@@ -222,7 +257,7 @@ if (!reuseExistingChatDist) {
   if (existsSync(desktopAssetsDir)) {
     const stagingAssetsDir = path.join(stagingDir, 'assets');
     rmSync(stagingAssetsDir, { recursive: true, force: true });
-    cpSync(desktopAssetsDir, stagingAssetsDir, { recursive: true });
+    copyDirectoryFiltered(desktopAssetsDir, stagingAssetsDir);
   }
 }
 
