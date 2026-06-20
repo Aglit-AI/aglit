@@ -177,9 +177,10 @@ describe('QueryTool backlog fallback', () => {
     output?: string;
     backlog?: string;
     history?: Array<Record<string, unknown>>;
+    latestTerminalId?: string;
   }) =>
     ({
-      getLatestTerminalId: jest.fn().mockReturnValue(undefined),
+      getLatestTerminalId: jest.fn().mockReturnValue(options?.latestTerminalId),
       generateTerminalId: jest.fn().mockReturnValue('terminal-generated'),
       getSession: jest.fn().mockImplementation(() => ({
         isActive: true,
@@ -314,7 +315,7 @@ describe('QueryTool backlog fallback', () => {
     expect(result._meta?.outputFromBacklogFallback).toBe(true);
   });
 
-  it('creates an isolated terminal by default when no windowId/context terminal is provided', async () => {
+  it('reuses the context terminal by default for session auditability', async () => {
     const tool = new QueryTool();
     const terminalService = makeTerminalService({ output: 'line-1\r\nline-2\r\n', backlog: '' });
 
@@ -324,25 +325,54 @@ describe('QueryTool backlog fallback', () => {
         command: 'echo "isolated"',
       },
       {
-        sessionId: 'session-isolated',
+        sessionId: 'session-context-reuse',
         agentId: 'agent-1',
-        windowId: 'terminal-context-should-not-reuse',
+        windowId: 'terminal-context-reuse',
       } as any
     );
 
-    expect(terminalService.generateTerminalId).toHaveBeenCalledTimes(1);
+    expect(terminalService.generateTerminalId).not.toHaveBeenCalled();
     expect(terminalService.getLatestTerminalId).not.toHaveBeenCalled();
-    expect(terminalService.executeCommandInTerminal).toHaveBeenCalledWith(
-      'terminal-generated',
+    expect(terminalService.sendInput).toHaveBeenCalledWith(
+      'terminal-context-reuse',
       expect.stringContaining('echo "isolated"'),
-      expect.objectContaining({
-        sessionId: 'session-isolated',
-      }),
-      'session-isolated'
+      true,
+      'session-context-reuse'
     );
-    expect(terminalService.sendInput).not.toHaveBeenCalled();
-    expect(result._meta?.windowId).toBe('terminal-generated');
-    expect(result._meta?.terminalSelectionMode).toBe('isolated');
+    expect(terminalService.executeCommandInTerminal).not.toHaveBeenCalled();
+    expect(result._meta?.windowId).toBe('terminal-context-reuse');
+    expect(result._meta?.terminalSelectionMode).toBe('reuse');
+  });
+
+  it('reuses the latest terminal for the conversation when no windowId is provided', async () => {
+    const tool = new QueryTool();
+    const terminalService = makeTerminalService({
+      output: 'latest-terminal-output\r\n',
+      backlog: '',
+      latestTerminalId: 'terminal-latest',
+    });
+
+    const result = await tool.execute(
+      terminalService,
+      {
+        command: 'echo "latest"',
+      },
+      {
+        sessionId: 'session-latest-reuse',
+        agentId: 'agent-1',
+      } as any
+    );
+
+    expect(terminalService.getLatestTerminalId).toHaveBeenCalledWith('session-latest-reuse');
+    expect(terminalService.generateTerminalId).not.toHaveBeenCalled();
+    expect(terminalService.sendInput).toHaveBeenCalledWith(
+      'terminal-latest',
+      expect.stringContaining('echo "latest"'),
+      true,
+      'session-latest-reuse'
+    );
+    expect(result._meta?.windowId).toBe('terminal-latest');
+    expect(result._meta?.terminalSelectionMode).toBe('reuse');
   });
 
   it('uses the requested path as the working directory for isolated queries', async () => {
@@ -354,6 +384,7 @@ describe('QueryTool backlog fallback', () => {
       activeCommandEntryId: null,
     };
     const terminalService = {
+      getLatestTerminalId: jest.fn().mockReturnValue(undefined),
       generateTerminalId: jest.fn().mockReturnValue('terminal-generated'),
       getSession: jest.fn().mockReturnValueOnce(undefined).mockReturnValue(createdSession),
       getOrCreateSession: jest.fn().mockResolvedValue(createdSession),

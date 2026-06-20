@@ -1131,18 +1131,16 @@ Use \`p1_terminal\` with \`action: "type"\` only for non-file mutating commands 
         }
       }
 
-      // Query mode only reuses terminals when explicitly requested via args.windowId.
-      // Context window IDs are ignored to prevent accidental output bleed between queries.
-      const shouldReuseExistingTerminal = Boolean(requestedTerminalId);
-      if (shouldReuseExistingTerminal) {
-        resolvedTerminalId = resolveTerminalIdSelection(terminalService, {
-          requestedId: requestedTerminalId,
-          contextTerminalId: undefined,
-          conversationSessionId,
-        });
-      }
+      // Keep read-only queries auditable by reusing the active session terminal when possible.
+      // Output is still scoped by tracked sentinels, so reuse does not leak prior command output
+      // into the tool response.
+      resolvedTerminalId = resolveTerminalIdSelection(terminalService, {
+        requestedId: requestedTerminalId,
+        contextTerminalId,
+        conversationSessionId,
+      });
+      const shouldReuseExistingTerminal = Boolean(resolvedTerminalId);
 
-      // Query mode defaults to isolated terminals to avoid cross-command output bleed.
       if (!resolvedTerminalId) {
         resolvedTerminalId = terminalService.generateTerminalId();
       }
