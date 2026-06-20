@@ -40,7 +40,7 @@ export interface UseVisualStreamInteractionParams {
   enabled?: boolean;
   /** Optional direct transport for low-latency WebRTC input */
   directInputTransport?: {
-    isReady: () => boolean;
+    isReady: (transport?: 'reliable' | 'volatile') => boolean;
     sendReliable: (payload: Record<string, unknown>) => boolean;
     sendVolatile?: (payload: Record<string, unknown>) => boolean;
   };
@@ -340,7 +340,7 @@ export function useVisualStreamInteraction({
       payload: Record<string, unknown>,
       options: { transport?: 'reliable' | 'volatile' } = {}
     ): boolean => {
-      if (!directInputTransport?.isReady()) {
+      if (!directInputTransport?.isReady(options.transport)) {
         return false;
       }
       const enrichedPayload = buildDirectInputPayload(payload);

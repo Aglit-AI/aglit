@@ -309,7 +309,15 @@ export const useWebRtcLiveStreamInteractions = ({
       (frameImageNaturalSize.height > 0 ? frameImageNaturalSize.height : undefined),
     enabled: isInteractive && hasInteractionContext,
     directInputTransport: {
-      isReady: () => webRtcInputReliableChannelRef.current?.readyState === 'open',
+      isReady: transport => {
+        if (transport === 'volatile') {
+          return (
+            webRtcInputVolatileChannelRef.current?.readyState === 'open' ||
+            webRtcInputReliableChannelRef.current?.readyState === 'open'
+          );
+        }
+        return webRtcInputReliableChannelRef.current?.readyState === 'open';
+      },
       sendReliable: payload => {
         const channel = webRtcInputReliableChannelRef.current;
         if (!channel || channel.readyState !== 'open') {

@@ -1,5 +1,4 @@
 const WEBRTC_TERMINATING_STOP_REASONS = new Set([
-  'frame-fallback-enabled',
   'handshake-timeout',
   'host-error',
   'peer-connection-failed',

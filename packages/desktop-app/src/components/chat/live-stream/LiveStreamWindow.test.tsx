@@ -31,6 +31,10 @@ jest.mock('./MusicLiveStreamWindow', () => ({
   MusicLiveStreamWindow: () => <div data-testid="music-live-stream-window" />,
 }));
 
+jest.mock('./SessionFileActivityStreamWindow', () => ({
+  SessionFileActivityStreamWindow: () => <div data-testid="session-file-activity-stream-window" />,
+}));
+
 jest.mock('./SketchLiveStreamWindow', () => ({
   SketchLiveStreamWindow: () => <div data-testid="sketch-live-stream-window" />,
 }));
@@ -71,11 +75,11 @@ describe('LiveStreamWindow', () => {
     mockMatchedStream = null;
   });
 
-  it('keeps scoped remote preview desktop streams on frame previews', () => {
+  it('uses WebRTC for scoped remote preview desktop streams', () => {
     render(<LiveStreamWindow event={buildDesktopEvent()} variant="preview" />);
 
-    expect(screen.getByTestId('visual-live-stream-window')).toBeTruthy();
-    expect(screen.queryByTestId('webrtc-live-stream-window')).toBeNull();
+    expect(screen.getByTestId('webrtc-live-stream-window')).toBeTruthy();
+    expect(screen.queryByTestId('visual-live-stream-window')).toBeNull();
   });
 
   it('routes with the resolved live stream app id after matching a thumbnail target', () => {

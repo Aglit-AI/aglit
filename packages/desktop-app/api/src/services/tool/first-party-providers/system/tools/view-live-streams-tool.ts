@@ -27,6 +27,25 @@ type SnapshotEntry = {
   createdAt?: number;
 };
 
+type UpsertLiveStreamArgs = {
+  stream_id?: unknown;
+  streamId?: unknown;
+  display_name?: unknown;
+  displayName?: unknown;
+  alias?: unknown;
+  appId?: unknown;
+  appName?: unknown;
+  windowId?: unknown;
+  windowName?: unknown;
+  streamType?: unknown;
+  type?: unknown;
+  status?: unknown;
+  tabId?: unknown;
+  tabName?: unknown;
+  url?: unknown;
+  tabUrl?: unknown;
+};
+
 type SerializedStream = {
   streamId: string;
   title: string;
@@ -89,6 +108,9 @@ export class ViewLiveStreamsTool extends BaseTool {
 
     try {
       const action = typeof args?.action === 'string' ? args.action : 'view';
+      if (action === 'create' || action === 'upsert') {
+        return this.upsertLiveStream(args, context, action);
+      }
       if (action === 'update') {
         return this.updateLiveStream(args, context);
       }
@@ -283,6 +305,108 @@ export class ViewLiveStreamsTool extends BaseTool {
             x_aglit_ai_warnings: warnings,
           }
         : {}),
+    };
+    return result;
+  }
+
+  private upsertLiveStream(
+    args: UpsertLiveStreamArgs,
+    context: ToolExecutionContext,
+    action: 'create' | 'upsert'
+  ) {
+    const streamId =
+      (typeof args?.stream_id === 'string' && args.stream_id.trim()) ||
+      (typeof args?.streamId === 'string' && args.streamId.trim()) ||
+      '';
+    if (!streamId) {
+      return this.createErrorResult('stream_id is required.');
+    }
+
+    const appId = typeof args?.appId === 'string' && args.appId.trim() ? args.appId.trim() : '';
+    const appName =
+      typeof args?.appName === 'string' && args.appName.trim() ? args.appName.trim() : '';
+    const windowId =
+      typeof args?.windowId === 'string' && args.windowId.trim() ? args.windowId.trim() : streamId;
+    const displayName =
+      (typeof args?.display_name === 'string' && args.display_name.trim()) ||
+      (typeof args?.displayName === 'string' && args.displayName.trim()) ||
+      undefined;
+    const windowName =
+      typeof args?.windowName === 'string' && args.windowName.trim()
+        ? args.windowName.trim()
+        : displayName || streamId;
+    if (!appId || !appName) {
+      return this.createErrorResult('appId and appName are required.');
+    }
+
+    const alias =
+      typeof args?.alias === 'string' && args.alias.trim() ? args.alias.trim() : undefined;
+    const status =
+      args?.status === 'ended' || args?.status === 'error' || args?.status === 'running'
+        ? args.status
+        : 'running';
+    const streamType =
+      typeof args?.streamType === 'string' && args.streamType.trim()
+        ? args.streamType.trim()
+        : typeof args?.type === 'string' && args.type.trim()
+          ? args.type.trim()
+          : appId;
+    const now = Date.now();
+
+    const state = this.liveStreamStateService.loadStateWithFrames(
+      context.agentId!,
+      context.sessionId!
+    );
+    const existing = (state?.[streamId] as SnapshotEntry | undefined) ?? null;
+    const existingFrames = Array.isArray(existing?.frames) ? existing.frames : [];
+    this.liveStreamStateService.persistLiveStreamSnapshot(
+      context.agentId!,
+      context.sessionId!,
+      streamId,
+      {
+        ...(existing as any),
+        streamId,
+        ...(displayName ? { displayName } : {}),
+        ...(alias ? { alias } : {}),
+        appId,
+        appName,
+        windowId,
+        windowName,
+        ...(typeof args?.tabId === 'string' && args.tabId.trim() ? { tabId: args.tabId.trim() } : {}),
+        ...(typeof args?.tabName === 'string' && args.tabName.trim()
+          ? { tabName: args.tabName.trim() }
+          : {}),
+        ...(typeof args?.url === 'string' && args.url.trim() ? { url: args.url.trim() } : {}),
+        ...(typeof args?.tabUrl === 'string' && args.tabUrl.trim()
+          ? { tabUrl: args.tabUrl.trim() }
+          : {}),
+        sessionId: context.sessionId!,
+        agentId: context.agentId!,
+        status,
+        type: streamType,
+        timestamp: now,
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now,
+        frames: existingFrames,
+      } as any
+    );
+
+    const result = this.createSuccessResult(
+      {
+        action,
+        success: true,
+        stream_id: streamId,
+        streamId,
+        ...(displayName ? { display_name: displayName, displayName } : {}),
+        ...(alias ? { alias } : {}),
+        status,
+        x_aglit_ai_hint: LIVE_STREAM_AGENT_HINT,
+      },
+      `${action === 'create' ? 'Created' : 'Upserted'} live stream ${displayName || alias || streamId}.`
+    );
+    result._meta = {
+      ...(result._meta ?? {}),
+      x_aglit_ai_hint: LIVE_STREAM_AGENT_HINT,
     };
     return result;
   }

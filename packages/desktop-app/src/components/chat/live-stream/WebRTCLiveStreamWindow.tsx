@@ -22,7 +22,6 @@ import {
   DESKTOP_CONTROL_APP_ID,
 } from './AppControlPickerDialog';
 import { PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindowFooter';
-import { VisualLiveStreamWindow } from './VisualLiveStreamWindow';
 import { WebRTCLiveStreamPlayer } from './WebRTCLiveStreamPlayer';
 import { WebRtcLiveStreamHeaderControls } from './WebRtcLiveStreamHeaderControls';
 import {
@@ -171,7 +170,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     onBack,
     showFooter = true,
     forceWindowChrome = false,
-    allowFrameFallback: allowFrameFallbackOverride,
     suppressInternalLandscapeRotation = false,
     suppressStatusOverlay = false,
     onOpenStream,
@@ -322,8 +320,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
 
   const canToggleFramesVisible = !isPreview && typeof onChangeStartFrame === 'function';
   const showTimeline = canToggleFramesVisible && framesVisible;
-  void allowFrameFallbackOverride;
-  const allowFrameFallback = false;
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -341,7 +337,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       shouldAttachDedicatedWebRtc,
       isDeadStreamStatus,
       shouldReconnectScopedRemoteDesktop,
-      allowFrameFallback,
       visualFrameCount: visualFrames.length,
       auditFrameCount: auditFrames.length,
       actionAnnotationCount: frameToActionMap.size,
@@ -361,9 +356,8 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       document.body.appendChild(node);
     }
     node.textContent = JSON.stringify(debugState);
-    console.log('[WebRTCLiveStreamWindow] Frame fallback state', debugState);
+    console.log('[WebRTCLiveStreamWindow] Dedicated viewer state', debugState);
   }, [
-    allowFrameFallback,
     appId,
     isDeadStreamStatus,
     canAttachDedicatedWebRtcViewer,
@@ -379,9 +373,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     visualFrames.length,
   ]);
   const {
-    fallbackToFrames,
     restartNonce,
-    setFallbackToFrames,
     setRestartNonce,
     setWebRtcBootstrapping,
     setWebRtcConnected,
@@ -446,13 +438,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
             }
           );
         }
-        void video.play().catch(error => {
-          console.warn('[WebRTCLiveStreamWindow] Remote audio playback was blocked:', {
-            sessionId,
-            streamId,
-            error: error instanceof Error ? error.message : String(error),
-          });
-        });
       }
       return nextValue;
     });
@@ -587,20 +572,17 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
 
   useWebRtcLiveStreamViewer({
     agentId,
-    allowFrameFallback,
     appId,
     appName,
     browserInteractionWindowId,
     browserTabId,
     deviceId,
     desktopDisplayId,
-    fallbackToFrames,
     speakerAudioEnabled,
     viewerMicrophoneEnabled,
     restartNonce,
     remoteRuntimeAuthReady,
     sessionId,
-    setFallbackToFrames,
     setRestartNonce,
     setWebRtcBootstrapping,
     setWebRtcConnected,
@@ -961,7 +943,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   }
 
   if (!shouldAttachOwnedDedicatedWebRtc) {
-    return <VisualLiveStreamWindow {...props} />;
+    return null;
   }
 
   return (
@@ -1021,7 +1003,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         onLoadedMetadata={handleVideoLoadedMetadata}
         zoom={zoom}
         panOffset={panOffset}
-        allowFrameFallback={allowFrameFallback}
         suppressInternalLandscapeRotation={suppressInternalLandscapeRotation}
         suppressStatusOverlay={suppressStatusOverlay}
         latestAnnotationReason={latestAnnotation?.toolReason}

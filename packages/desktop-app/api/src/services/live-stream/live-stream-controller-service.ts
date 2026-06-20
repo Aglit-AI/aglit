@@ -112,7 +112,7 @@ const deriveStreamIdentityFromType = (
       return {
         appId: WELL_KNOWN_APP_IDS.DESKTOP,
         appName: getDesktopDeviceName(),
-        windowId: '1',
+        windowId: 'display:1',
         windowName: 'Display #1',
         desktopPlatform: process.platform,
       };

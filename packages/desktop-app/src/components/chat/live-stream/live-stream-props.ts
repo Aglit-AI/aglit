@@ -115,8 +115,6 @@ export interface LiveStreamWindowBaseProps {
   transparentHeader?: boolean;
   /** Whether to render the standard stream footer */
   showFooter?: boolean;
-  /** Override whether the viewer may fall back to captured frames when WebRTC is unavailable */
-  allowFrameFallback?: boolean;
   /** Disable the player's own tiny-screen rotation when an outer surface frame owns rotation */
   suppressInternalLandscapeRotation?: boolean;
   /** Hide the player's connection-status overlay when the parent page owns loading UI */

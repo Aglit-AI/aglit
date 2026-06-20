@@ -1,11 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import {
-  WEBRTC_RETRY_EVENT,
-  enableWebRtcForStream,
-  getWebRtcLiveStreamKey,
-  isWebRtcDisabledForStream,
-} from './webRtcLiveStreamState';
+import { WEBRTC_RETRY_EVENT, getWebRtcLiveStreamKey } from './webRtcLiveStreamState';
 
 type UseWebRtcViewerStateOptions = {
   sessionId?: string | null;
@@ -27,9 +22,6 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
   const [webRtcConnected, setWebRtcConnected] = useState(false);
   const [webRtcBootstrapping, setWebRtcBootstrapping] = useState(false);
   const [webRtcUnavailableMessage, setWebRtcUnavailableMessage] = useState<string | null>(null);
-  const [fallbackToFrames, setFallbackToFrames] = useState(() =>
-    isWebRtcDisabledForStream(getWebRtcLiveStreamKey(sessionId, streamId))
-  );
   const [webRtcClientActive, setWebRtcClientActive] = useState(() => {
     if (
       shouldSuspendForBackground &&
@@ -71,10 +63,6 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
   }, [webRtcConnected]);
 
   useEffect(() => {
-    setFallbackToFrames(isWebRtcDisabledForStream(webRtcStateKey));
-  }, [webRtcStateKey]);
-
-  useEffect(() => {
     if (typeof window === 'undefined') {
       return;
     }
@@ -83,8 +71,6 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
       if (!nextStreamId || nextStreamId !== webRtcStateKey) {
         return;
       }
-      enableWebRtcForStream(webRtcStateKey);
-      setFallbackToFrames(false);
       setWebRtcUnavailableMessage(null);
       webRtcSoftRetryCountRef.current = 0;
       setRestartNonce(version => version + 1);
@@ -145,21 +131,6 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
   }, []);
 
   useEffect(() => {
-    const video = webRtcVideoRef.current;
-    if (!video) {
-      return;
-    }
-    if (webRtcRemoteStream) {
-      video.srcObject = webRtcRemoteStream;
-      void video.play().catch(() => {
-        // ignore autoplay race
-      });
-      return;
-    }
-    video.srcObject = null;
-  }, [webRtcRemoteStream]);
-
-  useEffect(() => {
     if (typeof window === 'undefined') {
       return;
     }
@@ -173,7 +144,6 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
           : null,
       documentVisibility: typeof document !== 'undefined' ? document.visibilityState : null,
       webRtcClientActive,
-      fallbackToFrames,
       webRtcConnected,
       webRtcBootstrapping,
       hasRemoteStream: Boolean(webRtcRemoteStream),
@@ -188,7 +158,6 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
     (window as any).__AGLIT_REMOTE_DESKTOP_WEBRTC_DEBUG__ = nextDebugState;
     console.log('[WebRTCLiveStreamWindow] Viewer state', debugState);
   }, [
-    fallbackToFrames,
     sessionId,
     streamId,
     webRtcBootstrapping,
@@ -200,9 +169,7 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
   ]);
 
   return {
-    fallbackToFrames,
     restartNonce,
-    setFallbackToFrames,
     setRestartNonce,
     setWebRtcBootstrapping,
     setWebRtcConnected,

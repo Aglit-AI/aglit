@@ -1815,6 +1815,7 @@ export function useLiveStreamUI({
         publicDesktopAutostartSessionRef.current = targetSessionId;
         const now = Date.now();
         const displayId = 1;
+        const desktopWindowId = `display:${displayId}`;
         const { started, streamId } = await startDesktopStream({
           targetSessionId,
           reason: 'UI: Open computer stream',
@@ -1827,7 +1828,7 @@ export function useLiveStreamUI({
             appId: WELL_KNOWN_APP_IDS.DESKTOP,
             appName: desktopStream?.appName ?? 'Desktop',
             appIcon: desktopStream?.appIcon ?? null,
-            windowId: String(displayId),
+            windowId: desktopWindowId,
             windowName: `Desktop #${displayId}`,
             timestamp: now,
             createdAt: now,
@@ -1990,7 +1991,17 @@ export function useLiveStreamUI({
       isDesktopStream(pendingPublicPaneStream)
     );
     if (publicDesktopStartedSessionRef.current === targetSessionId) {
-      return;
+      if (
+        desktopStream &&
+        desktopStream.sessionId === targetSessionId &&
+        isDesktopStream(desktopStream) &&
+        (desktopStream.status === 'ended' || desktopStream.status === 'error')
+      ) {
+        publicDesktopStartedSessionRef.current = null;
+        publicDesktopAutostartSessionRef.current = null;
+      } else {
+        return;
+      }
     }
     if (hasRunningCurrentDesktopStream || hasPendingCurrentDesktopPane) {
       // Persisted stream state can outlive the actual WebRTC host after a VM/app restart.
@@ -2018,7 +2029,9 @@ export function useLiveStreamUI({
         if (started) {
           publicDesktopStartedSessionRef.current = targetSessionId;
           forceHydrateLiveStreams?.(targetSessionId, agentId ?? null);
+          return;
         }
+        publicDesktopAutostartSessionRef.current = null;
       })
       .catch(error => {
         console.warn('[useLiveStreamUI] Failed to autostart desktop stream:', error);

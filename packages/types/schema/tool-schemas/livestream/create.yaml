@@ -1,0 +1,103 @@
+$defs:
+  P1LivestreamCreateInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - stream_id
+      - appId
+      - appName
+    properties:
+      action:
+        type: string
+        enum:
+          - create
+          - upsert
+        description: Create or upsert live stream presentation metadata without requiring a frame.
+      stream_id:
+        type: string
+        minLength: 1
+        description: Stable live stream ID.
+      streamId:
+        type: string
+        minLength: 1
+        description: Alternate camelCase live stream ID.
+      display_name:
+        type: string
+        minLength: 1
+        maxLength: 80
+        description: Human-readable display name for the stream.
+      displayName:
+        type: string
+        minLength: 1
+        maxLength: 80
+        description: Alternate camelCase human-readable display name.
+      alias:
+        type: string
+        minLength: 1
+        maxLength: 80
+        pattern: '^[A-Za-z0-9][A-Za-z0-9_.:-]*$'
+        description: Stable stream alias for tracking and reuse.
+      appId:
+        type: string
+        minLength: 1
+      appName:
+        type: string
+        minLength: 1
+      windowId:
+        type: string
+      windowName:
+        type: string
+      streamType:
+        type: string
+      type:
+        type: string
+      status:
+        type: string
+        enum:
+          - running
+          - ended
+          - error
+      tabId:
+        type: string
+      tabName:
+        type: string
+      url:
+        type: string
+      tabUrl:
+        type: string
+  P1LivestreamCreateOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        enum:
+          - create
+          - upsert
+      success:
+        type: boolean
+      stream_id:
+        type: string
+      streamId:
+        type: string
+      display_name:
+        type: string
+      displayName:
+        type: string
+      alias:
+        type: string
+      status:
+        type: string
+        enum:
+          - running
+          - ended
+          - error
+      x_aglit_ai_hint:
+        type: string
+    required:
+      - action
+      - success
+      - stream_id
+      - streamId
+      - status
+    additionalProperties: true

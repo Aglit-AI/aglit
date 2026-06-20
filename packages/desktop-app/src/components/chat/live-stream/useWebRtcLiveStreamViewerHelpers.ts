@@ -4,20 +4,17 @@ export const WEBRTC_IDLE_STOP_GRACE_MS = 90_000;
 
 export type UseWebRtcLiveStreamViewerOptions = {
   agentId?: string | null;
-  allowFrameFallback: boolean;
   appId?: string | null;
   appName?: string | null;
   browserInteractionWindowId?: string | null;
   browserTabId?: string | number | null;
   deviceId?: string | null;
   desktopDisplayId?: number | null;
-  fallbackToFrames: boolean;
   speakerAudioEnabled?: boolean;
   viewerMicrophoneEnabled?: boolean;
   restartNonce: number;
   remoteRuntimeAuthReady: boolean;
   sessionId?: string | null;
-  setFallbackToFrames: React.Dispatch<React.SetStateAction<boolean>>;
   setRestartNonce: React.Dispatch<React.SetStateAction<number>>;
   setWebRtcBootstrapping: React.Dispatch<React.SetStateAction<boolean>>;
   setWebRtcConnected: React.Dispatch<React.SetStateAction<boolean>>;
@@ -127,29 +124,4 @@ export const buildWebRtcViewerTargetKey = ({
     desktopDisplayId != null ? String(desktopDisplayId) : '',
     viewerMicrophoneEnabled ? 'viewer-mic:on' : 'viewer-mic:off',
   ].join('::');
-};
-
-type StartFrameFallbackOptions = {
-  agentId?: string | null;
-  allowFrameFallback: boolean;
-  appId?: string | null;
-  browserInteractionWindowId?: string | null;
-  browserTabId?: string | number | null;
-  desktopDisplayId?: number | null;
-  sessionId?: string | null;
-  setFallbackToFrames: React.Dispatch<React.SetStateAction<boolean>>;
-  setWebRtcUnavailableMessage: React.Dispatch<React.SetStateAction<string | null>>;
-  streamType: VisualStreamType;
-  windowId?: string | null;
-  windowName?: string | null;
-};
-
-export const startFrameFallbackForStream = async ({
-  setFallbackToFrames,
-  setWebRtcUnavailableMessage,
-}: StartFrameFallbackOptions): Promise<void> => {
-  setFallbackToFrames(false);
-  setWebRtcUnavailableMessage(
-    'Live stream unavailable. The app, browser tab, or window is no longer active.'
-  );
 };

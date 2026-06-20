@@ -11,6 +11,7 @@ p1_livestream:
       - $ref: ./view.yaml#/$defs/P1LivestreamViewInput
       - $ref: ./get.yaml#/$defs/P1LivestreamGetInput
       - $ref: ./update.yaml#/$defs/P1LivestreamUpdateInput
+      - $ref: ./create.yaml#/$defs/P1LivestreamCreateInput
       - $ref: ./emit_frame.yaml#/$defs/P1LivestreamEmitFrameInput
       - $ref: ./expand.yaml#/$defs/P1LivestreamExpandInput
     discriminator:
@@ -19,6 +20,8 @@ p1_livestream:
         view: ./view.yaml#/$defs/P1LivestreamViewInput
         get: ./get.yaml#/$defs/P1LivestreamGetInput
         update: ./update.yaml#/$defs/P1LivestreamUpdateInput
+        create: ./create.yaml#/$defs/P1LivestreamCreateInput
+        upsert: ./create.yaml#/$defs/P1LivestreamCreateInput
         emit_frame: ./emit_frame.yaml#/$defs/P1LivestreamEmitFrameInput
         expand: ./expand.yaml#/$defs/P1LivestreamExpandInput
   outputSchema:
@@ -26,5 +29,6 @@ p1_livestream:
       - $ref: ./view.yaml#/$defs/P1LivestreamViewOutput
       - $ref: ./get.yaml#/$defs/P1LivestreamGetOutput
       - $ref: ./update.yaml#/$defs/P1LivestreamUpdateOutput
+      - $ref: ./create.yaml#/$defs/P1LivestreamCreateOutput
       - $ref: ./emit_frame.yaml#/$defs/P1LivestreamEmitFrameOutput
       - $ref: ./expand.yaml#/$defs/P1LivestreamExpandOutput

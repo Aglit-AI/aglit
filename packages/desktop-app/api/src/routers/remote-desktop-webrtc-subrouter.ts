@@ -1025,6 +1025,12 @@ export function addRemoteDesktopWebRtcRoutes(
         streamId: result.session.streamId,
         events: result.events,
         updatedAt: result.session.updatedAt,
+        session: {
+          viewerLastSeenAt: result.session.viewerLastSeenAt,
+          hostLastSeenAt: result.session.hostLastSeenAt,
+          updatedAt: result.session.updatedAt,
+          hasAnswer: Boolean(result.session.answerSdp),
+        },
       });
     }
   );

@@ -87,7 +87,6 @@ type WebRTCLiveStreamPlayerProps = {
   onLoadedMetadata: () => void;
   zoom: number;
   panOffset?: { x: number; y: number };
-  allowFrameFallback?: boolean;
   suppressInternalLandscapeRotation?: boolean;
   suppressStatusOverlay?: boolean;
   latestAnnotationReason?: string | null;
@@ -140,6 +139,23 @@ const applyWebRtcVideoAudioState = (
   video.muted = !speakerAudioEnabled;
   video.defaultMuted = !speakerAudioEnabled;
   video.volume = speakerAudioEnabled ? 1 : 0;
+};
+
+const getMediaPlayErrorName = (error: unknown): string | null =>
+  error && typeof error === 'object' && 'name' in error
+    ? String((error as { name?: unknown }).name)
+    : null;
+
+const getMediaPlayErrorMessage = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
+const isMediaReloadAbortError = (error: unknown): boolean => {
+  if (getMediaPlayErrorName(error) !== 'AbortError') {
+    return false;
+  }
+  return /interrupted by (a new load request|a call to load\(\)|a call to pause\(\))/i.test(
+    getMediaPlayErrorMessage(error)
+  );
 };
 
 const WEBRTC_HOST_STATUS_POLL_INTERVAL_MS = 15_000;
@@ -250,7 +266,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   onLoadedMetadata,
   zoom,
   panOffset = { x: 0, y: 0 },
-  allowFrameFallback = true,
   suppressInternalLandscapeRotation = false,
   suppressStatusOverlay = false,
   showTimeline,
@@ -294,6 +309,67 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const playerRootRef = useRef<HTMLDivElement | null>(null);
   const lastFullscreenPointerActivationRef = useRef(0);
   const speakerAudioEnabledRef = useRef(speakerAudioEnabled);
+  const mediaPlaySequenceRef = useRef(0);
+
+  const attachWebRtcVideoSource = useCallback(
+    (video: HTMLVideoElement, remoteStream: MediaStream): boolean => {
+      if (video.srcObject === remoteStream) {
+        return false;
+      }
+      mediaPlaySequenceRef.current += 1;
+      video.srcObject = remoteStream;
+      return true;
+    },
+    []
+  );
+
+  const clearWebRtcVideoSource = useCallback((video: HTMLVideoElement): void => {
+    if (!video.srcObject) {
+      return;
+    }
+    mediaPlaySequenceRef.current += 1;
+    video.srcObject = null;
+  }, []);
+
+  const playWebRtcMediaElement = useCallback(
+    (
+      video: HTMLVideoElement,
+      warningMessage: string,
+      context: Record<string, unknown> = {}
+    ): void => {
+      if (typeof video.play !== 'function') {
+        return;
+      }
+      const playSequence = mediaPlaySequenceRef.current;
+      const expectedSrcObject = video.srcObject;
+      const handleFailure = (error: unknown) => {
+        const sourceChanged =
+          mediaPlaySequenceRef.current !== playSequence || video.srcObject !== expectedSrcObject;
+        const errorName = getMediaPlayErrorName(error);
+        const errorMessage = getMediaPlayErrorMessage(error);
+        const details = {
+          ...context,
+          speakerAudioEnabled: speakerAudioEnabledRef.current,
+          error: errorMessage,
+          errorName,
+        };
+        if (sourceChanged && isMediaReloadAbortError(error)) {
+          console.debug('[WebRTCLiveStreamWindow] Ignored interrupted WebRTC media play request:', {
+            ...details,
+            sourceChanged,
+          });
+          return;
+        }
+        console.warn(warningMessage, details);
+      };
+      try {
+        void video.play().catch(handleFailure);
+      } catch (error) {
+        handleFailure(error);
+      }
+    },
+    []
+  );
 
   const [isFullscreen, setIsFullscreen] = useState(false);
 
@@ -528,16 +604,20 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           : { width: video.videoWidth, height: video.videoHeight }
       );
     }
-    if (typeof video.play === 'function' && video.paused) {
+    if (video.paused) {
       applyWebRtcVideoAudioState(video, speakerAudioEnabledRef.current);
-      void video.play().catch(error => {
-        console.warn('[WebRTCLiveStreamWindow] Failed to resume WebRTC media element:', {
-          speakerAudioEnabled: speakerAudioEnabledRef.current,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      });
+      playWebRtcMediaElement(
+        video,
+        '[WebRTCLiveStreamWindow] Failed to resume WebRTC media element:'
+      );
     }
-  }, [onLoadedMetadata, stream.sessionId, webRtcVideoElement, webRtcVideoRef]);
+  }, [
+    onLoadedMetadata,
+    playWebRtcMediaElement,
+    stream.sessionId,
+    webRtcVideoElement,
+    webRtcVideoRef,
+  ]);
 
   useEffect(() => {
     if (!webRtcRemoteStream) {
@@ -660,8 +740,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     }
 
     if (webRtcRemoteStream) {
-      if (video.srcObject !== webRtcRemoteStream) {
-        video.srcObject = webRtcRemoteStream;
+      if (attachWebRtcVideoSource(video, webRtcRemoteStream)) {
         const audioTracks = webRtcRemoteStream.getAudioTracks();
         console.log('[WebRTCLiveStreamWindow] Attached remote stream to video element', {
           trackCount: webRtcRemoteStream.getTracks().length,
@@ -686,19 +765,22 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         }
       }
       applyWebRtcVideoAudioState(video, speakerAudioEnabledRef.current);
-      void video.play().catch(error => {
-        console.warn('[WebRTCLiveStreamWindow] Failed to play WebRTC media element:', {
-          speakerAudioEnabled: speakerAudioEnabledRef.current,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      });
+      playWebRtcMediaElement(
+        video,
+        '[WebRTCLiveStreamWindow] Failed to play WebRTC media element:'
+      );
       return;
     }
 
-    if (video.srcObject) {
-      video.srcObject = null;
-    }
-  }, [webRtcRemoteStream, webRtcVideoElement, webRtcVideoRef]);
+    clearWebRtcVideoSource(video);
+  }, [
+    attachWebRtcVideoSource,
+    clearWebRtcVideoSource,
+    playWebRtcMediaElement,
+    webRtcRemoteStream,
+    webRtcVideoElement,
+    webRtcVideoRef,
+  ]);
 
   useEffect(() => {
     speakerAudioEnabledRef.current = speakerAudioEnabled;
@@ -707,38 +789,44 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       return;
     }
     applyWebRtcVideoAudioState(video, speakerAudioEnabled);
-    if (speakerAudioEnabled && typeof video.play === 'function' && video.paused) {
-      void video.play().catch(error => {
-        console.warn('[WebRTCLiveStreamWindow] Remote audio playback was blocked:', {
-          speakerAudioEnabled,
-          error: error instanceof Error ? error.message : String(error),
-        });
+    if (speakerAudioEnabled && video.paused) {
+      playWebRtcMediaElement(video, '[WebRTCLiveStreamWindow] Remote audio playback was blocked:', {
+        sessionId: stream.sessionId ?? null,
+        streamId: stream.streamId ?? null,
       });
     }
-  }, [speakerAudioEnabled, webRtcVideoElement, webRtcVideoRef]);
+  }, [
+    playWebRtcMediaElement,
+    speakerAudioEnabled,
+    stream.sessionId,
+    stream.streamId,
+    webRtcVideoElement,
+    webRtcVideoRef,
+  ]);
 
   const setPrimaryVideoRef = useCallback(
     (node: HTMLVideoElement | null) => {
       (webRtcVideoRef as unknown as { current: HTMLVideoElement | null }).current = node;
       setWebRtcVideoElement(node);
+      if (!node) {
+        mediaPlaySequenceRef.current += 1;
+        return;
+      }
       if (node) {
         applyWebRtcVideoAudioState(node, speakerAudioEnabledRef.current);
         node.playsInline = true;
         node.setAttribute('playsinline', 'true');
         node.setAttribute('webkit-playsinline', 'true');
       }
-      if (node && webRtcRemoteStream && node.srcObject !== webRtcRemoteStream) {
-        node.srcObject = webRtcRemoteStream;
+      if (webRtcRemoteStream && attachWebRtcVideoSource(node, webRtcRemoteStream)) {
         applyWebRtcVideoAudioState(node, speakerAudioEnabledRef.current);
-        void node.play().catch(error => {
-          console.warn('[WebRTCLiveStreamWindow] Failed to play WebRTC media element:', {
-            speakerAudioEnabled: speakerAudioEnabledRef.current,
-            error: error instanceof Error ? error.message : String(error),
-          });
-        });
+        playWebRtcMediaElement(
+          node,
+          '[WebRTCLiveStreamWindow] Failed to play WebRTC media element:'
+        );
       }
     },
-    [webRtcRemoteStream, webRtcVideoRef]
+    [attachWebRtcVideoSource, playWebRtcMediaElement, webRtcRemoteStream, webRtcVideoRef]
   );
 
   const hasLiveRemoteVideoTrack = hasLiveVideoTrack(webRtcRemoteStream);
@@ -779,13 +867,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         }
       : null;
   const effectiveSuppressStatusOverlay = suppressStatusOverlay && hasRenderableVideo;
-  const suppressDesktopConnectingStatusOverlay =
-    streamType === 'desktop' &&
-    !webRtcUnavailableMessage &&
-    (webRtcBootstrapping || waitingForDecodedVideo || !hasConnectedRemoteVideoTrack);
   const showStatusOverlay =
     !effectiveSuppressStatusOverlay &&
-    !suppressDesktopConnectingStatusOverlay &&
     !isPreview &&
     shouldShowStatusOverlay &&
     (Boolean(webRtcUnavailableMessage) ||
@@ -1003,7 +1086,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       workspaceId: getRemoteWorkspaceIdFromLocation(),
       sessionId: stream.sessionId ?? null,
       streamId: stream.streamId ?? null,
-      allowFrameFallback,
       hideWindowChrome,
       showControls,
       floatingDesktopControlsRendered: Boolean(floatingDesktopControls),
@@ -1039,7 +1121,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       console.log('[WebRTCLiveStreamPlayer] Render state', debugState);
     }
   }, [
-    allowFrameFallback,
     floatingDesktopControls,
     floatingRightContent,
     hasRenderableVideo,

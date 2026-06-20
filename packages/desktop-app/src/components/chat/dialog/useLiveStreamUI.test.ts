@@ -119,6 +119,51 @@ describe('useLiveStreamUI helper logic', () => {
     expect(items[0].displayPath).toBe('photo-preview.png');
   });
 
+  it('suppresses terminal ANSI artifacts from session file activity streams', () => {
+    const terminalAsset = {
+      streamId: 'terminal-asset',
+      sessionId: 'session-1',
+      appId: 'file',
+      appName: 'File',
+      windowId: '/session-assets/sessions/session-1/terminal-assets/terminal-1.ansi',
+      windowName: 'terminal-1.ansi',
+      timestamp: 30,
+      frames: [
+        {
+          type: 'file',
+          operation: 'read',
+          summary: 'Viewed terminal output',
+          timestamp: 30,
+          metadata: {
+            filePath: '/session-assets/sessions/session-1/terminal-assets/terminal-1.ansi',
+          },
+        },
+      ],
+    } as any;
+    const editedFile = {
+      streamId: 'file-edit',
+      sessionId: 'session-1',
+      appId: 'file',
+      appName: 'File',
+      windowId: '/repo/app.ts',
+      windowName: 'app.ts',
+      timestamp: 20,
+      frames: [
+        {
+          type: 'file',
+          operation: 'update',
+          summary: 'Updated app.ts',
+          after: 'export const value = 1;',
+          timestamp: 20,
+        },
+      ],
+    } as any;
+    const collapsed = collapseSessionFileActivityStreams([terminalAsset, editedFile]);
+    expect(collapsed.map(stream => stream.streamId)).toEqual([
+      `${SESSION_FILE_ACTIVITY_STREAM_ID_PREFIX}session-1`,
+    ]);
+    expect(getSessionFileActivityItems([terminalAsset, editedFile], 'session-1')).toHaveLength(1);
+  });
   it('includes viewed image streams in the session file activity stack', () => {
     const editedFile = {
       streamId: 'file-edit',

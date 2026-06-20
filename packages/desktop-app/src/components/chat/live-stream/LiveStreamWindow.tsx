@@ -129,7 +129,6 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
   forceWindowChrome,
   transparentHeader,
   showFooter,
-  allowFrameFallback,
   suppressInternalLandscapeRotation,
   suppressStatusOverlay,
   onOpenStream,
@@ -287,11 +286,9 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
       selectedStartFrame,
       shouldRenderDedicatedWebRtcViewer,
       webRtcStreamKey,
-      allowFrameFallback: allowFrameFallback ?? null,
       appId,
     });
   }, [
-    allowFrameFallback,
     appId,
     effectiveLiveEvent,
     effectiveVisualStreamType,
@@ -451,7 +448,6 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
           forceWindowChrome={forceWindowChrome}
           transparentHeader={transparentHeader}
           showFooter={showFooter}
-          allowFrameFallback={allowFrameFallback}
           suppressInternalLandscapeRotation={suppressInternalLandscapeRotation}
           suppressStatusOverlay={suppressStatusOverlay}
           onOpenStream={onOpenStream}

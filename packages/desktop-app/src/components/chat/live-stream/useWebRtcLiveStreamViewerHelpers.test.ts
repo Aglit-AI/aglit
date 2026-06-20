@@ -4,44 +4,7 @@ import {
   buildWebRtcViewerTargetKey,
   WEBRTC_IDLE_STOP_GRACE_MS,
   getWebRtcViewerStopDelay,
-  startFrameFallbackForStream,
 } from './useWebRtcLiveStreamViewerHelpers';
-
-describe('startFrameFallbackForStream', () => {
-  it('reports the stream as unavailable instead of entering frame fallback', async () => {
-    const setFallbackToFrames = jest.fn();
-    const setWebRtcUnavailableMessage = jest.fn();
-
-    await startFrameFallbackForStream({
-      allowFrameFallback: true,
-      setFallbackToFrames,
-      setWebRtcUnavailableMessage,
-      streamType: 'browser',
-    });
-
-    expect(setFallbackToFrames).toHaveBeenCalledWith(false);
-    expect(setWebRtcUnavailableMessage).toHaveBeenCalledWith(
-      'Live stream unavailable. The app, browser tab, or window is no longer active.'
-    );
-  });
-
-  it('reports the stream as unavailable when fallback is not allowed', async () => {
-    const setFallbackToFrames = jest.fn();
-    const setWebRtcUnavailableMessage = jest.fn();
-
-    await startFrameFallbackForStream({
-      allowFrameFallback: false,
-      setFallbackToFrames,
-      setWebRtcUnavailableMessage,
-      streamType: 'browser',
-    });
-
-    expect(setFallbackToFrames).toHaveBeenCalledWith(false);
-    expect(setWebRtcUnavailableMessage).toHaveBeenCalledWith(
-      'Live stream unavailable. The app, browser tab, or window is no longer active.'
-    );
-  });
-});
 
 describe('getWebRtcViewerStopDelay', () => {
   it('keeps the viewer alive briefly when the target clears', () => {
@@ -52,9 +15,8 @@ describe('getWebRtcViewerStopDelay', () => {
     expect(getWebRtcViewerStopDelay('viewer-disabled')).toBe(WEBRTC_IDLE_STOP_GRACE_MS);
   });
 
-  it('stops immediately for explicit target switches and fallback failures', () => {
+  it('stops immediately for explicit target switches', () => {
     expect(getWebRtcViewerStopDelay('viewer-target-changed')).toBe(0);
-    expect(getWebRtcViewerStopDelay('frame-fallback-enabled')).toBe(0);
   });
 });
 

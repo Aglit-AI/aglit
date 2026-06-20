@@ -60,6 +60,12 @@ jest.mock('./TerminalStreamView', () => ({
   ),
 }));
 
+jest.mock('./WebRTCLiveStreamWindow', () => ({
+  WebRTCLiveStreamWindow: ({ event }: { event: LiveStream }) => (
+    <div data-testid="collapsed-webrtc-preview" data-stream-id={event.streamId} />
+  ),
+}));
+
 jest.mock('../shared/ToolPillIcon', () => ({
   ToolPillIcon: ({
     src,
@@ -466,7 +472,7 @@ describe('CollapsedStreamPreview', () => {
     await second.cleanup();
   });
 
-  it('renders a fallback preview when the latest visual thumbnail fails to load', async () => {
+  it('hides the preview when the latest visual thumbnail fails to load', async () => {
     const createdImages: Array<{
       src: string;
       onload: (() => void) | null;
@@ -511,7 +517,74 @@ describe('CollapsedStreamPreview', () => {
       createdImages[0]?.onerror?.();
     });
     expect(queryByTestId('collapsed-preview-frame')).toBeNull();
-    expect(getByTestId('collapsed-preview-fallback').textContent).toContain('Meridian');
+    expect(queryByTestId('collapsed-preview-fallback')).toBeNull();
+    await cleanup();
+  });
+
+  it('renders a live WebRTC preview for running visual streams without thumbnail frames', async () => {
+    mockLiveStreamState = {
+      streams: {
+        'session-1': {
+          'web-stream': {
+            ...buildMeridianStream('', 500),
+            streamId: 'web-stream',
+            appId: 'browser',
+            appName: 'Web app',
+            displayName: 'Web app',
+            type: 'browser',
+            windowId: 'window:123',
+            frames: [],
+            status: 'running',
+          } as LiveStream,
+        },
+      },
+    };
+
+    const { getByTestId, queryByTestId, cleanup } = await renderCollapsedStreamPreview({
+      sessionId: 'session-1',
+      streamId: 'web-stream',
+      workspaceId: 'workspace-1',
+      deviceId: 'device-1',
+    });
+
+    expect(queryByTestId('collapsed-preview-frame')).toBeNull();
+    expect(getByTestId('collapsed-webrtc-preview').getAttribute('data-stream-id')).toBe(
+      'web-stream'
+    );
+    await cleanup();
+  });
+
+  it('prefers WebRTC over remote frame thumbnails for running remote visual streams', async () => {
+    const remoteFramePath =
+      '/remote-access/api/session-assets/sessions/session-1/live-streams/web/frame.png';
+    mockLiveStreamState = {
+      streams: {
+        'session-1': {
+          'web-stream': {
+            ...buildMeridianStream(remoteFramePath, 600),
+            streamId: 'web-stream',
+            appId: 'browser',
+            appName: 'Web app',
+            displayName: 'Web app',
+            type: 'browser',
+            windowId: 'window:123',
+            status: 'running',
+          } as LiveStream,
+        },
+      },
+    };
+
+    const { getByTestId, queryByTestId, cleanup } = await renderCollapsedStreamPreview({
+      sessionId: 'session-1',
+      streamId: 'web-stream',
+      workspaceId: 'workspace-1',
+      deviceId: 'device-1',
+    });
+
+    expect(queryByTestId('collapsed-preview-frame')).toBeNull();
+    expect(getByTestId('collapsed-webrtc-preview').getAttribute('data-stream-id')).toBe(
+      'web-stream'
+    );
     await cleanup();
   });
 });

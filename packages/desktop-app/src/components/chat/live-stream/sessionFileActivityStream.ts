@@ -127,8 +127,39 @@ const getStreamMetadataString = (stream: LiveStream, keys: string[]): string | n
   return null;
 };
 
+export const isTerminalFileActivityStream = (stream: LiveStream): boolean => {
+  if (!isFileStream(stream)) {
+    return false;
+  }
+  const frames = getFileFrames(stream);
+  const latestFrame = getLatestFileFrame(frames);
+  const candidates = [
+    resolveFramePath(latestFrame),
+    getStreamMetadataString(stream, [
+      'filePath',
+      'path',
+      'sourcePath',
+      'originalPath',
+      'previewPath',
+      'assetPath',
+      'relativePath',
+      'name',
+    ]),
+    normalizeNonEmptyString(stream.windowName),
+    normalizeNonEmptyString(stream.windowId),
+    normalizeNonEmptyString(latestFrame?.summary),
+  ].filter((value): value is string => Boolean(value));
+  return candidates.some(candidate => {
+    const normalized = candidate.replace(/\\/g, '/').toLowerCase();
+    return (
+      normalized.endsWith('.ansi') ||
+      normalized.includes('/terminal-assets/') ||
+      normalized.includes('/terminals/')
+    );
+  });
+};
 const isFileActivityStreamSource = (stream: LiveStream): boolean =>
-  isFileStream(stream) && !isSessionFileActivityStream(stream);
+  isFileStream(stream) && !isSessionFileActivityStream(stream) && !isTerminalFileActivityStream(stream);
 
 export const getSessionFileActivityItems = (
   streams: LiveStream[],
@@ -265,6 +296,9 @@ export const collapseSessionFileActivityStreams = (streams: LiveStream[]): LiveS
   const insertedSessionIds = new Set<string>();
   const collapsedStreams: LiveStream[] = [];
   streams.forEach(stream => {
+    if (isTerminalFileActivityStream(stream)) {
+      return;
+    }
     if (!isFileActivityStreamSource(stream)) {
       collapsedStreams.push(stream);
       return;
