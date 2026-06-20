@@ -106,6 +106,39 @@ const HIGH_SYSTEM_MEMORY_PERCENT = Number(process.env.AGLIT_TOOL_HINT_MEMORY_PER
 const HIGH_CPU_CORE_PERCENT = Number(process.env.AGLIT_TOOL_HINT_CPU_CORE_PERCENT ?? 90);
 const HIGH_CPU_CORE_RATIO = Number(process.env.AGLIT_TOOL_HINT_CPU_CORE_RATIO ?? 0.8);
 
+const shouldInjectPendingUserMessages = (
+  toolId: string,
+  args: Record<string, any> | undefined,
+  context: ToolExecutionContext | undefined
+): boolean => {
+  if (!context?.sessionId) {
+    return false;
+  }
+
+  if (toolId === 'p1_chat' && typeof args?.action === 'string' && args.action === 'queue_message') {
+    return false;
+  }
+
+  const toolReason =
+    typeof args?.x_aglit_ai_tool_reason === 'string' ? args.x_aglit_ai_tool_reason : '';
+  const hiddenFromConversation =
+    context.hiddenFromConversation === true ||
+    (context.metadata as Record<string, unknown> | undefined)?.hiddenFromConversation === true ||
+    (args as Record<string, unknown> | undefined)?.hiddenFromConversation === true;
+  const userInitiatedUiAction = args?.__userInitiated === true;
+  const uiOriginatedReason = /^UI:/i.test(toolReason.trim());
+
+  // Queued user messages are model input. Hidden UI startup/refresh tools such as
+  // todo loading, stream metadata upserts, and browser-stream bootstrapping should
+  // never consume them, otherwise the message disappears into a hidden tool result
+  // before the active provider turn can respond.
+  if (hiddenFromConversation || (userInitiatedUiAction && uiOriginatedReason)) {
+    return false;
+  }
+
+  return true;
+};
+
 const tokenizeRecommendationText = (value: string): string[] =>
   (value.toLowerCase().replace(/_/g, ' ').match(RECOMMENDED_TOOL_TOKEN_REGEX) || []) as string[];
 
@@ -564,7 +597,11 @@ export class ToolsProviderService {
       let finalResult = result;
 
       // Check for and inject pending user message
-      if (enrichedContext?.sessionId && this.pendingUserMessageService && !isQueueMessageAction) {
+      if (
+        enrichedContext?.sessionId &&
+        this.pendingUserMessageService &&
+        shouldInjectPendingUserMessages(toolId, args, enrichedContext)
+      ) {
         const pendingMessages = this.pendingUserMessageService.consumeAll(
           enrichedContext.sessionId
         );

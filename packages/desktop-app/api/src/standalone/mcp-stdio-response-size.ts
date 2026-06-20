@@ -1,6 +1,7 @@
 import { CallToolResult } from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as path from 'path';
+import { sanitizeToolResponseForStorage } from '../utils/sanitize-tool-response';
 import { DEFAULT_MAX_TOOL_RESPONSE_SIZE } from '../services/tool/tool-response-size';
 
 const TRUNCATED_RESULT_TARGET_BYTES = 20480;
@@ -41,30 +42,33 @@ export class McpStdioResponseSizeLimiter {
     result: CallToolResult,
     context: McpStdioResponseLimitContext = {}
   ): Promise<CallToolResult> {
+    const safeResult = sanitizeToolResponseForStorage(result);
     if (context.maxToolResponseSize === null) {
-      return result;
+      return safeResult;
     }
 
-    if (!result.content || !Array.isArray(result.content)) {
-      return result;
+    if (!safeResult.content || !Array.isArray(safeResult.content)) {
+      return safeResult;
     }
 
     const maxSize = context.maxToolResponseSize ?? DEFAULT_MAX_TOOL_RESPONSE_SIZE;
     let totalSize = 0;
-    for (const item of result.content) {
+    for (const item of safeResult.content) {
       if (item.type === 'text' && typeof item.text === 'string') {
         totalSize += Buffer.byteLength(item.text, 'utf8');
       }
     }
 
-    const serializedSize = this.getSerializedResultSize(result);
+    const serializedSize = this.getSerializedResultSize(safeResult);
     if (totalSize <= maxSize && serializedSize <= maxSize) {
-      return result;
+      return safeResult;
     }
 
     let fullResponsePath: string | null = null;
     const executionId =
-      context.executionId || this.getExecutionIdFromMeta(result._meta) || `mcp-stdio-${Date.now()}`;
+      context.executionId ||
+      this.getExecutionIdFromMeta(safeResult._meta) ||
+      `mcp-stdio-${Date.now()}`;
 
     if (context.sessionPath) {
       try {
@@ -81,7 +85,7 @@ export class McpStdioResponseSizeLimiter {
               sessionId: context.sessionId,
               agentId: context.agentId,
               toolId: context.toolId,
-              result,
+              result: safeResult,
             },
             null,
             2
@@ -109,7 +113,7 @@ export class McpStdioResponseSizeLimiter {
         ? `\n\nUse p1_file action="search_content" on the full response file for keywords, or action="view" with line ranges to inspect a specific section.\n${hintLines.join('\n')}`
         : '';
 
-    const textContent = result.content
+    const textContent = safeResult.content
       .filter(
         (
           item
@@ -120,8 +124,8 @@ export class McpStdioResponseSizeLimiter {
       )
       .map(item => item.text)
       .join('\n\n');
-    const nonTextContent = result.content.filter(item => item.type !== 'text').slice(0, 2);
-    const compactMeta = this.buildCompactTruncationMeta(result._meta, {
+    const nonTextContent = safeResult.content.filter(item => item.type !== 'text').slice(0, 2);
+    const compactMeta = this.buildCompactTruncationMeta(safeResult._meta, {
       totalContentBytes: totalSize,
       totalSerializedBytes: serializedSize,
       maxSize,
@@ -148,7 +152,7 @@ export class McpStdioResponseSizeLimiter {
         },
         ...nonTextContent,
       ],
-      isError: result.isError,
+      isError: safeResult.isError,
       _meta: compactMeta,
     };
 
@@ -171,7 +175,7 @@ export class McpStdioResponseSizeLimiter {
       );
       compactResult = {
         content: [{ type: 'text', text: minimalNotice }],
-        isError: result.isError,
+        isError: safeResult.isError,
         _meta: compactMeta,
       };
     }

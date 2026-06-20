@@ -91,6 +91,40 @@ describe('FileTool', () => {
     expect(updateExecute.mock.calls[0]?.[1]?.open_in_ide).toBe(false);
   });
 
+  it('forces managed runtime file actions not to open in the IDE', async () => {
+    const originalManagedRuntime = process.env.AGLIT_MANAGED_RUNTIME;
+    process.env.AGLIT_MANAGED_RUNTIME = '1';
+
+    try {
+      const tool = new FileTool();
+      const delegatedResult = { content: [{ type: 'text', text: 'ok' }], isError: false };
+      const updateExecute = jest
+        .spyOn((tool as any).updateTool, 'execute')
+        .mockResolvedValue(delegatedResult);
+
+      await tool.execute(
+        {} as any,
+        {
+          action: 'update',
+          path: 'src/file.ts',
+          old_string: 'old value',
+          new_string: 'new value',
+          open_in_ide: true,
+        },
+        { provider: 'codex' } as any
+      );
+
+      expect(updateExecute).toHaveBeenCalledTimes(1);
+      expect(updateExecute.mock.calls[0]?.[1]?.open_in_ide).toBe(false);
+    } finally {
+      if (originalManagedRuntime === undefined) {
+        delete process.env.AGLIT_MANAGED_RUNTIME;
+      } else {
+        process.env.AGLIT_MANAGED_RUNTIME = originalManagedRuntime;
+      }
+    }
+  });
+
   it('defaults local mutating file actions to open in the IDE', async () => {
     const tool = new FileTool();
     const delegatedResult = { content: [{ type: 'text', text: 'ok' }], isError: false };

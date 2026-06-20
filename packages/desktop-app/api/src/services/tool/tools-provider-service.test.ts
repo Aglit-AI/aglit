@@ -240,6 +240,51 @@ describe('ToolsProviderService Integration', () => {
       expect(pendingService.consumeAll).not.toHaveBeenCalled();
     });
 
+    it('does not consume pending messages for hidden UI startup tools', async () => {
+      const pendingService = {
+        consumeAll: jest.fn().mockReturnValue(['do the real user request']),
+      };
+
+      mockFirstParty.getProviderDescriptors.mockResolvedValue([
+        {
+          id: 'p1',
+          displayName: 'First Party',
+          originalId: 'system',
+          type: 'first-party',
+        },
+      ]);
+      mockFirstParty.executeTool.mockResolvedValue({
+        content: [{ type: 'text', text: 'Todo List: none' }],
+      });
+
+      const pendingAwareService = new ToolsProviderService(
+        mockFirstParty,
+        mockLocal,
+        mockThirdParty,
+        mockAgentManagement,
+        mockStreamingInterceptor,
+        undefined,
+        pendingService as any,
+        mockSemanticService
+      );
+
+      const result = await pendingAwareService.executeTool(
+        'p1_todo',
+        {
+          action: 'view',
+          __userInitiated: true,
+          x_aglit_ai_tool_reason: 'UI: Load session todos',
+        },
+        {
+          sessionId: 'abc',
+          metadata: { hiddenFromConversation: true },
+        } as any
+      );
+
+      expect(pendingService.consumeAll).not.toHaveBeenCalled();
+      expect(result._meta?.x_aglit_user_msg).toBeUndefined();
+    });
+
     it('injects all pending messages into x_aglit_user_msg', async () => {
       const pendingService = {
         consumeAll: jest.fn().mockReturnValue(['first', 'second']),

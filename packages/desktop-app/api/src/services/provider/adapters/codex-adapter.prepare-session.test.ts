@@ -849,7 +849,7 @@ describe('CodexAdapter prepareSession', () => {
     );
   });
 
-  it('streams assistant messages without a phase as thoughts but not final answers', () => {
+  it('streams assistant messages without a phase as thoughts and uses them as clean-exit fallback', () => {
     const adapter = new CodexAdapter();
     const safeWrite = jest.fn();
     const logAssistantMessage = jest.fn();
@@ -907,7 +907,9 @@ describe('CodexAdapter prepareSession', () => {
       ),
       expect.any(Object)
     );
-    expect(adapter.handleProcessExit(context)).toBeUndefined();
+    expect(adapter.handleProcessExit(context)).toEqual({
+      assistantResponse: 'The Berlin Wall fell in 1989.',
+    });
   });
 
   it('returns generated image artifacts as the final response when Codex exits without text', () => {

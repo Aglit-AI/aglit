@@ -127,6 +127,7 @@ import type { ProviderPlanInfo } from './adapters/base-adapter';
 import { UserOAuthRouter } from '../../routers/user-oauth-router';
 import {
   buildProviderExitAutoFinalizationEvent,
+  shouldCompleteQueuedMessageOnProviderExit,
   shouldAutoFinalizeProviderExit,
 } from './provider-exit-finalization';
 import { shouldBypassCodexPrewarmResume } from './prewarm-resume-policy';
@@ -1853,6 +1854,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       const decoder = new TextDecoder();
       let buffer = '';
       let stopped = false;
+      let queuedMessageHandled = false;
 
       // eslint-disable-next-line no-labels
       drainLoop: while (true) {
@@ -1873,7 +1875,13 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             continue;
           }
           const type = typeof event?.type === 'string' ? event.type : null;
-          if (type === 'session_stop' || type === 'session_finalized') {
+          if (type === 'session_finalized') {
+            queuedMessageHandled = true;
+            stopped = true;
+            // eslint-disable-next-line no-labels
+            break drainLoop;
+          }
+          if (type === 'session_stop') {
             stopped = true;
             // eslint-disable-next-line no-labels
             break drainLoop;
@@ -1914,6 +1922,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             waitingToolAction === 'wait_for_message' ||
             waitingToolAction === 'request_clarification'
           ) {
+            queuedMessageHandled = true;
             stopped = true;
             // eslint-disable-next-line no-labels
             break drainLoop;
@@ -1929,13 +1938,30 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         }
       }
 
-      await sessionTodoService.markCompleted(agentId, sessionId, claimed.id);
+      queuedMessageHandled =
+        queuedMessageHandled ||
+        wasSessionFinalized(sessionId) ||
+        wasSessionClarificationRequested(sessionId);
+      if (queuedMessageHandled) {
+        await sessionTodoService.markCompleted(agentId, sessionId, claimed.id);
+      } else {
+        console.warn(
+          `⚠️ [ChatQueue] Provider stream ended before final response; keeping queued message pending session=${sessionId} messageId=${claimed.id}`
+        );
+        await sessionTodoService.markPending(agentId, sessionId, claimed.id);
+      }
       // Successfully processed - check for more messages immediately
       queueProcessingSessions.delete(queueKey);
       await broadcastQueueState(agentId, sessionId);
-      setImmediate(() => {
-        void maybeProcessQueuedMessages(agentId, sessionId, 'follow-up');
-      });
+      if (queuedMessageHandled) {
+        setImmediate(() => {
+          void maybeProcessQueuedMessages(agentId, sessionId, 'follow-up');
+        });
+      } else {
+        setTimeout(() => {
+          void maybeProcessQueuedMessages(agentId, sessionId, 'incomplete-retry');
+        }, 5000);
+      }
     } catch (error) {
       console.error('âŒ [ChatQueue] Failed to process queued message:', error);
       await sessionTodoService.markPending(agentId, sessionId, claimed.id);
@@ -5665,7 +5691,18 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                 // will restart it to steer it toward proper finalization (up to 3 attempts).
                 // The ChatOrchestratorService onExit handler will emit session_stop when appropriate.
 
-                void finalizeQueuedMessage(success ? 'completed' : 'failed').finally(() => {
+                const queuedMessageStatus = shouldCompleteQueuedMessageOnProviderExit({
+                  success,
+                  alreadyFinalized:
+                    observedProviderSessionFinalized || wasSessionFinalized(actualSessionId),
+                  clarificationRequested:
+                    observedProviderClarificationRequested ||
+                    wasSessionClarificationRequested(actualSessionId),
+                })
+                  ? 'completed'
+                  : 'failed';
+
+                void finalizeQueuedMessage(queuedMessageStatus).finally(() => {
                   cleanupResources();
                   if (!res.writableEnded) {
                     res.end();

@@ -40,6 +40,10 @@ import {
   resolveAllowedActionsFromToolContexts,
 } from '../utils/tool-action-allowlist';
 import { listToolIdentifierCandidates } from '../utils/tool-identifier-candidates';
+import {
+  buildServerPortCandidates,
+  readActiveRuntimeGenerationPortFromState,
+} from './mcp-stdio-port-discovery';
 import { McpStdioResponseSizeLimiter } from './mcp-stdio-response-size';
 
 // Configuration
@@ -47,7 +51,7 @@ const SERVER_HOST = process.env.SERVER_HOST || 'localhost'; // Use localhost to 
 const DEFAULT_AGENT_ID = 'executive-assistant';
 const SDK_TOOL_TIMEOUT_MS = 2147483647;
 
-// Port discovery: try common ports if SERVER_PORT not explicitly set
+// Port discovery: try common ports if SERVER_PORT is missing or stale.
 const CANDIDATE_PORTS = ['49117', '49217', '49218'];
 let SERVER_PORT = process.env.SERVER_PORT || '49117';
 const portDiscoveryCompleted = false;
@@ -56,7 +60,7 @@ const asMcpRequestSchema = (schema: unknown): AnyObjectSchema => {
   return schema as AnyObjectSchema;
 };
 
-const SHOULD_LOG_VERBATIM_TOOL_SCHEMAS = process.env.AGLIT_LOG_MCP_TOOL_SCHEMAS !== '0';
+const SHOULD_LOG_VERBATIM_TOOL_SCHEMAS = process.env.AGLIT_LOG_MCP_TOOL_SCHEMAS === '1';
 
 const logVerbatimToolSchemas = (
   tools: Array<{
@@ -85,33 +89,70 @@ const logVerbatimToolSchemas = (
 };
 
 /**
+ * Check whether a local Aglit API server is healthy on the given port.
+ */
+async function probeServerPort(port: string, timeoutMs = 1000): Promise<boolean> {
+  const testUrl = `http://${SERVER_HOST}:${port}/health`;
+  return new Promise<boolean>(resolve => {
+    const req = http.request(testUrl, { method: 'GET', timeout: timeoutMs }, res => {
+      res.resume();
+      resolve(res.statusCode === 200);
+    });
+    req.on('error', () => resolve(false));
+    req.on('timeout', () => {
+      req.destroy();
+      resolve(false);
+    });
+    req.end();
+  });
+}
+
+const readActiveRuntimeGenerationPort = (): string | null => {
+  try {
+    const deployPath = path.join(PathManager.getUserDataPath(), 'deploy.json');
+    return readActiveRuntimeGenerationPortFromState(
+      JSON.parse(fs.readFileSync(deployPath, 'utf8'))
+    );
+  } catch (error) {
+    process.stderr.write(
+      `⚠️ [MCP Stdio] Could not read active runtime generation port: ${
+        error instanceof Error ? error.message : String(error)
+      }\n`
+    );
+    return null;
+  }
+};
+
+/**
  * Discover the actual server port by probing candidate ports.
  * This is needed because Claude CLI invokes the MCP server directly
- * without inheriting the SERVER_PORT from the desktop app.
+ * without inheriting the SERVER_PORT from the desktop app, and because
+ * persisted session configs can outlive a runtime generation restart.
  */
 async function discoverServerPort(): Promise<string> {
   if (process.env.SERVER_PORT) {
-    // Explicit port set, use it
-    return process.env.SERVER_PORT;
+    if (await probeServerPort(process.env.SERVER_PORT)) {
+      SERVER_PORT = process.env.SERVER_PORT;
+      return SERVER_PORT;
+    }
+    process.stderr.write(
+      `⚠️ [MCP Stdio] SERVER_PORT=${process.env.SERVER_PORT} is not healthy; discovering active port...\n`
+    );
   }
 
-  process.stderr.write(`🔍 [MCP Stdio] Discovering server port (no SERVER_PORT env var set)...\n`);
+  process.stderr.write(`🔍 [MCP Stdio] Discovering server port...\n`);
 
-  for (const port of CANDIDATE_PORTS) {
+  const activeRuntimePort = readActiveRuntimeGenerationPort();
+  const portsToTry = buildServerPortCandidates({
+    activeRuntimePort,
+    candidatePorts: CANDIDATE_PORTS,
+    explicitPort: process.env.SERVER_PORT,
+    fallbackPort: SERVER_PORT,
+  });
+
+  for (const port of portsToTry) {
     try {
-      const testUrl = `http://${SERVER_HOST}:${port}/health`;
-      const result = await new Promise<boolean>(resolve => {
-        const transport = http;
-        const req = transport.request(testUrl, { method: 'GET', timeout: 1000 }, res => {
-          resolve(res.statusCode === 200);
-        });
-        req.on('error', () => resolve(false));
-        req.on('timeout', () => {
-          req.destroy();
-          resolve(false);
-        });
-        req.end();
-      });
+      const result = await probeServerPort(port);
 
       if (result) {
         process.stderr.write(`✅ [MCP Stdio] Found server on port ${port}\n`);

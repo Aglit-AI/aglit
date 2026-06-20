@@ -6,9 +6,11 @@ import type {
 } from '@aglit-ai/types';
 import { shouldQueueTextInputForPendingApproval } from './useToolApproval';
 import { ENABLE_SESSION_DEBUG_LOGS } from '../../../utils/debugFlags';
-export const LIVE_STREAM_HYDRATION_TAIL = 120;
-export const OLDER_SESSION_HISTORY_PAGE_SIZE = 40;
-export const INITIAL_SESSION_HISTORY_PAGE_SIZE = 40;
+export {
+  INITIAL_SESSION_HISTORY_PAGE_SIZE,
+  LIVE_STREAM_HYDRATION_TAIL,
+  OLDER_SESSION_HISTORY_PAGE_SIZE,
+} from '../../../constants/sessionHistoryPagination';
 const AUTH_ERROR_TOKENS = [
   'unauthorized',
   'unauthorised',

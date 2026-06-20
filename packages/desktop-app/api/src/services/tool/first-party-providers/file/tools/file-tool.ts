@@ -247,7 +247,7 @@ export class FileTool implements FileToolInterface {
   ): Record<string, any> {
     const normalized = { ...args };
 
-    if (context?.isRemoteSession === true) {
+    if (this.shouldDisableIdeOpening(context)) {
       normalized.open_in_ide = false;
     } else if (normalized.open_in_ide === undefined) {
       if (this.shouldOpenInIdeByDefaultForLocalMutation(action)) {
@@ -311,6 +311,17 @@ export class FileTool implements FileToolInterface {
     }
 
     return normalized;
+  }
+
+  private shouldDisableIdeOpening(context?: ToolExecutionContext): boolean {
+    return (
+      context?.isRemoteSession === true ||
+      process.env.AGLIT_DISABLE_REMOTE_IDE_OPENING === '1' ||
+      process.env.AGLIT_MANAGED_DEVICE === '1' ||
+      process.env.AGLIT_MANAGED_RUNTIME === '1' ||
+      process.env.AGLIT_SUPERVISED_GENERATION === '1' ||
+      Boolean(process.env.AGLIT_DEPLOY_GENERATION_ID?.trim())
+    );
   }
 
   private shouldOpenInIdeByDefaultForLocalMutation(action: CanonicalFileAction): boolean {

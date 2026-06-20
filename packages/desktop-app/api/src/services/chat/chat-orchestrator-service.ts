@@ -963,6 +963,36 @@ interface PersistedInvocationEntry {
   pausedByUser?: boolean;
 }
 
+interface UnresolvedTodoSummary {
+  hasUnresolvedTodos: boolean;
+  unresolvedMessage?: string;
+}
+
+interface RecoverableInactiveCodexTodoSession {
+  agentId: string;
+  sessionId: string;
+  sessionPath: string;
+  model: string | null;
+  codexSessionId: string;
+  unresolvedMessage?: string;
+}
+
+interface InactiveCodexSessionRoot {
+  sessionsRoot: string;
+  agentId?: string;
+}
+
+const DEFAULT_INACTIVE_TODO_RECOVERY_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+const getInactiveTodoRecoveryMaxAgeMs = (): number => {
+  const raw = process.env.AGLIT_INACTIVE_TODO_RECOVERY_MAX_AGE_MS;
+  if (typeof raw !== 'string' || raw.trim().length === 0) {
+    return DEFAULT_INACTIVE_TODO_RECOVERY_MAX_AGE_MS;
+  }
+  const parsed = Number(raw.trim());
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_INACTIVE_TODO_RECOVERY_MAX_AGE_MS;
+};
+
 const sanitizeStreamIdForFilename = (streamId: string): string =>
   streamId.replace(/[^a-zA-Z0-9_-]+/g, '_');
 
@@ -1123,6 +1153,250 @@ const terminatePersistedInvocationPid = (pid?: number): void => {
   }
 };
 
+const hasLiveInvocationForSession = (sessionId: string): boolean =>
+  Array.from(activeProviderInvocations.values()).some(
+    entry => entry.sessionId === sessionId && entry.status === 'active'
+  );
+
+const readJsonObjectFile = (filePath: string): Record<string, unknown> | null => {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8')) as unknown;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      console.warn(`⚠️ [ChatOrchestratorService] Failed to read ${filePath}:`, error);
+    }
+    return null;
+  }
+};
+
+const extractLatestCodexSessionIdFromLog = (logPath: string): string | null => {
+  try {
+    const stats = fs.statSync(logPath);
+    if (!stats.isFile() || stats.size <= 0) {
+      return null;
+    }
+    const maxBytes = 512 * 1024;
+    const fd = fs.openSync(logPath, 'r');
+    try {
+      const bytesToRead = Math.min(stats.size, maxBytes);
+      const buffer = Buffer.alloc(bytesToRead);
+      fs.readSync(fd, buffer, 0, bytesToRead, stats.size - bytesToRead);
+      const text = buffer.toString('utf8');
+      const matches = Array.from(text.matchAll(/"thread_id"\s*:\s*"([^"]+)"/g));
+      const latest = matches.at(-1)?.[1]?.trim();
+      return latest && latest.length > 0 ? latest : null;
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      console.warn(
+        `⚠️ [ChatOrchestratorService] Failed to read Codex recovery log ${logPath}:`,
+        error
+      );
+    }
+    return null;
+  }
+};
+
+const getFileMtimeMs = (filePath: string): number | null => {
+  try {
+    return fs.statSync(filePath).mtimeMs;
+  } catch {
+    return null;
+  }
+};
+
+const getConfigTimestampMs = (config: Record<string, unknown> | null): number | null => {
+  const candidates = [config?.updatedAt, config?.lastActivity, config?.createdAt];
+  for (const candidate of candidates) {
+    if (typeof candidate !== 'string') {
+      continue;
+    }
+    const parsed = Date.parse(candidate);
+    if (Number.isFinite(parsed)) {
+      return parsed;
+    }
+  }
+  return null;
+};
+
+const getSessionRecoveryActivityMs = (
+  sessionPath: string,
+  config: Record<string, unknown> | null
+): number => {
+  const candidates = [
+    getConfigTimestampMs(config),
+    getFileMtimeMs(path.join(sessionPath, 'todo-list.json')),
+    getFileMtimeMs(path.join(sessionPath, 'codex-cli.log')),
+    getFileMtimeMs(path.join(sessionPath, 'session-config.json')),
+  ].filter((value): value is number => typeof value === 'number' && Number.isFinite(value));
+  return candidates.length > 0 ? Math.max(...candidates) : 0;
+};
+
+const resolveSessionConfigAgentId = (config: Record<string, unknown> | null): string | null => {
+  const agentId = typeof config?.agentId === 'string' ? config.agentId.trim() : '';
+  return agentId.length > 0 ? agentId : null;
+};
+
+const resolveSessionConfigModel = (config: Record<string, unknown> | null): string | null => {
+  const providerSettings =
+    config?.providerSettings &&
+    typeof config.providerSettings === 'object' &&
+    !Array.isArray(config.providerSettings)
+      ? (config.providerSettings as Record<string, unknown>)
+      : null;
+  const candidate =
+    typeof providerSettings?.chatModel === 'string'
+      ? providerSettings.chatModel
+      : typeof config?.model === 'string'
+        ? config.model
+        : null;
+  const trimmed = typeof candidate === 'string' ? candidate.trim() : '';
+  return trimmed.length > 0 ? trimmed : null;
+};
+
+function readPersistedUnresolvedTodoSummary(
+  sessionId: string,
+  sessionPath = path.join(PathManager.getUserDataPath(), 'sessions', sessionId)
+): UnresolvedTodoSummary {
+  const todoPath = path.join(sessionPath, 'todo-list.json');
+  try {
+    const data = fs.readFileSync(todoPath, 'utf8');
+    const parsed = JSON.parse(data) as {
+      items?: Array<{ type?: string; status?: string; content?: string }>;
+    };
+    const unresolved = (Array.isArray(parsed.items) ? parsed.items : []).filter(item => {
+      if (!item || item.type !== 'todo') {
+        return false;
+      }
+      return (
+        item.status === 'pending' || item.status === 'in_progress' || item.status === 'processing'
+      );
+    });
+    if (unresolved.length === 0) {
+      return { hasUnresolvedTodos: false };
+    }
+    const unresolvedMessage = unresolved
+      .map(
+        (item, index) =>
+          String(index + 1) +
+          '. ' +
+          (typeof item.content === 'string' ? item.content : '(untitled todo)')
+      )
+      .join('\n');
+    return { hasUnresolvedTodos: true, unresolvedMessage };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      console.warn(
+        `⚠️ [ChatOrchestratorService] Failed to read persisted todo fallback for session ${sessionId}:`,
+        error
+      );
+    }
+    return { hasUnresolvedTodos: false };
+  }
+}
+
+const listInactiveCodexSessionRoots = (): InactiveCodexSessionRoot[] => {
+  const userDataPath = PathManager.getUserDataPath();
+  const roots: InactiveCodexSessionRoot[] = [{ sessionsRoot: path.join(userDataPath, 'sessions') }];
+  const agentsRoot = path.join(userDataPath, 'agents');
+  try {
+    for (const entry of fs.readdirSync(agentsRoot, { withFileTypes: true })) {
+      if (!entry.isDirectory()) {
+        continue;
+      }
+      roots.push({
+        sessionsRoot: path.join(agentsRoot, entry.name, 'sessions'),
+        agentId: entry.name,
+      });
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      console.warn(
+        `⚠️ [ProviderInvocationRegistry] Failed to scan agent session roots for recovery:`,
+        error
+      );
+    }
+  }
+  return roots;
+};
+
+const discoverRecoverableInactiveCodexTodoSessions = (
+  skippedSessionIds: Set<string>
+): RecoverableInactiveCodexTodoSession[] => {
+  const maxAgeMs = getInactiveTodoRecoveryMaxAgeMs();
+  const now = Date.now();
+  const candidates: RecoverableInactiveCodexTodoSession[] = [];
+  const seenSessionIds = new Set(skippedSessionIds);
+  for (const root of listInactiveCodexSessionRoots()) {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(root.sessionsRoot, { withFileTypes: true });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        console.warn(
+          `⚠️ [ProviderInvocationRegistry] Failed to scan inactive sessions for recovery root ${root.sessionsRoot}:`,
+          error
+        );
+      }
+      continue;
+    }
+
+    for (const entry of entries) {
+      if (!entry.isDirectory()) {
+        continue;
+      }
+      const sessionId = entry.name;
+      if (seenSessionIds.has(sessionId) || hasLiveInvocationForSession(sessionId)) {
+        continue;
+      }
+      const sessionPath = path.join(root.sessionsRoot, sessionId);
+      const todoSummary = readPersistedUnresolvedTodoSummary(sessionId, sessionPath);
+      if (!todoSummary.hasUnresolvedTodos) {
+        continue;
+      }
+      const config = readJsonObjectFile(path.join(sessionPath, 'session-config.json'));
+      if (
+        config?.prewarm === true ||
+        config?.hiddenUntilUserMessage === true ||
+        config?.awaitingUserMessage === true ||
+        config?.pausedByUser === true
+      ) {
+        continue;
+      }
+      const lastActivityMs = getSessionRecoveryActivityMs(sessionPath, config);
+      if (lastActivityMs <= 0 || now - lastActivityMs > maxAgeMs) {
+        continue;
+      }
+      const agentId = resolveSessionConfigAgentId(config) || root.agentId;
+      if (!agentId) {
+        continue;
+      }
+      const codexSessionId = extractLatestCodexSessionIdFromLog(
+        path.join(sessionPath, 'codex-cli.log')
+      );
+      if (!codexSessionId) {
+        continue;
+      }
+      seenSessionIds.add(sessionId);
+      candidates.push({
+        agentId,
+        sessionId,
+        sessionPath,
+        model: resolveSessionConfigModel(config),
+        codexSessionId,
+        unresolvedMessage: todoSummary.unresolvedMessage,
+      });
+    }
+  }
+
+  return candidates;
+};
+
 export async function recoverStaleCodexProviderInvocations(): Promise<{
   attempted: number;
   nativeStarted: number;
@@ -1130,17 +1404,23 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
   failed: number;
 }> {
   const records = readPersistedInvocationRecords();
+  console.log(`[ProviderInvocationRegistry] Codex recovery scan started records=${records.length}`);
   let attempted = 0;
   let nativeStarted = 0;
   let fallbackStarted = 0;
   let failed = 0;
+  const skippedSessionIds = new Set<string>();
 
   for (const record of records) {
-    const provider = typeof record.provider === 'string' ? record.provider.trim().toLowerCase() : '';
+    const provider =
+      typeof record.provider === 'string' ? record.provider.trim().toLowerCase() : '';
     const codexSessionId =
       typeof record.codexSessionId === 'string' && record.codexSessionId.trim().length > 0
         ? record.codexSessionId.trim()
         : null;
+    if (typeof record.sessionId === 'string' && record.sessionId.trim().length > 0) {
+      skippedSessionIds.add(record.sessionId.trim());
+    }
     if (provider !== 'codex' || !codexSessionId || !record.sessionId || !record.agentId) {
       continue;
     }
@@ -1153,10 +1433,7 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
       continue;
     }
 
-    const hasLiveInvocation = Array.from(activeProviderInvocations.values()).some(
-      entry => entry.sessionId === record.sessionId && entry.status === 'active'
-    );
-    if (hasLiveInvocation) {
+    if (hasLiveInvocationForSession(record.sessionId)) {
       continue;
     }
     if (
@@ -1220,6 +1497,66 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
     failed += 1;
   }
 
+  const inactiveTodoSessions = discoverRecoverableInactiveCodexTodoSessions(skippedSessionIds);
+  if (inactiveTodoSessions.length > 0) {
+    console.log(
+      `[ProviderInvocationRegistry] Found ${inactiveTodoSessions.length} inactive Codex todo session(s) for recovery: ${inactiveTodoSessions
+        .map(session => session.sessionId)
+        .join(', ')}`
+    );
+  }
+  for (const session of inactiveTodoSessions) {
+    attempted += 1;
+    console.log(
+      `🔄 [ProviderInvocationRegistry] Recovering inactive Codex session with unresolved todos session=${session.sessionId} codexSession=${session.codexSessionId}`
+    );
+
+    const nativeStartedOk = await invokeSession({
+      agentId: session.agentId,
+      sessionId: session.sessionId,
+      query:
+        'Continue the previous unfinished work. The app process restarted after this session lost its active provider record, but the persisted todo list still has unresolved items.',
+      model: session.model,
+      provider: 'codex',
+      suppressUserMessageLog: true,
+      recordUserMessage: false,
+      isRecoverySession: true,
+      codexResumeSessionId: session.codexSessionId,
+    });
+
+    if (nativeStartedOk) {
+      nativeStarted += 1;
+      continue;
+    }
+
+    console.warn(
+      `⚠️ [ProviderInvocationRegistry] Native inactive Codex resume failed for ${session.sessionId}; falling back to transcript prefill`
+    );
+    const fallbackStartedOk = await invokeSession({
+      agentId: session.agentId,
+      sessionId: session.sessionId,
+      query:
+        'The previous app process stopped before this session finished, and the active recovery record was already gone. Continue the pending user request from the existing conversation context. Pending todos:\n' +
+        (session.unresolvedMessage || '(unresolved todo details unavailable)') +
+        '\nCall p1_system respond_to_user when finished or blocked.',
+      model: session.model,
+      provider: 'codex',
+      suppressUserMessageLog: true,
+      recordUserMessage: false,
+      isRecoverySession: false,
+    });
+
+    if (fallbackStartedOk) {
+      fallbackStarted += 1;
+      continue;
+    }
+
+    failed += 1;
+  }
+
+  console.log(
+    `[ProviderInvocationRegistry] Codex recovery scan finished attempted=${attempted} nativeStarted=${nativeStarted} fallbackStarted=${fallbackStarted} failed=${failed}`
+  );
   return { attempted, nativeStarted, fallbackStarted, failed };
 }
 
@@ -3475,6 +3812,13 @@ async function resolvePendingTodoSummary(
   } catch (error) {
     console.warn('⚠️ [ChatOrchestratorService] Failed to check session todos:', error);
   }
+  const persistedTodoSummary = readPersistedUnresolvedTodoSummary(sessionId);
+  if (persistedTodoSummary.hasUnresolvedTodos) {
+    return {
+      hasUnresolvedTodos: true,
+      unresolvedMessage: persistedTodoSummary.unresolvedMessage,
+    };
+  }
   return { hasUnresolvedTodos: false };
 }
 
@@ -3974,10 +4318,7 @@ export class ChatOrchestratorService {
     });
     if (provider === 'codex') {
       providerArgs = providerArgs.filter(arg => arg !== '--aglit-enable-native-edit-tools');
-      if (
-        codexFileWriteEnabled &&
-        process.env.AGLIT_ENABLE_CODEX_NATIVE_EDIT_TOOLS === '1'
-      ) {
+      if (codexFileWriteEnabled && process.env.AGLIT_ENABLE_CODEX_NATIVE_EDIT_TOOLS === '1') {
         providerArgs.push('--aglit-enable-native-edit-tools');
       }
     }
@@ -4541,60 +4882,85 @@ export class ChatOrchestratorService {
             // the new stream can register cleanly for the same session.
             doUnregister();
 
-            if (nativeCodexSessionId) {
-              const nativeResumeStarted = await invokeSession({
+            const requestScopedPublicApiToken =
+              typeof request.additionalEnv?.AGLIT_PUBLIC_API_ACCESS_TOKEN === 'string'
+                ? request.additionalEnv.AGLIT_PUBLIC_API_ACCESS_TOKEN
+                : null;
+            const recoveryDispatchAttempts = Math.max(
+              1,
+              Number.parseInt(process.env.AGLIT_RECOVERY_DISPATCH_ATTEMPTS ?? '3', 10) || 3
+            );
+            const recoveryDispatchDelayMs = Math.max(
+              250,
+              Number.parseInt(process.env.AGLIT_RECOVERY_DISPATCH_DELAY_MS ?? '1500', 10) || 1500
+            );
+
+            for (
+              let dispatchAttempt = 1;
+              dispatchAttempt <= recoveryDispatchAttempts;
+              dispatchAttempt += 1
+            ) {
+              if (dispatchAttempt > 1) {
+                await new Promise(resolve => setTimeout(resolve, recoveryDispatchDelayMs));
+                if (skipScheduledRecoveryRestartIfUserCancelled(sessionId, doUnregister)) {
+                  return;
+                }
+              }
+
+              if (nativeCodexSessionId) {
+                const nativeResumeStarted = await invokeSession({
+                  agentId,
+                  sessionId,
+                  query: 'continue',
+                  model: request.model ?? null,
+                  provider: 'codex',
+                  suppressUserMessageLog: true,
+                  recordUserMessage: false,
+                  isRecoverySession: true,
+                  codexResumeSessionId: nativeCodexSessionId,
+                  requestScopedPublicApiToken,
+                });
+                if (nativeResumeStarted) {
+                  console.log(
+                    `✅ [ChatOrchestratorService] Restarted Codex session ${sessionId} via native resume`
+                  );
+                  return;
+                }
+                console.warn(
+                  `⚠️ [ChatOrchestratorService] Codex native resume failed for ${sessionId} (dispatch attempt ${dispatchAttempt}/${recoveryDispatchAttempts}); falling back to Aglit transcript recovery`
+                );
+              }
+
+              // Use invokeSession helper which goes through provider-request-handler.
+              // This ensures proper registration in activeProviderInvocations.
+              const success = await invokeSession({
                 agentId,
                 sessionId,
-                query: 'continue',
+                query:
+                  `${continuationMessage}\n\n` +
+                  `Do not mention recovery, retries, or internal scaffolding to the user.`,
                 model: request.model ?? null,
-                provider: 'codex',
+                provider: request.provider,
                 suppressUserMessageLog: true,
                 recordUserMessage: false,
                 isRecoverySession: true,
-                codexResumeSessionId: nativeCodexSessionId,
-                requestScopedPublicApiToken:
-                  typeof request.additionalEnv?.AGLIT_PUBLIC_API_ACCESS_TOKEN === 'string'
-                    ? request.additionalEnv.AGLIT_PUBLIC_API_ACCESS_TOKEN
-                    : null,
+                imageAttachment: latestUserRequest?.imageAttachment,
+                requestScopedPublicApiToken,
               });
-              if (nativeResumeStarted) {
+
+              if (success) {
                 console.log(
-                  `✅ [ChatOrchestratorService] Restarted Codex session ${sessionId} via native resume`
+                  `✅ [ChatOrchestratorService] Restarted session ${sessionId} for finalization steering`
                 );
                 return;
               }
+
               console.warn(
-                `⚠️ [ChatOrchestratorService] Codex native resume failed for ${sessionId}; falling back to Aglit transcript recovery`
+                `⚠️ [ChatOrchestratorService] Recovery dispatch failed for ${sessionId} (attempt ${dispatchAttempt}/${recoveryDispatchAttempts})`
               );
             }
 
-            // Use invokeSession helper which goes through provider-request-handler
-            // This ensures proper registration in activeProviderInvocations
-            const success = await invokeSession({
-              agentId,
-              sessionId,
-              query:
-                `${continuationMessage}\n\n` +
-                `Do not mention recovery, retries, or internal scaffolding to the user.`,
-              model: request.model ?? null,
-              provider: request.provider,
-              suppressUserMessageLog: true,
-              recordUserMessage: false,
-              isRecoverySession: true,
-              imageAttachment: latestUserRequest?.imageAttachment,
-              requestScopedPublicApiToken:
-                typeof request.additionalEnv?.AGLIT_PUBLIC_API_ACCESS_TOKEN === 'string'
-                  ? request.additionalEnv.AGLIT_PUBLIC_API_ACCESS_TOKEN
-                  : null,
-            });
-
-            if (!success) {
-              throw new Error('Recovery invocation failed');
-            }
-
-            console.log(
-              `✅ [ChatOrchestratorService] Restarted session ${sessionId} for finalization steering`
-            );
+            throw new Error('Recovery invocation failed');
           } catch (error) {
             console.error(
               `❌ [ChatOrchestratorService] Failed to restart session ${sessionId} for finalization:`,

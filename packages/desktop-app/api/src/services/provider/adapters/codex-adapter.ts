@@ -1706,6 +1706,21 @@ class CodexInvocationRuntime {
       };
     }
 
+    const lastAssistantMessage = this.lastAssistantMessageText?.trim();
+    if (lastAssistantMessage) {
+      this.context.verboseLog(
+        'ℹ️ [CodexAdapter] Using latest unphased assistant message as clean-exit fallback.',
+        { preview: lastAssistantMessage.slice(0, 160) }
+      );
+      return {
+        assistantResponse: replaceGeneratedImageAttachmentLinks(
+          lastAssistantMessage,
+          this.context,
+          this.invocationStartedAtMs
+        ),
+      };
+    }
+
     const assistantOutput = this.context.getAssistantOutput();
     if (!assistantOutput || !assistantOutput.trim()) {
       const generatedImageResponse = buildGeneratedImageAssistantResponse(

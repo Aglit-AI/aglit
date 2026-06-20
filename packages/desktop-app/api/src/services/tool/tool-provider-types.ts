@@ -81,6 +81,10 @@ export type ToolExecutionContext = {
   toolId?: string;
   /** Request source that initiated this execution, for example mcp_stdio or user. */
   source?: string;
+  /** Hide this execution from conversation history and LLM-facing follow-up delivery. */
+  hiddenFromConversation?: boolean;
+  /** Optional request metadata forwarded by direct/internal tool callers. */
+  metadata?: Record<string, unknown>;
   /** Whether this invocation originated from an authenticated remote session */
   isRemoteSession?: boolean;
   /** Suppress local visual "Aglit is controlling" effects for remote-surface tool calls. */

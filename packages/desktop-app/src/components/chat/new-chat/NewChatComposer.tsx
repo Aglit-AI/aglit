@@ -385,7 +385,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
             : `Message ${agentDisplayName}`
         }
         placeholderMaxLines={2}
-        className="aglit-new-chat-composer-input min-h-[52px] max-h-[8rem] w-full resize-none overflow-y-auto bg-transparent pb-[9px] pl-[3.25rem] pr-[11.25rem] pt-[7px] text-[15px] leading-6 text-neutral-950 outline-none transition-colors placeholder:text-neutral-500"
+        className="aglit-new-chat-composer-input min-h-[52px] max-h-[8rem] w-full resize-none overflow-y-auto bg-transparent py-[13px] pl-[3.25rem] pr-[11.25rem] text-[15px] leading-6 text-neutral-950 outline-none transition-colors placeholder:text-neutral-500"
         style={inputStyle}
       />
 

@@ -430,6 +430,150 @@ describe('ChatHistoryService', () => {
     expect(result.conversations[0]?.agentName).toBe('Workspace Concierge');
   });
 
+  it('reports real message counts in lightweight recent summaries', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
+    const agentId = 'workspace-agent';
+    const sessionId = 'session-lightweight-message-count';
+    const sessionPath = path.join(tmpRoot, 'sessions', sessionId);
+
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionPath, 'session-config.json'),
+      JSON.stringify(
+        {
+          agentId,
+          providerSettings: { chatProvider: 'codex', chatModel: 'test' },
+        },
+        null,
+        2
+      ),
+      'utf-8'
+    );
+
+    const { ensureSessionTimeline, appendSessionTimelineEntry } =
+      await import('./session-timeline-log');
+    ensureSessionTimeline(sessionPath);
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'user',
+      content: 'First request',
+      timestamp: '2026-03-21T02:00:00.000Z',
+    });
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'assistant',
+      content: 'First response',
+      timestamp: '2026-03-21T02:00:01.000Z',
+      metadata: { messageType: 'message' },
+    });
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'user',
+      content: 'Follow-up request',
+      timestamp: '2026-03-21T02:00:02.000Z',
+    });
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'assistant',
+      content: 'Follow-up response',
+      timestamp: '2026-03-21T02:00:03.000Z',
+      metadata: { messageType: 'thought' },
+    });
+
+    const service = await createService(tmpRoot);
+    const result = await service.getRecentConversations({ agentId, limit: 10 });
+
+    expect(result.conversations).toHaveLength(1);
+    expect(result.conversations[0]?.messageCount).toBe(4);
+  });
+
+  it('surfaces completed hidden respond_to_user tool output as the final assistant message', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
+    const agentId = 'workspace-agent';
+    const sessionId = 'session-hidden-respond-to-user';
+    const sessionPath = path.join(tmpRoot, 'sessions', sessionId);
+
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionPath, 'session-config.json'),
+      JSON.stringify(
+        {
+          agentId,
+          providerSettings: { chatProvider: 'codex', chatModel: 'test' },
+        },
+        null,
+        2
+      ),
+      'utf-8'
+    );
+
+    const { ensureSessionTimeline, appendSessionTimelineEntry } =
+      await import('./session-timeline-log');
+    ensureSessionTimeline(sessionPath);
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'user',
+      content: 'Finish the deployment.',
+      timestamp: '2026-03-21T02:00:00.000Z',
+    });
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'assistant',
+      content: 'I am wrapping that up.',
+      timestamp: '2026-03-21T02:00:01.000Z',
+      metadata: { messageType: 'thought' },
+    });
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'tool',
+      tool_name: 'p1_system',
+      tool_use_id: 'respond-final',
+      content: 'PENDING_EXECUTION',
+      timestamp: '2026-03-21T02:00:02.000Z',
+      hiddenFromConversation: true,
+      metadata: { hiddenFromConversation: true, isExecuting: true },
+      arguments: {
+        action: 'respond_to_user',
+        finalMessage: 'Done. The restart mechanism now resumes correctly.',
+      },
+    } as any);
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'tool',
+      tool_name: 'p1_system',
+      tool_use_id: 'respond-final',
+      content: 'OK',
+      timestamp: '2026-03-21T02:00:03.000Z',
+      hiddenFromConversation: true,
+      metadata: { hiddenFromConversation: true, isExecuting: false },
+      arguments: {
+        action: 'respond_to_user',
+        finalMessage: 'Done. The restart mechanism now resumes correctly.',
+      },
+    } as any);
+
+    const service = await createService(tmpRoot);
+    const conversation = await service.getConversationById(sessionId, agentId);
+    const result = await service.getRecentConversations({ agentId, limit: 10 });
+
+    expect(conversation?.messages.map(message => message.content)).toEqual([
+      'Finish the deployment.',
+      'I am wrapping that up.',
+      'Done. The restart mechanism now resumes correctly.',
+    ]);
+    expect(conversation?.messages.at(-1)).toMatchObject({
+      role: 'assistant',
+      messageType: 'message',
+      toolUseId: 'respond-final',
+      metadata: {
+        source: 'respond_to_user',
+        toolName: 'p1_system',
+      },
+    });
+    expect(result.conversations[0]?.messageCount).toBe(3);
+    expect(result.conversations[0]?.preview).toBe(
+      'Done. The restart mechanism now resumes correctly.'
+    );
+    expect(result.conversations[0]?.sessionContext?.recentPreviewLatestMessage).toBe(
+      'Done. The restart mechanism now resumes correctly.'
+    );
+    expect(result.conversations[0]?.sessionContext?.recentPreviewLatestKind).toBe(
+      'respond_to_user'
+    );
+  });
+
   it('includes resume_user_message in LLM context by default', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
     const agentId = 'agent-test';

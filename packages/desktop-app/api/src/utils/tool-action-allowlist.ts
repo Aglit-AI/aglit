@@ -1,6 +1,6 @@
 import { AgentToolContext } from '@aglit-ai/types';
 
-const SYSTEM_ALWAYS_ALLOWED_ACTIONS = ['execute_tools', 'view_live_streams', 'expand_live_stream'];
+const SYSTEM_ALWAYS_ALLOWED_ACTIONS = ['execute_tools'];
 
 const hasOwn = (value: unknown, key: string): boolean => {
   if (!value || typeof value !== 'object') {

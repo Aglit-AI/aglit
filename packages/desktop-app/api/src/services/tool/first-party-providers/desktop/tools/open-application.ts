@@ -65,10 +65,34 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
       this.validateArgs(rawArgs);
 
       const { appId, appName, waitForLaunch = true, activateApp = false } = rawArgs;
+      const url = typeof rawArgs.url === 'string' && rawArgs.url.trim() ? rawArgs.url.trim() : null;
+      if (url) {
+        try {
+          const parsed = new URL(url);
+          if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+            throw new Error('url must use http or https.');
+          }
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          return this.formatErrorResult(`Failed to open application URL: ${message}`);
+        }
+      }
       const timeoutMs = waitForLaunch ? 15000 : 2000;
 
       let resolvedBundleId: string | null = appId ?? null;
       let resolvedAppName: string | null = appName ?? null;
+
+      if (url) {
+        return await this.openWithShellFallback({
+          appId: resolvedBundleId,
+          appName: resolvedAppName,
+          url,
+          waitForLaunch,
+          activateApp,
+          timeoutMs,
+          context,
+        });
+      }
 
       // Prefer the dedicated desktop automation backend (AppleScript) for reliability
       let automationResult = null;
@@ -128,13 +152,14 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
   private async openWithShellFallback(options: {
     appId: string | null;
     appName: string | null;
+    url?: string | null;
     waitForLaunch: boolean;
     activateApp: boolean;
     timeoutMs: number;
     context?: ToolExecutionContext;
     automationMessage?: string | null;
   }): Promise<CallToolResult> {
-    const { waitForLaunch, activateApp, timeoutMs, context, automationMessage } = options;
+    const { waitForLaunch, activateApp, timeoutMs, context, automationMessage, url } = options;
     let resolvedBundleId = options.appId?.trim() ?? null;
     let resolvedAppName = options.appName?.trim() ?? null;
     const identifier = resolvedBundleId || resolvedAppName || 'Application';
@@ -149,6 +174,9 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
       openArgs.push('-a', resolvedAppName);
     } else {
       throw new Error('Either appId or appName must be provided');
+    }
+    if (url) {
+      openArgs.push(url);
     }
 
     if (resolvedAppName) {

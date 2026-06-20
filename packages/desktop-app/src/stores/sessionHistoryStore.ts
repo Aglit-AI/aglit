@@ -8,6 +8,7 @@ import {
   setPublicChatSessionOwnerToken,
 } from '../config/api';
 import { getRemoteRuntime } from '../config/remote-runtime';
+import { INITIAL_SESSION_HISTORY_PAGE_SIZE } from '../constants/sessionHistoryPagination';
 import { getRemoteScopedReferenceIdFromUrl } from '../utils/remoteScopedNavigation';
 import { useProviderSettingsStore } from './providerSettingsStore';
 import { useRemoteScopeStore } from './remoteScopeStore';
@@ -611,7 +612,15 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
     set({ loading: true });
 
     try {
-      const result = await getRuntimeAPI().getChat(sessionId, agentId);
+      const result = await getRuntimeAPI().getChat(sessionId, agentId, {
+        includeMessages: true,
+        includeToolExecutions: true,
+        includeFullToolData: false,
+        messageLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
+        messageOffset: 0,
+        toolExecutionLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
+        toolExecutionOffset: 0,
+      });
       if (
         isRemoteChatMode() &&
         result &&

@@ -80,6 +80,7 @@ describe('initializeAgentSession', () => {
     getSettings?: jest.Mock;
     reserveWarmSession?: jest.Mock;
     listProfiles?: jest.Mock;
+    ensureTaskForChatSession?: jest.Mock;
   }) => ({
     agentManagementService: {
       getAgent:
@@ -116,6 +117,9 @@ describe('initializeAgentSession', () => {
           { id: 'terminal-profile-session-sandboxed', isActive: true },
           { id: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX, isActive: false },
         ]),
+    },
+    taskService: {
+      ensureTaskForChatSession: overrides?.ensureTaskForChatSession ?? jest.fn(),
     },
   });
 
@@ -224,6 +228,10 @@ describe('initializeAgentSession', () => {
     expect(sessionConfig.providerSource).toBe('session');
     expect(sessionConfig.context).toBe('write an email');
     expect(sessionConfig.userInitiated).toBe(true);
+    expect(sessionConfig.hiddenUntilUserMessage).toBe(true);
+    expect(sessionConfig.taskId).toBeUndefined();
+    expect(result.body.task).toBeUndefined();
+    expect(deps.taskService.ensureTaskForChatSession).not.toHaveBeenCalled();
     expect(sessionConfig.agentFilePath).toBe(
       path.join(root, 'sessions', result.body.sessionId, 'agent.json')
     );

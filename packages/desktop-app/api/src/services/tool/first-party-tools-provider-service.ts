@@ -129,6 +129,12 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
         (await import('./first-party-providers/desktop/desktop-provider')).DesktopProvider,
     },
     {
+      key: 'iphone',
+      matchPaths: ['iphone'],
+      loader: async () =>
+        (await import('./first-party-providers/iphone/iphone-provider')).IphoneProvider,
+    },
+    {
       key: 'file',
       matchPaths: ['file'],
       loader: async () => (await import('./first-party-providers/file/file-provider')).FileProvider,

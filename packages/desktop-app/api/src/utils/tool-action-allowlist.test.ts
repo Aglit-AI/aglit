@@ -10,9 +10,10 @@ describe('tool-action-allowlist', () => {
       expect.arrayContaining([
         'wait_for_message',
         'execute_tools',
-        'view_live_streams',
-        'expand_live_stream',
       ])
+    );
+    expect(result).not.toEqual(
+      expect.arrayContaining(['view_live_streams', 'expand_live_stream'])
     );
   });
 

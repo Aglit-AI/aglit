@@ -20,7 +20,7 @@ import { DesktopAppProfileService } from '../profile/desktop-app-profile-service
  * windowId values:
  * - Native apps: CGWindowNumber or browserId
  * - Headless terminals: terminalSessionId
- * - Desktop: displayId
+ * - Desktop: canonical display target (`display:${displayId}`)
  */
 interface StreamingTarget {
   /** Bundle ID or well-known ID ('terminal', 'desktop') */
@@ -98,6 +98,11 @@ export class ToolExecutionStreamingInterceptor {
       return trimmed;
     }
     return undefined;
+  }
+
+  private normalizeDesktopWindowId(value: unknown): string | undefined {
+    const displayId = this.extractDesktopDisplayId(value);
+    return displayId ? `display:${displayId}` : undefined;
   }
 
   private shouldSkipBrowserNavigateStream(toolId: string, meta?: Record<string, unknown>): boolean {
@@ -487,7 +492,7 @@ export class ToolExecutionStreamingInterceptor {
         if (displayId !== undefined) {
           return {
             appId: 'desktop',
-            windowId: String(displayId),
+            windowId: this.normalizeDesktopWindowId(displayId),
           };
         }
       }
@@ -504,7 +509,7 @@ export class ToolExecutionStreamingInterceptor {
     if (displayId !== undefined) {
       return {
         appId: 'desktop',
-        windowId: String(displayId),
+        windowId: this.normalizeDesktopWindowId(displayId),
       };
     }
 
@@ -732,7 +737,7 @@ export class ToolExecutionStreamingInterceptor {
     if (displayId !== undefined) {
       return {
         appId: 'desktop',
-        windowId: String(displayId),
+        windowId: this.normalizeDesktopWindowId(displayId),
       };
     }
 

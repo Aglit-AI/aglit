@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
+import { INITIAL_SESSION_HISTORY_PAGE_SIZE } from '../../../constants/sessionHistoryPagination';
 import { useAuth } from '../../../hooks/useAuth';
 import { useTypedTranslation } from '../../../i18n';
 import { useAgentStore } from '../../../stores/agentStore';
@@ -1289,6 +1290,10 @@ const SubtasksDialog = memo(function SubtasksDialog({
           includeMessages: true,
           includeToolExecutions: true,
           includeFullToolData: false,
+          messageLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
+          messageOffset: 0,
+          toolExecutionLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
+          toolExecutionOffset: 0,
         },
         'UI: Load subtask chat details',
         { agentId: 'root-agent' }

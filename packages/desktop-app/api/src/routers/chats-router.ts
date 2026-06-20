@@ -2187,6 +2187,10 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         ...(displayBounds ? { displayBounds } : {}),
         streamTransport,
         seededFirstFrame: Boolean(seededFirstFrame),
+        ...(seededFirstFrame?.hostPath ? { seededFirstFramePath: seededFirstFrame.hostPath } : {}),
+        ...(seededFirstFrame?.timestamp
+          ? { seededFirstFrameTimestamp: seededFirstFrame.timestamp }
+          : {}),
       });
     } catch (error: any) {
       console.error('❌ [DesktopChat] Failed to start desktop live stream:', error);
@@ -2654,6 +2658,12 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       streamId: result.session.streamId,
       events: result.events,
       updatedAt: result.session.updatedAt,
+      session: {
+        viewerLastSeenAt: result.session.viewerLastSeenAt,
+        hostLastSeenAt: result.session.hostLastSeenAt,
+        updatedAt: result.session.updatedAt,
+        hasAnswer: Boolean(result.session.answerSdp),
+      },
     });
   };
 

@@ -596,6 +596,17 @@ export class FileProvider implements FirstPartyToolProvider {
       pickNonEmptyString(sanitizedAssetMetadata.sharedPath) ??
       filePath;
 
+    const fileOperation = this.mapFileOperation(operation, sanitizedAssetMetadata);
+    const fileFrame: FileFrame = {
+      type: 'file',
+      operation: fileOperation,
+      summary: statusMessage ?? this.getDefaultOperationSummary(fileOperation),
+      before: beforeSnapshot ?? null,
+      after: snapshotText,
+      diff: diffText ?? null,
+      metadata: sanitizedAssetMetadata,
+      timestamp: now,
+    };
     let frames: Array<VisualFrame | FileFrame>;
     if (isImage && imagePath) {
       frames = [
@@ -604,21 +615,10 @@ export class FileProvider implements FirstPartyToolProvider {
           path: imagePath,
           timestamp: now,
         },
+        fileFrame,
       ];
     } else {
-      const fileOperation = this.mapFileOperation(operation, sanitizedAssetMetadata);
-      frames = [
-        {
-          type: 'file',
-          operation: fileOperation,
-          summary: statusMessage ?? this.getDefaultOperationSummary(fileOperation),
-          before: beforeSnapshot ?? null,
-          after: snapshotText,
-          diff: diffText ?? null,
-          metadata: sanitizedAssetMetadata,
-          timestamp: now,
-        },
-      ];
+      frames = [fileFrame];
     }
 
     const toolReason =

@@ -77,7 +77,7 @@ const getSpecialSystemIcon = (toolId: string): SpecialSystemIcon | null => {
   if (normalized.includes('agent')) {
     return { icon: <Bot className={iconClass} /> };
   }
-  // Default settings icon for all other system tools (e.g., finalize, view_live_streams)
+  // Default settings icon for all other system tools (for example, finalize).
   return { icon: <Settings className={iconClass} /> };
 };
 

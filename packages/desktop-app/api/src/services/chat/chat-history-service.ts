@@ -37,6 +37,7 @@ import { PerformanceMetricsService } from '../core/performance-metrics-service';
 import { WarmSessionManager } from '../core/warm-session-manager';
 import { TaskService } from '../task/task-service';
 import { stripPastedTags } from '../../utils/text-utils';
+import { sanitizeToolResponseForStorage } from '../../utils/sanitize-tool-response';
 import {
   parseSessionConfigPayload,
   repairSessionConfigFileSync,
@@ -751,6 +752,7 @@ export class ChatHistoryService {
         if (
           !includeHidden &&
           (this.isHiddenSessionConversation(conversation) ||
+            this.isEmptyShellConversationForRecents(conversation) ||
             !this.hasRealUserMessageForRecents(conversation))
         ) {
           const sessionContext =
@@ -1010,6 +1012,35 @@ export class ChatHistoryService {
     spawnedSubsessionChildSessionIds: Set<string>
   ): boolean {
     return metadataGroup.some(metadata => spawnedSubsessionChildSessionIds.has(metadata.sessionId));
+  }
+
+  private isEmptyShellConversationForRecents(conversation: SessionConversation): boolean {
+    const sessionContext =
+      conversation.sessionContext && typeof conversation.sessionContext === 'object'
+        ? (conversation.sessionContext as Record<string, unknown>)
+        : undefined;
+    const messages = conversation.messages ?? [];
+    const toolExecutions = conversation.toolExecutions ?? [];
+    const totalMessages =
+      typeof sessionContext?.totalMessages === 'number' &&
+      Number.isFinite(sessionContext.totalMessages)
+        ? sessionContext.totalMessages
+        : messages.length;
+    const totalToolCalls =
+      typeof sessionContext?.totalToolCalls === 'number' &&
+      Number.isFinite(sessionContext.totalToolCalls)
+        ? sessionContext.totalToolCalls
+        : toolExecutions.length;
+    const hasPreviewText = [
+      sessionContext?.firstUserMessage,
+      sessionContext?.recentPreviewFirstMessage,
+      sessionContext?.recentPreviewLatestMessage,
+    ].some(value => typeof value === 'string' && value.trim().length > 0);
+    const hasPreviewFrame =
+      typeof sessionContext?.recentPreviewFramePath === 'string' &&
+      sessionContext.recentPreviewFramePath.trim().length > 0;
+
+    return totalMessages <= 0 && totalToolCalls <= 0 && !hasPreviewText && !hasPreviewFrame;
   }
 
   private hasRealUserMessageForRecents(conversation: SessionConversation): boolean {
@@ -2246,7 +2277,7 @@ export class ChatHistoryService {
         pausedAction: null,
         sessionContext,
         ...(preview ? { preview } : {}),
-        messageCount: logScan.hasUserMessage ? 1 : 0,
+        messageCount: logScan.messageCount,
         toolExecutionCount: logScan.totalToolCalls,
       } as SessionConversation;
     }
@@ -3067,7 +3098,7 @@ ${toolsList}
 
           const structuredContent =
             entry.content && typeof entry.content === 'object' && !Array.isArray(entry.content)
-              ? (entry.content as Record<string, any>)
+              ? (sanitizeToolResponseForStorage(entry.content) as Record<string, any>)
               : null;
           if (structuredContent) {
             attachMeta(toolRecord, structuredContent._meta as Record<string, any> | undefined);
@@ -3097,20 +3128,21 @@ ${toolsList}
               if (repaired) {
                 repairSessionConfigFileSync(toolUseFilePath, parsedToolData);
               }
-              (toolRecord as any).fullToolData = parsedToolData;
+              const sanitizedToolData = sanitizeToolResponseForStorage(parsedToolData);
+              (toolRecord as any).fullToolData = sanitizedToolData;
 
               if (
                 (toolRecord.result === null ||
                   typeof toolRecord.result === 'undefined' ||
                   toolRecord.result === '') &&
-                parsedToolData?.response
+                sanitizedToolData?.response
               ) {
-                toolRecord.result = parsedToolData.response;
+                toolRecord.result = sanitizedToolData.response;
               }
 
               const responsePayload =
-                parsedToolData && typeof parsedToolData.response === 'object'
-                  ? (parsedToolData.response as Record<string, any>)
+                sanitizedToolData && typeof sanitizedToolData.response === 'object'
+                  ? (sanitizedToolData.response as Record<string, any>)
                   : null;
               if (responsePayload) {
                 attachMeta(toolRecord, responsePayload._meta as Record<string, any> | undefined);
@@ -3125,10 +3157,10 @@ ${toolsList}
                 }
               }
               const approvalRequired =
-                parsedToolData?.approvalRequired === true ||
-                parsedToolData?.response?.approvalRequired === true ||
-                parsedToolData?.response?.status === 'pending_approval' ||
-                parsedToolData?.metadata?.status === 'pending';
+                sanitizedToolData?.approvalRequired === true ||
+                sanitizedToolData?.response?.approvalRequired === true ||
+                sanitizedToolData?.response?.status === 'pending_approval' ||
+                sanitizedToolData?.metadata?.status === 'pending';
               if (approvalRequired) {
                 toolRecord.requiresApproval = true;
                 if (!toolRecord.approvalStatus) {
@@ -3195,6 +3227,11 @@ ${toolsList}
               },
             } as ToolExecutionRecord;
           } else {
+            toolRecord.arguments = sanitizeToolResponseForStorage(toolRecord.arguments) as Record<
+              string,
+              any
+            >;
+            toolRecord.result = sanitizeToolResponseForStorage(toolRecord.result);
             executions.push(toolRecord);
             if (executionId) {
               indexById.set(executionId, executions.length - 1);
@@ -3443,12 +3480,45 @@ ${toolsList}
       options.readLimit !== undefined
         ? readRecentSessionTimelineEntries(sessionPath, {
             limit: options.readLimit,
-            predicate: entry => entry.role !== 'tool' && !this.isConversationEntryHidden(entry),
+            predicate: entry =>
+              (entry.role !== 'tool' && !this.isConversationEntryHidden(entry)) ||
+              this.extractCompletedRespondToUserText(entry) !== null,
           })
         : this.readSessionTimelineEntries(sessionPath);
+    const hasVisibleUserMessageInTimeline =
+      options.readLimit !== undefined
+        ? getSessionTimelineRoleCounts(sessionPath).user > 0
+        : timelineEntries.some(
+            entry => entry.role === 'user' && !this.isConversationEntryHidden(entry)
+          );
 
     for (const entry of timelineEntries) {
       try {
+        const respondToUserContent = this.extractCompletedRespondToUserText(entry);
+        if (respondToUserContent) {
+          if (!hasVisibleUserMessageInTimeline) {
+            continue;
+          }
+          const toolUseId =
+            typeof (entry as any).tool_use_id === 'string' &&
+            (entry as any).tool_use_id.trim().length > 0
+              ? (entry as any).tool_use_id.trim()
+              : undefined;
+          messages.push({
+            id: `${sessionId}:${agentId}:respond-to-user:${toolUseId ?? entry.timestamp}`,
+            sessionId,
+            role: 'assistant',
+            content: respondToUserContent,
+            timestamp: new Date(entry.timestamp),
+            ...(toolUseId ? { toolUseId } : {}),
+            messageType: 'message',
+            metadata: {
+              source: 'respond_to_user',
+              toolName: 'p1_system',
+            },
+          });
+          continue;
+        }
         if (entry.role === 'tool' || this.isConversationEntryHidden(entry)) {
           continue;
         }
@@ -3855,7 +3925,7 @@ ${toolsList}
       status,
       createdAt: metadata.createdAt.toISOString(),
       lastActivity: metadata.lastActivity.toISOString(),
-      messageCount: scan.hasUserMessage ? 1 : 0,
+      messageCount: scan.messageCount,
       toolExecutionCount: scan.totalToolCalls,
       ...(preview ? { preview } : {}),
     };
@@ -4138,6 +4208,7 @@ ${toolsList}
     firstUserMessage: string | null;
     hasUserMessage: boolean;
     hasHiddenPrewarmGreeting: boolean;
+    messageCount: number;
     totalToolCalls: number;
     hasToolError: boolean;
     lastMessageActivityMs: number | null;
@@ -4151,6 +4222,7 @@ ${toolsList}
         firstUserMessage: null,
         hasUserMessage: false,
         hasHiddenPrewarmGreeting: false,
+        messageCount: 0,
         totalToolCalls: 0,
         hasToolError: false,
         lastMessageActivityMs: null,
@@ -4163,6 +4235,7 @@ ${toolsList}
       let firstUserMessage: string | null = null;
       let hasUserMessage = false;
       let hasHiddenPrewarmGreeting = false;
+      let messageCount = 0;
       const visibleToolsById = new Map<string, { timestampMs: number; isError: boolean }>();
       let visibleToolLineCountWithoutId = 0;
       let hasToolErrorWithoutId = false;
@@ -4199,6 +4272,7 @@ ${toolsList}
             if (entryHidden) {
               continue;
             }
+            messageCount += 1;
             hasUserMessage = true;
             if (!firstUserMessage) {
               const text = this.normalizePreviewSnippet(entry.content);
@@ -4212,6 +4286,11 @@ ${toolsList}
             if (entryHidden) {
               continue;
             }
+            const assistantContent = sanitizeRecoveryScaffoldContent(entry.content ?? '');
+            if (!assistantContent || !assistantContent.trim()) {
+              continue;
+            }
+            messageCount += 1;
             const text = this.normalizePreviewSnippet(entry.content);
             if (!text) {
               continue;
@@ -4243,6 +4322,12 @@ ${toolsList}
             }
             continue;
           }
+          if (entry.role === 'system') {
+            if (!entryHidden) {
+              messageCount += 1;
+            }
+            continue;
+          }
           if (entry.role === 'tool') {
             const args = (entry as any).arguments as Record<string, unknown> | undefined;
             const metadata =
@@ -4250,8 +4335,31 @@ ${toolsList}
                 ? (entry.metadata as Record<string, unknown>)
                 : undefined;
             const action = typeof args?.action === 'string' ? args.action : '';
-            if (entry.tool_name === 'p1_system' && action === 'respond_to_user' && entryHidden) {
+            const respondToUserText = this.normalizePreviewSnippet(
+              this.extractCompletedRespondToUserText(entry)
+            );
+            if (
+              entry.tool_name === 'p1_system' &&
+              action === 'respond_to_user' &&
+              entryHidden &&
+              !respondToUserText
+            ) {
               hasHiddenPrewarmGreeting = true;
+            }
+            if (respondToUserText && hasUserMessage) {
+              messageCount += 1;
+              if (
+                Number.isFinite(timestampMs) &&
+                (lastMessageActivityMs === null || timestampMs > lastMessageActivityMs)
+              ) {
+                lastMessageActivityMs = timestampMs;
+              }
+              latestAssistantResponse = pickLatestPreviewCandidate(latestAssistantResponse, {
+                text: respondToUserText,
+                timestamp: Number.isFinite(timestampMs) ? timestampMs : Number.NEGATIVE_INFINITY,
+                kind: 'respond_to_user',
+                isReasoning: false,
+              });
             }
             if (entryHidden) {
               continue;
@@ -4275,25 +4383,6 @@ ${toolsList}
               if (isToolError) {
                 hasToolErrorWithoutId = true;
               }
-            }
-
-            const respondToUserText =
-              entry.tool_name === 'p1_system' && action === 'respond_to_user'
-                ? this.normalizePreviewSnippet(
-                    typeof args?.finalMessage === 'string'
-                      ? args.finalMessage
-                      : typeof args?.summary === 'string'
-                        ? args.summary
-                        : null
-                  )
-                : null;
-            if (respondToUserText) {
-              latestAssistantResponse = pickLatestPreviewCandidate(latestAssistantResponse, {
-                text: respondToUserText,
-                timestamp: Number.isFinite(timestampMs) ? timestampMs : Number.NEGATIVE_INFINITY,
-                kind: 'respond_to_user',
-                isReasoning: false,
-              });
             }
 
             const toolReason = this.normalizePreviewSnippet(
@@ -4329,6 +4418,7 @@ ${toolsList}
         firstUserMessage,
         hasUserMessage,
         hasHiddenPrewarmGreeting,
+        messageCount,
         totalToolCalls,
         hasToolError,
         lastMessageActivityMs,
@@ -4345,6 +4435,7 @@ ${toolsList}
       firstUserMessage: null,
       hasUserMessage: false,
       hasHiddenPrewarmGreeting: false,
+      messageCount: 0,
       totalToolCalls: 0,
       hasToolError: false,
       lastMessageActivityMs: null,
@@ -5179,6 +5270,36 @@ ${toolsList}
       return true;
     }
     return false;
+  }
+
+  private extractCompletedRespondToUserText(entry: ConversationLogEntry): string | null {
+    if (!entry || entry.role !== 'tool' || entry.tool_name !== 'p1_system') {
+      return null;
+    }
+    const args = (entry as any).arguments as Record<string, unknown> | undefined;
+    const action = typeof args?.action === 'string' ? args.action : '';
+    if (action !== 'respond_to_user') {
+      return null;
+    }
+    const metadata =
+      entry.metadata && typeof entry.metadata === 'object'
+        ? (entry.metadata as Record<string, unknown>)
+        : undefined;
+    if (entry.is_error === true || metadata?.isExecuting === true) {
+      return null;
+    }
+    const toolContent = typeof entry.content === 'string' ? entry.content.trim() : '';
+    if (toolContent === 'PENDING_EXECUTION') {
+      return null;
+    }
+    const finalMessage =
+      typeof args?.finalMessage === 'string'
+        ? args.finalMessage
+        : typeof args?.summary === 'string'
+          ? args.summary
+          : '';
+    const trimmed = finalMessage.trim();
+    return trimmed.length > 0 ? trimmed : null;
   }
 }
 
