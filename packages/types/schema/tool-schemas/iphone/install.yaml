@@ -1,0 +1,29 @@
+$defs:
+  P1IphoneInstallInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: install
+      udid:
+        type: string
+      appPath:
+        type: string
+        description: Host-visible .app path, or VM .app path when the bridge client uploads it.
+      local:
+        type: boolean
+        description: Upload appPath from the VM to the host bridge before installing.
+      bridgeUrl:
+        type: string
+    required: [action, appPath]
+    additionalProperties: true
+  P1IphoneInstallOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: install
+      success:
+        type: boolean
+    required: [action, success]
+    additionalProperties: true

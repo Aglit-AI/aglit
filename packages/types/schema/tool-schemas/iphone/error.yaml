@@ -1,0 +1,13 @@
+$defs:
+  P1IphoneErrorOutput:
+    type: object
+    properties:
+      action:
+        type: string
+      success:
+        type: boolean
+        const: false
+      error:
+        type: string
+    required: [success, error]
+    additionalProperties: true

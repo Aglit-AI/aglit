@@ -1,0 +1,25 @@
+$defs:
+  P1IphoneWakeInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: wake
+      udid:
+        type: string
+      bridgeUrl:
+        type: string
+    required: [action]
+    additionalProperties: true
+  P1IphoneWakeOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: wake
+      success:
+        type: boolean
+      backlightState:
+        type: string
+    required: [action, success]
+    additionalProperties: true

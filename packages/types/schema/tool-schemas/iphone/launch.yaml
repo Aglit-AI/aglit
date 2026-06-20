@@ -1,0 +1,26 @@
+$defs:
+  P1IphoneLaunchInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: launch
+      udid:
+        type: string
+      bundleId:
+        type: string
+        description: iOS app bundle id to launch.
+      bridgeUrl:
+        type: string
+    required: [action, bundleId]
+    additionalProperties: true
+  P1IphoneLaunchOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: launch
+      success:
+        type: boolean
+    required: [action, success]
+    additionalProperties: true

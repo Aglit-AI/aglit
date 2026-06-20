@@ -1,0 +1,31 @@
+$defs:
+  P1IphoneStatusInput:
+    type: object
+    properties:
+      action:
+        type: string
+        enum: [status, list]
+      bridgeUrl:
+        type: string
+        description: Optional host iOS bridge URL. Defaults to AGLIT_HOST_IOS_DEVICE_BRIDGE_URL or the Tart host gateway.
+    required: [action]
+    additionalProperties: true
+  P1IphoneStatusOutput:
+    type: object
+    properties:
+      action:
+        type: string
+      success:
+        type: boolean
+      devices:
+        type: array
+        items:
+          type: object
+          additionalProperties: true
+      bridgeUrl:
+        type: string
+      capabilities:
+        type: object
+        additionalProperties: true
+    required: [action, success]
+    additionalProperties: true

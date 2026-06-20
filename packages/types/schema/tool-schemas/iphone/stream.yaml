@@ -1,0 +1,35 @@
+$defs:
+  P1IphoneStreamInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: stream
+      udid:
+        type: string
+      fps:
+        type: number
+        description: Requested MJPEG fallback frame rate.
+      bridgeUrl:
+        type: string
+    required: [action]
+    additionalProperties: true
+  P1IphoneStreamOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: stream
+      success:
+        type: boolean
+      streamUrl:
+        type: string
+      controlUrl:
+        type: string
+      streamType:
+        type: string
+      device:
+        type: object
+        additionalProperties: true
+    required: [action, success]
+    additionalProperties: true

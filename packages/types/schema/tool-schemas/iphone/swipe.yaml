@@ -1,0 +1,31 @@
+$defs:
+  P1IphoneSwipeInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: swipe
+      udid:
+        type: string
+      startX:
+        type: number
+      startY:
+        type: number
+      endX:
+        type: number
+      endY:
+        type: number
+      bridgeUrl:
+        type: string
+    required: [action, startX, startY, endX, endY]
+    additionalProperties: true
+  P1IphoneSwipeOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: swipe
+      success:
+        type: boolean
+    required: [action, success]
+    additionalProperties: true

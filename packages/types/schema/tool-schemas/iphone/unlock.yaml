@@ -1,0 +1,31 @@
+$defs:
+  P1IphoneUnlockInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: unlock
+      udid:
+        type: string
+      passcode:
+        type: string
+        description: Numeric/alphanumeric passcode. Defaults to AGLIT_IOS_DEVICE_PASSCODE on the bridge when configured.
+      bridgeUrl:
+        type: string
+    required: [action]
+    additionalProperties: true
+  P1IphoneUnlockOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: unlock
+      success:
+        type: boolean
+      verified:
+        type: boolean
+      screenshot:
+        type: object
+        additionalProperties: true
+    required: [action, success]
+    additionalProperties: true

@@ -1,0 +1,29 @@
+$defs:
+  P1IphoneTapInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: tap
+      udid:
+        type: string
+      x:
+        type: number
+      y:
+        type: number
+      selector:
+        type: string
+      bridgeUrl:
+        type: string
+    required: [action]
+    additionalProperties: true
+  P1IphoneTapOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: tap
+      success:
+        type: boolean
+    required: [action, success]
+    additionalProperties: true

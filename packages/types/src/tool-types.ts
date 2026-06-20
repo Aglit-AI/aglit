@@ -255,6 +255,7 @@ export type TodoToolId = (typeof TODO_TOOL_IDS)[number];
 export const ALWAYS_ENABLED_TOOL_IDS = [
   FINALIZE_TOOL_ID,
   'p1_livestream',
+  'p1_iphone',
   ...TODO_TOOL_IDS,
 ] as const;
 

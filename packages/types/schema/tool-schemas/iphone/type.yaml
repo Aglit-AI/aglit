@@ -1,0 +1,25 @@
+$defs:
+  P1IphoneTypeInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: type
+      udid:
+        type: string
+      text:
+        type: string
+      bridgeUrl:
+        type: string
+    required: [action, text]
+    additionalProperties: true
+  P1IphoneTypeOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: type
+      success:
+        type: boolean
+    required: [action, success]
+    additionalProperties: true

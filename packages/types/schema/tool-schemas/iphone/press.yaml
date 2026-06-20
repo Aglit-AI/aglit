@@ -1,0 +1,26 @@
+$defs:
+  P1IphonePressInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: press
+      udid:
+        type: string
+      button:
+        type: string
+        description: home, lock, volume-up, volume-down, mute, or siri.
+      bridgeUrl:
+        type: string
+    required: [action, button]
+    additionalProperties: true
+  P1IphonePressOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: press
+      success:
+        type: boolean
+    required: [action, success]
+    additionalProperties: true

@@ -1,0 +1,23 @@
+$defs:
+  P1IphoneLockInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: lock
+      udid:
+        type: string
+      bridgeUrl:
+        type: string
+    required: [action]
+    additionalProperties: true
+  P1IphoneLockOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: lock
+      success:
+        type: boolean
+    required: [action, success]
+    additionalProperties: true

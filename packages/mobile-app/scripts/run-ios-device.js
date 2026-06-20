@@ -113,6 +113,14 @@ const createSymlinkIfNeeded = (target, source) => {
 
 const WORKSPACE_ROOT = path.resolve(__dirname, '..');
 const ROOT_DIR = path.resolve(WORKSPACE_ROOT, '..', '..');
+const HOST_IOS_DEVICE_CLIENT_PATH = path.join(
+  ROOT_DIR,
+  'packages',
+  'desktop-app',
+  'scripts',
+  'iphone',
+  'host-ios-device-client.js'
+);
 
 createSymlinkIfNeeded(
   path.join(WORKSPACE_ROOT, 'node_modules', 'react-native'),
@@ -133,8 +141,12 @@ const NODE_VERSION = process.versions.node;
 const NODE_MAJOR = Number(NODE_VERSION.split('.')[0] ?? NaN);
 const NODE_MIN = 18;
 const NODE_MAX_EXCLUSIVE = 21;
+const SKIP_NODE_VERSION_CHECK = process.env.AGLIT_SKIP_IOS_DEVICE_NODE_VERSION_CHECK === '1';
 
-if (!Number.isFinite(NODE_MAJOR) || NODE_MAJOR < NODE_MIN || NODE_MAJOR >= NODE_MAX_EXCLUSIVE) {
+if (
+  !SKIP_NODE_VERSION_CHECK &&
+  (!Number.isFinite(NODE_MAJOR) || NODE_MAJOR < NODE_MIN || NODE_MAJOR >= NODE_MAX_EXCLUSIVE)
+) {
   console.error(
     `[mobile-app] Unsupported Node version detected (${NODE_VERSION}). Please run ` +
       '`nvm use` (the workspace pins Node 20.16.0) before running `pnpm run ios:device`.'
@@ -148,6 +160,202 @@ const SHOULD_SKIP_SERVER = process.env.EXPO_SKIP_AUTO_DEV_SERVER === '1';
 const HOST_TYPE = process.env.EXPO_DEV_SERVER_HOST ?? 'tunnel';
 const EXPLICIT_DEVICE = process.env.EXPO_IOS_DEVICE ?? process.env.EXPO_DEVICE ?? null;
 const HOST_IOS_BRIDGE_URL = process.env.AGLIT_HOST_IOS_DEVICE_BRIDGE_URL;
+const IOS_BUILD_CONFIGURATION = process.env.AGLIT_IOS_BUILD_CONFIGURATION || 'Debug';
+const XCODEBUILD_JOBS = process.env.AGLIT_XCODEBUILD_JOBS || '2';
+const XCODEBUILD_QUIET = process.env.AGLIT_XCODEBUILD_QUIET === '1';
+const IOS_APP_PATH = process.env.AGLIT_IOS_APP_PATH || '';
+const ALLOW_VM_XCODEBUILD_FOR_HOST_BRIDGE =
+  process.env.AGLIT_IOS_ALLOW_VM_XCODEBUILD === '1';
+const DEFAULT_IOS_CODE_SIGN_KEYCHAIN = path.join(
+  os.homedir(),
+  'Library',
+  'Keychains',
+  'aglit-signing.keychain-db'
+);
+const IOS_CODE_SIGN_KEYCHAIN = resolveHomePath(
+  process.env.AGLIT_IOS_CODE_SIGN_KEYCHAIN || DEFAULT_IOS_CODE_SIGN_KEYCHAIN
+);
+const IOS_RESTRICT_CODE_SIGN_KEYCHAIN =
+  process.env.AGLIT_IOS_RESTRICT_CODE_SIGN_KEYCHAIN !== '0';
+const BUILD_LOG_DIR = path.join(ROOT_DIR, '.build-logs');
+
+function describeSpawnFailure(command, result) {
+  const status = result.status ?? 'null';
+  const signal = result.signal || 'none';
+  const error = result.error?.message ? ` error=${result.error.message}` : '';
+  return `${command} failed (status=${status} signal=${signal}${error})`;
+}
+
+function assertBuiltApp(appPath) {
+  if (!fs.existsSync(appPath)) {
+    throw new Error(`Built app not found at ${appPath}`);
+  }
+
+  const infoPlistPath = path.join(appPath, 'Info.plist');
+  if (!fs.existsSync(infoPlistPath)) {
+    throw new Error(`Built app is incomplete: missing ${infoPlistPath}`);
+  }
+}
+
+function resolveHomePath(value) {
+  if (!value) {
+    return value;
+  }
+  if (value === '~') {
+    return os.homedir();
+  }
+  if (value.startsWith('~/')) {
+    return path.join(os.homedir(), value.slice(2));
+  }
+  return value;
+}
+
+function resolveCodeSignKeychainPassword(keychainPath) {
+  const explicitPassword = (process.env.AGLIT_IOS_CODE_SIGN_KEYCHAIN_PASSWORD || '').trim();
+  if (explicitPassword) {
+    return explicitPassword;
+  }
+
+  const fallbackPassword = (
+    process.env.KEYCHAIN_PASSWORD ||
+    process.env.ADMIN_PASSWORD ||
+    ''
+  ).trim();
+  if (fallbackPassword) {
+    return fallbackPassword;
+  }
+
+  const keychainName = path.basename(keychainPath || '');
+  return keychainName === 'aglit-signing.keychain-db' || keychainName === 'login.keychain-db'
+    ? 'admin'
+    : null;
+}
+
+function runSecurity(args, options = {}) {
+  return spawnSync('security', args, {
+    encoding: 'utf8',
+    stdio: options.silent ? ['ignore', 'pipe', 'pipe'] : 'inherit',
+  });
+}
+
+function listUserKeychains() {
+  const result = runSecurity(['list-keychains', '-d', 'user'], { silent: true });
+  if (result.status !== 0) {
+    return [];
+  }
+  return result.stdout
+    .split(/\r?\n/)
+    .map(line => line.trim().replace(/^"|"$/g, ''))
+    .filter(Boolean);
+}
+
+function restoreUserKeychains(keychains) {
+  if (!keychains.length) {
+    return;
+  }
+  const result = runSecurity(['list-keychains', '-d', 'user', '-s', ...keychains], {
+    silent: true,
+  });
+  if (result.status !== 0) {
+    console.warn('[mobile-app] Failed to restore user keychain search list.');
+  }
+}
+
+function unlockCodeSignKeychain(keychainPath) {
+  if (!keychainPath || !fs.existsSync(keychainPath)) {
+    return false;
+  }
+
+  const password = resolveCodeSignKeychainPassword(keychainPath);
+  if (!password) {
+    console.warn('[mobile-app] No signing keychain password configured; assuming it is unlocked.');
+    return true;
+  }
+
+  const unlockResult = runSecurity(['unlock-keychain', '-p', password, keychainPath], {
+    silent: true,
+  });
+  if (unlockResult.status !== 0) {
+    throw new Error(`Could not unlock iOS signing keychain: ${keychainPath}`);
+  }
+
+  runSecurity(
+    ['set-key-partition-list', '-S', 'apple-tool:,apple:,codesign:', '-s', '-k', password, keychainPath],
+    { silent: true }
+  );
+  return true;
+}
+
+function createXcodeBuildEnv() {
+  return {
+    ...process.env,
+    IDEBuildOperationMaxNumberOfConcurrentCompileTasks:
+      process.env.IDEBuildOperationMaxNumberOfConcurrentCompileTasks || XCODEBUILD_JOBS,
+    SWIFT_MAXIMUM_COMPILE_JOBS: process.env.SWIFT_MAXIMUM_COMPILE_JOBS || XCODEBUILD_JOBS,
+    COMPILER_INDEX_STORE_ENABLE: process.env.COMPILER_INDEX_STORE_ENABLE || 'NO',
+    CLANG_INDEX_STORE_ENABLE: process.env.CLANG_INDEX_STORE_ENABLE || 'NO',
+  };
+}
+
+function createTimestamp() {
+  return new Date().toISOString().replace(/[-:]/g, '').replace(/\..+$/, '').replace('T', '-');
+}
+
+function createXcodeBuildArtifacts(label) {
+  fs.mkdirSync(BUILD_LOG_DIR, { recursive: true });
+  const stamp = createTimestamp();
+  return {
+    logPath: path.join(BUILD_LOG_DIR, `${label}-${stamp}.log`),
+    resultBundlePath: path.join(BUILD_LOG_DIR, `${label}-${stamp}.xcresult`),
+  };
+}
+
+function buildWithHostCodeSigning(buildArgs, options) {
+  const keychainPath = IOS_CODE_SIGN_KEYCHAIN;
+  const canUseKeychain = unlockCodeSignKeychain(keychainPath);
+  const originalKeychains = listUserKeychains();
+  const artifactLabel = options.artifactLabel || 'xcodebuild-host-device';
+  const artifacts = createXcodeBuildArtifacts(artifactLabel);
+
+  if (canUseKeychain) {
+    buildArgs.push(
+      'CODE_SIGN_IDENTITY=Apple Development',
+      'DEVELOPMENT_TEAM=8DVJD3J343',
+      `OTHER_CODE_SIGN_FLAGS=--keychain ${keychainPath}`
+    );
+  }
+
+  try {
+    if (canUseKeychain && IOS_RESTRICT_CODE_SIGN_KEYCHAIN) {
+      const restrictResult = runSecurity(['list-keychains', '-d', 'user', '-s', keychainPath], {
+        silent: true,
+      });
+      if (restrictResult.status === 0) {
+        console.log(`[mobile-app] Restricted Xcode signing search to ${keychainPath}.`);
+      } else {
+        console.warn('[mobile-app] Failed to restrict Xcode signing keychain search list.');
+      }
+    }
+
+    const finalBuildArgs = [
+      ...buildArgs,
+      '-resultBundlePath',
+      artifacts.resultBundlePath,
+    ];
+    console.log(`[mobile-app] xcodebuild log: ${artifacts.logPath}`);
+    console.log(`[mobile-app] xcodebuild result bundle: ${artifacts.resultBundlePath}`);
+    const buildResult = spawnSync('bash', ['-lc', 'set -o pipefail; xcodebuild "$@" 2>&1 | tee "$0"', artifacts.logPath, ...finalBuildArgs], {
+      cwd: options.cwd,
+      stdio: 'inherit',
+      env: createXcodeBuildEnv(),
+    });
+    buildResult.xcodeLogPath = artifacts.logPath;
+    buildResult.xcodeResultBundlePath = artifacts.resultBundlePath;
+    return buildResult;
+  } finally {
+    restoreUserKeychains(originalKeychains);
+  }
+}
 
 function parseDeviceSpecifier(value) {
   if (!value) {
@@ -327,8 +535,119 @@ async function resolveTargetDevice() {
   return null;
 }
 
+async function resolveHostBridgeDevice() {
+  if (!HOST_IOS_BRIDGE_URL) {
+    return null;
+  }
+  const result = spawnSync(process.execPath, [HOST_IOS_DEVICE_CLIENT_PATH, 'devices'], {
+    cwd: WORKSPACE_ROOT,
+    encoding: 'utf8',
+    env: process.env,
+  });
+  if (result.status !== 0) {
+    throw new Error(
+      result.stderr.trim() || result.stdout.trim() || 'Failed to list host bridge iOS devices'
+    );
+  }
+  const payload = JSON.parse(result.stdout);
+  const devices = Array.isArray(payload.devices) ? payload.devices : [];
+  if (devices.length === 0) {
+    throw new Error('No iPhone devices were returned by the host bridge.');
+  }
+  const requested = EXPLICIT_DEVICE?.trim();
+  if (requested) {
+    const normalized = requested.replace(/^id=/, '').replace(/^name=/, '');
+    const match = devices.find(
+      device => device.udid === normalized || String(device.name || '') === normalized
+    );
+    if (match?.udid) {
+      return match;
+    }
+    throw new Error(`Host bridge did not return requested iPhone: ${requested}`);
+  }
+  if (devices.length > 1) {
+    const names = devices.map(device => `${device.name || 'iPhone'} (${device.udid})`).join(', ');
+    throw new Error(`Multiple host bridge iPhones are connected; set EXPO_IOS_DEVICE. Found: ${names}`);
+  }
+  return devices[0];
+}
+
+function buildForHostBridge() {
+  console.log('[mobile-app] Building native app for physical iPhone via host bridge...');
+  const derivedDataPath = path.join(WORKSPACE_ROOT, 'ios', 'build-host-device');
+  const buildArgs = [
+    '-workspace',
+    'ios/AglitAI.xcworkspace',
+    '-scheme',
+    'AglitAI',
+    '-configuration',
+    IOS_BUILD_CONFIGURATION,
+    '-destination',
+    'generic/platform=iOS',
+    '-derivedDataPath',
+    derivedDataPath,
+    '-allowProvisioningUpdates',
+    '-allowProvisioningDeviceRegistration',
+    '-jobs',
+    XCODEBUILD_JOBS,
+    'build',
+  ];
+  if (XCODEBUILD_QUIET) {
+    buildArgs.unshift('-quiet');
+  }
+
+  const buildResult = buildWithHostCodeSigning(buildArgs, {
+    cwd: WORKSPACE_ROOT,
+    artifactLabel: 'xcodebuild-host-device',
+  });
+  if (buildResult.status !== 0) {
+    const details = [
+      describeSpawnFailure('xcodebuild', buildResult),
+      buildResult.xcodeLogPath ? `log=${buildResult.xcodeLogPath}` : null,
+      buildResult.xcodeResultBundlePath ? `result=${buildResult.xcodeResultBundlePath}` : null,
+    ]
+      .filter(Boolean)
+      .join(' ');
+    throw new Error(details);
+  }
+
+  const appPath = path.join(
+    derivedDataPath,
+    'Build',
+    'Products',
+    `${IOS_BUILD_CONFIGURATION}-iphoneos`,
+    'AglitAI.app'
+  );
+  assertBuiltApp(appPath);
+  return appPath;
+}
+
+function installAndLaunchViaHostBridge(device, appPath) {
+  console.log(`[mobile-app] Installing ${appPath} onto host-connected iPhone ${device.name || ''}...`);
+  const installResult = spawnSync(process.execPath, [HOST_IOS_DEVICE_CLIENT_PATH, 'install-local', device.udid, appPath], {
+    cwd: WORKSPACE_ROOT,
+    stdio: 'inherit',
+    env: process.env,
+  });
+  if (installResult.status !== 0) {
+    throw new Error('Failed to install app through the host iOS bridge');
+  }
+
+  console.log('[mobile-app] Launching AglitAI on host-connected iPhone...');
+  const launchResult = spawnSync(process.execPath, [HOST_IOS_DEVICE_CLIENT_PATH, 'launch', device.udid, 'ai.aglit.mobile'], {
+    cwd: WORKSPACE_ROOT,
+    stdio: 'inherit',
+    env: process.env,
+  });
+  if (launchResult.status !== 0) {
+    console.warn(
+      '[mobile-app] Launch command did not complete successfully. You may need to open the app manually.'
+    );
+  }
+}
+
 function cleanUpAndExit(exitCode = 0) {
-  if (metroProcess) {
+  if (metroProcess && !metroStartedExternally) {
     metroProcess.kill('SIGINT');
   }
   process.exit(exitCode);
@@ -336,7 +655,8 @@ function cleanUpAndExit(exitCode = 0) {
 
 ['SIGINT', 'SIGTERM'].forEach(signal => {
   process.on(signal, () => {
-    cleanUpAndExit(0);
+    console.warn(`[mobile-app] Received ${signal}; leaving external services untouched.`);
+    cleanUpAndExit(128 + (os.constants.signals?.[signal] || 1));
   });
 });
 
@@ -354,13 +674,25 @@ process.on('unhandledRejection', reason => {
   try {
     if (HOST_IOS_BRIDGE_URL) {
       console.log('[mobile-app] Host iOS bridge configured:', HOST_IOS_BRIDGE_URL);
-      console.log(
-        '[mobile-app] This VM cannot install to a USB iPhone directly unless the device is visible inside the guest.'
-      );
-      console.log(
-        '[mobile-app] Use `pnpm run ios:device:host` to inspect the host-connected iPhone, then build/install from the host bridge once Xcode/WDA support is configured.'
-      );
+      const device = await resolveHostBridgeDevice();
+      if (IOS_APP_PATH) {
+        installAndLaunchViaHostBridge(device, resolveHomePath(IOS_APP_PATH));
+        console.log('[mobile-app] Installed configured iOS app through the host bridge.');
+        return;
+      }
+      if (!ALLOW_VM_XCODEBUILD_FOR_HOST_BRIDGE) {
+        throw new Error(
+          'Refusing to run xcodebuild inside the VM while using the host iOS bridge. ' +
+            'Provide a prebuilt .app with AGLIT_IOS_APP_PATH, build on the host/CI, or set ' +
+            'AGLIT_IOS_ALLOW_VM_XCODEBUILD=1 to explicitly allow the VM-side native build.'
+        );
+      }
       await ensureMetro();
+      const appPath = buildForHostBridge();
+      installAndLaunchViaHostBridge(device, appPath);
+      console.log(
+        '[mobile-app] Native build installed through the host bridge. Leave this process running to keep Metro available.'
+      );
       return;
     }
 
@@ -381,34 +713,38 @@ process.on('unhandledRejection', reason => {
       '-scheme',
       'AglitAI',
       '-configuration',
-      'Release',
+      IOS_BUILD_CONFIGURATION,
       '-destination',
       destination,
       '-derivedDataPath',
       derivedDataPath,
       '-allowProvisioningUpdates',
       '-allowProvisioningDeviceRegistration',
+      '-jobs',
+      XCODEBUILD_JOBS,
       'build',
     ];
+    if (XCODEBUILD_QUIET) {
+      buildArgs.unshift('-quiet');
+    }
 
     const buildResult = spawnSync('xcodebuild', buildArgs, {
       cwd: WORKSPACE_ROOT,
       stdio: 'inherit',
+      env: createXcodeBuildEnv(),
     });
     if (buildResult.status !== 0) {
-      throw new Error('xcodebuild failed');
+      throw new Error(describeSpawnFailure('xcodebuild', buildResult));
     }
 
     const appPath = path.join(
       derivedDataPath,
       'Build',
       'Products',
-      'Release-iphoneos',
+      `${IOS_BUILD_CONFIGURATION}-iphoneos`,
       'AglitAI.app'
     );
-    if (!fs.existsSync(appPath)) {
-      throw new Error(`Built app not found at ${appPath}`);
-    }
+    assertBuiltApp(appPath);
 
     console.log('[mobile-app] Installing app onto device…');
     const installArgs = ['devicectl', 'device', 'install', 'app', '--device'];

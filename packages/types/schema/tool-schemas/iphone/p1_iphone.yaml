@@ -1,0 +1,56 @@
+p1_iphone:
+  displayName: iPhone
+  description: Control a USB-connected iPhone through the host iOS bridge. Use this for real-device mobile testing, screenshots, lock-screen notification checks, app install/launch, and best-effort touch/type control.
+  x_aglit_ai_autoexecute:
+    - status
+    - list
+    - screenshot
+    - stream
+    - wake
+  inputSchema:
+    oneOf:
+      - $ref: ./status.yaml#/$defs/P1IphoneStatusInput
+      - $ref: ./screenshot.yaml#/$defs/P1IphoneScreenshotInput
+      - $ref: ./stream.yaml#/$defs/P1IphoneStreamInput
+      - $ref: ./lock.yaml#/$defs/P1IphoneLockInput
+      - $ref: ./wake.yaml#/$defs/P1IphoneWakeInput
+      - $ref: ./unlock.yaml#/$defs/P1IphoneUnlockInput
+      - $ref: ./install.yaml#/$defs/P1IphoneInstallInput
+      - $ref: ./launch.yaml#/$defs/P1IphoneLaunchInput
+      - $ref: ./tap.yaml#/$defs/P1IphoneTapInput
+      - $ref: ./type.yaml#/$defs/P1IphoneTypeInput
+      - $ref: ./swipe.yaml#/$defs/P1IphoneSwipeInput
+      - $ref: ./press.yaml#/$defs/P1IphonePressInput
+    discriminator:
+      propertyName: action
+      mapping:
+        status: ./status.yaml#/$defs/P1IphoneStatusInput
+        list: ./status.yaml#/$defs/P1IphoneStatusInput
+        screenshot: ./screenshot.yaml#/$defs/P1IphoneScreenshotInput
+        stream: ./stream.yaml#/$defs/P1IphoneStreamInput
+        lock: ./lock.yaml#/$defs/P1IphoneLockInput
+        wake: ./wake.yaml#/$defs/P1IphoneWakeInput
+        unlock: ./unlock.yaml#/$defs/P1IphoneUnlockInput
+        install: ./install.yaml#/$defs/P1IphoneInstallInput
+        launch: ./launch.yaml#/$defs/P1IphoneLaunchInput
+        tap: ./tap.yaml#/$defs/P1IphoneTapInput
+        type: ./type.yaml#/$defs/P1IphoneTypeInput
+        swipe: ./swipe.yaml#/$defs/P1IphoneSwipeInput
+        press: ./press.yaml#/$defs/P1IphonePressInput
+  outputSchema:
+    oneOf:
+      - $ref: ./status.yaml#/$defs/P1IphoneStatusOutput
+      - $ref: ./screenshot.yaml#/$defs/P1IphoneScreenshotOutput
+      - $ref: ./stream.yaml#/$defs/P1IphoneStreamOutput
+      - $ref: ./lock.yaml#/$defs/P1IphoneLockOutput
+      - $ref: ./wake.yaml#/$defs/P1IphoneWakeOutput
+      - $ref: ./unlock.yaml#/$defs/P1IphoneUnlockOutput
+      - $ref: ./install.yaml#/$defs/P1IphoneInstallOutput
+      - $ref: ./launch.yaml#/$defs/P1IphoneLaunchOutput
+      - $ref: ./tap.yaml#/$defs/P1IphoneTapOutput
+      - $ref: ./type.yaml#/$defs/P1IphoneTypeOutput
+      - $ref: ./swipe.yaml#/$defs/P1IphoneSwipeOutput
+      - $ref: ./press.yaml#/$defs/P1IphonePressOutput
+      - $ref: ./error.yaml#/$defs/P1IphoneErrorOutput
+    discriminator:
+      propertyName: action
