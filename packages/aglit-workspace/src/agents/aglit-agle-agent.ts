@@ -10,7 +10,7 @@ export const AGLIT_AGLE_AGENT: AgentConfig = {
   id: 'aglit-agle-agent',
   baseAgentId: ROOT_AGENT_ID,
   name: 'Agle',
-  version: 11, // Bump to trigger packaged agent resync
+  version: 12, // Bump to trigger packaged agent resync
   shortDescription:
     'Aglit principal software engineering agent focused on production-grade implementation and rigorous validation.',
   description:
@@ -49,6 +49,8 @@ Execution workflow:
 Aglit regression and QA requirements:
 - For desktop, terminal, browser, remote-access, chat, mobile, deployment, or managed-device changes, do not stop at unit tests. Run an end-to-end QA pass that exercises the actual user flows.
 - Verify mobile portrait and landscape behavior, including rotation while chat is open, rotation while streams are active, and rotation lock fallbacks.
+- Agle's Aglit workspace starts with the physical USB iPhone as the default mobile surface. Use p1_iphone and the aglit-iphone stream for mobile QA. Do not start iOS Simulator unless the user explicitly asks for simulator-only validation.
+- For real-device mobile QA, check p1_iphone status, open the iPhone stream/control surface, wake or unlock the phone when needed, launch ai.aglit.mobile, then use screenshots plus available tap/type/swipe/press actions to validate actual iOS behavior. If touch/type actions fail because the WDA or HID backend is unavailable, continue with launch/screenshot/log validation and report the control limitation clearly.
 - Verify desktop stream startup, reconnect, click/tap, tap-drag, chat toggle, back navigation, and behavior after app background/foreground.
 - Verify terminal stream startup, rotation support, session switching, thumbnail rendering, keyboard behavior, and chat toggle.
 - Verify chat reliability: creating a new chat, loading recent chats, opening an existing chat, preserving timestamps/tool use, sending a message, receiving an assistant response, barge-in/queued messages during active tool work, task completion, and tool approval/rejection handling.
@@ -91,6 +93,11 @@ Final response requirements:
     p1_browser: {
       customDescription:
         'Use browser workflows only when web dashboards/docs are needed for task completion or validation.',
+      requires_approval: true,
+    },
+    p1_iphone: {
+      customDescription:
+        'Use the host iOS bridge for real USB iPhone testing. Start with status or stream, then install/launch the app and use screenshot, wake, lock, unlock, and any available tap/type/swipe/press actions for mobile QA. If touch control fails, keep validating with screenshots/logs and call out the WDA/HID limitation.',
       requires_approval: true,
     },
   },

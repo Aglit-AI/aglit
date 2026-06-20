@@ -305,8 +305,8 @@ const run = async (): Promise<void> => {
       let foundStream = false;
       for (let attempt = 0; attempt < 8; attempt += 1) {
         const viewResult = await harness.executeTool(
-          'p1_system',
-          { action: 'view_live_streams' },
+          'p1_livestream',
+          { action: 'view' },
           agentId,
           { sessionId, timeout: 20000 }
         );
@@ -324,7 +324,7 @@ const run = async (): Promise<void> => {
         }
 
         if (foundStream) {
-          console.log('live stream verified via p1_system view_live_streams');
+          console.log('live stream verified via p1_livestream view');
           break;
         }
 
@@ -332,7 +332,7 @@ const run = async (): Promise<void> => {
       }
 
       if (!foundStream) {
-        console.warn('live stream not found in view_live_streams output.');
+        console.warn('live stream not found in p1_livestream view output.');
       }
     }
   }

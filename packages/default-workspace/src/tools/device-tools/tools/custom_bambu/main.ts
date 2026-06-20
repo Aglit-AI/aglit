@@ -16,7 +16,6 @@ import { runStopPrintAction } from './actions/stop-print';
 import { runGetCameraUrlAction } from './actions/get-camera-url';
 import { runOpenCameraAction } from './actions/open-camera';
 import { runGetCameraSnapshotAction } from './actions/get-camera-snapshot';
-import { runEmitLiveStreamAction } from './actions/emit-live-stream';
 import { runSendPrintAction } from './actions/send-print';
 import { runImageToStampAction } from './actions/image-to-stamp';
 
@@ -715,9 +714,9 @@ const emitLiveStream = async (
   const sessionId = parseString(input.sessionId);
 
   const response = await runTool({
-    toolName: 'p1_system',
+    toolName: 'p1_livestream',
     args: {
-      action: 'emit_live_stream',
+      action: 'emit_frame',
       appId,
       appName,
       windowId,
@@ -1233,7 +1232,6 @@ const run = async (): Promise<ToolOutput> => {
   if (action === 'get_camera_url') await runGetCameraUrlAction();
   if (action === 'open_camera') await runOpenCameraAction();
   if (action === 'get_camera_snapshot') await runGetCameraSnapshotAction();
-  if (action === 'emit_live_stream') await runEmitLiveStreamAction();
   if (action === 'send_print') await runSendPrintAction();
   if (action === 'image_to_stamp') await runImageToStampAction();
 
