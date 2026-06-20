@@ -267,8 +267,7 @@ const logRemoteChatDebug = (event: string, payload: Record<string, unknown>): vo
   console.log(`[RemoteChatDebug] ${event}`, payload);
 };
 
-const REMOTE_EXISTING_CHAT_INITIAL_MESSAGE_LIMIT = 24;
-const REMOTE_EXISTING_CHAT_INITIAL_TOOL_LIMIT = 16;
+const REMOTE_EXISTING_CHAT_INITIAL_MESSAGE_LIMIT = 120;
 
 interface TwoFactorChallengePayload {
   challengeId: string;
@@ -4943,12 +4942,10 @@ export function RemoteChatPage({
             sessionAgentId ?? undefined,
             {
               includeMessages: true,
-              includeToolExecutions: true,
+              includeToolExecutions: false,
               includeFullToolData: false,
               messageLimit: REMOTE_EXISTING_CHAT_INITIAL_MESSAGE_LIMIT,
               messageOffset: 0,
-              toolExecutionLimit: REMOTE_EXISTING_CHAT_INITIAL_TOOL_LIMIT,
-              toolExecutionOffset: 0,
             },
             effectiveWorkspaceId
           );
@@ -5077,12 +5074,10 @@ export function RemoteChatPage({
           sessionAgentId ?? undefined,
           {
             includeMessages: true,
-            includeToolExecutions: true,
+            includeToolExecutions: false,
             includeFullToolData: false,
             messageLimit: REMOTE_EXISTING_CHAT_INITIAL_MESSAGE_LIMIT,
             messageOffset: 0,
-            toolExecutionLimit: REMOTE_EXISTING_CHAT_INITIAL_TOOL_LIMIT,
-            toolExecutionOffset: 0,
           },
           effectiveWorkspaceId
         );

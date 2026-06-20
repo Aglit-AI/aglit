@@ -280,7 +280,7 @@ const deriveStreamIdentity = async (
     const displayLabel = fallbackLabel ?? `Display #${displayNum}`;
     return {
       appId: 'desktop',
-      windowId: String(displayNum),
+      windowId: `display:${displayNum}`,
       appName: os.hostname().replace(/\.(local|localdomain|lan|home)$/i, ''),
       windowName: displayLabel,
       desktopPlatform: process.platform,

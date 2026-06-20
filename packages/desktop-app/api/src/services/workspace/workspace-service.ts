@@ -39,6 +39,7 @@ type ReferenceResourceSelection = Partial<Record<ReferenceResourceSelectionKind,
 interface PackageResourceManifest {
   workspaceId?: string;
   slug: string;
+  taskIdPrefix?: string;
   version?: string;
   displayName?: string;
   companyId?: string;
@@ -136,6 +137,7 @@ function buildEffectiveReference(
     ...reference,
     id: effectiveWorkspaceId,
     slug: context.manifest.slug,
+    taskIdPrefix: context.manifest.taskIdPrefix ?? reference.taskIdPrefix,
     displayName: context.manifest.displayName ?? reference.displayName,
     version: context.manifest.version ?? reference.version,
     companyId: context.manifest.companyId ?? reference.companyId,
@@ -263,6 +265,7 @@ function selectManifestExport(
 export interface PackageReferenceRecord {
   id: string;
   slug: string;
+  taskIdPrefix?: string;
   displayName?: string;
   sourceType: ReferenceSourceType;
   sourcePath?: string;
@@ -1137,6 +1140,10 @@ async function loadManifestFromDefaults(defaultsRoot: string): Promise<PackageRe
     typeof metadata.slug === 'string' && metadata.slug.trim().length > 0
       ? metadata.slug.trim()
       : DEFAULT_PACKAGE_SLUG;
+  const taskIdPrefix =
+    typeof metadata.taskIdPrefix === 'string' && metadata.taskIdPrefix.trim().length > 0
+      ? metadata.taskIdPrefix.trim()
+      : undefined;
   const companyId =
     typeof metadata.companyId === 'string' && metadata.companyId.trim().length > 0
       ? metadata.companyId.trim()
@@ -1186,6 +1193,7 @@ async function loadManifestFromDefaults(defaultsRoot: string): Promise<PackageRe
   const manifest = {
     ...(workspaceId ? { workspaceId } : {}),
     slug,
+    ...(taskIdPrefix ? { taskIdPrefix } : {}),
     version:
       typeof metadata.version === 'string' && metadata.version.trim().length > 0
         ? metadata.version.trim()
@@ -1313,6 +1321,7 @@ async function listBundledPackageReferencesUncached(): Promise<PackageReferenceR
         references.push({
           id: workspaceId,
           slug: manifest.slug,
+          ...(manifest.taskIdPrefix ? { taskIdPrefix: manifest.taskIdPrefix } : {}),
           ...(manifest.displayName ? { displayName: manifest.displayName } : {}),
           sourceType: 'local_path',
           sourcePath: defaultsRoot,
@@ -1463,6 +1472,11 @@ async function loadPackageManifestUncached(
               ? rawManifest.workspaceId.trim()
               : defaultsManifest.workspaceId,
           slug,
+          taskIdPrefix:
+            typeof rawManifest?.taskIdPrefix === 'string' &&
+            rawManifest.taskIdPrefix.trim().length > 0
+              ? rawManifest.taskIdPrefix.trim()
+              : defaultsManifest.taskIdPrefix,
           version:
             typeof rawManifest?.version === 'string' && rawManifest.version.trim().length > 0
               ? rawManifest.version.trim()

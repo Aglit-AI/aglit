@@ -28,7 +28,6 @@ const newChatLoginStyles = {
       shadowRadius: 24,
       shadowOffset: { width: 0, height: 16 },
       elevation: 7,
-      transform: [{ translateY: -42 }],
     },
   ],
   heroCardGradient: [

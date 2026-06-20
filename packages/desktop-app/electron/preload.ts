@@ -99,6 +99,7 @@ type DesktopCaptureStreamLookupPayload = {
   windowId?: string;
   windowTitle?: string;
   displayId?: number | null;
+  captureSpeakerAudio?: boolean;
 };
 
 type DesktopCaptureSourceResult = {
@@ -116,6 +117,15 @@ const getDesktopCaptureSourceForStream = async (
     'desktop-capture:get-source-id-for-stream',
     payload
   )) as DesktopCaptureSourceResult;
+};
+
+const setDisplayMediaTargetForStream = async (
+  payload?: DesktopCaptureStreamLookupPayload
+): Promise<{ success: boolean; error?: string }> => {
+  return (await ipcRenderer.invoke(
+    'desktop-capture:set-display-media-target-for-stream',
+    payload
+  )) as { success: boolean; error?: string };
 };
 
 const interceptRemoteDesktopWebRtcApiRequest = async (
@@ -288,6 +298,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Generic IPC invoke method for UnifiedAPIService
   invoke: invokeElectronApi,
   getDesktopCaptureSourceForStream,
+  setDisplayMediaTargetForStream,
 
   sendChatMessage: (args: {
     modelRequest: {

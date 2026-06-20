@@ -1663,36 +1663,52 @@ const resolveDesktopCaptureSourceForStream = async (params: {
   }
 
   const DESKTOP_CAPTURE_SOURCE_LOOKUP_TIMEOUT_MS = 15000;
+  const DESKTOP_CAPTURE_DIRECT_LOOKUP_TIMEOUT_MS = 5000;
+  const DESKTOP_CAPTURE_QUEUED_LOOKUP_TIMEOUT_MS = 8000;
 
   const getSourcesWithTimeout = async (
     options: Electron.SourcesOptions,
     timeoutMs = DESKTOP_CAPTURE_SOURCE_LOOKUP_TIMEOUT_MS,
     sourceOptions?: { preferDirect?: boolean }
   ): Promise<Electron.DesktopCapturerSource[]> => {
-    const fallbackGetSources = async (): Promise<Electron.DesktopCapturerSource[]> =>
+    const startedAt = Date.now();
+    const remainingMs = () => Math.max(1000, timeoutMs - (Date.now() - startedAt));
+    const withTimeout = async <T,>(
+      promise: Promise<T>,
+      label: string,
+      budgetMs: number
+    ): Promise<T> =>
       await Promise.race([
-        electronDesktopCapturer.getSources(options),
+        promise,
         new Promise<never>((_, reject) => {
           setTimeout(() => {
-            reject(new Error(`desktopCapturer.getSources timed out after ${timeoutMs}ms`));
-          }, timeoutMs);
+            reject(new Error(`${label} timed out after ${budgetMs}ms`));
+          }, budgetMs);
         }),
       ]);
 
-    const queuedGetSources = async (): Promise<Electron.DesktopCapturerSource[] | null> => {
+    const fallbackGetSources = async (
+      budgetMs: number
+    ): Promise<Electron.DesktopCapturerSource[]> =>
+      await withTimeout(
+        electronDesktopCapturer.getSources(options),
+        'desktopCapturer.getSources',
+        budgetMs
+      );
+
+    const queuedGetSources = async (
+      budgetMs: number
+    ): Promise<Electron.DesktopCapturerSource[] | null> => {
       try {
         const windowRecordingService =
           container.resolve<WindowRecordingService>(WindowRecordingService);
         const queueGetSources = (windowRecordingService as any)?.queueGetSources;
         if (typeof queueGetSources === 'function') {
-          return await Promise.race([
-            queueGetSources.call(windowRecordingService, options, { disableCache: true }),
-            new Promise<never>((_, reject) => {
-              setTimeout(() => {
-                reject(new Error(`queueGetSources timed out after ${timeoutMs}ms`));
-              }, timeoutMs);
-            }),
-          ]);
+          return await withTimeout(
+            queueGetSources.call(windowRecordingService, options, { disableCache: false }),
+            'queueGetSources',
+            budgetMs
+          );
         }
       } catch (error) {
         if (sourceOptions?.preferDirect) {
@@ -1704,9 +1720,13 @@ const resolveDesktopCaptureSourceForStream = async (params: {
 
     if (sourceOptions?.preferDirect) {
       try {
-        return await fallbackGetSources();
+        return await fallbackGetSources(
+          Math.min(DESKTOP_CAPTURE_DIRECT_LOOKUP_TIMEOUT_MS, remainingMs())
+        );
       } catch (error) {
-        const queuedSources = await queuedGetSources();
+        const queuedSources = await queuedGetSources(
+          Math.min(DESKTOP_CAPTURE_QUEUED_LOOKUP_TIMEOUT_MS, remainingMs())
+        );
         if (queuedSources) {
           console.warn(
             '[DesktopCapture] Direct desktop source lookup failed; using queued fallback',
@@ -1718,12 +1738,14 @@ const resolveDesktopCaptureSourceForStream = async (params: {
       }
     }
 
-    const queuedSources = await queuedGetSources();
+    const queuedSources = await queuedGetSources(
+      Math.min(DESKTOP_CAPTURE_QUEUED_LOOKUP_TIMEOUT_MS, remainingMs())
+    );
     if (queuedSources) {
       return queuedSources;
     }
 
-    return await fallbackGetSources();
+    return await fallbackGetSources(remainingMs());
   };
 
   const streamId = params.streamId.trim();
@@ -2077,6 +2099,87 @@ const getPendingDisplayMediaTargetForRequest = (
   };
 };
 
+const getDesktopDisplaysForCapture = (): Array<{
+  id: string;
+  primary: boolean;
+}> => {
+  try {
+    const electronScreen = require('electron')?.screen;
+    const primaryDisplayId = electronScreen?.getPrimaryDisplay?.()?.id;
+    const displays = electronScreen?.getAllDisplays?.();
+    if (!Array.isArray(displays)) {
+      return [];
+    }
+    return displays
+      .map((display: any) => ({
+        id: display?.id != null ? String(display.id) : '',
+        primary:
+          display?.id != null &&
+          primaryDisplayId != null &&
+          String(display.id) === String(primaryDisplayId),
+      }))
+      .filter(display => display.id.length > 0)
+      .sort((left, right) => {
+        if (left.primary !== right.primary) {
+          return left.primary ? -1 : 1;
+        }
+        return left.id.localeCompare(right.id, undefined, { numeric: true });
+      });
+  } catch {
+    return [];
+  }
+};
+
+const createSyntheticDesktopCaptureSource = (
+  pendingTarget: PendingDisplayMediaTarget | null
+): { id: string; name: string; display_id?: string } | null => {
+  if (!pendingTarget || pendingTarget.streamType !== 'desktop') {
+    return null;
+  }
+
+  const displays = getDesktopDisplaysForCapture();
+  const requestedDisplayId =
+    typeof pendingTarget.displayId === 'number' && Number.isFinite(pendingTarget.displayId)
+      ? String(pendingTarget.displayId)
+      : typeof pendingTarget.streamId === 'string' &&
+          pendingTarget.streamId.toLowerCase().startsWith('display-')
+        ? pendingTarget.streamId.slice('display-'.length).trim()
+        : '';
+  const requestedIndex = /^\d+$/.test(requestedDisplayId)
+    ? Math.max(0, Number.parseInt(requestedDisplayId, 10) - 1)
+    : 0;
+  const display =
+    displays.find(candidate => candidate.id === requestedDisplayId) ??
+    displays[requestedIndex] ??
+    displays[0] ??
+    null;
+  const screenIndex = display
+    ? Math.max(
+        0,
+        displays.findIndex(candidate => candidate.id === display.id)
+      )
+    : requestedIndex;
+  return {
+    id: `screen:${screenIndex}:0`,
+    name: `Screen ${screenIndex + 1}`,
+    ...(display ? { display_id: display.id } : {}),
+  };
+};
+
+const getDesktopCaptureSourcesForDisplayMediaHandler = async (
+  options: Electron.SourcesOptions,
+  timeoutMs = 3000
+): Promise<Electron.DesktopCapturerSource[]> =>
+  await Promise.race([
+    electronDesktopCapturer!.getSources(options),
+    new Promise<never>((_, reject) => {
+      setTimeout(
+        () => reject(new Error(`desktopCapturer.getSources timed out after ${timeoutMs}ms`)),
+        timeoutMs
+      ).unref?.();
+    }),
+  ]);
+
 const configureDesktopDisplayMediaRequestHandler = (): void => {
   if (displayMediaRequestHandlerConfigured || !electronSession?.defaultSession) {
     return;
@@ -2100,8 +2203,10 @@ const configureDesktopDisplayMediaRequestHandler = (): void => {
         const pendingTarget = pendingTargetMatch.target;
 
         try {
-          const source = pendingTarget
-            ? await resolveDesktopCaptureSourceForStream({
+          let selectedSource: any = createSyntheticDesktopCaptureSource(pendingTarget);
+          const source =
+            !selectedSource && pendingTarget
+              ? await resolveDesktopCaptureSourceForStream({
                 streamId: pendingTarget.streamId,
                 streamType: pendingTarget.streamType,
                 appId: pendingTarget.appId,
@@ -2114,11 +2219,10 @@ const configureDesktopDisplayMediaRequestHandler = (): void => {
                     ? pendingTarget.displayId
                     : null,
               })
-            : null;
+              : null;
 
-          let selectedSource: any = null;
           if (source && electronDesktopCapturer?.getSources) {
-            const resolvedSources = await electronDesktopCapturer.getSources({
+            const resolvedSources = await getDesktopCaptureSourcesForDisplayMediaHandler({
               types: [source.targetType],
               thumbnailSize: { width: 0, height: 0 },
               fetchWindowIcons: false,
@@ -2134,7 +2238,7 @@ const configureDesktopDisplayMediaRequestHandler = (): void => {
             };
           }
           if (!selectedSource && electronDesktopCapturer?.getSources) {
-            const fallbackSources = await electronDesktopCapturer.getSources({
+            const fallbackSources = await getDesktopCaptureSourcesForDisplayMediaHandler({
               types: ['screen'],
               thumbnailSize: { width: 0, height: 0 },
               fetchWindowIcons: false,
@@ -3034,7 +3138,20 @@ const appendRendererJsHeapLimit = (): void => {
 appendRendererJsHeapLimit();
 
 const disableElectronHardwareAcceleration = (): void => {
-  if (!parseBoolEnv(process.env.AGLIT_DISABLE_ELECTRON_HARDWARE_ACCELERATION, false)) {
+  const launchedAsManagedRuntime = process.argv.some(arg =>
+    [
+      '--aglit-managed-start-hidden',
+      '--aglit-runtime-supervisor',
+      '--aglit-managed-runtime',
+    ].includes(arg)
+  );
+  const disableByDefault =
+    readBooleanSystemSetting('runInVirtualMachine') === true ||
+    process.env.AGLIT_MANAGED_RUNTIME === '1' ||
+    launchedAsManagedRuntime;
+  if (
+    !parseBoolEnv(process.env.AGLIT_DISABLE_ELECTRON_HARDWARE_ACCELERATION, disableByDefault)
+  ) {
     return;
   }
   if (!app) {
@@ -3046,6 +3163,8 @@ const disableElectronHardwareAcceleration = (): void => {
   }
   app.commandLine.appendSwitch('disable-gpu');
   app.commandLine.appendSwitch('disable-gpu-compositing');
+  app.commandLine.appendSwitch('disable-gpu-rasterization');
+  app.commandLine.appendSwitch('disable-zero-copy');
   app.commandLine.appendSwitch('disable-accelerated-2d-canvas');
   app.commandLine.appendSwitch('disable-accelerated-video-decode');
   app.commandLine.appendSwitch('disable-accelerated-video-encode');
@@ -5455,6 +5574,12 @@ const registerAppLevelIpcHandlers = () => {
         return {
           success: true,
           events: result.events,
+          session: {
+            viewerLastSeenAt: result.session.viewerLastSeenAt,
+            hostLastSeenAt: result.session.hostLastSeenAt,
+            updatedAt: result.session.updatedAt,
+            hasAnswer: Boolean(result.session.answerSdp),
+          },
         };
       } catch (error) {
         console.warn('[RemoteDesktopWebRtc][IPC] get-host-events failed', {
@@ -5726,7 +5851,7 @@ const registerAppLevelIpcHandlers = () => {
             buffer = await withTimeout(
               windowRecordingService.captureDisplayScreenshotBuffer(displayId, {
                 format: 'jpeg',
-                quality: 90,
+                quality: 82,
                 width,
                 height,
                 sessionId,
@@ -5763,7 +5888,7 @@ const registerAppLevelIpcHandlers = () => {
                 },
                 {
                   format: 'jpeg',
-                  quality: 90,
+                  quality: 82,
                   width,
                   height,
                   sessionId,
@@ -7215,9 +7340,25 @@ async function initializeServices() {
       });
 
       console.log('🔧 Creating session assets router...');
+      const liveStreamStateServiceForAssets =
+        container.resolve<StreamStateRepository>('StreamStateRepository');
       const sessionAssetsRouter = createSessionAssetsRouter(
         {
           storageManager,
+          liveStreamStateService: liveStreamStateServiceForAssets,
+          captureLatestDeviceFrame: async () => {
+            const windowRecordingService = container.resolve<WindowRecordingService>(
+              WindowRecordingService
+            );
+            const displayIndex = windowRecordingService.getPrimaryDisplayIndex();
+            return windowRecordingService.captureDisplayScreenshotBuffer(displayIndex, {
+              format: 'jpeg',
+              quality: 82,
+              width: 360,
+              height: 225,
+              sessionId: 'device-latest-frame',
+            });
+          },
         },
         {
           prefix: 'session-assets',
@@ -8365,10 +8506,11 @@ async function initializeServices() {
                   throw new Error(`chat stream route not found for ${routePath}`);
                 }
 
-                const { route } = routeMatch;
-                const webContents = ipcEvent.sender;
-                const resolvedStreamId =
-                  streamId || `provider-invocations:stream:${Date.now().toString(16)}`;
+	                const { route } = routeMatch;
+	                const webContents = ipcEvent.sender;
+	                const rendererFrame = ipcEvent.senderFrame;
+	                const resolvedStreamId =
+	                  streamId || `provider-invocations:stream:${Date.now().toString(16)}`;
 
                 const requestEmitter = new EventEmitter();
                 const responseEmitter = new EventEmitter();
@@ -8378,41 +8520,70 @@ async function initializeServices() {
                 let writableEnded = false;
                 let streamBuffer = '';
                 let parsedCount = 0;
+                let streamTerminated = false;
+                let sendFailureLogged = false;
+
+                const terminateStream = () => {
+                  if (streamTerminated) {
+                    return;
+                  }
+                  streamTerminated = true;
+                  writableEnded = true;
+                  streamBuffer = '';
+                  try {
+                    requestEmitter.emit('aborted');
+                    responseEmitter.emit('close');
+                  } finally {
+                    cleanup();
+                  }
+                };
 
                 const sendToRenderer = (payload: any) => {
-                  if (!resolvedStreamId) {
-                    return;
+                  if (!resolvedStreamId || streamTerminated) {
+                    return false;
                   }
 
                   if (webContents?.isDestroyed?.()) {
-                    const existingStream = activeProviderInvocationStreams.get(resolvedStreamId);
-                    existingStream?.abort();
-                    return;
+                    terminateStream();
+                    return false;
                   }
 
-                  const mainFrame = webContents?.mainFrame;
-                  const frameDestroyed =
-                    !mainFrame ||
-                    (typeof (mainFrame as any).isDestroyed === 'function'
-                      ? (mainFrame as any).isDestroyed()
-                      : (mainFrame as any)?.destroyed === true);
-                  if (frameDestroyed) {
-                    const existingStream = activeProviderInvocationStreams.get(resolvedStreamId);
-                    existingStream?.abort();
-                    return;
-                  }
+	                  try {
+	                    const targetFrame = rendererFrame || webContents?.mainFrame;
+	                    const frameDestroyed =
+	                      !targetFrame ||
+	                      (typeof (targetFrame as any).isDestroyed === 'function'
+	                        ? (targetFrame as any).isDestroyed()
+	                        : (targetFrame as any)?.destroyed === true);
+	                    if (frameDestroyed) {
+	                      terminateStream();
+	                      return false;
+	                    }
+	                  } catch {
+	                    terminateStream();
+	                    return false;
+	                  }
 
-                  try {
-                    webContents.send(resolvedStreamId, payload);
-                  } catch (sendError) {
-                    console.warn('⚠️ [IPC] Failed to deliver one-shot stream payload:', sendError);
-                    const existingStream = activeProviderInvocationStreams.get(resolvedStreamId);
-                    existingStream?.abort();
+	                  try {
+	                    const targetFrame = rendererFrame || webContents?.mainFrame;
+	                    if (targetFrame && typeof (targetFrame as any).send === 'function') {
+	                      (targetFrame as any).send(resolvedStreamId, payload);
+	                    } else {
+	                      webContents.send(resolvedStreamId, payload);
+	                    }
+	                    return true;
+	                  } catch (sendError) {
+                    if (!sendFailureLogged) {
+                      sendFailureLogged = true;
+                      console.warn('⚠️ [IPC] Failed to deliver one-shot stream payload:', sendError);
+                    }
+                    terminateStream();
+                    return false;
                   }
                 };
 
                 const flushStreamBuffer = () => {
-                  if (!streamBuffer) {
+                  if (!streamBuffer || streamTerminated) {
                     return;
                   }
 
@@ -8439,13 +8610,17 @@ async function initializeServices() {
                               : undefined,
                         });
                       }
-                      sendToRenderer(parsedPayload);
+                      if (!sendToRenderer(parsedPayload)) {
+                        return;
+                      }
                     } catch (parseError) {
                       console.warn(
                         '⚠️ [IPC] Failed to parse SSE payload for provider invocation stream:',
                         parseError
                       );
-                      sendToRenderer({ type: 'raw', data: payload });
+                      if (!sendToRenderer({ type: 'raw', data: payload })) {
+                        return;
+                      }
                     }
                   }
                 };
@@ -8458,11 +8633,6 @@ async function initializeServices() {
                 };
 
                 const cleanup = () => {
-                  const existing = activeProviderInvocationStreams.get(resolvedStreamId);
-                  if (!existing) {
-                    return;
-                  }
-
                   activeProviderInvocationStreams.delete(resolvedStreamId);
                   if (webContents && !webContents.isDestroyed?.()) {
                     webContents.removeListener('destroyed', destroyHandler);
@@ -8514,28 +8684,39 @@ async function initializeServices() {
                 const res: any = Object.assign(responseEmitter, {
                   status: (_code: number) => res,
                   json: (data: any) => {
+                    if (streamTerminated) {
+                      return res;
+                    }
                     headersSent = true;
                     responsePayload = data;
                     writableEnded = true;
+                    streamTerminated = true;
                     responseEmitter.emit('close');
                     return res;
                   },
                   setHeader: () => res,
                   write: (chunk: any) => {
+                    if (writableEnded || streamTerminated) {
+                      return false;
+                    }
                     if (route.streaming) {
                       headersSent = true;
                       const text = typeof chunk === 'string' ? chunk : chunk?.toString?.() || '';
                       streamBuffer += text;
                       flushStreamBuffer();
                     }
-                    return res;
+                    return true;
                   },
                   end: () => {
+                    if (streamTerminated) {
+                      return res;
+                    }
                     if (route.streaming && streamBuffer) {
                       streamBuffer += '\n\n';
                       flushStreamBuffer();
                     }
                     writableEnded = true;
+                    streamTerminated = true;
                     responseEmitter.emit('close');
                     return res;
                   },
@@ -8555,14 +8736,7 @@ async function initializeServices() {
 
                 activeProviderInvocationStreams.set(resolvedStreamId, {
                   abort: () => {
-                    try {
-                      requestEmitter.emit('aborted');
-                      if (!writableEnded) {
-                        responseEmitter.emit('close');
-                      }
-                    } finally {
-                      cleanup();
-                    }
+                    terminateStream();
                   },
                   cleanup,
                 });
@@ -8610,8 +8784,9 @@ async function initializeServices() {
                   throw new Error(`active sessions stream route not found for ${routePath}`);
                 }
 
-                const { route } = routeMatch;
-                const webContents = ipcEvent.sender;
+	                const { route } = routeMatch;
+	                const webContents = ipcEvent.sender;
+	                const rendererFrame = ipcEvent.senderFrame;
 
                 const requestEmitter = new EventEmitter();
                 const responseEmitter = new EventEmitter();
@@ -8641,20 +8816,30 @@ async function initializeServices() {
                     return;
                   }
 
-                  const mainFrame = webContents?.mainFrame;
-                  const frameDestroyed =
-                    !mainFrame ||
-                    (typeof (mainFrame as any).isDestroyed === 'function'
-                      ? (mainFrame as any).isDestroyed()
-                      : (mainFrame as any)?.destroyed === true);
-                  if (frameDestroyed) {
-                    terminateStream();
-                    return;
-                  }
+	                  try {
+	                    const targetFrame = rendererFrame || webContents?.mainFrame;
+	                    const frameDestroyed =
+	                      !targetFrame ||
+	                      (typeof (targetFrame as any).isDestroyed === 'function'
+	                        ? (targetFrame as any).isDestroyed()
+	                        : (targetFrame as any)?.destroyed === true);
+	                    if (frameDestroyed) {
+	                      terminateStream();
+	                      return;
+	                    }
+	                  } catch {
+	                    terminateStream();
+	                    return;
+	                  }
 
-                  try {
-                    webContents.send(streamId, payload);
-                  } catch (sendError) {
+	                  try {
+	                    const targetFrame = rendererFrame || webContents?.mainFrame;
+	                    if (targetFrame && typeof (targetFrame as any).send === 'function') {
+	                      (targetFrame as any).send(streamId, payload);
+	                    } else {
+	                      webContents.send(streamId, payload);
+	                    }
+	                  } catch (sendError) {
                     if (sendFailureLogged) {
                       terminateStream();
                       return;
@@ -8670,7 +8855,7 @@ async function initializeServices() {
 
                 let sentDisconnect = false;
                 const sendDisconnect = (reason: string) => {
-                  if (sentDisconnect) {
+                  if (sentDisconnect || streamTerminated) {
                     return;
                   }
                   sentDisconnect = true;
@@ -8678,7 +8863,7 @@ async function initializeServices() {
                 };
 
                 const flushStreamBuffer = () => {
-                  if (!streamBuffer) {
+                  if (!streamBuffer || streamTerminated) {
                     return;
                   }
 
@@ -8694,6 +8879,9 @@ async function initializeServices() {
                     const payload = trimmed.slice(6);
 
                     try {
+                      if (streamTerminated) {
+                        return;
+                      }
                       sendToRenderer(JSON.parse(payload));
                     } catch (parseError) {
                       console.warn(
@@ -8737,8 +8925,6 @@ async function initializeServices() {
                     return true;
                   },
                   end: (chunk?: string) => {
-                    streamTerminated = true;
-                    writableEnded = true;
                     if (chunk) {
                       streamBuffer += chunk;
                       flushStreamBuffer();
@@ -8746,7 +8932,9 @@ async function initializeServices() {
                     if (streamBuffer) {
                       flushStreamBuffer();
                     }
+                    writableEnded = true;
                     mockResponse.emit('finish');
+                    streamTerminated = true;
                   },
                   on: (event: string, handler: (...args: any[]) => void) => {
                     responseEmitter.on(event, handler);
@@ -8795,8 +8983,9 @@ async function initializeServices() {
                   throw new Error(`session events stream route not found for ${routePath}`);
                 }
 
-                const { route, params } = routeMatch;
-                const webContents = ipcEvent.sender;
+	                const { route, params } = routeMatch;
+	                const webContents = ipcEvent.sender;
+	                const rendererFrame = ipcEvent.senderFrame;
 
                 const requestEmitter = new EventEmitter();
                 const responseEmitter = new EventEmitter();
@@ -8827,20 +9016,30 @@ async function initializeServices() {
                     return;
                   }
 
-                  const mainFrame = webContents?.mainFrame;
-                  const frameDestroyed =
-                    !mainFrame ||
-                    (typeof (mainFrame as any).isDestroyed === 'function'
-                      ? (mainFrame as any).isDestroyed()
-                      : (mainFrame as any)?.destroyed === true);
-                  if (frameDestroyed) {
-                    terminateStream();
-                    return;
-                  }
+	                  try {
+	                    const targetFrame = rendererFrame || webContents?.mainFrame;
+	                    const frameDestroyed =
+	                      !targetFrame ||
+	                      (typeof (targetFrame as any).isDestroyed === 'function'
+	                        ? (targetFrame as any).isDestroyed()
+	                        : (targetFrame as any)?.destroyed === true);
+	                    if (frameDestroyed) {
+	                      terminateStream();
+	                      return;
+	                    }
+	                  } catch {
+	                    terminateStream();
+	                    return;
+	                  }
 
-                  try {
-                    webContents.send(sessionId, payload);
-                  } catch (sendError) {
+	                  try {
+	                    const targetFrame = rendererFrame || webContents?.mainFrame;
+	                    if (targetFrame && typeof (targetFrame as any).send === 'function') {
+	                      (targetFrame as any).send(sessionId, payload);
+	                    } else {
+	                      webContents.send(sessionId, payload);
+	                    }
+	                  } catch (sendError) {
                     if (sendFailureLogged) {
                       terminateStream();
                       return;
@@ -8856,7 +9055,7 @@ async function initializeServices() {
 
                 let sentDisconnect = false;
                 const sendDisconnect = (reason: string) => {
-                  if (sentDisconnect) {
+                  if (sentDisconnect || streamTerminated) {
                     return;
                   }
                   sentDisconnect = true;
@@ -8864,7 +9063,7 @@ async function initializeServices() {
                 };
 
                 const flushStreamBuffer = () => {
-                  if (!streamBuffer) {
+                  if (!streamBuffer || streamTerminated) {
                     return;
                   }
 
@@ -8890,6 +9089,9 @@ async function initializeServices() {
                               ? (parsedPayload as { type?: string }).type
                               : undefined,
                         });
+                      }
+                      if (streamTerminated) {
+                        return;
                       }
                       sendToRenderer(parsedPayload);
                     } catch (parseError) {
@@ -8934,8 +9136,6 @@ async function initializeServices() {
                     return true;
                   },
                   end: (chunk?: string) => {
-                    streamTerminated = true;
-                    writableEnded = true;
                     if (chunk) {
                       streamBuffer += chunk;
                       flushStreamBuffer();
@@ -8943,7 +9143,9 @@ async function initializeServices() {
                     if (streamBuffer) {
                       flushStreamBuffer();
                     }
+                    writableEnded = true;
                     mockResponse.emit('finish');
+                    streamTerminated = true;
                   },
                   on: (event: string, handler: (...args: any[]) => void) => {
                     responseEmitter.on(event, handler);

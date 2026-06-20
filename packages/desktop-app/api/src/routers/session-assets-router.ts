@@ -29,6 +29,11 @@ const DEVICE_LATEST_FRAME_CAPTURE_TIMEOUT_MS = Math.max(
   250,
   Number.parseInt(process.env.AGLIT_DEVICE_LATEST_FRAME_CAPTURE_TIMEOUT_MS || '3000', 10) || 3000
 );
+const DEVICE_LATEST_FRAME_FAILURE_BACKOFF_MS = Math.max(
+  1000,
+  Number.parseInt(process.env.AGLIT_DEVICE_LATEST_FRAME_FAILURE_BACKOFF_MS || '30000', 10) ||
+    30000
+);
 const HOST_FILE_TEXT_EXTENSIONS = new Set([
   '.txt',
   '.log',
@@ -760,6 +765,58 @@ export function createSessionAssetsRouter(
 ) {
   let latestDeviceFrameCache: { buffer: Buffer; capturedAt: number } | null = null;
   let latestDeviceFrameInFlight: Promise<Buffer> | null = null;
+  let latestDeviceFrameLastFailure: { failedAt: number; message: string } | null = null;
+
+  const getPersistedLatestDeviceFramePath = (): string =>
+    deps.storageManager.getFullFilePath(
+      [
+        'agents',
+        DEVICE_LATEST_FRAME_AGENT_ID,
+        'sessions',
+        DEVICE_LATEST_FRAME_SESSION_ID,
+        ...DEVICE_LATEST_FRAME_RELATIVE_PATH,
+      ],
+      { ensureParent: false }
+    );
+
+  const readPersistedLatestDeviceFrame = async (): Promise<Buffer | null> => {
+    try {
+      const framePath = getPersistedLatestDeviceFramePath();
+      const stat = await fs.promises.stat(framePath);
+      if (!stat.isFile() || stat.size <= 0) {
+        return null;
+      }
+      const buffer = await fs.promises.readFile(framePath);
+      latestDeviceFrameCache = { buffer, capturedAt: Date.now() };
+      return buffer;
+    } catch {
+      return null;
+    }
+  };
+
+  const writePersistedLatestDeviceFrame = async (buffer: Buffer): Promise<void> => {
+    try {
+      const framePath = getPersistedLatestDeviceFramePath();
+      await fs.promises.mkdir(path.dirname(framePath), { recursive: true });
+      await fs.promises.writeFile(framePath, buffer);
+    } catch (error) {
+      console.warn('[SessionAssetsRouter] Failed to persist latest device frame:', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  };
+
+  const withLatestFrameTimeout = async (capturePromise: Promise<Buffer>): Promise<Buffer> =>
+    new Promise<Buffer>((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        reject(
+          new Error(
+            `Latest device frame capture timed out after ${DEVICE_LATEST_FRAME_CAPTURE_TIMEOUT_MS}ms`
+          )
+        );
+      }, DEVICE_LATEST_FRAME_CAPTURE_TIMEOUT_MS);
+      capturePromise.then(resolve, reject).finally(() => clearTimeout(timeout));
+    });
 
   const captureLatestDeviceFrameCached = async (): Promise<Buffer> => {
     const now = Date.now();
@@ -770,30 +827,38 @@ export function createSessionAssetsRouter(
       return latestDeviceFrameCache.buffer;
     }
     if (latestDeviceFrameInFlight) {
-      return latestDeviceFrameInFlight;
+      return withLatestFrameTimeout(latestDeviceFrameInFlight);
     }
     if (!deps.captureLatestDeviceFrame) {
       throw new Error('Latest device frame capture is unavailable');
     }
+    if (
+      latestDeviceFrameLastFailure &&
+      now - latestDeviceFrameLastFailure.failedAt <= DEVICE_LATEST_FRAME_FAILURE_BACKOFF_MS
+    ) {
+      throw new Error(
+        `Latest device frame capture is in failure backoff: ${latestDeviceFrameLastFailure.message}`
+      );
+    }
     const captureLatestDeviceFrame = deps.captureLatestDeviceFrame;
-    latestDeviceFrameInFlight = new Promise<Buffer>((resolve, reject) => {
-      const timeout = setTimeout(() => {
-        reject(
-          new Error(
-            `Latest device frame capture timed out after ${DEVICE_LATEST_FRAME_CAPTURE_TIMEOUT_MS}ms`
-          )
-        );
-      }, DEVICE_LATEST_FRAME_CAPTURE_TIMEOUT_MS);
-      captureLatestDeviceFrame().then(resolve, reject).finally(() => clearTimeout(timeout));
-    })
+    latestDeviceFrameInFlight = captureLatestDeviceFrame()
       .then(buffer => {
         latestDeviceFrameCache = { buffer, capturedAt: Date.now() };
+        latestDeviceFrameLastFailure = null;
+        void writePersistedLatestDeviceFrame(buffer);
         return buffer;
+      })
+      .catch(error => {
+        latestDeviceFrameLastFailure = {
+          failedAt: Date.now(),
+          message: error instanceof Error ? error.message : String(error),
+        };
+        throw error;
       })
       .finally(() => {
         latestDeviceFrameInFlight = null;
       });
-    return latestDeviceFrameInFlight;
+    return withLatestFrameTimeout(latestDeviceFrameInFlight);
   };
 
   const baseRouter = new BaseRouter({
@@ -829,7 +894,7 @@ export function createSessionAssetsRouter(
       const assetSegmentsSource = Array.isArray(rawAssetPath)
         ? rawAssetPath
         : typeof rawAssetPath === 'string'
-          ? [rawAssetPath]
+          ? rawAssetPath.split('/')
           : [];
       const relativeSegments = assetSegmentsSource
         .map(segment => decodeURIComponent(segment.trim()))
@@ -857,10 +922,17 @@ export function createSessionAssetsRouter(
         try {
           const buffer = await captureLatestDeviceFrameCached();
           res.setHeader('Cache-Control', 'no-store, max-age=0');
-          res.setHeader('Content-Type', 'image/jpeg');
+          res.setHeader('Content-Type', 'image/png');
           res.setHeader('X-Aglit-Device-Latest-Frame', 'live-capture');
           return res.status(200).end(buffer);
         } catch (error) {
+          const fallbackFrame = await readPersistedLatestDeviceFrame();
+          if (fallbackFrame) {
+            res.setHeader('Cache-Control', 'no-store, max-age=0');
+            res.setHeader('Content-Type', 'image/png');
+            res.setHeader('X-Aglit-Device-Latest-Frame', 'persisted-after-capture-error');
+            return res.status(200).end(fallbackFrame);
+          }
           console.warn('[SessionAssetsRouter] Failed to capture latest device frame:', {
             error: error instanceof Error ? error.message : String(error),
           });

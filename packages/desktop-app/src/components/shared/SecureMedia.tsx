@@ -680,17 +680,29 @@ function urlNeedsSecureFetch(url: string): boolean {
 }
 
 const getRuntimeMediaRequestPath = (url: string): string | null => {
-  if (!shouldSignRemoteMediaRequest()) {
-    return null;
-  }
   try {
     const base = typeof window !== 'undefined' ? window.location.origin : URL_FALLBACK_BASE;
     const parsed = new URL(url, base);
     if (parsed.origin !== base && !parsed.pathname.startsWith('/remote-access/')) {
       return null;
     }
+    if (
+      isDeviceLatestFrameRequest(`${parsed.pathname}${parsed.search}${parsed.hash}`) &&
+      isRemotePublicChat()
+    ) {
+      return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+    }
+    if (!shouldSignRemoteMediaRequest()) {
+      return null;
+    }
     return `${parsed.pathname}${parsed.search}${parsed.hash}`;
   } catch {
+    if (isDeviceLatestFrameRequest(url) && isRemotePublicChat()) {
+      return url.startsWith('/') ? url : null;
+    }
+    if (!shouldSignRemoteMediaRequest()) {
+      return null;
+    }
     return url.startsWith('/') ? url : null;
   }
 };
@@ -702,12 +714,16 @@ const getRuntimeMediaRequestHeaders = (
   headers: Record<string, string>,
   targetUrl: string
 ): Record<string, string> => {
-  const requestHeaders: Record<string, string> = {};
+  const requestHeaders: Record<string, string> = { ...headers };
   const isLatestFrame = isDeviceLatestFrameRequest(targetUrl);
   const encryptedHeader = headers['X-Aglit-Encrypted'] ?? headers['x-aglit-encrypted'];
+
+  delete requestHeaders['X-Aglit-Encrypted'];
+  delete requestHeaders['x-aglit-encrypted'];
   if (encryptedHeader && !isLatestFrame) {
     requestHeaders['X-Aglit-Encrypted'] = encryptedHeader;
   }
+
   const ownerHeader = headers['x-aglit-session-owner'] ?? headers['X-Aglit-Session-Owner'];
   if (ownerHeader) {
     requestHeaders['x-aglit-session-owner'] = ownerHeader;
@@ -730,7 +746,6 @@ const fetchRemoteMediaResponse = async (
   if (runtimePath) {
     return runtimeAPI.fetchRaw('GET', runtimePath, undefined, {
       headers: getRuntimeMediaRequestHeaders(headers, targetUrl),
-      ...(isDeviceLatestFrameRequest(targetUrl) ? { remoteSessionTokenOverride: '' } : {}),
       remoteTunnelRetryLimit: 1,
     });
   }
@@ -778,7 +793,16 @@ function getAssetCacheKey(url: string | undefined, explicitAssetId?: string): st
     if (pathname === '/session-assets/sessions/device-latest-frame/desktop/latest.png') {
       const deviceId = parsed.searchParams.get('deviceId')?.trim();
       if (deviceId) {
-        return `${pathname}?deviceId=${deviceId}`;
+        const previewTs = parsed.searchParams.get('devicePreviewTs')?.trim();
+        const workspaceId = parsed.searchParams.get('workspaceId')?.trim();
+        const keyParams = new URLSearchParams({ deviceId });
+        if (workspaceId) {
+          keyParams.set('workspaceId', workspaceId);
+        }
+        if (previewTs) {
+          keyParams.set('devicePreviewTs', previewTs);
+        }
+        return `${pathname}?${keyParams.toString()}`;
       }
     }
     return pathname || parsed.href;
@@ -1779,7 +1803,7 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
       };
     }
 
-    if (!workspaceMediaAuthReady) {
+    if (!workspaceMediaAuthReady && !isDeviceLatestFrameRequest(resolvedSrc)) {
       setDataSrc(lastGoodSrcRef.current);
       return () => {
         if (retryTimeout !== null) {

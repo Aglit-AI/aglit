@@ -2743,10 +2743,32 @@ const extractChallengeIdFromAuthPayload = (payload: unknown): string | null => {
   return null;
 };
 
-const buildLatestDesktopFrameUrl = (deviceId: string): string =>
-  `/remote-access/api/session-assets/sessions/device-latest-frame/desktop/latest.png?agentId=root-agent&deviceId=${encodeURIComponent(
-    deviceId
-  )}`;
+const buildLatestDesktopFrameUrl = (deviceId: string, workspaceId?: string | null): string => {
+  const params = new URLSearchParams({
+    agentId: 'root-agent',
+    deviceId,
+  });
+  const normalizedWorkspaceId = workspaceId?.trim();
+  if (normalizedWorkspaceId) {
+    params.set('workspaceId', normalizedWorkspaceId);
+  }
+  return `/remote-access/api/session-assets/sessions/device-latest-frame/desktop/latest.png?${params.toString()}`;
+};
+
+const extractFirstManagedWorkspaceId = (
+  managedWorkspaces: ScopedRemoteDeviceRecord['managedWorkspaces'] | undefined
+): string | null => {
+  if (!Array.isArray(managedWorkspaces)) {
+    return null;
+  }
+  for (const workspace of managedWorkspaces) {
+    const workspaceId = workspace?.workspaceId;
+    if (typeof workspaceId === 'string' && workspaceId.trim().length > 0) {
+      return workspaceId.trim();
+    }
+  }
+  return null;
+};
 
 const attachDeviceInfoToAuthPayload = (
   payload: Record<string, unknown>,
@@ -2820,7 +2842,10 @@ const attachAvailableDevicesToAuthPayload = (
             ...(device.platform ? { platform: device.platform } : {}),
             ...(device.specs ? { specs: device.specs } : {}),
             ...(lastSeen ? { lastSeen } : {}),
-            lastDesktopFrameUrl: buildLatestDesktopFrameUrl(deviceId),
+            lastDesktopFrameUrl: buildLatestDesktopFrameUrl(
+              deviceId,
+              extractFirstManagedWorkspaceId(device.managedWorkspaces)
+            ),
             ...(lastSeen ? { lastDesktopFrameUpdatedAt: lastSeen } : {}),
             ...(Array.isArray(device.managedWorkspaces) && device.managedWorkspaces.length > 0
               ? { managedWorkspaces: device.managedWorkspaces }

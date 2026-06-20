@@ -4968,8 +4968,6 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         const sanitizedStreamId = this.sanitizeWindowIdForPath(streamId);
         const framesDir = this.storageManagerRef.getFullFilePath(
           [
-            'agents',
-            agentId,
             'sessions',
             sessionId,
             'browsers',

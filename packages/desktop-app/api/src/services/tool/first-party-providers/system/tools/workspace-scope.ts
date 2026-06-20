@@ -178,7 +178,8 @@ export const getExplicitTaskWorkspaceId = (task: Task | null | undefined): strin
 export const isTaskAccessibleForWorkspaceScope = (
   task: Task | null | undefined,
   scopedWorkspaceId?: string,
-  defaultWorkspaceId?: string
+  defaultWorkspaceId?: string,
+  options?: { strict?: boolean }
 ): boolean => {
   const normalizedScopedWorkspaceId = trimToUndefined(scopedWorkspaceId);
   if (!normalizedScopedWorkspaceId) {
@@ -188,6 +189,10 @@ export const isTaskAccessibleForWorkspaceScope = (
   const explicitWorkspaceId = getExplicitTaskWorkspaceId(task);
   if (explicitWorkspaceId) {
     return explicitWorkspaceId === normalizedScopedWorkspaceId;
+  }
+
+  if (options?.strict) {
+    return false;
   }
 
   const normalizedDefaultWorkspaceId = trimToUndefined(defaultWorkspaceId);

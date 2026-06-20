@@ -15,6 +15,33 @@ jest.mock('@/config/api', () => ({
   }),
 }));
 
+jest.mock('@/components/shared/SecureMedia', () => ({
+  SecureImage: ({
+    src,
+    alt,
+    className,
+    draggable,
+    onLoad,
+    onError,
+  }: {
+    src: string;
+    alt?: string;
+    className?: string;
+    draggable?: boolean;
+    onLoad?: () => void;
+    onError?: () => void;
+  }) => (
+    <img
+      src={src}
+      alt={alt ?? ''}
+      className={className}
+      draggable={draggable}
+      onLoad={onLoad}
+      onError={onError}
+    />
+  ),
+}));
+
 jest.mock('@faker-js/faker', () => ({
   en: {},
   Faker: class MockFaker {
@@ -85,6 +112,7 @@ const createManagedDevice = (
   enabled: overrides.enabled ?? true,
   isHealthy: overrides.isHealthy ?? true,
   tags: overrides.tags ?? ['milly'],
+  lastDesktopFrameUrl: overrides.lastDesktopFrameUrl,
   managedWorkspaces: overrides.managedWorkspaces,
   agentEmailBoxes: overrides.agentEmailBoxes,
 });
@@ -125,6 +153,55 @@ const renderEmployeeSelector = async ({
   );
 
 describe('RemoteWorkspaceDeviceSelector employee options', () => {
+  it('renders device latest-frame previews with the row workspace context', async () => {
+    const workspace = createWorkspace({
+      id: '5c380cb04542b8c3a1d56ae108cd7c7d',
+      label: 'Aglit',
+      slug: 'aglit-workspace',
+      companyId: 'aglit.ai',
+      companyName: 'Aglit AI',
+      primaryAssistantName: 'Agle',
+    });
+    const miki = createManagedDevice({
+      deviceId: '9ebc83c5d85d7b0e',
+      deviceName: 'Miki',
+      lastDesktopFrameUrl:
+        '/remote-access/api/session-assets/sessions/device-latest-frame/desktop/latest.png?agentId=root-agent',
+      managedWorkspaces: [
+        {
+          workspaceId: workspace.id,
+          slug: workspace.slug,
+          companyId: 'aglit.ai',
+          companyName: 'Aglit AI',
+        },
+      ],
+    });
+
+    const { host, cleanup } = await renderEmployeeSelector({
+      devices: [miki],
+      workspaces: [workspace],
+      selectedDeviceId: miki.deviceId,
+      selectedWorkspaceId: workspace.id,
+    });
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="Select employee"]')?.click();
+    });
+
+    const preview = host.querySelector<HTMLImageElement>(
+      'img[src*="/remote-access/api/session-assets/sessions/device-latest-frame/desktop/latest.png"]'
+    );
+    expect(preview).not.toBeNull();
+
+    const url = new URL(preview?.getAttribute('src') ?? '', 'http://localhost');
+    expect(url.searchParams.get('agentId')).toBe('root-agent');
+    expect(url.searchParams.get('deviceId')).toBe(miki.deviceId);
+    expect(url.searchParams.get('workspaceId')).toBe(workspace.id);
+    expect(url.searchParams.get('devicePreviewTs')).toBeTruthy();
+
+    await cleanup();
+  });
+
   it('shows managed workspace employees for Agle even without the legacy Milly tag', async () => {
     const yelpWorkspace = createWorkspace({
       id: '7dff83de916199e88e4d507284eba0d8',

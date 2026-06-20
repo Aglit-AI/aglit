@@ -59,7 +59,7 @@ const registerCustomToolAgent = (
 };
 
 describe('AgentManagementService - custom tool pre-approval validation', () => {
-  it('auto-includes live-stream view actions for restricted p1_system allowlists', async () => {
+  it('does not auto-include legacy live-stream actions for restricted p1_system allowlists', async () => {
     const harness = await createDesktopAppTestHarness();
     const service = harness.agentManagementService as any;
 
@@ -83,9 +83,10 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
       expect.arrayContaining([
         'wait_for_message',
         'execute_tools',
-        'view_live_streams',
-        'expand_live_stream',
       ])
+    );
+    expect(resolved).not.toEqual(
+      expect.arrayContaining(['view_live_streams', 'expand_live_stream'])
     );
   });
 

@@ -102,6 +102,7 @@ import {
   resolveAllowedActionsFromToolContexts,
 } from '../../utils/tool-action-allowlist';
 import { ACTION_PRESENTATION_EXTENSION } from '../../utils/tool-schema-os-filter';
+import { sanitizeToolResponseForStorage } from '../../utils/sanitize-tool-response';
 import { getAppIconBase64 } from '../core/window/window-management-service';
 import {
   ensureSessionReadLink,
@@ -6228,6 +6229,10 @@ try {
           displayName: toolDisplayName,
           ...(toolAppIcon ? { appIcon: toolAppIcon } : {}),
           toolId: resolvedToolIdForMetadata,
+          hiddenFromConversation: hideToolExecutionFromConversation,
+          metadata: {
+            hiddenFromConversation: hideToolExecutionFromConversation,
+          },
           source: typeof _meta?.source === 'string' ? _meta.source : undefined,
         };
         if (resolvedChatProvider === 'aglit' || toolName === 'p1_chat' || toolName === 'p1_task') {
@@ -9178,10 +9183,11 @@ try {
         toolUseFilePath: toolFilePath,
       };
 
+      const sanitizedArgs = sanitizeToolResponseForStorage(args);
       const toolFileData = {
         request: {
           toolName: toolName,
-          arguments: args,
+          arguments: sanitizedArgs,
         },
         response: null, // Will be filled in when execution completes
         isError: false,
@@ -9201,7 +9207,7 @@ try {
         tool_name: toolName,
         tool_use_id: options.toolExecutionId,
         content: 'PENDING_EXECUTION',
-        arguments: args,
+        arguments: sanitizedArgs,
         is_error: false,
         timestamp: options.timestamp,
         metadata: {
@@ -9239,20 +9245,25 @@ try {
       }
 
       // Extract result content
-      const resultForStorage = result ?? null;
+      const resultForStorage = sanitizeToolResponseForStorage(result ?? null);
+      const argsForStorage = sanitizeToolResponseForStorage(args);
       let resultContent = '';
-      if (Array.isArray(result?.content)) {
-        resultContent = result.content
+      if (Array.isArray(resultForStorage?.content)) {
+        resultContent = resultForStorage.content
           .map((item: any) => item?.text || item?.url || JSON.stringify(item))
           .join('\n');
-      } else if (Array.isArray(result)) {
-        resultContent = result
+      } else if (Array.isArray(resultForStorage)) {
+        resultContent = resultForStorage
           .map((item: any) => item?.text || item?.url || JSON.stringify(item))
           .join('\n');
-      } else if (typeof result === 'string') {
-        resultContent = result;
-      } else if (result && typeof result === 'object' && typeof result.content === 'string') {
-        resultContent = result.content;
+      } else if (typeof resultForStorage === 'string') {
+        resultContent = resultForStorage;
+      } else if (
+        resultForStorage &&
+        typeof resultForStorage === 'object' &&
+        typeof resultForStorage.content === 'string'
+      ) {
+        resultContent = resultForStorage.content;
       } else {
         resultContent = JSON.stringify(resultForStorage, null, 2);
       }
@@ -9331,14 +9342,17 @@ try {
 
       const hiddenFlags = this.buildHiddenConversationFlags(hiddenFromConversation);
       const resultAudioPath =
-        typeof result?._meta?.result?.audioPath === 'string'
-          ? result._meta.result.audioPath
-          : typeof result?.audioPath === 'string'
-            ? result.audioPath
+        typeof resultForStorage?._meta?.result?.audioPath === 'string'
+          ? resultForStorage._meta.result.audioPath
+          : typeof resultForStorage?.audioPath === 'string'
+            ? resultForStorage.audioPath
             : null;
       const toolResponseMeta =
-        result && typeof result === 'object' && result._meta && typeof result._meta === 'object'
-          ? (result._meta as Record<string, unknown>)
+        resultForStorage &&
+        typeof resultForStorage === 'object' &&
+        resultForStorage._meta &&
+        typeof resultForStorage._meta === 'object'
+          ? (resultForStorage._meta as Record<string, unknown>)
           : null;
       const parentSessionId = path.basename(sessionPath);
       const childSessionId =
@@ -9401,8 +9415,8 @@ try {
         tool_name: toolName,
         tool_use_id: toolUseId,
         content: resultContent,
-        arguments: args,
-        is_error: result?.isError || false,
+        arguments: argsForStorage,
+        is_error: resultForStorage?.isError || false,
         timestamp: timestampIso,
         metadata,
         ...hiddenFlags,
@@ -9423,15 +9437,19 @@ try {
       delete (mergedMetadata as Record<string, unknown>).requestedAt;
       delete (mergedMetadata as Record<string, unknown>).resolvedAt;
       delete (mergedMetadata as Record<string, unknown>).chosenActionId;
-      (mergedMetadata as Record<string, unknown>).status = result?.isError ? 'error' : 'completed';
+      (mergedMetadata as Record<string, unknown>).status = resultForStorage?.isError
+        ? 'error'
+        : 'completed';
 
       const toolFileData = {
-        request: existingStartData?.request ?? {
-          toolName: toolName,
-          arguments: args,
-        },
+        request: sanitizeToolResponseForStorage(
+          existingStartData?.request ?? {
+            toolName: toolName,
+            arguments: argsForStorage,
+          }
+        ),
         response: resultForStorage,
-        isError: result?.isError || false,
+        isError: resultForStorage?.isError || false,
         timestamp: timestampIso,
         metadata: mergedMetadata,
       };
@@ -9491,7 +9509,7 @@ try {
               typeof presentationRecord.appIcon === 'string' ? presentationRecord.appIcon : null,
             appId: typeof presentationRecord.appId === 'string' ? presentationRecord.appId : null,
           }),
-          arguments: args && typeof args === 'object' ? args : {},
+          arguments: argsForStorage && typeof argsForStorage === 'object' ? argsForStorage : {},
           sessionId:
             typeof metadataRecord.sessionId === 'string' &&
             metadataRecord.sessionId.trim().length > 0

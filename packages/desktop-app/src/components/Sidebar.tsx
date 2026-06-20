@@ -44,6 +44,7 @@ import {
   buildRemoteChatPath,
 } from '../config/api';
 import { matchRemoteRoute } from '../config/remote-route-paths';
+import { INITIAL_SESSION_HISTORY_PAGE_SIZE } from '../constants/sessionHistoryPagination';
 import { p1_chatTools } from '../generated/tool-client';
 import { useAuth } from '../hooks/useAuth';
 import { useAgentStore } from '../stores/agentStore';
@@ -510,7 +511,18 @@ export const Sidebar = memo(function Sidebar({
           executionAgentId: 'root-agent',
         });
         const result = await p1_chatTools.chat(
-          { action: 'get', sessionId, agentId },
+          {
+            action: 'get',
+            sessionId,
+            agentId,
+            includeMessages: true,
+            includeToolExecutions: true,
+            includeFullToolData: false,
+            messageLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
+            messageOffset: 0,
+            toolExecutionLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
+            toolExecutionOffset: 0,
+          },
           'UI: Load conversation from history',
           {
             agentId: 'root-agent',

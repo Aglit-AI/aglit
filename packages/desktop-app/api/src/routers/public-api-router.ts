@@ -81,6 +81,30 @@ export function createPublicApiRouter(
     const parsed = Number.parseInt(rawValue.trim(), 10);
     return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
   };
+  const parseOptionalNonNegativeIntQuery = (
+    value: Request['query'][string]
+  ): number | undefined => {
+    const rawValue = Array.isArray(value) ? value[0] : value;
+    if (typeof rawValue !== 'string' || rawValue.trim().length === 0) {
+      return undefined;
+    }
+    const parsed = Number.parseInt(rawValue.trim(), 10);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
+  };
+  const parseBooleanQuery = (value: Request['query'][string], fallback: boolean): boolean => {
+    const rawValue = Array.isArray(value) ? value[0] : value;
+    if (typeof rawValue !== 'string' || rawValue.trim().length === 0) {
+      return fallback;
+    }
+    const normalized = rawValue.trim().toLowerCase();
+    if (normalized === 'true') {
+      return true;
+    }
+    if (normalized === 'false') {
+      return false;
+    }
+    return fallback;
+  };
 
   // Helper function to get current authenticated user email from Google OAuth
   const getCurrentUserEmail = async (): Promise<string | null> => {
@@ -307,7 +331,15 @@ export function createPublicApiRouter(
 
       console.log(`✅ [Security] OAuth email validated: ${requestUserEmail}`);
 
-      const conversation = await sessionsService.getConversationById(sessionId, agentId);
+      const conversation = await sessionsService.getConversationById(sessionId, agentId, {
+        includeMessages: parseBooleanQuery(req.query.includeMessages, true),
+        includeToolExecutions: parseBooleanQuery(req.query.includeToolExecutions, true),
+        includeFullToolData: parseBooleanQuery(req.query.includeFullToolData, true),
+        messageLimit: parseOptionalNonNegativeIntQuery(req.query.messageLimit),
+        messageOffset: parseOptionalNonNegativeIntQuery(req.query.messageOffset),
+        toolExecutionLimit: parseOptionalNonNegativeIntQuery(req.query.toolExecutionLimit),
+        toolExecutionOffset: parseOptionalNonNegativeIntQuery(req.query.toolExecutionOffset),
+      });
 
       if (!conversation) {
         return res.status(404).json({

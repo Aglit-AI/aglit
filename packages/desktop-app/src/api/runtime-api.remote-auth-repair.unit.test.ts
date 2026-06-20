@@ -86,7 +86,9 @@ jest.mock('@aglit-ai/public-api-client', () => ({
     security: mockSecurity,
   })),
   isRemoteSessionSetupRequiredReason: jest.fn((reason: string) =>
-    ['client_key_mismatch', 'e2e_decrypt_failed', 'no_encryption_key'].includes(reason)
+    ['client_key_mismatch', 'e2e_decrypt_failed', 'invalid_session', 'no_encryption_key'].includes(
+      reason
+    )
   ),
 }));
 
@@ -128,6 +130,10 @@ jest.mock('../config/remote-runtime', () => ({
     authReady: true,
   })),
   hasRemoteWorkspaceContext: jest.fn(() => true),
+}));
+
+jest.mock('../config/remote-route-paths', () => ({
+  matchRemoteRoute: jest.fn(() => ({ page: 'new-chat', sessionId: null })),
 }));
 
 jest.mock('../stores/remoteScopeStore', () => ({
@@ -178,6 +184,8 @@ const createMockResponse = (status: number, body: unknown) =>
 describe('RuntimeAPI remote encrypted auth repair', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    window.localStorage.clear();
+    window.sessionStorage.clear();
     mockRemoteSessionToken = 'initial-token';
     mockRemoteSessionId = 'initial-session';
     mockAesKeyBase64 = 'aes-initial';
@@ -233,7 +241,7 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
     expect(body.originalPayload).toEqual({});
   });
 
-  it('does not start remote session repair for unencrypted remote reads', async () => {
+  it('does not encrypt unencrypted remote reads', async () => {
     (global.fetch as jest.Mock).mockImplementation(async (url: string, init: RequestInit) => {
       if (String(url).includes('/remote-access/api/system/settings')) {
         return createMockResponse(200, {
@@ -252,7 +260,6 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
       ok: true,
       method: 'GET',
     });
-    expect(mockSecurity.authenticateAndCommitBootstrap).not.toHaveBeenCalled();
     expect(mockSecurity.encryptPayload).not.toHaveBeenCalled();
   });
 
@@ -423,7 +430,7 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
         const body = JSON.parse(String(init.body ?? '{}'));
         if (
           init.headers &&
-          (init.headers as Record<string, string>)['X-Aglit-Remote-Session'] === 'token-1'
+          (init.headers as Record<string, string>)['X-Aglit-Remote-Session'] === 'initial-token'
         ) {
           return createMockResponse(401, {
             _aglitEncrypted: true,
@@ -475,14 +482,155 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
       String(url).includes('/remote-access/api/tools/execute')
     );
     expect(toolCalls).toHaveLength(2);
-    expect(toolCalls[0][1].headers['X-Aglit-Remote-Session']).toBe('token-1');
-    expect(toolCalls[1][1].headers['X-Aglit-Remote-Session']).toBe('token-2');
-    expect(JSON.parse(toolCalls[0][1].body).nonce).toBe('nonce-token-1');
-    expect(JSON.parse(toolCalls[1][1].body).nonce).toBe('nonce-token-2');
+    expect(toolCalls[0][1].headers['X-Aglit-Remote-Session']).toBe('initial-token');
+    expect(toolCalls[1][1].headers['X-Aglit-Remote-Session']).toBe('token-1');
+    expect(JSON.parse(toolCalls[0][1].body).nonce).toBe('nonce-initial-token');
+    expect(JSON.parse(toolCalls[1][1].body).nonce).toBe('nonce-token-1');
     expect(result).toEqual({
       jsonrpc: '2.0',
       id: 'tool:1',
-      result: { ok: true, encryptedRequestNonce: 'nonce-token-2' },
+      result: { ok: true, encryptedRequestNonce: 'nonce-token-1' },
+    });
+  });
+
+  it('repairs and retries desktop stream start after web remote invalid_session', async () => {
+    (global.fetch as jest.Mock).mockImplementation(async (url: string, init: RequestInit) => {
+      if (String(url).includes('/remote-access/api/auth')) {
+        const next = Math.max(1, mockAuthBootstrapCount);
+        return createMockResponse(200, {
+          authenticated: true,
+          authenticatedEmail: 'qa@example.com',
+          sessionId: `session-${next}`,
+          sessionToken: `token-${next}`,
+          serverEncryptionPublicKey: `server-public-${next}`,
+        });
+      }
+
+      if (
+        String(url).includes(
+          '/remote-access/api/chats/session-test/live-streams/desktop/start'
+        )
+      ) {
+        if (
+          init.headers &&
+          (init.headers as Record<string, string>)['X-Aglit-Remote-Session'] === 'initial-token'
+        ) {
+          return createMockResponse(401, {
+            authenticated: false,
+            requiresTwoFactor: false,
+            reason: 'invalid_session',
+          });
+        }
+
+        return createMockResponse(200, {
+          success: true,
+          streamId: 'display-1',
+          displayId: 1,
+          streamTransport: 'webrtc',
+        });
+      }
+
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    const api = new RuntimeAPI({ context: 'remote', agentId: 'agent-test' });
+    const result = await api.requestEndpoint(RuntimeApiEndpoint.START_DESKTOP_LIVE_STREAM, {
+      input: {
+        sessionId: 'session-test',
+        displayId: 1,
+        streamTransport: 'webrtc',
+        agentId: 'agent-test',
+      },
+      query: {
+        agentId: 'agent-test',
+        workspaceId: 'workspace-test',
+        deviceId: 'device-test',
+      },
+    });
+
+    const startCalls = (global.fetch as jest.Mock).mock.calls.filter(([url]) =>
+      String(url).includes('/remote-access/api/chats/session-test/live-streams/desktop/start')
+    );
+    expect(startCalls).toHaveLength(2);
+    expect(startCalls[0][1].headers['X-Aglit-Remote-Session']).toBe('initial-token');
+    expect(startCalls[1][1].headers['X-Aglit-Remote-Session']).toBe('token-1');
+    expect(JSON.parse(startCalls[0][1].body).nonce).toBe('nonce-initial-token');
+    expect(JSON.parse(startCalls[1][1].body).nonce).toBe('nonce-token-1');
+    expect(mockSecurity.authenticateAndCommitBootstrap).toHaveBeenCalledTimes(1);
+    expect(result).toEqual({
+      success: true,
+      streamId: 'display-1',
+      displayId: 1,
+      streamTransport: 'webrtc',
+    });
+  });
+
+  it('repairs and retries desktop stream start after opaque protected remote 401', async () => {
+    (global.fetch as jest.Mock).mockImplementation(async (url: string, init: RequestInit) => {
+      if (String(url).includes('/remote-access/api/auth')) {
+        const next = Math.max(1, mockAuthBootstrapCount);
+        return createMockResponse(200, {
+          authenticated: true,
+          authenticatedEmail: 'qa@example.com',
+          sessionId: `session-${next}`,
+          sessionToken: `token-${next}`,
+          serverEncryptionPublicKey: `server-public-${next}`,
+        });
+      }
+
+      if (
+        String(url).includes(
+          '/remote-access/api/chats/session-test/live-streams/desktop/start'
+        )
+      ) {
+        if (
+          init.headers &&
+          (init.headers as Record<string, string>)['X-Aglit-Remote-Session'] === 'initial-token'
+        ) {
+          return createMockResponse(401, {
+            authenticated: false,
+            error: 'Unauthorized',
+          });
+        }
+
+        return createMockResponse(200, {
+          success: true,
+          streamId: 'display-1',
+          displayId: 1,
+          streamTransport: 'webrtc',
+        });
+      }
+
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    const api = new RuntimeAPI({ context: 'remote', agentId: 'agent-test' });
+    const result = await api.requestEndpoint(RuntimeApiEndpoint.START_DESKTOP_LIVE_STREAM, {
+      input: {
+        sessionId: 'session-test',
+        displayId: 1,
+        streamTransport: 'webrtc',
+        agentId: 'agent-test',
+      },
+      query: {
+        agentId: 'agent-test',
+        workspaceId: 'workspace-test',
+        deviceId: 'device-test',
+      },
+    });
+
+    const startCalls = (global.fetch as jest.Mock).mock.calls.filter(([url]) =>
+      String(url).includes('/remote-access/api/chats/session-test/live-streams/desktop/start')
+    );
+    expect(startCalls).toHaveLength(2);
+    expect(startCalls[0][1].headers['X-Aglit-Remote-Session']).toBe('initial-token');
+    expect(startCalls[1][1].headers['X-Aglit-Remote-Session']).toBe('token-1');
+    expect(mockSecurity.authenticateAndCommitBootstrap).toHaveBeenCalledTimes(1);
+    expect(result).toEqual({
+      success: true,
+      streamId: 'display-1',
+      displayId: 1,
+      streamTransport: 'webrtc',
     });
   });
 

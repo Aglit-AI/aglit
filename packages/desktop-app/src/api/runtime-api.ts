@@ -249,6 +249,7 @@ import {
   setRemoteSessionToken,
   setRemoteUserEmail,
 } from '../config/api';
+import { matchRemoteRoute } from '../config/remote-route-paths';
 import { getRemoteRuntime, hasRemoteWorkspaceContext } from '../config/remote-runtime';
 import { applyRemoteResolvedContextPayload } from '../stores/remoteResolvedContextStore';
 import { applyWorkspaceAccessPayload } from '../stores/workspaceAccessStore';
@@ -297,6 +298,40 @@ const runtimePublicApiClient = publicApiClient.createPublicApiClient({
     applyWorkspaceAccessPayload,
   },
 });
+
+let desktopStartGestureListenersInstalled = false;
+let lastTrustedDesktopStartGestureAt = 0;
+
+const installDesktopStartGestureListeners = (): void => {
+  if (
+    desktopStartGestureListenersInstalled ||
+    typeof window === 'undefined' ||
+    typeof document === 'undefined'
+  ) {
+    return;
+  }
+  desktopStartGestureListenersInstalled = true;
+  const recordGesture = (event: Event) => {
+    if ('isTrusted' in event && event.isTrusted === false) {
+      return;
+    }
+    lastTrustedDesktopStartGestureAt = Date.now();
+  };
+  window.addEventListener('pointerdown', recordGesture, { capture: true, passive: true });
+  window.addEventListener('keydown', recordGesture, { capture: true });
+};
+
+const shouldSuppressAutomaticDesktopStartForCurrentRoute = (): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  installDesktopStartGestureListeners();
+  const route = matchRemoteRoute(window.location.pathname || '');
+  if (route.page !== 'chat' || !route.sessionId?.trim()) {
+    return false;
+  }
+  return Date.now() - lastTrustedDesktopStartGestureAt > 5000;
+};
 
 const runtimePublicApiSecurity = runtimePublicApiClient.security;
 
@@ -1894,6 +1929,11 @@ const makeRequest = async <T>(
       (typeof parsedBody?.reason === 'string' ? parsedBody.reason : null) ||
       (typeof parsedBody?.code === 'string' ? parsedBody.code : null) ||
       (typeof parsedBody?.error?.code === 'string' ? parsedBody.error.code : null);
+    const remoteSessionSetupReason =
+      reason ??
+      (isRemoteSessionContext && response.status === 401 && !isPublicAuthPath(path)
+        ? 'invalid_session'
+        : null);
     const messageToCheck = typeof errorMessage === 'string' ? errorMessage : '';
     if (
       isRemoteSessionContext &&
@@ -2023,20 +2063,19 @@ const makeRequest = async <T>(
     if (
       isRemoteSessionContext &&
       response.status === 401 &&
-      reason &&
-      publicApiClient.isRemoteSessionSetupRequiredReason(reason) &&
-      isMobileRemoteEmbedContext() &&
+      remoteSessionSetupReason &&
+      publicApiClient.isRemoteSessionSetupRequiredReason(remoteSessionSetupReason) &&
       !remoteCredentialDriftRecoveryAttempted
     ) {
-      const repaired = await repairRemoteSessionAuth(context, reason, path).catch(error => {
-        console.warn('[RuntimeAPI] Mobile remote session material refresh failed:', error);
+      const repaired = await repairRemoteSessionAuth(context, remoteSessionSetupReason, path).catch(error => {
+        console.warn('[RuntimeAPI] Remote session material refresh failed:', error);
         return false;
       });
       if (repaired) {
-        console.warn('[RuntimeAPI] Retrying remote request after mobile session material refresh', {
+        console.warn('[RuntimeAPI] Retrying remote request after session material refresh', {
           method,
           path,
-          reason,
+          reason: remoteSessionSetupReason,
           sessionId: getRemoteSessionId() ?? null,
           hasSessionToken: Boolean(getRemoteSessionToken()),
         });
@@ -2053,11 +2092,11 @@ const makeRequest = async <T>(
     if (
       isRemoteSessionContext &&
       response.status === 401 &&
-      reason &&
-      publicApiClient.isRemoteSessionSetupRequiredReason(reason) &&
+      remoteSessionSetupReason &&
+      publicApiClient.isRemoteSessionSetupRequiredReason(remoteSessionSetupReason) &&
       typeof window !== 'undefined'
     ) {
-      dispatchRemoteSessionAuthRequired('runtime-api', reason);
+      dispatchRemoteSessionAuthRequired('runtime-api', remoteSessionSetupReason);
     }
 
     if (
@@ -2066,7 +2105,7 @@ const makeRequest = async <T>(
       (path.includes(`${REMOTE_API_PREFIX}/auth`) ||
         path.includes(`${REMOTE_API_PREFIX}/tools/execute`) ||
         new RegExp(`${REMOTE_API_PREFIX.replace(/\//g, '\\/')}/chats/[^/?#]+`).test(path)) &&
-      !publicApiClient.isRemoteSessionSetupRequiredReason(reason)
+      !publicApiClient.isRemoteSessionSetupRequiredReason(remoteSessionSetupReason)
     ) {
       console.warn('[RuntimeAPI] Workspace-scoped remote request failed', {
         method,
@@ -3775,6 +3814,18 @@ export class RuntimeAPI {
     } = {}
   ): Promise<T> {
     if ('input' in options) {
+      if (
+        endpoint === RuntimeApiEndpoint.START_DESKTOP_LIVE_STREAM &&
+        shouldSuppressAutomaticDesktopStartForCurrentRoute()
+      ) {
+        console.info(
+          '[RuntimeAPI] Suppressed automatic desktop stream start on concrete chat route.'
+        );
+        return {
+          success: false,
+          error: 'Desktop stream start suppressed for existing chat route.',
+        } as T;
+      }
       const { input, query, sessionId, headers, cache, signal } = options as {
         input: RuntimeApiInput<typeof endpoint>;
         query?: RuntimeApiQueryParams;

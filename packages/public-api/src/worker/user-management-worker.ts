@@ -409,10 +409,33 @@ const normalizeRemoteDeviceId = (deviceId: string): string => {
   return deviceId.trim();
 };
 
-const buildLatestDesktopFrameUrl = (deviceId: string): string =>
-  `/remote-access/api/session-assets/sessions/device-latest-frame/desktop/latest.png?agentId=root-agent&deviceId=${encodeURIComponent(
-    deviceId
-  )}`;
+const buildLatestDesktopFrameUrl = (deviceId: string, workspaceId?: string | null): string => {
+  const params = new URLSearchParams({
+    agentId: 'root-agent',
+    deviceId,
+  });
+  const normalizedWorkspaceId = workspaceId?.trim();
+  if (normalizedWorkspaceId) {
+    params.set('workspaceId', normalizedWorkspaceId);
+  }
+  return `/remote-access/api/session-assets/sessions/device-latest-frame/desktop/latest.png?${params.toString()}`;
+};
+
+const extractFirstManagedWorkspaceId = (managedWorkspaces: unknown): string | null => {
+  if (!Array.isArray(managedWorkspaces)) {
+    return null;
+  }
+  for (const workspace of managedWorkspaces) {
+    if (!workspace || typeof workspace !== 'object') {
+      continue;
+    }
+    const workspaceId = (workspace as { workspaceId?: unknown }).workspaceId;
+    if (typeof workspaceId === 'string' && workspaceId.trim().length > 0) {
+      return workspaceId.trim();
+    }
+  }
+  return null;
+};
 
 const syncDemoSubdomainRegistration = async (
   env: Env,
@@ -1357,11 +1380,9 @@ async function encryptWebPushPayload(
   const receiverPublicKeyBytes = base64UrlToBytes(webPushKeys.p256dh);
   const authSecret = base64UrlToBytes(webPushKeys.auth);
   const salt = crypto.getRandomValues(new Uint8Array(16));
-  const senderKeys = await crypto.subtle.generateKey(
-    { name: 'ECDH', namedCurve: 'P-256' },
-    true,
-    ['deriveBits']
-  );
+  const senderKeys = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, [
+    'deriveBits',
+  ]);
   const senderPublicKeyBytes = new Uint8Array(
     await crypto.subtle.exportKey('raw', senderKeys.publicKey)
   );
@@ -6637,6 +6658,7 @@ app.get('/me/devices', requireAuth, async c => {
     for (const device of managedDevices) {
       const existing = visibleDevices.get(device.deviceId);
       const managedWorkspaces = (device as { managedWorkspaces?: unknown[] }).managedWorkspaces;
+      const managedWorkspaceId = extractFirstManagedWorkspaceId(managedWorkspaces);
       const agentEmailBoxes = (device as { agentEmailBoxes?: AgentEmailBox[] }).agentEmailBoxes;
       if (existing) {
         visibleDevices.set(device.deviceId, {
@@ -6654,13 +6676,14 @@ app.get('/me/devices', requireAuth, async c => {
           tags: Array.from(new Set([...(existing.tags ?? []), ...(device.tags ?? [])])),
           lastUpdated: existing.lastUpdated,
           lastSeen: existing.lastSeen,
-          lastDesktopFrameUrl: buildLatestDesktopFrameUrl(device.deviceId),
+          lastDesktopFrameUrl: buildLatestDesktopFrameUrl(device.deviceId, managedWorkspaceId),
           lastDesktopFrameUpdatedAt: existing.lastSeen ?? existing.lastUpdated,
         });
         continue;
       }
       visibleDevices.set(device.deviceId, {
         ...device,
+        lastDesktopFrameUrl: buildLatestDesktopFrameUrl(device.deviceId, managedWorkspaceId),
       });
     }
 

@@ -65,10 +65,10 @@ export function MobileUnauthenticatedHero({
   const hasTitle = titleSegments.length > 0;
 
   return (
-    <View style={styles.heroCard}>
-      <View style={styles.heroCardGradient} />
-      <View style={styles.heroCardAccent} />
-      <View style={styles.heroContent}>
+    <View style={styles.heroCard} accessible={false} collapsable={false}>
+      <View style={styles.heroCardGradient} pointerEvents="none" accessible={false} />
+      <View style={styles.heroCardAccent} pointerEvents="none" accessible={false} />
+      <View style={styles.heroContent} accessible={false} collapsable={false}>
         {logoBadge}
         {hasTitle ? (
           <Text style={styles.heroTitle}>
@@ -96,6 +96,9 @@ export function MobileUnauthenticatedHero({
               disabled={isSigningIn}
               onPress={onShowEmailLogin}
               activeOpacity={0.85}
+              accessibilityRole="button"
+              accessibilityLabel={emailLabel}
+              testID="mobile-login-email-button"
             >
               <View style={styles.emailButtonContent}>
                 <Text style={styles.emailButtonLabel}>{emailLabel}</Text>
@@ -108,6 +111,9 @@ export function MobileUnauthenticatedHero({
                 disabled={isSigningIn}
                 onPress={onSignIn}
                 activeOpacity={0.85}
+                accessibilityRole="button"
+                accessibilityLabel={googleLabel}
+                testID="mobile-login-google-button"
               >
                 <View style={styles.googleButtonContent}>
                   {isSigningIn ? (
@@ -148,6 +154,9 @@ export function MobileUnauthenticatedHero({
                 disabled={isSigningIn || !isAppleAuthAvailable}
                 onPress={onAppleSignIn}
                 activeOpacity={0.85}
+                accessibilityRole="button"
+                accessibilityLabel={appleLabel}
+                testID="mobile-login-apple-button"
               >
                 <View style={styles.appleButtonContent}>
                   {isSigningIn ? (
@@ -169,11 +178,21 @@ export function MobileUnauthenticatedHero({
           </View>
 
           <View style={styles.legalRow}>
-            <TouchableOpacity onPress={onOpenTerms}>
+            <TouchableOpacity
+              onPress={onOpenTerms}
+              accessibilityRole="link"
+              accessibilityLabel={termsLabel}
+              testID="mobile-login-terms-link"
+            >
               <Text style={styles.legalLink}>{termsLabel}</Text>
             </TouchableOpacity>
             <Text style={styles.legalSeparator}>•</Text>
-            <TouchableOpacity onPress={onOpenPrivacy}>
+            <TouchableOpacity
+              onPress={onOpenPrivacy}
+              accessibilityRole="link"
+              accessibilityLabel={privacyLabel}
+              testID="mobile-login-privacy-link"
+            >
               <Text style={styles.legalLink}>{privacyLabel}</Text>
             </TouchableOpacity>
           </View>

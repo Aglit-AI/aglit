@@ -91,7 +91,7 @@ describe('session-assets-router host-file text serving', () => {
       userDataPath: tempRoot,
       getFullFilePath: (segments: string[]) => path.join(tempRoot, ...segments),
     } as any;
-    const captureLatestDeviceFrame = jest.fn(async () => Buffer.from('jpeg-bytes'));
+    const captureLatestDeviceFrame = jest.fn(async () => Buffer.from('png-bytes'));
 
     const app = express();
     app.use(
@@ -111,10 +111,24 @@ describe('session-assets-router host-file text serving', () => {
       .set('x-aglit-vm-proxy', '1')
       .query({ agentId: 'root-agent' });
     expect(currentResponse.status).toBe(200);
-    expect(String(currentResponse.headers['content-type'] || '')).toContain('image/jpeg');
+    expect(String(currentResponse.headers['content-type'] || '')).toContain('image/png');
     expect(String(currentResponse.headers['x-aglit-device-latest-frame'] || '')).toBe(
       'live-capture'
     );
     expect(captureLatestDeviceFrame).toHaveBeenCalledTimes(1);
+
+    const persistedPath = path.join(
+      tempRoot,
+      'agents',
+      'root-agent',
+      'sessions',
+      'device-latest-frame',
+      'desktop',
+      'latest.png'
+    );
+    for (let attempt = 0; attempt < 20 && !fs.existsSync(persistedPath); attempt += 1) {
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    expect(fs.readFileSync(persistedPath).toString()).toBe('png-bytes');
   });
 });

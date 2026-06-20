@@ -29,6 +29,12 @@ describe('remote route paths', () => {
       deviceId: 'device_123',
       workspaceId: null,
     });
+    expect(
+      extractRemoteDeviceRouteParams('/devices/device_123/workspaces/workspace_456/chats')
+    ).toEqual({
+      deviceId: 'device_123',
+      workspaceId: 'workspace_456',
+    });
   });
 
   it('builds generated device routes', () => {
@@ -51,6 +57,12 @@ describe('remote route paths', () => {
       '/devices/device_123/chats'
     );
     expect(
+      buildRemoteBrowserRoutePath('deviceWorkspaceChat', {
+        deviceId: 'device_123',
+        workspaceId: 'workspace_456',
+      })
+    ).toBe('/devices/device_123/workspaces/workspace_456/chats');
+    expect(
       buildRemoteBrowserRoutePath('deviceChatSession', {
         deviceId: 'device_123',
         sessionId: 'session_789',
@@ -70,6 +82,14 @@ describe('remote route paths', () => {
       workspaceId: 'workspace_456',
     });
     expect(matchRemoteRoute('/devices/device_123/chats').matched).toBe(true);
+    expect(matchRemoteRoute('/devices/device_123/workspaces/workspace_456/chats')).toMatchObject({
+      matched: true,
+      routeId: 'deviceWorkspaceChat',
+      page: 'new-chat',
+      sessionId: null,
+      deviceId: 'device_123',
+      workspaceId: 'workspace_456',
+    });
     expect(matchRemoteRoute('/devices/device_123/chats/session_789')).toMatchObject({
       matched: true,
       routeId: 'deviceChatSession',

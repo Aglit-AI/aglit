@@ -805,6 +805,7 @@ const handleStartDesktopLiveStream = async (req: Request, res: Response) => {
       streamTransport,
       seedFirstFrameMs,
       seededFirstFrame: Boolean(seededFirstFrame),
+      seededFirstFramePath: seededFirstFrame?.hostPath ?? null,
     });
 
     return res.json({
@@ -814,6 +815,10 @@ const handleStartDesktopLiveStream = async (req: Request, res: Response) => {
       ...(displayBounds ? { displayBounds } : {}),
       streamTransport,
       seededFirstFrame: Boolean(seededFirstFrame),
+      ...(seededFirstFrame?.hostPath ? { seededFirstFramePath: seededFirstFrame.hostPath } : {}),
+      ...(seededFirstFrame?.timestamp
+        ? { seededFirstFrameTimestamp: seededFirstFrame.timestamp }
+        : {}),
     });
   } catch (error) {
     console.error('❌ [RemoteAccessRouter] Failed to start desktop live stream:', error);
@@ -1172,10 +1177,10 @@ const createSurfaceApiRouter = (): Router => {
             const windowRecordingService = container.resolve(WindowRecordingService);
             const displayIndex = windowRecordingService.getPrimaryDisplayIndex();
             return windowRecordingService.captureDisplayScreenshotBuffer(displayIndex, {
-              format: 'jpeg',
-              quality: 82,
+              format: 'png',
               width: 360,
               height: 225,
+              allowRetry: false,
               sessionId: 'device-latest-frame',
             });
           },

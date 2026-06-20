@@ -171,7 +171,20 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
   const buildBugReportRouter = () => createBugReportRouter({ bugReportService, storageManager });
   const buildSessionAssetsRouter = () =>
     createSessionAssetsRouter(
-      { storageManager, liveStreamStateService },
+      {
+        storageManager,
+        liveStreamStateService,
+        captureLatestDeviceFrame: async () => {
+          const displayIndex = desktopCapturerService.getPrimaryDisplayIndex();
+          return desktopCapturerService.captureDisplayScreenshotBuffer(displayIndex, {
+            format: 'png',
+            width: 360,
+            height: 225,
+            allowRetry: false,
+            sessionId: 'device-latest-frame',
+          });
+        },
+      },
       { prefix: 'session-assets' }
     );
   const buildSessionLiveStreamRouter = () =>

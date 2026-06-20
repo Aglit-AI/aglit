@@ -70,6 +70,7 @@ export type AglitWorkspaceStreamBase = {
   appId?: string;
   website?: string;
   url?: string;
+  browserProfileId?: string;
   startScriptId?: string;
   runPolicy?: 'once-per-session' | 'ensure-running' | 'manual';
   ptyId?: string;

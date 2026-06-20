@@ -272,7 +272,6 @@ export const mobileAppStyles = StyleSheet.create({
     ...StyleSheet.absoluteFillObject,
     borderRadius: 28,
     backgroundColor: 'rgba(37,99,235,0.18)',
-    transform: [{ rotate: '-4deg' }],
     opacity: 0.75,
   },
   heroContent: {

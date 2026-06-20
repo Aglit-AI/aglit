@@ -17,7 +17,6 @@ type WindowDebugState = {
   viewerState?: {
     sessionId?: string | null;
     streamId?: string | null;
-    fallbackToFrames?: boolean;
     webRtcConnected?: boolean;
     webRtcBootstrapping?: boolean;
     hasRemoteStream?: boolean;
@@ -29,8 +28,6 @@ type WindowDebugState = {
     streamId?: string | null;
     status?: string | null;
     shouldUseDedicatedWebRtc?: boolean;
-    allowScopedRemoteDesktopFrameFallback?: boolean;
-    allowFrameFallback?: boolean;
     visualFrameCount?: number;
   };
 };
@@ -122,9 +119,6 @@ export function RemoteAccessE2EDebugPanel(props: RemoteAccessE2EDebugPanelProps)
         <div>viewer.streamId: {windowDebugState.viewerState?.streamId ?? 'none'}</div>
         <div>window.streamStatus: {windowDebugState.window?.status ?? 'none'}</div>
         <div>window.visualFrames: {String(windowDebugState.window?.visualFrameCount ?? 0)}</div>
-        <div>
-          window.frameFallback: {String(windowDebugState.window?.allowFrameFallback ?? false)}
-        </div>
         {windowDebugState.viewerState?.webRtcUnavailableMessage ? (
           <div className="break-words text-amber-300">
             viewer.error: {windowDebugState.viewerState.webRtcUnavailableMessage}

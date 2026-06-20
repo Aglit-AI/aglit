@@ -13,11 +13,25 @@ interface ElectronAPI {
     windowId?: string;
     windowTitle?: string;
     displayId?: number | null;
+    captureSpeakerAudio?: boolean;
   }) => Promise<{
     success: boolean;
     sourceId?: string;
     sourceName?: string;
     targetType?: 'screen' | 'window';
+    error?: string;
+  }>;
+  setDisplayMediaTargetForStream?: (args: {
+    streamId?: string;
+    streamType?: 'desktop' | 'app' | 'browser';
+    appId?: string;
+    appName?: string;
+    windowId?: string;
+    windowTitle?: string;
+    displayId?: number | null;
+    captureSpeakerAudio?: boolean;
+  }) => Promise<{
+    success: boolean;
     error?: string;
   }>;
   chat: (args: {

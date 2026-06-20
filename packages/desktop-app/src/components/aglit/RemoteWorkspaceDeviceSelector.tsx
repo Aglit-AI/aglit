@@ -60,7 +60,7 @@ type DeviceSection = {
 };
 
 const DEVICE_OFFLINE_AFTER_MS = 5 * 60 * 1000;
-const DEVICE_PREVIEW_REFRESH_MS = 5 * 60 * 1000;
+const DEVICE_PREVIEW_REFRESH_MS = 15 * 1000;
 const PERSONAL_DEVICE_NAME_RE =
   /^[A-Z][A-Za-z.'-]+(?:\s+[A-Z][A-Za-z.'-]+){0,2}['’]s\s+(?:MacBook|Mac|iMac|Windows|PC|Computer|Laptop|Desktop)\b/i;
 
@@ -929,17 +929,16 @@ export function RemoteWorkspaceDeviceSelector({
         option.workspace.id === selectedWorkspace?.id &&
         option.device.deviceId === selectedDevice?.deviceId
     ) ??
-    visibleFlattenedWorkspaceOptions.find(option => option.workspace.id === selectedWorkspace?.id) ??
+    visibleFlattenedWorkspaceOptions.find(
+      option => option.workspace.id === selectedWorkspace?.id
+    ) ??
     visibleFlattenedWorkspaceOptions[0];
   const selectedLabel =
     flattenedSelectedOption?.label ||
     (selectedWorkspace ? toPrimaryWorkspaceName(selectedWorkspace) : selectedDeviceLabel);
 
   const refreshSelectorOptions = async () => {
-    await Promise.all([
-      Promise.resolve(onRefreshDevices?.()),
-      Promise.resolve(onRefresh?.()),
-    ]);
+    await Promise.all([Promise.resolve(onRefreshDevices?.()), Promise.resolve(onRefresh?.())]);
   };
 
   useEffect(() => {

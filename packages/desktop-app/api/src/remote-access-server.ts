@@ -102,8 +102,68 @@ const DEVICE_LATEST_FRAME_CACHE_MS = Math.max(
   0,
   Number.parseInt(process.env.AGLIT_DEVICE_LATEST_FRAME_CACHE_MS || '750', 10) || 750
 );
+const DEVICE_LATEST_FRAME_CAPTURE_TIMEOUT_MS = Math.max(
+  250,
+  Number.parseInt(process.env.AGLIT_DEVICE_LATEST_FRAME_CAPTURE_TIMEOUT_MS || '3000', 10) || 3000
+);
+const DEVICE_LATEST_FRAME_FAILURE_BACKOFF_MS = Math.max(
+  1000,
+  Number.parseInt(process.env.AGLIT_DEVICE_LATEST_FRAME_FAILURE_BACKOFF_MS || '30000', 10) ||
+    30000
+);
 let latestDeviceFrameCache: { buffer: Buffer; capturedAt: number } | null = null;
 let latestDeviceFrameInFlight: Promise<Buffer> | null = null;
+let latestDeviceFrameLastFailure: { failedAt: number; message: string } | null = null;
+
+const getPersistedLatestDeviceFramePath = (): string =>
+  path.join(
+    PathManager.getUserDataPath(),
+    'agents',
+    DEVICE_LATEST_FRAME_AGENT_ID,
+    'sessions',
+    DEVICE_LATEST_FRAME_SESSION_ID,
+    'desktop',
+    'latest.png'
+  );
+
+const readPersistedLatestDeviceFrame = async (): Promise<Buffer | null> => {
+  try {
+    const framePath = getPersistedLatestDeviceFramePath();
+    const stat = await fs.promises.stat(framePath);
+    if (!stat.isFile() || stat.size <= 0) {
+      return null;
+    }
+    const buffer = await fs.promises.readFile(framePath);
+    latestDeviceFrameCache = { buffer, capturedAt: Date.now() };
+    return buffer;
+  } catch {
+    return null;
+  }
+};
+
+const writePersistedLatestDeviceFrame = async (buffer: Buffer): Promise<void> => {
+  try {
+    const framePath = getPersistedLatestDeviceFramePath();
+    await fs.promises.mkdir(path.dirname(framePath), { recursive: true });
+    await fs.promises.writeFile(framePath, buffer);
+  } catch (error) {
+    console.warn('[RemoteAccess] Failed to persist latest device thumbnail:', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+};
+
+const withLatestFrameTimeout = async (capturePromise: Promise<Buffer>): Promise<Buffer> =>
+  new Promise<Buffer>((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      reject(
+        new Error(
+          `Latest device frame capture timed out after ${DEVICE_LATEST_FRAME_CAPTURE_TIMEOUT_MS}ms`
+        )
+      );
+    }, DEVICE_LATEST_FRAME_CAPTURE_TIMEOUT_MS);
+    capturePromise.then(resolve, reject).finally(() => clearTimeout(timeout));
+  });
 
 const captureLatestDeviceFrameCached = async (): Promise<Buffer> => {
   const now = Date.now();
@@ -114,7 +174,15 @@ const captureLatestDeviceFrameCached = async (): Promise<Buffer> => {
     return latestDeviceFrameCache.buffer;
   }
   if (latestDeviceFrameInFlight) {
-    return latestDeviceFrameInFlight;
+    return withLatestFrameTimeout(latestDeviceFrameInFlight);
+  }
+  if (
+    latestDeviceFrameLastFailure &&
+    now - latestDeviceFrameLastFailure.failedAt <= DEVICE_LATEST_FRAME_FAILURE_BACKOFF_MS
+  ) {
+    throw new Error(
+      `Latest device frame capture is in failure backoff: ${latestDeviceFrameLastFailure.message}`
+    );
   }
 
   latestDeviceFrameInFlight = (async () => {
@@ -122,18 +190,28 @@ const captureLatestDeviceFrameCached = async (): Promise<Buffer> => {
       container.resolve<WindowRecordingService>(WindowRecordingService);
     const displayIndex = windowRecordingService.getPrimaryDisplayIndex();
     const buffer = await windowRecordingService.captureDisplayScreenshotBuffer(displayIndex, {
-      format: 'jpeg',
-      quality: 82,
+      format: 'png',
       width: 360,
       height: 225,
+      allowRetry: false,
       sessionId: DEVICE_LATEST_FRAME_SESSION_ID,
     });
     latestDeviceFrameCache = { buffer, capturedAt: Date.now() };
+    latestDeviceFrameLastFailure = null;
+    void writePersistedLatestDeviceFrame(buffer);
     return buffer;
-  })().finally(() => {
-    latestDeviceFrameInFlight = null;
-  });
-  return latestDeviceFrameInFlight;
+  })()
+    .catch(error => {
+      latestDeviceFrameLastFailure = {
+        failedAt: Date.now(),
+        message: error instanceof Error ? error.message : String(error),
+      };
+      throw error;
+    })
+    .finally(() => {
+      latestDeviceFrameInFlight = null;
+    });
+  return withLatestFrameTimeout(latestDeviceFrameInFlight);
 };
 
 type RemoteAccessResourceHealth = {
@@ -3145,10 +3223,17 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         try {
           const buffer = await captureLatestDeviceFrameCached();
           res.setHeader('Cache-Control', 'no-store, max-age=0');
-          res.setHeader('Content-Type', 'image/jpeg');
+          res.setHeader('Content-Type', 'image/png');
           res.setHeader('X-Aglit-Device-Latest-Frame', 'live-capture');
           return res.status(200).end(buffer);
         } catch (error) {
+          const fallbackFrame = await readPersistedLatestDeviceFrame();
+          if (fallbackFrame) {
+            res.setHeader('Cache-Control', 'no-store, max-age=0');
+            res.setHeader('Content-Type', 'image/png');
+            res.setHeader('X-Aglit-Device-Latest-Frame', 'persisted-after-capture-error');
+            return res.status(200).end(fallbackFrame);
+          }
           console.warn('[RemoteAccess] Failed to capture latest device thumbnail:', {
             error: error instanceof Error ? error.message : String(error),
           });

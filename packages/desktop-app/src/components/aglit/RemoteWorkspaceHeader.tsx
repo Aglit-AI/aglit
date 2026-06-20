@@ -110,14 +110,10 @@ export function RemoteWorkspaceHeader({
         <div className="hidden h-9 w-px bg-neutral-200 sm:block" />
         <div className="aglit-remote-workspace-selector min-w-0 flex-1">{selector}</div>
         <div className="aglit-remote-workspace-actions ml-auto flex shrink-0 items-center gap-2 sm:gap-3">
-          {onNewChat || newChatHref ? (
+          {(onNewChat || newChatHref) && !newChatActive ? (
             <a
               href={newChatHref ?? '#'}
               onClick={event => {
-                if (newChatActive) {
-                  event.preventDefault();
-                  return;
-                }
                 if (
                   !onNewChat ||
                   event.metaKey ||
@@ -130,13 +126,8 @@ export function RemoteWorkspaceHeader({
                 event.preventDefault();
                 onNewChat();
               }}
-              className={`aglit-remote-new-chat-link inline-flex h-9 items-center justify-center gap-1.5 rounded-full px-3 text-[13px] font-semibold no-underline transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20 ${
-                newChatActive
-                  ? 'cursor-default bg-neutral-800 text-white/75 shadow-none'
-                  : 'bg-neutral-950 text-white shadow-sm hover:bg-neutral-800'
-              }`}
+              className="aglit-remote-new-chat-link inline-flex h-9 items-center justify-center gap-1.5 rounded-full bg-neutral-950 px-3 text-[13px] font-semibold text-white no-underline shadow-sm transition hover:bg-neutral-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20"
               aria-label="New chat"
-              aria-disabled={newChatActive}
               title="New chat"
             >
               <Plus className="h-4 w-4" aria-hidden="true" />
@@ -189,7 +180,10 @@ export function RemoteWorkspaceHeader({
             >
               <ListTodo className="h-4 w-4" />
               {todoCount > 0 ? (
-                <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-neutral-950 px-1 text-[10px] font-semibold leading-none text-white ring-2 ring-white">
+                <span
+                  className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-neutral-950 px-1 text-[10px] font-semibold leading-none text-white ring-2 ring-white"
+                  style={{ color: '#fff' }}
+                >
                   {todoCount > 9 ? '9+' : todoCount}
                 </span>
               ) : null}

@@ -2020,6 +2020,12 @@ h6 {
     gap: 10px;
   }
 
+  .aglit-new-chat-stream-focused-layout.has-preview-rail .aglit-new-chat-stream-primary {
+    aspect-ratio: 16 / 9;
+    min-height: 0;
+    width: 100%;
+  }
+
   .aglit-new-chat-stream-preview-rail {
     max-height: 148px;
     flex-direction: row;
@@ -2226,8 +2232,8 @@ h6 {
   .aglit-new-chat-desktop-frame.is-chat-open .aglit-new-chat-stream-stage {
     position: relative;
     inset: auto;
-    flex: 0 0 min(34vh, 240px);
-    min-height: 180px;
+    flex: 0 0 clamp(260px, 48vh, 420px);
+    min-height: 240px;
     width: 100%;
     border-radius: 24px;
   }
