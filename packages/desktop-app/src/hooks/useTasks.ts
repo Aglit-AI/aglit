@@ -35,7 +35,29 @@ const taskKeys = {
   runDetail: (taskId: string, runId: string) => [...taskKeys.runs(taskId), runId] as const,
 };
 
-function normalizeCreateTaskPayload(payload: Partial<CreateTaskRequest>): CreateTaskRequest {
+type CreateTaskMutationPayload = Partial<CreateTaskRequest> & {
+  workspaceId?: string | null;
+  defaultWorkspaceId?: string | null;
+  source?: string | null;
+};
+
+function normalizeCreateTaskPayload(payload: CreateTaskMutationPayload): CreateTaskRequest & {
+  workspaceId?: string;
+  defaultWorkspaceId?: string;
+  source?: string;
+} {
+  const workspaceId =
+    typeof payload.workspaceId === 'string' && payload.workspaceId.trim().length > 0
+      ? payload.workspaceId.trim()
+      : undefined;
+  const defaultWorkspaceId =
+    typeof payload.defaultWorkspaceId === 'string' && payload.defaultWorkspaceId.trim().length > 0
+      ? payload.defaultWorkspaceId.trim()
+      : undefined;
+  const source =
+    typeof payload.source === 'string' && payload.source.trim().length > 0
+      ? payload.source.trim()
+      : undefined;
   return {
     name: payload.name ?? 'Untitled Task',
     ...(payload.description !== undefined ? { description: payload.description } : {}),
@@ -43,7 +65,14 @@ function normalizeCreateTaskPayload(payload: Partial<CreateTaskRequest>): Create
     ...(payload.status !== undefined ? { status: payload.status } : {}),
     ...(payload.trigger !== undefined ? { trigger: payload.trigger } : {}),
     ...(payload.sequence !== undefined ? { sequence: payload.sequence } : {}),
-  } as CreateTaskRequest;
+    ...(workspaceId ? { workspaceId } : {}),
+    ...(defaultWorkspaceId ? { defaultWorkspaceId } : {}),
+    ...(source ? { source } : {}),
+  } as CreateTaskRequest & {
+    workspaceId?: string;
+    defaultWorkspaceId?: string;
+    source?: string;
+  };
 }
 
 type ApiTask = components['schemas']['Task'];
@@ -72,6 +101,7 @@ export type RunTaskResponse = {
 };
 export type CreateTaskRequest = ApiCreateTaskRequest;
 export type UpdateTaskRequest = ApiUpdateTaskRequest;
+export type { CreateTaskMutationPayload };
 
 const toTimestamp = (value: unknown): number => {
   if (typeof value !== 'string') {
@@ -112,12 +142,16 @@ const dedupeTasks = (tasks: Task[]): Task[] => {
   return Array.from(deduped.values());
 };
 
-const getTaskActivityTime = (task: Task): number =>
-  Math.max(
+const getTaskActivityTime = (task: Task): number => {
+  const lastRunAt = toTimestamp((task as { lastRunAt?: unknown }).lastRunAt);
+  if (lastRunAt > 0) {
+    return lastRunAt;
+  }
+  return Math.max(
     toTimestamp((task as { updatedAt?: unknown }).updatedAt),
-    toTimestamp((task as { lastRunAt?: unknown }).lastRunAt),
     toTimestamp((task as { createdAt?: unknown }).createdAt)
   );
+};
 
 const sortTasksByActivity = (tasks: Task[]): Task[] =>
   [...tasks].sort((a, b) => {
@@ -345,6 +379,7 @@ export function useTasks(options?: {
         args: {
           action: 'list',
           ...(workspaceId ? { workspaceId } : {}),
+          ...(workspaceId ? { _strictWorkspaceScope: true } : {}),
         },
         x_aglit_ai_tool_reason: 'UI: List tasks',
         ...(agentId ? { agentId } : {}),
@@ -420,7 +455,7 @@ export function useCreateTask() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async (payload: Partial<CreateTaskRequest>): Promise<Task> => {
+    mutationFn: async (payload: CreateTaskMutationPayload): Promise<Task> => {
       if (shouldRequireTouchId()) {
         const auth = await requireTouchId('Create task');
         if (!auth.success) {
@@ -439,7 +474,7 @@ export function useCreateTask() {
       return normalizeTask(result.data.task as ApiTask);
     },
     onSuccess: task => {
-      queryClient.invalidateQueries({ queryKey: taskKeys.list() });
+      queryClient.invalidateQueries({ queryKey: taskKeys.all });
       queryClient.setQueryData<Task[]>(taskKeys.list(), current =>
         mergeTaskIntoTaskList(current, task)
       );
@@ -574,6 +609,7 @@ export function useRunTask() {
           ...(executionContext ? { executionContext } : {}),
           ...(workspaceId ? { workspaceId } : {}),
           ...(defaultWorkspaceId ? { defaultWorkspaceId } : {}),
+          ...(workspaceId ? { _strictWorkspaceScope: true } : {}),
         },
         x_aglit_ai_tool_reason: 'UI: Run task now',
         hiddenFromConversation: false,

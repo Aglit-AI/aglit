@@ -93,6 +93,7 @@ export interface AglitWorkspaceStreamBase {
   layout?: AglitWorkspaceStreamLayout;
   target?: string;
   appId?: string;
+  browserProfileId?: string;
   website?: string;
   url?: string;
   startScriptId?: string;

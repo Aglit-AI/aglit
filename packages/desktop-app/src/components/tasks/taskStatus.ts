@@ -23,7 +23,11 @@ const getTaskDefinitionKind = (summary: P1ChatConversationSummary): string => {
 
 const isTaskDefinitionSummary = (summary: P1ChatConversationSummary): boolean => {
   const latestKind = getTaskDefinitionKind(summary);
-  return latestKind === 'task_definition' || latestKind === 'draft_task' || Boolean(getTaskRecord(summary));
+  return (
+    latestKind === 'task_definition' ||
+    latestKind === 'draft_task' ||
+    Boolean(getTaskRecord(summary))
+  );
 };
 
 const getTaskRecordStatus = (summary: P1ChatConversationSummary): string => {
@@ -111,9 +115,7 @@ export const isCompletedTaskSummary = (summary: P1ChatConversationSummary): bool
 
 const normalizeTaskIdList = (value: unknown): string[] => {
   if (Array.isArray(value)) {
-    return value
-      .map(item => (typeof item === 'string' ? item.trim() : ''))
-      .filter(Boolean);
+    return value.map(item => (typeof item === 'string' ? item.trim() : '')).filter(Boolean);
   }
   if (typeof value === 'string') {
     return value
@@ -126,9 +128,10 @@ const normalizeTaskIdList = (value: unknown): string[] => {
 
 export const getTaskDependencyIds = (summary: P1ChatConversationSummary): string[] => {
   const context = getSummaryContext(summary);
-  const task = context?.task && typeof context.task === 'object'
-    ? (context.task as Record<string, unknown>)
-    : null;
+  const task =
+    context?.task && typeof context.task === 'object'
+      ? (context.task as Record<string, unknown>)
+      : null;
   return Array.from(
     new Set([
       ...normalizeTaskIdList(context?.blockedByTaskIds),
@@ -143,9 +146,10 @@ export const getTaskDependencyIds = (summary: P1ChatConversationSummary): string
 
 export const getTaskParentId = (summary: P1ChatConversationSummary): string | null => {
   const context = getSummaryContext(summary);
-  const task = context?.task && typeof context.task === 'object'
-    ? (context.task as Record<string, unknown>)
-    : null;
+  const task =
+    context?.task && typeof context.task === 'object'
+      ? (context.task as Record<string, unknown>)
+      : null;
   for (const value of [
     context?.parentTaskId,
     context?.parentSessionId,
@@ -204,14 +208,14 @@ export const getTaskStatusBucket = (
   if (summary.hasErrors || summary.hasPendingApproval || summary.status === 'paused') {
     return 'blocked';
   }
+  if (isRecurringTaskSummary(summary) && isTaskDefinitionSummary(summary)) {
+    return 'recurring';
+  }
   if (hasReplyToUser(summary) || isCompletedTaskSummary(summary)) {
     return 'done';
   }
   if (isNotStartedTaskSummary(summary)) {
     return isRecurringTaskSummary(summary) ? 'recurring' : 'not-started';
-  }
-  if (isRecurringTaskSummary(summary) && isTaskDefinitionSummary(summary)) {
-    return 'recurring';
   }
   return 'in-progress';
 };

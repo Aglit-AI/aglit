@@ -1,16 +1,19 @@
 import type { P1ChatConversationSummary } from '@aglit-ai/types';
-import { Loader2 } from 'lucide-react';
+import { Loader2, Play } from 'lucide-react';
 
 import {
   type RecentConversationContext,
   RecentConversationsPanel,
 } from '../RecentConversationsPanel';
+import { SecureImage, resolveSessionAssetSrc } from '../shared/SecureMedia';
 import { buildTaskIssueKeyMap, getTaskTriggerTags } from './TaskBoardPanel';
 import { isTaskSummaryFocused } from './taskFocus';
 import { getTaskDependencyIds, getTaskParentId } from './taskStatus';
 
 type TaskListPanelProps = {
   onTaskClick?: (summary: P1ChatConversationSummary, context: RecentConversationContext) => void;
+  onRunTask?: (summary: P1ChatConversationSummary) => void;
+  runningTaskId?: string | null;
   focusedTaskId?: string | null;
   summaries?: P1ChatConversationSummary[];
   issuePrefix?: string;
@@ -51,6 +54,58 @@ const getTaskPreview = (summary: P1ChatConversationSummary): string => {
   );
 };
 
+const pickString = (...values: unknown[]): string | null => {
+  for (const value of values) {
+    if (typeof value === 'string' && value.trim().length > 0) {
+      return value.trim();
+    }
+  }
+  return null;
+};
+
+const getTaskChatSessionId = (summary: P1ChatConversationSummary): string => {
+  const context =
+    summary.sessionContext && typeof summary.sessionContext === 'object'
+      ? (summary.sessionContext as Record<string, unknown>)
+      : null;
+  return pickString(context?.chatSessionId, context?.sessionId) ?? summary.id;
+};
+
+const getTaskActionId = (summary: P1ChatConversationSummary): string | null => {
+  const context =
+    summary.sessionContext && typeof summary.sessionContext === 'object'
+      ? (summary.sessionContext as Record<string, unknown>)
+      : null;
+  const task =
+    context?.task && typeof context.task === 'object'
+      ? (context.task as Record<string, unknown>)
+      : null;
+  return pickString(context?.taskId, task?.id, task?.taskId, context?.sourceTaskId, summary.id);
+};
+
+const getTaskPreviewFrameSrc = (summary: P1ChatConversationSummary): string | null => {
+  const context =
+    summary.sessionContext && typeof summary.sessionContext === 'object'
+      ? (summary.sessionContext as Record<string, unknown>)
+      : null;
+  const latestKind = pickString(context?.recentPreviewLatestKind)?.toLowerCase() ?? '';
+  if (latestKind === 'task_definition' || latestKind === 'draft_task') {
+    return null;
+  }
+  const framePath = pickString(context?.recentPreviewFramePath);
+  if (!framePath) {
+    return null;
+  }
+  return (
+    resolveSessionAssetSrc([framePath], {
+      hostFileContext: {
+        agentId: summary.agentId,
+        sessionId: getTaskChatSessionId(summary),
+      },
+    }) ?? framePath
+  );
+};
+
 const getRequesterEmail = (summary: P1ChatConversationSummary): string | null => {
   const context =
     summary.sessionContext && typeof summary.sessionContext === 'object'
@@ -80,6 +135,8 @@ const getRequesterEmail = (summary: P1ChatConversationSummary): string | null =>
 
 export function TaskListPanel({
   onTaskClick,
+  onRunTask,
+  runningTaskId,
   focusedTaskId,
   summaries,
   issuePrefix = 'TASK',
@@ -103,6 +160,12 @@ export function TaskListPanel({
 
   return (
     <div className="h-full min-h-0 overflow-y-auto overflow-x-hidden rounded-lg border border-neutral-200 bg-white/86 text-neutral-950 shadow-[0_18px_70px_-50px_rgba(15,23,42,0.44)]">
+      {loading ? (
+        <div className="sticky top-0 z-10 flex h-9 items-center gap-2 border-b border-neutral-100 bg-white/95 px-4 text-xs font-semibold text-neutral-500 shadow-sm backdrop-blur">
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          <span>Refreshing tasks</span>
+        </div>
+      ) : null}
       <div className="hidden grid-cols-[minmax(220px,1.6fr)_minmax(260px,2fr)_160px_140px] border-b border-neutral-100 px-4 py-3 text-xs font-semibold uppercase tracking-wide text-neutral-400 md:grid">
         <div>Task</div>
         <div>Latest update</div>
@@ -123,8 +186,12 @@ export function TaskListPanel({
           {summaries.map(summary => {
             const focused = isTaskSummaryFocused(summary, focusedTaskId);
             const preview = getTaskPreview(summary);
+            const previewFrameSrc = getTaskPreviewFrameSrc(summary);
             const requesterEmail = getRequesterEmail(summary);
             const triggerTags = getTaskTriggerTags(summary);
+            const taskActionId = getTaskActionId(summary);
+            const canRunTask = Boolean(onRunTask && taskActionId && triggerTags.length > 0);
+            const isRunningTask = Boolean(taskActionId && runningTaskId === taskActionId);
             const issueKey = issueKeyBySummaryId.get(summary.id) ?? summary.id;
             const parentTaskId = getTaskParentId(summary);
             const parentIssueKey = parentTaskId
@@ -153,8 +220,29 @@ export function TaskListPanel({
                     <span>{issueKey}</span>
                     <span>{formatTaskListDate(summary.lastActivity) || 'No activity'}</span>
                   </div>
-                  <div className="truncate text-sm font-semibold text-neutral-950">
-                    {summary.title || summary.id}
+                  <div className="flex min-w-0 items-center gap-2">
+                    <div className="min-w-0 flex-1 truncate text-sm font-semibold text-neutral-950">
+                      {summary.title || summary.id}
+                    </div>
+                    {canRunTask ? (
+                      <button
+                        type="button"
+                        onClick={event => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          onRunTask?.(summary);
+                        }}
+                        disabled={isRunningTask}
+                        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-neutral-200 bg-white text-neutral-600 transition hover:border-neutral-300 hover:bg-neutral-50 disabled:cursor-wait disabled:opacity-60"
+                        aria-label={`Run ${summary.title || issueKey}`}
+                      >
+                        {isRunningTask ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Play className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                    ) : null}
                   </div>
                   <div className="mt-1 hidden truncate text-xs font-medium text-neutral-400 md:block">
                     {issueKey}
@@ -182,8 +270,23 @@ export function TaskListPanel({
                     </div>
                   ) : null}
                 </div>
-                <div className="min-w-0 line-clamp-3 text-sm leading-5 text-neutral-600 md:line-clamp-2">
-                  {preview || 'No update yet'}
+                <div className="min-w-0">
+                  <div className="flex min-w-0 gap-3">
+                    {previewFrameSrc ? (
+                      <div className="h-16 w-24 shrink-0 overflow-hidden rounded-md border border-neutral-200 bg-neutral-100">
+                        <SecureImage
+                          src={previewFrameSrc}
+                          alt={`${issueKey} latest frame`}
+                          className="h-full w-full object-cover object-center"
+                          loading="lazy"
+                          decoding="async"
+                        />
+                      </div>
+                    ) : null}
+                    <div className="min-w-0 line-clamp-3 text-sm leading-5 text-neutral-600 md:line-clamp-2">
+                      {preview || 'No update yet'}
+                    </div>
+                  </div>
                 </div>
                 <div className="truncate text-sm font-medium text-neutral-600">
                   {requesterEmail ? `Requested by ${requesterEmail}` : null}

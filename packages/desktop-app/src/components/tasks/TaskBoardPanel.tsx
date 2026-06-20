@@ -17,6 +17,7 @@ import {
   ListFilter,
   Loader2,
   MoreHorizontal,
+  Play,
   Plus,
   Repeat2,
   Search,
@@ -61,6 +62,8 @@ type TaskBoardPanelProps = {
   onViewChange?: (view: 'board' | 'list') => void;
   onNewTask?: () => void;
   onTasksChanged?: () => void | Promise<void>;
+  onRunTask?: (summary: P1ChatConversationSummary) => void;
+  runningTaskId?: string | null;
 };
 
 type TaskBoardColumn = {
@@ -764,6 +767,8 @@ export function TaskBoardPanel({
   onViewChange,
   onNewTask,
   onTasksChanged,
+  onRunTask,
+  runningTaskId,
 }: TaskBoardPanelProps) {
   const taskAgentName = agentName.trim() || 'Aglit AI';
   const storeSummaries = useSessionHistoryStore(state => state.summaries);
@@ -1245,6 +1250,11 @@ export function TaskBoardPanel({
                   const isFocusedTask = isTaskSummaryFocused(summary, focusedTaskId);
                   const triggerTags = getTaskTriggerTags(summary);
                   const requesterEmail = getRequesterEmail(summary);
+                  const taskActionId = getTaskActionId(summary);
+                  const canRunTask = Boolean(
+                    onRunTask && taskActionId && column.id === 'recurring'
+                  );
+                  const isRunningTask = Boolean(taskActionId && runningTaskId === taskActionId);
                   return (
                     <button
                       key={summary.id}
@@ -1266,8 +1276,29 @@ export function TaskBoardPanel({
                           Parent {parentTaskId}
                         </div>
                       ) : null}
-                      <div className="truncate text-sm font-medium text-neutral-950">
-                        {displayTitle}
+                      <div className="flex min-w-0 items-center gap-2">
+                        <div className="min-w-0 flex-1 truncate text-sm font-medium text-neutral-950">
+                          {displayTitle}
+                        </div>
+                        {canRunTask ? (
+                          <button
+                            type="button"
+                            onClick={event => {
+                              event.preventDefault();
+                              event.stopPropagation();
+                              onRunTask?.(summary);
+                            }}
+                            disabled={isRunningTask}
+                            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-neutral-200 bg-white text-neutral-600 transition hover:border-neutral-300 hover:bg-neutral-50 disabled:cursor-wait disabled:opacity-60"
+                            aria-label={`Run ${displayTitle}`}
+                          >
+                            {isRunningTask ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Play className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                        ) : null}
                       </div>
                       {triggerTags.length > 0 ? (
                         <div className="mt-2 flex flex-wrap gap-1.5">

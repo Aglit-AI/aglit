@@ -34,6 +34,8 @@ import { TaskWebhookService } from '../../../../task/task-webhook-service';
 import { AgentManagementService } from '../../../../agent/agent-management-service';
 import { BaseTool } from '../../base-tool';
 import { ToolExecutionContext } from '../../../tool-provider-types';
+import { ChatHistoryService } from '../../../../chat/chat-history-service';
+import { enrichTasksWithRecentPreviews } from '../../../../task/task-preview-enrichment';
 import { container } from 'tsyringe';
 import {
   buildTaskWorkspaceSource,
@@ -74,6 +76,8 @@ type TaskToolArgs = FlattenGeneratedInput<P1TaskInput> &
   TaskToolRuntimeArgs & {
     autoApproveTools?: boolean;
     _defaultWorkspaceId?: string;
+    _strictWorkspaceScope?: boolean;
+    _contextAgentId?: string;
   };
 
 // Exhaustive check helper
@@ -129,6 +133,9 @@ const getScopedWorkspaceId = (args: TaskToolArgs): string | undefined =>
 
 const getDefaultWorkspaceId = (args: TaskToolArgs): string | undefined =>
   parseOptionalNonEmptyString(args._defaultWorkspaceId);
+
+const shouldUseStrictWorkspaceScope = (args: TaskToolArgs): boolean =>
+  args._strictWorkspaceScope === true;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value);
@@ -396,6 +403,7 @@ export class TaskTool extends BaseTool {
         ...(workspaceScope.defaultWorkspaceId
           ? { _defaultWorkspaceId: workspaceScope.defaultWorkspaceId }
           : {}),
+        ...(context?.agentId ? { _contextAgentId: context.agentId } : {}),
       };
       const typedAction = action as TaskAction;
 
@@ -935,7 +943,11 @@ export class TaskTool extends BaseTool {
     if (!existingTask) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
-    if (!isTaskAccessibleForWorkspaceScope(existingTask, scopedWorkspaceId, defaultWorkspaceId)) {
+    if (
+      !isTaskAccessibleForWorkspaceScope(existingTask, scopedWorkspaceId, defaultWorkspaceId, {
+        strict: shouldUseStrictWorkspaceScope(args),
+      })
+    ) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
 
@@ -1018,7 +1030,11 @@ export class TaskTool extends BaseTool {
     if (!task) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
-    if (!isTaskAccessibleForWorkspaceScope(task, scopedWorkspaceId, defaultWorkspaceId)) {
+    if (
+      !isTaskAccessibleForWorkspaceScope(task, scopedWorkspaceId, defaultWorkspaceId, {
+        strict: shouldUseStrictWorkspaceScope(args),
+      })
+    ) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
 
@@ -1046,7 +1062,11 @@ export class TaskTool extends BaseTool {
     if (!sourceTask) {
       return this.createErrorResult(`Source task not found: ${cloneFrom}`);
     }
-    if (!isTaskAccessibleForWorkspaceScope(sourceTask, scopedWorkspaceId, defaultWorkspaceId)) {
+    if (
+      !isTaskAccessibleForWorkspaceScope(sourceTask, scopedWorkspaceId, defaultWorkspaceId, {
+        strict: shouldUseStrictWorkspaceScope(args),
+      })
+    ) {
       return this.createErrorResult(`Source task not found: ${cloneFrom}`);
     }
 
@@ -1106,11 +1126,19 @@ export class TaskTool extends BaseTool {
 
     const scopedWorkspaceId = getScopedWorkspaceId(args);
     const defaultWorkspaceId = getDefaultWorkspaceId(args);
+    const strictWorkspaceScope = shouldUseStrictWorkspaceScope(args);
     const tasks = await this.taskService.listTasks({
       ...(scopedWorkspaceId ? { workspaceId: scopedWorkspaceId } : {}),
-      ...(defaultWorkspaceId ? { defaultWorkspaceId } : {}),
+      ...(defaultWorkspaceId && !strictWorkspaceScope ? { defaultWorkspaceId } : {}),
     });
     const filtered = tasks.filter(task => {
+      if (
+        !isTaskAccessibleForWorkspaceScope(task, scopedWorkspaceId, defaultWorkspaceId, {
+          strict: strictWorkspaceScope,
+        })
+      ) {
+        return false;
+      }
       const matchesStatus = statusFilter ? task.status === statusFilter : true;
       if (!matchesStatus) return false;
       if (!search) return true;
@@ -1120,9 +1148,19 @@ export class TaskTool extends BaseTool {
       );
     });
 
+    const enriched = scopedWorkspaceId
+      ? await enrichTasksWithRecentPreviews(filtered, {
+          chatHistoryService: container.resolve(ChatHistoryService),
+          workspaceId: scopedWorkspaceId,
+          agentId:
+            parseOptionalNonEmptyString(args._contextAgentId) ??
+            parseOptionalNonEmptyString((args as Record<string, unknown>).agentId),
+        })
+      : filtered;
+
     return this.createSuccessResult(
-      { success: true, action: 'list', tasks: materializeTasksForOutput(filtered) },
-      this.formatListSummary(filtered)
+      { success: true, action: 'list', tasks: materializeTasksForOutput(enriched) },
+      this.formatListSummary(enriched)
     );
   }
 
@@ -1143,7 +1181,11 @@ export class TaskTool extends BaseTool {
     if (!task) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
-    if (!isTaskAccessibleForWorkspaceScope(task, scopedWorkspaceId, defaultWorkspaceId)) {
+    if (
+      !isTaskAccessibleForWorkspaceScope(task, scopedWorkspaceId, defaultWorkspaceId, {
+        strict: shouldUseStrictWorkspaceScope(args),
+      })
+    ) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
 
@@ -1170,6 +1212,15 @@ export class TaskTool extends BaseTool {
 
     const task = await this.taskService.getTask(taskId);
     if (!task) {
+      return this.createErrorResult(`Task not found: ${taskId}`);
+    }
+    const scopedWorkspaceId = getScopedWorkspaceId(args);
+    const defaultWorkspaceId = getDefaultWorkspaceId(args);
+    if (
+      !isTaskAccessibleForWorkspaceScope(task, scopedWorkspaceId, defaultWorkspaceId, {
+        strict: shouldUseStrictWorkspaceScope(args),
+      })
+    ) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
 
@@ -1287,7 +1338,12 @@ export class TaskTool extends BaseTool {
     }
 
     const task = await this.taskService.getTask(taskId);
-    if (!task || !isTaskAccessibleForWorkspaceScope(task, scopedWorkspaceId, defaultWorkspaceId)) {
+    if (
+      !task ||
+      !isTaskAccessibleForWorkspaceScope(task, scopedWorkspaceId, defaultWorkspaceId, {
+        strict: shouldUseStrictWorkspaceScope(args),
+      })
+    ) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
 
@@ -1316,7 +1372,12 @@ export class TaskTool extends BaseTool {
     }
 
     const task = await this.taskService.getTask(taskId);
-    if (!task || !isTaskAccessibleForWorkspaceScope(task, scopedWorkspaceId, defaultWorkspaceId)) {
+    if (
+      !task ||
+      !isTaskAccessibleForWorkspaceScope(task, scopedWorkspaceId, defaultWorkspaceId, {
+        strict: shouldUseStrictWorkspaceScope(args),
+      })
+    ) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
 
@@ -1351,7 +1412,12 @@ export class TaskTool extends BaseTool {
     }
 
     const task = await this.taskService.getTask(taskId);
-    if (!task || !isTaskAccessibleForWorkspaceScope(task, scopedWorkspaceId, defaultWorkspaceId)) {
+    if (
+      !task ||
+      !isTaskAccessibleForWorkspaceScope(task, scopedWorkspaceId, defaultWorkspaceId, {
+        strict: shouldUseStrictWorkspaceScope(args),
+      })
+    ) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
 
@@ -1388,7 +1454,12 @@ export class TaskTool extends BaseTool {
     }
 
     const task = await this.taskService.getTask(taskId);
-    if (!task || !isTaskAccessibleForWorkspaceScope(task, scopedWorkspaceId, defaultWorkspaceId)) {
+    if (
+      !task ||
+      !isTaskAccessibleForWorkspaceScope(task, scopedWorkspaceId, defaultWorkspaceId, {
+        strict: shouldUseStrictWorkspaceScope(args),
+      })
+    ) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
 

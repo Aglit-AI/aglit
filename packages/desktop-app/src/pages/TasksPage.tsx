@@ -2,7 +2,17 @@ import React from 'react';
 
 import type { P1ChatConversationSummary } from '@aglit-ai/types';
 import { buildRemoteBrowserRoutePath } from '@aglit-ai/types';
-import { ChevronLeft, ChevronRight, Filter, Grid3X3, ListFilter, Plus, Search } from 'lucide-react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Filter,
+  Grid3X3,
+  ListFilter,
+  Loader2,
+  Plus,
+  Search,
+  X,
+} from 'lucide-react';
 
 import type { RemoteHeaderDeviceOption } from '../components/aglit/RemoteDeviceSelector';
 import { RemoteWorkspaceDeviceSelector } from '../components/aglit/RemoteWorkspaceDeviceSelector';
@@ -21,7 +31,8 @@ import { TaskListPanel } from '../components/tasks/TaskListPanel';
 import { type TaskStatusBucket, getTaskStatusBucket } from '../components/tasks/taskStatus';
 import { buildRemoteAccessViewPath } from '../config/api';
 import { useRemoteWorkspaceSelection } from '../hooks/useRemoteWorkspaceSelection';
-import { type Task as UITask, useTasks } from '../hooks/useTasks';
+import { type Task as UITask, useCreateTask, useRunTask, useTasks } from '../hooks/useTasks';
+import { useToast } from '../hooks/useToast';
 import { usePageStore } from '../stores/pageStore';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
@@ -62,9 +73,31 @@ const getSummaryTaskId = (summary: P1ChatConversationSummary): string | undefine
 
 const getSummaryChatSessionId = (summary: P1ChatConversationSummary): string | undefined => {
   const context = getSummaryContext(summary);
+  const contextTask =
+    context?.task && typeof context.task === 'object'
+      ? (context.task as Record<string, unknown>)
+      : null;
+  const runRecordCandidates = [
+    context?.run,
+    context?.currentRun,
+    context?.latestRun,
+    context?.lastRun,
+    context?.taskRun,
+  ].filter(
+    (value): value is Record<string, unknown> =>
+      Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+  );
   return (
     readTrimmedString(context?.chatSessionId) ??
     readTrimmedString(context?.sessionId) ??
+    readTrimmedString(contextTask?.chatSessionId) ??
+    readTrimmedString(contextTask?.sessionId) ??
+    runRecordCandidates
+      .map(
+        candidate =>
+          readTrimmedString(candidate.chatSessionId) ?? readTrimmedString(candidate.sessionId)
+      )
+      .find(Boolean) ??
     readTrimmedString((summary as unknown as Record<string, unknown>).chatSessionId)
   );
 };
@@ -296,6 +329,18 @@ const taskToSummary = (
       : typeof taskRecord.requestedBy === 'string' && taskRecord.requestedBy.trim()
         ? taskRecord.requestedBy.trim().toLowerCase()
         : undefined;
+  const recentPreviewFramePath =
+    readTrimmedString(taskRecord.recentPreviewFramePath) ??
+    readTrimmedString(taskRecord.previewFramePath) ??
+    readTrimmedString(taskRecord.latestPreviewFramePath) ??
+    readTrimmedString(taskRecord.latestFramePath);
+  const recentPreviewFirstMessage = readTrimmedString(taskRecord.recentPreviewFirstMessage);
+  const recentPreviewLatestMessage = readTrimmedString(taskRecord.recentPreviewLatestMessage);
+  const recentPreviewLatestKind = readTrimmedString(taskRecord.recentPreviewLatestKind);
+  const recentPreviewLatestIsReasoning =
+    typeof taskRecord.recentPreviewLatestIsReasoning === 'boolean'
+      ? taskRecord.recentPreviewLatestIsReasoning
+      : undefined;
   const blockedByTaskIds = Array.isArray(taskRecord.blockedByTaskIds)
     ? taskRecord.blockedByTaskIds
         .map(value => (typeof value === 'string' ? value.trim() : ''))
@@ -323,9 +368,15 @@ const taskToSummary = (
       task,
       status: task.status,
       trigger: task.trigger,
-      recentPreviewFirstMessage: previewText,
-      recentPreviewLatestMessage: task.preview?.subtitle || previewText,
-      recentPreviewLatestKind: task.status === 'draft' ? 'draft_task' : 'task_definition',
+      recentPreviewFirstMessage: recentPreviewFirstMessage || previewText,
+      recentPreviewLatestMessage:
+        recentPreviewLatestMessage || task.preview?.subtitle || previewText,
+      recentPreviewLatestKind:
+        recentPreviewLatestKind || (task.status === 'draft' ? 'draft_task' : 'task_definition'),
+      ...(typeof recentPreviewLatestIsReasoning === 'boolean'
+        ? { recentPreviewLatestIsReasoning }
+        : {}),
+      ...(recentPreviewFramePath ? { recentPreviewFramePath } : {}),
       isRecurring: Array.isArray(task.trigger) && task.trigger.length > 0,
       ...(parentTaskId ? { parentTaskId } : {}),
       ...(blockedByTaskIds.length > 0 ? { blockedByTaskIds } : {}),
@@ -396,9 +447,55 @@ const addWeeks = (date: Date, weeks: number): Date => {
   return result;
 };
 
-const getSummaryActivityMs = (summary: P1ChatConversationSummary): number => {
-  const parsed = summary.lastActivity ? Date.parse(String(summary.lastActivity)) : NaN;
+const parseSummaryTimeMs = (value: unknown): number => {
+  const parsed = value ? Date.parse(String(value)) : NaN;
   return Number.isFinite(parsed) ? parsed : 0;
+};
+
+const getSummaryActivityMs = (summary: P1ChatConversationSummary): number => {
+  const context = getSummaryContext(summary);
+  const task =
+    context?.task && typeof context.task === 'object'
+      ? (context.task as Record<string, unknown>)
+      : null;
+  const latestKind =
+    typeof context?.recentPreviewLatestKind === 'string'
+      ? context.recentPreviewLatestKind.trim().toLowerCase()
+      : '';
+  const definitionOnly = latestKind === 'task_definition' || latestKind === 'draft_task';
+  const runActivityMs = Math.max(
+    parseSummaryTimeMs(context?.lastRunAt),
+    parseSummaryTimeMs(task?.lastRunAt),
+    definitionOnly ? 0 : parseSummaryTimeMs(summary.lastActivity)
+  );
+  if (runActivityMs > 0) {
+    return runActivityMs;
+  }
+  const definitionActivityMs = Math.max(
+    parseSummaryTimeMs(context?.updatedAt),
+    parseSummaryTimeMs(task?.updatedAt),
+    parseSummaryTimeMs(context?.createdAt),
+    parseSummaryTimeMs(task?.createdAt)
+  );
+  if (definitionActivityMs > 0) {
+    return definitionActivityMs;
+  }
+  return parseSummaryTimeMs(summary.lastActivity);
+};
+
+const compareSummariesByActivityDesc = (
+  a: P1ChatConversationSummary,
+  b: P1ChatConversationSummary
+): number => {
+  const activityDelta = getSummaryActivityMs(b) - getSummaryActivityMs(a);
+  if (activityDelta !== 0) {
+    return activityDelta;
+  }
+  const fallbackDelta = parseSummaryTimeMs(b.lastActivity) - parseSummaryTimeMs(a.lastActivity);
+  if (fallbackDelta !== 0) {
+    return fallbackDelta;
+  }
+  return a.id.localeCompare(b.id);
 };
 
 const getSummaryWeekStartMs = (summary: P1ChatConversationSummary): number | null => {
@@ -433,7 +530,152 @@ const TASK_STATUS_COLUMN_OPTIONS: Array<{ id: TaskStatusBucket; label: string }>
 ];
 
 const DEFAULT_VISIBLE_TASK_COLUMNS = TASK_STATUS_COLUMN_OPTIONS.map(option => option.id);
-const TASK_SESSION_HISTORY_LIMIT = 100;
+const TASK_SESSION_HISTORY_LIMIT = 500;
+
+type NewTaskDraft = {
+  name: string;
+  description: string;
+};
+
+type NewTaskDialogProps = {
+  open: boolean;
+  creating: boolean;
+  agentName: string;
+  workspaceName: string;
+  onClose: () => void;
+  onSubmit: (draft: NewTaskDraft) => void;
+};
+
+const NewTaskDialog = React.memo(function NewTaskDialog({
+  open,
+  creating,
+  agentName,
+  workspaceName,
+  onClose,
+  onSubmit,
+}: NewTaskDialogProps) {
+  const [draft, setDraft] = React.useState<NewTaskDraft>({ name: '', description: '' });
+
+  React.useEffect(() => {
+    if (open) {
+      setDraft({ name: '', description: '' });
+    }
+  }, [open]);
+
+  React.useEffect(() => {
+    if (!open || typeof window === 'undefined') {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !creating) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [creating, onClose, open]);
+
+  if (!open) {
+    return null;
+  }
+
+  const taskName = draft.name.trim();
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 px-4 py-6 backdrop-blur-sm">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="new-task-dialog-title"
+        className="w-full max-w-[520px] overflow-hidden rounded-lg border border-neutral-200 bg-white text-neutral-950 shadow-2xl"
+      >
+        <div className="flex items-start justify-between gap-4 border-b border-neutral-100 px-5 py-4">
+          <div className="min-w-0">
+            <h2 id="new-task-dialog-title" className="text-lg font-semibold leading-6">
+              New task
+            </h2>
+            <p className="mt-1 text-sm font-medium leading-5 text-neutral-500">
+              Create a draft task for {agentName} in {workspaceName}.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={creating}
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-neutral-500 transition hover:bg-neutral-100 hover:text-neutral-900 disabled:cursor-not-allowed disabled:opacity-50"
+            aria-label="Close new task dialog"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <form
+          onSubmit={event => {
+            event.preventDefault();
+            if (!taskName || creating) {
+              return;
+            }
+            onSubmit({ name: taskName, description: draft.description.trim() });
+          }}
+        >
+          <div className="space-y-4 px-5 py-5">
+            <label className="block">
+              <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
+                Task
+              </span>
+              <input
+                autoFocus
+                value={draft.name}
+                onChange={event => setDraft(current => ({ ...current, name: event.target.value }))}
+                placeholder="What should happen?"
+                className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
+                disabled={creating}
+              />
+            </label>
+            <label className="block">
+              <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
+                Details
+              </span>
+              <textarea
+                value={draft.description}
+                onChange={event =>
+                  setDraft(current => ({ ...current, description: event.target.value }))
+                }
+                placeholder="Add context, acceptance criteria, or links"
+                rows={5}
+                className="w-full resize-none rounded-lg border border-neutral-200 bg-white px-3 py-2 text-sm leading-5 text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
+                disabled={creating}
+              />
+            </label>
+          </div>
+          <div className="flex items-center justify-end gap-2 border-t border-neutral-100 bg-neutral-50 px-5 py-4">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={creating}
+              className="inline-flex h-10 items-center rounded-lg border border-neutral-200 bg-white px-4 text-sm font-semibold text-neutral-700 shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={!taskName || creating}
+              className="inline-flex h-10 items-center gap-2 rounded-lg bg-neutral-950 px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-neutral-800 disabled:cursor-not-allowed disabled:bg-neutral-300"
+            >
+              {creating ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Plus className="h-4 w-4" />
+              )}
+              <span>Create task</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+});
 
 export const TasksPage = React.memo(function TasksPage() {
   const tasksView = useTasksSurfaceStore(state => state.view);
@@ -484,6 +726,12 @@ export const TasksPage = React.memo(function TasksPage() {
   );
   const [selectedTaskTags, setSelectedTaskTags] = React.useState<Set<string>>(() => new Set());
   const [taskFiltersOpen, setTaskFiltersOpen] = React.useState(false);
+  const [newTaskDialogOpen, setNewTaskDialogOpen] = React.useState(false);
+  const [creatingTask, setCreatingTask] = React.useState(false);
+  const [runningTaskId, setRunningTaskId] = React.useState<string | null>(null);
+  const createTaskMutation = useCreateTask();
+  const runTaskMutation = useRunTask();
+  const { success: showSuccess, error: showError } = useToast();
   const tasksAgentName = primaryAgentName?.trim() || 'Aglit AI';
 
   React.useEffect(() => {
@@ -632,14 +880,47 @@ export const TasksPage = React.memo(function TasksPage() {
       })
     );
   }, [primaryAgentName, shouldLoadTasks, taskAgentId, tasksQuery.data]);
+  const taskDefinitionSessionIds = React.useMemo(
+    () =>
+      new Set(
+        taskDefinitionSummaries
+          .map(summary => getSummaryChatSessionId(summary))
+          .filter((sessionId): sessionId is string => Boolean(sessionId))
+      ),
+    [taskDefinitionSummaries]
+  );
+  const taskDefinitionIds = React.useMemo(
+    () =>
+      new Set(
+        taskDefinitionSummaries
+          .map(summary => getSummaryTaskId(summary) ?? summary.id)
+          .filter((taskId): taskId is string => Boolean(taskId))
+      ),
+    [taskDefinitionSummaries]
+  );
+  const workspaceSessionSummaries = React.useMemo(
+    () =>
+      taskSummaries.filter(summary => {
+        if (summaryMatchesWorkspace(summary, selectedWorkspace)) {
+          return true;
+        }
+        const taskId = getSummaryTaskId(summary);
+        if (taskId && taskDefinitionIds.has(taskId)) {
+          return true;
+        }
+        return taskDefinitionSessionIds.has(summary.id);
+      }),
+    [selectedWorkspace, taskDefinitionIds, taskDefinitionSessionIds, taskSummaries]
+  );
+  const sessionSummaryByTaskId = React.useMemo(
+    () => buildSessionSummaryLookupByTaskId(workspaceSessionSummaries),
+    [workspaceSessionSummaries]
+  );
+  const sessionSummaryById = React.useMemo(
+    () => new Map(workspaceSessionSummaries.map(summary => [summary.id, summary])),
+    [workspaceSessionSummaries]
+  );
   const combinedTaskSummaries = React.useMemo(() => {
-    const workspaceSessionSummaries = taskSummaries.filter(summary =>
-      summaryMatchesWorkspace(summary, selectedWorkspace)
-    );
-    const sessionSummaryByTaskId = buildSessionSummaryLookupByTaskId(workspaceSessionSummaries);
-    const sessionSummaryById = new Map(
-      workspaceSessionSummaries.map(summary => [summary.id, summary])
-    );
     const taskIdsWithDefinitions = new Set(taskDefinitionSummaries.map(summary => summary.id));
     const consumedSessionIds = new Set<string>();
     const mergedTaskDefinitionSummaries = taskDefinitionSummaries.map(taskSummary => {
@@ -661,9 +942,14 @@ export const TasksPage = React.memo(function TasksPage() {
       return !taskId || !taskIdsWithDefinitions.has(taskId);
     });
     return [...mergedTaskDefinitionSummaries, ...sessionSummaries].sort(
-      (a, b) => getSummaryActivityMs(b) - getSummaryActivityMs(a)
+      compareSummariesByActivityDesc
     );
-  }, [selectedWorkspace, taskDefinitionSummaries, taskSummaries]);
+  }, [
+    sessionSummaryById,
+    sessionSummaryByTaskId,
+    taskDefinitionSummaries,
+    workspaceSessionSummaries,
+  ]);
   React.useEffect(() => {
     if (!shouldLoadTasks || !taskAgentId || !taskStreamingRefreshKey) {
       return;
@@ -688,15 +974,18 @@ export const TasksPage = React.memo(function TasksPage() {
     tasksQuery.refetch,
   ]);
   const tasksLoading =
-    tasksQuery.isLoading || (sessionTasksLoading && combinedTaskSummaries.length === 0);
+    !remoteScopedAgentReady ||
+    isResolvingRoutedWorkspace ||
+    (shouldLoadTasks && (tasksQuery.isLoading || tasksQuery.isFetching || sessionTasksLoading));
 
   const handleTaskClick = React.useCallback(
     (summary: P1ChatConversationSummary) => {
       const context = getSummaryContext(summary);
-      if (context?.task && (summary.messageCount ?? 0) === 0) {
-        return;
-      }
-      const sessionId = getSummaryChatSessionId(summary) ?? summary.id?.trim();
+      const taskId = getSummaryTaskId(summary);
+      const sessionId =
+        getSummaryChatSessionId(summary) ??
+        (taskId ? sessionSummaryByTaskId.get(taskId)?.id?.trim() : undefined) ??
+        (!context?.task ? summary.id?.trim() : undefined);
       if (!sessionId) {
         return;
       }
@@ -706,7 +995,7 @@ export const TasksPage = React.memo(function TasksPage() {
       });
       setCurrentView('new-chat');
     },
-    [setCurrentView]
+    [sessionSummaryByTaskId, setCurrentView]
   );
 
   const newChatHref = React.useMemo(() => {
@@ -732,9 +1021,10 @@ export const TasksPage = React.memo(function TasksPage() {
     });
     setCurrentView('new-chat');
   }, [replaceRemoteRoute, setCurrentView]);
+
   const handleNewTask = React.useCallback(() => {
-    handleOpenNewChatPage();
-  }, [handleOpenNewChatPage]);
+    setNewTaskDialogOpen(true);
+  }, []);
   const handleTasksChanged = React.useCallback(async () => {
     await Promise.all([
       tasksQuery.refetch(),
@@ -743,6 +1033,93 @@ export const TasksPage = React.memo(function TasksPage() {
         : Promise.resolve({ success: true }),
     ]);
   }, [loadRecentConversations, taskAgentId, tasksQuery]);
+  const handleRunTask = React.useCallback(
+    async (summary: P1ChatConversationSummary) => {
+      const taskId = getSummaryTaskId(summary);
+      if (!taskId || runningTaskId) {
+        return;
+      }
+      setRunningTaskId(taskId);
+      try {
+        const runResult = await runTaskMutation.mutateAsync({
+          taskId,
+          triggerSource: 'manual',
+          ...(selectedWorkspaceTaskScopeId
+            ? {
+                workspaceId: selectedWorkspaceTaskScopeId,
+                defaultWorkspaceId: selectedWorkspaceTaskScopeId,
+              }
+            : {}),
+          executionContext: {
+            suppressDesktopFocus: true,
+          },
+        });
+        const sessionId = runResult.sessionId?.trim();
+        if (sessionId) {
+          navigateToRemoteScopedChatSession(sessionId, {
+            mode: 'text',
+            agentId: runResult.agentId || summary.agentId?.trim() || undefined,
+          });
+          setCurrentView('new-chat');
+        }
+        await handleTasksChanged();
+      } catch (error) {
+        console.error('[TasksPage] Failed to run task:', error);
+        showError(`Failed to launch ${summary.title || taskId}`);
+      } finally {
+        setRunningTaskId(null);
+      }
+    },
+    [
+      handleTasksChanged,
+      runTaskMutation,
+      runningTaskId,
+      selectedWorkspaceTaskScopeId,
+      setCurrentView,
+      showError,
+    ]
+  );
+  const handleCreateTask = React.useCallback(
+    async (draft: NewTaskDraft) => {
+      if (creatingTask) {
+        return;
+      }
+      setCreatingTask(true);
+      try {
+        const workspaceId = selectedWorkspaceTaskScopeId?.trim();
+        const task = await createTaskMutation.mutateAsync({
+          name: draft.name,
+          ...(draft.description ? { description: draft.description } : {}),
+          status: 'draft',
+          ...(workspaceId
+            ? {
+                workspaceId,
+                defaultWorkspaceId: workspaceId,
+                source: `workspace:${workspaceId}`,
+              }
+            : {}),
+        });
+        setNewTaskDialogOpen(false);
+        setFocusedTaskId(task.id);
+        await handleTasksChanged();
+        showSuccess('Task created');
+      } catch (error) {
+        console.error('[TasksPage] Failed to create task:', error);
+        showError('Failed to create task');
+      } finally {
+        setCreatingTask(false);
+      }
+    },
+    [
+      createTaskMutation,
+      creatingTask,
+      handleTasksChanged,
+      selectedWorkspaceTaskScopeId,
+      setFocusedTaskId,
+      showError,
+      showSuccess,
+    ]
+  );
   const tasksBoardHref = React.useMemo(() => {
     const deviceId = taskDeviceId?.trim();
     const workspaceId = selectedWorkspaceTaskScopeId?.trim();
@@ -822,24 +1199,30 @@ export const TasksPage = React.memo(function TasksPage() {
   }, [selectedWeekTaskSummaries]);
   const statusFilteredTaskSummaries = React.useMemo(() => {
     const selectedTags = selectedTaskTags;
-    return selectedWeekTaskSummaries.filter(summary => {
-      const statusBucket = getTaskStatusBucket(summary, {
-        summaries: combinedTaskSummaries,
-        issueKeyBySummaryId,
-      });
-      if (!visibleTaskColumns.has(statusBucket)) {
-        return false;
-      }
-      if (selectedTags.size === 0) {
-        return true;
-      }
-      return getTaskTriggerTags(summary).some(tag => selectedTags.has(tag));
-    });
+    const sourceSummaries =
+      tasksView === 'list' ? filteredTaskSummaries : selectedWeekTaskSummaries;
+    return sourceSummaries
+      .filter(summary => {
+        const statusBucket = getTaskStatusBucket(summary, {
+          summaries: combinedTaskSummaries,
+          issueKeyBySummaryId,
+        });
+        if (!visibleTaskColumns.has(statusBucket)) {
+          return false;
+        }
+        if (selectedTags.size === 0) {
+          return true;
+        }
+        return getTaskTriggerTags(summary).some(tag => selectedTags.has(tag));
+      })
+      .sort(compareSummariesByActivityDesc);
   }, [
     combinedTaskSummaries,
+    filteredTaskSummaries,
     issueKeyBySummaryId,
     selectedTaskTags,
     selectedWeekTaskSummaries,
+    tasksView,
     visibleTaskColumns,
   ]);
   const statusFilterCounts = React.useMemo(() => {
@@ -1177,6 +1560,8 @@ export const TasksPage = React.memo(function TasksPage() {
                 issueKeyBySummaryId={issueKeyBySummaryId}
                 focusedTaskId={focusedTaskId}
                 onTaskClick={handleTaskClick}
+                onRunTask={handleRunTask}
+                runningTaskId={runningTaskId}
                 summaries={statusFilteredTaskSummaries}
                 dependencySummaries={combinedTaskSummaries}
                 visibleColumnIds={visibleTaskColumnIds}
@@ -1189,6 +1574,8 @@ export const TasksPage = React.memo(function TasksPage() {
               <TaskListPanel
                 focusedTaskId={focusedTaskId}
                 onTaskClick={handleTaskClick}
+                onRunTask={handleRunTask}
+                runningTaskId={runningTaskId}
                 summaries={statusFilteredTaskSummaries}
                 issuePrefix={taskIssuePrefix}
                 issueKeyBySummaryId={issueKeyBySummaryId}
@@ -1198,6 +1585,14 @@ export const TasksPage = React.memo(function TasksPage() {
           </section>
         </main>
       </div>
+      <NewTaskDialog
+        open={newTaskDialogOpen}
+        creating={creatingTask}
+        agentName={tasksAgentName}
+        workspaceName={selectedWorkspace.label || 'this workspace'}
+        onClose={() => setNewTaskDialogOpen(false)}
+        onSubmit={handleCreateTask}
+      />
     </div>
   );
 });

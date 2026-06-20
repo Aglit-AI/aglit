@@ -5,6 +5,7 @@ import * as os from 'os';
 import * as path from 'path';
 
 import { FileStorageManager } from '../core/file-storage-manager';
+import { invalidateManagedResourcesSnapshotCache } from '../workspace/workspace-service';
 import { TaskService } from './task-service';
 
 const createEmailTask = (overrides: Record<string, unknown> = {}) => {
@@ -37,7 +38,7 @@ const createEmailTask = (overrides: Record<string, unknown> = {}) => {
 
 const writeBundledWorkspace = (
   root: string,
-  input: { directory: string; workspaceId: string; taskId: string }
+  input: { directory: string; workspaceId: string; taskId: string; taskIdPrefix?: string }
 ) => {
   const defaultsRoot = path.join(root, input.directory);
   for (const subdir of ['agents', 'tasks', 'tools', 'skills', 'widgets']) {
@@ -50,6 +51,7 @@ const writeBundledWorkspace = (
       {
         workspaceId: input.workspaceId,
         slug: input.directory,
+        ...(input.taskIdPrefix ? { taskIdPrefix: input.taskIdPrefix } : {}),
         version: '1.0.0',
         displayName: input.directory,
         companyId: `${input.directory}.test`,
@@ -175,6 +177,41 @@ describe('TaskService email trigger runtime state', () => {
 
     expect(tasks.map(task => task.id)).toEqual(['task-current']);
     expect((tasks[0] as any).managedSource?.workspaceId).toBe('ws_managed_current');
+  });
+
+  it('allocates workspace task tickets atomically from the configured workspace prefix', async () => {
+    const bundleRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-ticket-workspaces-'));
+    writeBundledWorkspace(bundleRoot, {
+      directory: 'aglit-workspace',
+      workspaceId: 'ws_aglit',
+      taskId: 'managed-smoke-task',
+      taskIdPrefix: 'AGLI',
+    });
+    process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT = bundleRoot;
+    process.env.AGLIT_MANAGED_DEVICE = '1';
+    process.env.AGLIT_MANAGED_WORKSPACE_IDS = 'ws_aglit';
+    invalidateManagedResourcesSnapshotCache(storageManager);
+
+    const tasks = await Promise.all(
+      Array.from({ length: 5 }, (_, index) =>
+        taskService.createTask({
+          name: `Concurrent task ${index + 1}`,
+          status: 'active',
+          workspaceId: 'ws_aglit',
+        } as any)
+      )
+    );
+
+    expect(tasks.map(task => (task as any).ticketId).sort()).toEqual([
+      'AGLI-1',
+      'AGLI-2',
+      'AGLI-3',
+      'AGLI-4',
+      'AGLI-5',
+    ]);
+    expect(tasks.map(task => (task as any).ticketNumber).sort((a, b) => a - b)).toEqual([
+      1, 2, 3, 4, 5,
+    ]);
   });
 
   it('migrates legacy processed email ids into the stable default router runtime key', async () => {

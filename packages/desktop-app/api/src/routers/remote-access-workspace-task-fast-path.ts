@@ -5,6 +5,8 @@ import { container } from 'tsyringe';
 import type { Task } from '@aglit-ai/types';
 import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../config/app-scheme';
 import { TaskService } from '../services/task/task-service';
+import { ChatHistoryService } from '../services/chat/chat-history-service';
+import { enrichTasksWithRecentPreviews } from '../services/task/task-preview-enrichment';
 import {
   getConfiguredTaskAgentId,
   TaskSchedulerService,
@@ -145,7 +147,10 @@ const isWorkspaceTaskAccessible = (
   task: Task,
   scopedWorkspaceId: string | undefined,
   defaultWorkspaceId: string | undefined
-): boolean => isTaskAccessibleForWorkspaceScope(task, scopedWorkspaceId, defaultWorkspaceId);
+): boolean =>
+  isTaskAccessibleForWorkspaceScope(task, scopedWorkspaceId, defaultWorkspaceId, {
+    strict: Boolean(scopedWorkspaceId),
+  });
 
 const readTaskPreviewString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') {
@@ -282,7 +287,7 @@ export const tryHandleDirectWorkspaceTaskToolExecution = async (
       const tasks = (
         await taskService.listTasks({
           ...(scopedReferenceId ? { workspaceId: scopedReferenceId } : {}),
-          ...(defaultWorkspaceId ? { defaultWorkspaceId } : {}),
+          ...(defaultWorkspaceId && !scopedReferenceId ? { defaultWorkspaceId } : {}),
         })
       ).filter(task => {
         if (!isWorkspaceTaskAccessible(task, scopedReferenceId, defaultWorkspaceId)) {
@@ -301,6 +306,15 @@ export const tryHandleDirectWorkspaceTaskToolExecution = async (
             .includes(search)
         );
       });
+      const enrichedTasks = scopedReferenceId
+        ? await enrichTasksWithRecentPreviews(tasks, {
+            chatHistoryService: container.resolve(ChatHistoryService),
+            workspaceId: scopedReferenceId,
+            agentId:
+              parseOptionalNonEmptyString(args.agentId) ??
+              parseOptionalNonEmptyString(args._agentId),
+          })
+        : tasks;
       res.status(200).json(
         buildDirectJsonRpcResponse(
           requestBody,
@@ -308,7 +322,7 @@ export const tryHandleDirectWorkspaceTaskToolExecution = async (
             {
               success: true,
               action: 'list',
-              tasks: materializeTasksForOutput(tasks),
+              tasks: materializeTasksForOutput(enrichedTasks),
             },
             'Listed tasks'
           )

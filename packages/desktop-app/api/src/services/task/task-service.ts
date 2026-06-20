@@ -46,6 +46,8 @@ const SESSION_CONFIG_FILENAME = 'session-config.json';
 const TASK_DATABASE = 'tasks';
 const TASK_KEY_PREFIX = 'task:';
 const TASK_COUNTER_KEY_PREFIX = 'counter:';
+const TASK_COUNTER_LOCK_STALE_MS = 30_000;
+const TASK_COUNTER_LOCK_RETRY_MS = 25;
 const RUN_KEY_PREFIX = 'run:';
 const MANAGED_TASK_RUNTIME_DATABASE = 'managed-task-runtime';
 const MANAGED_TASK_RUNTIME_KEY_PREFIX = 'runtime:';
@@ -177,17 +179,33 @@ function toTaskIdList(value: unknown): string[] | undefined {
   return normalized.length > 0 ? normalized : [];
 }
 
-function deriveWorkspaceTicketPrefix(
-  workspaceId: string | undefined,
-  fallbackName?: string | null
-): string {
-  const source = (fallbackName ?? workspaceId ?? 'TASK').trim();
+function normalizeWorkspaceTicketPrefix(value: string | null | undefined): string | null {
+  const normalized =
+    value
+      ?.trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, '') ?? '';
+  return normalized.length > 0 ? normalized.slice(0, 8) : null;
+}
+
+function deriveWorkspaceTicketPrefix(workspaceId: string | undefined): string {
+  const source = (workspaceId ?? 'TASK').trim();
   const normalized = source.replace(/[^a-z0-9]/gi, '').toUpperCase();
   return (normalized || 'TASK').slice(0, 4);
 }
 
 function normalizeWorkspaceCounterKey(workspaceId: string | undefined): string {
   return workspaceId ? workspaceId.trim() : 'default';
+}
+
+function normalizeWorkspaceCounterLockToken(workspaceId: string | undefined): string {
+  return normalizeWorkspaceCounterKey(workspaceId).replace(/[^a-z0-9._-]/gi, '_') || 'default';
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise(resolve => {
+    setTimeout(resolve, ms);
+  });
 }
 
 function toPositiveInteger(value: unknown): number | null {
@@ -361,6 +379,14 @@ export class TaskService {
     return `${TASK_COUNTER_KEY_PREFIX}${normalizeWorkspaceCounterKey(workspaceId)}`;
   }
 
+  private getTaskCounterLockPath(workspaceId: string | undefined): string {
+    return path.join(
+      this.storageManager.userDataPath,
+      'locks',
+      `task-ticket-${normalizeWorkspaceCounterLockToken(workspaceId)}.lock`
+    );
+  }
+
   private getRunsDatabase(taskId: string): string {
     return `task-runs/${taskId}`;
   }
@@ -400,37 +426,108 @@ export class TaskService {
     return tasks.filter((task): task is Task => task !== null);
   }
 
-  private async getNextTicketNumber(workspaceId: string | undefined): Promise<number> {
-    const counterKey = this.getTaskCounterKey(workspaceId);
-    const counter = await this.storageManager.get<{ nextNumber?: number }>(
-      TASK_DATABASE,
-      counterKey
-    );
-    const storedNext = toPositiveInteger(counter?.nextNumber);
-    if (storedNext) {
-      await this.storageManager.put(TASK_DATABASE, counterKey, { nextNumber: storedNext + 1 });
-      return storedNext;
+  private async withTaskCounterLock<T>(
+    workspaceId: string | undefined,
+    callback: () => Promise<T>
+  ): Promise<T> {
+    const lockPath = this.getTaskCounterLockPath(workspaceId);
+    await fs.promises.mkdir(path.dirname(lockPath), { recursive: true });
+    const startedAt = Date.now();
+    let handle: Awaited<ReturnType<typeof fs.promises.open>> | null = null;
+
+    while (!handle) {
+      try {
+        handle = await fs.promises.open(lockPath, 'wx');
+        await handle.writeFile(
+          JSON.stringify({ pid: process.pid, createdAt: new Date().toISOString() }),
+          'utf8'
+        );
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException | undefined)?.code;
+        if (code !== 'EEXIST') {
+          throw error;
+        }
+        try {
+          const stat = await fs.promises.stat(lockPath);
+          if (Date.now() - stat.mtimeMs > TASK_COUNTER_LOCK_STALE_MS) {
+            await fs.promises.rm(lockPath, { force: true });
+            continue;
+          }
+        } catch (statError) {
+          const statCode = (statError as NodeJS.ErrnoException | undefined)?.code;
+          if (statCode !== 'ENOENT') {
+            throw statError;
+          }
+        }
+        if (Date.now() - startedAt > TASK_COUNTER_LOCK_STALE_MS) {
+          await fs.promises.rm(lockPath, { force: true });
+          continue;
+        }
+        await sleep(TASK_COUNTER_LOCK_RETRY_MS);
+      }
     }
 
+    try {
+      return await callback();
+    } finally {
+      await handle.close().catch(() => {
+        // Ignore close errors; removing the lock is the important cleanup.
+      });
+      await fs.promises.rm(lockPath, { force: true }).catch(() => {
+        // Ignore cleanup errors.
+      });
+    }
+  }
+
+  private async resolveWorkspaceTicketPrefix(workspaceId: string | undefined): Promise<string> {
     const workspaceKey = normalizeWorkspaceCounterKey(workspaceId);
-    const existingTasks = await this.listLocalTasks();
-    const highestExistingNumber = existingTasks.reduce((highest, task) => {
-      const taskWorkspaceKey = normalizeWorkspaceCounterKey(getTaskWorkspaceId(task) ?? undefined);
-      if (taskWorkspaceKey !== workspaceKey) {
-        return highest;
+    if (workspaceKey !== 'default') {
+      const snapshot = await getManagedResourcesSnapshot(this.storageManager);
+      const reference = snapshot.references.find(
+        entry => normalizeWorkspaceCounterKey(entry.id) === workspaceKey
+      );
+      const configuredPrefix = normalizeWorkspaceTicketPrefix(
+        (reference as Record<string, unknown> | undefined)?.taskIdPrefix as string | undefined
+      );
+      if (configuredPrefix) {
+        return configuredPrefix;
       }
-      return Math.max(highest, getTaskTicketNumber(task) ?? 0);
-    }, 0);
-    const nextNumber = highestExistingNumber + 1;
-    await this.storageManager.put(TASK_DATABASE, counterKey, { nextNumber: nextNumber + 1 });
-    return nextNumber;
+    }
+
+    return deriveWorkspaceTicketPrefix(workspaceId);
+  }
+
+  private async getNextTicketNumber(workspaceId: string | undefined): Promise<number> {
+    return this.withTaskCounterLock(workspaceId, async () => {
+      const counterKey = this.getTaskCounterKey(workspaceId);
+      const counter = await this.storageManager.get<{ nextNumber?: number }>(
+        TASK_DATABASE,
+        counterKey
+      );
+      const storedNext = toPositiveInteger(counter?.nextNumber);
+      const workspaceKey = normalizeWorkspaceCounterKey(workspaceId);
+      const existingTasks = await this.listLocalTasks();
+      const snapshot = await getManagedResourcesSnapshot(this.storageManager);
+      const taskPool = [...existingTasks, ...snapshot.tasks.map(entry => entry.task)];
+      const highestExistingNumber = taskPool.reduce((highest, task) => {
+        const taskWorkspaceKey = normalizeWorkspaceCounterKey(
+          getTaskWorkspaceId(task) ?? undefined
+        );
+        if (taskWorkspaceKey !== workspaceKey) {
+          return highest;
+        }
+        return Math.max(highest, getTaskTicketNumber(task) ?? 0);
+      }, 0);
+      const nextNumber = Math.max(storedNext ?? 1, highestExistingNumber + 1);
+      await this.storageManager.put(TASK_DATABASE, counterKey, { nextNumber: nextNumber + 1 });
+      return nextNumber;
+    });
   }
 
   private async assignTaskTicketFields(
     task: Task,
     options?: {
       workspaceId?: string | null;
-      prefixName?: string | null;
       now?: string;
     }
   ): Promise<Task> {
@@ -448,7 +545,7 @@ export class TaskService {
     }
 
     const ticketNumber = existingTicketNumber ?? (await this.getNextTicketNumber(workspaceId));
-    const prefix = deriveWorkspaceTicketPrefix(workspaceId, options?.prefixName);
+    const prefix = await this.resolveWorkspaceTicketPrefix(workspaceId);
     const ticketId = existingTicketId ?? `${prefix}-${ticketNumber}`;
     return {
       ...task,
@@ -1297,7 +1394,6 @@ export class TaskService {
     };
     const task = await this.assignTaskTicketFields(taskWithoutTicket, {
       workspaceId,
-      prefixName: payload.name,
       now,
     });
 
@@ -1345,7 +1441,7 @@ export class TaskService {
               ...(blockedByTaskIds !== undefined ? { blockedByTaskIds } : {}),
               updatedAt: now,
             } as Task,
-            { workspaceId, prefixName: params.agentName ?? params.title, now }
+            { workspaceId, now }
           )
         : existing;
 
@@ -1397,7 +1493,6 @@ export class TaskService {
     } as Task;
     const task = await this.assignTaskTicketFields(taskWithoutTicket, {
       workspaceId,
-      prefixName: params.agentName ?? title,
       now,
     });
     await this.storageManager.put(TASK_DATABASE, this.getTaskKey(id), task);
@@ -1510,7 +1605,6 @@ export class TaskService {
     };
     const merged = await this.assignTaskTicketFields(mergedWithoutTicket, {
       workspaceId: toTrimmedString(updateRecord.workspaceId) ?? getTaskWorkspaceId(existing),
-      prefixName: mergedWithoutTicket.name,
       now,
     });
 
