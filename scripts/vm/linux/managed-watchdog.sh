@@ -35,6 +35,7 @@ LOCAL_APP_FAILURES_BEFORE_REPAIR="${AGLIT_LINUX_LOCAL_APP_FAILURES_BEFORE_REPAIR
 PUBLIC_ALIAS_REPAIR_COOLDOWN_SECONDS="${AGLIT_LINUX_PUBLIC_ALIAS_REPAIR_COOLDOWN_SECONDS:-900}"
 TUNNEL_REPAIR_COOLDOWN_SECONDS="${AGLIT_LINUX_TUNNEL_REPAIR_COOLDOWN_SECONDS:-300}"
 APP_REPAIR_COOLDOWN_SECONDS="${AGLIT_LINUX_APP_REPAIR_COOLDOWN_SECONDS:-300}"
+INSTALL_APP_TIMEOUT_SECONDS="${AGLIT_LINUX_INSTALL_APP_TIMEOUT_SECONDS:-600}"
 
 PUBLIC_ALIAS_FAILURE_COUNT=0
 LOCAL_APP_FAILURE_COUNT=0
@@ -55,11 +56,15 @@ run_with_timeout() {
     my $timeout = shift @ARGV;
     my $pid = fork();
     if (!defined $pid) { exit 125; }
-    if ($pid == 0) { exec @ARGV; exit 127; }
+    if ($pid == 0) {
+      setpgrp(0, 0);
+      exec @ARGV;
+      exit 127;
+    }
     local $SIG{ALRM} = sub {
-      kill "TERM", $pid;
+      kill "TERM", -$pid;
       select undef, undef, undef, 1;
-      kill "KILL", $pid;
+      kill "KILL", -$pid;
       exit 124;
     };
     alarm $timeout;
@@ -212,9 +217,10 @@ trigger_anywhere_access() {
 
 install_or_restart_app() {
   log "reinstalling/restarting managed Linux app"
+  local status=0
   (
     cd "${AGLIT_LINUX_HOME}"
-    env \
+    run_with_timeout "${INSTALL_APP_TIMEOUT_SECONDS}" env \
       AGLIT_LINUX_APP_PATH="${HOST_APP_PATH}" \
       REMOTE_APP_PATH="${REMOTE_APP_PATH}" \
       AGLIT_MANAGED_DEVICE_ID="${AGLIT_LINUX_DEVICE_ID}" \
@@ -227,7 +233,17 @@ install_or_restart_app() {
       SSH_PORT="${SSH_PORT}" \
       REMOTE_LOG_DIR="${REMOTE_LOG_DIR}" \
       scripts/vm/linux/install-managed-app.sh
-  )
+  ) || status=$?
+  if [[ "${status}" != "0" ]]; then
+    if [[ "${status}" == "124" ]]; then
+      log "managed Linux app install timed out after ${INSTALL_APP_TIMEOUT_SECONDS}s; restarting VM"
+      restart_vm
+      wait_for_guest_ssh || true
+    else
+      log "managed Linux app install failed with status ${status}"
+    fi
+    return "${status}"
+  fi
 }
 
 now_epoch() {

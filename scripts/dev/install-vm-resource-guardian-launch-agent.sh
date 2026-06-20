@@ -5,21 +5,23 @@ project_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 label="ai.aglit.vm-resource-guardian"
 plist_dir="$HOME/Library/LaunchAgents"
 plist_path="$plist_dir/$label.plist"
-node_bin="$(command -v node)"
+node_bin="$(command -v node || true)"
+if [ -z "$node_bin" ] && [ -x /opt/homebrew/bin/node ]; then
+  node_bin=/opt/homebrew/bin/node
+fi
+if [ -z "$node_bin" ]; then
+  echo "Could not find node. Install Node.js or add it to PATH." >&2
+  exit 1
+fi
 uid="$(id -u)"
-
-stop_existing_guardians() {
-  pkill -f "$project_root/scripts/dev/vm-resource-guardian.js" 2>/dev/null || true
-  pkill -f "node scripts/dev/vm-resource-guardian.js" 2>/dev/null || true
-}
 
 usage() {
   cat <<'EOF'
 Usage: scripts/dev/install-vm-resource-guardian-launch-agent.sh [--uninstall]
 
 Installs a per-user launchd agent that keeps Aglit app, desktop stream, and
-desktop-control processes responsive while lowering and time-slicing heavy repo
-work inside the VM.
+desktop-control processes responsive by lowering heavy repo work priority
+inside the VM.
 EOF
 }
 
@@ -45,7 +47,6 @@ done
 if [ "$uninstall" -eq 1 ]; then
   launchctl bootout "gui/$uid/$label" 2>/dev/null || true
   rm -f "$plist_path"
-  stop_existing_guardians
   echo "Uninstalled $label"
   exit 0
 fi
@@ -93,7 +94,6 @@ cat > "$plist_path" <<EOF
 EOF
 
 launchctl bootout "gui/$uid/$label" 2>/dev/null || true
-stop_existing_guardians
 launchctl bootstrap "gui/$uid" "$plist_path"
 launchctl kickstart -k "gui/$uid/$label"
 echo "Installed and started $label"

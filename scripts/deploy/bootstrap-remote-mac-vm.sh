@@ -18,7 +18,7 @@ Options:
   --ssh-host <user@host>          Direct pre-registry host target for VM-only bootstrap
   --vm-name <name>                Direct pre-registry Tart VM name
   --display <size>                Tart display setting
-                                  Default: 2560x1600px
+                                  Default: 1920x1200px
   --cpu <count|auto>              Tart guest CPU count
                                   Default: auto (host logical cores minus 1)
   --disk-size-gb <gb>             Tart guest disk size in GiB
@@ -36,7 +36,7 @@ HOST_ID=""
 TARGET_DEVICE_ID=""
 DIRECT_SSH_HOST=""
 DIRECT_VM_NAME=""
-VM_DISPLAY="${AGLIT_MANAGED_MAC_VM_DISPLAY:-2560x1600px}"
+VM_DISPLAY="${AGLIT_MANAGED_MAC_VM_DISPLAY:-1920x1200px}"
 VM_CPU_COUNT="${AGLIT_MANAGED_MAC_VM_CPU_COUNT:-auto}"
 VM_DISK_SIZE_GB="${AGLIT_MANAGED_MAC_VM_DISK_SIZE_GB:-200}"
 SOURCE_APP="${AGLIT_MANAGED_MAC_SOURCE_APP:-$ROOT_DIR/release/mac-arm64/Aglit AI.app}"

@@ -29,21 +29,18 @@ const extremePauseMs = Math.max(
   Number.parseInt(process.env.AGLIT_VM_GUARDIAN_EXTREME_PAUSE_MS || '2200', 10)
 );
 const heavyNice = Number.parseInt(process.env.AGLIT_VM_GUARDIAN_HEAVY_NICE || '20', 10);
+const streamNice = Number.parseInt(process.env.AGLIT_VM_GUARDIAN_STREAM_NICE || '-5', 10);
+const appControlNice = Number.parseInt(process.env.AGLIT_VM_GUARDIAN_APP_CONTROL_NICE || '-2', 10);
+const appWorkerNice = Number.parseInt(process.env.AGLIT_VM_GUARDIAN_APP_WORKER_NICE || '0', 10);
 const chromeHelperNice =
   process.env.AGLIT_VM_GUARDIAN_CHROME_HELPER_NICE === undefined
     ? 20
     : Number.parseInt(process.env.AGLIT_VM_GUARDIAN_CHROME_HELPER_NICE, 10);
 const dryRun = process.env.AGLIT_VM_GUARDIAN_DRY_RUN === '1';
 const once = process.env.AGLIT_VM_GUARDIAN_ONCE === '1' || process.argv.includes('--once');
-// Prefer priority shaping over SIGSTOP time-slicing by default. Pausing a dev
-// server that owns a listening socket makes health checks and browser loads
-// look hung even though the process still exists.
+// This guardian is intentionally priority-only. It must never terminate,
+// suspend, resume, or shut down user/dev processes; it only adjusts niceness.
 const throttle = false;
-const shutdownSimulators = process.env.AGLIT_VM_GUARDIAN_SHUTDOWN_SIMULATORS === '1';
-const simulatorShutdownIntervalMs = Math.max(
-  30_000,
-  Number.parseInt(process.env.AGLIT_VM_GUARDIAN_SIMULATOR_SHUTDOWN_INTERVAL_MS || '120000', 10)
-);
 const myPid = process.pid;
 const myPgid = getOwnPgid();
 
@@ -66,6 +63,16 @@ function run(command, args) {
 
 function runSudo(command, args) {
   return run('sudo', ['-n', command, ...args]);
+}
+
+function reniceAbsolute(niceValue, pids) {
+  if (pids.length === 0) return false;
+  const pidArgs = pids.map(String);
+  const args =
+    process.platform === 'darwin'
+      ? [String(niceValue), '-p', ...pidArgs]
+      : ['-n', String(niceValue), '-p', ...pidArgs];
+  return runSudo('renice', args) || run('renice', args);
 }
 
 function getOwnPgid() {
@@ -100,27 +107,36 @@ function listProcesses() {
     .filter(Boolean);
 }
 
-function stopSiblingGuardians() {
-  const siblingPids = listProcesses()
-    .filter(
-      proc => proc.pid !== myPid && proc.command.includes('scripts/dev/vm-resource-guardian.js')
-    )
-    .map(proc => proc.pid);
-  for (const pid of siblingPids) run('kill', ['-TERM', String(pid)]);
-  if (siblingPids.length > 0)
+function reportSiblingGuardians() {
+  const siblingCount = listProcesses().filter(
+    proc => proc.pid !== myPid && proc.command.includes('scripts/dev/vm-resource-guardian.js')
+  ).length;
+  if (siblingCount > 0) {
     log(
-      'stopped ' +
-        siblingPids.length +
+      'noticed ' +
+        siblingCount +
         ' sibling guardian process' +
-        (siblingPids.length === 1 ? '' : 'es')
+        (siblingCount === 1 ? '' : 'es') +
+        '; leaving them untouched'
     );
+  }
 }
 
-function isProtected(proc) {
+function isDeployTransport(proc) {
   const command = proc.command;
-  return (
-    command.includes('/Applications/.aglit-deploys/') ||
-    command.includes('/Applications/Aglit AI.app/') ||
+  return command.includes('/Applications/.aglit-deploys/');
+}
+
+function protectedTier(proc) {
+  const command = proc.command;
+  // Deploy transport is allowed to keep running, but it must not compete with
+  // the desktop/stream runtime at protected priority just because its command
+  // line mentions an Aglit app destination path.
+  if (isDeployTransport(proc)) {
+    return null;
+  }
+
+  if (
     command.includes('screen-capture-helper') ||
     command.includes('tart-guest-agent') ||
     command.includes('ChromeRemoteDesktopHost') ||
@@ -129,7 +145,26 @@ function isProtected(proc) {
       command
     ) ||
     /\/usr\/libexec\/replayd/.test(command)
-  );
+  ) {
+    return 'stream';
+  }
+
+  if (!command.includes('/Applications/Aglit AI.app/')) {
+    return null;
+  }
+
+  // Electron renderer/GPU helpers can legitimately spike during app startup or
+  // workspace hydration. Keep them normal priority so a hot renderer cannot
+  // starve WindowServer, Chrome Remote Desktop, or the capture/control path.
+  if (/Aglit AI Helper \(Renderer\)|Aglit AI Helper \(GPU\)/.test(command)) {
+    return 'app-worker';
+  }
+
+  return 'app-control';
+}
+
+function isProtected(proc) {
+  return protectedTier(proc) !== null;
 }
 
 function isChromeHelper(proc) {
@@ -140,24 +175,10 @@ function isBackgroundTooling(proc) {
   const command = proc.command;
   if (proc.pid === myPid || proc.pgid === myPgid) return false;
   if (isProtected(proc)) return false;
+  if (isDeployTransport(proc)) return true;
   return /chrome-headless-shell|ms-playwright|\/Simulator\.app|CoreSimulator|simctl|xcodebuild|XCBBuildService|SWBBuildService|ibtool|ibtoold|AssetCatalogSimulatorAgent|actool|swift-frontend|\bclang(?:\+\+)?\b|\bld\b|codesign|\bjest\b/.test(
     command
   );
-}
-
-let lastSimulatorShutdownAt = 0;
-function shutdownBootedSimulatorsIfNeeded(processes) {
-  if (!shutdownSimulators) return;
-  const hasSimulator = processes.some(proc =>
-    /CoreSimulator|\/Simulator\.app|simctl/.test(proc.command)
-  );
-  if (!hasSimulator) return;
-  const now = Date.now();
-  if (now - lastSimulatorShutdownAt < simulatorShutdownIntervalMs) return;
-  lastSimulatorShutdownAt = now;
-  run('xcrun', ['simctl', 'shutdown', 'all']);
-  run('osascript', ['-e', 'tell application "Simulator" to quit']);
-  log('requested simulator shutdown');
 }
 
 function isHeavyRepoWork(proc) {
@@ -188,44 +209,45 @@ function reniceProcesses(processes, niceValue, label) {
     ),
   ];
   if (pids.length === 0) return;
-  run('renice', ['-n', String(niceValue), '-p', ...pids.map(String)]);
+  reniceAbsolute(niceValue, pids);
   logCount(label + ':' + niceValue, 'set nice ' + niceValue + ' for ' + pids.length + ' ' + label);
 }
 
-const protectedTaskPolicyPids = new Set();
-const stoppedPgids = new Set();
-function protectProcesses(processes) {
-  const pids = [...new Set(processes.map(proc => proc.pid).filter(Boolean))];
-  if (pids.length === 0) return;
-  const renicePids = [
+function setNiceForProcesses(processes, niceValue, label) {
+  if (!Number.isFinite(niceValue)) return;
+  const pids = [
     ...new Set(
       processes
-        .filter(proc => proc.nice > -10)
+        .filter(proc => proc.nice !== niceValue)
         .map(proc => proc.pid)
         .filter(Boolean)
     ),
   ];
-  if (renicePids.length > 0) {
-    const pidArgs = renicePids.map(String);
-    if (!runSudo('renice', ['-n', '-10', '-p', ...pidArgs])) {
-      if (!run('renice', ['-n', '-10', '-p', ...pidArgs])) {
-        runSudo('renice', ['-n', '0', '-p', ...pidArgs]) ||
-          run('renice', ['-n', '0', '-p', ...pidArgs]);
-      }
-    }
+  if (pids.length === 0) return;
+  reniceAbsolute(niceValue, pids);
+  logCount(label + ':' + niceValue, 'set nice ' + niceValue + ' for ' + pids.length + ' ' + label);
+}
+
+function protectProcesses(processes) {
+  const byTier = new Map();
+  for (const proc of processes) {
+    const tier = protectedTier(proc);
+    if (!tier) continue;
+    const tierProcesses = byTier.get(tier) || [];
+    tierProcesses.push(proc);
+    byTier.set(tier, tierProcesses);
   }
-  for (const pid of pids) {
-    if (!protectedTaskPolicyPids.has(pid)) {
-      runSudo('taskpolicy', ['-B', '-p', String(pid)]) ||
-        run('taskpolicy', ['-B', '-p', String(pid)]);
-      protectedTaskPolicyPids.add(pid);
-    }
-    const processGroup = processes.find(proc => proc.pid === pid)?.pgid;
-    if (processGroup && stoppedPgids.has(processGroup)) {
-      run('kill', ['-CONT', String(pid)]);
-    }
+
+  setNiceForProcesses(byTier.get('stream') || [], streamNice, 'stream/control processes');
+  setNiceForProcesses(byTier.get('app-control') || [], appControlNice, 'app control processes');
+  setNiceForProcesses(byTier.get('app-worker') || [], appWorkerNice, 'app renderer/GPU processes');
+
+  const protectedCount = [...byTier.values()].reduce((count, tierProcesses) => {
+    return count + tierProcesses.length;
+  }, 0);
+  if (protectedCount > 0) {
+    logCount('protected', 'protected ' + protectedCount + ' desktop/app/stream processes');
   }
-  logCount('protected', 'protected ' + pids.length + ' desktop/app/stream processes');
 }
 
 const lastCountLogs = new Map();
@@ -242,74 +264,29 @@ function pressureSnapshot() {
   return { loadRatio: os.loadavg()[0] / cpuCount, freeMemMb: os.freemem() / 1024 / 1024 };
 }
 
-function throttleProcessGroups(processes, pauseMs) {
-  const pgids = [
-    ...new Set(processes.map(proc => proc.pgid).filter(pgid => pgid && pgid !== myPgid)),
-  ];
-  if (pgids.length === 0) return;
-  for (const pgid of pgids) {
-    run('kill', ['-STOP', '-' + pgid]);
-    stoppedPgids.add(pgid);
-  }
-  log('paused ' + pgids.length + ' heavy process groups for ' + pauseMs + 'ms');
-  setTimeout(() => {
-    for (const pgid of pgids) {
-      if (stoppedPgids.has(pgid)) {
-        run('kill', ['-CONT', '-' + pgid]);
-        stoppedPgids.delete(pgid);
-      }
-    }
-  }, pauseMs).unref?.();
-}
-
-function resumeProcessGroups(processes) {
-  const pgids = [
-    ...new Set(
-      processes
-        .map(proc => proc.pgid)
-        .filter(pgid => pgid && pgid !== myPgid && stoppedPgids.has(pgid))
-    ),
-  ];
-  for (const pgid of pgids) {
-    run('kill', ['-CONT', '-' + pgid]);
-    stoppedPgids.delete(pgid);
-  }
-}
-
-let lastThrottleAt = 0;
 function tick() {
   const processes = listProcesses();
   const protectedProcesses = processes.filter(isProtected);
   const heavyProcesses = processes.filter(isHeavyRepoWork);
   const chromeHelpers = Number.isFinite(chromeHelperNice) ? processes.filter(isChromeHelper) : [];
   const backgroundTooling = processes.filter(isBackgroundTooling);
-  shutdownBootedSimulatorsIfNeeded(processes);
   protectProcesses(protectedProcesses);
   reniceProcesses(heavyProcesses, heavyNice, 'heavy repo processes');
   reniceProcesses(backgroundTooling, heavyNice, 'background tooling processes');
   reniceProcesses(chromeHelpers, chromeHelperNice, 'Chrome helper processes');
-  resumeProcessGroups([...heavyProcesses, ...backgroundTooling]);
 
   const pressure = pressureSnapshot();
-  const isExtreme =
-    pressure.loadRatio >= extremeLoadRatioThreshold || pressure.freeMemMb < minFreeMemMb / 2;
   const isHigh = pressure.loadRatio >= loadRatioThreshold || pressure.freeMemMb < minFreeMemMb;
-  const throttleCandidates = [...heavyProcesses, ...backgroundTooling];
-  if (!throttle || !isHigh || throttleCandidates.length === 0) return;
-
-  const runMs = isExtreme ? extremeRunMs : highRunMs;
-  const pauseMs = isExtreme ? extremePauseMs : highPauseMs;
-  const now = Date.now();
-  if (now - lastThrottleAt < runMs + pauseMs) return;
-  lastThrottleAt = now;
-  log(
-    'pressure load=' +
-      pressure.loadRatio.toFixed(2) +
-      'x freeMem=' +
-      Math.round(pressure.freeMemMb) +
-      'MB; yielding heavy work'
-  );
-  setTimeout(() => throttleProcessGroups(throttleCandidates, pauseMs), runMs).unref?.();
+  if (isHigh) {
+    logCount(
+      'pressure',
+      'pressure load=' +
+        pressure.loadRatio.toFixed(2) +
+        'x freeMem=' +
+        Math.round(pressure.freeMemMb) +
+        'MB; priority shaping only'
+    );
+  }
 }
 
 log(
@@ -320,6 +297,6 @@ log(
     'ms throttle=' +
     (throttle ? 'on' : 'off')
 );
-stopSiblingGuardians();
+reportSiblingGuardians();
 tick();
 if (!once) setInterval(tick, intervalMs);

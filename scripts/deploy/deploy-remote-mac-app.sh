@@ -68,10 +68,11 @@ GUEST_SIGN_TIMEOUT_SECONDS=900
 REMOTE_LOCK_TTL_SECONDS="${AGLIT_MANAGED_MAC_DEPLOY_LOCK_TTL_SECONDS:-1200}"
 GUEST_LOCK_TTL_SECONDS="${AGLIT_MANAGED_MAC_GUEST_DEPLOY_LOCK_TTL_SECONDS:-1800}"
 PROMOTE_TIMEOUT_SECONDS="${AGLIT_MANAGED_MAC_PROMOTE_TIMEOUT_SECONDS:-150}"
+GUEST_METADATA_TIMEOUT_SECONDS="${AGLIT_MANAGED_MAC_GUEST_METADATA_TIMEOUT_SECONDS:-60}"
 DELTA_JS_ONLY=0
 DELTA_UNPACKED_RUNTIME_ONLY=0
 ALLOW_UNSUPERVISED_CUTOVER=0
-CAPTURE_DISPLAY="${AGLIT_MANAGED_MAC_VM_DISPLAY:-2560x1600px}"
+CAPTURE_DISPLAY="${AGLIT_MANAGED_MAC_VM_DISPLAY:-1920x1200px}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -718,7 +719,7 @@ fi
 echo "Deploying from host into managed guest VMs..."
 host_fanout_python="$host_payload_app/Contents/Resources/python-standalone/python/bin/python3.11"
 remote_env_cmd="$(
-  printf 'env PATH=%q PYTHONDONTWRITEBYTECODE=%q HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_HOST_IDENTIFIER=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_GUEST_TARGETS_B64=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_ALLOW_UNSUPERVISED_CUTOVER=%q HOST_FANOUT_FORCE_LEGACY_CUTOVER=%q HOST_FANOUT_CAPTURE_DISPLAY=%q HOST_FANOUT_GUEST_LOCK_TTL_SECONDS=%q HOST_FANOUT_PROMOTE_TIMEOUT_SECONDS=%q AGLIT_CLOUDFLARE_TURN_KEY_ID=%q AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q AGLIT_MANAGED_GENERATION_NICE=%q AGLIT_MANAGED_GENERATIONS_KEEP=%q %q -' \
+  printf 'env PATH=%q PYTHONDONTWRITEBYTECODE=%q HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_HOST_IDENTIFIER=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_GUEST_TARGETS_B64=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_ALLOW_UNSUPERVISED_CUTOVER=%q HOST_FANOUT_FORCE_LEGACY_CUTOVER=%q HOST_FANOUT_CAPTURE_DISPLAY=%q HOST_FANOUT_GUEST_LOCK_TTL_SECONDS=%q HOST_FANOUT_PROMOTE_TIMEOUT_SECONDS=%q HOST_FANOUT_GUEST_METADATA_TIMEOUT_SECONDS=%q AGLIT_CLOUDFLARE_TURN_KEY_ID=%q AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q AGLIT_MANAGED_GENERATION_NICE=%q AGLIT_MANAGED_GENERATIONS_KEEP=%q %q -' \
     '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin' \
     '1' \
     "$DEPLOY_ROOT" \
@@ -738,6 +739,7 @@ remote_env_cmd="$(
     "$CAPTURE_DISPLAY" \
     "$GUEST_LOCK_TTL_SECONDS" \
     "$PROMOTE_TIMEOUT_SECONDS" \
+    "$GUEST_METADATA_TIMEOUT_SECONDS" \
     "${AGLIT_CLOUDFLARE_TURN_KEY_ID:-}" \
     "${AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN:-}" \
     "${AGLIT_CLOUDFLARE_TURN_TTL_SECONDS:-}" \
@@ -820,6 +822,7 @@ http_gateway_candidates = ['192.168.64.1', '192.168.64.2']
 GUEST_SIGN_TIMEOUT_SECONDS = 900
 GUEST_DEPLOY_LOCK_TTL_SECONDS = int(os.environ.get('HOST_FANOUT_GUEST_LOCK_TTL_SECONDS', '1800') or '1800')
 PROMOTE_TIMEOUT_SECONDS = int(os.environ.get('HOST_FANOUT_PROMOTE_TIMEOUT_SECONDS', '150') or '150')
+GUEST_METADATA_TIMEOUT_SECONDS = int(os.environ.get('HOST_FANOUT_GUEST_METADATA_TIMEOUT_SECONDS', '60') or '60')
 
 smoke_script = r'''
 import json
@@ -1438,7 +1441,7 @@ def ensure_vm_running(vm_name):
     info = tart_get(vm_name)
     if info.get('Running') is True:
         try:
-            tart_shell(vm_name, 'true', timeout=5)
+            tart_shell(vm_name, 'true', timeout=GUEST_METADATA_TIMEOUT_SECONDS)
             return
         except Exception as exc:
             raise RuntimeError(
@@ -2086,6 +2089,15 @@ def ensure_guest_managed_supervisor_preflight(vm_name, app_path, remote_port, de
     assert_no_aglit_tcc_policy_rows(vm_name)
     cleanup_unmanaged_aglit_stable_port(vm_name, app_path, remote_port)
     if supervisor_available(vm_name, remote_port, wait_seconds=8):
+        repair_guest_managed_launch_agent_plist_if_needed(
+            vm_name,
+            app_path,
+            device_id,
+            device_name,
+            require_two_factor,
+            email_task_triggers_enabled,
+            managed_workspace_ids,
+        )
         return
     if not allow_unsupervised_cutover:
         raise RuntimeError(
@@ -2108,6 +2120,114 @@ def ensure_guest_managed_supervisor_preflight(vm_name, app_path, remote_port, de
             f'managed supervisor did not become available on {vm_name} after LaunchAgent repair; '
             'refusing deploy before any app cutover'
         )
+
+def repair_guest_managed_launch_agent_plist_if_needed(vm_name, app_path, device_id, device_name, require_two_factor, email_task_triggers_enabled, managed_workspace_ids):
+    managed_workspace_ids_csv = ','.join(
+        str(workspace_id).strip()
+        for workspace_id in (managed_workspace_ids or [])
+        if str(workspace_id).strip()
+    )
+    script = r'''
+import os
+import plistlib
+import sys
+from datetime import datetime, timezone
+
+app_path, device_id, device_name, require_two_factor, email_task_triggers_enabled, managed_workspace_ids = sys.argv[1:7]
+label = 'ai.aglit.desktop.managed'
+home = os.path.expanduser('~')
+plist_path = os.path.join(home, 'Library', 'LaunchAgents', f'{label}.plist')
+log_dir = os.path.join(home, 'Library', 'Logs', 'Aglit AI')
+log_path = os.path.join(log_dir, 'managed-supervisor-watchdog.log')
+os.makedirs(os.path.dirname(plist_path), exist_ok=True)
+os.makedirs(log_dir, exist_ok=True)
+
+canonical_app = os.path.join(os.sep, 'Applications', 'Aglit AI.app')
+expected_app_path = canonical_app if os.path.normpath(app_path).endswith('Aglit AI.app') else app_path
+expected_executable = os.path.join(expected_app_path, 'Contents', 'MacOS', 'Aglit AI')
+expected_workdir = os.path.dirname(expected_executable)
+expected_resources = os.path.join(expected_app_path, 'Contents', 'Resources', 'workspaces')
+
+payload = {}
+if os.path.exists(plist_path):
+    try:
+        with open(plist_path, 'rb') as handle:
+            payload = plistlib.load(handle)
+    except Exception:
+        payload = {}
+env = dict(payload.get('EnvironmentVariables') or {})
+program_args = payload.get('ProgramArguments') or []
+current_executable = str(program_args[0]) if program_args else ''
+current_workdir = str(payload.get('WorkingDirectory') or '')
+current_resources = str(env.get('AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT') or '')
+needs_rewrite = (
+    current_executable != expected_executable
+    or current_workdir != expected_workdir
+    or current_resources != expected_resources
+)
+if not needs_rewrite:
+    print('managed LaunchAgent plist already points at canonical app path')
+    raise SystemExit(0)
+
+env.update({
+    'NODE_ENV': 'production',
+    'AGLIT_RUNTIME_MODE': 'production',
+    'AGLIT_IS_PACKAGED': '1',
+    'AGLIT_MANAGED_DEVICE': '1',
+    'AGLIT_MANAGED_REQUIRE_TWO_FACTOR': require_two_factor,
+    'AGLIT_MANAGED_START_HIDDEN': '1',
+    'AGLIT_DISABLE_BACKGROUND_THROTTLING': '0',
+    'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
+    'AGLIT_ENABLE_WORKSPACE_START_STREAM_HEARTBEAT': '0',
+    'AGLIT_MANAGED_APP_RENICE': env.get('AGLIT_MANAGED_APP_RENICE', '1'),
+    'AGLIT_MANAGED_APP_NICE': env.get('AGLIT_MANAGED_APP_NICE', '-20'),
+    'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
+    'AGLIT_SDK_XPC_ONLY': '0',
+    'PYTHONDONTWRITEBYTECODE': '1',
+    'AGLIT_REMOTE_ACCESS_DEVICE_ID': device_id,
+    'AGLIT_MANAGED_DEVICE_ID': device_id,
+    'AGLIT_REMOTE_ACCESS_DEVICE_NAME': device_name,
+    'AGLIT_EMAIL_TASK_TRIGGERS_ENABLED': email_task_triggers_enabled,
+    'AGLIT_MANAGED_WORKSPACE_IDS': managed_workspace_ids,
+    'AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT': expected_resources,
+    'AGLIT_USER_DATA_PATH': os.path.expanduser('~/Library/Application Support/Aglit AI'),
+})
+payload.update({
+    'Label': label,
+    'ProgramArguments': [
+        expected_executable,
+        '--aglit-runtime-supervisor',
+        '--aglit-managed-start-hidden',
+    ],
+    'WorkingDirectory': expected_workdir,
+    'RunAtLoad': True,
+    'KeepAlive': True,
+    'Nice': int(env.get('AGLIT_MANAGED_APP_NICE', '-20') or '-20'),
+    'EnvironmentVariables': env,
+    'StandardOutPath': os.path.join(log_dir, 'managed-startup.out.log'),
+    'StandardErrorPath': os.path.join(log_dir, 'managed-startup.err.log'),
+})
+with open(plist_path, 'wb') as handle:
+    plistlib.dump(payload, handle)
+stamp = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+message = f'{stamp} repaired managed LaunchAgent plist executable from {current_executable or "<missing>"} to {expected_executable}'
+with open(log_path, 'a', encoding='utf-8') as handle:
+    handle.write(message + '\n')
+print(message)
+'''.encode('utf-8')
+    tart_python(
+        vm_name,
+        [
+            app_path,
+            device_id,
+            device_name,
+            '1' if require_two_factor else '0',
+            '1' if email_task_triggers_enabled else '0',
+            managed_workspace_ids_csv,
+        ],
+        script,
+        timeout=10,
+    )
 
 def promote_supervised_generation(vm_name, app_path, remote_port, generation_id):
     script = r'''
@@ -2379,12 +2499,52 @@ def finalize_supervised_canonical_app(vm_name, stage_dir, backup_app):
         vm_name,
         f'''
 set -e
-rm -rf {q(stage_dir)}
+echo "Preserving supervised deploy stage until a later cache prune: {q(stage_dir)}"
 if [ -d {q(backup_app)} ]; then
   echo "Preserving previous managed app backup during supervisor drain: {q(backup_app)}"
 fi
 ''',
         timeout=30,
+    )
+
+def refresh_guest_canonical_app_from_generation_if_supervisor_not_canonical(vm_name, generation_app_path, target_app, backup_app):
+    if not generation_app_path or os.path.normpath(generation_app_path) == os.path.normpath(target_app):
+        return
+    print('Deferring canonical app refresh after supervised promotion; active generation is serving from immutable deploy root')
+    return
+    tart_shell(
+        vm_name,
+        f'''
+set -e
+uid="$(id -u)"
+label="ai.aglit.desktop.managed"
+target_app={q(target_app)}
+generation_app_path={q(generation_app_path)}
+backup_app={q(backup_app)}
+expected_program="$target_app/Contents/MacOS/Aglit AI"
+current_program="$(launchctl print "gui/$uid/$label" 2>/dev/null | /usr/bin/sed -n 's/^\\s*program = //p' | /usr/bin/head -1 || true)"
+target_build_info="$target_app/Contents/Resources/app/dist-electron/desktop-app/build-info.json"
+generation_build_info="$generation_app_path/Contents/Resources/app/dist-electron/desktop-app/build-info.json"
+case "$current_program" in
+  "$expected_program")
+    echo "Deferring canonical app refresh because the managed LaunchAgent is currently running from the canonical app path."
+    exit 0
+    ;;
+esac
+if [ ! -d "$generation_app_path" ]; then
+  echo "Cannot refresh canonical app; promoted generation app is missing: $generation_app_path" >&2
+  exit 0
+fi
+tmp_app="$target_app.refreshing-$$"
+rm -rf "$tmp_app" "$backup_app"
+/usr/bin/ditto "$generation_app_path" "$tmp_app"
+if [ -d "$target_app" ]; then
+  mv "$target_app" "$backup_app"
+fi
+mv "$tmp_app" "$target_app"
+echo "Refreshed canonical managed app from promoted generation because supervisor program/build was stale: ${{current_program:-<unknown>}}"
+''',
+        timeout=120,
     )
 
 def seed_remote_access_device(vm_name, device_id, device_name, require_two_factor):
@@ -2393,7 +2553,7 @@ def seed_remote_access_device(vm_name, device_id, device_name, require_two_facto
         vm_name,
         [app_support_name, device_id, device_name, '1' if require_two_factor else '0'],
         system_settings_seed_script,
-        timeout=15,
+        timeout=GUEST_METADATA_TIMEOUT_SECONDS,
     )
 
 def seed_managed_trusted_apps(vm_name):
@@ -2402,7 +2562,7 @@ def seed_managed_trusted_apps(vm_name):
         vm_name,
         [app_support_name],
         trusted_apps_seed_script,
-        timeout=15,
+        timeout=GUEST_METADATA_TIMEOUT_SECONDS,
     )
 
 def install_chrome_file_url_policy(vm_name):
@@ -2496,20 +2656,7 @@ def seed_guest_device_identity(vm_name, guest):
         vm_name,
         [app_support_name, private_key_b64],
         device_identity_seed_script,
-        timeout=15,
-    )
-
-def seed_guest_device_identity(vm_name, guest):
-    identity = guest.get('deviceIdentity') or {}
-    private_key_b64 = identity.get('privateKeyBase64') or ''
-    if not private_key_b64:
-        return
-    app_support_name = os.path.splitext(os.path.basename(target_app.rstrip('/')))[0]
-    tart_python(
-        vm_name,
-        [app_support_name, private_key_b64],
-        device_identity_seed_script,
-        timeout=15,
+        timeout=GUEST_METADATA_TIMEOUT_SECONDS,
     )
 
 def seed_guest_managed_accounts(vm_name, guest):
@@ -2522,7 +2669,7 @@ def seed_guest_managed_accounts(vm_name, guest):
         vm_name,
         [app_support_name, device_id, accounts_b64],
         managed_account_seed_script,
-        timeout=15,
+        timeout=GUEST_METADATA_TIMEOUT_SECONDS,
     )
 
 def remove_guest_duplicate_apps(vm_name, target_app):
@@ -3104,6 +3251,12 @@ try:
                     print(f'warning: guest deploy cache prune failed; continuing rollout: {exc}')
                 free_kib = guest_free_kib(vm_name)
                 use_asar_patch = delta_js_only or free_kib < guest_full_bundle_min_free_kib
+                if delta_unpacked_runtime_only:
+                    print(
+                        'managed unpacked-runtime delta flag is set, but this rollout staged a full app bundle; '
+                        'using supervised full-bundle promotion'
+                    )
+                    use_asar_patch = False
             if use_asar_patch:
                 if not allow_unsupervised_cutover:
                     raise RuntimeError(
@@ -3165,6 +3318,12 @@ mkdir -p {q(stage_dir)}
                     finalize_supervised_canonical_app(vm_name, stage_dir, backup_app)
                     supervised_promote_attempted = False
                     generation_app_path = ((result or {}).get('generation') or {}).get('appPath') or target_app
+                    refresh_guest_canonical_app_from_generation_if_supervisor_not_canonical(
+                        vm_name,
+                        generation_app_path,
+                        target_app,
+                        backup_app,
+                    )
                     tart_shell(
                         vm_name,
                         f'''
@@ -3455,6 +3614,7 @@ http_gateway_candidates = ['192.168.64.1', '192.168.64.2']
 GUEST_SIGN_TIMEOUT_SECONDS = 900
 GUEST_DEPLOY_LOCK_TTL_SECONDS = int(os.environ.get('HOST_FANOUT_GUEST_LOCK_TTL_SECONDS', '1800') or '1800')
 PROMOTE_TIMEOUT_SECONDS = int(os.environ.get('HOST_FANOUT_PROMOTE_TIMEOUT_SECONDS', '150') or '150')
+GUEST_METADATA_TIMEOUT_SECONDS = int(os.environ.get('HOST_FANOUT_GUEST_METADATA_TIMEOUT_SECONDS', '60') or '60')
 
 def sync_vm_guest_time(vm_name):
     host_epoch = int(time.time())
@@ -4070,7 +4230,7 @@ def ensure_vm_running(vm_name):
     info = tart_get(vm_name)
     if info.get('Running') is True:
         try:
-            tart_shell(vm_name, 'true', timeout=5)
+            tart_shell(vm_name, 'true', timeout=GUEST_METADATA_TIMEOUT_SECONDS)
             return
         except Exception as exc:
             raise RuntimeError(
@@ -4718,6 +4878,15 @@ def ensure_guest_managed_supervisor_preflight(vm_name, app_path, remote_port, de
     assert_no_aglit_tcc_policy_rows(vm_name)
     cleanup_unmanaged_aglit_stable_port(vm_name, app_path, remote_port)
     if supervisor_available(vm_name, remote_port, wait_seconds=8):
+        repair_guest_managed_launch_agent_plist_if_needed(
+            vm_name,
+            app_path,
+            device_id,
+            device_name,
+            require_two_factor,
+            email_task_triggers_enabled,
+            managed_workspace_ids,
+        )
         return
     if not allow_unsupervised_cutover:
         raise RuntimeError(
@@ -4740,6 +4909,114 @@ def ensure_guest_managed_supervisor_preflight(vm_name, app_path, remote_port, de
             f'managed supervisor did not become available on {vm_name} after LaunchAgent repair; '
             'refusing deploy before any app cutover'
         )
+
+def repair_guest_managed_launch_agent_plist_if_needed(vm_name, app_path, device_id, device_name, require_two_factor, email_task_triggers_enabled, managed_workspace_ids):
+    managed_workspace_ids_csv = ','.join(
+        str(workspace_id).strip()
+        for workspace_id in (managed_workspace_ids or [])
+        if str(workspace_id).strip()
+    )
+    script = r'''
+import os
+import plistlib
+import sys
+from datetime import datetime, timezone
+
+app_path, device_id, device_name, require_two_factor, email_task_triggers_enabled, managed_workspace_ids = sys.argv[1:7]
+label = 'ai.aglit.desktop.managed'
+home = os.path.expanduser('~')
+plist_path = os.path.join(home, 'Library', 'LaunchAgents', f'{label}.plist')
+log_dir = os.path.join(home, 'Library', 'Logs', 'Aglit AI')
+log_path = os.path.join(log_dir, 'managed-supervisor-watchdog.log')
+os.makedirs(os.path.dirname(plist_path), exist_ok=True)
+os.makedirs(log_dir, exist_ok=True)
+
+canonical_app = os.path.join(os.sep, 'Applications', 'Aglit AI.app')
+expected_app_path = canonical_app if os.path.normpath(app_path).endswith('Aglit AI.app') else app_path
+expected_executable = os.path.join(expected_app_path, 'Contents', 'MacOS', 'Aglit AI')
+expected_workdir = os.path.dirname(expected_executable)
+expected_resources = os.path.join(expected_app_path, 'Contents', 'Resources', 'workspaces')
+
+payload = {}
+if os.path.exists(plist_path):
+    try:
+        with open(plist_path, 'rb') as handle:
+            payload = plistlib.load(handle)
+    except Exception:
+        payload = {}
+env = dict(payload.get('EnvironmentVariables') or {})
+program_args = payload.get('ProgramArguments') or []
+current_executable = str(program_args[0]) if program_args else ''
+current_workdir = str(payload.get('WorkingDirectory') or '')
+current_resources = str(env.get('AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT') or '')
+needs_rewrite = (
+    current_executable != expected_executable
+    or current_workdir != expected_workdir
+    or current_resources != expected_resources
+)
+if not needs_rewrite:
+    print('managed LaunchAgent plist already points at canonical app path')
+    raise SystemExit(0)
+
+env.update({
+    'NODE_ENV': 'production',
+    'AGLIT_RUNTIME_MODE': 'production',
+    'AGLIT_IS_PACKAGED': '1',
+    'AGLIT_MANAGED_DEVICE': '1',
+    'AGLIT_MANAGED_REQUIRE_TWO_FACTOR': require_two_factor,
+    'AGLIT_MANAGED_START_HIDDEN': '1',
+    'AGLIT_DISABLE_BACKGROUND_THROTTLING': '0',
+    'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
+    'AGLIT_ENABLE_WORKSPACE_START_STREAM_HEARTBEAT': '0',
+    'AGLIT_MANAGED_APP_RENICE': env.get('AGLIT_MANAGED_APP_RENICE', '1'),
+    'AGLIT_MANAGED_APP_NICE': env.get('AGLIT_MANAGED_APP_NICE', '-20'),
+    'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
+    'AGLIT_SDK_XPC_ONLY': '0',
+    'PYTHONDONTWRITEBYTECODE': '1',
+    'AGLIT_REMOTE_ACCESS_DEVICE_ID': device_id,
+    'AGLIT_MANAGED_DEVICE_ID': device_id,
+    'AGLIT_REMOTE_ACCESS_DEVICE_NAME': device_name,
+    'AGLIT_EMAIL_TASK_TRIGGERS_ENABLED': email_task_triggers_enabled,
+    'AGLIT_MANAGED_WORKSPACE_IDS': managed_workspace_ids,
+    'AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT': expected_resources,
+    'AGLIT_USER_DATA_PATH': os.path.expanduser('~/Library/Application Support/Aglit AI'),
+})
+payload.update({
+    'Label': label,
+    'ProgramArguments': [
+        expected_executable,
+        '--aglit-runtime-supervisor',
+        '--aglit-managed-start-hidden',
+    ],
+    'WorkingDirectory': expected_workdir,
+    'RunAtLoad': True,
+    'KeepAlive': True,
+    'Nice': int(env.get('AGLIT_MANAGED_APP_NICE', '-20') or '-20'),
+    'EnvironmentVariables': env,
+    'StandardOutPath': os.path.join(log_dir, 'managed-startup.out.log'),
+    'StandardErrorPath': os.path.join(log_dir, 'managed-startup.err.log'),
+})
+with open(plist_path, 'wb') as handle:
+    plistlib.dump(payload, handle)
+stamp = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+message = f'{stamp} repaired managed LaunchAgent plist executable from {current_executable or "<missing>"} to {expected_executable}'
+with open(log_path, 'a', encoding='utf-8') as handle:
+    handle.write(message + '\n')
+print(message)
+'''.encode('utf-8')
+    tart_python(
+        vm_name,
+        [
+            app_path,
+            device_id,
+            device_name,
+            '1' if require_two_factor else '0',
+            '1' if email_task_triggers_enabled else '0',
+            managed_workspace_ids_csv,
+        ],
+        script,
+        timeout=10,
+    )
 
 def promote_supervised_generation(vm_name, app_path, remote_port, generation_id):
     script = r'''
@@ -5010,12 +5287,52 @@ def finalize_supervised_canonical_app(vm_name, stage_dir, backup_app):
         vm_name,
         f'''
 set -e
-rm -rf {q(stage_dir)}
+echo "Preserving supervised deploy stage until a later cache prune: {q(stage_dir)}"
 if [ -d {q(backup_app)} ]; then
   echo "Preserving previous managed app backup during supervisor drain: {q(backup_app)}"
 fi
 ''',
         timeout=30,
+    )
+
+def refresh_guest_canonical_app_from_generation_if_supervisor_not_canonical(vm_name, generation_app_path, target_app, backup_app):
+    if not generation_app_path or os.path.normpath(generation_app_path) == os.path.normpath(target_app):
+        return
+    print('Deferring canonical app refresh after supervised promotion; active generation is serving from immutable deploy root')
+    return
+    tart_shell(
+        vm_name,
+        f'''
+set -e
+uid="$(id -u)"
+label="ai.aglit.desktop.managed"
+target_app={q(target_app)}
+generation_app_path={q(generation_app_path)}
+backup_app={q(backup_app)}
+expected_program="$target_app/Contents/MacOS/Aglit AI"
+current_program="$(launchctl print "gui/$uid/$label" 2>/dev/null | /usr/bin/sed -n 's/^\\s*program = //p' | /usr/bin/head -1 || true)"
+target_build_info="$target_app/Contents/Resources/app/dist-electron/desktop-app/build-info.json"
+generation_build_info="$generation_app_path/Contents/Resources/app/dist-electron/desktop-app/build-info.json"
+case "$current_program" in
+  "$expected_program")
+    echo "Deferring canonical app refresh because the managed LaunchAgent is currently running from the canonical app path."
+    exit 0
+    ;;
+esac
+if [ ! -d "$generation_app_path" ]; then
+  echo "Cannot refresh canonical app; promoted generation app is missing: $generation_app_path" >&2
+  exit 0
+fi
+tmp_app="$target_app.refreshing-$$"
+rm -rf "$tmp_app" "$backup_app"
+/usr/bin/ditto "$generation_app_path" "$tmp_app"
+if [ -d "$target_app" ]; then
+  mv "$target_app" "$backup_app"
+fi
+mv "$tmp_app" "$target_app"
+echo "Refreshed canonical managed app from promoted generation because supervisor program/build was stale: ${{current_program:-<unknown>}}"
+''',
+        timeout=120,
     )
 
 def seed_remote_access_device(vm_name, device_id, device_name, require_two_factor):
@@ -5024,7 +5341,7 @@ def seed_remote_access_device(vm_name, device_id, device_name, require_two_facto
         vm_name,
         [app_support_name, device_id, device_name, '1' if require_two_factor else '0'],
         system_settings_seed_script,
-        timeout=15,
+        timeout=GUEST_METADATA_TIMEOUT_SECONDS,
     )
 
 def seed_managed_trusted_apps(vm_name):
@@ -5033,7 +5350,7 @@ def seed_managed_trusted_apps(vm_name):
         vm_name,
         [app_support_name],
         trusted_apps_seed_script,
-        timeout=15,
+        timeout=GUEST_METADATA_TIMEOUT_SECONDS,
     )
 
 def install_chrome_file_url_policy(vm_name):
@@ -5127,7 +5444,7 @@ def seed_guest_device_identity(vm_name, guest):
         vm_name,
         [app_support_name, private_key_b64],
         device_identity_seed_script,
-        timeout=15,
+        timeout=GUEST_METADATA_TIMEOUT_SECONDS,
     )
 
 def seed_guest_managed_accounts(vm_name, guest):
@@ -5140,7 +5457,7 @@ def seed_guest_managed_accounts(vm_name, guest):
         vm_name,
         [app_support_name, device_id, accounts_b64],
         managed_account_seed_script,
-        timeout=15,
+        timeout=GUEST_METADATA_TIMEOUT_SECONDS,
     )
 
 def remove_guest_duplicate_apps(vm_name, target_app):
@@ -5722,6 +6039,12 @@ try:
                     print(f'warning: guest deploy cache prune failed; continuing rollout: {exc}')
                 free_kib = guest_free_kib(vm_name)
                 use_asar_patch = delta_js_only or free_kib < guest_full_bundle_min_free_kib
+                if delta_unpacked_runtime_only:
+                    print(
+                        'managed unpacked-runtime delta flag is set, but this rollout staged a full app bundle; '
+                        'using supervised full-bundle promotion'
+                    )
+                    use_asar_patch = False
             if use_asar_patch:
                 if not allow_unsupervised_cutover:
                     raise RuntimeError(
@@ -5783,6 +6106,12 @@ mkdir -p {q(stage_dir)}
                     finalize_supervised_canonical_app(vm_name, stage_dir, backup_app)
                     supervised_promote_attempted = False
                     generation_app_path = ((result or {}).get('generation') or {}).get('appPath') or target_app
+                    refresh_guest_canonical_app_from_generation_if_supervisor_not_canonical(
+                        vm_name,
+                        generation_app_path,
+                        target_app,
+                        backup_app,
+                    )
                     tart_shell(
                         vm_name,
                         f'''

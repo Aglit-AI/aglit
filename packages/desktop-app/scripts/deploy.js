@@ -467,7 +467,12 @@ const MANAGED_EMAIL_GROUP_CHECK_SCRIPT_PATH = path.join(
 const GITHUB_RELEASE_ASSET_MAX_BYTES = 2 * 1024 * 1024 * 1024;
 const DEFAULT_DEPLOY_LOCK_STALE_MS = 6 * 60 * 60 * 1000;
 const DEFAULT_ASYNC_COMMAND_TIMEOUT_MS = 0;
-const DEFAULT_MANAGED_UI_BUILD_TIMEOUT_MS = 8 * 60 * 1000;
+const DEFAULT_MANAGED_UI_BUILD_TIMEOUT_MS = Math.max(
+  1,
+  Math.floor(
+    parseDeployNumber(process.env.AGLIT_DEPLOY_MANAGED_UI_BUILD_TIMEOUT_MS, 8 * 60 * 1000)
+  )
+);
 const DEFAULT_DEPLOY_PREFLIGHT_TIMEOUT_MS = 60 * 1000;
 const DEFAULT_RELEASE_UPLOAD_TIMEOUT_MS = 60 * 60 * 1000;
 const DEFAULT_DEPLOY_WORKSPACE_DIR = path.join(os.homedir(), '.aglit-ai', 'deploy', 'aglit-ai');
@@ -2467,7 +2472,43 @@ function getGitDiffFiles(baseRef, headRef = 'HEAD') {
   }
 }
 
+function getManagedRolloutChangedFilesOverride() {
+  const rawOverride = normalizeOptionalString(process.env.AGLIT_MANAGED_ROLLOUT_CHANGED_FILES);
+  if (!rawOverride) {
+    return null;
+  }
+
+  let parsedFiles = null;
+  if (rawOverride.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(rawOverride);
+      if (Array.isArray(parsed)) {
+        parsedFiles = parsed;
+      }
+    } catch {
+      parsedFiles = null;
+    }
+  }
+
+  const files = (parsedFiles || rawOverride.split(/[\n,]/))
+    .map(filePath => normalizeOptionalString(filePath))
+    .filter(Boolean);
+
+  const uniqueFiles = [...new Set(files)];
+  log(
+    `Using managed rollout changed-file override (${uniqueFiles.length} file${
+      uniqueFiles.length === 1 ? '' : 's'
+    }).`
+  );
+  return uniqueFiles;
+}
+
 function getManagedRolloutChangedFiles({ previousCommitSha = null } = {}) {
+  const overrideFiles = getManagedRolloutChangedFilesOverride();
+  if (overrideFiles) {
+    return overrideFiles;
+  }
+
   const trackedChanges = getTrackedWorkingTreeChanges();
   if (trackedChanges && trackedChanges.length > 0) {
     return trackedChanges;
@@ -5267,7 +5308,7 @@ async function prepareManagedMacFastPayload({
   const managedBundle = await packageManagedMacBundle({
     changedFiles,
     managedPlainFiles: true,
-    reuseManagedFastPathArtifacts: true,
+    reuseManagedFastPathArtifacts: !forceRebuild,
   });
   success(
     `Prepared managed macOS staged full-bundle payload in ${((Date.now() - startedAt) / 1000).toFixed(1)}s`

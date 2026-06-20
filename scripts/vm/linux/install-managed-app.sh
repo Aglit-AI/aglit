@@ -28,6 +28,8 @@ WAIT_FOR_HEALTH="${AGLIT_LINUX_WAIT_FOR_HEALTH:-1}"
 ENSURE_CHROMIUM_EXTENSION="${AGLIT_LINUX_ENSURE_CHROMIUM_EXTENSION:-1}"
 REQUIRE_CHROMIUM_EXTENSION="${AGLIT_LINUX_REQUIRE_CHROMIUM_EXTENSION:-0}"
 AGLIT_CHROME_EXTENSION_IDS="${AGLIT_CHROME_EXTENSION_IDS:-bbobmchijgohbkajmidhccpdgmdfinno,eachkimkigjndnpfnaonddkfhpmahpkf}"
+SSH_COMMAND_TIMEOUT_SECONDS="${AGLIT_LINUX_SSH_COMMAND_TIMEOUT_SECONDS:-60}"
+SCP_COMMAND_TIMEOUT_SECONDS="${AGLIT_LINUX_SCP_COMMAND_TIMEOUT_SECONDS:-300}"
 SSH_OPTS=(
   -o StrictHostKeyChecking=no
   -o UserKnownHostsFile=/dev/null
@@ -43,6 +45,40 @@ remote_assign() {
   local key="$1"
   local value="$2"
   printf '%s=%q' "${key}" "${value}"
+}
+
+run_with_timeout() {
+  local seconds="$1"
+  shift
+  perl -e '
+    my $timeout = shift @ARGV;
+    my $pid = fork();
+    if (!defined $pid) { exit 125; }
+    if ($pid == 0) {
+      setpgrp(0, 0);
+      exec @ARGV;
+      exit 127;
+    }
+    local $SIG{ALRM} = sub {
+      kill "TERM", -$pid;
+      select undef, undef, undef, 1;
+      kill "KILL", -$pid;
+      exit 124;
+    };
+    alarm $timeout;
+    waitpid($pid, 0);
+    my $status = $?;
+    alarm 0;
+    exit($status >> 8);
+  ' "${seconds}" "$@"
+}
+
+remote_ssh() {
+  run_with_timeout "${SSH_COMMAND_TIMEOUT_SECONDS}" ssh "${SSH_OPTS[@]}" -p "${SSH_PORT}" "${SSH_TARGET}" "$@"
+}
+
+remote_scp() {
+  run_with_timeout "${SCP_COMMAND_TIMEOUT_SECONDS}" scp -P "${SSH_PORT}" "${SSH_OPTS[@]}" "$@"
 }
 
 if [[ -z "${SSH_PORT}" && -f "${INFO_FILE}" ]]; then
@@ -73,7 +109,7 @@ wait_for_ssh() {
   echo "Waiting for SSH on ${SSH_HOST}:${SSH_PORT}..."
   local attempt=0
   local max_attempts=120
-  until ssh "${SSH_OPTS[@]}" -p "${SSH_PORT}" "${SSH_TARGET}" "echo vm-ready" >/dev/null 2>&1; do
+  until remote_ssh "echo vm-ready" >/dev/null 2>&1; do
     attempt=$((attempt + 1))
     if [[ "${attempt}" -ge "${max_attempts}" ]]; then
       echo "SSH port ${SSH_PORT} did not become available after $((max_attempts * 2)) seconds." >&2
@@ -88,7 +124,7 @@ wait_for_ssh
 REMOTE_APPIMAGE_PATH="${REMOTE_APP_PATH}"
 
 host_epoch="$(date -u '+%s')"
-ssh "${SSH_OPTS[@]}" -p "${SSH_PORT}" "${SSH_TARGET}" \
+remote_ssh \
   "$(remote_assign HOST_EPOCH "${host_epoch}")" \
   bash <<'EOF'
 set -euo pipefail
@@ -100,7 +136,7 @@ EOF
 
 if [[ -n "${APP_PATH}" ]]; then
   echo "Copying Linux AppImage to ${SSH_TARGET}:${REMOTE_APP_PATH}..."
-  ssh "${SSH_OPTS[@]}" -p "${SSH_PORT}" "${SSH_TARGET}" \
+  remote_ssh \
     "$(remote_assign REMOTE_APP_PATH "${REMOTE_APP_PATH}")" \
     "$(remote_assign REMOTE_LOG_DIR "${REMOTE_LOG_DIR}")" \
     bash <<'EOF'
@@ -158,11 +194,11 @@ PY
 
 rm -f "${REMOTE_APP_PATH}.incoming"
 EOF
-  scp -P "${SSH_PORT}" "${SSH_OPTS[@]}" "${APP_PATH}" "${SSH_TARGET}:${REMOTE_APP_PATH}.incoming"
-  ssh "${SSH_OPTS[@]}" -p "${SSH_PORT}" "${SSH_TARGET}" \
+  remote_scp "${APP_PATH}" "${SSH_TARGET}:${REMOTE_APP_PATH}.incoming"
+  remote_ssh \
     "$(remote_assign REMOTE_APP_PATH "${REMOTE_APP_PATH}")" \
     bash -c "'mv \"\${REMOTE_APP_PATH}.incoming\" \"\${REMOTE_APP_PATH}\" && chmod +x \"\${REMOTE_APP_PATH}\"'"
-  ssh "${SSH_OPTS[@]}" -p "${SSH_PORT}" "${SSH_TARGET}" \
+  remote_ssh \
     "$(remote_assign REMOTE_APP_PATH "${REMOTE_APP_PATH}")" \
     bash <<'EOF'
 set -euo pipefail
@@ -196,9 +232,9 @@ fi
 if [[ -n "${DELTA_ARCHIVE}" ]]; then
   echo "Applying Linux fast delta to existing guest AppDir..."
   remote_delta_path="/home/${SSH_USER}/artifacts/managed-linux-delta.tar"
-  ssh "${SSH_OPTS[@]}" -p "${SSH_PORT}" "${SSH_TARGET}" "mkdir -p \"/home/${SSH_USER}/artifacts\""
-  scp -P "${SSH_PORT}" "${SSH_OPTS[@]}" "${DELTA_ARCHIVE}" "${SSH_TARGET}:${remote_delta_path}.incoming"
-  ssh "${SSH_OPTS[@]}" -p "${SSH_PORT}" "${SSH_TARGET}" \
+  remote_ssh "mkdir -p \"/home/${SSH_USER}/artifacts\""
+  remote_scp "${DELTA_ARCHIVE}" "${SSH_TARGET}:${remote_delta_path}.incoming"
+  remote_ssh \
     "$(remote_assign REMOTE_APP_PATH "${REMOTE_APP_PATH}")" \
     "$(remote_assign REMOTE_DELTA_PATH "${remote_delta_path}")" \
     bash <<'EOF'
@@ -290,15 +326,15 @@ fi
 
 if [[ -z "${REMOTE_APPDIR}" ]]; then
   remote_appdir_candidate="${REMOTE_APP_PATH%/*}/squashfs-root"
-  if ssh "${SSH_OPTS[@]}" -p "${SSH_PORT}" "${SSH_TARGET}" \
+  if remote_ssh \
     "$(remote_assign REMOTE_APPDIR_CANDIDATE "${remote_appdir_candidate}")" \
     bash -c "'test -d \"\${REMOTE_APPDIR_CANDIDATE}/resources\"'"; then
     REMOTE_APPDIR="${remote_appdir_candidate}"
-    if ssh "${SSH_OPTS[@]}" -p "${SSH_PORT}" "${SSH_TARGET}" \
+    if remote_ssh \
       "$(remote_assign REMOTE_APPDIR "${REMOTE_APPDIR}")" \
       bash -c "'test -x \"\${REMOTE_APPDIR}/@aglit-aidesktop-app\"'"; then
       REMOTE_APP_PATH="${REMOTE_APPDIR}/@aglit-aidesktop-app"
-    elif ssh "${SSH_OPTS[@]}" -p "${SSH_PORT}" "${SSH_TARGET}" \
+    elif remote_ssh \
       "$(remote_assign REMOTE_APPDIR "${REMOTE_APPDIR}")" \
       bash -c "'test -x \"\${REMOTE_APPDIR}/AppRun\"'"; then
       REMOTE_APP_PATH="${REMOTE_APPDIR}/AppRun"
@@ -307,7 +343,7 @@ if [[ -z "${REMOTE_APPDIR}" ]]; then
 fi
 
 if [[ -n "${REMOTE_APPDIR}" ]]; then
-  ssh "${SSH_OPTS[@]}" -p "${SSH_PORT}" "${SSH_TARGET}" \
+  remote_ssh \
     "$(remote_assign REMOTE_APPDIR "${REMOTE_APPDIR}")" \
     "$(remote_assign REMOTE_APPIMAGE_PATH "${REMOTE_APPIMAGE_PATH}")" \
     bash <<'EOF'
@@ -378,9 +414,9 @@ if [[ -n "${MANAGED_PRIVATE_KEY_PATH}" ]]; then
     exit 1
   fi
   echo "Copying managed private key into the guest runtime profile..."
-  ssh "${SSH_OPTS[@]}" -p "${SSH_PORT}" "${SSH_TARGET}" "mkdir -p \"/home/${SSH_USER}/.config/Aglit AI\""
-  scp -P "${SSH_PORT}" "${SSH_OPTS[@]}" "${MANAGED_PRIVATE_KEY_PATH}" "${SSH_TARGET}:/home/${SSH_USER}/.config/Aglit AI/app-rsa-key.pem"
-  ssh "${SSH_OPTS[@]}" -p "${SSH_PORT}" "${SSH_TARGET}" "chmod 600 \"/home/${SSH_USER}/.config/Aglit AI/app-rsa-key.pem\""
+  remote_ssh "mkdir -p \"/home/${SSH_USER}/.config/Aglit AI\""
+  remote_scp "${MANAGED_PRIVATE_KEY_PATH}" "${SSH_TARGET}:/home/${SSH_USER}/.config/Aglit AI/app-rsa-key.pem"
+  remote_ssh "chmod 600 \"/home/${SSH_USER}/.config/Aglit AI/app-rsa-key.pem\""
 fi
 
 if [[ -n "${APP_ENV_FILE}" ]]; then
@@ -389,13 +425,13 @@ if [[ -n "${APP_ENV_FILE}" ]]; then
     exit 1
   fi
   echo "Copying managed runtime env file into the guest profile..."
-  ssh "${SSH_OPTS[@]}" -p "${SSH_PORT}" "${SSH_TARGET}" "mkdir -p \"$(dirname "${REMOTE_APP_ENV_FILE}")\""
-  scp -P "${SSH_PORT}" "${SSH_OPTS[@]}" "${APP_ENV_FILE}" "${SSH_TARGET}:${REMOTE_APP_ENV_FILE}"
-  ssh "${SSH_OPTS[@]}" -p "${SSH_PORT}" "${SSH_TARGET}" "chmod 600 \"${REMOTE_APP_ENV_FILE}\""
+  remote_ssh "mkdir -p \"$(dirname "${REMOTE_APP_ENV_FILE}")\""
+  remote_scp "${APP_ENV_FILE}" "${SSH_TARGET}:${REMOTE_APP_ENV_FILE}"
+  remote_ssh "chmod 600 \"${REMOTE_APP_ENV_FILE}\""
 fi
 
 echo "Configuring and launching managed Linux app..."
-ssh "${SSH_OPTS[@]}" -p "${SSH_PORT}" "${SSH_TARGET}" \
+remote_ssh \
   "$(remote_assign REMOTE_APP_PATH "${REMOTE_APP_PATH}")" \
   "$(remote_assign REMOTE_APPDIR "${REMOTE_APPDIR}")" \
   "$(remote_assign REMOTE_LOG_DIR "${REMOTE_LOG_DIR}")" \

@@ -60,6 +60,15 @@ const isRemoteAccessHealthAvailable = (
 const isMainOnlyHealthFailure = (health: RuntimeHealth): boolean =>
   health.remoteOk === true && health.mainOk === false && health.publicAliasOk !== false;
 
+const isDesktopCaptureRequest = (req: http.IncomingMessage): boolean => {
+  const requestUrl = req.url || '';
+  return (
+    requestUrl.includes('/remote-desktop/webrtc') ||
+    requestUrl.includes('/live-streams/desktop/start') ||
+    requestUrl.includes('/live-streams/desktop/state')
+  );
+};
+
 type RuntimeDrainStatus = {
   activeProviderInvocations: number;
   activeTerminalSessions: number;
@@ -112,6 +121,7 @@ const ROUTED_VERIFY_TIMEOUT_MS = 120_000;
 const PUBLIC_CANARY_VERIFY_TIMEOUT_MS = 120_000;
 const DRAIN_IDLE_TTL_MS = 30_000;
 const DRAIN_MAX_TTL_MS = 30 * 60_000;
+const RECENTLY_DEMOTED_GENERATION_MIN_OVERLAP_MS = 15 * 60_000;
 const ACTIVE_GENERATION_RESTART_LIMIT = 3;
 const ACTIVE_GENERATION_RESTART_WINDOW_MS = 5 * 60_000;
 const MISSING_ACTIVE_RECOVERY_RETRY_MS = 15_000;
@@ -766,14 +776,52 @@ const runProcess = async (
     });
   });
 
-const copyPathRecursive = async (sourcePath: string, destinationPath: string): Promise<void> => {
-  await fs.promises.rm(destinationPath, { recursive: true, force: true });
-  const cpPath = fs.existsSync('/bin/cp') ? '/bin/cp' : 'cp';
-  if (process.platform === 'darwin') {
-    await runProcess(cpPath, ['-cR', sourcePath, destinationPath], { timeoutMs: 180_000 });
-    return;
+const removePathRecursive = async (targetPath: string): Promise<void> => {
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      await fs.promises.rm(targetPath, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      lastError = error;
+      await sleep(250 * (attempt + 1));
+    }
   }
-  await runProcess(cpPath, ['-R', sourcePath, destinationPath], { timeoutMs: 180_000 });
+
+  if (process.platform !== 'win32') {
+    try {
+      await runProcess('/bin/rm', ['-rf', targetPath], { timeoutMs: 60_000 });
+      return;
+    } catch (error) {
+      lastError = error;
+    }
+  }
+
+  throw lastError instanceof Error ? lastError : new Error(String(lastError));
+};
+
+const copyPathRecursive = async (sourcePath: string, destinationPath: string): Promise<void> => {
+  const destinationParent = path.dirname(destinationPath);
+  const tempPath = path.join(
+    destinationParent,
+    `.${path.basename(destinationPath)}.${process.pid}.${Date.now()}.tmp`
+  );
+  await fs.promises.mkdir(destinationParent, { recursive: true });
+  await removePathRecursive(destinationPath);
+  await removePathRecursive(tempPath);
+  const cpPath = fs.existsSync('/bin/cp') ? '/bin/cp' : 'cp';
+  try {
+    if (process.platform === 'darwin') {
+      await runProcess(cpPath, ['-cR', sourcePath, tempPath], { timeoutMs: 300_000 });
+    } else {
+      await runProcess(cpPath, ['-R', sourcePath, tempPath], { timeoutMs: 300_000 });
+    }
+    await fs.promises.rename(tempPath, destinationPath);
+  } catch (error) {
+    await removePathRecursive(tempPath).catch(() => undefined);
+    await removePathRecursive(destinationPath).catch(() => undefined);
+    throw error;
+  }
 };
 
 const extractRuntimeRouteIds = (req: http.IncomingMessage): string[] => {
@@ -2000,7 +2048,7 @@ export class RuntimeGenerationSupervisor {
   }
 
   private async movePathReplacing(sourcePath: string, destinationPath: string): Promise<void> {
-    await fs.promises.rm(destinationPath, { recursive: true, force: true });
+    await removePathRecursive(destinationPath);
     try {
       await fs.promises.rename(sourcePath, destinationPath);
     } catch (error) {
@@ -2009,7 +2057,7 @@ export class RuntimeGenerationSupervisor {
         throw error;
       }
       await copyPathRecursive(sourcePath, destinationPath);
-      await fs.promises.rm(sourcePath, { recursive: true, force: true });
+      await removePathRecursive(sourcePath);
     }
   }
 
@@ -2031,9 +2079,9 @@ export class RuntimeGenerationSupervisor {
     );
     await fs.promises.mkdir(backupRoot, { recursive: true });
     await fs.promises.mkdir(path.dirname(immutableGenerationPath), { recursive: true });
-    await fs.promises.rm(incomingPath, { recursive: true, force: true });
-    await fs.promises.rm(backupPath, { recursive: true, force: true });
-    await fs.promises.rm(immutableGenerationPath, { recursive: true, force: true });
+    await removePathRecursive(incomingPath);
+    await removePathRecursive(backupPath);
+    await removePathRecursive(immutableGenerationPath);
 
     const isCanonicalManagedApp = shouldInstallManagedAppViaCanonicalPath(
       requestedAppPath,
@@ -2054,7 +2102,7 @@ export class RuntimeGenerationSupervisor {
         if (!isCanonicalManagedApp || options.preserveCanonicalApp) {
           return;
         }
-        await fs.promises.rm(backupPath, { recursive: true, force: true });
+        await removePathRecursive(backupPath);
         try {
           await fs.promises.access(this.appPath);
           await this.movePathReplacing(this.appPath, backupPath);
@@ -2066,9 +2114,9 @@ export class RuntimeGenerationSupervisor {
         }
         try {
           await copyPathRecursive(immutableGenerationPath, this.appPath);
-          await fs.promises.rm(backupPath, { recursive: true, force: true });
+          await removePathRecursive(backupPath);
         } catch (error) {
-          await fs.promises.rm(this.appPath, { recursive: true, force: true });
+          await removePathRecursive(this.appPath);
           try {
             await fs.promises.access(backupPath);
             await this.movePathReplacing(backupPath, this.appPath);
@@ -2085,12 +2133,9 @@ export class RuntimeGenerationSupervisor {
         if (committed) {
           return;
         }
-        await fs.promises.rm(immutableGenerationPath, { recursive: true, force: true });
-        await fs.promises.rm(path.dirname(immutableGenerationPath), {
-          recursive: true,
-          force: true,
-        });
-        await fs.promises.rm(incomingPath, { recursive: true, force: true });
+        await removePathRecursive(immutableGenerationPath);
+        await removePathRecursive(path.dirname(immutableGenerationPath));
+        await removePathRecursive(incomingPath);
       },
     };
   }
@@ -2860,6 +2905,39 @@ export class RuntimeGenerationSupervisor {
     }
   }
 
+  private async isCaptureReadyGenerationHealthyForRouting(
+    generation: RuntimeGeneration
+  ): Promise<boolean> {
+    const lastHealth = generation.lastHealth;
+    const healthAgeMs = lastHealth ? now() - lastHealth.checkedAt : Number.POSITIVE_INFINITY;
+    if (
+      lastHealth &&
+      isRemoteAccessHealthAvailable(lastHealth) &&
+      healthAgeMs <= RECENTLY_DEMOTED_GENERATION_MIN_OVERLAP_MS
+    ) {
+      this.refreshGenerationHealthInBackground(generation);
+      return true;
+    }
+    return this.isPinnedGenerationHealthy(generation);
+  }
+
+  private refreshGenerationHealthInBackground(generation: RuntimeGeneration): void {
+    void this.checkGenerationHealth(generation, {
+      includePublicAlias: false,
+      timeoutMs: ROUTING_HEALTH_TIMEOUT_MS,
+      recoveryMode: 'threshold',
+    }).catch(error => {
+      generation.lastHealth = {
+        ok: false,
+        mainOk: false,
+        remoteOk: false,
+        checkedAt: now(),
+        error: error instanceof Error ? error.message : String(error),
+      };
+      this.persistState();
+    });
+  }
+
   private refreshActiveGenerationHealthInBackground(generation: RuntimeGeneration): void {
     void this.checkGenerationHealth(generation, {
       includePublicAlias: false,
@@ -2951,6 +3029,35 @@ export class RuntimeGenerationSupervisor {
     }
   }
 
+  private async selectCaptureReadyGeneration(
+    excludeId?: string
+  ): Promise<RuntimeGeneration | null> {
+    const candidates = Object.values(this.state.generations)
+      .filter(
+        generation =>
+          generation.id !== excludeId &&
+          generation.desktopCaptureReady === true &&
+          generation.status !== 'failed' &&
+          generation.status !== 'stopped' &&
+          this.isGenerationRoutable(generation)
+      )
+      .sort((a, b) => {
+        const aReady = a.status === 'ready' ? 1 : 0;
+        const bReady = b.status === 'ready' ? 1 : 0;
+        if (aReady !== bReady) return bReady - aReady;
+        const aTime = a.promotedAt ?? a.startedAt ?? 0;
+        const bTime = b.promotedAt ?? b.startedAt ?? 0;
+        return bTime - aTime;
+      });
+
+    for (const generation of candidates) {
+      if (await this.isCaptureReadyGenerationHealthyForRouting(generation)) {
+        return generation;
+      }
+    }
+    return null;
+  }
+
   private async selectGeneration(req: http.IncomingMessage): Promise<RuntimeGeneration | null> {
     for (const key of resolveRoutingPinKeys(req)) {
       const pinnedGenerationId = this.state.sessionPins[key];
@@ -2969,6 +3076,15 @@ export class RuntimeGenerationSupervisor {
 
     const active = this.getActiveGeneration();
     if (active && this.isGenerationRoutable(active)) {
+      if (isDesktopCaptureRequest(req) && active.desktopCaptureReady !== true) {
+        const captureReadyGeneration = await this.selectCaptureReadyGeneration(active.id);
+        if (captureReadyGeneration) {
+          console.warn(
+            `[DeploySupervisor] Routing desktop capture request to capture-ready generation ${captureReadyGeneration.id}; active ${active.id} has not reported desktop capture ready.`
+          );
+          return captureReadyGeneration;
+        }
+      }
       if (!(await this.isActiveGenerationHealthyForRouting(active))) {
         console.warn(
           `[DeploySupervisor] Refusing to route request to unhealthy active generation ${active.id}`
@@ -3451,7 +3567,7 @@ export class RuntimeGenerationSupervisor {
   private isRecentlyDemotedGeneration(generationId: string): boolean {
     return (
       this.previousActiveGenerationId === generationId &&
-      now() - this.lastPromoteTimestamp < 180_000 // keep previous for at least 3min overlap on deploys
+      now() - this.lastPromoteTimestamp < RECENTLY_DEMOTED_GENERATION_MIN_OVERLAP_MS
     );
   }
 
@@ -3554,15 +3670,6 @@ export class RuntimeGenerationSupervisor {
       if (generation.status === 'stopped' || generation.status === 'failed') continue;
       if (!this.isReapEligibleGeneration(generation)) continue;
 
-      // Keep at least 2 processes (current active + previous) until the new active
-      // has proven stable remote health (remoteOk + mainOk recent). This prevents
-      // the brief outage observed on deploys when the old webrtc/remote-desktop
-      // handler process is killed too early (existing webrtc connections, signaling,
-      // and remote proxy would drop while the new gen ramps up).
-      if (this.isRecentlyDemotedGeneration(generation.id) && !this.isNewActiveStableForReap()) {
-        continue;
-      }
-
       try {
         const drainStatus = await this.getDrainStatus(generation).catch(() => null as any);
         const hasLiveWorkFromDrain =
@@ -3574,6 +3681,14 @@ export class RuntimeGenerationSupervisor {
         }
 
         if (!hasLiveWorkFromDrain) {
+          if (
+            !force &&
+            !drainStatus &&
+            this.isRecentlyDemotedGeneration(generation.id) &&
+            !this.isNewActiveStableForReap()
+          ) {
+            continue;
+          }
           // No unsafe provider/tool work remains in this old generation -> stop it now.
           const child = this.children.get(generation.id);
           await terminateCloudflaredDescendants(child?.pid || generation.pid);
@@ -3604,15 +3719,20 @@ export class RuntimeGenerationSupervisor {
       if (generation.id === activeId || generation.status !== 'draining') {
         continue;
       }
-      if (this.isRecentlyDemotedGeneration(generation.id) && !this.isNewActiveStableForReap()) {
-        continue;
-      }
       if (liveDrainWorkGenerationIds.has(generation.id)) {
         continue;
       }
       const drainStatus = await this.getDrainStatus(generation);
       const drainingFor =
         now() - (generation.drainingSince ?? generation.promotedAt ?? generation.startedAt);
+      if (
+        !force &&
+        !drainStatus &&
+        this.isRecentlyDemotedGeneration(generation.id) &&
+        !this.isNewActiveStableForReap()
+      ) {
+        continue;
+      }
       if (!force && !drainStatus && drainingFor < DRAIN_MAX_TTL_MS) {
         continue;
       }
