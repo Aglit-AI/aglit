@@ -161,11 +161,17 @@ const HOST_TYPE = process.env.EXPO_DEV_SERVER_HOST ?? 'tunnel';
 const EXPLICIT_DEVICE = process.env.EXPO_IOS_DEVICE ?? process.env.EXPO_DEVICE ?? null;
 const HOST_IOS_BRIDGE_URL = process.env.AGLIT_HOST_IOS_DEVICE_BRIDGE_URL;
 const IOS_BUILD_CONFIGURATION = process.env.AGLIT_IOS_BUILD_CONFIGURATION || 'Debug';
-const XCODEBUILD_JOBS = process.env.AGLIT_XCODEBUILD_JOBS || '2';
+const IOS_BUILD_RESOURCE_MODE = process.env.AGLIT_IOS_BUILD_RESOURCE_MODE || 'conservative';
+const SHOULD_CAP_IOS_BUILD_RESOURCES = IOS_BUILD_RESOURCE_MODE !== 'unrestricted';
+const DEFAULT_XCODEBUILD_JOBS = SHOULD_CAP_IOS_BUILD_RESOURCES ? '1' : '2';
+const DEFAULT_BUNDLER_WORKERS = SHOULD_CAP_IOS_BUILD_RESOURCES ? '1' : '';
+const XCODEBUILD_JOBS = process.env.AGLIT_XCODEBUILD_JOBS || DEFAULT_XCODEBUILD_JOBS;
+const RAW_IOS_BUILD_NICE =
+  process.env.AGLIT_IOS_BUILD_NICE || (SHOULD_CAP_IOS_BUILD_RESOURCES ? '18' : '');
+const IOS_BUILD_NICE = /^-?\d+$/.test(RAW_IOS_BUILD_NICE) ? RAW_IOS_BUILD_NICE : '';
 const XCODEBUILD_QUIET = process.env.AGLIT_XCODEBUILD_QUIET === '1';
 const IOS_APP_PATH = process.env.AGLIT_IOS_APP_PATH || '';
-const ALLOW_VM_XCODEBUILD_FOR_HOST_BRIDGE =
-  process.env.AGLIT_IOS_ALLOW_VM_XCODEBUILD === '1';
+const ALLOW_VM_XCODEBUILD_FOR_HOST_BRIDGE = process.env.AGLIT_IOS_ALLOW_VM_XCODEBUILD === '1';
 const DEFAULT_IOS_CODE_SIGN_KEYCHAIN = path.join(
   os.homedir(),
   'Library',
@@ -175,8 +181,7 @@ const DEFAULT_IOS_CODE_SIGN_KEYCHAIN = path.join(
 const IOS_CODE_SIGN_KEYCHAIN = resolveHomePath(
   process.env.AGLIT_IOS_CODE_SIGN_KEYCHAIN || DEFAULT_IOS_CODE_SIGN_KEYCHAIN
 );
-const IOS_RESTRICT_CODE_SIGN_KEYCHAIN =
-  process.env.AGLIT_IOS_RESTRICT_CODE_SIGN_KEYCHAIN !== '0';
+const IOS_RESTRICT_CODE_SIGN_KEYCHAIN = process.env.AGLIT_IOS_RESTRICT_CODE_SIGN_KEYCHAIN !== '0';
 const BUILD_LOG_DIR = path.join(ROOT_DIR, '.build-logs');
 
 function describeSpawnFailure(command, result) {
@@ -280,21 +285,55 @@ function unlockCodeSignKeychain(keychainPath) {
   }
 
   runSecurity(
-    ['set-key-partition-list', '-S', 'apple-tool:,apple:,codesign:', '-s', '-k', password, keychainPath],
+    [
+      'set-key-partition-list',
+      '-S',
+      'apple-tool:,apple:,codesign:',
+      '-s',
+      '-k',
+      password,
+      keychainPath,
+    ],
     { silent: true }
   );
   return true;
 }
 
 function createXcodeBuildEnv() {
+  const bundlerWorkers = process.env.AGLIT_METRO_MAX_WORKERS || DEFAULT_BUNDLER_WORKERS;
+  const workerEnv = bundlerWorkers
+    ? {
+        AGLIT_METRO_MAX_WORKERS: bundlerWorkers,
+        EXPO_MAX_WORKERS: process.env.EXPO_MAX_WORKERS || bundlerWorkers,
+        JEST_WORKER_MAX_WORKERS: process.env.JEST_WORKER_MAX_WORKERS || bundlerWorkers,
+        MAX_WORKERS: process.env.MAX_WORKERS || bundlerWorkers,
+      }
+    : {};
+
   return {
     ...process.env,
+    ...workerEnv,
     IDEBuildOperationMaxNumberOfConcurrentCompileTasks:
       process.env.IDEBuildOperationMaxNumberOfConcurrentCompileTasks || XCODEBUILD_JOBS,
     SWIFT_MAXIMUM_COMPILE_JOBS: process.env.SWIFT_MAXIMUM_COMPILE_JOBS || XCODEBUILD_JOBS,
     COMPILER_INDEX_STORE_ENABLE: process.env.COMPILER_INDEX_STORE_ENABLE || 'NO',
     CLANG_INDEX_STORE_ENABLE: process.env.CLANG_INDEX_STORE_ENABLE || 'NO',
   };
+}
+
+function createLowPrioritySpawn(command, args) {
+  if (process.platform !== 'darwin' || !IOS_BUILD_NICE) {
+    return { command, args };
+  }
+  return {
+    command: 'nice',
+    args: ['-n', IOS_BUILD_NICE, command, ...args],
+  };
+}
+
+function spawnSyncLowPriority(command, args, options) {
+  const spawnSpec = createLowPrioritySpawn(command, args);
+  return spawnSync(spawnSpec.command, spawnSpec.args, options);
 }
 
 function createTimestamp() {
@@ -337,18 +376,27 @@ function buildWithHostCodeSigning(buildArgs, options) {
       }
     }
 
-    const finalBuildArgs = [
-      ...buildArgs,
-      '-resultBundlePath',
-      artifacts.resultBundlePath,
-    ];
+    const finalBuildArgs = [...buildArgs, '-resultBundlePath', artifacts.resultBundlePath];
     console.log(`[mobile-app] xcodebuild log: ${artifacts.logPath}`);
     console.log(`[mobile-app] xcodebuild result bundle: ${artifacts.resultBundlePath}`);
-    const buildResult = spawnSync('bash', ['-lc', 'set -o pipefail; xcodebuild "$@" 2>&1 | tee "$0"', artifacts.logPath, ...finalBuildArgs], {
-      cwd: options.cwd,
-      stdio: 'inherit',
-      env: createXcodeBuildEnv(),
-    });
+    const xcodebuildCommand =
+      process.platform === 'darwin' && IOS_BUILD_NICE
+        ? `nice -n ${IOS_BUILD_NICE} xcodebuild`
+        : 'xcodebuild';
+    const buildResult = spawnSync(
+      'bash',
+      [
+        '-lc',
+        `set -o pipefail; ${xcodebuildCommand} "$@" 2>&1 | tee "$0"`,
+        artifacts.logPath,
+        ...finalBuildArgs,
+      ],
+      {
+        cwd: options.cwd,
+        stdio: 'inherit',
+        env: createXcodeBuildEnv(),
+      }
+    );
     buildResult.xcodeLogPath = artifacts.logPath;
     buildResult.xcodeResultBundlePath = artifacts.resultBundlePath;
     return buildResult;
@@ -418,12 +466,13 @@ async function ensureMetro() {
     `[mobile-app] Starting Expo dev server (Metro) for connected devices using host "${HOST_TYPE}"…`
   );
   const expoArgs = ['expo', 'start', '--dev-client', '--host', HOST_TYPE];
-  metroProcess = spawn('npx', expoArgs, {
+  const metroSpawnSpec = createLowPrioritySpawn('npx', expoArgs);
+  metroProcess = spawn(metroSpawnSpec.command, metroSpawnSpec.args, {
     cwd: WORKSPACE_ROOT,
     stdio: 'inherit',
-    shell: true,
     env: {
       ...process.env,
+      ...createXcodeBuildEnv(),
       EXPO_USE_DEV_CLIENT: '1',
       EXPO_NO_METRO_WORKSPACE_ROOT: '1',
     },
@@ -567,7 +616,9 @@ async function resolveHostBridgeDevice() {
   }
   if (devices.length > 1) {
     const names = devices.map(device => `${device.name || 'iPhone'} (${device.udid})`).join(', ');
-    throw new Error(`Multiple host bridge iPhones are connected; set EXPO_IOS_DEVICE. Found: ${names}`);
+    throw new Error(
+      `Multiple host bridge iPhones are connected; set EXPO_IOS_DEVICE. Found: ${names}`
+    );
   }
   return devices[0];
 }
@@ -623,22 +674,32 @@ function buildForHostBridge() {
 }
 
 function installAndLaunchViaHostBridge(device, appPath) {
-  console.log(`[mobile-app] Installing ${appPath} onto host-connected iPhone ${device.name || ''}...`);
-  const installResult = spawnSync(process.execPath, [HOST_IOS_DEVICE_CLIENT_PATH, 'install-local', device.udid, appPath], {
-    cwd: WORKSPACE_ROOT,
-    stdio: 'inherit',
-    env: process.env,
-  });
+  console.log(
+    `[mobile-app] Installing ${appPath} onto host-connected iPhone ${device.name || ''}...`
+  );
+  const installResult = spawnSyncLowPriority(
+    process.execPath,
+    [HOST_IOS_DEVICE_CLIENT_PATH, 'install-local', device.udid, appPath],
+    {
+      cwd: WORKSPACE_ROOT,
+      stdio: 'inherit',
+      env: createXcodeBuildEnv(),
+    }
+  );
   if (installResult.status !== 0) {
     throw new Error('Failed to install app through the host iOS bridge');
   }
 
   console.log('[mobile-app] Launching AglitAI on host-connected iPhone...');
-  const launchResult = spawnSync(process.execPath, [HOST_IOS_DEVICE_CLIENT_PATH, 'launch', device.udid, 'ai.aglit.mobile'], {
-    cwd: WORKSPACE_ROOT,
-    stdio: 'inherit',
-    env: process.env,
-  });
+  const launchResult = spawnSyncLowPriority(
+    process.execPath,
+    [HOST_IOS_DEVICE_CLIENT_PATH, 'launch', device.udid, 'ai.aglit.mobile'],
+    {
+      cwd: WORKSPACE_ROOT,
+      stdio: 'inherit',
+      env: createXcodeBuildEnv(),
+    }
+  );
   if (launchResult.status !== 0) {
     console.warn(
       '[mobile-app] Launch command did not complete successfully. You may need to open the app manually.'
@@ -728,7 +789,7 @@ process.on('unhandledRejection', reason => {
       buildArgs.unshift('-quiet');
     }
 
-    const buildResult = spawnSync('xcodebuild', buildArgs, {
+    const buildResult = spawnSyncLowPriority('xcodebuild', buildArgs, {
       cwd: WORKSPACE_ROOT,
       stdio: 'inherit',
       env: createXcodeBuildEnv(),
