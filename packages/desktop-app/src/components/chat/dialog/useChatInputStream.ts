@@ -390,7 +390,7 @@ export const useChatInputStream = (
             title: messageWithSystemPrompt || resolvedAgent?.name || agentId,
             provider: sessionProvider,
             lastActivity: Date.now(),
-            isStreaming: false,
+            isStreaming: true,
             prewarm: init?.prewarmed === true,
           });
 
