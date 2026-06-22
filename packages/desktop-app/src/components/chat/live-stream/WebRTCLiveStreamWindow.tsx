@@ -965,16 +965,12 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   const containerClasses = isPreview
     ? `stream-window-shell ${
         borderless
-          ? `stream-window-shell-borderless h-full rounded-none border-0 ${
-              streamType === 'desktop' ? 'bg-black' : 'bg-transparent'
-            } shadow-none`
+          ? 'stream-window-shell-borderless h-full rounded-none border-0 bg-black shadow-none'
           : 'stream-window-shell-preview rounded-xl'
       } relative overflow-hidden flex flex-col`
     : `stream-window-shell ${
         borderless
-          ? `stream-window-shell-borderless rounded-none border-0 ${
-              streamType === 'desktop' ? 'bg-black' : 'bg-transparent'
-            } shadow-none`
+          ? 'stream-window-shell-borderless rounded-none border-0 bg-black shadow-none'
           : 'rounded-xl'
       } flex h-full min-h-0 flex-col ${borderless ? 'overflow-hidden' : 'overflow-visible'}`;
 

@@ -272,7 +272,7 @@ describe('useLiveStreamUI helper logic', () => {
     ).toBe(false);
   });
 
-  it('briefly prefers a held public tool stream over desktop proof', () => {
+  it('keeps desktop proof preferred over held public tool streams', () => {
     const now = 10_000;
     const desktopStream = {
       streamId: 'desktop-1',
@@ -299,7 +299,7 @@ describe('useLiveStreamUI helper logic', () => {
       now,
     });
 
-    expect(result?.streamId).toBe('browser-1');
+    expect(result?.streamId).toBe('desktop-1');
   });
   it('returns to desktop proof after the public tool stream hold expires', () => {
     const now = 10_000;

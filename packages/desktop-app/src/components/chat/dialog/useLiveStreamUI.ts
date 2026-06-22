@@ -317,7 +317,6 @@ export function useLiveStreamUI({
   const publicDesktopAutostartSessionRef = useRef<string | null>(null);
   const publicDesktopStartedSessionRef = useRef<string | null>(null);
   const publicDesktopHydrationSessionRef = useRef<string | null>(null);
-  const publicDesktopStopKeyRef = useRef<string | null>(null);
   const publicDesktopAuthPrimedSessionRef = useRef<string | null>(null);
   const desktopStartInFlightRef = useRef<{
     key: string;
@@ -481,7 +480,6 @@ export function useLiveStreamUI({
     setDesktopStreamPinned(false);
     setActiveStreamId(initialActiveStreamId ?? null);
     setExpandedStreamStartFrame(null);
-    publicDesktopStopKeyRef.current = null;
     publicDesktopStartedSessionRef.current = null;
   }, [initialActiveStreamId, streamSelectionSessionId]);
 
@@ -884,20 +882,6 @@ export function useLiveStreamUI({
     sessionId,
   ]);
 
-  const latestPublicTerminalStream = useMemo(() => {
-    if (!isPublicLayout) {
-      return null;
-    }
-    return (
-      orderedStreams.find(
-        stream =>
-          isTerminalStream(stream) &&
-          streamMatchesSelectionSession(stream) &&
-          canRenderInLiveStreamSurface(stream)
-      ) ?? null
-    );
-  }, [isPublicLayout, orderedStreams, streamMatchesSelectionSession]);
-
   const publicPaneStream = useMemo(() => {
     const isEligiblePublicPaneStream = (stream: LiveStream | null): stream is LiveStream => {
       if (!streamMatchesSelectionSession(stream)) {
@@ -907,10 +891,6 @@ export function useLiveStreamUI({
     };
 
     if (isPublicLayout && desktopStreamPinned) {
-      if (isEligiblePublicPaneStream(activeStream) && !isDesktopStream(activeStream)) {
-        lastPublicPaneStreamRef.current = activeStream;
-        return activeStream;
-      }
       if (isEligiblePublicPaneStream(activeStream) && isDesktopStream(activeStream)) {
         lastPublicPaneStreamRef.current = activeStream;
         return activeStream;
@@ -933,18 +913,11 @@ export function useLiveStreamUI({
       }
     }
 
-    const terminalStreamCanTakeFocus = Boolean(
-      latestPublicTerminalStream &&
-      (!publicSelectedVisualStream ||
-        resolveStreamEntryRecency(latestPublicTerminalStream) >=
-          resolveStreamEntryRecency(publicSelectedVisualStream))
-    );
     const selectedStream =
       activeStream ??
       (pendingPublicPaneStream && pendingPublicPaneStream.streamId === activeStreamId
         ? pendingPublicPaneStream
         : null) ??
-      (terminalStreamCanTakeFocus ? latestPublicTerminalStream : null) ??
       publicSelectedVisualStream;
     if (isEligiblePublicPaneStream(selectedStream)) {
       lastPublicPaneStreamRef.current = selectedStream;
@@ -981,10 +954,8 @@ export function useLiveStreamUI({
     sessionId,
     isPublicLayout,
     isReadyDesktopStream,
-    latestPublicTerminalStream,
     pendingPublicPaneStream,
     publicSelectedVisualStream,
-    resolveStreamEntryRecency,
     selectPublicDesktopAutostart,
     sessionId,
     sessionId,
@@ -1309,25 +1280,6 @@ export function useLiveStreamUI({
     const candidate = resolveStreamSessionId();
     return isResolvedSessionId(candidate) ? candidate : null;
   }, [isResolvedSessionId, resolveStreamSessionId]);
-
-  const stopDesktopLiveStream = useCallback(
-    async (targetSessionId: string, streamId: string): Promise<void> => {
-      const normalizedAgentId =
-        desktopStream?.agentId?.trim() || (typeof agentId === 'string' ? agentId.trim() : '');
-      if (!normalizedAgentId || !targetSessionId || !streamId) {
-        return;
-      }
-      await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.STOP_DESKTOP_LIVE_STREAM, {
-        input: {
-          sessionId: targetSessionId,
-          streamId,
-          reason: 'ui_promoted_app_stream',
-          agentId: normalizedAgentId,
-        },
-      });
-    },
-    [agentId, desktopStream?.agentId]
-  );
 
   const startDesktopStream = useCallback(
     async ({
@@ -1668,34 +1620,6 @@ export function useLiveStreamUI({
     }
     const hasRunningDesktopStream = Boolean(desktopStream && isReadyDesktopStream(desktopStream));
     const hasReadyDesktopStream = hasRunningDesktopStream;
-    const hasPreferredNonDesktopStream = Boolean(
-      effectivePreferredPublicVisualStream && !isDesktopStream(effectivePreferredPublicVisualStream)
-    );
-    const publicPaneShowsDesktop = Boolean(
-      (activeStream && isDesktopStream(activeStream)) ||
-      (!activeStream && publicSelectedVisualStream && isDesktopStream(publicSelectedVisualStream))
-    );
-    if (
-      desktopStream?.streamId &&
-      hasPreferredNonDesktopStream &&
-      !desktopStreamPinned &&
-      hasRunningDesktopStream &&
-      !publicPaneShowsDesktop &&
-      !selectedStreamIdForSession
-    ) {
-      const stopKey = `${targetSessionId}:${desktopStream.streamId}`;
-      if (publicDesktopStopKeyRef.current !== stopKey) {
-        publicDesktopStopKeyRef.current = stopKey;
-        void stopDesktopLiveStream(targetSessionId, desktopStream.streamId).catch(error => {
-          console.warn(
-            '[useLiveStreamUI] Failed to stop desktop stream after app promotion:',
-            error
-          );
-          publicDesktopStopKeyRef.current = null;
-        });
-      }
-      return;
-    }
     if (
       hasRunningDesktopStream &&
       !hasReadyDesktopStream &&
@@ -1721,7 +1645,6 @@ export function useLiveStreamUI({
         setActiveStreamId(desktopStream.streamId);
       }
       publicDesktopHydrationSessionRef.current = targetSessionId;
-      publicDesktopStopKeyRef.current = null;
     }
   }, [
     activeStreamId,
@@ -1740,7 +1663,6 @@ export function useLiveStreamUI({
     selectPublicDesktopAutostart,
     selectedStreamIdForSession,
     setActiveStreamId,
-    stopDesktopLiveStream,
   ]);
 
   const handleOpenComputer = useCallback(

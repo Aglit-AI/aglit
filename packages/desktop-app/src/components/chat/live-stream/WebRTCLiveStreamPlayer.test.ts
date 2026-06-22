@@ -85,10 +85,21 @@ describe('getLatestVisualFramePath', () => {
 });
 
 describe('shouldShowWebRtcFallbackFrame', () => {
-  it('keeps the last frame visible while WebRTC has not decoded video', () => {
+  it('does not flash the last frame while a connected WebRTC track is waiting to decode', () => {
     expect(
       shouldShowWebRtcFallbackFrame({
         latestFramePath: 'frame-latest.webp',
+        hasConnectedRemoteVideoTrack: true,
+        hasRenderableVideo: false,
+      })
+    ).toBe(false);
+  });
+
+  it('keeps the last frame visible after WebRTC disconnects', () => {
+    expect(
+      shouldShowWebRtcFallbackFrame({
+        latestFramePath: 'frame-latest.webp',
+        hasConnectedRemoteVideoTrack: false,
         hasRenderableVideo: false,
       })
     ).toBe(true);
@@ -98,6 +109,7 @@ describe('shouldShowWebRtcFallbackFrame', () => {
     expect(
       shouldShowWebRtcFallbackFrame({
         latestFramePath: 'frame-latest.webp',
+        hasConnectedRemoteVideoTrack: true,
         hasRenderableVideo: true,
       })
     ).toBe(false);

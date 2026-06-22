@@ -889,6 +889,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   }, [fallbackFramePath, stream.agentId, stream.sessionId]);
   const showFallbackFrame = shouldShowWebRtcFallbackFrame({
     latestFramePath: fallbackFramePath,
+    hasConnectedRemoteVideoTrack,
     hasRenderableVideo,
   });
 
@@ -1394,7 +1395,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           </div>
         ) : null}
         <div
-          className={`relative flex h-full w-full items-center justify-center ${
+          className={`relative flex h-full w-full items-center justify-center bg-black ${
             useStableDesktopMediaSurface || (hideWindowChrome && !mobileClient)
               ? 'p-0'
               : hideWindowChrome
@@ -1404,7 +1405,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         >
           <div
             data-testid="webrtc-live-stream-surface"
-            className={`relative z-10 flex items-center justify-center overflow-hidden ${streamSurfaceRadiusClass} ${
+            className={`relative z-10 flex items-center justify-center overflow-hidden bg-black ${streamSurfaceRadiusClass} ${
               isInteractive ? 'cursor-none' : ''
             }`}
             style={{
@@ -1428,7 +1429,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                 src={fallbackFrameSrc}
                 assetId={fallbackFramePath ?? fallbackFrameSrc}
                 alt={`${streamType} live stream last frame`}
-                className={`absolute inset-0 h-full w-full select-none bg-transparent object-contain ${streamSurfaceRadiusClass}`}
+                className={`absolute inset-0 h-full w-full select-none bg-black object-contain ${streamSurfaceRadiusClass}`}
                 draggable={false}
               />
             ) : null}
@@ -1436,7 +1437,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               ref={setPrimaryVideoRef}
               data-testid="webrtc-live-stream-video"
               data-aglit-remote-stream-media="true"
-              className={`relative z-10 select-none transition-opacity duration-150 ${streamSurfaceRadiusClass} ${
+              className={`relative z-10 select-none bg-black transition-opacity duration-150 ${streamSurfaceRadiusClass} ${
                 useStableDesktopMediaSurface
                   ? 'h-full w-full object-contain'
                   : shouldUseTinyLandscapeStreamLayout

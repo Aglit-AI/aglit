@@ -22,8 +22,10 @@ export const resolveWebRtcLiveStreamRenderState = ({
 
 export const shouldShowWebRtcFallbackFrame = ({
   latestFramePath,
+  hasConnectedRemoteVideoTrack,
   hasRenderableVideo,
 }: {
   latestFramePath: string | null | undefined;
+  hasConnectedRemoteVideoTrack: boolean;
   hasRenderableVideo: boolean;
-}): boolean => Boolean(latestFramePath && !hasRenderableVideo);
+}): boolean => Boolean(latestFramePath && !hasRenderableVideo && !hasConnectedRemoteVideoTrack);

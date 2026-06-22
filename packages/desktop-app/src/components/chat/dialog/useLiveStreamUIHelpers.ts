@@ -99,6 +99,10 @@ export function selectPreferredPublicVisualStream({
   const freshScopedVisualCandidates = scopedVisualCandidates.filter(stream =>
     isFreshPublicVisualStream(stream, now)
   );
+  if (isRunningDesktopLiveStream(desktopStream) && isFreshPublicVisualStream(desktopStream, now)) {
+    return desktopStream;
+  }
+
   const heldCandidate =
     publicToolHoldState.streamId && publicToolHoldState.holdUntil > now
       ? (freshScopedVisualCandidates.find(
@@ -110,10 +114,6 @@ export function selectPreferredPublicVisualStream({
       : null;
   if (heldCandidate) {
     return heldCandidate;
-  }
-
-  if (isRunningDesktopLiveStream(desktopStream) && isFreshPublicVisualStream(desktopStream, now)) {
-    return desktopStream;
   }
 
   const nonDesktopRunningCandidates = freshScopedVisualCandidates
