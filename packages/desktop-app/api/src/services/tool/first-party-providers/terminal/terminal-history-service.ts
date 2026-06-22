@@ -14,23 +14,23 @@ export interface TerminalHistoryPaths {
   terminalBufferDir: string;
 }
 
-const SHARED_ROOT_PREFIX = '~/.aglit-ai';
+const SHELL_SESSION_ROOT = '~/Library/Application Support/Aglit AI';
 
-const toSharedPath = (value?: string): string | undefined => {
+const toShellSessionPath = (value?: string): string | undefined => {
   if (!value) {
     return undefined;
   }
 
-  if (value.startsWith(`${SHARED_ROOT_PREFIX}/`) || value === SHARED_ROOT_PREFIX) {
+  if (value.startsWith(`${SHELL_SESSION_ROOT}/`) || value === SHELL_SESSION_ROOT) {
     return value;
   }
 
   const trimmed = value.replace(/^\/+/, '');
   if (!trimmed) {
-    return SHARED_ROOT_PREFIX;
+    return SHELL_SESSION_ROOT;
   }
 
-  return `${SHARED_ROOT_PREFIX}/${trimmed}`;
+  return `${SHELL_SESSION_ROOT}/${trimmed}`;
 };
 
 export function buildTerminalHistoryPaths(
@@ -79,24 +79,27 @@ export function augmentResultWithTerminalHistory(
 
   const content = Array.isArray(result.content) ? [...result.content] : [];
 
-  const sharedTerminalJsonPath = toSharedPath(paths.terminalJsonPath);
+  const shellTerminalJsonPath = toShellSessionPath(paths.terminalJsonPath);
 
   const terminalMetadata =
     metadataMode === 'minimal'
       ? ({
           windowId: paths.windowId,
-          terminalJsonPath: sharedTerminalJsonPath ?? paths.terminalJsonPath,
+          terminalJsonPath: shellTerminalJsonPath ?? paths.terminalJsonPath,
         } as const)
       : ({
           sessionId: paths.sessionId,
           windowId: paths.windowId,
           agentId: paths.agentId,
-          terminalJsonPath: sharedTerminalJsonPath ?? paths.terminalJsonPath,
+          terminalJsonPath: shellTerminalJsonPath ?? paths.terminalJsonPath,
         } as const);
 
   if (includeInstructions) {
-    const terminalPathLabel = sharedTerminalJsonPath ?? paths.terminalJsonPath;
-    const tipText = `\n\n**Explore Terminal History**\nTerminal log: \`${terminalPathLabel}\`\n- View full output: \`jq '.terminalBacklog.content' ${terminalPathLabel}\`\n- View command history: \`jq '."command-history"' ${terminalPathLabel}\`\n- Surface failures: \`jq '."command-history"[] | select(.exitCode != 0)' ${terminalPathLabel}\``;
+    const terminalPathLabel = shellTerminalJsonPath ?? paths.terminalJsonPath;
+    const quotedTerminalPath = terminalPathLabel.includes(' ')
+      ? `"${terminalPathLabel}"`
+      : terminalPathLabel;
+    const tipText = `\n\n**Explore Terminal History**\nTerminal log: \`${terminalPathLabel}\`\n- View full output: \`jq '.terminalBacklog.content' ${quotedTerminalPath}\`\n- View command history: \`jq '."command-history"' ${quotedTerminalPath}\`\n- Surface failures: \`jq '."command-history"[] | select(.exitCode != 0)' ${quotedTerminalPath}\``;
 
     const firstTextEntryIndex = content.findIndex(entry => entry?.type === 'text');
     if (firstTextEntryIndex >= 0) {
@@ -110,7 +113,7 @@ export function augmentResultWithTerminalHistory(
     } else {
       content.push({
         type: 'text',
-        text: `**Explore Terminal History**\nTerminal log: \`${terminalPathLabel}\`\n- View full output: \`jq '.terminalBacklog.content' ${terminalPathLabel}\`\n- View command history: \`jq '."command-history"' ${terminalPathLabel}\`\n- Surface failures: \`jq '."command-history"[] | select(.exitCode != 0)' ${terminalPathLabel}\``,
+        text: `**Explore Terminal History**\nTerminal log: \`${terminalPathLabel}\`\n- View full output: \`jq '.terminalBacklog.content' ${quotedTerminalPath}\`\n- View command history: \`jq '."command-history"' ${quotedTerminalPath}\`\n- Surface failures: \`jq '."command-history"[] | select(.exitCode != 0)' ${quotedTerminalPath}\``,
       });
     }
   }
@@ -140,14 +143,14 @@ export function augmentResultWithTerminalHistory(
     metadataMode === 'minimal'
       ? {
           windowId: paths.windowId,
-          terminalJsonPath: sharedTerminalJsonPath ?? paths.terminalJsonPath,
+          terminalJsonPath: shellTerminalJsonPath ?? paths.terminalJsonPath,
         }
       : {
           terminalSessionId: paths.windowId,
           sessionId: paths.sessionId,
           windowId: paths.windowId,
           agentId: paths.agentId,
-          terminalJsonPath: sharedTerminalJsonPath ?? paths.terminalJsonPath,
+          terminalJsonPath: shellTerminalJsonPath ?? paths.terminalJsonPath,
         }
   );
 

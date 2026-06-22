@@ -178,6 +178,7 @@ describe('QueryTool backlog fallback', () => {
     backlog?: string;
     history?: Array<Record<string, unknown>>;
     latestTerminalId?: string;
+    activeCommandEntryId?: string | null;
   }) =>
     ({
       getLatestTerminalId: jest.fn().mockReturnValue(options?.latestTerminalId),
@@ -186,7 +187,7 @@ describe('QueryTool backlog fallback', () => {
         isActive: true,
         headless: true,
         agentId: 'agent-1',
-        activeCommandEntryId: null,
+        activeCommandEntryId: options?.activeCommandEntryId ?? null,
       })),
       getSessionHistory: jest.fn().mockImplementation(() => options?.history ?? []),
       sendInput: jest.fn().mockResolvedValue({
@@ -315,7 +316,7 @@ describe('QueryTool backlog fallback', () => {
     expect(result._meta?.outputFromBacklogFallback).toBe(true);
   });
 
-  it('reuses the context terminal by default for session auditability', async () => {
+  it('reuses an explicit context terminal for session auditability', async () => {
     const tool = new QueryTool();
     const terminalService = makeTerminalService({ output: 'line-1\r\nline-2\r\n', backlog: '' });
 
@@ -344,7 +345,7 @@ describe('QueryTool backlog fallback', () => {
     expect(result._meta?.terminalSelectionMode).toBe('reuse');
   });
 
-  it('reuses the latest terminal for the conversation when no windowId is provided', async () => {
+  it('uses the session query terminal when no windowId is provided', async () => {
     const tool = new QueryTool();
     const terminalService = makeTerminalService({
       output: 'latest-terminal-output\r\n',
@@ -363,19 +364,77 @@ describe('QueryTool backlog fallback', () => {
       } as any
     );
 
-    expect(terminalService.getLatestTerminalId).toHaveBeenCalledWith('session-latest-reuse');
+    expect(terminalService.getLatestTerminalId).not.toHaveBeenCalled();
     expect(terminalService.generateTerminalId).not.toHaveBeenCalled();
-    expect(terminalService.sendInput).toHaveBeenCalledWith(
-      'terminal-latest',
+    expect(terminalService.sendInput).not.toHaveBeenCalled();
+    expect(terminalService.executeCommandInTerminal).toHaveBeenCalledWith(
+      'aglit-query-session-latest-reuse',
       expect.stringContaining('echo "latest"'),
-      true,
+      expect.any(Object),
       'session-latest-reuse'
     );
-    expect(result._meta?.windowId).toBe('terminal-latest');
-    expect(result._meta?.terminalSelectionMode).toBe('reuse');
+    expect(result._meta?.windowId).toBe('aglit-query-session-latest-reuse');
+    expect(result._meta?.terminalSelectionMode).toBe('session-query');
   });
 
-  it('uses the requested path as the working directory for isolated queries', async () => {
+  it('does not spawn a second session query terminal while the session query terminal is busy', async () => {
+    const tool = new QueryTool();
+    const terminalService = makeTerminalService({
+      output: 'should-not-run\r\n',
+      activeCommandEntryId: 'active-command-1',
+    });
+
+    const result = await tool.execute(
+      terminalService,
+      {
+        command: 'echo "busy"',
+      },
+      {
+        sessionId: 'session-latest-reuse',
+        agentId: 'agent-1',
+      } as any
+    );
+
+    const text = (result.content?.[0] as { type: 'text'; text: string } | undefined)?.text ?? '';
+    expect(result.isError).toBe(true);
+    expect(text).toContain('Terminal Busy');
+    expect(terminalService.generateTerminalId).not.toHaveBeenCalled();
+    expect(terminalService.sendInput).not.toHaveBeenCalled();
+    expect(terminalService.executeCommandInTerminal).not.toHaveBeenCalled();
+    expect(result._meta?.windowId).toBe('aglit-query-session-latest-reuse');
+    expect(result._meta?.terminalSelectionMode).toBe('session-query');
+    expect(result._meta?.activeCommandEntryId).toBe('active-command-1');
+  });
+
+  it('rejects query injection into a busy explicit terminal', async () => {
+    const tool = new QueryTool();
+    const terminalService = makeTerminalService({
+      output: 'should-not-run\r\n',
+      activeCommandEntryId: 'active-command-1',
+    });
+
+    const result = await tool.execute(
+      terminalService,
+      {
+        command: 'echo "busy"',
+        windowId: 'terminal-busy',
+      },
+      {
+        sessionId: 'session-busy',
+        agentId: 'agent-1',
+      } as any
+    );
+
+    const text = (result.content?.[0] as { type: 'text'; text: string } | undefined)?.text ?? '';
+    expect(result.isError).toBe(true);
+    expect(text).toContain('Terminal Busy');
+    expect(terminalService.sendInput).not.toHaveBeenCalled();
+    expect(terminalService.executeCommandInTerminal).not.toHaveBeenCalled();
+    expect(result._meta?.windowId).toBe('terminal-busy');
+    expect(result._meta?.activeCommandEntryId).toBe('active-command-1');
+  });
+
+  it('uses the requested path as the working directory for session query terminals', async () => {
     const tool = new QueryTool();
     const createdSession = {
       isActive: true,
@@ -415,7 +474,7 @@ describe('QueryTool backlog fallback', () => {
     expect(terminalService.getOrCreateSession).toHaveBeenCalledWith(
       'session-isolated-path',
       expect.objectContaining({
-        windowId: 'terminal-generated',
+        windowId: 'aglit-query-session-isolated-path',
         workingDirectory: expect.stringContaining('/Projects/google-aglit'),
       }),
       'agent-1'

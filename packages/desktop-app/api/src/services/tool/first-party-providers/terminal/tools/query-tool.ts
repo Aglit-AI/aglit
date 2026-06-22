@@ -192,6 +192,7 @@ const BACKLOG_FALLBACK_RETRY_ATTEMPTS = 12;
 const BACKLOG_FALLBACK_RETRY_DELAY_MS = 250;
 const SEND_INPUT_STALL_TIMEOUT_MS = 4000;
 const MAX_CHAINED_READ_ONLY_COMMANDS = 4;
+const QUERY_TERMINAL_ID_PREFIX = 'aglit-query';
 const EXPENSIVE_SEARCH_REASON =
   'Expensive search rejected. Use p1_file search_paths/search_content for repo files, or use a bounded ripgrep command such as `rg -n -m 100 "pattern" <scoped-path>`. For large Aglit app logs, inspect a recent slice with `tail -n 20000 "<log-path>" | rg -n -m 100 "pattern"`.';
 const INVALID_CHAINING_REASON =
@@ -716,6 +717,15 @@ function quoteShellPathForCd(targetPath: string): string {
   return `'${targetPath.replace(/'/g, `'\\''`)}'`;
 }
 
+function buildSessionQueryTerminalId(sessionId: string): string {
+  const safeSessionId = sessionId
+    .trim()
+    .replace(/[^a-zA-Z0-9_.-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 96);
+  return `${QUERY_TERMINAL_ID_PREFIX}-${safeSessionId || 'session'}`;
+}
+
 function buildTrackedExecutionCommand(command: string): {
   command: string;
   tracking?: QueryTrackingMarkers;
@@ -1131,18 +1141,29 @@ Use \`p1_terminal\` with \`action: "type"\` only for non-file mutating commands 
         }
       }
 
-      // Keep read-only queries auditable by reusing the active session terminal when possible.
-      // Output is still scoped by tracked sentinels, so reuse does not leak prior command output
-      // into the tool response.
+      const baseSessionId = sessionId ?? conversationSessionId;
+      const implicitSessionQueryTerminalId = baseSessionId
+        ? buildSessionQueryTerminalId(baseSessionId)
+        : undefined;
+
+      // Keep query output auditable without creating a new live stream for every read-only command.
+      // Explicit/context terminals still win; otherwise all session queries share one dedicated PTY.
       resolvedTerminalId = resolveTerminalIdSelection(terminalService, {
         requestedId: requestedTerminalId,
         contextTerminalId,
-        conversationSessionId,
+        conversationSessionId:
+          requestedTerminalId || contextTerminalId ? conversationSessionId : undefined,
       });
-      const shouldReuseExistingTerminal = Boolean(resolvedTerminalId);
+      const terminalSelectionMode: 'reuse' | 'session-query' | 'isolated' = resolvedTerminalId
+        ? 'reuse'
+        : implicitSessionQueryTerminalId
+          ? 'session-query'
+          : 'isolated';
+      let shouldReuseExistingTerminal = Boolean(resolvedTerminalId);
 
       if (!resolvedTerminalId) {
-        resolvedTerminalId = terminalService.generateTerminalId();
+        resolvedTerminalId = implicitSessionQueryTerminalId ?? terminalService.generateTerminalId();
+        shouldReuseExistingTerminal = Boolean(implicitSessionQueryTerminalId);
       }
 
       const resolvedSessionId = sessionId ?? conversationSessionId ?? resolvedTerminalId;
@@ -1180,6 +1201,36 @@ Use \`p1_terminal\` with \`action: "type"\` only for non-file mutating commands 
         throw new Error(`Unable to initialize terminal ${resolvedTerminalId}`);
       }
 
+      const preexistingActiveCommandId =
+        shouldReuseExistingTerminal && typeof session.activeCommandEntryId === 'string'
+          ? session.activeCommandEntryId.trim()
+          : '';
+      if (preexistingActiveCommandId.length > 0) {
+        return {
+          content: [
+            {
+              type: 'text',
+              text: `**Terminal Busy**\n\nTerminal \`${resolvedTerminalId}\` already has a running command. Use \`p1_terminal\` with \`action: "view"\` to inspect it, or wait for it to finish before running another read-only query.`,
+            },
+          ],
+          isError: true,
+          _meta: {
+            sessionId: resolvedSessionId,
+            windowId: resolvedTerminalId,
+            appId: 'terminal',
+            command,
+            reason,
+            toolReason: reason,
+            toolId: TERMINAL_SESSION_TOOL_ID,
+            action: 'query',
+            terminalSelectionMode,
+            processStatus: 'running',
+            isProcessRunning: true,
+            activeCommandEntryId: preexistingActiveCommandId,
+          },
+        };
+      }
+
       // Enforce session-level folder/command restrictions for query mode before PTY input.
       terminalService.assertSessionCommandAllowed(resolvedTerminalId, command);
 
@@ -1199,7 +1250,9 @@ Use \`p1_terminal\` with \`action: "type"\` only for non-file mutating commands 
       );
       const trackedExecution = buildTrackedExecutionCommand(commandForExecution);
       const startTime = Date.now();
-      const useDirectExecution = !shouldReuseExistingTerminal && session.headless === true;
+      const useDirectExecution =
+        (terminalSelectionMode === 'isolated' || terminalSelectionMode === 'session-query') &&
+        session.headless === true;
       let sendInputTimedOut = false;
       let executionResult: { output?: string; duration: number } | null = null;
 
@@ -1400,7 +1453,7 @@ Use \`p1_terminal\` with \`action: "type"\` only for non-file mutating commands 
           toolReason: reason,
           toolId: TERMINAL_SESSION_TOOL_ID,
           action: 'query',
-          terminalSelectionMode: shouldReuseExistingTerminal ? 'reuse' : 'isolated',
+          terminalSelectionMode,
           timedOutWaitingForTerminal: sendInputTimedOut,
           outputFromCommandHistoryFallback,
           outputFromBacklogFallback,
@@ -1431,14 +1484,15 @@ Use \`p1_terminal\` with \`action: "type"\` only for non-file mutating commands 
         session.agentId
       );
 
-      // Annotate terminal stream
-      await annotateTerminalToolResult({
-        agentId: context?.agentId,
-        sessionId,
-        windowId: resolvedTerminalId,
-        toolResult: augmented,
-        loggerPrefix: 'QueryTool',
-      });
+      if (shouldReuseExistingTerminal) {
+        await annotateTerminalToolResult({
+          agentId: context?.agentId,
+          sessionId,
+          windowId: resolvedTerminalId,
+          toolResult: augmented,
+          loggerPrefix: 'QueryTool',
+        });
+      }
 
       return augmented;
     } catch (error: unknown) {

@@ -53,7 +53,9 @@ const createMockAdapter = (): jest.Mocked<ProviderAdapter> => {
     getCommandSpec,
     buildConfig: jest.fn(() => ''),
     writeConfigToHost: jest.fn((_params: HostConfigParams) => undefined),
-    buildEnvironment: jest.fn((_context: EnvironmentContext) => ({})),
+    buildEnvironment: jest.fn((_context: EnvironmentContext) => ({
+      AGLIT_PROXY_DUMMY_TOKEN: 'test-model-proxy-token',
+    })),
     prepareSession: jest.fn(
       (_agentId: string, _sessionId: string, _sessionPath: string, _workingDirectory: string) =>
         undefined
@@ -69,8 +71,11 @@ const createMockAdapter = (): jest.Mocked<ProviderAdapter> => {
 
 describe('CodeTool', () => {
   let projectPath: string;
+  let originalPublicApiAccessToken: string | undefined;
 
   beforeEach(() => {
+    originalPublicApiAccessToken = process.env.AGLIT_PUBLIC_API_ACCESS_TOKEN;
+    process.env.AGLIT_PUBLIC_API_ACCESS_TOKEN = 'test-model-proxy-token';
     projectPath = fs.mkdtempSync(path.join(os.tmpdir(), 'code-tool-test-'));
     jest
       .spyOn(PathManager, 'getMCPStandalonePath')
@@ -78,6 +83,11 @@ describe('CodeTool', () => {
   });
 
   afterEach(() => {
+    if (originalPublicApiAccessToken === undefined) {
+      delete process.env.AGLIT_PUBLIC_API_ACCESS_TOKEN;
+    } else {
+      process.env.AGLIT_PUBLIC_API_ACCESS_TOKEN = originalPublicApiAccessToken;
+    }
     jest.restoreAllMocks();
     jest.useRealTimers();
     fs.rmSync(projectPath, { recursive: true, force: true });
@@ -230,5 +240,44 @@ describe('CodeTool', () => {
     expect(payload?.worktreePath).toBe('/tmp/aglit-worktrees/stock-feature');
     expect(payload?.pullRequestUrl).toBe('https://github.com/Aglit-AI/aglit-ai/pull/1234');
     expect(payload?.proofPath).toBe('/tmp/aglit-worktrees/stock-feature/docs/proof.md');
+  });
+
+  it('fails Codex launches clearly when no model proxy token is available', async () => {
+    delete process.env.AGLIT_PUBLIC_API_ACCESS_TOKEN;
+    delete process.env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY;
+    const tool = new CodeTool();
+    const adapter = createMockAdapter();
+    adapter.buildEnvironment.mockReturnValue({});
+
+    jest.spyOn(tool as any, 'getAdapter').mockReturnValue(adapter);
+    jest.spyOn(tool as any, 'ensureIsolatedCodeAgent').mockReturnValue('code-agent-codex-test');
+    jest.spyOn(tool as any, 'ensureSessionAutoApprove').mockResolvedValue(true);
+    jest.spyOn(tool as any, 'getStorageManager').mockReturnValue({
+      get: jest.fn().mockResolvedValue({ userSessions: {} }),
+    });
+    const terminalService = {
+      generateTerminalId: jest.fn().mockReturnValue('terminal-missing-proxy'),
+      getOrCreateSession: jest.fn(),
+      sendInput: jest.fn(),
+      hasLiveSession: jest.fn().mockReturnValue(false),
+      getTerminalBacklog: jest.fn().mockReturnValue(''),
+      getSession: jest.fn().mockReturnValue({ lastExitCode: 0 }),
+    };
+    jest.spyOn(tool as any, 'getTerminalService').mockReturnValue(terminalService);
+
+    const result = await tool.execute(
+      {
+        action: 'launch',
+        provider: 'codex',
+        projectPath,
+        task: 'Implement the requested change.',
+      },
+      { agentId: 'root-agent', sessionId: 'caller-session' } as any
+    );
+
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result)).toContain('Codex code sessions require the Aglit model proxy');
+    expect(adapter.prepareSession).not.toHaveBeenCalled();
+    expect(terminalService.getOrCreateSession).not.toHaveBeenCalled();
   });
 });

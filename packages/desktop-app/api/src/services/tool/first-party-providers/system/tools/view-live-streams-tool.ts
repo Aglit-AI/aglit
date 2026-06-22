@@ -61,7 +61,7 @@ type SerializedStream = {
 };
 
 const LIVE_STREAM_AGENT_HINT =
-  'Use p1_livestream action="view" frequently while debugging stream/session issues. When talking to the user, refer to streams by displayName or alias when available; if a stream lacks a display name, call p1_livestream action="update" with stream_id and display_name to label why that resource is open.';
+  'Use p1_livestream action="view" frequently while debugging stream/session issues. When talking to the user, refer to streams by displayName or alias when available; if a stream lacks a display name, call p1_livestream action="update" with stream_id and display_name to label why that resource is open. Before claiming stream, UI, mobile, or runtime repair work is complete, validate the actual user-visible behavior, capture/read a screenshot, live frame, video, or artifact, and include the proof-producing toolExecutionId or artifact path in respond_to_user. If validation/proof is blocked, report the blocker instead of claiming success.';
 
 const buildMissingDisplayNameWarning = (streams: SerializedStream[]): string | null => {
   const missing = streams.filter(stream => stream.missingDisplayName);

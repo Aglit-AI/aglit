@@ -15,6 +15,7 @@ import {
   normalizeInputPath,
   persistFilePreviewAsset,
   resolveAbsoluteFilePath,
+  resolveSessionRelativeFilePath,
   assertPathAllowedForRead,
   ensureSessionReadLink,
 } from '../file-tool-service';
@@ -150,7 +151,14 @@ export class ViewFileTool {
         throw new Error('file_path cannot be empty after normalization.');
       }
 
-      const absolutePath = resolveAbsoluteFilePath(normalizedPath, terminalService, windowId);
+      const defaultAbsolutePath = resolveAbsoluteFilePath(normalizedPath, terminalService, windowId);
+      const sessionRelativePath = resolveSessionRelativeFilePath(normalizedPath, sessionId);
+      const absolutePath =
+        !fs.existsSync(defaultAbsolutePath) &&
+        sessionRelativePath &&
+        fs.existsSync(sessionRelativePath)
+          ? sessionRelativePath
+          : defaultAbsolutePath;
       assertPathAllowedForRead(terminalService, windowId, absolutePath);
 
       if (!fs.existsSync(absolutePath)) {

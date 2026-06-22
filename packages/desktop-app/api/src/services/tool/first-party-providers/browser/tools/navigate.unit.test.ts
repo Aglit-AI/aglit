@@ -218,8 +218,39 @@ describe('NavigateTool electron automation runtime', () => {
     expect(browserService.navigateToUrl).toHaveBeenCalledTimes(1);
     expect(browserService.navigateToUrl.mock.calls[0]?.[3]).toMatchObject({
       openInNewTab: true,
+      openInBackground: false,
     });
     expect(browserService.navigateToUrl.mock.calls[0]?.[3]?.tabId).toBeUndefined();
+  });
+
+  it('preserves explicit background navigation requests', async () => {
+    const browserService = createBrowserServiceMock();
+    const browserProfileService = createBrowserProfileServiceMock();
+    browserService.navigateToUrl.mockResolvedValue({
+      success: false,
+      error: 'expected test stop',
+      sessionId: 'session-1',
+      url: 'https://chatgpt.com',
+      title: '',
+    } as any);
+
+    const tool = new NavigateTool(
+      browserService as unknown as BrowserService,
+      browserProfileService as unknown as BrowserProfileService
+    );
+
+    await (tool as any).executeWithBrowser({
+      agentId: 'root-agent',
+      url: 'https://chatgpt.com',
+      windowId: '123',
+      background: true,
+    });
+
+    expect(browserService.navigateToUrl).toHaveBeenCalledTimes(1);
+    expect(browserService.navigateToUrl.mock.calls[0]?.[3]).toMatchObject({
+      openInNewTab: true,
+      openInBackground: true,
+    });
   });
 
   it('reuses the tab when tabId is explicitly provided', async () => {

@@ -252,6 +252,24 @@ export function resolveAbsoluteFilePath(
   return path.resolve(process.cwd(), normalizedPath);
 }
 
+export function resolveSessionRelativeFilePath(
+  normalizedPath: string,
+  sessionId?: string | null
+): string | null {
+  const trimmedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
+  if (!trimmedSessionId || !normalizedPath || path.isAbsolute(normalizedPath)) {
+    return null;
+  }
+
+  const sessionRoot = path.resolve(PathManager.getUserDataPath(), 'sessions', trimmedSessionId);
+  const candidate = path.resolve(sessionRoot, normalizedPath);
+  const relative = path.relative(sessionRoot, candidate);
+  if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) {
+    return null;
+  }
+  return candidate;
+}
+
 /**
  * Build session directory path from agentId and sessionId.
  */

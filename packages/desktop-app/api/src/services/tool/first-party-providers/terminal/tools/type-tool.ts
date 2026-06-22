@@ -34,6 +34,38 @@ interface ExtendedToolContext extends ToolExecutionContext {
 }
 
 const textProcessor = new PTYTextProcessor();
+
+const isUiStreamStartupTerminalInput = (params: {
+  reason: string;
+  terminalId?: string;
+  rawText: string;
+}): boolean => {
+  const reason = params.reason.trim().toLowerCase();
+  const terminalId = params.terminalId?.trim().toLowerCase() ?? '';
+  const rawText = params.rawText.trim();
+
+  if (!reason.startsWith('ui:')) {
+    return false;
+  }
+
+  if (
+    reason.includes('start workspace stream') ||
+    reason.includes('start live stream') ||
+    reason.includes('workspace stream')
+  ) {
+    return true;
+  }
+
+  if (
+    terminalId.includes('iphone-launch') &&
+    rawText.includes('packages/desktop-app/scripts/iphone/launch-host-iphone-app.js')
+  ) {
+    return true;
+  }
+
+  return false;
+};
+
 export class TypeTool {
   // Accept DesktopService for backwards compatibility (unused today).
   constructor(_desktopService?: DesktopService) {}
@@ -292,6 +324,56 @@ Use \`p1_terminal\` with \`{"action":"view","windowId":"${resolvedTerminalId}"}\
       if (submitCommandExplicitlyDisabled) {
         processStatusSection +=
           '\n\n**Execution Hint**: `submit_command` is set to `false`, so this input was typed without an explicit Enter key. For normal command execution, set `submit_command` to `true`.';
+      }
+
+      if (
+        isUiStreamStartupTerminalInput({
+          reason,
+          terminalId: resolvedTerminalId,
+          rawText,
+        })
+      ) {
+        return {
+          content: [
+            {
+              type: 'text',
+              text: 'Started stream terminal command.',
+            },
+          ],
+          isError: false,
+          _meta: {
+            hidden: true,
+            suppressTimelineDisplay: true,
+            sessionId: resolvedSessionId,
+            windowId: resolvedTerminalId,
+            appId: 'terminal',
+            input: rawText,
+            processedInput,
+            inputLength: processedInput.length,
+            interpretEscapeSequences,
+            reason,
+            toolReason: reason,
+            toolId: TERMINAL_SESSION_TOOL_ID,
+            processStatus,
+            isProcessRunning,
+            submitCommand,
+            submitCommandExplicitlyDisabled,
+            commandAlreadyRunning,
+            inputBlockedDueToRunningCommand: false,
+            inputAppendedNotExecuted: false,
+            uiStreamStartup: true,
+          },
+          metadata: {
+            hidden: true,
+            suppressTimelineDisplay: true,
+            toolReason: reason,
+            appId: 'terminal',
+            windowId: resolvedTerminalId,
+            processStatus,
+            toolId: TERMINAL_SESSION_TOOL_ID,
+            uiStreamStartup: true,
+          },
+        };
       }
 
       const message = `**Input Sent to Terminal**

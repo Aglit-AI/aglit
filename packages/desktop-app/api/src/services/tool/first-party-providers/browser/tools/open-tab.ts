@@ -4,7 +4,27 @@ import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 import { BrowserService } from '../../../../core/browser/browser-automation-service';
 
-/**
+const normalizeTabUrlForReuse = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    parsed.hash = '';
+    const normalized = parsed.toString();
+    return normalized.endsWith('/') && parsed.pathname === '/'
+      ? normalized.slice(0, -1)
+      : normalized;
+  } catch {
+    return trimmed.replace(/#.*$/, '').replace(/\/$/, '');
+  }
+};
+
+/** 
  * Open Tab tool - creates a new tab in a browser session
  */
 @singleton()
@@ -64,7 +84,74 @@ export class OpenTabTool extends BaseBrowserTool {
         ? true
         : explicitForegroundPreference
           ? false
-          : true;
+          : false;
+      const requestedUrl = normalizeTabUrlForReuse(args.url);
+      const existingTabs = await this.browserService.getAllPages(sessionId);
+      const existingTab =
+        requestedUrl === null
+          ? null
+          : existingTabs.find(tab => normalizeTabUrlForReuse(tab.url) === requestedUrl) ?? null;
+      if (existingTab) {
+        const tabId =
+          typeof existingTab.tabId === 'number' && Number.isFinite(existingTab.tabId)
+            ? existingTab.tabId
+            : undefined;
+        const tabIndex =
+          typeof existingTab.index === 'number' && Number.isFinite(existingTab.index)
+            ? existingTab.index
+            : 0;
+        const result = openInBackground
+          ? {
+              success: true,
+              pageIndex: tabIndex,
+              tabId,
+              title: existingTab.title,
+              url: existingTab.url,
+            }
+          : await this.browserService.switchToPage(sessionId, tabIndex, { tabId });
+        const tabs = openInBackground
+          ? existingTabs
+          : await this.browserService.getAllPages(sessionId);
+        const tabIdLine = typeof tabId === 'number' ? `**Tab ID**: ${tabId}\n` : '';
+        const activationNote = openInBackground
+          ? 'Matching tab already exists in the background; current tab remains active.'
+          : 'Matching tab already exists and is now the active tab.';
+        const response: CallToolResult = {
+          content: [
+            {
+              type: 'text',
+              text: `↩️ **Existing Tab Reused**
+
+**Tab Index**: ${tabIndex}
+${tabIdLine}**Title**: ${result.title}
+**URL**: ${result.url}
+**Browser ID**: ${windowId}
+**Total Tabs**: ${tabs.length}
+
+${activationNote} Use other browser tools to interact with the page.`,
+            },
+          ],
+          isError: false,
+          _meta: {
+            sessionId,
+            windowId,
+            streamWindowId: windowId,
+            action: 'reuse',
+            active: !openInBackground,
+            background: openInBackground,
+            tabId,
+            targetTabId: typeof tabId === 'number' ? String(Math.trunc(tabId)) : undefined,
+            result,
+            tabs,
+          },
+        };
+        return {
+          result: response,
+          sessionId,
+          captureUrl: openInBackground ? undefined : result.url,
+        };
+      }
+
       const result = await this.browserService.createNewPage(sessionId, args.url, {
         active: !openInBackground,
       });

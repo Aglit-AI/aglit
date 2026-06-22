@@ -1,11 +1,14 @@
 /// <reference types="jest" />
 
 import { ReadableStream, TransformStream, WritableStream } from 'stream/web';
+import { MessageChannel, MessagePort } from 'node:worker_threads';
 
 Object.assign(globalThis, {
   ReadableStream,
   WritableStream,
   TransformStream,
+  MessageChannel,
+  MessagePort,
 });
 
 const mockResolveWorkspaceScope = jest.fn();
@@ -14,6 +17,8 @@ const mockContainerResolve = jest.fn();
 jest.mock('tsyringe', () => ({
   container: {
     resolve: (...args: unknown[]) => mockContainerResolve(...args),
+    isRegistered: jest.fn(() => true),
+    register: jest.fn(),
   },
   injectable: () => (target: unknown) => target,
   singleton: () => (target: unknown) => target,
@@ -99,6 +104,7 @@ describe('TaskTool', () => {
     expect(taskService.createTask).toHaveBeenCalledWith(
       expect.objectContaining({
         name: 'Agent-created task',
+        workspaceId: 'workspace-agent-home',
         source: 'workspace:workspace-agent-home',
       })
     );
@@ -150,6 +156,7 @@ describe('TaskTool', () => {
     expect(agentManagementService.getAgent).not.toHaveBeenCalled();
     expect(taskService.createTask).toHaveBeenCalledWith(
       expect.objectContaining({
+        workspaceId: 'explicit-workspace',
         source: 'workspace:explicit-workspace',
       })
     );

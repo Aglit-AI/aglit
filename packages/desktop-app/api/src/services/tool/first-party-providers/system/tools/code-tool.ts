@@ -6,8 +6,10 @@ import type { CallToolResult } from '@aglit-ai/types';
 import { container } from 'tsyringe';
 
 import { PathManager } from '../../../../../utils/path-manager';
+import type { FileStorageManager } from '../../../../core/file-storage-manager';
 import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
 import { formatShellInvocation } from '../../../../core/terminal/terminal-shell-command';
+import { appendSessionTimelineEntry } from '../../../../chat/session-timeline-log';
 import type {
   EnvironmentContext,
   HostConfigParams,
@@ -16,6 +18,7 @@ import type {
 import { ClaudeAdapter } from '../../../../provider/adapters/claude-adapter';
 import { CodexAdapter } from '../../../../provider/adapters/codex-adapter';
 import { GeminiAdapter } from '../../../../provider/adapters/gemini-adapter';
+import { resolveAglitPublicModelProxyAccessToken } from '../../../../provider/model-proxy-token';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';
 
@@ -66,6 +69,9 @@ const CODE_AGENT_PREFIX = 'code-agent';
 const ROOT_AGENT_ID = 'root-agent';
 const SESSION_CONFIG_FILENAME = 'session-config.json';
 const ISOLATED_CODE_AGENT_TTL_MS = 12 * 60 * 60 * 1000;
+const CODE_RUN_PROGRESS_INITIAL_DELAY_MS = 30_000;
+const CODE_RUN_PROGRESS_INTERVAL_MS = 30_000;
+const DEFAULT_PUBLIC_MODEL_PROXY_BASE_URL = 'https://app.aglit.ai/api/models/v1';
 
 export class CodeTool extends BaseTool {
   get id(): string {
@@ -147,6 +153,26 @@ export class CodeTool extends BaseTool {
         workingDirectory: projectPath,
       };
       const providerEnv = adapter.buildEnvironment(envContext);
+      if (provider === 'codex') {
+        const proxyResolution = await this.applyCodexModelProxyEnv(providerEnv);
+        if (!proxyResolution.configured) {
+          return this.decorateResultWithPresentation(
+            this.createErrorResult(
+              [
+                'Codex code sessions require the Aglit model proxy, but no usable proxy token was available.',
+                `Reasons: ${proxyResolution.reasons.join(', ') || 'unknown'}`,
+              ].join(' '),
+              {
+                windowId: 'system',
+                provider,
+                projectPath,
+                diagnostics: proxyResolution.diagnostics,
+              }
+            ),
+            providerPresentation
+          );
+        }
+      }
 
       const hostConfigParams: HostConfigParams = {
         agentId: executionContext.mcpAgentId,
@@ -504,6 +530,14 @@ export class CodeTool extends BaseTool {
     }
   }
 
+  private getStorageManager(): FileStorageManager {
+    try {
+      return container.resolve<FileStorageManager>('FileStorageManager');
+    } catch {
+      return container.resolve<FileStorageManager>('StorageManager');
+    }
+  }
+
   private buildCommandLine(commandExecutable: string, commandArgs: string[]): string {
     return formatShellInvocation([commandExecutable, ...commandArgs], this.getCommandShellFlavor());
   }
@@ -525,8 +559,15 @@ export class CodeTool extends BaseTool {
     terminalId: string,
     context?: ToolExecutionContext
   ): Promise<OneshotCompletion> {
+    const startedAt = Date.now();
+    let nextProgressAt = startedAt + CODE_RUN_PROGRESS_INITIAL_DELAY_MS;
     while (terminalService.hasLiveSession(terminalId)) {
       this.throwIfAborted(context?.abortSignal);
+      const now = Date.now();
+      if (now >= nextProgressAt) {
+        this.emitOneshotProgress(terminalService, terminalId, now - startedAt, context);
+        nextProgressAt = now + CODE_RUN_PROGRESS_INTERVAL_MS;
+      }
       await this.sleep(250, context?.abortSignal);
     }
 
@@ -552,6 +593,107 @@ export class CodeTool extends BaseTool {
       .filter(line => line.trim().length > 0);
     const tail = normalized.slice(-12).join('\n').trim();
     return tail.length <= 4000 ? tail : tail.slice(-4000);
+  }
+
+  private async applyCodexModelProxyEnv(env: Record<string, string>): Promise<{
+    configured: boolean;
+    reasons: string[];
+    diagnostics?: unknown;
+  }> {
+    if (env.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim() || env.AGLIT_PROXY_DUMMY_TOKEN?.trim()) {
+      return { configured: true, reasons: [] };
+    }
+    try {
+      const resolution = await resolveAglitPublicModelProxyAccessToken(
+        this.getStorageManager(),
+        null,
+        { allowDesktopTokenFallback: true }
+      );
+      if (resolution.token?.trim()) {
+        env.AGLIT_PUBLIC_API_ACCESS_TOKEN = resolution.token.trim();
+        env.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL = this.resolvePublicModelProxyBaseUrl();
+        return { configured: true, reasons: [] };
+      }
+      return {
+        configured: false,
+        reasons: resolution.diagnostics.unavailableReasons,
+        diagnostics: resolution.diagnostics,
+      };
+    } catch (error) {
+      return {
+        configured: false,
+        reasons: [error instanceof Error ? error.message : String(error)],
+      };
+    }
+  }
+
+  private resolvePublicModelProxyBaseUrl(): string {
+    return (process.env.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL || DEFAULT_PUBLIC_MODEL_PROXY_BASE_URL)
+      .trim()
+      .replace(/\/+$/, '');
+  }
+
+  private emitOneshotProgress(
+    terminalService: TerminalService,
+    terminalId: string,
+    elapsedMs: number,
+    context?: ToolExecutionContext
+  ): void {
+    const sessionId = typeof context?.sessionId === 'string' ? context.sessionId.trim() : '';
+    if (!sessionId || sessionId === 'hidden') {
+      return;
+    }
+    const agentId =
+      typeof context?.agentId === 'string' && context.agentId.trim().length > 0
+        ? context.agentId.trim()
+        : ROOT_AGENT_ID;
+    const elapsedMinutes = Math.max(1, Math.round(elapsedMs / 60_000));
+    const terminalTail = this.buildOutputPreview(terminalService.getTerminalBacklog(terminalId));
+    const content = [
+      `Still working. The delegated code run has been active for about ${elapsedMinutes} minute${elapsedMinutes === 1 ? '' : 's'}.`,
+      terminalTail ? `Latest terminal output:\n${terminalTail}` : 'No terminal output yet.',
+    ].join('\n\n');
+    const timestamp = new Date().toISOString();
+    try {
+      const sessionPath = path.join(
+        PathManager.getUserDataPath(),
+        'agents',
+        agentId,
+        'sessions',
+        sessionId
+      );
+      appendSessionTimelineEntry(sessionPath, {
+        role: 'assistant',
+        content,
+        timestamp,
+        metadata: {
+          source: 'code-tool-progress',
+          terminalId,
+          elapsedMs,
+        },
+      });
+    } catch (error) {
+      console.warn('[CodeTool] Failed to append code-run progress message:', error);
+    }
+    void import('../../../../chat/chat-orchestrator-service')
+      .then(({ emitEventToSession }) => {
+        emitEventToSession(sessionId, {
+          type: 'message_added',
+          message: {
+            role: 'assistant',
+            content,
+            timestamp,
+            metadata: {
+              source: 'code-tool-progress',
+              terminalId,
+              elapsedMs,
+            },
+          },
+        });
+      })
+      .catch(error => {
+        console.warn('[CodeTool] Failed to emit code-run progress event:', error);
+      });
   }
 
   private throwIfAborted(signal?: AbortSignal): void {

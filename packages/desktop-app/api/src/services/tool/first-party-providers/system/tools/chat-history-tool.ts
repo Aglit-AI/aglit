@@ -867,7 +867,7 @@ export class ChatHistoryTool extends BaseTool {
           continue;
         }
 
-        if (!includeHidden && !hasRealUserMessage(conversation as SessionConversation)) {
+        if (!hasRealUserMessage(conversation as SessionConversation)) {
           continue;
         }
 

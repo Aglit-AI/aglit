@@ -5,10 +5,12 @@ import * as os from 'os';
 
 import {
   createTextAssetEventMetadata,
+  buildSessionPath,
   inferMimeTypeFromPath,
   isBinaryFilePath,
   normalizeInputPath,
   resolveAbsoluteFilePath,
+  resolveSessionRelativeFilePath,
 } from './file-tool-service';
 
 describe('file-tool-service 3d model detection', () => {
@@ -113,5 +115,18 @@ describe('file-tool-service 3d model detection', () => {
 
     const resolved = resolveAbsoluteFilePath(absoluteWithTraversal, terminalServiceStub);
     expect(resolved).toBe(path.join(os.tmpdir(), 'aglit-ai-test', 'frame.png'));
+  });
+
+  it('resolves session-relative attachment paths against the active session directory', () => {
+    const sessionId = 'session-attachment-read';
+    const resolved = resolveSessionRelativeFilePath('attachments/image.png', sessionId);
+
+    expect(resolved).toBe(path.join(buildSessionPath('agent-1', sessionId), 'attachments', 'image.png'));
+  });
+
+  it('does not resolve absolute or escaping paths as session-relative paths', () => {
+    expect(resolveSessionRelativeFilePath('/tmp/image.png', 'session-1')).toBeNull();
+    expect(resolveSessionRelativeFilePath('../outside.png', 'session-1')).toBeNull();
+    expect(resolveSessionRelativeFilePath('attachments/../../outside.png', 'session-1')).toBeNull();
   });
 });

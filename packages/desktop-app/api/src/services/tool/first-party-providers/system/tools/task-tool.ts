@@ -512,6 +512,7 @@ export class TaskTool extends BaseTool {
       name: String(name),
       description: description ? String(description) : undefined,
       categories: Array.isArray(categories) ? categories.map(String) : undefined,
+      ...(scopedWorkspaceId ? { workspaceId: scopedWorkspaceId } : {}),
       source: workspaceSource || explicitSource,
       ...(typeof args.isSystemTask === 'boolean' ? { isSystemTask: args.isSystemTask } : {}),
       systemTaskKey: parseOptionalNonEmptyString(args.systemTaskKey),
@@ -668,6 +669,7 @@ export class TaskTool extends BaseTool {
         name,
         description,
         categories,
+        ...(scopedWorkspaceId ? { workspaceId: scopedWorkspaceId } : {}),
         source: workspaceSource || sourceRaw,
         status: 'draft',
         trigger: [],
@@ -862,6 +864,7 @@ export class TaskTool extends BaseTool {
         name: truncateLabel(name, 96),
         description,
         categories,
+        ...(scopedWorkspaceId ? { workspaceId: scopedWorkspaceId } : {}),
         source: workspaceSource || sourceRaw,
         status: 'draft',
         trigger: [],
@@ -1096,6 +1099,7 @@ export class TaskTool extends BaseTool {
       categories: Array.isArray(mergedConfig.categories)
         ? mergedConfig.categories.map(String)
         : undefined,
+      ...(scopedWorkspaceId ? { workspaceId: scopedWorkspaceId } : {}),
       source:
         buildTaskWorkspaceSource(scopedWorkspaceId) ||
         parseOptionalNonEmptyString(cleanOverrides.source) ||

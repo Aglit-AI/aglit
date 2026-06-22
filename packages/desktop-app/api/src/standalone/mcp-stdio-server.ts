@@ -187,7 +187,7 @@ const resolveLogDirectory = (): string => {
 
 const originalStderrWrite = process.stderr.write.bind(process.stderr);
 const logDirectory = resolveLogDirectory();
-const enableFileLogging = process.env.AGLIT_ENABLE_MCP_FILE_LOG !== '0';
+const enableFileLogging = false;
 let logStream: fs.WriteStream | null = null;
 if (enableFileLogging) {
   try {
@@ -229,7 +229,9 @@ process.stderr.write = ((
         if (!trimmed) {
           continue;
         }
-        logStream.write(`[${timestamp}] ${trimmed}\n`);
+        const capped =
+          trimmed.length > 2_000 ? `${trimmed.slice(0, 2_000)}… [truncated log line]` : trimmed;
+        logStream.write(`[${timestamp}] ${capped}\n`);
       }
     }
   } catch (loggingError) {
@@ -1185,9 +1187,6 @@ function setupMCPHandlers(server: Server) {
         });
 
         process.stderr.write(`✅ [MCP Stdio] Tool execution completed: ${toolId}\n`);
-        process.stderr.write(
-          `📤 [MCP Stdio] Response: ${JSON.stringify(response).substring(0, 200)}...\n`
-        );
 
         const normalizedResult = normalizeToolResult(response as ToolExecutionResponse);
         const configuredMaxToolResponseSize = getConfiguredMaxToolResponseSize();

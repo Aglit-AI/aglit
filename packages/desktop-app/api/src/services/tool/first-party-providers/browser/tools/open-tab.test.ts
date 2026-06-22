@@ -1,0 +1,138 @@
+/// <reference types="jest" />
+import { ReadableStream } from 'node:stream/web';
+import { MessageChannel, MessagePort } from 'node:worker_threads';
+
+(globalThis as { ReadableStream?: typeof ReadableStream }).ReadableStream ??= ReadableStream;
+(globalThis as { MessagePort?: typeof MessagePort }).MessagePort ??= MessagePort;
+(globalThis as { MessageChannel?: typeof MessageChannel }).MessageChannel ??= MessageChannel;
+
+import type { BrowserService } from '../../../../core/browser/browser-automation-service';
+import { OpenTabTool } from './open-tab';
+
+const createBrowserServiceMock = (): jest.Mocked<Partial<BrowserService>> => ({
+  getSessionForAgent: jest.fn().mockReturnValue({ sessionId: 'browser-session-1' }),
+  resolveSessionIdForAgent: jest.fn().mockReturnValue('browser-session-1'),
+  createNewPage: jest.fn().mockResolvedValue({
+    success: true,
+    pageIndex: 1,
+    tabId: 202,
+    title: 'Example',
+    url: 'https://example.com',
+  }),
+  switchToPage: jest.fn().mockResolvedValue({
+    success: true,
+    pageIndex: 1,
+    tabId: 202,
+    title: 'Example',
+    url: 'https://example.com',
+  }),
+  getAllPages: jest.fn().mockResolvedValue([
+    {
+      index: 0,
+      tabId: 101,
+      title: 'Current',
+      url: 'https://current.example.com',
+      isActive: true,
+    },
+  ]),
+});
+
+describe('OpenTabTool', () => {
+  it('opens new tabs in the foreground by default', async () => {
+    const browserService = createBrowserServiceMock();
+    const tool = new OpenTabTool(browserService as unknown as BrowserService);
+
+    const runResult = await (tool as any).executeWithBrowser({
+      agentId: 'root-agent',
+      windowId: 'browser-window-1',
+      url: 'https://example.com',
+    });
+
+    expect(browserService.createNewPage).toHaveBeenCalledWith(
+      'browser-session-1',
+      'https://example.com',
+      { active: true }
+    );
+    expect(runResult.captureUrl).toBe('https://example.com');
+    expect(runResult.result._meta).toMatchObject({
+      active: true,
+      background: false,
+      tabId: 202,
+      targetTabId: '202',
+    });
+  });
+
+  it('preserves explicit background open-tab requests', async () => {
+    const browserService = createBrowserServiceMock();
+    const tool = new OpenTabTool(browserService as unknown as BrowserService);
+
+    const runResult = await (tool as any).executeWithBrowser({
+      agentId: 'root-agent',
+      windowId: 'browser-window-1',
+      url: 'https://example.com',
+      background: true,
+    });
+
+    expect(browserService.createNewPage).toHaveBeenCalledWith(
+      'browser-session-1',
+      'https://example.com',
+      { active: false }
+    );
+    expect(runResult.captureUrl).toBeUndefined();
+    expect(runResult.result._meta).toMatchObject({
+      active: false,
+      background: true,
+    });
+  });
+
+  it('reuses an existing matching tab instead of opening a duplicate', async () => {
+    const browserService = createBrowserServiceMock();
+    browserService.getAllPages = jest
+      .fn()
+      .mockResolvedValueOnce([
+        {
+          index: 1,
+          tabId: 202,
+          title: 'Aglit AI',
+          url: 'http://localhost:6173/',
+          isActive: false,
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          index: 1,
+          tabId: 202,
+          title: 'Aglit AI',
+          url: 'http://localhost:6173/',
+          isActive: true,
+        },
+      ]);
+    browserService.switchToPage = jest.fn().mockResolvedValue({
+      success: true,
+      pageIndex: 1,
+      tabId: 202,
+      title: 'Aglit AI',
+      url: 'http://localhost:6173/',
+    });
+    const tool = new OpenTabTool(browserService as unknown as BrowserService);
+
+    const runResult = await (tool as any).executeWithBrowser({
+      agentId: 'root-agent',
+      windowId: 'browser-window-1',
+      url: 'http://localhost:6173',
+    });
+
+    expect(browserService.createNewPage).not.toHaveBeenCalled();
+    expect(browserService.switchToPage).toHaveBeenCalledWith('browser-session-1', 1, {
+      tabId: 202,
+    });
+    expect(runResult.captureUrl).toBe('http://localhost:6173/');
+    expect(runResult.result._meta).toMatchObject({
+      action: 'reuse',
+      active: true,
+      background: false,
+      tabId: 202,
+      targetTabId: '202',
+    });
+  });
+});

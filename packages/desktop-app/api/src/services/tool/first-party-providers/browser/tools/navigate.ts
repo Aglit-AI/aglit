@@ -265,7 +265,7 @@ export class NavigateTool extends BaseBrowserTool {
       ? true
       : explicitForegroundPreference
         ? false
-        : true;
+        : false;
     const runtime = resolveNavigateRuntime(args, windowId);
     const runtimeExplicitlyRequested = hasNonEmptyString(args.runtime);
     const browserProfileId =
