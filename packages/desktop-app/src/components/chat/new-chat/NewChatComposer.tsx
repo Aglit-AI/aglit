@@ -423,7 +423,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
             type="button"
             onClick={submitWithLiveDraft}
             disabled={primaryDisabled}
-            className={`inline-flex h-10 w-10 items-center justify-center rounded-full transition-all duration-200 ${
+            className={`inline-flex h-10 w-10 min-h-10 min-w-10 shrink-0 items-center justify-center overflow-visible rounded-full transition-all duration-200 ${
               primaryDisabled
                 ? 'cursor-not-allowed border border-neutral-200 bg-neutral-100 text-neutral-400 opacity-70'
                 : 'bg-neutral-950 text-white shadow-[0_12px_28px_-14px_rgba(0,0,0,0.78)] ring-2 ring-neutral-950/10'
@@ -441,7 +441,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
             }}
             aria-label="Send message"
           >
-            <Send size={14} />
+            <Send className="shrink-0" size={14} />
           </button>
         )}
       </div>

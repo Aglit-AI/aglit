@@ -208,17 +208,17 @@ export const BrowserTypePreview = memo(
         reason={reason}
         screenshotUrl={screenshotUrl}
       >
-        <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-2">
+        <div className="space-y-2 rounded-lg border border-black/10 bg-white/55 px-4 py-3 text-black">
           {selector && (
             <div className="flex items-center gap-2 text-sm">
-              <span className="text-slate-500">{t('toolPreviews.browser.targetLabel')}</span>
-              <code className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-xs truncate max-w-[300px]">
+              <span className="text-black/55">{t('toolPreviews.browser.targetLabel')}</span>
+              <code className="max-w-[300px] truncate rounded bg-black/5 px-2 py-0.5 font-mono text-xs text-black/75">
                 {selector}
               </code>
             </div>
           )}
-          <div className="rounded bg-purple-500/20 border border-purple-500/40 px-3 py-2">
-            <span className="text-sm text-purple-200 font-mono">{text}</span>
+          <div className="rounded border border-black/10 bg-white/70 px-3 py-2">
+            <span className="break-words font-mono text-sm text-black">{text}</span>
           </div>
         </div>
       </ScreenshotPreview>

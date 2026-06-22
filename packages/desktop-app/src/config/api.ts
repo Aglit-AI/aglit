@@ -716,15 +716,16 @@ const getDesktopLocalApiBaseUrlInternal = (): string => {
   try {
     const candidate = new URL(fallbackBaseUrl, window.location.origin);
     const candidateProtocol = candidate.protocol || 'http:';
+    const runtimePort = (() => {
+      try {
+        return new URL(getLocalDesktopRuntimeOrigin(rendererHost)).port || '49217';
+      } catch {
+        return '49217';
+      }
+    })();
+    const isRendererOrigin = candidate.origin === window.location.origin;
     const port =
-      candidate.port ||
-      (() => {
-        try {
-          return new URL(getLocalDesktopRuntimeOrigin(rendererHost)).port || '49217';
-        } catch {
-          return '49217';
-        }
-      })();
+      candidate.port && !isRendererOrigin ? candidate.port : runtimePort;
     return `${candidateProtocol}//${rendererHost}:${port}`;
   } catch {
     try {

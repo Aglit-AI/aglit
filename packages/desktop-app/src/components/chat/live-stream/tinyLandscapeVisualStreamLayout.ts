@@ -2,16 +2,19 @@ import type { VisualStreamType } from './useVisualStreamInteraction';
 
 export const shouldUseTinyLandscapeVisualStreamLayout = ({
   suppressInternalLandscapeRotation,
+  isFullscreenLike,
   isPreview,
   streamType,
   viewportSize,
 }: {
   suppressInternalLandscapeRotation: boolean;
+  isFullscreenLike: boolean;
   isPreview: boolean;
   streamType: VisualStreamType;
   viewportSize: { width: number; height: number } | null;
 }): boolean =>
   !suppressInternalLandscapeRotation &&
+  isFullscreenLike &&
   !isPreview &&
   (streamType === 'desktop' || streamType === 'app' || streamType === 'browser') &&
   Boolean(viewportSize) &&

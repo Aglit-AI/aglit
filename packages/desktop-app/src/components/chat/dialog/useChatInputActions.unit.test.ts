@@ -49,6 +49,21 @@ describe('deriveChatInputRuntimeState', () => {
     expect(state.showQueuePendingButton).toBe(true);
   });
 
+  it('keeps awaiting-user sessions marked active without making them abortable', () => {
+    const state = deriveChatInputRuntimeState({
+      ...baseParams,
+      awaitingUserMessage: true,
+      activeSessionEntry: {
+        status: 'active',
+        awaitingUserMessage: true,
+      },
+    });
+
+    expect(state.sessionIsActive).toBe(true);
+    expect(state.stopAvailable).toBe(false);
+    expect(state.showQueuePendingButton).toBe(false);
+  });
+
   it('hides the queue plus button while a visible approval is pending', () => {
     const state = deriveChatInputRuntimeState({
       ...baseParams,

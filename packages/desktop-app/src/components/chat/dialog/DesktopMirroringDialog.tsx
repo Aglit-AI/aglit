@@ -270,6 +270,7 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
               event={displayStream}
               interactionBlocked={interactionBlocked}
               attachmentSessionId={attachmentSessionId ?? undefined}
+              signalingSessionId={attachmentSessionId ?? undefined}
               variant="full"
               onClose={onClose}
               showControls={true}

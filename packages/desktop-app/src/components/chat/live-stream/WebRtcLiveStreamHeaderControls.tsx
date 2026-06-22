@@ -440,6 +440,10 @@ export function WebRtcLiveStreamHeaderControls({
     );
   }
 
+  if (actionItems.length === 0) {
+    return undefined;
+  }
+
   return (
     <div
       className={rootDockClass}

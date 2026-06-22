@@ -30,7 +30,7 @@ const sampleSearchPathsResponseResult = {
   searchPath: '/Users/allen/Projects/aglit-ai/packages/desktop-app/src/components/chat',
   matchCount: 2,
   matches:
-    'tools/response/file/FileSearchPathsPreview.test.tsx\n' +
+    'tools/response/file/FileSearchPathsPreview.unit.test.tsx\n' +
     'tools/response/system/AddTodosResponse.test.tsx',
 };
 
@@ -94,8 +94,14 @@ describe('FileSearchPathsPreview', () => {
 
     expect(host.textContent).toContain('Search Results');
     expect(host.textContent).toContain('file');
-    expect(host.textContent).toContain('FileSearchPathsPreview.test.tsx');
+    expect(host.textContent).toContain('FileSearchPathsPreview.unit.test.tsx');
     expect(host.querySelector(`img[src="${expectedSearchPathsIcon}"]`)).not.toBeNull();
+    expect(host.querySelector('[data-testid="file-search-response-card"]')?.className).toContain(
+      'bg-white/55'
+    );
+    expect(host.querySelector('[data-testid="file-search-response-card"]')?.className).not.toContain(
+      'bg-slate-900'
+    );
 
     await cleanup();
   });

@@ -7,6 +7,7 @@ import { crossWindowSync } from './crossWindowSync';
 import { typedApi } from '../api/desktop-api';
 import { runtimeAPI } from '../api/runtime-api';
 import { getRemoteRuntime } from '../config/remote-runtime';
+import { setTouchIdRequirementOptIn } from '../utils/touchId';
 
 interface ProviderSettingsState {
   // LLM Provider settings
@@ -68,7 +69,7 @@ interface ProviderSettingsState {
   // Enterprise Chrome extension setup dialog
   showEnterpriseExtensionSetup: boolean;
 
-  // Biometric authentication for tool approvals (default: true)
+  // Biometric authentication for tool approvals (default: false)
   biometricToolApprovalEnabled: boolean;
 
   // Speak reasoning aloud via TTS (default: false)
@@ -258,6 +259,9 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
       set({ isLoading: true, error: null });
       try {
         const settings = await fetchSettings();
+        const biometricToolApprovalEnabled =
+          (settings as any).biometricToolApprovalEnabled === true;
+        setTouchIdRequirementOptIn(biometricToolApprovalEnabled);
         set({
           chatProvider: settings.chatProvider,
           chatModel: settings.chatModel ?? null,
@@ -301,7 +305,7 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
           agentLearningEnabled: (settings as any).agentLearningEnabled ?? false,
           showHiddenChats: (settings as any).showHiddenChats ?? false,
           showEnterpriseExtensionSetup: (settings as any).showEnterpriseExtensionSetup ?? false,
-          biometricToolApprovalEnabled: (settings as any).biometricToolApprovalEnabled === true,
+          biometricToolApprovalEnabled,
           speakReasoningEnabled: (settings as any).speakReasoningEnabled === true,
           voiceBasedApprovalsEnabled: (settings as any).voiceBasedApprovalsEnabled === true,
           // Preferred UI mode setting (migrate old values)
@@ -595,6 +599,7 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
     setBiometricToolApprovalEnabled: async (enabled: boolean) => {
       try {
         set({ biometricToolApprovalEnabled: enabled });
+        setTouchIdRequirementOptIn(enabled);
         const response = await typedApi.put('/system/user-settings', {
           biometricToolApprovalEnabled: enabled,
         });
@@ -607,6 +612,7 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
           err
         );
         set({ biometricToolApprovalEnabled: !enabled });
+        setTouchIdRequirementOptIn(!enabled);
       }
     },
 

@@ -551,12 +551,64 @@ export const isHardWebRtcPollingFailure = (error: unknown): boolean => {
   return message.includes('agent_error');
 };
 
+const getWebRtcErrorStatus = (error: unknown): number | null => {
+  if (!error || typeof error !== 'object') {
+    return null;
+  }
+  const record = error as Record<string, unknown>;
+  for (const value of [record.status, record.statusCode, record.code]) {
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      return value;
+    }
+    if (typeof value === 'string') {
+      const parsed = Number(value.trim());
+      if (Number.isFinite(parsed)) {
+        return parsed;
+      }
+    }
+  }
+  return null;
+};
+
 export const isStaleWebRtcSessionFailure = (error: unknown): boolean => {
   const message = getWebRtcErrorMessage(error).toLowerCase().trim();
   return (
-    message.includes('webrtc session not found') || message.includes('viewer session id missing')
+    getWebRtcErrorStatus(error) === 404 ||
+    message.includes('http 404') ||
+    message.includes('404 not found') ||
+    message.includes('webrtc session not found') ||
+    message.includes('viewer session id missing')
   );
 };
+
+export const shouldScheduleWebRtcPollingFailureReconnect = ({
+  staleSessionFailure,
+  transientFailure,
+  exceededFailureLimit,
+  hardFailure,
+}: {
+  staleSessionFailure: boolean;
+  transientFailure: boolean;
+  exceededFailureLimit: boolean;
+  hardFailure: boolean;
+}): boolean => {
+  if (staleSessionFailure || hardFailure) {
+    return false;
+  }
+  return transientFailure || (exceededFailureLimit && !hardFailure);
+};
+
+export const shouldTerminateWebRtcSessionAfterPollingFailure = ({
+  staleSessionFailure,
+  transientFailure,
+  exceededFailureLimit,
+  hardFailure,
+}: {
+  staleSessionFailure: boolean;
+  transientFailure: boolean;
+  exceededFailureLimit: boolean;
+  hardFailure: boolean;
+}): boolean => staleSessionFailure || hardFailure || !transientFailure || exceededFailureLimit;
 
 export const isTransientWebRtcFailure = (error: unknown): boolean => {
   const message = getWebRtcErrorMessage(error).toLowerCase().trim();

@@ -184,6 +184,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     workspaceId,
     deviceId,
     attachmentSessionId,
+    signalingSessionId,
   } = props;
   const {
     streamId,
@@ -208,6 +209,14 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   const sideHeight = compact ? PREVIEW_HEIGHT_SIDE_COMPACT : PREVIEW_HEIGHT_SIDE;
   const basePreviewHeight = sideHeight;
   const previewHeight = borderless ? PREVIEW_HEIGHT_BORDERLESS : basePreviewHeight;
+  const webRtcSignalingSessionId =
+    typeof signalingSessionId === 'string' && signalingSessionId.trim().length > 0
+      ? signalingSessionId.trim()
+      : typeof attachmentSessionId === 'string' && attachmentSessionId.trim().length > 0
+        ? attachmentSessionId.trim()
+        : typeof sessionId === 'string' && sessionId.trim().length > 0
+          ? sessionId.trim()
+          : null;
   const containerHeight = previewHeight - 10;
   const previewBodyHeight = borderless ? containerHeight : containerHeight - PREVIEW_FOOTER_HEIGHT;
 
@@ -356,7 +365,9 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       document.body.appendChild(node);
     }
     node.textContent = JSON.stringify(debugState);
-    console.log('[WebRTCLiveStreamWindow] Dedicated viewer state', debugState);
+    if ((window as any).__AGLIT_DEBUG_WEBRTC__ === true) {
+      console.log('[WebRTCLiveStreamWindow] Dedicated viewer state', debugState);
+    }
   }, [
     appId,
     isDeadStreamStatus,
@@ -520,9 +531,9 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     desktopDisplayId,
     hasInteractionContext,
     isPreview,
-    isInteractive: isRtcInteractive,
+    isInteractive: isRtcInteractive && Boolean(webRtcSignalingSessionId),
     remotePlatform: event.desktopPlatform ?? null,
-    sessionId,
+    sessionId: webRtcSignalingSessionId ?? sessionId,
     streamType,
     webRtcInputReliableChannelRef,
     webRtcInputVolatileChannelRef,
@@ -582,7 +593,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     viewerMicrophoneEnabled,
     restartNonce,
     remoteRuntimeAuthReady,
-    sessionId,
+    sessionId: webRtcSignalingSessionId,
     setRestartNonce,
     setWebRtcBootstrapping,
     setWebRtcConnected,
@@ -612,6 +623,31 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     windowId,
     windowName,
   });
+
+  const handleRenderableWebRtcVideo = useCallback(() => {
+    if (!shouldAttachOwnedDedicatedWebRtc) {
+      return;
+    }
+    if (webRtcConnectTimeoutRef.current != null) {
+      window.clearTimeout(webRtcConnectTimeoutRef.current);
+      webRtcConnectTimeoutRef.current = null;
+    }
+    webRtcStartingRef.current = false;
+    if (!webRtcConnectedRef.current) {
+      webRtcConnectedRef.current = true;
+      setWebRtcConnected(true);
+    }
+    setWebRtcBootstrapping(false);
+    setWebRtcUnavailableMessage(null);
+  }, [
+    setWebRtcBootstrapping,
+    setWebRtcConnected,
+    setWebRtcUnavailableMessage,
+    shouldAttachOwnedDedicatedWebRtc,
+    webRtcConnectTimeoutRef,
+    webRtcConnectedRef,
+    webRtcStartingRef,
+  ]);
 
   const pendingModifierLabel = useMemo(() => {
     if (!pendingModifier) return null;
@@ -919,8 +955,12 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     />
   );
 
-  const headerRightContent = renderKeyboardActionControl('header');
-  const floatingRightContent = renderKeyboardActionControl('dock-left');
+  const headerRightContent = showDesktopActionControls
+    ? renderKeyboardActionControl('header')
+    : undefined;
+  const floatingRightContent = showDesktopActionControls
+    ? renderKeyboardActionControl('dock-left')
+    : undefined;
 
   const containerClasses = isPreview
     ? `stream-window-shell ${
@@ -1001,6 +1041,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         webRtcUnavailableMessage={webRtcUnavailableMessage}
         webRtcVideoRef={webRtcVideoRef}
         onLoadedMetadata={handleVideoLoadedMetadata}
+        onRenderableVideo={handleRenderableWebRtcVideo}
         zoom={zoom}
         panOffset={panOffset}
         suppressInternalLandscapeRotation={suppressInternalLandscapeRotation}

@@ -5,6 +5,7 @@ type TouchIdResult = {
 };
 
 const TOUCH_ID_CHANNEL = 'app:require-touch-id';
+const TOUCH_ID_REQUIREMENT_OPT_IN_KEY = 'aglit.touchId.requirementEnabled';
 const WEBAUTHN_CREDENTIAL_ID_KEY = 'aglit.webauthn.platformCredentialId';
 const WINDOWS_HELLO_AVAILABILITY_TTL_MS = 5 * 60_000;
 
@@ -58,7 +59,36 @@ const supportsWebAuthn = (): boolean => {
   return typeof (window as any).PublicKeyCredential === 'function';
 };
 
+export const setTouchIdRequirementOptIn = (enabled: boolean) => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  try {
+    localStorage.setItem(TOUCH_ID_REQUIREMENT_OPT_IN_KEY, enabled ? 'true' : 'false');
+  } catch {
+    // Ignore storage errors; failing closed here would re-enable platform prompts by accident.
+  }
+};
+
+const hasTouchIdRequirementOptIn = (): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  const win = window as any;
+  if (win.__AGLIT_REQUIRE_TOUCH_ID__ === true) {
+    return true;
+  }
+  try {
+    return localStorage.getItem(TOUCH_ID_REQUIREMENT_OPT_IN_KEY) === 'true';
+  } catch {
+    return false;
+  }
+};
+
 export const shouldRequireTouchId = (): boolean => {
+  if (!hasTouchIdRequirementOptIn()) {
+    return false;
+  }
   if (isMobileEmbedClient()) {
     return false;
   }

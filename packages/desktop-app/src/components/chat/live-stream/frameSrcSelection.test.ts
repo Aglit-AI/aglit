@@ -30,4 +30,24 @@ describe('selectVisualFrameSrc', () => {
 
     expect(result).toBe('/session-assets/root-agent/session/live-streams/browser/frame-2.png');
   });
+
+  it('does not render non-image data URLs as visual frames', () => {
+    const result = selectVisualFrameSrc({
+      rawFrameSrc: '/session-assets/root-agent/session/live-streams/browser/frame-2.png',
+      signedUrl: 'data:text/html;base64,PGh0bWw+PC9odG1sPg==',
+      isRemoteUserChat: true,
+    });
+
+    expect(result).toBe('/session-assets/root-agent/session/live-streams/browser/frame-2.png');
+  });
+
+  it('does not render html documents as visual frames', () => {
+    const result = selectVisualFrameSrc({
+      rawFrameSrc: '/remote-access/api/session-assets/sessions/session/live-streams/browser/index.html',
+      signedUrl: undefined,
+      isRemoteUserChat: true,
+    });
+
+    expect(result).toBeUndefined();
+  });
 });

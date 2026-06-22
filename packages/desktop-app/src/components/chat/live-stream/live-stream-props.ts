@@ -80,6 +80,8 @@ export interface LiveStreamWindowBaseProps {
   suppressInteractionBlockedNotice?: boolean;
   /** Session ID key to use for pending attachments in chat input */
   attachmentSessionId?: string;
+  /** Chat/session ID to use for WebRTC signaling when the stream belongs to a synthetic session */
+  signalingSessionId?: string;
   /** Shrink preview width to match the rendered content when true */
   fitPreviewToContent?: boolean;
   /** Browser profile ID associated with this stream (if available) */

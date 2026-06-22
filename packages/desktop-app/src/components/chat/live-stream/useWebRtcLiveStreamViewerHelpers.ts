@@ -88,6 +88,7 @@ export const buildWebRtcViewerTargetKey = ({
   browserTabId,
   deviceId,
   desktopDisplayId,
+  speakerAudioEnabled,
   viewerMicrophoneEnabled,
   sessionId,
   shouldUseDedicatedWebRtc,
@@ -99,6 +100,7 @@ export const buildWebRtcViewerTargetKey = ({
   browserTabId?: string | number | null;
   deviceId?: string | null;
   desktopDisplayId?: number | null;
+  speakerAudioEnabled?: boolean;
   viewerMicrophoneEnabled?: boolean;
   sessionId?: string | null;
   shouldUseDedicatedWebRtc: boolean;
@@ -122,6 +124,7 @@ export const buildWebRtcViewerTargetKey = ({
     streamId,
     streamType,
     desktopDisplayId != null ? String(desktopDisplayId) : '',
+    speakerAudioEnabled ? 'speaker:on' : 'speaker:off',
     viewerMicrophoneEnabled ? 'viewer-mic:on' : 'viewer-mic:off',
   ].join('::');
 };

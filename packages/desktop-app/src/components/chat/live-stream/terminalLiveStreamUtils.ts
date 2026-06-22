@@ -1,7 +1,11 @@
 import type { LiveStream, TerminalFrame, ToolAnnotation } from '@aglit-ai/types';
 
-import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
-import { fetchTextWithSignedHeaders } from '../../shared/SecureMedia';
+import {
+  buildSessionAssetUrl,
+  fetchTextWithSignedHeaders,
+  resolveScopedSecureMediaUrl,
+  resolveSessionAssetSrc,
+} from '@/components/shared/SecureMedia';
 import { hasVisibleTerminalText, isPromptLikeTerminalLine } from './terminalTextUtils';
 
 export { hasVisibleTerminalText } from './terminalTextUtils';
@@ -98,6 +102,27 @@ export function getLatestPreviewLine(text: string): string {
  */
 export const terminalContentCache = new Map<string, string>();
 
+const shouldDebugTerminalAssetLoads = (): boolean =>
+  typeof window !== 'undefined' &&
+  (window as unknown as { __AGLIT_DEBUG_TERMINAL_ASSETS__?: boolean })
+    .__AGLIT_DEBUG_TERMINAL_ASSETS__ === true;
+
+const resolveTerminalAssetUrl = (path: string): string | undefined => {
+  const resolved = resolveSessionAssetSrc([path]);
+  if (resolved) {
+    return resolved;
+  }
+
+  if (!path.includes('/session-assets/')) {
+    return undefined;
+  }
+
+  // Terminal frames are session assets too. During remote bootstrap the image
+  // resolver can decline them before auth state has settled, so keep the
+  // canonical remote-access asset route as a replay fallback.
+  return buildSessionAssetUrl(path) ?? resolveScopedSecureMediaUrl(path) ?? path;
+};
+
 /**
  * Load terminal content from asset path.
  */
@@ -108,9 +133,8 @@ export async function loadTerminalContent(path: string): Promise<string> {
   }
 
   try {
-    const url = resolveSessionAssetSrc([path]);
+    const url = resolveTerminalAssetUrl(path);
     if (!url) {
-      console.warn('[TerminalLiveStreamWindow] Could not resolve asset URL for frame', { path });
       return '';
     }
 
@@ -118,7 +142,9 @@ export async function loadTerminalContent(path: string): Promise<string> {
     terminalContentCache.set(path, content);
     return content;
   } catch (error) {
-    console.warn(`[TerminalLiveStreamWindow] Error loading terminal content from ${path}:`, error);
+    if (shouldDebugTerminalAssetLoads()) {
+      console.warn(`[TerminalLiveStreamWindow] Error loading terminal content from ${path}:`, error);
+    }
     return '';
   }
 }

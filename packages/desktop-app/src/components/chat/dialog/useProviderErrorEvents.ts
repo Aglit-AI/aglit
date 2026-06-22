@@ -488,6 +488,12 @@ export const useProviderErrorEvents = (params: UseProviderErrorEventsParams) => 
             : detailText
               ? `${providerLabel} encountered an error: ${detailText}`
               : `${providerLabel} encountered an error and stopped responding.`;
+      const isTransportOnlyProviderError =
+        !isAuthRequired &&
+        !isQuotaExceeded &&
+        /\b(?:REST API error:\s*50[234]|Tunnel Error \(HTTP 50[234]\)|HTTP 50[234]|Bad Gateway|Gateway Timeout)\b/i.test(
+          fallbackMessage
+        );
 
       if (isAuthRequired && onProviderAuthRequired) {
         onProviderAuthRequired({
@@ -502,6 +508,13 @@ export const useProviderErrorEvents = (params: UseProviderErrorEventsParams) => 
       const providerMetadata: MessageMetadata = {
         providerEventType: event.type,
         provider: providerLabel,
+        ...(isTransportOnlyProviderError
+          ? {
+              hiddenFromMainChat: true,
+              transportOnlyProviderError: true,
+              debugMessage: fallbackMessage,
+            }
+          : null),
       };
       const activeMessages =
         currentSession?.id === trackedSessionId && Array.isArray(currentSession.messages)
@@ -529,54 +542,56 @@ export const useProviderErrorEvents = (params: UseProviderErrorEventsParams) => 
         metadata: providerMetadata,
       };
 
-      setCurrentSession(prev => {
-        if (!prev || prev.id !== trackedSessionId) {
-          return prev;
-        }
-        const nextMessages = [...prev.messages];
-        const targetIndex = findAssistantReplacementIndex(
-          nextMessages,
-          fallbackMessage,
-          messageTextRaw,
-          shouldOverrideMessage
-        );
-        if (targetIndex >= 0) {
-          const target = nextMessages[targetIndex];
-          const targetMetadata = (target.metadata ?? {}) as MessageMetadata;
-          nextMessages[targetIndex] = {
-            ...target,
-            content:
-              shouldOverrideMessage && target.content === messageTextRaw ? quotaMessage : target.content,
-            messageType: 'message',
-            metadata: {
-              ...targetMetadata,
-              ...providerMetadata,
-            },
+      if (!isTransportOnlyProviderError) {
+        setCurrentSession(prev => {
+          if (!prev || prev.id !== trackedSessionId) {
+            return prev;
+          }
+          const nextMessages = [...prev.messages];
+          const targetIndex = findAssistantReplacementIndex(
+            nextMessages,
+            fallbackMessage,
+            messageTextRaw,
+            shouldOverrideMessage
+          );
+          if (targetIndex >= 0) {
+            const target = nextMessages[targetIndex];
+            const targetMetadata = (target.metadata ?? {}) as MessageMetadata;
+            nextMessages[targetIndex] = {
+              ...target,
+              content:
+                shouldOverrideMessage && target.content === messageTextRaw ? quotaMessage : target.content,
+              messageType: 'message',
+              metadata: {
+                ...targetMetadata,
+                ...providerMetadata,
+              },
+            };
+          } else {
+            nextMessages.push(providerEventMessage);
+          }
+          return {
+            ...prev,
+            messages: nextMessages,
+            lastActivity: new Date(),
           };
+        });
+
+        if (replacementIndex >= 0) {
+          useSessionConversationStore.getState().updateLastAssistantMessage(
+            trackedSessionId,
+            replacementContent
+          );
         } else {
-          nextMessages.push(providerEventMessage);
+          useSessionConversationStore.getState().appendMessage(trackedSessionId, providerEventMessage);
         }
-        return {
-          ...prev,
-          messages: nextMessages,
-          lastActivity: new Date(),
-        };
-      });
 
-      if (replacementIndex >= 0) {
-        useSessionConversationStore.getState().updateLastAssistantMessage(
-          trackedSessionId,
-          replacementContent
-        );
-      } else {
-        useSessionConversationStore.getState().appendMessage(trackedSessionId, providerEventMessage);
+        useSessionConversationStore.getState().setLastDialogContent(trackedSessionId, fallbackMessage, {
+          kind: 'assistant',
+          updatedAt: Date.now(),
+        });
+        useVoiceSessionStore.getState().setVoiceError(trackedSessionId, fallbackMessage);
       }
-
-      useSessionConversationStore.getState().setLastDialogContent(trackedSessionId, fallbackMessage, {
-        kind: 'assistant',
-        updatedAt: Date.now(),
-      });
-      useVoiceSessionStore.getState().setVoiceError(trackedSessionId, fallbackMessage);
 
       const dialogKind = isAuthRequired ? 'account' : isQuotaExceeded ? 'quota' : null;
       if (dialogKind) {

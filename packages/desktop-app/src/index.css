@@ -1980,7 +1980,7 @@ h6 {
 
 .aglit-new-chat-stream-focused-layout.has-preview-rail {
   grid-template-columns: minmax(0, 1fr) 204px;
-  gap: 12px;
+  gap: 8px;
 }
 
 .aglit-new-chat-stream-primary {
@@ -1990,7 +1990,7 @@ h6 {
   overflow: hidden;
   border-radius: 20px;
   border: 0;
-  background: #000;
+  background: transparent;
   box-shadow: none;
 }
 
@@ -1999,7 +1999,9 @@ h6 {
   min-height: 0;
   min-width: 0;
   flex-direction: column;
-  gap: 10px;
+  justify-content: flex-start;
+  align-items: stretch;
+  gap: 8px;
   overflow-y: auto;
   overflow-x: hidden;
   border-radius: 16px;
@@ -2017,7 +2019,7 @@ h6 {
   .aglit-new-chat-stream-focused-layout.has-preview-rail {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) auto;
-    gap: 10px;
+    gap: 8px;
   }
 
   .aglit-new-chat-stream-focused-layout.has-preview-rail .aglit-new-chat-stream-primary {
@@ -2029,6 +2031,7 @@ h6 {
   .aglit-new-chat-stream-preview-rail {
     max-height: 148px;
     flex-direction: row;
+    justify-content: flex-start;
     overflow-x: auto;
     overflow-y: hidden;
     padding: 2px 1px;
@@ -2048,6 +2051,7 @@ h6 {
 .aglit-new-chat-stream-primary [data-testid='webrtc-live-stream-surface'] {
   border-radius: inherit;
   overflow: hidden;
+  background: transparent !important;
 }
 
 .aglit-new-chat-stream-primary [data-testid='webrtc-live-stream-surface'],
@@ -2295,7 +2299,7 @@ h6 {
     height: auto;
     max-height: min(58dvh, 520px);
     flex-direction: column;
-    gap: 10px;
+    gap: 8px;
     overflow-y: auto;
     padding: 0;
   }
@@ -2305,6 +2309,7 @@ h6 {
     width: 100%;
     max-width: 100%;
     flex-direction: row;
+    justify-content: flex-start;
     overflow-x: auto;
     overflow-y: hidden;
   }

@@ -113,6 +113,7 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
   interactionBlocked = false,
   suppressInteractionBlockedNotice = false,
   attachmentSessionId,
+  signalingSessionId,
   fitPreviewToContent = false,
   browserProfileId,
   hideUserActionsFromAgent,
@@ -441,6 +442,7 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
           workspaceId={workspaceId}
           deviceId={deviceId}
           startFrame={selectedStartFrame ?? undefined}
+          signalingSessionId={signalingSessionId}
           onChangeStartFrame={handleChangeStartFrame}
           zIndex={zIndex}
           compact={compact}
@@ -476,6 +478,7 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
           workspaceId={workspaceId}
           deviceId={deviceId}
           startFrame={selectedStartFrame ?? undefined}
+          signalingSessionId={signalingSessionId}
           onChangeStartFrame={handleChangeStartFrame}
           zIndex={zIndex}
           compact={compact}

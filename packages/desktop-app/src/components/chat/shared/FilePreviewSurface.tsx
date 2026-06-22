@@ -99,9 +99,9 @@ export const FilePreviewSurface = memo(function FilePreviewSurface({
     'idle'
   );
 
-  const containerClass = `overflow-hidden rounded-lg border border-slate-800/70 bg-slate-950/70 ${className ?? ''}`;
-  const markdownContainerClass = `overflow-hidden rounded-lg border border-slate-800/70 ${className ?? ''}`;
-  const mediaClass = `h-auto w-full object-contain bg-slate-900 ${maxHeightClassName}`;
+  const containerClass = `overflow-hidden rounded-lg border border-black/10 bg-white/55 text-black ${className ?? ''}`;
+  const markdownContainerClass = `overflow-hidden rounded-lg border border-black/10 bg-white/55 text-black ${className ?? ''}`;
+  const mediaClass = `h-auto w-full object-contain bg-transparent ${maxHeightClassName}`;
 
   useEffect(() => {
     let isActive = true;
@@ -189,19 +189,19 @@ export const FilePreviewSurface = memo(function FilePreviewSurface({
       <div className={markdownContainerClass}>
         {textPreviewState === 'ready' && textContent !== null ? (
           <pre
-            className={`w-full overflow-auto whitespace-pre-wrap p-3 text-[11px] font-mono text-slate-200 ${maxHeightClassName}`}
+            className={`w-full overflow-auto whitespace-pre-wrap p-3 text-[11px] font-mono text-black ${maxHeightClassName}`}
           >
             {textContent}
           </pre>
         ) : textPreviewState === 'loading' ? (
           <div
-            className={`flex w-full items-center justify-center text-xs text-slate-500 ${maxHeightClassName}`}
+            className={`flex w-full items-center justify-center text-xs text-black/65 ${maxHeightClassName}`}
           >
             Loading preview...
           </div>
         ) : (
           <div
-            className={`flex w-full items-center justify-center gap-2 text-xs text-slate-500 ${maxHeightClassName}`}
+            className={`flex w-full items-center justify-center gap-2 text-xs text-black/65 ${maxHeightClassName}`}
           >
             <FileIcon className="h-4 w-4" />
             Preview unavailable
@@ -216,19 +216,19 @@ export const FilePreviewSurface = memo(function FilePreviewSurface({
       <div className={containerClass}>
         {textPreviewState === 'ready' && textContent !== null ? (
           <pre
-            className={`w-full overflow-auto whitespace-pre-wrap p-3 text-[11px] font-mono text-slate-200 ${maxHeightClassName}`}
+            className={`w-full overflow-auto whitespace-pre-wrap p-3 text-[11px] font-mono text-black ${maxHeightClassName}`}
           >
             {textContent}
           </pre>
         ) : textPreviewState === 'loading' ? (
           <div
-            className={`flex w-full items-center justify-center text-xs text-slate-500 ${maxHeightClassName}`}
+            className={`flex w-full items-center justify-center text-xs text-black/65 ${maxHeightClassName}`}
           >
             Loading preview...
           </div>
         ) : (
           <div
-            className={`flex w-full items-center justify-center gap-2 text-xs text-slate-500 ${maxHeightClassName}`}
+            className={`flex w-full items-center justify-center gap-2 text-xs text-black/65 ${maxHeightClassName}`}
           >
             <FileIcon className="h-4 w-4" />
             Preview unavailable
@@ -241,7 +241,7 @@ export const FilePreviewSurface = memo(function FilePreviewSurface({
   return (
     <div className={containerClass}>
       <div
-        className={`flex w-full items-center justify-center gap-2 text-xs text-slate-500 ${maxHeightClassName}`}
+        className={`flex w-full items-center justify-center gap-2 text-xs text-black/65 ${maxHeightClassName}`}
       >
         <FileIcon className="h-4 w-4" />
         Preview unavailable

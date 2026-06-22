@@ -51,6 +51,19 @@ const getPathFileName = (filePath: string): string => {
   return segments[segments.length - 1] ?? filePath;
 };
 
+const getPathDisplayName = (filePath: string): string => {
+  const normalized = filePath.replace(/\\/g, '/');
+  const repoMarker = '/Projects/aglit-ai/';
+  const repoMarkerIndex = normalized.indexOf(repoMarker);
+  if (repoMarkerIndex >= 0) {
+    return normalized.slice(repoMarkerIndex + repoMarker.length);
+  }
+  if (/^(?:packages|apps|scripts|codex-skills|docs|config|src)\//.test(normalized)) {
+    return normalized;
+  }
+  return getPathFileName(filePath);
+};
+
 const looksLikeOpaquePath = (value: string | null | undefined): boolean => {
   if (!value) {
     return true;
@@ -212,7 +225,7 @@ export const getSessionFileActivityItems = (
         stream,
         filePath,
         fileName: getPathFileName(filePath),
-        displayPath: getPathFileName(filePath),
+        displayPath: getPathDisplayName(filePath),
         frames,
         latestFrame,
         latestTimestamp,

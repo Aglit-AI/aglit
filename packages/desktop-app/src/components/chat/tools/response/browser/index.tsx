@@ -261,6 +261,9 @@ export const BrowserExecuteJavascriptResponse = memo(({ isError, _meta }: ToolRe
     status: result?.status,
     progress: result?.progress,
   };
+  const visibleLogs = Array.isArray(logs) && logs.length === 0 ? undefined : logs;
+  const visibleTotalCount =
+    Array.isArray(logs) && logs.length === 0 && totalCount === 0 ? undefined : totalCount;
   return (
     <div className="space-y-1.5">
       <div
@@ -282,8 +285,8 @@ export const BrowserExecuteJavascriptResponse = memo(({ isError, _meta }: ToolRe
           { label: t('toolResponse.labels.url'), value: url },
           { label: t('toolResponse.labels.title'), value: title },
           { label: t('toolResponse.labels.remaining'), value: remainingTabs },
-          { label: t('toolResponse.labels.logs'), value: logs },
-          { label: t('toolResponse.labels.total'), value: totalCount },
+          { label: t('toolResponse.labels.logs'), value: visibleLogs },
+          { label: t('toolResponse.labels.total'), value: visibleTotalCount },
           { label: t('toolResponse.labels.page'), value: page },
           { label: t('toolResponse.labels.file'), value: fileName },
           { label: t('toolResponse.labels.size'), value: fileSize },

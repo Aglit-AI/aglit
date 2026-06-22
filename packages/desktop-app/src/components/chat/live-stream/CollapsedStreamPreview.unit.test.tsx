@@ -17,9 +17,12 @@ jest.mock('../../../stores/liveStreamStore', () => ({
   ) => selector(mockLiveStreamState),
   deriveStreamTargetHints: () => ({}),
   findBestMatchingLiveStreamAcrossSessions: () => null,
+  getFileFrames: (entry: LiveStream) =>
+    (entry.frames ?? []).filter(frame => frame?.type === 'file'),
   getVisualFrames: (entry: LiveStream) =>
     (entry.frames ?? []).filter(frame => frame?.type === 'visual'),
   hasUniqueStreamTargetTuple: () => false,
+  isFileStream: (entry: LiveStream) => entry.appId === 'file',
   isTerminalStream: (entry: LiveStream) => entry.appId === 'terminal',
   streamMatchesTargetTuple: () => false,
 }));
@@ -139,6 +142,19 @@ const buildTerminalStreamWithVisualFrame = (): LiveStream =>
         timestamp: 101,
       },
     ],
+  }) as LiveStream;
+
+const buildDesktopStream = (framePath = '/frames/desktop.png'): LiveStream =>
+  ({
+    ...buildMeridianStream(framePath, 700),
+    streamId: 'desktop-stream',
+    appId: 'desktop',
+    appName: 'Desktop',
+    appIcon: null,
+    displayName: 'Desktop',
+    type: 'desktop',
+    windowId: 'display-1',
+    status: 'running',
   }) as LiveStream;
 
 type CollapsedStreamPreviewTestProps = ComponentProps<typeof CollapsedStreamPreview>;
@@ -356,6 +372,49 @@ describe('CollapsedStreamPreview', () => {
     await cleanup();
   });
 
+  it('ignores html visual frame candidates and does not render terminal content for non-terminal streams', async () => {
+    mockTerminalStreamContent = 'Terminal output that should not appear in a browser preview';
+    mockLiveStreamState = {
+      streams: {
+        'html-session': {
+          'html-stream': {
+            ...buildMeridianStream(
+              '/session-assets/session-1/live-streams/browser/index.html',
+              200
+            ),
+            sessionId: 'html-session',
+            streamId: 'html-stream',
+            frames: [
+              {
+                type: 'visual',
+                path: 'data:text/html;base64,PGh0bWw+PC9odG1sPg==',
+                sessionAssetUri: '/session-assets/session-1/live-streams/browser/index.html',
+                timestamp: 200,
+              } as any,
+              {
+                type: 'terminal',
+                path: '/session-assets/session-1/live-streams/browser/terminal.json',
+                timestamp: 201,
+              } as any,
+            ],
+          } as LiveStream,
+        },
+      },
+    };
+
+    const { container, queryByTestId, cleanup } = await renderCollapsedStreamPreview({
+      sessionId: 'html-session',
+      streamId: 'html-stream',
+    });
+
+    await flushEffects();
+    expect(queryByTestId('collapsed-preview-frame')).toBeNull();
+    expect(queryByTestId('collapsed-terminal-pty')).toBeNull();
+    expect(container.textContent).toContain('Connecting');
+    expect(container.textContent).not.toContain('Terminal output that should not appear');
+    await cleanup();
+  });
+
   it('keeps showing the last loaded visual thumbnail until the next frame loads', async () => {
     const createdImages: Array<{
       src: string;
@@ -521,6 +580,94 @@ describe('CollapsedStreamPreview', () => {
     await cleanup();
   });
 
+  it('renders session file activity thumbnails as filename lists without file content', async () => {
+    mockLiveStreamState = {
+      streams: {
+        'session-1': {
+          'session-file-activity:session-1': {
+            streamId: 'session-file-activity:session-1',
+            appId: 'file',
+            appName: 'Files',
+            windowId: 'session-file-activity:session-1',
+            windowName: 'Files',
+            status: 'running',
+            timestamp: 300,
+            createdAt: 300,
+            updatedAt: 300,
+            sessionId: 'session-1',
+            agentId: 'agent-1',
+            frames: [],
+          } as LiveStream,
+          'file-stream-1': {
+            streamId: 'file-stream-1',
+            appId: 'file',
+            appName: 'File',
+            windowId: '/Users/admin/Projects/aglit-ai/packages/desktop-app/src/App.tsx',
+            windowName: '/Users/admin/Projects/aglit-ai/packages/desktop-app/src/App.tsx',
+            status: 'running',
+            timestamp: 100,
+            createdAt: 100,
+            updatedAt: 100,
+            sessionId: 'session-1',
+            agentId: 'agent-1',
+            frames: [
+              {
+                type: 'file',
+                operation: 'update',
+                timestamp: 100,
+                diff: '+SECRET_SOURCE_LINE_SHOULD_NOT_RENDER',
+                after: 'FULL_FILE_CONTENT_SHOULD_NOT_RENDER',
+                summary: 'Updated App.tsx',
+                metadata: {
+                  filePath: '/Users/admin/Projects/aglit-ai/packages/desktop-app/src/App.tsx',
+                },
+              },
+            ],
+          } as LiveStream,
+          'file-stream-2': {
+            streamId: 'file-stream-2',
+            appId: 'file',
+            appName: 'File',
+            windowId: '/Users/admin/Projects/aglit-ai/packages/public-api/src/worker/index.ts',
+            windowName: '/Users/admin/Projects/aglit-ai/packages/public-api/src/worker/index.ts',
+            status: 'running',
+            timestamp: 200,
+            createdAt: 200,
+            updatedAt: 200,
+            sessionId: 'session-1',
+            agentId: 'agent-1',
+            frames: [
+              {
+                type: 'file',
+                operation: 'create',
+                timestamp: 200,
+                after: 'ANOTHER_CONTENT_SHOULD_NOT_RENDER',
+                summary: 'Created index.ts',
+                metadata: {
+                  filePath:
+                    '/Users/admin/Projects/aglit-ai/packages/public-api/src/worker/index.ts',
+                },
+              },
+            ],
+          } as LiveStream,
+        },
+      },
+    };
+
+    const { getByTestId, cleanup } = await renderCollapsedStreamPreview({
+      sessionId: 'session-1',
+      streamId: 'session-file-activity:session-1',
+    });
+
+    const fileList = getByTestId('session-file-activity-file-list');
+    expect(fileList.textContent).toContain('packages/desktop-app/src/App.tsx');
+    expect(fileList.textContent).toContain('packages/public-api/src/worker/index.ts');
+    expect(fileList.textContent).not.toContain('SECRET_SOURCE_LINE_SHOULD_NOT_RENDER');
+    expect(fileList.textContent).not.toContain('FULL_FILE_CONTENT_SHOULD_NOT_RENDER');
+    expect(fileList.textContent).not.toContain('ANOTHER_CONTENT_SHOULD_NOT_RENDER');
+    await cleanup();
+  });
+
   it('renders a live WebRTC preview for running visual streams without thumbnail frames', async () => {
     mockLiveStreamState = {
       streams: {
@@ -585,6 +732,29 @@ describe('CollapsedStreamPreview', () => {
     expect(getByTestId('collapsed-webrtc-preview').getAttribute('data-stream-id')).toBe(
       'web-stream'
     );
+    await cleanup();
+  });
+
+  it('uses a stable frame thumbnail for running desktop streams instead of a WebRTC preview', async () => {
+    mockLiveStreamState = {
+      streams: {
+        'session-1': {
+          'desktop-stream': buildDesktopStream('/frames/desktop-last-frame.png'),
+        },
+      },
+    };
+
+    const { getByTestId, queryByTestId, cleanup } = await renderCollapsedStreamPreview({
+      sessionId: 'session-1',
+      streamId: 'desktop-stream',
+      workspaceId: 'workspace-1',
+      deviceId: 'device-1',
+    });
+
+    expect(getByTestId('collapsed-preview-frame').getAttribute('src')).toBe(
+      '/frames/desktop-last-frame.png'
+    );
+    expect(queryByTestId('collapsed-webrtc-preview')).toBeNull();
     await cleanup();
   });
 });

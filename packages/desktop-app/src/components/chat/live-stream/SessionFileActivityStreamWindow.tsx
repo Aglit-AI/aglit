@@ -47,17 +47,17 @@ const getOperationClassName = (operation: SessionFileActivityItem['operation']):
     case 'create':
     case 'insert':
     case 'append':
-      return 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200';
+      return 'border-black/10 bg-white/55 text-black';
     case 'delete':
-      return 'border-rose-500/30 bg-rose-500/10 text-rose-200';
+      return 'border-black/10 bg-white/55 text-black';
     case 'update':
     case 'replace':
-      return 'border-sky-500/30 bg-sky-500/10 text-sky-200';
+      return 'border-black/10 bg-white/55 text-black';
     case 'revert':
-      return 'border-amber-500/30 bg-amber-500/10 text-amber-200';
+      return 'border-black/10 bg-white/55 text-black';
     case 'read':
     default:
-      return 'border-slate-600/40 bg-slate-800/80 text-slate-200';
+      return 'border-black/10 bg-white/55 text-black';
   }
 };
 
@@ -156,11 +156,11 @@ export const SessionFileActivityStreamWindow = memo(function SessionFileActivity
       getSessionFileActivityItems(sessionStreams ? Object.values(sessionStreams) : [], sessionId),
     [sessionId, sessionStreams]
   );
-  const footerText = `${items.length} file${items.length === 1 ? '' : 's'} viewed or edited in this session`;
+  const footerText = `${items.length} file${items.length === 1 ? '' : 's'} changed in this session`;
 
   return (
     <div
-      className={`stream-window-theme flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-slate-800/70 bg-slate-950 text-slate-100 shadow-2xl ${className ?? ''}`}
+      className={`stream-window-theme flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-black/10 bg-white/55 text-black shadow-2xl ${className ?? ''}`}
     >
       {!borderless ? (
         <LiveStreamWindowHeader
@@ -176,22 +176,42 @@ export const SessionFileActivityStreamWindow = memo(function SessionFileActivity
         />
       ) : null}
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-3">
-        <div className="flex items-center gap-2 border-b border-slate-800/70 px-1 pb-2 text-xs font-medium text-slate-300">
-          <Files className="h-4 w-4 text-sky-300" />
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <div className="flex items-center gap-2 border-b border-black/10 px-1 pb-2 text-xs font-medium text-black">
+          <Files className="h-4 w-4 text-black" />
           <span>Session file activity</span>
         </div>
-        <div className="min-h-0 flex-1 space-y-3 overflow-auto pt-3">
-          {items.length > 0 ? (
-            items.map(item => (
-              <SessionFileActivityCard key={item.stream.streamId} event={event} item={item} />
-            ))
-          ) : (
-            <div className="flex h-40 items-center justify-center text-xs text-slate-500">
-              No file activity yet.
+        {items.length > 0 ? (
+          <div className="min-h-0 flex-1 overflow-auto">
+            <div className="min-h-full md:grid md:grid-cols-[18rem_minmax(0,1fr)]">
+              <aside className="border-b border-black/10 bg-white/35 md:sticky md:top-0 md:self-start md:border-b-0 md:border-r md:border-black/10">
+                <div className="px-3 py-2 text-[10px] font-semibold uppercase tracking-normal text-black/55">
+                  Changed files
+                </div>
+                {items.map(item => (
+                  <SessionFileActivitySidebarItem key={item.stream.streamId} item={item} />
+                ))}
+              </aside>
+              <div className="min-w-0">
+                <div className="space-y-5 p-3 md:p-4">
+                  {items.map(item => (
+                    <SessionFileActivityDiffSection
+                      key={item.stream.streamId}
+                      event={event}
+                      item={item}
+                    />
+                  ))}
+                </div>
+              </div>
             </div>
-          )}
-        </div>
+          </div>
+        ) : (
+          <div className="min-h-0 flex-1 overflow-auto p-3">
+            <div className="flex h-40 items-center justify-center text-xs text-slate-500">
+              No file changes yet.
+            </div>
+          </div>
+        )}
       </div>
 
       {!borderless ? <LiveStreamWindowFooter text={footerText} variant={variant} /> : null}
@@ -199,7 +219,32 @@ export const SessionFileActivityStreamWindow = memo(function SessionFileActivity
   );
 });
 
-function SessionFileActivityCard({
+function SessionFileActivitySidebarItem({ item }: { item: SessionFileActivityItem }) {
+  const diffStats = summarizeDiff(item.diff);
+  return (
+    <div className="flex min-w-0 items-center gap-2 border-t border-black/10 px-3 py-2">
+      <FileText className="h-3.5 w-3.5 shrink-0 text-black/55" />
+      <div className="min-w-0 flex-1">
+        <div
+          className="truncate font-mono text-[11px] text-black"
+          style={{ direction: 'rtl', textAlign: 'left' }}
+          title={item.displayPath}
+        >
+          {item.displayPath}
+        </div>
+        <div className="mt-0.5 text-[10px] text-black/55">{formatOperation(item.operation)}</div>
+      </div>
+      {diffStats ? (
+        <div className="shrink-0 font-mono text-[10px]">
+          <span className="text-black">+{diffStats.added}</span>{' '}
+          <span className="text-black/65">-{diffStats.removed}</span>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function SessionFileActivityDiffSection({
   event,
   item,
 }: {
@@ -212,11 +257,17 @@ function SessionFileActivityCard({
   const preferSourcePreview = shouldPreferSourcePreview(item);
 
   return (
-    <article className="overflow-hidden rounded-lg border border-slate-800/70 bg-slate-950/70">
-      <div className="flex min-w-0 items-center justify-between gap-3 border-b border-slate-800/70 px-3 py-2">
+    <article className="overflow-hidden rounded-lg border border-black/10 bg-white/55">
+      <div className="flex min-w-0 items-center justify-between gap-3 border-b border-black/10 px-3 py-2">
         <div className="flex min-w-0 items-center gap-2">
-          <FileText className="h-4 w-4 shrink-0 text-slate-400" />
-          <span className="truncate text-xs font-semibold text-slate-100">{item.fileName}</span>
+          <FileText className="h-4 w-4 shrink-0 text-black/65" />
+          <span
+            className="truncate font-mono text-xs font-semibold text-black"
+            style={{ direction: 'rtl', textAlign: 'left' }}
+            title={item.displayPath}
+          >
+            {item.displayPath}
+          </span>
           <span
             className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-medium ${getOperationClassName(
               item.operation
@@ -227,11 +278,11 @@ function SessionFileActivityCard({
         </div>
         {diffStats ? (
           <div className="flex shrink-0 items-center gap-2 font-mono text-[11px]">
-            <span className="inline-flex items-center gap-0.5 text-emerald-300">
+            <span className="inline-flex items-center gap-0.5 text-black">
               <Plus className="h-3 w-3" />
               {diffStats.added}
             </span>
-            <span className="inline-flex items-center gap-0.5 text-rose-300">
+            <span className="inline-flex items-center gap-0.5 text-black/65">
               <Minus className="h-3 w-3" />
               {diffStats.removed}
             </span>
@@ -243,8 +294,8 @@ function SessionFileActivityCard({
           <CodePreview
             value={item.diff}
             language="diff"
-            className="min-h-[260px] max-h-[min(56vh,520px)] rounded-lg border border-slate-800/70"
-            scrollable
+            className="rounded-lg border border-black/10"
+            scrollable={false}
             showLineNumbers
             textSize="sm"
           />
@@ -252,8 +303,8 @@ function SessionFileActivityCard({
           <CodePreview
             value={previewContent}
             language={inferLanguageFromPath(item.filePath)}
-            className="min-h-[260px] max-h-[min(56vh,520px)] rounded-lg border border-slate-800/70"
-            scrollable
+            className="rounded-lg border border-black/10"
+            scrollable={false}
             showLineNumbers
             textSize="sm"
           />
@@ -265,7 +316,7 @@ function SessionFileActivityCard({
             maxHeightClassName="min-h-[260px] max-h-[min(56vh,520px)]"
           />
         ) : (
-          <div className="flex h-24 items-center justify-center text-xs text-slate-500">
+          <div className="flex h-24 items-center justify-center text-xs text-black/55">
             Preview unavailable
           </div>
         )}

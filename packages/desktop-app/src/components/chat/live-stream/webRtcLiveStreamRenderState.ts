@@ -19,3 +19,11 @@ export const resolveWebRtcLiveStreamRenderState = ({
     showStatusOverlay: !hasConnectedRemoteVideoTrack || waitingForDecodedVideo,
   };
 };
+
+export const shouldShowWebRtcFallbackFrame = ({
+  latestFramePath,
+  hasRenderableVideo,
+}: {
+  latestFramePath: string | null | undefined;
+  hasRenderableVideo: boolean;
+}): boolean => Boolean(latestFramePath && !hasRenderableVideo);

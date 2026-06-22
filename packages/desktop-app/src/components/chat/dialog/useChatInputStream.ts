@@ -593,6 +593,23 @@ export const useChatInputStream = (
           return;
         }
 
+        if (isScopedRemoteContext && runtimeAPI.isTransientRemoteTunnelError(error)) {
+          console.warn('[ChatDialogController] Stream interrupted by transient remote tunnel error; reconnecting silently', {
+            sessionId: resolvedSessionId,
+            error,
+          });
+          setErrorBanner(null);
+          updateStreamingOutput(() => '');
+          if (resolvedSessionId) {
+            markSessionActive(resolvedSessionId, {
+              isStreaming: false,
+              lastActivity: Date.now(),
+            });
+          }
+          clearStopLatch();
+          return;
+        }
+
         console.error('❌ Stream error', error);
         const message =
           error instanceof Error ? error.message : 'Agent reported an error while processing.';

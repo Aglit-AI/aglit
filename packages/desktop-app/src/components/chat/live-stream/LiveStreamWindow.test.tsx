@@ -18,8 +18,18 @@ jest.mock('./VisualLiveStreamWindow', () => ({
 }));
 
 jest.mock('./WebRTCLiveStreamWindow', () => ({
-  WebRTCLiveStreamWindow: ({ event }: { event: LiveStream }) => (
-    <div data-testid="webrtc-live-stream-window" data-app-id={event.appId} />
+  WebRTCLiveStreamWindow: ({
+    event,
+    signalingSessionId,
+  }: {
+    event: LiveStream;
+    signalingSessionId?: string;
+  }) => (
+    <div
+      data-testid="webrtc-live-stream-window"
+      data-app-id={event.appId}
+      data-signaling-session-id={signalingSessionId ?? ''}
+    />
   ),
 }));
 
@@ -80,6 +90,23 @@ describe('LiveStreamWindow', () => {
 
     expect(screen.getByTestId('webrtc-live-stream-window')).toBeTruthy();
     expect(screen.queryByTestId('visual-live-stream-window')).toBeNull();
+  });
+
+  it('passes an explicit signaling session id to WebRTC windows for synthetic stream sessions', () => {
+    render(
+      <LiveStreamWindow
+        event={{
+          ...buildDesktopEvent(),
+          sessionId: 'stream-only-default-device-root-agent',
+        }}
+        signalingSessionId="chat-session-1"
+        variant="preview"
+      />
+    );
+
+    expect(screen.getByTestId('webrtc-live-stream-window').getAttribute('data-signaling-session-id')).toBe(
+      'chat-session-1'
+    );
   });
 
   it('routes with the resolved live stream app id after matching a thumbnail target', () => {

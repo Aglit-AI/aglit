@@ -1,5 +1,5 @@
 export const MAX_FULL_TERMINAL_CONTENT_CHARS = 200_000;
-export const MAX_COMPACT_TERMINAL_CONTENT_CHARS = 80_000;
+export const MAX_COMPACT_TERMINAL_CONTENT_CHARS = 24_000;
 
 export function capTerminalContent(value: string, maxChars: number): string {
   if (!value || value.length <= maxChars) {

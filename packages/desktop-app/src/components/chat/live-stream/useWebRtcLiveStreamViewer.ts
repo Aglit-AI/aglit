@@ -34,6 +34,8 @@ import {
   hasWebRtcTurnIceServer,
   isHardWebRtcPollingFailure,
   isScopedRemoteChat,
+  shouldScheduleWebRtcPollingFailureReconnect,
+  shouldTerminateWebRtcSessionAfterPollingFailure,
   isStaleWebRtcSessionFailure,
   isTransientWebRtcFailure,
   isUsablePeerConnection,
@@ -49,15 +51,18 @@ import {
 
 const WEBRTC_CREATE_SESSION_TIMEOUT_MS = 20_000;
 const WEBRTC_SIGNALING_REQUEST_TIMEOUT_MS = 20_000;
-const WEBRTC_SIGNALING_POLL_MS = 80;
+const WEBRTC_SIGNALING_POLL_MS = 250;
 const WEBRTC_HEARTBEAT_POLL_MS = 5_000;
 const WEBRTC_CONNECTED_POLL_FAILURE_BACKOFF_MS = 750;
 const WEBRTC_CONNECTED_POLL_MAX_DELAY_MS = 5_000;
-const WEBRTC_DISCONNECTED_RESTART_GRACE_MS = 8_000;
-const WEBRTC_FOCUSED_DISCONNECTED_RESTART_GRACE_MS = 5_000;
+// Let the media-progress watchdog decide whether a disconnected peer is truly dead.
+// A shorter ICE grace tears down still-renderable video and causes visible flicker.
+const WEBRTC_DISCONNECTED_RESTART_GRACE_MS = 40_000;
+const WEBRTC_FOCUSED_DISCONNECTED_RESTART_GRACE_MS = 40_000;
 const WEBRTC_FOCUS_RETRY_COOLDOWN_MS = 1_000;
-const WEBRTC_ACTIVE_RECONNECT_INTERVAL_MS = 3_000;
-const WEBRTC_TRANSIENT_STARTUP_RETRY_MS = 5_000;
+const WEBRTC_ACTIVE_RECONNECT_INTERVAL_MS = 10_000;
+const WEBRTC_RECONNECT_REQUEST_COOLDOWN_MS = 30_000;
+const WEBRTC_TRANSIENT_STARTUP_RETRY_MS = 12_000;
 const WEBRTC_MEDIA_PROGRESS_GRACE_MS = 20_000;
 const WEBRTC_MEDIA_PROGRESS_POLL_MS = 2_000;
 const WEBRTC_MEDIA_STALLED_SAMPLE_LIMIT = 8;
@@ -65,6 +70,23 @@ const MOBILE_WEBRTC_HANDSHAKE_TIMEOUT_MS = 65_000;
 const MOBILE_WEBRTC_SIGNALING_POLL_MS = 250;
 const sanitizeRemoteAnswerSdp = (sdp: string): string =>
   sdp.replace(/^a=max-message-size:.*(?:\r?\n)?/gm, '');
+
+const shouldLogWebRtcViewerDebug = (): boolean =>
+  typeof window !== 'undefined' &&
+  ((window as any).__AGLIT_DEBUG_WEBRTC__ === true ||
+    window.location.search.includes('debugWebRtc=1') ||
+    window.localStorage.getItem('aglit.debugWebRtc') === '1');
+
+const logWebRtcViewerDebug = (message: string, payload?: unknown): void => {
+  if (!shouldLogWebRtcViewerDebug()) {
+    return;
+  }
+  if (payload === undefined) {
+    console.log(message);
+    return;
+  }
+  console.log(message, payload);
+};
 
 const getWebRtcHandshakeTimeoutMs = (): number => {
   if (isMobileWebRtcClient()) {
@@ -75,6 +97,11 @@ const getWebRtcHandshakeTimeoutMs = (): number => {
 
 const getWebRtcSignalingPollMs = (): number =>
   isMobileWebRtcClient() ? MOBILE_WEBRTC_SIGNALING_POLL_MS : WEBRTC_SIGNALING_POLL_MS;
+
+const shouldCreateChatScopedWebRtcSession = (sessionId: string): boolean => {
+  const trimmed = sessionId.trim();
+  return trimmed.length > 0 && !trimmed.startsWith('stream-only-');
+};
 
 const preferMobileRenderableVideoCodecs = (transceiver: RTCRtpTransceiver): void => {
   if (!isMobileWebRtcClient()) {
@@ -117,7 +144,7 @@ const preferMobileRenderableVideoCodecs = (transceiver: RTCRtpTransceiver): void
   );
   try {
     transceiver.setCodecPreferences([...h264Codecs, ...h264RtxCodecs, ...remainingCodecs]);
-    console.log('[WebRTCLiveStreamWindow] Preferred H264 codecs for mobile viewer', {
+    logWebRtcViewerDebug('[WebRTCLiveStreamWindow] Preferred H264 codecs for mobile viewer', {
       h264CodecCount: h264Codecs.length,
       h264RtxCodecCount: h264RtxCodecs.length,
       totalCodecCount: codecs.length,
@@ -214,6 +241,7 @@ export const useWebRtcLiveStreamViewer = ({
   browserTabId,
   deviceId,
   desktopDisplayId,
+  speakerAudioEnabled = false,
   viewerMicrophoneEnabled = false,
   restartNonce,
   remoteRuntimeAuthReady,
@@ -258,6 +286,7 @@ export const useWebRtcLiveStreamViewer = ({
   const webRtcStartTimerRef = useRef<number | null>(null);
   const viewerTargetKeyRef = useRef<string | null>(null);
   const viewerStartAttemptKeyRef = useRef<string | null>(null);
+  const webRtcStaleSessionStoppedRef = useRef(false);
   const viewerMicrophoneStreamRef = useRef<MediaStream | null>(null);
   const viewerAuthPrimedSessionRef = useRef<string | null>(null);
   const webRtcResolvedAgentIdRef = useRef<string | null>(null);
@@ -267,6 +296,7 @@ export const useWebRtcLiveStreamViewer = ({
   const webRtcDisconnectedRestartTimerRef = useRef<number | null>(null);
   const webRtcInputChannelRestartTimerRef = useRef<number | null>(null);
   const webRtcStartupRetryTimerRef = useRef<number | null>(null);
+  const webRtcLastReconnectRequestAtRef = useRef(0);
   const isTerminalWebRtcHostError = useCallback(
     (payload: { message?: string; code?: string } | null): boolean => {
       const code = typeof payload?.code === 'string' ? payload.code.toLowerCase() : '';
@@ -323,6 +353,48 @@ export const useWebRtcLiveStreamViewer = ({
     },
     [sessionId, streamId]
   );
+  const requestRateLimitedWebRtcReconnect = useCallback(
+    (
+      reason: string,
+      options: { bootstrapping?: boolean; clearUnavailable?: boolean } = {}
+    ): boolean => {
+      const now = Date.now();
+      const elapsedMs = now - webRtcLastReconnectRequestAtRef.current;
+      if (
+        webRtcLastReconnectRequestAtRef.current > 0 &&
+        elapsedMs < WEBRTC_RECONNECT_REQUEST_COOLDOWN_MS
+      ) {
+        recordViewerDebugStep('reconnect-request-skipped-cooldown', {
+          reason,
+          elapsedMs,
+          cooldownMs: WEBRTC_RECONNECT_REQUEST_COOLDOWN_MS,
+        });
+        return false;
+      }
+
+      webRtcLastReconnectRequestAtRef.current = now;
+      recordViewerDebugStep('reconnect-request-accepted', { reason });
+      if (options.clearUnavailable) {
+        setWebRtcUnavailableMessage(null);
+      }
+      if (options.bootstrapping) {
+        setWebRtcBootstrapping(true);
+      }
+      enableWebRtcForStream(webRtcStateKey);
+      clearWebRtcAttemptForStream(webRtcStateKey);
+      requestWebRtcRetryForStream(webRtcStateKey);
+      viewerStartAttemptKeyRef.current = null;
+      setRestartNonce(version => version + 1);
+      return true;
+    },
+    [
+      recordViewerDebugStep,
+      setRestartNonce,
+      setWebRtcBootstrapping,
+      setWebRtcUnavailableMessage,
+      webRtcStateKey,
+    ]
+  );
   const stopWebRtcViewer = useCallback(
     (options?: {
       terminateRemoteSession?: boolean;
@@ -338,7 +410,7 @@ export const useWebRtcLiveStreamViewer = ({
       const shouldPreserveRemoteStream =
         options?.preserveRemoteStream === true && !shouldTerminateRemoteSession;
       if (nextSessionId || webRtcPeerRef.current || webRtcStartingRef.current) {
-        console.log('[WebRTCLiveStreamWindow] Stopping WebRTC viewer', {
+        logWebRtcViewerDebug('[WebRTCLiveStreamWindow] Stopping WebRTC viewer', {
           sessionId,
           streamId,
           webrtcSessionId: nextSessionId,
@@ -491,7 +563,7 @@ export const useWebRtcLiveStreamViewer = ({
       !sessionId ||
       !streamId
     ) {
-      console.log(
+      logWebRtcViewerDebug(
         '[WebRTCLiveStreamWindow] Skipping WebRTC viewer start because prerequisites are not met',
         {
           shouldUseDedicatedWebRtc,
@@ -507,7 +579,7 @@ export const useWebRtcLiveStreamViewer = ({
       return;
     }
     if (webRtcStartingRef.current || webRtcPeerRef.current || webRtcSessionIdRef.current) {
-      console.log(
+      logWebRtcViewerDebug(
         '[WebRTCLiveStreamWindow] Skipping WebRTC viewer start because a viewer is already active',
         {
           sessionId,
@@ -519,6 +591,7 @@ export const useWebRtcLiveStreamViewer = ({
       );
       return;
     }
+    webRtcStaleSessionStoppedRef.current = false;
     recordViewerDebugStep('start-requested', {
       remoteRuntimeAuthReady,
       shouldUseDedicatedWebRtc,
@@ -548,17 +621,13 @@ export const useWebRtcLiveStreamViewer = ({
       }
     };
     const scheduleSoftReconnect = (reason: string, delayMs = WEBRTC_TRANSIENT_STARTUP_RETRY_MS) => {
-      enableWebRtcForStream(webRtcStateKey);
-      clearWebRtcAttemptForStream(webRtcStateKey);
-      viewerStartAttemptKeyRef.current = null;
       recordViewerDebugStep('soft-reconnect-scheduled', { reason, delayMs });
       if (webRtcStartupRetryTimerRef.current != null) {
         window.clearTimeout(webRtcStartupRetryTimerRef.current);
       }
       webRtcStartupRetryTimerRef.current = window.setTimeout(() => {
         webRtcStartupRetryTimerRef.current = null;
-        requestWebRtcRetryForStream(webRtcStateKey);
-        setRestartNonce(version => version + 1);
+        requestRateLimitedWebRtcReconnect(`soft:${reason}`);
       }, delayMs);
     };
 
@@ -584,18 +653,39 @@ export const useWebRtcLiveStreamViewer = ({
       } else if (hasScopedOwnerToken) {
         viewerAuthPrimedSessionRef.current = sessionId;
       }
-      const createPath = '/chats/remote-desktop/webrtc/connect';
-      const captureSpeakerAudio = true;
-      console.log('[WebRTCLiveStreamWindow] Connecting WebRTC desktop host', {
+      const createChatScopedSession = shouldCreateChatScopedWebRtcSession(sessionId);
+      const createEndpoint = createChatScopedSession
+        ? RuntimeApiEndpoint.CREATE_REMOTE_DESKTOP_WEB_RTC_SESSION
+        : RuntimeApiEndpoint.CONNECT_REMOTE_DESKTOP_WEB_RTC_HOST;
+      const createPath = createChatScopedSession
+        ? `/chats/${sessionId}/remote-desktop/webrtc/sessions`
+        : '/chats/remote-desktop/webrtc/connect';
+      const captureSpeakerAudio = speakerAudioEnabled === true;
+      const isStreamOnlyDesktopSession = sessionId.trim().startsWith('stream-only-');
+      const normalizedStreamId =
+        isStreamOnlyDesktopSession && (!streamId || streamId === 'remote-desktop')
+          ? 'display-1'
+          : streamId;
+      const normalizedStreamType =
+        isStreamOnlyDesktopSession && !streamType ? 'desktop' : streamType;
+      const normalizedAppId = isStreamOnlyDesktopSession && !appId ? 'desktop' : appId;
+      const normalizedAppName = isStreamOnlyDesktopSession && !appName ? 'Desktop' : appName;
+      const normalizedWindowId =
+        isStreamOnlyDesktopSession && !windowId ? 'display:1' : windowId;
+      const normalizedWindowName =
+        isStreamOnlyDesktopSession && !windowName ? 'Desktop' : windowName;
+      const normalizedDesktopDisplayId =
+        isStreamOnlyDesktopSession && desktopDisplayId == null ? 1 : desktopDisplayId;
+      logWebRtcViewerDebug('[WebRTCLiveStreamWindow] Connecting WebRTC desktop host', {
         sessionId,
-        streamId,
+        streamId: normalizedStreamId,
         createPath,
-        streamType,
-        appId: appId ?? null,
-        appName: appName ?? null,
-        windowId: windowId ?? null,
-        windowName: windowName ?? null,
-        desktopDisplayId: desktopDisplayId ?? null,
+        streamType: normalizedStreamType,
+        appId: normalizedAppId ?? null,
+        appName: normalizedAppName ?? null,
+        windowId: normalizedWindowId ?? null,
+        windowName: normalizedWindowName ?? null,
+        desktopDisplayId: normalizedDesktopDisplayId ?? null,
         captureSpeakerAudio,
         viewerMicrophoneEnabled,
       });
@@ -604,18 +694,20 @@ export const useWebRtcLiveStreamViewer = ({
       });
       const createBody = await withWebRtcTimeout(
         signal =>
-          getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.CONNECT_REMOTE_DESKTOP_WEB_RTC_HOST, {
+          getRuntimeAPI().requestEndpoint(createEndpoint, {
             input: {
               sessionId,
-              streamId,
-              streamType,
-              ...(appId ? { appId } : {}),
-              ...(appName ? { appName } : {}),
-              ...(typeof windowName === 'string' && windowName.trim().length > 0
-                ? { windowTitle: windowName.trim() }
+              streamId: normalizedStreamId,
+              streamType: normalizedStreamType,
+              ...(normalizedAppId ? { appId: normalizedAppId } : {}),
+              ...(normalizedAppName ? { appName: normalizedAppName } : {}),
+              ...(typeof normalizedWindowName === 'string' && normalizedWindowName.trim().length > 0
+                ? { windowTitle: normalizedWindowName.trim() }
                 : {}),
-              ...(typeof windowId === 'string' && windowId.trim().length > 0 ? { windowId } : {}),
-              ...(desktopDisplayId != null ? { displayId: desktopDisplayId } : {}),
+              ...(typeof normalizedWindowId === 'string' && normalizedWindowId.trim().length > 0
+                ? { windowId: normalizedWindowId }
+                : {}),
+              ...(normalizedDesktopDisplayId != null ? { displayId: normalizedDesktopDisplayId } : {}),
               captureSpeakerAudio,
               sendViewerMicrophoneAudio: viewerMicrophoneEnabled,
               ...(targetAgentId ? { agentId: targetAgentId } : {}),
@@ -649,7 +741,7 @@ export const useWebRtcLiveStreamViewer = ({
       };
       const rawIceServers = normalizeWebRtcIceServers((createBody as any)?.iceServers);
       const iceServers = compactMobileWebRtcIceServers(rawIceServers);
-      console.log('[WebRTCLiveStreamWindow] Created WebRTC viewer session', {
+      logWebRtcViewerDebug('[WebRTCLiveStreamWindow] Created WebRTC viewer session', {
         sessionId: resolvedWebRtcChatSessionId,
         streamId,
         webrtcSessionId,
@@ -699,7 +791,7 @@ export const useWebRtcLiveStreamViewer = ({
         );
       }
 
-      console.log('[WebRTCLiveStreamWindow] Creating viewer peer connection', {
+      logWebRtcViewerDebug('[WebRTCLiveStreamWindow] Creating viewer peer connection', {
         sessionId,
         streamId,
         webrtcSessionId,
@@ -949,7 +1041,7 @@ export const useWebRtcLiveStreamViewer = ({
           ) {
             markInteractiveConnectionReady();
           }
-          console.log('[WebRTCLiveStreamWindow] Input data channel opened', {
+          logWebRtcViewerDebug('[WebRTCLiveStreamWindow] Input data channel opened', {
             label,
             kind,
             sessionId,
@@ -1065,7 +1157,7 @@ export const useWebRtcLiveStreamViewer = ({
         if (!isCurrentWebRtcInstance(instanceToken, peer)) {
           return;
         }
-        console.log('[WebRTCLiveStreamWindow] ICE gathering state changed', {
+        logWebRtcViewerDebug('[WebRTCLiveStreamWindow] ICE gathering state changed', {
           sessionId,
           streamId,
           webrtcSessionId,
@@ -1124,7 +1216,7 @@ export const useWebRtcLiveStreamViewer = ({
         } else if (peer.iceConnectionState === 'disconnected') {
           scheduleDisconnectedPeerRestart('ice connection disconnected');
         }
-        console.log('[WebRTCLiveStreamWindow] ICE connection state changed', {
+        logWebRtcViewerDebug('[WebRTCLiveStreamWindow] ICE connection state changed', {
           sessionId,
           streamId,
           webrtcSessionId,
@@ -1185,7 +1277,7 @@ export const useWebRtcLiveStreamViewer = ({
         } else if (peer.connectionState === 'disconnected') {
           scheduleDisconnectedPeerRestart('peer connection disconnected');
         }
-        console.log('[WebRTCLiveStreamWindow] Peer connection state changed', {
+        logWebRtcViewerDebug('[WebRTCLiveStreamWindow] Peer connection state changed', {
           sessionId,
           streamId,
           webrtcSessionId,
@@ -1229,7 +1321,7 @@ export const useWebRtcLiveStreamViewer = ({
         if (event.track.kind === 'video') {
           hasRemoteVideoTrack = true;
         }
-        console.log('[WebRTCLiveStreamWindow] Received remote media track', {
+        logWebRtcViewerDebug('[WebRTCLiveStreamWindow] Received remote media track', {
           sessionId,
           streamId,
           webrtcSessionId,
@@ -1270,7 +1362,7 @@ export const useWebRtcLiveStreamViewer = ({
         }
         if (!event.candidate || !webRtcSessionIdRef.current) {
           if (!event.candidate) {
-            console.log('[WebRTCLiveStreamWindow] Finished emitting viewer ICE candidates', {
+            logWebRtcViewerDebug('[WebRTCLiveStreamWindow] Finished emitting viewer ICE candidates', {
               sessionId,
               streamId,
               webrtcSessionId: webRtcSessionIdRef.current,
@@ -1280,7 +1372,7 @@ export const useWebRtcLiveStreamViewer = ({
           return;
         }
         viewerCandidateCount += 1;
-        console.log('[WebRTCLiveStreamWindow] Emitting viewer ICE candidate', {
+        logWebRtcViewerDebug('[WebRTCLiveStreamWindow] Emitting viewer ICE candidate', {
           sessionId,
           streamId,
           webrtcSessionId: webRtcSessionIdRef.current,
@@ -1304,7 +1396,7 @@ export const useWebRtcLiveStreamViewer = ({
         clearStaleStartupLock();
         return;
       }
-      console.log('[WebRTCLiveStreamWindow] Setting local WebRTC offer', {
+      logWebRtcViewerDebug('[WebRTCLiveStreamWindow] Setting local WebRTC offer', {
         sessionId,
         streamId,
         webrtcSessionId,
@@ -1354,7 +1446,7 @@ export const useWebRtcLiveStreamViewer = ({
         throw new Error('Failed to create WebRTC offer SDP');
       }
 
-      console.log('[WebRTCLiveStreamWindow] Submitting local WebRTC offer', {
+      logWebRtcViewerDebug('[WebRTCLiveStreamWindow] Submitting local WebRTC offer', {
         sessionId,
         streamId,
         webrtcSessionId,
@@ -1386,7 +1478,7 @@ export const useWebRtcLiveStreamViewer = ({
         clearStaleStartupLock();
         return;
       }
-      console.log('[WebRTCLiveStreamWindow] Starting WebRTC answer poll loop', {
+      logWebRtcViewerDebug('[WebRTCLiveStreamWindow] Starting WebRTC answer poll loop', {
         sessionId,
         streamId,
         webrtcSessionId,
@@ -1433,7 +1525,7 @@ export const useWebRtcLiveStreamViewer = ({
             terminateRemoteSession: false,
             preserveRemoteStream: true,
           });
-          scheduleSoftReconnect('handshake-timeout', 1_500);
+          scheduleSoftReconnect('handshake-timeout', WEBRTC_TRANSIENT_STARTUP_RETRY_MS);
         }
       }, handshakeTimeoutMs);
 
@@ -1514,7 +1606,7 @@ export const useWebRtcLiveStreamViewer = ({
               isCurrentWebRtcInstance(instanceToken, peer)
             ) {
               const rawSdp = String((signalEvent as any).payload.sdp);
-              console.log(
+              logWebRtcViewerDebug(
                 '[WebRTCLiveStreamWindow] Applying remote WebRTC answer',
                 formatWebRtcDebugPayload({
                   sessionId,
@@ -1537,7 +1629,7 @@ export const useWebRtcLiveStreamViewer = ({
                 iceConnectionState: peer.iceConnectionState,
                 connectionState: peer.connectionState,
               });
-              console.log(
+              logWebRtcViewerDebug(
                 '[WebRTCLiveStreamWindow] Applied remote WebRTC answer',
                 formatWebRtcDebugPayload({
                   sessionId,
@@ -1558,7 +1650,7 @@ export const useWebRtcLiveStreamViewer = ({
             ) {
               const candidate = (signalEvent as any).payload.candidate as RTCIceCandidateInit;
               remoteCandidateCount += 1;
-              console.log('[WebRTCLiveStreamWindow] Applying remote ICE candidate', {
+              logWebRtcViewerDebug('[WebRTCLiveStreamWindow] Applying remote ICE candidate', {
                 sessionId,
                 streamId,
                 webrtcSessionId,
@@ -1672,7 +1764,12 @@ export const useWebRtcLiveStreamViewer = ({
             shouldScheduleNextPoll = false;
             webRtcStartingRef.current = false;
             setWebRtcBootstrapping(false);
-            const terminateRemoteSession = staleSessionFailure || hardFailure || !transientFailure;
+            const terminateRemoteSession = shouldTerminateWebRtcSessionAfterPollingFailure({
+              staleSessionFailure,
+              transientFailure,
+              exceededFailureLimit,
+              hardFailure,
+            });
             console.warn('[WebRTCLiveStreamWindow] Stopping WebRTC viewer after polling failure:', {
               error: getWebRtcErrorMessage(error) || error,
               staleSessionFailure,
@@ -1681,10 +1778,14 @@ export const useWebRtcLiveStreamViewer = ({
               exceededFailureLimit,
               terminateRemoteSession,
             });
-            setWebRtcUnavailableMessage(
-              getWebRtcErrorMessage(error) ||
-                'Live stream unavailable. The app, browser tab, or window is no longer active.'
-            );
+            if (staleSessionFailure) {
+              setWebRtcUnavailableMessage(null);
+            } else {
+              setWebRtcUnavailableMessage(
+                getWebRtcErrorMessage(error) ||
+                  'Live stream unavailable. The app, browser tab, or window is no longer active.'
+              );
+            }
             recordViewerDebugStep('poll-failure', {
               webrtcSessionId: webRtcSessionIdRef.current,
               staleSessionFailure,
@@ -1694,19 +1795,25 @@ export const useWebRtcLiveStreamViewer = ({
               consecutivePollFailures,
               terminateRemoteSession,
             });
+            if (staleSessionFailure) {
+              webRtcStaleSessionStoppedRef.current = true;
+            }
             stopWebRtcViewer({
               reason: 'poll-failure',
               terminateRemoteSession,
-              preserveRemoteStream: transientFailure,
+              preserveRemoteStream: transientFailure || staleSessionFailure,
             });
-            if (staleSessionFailure || transientFailure || (exceededFailureLimit && !hardFailure)) {
+            if (
+              shouldScheduleWebRtcPollingFailureReconnect({
+                staleSessionFailure,
+                transientFailure,
+                exceededFailureLimit,
+                hardFailure,
+              })
+            ) {
               scheduleSoftReconnect(
-                staleSessionFailure
-                  ? 'poll-failure-stale-session'
-                  : exceededFailureLimit
-                    ? 'poll-failure-limit'
-                    : 'poll-failure-transient',
-                staleSessionFailure ? 750 : 1_500
+                exceededFailureLimit ? 'poll-failure-limit' : 'poll-failure-transient',
+                1_500
               );
             }
             return;
@@ -1745,7 +1852,7 @@ export const useWebRtcLiveStreamViewer = ({
         stopWebRtcViewer({
           reason: 'startup-transient-failure',
           preserveRemoteStream: true,
-          terminateRemoteSession: false,
+          terminateRemoteSession: true,
         });
         enableWebRtcForStream(webRtcStateKey);
         clearWebRtcAttemptForStream(webRtcStateKey);
@@ -1773,6 +1880,7 @@ export const useWebRtcLiveStreamViewer = ({
     browserTabId,
     deviceId,
     desktopDisplayId,
+    speakerAudioEnabled,
     viewerMicrophoneEnabled,
     isCurrentWebRtcInstance,
     isTerminalWebRtcHostError,
@@ -1955,6 +2063,7 @@ export const useWebRtcLiveStreamViewer = ({
       browserTabId,
       deviceId,
       desktopDisplayId,
+      speakerAudioEnabled,
       viewerMicrophoneEnabled,
       sessionId,
       shouldUseDedicatedWebRtc,
@@ -1965,11 +2074,13 @@ export const useWebRtcLiveStreamViewer = ({
     const previousTargetKey = viewerTargetKeyRef.current;
     if (!previousTargetKey) {
       viewerTargetKeyRef.current = nextTargetKey;
+      webRtcStaleSessionStoppedRef.current = false;
       return;
     }
     if (!nextTargetKey) {
       viewerTargetKeyRef.current = null;
       viewerStartAttemptKeyRef.current = null;
+      webRtcStaleSessionStoppedRef.current = false;
       stopWebRtcViewer({ reason: 'viewer-target-cleared' });
       return;
     }
@@ -1978,12 +2089,14 @@ export const useWebRtcLiveStreamViewer = ({
     }
     viewerTargetKeyRef.current = nextTargetKey;
     viewerStartAttemptKeyRef.current = null;
+    webRtcStaleSessionStoppedRef.current = false;
     stopWebRtcViewer({ reason: 'viewer-target-changed' });
   }, [
     browserInteractionWindowId,
     browserTabId,
     deviceId,
     desktopDisplayId,
+    speakerAudioEnabled,
     viewerMicrophoneEnabled,
     sessionId,
     shouldUseDedicatedWebRtc,
@@ -2015,6 +2128,7 @@ export const useWebRtcLiveStreamViewer = ({
       browserTabId,
       deviceId,
       desktopDisplayId,
+      speakerAudioEnabled,
       viewerMicrophoneEnabled,
       sessionId,
       shouldUseDedicatedWebRtc,
@@ -2027,7 +2141,7 @@ export const useWebRtcLiveStreamViewer = ({
       return;
     }
     viewerStartAttemptKeyRef.current = attemptKey;
-    console.log('[WebRTCLiveStreamWindow] Requesting WebRTC viewer start from effect', {
+    logWebRtcViewerDebug('[WebRTCLiveStreamWindow] Requesting WebRTC viewer start from effect', {
       shouldUseDedicatedWebRtc,
       remoteRuntimeAuthReady,
       sessionId,
@@ -2054,6 +2168,7 @@ export const useWebRtcLiveStreamViewer = ({
     browserTabId,
     deviceId,
     desktopDisplayId,
+    speakerAudioEnabled,
     viewerMicrophoneEnabled,
     setWebRtcBootstrapping,
     setWebRtcUnavailableMessage,
@@ -2131,11 +2246,7 @@ export const useWebRtcLiveStreamViewer = ({
         terminateRemoteSession: false,
         preserveRemoteStream: true,
       });
-      enableWebRtcForStream(webRtcStateKey);
-      clearWebRtcAttemptForStream(webRtcStateKey);
-      requestWebRtcRetryForStream(webRtcStateKey);
-      viewerStartAttemptKeyRef.current = null;
-      setRestartNonce(version => version + 1);
+      requestRateLimitedWebRtcReconnect(`media-progress-stalled:${reason}`);
     };
 
     const checkMediaProgress = () => {
@@ -2231,8 +2342,7 @@ export const useWebRtcLiveStreamViewer = ({
     return clearProgressTimers;
   }, [
     recordViewerDebugStep,
-    setRestartNonce,
-    setWebRtcBootstrapping,
+    requestRateLimitedWebRtcReconnect,
     setWebRtcConnected,
     setWebRtcUnavailableMessage,
     shouldUseDedicatedWebRtc,
@@ -2244,7 +2354,6 @@ export const useWebRtcLiveStreamViewer = ({
     webRtcConnectedRef,
     webRtcPeerRef,
     webRtcStartingRef,
-    webRtcStateKey,
     webRtcVideoRef,
   ]);
 
@@ -2260,6 +2369,13 @@ export const useWebRtcLiveStreamViewer = ({
     }
 
     const timer = window.setInterval(() => {
+      if (webRtcStaleSessionStoppedRef.current) {
+        recordViewerDebugStep('active-reconnect-skipped-stale-session', {
+          hasPeer: Boolean(webRtcPeerRef.current),
+          hasWebRtcSessionId: Boolean(webRtcSessionIdRef.current),
+        });
+        return;
+      }
       if (
         webRtcConnectedRef.current ||
         webRtcStartingRef.current ||
@@ -2276,13 +2392,10 @@ export const useWebRtcLiveStreamViewer = ({
         hasPeer: Boolean(webRtcPeerRef.current),
         hasWebRtcSessionId: Boolean(webRtcSessionIdRef.current),
       });
-      setWebRtcUnavailableMessage(null);
-      setWebRtcBootstrapping(true);
-      enableWebRtcForStream(webRtcStateKey);
-      clearWebRtcAttemptForStream(webRtcStateKey);
-      requestWebRtcRetryForStream(webRtcStateKey);
-      viewerStartAttemptKeyRef.current = null;
-      setRestartNonce(version => version + 1);
+      requestRateLimitedWebRtcReconnect('active-reconnect', {
+        bootstrapping: true,
+        clearUnavailable: true,
+      });
     }, WEBRTC_ACTIVE_RECONNECT_INTERVAL_MS);
 
     return () => {
@@ -2291,9 +2404,7 @@ export const useWebRtcLiveStreamViewer = ({
   }, [
     remoteRuntimeAuthReady,
     recordViewerDebugStep,
-    setRestartNonce,
-    setWebRtcBootstrapping,
-    setWebRtcUnavailableMessage,
+    requestRateLimitedWebRtcReconnect,
     shouldUseDedicatedWebRtc,
     webRtcClientActive,
     webRtcConnectTimeoutRef,
@@ -2302,7 +2413,6 @@ export const useWebRtcLiveStreamViewer = ({
     webRtcRestartTimerRef,
     webRtcSessionIdRef,
     webRtcStartingRef,
-    webRtcStateKey,
     webRtcUnavailableMessage,
   ]);
 

@@ -1,3 +1,5 @@
+import type { IncomingMessage, ServerResponse } from 'http';
+import { callLocalSdkIpc } from '@aglit-ai/sdk/dist/ipc-client';
 import react from '@vitejs/plugin-react-swc';
 import * as dotenv from 'dotenv';
 import * as fs from 'fs';
@@ -24,6 +26,67 @@ const parsePositiveInteger = (value: string | undefined): number | undefined => 
 const isDisabledFlag = (value: string | undefined): boolean => {
   return ['0', 'false', 'no', 'off'].includes(String(value || '').trim().toLowerCase());
 };
+
+const localToolExecutePathPattern =
+  /^\/api\/agents\/[^/]+(?:\/(?:v[^/]+|latest))?\/tools\/execute$/;
+
+const readJsonBody = (req: IncomingMessage): Promise<unknown> =>
+  new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    req.on('data', chunk => {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    });
+    req.on('error', reject);
+    req.on('end', () => {
+      const raw = Buffer.concat(chunks).toString('utf8').trim();
+      if (!raw) {
+        resolve(undefined);
+        return;
+      }
+      try {
+        resolve(JSON.parse(raw));
+      } catch (error) {
+        reject(error);
+      }
+    });
+  });
+
+const sendJson = (res: ServerResponse, statusCode: number, payload: unknown): void => {
+  res.statusCode = statusCode;
+  res.setHeader('content-type', 'application/json');
+  res.end(JSON.stringify(payload));
+};
+
+const localSdkToolExecutionBridge = () => ({
+  name: 'aglit-local-sdk-tool-execution-bridge',
+  configureServer(server: any) {
+    server.middlewares.use(async (req: IncomingMessage, res: ServerResponse, next: () => void) => {
+      const method = String(req.method || '').toUpperCase();
+      const pathname = new URL(req.url || '/', 'http://localhost').pathname;
+      if (method !== 'POST' || !localToolExecutePathPattern.test(pathname)) {
+        next();
+        return;
+      }
+
+      try {
+        const body = await readJsonBody(req);
+        const result = await callLocalSdkIpc({
+          method: 'POST',
+          path: pathname.replace(/^\/api/, ''),
+          body,
+        });
+        sendJson(res, 200, result ?? null);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        console.warn('[Vite LocalSDK] Failed to execute tool via local SDK IPC:', message);
+        sendJson(res, 502, {
+          error: 'local_sdk_ipc_failed',
+          message,
+        });
+      }
+    });
+  },
+});
 
 const loadMonorepoEnv = (mode: string): Record<string, string> => {
   const envFileName = mode === 'production' ? '.env.production' : '.env.development';
@@ -101,6 +164,7 @@ export default defineConfig(async ({ mode, command }) => {
     logLevel: 'warn', // Only show warnings and errors, hide transformation logs
     clearScreen: false, // Don't clear console on rebuild - preserve logs
     plugins: [
+      ...(command === 'serve' ? [localSdkToolExecutionBridge()] : []),
       react(),
       // Type-check in dev mode only (vite-plugin-checker is ESM-only, breaks prod builds)
       // Production builds should run tsc separately for type checking

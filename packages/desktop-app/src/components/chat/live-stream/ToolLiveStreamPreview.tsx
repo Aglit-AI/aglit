@@ -7,7 +7,7 @@ import log from 'electron-log/renderer';
 import { Loader2, Terminal } from 'lucide-react';
 
 import { isFileStream, isTerminalStream, useLiveStreamStore } from '../../../stores/liveStreamStore';
-import { SecureImage } from '../../shared/SecureMedia';
+import { SecureImage, fetchTextWithSignedHeaders } from '../../shared/SecureMedia';
 import { StreamFooter } from '../../shared/StreamFooter';
 import { TerminalStreamView } from './TerminalStreamView';
 import { capTerminalContentForVariant } from './terminalContentLimits';
@@ -433,11 +433,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
 
     const controller = new AbortController();
     setArchivedTerminalLoading(true);
-    fetch(terminalUrl, { signal: controller.signal })
-      .then(res => {
-        if (!res.ok) throw new Error(`Failed to load terminal content: ${res.status}`);
-        return res.text();
-      })
+    fetchTextWithSignedHeaders(terminalUrl, controller.signal)
       .then(content => {
         if (controller.signal.aborted) {
           return;

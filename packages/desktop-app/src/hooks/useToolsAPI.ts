@@ -127,6 +127,8 @@ export interface ExecuteToolOptions<
   args?: TArgs;
   /** Required reason for the tool execution */
   x_aglit_ai_tool_reason: string;
+  /** Risk score for Intelligent Approval and audited tool execution */
+  x_aglit_ai_risk_score?: number;
 }
 
 /**
@@ -219,7 +221,9 @@ export async function executeTool<
     terminalSessionId,
     hiddenFromConversation = true, // Default to true to hide UI tools from recents
     profiles,
+    x_aglit_ai_risk_score = 20,
   } = options;
+  const normalizedRiskScore = Math.max(0, Math.min(100, Math.round(x_aglit_ai_risk_score)));
 
   const isRemoteChatMode =
     typeof window !== 'undefined' &&
@@ -251,6 +255,7 @@ export async function executeTool<
       arguments: {
         ...((args as Record<string, unknown>) || {}),
         x_aglit_ai_tool_reason,
+        x_aglit_ai_risk_score: normalizedRiskScore,
         __userInitiated: userInitiated,
       } as unknown as TypedToolExecutionArguments<TToolId, TArgs>,
     },

@@ -82,7 +82,7 @@ export const shouldUseDedicatedWebRtcVisualStream = ({
   latestActivityTimestamp?: number | null;
 }): boolean =>
   hasWebRtcViewerSupport() &&
-  (variant === 'full' || variant === 'preview') &&
+  variant === 'full' &&
   Boolean(sessionId) &&
   Boolean(streamId) &&
   isWebRtcVisualStreamType(streamType) &&

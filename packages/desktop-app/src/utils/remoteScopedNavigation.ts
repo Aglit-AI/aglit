@@ -80,6 +80,29 @@ export function syncRemoteScopedUrlForView(view: View): void {
   }
 
   const state = useRemoteRouteStore.getState();
+  const routeFromLocation =
+    typeof window !== 'undefined' ? matchRemoteRoute(window.location.pathname ?? '') : null;
+  const routeMatchesCurrentScope =
+    routeFromLocation?.matched &&
+    routeFromLocation.deviceId &&
+    routeFromLocation.workspaceId &&
+    (!state.deviceId || state.deviceId === routeFromLocation.deviceId) &&
+    (!state.workspaceId || state.workspaceId === routeFromLocation.workspaceId);
+  if (
+    surface === 'new-chat' &&
+    routeMatchesCurrentScope &&
+    routeFromLocation.page === 'chat' &&
+    routeFromLocation.sessionId
+  ) {
+    state.replaceRoute({
+      deviceId: routeFromLocation.deviceId,
+      workspaceId: routeFromLocation.workspaceId,
+      view: 'chat',
+      sessionId: routeFromLocation.sessionId,
+      agentId: state.agentId,
+    });
+    return;
+  }
   const shouldKeepSessionContext =
     surface === 'chat' || surface === 'computer' || surface === 'terminal';
   state.replaceRoute({

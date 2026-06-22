@@ -2606,11 +2606,15 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         setRemoteHeaderSelectedDeviceId(nextDeviceId);
       }
       if (nextWorkspaceId && nextDeviceId) {
+        const routeTarget = resolveLiveRemoteRouteTarget({
+          view: 'new-chat',
+          sessionId: null,
+        });
         replaceRoute({
           deviceId: nextDeviceId,
           workspaceId: nextWorkspaceId,
-          view: 'new-chat',
-          sessionId: null,
+          view: routeTarget.view,
+          sessionId: routeTarget.sessionId,
         });
       }
       setShowLoginDialog(false);
@@ -2625,6 +2629,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       remoteHeaderSelectedDeviceId,
       remoteUserDeviceNameById,
       replaceRoute,
+      resolveLiveRemoteRouteTarget,
       runAuthCheck,
       workspaceReferenceId,
     ]

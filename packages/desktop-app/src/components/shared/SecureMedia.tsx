@@ -11,10 +11,12 @@
 import {
   AudioHTMLAttributes,
   ImgHTMLAttributes,
+  SyntheticEvent,
   TrackHTMLAttributes,
   VideoHTMLAttributes,
   forwardRef,
   memo,
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -163,7 +165,7 @@ const shouldSignRemoteMediaRequest = (): boolean => {
 };
 
 const getRemoteSessionAssetPrefix = (): string => {
-  return getRemoteMediaRouting().pagePrefix ?? '';
+  return getRemoteMediaRouting().apiPrefix ?? '';
 };
 
 export const isAnySessionAssetUri = (uri: string): boolean =>
@@ -361,7 +363,37 @@ function extractSessionIdFromSessionAssetUrl(url: string): string | null {
   }
 }
 
+const stripEmbeddedSessionAssetCacheQuery = (candidate: string): string =>
+  candidate
+    .replace(/(?:\?|%3[fF]|%253[fF])cache(?:=|%3[dD]|%253[dD])swr(?:#.*)?$/, '')
+    .replace(/(?:%3[fF]|%253[fF])t(?:%3[dD]|%253[dD])\d+(?:#.*)?$/, '');
+
+const normalizeSessionAssetHostFileCandidate = (candidate: string): string | undefined => {
+  try {
+    const base =
+      typeof window !== 'undefined' && window.location?.origin
+        ? window.location.origin
+        : URL_FALLBACK_BASE;
+    const parsed = new URL(candidate, base);
+    if (!/\/session-assets\/sessions\/[^/]+\/host-file$/i.test(parsed.pathname)) {
+      return undefined;
+    }
+    const hostPath = parsed.searchParams.get('path');
+    if (!hostPath) {
+      return undefined;
+    }
+    return absoluteSessionPathToSessionAssets(hostPath) ?? undefined;
+  } catch {
+    return undefined;
+  }
+};
+
 const normalizeCandidate = (candidate: string): string => {
+  candidate = stripEmbeddedSessionAssetCacheQuery(candidate);
+  const normalizedHostFileAsset = normalizeSessionAssetHostFileCandidate(candidate);
+  if (normalizedHostFileAsset) {
+    return normalizedHostFileAsset;
+  }
   if (
     candidate.startsWith(`${REMOTE_API_PREFIX}/session-assets/`) ||
     candidate.startsWith('/api/session-assets/') ||
@@ -618,6 +650,10 @@ export const resolveSessionAssetSrc = (
       continue;
     }
 
+    if (trimmed.startsWith('data:') && isHtmlDataUrl(trimmed)) {
+      continue;
+    }
+
     if (trimmed.startsWith('blob:') || trimmed.startsWith('data:')) {
       return trimmed;
     }
@@ -740,7 +776,8 @@ const getRuntimeMediaRequestHeaders = (
 
 const fetchRemoteMediaResponse = async (
   targetUrl: string,
-  headers: Record<string, string>
+  headers: Record<string, string>,
+  signal?: AbortSignal
 ): Promise<Response> => {
   const runtimePath = getRuntimeMediaRequestPath(targetUrl);
   if (runtimePath) {
@@ -753,6 +790,7 @@ const fetchRemoteMediaResponse = async (
     method: 'GET',
     headers,
     credentials: 'include',
+    signal,
   });
 };
 
@@ -879,6 +917,30 @@ function setCachedAssetDataUrl(cacheKey: string | undefined, dataUrl: string) {
 
 function isSuccessfulAssetResponse(response: Response | null): response is Response {
   return !!response && response.ok && response.status !== ASSET_PROCESSING_STATUS;
+}
+
+function isHtmlLikeContentType(contentType: string | null | undefined): boolean {
+  return (
+    typeof contentType === 'string' &&
+    /\b(?:text\/html|application\/xhtml\+xml)\b/i.test(contentType)
+  );
+}
+
+function isHtmlDataUrl(dataUrl: string): boolean {
+  return /^data:(?:text\/html|application\/xhtml\+xml)(?:[;,]|$)/i.test(dataUrl.trim());
+}
+
+function throwIfHtmlMediaResponse(contentType: string | null | undefined, url: string): void {
+  if (isHtmlLikeContentType(contentType)) {
+    throw new Error(`Expected media response but received HTML for ${url}`);
+  }
+}
+
+function assertNonHtmlDataUrl(dataUrl: string, url: string): string {
+  if (isHtmlDataUrl(dataUrl)) {
+    throw new Error(`Expected media data URL but received HTML for ${url}`);
+  }
+  return dataUrl;
 }
 
 async function throwForProcessingAssetResponse(response: Response): Promise<never> {
@@ -1065,12 +1127,13 @@ async function fetchWithSignedHeaders(
 
     const encryptedHeader = finalResponse.headers.get('x-aglit-encrypted') === '1';
     const contentType = finalResponse.headers.get('content-type') || '';
+    throwIfHtmlMediaResponse(contentType, lastUrlUsed);
     if (encryptedHeader) {
       const envelope = (await finalResponse.json()) as RuntimeEncryptedPayloadEnvelope;
       if (!runtimeAPI.isSecurityEncryptedEnvelope(envelope)) {
         throw new Error('Encrypted media payload malformed');
       }
-      return await decryptBinaryEnvelope(envelope, lastUrlUsed);
+      return assertNonHtmlDataUrl(await decryptBinaryEnvelope(envelope, lastUrlUsed), lastUrlUsed);
     }
 
     if (contentType.includes('application/json')) {
@@ -1078,7 +1141,10 @@ async function fetchWithSignedHeaders(
       try {
         const envelope = JSON.parse(jsonText) as RuntimeEncryptedPayloadEnvelope;
         if (runtimeAPI.isSecurityEncryptedEnvelope(envelope)) {
-          return await decryptBinaryEnvelope(envelope, lastUrlUsed);
+          return assertNonHtmlDataUrl(
+            await decryptBinaryEnvelope(envelope, lastUrlUsed),
+            lastUrlUsed
+          );
         }
       } catch (parseError) {
         console.warn('[SecureMedia] JSON parse failed while probing encrypted media:', parseError);
@@ -1091,7 +1157,7 @@ async function fetchWithSignedHeaders(
     }
 
     const blob = await finalResponse.blob();
-    return await blobToDataUrl(blob);
+    return assertNonHtmlDataUrl(await blobToDataUrl(blob), lastUrlUsed);
   })();
 
   if (enableCache && cacheKey) {
@@ -1160,14 +1226,18 @@ function toArrayBuffer(view: Uint8Array<ArrayBufferLike>): ArrayBuffer {
  * @param url - The URL to fetch (can be relative or absolute)
  * @returns The text content, or throws on failure
  */
-export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
+export async function fetchTextWithSignedHeaders(
+  url: string,
+  signal?: AbortSignal
+): Promise<string> {
   const normalizedUrl = resolveSecureMediaRequestUrl(url) ?? url;
   // If URL doesn't need secure fetch, use simple fetch
   if (!urlNeedsSecureFetch(normalizedUrl)) {
-    const response = await fetch(normalizedUrl);
+    const response = await fetch(normalizedUrl, { signal });
     if (!response.ok) {
       throw new Error(`Failed to fetch: ${response.status} ${response.statusText}`);
     }
+    throwIfHtmlMediaResponse(response.headers.get('content-type'), normalizedUrl);
     return response.text();
   }
 
@@ -1294,6 +1364,7 @@ export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
 
   const encryptedHeader = finalResponse.headers.get('x-aglit-encrypted') === '1';
   const contentType = finalResponse.headers.get('content-type') || '';
+  throwIfHtmlMediaResponse(contentType, lastUrlUsed);
   if (encryptedHeader) {
     const envelope = (await finalResponse.json()) as RuntimeEncryptedPayloadEnvelope;
     return await decryptTextEnvelope(envelope, lastUrlUsed);
@@ -1442,10 +1513,14 @@ export async function fetchArrayBufferWithSignedHeaders(url: string): Promise<Ar
 
   const encryptedHeader = finalResponse.headers.get('x-aglit-encrypted') === '1';
   const contentType = finalResponse.headers.get('content-type') || '';
+  throwIfHtmlMediaResponse(contentType, lastUrlUsed);
 
   if (encryptedHeader) {
     const envelope = (await finalResponse.json()) as RuntimeEncryptedPayloadEnvelope;
-    const dataUrl = await decryptBinaryEnvelope(envelope, lastUrlUsed);
+    const dataUrl = assertNonHtmlDataUrl(
+      await decryptBinaryEnvelope(envelope, lastUrlUsed),
+      lastUrlUsed
+    );
     return dataUrlToArrayBuffer(dataUrl);
   }
 
@@ -1454,7 +1529,10 @@ export async function fetchArrayBufferWithSignedHeaders(url: string): Promise<Ar
     try {
       const envelope = JSON.parse(jsonText) as RuntimeEncryptedPayloadEnvelope;
       if (runtimeAPI.isSecurityEncryptedEnvelope(envelope)) {
-        const dataUrl = await decryptBinaryEnvelope(envelope, lastUrlUsed);
+        const dataUrl = assertNonHtmlDataUrl(
+          await decryptBinaryEnvelope(envelope, lastUrlUsed),
+          lastUrlUsed
+        );
         return dataUrlToArrayBuffer(dataUrl);
       }
     } catch (parseError) {
@@ -1746,7 +1824,7 @@ export interface SecureImageProps extends Omit<ImgHTMLAttributes<HTMLImageElemen
  * In non-remote mode, it behaves exactly like a regular <img> tag.
  */
 const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function SecureImage(
-  { src, assetId, fallback, onSignedUrlReady, alt = '', ...props }: SecureImageProps,
+  { src, assetId, fallback, onSignedUrlReady, alt = '', onError, ...props }: SecureImageProps,
   ref
 ) {
   const remoteScopeAuthReady = useRemoteScopeStore(state => state.authReady);
@@ -1756,6 +1834,7 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
   const mountedRef = useRef(true);
   const currentUrlRef = useRef<string | undefined>(undefined);
   const currentAssetKeyRef = useRef<string | undefined>(undefined);
+  const signedUrlErrorCountsRef = useRef<Map<string, number>>(new Map());
   // Keep last good src to prevent flash - simple approach
   const lastGoodSrcRef = useRef<string | undefined>(undefined);
 
@@ -1782,17 +1861,28 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
 
     const cacheKey = getAssetCacheKey(resolvedSrc, assetId);
     const isSameAsset = cacheKey && cacheKey === currentAssetKeyRef.current;
-    if (dataSrc && isSameAsset && !isSignedSessionAssetUrl(dataSrc)) {
+    if (dataSrc && isSameAsset && !isSignedSessionAssetUrl(dataSrc) && !isHtmlDataUrl(dataSrc)) {
       currentUrlRef.current = resolvedSrc;
       currentAssetKeyRef.current = cacheKey;
       return;
     }
 
     const needsSecureFetch = urlNeedsSecureFetch(resolvedSrc);
+    if (currentUrlRef.current !== resolvedSrc) {
+      signedUrlErrorCountsRef.current.clear();
+    }
     currentUrlRef.current = resolvedSrc;
     currentAssetKeyRef.current = cacheKey;
 
     if (!needsSecureFetch) {
+      if (isHtmlDataUrl(resolvedSrc)) {
+        setDataSrc(lastGoodSrcRef.current);
+        return () => {
+          if (retryTimeout !== null) {
+            window.clearTimeout(retryTimeout);
+          }
+        };
+      }
       setDataSrc(resolvedSrc);
       lastGoodSrcRef.current = resolvedSrc;
       onSignedUrlReady?.(resolvedSrc);
@@ -1812,26 +1902,45 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
       };
     }
 
-    // If we already have a cached data URL for this asset, reuse it immediately
-    if (cacheKey) {
-      const cached = getCachedAssetDataUrl(cacheKey);
-      if (cached) {
-        setDataSrc(cached);
-        lastGoodSrcRef.current = cached;
-        onSignedUrlReady?.(cached);
-        return;
+    const resolveImageSource = async () => {
+      try {
+        const signedUrl = await runtimeAPI.signSecurityUrl(resolvedSrc);
+        if (hasUrlSignature(signedUrl)) {
+          if (mountedRef.current && currentUrlRef.current === resolvedSrc) {
+            setDataSrc(signedUrl);
+            lastGoodSrcRef.current = signedUrl;
+            onSignedUrlReady?.(signedUrl);
+          }
+          return;
+        }
+      } catch (error) {
+        console.warn(
+          '[SecureImage] Failed to sign image URL; falling back to secure fetch:',
+          error
+        );
       }
-    }
 
-    fetchWithSignedHeaders(resolvedSrc, { assetId: cacheKey })
-      .then(dataUrl => {
+      // If URL signing is unavailable, reuse a cached data URL for this asset.
+      if (cacheKey) {
+        const cached = getCachedAssetDataUrl(cacheKey);
+        if (cached && !isHtmlDataUrl(cached)) {
+          if (mountedRef.current && currentUrlRef.current === resolvedSrc) {
+            setDataSrc(cached);
+            lastGoodSrcRef.current = cached;
+            onSignedUrlReady?.(cached);
+          }
+          return;
+        }
+      }
+
+      try {
+        const dataUrl = await fetchWithSignedHeaders(resolvedSrc, { assetId: cacheKey });
         if (mountedRef.current && currentUrlRef.current === resolvedSrc) {
           setDataSrc(dataUrl);
           lastGoodSrcRef.current = dataUrl;
           onSignedUrlReady?.(dataUrl);
         }
-      })
-      .catch(async error => {
+      } catch (error) {
         if (isAssetStillProcessingError(error)) {
           if (mountedRef.current && currentUrlRef.current === resolvedSrc) {
             setDataSrc(lastGoodSrcRef.current);
@@ -1848,7 +1957,10 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
         if (mountedRef.current && currentUrlRef.current === resolvedSrc) {
           setDataSrc(urlNeedsSecureFetch(resolvedSrc) ? lastGoodSrcRef.current : resolvedSrc);
         }
-      });
+      }
+    };
+
+    void resolveImageSource();
     return () => {
       if (retryTimeout !== null) {
         window.clearTimeout(retryTimeout);
@@ -1859,11 +1971,36 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
   // Show last good src while loading to prevent flash
   const displaySrc = dataSrc ?? lastGoodSrcRef.current;
 
+  const handleImageError = useCallback(
+    (event: SyntheticEvent<HTMLImageElement, Event>) => {
+      onError?.(event);
+      const failedSrc = event.currentTarget.currentSrc || event.currentTarget.src || displaySrc;
+      const sourceUrl = currentUrlRef.current;
+      if (!failedSrc || !sourceUrl || !isSignedSessionAssetUrl(failedSrc)) {
+        return;
+      }
+      const retryKey = `${sourceUrl}\n${failedSrc}`;
+      const previousFailures = signedUrlErrorCountsRef.current.get(retryKey) ?? 0;
+      if (previousFailures >= 2) {
+        return;
+      }
+      signedUrlErrorCountsRef.current.set(retryKey, previousFailures + 1);
+      if (lastGoodSrcRef.current === failedSrc) {
+        lastGoodSrcRef.current = undefined;
+      }
+      if (mountedRef.current) {
+        setDataSrc(undefined);
+        setRetryNonce(current => current + 1);
+      }
+    },
+    [displaySrc, onError]
+  );
+
   if (!displaySrc) {
     return fallback ? <>{fallback}</> : null;
   }
 
-  return <img ref={ref} src={displaySrc} alt={alt} {...props} />;
+  return <img ref={ref} src={displaySrc} alt={alt} onError={handleImageError} {...props} />;
 });
 
 export const SecureImage = memo(SecureImageInner);

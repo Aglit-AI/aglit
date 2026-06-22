@@ -9,6 +9,8 @@ import {
   PUBLIC_LIVE_STREAM_TOOL_HOLD_MS,
   resolveOpenStreamState,
   resolvePendingStreamActivation,
+  shouldAllowPublicSidebarStreamPane,
+  shouldShowCollapsedStreamPreviews,
 } from './useLiveStreamUIHelpers';
 import {
   SESSION_FILE_ACTIVITY_STREAM_ID_PREFIX,
@@ -39,6 +41,7 @@ describe('useLiveStreamUI helper logic', () => {
       sessionId: 'session-1',
       appId: 'file',
       appName: 'File',
+      type: 'file',
       windowId: '/repo/a.ts',
       windowName: 'a.ts',
       timestamp: 10,
@@ -57,6 +60,7 @@ describe('useLiveStreamUI helper logic', () => {
       sessionId: 'session-1',
       appId: 'file',
       appName: 'File',
+      type: 'file',
       windowId: '/repo/b.ts',
       windowName: 'b.ts',
       timestamp: 20,
@@ -96,6 +100,7 @@ describe('useLiveStreamUI helper logic', () => {
         sessionId: 'session-1',
         appId: 'file',
         appName: 'File',
+        type: 'file',
         windowId: '17f7ac4e32b91c9a',
         windowName: '17f7ac4e32b91c9a',
         timestamp: 10,
@@ -116,7 +121,7 @@ describe('useLiveStreamUI helper logic', () => {
 
     expect(items).toHaveLength(1);
     expect(items[0].fileName).toBe('photo-preview.png');
-    expect(items[0].displayPath).toBe('photo-preview.png');
+    expect(items[0].displayPath).toBe('packages/app/src/photo-preview.png');
   });
 
   it('suppresses terminal ANSI artifacts from session file activity streams', () => {
@@ -125,6 +130,7 @@ describe('useLiveStreamUI helper logic', () => {
       sessionId: 'session-1',
       appId: 'file',
       appName: 'File',
+      type: 'file',
       windowId: '/session-assets/sessions/session-1/terminal-assets/terminal-1.ansi',
       windowName: 'terminal-1.ansi',
       timestamp: 30,
@@ -145,6 +151,7 @@ describe('useLiveStreamUI helper logic', () => {
       sessionId: 'session-1',
       appId: 'file',
       appName: 'File',
+      type: 'file',
       windowId: '/repo/app.ts',
       windowName: 'app.ts',
       timestamp: 20,
@@ -170,6 +177,7 @@ describe('useLiveStreamUI helper logic', () => {
       sessionId: 'session-1',
       appId: 'file',
       appName: 'File',
+      type: 'file',
       windowId: '/repo/app.ts',
       windowName: 'app.ts',
       timestamp: 20,
@@ -189,6 +197,7 @@ describe('useLiveStreamUI helper logic', () => {
       sessionId: 'session-1',
       appId: 'file',
       appName: 'File',
+      type: 'file',
       windowId: '6d9f0aabed2efc21',
       windowName: '6d9f0aabed2efc21',
       timestamp: 30,
@@ -262,7 +271,7 @@ describe('useLiveStreamUI helper logic', () => {
     ).toBe(false);
   });
 
-  it('keeps the desktop thumbnail visible when multiple streams exist in the remote split pane', () => {
+  it('hides the active desktop thumbnail when multiple streams exist in the remote split pane', () => {
     const desktopStream = {
       streamId: 'display-1',
       appId: 'desktop',
@@ -285,7 +294,7 @@ describe('useLiveStreamUI helper logic', () => {
       livePublicPaneStream: desktopStream,
     });
 
-    expect(result.map(stream => stream.streamId)).toEqual(['display-1', 'browser-1']);
+    expect(result.map(stream => stream.streamId)).toEqual(['browser-1']);
   });
 
   it('hides the active desktop thumbnail when it is the only stream already open in the pane', () => {
@@ -327,7 +336,7 @@ describe('useLiveStreamUI helper logic', () => {
     expect(result.map(stream => stream.streamId)).toEqual(['display-1']);
   });
 
-  it('keeps all desktop thumbnails while the public split pane has multiple desktop streams', () => {
+  it('hides the active desktop thumbnail while keeping other desktop thumbnails', () => {
     const activeDesktopStream = {
       streamId: 'display-1',
       sessionId: 'session-current',
@@ -352,7 +361,7 @@ describe('useLiveStreamUI helper logic', () => {
       livePublicPaneStream: activeDesktopStream,
     });
 
-    expect(result.map(stream => stream.streamId)).toEqual(['display-2', 'display-1']);
+    expect(result.map(stream => stream.streamId)).toEqual(['display-2']);
   });
 
   it('hides framed desktop thumbnails for the stream already rendered in the public split pane', () => {
@@ -372,6 +381,32 @@ describe('useLiveStreamUI helper logic', () => {
     });
 
     expect(result.map(stream => stream.streamId)).toEqual([]);
+  });
+
+  it('keeps ended desktop streams with frames renderable as stable snapshots', () => {
+    const desktopStream = {
+      streamId: 'display-1',
+      appId: 'desktop',
+      type: 'visual',
+      status: 'ended',
+      frames: [{ type: 'visual', path: 'desktop-last.jpg', timestamp: 1 }],
+    } as any;
+    const browserStream = {
+      streamId: 'browser-1',
+      appId: 'com.google.Chrome',
+      type: 'browser',
+      status: 'running',
+      frames: [{ type: 'visual', path: 'browser.jpg', timestamp: 2 }],
+    } as any;
+
+    const result = getVisibleCollapsedStreams({
+      orderedStreams: [desktopStream, browserStream],
+      isPublicLayout: true,
+      shouldRenderPublicSplitLayout: true,
+      livePublicPaneStream: browserStream,
+    });
+
+    expect(result.map(stream => stream.streamId)).toContain('display-1');
   });
 
   it('keeps the intended desktop pane out of thumbnails while live pane hydration is transient', () => {
@@ -395,7 +430,7 @@ describe('useLiveStreamUI helper logic', () => {
     expect(result.map(stream => stream.streamId)).toEqual([]);
   });
 
-  it('keeps same-session desktop thumbnails when multiple desktop streams exist', () => {
+  it('hides only the active same-session desktop thumbnail when multiple desktop streams exist', () => {
     const activeDesktopStream = {
       streamId: 'display-1',
       appId: 'desktop',
@@ -419,10 +454,10 @@ describe('useLiveStreamUI helper logic', () => {
       livePublicPaneStream: activeDesktopStream,
     });
 
-    expect(result.map(stream => stream.streamId)).toEqual(['display-1', 'dev-box-display']);
+    expect(result.map(stream => stream.streamId)).toEqual(['dev-box-display']);
   });
 
-  it('keeps same stream ID thumbnails from all sessions when multiple streams exist', () => {
+  it('keeps same stream ID thumbnails from other sessions when multiple streams exist', () => {
     const activeDesktopStream = {
       streamId: 'display-1',
       appId: 'desktop',
@@ -448,12 +483,11 @@ describe('useLiveStreamUI helper logic', () => {
     });
 
     expect(result.map(stream => `${stream.sessionId}:${stream.streamId}`)).toEqual([
-      'session-current:display-1',
       'session-previous:display-1',
     ]);
   });
 
-  it('keeps desktop and non-desktop thumbnails visible when multiple streams exist', () => {
+  it('hides the active non-desktop thumbnail while keeping other streams visible', () => {
     const desktopStream = {
       streamId: 'display-1',
       appId: 'desktop',
@@ -476,6 +510,117 @@ describe('useLiveStreamUI helper logic', () => {
       livePublicPaneStream: browserStream,
     });
 
+    expect(result.map(stream => stream.streamId)).toEqual(['display-1']);
+  });
+
+  it('deduplicates duplicate web app thumbnails by URL', () => {
+    const firstWebStream = {
+      streamId: 'web-app-1',
+      appId: 'com.google.Chrome',
+      appName: 'Web app',
+      displayName: 'Web app',
+      type: 'browser',
+      status: 'running',
+      tabUrl: 'http://localhost:6173/',
+      frames: [{ type: 'visual', path: 'web-1.jpg', timestamp: 1 }],
+    } as any;
+    const duplicateWebStream = {
+      streamId: 'web-app-2',
+      appId: 'com.google.Chrome',
+      appName: 'Web app',
+      displayName: 'Web app',
+      type: 'browser',
+      status: 'running',
+      url: 'http://localhost:6173/',
+      frames: [{ type: 'visual', path: 'web-2.jpg', timestamp: 2 }],
+    } as any;
+
+    const result = getVisibleCollapsedStreams({
+      orderedStreams: [firstWebStream, duplicateWebStream],
+      isPublicLayout: true,
+      suppressPublicStreamPane: true,
+      shouldRenderPublicSplitLayout: true,
+      livePublicPaneStream: null,
+    });
+
+    expect(result.map(stream => stream.streamId)).toEqual(['web-app-1']);
+  });
+
+  it('pins desktop stream thumbnails before other visible thumbnails', () => {
+    const browserStream = {
+      streamId: 'browser-1',
+      appId: 'com.google.Chrome',
+      appName: 'Chrome',
+      type: 'browser',
+      status: 'running',
+      frames: [{ type: 'visual', path: 'browser.jpg', timestamp: 2 }],
+    } as any;
+    const desktopStream = {
+      streamId: 'display-1',
+      appId: 'desktop',
+      appName: 'Desktop',
+      type: 'visual',
+      status: 'running',
+      frames: [{ type: 'visual', path: 'desktop.jpg', timestamp: 1 }],
+    } as any;
+
+    const result = getVisibleCollapsedStreams({
+      orderedStreams: [browserStream, desktopStream],
+      isPublicLayout: true,
+      suppressPublicStreamPane: true,
+      shouldRenderPublicSplitLayout: true,
+      livePublicPaneStream: null,
+    });
+
     expect(result.map(stream => stream.streamId)).toEqual(['display-1', 'browser-1']);
+  });
+
+  it('shows collapsed stream previews above existing public text chats', () => {
+    expect(
+      shouldShowCollapsedStreamPreviews({
+        isVoiceMode: false,
+        isPublicLayout: true,
+        isExistingRouteChatSession: true,
+        hasVisibleChatMessages: true,
+      })
+    ).toBe(true);
+  });
+
+  it('hides collapsed stream previews on empty public new chat pages', () => {
+    expect(
+      shouldShowCollapsedStreamPreviews({
+        isVoiceMode: false,
+        isPublicLayout: true,
+        isExistingRouteChatSession: false,
+        hasVisibleChatMessages: false,
+      })
+    ).toBe(false);
+  });
+
+  it('allows the public stream pane for empty scoped chat routes and stream routes only', () => {
+    expect(
+      shouldAllowPublicSidebarStreamPane({
+        isRemoteScopedWorkspaceStreamSurface: false,
+        isRemoteScopedWorkspaceChatSurface: true,
+        isExistingRouteChatSession: false,
+        hasVisibleChatMessages: false,
+      })
+    ).toBe(true);
+    expect(
+      shouldAllowPublicSidebarStreamPane({
+        isRemoteScopedWorkspaceStreamSurface: false,
+        isRemoteScopedWorkspaceChatSurface: true,
+        isExistingRouteChatSession: true,
+        hasVisibleChatMessages: true,
+      })
+    ).toBe(false);
+    expect(
+      shouldAllowPublicSidebarStreamPane({
+        isRemoteScopedWorkspaceStreamSurface: true,
+        isRemoteScopedWorkspaceChatSurface: false,
+        isExistingRouteChatSession: true,
+        hasVisibleChatMessages: true,
+      })
+    ).toBe(true);
   });
 });

@@ -1,7 +1,10 @@
 import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
 
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
-import { navigateToRemoteScopedChatSession } from './remoteScopedNavigation';
+import {
+  navigateToRemoteScopedChatSession,
+  syncRemoteScopedUrlForView,
+} from './remoteScopedNavigation';
 
 describe('navigateToRemoteScopedChatSession', () => {
   beforeEach(() => {
@@ -34,5 +37,40 @@ describe('navigateToRemoteScopedChatSession', () => {
     expect(window.location.search).toBe('');
     expect(useRemoteRouteStore.getState().agentId).toBeNull();
     expect(useRemoteRouteStore.getState().sessionInitAgentId).toBe(ROOT_AGENT_ID);
+  });
+
+  it('does not erase a concrete workspace chat session during remote view sync', () => {
+    window.history.replaceState(
+      {},
+      '',
+      '/devices/device_demo/workspaces/ws_demo/chats/session_demo'
+    );
+    useRemoteRouteStore.getState().hydrateFromLocation();
+
+    syncRemoteScopedUrlForView('new-chat');
+
+    expect(window.location.pathname).toBe(
+      '/devices/device_demo/workspaces/ws_demo/chats/session_demo'
+    );
+    expect(useRemoteRouteStore.getState().view).toBe('chat');
+    expect(useRemoteRouteStore.getState().sessionId).toBe('session_demo');
+  });
+
+  it('hydrates a concrete workspace chat session when view sync runs before the store catches up', () => {
+    window.history.replaceState(
+      {},
+      '',
+      '/devices/device_demo/workspaces/ws_demo/chats/session_demo'
+    );
+
+    syncRemoteScopedUrlForView('new-chat');
+
+    expect(window.location.pathname).toBe(
+      '/devices/device_demo/workspaces/ws_demo/chats/session_demo'
+    );
+    expect(useRemoteRouteStore.getState().deviceId).toBe('device_demo');
+    expect(useRemoteRouteStore.getState().workspaceId).toBe('ws_demo');
+    expect(useRemoteRouteStore.getState().view).toBe('chat');
+    expect(useRemoteRouteStore.getState().sessionId).toBe('session_demo');
   });
 });

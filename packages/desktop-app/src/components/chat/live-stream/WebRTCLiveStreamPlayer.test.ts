@@ -1,15 +1,17 @@
 import { shouldUseTinyLandscapeVisualStreamLayout } from './tinyLandscapeVisualStreamLayout';
 import { getLatestVisualFramePath } from './webRtcLiveStreamPlayerFrames';
+import { shouldShowWebRtcFallbackFrame } from './webRtcLiveStreamRenderState';
 
 describe('shouldUseTinyLandscapeVisualStreamLayout', () => {
   const portraitPhone = { width: 390, height: 844 };
 
   it.each(['desktop', 'app', 'browser'] as const)(
-    'uses the landscape layout for %s streams on narrow portrait viewports',
+    'uses the landscape layout for full-screen %s streams on narrow portrait viewports',
     streamType => {
       expect(
         shouldUseTinyLandscapeVisualStreamLayout({
           suppressInternalLandscapeRotation: false,
+          isFullscreenLike: true,
           isPreview: false,
           streamType,
           viewportSize: portraitPhone,
@@ -18,10 +20,26 @@ describe('shouldUseTinyLandscapeVisualStreamLayout', () => {
     }
   );
 
+  it.each(['desktop', 'app', 'browser'] as const)(
+    'does not rotate non-expanded %s streams on narrow portrait viewports',
+    streamType => {
+      expect(
+        shouldUseTinyLandscapeVisualStreamLayout({
+          suppressInternalLandscapeRotation: false,
+          isFullscreenLike: false,
+          isPreview: false,
+          streamType,
+          viewportSize: portraitPhone,
+        })
+      ).toBe(false);
+    }
+  );
+
   it('does not rotate previews', () => {
     expect(
       shouldUseTinyLandscapeVisualStreamLayout({
         suppressInternalLandscapeRotation: false,
+        isFullscreenLike: true,
         isPreview: true,
         streamType: 'app',
         viewportSize: portraitPhone,
@@ -29,16 +47,6 @@ describe('shouldUseTinyLandscapeVisualStreamLayout', () => {
     ).toBe(false);
   });
 
-  it('does not force terminal streams into landscape on narrow portrait viewports', () => {
-    expect(
-      shouldUseTinyLandscapeVisualStreamLayout({
-        suppressInternalLandscapeRotation: false,
-        isPreview: false,
-        streamType: 'terminal',
-        viewportSize: portraitPhone,
-      })
-    ).toBe(false);
-  });
 });
 
 describe('getLatestVisualFramePath', () => {
@@ -73,5 +81,25 @@ describe('getLatestVisualFramePath', () => {
         { type: 'visual', path: '   ', timestamp: 2 },
       ])
     ).toBeNull();
+  });
+});
+
+describe('shouldShowWebRtcFallbackFrame', () => {
+  it('keeps the last frame visible while WebRTC has not decoded video', () => {
+    expect(
+      shouldShowWebRtcFallbackFrame({
+        latestFramePath: 'frame-latest.webp',
+        hasRenderableVideo: false,
+      })
+    ).toBe(true);
+  });
+
+  it('hides the fallback once decoded WebRTC video is renderable', () => {
+    expect(
+      shouldShowWebRtcFallbackFrame({
+        latestFramePath: 'frame-latest.webp',
+        hasRenderableVideo: true,
+      })
+    ).toBe(false);
   });
 });

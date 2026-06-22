@@ -156,27 +156,27 @@ type HostWebRtcInputPerfBucket = {
   lastDebugId?: string;
 };
 
-const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS = 250;
-const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_ACTIVE = 250;
-const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_WARM_IDLE = 500;
-const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_COLD_IDLE = 500;
-const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_HIDDEN = 500;
+const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS = 1_000;
+const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_ACTIVE = 1_000;
+const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_WARM_IDLE = 1_500;
+const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_COLD_IDLE = 2_500;
+const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_HIDDEN = 5_000;
 const DISCONNECTED_GRACE_PERIOD_MS = 60_000;
 const PENDING_WEBRTC_SESSION_RETRY_TTL_MS = 30_000;
 const REMOTE_DESKTOP_HOST_DEFAULT_SESSION_ID = 'remote-desktop-host';
 const HOST_SESSION_NOT_FOUND_RETRY_LIMIT = 8;
 const HOST_SESSION_NOT_FOUND_RETRY_DELAY_MS = 100;
-const MAX_WEBRTC_HOSTS_PER_STREAM = 2;
-const MAX_WEBRTC_HOSTS_TOTAL = 6;
+const MAX_WEBRTC_HOSTS_PER_STREAM = 1;
+const MAX_WEBRTC_HOSTS_TOTAL = 3;
 const WEBRTC_VIEWER_HEARTBEAT_STALE_MS = 15_000;
-const DESKTOP_WEBRTC_TARGET_FPS = 30;
-const DESKTOP_WEBRTC_MAX_FPS = 30;
+const DESKTOP_WEBRTC_TARGET_FPS = 24;
+const DESKTOP_WEBRTC_MAX_FPS = 24;
 const DESKTOP_WEBRTC_MIN_FPS = 6;
-const DESKTOP_WEBRTC_CAPTURE_WIDTH = 2560;
-const DESKTOP_WEBRTC_CAPTURE_HEIGHT = 1600;
+const DESKTOP_WEBRTC_CAPTURE_WIDTH = 1920;
+const DESKTOP_WEBRTC_CAPTURE_HEIGHT = 1200;
 const DESKTOP_WEBRTC_MIN_CAPTURE_WIDTH = 1280;
 const DESKTOP_WEBRTC_MIN_CAPTURE_HEIGHT = 800;
-const DESKTOP_WEBRTC_MAX_BITRATE_BPS = 16_000_000;
+const DESKTOP_WEBRTC_MAX_BITRATE_BPS = 10_000_000;
 const DESKTOP_WEBRTC_NATIVE_SOURCE_LOOKUP_TIMEOUT_MS = 20_000;
 const DESKTOP_WEBRTC_NATIVE_PROGRESS_TIMEOUT_MS = 2_500;
 const PHYSICAL_IOS_BRIDGE_BASE_URL = 'http://192.168.64.1:51873';
@@ -205,6 +205,17 @@ const shouldLogWebRtcHostDebug = (): boolean =>
   ((window as any).__AGLIT_DEBUG_WEBRTC__ === true ||
     window.location.search.includes('debugInputEvents=1') ||
     window.localStorage.getItem('aglit.debugInputEvents') === '1');
+
+const logWebRtcHostDebug = (message: string, payload?: Record<string, unknown>): void => {
+  if (!shouldLogWebRtcHostDebug()) {
+    return;
+  }
+  if (payload === undefined) {
+    console.log(message);
+    return;
+  }
+  console.log(message, payload);
+};
 
 const getFiniteNumber = (value: unknown): number | undefined =>
   typeof value === 'number' && Number.isFinite(value) ? value : undefined;
@@ -318,6 +329,26 @@ const fetchPhysicalIosBridgeJson = async <T,>(
   }
 };
 
+const isPhysicalIosLockedError = (error: unknown): boolean =>
+  /password protected|please unlock|device is locked/i.test(
+    error instanceof Error ? error.message : String(error)
+  );
+
+const sendPhysicalIosMobileAction = async (
+  udid: string,
+  action: string,
+  timeoutMs = PHYSICAL_IOS_SCREENSHOT_TIMEOUT_MS
+): Promise<void> => {
+  const result = await fetchPhysicalIosBridgeJson<{ ok?: boolean; error?: string }>(
+    '/mobile-action',
+    { udid, action },
+    timeoutMs
+  );
+  if (result.ok === false) {
+    throw new Error(result.error || `iPhone ${action} failed`);
+  }
+};
+
 const loadImageFromDataUrl = (dataUrl: string): Promise<HTMLImageElement> =>
   new Promise((resolve, reject) => {
     const image = new Image();
@@ -376,7 +407,30 @@ const createPhysicalIosWebRtcMediaStream = async (
     await drawPngBase64(result.pngBase64);
   };
 
-  await readFrame();
+  try {
+    await sendPhysicalIosMobileAction(udid, 'wake', 8_000);
+  } catch (error) {
+    console.warn('[RemoteDesktopWebRtcHost] Physical iPhone wake failed before capture', {
+      streamId: request.streamId,
+      webrtcSessionId: request.webrtcSessionId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+
+  try {
+    await readFrame();
+  } catch (error) {
+    if (!isPhysicalIosLockedError(error)) {
+      throw error;
+    }
+    console.warn('[RemoteDesktopWebRtcHost] Physical iPhone is locked; attempting unlock before capture', {
+      streamId: request.streamId,
+      webrtcSessionId: request.webrtcSessionId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    await sendPhysicalIosMobileAction(udid, 'unlock', 25_000);
+    await readFrame();
+  }
   const mediaStream = canvas.captureStream(PHYSICAL_IOS_WEBRTC_TARGET_FPS);
   const [track] = mediaStream.getVideoTracks();
   if (track) {
@@ -652,7 +706,7 @@ const findVirtualSystemAudioInput = async (): Promise<MediaDeviceInfo | null> =>
       VIRTUAL_SYSTEM_AUDIO_DEVICE_PATTERN.test(getDeviceLabel(device))
     ) ?? null;
   if (shouldLogWebRtcHostDebug()) {
-    console.log('[RemoteDesktopWebRtcHost] macOS audio input devices for speaker fallback', {
+    logWebRtcHostDebug('[RemoteDesktopWebRtcHost] macOS audio input devices for speaker fallback', {
       inputCount: audioInputDevices.length,
       selectedVirtualInput: virtualInput ? summarizeAudioInputDevice(virtualInput) : null,
       inputs: audioInputDevices.map(summarizeAudioInputDevice),
@@ -937,7 +991,7 @@ const logWebRtcInputPerf = (
       return;
     }
 
-    console.log('[RemoteDesktopWebRtcHost][InputPerf] Coalesced move dispatch', {
+    logWebRtcHostDebug('[RemoteDesktopWebRtcHost][InputPerf] Coalesced move dispatch', {
       ...basePayload,
       moveCount: bucket.count,
       maxInputAgeMs: roundNumber(bucket.maxInputAgeMs, 1),
@@ -956,7 +1010,7 @@ const logWebRtcInputPerf = (
     return;
   }
 
-  console.log('[RemoteDesktopWebRtcHost][InputPerf] Reliable input dispatch', {
+  logWebRtcHostDebug('[RemoteDesktopWebRtcHost][InputPerf] Reliable input dispatch', {
     ...basePayload,
     ...(message.type === 'type' ? { textLength: message.text.length } : {}),
     ...(message.type === 'scroll'
@@ -1054,7 +1108,7 @@ const logWebRtcHostPerfStats = async (connection: ActiveWebRtcHostConnection): P
   }
 
   if (shouldLogWebRtcHostDebug()) {
-    console.log('[RemoteDesktopWebRtcHost][Perf] Host video stats', {
+    logWebRtcHostDebug('[RemoteDesktopWebRtcHost][Perf] Host video stats', {
       streamId: connection.request.streamId,
       webrtcSessionId: connection.request.webrtcSessionId,
       peerConnectionState: connection.peer.connectionState,
@@ -1392,7 +1446,7 @@ export function RemoteDesktopWebRtcHostProvider({
         // ignore cleanup races
       }
     }
-    console.log('[RemoteDesktopWebRtcHost] Released shared capture', {
+    logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Released shared capture', {
       captureKey,
       lifetimeMs: Date.now() - sharedCapture.createdAt,
     });
@@ -1409,7 +1463,7 @@ export function RemoteDesktopWebRtcHostProvider({
         return null;
       }
       sharedCapture.refCount += 1;
-      console.log('[RemoteDesktopWebRtcHost] Reusing shared capture', {
+      logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Reusing shared capture', {
         captureKey,
         refCount: sharedCapture.refCount,
       });
@@ -1430,7 +1484,7 @@ export function RemoteDesktopWebRtcHostProvider({
         refCount: 1,
         createdAt: Date.now(),
       });
-      console.log('[RemoteDesktopWebRtcHost] Registered shared capture', { captureKey });
+      logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Registered shared capture', { captureKey });
       return () => releaseSharedCapture(captureKey);
     },
     [releaseSharedCapture]
@@ -1483,7 +1537,7 @@ export function RemoteDesktopWebRtcHostProvider({
       void enqueueReliableInput(connection, pending.message, pending.sessionId, pending.receivedAt)
         .then(() => {
           if (shouldLogInputDebug()) {
-            console.log('[RemoteDesktopWebRtcHost] Dispatched batched type input', {
+            logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Dispatched batched type input', {
               length: pending.message.text.length,
               target: pending.message.target,
               sessionId: pending.sessionId,
@@ -1516,7 +1570,7 @@ export function RemoteDesktopWebRtcHostProvider({
       void enqueueReliableInput(connection, pending.message, pending.sessionId, pending.receivedAt)
         .then(() => {
           if (shouldLogInputDebug()) {
-            console.log('[RemoteDesktopWebRtcHost] Dispatched batched scroll input', {
+            logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Dispatched batched scroll input', {
               deltaX: pending.message.deltaX ?? 0,
               deltaY: pending.message.deltaY ?? 0,
               target: pending.message.target,
@@ -1593,7 +1647,7 @@ export function RemoteDesktopWebRtcHostProvider({
           receivedAgeMs: Math.max(0, dispatchStartedAt - pending.receivedAt),
         });
         if (shouldLogInputDebug()) {
-          console.log('[RemoteDesktopWebRtcHost] Dispatched coalesced move input', {
+          logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Dispatched coalesced move input', {
             type: pending.message.type,
             target: pending.message.target,
             sessionId: pending.sessionId,
@@ -1670,7 +1724,7 @@ export function RemoteDesktopWebRtcHostProvider({
       const mountedSessionId = sessionIdRef.current;
       if (mountedSessionId && request.chatSessionId && request.chatSessionId !== mountedSessionId) {
         if ((window as any).__AGLIT_DEBUG_WEBRTC__ === true) {
-          console.log('[RemoteDesktopWebRtcHost] Skipping pending request for different session', {
+          logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Skipping pending request for different session', {
             mountedSessionId,
             requestChatSessionId: request.chatSessionId,
             webrtcSessionId: request.webrtcSessionId,
@@ -1682,7 +1736,7 @@ export function RemoteDesktopWebRtcHostProvider({
       const currentSessionId = request.chatSessionId ?? sessionIdRef.current;
       if (!currentSessionId) {
         if ((window as any).__AGLIT_DEBUG_WEBRTC__ === true) {
-          console.log(
+          logWebRtcHostDebug(
             '[RemoteDesktopWebRtcHost] Skipping pending request without session context',
             {
               mountedSessionId,
@@ -1712,7 +1766,7 @@ export function RemoteDesktopWebRtcHostProvider({
       }
       if (startingHostSessionIdsRef.current.has(request.webrtcSessionId)) {
         if ((window as any).__AGLIT_DEBUG_WEBRTC__ === true) {
-          console.log('[RemoteDesktopWebRtcHost] Skipping duplicate host start already in flight', {
+          logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Skipping duplicate host start already in flight', {
             sessionId: currentSessionId,
             webrtcSessionId: request.webrtcSessionId,
             streamId: request.streamId,
@@ -1821,7 +1875,7 @@ export function RemoteDesktopWebRtcHostProvider({
           }
         };
 
-        console.log('[RemoteDesktopWebRtcHost] Starting host for request', {
+        logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Starting host for request', {
           sessionId: currentSessionId,
           webrtcSessionId: request.webrtcSessionId,
           streamId: request.streamId,
@@ -2123,7 +2177,7 @@ export function RemoteDesktopWebRtcHostProvider({
         }
 
         const iceServers = normalizeWebRtcIceServers(request.iceServers);
-        console.log('[RemoteDesktopWebRtcHost] Creating host peer connection', {
+        logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Creating host peer connection', {
           sessionId: currentSessionId,
           streamId: request.streamId,
           webrtcSessionId: request.webrtcSessionId,
@@ -2287,7 +2341,7 @@ export function RemoteDesktopWebRtcHostProvider({
 
         peer.onicegatheringstatechange = () => {
           if ((window as any).__AGLIT_DEBUG_WEBRTC__ === true) {
-            console.log('[RemoteDesktopWebRtcHost] ICE gathering state changed', {
+            logWebRtcHostDebug('[RemoteDesktopWebRtcHost] ICE gathering state changed', {
               streamId: request.streamId,
               webrtcSessionId: request.webrtcSessionId,
               iceGatheringState: peer.iceGatheringState,
@@ -2315,7 +2369,7 @@ export function RemoteDesktopWebRtcHostProvider({
 
         peer.oniceconnectionstatechange = () => {
           if ((window as any).__AGLIT_DEBUG_WEBRTC__ === true) {
-            console.log('[RemoteDesktopWebRtcHost] ICE connection state changed', {
+            logWebRtcHostDebug('[RemoteDesktopWebRtcHost] ICE connection state changed', {
               streamId: request.streamId,
               webrtcSessionId: request.webrtcSessionId,
               iceConnectionState: peer.iceConnectionState,
@@ -2361,7 +2415,7 @@ export function RemoteDesktopWebRtcHostProvider({
 
         peer.onconnectionstatechange = () => {
           if ((window as any).__AGLIT_DEBUG_WEBRTC__ === true) {
-            console.log('[RemoteDesktopWebRtcHost] Peer connection state changed', {
+            logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Peer connection state changed', {
               streamId: request.streamId,
               webrtcSessionId: request.webrtcSessionId,
               connectionState: peer.connectionState,
@@ -2399,7 +2453,7 @@ export function RemoteDesktopWebRtcHostProvider({
           const markChannelOpen = () => {
             if (isCurrentHost()) {
               openInputChannels.add(channel);
-              console.log('[RemoteDesktopWebRtcHost] Input data channel opened', {
+              logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Input data channel opened', {
                 label: channel.label,
                 webrtcSessionId: request.webrtcSessionId,
                 streamId: request.streamId,
@@ -2540,7 +2594,7 @@ export function RemoteDesktopWebRtcHostProvider({
             void enqueueReliableInput(connection, parsed, currentSessionId, receivedAt)
               .then(() => {
                 if (shouldLogInputDebug()) {
-                  console.log('[RemoteDesktopWebRtcHost] Dispatched reliable input message', {
+                  logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Dispatched reliable input message', {
                     label: channel.label,
                     type: parsed.type,
                     target: parsed.target,
@@ -2567,7 +2621,7 @@ export function RemoteDesktopWebRtcHostProvider({
           if (event.track.kind !== 'audio') {
             return;
           }
-          console.log('[RemoteDesktopWebRtcHost] Received viewer audio track', {
+          logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Received viewer audio track', {
             sessionId: currentSessionId,
             streamId: request.streamId,
             webrtcSessionId: request.webrtcSessionId,
@@ -2578,7 +2632,7 @@ export function RemoteDesktopWebRtcHostProvider({
           event.track.addEventListener(
             'ended',
             () => {
-              console.log('[RemoteDesktopWebRtcHost] Viewer audio track ended', {
+              logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Viewer audio track ended', {
                 sessionId: currentSessionId,
                 streamId: request.streamId,
                 webrtcSessionId: request.webrtcSessionId,
@@ -2589,7 +2643,7 @@ export function RemoteDesktopWebRtcHostProvider({
         };
 
         const hostTracks = displayStream.getTracks();
-        console.log('[RemoteDesktopWebRtcHost] Adding host media tracks to peer', {
+        logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Adding host media tracks to peer', {
           sessionId: currentSessionId,
           streamId: request.streamId,
           webrtcSessionId: request.webrtcSessionId,
@@ -2611,7 +2665,7 @@ export function RemoteDesktopWebRtcHostProvider({
 
         peer.onicecandidate = event => {
           if (!event.candidate) {
-            console.log('[RemoteDesktopWebRtcHost] Finished emitting host ICE candidates', {
+            logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Finished emitting host ICE candidates', {
               streamId: request.streamId,
               webrtcSessionId: request.webrtcSessionId,
               hostCandidateCount,
@@ -2619,7 +2673,7 @@ export function RemoteDesktopWebRtcHostProvider({
             return;
           }
           hostCandidateCount += 1;
-          console.log('[RemoteDesktopWebRtcHost] Emitting host ICE candidate', {
+          logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Emitting host ICE candidate', {
             streamId: request.streamId,
             webrtcSessionId: request.webrtcSessionId,
             hostCandidateCount,
@@ -2801,7 +2855,7 @@ export function RemoteDesktopWebRtcHostProvider({
                     }
                   );
                 }
-                console.log('[RemoteDesktopWebRtcHost] Host answer submitted', {
+                logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Host answer submitted', {
                   sessionId: currentSessionId,
                   webrtcSessionId: request.webrtcSessionId,
                   streamId: request.streamId,
@@ -2812,7 +2866,7 @@ export function RemoteDesktopWebRtcHostProvider({
               } else if (event?.type === 'ice' && event?.payload?.candidate) {
                 const candidate = event.payload.candidate as RTCIceCandidateInit;
                 viewerCandidateCount += 1;
-                console.log('[RemoteDesktopWebRtcHost] Applying viewer ICE candidate', {
+                logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Applying viewer ICE candidate', {
                   sessionId: currentSessionId,
                   streamId: request.streamId,
                   webrtcSessionId: request.webrtcSessionId,
@@ -2848,7 +2902,7 @@ export function RemoteDesktopWebRtcHostProvider({
                   }
                 );
               } else {
-                console.log('[RemoteDesktopWebRtcHost] Stopping host poller for closed session', {
+                logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Stopping host poller for closed session', {
                   streamId: request.streamId,
                   webrtcSessionId: request.webrtcSessionId,
                   consecutiveSessionNotFoundPolls,
@@ -3017,7 +3071,7 @@ export function RemoteDesktopWebRtcHostProvider({
           }
           if (!isFreshPendingSession) {
             if ((window as any).__AGLIT_DEBUG_WEBRTC__ === true) {
-              console.log('[RemoteDesktopWebRtcHost] Skipping stale pending WebRTC session', {
+              logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Skipping stale pending WebRTC session', {
                 sessionId: sessionKey,
                 chatSessionId: sessionRecord?.chatSessionId,
                 streamId: sessionRecord?.streamId,
@@ -3033,7 +3087,7 @@ export function RemoteDesktopWebRtcHostProvider({
               continue;
             }
             if ((window as any).__AGLIT_DEBUG_WEBRTC__ === true) {
-              console.log(
+              logWebRtcHostDebug(
                 '[RemoteDesktopWebRtcHost] Skipping previously handled pending WebRTC session',
                 {
                   sessionId: sessionKey,
@@ -3149,7 +3203,7 @@ export function RemoteDesktopWebRtcHostProvider({
     // Public remote viewers do not dispatch local bridge events in this window,
     // so ensure host-side session discovery starts proactively.
     if ((window as any).__AGLIT_DEBUG_WEBRTC__ === true) {
-      console.log(
+      logWebRtcHostDebug(
         '[RemoteDesktopWebRtcHost] Mounting host provider and requesting discovery poll',
         {
           sessionId,

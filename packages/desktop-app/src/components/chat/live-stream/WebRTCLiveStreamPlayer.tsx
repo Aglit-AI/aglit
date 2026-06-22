@@ -30,7 +30,11 @@ import type { LiveStreamWindowVariant } from './live-stream-props';
 import { shouldUseTinyLandscapeVisualStreamLayout } from './tinyLandscapeVisualStreamLayout';
 import type { VisualStreamType } from './useVisualStreamInteraction';
 import type { LocalCursorOverlayState } from './useWebRtcLiveStreamInteractions';
-import { resolveWebRtcLiveStreamRenderState } from './webRtcLiveStreamRenderState';
+import { getLatestVisualFramePath } from './webRtcLiveStreamPlayerFrames';
+import {
+  resolveWebRtcLiveStreamRenderState,
+  shouldShowWebRtcFallbackFrame,
+} from './webRtcLiveStreamRenderState';
 
 type WebRTCLiveStreamPlayerProps = {
   variant?: LiveStreamWindowVariant;
@@ -85,6 +89,7 @@ type WebRTCLiveStreamPlayerProps = {
   webRtcUnavailableMessage?: string | null;
   webRtcVideoRef: RefObject<HTMLVideoElement | null>;
   onLoadedMetadata: () => void;
+  onRenderableVideo?: () => void;
   zoom: number;
   panOffset?: { x: number; y: number };
   suppressInternalLandscapeRotation?: boolean;
@@ -159,11 +164,14 @@ const isMediaReloadAbortError = (error: unknown): boolean => {
 };
 
 const WEBRTC_HOST_STATUS_POLL_INTERVAL_MS = 15_000;
+const DESKTOP_STREAM_CONNECTION_RECENT_MS = 35_000;
 
 type WebRtcHostActiveSession = {
   sessionId?: string;
   chatSessionId?: string;
   streamId?: string;
+  updatedAt?: number;
+  discoveryUpdatedAt?: number;
   hasAnswer?: boolean;
   target?: {
     streamType?: string;
@@ -172,7 +180,7 @@ type WebRtcHostActiveSession = {
   };
 };
 
-const getDesktopStreamPeerCount = (
+const getDesktopStreamConnectionCount = (
   activeSessions: unknown,
   streamType: VisualStreamType,
   streamIdentity: {
@@ -184,6 +192,7 @@ const getDesktopStreamPeerCount = (
   if (streamType !== 'desktop' || !Array.isArray(activeSessions)) {
     return 0;
   }
+  const now = Date.now();
   const chatSessionId = streamIdentity.sessionId ?? '';
   const streamId = streamIdentity.streamId ?? '';
   const currentDisplayId = streamIdentity.displayId ?? null;
@@ -194,6 +203,15 @@ const getDesktopStreamPeerCount = (
     }
     const session = candidate as WebRtcHostActiveSession;
     if (!session.hasAnswer) {
+      return false;
+    }
+    const updatedAt =
+      typeof session.updatedAt === 'number'
+        ? session.updatedAt
+        : typeof session.discoveryUpdatedAt === 'number'
+          ? session.discoveryUpdatedAt
+          : null;
+    if (updatedAt !== null && now - updatedAt > DESKTOP_STREAM_CONNECTION_RECENT_MS) {
       return false;
     }
     if (session.target?.streamType && session.target.streamType !== 'desktop') {
@@ -264,6 +282,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   webRtcUnavailableMessage,
   webRtcVideoRef,
   onLoadedMetadata,
+  onRenderableVideo,
   zoom,
   panOffset = { x: 0, y: 0 },
   suppressInternalLandscapeRotation = false,
@@ -463,7 +482,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         }
         const activeSessions = (body as { activeSessions?: unknown })?.activeSessions;
         setDesktopStreamPeerCount(
-          getDesktopStreamPeerCount(activeSessions, streamType, {
+          getDesktopStreamConnectionCount(activeSessions, streamType, {
             sessionId: streamSessionId,
             streamId: streamStreamId,
             displayId: streamDisplayId,
@@ -590,6 +609,9 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       video.videoWidth > 0 &&
       video.videoHeight > 0 &&
       (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA || hasDecodedVideoFrames);
+    if (renderable) {
+      onRenderableVideo?.();
+    }
     const hasAttachedLiveVideoTrack = hasLiveVideoTrack(video.srcObject as MediaStream | null);
     setHasRenderableVideo(previous => {
       if (renderable) {
@@ -613,6 +635,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     }
   }, [
     onLoadedMetadata,
+    onRenderableVideo,
     playWebRtcMediaElement,
     stream.sessionId,
     webRtcVideoElement,
@@ -839,6 +862,35 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       hasConnectedRemoteVideoTrack,
       hasRenderableVideo,
     });
+  const fallbackVisualFrames = useMemo(
+    () =>
+      (Array.isArray(stream.frames) ? stream.frames : []).filter(
+        (frame): frame is VisualFrame =>
+          Boolean(frame) && (frame as { type?: unknown }).type === 'visual'
+      ),
+    [stream.frames]
+  );
+  const fallbackFramePath = useMemo(
+    () => getLatestVisualFramePath(fallbackVisualFrames),
+    [fallbackVisualFrames]
+  );
+  const fallbackFrameSrc = useMemo(() => {
+    if (!fallbackFramePath) {
+      return null;
+    }
+    return (
+      resolveSessionAssetSrc([fallbackFramePath], {
+        hostFileContext: {
+          agentId: stream.agentId,
+          sessionId: stream.sessionId,
+        },
+      }) ?? fallbackFramePath
+    );
+  }, [fallbackFramePath, stream.agentId, stream.sessionId]);
+  const showFallbackFrame = shouldShowWebRtcFallbackFrame({
+    latestFramePath: fallbackFramePath,
+    hasRenderableVideo,
+  });
 
   const renderSurfaceAspectRatio =
     !useStableDesktopMediaSurface &&
@@ -848,8 +900,10 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     effectiveRenderSurfaceSize.height > 0
       ? `${effectiveRenderSurfaceSize.width} / ${effectiveRenderSurfaceSize.height}`
       : undefined;
+  const isFullscreenLike = isFullscreen || isFullscreenOverride;
   const shouldUseTinyLandscapeStreamLayout = shouldUseTinyLandscapeVisualStreamLayout({
     suppressInternalLandscapeRotation,
+    isFullscreenLike,
     isPreview,
     streamType,
     viewportSize,
@@ -1110,6 +1164,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       suppressStatusOverlay: effectiveSuppressStatusOverlay,
       webRtcUnavailableMessage: webRtcUnavailableMessage ?? null,
       visualFrameCount: visualFrames.length,
+      fallbackFramePath,
+      showFallbackFrame,
     };
     const nextDebugState = {
       ...((window as any).__aglitRemoteDesktopWebRtcDebugState ?? {}),
@@ -1142,6 +1198,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     showControls,
     viewportSize,
     visualFrames.length,
+    fallbackFramePath,
+    showFallbackFrame,
     webRtcBootstrapping,
     webRtcConnected,
     webRtcRemoteStream,
@@ -1157,13 +1215,12 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         : hideWindowChrome || isFullscreen || isFullscreenOverride
           ? 'rounded-none'
           : 'rounded-[24px]';
-  const isFullscreenLike = isFullscreen || isFullscreenOverride;
-  const otherDesktopControllerCount =
+  const otherDesktopConnectionCount =
     streamType === 'desktop' ? Math.max(0, desktopStreamPeerCount - (webRtcConnected ? 1 : 0)) : 0;
-  const desktopControllerMessage =
-    otherDesktopControllerCount === 1
-      ? '1 other is controlling this desktop'
-      : `${otherDesktopControllerCount} others are controlling this desktop`;
+  const desktopConnectionMessage =
+    otherDesktopConnectionCount === 1
+      ? '1 other stream connection is active'
+      : `${otherDesktopConnectionCount} other stream connections are active`;
 
   return (
     <div
@@ -1223,7 +1280,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               : borderless
                 ? 'min-h-0 flex-1'
                 : 'min-h-[420px] flex-1'
-        } ${isInteractive ? 'cursor-none' : ''} ${streamSurfaceRadiusClass} relative flex items-center justify-center overflow-hidden bg-black outline-none`}
+        } ${isInteractive ? 'cursor-none' : ''} ${streamSurfaceRadiusClass} relative flex items-center justify-center overflow-hidden bg-transparent outline-none`}
         style={{
           ...(isFullscreenLike ? { height: '100dvh', minHeight: '100dvh', width: '100dvw' } : {}),
           ...(isPreview && !borderless ? { height: `${previewBodyHeight}px` } : {}),
@@ -1286,17 +1343,17 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             : undefined
         }
       >
-        {otherDesktopControllerCount > 0 ? (
+        {otherDesktopConnectionCount > 0 ? (
           <div className="pointer-events-none absolute inset-x-4 top-4 z-40 flex justify-center">
-            <div className="max-w-[min(28rem,calc(100vw-2rem))] rounded-full border border-cyan-300/35 bg-slate-950/88 px-3 py-1.5 text-center text-[11px] font-medium text-cyan-100 shadow-lg backdrop-blur">
-              {desktopControllerMessage}
+            <div className="max-w-[min(28rem,calc(100vw-2rem))] rounded-full border border-white/35 bg-slate-950/88 px-3 py-1.5 text-center text-[11px] font-medium text-white shadow-lg backdrop-blur">
+              {desktopConnectionMessage}
             </div>
           </div>
         ) : null}
         {interactionBlocked && !suppressInteractionBlockedNotice ? (
           <div
             className={`pointer-events-none absolute inset-x-4 z-20 flex justify-center ${
-              otherDesktopControllerCount > 0 ? 'top-12' : 'top-4'
+              otherDesktopConnectionCount > 0 ? 'top-12' : 'top-4'
             }`}
           >
             <div className="rounded-full border border-amber-400/40 bg-slate-950/88 px-3 py-1 text-[11px] font-medium text-amber-200 shadow-lg backdrop-blur">
@@ -1366,11 +1423,20 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                     : { height: '100%', width: '100%' }),
             }}
           >
+            {showFallbackFrame && fallbackFrameSrc ? (
+              <SecureImage
+                src={fallbackFrameSrc}
+                assetId={fallbackFramePath ?? fallbackFrameSrc}
+                alt={`${streamType} live stream last frame`}
+                className={`absolute inset-0 h-full w-full select-none bg-transparent object-contain ${streamSurfaceRadiusClass}`}
+                draggable={false}
+              />
+            ) : null}
             <video
               ref={setPrimaryVideoRef}
               data-testid="webrtc-live-stream-video"
               data-aglit-remote-stream-media="true"
-              className={`select-none transition-opacity duration-150 ${streamSurfaceRadiusClass} ${
+              className={`relative z-10 select-none transition-opacity duration-150 ${streamSurfaceRadiusClass} ${
                 useStableDesktopMediaSurface
                   ? 'h-full w-full object-contain'
                   : shouldUseTinyLandscapeStreamLayout
@@ -1436,7 +1502,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                       src={thumbSrc ?? ''}
                       assetId={frame.path}
                       alt={t('liveStream.visualWindow.frameAlt', { index: idx + 1 })}
-                      className="h-[35px] w-[56px] object-contain rounded border border-slate-700 bg-black"
+                      className="h-[35px] w-[56px] rounded border border-black/10 bg-transparent object-contain"
                       draggable={false}
                     />
                   </div>
@@ -1450,7 +1516,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                 className="flex-shrink-0 transition-all opacity-90 hover:opacity-100 hover:scale-105"
               >
                 <div className="text-center text-[7px] text-emerald-400 mb-0.5 font-mono">LIVE</div>
-                <div className="flex h-[35px] w-[56px] items-center justify-center rounded border border-emerald-400 bg-black text-[10px] font-semibold uppercase tracking-[0.14em] text-emerald-300 ring-1 ring-emerald-400">
+                <div className="flex h-[35px] w-[56px] items-center justify-center rounded border border-black/15 bg-white/55 text-[10px] font-semibold uppercase tracking-[0.14em] text-black ring-1 ring-black/10">
                   Live
                 </div>
               </button>

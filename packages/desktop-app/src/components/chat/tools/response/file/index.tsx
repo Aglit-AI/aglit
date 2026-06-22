@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 
 import { SecureImage } from '../../../../shared/SecureMedia';
+import { FilePreviewSurface } from '../../../shared/FilePreviewSurface';
 import { KeyValueGrid } from '../../browserPreviewUtils';
 import { redactSessionPathForDisplay, redactSessionPathsInText } from '../../filePathPrivacy';
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
@@ -95,7 +96,6 @@ export const FileViewResponse = memo(({ args, isError, result, _meta }: ToolResp
   const isTruncated = output?.isTruncated;
   const mimeType = output?.mimeType;
   const hasError = output?.success === false || output?.isError === true || isError;
-  const success = !hasError;
   const lowerPath = typeof filePath === 'string' ? filePath.toLowerCase() : '';
   const show3dPreview =
     Boolean(filePath) &&
@@ -107,11 +107,10 @@ export const FileViewResponse = memo(({ args, isError, result, _meta }: ToolResp
         (mimeType.toLowerCase().includes('gltf') ||
           mimeType.toLowerCase().includes('stl') ||
           mimeType.toLowerCase().includes('fbx'))));
+  const sourceUrl = filePath ? resolveSessionAssetSrc([filePath]) : null;
   return (
-    <div className="space-y-1.5 rounded border border-slate-800/70 bg-slate-900/60 p-2">
-      <div
-        className={`flex items-center gap-1.5 ${success ? 'text-emerald-300' : 'text-rose-300'}`}
-      >
+    <div className="space-y-2 rounded-lg border border-black/10 bg-white/55 p-2 text-black">
+      <div className="flex items-center gap-1.5 text-black">
         {hasError ? <XCircle size={12} /> : <Eye size={12} />}
         <span className="font-medium text-xs">
           {displayFilePath
@@ -119,19 +118,23 @@ export const FileViewResponse = memo(({ args, isError, result, _meta }: ToolResp
             : t('toolResponse.fileView')}
         </span>
       </div>
-      <KeyValueGrid
-        rows={[
-          { label: t('toolResponse.labels.lines'), value: totalLines },
-          { label: t('toolResponse.labels.truncated'), value: isTruncated },
-          { label: t('toolResponse.labels.mime'), value: mimeType },
-          { label: t('toolResponse.labels.result'), value: contentItems ? 'content' : undefined },
-        ]}
-      />
-      {content && !show3dPreview && (
-        <pre className="px-3 py-2 rounded bg-slate-950 border border-slate-800 text-[10px] text-slate-300 font-mono overflow-x-auto max-h-[120px]">
+      <div className="flex flex-wrap gap-2 text-[10px] text-black/60">
+        {typeof totalLines === 'number' ? <span>{totalLines} lines</span> : null}
+        {isTruncated ? <span>truncated</span> : null}
+        {mimeType ? <span>{mimeType}</span> : null}
+      </div>
+      {sourceUrl && !show3dPreview ? (
+        <FilePreviewSurface
+          filePath={filePath}
+          sourceUrl={sourceUrl}
+          mimeType={mimeType}
+          maxHeightClassName="max-h-[240px]"
+        />
+      ) : content && !show3dPreview ? (
+        <pre className="max-h-[160px] overflow-x-auto rounded-lg border border-black/10 bg-white/55 px-3 py-2 font-mono text-[10px] text-black">
           {content.length > 1000 ? content.slice(0, 1000) + '\n...' : content}
         </pre>
-      )}
+      ) : null}
       {show3dPreview && filePath && (
         <Model3DPreview filePath={filePath} mimeType={mimeType} height={280} />
       )}
@@ -525,8 +528,11 @@ export const FileSearchResponse = memo(({ args, isError, result, _meta }: ToolRe
   const isPathSearch = action === 'search_paths' || searchMode === 'file';
   const displayMatches = redactSessionPathsInText(matches || contentText);
   return (
-    <div className="space-y-1.5 rounded border border-slate-800/70 bg-slate-900/60 p-2">
-      <div className={`flex items-center gap-1.5 ${success ? 'text-slate-200' : 'text-rose-300'}`}>
+    <div
+      className="space-y-2 rounded-lg border border-black/10 bg-white/55 p-2 text-black shadow-sm"
+      data-testid="file-search-response-card"
+    >
+      <div className={`flex items-center gap-1.5 ${success ? 'text-black' : 'text-rose-600'}`}>
         {hasError ? (
           <XCircle size={12} />
         ) : isPathSearch ? (
@@ -543,7 +549,7 @@ export const FileSearchResponse = memo(({ args, isError, result, _meta }: ToolRe
         </span>
       </div>
       {displaySearchPath && (
-        <div className="rounded border border-slate-800 bg-slate-950/70 px-2 py-1.5 text-[10px] text-slate-300 font-mono break-all">
+        <div className="rounded border border-black/10 bg-white/70 px-2 py-1.5 text-[10px] font-mono text-black/70 break-all">
           {displaySearchPath}
         </div>
       )}
@@ -555,7 +561,7 @@ export const FileSearchResponse = memo(({ args, isError, result, _meta }: ToolRe
         ]}
       />
       {displayMatches && (
-        <pre className="px-3 py-2 rounded bg-slate-950 border border-slate-800 text-[10px] text-slate-300 font-mono overflow-x-auto max-h-[120px]">
+        <pre className="max-h-[120px] overflow-x-auto rounded-lg border border-black/10 bg-white/70 px-3 py-2 font-mono text-[10px] text-black">
           {displayMatches.length > 1200 ? displayMatches.slice(0, 1200) + '\n...' : displayMatches}
         </pre>
       )}

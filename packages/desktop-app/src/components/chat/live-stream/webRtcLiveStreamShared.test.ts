@@ -6,8 +6,11 @@ jest.mock('../../../config/remote-runtime', () => ({
 import {
   compactMobileWebRtcIceServers,
   isHardWebRtcPollingFailure,
+  isStaleWebRtcSessionFailure,
   isTransientWebRtcFailure,
   mapSpecialKeyFromKeyboardEvent,
+  shouldScheduleWebRtcPollingFailureReconnect,
+  shouldTerminateWebRtcSessionAfterPollingFailure,
 } from './webRtcLiveStreamShared';
 
 describe('compactMobileWebRtcIceServers', () => {
@@ -86,5 +89,65 @@ describe('WebRTC polling failure classification', () => {
     const error = new Error('agent_error: host rejected WebRTC request');
 
     expect(isHardWebRtcPollingFailure(error)).toBe(true);
+  });
+
+  it('treats WebRTC 404 responses as stale session failures', () => {
+    expect(isStaleWebRtcSessionFailure(new Error('HTTP 404 Not Found'))).toBe(true);
+    expect(isStaleWebRtcSessionFailure({ status: 404, message: 'Not Found' })).toBe(true);
+    expect(isTransientWebRtcFailure(new Error('HTTP 404 Not Found'))).toBe(true);
+  });
+
+  it('does not schedule reconnects for stale WebRTC sessions', () => {
+    expect(
+      shouldScheduleWebRtcPollingFailureReconnect({
+        staleSessionFailure: true,
+        transientFailure: true,
+        exceededFailureLimit: false,
+        hardFailure: false,
+      })
+    ).toBe(false);
+    expect(
+      shouldScheduleWebRtcPollingFailureReconnect({
+        staleSessionFailure: false,
+        transientFailure: true,
+        exceededFailureLimit: false,
+        hardFailure: false,
+      })
+    ).toBe(true);
+  });
+
+  it('terminates stale, hard, and retry-limit polling sessions before creating a replacement', () => {
+    expect(
+      shouldTerminateWebRtcSessionAfterPollingFailure({
+        staleSessionFailure: true,
+        transientFailure: true,
+        exceededFailureLimit: false,
+        hardFailure: false,
+      })
+    ).toBe(true);
+    expect(
+      shouldTerminateWebRtcSessionAfterPollingFailure({
+        staleSessionFailure: false,
+        transientFailure: false,
+        exceededFailureLimit: false,
+        hardFailure: false,
+      })
+    ).toBe(true);
+    expect(
+      shouldTerminateWebRtcSessionAfterPollingFailure({
+        staleSessionFailure: false,
+        transientFailure: true,
+        exceededFailureLimit: true,
+        hardFailure: false,
+      })
+    ).toBe(true);
+    expect(
+      shouldTerminateWebRtcSessionAfterPollingFailure({
+        staleSessionFailure: false,
+        transientFailure: true,
+        exceededFailureLimit: false,
+        hardFailure: false,
+      })
+    ).toBe(false);
   });
 });

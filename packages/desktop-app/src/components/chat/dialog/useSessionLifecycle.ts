@@ -551,7 +551,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
         return;
       }
       const useRuntimeChatHistory = shouldUseRuntimeChatHistory();
-      const shouldHydrateToolsInBackground = false;
+      const shouldHydrateToolsInBackground = true;
 
       const existingConversation = useSessionConversationStore
         .getState()

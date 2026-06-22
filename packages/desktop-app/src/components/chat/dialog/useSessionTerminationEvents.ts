@@ -411,6 +411,24 @@ export const useSessionTerminationEvents = (params: UseSessionTerminationEventsP
 
         const hasUnresolvedTodos =
           (event as { hasUnresolvedTodos?: boolean })?.hasUnresolvedTodos === true;
+        const autoContinue = (event as any)?.autoContinue === true;
+
+        if (autoContinue) {
+          const continueMessage =
+            '[System: Session ended unexpectedly. Please continue from where you left off and complete the task. Remember to call p1_system with action respond_to_user when finished.]';
+          setTimeout(() => {
+            const continueHandler = handleStreamRef.current;
+            if (continueHandler) {
+              void continueHandler({
+                message: continueMessage,
+                suppressUserMessageLog: true,
+                recordUserMessage: false,
+              });
+            }
+          }, 100);
+          return true;
+        }
+
         if (hasUnresolvedTodos) {
           sessionEndedRef.current = false;
           awaitingUserMessageRef.current[trackedSessionId] = true;
@@ -430,8 +448,6 @@ export const useSessionTerminationEvents = (params: UseSessionTerminationEventsP
           return true;
         }
 
-        const autoContinue = (event as any)?.autoContinue === true;
-
         const sessionHasPendingApproval = Boolean(
           pendingToolApproval ?? storeActiveSession?.hasPendingApproval
         );
@@ -442,22 +458,6 @@ export const useSessionTerminationEvents = (params: UseSessionTerminationEventsP
           setSlowTextFillerPending(false);
           setSlowTextFillerText('');
           setLoading(false);
-          return true;
-        }
-
-        if (autoContinue) {
-          const continueMessage =
-            '[System: Session ended unexpectedly. Please continue from where you left off and complete the task. Remember to call p1_system with action respond_to_user when finished.]';
-          setTimeout(() => {
-            const continueHandler = handleStreamRef.current;
-            if (continueHandler) {
-              void continueHandler({
-                message: continueMessage,
-                suppressUserMessageLog: true,
-                recordUserMessage: false,
-              });
-            }
-          }, 100);
           return true;
         }
 

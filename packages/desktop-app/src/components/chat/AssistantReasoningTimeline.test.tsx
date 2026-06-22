@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
+import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
-import { act } from 'react-dom/test-utils';
 
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 
@@ -38,12 +38,21 @@ const setupRaf = () => {
   };
 };
 
+const flushReactUpdate = async (callback: () => void | Promise<void>) => {
+  let result: void | Promise<void> = undefined;
+  flushSync(() => {
+    result = callback();
+  });
+  await result;
+  await Promise.resolve();
+};
+
 const renderTimeline = async (element: ReactElement) => {
   const host = document.createElement('div');
   document.body.appendChild(host);
   const root = createRoot(host);
 
-  await act(async () => {
+  await flushReactUpdate(async () => {
     root.render(element);
   });
 
@@ -51,7 +60,7 @@ const renderTimeline = async (element: ReactElement) => {
     host,
     root,
     cleanup: async () => {
-      await act(async () => {
+      await flushReactUpdate(async () => {
         root.unmount();
       });
       host.remove();
@@ -100,7 +109,7 @@ describe('AssistantReasoningTimeline', () => {
     setScrollMetrics(container, 1000, 400);
     container.scrollTop = 0;
 
-    await act(async () => {
+    await flushReactUpdate(async () => {
       jest.runOnlyPendingTimers();
     });
 
@@ -132,7 +141,7 @@ describe('AssistantReasoningTimeline', () => {
     container.scrollTop = 600;
     container.dispatchEvent(new Event('scroll'));
 
-    await act(async () => {
+    await flushReactUpdate(async () => {
       root.render(
         <AssistantReasoningTimeline
           messages={[
@@ -157,7 +166,7 @@ describe('AssistantReasoningTimeline', () => {
 
     setScrollMetrics(container, 1200, 400);
 
-    await act(async () => {
+    await flushReactUpdate(async () => {
       jest.runOnlyPendingTimers();
     });
 
@@ -189,7 +198,7 @@ describe('AssistantReasoningTimeline', () => {
     container.scrollTop = 0;
     container.dispatchEvent(new Event('scroll'));
 
-    await act(async () => {
+    await flushReactUpdate(async () => {
       root.render(
         <AssistantReasoningTimeline
           messages={[
@@ -214,7 +223,7 @@ describe('AssistantReasoningTimeline', () => {
 
     setScrollMetrics(container, 1200, 400);
 
-    await act(async () => {
+    await flushReactUpdate(async () => {
       jest.runOnlyPendingTimers();
     });
 

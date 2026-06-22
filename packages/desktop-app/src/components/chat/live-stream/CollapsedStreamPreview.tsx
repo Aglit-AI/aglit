@@ -17,6 +17,8 @@ import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
 import { SecureImage, resolveSessionAssetSrc } from '../../shared/SecureMedia';
 import { ToolPillIcon } from '../shared/ToolPillIcon';
 import { TerminalStreamView } from './TerminalStreamView';
+import { WebRTCLiveStreamWindow } from './WebRTCLiveStreamWindow';
+import { isRenderableVisualFrameSrc } from './frameSrcSelection';
 import { isDesktopLiveStream } from './liveStreamSurfaceEligibility';
 import {
   type SessionFileActivityItem,
@@ -56,6 +58,8 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   displayName,
   emphasized = false,
   selected = false,
+  workspaceId,
+  deviceId,
 }: CollapsedStreamPreviewProps) {
   const liveEntry = useLiveStreamStore(
     useCallback(state => state.streams[sessionId]?.[streamId] ?? null, [sessionId, streamId])
@@ -85,7 +89,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   );
 
   const stableCacheKey = `${sessionId}:${streamId}`;
-  const cachedStableFrame = stableCollapsedPreviewFrames.get(stableCacheKey) ?? null;
+  const cachedStableFrame = getCachedStablePreviewFrame(stableCacheKey);
   const previewFrame = previewEntry ? getLatestRenderableVisualFrame(previewEntry) : null;
   const terminalFrame = previewEntry ? getLatestRenderableTerminalFrame(previewEntry) : null;
   const [stablePreviewFramePath, setStablePreviewFramePath] = useState<string | null>(
@@ -182,9 +186,11 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   const displayTerminalFramePath = terminalFrame?.path ?? stableTerminalFramePath;
   useEffect(() => {
     if (!displayTerminalFramePath) {
+      setTerminalContent(null);
       return;
     }
     let cancelled = false;
+    setTerminalContent(null);
     void loadTerminalContent(displayTerminalFramePath).then(content => {
       if (cancelled) {
         return;
@@ -192,6 +198,8 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
       const nextContent = capTerminalPreviewContent(content);
       if (hasVisibleTerminalText(nextContent)) {
         setTerminalContent(nextContent);
+      } else {
+        setTerminalContent(null);
       }
     });
     return () => {
@@ -214,7 +222,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
       <button
         onClick={onExpand}
         aria-pressed={selected}
-        className="stream-preview-card group relative flex flex-shrink-0 items-center overflow-visible rounded-lg transition-all duration-200 focus:outline-none"
+        className="stream-preview-card group relative flex flex-shrink-0 items-center overflow-hidden rounded-xl transition-all duration-200 focus:outline-none"
       >
         <div className="stream-preview-label pointer-events-none absolute left-1 top-1.5 z-20 flex h-6 max-w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-md shadow-sm">
           <CollapsedPreviewIconBox>
@@ -227,7 +235,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
           ) : null}
         </div>
         <div
-          className={`stream-preview-frame relative flex-shrink-0 overflow-hidden rounded-lg border ${
+          className={`stream-preview-frame relative flex-shrink-0 overflow-hidden rounded-xl border ${
             selected ? 'border-sky-400/90' : 'border-slate-700/70'
           }`}
           style={aggregateFrameStyle}
@@ -238,12 +246,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
     );
   }
   const displayTerminalEntry = displayEntry && isTerminalStream(displayEntry) ? displayEntry : null;
-  const shouldRenderTerminalPreview = Boolean(
-    displayTerminalEntry ||
-    (displayEntry?.appId !== WELL_KNOWN_APP_IDS.FILE &&
-      !displayFrameSrc &&
-      displayTerminalFramePath)
-  );
+  const shouldRenderTerminalPreview = Boolean(displayTerminalEntry);
   if (!displayEntry && !displayFrameSrc && !displayTerminalFramePath) {
     if (!previewDisplayName) {
       return null;
@@ -257,7 +260,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
       <button
         onClick={onExpand}
         aria-pressed={selected}
-        className="stream-preview-card group relative flex flex-shrink-0 items-center overflow-visible rounded-lg transition-all duration-200 focus:outline-none"
+        className="stream-preview-card group relative flex flex-shrink-0 items-center overflow-hidden rounded-xl transition-all duration-200 focus:outline-none"
       >
         <div className="stream-preview-label pointer-events-none absolute left-1 top-1.5 z-20 flex h-6 max-w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-md shadow-sm">
           <CollapsedPreviewIconBox>
@@ -268,7 +271,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
           </span>
         </div>
         <div
-          className={`stream-preview-frame relative flex flex-shrink-0 items-center justify-center overflow-hidden rounded-lg border bg-neutral-950 text-white ${
+          className={`stream-preview-frame relative flex flex-shrink-0 items-center justify-center overflow-hidden rounded-xl border bg-neutral-950 text-white ${
             selected ? 'border-sky-400/90' : 'border-slate-700/70'
           }`}
           style={frameStyle}
@@ -284,10 +287,69 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
 
   const { appIcon } = displayEntry ?? {};
   const isDesktopPreviewStream = displayEntry ? isDesktopLiveStream(displayEntry) : false;
+  const shouldRenderLiveWebRtcPreview = displayEntry
+    ? shouldUseCollapsedWebRtcPreview(displayEntry)
+    : false;
   const scale = emphasized ? EMPHASIZED_SCALE : DEFAULT_SCALE;
   const previewWidth = Math.ceil(INNER_WIDTH * scale);
   const previewHeight = Math.ceil(INNER_HEIGHT * scale);
   const frameStyle = { width: previewWidth, height: previewHeight };
+
+  if (shouldRenderLiveWebRtcPreview && displayEntry) {
+    return (
+      <button
+        onClick={onExpand}
+        aria-pressed={selected}
+        className="stream-preview-card group relative flex flex-shrink-0 items-center overflow-hidden rounded-xl transition-all duration-200 focus:outline-none"
+      >
+        <div className="stream-preview-label pointer-events-none absolute left-1 top-1.5 z-20 flex h-6 max-w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-md shadow-sm">
+          {isDesktopPreviewStream ? (
+            <CollapsedPreviewIconBox>
+              <DevicePlatformIcon
+                platform={normalizeDesktopPlatform(displayEntry.desktopPlatform)}
+                className="h-full w-full shrink-0 text-slate-100"
+              />
+            </CollapsedPreviewIconBox>
+          ) : (
+            <CollapsedPreviewIconBox>
+              <ToolPillIcon
+                src={appIcon}
+                sizeClassName="h-full w-full"
+                fallback={<MonitorSmartphone className="h-full w-full shrink-0 text-slate-100" />}
+                className="rounded-sm"
+              />
+            </CollapsedPreviewIconBox>
+          )}
+          {previewDisplayName ? (
+            <span className="stream-preview-label-text min-w-0 truncate text-[10px] font-semibold leading-none">
+              {previewDisplayName}
+            </span>
+          ) : null}
+        </div>
+        <div
+          className={`stream-preview-frame relative flex-shrink-0 overflow-hidden rounded-xl border ${
+            selected ? 'border-sky-400/90' : 'border-slate-700/70'
+          }`}
+          style={frameStyle}
+        >
+          <WebRTCLiveStreamWindow
+            event={displayEntry}
+            attachmentSessionId={displayEntry.sessionId ?? sessionId}
+            workspaceId={workspaceId}
+            deviceId={deviceId}
+            variant="preview"
+            compact
+            borderless
+            showControls={false}
+            showFooter={false}
+            suppressInteractionBlockedNotice
+            suppressStatusOverlay
+            className="h-full w-full overflow-hidden border-0 bg-transparent shadow-none"
+          />
+        </div>
+      </button>
+    );
+  }
 
   if (!displayFrameSrc && !shouldRenderTerminalPreview) {
     if (!previewDisplayName) {
@@ -308,7 +370,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
     <button
       onClick={onExpand}
       aria-pressed={selected}
-      className="stream-preview-card group relative flex flex-shrink-0 items-center overflow-visible rounded-lg transition-all duration-200 focus:outline-none"
+      className="stream-preview-card group relative flex flex-shrink-0 items-center overflow-hidden rounded-xl transition-all duration-200 focus:outline-none"
     >
       <div className="stream-preview-label pointer-events-none absolute left-1 top-1.5 z-20 flex h-6 max-w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-md shadow-sm">
         {isDesktopPreviewStream ? (
@@ -335,7 +397,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
         ) : null}
       </div>
       <div
-        className={`stream-preview-frame relative flex-shrink-0 overflow-hidden rounded-lg border ${
+        className={`stream-preview-frame relative flex-shrink-0 overflow-hidden rounded-xl border ${
           selected ? 'border-sky-400/90' : 'border-slate-700/70'
         }`}
         style={frameStyle}
@@ -366,6 +428,30 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
     </button>
   );
 });
+
+function shouldUseCollapsedWebRtcPreview(entry: NonNullable<SessionStreamMap[string]>): boolean {
+  if (entry.status !== 'running') {
+    return false;
+  }
+  const type = typeof entry.type === 'string' ? entry.type.trim().toLowerCase() : '';
+  const appId = typeof entry.appId === 'string' ? entry.appId.trim() : '';
+  return type === 'browser' || appId === 'browser';
+}
+
+function getCachedStablePreviewFrame(
+  cacheKey: string
+): { path: string; src: string | null } | null {
+  const cached = stableCollapsedPreviewFrames.get(cacheKey) ?? null;
+  if (!cached) {
+    return null;
+  }
+  const cachedSrc = cached.src ?? cached.path;
+  if (!isRenderableVisualFrameSrc(cachedSrc)) {
+    stableCollapsedPreviewFrames.delete(cacheKey);
+    return null;
+  }
+  return cached;
+}
 
 function CollapsedFrameLoadingState() {
   return (
@@ -400,7 +486,7 @@ function CollapsedStreamLoadingPreview({
     <button
       onClick={onExpand}
       aria-pressed={selected}
-      className="stream-preview-card group relative flex flex-shrink-0 items-center overflow-visible rounded-lg transition-all duration-200 focus:outline-none"
+      className="stream-preview-card group relative flex flex-shrink-0 items-center overflow-hidden rounded-xl transition-all duration-200 focus:outline-none"
     >
       <div className="stream-preview-label pointer-events-none absolute left-1 top-1.5 z-20 flex h-6 max-w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-md shadow-sm">
         <CollapsedPreviewIconBox>
@@ -416,7 +502,7 @@ function CollapsedStreamLoadingPreview({
         </span>
       </div>
       <div
-        className={`stream-preview-frame relative flex flex-shrink-0 items-center justify-center overflow-hidden rounded-lg border bg-neutral-950 text-white ${
+        className={`stream-preview-frame relative flex flex-shrink-0 items-center justify-center overflow-hidden rounded-xl border bg-neutral-950 text-white ${
           selected ? 'border-sky-400/90' : 'border-slate-700/70'
         }`}
         style={frameStyle}
@@ -454,6 +540,12 @@ function getCollapsedPreviewDisplayName(
   if (!entry) {
     return null;
   }
+  if (entry.appId === WELL_KNOWN_APP_IDS.DESKTOP) {
+    return 'Desktop';
+  }
+  if (isTerminalStream(entry)) {
+    return 'Terminal';
+  }
   const record = entry as NonNullable<SessionStreamMap[string]> & {
     displayName?: unknown;
     tabName?: unknown;
@@ -466,59 +558,82 @@ function getCollapsedPreviewDisplayName(
     entry.streamId,
   ];
   for (const candidate of candidates) {
-    if (typeof candidate === 'string' && candidate.trim().length > 0) {
-      return candidate.trim();
+    const safeName = normalizeCollapsedPreviewDisplayName(candidate);
+    if (safeName) {
+      return safeName;
     }
   }
   return null;
 }
 
+function normalizeCollapsedPreviewDisplayName(candidate: unknown): string | null {
+  if (typeof candidate !== 'string') {
+    return null;
+  }
+  const trimmed = candidate.replace(/\s+/g, ' ').trim();
+  if (!trimmed || trimmed.length > 64) {
+    return null;
+  }
+  if (/[`{}<>]/.test(trimmed)) {
+    return null;
+  }
+  return trimmed;
+}
+
 function SessionFileActivityCollapsedPreview({ items }: { items: SessionFileActivityItem[] }) {
-  const visibleItems = items.slice(0, 4);
-  const latestItem = items[0];
+  const visibleItems = items.slice(0, 7);
+  const hiddenCount = Math.max(0, items.length - visibleItems.length);
   return (
-    <div className="relative h-full w-full overflow-hidden bg-slate-950 p-3 text-slate-100">
-      <div className="absolute inset-x-5 top-4 h-20">
-        {visibleItems.map((item, index) => (
+    <div className="flex h-full w-full flex-col overflow-hidden bg-slate-100 pt-5 text-slate-900">
+      <div className="flex items-center gap-2 border-b border-slate-300 px-2 pb-1 text-[9px] font-semibold uppercase tracking-normal text-slate-500">
+        <Files className="h-3 w-3 text-slate-500" />
+        <span>
+          {items.length} file{items.length === 1 ? '' : 's'}
+        </span>
+      </div>
+      <div data-testid="session-file-activity-file-list" className="min-h-0 flex-1 overflow-hidden">
+        {visibleItems.map(item => (
           <div
             key={item.stream.streamId}
-            className="absolute h-16 w-[78%] rounded-md border border-slate-700/80 bg-slate-900 shadow-lg"
-            style={{
-              left: `${index * 12}px`,
-              top: `${index * 7}px`,
-              transform: `rotate(${(index - 1) * 2}deg)`,
-              zIndex: visibleItems.length - index,
-            }}
+            className="flex min-w-0 items-center gap-1.5 border-b border-slate-300 bg-white/80 px-2 py-1"
+            title={item.filePath}
           >
-            <div className="flex items-center gap-1.5 border-b border-slate-800 px-2 py-1">
-              <span className="h-2 w-2 rounded-full bg-sky-400" />
-              <span className="truncate text-[10px] font-semibold text-slate-200">
-                {item.fileName}
-              </span>
-            </div>
-            <div className="space-y-1 px-2 py-1.5">
-              <div className="h-1 w-full rounded bg-slate-700" />
-              <div className="h-1 w-4/5 rounded bg-slate-800" />
-              <div className="h-1 w-2/3 rounded bg-slate-800" />
-            </div>
+            <span
+              className={`h-2 w-2 shrink-0 rounded-sm ${getCollapsedOperationClassName(
+                item.operation
+              )}`}
+            />
+            <span className="truncate font-mono text-[10px] leading-4 text-slate-700">
+              {item.displayPath}
+            </span>
           </div>
         ))}
-      </div>
-      <div className="absolute inset-x-3 bottom-3 rounded-md border border-slate-800/90 bg-slate-950/90 p-2 backdrop-blur-sm">
-        <div className="flex items-center justify-between gap-2">
-          <span className="truncate text-[11px] font-semibold text-slate-100">
-            {items.length} session file{items.length === 1 ? '' : 's'}
-          </span>
-          <span className="rounded-full bg-slate-800 px-1.5 py-0.5 text-[9px] uppercase tracking-normal text-slate-300">
-            {latestItem?.operation ?? 'read'}
-          </span>
-        </div>
-        <div className="mt-1 truncate font-mono text-[10px] text-slate-400">
-          {latestItem?.displayPath ?? 'File activity'}
-        </div>
+        {hiddenCount > 0 ? (
+          <div className="px-2 py-1 text-[10px] font-medium text-slate-500">
+            +{hiddenCount} more
+          </div>
+        ) : null}
       </div>
     </div>
   );
+}
+function getCollapsedOperationClassName(operation: SessionFileActivityItem['operation']): string {
+  switch (operation) {
+    case 'create':
+    case 'insert':
+    case 'append':
+      return 'bg-emerald-500';
+    case 'delete':
+      return 'bg-rose-500';
+    case 'revert':
+      return 'bg-amber-500';
+    case 'update':
+    case 'replace':
+      return 'bg-sky-500';
+    case 'read':
+    default:
+      return 'bg-slate-400';
+  }
 }
 
 function shouldTrustSecureImageLoader(src: string): boolean {
@@ -624,8 +739,11 @@ function getVisualFrameAssetCandidate(frame: VisualFrame): string | null {
   };
   const candidates = [record.sessionAssetUri, record.path, record.url, record.localUri];
   for (const candidate of candidates) {
-    if (typeof candidate === 'string' && candidate.trim().length > 0) {
-      return candidate;
+    if (typeof candidate !== 'string') {
+      continue;
+    }
+    if (isRenderableVisualFrameSrc(candidate)) {
+      return candidate.trim();
     }
   }
   return null;

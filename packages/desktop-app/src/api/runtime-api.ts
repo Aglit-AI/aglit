@@ -230,6 +230,7 @@ const normalizeRuntimeAgentId = (value: string | null | undefined): string | nul
 
 import {
   getApiBaseUrl,
+  getDesktopLocalApiBaseUrl,
   getApiUrl,
   clearPublicChatAuthSessionId,
   clearRemoteSessionId,
@@ -249,7 +250,6 @@ import {
   setRemoteSessionToken,
   setRemoteUserEmail,
 } from '../config/api';
-import { matchRemoteRoute } from '../config/remote-route-paths';
 import { getRemoteRuntime, hasRemoteWorkspaceContext } from '../config/remote-runtime';
 import { applyRemoteResolvedContextPayload } from '../stores/remoteResolvedContextStore';
 import { applyWorkspaceAccessPayload } from '../stores/workspaceAccessStore';
@@ -298,40 +298,6 @@ const runtimePublicApiClient = publicApiClient.createPublicApiClient({
     applyWorkspaceAccessPayload,
   },
 });
-
-let desktopStartGestureListenersInstalled = false;
-let lastTrustedDesktopStartGestureAt = 0;
-
-const installDesktopStartGestureListeners = (): void => {
-  if (
-    desktopStartGestureListenersInstalled ||
-    typeof window === 'undefined' ||
-    typeof document === 'undefined'
-  ) {
-    return;
-  }
-  desktopStartGestureListenersInstalled = true;
-  const recordGesture = (event: Event) => {
-    if ('isTrusted' in event && event.isTrusted === false) {
-      return;
-    }
-    lastTrustedDesktopStartGestureAt = Date.now();
-  };
-  window.addEventListener('pointerdown', recordGesture, { capture: true, passive: true });
-  window.addEventListener('keydown', recordGesture, { capture: true });
-};
-
-const shouldSuppressAutomaticDesktopStartForCurrentRoute = (): boolean => {
-  if (typeof window === 'undefined') {
-    return false;
-  }
-  installDesktopStartGestureListeners();
-  const route = matchRemoteRoute(window.location.pathname || '');
-  if (route.page !== 'chat' || !route.sessionId?.trim()) {
-    return false;
-  }
-  return Date.now() - lastTrustedDesktopStartGestureAt > 5000;
-};
 
 const runtimePublicApiSecurity = runtimePublicApiClient.security;
 
@@ -742,7 +708,11 @@ const isRetryableRemoteTunnelPath = (method: string, path: string): boolean => {
   if (method === 'GET') {
     return true;
   }
-  if (method === 'POST' && routePath === '/chats/remote-desktop/webrtc/connect') {
+  if (
+    method === 'POST' &&
+    (routePath === '/chats/remote-desktop/webrtc/connect' ||
+      routePath.endsWith('/remote-desktop/webrtc/sessions'))
+  ) {
     return true;
   }
   return (
@@ -867,6 +837,48 @@ const shouldUseBrowserPublicApiNamespace = (): boolean => {
   return true;
 };
 
+const shouldUseDesktopLocalApiBaseForBrowserRuntime = (context: ChatContext): boolean => {
+  if (context !== 'desktop' || typeof window === 'undefined') {
+    return false;
+  }
+  if ((window as any).electronAPI && typeof (window as any).electronAPI === 'object') {
+    return false;
+  }
+  const hostname = window.location?.hostname?.trim().toLowerCase() || '';
+  return hostname === 'localhost' || hostname === '127.0.0.1' || hostname.endsWith('.localhost');
+};
+
+const isDesktopBrowserToolExecutionPath = (path: string): boolean => {
+  const rawPath = typeof path === 'string' && path.trim() ? path.trim() : '/';
+  let normalizedPath = rawPath;
+  try {
+    const baseOrigin =
+      typeof window !== 'undefined' && window.location?.origin
+        ? window.location.origin
+        : 'http://localhost';
+    normalizedPath = new URL(rawPath, baseOrigin).pathname || '/';
+  } catch {
+    normalizedPath = rawPath.split('?')[0]?.split('#')[0] || '/';
+  }
+  if (!normalizedPath.startsWith('/')) {
+    normalizedPath = `/${normalizedPath}`;
+  }
+  const routePath = normalizedPath.startsWith('/api/')
+    ? normalizedPath.slice('/api'.length)
+    : normalizedPath;
+  return /^\/agents\/[^/]+(?:\/(?:v[^/]+|latest))?\/tools\/execute$/.test(routePath);
+};
+
+const getBaseUrlForContext = (context: ChatContext, path: string): string => {
+  if (
+    shouldUseDesktopLocalApiBaseForBrowserRuntime(context) &&
+    !isDesktopBrowserToolExecutionPath(path)
+  ) {
+    return getDesktopLocalApiBaseUrl();
+  }
+  return getApiBaseUrl();
+};
+
 export const getExplicitAgentIdFromLocation = (): string | null => {
   if (typeof window === 'undefined') {
     return null;
@@ -953,7 +965,7 @@ const buildUrlForContext = (
       : agentScopedPath;
 
   // Get base URL
-  const baseUrl = getApiBaseUrl().replace(/\/$/, '');
+  const baseUrl = getBaseUrlForContext(context, scopedPath).replace(/\/$/, '');
 
   if (scopedPath.startsWith('/remote-access/')) {
     if (
@@ -2067,10 +2079,12 @@ const makeRequest = async <T>(
       publicApiClient.isRemoteSessionSetupRequiredReason(remoteSessionSetupReason) &&
       !remoteCredentialDriftRecoveryAttempted
     ) {
-      const repaired = await repairRemoteSessionAuth(context, remoteSessionSetupReason, path).catch(error => {
-        console.warn('[RuntimeAPI] Remote session material refresh failed:', error);
-        return false;
-      });
+      const repaired = await repairRemoteSessionAuth(context, remoteSessionSetupReason, path).catch(
+        error => {
+          console.warn('[RuntimeAPI] Remote session material refresh failed:', error);
+          return false;
+        }
+      );
       if (repaired) {
         console.warn('[RuntimeAPI] Retrying remote request after session material refresh', {
           method,
@@ -3814,18 +3828,6 @@ export class RuntimeAPI {
     } = {}
   ): Promise<T> {
     if ('input' in options) {
-      if (
-        endpoint === RuntimeApiEndpoint.START_DESKTOP_LIVE_STREAM &&
-        shouldSuppressAutomaticDesktopStartForCurrentRoute()
-      ) {
-        console.info(
-          '[RuntimeAPI] Suppressed automatic desktop stream start on concrete chat route.'
-        );
-        return {
-          success: false,
-          error: 'Desktop stream start suppressed for existing chat route.',
-        } as T;
-      }
       const { input, query, sessionId, headers, cache, signal } = options as {
         input: RuntimeApiInput<typeof endpoint>;
         query?: RuntimeApiQueryParams;

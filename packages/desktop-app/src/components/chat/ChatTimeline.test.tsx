@@ -563,6 +563,69 @@ describe('ChatTimeline', () => {
     await cleanup();
   });
 
+  it('renders completed todo proof items as a checklist on final responses', async () => {
+    const session = {
+      id: 'session-1',
+      agentId: 'test-agent',
+      agentName: 'Test Agent',
+      sessionPath: '',
+      startTime: new Date('2026-02-25T16:52:10.000Z'),
+      lastActivity: new Date('2026-02-25T16:53:00.000Z'),
+      title: 'Test Session',
+      messages: [
+        {
+          role: 'user',
+          content: 'Build the proof checklist',
+          timestamp: new Date('2026-02-25T16:52:15.081Z'),
+        },
+      ],
+      toolExecutions: [
+        {
+          id: 'todo-done-1',
+          toolName: 'p1_todo',
+          toolId: 'p1_todo',
+          arguments: {
+            action: 'mark_done',
+            todoId: 'todo-1',
+          },
+          result: {
+            todoId: 'todo-1',
+            content: 'Validate final checklist rendering',
+            status: 'completed',
+            proof: {
+              id: 'proof-1',
+              toolName: 'browser',
+              displayName: 'Rendered chat screenshot',
+            },
+          },
+          timestamp: new Date('2026-02-25T16:52:25.000Z'),
+        },
+        {
+          id: 'respond-1',
+          toolName: 'p1_system',
+          toolId: 'p1_system',
+          arguments: {
+            action: 'respond_to_user',
+            finalMessage: 'Done. The checklist is visible.',
+          },
+          timestamp: new Date('2026-02-25T16:52:29.771Z'),
+        },
+      ],
+      sessionContext: {},
+    };
+
+    const { host, cleanup } = await renderTimeline(
+      <ChatTimeline {...baseProps()} sessionProp={session as any} />
+    );
+
+    expect(host.textContent).toContain('Done. The checklist is visible.');
+    expect(host.textContent).toContain('Completed');
+    expect(host.textContent).toContain('Validate final checklist rendering');
+    expect(host.textContent).toContain('Proof: Rendered chat screenshot');
+
+    await cleanup();
+  });
+
   it('does not append stale pending tool text after a final assistant response', async () => {
     const session = {
       id: 'session-1',

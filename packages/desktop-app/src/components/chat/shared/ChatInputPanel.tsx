@@ -424,9 +424,12 @@ export const ChatInputPanel = memo(function ChatInputPanel({
       ? 'min-h-10 px-3 py-2 overflow-y-auto'
       : 'min-h-9 px-3 py-2 overflow-y-auto';
   const hasAttachment = pendingAttachments.length > 0;
-  const shouldShowSpeakAction = !hasContent && !hasAttachment && !onAbort;
+  const shouldShowSpeakAction =
+    !hasContent && !hasAttachment && !onAbort && !activeSessionCanShowRunControls;
   const primaryActionDisabled = shouldShowSpeakAction ? false : followUpDisabled;
-  const actionButtonSizeClass = isInlineLayout ? 'h-9 w-9' : 'h-9 w-9';
+  const actionButtonSizeClass = isInlineLayout
+    ? 'h-9 w-9 min-h-9 min-w-9 shrink-0 overflow-visible'
+    : 'h-9 w-9 min-h-9 min-w-9 shrink-0 overflow-visible';
   const actionIconSize = isInlineLayout ? 15 : 14;
   const attachedInputs = useMemo(() => {
     return pendingAttachments.map(pendingAttachment => {
@@ -817,7 +820,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
                     type="button"
                     aria-label={t('chat.sendFollowUp')}
                   >
-                    <Send size={actionIconSize} />
+                    <Send className="shrink-0" size={actionIconSize} />
                   </button>
                 )}
               </>

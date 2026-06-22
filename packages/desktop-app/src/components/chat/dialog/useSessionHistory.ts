@@ -123,6 +123,26 @@ export const useSessionHistory = ({
     []
   );
 
+  const markOlderHistoryRequestFinished = useCallback(
+    (targetSessionId: string, exhausted: { messages?: boolean; toolExecutions?: boolean } = {}) => {
+      setHistoryPaginationBySession(prev => {
+        const current = prev[targetSessionId] ?? defaultHistoryPaginationState();
+        return {
+          ...prev,
+          [targetSessionId]: {
+            ...current,
+            hasOlderMessages: exhausted.messages ? false : current.hasOlderMessages,
+            hasOlderToolExecutions: exhausted.toolExecutions
+              ? false
+              : current.hasOlderToolExecutions,
+            loadingOlder: false,
+          },
+        };
+      });
+    },
+    [setHistoryPaginationBySession]
+  );
+
   const loadOlderHistory = useCallback(async () => {
     const targetSessionId = sessionIdRef.current ?? sessionId ?? currentSession?.id ?? null;
     const targetAgentId = currentSession?.agentId ?? agentId ?? resolvedAgentId ?? null;
@@ -133,7 +153,7 @@ export const useSessionHistory = ({
     const currentPaging =
       historyPaginationBySession[targetSessionId] ?? defaultHistoryPaginationState();
     const shouldLoadMessages = currentPaging.hasOlderMessages;
-    const shouldLoadTools = currentPaging.hasOlderToolExecutions;
+    const shouldLoadTools = !shouldLoadMessages && currentPaging.hasOlderToolExecutions;
 
     if (currentPaging.loadingOlder || (!shouldLoadMessages && !shouldLoadTools)) {
       return;
@@ -212,11 +232,19 @@ export const useSessionHistory = ({
           }
         );
         if (!result.success) {
+          markOlderHistoryRequestFinished(targetSessionId, {
+            messages: shouldLoadMessages,
+            toolExecutions: shouldLoadTools,
+          });
           return;
         }
         olderChunk = (result.data as any)?.conversation as SessionConversation | undefined;
       }
       if (!olderChunk) {
+        markOlderHistoryRequestFinished(targetSessionId, {
+          messages: shouldLoadMessages,
+          toolExecutions: shouldLoadTools,
+        });
         return;
       }
 
@@ -267,6 +295,8 @@ export const useSessionHistory = ({
         seenToolKeys.add(key);
         return true;
       });
+      const exhaustedMessages = shouldLoadMessages && olderMessages.length === 0;
+      const exhaustedToolExecutions = shouldLoadTools && olderTools.length === 0;
 
       const mergedMessages = [...olderMessages, ...existingMessages];
       const mergedTools = dedupeToolExecutions(
@@ -354,16 +384,23 @@ export const useSessionHistory = ({
         );
       }
 
-      setHistoryPaginationBySession(prev => ({
-        ...prev,
-        [targetSessionId]: {
-          ...deriveHistoryPaginationState(
-            mergedConversation,
-            prev[targetSessionId] ?? defaultHistoryPaginationState()
-          ),
-          loadingOlder: false,
-        },
-      }));
+      setHistoryPaginationBySession(prev => {
+        const derived = deriveHistoryPaginationState(
+          mergedConversation,
+          prev[targetSessionId] ?? defaultHistoryPaginationState()
+        );
+        return {
+          ...prev,
+          [targetSessionId]: {
+            ...derived,
+            hasOlderMessages: exhaustedMessages ? false : derived.hasOlderMessages,
+            hasOlderToolExecutions: exhaustedToolExecutions
+              ? false
+              : derived.hasOlderToolExecutions,
+            loadingOlder: false,
+          },
+        };
+      });
     } catch (error) {
       console.warn('⚠️ Failed to load older session history:', error);
     } finally {
@@ -388,6 +425,7 @@ export const useSessionHistory = ({
     sessionContextRef,
     setCurrentSession,
     deriveHistoryPaginationState,
+    markOlderHistoryRequestFinished,
   ]);
 
   return {

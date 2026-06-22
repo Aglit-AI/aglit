@@ -2,6 +2,7 @@ import { jest } from '@jest/globals';
 
 jest.mock('../config/api', () => ({
   getApiBaseUrl: () => 'https://example.com',
+  getDesktopLocalApiBaseUrl: () => 'http://127.0.0.1:49217',
   getPublicRuntimeApiKey: jest.fn(() => 'sk_test_public'),
   getPublicChatAuthSessionId: jest.fn(() => null),
   getPublicChatSessionOwnerToken: () => null,
@@ -76,10 +77,6 @@ jest.mock('../stores/remoteScopeStore', () => ({
   },
 }));
 
-jest.mock('../utils/requestSigning', () => ({
-  getSigningHeaders: jest.fn().mockResolvedValue(null),
-}));
-
 jest.mock('../utils/symmetricCrypto', () => ({
   deleteApiKey: jest.fn(),
   decryptBody: jest.fn(),
@@ -91,11 +88,41 @@ jest.mock('../utils/symmetricCrypto', () => ({
 }));
 
 jest.mock('@aglit-ai/public-api-client', () => ({
+  buildRemoteSessionHeaders: ({ headers }: { headers?: Record<string, string> }) => ({
+    ...(headers ?? {}),
+  }),
+  createPublicApiClient: jest.fn(() => ({
+    security: {
+      authenticateAndCommitBootstrap: jest.fn(),
+      clearDerivedKeyCache: jest.fn(),
+      clearEncryptionKey: jest.fn(),
+      configureRuntimeSecurity: jest.fn(),
+      decryptBinary: jest.fn(),
+      decryptPayload: jest.fn(async envelope => envelope),
+      decryptPayloadWithAesKeyBase64: jest.fn(async envelope => envelope),
+      encryptBinary: jest.fn(),
+      encryptPayload: jest.fn(async payload => payload),
+      getDerivedAesKeyBase64: jest.fn().mockResolvedValue(null),
+      getEncryptionKeyInfo: jest.fn().mockResolvedValue(null),
+      getSigningHeaders: jest.fn().mockResolvedValue(null),
+      getStoredServerPublicKey: jest.fn().mockResolvedValue(null),
+      hasSigningKey: jest.fn().mockResolvedValue(false),
+      importAndStoreSigningKeyPair: jest.fn(),
+      isE2EEncryptionReady: jest.fn().mockResolvedValue(false),
+      isEncryptedEnvelope: jest.fn().mockReturnValue(false),
+      setServerEncryptionPublicKey: jest.fn(),
+      signUrl: jest.fn(async url => url),
+      tryGetDerivedAesKeyBase64: jest.fn().mockResolvedValue(null),
+      urlNeedsSigning: jest.fn().mockReturnValue(false),
+      waitForCredentialUpdate: jest.fn().mockResolvedValue(undefined),
+    },
+  })),
   decryptPayloadWithAesKeyBase64: jest.fn(async envelope => envelope),
   decryptPayload: jest.fn(),
   encryptPayload: jest.fn(),
   getDerivedAesKeyBase64: jest.fn().mockResolvedValue(null),
   isEncryptedEnvelope: jest.fn().mockReturnValue(false),
+  isRemoteSessionSetupRequiredReason: jest.fn().mockReturnValue(false),
   tryGetDerivedAesKeyBase64: jest.fn().mockResolvedValue(null),
 }));
 
@@ -323,7 +350,7 @@ describe('RuntimeAPI remote routing', () => {
     expect(String(url)).not.toContain('agentId=workspace-agent-1');
   });
 
-  it('uses the public /api namespace for browser desktop runtime tool execution', async () => {
+  it('uses the browser API namespace for localhost browser desktop runtime tool execution', async () => {
     (global.fetch as jest.Mock).mockResolvedValue(
       createMockResponse(200, { jsonrpc: '2.0', id: 'tool:1', result: { ok: true } })
     );
@@ -350,7 +377,7 @@ describe('RuntimeAPI remote routing', () => {
     );
 
     const [url] = (global.fetch as jest.Mock).mock.calls[0] ?? [];
-    expect(String(url)).toContain('/api/agents/root-agent/tools/execute');
+    expect(String(url)).toBe('https://example.com/api/agents/root-agent/tools/execute');
   });
 
   it('uses the authenticated user-device tool route for remote browser execution', async () => {

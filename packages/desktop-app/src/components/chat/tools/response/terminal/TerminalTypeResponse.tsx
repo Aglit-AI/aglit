@@ -34,10 +34,8 @@ export const TerminalTypeResponse = memo(({ args, isError, _meta }: ToolResponse
   const commandSuccess = !isError && (exitCode === undefined || exitCode === 0);
 
   return (
-    <div className="space-y-1">
-      <div
-        className={`flex items-center gap-1.5 ${commandSuccess ? 'text-emerald-300' : 'text-rose-300'}`}
-      >
+    <div className="space-y-1 text-black">
+      <div className="flex items-center gap-1.5 text-black">
         {commandSuccess ? <CheckCircle2 size={12} /> : <XCircle size={12} />}
         <span className="font-medium text-[11px]">
           {commandSuccess

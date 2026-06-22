@@ -30,7 +30,7 @@ const isSessionEntryActive = (entry: SessionRuntimeEntry | undefined): boolean =
     entry.isStreaming === true ||
     entry.hasPendingApproval === true ||
     entry.pausedAction != null ||
-    (entry.status === 'active' && entry.awaitingUserMessage !== true)
+    entry.status === 'active'
   );
 };
 

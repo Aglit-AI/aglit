@@ -86,6 +86,7 @@ import {
 } from '../utils/remoteScopedNavigation';
 import { buildRemoteWorkspaceAuthQuery } from '../utils/remoteWorkspaceAuthParams';
 import { decodeScenarioContextParam, runAgentScenario } from '../utils/scenarios';
+import { markOptimisticRemoteSessionActive } from '../utils/sessionStreaming';
 import { deleteApiKey, hasCryptoKey } from '../utils/symmetricCrypto';
 
 // Use LiveStream directly - unified type with required identity fields
@@ -267,7 +268,7 @@ const logRemoteChatDebug = (event: string, payload: Record<string, unknown>): vo
   console.log(`[RemoteChatDebug] ${event}`, payload);
 };
 
-const REMOTE_EXISTING_CHAT_INITIAL_MESSAGE_LIMIT = 120;
+const REMOTE_EXISTING_CHAT_INITIAL_MESSAGE_LIMIT = 40;
 
 interface TwoFactorChallengePayload {
   challengeId: string;
@@ -1066,6 +1067,7 @@ export type RemoteChatInitialSurface = 'desktop' | 'terminal' | 'file-editor';
 interface RemoteChatPageProps {
   initialSurface?: RemoteChatInitialSurface;
   initialSessionContext?: string | null;
+  publicStreamSessionIdOverride?: string | null;
   embeddedPanel?: boolean;
   onEmbeddedClose?: () => void;
 }
@@ -1073,6 +1075,7 @@ interface RemoteChatPageProps {
 export function RemoteChatPage({
   initialSurface,
   initialSessionContext = null,
+  publicStreamSessionIdOverride = null,
   embeddedPanel = false,
   onEmbeddedClose,
 }: RemoteChatPageProps = {}) {
@@ -4426,6 +4429,11 @@ export function RemoteChatPage({
         if (!launchAgentId) {
           throw new Error('Agent ID is required for pending remote new-chat launch');
         }
+        markOptimisticRemoteSessionActive(
+          normalizedSessionId,
+          launchAgentId,
+          agent?.name ?? launchAgentId
+        );
         const sendResult = await runtimeApi.sendMessage(
           consumedLaunch.message,
           launchAgentId,
@@ -4440,6 +4448,12 @@ export function RemoteChatPage({
         }
         if (sendResult.sessionId && sendResult.sessionId !== normalizedSessionId) {
           notifyRemoteChatSessionChanged(sendResult.sessionId, launchAgentId);
+        } else {
+          markOptimisticRemoteSessionActive(
+            normalizedSessionId,
+            launchAgentId,
+            agent?.name ?? launchAgentId
+          );
         }
         if (shouldAppendOptimisticLaunchMessage && clientMessageId) {
           useSessionConversationStore
@@ -4895,6 +4909,12 @@ export function RemoteChatPage({
     setIsInitialSessionSnapshotReady(!shouldBlockOnInitialPreload);
     setIsInitialSessionSnapshotLoading(shouldBlockOnInitialPreload);
 
+    if (isRemoteAccessPagePath(pathname)) {
+      setIsInitialSessionSnapshotLoading(false);
+      setIsInitialSessionSnapshotReady(true);
+      return;
+    }
+
     if (useRemoteNewChatLaunchStore.getState().peekLaunch(sessionIdParam.trim())) {
       logRemoteChatDebug('preload:deferred-for-pending-launch', {
         sessionIdParam,
@@ -5060,6 +5080,9 @@ export function RemoteChatPage({
     const placeholderAgentId = sessionAgentId ?? 'root-agent';
 
     const isHostedRemoteRoute = isRemoteAccessPagePath(pathname);
+    if (isHostedRemoteRoute) {
+      return;
+    }
 
     let cancelled = false;
     let pollTimer: number | null = null;
@@ -5842,7 +5865,9 @@ export function RemoteChatPage({
             forkSessionId={forkSessionId}
             allowSessionActions={true}
             streamPreferencesOverride={streamPreferencesOverride ?? undefined}
-            publicStreamSessionId={persistedSnapshotConfig?.activeSessionId ?? null}
+            publicStreamSessionId={
+              publicStreamSessionIdOverride ?? persistedSnapshotConfig?.activeSessionId ?? null
+            }
             hideToolEvents={isAuditMode ? false : streamPreferencesOverride?.hideToolUse === true}
             showHiddenMessagesOverride={isAuditMode ? true : undefined}
             agentConfigOverride={agent}
@@ -5853,7 +5878,7 @@ export function RemoteChatPage({
                 ? 'aglit-new-chat-embedded-chat flex flex-1 min-h-0 max-h-full bg-transparent'
                 : 'flex flex-1 min-h-0 max-h-full bg-transparent'
             }
-            hideHeader={embeddedPanel}
+            hideHeader={embeddedPanel || Boolean(sessionIdParam)}
             layout="public"
             initialRemoteSurface={
               embeddedPanel
