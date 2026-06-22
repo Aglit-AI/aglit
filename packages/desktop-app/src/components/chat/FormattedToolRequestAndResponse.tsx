@@ -1636,16 +1636,24 @@ function FormattedToolRequestAndResponseComponent({
             if (executeToolsChildExecutions.length > 0) {
               return (
                 <div className="max-h-[min(28rem,60vh)] space-y-2 overflow-y-auto pr-1">
-                  {executeToolsChildExecutions.map((child, index) => (
-                    <FormattedToolRequestAndResponse
-                      key={child.id || child.toolUseId || `${child.toolName}-${index}`}
-                      execution={child}
-                      showResponse={true}
-                      sessionId={sessionId}
-                      preferImageOnly={preferImageOnly}
-                      hideStreamPreview={hideStreamPreview}
-                    />
-                  ))}
+                  {executeToolsChildExecutions.map((child, index) => {
+                    const childKey =
+                      typeof child.id === 'string' && child.id.trim().length > 0
+                        ? child.id
+                        : typeof child.toolUseId === 'string' && child.toolUseId.trim().length > 0
+                          ? child.toolUseId
+                          : `${String(child.toolName || 'execute-tools-child')}-${index}`;
+                    return (
+                      <FormattedToolRequestAndResponse
+                        key={childKey}
+                        execution={child}
+                        showResponse={true}
+                        sessionId={sessionId}
+                        preferImageOnly={preferImageOnly}
+                        hideStreamPreview={hideStreamPreview}
+                      />
+                    );
+                  })}
                 </div>
               );
             }
