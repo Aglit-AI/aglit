@@ -83,6 +83,7 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
       startTunnel: false,
     }) as any;
     supervisor.persistState = jest.fn();
+    supervisor.reapUntrackedAglitAppRoots = jest.fn().mockResolvedValue(0);
     return supervisor;
   };
 
@@ -132,9 +133,9 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     };
     supervisor.getDrainStatus = jest.fn().mockResolvedValue({
       activeProviderInvocations: 1,
-      activeTerminalSessions: 1,
+      activeTerminalSessions: 0,
       activeWebRtcSessions: 1,
-      activeSessionIds: ['chat-old', 'terminal-old', 'stream-old'],
+      activeSessionIds: ['chat-old', 'stream-old'],
     });
     supervisor.exportRemoteSessionsFromGeneration = jest.fn().mockResolvedValue([]);
 
@@ -145,11 +146,6 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     await expect(
       supervisor.selectGeneration(request('/devices/demo/workspaces/root/chats/chat-old'))
     ).resolves.toMatchObject({ id: 'old' });
-    expect(
-      await supervisor.selectGeneration(
-        request('/remote-access/api/terminal-sessions/terminal-old?windowId=terminal-old')
-      )
-    ).toMatchObject({ id: 'old' });
     expect(
       await supervisor.selectGeneration(request('/remote-access/api/sessions/stream-old'))
     ).toMatchObject({ id: 'old' });
@@ -383,6 +379,56 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     ).resolves.toMatchObject({ id: 'active' });
 
     expect(supervisor.state.sessionPins).toEqual({});
+  });
+
+  it('does not keep a draining generation alive for terminal-only activity', async () => {
+    const supervisor = makeSupervisor();
+    await supervisor.stateLoadPromise;
+    const child = { kill: jest.fn() };
+    supervisor.children.set('old', child);
+    supervisor.state = {
+      activeGenerationId: 'next',
+      updatedAt: Date.now(),
+      sessionPins: {},
+      generations: {
+        old: {
+          id: 'old',
+          appPath: '/Applications/Aglit AI.app',
+          mainPort: 49217,
+          remotePort: 49218,
+          status: 'draining',
+          startedAt: Date.now() - 120_000,
+          drainingSince: Date.now() - 120_000,
+        },
+        next: {
+          id: 'next',
+          appPath: '/Applications/Aglit AI.app',
+          mainPort: 49237,
+          remotePort: 49238,
+          status: 'ready',
+          startedAt: Date.now(),
+          desktopCaptureReady: true,
+          lastHealth: {
+            ok: true,
+            mainOk: true,
+            remoteOk: true,
+            checkedAt: Date.now(),
+          },
+        },
+      },
+    };
+    supervisor.previousActiveGenerationId = null;
+    supervisor.lastPromoteTimestamp = 0;
+    supervisor.getDrainStatus = jest.fn().mockResolvedValue({
+      activeProviderInvocations: 0,
+      activeTerminalSessions: 1,
+      activeWebRtcSessions: 0,
+      activeSessionIds: [],
+    });
+
+    await supervisor.reapDrainedGenerations();
+
+    expect(supervisor.state.generations.old.status).toBe('stopped');
   });
 
   it('ignores stale pins when their draining generation is no longer routable', async () => {

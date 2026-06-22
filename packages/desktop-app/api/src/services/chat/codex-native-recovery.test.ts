@@ -9,6 +9,8 @@ import * as path from 'node:path';
 import { ReadableStream } from 'node:stream/web';
 import { MessageChannel, MessagePort } from 'node:worker_threads';
 
+import { appendSessionTimelineEntry } from './session-timeline-log';
+
 (globalThis as any).ReadableStream = (globalThis as any).ReadableStream || ReadableStream;
 (globalThis as any).MessagePort = (globalThis as any).MessagePort || MessagePort;
 (globalThis as any).MessageChannel = (globalThis as any).MessageChannel || MessageChannel;
@@ -28,6 +30,24 @@ describe('Codex native stale invocation recovery', () => {
     process.env.SERVER_HOST = '127.0.0.1';
     process.env.SERVER_PORT = '49999';
   });
+
+  const writeUserTimeline = (sessionPath: string, content = 'Please finish this task'): void => {
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'user',
+      content,
+      timestamp: new Date().toISOString(),
+    });
+  };
+
+  const writeFinishedTimeline = (sessionPath: string): void => {
+    writeUserTimeline(sessionPath);
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'tool',
+      toolName: 'p1_system',
+      arguments: { action: 'respond_to_user' },
+      timestamp: new Date().toISOString(),
+    });
+  };
 
   afterEach(() => {
     jest.restoreAllMocks();
@@ -93,7 +113,9 @@ describe('Codex native stale invocation recovery', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/chats/root-agent/stream');
 
-    const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)) as Record<string, unknown>;
+    const body = JSON.parse(
+      String((fetchMock.mock.calls[0]?.[1] as RequestInit | undefined)?.body)
+    ) as Record<string, unknown>;
     expect(body.sessionId).toBe('session-1');
     expect(body.query).toBe('continue');
     expect(body.provider).toBe('codex');
@@ -138,6 +160,7 @@ describe('Codex native stale invocation recovery', () => {
       ),
       'utf8'
     );
+    writeUserTimeline(sessionPath);
     fs.writeFileSync(
       path.join(sessionPath, 'codex-cli.log'),
       '{"event":"thread.started","thread_id":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"}\n',
@@ -162,7 +185,9 @@ describe('Codex native stale invocation recovery', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/chats/root-agent/stream');
 
-    const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)) as Record<string, unknown>;
+    const body = JSON.parse(
+      String((fetchMock.mock.calls[0]?.[1] as RequestInit | undefined)?.body)
+    ) as Record<string, unknown>;
     expect(body.sessionId).toBe('session-orphan');
     expect(body.provider).toBe('codex');
     expect(body.model).toBe('smart-auto');
@@ -170,7 +195,7 @@ describe('Codex native stale invocation recovery', () => {
     expect(body.isRecoverySession).toBe(true);
   });
 
-  it('recovers recent inactive root sessions with unresolved todos when the Codex log id is unavailable', async () => {
+  it('fresh-dispatches recent inactive unfinished sessions when the Codex log id is unavailable', async () => {
     const sessionPath = path.join(tempHome, 'sessions', 'session-orphan-no-native-id');
     fs.mkdirSync(sessionPath, { recursive: true });
     fs.writeFileSync(
@@ -206,6 +231,7 @@ describe('Codex native stale invocation recovery', () => {
       ),
       'utf8'
     );
+    writeUserTimeline(sessionPath);
     fs.writeFileSync(
       path.join(sessionPath, 'codex-cli.log'),
       '[EXIT] Codex process exited before a native thread id was captured\n',
@@ -226,11 +252,13 @@ describe('Codex native stale invocation recovery', () => {
     const { recoverStaleCodexProviderInvocations } = await import('./chat-orchestrator-service');
     const result = await recoverStaleCodexProviderInvocations();
 
-    expect(result).toEqual({ attempted: 1, nativeStarted: 1, fallbackStarted: 0, failed: 0 });
+    expect(result).toEqual({ attempted: 1, nativeStarted: 0, fallbackStarted: 1, failed: 0 });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/chats/root-agent/stream');
 
-    const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)) as Record<string, unknown>;
+    const body = JSON.parse(
+      String((fetchMock.mock.calls[0]?.[1] as RequestInit | undefined)?.body)
+    ) as Record<string, unknown>;
     expect(body.sessionId).toBe('session-orphan-no-native-id');
     expect(body.provider).toBe('codex');
     expect(body.model).toBe('smart-auto');
@@ -297,6 +325,7 @@ describe('Codex native stale invocation recovery', () => {
       ),
       'utf8'
     );
+    writeUserTimeline(sessionPath);
     fs.writeFileSync(
       path.join(sessionPath, 'codex-cli.log'),
       '{"event":"thread.started","thread_id":"cccccccc-dddd-eeee-ffff-000000000000"}\n',
@@ -319,10 +348,46 @@ describe('Codex native stale invocation recovery', () => {
 
     expect(result).toEqual({ attempted: 1, nativeStarted: 1, fallbackStarted: 0, failed: 0 });
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)) as Record<string, unknown>;
+    const body = JSON.parse(
+      String((fetchMock.mock.calls[0]?.[1] as RequestInit | undefined)?.body)
+    ) as Record<string, unknown>;
     expect(body.sessionId).toBe('session-stale-record-no-native-id');
     expect(body.codexResumeSessionId).toBe('cccccccc-dddd-eeee-ffff-000000000000');
     expect(fs.existsSync(recordPath)).toBe(false);
+  });
+
+  it('does not recover inactive sessions after explicit p1_system respond_to_user', async () => {
+    const sessionPath = path.join(tempHome, 'sessions', 'session-finished');
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionPath, 'session-config.json'),
+      JSON.stringify(
+        {
+          agentId: 'root-agent',
+          providerSettings: { chatModel: 'smart-auto' },
+          updatedAt: new Date().toISOString(),
+          hiddenUntilUserMessage: false,
+          awaitingUserMessage: false,
+        },
+        null,
+        2
+      ),
+      'utf8'
+    );
+    writeFinishedTimeline(sessionPath);
+    fs.writeFileSync(
+      path.join(sessionPath, 'codex-cli.log'),
+      '{"event":"thread.started","thread_id":"dddddddd-eeee-ffff-0000-111111111111"}\n',
+      'utf8'
+    );
+
+    const fetchMock = jest.spyOn(globalThis, 'fetch' as any);
+
+    const { recoverStaleCodexProviderInvocations } = await import('./chat-orchestrator-service');
+    const result = await recoverStaleCodexProviderInvocations();
+
+    expect(result).toEqual({ attempted: 0, nativeStarted: 0, fallbackStarted: 0, failed: 0 });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('recovers recent inactive agent-scoped sessions using the agent folder name', async () => {
@@ -366,6 +431,7 @@ describe('Codex native stale invocation recovery', () => {
       ),
       'utf8'
     );
+    writeUserTimeline(sessionPath);
     fs.writeFileSync(
       path.join(sessionPath, 'codex-cli.log'),
       '{"event":"thread.started","thread_id":"bbbbbbbb-cccc-dddd-eeee-ffffffffffff"}\n',
@@ -390,7 +456,9 @@ describe('Codex native stale invocation recovery', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/chats/folder-agent/stream');
 
-    const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)) as Record<string, unknown>;
+    const body = JSON.parse(
+      String((fetchMock.mock.calls[0]?.[1] as RequestInit | undefined)?.body)
+    ) as Record<string, unknown>;
     expect(body.sessionId).toBe('session-agent-scoped');
     expect(body.provider).toBe('codex');
     expect(body.model).toBe('smart-auto');

@@ -76,6 +76,11 @@ import {
   loadConversationHistory,
 } from '../tool/first-party-providers/system/tools/chat-history-service';
 import { appendSessionContext, readSessionConfig } from './chat-history-service';
+import {
+  getSessionTimelineRoleCounts,
+  readRecentSessionTimelineEntries,
+  type SessionTimelineLogEntry,
+} from './session-timeline-log';
 import { SessionTodoService } from './session-todo-service';
 
 import {
@@ -968,13 +973,13 @@ interface UnresolvedTodoSummary {
   unresolvedMessage?: string;
 }
 
-interface RecoverableInactiveCodexTodoSession {
+interface RecoverableInactiveCodexSession {
   agentId: string;
   sessionId: string;
   sessionPath: string;
   model: string | null;
   codexSessionId: string | null;
-  unresolvedMessage?: string;
+  resumeMessage: string;
 }
 
 interface InactiveCodexSessionRoot {
@@ -982,15 +987,20 @@ interface InactiveCodexSessionRoot {
   agentId?: string;
 }
 
-const DEFAULT_INACTIVE_TODO_RECOVERY_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_INACTIVE_SESSION_RECOVERY_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const RECOVERY_TIMELINE_ENTRY_LIMIT = 512;
 
-const getInactiveTodoRecoveryMaxAgeMs = (): number => {
-  const raw = process.env.AGLIT_INACTIVE_TODO_RECOVERY_MAX_AGE_MS;
+const getInactiveSessionRecoveryMaxAgeMs = (): number => {
+  const raw =
+    process.env.AGLIT_INACTIVE_SESSION_RECOVERY_MAX_AGE_MS ??
+    process.env.AGLIT_INACTIVE_TODO_RECOVERY_MAX_AGE_MS;
   if (typeof raw !== 'string' || raw.trim().length === 0) {
-    return DEFAULT_INACTIVE_TODO_RECOVERY_MAX_AGE_MS;
+    return DEFAULT_INACTIVE_SESSION_RECOVERY_MAX_AGE_MS;
   }
   const parsed = Number(raw.trim());
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_INACTIVE_TODO_RECOVERY_MAX_AGE_MS;
+  return Number.isFinite(parsed) && parsed > 0
+    ? parsed
+    : DEFAULT_INACTIVE_SESSION_RECOVERY_MAX_AGE_MS;
 };
 
 const sanitizeStreamIdForFilename = (streamId: string): string =>
@@ -1266,11 +1276,16 @@ function readPersistedUnresolvedTodoSummary(
   const todoPath = path.join(sessionPath, 'todo-list.json');
   try {
     const data = fs.readFileSync(todoPath, 'utf8');
-    const parsed = JSON.parse(data) as {
-      items?: Array<{ type?: string; status?: string; content?: string }>;
-    };
-    const unresolved = (Array.isArray(parsed.items) ? parsed.items : []).filter(item => {
-      if (!item || item.type !== 'todo') {
+    const parsed = JSON.parse(data) as
+      | { items?: Array<{ type?: string; status?: string; content?: string }> }
+      | Array<{ type?: string; status?: string; content?: string }>;
+    const rawItems = Array.isArray(parsed)
+      ? parsed
+      : Array.isArray(parsed.items)
+        ? parsed.items
+        : [];
+    const unresolved = rawItems.filter(item => {
+      if (!item || (item.type && item.type !== 'todo')) {
         return false;
       }
       return (
@@ -1325,12 +1340,88 @@ const listInactiveCodexSessionRoots = (): InactiveCodexSessionRoot[] => {
   return roots;
 };
 
-const discoverRecoverableInactiveCodexTodoSessions = (
+const getTimelineToolName = (entry: SessionTimelineLogEntry): string => {
+  const raw = entry.toolName ?? entry.tool_name ?? entry.metadata?.toolUse;
+  return typeof raw === 'string' ? raw.trim() : '';
+};
+
+const getTimelineToolAction = (entry: SessionTimelineLogEntry): string => {
+  const args = entry.arguments;
+  const raw = args && typeof args === 'object' ? args.action : undefined;
+  return typeof raw === 'string' ? raw.trim() : '';
+};
+
+const isVisibleUserRequestEntry = (entry: SessionTimelineLogEntry): boolean =>
+  entry.role === 'user' &&
+  entry.hidden !== true &&
+  entry.hidden_from_conversation !== true &&
+  entry.hiddenFromConversation !== true &&
+  typeof entry.content === 'string' &&
+  entry.content.trim().length > 0;
+
+const isExplicitChatFinishEntry = (entry: SessionTimelineLogEntry): boolean => {
+  if (entry.role !== 'tool' || getTimelineToolName(entry) !== 'p1_system') {
+    return false;
+  }
+  const action = getTimelineToolAction(entry);
+  return action === 'respond_to_user' || action === 'request_clarification';
+};
+
+const hasUnfinishedUserRequestInTimeline = (
+  sessionPath: string,
+  entries: SessionTimelineLogEntry[]
+): boolean => {
+  try {
+    if (getSessionTimelineRoleCounts(sessionPath).user <= 0) {
+      return false;
+    }
+  } catch {
+    // Fall back to the bounded entries below.
+  }
+
+  let latestUserSequence = -1;
+  let latestFinishSequence = -1;
+  for (const entry of entries) {
+    const sequence = Number.isFinite(entry.sequence) ? entry.sequence : 0;
+    if (isVisibleUserRequestEntry(entry)) {
+      latestUserSequence = Math.max(latestUserSequence, sequence);
+    }
+    if (isExplicitChatFinishEntry(entry)) {
+      latestFinishSequence = Math.max(latestFinishSequence, sequence);
+    }
+  }
+
+  return latestUserSequence > latestFinishSequence;
+};
+
+const buildInactiveSessionResumeMessage = (
+  agentId: string,
+  sessionId: string,
+  todoSummary: UnresolvedTodoSummary
+): string => {
+  const latestUserRequest = getLatestUserRequestForRecovery(agentId, sessionId);
+  const latestUserRequestReminder = latestUserRequest
+    ? `\n\nLatest user request from this session:\n\n${latestUserRequest.content}\n\nResume that request now. Do not ask what to work on unless this request is genuinely impossible to understand.`
+    : '';
+  const todoReminder = todoSummary.hasUnresolvedTodos
+    ? `\n\nPending todos from the interrupted session:\n${todoSummary.unresolvedMessage ?? '(details unavailable)'}`
+    : '';
+
+  return (
+    'The previous app process stopped before this session reached p1_system respond_to_user or p1_system request_clarification. ' +
+    'Continue the pending user request from the existing conversation context. ' +
+    'When finished, call p1_system respond_to_user. If blocked on user input, call p1_system request_clarification.' +
+    latestUserRequestReminder +
+    todoReminder
+  );
+};
+
+const discoverRecoverableInactiveCodexSessions = (
   skippedSessionIds: Set<string>
-): RecoverableInactiveCodexTodoSession[] => {
-  const maxAgeMs = getInactiveTodoRecoveryMaxAgeMs();
+): RecoverableInactiveCodexSession[] => {
+  const maxAgeMs = getInactiveSessionRecoveryMaxAgeMs();
   const now = Date.now();
-  const candidates: RecoverableInactiveCodexTodoSession[] = [];
+  const candidates: RecoverableInactiveCodexSession[] = [];
   const seenSessionIds = new Set(skippedSessionIds);
   for (const root of listInactiveCodexSessionRoots()) {
     let entries: fs.Dirent[];
@@ -1355,10 +1446,6 @@ const discoverRecoverableInactiveCodexTodoSessions = (
         continue;
       }
       const sessionPath = path.join(root.sessionsRoot, sessionId);
-      const todoSummary = readPersistedUnresolvedTodoSummary(sessionId, sessionPath);
-      if (!todoSummary.hasUnresolvedTodos) {
-        continue;
-      }
       const config = readJsonObjectFile(path.join(sessionPath, 'session-config.json'));
       if (
         config?.prewarm === true ||
@@ -1376,6 +1463,14 @@ const discoverRecoverableInactiveCodexTodoSessions = (
       if (!agentId) {
         continue;
       }
+      const recentTimelineEntries = readRecentSessionTimelineEntries(sessionPath, {
+        limit: RECOVERY_TIMELINE_ENTRY_LIMIT,
+        newestFirst: true,
+      });
+      if (!hasUnfinishedUserRequestInTimeline(sessionPath, recentTimelineEntries)) {
+        continue;
+      }
+      const todoSummary = readPersistedUnresolvedTodoSummary(sessionId, sessionPath);
       const codexSessionId = extractLatestCodexSessionIdFromLog(
         path.join(sessionPath, 'codex-cli.log')
       );
@@ -1386,7 +1481,7 @@ const discoverRecoverableInactiveCodexTodoSessions = (
         sessionPath,
         model: resolveSessionConfigModel(config),
         codexSessionId,
-        unresolvedMessage: todoSummary.unresolvedMessage,
+        resumeMessage: buildInactiveSessionResumeMessage(agentId, sessionId, todoSummary),
       });
     }
   }
@@ -1406,7 +1501,7 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
   let nativeStarted = 0;
   let fallbackStarted = 0;
   let failed = 0;
-  const todoFallbackSkippedSessionIds = new Set<string>();
+  const inactiveRecoverySkippedSessionIds = new Set<string>();
 
   for (const record of records) {
     const provider =
@@ -1426,13 +1521,13 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
       record.pausedByUser === true
     ) {
       if (recordSessionId) {
-        todoFallbackSkippedSessionIds.add(recordSessionId);
+        inactiveRecoverySkippedSessionIds.add(recordSessionId);
       }
       continue;
     }
 
     if (recordSessionId && hasLiveInvocationForSession(recordSessionId)) {
-      todoFallbackSkippedSessionIds.add(recordSessionId);
+      inactiveRecoverySkippedSessionIds.add(recordSessionId);
       continue;
     }
 
@@ -1442,7 +1537,7 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
       isProcessAlive(record.ownerProcessPid)
     ) {
       if (recordSessionId) {
-        todoFallbackSkippedSessionIds.add(recordSessionId);
+        inactiveRecoverySkippedSessionIds.add(recordSessionId);
       }
       continue;
     }
@@ -1460,13 +1555,13 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
     if (!codexSessionId) {
       removePersistedInvocationRecord(record.streamId);
       console.warn(
-        `⚠️ [ProviderInvocationRegistry] Removed stale Codex invocation without native session id; preserving any orphan Codex pid and allowing todo fallback recovery session=${recordSessionId}`
+        `⚠️ [ProviderInvocationRegistry] Removed stale Codex invocation without native session id; inactive-session recovery may restart it if it has no explicit user handoff session=${recordSessionId}`
       );
       continue;
     }
 
     attempted += 1;
-    todoFallbackSkippedSessionIds.add(recordSessionId);
+    inactiveRecoverySkippedSessionIds.add(recordSessionId);
 
     console.log(
       `🔄 [ProviderInvocationRegistry] Recovering stale Codex invocation session=${recordSessionId} codexSession=${codexSessionId}`
@@ -1490,49 +1585,55 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
     }
 
     console.warn(
-      `⚠️ [ProviderInvocationRegistry] Native Codex resume failed for ${record.sessionId}; falling back to Aglit transcript prefill`
+      `⚠️ [ProviderInvocationRegistry] Native Codex resume failed for ${record.sessionId}; not falling back to transcript recovery because a native thread id exists`
     );
-    const fallbackStartedOk = await invokeSession({
-      agentId: record.agentId,
-      sessionId: recordSessionId,
-      query:
-        'The previous app process stopped before this session finished. Continue the pending user request from the existing conversation context and call p1_system respond_to_user when finished or blocked.',
-      model: typeof record.model === 'string' ? record.model : null,
-      provider: 'codex',
-      suppressUserMessageLog: true,
-      recordUserMessage: false,
-      isRecoverySession: false,
-    });
-
-    if (fallbackStartedOk) {
-      fallbackStarted += 1;
-      continue;
-    }
-
     failed += 1;
   }
 
-  const inactiveTodoSessions = discoverRecoverableInactiveCodexTodoSessions(
-    todoFallbackSkippedSessionIds
+  const inactiveSessions = discoverRecoverableInactiveCodexSessions(
+    inactiveRecoverySkippedSessionIds
   );
-  if (inactiveTodoSessions.length > 0) {
+  if (inactiveSessions.length > 0) {
     console.log(
-      `[ProviderInvocationRegistry] Found ${inactiveTodoSessions.length} inactive Codex todo session(s) for recovery: ${inactiveTodoSessions
+      `[ProviderInvocationRegistry] Found ${inactiveSessions.length} inactive unfinished Codex session(s) for recovery: ${inactiveSessions
         .map(session => session.sessionId)
         .join(', ')}`
     );
   }
-  for (const session of inactiveTodoSessions) {
+  for (const session of inactiveSessions) {
     attempted += 1;
     console.log(
-      `🔄 [ProviderInvocationRegistry] Recovering inactive Codex session with unresolved todos session=${session.sessionId} codexSession=${session.codexSessionId ?? 'none'}`
+      `🔄 [ProviderInvocationRegistry] Recovering inactive unfinished Codex session session=${session.sessionId} codexSession=${session.codexSessionId ?? 'none'}`
     );
+
+    if (!session.codexSessionId) {
+      console.warn(
+        `⚠️ [ProviderInvocationRegistry] No native Codex session id for ${session.sessionId}; starting a fresh recovery invocation in the same Aglit session`
+      );
+      const fallbackStartedOk = await invokeSession({
+        agentId: session.agentId,
+        sessionId: session.sessionId,
+        query: session.resumeMessage,
+        model: session.model,
+        provider: 'codex',
+        suppressUserMessageLog: true,
+        recordUserMessage: false,
+        isRecoverySession: true,
+      });
+
+      if (fallbackStartedOk) {
+        fallbackStarted += 1;
+        continue;
+      }
+
+      failed += 1;
+      continue;
+    }
 
     const nativeStartedOk = await invokeSession({
       agentId: session.agentId,
       sessionId: session.sessionId,
-      query:
-        'Continue the previous unfinished work. The app process restarted after this session lost its active provider record, but the persisted todo list still has unresolved items.',
+      query: 'continue',
       model: session.model,
       provider: 'codex',
       suppressUserMessageLog: true,
@@ -1547,27 +1648,8 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
     }
 
     console.warn(
-      `⚠️ [ProviderInvocationRegistry] Native inactive Codex resume failed for ${session.sessionId}; falling back to transcript prefill`
+      `⚠️ [ProviderInvocationRegistry] Native inactive Codex resume failed for ${session.sessionId}; not falling back to transcript recovery because a native thread id exists`
     );
-    const fallbackStartedOk = await invokeSession({
-      agentId: session.agentId,
-      sessionId: session.sessionId,
-      query:
-        'The previous app process stopped before this session finished, and the active recovery record was already gone. Continue the pending user request from the existing conversation context. Pending todos:\n' +
-        (session.unresolvedMessage || '(unresolved todo details unavailable)') +
-        '\nCall p1_system respond_to_user when finished or blocked.',
-      model: session.model,
-      provider: 'codex',
-      suppressUserMessageLog: true,
-      recordUserMessage: false,
-      isRecoverySession: false,
-    });
-
-    if (fallbackStartedOk) {
-      fallbackStarted += 1;
-      continue;
-    }
-
     failed += 1;
   }
 

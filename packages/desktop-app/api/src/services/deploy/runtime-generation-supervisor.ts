@@ -874,7 +874,7 @@ const getDrainRoutingSessionIds = (drainStatus: RuntimeDrainStatus | null): stri
 
   const providerIds = Array.isArray(drainStatus.activeProviderSessionIds)
     ? drainStatus.activeProviderSessionIds
-    : drainStatus.activeSessionIds ?? [];
+    : (drainStatus.activeSessionIds ?? []);
   const webRtcIds = Array.isArray(drainStatus.activeWebRtcSessionIds)
     ? drainStatus.activeWebRtcSessionIds
     : [];

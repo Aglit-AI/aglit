@@ -116,8 +116,7 @@ const DEVICE_LATEST_FRAME_CAPTURE_TIMEOUT_MS = Math.max(
 );
 const DEVICE_LATEST_FRAME_FAILURE_BACKOFF_MS = Math.max(
   1000,
-  Number.parseInt(process.env.AGLIT_DEVICE_LATEST_FRAME_FAILURE_BACKOFF_MS || '30000', 10) ||
-    30000
+  Number.parseInt(process.env.AGLIT_DEVICE_LATEST_FRAME_FAILURE_BACKOFF_MS || '30000', 10) || 30000
 );
 let latestDeviceFrameCache: { buffer: Buffer; capturedAt: number } | null = null;
 let latestDeviceFrameInFlight: Promise<Buffer> | null = null;
@@ -2624,6 +2623,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       activeWebRtcSessions: activeWebRtcSessions.length,
       activeRemoteSessions: 0,
       activeProviderSessionIds: [...activeProviderSessionIds],
+      activeTerminalSessionIds: [],
       activeSessionIds: [...activeSessionIds],
       activeWebRtcSessionIds,
       generationId: process.env.AGLIT_DEPLOY_GENERATION_ID || null,
