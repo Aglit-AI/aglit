@@ -51,10 +51,7 @@ const INSTALL_TIMEOUT_MS = Number.parseInt(
   process.env.AGLIT_IOS_INSTALL_TIMEOUT_MS || '180000',
   10
 );
-const LAUNCH_TIMEOUT_MS = Number.parseInt(
-  process.env.AGLIT_IOS_LAUNCH_TIMEOUT_MS || '25000',
-  10
-);
+const LAUNCH_TIMEOUT_MS = Number.parseInt(process.env.AGLIT_IOS_LAUNCH_TIMEOUT_MS || '25000', 10);
 const STREAM_FIRST_FRAME_TIMEOUT_MS = Number.parseInt(
   process.env.AGLIT_IOS_STREAM_FIRST_FRAME_TIMEOUT_MS || '25000',
   10
@@ -78,7 +75,11 @@ if (!isLoopbackBind && !isTartHostOnlyBind && !token) {
 function writeCorsHeaders(res) {
   res.setHeader('access-control-allow-origin', '*');
   res.setHeader('access-control-allow-methods', 'GET,POST,OPTIONS');
-  res.setHeader('access-control-allow-headers', 'content-type,authorization,x-aglit-host-ios-token');
+  res.setHeader(
+    'access-control-allow-headers',
+    'content-type,authorization,x-aglit-host-ios-token'
+  );
+  res.setHeader('access-control-allow-private-network', 'true');
 }
 
 function sendJson(res, statusCode, payload) {
@@ -219,7 +220,7 @@ function run(command, args, options = {}) {
     child.on('close', (code, signal) => {
       if (timeout) clearTimeout(timeout);
       if (killTimer) clearTimeout(killTimer);
-      resolve({ code: timedOut ? 124 : code ?? 0, signal, stdout, stderr });
+      resolve({ code: timedOut ? 124 : (code ?? 0), signal, stdout, stderr });
     });
   });
 }
@@ -448,7 +449,8 @@ async function unlockPasscodeWithWdaCli(udid, passcode) {
       backend: 'pymobiledevice3-wda-cli',
       step: 'swipe',
       swipe,
-      error: swipe.stderr?.trim() || swipe.stdout?.trim() || 'WDA swipe did not reveal passcode entry',
+      error:
+        swipe.stderr?.trim() || swipe.stdout?.trim() || 'WDA swipe did not reveal passcode entry',
     };
   }
 
@@ -489,20 +491,23 @@ async function unlockWithPasscode(udid, passcode) {
   steps.push({ name: 'wake', result: await wakeDevice(udid) });
   await sleep(500);
 
-  steps.push({ name: "reveal-passcode-hid-home", result: await pressHidButtonBestEffort(udid, "home") });
+  steps.push({
+    name: 'reveal-passcode-hid-home',
+    result: await pressHidButtonBestEffort(udid, 'home'),
+  });
   await sleep(500);
 
   // WDA cannot be authorized while the device is already locked. Try the
   // CoreDevice HID keyboard path first, then leave WDA as a fallback for
   // already-authorized sessions where the lock screen is reachable through XCTest.
   steps.push({
-    name: "unlock-passcode-hid",
+    name: 'unlock-passcode-hid',
     result: await enterPasscodeWithHidKeyboard(udid, passcode),
   });
   await sleep(900);
 
   steps.push({
-    name: "unlock-passcode-wda",
+    name: 'unlock-passcode-wda',
     result: await unlockPasscodeWithWdaCli(udid, passcode),
   });
   await sleep(1500);
@@ -546,8 +551,7 @@ async function unlockWithPasscode(udid, passcode) {
           ]
         : [],
     passcodeLength: passcode.length,
-    note:
-      'Passcode unlock sequence sent through CoreDevice HID with WDA fallback. Launch an app to verify foreground availability if needed.',
+    note: 'Passcode unlock sequence sent through CoreDevice HID with WDA fallback. Launch an app to verify foreground availability if needed.',
   };
 }
 
@@ -592,8 +596,11 @@ async function enterPasscodeWithHidKeyboard(udid, passcode) {
     ok: hardFailures.length === 0,
     steps,
     warnings:
-      hardFailures.length === 0 && steps.some(step => JSON.stringify(step.result).includes('Timed out after'))
-        ? ['Some CoreDevice HID key commands timed out after sending; this is tolerated for passcode prompts.']
+      hardFailures.length === 0 &&
+      steps.some(step => JSON.stringify(step.result).includes('Timed out after'))
+        ? [
+            'Some CoreDevice HID key commands timed out after sending; this is tolerated for passcode prompts.',
+          ]
         : [],
   };
 }
@@ -669,7 +676,10 @@ async function waitForWda(udid, startedAt, passcode, getRunnerLogText = () => ''
 }
 
 async function withWdaRunner(udid, fn, passcode) {
-  const outputLog = path.join(os.tmpdir(), `aglit-wda-${Date.now()}-${Math.random().toString(36).slice(2)}.log`);
+  const outputLog = path.join(
+    os.tmpdir(),
+    `aglit-wda-${Date.now()}-${Math.random().toString(36).slice(2)}.log`
+  );
   const child = spawn(
     pymobiledevice3Bin,
     [
@@ -730,7 +740,8 @@ async function toWdaPointCoordinates(udid, x, y) {
     throw new Error('tap requires numeric x and y coordinates');
   }
   const display = await getDisplayInfo(udid);
-  const primary = display.info?.displays?.find(candidate => candidate.primary) || display.info?.displays?.[0];
+  const primary =
+    display.info?.displays?.find(candidate => candidate.primary) || display.info?.displays?.[0];
   const nativeSize = primary?.nativeSize || primary?.currentMode?.size || [0, 0];
   const pointScale = Number(primary?.pointScale || 1) || 1;
   const pointWidth = nativeSize[0] ? nativeSize[0] / pointScale : 0;
@@ -790,14 +801,18 @@ async def main():
 
 asyncio.run(main())
 `;
-  const actionTimeoutMs = Number.parseInt(String(payload.timeoutMs || WDA_TIMEOUT_MS), 10)
-  const effectiveTimeoutMs = Number.isFinite(actionTimeoutMs) && actionTimeoutMs > 0
-    ? actionTimeoutMs
-    : WDA_TIMEOUT_MS;
+  const actionTimeoutMs = Number.parseInt(String(payload.timeoutMs || WDA_TIMEOUT_MS), 10);
+  const effectiveTimeoutMs =
+    Number.isFinite(actionTimeoutMs) && actionTimeoutMs > 0 ? actionTimeoutMs : WDA_TIMEOUT_MS;
   const result = resultPayload(
     await run(
       pythonBin(),
-      ['-c', script, udid, JSON.stringify({ ...payload, timeout: Math.max(1, effectiveTimeoutMs / 1000) })],
+      [
+        '-c',
+        script,
+        udid,
+        JSON.stringify({ ...payload, timeout: Math.max(1, effectiveTimeoutMs / 1000) }),
+      ],
       { timeoutMs: effectiveTimeoutMs + 5000 }
     )
   );
@@ -909,7 +924,7 @@ async function screenshot(payload) {
   const outputPath =
     payload.outputPath || path.join(os.tmpdir(), `aglit-iphone-${Date.now()}-screenshot.png`);
   const attempts = [];
-  const returnScreenshot = (backend) => ({
+  const returnScreenshot = backend => ({
     ok: true,
     outputPath,
     backend,
@@ -935,7 +950,11 @@ async function screenshot(payload) {
     const result = await run(screenshotBin, ['-u', udid, outputPath], {
       timeoutMs: Math.min(SCREENSHOT_TIMEOUT_MS, 6000),
     });
-    attempts.push({ backend: 'idevicescreenshot', code: result.code, stderr: result.stderr.trim() });
+    attempts.push({
+      backend: 'idevicescreenshot',
+      code: result.code,
+      stderr: result.stderr.trim(),
+    });
     if (result.code === 0 && fs.existsSync(outputPath)) {
       return cacheAndReturnScreenshot('idevicescreenshot');
     }
@@ -943,15 +962,7 @@ async function screenshot(payload) {
 
   if (hasPymobiledevice3()) {
     const coreDeviceResult = await runPymobiledevice3(
-      [
-        'developer',
-        'core-device',
-        'screen-capture',
-        'screenshot',
-        '--tunnel',
-        udid,
-        outputPath,
-      ],
+      ['developer', 'core-device', 'screen-capture', 'screenshot', '--tunnel', udid, outputPath],
       { timeoutMs: Math.min(SCREENSHOT_TIMEOUT_MS, 5000) }
     );
     attempts.push({
@@ -964,16 +975,12 @@ async function screenshot(payload) {
     }
 
     await mountDeveloperImage(udid);
-    const pmdResult = await runPymobiledevice3([
-      'developer',
-      'dvt',
-      'screenshot',
-      outputPath,
-      '--udid',
-      udid,
-    ], {
-      timeoutMs: SCREENSHOT_TIMEOUT_MS,
-    });
+    const pmdResult = await runPymobiledevice3(
+      ['developer', 'dvt', 'screenshot', outputPath, '--udid', udid],
+      {
+        timeoutMs: SCREENSHOT_TIMEOUT_MS,
+      }
+    );
     attempts.push({
       backend: 'pymobiledevice3-dvt-screenshot',
       code: pmdResult.code,
@@ -1050,17 +1057,18 @@ async function streamMjpeg(req, res, url) {
       const cached = loadScreenshotCache(udid);
       const hasFreshCache = cached?.pngBase64 && Date.now() - cached.at < 30000;
       const hasAnyCache = cached?.pngBase64;
-      const frame = hasFreshCache || hasAnyCache
-        ? {
-            ok: true,
-            pngBase64: cached.pngBase64,
-            backend: `${cached.backend}-${hasFreshCache ? 'cached' : 'stale-cached'}`,
-          }
-        : await withTimeout(
-            screenshot({ udid }),
-            STREAM_FIRST_FRAME_TIMEOUT_MS,
-            'first iPhone stream frame'
-          );
+      const frame =
+        hasFreshCache || hasAnyCache
+          ? {
+              ok: true,
+              pngBase64: cached.pngBase64,
+              backend: `${cached.backend}-${hasFreshCache ? 'cached' : 'stale-cached'}`,
+            }
+          : await withTimeout(
+              screenshot({ udid }),
+              STREAM_FIRST_FRAME_TIMEOUT_MS,
+              'first iPhone stream frame'
+            );
       if (hasFreshCache || hasAnyCache) {
         refreshScreenshotCache(udid);
       }
@@ -1273,15 +1281,7 @@ async function launchApp(payload) {
   if (!bundleId) throw new Error('Missing bundleId');
   if (hasPymobiledevice3()) {
     const coreDeviceResult = await runPymobiledevice3(
-      [
-        'developer',
-        'core-device',
-        'launch-application',
-        '--tunnel',
-        udid,
-        bundleId,
-        '',
-      ],
+      ['developer', 'core-device', 'launch-application', '--tunnel', udid, bundleId, ''],
       { timeoutMs: LAUNCH_TIMEOUT_MS }
     );
     if (coreDeviceResult.code === 0) {
@@ -1291,7 +1291,9 @@ async function launchApp(payload) {
       };
     }
     const coreDeviceOutput = `${coreDeviceResult.stdout || ''}\n${coreDeviceResult.stderr || ''}`;
-    if (/Locked|could not be unlocked|FBSOpenApplication|launchapplication/i.test(coreDeviceOutput)) {
+    if (
+      /Locked|could not be unlocked|FBSOpenApplication|launchapplication/i.test(coreDeviceOutput)
+    ) {
       return {
         ...resultPayload(coreDeviceResult),
         backend: 'pymobiledevice3-core-device-launch-application',
@@ -1312,16 +1314,12 @@ async function launchApp(payload) {
     return resultPayload(result);
   }
   await mountDeveloperImage(udid);
-  const pmdResult = await runPymobiledevice3([
-    'developer',
-    'dvt',
-    'launch',
-    bundleId,
-    '--udid',
-    udid,
-  ], {
-    timeoutMs: LAUNCH_TIMEOUT_MS,
-  });
+  const pmdResult = await runPymobiledevice3(
+    ['developer', 'dvt', 'launch', bundleId, '--udid', udid],
+    {
+      timeoutMs: LAUNCH_TIMEOUT_MS,
+    }
+  );
   return resultPayload(pmdResult);
 }
 
@@ -1419,7 +1417,9 @@ async function mobileAction(payload) {
   }
 
   if (action === 'press') {
-    const button = String(payload.button || 'home').trim().toLowerCase();
+    const button = String(payload.button || 'home')
+      .trim()
+      .toLowerCase();
     const coreDeviceButtonMap = {
       home: 'home',
       lock: 'lock',
