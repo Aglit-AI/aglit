@@ -9,6 +9,7 @@ import {
   PUBLIC_LIVE_STREAM_TOOL_HOLD_MS,
   resolveOpenStreamState,
   resolvePendingStreamActivation,
+  selectPreferredPublicVisualStream,
   shouldAllowPublicSidebarStreamPane,
   shouldShowCollapsedStreamPreviews,
 } from './useLiveStreamUIHelpers';
@@ -271,6 +272,64 @@ describe('useLiveStreamUI helper logic', () => {
     ).toBe(false);
   });
 
+  it('briefly prefers a held public tool stream over desktop proof', () => {
+    const now = 10_000;
+    const desktopStream = {
+      streamId: 'desktop-1',
+      appId: 'desktop',
+      status: 'running',
+      updatedAt: now,
+      frames: [{ type: 'visual', path: 'desktop.jpg', timestamp: now }],
+    } as any;
+    const browserStream = {
+      streamId: 'browser-1',
+      appId: 'com.google.Chrome',
+      status: 'running',
+      updatedAt: now + 1,
+      frames: [{ type: 'visual', path: 'browser.jpg', timestamp: now + 1 }],
+    } as any;
+
+    const result = selectPreferredPublicVisualStream({
+      scopedVisualCandidates: [desktopStream, browserStream],
+      desktopStream,
+      publicToolHoldState: {
+        streamId: browserStream.streamId,
+        holdUntil: now + PUBLIC_LIVE_STREAM_TOOL_HOLD_MS,
+      },
+      now,
+    });
+
+    expect(result?.streamId).toBe('browser-1');
+  });
+  it('returns to desktop proof after the public tool stream hold expires', () => {
+    const now = 10_000;
+    const desktopStream = {
+      streamId: 'desktop-1',
+      appId: 'desktop',
+      status: 'running',
+      updatedAt: now,
+      frames: [{ type: 'visual', path: 'desktop.jpg', timestamp: now }],
+    } as any;
+    const browserStream = {
+      streamId: 'browser-1',
+      appId: 'com.google.Chrome',
+      status: 'running',
+      updatedAt: now + 1,
+      frames: [{ type: 'visual', path: 'browser.jpg', timestamp: now + 1 }],
+    } as any;
+
+    const result = selectPreferredPublicVisualStream({
+      scopedVisualCandidates: [desktopStream, browserStream],
+      desktopStream,
+      publicToolHoldState: {
+        streamId: browserStream.streamId,
+        holdUntil: now - 1,
+      },
+      now,
+    });
+
+    expect(result?.streamId).toBe('desktop-1');
+  });
   it('hides the active desktop thumbnail when multiple streams exist in the remote split pane', () => {
     const desktopStream = {
       streamId: 'display-1',

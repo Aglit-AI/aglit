@@ -586,7 +586,7 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
             // Search Results
             searchResults.length > 0 ? (
               <div className="space-y-3">
-                <p className="text-sm text-gray-400 mb-3">
+                <p className="text-sm font-medium text-slate-600 mb-3">
                   {t('webApp.sidebar.searchResultsCount', {
                     count: searchResults.length,
                     query: searchQuery,
@@ -596,16 +596,16 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
                   <button
                     key={result.sessionId}
                     onClick={() => handleSearchResultClick(result)}
-                    className="w-full text-left p-4 rounded-lg border bg-gray-800/50 border-blue-400/20 hover:border-blue-400/50 hover:bg-gray-800 transition-all"
+                    className="w-full text-left p-4 rounded-lg border border-slate-200 bg-white text-slate-900 shadow-sm transition-all hover:border-blue-300 hover:bg-blue-50/40 hover:shadow-md"
                   >
                     <div className="flex items-start gap-2">
-                      <Search className="w-4 h-4 text-blue-400 flex-shrink-0 mt-1" />
+                      <Search className="w-4 h-4 text-blue-500 flex-shrink-0 mt-1" />
                       <div className="flex-1 min-w-0">
-                        <h3 className="font-semibold text-white truncate">{result.title}</h3>
-                        <p className="text-sm text-gray-500 line-clamp-2 mt-1">
+                        <h3 className="font-semibold text-slate-950 truncate">{result.title}</h3>
+                        <p className="text-sm text-slate-600 line-clamp-2 mt-1">
                           {stripPastedTags(result.snippet.replace(/<\/?mark>/g, ''))}
                         </p>
-                        <div className="flex items-center gap-2 text-xs text-gray-500 mt-2">
+                        <div className="flex items-center gap-2 text-xs text-slate-500 mt-2">
                           <span>{result.agentId}</span>
                           <span>•</span>
                           <span>{timeAgo(result.lastActivity)}</span>

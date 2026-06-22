@@ -85,6 +85,47 @@ export const isPublicLiveStreamHoldActive = ({
   return holdUntil > now;
 };
 
+export function selectPreferredPublicVisualStream({
+  scopedVisualCandidates,
+  desktopStream,
+  publicToolHoldState,
+  now = Date.now(),
+}: {
+  scopedVisualCandidates: LiveStream[];
+  desktopStream: LiveStream | null;
+  publicToolHoldState: { streamId: string | null; holdUntil: number };
+  now?: number;
+}): LiveStream | null {
+  const freshScopedVisualCandidates = scopedVisualCandidates.filter(stream =>
+    isFreshPublicVisualStream(stream, now)
+  );
+  const heldCandidate =
+    publicToolHoldState.streamId && publicToolHoldState.holdUntil > now
+      ? (freshScopedVisualCandidates.find(
+          stream =>
+            stream.streamId === publicToolHoldState.streamId &&
+            !isDesktopStream(stream) &&
+            getVisualFrames(stream).length > 0
+        ) ?? null)
+      : null;
+  if (heldCandidate) {
+    return heldCandidate;
+  }
+
+  if (isRunningDesktopLiveStream(desktopStream) && isFreshPublicVisualStream(desktopStream, now)) {
+    return desktopStream;
+  }
+
+  const nonDesktopRunningCandidates = freshScopedVisualCandidates
+    .filter(stream => !isDesktopStream(stream) && isStreamRunning(stream))
+    .sort(compareStreamRecencyDesc);
+  if (nonDesktopRunningCandidates.length > 0) {
+    return getMostRecentStream(nonDesktopRunningCandidates);
+  }
+
+  return freshScopedVisualCandidates.find(canRenderInLiveStreamSurface) ?? null;
+}
+
 export function usePreferredPublicVisualStream({
   isPublicLayout,
   scopedVisualCandidates,
@@ -174,34 +215,11 @@ export function usePreferredPublicVisualStream({
   }, [publicToolHoldState.holdUntil, publicToolHoldState.streamId]);
 
   const preferredPublicVisualStream = useMemo(() => {
-    const freshScopedVisualCandidates = scopedVisualCandidates.filter(stream =>
-      isFreshPublicVisualStream(stream)
-    );
-    const heldCandidate =
-      publicToolHoldState.streamId && publicToolHoldState.holdUntil > Date.now()
-        ? (freshScopedVisualCandidates.find(
-            stream =>
-              stream.streamId === publicToolHoldState.streamId &&
-              !isDesktopStream(stream) &&
-              getVisualFrames(stream).length > 0
-          ) ?? null)
-        : null;
-    if (heldCandidate) {
-      return heldCandidate;
-    }
-
-    const nonDesktopRunningCandidates = freshScopedVisualCandidates
-      .filter(stream => !isDesktopStream(stream) && isStreamRunning(stream))
-      .sort(compareStreamRecencyDesc);
-    if (nonDesktopRunningCandidates.length > 0) {
-      return getMostRecentStream(nonDesktopRunningCandidates);
-    }
-
-    if (isRunningDesktopLiveStream(desktopStream) && isFreshPublicVisualStream(desktopStream)) {
-      return desktopStream;
-    }
-
-    return freshScopedVisualCandidates.find(canRenderInLiveStreamSurface) ?? null;
+    return selectPreferredPublicVisualStream({
+      scopedVisualCandidates,
+      desktopStream,
+      publicToolHoldState,
+    });
   }, [
     desktopStream,
     publicToolHoldState.holdUntil,
@@ -253,13 +271,10 @@ export function getVisibleCollapsedStreams({
   intendedPublicPaneStream?: LiveStream | null;
 }): LiveStream[] {
   const renderableStreams = orderedStreams.filter(stream => canRenderInLiveStreamSurface(stream));
-  if (!isPublicLayout || suppressPublicStreamPane || !shouldRenderPublicSplitLayout) {
+  if (!isPublicLayout) {
     return renderableStreams;
   }
   const suppressPaneStream = livePublicPaneStream ?? intendedPublicPaneStream ?? null;
-  if (!suppressPaneStream || renderableStreams.length > 1) {
-    return renderableStreams;
-  }
   const isPrimaryPaneStream = (stream: LiveStream): boolean => {
     if (!suppressPaneStream || stream.streamId !== suppressPaneStream.streamId) {
       return false;
@@ -269,13 +284,35 @@ export function getVisibleCollapsedStreams({
     }
     return stream.sessionId === suppressPaneStream.sessionId;
   };
-  const desktopStreams = orderedStreams.filter(
-    stream =>
-      isDesktopStream(stream) &&
-      !isPrimaryPaneStream(stream) &&
-      (canRenderInLiveStreamSurface(stream) || getVisualFrames(stream).length > 0)
-  );
-  return desktopStreams;
+  const paneFilteredStreams =
+    suppressPublicStreamPane || !shouldRenderPublicSplitLayout || !suppressPaneStream
+      ? renderableStreams
+      : renderableStreams.filter(stream => !isPrimaryPaneStream(stream));
+  const seenUrlKeys = new Set<string>();
+  const dedupedStreams = paneFilteredStreams.filter(stream => {
+    if (isDesktopStream(stream)) {
+      return true;
+    }
+    const url =
+      normalizeNonEmptyString((stream as { tabUrl?: unknown }).tabUrl) ??
+      normalizeNonEmptyString((stream as { url?: unknown }).url);
+    if (!url) {
+      return true;
+    }
+    const key = url.toLowerCase();
+    if (seenUrlKeys.has(key)) {
+      return false;
+    }
+    seenUrlKeys.add(key);
+    return true;
+  });
+  return dedupedStreams
+    .map((stream, index) => ({ stream, index }))
+    .sort((a, b) => {
+      const desktopDelta = Number(isDesktopStream(b.stream)) - Number(isDesktopStream(a.stream));
+      return desktopDelta || a.index - b.index;
+    })
+    .map(entry => entry.stream);
 }
 
 export function shouldAllowPublicSidebarStreamPane({

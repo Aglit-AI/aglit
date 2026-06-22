@@ -416,6 +416,21 @@ export const useSessionTerminationEvents = (params: UseSessionTerminationEventsP
         if (autoContinue) {
           const continueMessage =
             '[System: Session ended unexpectedly. Please continue from where you left off and complete the task. Remember to call p1_system with action respond_to_user when finished.]';
+          const continuationStatus = hasUnresolvedTodos
+            ? 'Still working through the remaining todos. I will keep going and update you when there is a result.'
+            : 'The session ended unexpectedly. I am continuing from where it left off.';
+          sessionEndedRef.current = false;
+          awaitingUserMessageRef.current[trackedSessionId] = false;
+          markSessionActive(trackedSessionId, {
+            isStreaming: true,
+            lastActivity: Date.now(),
+          });
+          setLoading(true);
+          setStreamingOutput('');
+          streamingOutputRef.current = '';
+          syntheticFillerTextRef.current = continuationStatus;
+          setSlowTextFillerPending(true);
+          setSlowTextFillerText(continuationStatus);
           setTimeout(() => {
             const continueHandler = handleStreamRef.current;
             if (continueHandler) {
