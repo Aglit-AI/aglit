@@ -146,7 +146,9 @@ const trustedWorkerPublicKey = (config: ServiceConfig): string =>
   normalizePublicKeyMaterial(config.trustedWorkerPublicKey || TRUSTED_WORKER_PUBLIC_KEY).trim();
 
 const trustedWorkerPublicKeyFingerprint = (config: ServiceConfig): string =>
-  createHash('sha256').update(Buffer.from(trustedWorkerPublicKey(config), 'base64')).digest('hex');
+  createHash('sha256')
+    .update(Buffer.from(trustedWorkerPublicKey(config), 'base64'))
+    .digest('hex');
 
 const readBody = async (req: IncomingMessage): Promise<Buffer> => {
   const chunks: Buffer[] = [];
@@ -179,7 +181,9 @@ const stringField = (value: unknown): string | null =>
 const numberField = (value: unknown): number | null =>
   typeof value === 'number' && Number.isFinite(value) ? value : null;
 
-const summarizeModelRequestBody = (body: Buffer): {
+const summarizeModelRequestBody = (
+  body: Buffer
+): {
   model: string | null;
   reasoningEffort: string | null;
   serviceTier: string | null;
@@ -208,12 +212,17 @@ const summarizeModelRequestBody = (body: Buffer): {
   const shape: ModelRequestShape = {
     bodySha256: bodySha256Hex(body),
     topLevelKeys: Object.keys(record).sort(),
-    inputKind: Array.isArray(record.input) ? 'array' : record.input === null ? 'null' : typeof record.input,
+    inputKind: Array.isArray(record.input)
+      ? 'array'
+      : record.input === null
+        ? 'null'
+        : typeof record.input,
     inputItems: inputItems?.length ?? null,
     messageItems: inputItemKinds?.filter(kind => kind === 'message').length ?? 0,
     reasoningItems: inputItemKinds?.filter(kind => kind === 'reasoning').length ?? 0,
     functionCallItems: inputItemKinds?.filter(kind => kind === 'function_call').length ?? 0,
-    functionCallOutputItems: inputItemKinds?.filter(kind => kind === 'function_call_output').length ?? 0,
+    functionCallOutputItems:
+      inputItemKinds?.filter(kind => kind === 'function_call_output').length ?? 0,
     toolResultItems:
       inputItemKinds?.filter(kind => kind === 'tool_result' || kind === 'tool_output').length ?? 0,
     otherItems:
@@ -285,9 +294,7 @@ const createUpstreamAttemptMetrics = (): UpstreamAttemptMetrics => ({
   rotatedAfterQuota: false,
 });
 
-const defaultResponsesContinuationRewrite = (
-  enabled: boolean
-): ResponsesContinuationRewrite => ({
+const defaultResponsesContinuationRewrite = (enabled: boolean): ResponsesContinuationRewrite => ({
   enabled,
   key: null,
   applied: false,
@@ -311,8 +318,7 @@ const responseContinuationKey = (
     return `prompt:${promptCacheKey}`;
   }
   const model = stringField(bodyRecord.model);
-  const instructions =
-    typeof bodyRecord.instructions === 'string' ? bodyRecord.instructions : '';
+  const instructions = typeof bodyRecord.instructions === 'string' ? bodyRecord.instructions : '';
   const tools = Array.isArray(bodyRecord.tools) ? bodyRecord.tools : [];
   const fallbackParts = [
     metadata.authenticatedUserEmail || 'unknown-email',
@@ -677,7 +683,9 @@ const codexCliModelArgument = (model: string | null): string[] => {
 const codexClientVersionCache = new Map<string, string | null>();
 
 const normalizeCodexCliVersion = (value: string): string | null => {
-  const match = value.trim().match(/(?:codex(?:-cli)?\s+)?([0-9]+(?:\.[0-9]+){2}(?:-[0-9A-Za-z.-]+)?)/);
+  const match = value
+    .trim()
+    .match(/(?:codex(?:-cli)?\s+)?([0-9]+(?:\.[0-9]+){2}(?:-[0-9A-Za-z.-]+)?)/);
   return match?.[1] ?? null;
 };
 
@@ -741,9 +749,7 @@ const resolveCodexClientVersion = (config: ServiceConfig): string | null => {
 };
 
 const resolveConfiguredCodexHomes = (config: ServiceConfig): string[] => {
-  const configured = (config.codexHomes || [])
-    .map(home => home.trim())
-    .filter(Boolean);
+  const configured = (config.codexHomes || []).map(home => home.trim()).filter(Boolean);
   if (configured.length > 0) {
     return Array.from(new Set(configured));
   }
@@ -853,16 +859,12 @@ const codexEventErrorMessage = (event: Record<string, unknown>): string | null =
   try {
     const parsed = JSON.parse(rawMessage);
     const nestedError =
-      parsed && typeof parsed === 'object'
-        ? (parsed as Record<string, unknown>).error
-        : null;
+      parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>).error : null;
     const nestedMessage =
       nestedError && typeof nestedError === 'object'
         ? (nestedError as Record<string, unknown>).message
         : null;
-    return typeof nestedMessage === 'string' && nestedMessage.trim()
-      ? nestedMessage
-      : rawMessage;
+    return typeof nestedMessage === 'string' && nestedMessage.trim() ? nestedMessage : rawMessage;
   } catch {
     return rawMessage;
   }
@@ -1169,7 +1171,11 @@ const refreshCodexAuthTokenDirect = async (
     last_refresh: new Date().toISOString(),
   };
   try {
-    writeFileSync(resolveCodexAuthPath(config, codexHome), JSON.stringify(nextAuthJson, null, 2), 'utf8');
+    writeFileSync(
+      resolveCodexAuthPath(config, codexHome),
+      JSON.stringify(nextAuthJson, null, 2),
+      'utf8'
+    );
     return true;
   } catch (error) {
     console.warn('[ModelProxy] Failed to persist refreshed Codex auth token', {
@@ -1189,17 +1195,17 @@ const refreshCodexAuthToken = async (
     return existing;
   }
   const refreshPromise = (async () => {
-      if (await refreshCodexAuthTokenDirect(config, codexHome)) {
-        return true;
-      }
-      if (!config.codexRefreshProbeEnabled) {
-        console.warn('[ModelProxy] Skipping Codex auth refresh probe because it is disabled.');
-        return false;
-      }
-      return runCodexRefreshProbe(config, codexHome);
-    })().finally(() => {
-      codexTokenRefreshPromises.delete(refreshKey);
-    });
+    if (await refreshCodexAuthTokenDirect(config, codexHome)) {
+      return true;
+    }
+    if (!config.codexRefreshProbeEnabled) {
+      console.warn('[ModelProxy] Skipping Codex auth refresh probe because it is disabled.');
+      return false;
+    }
+    return runCodexRefreshProbe(config, codexHome);
+  })().finally(() => {
+    codexTokenRefreshPromises.delete(refreshKey);
+  });
   codexTokenRefreshPromises.set(refreshKey, refreshPromise);
   return refreshPromise;
 };
@@ -1335,7 +1341,10 @@ const resolveCodexBackendUrl = (requestUrl: string | undefined, config: ServiceC
   const baseUrl = config.codexBackendBaseUrl || 'https://chatgpt.com/backend-api/codex';
   const upstream = new URL(`${baseUrl.replace(/\/+$/, '')}${normalizedPath}`);
   incoming.searchParams.forEach((value, key) => upstream.searchParams.append(key, value));
-  if (upstream.pathname === '/backend-api/codex/models' && !upstream.searchParams.has('client_version')) {
+  if (
+    upstream.pathname === '/backend-api/codex/models' &&
+    !upstream.searchParams.has('client_version')
+  ) {
     const codexClientVersion = resolveCodexClientVersion(config);
     if (codexClientVersion) {
       upstream.searchParams.set('client_version', codexClientVersion);
@@ -1363,9 +1372,7 @@ const handleCodexBackendProxyRequest = async (
       method: req.method,
       headers,
       body:
-        req.method === 'GET' || req.method === 'HEAD' || !retryableBody
-          ? undefined
-          : retryableBody,
+        req.method === 'GET' || req.method === 'HEAD' || !retryableBody ? undefined : retryableBody,
     });
   };
 
@@ -1528,7 +1535,10 @@ const handleCodexBackendProxyRequest = async (
     }
     const quotaSignal = parseQuotaFailureSignal(
       upstream.status,
-      await upstream.clone().text().catch(() => '')
+      await upstream
+        .clone()
+        .text()
+        .catch(() => '')
     );
     if (!quotaSignal.shouldRotate) {
       runtimeState.activeCodexHomeIndex = activeIndex;
@@ -1973,8 +1983,7 @@ const handleProxyRequest = async (
     config.backend === 'codex' &&
     ((req.method === 'POST' &&
       (req.url === '/v1/responses' || req.url?.startsWith('/v1/responses?'))) ||
-      (req.method === 'GET' &&
-        (req.url === '/v1/models' || req.url?.startsWith('/v1/models?'))))
+      (req.method === 'GET' && (req.url === '/v1/models' || req.url?.startsWith('/v1/models?'))))
   ) {
     await handleCodexBackendProxyRequest(
       req,
@@ -2047,13 +2056,17 @@ const handleProxyRequest = async (
 };
 
 export const createModelProxyServer = (config: ServiceConfig) => {
+  const normalizedConfig: ServiceConfig = {
+    ...config,
+    codexRetryAfterQuotaRotation: config.codexRetryAfterQuotaRotation !== false,
+  };
   const runtimeState: RuntimeState = {
     activeCodexHomeIndex: 0,
     codexHomeFailures: new Map(),
     responsesContinuations: new Map(),
   };
   return http.createServer((req, res) => {
-    void handleProxyRequest(req, res, config, runtimeState).catch(error => {
+    void handleProxyRequest(req, res, normalizedConfig, runtimeState).catch(error => {
       console.error('[ModelProxy] Unhandled request failure:', error);
       if (!res.headersSent) {
         json(res, 500, { error: 'Internal Server Error' });
@@ -2099,13 +2112,12 @@ export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): Service
       env.MODEL_PROXY_CODEX_REFRESH_PROBE_ENABLED === '1' ||
       env.MODEL_PROXY_CODEX_REFRESH_PROBE_ENABLED === 'true',
     codexHomeFailureCooldownMs: Number.parseInt(
-      env.MODEL_PROXY_CODEX_HOME_FAILURE_COOLDOWN_MS ||
-        String(CODEX_HOME_FAILURE_COOLDOWN_MS),
+      env.MODEL_PROXY_CODEX_HOME_FAILURE_COOLDOWN_MS || String(CODEX_HOME_FAILURE_COOLDOWN_MS),
       10
     ),
     codexRetryAfterQuotaRotation:
-      env.MODEL_PROXY_CODEX_RETRY_AFTER_QUOTA_ROTATION === '1' ||
-      env.MODEL_PROXY_CODEX_RETRY_AFTER_QUOTA_ROTATION === 'true',
+      env.MODEL_PROXY_CODEX_RETRY_AFTER_QUOTA_ROTATION !== '0' &&
+      env.MODEL_PROXY_CODEX_RETRY_AFTER_QUOTA_ROTATION !== 'false',
     responsesStatefulRewriteEnabled:
       env.MODEL_PROXY_RESPONSES_STATEFUL_REWRITE === '1' ||
       env.MODEL_PROXY_RESPONSES_STATEFUL_REWRITE === 'true',

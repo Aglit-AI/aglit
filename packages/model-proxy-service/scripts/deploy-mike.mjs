@@ -60,6 +60,10 @@ const normalizedTrustedKey = trustedKey
 const expectedFingerprint = normalizedTrustedKey
   ? createHash('sha256').update(Buffer.from(normalizedTrustedKey, 'base64')).digest('hex')
   : null;
+const retryAfterQuotaRotation =
+  flagValue('--retry-after-quota-rotation') ||
+  process.env.MODEL_PROXY_CODEX_RETRY_AFTER_QUOTA_ROTATION ||
+  null;
 
 const remote = `${user}@${host}`;
 const sshBaseCommand = process.env.SSHPASS ? ['sshpass', '-e', 'ssh'] : ['ssh'];
@@ -143,7 +147,84 @@ ARCHIVE_NAME="$3"
 NODE_VERSION="$4"
 LAUNCHD_LABEL="$5"
 
+bytes_available() {
+  df -Pk "$HOME" | awk 'NR==2 {print $4 * 1024}'
+}
+
+truncate_if_large() {
+  path="$1"
+  max_bytes="$2"
+  if [ ! -f "$path" ]; then
+    return 0
+  fi
+  size="$(stat -f %z "$path" 2>/dev/null || echo 0)"
+  case "$size" in
+    ''|*[!0-9]*) size=0 ;;
+  esac
+  if [ "$size" -gt "$max_bytes" ]; then
+    : > "$path" || true
+    echo "[model-proxy deploy] truncated oversized log: $path ($size bytes)" >&2
+  fi
+}
+
+cleanup_host_pressure() {
+  mkdir -p "$SERVICE_DIR/logs" "$SERVICE_DIR/uploads" "$SERVICE_DIR/releases"
+
+  truncate_if_large "$SERVICE_DIR/logs/service.log" 52428800
+  truncate_if_large "$SERVICE_DIR/logs/service.err.log" 10485760
+  truncate_if_large "$HOME/router-watch/router-logread-stream.log" 52428800
+  truncate_if_large "$HOME/router-watch/snapshots.log" 52428800
+
+  find "$SERVICE_DIR/uploads" -type f -name '*.tar.gz' -mtime +2 -delete 2>/dev/null || true
+  if [ -d "$SERVICE_DIR/releases" ]; then
+    keep_releases="$(mktemp)"
+    [ -L "$SERVICE_DIR/current" ] && readlink "$SERVICE_DIR/current" >> "$keep_releases" 2>/dev/null || true
+    find "$SERVICE_DIR/releases" -maxdepth 1 -mindepth 1 -type d -print |
+      sort -r |
+      head -n 2 >> "$keep_releases"
+    find "$SERVICE_DIR/releases" -maxdepth 1 -mindepth 1 -type d -print |
+      while IFS= read -r release_path; do
+        if ! grep -Fxq "$release_path" "$keep_releases"; then
+          rm -rf "$release_path"
+        fi
+      done
+    rm -f "$keep_releases"
+  fi
+
+  free_bytes="$(bytes_available || echo 0)"
+  case "$free_bytes" in
+    ''|*[!0-9]*) free_bytes=0 ;;
+  esac
+  # Mike is a model-proxy host. A giant local Linux qcow2 is a generated artifact
+  # that can prevent auth token refresh from persisting. Remove it only under
+  # critical pressure, and only for the known generated Linux VM disk path.
+  if [ "$free_bytes" -lt 5368709120 ]; then
+    for disk_path in "$HOME/Projects/aglit-linux/artifacts/aglit-linux.qcow2"; do
+      [ -f "$disk_path" ] || continue
+      size="$(stat -f %z "$disk_path" 2>/dev/null || echo 0)"
+      case "$size" in
+        ''|*[!0-9]*) size=0 ;;
+      esac
+      [ "$size" -gt 10737418240 ] || continue
+      pids="$(lsof -t "$disk_path" 2>/dev/null | tr '\n' ' ' || true)"
+      if [ -n "$pids" ]; then
+        echo "[model-proxy deploy] stopping generated Linux VM artifact users before cleanup: $pids" >&2
+        kill $pids 2>/dev/null || true
+        sleep 8
+        pids="$(lsof -t "$disk_path" 2>/dev/null | tr '\n' ' ' || true)"
+        [ -z "$pids" ] || kill -KILL $pids 2>/dev/null || true
+        sleep 2
+      fi
+      if ! lsof "$disk_path" >/dev/null 2>&1; then
+        rm -f "$disk_path"
+        echo "[model-proxy deploy] removed oversized generated VM artifact: $disk_path ($size bytes)" >&2
+      fi
+    done
+  fi
+}
+
 mkdir -p "$SERVICE_DIR/releases" "$SERVICE_DIR/runtimes" "$HOME/Library/LaunchAgents"
+cleanup_host_pressure
 cd "$SERVICE_DIR"
 rm -rf "releases/$RELEASE_ID"
 tar -xzf "uploads/$ARCHIVE_NAME" -C releases
@@ -181,6 +262,10 @@ configured_codex_homes=${JSON.stringify(codexHomes || '')}
 if [ -z "$configured_codex_homes" ] && [ -f "$plist" ]; then
   configured_codex_homes="$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:MODEL_PROXY_CODEX_HOMES' "$plist" 2>/dev/null || true)"
 fi
+configured_retry_after_quota_rotation=${JSON.stringify(retryAfterQuotaRotation || '')}
+if [ -z "$configured_retry_after_quota_rotation" ] && [ -f "$plist" ]; then
+  configured_retry_after_quota_rotation="$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:MODEL_PROXY_CODEX_RETRY_AFTER_QUOTA_ROTATION' "$plist" 2>/dev/null || true)"
+fi
 cat > "$plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -213,6 +298,10 @@ PLIST
 if [ -n "$configured_codex_homes" ]; then
   printf '    <key>MODEL_PROXY_CODEX_HOMES</key>\n' >> "$plist"
   printf '    <string>%s</string>\n' "$configured_codex_homes" >> "$plist"
+fi
+if [ -n "$configured_retry_after_quota_rotation" ]; then
+  printf '    <key>MODEL_PROXY_CODEX_RETRY_AFTER_QUOTA_ROTATION</key>\n' >> "$plist"
+  printf '    <string>%s</string>\n' "$configured_retry_after_quota_rotation" >> "$plist"
 fi
 cat >> "$plist" <<PLIST
     <key>MODEL_PROXY_HOST</key>
