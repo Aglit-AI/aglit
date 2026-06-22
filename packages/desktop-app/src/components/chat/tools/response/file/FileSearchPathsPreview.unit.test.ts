@@ -1,0 +1,28 @@
+import { readFileSync } from 'fs';
+import path from 'path';
+
+import { describe, expect, it } from '@jest/globals';
+
+const sourcePath = path.join(__dirname, 'index.tsx');
+
+const readFileSearchResponseSource = (): string => {
+  const source = readFileSync(sourcePath, 'utf8');
+  const start = source.indexOf('export const FileSearchResponse');
+  const end = source.indexOf('FileSearchResponse.displayName', start);
+  expect(start).toBeGreaterThanOrEqual(0);
+  expect(end).toBeGreaterThan(start);
+  return source.slice(start, end);
+};
+
+describe('FileSearchPathsPreview', () => {
+  it('keeps file search responses on the white preview surface', () => {
+    const fileSearchResponseSource = readFileSearchResponseSource();
+
+    expect(fileSearchResponseSource).toContain('data-testid="file-search-response-card"');
+    expect(fileSearchResponseSource).toContain('bg-white/55');
+    expect(fileSearchResponseSource).toContain('bg-white/70');
+    expect(fileSearchResponseSource).toContain('text-black');
+    expect(fileSearchResponseSource).not.toContain('bg-slate-900');
+    expect(fileSearchResponseSource).not.toContain('bg-slate-950');
+  });
+});
