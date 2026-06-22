@@ -163,7 +163,13 @@ describe('Codex native stale invocation recovery', () => {
     writeUserTimeline(sessionPath);
     fs.writeFileSync(
       path.join(sessionPath, 'codex-cli.log'),
-      '{"event":"thread.started","thread_id":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"}\n',
+      [
+        '{"type":"thread.started","thread_id":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"}',
+        '{"type":"item.completed","item":{"type":"agent_message","text":"working"}}',
+        '{"type":"thread.started","thread_id":"ffffffff-ffff-ffff-ffff-ffffffffffff"}',
+        '{"type":"turn.started"}',
+        '',
+      ].join('\n'),
       'utf8'
     );
 

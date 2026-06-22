@@ -1195,6 +1195,22 @@ const extractLatestCodexSessionIdFromLog = (logPath: string): string | null => {
       const buffer = Buffer.alloc(bytesToRead);
       fs.readSync(fd, buffer, 0, bytesToRead, stats.size - bytesToRead);
       const text = buffer.toString('utf8');
+      const threadMatches = Array.from(
+        text.matchAll(/\{"type":"thread\.started","thread_id":"([^"]+)"\}/g)
+      );
+      for (let index = threadMatches.length - 1; index >= 0; index -= 1) {
+        const match = threadMatches[index];
+        const threadId = match?.[1]?.trim();
+        if (!threadId || match?.index == null) {
+          continue;
+        }
+        const nextMatch = threadMatches[index + 1];
+        const segment = text.slice(match.index, nextMatch?.index ?? text.length);
+        if (/"type":"item\.(?:started|completed)"/.test(segment)) {
+          return threadId;
+        }
+      }
+
       const matches = Array.from(text.matchAll(/"thread_id"\s*:\s*"([^"]+)"/g));
       const latest = matches.at(-1)?.[1]?.trim();
       return latest && latest.length > 0 ? latest : null;
@@ -4896,12 +4912,19 @@ export class ChatOrchestratorService {
       };
 
       if (shouldRestart) {
-        const nativeCodexSessionId =
+        const originalCodexResumeSessionId =
+          request.provider === 'codex' &&
+          typeof request.codexResumeSessionId === 'string' &&
+          request.codexResumeSessionId.trim().length > 0
+            ? request.codexResumeSessionId.trim()
+            : null;
+        const activeCodexSessionId =
           request.provider === 'codex' &&
           typeof exitEntry?.[1]?.codexSessionId === 'string' &&
           exitEntry[1].codexSessionId.trim().length > 0
             ? exitEntry[1].codexSessionId.trim()
             : null;
+        const nativeCodexSessionId = originalCodexResumeSessionId ?? activeCodexSessionId;
         const isErrorRetry = shouldRetryErrorOnce;
         const attemptNumber = isErrorRetry
           ? getAndIncrementErrorRetryAttempts(sessionId)
@@ -5026,8 +5049,9 @@ export class ChatOrchestratorService {
                   return;
                 }
                 console.warn(
-                  `⚠️ [ChatOrchestratorService] Codex native resume failed for ${sessionId} (dispatch attempt ${dispatchAttempt}/${recoveryDispatchAttempts}); falling back to Aglit transcript recovery`
+                  `⚠️ [ChatOrchestratorService] Codex native resume failed for ${sessionId} (dispatch attempt ${dispatchAttempt}/${recoveryDispatchAttempts}); retrying native resume only because a native thread id exists`
                 );
+                continue;
               }
 
               // Use invokeSession helper which goes through provider-request-handler.
