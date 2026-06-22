@@ -32,44 +32,64 @@ const renderResponse = async (element: ReactElement) => {
 };
 
 describe('ExecuteToolsResponse', () => {
-  it('hides detailed preview payload in await_results mode', async () => {
+  it('renders child previews without dumping aggregate await_results payload', async () => {
     const { host, cleanup } = await renderResponse(
       <ExecuteToolsResponse
-        args={{ tools: [{ toolName: 'p1_photos' }] }}
+        args={{ calls: [{ name: 'p1_photos', arguments: { action: 'list' } }] }}
         _meta={{
           result: {
             mode: 'await_results',
             successCount: 1,
             failureCount: 1,
-            results: [{ index: 0, toolName: 'p1_photos' }],
+            results: [
+              {
+                index: 0,
+                toolName: 'p1_photos',
+                status: 'completed',
+                result: { content: [{ type: 'text', text: 'Found 3 photos' }] },
+              },
+            ],
           },
         }}
       />
     );
 
-    expect(host.textContent).toContain('await_results');
+    expect(host.textContent).toContain('p1_photos');
+    expect(host.textContent).toContain('list');
+    expect(host.textContent).toContain('Found 3 photos');
+    expect(host.textContent).not.toContain('await_results');
     expect(host.textContent).not.toContain('"toolName": "p1_photos"');
 
     await cleanup();
   });
 
-  it('shows detailed preview payload for non-await modes', async () => {
+  it('uses a scroll container for child previews in non-await modes', async () => {
     const { host, cleanup } = await renderResponse(
       <ExecuteToolsResponse
-        args={{ tools: [{ toolName: 'p1_photos' }] }}
+        args={{ calls: [{ name: 'p1_photos', arguments: { action: 'list' } }] }}
         _meta={{
           result: {
             mode: 'fire_and_forget',
             successCount: 1,
             failureCount: 0,
-            results: [{ index: 0, toolName: 'p1_photos' }],
+            results: [
+              {
+                index: 0,
+                toolName: 'p1_photos',
+                status: 'completed',
+                result: { content: [{ type: 'text', text: 'Found 3 photos' }] },
+              },
+            ],
           },
         }}
       />
     );
 
-    expect(host.textContent).toContain('fire_and_forget');
-    expect(host.textContent).toContain('"toolName": "p1_photos"');
+    expect(host.querySelector('.overflow-y-auto')).not.toBeNull();
+    expect(host.textContent).toContain('p1_photos');
+    expect(host.textContent).toContain('Found 3 photos');
+    expect(host.textContent).not.toContain('fire_and_forget');
+    expect(host.textContent).not.toContain('"toolName": "p1_photos"');
 
     await cleanup();
   });
