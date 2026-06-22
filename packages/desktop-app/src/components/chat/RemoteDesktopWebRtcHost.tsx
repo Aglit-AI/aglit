@@ -166,8 +166,11 @@ const PENDING_WEBRTC_SESSION_RETRY_TTL_MS = 30_000;
 const REMOTE_DESKTOP_HOST_DEFAULT_SESSION_ID = 'remote-desktop-host';
 const HOST_SESSION_NOT_FOUND_RETRY_LIMIT = 8;
 const HOST_SESSION_NOT_FOUND_RETRY_DELAY_MS = 100;
-const MAX_WEBRTC_HOSTS_PER_STREAM = 1;
-const MAX_WEBRTC_HOSTS_TOTAL = 3;
+// A single desktop/app capture can be viewed from multiple clients. Keep this
+// bounded so a second viewer does not evict the first, while preventing
+// unbounded peer encoders from overwhelming the host.
+const MAX_WEBRTC_HOSTS_PER_STREAM = 3;
+const MAX_WEBRTC_HOSTS_TOTAL = 6;
 const WEBRTC_VIEWER_HEARTBEAT_STALE_MS = 15_000;
 const DESKTOP_WEBRTC_TARGET_FPS = 24;
 const DESKTOP_WEBRTC_MAX_FPS = 24;
@@ -423,11 +426,14 @@ const createPhysicalIosWebRtcMediaStream = async (
     if (!isPhysicalIosLockedError(error)) {
       throw error;
     }
-    console.warn('[RemoteDesktopWebRtcHost] Physical iPhone is locked; attempting unlock before capture', {
-      streamId: request.streamId,
-      webrtcSessionId: request.webrtcSessionId,
-      error: error instanceof Error ? error.message : String(error),
-    });
+    console.warn(
+      '[RemoteDesktopWebRtcHost] Physical iPhone is locked; attempting unlock before capture',
+      {
+        streamId: request.streamId,
+        webrtcSessionId: request.webrtcSessionId,
+        error: error instanceof Error ? error.message : String(error),
+      }
+    );
     await sendPhysicalIosMobileAction(udid, 'unlock', 25_000);
     await readFrame();
   }
@@ -1724,12 +1730,15 @@ export function RemoteDesktopWebRtcHostProvider({
       const mountedSessionId = sessionIdRef.current;
       if (mountedSessionId && request.chatSessionId && request.chatSessionId !== mountedSessionId) {
         if ((window as any).__AGLIT_DEBUG_WEBRTC__ === true) {
-          logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Skipping pending request for different session', {
-            mountedSessionId,
-            requestChatSessionId: request.chatSessionId,
-            webrtcSessionId: request.webrtcSessionId,
-            streamId: request.streamId,
-          });
+          logWebRtcHostDebug(
+            '[RemoteDesktopWebRtcHost] Skipping pending request for different session',
+            {
+              mountedSessionId,
+              requestChatSessionId: request.chatSessionId,
+              webrtcSessionId: request.webrtcSessionId,
+              streamId: request.streamId,
+            }
+          );
         }
         return false;
       }
@@ -1766,11 +1775,14 @@ export function RemoteDesktopWebRtcHostProvider({
       }
       if (startingHostSessionIdsRef.current.has(request.webrtcSessionId)) {
         if ((window as any).__AGLIT_DEBUG_WEBRTC__ === true) {
-          logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Skipping duplicate host start already in flight', {
-            sessionId: currentSessionId,
-            webrtcSessionId: request.webrtcSessionId,
-            streamId: request.streamId,
-          });
+          logWebRtcHostDebug(
+            '[RemoteDesktopWebRtcHost] Skipping duplicate host start already in flight',
+            {
+              sessionId: currentSessionId,
+              webrtcSessionId: request.webrtcSessionId,
+              streamId: request.streamId,
+            }
+          );
         }
         return true;
       }
@@ -2594,13 +2606,16 @@ export function RemoteDesktopWebRtcHostProvider({
             void enqueueReliableInput(connection, parsed, currentSessionId, receivedAt)
               .then(() => {
                 if (shouldLogInputDebug()) {
-                  logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Dispatched reliable input message', {
-                    label: channel.label,
-                    type: parsed.type,
-                    target: parsed.target,
-                    sessionId: currentSessionId,
-                    webrtcSessionId: request.webrtcSessionId,
-                  });
+                  logWebRtcHostDebug(
+                    '[RemoteDesktopWebRtcHost] Dispatched reliable input message',
+                    {
+                      label: channel.label,
+                      type: parsed.type,
+                      target: parsed.target,
+                      sessionId: currentSessionId,
+                      webrtcSessionId: request.webrtcSessionId,
+                    }
+                  );
                 }
               })
               .catch(error => {
@@ -2902,12 +2917,15 @@ export function RemoteDesktopWebRtcHostProvider({
                   }
                 );
               } else {
-                logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Stopping host poller for closed session', {
-                  streamId: request.streamId,
-                  webrtcSessionId: request.webrtcSessionId,
-                  consecutiveSessionNotFoundPolls,
-                  error: getErrorSummary(error),
-                });
+                logWebRtcHostDebug(
+                  '[RemoteDesktopWebRtcHost] Stopping host poller for closed session',
+                  {
+                    streamId: request.streamId,
+                    webrtcSessionId: request.webrtcSessionId,
+                    consecutiveSessionNotFoundPolls,
+                    error: getErrorSummary(error),
+                  }
+                );
                 stopHostForCurrentRequest({ markSessionClosed: true });
               }
             } else {
@@ -3071,12 +3089,15 @@ export function RemoteDesktopWebRtcHostProvider({
           }
           if (!isFreshPendingSession) {
             if ((window as any).__AGLIT_DEBUG_WEBRTC__ === true) {
-              logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Skipping stale pending WebRTC session', {
-                sessionId: sessionKey,
-                chatSessionId: sessionRecord?.chatSessionId,
-                streamId: sessionRecord?.streamId,
-                ageMs: sessionAgeMs,
-              });
+              logWebRtcHostDebug(
+                '[RemoteDesktopWebRtcHost] Skipping stale pending WebRTC session',
+                {
+                  sessionId: sessionKey,
+                  chatSessionId: sessionRecord?.chatSessionId,
+                  streamId: sessionRecord?.streamId,
+                  ageMs: sessionAgeMs,
+                }
+              );
             }
             nextDiscoverySince = Math.max(nextDiscoverySince, discoveryTimestamp);
             continue;

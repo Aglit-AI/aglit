@@ -292,6 +292,8 @@ interface ChatOrchestratorHMRState {
   pauseTimeouts: Map<string, NodeJS.Timeout>;
   activeToolCounts: Map<string, number>;
   finalizationGuardTriggered: Map<string, number>;
+  inactiveCodexRecoveryTimer?: NodeJS.Timeout;
+  inactiveCodexRecoveryRunning: boolean;
 }
 
 const HMR_STATE_KEY = '__aglit_chat_orchestrator_hmr_state__';
@@ -313,6 +315,7 @@ if (!globalAny[HMR_STATE_KEY]) {
     pauseTimeouts: new Map<string, NodeJS.Timeout>(),
     activeToolCounts: new Map<string, number>(),
     finalizationGuardTriggered: new Map<string, number>(),
+    inactiveCodexRecoveryRunning: false,
   };
 }
 
@@ -427,6 +430,10 @@ const CODEX_STALL_GUARD_WITH_ACTIVE_TOOL_IDLE_MS = parsePositiveIntOrFallback(
   process.env.AGLIT_CODEX_STALL_GUARD_WITH_ACTIVE_TOOL_IDLE_MS,
   15 * 60 * 1000
 ); // default 15 minutes
+const INACTIVE_CODEX_RECOVERY_SWEEP_INTERVAL_MS = parsePositiveIntOrFallback(
+  process.env.AGLIT_INACTIVE_CODEX_RECOVERY_SWEEP_INTERVAL_MS,
+  60 * 1000
+); // default 1 minute
 const PREWARM_READY_TIMEOUT_MS = Math.max(
   5_000,
   Number.parseInt(process.env.AGLIT_PREWARM_READY_TIMEOUT_MS ?? '30000', 10) || 30_000
@@ -1673,6 +1680,37 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
     `[ProviderInvocationRegistry] Codex recovery scan finished attempted=${attempted} nativeStarted=${nativeStarted} fallbackStarted=${fallbackStarted} failed=${failed}`
   );
   return { attempted, nativeStarted, fallbackStarted, failed };
+}
+
+const runInactiveCodexRecoverySweep = async (): Promise<void> => {
+  if (hmrState.inactiveCodexRecoveryRunning) {
+    return;
+  }
+  hmrState.inactiveCodexRecoveryRunning = true;
+  try {
+    const result = await recoverStaleCodexProviderInvocations();
+    if (result.attempted > 0) {
+      console.log('[ProviderInvocationRegistry] Periodic Codex recovery result:', result);
+    }
+  } catch (error) {
+    console.warn('⚠️ [ProviderInvocationRegistry] Periodic Codex recovery failed:', error);
+  } finally {
+    hmrState.inactiveCodexRecoveryRunning = false;
+  }
+};
+
+if (
+  process.env.NODE_ENV !== 'test' &&
+  process.env.AGLIT_DISABLE_INACTIVE_CODEX_RECOVERY_LOOP !== '1'
+) {
+  if (hmrState.inactiveCodexRecoveryTimer) {
+    clearInterval(hmrState.inactiveCodexRecoveryTimer);
+  }
+  hmrState.inactiveCodexRecoveryTimer = setInterval(
+    () => void runInactiveCodexRecoverySweep(),
+    INACTIVE_CODEX_RECOVERY_SWEEP_INTERVAL_MS
+  );
+  hmrState.inactiveCodexRecoveryTimer.unref?.();
 }
 
 // Disabled: Hydrating sessions on app restart causes auto-resume bugs where:
