@@ -269,6 +269,7 @@ const resolveTaskRunLaunchContext = async (
         runId,
       },
       x_aglit_ai_tool_reason: 'UI: Resolve launched task chat session',
+      x_aglit_ai_risk_score: 10,
       hiddenFromConversation: true,
     });
 
@@ -324,6 +325,11 @@ export function useTasks(options?: {
   const remoteWorkspaceContext = hasRemoteWorkspaceContext(remoteRuntime);
   const remoteWorkspaceAuthReady =
     !remoteWorkspaceContext || remoteScopeAuthReady || remoteRuntime.authReady;
+  const queryClient = useQueryClient();
+  const taskListQueryKey = useMemo(
+    () => taskKeys.list(workspaceId, agentId, deviceId),
+    [agentId, deviceId, workspaceId]
+  );
   const [isVisible, setIsVisible] = useState(() => {
     if (typeof document === 'undefined') {
       return true;
@@ -346,22 +352,30 @@ export function useTasks(options?: {
     };
   }, []);
 
-  // For remote workspace contexts, seed last-known tasks from localStorage immediately.
-  // This lets task lists (Dashboard, Tasks page, etc) show previous data on refresh/reload
-  // without waiting for the network roundtrip (or during transient E2E/repair). The query
-  // still executes to refresh with latest, matching the requested "fetch new data like current lifecycle".
+  // Seed last-known remote tasks from the device/workspace-scoped localStorage key immediately.
+  // The strict workspace query still refreshes in the background, but scoped pages should not
+  // start blank just because the device tunnel is slow.
   const remoteTasksPersisted = useMemo(() => {
-    if (!remoteWorkspaceContext) return null;
+    if (!remoteWorkspaceContext && !deviceId && !workspaceId) return null;
     return loadPersistedRemoteTasks(deviceId, workspaceId);
   }, [deviceId, remoteWorkspaceContext, workspaceId]);
 
+  useEffect(() => {
+    if (!remoteTasksPersisted || remoteTasksPersisted.length === 0) {
+      return;
+    }
+    queryClient.setQueryData<Task[]>(taskListQueryKey, current => {
+      return current && current.length > 0 ? current : remoteTasksPersisted;
+    });
+  }, [queryClient, remoteTasksPersisted, taskListQueryKey]);
+
   return useQuery({
-    queryKey: taskKeys.list(workspaceId, agentId, deviceId),
+    queryKey: taskListQueryKey,
     queryFn: async (): Promise<Task[]> => {
       const requestDeviceId = deviceId;
       const requestStartedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
       const requestId = Math.random().toString(36).slice(2, 10);
-      const shouldLogTaskTiming = process.env.NODE_ENV !== 'production' || Boolean(workspaceId);
+      const shouldLogTaskTiming = process.env.NODE_ENV !== 'production';
       if (shouldLogTaskTiming) {
         console.info('[desktop useTasks] request:start', {
           requestId,
@@ -382,6 +396,7 @@ export function useTasks(options?: {
           ...(workspaceId ? { _strictWorkspaceScope: true } : {}),
         },
         x_aglit_ai_tool_reason: 'UI: List tasks',
+        x_aglit_ai_risk_score: 10,
         ...(agentId ? { agentId } : {}),
         ...(workspaceId ? { workspaceId } : {}),
       });
@@ -427,12 +442,11 @@ export function useTasks(options?: {
       }
 
       // Persist for remote so tasks UI shows last known list immediately on next load/refresh.
-      if (remoteWorkspaceContext) {
-        const wsId = workspaceId;
-        const devId = requestDeviceId || getRemoteDeviceId() || null;
+      const wsId = workspaceId;
+      const devId = requestDeviceId || getRemoteDeviceId() || null;
+      if (remoteWorkspaceContext || devId || wsId) {
         if (devId || wsId) {
           persistRemoteTasks(devId, wsId, tasks);
-          console.log('[useTasks] persisted remote tasks', { devId, wsId, count: tasks.length });
         }
       }
 
@@ -462,10 +476,13 @@ export function useCreateTask() {
           throw new Error('Touch ID is required to create a task.');
         }
       }
+      const normalizedPayload = normalizeCreateTaskPayload(payload);
       const result = await executeTool({
         toolName: 'p1_task',
-        args: { action: 'create', ...normalizeCreateTaskPayload(payload) },
+        args: { action: 'create', ...normalizedPayload },
         x_aglit_ai_tool_reason: 'UI: Create task',
+        x_aglit_ai_risk_score: 35,
+        ...(normalizedPayload.workspaceId ? { workspaceId: normalizedPayload.workspaceId } : {}),
       });
       if (!result.success || !result.data?.task) {
         throw new Error(result.error || 'Failed to create task');
@@ -478,6 +495,16 @@ export function useCreateTask() {
       queryClient.setQueryData<Task[]>(taskKeys.list(), current =>
         mergeTaskIntoTaskList(current, task)
       );
+      const workspaceId =
+        typeof (task as { workspaceId?: unknown }).workspaceId === 'string'
+          ? (task as { workspaceId: string }).workspaceId.trim()
+          : '';
+      if (workspaceId) {
+        queryClient.setQueriesData<Task[]>(
+          { queryKey: [...taskKeys.all, 'list', workspaceId] },
+          current => mergeTaskIntoTaskList(current, task)
+        );
+      }
       queryClient.setQueryData(taskKeys.detail(task.id), task);
     },
   });
@@ -512,6 +539,7 @@ export function useUpdateTask() {
           nextRunAt: updates.nextRunAt ?? undefined,
         },
         x_aglit_ai_tool_reason: 'UI: Update task',
+        x_aglit_ai_risk_score: 40,
       });
       if (!result.success || !result.data?.task) {
         throw new Error(result.error || 'Failed to update task');
@@ -538,6 +566,7 @@ export function useDeleteTask() {
         toolName: 'p1_task',
         args: { action: 'delete', taskId },
         x_aglit_ai_tool_reason: 'UI: Delete task',
+        x_aglit_ai_risk_score: 80,
       });
       if (!result.success) {
         throw new Error(result.error || 'Failed to delete task');
@@ -560,6 +589,7 @@ export function useCancelTask() {
         toolName: 'p1_task',
         args: { action: 'cancel', taskId },
         x_aglit_ai_tool_reason: 'UI: Cancel task',
+        x_aglit_ai_risk_score: 45,
       });
       if (!result.success || !result.data) {
         throw new Error(result.error || 'Failed to cancel task');
@@ -612,6 +642,7 @@ export function useRunTask() {
           ...(workspaceId ? { _strictWorkspaceScope: true } : {}),
         },
         x_aglit_ai_tool_reason: 'UI: Run task now',
+        x_aglit_ai_risk_score: 45,
         hiddenFromConversation: false,
       });
       if (!result.success || !result.data?.runId) {
@@ -665,6 +696,7 @@ export function useTaskRuns(taskId: string | null) {
         toolName: 'p1_task',
         args: { action: 'list_runs', taskId },
         x_aglit_ai_tool_reason: 'UI: List task runs',
+        x_aglit_ai_risk_score: 10,
       });
       if (!result.success || !result.data) {
         throw new Error(result.error || 'Failed to load task runs');
@@ -696,6 +728,7 @@ export function useRecordTaskRun() {
         toolName: 'p1_task',
         args: { action: 'record_run', taskId, run },
         x_aglit_ai_tool_reason: 'UI: Record task run',
+        x_aglit_ai_risk_score: 35,
       });
       const data = result.data as { action: 'record_run'; run?: ApiTaskRunDetail } | undefined;
       if (!result.success || !data?.run) {

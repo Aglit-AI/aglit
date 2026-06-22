@@ -13,6 +13,7 @@ import type {
 import {
   Bot,
   Box,
+  CheckCircle2,
   FileText,
   ImageIcon,
   MessageCircle,
@@ -27,6 +28,10 @@ import { useToolPresentationStore } from '../../../stores/toolPresentationStore'
 import { openExternalUrl } from '../../../utils/externalLinks';
 import MarkdownRenderer from '../../MarkdownRenderer';
 import { SecureAudio, SecureImage, SecureVideo } from '../../shared/SecureMedia';
+import {
+  FormattedToolRequestAndResponse,
+  hasFormattedView,
+} from '../FormattedToolRequestAndResponse';
 import { stripPastedTags } from '../PastedContentInput';
 import { ToolExecutionPill, isToolExecutionHiddenFromPill } from '../shared/ToolExecutionPill';
 import { ToolIcon } from '../shared/ToolIcon';
@@ -37,6 +42,7 @@ import {
   isSystemExecuteToolsTool,
 } from '../shared/executeToolsModel';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
+import { resolveCompletedTodoProofItemsFromMetadata } from './completedTodoProofItems';
 import {
   decodeCodexMarkersForPlainText,
   hasMarkdown,
@@ -142,18 +148,89 @@ const resolveSubtaskIconPresentation = (subtask: SubsessionSummary) => {
   };
 };
 
+const shouldPreferImageOnlyToolPreview = (tool: ToolExecutionRecord): boolean => {
+  const metadata =
+    tool.metadata && typeof tool.metadata === 'object'
+      ? (tool.metadata as Record<string, unknown>)
+      : null;
+  const resolvedToolId =
+    typeof metadata?.resolvedToolId === 'string' ? metadata.resolvedToolId : '';
+  return (
+    tool.toolName === 'p1_custom' ||
+    tool.toolName?.startsWith('custom_') ||
+    resolvedToolId.startsWith('custom_')
+  );
+};
+
+const ASSISTANT_CARD_SESSION_TOOL_PREVIEW_LOOKBACK_MS = 10 * 60 * 1000;
+const ASSISTANT_CARD_SESSION_TOOL_PREVIEW_LOOKAHEAD_MS = 2 * 60 * 1000;
+
+const resolveToolExecutionTimestamp = (tool: ToolExecutionRecord): number | null => {
+  const metadata =
+    tool.metadata && typeof tool.metadata === 'object'
+      ? (tool.metadata as Record<string, unknown>)
+      : null;
+  return (
+    toTimestampValue(tool.timestamp as Date | string | number | undefined) ??
+    toTimestampValue(tool.startedAt as Date | string | number | undefined) ??
+    toTimestampValue(metadata?.startedAt as Date | string | number | undefined) ??
+    toTimestampValue(metadata?.startTime as Date | string | number | undefined) ??
+    toTimestampValue(metadata?.requestedAt as Date | string | number | undefined) ??
+    toTimestampValue(metadata?.createdAt as Date | string | number | undefined)
+  );
+};
+
+const resolveSessionLevelAssistantPreviewTool = (
+  message: AssistantChainMessage,
+  session: SessionConversation
+): ToolExecutionRecord | null => {
+  const messageTimestamp = toTimestampValue(message.timestamp);
+  if (messageTimestamp === null) {
+    return null;
+  }
+
+  let bestTool: ToolExecutionRecord | null = null;
+  let bestDelta = Number.POSITIVE_INFINITY;
+  for (const tool of session.toolExecutions ?? []) {
+    if (!tool || !hasFormattedView(tool) || isToolExecutionHiddenFromPill(tool)) {
+      continue;
+    }
+    const toolTimestamp = resolveToolExecutionTimestamp(tool);
+    if (toolTimestamp === null) {
+      continue;
+    }
+    const delta = toolTimestamp - messageTimestamp;
+    if (
+      delta < -ASSISTANT_CARD_SESSION_TOOL_PREVIEW_LOOKBACK_MS ||
+      delta > ASSISTANT_CARD_SESSION_TOOL_PREVIEW_LOOKAHEAD_MS
+    ) {
+      continue;
+    }
+    const distance = Math.abs(delta);
+    if (distance < bestDelta) {
+      bestDelta = distance;
+      bestTool = tool;
+    }
+  }
+  return bestTool;
+};
+
 const formatAttachmentUrl = (
   session: SessionConversation,
   attachment: SessionMessageAttachment
 ): string | undefined => {
-  if (typeof attachment.url === 'string' && attachment.url.trim().length > 0) {
-    return attachment.url.trim();
+  const rawUrl =
+    typeof attachment.url === 'string' && attachment.url.trim().length > 0
+      ? attachment.url.trim()
+      : undefined;
+  if (rawUrl && /^(?:https?:|data:|blob:)/i.test(rawUrl)) {
+    return rawUrl;
   }
   if (attachment.localUri) return attachment.localUri;
   const rawRelative =
     typeof attachment.relativePath === 'string' && attachment.relativePath.trim().length > 0
       ? attachment.relativePath.trim()
-      : undefined;
+      : rawUrl;
   const isAbsoluteHostPath =
     typeof rawRelative === 'string' &&
     (/^\//.test(rawRelative) || /^[a-zA-Z]:[\\/]/.test(rawRelative));
@@ -172,6 +249,7 @@ const formatAttachmentUrl = (
       : undefined;
   const candidates = [
     attachment.sessionAssetUri,
+    rawUrl,
     hostFileUri,
     sessionScopedUri,
     relative?.startsWith('/') ? relative : undefined,
@@ -653,6 +731,10 @@ export const MessageItem = memo(function MessageItem({
     (messageType === 'message' ||
       metadataMessageType === 'message' ||
       messageMetadata?.fromRespondToUserTool === true);
+  const completedTodoProofItems =
+    isFinalMessage && !truncateToOneLine
+      ? resolveCompletedTodoProofItemsFromMetadata(messageMetadata)
+      : [];
   const isExplicitThought =
     isAssistantMessage &&
     (messageType === 'thought' ||
@@ -767,6 +849,21 @@ export const MessageItem = memo(function MessageItem({
     () => toolPillEntries.map(entry => entry.pillTool),
     [toolPillEntries]
   );
+  const formattedPreviewTool = useMemo(() => {
+    if (!isAssistantMessage || truncateToOneLine) {
+      return null;
+    }
+    for (let index = toolPillDisplayTargets.length - 1; index >= 0; index -= 1) {
+      const candidate = toolPillDisplayTargets[index];
+      if (candidate && hasFormattedView(candidate)) {
+        return candidate;
+      }
+    }
+    return resolveSessionLevelAssistantPreviewTool(message, session);
+  }, [isAssistantMessage, message, session, toolPillDisplayTargets, truncateToOneLine]);
+  const preferFormattedPreviewImageOnly = formattedPreviewTool
+    ? shouldPreferImageOnlyToolPreview(formattedPreviewTool)
+    : false;
 
   useEffect(() => {
     const container = toolScrollContainerRef.current;
@@ -951,6 +1048,30 @@ export const MessageItem = memo(function MessageItem({
             )}
           </div>
 
+          {completedTodoProofItems.length > 0 ? (
+            <div className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs text-emerald-950">
+              <div className="mb-1.5 flex items-center gap-1.5 font-medium">
+                <CheckCircle2 size={13} className="shrink-0 text-emerald-600" />
+                <span>Completed</span>
+              </div>
+              <ul className="space-y-1">
+                {completedTodoProofItems.map(item => (
+                  <li key={item.id} className="flex items-start gap-2">
+                    <CheckCircle2 size={12} className="mt-0.5 shrink-0 text-emerald-600" />
+                    <span className="min-w-0 flex-1">
+                      <span>{item.content}</span>
+                      {item.proofLabel ? (
+                        <span className="ml-1 text-[11px] text-emerald-700">
+                          Proof: {item.proofLabel}
+                        </span>
+                      ) : null}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+
           <AttachmentList session={session} attachments={attachments} />
 
           {(() => {
@@ -994,7 +1115,7 @@ export const MessageItem = memo(function MessageItem({
                   })()
                 : [];
             const renderedPillEntries = [...toolPillEntries, ...syntheticToolPillEntries];
-            const showToolsSection = renderedPillEntries.length > 0;
+            const showToolsSection = renderedPillEntries.length > 0 || Boolean(formattedPreviewTool);
 
             if (!showToolsSection) {
               return null;
@@ -1002,20 +1123,21 @@ export const MessageItem = memo(function MessageItem({
 
             return (
               <>
-                <div
-                  ref={toolScrollContainerRef}
-                  className="mt-3 flex flex-nowrap items-center gap-2 overflow-x-auto scrollbar-thin scrollbar-thumb-slate-700/40 scrollbar-track-transparent"
-                  onScroll={event => {
-                    const container = event.currentTarget;
-                    const maxScrollLeft = container.scrollWidth - container.clientWidth;
-                    wasToolScrollAtEndRef.current =
-                      maxScrollLeft <= 0 || container.scrollLeft >= maxScrollLeft - 8;
-                    lastToolScrollLeftRef.current = container.scrollLeft;
-                  }}
-                  onWheel={handleToolPillWheel}
-                  onWheelCapture={handleToolPillWheel}
-                >
-                  {renderedPillEntries.map((entry, pillIdx) => {
+                {renderedPillEntries.length > 0 ? (
+                  <div
+                    ref={toolScrollContainerRef}
+                    className="mt-3 flex flex-nowrap items-center gap-2 overflow-x-auto scrollbar-thin scrollbar-thumb-slate-700/40 scrollbar-track-transparent"
+                    onScroll={event => {
+                      const container = event.currentTarget;
+                      const maxScrollLeft = container.scrollWidth - container.clientWidth;
+                      wasToolScrollAtEndRef.current =
+                        maxScrollLeft <= 0 || container.scrollLeft >= maxScrollLeft - 8;
+                      lastToolScrollLeftRef.current = container.scrollLeft;
+                    }}
+                    onWheel={handleToolPillWheel}
+                    onWheelCapture={handleToolPillWheel}
+                  >
+                    {renderedPillEntries.map((entry, pillIdx) => {
                     const isApproving = isToolPillApproving(entry.pillTool, entry.sourceTool);
                     const entryMetadata =
                       entry.pillTool.metadata && typeof entry.pillTool.metadata === 'object'
@@ -1038,8 +1160,22 @@ export const MessageItem = memo(function MessageItem({
                         }}
                       />
                     );
-                  })}
-                </div>
+                    })}
+                  </div>
+                ) : null}
+                {formattedPreviewTool ? (
+                  <div
+                    data-prevent-assistant-dialog
+                    className="mt-3 w-full rounded-[14px] border border-neutral-200 bg-white p-3 text-neutral-900 shadow-sm"
+                  >
+                    <FormattedToolRequestAndResponse
+                      execution={formattedPreviewTool}
+                      showResponse={true}
+                      sessionId={session.id}
+                      preferImageOnly={preferFormattedPreviewImageOnly}
+                    />
+                  </div>
+                ) : null}
               </>
             );
           })()}

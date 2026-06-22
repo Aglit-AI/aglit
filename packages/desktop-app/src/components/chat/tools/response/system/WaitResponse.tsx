@@ -16,14 +16,14 @@ export const WaitResponse = memo(({ args, isError, _meta }: ToolResponseProps) =
   const actualSeconds = typedResult?.actualSeconds ?? (args.seconds as number) ?? 5;
 
   return (
-    <div className="flex items-center gap-1.5">
+    <div className="flex items-center gap-1.5 text-black">
       {success ? (
-        <CheckCircle2 size={12} className="text-emerald-300" />
+        <CheckCircle2 size={12} className="text-black" />
       ) : (
-        <Clock size={12} className="text-rose-300" />
+        <Clock size={12} className="text-black" />
       )}
-      <span className={`font-medium text-[11px] ${success ? 'text-emerald-300' : 'text-rose-300'}`}>
-        {success ? `Waited ${actualSeconds.toFixed(1)}s` : 'Wait failed'}
+      <span className="font-medium text-[11px] text-black">
+        {success ? `Waited ${actualSeconds.toFixed(1)}s` : 'Wait still pending or unavailable'}
       </span>
     </div>
   );

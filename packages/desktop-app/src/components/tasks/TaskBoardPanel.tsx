@@ -43,6 +43,7 @@ import {
   getTaskDependencyIds,
   getTaskParentId,
   getTaskStatusBucket,
+  isOnDemandTaskSummary,
 } from './taskStatus';
 
 type TaskBoardPanelProps = {
@@ -578,13 +579,6 @@ const getPreviewFrameSrc = (
   conversation?: SessionConversation
 ): string | undefined => {
   const context = getSummaryContext(summary);
-  const latestKind =
-    typeof context?.recentPreviewLatestKind === 'string'
-      ? context.recentPreviewLatestKind.trim().toLowerCase()
-      : '';
-  if (latestKind === 'task_definition' || latestKind === 'draft_task') {
-    return undefined;
-  }
   const summaryFramePath = pickNonEmptyString(context?.recentPreviewFramePath);
   const activeFramePath = resolvePreviewFramePathFromToolExecutions(conversation?.toolExecutions);
   const framePath = activeFramePath ?? summaryFramePath;
@@ -613,7 +607,7 @@ export const getTaskTriggerTags = (summary: P1ChatConversationSummary): string[]
       ? taskRecord.trigger
       : [];
   if (triggerSource.length === 0) {
-    return ['Ad hoc'];
+    return isOnDemandTaskSummary(summary) ? ['On demand'] : ['Ad hoc'];
   }
 
   const tags = new Set<string>();
@@ -912,6 +906,7 @@ export function TaskBoardPanel({
                 toolName: 'p1_task',
                 args: { action: 'cancel', taskId },
                 x_aglit_ai_tool_reason: 'UI: Stop task column tasks',
+                x_aglit_ai_risk_score: 45,
               })
             );
           }
@@ -925,6 +920,7 @@ export function TaskBoardPanel({
                 args: { action: 'stop_session', sessionId },
                 agentId: summary.agentId?.trim() || undefined,
                 x_aglit_ai_tool_reason: 'UI: Stop task column sessions',
+                x_aglit_ai_risk_score: 70,
               })
             );
           }
@@ -979,6 +975,7 @@ export function TaskBoardPanel({
               toolName: 'p1_task',
               args: { action: 'delete', taskId },
               x_aglit_ai_tool_reason: 'UI: Delete task column tasks',
+              x_aglit_ai_risk_score: 80,
             })
           )
         );

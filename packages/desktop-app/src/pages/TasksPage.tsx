@@ -28,10 +28,15 @@ import {
   getTaskTriggerTags,
 } from '../components/tasks/TaskBoardPanel';
 import { TaskListPanel } from '../components/tasks/TaskListPanel';
-import { type TaskStatusBucket, getTaskStatusBucket } from '../components/tasks/taskStatus';
+import {
+  type TaskStatusBucket,
+  getTaskStatusBucket,
+  isOnDemandTaskSummary,
+} from '../components/tasks/taskStatus';
 import { buildRemoteAccessViewPath } from '../config/api';
 import { useRemoteWorkspaceSelection } from '../hooks/useRemoteWorkspaceSelection';
 import { type Task as UITask, useCreateTask, useRunTask, useTasks } from '../hooks/useTasks';
+import { INITIAL_SESSION_HISTORY_PAGE_SIZE } from '../constants/sessionHistoryPagination';
 import { useToast } from '../hooks/useToast';
 import { usePageStore } from '../stores/pageStore';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
@@ -53,6 +58,59 @@ const readTrimmedString = (value: unknown): string | undefined =>
 
 const readContextValue = (context: Record<string, unknown>, key: string): unknown | undefined =>
   Object.prototype.hasOwnProperty.call(context, key) ? context[key] : undefined;
+
+const TASK_DONE_STATUSES = new Set(['completed', 'complete', 'done', 'finished', 'ended']);
+
+const getTaskRunRecords = (record: Record<string, unknown>): Record<string, unknown>[] =>
+  [
+    record.run,
+    record.currentRun,
+    record.latestRun,
+    record.lastRun,
+    record.taskRun,
+    record.latestTaskRun,
+  ].filter(
+    (value): value is Record<string, unknown> =>
+      Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+  );
+
+const getRecordStatus = (record: Record<string, unknown>): string | undefined =>
+  readTrimmedString(record.status) ??
+  readTrimmedString(record.runStatus) ??
+  readTrimmedString(record.resultStatus) ??
+  readTrimmedString(record.cancelledType) ??
+  (readTrimmedString(record.cancelledReason) ? 'cancelled' : undefined) ??
+  (readTrimmedString(record.blockedReason) ? 'blocked' : undefined);
+
+const getTaskEffectiveStatus = (task: UITask): string => {
+  const taskRecord = task as Record<string, unknown>;
+  const runStatus = getTaskRunRecords(taskRecord).map(getRecordStatus).find(Boolean);
+  return (
+    runStatus ??
+    readTrimmedString(taskRecord.latestRunStatus) ??
+    readTrimmedString(taskRecord.lastRunStatus) ??
+    getRecordStatus(taskRecord) ??
+    readTrimmedString(taskRecord.status) ??
+    task.status ??
+    ''
+  );
+};
+
+const normalizeTaskCategoryList = (value: unknown): string[] =>
+  Array.isArray(value)
+    ? value.map(item => (typeof item === 'string' ? item.trim() : '')).filter(Boolean)
+    : [];
+
+const isOnDemandTaskDefinition = (runMode: string | undefined, categories: string[]): boolean => {
+  const normalizedRunMode = runMode?.trim().toLowerCase();
+  if (normalizedRunMode === 'on_demand' || normalizedRunMode === 'on-demand') {
+    return true;
+  }
+  return categories.some(category => {
+    const normalized = category.trim().toLowerCase();
+    return normalized === 'on-demand' || normalized === 'on_demand';
+  });
+};
 
 const getSummaryTaskId = (summary: P1ChatConversationSummary): string | undefined => {
   const context = getSummaryContext(summary);
@@ -236,7 +294,10 @@ const mergeTaskDefinitionWithSessionSummary = (
       task: taskOwnedContextValue('task'),
       status: taskOwnedContextValue('status'),
       trigger: taskOwnedContextValue('trigger'),
+      runMode: taskOwnedContextValue('runMode'),
+      categories: taskOwnedContextValue('categories'),
       isRecurring: taskOwnedContextValue('isRecurring'),
+      isOnDemand: taskOwnedContextValue('isOnDemand'),
       createdAt: taskOwnedContextValue('createdAt'),
       updatedAt: taskOwnedContextValue('updatedAt'),
       parentTaskId: taskOwnedContextValue('parentTaskId'),
@@ -244,7 +305,10 @@ const mergeTaskDefinitionWithSessionSummary = (
       ...(sessionId ? { chatSessionId: sessionId } : {}),
       recentPreviewFirstMessage: sessionFirstMessage || meaningfulTaskFirstMessage || '',
       recentPreviewLatestMessage: sessionLatestMessage || meaningfulTaskLatestMessage || '',
-      recentPreviewLatestKind: sessionLatestKind || taskLatestKind || '',
+      recentPreviewLatestKind:
+        sessionLatestKind ||
+        (sessionPreviewFramePath || taskPreviewFramePath ? 'visual_proof' : taskLatestKind) ||
+        '',
       ...(typeof sessionContext.recentPreviewLatestIsReasoning === 'boolean'
         ? { recentPreviewLatestIsReasoning: sessionContext.recentPreviewLatestIsReasoning }
         : {}),
@@ -280,10 +344,11 @@ const getTaskAgentId = (task: UITask, fallbackAgentId: string): string => {
 };
 
 const taskStatusToSummaryStatus = (task: UITask): P1ChatConversationSummary['status'] => {
-  if (task.status === 'paused') {
+  const normalizedStatus = getTaskEffectiveStatus(task).trim().toLowerCase();
+  if (normalizedStatus === 'paused') {
     return 'paused';
   }
-  return task.status === 'draft' ? 'completed' : 'active';
+  return TASK_DONE_STATUSES.has(normalizedStatus) ? 'completed' : 'active';
 };
 
 const taskToSummary = (
@@ -329,14 +394,36 @@ const taskToSummary = (
       : typeof taskRecord.requestedBy === 'string' && taskRecord.requestedBy.trim()
         ? taskRecord.requestedBy.trim().toLowerCase()
         : undefined;
+  const runRecords = getTaskRunRecords(taskRecord);
+  const effectiveStatus = getTaskEffectiveStatus(task);
+  const runPreviewFramePath = runRecords
+    .map(run =>
+      readTrimmedString(run.recentPreviewFramePath) ??
+      readTrimmedString(run.previewFramePath) ??
+      readTrimmedString(run.latestPreviewFramePath) ??
+      readTrimmedString(run.latestFramePath) ??
+      readTrimmedString(run.thumbnailPath) ??
+      readTrimmedString(run.proofThumbnailPath) ??
+      readTrimmedString(run.proofFramePath) ??
+      readTrimmedString(run.screenshotPath)
+    )
+    .find(Boolean);
   const recentPreviewFramePath =
     readTrimmedString(taskRecord.recentPreviewFramePath) ??
     readTrimmedString(taskRecord.previewFramePath) ??
     readTrimmedString(taskRecord.latestPreviewFramePath) ??
-    readTrimmedString(taskRecord.latestFramePath);
+    readTrimmedString(taskRecord.latestFramePath) ??
+    readTrimmedString(taskRecord.thumbnailPath) ??
+    readTrimmedString(taskRecord.proofThumbnailPath) ??
+    readTrimmedString(taskRecord.proofFramePath) ??
+    readTrimmedString(taskRecord.screenshotPath) ??
+    runPreviewFramePath;
   const recentPreviewFirstMessage = readTrimmedString(taskRecord.recentPreviewFirstMessage);
   const recentPreviewLatestMessage = readTrimmedString(taskRecord.recentPreviewLatestMessage);
   const recentPreviewLatestKind = readTrimmedString(taskRecord.recentPreviewLatestKind);
+  const runMode = readTrimmedString(taskRecord.runMode);
+  const categories = normalizeTaskCategoryList(taskRecord.categories);
+  const isOnDemand = isOnDemandTaskDefinition(runMode, categories);
   const recentPreviewLatestIsReasoning =
     typeof taskRecord.recentPreviewLatestIsReasoning === 'boolean'
       ? taskRecord.recentPreviewLatestIsReasoning
@@ -366,8 +453,10 @@ const taskToSummary = (
       ...(chatSessionId ? { chatSessionId } : {}),
       ...(requestedByEmail ? { requestedByEmail } : {}),
       task,
-      status: task.status,
+      status: effectiveStatus || task.status,
       trigger: task.trigger,
+      ...(runMode ? { runMode } : {}),
+      ...(categories.length > 0 ? { categories } : {}),
       recentPreviewFirstMessage: recentPreviewFirstMessage || previewText,
       recentPreviewLatestMessage:
         recentPreviewLatestMessage || task.preview?.subtitle || previewText,
@@ -377,7 +466,8 @@ const taskToSummary = (
         ? { recentPreviewLatestIsReasoning }
         : {}),
       ...(recentPreviewFramePath ? { recentPreviewFramePath } : {}),
-      isRecurring: Array.isArray(task.trigger) && task.trigger.length > 0,
+      isRecurring: isOnDemand || (Array.isArray(task.trigger) && task.trigger.length > 0),
+      ...(isOnDemand ? { isOnDemand: true } : {}),
       ...(parentTaskId ? { parentTaskId } : {}),
       ...(blockedByTaskIds.length > 0 ? { blockedByTaskIds } : {}),
       createdAt: task.createdAt,
@@ -503,6 +593,30 @@ const getSummaryWeekStartMs = (summary: P1ChatConversationSummary): number | nul
   return activityMs > 0 ? startOfWeek(new Date(activityMs)).getTime() : null;
 };
 
+const isOnDemandTaskTemplateSummary = (summary: P1ChatConversationSummary): boolean => {
+  const context = getSummaryContext(summary);
+  const latestKind =
+    typeof context?.recentPreviewLatestKind === 'string'
+      ? context.recentPreviewLatestKind.trim().toLowerCase()
+      : '';
+  return (
+    isOnDemandTaskSummary(summary) &&
+    (latestKind === 'task_definition' || latestKind === 'draft_task')
+  );
+};
+
+const compareTaskListSummaries = (
+  a: P1ChatConversationSummary,
+  b: P1ChatConversationSummary
+): number => {
+  const aIsOnDemandTemplate = isOnDemandTaskTemplateSummary(a);
+  const bIsOnDemandTemplate = isOnDemandTaskTemplateSummary(b);
+  if (aIsOnDemandTemplate !== bIsOnDemandTemplate) {
+    return aIsOnDemandTemplate ? 1 : -1;
+  }
+  return compareSummariesByActivityDesc(a, b);
+};
+
 const formatWeekRange = (weekStartMs: number): string => {
   const start = new Date(weekStartMs);
   const end = addWeeks(start, 1);
@@ -530,7 +644,7 @@ const TASK_STATUS_COLUMN_OPTIONS: Array<{ id: TaskStatusBucket; label: string }>
 ];
 
 const DEFAULT_VISIBLE_TASK_COLUMNS = TASK_STATUS_COLUMN_OPTIONS.map(option => option.id);
-const TASK_SESSION_HISTORY_LIMIT = 500;
+const TASK_SESSION_HISTORY_LIMIT = INITIAL_SESSION_HISTORY_PAGE_SIZE;
 
 type NewTaskDraft = {
   name: string;
@@ -1215,7 +1329,7 @@ export const TasksPage = React.memo(function TasksPage() {
         }
         return getTaskTriggerTags(summary).some(tag => selectedTags.has(tag));
       })
-      .sort(compareSummariesByActivityDesc);
+      .sort(tasksView === 'list' ? compareTaskListSummaries : compareSummariesByActivityDesc);
   }, [
     combinedTaskSummaries,
     filteredTaskSummaries,

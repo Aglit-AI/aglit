@@ -21,6 +21,19 @@ const getTaskDefinitionKind = (summary: P1ChatConversationSummary): string => {
     : '';
 };
 
+const normalizeText = (value: unknown): string =>
+  typeof value === 'string' ? value.trim().toLowerCase() : '';
+
+const hasOnDemandCategory = (value: unknown): boolean => {
+  if (!Array.isArray(value)) {
+    return false;
+  }
+  return value.some(item => {
+    const normalized = normalizeText(item);
+    return normalized === 'on-demand' || normalized === 'on_demand';
+  });
+};
+
 const isTaskDefinitionSummary = (summary: P1ChatConversationSummary): boolean => {
   const latestKind = getTaskDefinitionKind(summary);
   return (
@@ -44,6 +57,30 @@ const getTaskRecordStatus = (summary: P1ChatConversationSummary): string => {
   return status.trim().toLowerCase();
 };
 
+const getSummaryStatus = (summary: P1ChatConversationSummary): string =>
+  typeof summary.status === 'string' ? summary.status.trim().toLowerCase() : '';
+
+const ACTIVE_STATUSES = new Set(['active', 'running', 'in-progress', 'in_progress']);
+const COMPLETED_STATUSES = new Set(['completed', 'complete', 'done', 'finished', 'ended']);
+const BLOCKED_STATUSES = new Set([
+  'blocked',
+  'cancelled',
+  'canceled',
+  'failed',
+  'failure',
+  'error',
+  'not_possible',
+  'not-possible',
+]);
+
+const isActiveTaskSummary = (summary: P1ChatConversationSummary): boolean => {
+  const taskStatus = getTaskRecordStatus(summary);
+  if (taskStatus) {
+    return ACTIVE_STATUSES.has(taskStatus);
+  }
+  return ACTIVE_STATUSES.has(getSummaryStatus(summary));
+};
+
 export const hasReplyToUser = (summary: P1ChatConversationSummary): boolean => {
   return getTaskDefinitionKind(summary) === 'respond_to_user';
 };
@@ -52,6 +89,9 @@ export const isRecurringTaskSummary = (summary: P1ChatConversationSummary): bool
   const context = getSummaryContext(summary);
   if (!context) {
     return false;
+  }
+  if (isOnDemandTaskSummary(summary)) {
+    return true;
   }
   if (context.isRecurring === true || context.recurring === true || context.isScheduled === true) {
     return true;
@@ -78,6 +118,22 @@ export const isRecurringTaskSummary = (summary: P1ChatConversationSummary): bool
   return false;
 };
 
+export const isOnDemandTaskSummary = (summary: P1ChatConversationSummary): boolean => {
+  const context = getSummaryContext(summary);
+  if (!context) {
+    return false;
+  }
+  if (context.isOnDemand === true) {
+    return true;
+  }
+  const taskRecord = getTaskRecord(summary);
+  const runMode = normalizeText(context.runMode ?? taskRecord?.runMode);
+  if (runMode === 'on_demand' || runMode === 'on-demand') {
+    return true;
+  }
+  return hasOnDemandCategory(context.categories) || hasOnDemandCategory(taskRecord?.categories);
+};
+
 export const isNotStartedTaskSummary = (summary: P1ChatConversationSummary): boolean => {
   const context = getSummaryContext(summary);
   const firstMessage =
@@ -88,6 +144,9 @@ export const isNotStartedTaskSummary = (summary: P1ChatConversationSummary): boo
     typeof context?.recentPreviewLatestMessage === 'string'
       ? context.recentPreviewLatestMessage.trim()
       : '';
+  if (isActiveTaskSummary(summary)) {
+    return false;
+  }
   if (isTaskDefinitionSummary(summary)) {
     const status = getTaskRecordStatus(summary);
     return status === 'draft' || status === 'pending' || status === 'not-started';
@@ -97,10 +156,12 @@ export const isNotStartedTaskSummary = (summary: P1ChatConversationSummary): boo
 
 export const isCompletedTaskSummary = (summary: P1ChatConversationSummary): boolean => {
   const context = getSummaryContext(summary);
-  const status = typeof summary.status === 'string' ? summary.status.trim().toLowerCase() : '';
+  const status = getSummaryStatus(summary);
   const contextStatus = getTaskRecordStatus(summary);
-  const completedStatuses = new Set(['completed', 'complete', 'done', 'finished', 'ended']);
-  if (completedStatuses.has(status) || completedStatuses.has(contextStatus)) {
+  if (BLOCKED_STATUSES.has(status) || BLOCKED_STATUSES.has(contextStatus)) {
+    return false;
+  }
+  if (COMPLETED_STATUSES.has(status) || COMPLETED_STATUSES.has(contextStatus)) {
     return true;
   }
   const record = summary as unknown as Record<string, unknown>;
@@ -202,20 +263,36 @@ export const getTaskStatusBucket = (
     issueKeyBySummaryId?: Map<string, string>;
   }
 ): TaskStatusBucket => {
+  const isRecurringTask = isRecurringTaskSummary(summary);
+  const isTaskDefinition = isTaskDefinitionSummary(summary);
   if (isBlockedByIncompleteDependency(summary, options)) {
     return 'blocked';
   }
-  if (summary.hasErrors || summary.hasPendingApproval || summary.status === 'paused') {
+  const status = getSummaryStatus(summary);
+  const contextStatus = getTaskRecordStatus(summary);
+  if (
+    summary.hasErrors ||
+    summary.hasPendingApproval ||
+    summary.status === 'paused' ||
+    BLOCKED_STATUSES.has(status) ||
+    BLOCKED_STATUSES.has(contextStatus)
+  ) {
     return 'blocked';
   }
-  if (isRecurringTaskSummary(summary) && isTaskDefinitionSummary(summary)) {
+  if (isRecurringTask && isTaskDefinition && isOnDemandTaskSummary(summary)) {
     return 'recurring';
   }
   if (hasReplyToUser(summary) || isCompletedTaskSummary(summary)) {
     return 'done';
   }
+  if (isRecurringTask && isTaskDefinition) {
+    return 'recurring';
+  }
   if (isNotStartedTaskSummary(summary)) {
-    return isRecurringTaskSummary(summary) ? 'recurring' : 'not-started';
+    return isRecurringTask ? 'recurring' : 'not-started';
+  }
+  if (isActiveTaskSummary(summary)) {
+    return 'in-progress';
   }
   return 'in-progress';
 };

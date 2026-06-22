@@ -48,6 +48,7 @@ import { filterExecuteToolsChildExecutions } from '../shared/executeToolsModel';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
 import { formatToolReasonText, resolveToolReason } from '../utils/toolReason';
 import { UserInfoForSubstitution, stripAllTTSFormatting } from '../utils/ttsTextUtils';
+import { collectCompletedTodoProofItems } from './completedTodoProofItems';
 import { MessageItem } from './TextMessageItem';
 import { useTextChatTimelineController } from './useTextChatTimelineController';
 
@@ -320,14 +321,43 @@ const defaultFormatTimestamp = (value: Date | string): string => {
   }
 };
 
-const buildTimelineItemKey = (
+export const buildTimelineItemKey = (
   sessionId: string,
   item: TextChatTimelineItem,
   index: number
 ): string => {
   const timestampKey = item.timestamp instanceof Date ? item.timestamp.getTime() : item.timestamp;
   const keyPrefix = item.type === 'message' ? 'message' : 'tool';
-  return `${keyPrefix}-${sessionId}-${index}-${timestampKey}`;
+  const data = item.data && typeof item.data === 'object' ? (item.data as Record<string, unknown>) : {};
+  const metadata =
+    data.metadata && typeof data.metadata === 'object'
+      ? (data.metadata as Record<string, unknown>)
+      : {};
+  const stableIdCandidates = [
+    data.id,
+    data.messageId,
+    data.clientMessageId,
+    metadata.id,
+    metadata.messageId,
+    metadata.clientMessageId,
+  ];
+  const stableId = stableIdCandidates.find(
+    candidate => typeof candidate === 'string' && candidate.trim().length > 0
+  ) as string | undefined;
+  if (stableId) {
+    return `${keyPrefix}-${sessionId}-${stableId.trim()}`;
+  }
+  const role = typeof data.role === 'string' && data.role.trim().length > 0 ? data.role.trim() : 'entry';
+  const messageType =
+    typeof data.messageType === 'string' && data.messageType.trim().length > 0
+      ? data.messageType.trim()
+      : typeof metadata.messageType === 'string' && metadata.messageType.trim().length > 0
+        ? metadata.messageType.trim()
+        : 'message';
+  if (timestampKey) {
+    return `${keyPrefix}-${sessionId}-${role}-${messageType}-${timestampKey}`;
+  }
+  return `${keyPrefix}-${sessionId}-fallback-${index}`;
 };
 
 const resolveToolTimelineTimestamp = (tool: ToolExecutionRecord | undefined): number => {
@@ -563,7 +593,7 @@ export function buildTimelineItems(
       .replace(/\s{2,}/g, ' ')
       .trim();
   };
-  const resolveToolAction = (tool: ToolExecutionRecord): string => {
+const resolveToolAction = (tool: ToolExecutionRecord): string => {
     const argsAction =
       typeof (tool.arguments as Record<string, unknown> | undefined)?.action === 'string'
         ? ((tool.arguments as Record<string, unknown>)?.action as string)
@@ -889,7 +919,17 @@ export function buildTimelineItems(
         metadata: {
           ...(tool.metadata ?? {}),
           ...(speakText ? { fromSpeakTool: true } : {}),
-          ...(respondToUserText ? { fromRespondToUserTool: true } : {}),
+          ...(respondToUserText
+            ? {
+                fromRespondToUserTool: true,
+                completedTodoProofItems: collectCompletedTodoProofItems(
+                  filteredAssistantTextTools,
+                  resolveToolTimestamp,
+                  findMessageWindow(toolTimestamp).startMs,
+                  toolTimestamp
+                ),
+              }
+            : {}),
         },
       };
       seenAssistantContent.push(messageText);
@@ -2322,12 +2362,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     [session.toolExecutions]
   );
   const sessionActivityActive = isChatActiveOverride ?? isSessionActive;
-  // Show the thinking banner when session is active but no messages have arrived yet
-  const showStreamingBanner =
-    (sessionActivityActive || hasLocalPendingRequest || hasInProgressToolExecution) &&
-    !wasSessionManuallyStopped &&
-    !effectiveIsAwaitingUserMessage &&
-    (hasUserMessage || hasLocalPendingRequest || Boolean(effectiveStreamingText.trim().length));
   const isAssistantTurnActive =
     !wasSessionManuallyStopped &&
     (sessionActivityActive ||
@@ -2335,6 +2369,11 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       hasInProgressToolExecution ||
       shouldShowPendingApprovalBanner ||
       Boolean(effectiveStreamingText.trim().length));
+  // Show the thinking banner from the same active-turn state used by assistant cards and stop controls.
+  const showStreamingBanner =
+    isAssistantTurnActive &&
+    !effectiveIsAwaitingUserMessage &&
+    (hasUserMessage || hasLocalPendingRequest || Boolean(effectiveStreamingText.trim().length));
 
   const isCompactExampleCarousel = effectiveExampleCarouselVariant === 'compact';
   const timelineMessagePaddingClass = compactSizing ? 'px-1' : 'px-1 sm:px-3';

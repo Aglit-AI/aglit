@@ -88,11 +88,58 @@ const getTaskPreviewFrameSrc = (summary: P1ChatConversationSummary): string | nu
     summary.sessionContext && typeof summary.sessionContext === 'object'
       ? (summary.sessionContext as Record<string, unknown>)
       : null;
-  const latestKind = pickString(context?.recentPreviewLatestKind)?.toLowerCase() ?? '';
-  if (latestKind === 'task_definition' || latestKind === 'draft_task') {
-    return null;
-  }
-  const framePath = pickString(context?.recentPreviewFramePath);
+  const task =
+    context?.task && typeof context.task === 'object'
+      ? (context.task as Record<string, unknown>)
+      : null;
+  const runCandidates = [
+    context?.run,
+    context?.currentRun,
+    context?.latestRun,
+    context?.lastRun,
+    context?.taskRun,
+    task?.run,
+    task?.currentRun,
+    task?.latestRun,
+    task?.lastRun,
+    task?.taskRun,
+  ].filter(
+    (value): value is Record<string, unknown> =>
+      Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+  );
+  const runFramePath = runCandidates
+    .map(run =>
+      pickString(
+        run.recentPreviewFramePath,
+        run.previewFramePath,
+        run.latestPreviewFramePath,
+        run.latestFramePath,
+        run.thumbnailPath,
+        run.proofThumbnailPath,
+        run.proofFramePath,
+        run.screenshotPath
+      )
+    )
+    .find(Boolean);
+  const framePath =
+    pickString(
+      context?.recentPreviewFramePath,
+      context?.previewFramePath,
+      context?.latestPreviewFramePath,
+      context?.latestFramePath,
+      context?.thumbnailPath,
+      context?.proofThumbnailPath,
+      context?.proofFramePath,
+      context?.screenshotPath,
+      task?.recentPreviewFramePath,
+      task?.previewFramePath,
+      task?.latestPreviewFramePath,
+      task?.latestFramePath,
+      task?.thumbnailPath,
+      task?.proofThumbnailPath,
+      task?.proofFramePath,
+      task?.screenshotPath
+    ) ?? runFramePath;
   if (!framePath) {
     return null;
   }

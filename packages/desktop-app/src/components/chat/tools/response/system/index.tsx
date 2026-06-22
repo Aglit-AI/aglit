@@ -5,6 +5,7 @@ import { useTypedTranslation } from '@/i18n';
 import { memo } from 'react';
 
 import {
+  Anchor,
   Bot,
   CheckCircle2,
   ClipboardCheck,
@@ -215,6 +216,55 @@ const readStringField = (
 ): string | undefined =>
   record && typeof record[key] === 'string' ? (record[key] as string) : undefined;
 
+const readNumberField = (
+  record: Record<string, unknown> | null,
+  key: string
+): number | undefined =>
+  record && typeof record[key] === 'number' && Number.isFinite(record[key])
+    ? (record[key] as number)
+    : undefined;
+
+const resolveTaskDisplayId = (
+  task: Record<string, unknown> | null,
+  taskId?: string
+): string | undefined => {
+  const directTicketId =
+    readStringField(task, 'ticketId') ||
+    readStringField(task, 'issueKey') ||
+    readStringField(task, 'displayId');
+  if (directTicketId) {
+    return directTicketId;
+  }
+  const ticketNumber = readNumberField(task, 'ticketNumber');
+  if (ticketNumber !== undefined && ticketNumber > 0) {
+    const prefix = readStringField(task, 'taskIdPrefix') || 'AGLE';
+    return `${prefix}-${Math.trunc(ticketNumber)}`;
+  }
+  return taskId;
+};
+
+const TaskIdAnchorLink = ({
+  taskId,
+  displayId,
+}: {
+  taskId?: string;
+  displayId?: string;
+}) => {
+  if (!taskId || !displayId) {
+    return null;
+  }
+  return (
+    <a
+      href={`/tasks/${encodeURIComponent(taskId)}`}
+      className="inline-flex items-center gap-1 rounded-full border border-slate-600/40 bg-white/70 px-2 py-0.5 text-[11px] font-medium text-slate-800 transition-colors hover:border-slate-500 hover:bg-white"
+      title={`Open task ${displayId}`}
+    >
+      <Anchor size={10} />
+      <span className="font-mono">{displayId}</span>
+    </a>
+  );
+};
+
 const extractTaskPreview = (task: Record<string, unknown>) => {
   const sequence =
     task.sequence && typeof task.sequence === 'object'
@@ -279,6 +329,7 @@ const TaskCard = ({
   const status = typeof task.status === 'string' ? task.status : undefined;
   const categories = Array.isArray(task.categories) ? task.categories : [];
   const taskId = typeof task.id === 'string' ? task.id : undefined;
+  const taskDisplayId = resolveTaskDisplayId(task, taskId);
   const nextRunAt = typeof task.nextRunAt === 'string' ? task.nextRunAt : undefined;
   const triggerJson = formatJsonBlock(task.trigger, 900);
   const sequenceJson = formatJsonBlock(task.sequence, 900);
@@ -295,7 +346,7 @@ const TaskCard = ({
     <div className={`space-y-3 rounded border p-3 ${accentClasses}`}>
       <div className="flex flex-wrap items-center gap-1.5 text-slate-200">
         <span className="text-xs font-medium">{name || 'Task'}</span>
-        {taskId && <span className="text-[11px] font-mono text-slate-400">{taskId}</span>}
+        <TaskIdAnchorLink taskId={taskId} displayId={taskDisplayId} />
         {status && (
           <span className="rounded-full border border-slate-600/40 bg-slate-800/40 px-2 py-0.5 text-[11px] text-slate-300">
             {status}
@@ -345,7 +396,7 @@ const TaskCard = ({
       <KeyValueGrid
         rows={[
           { label: t('toolResponse.labels.nextRun'), value: nextRunAt, mono: true },
-          { label: t('toolResponse.labels.taskId'), value: taskId, mono: true },
+          { label: t('toolResponse.labels.taskId'), value: taskDisplayId, mono: true },
         ]}
       />
       {triggerJson && (
@@ -993,6 +1044,35 @@ export const ExecuteToolsResponse = memo(({ args, isError, result, _meta }: Tool
   );
   const groupedToolIconItems = buildExecuteToolsBatchIconItems(groupedToolChildren);
   const count = groupedToolChildren.length || tools.length || results.length;
+  const childPreviewItems = groupedToolChildren.map((child, index) => {
+    const childRecord = child as Record<string, unknown>;
+    const childArguments = toRecord(childRecord.arguments);
+    const childResult = toRecord(childRecord.result);
+    const childResultText =
+      extractContentText(childResult?.content) ??
+      formatInlineValue(childResult, 220) ??
+      formatInlineValue(childRecord.result, 220);
+    const childAction = readStringField(childArguments, 'action');
+    const childToolName =
+      readStringField(childRecord, 'displayName') ||
+      readStringField(childRecord, 'toolName') ||
+      readStringField(childRecord, 'toolId') ||
+      t('toolResponse.tool');
+    const childErrored =
+      childRecord.isError === true ||
+      childRecord.status === 'failed' ||
+      childResult?.isError === true;
+    return {
+      key:
+        readStringField(childRecord, 'id') ||
+        readStringField(childRecord, 'toolUseId') ||
+        `${childToolName}-${index}`,
+      action: childAction,
+      errored: childErrored,
+      resultText: childResultText,
+      toolName: childToolName,
+    };
+  });
   return (
     <div className="space-y-1.5 rounded border border-blue-900/40 bg-blue-950/20 p-3">
       <div
@@ -1028,12 +1108,44 @@ export const ExecuteToolsResponse = memo(({ args, isError, result, _meta }: Tool
           { label: t('toolResponse.labels.window'), value: metaWindowId, mono: true },
         ]}
       />
-      {displayResults && (
+      {childPreviewItems.length > 0 ? (
+        <div className="overflow-x-auto pb-1">
+          <div className="flex w-max max-w-none gap-2">
+            {childPreviewItems.map(child => (
+              <div
+                key={child.key}
+                className="min-w-56 max-w-72 flex-[0_0_14rem] rounded border border-slate-800/70 bg-white/80 p-2 text-black shadow-sm"
+              >
+                <div className="flex items-center gap-1.5">
+                  {child.errored ? (
+                    <XCircle size={12} className="shrink-0 text-rose-600" />
+                  ) : (
+                    <CheckCircle2 size={12} className="shrink-0 text-emerald-700" />
+                  )}
+                  <span className="min-w-0 truncate text-xs font-semibold text-black">
+                    {child.toolName}
+                  </span>
+                </div>
+                {child.action ? (
+                  <div className="mt-1 text-[10px] font-medium uppercase tracking-wide text-black/55">
+                    {child.action}
+                  </div>
+                ) : null}
+                {child.resultText ? (
+                  <div className="mt-1 line-clamp-4 whitespace-pre-wrap break-words text-[11px] leading-snug text-black/75">
+                    {child.resultText}
+                  </div>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : displayResults ? (
         <div className="space-y-1">
           <div className="text-xs text-slate-500">{t('toolResponse.labels.results')}</div>
           <CodeBlock code={displayResults} />
         </div>
-      )}
+      ) : null}
     </div>
   );
 });

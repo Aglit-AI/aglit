@@ -1,34 +1,15 @@
 import type { ReactElement } from 'react';
-import { createRoot } from 'react-dom/client';
-import { act } from 'react-dom/test-utils';
+import { renderToStaticMarkup } from 'react-dom/server.node';
 
 import { describe, expect, it } from '@jest/globals';
 
 import { WaitResponse } from './WaitResponse';
 
-const renderResponse = async (element: ReactElement) => {
-  const host = document.createElement('div');
-  document.body.appendChild(host);
-  const root = createRoot(host);
-
-  await act(async () => {
-    root.render(element);
-  });
-
-  return {
-    host,
-    cleanup: async () => {
-      await act(async () => {
-        root.unmount();
-      });
-      host.remove();
-    },
-  };
-};
+const renderResponse = (element: ReactElement) => renderToStaticMarkup(element);
 
 describe('WaitResponse', () => {
   it('uses typed metadata when available', async () => {
-    const { host, cleanup } = await renderResponse(
+    const markup = renderResponse(
       <WaitResponse
         args={{ seconds: 3, reason: 'Original' }}
         _meta={{
@@ -42,19 +23,15 @@ describe('WaitResponse', () => {
       />
     );
 
-    expect(host.textContent).toContain('Waited 2.5s');
-
-    await cleanup();
+    expect(markup).toContain('Waited 2.5s');
   });
 
   it('shows error state when the response failed', async () => {
-    const { host, cleanup } = await renderResponse(
+    const markup = renderResponse(
       <WaitResponse args={{ seconds: 4 }} isError={true} />
     );
 
-    expect(host.textContent).toContain('Wait failed');
-    expect(host.textContent).not.toContain('Waited');
-
-    await cleanup();
+    expect(markup).toContain('Wait still pending or unavailable');
+    expect(markup).not.toContain('Waited');
   });
 });

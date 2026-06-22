@@ -1,0 +1,86 @@
+import { describe, expect, it } from '@jest/globals';
+
+import {
+  collectCompletedTodoProofItems,
+  resolveCompletedTodoProofItemsFromMetadata,
+} from './completedTodoProofItems';
+
+describe('completedTodoProofItems', () => {
+  it('collects completed todo proof items in the final-response window', () => {
+    const tools = [
+      {
+        id: 'todo-0',
+        toolName: 'p1_todo',
+        toolId: 'p1_todo',
+        arguments: { action: 'mark_done', todoId: 'before-window' },
+        result: {
+          todoId: 'before-window',
+          content: 'Before window',
+          status: 'completed',
+        },
+        timestamp: new Date('2026-02-25T16:52:14.000Z'),
+      },
+      {
+        id: 'todo-1',
+        toolName: 'p1_todo',
+        toolId: 'p1_todo',
+        arguments: { action: 'mark_done', todoId: 'todo-1' },
+        result: {
+          todoId: 'todo-1',
+          content: 'Capture final layout proof',
+          status: 'completed',
+          proof: {
+            id: 'proof-1',
+            toolName: 'browser',
+            displayName: 'Workspace screenshot',
+          },
+        },
+        timestamp: new Date('2026-02-25T16:52:25.000Z'),
+      },
+      {
+        id: 'todo-2',
+        toolName: 'p1_todo',
+        toolId: 'p1_todo',
+        arguments: {
+          action: 'mark_done',
+          todoId: 'todo-2',
+          cancelledType: 'not_possible',
+        },
+        result: {
+          todoId: 'todo-2',
+          content: 'Cancelled item',
+          status: 'cancelled',
+          cancelledType: 'not_possible',
+        },
+        timestamp: new Date('2026-02-25T16:52:26.000Z'),
+      },
+    ];
+
+    const items = collectCompletedTodoProofItems(
+      tools as any,
+      tool => new Date(tool.timestamp as Date).getTime(),
+      new Date('2026-02-25T16:52:15.000Z').getTime(),
+      new Date('2026-02-25T16:52:29.000Z').getTime()
+    );
+
+    expect(items).toEqual([
+      {
+        id: 'todo-1',
+        content: 'Capture final layout proof',
+        proofLabel: 'Workspace screenshot',
+      },
+    ]);
+  });
+
+  it('normalizes completed todo proof items from message metadata', () => {
+    expect(
+      resolveCompletedTodoProofItemsFromMetadata({
+        completedTodoProofItems: [
+          { id: 'todo-1', content: 'Validate rendering', proofLabel: 'Screenshot' },
+          { id: ' ', content: 'missing id' },
+          { id: 'todo-2', content: ' ' },
+        ],
+      })
+    ).toEqual([{ id: 'todo-1', content: 'Validate rendering', proofLabel: 'Screenshot' }]);
+  });
+});

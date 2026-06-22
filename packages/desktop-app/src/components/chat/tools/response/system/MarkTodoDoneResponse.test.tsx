@@ -1,0 +1,53 @@
+import { describe, expect, it, jest } from '@jest/globals';
+import { renderToStaticMarkup } from 'react-dom/server.node';
+
+import { MarkTodoDoneResponse } from './MarkTodoDoneResponse';
+import type { ReactElement } from 'react';
+
+jest.mock('@/components/shared/SecureMedia', () => ({
+  resolveSessionAssetSrc: (paths: Array<string | null | undefined>) => paths.find(Boolean) ?? null,
+  SecureImage: ({ alt, className, loading, src }: Record<string, string>) => (
+    <img alt={alt} className={className} loading={loading as 'lazy'} src={src} />
+  ),
+}));
+
+jest.mock('@/i18n', () => ({
+  useTypedTranslation: () => ({
+    t: (key: string) => {
+      if (key === 'toolResponse.todoCompleted') return 'Todo completed';
+      if (key === 'toolResponse.todoCancelled') return 'Todo cancelled';
+      if (key === 'toolResponse.failedToUpdateTodo') return 'Failed to update todo';
+      if (key === 'toolResponse.id') return 'ID';
+      return key;
+    },
+  }),
+}));
+
+const renderResponse = (element: ReactElement) => renderToStaticMarkup(element);
+
+describe('MarkTodoDoneResponse', () => {
+  it('shows todo content and proof screenshot when provided', async () => {
+    const markup = renderResponse(
+      <MarkTodoDoneResponse
+        args={{ todoId: 'todo-1' }}
+        result={{
+          todoId: 'todo-1',
+          content: 'Capture final layout proof',
+          status: 'completed',
+          proof: {
+            id: 'proof-1',
+            toolName: 'browser',
+            displayName: 'Workspace screenshot',
+            framePath: '/session-assets/sessions/test/frame.png',
+          },
+        }}
+      />
+    );
+
+    expect(markup).toContain('Todo completed');
+    expect(markup).toContain('Capture final layout proof');
+    expect(markup).toContain('Workspace screenshot');
+    expect(markup).toContain('alt="Todo completion proof"');
+    expect(markup).toContain('src="/session-assets/sessions/test/frame.png"');
+  });
+});
