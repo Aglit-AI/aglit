@@ -78,6 +78,25 @@ describe('agent system prompt tool approval guidance', () => {
     expect(prompt).toContain('execute_tools waits for child completion by default');
   });
 
+  it('includes runtime hint guidance to validate visible fixes and attach proof', () => {
+    const prompt = buildSystemPromptWithAssets({
+      id: 'runtime-repair-agent',
+      name: 'Runtime Repair Agent',
+      systemPrompt: '',
+      toolIds: [],
+    } as any);
+
+    expect(prompt).toContain('Runtime hints and warnings');
+    expect(prompt).toContain('do not finalize from code changes alone');
+    expect(prompt).toContain('perform one real end-to-end or browser/desktop/mobile validation');
+    expect(prompt).toContain(
+      'capture or read proof such as a screenshot/live frame/video/artifact'
+    );
+    expect(prompt).toContain(
+      'include the proof-producing toolExecutionId or artifact path in respond_to_user'
+    );
+  });
+
   it('includes p1_file guidance only when the agent has p1_file access', () => {
     const prompt = buildSystemPromptWithAssets({
       id: 'file-agent',

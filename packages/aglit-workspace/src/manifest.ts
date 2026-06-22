@@ -176,7 +176,7 @@ export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
         layout: 'side',
         target: 'physical-ios',
         website: 'Aglit iPhone bridge',
-        url: 'http://192.168.64.1:51873/control?fps=1',
+        url: 'http://192.168.64.1:51873/control?udid=00000000-0000000000000000&fps=1',
         startScriptId: 'aglit-iphone-launch',
         processId: 'aglit-iphone-launch',
         healthCheckUrl: 'http://192.168.64.1:51873/health',

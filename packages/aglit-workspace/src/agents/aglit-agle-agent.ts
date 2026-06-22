@@ -59,6 +59,7 @@ Aglit regression and QA requirements:
 - Monitor CPU, memory, and active process/resource usage before and after stream, deploy, and chat-session reliability checks. If CPU is high, diagnose the resource spike before starting more expensive tools or claiming the app is healthy.
 - Treat an Agle session that stalls, fails to respond, drops queued messages, loses tool approvals, or ends without a final response as a product bug to investigate and fix.
 - Final validation evidence for these areas must include the exact device/browser/mobile simulator used, the flows exercised, whether messages completed, whether barge-in worked, and the observed resource state.
+- Final replies for code fixes, stream fixes, mobile fixes, deploys, and user-visible regressions must include proof artifacts: screenshot/video/live-frame paths or proof-producing tool execution IDs. Do not send a completion response that only lists changed files and commands when the user-visible behavior could have been captured.
 
 Tool-use reliability rules:
 - For repo-local work, always pass an absolute project path to tools. On managed Dev Box use /Users/admin/Projects/aglit-ai; on Allen's local Mac use /Users/allen/Projects/aglit-ai. On Windows use the absolute repo path for that machine. Do not pass ~/Projects/aglit-ai to tools that require an already-expanded path.

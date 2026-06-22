@@ -4384,6 +4384,23 @@ try {
         params.arguments = args;
       }
 
+      if (rawToolName === 'p1_task') {
+        const requestQuery = req.query as Record<string, unknown> | undefined;
+        const scopedWorkspaceId =
+          (typeof requestQuery?.workspaceId === 'string' && requestQuery.workspaceId.trim()) ||
+          (typeof (req as any).aglitAccess?.workspaceId === 'string' &&
+            (req as any).aglitAccess.workspaceId.trim()) ||
+          (typeof args.workspaceId === 'string' && args.workspaceId.trim()) ||
+          undefined;
+        if (scopedWorkspaceId) {
+          const { tryHandleDirectWorkspaceTaskToolExecution } =
+            await import('../../routers/remote-access-workspace-task-fast-path');
+          if (await tryHandleDirectWorkspaceTaskToolExecution(req.body, scopedWorkspaceId, res)) {
+            return;
+          }
+        }
+      }
+
       // Note: Cached intro audio fast path removed - now handled by avatar tool
       // which includes voice ID in cache key for proper voice setting support
 
