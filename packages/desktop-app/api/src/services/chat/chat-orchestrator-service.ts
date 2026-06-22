@@ -434,6 +434,10 @@ const INACTIVE_CODEX_RECOVERY_SWEEP_INTERVAL_MS = parsePositiveIntOrFallback(
   process.env.AGLIT_INACTIVE_CODEX_RECOVERY_SWEEP_INTERVAL_MS,
   60 * 1000
 ); // default 1 minute
+const ACTIVE_INVOCATION_ACTIVITY_PERSIST_INTERVAL_MS = parsePositiveIntOrFallback(
+  process.env.AGLIT_ACTIVE_INVOCATION_ACTIVITY_PERSIST_INTERVAL_MS,
+  5 * 1000
+); // default 5 seconds
 const PREWARM_READY_TIMEOUT_MS = Math.max(
   5_000,
   Number.parseInt(process.env.AGLIT_PREWARM_READY_TIMEOUT_MS ?? '30000', 10) || 30_000
@@ -444,13 +448,21 @@ const FINALIZATION_GUARD_TIMER_KEY = '__aglit_finalization_guard_timer__';
 const sweepGlobal = globalThis as unknown as { [SWEEP_TIMER_KEY]?: NodeJS.Timeout };
 const guardGlobal = globalThis as unknown as { [FINALIZATION_GUARD_TIMER_KEY]?: NodeJS.Timeout };
 
+const lastPersistedActivityByStreamId = new Map<string, number>();
+
 const bumpSessionActivity = (sessionId: string, timestamp = Date.now()): void => {
   if (!sessionId) {
     return;
   }
-  for (const entry of activeProviderInvocations.values()) {
-    if (entry.sessionId === sessionId) {
-      entry.lastActivity = timestamp;
+  for (const [streamId, entry] of activeProviderInvocations.entries()) {
+    if (entry.sessionId !== sessionId) {
+      continue;
+    }
+    entry.lastActivity = timestamp;
+    const lastPersisted = lastPersistedActivityByStreamId.get(streamId) ?? 0;
+    if (timestamp - lastPersisted >= ACTIVE_INVOCATION_ACTIVITY_PERSIST_INTERVAL_MS) {
+      lastPersistedActivityByStreamId.set(streamId, timestamp);
+      persistActiveInvocationRecord(streamId, entry);
     }
   }
 };
@@ -1778,6 +1790,7 @@ export function unregisterProviderInvocation(
 
   activeProviderInvocations.delete(streamId);
   lastToolEventSignature.delete(streamId);
+  lastPersistedActivityByStreamId.delete(streamId);
   if (options.persist !== false) {
     removePersistedInvocationRecord(streamId);
   }
