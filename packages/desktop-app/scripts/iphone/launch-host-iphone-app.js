@@ -7,14 +7,50 @@
  * bridge and never starts Metro, Simulator, or xcodebuild inside the VM.
  */
 
-const { spawnSync } = require('node:child_process');
-const path = require('node:path');
+const { spawnSync } = require("node:child_process");
+const fs = require("node:fs");
+const path = require("node:path");
 
-const clientPath = path.join(__dirname, 'host-ios-device-client.js');
+const clientPath = path.join(__dirname, "host-ios-device-client.js");
 const nodeBin = process.execPath;
-const requestedUdid = (process.env.AGLIT_IOS_DEVICE_UDID || process.env.EXPO_IOS_DEVICE || '').trim();
-const bundleId = (process.env.AGLIT_IOS_BUNDLE_ID || 'ai.aglit.mobile').trim();
-const passcode = (process.env.AGLIT_IOS_DEVICE_PASSCODE || '').trim();
+const requestedUdid = (process.env.AGLIT_IOS_DEVICE_UDID || process.env.EXPO_IOS_DEVICE || "").trim();
+const managedIosDevice = resolveManagedIosDeviceConfig(requestedUdid);
+const bundleId = (process.env.AGLIT_IOS_BUNDLE_ID || managedIosDevice?.bundleId || "ai.aglit.mobile").trim();
+const passcode = (process.env.AGLIT_IOS_DEVICE_PASSCODE || managedIosDevice?.passcode || "").trim();
+
+function readManagedDeviceRegistry() {
+  const candidates = [
+    path.resolve(__dirname, "..", "..", "..", "..", "packages", "public-api", "src", "worker", "managed-device-registry.json"),
+    path.resolve(process.cwd(), "packages", "public-api", "src", "worker", "managed-device-registry.json"),
+  ];
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate)) {
+        const parsed = JSON.parse(fs.readFileSync(candidate, "utf8"));
+        return Array.isArray(parsed) ? parsed : [];
+      }
+    } catch {
+      // Ignore malformed optional registry and fall back to env/defaults.
+    }
+  }
+  return [];
+}
+
+function resolveManagedIosDeviceConfig(requestedDevice) {
+  const managedDeviceId = (process.env.AGLIT_MANAGED_DEVICE_ID || "6274c588cc041450").trim();
+  const registry = readManagedDeviceRegistry();
+  const managedDevice =
+    registry.find(entry => entry?.deviceId === managedDeviceId) ||
+    registry.find(entry => entry?.deviceName === "Agle") ||
+    null;
+  const iosDevices = Array.isArray(managedDevice?.iosDevices) ? managedDevice.iosDevices : [];
+  const requested = String(requestedDevice || "").trim();
+  return (
+    (requested
+      ? iosDevices.find(device => device?.udid === requested || device?.name === requested)
+      : iosDevices[0]) || null
+  );
+}
 
 function runClient(args, options = {}) {
   const result = spawnSync(nodeBin, [clientPath, ...args], {
@@ -54,8 +90,12 @@ function main() {
   const { status, device } = resolveDevice();
   const udid = device.udid;
 
-  if (passcode && String(device.passwordProtected).toLowerCase() === 'true') {
-    runClient(['mobile-action', udid, 'unlock', passcode], { stdio: 'inherit' });
+  if (String(device.passwordProtected).toLowerCase() === 'true') {
+    try {
+      runClient(passcode ? ['mobile-action', udid, 'unlock', passcode] : ['mobile-action', udid, 'unlock']);
+    } catch (error) {
+      console.warn(`[host-iphone-launch] Unlock failed; continuing to launch app: ${error.message}`);
+    }
   } else {
     try {
       runClient(['mobile-action', udid, 'wake']);

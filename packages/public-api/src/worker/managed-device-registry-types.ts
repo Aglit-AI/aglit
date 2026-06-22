@@ -36,6 +36,14 @@ export type ManagedRegistryEmailTaskTriggers = {
   enabled?: boolean;
 };
 
+export type ManagedRegistryIosDevice = {
+  name?: string;
+  udid: string;
+  bridgeUrl?: string;
+  bundleId?: string;
+  passcode?: string;
+};
+
 export type ManagedRegistryDeviceSpecs = {
   modelName?: string;
   model?: string;
@@ -73,6 +81,7 @@ export type ManagedDeviceRegistryEntry = {
   remoteAccess?: ManagedRegistryRemoteAccess;
   rolloutEnabled?: boolean;
   emailTaskTriggers?: ManagedRegistryEmailTaskTriggers;
+  iosDevices?: ManagedRegistryIosDevice[];
   vmName?: string;
   remoteAccessAllowedEmailPatterns?: string[];
   workspaces?: ManagedRegistryWorkspace[];

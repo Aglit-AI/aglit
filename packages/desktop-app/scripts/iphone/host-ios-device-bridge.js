@@ -489,12 +489,20 @@ async function unlockWithPasscode(udid, passcode) {
   steps.push({ name: 'wake', result: await wakeDevice(udid) });
   await sleep(500);
 
-  // CoreDevice button presses can wake the screen, but CoreDevice HID key
-  // delivery is not reliable enough to verify passcode entry. Once XCTest
-  // automation is authorized, drive the entire lock-screen sequence through
-  // WDA so unlock is one backend with clear success/failure semantics.
+  steps.push({ name: "reveal-passcode-hid-home", result: await pressHidButtonBestEffort(udid, "home") });
+  await sleep(500);
+
+  // WDA cannot be authorized while the device is already locked. Try the
+  // CoreDevice HID keyboard path first, then leave WDA as a fallback for
+  // already-authorized sessions where the lock screen is reachable through XCTest.
   steps.push({
-    name: 'unlock-passcode-wda',
+    name: "unlock-passcode-hid",
+    result: await enterPasscodeWithHidKeyboard(udid, passcode),
+  });
+  await sleep(900);
+
+  steps.push({
+    name: "unlock-passcode-wda",
     result: await unlockPasscodeWithWdaCli(udid, passcode),
   });
   await sleep(1500);
@@ -539,7 +547,7 @@ async function unlockWithPasscode(udid, passcode) {
         : [],
     passcodeLength: passcode.length,
     note:
-      'Passcode unlock sequence sent through WebDriverAgent. Launch an app to verify foreground availability if needed.',
+      'Passcode unlock sequence sent through CoreDevice HID with WDA fallback. Launch an app to verify foreground availability if needed.',
   };
 }
 
