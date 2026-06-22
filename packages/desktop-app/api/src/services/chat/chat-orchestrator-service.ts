@@ -261,6 +261,47 @@ const shouldPreserveProviderInvocationsOnAppRestart = (): boolean => {
   );
 };
 
+const getCurrentManagedGenerationAppPaths = (): Set<string> => {
+  const currentDir = path.join(path.sep, 'Applications', '.aglit-deploys', 'current');
+  const paths = new Set<string>();
+  try {
+    for (const entry of fs.readdirSync(currentDir)) {
+      if (!entry.endsWith('.app-path')) {
+        continue;
+      }
+      const appPath = fs.readFileSync(path.join(currentDir, entry), 'utf8').trim();
+      if (appPath) {
+        paths.add(path.resolve(appPath));
+      }
+    }
+  } catch {
+    // Non-managed/local installs do not have a current generation marker.
+  }
+  return paths;
+};
+
+const getCurrentProcessAppPath = (): string | null => {
+  const managedAppPath = process.env.AGLIT_MANAGED_APP_PATH?.trim();
+  if (managedAppPath) {
+    return path.resolve(managedAppPath);
+  }
+  const marker = path.sep + 'Contents' + path.sep + 'MacOS' + path.sep;
+  const markerIndex = process.execPath.indexOf(marker);
+  if (markerIndex < 0) {
+    return null;
+  }
+  return path.resolve(process.execPath.slice(0, markerIndex));
+};
+
+const isCurrentManagedGenerationProcess = (): boolean => {
+  const currentAppPaths = getCurrentManagedGenerationAppPaths();
+  if (currentAppPaths.size === 0) {
+    return true;
+  }
+  const currentProcessAppPath = getCurrentProcessAppPath();
+  return Boolean(currentProcessAppPath && currentAppPaths.has(currentProcessAppPath));
+};
+
 const isPreservedProviderInvocation = (
   entry: ProviderInvocationRegistryEntry | undefined
 ): boolean => {
@@ -1530,6 +1571,10 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
   fallbackStarted: number;
   failed: number;
 }> {
+  if (!isCurrentManagedGenerationProcess()) {
+    return { attempted: 0, nativeStarted: 0, fallbackStarted: 0, failed: 0 };
+  }
+
   const records = readPersistedInvocationRecords();
   console.log(`[ProviderInvocationRegistry] Codex recovery scan started records=${records.length}`);
   let attempted = 0;
