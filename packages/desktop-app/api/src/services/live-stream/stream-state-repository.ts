@@ -120,6 +120,11 @@ export class StreamStateRepository {
     if ((streamType !== 'desktop' && streamType !== 'app') || entry?.status !== 'running') {
       return entry;
     }
+
+    if (this.hasSessionScopedVisualFrames(entry)) {
+      return entry;
+    }
+
     const updatedAt =
       typeof entry.updatedAt === 'number' && Number.isFinite(entry.updatedAt)
         ? entry.updatedAt
@@ -135,6 +140,122 @@ export class StreamStateRepository {
       status: 'ended',
       updatedAt: this.processStartedAt,
       timestamp: Math.max(updatedAt, this.processStartedAt),
+    };
+  }
+
+  private isVisualStreamType(streamType: LiveStreamType | null | undefined): boolean {
+    return streamType === 'browser' || streamType === 'desktop' || streamType === 'app';
+  }
+
+  private resolveSessionScopedFrameSessionId(
+    entry: Record<string, any>,
+    fallbackSessionId?: string | null
+  ): string | null {
+    if (typeof fallbackSessionId === 'string' && fallbackSessionId.trim().length > 0) {
+      return fallbackSessionId.trim();
+    }
+    if (typeof entry?.sessionId === 'string' && entry.sessionId.trim().length > 0) {
+      return entry.sessionId.trim();
+    }
+    return null;
+  }
+
+  private isSessionScopedFramePath(value: string, sessionId: string): boolean {
+    const normalized = value.split('\\').join('/');
+    const encodedSessionId = encodeURIComponent(sessionId);
+    return (
+      normalized.includes('/sessions/' + sessionId + '/') ||
+      normalized.includes('/sessions/' + encodedSessionId + '/')
+    );
+  }
+
+  private hasSessionScopedVisualFrames(
+    entry: Record<string, any>,
+    fallbackSessionId?: string | null
+  ): boolean {
+    const sessionId = this.resolveSessionScopedFrameSessionId(entry, fallbackSessionId);
+    if (!sessionId || !Array.isArray(entry?.frames)) {
+      return false;
+    }
+    return entry.frames.some((frame: any) => {
+      if (!frame || typeof frame !== 'object' || frame.type !== 'visual') {
+        return false;
+      }
+      const framePath = typeof frame.path === 'string' ? frame.path : '';
+      return framePath.length > 0 && this.isSessionScopedFramePath(framePath, sessionId);
+    });
+  }
+
+  private normalizeSessionScopedFramePath(value: string, sessionId: string): string {
+    if (
+      !value ||
+      value.startsWith(APP_SCHEME + '://session/') ||
+      value.startsWith('/session-assets/')
+    ) {
+      return value;
+    }
+
+    const normalized = value.split('\\').join('/');
+    const marker = '/sessions/' + sessionId + '/';
+    const markerIndex = normalized.indexOf(marker);
+    if (markerIndex < 0) {
+      return value;
+    }
+
+    const relativePath = normalized
+      .slice(markerIndex + 1)
+      .split('/')
+      .map(segment => encodeURIComponent(segment))
+      .join('/');
+    return APP_SCHEME + '://session/' + relativePath;
+  }
+
+  private normalizeSessionScopedVisualFramePaths<T extends Record<string, any>>(
+    entry: T,
+    fallbackSessionId?: string | null
+  ): T {
+    const sessionId = this.resolveSessionScopedFrameSessionId(entry, fallbackSessionId);
+    if (!sessionId || !Array.isArray(entry?.frames)) {
+      return entry;
+    }
+
+    let changed = false;
+    const frames = entry.frames.map((frame: any) => {
+      if (!frame || typeof frame !== 'object' || frame.type !== 'visual') {
+        return frame;
+      }
+      const framePath = typeof frame.path === 'string' ? frame.path : '';
+      if (!framePath || !this.isSessionScopedFramePath(framePath, sessionId)) {
+        return frame;
+      }
+      const normalizedPath = this.normalizeSessionScopedFramePath(framePath, sessionId);
+      if (normalizedPath === framePath) {
+        return frame;
+      }
+      changed = true;
+      return {
+        ...frame,
+        path: normalizedPath,
+      };
+    });
+
+    return changed ? ({ ...entry, frames } as T) : entry;
+  }
+
+  private recoverRestartedScopedVisualStream(
+    entry: Record<string, any>,
+    streamType: LiveStreamType | null | undefined,
+    fallbackSessionId?: string | null
+  ): Record<string, any> {
+    if (!this.isVisualStreamType(streamType) || entry?.status !== 'ended') {
+      return entry;
+    }
+    if (!this.hasSessionScopedVisualFrames(entry, fallbackSessionId)) {
+      return entry;
+    }
+    return {
+      ...entry,
+      status: 'running',
     };
   }
 
@@ -331,16 +452,24 @@ export class StreamStateRepository {
       // For visual streams with few/no frames, try to recover frame files from disk.
       // This helps when state.json only captured the latest frame but full history exists on disk.
       // Visual streams are desktop or any app (including browsers with bundle IDs like com.google.Chrome)
-      const isVisual = streamType === 'browser' || streamType === 'desktop' || streamType === 'app';
+      const isVisual = this.isVisualStreamType(streamType);
       if (isVisual) {
         const shouldHydrateFromDisk = !hasFrames || existingFrames.length <= 1;
         if (shouldHydrateFromDisk) {
           const diskFrames = this.collectVisualFramesFromDisk(agent, session, streamId, streamType);
           if (diskFrames.length > existingFrames.length) {
-            augmentedState[streamId] = {
-              ...entry,
-              frames: diskFrames,
-            };
+            const hydratedEntry = this.normalizeSessionScopedVisualFramePaths(
+              {
+                ...entry,
+                frames: diskFrames,
+              },
+              session
+            );
+            augmentedState[streamId] = this.recoverRestartedScopedVisualStream(
+              hydratedEntry,
+              streamType,
+              session
+            );
             continue;
           }
         }
@@ -348,18 +477,37 @@ export class StreamStateRepository {
         if (!hasFrames) {
           const lastFramePath = this.findLastFramePath(agent, session, streamId, streamType);
           if (lastFramePath) {
-            augmentedState[streamId] = {
-              ...entry,
-              frames: [
-                { type: 'visual', path: lastFramePath, timestamp: entry.updatedAt || Date.now() },
-              ],
-            };
+            const hydratedEntry = this.normalizeSessionScopedVisualFramePaths(
+              {
+                ...entry,
+                frames: [
+                  {
+                    type: 'visual',
+                    path: lastFramePath,
+                    timestamp: entry.updatedAt || Date.now(),
+                  },
+                ],
+              },
+              session
+            );
+            augmentedState[streamId] = this.recoverRestartedScopedVisualStream(
+              hydratedEntry,
+              streamType,
+              session
+            );
             continue;
           }
         }
       }
 
-      augmentedState[streamId] = entry;
+      const normalizedEntry = isVisual
+        ? this.recoverRestartedScopedVisualStream(
+            this.normalizeSessionScopedVisualFramePaths(entry as Record<string, any>, session),
+            streamType,
+            session
+          )
+        : entry;
+      augmentedState[streamId] = normalizedEntry;
     }
 
     return augmentedState;
@@ -1272,10 +1420,7 @@ export class StreamStateRepository {
           typeof resolvedDesktopPlatform === 'string' && resolvedDesktopPlatform.trim().length > 0
             ? resolvedDesktopPlatform
             : null,
-        status:
-          existingFinalized && resolvedStatus === 'running'
-            ? existingStatusNormalized
-            : resolvedStatus,
+        status: resolvedStatus,
         updatedAt: now,
         timestamp,
         createdAt,

@@ -35,6 +35,13 @@ const LOGIN_LINK_QUERY_PARAM = 'loginToken';
 const HEADER_CLIENT_INSTANCE = 'x-aglit-client-instance';
 const HEADER_DEVICE_LABEL = 'x-aglit-device-label';
 const HEADER_REMOTE_SESSION = 'x-aglit-remote-session';
+const shouldLogRemoteAccessInfo = (): boolean => process.env.AGLIT_REMOTE_ACCESS_INFO_LOGS === '1';
+
+const logRemoteAccessInfo = (...args: Parameters<typeof console.log>): void => {
+  if (shouldLogRemoteAccessInfo()) {
+    console.log(...args);
+  }
+};
 
 const getApiKeyService = () => container.resolve<ApiKeyService>('ApiKeyService');
 const getRemoteAccessService = () => container.resolve<RemoteAccessService>('RemoteAccessService');
@@ -479,7 +486,7 @@ const resolveWorkspaceRemoteSessionBootstrap = async (
       typeof body?.signingPublicKey === 'string' && body.signingPublicKey.trim().length > 0,
     hasEncryptionPublicKey: Boolean(encryptionPublicKey),
   };
-  console.log('[RemoteAccessAuth] remote-session-bootstrap:start', logContext);
+  logRemoteAccessInfo('[RemoteAccessAuth] remote-session-bootstrap:start', logContext);
 
   if (!shouldForceNewSession && existingToken && !hasFreshEncryptionBootstrap) {
     const tokenResult = await remoteSessionService.validateSessionToken({
@@ -490,7 +497,7 @@ const resolveWorkspaceRemoteSessionBootstrap = async (
     });
     if (tokenResult.session) {
       RemoteAccessAssetsServer.setRemoteSessionCookie(res, existingToken, host);
-      console.log('[RemoteAccessAuth] remote-session-bootstrap:existing-token', {
+      logRemoteAccessInfo('[RemoteAccessAuth] remote-session-bootstrap:existing-token', {
         ...logContext,
         remoteSessionId: tokenResult.session.sessionId,
         elapsedMs: Date.now() - startedAt,
@@ -499,7 +506,7 @@ const resolveWorkspaceRemoteSessionBootstrap = async (
     }
   }
   if (!shouldForceNewSession && existingToken && hasFreshEncryptionBootstrap) {
-    console.log(
+    logRemoteAccessInfo(
       '[RemoteAccessAuth] remote-session-bootstrap:skip-existing-token-for-key-bootstrap',
       {
         ...logContext,
@@ -522,7 +529,7 @@ const resolveWorkspaceRemoteSessionBootstrap = async (
       if (rotatedToken) {
         RemoteAccessAssetsServer.setRemoteSessionCookie(res, rotatedToken, host);
       }
-      console.log('[RemoteAccessAuth] remote-session-bootstrap:device-session', {
+      logRemoteAccessInfo('[RemoteAccessAuth] remote-session-bootstrap:device-session', {
         ...logContext,
         remoteSessionId: deviceResult.session.sessionId,
         rotatedToken: Boolean(rotatedToken),
@@ -532,7 +539,7 @@ const resolveWorkspaceRemoteSessionBootstrap = async (
     }
   }
   if (!shouldForceNewSession && hasFreshEncryptionBootstrap) {
-    console.log('[RemoteAccessAuth] remote-session-bootstrap:mint-for-key-bootstrap', {
+    logRemoteAccessInfo('[RemoteAccessAuth] remote-session-bootstrap:mint-for-key-bootstrap', {
       ...logContext,
       reason: 'fresh_encryption_public_key',
     });
@@ -553,7 +560,7 @@ const resolveWorkspaceRemoteSessionBootstrap = async (
   const codeInBody = typeof body?.code === 'string' ? body.code.trim() : '';
   const challengeIdInBody = typeof body?.challengeId === 'string' ? body.challengeId.trim() : '';
   if (twoFactorRequired && !(challengeIdInBody && codeInBody)) {
-    console.log('[RemoteAccessAuth] remote-session-bootstrap:2fa-required-before-key-exchange', {
+    logRemoteAccessInfo('[RemoteAccessAuth] remote-session-bootstrap:2fa-required-before-key-exchange', {
       ...logContext,
     });
     // Defer key exchange. Do not call create with encryption keys.
@@ -591,7 +598,7 @@ const resolveWorkspaceRemoteSessionBootstrap = async (
   }
 
   RemoteAccessAssetsServer.setRemoteSessionCookie(res, result.sessionToken, host);
-  console.log('[RemoteAccessAuth] remote-session-bootstrap:created', {
+  logRemoteAccessInfo('[RemoteAccessAuth] remote-session-bootstrap:created', {
     ...logContext,
     remoteSessionId: result.session.sessionId,
     signingKeyRegistered: result.signingKeyRegistered === true,
@@ -712,7 +719,7 @@ const handleDeviceRemoteRouteAuthState = async (
     }
   );
 
-  console.log('[RemoteAccessAuth] Issued 2FA challenge for device route', {
+  logRemoteAccessInfo('[RemoteAccessAuth] Issued 2FA challenge for device route', {
     authenticatedEmail: trustedOAuthEmail,
     expectedDeviceId,
     resolvedAgentId,
@@ -778,7 +785,7 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
   const challengeIdForCheck = typeof body?.challengeId === 'string' ? body.challengeId.trim() : '';
   const codeForCheck = typeof body?.code === 'string' ? body.code.trim() : '';
   if (twoFactorRequired && !(challengeIdForCheck && codeForCheck)) {
-    console.log('[RemoteAccessAuth] device-remote-auth:2fa-code-required-before-key-exchange', {
+    logRemoteAccessInfo('[RemoteAccessAuth] device-remote-auth:2fa-code-required-before-key-exchange', {
       authenticatedEmail: maskRemoteAuthEmailForLog(trustedOAuthEmail),
       hasEncryptionPublicKey: true,
       clientInstanceId: getClientInstanceId(req, body),

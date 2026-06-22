@@ -73,7 +73,9 @@ type RuntimeDrainStatus = {
   activeProviderInvocations: number;
   activeTerminalSessions: number;
   activeWebRtcSessions: number;
+  activeProviderSessionIds?: string[];
   activeSessionIds: string[];
+  activeWebRtcSessionIds?: string[];
 };
 
 type SupervisorState = {
@@ -128,6 +130,7 @@ const MISSING_ACTIVE_RECOVERY_RETRY_MS = 15_000;
 const PINNED_GENERATION_HEALTH_MAX_AGE_MS = 10_000;
 const MANAGED_GENERATION_PRIORITY_REFRESH_MS = 15_000;
 const ACTIVE_GENERATION_HEALTH_FAILURE_RECOVERY_THRESHOLD = 3;
+const ACTIVE_GENERATION_REMOTE_ONLY_HEALTH_FAILURE_RECOVERY_THRESHOLD = 6;
 const ACTIVE_GENERATION_HEALTH_FAILURE_WINDOW_MS = 5 * 60_000;
 const PROMOTION_ACTIVE_RECOVERY_SUPPRESSION_MS =
   PROMOTE_TIMEOUT_MS +
@@ -135,7 +138,7 @@ const PROMOTION_ACTIVE_RECOVERY_SUPPRESSION_MS =
   PUBLIC_CANARY_VERIFY_TIMEOUT_MS +
   ROUTED_VERIFY_TIMEOUT_MS +
   30_000;
-const TERMINAL_GENERATION_RETENTION = 80;
+const TERMINAL_GENERATION_RETENTION = 0;
 const CLOUDFLARE_TUNNEL_MONITOR_INTERVAL_MS = 10_000;
 const CLOUDFLARE_TUNNEL_PUBLIC_HEALTH_TIMEOUT_MS = 2_500;
 const CLOUDFLARE_TUNNEL_PUBLIC_FAILURE_RESTART_THRESHOLD = 3;
@@ -864,6 +867,27 @@ const buildRoutingPinKeysForId = (id: string): string[] => [
 const resolveRoutingPinKeys = (req: http.IncomingMessage): string[] =>
   extractRuntimeRouteIds(req).flatMap(buildRoutingPinKeysForId);
 
+const getDrainRoutingSessionIds = (drainStatus: RuntimeDrainStatus | null): string[] => {
+  if (!drainStatus) {
+    return [];
+  }
+
+  const providerIds = Array.isArray(drainStatus.activeProviderSessionIds)
+    ? drainStatus.activeProviderSessionIds
+    : drainStatus.activeSessionIds ?? [];
+  const webRtcIds = Array.isArray(drainStatus.activeWebRtcSessionIds)
+    ? drainStatus.activeWebRtcSessionIds
+    : [];
+
+  return Array.from(
+    new Set(
+      [...providerIds, ...webRtcIds]
+        .map(sessionId => (typeof sessionId === 'string' ? sessionId.trim() : ''))
+        .filter(Boolean)
+    )
+  );
+};
+
 const getManagedRemoteAccessDeviceId = (): string | null => {
   return getManagedLaunchEnvValue(
     'AGLIT_REMOTE_ACCESS_DEVICE_ID',
@@ -1436,10 +1460,29 @@ export class RuntimeGenerationSupervisor {
           if (typeof (g as any).desktopCaptureReady !== 'boolean')
             (g as any).desktopCaptureReady = false;
         }
+        const normalized = this.normalizeLoadedGenerationState();
         this.clearLegacyRoutingPinsOnLoad();
+        if (normalized) {
+          this.persistState();
+        }
         return;
       }
       if (!fs.existsSync(this.statePath)) {
+        return;
+      }
+      const legacyStat = fs.statSync(this.statePath);
+      if (legacyStat.size === 0) {
+        try {
+          fs.unlinkSync(this.statePath);
+          console.warn(
+            '[DeploySupervisor] Removed empty legacy runtime-generations.json; unified storage will be used for runtime state.'
+          );
+        } catch (unlinkErr) {
+          console.warn(
+            '[DeploySupervisor] Found empty legacy runtime-generations.json but could not remove it:',
+            unlinkErr
+          );
+        }
         return;
       }
       const parsed = JSON.parse(
@@ -1454,36 +1497,8 @@ export class RuntimeGenerationSupervisor {
           parsed.sessionPins && typeof parsed.sessionPins === 'object' ? parsed.sessionPins : {},
         updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : now(),
       };
-      for (const g of Object.values(this.state.generations)) {
-        if (typeof (g as any).desktopCaptureReady !== 'boolean')
-          (g as any).desktopCaptureReady = false;
-      }
-      for (const generation of Object.values(this.state.generations)) {
-        if (generation.status !== 'failed' && generation.status !== 'stopped') {
-          if (isPidAlive(generation.pid)) {
-            generation.lastError = undefined;
-            generation.stoppedAt = undefined;
-          } else {
-            generation.status = 'failed';
-            generation.lastError = 'Supervisor restarted and saved child process was not running';
-            generation.stoppedAt = now();
-            generation.lastHealth = {
-              ok: false,
-              mainOk: false,
-              remoteOk: false,
-              checkedAt: now(),
-              error: 'Supervisor restarted and saved child process was not running',
-            };
-          }
-        }
-      }
+      this.normalizeLoadedGenerationState();
       this.clearLegacyRoutingPinsOnLoad();
-      const active = this.state.activeGenerationId
-        ? this.state.generations[this.state.activeGenerationId]
-        : null;
-      if (!active || active.status === 'failed' || active.status === 'stopped') {
-        this.state.activeGenerationId = null;
-      }
 
       // Migrate legacy plaintext file into unified storage (same path used by remote-session-service
       // and E2E remote-access middleware flows). Unlink the ad-hoc runtime-generations.json so disk
@@ -1514,6 +1529,52 @@ export class RuntimeGenerationSupervisor {
     }
   }
 
+  private normalizeLoadedGenerationState(): boolean {
+    let changed = false;
+    for (const generation of Object.values(this.state.generations)) {
+      if (typeof (generation as any).desktopCaptureReady !== 'boolean') {
+        (generation as any).desktopCaptureReady = false;
+        changed = true;
+      }
+      if (generation.status === 'failed' || generation.status === 'stopped') {
+        continue;
+      }
+      if (isPidAlive(generation.pid)) {
+        if (generation.lastError !== undefined || generation.stoppedAt !== undefined) {
+          generation.lastError = undefined;
+          generation.stoppedAt = undefined;
+          changed = true;
+        }
+        continue;
+      }
+      generation.status = 'failed';
+      generation.lastError = 'Supervisor restarted and saved child process was not running';
+      generation.stoppedAt = now();
+      generation.lastHealth = {
+        ok: false,
+        mainOk: false,
+        remoteOk: false,
+        checkedAt: now(),
+        error: 'Supervisor restarted and saved child process was not running',
+      };
+      changed = true;
+    }
+
+    const active = this.state.activeGenerationId
+      ? this.state.generations[this.state.activeGenerationId]
+      : null;
+    if (!active || active.status === 'failed' || active.status === 'stopped') {
+      if (this.state.activeGenerationId !== null) {
+        changed = true;
+      }
+      this.state.activeGenerationId = null;
+    }
+
+    const beforePruneCount = Object.keys(this.state.generations).length;
+    this.pruneTerminalGenerations();
+    return changed || Object.keys(this.state.generations).length !== beforePruneCount;
+  }
+
   private clearLegacyRoutingPinsOnLoad(): void {
     const clearedPinsOnLoad = Object.keys(this.state.sessionPins).length;
     if (clearedPinsOnLoad === 0) {
@@ -1541,7 +1602,9 @@ export class RuntimeGenerationSupervisor {
       // Last-resort fallback so a storage hiccup does not lose supervisor generation state.
       try {
         fs.mkdirSync(path.dirname(this.statePath), { recursive: true });
-        fs.writeFileSync(this.statePath, JSON.stringify(stateSnapshot, null, 2));
+        const tempPath = `${this.statePath}.${process.pid}.${Date.now()}.tmp`;
+        fs.writeFileSync(tempPath, JSON.stringify(stateSnapshot, null, 2));
+        fs.renameSync(tempPath, this.statePath);
       } catch (fsErr) {
         console.error('[DeploySupervisor] Even legacy fallback write failed:', fsErr);
       }
@@ -1945,11 +2008,8 @@ export class RuntimeGenerationSupervisor {
       return false;
     }
 
-    // If remote access is unhealthy (the case that makes "the app unresponsive" for remote
-    // desktop/terminal/auth/streams), be more aggressive -- especially right after supervisor
-    // restart (where a "pid alive" child may have its internal remote listener in bad state).
-    // Remote failure is what breaks the remote-access proxy used by the device alias.
     const isRemoteFailure = health.remoteOk === false;
+    const isRemoteOnlyFailure = isRemoteFailure && health.mainOk === true;
     const previous = this.activeHealthFailures.get(failedGeneration.id);
     const next =
       previous && currentTime - previous.firstAt <= ACTIVE_GENERATION_HEALTH_FAILURE_WINDOW_MS
@@ -1957,8 +2017,8 @@ export class RuntimeGenerationSupervisor {
         : { count: 1, firstAt: currentTime, lastAt: currentTime };
     this.activeHealthFailures.set(failedGeneration.id, next);
 
-    const effectiveThreshold = isRemoteFailure
-      ? Math.min(2, ACTIVE_GENERATION_HEALTH_FAILURE_RECOVERY_THRESHOLD)
+    const effectiveThreshold = isRemoteOnlyFailure
+      ? ACTIVE_GENERATION_REMOTE_ONLY_HEALTH_FAILURE_RECOVERY_THRESHOLD
       : ACTIVE_GENERATION_HEALTH_FAILURE_RECOVERY_THRESHOLD;
 
     if (next.count < effectiveThreshold) {
@@ -2324,6 +2384,22 @@ export class RuntimeGenerationSupervisor {
     return cleared;
   }
 
+  private clearStaleRoutingPinsForGeneration(
+    generationId: string,
+    liveSessionIds: string[]
+  ): number {
+    const liveKeys = new Set(liveSessionIds.flatMap(buildRoutingPinKeysForId));
+    let cleared = 0;
+    for (const [key, pinnedGenerationId] of Object.entries(this.state.sessionPins)) {
+      if (pinnedGenerationId !== generationId || liveKeys.has(key)) {
+        continue;
+      }
+      delete this.state.sessionPins[key];
+      cleared += 1;
+    }
+    return cleared;
+  }
+
   private pinActiveSessionIdsToGeneration(generationId: string, sessionIds: string[]): number {
     let pinned = 0;
     for (const sessionId of sessionIds) {
@@ -2357,13 +2433,7 @@ export class RuntimeGenerationSupervisor {
         );
         return null;
       });
-      activeDrainSessionIds = Array.from(
-        new Set(
-          (drainStatus?.activeSessionIds ?? [])
-            .map(sessionId => (typeof sessionId === 'string' ? sessionId.trim() : ''))
-            .filter(Boolean)
-        )
-      );
+      activeDrainSessionIds = getDrainRoutingSessionIds(drainStatus);
       if (activeDrainSessionIds.length > 0) {
         const pinned = this.pinActiveSessionIdsToGeneration(previous.id, activeDrainSessionIds);
         console.log(
@@ -2661,26 +2731,38 @@ export class RuntimeGenerationSupervisor {
       return this.tunnelStartupPromise;
     }
     const publicAliasUrl = getPublicAliasHealthUrl();
+    const directConnectorPids = listDirectSupervisorCloudflaredConnectorPids();
+    if (directConnectorPids.length > 1) {
+      const currentPid =
+        this.tunnelProcess?.pid && directConnectorPids.includes(this.tunnelProcess.pid)
+          ? this.tunnelProcess.pid
+          : null;
+      const keepPid = currentPid ?? Math.max(...directConnectorPids);
+      const terminated = await terminateStaleSupervisorCloudflareConnectors({ keepPid });
+      console.warn(
+        `[DeploySupervisor] Found ${directConnectorPids.length} supervisor Cloudflare connectors during tunnel repair; kept ${keepPid} and terminated ${terminated} stale connector(s)`
+      );
+    }
     if (!this.tunnelProcess?.pid && publicAliasUrl) {
       const publicAliasStatus = await fetchStatus(
         publicAliasUrl,
         CLOUDFLARE_TUNNEL_PUBLIC_HEALTH_TIMEOUT_MS
       );
       if (isPublicAliasTransportReachable(publicAliasStatus)) {
-        const directConnectorPids = listDirectSupervisorCloudflaredConnectorPids();
-        if (directConnectorPids.length === 1) {
+        const healthyConnectorPids = listDirectSupervisorCloudflaredConnectorPids();
+        if (healthyConnectorPids.length === 1) {
           this.cloudflarePublicAliasFailures = null;
           console.log(
-            `[DeploySupervisor] Public alias is already healthy; preserving existing Cloudflare connector ${directConnectorPids[0]} for ${reason}`
+            `[DeploySupervisor] Public alias is already healthy; preserving existing Cloudflare connector ${healthyConnectorPids[0]} for ${reason}`
           );
           return;
         }
-        if (directConnectorPids.length > 1) {
-          const keepPid = Math.max(...directConnectorPids);
+        if (healthyConnectorPids.length > 1) {
+          const keepPid = Math.max(...healthyConnectorPids);
           const terminated = await terminateStaleSupervisorCloudflareConnectors({ keepPid });
           this.cloudflarePublicAliasFailures = null;
           console.warn(
-            `[DeploySupervisor] Public alias was healthy with ${directConnectorPids.length} supervisor Cloudflare connectors; kept ${keepPid} and terminated ${terminated} stale connector(s)`
+            `[DeploySupervisor] Public alias was healthy with ${healthyConnectorPids.length} supervisor Cloudflare connectors; kept ${keepPid} and terminated ${terminated} stale connector(s)`
           );
           return;
         }
@@ -3311,6 +3393,17 @@ export class RuntimeGenerationSupervisor {
           this.refreshActiveGenerationHealthInBackground(active);
         }
       }
+      if (active && generationHealth && isPublicAliasProbe) {
+        generationHealth = {
+          ...generationHealth,
+          publicAliasOk: true,
+          publicAliasStatus: 200,
+          publicAliasUrl: getPublicAliasHealthUrl() ?? generationHealth.publicAliasUrl,
+          checkedAt: now(),
+        };
+        active.lastHealth = generationHealth;
+        this.persistState();
+      }
       const healthy = isRemoteAccessHealthAvailable(generationHealth);
       jsonResponse(res, healthy ? 200 : 503, {
         status: healthy ? 'ok' : 'unavailable',
@@ -3672,6 +3765,18 @@ export class RuntimeGenerationSupervisor {
 
       try {
         const drainStatus = await this.getDrainStatus(generation).catch(() => null as any);
+        const liveDrainSessionIds = getDrainRoutingSessionIds(drainStatus);
+        if (drainStatus) {
+          const cleared = this.clearStaleRoutingPinsForGeneration(
+            generation.id,
+            liveDrainSessionIds
+          );
+          if (cleared > 0) {
+            console.log(
+              `[DeploySupervisor] Cleared ${cleared} stale routing pin(s) for draining generation ${generation.id}.`
+            );
+          }
+        }
         const hasLiveWorkFromDrain =
           (drainStatus?.activeProviderInvocations || 0) > 0 ||
           (drainStatus?.activeWebRtcSessions || 0) > 0;
@@ -3723,6 +3828,17 @@ export class RuntimeGenerationSupervisor {
         continue;
       }
       const drainStatus = await this.getDrainStatus(generation);
+      if (drainStatus) {
+        const cleared = this.clearStaleRoutingPinsForGeneration(
+          generation.id,
+          getDrainRoutingSessionIds(drainStatus)
+        );
+        if (cleared > 0) {
+          console.log(
+            `[DeploySupervisor] Cleared ${cleared} stale routing pin(s) for draining generation ${generation.id}.`
+          );
+        }
+      }
       const drainingFor =
         now() - (generation.drainingSince ?? generation.promotedAt ?? generation.startedAt);
       if (

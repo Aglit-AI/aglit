@@ -33,7 +33,7 @@ export type TaskPreviewEnrichmentOptions = {
   limit?: number;
 };
 
-const TASK_PREVIEW_HISTORY_LIMIT = 100;
+const TASK_PREVIEW_HISTORY_LIMIT = 40;
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === 'object' && !Array.isArray(value)

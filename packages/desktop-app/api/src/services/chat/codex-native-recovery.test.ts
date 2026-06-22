@@ -60,6 +60,7 @@ describe('Codex native stale invocation recovery', () => {
         provider: 'codex',
         model: 'gpt-5',
         codexSessionId: '11111111-2222-3333-4444-555555555555',
+        pid: 999_999_998,
         ownerProcessPid: 999_999_999,
         status: 'active',
       }),
@@ -76,6 +77,14 @@ describe('Codex native stale invocation recovery', () => {
       status: 200,
       body: stream,
     } as unknown as Response);
+    const processKillMock = jest.spyOn(process, 'kill').mockImplementation((pid, signal) => {
+      if (signal === 0) {
+        const error = new Error('missing process') as NodeJS.ErrnoException;
+        error.code = 'ESRCH';
+        throw error;
+      }
+      throw new Error(`unexpected process.kill(${String(pid)}, ${String(signal)})`);
+    });
 
     const { recoverStaleCodexProviderInvocations } = await import('./chat-orchestrator-service');
     const result = await recoverStaleCodexProviderInvocations();
@@ -90,6 +99,7 @@ describe('Codex native stale invocation recovery', () => {
     expect(body.provider).toBe('codex');
     expect(body.codexResumeSessionId).toBe('11111111-2222-3333-4444-555555555555');
     expect(body.isRecoverySession).toBe(true);
+    expect(processKillMock).not.toHaveBeenCalledWith(expect.anything(), 'SIGTERM');
   });
 
   it('recovers recent inactive root sessions with unresolved todos and a Codex log thread id', async () => {
@@ -158,6 +168,161 @@ describe('Codex native stale invocation recovery', () => {
     expect(body.model).toBe('smart-auto');
     expect(body.codexResumeSessionId).toBe('aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee');
     expect(body.isRecoverySession).toBe(true);
+  });
+
+  it('recovers recent inactive root sessions with unresolved todos when the Codex log id is unavailable', async () => {
+    const sessionPath = path.join(tempHome, 'sessions', 'session-orphan-no-native-id');
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionPath, 'session-config.json'),
+      JSON.stringify(
+        {
+          agentId: 'root-agent',
+          providerSettings: { chatModel: 'smart-auto' },
+          updatedAt: new Date().toISOString(),
+          hiddenUntilUserMessage: false,
+          awaitingUserMessage: false,
+        },
+        null,
+        2
+      ),
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(sessionPath, 'todo-list.json'),
+      JSON.stringify(
+        {
+          items: [
+            {
+              id: 'todo-1',
+              type: 'todo',
+              status: 'pending',
+              content: 'Finish the interrupted work without native resume',
+            },
+          ],
+        },
+        null,
+        2
+      ),
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(sessionPath, 'codex-cli.log'),
+      '[EXIT] Codex process exited before a native thread id was captured\n',
+      'utf8'
+    );
+
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.close();
+      },
+    });
+    const fetchMock = jest.spyOn(globalThis, 'fetch' as any).mockResolvedValue({
+      ok: true,
+      status: 200,
+      body: stream,
+    } as unknown as Response);
+
+    const { recoverStaleCodexProviderInvocations } = await import('./chat-orchestrator-service');
+    const result = await recoverStaleCodexProviderInvocations();
+
+    expect(result).toEqual({ attempted: 1, nativeStarted: 1, fallbackStarted: 0, failed: 0 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/chats/root-agent/stream');
+
+    const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)) as Record<string, unknown>;
+    expect(body.sessionId).toBe('session-orphan-no-native-id');
+    expect(body.provider).toBe('codex');
+    expect(body.model).toBe('smart-auto');
+    expect(body.codexResumeSessionId).toBeNull();
+    expect(body.isRecoverySession).toBe(true);
+  });
+
+  it('does not let malformed stale active records block unresolved todo recovery', async () => {
+    const sessionPath = path.join(tempHome, 'sessions', 'session-stale-record-no-native-id');
+    const activeDir = process.env.AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR as string;
+    const streamId = 'session-stale-record-no-native-id';
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.mkdirSync(activeDir, { recursive: true });
+    recordPath = path.join(activeDir, `${streamId}.json`);
+    fs.writeFileSync(
+      recordPath,
+      JSON.stringify(
+        {
+          streamId,
+          agentId: 'root-agent',
+          sessionId: 'session-stale-record-no-native-id',
+          sessionPath,
+          startTime: Date.now() - 30_000,
+          provider: 'codex',
+          model: 'smart-auto',
+          ownerProcessPid: 999_999_999,
+          status: 'active',
+        },
+        null,
+        2
+      ),
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(sessionPath, 'session-config.json'),
+      JSON.stringify(
+        {
+          agentId: 'root-agent',
+          providerSettings: { chatModel: 'smart-auto' },
+          updatedAt: new Date().toISOString(),
+          hiddenUntilUserMessage: false,
+          awaitingUserMessage: false,
+        },
+        null,
+        2
+      ),
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(sessionPath, 'todo-list.json'),
+      JSON.stringify(
+        {
+          items: [
+            {
+              id: 'todo-1',
+              type: 'todo',
+              status: 'pending',
+              content: 'Finish work hidden behind a malformed active record',
+            },
+          ],
+        },
+        null,
+        2
+      ),
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(sessionPath, 'codex-cli.log'),
+      '{"event":"thread.started","thread_id":"cccccccc-dddd-eeee-ffff-000000000000"}\n',
+      'utf8'
+    );
+
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.close();
+      },
+    });
+    const fetchMock = jest.spyOn(globalThis, 'fetch' as any).mockResolvedValue({
+      ok: true,
+      status: 200,
+      body: stream,
+    } as unknown as Response);
+
+    const { recoverStaleCodexProviderInvocations } = await import('./chat-orchestrator-service');
+    const result = await recoverStaleCodexProviderInvocations();
+
+    expect(result).toEqual({ attempted: 1, nativeStarted: 1, fallbackStarted: 0, failed: 0 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)) as Record<string, unknown>;
+    expect(body.sessionId).toBe('session-stale-record-no-native-id');
+    expect(body.codexResumeSessionId).toBe('cccccccc-dddd-eeee-ffff-000000000000');
+    expect(fs.existsSync(recordPath)).toBe(false);
   });
 
   it('recovers recent inactive agent-scoped sessions using the agent folder name', async () => {

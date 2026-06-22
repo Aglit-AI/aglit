@@ -209,14 +209,7 @@ export class ScreenCaptureKitWorker {
         startMs,
       });
 
-      try {
-        child.stdin.write(`${payload}\n`);
-      } catch (error) {
-        this.rejectPendingRequest(
-          requestId,
-          error instanceof Error ? error : new Error(String(error))
-        );
-      }
+      this.writeHelperPayload(child, requestId, payload);
     });
   }
 
@@ -280,14 +273,7 @@ export class ScreenCaptureKitWorker {
 
         this.pendingRequests.set(requestId, { kind: 'capture', resolve, reject, timer, startMs });
 
-        try {
-          child.stdin.write(`${payload}\n`);
-        } catch (error) {
-          this.rejectPendingRequest(
-            requestId,
-            error instanceof Error ? error : new Error(String(error))
-          );
-        }
+        this.writeHelperPayload(child, requestId, payload);
       });
     };
 
@@ -365,14 +351,7 @@ export class ScreenCaptureKitWorker {
 
       this.pendingRequests.set(requestId, { kind: 'command', resolve, reject, timer, startMs });
 
-      try {
-        child.stdin.write(`${payload}\n`);
-      } catch (error) {
-        this.rejectPendingRequest(
-          requestId,
-          error instanceof Error ? error : new Error(String(error))
-        );
-      }
+      this.writeHelperPayload(child, requestId, payload);
     });
   }
 
@@ -422,14 +401,7 @@ export class ScreenCaptureKitWorker {
         startMs,
       });
 
-      try {
-        child.stdin.write(`${payload}\n`);
-      } catch (error) {
-        this.rejectPendingRequest(
-          requestId,
-          error instanceof Error ? error : new Error(String(error))
-        );
-      }
+      this.writeHelperPayload(child, requestId, payload);
     });
   }
 
@@ -534,6 +506,10 @@ export class ScreenCaptureKitWorker {
         if (child.stdin?.setDefaultEncoding) {
           child.stdin.setDefaultEncoding('utf8');
         }
+        child.stdin.on('error', error => {
+          console.warn('[ScreenCaptureKitWorker] helper stdin error:', error);
+          this.handleProcessExit(error instanceof Error ? error : new Error(String(error)));
+        });
 
         const rl = readline.createInterface({ input: child.stdout });
         this.rl = rl;
@@ -732,6 +708,39 @@ export class ScreenCaptureKitWorker {
     pending.reject(error);
   }
 
+  private writeHelperPayload(
+    child: ChildProcessWithoutNullStreams,
+    requestId: string,
+    payload: string
+  ): void {
+    const handleWriteError = (error: unknown): void => {
+      const normalizedError = error instanceof Error ? error : new Error(String(error));
+      this.rejectPendingRequest(requestId, normalizedError);
+      if (this.isHelperPipeError(normalizedError)) {
+        void this.scheduleRestartAfterTimeout();
+      }
+    };
+
+    try {
+      child.stdin.write(`${payload}\n`, error => {
+        if (error) {
+          handleWriteError(error);
+        }
+      });
+    } catch (error) {
+      handleWriteError(error);
+    }
+  }
+
+  private isHelperPipeError(error: Error): boolean {
+    const code = (error as NodeJS.ErrnoException).code;
+    return (
+      code === 'EPIPE' ||
+      code === 'ERR_STREAM_DESTROYED' ||
+      /EPIPE|write after end|stream destroyed|closed/i.test(error.message)
+    );
+  }
+
   private rejectAllPending(error: Error): void {
     for (const pending of this.pendingRequests.values()) {
       clearTimeout(pending.timer);
@@ -790,6 +799,12 @@ export class ScreenCaptureKitWorker {
         if (Number.isFinite(ppid) && ppid === process.pid) {
           continue;
         }
+        // Managed rollouts can run ready and draining generations side by side. Their helpers
+        // are not orphans; killing them causes cross-generation EPIPE/restart churn.
+        if (!Number.isFinite(ppid) || ppid !== 1) {
+          continue;
+        }
+
         if (command.includes(helperPath) || command.includes('screen-capture-helper')) {
           try {
             process.kill(pid, 'SIGTERM');

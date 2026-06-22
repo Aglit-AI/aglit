@@ -130,7 +130,10 @@ import {
   shouldCompleteQueuedMessageOnProviderExit,
   shouldAutoFinalizeProviderExit,
 } from './provider-exit-finalization';
-import { shouldBypassCodexPrewarmResume } from './prewarm-resume-policy';
+import {
+  shouldBypassCodexNativeRecoveryResume,
+  shouldBypassCodexPrewarmResume,
+} from './prewarm-resume-policy';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -2585,7 +2588,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           if (wasConsumedByPrewarm) {
             // Message delivered to active waiter - log and reconnect to stream.
             if (!suppressUserMessageLog) {
-              const prewarmSessionPath = storageManager.getFullFilePath([
+              const prewarmSessionPath = resolveSessionPath(storageManager, {
+                sessionId,
+                ensureDirectory: true,
+              });
+              const legacyPrewarmSessionPath = storageManager.getFullFilePath([
                 'agents',
                 agentId,
                 'sessions',
@@ -2593,22 +2600,28 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               ]);
               // Check if this exact message was already logged to prevent duplicates
               // (can happen if client retries after connection drop)
-              let alreadyLogged = false;
-              try {
-                const recentEntries = readRecentSessionTimelineEntries(prewarmSessionPath, {
-                  limit: 5,
-                });
-                for (const entry of recentEntries) {
-                  if (entry.role === 'user' && entry.content === query) {
-                    alreadyLogged = true;
-                    verboseLog(
-                      'âš ï¸ [ProviderInvocationRouter] Skipping duplicate user message for prewarm'
-                    );
-                    break;
+              const hasRecentUserMessage = (sessionPath: string): boolean => {
+                try {
+                  const recentEntries = readRecentSessionTimelineEntries(sessionPath, {
+                    limit: 5,
+                  });
+                  for (const entry of recentEntries) {
+                    if (entry.role === 'user' && entry.content === query) {
+                      return true;
+                    }
                   }
+                } catch {
+                  // File doesn't exist or can't be read, proceed with logging.
                 }
-              } catch {
-                // File doesn't exist or can't be read, proceed with logging
+                return false;
+              };
+              const alreadyLogged =
+                hasRecentUserMessage(prewarmSessionPath) ||
+                hasRecentUserMessage(legacyPrewarmSessionPath);
+              if (alreadyLogged) {
+                verboseLog(
+                  'âš ï¸ [ProviderInvocationRouter] Skipping duplicate user message for prewarm'
+                );
               }
 
               if (!alreadyLogged) {
@@ -4573,6 +4586,22 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
         throw new Error('No provider configured for agent or request.');
       }
 
+      const effectiveCodexResumeSessionId = shouldBypassCodexNativeRecoveryResume({
+        codexResumeSessionId: normalizedCodexResumeSessionId,
+        disableTools: disableToolsRequested,
+        isRecoverySession: isRecoverySession === true,
+        provider: effectiveProviderForAgent,
+      })
+        ? null
+        : normalizedCodexResumeSessionId;
+      if (normalizedCodexResumeSessionId && !effectiveCodexResumeSessionId) {
+        console.warn(
+          '🧹 [ProviderInvocationRouter] Bypassing Codex native recovery resume for ' +
+            actualSessionId +
+            '; starting a fresh MCP-backed invocation instead.'
+        );
+      }
+
       // Guard against concurrent invocations for the same session.
       // If there's already an active invocation for this session, skip starting a new one.
       const existingInvocations = getActiveProviderInvocations();
@@ -4707,8 +4736,8 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
             provider: effectiveProviderForAgent,
             model: effectiveModelForAgent ?? undefined,
             autoApproveTools: sessionAutoApproveTools,
-            ...(normalizedCodexResumeSessionId
-              ? { codexSessionId: normalizedCodexResumeSessionId }
+            ...(effectiveCodexResumeSessionId
+              ? { codexSessionId: effectiveCodexResumeSessionId }
               : {}),
             ...(isPrewarmInvocation ? { hiddenUntilUserMessage: true, prewarm: true } : {}),
             // Status left undefined until process details are available
@@ -4782,7 +4811,7 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
               toolCatalogSection,
               imageAttachment: requestImageAttachment,
               disableTools: disableToolsRequested,
-              codexResumeSessionId: normalizedCodexResumeSessionId,
+              codexResumeSessionId: effectiveCodexResumeSessionId,
               additionalEnv: additionalEnvForAttempt,
             })
             .then((invocationHandle: ProviderInvocationHandle) => {
@@ -5013,8 +5042,8 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                 provider: effectiveProviderForAgent,
                 model: effectiveModelForAgent ?? undefined,
                 autoApproveTools: sessionAutoApproveTools,
-                ...(normalizedCodexResumeSessionId
-                  ? { codexSessionId: normalizedCodexResumeSessionId }
+                ...(effectiveCodexResumeSessionId
+                  ? { codexSessionId: effectiveCodexResumeSessionId }
                   : {}),
                 status: 'active', // Mark as fully active now that we have process details
                 // Do not re-apply prewarm hidden flags here: the entry may have already been

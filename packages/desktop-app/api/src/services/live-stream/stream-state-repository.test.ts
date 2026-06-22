@@ -1,4 +1,5 @@
 /// <reference types="jest" />
+import 'reflect-metadata';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -130,6 +131,79 @@ describe('StreamStateRepository browser frame hydration', () => {
     stopRepositoryFlushTimer(repository);
   });
 
+  it('recovers ended session-scoped app streams with visual frames for reconnect', () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-stream-'));
+    const storageManager = createStorageManager(tempRoot);
+    const repository = new StreamStateRepository(storageManager as any, {
+      processStartedAt: 2_000,
+    });
+
+    const agentId = 'agent-reconnect';
+    const sessionId = 'session-reconnect';
+    const streamId = '335';
+    const frameName = 'frame-123-app.png';
+    const framesDir = path.join(
+      tempRoot,
+      'sessions',
+      sessionId,
+      'app',
+      streamId,
+      'live-stream',
+      'app',
+      streamId
+    );
+    fs.mkdirSync(framesDir, { recursive: true });
+    const framePath = path.join(framesDir, frameName);
+    fs.writeFileSync(framePath, '');
+
+    const stateDir = path.join(tempRoot, 'sessions', sessionId, 'live-streams');
+    fs.mkdirSync(stateDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(stateDir, 'state.json'),
+      JSON.stringify({
+        [streamId]: {
+          streamId,
+          appId: 'com.google.Chrome',
+          appName: 'Google Chrome',
+          windowId: streamId,
+          windowName: 'Aglit Workspace',
+          sessionId,
+          agentId,
+          timestamp: 2_000,
+          updatedAt: 2_000,
+          status: 'ended',
+          frames: [
+            {
+              type: 'visual',
+              path: framePath,
+              timestamp: 1_000,
+              viewportWidth: 1200,
+              viewportHeight: 900,
+            },
+          ],
+        },
+      })
+    );
+
+    const hydrated = repository.loadStateWithFrames(agentId, sessionId);
+    const entry = hydrated[streamId] as { status?: string; frames?: Array<{ path?: string }> };
+    const expectedPath =
+      APP_SCHEME +
+      '://session/sessions/' +
+      encodeURIComponent(sessionId) +
+      '/app/' +
+      encodeURIComponent(streamId) +
+      '/live-stream/app/' +
+      encodeURIComponent(streamId) +
+      '/' +
+      frameName;
+
+    expect(entry.status).toBe('running');
+    expect(entry.frames?.[0]?.path).toBe(expectedPath);
+
+    stopRepositoryFlushTimer(repository);
+  });
+
   it('prunes persisted frame files to a bounded rolling window', async () => {
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-stream-'));
     const storageManager = createStorageManager(tempRoot);
@@ -185,6 +259,69 @@ describe('StreamStateRepository browser frame hydration', () => {
     const state = repository.loadState(agentId, sessionId);
     expect(state[streamId]?.status).toBe('ended');
     expect(state[streamId]?.updatedAt).toBe(2_000);
+
+    stopRepositoryFlushTimer(repository);
+  });
+
+  it('revives an ended desktop stream when a new visual frame arrives', () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-stream-'));
+    const storageManager = createStorageManager(tempRoot);
+    const repository = new StreamStateRepository(storageManager as any);
+
+    const agentId = 'agent-4';
+    const sessionId = 'session-4';
+    const streamId = 'display-1';
+
+    const stateDir = path.join(tempRoot, 'sessions', sessionId, 'live-streams');
+    fs.mkdirSync(stateDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(stateDir, 'state.json'),
+      JSON.stringify({
+        [streamId]: {
+          streamId,
+          appId: 'desktop',
+          appName: 'Dev-Box',
+          windowId: 'display:1',
+          windowName: 'Display #1',
+          timestamp: 1_000,
+          updatedAt: 1_000,
+          status: 'ended',
+          frames: [
+            {
+              type: 'visual',
+              path: `/sessions/${sessionId}/desktop/display-1/live-stream/desktop/display-1/frame-1000.png`,
+              timestamp: 1_000,
+            },
+          ],
+        },
+      })
+    );
+
+    repository.persistLiveStreamSnapshot(agentId, sessionId, streamId, {
+      streamId,
+      appId: 'desktop',
+      appName: 'Dev-Box',
+      windowId: 'display:1',
+      windowName: 'Display #1',
+      timestamp: 2_000,
+      updatedAt: 2_000,
+      status: 'running',
+      type: 'desktop',
+      sessionId,
+      agentId,
+      frames: [
+        {
+          type: 'visual',
+          path: `/sessions/${sessionId}/desktop/display-1/live-stream/desktop/display-1/frame-2000.png`,
+          timestamp: 2_000,
+        },
+      ],
+    });
+
+    const state = repository.loadState(agentId, sessionId);
+    expect(state[streamId]?.status).toBe('running');
+    expect(state[streamId]?.frames).toHaveLength(2);
+    expect(state[streamId]?.frames?.at(-1)?.path).toContain('frame-2000.png');
 
     stopRepositoryFlushTimer(repository);
   });

@@ -299,6 +299,8 @@ export class WindowRecordingService {
   private getSourcesQueue: Promise<any> = Promise.resolve();
   private screenCaptureKitWorker: ScreenCaptureKitWorker | null = null;
   private streamHelperRecoveryPromise: Promise<void> | null = null;
+  private screenCaptureKitRestartPromise: Promise<void> | null = null;
+  private lastScreenCaptureKitRestartAt = 0;
   private lastStreamHelperRecoveryAt = 0;
   private macScreenCaptureKitFailureBackoffUntil = 0;
   private macScreenCaptureKitFailureReason: string | null = null;
@@ -618,6 +620,9 @@ export class WindowRecordingService {
 
   async restartScreenCaptureHelper(): Promise<void> {
     const now = Date.now();
+    if (this.screenCaptureKitRestartPromise) {
+      return this.screenCaptureKitRestartPromise;
+    }
     if (process.platform === 'darwin' && this.macScreenCaptureKitFailureBackoffUntil > now) {
       throw new Error(
         `ScreenCaptureKit helper restart suppressed for ${Math.ceil(
@@ -627,9 +632,26 @@ export class WindowRecordingService {
         }`
       );
     }
+    if (
+      process.platform === 'darwin' &&
+      now - this.lastScreenCaptureKitRestartAt < STREAM_HELPER_RESTART_COOLDOWN_MS
+    ) {
+      throw new Error(
+        `ScreenCaptureKit helper restart suppressed for ${Math.ceil(
+          (STREAM_HELPER_RESTART_COOLDOWN_MS - (now - this.lastScreenCaptureKitRestartAt)) / 1000
+        )}s after a recent restart`
+      );
+    }
+
+    this.lastScreenCaptureKitRestartAt = now;
     const worker = this.screenCaptureKitWorker ?? new ScreenCaptureKitWorker();
-    await worker.restart();
-    this.screenCaptureKitWorker = null;
+    this.screenCaptureKitRestartPromise = worker
+      .restart()
+      .finally(() => {
+        this.screenCaptureKitWorker = null;
+        this.screenCaptureKitRestartPromise = null;
+      });
+    return this.screenCaptureKitRestartPromise;
   }
 
   private async recoverScreenCaptureKitForStream(

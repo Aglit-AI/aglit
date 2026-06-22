@@ -416,12 +416,12 @@ const FINALIZATION_GUARD_COOLDOWN_MS = 15 * 1000; // avoid repeated kills
 // without exiting. Restart sooner than the general 5-minute guard so users do not need to restart dev.
 const CODEX_STALL_GUARD_IDLE_MS = parsePositiveIntOrFallback(
   process.env.AGLIT_CODEX_STALL_GUARD_IDLE_MS,
-  90 * 1000
-); // default 90s
+  5 * 60 * 1000
+); // default 5 minutes
 const CODEX_STALL_GUARD_WITH_ACTIVE_TOOL_IDLE_MS = parsePositiveIntOrFallback(
   process.env.AGLIT_CODEX_STALL_GUARD_WITH_ACTIVE_TOOL_IDLE_MS,
-  3 * 60 * 1000
-); // default 3 minutes
+  15 * 60 * 1000
+); // default 15 minutes
 const PREWARM_READY_TIMEOUT_MS = Math.max(
   5_000,
   Number.parseInt(process.env.AGLIT_PREWARM_READY_TIMEOUT_MS ?? '30000', 10) || 30_000
@@ -973,7 +973,7 @@ interface RecoverableInactiveCodexTodoSession {
   sessionId: string;
   sessionPath: string;
   model: string | null;
-  codexSessionId: string;
+  codexSessionId: string | null;
   unresolvedMessage?: string;
 }
 
@@ -1178,7 +1178,7 @@ const extractLatestCodexSessionIdFromLog = (logPath: string): string | null => {
     if (!stats.isFile() || stats.size <= 0) {
       return null;
     }
-    const maxBytes = 512 * 1024;
+    const maxBytes = 16 * 1024 * 1024;
     const fd = fs.openSync(logPath, 'r');
     try {
       const bytesToRead = Math.min(stats.size, maxBytes);
@@ -1379,9 +1379,6 @@ const discoverRecoverableInactiveCodexTodoSessions = (
       const codexSessionId = extractLatestCodexSessionIdFromLog(
         path.join(sessionPath, 'codex-cli.log')
       );
-      if (!codexSessionId) {
-        continue;
-      }
       seenSessionIds.add(sessionId);
       candidates.push({
         agentId,
@@ -1409,7 +1406,7 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
   let nativeStarted = 0;
   let fallbackStarted = 0;
   let failed = 0;
-  const skippedSessionIds = new Set<string>();
+  const todoFallbackSkippedSessionIds = new Set<string>();
 
   for (const record of records) {
     const provider =
@@ -1418,29 +1415,39 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
       typeof record.codexSessionId === 'string' && record.codexSessionId.trim().length > 0
         ? record.codexSessionId.trim()
         : null;
-    if (typeof record.sessionId === 'string' && record.sessionId.trim().length > 0) {
-      skippedSessionIds.add(record.sessionId.trim());
-    }
-    if (provider !== 'codex' || !codexSessionId || !record.sessionId || !record.agentId) {
-      continue;
-    }
+    const recordSessionId =
+      typeof record.sessionId === 'string' && record.sessionId.trim().length > 0
+        ? record.sessionId.trim()
+        : null;
     if (
       record.prewarm === true ||
       record.hiddenUntilUserMessage === true ||
       record.awaitingUserMessage === true ||
       record.pausedByUser === true
     ) {
+      if (recordSessionId) {
+        todoFallbackSkippedSessionIds.add(recordSessionId);
+      }
       continue;
     }
 
-    if (hasLiveInvocationForSession(record.sessionId)) {
+    if (recordSessionId && hasLiveInvocationForSession(recordSessionId)) {
+      todoFallbackSkippedSessionIds.add(recordSessionId);
       continue;
     }
+
     if (
       record.ownerProcessPid &&
       record.ownerProcessPid !== process.pid &&
       isProcessAlive(record.ownerProcessPid)
     ) {
+      if (recordSessionId) {
+        todoFallbackSkippedSessionIds.add(recordSessionId);
+      }
+      continue;
+    }
+
+    if (provider !== 'codex' || !recordSessionId || !record.agentId) {
       continue;
     }
 
@@ -1450,16 +1457,24 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
       continue;
     }
 
+    if (!codexSessionId) {
+      removePersistedInvocationRecord(record.streamId);
+      console.warn(
+        `⚠️ [ProviderInvocationRegistry] Removed stale Codex invocation without native session id; preserving any orphan Codex pid and allowing todo fallback recovery session=${recordSessionId}`
+      );
+      continue;
+    }
+
     attempted += 1;
-    terminatePersistedInvocationPid(record.pid);
+    todoFallbackSkippedSessionIds.add(recordSessionId);
 
     console.log(
-      `🔄 [ProviderInvocationRegistry] Recovering stale Codex invocation session=${record.sessionId} codexSession=${codexSessionId}`
+      `🔄 [ProviderInvocationRegistry] Recovering stale Codex invocation session=${recordSessionId} codexSession=${codexSessionId}`
     );
 
     const nativeStartedOk = await invokeSession({
       agentId: record.agentId,
-      sessionId: record.sessionId,
+      sessionId: recordSessionId,
       query: 'continue',
       model: typeof record.model === 'string' ? record.model : null,
       provider: 'codex',
@@ -1479,7 +1494,7 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
     );
     const fallbackStartedOk = await invokeSession({
       agentId: record.agentId,
-      sessionId: record.sessionId,
+      sessionId: recordSessionId,
       query:
         'The previous app process stopped before this session finished. Continue the pending user request from the existing conversation context and call p1_system respond_to_user when finished or blocked.',
       model: typeof record.model === 'string' ? record.model : null,
@@ -1497,7 +1512,9 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
     failed += 1;
   }
 
-  const inactiveTodoSessions = discoverRecoverableInactiveCodexTodoSessions(skippedSessionIds);
+  const inactiveTodoSessions = discoverRecoverableInactiveCodexTodoSessions(
+    todoFallbackSkippedSessionIds
+  );
   if (inactiveTodoSessions.length > 0) {
     console.log(
       `[ProviderInvocationRegistry] Found ${inactiveTodoSessions.length} inactive Codex todo session(s) for recovery: ${inactiveTodoSessions
@@ -1508,7 +1525,7 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
   for (const session of inactiveTodoSessions) {
     attempted += 1;
     console.log(
-      `🔄 [ProviderInvocationRegistry] Recovering inactive Codex session with unresolved todos session=${session.sessionId} codexSession=${session.codexSessionId}`
+      `🔄 [ProviderInvocationRegistry] Recovering inactive Codex session with unresolved todos session=${session.sessionId} codexSession=${session.codexSessionId ?? 'none'}`
     );
 
     const nativeStartedOk = await invokeSession({
@@ -5017,7 +5034,7 @@ export class ChatOrchestratorService {
           : 'Exited without respond_to_user or request_clarification (max restart attempts reached)';
         if (hasUnresolvedTodos) {
           console.warn(
-            `⚠️ [ChatOrchestratorService] Session ${sessionId} exiting with unresolved todos; keeping UI active`,
+            `⚠️ [ChatOrchestratorService] Session ${sessionId} exiting with unresolved todos after recovery attempts; requesting UI auto-continue if connected`,
             { unresolvedMessage: unresolvedMessage ?? null }
           );
         }
@@ -5029,6 +5046,7 @@ export class ChatOrchestratorService {
           reason,
           sessionId,
           agentId,
+          autoContinue: hasUnresolvedTodos,
           ...stopContext,
         });
         if (hasUnresolvedTodos) {
@@ -5203,9 +5221,18 @@ export class ChatOrchestratorService {
     copyIfExists('version.json');
     copyIfExists('installation_id');
     copyIfExists('models_cache.json');
-    copyIfExists('state_5.sqlite');
-    copyIfExists('state_5.sqlite-shm');
-    copyIfExists('state_5.sqlite-wal');
+    // Do not copy Codex state_*.sqlite files: they contain thread-to-rollout
+    // indexes from other sessions and can corrupt native resume in this session.
+    for (const filename of ['state_5.sqlite', 'state_5.sqlite-shm', 'state_5.sqlite-wal']) {
+      try {
+        fs.rmSync(path.join(codexDir, filename), { force: true });
+      } catch (error) {
+        console.warn(
+          `⚠️ [ChatOrchestratorService] Failed to remove session Codex state ${filename}:`,
+          error
+        );
+      }
+    }
 
     return {
       homeDir: root,
@@ -5501,6 +5528,9 @@ export class ChatOrchestratorService {
       systemPrefill?: string | null;
     }
   ): void {
+    if (process.env.AGLIT_PROMPT_DEBUG_LOGS !== '1') {
+      return;
+    }
     try {
       const logPath = path.join(sessionPath, 'prompt-debug.jsonl');
       const payload = JSON.stringify(entry);

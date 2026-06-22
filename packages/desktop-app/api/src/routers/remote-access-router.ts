@@ -73,6 +73,13 @@ export type RemoteAccessRouters = {
 const REMOTE_PAGE_FALLBACK_AGENT_ID =
   (process.env.REMOTE_DEMO_AGENT_ID || 'root-agent').trim() || 'root-agent';
 const SAFE_REMOTE_BODY_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+const shouldLogRemoteAccessInfo = (): boolean => process.env.AGLIT_REMOTE_ACCESS_INFO_LOGS === '1';
+
+const logRemoteAccessInfo = (...args: Parameters<typeof console.log>): void => {
+  if (shouldLogRemoteAccessInfo()) {
+    console.log(...args);
+  }
+};
 
 type RemoteAccessBodyRequest = Request & {
   decryptedBody?: unknown;
@@ -761,7 +768,7 @@ const handleStartDesktopLiveStream = async (req: Request, res: Response) => {
     });
     const startInteractiveCaptureMs = Date.now() - interactiveStartedAt;
 
-    console.log('[RemoteAccessRouter] Desktop live stream start timing', {
+    logRemoteAccessInfo('[RemoteAccessRouter] Desktop live stream start timing', {
       sessionId,
       streamId,
       requestedAgentId,
@@ -797,7 +804,7 @@ const handleStartDesktopLiveStream = async (req: Request, res: Response) => {
       },
     });
     const seedFirstFrameMs = Date.now() - seedStartedAt;
-    console.log('[RemoteAccessRouter] Desktop live stream seeded first frame', {
+    logRemoteAccessInfo('[RemoteAccessRouter] Desktop live stream seeded first frame', {
       sessionId,
       streamId,
       requestedAgentId,
@@ -874,11 +881,33 @@ const lazyMount = (factory: () => Router) => {
 const createSurfaceApiRouter = (): Router => {
   const router = Router();
   const alreadyAuthenticated: RequestHandler = (_req, _res, next) => next();
+  const tryHandleWorkspaceTaskFastPath = async (
+    req: Request,
+    res: Response
+  ): Promise<boolean> => {
+    const body = req.body;
+    const params =
+      body && typeof body === 'object' && !Array.isArray(body)
+        ? (body as { params?: unknown }).params
+        : null;
+    const toolName =
+      params && typeof params === 'object' && !Array.isArray(params)
+        ? (params as { name?: unknown }).name
+        : null;
+    if (toolName !== 'p1_task') {
+      return false;
+    }
+    const workspaceId = getRemoteWorkspaceIdFromRequest(req) ?? undefined;
+    const { tryHandleDirectWorkspaceTaskToolExecution } = await import(
+      './remote-access-workspace-task-fast-path'
+    );
+    return tryHandleDirectWorkspaceTaskToolExecution(req.body, workspaceId, res);
+  };
 
   router.use(remoteAccessSecurity);
   router.use((req, _res, next) => {
     if (req.path === '/chats/init') {
-      console.log('[RemoteAccessRouter] chats/init:incoming', {
+      logRemoteAccessInfo('[RemoteAccessRouter] chats/init:incoming', {
         method: req.method,
         path: req.path,
         originalUrl: req.originalUrl,
@@ -911,7 +940,7 @@ const createSurfaceApiRouter = (): Router => {
   // the full auth + 2FA requirement + E2E context for all protected paths.
   router.use((req, _res, next) => {
     if (req.path === '/chats/init') {
-      console.log('[RemoteAccessRouter] chats/init:after-two-factor', {
+      logRemoteAccessInfo('[RemoteAccessRouter] chats/init:after-two-factor', {
         method: req.method,
         path: req.path,
         originalUrl: req.originalUrl,
@@ -922,7 +951,7 @@ const createSurfaceApiRouter = (): Router => {
   router.use(decryptRemoteMutationBodyMiddleware);
   router.use((req, _res, next) => {
     if (req.path === '/chats/init') {
-      console.log('[RemoteAccessRouter] chats/init:after-decrypt', {
+      logRemoteAccessInfo('[RemoteAccessRouter] chats/init:after-decrypt', {
         method: req.method,
         path: req.path,
         originalUrl: req.originalUrl,
@@ -1100,9 +1129,15 @@ const createSurfaceApiRouter = (): Router => {
     return res.json({ success: true, conversation });
   });
   router.post('/agents/:agentId/tools/execute', async (req, res) => {
+    if (await tryHandleWorkspaceTaskFastPath(req, res)) {
+      return;
+    }
     return container.resolve(AgentManagementService).executeAgentTool(req, res);
   });
   router.post('/tools/execute', async (req, res) => {
+    if (await tryHandleWorkspaceTaskFastPath(req, res)) {
+      return;
+    }
     req.params = {
       ...(req.params ?? {}),
       agentId: await resolveRemoteToolExecutionAgentId(req),

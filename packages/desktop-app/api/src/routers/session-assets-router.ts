@@ -31,8 +31,7 @@ const DEVICE_LATEST_FRAME_CAPTURE_TIMEOUT_MS = Math.max(
 );
 const DEVICE_LATEST_FRAME_FAILURE_BACKOFF_MS = Math.max(
   1000,
-  Number.parseInt(process.env.AGLIT_DEVICE_LATEST_FRAME_FAILURE_BACKOFF_MS || '30000', 10) ||
-    30000
+  Number.parseInt(process.env.AGLIT_DEVICE_LATEST_FRAME_FAILURE_BACKOFF_MS || '30000', 10) || 30000
 );
 const HOST_FILE_TEXT_EXTENSIONS = new Set([
   '.txt',
@@ -302,6 +301,8 @@ type SnapshotAnnotation = {
 };
 
 const LIVE_STREAM_STATE_SEGMENTS = ['live-streams', 'state.json'] as const;
+const LIVE_STREAM_EVENTS_SEGMENTS = ['live-streams', 'events.jsonl'] as const;
+const LIVE_STREAM_EVENT_FALLBACK_MAX_BYTES = 512 * 1024;
 const HOST_FILE_SEGMENT = 'host-file' as const;
 const PHOTO_STREAM_ICON_FALLBACK = (() => {
   const svg = `
@@ -564,6 +565,26 @@ const normalizeAssetPathForRequest = (
   }
 
   if (path.isAbsolute(value) && !value.startsWith('/session-assets/')) {
+    const normalizedAbsolutePath = value.split('\\').join('/');
+    const sessionMarkers = [
+      `/sessions/${sessionId}/`,
+      `/sessions/${encodeURIComponent(sessionId)}/`,
+    ];
+    for (const marker of sessionMarkers) {
+      const markerIndex = normalizedAbsolutePath.indexOf(marker);
+      if (markerIndex < 0) {
+        continue;
+      }
+      const relativePath = normalizedAbsolutePath.slice(markerIndex + marker.length);
+      if (relativePath.trim().length === 0) {
+        break;
+      }
+      return `/session-assets/sessions/${encodeURIComponent(sessionId)}/${relativePath
+        .split('/')
+        .filter(Boolean)
+        .map(segment => encodeURIComponent(segment))
+        .join('/')}`;
+    }
     return `/session-assets/sessions/${encodeURIComponent(sessionId)}/${HOST_FILE_SEGMENT}?path=${encodeURIComponent(value)}`;
   }
 
@@ -679,6 +700,153 @@ const snapshotMergeKey = (snapshot: LiveStreamSnapshot, fallbackStreamId: string
   return `fallback:${fallbackStreamId}`;
 };
 
+const hasUsableVisualFrame = (snapshot: LiveStreamSnapshot): boolean => {
+  const frames = Array.isArray(snapshot.frames) ? snapshot.frames : [];
+  return frames.some(frame => {
+    if (!frame || typeof frame !== 'object') {
+      return false;
+    }
+    const record = frame as Record<string, unknown>;
+    return typeof record.path === 'string' && record.path.trim().length > 0;
+  });
+};
+
+const framePathExistsForSession = (
+  framePath: string,
+  sessionId: string,
+  storageManager: FileStorageManager
+): boolean => {
+  if (!framePath.trim()) {
+    return false;
+  }
+  if (path.isAbsolute(framePath)) {
+    return fs.existsSync(framePath);
+  }
+
+  const sessionAssetPrefixes = [
+    `/session-assets/sessions/${sessionId}/`,
+    `/session-assets/sessions/${encodeURIComponent(sessionId)}/`,
+    `aglit-ai://session/sessions/${sessionId}/`,
+    `aglit-ai://session/sessions/${encodeURIComponent(sessionId)}/`,
+  ];
+  for (const prefix of sessionAssetPrefixes) {
+    if (!framePath.startsWith(prefix)) {
+      continue;
+    }
+    const relativePath = framePath.slice(prefix.length);
+    if (!relativePath.trim()) {
+      return false;
+    }
+    const decodedSegments = relativePath
+      .split('/')
+      .filter(Boolean)
+      .map(segment => {
+        try {
+          return decodeURIComponent(segment);
+        } catch {
+          return segment;
+        }
+      });
+    const assetPath = storageManager.getFullFilePath(['sessions', sessionId, ...decodedSegments], {
+      ensureDirectory: false,
+    });
+    return fs.existsSync(assetPath);
+  }
+
+  return true;
+};
+
+const filterExistingSnapshotFrames = (
+  snapshot: LiveStreamSnapshot,
+  sessionId: string,
+  storageManager: FileStorageManager
+): LiveStreamSnapshot | null => {
+  const frames = Array.isArray(snapshot.frames) ? snapshot.frames : [];
+  const existingFrames = frames.filter(frame => {
+    if (!frame || typeof frame !== 'object') {
+      return false;
+    }
+    const record = frame as Record<string, unknown>;
+    const framePath = typeof record.path === 'string' ? record.path : '';
+    return framePathExistsForSession(framePath, sessionId, storageManager);
+  });
+  if (existingFrames.length === 0) {
+    return null;
+  }
+  return {
+    ...snapshot,
+    frames: existingFrames,
+  };
+};
+
+const readTailUtf8 = (filePath: string, maxBytes: number): string => {
+  const stat = fs.statSync(filePath);
+  if (!stat.isFile() || stat.size <= 0) {
+    return '';
+  }
+  const bytesToRead = Math.min(stat.size, maxBytes);
+  const start = stat.size - bytesToRead;
+  const fd = fs.openSync(filePath, 'r');
+  try {
+    const buffer = Buffer.alloc(bytesToRead);
+    const bytesRead = fs.readSync(fd, buffer, 0, bytesToRead, start);
+    let text = buffer.subarray(0, bytesRead).toString('utf8');
+    if (start > 0) {
+      const firstNewline = text.indexOf('\n');
+      text = firstNewline >= 0 ? text.slice(firstNewline + 1) : '';
+    }
+    return text;
+  } finally {
+    fs.closeSync(fd);
+  }
+};
+
+const readLiveStreamEventSnapshots = (
+  sessionId: string,
+  storageManager: FileStorageManager
+): LiveStreamSnapshot[] => {
+  const eventsPath = storageManager.getFullFilePath(
+    ['sessions', sessionId, ...LIVE_STREAM_EVENTS_SEGMENTS],
+    { ensureDirectory: false }
+  );
+  if (!fs.existsSync(eventsPath)) {
+    return [];
+  }
+
+  try {
+    const raw = readTailUtf8(eventsPath, LIVE_STREAM_EVENT_FALLBACK_MAX_BYTES);
+    if (!raw.trim()) {
+      return [];
+    }
+    const snapshots: LiveStreamSnapshot[] = [];
+    for (const line of raw.split('\n')) {
+      const trimmed = line.trim();
+      if (!trimmed) {
+        continue;
+      }
+      try {
+        const parsed = JSON.parse(trimmed) as LiveStreamSnapshot;
+        if (!parsed || typeof parsed !== 'object' || !hasUsableVisualFrame(parsed)) {
+          continue;
+        }
+        const filtered = filterExistingSnapshotFrames(parsed, sessionId, storageManager);
+        if (filtered) {
+          snapshots.push(filtered);
+        }
+      } catch {
+        // A truncated or partially-written event should not block page hydration.
+      }
+    }
+    return snapshots;
+  } catch (error) {
+    console.warn(
+      `⚠️ [SessionAssetsRouter] Failed to read live stream event fallback for ${sessionId}:`,
+      error
+    );
+    return [];
+  }
+};
+
 const loadMergedLiveStreamState = (
   requestedAgentId: string,
   sessionId: string,
@@ -688,6 +856,16 @@ const loadMergedLiveStreamState = (
   const candidates = candidateAgentsForSession(requestedAgentId, sessionId, storageManager);
   const merged = new Map<string, LiveStreamSnapshot>();
   let foundAny = false;
+
+  const mergeSnapshot = (streamId: string, snapshot: LiveStreamSnapshot): void => {
+    const mergeKey = snapshotMergeKey(snapshot, streamId);
+    const existing = merged.get(mergeKey);
+    if (!existing) {
+      merged.set(mergeKey, snapshot);
+      return;
+    }
+    merged.set(mergeKey, mergeSnapshotEntries(existing, snapshot));
+  };
 
   if (liveStreamStateService) {
     for (const agentId of candidates) {
@@ -700,14 +878,7 @@ const loadMergedLiveStreamState = (
         if (!snapshotValue || typeof snapshotValue !== 'object') {
           continue;
         }
-        const snapshot = snapshotValue as LiveStreamSnapshot;
-        const mergeKey = snapshotMergeKey(snapshot, streamId);
-        const existing = merged.get(mergeKey);
-        if (!existing) {
-          merged.set(mergeKey, snapshot);
-          continue;
-        }
-        merged.set(mergeKey, mergeSnapshotEntries(existing, snapshot));
+        mergeSnapshot(streamId, snapshotValue as LiveStreamSnapshot);
       }
     }
   }
@@ -726,13 +897,7 @@ const loadMergedLiveStreamState = (
           if (!snapshot || typeof snapshot !== 'object') {
             continue;
           }
-          const mergeKey = snapshotMergeKey(snapshot, streamId);
-          const existing = merged.get(mergeKey);
-          if (!existing) {
-            merged.set(mergeKey, snapshot);
-            continue;
-          }
-          merged.set(mergeKey, mergeSnapshotEntries(existing, snapshot));
+          mergeSnapshot(streamId, snapshot);
         }
       }
     } catch (error) {
@@ -741,6 +906,15 @@ const loadMergedLiveStreamState = (
         error
       );
     }
+  }
+
+  const eventSnapshots = readLiveStreamEventSnapshots(sessionId, storageManager);
+  if (eventSnapshots.length > 0) {
+    foundAny = true;
+    eventSnapshots.forEach((snapshot, index) => {
+      const streamId = typeof snapshot.streamId === 'string' ? snapshot.streamId : `event-${index}`;
+      mergeSnapshot(streamId, snapshot);
+    });
   }
 
   if (!foundAny) {

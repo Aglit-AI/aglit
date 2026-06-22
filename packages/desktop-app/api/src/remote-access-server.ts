@@ -98,6 +98,14 @@ const DEVICE_LATEST_FRAME_SESSION_SEGMENTS = [
   'desktop',
   'latest.png',
 ] as const;
+const shouldLogRemoteAccessInfo = (): boolean => process.env.AGLIT_REMOTE_ACCESS_INFO_LOGS === '1';
+
+const logRemoteAccessInfo = (...args: Parameters<typeof console.log>): void => {
+  if (shouldLogRemoteAccessInfo()) {
+    console.log(...args);
+  }
+};
+
 const DEVICE_LATEST_FRAME_CACHE_MS = Math.max(
   0,
   Number.parseInt(process.env.AGLIT_DEVICE_LATEST_FRAME_CACHE_MS || '750', 10) || 750
@@ -1886,7 +1894,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       req.path === '/chats/init';
     const chatsInitStartedAt = Date.now();
     if (isChatsInitRequest) {
-      console.log('[RemoteAccess] chats/init auth gate:start', {
+      logRemoteAccessInfo('[RemoteAccess] chats/init auth gate:start', {
         baseUrl: req.baseUrl,
         path: req.path,
         hasRemoteOwnerContext: hasRemoteOwnerContext(req),
@@ -1949,7 +1957,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         req.params?.deviceId);
     if (hasRemoteSessionBindingHeader && hasWorkspaceOrDeviceScope) {
       if (isChatsInitRequest) {
-        console.log('[RemoteAccess] chats/init auth gate:remote-session-binding', {
+        logRemoteAccessInfo('[RemoteAccess] chats/init auth gate:remote-session-binding', {
           totalMs: Date.now() - chatsInitStartedAt,
         });
       }
@@ -2002,7 +2010,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       const referenceLookupStartedAt = Date.now();
       const workspaceAgentId = await resolveWorkspaceReferenceAgentId(expectedReferenceId);
       if (isChatsInitRequest) {
-        console.log('[RemoteAccess] chats/init auth gate:reference-agent', {
+        logRemoteAccessInfo('[RemoteAccess] chats/init auth gate:reference-agent', {
           expectedReferenceId,
           resolved: Boolean(workspaceAgentId),
           elapsedMs: Date.now() - referenceLookupStartedAt,
@@ -2040,7 +2048,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
     if (hasRemoteOwnerContext(req)) {
       if (isChatsInitRequest) {
-        console.log('[RemoteAccess] chats/init auth gate:remote-owner-context', {
+        logRemoteAccessInfo('[RemoteAccess] chats/init auth gate:remote-owner-context', {
           agentId,
           totalMs: Date.now() - chatsInitStartedAt,
         });
@@ -2054,7 +2062,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       const loadResourcesStartedAt = Date.now();
       const { chatConfig } = await RemoteAccessAssetsServer.loadChatResources(agentId);
       if (isChatsInitRequest) {
-        console.log('[RemoteAccess] chats/init auth gate:resources-loaded', {
+        logRemoteAccessInfo('[RemoteAccess] chats/init auth gate:resources-loaded', {
           agentId,
           elapsedMs: Date.now() - loadResourcesStartedAt,
           totalMs: Date.now() - chatsInitStartedAt,
@@ -2063,7 +2071,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       const authStateStartedAt = Date.now();
       const authState = await resolvePublicRouteAuthState(req, res, chatConfig);
       if (isChatsInitRequest) {
-        console.log('[RemoteAccess] chats/init auth gate:auth-state', {
+        logRemoteAccessInfo('[RemoteAccess] chats/init auth gate:auth-state', {
           authenticated: authState.authenticated,
           authMode: authState.authMode,
           requiresEmail: authState.requiresEmail,
@@ -2093,7 +2101,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         rememberLoopbackHostRemoteContext(req, authState.apiKey);
       }
       if (isChatsInitRequest) {
-        console.log('[RemoteAccess] chats/init auth gate:next', {
+        logRemoteAccessInfo('[RemoteAccess] chats/init auth gate:next', {
           agentId,
           totalMs: Date.now() - chatsInitStartedAt,
         });
@@ -2598,25 +2606,26 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       }
     })();
 
+    const activeProviderSessionIds = new Set<string>();
     const activeSessionIds = new Set<string>();
     activeProviderInvocations.forEach(invocation => {
-      if (invocation.streamId) activeSessionIds.add(invocation.streamId);
-      if (invocation.sessionId) activeSessionIds.add(invocation.sessionId);
+      if (invocation.streamId) activeProviderSessionIds.add(invocation.streamId);
+      if (invocation.sessionId) activeProviderSessionIds.add(invocation.sessionId);
     });
+    activeProviderSessionIds.forEach(sessionId => activeSessionIds.add(sessionId));
     activeWebRtcSessions.forEach(session => {
       activeSessionIds.add(session.sessionId);
-      activeSessionIds.add(session.chatSessionId);
-      activeSessionIds.add(session.streamId);
-      if (session.agentId) activeSessionIds.add(session.agentId);
     });
+    const activeWebRtcSessionIds = activeWebRtcSessions.map(session => session.sessionId);
 
     return res.json({
       activeProviderInvocations: activeProviderInvocations.length,
       activeTerminalSessions: 0,
       activeWebRtcSessions: activeWebRtcSessions.length,
       activeRemoteSessions: 0,
+      activeProviderSessionIds: [...activeProviderSessionIds],
       activeSessionIds: [...activeSessionIds],
-      activeWebRtcSessionIds: activeWebRtcSessions.map(session => session.sessionId),
+      activeWebRtcSessionIds,
       generationId: process.env.AGLIT_DEPLOY_GENERATION_ID || null,
       timestamp: new Date().toISOString(),
     });
@@ -4022,7 +4031,7 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
                 return;
               }
 
-              console.log(`🎤 [VoiceWS] Remote session auth`, {
+              logRemoteAccessInfo(`🎤 [VoiceWS] Remote session auth`, {
                 userEmail,
                 hasToken: Boolean(remoteSessionToken),
                 hasSignature,
@@ -4039,7 +4048,7 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
                   );
                   // Attach the encryption key to the request for the voice service to use
                   (request as any).__e2eEncryptionKey = key;
-                  console.log(
+                  logRemoteAccessInfo(
                     `🔐 [VoiceWS] Attached encryption key for session ${session.sessionId.slice(0, 8)}`
                   );
                 } catch {

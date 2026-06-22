@@ -65,6 +65,7 @@ const RECENT_PREVIEW_TEXT_LIMIT = 200;
 const TOOL_USE_PREVIEW_SCAN_LIMIT = 40;
 const LIVE_STREAM_SNAPSHOT_FRAME_LIMIT = 12;
 const SESSION_DETAIL_TOOL_STATE_SCAN_LIMIT = 200;
+const DEFAULT_FULL_TOOL_DATA_TOOL_EXECUTION_LIMIT = 40;
 const TOOL_RESULT_PROJECTION_TEXT_LIMIT = 20_000;
 const SPAWNED_SUBSESSION_TOOL_SCAN_LIMIT = 80;
 const PREVIEW_IMAGE_EXTENSION_REGEX = /\.(png|jpe?g|webp|gif|bmp|avif|svg)$/i;
@@ -749,12 +750,11 @@ export class ChatHistoryService {
         if (!conversation) {
           continue;
         }
-        if (
-          !includeHidden &&
-          (this.isHiddenSessionConversation(conversation) ||
-            this.isEmptyShellConversationForRecents(conversation) ||
-            !this.hasRealUserMessageForRecents(conversation))
-        ) {
+        const isHiddenOrEmptyShellConversation =
+          this.isHiddenSessionConversation(conversation) ||
+          this.isEmptyShellConversationForRecents(conversation);
+        const lacksRealUserMessage = !this.hasRealUserMessageForRecents(conversation);
+        if ((!includeHidden && isHiddenOrEmptyShellConversation) || lacksRealUserMessage) {
           const sessionContext =
             conversation.sessionContext && typeof conversation.sessionContext === 'object'
               ? (conversation.sessionContext as Record<string, unknown>)
@@ -1719,13 +1719,22 @@ export class ChatHistoryService {
     agentId?: string | null,
     options: Partial<ConversationHydrationOptions> = {}
   ): Promise<SessionConversation | null> {
+    const includeToolExecutions = options.includeToolExecutions ?? true;
+    const includeFullToolData = options.includeFullToolData ?? true;
+    const toolExecutionLimit =
+      includeToolExecutions &&
+      includeFullToolData &&
+      options.toolExecutionLimit === undefined &&
+      options.toolExecutionOffset === undefined
+        ? DEFAULT_FULL_TOOL_DATA_TOOL_EXECUTION_LIMIT
+        : options.toolExecutionLimit;
     const hydrationOptions: ConversationHydrationOptions = {
       includeMessages: options.includeMessages ?? true,
-      includeToolExecutions: options.includeToolExecutions ?? true,
-      includeFullToolData: options.includeFullToolData ?? true,
+      includeToolExecutions,
+      includeFullToolData,
       messageLimit: options.messageLimit,
       messageOffset: options.messageOffset,
-      toolExecutionLimit: options.toolExecutionLimit,
+      toolExecutionLimit,
       toolExecutionOffset: options.toolExecutionOffset,
     };
     const requestedAgentId = agentId?.trim() || null;
@@ -2679,6 +2688,15 @@ export class ChatHistoryService {
     const toolExecutions = options.includeToolExecutions
       ? this.stripFullToolDataForProjection(pagedToolExecutions.items, options.includeFullToolData)
       : [];
+    const toolExecutionOffset = toNonNegativeInt(options.toolExecutionOffset, 0);
+    const loadedToolExecutionCount = toolExecutions.length;
+    const hasOlderToolExecutions =
+      options.includeToolExecutions &&
+      (pagedToolExecutions.hasOlder ||
+        toolExecutionOffset + loadedToolExecutionCount < totalToolExecutions);
+    const nextToolExecutionOffset = hasOlderToolExecutions
+      ? toolExecutionOffset + loadedToolExecutionCount
+      : pagedToolExecutions.nextOffset;
 
     // Use messages based on options
     const totalMessages =
@@ -2690,6 +2708,14 @@ export class ChatHistoryService {
       offset: options.messageOffset,
     });
     let messages = options.includeMessages ? pagedMessages.items : [];
+    const messageOffset = toNonNegativeInt(options.messageOffset, 0);
+    const loadedMessageCount = messages.length;
+    const hasOlderMessages =
+      options.includeMessages &&
+      (pagedMessages.hasOlder || messageOffset + loadedMessageCount < totalMessages);
+    const nextMessageOffset = hasOlderMessages
+      ? messageOffset + loadedMessageCount
+      : pagedMessages.nextOffset;
 
     // Treat both "unknown" and explicit MCP providers as external MCP
     const providerKey = providerSettings?.chatProvider
@@ -2800,13 +2826,13 @@ ${toolsList}
     );
     const sessionContext = {
       totalMessages,
-      loadedMessageCount: messages.length,
-      hasOlderMessages: options.includeMessages ? pagedMessages.hasOlder : false,
-      nextMessageOffset: options.includeMessages ? pagedMessages.nextOffset : 0,
+      loadedMessageCount,
+      hasOlderMessages,
+      nextMessageOffset: options.includeMessages ? nextMessageOffset : 0,
       totalToolCalls: totalToolExecutions,
-      loadedToolExecutionCount: toolExecutions.length,
-      hasOlderToolExecutions: options.includeToolExecutions ? pagedToolExecutions.hasOlder : false,
-      nextToolExecutionOffset: options.includeToolExecutions ? pagedToolExecutions.nextOffset : 0,
+      loadedToolExecutionCount,
+      hasOlderToolExecutions,
+      nextToolExecutionOffset: options.includeToolExecutions ? nextToolExecutionOffset : 0,
       hasError: allToolExecutions.some(t => t.isError),
       providerSettings,
       ...(agentVersion ? { agentVersion } : {}),
@@ -2903,6 +2929,22 @@ ${toolsList}
       limit: options.toolExecutionLimit,
       offset: options.toolExecutionOffset,
     });
+    const loadedMessageCount = options.includeMessages ? pagedMessages.items.length : 0;
+    const messageOffset = toNonNegativeInt(options.messageOffset, 0);
+    const hasOlderMessages =
+      options.includeMessages &&
+      (pagedMessages.hasOlder || messageOffset + loadedMessageCount < totalMessages);
+    const nextMessageOffset = hasOlderMessages
+      ? messageOffset + loadedMessageCount
+      : pagedMessages.nextOffset;
+    const loadedToolExecutionCount = options.includeToolExecutions ? pagedTools.items.length : 0;
+    const toolExecutionOffset = toNonNegativeInt(options.toolExecutionOffset, 0);
+    const hasOlderToolExecutions =
+      options.includeToolExecutions &&
+      (pagedTools.hasOlder || toolExecutionOffset + loadedToolExecutionCount < totalToolExecutions);
+    const nextToolExecutionOffset = hasOlderToolExecutions
+      ? toolExecutionOffset + loadedToolExecutionCount
+      : pagedTools.nextOffset;
 
     return {
       ...conversation,
@@ -2913,13 +2955,13 @@ ${toolsList}
       sessionContext: {
         ...(conversation.sessionContext ?? {}),
         totalMessages,
-        loadedMessageCount: options.includeMessages ? pagedMessages.items.length : 0,
-        hasOlderMessages: options.includeMessages ? pagedMessages.hasOlder : false,
-        nextMessageOffset: options.includeMessages ? pagedMessages.nextOffset : 0,
+        loadedMessageCount,
+        hasOlderMessages,
+        nextMessageOffset: options.includeMessages ? nextMessageOffset : 0,
         totalToolCalls: totalToolExecutions,
-        loadedToolExecutionCount: options.includeToolExecutions ? pagedTools.items.length : 0,
-        hasOlderToolExecutions: options.includeToolExecutions ? pagedTools.hasOlder : false,
-        nextToolExecutionOffset: options.includeToolExecutions ? pagedTools.nextOffset : 0,
+        loadedToolExecutionCount,
+        hasOlderToolExecutions,
+        nextToolExecutionOffset: options.includeToolExecutions ? nextToolExecutionOffset : 0,
       },
     };
   }

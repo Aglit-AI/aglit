@@ -79,6 +79,18 @@ function isProductionPushBaseUrl(url: string): boolean {
   }
 }
 
+function notificationFallbackBody(message: string | undefined, fallback: string): string {
+  const trimmed = typeof message === 'string' ? message.trim().replace(/\s+/g, ' ') : '';
+  if (!trimmed) {
+    return fallback;
+  }
+  const maxLength = 220;
+  if (trimmed.length <= maxLength) {
+    return trimmed;
+  }
+  return `${trimmed.slice(0, maxLength - 1).trimEnd()}…`;
+}
+
 /**
  * Check if a push token looks like a valid APNs device token.
  * Real APNs tokens are 64-character hex strings.
@@ -933,11 +945,12 @@ export class PushNotificationService {
   ): Promise<PushNotificationDeliveryResult[]> {
     // Generic title/body for unencrypted envelope (what Apple servers see)
     const genericTitle = 'Aglit AI';
-    const genericBody = 'Your task is complete';
+    const genericBody = notificationFallbackBody(options?.finalMessage, 'Your task is complete');
+    const deepLink = `${APP_SCHEME}://session/${agentId}/${sessionId}`;
 
     // Sensitive title/body for encrypted payload (what user sees after decryption)
     const sensitiveTitle = options?.agentName || 'Aglit AI';
-    const sensitiveBody = options?.finalMessage || 'Your task is complete';
+    const sensitiveBody = notificationFallbackBody(options?.finalMessage, 'Your task is complete');
 
     const sensitivePayload = {
       type: 'session_completed',
@@ -945,7 +958,7 @@ export class PushNotificationService {
       body: sensitiveBody,
       agentId,
       sessionId,
-      deepLink: `${APP_SCHEME}://session/${agentId}/${sessionId}`,
+      deepLink,
       ...(options?.imageUrl ? { imageUrl: options.imageUrl } : {}),
     };
 
@@ -954,7 +967,11 @@ export class PushNotificationService {
       title: genericTitle,
       body: genericBody,
       actionable: false,
-      data: {},
+      data: {
+        agentId,
+        sessionId,
+        deepLink,
+      },
       ...(options?.imageUrl ? { imageUrl: options.imageUrl } : {}),
     };
 
