@@ -278,6 +278,45 @@ export function getVisibleCollapsedStreams({
   return desktopStreams;
 }
 
+export function shouldAllowPublicSidebarStreamPane({
+  isRemoteScopedWorkspaceStreamSurface,
+  isRemoteScopedWorkspaceChatSurface,
+  isExistingRouteChatSession,
+  hasVisibleChatMessages,
+}: {
+  isRemoteScopedWorkspaceStreamSurface: boolean;
+  isRemoteScopedWorkspaceChatSurface: boolean;
+  isExistingRouteChatSession: boolean;
+  hasVisibleChatMessages: boolean;
+}): boolean {
+  if (isRemoteScopedWorkspaceStreamSurface) {
+    return true;
+  }
+  if (!isRemoteScopedWorkspaceChatSurface) {
+    return false;
+  }
+  return !isExistingRouteChatSession && !hasVisibleChatMessages;
+}
+
+export function shouldShowCollapsedStreamPreviews({
+  isVoiceMode,
+  isPublicLayout,
+  isExistingRouteChatSession,
+  hasVisibleChatMessages,
+  windowed = false,
+}: {
+  isVoiceMode: boolean;
+  isPublicLayout: boolean;
+  isExistingRouteChatSession: boolean;
+  hasVisibleChatMessages: boolean;
+  windowed?: boolean;
+}): boolean {
+  if (isVoiceMode || !isPublicLayout || windowed) {
+    return false;
+  }
+  return isExistingRouteChatSession && hasVisibleChatMessages;
+}
+
 export function getPersistedLastLiveStreamId(sessionId: string | null | undefined): string | null {
   if (typeof window === 'undefined') {
     return null;
