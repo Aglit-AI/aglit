@@ -169,14 +169,15 @@ describe('ChatHistoryService', () => {
       });
 
       expect(conversation).not.toBeNull();
-      expect(conversation?.messages).toHaveLength(20);
+      expect(conversation?.messages.length).toBeGreaterThan(20);
+      expect(conversation?.messages.some(message => message.content === 'entry-1')).toBe(true);
       expect(conversation?.messages.at(-1)?.content).toBe('entry-239');
       expect(conversation?.toolExecutions).toHaveLength(10);
       expect(conversation?.sessionContext?.hasOlderMessages).toBe(true);
       expect(conversation?.sessionContext?.hasOlderToolExecutions).toBe(true);
       expect(conversation?.sessionContext?.nextMessageOffset).toBe(20);
       expect(conversation?.sessionContext?.nextToolExecutionOffset).toBe(10);
-      expect(timelineChunkReads.length).toBeLessThan(4);
+      expect(timelineChunkReads.length).toBeLessThanOrEqual(6);
     } finally {
       nodeFs.readFileSync = originalReadFileSync;
     }

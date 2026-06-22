@@ -51,6 +51,7 @@ import {
   hasSessionTimelineEntries,
   readAllSessionTimelineEntries,
   readRecentSessionTimelineEntries,
+  SessionTimelineLogEntry,
 } from './session-timeline-log';
 import { readSessionAgentIdFromPath, resolveSessionPath } from './session-path-resolver';
 import { isSessionActive, wasSessionFinalized } from './chat-orchestrator-service';
@@ -471,6 +472,34 @@ const paginateFromNewest = <T>(
     hasOlder,
     nextOffset: offset + pagedItems.length,
   };
+};
+
+const mergeSessionTimelineEntries = (
+  baseEntries: SessionTimelineLogEntry[],
+  extraEntries: SessionTimelineLogEntry[]
+): SessionTimelineLogEntry[] => {
+  if (extraEntries.length === 0) {
+    return baseEntries;
+  }
+  const bySequence = new Map<number, SessionTimelineLogEntry>();
+  for (const entry of baseEntries) {
+    bySequence.set(entry.sequence, entry);
+  }
+  for (const entry of extraEntries) {
+    bySequence.set(entry.sequence, entry);
+  }
+  return [...bySequence.values()].sort((a, b) => a.sequence - b.sequence);
+};
+
+const mergePagedMessagesWithAllUserMessages = (
+  allMessages: SessionMessage[],
+  pagedMessages: SessionMessage[]
+): SessionMessage[] => {
+  if (pagedMessages.length === 0) {
+    return allMessages.filter(message => message.role === 'user');
+  }
+  const pagedMessageIds = new Set(pagedMessages.map(message => message.id));
+  return allMessages.filter(message => message.role === 'user' || pagedMessageIds.has(message.id));
 };
 
 const deriveChannelFromContext = (contextText?: string | null): 'task' | undefined => {
@@ -2325,6 +2354,7 @@ export class ChatHistoryService {
       const t2 = Date.now();
       allMessages = await this.loadConversationMessages(sessionPath, [], {
         readLimit: messageWindowLimit,
+        includeAllUserMessages: hasPagedRequest && options.includeMessages,
       });
       msgTime = Date.now() - t2;
     }
@@ -2707,9 +2737,11 @@ export class ChatHistoryService {
       limit: options.messageLimit,
       offset: options.messageOffset,
     });
-    let messages = options.includeMessages ? pagedMessages.items : [];
+    let messages = options.includeMessages
+      ? mergePagedMessagesWithAllUserMessages(allMessages, pagedMessages.items)
+      : [];
     const messageOffset = toNonNegativeInt(options.messageOffset, 0);
-    const loadedMessageCount = messages.length;
+    const loadedMessageCount = options.includeMessages ? pagedMessages.items.length : 0;
     const hasOlderMessages =
       options.includeMessages &&
       (pagedMessages.hasOlder || messageOffset + loadedMessageCount < totalMessages);
@@ -2948,7 +2980,9 @@ ${toolsList}
 
     return {
       ...conversation,
-      messages: options.includeMessages ? pagedMessages.items : [],
+      messages: options.includeMessages
+        ? mergePagedMessagesWithAllUserMessages(conversation.messages, pagedMessages.items)
+        : [],
       toolExecutions: options.includeToolExecutions
         ? this.stripFullToolDataForProjection(pagedTools.items, options.includeFullToolData)
         : [],
@@ -3509,7 +3543,7 @@ ${toolsList}
   private async loadConversationMessages(
     sessionPath: string,
     toolExecutions: ToolExecutionRecord[],
-    options: { readLimit?: number } = {}
+    options: { readLimit?: number; includeAllUserMessages?: boolean } = {}
   ): Promise<SessionMessage[]> {
     const messages: SessionMessage[] = [];
     const sessionId = path.basename(sessionPath);
@@ -3517,8 +3551,9 @@ ${toolsList}
       readSessionAgentIdFromPath(sessionPath) ||
       path.basename(path.dirname(path.dirname(sessionPath))) ||
       'unknown-agent';
+    const timelineRoleCounts = getSessionTimelineRoleCounts(sessionPath);
 
-    const timelineEntries =
+    let timelineEntries =
       options.readLimit !== undefined
         ? readRecentSessionTimelineEntries(sessionPath, {
             limit: options.readLimit,
@@ -3527,9 +3562,18 @@ ${toolsList}
               this.extractCompletedRespondToUserText(entry) !== null,
           })
         : this.readSessionTimelineEntries(sessionPath);
+
+    if (options.readLimit !== undefined && options.includeAllUserMessages) {
+      const userEntries = readRecentSessionTimelineEntries(sessionPath, {
+        limit: timelineRoleCounts.user,
+        predicate: entry => entry.role === 'user' && !this.isConversationEntryHidden(entry),
+      });
+      timelineEntries = mergeSessionTimelineEntries(timelineEntries, userEntries);
+    }
+
     const hasVisibleUserMessageInTimeline =
       options.readLimit !== undefined
-        ? getSessionTimelineRoleCounts(sessionPath).user > 0
+        ? timelineRoleCounts.user > 0
         : timelineEntries.some(
             entry => entry.role === 'user' && !this.isConversationEntryHidden(entry)
           );
