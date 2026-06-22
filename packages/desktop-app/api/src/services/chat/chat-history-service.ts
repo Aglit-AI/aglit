@@ -51,7 +51,6 @@ import {
   hasSessionTimelineEntries,
   readAllSessionTimelineEntries,
   readRecentSessionTimelineEntries,
-  SessionTimelineLogEntry,
 } from './session-timeline-log';
 import { readSessionAgentIdFromPath, resolveSessionPath } from './session-path-resolver';
 import { isSessionActive, wasSessionFinalized } from './chat-orchestrator-service';
@@ -475,20 +474,54 @@ const paginateFromNewest = <T>(
 };
 
 const mergeSessionTimelineEntries = (
-  baseEntries: SessionTimelineLogEntry[],
-  extraEntries: SessionTimelineLogEntry[]
-): SessionTimelineLogEntry[] => {
+  baseEntries: ConversationLogEntry[],
+  extraEntries: ConversationLogEntry[]
+): ConversationLogEntry[] => {
   if (extraEntries.length === 0) {
     return baseEntries;
   }
-  const bySequence = new Map<number, SessionTimelineLogEntry>();
+  const getEntryKey = (entry: ConversationLogEntry): string => {
+    const sequence = (entry as { sequence?: unknown }).sequence;
+    if (typeof sequence === 'number' && Number.isFinite(sequence)) {
+      return `sequence:${sequence}`;
+    }
+    return messageIdentityKey({
+      id: '',
+      sessionId: '',
+      role: entry.role as SessionMessage['role'],
+      content: entry.content ?? '',
+      timestamp: new Date(entry.timestamp),
+      hidden: Boolean(entry.hidden),
+      messageType:
+        entry.metadata && typeof entry.metadata.messageType === 'string'
+          ? entry.metadata.messageType
+          : undefined,
+      toolUseId:
+        typeof (entry as { tool_use_id?: unknown }).tool_use_id === 'string'
+          ? ((entry as { tool_use_id: string }).tool_use_id as string)
+          : undefined,
+    });
+  };
+  const byIdentity = new Map<string, ConversationLogEntry>();
   for (const entry of baseEntries) {
-    bySequence.set(entry.sequence, entry);
+    byIdentity.set(getEntryKey(entry), entry);
   }
   for (const entry of extraEntries) {
-    bySequence.set(entry.sequence, entry);
+    byIdentity.set(getEntryKey(entry), entry);
   }
-  return [...bySequence.values()].sort((a, b) => a.sequence - b.sequence);
+  return [...byIdentity.values()].sort((a, b) => {
+    const aSequence = (a as { sequence?: unknown }).sequence;
+    const bSequence = (b as { sequence?: unknown }).sequence;
+    if (
+      typeof aSequence === 'number' &&
+      Number.isFinite(aSequence) &&
+      typeof bSequence === 'number' &&
+      Number.isFinite(bSequence)
+    ) {
+      return aSequence - bSequence;
+    }
+    return new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime();
+  });
 };
 
 const mergePagedMessagesWithAllUserMessages = (
