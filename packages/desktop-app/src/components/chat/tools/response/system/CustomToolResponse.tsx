@@ -310,6 +310,15 @@ const resolveGenericCustomToolSummary = (
   );
 };
 
+const previewTextClassName = 'text-[10px] text-slate-700 whitespace-pre-wrap break-words';
+const previewImageFrameClassName =
+  'rounded overflow-hidden border border-slate-200 bg-white shadow-sm';
+const previewImageClassName = 'w-full h-auto max-h-[220px] object-contain bg-white';
+const previewJsonFrameClassName =
+  'mt-1 rounded border border-slate-200 bg-white p-1.5 text-[10px] shadow-sm max-h-[150px] overflow-y-auto';
+const previewJsonTextClassName =
+  'text-slate-700 whitespace-pre-wrap break-words font-mono text-[9px]';
+
 /** Collapsible tool card for describe results */
 const ToolCard = memo(({ tool }: { tool: CustomToolEntry }) => {
   const [expanded, setExpanded] = useState(false);
@@ -417,7 +426,7 @@ export const CustomToolResponse = memo(
       return (
         <>
           {!shouldHideText && preview.messagePreview ? (
-            <pre className="text-[10px] text-slate-300 whitespace-pre-wrap break-words">
+            <pre className={previewTextClassName}>
               {preview.messagePreview}
             </pre>
           ) : null}
@@ -429,12 +438,12 @@ export const CustomToolResponse = memo(
                   key={asset.resolvedUrl}
                   type="button"
                   onClick={() => setSelectedAsset(asset)}
-                  className="block w-full rounded overflow-hidden border border-slate-700/60 bg-slate-900/70"
+                  className={`block w-full ${previewImageFrameClassName}`}
                 >
                   <SecureImage
                     src={asset.resolvedUrl}
                     alt={getAssetDisplayName(asset)}
-                    className="w-full h-auto max-h-[220px] object-contain bg-slate-950"
+                    className={previewImageClassName}
                   />
                 </button>
               ))}
@@ -619,17 +628,17 @@ export const CustomToolResponse = memo(
           {invokeError && <div className="text-[10px] text-rose-400">{invokeError}</div>}
 
           {!shouldHideTextForInvoke && invokeResponseText && (
-            <pre className="text-[10px] text-slate-300 whitespace-pre-wrap break-words">
+            <pre className={previewTextClassName}>
               {invokeResponseText}
             </pre>
           )}
 
           {previewImageSrc && (
-            <div className="rounded overflow-hidden border border-slate-700/60 bg-slate-900/70">
+            <div className={previewImageFrameClassName}>
               <SecureImage
                 src={previewImageSrc}
                 alt={`${toolName ?? 'Custom tool'} screenshot`}
-                className="w-full h-auto max-h-[220px] object-contain bg-slate-950"
+                className={previewImageClassName}
               />
             </div>
           )}
@@ -657,8 +666,8 @@ export const CustomToolResponse = memo(
             invokeData !== undefined &&
             invokeData !== null &&
             typeof invokeData === 'object' && (
-              <div className="mt-1 p-1.5 bg-slate-800/50 rounded text-[10px] max-h-[150px] overflow-y-auto">
-                <pre className="text-slate-300 whitespace-pre-wrap break-words font-mono text-[9px]">
+              <div className={previewJsonFrameClassName}>
+                <pre className={previewJsonTextClassName}>
                   {(() => {
                     const json = JSON.stringify(invokeData, null, 2);
                     return (
@@ -676,7 +685,7 @@ export const CustomToolResponse = memo(
             invokeData !== undefined &&
             invokeData !== null &&
             typeof invokeData === 'string' && (
-              <div className="text-[10px] text-slate-300">
+              <div className="text-[10px] text-slate-700">
                 {(invokeData as string).slice(0, 200)}
               </div>
             )}
@@ -713,8 +722,8 @@ export const CustomToolResponse = memo(
           {schemaError && <div className="text-[10px] text-rose-400">{schemaError}</div>}
 
           {schema && (
-            <div className="mt-1 p-1.5 bg-slate-800/50 rounded text-[10px] max-h-[150px] overflow-y-auto">
-              <pre className="text-slate-300 whitespace-pre-wrap break-words font-mono text-[9px]">
+            <div className={previewJsonFrameClassName}>
+              <pre className={previewJsonTextClassName}>
                 {JSON.stringify(schema, null, 2).slice(0, 500)}
                 {JSON.stringify(schema, null, 2).length > 500 && '...'}
               </pre>
@@ -756,9 +765,9 @@ export const CustomToolResponse = memo(
             ) : (
               <AlertCircle size={12} className="text-rose-300" />
             )}
-            <Box size={12} className={success ? 'text-slate-300' : 'text-rose-300'} />
+            <Box size={12} className={success ? 'text-slate-700' : 'text-rose-300'} />
             <span
-              className={`font-medium text-[11px] ${success ? 'text-slate-300' : 'text-rose-300'}`}
+              className={`font-medium text-[11px] ${success ? 'text-slate-700' : 'text-rose-300'}`}
             >
               {action ?? 'Custom Tool'} {success ? 'Completed' : 'Failed'}
             </span>
@@ -766,17 +775,17 @@ export const CustomToolResponse = memo(
         )}
 
         {!shouldHideGenericText && genericSummary && (
-          <pre className="text-[10px] text-slate-300 whitespace-pre-wrap break-words">
+          <pre className={previewTextClassName}>
             {genericSummary}
           </pre>
         )}
 
         {genericPreviewImageSrc && (
-          <div className="rounded overflow-hidden border border-slate-700/60 bg-slate-900/70">
+          <div className={previewImageFrameClassName}>
             <SecureImage
               src={genericPreviewImageSrc}
               alt={`${action ?? 'Custom tool'} screenshot`}
-              className="w-full h-auto max-h-[220px] object-contain bg-slate-950"
+              className={previewImageClassName}
             />
           </div>
         )}
