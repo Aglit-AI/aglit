@@ -46,6 +46,17 @@ const pickFirstNonEmptyString = (...values: unknown[]): string | undefined => {
   return undefined;
 };
 
+const normalizeTodoAddItem = (item: unknown): string | null => {
+  if (typeof item === 'string') {
+    const trimmed = item.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+
+  const record = asRecord(item);
+  const text = pickFirstNonEmptyString(record?.content, record?.text, record?.title, record?.step);
+  return text ?? null;
+};
+
 const extractFramePathFromRecord = (
   record: Record<string, unknown> | undefined
 ): string | undefined => {
@@ -186,21 +197,25 @@ export class TodoTool extends BaseTool {
   private async addTodos(
     agentId: string,
     sessionId: string,
-    items?: string[]
+    items?: unknown[]
   ): Promise<CallToolResult> {
     if (!Array.isArray(items) || items.length === 0) {
-      return this.createErrorResult('items must be a non-empty array of strings', {
+      return this.createErrorResult('items must be a non-empty array of todo text strings', {
         windowId: 'system',
       });
     }
 
     const validItems = items
-      .filter((item): item is string => typeof item === 'string')
-      .map(item => item.trim())
-      .filter(item => item.length > 0);
+      .map(normalizeTodoAddItem)
+      .filter((item): item is string => typeof item === 'string' && item.length > 0);
 
     if (validItems.length === 0) {
-      return this.createErrorResult('No valid todo items provided', { windowId: 'system' });
+      return this.createErrorResult(
+        'No valid todo items provided. Use strings or objects with text/content.',
+        {
+          windowId: 'system',
+        }
+      );
     }
 
     try {

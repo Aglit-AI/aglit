@@ -44,7 +44,10 @@ type ToolCallResult = {
 
 const appendQueryParam = (path: string, key: string, value: string): string => {
   try {
-    const target = new URL(path, typeof window !== 'undefined' ? window.location.origin : 'http://localhost');
+    const target = new URL(
+      path,
+      typeof window !== 'undefined' ? window.location.origin : 'http://localhost'
+    );
     if (!target.searchParams.has(key)) {
       target.searchParams.set(key, value);
     }
@@ -431,7 +434,6 @@ export const useChatInputQueue = (runtime: any) => {
           if (options.clearInput) {
             setMessage('');
           }
-          info('Device is reconnecting. Message queued and will retry.');
           retryQueuedMessageDelivery();
           return true;
         }

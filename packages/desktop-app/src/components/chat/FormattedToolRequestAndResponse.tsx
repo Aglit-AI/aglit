@@ -16,6 +16,8 @@ import {
 } from '@aglit-ai/types';
 
 import { useLiveStreamStore } from '../../stores/liveStreamStore';
+import { isToolExecutionHiddenFromPill } from './shared/ToolExecutionPill';
+import { buildExecuteToolsChildren } from './shared/executeToolsModel';
 import { resolveTodoAction } from './shared/todoActions';
 import {
   AppClickPreview,
@@ -580,6 +582,14 @@ function FormattedToolRequestAndResponseComponent({
   const previewMeta = useMemo(() => {
     return getExecutionPreviewMeta(execution);
   }, [execution]);
+  const executeToolsChildExecutions = useMemo(() => {
+    if (toolId !== 'p1_system' || argsRecord.action !== 'execute_tools') {
+      return [] as ToolExecutionRecord[];
+    }
+    return buildExecuteToolsChildren(execution, 0, execution.timestamp ?? Date.now()).filter(
+      child => !isToolExecutionHiddenFromPill(child)
+    );
+  }, [argsRecord.action, execution, toolId]);
   const executionAgentId =
     typeof execution.metadata?.agentId === 'string' ? execution.metadata.agentId : null;
   const executionSessionIdFromMetadata =
@@ -1623,6 +1633,22 @@ function FormattedToolRequestAndResponseComponent({
           return <WaitRequest args={args} />;
         case 'execute_tools':
           if (showResponse) {
+            if (executeToolsChildExecutions.length > 0) {
+              return (
+                <div className="max-h-[min(28rem,60vh)] space-y-2 overflow-y-auto pr-1">
+                  {executeToolsChildExecutions.map((child, index) => (
+                    <FormattedToolRequestAndResponse
+                      key={child.id || child.toolUseId || `${child.toolName}-${index}`}
+                      execution={child}
+                      showResponse={true}
+                      sessionId={sessionId}
+                      preferImageOnly={preferImageOnly}
+                      hideStreamPreview={hideStreamPreview}
+                    />
+                  ))}
+                </div>
+              );
+            }
             return (
               <ExecuteToolsResponse
                 args={args}

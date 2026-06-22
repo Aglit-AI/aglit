@@ -243,13 +243,7 @@ const resolveTaskDisplayId = (
   return taskId;
 };
 
-const TaskIdAnchorLink = ({
-  taskId,
-  displayId,
-}: {
-  taskId?: string;
-  displayId?: string;
-}) => {
+const TaskIdAnchorLink = ({ taskId, displayId }: { taskId?: string; displayId?: string }) => {
   if (!taskId || !displayId) {
     return null;
   }
@@ -1019,18 +1013,8 @@ export const ExecuteToolsResponse = memo(({ args, isError, result, _meta }: Tool
     isError?: boolean;
     _meta?: Record<string, unknown>;
   }>(result, _meta);
-  const mode = typeof output?.mode === 'string' ? output.mode : undefined;
   const results = Array.isArray(output?.results) ? output?.results : [];
-  const resultJson = formatJsonBlock(results, 900);
-  const successCount = output?.successCount ?? 0;
-  const failureCount = output?.failureCount ?? 0;
-  const contentText = extractContentText(output?.content);
-  const metaWindowId =
-    output?._meta && typeof output._meta.windowId === 'string'
-      ? (output._meta.windowId as string)
-      : undefined;
   const hasError = output?.isError === true || isError;
-  const displayResults = mode === 'await_results' ? null : resultJson || contentText;
   const groupedToolChildren = buildExecuteToolsChildren(
     {
       toolName: 'p1_system',
@@ -1099,22 +1083,13 @@ export const ExecuteToolsResponse = memo(({ args, isError, result, _meta }: Tool
           />
         ) : null}
       </div>
-      <KeyValueGrid
-        rows={[
-          { label: t('toolResponse.labels.mode'), value: mode },
-          { label: t('toolResponse.labels.success'), value: successCount },
-          { label: t('toolResponse.labels.failure'), value: failureCount },
-          { label: t('toolResponse.labels.results'), value: results.length },
-          { label: t('toolResponse.labels.window'), value: metaWindowId, mono: true },
-        ]}
-      />
       {childPreviewItems.length > 0 ? (
-        <div className="overflow-x-auto pb-1">
-          <div className="flex w-max max-w-none gap-2">
+        <div className="max-h-[min(28rem,60vh)] overflow-y-auto pr-1">
+          <div className="grid gap-2">
             {childPreviewItems.map(child => (
               <div
                 key={child.key}
-                className="min-w-56 max-w-72 flex-[0_0_14rem] rounded border border-slate-800/70 bg-white/80 p-2 text-black shadow-sm"
+                className="rounded border border-slate-800/70 bg-white/80 p-2 text-black shadow-sm"
               >
                 <div className="flex items-center gap-1.5">
                   {child.errored ? (
@@ -1139,11 +1114,6 @@ export const ExecuteToolsResponse = memo(({ args, isError, result, _meta }: Tool
               </div>
             ))}
           </div>
-        </div>
-      ) : displayResults ? (
-        <div className="space-y-1">
-          <div className="text-xs text-slate-500">{t('toolResponse.labels.results')}</div>
-          <CodeBlock code={displayResults} />
         </div>
       ) : null}
     </div>

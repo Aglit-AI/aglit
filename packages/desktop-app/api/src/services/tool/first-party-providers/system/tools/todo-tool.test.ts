@@ -3,6 +3,45 @@
 import { TodoTool } from './todo-tool';
 
 describe('TodoTool', () => {
+  it('normalizes object-shaped add items with text or content fields', async () => {
+    const agentId = 'agent-test';
+    const sessionId = 'session-test';
+    const addedItems = [
+      { id: 'todo-1', content: 'Find source', status: 'pending', type: 'todo' },
+      { id: 'todo-2', content: 'Patch handler', status: 'pending', type: 'todo' },
+    ];
+
+    const todoService = {
+      addTodos: jest.fn().mockResolvedValue({ addedItems, allItems: addedItems }),
+      list: jest.fn().mockResolvedValue(addedItems),
+      getSummary: jest.fn().mockResolvedValue({
+        pending: 2,
+        inProgress: 0,
+        completed: 0,
+        cancelled: 0,
+      }),
+    } as any;
+
+    const chatHistoryService = {
+      getConversationById: jest.fn(),
+    } as any;
+
+    const tool = new TodoTool(todoService, chatHistoryService);
+    const result = await tool.execute(
+      {
+        action: 'add',
+        items: [{ text: 'Find source' }, { content: 'Patch handler' }],
+      } as any,
+      { agentId, sessionId, id: 'exec-1' } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect(todoService.addTodos).toHaveBeenCalledWith(agentId, sessionId, [
+      'Find source',
+      'Patch handler',
+    ]);
+  });
+
   it('accepts complete as an alias for mark_done', async () => {
     const agentId = 'agent-test';
     const sessionId = 'session-test';
@@ -92,8 +131,10 @@ describe('TodoTool', () => {
     );
 
     expect(result.isError).toBe(true);
-    expect(result.content?.[0]?.type).toBe('text');
-    expect(String(result.content?.[0]?.text)).toMatch(/still executing|pending approval/i);
+    expect((result.content as any[])?.[0]?.type).toBe('text');
+    expect(String((result.content as any[])?.[0]?.text)).toMatch(
+      /still executing|pending approval/i
+    );
     expect(todoService.markTodoDone).not.toHaveBeenCalled();
   });
 
@@ -128,7 +169,7 @@ describe('TodoTool', () => {
     );
 
     expect(result.isError).toBe(true);
-    expect(String(result.content?.[0]?.text)).toMatch(/cannot cancel this todo/i);
+    expect(String((result.content as any[])?.[0]?.text)).toMatch(/cannot cancel this todo/i);
     expect(todoService.markCancelled).not.toHaveBeenCalled();
   });
 });
