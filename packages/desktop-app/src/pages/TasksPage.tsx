@@ -745,6 +745,38 @@ const formatTaskSummaryMarkdownList = (
     .join('\n');
 };
 
+const buildTaskAuditPrompt = (input: {
+  agentName: string;
+  workspaceName: string;
+  workspaceId?: string | null;
+  deviceId?: string | null;
+}): string => {
+  const workspaceId = input.workspaceId?.trim();
+  const deviceId = input.deviceId?.trim();
+  return [
+    `Audit the tasks for ${input.agentName} in the ${input.workspaceName || 'current'} workspace.`,
+    '',
+    'I need the same kind of operational summary a human operator would give after inspecting the task board and recent task chats.',
+    '',
+    'Please inspect the workspace tasks and their recent chat/session state, including active, blocked, completed, not-started, and recurring/on-demand tasks. Use the available task, chat, terminal, browser, and file tools as needed. Do not rely only on the visible task cards.',
+    '',
+    'Return a concise markdown report with:',
+    '- **Executive summary:** what is healthy vs. concerning.',
+    '- **Active work:** what is currently running, whether it is making progress, and any sessions that look frozen or missing final replies.',
+    '- **Blocked/stuck work:** blockers, failed tools, bad prompts, missing permissions, broken streams, or recovery issues.',
+    '- **Completed work:** whether recent completed tasks actually appear complete, including proof/screenshots/artifacts when available.',
+    '- **Recurring/on-demand tasks:** which ones look like launchable templates vs. accidental recurring clutter.',
+    '- **Recommended fixes:** specific next actions, ordered by urgency.',
+    '- **Proof:** include session IDs, task IDs, relevant file paths, screenshots/proof paths, or URLs you checked.',
+    '',
+    'If you discover a task marked complete without sufficient evidence, call that out explicitly. If a tool is unclear or causing failures, describe exactly what confused the agent and how the tool hint/schema should change.',
+    workspaceId ? `Workspace ID: ${workspaceId}` : '',
+    deviceId ? `Device ID: ${deviceId}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+};
+
 const buildInitialNewTaskDraft = (columnId?: TaskStatusBucket | null): NewTaskDraft => ({
   name: '',
   description: '',
@@ -1436,15 +1468,97 @@ export const TasksPage = React.memo(function TasksPage() {
     }
     setRefreshingTaskSummary(true);
     try {
+      const workspaceId = selectedWorkspaceTaskScopeId?.trim();
+      const auditPrompt = buildTaskAuditPrompt({
+        agentName: tasksAgentName,
+        workspaceName: selectedWorkspace.label || 'current workspace',
+        workspaceId,
+        deviceId: taskDeviceId,
+      });
+      const auditTask = await createTaskMutation.mutateAsync({
+        name: 'Workspace task audit',
+        description:
+          'Inspect active, blocked, completed, not-started, and recurring workspace tasks and summarize issues, blockers, proof, and next actions.',
+        categories: ['summary', 'audit', 'on-demand'],
+        status: 'active',
+        trigger: [],
+        sequence: {
+          tool: {
+            id: 'workspace-task-audit-chat',
+            type: 'call-tool',
+            label: 'Audit tasks',
+            description: 'Ask the workspace agent to inspect tasks and summarize status.',
+            config: {
+              toolId: 'p1_chat',
+              agentId: taskAgentId || 'root-agent',
+              arguments: {
+                action: 'send_message',
+                message: auditPrompt,
+                create_session_id: '{{workflow.runId}}',
+                await_response: false,
+                focus: true,
+              },
+              metadata: {
+                taskExecution: {
+                  openWindowedChat: true,
+                  autoApproveTools: false,
+                },
+                workspaceTaskAudit: {
+                  workspaceId: workspaceId || null,
+                  deviceId: taskDeviceId || null,
+                },
+              },
+            },
+          },
+        },
+        ...(workspaceId
+          ? {
+              workspaceId,
+              defaultWorkspaceId: workspaceId,
+              source: `workspace:${workspaceId}`,
+            }
+          : {}),
+      });
+      const runResult = await runTaskMutation.mutateAsync({
+        taskId: auditTask.id,
+        triggerSource: 'manual',
+        ...(workspaceId
+          ? {
+              workspaceId,
+              defaultWorkspaceId: workspaceId,
+            }
+          : {}),
+      });
+      const sessionId = runResult.sessionId?.trim();
+      if (sessionId) {
+        navigateToRemoteScopedChatSession(sessionId, {
+          mode: 'text',
+          agentId: runResult.agentId || taskAgentId || undefined,
+        });
+        setCurrentView('new-chat');
+      }
       await handleTasksChanged();
-      showSuccess('Tasks refreshed');
+      showSuccess('Task audit started');
     } catch (error) {
-      console.error('[TasksPage] Failed to refresh task summary:', error);
-      showError('Failed to refresh tasks');
+      console.error('[TasksPage] Failed to request task audit:', error);
+      showError('Failed to start task audit');
     } finally {
       setRefreshingTaskSummary(false);
     }
-  }, [handleTasksChanged, refreshingTaskSummary, showError, showSuccess]);
+  }, [
+    createTaskMutation,
+    handleTasksChanged,
+    refreshingTaskSummary,
+    runTaskMutation,
+    selectedWorkspace.label,
+    selectedWorkspaceTaskScopeId,
+    setCurrentView,
+    showError,
+    showSuccess,
+    taskAgentId,
+    taskDeviceId,
+    tasksAgentName,
+  ]);
   const handleRunTask = React.useCallback(
     async (summary: P1ChatConversationSummary) => {
       const taskId = getSummaryTaskId(summary);
@@ -1866,12 +1980,35 @@ export const TasksPage = React.memo(function TasksPage() {
         />
         <main className="relative flex min-h-0 flex-1 flex-col pt-4">
           <div className="flex shrink-0 flex-wrap items-end justify-between gap-4 pb-5">
-            <div>
+            <div className="min-w-0 flex-1">
               <h1 className="text-[28px] font-semibold leading-8 text-neutral-950">Tasks</h1>
-              <p className="mt-1 text-[15px] font-medium leading-6 text-slate-700">
-                Track work across {tasksAgentName}. Manage recurring work, scheduled work, and ad
-                hoc work.
-              </p>
+              <div className="mt-1 flex min-w-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setTaskSummaryOpen(true)}
+                  className="flex min-w-0 items-center gap-2 text-left"
+                  aria-label="Open task summary"
+                >
+                  <Sparkles className="h-4 w-4 shrink-0 text-cyan-700" aria-hidden="true" />
+                  <span className="block truncate text-[15px] font-medium leading-6 text-slate-700">
+                    {taskSummaryPreviewText}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleRefreshTaskSummary}
+                  disabled={refreshingTaskSummary || tasksLoading}
+                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-neutral-200 bg-white text-neutral-700 shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:text-neutral-300"
+                  aria-label="Request task audit"
+                  title="Request task audit"
+                >
+                  {refreshingTaskSummary || tasksLoading ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <button
@@ -2065,40 +2202,6 @@ export const TasksPage = React.memo(function TasksPage() {
               >
                 <ListFilter className="h-4 w-4" />
               </a>
-            </div>
-          </div>
-          <div className="mb-4 shrink-0 rounded-lg border border-neutral-200 bg-white/88 px-4 py-3 shadow-sm backdrop-blur">
-            <div className="flex items-center justify-between gap-3">
-              <button
-                type="button"
-                onClick={() => setTaskSummaryOpen(true)}
-                className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                aria-label="Open task summary"
-              >
-                <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-cyan-50 text-cyan-700">
-                  <Sparkles className="h-4 w-4" aria-hidden="true" />
-                </span>
-                <span className="min-w-0">
-                  <span className="block text-sm font-semibold text-neutral-950">Task summary</span>
-                  <span className="block truncate text-sm font-medium text-slate-500">
-                    {taskSummaryPreviewText}
-                  </span>
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={handleRefreshTaskSummary}
-                disabled={refreshingTaskSummary || tasksLoading}
-                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-neutral-200 bg-white text-neutral-700 shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:text-neutral-300"
-                aria-label="Refresh task summary"
-                title="Refresh task summary"
-              >
-                {refreshingTaskSummary || tasksLoading ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <RefreshCw className="h-4 w-4" />
-                )}
-              </button>
             </div>
           </div>
           <section className="relative min-h-0 flex-1 overflow-hidden">
