@@ -88,6 +88,63 @@ const RECOVERY_SCAFFOLD_MARKERS = [
   'When responding to the user, do not mention recovery, retries, or internal scaffolding.',
 ];
 
+const readTodoSummaryContext = (sessionPath: string): Record<string, unknown> | null => {
+  const todoPath = path.join(sessionPath, 'todo-list.json');
+  try {
+    const raw = fs.readFileSync(todoPath, 'utf8');
+    const parsed = JSON.parse(raw) as
+      | { items?: Array<{ id?: string; type?: string; status?: string }> }
+      | Array<{ id?: string; type?: string; status?: string }>;
+    const rawItems = Array.isArray(parsed)
+      ? parsed
+      : Array.isArray(parsed.items)
+        ? parsed.items
+        : [];
+    const todoItems = rawItems.filter(item => !item.type || item.type === 'todo');
+    if (todoItems.length === 0) {
+      return null;
+    }
+    const counts = {
+      pending: 0,
+      inProgress: 0,
+      processing: 0,
+      completed: 0,
+      cancelled: 0,
+    };
+    const unresolvedIds: string[] = [];
+    for (const item of todoItems) {
+      const status = typeof item.status === 'string' ? item.status : '';
+      if (status === 'pending') {
+        counts.pending += 1;
+      } else if (status === 'in_progress') {
+        counts.inProgress += 1;
+      } else if (status === 'processing') {
+        counts.processing += 1;
+      } else if (status === 'completed') {
+        counts.completed += 1;
+      } else if (status === 'cancelled') {
+        counts.cancelled += 1;
+      }
+      if (status === 'pending' || status === 'in_progress' || status === 'processing') {
+        unresolvedIds.push(typeof item.id === 'string' ? item.id : '');
+      }
+    }
+    const unresolved = counts.pending + counts.inProgress + counts.processing;
+    return {
+      total: todoItems.length,
+      ...counts,
+      unresolved,
+      allResolved: unresolved === 0,
+      unresolvedIds: unresolvedIds.filter(Boolean),
+    };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      console.warn('⚠️ [ChatHistoryService] Failed to read todo summary:', error);
+    }
+    return null;
+  }
+};
+
 type RecentSessionMetadata = SessionMetadata & {
   workspaceId?: string;
   remoteAuth?: SessionContext['remoteAuth'];
@@ -2282,10 +2339,12 @@ export class ChatHistoryService {
           sampleStreamIds: Object.keys(liveStreamSnapshots).slice(0, 4),
         });
       }
+      const todoSummaryContext = readTodoSummaryContext(sessionPath);
       const sessionContext = {
         totalToolCalls: logScan.totalToolCalls,
         hasError: logScan.hasToolError,
         providerSettings,
+        ...(todoSummaryContext ? { todoSummary: todoSummaryContext } : {}),
         ...(agentVersion ? { agentVersion } : {}),
         ...(extractedInfo.workspaceId ? { workspaceId: extractedInfo.workspaceId } : {}),
         ...(extractedInfo.taskId ? { taskId: extractedInfo.taskId } : {}),
@@ -2889,6 +2948,7 @@ ${toolsList}
       liveStreamSnapshots,
       sessionPath
     );
+    const todoSummaryContext = readTodoSummaryContext(sessionPath);
     const sessionContext = {
       totalMessages,
       loadedMessageCount,
@@ -2900,6 +2960,7 @@ ${toolsList}
       nextToolExecutionOffset: options.includeToolExecutions ? nextToolExecutionOffset : 0,
       hasError: allToolExecutions.some(t => t.isError),
       providerSettings,
+      ...(todoSummaryContext ? { todoSummary: todoSummaryContext } : {}),
       ...(agentVersion ? { agentVersion } : {}),
       ...(extractedInfo.workspaceId ? { workspaceId: extractedInfo.workspaceId } : {}),
       ...(extractedInfo.taskId ? { taskId: extractedInfo.taskId } : {}),

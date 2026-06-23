@@ -37,7 +37,7 @@ describe('getTaskStatusBucket', () => {
     expect(getTaskStatusBucket(makeSummary())).toBe('in-progress');
   });
 
-  it('treats a task with a final user response as done even when the task record is still active', () => {
+  it('keeps a task with unresolved todos in progress even after a final user response preview', () => {
     expect(
       getTaskStatusBucket(
         makeSummary({
@@ -46,6 +46,48 @@ describe('getTaskStatusBucket', () => {
             taskId: 'task-1',
             status: 'active',
             recentPreviewLatestKind: 'respond_to_user',
+            todoSummary: {
+              total: 2,
+              pending: 1,
+              inProgress: 0,
+              processing: 0,
+              completed: 1,
+              cancelled: 0,
+              unresolved: 1,
+              allResolved: false,
+              unresolvedIds: ['todo-2'],
+            },
+            task: {
+              id: 'task-1',
+              status: 'active',
+              trigger: [],
+            },
+          },
+        })
+      )
+    ).toBe('in-progress');
+  });
+
+  it('treats a task with a final user response as done when todos are resolved', () => {
+    expect(
+      getTaskStatusBucket(
+        makeSummary({
+          status: 'active',
+          sessionContext: {
+            taskId: 'task-1',
+            status: 'active',
+            recentPreviewLatestKind: 'respond_to_user',
+            todoSummary: {
+              total: 2,
+              pending: 0,
+              inProgress: 0,
+              processing: 0,
+              completed: 2,
+              cancelled: 0,
+              unresolved: 0,
+              allResolved: true,
+              unresolvedIds: [],
+            },
             task: {
               id: 'task-1',
               status: 'active',
@@ -68,6 +110,17 @@ describe('getTaskStatusBucket', () => {
             status: 'active',
             completedAt: '2026-06-20T20:10:00.000Z',
             recentPreviewLatestKind: 'task_definition',
+            todoSummary: {
+              total: 1,
+              pending: 1,
+              inProgress: 0,
+              processing: 0,
+              completed: 0,
+              cancelled: 0,
+              unresolved: 1,
+              allResolved: false,
+              unresolvedIds: ['todo-1'],
+            },
             task: {
               id: 'task-1',
               status: 'active',

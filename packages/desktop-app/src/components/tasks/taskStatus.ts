@@ -14,6 +14,18 @@ const getTaskRecord = (summary: P1ChatConversationSummary): Record<string, unkno
     : null;
 };
 
+const getTodoSummary = (summary: P1ChatConversationSummary): Record<string, unknown> | null => {
+  const context = getSummaryContext(summary);
+  const task = getTaskRecord(summary);
+  const candidate =
+    context?.todoSummary && typeof context.todoSummary === 'object'
+      ? context.todoSummary
+      : task?.todoSummary && typeof task.todoSummary === 'object'
+        ? task.todoSummary
+        : null;
+  return candidate ? (candidate as Record<string, unknown>) : null;
+};
+
 const getTaskDefinitionKind = (summary: P1ChatConversationSummary): string => {
   const context = getSummaryContext(summary);
   return typeof context?.recentPreviewLatestKind === 'string'
@@ -23,6 +35,33 @@ const getTaskDefinitionKind = (summary: P1ChatConversationSummary): string => {
 
 const normalizeText = (value: unknown): string =>
   typeof value === 'string' ? value.trim().toLowerCase() : '';
+
+const toCount = (value: unknown): number =>
+  typeof value === 'number' && Number.isFinite(value) ? value : 0;
+
+const hasUnresolvedTodos = (summary: P1ChatConversationSummary): boolean => {
+  const todoSummary = getTodoSummary(summary);
+  if (!todoSummary) {
+    return false;
+  }
+  if (todoSummary.allResolved === false) {
+    return true;
+  }
+  const unresolved = toCount(todoSummary.unresolved);
+  if (unresolved > 0) {
+    return true;
+  }
+  const unresolvedIds = todoSummary.unresolvedIds;
+  if (Array.isArray(unresolvedIds) && unresolvedIds.length > 0) {
+    return true;
+  }
+  return (
+    toCount(todoSummary.pending) +
+      toCount(todoSummary.inProgress) +
+      toCount(todoSummary.processing) >
+    0
+  );
+};
 
 const hasOnDemandCategory = (value: unknown): boolean => {
   if (!Array.isArray(value)) {
@@ -160,6 +199,9 @@ export const isCompletedTaskSummary = (summary: P1ChatConversationSummary): bool
   const contextStatus = getTaskRecordStatus(summary);
   const task = getTaskRecord(summary);
   const taskStatus = normalizeText(task?.status);
+  if (hasUnresolvedTodos(summary)) {
+    return false;
+  }
   if (BLOCKED_STATUSES.has(status) || BLOCKED_STATUSES.has(contextStatus)) {
     return false;
   }
@@ -286,6 +328,9 @@ export const getTaskStatusBucket = (
   }
   if (isRecurringTask && isTaskDefinition && isOnDemandTaskSummary(summary)) {
     return 'recurring';
+  }
+  if (hasUnresolvedTodos(summary)) {
+    return 'in-progress';
   }
   if (hasReplyToUser(summary) || isCompletedTaskSummary(summary)) {
     return 'done';
