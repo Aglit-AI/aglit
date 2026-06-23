@@ -6685,22 +6685,26 @@ async function packageManagedMacBundle({
   buildManagedMacBundleArtifacts({ env, changedFiles, reuseManagedFastPathArtifacts });
   withWorkspaceDistLock('managed mac package action-tools read', () => {
     syncManagedActionToolsDist();
-    const desktopDistSnapshot = path.join(releaseDir, '.desktop-dist-snapshot');
+    const desktopDistSnapshot = path.join(DESKTOP_APP_DIR, '.desktop-dist-snapshot');
     fs.rmSync(desktopDistSnapshot, { recursive: true, force: true });
-    fs.cpSync(path.join(DESKTOP_APP_DIR, 'dist'), desktopDistSnapshot, {
-      recursive: true,
-      dereference: true,
-    });
-    env.AGLIT_DESKTOP_DIST_SOURCE = desktopDistSnapshot;
-    log(`Using desktop UI dist snapshot for packaging: ${desktopDistSnapshot}`);
-    run(
-      'node scripts/run-electron-builder-with-retry.js --config electron-builder.config.cjs --mac --dir',
-      {
-        env,
-        stdio: 'inherit',
-        cwd: DESKTOP_APP_DIR,
-      }
-    );
+    try {
+      fs.cpSync(path.join(DESKTOP_APP_DIR, 'dist'), desktopDistSnapshot, {
+        recursive: true,
+        dereference: true,
+      });
+      env.AGLIT_DESKTOP_DIST_SOURCE = desktopDistSnapshot;
+      log(`Using desktop UI dist snapshot for packaging: ${desktopDistSnapshot}`);
+      run(
+        'node scripts/run-electron-builder-with-retry.js --config electron-builder.config.cjs --mac --dir',
+        {
+          env,
+          stdio: 'inherit',
+          cwd: DESKTOP_APP_DIR,
+        }
+      );
+    } finally {
+      fs.rmSync(desktopDistSnapshot, { recursive: true, force: true });
+    }
   });
 
   const appPath = getManagedMacAppPath(releaseDir);
