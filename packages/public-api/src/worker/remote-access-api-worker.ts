@@ -8501,6 +8501,38 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       );
     }
 
+    if (normalizedForwardedPath === `${REMOTE_API_PREFIX}/chats`) {
+      return attachFallbackHeaders(
+        c.json(
+          {
+            summaries: [],
+            tunnelState: 'starting',
+            retryable: true,
+            fallback: 'workspace_bootstrap',
+            tunnelStatus: status,
+          },
+          200
+        )
+      );
+    }
+
+    if (normalizedForwardedPath === `${REMOTE_API_PREFIX}/chats/active`) {
+      const headers = new Headers({
+        'content-type': 'text/event-stream; charset=UTF-8',
+        'cache-control': 'no-cache, no-transform',
+        connection: 'keep-alive',
+      });
+      const payload = JSON.stringify({
+        type: 'sessions',
+        sessions: [],
+        tunnelState: 'starting',
+        retryable: true,
+        fallback: 'workspace_bootstrap',
+        tunnelStatus: status,
+      });
+      return attachFallbackHeaders(new Response(`data: ${payload}\n\n`, { status: 200, headers }));
+    }
+
     if (
       normalizedForwardedPath.startsWith(`${REMOTE_API_PREFIX}/workspaces/`) &&
       normalizedForwardedPath.endsWith('/resources')
@@ -8531,6 +8563,8 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       normalizedForwardedPath === REMOTE_ACCESS_AUTH_PATH ||
       normalizedForwardedPath === `${REMOTE_API_PREFIX}/agents` ||
       normalizedForwardedPath === `${REMOTE_API_PREFIX}/workspaces` ||
+      normalizedForwardedPath === `${REMOTE_API_PREFIX}/chats` ||
+      normalizedForwardedPath === `${REMOTE_API_PREFIX}/chats/active` ||
       (normalizedForwardedPath.startsWith(`${REMOTE_API_PREFIX}/workspaces/`) &&
         normalizedForwardedPath.endsWith('/resources'))
     );

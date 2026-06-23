@@ -1627,6 +1627,82 @@ describe('Remote chat proxy session sync security', () => {
     }
   });
 
+  it('returns an empty workspace chat list fallback when the requested tunnel is unreachable', async () => {
+    const env = await createEnvWithRemoteWorkerIdentity();
+    await seedSharedWorkspaceDevice(env);
+
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const request = typeof input === 'string' ? new Request(input) : (input as Request);
+      if (request.url.includes('/remote-access/api/chats?')) {
+        throw new Error(`Simulated tunnel outage for ${request.url}`);
+      }
+      throw new Error(`Unexpected fetch ${request.url}`);
+    });
+
+    try {
+      const app = createApp();
+      const response = await app.request(
+        '/remote-access/api/chats?deviceId=device-shared&workspaceId=workspace123&limit=10&offset=0',
+        {
+          method: 'GET',
+          headers: {
+            Accept: 'application/json',
+            Cookie: 'aglit_session_id=session-email-3; aglit_remote_session=remote-session-3',
+          },
+        },
+        env
+      );
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({
+        summaries: [],
+        tunnelState: 'starting',
+        retryable: true,
+        fallback: 'workspace_bootstrap',
+        tunnelStatus: 502,
+      });
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('returns an empty workspace active-session stream when the requested tunnel is unreachable', async () => {
+    const env = await createEnvWithRemoteWorkerIdentity();
+    await seedSharedWorkspaceDevice(env);
+
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const request = typeof input === 'string' ? new Request(input) : (input as Request);
+      if (request.url.includes('/remote-access/api/chats/active?')) {
+        throw new Error(`Simulated tunnel outage for ${request.url}`);
+      }
+      throw new Error(`Unexpected fetch ${request.url}`);
+    });
+
+    try {
+      const app = createApp();
+      const response = await app.request(
+        '/remote-access/api/chats/active?deviceId=device-shared&workspaceId=workspace123',
+        {
+          method: 'GET',
+          headers: {
+            Accept: 'text/event-stream',
+            Cookie: 'aglit_session_id=session-email-3; aglit_remote_session=remote-session-3',
+          },
+        },
+        env
+      );
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get('content-type')).toContain('text/event-stream');
+      const body = await response.text();
+      expect(body).toBe(
+        'data: {"type":"sessions","sessions":[],"tunnelState":"starting","retryable":true,"fallback":"workspace_bootstrap","tunnelStatus":502}\n\n'
+      );
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
   it('authenticates remote API requests with mobile public session headers and CSRF', async () => {
     authState.session = {
       sessionId: 'session-email-3',
