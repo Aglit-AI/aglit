@@ -41,7 +41,8 @@ import { buildRemoteAccessViewPath } from '../config/api';
 import { INITIAL_SESSION_HISTORY_PAGE_SIZE } from '../constants/sessionHistoryPagination';
 import { useRemoteWorkspaceSelection } from '../hooks/useRemoteWorkspaceSelection';
 import {
-  type TaskStatus,
+  type TaskSequenceGraph,
+  type TaskTrigger,
   type Task as UITask,
   useCreateTask,
   useRunTask,
@@ -660,46 +661,76 @@ const formatTaskSummaryActivity = (activityMs: number): string => {
 };
 
 const TASK_STATUS_COLUMN_OPTIONS: Array<{ id: TaskStatusBucket; label: string }> = [
-  { id: 'not-started', label: 'Not Started' },
+  { id: 'not-started', label: 'Backlog' },
   { id: 'in-progress', label: 'In Progress' },
   { id: 'blocked', label: 'Needs Attention' },
   { id: 'done', label: 'Done' },
-  { id: 'recurring', label: 'Recurring' },
 ];
 
 const DEFAULT_VISIBLE_TASK_COLUMNS = TASK_STATUS_COLUMN_OPTIONS.map(option => option.id);
 const TASK_SESSION_HISTORY_LIMIT = INITIAL_SESSION_HISTORY_PAGE_SIZE;
+type NewTaskTriggerMode = 'once' | 'recurring' | 'email' | 'webhook';
+type NewTaskFrequency = 'hourly' | 'daily' | 'weekly' | 'monthly' | 'custom';
 
 type NewTaskDraft = {
   name: string;
   description: string;
-  status: TaskStatus;
   categoriesText: string;
   parentTaskId: string;
   blockedByTaskIdsText: string;
+  triggerMode: NewTaskTriggerMode;
+  startDate: string;
+  timeOfDay: string;
+  timezone: string;
+  frequency: NewTaskFrequency;
+  cronExpression: string;
+  emailMailbox: string;
+  emailFrom: string;
+  emailTo: string;
+  emailSubjectIncludes: string;
+  webhookEventType: string;
+  securityProfileId: string;
+  allowedToolsText: string;
+  allowedWebsitesText: string;
 };
 
-const NEW_TASK_STATUS_OPTIONS: Array<{ id: TaskStatus; label: string }> = [
-  { id: 'draft', label: 'Not Started' },
-  { id: 'active', label: 'In Progress' },
-  { id: 'paused', label: 'Needs Attention' },
+const NEW_TASK_TRIGGER_OPTIONS: Array<{ id: NewTaskTriggerMode; label: string }> = [
+  { id: 'once', label: 'Run once' },
+  { id: 'recurring', label: 'Repeat' },
+  { id: 'email', label: 'Email' },
+  { id: 'webhook', label: 'Webhook' },
 ];
 
-const getDefaultNewTaskStatus = (columnId?: TaskStatusBucket | null): TaskStatus => {
-  if (columnId === 'in-progress') {
-    return 'active';
-  }
-  if (columnId === 'blocked') {
-    return 'paused';
-  }
-  return 'draft';
-};
+const NEW_TASK_FREQUENCY_OPTIONS: Array<{ id: NewTaskFrequency; label: string }> = [
+  { id: 'daily', label: 'Daily' },
+  { id: 'hourly', label: 'Hourly' },
+  { id: 'weekly', label: 'Weekly' },
+  { id: 'monthly', label: 'Monthly' },
+  { id: 'custom', label: 'Custom cron' },
+];
 
 const getDefaultNewTaskCategoriesText = (columnId?: TaskStatusBucket | null): string =>
   columnId === 'recurring' ? 'on-demand' : '';
 
 const getNewTaskColumnLabel = (columnId?: TaskStatusBucket | null): string =>
-  TASK_STATUS_COLUMN_OPTIONS.find(option => option.id === columnId)?.label ?? 'Not Started';
+  TASK_STATUS_COLUMN_OPTIONS.find(option => option.id === columnId)?.label ?? 'Backlog';
+
+const padDatePart = (value: number): string => String(value).padStart(2, '0');
+
+const getLocalDateInputValue = (date: Date): string =>
+  `${date.getFullYear()}-${padDatePart(date.getMonth() + 1)}-${padDatePart(date.getDate())}`;
+
+const getLocalTimeInputValue = (date: Date): string =>
+  `${padDatePart(date.getHours())}:${padDatePart(date.getMinutes())}`;
+
+const getDefaultNewTaskStart = (): { startDate: string; timeOfDay: string; timezone: string } => {
+  const start = new Date(Date.now() + 5 * 60 * 1000);
+  return {
+    startDate: getLocalDateInputValue(start),
+    timeOfDay: getLocalTimeInputValue(start),
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+  };
+};
 
 type TaskSummarySnapshotItem = {
   id: string;
@@ -775,14 +806,30 @@ const buildTaskAuditPrompt = (input: {
     .join('\n');
 };
 
-const buildInitialNewTaskDraft = (columnId?: TaskStatusBucket | null): NewTaskDraft => ({
-  name: '',
-  description: '',
-  status: getDefaultNewTaskStatus(columnId),
-  categoriesText: getDefaultNewTaskCategoriesText(columnId),
-  parentTaskId: '',
-  blockedByTaskIdsText: '',
-});
+const buildInitialNewTaskDraft = (columnId?: TaskStatusBucket | null): NewTaskDraft => {
+  const defaultStart = getDefaultNewTaskStart();
+  return {
+    name: '',
+    description: '',
+    categoriesText: getDefaultNewTaskCategoriesText(columnId),
+    parentTaskId: '',
+    blockedByTaskIdsText: '',
+    triggerMode: 'once',
+    startDate: defaultStart.startDate,
+    timeOfDay: defaultStart.timeOfDay,
+    timezone: defaultStart.timezone,
+    frequency: 'daily',
+    cronExpression: '',
+    emailMailbox: '',
+    emailFrom: '',
+    emailTo: '',
+    emailSubjectIncludes: '',
+    webhookEventType: '',
+    securityProfileId: '',
+    allowedToolsText: '',
+    allowedWebsitesText: '',
+  };
+};
 
 const parseNewTaskListText = (value: string): string[] =>
   Array.from(
@@ -793,6 +840,97 @@ const parseNewTaskListText = (value: string): string[] =>
         .filter(Boolean)
     )
   );
+
+const buildNewTaskTrigger = (draft: NewTaskDraft): TaskTrigger[] => {
+  const startDate = draft.startDate || getDefaultNewTaskStart().startDate;
+  const timeOfDay = draft.timeOfDay || getDefaultNewTaskStart().timeOfDay;
+  const timezone = draft.timezone.trim() || getDefaultNewTaskStart().timezone;
+  if (draft.triggerMode === 'email') {
+    return [
+      {
+        type: 'email',
+        mailbox: draft.emailMailbox.trim() || 'default',
+        from: draft.emailFrom.trim() || undefined,
+        to: draft.emailTo.trim() || undefined,
+        subjectIncludes: draft.emailSubjectIncludes.trim() || undefined,
+        allowPolicy: 'matched',
+      } as unknown as TaskTrigger,
+    ];
+  }
+  if (draft.triggerMode === 'webhook') {
+    return [
+      {
+        type: 'webhook',
+        eventType: draft.webhookEventType.trim() || 'task.triggered',
+      } as TaskTrigger,
+    ];
+  }
+  return [
+    {
+      type: 'time',
+      frequency: draft.triggerMode === 'recurring' ? draft.frequency : 'once',
+      startDate,
+      timeOfDay,
+      timezone,
+      ...(draft.triggerMode === 'recurring' &&
+      draft.frequency === 'custom' &&
+      draft.cronExpression.trim()
+        ? { cronExpression: draft.cronExpression.trim() }
+        : {}),
+      runOnNextAvailability: true,
+    } as TaskTrigger,
+  ];
+};
+
+const buildNewTaskMessage = (draft: NewTaskDraft): string =>
+  [
+    draft.description.trim() || draft.name.trim(),
+    '',
+    `Task title: ${draft.name.trim()}`,
+    'Please complete this task end to end, verify the result whenever possible, and include proof such as screenshots, file paths, or URLs in the final response.',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+const buildNewTaskSequence = (
+  draft: NewTaskDraft,
+  agentId: string | undefined
+): TaskSequenceGraph => {
+  const allowedToolIds = parseNewTaskListText(draft.allowedToolsText);
+  const allowedWebsites = parseNewTaskListText(draft.allowedWebsitesText);
+  const securityProfileId = draft.securityProfileId.trim();
+  const metadata: Record<string, unknown> = {
+    suppressDesktopFocus: true,
+    requiresVerificationProof: true,
+  };
+  if (securityProfileId) {
+    metadata.securityProfileId = securityProfileId;
+  }
+  if (allowedToolIds.length > 0) {
+    metadata.allowedToolIds = allowedToolIds;
+  }
+  if (allowedWebsites.length > 0) {
+    metadata.allowedWebsites = allowedWebsites;
+  }
+  return {
+    tool: {
+      id: `create-chat-${Date.now()}`,
+      type: 'call-tool',
+      label: 'Create chat',
+      description: 'Send the task request to an agent',
+      config: {
+        toolId: 'p1_chat',
+        agentId: agentId?.trim() || 'root-agent',
+        arguments: {
+          action: 'send_message',
+          message: buildNewTaskMessage(draft),
+          create_session_id: '{{workflow.runId}}',
+        },
+        metadata,
+      },
+    },
+  } as TaskSequenceGraph;
+};
 
 type NewTaskDialogProps = {
   open: boolean;
@@ -885,46 +1023,32 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
               categoriesText: draft.categoriesText.trim(),
               parentTaskId: draft.parentTaskId.trim(),
               blockedByTaskIdsText: draft.blockedByTaskIdsText.trim(),
+              cronExpression: draft.cronExpression.trim(),
+              emailMailbox: draft.emailMailbox.trim(),
+              emailFrom: draft.emailFrom.trim(),
+              emailTo: draft.emailTo.trim(),
+              emailSubjectIncludes: draft.emailSubjectIncludes.trim(),
+              webhookEventType: draft.webhookEventType.trim(),
+              securityProfileId: draft.securityProfileId.trim(),
+              allowedToolsText: draft.allowedToolsText.trim(),
+              allowedWebsitesText: draft.allowedWebsitesText.trim(),
             });
           }}
         >
           <div className="space-y-4 px-5 py-5">
-            <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_180px]">
-              <label className="block">
-                <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
-                  Task
-                </span>
-                <input
-                  autoFocus
-                  value={draft.name}
-                  onChange={event =>
-                    setDraft(current => ({ ...current, name: event.target.value }))
-                  }
-                  placeholder="What should happen?"
-                  className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
-                  disabled={creating}
-                />
-              </label>
-              <label className="block">
-                <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
-                  Status
-                </span>
-                <select
-                  value={draft.status}
-                  onChange={event =>
-                    setDraft(current => ({ ...current, status: event.target.value as TaskStatus }))
-                  }
-                  className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
-                  disabled={creating}
-                >
-                  {NEW_TASK_STATUS_OPTIONS.map(option => (
-                    <option key={option.id} value={option.id}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
+            <label className="block">
+              <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
+                Task
+              </span>
+              <input
+                autoFocus
+                value={draft.name}
+                onChange={event => setDraft(current => ({ ...current, name: event.target.value }))}
+                placeholder="What should happen?"
+                className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
+                disabled={creating}
+              />
+            </label>
             <label className="block">
               <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
                 Details
@@ -940,6 +1064,199 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
                 disabled={creating}
               />
             </label>
+            <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-3">
+              <div className="grid gap-3 sm:grid-cols-[180px_minmax(0,1fr)_150px]">
+                <label className="block">
+                  <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
+                    Trigger
+                  </span>
+                  <select
+                    value={draft.triggerMode}
+                    onChange={event =>
+                      setDraft(current => ({
+                        ...current,
+                        triggerMode: event.target.value as NewTaskTriggerMode,
+                      }))
+                    }
+                    className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
+                    disabled={creating}
+                  >
+                    {NEW_TASK_TRIGGER_OPTIONS.map(option => (
+                      <option key={option.id} value={option.id}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block">
+                  <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
+                    Start date
+                  </span>
+                  <input
+                    type="date"
+                    value={draft.startDate}
+                    onChange={event =>
+                      setDraft(current => ({ ...current, startDate: event.target.value }))
+                    }
+                    className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
+                    disabled={
+                      creating || draft.triggerMode === 'email' || draft.triggerMode === 'webhook'
+                    }
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
+                    Time
+                  </span>
+                  <input
+                    type="time"
+                    value={draft.timeOfDay}
+                    onChange={event =>
+                      setDraft(current => ({ ...current, timeOfDay: event.target.value }))
+                    }
+                    className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
+                    disabled={
+                      creating || draft.triggerMode === 'email' || draft.triggerMode === 'webhook'
+                    }
+                  />
+                </label>
+              </div>
+              {draft.triggerMode === 'recurring' ? (
+                <div className="mt-3 grid gap-3 sm:grid-cols-[180px_minmax(0,1fr)]">
+                  <label className="block">
+                    <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
+                      Frequency
+                    </span>
+                    <select
+                      value={draft.frequency}
+                      onChange={event =>
+                        setDraft(current => ({
+                          ...current,
+                          frequency: event.target.value as NewTaskFrequency,
+                        }))
+                      }
+                      className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
+                      disabled={creating}
+                    >
+                      {NEW_TASK_FREQUENCY_OPTIONS.map(option => (
+                        <option key={option.id} value={option.id}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="block">
+                    <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
+                      Cron
+                    </span>
+                    <input
+                      value={draft.cronExpression}
+                      onChange={event =>
+                        setDraft(current => ({ ...current, cronExpression: event.target.value }))
+                      }
+                      placeholder="Optional for custom schedules"
+                      className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
+                      disabled={creating || draft.frequency !== 'custom'}
+                    />
+                  </label>
+                </div>
+              ) : null}
+              {draft.triggerMode === 'once' || draft.triggerMode === 'recurring' ? (
+                <label className="mt-3 block">
+                  <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
+                    Timezone
+                  </span>
+                  <input
+                    value={draft.timezone}
+                    onChange={event =>
+                      setDraft(current => ({ ...current, timezone: event.target.value }))
+                    }
+                    placeholder="America/Los_Angeles"
+                    className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
+                    disabled={creating}
+                  />
+                </label>
+              ) : null}
+              {draft.triggerMode === 'email' ? (
+                <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                  <label className="block">
+                    <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
+                      Mailbox
+                    </span>
+                    <input
+                      value={draft.emailMailbox}
+                      onChange={event =>
+                        setDraft(current => ({ ...current, emailMailbox: event.target.value }))
+                      }
+                      placeholder="default"
+                      className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
+                      disabled={creating}
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
+                      Subject contains
+                    </span>
+                    <input
+                      value={draft.emailSubjectIncludes}
+                      onChange={event =>
+                        setDraft(current => ({
+                          ...current,
+                          emailSubjectIncludes: event.target.value,
+                        }))
+                      }
+                      placeholder="Optional"
+                      className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
+                      disabled={creating}
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
+                      From
+                    </span>
+                    <input
+                      value={draft.emailFrom}
+                      onChange={event =>
+                        setDraft(current => ({ ...current, emailFrom: event.target.value }))
+                      }
+                      placeholder="Optional sender"
+                      className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
+                      disabled={creating}
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
+                      To
+                    </span>
+                    <input
+                      value={draft.emailTo}
+                      onChange={event =>
+                        setDraft(current => ({ ...current, emailTo: event.target.value }))
+                      }
+                      placeholder="Optional recipient"
+                      className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
+                      disabled={creating}
+                    />
+                  </label>
+                </div>
+              ) : null}
+              {draft.triggerMode === 'webhook' ? (
+                <label className="mt-3 block">
+                  <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
+                    Event type
+                  </span>
+                  <input
+                    value={draft.webhookEventType}
+                    onChange={event =>
+                      setDraft(current => ({ ...current, webhookEventType: event.target.value }))
+                    }
+                    placeholder="task.triggered"
+                    className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
+                    disabled={creating}
+                  />
+                </label>
+              ) : null}
+            </div>
             <div className="grid gap-4 sm:grid-cols-2">
               <label className="block">
                 <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
@@ -984,6 +1301,58 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
                 disabled={creating}
               />
             </label>
+            <details className="rounded-lg border border-neutral-200 bg-white">
+              <summary className="cursor-pointer px-3 py-2 text-xs font-semibold uppercase tracking-wide text-neutral-500">
+                Advanced
+              </summary>
+              <div className="grid gap-4 border-t border-neutral-100 p-3 sm:grid-cols-2">
+                <label className="block">
+                  <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
+                    Security profile
+                  </span>
+                  <input
+                    value={draft.securityProfileId}
+                    onChange={event =>
+                      setDraft(current => ({ ...current, securityProfileId: event.target.value }))
+                    }
+                    placeholder="default, browser-only, restricted"
+                    className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
+                    disabled={creating}
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
+                    Allowed tools
+                  </span>
+                  <input
+                    value={draft.allowedToolsText}
+                    onChange={event =>
+                      setDraft(current => ({ ...current, allowedToolsText: event.target.value }))
+                    }
+                    placeholder="p1_chat, p1_browser"
+                    className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
+                    disabled={creating}
+                  />
+                </label>
+                <label className="block sm:col-span-2">
+                  <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
+                    Allowed websites
+                  </span>
+                  <input
+                    value={draft.allowedWebsitesText}
+                    onChange={event =>
+                      setDraft(current => ({
+                        ...current,
+                        allowedWebsitesText: event.target.value,
+                      }))
+                    }
+                    placeholder="app.aglit.ai, github.com"
+                    className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
+                    disabled={creating}
+                  />
+                </label>
+              </div>
+            </details>
           </div>
           <div className="flex items-center justify-end gap-2 border-t border-neutral-100 bg-neutral-50 px-5 py-4">
             <button
@@ -1618,7 +1987,9 @@ export const TasksPage = React.memo(function TasksPage() {
           name: draft.name,
           ...(draft.description ? { description: draft.description } : {}),
           ...(categories.length > 0 ? { categories } : {}),
-          status: draft.status,
+          status: 'draft',
+          trigger: buildNewTaskTrigger(draft),
+          sequence: buildNewTaskSequence(draft, taskAgentId),
           ...(parentTaskId ? { parentTaskId } : {}),
           ...(blockedByTaskIds.length > 0 ? { blockedByTaskIds } : {}),
           ...(workspaceId
@@ -1648,6 +2019,7 @@ export const TasksPage = React.memo(function TasksPage() {
       setFocusedTaskId,
       showError,
       showSuccess,
+      taskAgentId,
     ]
   );
   const tasksBoardHref = React.useMemo(() => {

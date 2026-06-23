@@ -79,7 +79,7 @@ type TaskBoardColumn = {
 };
 
 const TASK_BOARD_RICH_CONVERSATION_LIMIT = 12;
-const ADD_TASK_COLUMN_IDS = new Set<TaskStatusBucket>(['not-started', 'recurring']);
+const ADD_TASK_COLUMN_IDS = new Set<TaskStatusBucket>(['not-started']);
 
 type TaskColumnSortMode = 'updated-desc' | 'updated-asc' | 'title-asc';
 
@@ -1359,183 +1359,189 @@ export function TaskBoardPanel({
                 </div>
               ) : null}
             </div>
-            <div className="min-h-0 flex-1 space-y-3 p-3 md:overflow-auto">
-              {loading && summaries.length === 0 ? (
-                <div className="flex h-24 items-center justify-center gap-2 rounded-md border border-dashed border-neutral-200 bg-white text-xs text-neutral-400">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  <span>Loading</span>
-                </div>
-              ) : column.items.length === 0 ? (
-                <div className="flex h-24 items-center justify-center rounded-md border border-dashed border-neutral-200 bg-white text-xs text-neutral-400">
-                  Empty
-                </div>
-              ) : (
-                column.items.map(summary => {
-                  const conversation =
-                    conversations[getChatSessionId(summary)] ?? conversations[summary.id];
-                  const previewParts = getTaskCardPreviewParts(summary, conversation);
-                  const { description, agentUpdate, latestKind, latestIsReasoning } = previewParts;
-                  const displayTitle = getTaskCardTitle(summary, previewParts);
-                  const fallbackPreview = getSummaryPreview(summary);
-                  const blockedReason = column.id === 'blocked' ? getBlockedReason(summary) : null;
-                  const pendingApprovalId =
-                    column.id === 'blocked' ? getPendingApprovalId(summary) : null;
-                  const previewFrameSrc = getPreviewFrameSrc(summary, conversation);
-                  const issueKey = issueKeyBySummaryId.get(summary.id) ?? `${issuePrefix}-?`;
-                  const parentTaskId = formatTaskReference(
-                    getTaskParentId(summary),
-                    issueKeyBySummaryId
-                  );
-                  const blockedByTaskIds = formatTaskReferences(
-                    getTaskDependencyIds(summary),
-                    issueKeyBySummaryId
-                  );
-                  const isFocusedTask = isTaskSummaryFocused(summary, focusedTaskId);
-                  const triggerTags = getTaskTriggerTags(summary);
-                  const requesterEmail = getRequesterEmail(summary);
-                  const taskActionId = getTaskActionId(summary);
-                  const canRunTask = Boolean(
-                    onRunTask && taskActionId && column.id === 'recurring'
-                  );
-                  const isRunningTask = Boolean(taskActionId && runningTaskId === taskActionId);
-                  return (
-                    <button
-                      key={summary.id}
-                      type="button"
-                      onClick={() => onTaskClick?.(summary)}
-                      data-focused-task={isFocusedTask ? 'true' : undefined}
-                      className={`block w-full rounded-lg border bg-white p-4 text-left shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20 ${
-                        isFocusedTask
-                          ? 'border-cyan-400 ring-2 ring-cyan-200'
-                          : 'border-neutral-200'
-                      }`}
-                    >
-                      <div className="mb-2 flex items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-wide text-neutral-400">
-                        <span>{issueKey}</span>
-                        <span>{formatRelativeActivity(summary)}</span>
-                      </div>
-                      {parentTaskId ? (
-                        <div className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-neutral-400">
-                          Parent {parentTaskId}
+            <div className="flex min-h-0 flex-1 flex-col">
+              <div className="min-h-0 flex-1 space-y-3 p-3 md:overflow-auto">
+                {loading && summaries.length === 0 ? (
+                  <div className="flex h-24 items-center justify-center gap-2 rounded-md border border-dashed border-neutral-200 bg-white text-xs text-neutral-400">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <span>Loading</span>
+                  </div>
+                ) : column.items.length === 0 ? (
+                  <div className="flex h-24 items-center justify-center rounded-md border border-dashed border-neutral-200 bg-white text-xs text-neutral-400">
+                    Empty
+                  </div>
+                ) : (
+                  column.items.map(summary => {
+                    const conversation =
+                      conversations[getChatSessionId(summary)] ?? conversations[summary.id];
+                    const previewParts = getTaskCardPreviewParts(summary, conversation);
+                    const { description, agentUpdate, latestKind, latestIsReasoning } =
+                      previewParts;
+                    const displayTitle = getTaskCardTitle(summary, previewParts);
+                    const fallbackPreview = getSummaryPreview(summary);
+                    const blockedReason =
+                      column.id === 'blocked' ? getBlockedReason(summary) : null;
+                    const pendingApprovalId =
+                      column.id === 'blocked' ? getPendingApprovalId(summary) : null;
+                    const previewFrameSrc = getPreviewFrameSrc(summary, conversation);
+                    const issueKey = issueKeyBySummaryId.get(summary.id) ?? `${issuePrefix}-?`;
+                    const parentTaskId = formatTaskReference(
+                      getTaskParentId(summary),
+                      issueKeyBySummaryId
+                    );
+                    const blockedByTaskIds = formatTaskReferences(
+                      getTaskDependencyIds(summary),
+                      issueKeyBySummaryId
+                    );
+                    const isFocusedTask = isTaskSummaryFocused(summary, focusedTaskId);
+                    const triggerTags = getTaskTriggerTags(summary);
+                    const requesterEmail = getRequesterEmail(summary);
+                    const taskActionId = getTaskActionId(summary);
+                    const canRunTask = Boolean(
+                      onRunTask && taskActionId && column.id === 'not-started'
+                    );
+                    const isRunningTask = Boolean(taskActionId && runningTaskId === taskActionId);
+                    return (
+                      <button
+                        key={summary.id}
+                        type="button"
+                        onClick={() => onTaskClick?.(summary)}
+                        data-focused-task={isFocusedTask ? 'true' : undefined}
+                        className={`block w-full rounded-lg border bg-white p-4 text-left shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20 ${
+                          isFocusedTask
+                            ? 'border-cyan-400 ring-2 ring-cyan-200'
+                            : 'border-neutral-200'
+                        }`}
+                      >
+                        <div className="mb-2 flex items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-wide text-neutral-400">
+                          <span>{issueKey}</span>
+                          <span>{formatRelativeActivity(summary)}</span>
                         </div>
-                      ) : null}
-                      <div className="flex min-w-0 items-center gap-2">
-                        <div className="min-w-0 flex-1 truncate text-sm font-medium text-neutral-950">
-                          {displayTitle}
-                        </div>
-                        {canRunTask ? (
-                          <button
-                            type="button"
-                            onClick={event => {
-                              event.preventDefault();
-                              event.stopPropagation();
-                              onRunTask?.(summary);
-                            }}
-                            disabled={isRunningTask}
-                            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-neutral-200 bg-white text-neutral-600 transition hover:border-neutral-300 hover:bg-neutral-50 disabled:cursor-wait disabled:opacity-60"
-                            aria-label={`Run ${displayTitle}`}
-                          >
-                            {isRunningTask ? (
-                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            ) : (
-                              <Play className="h-3.5 w-3.5" />
-                            )}
-                          </button>
-                        ) : null}
-                      </div>
-                      {triggerTags.length > 0 ? (
-                        <div className="mt-2 flex flex-wrap gap-1.5">
-                          {triggerTags.map(tag => (
-                            <span
-                              key={tag}
-                              className="inline-flex h-5 items-center rounded-full border border-neutral-200 bg-neutral-50 px-2 text-[10px] font-semibold uppercase tracking-wide text-neutral-500"
-                            >
-                              {tag}
-                            </span>
-                          ))}
-                        </div>
-                      ) : null}
-                      {description ? (
-                        <div className="mt-1 line-clamp-2 text-xs leading-5 text-neutral-500">
-                          {description}
-                        </div>
-                      ) : null}
-                      {blockedReason ? (
-                        <div className="mt-2 rounded-md border border-red-100 bg-red-50 px-2 py-1.5 text-xs leading-5 text-red-700">
-                          <div className="flex items-start gap-1.5">
-                            <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                            <span className="line-clamp-3">{blockedReason}</span>
+                        {parentTaskId ? (
+                          <div className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-neutral-400">
+                            Parent {parentTaskId}
                           </div>
-                          {pendingApprovalId ? (
+                        ) : null}
+                        <div className="flex min-w-0 items-center gap-2">
+                          <div className="min-w-0 flex-1 truncate text-sm font-medium text-neutral-950">
+                            {displayTitle}
+                          </div>
+                          {canRunTask ? (
                             <button
                               type="button"
-                              onClick={event => handleApproveTask(event, summary)}
-                              disabled={approvingId === pendingApprovalId}
-                              className="mt-2 h-7 rounded-md bg-red-900 px-2 text-xs font-semibold text-white transition hover:bg-red-800 disabled:cursor-wait disabled:opacity-70"
+                              onClick={event => {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                onRunTask?.(summary);
+                              }}
+                              disabled={isRunningTask}
+                              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-neutral-200 bg-white text-neutral-600 transition hover:border-neutral-300 hover:bg-neutral-50 disabled:cursor-wait disabled:opacity-60"
+                              aria-label={`Run ${displayTitle}`}
                             >
-                              {approvingId === pendingApprovalId ? 'Approving' : 'Approve'}
+                              {isRunningTask ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Play className="h-3.5 w-3.5" />
+                              )}
                             </button>
                           ) : null}
                         </div>
-                      ) : null}
-                      {blockedByTaskIds.length > 0 ? (
-                        <div className="mt-2 text-[11px] font-medium text-neutral-500">
-                          Waiting on {blockedByTaskIds.join(', ')}
-                        </div>
-                      ) : null}
-                      {previewFrameSrc || agentUpdate || fallbackPreview ? (
-                        <div className="mt-2 flex gap-2 rounded-md border border-neutral-200 bg-neutral-50 p-1.5">
-                          {previewFrameSrc ? (
-                            <div className="h-14 w-16 shrink-0 overflow-hidden rounded border border-neutral-200 bg-neutral-100">
-                              <SecureImage
-                                src={previewFrameSrc}
-                                alt={`${issueKey} proof frame`}
-                                className="h-full w-full object-cover object-center"
-                                loading="lazy"
-                                decoding="async"
-                              />
+                        {triggerTags.length > 0 ? (
+                          <div className="mt-2 flex flex-wrap gap-1.5">
+                            {triggerTags.map(tag => (
+                              <span
+                                key={tag}
+                                className="inline-flex h-5 items-center rounded-full border border-neutral-200 bg-neutral-50 px-2 text-[10px] font-semibold uppercase tracking-wide text-neutral-500"
+                              >
+                                {tag}
+                              </span>
+                            ))}
+                          </div>
+                        ) : null}
+                        {description ? (
+                          <div className="mt-1 line-clamp-2 text-xs leading-5 text-neutral-500">
+                            {description}
+                          </div>
+                        ) : null}
+                        {blockedReason ? (
+                          <div className="mt-2 rounded-md border border-red-100 bg-red-50 px-2 py-1.5 text-xs leading-5 text-red-700">
+                            <div className="flex items-start gap-1.5">
+                              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                              <span className="line-clamp-3">{blockedReason}</span>
                             </div>
-                          ) : null}
-                          <div className="min-w-0 flex-1">
-                            <div className="mb-0.5 flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-neutral-400">
-                              <Bot className="h-3 w-3" />
-                              <span>Update</span>
-                            </div>
-                            <div
-                              className={`line-clamp-3 text-xs leading-5 text-neutral-600 ${
-                                latestIsReasoning ||
-                                latestKind === 'thought' ||
-                                latestKind === 'reason' ||
-                                latestKind === 'reasoning'
-                                  ? 'italic'
-                                  : ''
-                              }`}
-                            >
-                              {agentUpdate || fallbackPreview}
+                            {pendingApprovalId ? (
+                              <button
+                                type="button"
+                                onClick={event => handleApproveTask(event, summary)}
+                                disabled={approvingId === pendingApprovalId}
+                                className="mt-2 h-7 rounded-md bg-red-900 px-2 text-xs font-semibold text-white transition hover:bg-red-800 disabled:cursor-wait disabled:opacity-70"
+                              >
+                                {approvingId === pendingApprovalId ? 'Approving' : 'Approve'}
+                              </button>
+                            ) : null}
+                          </div>
+                        ) : null}
+                        {blockedByTaskIds.length > 0 ? (
+                          <div className="mt-2 text-[11px] font-medium text-neutral-500">
+                            Waiting on {blockedByTaskIds.join(', ')}
+                          </div>
+                        ) : null}
+                        {previewFrameSrc || agentUpdate || fallbackPreview ? (
+                          <div className="mt-2 flex gap-2 rounded-md border border-neutral-200 bg-neutral-50 p-1.5">
+                            {previewFrameSrc ? (
+                              <div className="h-14 w-16 shrink-0 overflow-hidden rounded border border-neutral-200 bg-neutral-100">
+                                <SecureImage
+                                  src={previewFrameSrc}
+                                  alt={`${issueKey} proof frame`}
+                                  className="h-full w-full object-cover object-center"
+                                  loading="lazy"
+                                  decoding="async"
+                                />
+                              </div>
+                            ) : null}
+                            <div className="min-w-0 flex-1">
+                              <div className="mb-0.5 flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-neutral-400">
+                                <Bot className="h-3 w-3" />
+                                <span>Update</span>
+                              </div>
+                              <div
+                                className={`line-clamp-3 text-xs leading-5 text-neutral-600 ${
+                                  latestIsReasoning ||
+                                  latestKind === 'thought' ||
+                                  latestKind === 'reason' ||
+                                  latestKind === 'reasoning'
+                                    ? 'italic'
+                                    : ''
+                                }`}
+                              >
+                                {agentUpdate || fallbackPreview}
+                              </div>
                             </div>
                           </div>
+                        ) : null}
+                        <div className="mt-3 flex items-center justify-between gap-2 text-[11px] font-medium text-neutral-400">
+                          <span className="truncate">
+                            {requesterEmail ? `Requested by ${requesterEmail}` : null}
+                          </span>
+                          <span className="shrink-0">{summary.messageCount ?? 0} messages</span>
                         </div>
-                      ) : null}
-                      <div className="mt-3 flex items-center justify-between gap-2 text-[11px] font-medium text-neutral-400">
-                        <span className="truncate">
-                          {requesterEmail ? `Requested by ${requesterEmail}` : null}
-                        </span>
-                        <span className="shrink-0">{summary.messageCount ?? 0} messages</span>
-                      </div>
-                    </button>
-                  );
-                })
-              )}
+                      </button>
+                    );
+                  })
+                )}
+              </div>
               {onNewTask && ADD_TASK_COLUMN_IDS.has(column.id) ? (
-                <button
-                  type="button"
-                  onClick={() => onNewTask(column.id)}
-                  className="flex h-12 w-full items-center justify-center gap-2 rounded-lg border border-dashed border-neutral-200 bg-white/70 text-xs font-semibold text-neutral-500 transition hover:border-neutral-300 hover:bg-white hover:text-neutral-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20"
-                  aria-label={`Add task to ${column.title}`}
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>Add task</span>
-                </button>
+                <div className="border-t border-neutral-200 bg-neutral-50/80 p-3">
+                  <button
+                    type="button"
+                    onClick={() => onNewTask(column.id)}
+                    className="flex h-12 w-full items-center justify-center gap-2 rounded-lg border border-dashed border-neutral-200 bg-white text-xs font-semibold text-neutral-500 transition hover:border-neutral-300 hover:bg-white hover:text-neutral-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20"
+                    aria-label={`Add task to ${column.title}`}
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Add task</span>
+                  </button>
+                </div>
               ) : null}
             </div>
           </section>

@@ -400,9 +400,6 @@ export const getTaskStatusBucket = (
   ) {
     return 'blocked';
   }
-  if (isRecurringTask && isTaskDefinition && isOnDemandTaskSummary(summary)) {
-    return 'recurring';
-  }
   if (hasUnresolvedTodos(summary)) {
     return 'in-progress';
   }
@@ -410,10 +407,10 @@ export const getTaskStatusBucket = (
     return 'done';
   }
   if (isRecurringTask && isTaskDefinition) {
-    return 'recurring';
+    return 'not-started';
   }
   if (isNotStartedTaskSummary(summary)) {
-    return isRecurringTask ? 'recurring' : 'not-started';
+    return 'not-started';
   }
   if (isActiveTaskSummary(summary)) {
     return 'in-progress';
