@@ -423,6 +423,59 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     return null;
   }
 
+  private async resolveChromeExtensionTabId(options: {
+    extensionSession?: ExtensionSessionRecord | null;
+    requestedTabId?: number;
+    requestedTargetId?: string | number;
+    allowActiveFallback?: boolean;
+  }): Promise<number | undefined> {
+    const { extensionSession, requestedTabId, requestedTargetId } = options;
+    if (extensionSession?.browserType === 'safari') {
+      return requestedTabId ?? extensionSession.tabId;
+    }
+
+    const tabs = await this.chromeExtensionService.listTabs(this.withExtensionAvailability());
+    const scriptableTabs = tabs.filter(
+      tab => typeof tab.id === 'number' && !this.isExtensionRestrictedUrl(tab.url)
+    );
+    const findTabById = (tabId: number | undefined) =>
+      typeof tabId === 'number' ? scriptableTabs.find(tab => tab.id === tabId) : undefined;
+    const pickTabInWindow = (browserWindowId: number | undefined) => {
+      if (typeof browserWindowId !== 'number') {
+        return undefined;
+      }
+      const sameWindowTabs = scriptableTabs.filter(tab => tab.windowId === browserWindowId);
+      return sameWindowTabs.find(tab => tab.active === true) ?? sameWindowTabs[0];
+    };
+
+    const parsedTargetId =
+      typeof requestedTargetId === 'number'
+        ? requestedTargetId
+        : this.parseNumericExtensionTargetId(
+            typeof requestedTargetId === 'string'
+              ? this.normalizeExtensionTargetId(requestedTargetId)
+              : undefined
+          );
+    const resolvedTab =
+      findTabById(requestedTabId) ??
+      findTabById(parsedTargetId) ??
+      pickTabInWindow(parsedTargetId) ??
+      findTabById(extensionSession?.tabId) ??
+      pickTabInWindow(extensionSession?.browserWindowId) ??
+      (options.allowActiveFallback
+        ? (scriptableTabs.find(tab => tab.active === true) ?? scriptableTabs[0])
+        : undefined);
+
+    if (resolvedTab && extensionSession) {
+      this.updateExtensionSessionTab(
+        extensionSession.sessionId,
+        resolvedTab.id,
+        resolvedTab.windowId
+      );
+    }
+    return resolvedTab?.id;
+  }
+
   private getRequestedExtensionBrowserType(
     options?: Pick<BrowserSecurityOptions, 'browserType'>
   ): ExtensionBrowserType {
@@ -4858,12 +4911,19 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
           : undefined;
     const rawWindowId = (windowId ?? extensionSession?.windowId ?? '').trim();
     const normalizedWindowId = this.normalizeExtensionTargetId(rawWindowId);
-    const numericTargetId = this.parseNumericExtensionTargetId(normalizedWindowId);
     const extensionSessionTabId =
       typeof extensionSession?.tabId === 'number' ? extensionSession.tabId : undefined;
-    // Browser live streams are tab-scoped. A numeric target ID coming from the
-    // UI often refers to the tab/stream identity, not the shared Chrome window.
-    const extensionTabId = requestedTabId ?? numericTargetId ?? extensionSessionTabId;
+    // Browser live streams are tab-scoped. Numeric target IDs can be either tab
+    // ids or Chrome window ids, so resolve them through the extension tab list.
+    const extensionTabId =
+      extensionSession?.browserType === 'safari'
+        ? (requestedTabId ?? extensionSessionTabId)
+        : await this.resolveChromeExtensionTabId({
+            extensionSession,
+            requestedTabId,
+            requestedTargetId: normalizedWindowId,
+            allowActiveFallback: !normalizedWindowId && typeof extensionSessionTabId !== 'number',
+          }).catch(() => requestedTabId ?? extensionSessionTabId);
     const resolvedWindowId = this.resolveExtensionStreamWindowId(
       sessionId,
       requestedTabId == null ? undefined : normalizedWindowId,
@@ -4930,7 +4990,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         if (extensionSession?.browserType !== 'safari' && typeof extensionTabId !== 'number') {
           return;
         }
-        const screenshot =
+        let screenshot =
           extensionSession?.browserType === 'safari'
             ? await this.captureSafariExtensionScreenshot()
             : await this.chromeExtensionService.captureScreenshot({
@@ -4938,6 +4998,24 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
                 tabId: extensionTabId,
                 skipAvailabilityCheck: true,
               });
+        if (
+          extensionSession?.browserType !== 'safari' &&
+          !screenshot.success &&
+          /No tab with id:/i.test(screenshot.error || '')
+        ) {
+          const recoveredTabId = await this.resolveChromeExtensionTabId({
+            extensionSession,
+            requestedTargetId: normalizedWindowId,
+            allowActiveFallback: true,
+          }).catch(() => undefined);
+          if (typeof recoveredTabId === 'number' && recoveredTabId !== extensionTabId) {
+            screenshot = await this.chromeExtensionService.captureScreenshot({
+              ...controllerMetadata,
+              tabId: recoveredTabId,
+              skipAvailabilityCheck: true,
+            });
+          }
+        }
         if (!screenshot.success || !screenshot.dataUrl) {
           const screenshotError =
             typeof screenshot.error === 'string' ? screenshot.error : 'unknown error';
@@ -5291,11 +5369,24 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     if (this.isExtensionAutomationSession(sessionId)) {
       const extensionSession = this.getExtensionSession(sessionId);
       const extensionTabId =
-        typeof options?.tabId === 'number'
-          ? options.tabId
-          : typeof extensionSession?.tabId === 'number'
-            ? extensionSession.tabId
-            : undefined;
+        extensionSession?.browserType === 'safari'
+          ? typeof options?.tabId === 'number'
+            ? options.tabId
+            : typeof extensionSession?.tabId === 'number'
+              ? extensionSession.tabId
+              : undefined
+          : await this.resolveChromeExtensionTabId({
+              extensionSession,
+              requestedTabId: options?.tabId,
+              requestedTargetId: extensionSession?.windowId,
+              allowActiveFallback: typeof options?.tabId !== 'number',
+            }).catch(() =>
+              typeof options?.tabId === 'number'
+                ? options.tabId
+                : typeof extensionSession?.tabId === 'number'
+                  ? extensionSession.tabId
+                  : undefined
+            );
       if (extensionSession?.browserType !== 'safari' && typeof extensionTabId !== 'number') {
         return {
           success: false,
@@ -5305,7 +5396,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       }
       const controllerMetadata =
         await this.buildExtensionControllerMetadataForSession(extensionSession);
-      const result =
+      let result =
         extensionSession?.browserType === 'safari'
           ? await this.captureSafariExtensionScreenshot()
           : await this.chromeExtensionService.captureScreenshot({
@@ -5314,6 +5405,25 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
               skipAvailabilityCheck: true,
               allowFocus: options?.allowFocus === true,
             });
+      if (
+        extensionSession?.browserType !== 'safari' &&
+        !result.success &&
+        /No tab with id:/i.test(result.error || '')
+      ) {
+        const recoveredTabId = await this.resolveChromeExtensionTabId({
+          extensionSession,
+          requestedTargetId: extensionSession?.windowId,
+          allowActiveFallback: true,
+        }).catch(() => undefined);
+        if (typeof recoveredTabId === 'number' && recoveredTabId !== extensionTabId) {
+          result = await this.chromeExtensionService.captureScreenshot({
+            ...controllerMetadata,
+            tabId: recoveredTabId,
+            skipAvailabilityCheck: true,
+            allowFocus: options?.allowFocus === true,
+          });
+        }
+      }
       if (!result.success || !result.dataUrl) {
         return {
           success: false,
