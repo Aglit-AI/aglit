@@ -4,6 +4,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import {
   type PublicApiCreateUserWithOAuthResponse,
   type PublicApiDeviceListResponse,
+  type PublicApiManagedWorkspace,
   type PublicApiRouteOutput,
   type RemoteDesktopDevice,
 } from '@aglit-ai/public-api-client';
@@ -419,6 +420,86 @@ const getDemoDeviceOrder = (
     return 2;
   }
   return Number.POSITIVE_INFINITY;
+};
+
+const buildManagedWorkspaceReferences = (
+  device: RemoteDesktopDevice,
+  options?: {
+    companyId?: string | null;
+    workspaceId?: string | null;
+  }
+): EffectiveAglitsPayload['effectiveReferences'] => {
+  if (!Array.isArray(device.managedWorkspaces) || device.managedWorkspaces.length === 0) {
+    return [];
+  }
+
+  const normalizedCompanyId = options?.companyId?.trim().toLowerCase() || '';
+  const normalizedWorkspaceId = options?.workspaceId?.trim() || '';
+  const references: NonNullable<EffectiveAglitsPayload['effectiveReferences']> = [];
+
+  for (const workspace of device.managedWorkspaces as PublicApiManagedWorkspace[]) {
+    const workspaceId = workspace.workspaceId?.trim() || '';
+    if (!workspaceId) {
+      continue;
+    }
+    const companyId = workspace.companyId?.trim().toLowerCase() || '';
+    if (normalizedWorkspaceId && workspaceId !== normalizedWorkspaceId) {
+      continue;
+    }
+    if (normalizedCompanyId && companyId && companyId !== normalizedCompanyId) {
+      continue;
+    }
+
+    references.push({
+      id: workspaceId,
+      slug: workspace.slug?.trim() || undefined,
+      source: workspace.slug?.trim() ? `package:@aglit-ai/${workspace.slug.trim()}` : undefined,
+      displayName:
+        workspace.companyName?.trim() || workspace.primaryAssistantName?.trim() || undefined,
+      companyLogoUrl: workspace.companyLogoUrl?.trim() || undefined,
+      metadata: {
+        routingTarget: { deviceId: device.deviceId },
+        ...(companyId ? { companyId } : {}),
+        ...(workspace.companyName?.trim() ? { companyName: workspace.companyName.trim() } : {}),
+        ...(workspace.primaryAssistantAgentId?.trim()
+          ? { primaryAssistantAgentId: workspace.primaryAssistantAgentId.trim() }
+          : {}),
+        ...(workspace.primaryAssistantName?.trim()
+          ? { primaryAssistantName: workspace.primaryAssistantName.trim() }
+          : {}),
+        ...(workspace.primaryAssistantShortDescription?.trim()
+          ? {
+              primaryAssistantShortDescription: workspace.primaryAssistantShortDescription.trim(),
+            }
+          : {}),
+        ...(Array.isArray(workspace.primaryAssistantExamplePhrases)
+          ? { primaryAssistantExamplePhrases: workspace.primaryAssistantExamplePhrases }
+          : {}),
+        ...(Array.isArray(workspace.remoteAccessAllowedEmailPatterns)
+          ? { remoteAccessAllowedEmailPatterns: workspace.remoteAccessAllowedEmailPatterns }
+          : {}),
+      },
+    });
+  }
+
+  return references;
+};
+
+const mergeRemoteWorkspaceReferences = (
+  primary: EffectiveAglitsPayload['effectiveReferences'],
+  fallback: EffectiveAglitsPayload['effectiveReferences']
+): EffectiveAglitsPayload['effectiveReferences'] => {
+  const merged: NonNullable<EffectiveAglitsPayload['effectiveReferences']> = [];
+  const seen = new Set<string>();
+  for (const reference of [...(primary ?? []), ...(fallback ?? [])]) {
+    const id = reference?.id?.trim();
+    if (!id || seen.has(id)) {
+      continue;
+    }
+    seen.add(id);
+    merged.push(reference);
+  }
+  return merged;
 };
 
 const loadRemoteWorkspaceReferences = async (
@@ -1608,21 +1689,29 @@ function MarketingHomePage() {
         if (!candidateDeviceId) {
           continue;
         }
+        const managedWorkspaceReferences = buildManagedWorkspaceReferences(candidate, {
+          companyId: requestedCompanyId,
+          workspaceId: vanityWorkspaceId || null,
+        });
         const candidateReferences = await loadRemoteWorkspaceReferences(candidateDeviceId, {
           companyId: requestedCompanyId,
           workspaceId: vanityWorkspaceId || null,
         });
+        const resolvedCandidateReferences = mergeRemoteWorkspaceReferences(
+          candidateReferences,
+          managedWorkspaceReferences
+        );
         if (!demoDeviceId) {
           demoDeviceId = candidateDeviceId;
-          fallbackRemoteReferences = candidateReferences;
+          fallbackRemoteReferences = resolvedCandidateReferences;
         }
         if (
-          selectPreferredWorkspaceReference(candidateReferences, {
+          selectPreferredWorkspaceReference(resolvedCandidateReferences, {
             preferredWorkspaceId: vanityWorkspaceId || null,
           })
         ) {
           demoDeviceId = candidateDeviceId;
-          fallbackRemoteReferences = candidateReferences;
+          fallbackRemoteReferences = resolvedCandidateReferences;
           break;
         }
       }
@@ -2566,8 +2655,8 @@ function MarketingHomePage() {
       </main>
 
       {isLoginDialogOpen && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/72 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md overflow-hidden rounded-[28px] border border-slate-700/80 bg-slate-900 shadow-[0_28px_84px_-38px_rgba(0,0,0,0.82)]">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/45 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md overflow-hidden rounded-[28px] border border-black/10 bg-white shadow-[0_28px_84px_-38px_rgba(0,0,0,0.52)]">
             {isLoginDialogEmailMode ? (
               <CompanyEmailLoginDialog
                 isOpen
@@ -2598,32 +2687,32 @@ function MarketingHomePage() {
               />
             ) : (
               <>
-                <div className="border-b border-slate-800/80 bg-slate-900 px-5 py-4">
+                <div className="border-b border-black/10 bg-white px-5 py-4 text-black">
                   <div className="flex items-start justify-between gap-3">
                     <div>
-                      <h2 className="text-lg font-semibold text-white">Login</h2>
-                      <p className="mt-1 text-sm text-slate-300">
+                      <h2 className="text-lg font-semibold text-black">Login</h2>
+                      <p className="mt-1 text-sm text-black/65">
                         Continue with your preferred sign-in method.
                       </p>
                     </div>
                     <button
                       type="button"
                       onClick={closeLoginDialog}
-                      className="rounded-md border border-slate-700/80 px-2 py-1 text-xs font-medium text-slate-300 transition-colors hover:border-slate-500 hover:text-white"
+                      className="rounded-md border border-black/15 px-2 py-1 text-xs font-medium text-black/70 transition-colors hover:border-black/30 hover:text-black"
                     >
                       Close
                     </button>
                   </div>
                 </div>
-                <div className="space-y-3 bg-slate-900 px-5 py-4">
+                <div className="space-y-3 bg-white px-5 py-4 text-black">
                   <button
                     type="button"
                     onClick={openLoginEmailDialog}
-                    className="flex w-full items-center justify-center gap-2 rounded-full border border-cyan-400/60 bg-cyan-500/15 px-4 py-2.5 text-sm font-semibold text-cyan-100 transition hover:bg-cyan-500/25"
+                    className="flex w-full items-center justify-center gap-2 rounded-full border border-black bg-black px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-neutral-800"
                   >
                     <span>Login with Company Email</span>
                   </button>
-                  <div className="pt-1 text-center text-xs uppercase tracking-[0.18em] text-slate-400">
+                  <div className="pt-1 text-center text-xs uppercase tracking-[0.18em] text-black/45">
                     Or continue with
                   </div>
                   <div className="space-y-2">
@@ -2633,7 +2722,7 @@ function MarketingHomePage() {
                         void startLoginSignIn('google');
                       }}
                       disabled={loginAuthProvider !== null}
-                      className="flex w-full items-center justify-center gap-2 rounded-full border border-slate-700/80 bg-white px-4 py-2.5 text-sm font-medium text-slate-900 transition hover:bg-slate-100 disabled:opacity-60"
+                      className="flex w-full items-center justify-center gap-2 rounded-full border border-black/15 bg-white px-4 py-2.5 text-sm font-medium text-black transition hover:bg-neutral-50 disabled:opacity-60"
                     >
                       {loginAuthProvider === 'google' ? (
                         <div className="h-4 w-4 rounded-full border-2 border-blue-500 border-t-transparent animate-spin" />
@@ -2665,7 +2754,7 @@ function MarketingHomePage() {
                         void startLoginSignIn('apple');
                       }}
                       disabled={loginAuthProvider !== null}
-                      className="flex w-full items-center justify-center gap-2 rounded-full border border-slate-700/80 bg-slate-950 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-black disabled:opacity-60"
+                      className="flex w-full items-center justify-center gap-2 rounded-full border border-black bg-black px-4 py-2.5 text-sm font-medium text-white transition hover:bg-neutral-800 disabled:opacity-60"
                     >
                       {loginAuthProvider === 'apple' ? (
                         <div className="h-4 w-4 rounded-full border-2 border-white border-t-transparent animate-spin" />
