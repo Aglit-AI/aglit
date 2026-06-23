@@ -7430,8 +7430,8 @@ async function initializeServices() {
         WorkspaceStartStreamHeartbeatService
       );
       const disableTaskScheduler =
-        process.env.AGLIT_DISABLE_TASK_SCHEDULER === '1' ||
-        process.env.AGLIT_SUPERVISED_GENERATION === '1';
+        process.env.AGLIT_DISABLE_TASK_SCHEDULER === '1' &&
+        process.env.AGLIT_SUPERVISED_GENERATION !== '1';
       const disableEvaluationPublisher =
         process.env.AGLIT_DISABLE_EVALUATION_PUBLISHER === '1' ||
         process.env.AGLIT_SUPERVISED_GENERATION === '1';
