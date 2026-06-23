@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const https = require('https');
 const { execSync } = require('child_process');
+const os = require('os');
 const { resolveElectronDistDir } = require('./utils/electron-dist-paths');
 
 const NODE_VERSION = 'v22.18.0';
@@ -32,6 +33,7 @@ function findDesktopAppDir() {
 const DESKTOP_APP_DIR = findDesktopAppDir();
 const DIST_ELECTRON_DIR = resolveElectronDistDir({ packageDir: DESKTOP_APP_DIR });
 const RUNTIME_DIR = path.join(DIST_ELECTRON_DIR, 'runtime');
+const ARCHIVE_CACHE_DIR = path.join(os.homedir(), 'Library', 'Caches', 'aglit-ai', 'node-runtime');
 
 // Platform-specific Node.js download URLs
 const PLATFORM_CONFIGS = {
@@ -90,21 +92,61 @@ function ensureDirectoryExists(dirPath) {
   }
 }
 
+function isValidArchive(archivePath, filename) {
+  if (!fs.existsSync(archivePath) || fs.statSync(archivePath).size <= 0) {
+    return false;
+  }
+  try {
+    if (filename.endsWith('.tar.gz')) {
+      execSync(`gzip -t "${archivePath}"`, { stdio: 'ignore' });
+    } else if (filename.endsWith('.tar.xz')) {
+      execSync(`tar -tf "${archivePath}" >/dev/null`, { stdio: 'ignore' });
+    } else if (filename.endsWith('.zip')) {
+      if (process.platform === 'win32') {
+        execSync(
+          `powershell -NoProfile -NonInteractive -Command "Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::OpenRead('${archivePath.replace(/'/g, "''")}').Dispose()"`,
+          { stdio: 'ignore' }
+        );
+      } else {
+        execSync(`unzip -tq "${archivePath}"`, { stdio: 'ignore' });
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function downloadFile(url, outputPath) {
   return new Promise((resolve, reject) => {
     console.log(`⬇️  Downloading: ${url}`);
 
-    const file = fs.createWriteStream(outputPath);
+    const tempPath = `${outputPath}.download`;
+    fs.rmSync(tempPath, { force: true });
+    const file = fs.createWriteStream(tempPath);
+    let settled = false;
+
+    const fail = error => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      file.destroy();
+      fs.rmSync(tempPath, { force: true });
+      reject(error);
+    };
 
     https
       .get(url, response => {
         if (response.statusCode === 302 || response.statusCode === 301) {
           // Handle redirects
+          file.destroy();
+          fs.rmSync(tempPath, { force: true });
           return downloadFile(response.headers.location, outputPath).then(resolve).catch(reject);
         }
 
         if (response.statusCode !== 200) {
-          reject(new Error(`Download failed with status: ${response.statusCode}`));
+          fail(new Error(`Download failed with status: ${response.statusCode}`));
           return;
         }
 
@@ -124,17 +166,23 @@ function downloadFile(url, outputPath) {
         response.pipe(file);
 
         file.on('finish', () => {
-          file.close();
-          console.log('\n✅ Download completed');
-          resolve();
+          file.close(error => {
+            if (error) {
+              fail(error);
+              return;
+            }
+            fs.renameSync(tempPath, outputPath);
+            settled = true;
+            console.log('\n✅ Download completed');
+            resolve();
+          });
         });
 
         file.on('error', err => {
-          fs.unlink(outputPath, () => {}); // Clean up failed download
-          reject(err);
+          fail(err);
         });
       })
-      .on('error', reject);
+      .on('error', fail);
   });
 }
 
@@ -238,9 +286,22 @@ async function bundleNodejs() {
   // Ensure runtime directory exists
   ensureDirectoryExists(RUNTIME_DIR);
 
-  // Download Node.js archive
+  // Download Node.js archive through a persistent cache so managed deploys do not
+  // depend on a fresh external download after clean:dist removes dist-electron.
+  ensureDirectoryExists(ARCHIVE_CACHE_DIR);
+  const cachedArchivePath = path.join(ARCHIVE_CACHE_DIR, platformConfig.filename);
+  if (!isValidArchive(cachedArchivePath, platformConfig.filename)) {
+    fs.rmSync(cachedArchivePath, { force: true });
+    await downloadFile(platformConfig.url, cachedArchivePath);
+  } else {
+    console.log(`✅ Using cached Node.js archive: ${cachedArchivePath}`);
+  }
+  if (!isValidArchive(cachedArchivePath, platformConfig.filename)) {
+    throw new Error(`Downloaded Node.js archive is invalid: ${cachedArchivePath}`);
+  }
+
   const archivePath = path.join(RUNTIME_DIR, platformConfig.filename);
-  await downloadFile(platformConfig.url, archivePath);
+  fs.copyFileSync(cachedArchivePath, archivePath);
 
   // Extract and install
   extractAndInstall(archivePath, platformConfig);
