@@ -167,6 +167,12 @@ const getTaskLastAgentUpdateMs = (
   return getLastActivityMs(summary);
 };
 
+type TaskTodoProgress = {
+  completed: number;
+  total: number;
+  percent: number;
+};
+
 type TaskCardPreviewParts = {
   description: string;
   agentUpdate: string;
@@ -254,6 +260,13 @@ const pickNonEmptyString = (...candidates: unknown[]): string | undefined => {
     }
   }
   return undefined;
+};
+
+const readNonNegativeCount = (value: unknown): number | null => {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    return null;
+  }
+  return Math.floor(value);
 };
 
 const getChatSessionId = (summary: P1ChatConversationSummary): string => {
@@ -572,6 +585,44 @@ const getTaskCardTitle = (
     return previewParts.agentUpdate;
   }
   return title || summary.id;
+};
+
+const getTaskTodoProgress = (
+  summary: P1ChatConversationSummary,
+  conversation?: SessionConversation
+): TaskTodoProgress | null => {
+  const context = getSummaryContext(summary);
+  const task = asRecord(context?.task);
+  const conversationContext = asRecord(conversation?.sessionContext);
+  const candidates = [
+    asRecord(conversationContext?.todoSummary),
+    asRecord(context?.todoSummary),
+    asRecord(task?.todoSummary),
+  ].filter((candidate): candidate is Record<string, unknown> => Boolean(candidate));
+  const todoSummary = candidates[0];
+  if (!todoSummary) {
+    return null;
+  }
+
+  const completed = readNonNegativeCount(todoSummary.completed) ?? 0;
+  const fallbackTotal = [
+    todoSummary.pending,
+    todoSummary.inProgress,
+    todoSummary.processing,
+    todoSummary.completed,
+    todoSummary.cancelled,
+  ].reduce<number>((sum, value) => sum + (readNonNegativeCount(value) ?? 0), 0);
+  const total = readNonNegativeCount(todoSummary.total) ?? fallbackTotal;
+  if (total <= 0) {
+    return null;
+  }
+
+  const boundedCompleted = Math.min(completed, total);
+  return {
+    completed: boundedCompleted,
+    total,
+    percent: Math.round((boundedCompleted / total) * 100),
+  };
 };
 
 const getBlockedReason = (summary: P1ChatConversationSummary): string | null => {
@@ -1427,6 +1478,7 @@ export function TaskBoardPanel({
                       getTaskLastAgentUpdateMs(summary, conversation),
                       'No agent update'
                     );
+                    const todoProgress = getTaskTodoProgress(summary, conversation);
                     const canRunTask = Boolean(
                       onRunTask && taskActionId && column.id === 'not-started'
                     );
@@ -1550,8 +1602,26 @@ export function TaskBoardPanel({
                           </div>
                         ) : null}
                         <div className="mt-3 flex items-center justify-between gap-2 text-[11px] font-medium text-neutral-400">
-                          <span className="truncate">
-                            {requesterEmail ? `Requested by ${requesterEmail}` : null}
+                          <span className="flex min-w-0 items-center gap-2">
+                            {todoProgress ? (
+                              <span
+                                className="flex min-w-[112px] max-w-[150px] items-center gap-1.5"
+                                title={`${todoProgress.completed} of ${todoProgress.total} todos completed`}
+                              >
+                                <span className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-neutral-200">
+                                  <span
+                                    className="block h-full rounded-full bg-neutral-900 transition-[width]"
+                                    style={{ width: `${todoProgress.percent}%` }}
+                                  />
+                                </span>
+                                <span className="shrink-0 tabular-nums text-neutral-500">
+                                  {todoProgress.completed}/{todoProgress.total}
+                                </span>
+                              </span>
+                            ) : null}
+                            {requesterEmail ? (
+                              <span className="truncate">Requested by {requesterEmail}</span>
+                            ) : null}
                           </span>
                           <span className="shrink-0">
                             {lastAgentUpdateLabel === 'No agent update'
