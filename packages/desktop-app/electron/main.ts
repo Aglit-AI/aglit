@@ -9906,7 +9906,12 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     }
     // Load from Express server (avoids file:// protocol CSP issues)
     const serverPort = parseInt(process.env.SERVER_PORT || '49117');
-    const productionURL = `http://localhost:${serverPort}`;
+    const productionPath =
+      shouldStartHiddenForManagedRuntime() &&
+      !parseBoolEnv(process.env.AGLIT_MANAGED_CREATE_LOCAL_WINDOW, false)
+        ? '/host-remote-desktop'
+        : '';
+    const productionURL = `http://localhost:${serverPort}${productionPath}`;
 
     console.log(`📁 Loading built frontend from Express server: ${productionURL}`);
 
