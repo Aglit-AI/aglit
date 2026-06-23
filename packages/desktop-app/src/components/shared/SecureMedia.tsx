@@ -1837,6 +1837,7 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
   const currentUrlRef = useRef<string | undefined>(undefined);
   const currentAssetKeyRef = useRef<string | undefined>(undefined);
   const signedUrlErrorCountsRef = useRef<Map<string, number>>(new Map());
+  const secureFetchErrorCountsRef = useRef<Map<string, number>>(new Map());
   // Keep last good src to prevent flash - simple approach
   const lastGoodSrcRef = useRef<string | undefined>(undefined);
 
@@ -1872,6 +1873,7 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
     const needsSecureFetch = urlNeedsSecureFetch(resolvedSrc);
     if (currentUrlRef.current !== resolvedSrc) {
       signedUrlErrorCountsRef.current.clear();
+      secureFetchErrorCountsRef.current.clear();
     }
     currentUrlRef.current = resolvedSrc;
     currentAssetKeyRef.current = cacheKey;
@@ -1953,6 +1955,27 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
               setRetryNonce(current => current + 1);
             }, error.retryAfterMs);
           }
+          return;
+        }
+        const fetchRetryKey = cacheKey ?? resolvedSrc;
+        const previousFetchFailures = secureFetchErrorCountsRef.current.get(fetchRetryKey) ?? 0;
+        if (
+          mountedRef.current &&
+          currentUrlRef.current === resolvedSrc &&
+          urlNeedsSecureFetch(resolvedSrc) &&
+          previousFetchFailures < 2
+        ) {
+          secureFetchErrorCountsRef.current.set(fetchRetryKey, previousFetchFailures + 1);
+          setDataSrc(lastGoodSrcRef.current);
+          retryTimeout = window.setTimeout(
+            () => {
+              if (!mountedRef.current || currentUrlRef.current !== resolvedSrc) {
+                return;
+              }
+              setRetryNonce(current => current + 1);
+            },
+            1000 * (previousFetchFailures + 1)
+          );
           return;
         }
         console.warn('[SecureImage] Failed to fetch with signed headers:', error);

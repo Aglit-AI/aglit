@@ -776,6 +776,7 @@ body,
 
 .stream-preview-card[aria-pressed='true'] .stream-preview-frame {
   border-color: rgb(56 189 248 / 0.9);
+  border-radius: 0.5rem;
   box-shadow:
     0 0 0 1px rgb(56 189 248 / 0.5),
     0 10px 24px -18px rgb(14 165 233 / 0.7);
@@ -942,13 +943,7 @@ body,
 }
 
 .workspace-chat-theme-active .stream-preview-card {
-  background:
-    linear-gradient(
-      135deg,
-      rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.12),
-      rgb(var(--aglit-theme-secondary-rgb, 59 130 246) / 0.05)
-    ),
-    rgb(2 6 23 / 0.74);
+  background: transparent;
 }
 
 .workspace-chat-theme-active .stream-preview-title {
@@ -1199,6 +1194,19 @@ body.remote-chat-mode .startup-screen .startup-triangle-shard {
 html.mobile-embedded-mode.remote-chat-mode .startup-screen,
 body.mobile-embedded-mode.remote-chat-mode .startup-screen {
   display: none !important;
+}
+
+html.mobile-embedded-mode,
+body.mobile-embedded-mode,
+html.mobile-embedded-mode #root,
+body.mobile-embedded-mode #root {
+  min-height: 100dvh;
+  background: linear-gradient(180deg, #ffffff 0%, #f8fbff 48%, #eef6ff 100%) !important;
+}
+
+html.mobile-embedded-mode.remote-chat-mode .remote-chat-page,
+body.mobile-embedded-mode.remote-chat-mode .remote-chat-page {
+  background: transparent !important;
 }
 
 html.remote-chat-mode .startup-screen,
@@ -2357,6 +2365,16 @@ h6 {
     background: #000;
   }
 
+  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
+    .aglit-new-chat-stream-focused-layout,
+  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded .aglit-new-chat-stream-primary {
+    height: 100dvh;
+    min-height: 100dvh;
+    width: 100dvw;
+    max-width: 100dvw;
+    border-radius: 0;
+  }
+
   .aglit-new-chat-desktop-frame.is-mobile-stream-expanded .aglit-new-chat-drawer,
   .aglit-new-chat-desktop-frame.is-mobile-stream-expanded .aglit-new-chat-composer-dock,
   .aglit-new-chat-desktop-frame.is-mobile-stream-expanded .aglit-new-chat-stream-placeholder,
@@ -2370,7 +2388,11 @@ h6 {
 
   .aglit-new-chat-desktop-frame.is-mobile-stream-expanded [data-testid='webrtc-live-stream-player'],
   .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
-    [data-testid='webrtc-live-stream-interactive-container'] {
+    [data-testid='webrtc-live-stream-interactive-container'],
+  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
+    [data-testid='webrtc-live-stream-surface'],
+  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
+    [data-testid='webrtc-live-stream-video'] {
     inset: 0 !important;
     height: 100dvh !important;
     min-height: 100dvh !important;
@@ -2448,6 +2470,10 @@ h6 {
 .aglit-remote-header-icon-button:disabled {
   cursor: not-allowed;
   opacity: 0.45;
+}
+
+.aglit-remote-header-icon-button .aglit-remote-header-todo-count {
+  color: #fff !important;
 }
 
 .aglit-new-chat-account-button {

@@ -1,6 +1,41 @@
 import type { LiveStream } from '@aglit-ai/types';
+import type { ReactElement } from 'react';
+import { flushSync } from 'react-dom';
+import { createRoot } from 'react-dom/client';
 
+jest.mock('@/i18n', () => ({
+  useTypedTranslation: () => ({
+    t: (key: string) => key,
+  }),
+}));
+
+jest.mock('../../shared/SecureMedia', () => ({
+  SecureImage: ({ assetId: _assetId, ...props }: any) => require('react').createElement('img', props),
+  fetchTextWithSignedHeaders: jest.fn(async () => ''),
+}));
+
+import { ToolLiveStreamPreview } from './ToolLiveStreamPreview';
 import { selectBestToolLiveStreamPreviewStream } from './toolLiveStreamPreviewSelection';
+
+const renderPreview = async (element: ReactElement) => {
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+
+  flushSync(() => {
+    root.render(element);
+  });
+
+  return {
+    host,
+    cleanup: async () => {
+      flushSync(() => {
+        root.unmount();
+      });
+      host.remove();
+    },
+  };
+};
 
 const makeStream = (overrides: Partial<LiveStream>): LiveStream =>
   ({
@@ -80,5 +115,22 @@ describe('selectBestToolLiveStreamPreviewStream', () => {
     );
 
     expect(selected?.sessionId).toBe('newer');
+  });
+
+  it('renders an iPhone empty preview with the device label before generic empty text', async () => {
+    const { host, cleanup } = await renderPreview(
+      <ToolLiveStreamPreview
+        streamLabel="Allen's iPhone"
+        streamSubLabel="USB device"
+        emptyLabel="Waiting for live stream frame..."
+      />
+    );
+
+    expect(host.textContent).toContain("Allen's iPhone");
+    expect(host.textContent).toContain('USB device');
+    expect(host.textContent).not.toContain('Waiting for live stream frame...');
+    expect(host.querySelector('svg')).not.toBeNull();
+
+    await cleanup();
   });
 });

@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 
 import type { LiveStream } from '@aglit-ai/types';
@@ -17,6 +18,94 @@ export interface SessionLiveStreamRouterDependencies {
   terminalService?: TerminalService;
   storageManager?: FileStorageManager;
 }
+
+interface LiveStreamFanoutSnapshot {
+  agentId: string;
+  sessionId: string;
+  sourceAgentIds: string[];
+  events: LiveStream[];
+  snapshots: Record<string, LiveStream> | null;
+  totalEvents: number;
+}
+
+interface LiveStreamFanoutCacheEntry {
+  expiresAt: number;
+  staleUntil: number;
+  snapshot?: LiveStreamFanoutSnapshot;
+  pending?: Promise<LiveStreamFanoutSnapshot>;
+}
+
+const LIVE_STREAM_FANOUT_CACHE_MS = Number.parseInt(
+  process.env.AGLIT_STREAM_FANOUT_CACHE_MS ?? '750',
+  10
+);
+const LIVE_STREAM_FANOUT_PRESSURE_CACHE_MS = Number.parseInt(
+  process.env.AGLIT_STREAM_FANOUT_PRESSURE_CACHE_MS ?? '3000',
+  10
+);
+const LIVE_STREAM_FANOUT_STALE_MS = Number.parseInt(
+  process.env.AGLIT_STREAM_FANOUT_STALE_MS ?? '30000',
+  10
+);
+const LIVE_STREAM_FANOUT_LOAD_RATIO = Number.parseFloat(
+  process.env.AGLIT_STREAM_FANOUT_LOAD_RATIO ?? '0.75'
+);
+const LIVE_STREAM_FANOUT_MAX_ENTRIES = Number.parseInt(
+  process.env.AGLIT_STREAM_FANOUT_MAX_ENTRIES ?? '200',
+  10
+);
+
+const liveStreamFanoutCache = new Map<string, LiveStreamFanoutCacheEntry>();
+
+const positiveNumberOr = (value: number, fallback: number): number =>
+  Number.isFinite(value) && value > 0 ? value : fallback;
+
+const getLiveStreamFanoutCacheMs = (): number => {
+  if (process.env.AGLIT_DISABLE_STREAM_FANOUT === '1') {
+    return 0;
+  }
+  const cpuCount = Math.max(1, os.cpus().length);
+  const loadRatio = os.loadavg()[0] / cpuCount;
+  const pressureCacheMs = positiveNumberOr(LIVE_STREAM_FANOUT_PRESSURE_CACHE_MS, 3000);
+  if (loadRatio >= LIVE_STREAM_FANOUT_LOAD_RATIO) {
+    return pressureCacheMs;
+  }
+  return positiveNumberOr(LIVE_STREAM_FANOUT_CACHE_MS, 750);
+};
+
+const buildLiveStreamFanoutKey = (
+  agentId: string,
+  sessionId: string,
+  agentCandidates: string[],
+  includeSnapshots: boolean
+): string =>
+  [
+    agentId,
+    sessionId,
+    includeSnapshots ? 'snapshots' : 'events',
+    [...agentCandidates].sort().join(','),
+  ].join('::');
+
+const pruneLiveStreamFanoutCache = (now = Date.now()): void => {
+  const maxEntries = positiveNumberOr(LIVE_STREAM_FANOUT_MAX_ENTRIES, 200);
+  for (const [key, entry] of liveStreamFanoutCache) {
+    if (!entry.pending && entry.staleUntil <= now) {
+      liveStreamFanoutCache.delete(key);
+    }
+  }
+  if (liveStreamFanoutCache.size <= maxEntries) {
+    return;
+  }
+  const excess = liveStreamFanoutCache.size - maxEntries;
+  let removed = 0;
+  for (const key of liveStreamFanoutCache.keys()) {
+    liveStreamFanoutCache.delete(key);
+    removed += 1;
+    if (removed >= excess) {
+      break;
+    }
+  }
+};
 
 const sortEvents = (events: LiveStream[]): LiveStream[] => {
   return [...events].sort((a, b) => {
@@ -550,6 +639,105 @@ const mergeSnapshotsAcrossAgents = (
   return Object.fromEntries(normalizedEntries);
 };
 
+const buildLiveStreamFanoutSnapshot = (
+  liveStreamEventStore: LiveStreamEventStore,
+  liveStreamStateService: StreamStateRepository | undefined,
+  agentId: string,
+  sessionId: string,
+  agentCandidates: string[],
+  includeSnapshots: boolean
+): LiveStreamFanoutSnapshot => {
+  const events = normalizeEventsForRequest(
+    mergeEventsAcrossAgents(liveStreamEventStore, agentCandidates, sessionId),
+    agentId,
+    sessionId
+  );
+  const snapshots =
+    includeSnapshots && liveStreamStateService
+      ? mergeSnapshotsAcrossAgents(liveStreamStateService, agentCandidates, sessionId, agentId)
+      : null;
+  return {
+    agentId,
+    sessionId,
+    sourceAgentIds: agentCandidates,
+    events,
+    snapshots,
+    totalEvents: events.length,
+  };
+};
+
+const getLiveStreamFanoutSnapshot = async (
+  liveStreamEventStore: LiveStreamEventStore,
+  liveStreamStateService: StreamStateRepository | undefined,
+  agentId: string,
+  sessionId: string,
+  agentCandidates: string[],
+  includeSnapshots: boolean
+): Promise<LiveStreamFanoutSnapshot> => {
+  const cacheMs = getLiveStreamFanoutCacheMs();
+  if (cacheMs <= 0) {
+    return buildLiveStreamFanoutSnapshot(
+      liveStreamEventStore,
+      liveStreamStateService,
+      agentId,
+      sessionId,
+      agentCandidates,
+      includeSnapshots
+    );
+  }
+
+  const now = Date.now();
+  const key = buildLiveStreamFanoutKey(agentId, sessionId, agentCandidates, includeSnapshots);
+  const cached = liveStreamFanoutCache.get(key);
+  if (cached?.snapshot && cached.expiresAt > now) {
+    return cached.snapshot;
+  }
+  if (cached?.pending) {
+    return cached.pending;
+  }
+
+  const pending = Promise.resolve()
+    .then(() =>
+      buildLiveStreamFanoutSnapshot(
+        liveStreamEventStore,
+        liveStreamStateService,
+        agentId,
+        sessionId,
+        agentCandidates,
+        includeSnapshots
+      )
+    )
+    .then(snapshot => {
+      liveStreamFanoutCache.set(key, {
+        snapshot,
+        expiresAt: Date.now() + cacheMs,
+        staleUntil: Date.now() + positiveNumberOr(LIVE_STREAM_FANOUT_STALE_MS, 30000),
+      });
+      pruneLiveStreamFanoutCache();
+      return snapshot;
+    })
+    .catch(error => {
+      const current = liveStreamFanoutCache.get(key);
+      if (current?.snapshot && current.staleUntil > Date.now()) {
+        console.warn(
+          `⚠️ [SessionLiveStreamRouter] Serving stale fanout snapshot for ${sessionId}:`,
+          error
+        );
+        return current.snapshot;
+      }
+      liveStreamFanoutCache.delete(key);
+      throw error;
+    });
+
+  liveStreamFanoutCache.set(key, {
+    ...cached,
+    pending,
+    expiresAt: cached?.expiresAt ?? 0,
+    staleUntil: cached?.staleUntil ?? 0,
+  });
+  return pending;
+};
+
 export function createSessionLiveStreamRouter(
   deps: SessionLiveStreamRouterDependencies,
   config?: BaseRouterConfig
@@ -559,6 +747,8 @@ export function createSessionLiveStreamRouter(
     mode: config?.mode ?? 'both',
     baseURL: config?.baseURL,
     enableCSRF: config?.enableCSRF ?? false,
+    vmProxyDefault: config?.vmProxyDefault,
+    mergeParams: config?.mergeParams,
   });
 
   const { liveStreamEventStore, liveStreamStateService, terminalService, storageManager } = deps;
@@ -590,18 +780,17 @@ export function createSessionLiveStreamRouter(
     const includeSnapshots = parseBooleanFlag(req.query.includeSnapshots, true);
 
     const agentCandidates = candidateAgentsForSession(agentId, sessionId, storageManager);
-    const events = normalizeEventsForRequest(
-      mergeEventsAcrossAgents(liveStreamEventStore, agentCandidates, sessionId),
+    const fanoutSnapshot = await getLiveStreamFanoutSnapshot(
+      liveStreamEventStore,
+      liveStreamStateService,
       agentId,
-      sessionId
+      sessionId,
+      agentCandidates,
+      includeSnapshots
     );
+    const events = fanoutSnapshot.events;
     const windowedEvents = applyEventWindowing(events, { sinceTimestamp, tail });
-
-    // Use loadStateWithFrames to include frame history for visual streams (desktop, browser, app)
-    const snapshots =
-      includeSnapshots && liveStreamStateService
-        ? mergeSnapshotsAcrossAgents(liveStreamStateService, agentCandidates, sessionId, agentId)
-        : null;
+    const snapshots = fanoutSnapshot.snapshots;
 
     const requestedStreamId =
       specificStreamId ??
@@ -622,12 +811,12 @@ export function createSessionLiveStreamRouter(
 
       res.json({
         success: true,
-        agentId,
-        sessionId,
-        sourceAgentIds: agentCandidates,
+        agentId: fanoutSnapshot.agentId,
+        sessionId: fanoutSnapshot.sessionId,
+        sourceAgentIds: fanoutSnapshot.sourceAgentIds,
         streamId: requestedStreamId,
         events: filtered,
-        totalEvents: events.length,
+        totalEvents: fanoutSnapshot.totalEvents,
         returnedEvents: filtered.length,
       });
       return;
@@ -635,12 +824,12 @@ export function createSessionLiveStreamRouter(
 
     res.json({
       success: true,
-      agentId,
-      sessionId,
-      sourceAgentIds: agentCandidates,
+      agentId: fanoutSnapshot.agentId,
+      sessionId: fanoutSnapshot.sessionId,
+      sourceAgentIds: fanoutSnapshot.sourceAgentIds,
       events: windowedEvents,
       snapshots,
-      totalEvents: events.length,
+      totalEvents: fanoutSnapshot.totalEvents,
       returnedEvents: windowedEvents.length,
       eventWindow: {
         tail,
@@ -694,29 +883,30 @@ export function createSessionLiveStreamRouter(
       const includeSnapshots = parseBooleanFlag(req.query.includeSnapshots, true);
 
       const agentCandidates = candidateAgentsForSession(agentId, sessionId, storageManager);
-      const events = normalizeEventsForRequest(
-        mergeEventsAcrossAgents(liveStreamEventStore, agentCandidates, sessionId),
+      const fanoutSnapshot = await getLiveStreamFanoutSnapshot(
+        liveStreamEventStore,
+        liveStreamStateService,
         agentId,
-        sessionId
+        sessionId,
+        agentCandidates,
+        includeSnapshots
       );
+      const events = fanoutSnapshot.events;
       const windowedEvents = applyEventWindowing(events, { sinceTimestamp, tail });
-      const snapshots =
-        includeSnapshots && liveStreamStateService
-          ? mergeSnapshotsAcrossAgents(liveStreamStateService, agentCandidates, sessionId, agentId)
-          : null;
+      const snapshots = fanoutSnapshot.snapshots;
 
       const filteredEvents = filterByAppId(windowedEvents, appId);
       const filteredSnapshots = filterSnapshotsByAppId(snapshots, appId);
 
       res.json({
         success: true,
-        agentId,
-        sessionId,
-        sourceAgentIds: agentCandidates,
+        agentId: fanoutSnapshot.agentId,
+        sessionId: fanoutSnapshot.sessionId,
+        sourceAgentIds: fanoutSnapshot.sourceAgentIds,
         appId,
         events: filteredEvents,
         snapshots: filteredSnapshots,
-        totalEvents: events.length,
+        totalEvents: fanoutSnapshot.totalEvents,
         returnedEvents: filteredEvents.length,
         eventWindow: {
           tail,

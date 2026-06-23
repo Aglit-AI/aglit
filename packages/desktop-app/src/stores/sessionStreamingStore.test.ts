@@ -56,6 +56,7 @@ describe('sessionStreamingStore', () => {
   });
 
   beforeEach(() => {
+    jest.clearAllMocks();
     useSessionStreamingStore.setState({
       activeSessions: {},
       endedSessions: {},
@@ -125,6 +126,37 @@ describe('sessionStreamingStore', () => {
     expect(useSessionStreamingStore.getState().isActive(sessionId)).toBe(true);
   });
 
+  it('keeps awaiting-user-message sessions active through stale inactive snapshots', () => {
+    const sessionId = 'session-awaiting-user';
+    const now = Date.now();
+
+    useSessionStreamingStore.getState().markSessionActive(sessionId, {
+      startedAt: now,
+      lastActivity: now,
+      isStreaming: false,
+      awaitingUserMessage: true,
+    });
+
+    useSessionStreamingStore.getState().applySseSnapshot({
+      [sessionId]: {
+        startedAt: now - 10_000,
+        lastActivity: now - 10_000,
+        streamId: 'stream-awaiting-user',
+        status: 'active',
+        isStreaming: false,
+        hasPendingApproval: false,
+        awaitingUserMessage: false,
+      },
+    });
+
+    const current = useSessionStreamingStore.getState().activeSessions[sessionId];
+    expect(current.awaitingUserMessage).toBe(true);
+    expect(useSessionStreamingStore.getState().isActive(sessionId)).toBe(true);
+    expect(useSessionStreamingStore.getState().getActivityState(sessionId).isRunActive).toBe(
+      true
+    );
+  });
+
   it('does not treat status-only sessions as active', () => {
     const sessionId = 'session-status-only';
     const now = Date.now();
@@ -190,5 +222,39 @@ describe('sessionStreamingStore', () => {
     expect(useSessionStreamingStore.getState().endedSessions[sessionId]).toBe(true);
     expect(useSessionStreamingStore.getState().activeSessions[sessionId]).toBeUndefined();
     expect(useSessionStreamingStore.getState().isActive(sessionId)).toBe(false);
+  });
+
+  it('reactivates a locally stopped session when a queued follow-up starts streaming', () => {
+    const sessionId = 'session-queued-follow-up';
+    const now = Date.now();
+
+    useSessionStreamingStore.getState().markSessionActive(sessionId, {
+      startedAt: now - 1000,
+      lastActivity: now - 1000,
+      agentId: 'agent-1',
+      isStreaming: true,
+    });
+    useSessionStreamingStore.getState().markSessionStoppedLocally(sessionId);
+
+    expect(useSessionStreamingStore.getState().isActive(sessionId)).toBe(false);
+    expect(useSessionStreamingStore.getState().endedSessions[sessionId]).toBe(true);
+
+    useSessionStreamingStore.getState().clearLocalStoppedSession(sessionId);
+    useSessionStreamingStore.getState().markSessionActive(sessionId, {
+      lastActivity: now,
+      agentId: 'agent-1',
+      isStreaming: true,
+      awaitingUserMessage: false,
+    });
+
+    const reactivated = useSessionStreamingStore.getState().activeSessions[sessionId];
+    expect(sseSubscriptionManagerMock.clearLocalStoppedSession).toHaveBeenCalledWith(sessionId);
+    expect(reactivated.status).toBe('active');
+    expect(reactivated.recentStopAt).toBeUndefined();
+    expect(reactivated.isStreaming).toBe(true);
+    expect(reactivated.awaitingUserMessage).toBe(false);
+    expect(useSessionStreamingStore.getState().endedSessions[sessionId]).toBeUndefined();
+    expect(useSessionStreamingStore.getState().isActive(sessionId)).toBe(true);
+    expect(useSessionStreamingStore.getState().getActivityState(sessionId).isRunActive).toBe(true);
   });
 });

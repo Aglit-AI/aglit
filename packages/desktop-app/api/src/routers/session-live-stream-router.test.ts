@@ -4,6 +4,26 @@ import express from 'express';
 
 import type { LiveStream } from '@aglit-ai/types';
 
+jest.mock('mime', () => ({
+  define: () => undefined,
+  getType: (type: string) => {
+    if (!type) {
+      return 'application/octet-stream';
+    }
+    if (type.includes('/')) {
+      return type;
+    }
+    if (type === 'json') {
+      return 'application/json';
+    }
+    if (type === 'form' || type === 'urlencoded' || type === 'form-data') {
+      return 'application/x-www-form-urlencoded';
+    }
+    return 'application/octet-stream';
+  },
+  getExtension: () => null,
+}));
+
 const request = require('supertest') as any;
 
 const { createSessionLiveStreamRouter } = require('./session-live-stream-router') as {

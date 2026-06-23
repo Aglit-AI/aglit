@@ -222,7 +222,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
       <button
         onClick={onExpand}
         aria-pressed={selected}
-        className="stream-preview-card group relative flex flex-shrink-0 items-center overflow-hidden rounded-xl transition-all duration-200 focus:outline-none"
+        className="stream-preview-card group relative flex flex-shrink-0 items-center overflow-hidden rounded-lg transition-all duration-200 focus:outline-none"
       >
         <div className="stream-preview-label pointer-events-none absolute left-1 top-1.5 z-20 flex h-6 max-w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-md shadow-sm">
           <CollapsedPreviewIconBox>
@@ -235,7 +235,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
           ) : null}
         </div>
         <div
-          className={`stream-preview-frame relative flex-shrink-0 overflow-hidden rounded-xl border ${
+          className={`stream-preview-frame relative flex-shrink-0 overflow-hidden rounded-lg border ${
             selected ? 'border-sky-400/90' : 'border-slate-700/70'
           }`}
           style={aggregateFrameStyle}
@@ -260,7 +260,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
       <button
         onClick={onExpand}
         aria-pressed={selected}
-        className="stream-preview-card group relative flex flex-shrink-0 items-center overflow-hidden rounded-xl transition-all duration-200 focus:outline-none"
+        className="stream-preview-card group relative flex flex-shrink-0 items-center overflow-hidden rounded-lg transition-all duration-200 focus:outline-none"
       >
         <div className="stream-preview-label pointer-events-none absolute left-1 top-1.5 z-20 flex h-6 max-w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-md shadow-sm">
           <CollapsedPreviewIconBox>
@@ -271,7 +271,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
           </span>
         </div>
         <div
-          className={`stream-preview-frame relative flex flex-shrink-0 items-center justify-center overflow-hidden rounded-xl border bg-neutral-950 text-white ${
+          className={`stream-preview-frame relative flex flex-shrink-0 items-center justify-center overflow-hidden rounded-lg border bg-neutral-950 text-white ${
             selected ? 'border-sky-400/90' : 'border-slate-700/70'
           }`}
           style={frameStyle}
@@ -300,7 +300,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
       <button
         onClick={onExpand}
         aria-pressed={selected}
-        className="stream-preview-card group relative flex flex-shrink-0 items-center overflow-hidden rounded-xl transition-all duration-200 focus:outline-none"
+        className="stream-preview-card group relative flex flex-shrink-0 items-center overflow-hidden rounded-lg transition-all duration-200 focus:outline-none"
       >
         <div className="stream-preview-label pointer-events-none absolute left-1 top-1.5 z-20 flex h-6 max-w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-md shadow-sm">
           {isDesktopPreviewStream ? (
@@ -327,7 +327,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
           ) : null}
         </div>
         <div
-          className={`stream-preview-frame relative flex-shrink-0 overflow-hidden rounded-xl border ${
+          className={`stream-preview-frame relative flex-shrink-0 overflow-hidden rounded-lg border ${
             selected ? 'border-sky-400/90' : 'border-slate-700/70'
           }`}
           style={frameStyle}
@@ -370,7 +370,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
     <button
       onClick={onExpand}
       aria-pressed={selected}
-      className="stream-preview-card group relative flex flex-shrink-0 items-center overflow-hidden rounded-xl transition-all duration-200 focus:outline-none"
+      className="stream-preview-card group relative flex flex-shrink-0 items-center overflow-hidden rounded-lg transition-all duration-200 focus:outline-none"
     >
       <div className="stream-preview-label pointer-events-none absolute left-1 top-1.5 z-20 flex h-6 max-w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-md shadow-sm">
         {isDesktopPreviewStream ? (
@@ -397,7 +397,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
         ) : null}
       </div>
       <div
-        className={`stream-preview-frame relative flex-shrink-0 overflow-hidden rounded-xl border ${
+        className={`stream-preview-frame relative flex-shrink-0 overflow-hidden rounded-lg border ${
           selected ? 'border-sky-400/90' : 'border-slate-700/70'
         }`}
         style={frameStyle}
@@ -486,7 +486,7 @@ function CollapsedStreamLoadingPreview({
     <button
       onClick={onExpand}
       aria-pressed={selected}
-      className="stream-preview-card group relative flex flex-shrink-0 items-center overflow-hidden rounded-xl transition-all duration-200 focus:outline-none"
+      className="stream-preview-card group relative flex flex-shrink-0 items-center overflow-hidden rounded-lg transition-all duration-200 focus:outline-none"
     >
       <div className="stream-preview-label pointer-events-none absolute left-1 top-1.5 z-20 flex h-6 max-w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-md shadow-sm">
         <CollapsedPreviewIconBox>
@@ -502,7 +502,7 @@ function CollapsedStreamLoadingPreview({
         </span>
       </div>
       <div
-        className={`stream-preview-frame relative flex flex-shrink-0 items-center justify-center overflow-hidden rounded-xl border bg-neutral-950 text-white ${
+        className={`stream-preview-frame relative flex flex-shrink-0 items-center justify-center overflow-hidden rounded-lg border bg-neutral-950 text-white ${
           selected ? 'border-sky-400/90' : 'border-slate-700/70'
         }`}
         style={frameStyle}

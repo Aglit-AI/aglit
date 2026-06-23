@@ -185,9 +185,10 @@ export const deriveSessionActivityState = (
   const isRunActive =
     canShowRunControls &&
     Boolean(
-      options?.optimisticRunActive === true ||
+        options?.optimisticRunActive === true ||
         entry?.isStreaming === true ||
         entry?.hasPendingApproval === true ||
+        entry?.awaitingUserMessage === true ||
         entry?.pausedAction != null
     );
 
@@ -272,6 +273,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
         const shouldForceActive =
           metadata?.isStreaming === true ||
           metadata?.hasPendingApproval === true ||
+          metadata?.awaitingUserMessage === true ||
           metadata?.pausedAction != null;
         const nextStatus: ActiveSessionEntry['status'] = shouldForceActive
           ? 'active'
@@ -458,6 +460,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
           const localHasActiveSignals =
             localEntry.isStreaming === true ||
             localEntry.hasPendingApproval === true ||
+            localEntry.awaitingUserMessage === true ||
             localEntry.pausedAction != null;
           const isLocalActive = localEntry.status === 'active' && localHasActiveSignals;
           const isSseMissing = !sseEntry;
@@ -467,6 +470,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
             !!sseEntry &&
             (sseEntry.isStreaming === true ||
               sseEntry.hasPendingApproval === true ||
+              sseEntry.awaitingUserMessage === true ||
               sseEntry.pausedAction != null);
           const localLastActivity = localEntry.lastActivity ?? 0;
           const sseLastActivity = sseEntry?.lastActivity ?? 0;

@@ -4,7 +4,7 @@ import { type ReactNode, memo, useCallback, useEffect, useMemo, useRef, useState
 
 import { LiveStream } from '@aglit-ai/types';
 import log from 'electron-log/renderer';
-import { Loader2, Terminal } from 'lucide-react';
+import { Loader2, Smartphone, Terminal } from 'lucide-react';
 
 import { isFileStream, isTerminalStream, useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { SecureImage, fetchTextWithSignedHeaders } from '../../shared/SecureMedia';
@@ -531,6 +531,49 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
     return { primary, secondary: null };
   }, [streamLabel, streamSubLabel]);
 
+  const iPhoneEmptyPreview = useMemo(() => {
+    const metadataValues = [
+      liveStreamEntry?.type,
+      liveStreamEntry?.alias,
+      liveStreamEntry?.displayName,
+      liveStreamEntry?.appName,
+      liveStreamEntry?.windowName,
+      liveStreamEntry?.tabName,
+      streamId,
+      parsedStreamLabels.primary,
+      parsedStreamLabels.secondary,
+    ];
+    const isIPhoneStream = metadataValues.some(
+      value => typeof value === 'string' && /\biphone\b/i.test(value)
+    );
+    if (!isIPhoneStream) {
+      return null;
+    }
+    return {
+      primary:
+        parsedStreamLabels.primary ??
+        liveStreamEntry?.displayName ??
+        liveStreamEntry?.windowName ??
+        liveStreamEntry?.tabName ??
+        'iPhone',
+      secondary:
+        parsedStreamLabels.secondary ??
+        liveStreamEntry?.appName ??
+        liveStreamEntry?.windowName ??
+        null,
+    };
+  }, [
+    liveStreamEntry?.alias,
+    liveStreamEntry?.appName,
+    liveStreamEntry?.displayName,
+    liveStreamEntry?.tabName,
+    liveStreamEntry?.type,
+    liveStreamEntry?.windowName,
+    parsedStreamLabels.primary,
+    parsedStreamLabels.secondary,
+    streamId,
+  ]);
+
   return (
     <div className={`rounded-xl border border-slate-700/70 bg-slate-900/70 ${className}`}>
       {!hideHeader ? (
@@ -666,6 +709,20 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
                 </p>
               </div>
             )}
+          </div>
+        ) : iPhoneEmptyPreview ? (
+          <div className="flex min-h-[8rem] w-full items-center justify-center gap-4 px-4 py-6 text-slate-200">
+            <div className="flex h-20 w-12 shrink-0 items-center justify-center rounded-[1.4rem] border border-sky-300/50 bg-sky-400/10 shadow-[0_0_24px_rgba(56,189,248,0.18)]">
+              <Smartphone size={34} className="text-sky-200" aria-hidden="true" />
+            </div>
+            <div className="min-w-0 text-left">
+              <div className="truncate text-sm font-medium text-slate-100">
+                {iPhoneEmptyPreview.primary}
+              </div>
+              {iPhoneEmptyPreview.secondary ? (
+                <div className="truncate text-xs text-slate-400">{iPhoneEmptyPreview.secondary}</div>
+              ) : null}
+            </div>
           </div>
         ) : emptyLabel ? (
           <div className="px-4 py-6 text-center text-sm text-slate-400/80">{emptyLabel}</div>

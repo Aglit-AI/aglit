@@ -105,7 +105,17 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
     };
 
     const handlePageHide = () => {
-      setWebRtcClientActive(false);
+      const mobileState = (window as any).__AGLIT_MOBILE_APP_STATE__;
+      if (typeof mobileState === 'string') {
+        if (mobileState === 'background') {
+          setWebRtcClientActive(false);
+        }
+        return;
+      }
+
+      if (shouldSuspendForBackground && Boolean((window as { electronAPI?: unknown }).electronAPI)) {
+        setWebRtcClientActive(false);
+      }
     };
 
     updateActiveState();

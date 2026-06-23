@@ -1443,7 +1443,9 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                   : shouldUseTinyLandscapeStreamLayout
                     ? 'h-full w-full object-cover'
                     : mobileClient
-                      ? 'h-auto w-auto max-h-full max-w-full object-contain'
+                      ? isFullscreenLike
+                        ? 'h-full w-full object-contain'
+                        : 'h-auto w-auto max-h-full max-w-full object-contain'
                       : shouldRenderInMetadataAspect
                         ? 'h-full max-w-none object-fill'
                         : 'h-auto w-auto max-h-full max-w-full object-contain'
