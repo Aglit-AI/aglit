@@ -1,5 +1,6 @@
 /// <reference types="jest" />
 
+import 'reflect-metadata';
 import { ReadableStream } from 'node:stream/web';
 import { MessageChannel, MessagePort } from 'node:worker_threads';
 import path from 'path';
@@ -254,6 +255,7 @@ describe('TaskSchedulerService polling interval', () => {
   it('runs due one-time tasks based on trigger lifecycle, not draft status', async () => {
     const service = createService();
     const now = new Date();
+    const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000);
     const dueTask = {
       id: 'task-due-draft',
       name: 'Due draft task',
@@ -262,7 +264,7 @@ describe('TaskSchedulerService polling interval', () => {
         {
           type: 'time',
           frequency: 'once',
-          startDate: now.toISOString().slice(0, 10),
+          startDate: yesterday.toISOString().slice(0, 10),
           timeOfDay: '00:00',
           timezone: 'America/Los_Angeles',
           runOnNextAvailability: true,
@@ -281,6 +283,9 @@ describe('TaskSchedulerService polling interval', () => {
 
     expect((service as any).startTaskExecution).toHaveBeenCalledWith(dueTask, {
       triggerSource: 'time',
+    });
+    expect(service.taskService.updateTask).toHaveBeenCalledWith(dueTask.id, {
+      nextRunAt: expect.any(String),
     });
   });
 

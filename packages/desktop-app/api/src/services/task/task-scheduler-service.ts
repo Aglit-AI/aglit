@@ -1856,6 +1856,14 @@ export class TaskSchedulerService {
       return existing;
     }
 
+    if (timeTrigger.frequency === 'once' && timeTrigger.runOnNextAvailability === true) {
+      const earliest = computeEarliestTriggerTime(timeTrigger);
+      if (!earliest || earliest <= now) {
+        await this.taskService.updateTask(task.id, { nextRunAt: now.toISOString() });
+        return now;
+      }
+    }
+
     const next = computeNextRunAt(timeTrigger, now);
     await this.taskService.updateTask(task.id, { nextRunAt: next ? next.toISOString() : null });
     return next;
