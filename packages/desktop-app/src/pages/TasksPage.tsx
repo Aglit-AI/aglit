@@ -10,7 +10,9 @@ import {
   ListFilter,
   Loader2,
   Plus,
+  RefreshCw,
   Search,
+  Sparkles,
   X,
 } from 'lucide-react';
 
@@ -30,13 +32,20 @@ import {
 import { TaskListPanel } from '../components/tasks/TaskListPanel';
 import {
   type TaskStatusBucket,
+  getTaskDependencyIds,
   getTaskStatusBucket,
   isOnDemandTaskSummary,
 } from '../components/tasks/taskStatus';
 import { buildRemoteAccessViewPath } from '../config/api';
-import { useRemoteWorkspaceSelection } from '../hooks/useRemoteWorkspaceSelection';
-import { type Task as UITask, useCreateTask, useRunTask, useTasks } from '../hooks/useTasks';
 import { INITIAL_SESSION_HISTORY_PAGE_SIZE } from '../constants/sessionHistoryPagination';
+import { useRemoteWorkspaceSelection } from '../hooks/useRemoteWorkspaceSelection';
+import {
+  type TaskStatus,
+  type Task as UITask,
+  useCreateTask,
+  useRunTask,
+  useTasks,
+} from '../hooks/useTasks';
 import { useToast } from '../hooks/useToast';
 import { usePageStore } from '../stores/pageStore';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
@@ -397,15 +406,16 @@ const taskToSummary = (
   const runRecords = getTaskRunRecords(taskRecord);
   const effectiveStatus = getTaskEffectiveStatus(task);
   const runPreviewFramePath = runRecords
-    .map(run =>
-      readTrimmedString(run.recentPreviewFramePath) ??
-      readTrimmedString(run.previewFramePath) ??
-      readTrimmedString(run.latestPreviewFramePath) ??
-      readTrimmedString(run.latestFramePath) ??
-      readTrimmedString(run.thumbnailPath) ??
-      readTrimmedString(run.proofThumbnailPath) ??
-      readTrimmedString(run.proofFramePath) ??
-      readTrimmedString(run.screenshotPath)
+    .map(
+      run =>
+        readTrimmedString(run.recentPreviewFramePath) ??
+        readTrimmedString(run.previewFramePath) ??
+        readTrimmedString(run.latestPreviewFramePath) ??
+        readTrimmedString(run.latestFramePath) ??
+        readTrimmedString(run.thumbnailPath) ??
+        readTrimmedString(run.proofThumbnailPath) ??
+        readTrimmedString(run.proofFramePath) ??
+        readTrimmedString(run.screenshotPath)
     )
     .find(Boolean);
   const recentPreviewFramePath =
@@ -635,6 +645,19 @@ const formatWeekRange = (weekStartMs: number): string => {
   return `${formatter.format(start)} - ${endFormatter.format(end)}`;
 };
 
+const formatTaskSummaryActivity = (activityMs: number): string => {
+  if (!activityMs) {
+    return 'No activity yet';
+  }
+  const formatter = new Intl.DateTimeFormat(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+  return formatter.format(new Date(activityMs));
+};
+
 const TASK_STATUS_COLUMN_OPTIONS: Array<{ id: TaskStatusBucket; label: string }> = [
   { id: 'not-started', label: 'Not Started' },
   { id: 'in-progress', label: 'In Progress' },
@@ -649,13 +672,78 @@ const TASK_SESSION_HISTORY_LIMIT = INITIAL_SESSION_HISTORY_PAGE_SIZE;
 type NewTaskDraft = {
   name: string;
   description: string;
+  status: TaskStatus;
+  categoriesText: string;
+  parentTaskId: string;
+  blockedByTaskIdsText: string;
 };
+
+const NEW_TASK_STATUS_OPTIONS: Array<{ id: TaskStatus; label: string }> = [
+  { id: 'draft', label: 'Not Started' },
+  { id: 'active', label: 'In Progress' },
+  { id: 'paused', label: 'Blocked' },
+];
+
+const getDefaultNewTaskStatus = (columnId?: TaskStatusBucket | null): TaskStatus => {
+  if (columnId === 'in-progress') {
+    return 'active';
+  }
+  if (columnId === 'blocked') {
+    return 'paused';
+  }
+  return 'draft';
+};
+
+const getDefaultNewTaskCategoriesText = (columnId?: TaskStatusBucket | null): string =>
+  columnId === 'recurring' ? 'on-demand' : '';
+
+const getNewTaskColumnLabel = (columnId?: TaskStatusBucket | null): string =>
+  TASK_STATUS_COLUMN_OPTIONS.find(option => option.id === columnId)?.label ?? 'Not Started';
+
+type TaskSummarySnapshotItem = {
+  id: string;
+  issueKey: string;
+  title: string;
+  activityMs: number;
+  activityLabel: string;
+  dependencyKeys: string[];
+  preview: string;
+};
+
+type TaskSummarySnapshot = {
+  total: number;
+  visible: number;
+  counts: Map<TaskStatusBucket, number>;
+  blocked: TaskSummarySnapshotItem[];
+  active: TaskSummarySnapshotItem[];
+  recent: TaskSummarySnapshotItem[];
+};
+
+const buildInitialNewTaskDraft = (columnId?: TaskStatusBucket | null): NewTaskDraft => ({
+  name: '',
+  description: '',
+  status: getDefaultNewTaskStatus(columnId),
+  categoriesText: getDefaultNewTaskCategoriesText(columnId),
+  parentTaskId: '',
+  blockedByTaskIdsText: '',
+});
+
+const parseNewTaskListText = (value: string): string[] =>
+  Array.from(
+    new Set(
+      value
+        .split(',')
+        .map(item => item.trim())
+        .filter(Boolean)
+    )
+  );
 
 type NewTaskDialogProps = {
   open: boolean;
   creating: boolean;
   agentName: string;
   workspaceName: string;
+  defaultColumnId?: TaskStatusBucket | null;
   onClose: () => void;
   onSubmit: (draft: NewTaskDraft) => void;
 };
@@ -665,16 +753,19 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
   creating,
   agentName,
   workspaceName,
+  defaultColumnId,
   onClose,
   onSubmit,
 }: NewTaskDialogProps) {
-  const [draft, setDraft] = React.useState<NewTaskDraft>({ name: '', description: '' });
+  const [draft, setDraft] = React.useState<NewTaskDraft>(() =>
+    buildInitialNewTaskDraft(defaultColumnId)
+  );
 
   React.useEffect(() => {
     if (open) {
-      setDraft({ name: '', description: '' });
+      setDraft(buildInitialNewTaskDraft(defaultColumnId));
     }
-  }, [open]);
+  }, [defaultColumnId, open]);
 
   React.useEffect(() => {
     if (!open || typeof window === 'undefined') {
@@ -696,6 +787,7 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
   }
 
   const taskName = draft.name.trim();
+  const defaultColumnLabel = getNewTaskColumnLabel(defaultColumnId);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 px-4 py-6 backdrop-blur-sm">
@@ -703,7 +795,7 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="new-task-dialog-title"
-        className="w-full max-w-[520px] overflow-hidden rounded-lg border border-neutral-200 bg-white text-neutral-950 shadow-2xl"
+        className="w-full max-w-[640px] overflow-hidden rounded-lg border border-neutral-200 bg-white text-neutral-950 shadow-2xl"
       >
         <div className="flex items-start justify-between gap-4 border-b border-neutral-100 px-5 py-4">
           <div className="min-w-0">
@@ -711,7 +803,7 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
               New task
             </h2>
             <p className="mt-1 text-sm font-medium leading-5 text-neutral-500">
-              Create a draft task for {agentName} in {workspaceName}.
+              Create a task for {agentName} in {workspaceName}. Target: {defaultColumnLabel}.
             </p>
           </div>
           <button
@@ -730,23 +822,53 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
             if (!taskName || creating) {
               return;
             }
-            onSubmit({ name: taskName, description: draft.description.trim() });
+            onSubmit({
+              ...draft,
+              name: taskName,
+              description: draft.description.trim(),
+              categoriesText: draft.categoriesText.trim(),
+              parentTaskId: draft.parentTaskId.trim(),
+              blockedByTaskIdsText: draft.blockedByTaskIdsText.trim(),
+            });
           }}
         >
           <div className="space-y-4 px-5 py-5">
-            <label className="block">
-              <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
-                Task
-              </span>
-              <input
-                autoFocus
-                value={draft.name}
-                onChange={event => setDraft(current => ({ ...current, name: event.target.value }))}
-                placeholder="What should happen?"
-                className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
-                disabled={creating}
-              />
-            </label>
+            <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_180px]">
+              <label className="block">
+                <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
+                  Task
+                </span>
+                <input
+                  autoFocus
+                  value={draft.name}
+                  onChange={event =>
+                    setDraft(current => ({ ...current, name: event.target.value }))
+                  }
+                  placeholder="What should happen?"
+                  className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
+                  disabled={creating}
+                />
+              </label>
+              <label className="block">
+                <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
+                  Status
+                </span>
+                <select
+                  value={draft.status}
+                  onChange={event =>
+                    setDraft(current => ({ ...current, status: event.target.value as TaskStatus }))
+                  }
+                  className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
+                  disabled={creating}
+                >
+                  {NEW_TASK_STATUS_OPTIONS.map(option => (
+                    <option key={option.id} value={option.id}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
             <label className="block">
               <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
                 Details
@@ -759,6 +881,50 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
                 placeholder="Add context, acceptance criteria, or links"
                 rows={5}
                 className="w-full resize-none rounded-lg border border-neutral-200 bg-white px-3 py-2 text-sm leading-5 text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
+                disabled={creating}
+              />
+            </label>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <label className="block">
+                <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
+                  Tags
+                </span>
+                <input
+                  value={draft.categoriesText}
+                  onChange={event =>
+                    setDraft(current => ({ ...current, categoriesText: event.target.value }))
+                  }
+                  placeholder="on-demand, launch"
+                  className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
+                  disabled={creating}
+                />
+              </label>
+              <label className="block">
+                <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
+                  Parent
+                </span>
+                <input
+                  value={draft.parentTaskId}
+                  onChange={event =>
+                    setDraft(current => ({ ...current, parentTaskId: event.target.value }))
+                  }
+                  placeholder="TASK-12 or task id"
+                  className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
+                  disabled={creating}
+                />
+              </label>
+            </div>
+            <label className="block">
+              <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
+                Blocked by
+              </span>
+              <input
+                value={draft.blockedByTaskIdsText}
+                onChange={event =>
+                  setDraft(current => ({ ...current, blockedByTaskIdsText: event.target.value }))
+                }
+                placeholder="Comma-separated task ids"
+                className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
                 disabled={creating}
               />
             </label>
@@ -840,7 +1006,11 @@ export const TasksPage = React.memo(function TasksPage() {
   );
   const [selectedTaskTags, setSelectedTaskTags] = React.useState<Set<string>>(() => new Set());
   const [taskFiltersOpen, setTaskFiltersOpen] = React.useState(false);
+  const [taskSummaryOpen, setTaskSummaryOpen] = React.useState(false);
+  const [refreshingTaskSummary, setRefreshingTaskSummary] = React.useState(false);
   const [newTaskDialogOpen, setNewTaskDialogOpen] = React.useState(false);
+  const [newTaskDefaultColumnId, setNewTaskDefaultColumnId] =
+    React.useState<TaskStatusBucket>('not-started');
   const [creatingTask, setCreatingTask] = React.useState(false);
   const [runningTaskId, setRunningTaskId] = React.useState<string | null>(null);
   const createTaskMutation = useCreateTask();
@@ -958,6 +1128,8 @@ export const TasksPage = React.memo(function TasksPage() {
     const endedEntries = Object.keys(state.endedSessions).map(sessionId => `ended:${sessionId}`);
     return [...activeEntries, ...endedEntries].sort().join('|');
   });
+  const streamingActiveSessions = useSessionStreamingStore(state => state.activeSessions);
+  const streamingEndedSessions = useSessionStreamingStore(state => state.endedSessions);
   const taskSessionHistoryLoadKeyRef = React.useRef<string | null>(null);
   React.useEffect(() => {
     if (!shouldLoadTasks || !taskAgentId) {
@@ -1012,6 +1184,71 @@ export const TasksPage = React.memo(function TasksPage() {
       ),
     [taskDefinitionSummaries]
   );
+  const liveActiveSessionSummaries = React.useMemo<P1ChatConversationSummary[]>(() => {
+    if (!shouldLoadTasks) {
+      return [];
+    }
+    const workspaceId = selectedWorkspaceTaskScopeId?.trim();
+    return Object.entries(streamingActiveSessions).flatMap(([sessionId, entry]) => {
+      const normalizedSessionId = sessionId.trim();
+      if (!normalizedSessionId || streamingEndedSessions[normalizedSessionId]) {
+        return [];
+      }
+      const status = entry.status ?? 'active';
+      if (status === 'stopped' || status === 'ended') {
+        return [];
+      }
+      const entryAgentId = entry.agentId?.trim() || taskAgentId || '';
+      if (taskAgentId && entryAgentId && entryAgentId !== taskAgentId) {
+        return [];
+      }
+      const hasActiveSignal =
+        status === 'active' ||
+        entry.isStreaming === true ||
+        entry.hasPendingApproval === true ||
+        entry.awaitingUserMessage === true ||
+        entry.pausedAction != null;
+      if (!hasActiveSignal) {
+        return [];
+      }
+      const activityMs =
+        entry.lastActivity ?? entry.streamingUpdatedAt ?? entry.startedAt ?? Date.now();
+      const preview =
+        typeof entry.streamingOutput === 'string' && entry.streamingOutput.trim()
+          ? entry.streamingOutput.trim()
+          : undefined;
+      const summary: P1ChatConversationSummary = {
+        id: normalizedSessionId,
+        agentId: entryAgentId || taskAgentId || 'root-agent',
+        agentName: entry.agentName || primaryAgentName,
+        title: entry.title || 'Active session',
+        lastActivity: new Date(activityMs).toISOString(),
+        messageCount: 0,
+        toolExecutionCount: 0,
+        hasErrors: false,
+        hasPendingApproval: entry.hasPendingApproval === true,
+        ...(preview ? { preview } : {}),
+        status:
+          entry.hasPendingApproval === true || entry.awaitingUserMessage === true
+            ? 'paused'
+            : 'active',
+        sessionContext: {
+          ...(workspaceId ? { workspaceId } : {}),
+          chatSessionId: normalizedSessionId,
+          status: 'active',
+          ...(preview ? { recentPreviewLatestMessage: preview } : {}),
+        } as P1ChatConversationSummary['sessionContext'] & Record<string, unknown>,
+      };
+      return [summary];
+    });
+  }, [
+    primaryAgentName,
+    selectedWorkspaceTaskScopeId,
+    shouldLoadTasks,
+    streamingActiveSessions,
+    streamingEndedSessions,
+    taskAgentId,
+  ]);
   const workspaceSessionSummaries = React.useMemo(
     () =>
       taskSummaries.filter(summary => {
@@ -1055,10 +1292,22 @@ export const TasksPage = React.memo(function TasksPage() {
       const taskId = getSummaryTaskId(summary);
       return !taskId || !taskIdsWithDefinitions.has(taskId);
     });
-    return [...mergedTaskDefinitionSummaries, ...sessionSummaries].sort(
+    const existingSessionIds = new Set<string>();
+    for (const summary of [...mergedTaskDefinitionSummaries, ...sessionSummaries]) {
+      existingSessionIds.add(summary.id);
+      const chatSessionId = getSummaryChatSessionId(summary);
+      if (chatSessionId) {
+        existingSessionIds.add(chatSessionId);
+      }
+    }
+    const liveSessionSummaries = liveActiveSessionSummaries.filter(
+      summary => !existingSessionIds.has(summary.id)
+    );
+    return [...mergedTaskDefinitionSummaries, ...sessionSummaries, ...liveSessionSummaries].sort(
       compareSummariesByActivityDesc
     );
   }, [
+    liveActiveSessionSummaries,
     sessionSummaryById,
     sessionSummaryByTaskId,
     taskDefinitionSummaries,
@@ -1136,7 +1385,8 @@ export const TasksPage = React.memo(function TasksPage() {
     setCurrentView('new-chat');
   }, [replaceRemoteRoute, setCurrentView]);
 
-  const handleNewTask = React.useCallback(() => {
+  const handleNewTask = React.useCallback((columnId?: TaskStatusBucket) => {
+    setNewTaskDefaultColumnId(columnId ?? 'not-started');
     setNewTaskDialogOpen(true);
   }, []);
   const handleTasksChanged = React.useCallback(async () => {
@@ -1147,6 +1397,21 @@ export const TasksPage = React.memo(function TasksPage() {
         : Promise.resolve({ success: true }),
     ]);
   }, [loadRecentConversations, taskAgentId, tasksQuery]);
+  const handleRefreshTaskSummary = React.useCallback(async () => {
+    if (refreshingTaskSummary) {
+      return;
+    }
+    setRefreshingTaskSummary(true);
+    try {
+      await handleTasksChanged();
+      showSuccess('Tasks refreshed');
+    } catch (error) {
+      console.error('[TasksPage] Failed to refresh task summary:', error);
+      showError('Failed to refresh tasks');
+    } finally {
+      setRefreshingTaskSummary(false);
+    }
+  }, [handleTasksChanged, refreshingTaskSummary, showError, showSuccess]);
   const handleRunTask = React.useCallback(
     async (summary: P1ChatConversationSummary) => {
       const taskId = getSummaryTaskId(summary);
@@ -1201,10 +1466,16 @@ export const TasksPage = React.memo(function TasksPage() {
       setCreatingTask(true);
       try {
         const workspaceId = selectedWorkspaceTaskScopeId?.trim();
+        const categories = parseNewTaskListText(draft.categoriesText);
+        const blockedByTaskIds = parseNewTaskListText(draft.blockedByTaskIdsText);
+        const parentTaskId = draft.parentTaskId.trim();
         const task = await createTaskMutation.mutateAsync({
           name: draft.name,
           ...(draft.description ? { description: draft.description } : {}),
-          status: 'draft',
+          ...(categories.length > 0 ? { categories } : {}),
+          status: draft.status,
+          ...(parentTaskId ? { parentTaskId } : {}),
+          ...(blockedByTaskIds.length > 0 ? { blockedByTaskIds } : {}),
           ...(workspaceId
             ? {
                 workspaceId,
@@ -1350,6 +1621,66 @@ export const TasksPage = React.memo(function TasksPage() {
     }
     return counts;
   }, [combinedTaskSummaries, issueKeyBySummaryId, selectedWeekTaskSummaries]);
+  const taskSummarySnapshot = React.useMemo<TaskSummarySnapshot>(() => {
+    const counts = new Map<TaskStatusBucket, number>(
+      TASK_STATUS_COLUMN_OPTIONS.map(option => [option.id, 0])
+    );
+    const rows = combinedTaskSummaries.map(summary => {
+      const bucket = getTaskStatusBucket(summary, {
+        summaries: combinedTaskSummaries,
+        issueKeyBySummaryId,
+      });
+      counts.set(bucket, (counts.get(bucket) ?? 0) + 1);
+      const issueKey =
+        issueKeyBySummaryId.get(summary.id) ?? getSummaryTaskId(summary) ?? summary.id;
+      const context = getSummaryContext(summary);
+      const latestMessage =
+        typeof context?.recentPreviewLatestMessage === 'string'
+          ? context.recentPreviewLatestMessage.trim()
+          : '';
+      const dependencyKeys = getTaskDependencyIds(summary).map(dependencyId => {
+        const dependency = combinedTaskSummaries.find(candidate => {
+          if (candidate.id === dependencyId) {
+            return true;
+          }
+          return issueKeyBySummaryId.get(candidate.id) === dependencyId;
+        });
+        return dependency ? (issueKeyBySummaryId.get(dependency.id) ?? dependencyId) : dependencyId;
+      });
+      const activityMs = getSummaryActivityMs(summary);
+      return {
+        bucket,
+        item: {
+          id: summary.id,
+          issueKey,
+          title: summary.title?.trim() || issueKey,
+          activityMs,
+          activityLabel: formatTaskSummaryActivity(activityMs),
+          dependencyKeys,
+          preview: latestMessage || summary.preview?.trim() || '',
+        },
+      };
+    });
+    return {
+      total: combinedTaskSummaries.length,
+      visible: statusFilteredTaskSummaries.length,
+      counts,
+      blocked: rows
+        .filter(row => row.bucket === 'blocked')
+        .sort((a, b) => a.item.title.localeCompare(b.item.title))
+        .slice(0, 6)
+        .map(row => row.item),
+      active: rows
+        .filter(row => row.bucket === 'in-progress')
+        .sort((a, b) => b.item.activityMs - a.item.activityMs)
+        .slice(0, 5)
+        .map(row => row.item),
+      recent: rows
+        .sort((a, b) => b.item.activityMs - a.item.activityMs)
+        .slice(0, 5)
+        .map(row => row.item),
+    };
+  }, [combinedTaskSummaries, issueKeyBySummaryId, statusFilteredTaskSummaries.length]);
   const toggleTaskColumn = React.useCallback((columnId: TaskStatusBucket) => {
     setVisibleTaskColumns(current => {
       const next = new Set(current);
@@ -1656,15 +1987,117 @@ export const TasksPage = React.memo(function TasksPage() {
               >
                 <ListFilter className="h-4 w-4" />
               </a>
-              <button
-                type="button"
-                onClick={handleNewTask}
-                className="inline-flex h-10 items-center gap-2 rounded-lg bg-neutral-950 px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-neutral-800"
-              >
-                <Plus className="h-4 w-4" />
-                <span>New task</span>
-              </button>
             </div>
+          </div>
+          <div className="mb-4 shrink-0 rounded-lg border border-neutral-200 bg-white/88 px-4 py-3 shadow-sm backdrop-blur">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <span className="inline-flex h-8 items-center gap-2 text-sm font-semibold text-neutral-950">
+                  <Sparkles className="h-4 w-4 text-cyan-700" aria-hidden="true" />
+                  <span>Task summary</span>
+                </span>
+                <span className="text-sm font-medium text-slate-500">
+                  {taskSummarySnapshot.total} total
+                  {taskSummarySnapshot.visible !== taskSummarySnapshot.total
+                    ? `, ${taskSummarySnapshot.visible} shown`
+                    : ''}
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {TASK_STATUS_COLUMN_OPTIONS.map(option => (
+                    <span
+                      key={option.id}
+                      className="inline-flex h-7 items-center gap-1.5 rounded-md border border-neutral-200 bg-neutral-50 px-2 text-xs font-semibold text-neutral-600"
+                    >
+                      <span>{option.label}</span>
+                      <span className="text-neutral-950">
+                        {taskSummarySnapshot.counts.get(option.id) ?? 0}
+                      </span>
+                    </span>
+                  ))}
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleRefreshTaskSummary}
+                  disabled={refreshingTaskSummary || tasksLoading}
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-neutral-200 bg-white text-neutral-700 shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:text-neutral-300"
+                  aria-label="Refresh task summary"
+                  title="Refresh task summary"
+                >
+                  {refreshingTaskSummary || tasksLoading ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <RefreshCw className="h-4 w-4" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTaskSummaryOpen(open => !open)}
+                  className="inline-flex h-9 items-center gap-2 rounded-lg bg-neutral-950 px-3 text-sm font-semibold text-white shadow-sm transition hover:bg-neutral-800"
+                  aria-expanded={taskSummaryOpen}
+                >
+                  {taskSummaryOpen ? 'Hide summary' : 'Summarize'}
+                </button>
+              </div>
+            </div>
+            {taskSummaryOpen ? (
+              <div className="mt-3 grid gap-3 border-t border-neutral-200 pt-3 lg:grid-cols-3">
+                {[
+                  {
+                    title: 'Blocked',
+                    empty: 'No blocked tasks',
+                    rows: taskSummarySnapshot.blocked,
+                  },
+                  {
+                    title: 'In progress',
+                    empty: 'No active tasks',
+                    rows: taskSummarySnapshot.active,
+                  },
+                  {
+                    title: 'Latest updates',
+                    empty: 'No recent updates',
+                    rows: taskSummarySnapshot.recent,
+                  },
+                ].map(section => (
+                  <div key={section.title} className="min-w-0">
+                    <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-neutral-400">
+                      {section.title}
+                    </div>
+                    {section.rows.length === 0 ? (
+                      <p className="text-sm font-medium text-slate-500">{section.empty}</p>
+                    ) : (
+                      <div className="space-y-2">
+                        {section.rows.map(item => (
+                          <div
+                            key={`${section.title}-${item.id}`}
+                            className="rounded-md border border-neutral-200 bg-neutral-50 px-3 py-2"
+                          >
+                            <div className="flex min-w-0 items-center justify-between gap-2">
+                              <span className="truncate text-sm font-semibold text-neutral-950">
+                                {item.issueKey} - {item.title}
+                              </span>
+                              <span className="shrink-0 text-xs font-medium text-slate-500">
+                                {item.activityLabel}
+                              </span>
+                            </div>
+                            {item.dependencyKeys.length > 0 ? (
+                              <p className="mt-1 truncate text-xs font-medium text-amber-700">
+                                Blocked by {item.dependencyKeys.join(', ')}
+                              </p>
+                            ) : item.preview ? (
+                              <p className="mt-1 line-clamp-2 text-xs font-medium text-slate-500">
+                                {item.preview}
+                              </p>
+                            ) : null}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            ) : null}
           </div>
           <section className="relative min-h-0 flex-1 overflow-hidden">
             {tasksView === 'board' ? (
@@ -1682,6 +2115,7 @@ export const TasksPage = React.memo(function TasksPage() {
                 loading={tasksLoading}
                 searchQuery=""
                 showHeader={false}
+                onNewTask={handleNewTask}
                 onTasksChanged={handleTasksChanged}
               />
             ) : (
@@ -1704,6 +2138,7 @@ export const TasksPage = React.memo(function TasksPage() {
         creating={creatingTask}
         agentName={tasksAgentName}
         workspaceName={selectedWorkspace.label || 'this workspace'}
+        defaultColumnId={newTaskDefaultColumnId}
         onClose={() => setNewTaskDialogOpen(false)}
         onSubmit={handleCreateTask}
       />
