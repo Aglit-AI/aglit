@@ -173,6 +173,11 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   const audioLevel = voiceState.micAudioLevel;
   const isVoiceActive = isVoiceMode || recordingState !== 'idle';
   const activeSessionEntry = useSessionStreamingStore(state => state.activeSessions[sessionId]);
+  const activeSessionCanShowRunControls = useSessionStreamingStore(
+    state =>
+      state.getActivityState(sessionId, { optimisticRunActive: isLoadingOverride === true })
+        .canShowRunControls
+  );
   const pendingAttachments = useAttachmentStore(state =>
     normalizePendingAttachments(state.attachments[sessionId])
   );
@@ -180,8 +185,6 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   const addPendingAttachments = useAttachmentStore(state => state.addPendingAttachments);
   const removePendingAttachment = useAttachmentStore(state => state.removePendingAttachment);
   const clearPendingAttachment = useAttachmentStore(state => state.clearPendingAttachment);
-  const activeSessionCanShowRunControls =
-    activeSessionEntry?.status !== 'stopped' && activeSessionEntry?.status !== 'ended';
   const isStreaming = useMemo(() => {
     if (isLoadingOverride !== undefined) return isLoadingOverride;
     if (!activeSessionCanShowRunControls) return false;

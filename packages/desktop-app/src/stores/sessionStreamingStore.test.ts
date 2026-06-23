@@ -142,6 +142,21 @@ describe('sessionStreamingStore', () => {
     });
 
     expect(useSessionStreamingStore.getState().isActive(sessionId)).toBe(false);
+    expect(useSessionStreamingStore.getState().getActivityState(sessionId).isRunActive).toBe(
+      false
+    );
+  });
+
+  it('derives optimistic run activity for a pending send before SSE confirms it', () => {
+    const sessionId = 'session-pending-send';
+
+    const activity = useSessionStreamingStore
+      .getState()
+      .getActivityState(sessionId, { optimisticRunActive: true });
+
+    expect(activity.isRunActive).toBe(true);
+    expect(activity.canShowRunControls).toBe(true);
+    expect(useSessionStreamingStore.getState().isActive(sessionId)).toBe(false);
   });
 
   it('drops local active state when it ages out without backend confirmation', () => {

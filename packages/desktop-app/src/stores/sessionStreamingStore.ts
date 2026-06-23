@@ -47,6 +47,15 @@ export interface ActiveSessionEntry extends ActiveSessionMetadata {
   startedAt: number;
 }
 
+export interface SessionActivityState {
+  hasSessionRecord: boolean;
+  isStopped: boolean;
+  isEnded: boolean;
+  isAwaitingUserMessage: boolean;
+  isRunActive: boolean;
+  canShowRunControls: boolean;
+}
+
 // ============================================================================
 // Store State Interface
 // ============================================================================
@@ -58,6 +67,10 @@ interface SessionStreamingState {
 
   // Session status check
   isActive: (sessionId: string) => boolean;
+  getActivityState: (
+    sessionId: string,
+    options?: { optimisticRunActive?: boolean }
+  ) => SessionActivityState;
   markSessionActive: (
     sessionId: string,
     metadata?: Partial<Omit<ActiveSessionEntry, 'startedAt' | 'status'>> & { startedAt?: number }
@@ -162,15 +175,30 @@ const debugSessionStreamingStore = (
   console.debug(`[SessionStreamingStore] ${source}`, payload);
 };
 
-const isActiveSessionEntry = (entry: ActiveSessionEntry | undefined): boolean => {
-  if (!entry || entry.status === 'stopped' || entry.status === 'ended') {
-    return false;
-  }
-  return Boolean(
-    entry.isStreaming === true ||
-    entry.hasPendingApproval === true ||
-    entry.pausedAction != null
-  );
+export const deriveSessionActivityState = (
+  entry: ActiveSessionEntry | undefined,
+  options?: { optimisticRunActive?: boolean }
+): SessionActivityState => {
+  const isStopped = entry?.status === 'stopped';
+  const isEnded = entry?.status === 'ended';
+  const canShowRunControls = options?.optimisticRunActive === true || (!isStopped && !isEnded);
+  const isRunActive =
+    canShowRunControls &&
+    Boolean(
+      options?.optimisticRunActive === true ||
+        entry?.isStreaming === true ||
+        entry?.hasPendingApproval === true ||
+        entry?.pausedAction != null
+    );
+
+  return {
+    hasSessionRecord: Boolean(entry),
+    isStopped,
+    isEnded,
+    isAwaitingUserMessage: !isStopped && !isEnded && entry?.awaitingUserMessage === true,
+    isRunActive,
+    canShowRunControls,
+  };
 };
 
 // ============================================================================
@@ -201,8 +229,8 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
       }
       // First check local store state (synced from main window)
       const localSession = get().activeSessions[sessionId];
-      if (localSession) {
-        return isActiveSessionEntry(localSession);
+      if (localSession && deriveSessionActivityState(localSession).isRunActive) {
+        return true;
       }
       // Fall back to SSE manager (only has data in main window)
       const session = sseSubscriptionManager.getSession(sessionId);
@@ -214,6 +242,20 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
         return true;
       }
       return false;
+    },
+    getActivityState: (sessionId, options) => {
+      const localSession = get().activeSessions[sessionId];
+      const localActivity = deriveSessionActivityState(localSession, options);
+      if (localActivity.isRunActive || localActivity.hasSessionRecord) {
+        return localActivity;
+      }
+      const session = sseSubscriptionManager.getSession(sessionId);
+      const managerRunActive = Boolean(
+        session?.messageStreamActive || session?.toolExecutionActive || session?.hasPendingApproval
+      );
+      return deriveSessionActivityState(undefined, {
+        optimisticRunActive: options?.optimisticRunActive === true || managerRunActive,
+      });
     },
     markSessionActive: (sessionId: string, metadata) => {
       if (!sessionId) return;

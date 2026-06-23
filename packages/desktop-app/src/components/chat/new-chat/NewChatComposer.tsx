@@ -18,6 +18,7 @@ import {
 } from '../shared/chatInputAttachmentUtils';
 import { VoiceWaveButton } from '../voice/VoiceWaveButton';
 import { NewChatAttachmentChip } from './NewChatAttachmentChip';
+import { shouldShowNewChatSpeakAction } from './newChatComposerState';
 
 interface NewChatComposerProps {
   agentDisplayName: string;
@@ -31,6 +32,7 @@ interface NewChatComposerProps {
   launchingText: boolean;
   launchingVoice: boolean;
   initializingSession: boolean;
+  activeSessionLaunch?: boolean;
   canSend: boolean;
   theme?: HomePersonalizationTheme;
   autoFocus?: boolean;
@@ -48,6 +50,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
   launchingText,
   launchingVoice,
   initializingSession,
+  activeSessionLaunch = false,
   canSend,
   theme,
   autoFocus = false,
@@ -66,8 +69,14 @@ export const NewChatComposer = React.memo(function NewChatComposer({
   const hasTextDraft = effectiveDraft.trim().length > 0;
   const hasPendingAttachments = pendingAttachments.length > 0;
   const canSendNow = canSend || effectiveDraft.trim().length > 0 || hasPendingAttachments;
-  const hasActiveLaunch = launchingText || launchingVoice || initializingSession;
-  const shouldShowSpeakAction = !hasTextDraft && !hasPendingAttachments && !hasActiveLaunch;
+  const shouldShowSpeakAction = shouldShowNewChatSpeakAction({
+    hasTextDraft,
+    hasPendingAttachments,
+    launchingText,
+    launchingVoice,
+    initializingSession,
+    activeSessionLaunch,
+  });
   const primaryDisabled = shouldShowSpeakAction
     ? launchingVoice || initializingSession
     : launchingText || !canSendNow;

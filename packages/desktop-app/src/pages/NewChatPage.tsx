@@ -2842,6 +2842,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const todoSessionId = activeRouteSessionId ?? draftSessionId;
   const attachmentSessionId =
     activeRouteSessionId ?? draftSessionId ?? PENDING_NEW_CHAT_SESSION_KEY;
+  const draftSessionRunActive = useSessionStreamingStore(state =>
+    draftSessionId ? state.getActivityState(draftSessionId).isRunActive : false
+  );
   const pendingAttachments = useAttachmentStore(state =>
     normalizePendingAttachments(state.attachments[attachmentSessionId])
   );
@@ -6438,6 +6441,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
         setLaunchingText(true);
         try {
+          const launchAgentId = getCreatedSessionAgentId(sessionId, targetAgentId) ?? targetAgentId;
+          markOptimisticRemoteSessionActive(
+            sessionId,
+            launchAgentId,
+            launchAgentId === agentId ? agentDisplayName : null
+          );
           if (preparedPhotoAttachment) {
             useAttachmentStore
               .getState()
@@ -6609,6 +6618,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
       setLaunchingText(true);
       try {
+        const launchAgentId =
+          getCreatedSessionAgentId(
+            sessionId,
+            sessionLaunchAgentId || primaryAssistantId || ROOT_AGENT_ID
+          ) || ROOT_AGENT_ID;
+        markOptimisticRemoteSessionActive(sessionId, launchAgentId, agentDisplayName);
         console.log('[NewChatPage] handleSubmit:openOverlay:start', {
           sessionId,
           draftLength: effectiveDraft.trim().length,
@@ -6661,6 +6676,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
       setLaunchingVoice(true);
       try {
         const voiceSessionId = await createSession();
+        const voiceAgentId =
+          getCreatedSessionAgentId(voiceSessionId, sessionLaunchAgentId || agentId) || agentId;
+        markOptimisticRemoteSessionActive(voiceSessionId, voiceAgentId, agentDisplayName);
         openChatViewForSession(voiceSessionId, { mode: 'voice' });
       } catch (error) {
         console.error('[NewChatPage] Failed to launch scoped remote voice session:', error);
@@ -6679,6 +6697,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       }
       const voiceAgentId =
         getCreatedSessionAgentId(voiceSessionId, sessionLaunchAgentId || agentId) || agentId;
+      markOptimisticRemoteSessionActive(voiceSessionId, voiceAgentId, agentDisplayName);
       setInlineVoiceSession({
         sessionId: voiceSessionId,
         agentId: voiceAgentId,
@@ -6691,6 +6710,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     }
   }, [
     agentId,
+    agentDisplayName,
     canUseWindowedOverlay,
     createSession,
     getCreatedSessionAgentId,
@@ -7159,6 +7179,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                     launchingText={launchingText}
                     launchingVoice={launchingVoice}
                     initializingSession={initializingSession}
+                    activeSessionLaunch={draftSessionRunActive}
                     canSend={canSend}
                     theme={theme}
                     autoFocus
