@@ -20,7 +20,17 @@ $defs:
         description: Agent ID.
       title:
         type: string
-        description: Title.
+        description: Title. Prefer a concise JIRA-style outcome title for task/delegated work, for example "Fix desktop stream reconnect flicker".
+      tags:
+        type: array
+        items:
+          type: string
+        description: Optional category tags associated with this chat, reusable by task workflows for filtering and audit.
+      categories:
+        type: array
+        items:
+          type: string
+        description: Optional alias for tags.
   P1ChatRenameOutput:
     type: object
     additionalProperties: false
@@ -39,3 +49,8 @@ $defs:
       title:
         type: string
         description: Title.
+      tags:
+        type: array
+        items:
+          type: string
+        description: Category tags associated with this chat.

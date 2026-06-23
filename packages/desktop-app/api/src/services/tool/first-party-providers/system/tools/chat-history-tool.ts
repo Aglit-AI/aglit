@@ -78,6 +78,55 @@ const normalizePausedAction = (action?: SessionPausedAction | null) => {
   };
 };
 
+const readStringList = (value: unknown): string[] => {
+  if (Array.isArray(value)) {
+    return Array.from(
+      new Set(
+        value
+          .map(item => (typeof item === 'string' ? stripPastedTags(item).trim() : ''))
+          .filter(Boolean)
+      )
+    );
+  }
+  if (typeof value === 'string') {
+    return Array.from(
+      new Set(
+        value
+          .split(',')
+          .map(item => stripPastedTags(item).trim())
+          .filter(Boolean)
+      )
+    );
+  }
+  return [];
+};
+
+const persistSessionTags = async (
+  sessionPath: string | undefined,
+  tags: string[]
+): Promise<void> => {
+  if (!sessionPath || tags.length === 0) {
+    return;
+  }
+  const configPath = path.join(sessionPath, 'session-config.json');
+  let config: Record<string, unknown> = {};
+  try {
+    const raw = await fsPromises.readFile(configPath, 'utf-8');
+    config = JSON.parse(raw) as Record<string, unknown>;
+  } catch {
+    config = {};
+  }
+  const now = new Date().toISOString();
+  config.tags = tags;
+  config.categories = tags;
+  config.updatedAt = now;
+  if (!config.createdAt) {
+    config.createdAt = now;
+  }
+  await fsPromises.mkdir(sessionPath, { recursive: true });
+  await fsPromises.writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, 'utf-8');
+};
+
 const normalizeSummary = (
   conversation: SessionConversation,
   activeEntry?: { status: 'active' | 'stopped' | 'ended'; hasPendingApproval: boolean }
@@ -1057,6 +1106,10 @@ export class ChatHistoryTool extends BaseTool {
     const sessionId = typeof args.sessionId === 'string' ? args.sessionId : '';
     const agentId = typeof args.agentId === 'string' ? args.agentId : '';
     const title = typeof args.title === 'string' ? args.title.trim() : '';
+    const tags =
+      readStringList(args.tags).length > 0
+        ? readStringList(args.tags)
+        : readStringList(args.categories);
 
     if (!sessionId || !agentId) {
       return this.createErrorResult('sessionId and agentId are required for rename.');
@@ -1070,8 +1123,16 @@ export class ChatHistoryTool extends BaseTool {
       sessionId,
       title
     );
+    if (tags.length > 0) {
+      const conversation = await this.chatHistoryService.getConversationById(sessionId, agentId, {
+        includeMessages: false,
+        includeToolExecutions: false,
+        includeFullToolData: false,
+      });
+      await persistSessionTags(conversation?.sessionPath, tags);
+    }
     return this.createSuccessResult(
-      { success: true, action: 'rename', title: updatedTitle },
+      { success: true, action: 'rename', title: updatedTitle, tags },
       'system',
       `Updated title for ${sessionId}.`
     );
