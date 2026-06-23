@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 
+import MarkdownRenderer from '../components/MarkdownRenderer';
 import type { RemoteHeaderDeviceOption } from '../components/aglit/RemoteDeviceSelector';
 import { RemoteWorkspaceDeviceSelector } from '../components/aglit/RemoteWorkspaceDeviceSelector';
 import { RemoteWorkspaceHeader } from '../components/aglit/RemoteWorkspaceHeader';
@@ -719,6 +720,31 @@ type TaskSummarySnapshot = {
   recent: TaskSummarySnapshotItem[];
 };
 
+const truncateTaskSummaryPreview = (value: string, maxLength = 180): string => {
+  const normalized = value.replace(/\s+/g, ' ').trim();
+  if (normalized.length <= maxLength) {
+    return normalized;
+  }
+  return `${normalized.slice(0, maxLength - 3).trim()}...`;
+};
+
+const formatTaskSummaryMarkdownList = (
+  items: TaskSummarySnapshotItem[],
+  emptyText: string
+): string => {
+  if (items.length === 0) {
+    return `- ${emptyText}`;
+  }
+  return items
+    .map(item => {
+      const dependencyText =
+        item.dependencyKeys.length > 0 ? ` Blocked by ${item.dependencyKeys.join(', ')}.` : '';
+      const previewText = item.preview ? ` ${item.preview}` : '';
+      return `- **${item.issueKey}** ${item.title} (${item.activityLabel}).${dependencyText}${previewText}`;
+    })
+    .join('\n');
+};
+
 const buildInitialNewTaskDraft = (columnId?: TaskStatusBucket | null): NewTaskDraft => ({
   name: '',
   description: '',
@@ -1121,9 +1147,16 @@ export const TasksPage = React.memo(function TasksPage() {
   const taskStreamingRefreshKey = useSessionStreamingStore(state => {
     const activeEntries = Object.entries(state.activeSessions)
       .filter(([, entry]) => !taskAgentId || entry.agentId === taskAgentId)
-      .map(
-        ([sessionId, entry]) =>
-          `${sessionId}:${entry.lastActivity ?? entry.streamingUpdatedAt ?? entry.startedAt}:${entry.status ?? ''}`
+      .map(([sessionId, entry]) =>
+        [
+          sessionId,
+          entry.lastActivity ?? entry.streamingUpdatedAt ?? entry.startedAt,
+          entry.status ?? '',
+          entry.isStreaming === true ? 'streaming' : '',
+          entry.hasPendingApproval === true ? 'approval' : '',
+          entry.awaitingUserMessage === true ? 'waiting' : '',
+          entry.pausedAction?.id ?? '',
+        ].join(':')
       );
     const endedEntries = Object.keys(state.endedSessions).map(sessionId => `ended:${sessionId}`);
     return [...activeEntries, ...endedEntries].sort().join('|');
@@ -1681,6 +1714,51 @@ export const TasksPage = React.memo(function TasksPage() {
         .map(row => row.item),
     };
   }, [combinedTaskSummaries, issueKeyBySummaryId, statusFilteredTaskSummaries.length]);
+  const taskSummaryMarkdown = React.useMemo(() => {
+    const statusLines = TASK_STATUS_COLUMN_OPTIONS.map(option => {
+      const count = taskSummarySnapshot.counts.get(option.id) ?? 0;
+      return `- **${option.label}:** ${count}`;
+    }).join('\n');
+    return [
+      `# ${tasksAgentName} task summary`,
+      '',
+      `**Workspace:** ${selectedWorkspace.label || 'Current workspace'}`,
+      `**Visible:** ${taskSummarySnapshot.visible} of ${taskSummarySnapshot.total}`,
+      '',
+      '## Status',
+      statusLines,
+      '',
+      '## Blocked',
+      formatTaskSummaryMarkdownList(taskSummarySnapshot.blocked, 'No blocked tasks'),
+      '',
+      '## In progress',
+      formatTaskSummaryMarkdownList(taskSummarySnapshot.active, 'No active tasks'),
+      '',
+      '## Latest updates',
+      formatTaskSummaryMarkdownList(taskSummarySnapshot.recent, 'No recent updates'),
+    ].join('\n');
+  }, [
+    selectedWorkspace.label,
+    taskSummarySnapshot.active,
+    taskSummarySnapshot.blocked,
+    taskSummarySnapshot.counts,
+    taskSummarySnapshot.recent,
+    taskSummarySnapshot.total,
+    taskSummarySnapshot.visible,
+    tasksAgentName,
+  ]);
+  const taskSummaryPreviewText = React.useMemo(() => {
+    const activeCount = taskSummarySnapshot.counts.get('in-progress') ?? 0;
+    const blockedCount = taskSummarySnapshot.counts.get('blocked') ?? 0;
+    const doneCount = taskSummarySnapshot.counts.get('done') ?? 0;
+    const latest = taskSummarySnapshot.recent[0];
+    const latestText = latest
+      ? ` Latest: ${latest.issueKey} - ${latest.title}${latest.preview ? `: ${latest.preview}` : ''}`
+      : ' No recent updates.';
+    return truncateTaskSummaryPreview(
+      `${taskSummarySnapshot.total} total, ${activeCount} in progress, ${blockedCount} blocked, ${doneCount} done.${latestText}`
+    );
+  }, [taskSummarySnapshot.counts, taskSummarySnapshot.recent, taskSummarySnapshot.total]);
   const toggleTaskColumn = React.useCallback((columnId: TaskStatusBucket) => {
     setVisibleTaskColumns(current => {
       const next = new Set(current);
@@ -1990,114 +2068,38 @@ export const TasksPage = React.memo(function TasksPage() {
             </div>
           </div>
           <div className="mb-4 shrink-0 rounded-lg border border-neutral-200 bg-white/88 px-4 py-3 shadow-sm backdrop-blur">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <span className="inline-flex h-8 items-center gap-2 text-sm font-semibold text-neutral-950">
-                  <Sparkles className="h-4 w-4 text-cyan-700" aria-hidden="true" />
-                  <span>Task summary</span>
+            <div className="flex items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={() => setTaskSummaryOpen(true)}
+                className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                aria-label="Open task summary"
+              >
+                <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-cyan-50 text-cyan-700">
+                  <Sparkles className="h-4 w-4" aria-hidden="true" />
                 </span>
-                <span className="text-sm font-medium text-slate-500">
-                  {taskSummarySnapshot.total} total
-                  {taskSummarySnapshot.visible !== taskSummarySnapshot.total
-                    ? `, ${taskSummarySnapshot.visible} shown`
-                    : ''}
+                <span className="min-w-0">
+                  <span className="block text-sm font-semibold text-neutral-950">Task summary</span>
+                  <span className="block truncate text-sm font-medium text-slate-500">
+                    {taskSummaryPreviewText}
+                  </span>
                 </span>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {TASK_STATUS_COLUMN_OPTIONS.map(option => (
-                    <span
-                      key={option.id}
-                      className="inline-flex h-7 items-center gap-1.5 rounded-md border border-neutral-200 bg-neutral-50 px-2 text-xs font-semibold text-neutral-600"
-                    >
-                      <span>{option.label}</span>
-                      <span className="text-neutral-950">
-                        {taskSummarySnapshot.counts.get(option.id) ?? 0}
-                      </span>
-                    </span>
-                  ))}
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleRefreshTaskSummary}
-                  disabled={refreshingTaskSummary || tasksLoading}
-                  className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-neutral-200 bg-white text-neutral-700 shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:text-neutral-300"
-                  aria-label="Refresh task summary"
-                  title="Refresh task summary"
-                >
-                  {refreshingTaskSummary || tasksLoading ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <RefreshCw className="h-4 w-4" />
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTaskSummaryOpen(open => !open)}
-                  className="inline-flex h-9 items-center gap-2 rounded-lg bg-neutral-950 px-3 text-sm font-semibold text-white shadow-sm transition hover:bg-neutral-800"
-                  aria-expanded={taskSummaryOpen}
-                >
-                  {taskSummaryOpen ? 'Hide summary' : 'Summarize'}
-                </button>
-              </div>
+              </button>
+              <button
+                type="button"
+                onClick={handleRefreshTaskSummary}
+                disabled={refreshingTaskSummary || tasksLoading}
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-neutral-200 bg-white text-neutral-700 shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:text-neutral-300"
+                aria-label="Refresh task summary"
+                title="Refresh task summary"
+              >
+                {refreshingTaskSummary || tasksLoading ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <RefreshCw className="h-4 w-4" />
+                )}
+              </button>
             </div>
-            {taskSummaryOpen ? (
-              <div className="mt-3 grid gap-3 border-t border-neutral-200 pt-3 lg:grid-cols-3">
-                {[
-                  {
-                    title: 'Blocked',
-                    empty: 'No blocked tasks',
-                    rows: taskSummarySnapshot.blocked,
-                  },
-                  {
-                    title: 'In progress',
-                    empty: 'No active tasks',
-                    rows: taskSummarySnapshot.active,
-                  },
-                  {
-                    title: 'Latest updates',
-                    empty: 'No recent updates',
-                    rows: taskSummarySnapshot.recent,
-                  },
-                ].map(section => (
-                  <div key={section.title} className="min-w-0">
-                    <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-neutral-400">
-                      {section.title}
-                    </div>
-                    {section.rows.length === 0 ? (
-                      <p className="text-sm font-medium text-slate-500">{section.empty}</p>
-                    ) : (
-                      <div className="space-y-2">
-                        {section.rows.map(item => (
-                          <div
-                            key={`${section.title}-${item.id}`}
-                            className="rounded-md border border-neutral-200 bg-neutral-50 px-3 py-2"
-                          >
-                            <div className="flex min-w-0 items-center justify-between gap-2">
-                              <span className="truncate text-sm font-semibold text-neutral-950">
-                                {item.issueKey} - {item.title}
-                              </span>
-                              <span className="shrink-0 text-xs font-medium text-slate-500">
-                                {item.activityLabel}
-                              </span>
-                            </div>
-                            {item.dependencyKeys.length > 0 ? (
-                              <p className="mt-1 truncate text-xs font-medium text-amber-700">
-                                Blocked by {item.dependencyKeys.join(', ')}
-                              </p>
-                            ) : item.preview ? (
-                              <p className="mt-1 line-clamp-2 text-xs font-medium text-slate-500">
-                                {item.preview}
-                              </p>
-                            ) : null}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            ) : null}
           </div>
           <section className="relative min-h-0 flex-1 overflow-hidden">
             {tasksView === 'board' ? (
@@ -2142,6 +2144,41 @@ export const TasksPage = React.memo(function TasksPage() {
         onClose={() => setNewTaskDialogOpen(false)}
         onSubmit={handleCreateTask}
       />
+      {taskSummaryOpen ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 px-4 py-6 backdrop-blur-sm">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="task-summary-dialog-title"
+            className="flex max-h-[min(760px,92vh)] w-full max-w-[760px] flex-col overflow-hidden rounded-lg border border-neutral-200 bg-white text-neutral-950 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-4 border-b border-neutral-100 px-5 py-4">
+              <div className="min-w-0">
+                <h2 id="task-summary-dialog-title" className="text-lg font-semibold leading-6">
+                  Task summary
+                </h2>
+                <p className="mt-1 text-sm font-medium leading-5 text-neutral-500">
+                  Latest status across {tasksAgentName}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTaskSummaryOpen(false)}
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-neutral-500 transition hover:bg-neutral-100 hover:text-neutral-900"
+                aria-label="Close task summary"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">
+              <MarkdownRenderer
+                content={taskSummaryMarkdown}
+                className="prose prose-neutral prose-sm max-w-none"
+              />
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 });

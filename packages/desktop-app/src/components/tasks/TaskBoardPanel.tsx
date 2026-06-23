@@ -61,7 +61,7 @@ type TaskBoardPanelProps = {
   boardHref?: string;
   listHref?: string;
   onViewChange?: (view: 'board' | 'list') => void;
-  onNewTask?: () => void;
+  onNewTask?: (columnId?: TaskStatusBucket) => void;
   onTasksChanged?: () => void | Promise<void>;
   onRunTask?: (summary: P1ChatConversationSummary) => void;
   runningTaskId?: string | null;
@@ -75,6 +75,7 @@ type TaskBoardColumn = {
 };
 
 const TASK_BOARD_RICH_CONVERSATION_LIMIT = 12;
+const ADD_TASK_COLUMN_IDS = new Set<TaskStatusBucket>(['not-started', 'recurring']);
 
 const getLastActivityMs = (summary: P1ChatConversationSummary): number => {
   const value = summary.lastActivity;
@@ -1104,14 +1105,6 @@ export function TaskBoardPanel({
             >
               <MoreHorizontal className="h-4 w-4" />
             </button>
-            <button
-              type="button"
-              onClick={onNewTask}
-              className="inline-flex h-10 items-center gap-2 rounded-lg bg-neutral-950 px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-neutral-800"
-            >
-              <Plus className="h-4 w-4" />
-              <span>New task</span>
-            </button>
           </div>
         </div>
       ) : null}
@@ -1380,6 +1373,17 @@ export function TaskBoardPanel({
                   );
                 })
               )}
+              {onNewTask && ADD_TASK_COLUMN_IDS.has(column.id) ? (
+                <button
+                  type="button"
+                  onClick={() => onNewTask(column.id)}
+                  className="flex h-12 w-full items-center justify-center gap-2 rounded-lg border border-dashed border-neutral-200 bg-white/70 text-xs font-semibold text-neutral-500 transition hover:border-neutral-300 hover:bg-white hover:text-neutral-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20"
+                  aria-label={`Add task to ${column.title}`}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Add task</span>
+                </button>
+              ) : null}
             </div>
           </section>
         ))}
