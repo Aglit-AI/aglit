@@ -530,14 +530,16 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
     WorkspaceStartStreamHeartbeatService
   );
 
-  const disableTaskScheduler = process.env.AGLIT_DISABLE_TASK_SCHEDULER === '1';
+  const disableTaskScheduler =
+    process.env.AGLIT_DISABLE_TASK_SCHEDULER === '1' &&
+    process.env.AGLIT_SUPERVISED_GENERATION !== '1';
   const disableSlackSocketMode =
     process.env.AGLIT_DISABLE_SLACK_SOCKET_MODE === '1' ||
     process.env.AGLIT_SUPERVISED_GENERATION === '1';
 
-  // The active supervised generation owns task scheduling. During deploys, the
-  // supervisor can still pass AGLIT_DISABLE_TASK_SCHEDULER=1 for canaries that
-  // should serve health checks only.
+  // The active supervised generation owns task scheduling. Older supervisors
+  // may still inject AGLIT_DISABLE_TASK_SCHEDULER=1 into generated runtimes, so
+  // do not let that legacy env strand due backlog tasks forever.
   if (!disableTaskScheduler) {
     if (!options.skipWarmup) {
       taskScheduler.start();
