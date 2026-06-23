@@ -1542,6 +1542,35 @@ try {
   console.log('🔧 Running as pure Node.js MCP server (no Electron context)');
 }
 
+const isBrokenPipeError = (error: unknown): boolean => {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return code === 'EPIPE' || code === 'ERR_STREAM_DESTROYED';
+};
+
+const attachBrokenPipeGuard = (stream: NodeJS.WriteStream | undefined): void => {
+  stream?.on('error', (error: NodeJS.ErrnoException) => {
+    if (isBrokenPipeError(error)) {
+      return;
+    }
+
+    process.nextTick(() => {
+      throw error;
+    });
+  });
+};
+
+const resolveConsoleLogLevel = (): false | string => {
+  const configuredLevel = process.env.AGLIT_LOG_CONSOLE_LEVEL?.trim();
+  if (!configuredLevel || configuredLevel === '0' || configuredLevel.toLowerCase() === 'false') {
+    return false;
+  }
+
+  return configuredLevel;
+};
+
+attachBrokenPipeGuard(process.stdout);
+attachBrokenPipeGuard(process.stderr);
+
 // Configure logging so bundled builds persist diagnostics to disk
 try {
   log.initialize({ spyRendererConsole: false, preload: true });
@@ -1550,7 +1579,7 @@ try {
   const fileLevel = (process.env.AGLIT_LOG_FILE_LEVEL ||
     process.env.AGLIT_LOG_LEVEL ||
     'error') as any;
-  const consoleLevel = (process.env.AGLIT_LOG_CONSOLE_LEVEL || 'error') as any;
+  const consoleLevel = resolveConsoleLogLevel() as any;
 
   log.transports.file.level = fileLevel;
   log.transports.console.level = consoleLevel;
