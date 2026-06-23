@@ -112,6 +112,79 @@ const BLOCKED_STATUSES = new Set([
   'not-possible',
 ]);
 
+const QUOTA_LIMIT_TOKENS = [
+  'provider_quota_exceeded',
+  'quota exceeded',
+  'quota limit',
+  'usage limit',
+  'usage limits',
+  'usage limit reached',
+  'rate limit',
+  'resource exhausted',
+  'too many requests',
+  'http 429',
+  'status 429',
+  'purchase more credits',
+  'limit resets',
+  'limit will reset',
+  'try again at',
+];
+
+const collectQuotaSignalText = (
+  value: unknown,
+  output: string[],
+  depth = 0,
+  seen = new Set<unknown>()
+): void => {
+  if (depth > 3 || value == null) {
+    return;
+  }
+  if (typeof value === 'string') {
+    output.push(value);
+    return;
+  }
+  if (typeof value === 'number' || typeof value === 'boolean') {
+    output.push(String(value));
+    return;
+  }
+  if (typeof value !== 'object' || seen.has(value)) {
+    return;
+  }
+  seen.add(value);
+  if (Array.isArray(value)) {
+    value.slice(0, 12).forEach(item => collectQuotaSignalText(item, output, depth + 1, seen));
+    return;
+  }
+  const record = value as Record<string, unknown>;
+  for (const key of [
+    'status',
+    'type',
+    'kind',
+    'error',
+    'message',
+    'details',
+    'metadata',
+    'providerEventType',
+    'recentPreviewLatestMessage',
+    'recentPreviewFirstMessage',
+    'preview',
+    'lastError',
+    'failureReason',
+    'cancelledReason',
+    'blockedReason',
+  ]) {
+    collectQuotaSignalText(record[key], output, depth + 1, seen);
+  }
+};
+
+const hasQuotaLimitSignal = (summary: P1ChatConversationSummary): boolean => {
+  const candidates: string[] = [];
+  collectQuotaSignalText(summary, candidates);
+  collectQuotaSignalText(getSummaryContext(summary), candidates);
+  const haystack = candidates.join('\n').toLowerCase();
+  return QUOTA_LIMIT_TOKENS.some(token => haystack.includes(token));
+};
+
 const isActiveTaskSummary = (summary: P1ChatConversationSummary): boolean => {
   const taskStatus = getTaskRecordStatus(summary);
   if (taskStatus) {
@@ -320,6 +393,7 @@ export const getTaskStatusBucket = (
   if (
     summary.hasErrors ||
     summary.hasPendingApproval ||
+    hasQuotaLimitSignal(summary) ||
     summary.status === 'paused' ||
     BLOCKED_STATUSES.has(status) ||
     BLOCKED_STATUSES.has(contextStatus)

@@ -662,7 +662,7 @@ const formatTaskSummaryActivity = (activityMs: number): string => {
 const TASK_STATUS_COLUMN_OPTIONS: Array<{ id: TaskStatusBucket; label: string }> = [
   { id: 'not-started', label: 'Not Started' },
   { id: 'in-progress', label: 'In Progress' },
-  { id: 'blocked', label: 'Blocked' },
+  { id: 'blocked', label: 'Needs Attention' },
   { id: 'done', label: 'Done' },
   { id: 'recurring', label: 'Recurring' },
 ];
@@ -682,7 +682,7 @@ type NewTaskDraft = {
 const NEW_TASK_STATUS_OPTIONS: Array<{ id: TaskStatus; label: string }> = [
   { id: 'draft', label: 'Not Started' },
   { id: 'active', label: 'In Progress' },
-  { id: 'paused', label: 'Blocked' },
+  { id: 'paused', label: 'Needs Attention' },
 ];
 
 const getDefaultNewTaskStatus = (columnId?: TaskStatusBucket | null): TaskStatus => {
@@ -715,9 +715,8 @@ type TaskSummarySnapshot = {
   total: number;
   visible: number;
   counts: Map<TaskStatusBucket, number>;
-  blocked: TaskSummarySnapshotItem[];
   active: TaskSummarySnapshotItem[];
-  recent: TaskSummarySnapshotItem[];
+  completed: TaskSummarySnapshotItem[];
 };
 
 const truncateTaskSummaryPreview = (value: string, maxLength = 180): string => {
@@ -738,7 +737,7 @@ const formatTaskSummaryMarkdownList = (
   return items
     .map(item => {
       const dependencyText =
-        item.dependencyKeys.length > 0 ? ` Blocked by ${item.dependencyKeys.join(', ')}.` : '';
+        item.dependencyKeys.length > 0 ? ` Waiting on ${item.dependencyKeys.join(', ')}.` : '';
       const previewText = item.preview ? ` ${item.preview}` : '';
       return `- **${item.issueKey}** ${item.title} (${item.activityLabel}).${dependencyText}${previewText}`;
     })
@@ -758,18 +757,17 @@ const buildTaskAuditPrompt = (input: {
     '',
     'I need the same kind of operational summary a human operator would give after inspecting the task board and recent task chats.',
     '',
-    'Please inspect the workspace tasks and their recent chat/session state, including active, blocked, completed, not-started, and recurring/on-demand tasks. Use the available task, chat, terminal, browser, and file tools as needed. Do not rely only on the visible task cards.',
+    'Please inspect in-progress and completed workspace tasks plus their recent chat/session state. Use the available task, chat, terminal, browser, and file tools as needed. Do not rely only on the visible task cards.',
     '',
     'Return a concise markdown report with:',
     '- **Executive summary:** what is healthy vs. concerning.',
-    '- **Active work:** what is currently running, whether it is making progress, and any sessions that look frozen or missing final replies.',
-    '- **Blocked/stuck work:** blockers, failed tools, bad prompts, missing permissions, broken streams, or recovery issues.',
+    '- **In-progress work:** what is currently running, whether it is making progress, and any sessions that look frozen, quota-stopped, missing approvals, or missing final replies.',
     '- **Completed work:** whether recent completed tasks actually appear complete, including proof/screenshots/artifacts when available.',
-    '- **Recurring/on-demand tasks:** which ones look like launchable templates vs. accidental recurring clutter.',
     '- **Recommended fixes:** specific next actions, ordered by urgency.',
+    '- **Task execution improvements:** concrete prompt, tool, recovery, proof, task-decomposition, streaming/resource, or UI-default changes that would help future agents finish tasks faster and more reliably.',
     '- **Proof:** include session IDs, task IDs, relevant file paths, screenshots/proof paths, or URLs you checked.',
     '',
-    'If you discover a task marked complete without sufficient evidence, call that out explicitly. If a tool is unclear or causing failures, describe exactly what confused the agent and how the tool hint/schema should change.',
+    'If you discover a task marked complete without sufficient evidence, call that out explicitly. If a tool is unclear or causing failures, describe exactly what confused the agent and how the tool hint/schema should change. Prioritize low-risk improvements that raise completion rate and proof quality without increasing resource pressure.',
     workspaceId ? `Workspace ID: ${workspaceId}` : '',
     deviceId ? `Device ID: ${deviceId}` : '',
   ]
@@ -1478,7 +1476,7 @@ export const TasksPage = React.memo(function TasksPage() {
       const auditTask = await createTaskMutation.mutateAsync({
         name: 'Workspace task audit',
         description:
-          'Inspect active, blocked, completed, not-started, and recurring workspace tasks and summarize issues, blockers, proof, and next actions.',
+          'Inspect in-progress and completed workspace tasks and summarize issues, proof, and next actions.',
         categories: ['summary', 'audit', 'on-demand'],
         status: 'active',
         trigger: [],
@@ -1812,17 +1810,13 @@ export const TasksPage = React.memo(function TasksPage() {
       total: combinedTaskSummaries.length,
       visible: statusFilteredTaskSummaries.length,
       counts,
-      blocked: rows
-        .filter(row => row.bucket === 'blocked')
-        .sort((a, b) => a.item.title.localeCompare(b.item.title))
-        .slice(0, 6)
-        .map(row => row.item),
       active: rows
         .filter(row => row.bucket === 'in-progress')
         .sort((a, b) => b.item.activityMs - a.item.activityMs)
         .slice(0, 5)
         .map(row => row.item),
-      recent: rows
+      completed: rows
+        .filter(row => row.bucket === 'done')
         .sort((a, b) => b.item.activityMs - a.item.activityMs)
         .slice(0, 5)
         .map(row => row.item),
@@ -1842,37 +1836,32 @@ export const TasksPage = React.memo(function TasksPage() {
       '## Status',
       statusLines,
       '',
-      '## Blocked',
-      formatTaskSummaryMarkdownList(taskSummarySnapshot.blocked, 'No blocked tasks'),
-      '',
       '## In progress',
       formatTaskSummaryMarkdownList(taskSummarySnapshot.active, 'No active tasks'),
       '',
-      '## Latest updates',
-      formatTaskSummaryMarkdownList(taskSummarySnapshot.recent, 'No recent updates'),
+      '## Completed',
+      formatTaskSummaryMarkdownList(taskSummarySnapshot.completed, 'No completed tasks'),
     ].join('\n');
   }, [
     selectedWorkspace.label,
     taskSummarySnapshot.active,
-    taskSummarySnapshot.blocked,
+    taskSummarySnapshot.completed,
     taskSummarySnapshot.counts,
-    taskSummarySnapshot.recent,
     taskSummarySnapshot.total,
     taskSummarySnapshot.visible,
     tasksAgentName,
   ]);
   const taskSummaryPreviewText = React.useMemo(() => {
     const activeCount = taskSummarySnapshot.counts.get('in-progress') ?? 0;
-    const blockedCount = taskSummarySnapshot.counts.get('blocked') ?? 0;
     const doneCount = taskSummarySnapshot.counts.get('done') ?? 0;
-    const latest = taskSummarySnapshot.recent[0];
+    const latest = taskSummarySnapshot.active[0] ?? taskSummarySnapshot.completed[0];
     const latestText = latest
       ? ` Latest: ${latest.issueKey} - ${latest.title}${latest.preview ? `: ${latest.preview}` : ''}`
-      : ' No recent updates.';
+      : ' No recent in-progress or completed updates.';
     return truncateTaskSummaryPreview(
-      `${taskSummarySnapshot.total} total, ${activeCount} in progress, ${blockedCount} blocked, ${doneCount} done.${latestText}`
+      `${activeCount} in progress, ${doneCount} completed.${latestText}`
     );
-  }, [taskSummarySnapshot.counts, taskSummarySnapshot.recent, taskSummarySnapshot.total]);
+  }, [taskSummarySnapshot.active, taskSummarySnapshot.completed, taskSummarySnapshot.counts]);
   const toggleTaskColumn = React.useCallback((columnId: TaskStatusBucket) => {
     setVisibleTaskColumns(current => {
       const next = new Set(current);

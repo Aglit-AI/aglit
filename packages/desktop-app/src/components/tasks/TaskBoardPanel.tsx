@@ -7,6 +7,9 @@ import type {
 } from '@aglit-ai/types';
 import {
   AlertCircle,
+  ArrowDownAZ,
+  ArrowDownWideNarrow,
+  ArrowUpWideNarrow,
   Bot,
   CheckCircle2,
   ChevronLeft,
@@ -22,6 +25,7 @@ import {
   Repeat2,
   Search,
   Settings2,
+  ShieldCheck,
   Square,
   Terminal,
   Trash2,
@@ -77,8 +81,31 @@ type TaskBoardColumn = {
 const TASK_BOARD_RICH_CONVERSATION_LIMIT = 12;
 const ADD_TASK_COLUMN_IDS = new Set<TaskStatusBucket>(['not-started', 'recurring']);
 
+type TaskColumnSortMode = 'updated-desc' | 'updated-asc' | 'title-asc';
+
+const DEFAULT_COLUMN_SORT_MODE: TaskColumnSortMode = 'updated-desc';
+
+const SORT_MODE_LABELS: Record<TaskColumnSortMode, string> = {
+  'updated-desc': 'Newest updated',
+  'updated-asc': 'Oldest updated',
+  'title-asc': 'Title',
+};
+
+const SORT_MODE_SEQUENCE: TaskColumnSortMode[] = ['updated-desc', 'updated-asc', 'title-asc'];
+
 const getLastActivityMs = (summary: P1ChatConversationSummary): number => {
   const value = summary.lastActivity;
+  const parsed = value ? Date.parse(String(value)) : NaN;
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+
+const getCreatedMs = (summary: P1ChatConversationSummary): number => {
+  const context = getSummaryContext(summary);
+  const value =
+    context?.createdAt ??
+    (context?.task && typeof context.task === 'object'
+      ? (context.task as Record<string, unknown>).createdAt
+      : undefined);
   const parsed = value ? Date.parse(String(value)) : NaN;
   return Number.isFinite(parsed) ? parsed : 0;
 };
@@ -512,6 +539,18 @@ const getTaskCardTitle = (
 };
 
 const getBlockedReason = (summary: P1ChatConversationSummary): string | null => {
+  const preview = getSummaryPreview(summary).toLowerCase();
+  if (
+    preview.includes('provider_quota_exceeded') ||
+    preview.includes('quota exceeded') ||
+    preview.includes('usage limit') ||
+    preview.includes('rate limit') ||
+    preview.includes('resource exhausted') ||
+    preview.includes('too many requests') ||
+    preview.includes('purchase more credits')
+  ) {
+    return 'Stopped by provider quota or rate limits';
+  }
   const pausedAction = (summary as unknown as { pausedAction?: unknown }).pausedAction;
   if (pausedAction && typeof pausedAction === 'object') {
     const record = pausedAction as Record<string, unknown>;
@@ -540,7 +579,7 @@ const getBlockedReason = (summary: P1ChatConversationSummary): string | null => 
     return 'Waiting for approval';
   }
   if (summary.hasErrors) {
-    return 'Blocked by an error';
+    return 'Needs attention because of an error';
   }
   if (summary.status === 'paused') {
     return 'Paused';
@@ -681,7 +720,8 @@ const formatTaskReferences = (
 const buildColumns = (
   summaries: P1ChatConversationSummary[],
   issueKeyBySummaryId: Map<string, string>,
-  dependencySummaries: P1ChatConversationSummary[] = summaries
+  dependencySummaries: P1ChatConversationSummary[] = summaries,
+  sortModes: Partial<Record<TaskStatusBucket, TaskColumnSortMode>> = {}
 ): TaskBoardColumn[] => {
   const sorted = [...summaries].sort((a, b) => getLastActivityMs(b) - getLastActivityMs(a));
   const notStarted: P1ChatConversationSummary[] = [];
@@ -711,36 +751,54 @@ const buildColumns = (
     }
   }
 
+  const sortItems = (
+    items: P1ChatConversationSummary[],
+    columnId: TaskStatusBucket
+  ): P1ChatConversationSummary[] => {
+    const mode = sortModes[columnId] ?? DEFAULT_COLUMN_SORT_MODE;
+    return [...items].sort((a, b) => {
+      if (mode === 'title-asc') {
+        return (a.title || a.id).localeCompare(b.title || b.id);
+      }
+      const aActivity = getLastActivityMs(a);
+      const bActivity = getLastActivityMs(b);
+      if (aActivity !== bActivity) {
+        return mode === 'updated-asc' ? aActivity - bActivity : bActivity - aActivity;
+      }
+      return getCreatedMs(b) - getCreatedMs(a);
+    });
+  };
+
   return [
     {
       id: 'not-started',
       title: 'Not Started',
       icon: <Clock3 className="h-4 w-4" />,
-      items: notStarted,
+      items: sortItems(notStarted, 'not-started'),
     },
     {
       id: 'in-progress',
       title: 'In Progress',
       icon: <Loader2 className="h-4 w-4" />,
-      items: inProgress,
+      items: sortItems(inProgress, 'in-progress'),
     },
     {
       id: 'blocked',
-      title: 'Blocked',
+      title: 'Needs attention',
       icon: <AlertCircle className="h-4 w-4" />,
-      items: blocked,
+      items: sortItems(blocked, 'blocked'),
     },
     {
       id: 'done',
       title: 'Completed',
       icon: <CheckCircle2 className="h-4 w-4" />,
-      items: done,
+      items: sortItems(done, 'done'),
     },
     {
       id: 'recurring',
       title: 'Recurring',
       icon: <Repeat2 className="h-4 w-4" />,
-      items: recurring,
+      items: sortItems(recurring, 'recurring'),
     },
   ];
 };
@@ -775,9 +833,12 @@ export function TaskBoardPanel({
   const { success: showSuccess, error: showError } = useToast();
   const [approvingId, setApprovingId] = React.useState<string | null>(null);
   const [openColumnMenuId, setOpenColumnMenuId] = React.useState<TaskStatusBucket | null>(null);
+  const [columnSortModes, setColumnSortModes] = React.useState<
+    Partial<Record<TaskStatusBucket, TaskColumnSortMode>>
+  >({});
   const [columnActionState, setColumnActionState] = React.useState<{
     columnId: TaskStatusBucket;
-    action: 'stop' | 'delete';
+    action: 'approve' | 'stop' | 'delete';
   } | null>(null);
   const summaries = React.useMemo(() => {
     const source = summariesOverride ?? storeSummaries;
@@ -813,8 +874,8 @@ export function TaskBoardPanel({
   const issueKeyBySummaryId = providedIssueKeyBySummaryId ?? fallbackIssueKeyBySummaryId;
   const dependencySummaries = dependencySummariesOverride ?? summaries;
   const columns = React.useMemo(
-    () => buildColumns(summaries, issueKeyBySummaryId, dependencySummaries),
-    [dependencySummaries, issueKeyBySummaryId, summaries]
+    () => buildColumns(summaries, issueKeyBySummaryId, dependencySummaries, columnSortModes),
+    [columnSortModes, dependencySummaries, issueKeyBySummaryId, summaries]
   );
   const visibleColumnIdSet = React.useMemo(
     () => (visibleColumnIds ? new Set(visibleColumnIds) : null),
@@ -839,6 +900,18 @@ export function TaskBoardPanel({
     }
     void loadRecentConversations(TASK_BOARD_RICH_CONVERSATION_LIMIT, undefined, 0, { force: true });
   }, [loadRecentConversations]);
+
+  const cycleColumnSortMode = React.useCallback((columnId: TaskStatusBucket) => {
+    setColumnSortModes(current => {
+      const currentMode = current[columnId] ?? DEFAULT_COLUMN_SORT_MODE;
+      const currentIndex = SORT_MODE_SEQUENCE.indexOf(currentMode);
+      const nextMode = SORT_MODE_SEQUENCE[(currentIndex + 1) % SORT_MODE_SEQUENCE.length];
+      return {
+        ...current,
+        [columnId]: nextMode,
+      };
+    });
+  }, []);
 
   const handleApproveTask = React.useCallback(
     async (event: React.MouseEvent, summary: P1ChatConversationSummary) => {
@@ -878,6 +951,54 @@ export function TaskBoardPanel({
       Promise.resolve(onTasksChanged?.()),
     ]);
   }, [loadRecentConversations, onTasksChanged]);
+
+  const approveColumnTasks = React.useCallback(
+    async (column: TaskBoardColumn) => {
+      const sessionIds = Array.from(new Set(column.items.map(getChatSessionId).filter(Boolean)));
+      if (sessionIds.length === 0 || columnActionState) {
+        return;
+      }
+      setColumnActionState({ columnId: column.id, action: 'approve' });
+      setOpenColumnMenuId(null);
+      try {
+        const results = await Promise.allSettled(
+          sessionIds.map(sessionId =>
+            executeTool({
+              toolName: 'p1_approvals',
+              args: {
+                action: 'approve_all',
+                sessionId,
+                skipTouchId: true,
+                reason: `UI: approve all pending tools in ${column.title}`,
+              },
+              x_aglit_ai_tool_reason: 'UI: Approve all pending task column tools',
+              x_aglit_ai_risk_score: 55,
+            })
+          )
+        );
+        const failed = results.filter(
+          result =>
+            result.status === 'rejected' ||
+            (result.status === 'fulfilled' &&
+              (!result.value ||
+                typeof result.value !== 'object' ||
+                (result.value as { success?: boolean }).success === false))
+        );
+        await refreshTasksBoard();
+        if (failed.length > 0) {
+          showError(`Approved some sessions, but ${failed.length} failed.`);
+          return;
+        }
+        showSuccess(`Approved pending tools for ${sessionIds.length} session(s).`);
+      } catch (error) {
+        console.error('[TaskBoardPanel] Failed to approve column tasks', error);
+        showError('Unable to approve tasks. Please try again.');
+      } finally {
+        setColumnActionState(null);
+      }
+    },
+    [columnActionState, refreshTasksBoard, showError, showSuccess]
+  );
 
   const stopColumnTasks = React.useCallback(
     async (column: TaskBoardColumn) => {
@@ -1162,6 +1283,25 @@ export function TaskBoardPanel({
                 onClick={event => {
                   event.preventDefault();
                   event.stopPropagation();
+                  cycleColumnSortMode(column.id);
+                }}
+                className="inline-flex h-7 w-7 items-center justify-center rounded-md text-neutral-400 transition hover:bg-neutral-100 hover:text-neutral-700"
+                aria-label={`${column.title} sort: ${SORT_MODE_LABELS[columnSortModes[column.id] ?? DEFAULT_COLUMN_SORT_MODE]}`}
+                title={`Sort: ${SORT_MODE_LABELS[columnSortModes[column.id] ?? DEFAULT_COLUMN_SORT_MODE]}`}
+              >
+                {(columnSortModes[column.id] ?? DEFAULT_COLUMN_SORT_MODE) === 'updated-asc' ? (
+                  <ArrowUpWideNarrow className="h-3.5 w-3.5" />
+                ) : (columnSortModes[column.id] ?? DEFAULT_COLUMN_SORT_MODE) === 'title-asc' ? (
+                  <ArrowDownAZ className="h-3.5 w-3.5" />
+                ) : (
+                  <ArrowDownWideNarrow className="h-3.5 w-3.5" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={event => {
+                  event.preventDefault();
+                  event.stopPropagation();
                   setOpenColumnMenuId(current => (current === column.id ? null : column.id));
                 }}
                 disabled={columnActionState != null}
@@ -1177,6 +1317,19 @@ export function TaskBoardPanel({
               </button>
               {openColumnMenuId === column.id ? (
                 <div className="absolute right-3 top-11 z-20 w-44 overflow-hidden rounded-lg border border-neutral-200 bg-white py-1 text-left shadow-xl">
+                  <button
+                    type="button"
+                    onClick={event => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      void approveColumnTasks(column);
+                    }}
+                    disabled={column.items.length === 0 || columnActionState != null}
+                    className="flex w-full items-center gap-2 px-3 py-2 text-xs font-semibold text-neutral-700 transition hover:bg-neutral-50 disabled:cursor-not-allowed disabled:text-neutral-300"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                    <span>Approve all</span>
+                  </button>
                   <button
                     type="button"
                     onClick={event => {
@@ -1327,7 +1480,7 @@ export function TaskBoardPanel({
                       ) : null}
                       {blockedByTaskIds.length > 0 ? (
                         <div className="mt-2 text-[11px] font-medium text-neutral-500">
-                          Blocked by {blockedByTaskIds.join(', ')}
+                          Waiting on {blockedByTaskIds.join(', ')}
                         </div>
                       ) : null}
                       {previewFrameSrc || agentUpdate || fallbackPreview ? (

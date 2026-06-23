@@ -313,7 +313,7 @@ export function TaskListPanel({
                   ) : null}
                   {blockedByTaskIds.length > 0 ? (
                     <div className="mt-2 truncate text-xs font-medium text-red-600">
-                      Blocked by {blockedByTaskIds.join(', ')}
+                      Waiting on {blockedByTaskIds.join(', ')}
                     </div>
                   ) : null}
                 </div>
