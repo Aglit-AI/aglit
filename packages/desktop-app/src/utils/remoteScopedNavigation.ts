@@ -156,7 +156,7 @@ export interface RemoteChatTerminalSessionDescriptor {
 const REMOTE_CHAT_PREFERRED_SURFACE_PREFIX = 'aglit.remoteChat.preferredSurface:';
 const REMOTE_CHAT_TERMINAL_SESSION_PREFIX = 'aglit.remoteChat.terminalSession:';
 const REMOTE_CHAT_DESKTOP_SNAPSHOT_PREFIX = 'aglit.remoteChat.desktopSnapshot:';
-const REMOTE_CHAT_DESKTOP_SNAPSHOT_FRAME_LIMIT = 3;
+const REMOTE_CHAT_DESKTOP_SNAPSHOT_FRAME_LIMIT = 120;
 
 export function setPreferredRemoteChatSurface(
   sessionId: string | null,

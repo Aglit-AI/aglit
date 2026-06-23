@@ -3,6 +3,8 @@ import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import {
   navigateToRemoteScopedChatSession,
+  readPreferredRemoteChatDesktopSnapshot,
+  setPreferredRemoteChatDesktopSnapshot,
   syncRemoteScopedUrlForView,
 } from './remoteScopedNavigation';
 
@@ -72,5 +74,28 @@ describe('navigateToRemoteScopedChatSession', () => {
     expect(useRemoteRouteStore.getState().workspaceId).toBe('ws_demo');
     expect(useRemoteRouteStore.getState().view).toBe('chat');
     expect(useRemoteRouteStore.getState().sessionId).toBe('session_demo');
+  });
+
+  it('retains more than three desktop snapshot frames for smooth chat transitions', () => {
+    const frames = Array.from({ length: 10 }, (_, index) => ({
+      type: 'visual' as const,
+      path: `aglit-ai://session/sessions/session_demo/desktop/frame-${index}.png`,
+      timestamp: index,
+    }));
+
+    setPreferredRemoteChatDesktopSnapshot('session_demo', {
+      streamId: 'desktop',
+      appId: 'desktop',
+      appName: 'Desktop',
+      windowId: 'display-1',
+      windowName: 'Display 1',
+      sessionId: 'session_demo',
+      agentId: 'aglit-agle-agent',
+      status: 'active',
+      updatedAt: new Date(0).toISOString(),
+      frames,
+    });
+
+    expect(readPreferredRemoteChatDesktopSnapshot('session_demo')?.frames).toHaveLength(10);
   });
 });
