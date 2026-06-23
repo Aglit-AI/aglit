@@ -166,11 +166,11 @@ const PENDING_WEBRTC_SESSION_RETRY_TTL_MS = 30_000;
 const REMOTE_DESKTOP_HOST_DEFAULT_SESSION_ID = 'remote-desktop-host';
 const HOST_SESSION_NOT_FOUND_RETRY_LIMIT = 8;
 const HOST_SESSION_NOT_FOUND_RETRY_DELAY_MS = 100;
-// A single desktop/app capture can be viewed from multiple clients. Keep this
-// bounded so a second viewer does not evict the first, while preventing
-// unbounded peer encoders from overwhelming the host.
-const MAX_WEBRTC_HOSTS_PER_STREAM = 3;
-const MAX_WEBRTC_HOSTS_TOTAL = 6;
+// A single desktop/app capture can be viewed from multiple clients. Existing
+// viewers must not be evicted when another viewer joins; longer-term large
+// fanout should move to an SFU/WHEP path instead of host-side peer fanout.
+const WEBRTC_HOSTS_PER_STREAM_WARN_THRESHOLD = 12;
+const WEBRTC_HOSTS_TOTAL_WARN_THRESHOLD = 24;
 const WEBRTC_VIEWER_HEARTBEAT_STALE_MS = 15_000;
 const DESKTOP_WEBRTC_TARGET_FPS = 24;
 const DESKTOP_WEBRTC_MAX_FPS = 24;
@@ -1380,13 +1380,11 @@ export function RemoteDesktopWebRtcHostProvider({
     }
   }, [cleanupHostConnection]);
 
-  const pruneExcessHostConnections = useCallback(
+  const recordFanoutHostConnectionPressure = useCallback(
     (request: RemoteDesktopWebRtcRequest, currentSessionId: string) => {
-      const activeConnections = Array.from(activeHostsRef.current.values()).sort(
-        (a, b) => (a.request.createdAt || 0) - (b.request.createdAt || 0)
-      );
+      const activeConnections = Array.from(activeHostsRef.current.values());
       const incomingCaptureTargetKey = buildWebRtcCaptureTargetKey(request);
-      const sameStreamConnections = activeConnections.filter(connection => {
+      const sameStreamConnectionCount = activeConnections.filter(connection => {
         if (connection.request.webrtcSessionId === request.webrtcSessionId) {
           return false;
         }
@@ -1394,39 +1392,25 @@ export function RemoteDesktopWebRtcHostProvider({
           connection.request.streamId === request.streamId ||
           buildWebRtcCaptureTargetKey(connection.request) === incomingCaptureTargetKey
         );
-      });
-      const connectionsToClose = new Set<string>();
-      for (const connection of sameStreamConnections.slice(
-        0,
-        Math.max(0, sameStreamConnections.length - (MAX_WEBRTC_HOSTS_PER_STREAM - 1))
-      )) {
-        connectionsToClose.add(connection.request.webrtcSessionId);
-      }
-      const totalAfterIncoming = activeConnections.length + 1 - connectionsToClose.size;
-      if (totalAfterIncoming > MAX_WEBRTC_HOSTS_TOTAL) {
-        for (const connection of activeConnections) {
-          if (connection.request.webrtcSessionId === request.webrtcSessionId) {
-            continue;
-          }
-          connectionsToClose.add(connection.request.webrtcSessionId);
-          if (activeConnections.length + 1 - connectionsToClose.size <= MAX_WEBRTC_HOSTS_TOTAL) {
-            break;
-          }
-        }
-      }
-      for (const webrtcSessionId of connectionsToClose) {
-        console.warn('[RemoteDesktopWebRtcHost] Closing stale/excess host connection', {
+      }).length;
+      const sameStreamAfterIncoming = sameStreamConnectionCount + 1;
+      const totalAfterIncoming = activeConnections.length + 1;
+
+      if (
+        sameStreamAfterIncoming > WEBRTC_HOSTS_PER_STREAM_WARN_THRESHOLD ||
+        totalAfterIncoming > WEBRTC_HOSTS_TOTAL_WARN_THRESHOLD
+      ) {
+        console.warn('[RemoteDesktopWebRtcHost] High WebRTC fanout pressure', {
           sessionId: currentSessionId,
-          webrtcSessionId,
           incomingWebRtcSessionId: request.webrtcSessionId,
           streamId: request.streamId,
           captureTargetKey: incomingCaptureTargetKey,
-          activeHostCount: activeConnections.length,
+          sameStreamAfterIncoming,
+          totalAfterIncoming,
         });
-        cleanupHostConnection(webrtcSessionId);
       }
     },
-    [cleanupHostConnection]
+    []
   );
 
   const releaseSharedCapture = useCallback((captureKey: string) => {
@@ -1796,7 +1780,7 @@ export function RemoteDesktopWebRtcHostProvider({
         });
         cleanupHostConnection(request.webrtcSessionId);
       }
-      pruneExcessHostConnections(request, currentSessionId);
+      recordFanoutHostConnectionPressure(request, currentSessionId);
       if (!canUseLocalMediaCapture() && !isPhysicalIosWebRtcRequest(request)) {
         console.warn(
           '[RemoteDesktopWebRtcHost] WebRTC capture APIs not ready yet; deferring host start',
@@ -3003,7 +2987,7 @@ export function RemoteDesktopWebRtcHostProvider({
       flushPendingScrollInput,
       flushPendingTypeInput,
       markHostSessionClosed,
-      pruneExcessHostConnections,
+      recordFanoutHostConnectionPressure,
       registerSharedCapture,
       scheduleMoveDispatch,
       scheduleScrollInputFlush,
