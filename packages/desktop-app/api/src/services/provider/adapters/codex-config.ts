@@ -3,7 +3,7 @@ export type CodexServiceTier = 'fast' | 'flex';
 
 export type CodexDefaultSettings = {
   reasoningEffort: CodexReasoningEffort;
-  serviceTier: CodexServiceTier;
+  serviceTier: CodexServiceTier | null;
 };
 
 export const normalizeCodexReasoningEffort = (raw?: string | null): CodexReasoningEffort => {
@@ -11,15 +11,15 @@ export const normalizeCodexReasoningEffort = (raw?: string | null): CodexReasoni
   if (value === 'low' || value === 'medium' || value === 'high' || value === 'xhigh') {
     return value;
   }
-  return 'high';
+  return 'medium';
 };
 
-export const normalizeCodexServiceTier = (raw?: string | null): CodexServiceTier => {
+export const normalizeCodexServiceTier = (raw?: string | null): CodexServiceTier | null => {
   const value = (raw ?? '').trim().toLowerCase();
   if (value === 'fast' || value === 'flex') {
     return value;
   }
-  return 'fast';
+  return null;
 };
 
 export const resolveCodexDefaultSettings = (env?: {

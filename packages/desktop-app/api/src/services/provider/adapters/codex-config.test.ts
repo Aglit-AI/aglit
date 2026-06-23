@@ -7,10 +7,10 @@ import {
 } from './codex-config';
 
 describe('codex-config', () => {
-  it('defaults to high reasoning and fast service tier', () => {
+  it('defaults to medium reasoning and no explicit service tier', () => {
     expect(resolveCodexDefaultSettings({})).toEqual({
-      reasoningEffort: 'high',
-      serviceTier: 'fast',
+      reasoningEffort: 'medium',
+      serviceTier: null,
     });
   });
 
@@ -31,7 +31,7 @@ describe('codex-config', () => {
   });
 
   it('falls back on invalid inputs', () => {
-    expect(normalizeCodexReasoningEffort('turbo')).toBe('high');
-    expect(normalizeCodexServiceTier('turbo')).toBe('fast');
+    expect(normalizeCodexReasoningEffort('turbo')).toBe('medium');
+    expect(normalizeCodexServiceTier('turbo')).toBeNull();
   });
 });

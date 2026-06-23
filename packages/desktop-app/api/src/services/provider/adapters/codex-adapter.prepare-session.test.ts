@@ -332,11 +332,11 @@ describe('CodexAdapter prepareSession', () => {
     expect(sanitized.cliArgs).toContain('--dangerously-bypass-approvals-and-sandbox');
   });
 
-  it('defaults Codex service tier to fast', () => {
+  it('does not force a Codex service tier by default', () => {
     const adapter = new CodexAdapter();
     const sanitized = adapter.sanitizeArgs([], 'hello');
 
-    expect(sanitized.cliArgs).toContain('service_tier="fast"');
+    expect(sanitized.cliArgs.some(arg => /service_tier\s*=/.test(arg))).toBe(false);
   });
 
   it('keeps Codex native computer use off unless explicitly enabled', () => {
@@ -557,7 +557,7 @@ describe('CodexAdapter prepareSession', () => {
     });
 
     expect(config).toContain('web_search = "disabled"');
-    expect(config).toContain('service_tier = "fast"');
+    expect(config).not.toContain('service_tier =');
     expect(config).toContain('tools_view_image = true');
     expect(config).toContain('computer_use = false');
     expect(config).toContain('memories = true');

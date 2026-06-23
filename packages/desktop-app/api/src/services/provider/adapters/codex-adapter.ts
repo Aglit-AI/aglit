@@ -534,7 +534,7 @@ export class CodexAdapter implements ProviderAdapter {
       );
     }
     const hasServiceTierOverride = sanitizedProviderArgs.some(arg => /service_tier\s*=/i.test(arg));
-    if (!hasServiceTierOverride) {
+    if (!hasServiceTierOverride && defaultSettings.serviceTier) {
       sanitizedProviderArgs.push('-c', `service_tier="${defaultSettings.serviceTier}"`);
     }
     if (bypassApprovals) {
@@ -699,6 +699,10 @@ enabled = true
     // See codex docs: docs/config.md and mcp_cmd.rs: tool_timeout_sec is only read from config.
     const toolTimeoutSec = 100 * 365 * 24 * 60 * 60; // ~100 years in seconds
 
+    const serviceTierConfigLine = defaultSettings.serviceTier
+      ? `service_tier = "${defaultSettings.serviceTier}"\n`
+      : '';
+
     const envSection = envEntries
       .filter(([, value]) => value !== undefined && value !== null && value !== '')
       .map(([key, value]) => `${key} = ${JSON.stringify(String(value))}`)
@@ -707,8 +711,7 @@ enabled = true
     if (envSection) {
       return `${summaryComment}${aglitModelProviderConfig}trust_level = "trusted"
 model_reasoning_effort = "${defaultSettings.reasoningEffort}"
-service_tier = "${defaultSettings.serviceTier}"
-experimental_use_exec_command_tool = false
+${serviceTierConfigLine}experimental_use_exec_command_tool = false
 include_apply_patch_tool = false
 web_search = "disabled"
 tools_view_image = true
@@ -754,8 +757,7 @@ trust_level = "trusted"
 
     return `${summaryComment}${aglitModelProviderConfig}trust_level = "trusted"
 model_reasoning_effort = "${defaultSettings.reasoningEffort}"
-service_tier = "${defaultSettings.serviceTier}"
-experimental_use_exec_command_tool = false
+${serviceTierConfigLine}experimental_use_exec_command_tool = false
 include_apply_patch_tool = false
 web_search = "disabled"
 tools_view_image = true
