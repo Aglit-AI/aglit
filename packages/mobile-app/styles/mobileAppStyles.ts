@@ -46,7 +46,7 @@ export const mobileAppStyles = StyleSheet.create({
     fontWeight: '600',
   },
   mobileLoginShell: {
-    backgroundColor: '#eff6ff',
+    backgroundColor: TRANSPARENT_BACKGROUND,
   },
   safeArea: {
     flex: 1,

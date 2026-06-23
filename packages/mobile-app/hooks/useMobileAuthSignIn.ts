@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 import { GoogleSignin, statusCodes } from '@react-native-google-signin/google-signin';
 import * as AppleAuthentication from 'expo-apple-authentication';
@@ -218,7 +218,7 @@ export function useMobileAuthSignIn(props: any) {
   const [isEmailIneligible, setIsEmailIneligible] = useState(false);
   const [hasRequestedDemoAccess, setHasRequestedDemoAccess] = useState(false);
   const [emailDebugCodeHint, setEmailDebugCodeHint] = useState<string | null>(null);
-  const emailVerifyInFlight = { current: false };
+  const emailVerifyInFlight = useRef(false);
   const resolvePublicApiUrl = useCallback(
     <Path extends PublicApiRoutePath>(
       path: Path,
@@ -250,8 +250,9 @@ export function useMobileAuthSignIn(props: any) {
 
   const handleEmailLoginStart = useCallback(() => {
     setAuthError(null);
+    setIsSigningIn(false);
     setIsEmailLoginVisible(true);
-  }, [setAuthError]);
+  }, [setAuthError, setIsSigningIn]);
 
   const handleEmailLoginDismiss = useCallback(() => {
     setIsEmailLoginVisible(false);
@@ -965,7 +966,7 @@ export function useMobileAuthSignIn(props: any) {
       console.log('[auth] Starting native Google login', {
         platform: Platform.OS,
         loginClientId: requiredGoogleLoginClientId,
-        scopes: ['openid', 'email', 'profile'],
+        scopes: ['openid', 'email'],
         offlineAccess: false,
       });
 
@@ -1113,7 +1114,6 @@ export function useMobileAuthSignIn(props: any) {
 
       const credential = await AppleAuthentication.signInAsync({
         requestedScopes: [
-          AppleAuthentication.AppleAuthenticationScope.FULL_NAME,
           AppleAuthentication.AppleAuthenticationScope.EMAIL,
         ],
       });

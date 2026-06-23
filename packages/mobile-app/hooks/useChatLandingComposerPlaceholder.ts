@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 
+import { DEFAULT_CHAT_LANDING_AGLIT_ID, ROOT_AGENT_NAME } from '../config/mobileAppConstants';
 import { useIntervalRotation } from './useIntervalRotation';
 
 const EXAMPLE_PHRASE_ROTATION_INTERVAL_MS = 9000;
@@ -47,6 +48,13 @@ export function useChatLandingComposerPlaceholder(props: UseChatLandingComposerP
         MAX_PLACEHOLDER_EXAMPLE_PHRASE_CHARS
       );
     }
-    return `Message ${selectedAgentName}`;
+    const normalizedSelectedAgentName = selectedAgentName.trim();
+    const displayAgentName =
+      normalizedSelectedAgentName.length > 0 &&
+      normalizedSelectedAgentName !== DEFAULT_CHAT_LANDING_AGLIT_ID &&
+      normalizedSelectedAgentName !== 'default'
+        ? normalizedSelectedAgentName
+        : ROOT_AGENT_NAME;
+    return `Message ${displayAgentName}`;
   }, [fallbackPhrases, rotatingPhrase, selectedAgentName]);
 }

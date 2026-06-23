@@ -140,7 +140,10 @@ class NotificationService: UNNotificationServiceExtension {
     }
 
     private func notificationBody(from data: [String: Any]) -> String? {
-        return nonEmptyString(data["message"]) ?? nonEmptyString(data["body"])
+        return nonEmptyString(data["message"])
+            ?? nonEmptyString(data["body"])
+            ?? nonEmptyString(data["toolReason"])
+            ?? nonEmptyString(data["actionLabel"])
     }
 
     private func notificationImageUrl(from userInfo: [AnyHashable: Any]) -> String? {
@@ -154,6 +157,15 @@ class NotificationService: UNNotificationServiceExtension {
             return imageUrl
         }
         if let imageUrl = nonEmptyString(userInfo["mutable-content-url"]) {
+            return imageUrl
+        }
+        if let imageUrl = nonEmptyString(userInfo["proofImageUrl"]) {
+            return imageUrl
+        }
+        if let imageUrl = nonEmptyString(userInfo["thumbnailUrl"]) {
+            return imageUrl
+        }
+        if let imageUrl = nonEmptyString(userInfo["appIcon"]) {
             return imageUrl
         }
 

@@ -99,7 +99,13 @@ private object AglitNotificationDecryptor {
 
     val decryptedMessage = decrypted.optString("message")
     val decryptedBody = decrypted.optString("body")
-    val text = if (!decryptedMessage.isNullOrEmpty()) decryptedMessage else decryptedBody
+    val decryptedToolReason = decrypted.optString("toolReason")
+    val decryptedActionLabel = decrypted.optString("actionLabel")
+    val text =
+      if (!decryptedMessage.isNullOrEmpty()) decryptedMessage
+      else if (!decryptedBody.isNullOrEmpty()) decryptedBody
+      else if (!decryptedToolReason.isNullOrEmpty()) decryptedToolReason
+      else decryptedActionLabel
     if (!text.isNullOrEmpty()) {
       updated["message"] = text
     }
@@ -110,8 +116,16 @@ private object AglitNotificationDecryptor {
     }
 
     val decryptedImageUrl = decrypted.optString("imageUrl")
-    if (!decryptedImageUrl.isNullOrEmpty()) {
-      updated["imageUrl"] = decryptedImageUrl
+    val decryptedProofImageUrl = decrypted.optString("proofImageUrl")
+    val decryptedThumbnailUrl = decrypted.optString("thumbnailUrl")
+    val decryptedAppIcon = decrypted.optString("appIcon")
+    val imageUrl =
+      if (!decryptedImageUrl.isNullOrEmpty()) decryptedImageUrl
+      else if (!decryptedProofImageUrl.isNullOrEmpty()) decryptedProofImageUrl
+      else if (!decryptedThumbnailUrl.isNullOrEmpty()) decryptedThumbnailUrl
+      else decryptedAppIcon
+    if (!imageUrl.isNullOrEmpty()) {
+      updated["imageUrl"] = imageUrl
     }
 
     val mergedBody = JSONObject()

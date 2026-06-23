@@ -549,7 +549,7 @@ export function useAuthSession(props: any) {
         iosClientId?: string;
       } = {
         offlineAccess: false,
-        scopes: ['openid', 'email', 'profile'],
+        scopes: ['openid', 'email'],
       };
       if (Platform.OS === 'ios' && GOOGLE_LOGIN_IOS_CLIENT_ID) {
         googleSignInConfig.iosClientId = GOOGLE_LOGIN_IOS_CLIENT_ID;

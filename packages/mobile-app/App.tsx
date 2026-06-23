@@ -193,6 +193,7 @@ function AppContent(): React.JSX.Element {
     state => state.setSelectedWorkspaceId
   );
   const activeRemoteDeviceIdRef = useRef<string | null>(null);
+  const lastAppliedScopedChatRouteRef = useRef<string | null>(null);
   const webViewAuthVersionRef = useRef(0);
   const webViewUserEmailRef = useRef<string | null>(null);
   const finalizeWithAuthorizationCodeRef = useRef<
@@ -262,6 +263,19 @@ function AppContent(): React.JSX.Element {
       if (!target) {
         return;
       }
+      const remoteSession = remoteSessionByDeviceRef.current[target.deviceId];
+      const routeKey = [
+        target.deviceId,
+        target.workspaceId,
+        remoteSession?.sessionId ?? 'no-session',
+        remoteSession?.serverPublicKey ? 'has-server-key' : 'no-server-key',
+      ].join('|');
+      const isAlreadySelected =
+        activeRemoteDeviceIdRef.current === target.deviceId && selectedWorkspaceId === target.workspaceId;
+      if (isAlreadySelected && lastAppliedScopedChatRouteRef.current === routeKey) {
+        return;
+      }
+      lastAppliedScopedChatRouteRef.current = routeKey;
       activeRemoteDeviceIdRef.current = target.deviceId;
       setActiveRemoteDeviceId(target.deviceId);
       setSelectedWorkspaceId(target.workspaceId);
@@ -269,7 +283,6 @@ function AppContent(): React.JSX.Element {
         () => {}
       );
 
-      const remoteSession = remoteSessionByDeviceRef.current[target.deviceId];
       if (remoteSession?.sessionId && remoteSession.sessionToken) {
         remoteSessionIdRef.current = remoteSession.sessionId;
         remoteSessionTokenRef.current = remoteSession.sessionToken;
@@ -329,6 +342,7 @@ function AppContent(): React.JSX.Element {
     remoteSessionByDeviceRef,
     remoteSessionIdRef,
     remoteSessionTokenRef,
+    selectedWorkspaceId,
     setActiveRemoteDeviceId,
     setSelectedWorkspaceId,
   ]);
@@ -651,8 +665,8 @@ function AppContent(): React.JSX.Element {
         }
       }
 
-      setRemoteSessionCookieResetKey(value => value + 1);
       if (options?.reloadWebView === true) {
+        setRemoteSessionCookieResetKey(value => value + 1);
         setWebViewReloadKey(value => value + 1);
       } else {
         injectMobileWebViewBridgeRepair(chatWebViewRef, 'mobile-web-shell-remote-session-applied');
@@ -955,19 +969,25 @@ function AppContent(): React.JSX.Element {
   if (!hasSession) {
     return (
       <View style={styles.safeArea}>
-        <StatusBar style="dark" backgroundColor="#e8e8e8" />
-        <SafeAreaView
-          style={[styles.safeAreaInset, styles.mobileWebShell, styles.mobileLoginShell]}
+        <StatusBar style="dark" backgroundColor="#ffffff" />
+        <LinearGradient
+          colors={['#ffffff', '#f8fbff', '#eef6ff']}
+          locations={[0, 0.48, 1]}
+          style={styles.safeArea}
         >
-          <ScrollView
-            style={styles.mainScrollView}
-            keyboardShouldPersistTaps="always"
-            keyboardDismissMode="on-drag"
-            contentContainerStyle={[styles.content, styles.unauthenticatedContent]}
+          <SafeAreaView
+            style={[styles.safeAreaInset, styles.mobileWebShell, styles.mobileLoginShell]}
           >
-            <MobileLoginPage />
-          </ScrollView>
-        </SafeAreaView>
+            <ScrollView
+              style={styles.mainScrollView}
+              keyboardShouldPersistTaps="always"
+              keyboardDismissMode="on-drag"
+              contentContainerStyle={[styles.content, styles.unauthenticatedContent]}
+            >
+              <MobileLoginPage />
+            </ScrollView>
+          </SafeAreaView>
+        </LinearGradient>
       </View>
     );
   }

@@ -351,7 +351,7 @@ export function MobileLoginPage() {
         termsLabel={t('settings.terms')}
         privacyLabel={t('settings.privacy')}
         googleLabel={t('common.auth.signInWithGoogle')}
-        emailLabel="Login with Company Email"
+        emailLabel="Login with Corporate Email"
         appleLabel={t('common.auth.signInWithApple')}
         copyrightLabel={t('webApp.footer.copyright', {
           year: new Date().getFullYear(),
@@ -374,10 +374,10 @@ export function MobileLoginPage() {
         verificationCodePlaceholder="000000"
         requestEmailCodeLabel="Email me a code"
         verifyEmailCodeLabel="Sign in with code"
-        requestDemoAccessLabel="Request to be added"
+        requestDemoAccessLabel="Request email access"
         emailCodeSentLabel="Check your inbox for the 6-digit code."
-        emailIneligibleLabel="Your company is currently not eligible. Would you like to request to be added?"
-        emailDemoRequestSuccessLabel="Thanks - we received your demo request and will reach out soon."
+        emailIneligibleLabel="This email is not enabled yet. Would you like to request email-only access?"
+        emailDemoRequestSuccessLabel="Thanks - we received your email access request and will reach out soon."
         onClose={state.onHideEmailLogin}
         onEmailAddressChange={state.onEmailAddressChange}
         onVerificationCodeChange={state.onVerificationCodeChange}

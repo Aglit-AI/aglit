@@ -894,6 +894,8 @@ export class PushNotificationService {
       agentName?: string;
       toolName?: string;
       toolReason?: string;
+      actionLabel?: string | null;
+      appIcon?: string | null;
     }
   ): Promise<PushNotificationDeliveryResult[]> {
     // Generic title/body for unencrypted envelope (what Apple servers see)
@@ -904,17 +906,25 @@ export class PushNotificationService {
     const agentLabel = options?.agentName || 'Agent';
     const toolLabel = options?.toolName || 'Tool';
     const sensitiveTitle = `${agentLabel}`;
-    const sensitiveBody = options?.toolReason
-      ? `${toolLabel}: ${options.toolReason}`
-      : `${toolLabel} needs approval`;
+    const actionLabel = notificationFallbackBody(options?.actionLabel ?? undefined, toolLabel);
+    const sensitiveBody = notificationFallbackBody(
+      options?.toolReason,
+      `${actionLabel || toolLabel} needs approval`
+    );
 
     const sensitivePayload = {
       type: 'tool_approval_required',
       title: sensitiveTitle,
+      subtitle: actionLabel || toolLabel,
       body: sensitiveBody,
       agentId,
       sessionId,
       id: toolExecutionId,
+      displayName: toolLabel,
+      toolName: toolLabel,
+      ...(options?.toolReason ? { toolReason: options.toolReason } : {}),
+      ...(actionLabel ? { actionLabel } : {}),
+      ...(options?.appIcon ? { appIcon: options.appIcon } : {}),
       deepLink: `${APP_SCHEME}://session/${agentId}/${sessionId}`,
     };
 

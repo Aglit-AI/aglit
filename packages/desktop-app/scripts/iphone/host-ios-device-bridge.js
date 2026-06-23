@@ -236,10 +236,13 @@ function resultPayload(result) {
   const hasToolError = /\b(ERROR|Traceback)\b|Unable to connect to Tunneld|DeviceLocked/i.test(
     combinedOutput
   );
+  const ok = result.code === 0 && !hasToolError;
+  const error = ok ? undefined : result.stderr?.trim() || result.stdout?.trim() || 'iPhone bridge command failed';
   return {
-    ok: result.code === 0 && !hasToolError,
+    ok,
     stdout: result.stdout,
     stderr: result.stderr,
+    ...(error ? { error } : {}),
   };
 }
 
@@ -620,13 +623,6 @@ async function waitForWda(udid, startedAt, passcode, getRunnerLogText = () => ''
     );
   };
   while (Date.now() - startedAt < WDA_RUNNER_TIMEOUT_MS) {
-    if (isRunnerReadyFromLogs()) {
-      return {
-        ok: true,
-        status: { ok: true, readyFromRunnerLog: true },
-        passcodeAttempt,
-      };
-    }
     const rawStatus = await runPymobiledevice3(['developer', 'wda', 'status', '--udid', udid], {
       timeoutMs: Math.min(3000, WDA_TIMEOUT_MS),
     });
@@ -648,29 +644,16 @@ async function waitForWda(udid, startedAt, passcode, getRunnerLogText = () => ''
     if (status.ok) {
       return { ok: true, status, passcodeAttempt };
     }
-    if (isRunnerReadyFromLogs()) {
-      return {
-        ok: true,
-        status: { ...status, ok: true, readyFromRunnerLog: true },
-        passcodeAttempt,
-      };
-    }
     if (!passcodeAttempt && Date.now() - startedAt > 2500 && passcode) {
       passcodeAttempt = await enterPasscodeWithHidKeyboard(udid, passcode);
     }
     await sleep(300);
   }
-  if (isRunnerReadyFromLogs()) {
-    return {
-      ok: true,
-      status: { ...(lastStatus || {}), ok: true, readyFromRunnerLog: true },
-      passcodeAttempt,
-    };
-  }
   return {
     ok: false,
     error: 'WebDriverAgent did not become reachable before timeout',
     lastStatus,
+    runnerLogReady: isRunnerReadyFromLogs(),
     passcodeAttempt,
   };
 }

@@ -133,12 +133,14 @@ export function useMobileBootstrapAndWebViewRuntime(props: any) {
         );
       }
       setHasSession(false);
-      setChatReady(false);
-      if (typeof closeChatModal === 'function') {
-        closeChatModal();
-      }
-      if (typeof setWebViewReloadKey === 'function') {
-        setWebViewReloadKey((key: number) => key + 1);
+      if (!options?.preserveChatSurface) {
+        setChatReady(false);
+        if (typeof closeChatModal === 'function') {
+          closeChatModal();
+        }
+        if (typeof setWebViewReloadKey === 'function') {
+          setWebViewReloadKey((key: number) => key + 1);
+        }
       }
       console.warn('[auth] Public auth inactive; cleared stale mobile chat surface', { reason });
     },

@@ -1,10 +1,18 @@
 /// <reference types="jest" />
+import 'reflect-metadata';
 import { describe, expect, it, jest } from '@jest/globals';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
+import type { PushNotificationDeliveryResult } from '@aglit-ai/types';
 import { PushNotificationService } from './push-notification-service';
+
+type SendToUserMock = (
+  accessToken: string,
+  payload: any,
+  sensitivePayload?: Record<string, unknown>
+) => Promise<PushNotificationDeliveryResult[]>;
 
 const createMockStorageManager = (userDataRoot: string) => {
   return {
@@ -42,12 +50,66 @@ describe('PushNotificationService notification image resolution', () => {
   });
 });
 
+describe('PushNotificationService tool approval notifications', () => {
+  it('sends backend presentation metadata in the encrypted approval payload', async () => {
+    const userDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-push-approval-'));
+    const storageManager = createMockStorageManager(userDataRoot);
+    const service = new PushNotificationService(storageManager as any);
+    const sendToUser = jest.fn<SendToUserMock>(async () => []);
+    (service as any).sendToUser = sendToUser;
+
+    await service.sendToolApprovalNotification(
+      'access-token',
+      'aglit-agle-agent',
+      'session-1',
+      'tool-execution-1',
+      {
+        agentName: 'Agle',
+        toolName: 'Google Docs',
+        toolReason: 'Creating the PRD draft',
+        actionLabel: 'Create document',
+        appIcon: 'https://docs.example/icon.png',
+      }
+    );
+
+    expect(sendToUser).toHaveBeenCalledTimes(1);
+    const [, payload, sensitivePayload] = sendToUser.mock.calls[0] as [
+      string,
+      any,
+      Record<string, unknown>,
+    ];
+
+    expect(payload).toMatchObject({
+      type: 'tool_approval_required',
+      title: 'Aglit AI',
+      body: 'Needs your approval',
+      category: 'tool_approval',
+      data: {},
+    });
+    expect(sensitivePayload).toMatchObject({
+      type: 'tool_approval_required',
+      title: 'Agle',
+      subtitle: 'Create document',
+      body: 'Creating the PRD draft',
+      agentId: 'aglit-agle-agent',
+      sessionId: 'session-1',
+      id: 'tool-execution-1',
+      displayName: 'Google Docs',
+      toolName: 'Google Docs',
+      toolReason: 'Creating the PRD draft',
+      actionLabel: 'Create document',
+      appIcon: 'https://docs.example/icon.png',
+      deepLink: 'aglit-ai://session/aglit-agle-agent/session-1',
+    });
+  });
+});
+
 describe('PushNotificationService session completed notifications', () => {
   it('uses the final message and routing metadata in the APNs fallback payload', async () => {
     const userDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-push-complete-'));
     const storageManager = createMockStorageManager(userDataRoot);
     const service = new PushNotificationService(storageManager as any);
-    const sendToUser = jest.fn().mockResolvedValue([]);
+    const sendToUser = jest.fn<SendToUserMock>(async () => []);
     (service as any).sendToUser = sendToUser;
 
     await service.sendSessionCompletedNotification('access-token', 'aglit-agle-agent', 'session-1', {
@@ -80,7 +142,7 @@ describe('PushNotificationService session completed notifications', () => {
     const userDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-push-complete-'));
     const storageManager = createMockStorageManager(userDataRoot);
     const service = new PushNotificationService(storageManager as any);
-    const sendToUser = jest.fn().mockResolvedValue([]);
+    const sendToUser = jest.fn<SendToUserMock>(async () => []);
     (service as any).sendToUser = sendToUser;
 
     await service.sendSessionCompletedNotification('access-token', 'aglit-agle-agent', 'session-1', {

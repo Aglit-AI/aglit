@@ -92,8 +92,7 @@ export function MobileUnauthenticatedHero({
         <View style={styles.unauthenticatedSection}>
           <View style={styles.signInButtonsContainer}>
             <TouchableOpacity
-              style={[styles.emailButton, isSigningIn && styles.emailButtonDisabled]}
-              disabled={isSigningIn}
+              style={styles.emailButton}
               onPress={onShowEmailLogin}
               activeOpacity={0.85}
               accessibilityRole="button"
