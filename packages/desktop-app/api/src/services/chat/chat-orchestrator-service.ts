@@ -1546,10 +1546,14 @@ const discoverRecoverableInactiveCodexSessions = (
         limit: RECOVERY_TIMELINE_ENTRY_LIMIT,
         newestFirst: true,
       });
-      if (!hasUnfinishedUserRequestInTimeline(sessionPath, recentTimelineEntries)) {
+      const todoSummary = readPersistedUnresolvedTodoSummary(sessionId, sessionPath);
+      const hasUnfinishedUserRequest = hasUnfinishedUserRequestInTimeline(
+        sessionPath,
+        recentTimelineEntries
+      );
+      if (!hasUnfinishedUserRequest && !todoSummary.hasUnresolvedTodos) {
         continue;
       }
-      const todoSummary = readPersistedUnresolvedTodoSummary(sessionId, sessionPath);
       const codexSessionId = extractLatestCodexSessionIdFromLog(
         path.join(sessionPath, 'codex-cli.log')
       );

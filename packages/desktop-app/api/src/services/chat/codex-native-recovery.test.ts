@@ -203,6 +203,80 @@ describe('Codex native stale invocation recovery', () => {
     expect(body.isRecoverySession).toBe(true);
   });
 
+  it('recovers recent inactive sessions with unresolved todos even without a visible user timeline', async () => {
+    const sessionPath = path.join(tempHome, 'sessions', 'session-orphan-todos-only');
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionPath, 'session-config.json'),
+      JSON.stringify(
+        {
+          agentId: 'root-agent',
+          providerSettings: { chatModel: 'smart-auto' },
+          updatedAt: new Date().toISOString(),
+          hiddenUntilUserMessage: false,
+          awaitingUserMessage: false,
+        },
+        null,
+        2
+      ),
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(sessionPath, 'todo-list.json'),
+      JSON.stringify(
+        {
+          items: [
+            {
+              id: 'todo-1',
+              type: 'todo',
+              status: 'pending',
+              content: 'Finish the interrupted task',
+            },
+          ],
+        },
+        null,
+        2
+      ),
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(sessionPath, 'codex-cli.log'),
+      [
+        '{"type":"thread.started","thread_id":"eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee"}',
+        '{"type":"item.completed","item":{"type":"agent_message","text":"working"}}',
+        '',
+      ].join('\n'),
+      'utf8'
+    );
+
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.close();
+      },
+    });
+    const fetchMock = jest.spyOn(globalThis, 'fetch' as any).mockResolvedValue({
+      ok: true,
+      status: 200,
+      body: stream,
+    } as unknown as Response);
+
+    const { recoverStaleCodexProviderInvocations } = await import('./chat-orchestrator-service');
+    const result = await recoverStaleCodexProviderInvocations();
+
+    expect(result).toEqual({ attempted: 1, nativeStarted: 1, fallbackStarted: 0, failed: 0 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/chats/root-agent/stream');
+
+    const body = JSON.parse(
+      String((fetchMock.mock.calls[0]?.[1] as RequestInit | undefined)?.body)
+    ) as Record<string, unknown>;
+    expect(body.sessionId).toBe('session-orphan-todos-only');
+    expect(body.provider).toBe('codex');
+    expect(body.model).toBe('smart-auto');
+    expect(body.codexResumeSessionId).toBe('eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee');
+    expect(body.isRecoverySession).toBe(true);
+  });
+
   it('fresh-dispatches recent inactive unfinished sessions when the Codex log id is unavailable', async () => {
     const sessionPath = path.join(tempHome, 'sessions', 'session-orphan-no-native-id');
     fs.mkdirSync(sessionPath, { recursive: true });
