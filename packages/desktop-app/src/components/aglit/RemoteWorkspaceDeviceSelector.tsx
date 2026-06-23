@@ -60,7 +60,7 @@ type DeviceSection = {
 };
 
 const DEVICE_OFFLINE_AFTER_MS = 5 * 60 * 1000;
-const DEVICE_PREVIEW_REFRESH_MS = 15 * 1000;
+const SELECTOR_BACKGROUND_REFRESH_MS = 60 * 1000;
 const PERSONAL_DEVICE_NAME_RE =
   /^[A-Z][A-Za-z.'-]+(?:\s+[A-Z][A-Za-z.'-]+){0,2}['’]s\s+(?:MacBook|Mac|iMac|Windows|PC|Computer|Laptop|Desktop)\b/i;
 
@@ -138,8 +138,12 @@ const normalizeDevicePreviewSrc = (
   }
 };
 
-const appendDevicePreviewRefreshParam = (src: string, refreshTick: number): string => {
-  if (!src || refreshTick <= 0 || src.startsWith('data:') || src.startsWith('blob:')) {
+const appendDevicePreviewVersionParam = (
+  src: string,
+  version: string | null | undefined
+): string => {
+  const normalizedVersion = version?.trim();
+  if (!src || !normalizedVersion || src.startsWith('data:') || src.startsWith('blob:')) {
     return src;
   }
   try {
@@ -147,11 +151,11 @@ const appendDevicePreviewRefreshParam = (src: string, refreshTick: number): stri
       src,
       typeof window !== 'undefined' ? window.location.origin : 'http://aglit.local'
     );
-    url.searchParams.set('devicePreviewTs', String(refreshTick));
+    url.searchParams.set('devicePreviewVersion', normalizedVersion);
     return /^https?:\/\//i.test(src) ? url.toString() : `${url.pathname}${url.search}${url.hash}`;
   } catch {
     const joiner = src.includes('?') ? '&' : '?';
-    return `${src}${joiner}devicePreviewTs=${encodeURIComponent(String(refreshTick))}`;
+    return `${src}${joiner}devicePreviewVersion=${encodeURIComponent(normalizedVersion)}`;
   }
 };
 
@@ -717,26 +721,11 @@ export function RemoteWorkspaceDeviceSelector({
   const [pendingOpen, setPendingOpen] = useState(false);
   const [openingSelectedLabel, setOpeningSelectedLabel] = useState<string | null>(null);
   const [failedPreviewSrcs, setFailedPreviewSrcs] = useState<ReadonlySet<string>>(() => new Set());
-  const [previewRefreshTick, setPreviewRefreshTick] = useState(() => Date.now());
   const containerRef = useRef<HTMLDivElement | null>(null);
   const pendingOpenFallbackTimerRef = useRef<number | null>(null);
+  const lastSelectorBackgroundRefreshAtRef = useRef(0);
 
   useEscapeToClose(isOpen, () => setIsOpen(false), 1000);
-
-  useEffect(() => {
-    if (!isOpen) {
-      return;
-    }
-    setPreviewRefreshTick(Date.now());
-    setFailedPreviewSrcs(new Set());
-    const timer = window.setInterval(() => {
-      setPreviewRefreshTick(Date.now());
-      setFailedPreviewSrcs(new Set());
-    }, DEVICE_PREVIEW_REFRESH_MS);
-    return () => {
-      window.clearInterval(timer);
-    };
-  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen || typeof document === 'undefined') {
@@ -941,6 +930,18 @@ export function RemoteWorkspaceDeviceSelector({
     await Promise.all([Promise.resolve(onRefreshDevices?.()), Promise.resolve(onRefresh?.())]);
   };
 
+  const refreshSelectorOptionsInBackground = () => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const now = Date.now();
+    if (now - lastSelectorBackgroundRefreshAtRef.current < SELECTOR_BACKGROUND_REFRESH_MS) {
+      return;
+    }
+    lastSelectorBackgroundRefreshAtRef.current = now;
+    void refreshSelectorOptions().catch(() => undefined);
+  };
+
   useEffect(() => {
     if (!pendingOpen || deferOpenUntilOptionsReady) {
       return;
@@ -1033,8 +1034,8 @@ export function RemoteWorkspaceDeviceSelector({
               }, 1200);
               return;
             }
-            void refreshSelectorOptions();
             setIsOpen(true);
+            refreshSelectorOptionsInBackground();
           }}
           className="flex min-h-12 w-full items-center gap-2 rounded-[12px] border border-neutral-300 bg-white px-3 py-1.5 text-left text-neutral-950 shadow-sm transition hover:border-neutral-400 hover:bg-white focus:outline-none focus-visible:border-neutral-500 focus-visible:ring-2 focus-visible:ring-neutral-900/10"
           aria-haspopup="dialog"
@@ -1087,9 +1088,9 @@ export function RemoteWorkspaceDeviceSelector({
                         })
                       : null;
                   const devicePreviewSrc = normalizedDevicePreviewSrc
-                    ? appendDevicePreviewRefreshParam(
+                    ? appendDevicePreviewVersionParam(
                         normalizedDevicePreviewSrc,
-                        previewRefreshTick
+                        device.lastDesktopFrameUpdatedAt
                       )
                     : null;
                   const hasDevicePreviewSrc =

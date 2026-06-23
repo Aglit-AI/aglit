@@ -113,6 +113,7 @@ const createManagedDevice = (
   isHealthy: overrides.isHealthy ?? true,
   tags: overrides.tags ?? ['milly'],
   lastDesktopFrameUrl: overrides.lastDesktopFrameUrl,
+  lastDesktopFrameUpdatedAt: overrides.lastDesktopFrameUpdatedAt,
   managedWorkspaces: overrides.managedWorkspaces,
   agentEmailBoxes: overrides.agentEmailBoxes,
 });
@@ -167,6 +168,7 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
       deviceName: 'Miki',
       lastDesktopFrameUrl:
         '/remote-access/api/session-assets/sessions/device-latest-frame/desktop/latest.png?agentId=root-agent',
+      lastDesktopFrameUpdatedAt: '2026-06-23T19:36:00.000Z',
       managedWorkspaces: [
         {
           workspaceId: workspace.id,
@@ -197,7 +199,7 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
     expect(url.searchParams.get('agentId')).toBe('root-agent');
     expect(url.searchParams.get('deviceId')).toBe(miki.deviceId);
     expect(url.searchParams.get('workspaceId')).toBe(workspace.id);
-    expect(url.searchParams.get('devicePreviewTs')).toBeTruthy();
+    expect(url.searchParams.get('devicePreviewVersion')).toBe(miki.lastDesktopFrameUpdatedAt);
 
     await cleanup();
   });

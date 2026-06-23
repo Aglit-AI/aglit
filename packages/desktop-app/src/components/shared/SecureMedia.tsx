@@ -831,14 +831,16 @@ function getAssetCacheKey(url: string | undefined, explicitAssetId?: string): st
     if (pathname === '/session-assets/sessions/device-latest-frame/desktop/latest.png') {
       const deviceId = parsed.searchParams.get('deviceId')?.trim();
       if (deviceId) {
-        const previewTs = parsed.searchParams.get('devicePreviewTs')?.trim();
+        const previewVersion =
+          parsed.searchParams.get('devicePreviewVersion')?.trim() ||
+          parsed.searchParams.get('devicePreviewTs')?.trim();
         const workspaceId = parsed.searchParams.get('workspaceId')?.trim();
         const keyParams = new URLSearchParams({ deviceId });
         if (workspaceId) {
           keyParams.set('workspaceId', workspaceId);
         }
-        if (previewTs) {
-          keyParams.set('devicePreviewTs', previewTs);
+        if (previewVersion) {
+          keyParams.set('devicePreviewVersion', previewVersion);
         }
         return `${pathname}?${keyParams.toString()}`;
       }
