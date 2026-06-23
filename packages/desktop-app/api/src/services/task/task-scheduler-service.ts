@@ -807,6 +807,53 @@ function isToolError(result: unknown): boolean {
   return result['is_error'] === true || result['isError'] === true;
 }
 
+function collectToolResultText(value: unknown, output: string[] = []): string[] {
+  if (typeof value === 'string') {
+    output.push(value);
+    return output;
+  }
+  if (!value || typeof value !== 'object') {
+    return output;
+  }
+  if (Array.isArray(value)) {
+    value.forEach(item => collectToolResultText(item, output));
+    return output;
+  }
+
+  const record = value as Record<string, unknown>;
+  const content = record.content;
+  if (Array.isArray(content)) {
+    content.forEach(item => collectToolResultText(item, output));
+  }
+  collectToolResultText(record.text, output);
+  collectToolResultText(record.message, output);
+  collectToolResultText(record.reason, output);
+  collectToolResultText(record.error, output);
+
+  const meta = isRecord(record._meta) ? record._meta : null;
+  if (meta) {
+    collectToolResultText(meta.reason, output);
+    collectToolResultText(meta.error, output);
+    collectToolResultText(meta.message, output);
+  }
+
+  return output;
+}
+
+function getProviderLimitMessage(result: unknown): string | null {
+  const text = collectToolResultText(result).join('\n').toLowerCase();
+  if (!text) {
+    return null;
+  }
+  if (text.includes('provider quota') || text.includes('quota or rate limit')) {
+    return 'Provider quota or rate limit reached';
+  }
+  if (text.includes('rate limit') || text.includes('rate-limit') || text.includes('429')) {
+    return 'Provider rate limit reached';
+  }
+  return null;
+}
+
 function getSessionIdFromToolResult(result: unknown): string | null {
   if (!isRecord(result)) {
     return null;
@@ -2292,6 +2339,7 @@ export class TaskSchedulerService {
       sessionId: implicitCreateSessionId ? executionContext.sessionId : ensuredTaskSessionId,
     });
     const resultIsError = isToolError(result);
+    const providerLimitMessage = getProviderLimitMessage(result);
     const awaitFinalMessageRequested = isChatSendMessage && isAwaitFinalMessageRequested(toolArgs);
     const awaitFinalMessageTimedOut =
       awaitFinalMessageRequested && isAwaitFinalMessageTimedOut(result);
@@ -2402,6 +2450,7 @@ export class TaskSchedulerService {
 
     const nodeFailed =
       resultIsError ||
+      Boolean(providerLimitMessage) ||
       Boolean(autopilotEnforcementError) ||
       awaitFinalMessageFailed ||
       emailRelayFinalResponseMissing;
@@ -2433,6 +2482,7 @@ export class TaskSchedulerService {
               chatAutopilotEnforcementError: autopilotEnforcementError ?? undefined,
               chatAwaitFinalMessageTimedOut: awaitFinalMessageFailed,
               chatEmailRelayFinalResponseMissing: emailRelayFinalResponseMissing,
+              chatProviderLimitMessage: providerLimitMessage ?? undefined,
             }
           : {}),
       },
@@ -2443,6 +2493,11 @@ export class TaskSchedulerService {
 
     if (autopilotEnforcementError) {
       return { status: 'failed', error: new Error(autopilotEnforcementError), result };
+    }
+
+    if (providerLimitMessage) {
+      this.appendLog(context, 'error', providerLimitMessage, { result });
+      return { status: 'failed', error: new Error(providerLimitMessage), result };
     }
 
     if (awaitFinalMessageFailed) {

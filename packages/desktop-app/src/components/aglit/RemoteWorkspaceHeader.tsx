@@ -21,6 +21,8 @@ type RemoteWorkspaceHeaderProps = {
   tasksHref?: string;
   onNewTask?: () => void;
   newTaskHref?: string;
+  reviewSummary?: React.ReactNode;
+  mobileReviewSummary?: React.ReactNode;
   todoCount?: number;
   chatMode: 'new' | 'existing';
 };
@@ -74,6 +76,8 @@ export function RemoteWorkspaceHeader({
   tasksHref,
   onNewTask,
   newTaskHref,
+  reviewSummary,
+  mobileReviewSummary,
   todoCount = 0,
   chatMode,
 }: RemoteWorkspaceHeaderProps) {
@@ -108,7 +112,14 @@ export function RemoteWorkspaceHeader({
           Aglit
         </a>
         <div className="hidden h-9 w-px bg-neutral-200 sm:block" />
-        <div className="aglit-remote-workspace-selector min-w-0 flex-1">{selector}</div>
+        <div className="aglit-remote-workspace-selector min-w-0 flex-1 lg:w-[220px] lg:flex-none">
+          {selector}
+        </div>
+        {reviewSummary ? (
+          <div className="hidden min-w-0 flex-1 items-center justify-center gap-2 lg:flex">
+            {reviewSummary}
+          </div>
+        ) : null}
         <div className="aglit-remote-workspace-actions ml-auto flex shrink-0 items-center gap-2 sm:gap-3">
           {(onNewChat || newChatHref) && !newChatActive ? (
             <a
@@ -181,7 +192,7 @@ export function RemoteWorkspaceHeader({
               <ListTodo className="h-4 w-4" />
               {todoCount > 0 ? (
                 <span
-                  className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-neutral-950 px-1 text-[10px] font-semibold leading-none text-white ring-2 ring-white"
+                  className="aglit-remote-header-todo-count absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-neutral-950 px-1 text-[10px] font-semibold leading-none text-white ring-2 ring-white"
                   style={{ color: '#fff' }}
                 >
                   {todoCount > 9 ? '9+' : todoCount}
@@ -211,6 +222,7 @@ export function RemoteWorkspaceHeader({
           </button>
         </div>
       </header>
+      {mobileReviewSummary ? <div className="mt-3 lg:hidden">{mobileReviewSummary}</div> : null}
       <SettingsDialog isOpen={showSettingsDialog} onClose={closeSettings} />
     </>
   );

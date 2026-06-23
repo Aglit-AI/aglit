@@ -39,6 +39,8 @@ type CreateTaskMutationPayload = Partial<CreateTaskRequest> & {
   workspaceId?: string | null;
   defaultWorkspaceId?: string | null;
   source?: string | null;
+  parentTaskId?: string | null;
+  blockedByTaskIds?: string[] | null;
 };
 
 function normalizeCreateTaskPayload(payload: CreateTaskMutationPayload): CreateTaskRequest & {
@@ -58,6 +60,19 @@ function normalizeCreateTaskPayload(payload: CreateTaskMutationPayload): CreateT
     typeof payload.source === 'string' && payload.source.trim().length > 0
       ? payload.source.trim()
       : undefined;
+  const parentTaskId =
+    typeof payload.parentTaskId === 'string' && payload.parentTaskId.trim().length > 0
+      ? payload.parentTaskId.trim()
+      : undefined;
+  const blockedByTaskIds = Array.isArray(payload.blockedByTaskIds)
+    ? Array.from(
+        new Set(
+          payload.blockedByTaskIds
+            .map(taskId => (typeof taskId === 'string' ? taskId.trim() : ''))
+            .filter(Boolean)
+        )
+      )
+    : undefined;
   return {
     name: payload.name ?? 'Untitled Task',
     ...(payload.description !== undefined ? { description: payload.description } : {}),
@@ -65,6 +80,8 @@ function normalizeCreateTaskPayload(payload: CreateTaskMutationPayload): CreateT
     ...(payload.status !== undefined ? { status: payload.status } : {}),
     ...(payload.trigger !== undefined ? { trigger: payload.trigger } : {}),
     ...(payload.sequence !== undefined ? { sequence: payload.sequence } : {}),
+    ...(parentTaskId ? { parentTaskId } : {}),
+    ...(blockedByTaskIds && blockedByTaskIds.length > 0 ? { blockedByTaskIds } : {}),
     ...(workspaceId ? { workspaceId } : {}),
     ...(defaultWorkspaceId ? { defaultWorkspaceId } : {}),
     ...(source ? { source } : {}),

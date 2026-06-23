@@ -49,6 +49,7 @@ import {
   useTasks,
 } from '../hooks/useTasks';
 import { useToast } from '../hooks/useToast';
+import { executeTool } from '../hooks/useToolsAPI';
 import { usePageStore } from '../stores/pageStore';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
@@ -660,6 +661,26 @@ const formatTaskSummaryActivity = (activityMs: number): string => {
   return formatter.format(new Date(activityMs));
 };
 
+const formatTaskReviewUpdatedAgo = (timestamp: number | null): string => {
+  if (!timestamp) {
+    return 'No update yet';
+  }
+  const diffMs = Math.max(0, Date.now() - timestamp);
+  const minute = 60 * 1000;
+  const hour = 60 * minute;
+  const day = 24 * hour;
+  if (diffMs < minute) {
+    return 'Last update just now';
+  }
+  if (diffMs < hour) {
+    return `Last update ${Math.floor(diffMs / minute)}m ago`;
+  }
+  if (diffMs < day) {
+    return `Last update ${Math.floor(diffMs / hour)}h ago`;
+  }
+  return `Last update ${Math.floor(diffMs / day)}d ago`;
+};
+
 const TASK_STATUS_COLUMN_OPTIONS: Array<{ id: TaskStatusBucket; label: string }> = [
   { id: 'not-started', label: 'Backlog' },
   { id: 'in-progress', label: 'In Progress' },
@@ -747,6 +768,7 @@ type TaskSummarySnapshot = {
   visible: number;
   counts: Map<TaskStatusBucket, number>;
   active: TaskSummarySnapshotItem[];
+  needsReview: TaskSummarySnapshotItem[];
   completed: TaskSummarySnapshotItem[];
 };
 
@@ -775,7 +797,7 @@ const formatTaskSummaryMarkdownList = (
     .join('\n');
 };
 
-const buildTaskAuditPrompt = (input: {
+const buildTaskHeaderUpdatePrompt = (input: {
   agentName: string;
   workspaceName: string;
   workspaceId?: string | null;
@@ -784,21 +806,11 @@ const buildTaskAuditPrompt = (input: {
   const workspaceId = input.workspaceId?.trim();
   const deviceId = input.deviceId?.trim();
   return [
-    `Audit the tasks for ${input.agentName} in the ${input.workspaceName || 'current'} workspace.`,
-    '',
-    'I need the same kind of operational summary a human operator would give after inspecting the task board and recent task chats.',
-    '',
-    'Please inspect in-progress and completed workspace tasks plus their recent chat/session state. Use the available task, chat, terminal, browser, and file tools as needed. Do not rely only on the visible task cards.',
-    '',
-    'Return a concise markdown report with:',
-    '- **Executive summary:** what is healthy vs. concerning.',
-    '- **In-progress work:** what is currently running, whether it is making progress, and any sessions that look frozen, quota-stopped, missing approvals, or missing final replies.',
-    '- **Completed work:** whether recent completed tasks actually appear complete, including proof/screenshots/artifacts when available.',
-    '- **Recommended fixes:** specific next actions, ordered by urgency.',
-    '- **Task execution improvements:** concrete prompt, tool, recovery, proof, task-decomposition, streaming/resource, or UI-default changes that would help future agents finish tasks faster and more reliably.',
-    '- **Proof:** include session IDs, task IDs, relevant file paths, screenshots/proof paths, or URLs you checked.',
-    '',
-    'If you discover a task marked complete without sufficient evidence, call that out explicitly. If a tool is unclear or causing failures, describe exactly what confused the agent and how the tool hint/schema should change. Prioritize low-risk improvements that raise completion rate and proof quality without increasing resource pressure.',
+    `Review the tasks and recent task chats for ${input.agentName} in the ${input.workspaceName || 'current'} workspace.`,
+    'Return exactly one concise status update for a compact UI header.',
+    'Focus on what is stuck, why it is stuck, which tasks need attention, and which tools or flows looked flaky or slowed the agent down.',
+    'Mention completed work only if it changes the operator decision. Do not repeat status counts.',
+    'Do not include markdown headings, bullets, raw tool output, or screenshots. Keep it under 220 characters.',
     workspaceId ? `Workspace ID: ${workspaceId}` : '',
     deviceId ? `Device ID: ${deviceId}` : '',
   ]
@@ -887,6 +899,7 @@ const buildNewTaskMessage = (draft: NewTaskDraft): string =>
     draft.description.trim() || draft.name.trim(),
     '',
     `Task title: ${draft.name.trim()}`,
+    'Use a clear title that names the feature, bug, or operational outcome. Do not rename recovery work to vague "Continue ..." titles. If this request contains multiple independent features, create separate clearly titled tasks. If a task depends on another task, record the dependency and wait for the prerequisite to complete before starting.',
     'Please complete this task end to end, verify the result whenever possible, and include proof such as screenshots, file paths, or URLs in the final response.',
   ]
     .filter(Boolean)
@@ -1433,6 +1446,8 @@ export const TasksPage = React.memo(function TasksPage() {
   const [taskFiltersOpen, setTaskFiltersOpen] = React.useState(false);
   const [taskSummaryOpen, setTaskSummaryOpen] = React.useState(false);
   const [refreshingTaskSummary, setRefreshingTaskSummary] = React.useState(false);
+  const [taskReviewUpdateText, setTaskReviewUpdateText] = React.useState<string | null>(null);
+  const [taskReviewUpdatedAt, setTaskReviewUpdatedAt] = React.useState<number | null>(null);
   const [newTaskDialogOpen, setNewTaskDialogOpen] = React.useState(false);
   const [newTaskDefaultColumnId, setNewTaskDefaultColumnId] =
     React.useState<TaskStatusBucket>('not-started');
@@ -1836,90 +1851,74 @@ export const TasksPage = React.memo(function TasksPage() {
     setRefreshingTaskSummary(true);
     try {
       const workspaceId = selectedWorkspaceTaskScopeId?.trim();
-      const auditPrompt = buildTaskAuditPrompt({
+      const updatePrompt = buildTaskHeaderUpdatePrompt({
         agentName: tasksAgentName,
         workspaceName: selectedWorkspace.label || 'current workspace',
         workspaceId,
         deviceId: taskDeviceId,
       });
-      const auditTask = await createTaskMutation.mutateAsync({
-        name: 'Workspace task audit',
-        description:
-          'Inspect in-progress and completed workspace tasks and summarize issues, proof, and next actions.',
-        categories: ['summary', 'audit', 'on-demand'],
-        status: 'active',
-        trigger: [],
-        sequence: {
-          tool: {
-            id: 'workspace-task-audit-chat',
-            type: 'call-tool',
-            label: 'Audit tasks',
-            description: 'Ask the workspace agent to inspect tasks and summarize status.',
-            config: {
-              toolId: 'p1_chat',
-              agentId: taskAgentId || 'root-agent',
-              arguments: {
-                action: 'send_message',
-                message: auditPrompt,
-                create_session_id: '{{workflow.runId}}',
-                await_response: false,
-                focus: true,
-              },
-              metadata: {
-                taskExecution: {
-                  openWindowedChat: true,
-                  autoApproveTools: false,
-                },
-                workspaceTaskAudit: {
-                  workspaceId: workspaceId || null,
-                  deviceId: taskDeviceId || null,
-                },
-              },
-            },
+      const reviewSessionId = `workspace-task-review-${workspaceId || taskDeviceId || 'default'}`;
+      const result = await executeTool({
+        toolName: 'p1_chat',
+        agentId: taskAgentId || 'root-agent',
+        workspaceId: workspaceId || undefined,
+        args: {
+          action: 'send_message',
+          message: updatePrompt,
+          create_session_id: reviewSessionId,
+          await_response: true,
+          focus: false,
+          completion_mode: 'response',
+          context: {
+            timeoutMs: 90_000,
+            workspaceTaskReviewHeader: true,
           },
-        },
-        ...(workspaceId
-          ? {
-              workspaceId,
-              defaultWorkspaceId: workspaceId,
-              source: `workspace:${workspaceId}`,
-            }
-          : {}),
+        } as any,
+        userHidden: true,
+        hiddenFromConversation: true,
+        source: 'system',
+        x_aglit_ai_tool_reason: 'UI: Get workspace task review header update',
+        x_aglit_ai_risk_score: 25,
       });
-      const runResult = await runTaskMutation.mutateAsync({
-        taskId: auditTask.id,
-        triggerSource: 'manual',
-        ...(workspaceId
-          ? {
-              workspaceId,
-              defaultWorkspaceId: workspaceId,
-            }
-          : {}),
-      });
-      const sessionId = runResult.sessionId?.trim();
-      if (sessionId) {
-        navigateToRemoteScopedChatSession(sessionId, {
-          mode: 'text',
-          agentId: runResult.agentId || taskAgentId || undefined,
-        });
-        setCurrentView('new-chat');
+      if (!result.success || result.isError) {
+        throw new Error(result.error || 'Failed to get task update');
       }
+      const data = result.data as
+        | {
+            responseText?: unknown;
+            finalMessage?: unknown;
+            lastAssistantMessage?: unknown;
+          }
+        | undefined;
+      const nextText =
+        typeof data?.responseText === 'string' && data.responseText.trim()
+          ? data.responseText.trim()
+          : typeof data?.finalMessage === 'string' && data.finalMessage.trim()
+            ? data.finalMessage.trim()
+            : typeof data?.lastAssistantMessage === 'string' && data.lastAssistantMessage.trim()
+              ? data.lastAssistantMessage.trim()
+              : typeof (result as any).raw?.content?.[0]?.text === 'string' &&
+                  (result as any).raw.content[0].text.trim()
+                ? (result as any).raw.content[0].text.trim()
+                : null;
+      if (!nextText) {
+        throw new Error('The task update returned no text.');
+      }
+      setTaskReviewUpdateText(truncateTaskSummaryPreview(nextText, 220));
+      setTaskReviewUpdatedAt(Date.now());
       await handleTasksChanged();
-      showSuccess('Task audit started');
+      showSuccess('Task update refreshed');
     } catch (error) {
-      console.error('[TasksPage] Failed to request task audit:', error);
-      showError('Failed to start task audit');
+      console.error('[TasksPage] Failed to refresh task update:', error);
+      showError('Failed to refresh task update');
     } finally {
       setRefreshingTaskSummary(false);
     }
   }, [
-    createTaskMutation,
     handleTasksChanged,
     refreshingTaskSummary,
-    runTaskMutation,
     selectedWorkspace.label,
     selectedWorkspaceTaskScopeId,
-    setCurrentView,
     showError,
     showSuccess,
     taskAgentId,
@@ -2187,6 +2186,11 @@ export const TasksPage = React.memo(function TasksPage() {
         .sort((a, b) => b.item.activityMs - a.item.activityMs)
         .slice(0, 5)
         .map(row => row.item),
+      needsReview: rows
+        .filter(row => row.bucket === 'blocked')
+        .sort((a, b) => b.item.activityMs - a.item.activityMs)
+        .slice(0, 5)
+        .map(row => row.item),
       completed: rows
         .filter(row => row.bucket === 'done')
         .sort((a, b) => b.item.activityMs - a.item.activityMs)
@@ -2211,6 +2215,9 @@ export const TasksPage = React.memo(function TasksPage() {
       '## In progress',
       formatTaskSummaryMarkdownList(taskSummarySnapshot.active, 'No active tasks'),
       '',
+      '## Needs review',
+      formatTaskSummaryMarkdownList(taskSummarySnapshot.needsReview, 'No tasks need review'),
+      '',
       '## Completed',
       formatTaskSummaryMarkdownList(taskSummarySnapshot.completed, 'No completed tasks'),
     ].join('\n');
@@ -2219,22 +2226,13 @@ export const TasksPage = React.memo(function TasksPage() {
     taskSummarySnapshot.active,
     taskSummarySnapshot.completed,
     taskSummarySnapshot.counts,
+    taskSummarySnapshot.needsReview,
     taskSummarySnapshot.total,
     taskSummarySnapshot.visible,
     tasksAgentName,
   ]);
-  const taskSnapshotPreviewText = React.useMemo(() => {
-    const activeCount = taskSummarySnapshot.counts.get('in-progress') ?? 0;
-    const reviewCount = taskSummarySnapshot.counts.get('blocked') ?? 0;
-    const doneCount = taskSummarySnapshot.counts.get('done') ?? 0;
-    const latest = taskSummarySnapshot.active[0] ?? taskSummarySnapshot.completed[0];
-    const latestText = latest
-      ? ` Latest: ${latest.issueKey} - ${latest.title}${latest.preview ? `: ${latest.preview}` : ''}`
-      : ' No recent task updates.';
-    return truncateTaskSummaryPreview(
-      `${activeCount} in progress, ${reviewCount} needs review, ${doneCount} completed.${latestText}`
-    );
-  }, [taskSummarySnapshot.active, taskSummarySnapshot.completed, taskSummarySnapshot.counts]);
+  const taskReviewHeaderText = taskReviewUpdateText;
+  const taskReviewUpdatedLabel = formatTaskReviewUpdatedAgo(taskReviewUpdatedAt);
   const toggleTaskColumn = React.useCallback((columnId: TaskStatusBucket) => {
     setVisibleTaskColumns(current => {
       const next = new Set(current);
@@ -2297,62 +2295,97 @@ export const TasksPage = React.memo(function TasksPage() {
     [setTasksView]
   );
   const headerSelector = (
-    <div className="flex min-w-0 flex-1 items-center gap-3">
-      <div className="min-w-[180px] max-w-[280px] flex-1">
-        <RemoteWorkspaceDeviceSelector
-          devices={headerSelectorDevices}
-          selectedDeviceId={headerSelectorSelectedDeviceId}
-          onRefreshDevices={onRefreshRemoteHeaderDevices ?? undefined}
-          onSelectDevice={deviceId => {
-            onSelectRemoteHeaderDevice?.(deviceId);
-          }}
-          onDeleteDevice={deviceId => {
-            void onDeleteRemoteHeaderDevice?.(deviceId);
-          }}
-          workspaces={headerWorkspaces}
-          selectedWorkspaceId={selectedHeaderWorkspaceId}
-          onSelectWorkspace={workspaceId => {
-            onSelectRemoteHeaderWorkspace?.(workspaceId);
-            setSelectedWorkspaceId(workspaceId, { selectionMode: 'auto' });
-          }}
-          onRefresh={refreshWorkspaces}
-          refreshing={refreshing}
-          flattenWorkspaces={true}
-          workspaceDeviceLabels={workspaceDeviceLabels}
-          workspaceDeviceDescriptions={workspaceDeviceDescriptions}
-          devicePreviewSrcs={devicePreviewSrcs}
-        />
-      </div>
+    <RemoteWorkspaceDeviceSelector
+      devices={headerSelectorDevices}
+      selectedDeviceId={headerSelectorSelectedDeviceId}
+      onRefreshDevices={onRefreshRemoteHeaderDevices ?? undefined}
+      onSelectDevice={deviceId => {
+        onSelectRemoteHeaderDevice?.(deviceId);
+      }}
+      onDeleteDevice={deviceId => {
+        void onDeleteRemoteHeaderDevice?.(deviceId);
+      }}
+      workspaces={headerWorkspaces}
+      selectedWorkspaceId={selectedHeaderWorkspaceId}
+      onSelectWorkspace={workspaceId => {
+        onSelectRemoteHeaderWorkspace?.(workspaceId);
+        setSelectedWorkspaceId(workspaceId, { selectionMode: 'auto' });
+      }}
+      onRefresh={refreshWorkspaces}
+      refreshing={refreshing}
+      flattenWorkspaces={true}
+      workspaceDeviceLabels={workspaceDeviceLabels}
+      workspaceDeviceDescriptions={workspaceDeviceDescriptions}
+      devicePreviewSrcs={devicePreviewSrcs}
+    />
+  );
+  const taskReviewSummary = (
+    <div className="flex h-12 min-w-0 max-w-[560px] flex-1 items-center gap-2 overflow-hidden rounded-xl border border-blue-100 bg-blue-50/60 px-2 py-1.5 shadow-sm shadow-blue-950/5 transition hover:border-blue-200 hover:bg-blue-50">
       <button
         type="button"
         onClick={() => setTaskSummaryOpen(true)}
-        className="hidden h-12 min-w-0 max-w-[520px] flex-[1.2] items-center gap-2.5 overflow-hidden rounded-lg border border-neutral-200 bg-white/80 px-3 py-1.5 text-left shadow-sm transition hover:border-neutral-300 hover:bg-white lg:flex"
+        className="flex min-w-0 flex-1 items-center gap-3 overflow-hidden rounded-lg px-1 text-left transition hover:bg-blue-100/40"
         aria-label="Open task review summary"
       >
-        <Sparkles className="h-4 w-4 shrink-0 text-cyan-700" aria-hidden="true" />
+        <Sparkles className="h-4 w-4 shrink-0 text-blue-500" aria-hidden="true" />
         <span className="min-w-0 flex-1 overflow-hidden">
-          <span className="line-clamp-3 block text-[11px] font-semibold leading-3 text-neutral-900">
-            {taskSnapshotPreviewText}
+          <span className="line-clamp-2 block text-[11px] font-semibold leading-3 text-slate-900">
+            {taskReviewHeaderText || 'Get a workspace update'}
+          </span>
+          <span className="block truncate text-[9.5px] font-medium leading-[11px] text-slate-500">
+            {refreshingTaskSummary ? 'Refreshing...' : taskReviewUpdatedLabel}
           </span>
         </span>
-        <span className="shrink-0 text-neutral-400" aria-hidden="true">
+        <span className="shrink-0 text-blue-700" aria-hidden="true">
           ›
         </span>
       </button>
       <button
         type="button"
         onClick={handleRefreshTaskSummary}
-        disabled={refreshingTaskSummary || tasksLoading}
-        className="hidden h-9 shrink-0 items-center gap-1.5 rounded-lg border border-neutral-200 bg-white px-3 text-xs font-semibold text-neutral-700 shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:text-neutral-300 lg:inline-flex"
+        disabled={refreshingTaskSummary}
+        className="hidden h-9 shrink-0 items-center gap-1.5 rounded-lg border border-blue-100 bg-white/90 px-3 text-xs font-semibold text-slate-700 shadow-sm transition hover:border-blue-200 hover:bg-white disabled:cursor-not-allowed disabled:text-slate-300 lg:inline-flex"
         aria-label="Get task status update"
         title="Get task status update"
       >
-        {refreshingTaskSummary || tasksLoading ? (
+        {refreshingTaskSummary ? (
           <Loader2 className="h-3.5 w-3.5 animate-spin" />
         ) : (
           <RefreshCw className="h-3.5 w-3.5" />
         )}
         <span>Get Update</span>
+      </button>
+    </div>
+  );
+  const mobileTaskReviewSummary = (
+    <div className="flex min-h-9 items-center gap-2 rounded-xl border border-blue-100 bg-blue-50/60 px-3 py-2 shadow-sm shadow-blue-950/5">
+      <button
+        type="button"
+        onClick={() => setTaskSummaryOpen(true)}
+        className="min-w-0 flex-1 text-left"
+        aria-label="Open task review summary"
+      >
+        <span className="mr-1.5 shrink-0 text-blue-500" aria-hidden="true">
+          <Sparkles className="h-3.5 w-3.5" />
+        </span>
+        <span className="block truncate text-xs font-semibold leading-4 text-slate-900">
+          {taskReviewHeaderText || 'Get a workspace update'}
+        </span>
+      </button>
+      <button
+        type="button"
+        onClick={handleRefreshTaskSummary}
+        disabled={refreshingTaskSummary}
+        className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-blue-100 bg-white/90 px-2 text-[11px] font-semibold text-slate-700 transition hover:border-blue-200 hover:bg-white disabled:cursor-not-allowed disabled:text-slate-300"
+        aria-label="Get task status update"
+        title="Get task status update"
+      >
+        {refreshingTaskSummary ? (
+          <Loader2 className="h-3 w-3 animate-spin" />
+        ) : (
+          <RefreshCw className="h-3 w-3" />
+        )}
+        <span>Update</span>
       </button>
     </div>
   );
@@ -2374,34 +2407,9 @@ export const TasksPage = React.memo(function TasksPage() {
           onBrandClick={handleOpenNewChatPage}
           onNewChat={handleOpenNewChatPage}
           newChatHref={newChatHref}
+          reviewSummary={taskReviewSummary}
+          mobileReviewSummary={mobileTaskReviewSummary}
         />
-        <div className="mt-3 flex min-h-9 items-center gap-2 rounded-lg border border-neutral-200 bg-white/80 px-3 py-2 shadow-sm lg:hidden">
-          <button
-            type="button"
-            onClick={() => setTaskSummaryOpen(true)}
-            className="min-w-0 flex-1 text-left"
-            aria-label="Open task review summary"
-          >
-            <span className="block truncate text-xs font-semibold leading-4 text-neutral-900">
-              {taskSnapshotPreviewText}
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={handleRefreshTaskSummary}
-            disabled={refreshingTaskSummary || tasksLoading}
-            className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-neutral-200 bg-white px-2 text-[11px] font-semibold text-neutral-700 transition hover:border-neutral-300 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:text-neutral-300"
-            aria-label="Get task status update"
-            title="Get task status update"
-          >
-            {refreshingTaskSummary || tasksLoading ? (
-              <Loader2 className="h-3 w-3 animate-spin" />
-            ) : (
-              <RefreshCw className="h-3 w-3" />
-            )}
-            <span>Update</span>
-          </button>
-        </div>
         <main className="relative flex min-h-0 flex-1 flex-col pt-4">
           <div className="flex shrink-0 flex-wrap items-end justify-between gap-4 pb-5">
             <div className="min-w-0 flex-1">

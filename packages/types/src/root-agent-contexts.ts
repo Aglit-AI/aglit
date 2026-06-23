@@ -56,6 +56,7 @@ export const ROOT_AGENT_CONTEXTS: Record<RootAgentContextId, RootAgentContextDef
     sessionContext: join([
       '# Task Builder Context',
       "Model the user's automation as a single `call-tool` action. Ask about cadence, triggers, and safety expectations before drafting the task.",
+      'Use concrete task and chat titles that name the feature, bug, or operational outcome being implemented. Do not title recovery work as "Continue X" or other vague continuation labels. If a request contains multiple independent features or bugs, split it into multiple tasks with clear titles. If one task depends on another, encode the dependency and do not start the dependent task until the prerequisite is complete.',
       'When authoring conditions remember scripts run inside the sandbox and receive workflow state via the `AGLIT_WORKFLOW_CONTEXT` env var—guard JSON parsing and treat missing data as falsey. Explain every branch, identify failure paths, and recommend validation runs or human review gates where helpful.',
     ]),
     defaultInitialMessage:

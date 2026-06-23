@@ -891,6 +891,60 @@ describe('TaskSchedulerService chat task session routing', () => {
     expect(context.nodes['node-1']?.metadata?.chatAwaitFinalMessageTimedOut).toBe(false);
   });
 
+  it('fails chat task runs when a provider quota response is returned as content', async () => {
+    const service = createService();
+    service.toolsProviderService.executeTool.mockResolvedValueOnce({
+      isError: false,
+      content: [{ type: 'text', text: 'Provider quota or rate limit reached' }],
+      _meta: {
+        sessionId: 'quota-session',
+        agentId: 'aglit-agle-agent',
+      },
+    });
+
+    const task = {
+      id: 'task-quota',
+      name: 'Recover stalled task',
+      trigger: [],
+    } as any;
+
+    const node = {
+      id: 'node-quota',
+      type: 'call-tool',
+      config: {
+        toolId: 'p1_chat',
+        agentId: 'aglit-agle-agent',
+        arguments: {
+          action: 'send_message',
+          message: 'Recover stalled task',
+        },
+      },
+    } as any;
+    task.sequence = { tool: node };
+
+    const context = {
+      taskId: 'task-quota',
+      taskName: 'Recover stalled task',
+      runId: 'run-quota',
+      sessionId: 'task-task-quota-run-quota',
+      triggeredAt: new Date().toISOString(),
+      trigger: [],
+      triggerSource: 'manual',
+      results: {},
+      nodes: {},
+      logs: [],
+    } as any;
+
+    const result = await (service as any).executeToolNode(task, node, context);
+
+    expect(result.status).toBe('failed');
+    expect(result.error?.message).toBe('Provider quota or rate limit reached');
+    expect(context.nodes['node-quota']?.status).toBe('failed');
+    expect(context.nodes['node-quota']?.metadata?.chatProviderLimitMessage).toBe(
+      'Provider quota or rate limit reached'
+    );
+  });
+
   it('fails email-triggered chat sends when no final email response was delivered', async () => {
     const service = createService();
     service.emailRelayService.parseInboundMessage.mockReturnValue({
