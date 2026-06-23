@@ -1772,7 +1772,9 @@ export class RuntimeGenerationSupervisor {
                 : {}),
             }
           : {}),
-        AGLIT_DISABLE_TASK_SCHEDULER: '1',
+        ...(process.env.AGLIT_DISABLE_TASK_SCHEDULER === '1'
+          ? { AGLIT_DISABLE_TASK_SCHEDULER: '1' }
+          : {}),
         AGLIT_DISABLE_SLACK_SOCKET_MODE: '1',
         AGLIT_DISABLE_EVALUATION_PUBLISHER: '1',
         AGLIT_ENABLE_WORKSPACE_START_STREAM_HEARTBEAT:

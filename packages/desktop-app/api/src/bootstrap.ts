@@ -530,15 +530,14 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
     WorkspaceStartStreamHeartbeatService
   );
 
-  const disableTaskScheduler =
-    process.env.AGLIT_DISABLE_TASK_SCHEDULER === '1' ||
-    process.env.AGLIT_SUPERVISED_GENERATION === '1';
+  const disableTaskScheduler = process.env.AGLIT_DISABLE_TASK_SCHEDULER === '1';
   const disableSlackSocketMode =
     process.env.AGLIT_DISABLE_SLACK_SOCKET_MODE === '1' ||
     process.env.AGLIT_SUPERVISED_GENERATION === '1';
 
-  // Supervised managed runtimes serve remote requests and streams; they should not
-  // poll workspace task/email triggers in the background.
+  // The active supervised generation owns task scheduling. During deploys, the
+  // supervisor can still pass AGLIT_DISABLE_TASK_SCHEDULER=1 for canaries that
+  // should serve health checks only.
   if (!disableTaskScheduler) {
     if (!options.skipWarmup) {
       taskScheduler.start();
