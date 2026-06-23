@@ -2225,13 +2225,14 @@ export const TasksPage = React.memo(function TasksPage() {
   ]);
   const taskSnapshotPreviewText = React.useMemo(() => {
     const activeCount = taskSummarySnapshot.counts.get('in-progress') ?? 0;
+    const reviewCount = taskSummarySnapshot.counts.get('blocked') ?? 0;
     const doneCount = taskSummarySnapshot.counts.get('done') ?? 0;
     const latest = taskSummarySnapshot.active[0] ?? taskSummarySnapshot.completed[0];
     const latestText = latest
       ? ` Latest: ${latest.issueKey} - ${latest.title}${latest.preview ? `: ${latest.preview}` : ''}`
-      : ' No recent in-progress or completed updates.';
+      : ' No recent task updates.';
     return truncateTaskSummaryPreview(
-      `Snapshot: ${activeCount} in progress, ${doneCount} completed.${latestText}`
+      `${activeCount} in progress, ${reviewCount} needs review, ${doneCount} completed.${latestText}`
     );
   }, [taskSummarySnapshot.active, taskSummarySnapshot.completed, taskSummarySnapshot.counts]);
   const toggleTaskColumn = React.useCallback((columnId: TaskStatusBucket) => {
@@ -2296,29 +2297,64 @@ export const TasksPage = React.memo(function TasksPage() {
     [setTasksView]
   );
   const headerSelector = (
-    <RemoteWorkspaceDeviceSelector
-      devices={headerSelectorDevices}
-      selectedDeviceId={headerSelectorSelectedDeviceId}
-      onRefreshDevices={onRefreshRemoteHeaderDevices ?? undefined}
-      onSelectDevice={deviceId => {
-        onSelectRemoteHeaderDevice?.(deviceId);
-      }}
-      onDeleteDevice={deviceId => {
-        void onDeleteRemoteHeaderDevice?.(deviceId);
-      }}
-      workspaces={headerWorkspaces}
-      selectedWorkspaceId={selectedHeaderWorkspaceId}
-      onSelectWorkspace={workspaceId => {
-        onSelectRemoteHeaderWorkspace?.(workspaceId);
-        setSelectedWorkspaceId(workspaceId, { selectionMode: 'auto' });
-      }}
-      onRefresh={refreshWorkspaces}
-      refreshing={refreshing}
-      flattenWorkspaces={true}
-      workspaceDeviceLabels={workspaceDeviceLabels}
-      workspaceDeviceDescriptions={workspaceDeviceDescriptions}
-      devicePreviewSrcs={devicePreviewSrcs}
-    />
+    <div className="flex min-w-0 flex-1 items-center gap-3">
+      <div className="min-w-[180px] max-w-[280px] flex-1">
+        <RemoteWorkspaceDeviceSelector
+          devices={headerSelectorDevices}
+          selectedDeviceId={headerSelectorSelectedDeviceId}
+          onRefreshDevices={onRefreshRemoteHeaderDevices ?? undefined}
+          onSelectDevice={deviceId => {
+            onSelectRemoteHeaderDevice?.(deviceId);
+          }}
+          onDeleteDevice={deviceId => {
+            void onDeleteRemoteHeaderDevice?.(deviceId);
+          }}
+          workspaces={headerWorkspaces}
+          selectedWorkspaceId={selectedHeaderWorkspaceId}
+          onSelectWorkspace={workspaceId => {
+            onSelectRemoteHeaderWorkspace?.(workspaceId);
+            setSelectedWorkspaceId(workspaceId, { selectionMode: 'auto' });
+          }}
+          onRefresh={refreshWorkspaces}
+          refreshing={refreshing}
+          flattenWorkspaces={true}
+          workspaceDeviceLabels={workspaceDeviceLabels}
+          workspaceDeviceDescriptions={workspaceDeviceDescriptions}
+          devicePreviewSrcs={devicePreviewSrcs}
+        />
+      </div>
+      <button
+        type="button"
+        onClick={() => setTaskSummaryOpen(true)}
+        className="hidden h-12 min-w-0 max-w-[520px] flex-[1.2] items-center gap-2.5 overflow-hidden rounded-lg border border-neutral-200 bg-white/80 px-3 py-1.5 text-left shadow-sm transition hover:border-neutral-300 hover:bg-white lg:flex"
+        aria-label="Open task review summary"
+      >
+        <Sparkles className="h-4 w-4 shrink-0 text-cyan-700" aria-hidden="true" />
+        <span className="min-w-0 flex-1 overflow-hidden">
+          <span className="line-clamp-3 block text-[11px] font-semibold leading-3 text-neutral-900">
+            {taskSnapshotPreviewText}
+          </span>
+        </span>
+        <span className="shrink-0 text-neutral-400" aria-hidden="true">
+          ›
+        </span>
+      </button>
+      <button
+        type="button"
+        onClick={handleRefreshTaskSummary}
+        disabled={refreshingTaskSummary || tasksLoading}
+        className="hidden h-9 shrink-0 items-center gap-1.5 rounded-lg border border-neutral-200 bg-white px-3 text-xs font-semibold text-neutral-700 shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:text-neutral-300 lg:inline-flex"
+        aria-label="Get task status update"
+        title="Get task status update"
+      >
+        {refreshingTaskSummary || tasksLoading ? (
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+        ) : (
+          <RefreshCw className="h-3.5 w-3.5" />
+        )}
+        <span>Get Update</span>
+      </button>
+    </div>
   );
 
   return (
@@ -2339,38 +2375,41 @@ export const TasksPage = React.memo(function TasksPage() {
           onNewChat={handleOpenNewChatPage}
           newChatHref={newChatHref}
         />
+        <div className="mt-3 flex min-h-9 items-center gap-2 rounded-lg border border-neutral-200 bg-white/80 px-3 py-2 shadow-sm lg:hidden">
+          <button
+            type="button"
+            onClick={() => setTaskSummaryOpen(true)}
+            className="min-w-0 flex-1 text-left"
+            aria-label="Open task review summary"
+          >
+            <span className="block truncate text-xs font-semibold leading-4 text-neutral-900">
+              {taskSnapshotPreviewText}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={handleRefreshTaskSummary}
+            disabled={refreshingTaskSummary || tasksLoading}
+            className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-neutral-200 bg-white px-2 text-[11px] font-semibold text-neutral-700 transition hover:border-neutral-300 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:text-neutral-300"
+            aria-label="Get task status update"
+            title="Get task status update"
+          >
+            {refreshingTaskSummary || tasksLoading ? (
+              <Loader2 className="h-3 w-3 animate-spin" />
+            ) : (
+              <RefreshCw className="h-3 w-3" />
+            )}
+            <span>Update</span>
+          </button>
+        </div>
         <main className="relative flex min-h-0 flex-1 flex-col pt-4">
           <div className="flex shrink-0 flex-wrap items-end justify-between gap-4 pb-5">
             <div className="min-w-0 flex-1">
               <h1 className="text-[28px] font-semibold leading-8 text-neutral-950">Tasks</h1>
-              <div className="mt-1 flex min-w-0 items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setTaskSummaryOpen(true)}
-                  className="flex min-w-0 items-center gap-2 text-left"
-                  aria-label="Open task snapshot"
-                >
-                  <Sparkles className="h-4 w-4 shrink-0 text-cyan-700" aria-hidden="true" />
-                  <span className="block truncate text-[15px] font-medium leading-6 text-slate-700">
-                    {taskSnapshotPreviewText}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleRefreshTaskSummary}
-                  disabled={refreshingTaskSummary || tasksLoading}
-                  className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-neutral-200 bg-white px-2.5 text-xs font-semibold text-neutral-700 shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:text-neutral-300"
-                  aria-label="Get status update"
-                  title="Get status update"
-                >
-                  {refreshingTaskSummary || tasksLoading ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <RefreshCw className="h-3.5 w-3.5" />
-                  )}
-                  <span>Get status update</span>
-                </button>
-              </div>
+              <p className="mt-1 text-[15px] font-medium leading-6 text-slate-700">
+                Track work across {tasksAgentName}. Manage recurring work, scheduled work, and ad
+                hoc work.
+              </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <button
