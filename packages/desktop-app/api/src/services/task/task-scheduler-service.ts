@@ -807,6 +807,10 @@ function isToolError(result: unknown): boolean {
   return result['is_error'] === true || result['isError'] === true;
 }
 
+function isTaskSchedulingDisabled(task: Task): boolean {
+  return task.status === 'paused';
+}
+
 function collectToolResultText(value: unknown, output: string[] = []): string[] {
   if (typeof value === 'string') {
     output.push(value);
@@ -1322,7 +1326,7 @@ export class TaskSchedulerService {
     }
 
     for (const task of tasks) {
-      if (task.status !== 'active' || getConfiguredTaskAgentId(task) !== trimmedAgentId) {
+      if (isTaskSchedulingDisabled(task) || getConfiguredTaskAgentId(task) !== trimmedAgentId) {
         continue;
       }
       for (const trigger of getEmailTriggers(task.trigger)) {
@@ -1390,7 +1394,7 @@ export class TaskSchedulerService {
     }
 
     const matchingTasks = tasks.filter(
-      task => task.status === 'active' && matchesWebhookTrigger(task.trigger, event)
+      task => !isTaskSchedulingDisabled(task) && matchesWebhookTrigger(task.trigger, event)
     );
 
     const matchedTaskIds: string[] = [];
@@ -1478,7 +1482,7 @@ export class TaskSchedulerService {
 
     const eligibleTasks = tasks.filter(
       task =>
-        task.status === 'active' &&
+        !isTaskSchedulingDisabled(task) &&
         task.systemTaskKey !== 'default-email-router' &&
         getEmailTriggers(task.trigger).length > 0
     );
@@ -1700,7 +1704,7 @@ export class TaskSchedulerService {
     const now = new Date();
 
     for (const task of tasks) {
-      if (task.status !== 'active') {
+      if (isTaskSchedulingDisabled(task)) {
         continue;
       }
 

@@ -250,6 +250,70 @@ describe('TaskSchedulerService polling interval', () => {
     service.stop();
     jest.useRealTimers();
   });
+
+  it('runs due one-time tasks based on trigger lifecycle, not draft status', async () => {
+    const service = createService();
+    const now = new Date();
+    const dueTask = {
+      id: 'task-due-draft',
+      name: 'Due draft task',
+      status: 'draft',
+      trigger: [
+        {
+          type: 'time',
+          frequency: 'once',
+          startDate: now.toISOString().slice(0, 10),
+          timeOfDay: '00:00',
+          timezone: 'America/Los_Angeles',
+          runOnNextAvailability: true,
+        },
+      ],
+      sequence: { tool: { config: { agentId: 'aglit-agle-agent' } } },
+    } as any;
+    service.taskService.listTasks.mockResolvedValue([dueTask]);
+    (service as any).startTaskExecution = jest.fn().mockResolvedValue({
+      runId: 'run-due-draft',
+      sessionId: 'session-due-draft',
+      completion: Promise.resolve(),
+    });
+
+    await (service as any).tick();
+
+    expect((service as any).startTaskExecution).toHaveBeenCalledWith(dueTask, {
+      triggerSource: 'time',
+    });
+  });
+
+  it('does not run paused tasks even when their trigger is due', async () => {
+    const service = createService();
+    const now = new Date();
+    const pausedTask = {
+      id: 'task-paused',
+      name: 'Paused task',
+      status: 'paused',
+      trigger: [
+        {
+          type: 'time',
+          frequency: 'once',
+          startDate: now.toISOString().slice(0, 10),
+          timeOfDay: '00:00',
+          timezone: 'America/Los_Angeles',
+          runOnNextAvailability: true,
+        },
+      ],
+      sequence: { tool: { config: { agentId: 'aglit-agle-agent' } } },
+    } as any;
+    service.taskService.listTasks.mockResolvedValue([pausedTask]);
+    (service as any).startTaskExecution = jest.fn().mockResolvedValue({
+      runId: 'run-paused',
+      sessionId: 'session-paused',
+      completion: Promise.resolve(),
+    });
+
+    await (service as any).tick();
+
+    expect((service as any).startTaskExecution).not.toHaveBeenCalled();
+  });
 });
 
 describe('TaskSchedulerService chat task session routing', () => {

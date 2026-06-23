@@ -899,7 +899,8 @@ const buildNewTaskMessage = (draft: NewTaskDraft): string =>
     draft.description.trim() || draft.name.trim(),
     '',
     `Task title: ${draft.name.trim()}`,
-    'Use a clear title that names the feature, bug, or operational outcome. Do not rename recovery work to vague "Continue ..." titles. If this request contains multiple independent features, create separate clearly titled tasks. If a task depends on another task, record the dependency and wait for the prerequisite to complete before starting.',
+    draft.categoriesText.trim() ? `Task tags: ${draft.categoriesText.trim()}` : '',
+    'Use this task title and tags as the canonical chat/task identity. Keep the chat title one-to-one with the task title unless you improve a vague title into a clearer Linear/Jira-style outcome name. Do not rename recovery work to vague "Continue ..." titles. If this request contains multiple independent features, create separate clearly titled tasks. If a task depends on another task, record the dependency and wait for the prerequisite to complete before starting.',
     'Please complete this task end to end, verify the result whenever possible, and include proof such as screenshots, file paths, or URLs in the final response.',
   ]
     .filter(Boolean)
