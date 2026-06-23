@@ -82,11 +82,9 @@ function enableLowResourceManagedFastDefaults({
     process.env.AGLIT_RELEASE_UPLOAD_CONCURRENCY || '1';
   process.env.AGLIT_MANAGED_GENERATION_NICE =
     process.env.AGLIT_MANAGED_GENERATION_NICE_OVERRIDE || '0';
-  process.env.AGLIT_MANAGED_MAC_HOST_RSYNC_BWLIMIT_KBPS =
-    process.env.AGLIT_MANAGED_MAC_HOST_RSYNC_BWLIMIT_KBPS || '12000';
   lowerDeployProcessPriority();
   log(
-    `Managed fast deploy low-resource mode enabled (background build priority, host pressure guard, CPU governor, NX_DAEMON=false, limited Vite/Rollup file parallelism, rsync bwlimit, managed generation nice ${process.env.AGLIT_MANAGED_GENERATION_NICE}).`
+    `Managed fast deploy low-resource mode enabled (background build priority, host pressure guard, CPU governor, NX_DAEMON=false, limited Vite/Rollup file parallelism, release upload concurrency ${process.env.AGLIT_RELEASE_UPLOAD_CONCURRENCY}, managed generation nice ${process.env.AGLIT_MANAGED_GENERATION_NICE}).`
   );
 }
 
