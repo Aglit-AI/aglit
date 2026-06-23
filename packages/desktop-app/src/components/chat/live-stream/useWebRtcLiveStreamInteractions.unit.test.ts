@@ -372,6 +372,57 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     );
   });
 
+  it('coalesces streaming mouse drag moves to the latest animation frame', () => {
+    const payloads: SentInputPayload[] = [];
+    const originalRequestAnimationFrame = window.requestAnimationFrame;
+    const originalCancelAnimationFrame = window.cancelAnimationFrame;
+    const frameCallbacks = new Map<number, FrameRequestCallback>();
+    let nextFrameId = 1;
+    window.requestAnimationFrame = jest.fn(callback => {
+      const id = nextFrameId;
+      nextFrameId += 1;
+      frameCallbacks.set(id, callback);
+      return id;
+    });
+    window.cancelAnimationFrame = jest.fn(id => {
+      frameCallbacks.delete(id);
+    });
+
+    try {
+      render(createElement(InteractionHarness, { payloads }));
+      const stream = screen.getByTestId('stream');
+
+      fireEvent.mouseDown(stream, { button: 0, buttons: 1, clientX: 10, clientY: 10 });
+      fireEvent.mouseMove(stream, { buttons: 1, clientX: 20, clientY: 20 });
+      fireEvent.mouseMove(stream, { buttons: 1, clientX: 35, clientY: 40 });
+      fireEvent.mouseMove(stream, { buttons: 1, clientX: 50, clientY: 55 });
+
+      expect(payloads.filter(payload => payload.type === 'mouseDrag')).toHaveLength(0);
+      expect(frameCallbacks.size).toBe(1);
+
+      const [[frameId, callback]] = Array.from(frameCallbacks.entries());
+      frameCallbacks.delete(frameId);
+      act(() => {
+        callback(16);
+      });
+
+      const mouseDragPayloads = payloads.filter(payload => payload.type === 'mouseDrag');
+      expect(mouseDragPayloads).toHaveLength(1);
+      expect(mouseDragPayloads[0]).toEqual(
+        expect.objectContaining({
+          type: 'mouseDrag',
+          x: 50,
+          y: 55,
+          clickType: 'left',
+          coordinateSystem: 'display',
+        })
+      );
+    } finally {
+      window.requestAnimationFrame = originalRequestAnimationFrame;
+      window.cancelAnimationFrame = originalCancelAnimationFrame;
+    }
+  });
+
   it('does not add extra remote clicks for browser double-click events', () => {
     const payloads: SentInputPayload[] = [];
     render(createElement(InteractionHarness, { payloads }));

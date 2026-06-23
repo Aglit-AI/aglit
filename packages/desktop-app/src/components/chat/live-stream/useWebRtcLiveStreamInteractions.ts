@@ -253,6 +253,13 @@ export const useWebRtcLiveStreamInteractions = ({
     screenX: number;
     screenY: number;
   } | null>(null);
+  const pendingMouseDragFrameRef = useRef<number | null>(null);
+  const pendingMouseDragEventRef = useRef<{
+    x: number;
+    y: number;
+    clickType: 'left' | 'right';
+    coordinateSystem: 'viewport' | 'window' | 'display' | 'screen';
+  } | null>(null);
   const releaseCursorPressTimerRef = useRef<number | null>(null);
   const pendingKeyboardTextRef = useRef('');
   const pendingKeyboardTypeTimerRef = useRef<number | null>(null);
@@ -1138,6 +1145,45 @@ export const useWebRtcLiveStreamInteractions = ({
     [flushTrackpadCursor]
   );
 
+  const cancelPendingMouseDrag = useCallback(() => {
+    if (pendingMouseDragFrameRef.current != null) {
+      window.cancelAnimationFrame(pendingMouseDragFrameRef.current);
+      pendingMouseDragFrameRef.current = null;
+    }
+    pendingMouseDragEventRef.current = null;
+  }, []);
+
+  const flushPendingMouseDrag = useCallback(() => {
+    pendingMouseDragFrameRef.current = null;
+    const pending = pendingMouseDragEventRef.current;
+    pendingMouseDragEventRef.current = null;
+    if (!pending || !interactionRef.current.isReady) {
+      return;
+    }
+    void interactionRef.current.mouseDrag(pending);
+  }, []);
+
+  const queueMouseDrag = useCallback(
+    (event: {
+      x: number;
+      y: number;
+      clickType?: 'left' | 'right';
+      coordinateSystem: 'viewport' | 'window' | 'display' | 'screen';
+    }) => {
+      pendingMouseDragEventRef.current = {
+        x: event.x,
+        y: event.y,
+        clickType: event.clickType ?? 'left',
+        coordinateSystem: event.coordinateSystem,
+      };
+      if (pendingMouseDragFrameRef.current != null) {
+        return;
+      }
+      pendingMouseDragFrameRef.current = window.requestAnimationFrame(flushPendingMouseDrag);
+    },
+    [flushPendingMouseDrag]
+  );
+
   const getTouchClickType = useCallback(
     (): 'left' | 'right' => (pointerMode === 'trackpad' ? 'right' : 'left'),
     [pointerMode]
@@ -1364,7 +1410,7 @@ export const useWebRtcLiveStreamInteractions = ({
             y: target.y,
             coordinateSystem,
           };
-          void interaction.mouseDrag({
+          queueMouseDrag({
             x: target.x,
             y: target.y,
             clickType: 'left',
@@ -1373,7 +1419,13 @@ export const useWebRtcLiveStreamInteractions = ({
         }
       }
     },
-    [convertToVideoCoordinates, interaction, isInteractive, resolveInteractionPoints]
+    [
+      convertToVideoCoordinates,
+      interaction,
+      isInteractive,
+      queueMouseDrag,
+      resolveInteractionPoints,
+    ]
   );
 
   const handleMouseUp = useCallback(
@@ -1386,6 +1438,7 @@ export const useWebRtcLiveStreamInteractions = ({
       mouseDragStartRef.current = null;
       const usedMouseFallbackButton = mouseFallbackButtonDownRef.current;
       mouseFallbackButtonDownRef.current = false;
+      cancelPendingMouseDrag();
       const sendMouseFallbackRelease = (
         target: { x: number; y: number },
         coordinateSystem: 'viewport' | 'window' | 'display' | 'screen',
@@ -1498,6 +1551,7 @@ export const useWebRtcLiveStreamInteractions = ({
       });
     },
     [
+      cancelPendingMouseDrag,
       convertToVideoCoordinates,
       interaction,
       isInteractive,
@@ -1903,6 +1957,9 @@ export const useWebRtcLiveStreamInteractions = ({
         isInteractive &&
         interaction.isReady &&
         Boolean(target);
+      if (usedStreamingMouseButton) {
+        cancelPendingMouseDrag();
+      }
       if (usedStreamingMouseButton && target) {
         logInputDebug('pointerUp.mouseUp', {
           x: target.x,
@@ -2014,6 +2071,7 @@ export const useWebRtcLiveStreamInteractions = ({
       updateHoverFocus(stillInside);
     },
     [
+      cancelPendingMouseDrag,
       convertToVideoCoordinates,
       getTouchClickType,
       interaction,
@@ -2030,6 +2088,7 @@ export const useWebRtcLiveStreamInteractions = ({
 
   const handlePointerCancel = useCallback(
     (event: PointerEvent<HTMLDivElement>) => {
+      cancelPendingMouseDrag();
       releaseActiveRemoteMouseButton('pointer cancel', event.clientX, event.clientY);
       activeTouchGestureRef.current = null;
       clearPendingTouchTap();
@@ -2039,7 +2098,13 @@ export const useWebRtcLiveStreamInteractions = ({
       event.currentTarget.releasePointerCapture?.(event.pointerId);
       preventDefaultIfAllowed(event);
     },
-    [clearPendingTouchTap, hideLocalCursorOverlay, releaseActiveRemoteMouseButton, updateHoverFocus]
+    [
+      cancelPendingMouseDrag,
+      clearPendingTouchTap,
+      hideLocalCursorOverlay,
+      releaseActiveRemoteMouseButton,
+      updateHoverFocus,
+    ]
   );
 
   const flushPendingPointerMove = useCallback(() => {
@@ -2112,7 +2177,7 @@ export const useWebRtcLiveStreamInteractions = ({
           });
         }
         if (pointerMouseButtonDownRef.current && interaction.isReady) {
-          void interaction.mouseDrag({
+          queueMouseDrag({
             x: target.x,
             y: target.y,
             clickType: 'left',
@@ -2191,7 +2256,7 @@ export const useWebRtcLiveStreamInteractions = ({
           });
         }
         if (pointerMouseButtonDownRef.current && interaction.isReady) {
-          void interaction.mouseDrag({
+          queueMouseDrag({
             x: target.x,
             y: target.y,
             clickType: 'left',
@@ -2627,7 +2692,7 @@ export const useWebRtcLiveStreamInteractions = ({
               y: target.y,
               coordinateSystem,
             };
-            void interaction.mouseDrag({
+            queueMouseDrag({
               x: target.x,
               y: target.y,
               clickType: 'left',
@@ -2926,7 +2991,7 @@ export const useWebRtcLiveStreamInteractions = ({
             visible: true,
             pressed: true,
           });
-          void interaction.mouseDrag({
+          queueMouseDrag({
             x: target.x,
             y: target.y,
             clickType: 'left',
@@ -2966,7 +3031,7 @@ export const useWebRtcLiveStreamInteractions = ({
               clickType: 'left',
               coordinateSystem: pendingTouchDrag.coordinateSystem,
             });
-            void interaction.mouseDrag({
+            queueMouseDrag({
               x: target.x,
               y: target.y,
               clickType: 'left',
@@ -3007,6 +3072,7 @@ export const useWebRtcLiveStreamInteractions = ({
       interaction,
       isInteractive,
       moveTrackpadCursor,
+      queueMouseDrag,
       resolveInteractionPoints,
       setClampedPanOffset,
       shouldDeferSingleTouchToPointerPath,
@@ -3291,7 +3357,7 @@ export const useWebRtcLiveStreamInteractions = ({
     };
     // This cleanup must be unmount-only. Running it on ordinary re-renders clears
     // active drag state between mousemove and mouseup, which turns drags into clicks.
-  }, []);
+  }, [cancelPendingMouseDrag]);
 
   const hasStreamInputFocus = useCallback((options?: { allowEditableOverride?: boolean }) => {
     const container = interactiveContainerRef.current;
