@@ -1981,6 +1981,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
         });
       }
 
+      markOptimisticRemoteSessionActive(input.sessionId, input.agentId);
+
       useRemoteNewChatLaunchStore.getState().setPendingLaunch({
         sessionId: input.sessionId,
         agentId: input.agentId,
