@@ -839,8 +839,18 @@ const extractRuntimeRouteIds = (req: http.IncomingMessage): string[] => {
   const parsed = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
   add(parsed.searchParams.get('sessionId'));
   add(parsed.searchParams.get('chatId'));
+  add(parsed.searchParams.get('chatSessionId'));
+  add(parsed.searchParams.get('runtimeSessionId'));
+  add(parsed.searchParams.get('runtime_session_id'));
   add(parsed.searchParams.get('windowId'));
   add(parsed.searchParams.get('streamId'));
+
+  const runtimeSessionHeader = req.headers['x-aglit-runtime-session-id'];
+  if (Array.isArray(runtimeSessionHeader)) {
+    runtimeSessionHeader.forEach(add);
+  } else {
+    add(runtimeSessionHeader);
+  }
 
   const path = parsed.pathname;
   const chatMatch =

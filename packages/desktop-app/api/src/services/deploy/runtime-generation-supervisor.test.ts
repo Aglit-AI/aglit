@@ -154,6 +154,54 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     ).toMatchObject({ id: 'next' });
   });
 
+  it('keeps explicit runtime session header traffic on the draining generation after promotion', async () => {
+    const supervisor = makeSupervisor();
+    supervisor.state = {
+      activeGenerationId: 'next',
+      updatedAt: Date.now(),
+      sessionPins: { 'sessionId:chat-old': 'old' },
+      generations: {
+        old: {
+          id: 'old',
+          appPath: '/Applications/Aglit AI.app',
+          mainPort: 49217,
+          remotePort: 49218,
+          status: 'draining',
+          startedAt: Date.now() - 60_000,
+          lastHealth: {
+            ok: true,
+            mainOk: true,
+            remoteOk: true,
+            checkedAt: Date.now(),
+          },
+        },
+        next: {
+          id: 'next',
+          appPath: '/Applications/Aglit AI.app',
+          mainPort: 49237,
+          remotePort: 49238,
+          status: 'ready',
+          startedAt: Date.now(),
+          desktopCaptureReady: true,
+          lastHealth: {
+            ok: true,
+            mainOk: true,
+            remoteOk: true,
+            checkedAt: Date.now(),
+          },
+        },
+      },
+    };
+
+    await expect(
+      supervisor.selectGeneration(
+        request('/remote-access/api/chats/remote-desktop/webrtc/connect', {
+          'x-aglit-runtime-session-id': 'chat-old',
+        })
+      )
+    ).resolves.toMatchObject({ id: 'old' });
+  });
+
   it('promotes a healthy candidate when previous generation handoff is unresponsive', async () => {
     jest.useFakeTimers();
     try {

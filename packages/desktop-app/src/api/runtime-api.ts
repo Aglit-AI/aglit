@@ -1595,6 +1595,10 @@ const buildHeaders = async (
     if (clientInstanceId) {
       headers['X-Aglit-Client-Instance'] = clientInstanceId;
     }
+    const runtimeSessionId = options?.sessionId?.trim();
+    if (runtimeSessionId) {
+      headers['X-Aglit-Runtime-Session-Id'] = runtimeSessionId;
+    }
   }
 
   let signingHeaders: Record<string, string> | null = null;
@@ -3045,9 +3049,7 @@ export class RuntimeAPI {
           const params = new URLSearchParams();
           params.set('agentId', targetAgentId);
           const eventTail =
-            typeof options?.tail === 'number' &&
-            Number.isFinite(options.tail) &&
-            options.tail > 0
+            typeof options?.tail === 'number' && Number.isFinite(options.tail) && options.tail > 0
               ? Math.floor(options.tail)
               : DEFAULT_LIVE_STREAM_EVENT_TAIL;
           params.set('tail', String(eventTail));
