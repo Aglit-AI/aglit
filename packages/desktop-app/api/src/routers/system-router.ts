@@ -3328,16 +3328,7 @@ export function createSystemRouter(
 
       res.json({
         success: true,
-        message: 'Cleanup complete',
-        staleSessions: {
-          sessionsDir: staleSessions.sessionsDir,
-          olderThanDays: staleSessions.olderThanDays,
-          maxDirs: staleSessions.maxDirs,
-          removedCount: staleSessions.removed.length,
-          removed: staleSessions.removed.slice(0, 50),
-          skippedCount: staleSessions.skipped.length,
-          skipped: staleSessions.skipped.slice(0, 20),
-        },
+        message: `Cleanup complete: pruned ${staleSessions.removed.length} stale session director${staleSessions.removed.length === 1 ? 'y' : 'ies'} from ${staleSessions.sessionsDir}`,
         timestamp: new Date().toISOString(),
       });
     } catch (error) {
