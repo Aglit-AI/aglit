@@ -17,6 +17,11 @@ const yaml = require('yaml');
 const rootDir = path.resolve(__dirname, '..', '..');
 const toolIdsOutputPath = path.join(rootDir, 'packages/types/src/generated/tool-ids.ts');
 const toolSchemasDir = path.join(rootDir, 'packages/types/schema/tool-schemas');
+const disabledProviderSchemaFiles = new Set([
+  // Prefer provider-native imagegen in Codex sessions. The local p1_image
+  // mflux runtime is disabled until its runtime contract is reliable again.
+  'image/p1_image.yaml',
+]);
 
 /**
  * Extract tool IDs from YAML schema files.
@@ -29,7 +34,7 @@ const extractToolIdsFromSchemas = () => {
   }
 
   // Recursively collect all YAML files
-  const collectYamlFiles = (dir) => {
+  const collectYamlFiles = dir => {
     const entries = fs.readdirSync(dir, { withFileTypes: true });
     const files = [];
     for (const entry of entries) {
@@ -47,6 +52,10 @@ const extractToolIdsFromSchemas = () => {
   const toolIds = new Set();
 
   for (const filePath of schemaFiles) {
+    const relativePath = path.relative(toolSchemasDir, filePath).replace(/\\/g, '/');
+    if (disabledProviderSchemaFiles.has(relativePath)) {
+      continue;
+    }
     try {
       const content = fs.readFileSync(filePath, 'utf-8');
       const parsed = yaml.parse(content);
@@ -72,13 +81,14 @@ const extractToolIdsFromSchemas = () => {
  * e.g., p1_app_calendar -> APP_CALENDAR
  * e.g., p1_system_transcribe_speech -> SYSTEM_TRANSCRIBE_SPEECH
  */
-const toolIdToConstName = (id) => {
+const toolIdToConstName = id => {
   // Remove p1_ prefix and convert to SCREAMING_SNAKE_CASE
   return id.replace(/^p1_/, '').toUpperCase();
 };
 
-const generateToolIdTypes = (toolIds) => {
-  const header = '// Auto-generated from packages/types/schema/tool-schemas/*.yaml. Do not edit manually.\n';
+const generateToolIdTypes = toolIds => {
+  const header =
+    '// Auto-generated from packages/types/schema/tool-schemas/*.yaml. Do not edit manually.\n';
   const firstPartyTypeLines = toolIds.map(id => `  | '${id}'`).join('\n');
   const firstPartyListEntries = toolIds.map(id => `    '${id}',`).join('\n');
   const toolIdConstEntries = toolIds.map(id => `  ${toolIdToConstName(id)}: '${id}',`).join('\n');

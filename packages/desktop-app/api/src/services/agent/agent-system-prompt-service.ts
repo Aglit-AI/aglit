@@ -75,92 +75,6 @@ export const resolveOsLabel = (platform: NodeJS.Platform = process.platform): st
   }
 };
 
-const normalizeToolIdentifierForPrompt = (value: unknown): string => {
-  if (typeof value !== 'string') {
-    return '';
-  }
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return '';
-  }
-  if (trimmed.startsWith('mcp__') && trimmed.includes('__')) {
-    const parts = trimmed.split('__').filter(Boolean);
-    return parts[parts.length - 1] || trimmed;
-  }
-  return trimmed;
-};
-
-type ExecuteToolsExampleTemplate = {
-  normalizedToolId: string;
-  buildChild: (toolName: string) => string;
-};
-
-const EXECUTE_TOOLS_EXAMPLE_TEMPLATES: ExecuteToolsExampleTemplate[] = [
-  {
-    normalizedToolId: 'p1_file',
-    buildChild: toolName =>
-      `{"name":"${toolName}","arguments":{"action":"search_paths","file_pattern":"AGENTS.md"}}`,
-  },
-  {
-    normalizedToolId: 'p1_browser',
-    buildChild: toolName =>
-      `{"name":"${toolName}","arguments":{"action":"navigate","url":"https://example.com"}}`,
-  },
-  {
-    normalizedToolId: 'p1_memory',
-    buildChild: toolName =>
-      `{"name":"${toolName}","arguments":{"action":"search","agentId":"<agent_id>","query":"recent notes about this task"}}`,
-  },
-  {
-    normalizedToolId: 'p1_photos',
-    buildChild: toolName => `{"name":"${toolName}","arguments":{"action":"get_recent_photos"}}`,
-  },
-];
-
-const buildExecuteToolsExample = (toolIds: readonly string[] | undefined): string => {
-  if (!Array.isArray(toolIds) || toolIds.length === 0) {
-    return '';
-  }
-
-  const matchedChildren: string[] = [];
-  const usedCanonicalToolIds = new Set<string>();
-
-  for (const template of EXECUTE_TOOLS_EXAMPLE_TEMPLATES) {
-    const rawToolId = toolIds.find(candidate => {
-      const normalizedCandidate = normalizeToolIdentifierForPrompt(candidate);
-      if (!normalizedCandidate) {
-        return false;
-      }
-      if (usedCanonicalToolIds.has(normalizedCandidate)) {
-        return false;
-      }
-      return normalizedCandidate === template.normalizedToolId;
-    });
-    if (!rawToolId) {
-      continue;
-    }
-    const canonicalToolId = normalizeToolIdentifierForPrompt(rawToolId);
-    if (!canonicalToolId) {
-      continue;
-    }
-    matchedChildren.push(template.buildChild(canonicalToolId));
-    usedCanonicalToolIds.add(canonicalToolId);
-    if (matchedChildren.length >= 2) {
-      break;
-    }
-  }
-
-  if (matchedChildren.length < 2) {
-    return '';
-  }
-
-  return (
-    ' Example child shape using tools you already have registered: ' +
-    `{"action":"execute_tools","calls":[${matchedChildren.join(',')}]} ` +
-    'Every child must be an object with top-level name and arguments. `arguments` must be the same direct argument object you would send when calling that tool through MCP as a singleton. Use canonical ids in child.name (prefer p1_* / custom_*; if a provider alias looks like mcp__aglit-...__custom_web_chatgpt, use custom_web_chatgpt). NEVER pass provider-prefixed aliases (mcp__...) in child.name. Optional top-level child callId is allowed and controls the dispatched child execution id. If the child action itself needs a field named toolExecutionId (for example p1_system action="view_tool_result"), keep that inside arguments. execute_tools waits for child completion by default and returns ordered child results plus toolExecutionIds.'
-  );
-};
-
 // App and website memory guidelines
 const ENTITY_MEMORY_GUIDELINES = `
 Entity Memories: Store app/site-specific learnings in appSpecificMemories or websiteSpecificMemories (not global memories).
@@ -1149,10 +1063,8 @@ export function buildSystemPromptWithAssets(
     typeof agent.riskInstructions === 'string' && agent.riskInstructions.trim().length > 0
       ? `Agent Risk Instructions:\n${agent.riskInstructions.trim()}`
       : null;
-  const executeToolsExample = buildExecuteToolsExample(agent.toolIds);
   const executeToolsGuidance =
-    'PARALLEL TOOL BATCHING: p1_system action="execute_tools" is available to you and should be used whenever multiple tool calls are independent and can run in parallel (for example several file/image views, provider readiness checks, or unrelated read/search steps). Child contract requires `name` and `arguments` (optional top-level `callId`). Extra child fields are ignored, but required fields must be present and valid. The `arguments` object is identical to the direct MCP call arguments for that child tool (same keys, same values, no extra wrapper). Conversion rule: take the exact singleton MCP call `{name, arguments}` and place it unchanged as one `calls[]` item. execute_tools children must use canonical ids in calls[].name (prefer p1_* and custom_*). If list_tools shows provider aliases like mcp__aglit-...__custom_web_chatgpt, use the suffix id (custom_web_chatgpt) in calls[].name. NEVER pass provider-prefixed aliases (mcp__...) in calls[].name. Do not include provider-native/built-in tools (for example view_image, read, read_many_files) inside calls[]. Do not use legacy {toolName, parameters} child shape, do not use snake_case wait_for_results, and do not wrap the whole child shape inside arguments. Top-level child callId sets the dispatched child execution id; if a child action itself requires toolExecutionId (for example p1_system view_tool_result), keep that required field inside arguments. For news tools, use the exact enum `latest_news` and never guess aliases like `get_headlines`, `get_top_headlines`, or `get_latest_headlines`. execute_tools dispatches children in parallel, bypasses child-level approval gating as a single batch, waits for child completion by default, and returns ordered child results plus toolExecutionIds. If execute_tools returns preflight_failed, no child ran; fix the invalid child and retry the batch. Use per-child p1_system wait/view_tool_result only when you explicitly run execute_tools with waitForResults=false (or if a returned child result is still executing).' +
-    executeToolsExample;
+    'PARALLEL TOOL BATCHING: p1_system action="execute_tools" is temporarily disabled. Do not call it and do not build batch-wrapper payloads. Call each needed p1_* or custom_* tool directly, one at a time, and inspect the returned result before continuing.';
   const chatTitleGuidance =
     'CHAT TITLE: On your FIRST tool call of the session, use p1_system set_chat_title to set a short descriptive title summarizing the user\'s request (e.g., "Weather in Tokyo", "Debug login page", "Write email to team"). Call it again if the conversation topic shifts. Alternatively you can include x_aglit_ai_set_chat_title as a framework parameter on any tool call.';
   const appToolDiscoveryGuidance = 'App tools appear only when the app is installed.';
@@ -1177,7 +1089,8 @@ export function buildSystemPromptWithAssets(
   const recommendedSkillsGuidance =
     'RECOMMENDED SKILLS: If recommended skills are present in the prompt or returned by wait_for_message, read them early. Use direct tools first when available, but use the recommended skills to choose the right workflow, website, selectors, and recovery steps instead of improvising brand-specific instructions from memory.';
 
-  const parallelToolBatchingGuidance = `Use p1_system action="execute_tools" whenever calls are independent (provider readiness checks, parallel data fetching tasks like looking up news, spotify play history, youtube history, etc., parallel image/video/song generations, and parallel music generations). execute_tools now waits by default and returns child results inline; use wait/view_tool_result only if execute_tools is explicitly called with waitForResults=false.`;
+  const parallelToolBatchingGuidance =
+    'execute_tools is disabled for now. Prefer simple direct tool calls over wrapper batching, even when work appears parallelizable.';
   const parts: string[] = [];
 
   // Lead with the MCP-only directive so it takes precedence.

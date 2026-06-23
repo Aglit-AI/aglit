@@ -663,8 +663,14 @@ export class SystemToolsProvider {
           case 'get_system_prompt':
             return this.getSystemPrompt(args, context);
           case 'execute_tools':
-            // Parallel tool dispatch is consolidated under p1_system.
-            return this.executeToolsTool.execute(args, context);
+            return this.createErrorResult(
+              'p1_system action=execute_tools is temporarily disabled. Call each needed tool directly, one at a time, and inspect each result before continuing.',
+              {
+                action: 'execute_tools',
+                disabled: true,
+                hint: 'Do not retry execute_tools. Use direct p1_* or custom_* tool calls instead.',
+              }
+            );
           case 'wait':
             return this.waitTool.execute(args, context);
           case 'wait_for_message':

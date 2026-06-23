@@ -44,7 +44,7 @@ describe('agent system prompt tool approval guidance', () => {
     expect(prompt).toContain('omit x_aglit_ai_approval_request');
   });
 
-  it('instructs agents to use execute_tools for independent parallel work with aggregate wrapper summaries', () => {
+  it('instructs agents not to use execute_tools while batching is disabled', () => {
     const prompt = buildSystemPromptWithAssets({
       id: 'custom-agent',
       name: 'Custom Agent',
@@ -53,11 +53,11 @@ describe('agent system prompt tool approval guidance', () => {
     } as any);
 
     expect(prompt).toContain('PARALLEL TOOL BATCHING');
-    expect(prompt).toContain('p1_system action="execute_tools" is available to you');
-    expect(prompt).toContain('returns ordered child results plus toolExecutionIds');
+    expect(prompt).toContain('p1_system action="execute_tools" is temporarily disabled');
+    expect(prompt).toContain('Call each needed p1_* or custom_* tool directly');
   });
 
-  it('includes a concrete execute_tools child-shape example from registered tools when possible', () => {
+  it('does not include execute_tools child-shape examples from registered tools', () => {
     const prompt = buildSystemPromptWithAssets({
       id: 'custom-agent',
       name: 'Custom Agent',
@@ -65,17 +65,12 @@ describe('agent system prompt tool approval guidance', () => {
       toolIds: ['p1_file', 'mcp__photos-provider__p1_photos'],
     } as any);
 
-    expect(prompt).toContain('Example child shape using tools you already have registered');
-    expect(prompt).toContain('"action":"execute_tools","calls":[');
-    expect(prompt).toContain('"name":"p1_file"');
-    expect(prompt).toContain('"name":"p1_photos"');
+    expect(prompt).not.toContain('Example child shape using tools you already have registered');
+    expect(prompt).not.toContain('"action":"execute_tools","calls":[');
+    expect(prompt).not.toContain('"name":"p1_file"');
+    expect(prompt).not.toContain('"name":"p1_photos"');
     expect(prompt).not.toContain('"name":"mcp__photos-provider__p1_photos"');
-    expect(prompt).toContain('Every child must be an object with top-level name and arguments');
-    expect(prompt).toContain(
-      'same direct argument object you would send when calling that tool through MCP'
-    );
-    expect(prompt).toContain('NEVER pass provider-prefixed aliases (mcp__...) in child.name');
-    expect(prompt).toContain('execute_tools waits for child completion by default');
+    expect(prompt).toContain('execute_tools is disabled for now');
   });
 
   it('includes runtime hint guidance to validate visible fixes and attach proof', () => {
@@ -447,8 +442,9 @@ describe('agent system prompt tool approval guidance', () => {
     expect(prompt).toContain('CUSTOM TOOL ROUTING');
     expect(prompt).toContain('prefer matching direct custom_* tools first');
     expect(prompt).toContain('continue with p1_browser web control');
-    expect(prompt).toContain('execute_tools children must use canonical ids in calls[].name');
-    expect(prompt).toContain('NEVER pass provider-prefixed aliases (mcp__...) in calls[].name');
+    expect(prompt).toContain('execute_tools is disabled for now');
+    expect(prompt).not.toContain('execute_tools children must use canonical ids in calls[].name');
+    expect(prompt).not.toContain('NEVER pass provider-prefixed aliases (mcp__...) in calls[].name');
   });
 
   it('instructs tool-result inspection via p1_system view_tool_result instead of p1_file view on tool-use json', () => {

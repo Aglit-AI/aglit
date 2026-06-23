@@ -21,7 +21,6 @@ const EXPECTED_TOOL_IDS = [
 
   // File tools (1)
   'p1_file', // consolidated file operations
-  'p1_image', // local FLUX2 image generation/edit/upscale (FLUX-only)
   'p1_pdf', // inspect, coordinate-match, and fill local PDF forms
 
   // Model management (1)
@@ -38,6 +37,7 @@ const EXPECTED_TOOL_IDS = [
   'p1_code', // launch Claude/Codex/Gemini coding CLIs
   'p1_custom', // custom tools runner
   'p1_device', // device control (smart home/tv/printers)
+  'p1_iphone', // physical iPhone device control and streams
   'p1_livestream', // live stream listing, labeling, creation, and expansion
   'p1_mcp', // MCP server management
   'p1_memory', // memory operations
@@ -195,6 +195,7 @@ describe('First-party tool schema coverage', () => {
       // Legacy file tools - not yet consolidated to schema
       'p1_file_image_analyze',
       'p1_file_session_write',
+      'p1_image', // disabled local image runtime; Codex sessions use provider-native imagegen
 
       // Legacy model management tools - not yet consolidated to schema
       'p1_model_management_model',

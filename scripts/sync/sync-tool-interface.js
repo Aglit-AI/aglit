@@ -11,10 +11,15 @@ const typeOutputPath = path.join(rootDir, 'packages/types/src/generated/tool-bui
 const toolSchemaOutputPath = path.join(rootDir, 'packages/types/src/generated/tool-schemas.ts');
 const referenceTargets = [
   path.join(rootDir, 'packages/desktop-app/src/generated/tool-interface-reference.ts'),
-  path.join(rootDir, 'packages/desktop-app/api/src/generated/tool-interface-reference.ts')
+  path.join(rootDir, 'packages/desktop-app/api/src/generated/tool-interface-reference.ts'),
 ];
+const disabledProviderSchemaFiles = new Set([
+  // Prefer provider-native imagegen in Codex sessions. The local p1_image
+  // mflux runtime is disabled until its runtime contract is reliable again.
+  'image/p1_image.yaml',
+]);
 
-const optional = (property, schema) => !((schema.required || []).includes(property));
+const optional = (property, schema) => !(schema.required || []).includes(property);
 
 const buildType = (schema, schemas) => {
   if (!schema) return 'unknown';
@@ -42,11 +47,13 @@ const buildType = (schema, schemas) => {
   }
   if (schema.type === 'object') {
     if (schema.properties) {
-      const lines = Object.entries(schema.properties).map(([key, value]) => {
-        const desc = value.description ? `  /** ${value.description.split('\n')[0]} */\n` : '';
-        const suffix = optional(key, schema) ? '?' : '';
-        return `${desc}  ${key}${suffix}: ${buildType(value, schemas)};`;
-      }).join('\n');
+      const lines = Object.entries(schema.properties)
+        .map(([key, value]) => {
+          const desc = value.description ? `  /** ${value.description.split('\n')[0]} */\n` : '';
+          const suffix = optional(key, schema) ? '?' : '';
+          return `${desc}  ${key}${suffix}: ${buildType(value, schemas)};`;
+        })
+        .join('\n');
 
       const recordType = schema.additionalProperties
         ? schema.additionalProperties === true
@@ -135,7 +142,7 @@ const schemaToJsonExample = (schema, indent = 0) => {
   return `"${schema.example || schema.description?.split(' ')[0] || 'value'}"`;
 };
 
-const generateOutputSchemaMarkdown = (outputPatterns) => {
+const generateOutputSchemaMarkdown = outputPatterns => {
   const sections = [];
 
   const formatSection = (title, pattern) => {
@@ -162,13 +169,17 @@ const generateOutputSchemaMarkdown = (outputPatterns) => {
 
   sections.push(formatSection('Shell Tool Output Schemas', outputPatterns.shellToolOutput));
   sections.push(formatSection('Browser Tool Output Schemas', outputPatterns.browserToolOutput));
-  sections.push(formatSection('Desktop App Tool Output Schemas', outputPatterns.desktopAppToolOutput));
+  sections.push(
+    formatSection('Desktop App Tool Output Schemas', outputPatterns.desktopAppToolOutput)
+  );
   sections.push(formatSection('MCP Tool Output Schemas', outputPatterns.mcpToolOutput));
   sections.push(formatSection('File Tool Output Schemas', outputPatterns.fileToolOutput));
   sections.push(formatSection('Terminal Tool Output Schemas', outputPatterns.terminalToolOutput));
   sections.push(formatSection('App Tool Output Schemas', outputPatterns.appToolOutput));
   sections.push(formatSection('System Tool Output Schemas', outputPatterns.systemToolOutput));
-  sections.push(formatSection('Code Debugger Tool Output Schemas', outputPatterns.codeDebuggerToolOutput));
+  sections.push(
+    formatSection('Code Debugger Tool Output Schemas', outputPatterns.codeDebuggerToolOutput)
+  );
 
   return sections.filter(Boolean).join('\n---\n\n');
 };
@@ -201,7 +212,7 @@ import type { ToolInputSchema, ToolOutputSchema } from '../tools/tools';
     'ToolTestCase',
     'ToolExecutionRequest',
     'ToolExecutionResponse',
-    'JsonRpcError'
+    'JsonRpcError',
   ];
 
   const typeBlocks = keySchemas
@@ -222,26 +233,27 @@ import type { ToolInputSchema, ToolOutputSchema } from '../tools/tools';
     description: 'Inputs accepted by the Create Tool and Update Tool operations.',
     type: 'object',
     properties: toolSchema?.properties || {},
-    required: toolSchema?.required || []
+    required: toolSchema?.required || [],
   };
 
   const createSchema = {
     ...baseSchema,
     required: ['name', 'description', 'categories', 'type'],
-    additionalProperties: false
+    additionalProperties: false,
   };
 
   const updateSchema = {
     ...baseSchema,
     required: ['id'],
-    additionalProperties: false
+    additionalProperties: false,
   };
 
   // Extract tool-type specific output patterns
-  const outputPatterns = openApi['x-output-schema-patterns'] ||
-    openApi.components?.['x-output-schema-patterns'] || {};
+  const outputPatterns =
+    openApi['x-output-schema-patterns'] || openApi.components?.['x-output-schema-patterns'] || {};
 
-  const typePayload = `${header}${typeBlocks.join('\n\n')}\n\n` +
+  const typePayload =
+    `${header}${typeBlocks.join('\n\n')}\n\n` +
     `export const TOOL_BUILDER_INPUT_SCHEMA = ${JSON.stringify(baseSchema, null, 2)} as const;\n\n` +
     `export const CREATE_TOOL_INPUT_SCHEMA = ${JSON.stringify(createSchema, null, 2)} as const;\n\n` +
     `export const UPDATE_TOOL_INPUT_SCHEMA = ${JSON.stringify(updateSchema, null, 2)} as const;\n\n` +
@@ -282,7 +294,12 @@ import type { ToolInputSchema, ToolOutputSchema } from '../tools/tools';
       const outputDefs = agentSchema?.p1_agent?.outputSchema?.$defs || {};
 
       // Build agent reference blocks from shared types in outputSchema.$defs
-      const agentSchemaNames = ['AgentToolContext', 'P1AgentExamplePhrase', 'AgentAssetDef', 'AgentConfigDef'];
+      const agentSchemaNames = [
+        'AgentToolContext',
+        'P1AgentExamplePhrase',
+        'AgentAssetDef',
+        'AgentConfigDef',
+      ];
       const agentReferenceBlocks = agentSchemaNames
         .filter(name => outputDefs[name])
         .map(name => buildReferenceBlock(name, outputDefs[name], outputDefs));
@@ -290,25 +307,33 @@ import type { ToolInputSchema, ToolOutputSchema } from '../tools/tools';
       const agentReferencePayload = `// Auto-generated from packages/types/schema/tool-schemas/system/agent.yaml. Do not edit manually.\nexport const AGENT_INTERFACE_REFERENCE = ${JSON.stringify(agentReferenceBlocks.join('\n\n'))};\n`;
       const agentReferenceTargets = [
         path.join(rootDir, 'packages/desktop-app/src/generated/agent-interface-reference.ts'),
-        path.join(rootDir, 'packages/desktop-app/api/src/generated/agent-interface-reference.ts')
+        path.join(rootDir, 'packages/desktop-app/api/src/generated/agent-interface-reference.ts'),
       ];
       agentReferenceTargets.forEach(target => {
         fs.mkdirSync(path.dirname(target), { recursive: true });
         fs.writeFileSync(target, agentReferencePayload, 'utf-8');
       });
     } catch (err) {
-      console.warn('[tool-interface-sync] Failed to generate agent interface reference:', err.message);
+      console.warn(
+        '[tool-interface-sync] Failed to generate agent interface reference:',
+        err.message
+      );
     }
   }
 
   // Generate markdown documentation for output schemas
-  const mdOutputPath = path.join(rootDir, 'packages/desktop-app/src/generated/output-schema-reference.ts');
+  const mdOutputPath = path.join(
+    rootDir,
+    'packages/desktop-app/src/generated/output-schema-reference.ts'
+  );
   const outputSchemaMarkdown = generateOutputSchemaMarkdown(outputPatterns);
   const mdPayload = `// Auto-generated from packages/types/schema/tools-api.openapi.yaml. Do not edit manually.\nexport const OUTPUT_SCHEMA_REFERENCE = ${JSON.stringify(outputSchemaMarkdown)};\n`;
   fs.mkdirSync(path.dirname(mdOutputPath), { recursive: true });
   fs.writeFileSync(mdOutputPath, mdPayload, 'utf-8');
 
-  console.log('[tool-interface-sync] Generated tool builder interface and reference from OpenAPI spec.');
+  console.log(
+    '[tool-interface-sync] Generated tool builder interface and reference from OpenAPI spec.'
+  );
 };
 
 /**
@@ -316,7 +341,7 @@ import type { ToolInputSchema, ToolOutputSchema } from '../tools/tools';
  * e.g., p1_system_list_browser_profiles -> P1SystemListBrowserProfiles
  * e.g., p1_browser-debugger_add_breakpoint -> P1BrowserDebuggerAddBreakpoint
  */
-const toolIdToTypeName = (toolId) => {
+const toolIdToTypeName = toolId => {
   return toolId
     .split(/[_-]/) // Split on underscores AND hyphens
     .map(part => part.charAt(0).toUpperCase() + part.slice(1))
@@ -330,11 +355,13 @@ const toolIdToTypeName = (toolId) => {
  * Handles $ref, arrays, objects, primitives, enums, and union/intersection types
  */
 // Names that are likely to be local/variant types (will be prefixed per-tool)
-const isLocalDefName = (name) => {
-  return /^(List|Get|Create|Update|Delete|Clone|Status|Launch|Close|Cancel|Search|Integrate|Add|Mark|View|Running|Windows|Capture|Record|Rollback|Test|Metrics|OAuth|Reconnect|Enable|Disable|Import|Export|Activate|Deactivate|Start|Stop|Error).*?(Input|Output)$/.test(name);
+const isLocalDefName = name => {
+  return /^(List|Get|Create|Update|Delete|Clone|Status|Launch|Close|Cancel|Search|Integrate|Add|Mark|View|Running|Windows|Capture|Record|Rollback|Test|Metrics|OAuth|Reconnect|Enable|Disable|Import|Export|Activate|Deactivate|Start|Stop|Error).*?(Input|Output)$/.test(
+    name
+  );
 };
 
-const isRequiredOnlyObjectConstraint = (schema) => {
+const isRequiredOnlyObjectConstraint = schema => {
   if (!schema || typeof schema !== 'object') return false;
   if (!Array.isArray(schema.required) || schema.required.length === 0) return false;
   return (
@@ -432,15 +459,18 @@ const jsonSchemaToTs = (schema, defs = {}, indent = 0, toolId = null) => {
       const props = Object.entries(schema.properties).map(([key, propSchema]) => {
         const isOptional = !required.includes(key);
         const propType = jsonSchemaToTs(propSchema, defs, indent + 1, toolId);
-        const desc = propSchema.description ? `/** ${propSchema.description.split('\n')[0]} */\n${spaces}` : '';
+        const desc = propSchema.description
+          ? `/** ${propSchema.description.split('\n')[0]} */\n${spaces}`
+          : '';
         return `${desc}${key}${isOptional ? '?' : ''}: ${propType};`;
       });
       const objectType = `{\n${spaces}${props.join(`\n${spaces}`)}\n${closingSpaces}}`;
 
       if (schema.additionalProperties) {
-        const recordType = schema.additionalProperties === true
-          ? 'Record<string, unknown>'
-          : `Record<string, ${jsonSchemaToTs(schema.additionalProperties, defs, indent, toolId)}>`;
+        const recordType =
+          schema.additionalProperties === true
+            ? 'Record<string, unknown>'
+            : `Record<string, ${jsonSchemaToTs(schema.additionalProperties, defs, indent, toolId)}>`;
         return `${recordType} & ${objectType}`;
       }
 
@@ -509,11 +539,14 @@ const generateInterface = (name, schema, defs = {}, toolId = null) => {
  */
 const generateToolSchemas = () => {
   if (!fs.existsSync(toolSchemasDir)) {
-    console.log('[tool-interface-sync] Tool schemas directory not found, skipping:', toolSchemasDir);
+    console.log(
+      '[tool-interface-sync] Tool schemas directory not found, skipping:',
+      toolSchemasDir
+    );
     return;
   }
 
-  const collectSchemaFiles = (dir) => {
+  const collectSchemaFiles = dir => {
     const entries = fs.readdirSync(dir, { withFileTypes: true });
     const files = [];
     for (const entry of entries) {
@@ -524,7 +557,7 @@ const generateToolSchemas = () => {
         const relative = path.relative(toolSchemasDir, fullPath).replace(/\\/g, '/');
         // system/agent.yaml is a reference schema used for agent docs generation.
         // The runnable p1_agent tool schema lives at agent/p1_agent.yaml.
-        if (relative === 'system/agent.yaml') {
+        if (relative === 'system/agent.yaml' || disabledProviderSchemaFiles.has(relative)) {
           continue;
         }
         files.push(fullPath);
@@ -604,7 +637,8 @@ const generateToolSchemas = () => {
     if (!source || typeof source !== 'object') return;
     for (const [name, schema] of Object.entries(source)) {
       // If this is a local/variant type and we have a tool context, prefix it
-      const effectiveName = (toolId && isLocalDefName(name)) ? `${toolIdToTypeName(toolId)}_${name}` : name;
+      const effectiveName =
+        toolId && isLocalDefName(name) ? `${toolIdToTypeName(toolId)}_${name}` : name;
 
       if (!target[effectiveName]) {
         target[effectiveName] = schema;
@@ -638,7 +672,7 @@ const generateToolSchemas = () => {
     }
   };
 
-  const isObjectSchema = (schema) => {
+  const isObjectSchema = schema => {
     if (!schema || typeof schema !== 'object') return false;
     return schema.type === 'object' || !!schema.properties || !!schema.additionalProperties;
   };
@@ -663,7 +697,7 @@ const generateToolSchemas = () => {
   };
 
   const mergePropertySchemas = (schemas, mode) => {
-    const cloneExtensionValue = (value) => {
+    const cloneExtensionValue = value => {
       if (Array.isArray(value) || (value && typeof value === 'object')) {
         return JSON.parse(JSON.stringify(value));
       }
@@ -704,7 +738,7 @@ const generateToolSchemas = () => {
       return cloneExtensionValue(source);
     };
 
-    const mergeAglitExtensions = (items) => {
+    const mergeAglitExtensions = items => {
       const merged = {};
       items.forEach(schema => {
         if (!schema || typeof schema !== 'object') {
@@ -826,7 +860,7 @@ const generateToolSchemas = () => {
     return merged;
   };
 
-  const flattenUnions = (schema) => {
+  const flattenUnions = schema => {
     if (!schema || typeof schema !== 'object') return schema;
 
     if (Array.isArray(schema)) {
@@ -908,9 +942,12 @@ const generateToolSchemas = () => {
     const relativePath = path.relative(toolSchemasDir, filePath);
     const pathParts = relativePath.split(path.sep);
     const fileBaseName = path.basename(relativePath, '.yaml');
-    const providerName = pathParts.length > 1
-      ? (fileBaseName.startsWith('p1_') ? fileBaseName : pathParts[0])
-      : fileBaseName;
+    const providerName =
+      pathParts.length > 1
+        ? fileBaseName.startsWith('p1_')
+          ? fileBaseName
+          : pathParts[0]
+        : fileBaseName;
 
     // Do not reset provider groups when a provider has multiple schema files
     // (e.g. modular per-action defs in nested folders).
@@ -920,7 +957,9 @@ const generateToolSchemas = () => {
 
       const inputSchema = toolDef.inputSchema || null;
       const outputSchema = toolDef.outputSchema || null;
-      const runtimeInputSchema = inputSchema ? flattenSchemaForRuntime(inputSchema, allDefs, toolId) : null;
+      const runtimeInputSchema = inputSchema
+        ? flattenSchemaForRuntime(inputSchema, allDefs, toolId)
+        : null;
       const runtimeOutputSchema = outputSchema
         ? flattenSchemaForRuntime(outputSchema, allDefs, toolId)
         : null;
@@ -933,7 +972,7 @@ const generateToolSchemas = () => {
         outputSchema,
         provider: providerName,
         isReadOnly: toolDef.x_aglit_ai_autoexecute ?? undefined,
-        isRemoteMCPOnly: toolDef.isRemoteMCPOnly || false
+        isRemoteMCPOnly: toolDef.isRemoteMCPOnly || false,
       };
 
       runtimeTools[toolId] = {
@@ -944,7 +983,7 @@ const generateToolSchemas = () => {
         outputSchema: runtimeOutputSchema,
         provider: providerName,
         isReadOnly: toolDef.x_aglit_ai_autoexecute ?? undefined,
-        isRemoteMCPOnly: toolDef.isRemoteMCPOnly || false
+        isRemoteMCPOnly: toolDef.isRemoteMCPOnly || false,
       };
 
       if (!providerSchemas[providerName]) {
@@ -1169,13 +1208,15 @@ const generateToolSchemas = () => {
     ' * List of all providers with schemas.',
     ' */',
     `export const PROVIDERS_WITH_SCHEMAS: string[] = ${JSON.stringify(Object.keys(providerSchemas))};`,
-    ''
+    '',
   ];
 
   fs.mkdirSync(path.dirname(toolSchemaOutputPath), { recursive: true });
   fs.writeFileSync(toolSchemaOutputPath, lines.join('\n'), 'utf-8');
 
-  console.log(`[tool-interface-sync] Generated tool schemas for ${Object.keys(allTools).length} tools from ${schemaFiles.length} provider files.`);
+  console.log(
+    `[tool-interface-sync] Generated tool schemas for ${Object.keys(allTools).length} tools from ${schemaFiles.length} provider files.`
+  );
 
   // Return allTools for use by generateToolClient
   return allTools;
@@ -1188,7 +1229,7 @@ const generateToolSchemas = () => {
  * e.g., p1_file -> file (consolidated tools use provider name)
  * e.g., p1_browser_profile -> browserProfile (keep both parts for disambiguation)
  */
-const toolIdToMethodName = (toolId) => {
+const toolIdToMethodName = toolId => {
   // Match p1_<provider>_<rest> or just p1_<provider>
   const match = toolId.match(/^p1_([a-z]+)(?:_(.+))?$/);
   if (!match) return toolId;
@@ -1207,20 +1248,23 @@ const toolIdToMethodName = (toolId) => {
   // Convert snake_case to camelCase
   return rest
     .split('_')
-    .map((part, i) => i === 0 ? part : part.charAt(0).toUpperCase() + part.slice(1))
+    .map((part, i) => (i === 0 ? part : part.charAt(0).toUpperCase() + part.slice(1)))
     .join('');
 };
 
 /**
  * Generate the frontend tool client with typed tool invocation functions
  */
-const generateToolClient = (allTools) => {
+const generateToolClient = allTools => {
   if (!allTools || Object.keys(allTools).length === 0) {
     console.log('[tool-interface-sync] No tools to generate client for');
     return;
   }
 
-  const toolClientOutputPath = path.join(rootDir, 'packages/desktop-app/src/generated/tool-client.ts');
+  const toolClientOutputPath = path.join(
+    rootDir,
+    'packages/desktop-app/src/generated/tool-client.ts'
+  );
 
   // Group tools by provider for organized exports
   const toolsByProvider = {};
@@ -1355,13 +1399,15 @@ ${entries.join('\n')}
     "export type { ToolExecutionResult, ToolExecutionMetaOptions } from '../hooks/useToolsAPI';",
     '',
     'export default tools;',
-    ''
+    '',
   ];
 
   fs.mkdirSync(path.dirname(toolClientOutputPath), { recursive: true });
   fs.writeFileSync(toolClientOutputPath, lines.join('\n'), 'utf-8');
 
-  console.log(`[tool-interface-sync] Generated tool client with ${Object.keys(allTools).length} tools at ${toolClientOutputPath}`);
+  console.log(
+    `[tool-interface-sync] Generated tool client with ${Object.keys(allTools).length} tools at ${toolClientOutputPath}`
+  );
 };
 
 const run = () => {

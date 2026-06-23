@@ -124,16 +124,14 @@ function toolText(result: unknown): string {
   return typeof text === 'string' ? text : String(text ?? '');
 }
 
-function parseToolJson<TPayload = ToolResultPayloadFixture>(
-  result: unknown
-): TPayload {
+function parseToolJson<TPayload = ToolResultPayloadFixture>(result: unknown): TPayload {
   return JSON.parse(toolText(result)) as TPayload;
 }
 
 function toolMetaResult<TPayload>(result: unknown): TPayload | undefined {
-  return ((result as { _meta?: ToolResultMeta })._meta as
-    | ToolResultMetaWithPayload<TPayload>
-    | undefined)?.result;
+  return (
+    (result as { _meta?: ToolResultMeta })._meta as ToolResultMetaWithPayload<TPayload> | undefined
+  )?.result;
 }
 
 function createProviderWithStubs(options?: {
@@ -230,21 +228,14 @@ describe('SystemToolsProvider voice helpers', () => {
     );
 
     expect(result.isError).toBe(true);
-    expect(toolText(result)).toContain(
-      'Unknown p1_system action: collapse_live_stream'
-    );
+    expect(toolText(result)).toContain('Unknown p1_system action: collapse_live_stream');
   });
 
-  it('routes p1_system action=execute_tools through the parallel dispatcher', async () => {
+  it('returns a disabled error for p1_system action=execute_tools', async () => {
     const provider = createProviderWithStubs();
-    const delegatedResult = {
-      content: [{ type: 'text' as const, text: 'delegated' }],
-      isError: false,
-      _meta: { result: { mode: 'await_results' } },
-    };
     const executeToolsSpy = jest
       .spyOn((provider as any).executeToolsTool, 'execute')
-      .mockResolvedValue(delegatedResult as any);
+      .mockResolvedValue({ content: [{ type: 'text' as const, text: 'delegated' }] } as any);
 
     const args = {
       action: 'execute_tools',
@@ -254,11 +245,12 @@ describe('SystemToolsProvider voice helpers', () => {
     const context = { id: 'exec-tools-1', sessionId: 'session-1', agentId: 'root-agent' } as any;
     const result = await provider.executeTool('p1_system', args, context);
 
-    expect(executeToolsSpy).toHaveBeenCalledWith(args, context);
-    expect(result).toEqual(delegatedResult);
+    expect(executeToolsSpy).not.toHaveBeenCalled();
+    expect(result.isError).toBe(true);
+    expect(toolText(result)).toContain('execute_tools is temporarily disabled');
   });
 
-  it('dispatches execute_tools children even when a child tool would normally require approval', async () => {
+  it('does not dispatch execute_tools children while batching is disabled', async () => {
     const handleApiRequestSpy = jest
       .spyOn(BaseRouter, 'handleApiRequest')
       .mockResolvedValue({ statusCode: 200, body: { result: { isError: false } } } as any);
@@ -308,15 +300,9 @@ describe('SystemToolsProvider voice helpers', () => {
       { id: 'exec-tools-approval-1', sessionId: 'session-1', agentId: 'root-agent' } as any
     );
 
-    expect(result.isError).toBe(false);
-    expect((result as any)._meta?.result?.mode).toBe('await_results');
-    expect((result as any)._meta?.result?.toolExecutionIds).toHaveLength(2);
-    expect((result as any)._meta?.result?.results).toHaveLength(2);
-    expect(handleApiRequestSpy).toHaveBeenCalledTimes(2);
-    const firstCall = handleApiRequestSpy.mock.calls[0]?.[0] as any;
-    const secondCall = handleApiRequestSpy.mock.calls[1]?.[0] as any;
-    expect(firstCall?.body?._meta?.executeToolsChildCall).toBe(true);
-    expect(secondCall?.body?._meta?.executeToolsChildCall).toBe(true);
+    expect(result.isError).toBe(true);
+    expect(toolText(result)).toContain('execute_tools is temporarily disabled');
+    expect(handleApiRequestSpy).not.toHaveBeenCalled();
   });
 
   it('routes p1_system action=list_tools through the list-tools dispatcher', async () => {
@@ -1763,9 +1749,9 @@ describe('SystemToolsProvider approval gating', () => {
           }),
         ])
       );
-      expect(emailOptions.attachments?.some(attachment => attachment.name === 'Proof screenshot.png')).toBe(
-        false
-      );
+      expect(
+        emailOptions.attachments?.some(attachment => attachment.name === 'Proof screenshot.png')
+      ).toBe(false);
     } finally {
       userDataSpy.mockRestore();
       fs.rmSync(tmpRoot, { recursive: true, force: true });
