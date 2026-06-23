@@ -77,6 +77,54 @@ type ChatSessionTaskMetadataUpdate = {
   requestedByEmail?: string | null;
 };
 
+const getLatestRunSessionId = (run: TaskRunDetail | null | undefined): string | undefined => {
+  if (!run) {
+    return undefined;
+  }
+  const runRecord = run as Record<string, unknown>;
+  const directSessionId =
+    typeof runRecord.chatSessionId === 'string' && runRecord.chatSessionId.trim()
+      ? runRecord.chatSessionId.trim()
+      : typeof runRecord.sessionId === 'string' && runRecord.sessionId.trim()
+        ? runRecord.sessionId.trim()
+        : undefined;
+  if (directSessionId) {
+    return directSessionId;
+  }
+  const actionSnapshot =
+    run.actionSnapshot && typeof run.actionSnapshot === 'object'
+      ? (run.actionSnapshot as Record<string, unknown>)
+      : null;
+  const workflowContext =
+    actionSnapshot?.workflowContext && typeof actionSnapshot.workflowContext === 'object'
+      ? (actionSnapshot.workflowContext as Record<string, unknown>)
+      : null;
+  const nodes =
+    workflowContext?.nodes && typeof workflowContext.nodes === 'object'
+      ? Object.values(workflowContext.nodes as Record<string, unknown>)
+      : [];
+  for (const node of nodes) {
+    if (!node || typeof node !== 'object') {
+      continue;
+    }
+    const metadata = (node as Record<string, unknown>).metadata;
+    if (!metadata || typeof metadata !== 'object') {
+      continue;
+    }
+    const metadataRecord = metadata as Record<string, unknown>;
+    for (const value of [metadataRecord.chatSessionId, metadataRecord.taskSessionId]) {
+      if (typeof value === 'string' && value.trim() && value.trim() !== 'hidden') {
+        return value.trim();
+      }
+    }
+  }
+  const workflowSessionId =
+    typeof workflowContext?.sessionId === 'string' && workflowContext.sessionId.trim()
+      ? workflowContext.sessionId.trim()
+      : undefined;
+  return workflowSessionId && workflowSessionId !== 'hidden' ? workflowSessionId : undefined;
+};
+
 export type EnsureTaskForChatSessionParams = {
   sessionId: string;
   agentId: string;
@@ -988,6 +1036,42 @@ export class TaskService {
     };
   }
 
+  private shouldAttachLatestRun(task: Task): boolean {
+    return Boolean(
+      task.lastRunAt ||
+        task.nextRunAt ||
+        (Array.isArray(task.trigger) && task.trigger.length > 0)
+    );
+  }
+
+  private async attachLatestRun(task: Task): Promise<Task> {
+    if (!this.shouldAttachLatestRun(task)) {
+      return task;
+    }
+    const runs = await this.listTaskRuns(task.id).catch(() => []);
+    const latestRun = runs[0];
+    if (!latestRun) {
+      return task;
+    }
+    const latestRunRecord = latestRun as Record<string, unknown>;
+    const latestRunSessionId = getLatestRunSessionId(latestRun as TaskRunDetail);
+    return {
+      ...task,
+      latestRun,
+      latestRunStatus: latestRun.status,
+      latestRunStartedAt: latestRun.startedAt,
+      ...(latestRun.finishedAt ? { latestRunFinishedAt: latestRun.finishedAt } : {}),
+      ...(latestRun.summary ? { latestRunSummary: latestRun.summary } : {}),
+      ...(latestRunSessionId && !getTaskChatSessionId(task)
+        ? { chatSessionId: latestRunSessionId }
+        : {}),
+      ...(latestRunSessionId ? { latestRunChatSessionId: latestRunSessionId } : {}),
+      ...(typeof latestRunRecord.recentPreviewFramePath === 'string'
+        ? { recentPreviewFramePath: latestRunRecord.recentPreviewFramePath }
+        : {}),
+    } as Task;
+  }
+
   private sortTasks(tasks: Task[]): Task[] {
     return [...tasks].sort(
       (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
@@ -1258,6 +1342,8 @@ export class TaskService {
     if (!scopedWorkspaceId) {
       await this.pruneOrphanManagedTaskRuntimeState(new Set(deduped.map(task => task.id)));
     }
+    const enriched = await Promise.all(deduped.map(task => this.attachLatestRun(task)));
+    const enrichedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const completedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
     if (process.env.NODE_ENV !== 'production') {
       console.log('[TaskService] listTasks:timing', {
@@ -1278,10 +1364,11 @@ export class TaskService {
         localPruneMs: Math.round(retainedLocalTasksAt - snapshotLoadedAt),
         managedRuntimeMs: Math.round(managedRuntimeLoadedAt - retainedLocalTasksAt),
         finalDedupMs: Math.round(dedupedAt - managedRuntimeLoadedAt),
-        orphanRuntimePruneMs: Math.round(completedAt - dedupedAt),
+        orphanRuntimePruneMs: Math.round(enrichedAt - dedupedAt),
+        latestRunMs: Math.round(completedAt - enrichedAt),
       });
     }
-    return this.sortTasks(deduped);
+    return this.sortTasks(enriched);
   }
 
   async getTask(taskId: string): Promise<Task | null> {
