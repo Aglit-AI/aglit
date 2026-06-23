@@ -7067,7 +7067,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               onPointerDown={handleMobileSplitResizePointerDown}
               className="relative z-20 flex w-[10px] flex-none cursor-col-resize touch-none items-center justify-center border-0 bg-transparent text-neutral-400 outline-none transition hover:bg-black/5 focus-visible:ring-2 focus-visible:ring-sky-300/70"
             >
-              <span className="h-12 w-0.5 rounded-full bg-neutral-400/35" />
+              <span className="h-12 w-0.5 rounded-full bg-neutral-500/70 shadow-[0_0_0_1px_rgba(255,255,255,0.72)]" />
             </button>
           ) : shouldRenderPublicSplitLayout ? (
             <button
@@ -7076,7 +7076,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               onPointerDown={handleDesktopSplitResizePointerDown}
               className="relative z-20 hidden w-[10px] flex-none cursor-col-resize touch-none items-center justify-center border-0 bg-transparent text-neutral-400 outline-none transition hover:bg-black/5 focus-visible:ring-2 focus-visible:ring-sky-300/70 md:flex"
             >
-              <span className="h-14 w-0.5 rounded-full bg-neutral-400/35" />
+              <span className="h-14 w-0.5 rounded-full bg-neutral-500/70 shadow-[0_0_0_1px_rgba(255,255,255,0.72)]" />
             </button>
           ) : null}
           {shouldRenderPublicSplitLayout ? (
