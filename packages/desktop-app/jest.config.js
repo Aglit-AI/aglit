@@ -92,6 +92,7 @@ module.exports = {
     '^@modelcontextprotocol/sdk/(.*)$':
       '<rootDir>/packages/desktop-app/src/testing/mocks/mcp-sdk.ts',
     '^@/config/api$': '<rootDir>/packages/desktop-app/src/testing/mocks/config-api.ts',
+    '\\.(css|less|sass|scss)$': '<rootDir>/packages/desktop-app/src/testing/mocks/styleMock.ts',
     '^(?:\\.{1,2}/)+config/api$': '<rootDir>/packages/desktop-app/src/testing/mocks/config-api.ts',
     '^@/hooks/internal/sseSubscriptionManager$':
       '<rootDir>/packages/desktop-app/src/testing/mocks/sseSubscriptionManager.ts',

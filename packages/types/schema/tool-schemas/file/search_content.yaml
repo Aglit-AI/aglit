@@ -11,7 +11,7 @@ $defs:
             darwin:
               actionLabel: Search Content
               resolvedToolId: p1_file
-              appIcon: /icons/finder-app-macos.png
+              appIcon: 🔎
             win32:
               actionLabel: Search Content
               resolvedToolId: p1_file

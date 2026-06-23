@@ -230,6 +230,9 @@ export interface PushNotificationPayload {
     agentName?: string;
     sessionId?: string;
     id?: string;
+    displayName?: string;
+    actionLabel?: string;
+    appIcon?: string;
     toolName?: string;
     toolReason?: string;
     /** Tool arguments for display (only sent when actionable is true) */
