@@ -3758,6 +3758,15 @@ export class RuntimeGenerationSupervisor {
 
     // Broad pass over non-active generations. Only active provider work blocks shutdown.
     const liveDrainWorkGenerationIds = new Set<string>();
+    const activeGeneration = activeId ? this.state.generations[activeId] : null;
+    const activeDrainStatus = activeGeneration
+      ? await this.getDrainStatus(activeGeneration).catch(() => null as any)
+      : null;
+    const activeWebRtcSessionIds = new Set(
+      Array.isArray(activeDrainStatus?.activeWebRtcSessionIds)
+        ? activeDrainStatus.activeWebRtcSessionIds
+        : []
+    );
     for (const generation of Object.values(this.state.generations)) {
       if (generation.id === activeId) continue;
       if (generation.status === 'stopped' || generation.status === 'failed') continue;
@@ -3777,9 +3786,15 @@ export class RuntimeGenerationSupervisor {
             );
           }
         }
+        const drainWebRtcSessionIds: string[] = Array.isArray(drainStatus?.activeWebRtcSessionIds)
+          ? drainStatus.activeWebRtcSessionIds
+          : [];
+        const unmirroredWebRtcSessionIds = drainWebRtcSessionIds.filter(
+          sessionId => !activeWebRtcSessionIds.has(sessionId)
+        );
         const hasLiveWorkFromDrain =
           (drainStatus?.activeProviderInvocations || 0) > 0 ||
-          (drainStatus?.activeWebRtcSessions || 0) > 0;
+          unmirroredWebRtcSessionIds.length > 0;
 
         if (hasLiveWorkFromDrain) {
           liveDrainWorkGenerationIds.add(generation.id);
