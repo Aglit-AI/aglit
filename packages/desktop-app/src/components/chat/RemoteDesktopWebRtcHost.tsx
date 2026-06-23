@@ -34,6 +34,7 @@ type RemoteDesktopWebRtcRequest = {
   displayId?: number | null;
   captureSpeakerAudio?: boolean;
   sendViewerMicrophoneAudio?: boolean;
+  fanoutOnly?: boolean;
 };
 
 type LocalWebRtcPendingSessionsResult = {
@@ -138,6 +139,14 @@ type SharedWebRtcCapture = {
   createdAt: number;
 };
 
+type CloudflareWhipPublisher = {
+  peer: RTCPeerConnection;
+  mediaStream: MediaStream;
+  cleanup: (() => void) | null;
+  resourceUrl?: string;
+  lastUsedAt: number;
+};
+
 type HostWebRtcPerfSample = {
   sampledAt: number;
   framesEncoded?: number;
@@ -171,7 +180,7 @@ const HOST_SESSION_NOT_FOUND_RETRY_DELAY_MS = 100;
 // fanout should move to an SFU/WHEP path instead of host-side peer fanout.
 const WEBRTC_HOSTS_PER_STREAM_WARN_THRESHOLD = 12;
 const WEBRTC_HOSTS_TOTAL_WARN_THRESHOLD = 24;
-const WEBRTC_VIEWER_HEARTBEAT_STALE_MS = 15_000;
+const WEBRTC_VIEWER_HEARTBEAT_STALE_MS = 2 * 60 * 1000;
 const DESKTOP_WEBRTC_TARGET_FPS = 24;
 const DESKTOP_WEBRTC_MAX_FPS = 24;
 const DESKTOP_WEBRTC_MIN_FPS = 6;
@@ -197,6 +206,16 @@ const WEBRTC_MOVE_INPUT_PERF_LOG_INTERVAL_MS = 1_000;
 const WEBRTC_MOVE_INPUT_DISPATCH_DELAY_MS = 0;
 const WEBRTC_HOST_ANSWER_ICE_GATHERING_TIMEOUT_MS = 1_000;
 const WEBRTC_HOST_ANSWER_TIMEOUT_MS = 20_000;
+const WEBRTC_FANOUT_PUBLISHER_IDLE_TTL_MS = 10 * 60 * 1000;
+
+const getCloudflareWhipPublishUrl = (): string | null => {
+  if (typeof process === 'undefined') {
+    return null;
+  }
+  const mode = process.env?.AGLIT_WEBRTC_MEDIA_FANOUT?.trim();
+  const publishUrl = process.env?.AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL?.trim();
+  return mode === 'cloudflare-stream' && publishUrl ? publishUrl : null;
+};
 
 const shouldLogInputDebug = (): boolean =>
   typeof window !== 'undefined' &&
@@ -1294,6 +1313,7 @@ export function RemoteDesktopWebRtcHostProvider({
   const sessionIdRef = useRef<string | null>(sessionId);
   const activeHostsRef = useRef<Map<string, ActiveWebRtcHostConnection>>(new Map());
   const sharedCapturesRef = useRef<Map<string, SharedWebRtcCapture>>(new Map());
+  const cloudflareWhipPublishersRef = useRef<Map<string, CloudflareWhipPublisher>>(new Map());
   const hostTokenRef = useRef(0);
   const discoverySinceRef = useRef(0);
   const pendingSessionPollTimerRef = useRef<number | null>(null);
@@ -1411,6 +1431,103 @@ export function RemoteDesktopWebRtcHostProvider({
       }
     },
     []
+  );
+
+  const stopCloudflareWhipPublisher = useCallback((captureKey: string) => {
+    const publisher = cloudflareWhipPublishersRef.current.get(captureKey);
+    if (!publisher) {
+      return;
+    }
+    cloudflareWhipPublishersRef.current.delete(captureKey);
+    try {
+      publisher.peer.close();
+    } catch {
+      // ignore cleanup races
+    }
+    if (publisher.resourceUrl) {
+      void fetch(publisher.resourceUrl, { method: 'DELETE' }).catch(() => {});
+    }
+    try {
+      publisher.cleanup?.();
+    } catch {
+      // ignore cleanup races
+    }
+    for (const track of publisher.mediaStream.getTracks()) {
+      try {
+        track.stop();
+      } catch {
+        // ignore cleanup races
+      }
+    }
+  }, []);
+
+  const reapIdleCloudflareWhipPublishers = useCallback(() => {
+    const now = Date.now();
+    for (const [captureKey, publisher] of cloudflareWhipPublishersRef.current) {
+      if (now - publisher.lastUsedAt > WEBRTC_FANOUT_PUBLISHER_IDLE_TTL_MS) {
+        stopCloudflareWhipPublisher(captureKey);
+      }
+    }
+  }, [stopCloudflareWhipPublisher]);
+
+  const ensureCloudflareWhipPublisher = useCallback(
+    async (
+      captureKey: string,
+      mediaStream: MediaStream,
+      cleanup: (() => void) | null
+    ): Promise<boolean> => {
+      const publishUrl = getCloudflareWhipPublishUrl();
+      if (!publishUrl) {
+        return false;
+      }
+      const existing = cloudflareWhipPublishersRef.current.get(captureKey);
+      if (
+        existing &&
+        existing.peer.connectionState !== 'failed' &&
+        existing.peer.connectionState !== 'closed'
+      ) {
+        existing.lastUsedAt = Date.now();
+        reapIdleCloudflareWhipPublishers();
+        return true;
+      }
+      if (existing) {
+        stopCloudflareWhipPublisher(captureKey);
+      }
+
+      const peer = new RTCPeerConnection({ iceServers: [] });
+      for (const track of mediaStream.getTracks()) {
+        peer.addTrack(track, mediaStream);
+      }
+      const offer = await peer.createOffer();
+      await peer.setLocalDescription(offer);
+      await waitForIceGatheringComplete(peer, {
+        timeoutMs: WEBRTC_HOST_ANSWER_ICE_GATHERING_TIMEOUT_MS,
+        sessionId: sessionIdRef.current ?? REMOTE_DESKTOP_HOST_DEFAULT_SESSION_ID,
+        streamId: captureKey,
+        webrtcSessionId: `fanout:${captureKey}`,
+      });
+      const response = await fetch(publishUrl, {
+        method: 'POST',
+        headers: { 'content-type': 'application/sdp', accept: 'application/sdp' },
+        body: peer.localDescription?.sdp ?? offer.sdp ?? '',
+      });
+      if (!response.ok) {
+        peer.close();
+        throw new Error(`Cloudflare WHIP publish failed with HTTP ${response.status}`);
+      }
+      const answerSdp = await response.text();
+      await peer.setRemoteDescription({ type: 'answer', sdp: answerSdp });
+      cloudflareWhipPublishersRef.current.set(captureKey, {
+        peer,
+        mediaStream,
+        cleanup,
+        resourceUrl: response.headers.get('location') ?? undefined,
+        lastUsedAt: Date.now(),
+      });
+      reapIdleCloudflareWhipPublishers();
+      return true;
+    },
+    [reapIdleCloudflareWhipPublishers, stopCloudflareWhipPublisher]
   );
 
   const releaseSharedCapture = useCallback((captureKey: string) => {
@@ -2167,6 +2284,31 @@ export function RemoteDesktopWebRtcHostProvider({
 
         if (!displayStream) {
           throw new Error('No native WebRTC capture path available');
+        }
+        if (normalizedRequest.fanoutOnly === true) {
+          const published = await ensureCloudflareWhipPublisher(
+            captureKey,
+            displayStream,
+            mediaCleanup
+          );
+          if (!published) {
+            throw new Error('Cloudflare Stream fanout is not configured for this host');
+          }
+          const invoke = getElectronInvoke();
+          if (invoke) {
+            void invoke('remote-desktop:webrtc-host-ready', {
+              webrtcSessionId: request.webrtcSessionId,
+              success: true,
+            }).catch(() => {});
+          }
+          startingHostSessionIdsRef.current.delete(request.webrtcSessionId);
+          logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Cloudflare WHIP fanout publisher ready', {
+            sessionId: currentSessionId,
+            streamId: request.streamId,
+            captureKey,
+            webrtcSessionId: request.webrtcSessionId,
+          });
+          return true;
         }
         if (!sharedCapture) {
           mediaCleanup = registerSharedCapture(captureKey, displayStream, mediaCleanup);
@@ -2988,6 +3130,7 @@ export function RemoteDesktopWebRtcHostProvider({
       flushPendingTypeInput,
       markHostSessionClosed,
       recordFanoutHostConnectionPressure,
+      ensureCloudflareWhipPublisher,
       registerSharedCapture,
       scheduleMoveDispatch,
       scheduleScrollInputFlush,
@@ -3143,6 +3286,10 @@ export function RemoteDesktopWebRtcHostProvider({
             sendViewerMicrophoneAudio:
               typeof (sessionRecord?.target as any)?.sendViewerMicrophoneAudio === 'boolean'
                 ? (sessionRecord?.target as any).sendViewerMicrophoneAudio
+                : undefined,
+            fanoutOnly:
+              typeof (sessionRecord?.target as any)?.fanoutOnly === 'boolean'
+                ? (sessionRecord?.target as any).fanoutOnly
                 : undefined,
             displayId:
               typeof sessionRecord?.target?.displayId === 'number'
@@ -3315,9 +3462,12 @@ export function RemoteDesktopWebRtcHostProvider({
   useEffect(() => {
     return () => {
       cleanupPeer();
+      for (const captureKey of Array.from(cloudflareWhipPublishersRef.current.keys())) {
+        stopCloudflareWhipPublisher(captureKey);
+      }
       stopPendingSessionPolling();
     };
-  }, [cleanupPeer, stopPendingSessionPolling]);
+  }, [cleanupPeer, stopCloudflareWhipPublisher, stopPendingSessionPolling]);
 
   useEffect(() => {
     if (typeof document === 'undefined') {

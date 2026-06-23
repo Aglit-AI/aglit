@@ -1,4 +1,13 @@
-import { resolveWebRtcRequestAgentId } from './remote-desktop-webrtc-subrouter';
+import { ReadableStream, TransformStream } from 'node:stream/web';
+import { MessageChannel, MessagePort } from 'node:worker_threads';
+
+(globalThis as any).ReadableStream ??= ReadableStream;
+(globalThis as any).TransformStream ??= TransformStream;
+(globalThis as any).MessageChannel ??= MessageChannel;
+(globalThis as any).MessagePort ??= MessagePort;
+
+const { getCloudflareStreamFanout, resolveWebRtcRequestAgentId } =
+  require('./remote-desktop-webrtc-subrouter') as typeof import('./remote-desktop-webrtc-subrouter');
 
 const request = (input: {
   bodyAgentId?: string;
@@ -40,5 +49,39 @@ describe('resolveWebRtcRequestAgentId', () => {
         })
       )
     ).toBe('custom-agent');
+  });
+});
+
+describe('getCloudflareStreamFanout', () => {
+  const originalEnv = process.env;
+
+  beforeEach(() => {
+    jest.resetModules();
+    process.env = { ...originalEnv };
+  });
+
+  afterEach(() => {
+    process.env = originalEnv;
+  });
+
+  it('returns WHEP playback metadata when Cloudflare Stream fanout is configured', () => {
+    process.env.AGLIT_WEBRTC_MEDIA_FANOUT = 'cloudflare-stream';
+    process.env.AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL = 'https://example.com/publish';
+    process.env.AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL = 'https://example.com/playback';
+
+    expect(getCloudflareStreamFanout({ streamType: 'desktop' })).toEqual({
+      transport: 'cloudflare-stream-whep',
+      playbackUrl: 'https://example.com/playback',
+    });
+  });
+
+  it('does not use WHEP media fanout when viewer microphone audio is required', () => {
+    process.env.AGLIT_WEBRTC_MEDIA_FANOUT = 'cloudflare-stream';
+    process.env.AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL = 'https://example.com/publish';
+    process.env.AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL = 'https://example.com/playback';
+
+    expect(
+      getCloudflareStreamFanout({ streamType: 'desktop', sendViewerMicrophoneAudio: true })
+    ).toBeNull();
   });
 });

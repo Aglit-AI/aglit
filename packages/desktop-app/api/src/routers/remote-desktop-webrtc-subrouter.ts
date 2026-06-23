@@ -41,6 +41,34 @@ const WEBRTC_HOST_READY_TIMEOUT_MS = 30_000;
 const WEBRTC_HOST_READY_FAST_ACK_TIMEOUT_MS = 500;
 const ROOT_AGENT_ID = 'root-agent';
 
+type RemoteDesktopMediaFanout = {
+  transport: 'cloudflare-stream-whep';
+  playbackUrl: string;
+};
+
+const isCloudflareStreamFanoutEnabled = (target?: RemoteDesktopWebRtcSessionTarget): boolean => {
+  if (process.env.AGLIT_WEBRTC_MEDIA_FANOUT !== 'cloudflare-stream') {
+    return false;
+  }
+  if (target?.sendViewerMicrophoneAudio === true) {
+    return false;
+  }
+  return Boolean(
+    process.env.AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL?.trim() &&
+    process.env.AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL?.trim()
+  );
+};
+
+export const getCloudflareStreamFanout = (
+  target?: RemoteDesktopWebRtcSessionTarget
+): RemoteDesktopMediaFanout | null => {
+  if (!isCloudflareStreamFanoutEnabled(target)) {
+    return null;
+  }
+  const playbackUrl = process.env.AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL?.trim();
+  return playbackUrl ? { transport: 'cloudflare-stream-whep', playbackUrl } : null;
+};
+
 const waitForWebRtcHostReady = async (webrtcSessionId: string): Promise<boolean> =>
   new Promise<boolean>(resolve => {
     const pendingMap =
@@ -140,6 +168,7 @@ const getRequestedTarget = (body: unknown): RemoteDesktopWebRtcSessionTarget | u
     typeof payload.sendViewerMicrophoneAudio === 'boolean'
       ? payload.sendViewerMicrophoneAudio
       : undefined;
+  const fanoutOnly = typeof payload.fanoutOnly === 'boolean' ? payload.fanoutOnly : undefined;
 
   if (
     !streamType &&
@@ -149,7 +178,8 @@ const getRequestedTarget = (body: unknown): RemoteDesktopWebRtcSessionTarget | u
     !windowTitle &&
     displayId == null &&
     captureSpeakerAudio === undefined &&
-    sendViewerMicrophoneAudio === undefined
+    sendViewerMicrophoneAudio === undefined &&
+    fanoutOnly === undefined
   ) {
     return undefined;
   }
@@ -163,6 +193,7 @@ const getRequestedTarget = (body: unknown): RemoteDesktopWebRtcSessionTarget | u
     ...(displayId != null ? { displayId } : {}),
     ...(captureSpeakerAudio !== undefined ? { captureSpeakerAudio } : {}),
     ...(sendViewerMicrophoneAudio !== undefined ? { sendViewerMicrophoneAudio } : {}),
+    ...(fanoutOnly !== undefined ? { fanoutOnly } : {}),
   };
 };
 
@@ -516,11 +547,15 @@ export function addRemoteDesktopWebRtcRoutes(
           readWorkerIceServersHeader(req)
         );
         const webrtc = getRemoteDesktopWebRtcService();
+        const fanout = getCloudflareStreamFanout(requestedTarget);
+        const hostTarget = fanout
+          ? { ...(requestedTarget ?? {}), fanoutOnly: true }
+          : requestedTarget;
         const session = webrtc.createSession(
           hostContext.agentId,
           hostContext.chatSessionId,
           hostContext.streamId,
-          requestedTarget,
+          hostTarget,
           iceServers
         );
         const sessionIceServers = session.iceServers ?? getRemoteDesktopWebRtcIceServers();
@@ -546,6 +581,7 @@ export function addRemoteDesktopWebRtcRoutes(
             ...(requestedTarget?.sendViewerMicrophoneAudio !== undefined
               ? { sendViewerMicrophoneAudio: requestedTarget.sendViewerMicrophoneAudio }
               : {}),
+            ...(fanout ? { fanoutOnly: true } : {}),
           },
           timestamp: new Date().toISOString(),
         });
@@ -567,6 +603,7 @@ export function addRemoteDesktopWebRtcRoutes(
           ...(requestedTarget?.sendViewerMicrophoneAudio !== undefined
             ? { sendViewerMicrophoneAudio: requestedTarget.sendViewerMicrophoneAudio }
             : {}),
+          ...(fanout ? { fanoutOnly: true } : {}),
         });
 
         hostReadyPromise.then(hostReady => {
@@ -603,6 +640,7 @@ export function addRemoteDesktopWebRtcRoutes(
           createdAt: session.createdAt,
           hostReady,
           host: hostStatus,
+          ...(fanout ? { fanout } : {}),
         });
       } catch (error: any) {
         console.error(`❌ [${logPrefix}] Failed to connect remote desktop WebRTC host:`, error);
@@ -658,11 +696,15 @@ export function addRemoteDesktopWebRtcRoutes(
           iceServers: summarizeRemoteDesktopWebRtcIceServers(iceServers),
         });
         const webrtc = getRemoteDesktopWebRtcService();
+        const fanout = getCloudflareStreamFanout(requestedTarget);
+        const hostTarget = fanout
+          ? { ...(requestedTarget ?? {}), fanoutOnly: true }
+          : requestedTarget;
         const session = webrtc.createSession(
           requestAgentId,
           chatSessionId,
           streamId,
-          requestedTarget,
+          hostTarget,
           iceServers
         );
         const sessionIceServers = session.iceServers ?? getRemoteDesktopWebRtcIceServers();
@@ -688,6 +730,7 @@ export function addRemoteDesktopWebRtcRoutes(
             ...(requestedTarget?.sendViewerMicrophoneAudio !== undefined
               ? { sendViewerMicrophoneAudio: requestedTarget.sendViewerMicrophoneAudio }
               : {}),
+            ...(fanout ? { fanoutOnly: true } : {}),
           },
           timestamp: new Date().toISOString(),
         });
@@ -709,6 +752,7 @@ export function addRemoteDesktopWebRtcRoutes(
           ...(requestedTarget?.sendViewerMicrophoneAudio !== undefined
             ? { sendViewerMicrophoneAudio: requestedTarget.sendViewerMicrophoneAudio }
             : {}),
+          ...(fanout ? { fanoutOnly: true } : {}),
         });
         hostReadyPromise.then(hostReady => {
           if (!hostReady) {
@@ -744,6 +788,7 @@ export function addRemoteDesktopWebRtcRoutes(
           iceServers: sessionIceServers,
           createdAt: session.createdAt,
           hostReady,
+          ...(fanout ? { fanout } : {}),
         });
       } catch (error: any) {
         console.error(`❌ [${logPrefix}] Failed to create remote desktop WebRTC session:`, error);

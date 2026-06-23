@@ -71,6 +71,24 @@ const MOBILE_WEBRTC_SIGNALING_POLL_MS = 250;
 const sanitizeRemoteAnswerSdp = (sdp: string): string =>
   sdp.replace(/^a=max-message-size:.*(?:\r?\n)?/gm, '');
 
+type RemoteDesktopMediaFanout = {
+  transport?: string;
+  playbackUrl?: string;
+};
+
+const getCloudflareWhepPlaybackUrl = (value: unknown): string | null => {
+  if (!value || typeof value !== 'object') {
+    return null;
+  }
+  const fanout = value as RemoteDesktopMediaFanout;
+  if (fanout.transport !== 'cloudflare-stream-whep') {
+    return null;
+  }
+  return typeof fanout.playbackUrl === 'string' && fanout.playbackUrl.trim().length > 0
+    ? fanout.playbackUrl.trim()
+    : null;
+};
+
 const shouldLogWebRtcViewerDebug = (): boolean =>
   typeof window !== 'undefined' &&
   ((window as any).__AGLIT_DEBUG_WEBRTC__ === true ||
@@ -670,8 +688,7 @@ export const useWebRtcLiveStreamViewer = ({
         isStreamOnlyDesktopSession && !streamType ? 'desktop' : streamType;
       const normalizedAppId = isStreamOnlyDesktopSession && !appId ? 'desktop' : appId;
       const normalizedAppName = isStreamOnlyDesktopSession && !appName ? 'Desktop' : appName;
-      const normalizedWindowId =
-        isStreamOnlyDesktopSession && !windowId ? 'display:1' : windowId;
+      const normalizedWindowId = isStreamOnlyDesktopSession && !windowId ? 'display:1' : windowId;
       const normalizedWindowName =
         isStreamOnlyDesktopSession && !windowName ? 'Desktop' : windowName;
       const normalizedDesktopDisplayId =
@@ -707,7 +724,9 @@ export const useWebRtcLiveStreamViewer = ({
               ...(typeof normalizedWindowId === 'string' && normalizedWindowId.trim().length > 0
                 ? { windowId: normalizedWindowId }
                 : {}),
-              ...(normalizedDesktopDisplayId != null ? { displayId: normalizedDesktopDisplayId } : {}),
+              ...(normalizedDesktopDisplayId != null
+                ? { displayId: normalizedDesktopDisplayId }
+                : {}),
               captureSpeakerAudio,
               sendViewerMicrophoneAudio: viewerMicrophoneEnabled,
               ...(targetAgentId ? { agentId: targetAgentId } : {}),
@@ -754,6 +773,60 @@ export const useWebRtcLiveStreamViewer = ({
       });
       recordViewerDebugStep('after-session-create', { webrtcSessionId });
       webRtcSessionIdRef.current = webrtcSessionId;
+      const fanoutPlaybackUrl = getCloudflareWhepPlaybackUrl((createBody as any)?.fanout);
+      if (fanoutPlaybackUrl) {
+        logWebRtcViewerDebug('[WebRTCLiveStreamWindow] Connecting Cloudflare WHEP fanout media', {
+          sessionId,
+          streamId: normalizedStreamId,
+          webrtcSessionId,
+        });
+        const peer = new RTCPeerConnection({ iceServers: [] });
+        webRtcPeerRef.current = peer;
+        webRtcInputReliableChannelRef.current = null;
+        webRtcInputVolatileChannelRef.current = null;
+        const remoteStream = new MediaStream();
+        peer.addTransceiver('video', { direction: 'recvonly' });
+        peer.addTransceiver('audio', { direction: 'recvonly' });
+        peer.ontrack = event => {
+          if (!isCurrentWebRtcInstance(instanceToken, peer)) {
+            return;
+          }
+          remoteStream.addTrack(event.track);
+          setWebRtcRemoteStream(remoteStream);
+          if (event.track.kind === 'video') {
+            if (webRtcConnectTimeoutRef.current != null) {
+              window.clearTimeout(webRtcConnectTimeoutRef.current);
+              webRtcConnectTimeoutRef.current = null;
+            }
+            webRtcStartingRef.current = false;
+            webRtcConnectedRef.current = true;
+            setWebRtcConnected(true);
+            setWebRtcBootstrapping(false);
+            setWebRtcUnavailableMessage(null);
+            enableWebRtcForStream(webRtcStateKey);
+            clearWebRtcAttemptForStream(webRtcStateKey);
+          }
+        };
+        const offer = await peer.createOffer();
+        await peer.setLocalDescription(offer);
+        await waitForIceGatheringComplete(peer, {
+          timeoutMs: 1_000,
+          sessionId,
+          streamId: normalizedStreamId,
+          webrtcSessionId,
+        });
+        const response = await fetch(fanoutPlaybackUrl, {
+          method: 'POST',
+          headers: { 'content-type': 'application/sdp', accept: 'application/sdp' },
+          body: peer.localDescription?.sdp ?? offer.sdp ?? '',
+        });
+        if (!response.ok) {
+          throw new Error(`Cloudflare WHEP playback failed with HTTP ${response.status}`);
+        }
+        const answerSdp = sanitizeRemoteAnswerSdp(await response.text());
+        await peer.setRemoteDescription({ type: 'answer', sdp: answerSdp });
+        return;
+      }
       if (typeof window !== 'undefined' && !isRemoteUserChat() && !isScopedRemoteChat()) {
         const eventDetail = {
           type: 'remote_desktop_webrtc_request',
@@ -1362,12 +1435,15 @@ export const useWebRtcLiveStreamViewer = ({
         }
         if (!event.candidate || !webRtcSessionIdRef.current) {
           if (!event.candidate) {
-            logWebRtcViewerDebug('[WebRTCLiveStreamWindow] Finished emitting viewer ICE candidates', {
-              sessionId,
-              streamId,
-              webrtcSessionId: webRtcSessionIdRef.current,
-              viewerCandidateCount,
-            });
+            logWebRtcViewerDebug(
+              '[WebRTCLiveStreamWindow] Finished emitting viewer ICE candidates',
+              {
+                sessionId,
+                streamId,
+                webrtcSessionId: webRtcSessionIdRef.current,
+                viewerCandidateCount,
+              }
+            );
           }
           return;
         }
@@ -1944,10 +2020,10 @@ export const useWebRtcLiveStreamViewer = ({
       const brokenViewer =
         peer?.connectionState === 'failed' ||
         peer?.connectionState === 'closed' ||
-        peer?.connectionState === 'disconnected' ||
         peer?.iceConnectionState === 'failed' ||
-        peer?.iceConnectionState === 'closed' ||
-        peer?.iceConnectionState === 'disconnected';
+        peer?.iceConnectionState === 'closed';
+      const transientDisconnectedViewer =
+        peer?.connectionState === 'disconnected' || peer?.iceConnectionState === 'disconnected';
       const hasUnavailableState = Boolean(webRtcUnavailableMessage);
       const connectedViewer =
         peer?.connectionState === 'connected' ||
@@ -1963,6 +2039,15 @@ export const useWebRtcLiveStreamViewer = ({
           connectionState: peer?.connectionState ?? null,
           iceConnectionState: peer?.iceConnectionState ?? null,
         });
+        return;
+      }
+      if (transientDisconnectedViewer && !hasUnavailableState) {
+        recordViewerDebugStep('foreground-reconnect-deferred-transient-disconnect', {
+          reason,
+          connectionState: peer?.connectionState ?? null,
+          iceConnectionState: peer?.iceConnectionState ?? null,
+        });
+        requestWebRtcRetryForStream(webRtcStateKey);
         return;
       }
       if (!missingViewer && !brokenViewer && !hasUnavailableState) {
