@@ -294,6 +294,9 @@ const getCurrentProcessAppPath = (): string | null => {
 };
 
 const isCurrentManagedGenerationProcess = (): boolean => {
+  if (process.env.AGLIT_TEST_BYPASS_CURRENT_GENERATION_GUARD === '1') {
+    return true;
+  }
   const currentAppPaths = getCurrentManagedGenerationAppPaths();
   if (currentAppPaths.size === 0) {
     return true;
@@ -5198,39 +5201,6 @@ export class ChatOrchestratorService {
           }
         });
       } else if (code === 0 && !finalizedWithoutTodos && !wasSessionUserCancelled(sessionId)) {
-        const latestAssistantMessage = hasUnresolvedTodos
-          ? null
-          : getLatestRenderableAssistantMessage(agentId, sessionId);
-        if (latestAssistantMessage) {
-          console.warn(
-            `⚠️ [ChatOrchestratorService] Session ${sessionId} exited without respond_to_user; degrading to latest assistant output`
-          );
-          markSessionAsDegradedFinalized(sessionId);
-          emitEventToSession(sessionId, {
-            type: 'session_finalized',
-            sessionId,
-            agentId,
-            success: true,
-            degraded: true,
-            reason: 'degraded_finalization_from_assistant_message',
-            finalMessage: latestAssistantMessage,
-            finalMessageSource: 'provider_final_answer',
-            message: latestAssistantMessage,
-            ...stopContext,
-          });
-          emitEventToSession(sessionId, {
-            type: 'session_stop',
-            success: true,
-            degraded: true,
-            reason: 'degraded_finalization_from_assistant_message',
-            sessionId,
-            agentId,
-            ...stopContext,
-          });
-          doUnregister();
-          return;
-        }
-
         const reason = hasUnresolvedTodos
           ? 'Exited with unresolved todos (max restart attempts reached)'
           : 'Exited without respond_to_user or request_clarification (max restart attempts reached)';
@@ -5287,39 +5257,6 @@ export class ChatOrchestratorService {
           });
           doUnregister();
         } else {
-          const latestAssistantMessage = hasUnresolvedTodos
-            ? null
-            : getLatestRenderableAssistantMessage(agentId, sessionId);
-          if (latestAssistantMessage) {
-            console.warn(
-              `⚠️ [ChatOrchestratorService] Session ${sessionId} exited abnormally without handoff; degrading to latest assistant output`
-            );
-            markSessionAsDegradedFinalized(sessionId);
-            emitEventToSession(sessionId, {
-              type: 'session_finalized',
-              sessionId,
-              agentId,
-              success: true,
-              degraded: true,
-              reason: 'degraded_finalization_from_assistant_message',
-              finalMessage: latestAssistantMessage,
-              finalMessageSource: 'provider_final_answer',
-              message: latestAssistantMessage,
-              ...stopContext,
-            });
-            emitEventToSession(sessionId, {
-              type: 'session_stop',
-              success: true,
-              degraded: true,
-              reason: 'degraded_finalization_from_assistant_message',
-              sessionId,
-              agentId,
-              ...stopContext,
-            });
-            doUnregister();
-            return;
-          }
-
           // Abnormal exit (non-zero code or killed by signal) - emit session_stop
           console.warn(
             `⚠️ [ChatOrchestratorService] Session ${sessionId} exited abnormally ` +

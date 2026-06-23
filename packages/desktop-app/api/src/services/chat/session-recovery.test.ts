@@ -123,6 +123,23 @@ describe('Session Recovery Mechanism', () => {
       expect(shouldRestartForFinalization(testSessionId)).toBe(false);
     });
 
+    it('should keep unresolved todo sessions recovery-eligible for the longer todo budget', () => {
+      expect(shouldRestartForFinalization(testSessionId, { hasUnresolvedTodos: true })).toBe(true);
+
+      getAndIncrementRestartAttempts(testSessionId); // attempt 1
+      getAndIncrementRestartAttempts(testSessionId); // attempt 2
+      getAndIncrementRestartAttempts(testSessionId); // attempt 3
+
+      expect(shouldRestartForFinalization(testSessionId)).toBe(false);
+      expect(shouldRestartForFinalization(testSessionId, { hasUnresolvedTodos: true })).toBe(true);
+
+      getAndIncrementRestartAttempts(testSessionId); // attempt 4
+      expect(shouldRestartForFinalization(testSessionId, { hasUnresolvedTodos: true })).toBe(true);
+
+      getAndIncrementRestartAttempts(testSessionId); // attempt 5
+      expect(shouldRestartForFinalization(testSessionId, { hasUnresolvedTodos: true })).toBe(false);
+    });
+
     it('should not restart if session was finalized', () => {
       markSessionAsFinalized(testSessionId);
       expect(wasSessionFinalized(testSessionId)).toBe(true);

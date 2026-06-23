@@ -29,6 +29,7 @@ describe('Codex native stale invocation recovery', () => {
     process.env.AGLIT_USER_DATA_PATH = tempHome;
     process.env.SERVER_HOST = '127.0.0.1';
     process.env.SERVER_PORT = '49999';
+    process.env.AGLIT_TEST_BYPASS_CURRENT_GENERATION_GUARD = '1';
   });
 
   const writeUserTimeline = (sessionPath: string, content = 'Please finish this task'): void => {
@@ -55,6 +56,7 @@ describe('Codex native stale invocation recovery', () => {
     delete process.env.AGLIT_USER_DATA_PATH;
     delete process.env.SERVER_HOST;
     delete process.env.SERVER_PORT;
+    delete process.env.AGLIT_TEST_BYPASS_CURRENT_GENERATION_GUARD;
     if (recordPath) {
       fs.rmSync(recordPath, { force: true });
       recordPath = null;

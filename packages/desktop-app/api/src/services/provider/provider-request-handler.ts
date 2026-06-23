@@ -87,7 +87,6 @@ import {
   getActiveProviderInvocations,
   getActiveToolCount,
   getProviderInvocationEntry,
-  markSessionAsDegradedFinalized,
   ProviderInvocationHandle,
   resumePausedSession,
   registerProviderInvocation,
@@ -126,9 +125,7 @@ import { getProviderCliStatusSnapshot } from './provider-auth-status';
 import type { ProviderPlanInfo } from './adapters/base-adapter';
 import { UserOAuthRouter } from '../../routers/user-oauth-router';
 import {
-  buildProviderExitAutoFinalizationEvent,
   shouldCompleteQueuedMessageOnProviderExit,
-  shouldAutoFinalizeProviderExit,
 } from './provider-exit-finalization';
 import {
   shouldBypassCodexNativeRecoveryResume,
@@ -5690,30 +5687,6 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                     error
                   );
                 }
-                const shouldAutoFinalize = shouldAutoFinalizeProviderExit({
-                  success,
-                  assistantResponse: trimmedAssistantResponse,
-                  providerEventType: providerEventPayload?.type ?? null,
-                  alreadyFinalized:
-                    observedProviderSessionFinalized || wasSessionFinalized(actualSessionId),
-                  clarificationRequested:
-                    observedProviderClarificationRequested ||
-                    wasSessionClarificationRequested(actualSessionId),
-                  hasUnresolvedTodos,
-                });
-                if (shouldAutoFinalize) {
-                  const autoFinalizeEvent =
-                    buildProviderExitAutoFinalizationEvent(trimmedAssistantResponse);
-                  if (autoFinalizeEvent) {
-                    observedProviderSessionFinalized = true;
-                    markSessionAsDegradedFinalized(actualSessionId);
-                    verboseLog(
-                      `✅ [ProviderInvocationRouter] Auto-finalizing provider exit for ${effectiveProviderForAgent} session ${actualSessionId}`
-                    );
-                    safeWrite(autoFinalizeEvent);
-                  }
-                }
-
                 // NOTE: We no longer emit session_stop here. The p1_system respond_to_user tool
                 // is responsible for properly ending sessions with session_finalized event.
                 // If the provider exits without calling finalize, the ChatOrchestratorService

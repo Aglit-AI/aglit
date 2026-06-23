@@ -57,7 +57,29 @@ describe('getTaskStatusBucket', () => {
     ).toBe('done');
   });
 
-  it('treats a completed task context as done even when the summary status is still active', () => {
+  it('keeps an active task in progress even if stale completion metadata is present', () => {
+    expect(
+      getTaskStatusBucket(
+        makeSummary({
+          status: 'active',
+          completedAt: '2026-06-20T20:10:00.000Z',
+          sessionContext: {
+            taskId: 'task-1',
+            status: 'active',
+            completedAt: '2026-06-20T20:10:00.000Z',
+            recentPreviewLatestKind: 'task_definition',
+            task: {
+              id: 'task-1',
+              status: 'active',
+              trigger: [],
+            },
+          },
+        })
+      )
+    ).toBe('in-progress');
+  });
+
+  it('treats a completed task record as done even when the summary status is still active', () => {
     expect(
       getTaskStatusBucket(
         makeSummary({

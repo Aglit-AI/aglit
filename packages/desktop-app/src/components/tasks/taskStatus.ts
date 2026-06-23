@@ -158,7 +158,12 @@ export const isCompletedTaskSummary = (summary: P1ChatConversationSummary): bool
   const context = getSummaryContext(summary);
   const status = getSummaryStatus(summary);
   const contextStatus = getTaskRecordStatus(summary);
+  const task = getTaskRecord(summary);
+  const taskStatus = normalizeText(task?.status);
   if (BLOCKED_STATUSES.has(status) || BLOCKED_STATUSES.has(contextStatus)) {
+    return false;
+  }
+  if (ACTIVE_STATUSES.has(taskStatus) || taskStatus === 'draft' || taskStatus === 'pending') {
     return false;
   }
   if (COMPLETED_STATUSES.has(status) || COMPLETED_STATUSES.has(contextStatus)) {
