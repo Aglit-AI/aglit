@@ -3593,10 +3593,12 @@ function buildManagedMacBundleArtifacts({
 }) {
   log('Building managed macOS app artifacts without rerunning full prebuild...');
 
+  let cleanedDist = false;
   if (reuseManagedFastPathArtifacts) {
     log('Reusing managed fast-path dist/cache artifacts for macOS packaging.');
   } else {
     run('pnpm run clean:dist', { env, cwd: DESKTOP_APP_DIR });
+    cleanedDist = true;
     run(`node -e "require('fs').rmSync('node_modules/.cache',{recursive:true,force:true})"`, {
       env,
       cwd: DESKTOP_APP_DIR,
@@ -3693,7 +3695,10 @@ function buildManagedMacBundleArtifacts({
     log('Skipping build-electron; no relevant tracked changes for managed rollout.');
   }
   run('pnpm run smart-rebuild', { env, cwd: DESKTOP_APP_DIR });
-  if (shouldRunManagedDesktopTarget('prepare-runtime', changedFiles)) {
+  if (cleanedDist || shouldRunManagedDesktopTarget('prepare-runtime', changedFiles)) {
+    if (cleanedDist && !shouldRunManagedDesktopTarget('prepare-runtime', changedFiles)) {
+      log('Running prepare-runtime because clean:dist removed packaged runtime assets.');
+    }
     run('pnpm run prepare:runtime', { env, cwd: DESKTOP_APP_DIR });
   } else {
     log('Skipping prepare-runtime; no relevant tracked changes for managed rollout.');
@@ -4237,8 +4242,10 @@ function buildManagedFastPathArtifacts({
   } else {
     log('Skipping sync-interfaces for managed fast path; no relevant tracked changes.');
   }
+  let cleanedDist = false;
   if (shouldRunManagedDesktopTarget('build-ui', changedFiles)) {
     run('pnpm run clean:dist', { env, cwd: DESKTOP_APP_DIR });
+    cleanedDist = true;
     run('pnpm run build:ui:raw', {
       env,
       cwd: DESKTOP_APP_DIR,
@@ -4299,7 +4306,10 @@ function buildManagedFastPathArtifacts({
   delete helperBuildEnv.CSC_FOR_PULL_REQUEST;
   run('pnpm run build:screen-capture-helper', { env: helperBuildEnv, cwd: DESKTOP_APP_DIR });
 
-  if (shouldRunManagedDesktopTarget('prepare-runtime', changedFiles)) {
+  if (cleanedDist || shouldRunManagedDesktopTarget('prepare-runtime', changedFiles)) {
+    if (cleanedDist && !shouldRunManagedDesktopTarget('prepare-runtime', changedFiles)) {
+      log('Running prepare-runtime for managed fast path because clean:dist removed packaged runtime assets.');
+    }
     run('pnpm run prepare:runtime', { env, cwd: DESKTOP_APP_DIR });
   } else {
     log('Skipping prepare-runtime for managed fast path; no relevant tracked changes.');
