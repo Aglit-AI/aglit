@@ -1647,6 +1647,14 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
       continue;
     }
 
+    if (hasRecentCodexQuotaFailure(recordSessionId)) {
+      inactiveRecoverySkippedSessionIds.add(recordSessionId);
+      console.log(
+        `[ProviderInvocationRegistry] Skipping stale Codex recovery for ${recordSessionId}; provider quota/rate-limit cooldown is active`
+      );
+      continue;
+    }
+
     attempted += 1;
     inactiveRecoverySkippedSessionIds.add(recordSessionId);
 
@@ -1688,6 +1696,13 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
     );
   }
   for (const session of inactiveSessions) {
+    if (hasRecentCodexQuotaFailure(session.sessionId)) {
+      console.log(
+        `[ProviderInvocationRegistry] Skipping inactive Codex recovery for ${session.sessionId}; provider quota/rate-limit cooldown is active`
+      );
+      continue;
+    }
+
     attempted += 1;
     console.log(
       `🔄 [ProviderInvocationRegistry] Recovering inactive unfinished Codex session session=${session.sessionId} codexSession=${session.codexSessionId ?? 'none'}`
@@ -3993,6 +4008,37 @@ export function shouldRetryOnError(sessionId: string): boolean {
   return attempts < MAX_ERROR_RETRY_ATTEMPTS;
 }
 
+const PROVIDER_QUOTA_FAILURE_PATTERN =
+  /(?:\b429\b|too many requests|rate limit|quota|usage limit|purchase more credits|try again at|exceeded retry limit)/i;
+const CODEX_QUOTA_RECOVERY_COOLDOWN_MS = parsePositiveIntOrFallback(
+  process.env.AGLIT_CODEX_QUOTA_RECOVERY_COOLDOWN_MS,
+  30 * 60 * 1000
+);
+
+function hasRecentCodexQuotaFailure(sessionId: string): boolean {
+  if (!sessionId) {
+    return false;
+  }
+  const logPath = path.join(PathManager.getUserDataPath(), 'sessions', sessionId, 'codex-cli.log');
+  try {
+    const stat = fs.statSync(logPath);
+    if (Date.now() - stat.mtimeMs > CODEX_QUOTA_RECOVERY_COOLDOWN_MS) {
+      return false;
+    }
+    const readLength = Math.min(stat.size, 128 * 1024);
+    const fd = fs.openSync(logPath, 'r');
+    try {
+      const buffer = Buffer.alloc(readLength);
+      fs.readSync(fd, buffer, 0, readLength, stat.size - readLength);
+      return PROVIDER_QUOTA_FAILURE_PATTERN.test(buffer.toString('utf8'));
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return false;
+  }
+}
+
 async function resolvePendingTodoSummary(
   agentId: string,
   sessionId: string
@@ -4999,9 +5045,16 @@ export class ChatOrchestratorService {
         !hasSafeHandoff &&
         !userCancelled &&
         shouldRestartForFinalization(sessionId, { hasUnresolvedTodos });
+      const hasProviderQuotaFailure =
+        request.provider === 'codex' && hasRecentCodexQuotaFailure(sessionId);
       const shouldRetryErrorOnce =
-        isErrorExitForRetry && !hasSafeHandoff && !userCancelled && shouldRetryOnError(sessionId);
-      const shouldRestart = shouldRestartForFinalizationFlow || shouldRetryErrorOnce;
+        isErrorExitForRetry &&
+        !hasProviderQuotaFailure &&
+        !hasSafeHandoff &&
+        !userCancelled &&
+        shouldRetryOnError(sessionId);
+      const shouldRestart =
+        !hasProviderQuotaFailure && (shouldRestartForFinalizationFlow || shouldRetryErrorOnce);
 
       // Helper to unregister the session from activeProviderInvocations
       // For recovery: called BEFORE invokeSession so /chats/stream accepts the new invocation
@@ -5013,6 +5066,23 @@ export class ChatOrchestratorService {
           }
         }
       };
+
+      if (hasProviderQuotaFailure) {
+        console.warn(
+          `⚠️ [ChatOrchestratorService] Session ${sessionId} hit provider quota/rate limits; not restarting recovery until the cooldown elapses`
+        );
+        emitEventToSession(sessionId, {
+          type: 'session_stop',
+          success: false,
+          reason: 'Provider quota or rate limit reached',
+          providerEventType: 'provider_quota_exceeded',
+          sessionId,
+          agentId,
+          ...stopContext,
+        });
+        doUnregister();
+        return;
+      }
 
       if (shouldRestart) {
         const originalCodexResumeSessionId =

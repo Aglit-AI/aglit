@@ -1454,11 +1454,19 @@ class CodexInvocationRuntime {
 
       verboseLog('❌ [Codex] Turn failed:', errorMessage);
 
-      // Check if this is a usage limit error
+      // Check if this is a usage/quota/capacity error. Codex reports some
+      // account throttles as generic 429 failures, so classify those as quota
+      // instead of generic errors to avoid unsafe recovery retry loops.
+      const normalizedErrorMessage = errorMessage.toLowerCase();
       const isUsageLimitError =
-        errorMessage.includes('usage limit') ||
-        errorMessage.includes('purchase more credits') ||
-        errorMessage.includes('try again at');
+        normalizedErrorMessage.includes('usage limit') ||
+        normalizedErrorMessage.includes('purchase more credits') ||
+        normalizedErrorMessage.includes('try again at') ||
+        normalizedErrorMessage.includes('too many requests') ||
+        normalizedErrorMessage.includes('rate limit') ||
+        normalizedErrorMessage.includes('quota') ||
+        normalizedErrorMessage.includes('exceeded retry limit') ||
+        /\b429\b/.test(normalizedErrorMessage);
 
       // Create a user-friendly message
       let userMessage: string;
