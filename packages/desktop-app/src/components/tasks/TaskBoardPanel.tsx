@@ -22,7 +22,6 @@ import {
   MoreHorizontal,
   Play,
   Plus,
-  Repeat2,
   Search,
   Settings2,
   ShieldCheck,
@@ -728,11 +727,11 @@ const buildColumns = (
   const inProgress: P1ChatConversationSummary[] = [];
   const blocked: P1ChatConversationSummary[] = [];
   const done: P1ChatConversationSummary[] = [];
-  const recurring: P1ChatConversationSummary[] = [];
 
   for (const summary of sorted) {
     switch (getTaskStatusBucket(summary, { summaries: dependencySummaries, issueKeyBySummaryId })) {
       case 'not-started':
+      case 'recurring':
         notStarted.push(summary);
         break;
       case 'blocked':
@@ -740,9 +739,6 @@ const buildColumns = (
         break;
       case 'done':
         done.push(summary);
-        break;
-      case 'recurring':
-        recurring.push(summary);
         break;
       case 'in-progress':
       default:
@@ -772,7 +768,7 @@ const buildColumns = (
   return [
     {
       id: 'not-started',
-      title: 'Not Started',
+      title: 'Backlog',
       icon: <Clock3 className="h-4 w-4" />,
       items: sortItems(notStarted, 'not-started'),
     },
@@ -793,12 +789,6 @@ const buildColumns = (
       title: 'Completed',
       icon: <CheckCircle2 className="h-4 w-4" />,
       items: sortItems(done, 'done'),
-    },
-    {
-      id: 'recurring',
-      title: 'Recurring',
-      icon: <Repeat2 className="h-4 w-4" />,
-      items: sortItems(recurring, 'recurring'),
     },
   ];
 };
@@ -1132,8 +1122,7 @@ export function TaskBoardPanel({
           <div>
             <h1 className="text-[28px] font-semibold leading-8 text-neutral-950">Tasks</h1>
             <p className="mt-1 text-[15px] font-medium leading-6 text-slate-700">
-              Track work across {taskAgentName}. Manage recurring work, scheduled work, and ad hoc
-              work.
+              Track work across {taskAgentName}. Review backlog, active work, and completed proof.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">

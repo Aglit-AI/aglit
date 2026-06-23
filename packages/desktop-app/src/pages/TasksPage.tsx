@@ -2194,13 +2194,13 @@ export const TasksPage = React.memo(function TasksPage() {
         .map(row => row.item),
     };
   }, [combinedTaskSummaries, issueKeyBySummaryId, statusFilteredTaskSummaries.length]);
-  const taskSummaryMarkdown = React.useMemo(() => {
+  const taskSnapshotMarkdown = React.useMemo(() => {
     const statusLines = TASK_STATUS_COLUMN_OPTIONS.map(option => {
       const count = taskSummarySnapshot.counts.get(option.id) ?? 0;
       return `- **${option.label}:** ${count}`;
     }).join('\n');
     return [
-      `# ${tasksAgentName} task summary`,
+      `# ${tasksAgentName} task snapshot`,
       '',
       `**Workspace:** ${selectedWorkspace.label || 'Current workspace'}`,
       `**Visible:** ${taskSummarySnapshot.visible} of ${taskSummarySnapshot.total}`,
@@ -2223,7 +2223,7 @@ export const TasksPage = React.memo(function TasksPage() {
     taskSummarySnapshot.visible,
     tasksAgentName,
   ]);
-  const taskSummaryPreviewText = React.useMemo(() => {
+  const taskSnapshotPreviewText = React.useMemo(() => {
     const activeCount = taskSummarySnapshot.counts.get('in-progress') ?? 0;
     const doneCount = taskSummarySnapshot.counts.get('done') ?? 0;
     const latest = taskSummarySnapshot.active[0] ?? taskSummarySnapshot.completed[0];
@@ -2231,7 +2231,7 @@ export const TasksPage = React.memo(function TasksPage() {
       ? ` Latest: ${latest.issueKey} - ${latest.title}${latest.preview ? `: ${latest.preview}` : ''}`
       : ' No recent in-progress or completed updates.';
     return truncateTaskSummaryPreview(
-      `${activeCount} in progress, ${doneCount} completed.${latestText}`
+      `Snapshot: ${activeCount} in progress, ${doneCount} completed.${latestText}`
     );
   }, [taskSummarySnapshot.active, taskSummarySnapshot.completed, taskSummarySnapshot.counts]);
   const toggleTaskColumn = React.useCallback((columnId: TaskStatusBucket) => {
@@ -2348,26 +2348,27 @@ export const TasksPage = React.memo(function TasksPage() {
                   type="button"
                   onClick={() => setTaskSummaryOpen(true)}
                   className="flex min-w-0 items-center gap-2 text-left"
-                  aria-label="Open task summary"
+                  aria-label="Open task snapshot"
                 >
                   <Sparkles className="h-4 w-4 shrink-0 text-cyan-700" aria-hidden="true" />
                   <span className="block truncate text-[15px] font-medium leading-6 text-slate-700">
-                    {taskSummaryPreviewText}
+                    {taskSnapshotPreviewText}
                   </span>
                 </button>
                 <button
                   type="button"
                   onClick={handleRefreshTaskSummary}
                   disabled={refreshingTaskSummary || tasksLoading}
-                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-neutral-200 bg-white text-neutral-700 shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:text-neutral-300"
-                  aria-label="Request task audit"
-                  title="Request task audit"
+                  className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-neutral-200 bg-white px-2.5 text-xs font-semibold text-neutral-700 shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:text-neutral-300"
+                  aria-label="Get status update"
+                  title="Get status update"
                 >
                   {refreshingTaskSummary || tasksLoading ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
                   ) : (
                     <RefreshCw className="h-3.5 w-3.5" />
                   )}
+                  <span>Get status update</span>
                 </button>
               </div>
             </div>
@@ -2619,10 +2620,10 @@ export const TasksPage = React.memo(function TasksPage() {
             <div className="flex items-start justify-between gap-4 border-b border-neutral-100 px-5 py-4">
               <div className="min-w-0">
                 <h2 id="task-summary-dialog-title" className="text-lg font-semibold leading-6">
-                  Task summary
+                  Task snapshot
                 </h2>
                 <p className="mt-1 text-sm font-medium leading-5 text-neutral-500">
-                  Latest status across {tasksAgentName}
+                  Local counts only. Use Get status update to ask {tasksAgentName} for an audit.
                 </p>
               </div>
               <button
@@ -2636,7 +2637,7 @@ export const TasksPage = React.memo(function TasksPage() {
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">
               <MarkdownRenderer
-                content={taskSummaryMarkdown}
+                content={taskSnapshotMarkdown}
                 className="prose prose-neutral prose-sm max-w-none"
               />
             </div>
