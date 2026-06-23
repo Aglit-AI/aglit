@@ -2,8 +2,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
-  type PublicApiDeviceListResponse,
   PublicApiClientError,
+  type PublicApiDeviceListResponse,
   createPublicApiClient,
 } from '@aglit-ai/public-api-client';
 import { type PublicApiSecurityBootstrapResult } from '@aglit-ai/public-api-client';
@@ -190,9 +190,7 @@ const isWorkspaceBootstrapFallbackPayload = (
   payload: RemoteSurfaceAuthPayload | null | undefined
 ): boolean => payload?.fallback === 'workspace_bootstrap';
 
-const hasManagedWorkspaceOptions = (
-  device: RemoteHeaderDeviceOption | null | undefined
-): boolean =>
+const hasManagedWorkspaceOptions = (device: RemoteHeaderDeviceOption | null | undefined): boolean =>
   Array.isArray(device?.managedWorkspaces) &&
   device.managedWorkspaces.some(
     workspace => workspace.workspaceId?.trim() || workspace.slug?.trim()
@@ -716,9 +714,7 @@ const normalizeRemoteHeaderDevices = (
                   : {}),
                 ...(primaryAssistantAgentId ? { primaryAssistantAgentId } : {}),
                 ...(primaryAssistantName ? { primaryAssistantName } : {}),
-                ...(primaryAssistantShortDescription
-                  ? { primaryAssistantShortDescription }
-                  : {}),
+                ...(primaryAssistantShortDescription ? { primaryAssistantShortDescription } : {}),
                 ...(primaryAssistantExamplePhrases.length > 0
                   ? { primaryAssistantExamplePhrases }
                   : {}),
@@ -905,9 +901,7 @@ const normalizeRemoteHeaderDevicesFromUserDeviceList = (
                     : {}),
                   ...(primaryAssistantAgentId ? { primaryAssistantAgentId } : {}),
                   ...(primaryAssistantName ? { primaryAssistantName } : {}),
-                  ...(primaryAssistantShortDescription
-                    ? { primaryAssistantShortDescription }
-                    : {}),
+                  ...(primaryAssistantShortDescription ? { primaryAssistantShortDescription } : {}),
                   ...(primaryAssistantExamplePhrases.length > 0
                     ? { primaryAssistantExamplePhrases }
                     : {}),
@@ -1376,6 +1370,17 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     deviceId: string | null;
   } | null>(null);
   const rootPublicDevicesAuthMissingRef = useRef(false);
+  const latestAuthCheckIdRef = useRef(0);
+
+  const getCurrentRouteDeviceId = useCallback((): string | null => {
+    if (typeof window !== 'undefined') {
+      const route = matchRemoteRoute(window.location.pathname ?? '');
+      if (route.matched && route.deviceId) {
+        return route.deviceId;
+      }
+    }
+    return useRemoteRouteStore.getState().deviceId ?? null;
+  }, []);
 
   useEffect(() => {
     applyRemoteRuntimeWindowState({
@@ -1471,7 +1476,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     }
     const bootstrapDeviceId = getRemoteHeaderDeviceIdFromPayload(
       injectedRemoteBootstrap,
-      remoteHeaderSelectedDeviceId || deviceId || null,
+      deviceId || remoteHeaderSelectedDeviceId || null,
       remoteUserDeviceNameById
     );
     if (bootstrapDeviceId) {
@@ -1562,7 +1567,9 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       return;
     }
 
-    let currentEffectiveDeviceId = remoteHeaderSelectedDeviceId || deviceId;
+    const authCheckId = latestAuthCheckIdRef.current + 1;
+    latestAuthCheckIdRef.current = authCheckId;
+    let currentEffectiveDeviceId = deviceId || remoteHeaderSelectedDeviceId;
     if (localRemoteDevHost && !deviceId) {
       const localDevDevice = await loadLocalRemoteDevDevice();
       if (localDevDevice) {
@@ -1956,6 +1963,20 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           reason: readTrimmedString(payload?.reason),
           authenticated: payload?.authenticated === true,
         });
+      }
+
+      const currentRouteDeviceId = getCurrentRouteDeviceId();
+      if (
+        authCheckId !== latestAuthCheckIdRef.current ||
+        (effectiveDeviceId && currentRouteDeviceId && currentRouteDeviceId !== effectiveDeviceId)
+      ) {
+        logHydrationPhase('stale-auth-response-ignored', {
+          authCheckId,
+          latestAuthCheckId: latestAuthCheckIdRef.current,
+          effectiveDeviceId,
+          currentRouteDeviceId,
+        });
+        return;
       }
 
       const resolvedContext = applyRemoteResolvedContextPayload(payload);
@@ -2417,6 +2438,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     deviceId,
     localVanityRemoteWorkspaceHost,
     localRemoteDevHost,
+    getCurrentRouteDeviceId,
     publicApiClient,
     refreshRemoteUserDeviceNames,
     remoteHeaderSelectedDeviceId,
@@ -2477,7 +2499,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     [remoteHeaderDevices, remoteUserDeviceNameById]
   );
   const effectiveRemoteHeaderSelectedDeviceId =
-    remoteHeaderSelectedDeviceId || effectiveRemoteHeaderDevices[0]?.deviceId || null;
+    deviceId || remoteHeaderSelectedDeviceId || effectiveRemoteHeaderDevices[0]?.deviceId || null;
   const hasOptimisticRemoteShellContext = Boolean(
     (workspaceReferenceId || isCanonicalDeviceSurface) &&
     (isRemoteAccessAuthReady() ||

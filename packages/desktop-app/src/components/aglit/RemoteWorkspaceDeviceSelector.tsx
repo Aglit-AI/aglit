@@ -1094,10 +1094,7 @@ export function RemoteWorkspaceDeviceSelector({
                     : null;
                   const hasDevicePreviewSrc =
                     typeof devicePreviewSrc === 'string' && devicePreviewSrc.trim().length > 0;
-                  const previewFailureKey = getDevicePreviewFailureKey(
-                    device,
-                    normalizedDevicePreviewSrc
-                  );
+                  const previewFailureKey = getDevicePreviewFailureKey(device, devicePreviewSrc);
                   const previewFailed =
                     typeof previewFailureKey === 'string' &&
                     previewFailureKey.trim().length > 0 &&
