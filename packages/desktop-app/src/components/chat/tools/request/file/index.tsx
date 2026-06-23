@@ -391,14 +391,22 @@ FileAnnotateRequest.displayName = 'FileAnnotateRequest';
 
 // p1_file_search
 export const FileSearchRequest = memo(({ args }: ToolRequestProps) => {
+  const action = typeof args.action === 'string' ? args.action.toLowerCase() : undefined;
   const queryCandidates = [args.pattern, args.query, args.file_pattern, args.glob, args.path];
   const query = queryCandidates.find(
     candidate => typeof candidate === 'string' && candidate.trim().length > 0
   ) as string | undefined;
   const displayQuery = redactSessionPathsInText(query);
+  const label =
+    action === 'search_content'
+      ? 'Content search'
+      : action === 'search_paths'
+        ? 'File path search'
+        : 'File search';
   return (
-    <div className="text-[10px] text-slate-300 font-mono break-all">
-      {displayQuery ?? '(empty query)'}
+    <div className="space-y-1 text-[10px] text-slate-300">
+      <div className="font-medium text-slate-100">{label}</div>
+      <div className="font-mono break-all">{displayQuery ?? '(empty query)'}</div>
     </div>
   );
 });

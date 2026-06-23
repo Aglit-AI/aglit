@@ -4,6 +4,7 @@ import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
 import { memo, useMemo } from 'react';
 
 import {
+  deriveToolIcon,
   LiveStream,
   P1BrowserInput,
   P1McpInput,
@@ -32,6 +33,7 @@ import {
   BrowserJavaScriptResponsePreview,
   DesktopClickPreview,
   DesktopScrollPreview,
+  DesktopScreenshotPreview,
   DesktopViewPreview,
   FileDeletePreview,
   FileUpdatePreview,
@@ -717,7 +719,7 @@ function FormattedToolRequestAndResponseComponent({
   const previewStreamIcon = hideStreamPreview
     ? null
     : isBrowserToolPreview && hasTabScopedPreview
-      ? (toTrimmedString(previewMeta?.appIcon) ?? previewResolution?.streamIcon ?? null)
+      ? (previewStream?.appIcon ?? deriveToolIcon('p1_browser') ?? previewResolution?.streamIcon ?? null)
       : (previewResolution?.streamIcon ?? null);
 
   // Standard field names - all tools should use these
@@ -1392,6 +1394,15 @@ function FormattedToolRequestAndResponseComponent({
           const appId = resolveAppIdFromArgs(args as Record<string, unknown>);
           const appName = meta?.appName as string | undefined;
           const windowTitle = meta?.windowTitle as string | undefined;
+          if (desktopAction === 'screenshot') {
+            return (
+              <DesktopScreenshotPreview
+                reason={args.x_aglit_ai_tool_reason}
+                screenshotUrl={screenshotUrl}
+                displayId={meta?.displayId as number | undefined}
+              />
+            );
+          }
           if (appId || appName || windowTitle) {
             return (
               <AppViewPreview

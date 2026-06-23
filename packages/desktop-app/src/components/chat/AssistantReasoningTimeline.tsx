@@ -16,6 +16,13 @@ import MarkdownRenderer from '../MarkdownRenderer';
 import { AssistantReasoningToolRow, type ToolSegment } from './AssistantReasoningToolRow';
 import { stripPastedTags } from './PastedContentInput';
 import { doesExecutionMatchPendingApproval } from './shared/toolPresentationModel';
+import {
+  compareToolsByTimelineAsc,
+  dedupeTimelineTools as dedupeFallbackTools,
+  isToolHiddenFromConversation,
+  resolveToolTimelineTimestamp,
+  toTimelineTimestampValue as toTimestampMs,
+} from './timelineModel';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from './toolIdentifiers';
 import { computeClickOverlay, resolveToolPreviewFrame } from './utils/toolPreview';
 import { resolveToolReason } from './utils/toolReason';
@@ -175,75 +182,6 @@ const buildMessageSignature = (message: ReasoningMessage, index: number): string
     }
   })();
   return `${index}-${id}-${timestamp}-${messageType}-${toolCount}-${contentSignature}`;
-};
-
-const toTimestampMs = (value: unknown): number | null => {
-  if (value instanceof Date) {
-    const ms = value.getTime();
-    return Number.isFinite(ms) ? ms : null;
-  }
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    return value;
-  }
-  if (typeof value === 'string') {
-    const parsed = Date.parse(value);
-    return Number.isNaN(parsed) ? null : parsed;
-  }
-  return null;
-};
-
-const resolveToolTimelineTimestamp = (tool: ToolExecutionRecord): number => {
-  const metadata =
-    tool.metadata && typeof tool.metadata === 'object'
-      ? (tool.metadata as Record<string, unknown>)
-      : null;
-  const startedAt =
-    toTimestampMs(metadata?.startedAt) ??
-    toTimestampMs(metadata?.startTime) ??
-    toTimestampMs(metadata?.requestedAt) ??
-    toTimestampMs(metadata?.createdAt);
-  const completedAt = toTimestampMs(tool.timestamp);
-  return completedAt ?? startedAt ?? 0;
-};
-
-const isToolHiddenFromConversation = (tool: ToolExecutionRecord | null | undefined): boolean => {
-  if (!tool || typeof tool !== 'object') {
-    return false;
-  }
-  if (tool.hiddenFromConversation === true) {
-    return true;
-  }
-  const metadata =
-    tool.metadata && typeof tool.metadata === 'object'
-      ? (tool.metadata as Record<string, unknown>)
-      : null;
-  return metadata?.hiddenFromConversation === true || metadata?.hidden_from_conversation === true;
-};
-
-const dedupeFallbackTools = (tools: ToolExecutionRecord[]): ToolExecutionRecord[] => {
-  const seen = new Set<string>();
-  const deduped: ToolExecutionRecord[] = [];
-  tools.forEach((tool, index) => {
-    const metadata =
-      tool.metadata && typeof tool.metadata === 'object'
-        ? (tool.metadata as Record<string, unknown>)
-        : null;
-    if (metadata?.isSyntheticExecuteToolsChild === true) {
-      return;
-    }
-    const key =
-      typeof tool.id === 'string' && tool.id.trim().length > 0
-        ? `id:${tool.id.trim()}`
-        : typeof tool.toolUseId === 'string' && tool.toolUseId.trim().length > 0
-          ? `toolUseId:${tool.toolUseId.trim()}`
-          : `${tool.toolName ?? 'tool'}:${resolveToolTimelineTimestamp(tool)}:${index}`;
-    if (seen.has(key)) {
-      return;
-    }
-    seen.add(key);
-    deduped.push(tool);
-  });
-  return deduped;
 };
 
 export const AssistantReasoningTimeline = memo(
@@ -426,9 +364,7 @@ export const AssistantReasoningTimeline = memo(
       const messageTimestamps = messages.map(
         message => toTimestampMs(message.timestamp) ?? Number.NEGATIVE_INFINITY
       );
-      const sortedTools = [...visibleFallbackTools].sort(
-        (left, right) => resolveToolTimelineTimestamp(left) - resolveToolTimelineTimestamp(right)
-      );
+      const sortedTools = [...visibleFallbackTools].sort(compareToolsByTimelineAsc);
 
       sortedTools.forEach(tool => {
         const toolTimestamp = resolveToolTimelineTimestamp(tool);

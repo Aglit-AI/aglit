@@ -6875,7 +6875,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           borderless={true}
           className="h-full w-full overflow-hidden border-0 bg-transparent shadow-none"
           suppressInteractionBlockedNotice={false}
-          suppressInternalLandscapeRotation={isMobileLandscapeSplitViewport}
+          suppressInternalLandscapeRotation={isMobileEmbeddedPublicChat || isMobileLandscapeSplitViewport}
           suppressStatusOverlay={false}
           onClose={handleClosePublicStreamPane}
           onOpenStream={openLiveStreamWithTracking}
@@ -6886,7 +6886,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             void handleOpenComputerWithSplitReveal();
           }}
           onOpenTerminal={handleOpenTerminal}
-          showDesktopActionControls={false}
+          showDesktopActionControls={shouldRenderPublicStreamOnlyLayout}
           showAppPickerControl={false}
         />
       ) : (
@@ -7032,8 +7032,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                 : `flex-1 ${
                     shouldRenderPublicSplitLayout
                       ? isMobileLandscapeSplitViewport
-                        ? 'flex-none border-r border-slate-800/70'
-                        : 'border-b border-slate-800/70 md:flex-none md:border-b-0 md:border-r'
+                        ? 'flex-none'
+                        : 'md:flex-none'
                       : ''
                   }`
             }`}
@@ -7065,18 +7065,18 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               type="button"
               aria-label="Resize stream and chat panes"
               onPointerDown={handleMobileSplitResizePointerDown}
-              className="relative z-20 flex w-[10px] flex-none cursor-col-resize touch-none items-center justify-center border-0 bg-transparent text-neutral-400 outline-none transition hover:bg-black/5 focus-visible:ring-2 focus-visible:ring-sky-300/70"
+              className="relative z-20 flex w-7 flex-none cursor-col-resize touch-none items-center justify-center border-0 bg-transparent text-neutral-400 outline-none transition hover:bg-transparent focus-visible:ring-2 focus-visible:ring-neutral-300/70"
             >
-              <span className="h-12 w-0.5 rounded-full bg-neutral-500/70 shadow-[0_0_0_1px_rgba(255,255,255,0.72)]" />
+              <span className="h-12 w-1 rounded-full bg-neutral-400/45" />
             </button>
           ) : shouldRenderPublicSplitLayout ? (
             <button
               type="button"
               aria-label="Resize stream and chat panes"
               onPointerDown={handleDesktopSplitResizePointerDown}
-              className="relative z-20 hidden w-[10px] flex-none cursor-col-resize touch-none items-center justify-center border-0 bg-transparent text-neutral-400 outline-none transition hover:bg-black/5 focus-visible:ring-2 focus-visible:ring-sky-300/70 md:flex"
+              className="relative z-20 hidden w-7 flex-none cursor-col-resize touch-none items-center justify-center border-0 bg-transparent text-neutral-400 outline-none transition hover:bg-transparent focus-visible:ring-2 focus-visible:ring-neutral-300/70 md:flex"
             >
-              <span className="h-14 w-0.5 rounded-full bg-neutral-500/70 shadow-[0_0_0_1px_rgba(255,255,255,0.72)]" />
+              <span className="h-14 w-1 rounded-full bg-neutral-400/45" />
             </button>
           ) : null}
           {shouldRenderPublicSplitLayout ? (

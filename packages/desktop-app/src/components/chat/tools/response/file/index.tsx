@@ -47,28 +47,6 @@ function extractContentText(content: unknown): string | null {
   return textChunks.join('\n');
 }
 
-function resolveSearchPathsIcon(): string {
-  if (typeof navigator !== 'undefined') {
-    const runtimeNavigator = navigator as Navigator & {
-      userAgentData?: {
-        platform?: string;
-      };
-    };
-    const browserPlatform = (
-      runtimeNavigator.userAgentData?.platform ||
-      runtimeNavigator.platform ||
-      ''
-    ).toLowerCase();
-    if (browserPlatform.includes('win')) {
-      return '/icons/file-explorer-windows.svg';
-    }
-  }
-  if (typeof process !== 'undefined' && process.platform === 'win32') {
-    return '/icons/file-explorer-windows.svg';
-  }
-  return '/icons/finder-app-macos.png';
-}
-
 // p1_file_view
 export const FileViewResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
   const { t } = useTypedTranslation();
@@ -503,8 +481,11 @@ FileAnnotateResponse.displayName = 'FileAnnotateResponse';
 export const FileSearchResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
   const { t } = useTypedTranslation();
   const action = typeof args.action === 'string' ? args.action.toLowerCase() : undefined;
-  const searchPathsIcon = action === 'search_paths' ? resolveSearchPathsIcon() : null;
   const argsPath = typeof args.path === 'string' ? args.path : undefined;
+  const pattern = typeof args.pattern === 'string' ? args.pattern.trim() : '';
+  const query = typeof args.query === 'string' ? args.query.trim() : '';
+  const filePattern = typeof args.file_pattern === 'string' ? args.file_pattern.trim() : '';
+  const glob = typeof args.glob === 'string' ? args.glob.trim() : '';
   const output = extractTypedOutput<{
     success?: boolean;
     matches?: string;
@@ -526,6 +507,18 @@ export const FileSearchResponse = memo(({ args, isError, result, _meta }: ToolRe
   const hasError = output?.success === false || rawIsError === true || isError;
   const success = !hasError;
   const isPathSearch = action === 'search_paths' || searchMode === 'file';
+  const isContentSearch = action === 'search_content' || searchMode === 'content';
+  const searchTitle = success
+    ? isContentSearch
+      ? pattern || query
+        ? `Content matches for "${pattern || query}"`
+        : 'Content search matches'
+      : isPathSearch
+        ? filePattern || glob
+          ? `Files matching "${filePattern || glob}"`
+          : 'File path matches'
+        : t('toolResponse.searchResults')
+    : t('toolResponse.searchFailed');
   const displayMatches = redactSessionPathsInText(matches || contentText);
   return (
     <div
@@ -535,18 +528,10 @@ export const FileSearchResponse = memo(({ args, isError, result, _meta }: ToolRe
       <div className={`flex items-center gap-1.5 ${success ? 'text-black' : 'text-rose-600'}`}>
         {hasError ? (
           <XCircle size={12} />
-        ) : isPathSearch ? (
-          <img
-            src={searchPathsIcon || resolveSearchPathsIcon()}
-            alt=""
-            className="h-3 w-3 rounded-[2px] object-contain"
-          />
         ) : (
           <File size={12} />
         )}
-        <span className="font-medium text-xs">
-          {success ? t('toolResponse.searchResults') : t('toolResponse.searchFailed')}
-        </span>
+        <span className="font-medium text-xs">{searchTitle}</span>
       </div>
       {displaySearchPath && (
         <div className="rounded border border-black/10 bg-white/70 px-2 py-1.5 text-[10px] font-mono text-black/70 break-all">
@@ -557,6 +542,7 @@ export const FileSearchResponse = memo(({ args, isError, result, _meta }: ToolRe
         rows={[
           { label: t('toolResponse.labels.matches'), value: matchCount },
           { label: t('toolResponse.labels.mode'), value: searchMode },
+          { label: 'Pattern', value: pattern || query || filePattern || glob },
           { label: t('toolResponse.labels.window'), value: metaWindowId, mono: true },
         ]}
       />

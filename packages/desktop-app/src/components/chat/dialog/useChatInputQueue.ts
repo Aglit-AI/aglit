@@ -7,6 +7,7 @@ import { getRemoteRuntime } from '@/config/remote-runtime';
 import { runtimeAPI } from '../../../api/runtime-api';
 import { useAgentStore } from '../../../stores/agentStore';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
+import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { useVoiceSessionStore } from '../../../stores/voiceSessionStore';
 import { ensureClientMessageId } from './chatDialogStateHistory';
 
@@ -205,6 +206,14 @@ export const useChatInputQueue = (runtime: any) => {
         timestamp: now,
       };
       queueSubmittingRef.current[activeSessionId] = true;
+      useSessionStreamingStore.getState().clearLocalStoppedSession(activeSessionId);
+      markSessionActive(activeSessionId, {
+        agentId: activeAgentId ?? undefined,
+        agentName: currentSession?.agentName ?? resolvedAgent?.name ?? activeAgentId ?? undefined,
+        lastActivity: now,
+        isStreaming: true,
+        awaitingUserMessage: false,
+      });
       updateLocalSessionContext(activeSessionId, {
         awaitingUserMessage: false,
         hiddenUntilUserMessage: false,
@@ -415,7 +424,6 @@ export const useChatInputQueue = (runtime: any) => {
             }
           }
           console.error('❌ [ChatDialog] Queued message retry failed:', lastError);
-          showError('Device is still reconnecting. Message remains queued locally.');
         })();
       };
 
@@ -440,6 +448,11 @@ export const useChatInputQueue = (runtime: any) => {
         console.error('❌ [ChatDialog] Failed to queue message:', error);
         showError('Failed to queue message. Please try again.');
         removeQueuedMessage();
+        markSessionActive(activeSessionId, {
+          lastActivity: Date.now(),
+          isStreaming: false,
+          awaitingUserMessage: false,
+        });
         return false;
       } finally {
         queueSubmittingRef.current[activeSessionId] = false;
@@ -525,13 +538,34 @@ export const useChatInputQueue = (runtime: any) => {
         message: trimmed,
         timestamp: now,
       };
+      const targetAgentId =
+        conversation?.agentId ?? currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null;
+      useSessionStreamingStore.getState().clearLocalStoppedSession(targetSessionId);
+      markSessionActive(targetSessionId, {
+        agentId: targetAgentId ?? undefined,
+        agentName:
+          conversation?.agentName ??
+          currentSession?.agentName ??
+          resolvedAgent?.name ??
+          targetAgentId ??
+          undefined,
+        lastActivity: now,
+        isStreaming: true,
+        awaitingUserMessage: false,
+      });
       storeState.markMessageAsSent(targetSessionId, clientMessageId);
     },
     [
       appendMessageToSessionEvents,
+      agentId,
+      currentSession?.agentId,
+      currentSession?.agentName,
       lastQueuedMessageRef,
+      markSessionActive,
       pendingClientMessagesRef,
       queuedMessageStartRef,
+      resolvedAgent?.id,
+      resolvedAgent?.name,
     ]
   );
 

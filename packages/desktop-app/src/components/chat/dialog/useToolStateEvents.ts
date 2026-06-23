@@ -166,13 +166,12 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
             setStreamingOutput('');
             streamingOutputRef.current = '';
             syntheticFillerTextRef.current = null;
-            if (isRequestClarification) {
-              markSessionActive(trackedSessionId, {
-                lastActivity: Date.now(),
-                isStreaming: false,
-                hasPendingApproval: false,
-              });
-            }
+            markSessionActive(trackedSessionId, {
+              lastActivity: Date.now(),
+              isStreaming: false,
+              hasPendingApproval: false,
+              awaitingUserMessage: true,
+            });
           }
         } else if (isPendingApproval) {
           setLoading(false);

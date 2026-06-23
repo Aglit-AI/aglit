@@ -81,6 +81,7 @@ export interface ProviderSelectorProps {
   currentProvider?: Provider;
   onProviderChange?: (provider: Provider) => void;
 }
+
 export interface ChatInputPanelProps {
   sessionId: string;
   showUnsafeWarning: boolean;
@@ -431,9 +432,9 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     !hasContent && !hasAttachment && !onAbort && !activeSessionCanShowRunControls;
   const primaryActionDisabled = shouldShowSpeakAction ? false : followUpDisabled;
   const actionButtonSizeClass = isInlineLayout
-    ? 'h-9 w-9 min-h-9 min-w-9 shrink-0 overflow-visible'
-    : 'h-9 w-9 min-h-9 min-w-9 shrink-0 overflow-visible';
-  const actionIconSize = isInlineLayout ? 15 : 14;
+    ? 'h-[34px] w-[34px] min-h-[34px] min-w-[34px] shrink-0 overflow-visible'
+    : 'h-8 w-8 min-h-8 min-w-8 shrink-0 overflow-visible';
+  const actionIconSize = isInlineLayout ? 14 : 13;
   const attachedInputs = useMemo(() => {
     return pendingAttachments.map(pendingAttachment => {
       const rawName =
@@ -785,7 +786,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
                 aria-label={t('chat.terminateRequest')}
               >
                 <span
-                  className={`${isInlineLayout ? 'h-3 w-3' : 'h-2.5 w-2.5'} rounded-sm bg-white`}
+                  className={`${isInlineLayout ? 'h-[11px] w-[11px]' : 'h-2.5 w-2.5'} rounded-sm bg-white`}
                 />
               </button>
             ) : (
@@ -796,8 +797,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
                     disabled={false}
                     recordingState={recordingState}
                     audioLevel={audioLevel}
-                    size={isInlineLayout ? 36 : 32}
-                    label="Speak"
+                    size={isInlineLayout ? 34 : 32}
                     isVoiceMode={isVoiceActive}
                   />
                 ) : (

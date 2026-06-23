@@ -6,14 +6,31 @@ import { ToolResponseProps, extractTypedOutput } from '../../shared';
 
 /** Actual tool output format from wait-tool.ts */
 interface WaitToolOutput {
-  actualSeconds: number;
+  actualSeconds?: number;
+  requestedSeconds?: number;
+  effectiveSeconds?: number;
 }
 
 /** Response preview for p1_system_wait - shows how long the agent waited */
 export const WaitResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
   const typedResult = extractTypedOutput<WaitToolOutput>(undefined, _meta);
-  const success = !isError && typedResult !== null;
-  const actualSeconds = typedResult?.actualSeconds ?? (args.seconds as number) ?? 5;
+  const actualSeconds = typeof typedResult?.actualSeconds === 'number' ? typedResult.actualSeconds : null;
+  const requestedSeconds =
+    typeof typedResult?.effectiveSeconds === 'number'
+      ? typedResult.effectiveSeconds
+      : typeof typedResult?.requestedSeconds === 'number'
+        ? typedResult.requestedSeconds
+        : typeof args.seconds === 'number'
+          ? args.seconds
+          : null;
+  const success = !isError && actualSeconds !== null;
+  const label = isError
+    ? 'Wait did not complete'
+    : success
+      ? `Waited ${actualSeconds.toFixed(1)}s`
+      : requestedSeconds !== null
+        ? `Waiting ${requestedSeconds.toFixed(1)}s`
+        : 'Waiting';
 
   return (
     <div className="flex items-center gap-1.5 text-black">
@@ -23,7 +40,7 @@ export const WaitResponse = memo(({ args, isError, _meta }: ToolResponseProps) =
         <Clock size={12} className="text-black" />
       )}
       <span className="font-medium text-[11px] text-black">
-        {success ? `Waited ${actualSeconds.toFixed(1)}s` : 'Wait still pending or unavailable'}
+        {label}
       </span>
     </div>
   );

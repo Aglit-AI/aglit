@@ -31,7 +31,14 @@ describe('WaitResponse', () => {
       <WaitResponse args={{ seconds: 4 }} isError={true} />
     );
 
-    expect(markup).toContain('Wait still pending or unavailable');
+    expect(markup).toContain('Wait did not complete');
     expect(markup).not.toContain('Waited');
+  });
+
+  it('shows a non-terminal waiting state when completion metadata is unavailable', async () => {
+    const markup = renderResponse(<WaitResponse args={{ seconds: 4 }} />);
+
+    expect(markup).toContain('Waiting 4.0s');
+    expect(markup).not.toContain('Wait did not complete');
   });
 });

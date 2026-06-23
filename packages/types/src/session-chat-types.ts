@@ -375,6 +375,7 @@ export interface SessionConversation {
   startTime: Date; // When the session was created
   lastActivity: Date; // Last tool execution or message timestamp
   title: string; // Generated from first message or tool use
+  taskId?: string; // Optional task identifier associated with the session
   messages: SessionMessage[]; // Chronological conversation messages
   toolExecutions: ToolExecutionRecord[]; // Tool execution history
   pausedAction?: SessionPausedAction | null; // Currently paused action awaiting approval (if any)

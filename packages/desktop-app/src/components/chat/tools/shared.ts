@@ -89,5 +89,9 @@ export function normalizeTerminalOutput(output: string): string {
   normalized = normalized.replace(/\r\n/g, '\n');
   normalized = normalized.replace(/\r/g, '\n');
 
-  return normalized;
+  // Terminal tool responses append history/debug helper text for auditability.
+  // Keep that out of the compact chat preview so users see the actual command output.
+  normalized = normalized.replace(/\n?\*\*Explore Terminal History\*\*[\s\S]*$/u, '');
+
+  return normalized.trimEnd();
 }

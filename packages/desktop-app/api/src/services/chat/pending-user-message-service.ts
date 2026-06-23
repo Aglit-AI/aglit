@@ -13,6 +13,7 @@ interface PendingUserMessageEntry {
   displayMessage?: string;
   hiddenFromConversation?: boolean;
   source?: string;
+  queuedAt?: number;
 }
 
 interface PendingUserMessageHMRState {
@@ -42,6 +43,8 @@ if (!globalAny[HMR_STATE_KEY]) {
 
 const hmrState = globalAny[HMR_STATE_KEY];
 const DEBUG_REJECTION_REASON = process.env.AGLIT_DEBUG_REJECTION_REASON === '1';
+
+const normalizePendingMessage = (message: string): string => message.replace(/\s+/g, ' ').trim();
 
 const summarizeMessage = (message: string): string => {
   const normalized = message.replace(/\s+/g, ' ').trim();
@@ -103,9 +106,9 @@ export class PendingUserMessageService {
     }
     const trimmed = message.trim();
     const queuedAt = Date.now();
-    this.lastQueuedAt.set(sessionId, queuedAt);
     const waiters = this.pendingWaiters.get(sessionId);
     if (waiters && waiters.size > 0) {
+      this.lastQueuedAt.set(sessionId, queuedAt);
       this.pendingWaiters.delete(sessionId);
       this.recordDeliveredMeta(sessionId, {
         message: trimmed,
@@ -127,11 +130,35 @@ export class PendingUserMessageService {
       return;
     }
     const queued = this.pendingMessages.get(sessionId) ?? [];
+    const normalizedQueuedMessage = normalizePendingMessage(trimmed);
+    const duplicateQueued = queued.some(entry => {
+      if (normalizePendingMessage(entry.message) !== normalizedQueuedMessage) {
+        return false;
+      }
+      return (
+        (entry.source ?? '') === (options?.source ?? '') &&
+        (entry.displayMessage ?? '') === (options?.displayMessage ?? '') &&
+        Boolean(entry.hiddenFromConversation) === Boolean(options?.hiddenFromConversation)
+      );
+    });
+    if (duplicateQueued) {
+      if (DEBUG_REJECTION_REASON && options?.source === 'tool_rejection_reason') {
+        console.log('🔎 [RejectionReason] Ignored duplicate pending user message', {
+          sessionId,
+          source: options.source,
+          queueDepth: queued.length,
+          message: summarizeMessage(trimmed),
+        });
+      }
+      return;
+    }
+    this.lastQueuedAt.set(sessionId, queuedAt);
     queued.push({
       message: trimmed,
       displayMessage: options?.displayMessage,
       hiddenFromConversation: options?.hiddenFromConversation,
       source: options?.source,
+      queuedAt,
     });
     this.pendingMessages.set(sessionId, queued);
     console.log(`⏱️ [WaitForMessage] Queued session=${sessionId} messageChars=${trimmed.length}`);

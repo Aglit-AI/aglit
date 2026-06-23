@@ -26,6 +26,7 @@ import {
 import type { LiveStream, LiveStreamController } from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as fsPromises from 'fs/promises';
+import * as os from 'os';
 import * as path from 'path';
 import { inject, singleton } from 'tsyringe';
 import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../../config/app-scheme';
@@ -68,6 +69,33 @@ const SESSION_DETAIL_TOOL_STATE_SCAN_LIMIT = 200;
 const DEFAULT_FULL_TOOL_DATA_TOOL_EXECUTION_LIMIT = 40;
 const TOOL_RESULT_PROJECTION_TEXT_LIMIT = 20_000;
 const SPAWNED_SUBSESSION_TOOL_SCAN_LIMIT = 80;
+const UPL_PRESSURE_FAST_RECENTS_ENABLED = process.env.AGLIT_UPL_PRESSURE_FAST_RECENTS !== '0';
+const UPL_PRESSURE_LOAD_RATIO = Number.parseFloat(
+  process.env.AGLIT_UPL_PRESSURE_LOAD_RATIO || '0.75'
+);
+const UPL_PRESSURE_MIN_FREE_MEM_MB = Number.parseFloat(
+  process.env.AGLIT_UPL_PRESSURE_MIN_FREE_MEM_MB || '768'
+);
+const UPL_RECENT_RESPONSE_CACHE_MS = Number.parseInt(
+  process.env.AGLIT_UPL_RECENT_RESPONSE_CACHE_MS || '120000',
+  10
+);
+const UPL_RECENT_SLOW_RESPONSE_MS = Number.parseInt(
+  process.env.AGLIT_UPL_RECENT_SLOW_RESPONSE_MS || '900',
+  10
+);
+const UPL_RECENT_SLOW_COOLDOWN_MS = Number.parseInt(
+  process.env.AGLIT_UPL_RECENT_SLOW_COOLDOWN_MS || '30000',
+  10
+);
+const LIGHTWEIGHT_TIMELINE_SCAN_LIMIT = Number.parseInt(
+  process.env.AGLIT_LIGHTWEIGHT_TIMELINE_SCAN_LIMIT || '240',
+  10
+);
+const PRESSURE_TOOL_USE_PREVIEW_SCAN_LIMIT = Number.parseInt(
+  process.env.AGLIT_PRESSURE_TOOL_USE_PREVIEW_SCAN_LIMIT || '8',
+  10
+);
 const PREVIEW_IMAGE_EXTENSION_REGEX = /\.(png|jpe?g|webp|gif|bmp|avif|svg)$/i;
 const PREVIEW_NON_IMAGE_HINTS = [
   '/terminal-assets/',
@@ -169,11 +197,42 @@ const resolveCanonicalAgentName = (
 const getLatestVisualFramePathFromLiveStream = (
   stream: LiveStream | null | undefined
 ): string | null => {
+  const streamRecord =
+    stream && typeof stream === 'object' ? (stream as unknown as Record<string, unknown>) : null;
+  const pickFramePath = (value: unknown): string | null => {
+    if (typeof value === 'string' && value.trim().length > 0) {
+      return value.trim();
+    }
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      return null;
+    }
+    const record = value as Record<string, unknown>;
+    if (typeof record.type === 'string' && record.type !== 'visual') {
+      return null;
+    }
+    return (
+      pickNonEmptyString(record.sessionAssetUri, record.path, record.url, record.localUri) ?? null
+    );
+  };
+  for (const candidate of [
+    streamRecord?.recentPreviewFramePath,
+    streamRecord?.latestFramePath,
+    streamRecord?.previewFramePath,
+    streamRecord?.latestFrame,
+    streamRecord?.lastFrame,
+    streamRecord?.previewFrame,
+    streamRecord?.currentFrame,
+  ]) {
+    const candidatePath = pickFramePath(candidate);
+    if (candidatePath) {
+      return candidatePath;
+    }
+  }
   const frames = Array.isArray(stream?.frames) ? stream.frames : [];
   for (let index = frames.length - 1; index >= 0; index -= 1) {
-    const frame = frames[index];
-    if (frame && frame.type === 'visual' && typeof frame.path === 'string' && frame.path.trim()) {
-      return frame.path.trim();
+    const candidatePath = pickFramePath(frames[index]);
+    if (candidatePath) {
+      return candidatePath;
     }
   }
   return null;
@@ -446,6 +505,12 @@ type LightweightPreviewCandidate = {
   isReasoning: boolean;
 };
 
+type RecentConversationResponseCacheEntry = {
+  response: SessionHistoryResponse;
+  timestamp: number;
+  elapsedMs: number;
+};
+
 const toNonNegativeInt = (value: unknown, fallback = 0): number => {
   if (typeof value !== 'number' || !Number.isFinite(value)) {
     return fallback;
@@ -456,6 +521,22 @@ const toNonNegativeInt = (value: unknown, fallback = 0): number => {
 
 const buildScopedSessionKey = (agentId: string, sessionId: string): string =>
   `${agentId}:${sessionId}`;
+
+const buildRecentConversationCacheKey = (query: SessionHistoryQuery = {}): string =>
+  JSON.stringify({
+    agentId: query.agentId ?? null,
+    limit: query.limit ?? 20,
+    offset: query.offset ?? 0,
+    sortBy: query.sortBy ?? 'lastActivity',
+    sortOrder: query.sortOrder ?? 'desc',
+    includeHidden: query.includeHidden === true,
+    workspaceId: query.workspaceId ?? null,
+    remoteAuthApiKey: query.remoteAuthApiKey ?? null,
+    remoteAuthUserEmail: query.remoteAuthUserEmail ?? null,
+  });
+
+const positiveNumberOr = (value: number, fallback: number): number =>
+  Number.isFinite(value) && value > 0 ? value : fallback;
 
 const RECENT_CHAT_HISTORY_DEBUG = process.env.AGLIT_DEBUG_RECENT_CHAT === '1';
 
@@ -697,6 +778,9 @@ export class ChatHistoryService {
   private lastScanTime: Date | null = null;
   private agentNameCache: Map<string, string> = new Map();
   private userAgentCacheLoaded = false;
+  private recentConversationResponseCache: Map<string, RecentConversationResponseCacheEntry> =
+    new Map();
+  private recentConversationSlowUntil = 0;
 
   // Session metadata cache with TTL to avoid repeated filesystem scans
   private sessionMetadataCache: {
@@ -758,13 +842,121 @@ export class ChatHistoryService {
    * Get recent conversations across all agents
    */
   async getRecentConversations(query: SessionHistoryQuery = {}): Promise<SessionHistoryResponse> {
+    const cacheKey = buildRecentConversationCacheKey(query);
+    const cached = this.getPressureFallbackRecentConversationResponse(query, cacheKey);
+    if (cached) {
+      return cached;
+    }
+
+    const startedAt = Date.now();
+    try {
+      const response =
+        (await this.performanceMetrics?.time(
+          'ChatHistoryService.getRecentConversations',
+          async () => this._getRecentConversationsImpl(query),
+          { agentId: query.agentId, limit: query.limit }
+        )) ?? (await this._getRecentConversationsImpl(query));
+      const elapsedMs = Date.now() - startedAt;
+      this.rememberRecentConversationResponse(query, cacheKey, response, elapsedMs);
+      return response;
+    } catch (error) {
+      const fallback = this.getRecentConversationResponseFromCache(query, cacheKey);
+      if (fallback) {
+        console.warn('[SessionHistoryService] Serving stale recent conversations after error', {
+          cacheKey,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        return fallback;
+      }
+      throw error;
+    }
+  }
+
+  private isCacheableRecentConversationQuery(query: SessionHistoryQuery = {}): boolean {
     return (
-      this.performanceMetrics?.time(
-        'ChatHistoryService.getRecentConversations',
-        async () => this._getRecentConversationsImpl(query),
-        { agentId: query.agentId, limit: query.limit }
-      ) ?? this._getRecentConversationsImpl(query)
+      query.includeMessages !== true &&
+      query.includeToolExecutions !== true &&
+      toNonNegativeInt(query.offset, 0) === 0
     );
+  }
+
+  private isUnderUplPressure(): boolean {
+    if (process.env.NODE_ENV === 'test' && process.env.AGLIT_FORCE_UPL_PRESSURE !== '1') {
+      return false;
+    }
+    if (!UPL_PRESSURE_FAST_RECENTS_ENABLED) {
+      return false;
+    }
+    const cpuCount = Math.max(1, os.cpus().length);
+    const loadRatio = os.loadavg()[0] / cpuCount;
+    const freeMemMb = os.freemem() / 1024 / 1024;
+    return (
+      (Number.isFinite(UPL_PRESSURE_LOAD_RATIO) && loadRatio >= UPL_PRESSURE_LOAD_RATIO) ||
+      (Number.isFinite(UPL_PRESSURE_MIN_FREE_MEM_MB) && freeMemMb < UPL_PRESSURE_MIN_FREE_MEM_MB)
+    );
+  }
+
+  private getRecentConversationResponseFromCache(
+    query: SessionHistoryQuery,
+    cacheKey: string
+  ): SessionHistoryResponse | null {
+    if (!this.isCacheableRecentConversationQuery(query)) {
+      return null;
+    }
+    const cached = this.recentConversationResponseCache.get(cacheKey);
+    if (!cached) {
+      return null;
+    }
+    const maxAgeMs = Math.max(0, positiveNumberOr(UPL_RECENT_RESPONSE_CACHE_MS, 120000));
+    if (maxAgeMs > 0 && Date.now() - cached.timestamp > maxAgeMs) {
+      this.recentConversationResponseCache.delete(cacheKey);
+      return null;
+    }
+    return cached.response;
+  }
+
+  private getPressureFallbackRecentConversationResponse(
+    query: SessionHistoryQuery,
+    cacheKey: string
+  ): SessionHistoryResponse | null {
+    const cached = this.getRecentConversationResponseFromCache(query, cacheKey);
+    if (!cached) {
+      return null;
+    }
+    if (!this.isUnderUplPressure() && Date.now() >= this.recentConversationSlowUntil) {
+      return null;
+    }
+    console.log('[SessionHistoryService] Serving cached recent conversations during pressure', {
+      cacheKey,
+      count: cached.conversations.length,
+    });
+    return cached;
+  }
+
+  private rememberRecentConversationResponse(
+    query: SessionHistoryQuery,
+    cacheKey: string,
+    response: SessionHistoryResponse,
+    elapsedMs: number
+  ): void {
+    if (!this.isCacheableRecentConversationQuery(query) || response.conversations.length === 0) {
+      return;
+    }
+    this.recentConversationResponseCache.set(cacheKey, {
+      response,
+      timestamp: Date.now(),
+      elapsedMs,
+    });
+    if (this.recentConversationResponseCache.size > 20) {
+      const oldestKey = this.recentConversationResponseCache.keys().next().value;
+      if (oldestKey) {
+        this.recentConversationResponseCache.delete(oldestKey);
+      }
+    }
+    if (elapsedMs >= UPL_RECENT_SLOW_RESPONSE_MS) {
+      this.recentConversationSlowUntil =
+        Date.now() + Math.max(0, positiveNumberOr(UPL_RECENT_SLOW_COOLDOWN_MS, 30000));
+    }
   }
 
   private async _getRecentConversationsImpl(
@@ -3596,7 +3788,7 @@ ${toolsList}
       .filter(entry => entry.endsWith('.json'))
       .sort()
       .reverse()
-      .slice(0, TOOL_USE_PREVIEW_SCAN_LIMIT);
+      .slice(0, this.getToolUsePreviewScanLimit());
 
     for (const entry of jsonEntries) {
       const filePath = path.join(toolUsePath, entry);
@@ -3612,10 +3804,20 @@ ${toolsList}
 
         const candidatePath = pickNonEmptyString(
           sessionContext?.recentPreviewFramePath,
+          sessionContext?.latestFramePath,
+          sessionContext?.previewFramePath,
           afterFrame?.path,
+          afterFrame?.sessionAssetUri,
+          afterFrame?.url,
+          afterFrame?.localUri,
           latestFrame?.path,
+          latestFrame?.sessionAssetUri,
+          latestFrame?.url,
+          latestFrame?.localUri,
           responseMeta?.latestFramePath,
-          responseMeta?.framePath
+          responseMeta?.framePath,
+          responseMeta?.previewFramePath,
+          responseMeta?.recentPreviewFramePath
         );
         const validatedFramePath = await this.resolveValidatedRecentPreviewFramePath(
           candidatePath,
@@ -3629,6 +3831,17 @@ ${toolsList}
       }
     }
     return undefined;
+  }
+
+  private getToolUsePreviewScanLimit(): number {
+    const configuredDefault = Math.max(1, positiveNumberOr(TOOL_USE_PREVIEW_SCAN_LIMIT, 40));
+    if (!this.isUnderUplPressure()) {
+      return configuredDefault;
+    }
+    return Math.max(
+      1,
+      Math.min(configuredDefault, positiveNumberOr(PRESSURE_TOOL_USE_PREVIEW_SCAN_LIMIT, 8))
+    );
   }
 
   /**
@@ -4082,6 +4295,9 @@ ${toolsList}
         : null;
     const agentName = await this.loadAgentName(resolved.sessionPath, resolved.agentId);
     const preview = scan.recentPreviewLatestMessage ?? scan.firstUserMessage ?? undefined;
+    const recentPreviewFramePath = await this.resolveRecentPreviewFramePathFromToolUse(
+      resolved.sessionPath
+    );
     const title =
       titleOverride ??
       (scan.firstUserMessage ? this.normalizePreviewSnippet(scan.firstUserMessage, 80) : null) ??
@@ -4108,6 +4324,7 @@ ${toolsList}
       messageCount: scan.messageCount,
       toolExecutionCount: scan.totalToolCalls,
       ...(preview ? { preview } : {}),
+      ...(recentPreviewFramePath ? { recentPreviewFramePath } : {}),
     };
   }
 
@@ -4384,6 +4601,28 @@ ${toolsList}
     return latest;
   }
 
+  private readLightweightTimelineEntries(sessionPath: string): ConversationLogEntry[] {
+    if (
+      process.env.AGLIT_FULL_LIGHTWEIGHT_TIMELINE_SCAN === '1' ||
+      (process.env.AGLIT_FORCE_LIGHTWEIGHT_TIMELINE_TAIL !== '1' && !this.isUnderUplPressure())
+    ) {
+      return this.readSessionTimelineEntries(sessionPath);
+    }
+    const limit = Math.max(40, positiveNumberOr(LIGHTWEIGHT_TIMELINE_SCAN_LIMIT, 240));
+    const recentEntries = readRecentSessionTimelineEntries(sessionPath, {
+      limit,
+      predicate: entry =>
+        entry.role === 'user' ||
+        entry.role === 'assistant' ||
+        entry.role === 'system' ||
+        entry.role === 'tool',
+    });
+    if (recentEntries.length > 0) {
+      return recentEntries;
+    }
+    return this.readSessionTimelineEntries(sessionPath);
+  }
+
   private async scanConversationLogLight(sessionPath: string): Promise<{
     firstUserMessage: string | null;
     hasUserMessage: boolean;
@@ -4396,7 +4635,7 @@ ${toolsList}
     recentPreviewLatestKind: string | null;
     recentPreviewLatestIsReasoning: boolean | null;
   }> {
-    const timelineEntries = this.readSessionTimelineEntries(sessionPath);
+    const timelineEntries = this.readLightweightTimelineEntries(sessionPath);
     if (timelineEntries.length === 0) {
       return {
         firstUserMessage: null,

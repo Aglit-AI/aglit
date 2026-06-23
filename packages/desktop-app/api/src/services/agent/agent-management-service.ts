@@ -5582,7 +5582,9 @@ try {
               requestSessionId,
               pendingEntry.id,
               toolDisplayName,
-              normalizedToolReason ?? undefined
+              normalizedToolReason ?? undefined,
+              toolPresentation.actionLabel,
+              pendingToolAppIcon
             );
           }
         }
@@ -9830,6 +9832,8 @@ try {
     toolExecutionId: string,
     toolName: string,
     toolReason?: string,
+    actionLabel?: string | null,
+    appIcon?: string | null,
     toolArgs?: string
   ): Promise<void> {
     if (!this.pushNotificationService) {
@@ -9854,6 +9858,8 @@ try {
           agentName,
           toolName,
           toolReason,
+          actionLabel,
+          appIcon,
         }
       );
 

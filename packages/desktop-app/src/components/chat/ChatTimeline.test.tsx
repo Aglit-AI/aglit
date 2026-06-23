@@ -1,11 +1,15 @@
 import type { ReactElement } from 'react';
+import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
-import { act } from 'react-dom/test-utils';
 
 import { describe, expect, it, jest } from '@jest/globals';
 
 import { ChatTimeline } from './ChatTimeline';
-import { type TextChatTimelineItem, collapseAssistantTimelineItems } from './text/TextChatTimeline';
+import {
+  type TextChatTimelineItem,
+  buildTimelineItems,
+  collapseAssistantTimelineItems,
+} from './text/TextChatTimeline';
 
 Object.defineProperty(HTMLElement.prototype, 'scrollTo', {
   configurable: true,
@@ -60,6 +64,11 @@ jest.mock('./AssistantReasoningDialog', () => ({
   __esModule: true,
   default: ({ isOpen }: { isOpen?: boolean }) =>
     isOpen ? <div>AssistantReasoningTimeline</div> : null,
+}));
+
+jest.mock('./FormattedToolRequestAndResponse', () => ({
+  FormattedToolRequestAndResponse: () => null,
+  hasFormattedView: () => false,
 }));
 
 jest.mock('./ToolDetailDialog', () => ({
@@ -155,17 +164,20 @@ const renderTimeline = async (element: ReactElement) => {
   const host = document.createElement('div');
   document.body.appendChild(host);
   const root = createRoot(host);
+  const flush = () => new Promise(resolve => setTimeout(resolve, 0));
 
-  await act(async () => {
+  flushSync(() => {
     root.render(element);
   });
+  await flush();
 
   return {
     host,
     cleanup: async () => {
-      await act(async () => {
+      flushSync(() => {
         root.unmount();
       });
+      await flush();
       host.remove();
     },
   };
@@ -200,9 +212,10 @@ describe('ChatTimeline', () => {
     );
     expect(phraseButton).not.toBeNull();
 
-    await act(async () => {
+    flushSync(() => {
       phraseButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
+    await new Promise(resolve => setTimeout(resolve, 0));
 
     expect(onExamplePhraseSelect).toHaveBeenCalledWith('Run tests');
 
@@ -282,9 +295,10 @@ describe('ChatTimeline', () => {
     const assistantBubble = host.querySelector('[role="button"]');
     expect(assistantBubble).not.toBeNull();
 
-    await act(async () => {
+    flushSync(() => {
       assistantBubble?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
+    await new Promise(resolve => setTimeout(resolve, 0));
 
     expect(host.textContent).toContain('AssistantReasoningTimeline');
 
@@ -387,6 +401,93 @@ describe('ChatTimeline', () => {
     expect(collapsed[1].data.content).toBe('Final answer');
     expect(collapsed[1].data.timestamp).toBe(finalTimestamp);
     expect(collapsed[2].data.content).toBe('next question');
+  });
+
+  it('dedupes repeated user messages that reload with nearby timestamps', () => {
+    const session = {
+      id: 'session-1',
+      agentId: 'test-agent',
+      agentName: 'Test Agent',
+      sessionPath: '',
+      startTime: new Date('2026-02-25T16:52:10.000Z'),
+      lastActivity: new Date('2026-02-25T16:53:00.000Z'),
+      title: 'Test Session',
+      messages: [
+        {
+          role: 'user',
+          content: 'reload duplicate',
+          timestamp: new Date('2026-02-25T16:52:15.000Z'),
+        },
+        {
+          role: 'user',
+          content: '  reload   duplicate  ',
+          timestamp: new Date('2026-02-25T16:52:23.000Z'),
+        },
+        {
+          role: 'user',
+          content: 'next real turn',
+          timestamp: new Date('2026-02-25T16:52:40.000Z'),
+        },
+      ],
+      toolExecutions: [],
+      sessionContext: {},
+    };
+
+    const userMessages = buildTimelineItems(session as any).filter(
+      item => item.data?.role === 'user'
+    );
+
+    expect(userMessages.map(item => item.data.content)).toEqual([
+      'reload duplicate',
+      'next real turn',
+    ]);
+  });
+
+  it('interleaves user interruptions with assistant updates by timestamp before collapse', () => {
+    const session = {
+      id: 'session-1',
+      agentId: 'test-agent',
+      agentName: 'Test Agent',
+      sessionPath: '',
+      startTime: new Date('2026-02-25T16:52:10.000Z'),
+      lastActivity: new Date('2026-02-25T16:53:00.000Z'),
+      title: 'Test Session',
+      messages: [
+        {
+          role: 'user',
+          content: 'start',
+          timestamp: new Date('2026-02-25T16:52:15.000Z'),
+        },
+        {
+          role: 'assistant',
+          content: 'Working on it.',
+          timestamp: new Date('2026-02-25T16:52:20.000Z'),
+          messageType: 'thought',
+        },
+        {
+          role: 'assistant',
+          content: 'Final after interruption.',
+          timestamp: new Date('2026-02-25T16:52:40.000Z'),
+          messageType: 'message',
+        },
+        {
+          role: 'user',
+          content: 'interrupt',
+          timestamp: new Date('2026-02-25T16:52:30.000Z'),
+        },
+      ],
+      toolExecutions: [],
+      sessionContext: {},
+    };
+
+    const collapsed = collapseAssistantTimelineItems(buildTimelineItems(session as any));
+
+    expect(collapsed.map(item => item.data.content)).toEqual([
+      'start',
+      'Working on it.',
+      'interrupt',
+      'Final after interruption.',
+    ]);
   });
 
   it('renders assistant updates that arrive after the user in timeline order even with skewed timestamps', async () => {

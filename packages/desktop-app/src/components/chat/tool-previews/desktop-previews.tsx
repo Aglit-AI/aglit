@@ -3,7 +3,7 @@ import { useTypedTranslation } from '@/i18n';
 import { memo } from 'react';
 
 import type { LiveStream } from '@aglit-ai/types';
-import { Monitor, MousePointer, Move, Scroll } from 'lucide-react';
+import { Camera, Monitor, MousePointer, Move, Scroll } from 'lucide-react';
 
 import { ToolLiveStreamPreview } from '../live-stream/ToolLiveStreamPreview';
 import { ScreenshotPreview } from './screenshot-preview';
@@ -32,6 +32,25 @@ export const DesktopViewPreview = memo(
   }
 );
 DesktopViewPreview.displayName = 'DesktopViewPreview';
+
+export const DesktopScreenshotPreview = memo(
+  ({ reason, screenshotUrl, displayId }: DesktopViewPreviewProps) => {
+    const { t } = useTypedTranslation();
+    return (
+      <ScreenshotPreview
+        title={
+          displayId !== undefined
+            ? `${t('toolResponse.screenshot')} (Display ${displayId})`
+            : t('toolResponse.screenshot')
+        }
+        icon={<Camera size={16} />}
+        reason={reason}
+        screenshotUrl={screenshotUrl}
+      />
+    );
+  }
+);
+DesktopScreenshotPreview.displayName = 'DesktopScreenshotPreview';
 
 interface DesktopClickPreviewProps {
   reason?: string;
@@ -80,6 +99,7 @@ export const DesktopClickPreview = memo(
             resolveStreamById={resolveStreamById}
             resolveAssetUrl={resolveAssetUrl}
             preferLiveStreamFrames
+            emptyLabel={null}
             footer={
               <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-300">
                 <span>

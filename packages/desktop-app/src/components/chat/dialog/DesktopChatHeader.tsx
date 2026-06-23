@@ -134,6 +134,10 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
   const isWindowed = variant === 'windowed';
   const normalizedChatSubtitle = typeof chatSubtitle === 'string' ? chatSubtitle.trim() : '';
   const normalizedChatTitle = typeof chatTitle === 'string' ? chatTitle.trim() : '';
+  const normalizedTaskId =
+    (typeof currentSession?.taskId === 'string' && currentSession.taskId.trim()) ||
+    (typeof initialSession?.taskId === 'string' && initialSession.taskId.trim()) ||
+    '';
   const normalizeHeaderSubtitleText = useCallback((value: unknown): string => {
     if (typeof value !== 'string') {
       return '';
@@ -194,6 +198,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
       firstActualUserMessage ||
       agentDescriptionFallback ||
       t('chatHeader.interactiveSession');
+  const headerMetadataTitle = [subtitleText, normalizedTaskId].filter(Boolean).join(' · ');
   const useCompactSizing = isWindowed;
   const iconSize = useCompactSizing ? 'h-9 w-9' : 'h-10 w-10';
   const iconRounding = 'rounded-xl';
@@ -452,12 +457,17 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                   </button>
                 ) : null}
               </div>
-              <p
-                className={`leading-tight truncate ${useCompactSizing ? 'text-xs text-slate-400/80' : 'text-xs text-slate-400'}`}
-                title={subtitleText}
+              <div
+                className={`flex min-w-0 items-center gap-1.5 leading-tight ${useCompactSizing ? 'text-xs text-slate-400/80' : 'text-xs text-slate-400'}`}
+                title={headerMetadataTitle || undefined}
               >
-                {subtitleText}
-              </p>
+                <span className="min-w-0 truncate">{subtitleText}</span>
+                {normalizedTaskId ? (
+                  <span className="shrink-0 rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] font-medium leading-none text-slate-300">
+                    {normalizedTaskId}
+                  </span>
+                ) : null}
+              </div>
             </>
           </div>
         </div>

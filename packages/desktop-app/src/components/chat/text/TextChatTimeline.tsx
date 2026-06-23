@@ -45,6 +45,13 @@ import { useChatSettingsStore } from '../dialog/chatSettingsStore';
 import { ToolIcon } from '../shared/ToolIcon';
 import { resolveCoreToolPillGlyph } from '../shared/ToolPillGlyph';
 import { filterExecuteToolsChildExecutions } from '../shared/executeToolsModel';
+import {
+  compareToolsByTimelineAsc,
+  compareToolsByTimelineDesc,
+  isToolHiddenFromConversation,
+  resolveToolTimelineTimestamp,
+  toTimelineTimestampValue as toTimestampValue,
+} from '../timelineModel';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
 import { formatToolReasonText, resolveToolReason } from '../utils/toolReason';
 import { UserInfoForSubstitution, stripAllTTSFormatting } from '../utils/ttsTextUtils';
@@ -112,20 +119,6 @@ const isSystemMetadataUpdateTool = (
     action === 'view_action_input_schema' ||
     action === 'view_tool_result'
   );
-};
-
-const isToolHiddenFromConversation = (tool: ToolExecutionRecord | null | undefined): boolean => {
-  if (!tool || typeof tool !== 'object') {
-    return false;
-  }
-  if (tool.hiddenFromConversation === true) {
-    return true;
-  }
-  const metadata =
-    tool.metadata && typeof tool.metadata === 'object'
-      ? (tool.metadata as Record<string, unknown>)
-      : null;
-  return metadata?.hiddenFromConversation === true || metadata?.hidden_from_conversation === true;
 };
 
 const isChatSendMessageExecution = (tool: ToolExecutionRecord | null | undefined): boolean => {
@@ -210,56 +203,6 @@ const stripPrependedSystemPrompt = (text: string): { text: string; stripped: boo
   return { text, stripped: false };
 };
 
-const toTimestampValue = (value: Date | string | number | undefined): number | null => {
-  if (!value) {
-    return null;
-  }
-  if (value instanceof Date) {
-    const ms = value.getTime();
-    return Number.isFinite(ms) ? ms : null;
-  }
-  if (typeof value === 'number') {
-    return Number.isFinite(value) ? value : null;
-  }
-  if (typeof value === 'string') {
-    const parsed = new Date(value);
-    const ms = parsed.getTime();
-    return Number.isFinite(ms) ? ms : null;
-  }
-  return null;
-};
-
-const parseToolTimestampFromFileName = (fileName: string | null | undefined): number | null => {
-  if (!fileName) {
-    return null;
-  }
-  const baseName = fileName.split('/').pop() ?? fileName;
-  const stamp = baseName.split('_')[0];
-  if (!stamp || !stamp.includes('T')) {
-    return null;
-  }
-  const [datePart, timePartWithZone] = stamp.split('T');
-  if (!datePart || !timePartWithZone) {
-    return null;
-  }
-  const timePart = timePartWithZone.replace(/Z$/i, '');
-  const bits = timePart.split('-');
-  if (bits.length < 3) {
-    return null;
-  }
-  const [hours, minutes, seconds, millis] = bits;
-  if (!hours || !minutes || !seconds) {
-    return null;
-  }
-  const iso =
-    millis && millis.trim().length > 0
-      ? `${datePart}T${hours}:${minutes}:${seconds}.${millis}Z`
-      : `${datePart}T${hours}:${minutes}:${seconds}Z`;
-  const parsed = new Date(iso);
-  const ms = parsed.getTime();
-  return Number.isFinite(ms) ? ms : null;
-};
-
 const isAssistantFinalMessage = (
   message: SessionConversation['messages'][number] | null | undefined
 ): boolean => {
@@ -300,7 +243,7 @@ const isAssistantThoughtMessage = (
   return metadataMessageType === 'thought' || metadata?.isReasoning === true;
 };
 
-const MAX_TOOL_START_SKEW_MS = 2 * 60 * 1000;
+const USER_MESSAGE_RENDER_DUPLICATE_WINDOW_MS = 15_000;
 const EXAMPLE_CAROUSEL_AUTO_SWIPE_INTERVAL_MS = 4200;
 const EXAMPLE_CAROUSEL_AUTO_SWIPE_DURATION_MS = 1800;
 const TIMELINE_VIRTUALIZATION_MIN_ITEMS = 60;
@@ -320,6 +263,9 @@ const defaultFormatTimestamp = (value: Date | string): string => {
     return String(value);
   }
 };
+
+const normalizeUserMessageRenderText = (text: string): string =>
+  text.replace(/\s+/g, ' ').trim().toLocaleLowerCase();
 
 export const buildTimelineItemKey = (
   sessionId: string,
@@ -360,95 +306,12 @@ export const buildTimelineItemKey = (
   return `${keyPrefix}-${sessionId}-fallback-${index}`;
 };
 
-const resolveToolTimelineTimestamp = (tool: ToolExecutionRecord | undefined): number => {
-  if (!tool) {
-    return 0;
-  }
-  const meta = (tool.metadata ?? {}) as Record<string, unknown>;
-  const candidate =
-    meta.startedAt ??
-    meta.startTime ??
-    meta.requestedAt ??
-    meta.createdAt ??
-    (tool as Record<string, unknown>).startedAt;
-  const candidateMs = toTimestampValue(candidate as Date | string | number | undefined);
-  const fileNameMs = parseToolTimestampFromFileName(
-    typeof meta.toolUseFileName === 'string'
-      ? meta.toolUseFileName
-      : typeof meta.toolUseFilePath === 'string'
-        ? meta.toolUseFilePath
-        : undefined
-  );
-  const completedMs = toTimestampValue(tool.timestamp);
-  const startMs =
-    typeof candidateMs === 'number'
-      ? candidateMs
-      : typeof fileNameMs === 'number'
-        ? fileNameMs
-        : null;
-  if (typeof completedMs === 'number') {
-    if (typeof startMs === 'number') {
-      const skew = Math.abs(completedMs - startMs);
-      if (skew <= MAX_TOOL_START_SKEW_MS) {
-        return Math.min(startMs, completedMs);
-      }
-    }
-    return completedMs;
-  }
-  if (typeof startMs === 'number') {
-    return startMs;
-  }
-  return 0;
-};
-
 const hasFullToolDataHydrated = (tool: ToolExecutionRecord | null | undefined): boolean => {
   if (!tool || typeof tool !== 'object') {
     return false;
   }
   const record = tool as ToolExecutionRecord & { fullToolData?: unknown };
   return record.fullToolData !== undefined && record.fullToolData !== null;
-};
-
-const resolveToolTieBreaker = (tool: ToolExecutionRecord | undefined): string => {
-  if (!tool) {
-    return '';
-  }
-  if (typeof tool.id === 'string' && tool.id.trim().length > 0) {
-    return tool.id.trim();
-  }
-  const metadata =
-    tool.metadata && typeof tool.metadata === 'object'
-      ? (tool.metadata as Record<string, unknown>)
-      : undefined;
-  const candidates = [
-    metadata?.executionId,
-    metadata?.toolUseFileName,
-    metadata?.toolUseFilePath,
-    tool.filePath,
-    tool.toolName,
-  ];
-  for (const candidate of candidates) {
-    if (typeof candidate === 'string' && candidate.trim().length > 0) {
-      return candidate.trim();
-    }
-  }
-  return '';
-};
-
-const compareToolsByTimelineAsc = (a: ToolExecutionRecord, b: ToolExecutionRecord): number => {
-  const timestampDiff = resolveToolTimelineTimestamp(a) - resolveToolTimelineTimestamp(b);
-  if (timestampDiff !== 0) {
-    return timestampDiff;
-  }
-  return resolveToolTieBreaker(a).localeCompare(resolveToolTieBreaker(b));
-};
-
-const compareToolsByTimelineDesc = (a: ToolExecutionRecord, b: ToolExecutionRecord): number => {
-  const timestampDiff = resolveToolTimelineTimestamp(b) - resolveToolTimelineTimestamp(a);
-  if (timestampDiff !== 0) {
-    return timestampDiff;
-  }
-  return resolveToolTieBreaker(b).localeCompare(resolveToolTieBreaker(a));
 };
 
 const isCustomToolExecution = (tool: ToolExecutionRecord): boolean =>
@@ -593,7 +456,7 @@ export function buildTimelineItems(
       .replace(/\s{2,}/g, ' ')
       .trim();
   };
-const resolveToolAction = (tool: ToolExecutionRecord): string => {
+  const resolveToolAction = (tool: ToolExecutionRecord): string => {
     const argsAction =
       typeof (tool.arguments as Record<string, unknown> | undefined)?.action === 'string'
         ? ((tool.arguments as Record<string, unknown>)?.action as string)
@@ -786,9 +649,14 @@ const resolveToolAction = (tool: ToolExecutionRecord): string => {
             ? (displayMessage as { clientMessageId?: string }).clientMessageId!
             : '';
         const timestampMs = toTimestampValue(displayMessage.timestamp) ?? 0;
+        const normalizedMessageText = normalizeUserMessageRenderText(messageText);
         const signatureKey = clientMessageId
           ? `client:${clientMessageId}`
-          : `user:${messageText}:${Math.floor(timestampMs / 1000)}`;
+          : normalizedMessageText
+            ? `user:${normalizedMessageText}:${Math.floor(
+                timestampMs / USER_MESSAGE_RENDER_DUPLICATE_WINDOW_MS
+              )}`
+            : `user:${Math.floor(timestampMs / 1000)}`;
         if (seenUserSignatures.has(signatureKey)) {
           return;
         }
@@ -963,8 +831,20 @@ const resolveToolAction = (tool: ToolExecutionRecord): string => {
   const sortedUserItems = [...userItems].sort(
     (a, b) => a.timestamp.getTime() - b.timestamp.getTime()
   );
-  if (!hasAssistantMessage && filteredTools.length > 0 && sortedUserItems.length > 0) {
-    const sortedTools = [...filteredTools].sort(compareToolsByTimelineAsc);
+  const attachedToolKeys = new Set<string>();
+  items.forEach(item => {
+    if (item.type !== 'message' || !Array.isArray(item.data?.tools)) {
+      return;
+    }
+    (item.data.tools as ToolExecutionRecord[]).forEach((tool, toolIndex) => {
+      attachedToolKeys.add(resolveToolExecutionKey(tool, `attached-${toolIndex}`));
+    });
+  });
+  const detachedTools = filteredTools.filter(
+    (tool, toolIndex) => !attachedToolKeys.has(resolveToolExecutionKey(tool, `detached-${toolIndex}`))
+  );
+  if (detachedTools.length > 0 && sortedUserItems.length > 0) {
+    const sortedTools = [...detachedTools].sort(compareToolsByTimelineAsc);
     let toolCursor = 0;
     let lastAssistantMs = Number.NEGATIVE_INFINITY;
     let addedSynthetic = false;

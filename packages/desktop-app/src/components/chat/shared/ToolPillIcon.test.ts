@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 
-import { sanitizeToolPillIconSrc } from './ToolPillIcon';
+import { isEmojiToolPillIcon, sanitizeToolPillIconSrc } from './ToolPillIcon';
 
 describe('sanitizeToolPillIconSrc', () => {
   it('accepts https icon urls', () => {
@@ -35,5 +35,11 @@ describe('sanitizeToolPillIconSrc', () => {
     expect(sanitizeToolPillIconSrc('data:text/html;base64,PGgxPkhlbGxvPC9oMT4=')).toBeNull();
     expect(sanitizeToolPillIconSrc('javascript:alert(1)')).toBeNull();
     expect(sanitizeToolPillIconSrc('file:///tmp/icon.png')).toBeNull();
+  });
+
+  it('treats emoji app icons as inline icons instead of image assets', () => {
+    expect(sanitizeToolPillIconSrc('🔎')).toBeNull();
+    expect(isEmojiToolPillIcon('🔎')).toBe(true);
+    expect(isEmojiToolPillIcon('📁')).toBe(true);
   });
 });

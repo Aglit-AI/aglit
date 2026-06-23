@@ -54,7 +54,7 @@ export const AddTodosResponse = memo(({ args, result, isError, _meta }: ToolResp
       </div>
       {addedItems.length > 0 ? (
         <div className="rounded border border-black/10 bg-white/55 px-2 py-1.5">
-          <ul className="space-y-1">
+          <ul className="list-disc space-y-1 pl-4">
             {addedItems.slice(0, 10).map(item => (
               <li key={item.id} className="break-words text-[10px] text-black">
                 {item.content || (

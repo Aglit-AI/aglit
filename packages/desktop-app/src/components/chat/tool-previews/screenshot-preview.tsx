@@ -16,15 +16,15 @@ export const ScreenshotPreview = memo(
     const [imageError, setImageError] = useState(false);
 
     return (
-      <div className="space-y-3">
-        <div className="flex items-center gap-2 text-blue-300">
+      <div className="space-y-3 text-black">
+        <div className="flex items-center gap-2 text-black">
           {icon}
           <span className="font-medium">{title}</span>
         </div>
-        {reason && <div className="text-[10px] text-slate-500 italic">{reason}</div>}
-        {description && <div className="text-sm text-slate-300">{description}</div>}
+        {reason && <div className="text-[10px] text-black/55 italic">{reason}</div>}
+        {description && <div className="text-sm text-black/70">{description}</div>}
         {screenshotUrl && !imageError && (
-          <div className="rounded-lg border border-slate-700/60 overflow-hidden bg-slate-950">
+          <div className="overflow-hidden rounded-lg border border-black/10 bg-white">
             <SecureImage
               src={screenshotUrl}
               alt={title}
