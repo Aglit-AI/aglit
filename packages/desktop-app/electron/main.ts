@@ -3174,10 +3174,11 @@ const disableElectronHardwareAcceleration = (): void => {
       '--aglit-managed-runtime',
     ].includes(arg)
   );
-  const disableByDefault =
+  const managedRuntime =
     readBooleanSystemSetting('runInVirtualMachine') === true ||
     process.env.AGLIT_MANAGED_RUNTIME === '1' ||
     launchedAsManagedRuntime;
+  const disableByDefault = process.platform === 'linux' && managedRuntime;
   if (
     !parseBoolEnv(process.env.AGLIT_DISABLE_ELECTRON_HARDWARE_ACCELERATION, disableByDefault)
   ) {

@@ -525,6 +525,8 @@ export interface LiveStreamSnapshotQueryOptions {
   includeSnapshots?: boolean;
 }
 
+const DEFAULT_LIVE_STREAM_EVENT_TAIL = 80;
+
 type RuntimeRequestOptions = {
   sessionId?: string;
   headers?: Record<string, string>;
@@ -3042,13 +3044,13 @@ export class RuntimeAPI {
         try {
           const params = new URLSearchParams();
           params.set('agentId', targetAgentId);
-          if (
+          const eventTail =
             typeof options?.tail === 'number' &&
             Number.isFinite(options.tail) &&
             options.tail > 0
-          ) {
-            params.set('tail', String(Math.floor(options.tail)));
-          }
+              ? Math.floor(options.tail)
+              : DEFAULT_LIVE_STREAM_EVENT_TAIL;
+          params.set('tail', String(eventTail));
           if (
             typeof options?.since === 'number' &&
             Number.isFinite(options.since) &&
@@ -3084,9 +3086,11 @@ export class RuntimeAPI {
       });
       const params = new URLSearchParams();
       params.set('agentId', targetAgentId);
-      if (typeof options?.tail === 'number' && Number.isFinite(options.tail) && options.tail > 0) {
-        params.set('tail', String(Math.floor(options.tail)));
-      }
+      const eventTail =
+        typeof options?.tail === 'number' && Number.isFinite(options.tail) && options.tail > 0
+          ? Math.floor(options.tail)
+          : DEFAULT_LIVE_STREAM_EVENT_TAIL;
+      params.set('tail', String(eventTail));
       if (
         typeof options?.since === 'number' &&
         Number.isFinite(options.since) &&

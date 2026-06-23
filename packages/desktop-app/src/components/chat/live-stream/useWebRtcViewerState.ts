@@ -134,6 +134,10 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
     if (typeof window === 'undefined') {
       return;
     }
+    const shouldLogViewerState =
+      (window as any).__AGLIT_DEBUG_WEBRTC__ === true ||
+      window.location.search.includes('debugWebRtc=1') ||
+      window.localStorage.getItem('aglit.debugWebRtc') === '1';
     const debugState = {
       component: 'useWebRtcViewerState',
       sessionId: sessionId ?? null,
@@ -156,7 +160,9 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
     };
     (window as any).__aglitRemoteDesktopWebRtcDebugState = nextDebugState;
     (window as any).__AGLIT_REMOTE_DESKTOP_WEBRTC_DEBUG__ = nextDebugState;
-    console.log('[WebRTCLiveStreamWindow] Viewer state', debugState);
+    if (shouldLogViewerState) {
+      console.log('[WebRTCLiveStreamWindow] Viewer state', debugState);
+    }
   }, [
     sessionId,
     streamId,
