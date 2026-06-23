@@ -98,6 +98,21 @@ const getLastActivityMs = (summary: P1ChatConversationSummary): number => {
   return Number.isFinite(parsed) ? parsed : 0;
 };
 
+const parseTimestampMs = (value: unknown): number => {
+  if (value instanceof Date) {
+    const timestamp = value.getTime();
+    return Number.isFinite(timestamp) ? timestamp : 0;
+  }
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : 0;
+  }
+  if (typeof value !== 'string' || !value.trim()) {
+    return 0;
+  }
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+
 const getCreatedMs = (summary: P1ChatConversationSummary): number => {
   const context = getSummaryContext(summary);
   const value =
@@ -109,10 +124,9 @@ const getCreatedMs = (summary: P1ChatConversationSummary): number => {
   return Number.isFinite(parsed) ? parsed : 0;
 };
 
-const formatRelativeActivity = (summary: P1ChatConversationSummary): string => {
-  const timestamp = getLastActivityMs(summary);
+const formatRelativeTimestamp = (timestamp: number, emptyLabel: string): string => {
   if (!timestamp) {
-    return 'No activity';
+    return emptyLabel;
   }
   const diffMs = Math.max(0, Date.now() - timestamp);
   const minute = 60 * 1000;
@@ -128,6 +142,29 @@ const formatRelativeActivity = (summary: P1ChatConversationSummary): string => {
     return `${Math.floor(diffMs / hour)}h ago`;
   }
   return `${Math.floor(diffMs / day)}d ago`;
+};
+
+const formatRelativeActivity = (summary: P1ChatConversationSummary): string =>
+  formatRelativeTimestamp(getLastActivityMs(summary), 'No activity');
+
+const getTaskLastAgentUpdateMs = (
+  summary: P1ChatConversationSummary,
+  conversation?: SessionConversation
+): number => {
+  const messages = Array.isArray(conversation?.messages) ? conversation.messages : [];
+  for (const message of [...messages].reverse()) {
+    if (message.role !== 'assistant') {
+      continue;
+    }
+    const messageRecord = message as unknown as Record<string, unknown>;
+    const timestamp = parseTimestampMs(
+      messageRecord.timestamp ?? messageRecord.createdAt ?? messageRecord.updatedAt
+    );
+    if (timestamp > 0) {
+      return timestamp;
+    }
+  }
+  return getLastActivityMs(summary);
 };
 
 type TaskCardPreviewParts = {
@@ -1386,6 +1423,10 @@ export function TaskBoardPanel({
                     const triggerTags = getTaskTriggerTags(summary);
                     const requesterEmail = getRequesterEmail(summary);
                     const taskActionId = getTaskActionId(summary);
+                    const lastAgentUpdateLabel = formatRelativeTimestamp(
+                      getTaskLastAgentUpdateMs(summary, conversation),
+                      'No agent update'
+                    );
                     const canRunTask = Boolean(
                       onRunTask && taskActionId && column.id === 'not-started'
                     );
@@ -1512,7 +1553,11 @@ export function TaskBoardPanel({
                           <span className="truncate">
                             {requesterEmail ? `Requested by ${requesterEmail}` : null}
                           </span>
-                          <span className="shrink-0">{summary.messageCount ?? 0} messages</span>
+                          <span className="shrink-0">
+                            {lastAgentUpdateLabel === 'No agent update'
+                              ? lastAgentUpdateLabel
+                              : `Updated ${lastAgentUpdateLabel}`}
+                          </span>
                         </div>
                       </button>
                     );
