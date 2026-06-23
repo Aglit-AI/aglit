@@ -132,7 +132,7 @@ describe('getTaskStatusBucket', () => {
     ).toBe('in-progress');
   });
 
-  it('treats a completed task record as done even when the summary status is still active', () => {
+  it('keeps completed task metadata in progress until the agent hands off to the user', () => {
     expect(
       getTaskStatusBucket(
         makeSummary({
@@ -144,6 +144,57 @@ describe('getTaskStatusBucket', () => {
             task: {
               id: 'task-1',
               status: 'completed',
+              trigger: [],
+            },
+          },
+        })
+      )
+    ).toBe('in-progress');
+  });
+
+  it('treats completed task metadata as done after the agent responds to the user', () => {
+    expect(
+      getTaskStatusBucket(
+        makeSummary({
+          status: 'active',
+          sessionContext: {
+            taskId: 'task-1',
+            status: 'completed',
+            recentPreviewLatestKind: 'respond_to_user',
+            task: {
+              id: 'task-1',
+              status: 'completed',
+              trigger: [],
+            },
+          },
+        })
+      )
+    ).toBe('done');
+  });
+
+  it('treats a clarification request as a terminal handoff when todos are resolved', () => {
+    expect(
+      getTaskStatusBucket(
+        makeSummary({
+          status: 'active',
+          sessionContext: {
+            taskId: 'task-1',
+            status: 'active',
+            recentPreviewLatestKind: 'request_clarification',
+            todoSummary: {
+              total: 1,
+              pending: 0,
+              inProgress: 0,
+              processing: 0,
+              completed: 1,
+              cancelled: 0,
+              unresolved: 0,
+              allResolved: true,
+              unresolvedIds: [],
+            },
+            task: {
+              id: 'task-1',
+              status: 'active',
               trigger: [],
             },
           },
@@ -172,7 +223,7 @@ describe('getTaskStatusBucket', () => {
     ).toBe('not-started');
   });
 
-  it('places on-demand task definitions with empty triggers in recurring templates', () => {
+  it('places on-demand task definitions with empty triggers in backlog', () => {
     expect(
       getTaskStatusBucket(
         makeSummary({
@@ -193,7 +244,7 @@ describe('getTaskStatusBucket', () => {
           },
         })
       )
-    ).toBe('recurring');
+    ).toBe('not-started');
   });
 
   it('recognizes on-demand task definitions from their category metadata', () => {
@@ -214,6 +265,6 @@ describe('getTaskStatusBucket', () => {
           },
         })
       )
-    ).toBe('recurring');
+    ).toBe('not-started');
   });
 });
