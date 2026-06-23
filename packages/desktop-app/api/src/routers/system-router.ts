@@ -3257,14 +3257,87 @@ export function createSystemRouter(
     handler: hasCompletedSetupHandler,
   });
 
-  // Global cleanup endpoint (currently a no-op; cleanup disabled to preserve reusable streams)
-  const cleanupHandler = createTypedHandler<'/system/cleanup', 'post'>(async (_req, res) => {
+  const pruneStaleSessionDirectories = (options?: { olderThanDays?: number; maxDirs?: number }) => {
+    const olderThanDays = Math.max(1, Math.min(365, options?.olderThanDays ?? 14));
+    const maxDirs = Math.max(1, Math.min(500, options?.maxDirs ?? 200));
+    const sessionsDir = path.join(PathManager.getUserDataPath(), 'sessions');
+    const cutoffMs = Date.now() - olderThanDays * 24 * 60 * 60 * 1000;
+    const removed: string[] = [];
+    const skipped: Array<{ name: string; reason: string }> = [];
+
+    if (!fs.existsSync(sessionsDir)) {
+      return { sessionsDir, olderThanDays, maxDirs, removed, skipped };
+    }
+
+    const entries = fs
+      .readdirSync(sessionsDir, { withFileTypes: true })
+      .filter(entry => entry.isDirectory())
+      .map(entry => {
+        const fullPath = path.join(sessionsDir, entry.name);
+        try {
+          return { name: entry.name, fullPath, stat: fs.statSync(fullPath) };
+        } catch {
+          return null;
+        }
+      })
+      .filter((entry): entry is { name: string; fullPath: string; stat: fs.Stats } =>
+        Boolean(entry)
+      )
+      .sort((a, b) => a.stat.mtimeMs - b.stat.mtimeMs);
+
+    for (const entry of entries) {
+      if (removed.length >= maxDirs) {
+        break;
+      }
+      if (entry.name === 'hidden' || entry.name.startsWith('stream-only-')) {
+        skipped.push({ name: entry.name, reason: 'protected' });
+        continue;
+      }
+      if (entry.stat.mtimeMs > cutoffMs) {
+        continue;
+      }
+      try {
+        fs.rmSync(entry.fullPath, { recursive: true, force: true });
+        removed.push(entry.name);
+      } catch (error) {
+        skipped.push({
+          name: entry.name,
+          reason: error instanceof Error ? error.message : 'remove_failed',
+        });
+      }
+    }
+
+    return { sessionsDir, olderThanDays, maxDirs, removed, skipped };
+  };
+
+  // Global cleanup endpoint. Keep this bounded so cleanup cannot monopolize a busy VM.
+  const cleanupHandler = createTypedHandler<'/system/cleanup', 'post'>(async (req, res) => {
     try {
-      console.log('🧹 [System] Cleanup endpoint invoked (noop to preserve reusable streams)');
+      const olderThanDays = Number.parseInt(String(req.query?.olderThanDays ?? '14'), 10);
+      const maxDirs = Number.parseInt(String(req.query?.maxDirs ?? '200'), 10);
+      const staleSessions = pruneStaleSessionDirectories({
+        olderThanDays: Number.isFinite(olderThanDays) ? olderThanDays : 14,
+        maxDirs: Number.isFinite(maxDirs) ? maxDirs : 200,
+      });
+      console.log('🧹 [System] Cleanup endpoint pruned stale sessions', {
+        sessionsDir: staleSessions.sessionsDir,
+        olderThanDays: staleSessions.olderThanDays,
+        removedCount: staleSessions.removed.length,
+        skippedCount: staleSessions.skipped.length,
+      });
 
       res.json({
         success: true,
-        message: 'Cleanup skipped (temporarily disabled)',
+        message: 'Cleanup complete',
+        staleSessions: {
+          sessionsDir: staleSessions.sessionsDir,
+          olderThanDays: staleSessions.olderThanDays,
+          maxDirs: staleSessions.maxDirs,
+          removedCount: staleSessions.removed.length,
+          removed: staleSessions.removed.slice(0, 50),
+          skippedCount: staleSessions.skipped.length,
+          skipped: staleSessions.skipped.slice(0, 20),
+        },
         timestamp: new Date().toISOString(),
       });
     } catch (error) {
