@@ -243,7 +243,6 @@ export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
       },
     ],
     resourcePolicy: {
-      maxAutostartVisualStreams: 3,
       keepLastFrameThumbnails: true,
     },
   },
