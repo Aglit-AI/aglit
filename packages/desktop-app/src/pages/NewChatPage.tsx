@@ -163,6 +163,17 @@ const truncateWorkspaceReviewText = (value: string, maxLength = 220): string => 
   return `${normalized.slice(0, maxLength - 3).trim()}...`;
 };
 
+
+const isWorkspaceReviewTransportStatus = (value: string): boolean => {
+  const normalized = value.trim().toLowerCase();
+  return (
+    normalized.startsWith('tool chat did not finish') ||
+    normalized.startsWith('tool p1_chat did not finish') ||
+    normalized.includes('no output captured yet') ||
+    normalized.includes('process status: running')
+  );
+};
+
 const WORKSPACE_REVIEW_STREAMING_TODOS = [
   'Inspecting in-progress tasks',
   'Checking needs-attention runs',
@@ -2074,6 +2085,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const onSelectRemoteHeaderWorkspace = useRemoteBootstrapStore(
     state => state.onSelectRemoteHeaderWorkspace
   );
+  const onSelectRemoteHeaderDeviceWorkspace = useRemoteBootstrapStore(
+    state => state.onSelectRemoteHeaderDeviceWorkspace
+  );
   const writeDevNewChatDebug = React.useCallback((payload: unknown) => {
     if (typeof window === 'undefined') {
       return;
@@ -2669,6 +2683,26 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 : null;
       if (!nextText) {
         throw new Error('The task update returned no text.');
+      }
+      if (isWorkspaceReviewTransportStatus(nextText)) {
+        const pendingText = 'The workspace audit is still running. I will update this when Agle returns a real task summary.';
+        const pendingMarkdown = [
+          `Status: ${pendingText}`,
+          'Todos:',
+          ...WORKSPACE_REVIEW_STREAMING_TODOS.map(todo => `- [ ] ${todo}`),
+          'Blockers: Waiting for the task review chat to finish.',
+        ].join('\n');
+        const pendingUpdatedAt = Date.now();
+        setWorkspaceReviewUpdateText(pendingText);
+        setWorkspaceReviewMarkdown(pendingMarkdown);
+        setWorkspaceReviewUpdatedAt(pendingUpdatedAt);
+        persistWorkspaceReviewUpdate(workspaceId, agentId, {
+          text: pendingText,
+          markdown: pendingMarkdown,
+          updatedAt: pendingUpdatedAt,
+        });
+        await tasksQuery.refetch();
+        return;
       }
       const nextUpdatedAt = Date.now();
       const nextHeaderText = truncateWorkspaceReviewText(
@@ -7369,6 +7403,16 @@ export const NewChatPage = React.memo(function NewChatPage() {
       }}
       workspaces={headerSelectorWorkspaces}
       selectedWorkspaceId={headerSelectorSelectedWorkspaceId}
+      onSelectDeviceWorkspace={(deviceId, workspaceId) => {
+        if (onSelectRemoteHeaderDeviceWorkspace) {
+          onSelectRemoteHeaderDeviceWorkspace(deviceId, workspaceId);
+          setSelectedWorkspaceId(workspaceId, { selectionMode: 'auto' });
+          return;
+        }
+        onSelectRemoteHeaderDevice?.(deviceId);
+        onSelectRemoteHeaderWorkspace?.(workspaceId);
+        setSelectedWorkspaceId(workspaceId, { selectionMode: 'auto' });
+      }}
       onSelectWorkspace={workspaceId => {
         const nextWorkspace = headerSelectorWorkspaces.find(
           workspace => workspace.id === workspaceId

@@ -1166,6 +1166,7 @@ export interface RemoteAppBootstrapState {
   onSelectRemoteHeaderDevice: (deviceId: string) => void;
   onDeleteRemoteHeaderDevice: (deviceId: string) => void | Promise<void>;
   onSelectRemoteHeaderWorkspace: (workspaceId: string) => void;
+  onSelectRemoteHeaderDeviceWorkspace: (deviceId: string, workspaceId: string) => void;
   shouldShowMobileAppHint: boolean;
   onDownloadClick: (platform: 'ios' | 'android') => void;
   showLoginDialog: boolean;
@@ -2873,6 +2874,47 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     ]
   );
 
+  const handleRemoteHeaderDeviceWorkspaceSelect = useCallback(
+    (nextDeviceId: string, nextWorkspaceId: string) => {
+      const normalizedDeviceId = nextDeviceId.trim();
+      const normalizedWorkspaceId = nextWorkspaceId.trim();
+      if (!normalizedDeviceId || !normalizedWorkspaceId) {
+        return;
+      }
+      if (
+        normalizedDeviceId === remoteHeaderSelectedDeviceId &&
+        normalizedWorkspaceId === workspaceReferenceId
+      ) {
+        return;
+      }
+      setError(null);
+      lastAuthenticatedScopeRef.current = null;
+      clearStaleRemoteWorkspaceSessionState();
+      setIsRemoteScopeSwitching(true);
+      setIsInitializing(true);
+      setIsAuthenticated(false);
+      setRemoteRuntimeAuthReady(false);
+      setShowLoginDialog(false);
+      setShowTwoFactorPage(false);
+      clearRemoteResolvedContext();
+      setRemoteHeaderSelectedDeviceId(normalizedDeviceId);
+      const nextView = routeView === 'chat' ? 'new-chat' : routeView;
+      replaceRoute({
+        deviceId: normalizedDeviceId,
+        workspaceId: normalizedWorkspaceId,
+        view: nextView,
+        sessionId: null,
+      });
+    },
+    [
+      clearRemoteResolvedContext,
+      remoteHeaderSelectedDeviceId,
+      replaceRoute,
+      routeView,
+      workspaceReferenceId,
+    ]
+  );
+
   const handleDownloadClick = useCallback((platform: 'ios' | 'android') => {
     analyticsService.trackEvent('download_click', {
       platform,
@@ -2913,6 +2955,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       onSelectRemoteHeaderDevice: handleRemoteHeaderDeviceSelect,
       onDeleteRemoteHeaderDevice: handleRemoteHeaderDeviceDelete,
       onSelectRemoteHeaderWorkspace: handleRemoteHeaderWorkspaceSelect,
+      onSelectRemoteHeaderDeviceWorkspace: handleRemoteHeaderDeviceWorkspaceSelect,
       shouldShowMobileAppHint,
       onDownloadClick: handleDownloadClick,
       showLoginDialog,
@@ -2933,6 +2976,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     handleLoginSuccess,
     handleRemoteHeaderDeviceDelete,
     handleRemoteHeaderDeviceSelect,
+    handleRemoteHeaderDeviceWorkspaceSelect,
     handleRemoteHeaderWorkspaceSelect,
     refreshRemoteHeaderDevices,
     handleTwoFactorComplete,
@@ -2972,6 +3016,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     onSelectRemoteHeaderDevice: handleRemoteHeaderDeviceSelect,
     onDeleteRemoteHeaderDevice: handleRemoteHeaderDeviceDelete,
     onSelectRemoteHeaderWorkspace: handleRemoteHeaderWorkspaceSelect,
+    onSelectRemoteHeaderDeviceWorkspace: handleRemoteHeaderDeviceWorkspaceSelect,
     shouldShowMobileAppHint,
     onDownloadClick: handleDownloadClick,
     showLoginDialog,

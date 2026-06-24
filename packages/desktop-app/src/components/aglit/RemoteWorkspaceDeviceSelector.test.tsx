@@ -624,4 +624,74 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
 
     await cleanup();
   });
+  it('selects flattened employee rows with one atomic device/workspace callback', async () => {
+    const workspace = createWorkspace({
+      id: '5c380cb04542b8c3a1d56ae108cd7c7d',
+      label: 'Aglit',
+      slug: 'aglit-workspace',
+      companyId: 'aglit.ai',
+      companyName: 'Aglit AI',
+      primaryAssistantName: 'Agle',
+    });
+    const firstDevice = createManagedDevice({
+      deviceId: 'first-device',
+      deviceName: 'Miki',
+      managedWorkspaces: [
+        {
+          workspaceId: workspace.id,
+          slug: workspace.slug,
+          companyId: 'aglit.ai',
+          companyName: 'Aglit AI',
+        },
+      ],
+    });
+    const secondDevice = createManagedDevice({
+      deviceId: 'second-device',
+      deviceName: 'Agle',
+      managedWorkspaces: [
+        {
+          workspaceId: workspace.id,
+          slug: workspace.slug,
+          companyId: 'aglit.ai',
+          companyName: 'Aglit AI',
+        },
+      ],
+    });
+    const onSelectDevice = jest.fn<(deviceId: string) => void>();
+    const onSelectWorkspace = jest.fn<(workspaceId: string) => void>();
+    const onSelectDeviceWorkspace = jest.fn<(deviceId: string, workspaceId: string) => void>();
+
+    const { host, cleanup } = await renderSelector(
+      <RemoteWorkspaceDeviceSelector
+        devices={[firstDevice, secondDevice]}
+        selectedDeviceId={firstDevice.deviceId}
+        onSelectDevice={onSelectDevice}
+        workspaces={[workspace]}
+        selectedWorkspaceId={workspace.id}
+        onSelectWorkspace={onSelectWorkspace}
+        onSelectDeviceWorkspace={onSelectDeviceWorkspace}
+        flattenWorkspaces={true}
+      />
+    );
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="Select employee"]')?.click();
+    });
+
+    const secondEmployeeButton = Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find(
+      button => button.textContent?.includes('Agle')
+    );
+    expect(secondEmployeeButton).toBeTruthy();
+
+    await act(async () => {
+      secondEmployeeButton?.click();
+    });
+
+    expect(onSelectDeviceWorkspace).toHaveBeenCalledTimes(1);
+    expect(onSelectDeviceWorkspace).toHaveBeenCalledWith(secondDevice.deviceId, workspace.id);
+    expect(onSelectDevice).not.toHaveBeenCalled();
+    expect(onSelectWorkspace).not.toHaveBeenCalled();
+
+    await cleanup();
+  });
 });

@@ -39,6 +39,7 @@ import {
 } from '../components/tasks/taskStatus';
 import { buildRemoteAccessViewPath } from '../config/api';
 import { INITIAL_SESSION_HISTORY_PAGE_SIZE } from '../constants/sessionHistoryPagination';
+import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
 import { useRemoteWorkspaceSelection } from '../hooks/useRemoteWorkspaceSelection';
 import {
   type TaskSequenceGraph,
@@ -784,6 +785,33 @@ const truncateTaskSummaryPreview = (value: string, maxLength = 180): string => {
   return `${normalized.slice(0, maxLength - 3).trim()}...`;
 };
 
+
+const isTaskReviewTransportStatus = (value: string): boolean => {
+  return Boolean(getTaskReviewTransportStatusReason(value));
+};
+const getTaskReviewTransportStatusReason = (value: string): string | null => {
+  const normalized = value.trim().toLowerCase();
+  if (normalized.includes('quota') || normalized.includes('rate limit')) {
+    return 'quota or rate limit interrupted the review chat';
+  }
+  if (normalized.includes('pending_execution') || normalized.includes('pending execution')) {
+    return 'tool execution is still pending';
+  }
+  if (
+    normalized.startsWith('tool chat did not finish') ||
+    normalized.startsWith('tool p1_chat did not finish')
+  ) {
+    return 'review chat did not finish';
+  }
+  if (normalized.includes('no output captured yet')) {
+    return 'no review output has been captured yet';
+  }
+  if (normalized.includes('process status: running')) {
+    return 'review process is still running';
+  }
+  return null;
+};
+
 const TASK_REVIEW_STREAMING_TODOS = [
   'Inspecting in-progress tasks',
   'Checking needs-attention runs',
@@ -892,6 +920,8 @@ const buildTaskHeaderUpdatePrompt = (input: {
     '- [ ] Follow-up item or blocker',
     'Blockers: one short sentence, or "None".',
     'Focus on what is stuck, why it is stuck, which tasks need attention, and which tools or flows looked flaky or slowed the agent down.',
+    'Call out duplicate active tasks, stale in-progress work, completed-looking tasks without final user replies or proof, quota/rate-limit blockers, pending tool executions, missing browser/MCP/terminal capabilities, and unclear recovery hints when present.',
+    'If a tool is flaky, name the tool/action and the operator-visible symptom, then recommend the next concrete recovery step.',
     'Mention completed work only if it changes the operator decision. Do not repeat status counts.',
     'Do not include markdown headings, raw tool output, or screenshots.',
     workspaceId ? `Workspace ID: ${workspaceId}` : '',
@@ -1501,6 +1531,9 @@ export const TasksPage = React.memo(function TasksPage() {
   const onSelectRemoteHeaderWorkspace = useRemoteBootstrapStore(
     state => state.onSelectRemoteHeaderWorkspace
   );
+  const onSelectRemoteHeaderDeviceWorkspace = useRemoteBootstrapStore(
+    state => state.onSelectRemoteHeaderDeviceWorkspace
+  );
   const replaceRemoteRoute = useRemoteRouteStore(state => state.replaceRoute);
   const taskSummaries = useSessionHistoryStore(state => state.summaries);
   const sessionTasksLoading = useSessionHistoryStore(state => state.loading);
@@ -1638,8 +1671,7 @@ export const TasksPage = React.memo(function TasksPage() {
     () => deriveWorkspaceTaskIdPrefix(selectedWorkspace),
     [selectedWorkspace]
   );
-  const remoteScopedAgentReady =
-    !isRemoteScopedPage || Boolean(!isResolvingRoutedWorkspace && selectedWorkspaceTaskScopeId);
+  const remoteScopedAgentReady = !isRemoteScopedPage || Boolean(selectedWorkspaceTaskScopeId);
   const shouldLoadTasks = isRemoteScopedPage
     ? Boolean(remoteScopedAgentReady && taskAgentId && selectedWorkspaceTaskScopeId)
     : true;
@@ -1677,6 +1709,7 @@ export const TasksPage = React.memo(function TasksPage() {
     return `${workspaceKey}:${deviceKey}:${agentKey}`;
   }, [selectedWorkspaceTaskScopeId, taskAgentId, taskDeviceId]);
   const [allowTaskHardLoading, setAllowTaskHardLoading] = React.useState(true);
+  useActiveSessionsStream(shouldLoadTasks && Boolean(taskAgentId), taskAgentId, taskLoadingScopeKey);
   React.useEffect(() => {
     setAllowTaskHardLoading(true);
     const timeout = window.setTimeout(() => {
@@ -1698,7 +1731,7 @@ export const TasksPage = React.memo(function TasksPage() {
     if (taskSessionHistoryLoadKeyRef.current === requestKey) {
       return;
     }
-    const delayMs = taskDefinitionCount > 0 ? 750 : 1500;
+    const delayMs = isRemoteScopedPage ? 0 : taskDefinitionCount > 0 ? 750 : 1500;
     const timeout = window.setTimeout(() => {
       taskSessionHistoryLoadKeyRef.current = requestKey;
       void loadRecentConversations(TASK_SESSION_HISTORY_LIMIT, taskAgentId, 0, {
@@ -1710,6 +1743,7 @@ export const TasksPage = React.memo(function TasksPage() {
     }, delayMs);
     return () => window.clearTimeout(timeout);
   }, [
+    isRemoteScopedPage,
     loadRecentConversations,
     selectedWorkspaceTaskScopeId,
     shouldLoadTasks,
@@ -1919,7 +1953,6 @@ export const TasksPage = React.memo(function TasksPage() {
   const tasksLoading =
     !hasTaskRows &&
     (!remoteScopedAgentReady ||
-      isResolvingRoutedWorkspace ||
       (shouldLoadTasks &&
         allowTaskHardLoading &&
         (tasksQuery.isLoading || tasksQuery.isFetching || sessionTasksLoading)));
@@ -2055,6 +2088,27 @@ export const TasksPage = React.memo(function TasksPage() {
                 : null;
       if (!nextText) {
         throw new Error('The task update returned no text.');
+      }
+      const transportStatusReason = getTaskReviewTransportStatusReason(nextText);
+      if (transportStatusReason) {
+        const pendingText = `Workspace audit pending: ${transportStatusReason}.`;
+        const pendingMarkdown = [
+          `Status: ${pendingText}`,
+          'Todos:',
+          ...TASK_REVIEW_STREAMING_TODOS.map(todo => `- [ ] ${todo}`),
+          `Blockers: ${transportStatusReason}; retry the update or open the review chat if it does not finish.`,
+        ].join('\n');
+        const pendingUpdatedAt = Date.now();
+        setTaskReviewUpdateText(pendingText);
+        setTaskReviewMarkdown(pendingMarkdown);
+        setTaskReviewUpdatedAt(pendingUpdatedAt);
+        persistTaskReviewUpdate(workspaceId, taskAgentId, {
+          text: pendingText,
+          markdown: pendingMarkdown,
+          updatedAt: pendingUpdatedAt,
+        });
+        await handleTasksChanged();
+        return;
       }
       const nextUpdatedAt = Date.now();
       const nextHeaderText = truncateTaskSummaryPreview(extractTaskReviewStatusText(nextText), 220);
@@ -2477,6 +2531,16 @@ export const TasksPage = React.memo(function TasksPage() {
       }}
       workspaces={headerWorkspaces}
       selectedWorkspaceId={selectedHeaderWorkspaceId}
+      onSelectDeviceWorkspace={(deviceId, workspaceId) => {
+        if (onSelectRemoteHeaderDeviceWorkspace) {
+          onSelectRemoteHeaderDeviceWorkspace(deviceId, workspaceId);
+          setSelectedWorkspaceId(workspaceId, { selectionMode: 'auto' });
+          return;
+        }
+        onSelectRemoteHeaderDevice?.(deviceId);
+        onSelectRemoteHeaderWorkspace?.(workspaceId);
+        setSelectedWorkspaceId(workspaceId, { selectionMode: 'auto' });
+      }}
       onSelectWorkspace={workspaceId => {
         onSelectRemoteHeaderWorkspace?.(workspaceId);
         setSelectedWorkspaceId(workspaceId, { selectionMode: 'auto' });
@@ -2799,7 +2863,6 @@ export const TasksPage = React.memo(function TasksPage() {
                 dependencySummaries={combinedTaskSummaries}
                 visibleColumnIds={visibleTaskColumnIds}
                 loading={tasksLoading}
-                syncing={tasksSyncing}
                 searchQuery=""
                 showHeader={false}
                 onNewTask={handleNewTask}
@@ -2814,7 +2877,7 @@ export const TasksPage = React.memo(function TasksPage() {
                 summaries={statusFilteredTaskSummaries}
                 issuePrefix={taskIssuePrefix}
                 issueKeyBySummaryId={issueKeyBySummaryId}
-                loading={tasksLoading || tasksSyncing}
+                loading={tasksLoading}
               />
             )}
           </section>

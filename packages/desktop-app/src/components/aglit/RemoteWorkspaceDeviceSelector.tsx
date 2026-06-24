@@ -33,6 +33,7 @@ interface RemoteWorkspaceDeviceSelectorProps {
   workspaces: readonly AglitWorkspace[];
   selectedWorkspaceId: string;
   onSelectWorkspace: (workspaceId: string) => void;
+  onSelectDeviceWorkspace?: (deviceId: string, workspaceId: string) => void;
   onRefresh?: () => Promise<void> | void;
   refreshing?: boolean;
   flattenWorkspaces?: boolean;
@@ -704,6 +705,7 @@ export function RemoteWorkspaceDeviceSelector({
   workspaces,
   selectedWorkspaceId,
   onSelectWorkspace,
+  onSelectDeviceWorkspace,
   onRefresh,
   refreshing = false,
   flattenWorkspaces = false,
@@ -1116,8 +1118,12 @@ export function RemoteWorkspaceDeviceSelector({
                         type="button"
                         title={tooltip}
                         onClick={() => {
-                          onSelectDevice(device.deviceId);
-                          onSelectWorkspace(workspace.id);
+                          if (onSelectDeviceWorkspace) {
+                            onSelectDeviceWorkspace(device.deviceId, workspace.id);
+                          } else {
+                            onSelectDevice(device.deviceId);
+                            onSelectWorkspace(workspace.id);
+                          }
                           setIsOpen(false);
                         }}
                         className={`flex w-full items-center gap-3 rounded-[14px] border py-2.5 pl-3 text-left transition ${
