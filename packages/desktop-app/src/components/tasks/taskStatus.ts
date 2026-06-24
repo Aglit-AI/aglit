@@ -87,25 +87,41 @@ const isTaskDefinitionSummary = (summary: P1ChatConversationSummary): boolean =>
   );
 };
 
+const getNestedRunStatus = (value: unknown): string => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return '';
+  }
+  const record = value as Record<string, unknown>;
+  return normalizeText(record.status ?? record.runStatus ?? record.resultStatus);
+};
+
 const getTaskRecordStatus = (summary: P1ChatConversationSummary): string => {
   const context = getSummaryContext(summary);
   const task = getTaskRecord(summary);
   const status =
-    typeof task?.status === 'string'
-      ? task.status
-      : typeof context?.status === 'string'
-        ? context.status
-        : typeof summary.status === 'string'
-          ? summary.status
-          : '';
-  return status.trim().toLowerCase();
+    normalizeText(task?.latestRunStatus) ||
+    normalizeText(task?.lastRunStatus) ||
+    getNestedRunStatus(task?.latestRun) ||
+    getNestedRunStatus(task?.lastRun) ||
+    getNestedRunStatus(task?.taskRun) ||
+    getNestedRunStatus(task?.latestTaskRun) ||
+    normalizeText(context?.latestRunStatus) ||
+    normalizeText(context?.lastRunStatus) ||
+    getNestedRunStatus(context?.latestRun) ||
+    getNestedRunStatus(context?.lastRun) ||
+    getNestedRunStatus(context?.taskRun) ||
+    getNestedRunStatus(context?.latestTaskRun) ||
+    normalizeText(task?.status) ||
+    normalizeText(context?.status) ||
+    normalizeText(summary.status);
+  return status;
 };
 
 const getSummaryStatus = (summary: P1ChatConversationSummary): string =>
   typeof summary.status === 'string' ? summary.status.trim().toLowerCase() : '';
 
 const ACTIVE_STATUSES = new Set(['active', 'running', 'in-progress', 'in_progress']);
-const COMPLETED_STATUSES = new Set(['completed', 'complete', 'done', 'finished', 'ended']);
+const COMPLETED_STATUSES = new Set(['completed', 'complete', 'done', 'finished', 'ended', 'succeeded']);
 const BLOCKED_STATUSES = new Set([
   'blocked',
   'cancelled',

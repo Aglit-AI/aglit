@@ -68,6 +68,23 @@ describe('getTaskStatusBucket', () => {
     ).toBe('in-progress');
   });
 
+  it('uses latest running task run status before draft task metadata', () => {
+    expect(
+      getTaskStatusBucket(
+        makeSummary({
+          status: 'active',
+          sessionContext: {
+            recentPreviewLatestKind: 'task_definition',
+            task: {
+              status: 'draft',
+              latestRunStatus: 'running',
+            },
+          },
+        })
+      )
+    ).toBe('in-progress');
+  });
+
   it('keeps a task with incomplete total todo count in progress even when pending counts are missing', () => {
     expect(
       getTaskStatusBucket(
