@@ -116,6 +116,7 @@ const DEFAULT_TASK_EXECUTION_METADATA: TaskExecutionMetadata = {
 };
 const DEFAULT_TASK_POLL_INTERVAL_MS = 10_000;
 const DEFAULT_TASK_FAILURE_RETRY_DELAY_MS = 30 * 60_000;
+const DEFAULT_TASK_ACTIVE_IDLE_TIMEOUT_MS = 10 * 60_000;
 const DEFAULT_MAX_SCHEDULED_TASK_RUNS = 3;
 const DEFAULT_MAX_SCHEDULED_TASK_STARTS_PER_TICK = 1;
 const MS_PER_MINUTE = 60_000;
@@ -915,8 +916,43 @@ function hasFinalMessageCompletionEvidence(result: unknown): boolean {
   if (!meta) {
     return false;
   }
+  const completionMode =
+    typeof meta['completionMode'] === 'string'
+      ? meta['completionMode'].trim().toLowerCase()
+      : typeof meta['completion_mode'] === 'string'
+        ? meta['completion_mode'].trim().toLowerCase()
+        : '';
+  if (
+    completionMode === 'finalized' ||
+    completionMode === 'final_response' ||
+    completionMode === 'respond_to_user'
+  ) {
+    return true;
+  }
   const finalMessage = meta['finalMessage'] ?? meta['final_message'];
-  return typeof finalMessage === 'string' && finalMessage.trim().length > 0;
+  if (typeof finalMessage === 'string' && finalMessage.trim().length > 0) {
+    return true;
+  }
+  const content = result['content'];
+  if (Array.isArray(content)) {
+    return content.some(item => {
+      if (!isRecord(item)) {
+        return false;
+      }
+      const text = item['text'];
+      return typeof text === 'string' && text.trim().length > 0;
+    });
+  }
+  return false;
+}
+
+const PLACEHOLDER_TASK_PROMPTS = new Set([
+  'describe the task that should be performed.',
+  'describe the task that should be performed',
+]);
+
+function isPlaceholderTaskPrompt(value: unknown): boolean {
+  return typeof value === 'string' && PLACEHOLDER_TASK_PROMPTS.has(value.trim().toLowerCase());
 }
 
 function isAwaitFinalMessageRequested(toolArgs: Record<string, unknown>): boolean {
@@ -1981,6 +2017,7 @@ export class TaskSchedulerService {
         execution = await this.startTaskExecution(task, { triggerSource: 'time' });
       } catch (error) {
         this.decrementActiveRun(task.id);
+        scheduledStartsReservedThisTick = Math.max(0, scheduledStartsReservedThisTick - 1);
         console.error(`❌ [TaskScheduler] Failed to start scheduled task ${task.id}:`, error);
         continue;
       }
@@ -2096,6 +2133,7 @@ export class TaskSchedulerService {
       await this.taskService.recordTaskRun(task.id, {
         id: workflowContext.runId,
         status: 'running',
+        chatSessionId: taskSessionId,
         startedAt: startedAt.toISOString(),
         summary: `Task "${task.name}" is running.`,
         triggerSnapshot: {
@@ -2108,6 +2146,10 @@ export class TaskSchedulerService {
           workflowContext,
         },
         logs: workflowContext.logs,
+      });
+      await this.taskService.updateTask(task.id, {
+        chatSessionId: taskSessionId,
+        nextRunAt: null,
       });
     } catch (error) {
       console.error('⚠️ [TaskScheduler] Failed to record initial task run state:', error);
@@ -2146,6 +2188,8 @@ export class TaskSchedulerService {
       const parsed = JSON.parse(fs.readFileSync(invocationPath, 'utf8')) as {
         pid?: unknown;
         status?: unknown;
+        lastActivity?: unknown;
+        hasPendingApproval?: unknown;
       };
       if (parsed.status && parsed.status !== 'active') {
         return false;
@@ -2154,8 +2198,70 @@ export class TaskSchedulerService {
       if (!pid) {
         return false;
       }
-      process.kill(pid, 0);
+      if (!this.isNonZombieProcessAlive(pid)) {
+        return false;
+      }
+      if (parsed.hasPendingApproval === true) {
+        return true;
+      }
+      const lastActivity =
+        typeof parsed.lastActivity === 'number'
+          ? parsed.lastActivity
+          : typeof parsed.lastActivity === 'string'
+            ? Date.parse(parsed.lastActivity)
+            : 0;
+      return (
+        Number.isFinite(lastActivity) &&
+        lastActivity > 0 &&
+        Date.now() - lastActivity <= DEFAULT_TASK_ACTIVE_IDLE_TIMEOUT_MS
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  private isFreshTaskProviderInvocation(
+    invocation: {
+      streamId?: string;
+      sessionId?: string;
+      pid?: unknown;
+      lastActivity?: unknown;
+      hasPendingApproval?: boolean;
+    },
+    ids: Set<string>,
+    now = Date.now()
+  ): boolean {
+    const matches =
+      (typeof invocation.streamId === 'string' && ids.has(invocation.streamId)) ||
+      (typeof invocation.sessionId === 'string' && ids.has(invocation.sessionId));
+    if (!matches) {
+      return false;
+    }
+    const pid =
+      typeof invocation.pid === 'number' && Number.isFinite(invocation.pid) ? invocation.pid : null;
+    if (pid && !this.isNonZombieProcessAlive(pid)) {
+      return false;
+    }
+    if (invocation.hasPendingApproval === true) {
       return true;
+    }
+    const lastActivity =
+      typeof invocation.lastActivity === 'number'
+        ? invocation.lastActivity
+        : invocation.lastActivity instanceof Date
+          ? invocation.lastActivity.getTime()
+          : 0;
+    return lastActivity > 0 && now - lastActivity <= DEFAULT_TASK_ACTIVE_IDLE_TIMEOUT_MS;
+  }
+
+  private isNonZombieProcessAlive(pid: number): boolean {
+    try {
+      const stat = execFileSync('/bin/ps', ['-p', String(pid), '-o', 'stat='], {
+        encoding: 'utf8',
+        timeout: 1_000,
+        maxBuffer: 8 * 1024,
+      }).trim();
+      return stat.length > 0 && !stat.toUpperCase().startsWith('Z');
     } catch {
       return false;
     }
@@ -2166,16 +2272,18 @@ export class TaskSchedulerService {
       return false;
     }
     const workflowContext = run.actionSnapshot?.workflowContext as WorkflowContext | undefined;
-    const activeIds = new Set(
-      getActiveProviderInvocations(true)
-        .filter(invocation => invocation.provider !== 'task')
-        .flatMap(invocation => [invocation.streamId, invocation.sessionId])
-        .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
+    const candidateIds = new Set(
+      [run.id, workflowContext?.sessionId].filter(
+        (value): value is string => typeof value === 'string' && value.trim().length > 0
+      )
     );
-    if (
-      activeIds.has(run.id) ||
-      Boolean(workflowContext?.sessionId && activeIds.has(workflowContext.sessionId))
-    ) {
+    if (candidateIds.size === 0) {
+      return false;
+    }
+    const hasFreshActiveInvocation = getActiveProviderInvocations(true)
+      .filter(invocation => invocation.provider !== 'task')
+      .some(invocation => this.isFreshTaskProviderInvocation(invocation, candidateIds));
+    if (hasFreshActiveInvocation) {
       return true;
     }
     const liveTaskSessionIds = this.getLiveTaskProcessSessionIds();
@@ -2307,20 +2415,35 @@ export class TaskSchedulerService {
       if (!fs.existsSync(todoPath)) {
         continue;
       }
-      let parsed: { items?: unknown };
+      let parsed: { items?: unknown; todos?: unknown } | unknown[];
       try {
-        parsed = JSON.parse(fs.readFileSync(todoPath, 'utf8')) as { items?: unknown };
+        parsed = JSON.parse(fs.readFileSync(todoPath, 'utf8')) as
+          | { items?: unknown; todos?: unknown }
+          | unknown[];
       } catch {
         continue;
       }
-      const items = Array.isArray(parsed.items) ? parsed.items : [];
+      const items = Array.isArray(parsed)
+        ? parsed
+        : Array.isArray(parsed.items)
+          ? parsed.items
+          : Array.isArray(parsed.todos)
+            ? parsed.todos
+            : [];
       if (items.length === 0) {
         continue;
       }
-      const unresolved = items.filter(item => {
+      const todoItems = items.filter(item => {
         if (!item || typeof item !== 'object') {
           return false;
         }
+        const type = (item as Record<string, unknown>).type;
+        return type === undefined || type === 'todo';
+      });
+      if (todoItems.length === 0) {
+        continue;
+      }
+      const unresolved = todoItems.filter(item => {
         const status =
           typeof (item as Record<string, unknown>).status === 'string'
             ? String((item as Record<string, unknown>).status)
@@ -2359,9 +2482,10 @@ export class TaskSchedulerService {
             ? `Task "${task.name || task.id}" reached respond_to_user.`
             : `Task "${task.name || task.id}" requested clarification.`,
     });
-    if (task.nextRunAt) {
-      await this.taskService.updateTask(task.id, { nextRunAt: null });
-    }
+    await this.taskService.updateTask(task.id, {
+      nextRunAt: null,
+      status: 'completed',
+    });
   }
 
   private async recordRunningTaskProgress(
@@ -2373,6 +2497,7 @@ export class TaskSchedulerService {
       await this.taskService.recordTaskRun(task.id, {
         id: context.runId,
         status: 'running',
+        chatSessionId: context.sessionId,
         startedAt: context.triggeredAt,
         summary,
         triggerSnapshot: {
@@ -2485,6 +2610,11 @@ export class TaskSchedulerService {
       toolNode.config.toolId === TOOL_IDS.chat &&
       typeof toolNodeArgs.action === 'string' &&
       toolNodeArgs.action.trim().toLowerCase() === 'send_message';
+    if (isChatSendMessageTask && isPlaceholderTaskPrompt(toolNodeArgs.message)) {
+      throw new Error(
+        `Task "${task.name || task.id}" has no concrete chat prompt. Edit the task description/sequence before running it.`
+      );
+    }
 
     try {
       const result = await this.executeNode(task, toolNode, workflowContext);
@@ -2554,14 +2684,16 @@ export class TaskSchedulerService {
     }
 
     const providerStillActive =
-      (runStatus === 'failed' || (runStatus === 'succeeded' && isChatSendMessageTask)) &&
-      (chatFinalMessageWaitTimedOut || this.isTaskRunProviderActive(provisionalRun));
+      runStatus === 'failed'
+        ? this.isTaskRunProviderActive(provisionalRun)
+        : runStatus === 'succeeded' && isChatSendMessageTask;
 
     if (providerStillActive) {
       try {
         await this.taskService.recordTaskRun(task.id, {
           id: workflowContext.runId,
           status: 'running',
+          chatSessionId: workflowContext.sessionId,
           startedAt: startedAt.toISOString(),
           summary: chatFinalMessageWaitTimedOut
             ? `Task "${task.name || task.id}" is still running after the final-message wait timed out.`
@@ -2594,6 +2726,7 @@ export class TaskSchedulerService {
       await this.taskService.recordTaskRun(task.id, {
         id: workflowContext.runId,
         status: runStatus,
+        chatSessionId: workflowContext.sessionId,
         startedAt: startedAt.toISOString(),
         finishedAt: finishedAt.toISOString(),
         summary,
@@ -2617,7 +2750,10 @@ export class TaskSchedulerService {
         ? computeNextRunAt(timeTrigger, runStatus === 'succeeded' ? finishedAt : new Date())
         : null;
     try {
-      await this.taskService.updateTask(task.id, { nextRunAt: next ? next.toISOString() : null });
+      await this.taskService.updateTask(task.id, {
+        nextRunAt: next ? next.toISOString() : null,
+        ...(runStatus === 'succeeded' && !next ? { status: 'completed' as const } : {}),
+      });
     } catch (error) {
       console.error('⚠️ [TaskScheduler] Failed to update nextRunAt:', error);
     }
@@ -2763,6 +2899,12 @@ export class TaskSchedulerService {
           emailInbound,
           inboundPrompt
         );
+      } else if (inboundPrompt) {
+        toolArgs.message = [
+          'BACKGROUND TASK EXECUTION: This is a scheduled/delegated task run, not a live voice turn. Do not call p1_avatar just to acknowledge the task. Start the requested work directly, keep todos current when useful, and finish with p1_system respond_to_user or request_clarification only if truly blocked.',
+          '',
+          inboundPrompt,
+        ].join('\n');
       }
       if (typeof toolArgs.focus !== 'boolean') {
         toolArgs.focus =

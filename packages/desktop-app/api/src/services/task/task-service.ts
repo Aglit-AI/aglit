@@ -16,6 +16,7 @@ import {
   FirstPartyToolId,
 } from '@aglit-ai/types';
 import { FileStorageManager } from '../core/file-storage-manager';
+import { broadcastSessionEventGlobally } from '../chat/chat-orchestrator-service';
 import { resolveSessionPath } from '../chat/session-path-resolver';
 import { readRecentSessionTimelineEntries } from '../chat/session-timeline-log';
 import { getManagedResourcesSnapshot, isManagedTaskId } from '../workspace/workspace-service';
@@ -60,6 +61,7 @@ const TASK_LIST_CACHE_STALE_MS = 60_000;
 type ManagedTaskRuntimeState = {
   nextRunAt?: string;
   lastRunAt?: string;
+  chatSessionId?: string;
   status?: TaskStatus;
   updatedAt: string;
 };
@@ -194,6 +196,10 @@ const getLatestRunSessionId = (run: TaskRunDetail | null | undefined): string | 
       }
     }
   }
+  const runSessionId = typeof run.id === 'string' && run.id.trim() ? run.id.trim() : undefined;
+  if (runSessionId && runSessionId !== 'hidden') {
+    return runSessionId;
+  }
   const workflowSessionId =
     typeof workflowContext?.sessionId === 'string' && workflowContext.sessionId.trim()
       ? workflowContext.sessionId.trim()
@@ -256,6 +262,29 @@ const readTodoSummaryForSessionPath = (sessionPath: string): Record<string, unkn
     }
     return null;
   }
+};
+
+const taskTodoSummaryHasUnresolvedWork = (todoSummary: Record<string, unknown> | null): boolean => {
+  if (!todoSummary) {
+    return false;
+  }
+  if (todoSummary.allResolved === false) {
+    return true;
+  }
+  const toCount = (value: unknown): number =>
+    typeof value === 'number' && Number.isFinite(value) ? value : 0;
+  const unresolvedIds = todoSummary.unresolvedIds;
+  if (Array.isArray(unresolvedIds) && unresolvedIds.length > 0) {
+    return true;
+  }
+  const total = toCount(todoSummary.total);
+  const resolved = toCount(todoSummary.completed) + toCount(todoSummary.cancelled);
+  return (
+    toCount(todoSummary.pending) > 0 ||
+    toCount(todoSummary.inProgress) > 0 ||
+    toCount(todoSummary.processing) > 0 ||
+    (total > 0 && resolved < total)
+  );
 };
 
 export type EnsureTaskForChatSessionParams = {
@@ -1080,7 +1109,29 @@ export class TaskService {
   }
 
   private buildChatTaskTitleFromMessage(message: string | undefined): string | undefined {
-    const normalized = toTrimmedString(message)?.replace(/\s+/g, ' ');
+    const raw = toTrimmedString(message);
+    if (!raw) {
+      return undefined;
+    }
+    const taskTitleMatch = raw.match(/^Task title:\s*(.+)$/im);
+    const userRequestMatch = raw.match(
+      /(?:^|\n)User Request:\s*\n([\s\S]+?)(?:\n\n(?:Respond with|Task title:|Continue the conversation|Use a clear title)|$)/i
+    );
+    const normalized = (taskTitleMatch?.[1]?.trim() || userRequestMatch?.[1]?.trim() || raw)
+      .split(/\r?\n/)
+      .map(line => line.trim())
+      .filter(line => {
+        if (!line) return false;
+        if (/^you are being invoked via/i.test(line)) return false;
+        if (/^you are continuing an existing chat triggered via/i.test(line)) return false;
+        if (/^answer the request below/i.test(line)) return false;
+        if (/^respond with the best possible answer/i.test(line)) return false;
+        if (/^continue the conversation naturally/i.test(line)) return false;
+        return true;
+      })
+      .join(' ')
+      .replace(/\s+/g, ' ')
+      .trim();
     if (!normalized) {
       return undefined;
     }
@@ -1255,6 +1306,7 @@ export class TaskService {
       ...(runtime.status !== undefined ? { status: runtime.status } : {}),
       ...(runtime.nextRunAt !== undefined ? { nextRunAt: runtime.nextRunAt } : {}),
       ...(runtime.lastRunAt !== undefined ? { lastRunAt: runtime.lastRunAt } : {}),
+      ...(runtime.chatSessionId !== undefined ? { chatSessionId: runtime.chatSessionId } : {}),
     };
   }
 
@@ -1326,7 +1378,7 @@ export class TaskService {
   private attachSessionTodoSummary(task: Task): Task {
     const taskRecord = task as Record<string, unknown>;
     const sessionId =
-      getTaskChatSessionId(task) ?? toTrimmedString(taskRecord.latestRunChatSessionId);
+      toTrimmedString(taskRecord.latestRunChatSessionId) ?? getTaskChatSessionId(task);
     if (!sessionId) {
       return task;
     }
@@ -1337,6 +1389,9 @@ export class TaskService {
     }
     return {
       ...task,
+      ...(task.status === 'completed' && taskTodoSummaryHasUnresolvedWork(todoSummary)
+        ? { status: 'active' as const }
+        : {}),
       todoSummary,
     } as Task;
   }
@@ -1740,13 +1795,15 @@ export class TaskService {
     const chatSessionId = toTrimmedString(payloadRecord.chatSessionId);
     const parentTaskId = toOptionalTaskId(payloadRecord.parentTaskId);
     const blockedByTaskIds = toTaskIdList(payloadRecord.blockedByTaskIds);
+    const hasExplicitSequence = Boolean(payload.sequence);
+    const requestedStatus = payload.status ?? 'draft';
 
     const taskWithoutTicket: Task = {
       id: ensureTaskId(id),
       name: payload.name || 'Untitled Task',
       description: payload.description || '',
       categories: normalizeTaskCategories(payload.categories),
-      status: payload.status ?? 'draft',
+      status: hasExplicitSequence ? requestedStatus : 'draft',
       ...(toOptionalTaskSource(payload.source)
         ? { source: toOptionalTaskSource(payload.source) }
         : {}),
@@ -1952,7 +2009,14 @@ export class TaskService {
       const providedKeys = Object.entries(updates)
         .filter(([, value]) => value !== undefined)
         .map(([key]) => key);
-      const disallowed = providedKeys.filter(key => key !== 'nextRunAt' && key !== 'status');
+      const updateRecord = updates as Record<string, unknown>;
+      const chatSessionId =
+        updateRecord.chatSessionId === undefined
+          ? undefined
+          : toTrimmedString(updateRecord.chatSessionId);
+      const disallowed = providedKeys.filter(
+        key => key !== 'nextRunAt' && key !== 'status' && key !== 'chatSessionId'
+      );
       if (disallowed.length > 0) {
         throw new Error(
           `Task "${taskId}" is managed by an Aglit pointer reference and is read-only. Open the Aglits page to update the source reference.`
@@ -1975,6 +2039,9 @@ export class TaskService {
         ...runtime,
         ...(updates.status !== undefined ? { status: updates.status as TaskStatus } : {}),
         ...(updates.nextRunAt !== undefined ? { nextRunAt: updates.nextRunAt ?? undefined } : {}),
+        ...(updateRecord.chatSessionId !== undefined
+          ? { chatSessionId: chatSessionId ?? undefined }
+          : {}),
         updatedAt: now,
       };
       await this.putManagedTaskRuntimeState(canonicalTaskId, nextRuntime);
@@ -2204,7 +2271,7 @@ export class TaskService {
 
   async recordTaskRun(
     taskId: string,
-    partialRun: Partial<TaskRunDetail> & Pick<TaskRunDetail, 'status'>
+    partialRun: Partial<TaskRunDetail> & Pick<TaskRunDetail, 'status'> & { chatSessionId?: string }
   ): Promise<TaskRunDetail> {
     const canonicalTaskId = await this.resolveCanonicalTaskId(taskId);
     const task = await this.getTask(canonicalTaskId);
@@ -2215,7 +2282,10 @@ export class TaskService {
     const runId = partialRun.id ?? randomUUID();
     const now = new Date().toISOString();
 
-    const run: TaskRunDetail = {
+    const partialRunRecord = partialRun as Record<string, unknown>;
+    const partialRunChatSessionId = readNonEmptyString(partialRunRecord.chatSessionId);
+
+    const run = {
       id: runId,
       taskId: ensureTaskId(canonicalTaskId),
       startedAt: partialRun.startedAt ?? now,
@@ -2226,7 +2296,8 @@ export class TaskService {
       triggerSnapshot: partialRun.triggerSnapshot,
       actionSnapshot: partialRun.actionSnapshot,
       logs: partialRun.logs ?? [],
-    };
+      ...(partialRunChatSessionId ? { chatSessionId: partialRunChatSessionId } : {}),
+    } as TaskRunDetail;
 
     const runsDb = this.getRunsDatabase(canonicalTaskId);
     await this.storageManager.put(runsDb, this.getRunKey(runId), run);
@@ -2237,8 +2308,9 @@ export class TaskService {
       ? (run.finishedAt ?? run.startedAt)
       : task.lastRunAt;
     const managedTask = await isManagedTaskId(this.storageManager, canonicalTaskId);
+    let updatedTask: Task;
     if (!managedTask) {
-      const updatedTask: Task = {
+      updatedTask = {
         ...task,
         lastRunAt: recordedLastRunAt,
         updatedAt: now,
@@ -2253,13 +2325,39 @@ export class TaskService {
       const nextRuntime: ManagedTaskRuntimeState = {
         ...runtime,
         lastRunAt: shouldRecordLastRunAt ? (run.finishedAt ?? run.startedAt) : runtime.lastRunAt,
+        ...(partialRunChatSessionId ? { chatSessionId: partialRunChatSessionId } : {}),
         updatedAt: now,
       };
       await this.putManagedTaskRuntimeState(canonicalTaskId, nextRuntime);
       this.clearTaskListCache();
+      updatedTask = this.applyManagedTaskRuntimeState(task, nextRuntime);
     }
 
+    void this.emitTaskUpdate(updatedTask, run).catch(error => {
+      console.warn('[TaskService] Failed to broadcast live task update:', error);
+    });
+
     return run;
+  }
+
+  private async emitTaskUpdate(task: Task, run: TaskRunDetail): Promise<void> {
+    const enrichedTask = await this.attachLatestRun(normalizeTask(task)).catch(() => task);
+    const sessionId =
+      getLatestRunSessionId(run) ??
+      getTaskChatSessionId(enrichedTask) ??
+      getTaskChatSessionId(task);
+    if (!sessionId) {
+      return;
+    }
+
+    broadcastSessionEventGlobally(sessionId, undefined, {
+      type: 'task_update',
+      taskId: task.id,
+      task: enrichedTask,
+      run,
+      status: run.status,
+      timestamp: new Date().toISOString(),
+    });
   }
 
   async getTaskRunList(taskId: string): Promise<TaskRunListResponse> {
