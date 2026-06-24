@@ -2027,6 +2027,34 @@ export class TaskSchedulerService {
       workflowContext,
     };
 
+    const providerStillActive =
+      runStatus === 'failed' &&
+      this.isTaskRunProviderActive({
+        id: workflowContext.runId,
+        taskId: task.id,
+        status: 'running',
+        startedAt: startedAt.toISOString(),
+        actionSnapshot,
+      } as TaskRunDetail);
+
+    if (providerStillActive) {
+      try {
+        await this.taskService.recordTaskRun(task.id, {
+          id: workflowContext.runId,
+          status: 'running',
+          startedAt: startedAt.toISOString(),
+          summary: `Task "${task.name || task.id}" is still running in Codex.`,
+          triggerSnapshot,
+          actionSnapshot,
+          logs: workflowContext.logs,
+        });
+        await this.taskService.updateTask(task.id, { nextRunAt: null });
+      } catch (error) {
+        console.error('❌ [TaskScheduler] Failed to preserve active task run:', error);
+      }
+      return;
+    }
+
     try {
       await this.taskService.recordTaskRun(task.id, {
         id: workflowContext.runId,
