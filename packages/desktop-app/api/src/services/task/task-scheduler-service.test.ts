@@ -332,6 +332,106 @@ describe('TaskSchedulerService polling interval', () => {
     );
   });
 
+  it('does not count ordinary active chats against scheduled task concurrency', async () => {
+    const service = createService();
+    const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-active-chat-count-'));
+    jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
+    const now = new Date();
+    const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+    const dueTask = {
+      id: 'task-due-with-open-chats',
+      name: 'Due with open chats',
+      status: 'draft',
+      trigger: [
+        {
+          type: 'time',
+          frequency: 'once',
+          startDate: yesterday.toISOString().slice(0, 10),
+          timeOfDay: '00:00',
+          timezone: 'America/Los_Angeles',
+          runOnNextAvailability: true,
+        },
+      ],
+      sequence: { tool: { config: { agentId: 'aglit-agle-agent' } } },
+    } as any;
+    for (let index = 0; index < 3; index += 1) {
+      const sessionDir = path.join(tempUserData, 'sessions', `chat-session-${index}`);
+      fs.mkdirSync(sessionDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(sessionDir, 'session-config.json'),
+        JSON.stringify({ workspaceId: 'workspace-1' })
+      );
+    }
+    service.taskService.listTasks.mockResolvedValue([dueTask]);
+    jest
+      .spyOn(chatOrchestratorModule, 'getActiveProviderInvocations')
+      .mockReturnValue([
+        { streamId: 'chat-session-0', sessionId: 'chat-session-0' } as any,
+        { streamId: 'chat-session-1', sessionId: 'chat-session-1' } as any,
+        { streamId: 'chat-session-2', sessionId: 'chat-session-2' } as any,
+      ]);
+    (service as any).startTaskExecution = jest.fn().mockResolvedValue({
+      runId: 'run-due-with-open-chats',
+      sessionId: 'session-due-with-open-chats',
+      completion: Promise.resolve(),
+    });
+
+    await (service as any).tick();
+
+    expect((service as any).startTaskExecution).toHaveBeenCalledWith(dueTask, {
+      triggerSource: 'time',
+    });
+  });
+
+  it('counts active task chat sessions from previous runtimes against scheduled task concurrency', async () => {
+    const service = createService();
+    const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-active-task-count-'));
+    jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
+    const now = new Date();
+    const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+    const dueTask = {
+      id: 'task-due-with-active-tasks',
+      name: 'Due with active tasks',
+      status: 'draft',
+      trigger: [
+        {
+          type: 'time',
+          frequency: 'once',
+          startDate: yesterday.toISOString().slice(0, 10),
+          timeOfDay: '00:00',
+          timezone: 'America/Los_Angeles',
+          runOnNextAvailability: true,
+        },
+      ],
+      sequence: { tool: { config: { agentId: 'aglit-agle-agent' } } },
+    } as any;
+    for (let index = 0; index < 3; index += 1) {
+      const sessionDir = path.join(tempUserData, 'sessions', `task-session-${index}`);
+      fs.mkdirSync(sessionDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(sessionDir, 'session-config.json'),
+        JSON.stringify({ taskId: `task-active-${index}`, ticketId: `AGLI-${index}` })
+      );
+    }
+    service.taskService.listTasks.mockResolvedValue([dueTask]);
+    jest
+      .spyOn(chatOrchestratorModule, 'getActiveProviderInvocations')
+      .mockReturnValue([
+        { streamId: 'task-session-0', sessionId: 'task-session-0' } as any,
+        { streamId: 'task-session-1', sessionId: 'task-session-1' } as any,
+        { streamId: 'task-session-2', sessionId: 'task-session-2' } as any,
+      ]);
+    (service as any).startTaskExecution = jest.fn().mockResolvedValue({
+      runId: 'run-due-with-active-tasks',
+      sessionId: 'session-due-with-active-tasks',
+      completion: Promise.resolve(),
+    });
+
+    await (service as any).tick();
+
+    expect((service as any).startTaskExecution).not.toHaveBeenCalled();
+  });
+
   it('keeps scanning later tasks after the per-tick start cap is full', async () => {
     const service = createService();
     const now = new Date();
@@ -433,9 +533,9 @@ describe('TaskSchedulerService polling interval', () => {
 
     await (service as any).tick();
 
-    expect((service as any).startTaskExecution.mock.calls.map((call: any[]) => call[0].id)).toEqual([
-      retryTask.id,
-    ]);
+    expect((service as any).startTaskExecution.mock.calls.map((call: any[]) => call[0].id)).toEqual(
+      [retryTask.id]
+    );
   });
 
   it('keeps a failed one-time task retryable even when lastRunAt is set', async () => {

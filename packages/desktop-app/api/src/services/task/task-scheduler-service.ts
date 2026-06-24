@@ -1212,29 +1212,55 @@ export class TaskSchedulerService {
     }
     const activeProviderSessionIds = new Set<string>();
     for (const invocation of getActiveProviderInvocations(true)) {
-      const invocationWithPid = invocation as typeof invocation & { pid?: unknown };
-      const pid =
-        typeof invocationWithPid.pid === 'number' && Number.isFinite(invocationWithPid.pid)
-          ? invocationWithPid.pid
-          : null;
-      if (pid) {
-        try {
-          process.kill(pid, 0);
-        } catch {
-          continue;
-        }
-      }
       const sessionId =
         typeof invocation.sessionId === 'string' && invocation.sessionId.trim().length > 0
           ? invocation.sessionId.trim()
           : typeof invocation.streamId === 'string' && invocation.streamId.trim().length > 0
             ? invocation.streamId.trim()
             : null;
-      if (sessionId) {
+      if (sessionId && this.isScheduledTaskSession(sessionId)) {
         activeProviderSessionIds.add(sessionId);
       }
     }
     return Math.max(count, activeProviderSessionIds.size);
+  }
+
+  private isScheduledTaskSession(sessionId: string): boolean {
+    const sessionConfigPaths = [
+      path.join(PathManager.getUserDataPath(), 'sessions', sessionId, 'session-config.json'),
+      path.join(
+        PathManager.getUserDataPath(),
+        'agents',
+        'aglit-agle-agent',
+        'sessions',
+        sessionId,
+        'session-config.json'
+      ),
+    ];
+
+    for (const configPath of sessionConfigPaths) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8')) as unknown;
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          continue;
+        }
+        const config = parsed as Record<string, unknown>;
+        const taskId = typeof config.taskId === 'string' ? config.taskId.trim() : '';
+        const ticketId = typeof config.ticketId === 'string' ? config.ticketId.trim() : '';
+        if (taskId.length > 0 || ticketId.length > 0) {
+          return true;
+        }
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+          console.warn(
+            `[TaskSchedulerService] Failed to read active task session config ${configPath}:`,
+            error
+          );
+        }
+      }
+    }
+
+    return false;
   }
 
   public requestCancel(taskId: string): boolean {
