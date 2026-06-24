@@ -749,6 +749,7 @@ export class ChatTool extends ChatInvocationTool {
           sessionPath,
           agentId,
           agentName: agentConfig.name ?? agentId,
+          title: this.isTextSendMessage(args) ? this.deriveTaskChatTitle(args.message) : null,
           context,
         });
       }
@@ -910,7 +911,7 @@ export class ChatTool extends ChatInvocationTool {
       sessionPath,
       agentId,
       agentName: agentConfig.name ?? agentId,
-      title: message,
+      title: this.deriveTaskChatTitle(message),
       context,
     });
 
@@ -3098,6 +3099,42 @@ export class ChatTool extends ChatInvocationTool {
     } catch (error) {
       console.warn('[ChatTool] Failed to persist session project path:', error);
     }
+  }
+
+  private deriveTaskChatTitle(message: string | null | undefined): string | null {
+    if (typeof message !== 'string') {
+      return null;
+    }
+    const trimmed = message.trim();
+    if (!trimmed) {
+      return null;
+    }
+
+    const taskTitleMatch = trimmed.match(/^Task title:\s*(.+)$/im);
+    if (taskTitleMatch?.[1]?.trim()) {
+      return taskTitleMatch[1].trim();
+    }
+
+    const userRequestMatch = trimmed.match(
+      /(?:^|\n)User Request:\s*\n([\s\S]+?)(?:\n\n(?:Respond with|Task title:|Continue the conversation|Use a clear title)|$)/i
+    );
+    const source = userRequestMatch?.[1]?.trim() || trimmed;
+    const meaningfulLines = source
+      .split(/\r?\n/)
+      .map(line => line.trim())
+      .filter(line => {
+        if (!line) return false;
+        if (/^you are being invoked via/i.test(line)) return false;
+        if (/^answer the request below/i.test(line)) return false;
+        if (/^respond with the best possible answer/i.test(line)) return false;
+        if (/^continue the conversation naturally/i.test(line)) return false;
+        return true;
+      });
+    const candidate = meaningfulLines[0] || source.replace(/\s+/g, ' ').trim();
+    if (!candidate || /^you are being invoked/i.test(candidate)) {
+      return null;
+    }
+    return candidate.length > 96 ? `${candidate.slice(0, 93).trim()}...` : candidate;
   }
 
   private buildCreatePrompt(

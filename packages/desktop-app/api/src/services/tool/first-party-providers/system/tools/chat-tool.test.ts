@@ -63,6 +63,14 @@ const mockPendingUserMessageService = {
 const mockSessionTodoService = {
   checkCanFinalize: jest.fn().mockResolvedValue({ canFinalize: true }),
 };
+const mockTaskService = {
+  resolveTaskBySessionId: jest.fn().mockResolvedValue(null),
+  ensureTaskForChatSession: jest.fn(async (params: any) => ({
+    taskId: params.taskId || `task-${params.sessionId}`,
+    taskSequenceId: 'AGLI-TEST',
+    workspaceId: params.workspaceId || null,
+  })),
+};
 const mockSystemSettingsService = {
   getSettings: jest.fn().mockResolvedValue({}),
 };
@@ -86,6 +94,9 @@ jest.mock('tsyringe', () => ({
       }
       if (token?.name === 'SessionTodoService' || token === 'SessionTodoService') {
         return mockSessionTodoService;
+      }
+      if (token?.name === 'TaskService' || token === 'TaskService') {
+        return mockTaskService;
       }
       if (token?.name === 'TaskEmailRelayService' || token === 'TaskEmailRelayService') {
         return mockEmailRelayService;
@@ -417,6 +428,21 @@ describe('ChatTool', () => {
 
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  it('derives delegated task titles from the embedded user request', () => {
+    const title = chatTool.deriveTaskChatTitle(
+      [
+        'You are being invoked via `p1_system_chat`. Answer the request below using the embedded attachments as context.',
+        '',
+        'User Request:',
+        'Fix flickering new chat page on mobile app',
+        '',
+        'Respond with the best possible answer referencing the attachments when helpful.',
+      ].join('\n')
+    );
+
+    expect(title).toBe('Fix flickering new chat page on mobile app');
   });
 
   describe('hidden mode', () => {
@@ -1509,8 +1535,7 @@ describe('ChatTool', () => {
       (invokeSession as jest.Mock).mockImplementation(async () => {
         emitGlobalSessionEvent('task-email-no-final', 'test-agent', {
           type: 'session_finalized',
-          finalMessage:
-            "Sure, I'll create the site and send back proof when it's done.",
+          finalMessage: "Sure, I'll create the site and send back proof when it's done.",
           finalMessageSource: 'provider_final_answer',
         });
         return true;
