@@ -1147,6 +1147,30 @@ const isProcessAlive = (pid?: number): boolean => {
   }
 };
 
+const pruneDeadActiveProviderInvocations = (): number => {
+  let removed = 0;
+  for (const [streamId, entry] of activeProviderInvocations.entries()) {
+    if (entry.status && entry.status !== 'active') {
+      continue;
+    }
+    if (typeof entry.pid !== 'number' || !Number.isFinite(entry.pid)) {
+      continue;
+    }
+    if (isProcessAlive(entry.pid)) {
+      continue;
+    }
+    activeProviderInvocations.delete(streamId);
+    lastToolEventSignature.delete(streamId);
+    lastPersistedActivityByStreamId.delete(streamId);
+    removePersistedInvocationRecord(streamId);
+    removed += 1;
+  }
+  if (removed > 0) {
+    notifyActiveSessionsChanged('session-refresh');
+  }
+  return removed;
+};
+
 const readPersistedInvocationRecords = (): PersistedInvocationEntry[] => {
   ensureActiveInvocationDir();
   try {
@@ -1226,10 +1250,12 @@ const terminatePersistedInvocationPid = (pid?: number): void => {
   }
 };
 
-const hasLiveInvocationForSession = (sessionId: string): boolean =>
-  Array.from(activeProviderInvocations.values()).some(
+const hasLiveInvocationForSession = (sessionId: string): boolean => {
+  pruneDeadActiveProviderInvocations();
+  return Array.from(activeProviderInvocations.values()).some(
     entry => entry.sessionId === sessionId && entry.status === 'active'
   );
+};
 
 const readJsonObjectFile = (filePath: string): Record<string, unknown> | null => {
   try {
@@ -2448,6 +2474,7 @@ const appendToolCatalog = (
 };
 
 export function getActiveProviderInvocations(includeHidden = false): ActiveSessionSnapshot[] {
+  pruneDeadActiveProviderInvocations();
   const result: ActiveSessionSnapshot[] = [];
 
   for (const [streamId, entry] of activeProviderInvocations.entries()) {
@@ -2482,6 +2509,7 @@ export function getActiveProviderInvocations(includeHidden = false): ActiveSessi
 }
 
 export function getDrainBlockingProviderInvocations(): ActiveSessionSnapshot[] {
+  pruneDeadActiveProviderInvocations();
   const result: ActiveSessionSnapshot[] = [];
 
   for (const [streamId, entry] of activeProviderInvocations.entries()) {

@@ -1920,6 +1920,33 @@ export class TaskSchedulerService {
     return retryAt;
   }
 
+  private async recordRunningTaskProgress(
+    task: Task,
+    context: WorkflowContext,
+    summary = `Task "${task.name || task.id}" is running.`
+  ): Promise<void> {
+    try {
+      await this.taskService.recordTaskRun(task.id, {
+        id: context.runId,
+        status: 'running',
+        startedAt: context.triggeredAt,
+        summary,
+        triggerSnapshot: {
+          triggerSource: context.triggerSource,
+          triggers: context.trigger,
+          scheduledNextRun: task.nextRunAt ?? null,
+          event: context.event ?? null,
+        },
+        actionSnapshot: {
+          workflowContext: cloneContext(context) as unknown as WorkflowContext,
+        },
+        logs: [...context.logs],
+      });
+    } catch (error) {
+      console.warn('⚠️ [TaskScheduler] Failed to persist running task progress:', error);
+    }
+  }
+
   private async ensureNextRun(task: Task, now: Date): Promise<Date | null> {
     const timeTrigger = getTimeTrigger(task.trigger);
     if (!timeTrigger) {
@@ -2103,6 +2130,13 @@ export class TaskSchedulerService {
       startedAt,
       status: 'pending',
     };
+    const nodeLabel =
+      node.type === 'call-tool' ? `tool ${node.config.toolId}` : `node ${node.id}`;
+    await this.recordRunningTaskProgress(
+      task,
+      context,
+      `Task "${task.name || task.id}" started ${nodeLabel}.`
+    );
 
     const envVar =
       (node.type === 'call-tool' && node.config.contextEnvironmentVariable) ||
@@ -2149,6 +2183,11 @@ export class TaskSchedulerService {
     this.appendLog(context, 'info', `Executing tool ${node.config.toolId}`, {
       [TASK_EXECUTION_METADATA_KEY]: taskExecution,
     });
+    await this.recordRunningTaskProgress(
+      task,
+      context,
+      `Task "${task.name || task.id}" is executing ${node.config.toolId}.`
+    );
 
     const resolvedArgs = resolveToolArguments(node.config.arguments ?? {}, context);
     const toolArgs = isRecord(resolvedArgs) ? { ...resolvedArgs } : {};
