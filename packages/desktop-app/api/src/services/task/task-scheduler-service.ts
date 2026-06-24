@@ -116,6 +116,7 @@ const DEFAULT_TASK_EXECUTION_METADATA: TaskExecutionMetadata = {
 const DEFAULT_TASK_POLL_INTERVAL_MS = 10_000;
 const DEFAULT_TASK_FAILURE_RETRY_DELAY_MS = 30 * 60_000;
 const DEFAULT_MAX_SCHEDULED_TASK_RUNS = 3;
+const DEFAULT_MAX_SCHEDULED_TASK_STARTS_PER_TICK = 1;
 const MS_PER_MINUTE = 60_000;
 const CRON_FIELDS = 5;
 const DEFAULT_EMAIL_ROUTER_STARTUP_REPLAY_GRACE_MS = 30_000;
@@ -1192,6 +1193,18 @@ export class TaskSchedulerService {
     return parsed;
   }
 
+  private getMaxScheduledTaskStartsPerTick(): number {
+    const raw = process.env.AGLIT_MAX_SCHEDULED_TASK_STARTS_PER_TICK;
+    if (typeof raw !== 'string' || raw.trim().length === 0) {
+      return DEFAULT_MAX_SCHEDULED_TASK_STARTS_PER_TICK;
+    }
+    const parsed = Number.parseInt(raw.trim(), 10);
+    if (!Number.isFinite(parsed) || parsed < 1) {
+      return DEFAULT_MAX_SCHEDULED_TASK_STARTS_PER_TICK;
+    }
+    return parsed;
+  }
+
   private getActiveRunCount(): number {
     let count = 0;
     for (const value of this.runningTaskCounts.values()) {
@@ -1751,6 +1764,7 @@ export class TaskSchedulerService {
 
     const now = new Date();
     let scheduledStartsReservedThisTick = 0;
+    const maxStartsThisTick = this.getMaxScheduledTaskStartsPerTick();
 
     for (const task of this.sortTasksForScheduling(tasks, now)) {
       if (isTaskSchedulingDisabled(task)) {
@@ -1770,9 +1784,10 @@ export class TaskSchedulerService {
         continue;
       }
 
+      const activeScheduledRunCount = this.getActiveRunCount() + scheduledStartsReservedThisTick;
       if (
-        this.getActiveRunCount() + scheduledStartsReservedThisTick >=
-        this.getMaxScheduledTaskRuns()
+        activeScheduledRunCount >= this.getMaxScheduledTaskRuns() ||
+        scheduledStartsReservedThisTick >= maxStartsThisTick
       ) {
         continue;
       }

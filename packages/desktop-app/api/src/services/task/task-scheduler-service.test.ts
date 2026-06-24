@@ -296,7 +296,7 @@ describe('TaskSchedulerService polling interval', () => {
     });
   });
 
-  it('caps scheduled launches in a single tick even when workflow completion is immediate', async () => {
+  it('starts only one scheduled task in a single tick even when workflow completion is immediate', async () => {
     const service = createService();
     const now = new Date();
     const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000);
@@ -326,13 +326,13 @@ describe('TaskSchedulerService polling interval', () => {
 
     await (service as any).tick();
 
-    expect((service as any).startTaskExecution).toHaveBeenCalledTimes(3);
+    expect((service as any).startTaskExecution).toHaveBeenCalledTimes(1);
     expect((service as any).startTaskExecution.mock.calls.map((call: any[]) => call[0].id)).toEqual(
-      ['task-due-batch-0', 'task-due-batch-1', 'task-due-batch-2']
+      ['task-due-batch-0']
     );
   });
 
-  it('keeps scanning later tasks after the scheduled launch cap is full', async () => {
+  it('keeps scanning later tasks after the per-tick start cap is full', async () => {
     const service = createService();
     const now = new Date();
     const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000);
@@ -384,7 +384,7 @@ describe('TaskSchedulerService polling interval', () => {
 
     await (service as any).tick();
 
-    expect((service as any).startTaskExecution).toHaveBeenCalledTimes(3);
+    expect((service as any).startTaskExecution).toHaveBeenCalledTimes(1);
     expect((service as any).startTaskExecution).not.toHaveBeenCalledWith(retryableTask, {
       triggerSource: 'time',
     });
@@ -433,9 +433,9 @@ describe('TaskSchedulerService polling interval', () => {
 
     await (service as any).tick();
 
-    expect((service as any).startTaskExecution.mock.calls.map((call: any[]) => call[0].id)).toEqual(
-      [retryTask.id, blankTask.id]
-    );
+    expect((service as any).startTaskExecution.mock.calls.map((call: any[]) => call[0].id)).toEqual([
+      retryTask.id,
+    ]);
   });
 
   it('keeps a failed one-time task retryable even when lastRunAt is set', async () => {
