@@ -86,6 +86,73 @@ type ChatSessionTaskMetadataUpdate = {
   requestedByEmail?: string | null;
 };
 
+type TodoFileItem = { id?: string; type?: string; status?: string };
+
+const readNonEmptyString = (value: unknown): string | undefined =>
+  typeof value === 'string' && value.trim() ? value.trim() : undefined;
+
+const getLatestRunToolResult = (
+  run: TaskRunDetail | null | undefined
+): Record<string, unknown> | null => {
+  const actionSnapshot = asRecord(run?.actionSnapshot);
+  const workflowContext = asRecord(actionSnapshot?.workflowContext);
+  const nodes = asRecord(workflowContext?.nodes);
+  if (nodes) {
+    const nodeValues = Object.values(nodes).filter(
+      (node): node is Record<string, unknown> => Boolean(asRecord(node))
+    );
+    for (const node of [...nodeValues].reverse()) {
+      const result = asRecord(node.result);
+      if (result) {
+        return result;
+      }
+    }
+  }
+  const results = asRecord(workflowContext?.results);
+  if (results) {
+    const resultValues = Object.values(results).filter(
+      (result): result is Record<string, unknown> => Boolean(asRecord(result))
+    );
+    return resultValues.at(-1) ?? null;
+  }
+  return null;
+};
+
+const getTaskRunResultMetadata = (
+  run: TaskRunDetail | null | undefined
+): Record<string, unknown> | null => asRecord(getLatestRunToolResult(run)?._meta);
+
+const getTaskRunResultText = (run: TaskRunDetail | null | undefined): string | undefined => {
+  const result = getLatestRunToolResult(run);
+  const content = result?.content;
+  if (!Array.isArray(content)) {
+    return undefined;
+  }
+  for (const item of content) {
+    const record = asRecord(item);
+    const text = readNonEmptyString(record?.text);
+    if (text) {
+      return text;
+    }
+  }
+  return undefined;
+};
+
+const didTaskRunReceiveFinalResponse = (run: TaskRunDetail | null | undefined): boolean => {
+  if (!run || run.status !== 'succeeded') {
+    return false;
+  }
+  const metadata = getTaskRunResultMetadata(run);
+  if (metadata?.awaitFinalMessageTimedOut === true) {
+    return false;
+  }
+  if (metadata?.emailRelayFinalResponseMissing === true) {
+    return false;
+  }
+  const completionMode = readNonEmptyString(metadata?.completionMode)?.toLowerCase();
+  return completionMode === 'response' || completionMode === 'finalized';
+};
+
 const getLatestRunSessionId = (run: TaskRunDetail | null | undefined): string | undefined => {
   if (!run) {
     return undefined;
@@ -139,12 +206,14 @@ const readTodoSummaryForSessionPath = (sessionPath: string): Record<string, unkn
   try {
     const raw = fs.readFileSync(todoPath, 'utf8');
     const parsed = JSON.parse(raw) as
-      | { items?: Array<{ id?: string; type?: string; status?: string }> }
-      | Array<{ id?: string; type?: string; status?: string }>;
+      | { items?: TodoFileItem[]; todos?: TodoFileItem[] }
+      | TodoFileItem[];
     const rawItems = Array.isArray(parsed)
       ? parsed
       : Array.isArray(parsed.items)
         ? parsed.items
+        : Array.isArray(parsed.todos)
+          ? parsed.todos
         : [];
     const todoItems = rawItems.filter(item => !item.type || item.type === 'todo');
     if (todoItems.length === 0) {
@@ -1206,6 +1275,8 @@ export class TaskService {
     }
     const latestRunRecord = latestRun as Record<string, unknown>;
     const latestRunSessionId = getLatestRunSessionId(latestRun as TaskRunDetail);
+    const latestRunFinalResponse = didTaskRunReceiveFinalResponse(latestRun as TaskRunDetail);
+    const latestRunText = getTaskRunResultText(latestRun as TaskRunDetail);
     return this.attachSessionTodoSummary({
       ...task,
       latestRun,
@@ -1213,6 +1284,8 @@ export class TaskService {
       latestRunStartedAt: latestRun.startedAt,
       ...(latestRun.finishedAt ? { latestRunFinishedAt: latestRun.finishedAt } : {}),
       ...(latestRun.summary ? { latestRunSummary: latestRun.summary } : {}),
+      ...(latestRunText ? { recentPreviewLatestMessage: latestRunText } : {}),
+      ...(latestRunFinalResponse ? { recentPreviewLatestKind: 'respond_to_user' } : {}),
       ...(latestRunSessionId && !getTaskChatSessionId(task)
         ? { chatSessionId: latestRunSessionId }
         : {}),
@@ -1233,12 +1306,16 @@ export class TaskService {
       return this.attachSessionTodoSummary(task);
     }
     const latestRunSessionId = getLatestRunSessionId(latestRun as TaskRunDetail);
+    const latestRunFinalResponse = didTaskRunReceiveFinalResponse(latestRun as TaskRunDetail);
+    const latestRunText = getTaskRunResultText(latestRun as TaskRunDetail);
     return this.attachSessionTodoSummary({
       ...task,
       latestRunStatus: latestRun.status,
       latestRunStartedAt: latestRun.startedAt,
       ...(latestRun.finishedAt ? { latestRunFinishedAt: latestRun.finishedAt } : {}),
       ...(latestRun.summary ? { latestRunSummary: latestRun.summary } : {}),
+      ...(latestRunText ? { recentPreviewLatestMessage: latestRunText } : {}),
+      ...(latestRunFinalResponse ? { recentPreviewLatestKind: 'respond_to_user' } : {}),
       ...(latestRunSessionId && !getTaskChatSessionId(task)
         ? { chatSessionId: latestRunSessionId }
         : {}),
