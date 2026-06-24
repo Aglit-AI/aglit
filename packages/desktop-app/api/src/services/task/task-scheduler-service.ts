@@ -114,6 +114,7 @@ const DEFAULT_TASK_EXECUTION_METADATA: TaskExecutionMetadata = {
 };
 const DEFAULT_TASK_POLL_INTERVAL_MS = 10_000;
 const DEFAULT_TASK_FAILURE_RETRY_DELAY_MS = 30 * 60_000;
+const DEFAULT_MAX_SCHEDULED_TASK_RUNS = 2;
 const MS_PER_MINUTE = 60_000;
 const CRON_FIELDS = 5;
 const DEFAULT_EMAIL_ROUTER_STARTUP_REPLAY_GRACE_MS = 30_000;
@@ -1178,6 +1179,27 @@ export class TaskSchedulerService {
     return (this.runningTaskKeyCounts.get(singleFlightKey) ?? 0) > 0;
   }
 
+  private getMaxScheduledTaskRuns(): number {
+    const raw =
+      process.env.AGLIT_MAX_SCHEDULED_TASK_RUNS ?? process.env.AGLIT_MAX_TASK_CONCURRENCY;
+    if (typeof raw !== 'string' || raw.trim().length === 0) {
+      return DEFAULT_MAX_SCHEDULED_TASK_RUNS;
+    }
+    const parsed = Number.parseInt(raw.trim(), 10);
+    if (!Number.isFinite(parsed) || parsed < 1) {
+      return DEFAULT_MAX_SCHEDULED_TASK_RUNS;
+    }
+    return parsed;
+  }
+
+  private getActiveRunCount(): number {
+    let count = 0;
+    for (const value of this.runningTaskCounts.values()) {
+      count += Math.max(0, value);
+    }
+    return count;
+  }
+
   public requestCancel(taskId: string): boolean {
     if (!this.hasActiveRun(taskId)) {
       return false;
@@ -1721,6 +1743,10 @@ export class TaskSchedulerService {
 
       if (nextRun > now) {
         continue;
+      }
+
+      if (this.getActiveRunCount() >= this.getMaxScheduledTaskRuns()) {
+        break;
       }
 
       const singleFlightKey = this.getTaskSingleFlightKey(task.id);
