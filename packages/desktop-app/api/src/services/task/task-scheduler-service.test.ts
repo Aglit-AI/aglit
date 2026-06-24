@@ -336,7 +336,7 @@ describe('TaskSchedulerService polling interval', () => {
     expect(service.taskService.updateTask).not.toHaveBeenCalledWith(task.id, { nextRunAt: null });
   });
 
-  it('does not duplicate a one-time task while its latest run is still running', async () => {
+  it('does not duplicate a one-time task while its latest run still has an active provider', async () => {
     const service = createService();
     const now = new Date();
     const task = {
@@ -361,6 +361,9 @@ describe('TaskSchedulerService polling interval', () => {
     service.taskService.listTaskRuns.mockResolvedValue([
       { id: 'run-running', taskId: task.id, startedAt: task.lastRunAt, status: 'running' },
     ]);
+    jest.spyOn(chatOrchestratorModule, 'getActiveProviderInvocations').mockReturnValue([
+      { streamId: 'run-running', sessionId: 'run-running', agentId: 'aglit-agle-agent' } as any,
+    ]);
     (service as any).startTaskExecution = jest.fn().mockResolvedValue({
       runId: 'run-duplicate',
       sessionId: 'session-duplicate',
@@ -370,7 +373,62 @@ describe('TaskSchedulerService polling interval', () => {
     await (service as any).tick();
 
     expect((service as any).startTaskExecution).not.toHaveBeenCalled();
+    expect(service.taskService.recordTaskRun).not.toHaveBeenCalled();
     expect(service.taskService.updateTask).toHaveBeenCalledWith(task.id, { nextRunAt: null });
+  });
+
+  it('marks an orphaned running one-time task retryable instead of leaving it stuck', async () => {
+    const service = createService();
+    const now = new Date();
+    const task = {
+      id: 'task-orphaned-running',
+      name: 'Orphaned running task',
+      status: 'draft',
+      lastRunAt: new Date(now.getTime() - 60_000).toISOString(),
+      nextRunAt: null,
+      trigger: [
+        {
+          type: 'time',
+          frequency: 'once',
+          startDate: now.toISOString().slice(0, 10),
+          timeOfDay: '00:00',
+          timezone: 'America/Los_Angeles',
+          runOnNextAvailability: true,
+        },
+      ],
+      sequence: { tool: { config: { agentId: 'aglit-agle-agent' } } },
+    } as any;
+    const runningRun = {
+      id: 'run-orphaned',
+      taskId: task.id,
+      startedAt: task.lastRunAt,
+      status: 'running',
+      actionSnapshot: { workflowContext: { sessionId: 'task-task-orphaned-running-run-orphaned' } },
+    };
+    service.taskService.listTasks.mockResolvedValue([task]);
+    service.taskService.listTaskRuns.mockResolvedValue([runningRun]);
+    jest.spyOn(chatOrchestratorModule, 'getActiveProviderInvocations').mockReturnValue([]);
+    (service as any).startTaskExecution = jest.fn().mockResolvedValue({
+      runId: 'run-duplicate',
+      sessionId: 'session-duplicate',
+      completion: Promise.resolve(),
+    });
+
+    await (service as any).tick();
+
+    expect((service as any).startTaskExecution).not.toHaveBeenCalled();
+    expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(
+      task.id,
+      expect.objectContaining({
+        id: runningRun.id,
+        status: 'failed',
+        errorDetails: 'Task run was marked running but no active provider invocation was found.',
+      })
+    );
+    expect(service.taskService.updateTask).toHaveBeenCalledWith(
+      task.id,
+      expect.objectContaining({ nextRunAt: expect.any(String) })
+    );
   });
 
   it('clears the active run marker when a scheduled task fails to start', async () => {

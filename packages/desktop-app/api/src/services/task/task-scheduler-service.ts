@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto';
+import os from 'os';
 import * as fs from 'fs';
 import path from 'path';
 import { container, inject, singleton } from 'tsyringe';
@@ -1840,14 +1841,83 @@ export class TaskSchedulerService {
     };
   }
 
-  private async getLatestTaskRunStatus(taskId: string): Promise<string | null> {
+  private async getLatestTaskRun(taskId: string): Promise<TaskRunDetail | null> {
     try {
       const runs = await this.taskService.listTaskRuns(taskId);
-      return runs[0]?.status ?? null;
+      return (runs[0] as TaskRunDetail | undefined) ?? null;
     } catch (error) {
       console.warn(`⚠️ [TaskScheduler] Failed to inspect latest run for task ${taskId}:`, error);
       return null;
     }
+  }
+
+  private isPersistedProviderInvocationAlive(sessionId: string | undefined): boolean {
+    if (!sessionId) {
+      return false;
+    }
+    const invocationPath = path.join(
+      os.homedir(),
+      '.aglit-ai',
+      'runtime',
+      'active-provider-invocations',
+      `${sessionId}.json`
+    );
+    try {
+      const parsed = JSON.parse(fs.readFileSync(invocationPath, 'utf8')) as {
+        pid?: unknown;
+        status?: unknown;
+      };
+      if (parsed.status && parsed.status !== 'active') {
+        return false;
+      }
+      const pid = typeof parsed.pid === 'number' && Number.isFinite(parsed.pid) ? parsed.pid : null;
+      if (!pid) {
+        return false;
+      }
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private isTaskRunProviderActive(run: TaskRunDetail | null): boolean {
+    if (!run) {
+      return false;
+    }
+    const workflowContext = run.actionSnapshot?.workflowContext as WorkflowContext | undefined;
+    const activeIds = new Set(
+      getActiveProviderInvocations(true)
+        .flatMap(invocation => [invocation.streamId, invocation.sessionId])
+        .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
+    );
+    if (
+      activeIds.has(run.id) ||
+      Boolean(workflowContext?.sessionId && activeIds.has(workflowContext.sessionId))
+    ) {
+      return true;
+    }
+    return (
+      this.isPersistedProviderInvocationAlive(run.id) ||
+      this.isPersistedProviderInvocationAlive(workflowContext?.sessionId)
+    );
+  }
+
+  private async recordOrphanedRunningTaskRun(
+    task: Task,
+    run: TaskRunDetail,
+    now: Date
+  ): Promise<Date> {
+    const retryAt = new Date(now.getTime() + DEFAULT_TASK_FAILURE_RETRY_DELAY_MS);
+    await this.taskService.recordTaskRun(task.id, {
+      ...run,
+      status: 'failed',
+      finishedAt: now.toISOString(),
+      summary: `Task "${task.name || task.id}" stopped unexpectedly; retry scheduled.`,
+      errorDetails: 'Task run was marked running but no active provider invocation was found.',
+    });
+    await this.taskService.updateTask(task.id, { nextRunAt: retryAt.toISOString() });
+    return retryAt;
   }
 
   private async ensureNextRun(task: Task, now: Date): Promise<Date | null> {
@@ -1860,12 +1930,16 @@ export class TaskSchedulerService {
     }
 
     if (timeTrigger.frequency === 'once' && task.lastRunAt) {
-      const latestRunStatus = await this.getLatestTaskRunStatus(task.id);
-      if (latestRunStatus === 'running') {
-        if (task.nextRunAt) {
-          await this.taskService.updateTask(task.id, { nextRunAt: null });
+      const latestRun = await this.getLatestTaskRun(task.id);
+      const latestRunStatus = latestRun?.status ?? null;
+      if (latestRun && latestRunStatus === 'running') {
+        if (this.isTaskRunProviderActive(latestRun)) {
+          if (task.nextRunAt) {
+            await this.taskService.updateTask(task.id, { nextRunAt: null });
+          }
+          return null;
         }
-        return null;
+        return this.recordOrphanedRunningTaskRun(task, latestRun, now);
       }
       if (latestRunStatus !== 'failed') {
         if (task.nextRunAt) {
