@@ -633,6 +633,8 @@ export class SystemToolsProvider {
           }
           case 'expand':
             return this.handleExpandLiveStream(args, context);
+          case 'focus':
+            return this.handleFocusLiveStream(args, context);
           default:
             return this.viewLiveStreamsTool.execute(args, context);
         }
@@ -5003,6 +5005,52 @@ export class SystemToolsProvider {
       isError: false,
       _meta: {
         action,
+        success: true,
+        stream_id: streamId,
+      },
+    };
+  }
+
+  private async handleFocusLiveStream(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const streamId = args?.stream_id;
+    if (!streamId || typeof streamId !== 'string') {
+      return {
+        content: [{ type: 'text', text: 'stream_id is required' }],
+        isError: true,
+      };
+    }
+
+    const sessionId = context?.sessionId;
+    if (!sessionId) {
+      return {
+        content: [{ type: 'text', text: 'No active session context' }],
+        isError: true,
+      };
+    }
+
+    emitEventToSession(sessionId, {
+      type: 'live_stream_focus',
+      streamId,
+    });
+
+    return {
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({
+            action: 'focus',
+            success: true,
+            stream_id: streamId,
+            message: `Focused live stream ${streamId}`,
+          }),
+        },
+      ],
+      isError: false,
+      _meta: {
+        action: 'focus',
         success: true,
         stream_id: streamId,
       },

@@ -6577,11 +6577,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               isVoiceMode
                 ? 'absolute top-2 right-2 z-20 left-2 pointer-events-auto'
                 : isPublicLayout || windowed
-                  ? 'flex items-center justify-center px-3 pt-2 pb-1'
+                  ? 'flex items-center justify-start px-3 pt-2 pb-1'
                   : 'flex items-center justify-start pl-2 pr-2 pt-2 pb-1'
             }
           >
-            <div className="flex min-w-0 max-w-full items-center justify-center gap-2">
+            <div className="flex min-w-0 max-w-full items-center justify-start gap-2">
               <div className="flex max-w-full flex-nowrap items-center gap-1.5 overflow-x-auto scrollbar-thin scrollbar-thumb-slate-600 scrollbar-track-transparent">
                 {visibleCollapsedStreams.map(stream => {
                   const previewSessionId = stream.sessionId ?? sessionIdForStreams ?? null;

@@ -1,0 +1,33 @@
+$defs:
+  P1LivestreamFocusInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - stream_id
+    properties:
+      action:
+        type: string
+        const: focus
+        description: Select a live stream as the primary stream in the current chat UI.
+      stream_id:
+        type: string
+        minLength: 1
+        description: The ID of the live stream to make primary.
+  P1LivestreamFocusOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: focus
+      success:
+        type: boolean
+      stream_id:
+        type: string
+      message:
+        type: string
+    required:
+      - action
+      - success
+      - stream_id
+    additionalProperties: false
