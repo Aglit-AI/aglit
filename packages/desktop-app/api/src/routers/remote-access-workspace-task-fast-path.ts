@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { Response } from 'express';
 import { container } from 'tsyringe';
-import type { Task } from '@aglit-ai/types';
+import type { Task, TaskRun } from '@aglit-ai/types';
 import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../config/app-scheme';
 import { TaskService } from '../services/task/task-service';
 import { ChatHistoryService } from '../services/chat/chat-history-service';
@@ -210,12 +210,64 @@ const extractTaskPreview = (task: Task): Record<string, string> | undefined => {
   return Object.keys(normalized).length > 0 ? normalized : undefined;
 };
 
+type TaskWithLatestRun = Task & {
+  latestTaskRun?: TaskRun;
+  latestRun?: TaskRun;
+  lastRun?: TaskRun;
+  latestRunStatus?: string;
+  lastRunStatus?: string;
+};
+
 const materializeTaskForOutput = (task: Task): Task => {
   const preview = extractTaskPreview(task);
   return preview ? ({ ...task, preview } as Task) : task;
 };
 
 const materializeTasksForOutput = (tasks: Task[]): Task[] => tasks.map(materializeTaskForOutput);
+
+const readLatestRun = async (
+  taskService: TaskService,
+  task: Task
+): Promise<TaskRun | undefined> => {
+  try {
+    const result = await taskService.getTaskRunList(task.id);
+    return result.runs?.[0];
+  } catch (error) {
+    console.warn('[WorkspaceTaskFastPath] Failed to load latest task run:', {
+      taskId: task.id,
+      error,
+    });
+    return undefined;
+  }
+};
+
+const enrichTasksWithLatestRuns = async (
+  taskService: TaskService,
+  tasks: Task[]
+): Promise<Task[]> => {
+  if (tasks.length === 0) {
+    return tasks;
+  }
+
+  const latestRuns = await Promise.all(tasks.map(task => readLatestRun(taskService, task)));
+
+  return tasks.map((task, index) => {
+    const latestRun = latestRuns[index];
+    if (!latestRun) {
+      return task;
+    }
+    const existing = task as TaskWithLatestRun;
+    const next: TaskWithLatestRun = {
+      ...existing,
+      latestTaskRun: existing.latestTaskRun ?? latestRun,
+      latestRun: existing.latestRun ?? latestRun,
+      lastRun: existing.lastRun ?? latestRun,
+      latestRunStatus: existing.latestRunStatus ?? latestRun.status,
+      lastRunStatus: existing.lastRunStatus ?? latestRun.status,
+    };
+    return next;
+  });
+};
 
 const buildDirectJsonRpcResponse = (
   requestBody: unknown,
@@ -306,15 +358,16 @@ export const tryHandleDirectWorkspaceTaskToolExecution = async (
             .includes(search)
         );
       });
+      const tasksWithLatestRuns = await enrichTasksWithLatestRuns(taskService, tasks);
       const enrichedTasks = scopedReferenceId
-        ? await enrichTasksWithRecentPreviews(tasks, {
+        ? await enrichTasksWithRecentPreviews(tasksWithLatestRuns, {
             chatHistoryService: container.resolve(ChatHistoryService),
             workspaceId: scopedReferenceId,
             agentId:
               parseOptionalNonEmptyString(args.agentId) ??
               parseOptionalNonEmptyString(args._agentId),
           })
-        : tasks;
+        : tasksWithLatestRuns;
       res.status(200).json(
         buildDirectJsonRpcResponse(
           requestBody,

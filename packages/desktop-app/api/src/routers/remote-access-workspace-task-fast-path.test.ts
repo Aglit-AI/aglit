@@ -191,6 +191,79 @@ describe('remote-access-workspace-task-fast-path', () => {
     );
   });
 
+  it('attaches latest task run state to task list output', async () => {
+    mockTaskService.listTasks.mockResolvedValueOnce([
+      {
+        id: 'xai-sample-benchmark-on-demand',
+        name: 'SOTA Basic Eval',
+        source: 'workspace:46fb942c6f30c888a746928b04a33b7a',
+        status: 'draft',
+        trigger: [],
+        sequence: {},
+      },
+    ]);
+    mockTaskService.getTaskRunList.mockResolvedValueOnce({
+      success: true,
+      taskId: 'xai-sample-benchmark-on-demand',
+      runs: [
+        {
+          id: 'run-1',
+          taskId: 'xai-sample-benchmark-on-demand',
+          status: 'running',
+          startedAt: '2026-06-24T09:58:04.016Z',
+        },
+      ],
+    });
+
+    const payload = {
+      jsonrpc: '2.0',
+      id: 'tool:list',
+      params: {
+        name: 'p1_task',
+        arguments: {
+          action: 'list',
+          workspaceId: '46fb942c6f30c888a746928b04a33b7a',
+          defaultWorkspaceId: '46fb942c6f30c888a746928b04a33b7a',
+        },
+      },
+    };
+
+    const response = {
+      status: jest.fn().mockReturnThis(),
+      json: jest.fn(),
+    } as any;
+
+    const handled = await __testOnly__.tryHandleDirectWorkspaceTaskToolExecution(
+      payload as any,
+      '46fb942c6f30c888a746928b04a33b7a',
+      response
+    );
+
+    expect(handled).toBe(true);
+    expect(response.status).toHaveBeenCalledWith(200);
+    expect(response.json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        result: expect.objectContaining({
+          _meta: expect.objectContaining({
+            result: expect.objectContaining({
+              tasks: [
+                expect.objectContaining({
+                  id: 'xai-sample-benchmark-on-demand',
+                  status: 'draft',
+                  latestRunStatus: 'running',
+                  latestTaskRun: expect.objectContaining({
+                    id: 'run-1',
+                    status: 'running',
+                  }),
+                }),
+              ],
+            }),
+          }),
+        }),
+      })
+    );
+  });
+
   it('preserves explicit task autopilot requests', async () => {
     const payload = {
       jsonrpc: '2.0',
