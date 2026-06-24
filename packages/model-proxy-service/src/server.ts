@@ -1931,10 +1931,22 @@ const handleProxyRequest = async (
   });
 
   if (req.url === '/health') {
+    const codexHomes = config.backend === 'codex' ? resolveConfiguredCodexHomes(config) : [];
+    const unavailableCodexHomeCount = Array.from(runtimeState.codexHomeFailures.entries()).filter(
+      ([home, failure]) => codexHomes.includes(home) && failure.retryAfterMs > Date.now()
+    ).length;
     json(res, 200, {
       ok: true,
       backend: config.backend ?? 'proxy',
       trustedWorkerPublicKeyFingerprint: trustedWorkerPublicKeyFingerprint(config),
+      codexHomePoolSize: codexHomes.length,
+      activeCodexHomeIndex:
+        codexHomes.length > 0
+          ? normalizeActiveCodexHomeIndex(runtimeState, codexHomes.length)
+          : null,
+      unavailableCodexHomeCount,
+      codexRetryAfterQuotaRotation: config.codexRetryAfterQuotaRotation,
+      codexHomeFailureCooldownMs: resolveCodexHomeFailureCooldownMs(config),
     });
     return;
   }

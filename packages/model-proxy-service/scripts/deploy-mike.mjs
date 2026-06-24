@@ -331,7 +331,18 @@ launchctl bootstrap "gui/$(id -u)" "$plist" 2>/dev/null || launchctl load "$plis
 echo "node=$("$node_bin" --version)"
 echo "codex=$("$codex_bin" --version)"
 for attempt in $(seq 1 30); do
-  if curl -fsS http://127.0.0.1:49280/health; then
+  health_json="$(curl -fsS http://127.0.0.1:49280/health 2>/dev/null || true)"
+  if [ -n "$health_json" ]; then
+    echo "$health_json"
+    if [ -n "$configured_codex_homes" ]; then
+      expected_pool_size="$(CONFIGURED_CODEX_HOMES="$configured_codex_homes" "$node_bin" -e 'const homes=(process.env.CONFIGURED_CODEX_HOMES||"").split(require("node:path").delimiter).map(s=>s.trim()).filter(Boolean); console.log(new Set(homes).size)')"
+      actual_pool_size="$(HEALTH_JSON="$health_json" "$node_bin" -e 'const health=JSON.parse(process.env.HEALTH_JSON||"{}"); console.log(health.codexHomePoolSize ?? "")')"
+      if [ "$actual_pool_size" != "$expected_pool_size" ]; then
+        echo "model proxy loaded Codex home pool size $actual_pool_size, expected $expected_pool_size" >&2
+        launchctl print "gui/$(id -u)/$LAUNCHD_LABEL" >&2 || true
+        exit 1
+      fi
+    fi
     exit 0
   fi
   sleep 1
