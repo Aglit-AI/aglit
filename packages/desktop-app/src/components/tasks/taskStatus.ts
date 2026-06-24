@@ -214,6 +214,45 @@ const isActiveTaskSummary = (summary: P1ChatConversationSummary): boolean => {
   return ACTIVE_STATUSES.has(getSummaryStatus(summary));
 };
 
+const hasTaskProgressSignal = (summary: P1ChatConversationSummary): boolean => {
+  if ((summary.messageCount ?? 0) > 0 || Boolean(summary.preview)) {
+    return true;
+  }
+  const context = getSummaryContext(summary);
+  const task = getTaskRecord(summary);
+  for (const value of [
+    summary.updatedAt,
+    context?.recentPreviewFirstMessage,
+    context?.recentPreviewLatestMessage,
+    context?.latestRunStatus,
+    context?.lastRunStatus,
+    context?.latestRunStartedAt,
+    context?.latestRunFinishedAt,
+    context?.lastRunAt,
+    context?.chatSessionId,
+    context?.latestRunChatSessionId,
+    task?.latestRunStatus,
+    task?.lastRunStatus,
+    task?.latestRunStartedAt,
+    task?.latestRunFinishedAt,
+    task?.lastRunAt,
+    task?.chatSessionId,
+    task?.latestRunChatSessionId,
+    task?.latestRun,
+    task?.lastRun,
+    task?.taskRun,
+    task?.latestTaskRun,
+  ]) {
+    if (typeof value === 'string' && value.trim()) {
+      return true;
+    }
+    if (value && typeof value === 'object') {
+      return true;
+    }
+  }
+  return Boolean(getTodoSummary(summary));
+};
+
 export const hasReplyToUser = (summary: P1ChatConversationSummary): boolean => {
   return getTaskDefinitionKind(summary) === 'respond_to_user';
 };
@@ -281,6 +320,9 @@ export const isNotStartedTaskSummary = (summary: P1ChatConversationSummary): boo
     return false;
   }
   if (isTaskDefinitionSummary(summary)) {
+    if (hasTaskProgressSignal(summary)) {
+      return false;
+    }
     const status = getTaskRecordStatus(summary);
     return status === 'draft' || status === 'pending' || status === 'not-started';
   }

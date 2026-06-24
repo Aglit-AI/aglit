@@ -68,6 +68,23 @@ describe('getTaskStatusBucket', () => {
     ).toBe('in-progress');
   });
 
+  it('keeps a started draft task out of backlog even when the run status is missing', () => {
+    expect(
+      getTaskStatusBucket(
+        makeSummary({
+          status: 'active',
+          sessionContext: {
+            recentPreviewLatestKind: 'task_definition',
+            task: {
+              status: 'draft',
+              lastRunAt: '2026-06-24T04:44:20.785Z',
+            },
+          },
+        })
+      )
+    ).toBe('in-progress');
+  });
+
   it('uses latest running task run status before draft task metadata', () => {
     expect(
       getTaskStatusBucket(
