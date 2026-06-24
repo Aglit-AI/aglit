@@ -82,6 +82,7 @@ export type TaskExecutionRuntimeOptions = {
     hiddenFromConversation?: boolean;
     suppressDesktopFocus?: boolean;
     publicApiAccessToken?: string;
+    metadata?: Record<string, unknown>;
   };
 };
 
@@ -1180,8 +1181,7 @@ export class TaskSchedulerService {
   }
 
   private getMaxScheduledTaskRuns(): number {
-    const raw =
-      process.env.AGLIT_MAX_SCHEDULED_TASK_RUNS ?? process.env.AGLIT_MAX_TASK_CONCURRENCY;
+    const raw = process.env.AGLIT_MAX_SCHEDULED_TASK_RUNS ?? process.env.AGLIT_MAX_TASK_CONCURRENCY;
     if (typeof raw !== 'string' || raw.trim().length === 0) {
       return DEFAULT_MAX_SCHEDULED_TASK_RUNS;
     }
@@ -2156,8 +2156,7 @@ export class TaskSchedulerService {
       startedAt,
       status: 'pending',
     };
-    const nodeLabel =
-      node.type === 'call-tool' ? `tool ${node.config.toolId}` : `node ${node.id}`;
+    const nodeLabel = node.type === 'call-tool' ? `tool ${node.config.toolId}` : `node ${node.id}`;
     await this.recordRunningTaskProgress(
       task,
       context,
@@ -2338,6 +2337,11 @@ export class TaskSchedulerService {
       ...(typeof runtimeExecutionContext.hiddenFromConversation === 'boolean'
         ? { hiddenFromConversation: runtimeExecutionContext.hiddenFromConversation }
         : {}),
+      metadata: {
+        ...(isRecord(runtimeExecutionContext.metadata) ? runtimeExecutionContext.metadata : {}),
+        taskId: task.id,
+        taskRunId: context.runId,
+      },
       ...(typeof node.config.timeoutMs === 'number' &&
       Number.isFinite(node.config.timeoutMs) &&
       node.config.timeoutMs > 0

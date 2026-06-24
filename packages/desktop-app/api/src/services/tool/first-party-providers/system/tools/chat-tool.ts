@@ -2454,6 +2454,11 @@ export class ChatTool extends ChatInvocationTool {
 
     const parentSessionId = params.context?.sessionId?.trim();
     const parentAgentId = params.context?.agentId?.trim();
+    const sourceTaskId =
+      typeof params.context?.metadata?.taskId === 'string' &&
+      params.context.metadata.taskId.trim().length > 0
+        ? params.context.metadata.taskId.trim()
+        : null;
     let parentTaskId: string | null = null;
     let workspaceId: string | null = null;
     let requestedByEmail = this.readSessionRequestedByEmail(params.sessionPath);
@@ -2506,6 +2511,7 @@ export class ChatTool extends ChatInvocationTool {
     const taskMetadata = await taskService.ensureTaskForChatSession({
       sessionId: params.sessionId,
       agentId: params.agentId,
+      taskId: sourceTaskId,
       workspaceId,
       agentName: params.agentName,
       title: params.title,

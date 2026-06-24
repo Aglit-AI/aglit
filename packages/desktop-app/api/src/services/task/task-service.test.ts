@@ -214,6 +214,37 @@ describe('TaskService email trigger runtime state', () => {
     ]);
   });
 
+  it('links scheduler-created chat sessions to the source task instead of creating a duplicate task', async () => {
+    const sourceTask = await taskService.createTask({
+      name: 'Fix focused live stream selection',
+      status: 'active',
+      workspaceId: 'ws_aglit',
+    } as any);
+
+    const metadata = await taskService.ensureTaskForChatSession({
+      taskId: sourceTask.id,
+      sessionId: 'scheduled-chat-session',
+      agentId: 'aglit-agle-agent',
+      workspaceId: 'ws_aglit',
+      title: 'Fix focused live stream selection',
+    });
+
+    expect(metadata).toEqual(
+      expect.objectContaining({
+        taskId: sourceTask.id,
+        ticketId: (sourceTask as any).ticketId,
+        workspaceId: 'ws_aglit',
+      })
+    );
+
+    const updatedTask = await taskService.getTask(sourceTask.id);
+    expect((updatedTask as any)?.chatSessionId).toBe('scheduled-chat-session');
+    const tasks = await taskService.listTasks();
+    expect(
+      tasks.filter(task => (task as any).chatSessionId === 'scheduled-chat-session')
+    ).toHaveLength(1);
+  });
+
   it('migrates legacy processed email ids into the stable default router runtime key', async () => {
     const legacyTask = createEmailTask({
       id: '411d2c67-210d-41ad-b69e-681d8c341d60',

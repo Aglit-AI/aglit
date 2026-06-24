@@ -134,9 +134,65 @@ const getLatestRunSessionId = (run: TaskRunDetail | null | undefined): string | 
   return workflowSessionId && workflowSessionId !== 'hidden' ? workflowSessionId : undefined;
 };
 
+const readTodoSummaryForSessionPath = (sessionPath: string): Record<string, unknown> | null => {
+  const todoPath = path.join(sessionPath, 'todo-list.json');
+  try {
+    const raw = fs.readFileSync(todoPath, 'utf8');
+    const parsed = JSON.parse(raw) as
+      | { items?: Array<{ id?: string; type?: string; status?: string }> }
+      | Array<{ id?: string; type?: string; status?: string }>;
+    const rawItems = Array.isArray(parsed)
+      ? parsed
+      : Array.isArray(parsed.items)
+        ? parsed.items
+        : [];
+    const todoItems = rawItems.filter(item => !item.type || item.type === 'todo');
+    if (todoItems.length === 0) {
+      return null;
+    }
+    const counts = {
+      pending: 0,
+      inProgress: 0,
+      processing: 0,
+      completed: 0,
+      cancelled: 0,
+    };
+    const unresolvedIds: string[] = [];
+    for (const item of todoItems) {
+      const status = typeof item.status === 'string' ? item.status : '';
+      if (status === 'completed') {
+        counts.completed += 1;
+      } else if (status === 'cancelled') {
+        counts.cancelled += 1;
+      } else if (status === 'processing') {
+        counts.processing += 1;
+        if (item.id) unresolvedIds.push(item.id);
+      } else if (status === 'in_progress') {
+        counts.inProgress += 1;
+        if (item.id) unresolvedIds.push(item.id);
+      } else {
+        counts.pending += 1;
+        if (item.id) unresolvedIds.push(item.id);
+      }
+    }
+    return {
+      total: todoItems.length,
+      ...counts,
+      allResolved: unresolvedIds.length === 0,
+      unresolvedIds,
+    };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      console.warn('[TaskService] Failed to read task session todo summary:', error);
+    }
+    return null;
+  }
+};
+
 export type EnsureTaskForChatSessionParams = {
   sessionId: string;
   agentId: string;
+  taskId?: string | null;
   workspaceId?: string | null;
   agentName?: string | null;
   title?: string | null;
@@ -1141,16 +1197,16 @@ export class TaskService {
 
   private async attachLatestRun(task: Task): Promise<Task> {
     if (!this.shouldAttachLatestRun(task)) {
-      return task;
+      return this.attachSessionTodoSummary(task);
     }
     const runs = await this.listTaskRuns(task.id).catch(() => []);
     const latestRun = runs[0];
     if (!latestRun) {
-      return task;
+      return this.attachSessionTodoSummary(task);
     }
     const latestRunRecord = latestRun as Record<string, unknown>;
     const latestRunSessionId = getLatestRunSessionId(latestRun as TaskRunDetail);
-    return {
+    return this.attachSessionTodoSummary({
       ...task,
       latestRun,
       latestRunStatus: latestRun.status,
@@ -1164,6 +1220,47 @@ export class TaskService {
       ...(typeof latestRunRecord.recentPreviewFramePath === 'string'
         ? { recentPreviewFramePath: latestRunRecord.recentPreviewFramePath }
         : {}),
+    } as Task);
+  }
+
+  private async attachFastRunState(task: Task): Promise<Task> {
+    if (!this.shouldAttachLatestRun(task)) {
+      return this.attachSessionTodoSummary(task);
+    }
+    const runs = await this.listTaskRuns(task.id).catch(() => []);
+    const latestRun = runs[0];
+    if (!latestRun) {
+      return this.attachSessionTodoSummary(task);
+    }
+    const latestRunSessionId = getLatestRunSessionId(latestRun as TaskRunDetail);
+    return this.attachSessionTodoSummary({
+      ...task,
+      latestRunStatus: latestRun.status,
+      latestRunStartedAt: latestRun.startedAt,
+      ...(latestRun.finishedAt ? { latestRunFinishedAt: latestRun.finishedAt } : {}),
+      ...(latestRun.summary ? { latestRunSummary: latestRun.summary } : {}),
+      ...(latestRunSessionId && !getTaskChatSessionId(task)
+        ? { chatSessionId: latestRunSessionId }
+        : {}),
+      ...(latestRunSessionId ? { latestRunChatSessionId: latestRunSessionId } : {}),
+    } as Task);
+  }
+
+  private attachSessionTodoSummary(task: Task): Task {
+    const taskRecord = task as Record<string, unknown>;
+    const sessionId =
+      getTaskChatSessionId(task) ?? toTrimmedString(taskRecord.latestRunChatSessionId);
+    if (!sessionId) {
+      return task;
+    }
+    const sessionPath = resolveSessionPath(this.storageManager, { sessionId });
+    const todoSummary = readTodoSummaryForSessionPath(sessionPath);
+    if (!todoSummary) {
+      return task;
+    }
+    return {
+      ...task,
+      todoSummary,
     } as Task;
   }
 
@@ -1459,7 +1556,7 @@ export class TaskService {
     const includeLatestRuns = options?.includeLatestRuns !== false;
     const enriched = includeLatestRuns
       ? await Promise.all(deduped.map(task => this.attachLatestRun(task)))
-      : deduped;
+      : await Promise.all(deduped.map(task => this.attachFastRunState(task)));
     const enrichedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const completedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
     if (process.env.NODE_ENV !== 'production') {
@@ -1618,8 +1715,61 @@ export class TaskService {
     const requestedByEmail = toTrimmedString(params.requestedByEmail)?.toLowerCase();
     const parentTaskId = toOptionalTaskId(params.parentTaskId);
     const blockedByTaskIds = toTaskIdList(params.blockedByTaskIds);
-    const existing = await this.resolveTaskBySessionId(sessionId);
     const now = new Date().toISOString();
+    const sourceTaskId = toOptionalTaskId(params.taskId);
+    const sourceTask = sourceTaskId ? await this.getTask(sourceTaskId) : null;
+    if (sourceTask) {
+      const sourceRecord = sourceTask as Record<string, unknown>;
+      const shouldPatch =
+        sourceRecord.chatSessionId !== sessionId ||
+        (workspaceId && getTaskWorkspaceId(sourceTask) !== workspaceId) ||
+        (requestedByEmail && toTrimmedString(sourceRecord.requestedByEmail) !== requestedByEmail) ||
+        (parentTaskId && sourceRecord.parentTaskId !== parentTaskId) ||
+        (blockedByTaskIds !== undefined &&
+          JSON.stringify(sourceRecord.blockedByTaskIds ?? []) !== JSON.stringify(blockedByTaskIds));
+
+      const patched = shouldPatch
+        ? await this.assignTaskTicketFields(
+            {
+              ...sourceTask,
+              chatSessionId: sessionId,
+              ...(workspaceId ? { workspaceId } : {}),
+              ...(requestedByEmail ? { requestedByEmail } : {}),
+              ...(parentTaskId ? { parentTaskId } : {}),
+              ...(blockedByTaskIds !== undefined ? { blockedByTaskIds } : {}),
+              updatedAt: now,
+            } as Task,
+            { workspaceId, now }
+          )
+        : sourceTask;
+
+      if (shouldPatch) {
+        await this.storageManager.put(TASK_DATABASE, this.getTaskKey(patched.id), patched);
+        this.clearTaskListCache();
+      }
+
+      const ticketId = getTaskTicketId(patched);
+      const ticketNumber = getTaskTicketNumber(patched);
+      if (!ticketId || !ticketNumber) {
+        return null;
+      }
+      return {
+        taskId: patched.id,
+        ticketId,
+        ticketNumber,
+        ...(getTaskWorkspaceId(patched) ? { workspaceId: getTaskWorkspaceId(patched)! } : {}),
+        ...(toOptionalTaskId((patched as Record<string, unknown>).parentTaskId)
+          ? { parentTaskId: toOptionalTaskId((patched as Record<string, unknown>).parentTaskId) }
+          : {}),
+        ...(toTaskIdList((patched as Record<string, unknown>).blockedByTaskIds)?.length
+          ? {
+              blockedByTaskIds: toTaskIdList((patched as Record<string, unknown>).blockedByTaskIds),
+            }
+          : {}),
+      };
+    }
+
+    const existing = await this.resolveTaskBySessionId(sessionId);
 
     if (existing) {
       const existingRecord = existing as Record<string, unknown>;
