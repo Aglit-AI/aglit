@@ -890,7 +890,6 @@ export function TaskBoardPanel({
   dependencySummaries: dependencySummariesOverride,
   issueKeyBySummaryId: providedIssueKeyBySummaryId,
   visibleColumnIds,
-  loading: loadingOverride,
   searchQuery = '',
   showHeader = true,
   boardHref,
@@ -903,8 +902,6 @@ export function TaskBoardPanel({
 }: TaskBoardPanelProps) {
   const taskAgentName = agentName.trim() || 'Aglit AI';
   const storeSummaries = useSessionHistoryStore(state => state.summaries);
-  const storeLoading = useSessionHistoryStore(state => state.loading);
-  const loading = loadingOverride ?? storeLoading;
   const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
   const conversations = useSessionConversationStore(state => state.conversations);
   const clearPausedAction = useSessionStreamingStore(state => state.clearPausedAction);
@@ -1438,12 +1435,7 @@ export function TaskBoardPanel({
             </div>
             <div className="flex min-h-0 flex-1 flex-col">
               <div className="min-h-0 flex-1 space-y-3 p-3 md:overflow-auto">
-                {loading && summaries.length === 0 ? (
-                  <div className="flex h-24 items-center justify-center gap-2 rounded-md border border-dashed border-neutral-200 bg-white text-xs text-neutral-400">
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    <span>Loading</span>
-                  </div>
-                ) : column.items.length === 0 ? (
+                {column.items.length === 0 ? (
                   <div className="flex h-24 items-center justify-center rounded-md border border-dashed border-neutral-200 bg-white text-xs text-neutral-400">
                     Empty
                   </div>

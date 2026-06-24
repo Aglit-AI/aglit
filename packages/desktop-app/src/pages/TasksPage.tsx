@@ -1666,29 +1666,55 @@ export const TasksPage = React.memo(function TasksPage() {
   const streamingActiveSessions = useSessionStreamingStore(state => state.activeSessions);
   const streamingEndedSessions = useSessionStreamingStore(state => state.endedSessions);
   const taskSessionHistoryLoadKeyRef = React.useRef<string | null>(null);
+  const taskLoadingScopeKey = React.useMemo(() => {
+    const workspaceKey = selectedWorkspaceTaskScopeId?.trim() || 'default-workspace';
+    const deviceKey = taskDeviceId?.trim() || 'local-device';
+    const agentKey = taskAgentId?.trim() || 'root-agent';
+    return `${workspaceKey}:${deviceKey}:${agentKey}`;
+  }, [selectedWorkspaceTaskScopeId, taskAgentId, taskDeviceId]);
+  const [allowTaskHardLoading, setAllowTaskHardLoading] = React.useState(true);
+  React.useEffect(() => {
+    setAllowTaskHardLoading(true);
+    const timeout = window.setTimeout(() => {
+      setAllowTaskHardLoading(false);
+    }, 5000);
+    return () => window.clearTimeout(timeout);
+  }, [taskLoadingScopeKey]);
   React.useEffect(() => {
     if (!shouldLoadTasks || !taskAgentId) {
       return;
     }
-    const workspaceKey = selectedWorkspaceTaskScopeId?.trim() || 'default-workspace';
-    const deviceKey = taskDeviceId?.trim() || 'local-device';
-    const requestKey = `${workspaceKey}:${deviceKey}:${taskAgentId}`;
+    const taskDefinitionCount = tasksQuery.data?.length ?? 0;
+    const waitingForInitialTaskDefinitions =
+      taskDefinitionCount === 0 && (tasksQuery.isLoading || tasksQuery.isFetching);
+    if (waitingForInitialTaskDefinitions) {
+      return;
+    }
+    const requestKey = taskLoadingScopeKey;
     if (taskSessionHistoryLoadKeyRef.current === requestKey) {
       return;
     }
-    taskSessionHistoryLoadKeyRef.current = requestKey;
-    void loadRecentConversations(TASK_SESSION_HISTORY_LIMIT, taskAgentId, 0, {
-      force: true,
-    }).catch(error => {
-      taskSessionHistoryLoadKeyRef.current = null;
-      console.warn('[TasksPage] Failed to load task chat session summaries:', error);
-    });
+    const delayMs = taskDefinitionCount > 0 ? 750 : 1500;
+    const timeout = window.setTimeout(() => {
+      taskSessionHistoryLoadKeyRef.current = requestKey;
+      void loadRecentConversations(TASK_SESSION_HISTORY_LIMIT, taskAgentId, 0, {
+        force: taskSummaries.length === 0,
+      }).catch(error => {
+        taskSessionHistoryLoadKeyRef.current = null;
+        console.warn('[TasksPage] Failed to load task chat session summaries:', error);
+      });
+    }, delayMs);
+    return () => window.clearTimeout(timeout);
   }, [
     loadRecentConversations,
     selectedWorkspaceTaskScopeId,
     shouldLoadTasks,
     taskAgentId,
-    taskDeviceId,
+    taskLoadingScopeKey,
+    taskSummaries.length,
+    tasksQuery.data?.length,
+    tasksQuery.isFetching,
+    tasksQuery.isLoading,
   ]);
   const taskDefinitionSummaries = React.useMemo(() => {
     if (!shouldLoadTasks) {
@@ -1871,10 +1897,14 @@ export const TasksPage = React.memo(function TasksPage() {
     taskStreamingRefreshKey,
     tasksQuery.refetch,
   ]);
+  const hasTaskRows = combinedTaskSummaries.length > 0;
   const tasksLoading =
     !remoteScopedAgentReady ||
     isResolvingRoutedWorkspace ||
-    (shouldLoadTasks && (tasksQuery.isLoading || tasksQuery.isFetching || sessionTasksLoading));
+    (shouldLoadTasks &&
+      !hasTaskRows &&
+      allowTaskHardLoading &&
+      (tasksQuery.isLoading || tasksQuery.isFetching || sessionTasksLoading));
 
   const handleTaskClick = React.useCallback(
     (summary: P1ChatConversationSummary) => {

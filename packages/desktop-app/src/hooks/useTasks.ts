@@ -316,6 +316,8 @@ const resolveTaskRunLaunchContext = async (
   return {};
 };
 
+const remoteTaskRefreshInFlight = new Set<string>();
+
 export function useTasks(options?: {
   enabled?: boolean;
   live?: boolean;
@@ -378,11 +380,11 @@ export function useTasks(options?: {
   }, [deviceId, remoteWorkspaceContext, workspaceId]);
 
   useEffect(() => {
-    if (!remoteTasksPersisted || remoteTasksPersisted.length === 0) {
+    if (!remoteTasksPersisted || remoteTasksPersisted.tasks.length === 0) {
       return;
     }
     queryClient.setQueryData<Task[]>(taskListQueryKey, current => {
-      return current && current.length > 0 ? current : remoteTasksPersisted;
+      return current && current.length > 0 ? current : remoteTasksPersisted.tasks;
     });
   }, [queryClient, remoteTasksPersisted, taskListQueryKey]);
 
@@ -405,69 +407,103 @@ export function useTasks(options?: {
           remoteWorkspaceAuthReady,
         });
       }
-      const result = await executeTool({
-        toolName: 'p1_task',
-        args: {
-          action: 'list',
+      const loadFreshTasks = async (): Promise<Task[]> => {
+        const result = await executeTool({
+          toolName: 'p1_task',
+          args: {
+            action: 'list',
+            ...(workspaceId ? { workspaceId } : {}),
+            ...(workspaceId ? { _strictWorkspaceScope: true } : {}),
+          },
+          x_aglit_ai_tool_reason: 'UI: List tasks',
+          x_aglit_ai_risk_score: 10,
+          ...(agentId ? { agentId } : {}),
           ...(workspaceId ? { workspaceId } : {}),
-          ...(workspaceId ? { _strictWorkspaceScope: true } : {}),
-        },
-        x_aglit_ai_tool_reason: 'UI: List tasks',
-        x_aglit_ai_risk_score: 10,
-        ...(agentId ? { agentId } : {}),
-        ...(workspaceId ? { workspaceId } : {}),
-      });
-      if (requestDeviceId && getRemoteDeviceId() !== requestDeviceId) {
-        throw new Error('Ignored stale task response for previous remote device.');
-      }
-      const toolCompletedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      if (!result.success || !result.data) {
+        });
+        if (requestDeviceId && getRemoteDeviceId() !== requestDeviceId) {
+          throw new Error('Ignored stale task response for previous remote device.');
+        }
+        const toolCompletedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        if (!result.success || !result.data) {
+          if (shouldLogTaskTiming) {
+            console.info('[desktop useTasks] request:error', {
+              requestId,
+              workspaceId,
+              agentId,
+              deviceId: requestDeviceId,
+              elapsedMs: Math.round(toolCompletedAt - requestStartedAt),
+              error: result.error || 'Failed to list tasks',
+            });
+          }
+          throw new Error(result.error || 'Failed to list tasks');
+        }
+        // Cast to ApiTask[] since P1SystemTaskOutput.tasks has compatible but structurally different types
+        const tasks = sortTasksByActivity(
+          dedupeTasks(((result.data.tasks ?? []) as ApiTask[]).map(normalizeTask))
+        );
+        const normalizedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
         if (shouldLogTaskTiming) {
-          console.info('[desktop useTasks] request:error', {
+          console.info('[desktop useTasks] request:result', {
             requestId,
             workspaceId,
             agentId,
             deviceId: requestDeviceId,
-            elapsedMs: Math.round(toolCompletedAt - requestStartedAt),
-            error: result.error || 'Failed to list tasks',
+            count: tasks.length,
+            elapsedMs: Math.round(normalizedAt - requestStartedAt),
+            toolMs: Math.round(toolCompletedAt - requestStartedAt),
+            normalizeMs: Math.round(normalizedAt - toolCompletedAt),
+            tasks: tasks.slice(0, 20).map(task => ({
+              id: task.id,
+              name: task.name ?? null,
+              agentId: (task as { agentId?: string | null }).agentId ?? null,
+              managedSource: (task as { managedSource?: unknown }).managedSource ?? null,
+            })),
           });
         }
-        throw new Error(result.error || 'Failed to list tasks');
-      }
-      // Cast to ApiTask[] since P1SystemTaskOutput.tasks has compatible but structurally different types
-      const tasks = sortTasksByActivity(
-        dedupeTasks(((result.data.tasks ?? []) as ApiTask[]).map(normalizeTask))
-      );
-      const normalizedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      if (shouldLogTaskTiming) {
-        console.info('[desktop useTasks] request:result', {
-          requestId,
-          workspaceId,
-          agentId,
-          deviceId: requestDeviceId,
-          count: tasks.length,
-          elapsedMs: Math.round(normalizedAt - requestStartedAt),
-          toolMs: Math.round(toolCompletedAt - requestStartedAt),
-          normalizeMs: Math.round(normalizedAt - toolCompletedAt),
-          tasks: tasks.slice(0, 20).map(task => ({
-            id: task.id,
-            name: task.name ?? null,
-            agentId: (task as { agentId?: string | null }).agentId ?? null,
-            managedSource: (task as { managedSource?: unknown }).managedSource ?? null,
-          })),
-        });
-      }
 
-      // Persist for remote so tasks UI shows last known list immediately on next load/refresh.
-      const wsId = workspaceId;
-      const devId = requestDeviceId || getRemoteDeviceId() || null;
-      if (remoteWorkspaceContext || devId || wsId) {
-        if (devId || wsId) {
-          persistRemoteTasks(devId, wsId, tasks);
+        // Persist for remote so tasks UI shows last known list immediately on next load/refresh.
+        const wsId = workspaceId;
+        const devId = requestDeviceId || getRemoteDeviceId() || null;
+        if (remoteWorkspaceContext || devId || wsId) {
+          if (devId || wsId) {
+            persistRemoteTasks(devId, wsId, tasks);
+          }
         }
+
+        return tasks;
+      };
+
+      const canReturnRemoteSnapshot =
+        (remoteWorkspaceContext || requestDeviceId || workspaceId) &&
+        remoteTasksPersisted !== null &&
+        remoteTasksPersisted.tasks.length > 0;
+      if (canReturnRemoteSnapshot) {
+        const refreshKey = [workspaceId || '', agentId || '', requestDeviceId || ''].join(':');
+        if (!remoteTaskRefreshInFlight.has(refreshKey)) {
+          remoteTaskRefreshInFlight.add(refreshKey);
+          void loadFreshTasks()
+            .then(tasks => {
+              queryClient.setQueryData<Task[]>(taskListQueryKey, tasks);
+            })
+            .catch(error => {
+              if (shouldLogTaskTiming) {
+                console.info('[desktop useTasks] background refresh failed', {
+                  requestId,
+                  workspaceId,
+                  agentId,
+                  deviceId: requestDeviceId,
+                  error: error instanceof Error ? error.message : String(error),
+                });
+              }
+            })
+            .finally(() => {
+              remoteTaskRefreshInFlight.delete(refreshKey);
+            });
+        }
+        return remoteTasksPersisted.tasks;
       }
 
-      return tasks;
+      return await loadFreshTasks();
     },
     enabled: isVisible && remoteWorkspaceAuthReady && (options?.enabled ?? true),
     retry: remoteWorkspaceContext ? false : undefined,
@@ -477,7 +513,10 @@ export function useTasks(options?: {
     // right away on mount/refresh instead of starting empty/loading. Query will still
     // fetch fresh in background per staleTime/lifecycle.
     ...(remoteTasksPersisted
-      ? { initialData: remoteTasksPersisted, initialDataUpdatedAt: Date.now() - 5 * 60 * 1000 }
+      ? {
+          initialData: remoteTasksPersisted.tasks,
+          initialDataUpdatedAt: remoteTasksPersisted.savedAt,
+        }
       : {}),
   });
 }
@@ -793,7 +832,7 @@ function persistRemoteTasks(deviceId: string | null, workspaceId: string | null,
 function loadPersistedRemoteTasks(
   deviceId: string | null,
   workspaceId: string | null
-): Task[] | null {
+): { tasks: Task[]; savedAt: number } | null {
   if (!deviceId && !workspaceId) return null;
   const key = getRemoteTasksStorageKey(deviceId, workspaceId);
   try {
@@ -803,7 +842,7 @@ function loadPersistedRemoteTasks(
     if (!parsed || !Array.isArray(parsed.tasks)) return null;
     if (parsed.savedAt && Date.now() - parsed.savedAt > 24 * 60 * 60 * 1000) return null; // 1 day expiry
     // tasks are already normalized Task shape from prior successful query
-    return parsed.tasks as Task[];
+    return { tasks: parsed.tasks as Task[], savedAt: Number(parsed.savedAt) || Date.now() };
   } catch {
     return null;
   }

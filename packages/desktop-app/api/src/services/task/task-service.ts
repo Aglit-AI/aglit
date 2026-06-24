@@ -55,6 +55,8 @@ const EMAIL_TRIGGER_RUNTIME_DATABASE = 'task-email-runtime';
 const EMAIL_TRIGGER_RUNTIME_KEY_PREFIX = 'email:';
 const EMAIL_MESSAGE_CONSUMPTION_KEY_PREFIX = 'consumed:';
 const MAX_PROCESSED_EMAIL_MESSAGE_IDS = 200;
+const TASK_LIST_CACHE_TTL_MS = 10_000;
+const TASK_LIST_CACHE_STALE_MS = 60_000;
 type ManagedTaskRuntimeState = {
   nextRunAt?: string;
   lastRunAt?: string;
@@ -69,6 +71,12 @@ type EmailTriggerRuntimeState = {
 type ListTasksOptions = {
   workspaceId?: string;
   defaultWorkspaceId?: string;
+};
+
+type CachedTaskList = {
+  tasks: Task[];
+  expiresAt: number;
+  promise?: Promise<Task[]>;
 };
 
 type ChatSessionTaskMetadataUpdate = {
@@ -417,7 +425,57 @@ function matchesLegacyImportedTaskId(candidateId: string | null, requestedTaskId
 
 @singleton()
 export class TaskService {
+  private readonly taskListCache = new Map<string, CachedTaskList>();
+
   constructor(@inject('StorageManager') private readonly storageManager: FileStorageManager) {}
+
+  private buildListTasksCacheKey(options?: ListTasksOptions): string {
+    return JSON.stringify({
+      workspaceId: toTrimmedString(options?.workspaceId) ?? null,
+      defaultWorkspaceId: toTrimmedString(options?.defaultWorkspaceId) ?? null,
+    });
+  }
+
+  private clearTaskListCache(): void {
+    this.taskListCache.clear();
+  }
+
+  private refreshTaskListCache(cacheKey: string, options?: ListTasksOptions): Promise<Task[]> {
+    const cached = this.taskListCache.get(cacheKey);
+    if (cached?.promise) {
+      return cached.promise;
+    }
+
+    const promise = this.computeListTasks(options)
+      .then(tasks => {
+        this.taskListCache.set(cacheKey, {
+          tasks,
+          expiresAt: Date.now() + TASK_LIST_CACHE_TTL_MS,
+        });
+        return tasks;
+      })
+      .catch(error => {
+        const current = this.taskListCache.get(cacheKey);
+        if (current?.promise === promise) {
+          if (current.tasks.length > 0) {
+            this.taskListCache.set(cacheKey, {
+              tasks: current.tasks,
+              expiresAt: Date.now() + Math.min(TASK_LIST_CACHE_TTL_MS, 2_000),
+            });
+          } else {
+            this.taskListCache.delete(cacheKey);
+          }
+        }
+        throw error;
+      });
+
+    this.taskListCache.set(cacheKey, {
+      tasks: cached?.tasks ?? [],
+      expiresAt: cached?.expiresAt ?? 0,
+      promise,
+    });
+    return promise;
+  }
 
   private getTaskKey(taskId: string): string {
     return `${TASK_KEY_PREFIX}${taskId}`;
@@ -922,6 +980,7 @@ export class TaskService {
       updatedAt: new Date().toISOString(),
     } as Task;
     await this.storageManager.put(TASK_DATABASE, this.getTaskKey(task.id), nextTask);
+    this.clearTaskListCache();
     return nextTask;
   }
 
@@ -979,6 +1038,7 @@ export class TaskService {
     } as Task;
 
     await this.storageManager.put(TASK_DATABASE, this.getTaskKey(task.id), nextTask);
+    this.clearTaskListCache();
     return nextTask;
   }
 
@@ -1261,6 +1321,25 @@ export class TaskService {
   }
 
   async listTasks(options?: ListTasksOptions): Promise<Task[]> {
+    const cacheKey = this.buildListTasksCacheKey(options);
+    const cached = this.taskListCache.get(cacheKey);
+    const now = Date.now();
+    if (cached && cached.tasks.length > 0 && cached.expiresAt > now) {
+      return cached.tasks;
+    }
+    if (cached?.promise) {
+      return cached.tasks.length > 0 ? cached.tasks : cached.promise;
+    }
+    if (cached && cached.tasks.length > 0 && cached.expiresAt + TASK_LIST_CACHE_STALE_MS > now) {
+      void this.refreshTaskListCache(cacheKey, options).catch(error => {
+        console.warn('[TaskService] Failed to refresh stale task list cache:', error);
+      });
+      return cached.tasks;
+    }
+    return this.refreshTaskListCache(cacheKey, options);
+  }
+
+  private async computeListTasks(options?: ListTasksOptions): Promise<Task[]> {
     const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const scopedWorkspaceId = toTrimmedString(options?.workspaceId) ?? undefined;
     const defaultWorkspaceId = toTrimmedString(options?.defaultWorkspaceId) ?? undefined;
@@ -1485,6 +1564,7 @@ export class TaskService {
     });
 
     await this.storageManager.put(TASK_DATABASE, this.getTaskKey(id), task);
+    this.clearTaskListCache();
     return task;
   }
 
@@ -1534,6 +1614,7 @@ export class TaskService {
 
       if (shouldPatch) {
         await this.storageManager.put(TASK_DATABASE, this.getTaskKey(patched.id), patched);
+        this.clearTaskListCache();
       }
 
       const ticketId = getTaskTicketId(patched);
@@ -1583,6 +1664,7 @@ export class TaskService {
       now,
     });
     await this.storageManager.put(TASK_DATABASE, this.getTaskKey(id), task);
+    this.clearTaskListCache();
 
     const ticketId = getTaskTicketId(task);
     const ticketNumber = getTaskTicketNumber(task);
@@ -1632,6 +1714,7 @@ export class TaskService {
         updatedAt: now,
       };
       await this.putManagedTaskRuntimeState(canonicalTaskId, nextRuntime);
+      this.clearTaskListCache();
       return this.applyManagedTaskRuntimeState(existing, nextRuntime);
     }
 
@@ -1696,6 +1779,7 @@ export class TaskService {
     });
 
     await this.storageManager.put(TASK_DATABASE, this.getTaskKey(canonicalTaskId), merged);
+    this.clearTaskListCache();
     return merged;
   }
 
@@ -1718,6 +1802,7 @@ export class TaskService {
         this.storageManager.delete(EMAIL_TRIGGER_RUNTIME_DATABASE, key)
       )
     );
+    this.clearTaskListCache();
   }
 
   async getProcessedEmailMessageIds(taskId: string): Promise<string[]> {
@@ -1869,6 +1954,7 @@ export class TaskService {
       };
 
       await this.storageManager.put(TASK_DATABASE, this.getTaskKey(canonicalTaskId), updatedTask);
+      this.clearTaskListCache();
     } else {
       const runtime = (await this.getManagedTaskRuntimeState(canonicalTaskId)) ?? {
         updatedAt: now,
@@ -1881,6 +1967,7 @@ export class TaskService {
         updatedAt: now,
       };
       await this.putManagedTaskRuntimeState(canonicalTaskId, nextRuntime);
+      this.clearTaskListCache();
     }
 
     return run;
