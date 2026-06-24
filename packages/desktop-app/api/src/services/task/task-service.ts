@@ -1946,7 +1946,8 @@ export class TaskService {
     const runsDb = this.getRunsDatabase(canonicalTaskId);
     await this.storageManager.put(runsDb, this.getRunKey(runId), run);
 
-    const shouldRecordLastRunAt = run.status === 'succeeded' || run.status === 'cancelled';
+    const shouldRecordLastRunAt =
+      run.status === 'running' || run.status === 'succeeded' || run.status === 'cancelled';
     const recordedLastRunAt = shouldRecordLastRunAt
       ? (run.finishedAt ?? run.startedAt)
       : task.lastRunAt;

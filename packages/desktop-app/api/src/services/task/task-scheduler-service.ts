@@ -1843,7 +1843,7 @@ export class TaskSchedulerService {
   private async getLatestTaskRunStatus(taskId: string): Promise<string | null> {
     try {
       const runs = await this.taskService.listTaskRuns(taskId);
-      return runs.at(-1)?.status ?? null;
+      return runs[0]?.status ?? null;
     } catch (error) {
       console.warn(`⚠️ [TaskScheduler] Failed to inspect latest run for task ${taskId}:`, error);
       return null;
@@ -1861,9 +1861,13 @@ export class TaskSchedulerService {
 
     if (timeTrigger.frequency === 'once' && task.lastRunAt) {
       const latestRunStatus = await this.getLatestTaskRunStatus(task.id);
-      const latestRunStillNeedsResolution =
-        latestRunStatus === 'failed' || latestRunStatus === 'running';
-      if (!latestRunStillNeedsResolution) {
+      if (latestRunStatus === 'running') {
+        if (task.nextRunAt) {
+          await this.taskService.updateTask(task.id, { nextRunAt: null });
+        }
+        return null;
+      }
+      if (latestRunStatus !== 'failed') {
         if (task.nextRunAt) {
           await this.taskService.updateTask(task.id, { nextRunAt: null });
         }

@@ -315,6 +315,12 @@ describe('TaskSchedulerService polling interval', () => {
     service.taskService.listTasks.mockResolvedValue([task]);
     service.taskService.listTaskRuns.mockResolvedValue([
       { id: 'run-failed', taskId: task.id, startedAt: task.lastRunAt, status: 'failed' },
+      {
+        id: 'run-older-success',
+        taskId: task.id,
+        startedAt: new Date(now.getTime() - 120_000).toISOString(),
+        status: 'succeeded',
+      },
     ]);
     (service as any).startTaskExecution = jest.fn().mockResolvedValue({
       runId: 'run-retry',
@@ -328,6 +334,43 @@ describe('TaskSchedulerService polling interval', () => {
       triggerSource: 'time',
     });
     expect(service.taskService.updateTask).not.toHaveBeenCalledWith(task.id, { nextRunAt: null });
+  });
+
+  it('does not duplicate a one-time task while its latest run is still running', async () => {
+    const service = createService();
+    const now = new Date();
+    const task = {
+      id: 'task-running-last-run',
+      name: 'Running once task',
+      status: 'draft',
+      lastRunAt: new Date(now.getTime() - 60_000).toISOString(),
+      nextRunAt: new Date(now.getTime() - 1_000).toISOString(),
+      trigger: [
+        {
+          type: 'time',
+          frequency: 'once',
+          startDate: now.toISOString().slice(0, 10),
+          timeOfDay: '00:00',
+          timezone: 'America/Los_Angeles',
+          runOnNextAvailability: true,
+        },
+      ],
+      sequence: { tool: { config: { agentId: 'aglit-agle-agent' } } },
+    } as any;
+    service.taskService.listTasks.mockResolvedValue([task]);
+    service.taskService.listTaskRuns.mockResolvedValue([
+      { id: 'run-running', taskId: task.id, startedAt: task.lastRunAt, status: 'running' },
+    ]);
+    (service as any).startTaskExecution = jest.fn().mockResolvedValue({
+      runId: 'run-duplicate',
+      sessionId: 'session-duplicate',
+      completion: Promise.resolve(),
+    });
+
+    await (service as any).tick();
+
+    expect((service as any).startTaskExecution).not.toHaveBeenCalled();
+    expect(service.taskService.updateTask).toHaveBeenCalledWith(task.id, { nextRunAt: null });
   });
 
   it('clears the active run marker when a scheduled task fails to start', async () => {
