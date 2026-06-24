@@ -1076,6 +1076,76 @@ describe('TaskSchedulerService chat task session routing', () => {
     );
   });
 
+  it('keeps failed one-time run-on-availability tasks retryable after provider quota', async () => {
+    const service = createService();
+    const now = new Date();
+    const task = {
+      id: 'task-quota-retry',
+      name: 'Retry quota task',
+      nextRunAt: now.toISOString(),
+      trigger: [
+        {
+          type: 'time',
+          frequency: 'once',
+          startDate: now.toISOString().slice(0, 10),
+          timeOfDay: '00:00',
+          timezone: 'America/Los_Angeles',
+          runOnNextAvailability: true,
+        },
+      ],
+      sequence: {
+        tool: {
+          id: 'node-quota-retry',
+          type: 'call-tool',
+          config: {
+            toolId: 'p1_chat',
+            agentId: 'aglit-agle-agent',
+            arguments: {
+              action: 'send_message',
+              message: 'Retry quota task',
+            },
+          },
+        },
+      },
+    } as any;
+    const context = {
+      taskId: task.id,
+      taskName: task.name,
+      runId: 'run-quota-retry',
+      sessionId: 'task-task-quota-retry-run-quota-retry',
+      triggeredAt: now.toISOString(),
+      trigger: task.trigger,
+      triggerSource: 'time',
+      results: {},
+      nodes: {},
+      logs: [],
+    } as any;
+
+    (service as any).executeNode = jest.fn(async () => ({
+      status: 'failed',
+      error: new Error('Provider quota or rate limit reached'),
+    }));
+
+    await (service as any).executeTask(task, context, now, { triggerSource: 'time' });
+
+    expect(service.taskService.recordTaskRun).toHaveBeenLastCalledWith(
+      task.id,
+      expect.objectContaining({
+        id: context.runId,
+        status: 'failed',
+        errorDetails: 'Provider quota or rate limit reached',
+      })
+    );
+    expect(service.taskService.updateTask).toHaveBeenCalledWith(
+      task.id,
+      expect.objectContaining({
+        nextRunAt: expect.any(String),
+      })
+    );
+    const nextRunAt = service.taskService.updateTask.mock.calls.at(-1)?.[1]?.nextRunAt;
+    expect(Date.parse(nextRunAt)).toBeGreaterThan(Date.now());
+  });
+
   it('fails email-triggered chat sends when no final email response was delivered', async () => {
     const service = createService();
     service.emailRelayService.parseInboundMessage.mockReturnValue({

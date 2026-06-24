@@ -112,6 +112,7 @@ const DEFAULT_TASK_EXECUTION_METADATA: TaskExecutionMetadata = {
   autoApproveTools: false,
 };
 const DEFAULT_TASK_POLL_INTERVAL_MS = 10_000;
+const DEFAULT_TASK_FAILURE_RETRY_DELAY_MS = 30 * 60_000;
 const MS_PER_MINUTE = 60_000;
 const CRON_FIELDS = 5;
 const DEFAULT_EMAIL_ROUTER_STARTUP_REPLAY_GRACE_MS = 30_000;
@@ -1949,9 +1950,16 @@ export class TaskSchedulerService {
       console.error('❌ [TaskScheduler] Failed to record task run:', error);
     }
 
-    const nextRef = runStatus === 'succeeded' ? finishedAt : new Date();
     const timeTrigger = getTimeTrigger(task.trigger);
-    const next = timeTrigger ? computeNextRunAt(timeTrigger, nextRef) : null;
+    const shouldRetryFailedOnceTask =
+      runStatus === 'failed' &&
+      timeTrigger?.frequency === 'once' &&
+      timeTrigger.runOnNextAvailability === true;
+    const next = shouldRetryFailedOnceTask
+      ? new Date(Date.now() + DEFAULT_TASK_FAILURE_RETRY_DELAY_MS)
+      : timeTrigger
+        ? computeNextRunAt(timeTrigger, runStatus === 'succeeded' ? finishedAt : new Date())
+        : null;
     try {
       await this.taskService.updateTask(task.id, { nextRunAt: next ? next.toISOString() : null });
     } catch (error) {

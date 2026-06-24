@@ -1856,11 +1856,15 @@ export class TaskService {
     const runsDb = this.getRunsDatabase(canonicalTaskId);
     await this.storageManager.put(runsDb, this.getRunKey(runId), run);
 
+    const shouldRecordLastRunAt = run.status === 'succeeded' || run.status === 'cancelled';
+    const recordedLastRunAt = shouldRecordLastRunAt
+      ? (run.finishedAt ?? run.startedAt)
+      : task.lastRunAt;
     const managedTask = await isManagedTaskId(this.storageManager, canonicalTaskId);
     if (!managedTask) {
       const updatedTask: Task = {
         ...task,
-        lastRunAt: run.finishedAt ?? run.startedAt,
+        lastRunAt: recordedLastRunAt,
         updatedAt: now,
       };
 
@@ -1871,7 +1875,9 @@ export class TaskService {
       };
       const nextRuntime: ManagedTaskRuntimeState = {
         ...runtime,
-        lastRunAt: run.finishedAt ?? run.startedAt,
+        lastRunAt: shouldRecordLastRunAt
+          ? (run.finishedAt ?? run.startedAt)
+          : runtime.lastRunAt,
         updatedAt: now,
       };
       await this.putManagedTaskRuntimeState(canonicalTaskId, nextRuntime);
