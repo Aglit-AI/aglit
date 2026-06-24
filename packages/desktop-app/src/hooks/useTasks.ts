@@ -412,6 +412,7 @@ export function useTasks(options?: {
           toolName: 'p1_task',
           args: {
             action: 'list',
+            _fastList: true,
             ...(workspaceId ? { workspaceId } : {}),
             ...(workspaceId ? { _strictWorkspaceScope: true } : {}),
           },
@@ -467,6 +468,7 @@ export function useTasks(options?: {
         if (remoteWorkspaceContext || devId || wsId) {
           if (devId || wsId) {
             persistRemoteTasks(devId, wsId, tasks);
+            void persistRemoteTaskboardSnapshot(devId, wsId, tasks);
           }
         }
 
@@ -501,6 +503,37 @@ export function useTasks(options?: {
             });
         }
         return remoteTasksPersisted.tasks;
+      }
+
+      const cloudSnapshot = await loadRemoteTaskboardSnapshot(
+        requestDeviceId || getRemoteDeviceId() || null,
+        workspaceId || null
+      );
+      if (cloudSnapshot && cloudSnapshot.tasks.length > 0) {
+        const refreshKey = [workspaceId || '', agentId || '', requestDeviceId || ''].join(':');
+        if (!remoteTaskRefreshInFlight.has(refreshKey)) {
+          remoteTaskRefreshInFlight.add(refreshKey);
+          void loadFreshTasks()
+            .then(tasks => {
+              queryClient.setQueryData<Task[]>(taskListQueryKey, tasks);
+            })
+            .catch(error => {
+              if (shouldLogTaskTiming) {
+                console.info('[desktop useTasks] background refresh after cloud snapshot failed', {
+                  requestId,
+                  workspaceId,
+                  agentId,
+                  deviceId: requestDeviceId,
+                  error: error instanceof Error ? error.message : String(error),
+                });
+              }
+            })
+            .finally(() => {
+              remoteTaskRefreshInFlight.delete(refreshKey);
+            });
+        }
+        persistRemoteTasks(requestDeviceId || getRemoteDeviceId() || null, workspaceId || null, cloudSnapshot.tasks);
+        return cloudSnapshot.tasks;
       }
 
       return await loadFreshTasks();
@@ -797,6 +830,75 @@ export function useRecordTaskRun() {
       queryClient.invalidateQueries({ queryKey: taskKeys.detail(variables.taskId) });
     },
   });
+}
+
+
+type RemoteTaskboardSnapshotPayload = {
+  tasks?: unknown;
+  savedAt?: number;
+};
+
+type RemoteSnapshotResponse<T> = {
+  success?: boolean;
+  snapshot?: T | null;
+  savedAt?: number | null;
+};
+
+const encodeSnapshotSegment = (value: string | null, fallback: string): string =>
+  encodeURIComponent((value && value.trim()) || fallback);
+
+const buildRemoteSnapshotPath = (
+  deviceId: string | null,
+  workspaceId: string | null,
+  kind: 'taskboard' | 'chat'
+): string =>
+  `/snapshots/${encodeSnapshotSegment(deviceId, 'device')}/${encodeSnapshotSegment(
+    workspaceId,
+    'workspace'
+  )}/${kind}`;
+
+async function loadRemoteTaskboardSnapshot(
+  deviceId: string | null,
+  workspaceId: string | null
+): Promise<{ tasks: Task[]; savedAt: number } | null> {
+  if (typeof window === 'undefined' || (!deviceId && !workspaceId)) {
+    return null;
+  }
+  try {
+    const response = await getRuntimeAPI().fetchJson<
+      RemoteSnapshotResponse<RemoteTaskboardSnapshotPayload>
+    >('GET', buildRemoteSnapshotPath(deviceId, workspaceId, 'taskboard'));
+    const rawTasks = response?.snapshot?.tasks;
+    if (!Array.isArray(rawTasks) || rawTasks.length === 0) {
+      return null;
+    }
+    return {
+      tasks: sortTasksByActivity(dedupeTasks((rawTasks as ApiTask[]).map(normalizeTask))),
+      savedAt: Number(response.snapshot?.savedAt ?? response.savedAt) || Date.now(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function persistRemoteTaskboardSnapshot(
+  deviceId: string | null,
+  workspaceId: string | null,
+  tasks: Task[]
+): Promise<void> {
+  if (typeof window === 'undefined' || (!deviceId && !workspaceId) || tasks.length === 0) {
+    return;
+  }
+  try {
+    await getRuntimeAPI().fetchJson('PUT', buildRemoteSnapshotPath(deviceId, workspaceId, 'taskboard'), {
+      snapshot: {
+        tasks,
+        savedAt: Date.now(),
+      },
+    });
+  } catch {
+    // Cloud snapshot is an acceleration layer; never fail task loading because it missed.
+  }
 }
 
 // --- Remote workspace tasks caching (localStorage) ---

@@ -71,6 +71,7 @@ type EmailTriggerRuntimeState = {
 type ListTasksOptions = {
   workspaceId?: string;
   defaultWorkspaceId?: string;
+  includeLatestRuns?: boolean;
 };
 
 type CachedTaskList = {
@@ -433,6 +434,7 @@ export class TaskService {
     return JSON.stringify({
       workspaceId: toTrimmedString(options?.workspaceId) ?? null,
       defaultWorkspaceId: toTrimmedString(options?.defaultWorkspaceId) ?? null,
+      includeLatestRuns: options?.includeLatestRuns !== false,
     });
   }
 
@@ -1421,7 +1423,10 @@ export class TaskService {
     if (!scopedWorkspaceId) {
       await this.pruneOrphanManagedTaskRuntimeState(new Set(deduped.map(task => task.id)));
     }
-    const enriched = await Promise.all(deduped.map(task => this.attachLatestRun(task)));
+    const includeLatestRuns = options?.includeLatestRuns !== false;
+    const enriched = includeLatestRuns
+      ? await Promise.all(deduped.map(task => this.attachLatestRun(task)))
+      : deduped;
     const enrichedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const completedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
     if (process.env.NODE_ENV !== 'production') {

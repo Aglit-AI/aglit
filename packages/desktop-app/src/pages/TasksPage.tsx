@@ -1874,10 +1874,19 @@ export const TasksPage = React.memo(function TasksPage() {
     taskDefinitionSummaries,
     workspaceSessionSummaries,
   ]);
+  const taskStreamingRefreshLastKeyRef = React.useRef<string | null>(null);
   React.useEffect(() => {
     if (!shouldLoadTasks || !taskAgentId || !taskStreamingRefreshKey) {
       return;
     }
+    if (taskStreamingRefreshLastKeyRef.current === null) {
+      taskStreamingRefreshLastKeyRef.current = taskStreamingRefreshKey;
+      return;
+    }
+    if (taskStreamingRefreshLastKeyRef.current === taskStreamingRefreshKey) {
+      return;
+    }
+    taskStreamingRefreshLastKeyRef.current = taskStreamingRefreshKey;
     const timeout = window.setTimeout(() => {
       void loadRecentConversations(TASK_SESSION_HISTORY_LIMIT, taskAgentId, 0, {
         force: true,
@@ -1887,7 +1896,9 @@ export const TasksPage = React.memo(function TasksPage() {
           error
         );
       });
-      void tasksQuery.refetch();
+      if (!tasksQuery.isFetching && !tasksQuery.isLoading) {
+        void tasksQuery.refetch();
+      }
     }, 1000);
     return () => window.clearTimeout(timeout);
   }, [
@@ -1895,6 +1906,8 @@ export const TasksPage = React.memo(function TasksPage() {
     shouldLoadTasks,
     taskAgentId,
     taskStreamingRefreshKey,
+    tasksQuery.isFetching,
+    tasksQuery.isLoading,
     tasksQuery.refetch,
   ]);
   const hasTaskRows = combinedTaskSummaries.length > 0;

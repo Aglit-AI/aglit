@@ -137,6 +137,9 @@ const getDefaultWorkspaceId = (args: TaskToolArgs): string | undefined =>
 const shouldUseStrictWorkspaceScope = (args: TaskToolArgs): boolean =>
   args._strictWorkspaceScope === true;
 
+const shouldUseFastTaskList = (args: TaskToolArgs): boolean =>
+  (args as Record<string, unknown>)._fastList === true;
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value);
 
@@ -1131,9 +1134,11 @@ export class TaskTool extends BaseTool {
     const scopedWorkspaceId = getScopedWorkspaceId(args);
     const defaultWorkspaceId = getDefaultWorkspaceId(args);
     const strictWorkspaceScope = shouldUseStrictWorkspaceScope(args);
+    const fastList = shouldUseFastTaskList(args);
     const tasks = await this.taskService.listTasks({
       ...(scopedWorkspaceId ? { workspaceId: scopedWorkspaceId } : {}),
       ...(defaultWorkspaceId && !strictWorkspaceScope ? { defaultWorkspaceId } : {}),
+      ...(fastList ? { includeLatestRuns: false } : {}),
     });
     const filtered = tasks.filter(task => {
       if (
@@ -1152,7 +1157,7 @@ export class TaskTool extends BaseTool {
       );
     });
 
-    const enriched = scopedWorkspaceId
+    const enriched = scopedWorkspaceId && !fastList
       ? await enrichTasksWithRecentPreviews(filtered, {
           chatHistoryService: container.resolve(ChatHistoryService),
           workspaceId: scopedWorkspaceId,
