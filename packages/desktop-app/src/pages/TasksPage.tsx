@@ -314,6 +314,7 @@ const mergeTaskDefinitionWithSessionSummary = (
       updatedAt: taskOwnedContextValue('updatedAt'),
       parentTaskId: taskOwnedContextValue('parentTaskId'),
       blockedByTaskIds: taskOwnedContextValue('blockedByTaskIds'),
+      todoSummary: taskOwnedContextValue('todoSummary'),
       ...(sessionId ? { chatSessionId: sessionId } : {}),
       recentPreviewFirstMessage: sessionFirstMessage || meaningfulTaskFirstMessage || '',
       recentPreviewLatestMessage: sessionLatestMessage || meaningfulTaskLatestMessage || '',
@@ -483,6 +484,9 @@ const taskToSummary = (
       ...(isOnDemand ? { isOnDemand: true } : {}),
       ...(parentTaskId ? { parentTaskId } : {}),
       ...(blockedByTaskIds.length > 0 ? { blockedByTaskIds } : {}),
+      ...(taskRecord.todoSummary && typeof taskRecord.todoSummary === 'object'
+        ? { todoSummary: taskRecord.todoSummary }
+        : {}),
       createdAt: task.createdAt,
       updatedAt: task.updatedAt,
     } as P1ChatConversationSummary['sessionContext'],
@@ -1717,7 +1721,8 @@ export const TasksPage = React.memo(function TasksPage() {
     tasksQuery.isLoading,
   ]);
   const taskDefinitionSummaries = React.useMemo(() => {
-    if (!shouldLoadTasks) {
+    const hasSnapshotTasks = (tasksQuery.data?.length ?? 0) > 0;
+    if (!shouldLoadTasks && !hasSnapshotTasks) {
       return [];
     }
     return (tasksQuery.data ?? []).map(task =>
@@ -1912,12 +1917,17 @@ export const TasksPage = React.memo(function TasksPage() {
   ]);
   const hasTaskRows = combinedTaskSummaries.length > 0;
   const tasksLoading =
-    !remoteScopedAgentReady ||
-    isResolvingRoutedWorkspace ||
-    (shouldLoadTasks &&
-      !hasTaskRows &&
-      allowTaskHardLoading &&
-      (tasksQuery.isLoading || tasksQuery.isFetching || sessionTasksLoading));
+    !hasTaskRows &&
+    (!remoteScopedAgentReady ||
+      isResolvingRoutedWorkspace ||
+      (shouldLoadTasks &&
+        allowTaskHardLoading &&
+        (tasksQuery.isLoading || tasksQuery.isFetching || sessionTasksLoading)));
+  const tasksSyncing = Boolean(
+    shouldLoadTasks &&
+    !tasksLoading &&
+    (tasksQuery.isLoading || tasksQuery.isFetching || sessionTasksLoading)
+  );
 
   const handleTaskClick = React.useCallback(
     (summary: P1ChatConversationSummary) => {
@@ -2789,6 +2799,7 @@ export const TasksPage = React.memo(function TasksPage() {
                 dependencySummaries={combinedTaskSummaries}
                 visibleColumnIds={visibleTaskColumnIds}
                 loading={tasksLoading}
+                syncing={tasksSyncing}
                 searchQuery=""
                 showHeader={false}
                 onNewTask={handleNewTask}
@@ -2803,7 +2814,7 @@ export const TasksPage = React.memo(function TasksPage() {
                 summaries={statusFilteredTaskSummaries}
                 issuePrefix={taskIssuePrefix}
                 issueKeyBySummaryId={issueKeyBySummaryId}
-                loading={tasksLoading}
+                loading={tasksLoading || tasksSyncing}
               />
             )}
           </section>

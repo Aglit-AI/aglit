@@ -55,6 +55,11 @@ const hasUnresolvedTodos = (summary: P1ChatConversationSummary): boolean => {
   if (Array.isArray(unresolvedIds) && unresolvedIds.length > 0) {
     return true;
   }
+  const total = toCount(todoSummary.total);
+  const resolved = toCount(todoSummary.completed) + toCount(todoSummary.cancelled);
+  if (total > 0 && resolved < total) {
+    return true;
+  }
   return (
     toCount(todoSummary.pending) +
       toCount(todoSummary.inProgress) +

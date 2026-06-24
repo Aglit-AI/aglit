@@ -68,6 +68,32 @@ describe('getTaskStatusBucket', () => {
     ).toBe('in-progress');
   });
 
+  it('keeps a task with incomplete total todo count in progress even when pending counts are missing', () => {
+    expect(
+      getTaskStatusBucket(
+        makeSummary({
+          status: 'completed',
+          sessionContext: {
+            taskId: 'task-1',
+            status: 'completed',
+            recentPreviewLatestKind: 'respond_to_user',
+            todoSummary: {
+              total: 4,
+              completed: 2,
+              cancelled: 0,
+              allResolved: true,
+            },
+            task: {
+              id: 'task-1',
+              status: 'completed',
+              trigger: [],
+            },
+          },
+        })
+      )
+    ).toBe('in-progress');
+  });
+
   it('treats a task with a final user response as done when todos are resolved', () => {
     expect(
       getTaskStatusBucket(

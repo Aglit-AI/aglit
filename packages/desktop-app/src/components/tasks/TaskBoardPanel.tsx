@@ -17,6 +17,7 @@ import {
   Clock3,
   Filter,
   Grid3X3,
+  ListChecks,
   ListFilter,
   Loader2,
   MoreHorizontal,
@@ -59,6 +60,7 @@ type TaskBoardPanelProps = {
   issueKeyBySummaryId?: Map<string, string>;
   visibleColumnIds?: TaskStatusBucket[];
   loading?: boolean;
+  syncing?: boolean;
   searchQuery?: string;
   showHeader?: boolean;
   boardHref?: string;
@@ -899,6 +901,8 @@ export function TaskBoardPanel({
   onTasksChanged,
   onRunTask,
   runningTaskId,
+  loading = false,
+  syncing = false,
 }: TaskBoardPanelProps) {
   const taskAgentName = agentName.trim() || 'Aglit AI';
   const storeSummaries = useSessionHistoryStore(state => state.summaries);
@@ -952,6 +956,8 @@ export function TaskBoardPanel({
     () => buildColumns(summaries, issueKeyBySummaryId, dependencySummaries, columnSortModes),
     [columnSortModes, dependencySummaries, issueKeyBySummaryId, summaries]
   );
+  const showRefreshStatus = loading || syncing;
+  const refreshStatusLabel = loading && summaries.length === 0 ? 'Loading tasks' : 'Syncing tasks';
   const visibleColumnIdSet = React.useMemo(
     () => (visibleColumnIds ? new Set(visibleColumnIds) : null),
     [visibleColumnIds]
@@ -1303,6 +1309,12 @@ export function TaskBoardPanel({
           </div>
         </div>
       ) : null}
+      {showRefreshStatus ? (
+        <div className="mb-3 flex h-9 shrink-0 items-center gap-2 rounded-lg border border-neutral-200 bg-white/95 px-3 text-xs font-semibold text-neutral-500 shadow-sm backdrop-blur">
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          <span>{refreshStatusLabel}</span>
+        </div>
+      ) : null}
       <div className="mb-3 flex shrink-0 gap-2 overflow-x-auto pb-1 md:hidden">
         {visibleColumns.map(column => {
           const selected = column.id === activeMobileColumnId;
@@ -1436,8 +1448,9 @@ export function TaskBoardPanel({
             <div className="flex min-h-0 flex-1 flex-col">
               <div className="min-h-0 flex-1 space-y-3 p-3 md:overflow-auto">
                 {column.items.length === 0 ? (
-                  <div className="flex h-24 items-center justify-center rounded-md border border-dashed border-neutral-200 bg-white text-xs text-neutral-400">
-                    Empty
+                  <div className="flex h-24 items-center justify-center gap-2 rounded-md border border-dashed border-neutral-200 bg-white text-xs text-neutral-400">
+                    {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                    <span>{loading ? 'Loading' : 'Empty'}</span>
                   </div>
                 ) : (
                   column.items.map(summary => {
@@ -1597,9 +1610,10 @@ export function TaskBoardPanel({
                           <span className="flex min-w-0 items-center gap-2">
                             {todoProgress ? (
                               <span
-                                className="flex min-w-[112px] max-w-[150px] items-center gap-1.5"
+                                className="flex min-w-[132px] max-w-[170px] items-center gap-1.5"
                                 title={`${todoProgress.completed} of ${todoProgress.total} todos completed`}
                               >
+                                <ListChecks className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
                                 <span className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-neutral-200">
                                   <span
                                     className="block h-full rounded-full bg-neutral-900 transition-[width]"
