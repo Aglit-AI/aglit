@@ -1840,6 +1840,16 @@ export class TaskSchedulerService {
     };
   }
 
+  private async getLatestTaskRunStatus(taskId: string): Promise<string | null> {
+    try {
+      const runs = await this.taskService.listTaskRuns(taskId);
+      return runs.at(-1)?.status ?? null;
+    } catch (error) {
+      console.warn(`⚠️ [TaskScheduler] Failed to inspect latest run for task ${taskId}:`, error);
+      return null;
+    }
+  }
+
   private async ensureNextRun(task: Task, now: Date): Promise<Date | null> {
     const timeTrigger = getTimeTrigger(task.trigger);
     if (!timeTrigger) {
@@ -1850,10 +1860,15 @@ export class TaskSchedulerService {
     }
 
     if (timeTrigger.frequency === 'once' && task.lastRunAt) {
-      if (task.nextRunAt) {
-        await this.taskService.updateTask(task.id, { nextRunAt: null });
+      const latestRunStatus = await this.getLatestTaskRunStatus(task.id);
+      const latestRunStillNeedsResolution =
+        latestRunStatus === 'failed' || latestRunStatus === 'running';
+      if (!latestRunStillNeedsResolution) {
+        if (task.nextRunAt) {
+          await this.taskService.updateTask(task.id, { nextRunAt: null });
+        }
+        return null;
       }
-      return null;
     }
 
     const existing = task.nextRunAt ? new Date(task.nextRunAt) : null;

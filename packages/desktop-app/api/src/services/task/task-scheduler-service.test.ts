@@ -291,6 +291,45 @@ describe('TaskSchedulerService polling interval', () => {
     });
   });
 
+  it('keeps a failed one-time task retryable even when lastRunAt is set', async () => {
+    const service = createService();
+    const now = new Date();
+    const task = {
+      id: 'task-failed-last-run',
+      name: 'Failed once task',
+      status: 'draft',
+      lastRunAt: new Date(now.getTime() - 60_000).toISOString(),
+      nextRunAt: new Date(now.getTime() - 1_000).toISOString(),
+      trigger: [
+        {
+          type: 'time',
+          frequency: 'once',
+          startDate: now.toISOString().slice(0, 10),
+          timeOfDay: '00:00',
+          timezone: 'America/Los_Angeles',
+          runOnNextAvailability: true,
+        },
+      ],
+      sequence: { tool: { config: { agentId: 'aglit-agle-agent' } } },
+    } as any;
+    service.taskService.listTasks.mockResolvedValue([task]);
+    service.taskService.listTaskRuns.mockResolvedValue([
+      { id: 'run-failed', taskId: task.id, startedAt: task.lastRunAt, status: 'failed' },
+    ]);
+    (service as any).startTaskExecution = jest.fn().mockResolvedValue({
+      runId: 'run-retry',
+      sessionId: 'session-retry',
+      completion: Promise.resolve(),
+    });
+
+    await (service as any).tick();
+
+    expect((service as any).startTaskExecution).toHaveBeenCalledWith(task, {
+      triggerSource: 'time',
+    });
+    expect(service.taskService.updateTask).not.toHaveBeenCalledWith(task.id, { nextRunAt: null });
+  });
+
   it('clears the active run marker when a scheduled task fails to start', async () => {
     const service = createService();
     const now = new Date();
