@@ -332,6 +332,112 @@ describe('TaskSchedulerService polling interval', () => {
     );
   });
 
+  it('keeps scanning later tasks after the scheduled launch cap is full', async () => {
+    const service = createService();
+    const now = new Date();
+    const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+    const trigger = [
+      {
+        type: 'time',
+        frequency: 'once',
+        startDate: yesterday.toISOString().slice(0, 10),
+        timeOfDay: '00:00',
+        timezone: 'America/Los_Angeles',
+        runOnNextAvailability: true,
+      },
+    ];
+    const launchTasks = Array.from({ length: 3 }, (_, index) => ({
+      id: 'task-launch-' + index,
+      name: 'Launch task ' + index,
+      status: 'draft',
+      nextRunAt: new Date(now.getTime() - 1_000).toISOString(),
+      trigger,
+      sequence: { tool: { config: { agentId: 'aglit-agle-agent' } } },
+    })) as any[];
+    const retryableTask = {
+      id: 'task-retry-after-cap',
+      name: 'Retry after cap',
+      status: 'draft',
+      lastRunAt: new Date(now.getTime() - 60_000).toISOString(),
+      trigger,
+      sequence: { tool: { config: { agentId: 'aglit-agle-agent' } } },
+    } as any;
+    service.taskService.listTasks.mockResolvedValue([...launchTasks, retryableTask]);
+    service.taskService.listTaskRuns.mockImplementation(async taskId =>
+      taskId === retryableTask.id
+        ? [
+            {
+              id: 'run-failed-after-cap',
+              taskId,
+              startedAt: retryableTask.lastRunAt,
+              status: 'failed',
+            },
+          ]
+        : []
+    );
+    jest.spyOn(chatOrchestratorModule, 'getActiveProviderInvocations').mockReturnValue([]);
+    (service as any).startTaskExecution = jest.fn().mockImplementation(async task => ({
+      runId: 'run-' + task.id,
+      sessionId: 'session-' + task.id,
+      completion: Promise.resolve(),
+    }));
+
+    await (service as any).tick();
+
+    expect((service as any).startTaskExecution).toHaveBeenCalledTimes(3);
+    expect((service as any).startTaskExecution).not.toHaveBeenCalledWith(retryableTask, {
+      triggerSource: 'time',
+    });
+    expect(service.taskService.updateTask).toHaveBeenCalledWith(retryableTask.id, {
+      nextRunAt: expect.any(String),
+    });
+  });
+
+  it('prioritizes explicit retry timestamps before old blank run-on-availability tasks', async () => {
+    const service = createService();
+    const now = new Date();
+    const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+    const trigger = [
+      {
+        type: 'time',
+        frequency: 'once',
+        startDate: yesterday.toISOString().slice(0, 10),
+        timeOfDay: '00:00',
+        timezone: 'America/Los_Angeles',
+        runOnNextAvailability: true,
+      },
+    ];
+    const blankTask = {
+      id: 'task-old-blank',
+      name: 'Old blank task',
+      status: 'draft',
+      createdAt: new Date(now.getTime() - 60 * 60_000).toISOString(),
+      trigger,
+      sequence: { tool: { config: { agentId: 'aglit-agle-agent' } } },
+    } as any;
+    const retryTask = {
+      id: 'task-explicit-retry',
+      name: 'Explicit retry task',
+      status: 'draft',
+      createdAt: new Date(now.getTime() - 10 * 60_000).toISOString(),
+      nextRunAt: new Date(now.getTime() - 1_000).toISOString(),
+      trigger,
+      sequence: { tool: { config: { agentId: 'aglit-agle-agent' } } },
+    } as any;
+    service.taskService.listTasks.mockResolvedValue([blankTask, retryTask]);
+    (service as any).startTaskExecution = jest.fn().mockImplementation(async task => ({
+      runId: 'run-' + task.id,
+      sessionId: 'session-' + task.id,
+      completion: Promise.resolve(),
+    }));
+
+    await (service as any).tick();
+
+    expect((service as any).startTaskExecution.mock.calls.map((call: any[]) => call[0].id)).toEqual(
+      [retryTask.id, blankTask.id]
+    );
+  });
+
   it('keeps a failed one-time task retryable even when lastRunAt is set', async () => {
     const service = createService();
     const now = new Date();

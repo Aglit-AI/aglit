@@ -1752,7 +1752,7 @@ export class TaskSchedulerService {
     const now = new Date();
     let scheduledStartsReservedThisTick = 0;
 
-    for (const task of tasks) {
+    for (const task of this.sortTasksForScheduling(tasks, now)) {
       if (isTaskSchedulingDisabled(task)) {
         continue;
       }
@@ -1774,7 +1774,7 @@ export class TaskSchedulerService {
         this.getActiveRunCount() + scheduledStartsReservedThisTick >=
         this.getMaxScheduledTaskRuns()
       ) {
-        break;
+        continue;
       }
 
       const singleFlightKey = this.getTaskSingleFlightKey(task.id);
@@ -1804,6 +1804,47 @@ export class TaskSchedulerService {
         this.decrementActiveRun(task.id);
       });
     }
+  }
+
+  private sortTasksForScheduling(tasks: Task[], now: Date): Task[] {
+    return [...tasks].sort((a, b) => {
+      const aNext = this.getSchedulingSortTime(a, now);
+      const bNext = this.getSchedulingSortTime(b, now);
+      if (aNext !== bNext) {
+        return aNext - bNext;
+      }
+
+      const aCreatedAt = Date.parse(a.createdAt ?? '');
+      const bCreatedAt = Date.parse(b.createdAt ?? '');
+      if (Number.isFinite(aCreatedAt) && Number.isFinite(bCreatedAt) && aCreatedAt !== bCreatedAt) {
+        return aCreatedAt - bCreatedAt;
+      }
+
+      return a.id.localeCompare(b.id);
+    });
+  }
+
+  private getSchedulingSortTime(task: Task, now: Date): number {
+    const existing = task.nextRunAt ? Date.parse(task.nextRunAt) : NaN;
+    if (Number.isFinite(existing)) {
+      return existing;
+    }
+
+    const timeTrigger = getTimeTrigger(task.trigger);
+    if (!timeTrigger) {
+      return Number.POSITIVE_INFINITY;
+    }
+
+    if (timeTrigger.frequency === 'once' && timeTrigger.runOnNextAvailability === true) {
+      const earliest = computeEarliestTriggerTime(timeTrigger);
+      if (!earliest || earliest <= now) {
+        return now.getTime();
+      }
+      return earliest.getTime();
+    }
+
+    const next = computeNextRunAt(timeTrigger, now);
+    return next?.getTime() ?? Number.POSITIVE_INFINITY;
   }
 
   private async startTaskExecution(
