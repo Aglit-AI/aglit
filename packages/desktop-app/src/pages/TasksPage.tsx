@@ -786,9 +786,6 @@ const truncateTaskSummaryPreview = (value: string, maxLength = 180): string => {
 };
 
 
-const isTaskReviewTransportStatus = (value: string): boolean => {
-  return Boolean(getTaskReviewTransportStatusReason(value));
-};
 const getTaskReviewTransportStatusReason = (value: string): string | null => {
   const normalized = value.trim().toLowerCase();
   if (normalized.includes('quota') || normalized.includes('rate limit')) {
@@ -1013,7 +1010,7 @@ const buildNewTaskMessage = (draft: NewTaskDraft): string =>
     '',
     `Task title: ${draft.name.trim()}`,
     draft.categoriesText.trim() ? `Task tags: ${draft.categoriesText.trim()}` : '',
-    'Use this task title and tags as the canonical chat/task identity. Keep the chat title one-to-one with the task title unless you improve a vague title into a clearer Linear/Jira-style outcome name. Do not rename recovery work to vague "Continue ..." titles. If this request contains multiple independent features, create separate clearly titled tasks. If a task depends on another task, record the dependency and wait for the prerequisite to complete before starting.',
+    'Use this task title and tags as the canonical chat/task identity. Keep the chat title one-to-one with the task title unless you improve a vague title into a specific Linear/Jira-style outcome name that names the exact feature, symptom, artifact, or operational result. Do not rename recovery work to vague "Continue ..." titles. If this request contains multiple independent features, create separate clearly titled tasks. If a task depends on another task, record the dependency and wait for the prerequisite to complete before starting.',
     'Please complete this task end to end, verify the result whenever possible, and include proof such as screenshots, file paths, or URLs in the final response.',
   ]
     .filter(Boolean)

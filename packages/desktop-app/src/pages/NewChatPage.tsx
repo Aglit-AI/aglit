@@ -164,14 +164,27 @@ const truncateWorkspaceReviewText = (value: string, maxLength = 220): string => 
 };
 
 
-const isWorkspaceReviewTransportStatus = (value: string): boolean => {
+const getWorkspaceReviewTransportStatusReason = (value: string): string | null => {
   const normalized = value.trim().toLowerCase();
-  return (
+  if (normalized.includes('quota') || normalized.includes('rate limit')) {
+    return 'quota or rate limit interrupted the review chat';
+  }
+  if (normalized.includes('pending_execution') || normalized.includes('pending execution')) {
+    return 'tool execution is still pending';
+  }
+  if (
     normalized.startsWith('tool chat did not finish') ||
-    normalized.startsWith('tool p1_chat did not finish') ||
-    normalized.includes('no output captured yet') ||
-    normalized.includes('process status: running')
-  );
+    normalized.startsWith('tool p1_chat did not finish')
+  ) {
+    return 'review chat did not finish';
+  }
+  if (normalized.includes('no output captured yet')) {
+    return 'no review output has been captured yet';
+  }
+  if (normalized.includes('process status: running')) {
+    return 'review process is still running';
+  }
+  return null;
 };
 
 const WORKSPACE_REVIEW_STREAMING_TODOS = [
@@ -287,6 +300,8 @@ const buildWorkspaceHeaderUpdatePrompt = (input: {
     '- [ ] Follow-up item or blocker',
     'Blockers: one short sentence, or "None".',
     'Focus on what is stuck, why it is stuck, which tasks need attention, and which tools or flows looked flaky or slowed the agent down.',
+    'Call out duplicate active tasks, stale in-progress work, completed-looking tasks without final user replies or proof, quota/rate-limit blockers, pending tool executions, missing browser/MCP/terminal capabilities, and unclear recovery hints when present.',
+    'If a tool is flaky, name the tool/action and the operator-visible symptom, then recommend the next concrete recovery step.',
     'Mention completed work only if it changes the operator decision. Do not repeat status counts.',
     'Do not include markdown headings, raw tool output, or screenshots.',
     workspaceId ? `Workspace ID: ${workspaceId}` : '',
@@ -2684,13 +2699,14 @@ export const NewChatPage = React.memo(function NewChatPage() {
       if (!nextText) {
         throw new Error('The task update returned no text.');
       }
-      if (isWorkspaceReviewTransportStatus(nextText)) {
-        const pendingText = 'The workspace audit is still running. I will update this when Agle returns a real task summary.';
+      const transportStatusReason = getWorkspaceReviewTransportStatusReason(nextText);
+      if (transportStatusReason) {
+        const pendingText = `Workspace audit pending: ${transportStatusReason}.`;
         const pendingMarkdown = [
           `Status: ${pendingText}`,
           'Todos:',
           ...WORKSPACE_REVIEW_STREAMING_TODOS.map(todo => `- [ ] ${todo}`),
-          'Blockers: Waiting for the task review chat to finish.',
+          `Blockers: ${transportStatusReason}; retry the update or open the review chat if it does not finish.`,
         ].join('\n');
         const pendingUpdatedAt = Date.now();
         setWorkspaceReviewUpdateText(pendingText);
