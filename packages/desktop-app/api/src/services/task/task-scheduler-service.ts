@@ -2478,9 +2478,15 @@ export class TaskSchedulerService {
     const triggerSource = workflowContext.triggerSource;
     let runStatus: TaskRunDetail['status'] = 'succeeded';
     let failureReason: string | null = null;
+    const toolNode = task.sequence.tool as TaskActionNode;
+    const toolNodeArgs = isRecord(toolNode.config.arguments) ? toolNode.config.arguments : {};
+    const isChatSendMessageTask =
+      toolNode.type === 'call-tool' &&
+      toolNode.config.toolId === TOOL_IDS.chat &&
+      typeof toolNodeArgs.action === 'string' &&
+      toolNodeArgs.action.trim().toLowerCase() === 'send_message';
 
     try {
-      const toolNode = task.sequence.tool as TaskActionNode;
       const result = await this.executeNode(task, toolNode, workflowContext);
       if (result.status === 'failed') {
         runStatus = 'failed';
@@ -2499,12 +2505,6 @@ export class TaskSchedulerService {
 
     const finishedAt = new Date();
     const executedCount = Object.keys(workflowContext.nodes).length;
-    const summary =
-      runStatus === 'succeeded'
-        ? `Executed ${executedCount} workflow node${executedCount === 1 ? '' : 's'} successfully.`
-        : runStatus === 'cancelled'
-          ? `Workflow cancelled after ${executedCount} node${executedCount === 1 ? '' : 's'}.`
-          : `Workflow stopped after ${executedCount} node${executedCount === 1 ? '' : 's'} due to error: ${failureReason}`;
 
     const triggerSnapshot = {
       triggerSource,
@@ -2516,16 +2516,41 @@ export class TaskSchedulerService {
     const actionSnapshot = {
       workflowContext,
     };
+    const provisionalRun = {
+      id: workflowContext.runId,
+      taskId: task.id,
+      status: 'running',
+      startedAt: startedAt.toISOString(),
+      actionSnapshot,
+    } as TaskRunDetail;
+
+    if (runStatus === 'succeeded' && isChatSendMessageTask) {
+      const handoff = this.readTaskRunUserHandoff(provisionalRun);
+      if (handoff) {
+        await this.recordUserHandoffRunningTaskRun(
+          task,
+          provisionalRun,
+          { type: 'handoff', ...handoff },
+          finishedAt
+        );
+        this.unregisterSyntheticTaskSession(workflowContext.sessionId);
+        return;
+      }
+      if (this.readTaskRunTodosResolved(provisionalRun)) {
+        await this.recordUserHandoffRunningTaskRun(
+          task,
+          provisionalRun,
+          { type: 'todos_resolved' },
+          finishedAt
+        );
+        this.unregisterSyntheticTaskSession(workflowContext.sessionId);
+        return;
+      }
+    }
 
     const providerStillActive =
-      runStatus === 'failed' &&
-      this.isTaskRunProviderActive({
-        id: workflowContext.runId,
-        taskId: task.id,
-        status: 'running',
-        startedAt: startedAt.toISOString(),
-        actionSnapshot,
-      } as TaskRunDetail);
+      (runStatus === 'failed' || (runStatus === 'succeeded' && isChatSendMessageTask)) &&
+      this.isTaskRunProviderActive(provisionalRun);
 
     if (providerStillActive) {
       try {
@@ -2544,6 +2569,19 @@ export class TaskSchedulerService {
       }
       return;
     }
+
+    if (runStatus === 'succeeded' && isChatSendMessageTask) {
+      runStatus = 'failed';
+      failureReason =
+        'Task chat session ended before reaching respond_to_user, request_clarification, or resolving all todos.';
+    }
+
+    const summary =
+      runStatus === 'succeeded'
+        ? `Executed ${executedCount} workflow node${executedCount === 1 ? '' : 's'} successfully.`
+        : runStatus === 'cancelled'
+          ? `Workflow cancelled after ${executedCount} node${executedCount === 1 ? '' : 's'}.`
+          : `Workflow stopped after ${executedCount} node${executedCount === 1 ? '' : 's'} due to error: ${failureReason}`;
 
     try {
       await this.taskService.recordTaskRun(task.id, {
