@@ -293,7 +293,7 @@ export class OpenTerminalTool {
 
 **Shell:** ${session.shell}
 **Working Directory:** ${formatWorkingDirectoryForDisplay(session.workingDirectory)}
-**Path Hint:** File paths resolve relative to this working directory. Prefer \`p1_file\` with \`action="write"\`, \`action="update"\`, or \`action="patch"\` for file edits.
+**Path Hint:** File paths resolve relative to this working directory. Prefer \`p1_file\` with \`action="patch"\` or \`action="update"\` for file edits; use \`action="write"\` only for new files or intentional full-file replacement.
 **Created:** ${session.createdAt.toISOString()}
 **Execution Mode:** ${session.executionMode}
 

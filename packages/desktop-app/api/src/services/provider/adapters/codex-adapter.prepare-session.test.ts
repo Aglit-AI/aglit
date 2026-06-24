@@ -383,7 +383,8 @@ describe('CodexAdapter prepareSession', () => {
     expect(withFileTool).toContain('`p1_file` action="view"');
     expect(withFileTool).toContain('`p1_file` action="search_paths" with `file_pattern`');
     expect(withFileTool).toContain('`p1_file` action="search_content" with `pattern`');
-    expect(withFileTool).toContain('Never use provider-native edit tools');
+    expect(withFileTool).toContain('Provider-native patch tools');
+    expect(withFileTool).toContain('never pass a partial snippet to write as an edit');
     expect(withFileTool).toContain('Codex may expose `imagegen` as a native skill');
     expect(withFileTool).toContain('not a `p1_custom` target');
     expect(withFileTool).not.toContain('action="list"');

@@ -14,6 +14,9 @@ $defs:
         type: string
       content:
         type: string
+      allow_destructive_overwrite:
+        type: boolean
+        description: Set true only when intentionally replacing a large existing file with substantially smaller full-file content. Prefer patch/update for edits.
     required:
       - action
       - file_path

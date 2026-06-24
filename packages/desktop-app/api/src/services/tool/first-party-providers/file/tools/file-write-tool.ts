@@ -20,8 +20,12 @@ interface FileWriteArgs {
   content: string;
   windowId?: string;
   overwrite?: boolean;
+  allow_destructive_overwrite?: boolean;
   open_in_ide?: boolean;
 }
+
+const LARGE_FILE_TRUNCATION_GUARD_BYTES = 8 * 1024;
+const LARGE_FILE_TRUNCATION_RATIO = 0.25;
 
 export class FileWriteTool {
   get name(): string {
@@ -47,6 +51,12 @@ export class FileWriteTool {
     }
     if (args.overwrite !== undefined && typeof args.overwrite !== 'boolean') {
       throw new Error('overwrite must be a boolean when provided.');
+    }
+    if (
+      args.allow_destructive_overwrite !== undefined &&
+      typeof args.allow_destructive_overwrite !== 'boolean'
+    ) {
+      throw new Error('allow_destructive_overwrite must be a boolean when provided.');
     }
     if (args.open_in_ide !== undefined && typeof args.open_in_ide !== 'boolean') {
       throw new Error('open_in_ide must be a boolean when provided.');
@@ -101,8 +111,21 @@ export class FileWriteTool {
       ensureParentDirectoryExists(absolutePath);
 
       const content = args.content;
+      const bytesWritten = Buffer.byteLength(content, 'utf8');
       let backupPath: string | null = null;
       if (existing) {
+        const existingBytes = fs.statSync(absolutePath).size;
+        if (
+          existingBytes >= LARGE_FILE_TRUNCATION_GUARD_BYTES &&
+          bytesWritten < existingBytes * LARGE_FILE_TRUNCATION_RATIO &&
+          args.allow_destructive_overwrite !== true
+        ) {
+          throw new Error(
+            `Refusing to overwrite large existing file with much smaller content: ${absolutePath} ` +
+              `(${existingBytes} bytes -> ${bytesWritten} bytes). ` +
+              'Use patch or update for targeted edits. If you truly intend to replace the entire file, pass allow_destructive_overwrite: true.'
+          );
+        }
         const agentId = context?.agentId ?? 'default';
         backupPath = createSessionFileBackup({
           sourcePath: absolutePath,
@@ -112,7 +135,6 @@ export class FileWriteTool {
       }
 
       fs.writeFileSync(absolutePath, content, 'utf8');
-      const bytesWritten = Buffer.byteLength(content, 'utf8');
       const formatHint = inferTextFormatFromPath(absolutePath);
       const statusLine = existing
         ? `Overwrote file (${bytesWritten} bytes)`

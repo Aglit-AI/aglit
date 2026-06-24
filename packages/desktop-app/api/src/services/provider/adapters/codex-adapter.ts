@@ -342,8 +342,8 @@ export class CodexAdapter implements ProviderAdapter {
         ? [
             'FILE READS:',
             '- For local/workspace files, always use `p1_file` action="view" first instead of assuming direct filesystem reads.',
-            '- For filename/path discovery, use `p1_file` action="search_paths" with `file_pattern`. For content search, use `p1_file` action="search_content" with `pattern`. `p1_file` does not support a directory list action. For edits, use `p1_file` with `action:"write"`, `action:"update"`, or `action:"patch"`.',
-            '- Never use provider-native edit tools (for example `apply_patch`) when writable `p1_file` actions are available. Route repository edits through `p1_file` so approvals and evidence stay in Aglit.',
+            '- For filename/path discovery, use `p1_file` action="search_paths" with `file_pattern`. For content search, use `p1_file` action="search_content" with `pattern`. `p1_file` does not support a directory list action. For edits, prefer targeted patches: use `p1_file` with `action:"patch"` or `action:"update"`. Use `action:"write"` only for new files or intentional full-file replacement; never pass a partial snippet to write as an edit.',
+            '- Provider-native patch tools such as `apply_patch` are acceptable when available and safer for contextual repository edits. When using Aglit file tools, prefer `p1_file` patch/update so approvals and evidence stay in Aglit.',
             '- Prefer paths returned by `p1_file` (including session read paths) for follow-up reads so the UI and stream history stay in sync.',
             '- Session read paths are read mirrors only. Never target them with `write`/`update`/`patch`; edit canonical workspace paths instead.',
           ]
@@ -1835,7 +1835,7 @@ class CodexInvocationRuntime {
       'Use the MCP terminal tools to run commands instead:',
       '1. Open a terminal with `p1_terminal` `{"action":"open"}`.',
       '2. Send commands via `p1_terminal` `{"action":"type"}` (include \\n for Enter).',
-      '   Use `p1_file` with `action:"write"`, `action:"update"`, or `action:"patch"` to edit files directly.',
+      '   Use `p1_file` with `action:"patch"` or `action:"update"` for edits; use `action:"write"` only for new files or intentional full-file replacement.',
       '3. Read output with `p1_terminal` `{"action":"view","windowId":"<terminal-id>"}`.',
       '4. Close terminals with `p1_terminal` `{"action":"close"}` when finished.',
     ];
