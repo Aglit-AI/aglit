@@ -2112,6 +2112,16 @@ export class TaskSchedulerService {
       ) {
         toolArgs.create_session_id = implicitCreateSessionId;
       }
+      const hasExplicitCompletionMode =
+        typeof toolArgs.completion_mode === 'string' ||
+        typeof toolArgs.completionMode === 'string' ||
+        typeof toolArgs.await_final_message === 'boolean' ||
+        typeof toolArgs.awaitFinalMessage === 'boolean' ||
+        typeof toolArgs.await_response === 'boolean' ||
+        typeof toolArgs.awaitResponse === 'boolean';
+      if (!hasExplicitCompletionMode) {
+        toolArgs.completion_mode = 'finalized';
+      }
       if (
         taskExecution.autoApproveTools &&
         typeof toolArgs.enable_agent_mode !== 'boolean' &&

@@ -462,6 +462,7 @@ describe('TaskSchedulerService chat task session routing', () => {
         agent_id: 'lucas',
         message: 'Refresh personalization',
         create_session_id: 'task-task-123-run-123',
+        completion_mode: 'finalized',
       }),
       expect.objectContaining({
         sessionId: 'hidden',
@@ -554,6 +555,7 @@ describe('TaskSchedulerService chat task session routing', () => {
         action: 'send_message',
         agent_id: 'xai-lucas-agent',
         create_session_id: 'task-task-email-xai-run-email-xai-1',
+        completion_mode: 'finalized',
       }),
       expect.objectContaining({
         sessionId: 'hidden',
