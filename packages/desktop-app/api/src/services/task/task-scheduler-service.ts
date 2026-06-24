@@ -1212,6 +1212,9 @@ export class TaskSchedulerService {
     }
     const activeProviderSessionIds = new Set<string>();
     for (const invocation of getActiveProviderInvocations(true)) {
+      if (invocation.provider === 'task') {
+        continue;
+      }
       const sessionId =
         typeof invocation.sessionId === 'string' && invocation.sessionId.trim().length > 0
           ? invocation.sessionId.trim()
@@ -2025,6 +2028,7 @@ export class TaskSchedulerService {
     const workflowContext = run.actionSnapshot?.workflowContext as WorkflowContext | undefined;
     const activeIds = new Set(
       getActiveProviderInvocations(true)
+        .filter(invocation => invocation.provider !== 'task')
         .flatMap(invocation => [invocation.streamId, invocation.sessionId])
         .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
     );

@@ -626,6 +626,69 @@ describe('TaskSchedulerService polling interval', () => {
     expect(service.taskService.updateTask).toHaveBeenCalledWith(task.id, { nextRunAt: null });
   });
 
+  it('does not treat the synthetic task session marker as an active provider', async () => {
+    const service = createService();
+    const now = new Date();
+    const task = {
+      id: 'task-synthetic-marker',
+      name: 'Synthetic marker task',
+      status: 'draft',
+      lastRunAt: new Date(now.getTime() - 60_000).toISOString(),
+      nextRunAt: null,
+      trigger: [
+        {
+          type: 'time',
+          frequency: 'once',
+          startDate: now.toISOString().slice(0, 10),
+          timeOfDay: '00:00',
+          timezone: 'America/Los_Angeles',
+          runOnNextAvailability: true,
+        },
+      ],
+      sequence: { tool: { config: { agentId: 'aglit-agle-agent' } } },
+    } as any;
+    const runningRun = {
+      id: 'run-synthetic-marker',
+      taskId: task.id,
+      startedAt: task.lastRunAt,
+      status: 'running',
+      actionSnapshot: {
+        workflowContext: { sessionId: 'task-task-synthetic-marker-run-synthetic-marker' },
+      },
+    };
+    service.taskService.listTasks.mockResolvedValue([task]);
+    service.taskService.listTaskRuns.mockResolvedValue([runningRun]);
+    jest.spyOn(chatOrchestratorModule, 'getActiveProviderInvocations').mockReturnValue([
+      {
+        streamId: 'task-task-synthetic-marker-run-synthetic-marker',
+        sessionId: 'task-task-synthetic-marker-run-synthetic-marker',
+        agentId: 'aglit-agle-agent',
+        provider: 'task',
+      } as any,
+    ]);
+    (service as any).startTaskExecution = jest.fn().mockResolvedValue({
+      runId: 'run-duplicate',
+      sessionId: 'session-duplicate',
+      completion: Promise.resolve(),
+    });
+
+    await (service as any).tick();
+
+    expect((service as any).startTaskExecution).not.toHaveBeenCalled();
+    expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(
+      task.id,
+      expect.objectContaining({
+        id: runningRun.id,
+        status: 'failed',
+        errorDetails: 'Task run was marked running but no active provider invocation was found.',
+      })
+    );
+    expect(service.taskService.updateTask).toHaveBeenCalledWith(
+      task.id,
+      expect.objectContaining({ nextRunAt: expect.any(String) })
+    );
+  });
+
   it('marks an orphaned running one-time task retryable instead of leaving it stuck', async () => {
     const service = createService();
     const now = new Date();
