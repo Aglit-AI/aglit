@@ -780,6 +780,79 @@ const truncateTaskSummaryPreview = (value: string, maxLength = 180): string => {
   return `${normalized.slice(0, maxLength - 3).trim()}...`;
 };
 
+const TASK_REVIEW_STREAMING_TODOS = [
+  'Inspecting in-progress tasks',
+  'Checking needs-attention runs',
+  'Reviewing completed handoffs',
+  'Looking for flaky tools or quota blockers',
+];
+
+type PersistedTaskReviewUpdate = {
+  text: string;
+  markdown?: string;
+  updatedAt: number;
+};
+
+const getTaskReviewStorageKey = (workspaceId?: string | null, agentId?: string | null): string =>
+  `aglit:task-review-update:${workspaceId || 'workspace'}:${agentId || 'agent'}`;
+
+const readPersistedTaskReviewUpdate = (
+  workspaceId?: string | null,
+  agentId?: string | null
+): PersistedTaskReviewUpdate | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  try {
+    const raw = window.localStorage.getItem(getTaskReviewStorageKey(workspaceId, agentId));
+    if (!raw) {
+      return null;
+    }
+    const parsed = JSON.parse(raw) as Partial<PersistedTaskReviewUpdate>;
+    if (typeof parsed.text !== 'string' || !parsed.text.trim()) {
+      return null;
+    }
+    return {
+      text: parsed.text.trim(),
+      markdown: typeof parsed.markdown === 'string' ? parsed.markdown : undefined,
+      updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
+    };
+  } catch {
+    return null;
+  }
+};
+
+const persistTaskReviewUpdate = (
+  workspaceId: string | null | undefined,
+  agentId: string | null | undefined,
+  update: PersistedTaskReviewUpdate
+): void => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  try {
+    window.localStorage.setItem(
+      getTaskReviewStorageKey(workspaceId, agentId),
+      JSON.stringify(update)
+    );
+  } catch {
+    // Header updates are best effort; localStorage failures should not break task pages.
+  }
+};
+
+const extractTaskReviewStatusText = (value: string): string => {
+  const lines = value
+    .split(/\r?\n/)
+    .map(line => line.trim())
+    .filter(Boolean);
+  const statusLine = lines.find(line => /^status\s*:/i.test(line));
+  if (statusLine) {
+    return statusLine.replace(/^status\s*:\s*/i, '').trim();
+  }
+  const firstNonTodo = lines.find(line => !/^[-*]\s*\[[ x-]\]/i.test(line));
+  return firstNonTodo ?? value;
+};
+
 const formatTaskSummaryMarkdownList = (
   items: TaskSummarySnapshotItem[],
   emptyText: string
@@ -807,10 +880,16 @@ const buildTaskHeaderUpdatePrompt = (input: {
   const deviceId = input.deviceId?.trim();
   return [
     `Review the tasks and recent task chats for ${input.agentName} in the ${input.workspaceName || 'current'} workspace.`,
-    'Return exactly one concise status update for a compact UI header.',
+    'Return a compact streamed-style update for the workspace header and dialog.',
+    'Format exactly as:',
+    'Status: one sentence under 180 characters',
+    'Todos:',
+    '- [x] Reviewed in-progress tasks',
+    '- [ ] Follow-up item or blocker',
+    'Blockers: one short sentence, or "None".',
     'Focus on what is stuck, why it is stuck, which tasks need attention, and which tools or flows looked flaky or slowed the agent down.',
     'Mention completed work only if it changes the operator decision. Do not repeat status counts.',
-    'Do not include markdown headings, bullets, raw tool output, or screenshots. Keep it under 220 characters.',
+    'Do not include markdown headings, raw tool output, or screenshots.',
     workspaceId ? `Workspace ID: ${workspaceId}` : '',
     deviceId ? `Device ID: ${deviceId}` : '',
   ]
@@ -1448,6 +1527,7 @@ export const TasksPage = React.memo(function TasksPage() {
   const [taskSummaryOpen, setTaskSummaryOpen] = React.useState(false);
   const [refreshingTaskSummary, setRefreshingTaskSummary] = React.useState(false);
   const [taskReviewUpdateText, setTaskReviewUpdateText] = React.useState<string | null>(null);
+  const [taskReviewMarkdown, setTaskReviewMarkdown] = React.useState<string | null>(null);
   const [taskReviewUpdatedAt, setTaskReviewUpdatedAt] = React.useState<number | null>(null);
   const [newTaskDialogOpen, setNewTaskDialogOpen] = React.useState(false);
   const [newTaskDefaultColumnId, setNewTaskDefaultColumnId] =
@@ -1458,6 +1538,13 @@ export const TasksPage = React.memo(function TasksPage() {
   const runTaskMutation = useRunTask();
   const { success: showSuccess, error: showError } = useToast();
   const tasksAgentName = primaryAgentName?.trim() || 'Aglit AI';
+
+  React.useEffect(() => {
+    const persisted = readPersistedTaskReviewUpdate(selectedWorkspaceTaskScopeId, taskAgentId);
+    setTaskReviewUpdateText(persisted?.text ?? null);
+    setTaskReviewMarkdown(persisted?.markdown ?? null);
+    setTaskReviewUpdatedAt(persisted?.updatedAt ?? null);
+  }, [selectedWorkspaceTaskScopeId, taskAgentId]);
 
   React.useEffect(() => {
     if (typeof window === 'undefined') {
@@ -1850,6 +1937,17 @@ export const TasksPage = React.memo(function TasksPage() {
       return;
     }
     setRefreshingTaskSummary(true);
+    setTaskReviewUpdateText('Auditing task progress and blockers...');
+    setTaskReviewMarkdown(
+      [
+        'Status: Auditing task progress and blockers...',
+        'Todos:',
+        ...TASK_REVIEW_STREAMING_TODOS.map(
+          (todo, index) => `- [${index === 0 ? 'x' : ' '}] ${todo}`
+        ),
+        'Blockers: Waiting for the live audit to finish.',
+      ].join('\n')
+    );
     try {
       const workspaceId = selectedWorkspaceTaskScopeId?.trim();
       const updatePrompt = buildTaskHeaderUpdatePrompt({
@@ -1905,8 +2003,16 @@ export const TasksPage = React.memo(function TasksPage() {
       if (!nextText) {
         throw new Error('The task update returned no text.');
       }
-      setTaskReviewUpdateText(truncateTaskSummaryPreview(nextText, 220));
-      setTaskReviewUpdatedAt(Date.now());
+      const nextUpdatedAt = Date.now();
+      const nextHeaderText = truncateTaskSummaryPreview(extractTaskReviewStatusText(nextText), 220);
+      setTaskReviewUpdateText(nextHeaderText);
+      setTaskReviewMarkdown(nextText);
+      setTaskReviewUpdatedAt(nextUpdatedAt);
+      persistTaskReviewUpdate(workspaceId, taskAgentId, {
+        text: nextHeaderText,
+        markdown: nextText,
+        updatedAt: nextUpdatedAt,
+      });
       await handleTasksChanged();
       showSuccess('Task update refreshed');
     } catch (error) {
@@ -2205,8 +2311,17 @@ export const TasksPage = React.memo(function TasksPage() {
       return `- **${option.label}:** ${count}`;
     }).join('\n');
     return [
-      `# ${tasksAgentName} task snapshot`,
+      '# Task updates',
       '',
+      taskReviewMarkdown
+        ? ['## Latest workspace audit', taskReviewMarkdown].join('\n\n')
+        : `${tasksAgentName} has ${taskSummarySnapshot.active.length} active task${
+            taskSummarySnapshot.active.length === 1 ? '' : 's'
+          }, ${taskSummarySnapshot.needsReview.length} needing attention, and ${
+            taskSummarySnapshot.completed.length
+          } recently completed in this view.`,
+      '',
+      '## Local snapshot',
       `**Workspace:** ${selectedWorkspace.label || 'Current workspace'}`,
       `**Visible:** ${taskSummarySnapshot.visible} of ${taskSummarySnapshot.total}`,
       '',
@@ -2230,6 +2345,7 @@ export const TasksPage = React.memo(function TasksPage() {
     taskSummarySnapshot.needsReview,
     taskSummarySnapshot.total,
     taskSummarySnapshot.visible,
+    taskReviewMarkdown,
     tasksAgentName,
   ]);
   const taskReviewHeaderText = taskReviewUpdateText;
@@ -2334,7 +2450,9 @@ export const TasksPage = React.memo(function TasksPage() {
             {taskReviewHeaderText || 'Get a workspace update'}
           </span>
           <span className="block truncate text-[9.5px] font-medium leading-[11px] text-slate-500">
-            {refreshingTaskSummary ? 'Refreshing...' : taskReviewUpdatedLabel}
+            {refreshingTaskSummary
+              ? `Streaming audit - 1/${TASK_REVIEW_STREAMING_TODOS.length} todos`
+              : taskReviewUpdatedLabel}
           </span>
         </span>
         <span className="shrink-0 text-blue-700" aria-hidden="true">

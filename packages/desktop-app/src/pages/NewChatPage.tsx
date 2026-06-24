@@ -163,6 +163,81 @@ const truncateWorkspaceReviewText = (value: string, maxLength = 220): string => 
   return `${normalized.slice(0, maxLength - 3).trim()}...`;
 };
 
+const WORKSPACE_REVIEW_STREAMING_TODOS = [
+  'Inspecting in-progress tasks',
+  'Checking needs-attention runs',
+  'Reviewing completed handoffs',
+  'Looking for flaky tools or quota blockers',
+];
+
+type PersistedWorkspaceReviewUpdate = {
+  text: string;
+  markdown?: string;
+  updatedAt: number;
+};
+
+const getWorkspaceReviewStorageKey = (
+  workspaceId?: string | null,
+  agentId?: string | null
+): string => `aglit:task-review-update:${workspaceId || 'workspace'}:${agentId || 'agent'}`;
+
+const readPersistedWorkspaceReviewUpdate = (
+  workspaceId?: string | null,
+  agentId?: string | null
+): PersistedWorkspaceReviewUpdate | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  try {
+    const raw = window.localStorage.getItem(getWorkspaceReviewStorageKey(workspaceId, agentId));
+    if (!raw) {
+      return null;
+    }
+    const parsed = JSON.parse(raw) as Partial<PersistedWorkspaceReviewUpdate>;
+    if (typeof parsed.text !== 'string' || !parsed.text.trim()) {
+      return null;
+    }
+    return {
+      text: parsed.text.trim(),
+      markdown: typeof parsed.markdown === 'string' ? parsed.markdown : undefined,
+      updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
+    };
+  } catch {
+    return null;
+  }
+};
+
+const persistWorkspaceReviewUpdate = (
+  workspaceId: string | null | undefined,
+  agentId: string | null | undefined,
+  update: PersistedWorkspaceReviewUpdate
+): void => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  try {
+    window.localStorage.setItem(
+      getWorkspaceReviewStorageKey(workspaceId, agentId),
+      JSON.stringify(update)
+    );
+  } catch {
+    // Header updates are best effort.
+  }
+};
+
+const extractWorkspaceReviewStatusText = (value: string): string => {
+  const lines = value
+    .split(/\r?\n/)
+    .map(line => line.trim())
+    .filter(Boolean);
+  const statusLine = lines.find(line => /^status\s*:/i.test(line));
+  if (statusLine) {
+    return statusLine.replace(/^status\s*:\s*/i, '').trim();
+  }
+  const firstNonTodo = lines.find(line => !/^[-*]\s*\[[ x-]\]/i.test(line));
+  return firstNonTodo ?? value;
+};
+
 const formatWorkspaceReviewUpdatedAgo = (timestamp: number | null): string => {
   if (!timestamp) {
     return 'No update yet';
@@ -193,10 +268,16 @@ const buildWorkspaceHeaderUpdatePrompt = (input: {
   const deviceId = input.deviceId?.trim();
   return [
     `Review the tasks and recent task chats for ${input.agentName} in the ${input.workspaceName || 'current'} workspace.`,
-    'Return exactly one concise status update for a compact UI header.',
+    'Return a compact streamed-style update for the workspace header.',
+    'Format exactly as:',
+    'Status: one sentence under 180 characters',
+    'Todos:',
+    '- [x] Reviewed in-progress tasks',
+    '- [ ] Follow-up item or blocker',
+    'Blockers: one short sentence, or "None".',
     'Focus on what is stuck, why it is stuck, which tasks need attention, and which tools or flows looked flaky or slowed the agent down.',
     'Mention completed work only if it changes the operator decision. Do not repeat status counts.',
-    'Do not include markdown headings, bullets, raw tool output, or screenshots. Keep it under 220 characters.',
+    'Do not include markdown headings, raw tool output, or screenshots.',
     workspaceId ? `Workspace ID: ${workspaceId}` : '',
     deviceId ? `Device ID: ${deviceId}` : '',
   ]
@@ -2419,10 +2500,17 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const [workspaceReviewUpdateText, setWorkspaceReviewUpdateText] = React.useState<string | null>(
     null
   );
+  const [, setWorkspaceReviewMarkdown] = React.useState<string | null>(null);
   const [workspaceReviewUpdatedAt, setWorkspaceReviewUpdatedAt] = React.useState<number | null>(
     null
   );
   const [refreshingWorkspaceReview, setRefreshingWorkspaceReview] = React.useState(false);
+  React.useEffect(() => {
+    const persisted = readPersistedWorkspaceReviewUpdate(selectedWorkspaceTaskScopeId, agentId);
+    setWorkspaceReviewUpdateText(persisted?.text ?? null);
+    setWorkspaceReviewMarkdown(persisted?.markdown ?? null);
+    setWorkspaceReviewUpdatedAt(persisted?.updatedAt ?? null);
+  }, [selectedWorkspaceTaskScopeId, agentId]);
   const shouldShowWorkspaceLoading = isRemoteScopedPage && !selectedWorkspaceTaskScopeId;
   React.useEffect(() => {
     if (typeof window === 'undefined' || !isRemoteScopedPage) {
@@ -2512,6 +2600,17 @@ export const NewChatPage = React.memo(function NewChatPage() {
       return;
     }
     setRefreshingWorkspaceReview(true);
+    setWorkspaceReviewUpdateText('Auditing task progress and blockers...');
+    setWorkspaceReviewMarkdown(
+      [
+        'Status: Auditing task progress and blockers...',
+        'Todos:',
+        ...WORKSPACE_REVIEW_STREAMING_TODOS.map(
+          (todo, index) => `- [${index === 0 ? 'x' : ' '}] ${todo}`
+        ),
+        'Blockers: Waiting for the live audit to finish.',
+      ].join('\n')
+    );
     try {
       const workspaceId = selectedWorkspaceTaskScopeId?.trim();
       const deviceId =
@@ -2571,8 +2670,19 @@ export const NewChatPage = React.memo(function NewChatPage() {
       if (!nextText) {
         throw new Error('The task update returned no text.');
       }
-      setWorkspaceReviewUpdateText(truncateWorkspaceReviewText(nextText, 220));
-      setWorkspaceReviewUpdatedAt(Date.now());
+      const nextUpdatedAt = Date.now();
+      const nextHeaderText = truncateWorkspaceReviewText(
+        extractWorkspaceReviewStatusText(nextText),
+        220
+      );
+      setWorkspaceReviewUpdateText(nextHeaderText);
+      setWorkspaceReviewMarkdown(nextText);
+      setWorkspaceReviewUpdatedAt(nextUpdatedAt);
+      persistWorkspaceReviewUpdate(workspaceId, agentId, {
+        text: nextHeaderText,
+        markdown: nextText,
+        updatedAt: nextUpdatedAt,
+      });
       await tasksQuery.refetch();
       showSuccess('Task update refreshed');
     } catch (error) {
@@ -2609,7 +2719,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
             {workspaceReviewHeaderText || 'Get a workspace update'}
           </span>
           <span className="block truncate text-[9.5px] font-medium leading-[11px] text-slate-500">
-            {refreshingWorkspaceReview ? 'Refreshing...' : workspaceReviewUpdatedLabel}
+            {refreshingWorkspaceReview
+              ? `Streaming audit - 1/${WORKSPACE_REVIEW_STREAMING_TODOS.length} todos`
+              : workspaceReviewUpdatedLabel}
           </span>
         </span>
       </button>
