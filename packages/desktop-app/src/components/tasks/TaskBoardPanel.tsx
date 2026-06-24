@@ -956,8 +956,8 @@ export function TaskBoardPanel({
     () => buildColumns(summaries, issueKeyBySummaryId, dependencySummaries, columnSortModes),
     [columnSortModes, dependencySummaries, issueKeyBySummaryId, summaries]
   );
-  const showRefreshStatus = loading || syncing;
-  const refreshStatusLabel = loading && summaries.length === 0 ? 'Loading tasks' : 'Syncing tasks';
+  const showRefreshStatus = loading;
+  const refreshStatusLabel = 'Loading tasks';
   const visibleColumnIdSet = React.useMemo(
     () => (visibleColumnIds ? new Set(visibleColumnIds) : null),
     [visibleColumnIds]
@@ -1645,7 +1645,7 @@ export function TaskBoardPanel({
                   <button
                     type="button"
                     onClick={() => onNewTask(column.id)}
-                    className="flex h-12 w-full items-center justify-center gap-2 rounded-lg border border-dashed border-neutral-200 bg-white text-xs font-semibold text-neutral-500 transition hover:border-neutral-300 hover:bg-white hover:text-neutral-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20"
+                    className="flex h-12 w-full items-center justify-center gap-2 rounded-lg border border-neutral-950 bg-neutral-950 text-xs font-semibold text-white shadow-sm transition hover:border-neutral-800 hover:bg-neutral-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20"
                     aria-label={`Add task to ${column.title}`}
                   >
                     <Plus className="h-3.5 w-3.5" />
