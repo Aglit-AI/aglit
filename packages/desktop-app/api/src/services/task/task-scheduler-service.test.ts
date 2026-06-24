@@ -296,6 +296,42 @@ describe('TaskSchedulerService polling interval', () => {
     });
   });
 
+  it('caps scheduled launches in a single tick even when workflow completion is immediate', async () => {
+    const service = createService();
+    const now = new Date();
+    const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+    const tasks = Array.from({ length: 5 }, (_, index) => ({
+      id: 'task-due-batch-' + index,
+      name: 'Due batch task ' + index,
+      status: 'draft',
+      trigger: [
+        {
+          type: 'time',
+          frequency: 'once',
+          startDate: yesterday.toISOString().slice(0, 10),
+          timeOfDay: '00:00',
+          timezone: 'America/Los_Angeles',
+          runOnNextAvailability: true,
+        },
+      ],
+      sequence: { tool: { config: { agentId: 'aglit-agle-agent' } } },
+    })) as any[];
+    service.taskService.listTasks.mockResolvedValue(tasks);
+    jest.spyOn(chatOrchestratorModule, 'getActiveProviderInvocations').mockReturnValue([]);
+    (service as any).startTaskExecution = jest.fn().mockImplementation(async task => ({
+      runId: 'run-' + task.id,
+      sessionId: 'session-' + task.id,
+      completion: Promise.resolve(),
+    }));
+
+    await (service as any).tick();
+
+    expect((service as any).startTaskExecution).toHaveBeenCalledTimes(3);
+    expect((service as any).startTaskExecution.mock.calls.map((call: any[]) => call[0].id)).toEqual(
+      ['task-due-batch-0', 'task-due-batch-1', 'task-due-batch-2']
+    );
+  });
+
   it('keeps a failed one-time task retryable even when lastRunAt is set', async () => {
     const service = createService();
     const now = new Date();

@@ -1199,9 +1199,10 @@ export class TaskSchedulerService {
     }
     const activeProviderSessionIds = new Set<string>();
     for (const invocation of getActiveProviderInvocations(true)) {
+      const invocationWithPid = invocation as typeof invocation & { pid?: unknown };
       const pid =
-        typeof invocation.pid === 'number' && Number.isFinite(invocation.pid)
-          ? invocation.pid
+        typeof invocationWithPid.pid === 'number' && Number.isFinite(invocationWithPid.pid)
+          ? invocationWithPid.pid
           : null;
       if (pid) {
         try {
@@ -1749,6 +1750,7 @@ export class TaskSchedulerService {
     await this.processEmailTriggers(tasks);
 
     const now = new Date();
+    let scheduledStartsReservedThisTick = 0;
 
     for (const task of tasks) {
       if (isTaskSchedulingDisabled(task)) {
@@ -1768,7 +1770,10 @@ export class TaskSchedulerService {
         continue;
       }
 
-      if (this.getActiveRunCount() >= this.getMaxScheduledTaskRuns()) {
+      if (
+        this.getActiveRunCount() + scheduledStartsReservedThisTick >=
+        this.getMaxScheduledTaskRuns()
+      ) {
         break;
       }
 
@@ -1786,6 +1791,7 @@ export class TaskSchedulerService {
       }
 
       this.incrementActiveRun(task.id);
+      scheduledStartsReservedThisTick += 1;
       let execution: Awaited<ReturnType<TaskSchedulerService['startTaskExecution']>>;
       try {
         execution = await this.startTaskExecution(task, { triggerSource: 'time' });
