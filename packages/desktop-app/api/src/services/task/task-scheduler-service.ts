@@ -1197,7 +1197,30 @@ export class TaskSchedulerService {
     for (const value of this.runningTaskCounts.values()) {
       count += Math.max(0, value);
     }
-    return count;
+    const activeProviderSessionIds = new Set<string>();
+    for (const invocation of getActiveProviderInvocations(true)) {
+      const pid =
+        typeof invocation.pid === 'number' && Number.isFinite(invocation.pid)
+          ? invocation.pid
+          : null;
+      if (pid) {
+        try {
+          process.kill(pid, 0);
+        } catch {
+          continue;
+        }
+      }
+      const sessionId =
+        typeof invocation.sessionId === 'string' && invocation.sessionId.trim().length > 0
+          ? invocation.sessionId.trim()
+          : typeof invocation.streamId === 'string' && invocation.streamId.trim().length > 0
+            ? invocation.streamId.trim()
+            : null;
+      if (sessionId) {
+        activeProviderSessionIds.add(sessionId);
+      }
+    }
+    return Math.max(count, activeProviderSessionIds.size);
   }
 
   public requestCancel(taskId: string): boolean {
