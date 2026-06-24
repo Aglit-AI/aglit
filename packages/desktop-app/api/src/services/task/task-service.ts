@@ -1649,7 +1649,7 @@ export class TaskService {
       id: ensureTaskId(id),
       name: title ?? `Chat with ${params.agentName ?? agentId}`,
       description: 'Chat session task',
-      categories: ['Ad hoc'],
+      categories: [],
       status: 'active',
       source: 'chat-session',
       ...(workspaceId ? { workspaceId } : {}),

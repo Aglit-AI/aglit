@@ -736,7 +736,7 @@ export const getTaskTriggerTags = (summary: P1ChatConversationSummary): string[]
       ? taskRecord.trigger
       : [];
   if (triggerSource.length === 0) {
-    return isOnDemandTaskSummary(summary) ? ['On demand'] : ['Ad hoc'];
+    return isOnDemandTaskSummary(summary) ? ['On demand'] : [];
   }
 
   const tags = new Set<string>();
@@ -775,7 +775,7 @@ export const getTaskTriggerTags = (summary: P1ChatConversationSummary): string[]
     }
   }
 
-  return tags.size > 0 ? Array.from(tags) : ['Ad hoc'];
+  return Array.from(tags);
 };
 
 export const buildTaskIssueKeyMap = (
