@@ -404,15 +404,50 @@ function normalizeTaskTriggers(triggers: unknown): Task['trigger'] {
   });
 }
 
+function normalizeTaskCategories(categories: unknown): string[] {
+  if (!Array.isArray(categories)) {
+    return [];
+  }
+  const normalized: string[] = [];
+  const seen = new Set<string>();
+  for (const category of categories) {
+    const trimmed = typeof category === 'string' ? category.trim() : '';
+    if (!trimmed || trimmed.toLowerCase() === 'ad hoc') {
+      continue;
+    }
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    normalized.push(trimmed);
+  }
+  return normalized;
+}
+
 function normalizeTask(task: Task): Task {
   const rawTriggers = (task as { trigger?: unknown }).trigger;
   const normalizedTriggers = normalizeTaskTriggers(rawTriggers);
-  if (Array.isArray(rawTriggers) && normalizedTriggers.length === rawTriggers.length) {
+  const normalizedCategories = normalizeTaskCategories(
+    (task as { categories?: unknown }).categories
+  );
+  const rawCategories = Array.isArray((task as { categories?: unknown }).categories)
+    ? ((task as { categories?: unknown }).categories as unknown[])
+    : [];
+  const categoriesMatch =
+    rawCategories.length === normalizedCategories.length &&
+    rawCategories.every((category, index) => category === normalizedCategories[index]);
+  if (
+    Array.isArray(rawTriggers) &&
+    normalizedTriggers.length === rawTriggers.length &&
+    categoriesMatch
+  ) {
     return task;
   }
   return {
     ...task,
     trigger: normalizedTriggers,
+    categories: normalizedCategories,
   };
 }
 
@@ -1100,9 +1135,7 @@ export class TaskService {
 
   private shouldAttachLatestRun(task: Task): boolean {
     return Boolean(
-      task.lastRunAt ||
-        task.nextRunAt ||
-        (Array.isArray(task.trigger) && task.trigger.length > 0)
+      task.lastRunAt || task.nextRunAt || (Array.isArray(task.trigger) && task.trigger.length > 0)
     );
   }
 
@@ -1538,8 +1571,7 @@ export class TaskService {
       id: ensureTaskId(id),
       name: payload.name || 'Untitled Task',
       description: payload.description || '',
-      categories:
-        payload.categories && payload.categories.length > 0 ? [...new Set(payload.categories)] : [],
+      categories: normalizeTaskCategories(payload.categories),
       status: payload.status ?? 'draft',
       ...(toOptionalTaskSource(payload.source)
         ? { source: toOptionalTaskSource(payload.source) }
@@ -1756,10 +1788,8 @@ export class TaskService {
         updates.nextRunAt === undefined ? existing.nextRunAt : (updates.nextRunAt ?? undefined),
       categories:
         updates.categories === undefined
-          ? (existing.categories ?? [])
-          : updates.categories.length > 0
-            ? [...new Set(updates.categories)]
-            : [],
+          ? normalizeTaskCategories(existing.categories)
+          : normalizeTaskCategories(updates.categories),
       source: updates.source === undefined ? existing.source : toOptionalTaskSource(updates.source),
       isSystemTask:
         updates.isSystemTask === undefined ? existing.isSystemTask : updates.isSystemTask === true,
@@ -1967,9 +1997,7 @@ export class TaskService {
       };
       const nextRuntime: ManagedTaskRuntimeState = {
         ...runtime,
-        lastRunAt: shouldRecordLastRunAt
-          ? (run.finishedAt ?? run.startedAt)
-          : runtime.lastRunAt,
+        lastRunAt: shouldRecordLastRunAt ? (run.finishedAt ?? run.startedAt) : runtime.lastRunAt,
         updatedAt: now,
       };
       await this.putManagedTaskRuntimeState(canonicalTaskId, nextRuntime);

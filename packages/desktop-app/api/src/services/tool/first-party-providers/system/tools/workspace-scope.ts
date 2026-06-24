@@ -162,6 +162,11 @@ export const getExplicitTaskWorkspaceId = (task: Task | null | undefined): strin
     return undefined;
   }
   const record = task as Record<string, unknown>;
+  const workspaceId = trimToUndefined(record.workspaceId);
+  if (workspaceId) {
+    return workspaceId;
+  }
+
   const managedWorkspaceId = parseManagedSourceWorkspaceId(record.managedSource);
   if (managedWorkspaceId) {
     return managedWorkspaceId;
