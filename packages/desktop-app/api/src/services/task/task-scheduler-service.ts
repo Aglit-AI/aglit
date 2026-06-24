@@ -1724,13 +1724,25 @@ export class TaskSchedulerService {
       const singleFlightKey = this.getTaskSingleFlightKey(task.id);
       if (this.hasActiveRun(task.id) || this.hasActiveRunForKey(singleFlightKey)) {
         const timeTrigger = getTimeTrigger(task.trigger);
-        const next = timeTrigger ? computeNextRunAt(timeTrigger, now) : null;
+        const next =
+          timeTrigger?.frequency === 'once' && timeTrigger.runOnNextAvailability === true
+            ? now
+            : timeTrigger
+              ? computeNextRunAt(timeTrigger, now)
+              : null;
         await this.taskService.updateTask(task.id, { nextRunAt: next ? next.toISOString() : null });
         continue;
       }
 
       this.incrementActiveRun(task.id);
-      const execution = await this.startTaskExecution(task, { triggerSource: 'time' });
+      let execution: Awaited<ReturnType<TaskSchedulerService['startTaskExecution']>>;
+      try {
+        execution = await this.startTaskExecution(task, { triggerSource: 'time' });
+      } catch (error) {
+        this.decrementActiveRun(task.id);
+        console.error(`❌ [TaskScheduler] Failed to start scheduled task ${task.id}:`, error);
+        continue;
+      }
       void execution.completion.finally(() => {
         this.decrementActiveRun(task.id);
       });

@@ -106,6 +106,7 @@ const createService = (): PrivateTaskSchedulerService => {
     updateTask: jest.fn(async (_taskId, updates) => updates),
     listTaskRuns: jest.fn(async () => []),
     recordTaskRun: jest.fn(async (_taskId, run) => run),
+    getIncompleteDependencyIds: jest.fn(async () => []),
     getProcessedEmailMessageIds: jest.fn(async () => []),
     getConsumedEmailMessageIds: jest.fn(async () => []),
     markEmailMessageProcessed: jest.fn(async () => {}),
@@ -161,6 +162,7 @@ const createConstructedService = (): TaskSchedulerServiceType =>
       updateTask: jest.fn(async (_taskId, updates) => updates),
       listTaskRuns: jest.fn(async () => []),
       recordTaskRun: jest.fn(async (_taskId, run) => run),
+      getIncompleteDependencyIds: jest.fn(async () => []),
       getProcessedEmailMessageIds: jest.fn(async () => []),
       getConsumedEmailMessageIds: jest.fn(async () => []),
       markEmailMessageProcessed: jest.fn(async () => {}),
@@ -287,6 +289,66 @@ describe('TaskSchedulerService polling interval', () => {
     expect(service.taskService.updateTask).toHaveBeenCalledWith(dueTask.id, {
       nextRunAt: expect.any(String),
     });
+  });
+
+  it('clears the active run marker when a scheduled task fails to start', async () => {
+    const service = createService();
+    const now = new Date();
+    const task = {
+      id: 'task-start-fails',
+      name: 'Task start fails',
+      status: 'draft',
+      nextRunAt: new Date(now.getTime() - 1_000).toISOString(),
+      trigger: [
+        {
+          type: 'time',
+          frequency: 'once',
+          startDate: now.toISOString().slice(0, 10),
+          timeOfDay: '00:00',
+          timezone: 'America/Los_Angeles',
+          runOnNextAvailability: true,
+        },
+      ],
+      sequence: { tool: { config: { agentId: 'aglit-agle-agent' } } },
+    } as any;
+    service.taskService.listTasks.mockResolvedValue([task]);
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    (service as any).startTaskExecution = jest.fn().mockRejectedValue(new Error('boom'));
+
+    await (service as any).tick();
+
+    expect((service as any).hasActiveRun(task.id)).toBe(false);
+  });
+
+  it('keeps overdue one-time run-on-availability tasks due while they are already active', async () => {
+    const service = createService();
+    const now = new Date();
+    const task = {
+      id: 'task-already-active',
+      name: 'Task already active',
+      status: 'draft',
+      nextRunAt: new Date(now.getTime() - 1_000).toISOString(),
+      trigger: [
+        {
+          type: 'time',
+          frequency: 'once',
+          startDate: now.toISOString().slice(0, 10),
+          timeOfDay: '00:00',
+          timezone: 'America/Los_Angeles',
+          runOnNextAvailability: true,
+        },
+      ],
+      sequence: { tool: { config: { agentId: 'aglit-agle-agent' } } },
+    } as any;
+    service.taskService.listTasks.mockResolvedValue([task]);
+    (service as any).incrementActiveRun(task.id);
+
+    await (service as any).tick();
+
+    expect(service.taskService.updateTask).toHaveBeenCalledWith(task.id, {
+      nextRunAt: expect.any(String),
+    });
+    expect(service.taskService.updateTask).not.toHaveBeenCalledWith(task.id, { nextRunAt: null });
   });
 
   it('does not run paused tasks even when their trigger is due', async () => {

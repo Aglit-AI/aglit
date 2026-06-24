@@ -197,11 +197,6 @@ export const hasReplyToUser = (summary: P1ChatConversationSummary): boolean => {
   return getTaskDefinitionKind(summary) === 'respond_to_user';
 };
 
-export const hasTerminalTaskHandoff = (summary: P1ChatConversationSummary): boolean => {
-  const latestKind = getTaskDefinitionKind(summary);
-  return latestKind === 'respond_to_user' || latestKind === 'request_clarification';
-};
-
 export const isRecurringTaskSummary = (summary: P1ChatConversationSummary): boolean => {
   const context = getSummaryContext(summary);
   if (!context) {
@@ -280,7 +275,7 @@ export const isCompletedTaskSummary = (summary: P1ChatConversationSummary): bool
   if (hasUnresolvedTodos(summary)) {
     return false;
   }
-  if (!hasTerminalTaskHandoff(summary)) {
+  if (!hasReplyToUser(summary)) {
     return false;
   }
   if (BLOCKED_STATUSES.has(status) || BLOCKED_STATUSES.has(contextStatus)) {
@@ -411,7 +406,7 @@ export const getTaskStatusBucket = (
   if (hasUnresolvedTodos(summary)) {
     return 'in-progress';
   }
-  if (hasTerminalTaskHandoff(summary) || isCompletedTaskSummary(summary)) {
+  if (hasReplyToUser(summary) || isCompletedTaskSummary(summary)) {
     return 'done';
   }
   if (isRecurringTask && isTaskDefinition) {

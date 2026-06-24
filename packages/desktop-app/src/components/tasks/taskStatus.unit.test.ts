@@ -172,7 +172,7 @@ describe('getTaskStatusBucket', () => {
     ).toBe('done');
   });
 
-  it('treats a clarification request as a terminal handoff when todos are resolved', () => {
+  it('keeps a clarification request in progress even when todos are resolved', () => {
     expect(
       getTaskStatusBucket(
         makeSummary({
@@ -200,7 +200,7 @@ describe('getTaskStatusBucket', () => {
           },
         })
       )
-    ).toBe('done');
+    ).toBe('in-progress');
   });
 
   it('keeps draft task definitions in not started', () => {
