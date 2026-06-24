@@ -1969,6 +1969,162 @@ export class TaskSchedulerService {
     return retryAt;
   }
 
+  private getTaskRunSessionIds(run: TaskRunDetail): string[] {
+    const workflowContext = run.actionSnapshot?.workflowContext as WorkflowContext | undefined;
+    const candidates = [run.id, workflowContext?.sessionId].filter(
+      (value): value is string => typeof value === 'string' && value.trim().length > 0
+    );
+    return Array.from(new Set(candidates.map(value => value.trim())));
+  }
+
+  private getSessionTimelineDir(sessionId: string): string | null {
+    try {
+      return path.join(PathManager.getUserDataPath(), 'sessions', sessionId, 'timeline');
+    } catch {
+      return null;
+    }
+  }
+
+  private readTaskRunUserHandoff(run: TaskRunDetail): {
+    action: 'respond_to_user' | 'request_clarification';
+    timestamp?: string;
+  } | null {
+    for (const sessionId of this.getTaskRunSessionIds(run)) {
+      const timelineDir = this.getSessionTimelineDir(sessionId);
+      if (!timelineDir || !fs.existsSync(timelineDir)) {
+        continue;
+      }
+      let entries: string[];
+      try {
+        entries = fs.readdirSync(timelineDir).filter(fileName => fileName.endsWith('.jsonl'));
+      } catch {
+        continue;
+      }
+      for (const fileName of entries.sort()) {
+        const filePath = path.join(timelineDir, fileName);
+        let content: string;
+        try {
+          content = fs.readFileSync(filePath, 'utf8');
+        } catch {
+          continue;
+        }
+        for (const line of content.split(/\r?\n/)) {
+          if (!line.trim()) {
+            continue;
+          }
+          let event: {
+            role?: unknown;
+            tool_name?: unknown;
+            content?: unknown;
+            arguments?: unknown;
+            is_error?: unknown;
+            timestamp?: unknown;
+          };
+          try {
+            event = JSON.parse(line) as typeof event;
+          } catch {
+            continue;
+          }
+          if (
+            event.role !== 'tool' ||
+            event.tool_name !== 'p1_system' ||
+            event.is_error === true ||
+            event.content === 'PENDING_EXECUTION'
+          ) {
+            continue;
+          }
+          const args =
+            event.arguments && typeof event.arguments === 'object'
+              ? (event.arguments as Record<string, unknown>)
+              : {};
+          const action = typeof args.action === 'string' ? args.action : '';
+          if (action === 'respond_to_user' || action === 'request_clarification') {
+            return {
+              action,
+              ...(typeof event.timestamp === 'string' && event.timestamp.trim()
+                ? { timestamp: event.timestamp }
+                : {}),
+            };
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  private readTaskRunTodosResolved(run: TaskRunDetail): boolean {
+    for (const sessionId of this.getTaskRunSessionIds(run)) {
+      let todoPath: string;
+      try {
+        todoPath = path.join(
+          PathManager.getUserDataPath(),
+          'sessions',
+          sessionId,
+          'todo-list.json'
+        );
+      } catch {
+        continue;
+      }
+      if (!fs.existsSync(todoPath)) {
+        continue;
+      }
+      let parsed: { items?: unknown };
+      try {
+        parsed = JSON.parse(fs.readFileSync(todoPath, 'utf8')) as { items?: unknown };
+      } catch {
+        continue;
+      }
+      const items = Array.isArray(parsed.items) ? parsed.items : [];
+      if (items.length === 0) {
+        continue;
+      }
+      const unresolved = items.filter(item => {
+        if (!item || typeof item !== 'object') {
+          return false;
+        }
+        const status =
+          typeof (item as Record<string, unknown>).status === 'string'
+            ? String((item as Record<string, unknown>).status)
+                .trim()
+                .toLowerCase()
+            : '';
+        return status !== 'completed' && status !== 'cancelled';
+      });
+      if (unresolved.length === 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private async recordUserHandoffRunningTaskRun(
+    task: Task,
+    run: TaskRunDetail,
+    terminalReason:
+      | { type: 'handoff'; action: 'respond_to_user' | 'request_clarification'; timestamp?: string }
+      | { type: 'todos_resolved' },
+    now: Date
+  ): Promise<void> {
+    const finishedAt =
+      terminalReason.type === 'handoff' && terminalReason.timestamp
+        ? terminalReason.timestamp
+        : now.toISOString();
+    await this.taskService.recordTaskRun(task.id, {
+      ...run,
+      status: 'succeeded',
+      finishedAt,
+      summary:
+        terminalReason.type === 'todos_resolved'
+          ? `Task "${task.name || task.id}" resolved all todos.`
+          : terminalReason.action === 'respond_to_user'
+            ? `Task "${task.name || task.id}" reached respond_to_user.`
+            : `Task "${task.name || task.id}" requested clarification.`,
+    });
+    if (task.nextRunAt) {
+      await this.taskService.updateTask(task.id, { nextRunAt: null });
+    }
+  }
+
   private async recordRunningTaskProgress(
     task: Task,
     context: WorkflowContext,
@@ -2013,6 +2169,25 @@ export class TaskSchedulerService {
           if (task.nextRunAt) {
             await this.taskService.updateTask(task.id, { nextRunAt: null });
           }
+          return null;
+        }
+        const handoff = this.readTaskRunUserHandoff(latestRun);
+        if (handoff) {
+          await this.recordUserHandoffRunningTaskRun(
+            task,
+            latestRun,
+            { type: 'handoff', ...handoff },
+            now
+          );
+          return null;
+        }
+        if (this.readTaskRunTodosResolved(latestRun)) {
+          await this.recordUserHandoffRunningTaskRun(
+            task,
+            latestRun,
+            { type: 'todos_resolved' },
+            now
+          );
           return null;
         }
         return this.recordOrphanedRunningTaskRun(task, latestRun, now);

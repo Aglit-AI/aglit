@@ -1,6 +1,8 @@
 /// <reference types="jest" />
 
 import 'reflect-metadata';
+import fs from 'fs';
+import os from 'os';
 import { ReadableStream } from 'node:stream/web';
 import { MessageChannel, MessagePort } from 'node:worker_threads';
 import path from 'path';
@@ -46,6 +48,9 @@ const chatOrchestratorModule =
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const chatHistoryModule =
   require('../chat/chat-history-service') as typeof import('../chat/chat-history-service');
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { PathManager } =
+  require('../../utils/path-manager') as typeof import('../../utils/path-manager');
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { container } = require('tsyringe') as typeof import('tsyringe');
 
@@ -361,9 +366,11 @@ describe('TaskSchedulerService polling interval', () => {
     service.taskService.listTaskRuns.mockResolvedValue([
       { id: 'run-running', taskId: task.id, startedAt: task.lastRunAt, status: 'running' },
     ]);
-    jest.spyOn(chatOrchestratorModule, 'getActiveProviderInvocations').mockReturnValue([
-      { streamId: 'run-running', sessionId: 'run-running', agentId: 'aglit-agle-agent' } as any,
-    ]);
+    jest
+      .spyOn(chatOrchestratorModule, 'getActiveProviderInvocations')
+      .mockReturnValue([
+        { streamId: 'run-running', sessionId: 'run-running', agentId: 'aglit-agle-agent' } as any,
+      ]);
     (service as any).startTaskExecution = jest.fn().mockResolvedValue({
       runId: 'run-duplicate',
       sessionId: 'session-duplicate',
@@ -429,6 +436,136 @@ describe('TaskSchedulerService polling interval', () => {
       task.id,
       expect.objectContaining({ nextRunAt: expect.any(String) })
     );
+  });
+
+  it('finalizes an orphaned running one-time task that already responded to the user', async () => {
+    const service = createService();
+    const now = new Date();
+    const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-handoff-'));
+    jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
+    const runId = 'run-user-handoff';
+    const sessionTimelineDir = path.join(tempUserData, 'sessions', runId, 'timeline');
+    fs.mkdirSync(sessionTimelineDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionTimelineDir, 'chunk-000000.jsonl'),
+      `${JSON.stringify({
+        role: 'tool',
+        tool_name: 'p1_system',
+        content: 'OK',
+        arguments: { action: 'respond_to_user' },
+        timestamp: '2026-06-24T08:16:11.100Z',
+      })}\n`
+    );
+    const task = {
+      id: 'task-user-handoff',
+      name: 'User handoff task',
+      status: 'draft',
+      lastRunAt: new Date(now.getTime() - 60_000).toISOString(),
+      nextRunAt: now.toISOString(),
+      trigger: [
+        {
+          type: 'time',
+          frequency: 'once',
+          startDate: now.toISOString().slice(0, 10),
+          timeOfDay: '00:00',
+          timezone: 'America/Los_Angeles',
+          runOnNextAvailability: true,
+        },
+      ],
+      sequence: { tool: { config: { agentId: 'aglit-agle-agent' } } },
+    } as any;
+    const runningRun = {
+      id: runId,
+      taskId: task.id,
+      startedAt: task.lastRunAt,
+      status: 'running',
+    };
+    service.taskService.listTasks.mockResolvedValue([task]);
+    service.taskService.listTaskRuns.mockResolvedValue([runningRun]);
+    jest.spyOn(chatOrchestratorModule, 'getActiveProviderInvocations').mockReturnValue([]);
+    (service as any).startTaskExecution = jest.fn().mockResolvedValue({
+      runId: 'run-duplicate',
+      sessionId: 'session-duplicate',
+      completion: Promise.resolve(),
+    });
+
+    await (service as any).tick();
+
+    expect((service as any).startTaskExecution).not.toHaveBeenCalled();
+    expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(
+      task.id,
+      expect.objectContaining({
+        id: runningRun.id,
+        status: 'succeeded',
+        finishedAt: '2026-06-24T08:16:11.100Z',
+        summary: 'Task "User handoff task" reached respond_to_user.',
+      })
+    );
+    expect(service.taskService.updateTask).toHaveBeenCalledWith(task.id, { nextRunAt: null });
+  });
+
+  it('finalizes an orphaned running one-time task when all todos are resolved', async () => {
+    const service = createService();
+    const now = new Date();
+    const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-todos-resolved-'));
+    jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
+    const runId = 'run-todos-resolved';
+    const sessionDir = path.join(tempUserData, 'sessions', runId);
+    fs.mkdirSync(sessionDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionDir, 'todo-list.json'),
+      JSON.stringify({
+        items: [
+          { id: 'todo-1', status: 'completed', content: 'Done' },
+          { id: 'todo-2', status: 'cancelled', content: 'Cancelled with reason' },
+        ],
+      })
+    );
+    const task = {
+      id: 'task-todos-resolved',
+      name: 'Todos resolved task',
+      status: 'draft',
+      lastRunAt: new Date(now.getTime() - 60_000).toISOString(),
+      nextRunAt: now.toISOString(),
+      trigger: [
+        {
+          type: 'time',
+          frequency: 'once',
+          startDate: now.toISOString().slice(0, 10),
+          timeOfDay: '00:00',
+          timezone: 'America/Los_Angeles',
+          runOnNextAvailability: true,
+        },
+      ],
+      sequence: { tool: { config: { agentId: 'aglit-agle-agent' } } },
+    } as any;
+    const runningRun = {
+      id: runId,
+      taskId: task.id,
+      startedAt: task.lastRunAt,
+      status: 'running',
+    };
+    service.taskService.listTasks.mockResolvedValue([task]);
+    service.taskService.listTaskRuns.mockResolvedValue([runningRun]);
+    jest.spyOn(chatOrchestratorModule, 'getActiveProviderInvocations').mockReturnValue([]);
+    (service as any).startTaskExecution = jest.fn().mockResolvedValue({
+      runId: 'run-duplicate',
+      sessionId: 'session-duplicate',
+      completion: Promise.resolve(),
+    });
+
+    await (service as any).tick();
+
+    expect((service as any).startTaskExecution).not.toHaveBeenCalled();
+    expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(
+      task.id,
+      expect.objectContaining({
+        id: runningRun.id,
+        status: 'succeeded',
+        summary: 'Task "Todos resolved task" resolved all todos.',
+      })
+    );
+    expect(service.taskService.updateTask).toHaveBeenCalledWith(task.id, { nextRunAt: null });
   });
 
   it('clears the active run marker when a scheduled task fails to start', async () => {
