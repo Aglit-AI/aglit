@@ -2164,7 +2164,35 @@ export class TaskService {
       }
     }
 
+    if (runs.length === 0) {
+      runs.push(...this.readLegacyTaskRunArray(canonicalTaskId));
+    }
+
     return this.sortRuns(runs);
+  }
+
+  private readLegacyTaskRunArray(taskId: string): TaskRun[] {
+    const userDataPath = this.storageManager.userDataPath;
+    if (!userDataPath) {
+      return [];
+    }
+
+    const legacyPath = path.join(userDataPath, 'task-runs', `${taskId}.json`);
+    try {
+      const parsed = JSON.parse(fs.readFileSync(legacyPath, 'utf8')) as unknown;
+      if (!Array.isArray(parsed)) {
+        return [];
+      }
+      return parsed.filter((run): run is TaskRun => {
+        if (!run || typeof run !== 'object') {
+          return false;
+        }
+        const record = run as Record<string, unknown>;
+        return typeof record.id === 'string' && typeof record.status === 'string';
+      });
+    } catch {
+      return [];
+    }
   }
 
   async getTaskRun(taskId: string, runId: string): Promise<TaskRunDetail | null> {

@@ -245,6 +245,51 @@ describe('TaskService email trigger runtime state', () => {
     ).toHaveLength(1);
   });
 
+  it('reads legacy array task-run stores so failed tasks can be retried', async () => {
+    const task = await taskService.createTask({
+      name: 'Legacy task runs',
+      status: 'draft',
+      trigger: [
+        {
+          type: 'time',
+          frequency: 'once',
+          startDate: '2026-06-23',
+          timeOfDay: '09:00',
+          timezone: 'America/Los_Angeles',
+          runOnNextAvailability: true,
+        },
+      ],
+    } as any);
+    const runDir = path.join(tempRoot, 'task-runs');
+    fs.mkdirSync(runDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(runDir, `${task.id}.json`),
+      JSON.stringify([
+        {
+          id: 'old-run',
+          taskId: task.id,
+          status: 'failed',
+          startedAt: '2026-06-24T00:15:11.525Z',
+          finishedAt: '2026-06-24T00:15:21.344Z',
+          summary: 'Provider quota or rate limit reached',
+        },
+        {
+          id: 'new-run',
+          taskId: task.id,
+          status: 'failed',
+          startedAt: '2026-06-24T03:27:51.464Z',
+          finishedAt: '2026-06-24T03:33:52.265Z',
+          summary: 'Task "Legacy task runs" is running.',
+        },
+      ]),
+      'utf8'
+    );
+
+    const runs = await taskService.listTaskRuns(task.id);
+
+    expect(runs.map(run => run.id)).toEqual(['new-run', 'old-run']);
+  });
+
   it('migrates legacy processed email ids into the stable default router runtime key', async () => {
     const legacyTask = createEmailTask({
       id: '411d2c67-210d-41ad-b69e-681d8c341d60',
