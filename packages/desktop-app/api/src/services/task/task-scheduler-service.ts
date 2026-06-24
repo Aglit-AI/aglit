@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto';
+import { execFileSync } from 'child_process';
 import os from 'os';
 import * as fs from 'fs';
 import path from 'path';
@@ -1234,6 +1235,38 @@ export class TaskSchedulerService {
     return keys;
   }
 
+  private getLiveTaskProcessSessionIds(): Set<string> {
+    const sessionIds = new Set<string>();
+    let output = '';
+    try {
+      output = execFileSync('/bin/ps', ['-axo', 'command='], {
+        encoding: 'utf8',
+        timeout: 1_000,
+        maxBuffer: 1024 * 1024,
+      });
+    } catch (error) {
+      console.warn('[TaskSchedulerService] Failed to inspect live task processes:', error);
+      return sessionIds;
+    }
+
+    const sessionPattern = /--session-id\s+([0-9a-f-]{36})/i;
+    for (const line of output.split('\n')) {
+      if (!line.includes('mcp-stdio-server') || !line.includes('--session-id')) {
+        continue;
+      }
+      const match = sessionPattern.exec(line);
+      if (!match?.[1]) {
+        continue;
+      }
+      const sessionId = match[1].trim();
+      if (sessionId && this.isScheduledTaskSession(sessionId)) {
+        sessionIds.add(sessionId);
+      }
+    }
+
+    return sessionIds;
+  }
+
   private hasActiveProviderForTask(task: Task): boolean {
     const taskKeys = this.getTaskIdentityKeys(task);
     if (taskKeys.size === 0) {
@@ -1253,6 +1286,15 @@ export class TaskSchedulerService {
           if (taskKeys.has(key)) {
             return true;
           }
+        }
+      }
+    }
+
+    for (const sessionId of this.getLiveTaskProcessSessionIds()) {
+      const sessionKeys = this.readActiveTaskSessionIdentityKeys(sessionId);
+      for (const key of sessionKeys) {
+        if (taskKeys.has(key)) {
+          return true;
         }
       }
     }
@@ -1303,6 +1345,9 @@ export class TaskSchedulerService {
       if (sessionId && this.isScheduledTaskSession(sessionId)) {
         activeProviderSessionIds.add(sessionId);
       }
+    }
+    for (const sessionId of this.getLiveTaskProcessSessionIds()) {
+      activeProviderSessionIds.add(sessionId);
     }
     return Math.max(count, activeProviderSessionIds.size);
   }
@@ -2130,6 +2175,13 @@ export class TaskSchedulerService {
     if (
       activeIds.has(run.id) ||
       Boolean(workflowContext?.sessionId && activeIds.has(workflowContext.sessionId))
+    ) {
+      return true;
+    }
+    const liveTaskSessionIds = this.getLiveTaskProcessSessionIds();
+    if (
+      liveTaskSessionIds.has(run.id) ||
+      Boolean(workflowContext?.sessionId && liveTaskSessionIds.has(workflowContext.sessionId))
     ) {
       return true;
     }

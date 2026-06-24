@@ -98,8 +98,8 @@ const getLatestRunToolResult = (
   const workflowContext = asRecord(actionSnapshot?.workflowContext);
   const nodes = asRecord(workflowContext?.nodes);
   if (nodes) {
-    const nodeValues = Object.values(nodes).filter(
-      (node): node is Record<string, unknown> => Boolean(asRecord(node))
+    const nodeValues = Object.values(nodes).filter((node): node is Record<string, unknown> =>
+      Boolean(asRecord(node))
     );
     for (const node of [...nodeValues].reverse()) {
       const result = asRecord(node.result);
@@ -214,7 +214,7 @@ const readTodoSummaryForSessionPath = (sessionPath: string): Record<string, unkn
         ? parsed.items
         : Array.isArray(parsed.todos)
           ? parsed.todos
-        : [];
+          : [];
     const todoItems = rawItems.filter(item => !item.type || item.type === 'todo');
     if (todoItems.length === 0) {
       return null;
@@ -1722,7 +1722,7 @@ export class TaskService {
           arguments: {
             action: 'send_message',
             message: 'Describe the task that should be performed.',
-            create_session_id: '{{workflow.runId}}',
+            create_session_id: '{{workflow.sessionId}}',
           },
           metadata: {
             [TASK_EXECUTION_METADATA_KEY]: { ...DEFAULT_TASK_EXECUTION_METADATA },
