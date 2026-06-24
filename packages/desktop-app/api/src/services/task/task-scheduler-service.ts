@@ -1181,6 +1181,85 @@ export class TaskSchedulerService {
     return (this.runningTaskKeyCounts.get(singleFlightKey) ?? 0) > 0;
   }
 
+  private getTaskIdentityKeys(task: Task): Set<string> {
+    const taskRecord = task as Record<string, unknown>;
+    const values = [
+      task.id,
+      this.getTaskSingleFlightKey(task.id),
+      typeof taskRecord.ticketId === 'string' ? taskRecord.ticketId : null,
+    ];
+    return new Set(
+      values
+        .map(value => (typeof value === 'string' ? value.trim() : ''))
+        .filter(value => value.length > 0)
+    );
+  }
+
+  private readActiveTaskSessionIdentityKeys(sessionId: string): Set<string> {
+    const keys = new Set<string>();
+    const sessionConfigPaths = [
+      path.join(PathManager.getUserDataPath(), 'sessions', sessionId, 'session-config.json'),
+      path.join(
+        PathManager.getUserDataPath(),
+        'agents',
+        'aglit-agle-agent',
+        'sessions',
+        sessionId,
+        'session-config.json'
+      ),
+    ];
+
+    for (const configPath of sessionConfigPaths) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8')) as unknown;
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          continue;
+        }
+        const config = parsed as Record<string, unknown>;
+        for (const value of [config.taskId, config.ticketId]) {
+          if (typeof value === 'string' && value.trim().length > 0) {
+            keys.add(value.trim());
+          }
+        }
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+          console.warn(
+            `[TaskSchedulerService] Failed to read active task session config ${configPath}:`,
+            error
+          );
+        }
+      }
+    }
+
+    return keys;
+  }
+
+  private hasActiveProviderForTask(task: Task): boolean {
+    const taskKeys = this.getTaskIdentityKeys(task);
+    if (taskKeys.size === 0) {
+      return false;
+    }
+
+    for (const invocation of getActiveProviderInvocations(true)) {
+      if (invocation.provider === 'task') {
+        continue;
+      }
+      const sessionIds = [invocation.sessionId, invocation.streamId]
+        .map(value => (typeof value === 'string' ? value.trim() : ''))
+        .filter(value => value.length > 0);
+      for (const sessionId of sessionIds) {
+        const sessionKeys = this.readActiveTaskSessionIdentityKeys(sessionId);
+        for (const key of sessionKeys) {
+          if (taskKeys.has(key)) {
+            return true;
+          }
+        }
+      }
+    }
+
+    return false;
+  }
+
   private getMaxScheduledTaskRuns(): number {
     const raw = process.env.AGLIT_MAX_SCHEDULED_TASK_RUNS ?? process.env.AGLIT_MAX_TASK_CONCURRENCY;
     if (typeof raw !== 'string' || raw.trim().length === 0) {
@@ -1300,6 +1379,14 @@ export class TaskSchedulerService {
       throw new Error(
         `Task "${task.name || task.id}" is blocked by incomplete task(s): ${incompleteDependencyIds.join(', ')}`
       );
+    }
+    const singleFlightKey = this.getTaskSingleFlightKey(task.id);
+    if (
+      this.hasActiveRun(task.id) ||
+      this.hasActiveRunForKey(singleFlightKey) ||
+      this.hasActiveProviderForTask(task)
+    ) {
+      throw new Error(`Task ${taskId} is already running`);
     }
 
     const triggerEvent = options?.triggerEvent
@@ -1501,7 +1588,11 @@ export class TaskSchedulerService {
       if (incompleteDependencyIds.length > 0) {
         continue;
       }
-      if (this.hasActiveRun(task.id) || this.hasActiveRunForKey(singleFlightKey)) {
+      if (
+        this.hasActiveRun(task.id) ||
+        this.hasActiveRunForKey(singleFlightKey) ||
+        this.hasActiveProviderForTask(task)
+      ) {
         continue;
       }
       this.incrementActiveRun(task.id);
@@ -1822,7 +1913,11 @@ export class TaskSchedulerService {
       }
 
       const singleFlightKey = this.getTaskSingleFlightKey(task.id);
-      if (this.hasActiveRun(task.id) || this.hasActiveRunForKey(singleFlightKey)) {
+      if (
+        this.hasActiveRun(task.id) ||
+        this.hasActiveRunForKey(singleFlightKey) ||
+        this.hasActiveProviderForTask(task)
+      ) {
         const timeTrigger = getTimeTrigger(task.trigger);
         const next =
           timeTrigger?.frequency === 'once' && timeTrigger.runOnNextAvailability === true

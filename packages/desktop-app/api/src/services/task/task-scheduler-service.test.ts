@@ -432,6 +432,66 @@ describe('TaskSchedulerService polling interval', () => {
     expect((service as any).startTaskExecution).not.toHaveBeenCalled();
   });
 
+  it('does not retry a task while a previous provider session for the same ticket is still active', async () => {
+    const service = createService();
+    const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-active-same-ticket-'));
+    jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
+    const now = new Date();
+    const dueTask = {
+      id: 'task-retry-with-active-provider',
+      ticketId: 'AGLI-391',
+      name: 'Retry with active provider',
+      status: 'draft',
+      lastRunAt: new Date(now.getTime() - 60_000).toISOString(),
+      nextRunAt: new Date(now.getTime() - 1_000).toISOString(),
+      trigger: [
+        {
+          type: 'time',
+          frequency: 'once',
+          startDate: now.toISOString().slice(0, 10),
+          timeOfDay: '00:00',
+          timezone: 'America/Los_Angeles',
+          runOnNextAvailability: true,
+        },
+      ],
+      sequence: { tool: { config: { agentId: 'aglit-agle-agent' } } },
+    } as any;
+    const sessionDir = path.join(tempUserData, 'sessions', 'active-agli-391-session');
+    fs.mkdirSync(sessionDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionDir, 'session-config.json'),
+      JSON.stringify({ ticketId: 'AGLI-391', taskId: 'older-task-wrapper' })
+    );
+    service.taskService.listTasks.mockResolvedValue([dueTask]);
+    service.taskService.listTaskRuns.mockResolvedValue([
+      {
+        id: 'failed-run',
+        taskId: dueTask.id,
+        startedAt: dueTask.lastRunAt,
+        finishedAt: dueTask.lastRunAt,
+        status: 'failed',
+      },
+    ]);
+    jest
+      .spyOn(chatOrchestratorModule, 'getActiveProviderInvocations')
+      .mockReturnValue([
+        {
+          provider: 'codex',
+          sessionId: 'active-agli-391-session',
+          streamId: 'active-agli-391-session',
+        } as any,
+      ]);
+    (service as any).startTaskExecution = jest.fn().mockResolvedValue({
+      runId: 'duplicate-run',
+      sessionId: 'duplicate-session',
+      completion: Promise.resolve(),
+    });
+
+    await (service as any).tick();
+
+    expect((service as any).startTaskExecution).not.toHaveBeenCalled();
+  });
+
   it('keeps scanning later tasks after the per-tick start cap is full', async () => {
     const service = createService();
     const now = new Date();
@@ -2700,7 +2760,7 @@ describe('TaskSchedulerService chat task session routing', () => {
     );
   });
 
-  it('allows concurrent manual runs for the same task id', async () => {
+  it('blocks concurrent manual runs for the same task id', async () => {
     const service = createService();
     const task = {
       id: 'task-concurrent-1',
@@ -2724,22 +2784,15 @@ describe('TaskSchedulerService chat task session routing', () => {
     service.taskService.getTask.mockResolvedValue(task);
 
     let releaseFirst: (() => void) | null = null;
-    let releaseSecond: (() => void) | null = null;
     const firstExecution = new Promise<void>(resolve => {
       releaseFirst = () => {
-        resolve();
-      };
-    });
-    const secondExecution = new Promise<void>(resolve => {
-      releaseSecond = () => {
         resolve();
       };
     });
 
     const executeTaskSpy = jest
       .spyOn(service as any, 'executeTask')
-      .mockImplementationOnce(() => firstExecution)
-      .mockImplementationOnce(() => secondExecution);
+      .mockImplementationOnce(() => firstExecution);
 
     const firstRunPromise = service.runTaskNow(task.id, { triggerSource: 'manual' });
     const secondRunPromise = service.runTaskNow(task.id, { triggerSource: 'manual' });
@@ -2750,18 +2803,12 @@ describe('TaskSchedulerService chat task session routing', () => {
         sessionId: expect.stringMatching(/^task-task-concurrent-1-/),
       })
     );
-    await expect(secondRunPromise).resolves.toEqual(
-      expect.objectContaining({
-        runId: expect.any(String),
-        sessionId: expect.stringMatching(/^task-task-concurrent-1-/),
-      })
-    );
+    await expect(secondRunPromise).rejects.toThrow('Task task-concurrent-1 is already running');
 
-    expect(executeTaskSpy).toHaveBeenCalledTimes(2);
-    expect((service as any).runningTaskCounts.get(task.id)).toBe(2);
+    expect(executeTaskSpy).toHaveBeenCalledTimes(1);
+    expect((service as any).runningTaskCounts.get(task.id)).toBe(1);
 
     (releaseFirst as (() => void) | null)?.();
-    (releaseSecond as (() => void) | null)?.();
     await Promise.resolve();
     await Promise.resolve();
 
