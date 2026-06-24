@@ -2523,6 +2523,11 @@ export class TaskSchedulerService {
       startedAt: startedAt.toISOString(),
       actionSnapshot,
     } as TaskRunDetail;
+    const chatFinalMessageWaitTimedOut =
+      runStatus === 'failed' &&
+      isChatSendMessageTask &&
+      typeof failureReason === 'string' &&
+      /^Timed out waiting for final message in session /.test(failureReason);
 
     if (runStatus === 'succeeded' && isChatSendMessageTask) {
       const handoff = this.readTaskRunUserHandoff(provisionalRun);
@@ -2550,7 +2555,7 @@ export class TaskSchedulerService {
 
     const providerStillActive =
       (runStatus === 'failed' || (runStatus === 'succeeded' && isChatSendMessageTask)) &&
-      this.isTaskRunProviderActive(provisionalRun);
+      (chatFinalMessageWaitTimedOut || this.isTaskRunProviderActive(provisionalRun));
 
     if (providerStillActive) {
       try {
@@ -2558,7 +2563,9 @@ export class TaskSchedulerService {
           id: workflowContext.runId,
           status: 'running',
           startedAt: startedAt.toISOString(),
-          summary: `Task "${task.name || task.id}" is still running in Codex.`,
+          summary: chatFinalMessageWaitTimedOut
+            ? `Task "${task.name || task.id}" is still running after the final-message wait timed out.`
+            : `Task "${task.name || task.id}" is still running in Codex.`,
           triggerSnapshot,
           actionSnapshot,
           logs: workflowContext.logs,
