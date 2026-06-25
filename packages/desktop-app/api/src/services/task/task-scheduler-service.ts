@@ -117,6 +117,7 @@ const DEFAULT_TASK_EXECUTION_METADATA: TaskExecutionMetadata = {
 const DEFAULT_TASK_POLL_INTERVAL_MS = 60_000;
 const DEFAULT_TASK_FAILURE_RETRY_DELAY_MS = 30 * 60_000;
 const DEFAULT_TASK_ACTIVE_IDLE_TIMEOUT_MS = 10 * 60_000;
+const DEFAULT_TASK_LAUNCH_RESERVATION_TTL_MS = 30_000;
 const DEFAULT_MAX_SCHEDULED_TASK_RUNS = 3;
 const DEFAULT_MAX_SCHEDULED_TASK_STARTS_PER_TICK = 1;
 const DEFAULT_MAX_AUTOMATIC_TASK_FAILURE_RETRIES = 3;
@@ -1062,6 +1063,7 @@ export class TaskSchedulerService {
   private emailTriggerTickInFlight: Promise<void> | null = null;
   private readonly runningTaskCounts = new Map<string, number>();
   private readonly runningTaskKeyCounts = new Map<string, number>();
+  private readonly runningTaskStartedAt = new Map<string, number>();
   private readonly cancelRequested = new Set<string>();
   private readonly inFlightEmailMessageIds = new Set<string>();
 
@@ -1311,6 +1313,7 @@ export class TaskSchedulerService {
 
   private incrementActiveRun(taskId: string): void {
     this.runningTaskCounts.set(taskId, (this.runningTaskCounts.get(taskId) ?? 0) + 1);
+    this.runningTaskStartedAt.set(taskId, Date.now());
     const singleFlightKey = this.getTaskSingleFlightKey(taskId);
     this.runningTaskKeyCounts.set(
       singleFlightKey,
@@ -1324,6 +1327,7 @@ export class TaskSchedulerService {
       this.runningTaskCounts.set(taskId, nextTaskCount);
     } else {
       this.runningTaskCounts.delete(taskId);
+      this.runningTaskStartedAt.delete(taskId);
       this.cancelRequested.delete(taskId);
     }
 
@@ -1545,8 +1549,12 @@ export class TaskSchedulerService {
 
   private getActiveRunCount(): number {
     let count = 0;
-    for (const value of this.runningTaskCounts.values()) {
-      count += Math.max(0, value);
+    const now = Date.now();
+    for (const [taskId, value] of this.runningTaskCounts.entries()) {
+      const startedAt = this.runningTaskStartedAt.get(taskId) ?? 0;
+      if (startedAt > 0 && now - startedAt <= DEFAULT_TASK_LAUNCH_RESERVATION_TTL_MS) {
+        count += Math.max(0, value);
+      }
     }
     const activeProviderSessionIds = new Set<string>();
     for (const invocation of getActiveProviderInvocations(true)) {
@@ -2730,7 +2738,11 @@ export class TaskSchedulerService {
     }
     const pid =
       typeof invocation.pid === 'number' && Number.isFinite(invocation.pid) ? invocation.pid : null;
-    if (pid && !this.isManagedProviderProcessAlive(pid)) {
+    if (!pid) {
+      this.removeStaleTaskProviderInvocation(invocation, 'missing_pid');
+      return false;
+    }
+    if (!this.isManagedProviderProcessAlive(pid)) {
       this.removeStaleTaskProviderInvocation(invocation, 'dead_child', { pid });
       return false;
     }
