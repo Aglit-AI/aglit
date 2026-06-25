@@ -126,6 +126,34 @@ describe('sessionStreamingStore', () => {
     expect(useSessionStreamingStore.getState().isActive(sessionId)).toBe(true);
   });
 
+  it('preserves locally launched session visibility through stale snapshots', () => {
+    const sessionId = 'session-new-chat';
+    const now = Date.now();
+
+    useSessionStreamingStore.getState().markSessionActive(sessionId, {
+      startedAt: now,
+      lastActivity: now,
+      isStreaming: true,
+      showInRecentConversations: true,
+    });
+
+    useSessionStreamingStore.getState().applySseSnapshot({
+      [sessionId]: {
+        startedAt: now - 10_000,
+        lastActivity: now - 10_000,
+        streamId: 'stream-new-chat',
+        status: 'active',
+        isStreaming: false,
+        hasPendingApproval: false,
+      },
+    });
+
+    const current = useSessionStreamingStore.getState().activeSessions[sessionId];
+    expect(current.showInRecentConversations).toBe(true);
+    expect(current.isStreaming).toBe(true);
+    expect(useSessionStreamingStore.getState().isActive(sessionId)).toBe(true);
+  });
+
   it('keeps awaiting-user-message sessions active through stale inactive snapshots', () => {
     const sessionId = 'session-awaiting-user';
     const now = Date.now();

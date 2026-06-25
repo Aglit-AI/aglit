@@ -67,7 +67,9 @@ type RemoteSummaryLike = {
   sessionOwnerToken?: string;
   sessionContext?: P1ChatConversationSummary['sessionContext'];
   recentPreviewFramePath?: string | null;
+  recentPreviewFramePaths?: string[] | null;
   previewFramePath?: string | null;
+  previewFramePaths?: string[] | null;
   latestPreviewFramePath?: string | null;
   latestFramePath?: string | null;
   recentPreviewFirstMessage?: string | null;
@@ -220,9 +222,17 @@ const normalizeSummary = (summary: RemoteSummaryLike): P1ChatConversationSummary
       ? { ...(summary.sessionContext as Record<string, unknown>) }
       : {};
   const previewFramePathCandidates = [
+    ...(Array.isArray(normalizedSessionContext.recentPreviewFramePaths)
+      ? normalizedSessionContext.recentPreviewFramePaths
+      : []),
+    ...(Array.isArray(normalizedSessionContext.previewFramePaths)
+      ? normalizedSessionContext.previewFramePaths
+      : []),
     typeof normalizedSessionContext.recentPreviewFramePath === 'string'
       ? normalizedSessionContext.recentPreviewFramePath
       : null,
+    ...(Array.isArray(summary.recentPreviewFramePaths) ? summary.recentPreviewFramePaths : []),
+    ...(Array.isArray(summary.previewFramePaths) ? summary.previewFramePaths : []),
     summary.recentPreviewFramePath,
     summary.previewFramePath,
     summary.latestPreviewFramePath,

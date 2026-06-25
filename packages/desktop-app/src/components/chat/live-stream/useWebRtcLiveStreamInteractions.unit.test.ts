@@ -423,7 +423,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     }
   });
 
-  it('does not add extra remote clicks for browser double-click events', () => {
+  it('forwards browser double-click events as an explicit remote double-click', () => {
     const payloads: SentInputPayload[] = [];
     render(createElement(InteractionHarness, { payloads }));
     const stream = screen.getByTestId('stream');
@@ -447,12 +447,26 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
         clientY: 55,
       });
       fireEvent.mouseUp(stream, { button: 0, buttons: 0, clientX: 44, clientY: 55 });
-      fireEvent.click(stream, { button: 0, clientX: 44, clientY: 55 });
+      fireEvent.click(stream, { button: 0, detail: i + 1, clientX: 44, clientY: 55 });
     }
     fireEvent.doubleClick(stream, { button: 0, clientX: 44, clientY: 55 });
 
     expect(nonFocusInputTypes(payloads)).toEqual(['click', 'click']);
-    expect(payloads.filter(payload => payload.type === 'click')).toHaveLength(2);
-    expect(payloads.some(payload => payload.clickType === 'double')).toBe(false);
+    expect(payloads.filter(payload => payload.type === 'click')).toEqual([
+      expect.objectContaining({
+        type: 'click',
+        x: 44,
+        y: 55,
+        clickType: 'left',
+        coordinateSystem: 'display',
+      }),
+      expect.objectContaining({
+        type: 'click',
+        x: 44,
+        y: 55,
+        clickType: 'double',
+        coordinateSystem: 'display',
+      }),
+    ]);
   });
 });

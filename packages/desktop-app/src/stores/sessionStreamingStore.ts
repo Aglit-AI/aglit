@@ -38,9 +38,13 @@ interface ActiveSessionMetadata {
   isStreaming?: boolean;
   hasPendingApproval?: boolean;
   prewarm?: boolean;
+  showInRecentConversations?: boolean;
   awaitingUserMessage?: boolean;
   pausedAction?: SessionPausedAction | null;
   status?: 'active' | 'stopped' | 'ended';
+  recentPreviewFramePath?: string | null;
+  previewFramePath?: string | null;
+  screenshotPath?: string | null;
 }
 
 export interface ActiveSessionEntry extends ActiveSessionMetadata {
@@ -120,8 +124,12 @@ const toActiveSessionEntry = (session: ActiveSession): ActiveSessionEntry => {
     // Use hasPendingApproval from backend SSE data
     hasPendingApproval: !isStopped && (session.hasPendingApproval ?? false),
     prewarm: session.prewarm ?? false,
+    showInRecentConversations: false,
     awaitingUserMessage: !isStopped && (session.awaitingUserMessage ?? false),
     pausedAction: isStopped ? null : (session.pausedAction ?? null),
+    recentPreviewFramePath: session.recentPreviewFramePath ?? null,
+    previewFramePath: session.previewFramePath ?? null,
+    screenshotPath: session.screenshotPath ?? null,
   };
 };
 
@@ -161,6 +169,8 @@ const summarizeSessionEntryForDebug = (entry: ActiveSessionEntry | undefined | n
     isStreaming: entry.isStreaming ?? null,
     hasPendingApproval: entry.hasPendingApproval ?? null,
     awaitingUserMessage: entry.awaitingUserMessage ?? null,
+    showInRecentConversations: entry.showInRecentConversations ?? null,
+    recentPreviewFramePath: entry.recentPreviewFramePath ?? null,
     pausedAction: entry.pausedAction ? entry.pausedAction.type : null,
   };
 };
@@ -292,9 +302,15 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
           isStreaming: metadata?.isStreaming ?? existing?.isStreaming ?? shouldForceActive,
           hasPendingApproval: metadata?.hasPendingApproval ?? existing?.hasPendingApproval ?? false,
           prewarm: metadata?.prewarm ?? existing?.prewarm ?? false,
+          showInRecentConversations:
+            metadata?.showInRecentConversations ?? existing?.showInRecentConversations ?? false,
           awaitingUserMessage:
             metadata?.awaitingUserMessage ?? existing?.awaitingUserMessage ?? false,
           pausedAction: metadata?.pausedAction ?? existing?.pausedAction ?? null,
+          recentPreviewFramePath:
+            metadata?.recentPreviewFramePath ?? existing?.recentPreviewFramePath ?? null,
+          previewFramePath: metadata?.previewFramePath ?? existing?.previewFramePath ?? null,
+          screenshotPath: metadata?.screenshotPath ?? existing?.screenshotPath ?? null,
         };
         const nextEnded = { ...state.endedSessions };
         if (nextStatus === 'active' && nextEnded[sessionId]) {
@@ -355,8 +371,12 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
           isStreaming: false,
           hasPendingApproval: false,
           prewarm: existing?.prewarm ?? false,
+          showInRecentConversations: existing?.showInRecentConversations ?? false,
           awaitingUserMessage: false,
           pausedAction: null,
+          recentPreviewFramePath: existing?.recentPreviewFramePath ?? null,
+          previewFramePath: existing?.previewFramePath ?? null,
+          screenshotPath: existing?.screenshotPath ?? null,
         };
         debugSessionStreamingStore('mark-stopped-locally', {
           sessionId,

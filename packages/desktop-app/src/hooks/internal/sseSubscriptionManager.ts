@@ -132,6 +132,9 @@ export interface ActiveSession {
   prewarm?: boolean; // True when this is a prewarmed session awaiting first message
   awaitingUserMessage?: boolean; // True when p1_system wait_for_message is holding the turn
   pausedAction?: SessionPausedAction | null; // Pending approval details (if available)
+  recentPreviewFramePath?: string | null;
+  previewFramePath?: string | null;
+  screenshotPath?: string | null;
 }
 
 function generateStreamId(): string {
@@ -1550,6 +1553,9 @@ class SSESubscriptionManager {
         pausedAction: isStopped ? null : (snapshot.pausedAction ?? null),
         prewarm: snapshot.prewarm ?? false,
         awaitingUserMessage: !isStopped && (snapshot.awaitingUserMessage ?? false),
+        recentPreviewFramePath: snapshot.recentPreviewFramePath ?? null,
+        previewFramePath: snapshot.previewFramePath ?? null,
+        screenshotPath: snapshot.screenshotPath ?? null,
       };
       if (session.hasPendingApproval) {
         session.messageStreamActive = false;

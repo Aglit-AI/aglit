@@ -55,5 +55,6 @@ export const markOptimisticRemoteSessionActive = (
     lastActivity: Date.now(),
     isStreaming: true,
     prewarm: false,
+    showInRecentConversations: true,
   });
 };

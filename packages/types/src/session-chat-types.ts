@@ -151,6 +151,10 @@ export interface ActiveSessionSnapshot {
   awaitingUserMessage?: boolean;
   /** Whether the session is paused awaiting user input */
   pausedByUser?: boolean;
+  /** Latest preview/proof frame for active task/session cards */
+  recentPreviewFramePath?: string | null;
+  previewFramePath?: string | null;
+  screenshotPath?: string | null;
 }
 
 type AttachmentIdentity = Partial<

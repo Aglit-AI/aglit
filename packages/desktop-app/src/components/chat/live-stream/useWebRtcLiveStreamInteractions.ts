@@ -146,6 +146,21 @@ const isFnProxyKeyboardEvent = (event: Pick<globalThis.KeyboardEvent, 'key' | 'c
   return key === 'fn' || key === 'function' || code === 'fn' || code === 'function';
 };
 
+const isElementVisiblyMeasurable = (element: Element | null | undefined): element is Element => {
+  if (!element) {
+    return false;
+  }
+  const rect = element.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) {
+    return false;
+  }
+  if (typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') {
+    return true;
+  }
+  const style = window.getComputedStyle(element);
+  return style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0';
+};
+
 const resolveRemoteDesktopPlatform = (
   remotePlatform: string | null | undefined
 ): 'mac' | 'windows' | 'linux' => {
@@ -681,7 +696,15 @@ export const useWebRtcLiveStreamInteractions = ({
       }
     ) => {
       const containerRect = interactiveContainerRef.current?.getBoundingClientRect();
-      const media = webRtcVideoRef.current ?? interactiveContainerRef.current?.querySelector('img');
+      const video = webRtcVideoRef.current;
+      const fallbackMedia = interactiveContainerRef.current?.querySelector(
+        '[data-aglit-remote-stream-fallback-media="true"]'
+      );
+      const media = isElementVisiblyMeasurable(video)
+        ? video
+        : isElementVisiblyMeasurable(fallbackMedia)
+          ? fallbackMedia
+          : video ?? fallbackMedia ?? interactiveContainerRef.current?.querySelector('img');
       const mediaRect = media ? getMediaContentRect(media) : null;
       if (!containerRect || !media || !mediaRect || mediaRect.width <= 0 || mediaRect.height <= 0) {
         return;
@@ -752,7 +775,15 @@ export const useWebRtcLiveStreamInteractions = ({
 
   const convertToVideoCoordinates = useCallback(
     (clientX: number, clientY: number): InteractionCoordinateSet | null => {
-      const media = webRtcVideoRef.current ?? interactiveContainerRef.current?.querySelector('img');
+      const video = webRtcVideoRef.current;
+      const fallbackMedia = interactiveContainerRef.current?.querySelector(
+        '[data-aglit-remote-stream-fallback-media="true"]'
+      );
+      const media = isElementVisiblyMeasurable(video)
+        ? video
+        : isElementVisiblyMeasurable(fallbackMedia)
+          ? fallbackMedia
+          : video ?? fallbackMedia ?? interactiveContainerRef.current?.querySelector('img');
       if (!media) {
         return null;
       }
@@ -1235,6 +1266,9 @@ export const useWebRtcLiveStreamInteractions = ({
   const handleClick = useCallback(
     (event: MouseEvent<HTMLDivElement>) => {
       if (!isInteractive || !interaction.isReady) {
+        return;
+      }
+      if (event.detail >= 2) {
         return;
       }
       if (suppressNextClickRef.current) {
@@ -2614,8 +2648,9 @@ export const useWebRtcLiveStreamInteractions = ({
       preventDefaultIfAllowed(event);
       event.stopPropagation();
       suppressNextSyntheticClick();
+      triggerInteractionClick(event.clientX, event.clientY, 'double', 'User double-click');
     },
-    [interaction.isReady, isInteractive, suppressNextSyntheticClick]
+    [interaction.isReady, isInteractive, suppressNextSyntheticClick, triggerInteractionClick]
   );
 
   const handleContextMenu = useCallback(
