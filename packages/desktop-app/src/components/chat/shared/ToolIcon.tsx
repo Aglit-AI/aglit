@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { memo } from 'react';
 
 import { Wrench } from 'lucide-react';
 
@@ -12,12 +12,12 @@ type ToolIconProps = {
   fallback?: React.ReactNode;
 };
 
-export const ToolIcon: React.FC<ToolIconProps> = ({
+export const ToolIcon = memo(function ToolIcon({
   presentation,
   src,
   iconClassName = 'rounded-sm',
   fallback = null,
-}) => {
+}: ToolIconProps) {
   if (presentation?.glyph) {
     return <>{presentation.glyph}</>;
   }
@@ -32,4 +32,4 @@ export const ToolIcon: React.FC<ToolIconProps> = ({
   return (
     <ToolPillIcon src={iconSrc} className={iconClassName} fallback={fallbackIcon} showIconWell />
   );
-};
+});

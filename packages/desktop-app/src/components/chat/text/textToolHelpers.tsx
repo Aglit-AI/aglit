@@ -10,6 +10,7 @@ import {
 import { openExternalUrl } from '../../../utils/externalLinks';
 import MarkdownRenderer from '../../MarkdownRenderer';
 import { SecureImage } from '../../shared/SecureMedia';
+import { Model3DPreview } from '../tools/response/file/Model3DPreview';
 import { canonicalizeToolIdentifier, normalizeToolIdentifier } from '../toolIdentifiers';
 import { resolveToolPreviewFrame } from '../utils/toolPreview';
 import {
@@ -35,6 +36,42 @@ export type GetToolResultImages = (
   resolveStreamById?: (id: string) => LiveStream | null
 ) => Array<{ src: string; alt: string } | null>;
 export type GetToolResultAnnotation = (contentItems: any[]) => any | null;
+
+const IMAGE_EXTENSIONS = new Set(['apng', 'avif', 'gif', 'jpeg', 'jpg', 'png', 'svg', 'webp']);
+const MODEL_3D_EXTENSIONS = new Set(['fbx', 'glb', 'gltf', 'stl']);
+
+const getFileExtension = (value: string | null | undefined): string | null => {
+  if (!value) return null;
+  const clean = value.split('?')[0]?.split('#')[0] ?? value;
+  const match = clean.toLowerCase().match(/\.([a-z0-9]+)$/i);
+  return match?.[1] ?? null;
+};
+
+const pickFilePreviewSource = (item: any): string | null => {
+  for (const key of ['url', 'previewPath', 'imagePath', 'sessionAssetUri', 'path', 'filePath']) {
+    const value = item?.[key];
+    if (typeof value === 'string' && value.trim().length > 0) {
+      return value.trim();
+    }
+  }
+  return null;
+};
+
+const isImageFileItem = (item: any, source: string): boolean => {
+  if (item?.isImage === true) return true;
+  const mimeType = typeof item?.mimeType === 'string' ? item.mimeType.toLowerCase() : '';
+  if (mimeType.startsWith('image/')) return true;
+  const ext = getFileExtension(source);
+  return Boolean(ext && IMAGE_EXTENSIONS.has(ext));
+};
+
+const is3DModelFileItem = (item: any, source: string): boolean => {
+  if (item?.is3DModel === true) return true;
+  const mimeType = typeof item?.mimeType === 'string' ? item.mimeType.toLowerCase() : '';
+  if (['gltf', 'stl', 'fbx'].some(hint => mimeType.includes(hint))) return true;
+  const ext = getFileExtension(source);
+  return Boolean(ext && MODEL_3D_EXTENSIONS.has(ext));
+};
 
 export const resolveFormattedToolReason = (
   execution: ToolExecutionRecord,
@@ -190,8 +227,42 @@ export const renderToolContentBlocksDefault: RenderToolContentBlocks = (
       );
       return;
     }
-    if (type === 'file' && typeof (contentItem as any).url === 'string') {
-      const url = (contentItem as any).url as string;
+    if (type === 'file') {
+      const url = pickFilePreviewSource(contentItem as any);
+      if (!url) {
+        return;
+      }
+      const name = (contentItem as any).name || (contentItem as any).fileName || 'File';
+      const mimeType =
+        typeof (contentItem as any).mimeType === 'string'
+          ? ((contentItem as any).mimeType as string)
+          : undefined;
+      if (isImageFileItem(contentItem as any, url)) {
+        pushBlock(
+          <div className="space-y-2">
+            <SecureImage src={url} alt={name} />
+            <div className="text-xs text-slate-400">{name}</div>
+          </div>
+        );
+        return;
+      }
+      if (is3DModelFileItem(contentItem as any, url)) {
+        pushBlock(
+          <div className="space-y-2">
+            <div className="h-72 min-h-72 overflow-hidden rounded-lg border border-slate-800/70 bg-slate-950/70">
+              <Model3DPreview
+                filePath={url}
+                mimeType={mimeType}
+                height="100%"
+                showHeader
+                viewResetKey={url}
+              />
+            </div>
+            <div className="text-xs text-slate-400">{name}</div>
+          </div>
+        );
+        return;
+      }
       pushBlock(
         <div className="space-y-1 rounded-lg border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-xs text-slate-300">
           <div className="text-[11px] uppercase tracking-wide text-slate-500">File</div>
@@ -206,7 +277,7 @@ export const renderToolContentBlocksDefault: RenderToolContentBlocks = (
               }
             }}
           >
-            {(contentItem as any).name || 'Download file'}
+            {name}
           </a>
         </div>
       );

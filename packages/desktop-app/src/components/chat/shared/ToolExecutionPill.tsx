@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { memo } from 'react';
 
 import type { SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
 import { AlertCircle, Clock, Loader2 } from 'lucide-react';
@@ -152,7 +152,7 @@ export const isToolExecutionPendingOrExecuting = (
   );
 };
 
-export const ToolExecutionPill: React.FC<ToolExecutionPillProps> = ({
+export const ToolExecutionPill = memo(function ToolExecutionPill({
   tool,
   pendingToolApproval,
   isApproving = false,
@@ -160,7 +160,7 @@ export const ToolExecutionPill: React.FC<ToolExecutionPillProps> = ({
   onToolClick,
   visualState,
   maxLabelLength = 32,
-}) => {
+}: ToolExecutionPillProps) {
   const visibleExecuteToolsChildren = React.useMemo(
     () => executeToolsChildren.filter(child => !isToolExecutionHiddenFromPill(child)),
     [executeToolsChildren]
@@ -194,6 +194,16 @@ export const ToolExecutionPill: React.FC<ToolExecutionPillProps> = ({
   );
 
   const isInteractive = typeof onToolClick === 'function';
+  const handleClick = React.useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      event.stopPropagation();
+      onToolClick?.(pillModel.primaryTool);
+    },
+    [onToolClick, pillModel.primaryTool]
+  );
+  const handleKeyDown = React.useCallback((event: React.KeyboardEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+  }, []);
 
   if (!isInteractive) {
     return <span className={pillClass}>{content}</span>;
@@ -203,15 +213,10 @@ export const ToolExecutionPill: React.FC<ToolExecutionPillProps> = ({
     <button
       type="button"
       className={pillClass}
-      onClick={event => {
-        event.stopPropagation();
-        onToolClick?.(pillModel.primaryTool);
-      }}
-      onKeyDown={event => {
-        event.stopPropagation();
-      }}
+      onClick={handleClick}
+      onKeyDown={handleKeyDown}
     >
       {content}
     </button>
   );
-};
+});

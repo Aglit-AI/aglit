@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { memo, useEffect, useState } from 'react';
 
 interface ToolPillIconProps {
   src?: string | null;
@@ -86,14 +86,14 @@ export const isEmojiToolPillIcon = (src?: string | null): boolean => {
   return EMOJI_ICON_PATTERN.test(trimmed);
 };
 
-export const ToolPillIcon: React.FC<ToolPillIconProps> = ({
+export const ToolPillIcon = memo(function ToolPillIcon({
   src,
   sizeClassName = 'h-3.5 w-3.5',
   className = '',
   fallback = null,
   forceWhite = false,
   showIconWell = false,
-}) => {
+}: ToolPillIconProps) {
   const [didFail, setDidFail] = useState(false);
   const safeSrc = resolveToolPillIconSrc(src);
   const emojiIcon = isEmojiToolPillIcon(src) ? src!.trim() : null;
@@ -152,4 +152,4 @@ export const ToolPillIcon: React.FC<ToolPillIconProps> = ({
       {image}
     </span>
   );
-};
+});

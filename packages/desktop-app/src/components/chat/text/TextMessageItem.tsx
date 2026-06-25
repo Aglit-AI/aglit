@@ -1,7 +1,15 @@
 /* eslint-disable max-lines */
 import { SESSION_ASSET_SCHEME, resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 
-import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import React, {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import type {
   SessionConversation,
@@ -63,6 +71,8 @@ const toTimestampValue = (value: Date | string | number | undefined): number | n
   }
   return null;
 };
+
+const TOOL_PREVIEW_MIN_VISIBLE_MS = 3000;
 
 const buildAssistantMessageKey = (message: AssistantChainMessage): string => {
   const timestamp = toTimestampValue(message.timestamp) ?? 0;
@@ -849,7 +859,7 @@ export const MessageItem = memo(function MessageItem({
     () => toolPillEntries.map(entry => entry.pillTool),
     [toolPillEntries]
   );
-  const formattedPreviewTool = useMemo(() => {
+  const rawFormattedPreviewTool = useMemo(() => {
     if (!isAssistantMessage || truncateToOneLine) {
       return null;
     }
@@ -861,6 +871,52 @@ export const MessageItem = memo(function MessageItem({
     }
     return resolveSessionLevelAssistantPreviewTool(message, session);
   }, [isAssistantMessage, message, session, toolPillDisplayTargets, truncateToOneLine]);
+  const rawFormattedPreviewToolKey = rawFormattedPreviewTool
+    ? resolveToolExecutionKey(rawFormattedPreviewTool, 'formatted-preview')
+    : null;
+  const [formattedPreviewTool, setFormattedPreviewTool] =
+    useState<ToolExecutionRecord | null>(rawFormattedPreviewTool);
+  const formattedPreviewKeyRef = useRef<string | null>(rawFormattedPreviewToolKey);
+  const formattedPreviewShownAtRef = useRef<number>(
+    rawFormattedPreviewToolKey ? Date.now() : 0
+  );
+
+  useEffect(() => {
+    const currentKey = formattedPreviewKeyRef.current;
+    if (currentKey === rawFormattedPreviewToolKey) {
+      setFormattedPreviewTool(previous =>
+        previous === rawFormattedPreviewTool ? previous : rawFormattedPreviewTool
+      );
+      return;
+    }
+
+    const now = Date.now();
+    const shownAt = formattedPreviewShownAtRef.current;
+    const hasVisiblePreview = Boolean(currentKey);
+    const elapsed = shownAt > 0 ? now - shownAt : TOOL_PREVIEW_MIN_VISIBLE_MS;
+    const delay =
+      hasVisiblePreview && elapsed < TOOL_PREVIEW_MIN_VISIBLE_MS
+        ? TOOL_PREVIEW_MIN_VISIBLE_MS - elapsed
+        : 0;
+
+    const applyPreview = () => {
+      formattedPreviewKeyRef.current = rawFormattedPreviewToolKey;
+      formattedPreviewShownAtRef.current = rawFormattedPreviewToolKey ? Date.now() : 0;
+      setFormattedPreviewTool(previous =>
+        previous === rawFormattedPreviewTool ? previous : rawFormattedPreviewTool
+      );
+    };
+
+    if (delay <= 0) {
+      applyPreview();
+      return;
+    }
+
+    const timeout = window.setTimeout(applyPreview, delay);
+    return () => {
+      window.clearTimeout(timeout);
+    };
+  }, [rawFormattedPreviewTool, rawFormattedPreviewToolKey]);
   const preferFormattedPreviewImageOnly = formattedPreviewTool
     ? shouldPreferImageOnlyToolPreview(formattedPreviewTool)
     : false;

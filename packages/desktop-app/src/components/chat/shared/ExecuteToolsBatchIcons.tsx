@@ -1,4 +1,4 @@
-import React from 'react';
+import { memo } from 'react';
 
 import type { ToolExecutionRecord } from '@aglit-ai/types';
 
@@ -21,7 +21,7 @@ type ExecuteToolsBatchIconsProps = {
   iconClassName?: string;
 };
 
-export const ExecuteToolsBatchIcons: React.FC<ExecuteToolsBatchIconsProps> = ({
+export const ExecuteToolsBatchIcons = memo(function ExecuteToolsBatchIcons({
   items,
   totalCount,
   maxVisible = 5,
@@ -29,7 +29,7 @@ export const ExecuteToolsBatchIcons: React.FC<ExecuteToolsBatchIconsProps> = ({
   avatarClassName = 'inline-flex h-5 w-5 items-center justify-center rounded-full border border-black bg-white text-black',
   overflowClassName = 'ml-1 text-[10px] text-slate-400',
   iconClassName = 'rounded-sm',
-}) => {
+}: ExecuteToolsBatchIconsProps) {
   const visibleItems = items.slice(0, maxVisible);
   const overflowCount = Math.max(0, totalCount - visibleItems.length);
 
@@ -45,7 +45,7 @@ export const ExecuteToolsBatchIcons: React.FC<ExecuteToolsBatchIconsProps> = ({
       {overflowCount > 0 ? <span className={overflowClassName}>+{overflowCount}</span> : null}
     </span>
   );
-};
+});
 
 export const buildExecuteToolsBatchIconItems = (
   tools: ToolExecutionRecord[]

@@ -1,6 +1,6 @@
 import { useTypedTranslation } from '@/i18n';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { memo, useEffect, useMemo, useState } from 'react';
 
 import type { LiveStream, SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
 import { AlertTriangle, Loader2, Wrench } from 'lucide-react';
@@ -45,7 +45,7 @@ interface ToolItemProps {
   getToolResultAnnotation: GetToolResultAnnotation;
 }
 
-export const ToolItem: React.FC<ToolItemProps> = ({
+export const ToolItem = memo(function ToolItem({
   execution,
   toolKey,
   isExpanded,
@@ -64,7 +64,7 @@ export const ToolItem: React.FC<ToolItemProps> = ({
   getToolExpandedPlainText,
   getToolResultImages,
   getToolResultAnnotation,
-}) => {
+}: ToolItemProps) {
   const { t } = useTypedTranslation();
   const isToolExpanded = forceExpanded || isExpanded;
   const rawArgs = execution.arguments as Record<string, unknown> | undefined;
@@ -651,7 +651,9 @@ export const ToolItem: React.FC<ToolItemProps> = ({
       ) : null}
     </div>
   );
-};
+});
+
+ToolItem.displayName = 'ToolItem';
 
 // Re-export helpers for backwards compatibility
 export {

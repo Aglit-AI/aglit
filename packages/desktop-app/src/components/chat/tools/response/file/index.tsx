@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 
 import { SecureImage } from '../../../../shared/SecureMedia';
+import { SplitDiffPreview } from '../../../live-stream/SplitDiffPreview';
 import { FilePreviewSurface } from '../../../shared/FilePreviewSurface';
 import { KeyValueGrid } from '../../browserPreviewUtils';
 import { redactSessionPathForDisplay, redactSessionPathsInText } from '../../filePathPrivacy';
@@ -218,9 +219,10 @@ export const FileUpdateResponse = memo(({ args, isError, result, _meta }: ToolRe
       )}
       <KeyValueGrid rows={[{ label: t('toolResponse.labels.lines'), value: linesModified }]} />
       {diff && (
-        <pre className="px-3 py-2 rounded bg-slate-950 border border-slate-800 text-xs text-slate-300 font-mono overflow-x-auto max-h-[120px]">
-          {diff.length > 1000 ? diff.slice(0, 1000) + '\n...' : diff}
-        </pre>
+        <SplitDiffPreview
+          diffText={diff.length > 2000 ? diff.slice(0, 2000) + '\n...' : diff}
+          className="rounded border border-slate-800"
+        />
       )}
       {!diff && contentText && (
         <pre className="px-3 py-2 rounded bg-slate-950 border border-slate-800 text-xs text-slate-300 font-mono overflow-x-auto max-h-[120px]">
