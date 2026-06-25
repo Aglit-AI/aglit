@@ -8186,6 +8186,28 @@ async function initializeServices() {
         })
       );
 
+      expressApp.get('/host-remote-desktop', (_req: any, res: any, next: any) => {
+        const indexPath = path.join(distDir, 'index.html');
+        if (!fs.existsSync(indexPath)) {
+          return next();
+        }
+
+        const remoteAccessServerPort = Number.parseInt(
+          process.env.REMOTE_ACCESS_SERVER_PORT || String(DEFAULT_SERVER_PORT + 1),
+          10
+        );
+        const apiBaseUrl = `http://127.0.0.1:${remoteAccessServerPort}`;
+        let html = fs.readFileSync(indexPath, 'utf8');
+        const injectedScript = `<script>window.__API_BASE_URL__=${JSON.stringify(
+          apiBaseUrl
+        )};</script>`;
+        html = html.includes('</head>')
+          ? html.replace('</head>', `${injectedScript}</head>`)
+          : `${injectedScript}${html}`;
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.send(html);
+      });
+
       // SPA fallback - serve index.html for client-side routes
       // This ensures React Router routes work in production when served by Express
       // Note: Using {*splat} syntax for path-to-regexp v8+ compatibility ('*' alone is no longer valid)
