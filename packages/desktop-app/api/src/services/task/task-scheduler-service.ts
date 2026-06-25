@@ -3125,7 +3125,6 @@ export class TaskSchedulerService {
     });
     await this.taskService.updateTask(task.id, {
       nextRunAt: null,
-      status: 'completed',
     });
   }
 
@@ -3464,7 +3463,6 @@ export class TaskSchedulerService {
     try {
       await this.taskService.updateTask(task.id, {
         nextRunAt: next ? next.toISOString() : null,
-        ...(runStatus === 'succeeded' && !next ? { status: 'completed' as const } : {}),
         ...(runStatus === 'failed' && next ? { status: 'active' as const } : {}),
       });
       if (runStatus === 'failed') {

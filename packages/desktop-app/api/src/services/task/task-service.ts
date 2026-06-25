@@ -1476,9 +1476,6 @@ export class TaskService {
     }
     return {
       ...task,
-      ...(task.status === 'completed' && taskTodoSummaryHasUnresolvedWork(todoSummary)
-        ? { status: 'active' as const }
-        : {}),
       todoSummary,
     } as Task;
   }
