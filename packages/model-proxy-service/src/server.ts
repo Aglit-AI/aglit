@@ -1444,6 +1444,13 @@ const resolveCodexBackendUrl = (requestUrl: string | undefined, config: ServiceC
   return upstream;
 };
 
+const resolveCodexRootUrl = (requestPath: string, config: ServiceConfig): URL => {
+  const baseUrl = new URL(
+    config.codexBackendBaseUrl || 'https://chatgpt.com/backend-api/codex'
+  );
+  return new URL(requestPath, `${baseUrl.origin}/`);
+};
+
 const findNumberByKey = (
   value: unknown,
   predicate: (key: string) => boolean,
@@ -1590,24 +1597,50 @@ const fetchCodexAccountStatus = async (
     };
   }
 
-  const url = resolveCodexBackendUrl('/status', config);
   const headers = new Headers({ Authorization: `Bearer ${accessToken}`, Accept: 'application/json' });
+  const candidates = [
+    { source: 'codex_usage', url: resolveCodexRootUrl('/api/codex/usage', config) },
+    { source: 'wham_usage', url: resolveCodexRootUrl('/wham/usage', config) },
+    { source: 'codex_backend_status', url: resolveCodexBackendUrl('/status', config) },
+  ];
+  const attempts: Array<{ source: string; statusCode?: number; available: boolean }> = [];
+  let lastResult: { source: string; status: number; ok: boolean; payload: unknown } | null = null;
   try {
-    const result = await fetchJsonWithTimeout(url, headers);
+    for (const candidate of candidates) {
+      const result = await fetchJsonWithTimeout(candidate.url, headers);
+      attempts.push({ source: candidate.source, statusCode: result.status, available: result.ok });
+      lastResult = { source: candidate.source, ...result };
+      if (!result.ok) {
+        continue;
+      }
+      return {
+        available: true,
+        source: candidate.source,
+        statusCode: result.status,
+        codexHomeIndex: activeIndex,
+        normalized: normalizeAccountStatusPayload(result.payload),
+        payload: sanitizeStatusPayload(result.payload),
+        attempts,
+      };
+    }
+
+    const result = lastResult;
     return {
-      available: result.ok,
-      source: 'codex_backend',
-      statusCode: result.status,
+      available: false,
+      source: result?.source ?? 'codex_usage',
+      statusCode: result?.status ?? null,
       codexHomeIndex: activeIndex,
-      normalized: normalizeAccountStatusPayload(result.payload),
-      payload: sanitizeStatusPayload(result.payload),
+      normalized: normalizeAccountStatusPayload(result?.payload),
+      payload: sanitizeStatusPayload(result?.payload),
+      attempts,
     };
   } catch (error) {
     return {
       available: false,
-      source: 'codex_backend',
+      source: 'codex_usage',
       codexHomeIndex: activeIndex,
       error: error instanceof Error ? error.message : String(error),
+      attempts,
     };
   }
 };
