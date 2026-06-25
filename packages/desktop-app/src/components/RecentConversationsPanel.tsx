@@ -935,12 +935,15 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       if (isTaskBackedSessionId(sessionId)) {
         return true;
       }
+      if (activeSessionsMap[sessionId]?.showInRecentConversations === true) {
+        return true;
+      }
       const conversation = conversations[sessionId];
       return Boolean(
         conversation?.messages?.some(message => message.role === 'user' && message.hidden !== true)
       );
     },
-    [conversations]
+    [activeSessionsMap, conversations]
   );
   const visibleStreamingSessionEntries = React.useMemo(
     () =>

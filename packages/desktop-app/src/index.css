@@ -2141,8 +2141,7 @@ h6 {
 
 .aglit-new-chat-stream-stage.is-chat-open {
   right: calc(var(--aglit-new-chat-panel-width, 380px) + var(--aglit-new-chat-panel-gap, 32px));
-  border-bottom-right-radius: 20px;
-  border-top-right-radius: 20px;
+  border-radius: inherit;
 }
 
 .aglit-new-chat-desktop-thumb {
@@ -2203,7 +2202,15 @@ h6 {
 }
 
 .aglit-new-chat-drawer {
+  left: auto !important;
+  right: 0 !important;
   width: min(var(--aglit-new-chat-panel-width, 380px), calc(100vw - 2rem));
+  overflow: visible;
+  background: transparent !important;
+}
+
+.aglit-new-chat-composer-dock {
+  bottom: -56px;
 }
 
 .aglit-new-chat-panel-resize-handle::before {

@@ -86,7 +86,6 @@ import {
   ListTodo,
   Loader2,
   Mail,
-  RefreshCw,
   Sparkles,
   Terminal,
   X,
@@ -117,7 +116,6 @@ import {
 } from '../generated/tool-client';
 import { useRemoteWorkspaceSelection } from '../hooks/useRemoteWorkspaceSelection';
 import { useToast } from '../hooks/useToast';
-import { executeTool } from '../hooks/useToolsAPI';
 import { RemoteChatPage } from '../pages/RemoteChatPage';
 import { useAgentStore } from '../stores/agentStore';
 import {
@@ -154,162 +152,6 @@ const hasLiveStreamEntries = (streams: Record<string, LiveStream> | null | undef
 
 const NEW_CHAT_LIVE_STREAM_HYDRATION_TAIL = 32;
 const DESKTOP_AUTOSTART_LEASE_TTL_MS = 30_000;
-
-const truncateWorkspaceReviewText = (value: string, maxLength = 220): string => {
-  const normalized = value.replace(/\s+/g, ' ').trim();
-  if (normalized.length <= maxLength) {
-    return normalized;
-  }
-  return `${normalized.slice(0, maxLength - 3).trim()}...`;
-};
-
-
-const getWorkspaceReviewTransportStatusReason = (value: string): string | null => {
-  const normalized = value.trim().toLowerCase();
-  if (normalized.includes('quota') || normalized.includes('rate limit')) {
-    return 'quota or rate limit interrupted the review chat';
-  }
-  if (normalized.includes('pending_execution') || normalized.includes('pending execution')) {
-    return 'tool execution is still pending';
-  }
-  if (
-    normalized.startsWith('tool chat did not finish') ||
-    normalized.startsWith('tool p1_chat did not finish')
-  ) {
-    return 'review chat did not finish';
-  }
-  if (normalized.includes('no output captured yet')) {
-    return 'no review output has been captured yet';
-  }
-  if (normalized.includes('process status: running')) {
-    return 'review process is still running';
-  }
-  return null;
-};
-
-const WORKSPACE_REVIEW_STREAMING_TODOS = [
-  'Inspecting in-progress tasks',
-  'Checking needs-attention runs',
-  'Reviewing completed handoffs',
-  'Looking for flaky tools or quota blockers',
-];
-
-type PersistedWorkspaceReviewUpdate = {
-  text: string;
-  markdown?: string;
-  updatedAt: number;
-};
-
-const getWorkspaceReviewStorageKey = (
-  workspaceId?: string | null,
-  agentId?: string | null
-): string => `aglit:task-review-update:${workspaceId || 'workspace'}:${agentId || 'agent'}`;
-
-const readPersistedWorkspaceReviewUpdate = (
-  workspaceId?: string | null,
-  agentId?: string | null
-): PersistedWorkspaceReviewUpdate | null => {
-  if (typeof window === 'undefined') {
-    return null;
-  }
-  try {
-    const raw = window.localStorage.getItem(getWorkspaceReviewStorageKey(workspaceId, agentId));
-    if (!raw) {
-      return null;
-    }
-    const parsed = JSON.parse(raw) as Partial<PersistedWorkspaceReviewUpdate>;
-    if (typeof parsed.text !== 'string' || !parsed.text.trim()) {
-      return null;
-    }
-    return {
-      text: parsed.text.trim(),
-      markdown: typeof parsed.markdown === 'string' ? parsed.markdown : undefined,
-      updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
-    };
-  } catch {
-    return null;
-  }
-};
-
-const persistWorkspaceReviewUpdate = (
-  workspaceId: string | null | undefined,
-  agentId: string | null | undefined,
-  update: PersistedWorkspaceReviewUpdate
-): void => {
-  if (typeof window === 'undefined') {
-    return;
-  }
-  try {
-    window.localStorage.setItem(
-      getWorkspaceReviewStorageKey(workspaceId, agentId),
-      JSON.stringify(update)
-    );
-  } catch {
-    // Header updates are best effort.
-  }
-};
-
-const extractWorkspaceReviewStatusText = (value: string): string => {
-  const lines = value
-    .split(/\r?\n/)
-    .map(line => line.trim())
-    .filter(Boolean);
-  const statusLine = lines.find(line => /^status\s*:/i.test(line));
-  if (statusLine) {
-    return statusLine.replace(/^status\s*:\s*/i, '').trim();
-  }
-  const firstNonTodo = lines.find(line => !/^[-*]\s*\[[ x-]\]/i.test(line));
-  return firstNonTodo ?? value;
-};
-
-const formatWorkspaceReviewUpdatedAgo = (timestamp: number | null): string => {
-  if (!timestamp) {
-    return 'No update yet';
-  }
-  const diffMs = Math.max(0, Date.now() - timestamp);
-  const minute = 60 * 1000;
-  const hour = 60 * minute;
-  const day = 24 * hour;
-  if (diffMs < minute) {
-    return 'Last update just now';
-  }
-  if (diffMs < hour) {
-    return `Last update ${Math.floor(diffMs / minute)}m ago`;
-  }
-  if (diffMs < day) {
-    return `Last update ${Math.floor(diffMs / hour)}h ago`;
-  }
-  return `Last update ${Math.floor(diffMs / day)}d ago`;
-};
-
-const buildWorkspaceHeaderUpdatePrompt = (input: {
-  agentName: string;
-  workspaceName: string;
-  workspaceId?: string | null;
-  deviceId?: string | null;
-}): string => {
-  const workspaceId = input.workspaceId?.trim();
-  const deviceId = input.deviceId?.trim();
-  return [
-    `Review the tasks and recent task chats for ${input.agentName} in the ${input.workspaceName || 'current'} workspace.`,
-    'Return a compact streamed-style update for the workspace header.',
-    'Format exactly as:',
-    'Status: one sentence under 180 characters',
-    'Todos:',
-    '- [x] Reviewed in-progress tasks',
-    '- [ ] Follow-up item or blocker',
-    'Blockers: one short sentence, or "None".',
-    'Focus on what is stuck, why it is stuck, which tasks need attention, and which tools or flows looked flaky or slowed the agent down.',
-    'Call out duplicate active tasks, stale in-progress work, completed-looking tasks without final user replies or proof, quota/rate-limit blockers, pending tool executions, missing browser/MCP/terminal capabilities, and unclear recovery hints when present.',
-    'If a tool is flaky, name the tool/action and the operator-visible symptom, then recommend the next concrete recovery step.',
-    'Mention completed work only if it changes the operator decision. Do not repeat status counts.',
-    'Do not include markdown headings, raw tool output, or screenshots.',
-    workspaceId ? `Workspace ID: ${workspaceId}` : '',
-    deviceId ? `Device ID: ${deviceId}` : '',
-  ]
-    .filter(Boolean)
-    .join('\n');
-};
 
 const getCurrentPathChatSessionId = (): string | null => {
   if (typeof window === 'undefined') {
@@ -994,7 +836,7 @@ const shouldAutostartConfiguredStream = (stream: WorkspaceConfiguredStream): boo
   if (stream.runPolicy === 'manual') {
     return false;
   }
-  return true;
+  return getConfiguredStreamKind(stream) === 'desktop';
 };
 
 const isVisualConfiguredStream = (stream: WorkspaceConfiguredStream): boolean =>
@@ -1003,19 +845,6 @@ const isVisualConfiguredStream = (stream: WorkspaceConfiguredStream): boolean =>
   getConfiguredStreamKind(stream) === 'app';
 
 const isSuppressedNewChatConfiguredStream = (stream: WorkspaceConfiguredStream): boolean => {
-  const target =
-    typeof stream.target === 'string' && stream.target.trim().length > 0
-      ? stream.target.trim().toLowerCase()
-      : '';
-  if (
-    target === 'physical-ios' ||
-    target === 'physical-iphone' ||
-    stream.id.trim().toLowerCase() === 'aglit-iphone' ||
-    stream.alias?.trim().toLowerCase() === 'aglit-iphone'
-  ) {
-    return false;
-  }
-
   const identifiers = [stream.id, stream.alias, stream.displayName, stream.appId]
     .map(value => (typeof value === 'string' ? value.trim().toLowerCase() : ''))
     .filter(Boolean);
@@ -1027,39 +856,6 @@ const isSuppressedNewChatConfiguredStream = (stream: WorkspaceConfiguredStream):
       identifier.includes('simulator') ||
       identifier.includes('logs') ||
       identifier.endsWith('-log')
-  );
-};
-
-const isPhysicalIosConfiguredStream = (stream: WorkspaceConfiguredStream): boolean => {
-  const target =
-    typeof stream.target === 'string' && stream.target.trim().length > 0
-      ? stream.target.trim().toLowerCase()
-      : '';
-  return (
-    target === 'physical-ios' ||
-    target === 'physical-iphone' ||
-    stream.id.trim().toLowerCase() === 'aglit-iphone' ||
-    stream.alias?.trim().toLowerCase() === 'aglit-iphone'
-  );
-};
-
-const isUsablePhysicalIosLiveStreamMatch = (
-  stream: WorkspaceConfiguredStream,
-  match: LiveStream | null | undefined
-): boolean => {
-  if (!isPhysicalIosConfiguredStream(stream)) {
-    return true;
-  }
-  if (!match) {
-    return false;
-  }
-  const expectedStreamId = stream.id.trim() || 'aglit-iphone';
-  const appId = typeof match.appId === 'string' ? match.appId.trim() : '';
-  const windowId = typeof match.windowId === 'string' ? match.windowId.trim() : '';
-  return (
-    match.streamId === expectedStreamId &&
-    appId === 'ai.aglit.mobile' &&
-    windowId === expectedStreamId
   );
 };
 
@@ -2149,7 +1945,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     }
   }, []);
 
-  const { error: showError, success: showSuccess } = useToast();
+  const { error: showError } = useToast();
 
   React.useEffect(() => {
     setDesktopBrowserShortcutKey(
@@ -2543,20 +2339,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
       : null,
   });
   const tasks = tasksQuery.data ?? [];
-  const [workspaceReviewUpdateText, setWorkspaceReviewUpdateText] = React.useState<string | null>(
-    null
-  );
-  const [, setWorkspaceReviewMarkdown] = React.useState<string | null>(null);
-  const [workspaceReviewUpdatedAt, setWorkspaceReviewUpdatedAt] = React.useState<number | null>(
-    null
-  );
-  const [refreshingWorkspaceReview, setRefreshingWorkspaceReview] = React.useState(false);
-  React.useEffect(() => {
-    const persisted = readPersistedWorkspaceReviewUpdate(selectedWorkspaceTaskScopeId, agentId);
-    setWorkspaceReviewUpdateText(persisted?.text ?? null);
-    setWorkspaceReviewMarkdown(persisted?.markdown ?? null);
-    setWorkspaceReviewUpdatedAt(persisted?.updatedAt ?? null);
-  }, [selectedWorkspaceTaskScopeId, agentId]);
   const shouldShowWorkspaceLoading = isRemoteScopedPage && !selectedWorkspaceTaskScopeId;
   React.useEffect(() => {
     if (typeof window === 'undefined' || !isRemoteScopedPage) {
@@ -2639,208 +2421,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
     stripTrailingWorkspaceSuffix(referencePrimaryAgentName) ||
     stripTrailingWorkspaceSuffix(selectedWorkspace.primaryAssistantName) ||
     'Assistant';
-  const workspaceReviewHeaderText = workspaceReviewUpdateText;
-  const workspaceReviewUpdatedLabel = formatWorkspaceReviewUpdatedAgo(workspaceReviewUpdatedAt);
-  const handleRefreshWorkspaceReview = React.useCallback(async () => {
-    if (refreshingWorkspaceReview) {
-      return;
-    }
-    setRefreshingWorkspaceReview(true);
-    setWorkspaceReviewUpdateText('Auditing task progress and blockers...');
-    setWorkspaceReviewMarkdown(
-      [
-        'Status: Auditing task progress and blockers...',
-        'Todos:',
-        ...WORKSPACE_REVIEW_STREAMING_TODOS.map(
-          (todo, index) => `- [${index === 0 ? 'x' : ' '}] ${todo}`
-        ),
-        'Blockers: Waiting for the live audit to finish.',
-      ].join('\n')
-    );
-    try {
-      const workspaceId = selectedWorkspaceTaskScopeId?.trim();
-      const deviceId =
-        routeDeviceId?.trim() ||
-        remoteScopeDeviceId?.trim() ||
-        remoteHeaderSelectedDeviceId?.trim();
-      const updatePrompt = buildWorkspaceHeaderUpdatePrompt({
-        agentName: agentDisplayName,
-        workspaceName: selectedWorkspace.label || 'current workspace',
-        workspaceId,
-        deviceId,
-      });
-      const reviewSessionId = `workspace-task-review-${workspaceId || deviceId || 'default'}`;
-      const result = await executeTool({
-        toolName: 'p1_chat',
-        agentId: agentId || primaryAssistantId || ROOT_AGENT_ID,
-        workspaceId: workspaceId || undefined,
-        args: {
-          action: 'send_message',
-          message: updatePrompt,
-          create_session_id: reviewSessionId,
-          await_response: true,
-          focus: false,
-          completion_mode: 'response',
-          context: {
-            timeoutMs: 90_000,
-            workspaceTaskReviewHeader: true,
-          },
-        } as any,
-        userHidden: true,
-        hiddenFromConversation: true,
-        source: 'system',
-        x_aglit_ai_tool_reason: 'UI: Get workspace task review header update',
-        x_aglit_ai_risk_score: 25,
-      });
-      if (!result.success || result.isError) {
-        throw new Error(result.error || 'Failed to get task update');
-      }
-      const data = result.data as
-        | {
-            responseText?: unknown;
-            finalMessage?: unknown;
-            lastAssistantMessage?: unknown;
-          }
-        | undefined;
-      const nextText =
-        typeof data?.responseText === 'string' && data.responseText.trim()
-          ? data.responseText.trim()
-          : typeof data?.finalMessage === 'string' && data.finalMessage.trim()
-            ? data.finalMessage.trim()
-            : typeof data?.lastAssistantMessage === 'string' && data.lastAssistantMessage.trim()
-              ? data.lastAssistantMessage.trim()
-              : typeof (result as any).raw?.content?.[0]?.text === 'string' &&
-                  (result as any).raw.content[0].text.trim()
-                ? (result as any).raw.content[0].text.trim()
-                : null;
-      if (!nextText) {
-        throw new Error('The task update returned no text.');
-      }
-      const transportStatusReason = getWorkspaceReviewTransportStatusReason(nextText);
-      if (transportStatusReason) {
-        const pendingText = `Workspace audit pending: ${transportStatusReason}.`;
-        const pendingMarkdown = [
-          `Status: ${pendingText}`,
-          'Todos:',
-          ...WORKSPACE_REVIEW_STREAMING_TODOS.map(todo => `- [ ] ${todo}`),
-          `Blockers: ${transportStatusReason}; retry the update or open the review chat if it does not finish.`,
-        ].join('\n');
-        const pendingUpdatedAt = Date.now();
-        setWorkspaceReviewUpdateText(pendingText);
-        setWorkspaceReviewMarkdown(pendingMarkdown);
-        setWorkspaceReviewUpdatedAt(pendingUpdatedAt);
-        persistWorkspaceReviewUpdate(workspaceId, agentId, {
-          text: pendingText,
-          markdown: pendingMarkdown,
-          updatedAt: pendingUpdatedAt,
-        });
-        await tasksQuery.refetch();
-        return;
-      }
-      const nextUpdatedAt = Date.now();
-      const nextHeaderText = truncateWorkspaceReviewText(
-        extractWorkspaceReviewStatusText(nextText),
-        220
-      );
-      setWorkspaceReviewUpdateText(nextHeaderText);
-      setWorkspaceReviewMarkdown(nextText);
-      setWorkspaceReviewUpdatedAt(nextUpdatedAt);
-      persistWorkspaceReviewUpdate(workspaceId, agentId, {
-        text: nextHeaderText,
-        markdown: nextText,
-        updatedAt: nextUpdatedAt,
-      });
-      await tasksQuery.refetch();
-      showSuccess('Task update refreshed');
-    } catch (error) {
-      console.error('[NewChatPage] Failed to refresh workspace task update:', error);
-      showError('Failed to refresh task update');
-    } finally {
-      setRefreshingWorkspaceReview(false);
-    }
-  }, [
-    agentDisplayName,
-    agentId,
-    primaryAssistantId,
-    refreshingWorkspaceReview,
-    remoteHeaderSelectedDeviceId,
-    remoteScopeDeviceId,
-    routeDeviceId,
-    selectedWorkspace.label,
-    selectedWorkspaceTaskScopeId,
-    showError,
-    showSuccess,
-    tasksQuery,
-  ]);
-  const workspaceReviewSummary = (
-    <div className="flex h-12 min-w-0 max-w-[560px] flex-1 items-center gap-2 overflow-hidden rounded-xl border border-blue-100 bg-blue-50/60 px-2 py-1.5 shadow-sm shadow-blue-950/5 transition hover:border-blue-200 hover:bg-blue-50">
-      <button
-        type="button"
-        onClick={handleRefreshWorkspaceReview}
-        className="flex min-w-0 flex-1 items-center gap-3 overflow-hidden rounded-lg px-1 text-left transition hover:bg-blue-100/40"
-        aria-label="Get workspace task update"
-      >
-        <Sparkles className="h-4 w-4 shrink-0 text-blue-500" aria-hidden="true" />
-        <span className="min-w-0 flex-1 overflow-hidden">
-          <span className="line-clamp-2 block text-[11px] font-semibold leading-3 text-slate-900">
-            {workspaceReviewHeaderText || 'Get a workspace update'}
-          </span>
-          <span className="block truncate text-[9.5px] font-medium leading-[11px] text-slate-500">
-            {refreshingWorkspaceReview
-              ? `Streaming audit - 1/${WORKSPACE_REVIEW_STREAMING_TODOS.length} todos`
-              : workspaceReviewUpdatedLabel}
-          </span>
-        </span>
-      </button>
-      <button
-        type="button"
-        onClick={handleRefreshWorkspaceReview}
-        disabled={refreshingWorkspaceReview}
-        className="hidden h-9 shrink-0 items-center gap-1.5 rounded-lg border border-blue-100 bg-white/90 px-3 text-xs font-semibold text-slate-700 shadow-sm transition hover:border-blue-200 hover:bg-white disabled:cursor-not-allowed disabled:text-slate-300 lg:inline-flex"
-        aria-label="Get task status update"
-        title="Get task status update"
-      >
-        {refreshingWorkspaceReview ? (
-          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-        ) : (
-          <RefreshCw className="h-3.5 w-3.5" />
-        )}
-        <span>Get Update</span>
-      </button>
-    </div>
-  );
-  const mobileWorkspaceReviewSummary = (
-    <div className="flex min-h-9 items-center gap-2 rounded-xl border border-blue-100 bg-blue-50/60 px-3 py-2 shadow-sm shadow-blue-950/5">
-      <button
-        type="button"
-        onClick={handleRefreshWorkspaceReview}
-        className="flex min-w-0 flex-1 items-center text-left"
-        aria-label="Get workspace task update"
-      >
-        <span className="mr-1.5 shrink-0 text-blue-500" aria-hidden="true">
-          <Sparkles className="h-3.5 w-3.5" />
-        </span>
-        <span className="block truncate text-xs font-semibold leading-4 text-slate-900">
-          {workspaceReviewHeaderText || 'Get a workspace update'}
-        </span>
-      </button>
-      <button
-        type="button"
-        onClick={handleRefreshWorkspaceReview}
-        disabled={refreshingWorkspaceReview}
-        className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-blue-100 bg-white/90 px-2 text-[11px] font-semibold text-slate-700 transition hover:border-blue-200 hover:bg-white disabled:cursor-not-allowed disabled:text-slate-300"
-        aria-label="Get task status update"
-        title="Get task status update"
-      >
-        {refreshingWorkspaceReview ? (
-          <Loader2 className="h-3 w-3 animate-spin" />
-        ) : (
-          <RefreshCw className="h-3 w-3" />
-        )}
-        <span>Update</span>
-      </button>
-    </div>
-  );
   const agentDescription = React.useMemo(() => {
     const workspaceDescription =
       agentId === primaryAssistantId
@@ -5642,8 +5222,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       const existingMatch = getBestConfiguredLiveStreamMatch(stream, liveStreams);
       const existingMatchIsActive =
         existingMatch && configuredStreamHasActiveLiveMatch(stream, [existingMatch]);
-      const existingMatchIsReusable = isUsablePhysicalIosLiveStreamMatch(stream, existingMatch);
-      if (existingMatch?.streamId && existingMatchIsActive && existingMatchIsReusable) {
+      if (existingMatch?.streamId && existingMatchIsActive) {
         if (shouldFocusStream) {
           handleSelectLiveStreamTile(existingMatch.streamId);
         }
@@ -5957,58 +5536,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
         }
 
         if (!shouldOpenVisualSurface) {
-          setLaunchState(null);
-          forceHydrateLiveStreams(outputSessionId, targetAgentId);
-          return true;
-        }
-
-        if (streamKind === 'browser' && isPhysicalIosConfiguredStream(stream)) {
-          const streamId = stream.id.trim() || 'aglit-iphone';
-          const now = Date.now();
-          const url =
-            getConfiguredStreamUrl(stream) ||
-            'http://192.168.64.1:51873/control?udid=00000000-0000000000000000&fps=1';
-          const label = getConfiguredStreamLabel(stream);
-          outputSessionId = sessionId;
-          setPreservedStreamSessionId(outputSessionId);
-          useLiveStreamStore.getState().updateStream(
-            outputSessionId,
-            buildConfiguredStreamPlaceholder(stream, outputSessionId, targetAgentId, {
-              streamId,
-              windowId: streamId,
-              appId: 'ai.aglit.mobile',
-              appName: label,
-              windowName: label,
-              type: 'browser',
-              tabName: label,
-              timestamp: now,
-              createdAt: now,
-              updatedAt: now,
-              url,
-              tabUrl: url,
-            }),
-            targetAgentId
-          );
-          await upsertLiveStreamMetadata({
-            sessionId: outputSessionId,
-            agentId: targetAgentId,
-            workspaceId,
-            streamId,
-            displayName: label,
-            alias: getConfiguredStreamAlias(stream),
-            appId: 'ai.aglit.mobile',
-            appName: label,
-            windowId: streamId,
-            windowName: label,
-            streamType: 'browser',
-            tabName: label,
-            url,
-            reason: `${reason}: persist physical iPhone WebRTC stream metadata`,
-          });
-          requestWebRtcRetryForStream(getWebRtcLiveStreamKey(outputSessionId, streamId));
-          if (shouldFocusStream) {
-            handleFocusLiveStream(outputSessionId, streamId);
-          }
           setLaunchState(null);
           forceHydrateLiveStreams(outputSessionId, targetAgentId);
           return true;
@@ -7572,8 +7099,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
             onBrandClick={handleOpenNewChatPage}
             onNewChat={handleOpenNewChatPage}
             newChatHref={newChatHref}
-            reviewSummary={workspaceReviewSummary}
-            mobileReviewSummary={mobileWorkspaceReviewSummary}
           />
           <div className="mx-auto flex w-full max-w-[760px] flex-1 flex-col px-1">
             <RemoteWorkspaceLoadingState />
@@ -7620,8 +7145,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
           onBrandClick={handleOpenNewChatPage}
           onNewChat={handleOpenNewChatPage}
           newChatHref={newChatHref}
-          reviewSummary={workspaceReviewSummary}
-          mobileReviewSummary={mobileWorkspaceReviewSummary}
         />
 
         <main className="relative min-h-0 flex-1 pb-12 pt-4">

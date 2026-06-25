@@ -2035,9 +2035,8 @@ export function RemoteChatPage({
     return getRemoteRuntime().apiBasePath?.replace(/\/$/, '') || defaultApiBase;
   }, [resolvedChatMode]);
 
-  const isScopedRemoteChat = isScopedRemoteChatRoute();
   const isPublicChat = resolvedChatMode === 'public';
-  const canShowEmailLoginDialog = isPublicChat && !isScopedRemoteChat;
+  const canShowEmailLoginDialog = isPublicChat;
   const cacheScope = useMemo<'user' | 'public'>(
     () => (isPublicChat ? 'public' : 'user'),
     [isPublicChat]
@@ -5804,10 +5803,9 @@ export function RemoteChatPage({
     : 'aglit-remote-chat-light-theme flex h-full min-h-0 max-h-full w-full flex-col overflow-hidden bg-[#fbfbfc]';
   const isRemoteWorkspaceStreamSurface =
     remoteRouteView === 'computer' || remoteRouteView === 'terminal';
-  const remoteChatDialogAgentKey = resolvedAgentId ?? agentId ?? 'unknown-agent';
   const remoteChatDialogKey = isRemoteWorkspaceStreamSurface
-    ? `${remoteChatDialogAgentKey}:${effectiveWorkspaceId ?? 'workspace'}:${remoteRouteDeviceId ?? 'device'}:stream`
-    : `${remoteChatDialogAgentKey}:${sessionIdParam ?? 'latest'}`;
+    ? `${remoteRouteDeviceId ?? 'device'}:${effectiveWorkspaceId ?? 'workspace'}:${remoteRouteView ?? 'stream'}`
+    : `${agentId ?? resolvedAgentId ?? 'unknown-agent'}:${sessionIdParam ?? 'latest'}`;
   const showInitialAuthOverlay =
     isPublicChat && !isScopedRemoteChatRoute() && !hasCompletedInitialAuthValidation;
 
