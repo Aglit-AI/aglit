@@ -28,6 +28,8 @@ type ServiceConfig = {
   codexHomeFailureCooldownMs?: number;
   codexRetryAfterQuotaRotation?: boolean;
   responsesStatefulRewriteEnabled?: boolean;
+  hourlyTokenLimit?: number | null;
+  weeklyTokenLimit?: number | null;
   allowUnsignedRequests?: boolean;
   trustedWorkerPublicKey?: string;
 };
@@ -45,6 +47,7 @@ type RuntimeState = {
   activeCodexHomeIndex: number;
   codexHomeFailures: Map<string, CodexHomeFailure>;
   responsesContinuations: Map<string, ResponsesContinuationState>;
+  usageEvents: UsageEvent[];
 };
 
 type ResponsesContinuationState = {
@@ -60,6 +63,34 @@ type ModelUsageMetrics = {
   totalTokens: number | null;
   cachedInputTokens: number | null;
   reasoningOutputTokens: number | null;
+};
+
+type UsageEvent = {
+  atMs: number;
+  statusCode: number;
+  authenticatedUserEmail: string | null;
+  authenticatedUserId: string | null;
+  companyId: string | null;
+  companyTier: string | null;
+  deviceId: string | null;
+  workspaceId: string | null;
+  sessionId: string | null;
+  requestedModel: string | null;
+  usage: ModelUsageMetrics;
+};
+
+type UsageAggregate = {
+  windowMs: number;
+  since: string;
+  until: string;
+  requests: number;
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  cachedInputTokens: number;
+  reasoningOutputTokens: number;
+  limit: number | null;
+  remaining: number | null;
 };
 
 type ResponseMetrics = {
@@ -130,6 +161,9 @@ const CODEX_OAUTH_CLIENT_ID = 'app_EMoamEEZ73f0CkXaXp7hrann';
 const CODEX_REFRESH_TOKEN_URL = 'https://auth.openai.com/oauth/token';
 const CODEX_REFRESH_TIMEOUT_MS = 30_000;
 const CODEX_HOME_FAILURE_COOLDOWN_MS = 30 * 60 * 1000;
+const STATUS_UPSTREAM_TIMEOUT_MS = 10_000;
+const HOUR_MS = 60 * 60 * 1000;
+const WEEK_MS = 7 * 24 * HOUR_MS;
 const TRUSTED_WORKER_PUBLIC_KEY =
   'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAoeWRN/V9J6sBqpQY2taCQ1kVfr1+bSYy16tApg04EPTzmjMXYHbsbjFj4/yIsE40CxN+ZmbpaPESkTOXz+Q72acmJ8pO6VJMr2kzIumzjuyn+vb3GsLbCdgnFyWg9Wfnqjs0KLc43nGfem/h9M0HfWDRqL1F/QswCdfFq5POKOzagTR9BdFH1DmlFLbzF5elbhtPmKwz9yWJRMUKFO7LCY/5PRVHpburW/wLE/rqhFsLT/6BX1CWApGCOOcH/fHD2TTrdkkK7Hdfrh2cd7w57vHPA4UD4KD80k+YWbMVUsSPwXfYk2SYL3Kddd6FfxCx04TRZYfaTcKzkTUYDmgYJwIDAQAB';
 const codexTokenRefreshPromises = new Map<string, Promise<boolean>>();
@@ -293,6 +327,63 @@ const createUpstreamAttemptMetrics = (): UpstreamAttemptMetrics => ({
   retriedAfter401: false,
   rotatedAfterQuota: false,
 });
+
+const emptyUsageAggregate = (
+  now: number,
+  windowMs: number,
+  limit: number | null
+): UsageAggregate => ({
+  windowMs,
+  since: new Date(now - windowMs).toISOString(),
+  until: new Date(now).toISOString(),
+  requests: 0,
+  inputTokens: 0,
+  outputTokens: 0,
+  totalTokens: 0,
+  cachedInputTokens: 0,
+  reasoningOutputTokens: 0,
+  limit,
+  remaining: limit === null ? null : limit,
+});
+
+const pruneUsageEvents = (state: RuntimeState, now: number): void => {
+  const cutoff = now - WEEK_MS;
+  if (state.usageEvents.length === 0 || state.usageEvents[0].atMs >= cutoff) {
+    return;
+  }
+  state.usageEvents = state.usageEvents.filter(event => event.atMs >= cutoff);
+};
+
+const recordUsageEvent = (state: RuntimeState, event: UsageEvent): void => {
+  pruneUsageEvents(state, event.atMs);
+  state.usageEvents.push(event);
+};
+
+const aggregateUsageEvents = (
+  state: RuntimeState,
+  now: number,
+  windowMs: number,
+  limit: number | null
+): UsageAggregate => {
+  const aggregate = emptyUsageAggregate(now, windowMs, limit);
+  const cutoff = now - windowMs;
+  for (const event of state.usageEvents) {
+    if (event.atMs < cutoff) {
+      continue;
+    }
+    aggregate.requests += 1;
+    aggregate.inputTokens += event.usage.inputTokens ?? 0;
+    aggregate.outputTokens += event.usage.outputTokens ?? 0;
+    aggregate.totalTokens += event.usage.totalTokens ?? 0;
+    aggregate.cachedInputTokens += event.usage.cachedInputTokens ?? 0;
+    aggregate.reasoningOutputTokens += event.usage.reasoningOutputTokens ?? 0;
+  }
+  aggregate.remaining = limit === null ? null : Math.max(0, limit - aggregate.totalTokens);
+  return aggregate;
+};
+
+const configuredPositiveNumber = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null;
 
 const defaultResponsesContinuationRewrite = (enabled: boolean): ResponsesContinuationRewrite => ({
   enabled,
@@ -1353,6 +1444,262 @@ const resolveCodexBackendUrl = (requestUrl: string | undefined, config: ServiceC
   return upstream;
 };
 
+const findNumberByKey = (
+  value: unknown,
+  predicate: (key: string) => boolean,
+  depth = 0
+): number | null => {
+  if (!value || typeof value !== 'object' || depth > 6) {
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+  for (const [key, candidate] of Object.entries(record)) {
+    if (predicate(key.toLowerCase())) {
+      if (typeof candidate === 'number' && Number.isFinite(candidate)) {
+        return candidate;
+      }
+      if (typeof candidate === 'string') {
+        const parsed = Number.parseFloat(candidate.replace(/,/g, ''));
+        if (Number.isFinite(parsed)) {
+          return parsed;
+        }
+      }
+    }
+  }
+  for (const candidate of Object.values(record)) {
+    const nested = findNumberByKey(candidate, predicate, depth + 1);
+    if (nested !== null) {
+      return nested;
+    }
+  }
+  return null;
+};
+
+const normalizeAccountStatusPayload = (payload: unknown): Record<string, unknown> => ({
+  hourly: {
+    limit: findNumberByKey(payload, key => key.includes('hour') && key.includes('limit')),
+    used: findNumberByKey(
+      payload,
+      key => key.includes('hour') && (key.includes('used') || key.includes('usage'))
+    ),
+    remaining: findNumberByKey(
+      payload,
+      key =>
+        key.includes('hour') &&
+        (key.includes('remain') || key.includes('available') || key.includes('left'))
+    ),
+  },
+  weekly: {
+    limit: findNumberByKey(payload, key => key.includes('week') && key.includes('limit')),
+    used: findNumberByKey(
+      payload,
+      key => key.includes('week') && (key.includes('used') || key.includes('usage'))
+    ),
+    remaining: findNumberByKey(
+      payload,
+      key =>
+        key.includes('week') &&
+        (key.includes('remain') || key.includes('available') || key.includes('left'))
+    ),
+  },
+  credits: {
+    remaining: findNumberByKey(
+      payload,
+      key =>
+        key.includes('credit') &&
+        (key.includes('remain') ||
+          key.includes('available') ||
+          key.includes('balance') ||
+          key.includes('left'))
+    ),
+    limit: findNumberByKey(payload, key => key.includes('credit') && key.includes('limit')),
+  },
+});
+
+const sanitizeStatusPayload = (value: unknown, depth = 0): unknown => {
+  if (!value || typeof value !== 'object' || depth > 8) {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.slice(0, 100).map(item => sanitizeStatusPayload(item, depth + 1));
+  }
+  const sanitized: Record<string, unknown> = {};
+  for (const [key, nested] of Object.entries(value as Record<string, unknown>)) {
+    const lowerKey = key.toLowerCase();
+    if (
+      lowerKey.includes('token') ||
+      lowerKey.includes('secret') ||
+      lowerKey.includes('password') ||
+      lowerKey.includes('cookie') ||
+      lowerKey.includes('authorization')
+    ) {
+      sanitized[key] = '[redacted]';
+      continue;
+    }
+    sanitized[key] = sanitizeStatusPayload(nested, depth + 1);
+  }
+  return sanitized;
+};
+
+const fetchJsonWithTimeout = async (
+  url: URL,
+  headers: Headers
+): Promise<{ status: number; ok: boolean; payload: unknown }> => {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), STATUS_UPSTREAM_TIMEOUT_MS);
+  try {
+    const response = await fetch(url, { method: 'GET', headers, signal: controller.signal });
+    const text = await response.text().catch(() => '');
+    let payload: unknown = text;
+    try {
+      payload = text ? JSON.parse(text) : null;
+    } catch {
+      payload = text.slice(0, 2_000);
+    }
+    return { status: response.status, ok: response.ok, payload };
+  } finally {
+    clearTimeout(timeout);
+  }
+};
+
+const fetchCodexAccountStatus = async (
+  config: ServiceConfig,
+  runtimeState: RuntimeState
+): Promise<Record<string, unknown>> => {
+  const codexHomes = resolveConfiguredCodexHomes(config);
+  if (codexHomes.length === 0) {
+    return {
+      available: false,
+      source: 'codex_backend',
+      error: 'Codex auth token is unavailable for the model proxy.',
+    };
+  }
+  const activeIndex = normalizeActiveCodexHomeIndex(runtimeState, codexHomes.length);
+  const activeHome = codexHomes[activeIndex] || codexHomes[0];
+  let accessToken = resolveCodexAccessToken(config, activeHome);
+  if (codexAccessTokenExpiresSoon(accessToken)) {
+    await refreshCodexAuthToken(config, activeHome);
+    accessToken = resolveCodexAccessToken(config, activeHome);
+  }
+  if (!accessToken) {
+    return {
+      available: false,
+      source: 'codex_backend',
+      codexHomeIndex: activeIndex,
+      error: 'Codex auth token is unavailable for the active Codex home.',
+    };
+  }
+
+  const url = resolveCodexBackendUrl('/status', config);
+  const headers = new Headers({ Authorization: `Bearer ${accessToken}`, Accept: 'application/json' });
+  try {
+    const result = await fetchJsonWithTimeout(url, headers);
+    return {
+      available: result.ok,
+      source: 'codex_backend',
+      statusCode: result.status,
+      codexHomeIndex: activeIndex,
+      normalized: normalizeAccountStatusPayload(result.payload),
+      payload: sanitizeStatusPayload(result.payload),
+    };
+  } catch (error) {
+    return {
+      available: false,
+      source: 'codex_backend',
+      codexHomeIndex: activeIndex,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+};
+
+const fetchProxyAccountStatus = async (
+  config: ServiceConfig
+): Promise<Record<string, unknown>> => {
+  if (!config.upstreamBaseUrl) {
+    return { available: false, source: 'upstream', error: 'No upstream is configured.' };
+  }
+  const url = new URL('/status', config.upstreamBaseUrl);
+  const headers = new Headers({ Accept: 'application/json' });
+  if (config.upstreamAuthorization) {
+    headers.set('Authorization', config.upstreamAuthorization);
+  }
+  try {
+    const result = await fetchJsonWithTimeout(url, headers);
+    return {
+      available: result.ok,
+      source: 'upstream',
+      statusCode: result.status,
+      normalized: normalizeAccountStatusPayload(result.payload),
+      payload: sanitizeStatusPayload(result.payload),
+    };
+  } catch (error) {
+    return {
+      available: false,
+      source: 'upstream',
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+};
+
+const handleStatusRequest = async (
+  res: ServerResponse,
+  config: ServiceConfig,
+  runtimeState: RuntimeState
+) => {
+  const now = Date.now();
+  pruneUsageEvents(runtimeState, now);
+  const codexHomes = config.backend === 'codex' ? resolveConfiguredCodexHomes(config) : [];
+  const activeCodexHomeIndex =
+    codexHomes.length > 0 ? normalizeActiveCodexHomeIndex(runtimeState, codexHomes.length) : null;
+  const unavailableCodexHomes = Array.from(runtimeState.codexHomeFailures.entries())
+    .filter(([home, failure]) => codexHomes.includes(home) && failure.retryAfterMs > now)
+    .map(([home, failure]) => ({
+      index: codexHomes.indexOf(home),
+      kind: failure.kind,
+      status: failure.status ?? null,
+      reason: failure.reason ?? null,
+      retryAfter: new Date(failure.retryAfterMs).toISOString(),
+    }));
+  const account =
+    config.backend === 'codex'
+      ? await fetchCodexAccountStatus(config, runtimeState)
+      : await fetchProxyAccountStatus(config);
+
+  json(res, 200, {
+    ok: true,
+    backend: config.backend ?? 'proxy',
+    generatedAt: new Date(now).toISOString(),
+    account,
+    observedUsage: {
+      source: 'in_memory_proxy_process',
+      retentionMs: WEEK_MS,
+      eventCount: runtimeState.usageEvents.length,
+      hourly: aggregateUsageEvents(
+        runtimeState,
+        now,
+        HOUR_MS,
+        configuredPositiveNumber(config.hourlyTokenLimit)
+      ),
+      weekly: aggregateUsageEvents(
+        runtimeState,
+        now,
+        WEEK_MS,
+        configuredPositiveNumber(config.weeklyTokenLimit)
+      ),
+    },
+    codex:
+      config.backend === 'codex'
+        ? {
+            codexHomePoolSize: codexHomes.length,
+            activeCodexHomeIndex,
+            unavailableCodexHomes,
+            codexRetryAfterQuotaRotation: config.codexRetryAfterQuotaRotation,
+            codexHomeFailureCooldownMs: resolveCodexHomeFailureCooldownMs(config),
+          }
+        : undefined,
+  });
+};
+
 const handleCodexBackendProxyRequest = async (
   req: IncomingMessage,
   res: ServerResponse,
@@ -1866,6 +2213,7 @@ const handleProxyRequest = async (
   runtimeState: RuntimeState
 ) => {
   const requestStartedAt = Date.now();
+  const requestPathname = new URL(req.url || '/', 'http://model-proxy.local').pathname;
   const dispatchId = singleHeader(req.headers, 'x-aglit-dispatch-id');
   const authenticatedUserEmail = singleHeader(req.headers, 'x-aglit-authenticated-user-email');
   const authenticatedUserId = singleHeader(req.headers, 'x-aglit-authenticated-user-id');
@@ -1887,8 +2235,23 @@ const handleProxyRequest = async (
   let requestedReasoningEffort: string | null = null;
   let requestedServiceTier: string | null = null;
   res.on('finish', () => {
-    if (req.url === '/health') {
+    if (requestPathname === '/health' || requestPathname === '/status') {
       return;
+    }
+    if (responseMetrics.usage) {
+      recordUsageEvent(runtimeState, {
+        atMs: requestStartedAt,
+        statusCode: res.statusCode,
+        authenticatedUserEmail,
+        authenticatedUserId,
+        companyId,
+        companyTier,
+        deviceId,
+        workspaceId,
+        sessionId,
+        requestedModel,
+        usage: responseMetrics.usage,
+      });
     }
     console.log(
       JSON.stringify({
@@ -1930,7 +2293,7 @@ const handleProxyRequest = async (
     );
   });
 
-  if (req.url === '/health') {
+  if (requestPathname === '/health') {
     const codexHomes = config.backend === 'codex' ? resolveConfiguredCodexHomes(config) : [];
     const unavailableCodexHomeCount = Array.from(runtimeState.codexHomeFailures.entries()).filter(
       ([home, failure]) => codexHomes.includes(home) && failure.retryAfterMs > Date.now()
@@ -1972,6 +2335,11 @@ const handleProxyRequest = async (
       });
       return;
     }
+  }
+
+  if (requestPathname === '/status' && req.method === 'GET') {
+    await handleStatusRequest(res, config, runtimeState);
+    return;
   }
 
   let forwardedBody = body;
@@ -2076,6 +2444,7 @@ export const createModelProxyServer = (config: ServiceConfig) => {
     activeCodexHomeIndex: 0,
     codexHomeFailures: new Map(),
     responsesContinuations: new Map(),
+    usageEvents: [],
   };
   return http.createServer((req, res) => {
     void handleProxyRequest(req, res, normalizedConfig, runtimeState).catch(error => {
@@ -2095,6 +2464,8 @@ export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): Service
   if (backend === 'proxy' && !upstreamBaseUrl) {
     throw new Error('MODEL_PROXY_UPSTREAM_BASE_URL is required when MODEL_PROXY_BACKEND is proxy.');
   }
+  const hourlyTokenLimit = Number.parseInt(env.MODEL_PROXY_HOURLY_TOKEN_LIMIT || '', 10);
+  const weeklyTokenLimit = Number.parseInt(env.MODEL_PROXY_WEEKLY_TOKEN_LIMIT || '', 10);
 
   return {
     host: env.MODEL_PROXY_HOST?.trim() || DEFAULT_HOST,
@@ -2133,6 +2504,10 @@ export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): Service
     responsesStatefulRewriteEnabled:
       env.MODEL_PROXY_RESPONSES_STATEFUL_REWRITE === '1' ||
       env.MODEL_PROXY_RESPONSES_STATEFUL_REWRITE === 'true',
+    hourlyTokenLimit:
+      Number.isFinite(hourlyTokenLimit) && hourlyTokenLimit > 0 ? hourlyTokenLimit : null,
+    weeklyTokenLimit:
+      Number.isFinite(weeklyTokenLimit) && weeklyTokenLimit > 0 ? weeklyTokenLimit : null,
     allowUnsignedRequests: env.MODEL_PROXY_ALLOW_UNSIGNED_REQUESTS === '1',
     trustedWorkerPublicKey: env.MODEL_PROXY_TRUSTED_WORKER_PUBLIC_KEY?.trim() || undefined,
   };

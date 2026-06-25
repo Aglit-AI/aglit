@@ -2374,6 +2374,58 @@ test -f "$guest_stage_app/Contents/MacOS/Aglit AI"
         timeout=60 * 60,
     )
 
+def stream_host_app_to_guest(vm_name, guest_stage_dir):
+    guest_stage_app = os.path.join(guest_stage_dir, host_payload_name)
+    tart_cmd = [
+        tart,
+        'exec',
+        vm_name,
+        '/bin/sh',
+        '-lc',
+        f'''
+set -e
+guest_stage_dir={q(guest_stage_dir)}
+guest_stage_app={q(guest_stage_app)}
+mkdir -p "$guest_stage_dir"
+rm -rf "$guest_stage_app"
+tar -xf - -C "$guest_stage_dir"
+test -d "$guest_stage_app"
+test -f "$guest_stage_app/Contents/MacOS/Aglit AI"
+''',
+    ]
+    tar_cmd = ['tar', '-cf', '-', '-C', host_payload_root, host_payload_name]
+    with maybe_tart_cli_lock(tart_cmd):
+        source = subprocess.Popen(
+            tar_cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        try:
+            result = subprocess.run(
+                tart_cmd,
+                stdin=source.stdout,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                timeout=60 * 60,
+            )
+        except Exception:
+            source.kill()
+            raise
+        finally:
+            if source.stdout:
+                source.stdout.close()
+        _, tar_stderr = source.communicate(timeout=60)
+    if source.returncode != 0:
+        stderr_text = tar_stderr.decode(errors="replace")[:400]
+        raise RuntimeError(f"host tar stream failed ({source.returncode}): {stderr_text}")
+    if result.returncode != 0:
+        command = ' '.join(shlex.quote(part) for part in tart_cmd)
+        stdout_text = result.stdout.decode(errors="replace")[:400]
+        stderr_text = result.stderr.decode(errors="replace")[:400]
+        raise RuntimeError(
+            f"command failed ({result.returncode}): {command}\nstdout={stdout_text}\nstderr={stderr_text}"
+        )
+
 def guest_free_kib(vm_name):
     result = tart_shell(
         vm_name,
@@ -3945,7 +3997,15 @@ mkdir -p {q(stage_dir)}
 ''',
                     timeout=30,
                 )
-                sync_host_app_to_guest(vm_name, stage_dir, http_port)
+                try:
+                    sync_host_app_to_guest(vm_name, stage_dir, http_port)
+                except Exception as sync_exc:
+                    print(
+                        f'guest HTTP payload fetch failed for {device_name} [{vm_name}]; '
+                        f'retrying with tart stdin tar stream: {sync_exc}',
+                        file=sys.stderr,
+                    )
+                    stream_host_app_to_guest(vm_name, stage_dir)
                 if sign_staged_app:
                     tart_shell(
                         vm_name,
@@ -5163,6 +5223,58 @@ test -f "$guest_stage_app/Contents/MacOS/Aglit AI"
         timeout=60 * 60,
     )
 
+def stream_host_app_to_guest(vm_name, guest_stage_dir):
+    guest_stage_app = os.path.join(guest_stage_dir, host_payload_name)
+    tart_cmd = [
+        tart,
+        'exec',
+        vm_name,
+        '/bin/sh',
+        '-lc',
+        f'''
+set -e
+guest_stage_dir={q(guest_stage_dir)}
+guest_stage_app={q(guest_stage_app)}
+mkdir -p "$guest_stage_dir"
+rm -rf "$guest_stage_app"
+tar -xf - -C "$guest_stage_dir"
+test -d "$guest_stage_app"
+test -f "$guest_stage_app/Contents/MacOS/Aglit AI"
+''',
+    ]
+    tar_cmd = ['tar', '-cf', '-', '-C', host_payload_root, host_payload_name]
+    with maybe_tart_cli_lock(tart_cmd):
+        source = subprocess.Popen(
+            tar_cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        try:
+            result = subprocess.run(
+                tart_cmd,
+                stdin=source.stdout,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                timeout=60 * 60,
+            )
+        except Exception:
+            source.kill()
+            raise
+        finally:
+            if source.stdout:
+                source.stdout.close()
+        _, tar_stderr = source.communicate(timeout=60)
+    if source.returncode != 0:
+        stderr_text = tar_stderr.decode(errors="replace")[:400]
+        raise RuntimeError(f"host tar stream failed ({source.returncode}): {stderr_text}")
+    if result.returncode != 0:
+        command = ' '.join(shlex.quote(part) for part in tart_cmd)
+        stdout_text = result.stdout.decode(errors="replace")[:400]
+        stderr_text = result.stderr.decode(errors="replace")[:400]
+        raise RuntimeError(
+            f"command failed ({result.returncode}): {command}\nstdout={stdout_text}\nstderr={stderr_text}"
+        )
+
 def guest_free_kib(vm_name):
     result = tart_shell(
         vm_name,
@@ -6733,7 +6845,15 @@ mkdir -p {q(stage_dir)}
 ''',
                     timeout=30,
                 )
-                sync_host_app_to_guest(vm_name, stage_dir, http_port)
+                try:
+                    sync_host_app_to_guest(vm_name, stage_dir, http_port)
+                except Exception as sync_exc:
+                    print(
+                        f'guest HTTP payload fetch failed for {device_name} [{vm_name}]; '
+                        f'retrying with tart stdin tar stream: {sync_exc}',
+                        file=sys.stderr,
+                    )
+                    stream_host_app_to_guest(vm_name, stage_dir)
                 if sign_staged_app:
                     tart_shell(
                         vm_name,

@@ -41,7 +41,23 @@ const upstream = http.createServer((req, res) => {
     });
     res.write('data: {"type":"response.output_text.delta","delta":"hel"}\n\n');
     res.write('data: {"type":"response.output_text.delta","delta":"lo"}\n\n');
+    res.write(
+      'data: {"type":"response.completed","response":{"id":"resp_smoke","usage":{"input_tokens":2,"output_tokens":3,"total_tokens":5}}}\n\n'
+    );
     res.end('data: [DONE]\n\n');
+    return;
+  }
+  if (req.url === '/status' && req.method === 'GET') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(
+      JSON.stringify({
+        hourly_limit: 100,
+        hourly_remaining: 95,
+        weekly_limit: 1000,
+        weekly_remaining: 995,
+        credits_remaining: 42,
+      })
+    );
     return;
   }
   res.writeHead(404, { 'Content-Type': 'application/json' });
@@ -101,6 +117,8 @@ const proxy = createModelProxyServer({
   codexCliPath: 'codex',
   codexHome: `${process.env.HOME}/.codex`,
   codexExtraPath: null,
+  hourlyTokenLimit: 10,
+  weeklyTokenLimit: 20,
   allowUnsignedRequests: false,
   trustedWorkerPublicKey: workerPublicKey,
 });
@@ -134,6 +152,19 @@ const codexBackend = http.createServer((req, res) => {
     codexModelsUrl = req.url;
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ models: [] }));
+    return;
+  }
+  if (req.url === '/backend-api/codex/status' && req.method === 'GET') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(
+      JSON.stringify({
+        hourly_limit: 200,
+        hourly_remaining: 199,
+        weekly_limit: 2000,
+        weekly_remaining: 1999,
+        credits_remaining: 84,
+      })
+    );
     return;
   }
   res.writeHead(404, { 'Content-Type': 'application/json' });
@@ -416,6 +447,37 @@ try {
   if (!response.ok || !text.includes('hel') || !text.includes('[DONE]')) {
     throw new Error(`Unexpected smoke response: ${response.status} ${text}`);
   }
+  const statusResponse = await fetch(`http://127.0.0.1:${proxyPort}/status`, {
+    method: 'GET',
+    headers: signedHeaders(privateKey, {
+      method: 'GET',
+      path: '/status',
+      body: '',
+    }),
+  });
+  const statusJson = (await statusResponse.json()) as {
+    account?: { normalized?: { credits?: { remaining?: number } } };
+    observedUsage?: {
+      hourly?: { totalTokens?: number; limit?: number; remaining?: number };
+      weekly?: { totalTokens?: number; limit?: number; remaining?: number };
+    };
+  };
+  if (!statusResponse.ok) {
+    throw new Error(`Unexpected status response: ${statusResponse.status}`);
+  }
+  if (statusJson.account?.normalized?.credits?.remaining !== 42) {
+    throw new Error(`Expected upstream credits in status, got ${JSON.stringify(statusJson)}`);
+  }
+  if (
+    statusJson.observedUsage?.hourly?.totalTokens !== 5 ||
+    statusJson.observedUsage.hourly.limit !== 10 ||
+    statusJson.observedUsage.hourly.remaining !== 5 ||
+    statusJson.observedUsage?.weekly?.totalTokens !== 5 ||
+    statusJson.observedUsage.weekly.limit !== 20 ||
+    statusJson.observedUsage.weekly.remaining !== 15
+  ) {
+    throw new Error(`Expected observed usage limits in status, got ${JSON.stringify(statusJson)}`);
+  }
 
   const rejected = await fetch(`http://127.0.0.1:${proxyPort}/v1/responses`, {
     method: 'POST',
@@ -451,6 +513,24 @@ try {
   }
   if (!codexModelsUrl.includes('client_version=9.8.7-test')) {
     throw new Error(`Expected dynamic Codex client_version, got ${codexModelsUrl}`);
+  }
+  const codexStatusResponse = await fetch(`http://127.0.0.1:${codexProxyPort}/status`, {
+    method: 'GET',
+    headers: signedHeaders(privateKey, {
+      method: 'GET',
+      path: '/status',
+      body: '',
+    }),
+  });
+  const codexStatusJson = (await codexStatusResponse.json()) as {
+    account?: { normalized?: { credits?: { remaining?: number } } };
+  };
+  if (!codexStatusResponse.ok || codexStatusJson.account?.normalized?.credits?.remaining !== 84) {
+    throw new Error(
+      `Unexpected Codex status response: ${codexStatusResponse.status} ${JSON.stringify(
+        codexStatusJson
+      )}`
+    );
   }
   const refreshedAuth = JSON.parse(readFileSync(join(codexAuthRoot, 'auth.json'), 'utf8')) as {
     tokens?: { access_token?: string; refresh_token?: string };
