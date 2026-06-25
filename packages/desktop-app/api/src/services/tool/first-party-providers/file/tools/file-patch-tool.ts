@@ -123,6 +123,9 @@ export class FilePatchTool {
       const resolved = parsed.map(operation =>
         this.resolveOperationPaths(operation, terminalService, windowId)
       );
+      const patchPreview = this.buildPatchPreview(parsed);
+      const patchSizeBytes = Buffer.byteLength(args.patch, 'utf8');
+      const patchLineCount = args.patch.replace(/\r\n/g, '\n').split('\n').length;
 
       const state = new Map<string, VirtualFileState>();
       const touchedExistingPaths = new Set<string>();
@@ -221,7 +224,9 @@ export class FilePatchTool {
           action: 'file_patch',
           assetEvent: assetEvents[0]?.assetEvent,
           assetEvents,
-          patchText: args.patch,
+          patchPreview,
+          patchSizeBytes,
+          patchLineCount,
           changedFileCount,
           operationCount: parsed.length,
           backupPaths: Object.fromEntries(backupByPath.entries()),
@@ -276,7 +281,7 @@ export class FilePatchTool {
       resolved.forEach(operation => {
         this.applyOperation(state, operation);
       });
-      return { previewDiff: args.patch };
+      return { previewDiff: this.buildPatchPreview(parsed) };
     } catch (error) {
       console.warn('[FilePatchTool] Failed to compute preview diff:', error);
       return null;
@@ -403,6 +408,31 @@ export class FilePatchTool {
     }
 
     return operations;
+  }
+
+  private buildPatchPreview(operations: PatchOperation[]): string {
+    const lines = operations.map(operation => {
+      if (operation.type === 'add') {
+        const addedLines = operation.content.split('\n').length;
+        return `+ add ${operation.filePath} (${addedLines} line${addedLines === 1 ? '' : 's'})`;
+      }
+      if (operation.type === 'delete') {
+        return `- delete ${operation.filePath}`;
+      }
+      const additions = operation.hunks.reduce(
+        (count, hunk) => count + hunk.lines.filter(line => line.kind === '+').length,
+        0
+      );
+      const deletions = operation.hunks.reduce(
+        (count, hunk) => count + hunk.lines.filter(line => line.kind === '-').length,
+        0
+      );
+      const target = operation.moveTo
+        ? `${operation.filePath} -> ${operation.moveTo}`
+        : operation.filePath;
+      return `~ update ${target} (${operation.hunks.length} hunk${operation.hunks.length === 1 ? '' : 's'}, +${additions}/-${deletions})`;
+    });
+    return ['Patch operations:', ...lines].join('\n');
   }
 
   private resolveOperationPaths(

@@ -7,6 +7,20 @@ $defs:
         const: patch
       patch:
         type: string
+        maxLength: 200000
+        description: |
+          Codex-style apply_patch payload. The grammar must start with
+          "*** Begin Patch" and end with "*** End Patch". Supported operations:
+          "*** Add File: <path>" with "+" lines, "*** Delete File: <path>",
+          and "*** Update File: <path>" with "@@" hunks using " ", "+", and
+          "-" line prefixes. Use "*** Move to: <path>" after an update header
+          to move the patched file.
+      windowId:
+        type: string
+        description: Optional terminal/window context used to resolve relative paths.
+      open_in_ide:
+        type: boolean
+        description: Open the primary changed file in the configured editor after applying.
     required:
       - action
       - patch
@@ -19,6 +33,17 @@ $defs:
         const: patch
       success:
         type: boolean
+      patchPreview:
+        type: string
+        description: Compact operation summary. Does not echo the raw patch payload.
+      patchSizeBytes:
+        type: number
+      patchLineCount:
+        type: number
+      changedFileCount:
+        type: number
+      operationCount:
+        type: number
     required:
       - success
       - action
