@@ -38,7 +38,7 @@ type TaskLifecycleMetadata = {
 };
 const DEFAULT_TASK_EXECUTION_METADATA: TaskExecutionMetadata = {
   openWindowedChat: true,
-  autoApproveTools: false,
+  autoApproveTools: true,
 };
 const DEFAULT_TASK_LIFECYCLE_METADATA: TaskLifecycleMetadata = {
   ephemeral: false,
@@ -62,6 +62,7 @@ type ManagedTaskRuntimeState = {
   nextRunAt?: string;
   lastRunAt?: string;
   chatSessionId?: string;
+  latestRunChatSessionId?: string;
   status?: TaskStatus;
   updatedAt: string;
 };
@@ -160,13 +161,14 @@ const getLatestRunSessionId = (run: TaskRunDetail | null | undefined): string | 
     return undefined;
   }
   const runRecord = run as Record<string, unknown>;
+  const runSessionId = typeof run.id === 'string' && run.id.trim() ? run.id.trim() : undefined;
   const directSessionId =
     typeof runRecord.chatSessionId === 'string' && runRecord.chatSessionId.trim()
       ? runRecord.chatSessionId.trim()
       : typeof runRecord.sessionId === 'string' && runRecord.sessionId.trim()
         ? runRecord.sessionId.trim()
         : undefined;
-  if (directSessionId) {
+  if (directSessionId && directSessionId !== 'hidden' && !directSessionId.startsWith('task-')) {
     return directSessionId;
   }
   const actionSnapshot =
@@ -196,7 +198,6 @@ const getLatestRunSessionId = (run: TaskRunDetail | null | undefined): string | 
       }
     }
   }
-  const runSessionId = typeof run.id === 'string' && run.id.trim() ? run.id.trim() : undefined;
   if (runSessionId && runSessionId !== 'hidden') {
     return runSessionId;
   }
@@ -206,6 +207,11 @@ const getLatestRunSessionId = (run: TaskRunDetail | null | undefined): string | 
       : undefined;
   return workflowSessionId && workflowSessionId !== 'hidden' ? workflowSessionId : undefined;
 };
+
+const dedupeSessionIds = (values: Array<string | undefined>): string[] =>
+  Array.from(
+    new Set(values.map(value => value?.trim()).filter((value): value is string => Boolean(value)))
+  );
 
 const readTodoSummaryForSessionPath = (sessionPath: string): Record<string, unknown> | null => {
   const todoPath = path.join(sessionPath, 'todo-list.json');
@@ -297,6 +303,7 @@ export type EnsureTaskForChatSessionParams = {
   requestedByEmail?: string | null;
   parentTaskId?: string | null;
   blockedByTaskIds?: string[] | null;
+  hiddenFromConversation?: boolean | null;
 };
 
 export type ChatSessionTaskMetadata = {
@@ -616,6 +623,7 @@ function matchesLegacyImportedTaskId(candidateId: string | null, requestedTaskId
 @singleton()
 export class TaskService {
   private readonly taskListCache = new Map<string, CachedTaskList>();
+  private legacyBareTaskKeyMigration: Promise<void> | null = null;
 
   constructor(@inject('StorageManager') private readonly storageManager: FileStorageManager) {}
 
@@ -672,6 +680,63 @@ export class TaskService {
     return `${TASK_KEY_PREFIX}${taskId}`;
   }
 
+  private async migrateLegacyBareTaskKeys(): Promise<void> {
+    if (this.legacyBareTaskKeyMigration) {
+      return this.legacyBareTaskKeyMigration;
+    }
+
+    const migration = (async () => {
+      const keys = await this.storageManager.list(TASK_DATABASE);
+      const bareKeys = keys.filter(
+        key => !key.startsWith(TASK_KEY_PREFIX) && !key.startsWith(TASK_COUNTER_KEY_PREFIX)
+      );
+      if (bareKeys.length === 0) {
+        return;
+      }
+
+      let migratedCount = 0;
+      let removedLegacyContainerCount = 0;
+      for (const key of bareKeys) {
+        const task = await this.storageManager.get<Task>(TASK_DATABASE, key);
+        const taskId = toTrimmedString((task as Record<string, unknown> | null)?.id);
+        if (!task || !taskId || taskId !== key) {
+          if (key === 'tasks') {
+            await this.storageManager.delete(TASK_DATABASE, key);
+            removedLegacyContainerCount += 1;
+          }
+          continue;
+        }
+
+        const canonicalKey = this.getTaskKey(taskId);
+        const existing = await this.storageManager.get<Task>(TASK_DATABASE, canonicalKey);
+        if (!existing) {
+          await this.storageManager.put(TASK_DATABASE, canonicalKey, normalizeTask(task));
+        } else {
+          const existingUpdatedAt = parseIsoTime(existing.updatedAt);
+          const nextUpdatedAt = parseIsoTime(task.updatedAt);
+          if (nextUpdatedAt > existingUpdatedAt) {
+            await this.storageManager.put(TASK_DATABASE, canonicalKey, normalizeTask(task));
+          }
+        }
+        await this.storageManager.delete(TASK_DATABASE, key);
+        migratedCount += 1;
+      }
+
+      if (migratedCount > 0 || removedLegacyContainerCount > 0) {
+        this.clearTaskListCache();
+        console.warn(
+          `[TaskService] Migrated ${migratedCount} legacy bare task key(s) and removed ${removedLegacyContainerCount} legacy task container(s).`
+        );
+      }
+    })().catch(error => {
+      this.legacyBareTaskKeyMigration = null;
+      throw error;
+    });
+
+    this.legacyBareTaskKeyMigration = migration;
+    return migration;
+  }
+
   private getTaskCounterKey(workspaceId: string | undefined): string {
     return `${TASK_COUNTER_KEY_PREFIX}${normalizeWorkspaceCounterKey(workspaceId)}`;
   }
@@ -713,6 +778,7 @@ export class TaskService {
   }
 
   private async listLocalTasks(): Promise<Task[]> {
+    await this.migrateLegacyBareTaskKeys();
     const keys = await this.storageManager.list(TASK_DATABASE, TASK_KEY_PREFIX);
     const tasks = await Promise.all(
       keys.map(async key => {
@@ -1114,14 +1180,24 @@ export class TaskService {
       return undefined;
     }
     const taskTitleMatch = raw.match(/^Task title:\s*(.+)$/im);
+    const explicitTaskMatch = raw.match(/^Task:\s*(.+)$/im);
     const userRequestMatch = raw.match(
       /(?:^|\n)User Request:\s*\n([\s\S]+?)(?:\n\n(?:Respond with|Task title:|Continue the conversation|Use a clear title)|$)/i
     );
-    const normalized = (taskTitleMatch?.[1]?.trim() || userRequestMatch?.[1]?.trim() || raw)
+    const normalized = (
+      taskTitleMatch?.[1]?.trim() ||
+      explicitTaskMatch?.[1]?.trim() ||
+      userRequestMatch?.[1]?.trim() ||
+      raw
+    )
       .split(/\r?\n/)
       .map(line => line.trim())
       .filter(line => {
         if (!line) return false;
+        if (/^background task execution:/i.test(line)) return false;
+        if (/^important task execution instruction:/i.test(line)) return false;
+        if (/^this message is the actual user task/i.test(line)) return false;
+        if (/^do not merely acknowledge readiness/i.test(line)) return false;
         if (/^you are being invoked via/i.test(line)) return false;
         if (/^you are continuing an existing chat triggered via/i.test(line)) return false;
         if (/^answer the request below/i.test(line)) return false;
@@ -1307,6 +1383,9 @@ export class TaskService {
       ...(runtime.nextRunAt !== undefined ? { nextRunAt: runtime.nextRunAt } : {}),
       ...(runtime.lastRunAt !== undefined ? { lastRunAt: runtime.lastRunAt } : {}),
       ...(runtime.chatSessionId !== undefined ? { chatSessionId: runtime.chatSessionId } : {}),
+      ...(runtime.latestRunChatSessionId !== undefined
+        ? { latestRunChatSessionId: runtime.latestRunChatSessionId }
+        : {}),
     };
   }
 
@@ -1607,6 +1686,7 @@ export class TaskService {
     const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const scopedWorkspaceId = toTrimmedString(options?.workspaceId) ?? undefined;
     const defaultWorkspaceId = toTrimmedString(options?.defaultWorkspaceId) ?? undefined;
+    await this.migrateLegacyBareTaskKeys();
     const keys = await this.storageManager.list(TASK_DATABASE, TASK_KEY_PREFIX);
     const listedKeysAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const now = Date.now();
@@ -1688,7 +1768,7 @@ export class TaskService {
     const includeLatestRuns = options?.includeLatestRuns !== false;
     const enriched = includeLatestRuns
       ? await Promise.all(deduped.map(task => this.attachLatestRun(task)))
-      : await Promise.all(deduped.map(task => this.attachFastRunState(task)));
+      : deduped;
     const enrichedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const completedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
     if (process.env.NODE_ENV !== 'production') {
@@ -1854,8 +1934,10 @@ export class TaskService {
     const sourceTask = sourceTaskId ? await this.getTask(sourceTaskId) : null;
     if (sourceTask) {
       const sourceRecord = sourceTask as Record<string, unknown>;
+      const existingSourceChatSessionId = getTaskChatSessionId(sourceTask);
+      const canonicalChatSessionId = existingSourceChatSessionId ?? sessionId;
       const shouldPatch =
-        sourceRecord.chatSessionId !== sessionId ||
+        !existingSourceChatSessionId ||
         (workspaceId && getTaskWorkspaceId(sourceTask) !== workspaceId) ||
         (requestedByEmail && toTrimmedString(sourceRecord.requestedByEmail) !== requestedByEmail) ||
         (parentTaskId && sourceRecord.parentTaskId !== parentTaskId) ||
@@ -1866,7 +1948,7 @@ export class TaskService {
         ? await this.assignTaskTicketFields(
             {
               ...sourceTask,
-              chatSessionId: sessionId,
+              chatSessionId: canonicalChatSessionId,
               ...(workspaceId ? { workspaceId } : {}),
               ...(requestedByEmail ? { requestedByEmail } : {}),
               ...(parentTaskId ? { parentTaskId } : {}),
@@ -1959,6 +2041,10 @@ export class TaskService {
       };
     }
 
+    if (params.hiddenFromConversation === true) {
+      return null;
+    }
+
     const id = randomUUID();
     const title = toTrimmedString(params.title);
     const taskWithoutTicket: Task = {
@@ -2044,6 +2130,12 @@ export class TaskService {
           : {}),
         updatedAt: now,
       };
+      if (updates.nextRunAt === null) {
+        delete nextRuntime.nextRunAt;
+      }
+      if (updateRecord.chatSessionId !== undefined && !chatSessionId) {
+        delete nextRuntime.chatSessionId;
+      }
       await this.putManagedTaskRuntimeState(canonicalTaskId, nextRuntime);
       this.clearTaskListCache();
       return this.applyManagedTaskRuntimeState(existing, nextRuntime);
@@ -2247,10 +2339,15 @@ export class TaskService {
     const legacyPath = path.join(userDataPath, 'task-runs', `${taskId}.json`);
     try {
       const parsed = JSON.parse(fs.readFileSync(legacyPath, 'utf8')) as unknown;
-      if (!Array.isArray(parsed)) {
+      const candidates = Array.isArray(parsed)
+        ? parsed
+        : parsed && typeof parsed === 'object'
+          ? Object.values(parsed as Record<string, unknown>)
+          : [];
+      if (!Array.isArray(candidates)) {
         return [];
       }
-      return parsed.filter((run): run is TaskRun => {
+      return candidates.filter((run): run is TaskRun => {
         if (!run || typeof run !== 'object') {
           return false;
         }
@@ -2284,6 +2381,20 @@ export class TaskService {
 
     const partialRunRecord = partialRun as Record<string, unknown>;
     const partialRunChatSessionId = readNonEmptyString(partialRunRecord.chatSessionId);
+    const runsDb = this.getRunsDatabase(canonicalTaskId);
+    const existingRun = await this.storageManager.get<TaskRunDetail>(runsDb, this.getRunKey(runId));
+    const candidateChatSessionIds = dedupeSessionIds([
+      partialRunChatSessionId,
+      getLatestRunSessionId(partialRun as TaskRunDetail),
+      getLatestRunSessionId(existingRun),
+      typeof runId === 'string' ? runId : undefined,
+    ]);
+    const resolvedChatSessionId =
+      candidateChatSessionIds.find(sessionId =>
+        fs.existsSync(resolveSessionPath(this.storageManager, { sessionId }))
+      ) ?? candidateChatSessionIds[0];
+    const canonicalTaskChatSessionId =
+      toTrimmedString((task as Record<string, unknown>).chatSessionId) ?? resolvedChatSessionId;
 
     const run = {
       id: runId,
@@ -2296,14 +2407,16 @@ export class TaskService {
       triggerSnapshot: partialRun.triggerSnapshot,
       actionSnapshot: partialRun.actionSnapshot,
       logs: partialRun.logs ?? [],
-      ...(partialRunChatSessionId ? { chatSessionId: partialRunChatSessionId } : {}),
+      ...(resolvedChatSessionId ? { chatSessionId: resolvedChatSessionId } : {}),
     } as TaskRunDetail;
 
-    const runsDb = this.getRunsDatabase(canonicalTaskId);
     await this.storageManager.put(runsDb, this.getRunKey(runId), run);
 
     const shouldRecordLastRunAt =
-      run.status === 'running' || run.status === 'succeeded' || run.status === 'cancelled';
+      run.status === 'running' ||
+      run.status === 'succeeded' ||
+      run.status === 'failed' ||
+      run.status === 'cancelled';
     const recordedLastRunAt = shouldRecordLastRunAt
       ? (run.finishedAt ?? run.startedAt)
       : task.lastRunAt;
@@ -2313,6 +2426,12 @@ export class TaskService {
       updatedTask = {
         ...task,
         lastRunAt: recordedLastRunAt,
+        ...(canonicalTaskChatSessionId
+          ? {
+              chatSessionId: canonicalTaskChatSessionId,
+              latestRunChatSessionId: resolvedChatSessionId ?? canonicalTaskChatSessionId,
+            }
+          : {}),
         updatedAt: now,
       };
 
@@ -2325,7 +2444,12 @@ export class TaskService {
       const nextRuntime: ManagedTaskRuntimeState = {
         ...runtime,
         lastRunAt: shouldRecordLastRunAt ? (run.finishedAt ?? run.startedAt) : runtime.lastRunAt,
-        ...(partialRunChatSessionId ? { chatSessionId: partialRunChatSessionId } : {}),
+        ...(canonicalTaskChatSessionId ? { chatSessionId: canonicalTaskChatSessionId } : {}),
+        ...(resolvedChatSessionId
+          ? { latestRunChatSessionId: resolvedChatSessionId }
+          : canonicalTaskChatSessionId
+            ? { latestRunChatSessionId: canonicalTaskChatSessionId }
+            : {}),
         updatedAt: now,
       };
       await this.putManagedTaskRuntimeState(canonicalTaskId, nextRuntime);
