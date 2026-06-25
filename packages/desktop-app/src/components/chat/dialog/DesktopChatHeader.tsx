@@ -12,7 +12,7 @@ import {
 import type { SessionConversation, ToolApprovalMode, ToolExecutionRecord } from '@aglit-ai/types';
 import { normalizeProviderInput, providerDisplayLabel } from '@aglit-ai/types';
 import {
-  Brain,
+  Bot,
   BrainCircuit,
   Bug,
   Maximize2,
@@ -126,9 +126,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
     resolvedAgentName?.trim() || agent?.name?.trim() || agent?.id || 'Assistant';
   const showSettingsButton = showDeveloperControls && typeof onOpenSettings === 'function';
   const showMemoryButton = showDeveloperControls && typeof onOpenMemory === 'function';
-  const settingsLabel = chatTitle
-    ? t('chatHeader.settingsForChat', { chatTitle })
-    : t('chatHeader.settings');
+  const settingsLabel = t('chatHeader.agentConfigSettings');
 
   const isPublicChat = variant === 'publicChat';
   const isWindowed = variant === 'windowed';
@@ -479,11 +477,11 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
               type="button"
               onClick={onOpenMemory}
               className="aglit-accent-icon-button flex-shrink-0 inline-flex items-center justify-center rounded-full p-1.5"
-              title={t('chatHeader.agentMemory')}
-              aria-label={t('chatHeader.agentMemory')}
+              title={settingsLabel}
+              aria-label={settingsLabel}
               style={noDrag}
             >
-              <Brain className="h-3.5 w-3.5" />
+              <Bot className="h-3.5 w-3.5" />
             </button>
           ) : null}
           {showSettingsButton ? (
@@ -921,7 +919,7 @@ export function DesktopChatHeader({
       });
   }, [stickyChatWindowEnabled, stickyChatWindowLoading, supportsStickyChatWindow]);
 
-  const showLiveStreamControlsInHeader = false;
+  const showLiveStreamControlsInHeader = Boolean(onOpenComputer || onOpenTerminal);
 
   return (
     <>
