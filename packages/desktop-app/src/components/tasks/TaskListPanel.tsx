@@ -1,5 +1,5 @@
 import type { P1ChatConversationSummary } from '@aglit-ai/types';
-import { Loader2, Play } from 'lucide-react';
+import { Bot, Loader2, Play } from 'lucide-react';
 
 import {
   type RecentConversationContext,
@@ -330,8 +330,11 @@ export function TaskListPanel({
                         />
                       </div>
                     ) : null}
-                    <div className="min-w-0 line-clamp-3 text-sm leading-5 text-neutral-600 md:line-clamp-2">
-                      {preview || 'No update yet'}
+                    <div className="flex min-w-0 items-start gap-1.5 text-sm leading-5 text-neutral-600">
+                      <Bot className="mt-0.5 h-3.5 w-3.5 shrink-0 text-neutral-400" />
+                      <span className="min-w-0 line-clamp-3 md:line-clamp-2">
+                        {preview || 'No update yet'}
+                      </span>
                     </div>
                   </div>
                 </div>

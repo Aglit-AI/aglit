@@ -17,6 +17,8 @@ import {
 } from 'lucide-react';
 
 import MarkdownRenderer from '../components/MarkdownRenderer';
+import type { AttachmentPayload } from '../components/chat/dialog/types';
+import { ChatInputPanel } from '../components/chat/shared/ChatInputPanel';
 import type { RemoteHeaderDeviceOption } from '../components/aglit/RemoteDeviceSelector';
 import { RemoteWorkspaceDeviceSelector } from '../components/aglit/RemoteWorkspaceDeviceSelector';
 import { RemoteWorkspaceHeader } from '../components/aglit/RemoteWorkspaceHeader';
@@ -51,6 +53,11 @@ import {
 } from '../hooks/useTasks';
 import { useToast } from '../hooks/useToast';
 import { executeTool } from '../hooks/useToolsAPI';
+import {
+  type PendingAttachmentState,
+  normalizePendingAttachments,
+  useAttachmentStore,
+} from '../stores/attachmentStore';
 import { usePageStore } from '../stores/pageStore';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
@@ -695,6 +702,7 @@ const TASK_STATUS_COLUMN_OPTIONS: Array<{ id: TaskStatusBucket; label: string }>
 
 const DEFAULT_VISIBLE_TASK_COLUMNS = TASK_STATUS_COLUMN_OPTIONS.map(option => option.id);
 const TASK_SESSION_HISTORY_LIMIT = INITIAL_SESSION_HISTORY_PAGE_SIZE;
+const NEW_TASK_ATTACHMENT_SESSION_ID = 'new-task-dialog';
 type NewTaskTriggerMode = 'once' | 'recurring' | 'email' | 'webhook';
 type NewTaskFrequency = 'hourly' | 'daily' | 'weekly' | 'monthly' | 'custom';
 
@@ -718,11 +726,12 @@ type NewTaskDraft = {
   securityProfileId: string;
   allowedToolsText: string;
   allowedWebsitesText: string;
+  attachments?: AttachmentPayload[];
 };
 
 const NEW_TASK_TRIGGER_OPTIONS: Array<{ id: NewTaskTriggerMode; label: string }> = [
   { id: 'once', label: 'Run once' },
-  { id: 'recurring', label: 'Repeat' },
+  { id: 'recurring', label: 'Scheduled' },
   { id: 'email', label: 'Email' },
   { id: 'webhook', label: 'Webhook' },
 ];
@@ -1016,6 +1025,20 @@ const buildNewTaskMessage = (draft: NewTaskDraft): string =>
     .filter(Boolean)
     .join('\n');
 
+const buildNewTaskAttachmentPayload = async (
+  attachment: PendingAttachmentState
+): Promise<AttachmentPayload> => {
+  const base64 = await useAttachmentStore.getState().readAttachmentAsBase64(attachment.file);
+  return {
+    ...attachment,
+    name: attachment.name || attachment.file.name || 'attachment',
+    mimeType: attachment.mimeType || attachment.file.type || 'application/octet-stream',
+    size: attachment.size ?? attachment.file.size,
+    base64,
+    localUri: attachment.previewUrl ?? undefined,
+  };
+};
+
 const buildNewTaskSequence = (
   draft: NewTaskDraft,
   agentId: string | undefined
@@ -1048,6 +1071,9 @@ const buildNewTaskSequence = (
         arguments: {
           action: 'send_message',
           message: buildNewTaskMessage(draft),
+          ...(draft.attachments && draft.attachments.length > 0
+            ? { attachments: draft.attachments }
+            : {}),
           create_session_id: '{{workflow.runId}}',
         },
         metadata,
@@ -1063,7 +1089,7 @@ type NewTaskDialogProps = {
   workspaceName: string;
   defaultColumnId?: TaskStatusBucket | null;
   onClose: () => void;
-  onSubmit: (draft: NewTaskDraft) => void;
+  onSubmit: (draft: NewTaskDraft) => void | Promise<void>;
 };
 
 const NewTaskDialog = React.memo(function NewTaskDialog({
@@ -1078,10 +1104,14 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
   const [draft, setDraft] = React.useState<NewTaskDraft>(() =>
     buildInitialNewTaskDraft(defaultColumnId)
   );
+  const pendingAttachments = useAttachmentStore(state =>
+    normalizePendingAttachments(state.attachments[NEW_TASK_ATTACHMENT_SESSION_ID])
+  );
 
   React.useEffect(() => {
     if (open) {
       setDraft(buildInitialNewTaskDraft(defaultColumnId));
+      useAttachmentStore.getState().clearPendingAttachment(NEW_TASK_ATTACHMENT_SESSION_ID);
     }
   }, [defaultColumnId, open]);
 
@@ -1105,7 +1135,39 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
   }
 
   const taskName = draft.name.trim();
+  const taskDescription = draft.description.trim();
   const defaultColumnLabel = getNewTaskColumnLabel(defaultColumnId);
+  const canCreateTask = taskName.length > 0 && (taskDescription.length > 0 || pendingAttachments.length > 0);
+
+  const handleSubmit = async (event?: React.FormEvent<HTMLFormElement>) => {
+    event?.preventDefault();
+    if (!canCreateTask || creating) {
+      return;
+    }
+    const attachments =
+      pendingAttachments.length > 0
+        ? await Promise.all(pendingAttachments.map(buildNewTaskAttachmentPayload))
+        : undefined;
+    await onSubmit({
+      ...draft,
+      name: taskName,
+      description: taskDescription,
+      attachments,
+      categoriesText: draft.categoriesText.trim(),
+      parentTaskId: draft.parentTaskId.trim(),
+      blockedByTaskIdsText: draft.blockedByTaskIdsText.trim(),
+      cronExpression: draft.cronExpression.trim(),
+      emailMailbox: draft.emailMailbox.trim(),
+      emailFrom: draft.emailFrom.trim(),
+      emailTo: draft.emailTo.trim(),
+      emailSubjectIncludes: draft.emailSubjectIncludes.trim(),
+      webhookEventType: draft.webhookEventType.trim(),
+      securityProfileId: draft.securityProfileId.trim(),
+      allowedToolsText: draft.allowedToolsText.trim(),
+      allowedWebsitesText: draft.allowedWebsitesText.trim(),
+    });
+    useAttachmentStore.getState().clearPendingAttachment(NEW_TASK_ATTACHMENT_SESSION_ID);
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 px-4 py-6 backdrop-blur-sm">
@@ -1113,7 +1175,7 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="new-task-dialog-title"
-        className="w-full max-w-[640px] overflow-hidden rounded-lg border border-neutral-200 bg-white text-neutral-950 shadow-2xl"
+        className="max-h-[calc(100vh-3rem)] w-full max-w-[920px] overflow-hidden rounded-lg border border-neutral-200 bg-white text-neutral-950 shadow-2xl"
       >
         <div className="flex items-start justify-between gap-4 border-b border-neutral-100 px-5 py-4">
           <div className="min-w-0">
@@ -1134,84 +1196,81 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
             <X className="h-4 w-4" />
           </button>
         </div>
-        <form
-          onSubmit={event => {
-            event.preventDefault();
-            if (!taskName || creating) {
-              return;
-            }
-            onSubmit({
-              ...draft,
-              name: taskName,
-              description: draft.description.trim(),
-              categoriesText: draft.categoriesText.trim(),
-              parentTaskId: draft.parentTaskId.trim(),
-              blockedByTaskIdsText: draft.blockedByTaskIdsText.trim(),
-              cronExpression: draft.cronExpression.trim(),
-              emailMailbox: draft.emailMailbox.trim(),
-              emailFrom: draft.emailFrom.trim(),
-              emailTo: draft.emailTo.trim(),
-              emailSubjectIncludes: draft.emailSubjectIncludes.trim(),
-              webhookEventType: draft.webhookEventType.trim(),
-              securityProfileId: draft.securityProfileId.trim(),
-              allowedToolsText: draft.allowedToolsText.trim(),
-              allowedWebsitesText: draft.allowedWebsitesText.trim(),
-            });
-          }}
-        >
-          <div className="space-y-4 px-5 py-5">
+        <form onSubmit={handleSubmit}>
+          <div className="max-h-[calc(100vh-11rem)] space-y-5 overflow-y-auto px-5 py-5">
             <label className="block">
               <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
-                Task
+                Task title
               </span>
               <input
                 autoFocus
                 value={draft.name}
                 onChange={event => setDraft(current => ({ ...current, name: event.target.value }))}
-                placeholder="What should happen?"
+                placeholder="Name the exact outcome"
                 className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
                 disabled={creating}
               />
             </label>
-            <label className="block">
+            <div className="block">
               <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
-                Details
+                Detailed task description
               </span>
-              <textarea
-                value={draft.description}
-                onChange={event =>
-                  setDraft(current => ({ ...current, description: event.target.value }))
+              <ChatInputPanel
+                sessionId={NEW_TASK_ATTACHMENT_SESSION_ID}
+                showUnsafeWarning={false}
+                followUpMessage={draft.description}
+                placeholder="Describe the task, acceptance criteria, and any context the agent should use"
+                onMessageChange={value =>
+                  setDraft(current => ({ ...current, description: value }))
                 }
-                placeholder="Add context, acceptance criteria, or links"
-                rows={5}
-                className="w-full resize-none rounded-lg border border-neutral-200 bg-white px-3 py-2 text-sm leading-5 text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
-                disabled={creating}
+                onSendClick={() => {
+                  void handleSubmit();
+                }}
+                followUpDisabled={!canCreateTask || creating}
+                showEnqueueButtonOverride={false}
+                layout="inline"
+                voiceInputMode="dictation"
+                voiceModeActiveOverride={false}
+                isLoadingOverride={creating}
+                allowAppCapture={false}
+                allowCameraCapture={false}
+                allowAudioCapture={false}
+                allowVideoCapture={false}
+                allowSketchCapture={false}
               />
-            </label>
+            </div>
             <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-3">
-              <div className="grid gap-3 sm:grid-cols-[180px_minmax(0,1fr)_150px]">
-                <label className="block">
-                  <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
+              <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_160px_150px]">
+                <fieldset className="block">
+                  <legend className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
                     Trigger
-                  </span>
-                  <select
-                    value={draft.triggerMode}
-                    onChange={event =>
-                      setDraft(current => ({
-                        ...current,
-                        triggerMode: event.target.value as NewTaskTriggerMode,
-                      }))
-                    }
-                    className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
-                    disabled={creating}
-                  >
-                    {NEW_TASK_TRIGGER_OPTIONS.map(option => (
-                      <option key={option.id} value={option.id}>
-                        {option.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                  </legend>
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    {NEW_TASK_TRIGGER_OPTIONS.map(option => {
+                      const selected = draft.triggerMode === option.id;
+                      return (
+                        <button
+                          key={option.id}
+                          type="button"
+                          onClick={() =>
+                            setDraft(current => ({
+                              ...current,
+                              triggerMode: option.id,
+                            }))
+                          }
+                          disabled={creating}
+                          className={`h-10 rounded-lg border px-3 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                            selected
+                              ? 'border-neutral-950 bg-neutral-950 text-white shadow-sm'
+                              : 'border-neutral-200 bg-white text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50'
+                          }`}
+                        >
+                          {option.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </fieldset>
                 <label className="block">
                   <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
                     Start date
@@ -1246,29 +1305,34 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
                 </label>
               </div>
               {draft.triggerMode === 'recurring' ? (
-                <div className="mt-3 grid gap-3 sm:grid-cols-[180px_minmax(0,1fr)]">
-                  <label className="block">
-                    <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
+                <div className="mt-3 grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+                  <fieldset className="block">
+                    <legend className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
                       Frequency
-                    </span>
-                    <select
-                      value={draft.frequency}
-                      onChange={event =>
-                        setDraft(current => ({
-                          ...current,
-                          frequency: event.target.value as NewTaskFrequency,
-                        }))
-                      }
-                      className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
-                      disabled={creating}
-                    >
+                    </legend>
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
                       {NEW_TASK_FREQUENCY_OPTIONS.map(option => (
-                        <option key={option.id} value={option.id}>
+                        <button
+                          key={option.id}
+                          type="button"
+                          onClick={() =>
+                            setDraft(current => ({
+                              ...current,
+                              frequency: option.id,
+                            }))
+                          }
+                          disabled={creating}
+                          className={`h-10 rounded-lg border px-3 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                            draft.frequency === option.id
+                              ? 'border-neutral-950 bg-neutral-950 text-white shadow-sm'
+                              : 'border-neutral-200 bg-white text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50'
+                          }`}
+                        >
                           {option.label}
-                        </option>
+                        </button>
                       ))}
-                    </select>
-                  </label>
+                    </div>
+                  </fieldset>
                   <label className="block">
                     <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
                       Cron
@@ -1489,7 +1553,7 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
             </button>
             <button
               type="submit"
-              disabled={!taskName || creating}
+              disabled={!canCreateTask || creating}
               className="inline-flex h-10 items-center gap-2 rounded-lg bg-neutral-950 px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-neutral-800 disabled:cursor-not-allowed disabled:bg-neutral-300"
             >
               {creating ? (
