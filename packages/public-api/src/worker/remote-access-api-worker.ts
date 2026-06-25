@@ -57,6 +57,7 @@ type DeviceRegistration = {
   deviceName: string;
   agentEmailBoxes?: AgentEmailBox[];
   platform?: 'mac' | 'win' | 'linux';
+  runtimeTarget?: 'vm' | 'host';
   managedByRegistry?: boolean;
   specs?: {
     modelName?: string;
@@ -466,6 +467,7 @@ type ScopedRemoteDeviceRecord = {
   lastUpdated?: string;
   lastSeen?: string;
   managedByRegistry?: boolean;
+  runtimeTarget?: 'vm' | 'host';
   ownerUserId?: string;
   ownerEmail?: string;
   scopeType?: 'company' | 'organization' | 'team';
@@ -656,7 +658,10 @@ const resolveManagedRegistryDeviceMetadata = (
 ):
   | (Pick<DeviceRegistration, 'deviceName'> &
       Partial<
-        Pick<DeviceRegistration, 'agentEmailBoxes' | 'platform' | 'specs' | 'managedWorkspaces'>
+        Pick<
+          DeviceRegistration,
+          'agentEmailBoxes' | 'platform' | 'runtimeTarget' | 'specs' | 'managedWorkspaces'
+        >
       >)
   | null => {
   const normalizedDeviceId = typeof deviceId === 'string' ? deviceId.trim() : '';
@@ -679,6 +684,7 @@ const resolveManagedRegistryDeviceMetadata = (
     deviceName,
     ...(agentEmailBoxes ? { agentEmailBoxes } : {}),
     ...(entry?.platform ? { platform: entry.platform } : {}),
+    ...(entry?.runtimeTarget === 'host' ? { runtimeTarget: 'host' } : {}),
     ...(entry?.specs ? { specs: entry.specs } : {}),
     ...(entry?.workspaces?.length
       ? {
@@ -719,6 +725,9 @@ const loadManagedRegistryDeviceForViewer = (
   }
   const entry = MANAGED_DEVICE_REGISTRY_BY_ID.get(normalizedDeviceId);
   if (!entry || entry.remoteAccess?.enabled === false) {
+    return null;
+  }
+  if (entry.runtimeTarget === 'host') {
     return null;
   }
 
@@ -862,6 +871,7 @@ const buildBundledManagedRemoteDeviceRecord = (
     deviceId,
     deviceName,
     ...(entry.platform ? { platform: entry.platform } : {}),
+    ...(entry.runtimeTarget === 'host' ? { runtimeTarget: 'host' } : {}),
     ...(entry.specs ? { specs: entry.specs } : {}),
     enabled: true,
     registeredAt: now,
@@ -1338,6 +1348,14 @@ const isScopedRemoteDeviceRecord = (value: unknown): value is ScopedRemoteDevice
   );
 };
 
+const isHostRuntimeTarget = (value: unknown): boolean => {
+  return (
+    Boolean(value) &&
+    typeof value === 'object' &&
+    (value as { runtimeTarget?: unknown }).runtimeTarget === 'host'
+  );
+};
+
 const parseScopedRemoteDeviceRecordList = (value: unknown): ScopedRemoteDeviceRecord[] | null => {
   if (!value || typeof value !== 'object') {
     return null;
@@ -1478,6 +1496,9 @@ const scopedRemoteDeviceToDeviceRegistration = (
     device.deviceId,
     device.managedByRegistry
   );
+  if (device.runtimeTarget === 'host' || registryMetadata?.runtimeTarget === 'host') {
+    return null;
+  }
   return {
     deviceId: device.deviceId,
     deviceName: resolveDeviceDisplayName(
@@ -1492,6 +1513,9 @@ const scopedRemoteDeviceToDeviceRegistration = (
     ...(device.managedByRegistry === true ? { managedByRegistry: true } : {}),
     ...((device.platform ?? registryMetadata?.platform)
       ? { platform: device.platform ?? registryMetadata?.platform }
+      : {}),
+    ...((device.runtimeTarget ?? registryMetadata?.runtimeTarget)
+      ? { runtimeTarget: device.runtimeTarget ?? registryMetadata?.runtimeTarget }
       : {}),
     ...((device.specs ?? registryMetadata?.specs)
       ? { specs: device.specs ?? registryMetadata?.specs }
@@ -1923,7 +1947,7 @@ const orderDevicesByHealthAndRecency = <T extends DeviceRegistration>(
   devices: readonly T[]
 ): T[] => {
   const now = Date.now();
-  return [...devices].sort((left, right) => {
+  return devices.filter(device => !isHostRuntimeTarget(device)).sort((left, right) => {
     const leftHealthy = isRemoteDeviceHealthy(left, now);
     const rightHealthy = isRemoteDeviceHealthy(right, now);
     if (leftHealthy !== rightHealthy) {
@@ -1952,6 +1976,9 @@ const mergeDeviceRegistrationMetadata = <T extends DeviceRegistration>(previous:
 const mergeUniqueDevicesById = <T extends DeviceRegistration>(devices: readonly T[]): T[] => {
   const byDeviceId = new Map<string, T>();
   for (const device of devices) {
+    if (isHostRuntimeTarget(device)) {
+      continue;
+    }
     const deviceId = typeof device.deviceId === 'string' ? device.deviceId.trim() : '';
     if (!deviceId) {
       continue;
@@ -5647,7 +5674,11 @@ const resolveTunnelRegistrationForRequestedDevice = async (
     hasScopedSharedDeviceRegistration: Boolean(scopedSharedDeviceRegistration),
     deterministicDevice: deviceRegistrationForLog(deterministicDevice, env),
   });
-  if (directPinnedDevice && (!sharedOwnerUserId || sharedOwnerUserId === userId)) {
+  if (
+    directPinnedDevice &&
+    !isHostRuntimeTarget(directPinnedDevice) &&
+    (!sharedOwnerUserId || sharedOwnerUserId === userId)
+  ) {
     console.log('[RemoteChatProxy] Requested device tunnel selection', {
       branch: 'direct_pinned_device',
       requestedDeviceId,
@@ -5683,7 +5714,11 @@ const resolveTunnelRegistrationForRequestedDevice = async (
 
   if (!sharedOwnerUserId || sharedOwnerUserId === userId) {
     const candidateDevices: DeviceRegistration[] = [];
-    if (directPinnedDevice && directPinnedDevice.enabled !== false) {
+    if (
+      directPinnedDevice &&
+      directPinnedDevice.enabled !== false &&
+      !isHostRuntimeTarget(directPinnedDevice)
+    ) {
       candidateDevices.push(directPinnedDevice);
     }
     if (scopedSharedDeviceRegistration && !directPinnedDevice) {

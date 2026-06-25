@@ -546,6 +546,7 @@ const normalizeRemoteAccessEntry = (entry, fallback) => {
     deviceId,
     deviceName,
     platform: fallback.platform,
+    ...(fallback.runtimeTarget === 'host' ? { runtimeTarget: 'host' } : {}),
     scopeType,
     scopeId,
     companyId,
@@ -619,6 +620,7 @@ const collectRegistryRemoteAccessEntries = registry => {
       deviceId: deviceRecord.deviceId,
       deviceName: deviceRecord.deviceName,
       platform: devicePlatform,
+      runtimeTarget: normalizeOptionalString(deviceRecord.runtimeTarget),
       remoteAccessAllowedEmailPatterns: deviceRecord.remoteAccessAllowedEmailPatterns,
       managedWorkspaces: deviceRecord.workspaces,
     });
@@ -717,6 +719,7 @@ const buildUpdatedTunnelRecord = (existing, entry, options = {}) => {
       normalizeOptionalString(existing.lastSeen) ||
       NOW_ISO,
     ...(entry.platform ? { platform: entry.platform } : {}),
+    ...(entry.runtimeTarget === 'host' ? { runtimeTarget: 'host' } : {}),
   };
 
   const nextDevices = devices.filter(device => {
@@ -748,6 +751,7 @@ const buildUpdatedGlobalManagedDeviceRecord = (existing, entry, options = {}) =>
     deviceId: entry.deviceId,
     deviceName: entry.deviceName,
     ...(entry.platform ? { platform: entry.platform } : {}),
+    ...(entry.runtimeTarget === 'host' ? { runtimeTarget: 'host' } : {}),
     enabled: true,
     managedByRegistry: true,
     ownerUserId: entry.ownerUserId,
@@ -790,6 +794,7 @@ const buildScopedRemoteDeviceRecord = (entry, tunnelRecord) => {
     deviceId: entry.deviceId,
     deviceName: entry.deviceName,
     ...(entry.platform ? { platform: entry.platform } : {}),
+    ...(entry.runtimeTarget === 'host' ? { runtimeTarget: 'host' } : {}),
     ...(device.specs && typeof device.specs === 'object' ? { specs: device.specs } : {}),
     ...(Array.isArray(device.agentEmailBoxes) ? { agentEmailBoxes: device.agentEmailBoxes } : {}),
     ...(normalizeOptionalString(device.appVersion) ? { appVersion: device.appVersion.trim() } : {}),
