@@ -1493,46 +1493,114 @@ const findNumberByKey = (
   return null;
 };
 
-const normalizeAccountStatusPayload = (payload: unknown): Record<string, unknown> => ({
-  hourly: {
-    limit: findNumberByKey(payload, key => key.includes('hour') && key.includes('limit')),
-    used: findNumberByKey(
-      payload,
-      key => key.includes('hour') && (key.includes('used') || key.includes('usage'))
-    ),
-    remaining: findNumberByKey(
-      payload,
-      key =>
-        key.includes('hour') &&
-        (key.includes('remain') || key.includes('available') || key.includes('left'))
-    ),
-  },
-  weekly: {
-    limit: findNumberByKey(payload, key => key.includes('week') && key.includes('limit')),
-    used: findNumberByKey(
-      payload,
-      key => key.includes('week') && (key.includes('used') || key.includes('usage'))
-    ),
-    remaining: findNumberByKey(
-      payload,
-      key =>
-        key.includes('week') &&
-        (key.includes('remain') || key.includes('available') || key.includes('left'))
-    ),
-  },
-  credits: {
-    remaining: findNumberByKey(
-      payload,
-      key =>
-        key.includes('credit') &&
-        (key.includes('remain') ||
-          key.includes('available') ||
-          key.includes('balance') ||
-          key.includes('left'))
-    ),
-    limit: findNumberByKey(payload, key => key.includes('credit') && key.includes('limit')),
-  },
-});
+const recordValue = (value: unknown): Record<string, unknown> | null =>
+  value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+
+const numericValue = (value: unknown): number | null => {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value;
+  }
+  if (typeof value === 'string' && value.trim()) {
+    const parsed = Number.parseFloat(value.replace(/,/g, ''));
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+};
+
+const normalizeRateLimitWindow = (value: unknown): Record<string, unknown> | null => {
+  const window = recordValue(value);
+  if (!window) {
+    return null;
+  }
+  const resetAfterSeconds = numericValue(window.reset_after_seconds ?? window.resetAfterSeconds);
+  const resetAtSeconds = numericValue(window.reset_at ?? window.resetsAt ?? window.resetAt);
+  return {
+    usedPercent: numericValue(window.used_percent ?? window.usedPercent),
+    windowSeconds: numericValue(window.limit_window_seconds ?? window.windowSeconds),
+    resetAfterSeconds,
+    resetAt:
+      resetAtSeconds === null
+        ? null
+        : new Date(resetAtSeconds > 10_000_000_000 ? resetAtSeconds : resetAtSeconds * 1000).toISOString(),
+  };
+};
+
+const normalizeAccountStatusPayload = (payload: unknown): Record<string, unknown> => {
+  const record = recordValue(payload);
+  const rateLimit = recordValue(record?.rate_limit ?? record?.rateLimit);
+  const credits = recordValue(record?.credits);
+  const resetCredits = recordValue(record?.rate_limit_reset_credits ?? record?.rateLimitResetCredits);
+  return {
+    hourly: {
+      limit: findNumberByKey(payload, key => key.includes('hour') && key.includes('limit')),
+      used: findNumberByKey(
+        payload,
+        key => key.includes('hour') && (key.includes('used') || key.includes('usage'))
+      ),
+      remaining: findNumberByKey(
+        payload,
+        key =>
+          key.includes('hour') &&
+          (key.includes('remain') || key.includes('available') || key.includes('left'))
+      ),
+    },
+    weekly: {
+      limit: findNumberByKey(payload, key => key.includes('week') && key.includes('limit')),
+      used: findNumberByKey(
+        payload,
+        key => key.includes('week') && (key.includes('used') || key.includes('usage'))
+      ),
+      remaining: findNumberByKey(
+        payload,
+        key =>
+          key.includes('week') &&
+          (key.includes('remain') || key.includes('available') || key.includes('left'))
+      ),
+    },
+    rateLimit: {
+      allowed: typeof rateLimit?.allowed === 'boolean' ? rateLimit.allowed : null,
+      limitReached:
+        typeof rateLimit?.limit_reached === 'boolean'
+          ? rateLimit.limit_reached
+          : typeof rateLimit?.limitReached === 'boolean'
+            ? rateLimit.limitReached
+            : null,
+      primaryWindow: normalizeRateLimitWindow(rateLimit?.primary_window ?? rateLimit?.primaryWindow),
+      secondaryWindow: normalizeRateLimitWindow(
+        rateLimit?.secondary_window ?? rateLimit?.secondaryWindow
+      ),
+    },
+    credits: {
+      hasCredits:
+        typeof credits?.has_credits === 'boolean'
+          ? credits.has_credits
+          : typeof credits?.hasCredits === 'boolean'
+            ? credits.hasCredits
+            : null,
+      unlimited: typeof credits?.unlimited === 'boolean' ? credits.unlimited : null,
+      balance: numericValue(credits?.balance),
+      overageLimitReached:
+        typeof credits?.overage_limit_reached === 'boolean'
+          ? credits.overage_limit_reached
+          : typeof credits?.overageLimitReached === 'boolean'
+            ? credits.overageLimitReached
+            : null,
+      resetCreditsAvailable: numericValue(
+        resetCredits?.available_count ?? resetCredits?.availableCount
+      ),
+      remaining: findNumberByKey(
+        payload,
+        key =>
+          key.includes('credit') &&
+          (key.includes('remain') ||
+            key.includes('available') ||
+            key.includes('balance') ||
+            key.includes('left'))
+      ),
+      limit: findNumberByKey(payload, key => key.includes('credit') && key.includes('limit')),
+    },
+  };
+};
 
 const sanitizeStatusPayload = (value: unknown, depth = 0): unknown => {
   if (!value || typeof value !== 'object' || depth > 8) {
