@@ -341,6 +341,23 @@ const getDesktopAutostartLeaseKey = ({
 }): string =>
   `aglit:new-chat:desktop-autostart:${agentId}:${deviceId || 'device'}:${workspaceId || 'workspace'}`;
 
+const getRemoteHeaderDeviceManagedWorkspaceIds = (
+  device: RemoteHeaderDeviceOption | null | undefined
+): Set<string> => {
+  const managedWorkspaces = device?.managedWorkspaces;
+  if (!Array.isArray(managedWorkspaces)) {
+    return new Set();
+  }
+  return new Set(
+    managedWorkspaces
+      .flatMap(workspace => [workspace.workspaceId, workspace.slug])
+      .filter((workspaceId): workspaceId is string =>
+        typeof workspaceId === 'string' && workspaceId.trim().length > 0
+      )
+      .map(workspaceId => workspaceId.trim())
+  );
+};
+
 const acquireDesktopAutostartLease = (key: string, ownerId: string): boolean => {
   if (typeof window === 'undefined') {
     return true;
@@ -3460,6 +3477,50 @@ export const NewChatPage = React.memo(function NewChatPage() {
         : null,
     [configuredDesktopStream, liveStreams]
   );
+  const canAutostartConfiguredWorkspaceStreams = React.useMemo(() => {
+    const scopedWorkspaceId = resolvedRemoteWorkspaceId?.trim();
+    const scopedDeviceId =
+      remoteHeaderSelectedDeviceId?.trim() || remoteScopeDeviceId?.trim() || routeDeviceId?.trim();
+    if (isRemoteScopedLocation() && !scopedWorkspaceId) {
+      return false;
+    }
+    if (scopedWorkspaceId) {
+      const selectedCanonicalWorkspaceId = isDefaultSelectedWorkspace
+        ? ''
+        : resolveWorkspaceCanonicalId(selectedWorkspace).trim();
+      const selectedWorkspaceMatches =
+        selectedWorkspace.id === scopedWorkspaceId ||
+        selectedCanonicalWorkspaceId === scopedWorkspaceId;
+      if (!selectedWorkspaceMatches) {
+        return false;
+      }
+      if (scopedDeviceId) {
+        const selectedDevice = remoteHeaderDevices.find(
+          device => device.deviceId.trim() === scopedDeviceId
+        );
+        if (!selectedDevice) {
+          return false;
+        }
+        const managedWorkspaceIds = getRemoteHeaderDeviceManagedWorkspaceIds(selectedDevice);
+        if (managedWorkspaceIds.size === 0) {
+          return false;
+        }
+        return [scopedWorkspaceId, selectedWorkspace.id, selectedCanonicalWorkspaceId].some(
+          workspaceId => workspaceId && managedWorkspaceIds.has(workspaceId)
+        );
+      }
+      return true;
+    }
+    return !isDefaultSelectedWorkspace;
+  }, [
+    isDefaultSelectedWorkspace,
+    remoteHeaderDevices,
+    remoteHeaderSelectedDeviceId,
+    remoteScopeDeviceId,
+    resolvedRemoteWorkspaceId,
+    routeDeviceId,
+    selectedWorkspace,
+  ]);
   const configuredPrimaryLiveStream = React.useMemo(() => {
     for (const configuredStream of configuredFocusedStreams) {
       const match = getBestConfiguredLiveStreamMatch(configuredStream, liveStreams);
@@ -6353,11 +6414,21 @@ export const NewChatPage = React.memo(function NewChatPage() {
     if (concreteRouteSessionId) {
       return;
     }
+    if (!canAutostartConfiguredWorkspaceStreams) {
+      return;
+    }
     if (visibleConfiguredStreams.length === 0) {
       return;
     }
     const workspaceKey =
       resolvedRemoteWorkspaceId || (!isDefaultSelectedWorkspace ? selectedWorkspace.id : 'default');
+    const streamAutostartScopeKey = [
+      remoteHeaderSelectedDeviceId?.trim() ||
+        remoteScopeDeviceId?.trim() ||
+        routeDeviceId?.trim() ||
+        'device',
+      workspaceKey,
+    ].join(':');
     const streamsToStart = visibleConfiguredStreams.filter(stream => {
       if (!shouldAutostartConfiguredStream(stream)) {
         return false;
@@ -6368,7 +6439,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       if (configuredStreamHasActiveLiveMatch(stream, liveStreams)) {
         return false;
       }
-      const autostartKey = `${workspaceKey}:${stream.id}`;
+      const autostartKey = `${streamAutostartScopeKey}:${stream.id}`;
       if (configuredStreamAutostartKeysRef.current.has(autostartKey)) {
         return false;
       }
@@ -6449,7 +6520,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             return;
           }
         }
-        const autostartKey = `${workspaceKey}:${stream.id}`;
+        const autostartKey = `${streamAutostartScopeKey}:${stream.id}`;
         if (configuredStreamAutostartKeysRef.current.has(autostartKey)) {
           continue;
         }
@@ -6490,7 +6561,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             return;
           }
         }
-        const autostartKey = `${workspaceKey}:${stream.id}`;
+        const autostartKey = `${streamAutostartScopeKey}:${stream.id}`;
         if (configuredStreamAutostartKeysRef.current.has(autostartKey)) {
           continue;
         }
@@ -6527,6 +6598,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     configuredFocusedStreams,
     agentId,
     activeRouteSessionId,
+    canAutostartConfiguredWorkspaceStreams,
     concreteRouteSessionId,
     desktopStreamStartState,
     draftSessionId,
@@ -6536,7 +6608,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
     isDefaultSelectedWorkspace,
     liveStreams,
     liveStreamsRef,
+    remoteHeaderSelectedDeviceId,
+    remoteScopeDeviceId,
     resolvedRemoteWorkspaceId,
+    routeDeviceId,
     selectedWorkspace.id,
     selectedWorkspace.runtimeConfig?.resourcePolicy?.maxAutostartVisualStreams,
     streamSessionId,
@@ -6547,12 +6622,22 @@ export const NewChatPage = React.memo(function NewChatPage() {
     if (concreteRouteSessionId || visibleConfiguredStreams.length === 0) {
       return;
     }
+    if (!canAutostartConfiguredWorkspaceStreams) {
+      return;
+    }
     if (!desktopLiveStream || desktopStreamStartState === 'starting') {
       return;
     }
 
     const workspaceKey =
       resolvedRemoteWorkspaceId || (!isDefaultSelectedWorkspace ? selectedWorkspace.id : 'default');
+    const streamAutostartScopeKey = [
+      remoteHeaderSelectedDeviceId?.trim() ||
+        remoteScopeDeviceId?.trim() ||
+        routeDeviceId?.trim() ||
+        'device',
+      workspaceKey,
+    ].join(':');
     const maxAutostartVisualStreams = getMaxAutostartWorkspaceVisualStreams(
       selectedWorkspace.runtimeConfig?.resourcePolicy?.maxAutostartVisualStreams
     );
@@ -6565,7 +6650,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       .filter(stream => configuredStreamLaunchState[stream.id] !== 'starting')
       .filter(stream => !configuredStreamHasActiveLiveMatch(stream, liveStreams))
       .filter(stream => {
-        const autostartKey = `${workspaceKey}:side:${stream.id}`;
+        const autostartKey = `${streamAutostartScopeKey}:side:${stream.id}`;
         return !configuredSideStreamAutostartKeysRef.current.has(autostartKey);
       })
       .sort((left, right) => {
@@ -6587,6 +6672,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         : Number.POSITIVE_INFINITY;
       debugNewChatStreams('side-stream-autostart-candidates', {
         workspaceKey,
+        streamAutostartScopeKey,
         maxAutostartVisualStreams,
         activeVisualStreamCount,
         visualStartsRemaining,
@@ -6597,7 +6683,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         if (visualStartsRemaining <= 0) {
           return;
         }
-        const autostartKey = `${workspaceKey}:side:${stream.id}`;
+        const autostartKey = `${streamAutostartScopeKey}:side:${stream.id}`;
         configuredSideStreamAutostartKeysRef.current.add(autostartKey);
         const delayMs = getConfiguredStreamAutostartDelayMs(stream, index);
         if (delayMs > 0) {
@@ -6623,13 +6709,17 @@ export const NewChatPage = React.memo(function NewChatPage() {
     concreteRouteSessionId,
     configuredFocusedStreams,
     configuredStreamLaunchState,
+    canAutostartConfiguredWorkspaceStreams,
     desktopLiveStream,
     desktopStreamStartState,
     handleConfiguredStreamAction,
     isDefaultSelectedWorkspace,
     liveStreams,
     liveStreamsRef,
+    remoteHeaderSelectedDeviceId,
+    remoteScopeDeviceId,
     resolvedRemoteWorkspaceId,
+    routeDeviceId,
     selectedWorkspace.id,
     selectedWorkspace.runtimeConfig?.resourcePolicy?.maxAutostartVisualStreams,
     visibleConfiguredStreams,

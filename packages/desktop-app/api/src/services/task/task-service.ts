@@ -94,6 +94,14 @@ type TodoFileItem = { id?: string; type?: string; status?: string };
 const readNonEmptyString = (value: unknown): string | undefined =>
   typeof value === 'string' && value.trim() ? value.trim() : undefined;
 
+const PLACEHOLDER_TASK_PROMPTS = new Set([
+  'describe the task that should be performed.',
+  'describe the task that should be performed',
+]);
+
+const isPlaceholderTaskPrompt = (value: unknown): boolean =>
+  typeof value === 'string' && PLACEHOLDER_TASK_PROMPTS.has(value.trim().toLowerCase());
+
 const getLatestRunToolResult = (
   run: TaskRunDetail | null | undefined
 ): Record<string, unknown> | null => {
@@ -1208,7 +1216,7 @@ export class TaskService {
       .join(' ')
       .replace(/\s+/g, ' ')
       .trim();
-    if (!normalized) {
+    if (!normalized || isPlaceholderTaskPrompt(normalized)) {
       return undefined;
     }
     const words = normalized

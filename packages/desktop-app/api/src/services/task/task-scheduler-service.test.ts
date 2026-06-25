@@ -472,15 +472,13 @@ describe('TaskSchedulerService polling interval', () => {
         status: 'failed',
       },
     ]);
-    jest
-      .spyOn(chatOrchestratorModule, 'getActiveProviderInvocations')
-      .mockReturnValue([
-        {
-          provider: 'codex',
-          sessionId: 'active-agli-391-session',
-          streamId: 'active-agli-391-session',
-        } as any,
-      ]);
+    jest.spyOn(chatOrchestratorModule, 'getActiveProviderInvocations').mockReturnValue([
+      {
+        provider: 'codex',
+        sessionId: 'active-agli-391-session',
+        streamId: 'active-agli-391-session',
+      } as any,
+    ]);
     (service as any).startTaskExecution = jest.fn().mockResolvedValue({
       runId: 'duplicate-run',
       sessionId: 'duplicate-session',
@@ -867,6 +865,44 @@ describe('TaskSchedulerService polling interval', () => {
       })
     );
     expect(service.taskService.updateTask).toHaveBeenCalledWith(task.id, { nextRunAt: null });
+  });
+
+  it('detects handoff and unresolved todos in legacy agent-scoped task sessions', async () => {
+    const service = createService();
+    const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-agent-scoped-session-'));
+    jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
+    const sessionId = 'agent-scoped-run';
+    const sessionDir = path.join(tempUserData, 'agents', 'aglit-agle-agent', 'sessions', sessionId);
+    fs.mkdirSync(path.join(sessionDir, 'timeline'), { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionDir, 'timeline', 'chunk-000000.jsonl'),
+      JSON.stringify({
+        role: 'tool',
+        tool_name: 'p1_system',
+        content: 'Need input',
+        arguments: { action: 'request_clarification' },
+        timestamp: '2026-06-24T08:16:11.100Z',
+      }) + '\n'
+    );
+    fs.writeFileSync(
+      path.join(sessionDir, 'todo-list.json'),
+      JSON.stringify({
+        items: [{ id: 'todo-1', status: 'pending', content: 'Still needs work' }],
+      })
+    );
+    const run = {
+      id: 'run-wrapper-id',
+      status: 'running',
+      chatSessionId: sessionId,
+      actionSnapshot: { workflowContext: { sessionId } },
+    } as any;
+
+    expect((service as any).readTaskRunUserHandoff(run)).toEqual({
+      action: 'request_clarification',
+      timestamp: '2026-06-24T08:16:11.100Z',
+    });
+    expect((service as any).readTaskRunTodosUnresolved(run)).toBe(true);
+    expect((service as any).readTaskRunTodosResolved(run)).toBe(false);
   });
 
   it('finalizes an orphaned running one-time task when all todos are resolved', async () => {

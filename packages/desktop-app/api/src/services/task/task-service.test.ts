@@ -214,6 +214,14 @@ describe('TaskService email trigger runtime state', () => {
     ]);
   });
 
+  it('does not infer the default placeholder prompt as a task title', () => {
+    expect(
+      (taskService as any).buildChatTaskTitleFromMessage(
+        'Describe the task that should be performed.'
+      )
+    ).toBeUndefined();
+  });
+
   it('links scheduler-created chat sessions to the source task instead of creating a duplicate task', async () => {
     const sourceTask = await taskService.createTask({
       name: 'Fix focused live stream selection',

@@ -902,7 +902,6 @@ export function TaskBoardPanel({
   onRunTask,
   runningTaskId,
   loading = false,
-  syncing = false,
 }: TaskBoardPanelProps) {
   const taskAgentName = agentName.trim() || 'Aglit AI';
   const storeSummaries = useSessionHistoryStore(state => state.summaries);
@@ -1588,20 +1587,22 @@ export function TaskBoardPanel({
                             ) : null}
                             <div className="min-w-0 flex-1">
                               <div className="mb-0.5 flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-neutral-400">
-                                <Bot className="h-3 w-3" />
                                 <span>Update</span>
                               </div>
-                              <div
-                                className={`line-clamp-3 text-xs leading-5 text-neutral-600 ${
-                                  latestIsReasoning ||
-                                  latestKind === 'thought' ||
-                                  latestKind === 'reason' ||
-                                  latestKind === 'reasoning'
-                                    ? 'italic'
-                                    : ''
-                                }`}
-                              >
-                                {agentUpdate || fallbackPreview}
+                              <div className="flex items-start gap-1.5">
+                                <Bot className="mt-0.5 h-3.5 w-3.5 shrink-0 text-neutral-400" />
+                                <div
+                                  className={`line-clamp-3 min-w-0 text-xs leading-5 text-neutral-600 ${
+                                    latestIsReasoning ||
+                                    latestKind === 'thought' ||
+                                    latestKind === 'reason' ||
+                                    latestKind === 'reasoning'
+                                      ? 'italic'
+                                      : ''
+                                  }`}
+                                >
+                                  {agentUpdate || fallbackPreview}
+                                </div>
                               </div>
                             </div>
                           </div>

@@ -2893,12 +2893,34 @@ export class TaskSchedulerService {
     return Array.from(new Set(candidates.map(value => value.trim())));
   }
 
-  private getSessionTimelineDir(sessionId: string): string | null {
+  private getTaskRunSessionPaths(sessionId: string): string[] {
+    let userDataPath: string;
     try {
-      return path.join(PathManager.getUserDataPath(), 'sessions', sessionId, 'timeline');
+      userDataPath = PathManager.getUserDataPath();
     } catch {
-      return null;
+      return [];
     }
+
+    const candidates = [path.join(userDataPath, 'sessions', sessionId)];
+    try {
+      const agentsPath = path.join(userDataPath, 'agents');
+      for (const entry of fs.readdirSync(agentsPath, { withFileTypes: true })) {
+        if (!entry.isDirectory() || entry.name.startsWith('.')) {
+          continue;
+        }
+        candidates.push(path.join(agentsPath, entry.name, 'sessions', sessionId));
+      }
+    } catch {
+      // Legacy agent-scoped sessions are optional; fall back to the canonical path.
+    }
+
+    return Array.from(new Set(candidates)).filter(sessionPath => fs.existsSync(sessionPath));
+  }
+
+  private getSessionTimelineDirs(sessionId: string): string[] {
+    return this.getTaskRunSessionPaths(sessionId)
+      .map(sessionPath => path.join(sessionPath, 'timeline'))
+      .filter(timelineDir => fs.existsSync(timelineDir));
   }
 
   private readTaskRunUserHandoff(run: TaskRunDetail): {
@@ -2906,61 +2928,59 @@ export class TaskSchedulerService {
     timestamp?: string;
   } | null {
     for (const sessionId of this.getTaskRunSessionIds(run)) {
-      const timelineDir = this.getSessionTimelineDir(sessionId);
-      if (!timelineDir || !fs.existsSync(timelineDir)) {
-        continue;
-      }
-      let entries: string[];
-      try {
-        entries = fs.readdirSync(timelineDir).filter(fileName => fileName.endsWith('.jsonl'));
-      } catch {
-        continue;
-      }
-      for (const fileName of entries.sort()) {
-        const filePath = path.join(timelineDir, fileName);
-        let content: string;
+      for (const timelineDir of this.getSessionTimelineDirs(sessionId)) {
+        let entries: string[];
         try {
-          content = fs.readFileSync(filePath, 'utf8');
+          entries = fs.readdirSync(timelineDir).filter(fileName => fileName.endsWith('.jsonl'));
         } catch {
           continue;
         }
-        for (const line of content.split(/\r?\n/)) {
-          if (!line.trim()) {
-            continue;
-          }
-          let event: {
-            role?: unknown;
-            tool_name?: unknown;
-            content?: unknown;
-            arguments?: unknown;
-            is_error?: unknown;
-            timestamp?: unknown;
-          };
+        for (const fileName of entries.sort()) {
+          const filePath = path.join(timelineDir, fileName);
+          let content: string;
           try {
-            event = JSON.parse(line) as typeof event;
+            content = fs.readFileSync(filePath, 'utf8');
           } catch {
             continue;
           }
-          if (
-            event.role !== 'tool' ||
-            event.tool_name !== 'p1_system' ||
-            event.is_error === true ||
-            event.content === 'PENDING_EXECUTION'
-          ) {
-            continue;
-          }
-          const args =
-            event.arguments && typeof event.arguments === 'object'
-              ? (event.arguments as Record<string, unknown>)
-              : {};
-          const action = typeof args.action === 'string' ? args.action : '';
-          if (action === 'respond_to_user' || action === 'request_clarification') {
-            return {
-              action,
-              ...(typeof event.timestamp === 'string' && event.timestamp.trim()
-                ? { timestamp: event.timestamp }
-                : {}),
+          for (const line of content.split(/\r?\n/)) {
+            if (!line.trim()) {
+              continue;
+            }
+            let event: {
+              role?: unknown;
+              tool_name?: unknown;
+              content?: unknown;
+              arguments?: unknown;
+              is_error?: unknown;
+              timestamp?: unknown;
             };
+            try {
+              event = JSON.parse(line) as typeof event;
+            } catch {
+              continue;
+            }
+            if (
+              event.role !== 'tool' ||
+              event.tool_name !== 'p1_system' ||
+              event.is_error === true ||
+              event.content === 'PENDING_EXECUTION'
+            ) {
+              continue;
+            }
+            const args =
+              event.arguments && typeof event.arguments === 'object'
+                ? (event.arguments as Record<string, unknown>)
+                : {};
+            const action = typeof args.action === 'string' ? args.action : '';
+            if (action === 'respond_to_user' || action === 'request_clarification') {
+              return {
+                action,
+                ...(typeof event.timestamp === 'string' && event.timestamp.trim()
+                  ? { timestamp: event.timestamp }
+                  : {}),
+              };
+            }
           }
         }
       }
@@ -2970,59 +2990,48 @@ export class TaskSchedulerService {
 
   private readTaskRunTodosResolved(run: TaskRunDetail): boolean {
     for (const sessionId of this.getTaskRunSessionIds(run)) {
-      let todoPath: string;
-      try {
-        todoPath = path.join(
-          PathManager.getUserDataPath(),
-          'sessions',
-          sessionId,
-          'todo-list.json'
-        );
-      } catch {
-        continue;
-      }
-      if (!fs.existsSync(todoPath)) {
-        continue;
-      }
-      let parsed: { items?: unknown; todos?: unknown } | unknown[];
-      try {
-        parsed = JSON.parse(fs.readFileSync(todoPath, 'utf8')) as
-          | { items?: unknown; todos?: unknown }
-          | unknown[];
-      } catch {
-        continue;
-      }
-      const items = Array.isArray(parsed)
-        ? parsed
-        : Array.isArray(parsed.items)
-          ? parsed.items
-          : Array.isArray(parsed.todos)
-            ? parsed.todos
-            : [];
-      if (items.length === 0) {
-        continue;
-      }
-      const todoItems = items.filter(item => {
-        if (!item || typeof item !== 'object') {
-          return false;
+      for (const sessionPath of this.getTaskRunSessionPaths(sessionId)) {
+        const todoPath = path.join(sessionPath, 'todo-list.json');
+        let parsed: { items?: unknown; todos?: unknown } | unknown[];
+        try {
+          parsed = JSON.parse(fs.readFileSync(todoPath, 'utf8')) as
+            | { items?: unknown; todos?: unknown }
+            | unknown[];
+        } catch {
+          continue;
         }
-        const type = (item as Record<string, unknown>).type;
-        return type === undefined || type === 'todo';
-      });
-      if (todoItems.length === 0) {
-        continue;
-      }
-      const unresolved = todoItems.filter(item => {
-        const status =
-          typeof (item as Record<string, unknown>).status === 'string'
-            ? String((item as Record<string, unknown>).status)
-                .trim()
-                .toLowerCase()
-            : '';
-        return status !== 'completed' && status !== 'cancelled';
-      });
-      if (unresolved.length === 0) {
-        return true;
+        const items = Array.isArray(parsed)
+          ? parsed
+          : Array.isArray(parsed.items)
+            ? parsed.items
+            : Array.isArray(parsed.todos)
+              ? parsed.todos
+              : [];
+        if (items.length === 0) {
+          continue;
+        }
+        const todoItems = items.filter(item => {
+          if (!item || typeof item !== 'object') {
+            return false;
+          }
+          const type = (item as Record<string, unknown>).type;
+          return type === undefined || type === 'todo';
+        });
+        if (todoItems.length === 0) {
+          continue;
+        }
+        const unresolved = todoItems.filter(item => {
+          const status =
+            typeof (item as Record<string, unknown>).status === 'string'
+              ? String((item as Record<string, unknown>).status)
+                  .trim()
+                  .toLowerCase()
+              : '';
+          return status !== 'completed' && status !== 'cancelled';
+        });
+        if (unresolved.length === 0) {
+          return true;
+        }
       }
     }
     return false;
@@ -3030,54 +3039,46 @@ export class TaskSchedulerService {
 
   private readTaskRunTodosUnresolved(run: TaskRunDetail): boolean {
     for (const sessionId of this.getTaskRunSessionIds(run)) {
-      let todoPath: string;
-      try {
-        todoPath = path.join(
-          PathManager.getUserDataPath(),
-          'sessions',
-          sessionId,
-          'todo-list.json'
-        );
-      } catch {
-        continue;
-      }
-      if (!fs.existsSync(todoPath)) {
-        continue;
-      }
-      let parsed: { items?: unknown; todos?: unknown } | unknown[];
-      try {
-        parsed = JSON.parse(fs.readFileSync(todoPath, 'utf8')) as
-          | { items?: unknown; todos?: unknown }
-          | unknown[];
-      } catch {
-        continue;
-      }
-      const items = Array.isArray(parsed)
-        ? parsed
-        : Array.isArray(parsed.items)
-          ? parsed.items
-          : Array.isArray(parsed.todos)
-            ? parsed.todos
-            : [];
-      const todoItems = items.filter(item => {
-        if (!item || typeof item !== 'object') {
-          return false;
+      for (const sessionPath of this.getTaskRunSessionPaths(sessionId)) {
+        const todoPath = path.join(sessionPath, 'todo-list.json');
+        let parsed: { items?: unknown; todos?: unknown } | unknown[];
+        try {
+          parsed = JSON.parse(fs.readFileSync(todoPath, 'utf8')) as
+            | { items?: unknown; todos?: unknown }
+            | unknown[];
+        } catch {
+          continue;
         }
-        const type = (item as Record<string, unknown>).type;
-        return type === undefined || type === 'todo';
-      });
-      if (todoItems.length === 0) {
-        continue;
+        const items = Array.isArray(parsed)
+          ? parsed
+          : Array.isArray(parsed.items)
+            ? parsed.items
+            : Array.isArray(parsed.todos)
+              ? parsed.todos
+              : [];
+        const todoItems = items.filter(item => {
+          if (!item || typeof item !== 'object') {
+            return false;
+          }
+          const type = (item as Record<string, unknown>).type;
+          return type === undefined || type === 'todo';
+        });
+        if (todoItems.length === 0) {
+          continue;
+        }
+        const hasUnresolved = todoItems.some(item => {
+          const status =
+            typeof (item as Record<string, unknown>).status === 'string'
+              ? String((item as Record<string, unknown>).status)
+                  .trim()
+                  .toLowerCase()
+              : '';
+          return status !== 'completed' && status !== 'cancelled';
+        });
+        if (hasUnresolved) {
+          return true;
+        }
       }
-      return todoItems.some(item => {
-        const status =
-          typeof (item as Record<string, unknown>).status === 'string'
-            ? String((item as Record<string, unknown>).status)
-                .trim()
-                .toLowerCase()
-            : '';
-        return status !== 'completed' && status !== 'cancelled';
-      });
     }
     return false;
   }
@@ -3344,9 +3345,8 @@ export class TaskSchedulerService {
     }
 
     const providerStillActive =
-      runStatus === 'failed'
-        ? this.isTaskRunProviderActive(provisionalRun)
-        : runStatus === 'succeeded' && isChatSendMessageTask;
+      (runStatus === 'failed' || (runStatus === 'succeeded' && isChatSendMessageTask)) &&
+      this.isTaskRunProviderActive(provisionalRun);
 
     if (providerStillActive) {
       try {

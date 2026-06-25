@@ -763,7 +763,7 @@ export function removeSessionEventSubscriber(
  * Broadcast a session event to all global subscribers.
  * Only broadcasts "important" events that clients need to know about.
  */
-function broadcastSessionEventGlobally(
+export function broadcastSessionEventGlobally(
   sessionId: string,
   agentId: string | undefined,
   event: Record<string, unknown>
@@ -4790,7 +4790,10 @@ export class ChatOrchestratorService {
       hostEnv.ORIG_HOME = hostHomeDir;
       hostEnv.HOME = hostHomeDir;
       hostEnv.CODEX_HOME = codexHomeOverride.codexDir;
+      hostEnv.CODEX_HOME_DIR = codexHomeOverride.codexDir;
       hostEnv.CODEX_CONFIG_DIR = codexHomeOverride.codexConfigDir;
+      hostEnv.CODEX_XDG_CONFIG_DIR = codexHomeOverride.codexConfigDir;
+      hostEnv.XDG_CONFIG_HOME = path.dirname(codexHomeOverride.codexConfigDir);
     }
 
     if (provider === 'claude') {

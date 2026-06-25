@@ -1547,7 +1547,6 @@ export const TasksPage = React.memo(function TasksPage() {
     primaryAgentId: taskAgentId,
     primaryAgentName,
     isRemoteScopedPage,
-    isResolvingRoutedWorkspace,
   } = useRemoteWorkspaceSelection();
   const [taskSearch, setTaskSearch] = React.useState('');
   const currentWeekStartMs = React.useMemo(() => startOfWeek(new Date()).getTime(), []);
@@ -1953,12 +1952,6 @@ export const TasksPage = React.memo(function TasksPage() {
       (shouldLoadTasks &&
         allowTaskHardLoading &&
         (tasksQuery.isLoading || tasksQuery.isFetching || sessionTasksLoading)));
-  const tasksSyncing = Boolean(
-    shouldLoadTasks &&
-    !tasksLoading &&
-    (tasksQuery.isLoading || tasksQuery.isFetching || sessionTasksLoading)
-  );
-
   const handleTaskClick = React.useCallback(
     (summary: P1ChatConversationSummary) => {
       const context = getSummaryContext(summary);

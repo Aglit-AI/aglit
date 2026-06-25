@@ -221,7 +221,7 @@ const hasTaskProgressSignal = (summary: P1ChatConversationSummary): boolean => {
   const context = getSummaryContext(summary);
   const task = getTaskRecord(summary);
   for (const value of [
-    summary.updatedAt,
+    summary.lastActivity,
     context?.recentPreviewFirstMessage,
     context?.recentPreviewLatestMessage,
     context?.latestRunStatus,

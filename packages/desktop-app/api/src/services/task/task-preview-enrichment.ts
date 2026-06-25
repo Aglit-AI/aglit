@@ -19,6 +19,7 @@ type RecentConversationSource = {
 type TaskRecentPreview = {
   chatSessionId: string;
   framePath?: string;
+  framePaths?: string[];
   firstMessage?: string;
   latestMessage?: string;
   latestKind?: string;
@@ -42,6 +43,17 @@ const asRecord = (value: unknown): Record<string, unknown> | null =>
 
 const readTrimmedString = (value: unknown): string | undefined =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
+
+const readStringList = (value: unknown): string[] => {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value
+    .map(readTrimmedString)
+    .filter((candidate): candidate is string => Boolean(candidate));
+};
+
+const uniqueStrings = (values: string[]): string[] => Array.from(new Set(values));
 
 const readBoolean = (value: unknown): boolean | undefined =>
   typeof value === 'boolean' ? value : undefined;
@@ -121,7 +133,17 @@ const getConversationRecentPreview = (
     return null;
   }
 
-  const framePath = readTrimmedString(context.recentPreviewFramePath);
+  const framePaths = uniqueStrings([
+    ...readStringList(context.recentPreviewFramePaths),
+    ...readStringList(context.previewFramePaths),
+    ...(readTrimmedString(context.recentPreviewFramePath)
+      ? [readTrimmedString(context.recentPreviewFramePath)!]
+      : []),
+    ...(readTrimmedString(context.previewFramePath)
+      ? [readTrimmedString(context.previewFramePath)!]
+      : []),
+  ]);
+  const framePath = framePaths[0];
   const firstMessage = readTrimmedString(context.recentPreviewFirstMessage);
   const latestMessage = readTrimmedString(context.recentPreviewLatestMessage);
   const latestKind = readTrimmedString(context.recentPreviewLatestKind);
@@ -134,6 +156,7 @@ const getConversationRecentPreview = (
   return {
     chatSessionId: conversation.id,
     ...(framePath ? { framePath } : {}),
+    ...(framePaths.length > 0 ? { framePaths } : {}),
     ...(firstMessage ? { firstMessage } : {}),
     ...(latestMessage ? { latestMessage } : {}),
     ...(latestKind ? { latestKind } : {}),
@@ -169,6 +192,9 @@ const applyPreviewToTask = (task: Task, preview: TaskRecentPreview | undefined):
 
   if (preview.framePath) {
     next.recentPreviewFramePath = preview.framePath;
+  }
+  if (preview.framePaths && preview.framePaths.length > 0) {
+    next.recentPreviewFramePaths = preview.framePaths;
   }
   if (preview.firstMessage) {
     next.recentPreviewFirstMessage = preview.firstMessage;
