@@ -1749,6 +1749,17 @@ export class RuntimeGenerationSupervisor {
     const managedDeviceName = getManagedRemoteAccessDeviceName();
     const niceValue = getManagedGenerationNiceValue();
     const launchCommand = buildManagedGenerationLaunchCommand(executablePath, args, niceValue);
+    const managedWebRtcFanoutEnv = [
+      'AGLIT_WEBRTC_MEDIA_FANOUT',
+      'AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL',
+      'AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL',
+    ].reduce<Record<string, string>>((env, key) => {
+      const value = process.env[key]?.trim();
+      if (value) {
+        env[key] = value;
+      }
+      return env;
+    }, {});
     const child = spawn(launchCommand.command, launchCommand.args, {
       cwd: path.dirname(executablePath),
       env: {
@@ -1779,6 +1790,7 @@ export class RuntimeGenerationSupervisor {
         AGLIT_DISABLE_EVALUATION_PUBLISHER: '1',
         AGLIT_ENABLE_WORKSPACE_START_STREAM_HEARTBEAT:
           process.env.AGLIT_ENABLE_WORKSPACE_START_STREAM_HEARTBEAT || '0',
+        ...managedWebRtcFanoutEnv,
         AGLIT_DEPLOY_GENERATION_ID: id,
         AGLIT_ALLOW_MULTIPLE_INSTANCES: '1',
         AGLIT_RUNTIME_SUPERVISOR: '0',

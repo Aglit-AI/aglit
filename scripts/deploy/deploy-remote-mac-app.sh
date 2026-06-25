@@ -45,12 +45,12 @@ EOF
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 if [[ -f "$ROOT_DIR/.env.local" ]]; then
   while IFS='=' read -r key value; do
-    [[ "$key" == AGLIT_CLOUDFLARE_TURN_KEY_ID || "$key" == AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN || "$key" == AGLIT_CLOUDFLARE_TURN_TTL_SECONDS ]] || continue
+    [[ "$key" == AGLIT_CLOUDFLARE_TURN_KEY_ID || "$key" == AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN || "$key" == AGLIT_CLOUDFLARE_TURN_TTL_SECONDS || "$key" == AGLIT_WEBRTC_MEDIA_FANOUT || "$key" == AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL || "$key" == AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL ]] || continue
     value="${value%$'\r'}"
     value="${value%\"}"
     value="${value#\"}"
     export "$key=$value"
-  done < <(grep -E '^(AGLIT_CLOUDFLARE_TURN_KEY_ID|AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN|AGLIT_CLOUDFLARE_TURN_TTL_SECONDS)=' "$ROOT_DIR/.env.local" || true)
+  done < <(grep -E '^(AGLIT_CLOUDFLARE_TURN_KEY_ID|AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN|AGLIT_CLOUDFLARE_TURN_TTL_SECONDS|AGLIT_WEBRTC_MEDIA_FANOUT|AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL|AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL)=' "$ROOT_DIR/.env.local" || true)
 fi
 MANAGED_DEVICE_REGISTRY_PATH="$ROOT_DIR/packages/public-api/src/worker/managed-device-registry.json"
 HOST_ID=""
@@ -758,7 +758,7 @@ deploy_host_runtime_targets() {
   echo "Deploying managed mac host runtime target(s)..."
   local host_env_cmd
   host_env_cmd="$(
-    printf 'env PATH=%q PYTHONDONTWRITEBYTECODE=%q HOST_RUNTIME_DEPLOY_ROOT=%q HOST_RUNTIME_DEPLOY_ID=%q HOST_RUNTIME_PAYLOAD_APP=%q HOST_RUNTIME_TARGET_APP=%q HOST_RUNTIME_TARGETS_B64=%q HOST_RUNTIME_SMOKE_WAIT_SECONDS=%q AGLIT_CLOUDFLARE_TURN_KEY_ID=%q AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q AGLIT_MANAGED_GENERATION_NICE=%q AGLIT_MANAGED_GENERATIONS_KEEP=%q python3 -' \
+    printf 'env PATH=%q PYTHONDONTWRITEBYTECODE=%q HOST_RUNTIME_DEPLOY_ROOT=%q HOST_RUNTIME_DEPLOY_ID=%q HOST_RUNTIME_PAYLOAD_APP=%q HOST_RUNTIME_TARGET_APP=%q HOST_RUNTIME_TARGETS_B64=%q HOST_RUNTIME_SMOKE_WAIT_SECONDS=%q AGLIT_CLOUDFLARE_TURN_KEY_ID=%q AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q AGLIT_WEBRTC_MEDIA_FANOUT=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL=%q AGLIT_MANAGED_GENERATION_NICE=%q AGLIT_MANAGED_GENERATIONS_KEEP=%q python3 -' \
       '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin' \
       '1' \
       "$DEPLOY_ROOT" \
@@ -770,6 +770,9 @@ deploy_host_runtime_targets() {
       "${AGLIT_CLOUDFLARE_TURN_KEY_ID:-}" \
       "${AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN:-}" \
       "${AGLIT_CLOUDFLARE_TURN_TTL_SECONDS:-}" \
+      "${AGLIT_WEBRTC_MEDIA_FANOUT:-}" \
+      "${AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL:-}" \
+      "${AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL:-}" \
       "${AGLIT_MANAGED_GENERATION_NICE:-}" \
       "${AGLIT_MANAGED_GENERATIONS_KEEP:-2}"
   )"
@@ -785,6 +788,9 @@ deploy_host_runtime_targets() {
       AGLIT_CLOUDFLARE_TURN_KEY_ID="${AGLIT_CLOUDFLARE_TURN_KEY_ID:-}" \
       AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN="${AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN:-}" \
       AGLIT_CLOUDFLARE_TURN_TTL_SECONDS="${AGLIT_CLOUDFLARE_TURN_TTL_SECONDS:-}" \
+      AGLIT_WEBRTC_MEDIA_FANOUT="${AGLIT_WEBRTC_MEDIA_FANOUT:-}" \
+      AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL="${AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL:-}" \
+      AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL="${AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL:-}" \
       AGLIT_MANAGED_GENERATION_NICE="${AGLIT_MANAGED_GENERATION_NICE:-}" \
       AGLIT_MANAGED_GENERATIONS_KEEP="${AGLIT_MANAGED_GENERATIONS_KEEP:-2}" \
       python3 - <<'PY'
@@ -855,6 +861,9 @@ def write_launch_agent(app_path, target):
         'AGLIT_CLOUDFLARE_TURN_KEY_ID': os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_ID', ''),
         'AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN': os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN', ''),
         'AGLIT_CLOUDFLARE_TURN_TTL_SECONDS': os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', ''),
+        'AGLIT_WEBRTC_MEDIA_FANOUT': os.environ.get('AGLIT_WEBRTC_MEDIA_FANOUT', ''),
+        'AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL': os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL', ''),
+        'AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL': os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL', ''),
         'AGLIT_MANAGED_GENERATION_NICE': os.environ.get('AGLIT_MANAGED_GENERATION_NICE', ''),
         'AGLIT_MANAGED_APP_RENICE': os.environ.get('AGLIT_MANAGED_APP_RENICE', '1'),
         'AGLIT_MANAGED_APP_NICE': os.environ.get('AGLIT_MANAGED_APP_NICE', '-20'),
@@ -1140,6 +1149,9 @@ def write_launch_agent(app_path, target):
         'AGLIT_CLOUDFLARE_TURN_KEY_ID': os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_ID', ''),
         'AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN': os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN', ''),
         'AGLIT_CLOUDFLARE_TURN_TTL_SECONDS': os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', ''),
+        'AGLIT_WEBRTC_MEDIA_FANOUT': os.environ.get('AGLIT_WEBRTC_MEDIA_FANOUT', ''),
+        'AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL': os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL', ''),
+        'AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL': os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL', ''),
         'AGLIT_MANAGED_GENERATION_NICE': os.environ.get('AGLIT_MANAGED_GENERATION_NICE', ''),
         'AGLIT_MANAGED_APP_RENICE': os.environ.get('AGLIT_MANAGED_APP_RENICE', '1'),
         'AGLIT_MANAGED_APP_NICE': os.environ.get('AGLIT_MANAGED_APP_NICE', '-20'),
@@ -1372,7 +1384,7 @@ fi
 echo "Deploying from host into managed guest VMs..."
 host_fanout_python="$host_payload_app/Contents/Resources/python-standalone/python/bin/python3.11"
 remote_env_cmd="$(
-  printf 'env PATH=%q PYTHONDONTWRITEBYTECODE=%q HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_HOST_IDENTIFIER=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_GUEST_TARGETS_B64=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_ALLOW_UNSUPERVISED_CUTOVER=%q HOST_FANOUT_FORCE_LEGACY_CUTOVER=%q HOST_FANOUT_CAPTURE_DISPLAY=%q HOST_FANOUT_GUEST_LOCK_TTL_SECONDS=%q HOST_FANOUT_PROMOTE_TIMEOUT_SECONDS=%q HOST_FANOUT_GUEST_METADATA_TIMEOUT_SECONDS=%q AGLIT_CLOUDFLARE_TURN_KEY_ID=%q AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q AGLIT_MANAGED_GENERATION_NICE=%q AGLIT_MANAGED_GENERATIONS_KEEP=%q %q -' \
+  printf 'env PATH=%q PYTHONDONTWRITEBYTECODE=%q HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_HOST_IDENTIFIER=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_GUEST_TARGETS_B64=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_ALLOW_UNSUPERVISED_CUTOVER=%q HOST_FANOUT_FORCE_LEGACY_CUTOVER=%q HOST_FANOUT_CAPTURE_DISPLAY=%q HOST_FANOUT_GUEST_LOCK_TTL_SECONDS=%q HOST_FANOUT_PROMOTE_TIMEOUT_SECONDS=%q HOST_FANOUT_GUEST_METADATA_TIMEOUT_SECONDS=%q AGLIT_CLOUDFLARE_TURN_KEY_ID=%q AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q AGLIT_WEBRTC_MEDIA_FANOUT=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL=%q AGLIT_MANAGED_GENERATION_NICE=%q AGLIT_MANAGED_GENERATIONS_KEEP=%q %q -' \
     '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin' \
     '1' \
     "$DEPLOY_ROOT" \
@@ -1396,6 +1408,9 @@ remote_env_cmd="$(
     "${AGLIT_CLOUDFLARE_TURN_KEY_ID:-}" \
     "${AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN:-}" \
     "${AGLIT_CLOUDFLARE_TURN_TTL_SECONDS:-}" \
+    "${AGLIT_WEBRTC_MEDIA_FANOUT:-}" \
+    "${AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL:-}" \
+    "${AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL:-}" \
     "${AGLIT_MANAGED_GENERATION_NICE:-}" \
     "${AGLIT_MANAGED_GENERATIONS_KEEP:-2}" \
     "$host_fanout_python"
@@ -1423,6 +1438,9 @@ if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
     AGLIT_CLOUDFLARE_TURN_KEY_ID="${AGLIT_CLOUDFLARE_TURN_KEY_ID:-}" \
     AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN="${AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN:-}" \
     AGLIT_CLOUDFLARE_TURN_TTL_SECONDS="${AGLIT_CLOUDFLARE_TURN_TTL_SECONDS:-}" \
+    AGLIT_WEBRTC_MEDIA_FANOUT="${AGLIT_WEBRTC_MEDIA_FANOUT:-}" \
+    AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL="${AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL:-}" \
+    AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL="${AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL:-}" \
     AGLIT_MANAGED_GENERATION_NICE="${AGLIT_MANAGED_GENERATION_NICE:-}" \
     AGLIT_MANAGED_GENERATIONS_KEEP="${AGLIT_MANAGED_GENERATIONS_KEEP:-2}" \
     python3 - <<'PY'
@@ -3562,7 +3580,7 @@ launchctl bootout "gui/$uid/$watchdog_label" >/dev/null 2>&1 || true
 launchctl enable "gui/$uid/$watchdog_label" >/dev/null 2>&1 || true
 launchctl bootstrap "gui/$uid" "$watchdog_plist" || launchctl load -w "$watchdog_plist" || true
 launchctl kickstart -k "gui/$uid/$watchdog_label" >/dev/null 2>&1 || true
-AGLIT_MANAGED_APP_PATH={q(app_path)} AGLIT_MANAGED_DEVICE_ID={q(device_id)} AGLIT_MANAGED_DEVICE_NAME={q(device_name)} AGLIT_MANAGED_REQUIRE_TWO_FACTOR={q('1' if require_two_factor else '0')} AGLIT_EMAIL_TASK_TRIGGERS_ENABLED={q('1' if email_task_triggers_enabled else '0')} AGLIT_MANAGED_WORKSPACE_IDS={q(managed_workspace_ids_csv)} AGLIT_CLOUDFLARE_TURN_KEY_ID={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_ID', ''))} AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN', ''))} AGLIT_CLOUDFLARE_TURN_TTL_SECONDS={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', ''))} AGLIT_PROXY_DUMMY_TOKEN={q(os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'))} AGLIT_LOCAL_MODEL_PROXY_BASE_URL={q(os.environ.get('AGLIT_LOCAL_MODEL_PROXY_BASE_URL', 'http://127.0.0.1:49281/v1'))} AGLIT_MANAGED_PLIST_PATH="$plist_path" python3 - <<'AGLIT_MANAGED_PLIST_PY'
+AGLIT_MANAGED_APP_PATH={q(app_path)} AGLIT_MANAGED_DEVICE_ID={q(device_id)} AGLIT_MANAGED_DEVICE_NAME={q(device_name)} AGLIT_MANAGED_REQUIRE_TWO_FACTOR={q('1' if require_two_factor else '0')} AGLIT_EMAIL_TASK_TRIGGERS_ENABLED={q('1' if email_task_triggers_enabled else '0')} AGLIT_MANAGED_WORKSPACE_IDS={q(managed_workspace_ids_csv)} AGLIT_CLOUDFLARE_TURN_KEY_ID={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_ID', ''))} AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN', ''))} AGLIT_CLOUDFLARE_TURN_TTL_SECONDS={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', ''))} AGLIT_WEBRTC_MEDIA_FANOUT={q(os.environ.get('AGLIT_WEBRTC_MEDIA_FANOUT', ''))} AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL={q(os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL', ''))} AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL={q(os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL', ''))} AGLIT_PROXY_DUMMY_TOKEN={q(os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'))} AGLIT_LOCAL_MODEL_PROXY_BASE_URL={q(os.environ.get('AGLIT_LOCAL_MODEL_PROXY_BASE_URL', 'http://127.0.0.1:49281/v1'))} AGLIT_MANAGED_PLIST_PATH="$plist_path" python3 - <<'AGLIT_MANAGED_PLIST_PY'
 import os
 import plistlib
 
@@ -3583,6 +3601,9 @@ managed_workspace_ids = os.environ['AGLIT_MANAGED_WORKSPACE_IDS']
 cloudflare_turn_key_id = os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_ID', '').strip()
 cloudflare_turn_key_api_token = os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN', '').strip()
 cloudflare_turn_ttl_seconds = os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', '').strip()
+webrtc_media_fanout = os.environ.get('AGLIT_WEBRTC_MEDIA_FANOUT', '').strip()
+cloudflare_stream_webrtc_publish_url = os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL', '').strip()
+cloudflare_stream_webrtc_playback_url = os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL', '').strip()
 proxy_dummy_token = os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', '').strip()
 local_model_proxy_base_url = os.environ.get('AGLIT_LOCAL_MODEL_PROXY_BASE_URL', '').strip()
 plist_path = os.environ['AGLIT_MANAGED_PLIST_PATH']
@@ -3632,6 +3653,12 @@ if cloudflare_turn_key_id and cloudflare_turn_key_api_token:
     payload['EnvironmentVariables']['AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN'] = cloudflare_turn_key_api_token
     if cloudflare_turn_ttl_seconds:
         payload['EnvironmentVariables']['AGLIT_CLOUDFLARE_TURN_TTL_SECONDS'] = cloudflare_turn_ttl_seconds
+if webrtc_media_fanout:
+    payload['EnvironmentVariables']['AGLIT_WEBRTC_MEDIA_FANOUT'] = webrtc_media_fanout
+if cloudflare_stream_webrtc_publish_url:
+    payload['EnvironmentVariables']['AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL'] = cloudflare_stream_webrtc_publish_url
+if cloudflare_stream_webrtc_playback_url:
+    payload['EnvironmentVariables']['AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL'] = cloudflare_stream_webrtc_playback_url
 if proxy_dummy_token:
     payload['EnvironmentVariables']['AGLIT_PROXY_DUMMY_TOKEN'] = proxy_dummy_token
 if local_model_proxy_base_url:
@@ -6410,7 +6437,7 @@ launchctl bootout "gui/$uid/$watchdog_label" >/dev/null 2>&1 || true
 launchctl enable "gui/$uid/$watchdog_label" >/dev/null 2>&1 || true
 launchctl bootstrap "gui/$uid" "$watchdog_plist" || launchctl load -w "$watchdog_plist" || true
 launchctl kickstart -k "gui/$uid/$watchdog_label" >/dev/null 2>&1 || true
-AGLIT_MANAGED_APP_PATH={q(app_path)} AGLIT_MANAGED_DEVICE_ID={q(device_id)} AGLIT_MANAGED_DEVICE_NAME={q(device_name)} AGLIT_MANAGED_REQUIRE_TWO_FACTOR={q('1' if require_two_factor else '0')} AGLIT_EMAIL_TASK_TRIGGERS_ENABLED={q('1' if email_task_triggers_enabled else '0')} AGLIT_MANAGED_WORKSPACE_IDS={q(managed_workspace_ids_csv)} AGLIT_CLOUDFLARE_TURN_KEY_ID={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_ID', ''))} AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN', ''))} AGLIT_CLOUDFLARE_TURN_TTL_SECONDS={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', ''))} AGLIT_PROXY_DUMMY_TOKEN={q(os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'))} AGLIT_LOCAL_MODEL_PROXY_BASE_URL={q(os.environ.get('AGLIT_LOCAL_MODEL_PROXY_BASE_URL', 'http://127.0.0.1:49281/v1'))} AGLIT_MANAGED_PLIST_PATH="$plist_path" python3 - <<'AGLIT_MANAGED_PLIST_PY'
+AGLIT_MANAGED_APP_PATH={q(app_path)} AGLIT_MANAGED_DEVICE_ID={q(device_id)} AGLIT_MANAGED_DEVICE_NAME={q(device_name)} AGLIT_MANAGED_REQUIRE_TWO_FACTOR={q('1' if require_two_factor else '0')} AGLIT_EMAIL_TASK_TRIGGERS_ENABLED={q('1' if email_task_triggers_enabled else '0')} AGLIT_MANAGED_WORKSPACE_IDS={q(managed_workspace_ids_csv)} AGLIT_CLOUDFLARE_TURN_KEY_ID={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_ID', ''))} AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN', ''))} AGLIT_CLOUDFLARE_TURN_TTL_SECONDS={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', ''))} AGLIT_WEBRTC_MEDIA_FANOUT={q(os.environ.get('AGLIT_WEBRTC_MEDIA_FANOUT', ''))} AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL={q(os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL', ''))} AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL={q(os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL', ''))} AGLIT_PROXY_DUMMY_TOKEN={q(os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'))} AGLIT_LOCAL_MODEL_PROXY_BASE_URL={q(os.environ.get('AGLIT_LOCAL_MODEL_PROXY_BASE_URL', 'http://127.0.0.1:49281/v1'))} AGLIT_MANAGED_PLIST_PATH="$plist_path" python3 - <<'AGLIT_MANAGED_PLIST_PY'
 import os
 import plistlib
 
@@ -6431,6 +6458,9 @@ managed_workspace_ids = os.environ['AGLIT_MANAGED_WORKSPACE_IDS']
 cloudflare_turn_key_id = os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_ID', '').strip()
 cloudflare_turn_key_api_token = os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN', '').strip()
 cloudflare_turn_ttl_seconds = os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', '').strip()
+webrtc_media_fanout = os.environ.get('AGLIT_WEBRTC_MEDIA_FANOUT', '').strip()
+cloudflare_stream_webrtc_publish_url = os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL', '').strip()
+cloudflare_stream_webrtc_playback_url = os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL', '').strip()
 proxy_dummy_token = os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', '').strip()
 local_model_proxy_base_url = os.environ.get('AGLIT_LOCAL_MODEL_PROXY_BASE_URL', '').strip()
 plist_path = os.environ['AGLIT_MANAGED_PLIST_PATH']
@@ -6480,6 +6510,12 @@ if cloudflare_turn_key_id and cloudflare_turn_key_api_token:
     payload['EnvironmentVariables']['AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN'] = cloudflare_turn_key_api_token
     if cloudflare_turn_ttl_seconds:
         payload['EnvironmentVariables']['AGLIT_CLOUDFLARE_TURN_TTL_SECONDS'] = cloudflare_turn_ttl_seconds
+if webrtc_media_fanout:
+    payload['EnvironmentVariables']['AGLIT_WEBRTC_MEDIA_FANOUT'] = webrtc_media_fanout
+if cloudflare_stream_webrtc_publish_url:
+    payload['EnvironmentVariables']['AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL'] = cloudflare_stream_webrtc_publish_url
+if cloudflare_stream_webrtc_playback_url:
+    payload['EnvironmentVariables']['AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL'] = cloudflare_stream_webrtc_playback_url
 if proxy_dummy_token:
     payload['EnvironmentVariables']['AGLIT_PROXY_DUMMY_TOKEN'] = proxy_dummy_token
 if local_model_proxy_base_url:

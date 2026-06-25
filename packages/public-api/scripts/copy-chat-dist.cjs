@@ -76,6 +76,47 @@ function readFileSafe(filePath) {
   }
 }
 
+function collectRemoteAccessAssetRefs(html) {
+  const refs = new Set();
+  const attributePattern = /\b(?:src|href)=["']([^"']+)["']/g;
+  let match;
+  while ((match = attributePattern.exec(html))) {
+    const rawRef = match[1];
+    if (!rawRef.startsWith(`${REMOTE_ACCESS_PAGE_PREFIX}/assets/`)) {
+      continue;
+    }
+    const cleanRef = rawRef.split(/[?#]/, 1)[0];
+    refs.add(cleanRef.slice(`${REMOTE_ACCESS_PAGE_PREFIX}/`.length));
+  }
+  return refs;
+}
+
+function validateRemoteAccessAssetRefs(outputDir) {
+  const missing = [];
+  for (const htmlEntry of HTML_ENTRY_CANDIDATES) {
+    const htmlPath = path.join(outputDir, htmlEntry);
+    if (!existsSync(htmlPath)) {
+      continue;
+    }
+    const html = readFileSync(htmlPath, 'utf8');
+    for (const assetRef of collectRemoteAccessAssetRefs(html)) {
+      if (!existsSync(path.join(outputDir, assetRef))) {
+        missing.push(`${htmlEntry} -> ${REMOTE_ACCESS_PAGE_PREFIX}/${assetRef}`);
+      }
+    }
+  }
+  if (missing.length > 0) {
+    console.error('[copy-chat-dist] Remote access HTML references missing assets:');
+    for (const ref of missing.slice(0, 25)) {
+      console.error(`  - ${ref}`);
+    }
+    if (missing.length > 25) {
+      console.error(`  ... ${missing.length - 25} more`);
+    }
+    process.exit(1);
+  }
+}
+
 function hasUsableDesktopBundle() {
   return Boolean(getDesktopDistIndex());
 }
@@ -281,6 +322,7 @@ const rewriteRootServedRemoteAccessPageEntries = outputDir => {
 };
 
 rewriteRootServedRemoteAccessPageEntries(activeOutputDir);
+validateRemoteAccessAssetRefs(activeOutputDir);
 
 const oauthCallbackBridgeSrc = path.join(webAppPublicDir, 'oauth-callback-bridge.js');
 if (existsSync(oauthCallbackBridgeSrc)) {
