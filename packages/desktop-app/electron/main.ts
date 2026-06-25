@@ -1464,18 +1464,27 @@ try {
     app.setAppUserModelId(WINDOWS_APP_USER_MODEL_ID);
   }
 
-  // Allow overriding Electron's userData directory for smoke tests and power users.
+  // Allow overriding Electron's profile/userData directory for smoke tests,
+  // managed supervisors, and supervised runtime generations. AGLIT_USER_DATA_PATH
+  // remains the shared Aglit storage root used by sessions/tasks/provider
+  // recovery; AGLIT_ELECTRON_USER_DATA_PATH only controls Chromium/Electron
+  // profile state so concurrent generations do not fight over a profile lock.
   // This must be set before any app.getPath('userData') calls (and before Electron spawns
   // Chromium helpers that inherit --user-data-dir).
-  const userDataOverride = (process.env.AGLIT_USER_DATA_PATH || '').trim();
+  const userDataOverride = (
+    process.env.AGLIT_ELECTRON_USER_DATA_PATH ||
+    process.env.AGLIT_USER_DATA_PATH ||
+    ''
+  ).trim();
   if (userDataOverride) {
     try {
       const resolved = userDataOverride.startsWith('~/')
         ? path.join(os.homedir(), userDataOverride.slice(2))
         : userDataOverride;
+      fs.mkdirSync(resolved, { recursive: true });
       app.setPath('userData', resolved);
     } catch (error) {
-      console.warn('⚠️ [Startup] Failed to apply AGLIT_USER_DATA_PATH override:', error);
+      console.warn('⚠️ [Startup] Failed to apply Electron userData override:', error);
     }
   }
 
@@ -1486,8 +1495,13 @@ try {
   process.env.AGLIT_IS_PACKAGED = app.isPackaged || preservesManagedPackagedClaim ? '1' : '0';
   process.env.AGLIT_DISABLE_STANDALONE_SERVER_AUTOSTART = '1';
 
-  // Set AGLIT_USER_DATA_PATH for API server and other processes that don't have access to app
-  process.env.AGLIT_USER_DATA_PATH = app.getPath('userData');
+  // Set AGLIT_USER_DATA_PATH for API server and other processes that don't have access to app.
+  // If a shared storage path was provided, preserve it; Electron may be using a separate
+  // per-generation profile path via AGLIT_ELECTRON_USER_DATA_PATH.
+  if (!(process.env.AGLIT_USER_DATA_PATH || '').trim()) {
+    process.env.AGLIT_USER_DATA_PATH = app.getPath('userData');
+  }
+  process.env.AGLIT_ELECTRON_USER_DATA_PATH = app.getPath('userData');
 
   ipcMain = electron.ipcMain;
   electronDesktopCapturer = electron.desktopCapturer;
@@ -7430,8 +7444,9 @@ async function initializeServices() {
         WorkspaceStartStreamHeartbeatService
       );
       const disableTaskScheduler =
-        process.env.AGLIT_DISABLE_TASK_SCHEDULER === '1' &&
-        process.env.AGLIT_SUPERVISED_GENERATION !== '1';
+        process.env.AGLIT_DISABLE_TASK_SCHEDULER === '1' ||
+        (process.env.AGLIT_SUPERVISED_GENERATION === '1' &&
+          process.env.AGLIT_ENABLE_SUPERVISED_TASK_SCHEDULER !== '1');
       const disableEvaluationPublisher =
         process.env.AGLIT_DISABLE_EVALUATION_PUBLISHER === '1' ||
         process.env.AGLIT_SUPERVISED_GENERATION === '1';
@@ -10347,10 +10362,19 @@ if (shouldRunRuntimeSupervisor) {
       {
         const start = Date.now();
         logStartupMilestone('killOrphanChildProcesses_start');
-        await killOrphanChildProcesses('startup');
-        logStartupMilestone('killOrphanChildProcesses_end', {
-          durationMs: Date.now() - start,
-        });
+        if (isSupervisedRuntimeGeneration) {
+          logStartupMilestone('killOrphanChildProcesses_skipped', {
+            reason: 'supervised-runtime-generation',
+          });
+          console.log(
+            '[Startup] Skipping synchronous orphan cleanup in supervised runtime generation; background reaper handles stale preserved processes.'
+          );
+        } else {
+          await killOrphanChildProcesses('startup');
+          logStartupMilestone('killOrphanChildProcesses_end', {
+            durationMs: Date.now() - start,
+          });
+        }
       }
 
       // Initialize services (this starts Express server)
@@ -10364,13 +10388,20 @@ if (shouldRunRuntimeSupervisor) {
       startStaleRestartResourceReaper();
       void recoverStaleCodexProviderInvocations()
         .then(result => {
-          if (result.attempted > 0) {
-            console.log('[Startup] Codex native recovery result:', result);
-          }
+          console.log('[Startup] Codex native recovery result:', result);
         })
         .catch(error => {
           console.warn('⚠️ [Startup] Codex native recovery failed:', error);
         });
+      setTimeout(() => {
+        void recoverStaleCodexProviderInvocations()
+          .then(result => {
+            console.log('[Startup] Delayed Codex native recovery result:', result);
+          })
+          .catch(error => {
+            console.warn('⚠️ [Startup] Delayed Codex native recovery failed:', error);
+          });
+      }, 10_000).unref?.();
 
       const demoModeState = await syncMacDemoModeForStartup();
       if (!demoModeState.success) {
@@ -10485,13 +10516,20 @@ if (shouldRunRuntimeSupervisor) {
       servicesInitialized = true; // Mark as initialized
       void recoverStaleCodexProviderInvocations()
         .then(result => {
-          if (result.attempted > 0) {
-            console.log('[Startup] Codex native recovery result:', result);
-          }
+          console.log('[Startup] Codex native recovery result:', result);
         })
         .catch(error => {
           console.warn('⚠️ [Startup] Codex native recovery failed:', error);
         });
+      setTimeout(() => {
+        void recoverStaleCodexProviderInvocations()
+          .then(result => {
+            console.log('[Startup] Delayed Codex native recovery result:', result);
+          })
+          .catch(error => {
+            console.warn('⚠️ [Startup] Delayed Codex native recovery failed:', error);
+          });
+      }, 10_000).unref?.();
       console.log('✅ MCP Server started successfully in Node.js mode');
       // Keep process running for Claude Desktop stdio communication
     } catch (error) {

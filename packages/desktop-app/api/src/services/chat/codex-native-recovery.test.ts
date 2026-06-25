@@ -126,6 +126,78 @@ describe('Codex native stale invocation recovery', () => {
     expect(processKillMock).not.toHaveBeenCalledWith(expect.anything(), 'SIGTERM');
   });
 
+  it('terminates orphaned Codex records whose owner app process died before native resume', async () => {
+    const sessionPath = path.join(tempHome, 'agents', 'root-agent', 'sessions', 'session-orphaned');
+    const activeDir = process.env.AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR as string;
+    const streamId = `test-codex-orphaned-owner-${Date.now()}`;
+    const childPid = 999_999_101;
+    const deadOwnerPid = 999_999_102;
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.mkdirSync(activeDir, { recursive: true });
+    recordPath = path.join(activeDir, `${streamId}.json`);
+    fs.writeFileSync(
+      recordPath,
+      JSON.stringify({
+        streamId,
+        agentId: 'root-agent',
+        sessionId: 'session-orphaned',
+        sessionPath,
+        startTime: Date.now() - 30_000,
+        provider: 'codex',
+        model: 'gpt-5',
+        codexSessionId: '22222222-2222-3333-4444-555555555555',
+        pid: childPid,
+        ownerProcessPid: deadOwnerPid,
+        status: 'active',
+      }),
+      'utf8'
+    );
+
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.close();
+      },
+    });
+    const fetchMock = jest.spyOn(globalThis, 'fetch' as any).mockResolvedValue({
+      ok: true,
+      status: 200,
+      body: stream,
+    } as unknown as Response);
+    const processKillMock = jest.spyOn(process, 'kill').mockImplementation((pid, signal) => {
+      if (signal === 0) {
+        if (pid === childPid) {
+          return true;
+        }
+        const error = new Error('missing process') as NodeJS.ErrnoException;
+        error.code = 'ESRCH';
+        throw error;
+      }
+      if (pid === -childPid && signal === 'SIGTERM') {
+        return true;
+      }
+      throw new Error(`unexpected process.kill(${String(pid)}, ${String(signal)})`);
+    });
+
+    const { recoverStaleCodexProviderInvocations } = await import('./chat-orchestrator-service');
+    const result = await recoverStaleCodexProviderInvocations();
+
+    expect(result).toEqual({ attempted: 1, nativeStarted: 1, fallbackStarted: 0, failed: 0 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(processKillMock).toHaveBeenCalledWith(childPid, 0);
+    expect(processKillMock).toHaveBeenCalledWith(deadOwnerPid, 0);
+    expect(processKillMock).toHaveBeenCalledWith(-childPid, 'SIGTERM');
+    expect(fs.existsSync(recordPath)).toBe(false);
+
+    const body = JSON.parse(
+      String((fetchMock.mock.calls[0]?.[1] as RequestInit | undefined)?.body)
+    ) as Record<string, unknown>;
+    expect(body.sessionId).toBe('session-orphaned');
+    expect(body.query).toBe('continue');
+    expect(body.provider).toBe('codex');
+    expect(body.codexResumeSessionId).toBe('22222222-2222-3333-4444-555555555555');
+    expect(body.isRecoverySession).toBe(true);
+  });
+
   it('recovers recent inactive root sessions with unresolved todos and a Codex log thread id', async () => {
     const sessionPath = path.join(tempHome, 'sessions', 'session-orphan');
     fs.mkdirSync(sessionPath, { recursive: true });

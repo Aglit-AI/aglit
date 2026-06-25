@@ -1364,6 +1364,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     if (!decryptRemoteAccessBodyIfNeeded(req, res)) {
       return;
     }
+    const remoteReq = req as RemoteAccessRequest;
     const { sessionId } = req.params;
     const { message } = req.body ?? {};
 
@@ -1376,7 +1377,51 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     }
 
     try {
-      pendingUserMessageService.queue(sessionId, message.trim());
+      const trimmedMessage = message.trim();
+      pendingUserMessageService.queue(sessionId, trimmedMessage);
+
+      const bodyAgentId =
+        req.body && typeof req.body.agentId === 'string' && req.body.agentId.trim().length > 0
+          ? req.body.agentId.trim()
+          : undefined;
+      const queryAgentId =
+        typeof req.query.agentId === 'string' && req.query.agentId.trim().length > 0
+          ? req.query.agentId.trim()
+          : undefined;
+      const resolvedAgentId = resolveAgentIdForSession(
+        sessionId,
+        bodyAgentId ?? queryAgentId ?? remoteReq.agentId,
+        storageManager
+      );
+
+      if (resolvedAgentId) {
+        const timestamp = new Date();
+        try {
+          await chatHistoryService.logUserMessage(sessionId, resolvedAgentId, {
+            content: trimmedMessage,
+            timestamp,
+            metadata: {
+              source: 'queued_user_message',
+              sourceDetail: 'pending-message-endpoint',
+            },
+          });
+          emitEventToSession(sessionId, {
+            type: 'message_added',
+            message: {
+              role: 'user',
+              content: trimmedMessage,
+              timestamp: timestamp.toISOString(),
+              metadata: {
+                source: 'queued_user_message',
+                sourceDetail: 'pending-message-endpoint',
+              },
+            },
+          });
+        } catch (logError) {
+          console.warn('⚠️ [ChatsRouter] Failed to log queued pending message:', logError);
+        }
+      }
+
       const resumeResult = resumePausedSession(sessionId);
       res.json({
         success: true,

@@ -75,6 +75,7 @@ type ListTasksOptions = {
   workspaceId?: string;
   defaultWorkspaceId?: string;
   includeLatestRuns?: boolean;
+  includeFastRunState?: boolean;
 };
 
 type CachedTaskList = {
@@ -221,6 +222,9 @@ const dedupeSessionIds = (values: Array<string | undefined>): string[] =>
     new Set(values.map(value => value?.trim()).filter((value): value is string => Boolean(value)))
   );
 
+const getTaskRunActivityAt = (run: TaskRun | TaskRunDetail | null | undefined): string | undefined =>
+  run?.finishedAt ?? run?.startedAt;
+
 const readTodoSummaryForSessionPath = (sessionPath: string): Record<string, unknown> | null => {
   const todoPath = path.join(sessionPath, 'todo-list.json');
   try {
@@ -298,6 +302,33 @@ const taskTodoSummaryHasUnresolvedWork = (todoSummary: Record<string, unknown> |
     toCount(todoSummary.inProgress) > 0 ||
     toCount(todoSummary.processing) > 0 ||
     (total > 0 && resolved < total)
+  );
+};
+
+const taskTodoSummaryAllResolved = (todoSummary: Record<string, unknown> | null): boolean => {
+  if (!todoSummary) {
+    return false;
+  }
+  const total =
+    typeof todoSummary.total === 'number' && Number.isFinite(todoSummary.total)
+      ? todoSummary.total
+      : 0;
+  if (total <= 0 || todoSummary.allResolved === false) {
+    return false;
+  }
+  return !taskTodoSummaryHasUnresolvedWork(todoSummary);
+};
+
+const taskHasProgressEvidence = (task: Task): boolean => {
+  const taskRecord = task as Record<string, unknown>;
+  return Boolean(
+    task.lastRunAt ||
+      task.nextRunAt ||
+      taskRecord.latestRunStatus ||
+      taskRecord.latestRunStartedAt ||
+      taskRecord.latestRunFinishedAt ||
+      taskRecord.latestRunChatSessionId ||
+      taskRecord.todoSummary
   );
 };
 
@@ -640,6 +671,7 @@ export class TaskService {
       workspaceId: toTrimmedString(options?.workspaceId) ?? null,
       defaultWorkspaceId: toTrimmedString(options?.defaultWorkspaceId) ?? null,
       includeLatestRuns: options?.includeLatestRuns !== false,
+      includeFastRunState: options?.includeFastRunState === true,
     });
   }
 
@@ -1405,22 +1437,23 @@ export class TaskService {
 
   private async attachLatestRun(task: Task): Promise<Task> {
     if (!this.shouldAttachLatestRun(task)) {
-      return this.attachSessionTodoSummary(task);
+      return this.normalizeAndBackfillTaskLifecycle(this.attachSessionTodoSummary(task), null);
     }
     const runs = await this.listTaskRuns(task.id).catch(() => []);
     const latestRun = runs[0];
     if (!latestRun) {
-      return this.attachSessionTodoSummary(task);
+      return this.normalizeAndBackfillTaskLifecycle(this.attachSessionTodoSummary(task), null);
     }
     const latestRunRecord = latestRun as Record<string, unknown>;
     const latestRunSessionId = getLatestRunSessionId(latestRun as TaskRunDetail);
     const latestRunFinalResponse = didTaskRunReceiveFinalResponse(latestRun as TaskRunDetail);
     const latestRunText = getTaskRunResultText(latestRun as TaskRunDetail);
-    return this.attachSessionTodoSummary({
+    const attached = this.attachSessionTodoSummary({
       ...task,
       latestRun,
       latestRunStatus: latestRun.status,
       latestRunStartedAt: latestRun.startedAt,
+      ...(getTaskRunActivityAt(latestRun) ? { lastRunAt: getTaskRunActivityAt(latestRun) } : {}),
       ...(latestRun.finishedAt ? { latestRunFinishedAt: latestRun.finishedAt } : {}),
       ...(latestRun.summary ? { latestRunSummary: latestRun.summary } : {}),
       ...(latestRunText ? { recentPreviewLatestMessage: latestRunText } : {}),
@@ -1433,24 +1466,27 @@ export class TaskService {
         ? { recentPreviewFramePath: latestRunRecord.recentPreviewFramePath }
         : {}),
     } as Task);
+    return this.normalizeAndBackfillTaskLifecycle(attached, latestRun as TaskRunDetail);
   }
 
   private async attachFastRunState(task: Task): Promise<Task> {
     if (!this.shouldAttachLatestRun(task)) {
-      return this.attachSessionTodoSummary(task);
+      return this.normalizeAndBackfillTaskLifecycle(this.attachSessionTodoSummary(task), null);
     }
     const runs = await this.listTaskRuns(task.id).catch(() => []);
     const latestRun = runs[0];
     if (!latestRun) {
-      return this.attachSessionTodoSummary(task);
+      return this.normalizeAndBackfillTaskLifecycle(this.attachSessionTodoSummary(task), null);
     }
     const latestRunSessionId = getLatestRunSessionId(latestRun as TaskRunDetail);
     const latestRunFinalResponse = didTaskRunReceiveFinalResponse(latestRun as TaskRunDetail);
     const latestRunText = getTaskRunResultText(latestRun as TaskRunDetail);
-    return this.attachSessionTodoSummary({
+    const latestRunRecord = latestRun as Record<string, unknown>;
+    const attached = this.attachSessionTodoSummary({
       ...task,
       latestRunStatus: latestRun.status,
       latestRunStartedAt: latestRun.startedAt,
+      ...(getTaskRunActivityAt(latestRun) ? { lastRunAt: getTaskRunActivityAt(latestRun) } : {}),
       ...(latestRun.finishedAt ? { latestRunFinishedAt: latestRun.finishedAt } : {}),
       ...(latestRun.summary ? { latestRunSummary: latestRun.summary } : {}),
       ...(latestRunText ? { recentPreviewLatestMessage: latestRunText } : {}),
@@ -1459,7 +1495,11 @@ export class TaskService {
         ? { chatSessionId: latestRunSessionId }
         : {}),
       ...(latestRunSessionId ? { latestRunChatSessionId: latestRunSessionId } : {}),
+      ...(typeof latestRunRecord.recentPreviewFramePath === 'string'
+        ? { recentPreviewFramePath: latestRunRecord.recentPreviewFramePath }
+        : {}),
     } as Task);
+    return this.normalizeAndBackfillTaskLifecycle(attached, latestRun as TaskRunDetail);
   }
 
   private attachSessionTodoSummary(task: Task): Task {
@@ -1478,6 +1518,168 @@ export class TaskService {
       ...task,
       todoSummary,
     } as Task;
+  }
+
+  private getTaskRunSessionIds(run: TaskRunDetail): string[] {
+    const runRecord = run as Record<string, unknown>;
+    const actionSnapshot = asRecord(run.actionSnapshot);
+    const workflowContext = asRecord(actionSnapshot?.workflowContext);
+    return dedupeSessionIds([
+      run.id,
+      toTrimmedString(runRecord.chatSessionId) ?? undefined,
+      toTrimmedString(runRecord.sessionId) ?? undefined,
+      toTrimmedString(workflowContext?.sessionId) ?? undefined,
+      getLatestRunSessionId(run),
+    ]);
+  }
+
+  private didTaskRunReachUserHandoff(run: TaskRunDetail | null): boolean {
+    if (!run || run.status !== 'succeeded') {
+      return false;
+    }
+    if (didTaskRunReceiveFinalResponse(run)) {
+      return true;
+    }
+    for (const sessionId of this.getTaskRunSessionIds(run)) {
+      const sessionPath = resolveSessionPath(this.storageManager, { sessionId });
+      try {
+        const entries = readRecentSessionTimelineEntries(sessionPath, {
+          limit: 120,
+          newestFirst: true,
+          predicate: entry => entry.role === 'tool' && entry.tool_name === 'p1_system',
+        });
+        for (const entry of entries) {
+          const record = entry as unknown as Record<string, unknown>;
+          if (record.is_error === true || record.content === 'PENDING_EXECUTION') {
+            continue;
+          }
+          const args = asRecord(record.arguments);
+          const action = toTrimmedString(args?.action);
+          if (action === 'respond_to_user' || action === 'request_clarification') {
+            return true;
+          }
+        }
+      } catch {
+        // Fall through to the legacy chunk scan below.
+      }
+      const timelineDir = path.join(sessionPath, 'timeline');
+      let fileNames: string[];
+      try {
+        fileNames = fs.readdirSync(timelineDir).filter(fileName => fileName.endsWith('.jsonl'));
+      } catch {
+        continue;
+      }
+      for (const fileName of fileNames.sort().reverse()) {
+        const filePath = path.join(timelineDir, fileName);
+        let content: string;
+        try {
+          content = fs.readFileSync(filePath, 'utf8');
+        } catch {
+          continue;
+        }
+        const lines = content.split(/\r?\n/).filter(line => line.trim());
+        for (const line of lines.reverse()) {
+          let event: Record<string, unknown>;
+          try {
+            event = JSON.parse(line) as Record<string, unknown>;
+          } catch {
+            continue;
+          }
+          if (
+            event.role !== 'tool' ||
+            event.tool_name !== 'p1_system' ||
+            event.is_error === true ||
+            event.content === 'PENDING_EXECUTION'
+          ) {
+            continue;
+          }
+          const args = asRecord(event.arguments);
+          const action = toTrimmedString(args?.action);
+          if (action === 'respond_to_user' || action === 'request_clarification') {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  private deriveDurableTaskLifecycleStatus(task: Task, latestRun: TaskRunDetail | null): TaskStatus {
+    const taskRecord = task as Record<string, unknown>;
+    const currentStatus = toTrimmedString(task.status)?.toLowerCase();
+    const latestRunStatus =
+      latestRun?.status ?? toTrimmedString(taskRecord.latestRunStatus)?.toLowerCase();
+    const todoSummary = asRecord(taskRecord.todoSummary);
+    const hasUnresolvedTodos = taskTodoSummaryHasUnresolvedWork(todoSummary);
+
+    if (
+      latestRunStatus === 'succeeded' &&
+      !hasUnresolvedTodos &&
+      (this.didTaskRunReachUserHandoff(latestRun) || taskTodoSummaryAllResolved(todoSummary))
+    ) {
+      return 'completed' as TaskStatus;
+    }
+
+    if (
+      latestRunStatus === 'running' ||
+      latestRunStatus === 'failed' ||
+      latestRunStatus === 'cancelled' ||
+      hasUnresolvedTodos ||
+      taskHasProgressEvidence(task)
+    ) {
+      return 'active';
+    }
+
+    return currentStatus === 'paused' ? 'paused' : 'draft';
+  }
+
+  private async normalizeAndBackfillTaskLifecycle(
+    task: Task,
+    latestRun: TaskRunDetail | null
+  ): Promise<Task> {
+    const nextStatus = this.deriveDurableTaskLifecycleStatus(task, latestRun);
+    if (task.status === nextStatus) {
+      return task;
+    }
+
+    const normalizedTask = {
+      ...task,
+      status: nextStatus,
+    } as Task;
+
+    await this.backfillTaskLifecycleStatus(task.id, nextStatus).catch(error => {
+      console.warn('[TaskService] Failed to backfill task lifecycle status:', error);
+    });
+    return normalizedTask;
+  }
+
+  private async backfillTaskLifecycleStatus(taskId: string, status: TaskStatus): Promise<void> {
+    const localKey = this.getTaskKey(taskId);
+    const localTask = await this.storageManager.get<Task>(TASK_DATABASE, localKey);
+    if (localTask) {
+      if (localTask.status !== status) {
+        await this.storageManager.put(TASK_DATABASE, localKey, {
+          ...localTask,
+          status,
+          updatedAt: new Date().toISOString(),
+        });
+        this.clearTaskListCache();
+      }
+      return;
+    }
+
+    if (await isManagedTaskId(this.storageManager, taskId)) {
+      const now = new Date().toISOString();
+      const runtime = (await this.getManagedTaskRuntimeState(taskId)) ?? { updatedAt: now };
+      if (runtime.status !== status) {
+        await this.putManagedTaskRuntimeState(taskId, {
+          ...runtime,
+          status,
+          updatedAt: now,
+        });
+        this.clearTaskListCache();
+      }
+    }
   }
 
   private sortTasks(tasks: Task[]): Task[] {
@@ -1771,9 +1973,16 @@ export class TaskService {
       await this.pruneOrphanManagedTaskRuntimeState(new Set(deduped.map(task => task.id)));
     }
     const includeLatestRuns = options?.includeLatestRuns !== false;
+    const includeFastRunState = options?.includeFastRunState === true;
     const enriched = includeLatestRuns
       ? await Promise.all(deduped.map(task => this.attachLatestRun(task)))
-      : deduped;
+      : includeFastRunState
+        ? await Promise.all(deduped.map(task => this.attachFastRunState(task)))
+        : await Promise.all(
+            deduped.map(task =>
+              this.normalizeAndBackfillTaskLifecycle(this.attachSessionTodoSummary(task), null)
+            )
+          );
     const enrichedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const completedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
     if (process.env.NODE_ENV !== 'production') {
@@ -1808,7 +2017,9 @@ export class TaskService {
     const managed = snapshot.tasks.find(entry => entry.id === canonicalTaskId);
     if (managed) {
       const runtimeState = await this.getManagedTaskRuntimeState(canonicalTaskId);
-      return normalizeTask(this.applyManagedTaskRuntimeState(managed.task, runtimeState));
+      return this.attachLatestRun(
+        normalizeTask(this.applyManagedTaskRuntimeState(managed.task, runtimeState))
+      );
     }
 
     const local = await this.storageManager.get<Task>(
@@ -1828,7 +2039,7 @@ export class TaskService {
           normalizedTask
         );
       }
-      return normalizedTask;
+      return this.attachLatestRun(normalizedTask);
     }
     return null;
   }

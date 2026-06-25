@@ -1862,7 +1862,10 @@ export class TaskSchedulerService {
 
     let tasks: Task[] = [];
     try {
-      tasks = await this.taskService.listTasks({ includeLatestRuns: false });
+      tasks = await this.taskService.listTasks({
+        includeLatestRuns: false,
+        includeFastRunState: true,
+      });
     } catch (error) {
       console.error('❌ [TaskScheduler] Failed to list tasks for webhook:', error);
       return { matchedTaskIds: [] };
@@ -2174,7 +2177,10 @@ export class TaskSchedulerService {
     let tasks: Task[] = [];
     try {
       appendTaskSchedulerDebugLog('tick.list_tasks.start');
-      tasks = await this.taskService.listTasks({ includeLatestRuns: false });
+      tasks = await this.taskService.listTasks({
+        includeLatestRuns: false,
+        includeFastRunState: true,
+      });
       appendTaskSchedulerDebugLog('tick.list_tasks.end', { taskCount: tasks.length });
     } catch (error) {
       appendTaskSchedulerDebugLog('tick.list_tasks.error', {
@@ -2223,6 +2229,7 @@ export class TaskSchedulerService {
             nextRunAt: task.nextRunAt,
             reason: 'missing_trigger',
           });
+          await this.taskService.updateTask(task.id, { nextRunAt: null });
         }
         continue;
       }
@@ -2755,7 +2762,42 @@ export class TaskSchedulerService {
     }
     const pid =
       typeof invocation.pid === 'number' && Number.isFinite(invocation.pid) ? invocation.pid : null;
+    const lastActivity =
+      typeof invocation.lastActivity === 'number'
+        ? invocation.lastActivity
+        : invocation.lastActivity instanceof Date
+          ? invocation.lastActivity.getTime()
+          : typeof invocation.lastActivity === 'string'
+            ? Date.parse(invocation.lastActivity)
+            : 0;
+    const hasRecentActivity =
+      Number.isFinite(lastActivity) &&
+      lastActivity > 0 &&
+      now - lastActivity <= DEFAULT_TASK_ACTIVE_IDLE_TIMEOUT_MS;
     if (!pid) {
+      const ownerProcessPid =
+        typeof invocation.ownerProcessPid === 'number' && Number.isFinite(invocation.ownerProcessPid)
+          ? invocation.ownerProcessPid
+          : null;
+      if (!ownerProcessPid) {
+        const invocationStatus =
+          typeof (invocation as { status?: unknown }).status === 'string'
+            ? (invocation as { status: string }).status
+            : 'active';
+        return invocationStatus === 'active' && (lastActivity <= 0 || hasRecentActivity);
+      }
+      if (invocation.hasPendingApproval === true && hasRecentActivity) {
+        return true;
+      }
+      const persistedSessionId =
+        typeof invocation.sessionId === 'string' && invocation.sessionId.trim().length > 0
+          ? invocation.sessionId.trim()
+          : typeof invocation.streamId === 'string' && invocation.streamId.trim().length > 0
+            ? invocation.streamId.trim()
+            : undefined;
+      if (this.isPersistedProviderInvocationAlive(persistedSessionId)) {
+        return true;
+      }
       this.removeStaleTaskProviderInvocation(invocation, 'missing_pid');
       return false;
     }
@@ -2782,13 +2824,7 @@ export class TaskSchedulerService {
     if (invocation.hasPendingApproval === true) {
       return true;
     }
-    const lastActivity =
-      typeof invocation.lastActivity === 'number'
-        ? invocation.lastActivity
-        : invocation.lastActivity instanceof Date
-          ? invocation.lastActivity.getTime()
-          : 0;
-    return lastActivity > 0 && now - lastActivity <= DEFAULT_TASK_ACTIVE_IDLE_TIMEOUT_MS;
+    return hasRecentActivity;
   }
 
   private isNonZombieProcessAlive(pid: number): boolean {
@@ -2819,15 +2855,7 @@ export class TaskSchedulerService {
   }
 
   private isManagedProviderProcessAlive(pid: number): boolean {
-    if (!this.isNonZombieProcessAlive(pid)) {
-      return false;
-    }
-    const parentPid = this.getProcessParentPid(pid);
-    if (parentPid === 1) {
-      appendTaskSchedulerDebugLog('provider_invocation.orphan_process', { providerPid: pid });
-      return false;
-    }
-    return true;
+    return this.isNonZombieProcessAlive(pid);
   }
 
   private isTaskRunProviderActive(run: TaskRunDetail | null): boolean {

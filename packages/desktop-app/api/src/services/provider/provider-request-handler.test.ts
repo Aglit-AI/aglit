@@ -16,6 +16,7 @@ import {
   containsRecoveryScaffold,
   createLocalDevModelProxyAccessToken,
   resolveAglitPublicModelProxyAccessToken,
+  resolveVisiblePendingFollowUp,
   shouldUseAglitModelProviderForAttempt,
 } from './provider-request-handler';
 
@@ -32,6 +33,35 @@ describe('containsRecoveryScaffold', () => {
     expect(containsRecoveryScaffold('Can you send another test email and include the logs?')).toBe(
       false
     );
+  });
+});
+
+describe('resolveVisiblePendingFollowUp', () => {
+  it('preserves a visible user request when the hidden pending payload contains recovery scaffold', () => {
+    expect(
+      resolveVisiblePendingFollowUp({
+        message:
+          'INTERNAL RECOVERY CONTEXT\n\nTASK TO COMPLETE:\nContinue the recovered session.',
+        displayMessage: 'Can you debug why my request was ignored here?',
+      })
+    ).toBe('Can you debug why my request was ignored here?');
+  });
+
+  it('drops scaffold-only pending payloads', () => {
+    expect(
+      resolveVisiblePendingFollowUp({
+        message:
+          'INTERNAL RECOVERY CONTEXT\n\nTASK TO COMPLETE:\nWhen responding to the user, do not mention recovery, retries, or internal scaffolding.',
+      })
+    ).toBeNull();
+  });
+
+  it('returns ordinary pending follow-ups unchanged', () => {
+    expect(
+      resolveVisiblePendingFollowUp({
+        message: 'Please continue the validation and show the result.',
+      })
+    ).toBe('Please continue the validation and show the result.');
   });
 });
 

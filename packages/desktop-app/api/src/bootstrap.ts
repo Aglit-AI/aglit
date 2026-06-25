@@ -531,15 +531,16 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   );
 
   const disableTaskScheduler =
-    process.env.AGLIT_DISABLE_TASK_SCHEDULER === '1' &&
-    process.env.AGLIT_SUPERVISED_GENERATION !== '1';
+    process.env.AGLIT_DISABLE_TASK_SCHEDULER === '1' ||
+    (process.env.AGLIT_SUPERVISED_GENERATION === '1' &&
+      process.env.AGLIT_ENABLE_SUPERVISED_TASK_SCHEDULER !== '1');
   const disableSlackSocketMode =
     process.env.AGLIT_DISABLE_SLACK_SOCKET_MODE === '1' ||
     process.env.AGLIT_SUPERVISED_GENERATION === '1';
 
-  // The active supervised generation owns task scheduling. Older supervisors
-  // may still inject AGLIT_DISABLE_TASK_SCHEDULER=1 into generated runtimes, so
-  // do not let that legacy env strand due backlog tasks forever.
+  // Keep supervised generation children focused on remote access and active chat/tool
+  // work. Scheduled background tasks can still be launched explicitly through task
+  // APIs, but they should not compete with the always-available desktop stream host.
   if (!disableTaskScheduler) {
     if (!options.skipWarmup) {
       taskScheduler.start();

@@ -279,6 +279,28 @@ const RECOVERY_SCAFFOLD_MARKERS = [
 export const containsRecoveryScaffold = (value: string): boolean =>
   RECOVERY_SCAFFOLD_MARKERS.some(marker => value.includes(marker));
 
+export const resolveVisiblePendingFollowUp = (entry: {
+  message: string;
+  displayMessage?: string;
+}): string | null => {
+  const rawMessage = entry.message.trim();
+  const displayMessage = entry.displayMessage?.trim();
+  const visibleMessage = displayMessage || rawMessage;
+  if (!visibleMessage) {
+    return null;
+  }
+  const rawHasRecoveryScaffold = containsRecoveryScaffold(rawMessage);
+  const visibleHasRecoveryScaffold = containsRecoveryScaffold(visibleMessage);
+  if (rawHasRecoveryScaffold && (!displayMessage || visibleHasRecoveryScaffold)) {
+    return null;
+  }
+  if (visibleHasRecoveryScaffold) {
+    const sanitized = sanitizeRecoveryScaffoldContent(visibleMessage);
+    return sanitized || null;
+  }
+  return visibleMessage;
+};
+
 const stripRecoveryScaffoldInline = (value: string): string => {
   let output = value;
   for (const marker of RECOVERY_SCAFFOLD_MARKERS) {
@@ -3394,9 +3416,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           let pendingFollowUpEntry = pendingUserMessageService.consumePendingEntry(actualSessionId);
           while (pendingFollowUpEntry) {
             const pendingFollowUp = pendingFollowUpEntry.message;
-            const visiblePendingFollowUp =
-              pendingFollowUpEntry.displayMessage?.trim() || pendingFollowUp;
-            if (containsRecoveryScaffold(pendingFollowUp)) {
+            const visiblePendingFollowUp = resolveVisiblePendingFollowUp(pendingFollowUpEntry);
+            if (!visiblePendingFollowUp) {
               verboseLog(
                 `🛑 [ChatQueue] Discarding recovery scaffold pending message for session ${actualSessionId}`
               );

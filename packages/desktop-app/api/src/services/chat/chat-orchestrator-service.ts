@@ -221,6 +221,10 @@ interface ProviderInvocationRegistryEntry {
   pausedAt?: number;
   /** Suppress session_stop emission on exit (pause -> resume cleanup) */
   suppressStopEvent?: boolean;
+  /** Latest preview/proof frame for active task/session cards */
+  recentPreviewFramePath?: string | null;
+  previewFramePath?: string | null;
+  screenshotPath?: string | null;
 }
 
 interface KillAllProviderInvocationsOptions {
@@ -277,7 +281,72 @@ const getCurrentManagedGenerationAppPaths = (): Set<string> => {
   } catch {
     // Non-managed/local installs do not have a current generation marker.
   }
+  try {
+    const deployStatePath = path.join(PathManager.getUserDataPath(), 'deploy.json');
+    const raw = JSON.parse(fs.readFileSync(deployStatePath, 'utf8')) as {
+      activeGenerationId?: unknown;
+      generations?: unknown;
+      'runtime-generations'?: unknown;
+    };
+    const parsed =
+      raw['runtime-generations'] &&
+      typeof raw['runtime-generations'] === 'object' &&
+      !Array.isArray(raw['runtime-generations'])
+        ? (raw['runtime-generations'] as {
+            activeGenerationId?: unknown;
+            generations?: unknown;
+          })
+        : raw;
+    const activeGenerationId =
+      typeof parsed.activeGenerationId === 'string' ? parsed.activeGenerationId.trim() : '';
+    const generations =
+      parsed.generations && typeof parsed.generations === 'object'
+        ? (parsed.generations as Record<string, { appPath?: unknown }>)
+        : {};
+    const activeAppPath =
+      activeGenerationId && generations[activeGenerationId]
+        ? generations[activeGenerationId].appPath
+        : null;
+    if (typeof activeAppPath === 'string' && activeAppPath.trim()) {
+      paths.add(path.resolve(activeAppPath.trim()));
+    }
+  } catch {
+    // The deploy state is optional; current marker files remain the fallback.
+  }
   return paths;
+};
+
+const isProcessCurrentDeployGeneration = (): boolean => {
+  try {
+    const deployStatePath = path.join(PathManager.getUserDataPath(), 'deploy.json');
+    const raw = JSON.parse(fs.readFileSync(deployStatePath, 'utf8')) as {
+      activeGenerationId?: unknown;
+      generations?: unknown;
+      'runtime-generations'?: unknown;
+    };
+    const parsed =
+      raw['runtime-generations'] &&
+      typeof raw['runtime-generations'] === 'object' &&
+      !Array.isArray(raw['runtime-generations'])
+        ? (raw['runtime-generations'] as {
+            activeGenerationId?: unknown;
+            generations?: unknown;
+          })
+        : raw;
+    const activeGenerationId =
+      typeof parsed.activeGenerationId === 'string' ? parsed.activeGenerationId.trim() : '';
+    const generations =
+      parsed.generations && typeof parsed.generations === 'object'
+        ? (parsed.generations as Record<string, { pid?: unknown }>)
+        : {};
+    const activePid =
+      activeGenerationId && generations[activeGenerationId]
+        ? generations[activeGenerationId].pid
+        : null;
+    return typeof activePid === 'number' && Number.isFinite(activePid) && activePid === process.pid;
+  } catch {
+    return false;
+  }
 };
 
 const getCurrentProcessAppPath = (): string | null => {
@@ -299,6 +368,9 @@ const isCurrentManagedGenerationProcess = (): boolean => {
   }
   const currentAppPaths = getCurrentManagedGenerationAppPaths();
   if (currentAppPaths.size === 0) {
+    return true;
+  }
+  if (isProcessCurrentDeployGeneration()) {
     return true;
   }
   const currentProcessAppPath = getCurrentProcessAppPath();
@@ -1250,6 +1322,18 @@ const terminatePersistedInvocationPid = (pid?: number): void => {
   }
 };
 
+const isPersistedInvocationOwnerStale = (record: PersistedInvocationEntry): boolean => {
+  const ownerProcessPid =
+    typeof record.ownerProcessPid === 'number' && Number.isFinite(record.ownerProcessPid)
+      ? record.ownerProcessPid
+      : null;
+  return (
+    ownerProcessPid !== null &&
+    ownerProcessPid !== process.pid &&
+    !isProcessAlive(ownerProcessPid)
+  );
+};
+
 const hasLiveInvocationForSession = (sessionId: string): boolean => {
   pruneDeadActiveProviderInvocations();
   return Array.from(activeProviderInvocations.values()).some(
@@ -1372,6 +1456,72 @@ const resolveSessionConfigModel = (config: Record<string, unknown> | null): stri
         : null;
   const trimmed = typeof candidate === 'string' ? candidate.trim() : '';
   return trimmed.length > 0 ? trimmed : null;
+};
+
+const normalizeCodexRecoveryModel = (model: string | null): string => {
+  const normalized = typeof model === 'string' ? model.trim() : '';
+  if (!normalized || normalized.toLowerCase() === 'smart-auto' || normalized.toLowerCase() === 'aglit') {
+    return 'gpt-5.5';
+  }
+  return normalized;
+};
+
+const persistCodexRecoveryProviderSettings = (sessionPath: string, model: string | null): void => {
+  const configPath = path.join(sessionPath, 'session-config.json');
+  try {
+    const raw = fs.readFileSync(configPath, 'utf8');
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const providerSettings =
+      parsed.providerSettings &&
+      typeof parsed.providerSettings === 'object' &&
+      !Array.isArray(parsed.providerSettings)
+        ? { ...(parsed.providerSettings as Record<string, unknown>) }
+        : {};
+    const chatProvider =
+      typeof providerSettings.chatProvider === 'string'
+        ? providerSettings.chatProvider.trim().toLowerCase()
+        : '';
+    const chatModel =
+      typeof providerSettings.chatModel === 'string'
+        ? providerSettings.chatModel.trim().toLowerCase()
+        : '';
+    const normalizedModel = normalizeCodexRecoveryModel(model);
+
+    if (
+      chatProvider === 'codex' &&
+      chatModel &&
+      chatModel !== 'smart-auto' &&
+      chatModel !== 'aglit'
+    ) {
+      return;
+    }
+
+    fs.writeFileSync(
+      configPath,
+      JSON.stringify(
+        {
+          ...parsed,
+          providerSettings: {
+            ...providerSettings,
+            chatProvider: 'codex',
+            chatModel: normalizedModel,
+          },
+          providerSource: 'session',
+          updatedAt: new Date().toISOString(),
+        },
+        null,
+        2
+      ),
+      'utf8'
+    );
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      console.warn(
+        `⚠️ [ProviderInvocationRegistry] Failed to persist Codex recovery provider settings for ${sessionPath}:`,
+        error
+      );
+    }
+  }
 };
 
 function readPersistedUnresolvedTodoSummary(
@@ -1619,7 +1769,7 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
   for (const record of records) {
     const provider =
       typeof record.provider === 'string' ? record.provider.trim().toLowerCase() : '';
-    const codexSessionId =
+    let codexSessionId =
       typeof record.codexSessionId === 'string' && record.codexSessionId.trim().length > 0
         ? record.codexSessionId.trim()
         : null;
@@ -1639,22 +1789,6 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
       continue;
     }
 
-    if (recordSessionId && hasLiveInvocationForSession(recordSessionId)) {
-      inactiveRecoverySkippedSessionIds.add(recordSessionId);
-      continue;
-    }
-
-    if (
-      record.ownerProcessPid &&
-      record.ownerProcessPid !== process.pid &&
-      isProcessAlive(record.ownerProcessPid)
-    ) {
-      if (recordSessionId) {
-        inactiveRecoverySkippedSessionIds.add(recordSessionId);
-      }
-      continue;
-    }
-
     if (provider !== 'codex' || !recordSessionId || !record.agentId) {
       continue;
     }
@@ -1665,11 +1799,34 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
       continue;
     }
 
+    codexSessionId =
+      codexSessionId ?? extractLatestCodexSessionIdFromLog(path.join(sessionPath, 'codex-cli.log'));
+
     if (!codexSessionId) {
       removePersistedInvocationRecord(record.streamId);
       console.warn(
         `⚠️ [ProviderInvocationRegistry] Removed stale Codex invocation without native session id; inactive-session recovery may restart it if it has no explicit user handoff session=${recordSessionId}`
       );
+      continue;
+    }
+
+    if (isPersistedInvocationOwnerStale(record)) {
+      console.warn(
+        `⚠️ [ProviderInvocationRegistry] Removing orphaned Codex invocation before native resume session=${recordSessionId} pid=${record.pid ?? 'none'} owner=${record.ownerProcessPid ?? 'none'}`
+      );
+      if (isProcessAlive(record.pid)) {
+        terminatePersistedInvocationPid(record.pid);
+      }
+      removePersistedInvocationRecord(record.streamId);
+    } else if (
+      record.ownerProcessPid &&
+      record.ownerProcessPid !== process.pid &&
+      isProcessAlive(record.ownerProcessPid)
+    ) {
+      inactiveRecoverySkippedSessionIds.add(recordSessionId);
+      continue;
+    } else if (hasLiveInvocationForSession(recordSessionId)) {
+      inactiveRecoverySkippedSessionIds.add(recordSessionId);
       continue;
     }
 
@@ -1687,12 +1844,16 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
     console.log(
       `🔄 [ProviderInvocationRegistry] Recovering stale Codex invocation session=${recordSessionId} codexSession=${codexSessionId}`
     );
+    const recoveryModel = normalizeCodexRecoveryModel(
+      typeof record.model === 'string' ? record.model : null
+    );
+    persistCodexRecoveryProviderSettings(sessionPath, recoveryModel);
 
     const nativeStartedOk = await invokeSession({
       agentId: record.agentId,
       sessionId: recordSessionId,
       query: 'continue',
-      model: typeof record.model === 'string' ? record.model : null,
+      model: recoveryModel,
       provider: 'codex',
       suppressUserMessageLog: true,
       recordUserMessage: false,
@@ -1733,6 +1894,7 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
     console.log(
       `🔄 [ProviderInvocationRegistry] Recovering inactive unfinished Codex session session=${session.sessionId} codexSession=${session.codexSessionId ?? 'none'}`
     );
+    persistCodexRecoveryProviderSettings(session.sessionPath, session.model);
 
     if (!session.codexSessionId) {
       console.warn(
@@ -1816,6 +1978,7 @@ if (
     INACTIVE_CODEX_RECOVERY_SWEEP_INTERVAL_MS
   );
   hmrState.inactiveCodexRecoveryTimer.unref?.();
+  setTimeout(() => void runInactiveCodexRecoverySweep(), 5_000).unref?.();
 }
 
 // Disabled: Hydrating sessions on app restart causes auto-resume bugs where:
@@ -2001,7 +2164,7 @@ export function pauseSessionById(sessionId: string, options?: { reason?: string 
     if (entry.sessionId !== sessionId) {
       continue;
     }
-    entry.status = isAwaitingUserMessage ? 'active' : 'stopped';
+    entry.status = 'stopped';
     entry.awaitingUserMessage = isAwaitingUserMessage;
     entry.pausedByUser = isAwaitingUserMessage ? false : true;
     entry.pauseReason = isAwaitingUserMessage ? undefined : reason;
@@ -2502,6 +2665,9 @@ export function getActiveProviderInvocations(includeHidden = false): ActiveSessi
       hasPendingApproval: entry.hasPendingApproval ?? false,
       pausedAction: entry.pausedAction ?? null,
       pausedByUser: entry.pausedByUser ?? false,
+      recentPreviewFramePath: entry.recentPreviewFramePath ?? null,
+      previewFramePath: entry.previewFramePath ?? null,
+      screenshotPath: entry.screenshotPath ?? null,
     });
   }
 
@@ -2586,13 +2752,33 @@ export function setSessionHiddenUntilUserMessage(sessionId: string, hidden: bool
       continue;
     }
     updated = true;
-    const shouldClearPrewarm = !hidden && entry.prewarm === true;
-    if (entry.hiddenUntilUserMessage === hidden && !shouldClearPrewarm) {
+    const shouldUnhide = !hidden;
+    const shouldClearPrewarm = shouldUnhide && entry.prewarm === true;
+    const shouldClearAwaiting = shouldUnhide && entry.awaitingUserMessage === true;
+    const shouldMarkActive = shouldUnhide && entry.status !== 'active';
+    if (
+      entry.hiddenUntilUserMessage === hidden &&
+      !shouldClearPrewarm &&
+      !shouldClearAwaiting &&
+      !shouldMarkActive
+    ) {
       continue;
     }
     entry.hiddenUntilUserMessage = hidden;
     if (shouldClearPrewarm) {
       entry.prewarm = false;
+    }
+    if (shouldClearAwaiting) {
+      entry.awaitingUserMessage = false;
+    }
+    if (shouldMarkActive) {
+      entry.status = 'active';
+      entry.pausedByUser = false;
+      entry.pauseReason = undefined;
+      entry.pausedAt = undefined;
+    }
+    if (shouldUnhide) {
+      entry.lastActivity = Date.now();
     }
     changed = true;
   }
@@ -3971,7 +4157,7 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
       return true;
     }
 
-    const stopOnSystemToolActions = ['wait_for_message', 'request_clarification'];
+    const stopOnSystemToolActions = ['respond_to_user', 'wait_for_message', 'request_clarification'];
 
     const drainResult = await drainSseStream(reader, {
       stopOnEventTypes: ['session_stop', 'session_finalized'],

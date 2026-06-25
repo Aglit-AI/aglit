@@ -3,21 +3,26 @@ import React from 'react';
 import type { P1ChatConversationSummary } from '@aglit-ai/types';
 import { buildRemoteBrowserRoutePath } from '@aglit-ai/types';
 import {
+  CalendarClock,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Filter,
   Grid3X3,
   ListFilter,
   Loader2,
+  Mail,
   Plus,
   RefreshCw,
+  Repeat,
   Search,
   Sparkles,
+  Upload,
+  Webhook,
   X,
 } from 'lucide-react';
 
 import MarkdownRenderer from '../components/MarkdownRenderer';
-import { ChatInputPanel } from '../components/chat/shared/ChatInputPanel';
 import type { RemoteHeaderDeviceOption } from '../components/aglit/RemoteDeviceSelector';
 import { RemoteWorkspaceDeviceSelector } from '../components/aglit/RemoteWorkspaceDeviceSelector';
 import { RemoteWorkspaceHeader } from '../components/aglit/RemoteWorkspaceHeader';
@@ -26,6 +31,7 @@ import {
   deriveWorkspaceTaskIdPrefix,
   isDefaultWorkspace,
 } from '../components/aglit/aglitWorkspaceModel';
+import { ChatInputPanel } from '../components/chat/shared/ChatInputPanel';
 import {
   TaskBoardPanel,
   buildTaskIssueKeyMap,
@@ -740,11 +746,12 @@ const NEW_TASK_TRIGGER_OPTIONS: Array<{
   id: NewTaskTriggerMode;
   label: string;
   description: string;
+  icon: typeof Clock;
 }> = [
-  { id: 'once', label: 'Run once', description: 'Start at a specific time.' },
-  { id: 'recurring', label: 'Recurring', description: 'Repeat on a schedule.' },
-  { id: 'email', label: 'Email', description: 'Launch from matching mail.' },
-  { id: 'webhook', label: 'Webhook', description: 'Launch from an event.' },
+  { id: 'once', label: 'Run once', description: 'Start at a specific time.', icon: Clock },
+  { id: 'recurring', label: 'Recurring', description: 'Repeat on a schedule.', icon: Repeat },
+  { id: 'email', label: 'Email', description: 'Launch from matching mail.', icon: Mail },
+  { id: 'webhook', label: 'Webhook', description: 'Launch from an event.', icon: Webhook },
 ];
 
 const NEW_TASK_FREQUENCY_OPTIONS: Array<{ id: NewTaskFrequency; label: string }> = [
@@ -804,7 +811,6 @@ const truncateTaskSummaryPreview = (value: string, maxLength = 180): string => {
   }
   return `${normalized.slice(0, maxLength - 3).trim()}...`;
 };
-
 
 const getTaskReviewTransportStatusReason = (value: string): string | null => {
   const normalized = value.trim().toLowerCase();
@@ -900,6 +906,48 @@ const extractTaskReviewStatusText = (value: string): string => {
   }
   const firstNonTodo = lines.find(line => !/^[-*]\s*\[[ x-]\]/i.test(line));
   return firstNonTodo ?? value;
+};
+
+const readTaskReviewTextCandidate = (value: unknown): string | null => {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+  if (!value || typeof value !== 'object') {
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+  for (const key of [
+    'responseText',
+    'finalMessage',
+    'lastAssistantMessage',
+    'message',
+    'text',
+    'content',
+    'response',
+    'result',
+  ]) {
+    const nested = readTaskReviewTextCandidate(record[key]);
+    if (nested) {
+      return nested;
+    }
+  }
+  if (Array.isArray(record.content)) {
+    for (const item of record.content) {
+      const nested = readTaskReviewTextCandidate(item);
+      if (nested) {
+        return nested;
+      }
+    }
+  }
+  const meta = record._meta;
+  if (meta && typeof meta === 'object') {
+    const nested = readTaskReviewTextCandidate(meta);
+    if (nested) {
+      return nested;
+    }
+  }
+  return null;
 };
 
 const formatTaskSummaryMarkdownList = (
@@ -1024,7 +1072,9 @@ const buildNewTaskTrigger = (draft: NewTaskDraft): TaskTrigger[] => {
   ];
 };
 
-const buildNewTaskAttachmentSummary = (attachments: NewTaskAttachmentManifestItem[] | undefined): string => {
+const buildNewTaskAttachmentSummary = (
+  attachments: NewTaskAttachmentManifestItem[] | undefined
+): string => {
   if (!attachments || attachments.length === 0) {
     return '';
   }
@@ -1072,6 +1122,9 @@ const buildNewTaskSequence = (
     suppressDesktopFocus: true,
     requiresVerificationProof: true,
   };
+  if (draft.attachments && draft.attachments.length > 0) {
+    metadata.attachmentManifest = draft.attachments;
+  }
   if (securityProfileId) {
     metadata.securityProfileId = securityProfileId;
   }
@@ -1113,6 +1166,19 @@ type NewTaskDialogProps = {
   onClose: () => void;
   onSubmit: (draft: NewTaskDraft) => void | Promise<void>;
 };
+
+const NEW_TASK_INPUT_CLASS =
+  'h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10 disabled:cursor-not-allowed disabled:bg-neutral-100 disabled:text-neutral-400';
+
+const NewTaskFieldLabel = ({
+  children,
+}: {
+  children: React.ReactNode;
+}): React.ReactElement => (
+  <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
+    {children}
+  </span>
+);
 
 const NewTaskDialog = React.memo(function NewTaskDialog({
   open,
@@ -1159,7 +1225,9 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
   const taskName = draft.name.trim();
   const taskDescription = draft.description.trim();
   const defaultColumnLabel = getNewTaskColumnLabel(defaultColumnId);
-  const canCreateTask = taskName.length > 0 && (taskDescription.length > 0 || pendingAttachments.length > 0);
+  const canCreateTask =
+    taskName.length > 0 && (taskDescription.length > 0 || pendingAttachments.length > 0);
+  const timeTriggerActive = draft.triggerMode === 'once' || draft.triggerMode === 'recurring';
 
   const handleSubmit = async (event?: React.FormEvent<HTMLFormElement>) => {
     event?.preventDefault();
@@ -1197,15 +1265,16 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="new-task-dialog-title"
-        className="max-h-[calc(100vh-3rem)] w-full max-w-[1080px] overflow-hidden rounded-lg border border-neutral-200 bg-white text-neutral-950 shadow-2xl"
+        className="flex max-h-[calc(100vh-2rem)] w-full max-w-[1180px] flex-col overflow-hidden rounded-lg border border-neutral-200 bg-white text-neutral-950 shadow-2xl"
       >
-        <div className="flex items-start justify-between gap-4 border-b border-neutral-100 px-5 py-4">
+        <div className="flex items-start justify-between gap-4 border-b border-neutral-100 px-6 py-5">
           <div className="min-w-0">
-            <h2 id="new-task-dialog-title" className="text-lg font-semibold leading-6">
-              Create task
+            <h2 id="new-task-dialog-title" className="text-xl font-semibold leading-7">
+              New task
             </h2>
-            <p className="mt-1 text-sm font-medium leading-5 text-neutral-500">
-              Compose a task for {agentName} in {workspaceName}. Target: {defaultColumnLabel}.
+            <p className="mt-1 text-sm leading-5 text-neutral-500">
+              Compose a task-backed chat for {agentName} in {workspaceName}. Target:{' '}
+              {defaultColumnLabel}.
             </p>
           </div>
           <button
@@ -1218,58 +1287,69 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
             <X className="h-4 w-4" />
           </button>
         </div>
-        <form onSubmit={handleSubmit}>
-          <div className="max-h-[calc(100vh-11rem)] space-y-5 overflow-y-auto px-6 py-5">
-            <label className="block">
-              <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
-                Task title
-              </span>
-              <input
-                autoFocus
-                value={draft.name}
-                onChange={event => setDraft(current => ({ ...current, name: event.target.value }))}
-                placeholder="Give the task a clear title"
-                className="h-11 w-full rounded-lg border border-neutral-200 bg-white px-3 text-base font-semibold text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
-                disabled={creating}
-              />
-            </label>
-            <div className="block">
-              <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
-                Detailed task description
-              </span>
-              <ChatInputPanel
-                sessionId={NEW_TASK_ATTACHMENT_SESSION_ID}
-                showUnsafeWarning={false}
-                followUpMessage={draft.description}
-                placeholder="Describe the task in detail. Include acceptance criteria, context, and files to use."
-                onMessageChange={value =>
-                  setDraft(current => ({ ...current, description: value }))
-                }
-                onSendClick={() => {
-                  void handleSubmit();
-                }}
-                followUpDisabled={!canCreateTask || creating}
-                showEnqueueButtonOverride={false}
-                layout="inline"
-                voiceInputMode="dictation"
-                voiceModeActiveOverride={false}
-                isLoadingOverride={creating}
-                allowAppCapture={false}
-                allowCameraCapture={false}
-                allowAudioCapture={false}
-                allowVideoCapture={false}
-                allowSketchCapture={false}
-              />
+        <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
+          <div className="min-h-0 flex-1 space-y-5 overflow-y-auto bg-neutral-50 px-6 py-5">
+            <div className="rounded-lg border border-neutral-200 bg-white p-4 shadow-sm">
+              <label className="block">
+                <NewTaskFieldLabel>Title</NewTaskFieldLabel>
+                <input
+                  autoFocus
+                  value={draft.name}
+                  onChange={event =>
+                    setDraft(current => ({ ...current, name: event.target.value }))
+                  }
+                  placeholder="Name the exact outcome"
+                  className="h-12 w-full rounded-lg border border-neutral-200 bg-white px-3 text-lg font-semibold text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
+                  disabled={creating}
+                />
+              </label>
+              <div className="mt-4">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <span className="block text-xs font-semibold uppercase tracking-wide text-neutral-500">
+                    Detailed task description
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-neutral-500">
+                    <Upload className="h-3.5 w-3.5" />
+                    Drop, paste, or attach files
+                  </span>
+                </div>
+                <div className="rounded-lg border border-dashed border-neutral-300 bg-neutral-50 px-3 pb-1 pt-3 transition focus-within:border-neutral-400 focus-within:bg-white">
+                  <ChatInputPanel
+                    sessionId={NEW_TASK_ATTACHMENT_SESSION_ID}
+                    showUnsafeWarning={false}
+                    followUpMessage={draft.description}
+                    placeholder="Describe the task in detail. Include acceptance criteria, context, links, and what the agent should verify."
+                    onMessageChange={value =>
+                      setDraft(current => ({ ...current, description: value }))
+                    }
+                    onSendClick={() => {
+                      void handleSubmit();
+                    }}
+                    followUpDisabled={!canCreateTask || creating}
+                    showEnqueueButtonOverride={false}
+                    layout="inline"
+                    voiceInputMode="dictation"
+                    voiceModeActiveOverride={false}
+                    isLoadingOverride={creating}
+                    allowAppCapture={false}
+                    allowCameraCapture={false}
+                    allowAudioCapture={false}
+                    allowVideoCapture={false}
+                    allowSketchCapture={false}
+                  />
+                </div>
+              </div>
             </div>
-            <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-3">
-              <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_160px_150px]">
+            <div className="rounded-lg border border-neutral-200 bg-white p-4 shadow-sm">
+              <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
                 <fieldset className="block">
-                  <legend className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
-                    Trigger
+                  <legend>
+                    <NewTaskFieldLabel>Trigger</NewTaskFieldLabel>
                   </legend>
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
+                  <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
                     {NEW_TASK_TRIGGER_OPTIONS.map(option => {
                       const selected = draft.triggerMode === option.id;
+                      const Icon = option.icon;
                       return (
                         <button
                           key={option.id}
@@ -1281,13 +1361,18 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
                             }))
                           }
                           disabled={creating}
-                          className={`min-h-[4.25rem] rounded-lg border px-3 py-2 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                          className={`min-h-[5rem] rounded-lg border px-3 py-2 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${
                             selected
                               ? 'border-neutral-950 bg-neutral-950 text-white shadow-sm'
                               : 'border-neutral-200 bg-white text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50'
                           }`}
                         >
-                          <span className="block text-sm font-semibold leading-5">{option.label}</span>
+                          <span className="mb-2 inline-flex h-8 w-8 items-center justify-center rounded-lg bg-current/10">
+                            <Icon className="h-4 w-4" />
+                          </span>
+                          <span className="block text-sm font-semibold leading-5">
+                            {option.label}
+                          </span>
                           <span
                             className={`mt-0.5 block text-xs leading-4 ${
                               selected ? 'text-white/70' : 'text-neutral-500'
@@ -1300,38 +1385,52 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
                     })}
                   </div>
                 </fieldset>
-                <label className="block">
-                  <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
-                    Start date
-                  </span>
-                  <input
-                    type="date"
-                    value={draft.startDate}
-                    onChange={event =>
-                      setDraft(current => ({ ...current, startDate: event.target.value }))
-                    }
-                    className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
-                    disabled={
-                      creating || draft.triggerMode === 'email' || draft.triggerMode === 'webhook'
-                    }
-                  />
-                </label>
-                <label className="block">
-                  <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
-                    Time
-                  </span>
-                  <input
-                    type="time"
-                    value={draft.timeOfDay}
-                    onChange={event =>
-                      setDraft(current => ({ ...current, timeOfDay: event.target.value }))
-                    }
-                    className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
-                    disabled={
-                      creating || draft.triggerMode === 'email' || draft.triggerMode === 'webhook'
-                    }
-                  />
-                </label>
+                <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-3">
+                  <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-neutral-500">
+                    <CalendarClock className="h-3.5 w-3.5" />
+                    Start at
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="block">
+                      <span className="sr-only">Start date</span>
+                      <input
+                        type="date"
+                        value={draft.startDate}
+                        onChange={event =>
+                          setDraft(current => ({ ...current, startDate: event.target.value }))
+                        }
+                        className={NEW_TASK_INPUT_CLASS}
+                        disabled={creating || !timeTriggerActive}
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="sr-only">Start time</span>
+                      <input
+                        type="time"
+                        value={draft.timeOfDay}
+                        onChange={event =>
+                          setDraft(current => ({ ...current, timeOfDay: event.target.value }))
+                        }
+                        className={NEW_TASK_INPUT_CLASS}
+                        disabled={creating || !timeTriggerActive}
+                      />
+                    </label>
+                  </div>
+                  {timeTriggerActive ? (
+                    <label className="mt-2 block">
+                      <span className="sr-only">Timezone</span>
+                      <input
+                        value={draft.timezone}
+                        onChange={event =>
+                          setDraft(current => ({ ...current, timezone: event.target.value }))
+                        }
+                        placeholder="America/Los_Angeles"
+                        className={NEW_TASK_INPUT_CLASS}
+                        disabled={creating}
+                      />
+                    </label>
+                  ) : null}
+                </div>
               </div>
               {draft.triggerMode === 'recurring' ? (
                 <div className="mt-3 grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
@@ -1377,22 +1476,6 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
                     />
                   </label>
                 </div>
-              ) : null}
-              {draft.triggerMode === 'once' || draft.triggerMode === 'recurring' ? (
-                <label className="mt-3 block">
-                  <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
-                    Timezone
-                  </span>
-                  <input
-                    value={draft.timezone}
-                    onChange={event =>
-                      setDraft(current => ({ ...current, timezone: event.target.value }))
-                    }
-                    placeholder="America/Los_Angeles"
-                    className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
-                    disabled={creating}
-                  />
-                </label>
               ) : null}
               {draft.triggerMode === 'email' ? (
                 <div className="mt-3 grid gap-3 sm:grid-cols-2">
@@ -1474,51 +1557,53 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
                 </label>
               ) : null}
             </div>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <label className="block">
+            <div className="rounded-lg border border-neutral-200 bg-white p-4 shadow-sm">
+              <div className="grid gap-4 sm:grid-cols-2">
+                <label className="block">
+                  <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
+                    Tags
+                  </span>
+                  <input
+                    value={draft.categoriesText}
+                    onChange={event =>
+                      setDraft(current => ({ ...current, categoriesText: event.target.value }))
+                    }
+                    placeholder="on-demand, launch"
+                    className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
+                    disabled={creating}
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
+                    Parent
+                  </span>
+                  <input
+                    value={draft.parentTaskId}
+                    onChange={event =>
+                      setDraft(current => ({ ...current, parentTaskId: event.target.value }))
+                    }
+                    placeholder="TASK-12 or task id"
+                    className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
+                    disabled={creating}
+                  />
+                </label>
+              </div>
+              <label className="mt-4 block">
                 <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
-                  Tags
+                  Blocked by
                 </span>
                 <input
-                  value={draft.categoriesText}
+                  value={draft.blockedByTaskIdsText}
                   onChange={event =>
-                    setDraft(current => ({ ...current, categoriesText: event.target.value }))
+                    setDraft(current => ({ ...current, blockedByTaskIdsText: event.target.value }))
                   }
-                  placeholder="on-demand, launch"
-                  className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
-                  disabled={creating}
-                />
-              </label>
-              <label className="block">
-                <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
-                  Parent
-                </span>
-                <input
-                  value={draft.parentTaskId}
-                  onChange={event =>
-                    setDraft(current => ({ ...current, parentTaskId: event.target.value }))
-                  }
-                  placeholder="TASK-12 or task id"
+                  placeholder="Comma-separated task ids"
                   className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
                   disabled={creating}
                 />
               </label>
             </div>
-            <label className="block">
-              <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
-                Blocked by
-              </span>
-              <input
-                value={draft.blockedByTaskIdsText}
-                onChange={event =>
-                  setDraft(current => ({ ...current, blockedByTaskIdsText: event.target.value }))
-                }
-                placeholder="Comma-separated task ids"
-                className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
-                disabled={creating}
-              />
-            </label>
-            <details className="rounded-lg border border-neutral-200 bg-white">
+            <details className="rounded-lg border border-neutral-200 bg-white shadow-sm">
               <summary className="cursor-pointer px-3 py-2 text-xs font-semibold uppercase tracking-wide text-neutral-500">
                 Advanced
               </summary>
@@ -1798,7 +1883,11 @@ export const TasksPage = React.memo(function TasksPage() {
     return `${workspaceKey}:${deviceKey}:${agentKey}`;
   }, [selectedWorkspaceTaskScopeId, taskAgentId, taskDeviceId]);
   const [allowTaskHardLoading, setAllowTaskHardLoading] = React.useState(true);
-  useActiveSessionsStream(shouldLoadTasks && Boolean(taskAgentId), taskAgentId, taskLoadingScopeKey);
+  useActiveSessionsStream(
+    shouldLoadTasks && Boolean(taskAgentId),
+    taskAgentId,
+    taskLoadingScopeKey
+  );
   React.useEffect(() => {
     setAllowTaskHardLoading(true);
     const timeout = window.setTimeout(() => {
@@ -1906,6 +1995,14 @@ export const TasksPage = React.memo(function TasksPage() {
         typeof entry.streamingOutput === 'string' && entry.streamingOutput.trim()
           ? entry.streamingOutput.trim()
           : undefined;
+      const recentPreviewFramePath =
+        typeof entry.recentPreviewFramePath === 'string' && entry.recentPreviewFramePath.trim()
+          ? entry.recentPreviewFramePath.trim()
+          : typeof entry.previewFramePath === 'string' && entry.previewFramePath.trim()
+            ? entry.previewFramePath.trim()
+            : typeof entry.screenshotPath === 'string' && entry.screenshotPath.trim()
+              ? entry.screenshotPath.trim()
+              : undefined;
       const summary: P1ChatConversationSummary = {
         id: normalizedSessionId,
         agentId: entryAgentId || taskAgentId || 'root-agent',
@@ -1926,6 +2023,7 @@ export const TasksPage = React.memo(function TasksPage() {
           chatSessionId: normalizedSessionId,
           status: 'active',
           ...(preview ? { recentPreviewLatestMessage: preview } : {}),
+          ...(recentPreviewFramePath ? { recentPreviewFramePath } : {}),
         } as P1ChatConversationSummary['sessionContext'] & Record<string, unknown>,
       };
       return [summary];
@@ -2151,24 +2249,8 @@ export const TasksPage = React.memo(function TasksPage() {
       if (!result.success || result.isError) {
         throw new Error(result.error || 'Failed to get task update');
       }
-      const data = result.data as
-        | {
-            responseText?: unknown;
-            finalMessage?: unknown;
-            lastAssistantMessage?: unknown;
-          }
-        | undefined;
       const nextText =
-        typeof data?.responseText === 'string' && data.responseText.trim()
-          ? data.responseText.trim()
-          : typeof data?.finalMessage === 'string' && data.finalMessage.trim()
-            ? data.finalMessage.trim()
-            : typeof data?.lastAssistantMessage === 'string' && data.lastAssistantMessage.trim()
-              ? data.lastAssistantMessage.trim()
-              : typeof (result as any).raw?.content?.[0]?.text === 'string' &&
-                  (result as any).raw.content[0].text.trim()
-                ? (result as any).raw.content[0].text.trim()
-                : null;
+        readTaskReviewTextCandidate(result.data) ?? readTaskReviewTextCandidate(result.raw);
       if (!nextText) {
         throw new Error('The task update returned no text.');
       }
@@ -2637,25 +2719,25 @@ export const TasksPage = React.memo(function TasksPage() {
     />
   );
   const taskReviewSummary = (
-    <div className="flex h-12 min-w-0 max-w-[560px] flex-1 items-center gap-2 overflow-hidden rounded-xl border border-blue-100 bg-blue-50/60 px-2 py-1.5 shadow-sm shadow-blue-950/5 transition hover:border-blue-200 hover:bg-blue-50">
+    <div className="flex min-h-[58px] w-full min-w-0 items-center gap-3 overflow-hidden rounded-2xl border border-blue-100 bg-blue-50/70 px-4 py-2.5 shadow-sm shadow-blue-950/5 transition hover:border-blue-200 hover:bg-blue-50 sm:px-5">
       <button
         type="button"
         onClick={() => setTaskSummaryOpen(true)}
-        className="flex min-w-0 flex-1 items-center gap-3 overflow-hidden rounded-lg px-1 text-left transition hover:bg-blue-100/40"
+        className="flex min-w-0 flex-1 items-center justify-center gap-3 overflow-hidden rounded-xl px-1 text-left transition hover:bg-blue-100/40 sm:justify-start"
         aria-label="Open task review summary"
       >
-        <Sparkles className="h-4 w-4 shrink-0 text-blue-500" aria-hidden="true" />
-        <span className="min-w-0 flex-1 overflow-hidden">
-          <span className="line-clamp-2 block text-[11px] font-semibold leading-3 text-slate-900">
+        <Sparkles className="h-5 w-5 shrink-0 text-blue-500" aria-hidden="true" />
+        <span className="min-w-0 overflow-hidden text-center sm:text-left">
+          <span className="line-clamp-3 block text-[12px] font-semibold leading-4 text-slate-900 sm:text-[13px]">
             {taskReviewHeaderText || 'Get a workspace update'}
           </span>
-          <span className="block truncate text-[9.5px] font-medium leading-[11px] text-slate-500">
+          <span className="mt-0.5 block truncate text-[10.5px] font-medium leading-3 text-slate-500">
             {refreshingTaskSummary
               ? `Streaming audit - 1/${TASK_REVIEW_STREAMING_TODOS.length} todos`
               : taskReviewUpdatedLabel}
           </span>
         </span>
-        <span className="shrink-0 text-blue-700" aria-hidden="true">
+        <span className="hidden shrink-0 text-blue-700 sm:inline" aria-hidden="true">
           ›
         </span>
       </button>
@@ -2663,7 +2745,7 @@ export const TasksPage = React.memo(function TasksPage() {
         type="button"
         onClick={handleRefreshTaskSummary}
         disabled={refreshingTaskSummary}
-        className="hidden h-9 shrink-0 items-center gap-1.5 rounded-lg border border-blue-100 bg-white/90 px-3 text-xs font-semibold text-slate-700 shadow-sm transition hover:border-blue-200 hover:bg-white disabled:cursor-not-allowed disabled:text-slate-300 lg:inline-flex"
+        className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-blue-100 bg-white/90 px-3 text-xs font-semibold text-slate-700 shadow-sm transition hover:border-blue-200 hover:bg-white disabled:cursor-not-allowed disabled:text-slate-300"
         aria-label="Get task status update"
         title="Get task status update"
       >
@@ -2676,39 +2758,6 @@ export const TasksPage = React.memo(function TasksPage() {
       </button>
     </div>
   );
-  const mobileTaskReviewSummary = (
-    <div className="flex min-h-9 items-center gap-2 rounded-xl border border-blue-100 bg-blue-50/60 px-3 py-2 shadow-sm shadow-blue-950/5">
-      <button
-        type="button"
-        onClick={() => setTaskSummaryOpen(true)}
-        className="min-w-0 flex-1 text-left"
-        aria-label="Open task review summary"
-      >
-        <span className="mr-1.5 shrink-0 text-blue-500" aria-hidden="true">
-          <Sparkles className="h-3.5 w-3.5" />
-        </span>
-        <span className="block truncate text-xs font-semibold leading-4 text-slate-900">
-          {taskReviewHeaderText || 'Get a workspace update'}
-        </span>
-      </button>
-      <button
-        type="button"
-        onClick={handleRefreshTaskSummary}
-        disabled={refreshingTaskSummary}
-        className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-blue-100 bg-white/90 px-2 text-[11px] font-semibold text-slate-700 transition hover:border-blue-200 hover:bg-white disabled:cursor-not-allowed disabled:text-slate-300"
-        aria-label="Get task status update"
-        title="Get task status update"
-      >
-        {refreshingTaskSummary ? (
-          <Loader2 className="h-3 w-3 animate-spin" />
-        ) : (
-          <RefreshCw className="h-3 w-3" />
-        )}
-        <span>Update</span>
-      </button>
-    </div>
-  );
-
   return (
     <div className="aglit-new-chat-surface relative flex h-full min-h-full flex-col overflow-hidden text-neutral-950">
       <div className="aglit-new-chat-grain pointer-events-none fixed inset-0" />
@@ -2726,8 +2775,6 @@ export const TasksPage = React.memo(function TasksPage() {
           onBrandClick={handleOpenNewChatPage}
           onNewChat={handleOpenNewChatPage}
           newChatHref={newChatHref}
-          reviewSummary={taskReviewSummary}
-          mobileReviewSummary={mobileTaskReviewSummary}
         />
         <main className="relative flex min-h-0 flex-1 flex-col pt-4">
           <div className="flex shrink-0 flex-wrap items-end justify-between gap-4 pb-5">
@@ -2932,6 +2979,7 @@ export const TasksPage = React.memo(function TasksPage() {
               </a>
             </div>
           </div>
+          <div className="shrink-0 pb-5">{taskReviewSummary}</div>
           <section className="relative min-h-0 flex-1 overflow-hidden">
             {tasksView === 'board' ? (
               <TaskBoardPanel
@@ -3006,9 +3054,9 @@ export const TasksPage = React.memo(function TasksPage() {
                 content={taskSnapshotMarkdown}
                 className="prose prose-neutral prose-sm max-w-none"
               />
+              </div>
             </div>
           </div>
-        </div>
       ) : null}
     </div>
   );

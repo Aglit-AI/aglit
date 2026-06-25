@@ -211,7 +211,7 @@ describe('remote-access-workspace-task-fast-path', () => {
           taskId: 'xai-sample-benchmark-on-demand',
           status: 'running',
           startedAt: '2026-06-24T09:58:04.016Z',
-        },
+        } as any,
       ],
     });
 
@@ -240,6 +240,11 @@ describe('remote-access-workspace-task-fast-path', () => {
     );
 
     expect(handled).toBe(true);
+    expect(mockTaskService.listTasks).toHaveBeenCalledWith({
+      workspaceId: '46fb942c6f30c888a746928b04a33b7a',
+      includeLatestRuns: false,
+      includeFastRunState: true,
+    });
     expect(response.status).toHaveBeenCalledWith(200);
     expect(response.json).toHaveBeenCalledWith(
       expect.objectContaining({

@@ -264,6 +264,15 @@ const pickNonEmptyString = (...candidates: unknown[]): string | undefined => {
   return undefined;
 };
 
+const readStringList = (value: unknown): string[] => {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value
+    .map(item => (typeof item === 'string' ? item.trim() : ''))
+    .filter(Boolean);
+};
+
 const readNonNegativeCount = (value: unknown): number | null => {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
     return null;
@@ -328,6 +337,16 @@ const isRenderablePreviewFramePath = (value?: string | null): boolean => {
   }
   if (PREVIEW_NON_IMAGE_HINTS.some(hint => normalized.includes(hint))) {
     return false;
+  }
+  if (
+    normalized.includes('/session-assets/') &&
+    (normalized.includes('/frame') ||
+      normalized.includes('/frames/') ||
+      normalized.includes('/latest') ||
+      normalized.includes('/image') ||
+      normalized.includes('/screenshot'))
+  ) {
+    return true;
   }
   return (
     normalized.includes('/live-stream/') &&
@@ -708,7 +727,23 @@ const getPreviewFrameSrc = (
   conversation?: SessionConversation
 ): string | undefined => {
   const context = getSummaryContext(summary);
-  const summaryFramePath = pickNonEmptyString(context?.recentPreviewFramePath);
+  const task = asRecord(context?.task);
+  const summaryFramePath = pickNonEmptyString(
+    ...readStringList(context?.recentPreviewFramePaths),
+    ...readStringList(context?.previewFramePaths),
+    context?.recentPreviewFramePath,
+    context?.previewFramePath,
+    context?.latestPreviewFramePath,
+    context?.latestFramePath,
+    context?.screenshotPath,
+    ...readStringList(task?.recentPreviewFramePaths),
+    ...readStringList(task?.previewFramePaths),
+    task?.recentPreviewFramePath,
+    task?.previewFramePath,
+    task?.latestPreviewFramePath,
+    task?.latestFramePath,
+    task?.screenshotPath
+  );
   const activeFramePath = resolvePreviewFramePathFromToolExecutions(conversation?.toolExecutions);
   const framePath = activeFramePath ?? summaryFramePath;
   if (!isRenderablePreviewFramePath(framePath)) {
@@ -1573,9 +1608,9 @@ export function TaskBoardPanel({
                           </div>
                         ) : null}
                         {previewFrameSrc || agentUpdate || fallbackPreview ? (
-                          <div className="mt-2 flex gap-2 rounded-md border border-neutral-200 bg-neutral-50 p-1.5">
+                          <div className="mt-2 rounded-md border border-neutral-200 bg-neutral-50 p-1.5">
                             {previewFrameSrc ? (
-                              <div className="h-14 w-16 shrink-0 overflow-hidden rounded border border-neutral-200 bg-neutral-100">
+                              <div className="aspect-[16/9] w-full overflow-hidden rounded border border-neutral-200 bg-neutral-100">
                                 <SecureImage
                                   src={previewFrameSrc}
                                   alt={`${issueKey} proof frame`}
@@ -1585,10 +1620,7 @@ export function TaskBoardPanel({
                                 />
                               </div>
                             ) : null}
-                            <div className="min-w-0 flex-1">
-                              <div className="mb-0.5 flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-neutral-400">
-                                <span>Update</span>
-                              </div>
+                            <div className={`${previewFrameSrc ? 'mt-1.5' : ''} min-w-0`}>
                               <div className="flex items-start gap-1.5">
                                 <Bot className="mt-0.5 h-3.5 w-3.5 shrink-0 text-neutral-400" />
                                 <div

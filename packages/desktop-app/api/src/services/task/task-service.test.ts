@@ -3,10 +3,20 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { ReadableStream } from 'node:stream/web';
+import { MessageChannel, MessagePort } from 'node:worker_threads';
 
 import { FileStorageManager } from '../core/file-storage-manager';
 import { invalidateManagedResourcesSnapshotCache } from '../workspace/workspace-service';
-import { TaskService } from './task-service';
+
+(globalThis as unknown as { ReadableStream?: typeof ReadableStream }).ReadableStream ??=
+  ReadableStream;
+(globalThis as unknown as { MessagePort?: typeof MessagePort }).MessagePort ??= MessagePort;
+(globalThis as unknown as { MessageChannel?: typeof MessageChannel }).MessageChannel ??=
+  MessageChannel;
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { TaskService } = require('./task-service') as typeof import('./task-service');
 
 const createEmailTask = (overrides: Record<string, unknown> = {}) => {
   const now = new Date().toISOString();
@@ -296,6 +306,284 @@ describe('TaskService email trigger runtime state', () => {
     const runs = await taskService.listTaskRuns(task.id);
 
     expect(runs.map(run => run.id)).toEqual(['new-run', 'old-run']);
+  });
+
+  it('hydrates lightweight run state from durable runs when base task metadata is stale', async () => {
+    const task = await taskService.createTask({
+      name: 'Hydrate latest run state',
+      status: 'active',
+      trigger: [
+        {
+          type: 'time',
+          frequency: 'once',
+          startDate: '2026-06-23',
+          timeOfDay: '09:00',
+          timezone: 'America/Los_Angeles',
+          runOnNextAvailability: true,
+        },
+      ],
+    } as any);
+    await storageManager.put('tasks', `task:${task.id}`, {
+      ...task,
+      lastRunAt: undefined,
+      updatedAt: task.updatedAt,
+    });
+    const runDir = path.join(tempRoot, 'task-runs');
+    fs.mkdirSync(runDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(runDir, `${task.id}.json`),
+      JSON.stringify([
+        {
+          id: 'completed-run',
+          taskId: task.id,
+          status: 'succeeded',
+          startedAt: '2026-06-24T00:15:11.525Z',
+          finishedAt: '2026-06-24T00:15:21.344Z',
+          summary: 'Task completed.',
+        },
+      ]),
+      'utf8'
+    );
+
+    const tasks = await taskService.listTasks({
+      includeLatestRuns: false,
+      includeFastRunState: true,
+    });
+    const hydrated = tasks.find(candidate => candidate.id === task.id) as any;
+
+    expect(hydrated.latestRunStatus).toBe('succeeded');
+    expect(hydrated.lastRunAt).toBe('2026-06-24T00:15:21.344Z');
+  });
+
+  it('backfills completed task rows with failed latest runs back to active', async () => {
+    const task = await taskService.createTask({
+      name: 'Failed latest run normalization',
+      status: 'active',
+      workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
+      trigger: [
+        {
+          type: 'time',
+          frequency: 'once',
+          startDate: '2026-06-23',
+          timeOfDay: '09:00',
+          timezone: 'America/Los_Angeles',
+          runOnNextAvailability: true,
+        },
+      ],
+    } as any);
+    await storageManager.put('tasks', `task:${task.id}`, {
+      ...task,
+      status: 'completed',
+      latestRunStatus: 'failed',
+    });
+    const runDir = path.join(tempRoot, 'task-runs');
+    fs.mkdirSync(runDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(runDir, `${task.id}.json`),
+      JSON.stringify([
+        {
+          id: 'failed-run',
+          taskId: task.id,
+          status: 'failed',
+          startedAt: '2026-06-24T00:15:11.525Z',
+          finishedAt: '2026-06-24T00:15:21.344Z',
+          summary: 'Provider transport closed.',
+          errorDetails: 'transport closed',
+        },
+      ]),
+      'utf8'
+    );
+
+    const tasks = await taskService.listTasks({
+      includeLatestRuns: false,
+      includeFastRunState: true,
+    });
+    const normalized = tasks.find(candidate => candidate.id === task.id) as any;
+    const persisted = (await storageManager.get('tasks', `task:${task.id}`)) as any;
+
+    expect(normalized.status).toBe('active');
+    expect(normalized.latestRunStatus).toBe('failed');
+    expect(persisted.status).toBe('active');
+  });
+
+  it('does not complete a succeeded chat task run without user handoff or resolved todos', async () => {
+    const task = await taskService.createTask({
+      name: 'Succeeded without terminal evidence',
+      status: 'active',
+      workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
+      trigger: [
+        {
+          type: 'time',
+          frequency: 'once',
+          startDate: '2026-06-23',
+          timeOfDay: '09:00',
+          timezone: 'America/Los_Angeles',
+          runOnNextAvailability: true,
+        },
+      ],
+    } as any);
+    await storageManager.put('tasks', `task:${task.id}`, {
+      ...task,
+      status: 'active',
+      latestRunStatus: 'succeeded',
+    });
+    const runDir = path.join(tempRoot, 'task-runs');
+    fs.mkdirSync(runDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(runDir, `${task.id}.json`),
+      JSON.stringify([
+        {
+          id: 'succeeded-without-handoff',
+          taskId: task.id,
+          status: 'succeeded',
+          startedAt: '2026-06-24T00:15:11.525Z',
+          finishedAt: '2026-06-24T00:15:21.344Z',
+          summary: 'Tool returned success before terminal handoff.',
+        },
+      ]),
+      'utf8'
+    );
+
+    const tasks = await taskService.listTasks({
+      includeLatestRuns: false,
+      includeFastRunState: true,
+    });
+    const normalized = tasks.find(candidate => candidate.id === task.id) as any;
+
+    expect(normalized.status).toBe('active');
+    expect(normalized.latestRunStatus).toBe('succeeded');
+  });
+
+  it('completes a succeeded chat task run after durable respond_to_user evidence', async () => {
+    const task = await taskService.createTask({
+      name: 'Succeeded with handoff',
+      status: 'active',
+      workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
+      trigger: [
+        {
+          type: 'time',
+          frequency: 'once',
+          startDate: '2026-06-23',
+          timeOfDay: '09:00',
+          timezone: 'America/Los_Angeles',
+          runOnNextAvailability: true,
+        },
+      ],
+    } as any);
+    const runId = 'succeeded-with-handoff';
+    const timelineDir = path.join(tempRoot, 'sessions', runId, 'timeline');
+    fs.mkdirSync(timelineDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(timelineDir, 'chunk-000000.jsonl'),
+      `${JSON.stringify({
+        role: 'tool',
+        tool_name: 'p1_system',
+        content: 'Done',
+        arguments: { action: 'respond_to_user' },
+        timestamp: '2026-06-24T00:15:21.344Z',
+      })}\n`,
+      'utf8'
+    );
+    const runDir = path.join(tempRoot, 'task-runs');
+    fs.mkdirSync(runDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(runDir, `${task.id}.json`),
+      JSON.stringify([
+        {
+          id: runId,
+          taskId: task.id,
+          status: 'succeeded',
+          startedAt: '2026-06-24T00:15:11.525Z',
+          finishedAt: '2026-06-24T00:15:21.344Z',
+          summary: 'Reached respond_to_user.',
+        },
+      ]),
+      'utf8'
+    );
+
+    const tasks = await taskService.listTasks({
+      includeLatestRuns: false,
+      includeFastRunState: true,
+    });
+    const normalized = tasks.find(candidate => candidate.id === task.id) as any;
+    const persisted = (await storageManager.get('tasks', `task:${task.id}`)) as any;
+
+    expect(normalized.status).toBe('completed');
+    expect(persisted.status).toBe('completed');
+  });
+
+  it('backfills completed task rows with durable handoff but unresolved todos back to active', async () => {
+    const task = await taskService.createTask({
+      name: 'Succeeded with unfinished todos',
+      status: 'active',
+      workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
+      trigger: [
+        {
+          type: 'time',
+          frequency: 'once',
+          startDate: '2026-06-23',
+          timeOfDay: '09:00',
+          timezone: 'America/Los_Angeles',
+          runOnNextAvailability: true,
+        },
+      ],
+    } as any);
+    const runId = 'succeeded-with-unresolved-todos';
+    const todoSummary = {
+      total: 2,
+      completed: 1,
+      cancelled: 0,
+      pending: 1,
+      inProgress: 0,
+      processing: 0,
+      allResolved: false,
+      unresolvedIds: ['todo-2'],
+    };
+    await storageManager.put('tasks', `task:${task.id}`, {
+      ...task,
+      status: 'completed',
+      latestRunStatus: 'succeeded',
+      todoSummary,
+    });
+    const timelineDir = path.join(tempRoot, 'sessions', runId, 'timeline');
+    fs.mkdirSync(timelineDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(timelineDir, 'chunk-000000.jsonl'),
+      `${JSON.stringify({
+        role: 'tool',
+        tool_name: 'p1_system',
+        content: 'Done',
+        arguments: { action: 'respond_to_user' },
+        timestamp: '2026-06-24T00:15:21.344Z',
+      })}\n`,
+      'utf8'
+    );
+    const runDir = path.join(tempRoot, 'task-runs');
+    fs.mkdirSync(runDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(runDir, `${task.id}.json`),
+      JSON.stringify([
+        {
+          id: runId,
+          taskId: task.id,
+          status: 'succeeded',
+          startedAt: '2026-06-24T00:15:11.525Z',
+          finishedAt: '2026-06-24T00:15:21.344Z',
+          summary: 'Reached respond_to_user with unfinished todos.',
+        },
+      ]),
+      'utf8'
+    );
+
+    const tasks = await taskService.listTasks({
+      includeLatestRuns: false,
+      includeFastRunState: true,
+    });
+    const normalized = tasks.find(candidate => candidate.id === task.id) as any;
+    const persisted = (await storageManager.get('tasks', `task:${task.id}`)) as any;
+
+    expect(normalized.status).toBe('active');
+    expect(persisted.status).toBe('active');
   });
 
   it('migrates legacy processed email ids into the stable default router runtime key', async () => {

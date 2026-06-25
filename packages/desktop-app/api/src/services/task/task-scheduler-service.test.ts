@@ -324,6 +324,18 @@ describe('TaskSchedulerService polling interval', () => {
     });
   });
 
+  it('loads lightweight latest run state before scheduling decisions', async () => {
+    const service = createService();
+    service.taskService.listTasks.mockResolvedValue([]);
+
+    await (service as any).tick();
+
+    expect(service.taskService.listTasks).toHaveBeenCalledWith({
+      includeLatestRuns: false,
+      includeFastRunState: true,
+    });
+  });
+
   it('starts only one scheduled task in a single tick even when workflow completion is immediate', async () => {
     const service = createService();
     const now = new Date();
@@ -358,6 +370,52 @@ describe('TaskSchedulerService polling interval', () => {
     expect((service as any).startTaskExecution.mock.calls.map((call: any[]) => call[0].id)).toEqual(
       ['task-due-batch-0']
     );
+  });
+
+  it('prioritizes already-started task chats over fresh due backlog work after restart', async () => {
+    const service = createService();
+    const now = new Date();
+    const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+    const freshTask = {
+      id: 'task-fresh-due',
+      name: 'Fresh due task',
+      status: 'draft',
+      createdAt: new Date(now.getTime() - 60 * 60 * 1000).toISOString(),
+      trigger: [
+        {
+          type: 'time',
+          frequency: 'once',
+          startDate: yesterday.toISOString().slice(0, 10),
+          timeOfDay: '00:00',
+          timezone: 'America/Los_Angeles',
+          runOnNextAvailability: true,
+        },
+      ],
+      sequence: { tool: { config: { agentId: 'aglit-agle-agent' } } },
+    } as any;
+    const startedTask = {
+      id: 'task-started-due',
+      name: 'Started due task',
+      status: 'active',
+      createdAt: new Date(now.getTime() - 30 * 60 * 1000).toISOString(),
+      nextRunAt: new Date(now.getTime() - 30_000).toISOString(),
+      chatSessionId: 'existing-started-session',
+      todoSummary: { total: 4, completed: 2, cancelled: 0, pending: 2, allResolved: false },
+      trigger: freshTask.trigger,
+      sequence: freshTask.sequence,
+    } as any;
+    service.taskService.listTasks.mockResolvedValue([freshTask, startedTask]);
+    jest.spyOn(chatOrchestratorModule, 'getActiveProviderInvocations').mockReturnValue([]);
+    (service as any).startTaskExecution = jest.fn().mockImplementation(async task => ({
+      runId: 'run-' + task.id,
+      sessionId: task.chatSessionId ?? 'session-' + task.id,
+      completion: Promise.resolve(),
+    }));
+
+    await (service as any).tick();
+
+    expect((service as any).startTaskExecution).toHaveBeenCalledTimes(1);
+    expect((service as any).startTaskExecution.mock.calls[0][0].id).toBe('task-started-due');
   });
 
   it('does not count ordinary active chats against scheduled task concurrency', async () => {
@@ -433,7 +491,7 @@ describe('TaskSchedulerService polling interval', () => {
       ],
       sequence: { tool: { config: { agentId: 'aglit-agle-agent' } } },
     } as any;
-    for (let index = 0; index < 3; index += 1) {
+    for (let index = 0; index < 8; index += 1) {
       const sessionDir = path.join(tempUserData, 'sessions', `task-session-${index}`);
       fs.mkdirSync(sessionDir, { recursive: true });
       fs.writeFileSync(
@@ -444,11 +502,12 @@ describe('TaskSchedulerService polling interval', () => {
     service.taskService.listTasks.mockResolvedValue([dueTask]);
     jest
       .spyOn(chatOrchestratorModule, 'getActiveProviderInvocations')
-      .mockReturnValue([
-        { streamId: 'task-session-0', sessionId: 'task-session-0' } as any,
-        { streamId: 'task-session-1', sessionId: 'task-session-1' } as any,
-        { streamId: 'task-session-2', sessionId: 'task-session-2' } as any,
-      ]);
+      .mockReturnValue(
+        Array.from({ length: 8 }, (_, index) => ({
+          streamId: `task-session-${index}`,
+          sessionId: `task-session-${index}`,
+        })) as any
+      );
     (service as any).startTaskExecution = jest.fn().mockResolvedValue({
       runId: 'run-due-with-active-tasks',
       sessionId: 'session-due-with-active-tasks',
@@ -934,6 +993,37 @@ describe('TaskSchedulerService polling interval', () => {
     });
     expect((service as any).readTaskRunTodosUnresolved(run)).toBe(true);
     expect((service as any).readTaskRunTodosResolved(run)).toBe(false);
+  });
+
+  it('does not treat persisted active-provider records without a live process as fresh forever', () => {
+    const service = createService();
+    const now = Date.now();
+    const ids = new Set(['stale-session']);
+
+    expect(
+      (service as any).isFreshTaskProviderInvocation(
+        {
+          sessionId: 'stale-session',
+          status: 'active',
+          ownerProcessPid: 999999999,
+          lastActivity: now - 11 * 60_000,
+        },
+        ids,
+        now
+      )
+    ).toBe(false);
+    expect(
+      (service as any).isFreshTaskProviderInvocation(
+        {
+          sessionId: 'stale-session',
+          status: 'active',
+          hasPendingApproval: true,
+          lastActivity: now - 1_000,
+        },
+        ids,
+        now
+      )
+    ).toBe(true);
   });
 
   it('finalizes an orphaned running one-time task when all todos are resolved', async () => {

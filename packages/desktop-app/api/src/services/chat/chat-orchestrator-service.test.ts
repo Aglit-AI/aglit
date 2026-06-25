@@ -94,6 +94,38 @@ describe('chat-orchestrator resumePausedSession', () => {
     expect(entry?.pausedByUser).toBe(false);
     expect(orchestrator.isSessionActive(sessionId)).toBe(false);
   });
+
+  it('reactivates an awaiting session when user-message visibility is restored', () => {
+    const streamId = `${TEST_STREAM_PREFIX}${Date.now()}-awaiting-reactivate`;
+    const sessionId = 'test-orchestrator-awaiting-reactivate-session';
+
+    orchestrator.registerProviderInvocation(
+      streamId,
+      {
+        agentId: 'root-agent',
+        sessionId,
+        startTime: Date.now(),
+        status: 'active',
+        hiddenUntilUserMessage: true,
+        prewarm: true,
+      },
+      { persist: false }
+    );
+
+    expect(orchestrator.pauseSessionById(sessionId, { reason: 'awaiting_user_message' })).toBe(
+      true
+    );
+    expect(orchestrator.isSessionActive(sessionId)).toBe(false);
+
+    expect(orchestrator.setSessionHiddenUntilUserMessage(sessionId, false)).toBe(true);
+    const entry = orchestrator.getProviderInvocationEntry(streamId);
+
+    expect(entry?.status).toBe('active');
+    expect(entry?.hiddenUntilUserMessage).toBe(false);
+    expect(entry?.awaitingUserMessage).toBe(false);
+    expect(entry?.prewarm).toBe(false);
+    expect(orchestrator.isSessionActive(sessionId)).toBe(true);
+  });
 });
 
 describe('chat-orchestrator autoApprove cache', () => {

@@ -340,6 +340,8 @@ export const tryHandleDirectWorkspaceTaskToolExecution = async (
         await taskService.listTasks({
           ...(scopedReferenceId ? { workspaceId: scopedReferenceId } : {}),
           ...(defaultWorkspaceId && !scopedReferenceId ? { defaultWorkspaceId } : {}),
+          includeLatestRuns: false,
+          includeFastRunState: true,
         })
       ).filter(task => {
         if (!isWorkspaceTaskAccessible(task, scopedReferenceId, defaultWorkspaceId)) {
