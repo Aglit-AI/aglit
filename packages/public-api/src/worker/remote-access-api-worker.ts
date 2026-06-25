@@ -1511,13 +1511,12 @@ const buildDeterministicDeviceRegistration = (
   if (!normalizedDeviceId || !buildDeterministicDeviceApiOrigin(normalizedDeviceId, env)) {
     return null;
   }
-  const now = new Date().toISOString();
   return {
     deviceId: normalizedDeviceId,
     deviceName: resolveDeviceDisplayName(normalizedDeviceId, overrides.deviceName),
     enabled: overrides.enabled ?? true,
-    registeredAt: overrides.registeredAt ?? now,
-    lastUpdated: overrides.lastUpdated ?? now,
+    registeredAt: overrides.registeredAt ?? '',
+    lastUpdated: overrides.lastUpdated ?? '',
     ...(overrides.lastSeen ? { lastSeen: overrides.lastSeen } : {}),
     ...(overrides.managedByRegistry === true ? { managedByRegistry: true } : {}),
     ...(overrides.platform ? { platform: overrides.platform } : {}),

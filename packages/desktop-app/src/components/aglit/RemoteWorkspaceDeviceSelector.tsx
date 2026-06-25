@@ -562,57 +562,6 @@ const getManagedWorkspaceEntry = (
   );
 };
 
-const formatEmailAccessPattern = (pattern: string): string | null => {
-  const normalized = pattern.trim().toLowerCase();
-  if (!normalized) {
-    return null;
-  }
-  if (normalized === '*') {
-    return 'anyone';
-  }
-  const wildcardDomain = normalized.match(/^\*@(.+)$/);
-  if (wildcardDomain?.[1]) {
-    return `anyone with @${wildcardDomain[1]}`;
-  }
-  if (/^[^@\s]+@[^@\s]+$/.test(normalized)) {
-    return normalized;
-  }
-  return normalized;
-};
-
-const joinHumanList = (items: readonly string[]): string => {
-  if (items.length <= 1) {
-    return items[0] ?? '';
-  }
-  if (items.length === 2) {
-    return `${items[0]} or ${items[1]}`;
-  }
-  return `${items.slice(0, -1).join(', ')}, or ${items[items.length - 1]}`;
-};
-
-const getWorkspaceEmailAccessLine = (
-  device: RemoteHeaderDeviceOption,
-  workspace: AglitWorkspace
-): string | null => {
-  const managedWorkspace = getManagedWorkspaceEntry(device, workspace);
-  const patterns = [
-    ...(managedWorkspace?.remoteAccessAllowedEmailPatterns ?? []),
-    ...(workspace.remoteAccessAllowedEmailPatterns ?? []),
-  ];
-  const formattedPatterns = Array.from(
-    new Set(
-      patterns
-        .map(formatEmailAccessPattern)
-        .filter((pattern): pattern is string => Boolean(pattern))
-    )
-  );
-  if (formattedPatterns.length === 0) {
-    return null;
-  }
-  const subject = joinHumanList(formattedPatterns);
-  return `${subject.charAt(0).toUpperCase()}${subject.slice(1)} can email for a response`;
-};
-
 const isWorkspaceCompatibleWithDevice = (
   workspace: AglitWorkspace,
   device: RemoteHeaderDeviceOption | undefined
@@ -981,13 +930,7 @@ export function RemoteWorkspaceDeviceSelector({
       ? getDeviceTooltip(
           flattenedSelectedOption.device,
           flattenedSelectedOption.email,
-          flattenedSelectedOption.description,
-          flattenedSelectedOption.workspace
-            ? getWorkspaceEmailAccessLine(
-                flattenedSelectedOption.device,
-                flattenedSelectedOption.workspace
-              )
-            : null
+          flattenedSelectedOption.description
         )
       : selectedLabel;
     return (
@@ -1109,8 +1052,7 @@ export function RemoteWorkspaceDeviceSelector({
                       ? devicePreviewSrc
                       : null;
                   const deviceTypeLine = formatDeviceTypeLine(device);
-                  const accessLine = getWorkspaceEmailAccessLine(device, workspace);
-                  const tooltip = getDeviceTooltip(device, option.email, metaLine, accessLine);
+                  const tooltip = getDeviceTooltip(device, option.email, metaLine);
                   const isDeletable = canDeleteDevice(device);
                   return (
                     <div key={`${device.deviceId}:${workspace.id}`} className="group relative">

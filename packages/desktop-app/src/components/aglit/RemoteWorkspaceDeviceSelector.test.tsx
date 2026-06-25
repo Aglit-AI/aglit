@@ -617,9 +617,10 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
     });
 
     const optionButton = Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find(
-      button => button.textContent?.includes('Agle') && button.title.includes('can email')
+      button => button.textContent?.includes('Agle')
     );
-    expect(optionButton?.title).toContain('Allen@aglit.ai can email for a response');
+    expect(optionButton?.title).not.toContain('can email for a response');
+    expect(optionButton?.title).not.toContain('allen@aglit.ai');
     expect(host.textContent).not.toContain('allen@aglit.ai');
 
     await cleanup();

@@ -4096,7 +4096,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
       const payload = (await response.json()) as {
         error?: string;
         selectedDeviceId?: string | null;
-        availableDevices?: Array<{ deviceId: string; deviceName: string }>;
+        availableDevices?: Array<{ deviceId: string; deviceName: string; isHealthy?: boolean }>;
       };
       expect(payload).toEqual(
         expect.objectContaining({
@@ -4108,6 +4108,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
         expect.arrayContaining([
           expect.objectContaining({
             deviceId: payload.selectedDeviceId,
+            isHealthy: false,
           }),
         ])
       );
