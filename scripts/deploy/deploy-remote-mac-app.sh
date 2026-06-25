@@ -218,8 +218,6 @@ remove_physical_host_app_copies() {
   fi
 }
 
-remove_physical_host_app_copies
-
 resolve_args=(resolve-mac --registry "$MANAGED_DEVICE_REGISTRY_PATH")
 if [[ -n "$HOST_ID" ]]; then
   resolve_args+=(--host-id "$HOST_ID")
@@ -272,6 +270,13 @@ for (const target of targets) {
 process.stdout.write(Buffer.from(JSON.stringify(targets), "utf8").toString("base64"));
 '
 )"
+HOST_TARGETS_B64="$(
+  printf '%s' "$resolved_host_json" | node -e '
+const fs = require("fs");
+const data = JSON.parse(fs.readFileSync(0, "utf8"));
+process.stdout.write(Buffer.from(JSON.stringify(data.hostTargets || []), "utf8").toString("base64"));
+'
+)"
 GUEST_TARGET_LABELS="$(
   printf '%s' "$resolved_host_json" | node -e '
 const fs = require("fs");
@@ -280,6 +285,34 @@ const labels = (data.guestTargets || []).map(entry => `${entry.deviceName} [${en
 process.stdout.write(labels.join(", "));
 '
 )"
+GUEST_TARGET_COUNT="$(
+  printf '%s' "$resolved_host_json" | node -e '
+const fs = require("fs");
+const data = JSON.parse(fs.readFileSync(0, "utf8"));
+process.stdout.write(String((data.guestTargets || []).length));
+'
+)"
+HOST_TARGET_LABELS="$(
+  printf '%s' "$resolved_host_json" | node -e '
+const fs = require("fs");
+const data = JSON.parse(fs.readFileSync(0, "utf8"));
+const labels = (data.hostTargets || []).map(entry => `${entry.deviceName} [host]`);
+process.stdout.write(labels.join(", "));
+'
+)"
+HOST_TARGET_COUNT="$(
+  printf '%s' "$resolved_host_json" | node -e '
+const fs = require("fs");
+const data = JSON.parse(fs.readFileSync(0, "utf8"));
+process.stdout.write(String((data.hostTargets || []).length));
+'
+)"
+
+if [[ "$HOST_TARGET_COUNT" == "0" ]]; then
+  remove_physical_host_app_copies
+else
+  echo "Host runtime target selected; preserving physical host Aglit install for managed runtime."
+fi
 
 timestamp="$(date +%Y%m%d-%H%M%S)"
 deploy_id="deploy-$timestamp"
@@ -334,6 +367,7 @@ RSYNC_BASE_CMD=(rsync)
 echo "Deploy host: $TAILSCALE_HOST"
 echo "Host identifier: ${HOST_ID:-$HOST_IDENTIFIER}"
 echo "Guest targets: $GUEST_TARGET_LABELS"
+echo "Host targets: ${HOST_TARGET_LABELS:-<none>}"
 echo "Source app: $SOURCE_APP"
 echo "Guest target app: $TARGET_APP"
 echo "Deploy root: $DEPLOY_ROOT"
@@ -714,6 +748,625 @@ else
       "$SOURCE_APP/" \
       "${TAILSCALE_HOST}:$(printf '%q' "$host_payload_app")/"
   fi
+fi
+
+deploy_host_runtime_targets() {
+  if [[ "$HOST_TARGET_COUNT" == "0" ]]; then
+    return 0
+  fi
+
+  echo "Deploying managed mac host runtime target(s)..."
+  local host_env_cmd
+  host_env_cmd="$(
+    printf 'env PATH=%q PYTHONDONTWRITEBYTECODE=%q HOST_RUNTIME_DEPLOY_ROOT=%q HOST_RUNTIME_DEPLOY_ID=%q HOST_RUNTIME_PAYLOAD_APP=%q HOST_RUNTIME_TARGET_APP=%q HOST_RUNTIME_TARGETS_B64=%q HOST_RUNTIME_SMOKE_WAIT_SECONDS=%q AGLIT_CLOUDFLARE_TURN_KEY_ID=%q AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q AGLIT_MANAGED_GENERATION_NICE=%q AGLIT_MANAGED_GENERATIONS_KEEP=%q python3 -' \
+      '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin' \
+      '1' \
+      "$DEPLOY_ROOT" \
+      "$deploy_id" \
+      "$host_payload_app" \
+      "$TARGET_APP" \
+      "$HOST_TARGETS_B64" \
+      "$SMOKE_WAIT_SECONDS" \
+      "${AGLIT_CLOUDFLARE_TURN_KEY_ID:-}" \
+      "${AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN:-}" \
+      "${AGLIT_CLOUDFLARE_TURN_TTL_SECONDS:-}" \
+      "${AGLIT_MANAGED_GENERATION_NICE:-}" \
+      "${AGLIT_MANAGED_GENERATIONS_KEEP:-2}"
+  )"
+  if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
+    env \
+      PYTHONDONTWRITEBYTECODE=1 \
+      HOST_RUNTIME_DEPLOY_ROOT="$DEPLOY_ROOT" \
+      HOST_RUNTIME_DEPLOY_ID="$deploy_id" \
+      HOST_RUNTIME_PAYLOAD_APP="$host_payload_app" \
+      HOST_RUNTIME_TARGET_APP="$TARGET_APP" \
+      HOST_RUNTIME_TARGETS_B64="$HOST_TARGETS_B64" \
+      HOST_RUNTIME_SMOKE_WAIT_SECONDS="$SMOKE_WAIT_SECONDS" \
+      AGLIT_CLOUDFLARE_TURN_KEY_ID="${AGLIT_CLOUDFLARE_TURN_KEY_ID:-}" \
+      AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN="${AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN:-}" \
+      AGLIT_CLOUDFLARE_TURN_TTL_SECONDS="${AGLIT_CLOUDFLARE_TURN_TTL_SECONDS:-}" \
+      AGLIT_MANAGED_GENERATION_NICE="${AGLIT_MANAGED_GENERATION_NICE:-}" \
+      AGLIT_MANAGED_GENERATIONS_KEEP="${AGLIT_MANAGED_GENERATIONS_KEEP:-2}" \
+      python3 - <<'PY'
+import base64
+import json
+import os
+import plistlib
+import shutil
+import subprocess
+import time
+import urllib.request
+
+def run(cmd, check=False, input_bytes=None):
+    return subprocess.run(cmd, input=input_bytes, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=check)
+
+def stop_label(label):
+    uid = str(os.getuid())
+    run(['launchctl', 'bootout', f'gui/{uid}/{label}'])
+
+def choose_target_app(requested):
+    if requested.startswith('/Applications') and not os.access('/Applications', os.W_OK):
+        return os.path.expanduser('~/Applications/Aglit AI.app')
+    return requested
+
+def copy_app(source, target, deploy_root, deploy_id):
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    backup_root = os.path.join(deploy_root, 'backups')
+    os.makedirs(backup_root, exist_ok=True)
+    if os.path.exists(target):
+        backup = os.path.join(backup_root, f'host-Aglit-AI-{deploy_id}.app')
+        if os.path.exists(backup):
+            shutil.rmtree(backup)
+        shutil.move(target, backup)
+    incoming = f'{target}.incoming-{deploy_id}'
+    if os.path.exists(incoming):
+        shutil.rmtree(incoming)
+    shutil.copytree(source, incoming, symlinks=True)
+    os.rename(incoming, target)
+
+def write_launch_agent(app_path, target):
+    label = 'ai.aglit.desktop.managed'
+    launch_agents = os.path.expanduser('~/Library/LaunchAgents')
+    log_dir = os.path.expanduser('~/Library/Logs/Aglit AI')
+    os.makedirs(launch_agents, exist_ok=True)
+    os.makedirs(log_dir, exist_ok=True)
+    workspace_ids = ','.join(str(value).strip() for value in target.get('managedWorkspaceIds') or [] if str(value).strip())
+    executable = os.path.join(app_path, 'Contents', 'MacOS', 'Aglit AI')
+    bundled_workspaces = os.path.join(app_path, 'Contents', 'Resources', 'workspaces')
+    env = {
+        'NODE_ENV': 'production',
+        'AGLIT_RUNTIME_MODE': 'production',
+        'AGLIT_IS_PACKAGED': '1',
+        'AGLIT_MANAGED_DEVICE': '1',
+        'AGLIT_MANAGED_START_HIDDEN': '1',
+        'AGLIT_REMOTE_ACCESS_DEVICE_ID': target.get('deviceId') or '',
+        'AGLIT_MANAGED_DEVICE_ID': target.get('deviceId') or '',
+        'AGLIT_REMOTE_ACCESS_DEVICE_NAME': target.get('deviceName') or 'Agle',
+        'AGLIT_MANAGED_REQUIRE_TWO_FACTOR': '1' if target.get('requireAnywhereAccessTwoFactor') else '0',
+        'AGLIT_EMAIL_TASK_TRIGGERS_ENABLED': '1' if target.get('emailTaskTriggersEnabled') else '0',
+        'AGLIT_MANAGED_WORKSPACE_IDS': workspace_ids,
+        'AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT': bundled_workspaces,
+        'AGLIT_DISABLE_BACKGROUND_THROTTLING': '0',
+        'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
+        'AGLIT_ENABLE_WORKSPACE_START_STREAM_HEARTBEAT': '0',
+        'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
+        'AGLIT_SDK_XPC_ONLY': '0',
+        'PYTHONDONTWRITEBYTECODE': '1',
+        'AGLIT_CLOUDFLARE_TURN_KEY_ID': os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_ID', ''),
+        'AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN': os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN', ''),
+        'AGLIT_CLOUDFLARE_TURN_TTL_SECONDS': os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', ''),
+        'AGLIT_MANAGED_GENERATION_NICE': os.environ.get('AGLIT_MANAGED_GENERATION_NICE', ''),
+        'AGLIT_MANAGED_APP_RENICE': os.environ.get('AGLIT_MANAGED_APP_RENICE', '1'),
+        'AGLIT_MANAGED_APP_NICE': os.environ.get('AGLIT_MANAGED_APP_NICE', '-20'),
+        'AGLIT_MANAGED_GENERATIONS_KEEP': os.environ.get('AGLIT_MANAGED_GENERATIONS_KEEP', '2'),
+        'AGLIT_PROXY_DUMMY_TOKEN': os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'),
+        'AGLIT_LOCAL_MODEL_PROXY_BASE_URL': os.environ.get('AGLIT_LOCAL_MODEL_PROXY_BASE_URL', 'http://127.0.0.1:49281/v1'),
+        'AGLIT_USER_DATA_PATH': os.path.expanduser('~/Library/Application Support/Aglit AI'),
+    }
+    payload = {
+        'Label': label,
+        'ProgramArguments': [executable, '--aglit-runtime-supervisor', '--aglit-managed-start-hidden'],
+        'WorkingDirectory': os.path.dirname(executable),
+        'RunAtLoad': True,
+        'KeepAlive': True,
+        'Nice': -20,
+        'EnvironmentVariables': env,
+        'StandardOutPath': os.path.join(log_dir, 'managed-startup.out.log'),
+        'StandardErrorPath': os.path.join(log_dir, 'managed-startup.err.log'),
+    }
+    plist_path = os.path.join(launch_agents, f'{label}.plist')
+    with open(plist_path, 'wb') as handle:
+        plistlib.dump(payload, handle)
+    return label, plist_path
+
+def seed_identity(target):
+    identity = target.get('deviceIdentity') if isinstance(target.get('deviceIdentity'), dict) else {}
+    private_key = identity.get('privateKeyBase64') if isinstance(identity.get('privateKeyBase64'), str) else ''
+    if not private_key:
+        return
+    state_dir = os.path.expanduser('~/Library/Application Support/Aglit AI')
+    os.makedirs(state_dir, exist_ok=True)
+    key_path = os.path.join(state_dir, 'app-rsa-key.pem')
+    with open(key_path, 'wb') as handle:
+        handle.write(base64.b64decode(private_key))
+    os.chmod(key_path, 0o600)
+
+
+def find_tart_binary():
+    for candidate in (
+        shutil.which('tart'),
+        os.path.expanduser('~/.local/bin/tart'),
+        os.path.expanduser('~/.local/opt/tart.app/Contents/MacOS/tart'),
+        '/opt/homebrew/bin/tart',
+        '/usr/local/bin/tart',
+    ):
+        if candidate and os.path.exists(candidate):
+            return candidate
+    raise RuntimeError('Tart is not installed on the managed host or is not on PATH.')
+
+def is_source_vm_running(tart, vm_name):
+    result = run([tart, 'get', vm_name, '--format', 'json'])
+    if result.returncode != 0:
+        raise RuntimeError(result.stderr.decode('utf-8', 'replace') or result.stdout.decode('utf-8', 'replace'))
+    try:
+        return json.loads(result.stdout.decode('utf-8')).get('Running') is True
+    except Exception as exc:
+        raise RuntimeError(f'could not parse Tart state for {vm_name}: {exc}') from exc
+
+def stop_source_vm_runtime(target):
+    vm_name = str(target.get('vmName') or '').strip()
+    if not vm_name:
+        return
+    tart = find_tart_binary()
+    if not is_source_vm_running(tart, vm_name):
+        print(f'source VM {vm_name} is not running; no duplicate managed runtime to stop')
+        return
+    script = '''
+uid="$(id -u)"
+label="ai.aglit.desktop.managed"
+launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || true
+pkill -f '[A]glit AI.app/Contents/MacOS/Aglit AI' >/dev/null 2>&1 || true
+pkill -f '[A]glit AI.app/Contents/Resources/app.asar.unpacked/node_modules/cloudflared' >/dev/null 2>&1 || true
+pkill -f '[A]glit AI.app/Contents/Resources/app/node_modules/cloudflared' >/dev/null 2>&1 || true
+'''
+    result = run([tart, 'exec', vm_name, '/bin/sh', '-lc', script])
+    if result.returncode != 0:
+        raise RuntimeError(
+            f'failed to stop source VM managed runtime in {vm_name}: '
+            f'{result.stderr.decode("utf-8", "replace") or result.stdout.decode("utf-8", "replace")}'
+        )
+
+def migrate_state_from_source_vm(target, deploy_root, deploy_id):
+    vm_name = str(target.get('vmName') or '').strip()
+    if not vm_name:
+        return
+    tart = find_tart_binary()
+    if not is_source_vm_running(tart, vm_name):
+        print(f'source VM {vm_name} is not running; skipping VM-to-host state migration')
+        return
+    source_state_check = run([
+        tart,
+        'exec',
+        vm_name,
+        '/bin/sh',
+        '-lc',
+        'test -d "$HOME/Library/Application Support/Aglit AI"',
+    ])
+    if source_state_check.returncode != 0:
+        print(f'source VM {vm_name} has no Aglit state directory to migrate')
+        return
+    state_parent = os.path.expanduser('~/Library/Application Support')
+    state_dir = os.path.join(state_parent, 'Aglit AI')
+    safe_vm_name = ''.join(ch if ch.isalnum() or ch in '._-' else '-' for ch in vm_name)
+    marker_path = os.path.join(state_dir, f'.host-runtime-migrated-from-{safe_vm_name}')
+    if os.path.exists(marker_path):
+        print(f'host state already migrated from {vm_name}')
+        return
+    os.makedirs(state_parent, exist_ok=True)
+    backup_root = os.path.join(deploy_root, 'backups')
+    os.makedirs(backup_root, exist_ok=True)
+    if os.path.isdir(state_dir) and os.listdir(state_dir):
+        backup_dir = os.path.join(backup_root, f'host-state-before-{deploy_id}')
+        if not os.path.exists(backup_dir):
+            shutil.copytree(state_dir, backup_dir, symlinks=True)
+    excludes = [
+        'Aglit AI/logs',
+        'Aglit AI/logs/*',
+        'Aglit AI/Cache',
+        'Aglit AI/Cache/*',
+        'Aglit AI/Caches',
+        'Aglit AI/Caches/*',
+        'Aglit AI/Code Cache',
+        'Aglit AI/Code Cache/*',
+        'Aglit AI/DawnCache',
+        'Aglit AI/DawnCache/*',
+        'Aglit AI/GPUCache',
+        'Aglit AI/GPUCache/*',
+        'Aglit AI/Crashpad',
+        'Aglit AI/Crashpad/*',
+        'Aglit AI/Service Worker/CacheStorage',
+        'Aglit AI/Service Worker/CacheStorage/*',
+        'Aglit AI/ipc',
+        'Aglit AI/ipc/*',
+        'Aglit AI/tmp',
+        'Aglit AI/tmp/*',
+        'Aglit AI/temp',
+        'Aglit AI/temp/*',
+        'Aglit AI/Singleton*',
+        'Aglit AI/*.sock',
+        'Aglit AI/**/*.sock',
+        'Aglit AI/*.socket',
+        'Aglit AI/**/*.socket',
+    ]
+    exclude_args = ' '.join(f'--exclude {json.dumps(pattern)}' for pattern in excludes)
+    source_script = f'''set -e
+src="$HOME/Library/Application Support"
+if [ ! -d "$src/Aglit AI" ]; then
+  exit 0
+fi
+tar {exclude_args} -C "$src" -cf - "Aglit AI"
+'''
+    source = subprocess.Popen(
+        [tart, 'exec', vm_name, '/bin/sh', '-lc', source_script],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    extract = subprocess.run(['tar', '-xf', '-', '-C', state_parent], stdin=source.stdout, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if source.stdout:
+        source.stdout.close()
+    source_stderr = source.stderr.read().decode('utf-8', 'replace') if source.stderr else ''
+    source_rc = source.wait()
+    if source_rc != 0:
+        raise RuntimeError(f'failed to archive source VM state from {vm_name}: {source_stderr}')
+    if extract.returncode != 0:
+        raise RuntimeError(f'failed to extract migrated host state: {extract.stderr.decode("utf-8", "replace")}')
+    os.makedirs(state_dir, exist_ok=True)
+    with open(marker_path, 'w', encoding='utf-8') as handle:
+        handle.write(f'{deploy_id}\n')
+    print(f'migrated durable Aglit state from source VM {vm_name} to host')
+
+def wait_health(remote_port, timeout_s):
+    deadline = time.time() + timeout_s
+    urls = [
+        f'http://127.0.0.1:{remote_port}/health',
+        f'http://127.0.0.1:{remote_port - 1}/health',
+    ]
+    last_error = ''
+    while time.time() < deadline:
+        for url in urls:
+            try:
+                with urllib.request.urlopen(url, timeout=3) as response:
+                    body = response.read().decode('utf-8', 'replace')
+                    if response.status == 200 and '"ok"' in body:
+                        return url
+            except Exception as exc:
+                last_error = str(exc)
+        time.sleep(2)
+    raise RuntimeError(f'host runtime health did not become ready: {last_error}')
+
+deploy_root = os.environ['HOST_RUNTIME_DEPLOY_ROOT']
+deploy_id = os.environ['HOST_RUNTIME_DEPLOY_ID']
+payload_app = os.environ['HOST_RUNTIME_PAYLOAD_APP']
+requested_target_app = os.environ['HOST_RUNTIME_TARGET_APP']
+targets = json.loads(base64.b64decode(os.environ['HOST_RUNTIME_TARGETS_B64']).decode('utf-8'))
+if len(targets) != 1:
+    raise RuntimeError(f'expected exactly one host runtime target, got {len(targets)}')
+target = targets[0]
+remote_port = int(target.get('remotePort') or 49118)
+smoke_wait = int(os.environ.get('HOST_RUNTIME_SMOKE_WAIT_SECONDS') or '90')
+target_app = choose_target_app(requested_target_app)
+label = 'ai.aglit.desktop.managed'
+stop_label(label)
+run(['pkill', '-f', f'{target_app}/Contents/MacOS/Aglit AI'])
+run(['pkill', '-f', 'Aglit AI.app/Contents/Resources/app.asar.unpacked/node_modules/cloudflared'])
+stop_source_vm_runtime(target)
+migrate_state_from_source_vm(target, deploy_root, deploy_id)
+copy_app(payload_app, target_app, deploy_root, deploy_id)
+seed_identity(target)
+label, plist_path = write_launch_agent(target_app, target)
+uid = str(os.getuid())
+run(['launchctl', 'enable', f'gui/{uid}/{label}'])
+run(['launchctl', 'bootstrap', f'gui/{uid}', plist_path])
+run(['launchctl', 'kickstart', '-k', f'gui/{uid}/{label}'])
+ready_url = wait_health(remote_port, smoke_wait)
+print(json.dumps({'ok': True, 'targetApp': target_app, 'readyUrl': ready_url, 'deviceId': target.get('deviceId')}))
+PY
+  else
+    ssh "$TAILSCALE_HOST" "$host_env_cmd" <<'PY'
+import base64
+import json
+import os
+import plistlib
+import shutil
+import subprocess
+import time
+import urllib.request
+
+def run(cmd, check=False, input_bytes=None):
+    return subprocess.run(cmd, input=input_bytes, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=check)
+
+def stop_label(label):
+    uid = str(os.getuid())
+    run(['launchctl', 'bootout', f'gui/{uid}/{label}'])
+
+def choose_target_app(requested):
+    if requested.startswith('/Applications') and not os.access('/Applications', os.W_OK):
+        return os.path.expanduser('~/Applications/Aglit AI.app')
+    return requested
+
+def copy_app(source, target, deploy_root, deploy_id):
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    backup_root = os.path.join(deploy_root, 'backups')
+    os.makedirs(backup_root, exist_ok=True)
+    if os.path.exists(target):
+        backup = os.path.join(backup_root, f'host-Aglit-AI-{deploy_id}.app')
+        if os.path.exists(backup):
+            shutil.rmtree(backup)
+        shutil.move(target, backup)
+    incoming = f'{target}.incoming-{deploy_id}'
+    if os.path.exists(incoming):
+        shutil.rmtree(incoming)
+    shutil.copytree(source, incoming, symlinks=True)
+    os.rename(incoming, target)
+
+def write_launch_agent(app_path, target):
+    label = 'ai.aglit.desktop.managed'
+    launch_agents = os.path.expanduser('~/Library/LaunchAgents')
+    log_dir = os.path.expanduser('~/Library/Logs/Aglit AI')
+    os.makedirs(launch_agents, exist_ok=True)
+    os.makedirs(log_dir, exist_ok=True)
+    workspace_ids = ','.join(str(value).strip() for value in target.get('managedWorkspaceIds') or [] if str(value).strip())
+    executable = os.path.join(app_path, 'Contents', 'MacOS', 'Aglit AI')
+    bundled_workspaces = os.path.join(app_path, 'Contents', 'Resources', 'workspaces')
+    env = {
+        'NODE_ENV': 'production',
+        'AGLIT_RUNTIME_MODE': 'production',
+        'AGLIT_IS_PACKAGED': '1',
+        'AGLIT_MANAGED_DEVICE': '1',
+        'AGLIT_MANAGED_START_HIDDEN': '1',
+        'AGLIT_REMOTE_ACCESS_DEVICE_ID': target.get('deviceId') or '',
+        'AGLIT_MANAGED_DEVICE_ID': target.get('deviceId') or '',
+        'AGLIT_REMOTE_ACCESS_DEVICE_NAME': target.get('deviceName') or 'Agle',
+        'AGLIT_MANAGED_REQUIRE_TWO_FACTOR': '1' if target.get('requireAnywhereAccessTwoFactor') else '0',
+        'AGLIT_EMAIL_TASK_TRIGGERS_ENABLED': '1' if target.get('emailTaskTriggersEnabled') else '0',
+        'AGLIT_MANAGED_WORKSPACE_IDS': workspace_ids,
+        'AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT': bundled_workspaces,
+        'AGLIT_DISABLE_BACKGROUND_THROTTLING': '0',
+        'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
+        'AGLIT_ENABLE_WORKSPACE_START_STREAM_HEARTBEAT': '0',
+        'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
+        'AGLIT_SDK_XPC_ONLY': '0',
+        'PYTHONDONTWRITEBYTECODE': '1',
+        'AGLIT_CLOUDFLARE_TURN_KEY_ID': os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_ID', ''),
+        'AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN': os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN', ''),
+        'AGLIT_CLOUDFLARE_TURN_TTL_SECONDS': os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', ''),
+        'AGLIT_MANAGED_GENERATION_NICE': os.environ.get('AGLIT_MANAGED_GENERATION_NICE', ''),
+        'AGLIT_MANAGED_APP_RENICE': os.environ.get('AGLIT_MANAGED_APP_RENICE', '1'),
+        'AGLIT_MANAGED_APP_NICE': os.environ.get('AGLIT_MANAGED_APP_NICE', '-20'),
+        'AGLIT_MANAGED_GENERATIONS_KEEP': os.environ.get('AGLIT_MANAGED_GENERATIONS_KEEP', '2'),
+        'AGLIT_PROXY_DUMMY_TOKEN': os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'),
+        'AGLIT_LOCAL_MODEL_PROXY_BASE_URL': os.environ.get('AGLIT_LOCAL_MODEL_PROXY_BASE_URL', 'http://127.0.0.1:49281/v1'),
+        'AGLIT_USER_DATA_PATH': os.path.expanduser('~/Library/Application Support/Aglit AI'),
+    }
+    payload = {
+        'Label': label,
+        'ProgramArguments': [executable, '--aglit-runtime-supervisor', '--aglit-managed-start-hidden'],
+        'WorkingDirectory': os.path.dirname(executable),
+        'RunAtLoad': True,
+        'KeepAlive': True,
+        'Nice': -20,
+        'EnvironmentVariables': env,
+        'StandardOutPath': os.path.join(log_dir, 'managed-startup.out.log'),
+        'StandardErrorPath': os.path.join(log_dir, 'managed-startup.err.log'),
+    }
+    plist_path = os.path.join(launch_agents, f'{label}.plist')
+    with open(plist_path, 'wb') as handle:
+        plistlib.dump(payload, handle)
+    return label, plist_path
+
+def seed_identity(target):
+    identity = target.get('deviceIdentity') if isinstance(target.get('deviceIdentity'), dict) else {}
+    private_key = identity.get('privateKeyBase64') if isinstance(identity.get('privateKeyBase64'), str) else ''
+    if not private_key:
+        return
+    state_dir = os.path.expanduser('~/Library/Application Support/Aglit AI')
+    os.makedirs(state_dir, exist_ok=True)
+    key_path = os.path.join(state_dir, 'app-rsa-key.pem')
+    with open(key_path, 'wb') as handle:
+        handle.write(base64.b64decode(private_key))
+    os.chmod(key_path, 0o600)
+
+
+def find_tart_binary():
+    for candidate in (
+        shutil.which('tart'),
+        os.path.expanduser('~/.local/bin/tart'),
+        os.path.expanduser('~/.local/opt/tart.app/Contents/MacOS/tart'),
+        '/opt/homebrew/bin/tart',
+        '/usr/local/bin/tart',
+    ):
+        if candidate and os.path.exists(candidate):
+            return candidate
+    raise RuntimeError('Tart is not installed on the managed host or is not on PATH.')
+
+def is_source_vm_running(tart, vm_name):
+    result = run([tart, 'get', vm_name, '--format', 'json'])
+    if result.returncode != 0:
+        raise RuntimeError(result.stderr.decode('utf-8', 'replace') or result.stdout.decode('utf-8', 'replace'))
+    try:
+        return json.loads(result.stdout.decode('utf-8')).get('Running') is True
+    except Exception as exc:
+        raise RuntimeError(f'could not parse Tart state for {vm_name}: {exc}') from exc
+
+def stop_source_vm_runtime(target):
+    vm_name = str(target.get('vmName') or '').strip()
+    if not vm_name:
+        return
+    tart = find_tart_binary()
+    if not is_source_vm_running(tart, vm_name):
+        print(f'source VM {vm_name} is not running; no duplicate managed runtime to stop')
+        return
+    script = '''
+uid="$(id -u)"
+label="ai.aglit.desktop.managed"
+launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || true
+pkill -f '[A]glit AI.app/Contents/MacOS/Aglit AI' >/dev/null 2>&1 || true
+pkill -f '[A]glit AI.app/Contents/Resources/app.asar.unpacked/node_modules/cloudflared' >/dev/null 2>&1 || true
+pkill -f '[A]glit AI.app/Contents/Resources/app/node_modules/cloudflared' >/dev/null 2>&1 || true
+'''
+    result = run([tart, 'exec', vm_name, '/bin/sh', '-lc', script])
+    if result.returncode != 0:
+        raise RuntimeError(
+            f'failed to stop source VM managed runtime in {vm_name}: '
+            f'{result.stderr.decode("utf-8", "replace") or result.stdout.decode("utf-8", "replace")}'
+        )
+
+def migrate_state_from_source_vm(target, deploy_root, deploy_id):
+    vm_name = str(target.get('vmName') or '').strip()
+    if not vm_name:
+        return
+    tart = find_tart_binary()
+    if not is_source_vm_running(tart, vm_name):
+        print(f'source VM {vm_name} is not running; skipping VM-to-host state migration')
+        return
+    source_state_check = run([
+        tart,
+        'exec',
+        vm_name,
+        '/bin/sh',
+        '-lc',
+        'test -d "$HOME/Library/Application Support/Aglit AI"',
+    ])
+    if source_state_check.returncode != 0:
+        print(f'source VM {vm_name} has no Aglit state directory to migrate')
+        return
+    state_parent = os.path.expanduser('~/Library/Application Support')
+    state_dir = os.path.join(state_parent, 'Aglit AI')
+    safe_vm_name = ''.join(ch if ch.isalnum() or ch in '._-' else '-' for ch in vm_name)
+    marker_path = os.path.join(state_dir, f'.host-runtime-migrated-from-{safe_vm_name}')
+    if os.path.exists(marker_path):
+        print(f'host state already migrated from {vm_name}')
+        return
+    os.makedirs(state_parent, exist_ok=True)
+    backup_root = os.path.join(deploy_root, 'backups')
+    os.makedirs(backup_root, exist_ok=True)
+    if os.path.isdir(state_dir) and os.listdir(state_dir):
+        backup_dir = os.path.join(backup_root, f'host-state-before-{deploy_id}')
+        if not os.path.exists(backup_dir):
+            shutil.copytree(state_dir, backup_dir, symlinks=True)
+    excludes = [
+        'Aglit AI/logs',
+        'Aglit AI/logs/*',
+        'Aglit AI/Cache',
+        'Aglit AI/Cache/*',
+        'Aglit AI/Caches',
+        'Aglit AI/Caches/*',
+        'Aglit AI/Code Cache',
+        'Aglit AI/Code Cache/*',
+        'Aglit AI/DawnCache',
+        'Aglit AI/DawnCache/*',
+        'Aglit AI/GPUCache',
+        'Aglit AI/GPUCache/*',
+        'Aglit AI/Crashpad',
+        'Aglit AI/Crashpad/*',
+        'Aglit AI/Service Worker/CacheStorage',
+        'Aglit AI/Service Worker/CacheStorage/*',
+        'Aglit AI/ipc',
+        'Aglit AI/ipc/*',
+        'Aglit AI/tmp',
+        'Aglit AI/tmp/*',
+        'Aglit AI/temp',
+        'Aglit AI/temp/*',
+        'Aglit AI/Singleton*',
+        'Aglit AI/*.sock',
+        'Aglit AI/**/*.sock',
+        'Aglit AI/*.socket',
+        'Aglit AI/**/*.socket',
+    ]
+    exclude_args = ' '.join(f'--exclude {json.dumps(pattern)}' for pattern in excludes)
+    source_script = f'''set -e
+src="$HOME/Library/Application Support"
+if [ ! -d "$src/Aglit AI" ]; then
+  exit 0
+fi
+tar {exclude_args} -C "$src" -cf - "Aglit AI"
+'''
+    source = subprocess.Popen(
+        [tart, 'exec', vm_name, '/bin/sh', '-lc', source_script],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    extract = subprocess.run(['tar', '-xf', '-', '-C', state_parent], stdin=source.stdout, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if source.stdout:
+        source.stdout.close()
+    source_stderr = source.stderr.read().decode('utf-8', 'replace') if source.stderr else ''
+    source_rc = source.wait()
+    if source_rc != 0:
+        raise RuntimeError(f'failed to archive source VM state from {vm_name}: {source_stderr}')
+    if extract.returncode != 0:
+        raise RuntimeError(f'failed to extract migrated host state: {extract.stderr.decode("utf-8", "replace")}')
+    os.makedirs(state_dir, exist_ok=True)
+    with open(marker_path, 'w', encoding='utf-8') as handle:
+        handle.write(f'{deploy_id}\n')
+    print(f'migrated durable Aglit state from source VM {vm_name} to host')
+
+def wait_health(remote_port, timeout_s):
+    deadline = time.time() + timeout_s
+    urls = [
+        f'http://127.0.0.1:{remote_port}/health',
+        f'http://127.0.0.1:{remote_port - 1}/health',
+    ]
+    last_error = ''
+    while time.time() < deadline:
+        for url in urls:
+            try:
+                with urllib.request.urlopen(url, timeout=3) as response:
+                    body = response.read().decode('utf-8', 'replace')
+                    if response.status == 200 and '"ok"' in body:
+                        return url
+            except Exception as exc:
+                last_error = str(exc)
+        time.sleep(2)
+    raise RuntimeError(f'host runtime health did not become ready: {last_error}')
+
+deploy_root = os.environ['HOST_RUNTIME_DEPLOY_ROOT']
+deploy_id = os.environ['HOST_RUNTIME_DEPLOY_ID']
+payload_app = os.environ['HOST_RUNTIME_PAYLOAD_APP']
+requested_target_app = os.environ['HOST_RUNTIME_TARGET_APP']
+targets = json.loads(base64.b64decode(os.environ['HOST_RUNTIME_TARGETS_B64']).decode('utf-8'))
+if len(targets) != 1:
+    raise RuntimeError(f'expected exactly one host runtime target, got {len(targets)}')
+target = targets[0]
+remote_port = int(target.get('remotePort') or 49118)
+smoke_wait = int(os.environ.get('HOST_RUNTIME_SMOKE_WAIT_SECONDS') or '90')
+target_app = choose_target_app(requested_target_app)
+label = 'ai.aglit.desktop.managed'
+stop_label(label)
+run(['pkill', '-f', f'{target_app}/Contents/MacOS/Aglit AI'])
+run(['pkill', '-f', 'Aglit AI.app/Contents/Resources/app.asar.unpacked/node_modules/cloudflared'])
+stop_source_vm_runtime(target)
+migrate_state_from_source_vm(target, deploy_root, deploy_id)
+copy_app(payload_app, target_app, deploy_root, deploy_id)
+seed_identity(target)
+label, plist_path = write_launch_agent(target_app, target)
+uid = str(os.getuid())
+run(['launchctl', 'enable', f'gui/{uid}/{label}'])
+run(['launchctl', 'bootstrap', f'gui/{uid}', plist_path])
+run(['launchctl', 'kickstart', '-k', f'gui/{uid}/{label}'])
+ready_url = wait_health(remote_port, smoke_wait)
+print(json.dumps({'ok': True, 'targetApp': target_app, 'readyUrl': ready_url, 'deviceId': target.get('deviceId')}))
+PY
+  fi
+}
+
+deploy_host_runtime_targets
+
+if [[ "$HOST_TARGET_COUNT" != "0" && "$GUEST_TARGET_COUNT" == "0" ]]; then
+  echo "Host runtime deployment complete; skipping managed guest VM fanout for host-target device."
+  exit 0
+fi
+if [[ "$HOST_TARGET_COUNT" != "0" ]]; then
+  echo "Host runtime deployment complete; continuing managed guest VM fanout for guest target(s)."
 fi
 
 echo "Deploying from host into managed guest VMs..."

@@ -9,6 +9,7 @@ import {
 } from './managed-device-identity-secrets.mjs';
 
 type Platform = 'mac' | 'win' | 'linux';
+type RuntimeTarget = 'vm' | 'host';
 
 type ManagedRegistryWorkspace = {
   slug: string;
@@ -31,6 +32,7 @@ type ManagedRegistryDevice = {
   rolloutHostDns?: string;
   tags?: string[];
   platform: Platform;
+  runtimeTarget?: RuntimeTarget;
   rolloutEnabled?: boolean;
   emailTaskTriggers?: {
     enabled?: boolean;
@@ -64,6 +66,9 @@ const normalizeWorkspaceIds = (device: ManagedRegistryDevice): string[] =>
 
 const normalizeManagedRequireTwoFactor = (device: ManagedRegistryDevice): boolean =>
   device.remoteAccess?.requireTwoFactor === true;
+
+const normalizeRuntimeTarget = (value: unknown): RuntimeTarget =>
+  value === 'host' ? 'host' : 'vm';
 
 const resolveRolloutHostDns = (device: ManagedRegistryDevice): string =>
   normalizeString(device.rolloutHostDns) || device.dns;
@@ -99,6 +104,7 @@ const normalizeDevice = (value: unknown): ManagedRegistryDevice | null => {
     rolloutHostDns: rolloutHostDns || undefined,
     tags: Array.isArray(record.tags) ? record.tags.map(normalizeString).filter(Boolean) : [],
     platform,
+    runtimeTarget: normalizeRuntimeTarget(record.runtimeTarget),
     rolloutEnabled,
     emailTaskTriggers:
       record.emailTaskTriggers && typeof record.emailTaskTriggers === 'object'
@@ -214,13 +220,21 @@ const findRolloutDevice = (
   const normalizedDeviceId = normalizeString(selector.deviceId);
   return (
     registry.find(device => {
-      if (device.platform !== platform || device.rolloutEnabled !== true || !device.vmName) {
+      if (device.platform !== platform || device.rolloutEnabled !== true) {
+        return false;
+      }
+      const isMacHostRuntime =
+        platform === 'mac' && normalizeRuntimeTarget(device.runtimeTarget) === 'host';
+      if (!isMacHostRuntime && !device.vmName) {
         return false;
       }
       if (normalizedDeviceId) {
         return device.deviceId === normalizedDeviceId;
       }
-      return resolveRolloutHostDns(device) === normalizedHostId;
+      return (
+        resolveRolloutHostDns(device) === normalizedHostId ||
+        (isMacHostRuntime && device.dns === normalizedHostId)
+      );
     }) ?? null
   );
 };
@@ -275,7 +289,16 @@ if (command === 'resolve-windows') {
   );
 } else if (command === 'resolve-mac') {
   const selector = { hostId: args['host-id'], deviceId: args['device-id'] };
+  const normalizedHostId = normalizeString(selector.hostId);
+  const normalizedDeviceId = normalizeString(selector.deviceId);
   const selectedDevice = findRolloutDevice(registry, 'mac', selector);
+  const hostRuntimeDeviceSelected =
+    selectedDevice &&
+    normalizeRuntimeTarget(selectedDevice.runtimeTarget) === 'host' &&
+    ((normalizedDeviceId && selectedDevice.deviceId === normalizedDeviceId) ||
+      (normalizedHostId &&
+        (selectedDevice.dns === normalizedHostId ||
+          resolveRolloutHostDns(selectedDevice) === normalizedHostId)));
   if (!selectedDevice) {
     throw new Error(
       args['host-id']
@@ -288,8 +311,11 @@ if (command === 'resolve-windows') {
       device =>
         device.platform === 'mac' &&
         device.rolloutEnabled === true &&
+        !hostRuntimeDeviceSelected &&
+        normalizeRuntimeTarget(device.runtimeTarget) !== 'host' &&
         device.vmName &&
-        resolveRolloutHostDns(device) === resolveRolloutHostDns(selectedDevice)
+        resolveRolloutHostDns(device) === resolveRolloutHostDns(selectedDevice) &&
+        (!normalizedDeviceId || device.deviceId === normalizedDeviceId)
     )
     .map(device => {
       const privateKeyBase64 = loadPrivateKeyBase64(device);
@@ -316,11 +342,50 @@ if (command === 'resolve-windows') {
         deviceIdentity: identity,
       };
     });
+  const hostTargets = registry
+    .filter(
+      device =>
+        device.platform === 'mac' &&
+        device.rolloutEnabled === true &&
+        normalizeRuntimeTarget(device.runtimeTarget) === 'host' &&
+        resolveRolloutHostDns(device) === resolveRolloutHostDns(selectedDevice) &&
+        ((normalizedDeviceId && device.deviceId === normalizedDeviceId) ||
+          (normalizedHostId &&
+            (device.dns === normalizedHostId || resolveRolloutHostDns(device) === normalizedHostId)))
+    )
+    .map(device => {
+      const privateKeyBase64 = loadPrivateKeyBase64(device);
+      const identity =
+        device.deviceIdentity || privateKeyBase64
+          ? {
+              ...(device.deviceIdentity?.publicKey
+                ? { publicKey: device.deviceIdentity.publicKey }
+                : {}),
+              ...(device.deviceIdentity?.publicKeyFingerprint
+                ? { publicKeyFingerprint: device.deviceIdentity.publicKeyFingerprint }
+                : {}),
+              ...(privateKeyBase64 ? { privateKeyBase64 } : {}),
+            }
+          : null;
+      return {
+        deviceId: device.deviceId ?? '',
+        deviceName: device.deviceName || device.deviceId || resolveRolloutHostDns(device),
+        runtimeTarget: 'host',
+        vmName: device.vmName,
+        remotePort: DEFAULT_REMOTE_PORT,
+        emailTaskTriggersEnabled: device.emailTaskTriggers?.enabled === true,
+        requireAnywhereAccessTwoFactor: normalizeManagedRequireTwoFactor(device),
+        managedWorkspaceIds: normalizeWorkspaceIds(device),
+        deviceIdentity: identity,
+      };
+    });
   process.stdout.write(
     JSON.stringify({
       sshHost: `${resolveHostUser(selectedDevice)}@${resolveRolloutHostDns(selectedDevice)}`,
       hostId: resolveRolloutHostDns(selectedDevice),
       hostName: resolveRolloutHostDns(selectedDevice),
+      runtimeTarget: normalizeRuntimeTarget(selectedDevice.runtimeTarget),
+      hostTargets,
       guestTargets,
     })
   );
