@@ -17,7 +17,6 @@ import {
 } from 'lucide-react';
 
 import MarkdownRenderer from '../components/MarkdownRenderer';
-import type { AttachmentPayload } from '../components/chat/dialog/types';
 import { ChatInputPanel } from '../components/chat/shared/ChatInputPanel';
 import type { RemoteHeaderDeviceOption } from '../components/aglit/RemoteDeviceSelector';
 import { RemoteWorkspaceDeviceSelector } from '../components/aglit/RemoteWorkspaceDeviceSelector';
@@ -706,6 +705,14 @@ const NEW_TASK_ATTACHMENT_SESSION_ID = 'new-task-dialog';
 type NewTaskTriggerMode = 'once' | 'recurring' | 'email' | 'webhook';
 type NewTaskFrequency = 'hourly' | 'daily' | 'weekly' | 'monthly' | 'custom';
 
+type NewTaskAttachmentManifestItem = {
+  name: string;
+  mimeType: string;
+  size: number;
+  kind: 'image' | 'file';
+  localUri?: string;
+};
+
 type NewTaskDraft = {
   name: string;
   description: string;
@@ -726,14 +733,18 @@ type NewTaskDraft = {
   securityProfileId: string;
   allowedToolsText: string;
   allowedWebsitesText: string;
-  attachments?: AttachmentPayload[];
+  attachments?: NewTaskAttachmentManifestItem[];
 };
 
-const NEW_TASK_TRIGGER_OPTIONS: Array<{ id: NewTaskTriggerMode; label: string }> = [
-  { id: 'once', label: 'Run once' },
-  { id: 'recurring', label: 'Scheduled' },
-  { id: 'email', label: 'Email' },
-  { id: 'webhook', label: 'Webhook' },
+const NEW_TASK_TRIGGER_OPTIONS: Array<{
+  id: NewTaskTriggerMode;
+  label: string;
+  description: string;
+}> = [
+  { id: 'once', label: 'Run once', description: 'Start at a specific time.' },
+  { id: 'recurring', label: 'Recurring', description: 'Repeat on a schedule.' },
+  { id: 'email', label: 'Email', description: 'Launch from matching mail.' },
+  { id: 'webhook', label: 'Webhook', description: 'Launch from an event.' },
 ];
 
 const NEW_TASK_FREQUENCY_OPTIONS: Array<{ id: NewTaskFrequency; label: string }> = [
@@ -1013,29 +1024,40 @@ const buildNewTaskTrigger = (draft: NewTaskDraft): TaskTrigger[] => {
   ];
 };
 
+const buildNewTaskAttachmentSummary = (attachments: NewTaskAttachmentManifestItem[] | undefined): string => {
+  if (!attachments || attachments.length === 0) {
+    return '';
+  }
+  const lines = attachments.map(attachment => {
+    const sizeLabel = Number.isFinite(attachment.size) ? `, ${attachment.size} bytes` : '';
+    return `- ${attachment.name} (${attachment.mimeType || attachment.kind}${sizeLabel})`;
+  });
+  return ['Attached context files:', ...lines].join('\n');
+};
+
 const buildNewTaskMessage = (draft: NewTaskDraft): string =>
   [
     draft.description.trim() || draft.name.trim(),
     '',
     `Task title: ${draft.name.trim()}`,
     draft.categoriesText.trim() ? `Task tags: ${draft.categoriesText.trim()}` : '',
-    'Use this task title and tags as the canonical chat/task identity. Keep the chat title one-to-one with the task title unless you improve a vague title into a specific Linear/Jira-style outcome name that names the exact feature, symptom, artifact, or operational result. Do not rename recovery work to vague "Continue ..." titles. If this request contains multiple independent features, create separate clearly titled tasks. If a task depends on another task, record the dependency and wait for the prerequisite to complete before starting.',
+    buildNewTaskAttachmentSummary(draft.attachments),
+    'Use this task title, description, tags, and attachment manifest as the canonical chat/task identity. Keep the chat title one-to-one with the task title unless you improve a vague title into a specific Linear/Jira-style outcome name that names the exact feature, symptom, artifact, or operational result. Do not rename recovery work to vague "Continue ..." titles. If this request contains multiple independent features, create separate clearly titled tasks. If a task depends on another task, record the dependency and wait for the prerequisite to complete before starting.',
     'Please complete this task end to end, verify the result whenever possible, and include proof such as screenshots, file paths, or URLs in the final response.',
   ]
     .filter(Boolean)
     .join('\n');
 
-const buildNewTaskAttachmentPayload = async (
+const buildNewTaskAttachmentManifestItem = (
   attachment: PendingAttachmentState
-): Promise<AttachmentPayload> => {
-  const base64 = await useAttachmentStore.getState().readAttachmentAsBase64(attachment.file);
+): NewTaskAttachmentManifestItem => {
+  const mimeType = attachment.mimeType || attachment.file.type || 'application/octet-stream';
   return {
-    ...attachment,
     name: attachment.name || attachment.file.name || 'attachment',
-    mimeType: attachment.mimeType || attachment.file.type || 'application/octet-stream',
+    mimeType,
     size: attachment.size ?? attachment.file.size,
-    base64,
-    localUri: attachment.previewUrl ?? undefined,
+    kind: mimeType.startsWith('image/') ? 'image' : 'file',
+    ...(attachment.previewUrl ? { localUri: attachment.previewUrl } : {}),
   };
 };
 
@@ -1146,7 +1168,7 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
     }
     const attachments =
       pendingAttachments.length > 0
-        ? await Promise.all(pendingAttachments.map(buildNewTaskAttachmentPayload))
+        ? pendingAttachments.map(buildNewTaskAttachmentManifestItem)
         : undefined;
     await onSubmit({
       ...draft,
@@ -1175,15 +1197,15 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="new-task-dialog-title"
-        className="max-h-[calc(100vh-3rem)] w-full max-w-[920px] overflow-hidden rounded-lg border border-neutral-200 bg-white text-neutral-950 shadow-2xl"
+        className="max-h-[calc(100vh-3rem)] w-full max-w-[1080px] overflow-hidden rounded-lg border border-neutral-200 bg-white text-neutral-950 shadow-2xl"
       >
         <div className="flex items-start justify-between gap-4 border-b border-neutral-100 px-5 py-4">
           <div className="min-w-0">
             <h2 id="new-task-dialog-title" className="text-lg font-semibold leading-6">
-              New task
+              Create task
             </h2>
             <p className="mt-1 text-sm font-medium leading-5 text-neutral-500">
-              Create a task for {agentName} in {workspaceName}. Target: {defaultColumnLabel}.
+              Compose a task for {agentName} in {workspaceName}. Target: {defaultColumnLabel}.
             </p>
           </div>
           <button
@@ -1197,7 +1219,7 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
           </button>
         </div>
         <form onSubmit={handleSubmit}>
-          <div className="max-h-[calc(100vh-11rem)] space-y-5 overflow-y-auto px-5 py-5">
+          <div className="max-h-[calc(100vh-11rem)] space-y-5 overflow-y-auto px-6 py-5">
             <label className="block">
               <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
                 Task title
@@ -1206,8 +1228,8 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
                 autoFocus
                 value={draft.name}
                 onChange={event => setDraft(current => ({ ...current, name: event.target.value }))}
-                placeholder="Name the exact outcome"
-                className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
+                placeholder="Give the task a clear title"
+                className="h-11 w-full rounded-lg border border-neutral-200 bg-white px-3 text-base font-semibold text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10"
                 disabled={creating}
               />
             </label>
@@ -1219,7 +1241,7 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
                 sessionId={NEW_TASK_ATTACHMENT_SESSION_ID}
                 showUnsafeWarning={false}
                 followUpMessage={draft.description}
-                placeholder="Describe the task, acceptance criteria, and any context the agent should use"
+                placeholder="Describe the task in detail. Include acceptance criteria, context, and files to use."
                 onMessageChange={value =>
                   setDraft(current => ({ ...current, description: value }))
                 }
@@ -1245,7 +1267,7 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
                   <legend className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
                     Trigger
                   </legend>
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
                     {NEW_TASK_TRIGGER_OPTIONS.map(option => {
                       const selected = draft.triggerMode === option.id;
                       return (
@@ -1259,13 +1281,20 @@ const NewTaskDialog = React.memo(function NewTaskDialog({
                             }))
                           }
                           disabled={creating}
-                          className={`h-10 rounded-lg border px-3 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                          className={`min-h-[4.25rem] rounded-lg border px-3 py-2 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${
                             selected
                               ? 'border-neutral-950 bg-neutral-950 text-white shadow-sm'
                               : 'border-neutral-200 bg-white text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50'
                           }`}
                         >
-                          {option.label}
+                          <span className="block text-sm font-semibold leading-5">{option.label}</span>
+                          <span
+                            className={`mt-0.5 block text-xs leading-4 ${
+                              selected ? 'text-white/70' : 'text-neutral-500'
+                            }`}
+                          >
+                            {option.description}
+                          </span>
                         </button>
                       );
                     })}
