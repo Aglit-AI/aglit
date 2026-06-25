@@ -1,10 +1,12 @@
 import { useAuth } from '@/hooks/useAuth';
+import { useAgentConfigStore } from '@/stores/agentConfigStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 
 import React from 'react';
 
-import { ListTodo, MessageSquare, Plus, SquarePen } from 'lucide-react';
+import { Bot, ListTodo, MessageSquare, Plus, SquarePen } from 'lucide-react';
 
+import { AgentMemoryDialog } from '../chat/dialog/AgentMemoryDialog';
 import { SettingsDialog } from '../settings/SettingsDialog';
 
 type RemoteWorkspaceHeaderProps = {
@@ -82,6 +84,10 @@ export function RemoteWorkspaceHeader({
   chatMode,
 }: RemoteWorkspaceHeaderProps) {
   const { user } = useAuth();
+  const agentConfigTarget = useAgentConfigStore(state => state.target);
+  const agentConfigOpen = useAgentConfigStore(state => state.isOpen);
+  const openAgentConfig = useAgentConfigStore(state => state.open);
+  const closeAgentConfig = useAgentConfigStore(state => state.close);
   const openSettings = useSettingsStore(state => state.openSettings);
   const closeSettings = useSettingsStore(state => state.closeSettings);
   const showSettingsDialog = useSettingsStore(state => state.isOpen && state.defaultTab !== 'menu');
@@ -200,6 +206,17 @@ export function RemoteWorkspaceHeader({
               ) : null}
             </a>
           ) : null}
+          {agentConfigTarget ? (
+            <button
+              type="button"
+              onClick={openAgentConfig}
+              className="aglit-remote-header-icon-button"
+              aria-label="Agent settings"
+              title="Agent settings"
+            >
+              <Bot className="h-4 w-4" />
+            </button>
+          ) : null}
           {showChatToggle && onToggleChats ? (
             <button
               type="button"
@@ -224,6 +241,14 @@ export function RemoteWorkspaceHeader({
       </header>
       {mobileReviewSummary ? <div className="mt-3 lg:hidden">{mobileReviewSummary}</div> : null}
       <SettingsDialog isOpen={showSettingsDialog} onClose={closeSettings} />
+      {agentConfigTarget ? (
+        <AgentMemoryDialog
+          isOpen={agentConfigOpen}
+          onClose={closeAgentConfig}
+          agentId={agentConfigTarget.agentId}
+          agentName={agentConfigTarget.agentName ?? undefined}
+        />
+      ) : null}
     </>
   );
 }

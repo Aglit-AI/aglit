@@ -49,6 +49,7 @@ import {
   MYRA_PERSONALIZATION_AGENT_ID,
   ensurePersonalizationRefreshTask,
 } from '@/personalization/personalization-tasks';
+import { useAgentConfigStore } from '@/stores/agentConfigStore';
 import {
   createReferencesBySlug,
   matchesWorkspace,
@@ -193,8 +194,9 @@ const getRemoteHeaderDeviceManagedWorkspaceIds = (
   return new Set(
     managedWorkspaces
       .flatMap(workspace => [workspace.workspaceId, workspace.slug])
-      .filter((workspaceId): workspaceId is string =>
-        typeof workspaceId === 'string' && workspaceId.trim().length > 0
+      .filter(
+        (workspaceId): workspaceId is string =>
+          typeof workspaceId === 'string' && workspaceId.trim().length > 0
       )
       .map(workspaceId => workspaceId.trim())
   );
@@ -2421,6 +2423,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
     stripTrailingWorkspaceSuffix(referencePrimaryAgentName) ||
     stripTrailingWorkspaceSuffix(selectedWorkspace.primaryAssistantName) ||
     'Assistant';
+  const setAgentConfigTarget = useAgentConfigStore(state => state.setTarget);
+  React.useEffect(() => {
+    setAgentConfigTarget({ agentId, agentName: agentDisplayName });
+  }, [agentDisplayName, agentId, setAgentConfigTarget]);
   const agentDescription = React.useMemo(() => {
     const workspaceDescription =
       agentId === primaryAssistantId

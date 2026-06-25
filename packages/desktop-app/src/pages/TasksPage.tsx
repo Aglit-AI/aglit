@@ -58,6 +58,7 @@ import {
 } from '../hooks/useTasks';
 import { useToast } from '../hooks/useToast';
 import { executeTool } from '../hooks/useToolsAPI';
+import { useAgentConfigStore } from '../stores/agentConfigStore';
 import {
   type PendingAttachmentState,
   normalizePendingAttachments,
@@ -1170,11 +1171,7 @@ type NewTaskDialogProps = {
 const NEW_TASK_INPUT_CLASS =
   'h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/10 disabled:cursor-not-allowed disabled:bg-neutral-100 disabled:text-neutral-400';
 
-const NewTaskFieldLabel = ({
-  children,
-}: {
-  children: React.ReactNode;
-}): React.ReactElement => (
+const NewTaskFieldLabel = ({ children }: { children: React.ReactNode }): React.ReactElement => (
   <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-neutral-500">
     {children}
   </span>
@@ -1856,6 +1853,10 @@ export const TasksPage = React.memo(function TasksPage() {
     agentId: taskAgentId,
     deviceId: taskDeviceId,
   });
+  const setAgentConfigTarget = useAgentConfigStore(state => state.setTarget);
+  React.useEffect(() => {
+    setAgentConfigTarget({ agentId: taskAgentId, agentName: tasksAgentName });
+  }, [taskAgentId, tasksAgentName, setAgentConfigTarget]);
   const taskStreamingRefreshKey = useSessionStreamingStore(state => {
     const activeEntries = Object.entries(state.activeSessions)
       .filter(([, entry]) => !taskAgentId || entry.agentId === taskAgentId)
@@ -3054,9 +3055,9 @@ export const TasksPage = React.memo(function TasksPage() {
                 content={taskSnapshotMarkdown}
                 className="prose prose-neutral prose-sm max-w-none"
               />
-              </div>
             </div>
           </div>
+        </div>
       ) : null}
     </div>
   );

@@ -4,14 +4,17 @@ import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 
 import type { AgentFact } from '@aglit-ai/types';
 import {
-  Brain,
+  Bot,
   ChevronLeft,
   ChevronRight,
+  FileText,
+  KeyRound,
   Lightbulb,
   MessageSquareText,
   Pencil,
   Pin,
   Plus,
+  Shield,
   Sparkles,
   Trash2,
   X,
@@ -95,7 +98,14 @@ function TabHeader({
   );
 }
 
-export type AgentMemoryTab = 'learnings' | 'facts' | 'mishearings' | 'proposals';
+export type AgentMemoryTab =
+  | 'overview'
+  | 'learnings'
+  | 'proposals'
+  | 'facts'
+  | 'designs'
+  | 'security'
+  | 'mishearings';
 
 interface EntityMemory {
   id: string;
@@ -149,6 +159,19 @@ interface AgentMemoriesData {
   websites: Record<string, EntityMemory[]>;
 }
 
+interface AgentConfigData {
+  id?: string;
+  name?: string;
+  description?: string;
+  systemPrompt?: string;
+  memoryEnabled?: boolean;
+  riskInstructions?: string;
+  permissions?: unknown;
+  tools?: unknown[];
+  toolIds?: string[];
+  securityProfileId?: string;
+}
+
 interface AgentMemoryDialogProps {
   isOpen: boolean;
   onClose: () => void;
@@ -160,10 +183,11 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
   isOpen,
   onClose,
   agentId,
-  agentName: _agentName,
+  agentName,
 }: AgentMemoryDialogProps) {
   const { t } = useTypedTranslation();
-  const [activeTab, setActiveTab] = useState<AgentMemoryTab>('learnings');
+  const [activeTab, setActiveTab] = useState<AgentMemoryTab>('overview');
+  const [agentConfig, setAgentConfig] = useState<AgentConfigData | null>(null);
   const [memories, setMemories] = useState<AgentMemoriesData | null>(null);
   const [facts, setFacts] = useState<AgentFact[]>([]);
   const [memoryEnabled, setMemoryEnabled] = useState(true);
@@ -263,7 +287,8 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
           throw new Error(websiteMemoriesResult.error || 'Failed to load website memories');
         }
 
-        const agentPayload = (agentResult.data as { agent?: Record<string, unknown> }).agent ?? {};
+        const agentPayload = (agentResult.data as { agent?: AgentConfigData }).agent ?? {};
+        setAgentConfig(agentPayload);
         const memoryPayload = memoriesResult.data as {
           memories?: {
             text?: string;
@@ -727,10 +752,45 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
     }
   }, [agentId, editingSttCorrections]);
 
+  const agentDisplayName = agentConfig?.name?.trim() || agentName?.trim() || 'Agent';
+  const systemInstructions = agentConfig?.systemPrompt?.trim() || '';
+  const riskInstructions = agentConfig?.riskInstructions?.trim() || '';
+  const toolIds = useMemo(() => {
+    const explicit = Array.isArray(agentConfig?.toolIds) ? agentConfig.toolIds : [];
+    const fromTools = Array.isArray(agentConfig?.tools)
+      ? agentConfig.tools
+          .map(tool => {
+            if (!tool || typeof tool !== 'object') return null;
+            const record = tool as Record<string, unknown>;
+            const id = record.id ?? record.toolId ?? record.name;
+            return typeof id === 'string' && id.trim() ? id.trim() : null;
+          })
+          .filter((id): id is string => Boolean(id))
+      : [];
+    return Array.from(new Set([...explicit, ...fromTools])).sort();
+  }, [agentConfig?.toolIds, agentConfig?.tools]);
+
+  const permissionsSummary = useMemo(() => {
+    const permissions = agentConfig?.permissions;
+    if (!permissions || typeof permissions !== 'object') return [];
+    return Object.entries(permissions as Record<string, unknown>)
+      .map(([key, value]) => {
+        if (typeof value === 'boolean') return `${key}: ${value ? 'enabled' : 'disabled'}`;
+        if (typeof value === 'string') return `${key}: ${value}`;
+        if (Array.isArray(value))
+          return `${key}: ${value.length} item${value.length === 1 ? '' : 's'}`;
+        return `${key}: configured`;
+      })
+      .sort();
+  }, [agentConfig?.permissions]);
+
   const tabs: { id: AgentMemoryTab; label: string; icon: React.ReactNode }[] = [
+    { id: 'overview', label: 'Config', icon: <Bot className="h-3.5 w-3.5" /> },
     { id: 'learnings', label: 'Learnings', icon: <Lightbulb className="h-3.5 w-3.5" /> },
     { id: 'proposals', label: 'Proposals', icon: <Sparkles className="h-3.5 w-3.5" /> },
     { id: 'facts', label: 'Facts', icon: <Pin className="h-3.5 w-3.5" /> },
+    { id: 'designs', label: 'Designs', icon: <FileText className="h-3.5 w-3.5" /> },
+    { id: 'security', label: 'Access', icon: <Shield className="h-3.5 w-3.5" /> },
     {
       id: 'mishearings',
       label: 'Mishearings',
@@ -741,10 +801,9 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
   const customHeader = (
     <div className="flex items-center justify-between px-3 sm:px-4 py-2 sm:py-2.5 bg-slate-800/60 border-b border-slate-700/40 flex-shrink-0">
       <div className="flex items-center gap-2">
-        <Brain className="h-4 w-4 text-sky-400" />
-        <h2 className="text-[11px] sm:text-xs font-semibold text-slate-200">
-          {t('agents.memories.dialogTitle')}
-        </h2>
+        <Bot className="h-4 w-4 text-sky-400" />
+        <h2 className="text-[11px] sm:text-xs font-semibold text-slate-200">Agent Settings</h2>
+        <span className="hidden text-[11px] text-slate-500 sm:inline">{agentDisplayName}</span>
       </div>
       <button
         type="button"
@@ -754,6 +813,159 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
       >
         <X size={14} />
       </button>
+    </div>
+  );
+
+  const renderOverviewTab = () => (
+    <div className="space-y-3">
+      <div className="rounded-lg border border-slate-800/70 bg-slate-900/70 p-3">
+        <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+          System instructions
+        </div>
+        {loading ? (
+          <p className="mt-2 text-xs text-slate-500">Loading agent instructions...</p>
+        ) : systemInstructions ? (
+          <pre className="mt-2 max-h-44 overflow-auto whitespace-pre-wrap rounded-md border border-slate-800/70 bg-slate-950/60 p-3 text-[11px] leading-5 text-slate-200">
+            {systemInstructions}
+          </pre>
+        ) : (
+          <p className="mt-2 text-xs text-slate-500">No custom system instructions found.</p>
+        )}
+      </div>
+
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="rounded-lg border border-slate-800/70 bg-slate-900/70 p-3">
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+            Memory state
+          </div>
+          <dl className="mt-2 space-y-1 text-xs text-slate-300">
+            <div className="flex justify-between gap-3">
+              <dt className="text-slate-500">General memory</dt>
+              <dd>{memories?.overall?.text ? 'Present' : 'Empty'}</dd>
+            </div>
+            <div className="flex justify-between gap-3">
+              <dt className="text-slate-500">App scopes</dt>
+              <dd>{Object.keys(memories?.apps ?? {}).length}</dd>
+            </div>
+            <div className="flex justify-between gap-3">
+              <dt className="text-slate-500">Website scopes</dt>
+              <dd>{Object.keys(memories?.websites ?? {}).length}</dd>
+            </div>
+            <div className="flex justify-between gap-3">
+              <dt className="text-slate-500">Facts</dt>
+              <dd>{facts.length}</dd>
+            </div>
+          </dl>
+        </div>
+        <div className="rounded-lg border border-slate-800/70 bg-slate-900/70 p-3">
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+            Tool access
+          </div>
+          {toolIds.length > 0 ? (
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {toolIds.slice(0, 18).map(toolId => (
+                <span
+                  key={toolId}
+                  className="rounded-full border border-slate-700/60 bg-slate-800/60 px-2 py-0.5 text-[10px] text-slate-300"
+                >
+                  {toolId}
+                </span>
+              ))}
+              {toolIds.length > 18 ? (
+                <span className="rounded-full border border-slate-700/60 px-2 py-0.5 text-[10px] text-slate-500">
+                  +{toolIds.length - 18}
+                </span>
+              ) : null}
+            </div>
+          ) : (
+            <p className="mt-2 text-xs text-slate-500">No explicit tool list exposed.</p>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+
+  const renderDesignsTab = () => (
+    <div className="space-y-3">
+      <div className="rounded-lg border border-slate-800/70 bg-slate-900/70 p-3">
+        <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+          Repo-backed design sources
+        </div>
+        <div className="mt-2 space-y-2 text-xs text-slate-300">
+          <div className="rounded-md border border-slate-800/60 bg-slate-950/40 p-2">
+            <div className="font-semibold text-slate-100">PRD.md</div>
+            <div className="mt-1 text-slate-500">
+              Primary product requirements document for canary expectations and feature proof.
+            </div>
+          </div>
+          <div className="rounded-md border border-slate-800/60 bg-slate-950/40 p-2">
+            <div className="font-semibold text-slate-100">architecture.md</div>
+            <div className="mt-1 text-slate-500">
+              Repo architecture notes. Agent-maintained notes should point back here when they
+              describe durable product architecture.
+            </div>
+          </div>
+        </div>
+      </div>
+      <div className="rounded-lg border border-slate-800/70 bg-slate-900/70 p-3">
+        <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+          Agent config data flow
+        </div>
+        <pre className="mt-2 overflow-auto rounded-md border border-slate-800/70 bg-slate-950/60 p-3 text-[11px] leading-5 text-slate-300">
+          {`mermaid
+flowchart LR
+  Task[Task run] --> Agent[Agent config]
+  Agent --> Prompt[System instructions]
+  Agent --> Memory[Global and scoped learnings]
+  Agent --> Access[Permissions and masked secrets]
+  Agent --> Designs[Repo-backed PRD and architecture notes]
+  Designs --> User[Agent settings dialog]`}
+        </pre>
+      </div>
+    </div>
+  );
+
+  const renderSecurityTab = () => (
+    <div className="space-y-3">
+      <div className="rounded-lg border border-slate-800/70 bg-slate-900/70 p-3">
+        <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+          <KeyRound className="h-3.5 w-3.5" />
+          Secrets and payment data
+        </div>
+        <p className="mt-2 text-xs text-slate-300">
+          Sensitive values are masked in this surface. The current agent API does not expose raw
+          passwords, credit cards, or API keys to the agent settings dialog.
+        </p>
+        <div className="mt-2 rounded-md border border-slate-800/60 bg-slate-950/40 px-3 py-2 text-xs text-slate-500">
+          Masked values only: ********
+        </div>
+      </div>
+      <div className="rounded-lg border border-slate-800/70 bg-slate-900/70 p-3">
+        <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+          Permissions
+        </div>
+        {permissionsSummary.length > 0 ? (
+          <ul className="mt-2 space-y-1 text-xs text-slate-300">
+            {permissionsSummary.map(item => (
+              <li key={item}>{item}</li>
+            ))}
+          </ul>
+        ) : (
+          <p className="mt-2 text-xs text-slate-500">
+            No structured permissions summary is exposed for this agent.
+          </p>
+        )}
+      </div>
+      <div className="rounded-lg border border-slate-800/70 bg-slate-900/70 p-3">
+        <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+          Risk instructions
+        </div>
+        {riskInstructions ? (
+          <p className="mt-2 whitespace-pre-wrap text-xs text-slate-300">{riskInstructions}</p>
+        ) : (
+          <p className="mt-2 text-xs text-slate-500">No explicit risk instructions found.</p>
+        )}
+      </div>
     </div>
   );
 
@@ -1513,10 +1725,9 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
       overlayClassName="pointer-events-none"
       contentClassName="pointer-events-auto px-2 sm:px-3 py-2 sm:py-3"
     >
-      <div className="space-y-2 text-xs sm:text-sm">
-        {/* Tabs */}
-        <div className="overflow-x-auto -mx-3 sm:-mx-6 px-3 sm:px-6">
-          <div className="flex border-b border-slate-700 min-w-max">
+      <div className="grid min-h-[360px] gap-3 text-xs sm:grid-cols-[150px_minmax(0,1fr)] sm:text-sm">
+        <div className="overflow-x-auto sm:overflow-visible">
+          <div className="flex min-w-max border-b border-slate-700 sm:min-w-0 sm:flex-col sm:border-b-0 sm:border-r sm:pr-2">
             {tabs.map(tab => {
               const isActive = activeTab === tab.id;
               return (
@@ -1524,10 +1735,10 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 text-[11px] sm:text-xs font-semibold transition-colors border-b-2 whitespace-nowrap ${
+                  className={`flex items-center gap-1.5 px-3 py-1.5 text-[11px] sm:text-xs font-semibold transition-colors border-b-2 whitespace-nowrap sm:rounded-md sm:border-b-0 ${
                     isActive
-                      ? 'text-sky-400 border-sky-400'
-                      : 'text-slate-400 border-transparent hover:text-slate-200 hover:border-slate-600'
+                      ? 'border-sky-400 bg-slate-800/70 text-sky-300'
+                      : 'border-transparent text-slate-400 hover:bg-slate-800/40 hover:text-slate-200'
                   }`}
                 >
                   {tab.icon}
@@ -1538,19 +1749,22 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
           </div>
         </div>
 
-        {/* Error message */}
-        {error && (
-          <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
-            {error}
-          </div>
-        )}
+        <div className="min-w-0 space-y-2">
+          {error && (
+            <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+              {error}
+            </div>
+          )}
 
-        {/* Tab content */}
-        <div className="max-h-[320px] overflow-y-auto">
-          {activeTab === 'learnings' && renderLearningsTab()}
-          {activeTab === 'proposals' && renderProposalsTab()}
-          {activeTab === 'facts' && renderFactsTab()}
-          {activeTab === 'mishearings' && renderMishearingsTab()}
+          <div className="max-h-[380px] overflow-y-auto pr-1">
+            {activeTab === 'overview' && renderOverviewTab()}
+            {activeTab === 'learnings' && renderLearningsTab()}
+            {activeTab === 'proposals' && renderProposalsTab()}
+            {activeTab === 'facts' && renderFactsTab()}
+            {activeTab === 'designs' && renderDesignsTab()}
+            {activeTab === 'security' && renderSecurityTab()}
+            {activeTab === 'mishearings' && renderMishearingsTab()}
+          </div>
         </div>
       </div>
     </Dialog>
