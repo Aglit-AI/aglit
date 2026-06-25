@@ -121,6 +121,14 @@ const MANAGED_DEVICE_REGISTRY_BY_ID = new Map(
   ).map(entry => [entry.deviceId!.trim(), entry])
 );
 
+const isHostRuntimeTarget = (value: unknown): boolean => {
+  return (
+    Boolean(value) &&
+    typeof value === 'object' &&
+    (value as { runtimeTarget?: unknown }).runtimeTarget === 'host'
+  );
+};
+
 const resolveDeviceDisplayName = (
   deviceId: string | null | undefined,
   ...candidates: Array<string | null | undefined>
@@ -1345,14 +1353,6 @@ const isScopedRemoteDeviceRecord = (value: unknown): value is ScopedRemoteDevice
     typeof value === 'object' &&
     typeof (value as { deviceId?: unknown }).deviceId === 'string' &&
     (value as { deviceId: string }).deviceId.trim().length > 0
-  );
-};
-
-const isHostRuntimeTarget = (value: unknown): boolean => {
-  return (
-    Boolean(value) &&
-    typeof value === 'object' &&
-    (value as { runtimeTarget?: unknown }).runtimeTarget === 'host'
   );
 };
 
