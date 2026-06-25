@@ -33,10 +33,12 @@ const listen = (server: http.Server): Promise<number> =>
 
 let upstreamSawAuthorization = false;
 let upstreamSawPath = '';
+let upstreamSawModelAccountPoolId = '';
 
 const upstream = http.createServer((req, res) => {
   upstreamSawAuthorization = Boolean(req.headers.authorization);
   upstreamSawPath = req.url || '';
+  upstreamSawModelAccountPoolId = String(req.headers['x-aglit-model-account-pool-id'] || '');
   if (req.url === '/v1/responses' && req.method === 'POST') {
     res.writeHead(200, {
       'Content-Type': 'text/event-stream',
@@ -78,6 +80,7 @@ const allowlist = {
           name: 'Aglit AI',
         },
         tier: 'demo',
+        modelAccountPoolId: 'demo-pool',
       };
     }
     return null;
@@ -131,6 +134,9 @@ const main = async () => {
     if (upstreamSawAuthorization) {
       throw new Error('Public API caller Authorization header leaked to upstream.');
     }
+    if (upstreamSawModelAccountPoolId !== 'default') {
+      throw new Error(`Expected default model account pool, got ${upstreamSawModelAccountPoolId}.`);
+    }
     const demoResponse = await app.fetch(
       new Request('https://app.aglit.ai/api/models/v1/responses', {
         method: 'POST',
@@ -151,6 +157,9 @@ const main = async () => {
     const demoText = await readText(demoResponse);
     if (!demoResponse.ok || !demoText.includes('[DONE]')) {
       throw new Error(`Unexpected demo account proxy response: ${demoResponse.status} ${demoText}`);
+    }
+    if (upstreamSawModelAccountPoolId !== 'demo-pool') {
+      throw new Error(`Expected demo-pool model account pool, got ${upstreamSawModelAccountPoolId}.`);
     }
     console.log('[public-api model proxy smoke] passed');
   } finally {

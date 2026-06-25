@@ -358,6 +358,8 @@ const codexProxy = createModelProxyServer({
   backend: 'codex',
   codexCliPath: 'codex',
   codexHome: codexAuthRoot,
+  codexAccountHomes: { 'codex-smoke@example.com': codexAuthRoot },
+  codexAccountPools: { 'smoke-pool': ['codex-smoke@example.com'] },
   codexExtraPath: null,
   codexBackendBaseUrl: `http://127.0.0.1:${codexBackendPort}/backend-api/codex`,
   codexClientVersion: '9.8.7-test',
@@ -523,12 +525,66 @@ try {
     }),
   });
   const codexStatusJson = (await codexStatusResponse.json()) as {
+    pool?: {
+      id?: string;
+      requestedId?: string | null;
+      fallbackApplied?: boolean;
+      accountIds?: string[];
+      accountCount?: number;
+      aggregate?: { credits?: { remaining?: number | null } };
+    };
     account?: { normalized?: { credits?: { remaining?: number } } };
   };
   if (!codexStatusResponse.ok || codexStatusJson.account?.normalized?.credits?.remaining !== 84) {
     throw new Error(
       `Unexpected Codex status response: ${codexStatusResponse.status} ${JSON.stringify(
         codexStatusJson
+      )}`
+    );
+  }
+  if (
+    codexStatusJson.pool?.id !== 'default' ||
+    codexStatusJson.pool.accountCount !== 1 ||
+    codexStatusJson.pool.aggregate?.credits?.remaining !== 84
+  ) {
+    throw new Error(`Unexpected default Codex pool status: ${JSON.stringify(codexStatusJson)}`);
+  }
+  const namedPoolStatusPath = '/status?poolId=smoke-pool';
+  const namedPoolStatusResponse = await fetch(
+    `http://127.0.0.1:${codexProxyPort}${namedPoolStatusPath}`,
+    {
+      method: 'GET',
+      headers: signedHeaders(privateKey, {
+        method: 'GET',
+        path: namedPoolStatusPath,
+        body: '',
+      }),
+    }
+  );
+  const namedPoolStatusJson = (await namedPoolStatusResponse.json()) as {
+    pool?: {
+      id?: string;
+      requestedId?: string | null;
+      fallbackApplied?: boolean;
+      accountIds?: string[];
+      accountCount?: number;
+      aggregate?: { credits?: { remaining?: number | null } };
+    };
+    account?: { normalized?: { credits?: { remaining?: number } }; poolAccounts?: unknown[] };
+  };
+  if (
+    !namedPoolStatusResponse.ok ||
+    namedPoolStatusJson.pool?.id !== 'smoke-pool' ||
+    namedPoolStatusJson.pool.requestedId !== 'smoke-pool' ||
+    namedPoolStatusJson.pool.fallbackApplied !== false ||
+    namedPoolStatusJson.pool.accountCount !== 1 ||
+    namedPoolStatusJson.pool.accountIds?.[0] !== 'codex-smoke@example.com' ||
+    namedPoolStatusJson.account?.normalized?.credits?.remaining !== 84 ||
+    namedPoolStatusJson.pool.aggregate?.credits?.remaining !== 84
+  ) {
+    throw new Error(
+      `Unexpected named Codex pool status: ${namedPoolStatusResponse.status} ${JSON.stringify(
+        namedPoolStatusJson
       )}`
     );
   }

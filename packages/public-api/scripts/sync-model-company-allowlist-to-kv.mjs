@@ -149,6 +149,9 @@ const getEmailDomain = email => {
 const normalizeEmailPattern = value =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim().toLowerCase() : '';
 
+const normalizeModelAccountPoolId = value =>
+  typeof value === 'string' && value.trim().length > 0 ? value.trim().toLowerCase() : '';
+
 const emailDomainFromPattern = pattern => {
   const normalized = normalizeEmailPattern(pattern);
   if (!normalized.startsWith('*@')) {
@@ -360,6 +363,7 @@ const buildRecords = generated => {
     }
 
     if (rolloutEnabled && deviceId) {
+      const modelAccountPoolId = normalizeModelAccountPoolId(device.modelAccountPoolId);
       records.set(`${DEVICE_KEY_PREFIX}${deviceId}`, {
         deviceId,
         platform:
@@ -375,6 +379,7 @@ const buildRecords = generated => {
           .filter(Boolean),
         demoAccounts: [...demoAccounts.keys()].sort(),
         emailPatterns: [...deviceEmailPatterns].sort(),
+        ...(modelAccountPoolId ? { modelAccountPoolId } : {}),
         enabled: true,
       });
     }

@@ -19,6 +19,8 @@ Useful environment variables:
 - `MODEL_PROXY_BACKEND`: set to `codex` to forward `/v1/responses` and `/v1/models` to the ChatGPT Codex backend using `MODEL_PROXY_CODEX_HOME`.
 - `MODEL_PROXY_CODEX_HOME`: Codex auth directory for the service host, default `~/.codex`.
 - `MODEL_PROXY_CODEX_HOMES`: optional path-list of Codex auth directories. When set, the proxy starts on the first home and rotates to the next one after a quota-exhaustion response from the Codex backend.
+- `MODEL_PROXY_CODEX_ACCOUNT_HOMES_JSON`: optional JSON object mapping Codex account ids to auth directories. Account ids should be the account email, for example `{"person@example.com":"/Users/aglit/.codex-person"}`.
+- `MODEL_PROXY_CODEX_ACCOUNT_POOLS_JSON`: optional JSON object mapping pool ids to account email arrays, for example `{"default":["person@example.com"],"demo":["demo@example.com"]}`. Unknown or missing pools fall back to `default`, which is synthesized from `MODEL_PROXY_CODEX_HOMES` when no JSON pool is configured.
 - `MODEL_PROXY_CODEX_BACKEND_BASE_URL`: optional Codex backend base URL override for tests, default `https://chatgpt.com/backend-api/codex`.
 - `MODEL_PROXY_CODEX_REFRESH_TOKEN_URL`: optional Codex OAuth refresh endpoint override for tests.
 - `MODEL_PROXY_CODEX_REFRESH_TIMEOUT_MS`: optional timeout for Codex auth refresh attempts, default `30000`.
@@ -33,7 +35,9 @@ All paths are proxied as-is. For example, a public request to `/api/models/v1/re
 
 When `MODEL_PROXY_BACKEND=codex`, the service reads `tokens.access_token` from `MODEL_PROXY_CODEX_HOME/auth.json`. If the access token is expired or the Codex backend returns `401`, the proxy uses the stored `tokens.refresh_token` to refresh the auth file, then retries the original request once. If direct refresh fails, it marks that home unusable and rotates. A minimal `codex exec` auth-repair probe is available only when `MODEL_PROXY_CODEX_REFRESH_PROBE_ENABLED=1` because the probe can consume model quota.
 
-If `MODEL_PROXY_CODEX_HOMES` is configured, the service treats those auth directories as an ordered pool. It keeps one active home at a time and rotates to the next home only when the Codex backend responds with a quota-exhaustion or rate-limit style error such as `insufficient_quota`, `rate limit`, or `Too Many Requests`. It does not rotate on generic auth failures, network failures, or transient upstream errors.
+If `MODEL_PROXY_CODEX_HOMES` is configured, the service treats those auth directories as the default ordered pool. It keeps one active home per pool and rotates to the next home in that same pool only when the Codex backend responds with a quota-exhaustion or rate-limit style error such as `insufficient_quota`, `rate limit`, or `Too Many Requests`. It does not rotate on generic auth failures, network failures, or transient upstream errors.
+
+The public API may send `x-aglit-model-account-pool-id` on signed model dispatches. In Codex backend mode, the proxy resolves that pool id locally through `MODEL_PROXY_CODEX_ACCOUNT_POOLS_JSON` and `MODEL_PROXY_CODEX_ACCOUNT_HOMES_JSON`; the public API never sends account emails or auth directory paths to the proxy. If no pool is specified, or if a specified pool is unknown, the proxy uses the `default` pool. `GET /status?poolId=<pool>` returns the selected pool metadata and an aggregate view of the pool's account status while keeping the active account status at `account.normalized` for compatibility.
 
 The service verifies every non-health request with one configured public API worker public key. `/health` reports that trusted public key fingerprint, not the raw key material, so deploys can verify that the public API signer and model proxy verifier match. `/status` is signed like model requests because it exposes account and usage information. Model dispatch uses the same `AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY` as remote worker identity; do not add a separate model-proxy signer unless the verifier is rotated at the same time.
 
@@ -70,4 +74,4 @@ SSHPASS='...' pnpm --filter @aglit-ai/model-proxy-service run deploy:mike -- \
 
 The command builds locally, uploads a versioned release under `~/aglit-model-proxy-service/releases/`, installs the pinned `@openai/codex` dependency into that release, ensures the pinned Node runtime is present under `~/aglit-model-proxy-service/runtimes/`, updates the `current` symlink, rewrites the launchd service, restarts only `ai.aglit.model-proxy`, and verifies `/health`.
 
-If `MODEL_PROXY_CODEX_HOMES` is not provided during deploy, the deploy script preserves the existing launchd value so an ordinary redeploy does not collapse the configured Codex auth rotation pool back to `MODEL_PROXY_CODEX_HOME` only.
+If `MODEL_PROXY_CODEX_HOMES`, `MODEL_PROXY_CODEX_ACCOUNT_HOMES_JSON`, or `MODEL_PROXY_CODEX_ACCOUNT_POOLS_JSON` are not provided during deploy, the deploy script preserves the existing launchd values so an ordinary redeploy does not collapse the configured Codex auth rotation or account-pool config back to `MODEL_PROXY_CODEX_HOME` only.

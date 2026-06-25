@@ -49,6 +49,8 @@ const trustedKey = trustedKeyFile
   ? readFileSync(trustedKeyFile, 'utf8').trim()
   : trustedKeyInline?.trim() || null;
 const codexHomes = process.env.MODEL_PROXY_CODEX_HOMES?.trim() || null;
+const codexAccountHomesJson = process.env.MODEL_PROXY_CODEX_ACCOUNT_HOMES_JSON?.trim() || null;
+const codexAccountPoolsJson = process.env.MODEL_PROXY_CODEX_ACCOUNT_POOLS_JSON?.trim() || null;
 const normalizedTrustedKey = trustedKey
   ? trustedKey.includes('BEGIN PUBLIC KEY')
     ? trustedKey
@@ -262,6 +264,14 @@ configured_codex_homes=${JSON.stringify(codexHomes || '')}
 if [ -z "$configured_codex_homes" ] && [ -f "$plist" ]; then
   configured_codex_homes="$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:MODEL_PROXY_CODEX_HOMES' "$plist" 2>/dev/null || true)"
 fi
+configured_codex_account_homes_json=${JSON.stringify(codexAccountHomesJson || '')}
+if [ -z "$configured_codex_account_homes_json" ] && [ -f "$plist" ]; then
+  configured_codex_account_homes_json="$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:MODEL_PROXY_CODEX_ACCOUNT_HOMES_JSON' "$plist" 2>/dev/null || true)"
+fi
+configured_codex_account_pools_json=${JSON.stringify(codexAccountPoolsJson || '')}
+if [ -z "$configured_codex_account_pools_json" ] && [ -f "$plist" ]; then
+  configured_codex_account_pools_json="$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:MODEL_PROXY_CODEX_ACCOUNT_POOLS_JSON' "$plist" 2>/dev/null || true)"
+fi
 configured_retry_after_quota_rotation=${JSON.stringify(retryAfterQuotaRotation || '')}
 if [ -z "$configured_retry_after_quota_rotation" ] && [ -f "$plist" ]; then
   configured_retry_after_quota_rotation="$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:MODEL_PROXY_CODEX_RETRY_AFTER_QUOTA_ROTATION' "$plist" 2>/dev/null || true)"
@@ -298,6 +308,14 @@ PLIST
 if [ -n "$configured_codex_homes" ]; then
   printf '    <key>MODEL_PROXY_CODEX_HOMES</key>\n' >> "$plist"
   printf '    <string>%s</string>\n' "$configured_codex_homes" >> "$plist"
+fi
+if [ -n "$configured_codex_account_homes_json" ]; then
+  printf '    <key>MODEL_PROXY_CODEX_ACCOUNT_HOMES_JSON</key>\n' >> "$plist"
+  printf '    <string>%s</string>\n' "$configured_codex_account_homes_json" >> "$plist"
+fi
+if [ -n "$configured_codex_account_pools_json" ]; then
+  printf '    <key>MODEL_PROXY_CODEX_ACCOUNT_POOLS_JSON</key>\n' >> "$plist"
+  printf '    <string>%s</string>\n' "$configured_codex_account_pools_json" >> "$plist"
 fi
 if [ -n "$configured_retry_after_quota_rotation" ]; then
   printf '    <key>MODEL_PROXY_CODEX_RETRY_AFTER_QUOTA_ROTATION</key>\n' >> "$plist"

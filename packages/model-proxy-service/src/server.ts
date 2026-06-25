@@ -19,6 +19,8 @@ type ServiceConfig = {
   codexCliPath?: string;
   codexHome?: string;
   codexHomes?: string[];
+  codexAccountHomes?: Record<string, string>;
+  codexAccountPools?: Record<string, string[]>;
   codexExtraPath?: string | null;
   codexBackendBaseUrl?: string;
   codexClientVersion?: string;
@@ -45,6 +47,7 @@ type CodexHomeFailure = {
 
 type RuntimeState = {
   activeCodexHomeIndex: number;
+  activeCodexHomeIndexesByPool: Map<string, number>;
   codexHomeFailures: Map<string, CodexHomeFailure>;
   responsesContinuations: Map<string, ResponsesContinuationState>;
   usageEvents: UsageEvent[];
@@ -91,6 +94,14 @@ type UsageAggregate = {
   reasoningOutputTokens: number;
   limit: number | null;
   remaining: number | null;
+};
+
+type CodexPoolResolution = {
+  requestedPoolId: string | null;
+  poolId: string;
+  fallbackApplied: boolean;
+  accountIds: string[];
+  homes: string[];
 };
 
 type ResponseMetrics = {
@@ -848,6 +859,98 @@ const resolveConfiguredCodexHomes = (config: ServiceConfig): string[] => {
   return fallback ? [fallback] : [];
 };
 
+const normalizePoolId = (value: string | null | undefined): string =>
+  typeof value === 'string' && value.trim().length > 0 ? value.trim().toLowerCase() : 'default';
+
+const normalizeAccountId = (value: string | null | undefined): string =>
+  typeof value === 'string' && value.trim().length > 0 ? value.trim().toLowerCase() : '';
+
+const resolveCodexHomeAccountId = (config: ServiceConfig, codexHome: string): string => {
+  const auth = readCodexAuthJson(config, codexHome);
+  const accessToken =
+    typeof auth?.tokens?.access_token === 'string' ? auth.tokens.access_token.trim() : null;
+  const payload = decodeJwtPayload(accessToken || '');
+  const directProfileEmail = stringField(payload?.['https://api.openai.com/profile.email']);
+  const profile = payload?.['https://api.openai.com/profile'];
+  const email =
+    directProfileEmail ||
+    (profile && typeof profile === 'object' && !Array.isArray(profile)
+      ? stringField((profile as Record<string, unknown>).email)
+      : null);
+  return normalizeAccountId(email) || normalizeAccountId(codexHome) || codexHome;
+};
+
+const resolveConfiguredCodexAccountHomes = (config: ServiceConfig): Record<string, string> => {
+  const configured = config.codexAccountHomes || {};
+  const accountHomes: Record<string, string> = {};
+  for (const [accountId, home] of Object.entries(configured)) {
+    const normalizedAccountId = normalizeAccountId(accountId);
+    const normalizedHome = typeof home === 'string' ? home.trim() : '';
+    if (normalizedAccountId && normalizedHome) {
+      accountHomes[normalizedAccountId] = normalizedHome;
+    }
+  }
+
+  for (const home of resolveConfiguredCodexHomes(config)) {
+    const accountId = resolveCodexHomeAccountId(config, home);
+    if (accountId && !accountHomes[accountId]) {
+      accountHomes[accountId] = home;
+    }
+  }
+  return accountHomes;
+};
+
+const resolveCodexPool = (
+  config: ServiceConfig,
+  requestedPoolId: string | null | undefined
+): CodexPoolResolution => {
+  const normalizedRequestedPoolId = normalizePoolId(requestedPoolId);
+  const accountHomes = resolveConfiguredCodexAccountHomes(config);
+  const defaultAccountIds = resolveConfiguredCodexHomes(config)
+    .map(home => resolveCodexHomeAccountId(config, home))
+    .map(normalizeAccountId)
+    .filter(Boolean);
+  const pools: Record<string, string[]> = {
+    default: defaultAccountIds,
+  };
+  for (const [poolId, accountIds] of Object.entries(config.codexAccountPools || {})) {
+    const normalizedPoolId = normalizePoolId(poolId);
+    const normalizedAccountIds = Array.isArray(accountIds)
+      ? accountIds.map(normalizeAccountId).filter(Boolean)
+      : [];
+    if (normalizedPoolId && normalizedAccountIds.length > 0) {
+      pools[normalizedPoolId] = Array.from(new Set(normalizedAccountIds));
+    }
+  }
+
+  const rawAccountIds = pools[normalizedRequestedPoolId] || pools.default || [];
+  const fallbackApplied = !pools[normalizedRequestedPoolId];
+  const accountIds = Array.from(new Set(rawAccountIds.map(normalizeAccountId).filter(Boolean)));
+  const homes = accountIds
+    .map(accountId => accountHomes[accountId])
+    .filter((home): home is string => Boolean(home));
+  if (homes.length > 0) {
+    return {
+      requestedPoolId: requestedPoolId || null,
+      poolId: fallbackApplied ? 'default' : normalizedRequestedPoolId,
+      fallbackApplied,
+      accountIds,
+      homes,
+    };
+  }
+
+  const fallbackHomes = resolveConfiguredCodexHomes(config);
+  return {
+    requestedPoolId: requestedPoolId || null,
+    poolId: 'default',
+    fallbackApplied: normalizedRequestedPoolId !== 'default',
+    accountIds: fallbackHomes.map(home => resolveCodexHomeAccountId(config, home)),
+    homes: fallbackHomes,
+  };
+};
+
+const poolKey = (poolId: string): string => normalizePoolId(poolId);
+
 const normalizeActiveCodexHomeIndex = (state: RuntimeState, homeCount: number): number => {
   if (homeCount <= 0) {
     state.activeCodexHomeIndex = 0;
@@ -858,22 +961,55 @@ const normalizeActiveCodexHomeIndex = (state: RuntimeState, homeCount: number): 
   return normalized;
 };
 
+const normalizeActiveCodexHomeIndexForPool = (
+  state: RuntimeState,
+  poolId: string,
+  homeCount: number
+): number => {
+  if (poolId === 'default') {
+    return normalizeActiveCodexHomeIndex(state, homeCount);
+  }
+  if (homeCount <= 0) {
+    state.activeCodexHomeIndexesByPool.set(poolKey(poolId), 0);
+    return 0;
+  }
+  const key = poolKey(poolId);
+  const current = state.activeCodexHomeIndexesByPool.get(key) ?? 0;
+  const normalized = ((current % homeCount) + homeCount) % homeCount;
+  state.activeCodexHomeIndexesByPool.set(key, normalized);
+  return normalized;
+};
+
+const setActiveCodexHomeIndexForPool = (
+  state: RuntimeState,
+  poolId: string,
+  index: number
+): void => {
+  if (poolId === 'default') {
+    state.activeCodexHomeIndex = index;
+    return;
+  }
+  state.activeCodexHomeIndexesByPool.set(poolKey(poolId), index);
+};
+
 const rotateActiveCodexHome = (
   config: ServiceConfig,
   state: RuntimeState,
   reason: string,
-  details: Record<string, unknown> = {}
+  details: Record<string, unknown> = {},
+  pool: CodexPoolResolution = resolveCodexPool(config, 'default')
 ): string | null => {
-  const homes = resolveConfiguredCodexHomes(config);
+  const homes = pool.homes;
   if (homes.length <= 1) {
     return null;
   }
-  const previousIndex = normalizeActiveCodexHomeIndex(state, homes.length);
+  const previousIndex = normalizeActiveCodexHomeIndexForPool(state, pool.poolId, homes.length);
   const nextIndex = (previousIndex + 1) % homes.length;
-  state.activeCodexHomeIndex = nextIndex;
+  setActiveCodexHomeIndexForPool(state, pool.poolId, nextIndex);
   const nextHome = homes[nextIndex] ?? null;
   console.warn('[ModelProxy] Rotated active Codex home', {
     reason,
+    poolId: pool.poolId,
     previousIndex,
     nextIndex,
     previousHome: homes[previousIndex],
@@ -1648,20 +1784,100 @@ const fetchJsonWithTimeout = async (
   }
 };
 
-const fetchCodexAccountStatus = async (
-  config: ServiceConfig,
-  runtimeState: RuntimeState
-): Promise<Record<string, unknown>> => {
-  const codexHomes = resolveConfiguredCodexHomes(config);
-  if (codexHomes.length === 0) {
-    return {
-      available: false,
-      source: 'codex_backend',
-      error: 'Codex auth token is unavailable for the model proxy.',
-    };
+const normalizedNumber = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isFinite(value) ? value : null;
+
+const normalizedRecordField = (
+  value: unknown,
+  key: string
+): Record<string, unknown> | null => {
+  const record = recordValue(value);
+  return recordValue(record?.[key]);
+};
+
+const averageKnownNumbers = (values: Array<number | null>): number | null => {
+  const known = values.filter((value): value is number => typeof value === 'number');
+  if (known.length === 0) {
+    return null;
   }
-  const activeIndex = normalizeActiveCodexHomeIndex(runtimeState, codexHomes.length);
-  const activeHome = codexHomes[activeIndex] || codexHomes[0];
+  return known.reduce((sum, value) => sum + value, 0) / known.length;
+};
+
+const sumKnownNumbers = (values: Array<number | null>): number | null => {
+  const known = values.filter((value): value is number => typeof value === 'number');
+  if (known.length === 0) {
+    return null;
+  }
+  return known.reduce((sum, value) => sum + value, 0);
+};
+
+const aggregatePoolStatus = (
+  accounts: Array<{ available?: unknown; normalized?: unknown }>
+): Record<string, unknown> => {
+  const normalizedAccounts = accounts
+    .map(account => recordValue(account.normalized))
+    .filter((value): value is Record<string, unknown> => Boolean(value));
+  const hourly = normalizedAccounts.map(account => normalizedRecordField(account, 'hourly'));
+  const weekly = normalizedAccounts.map(account => normalizedRecordField(account, 'weekly'));
+  const credits = normalizedAccounts.map(account => normalizedRecordField(account, 'credits'));
+  const rateLimits = normalizedAccounts.map(account => normalizedRecordField(account, 'rateLimit'));
+  const primaryWindows = rateLimits.map(rateLimit =>
+    normalizeRateLimitWindow(rateLimit?.primaryWindow)
+  );
+  const secondaryWindows = rateLimits.map(rateLimit =>
+    normalizeRateLimitWindow(rateLimit?.secondaryWindow)
+  );
+  const availableAccounts = accounts.filter(account => account.available === true).length;
+  const accountCount = accounts.length;
+  return {
+    accountCount,
+    availableAccounts,
+    unavailableAccounts: Math.max(0, accountCount - availableAccounts),
+    hourly: {
+      limit: sumKnownNumbers(hourly.map(window => normalizedNumber(window?.limit))),
+      used: sumKnownNumbers(hourly.map(window => normalizedNumber(window?.used))),
+      remaining: sumKnownNumbers(hourly.map(window => normalizedNumber(window?.remaining))),
+    },
+    weekly: {
+      limit: sumKnownNumbers(weekly.map(window => normalizedNumber(window?.limit))),
+      used: sumKnownNumbers(weekly.map(window => normalizedNumber(window?.used))),
+      remaining: sumKnownNumbers(weekly.map(window => normalizedNumber(window?.remaining))),
+    },
+    rateLimit: {
+      allowed: accounts.length > 0 ? accounts.some(account => account.available === true) : null,
+      limitReached:
+        rateLimits.length > 0
+          ? rateLimits.every(rateLimit => rateLimit?.limitReached === true)
+          : null,
+      primaryWindow: {
+        averageUsedPercent: averageKnownNumbers(
+          primaryWindows.map(window => normalizedNumber(window?.usedPercent))
+        ),
+      },
+      secondaryWindow: {
+        averageUsedPercent: averageKnownNumbers(
+          secondaryWindows.map(window => normalizedNumber(window?.usedPercent))
+        ),
+      },
+    },
+    credits: {
+      balance: sumKnownNumbers(credits.map(credit => normalizedNumber(credit?.balance))),
+      remaining: sumKnownNumbers(credits.map(credit => normalizedNumber(credit?.remaining))),
+      hasCredits:
+        credits.length > 0 ? credits.some(credit => credit?.hasCredits === true) : null,
+      unlimited:
+        credits.length > 0 ? credits.some(credit => credit?.unlimited === true) : null,
+    },
+  };
+};
+
+const fetchCodexHomeAccountStatus = async (
+  config: ServiceConfig,
+  pool: CodexPoolResolution,
+  activeIndex: number,
+  activeHome: string,
+  accountId: string | null
+): Promise<Record<string, unknown>> => {
   let accessToken = resolveCodexAccessToken(config, activeHome);
   if (codexAccessTokenExpiresSoon(accessToken)) {
     await refreshCodexAuthToken(config, activeHome);
@@ -1671,6 +1887,9 @@ const fetchCodexAccountStatus = async (
     return {
       available: false,
       source: 'codex_backend',
+      poolId: pool.poolId,
+      requestedPoolId: pool.requestedPoolId,
+      accountId,
       codexHomeIndex: activeIndex,
       error: 'Codex auth token is unavailable for the active Codex home.',
     };
@@ -1716,6 +1935,9 @@ const fetchCodexAccountStatus = async (
         return {
           available: true,
           source: candidate.source,
+          poolId: pool.poolId,
+          requestedPoolId: pool.requestedPoolId,
+          accountId,
           statusCode: result.status,
           codexHomeIndex: activeIndex,
           normalized: normalizeAccountStatusPayload(result.payload),
@@ -1740,6 +1962,9 @@ const fetchCodexAccountStatus = async (
     return {
       available: false,
       source: result?.source ?? 'codex_usage',
+      poolId: pool.poolId,
+      requestedPoolId: pool.requestedPoolId,
+      accountId,
       statusCode: result?.status ?? null,
       codexHomeIndex: activeIndex,
       normalized: normalizeAccountStatusPayload(result?.payload),
@@ -1750,11 +1975,59 @@ const fetchCodexAccountStatus = async (
     return {
       available: false,
       source: 'codex_usage',
+      poolId: pool.poolId,
+      requestedPoolId: pool.requestedPoolId,
+      accountId,
       codexHomeIndex: activeIndex,
       error: error instanceof Error ? error.message : String(error),
       attempts,
     };
   }
+};
+
+const fetchCodexAccountStatus = async (
+  config: ServiceConfig,
+  runtimeState: RuntimeState,
+  pool: CodexPoolResolution
+): Promise<Record<string, unknown>> => {
+  const codexHomes = pool.homes;
+  if (codexHomes.length === 0) {
+    return {
+      available: false,
+      source: 'codex_backend',
+      poolId: pool.poolId,
+      requestedPoolId: pool.requestedPoolId,
+      error: 'Codex auth token is unavailable for the model proxy.',
+    };
+  }
+  const activeIndex = normalizeActiveCodexHomeIndexForPool(
+    runtimeState,
+    pool.poolId,
+    codexHomes.length
+  );
+  const accountIds = pool.accountIds.length === codexHomes.length ? pool.accountIds : [];
+  const activeAccount = await fetchCodexHomeAccountStatus(
+    config,
+    pool,
+    activeIndex,
+    codexHomes[activeIndex] || codexHomes[0],
+    accountIds[activeIndex] || null
+  );
+  const poolAccounts =
+    codexHomes.length <= 1
+      ? [activeAccount]
+      : await Promise.all(
+          codexHomes.map((home, index) =>
+            index === activeIndex
+              ? Promise.resolve(activeAccount)
+              : fetchCodexHomeAccountStatus(config, pool, index, home, accountIds[index] || null)
+          )
+        );
+  return {
+    ...activeAccount,
+    poolAccounts,
+    poolAggregate: aggregatePoolStatus(poolAccounts),
+  };
 };
 
 const fetchProxyAccountStatus = async (
@@ -1789,13 +2062,17 @@ const fetchProxyAccountStatus = async (
 const handleStatusRequest = async (
   res: ServerResponse,
   config: ServiceConfig,
-  runtimeState: RuntimeState
+  runtimeState: RuntimeState,
+  requestedPoolId: string | null
 ) => {
   const now = Date.now();
   pruneUsageEvents(runtimeState, now);
-  const codexHomes = config.backend === 'codex' ? resolveConfiguredCodexHomes(config) : [];
+  const pool = resolveCodexPool(config, requestedPoolId);
+  const codexHomes = config.backend === 'codex' ? pool.homes : [];
   const activeCodexHomeIndex =
-    codexHomes.length > 0 ? normalizeActiveCodexHomeIndex(runtimeState, codexHomes.length) : null;
+    codexHomes.length > 0
+      ? normalizeActiveCodexHomeIndexForPool(runtimeState, pool.poolId, codexHomes.length)
+      : null;
   const unavailableCodexHomes = Array.from(runtimeState.codexHomeFailures.entries())
     .filter(([home, failure]) => codexHomes.includes(home) && failure.retryAfterMs > now)
     .map(([home, failure]) => ({
@@ -1807,13 +2084,24 @@ const handleStatusRequest = async (
     }));
   const account =
     config.backend === 'codex'
-      ? await fetchCodexAccountStatus(config, runtimeState)
+      ? await fetchCodexAccountStatus(config, runtimeState, pool)
       : await fetchProxyAccountStatus(config);
 
   json(res, 200, {
     ok: true,
     backend: config.backend ?? 'proxy',
     generatedAt: new Date(now).toISOString(),
+    pool:
+      config.backend === 'codex'
+        ? {
+            id: pool.poolId,
+            requestedId: pool.requestedPoolId,
+            fallbackApplied: pool.fallbackApplied,
+            accountIds: pool.accountIds,
+            accountCount: pool.homes.length,
+            aggregate: recordValue(account)?.poolAggregate ?? null,
+          }
+        : undefined,
     account,
     observedUsage: {
       source: 'in_memory_proxy_process',
@@ -1852,7 +2140,8 @@ const handleCodexBackendProxyRequest = async (
   config: ServiceConfig,
   runtimeState: RuntimeState,
   responseMetrics: ResponseMetrics,
-  attemptMetrics: UpstreamAttemptMetrics
+  attemptMetrics: UpstreamAttemptMetrics,
+  pool: CodexPoolResolution
 ) => {
   const upstreamUrl = resolveCodexBackendUrl(req.url, config);
   const retryableBody = body.length > 0 ? body.toString('utf8') : null;
@@ -1868,7 +2157,7 @@ const handleCodexBackendProxyRequest = async (
     });
   };
 
-  const codexHomes = resolveConfiguredCodexHomes(config);
+  const codexHomes = pool.homes;
   attemptMetrics.codexHomePoolSize = codexHomes.length;
   if (codexHomes.length === 0) {
     json(res, 502, {
@@ -1878,7 +2167,11 @@ const handleCodexBackendProxyRequest = async (
     return;
   }
 
-  const startIndex = normalizeActiveCodexHomeIndex(runtimeState, codexHomes.length);
+  const startIndex = normalizeActiveCodexHomeIndexForPool(
+    runtimeState,
+    pool.poolId,
+    codexHomes.length
+  );
   let activeIndex = startIndex;
   let upstream: globalThis.Response | null = null;
   let lastQuotaFailureReason: string | null = null;
@@ -1893,14 +2186,18 @@ const handleCodexBackendProxyRequest = async (
     lastSkippedHomeReason = reason;
     upstream = null;
     if (attempts >= codexHomes.length - 1) {
-      runtimeState.activeCodexHomeIndex = activeIndex;
+      setActiveCodexHomeIndexForPool(runtimeState, pool.poolId, activeIndex);
       return false;
     }
     rotateActiveCodexHome(config, runtimeState, rotateReason, {
       codexHome: activeHome,
       ...details,
-    });
-    activeIndex = normalizeActiveCodexHomeIndex(runtimeState, codexHomes.length);
+    }, pool);
+    activeIndex = normalizeActiveCodexHomeIndexForPool(
+      runtimeState,
+      pool.poolId,
+      codexHomes.length
+    );
     return true;
   };
 
@@ -2033,7 +2330,7 @@ const handleCodexBackendProxyRequest = async (
         .catch(() => '')
     );
     if (!quotaSignal.shouldRotate) {
-      runtimeState.activeCodexHomeIndex = activeIndex;
+      setActiveCodexHomeIndexForPool(runtimeState, pool.poolId, activeIndex);
       clearCodexHomeFailure(runtimeState, activeHome);
       break;
     }
@@ -2057,11 +2354,11 @@ const handleCodexBackendProxyRequest = async (
         status: upstream.status,
         quotaReason: quotaSignal.reason,
         retryDeferredToNextRequest: true,
-      });
+      }, pool);
       break;
     }
     if (attempts >= codexHomes.length - 1) {
-      runtimeState.activeCodexHomeIndex = activeIndex;
+      setActiveCodexHomeIndexForPool(runtimeState, pool.poolId, activeIndex);
       upstream = null;
       break;
     }
@@ -2069,8 +2366,12 @@ const handleCodexBackendProxyRequest = async (
       codexHome: activeHome,
       status: upstream.status,
       quotaReason: quotaSignal.reason,
-    });
-    activeIndex = normalizeActiveCodexHomeIndex(runtimeState, codexHomes.length);
+    }, pool);
+    activeIndex = normalizeActiveCodexHomeIndexForPool(
+      runtimeState,
+      pool.poolId,
+      codexHomes.length
+    );
     upstream = null;
   }
 
@@ -2358,7 +2659,8 @@ const handleProxyRequest = async (
   runtimeState: RuntimeState
 ) => {
   const requestStartedAt = Date.now();
-  const requestPathname = new URL(req.url || '/', 'http://model-proxy.local').pathname;
+  const requestUrl = new URL(req.url || '/', 'http://model-proxy.local');
+  const requestPathname = requestUrl.pathname;
   const dispatchId = singleHeader(req.headers, 'x-aglit-dispatch-id');
   const authenticatedUserEmail = singleHeader(req.headers, 'x-aglit-authenticated-user-email');
   const authenticatedUserId = singleHeader(req.headers, 'x-aglit-authenticated-user-id');
@@ -2368,6 +2670,10 @@ const handleProxyRequest = async (
   const deviceHost = singleHeader(req.headers, 'x-aglit-device-host');
   const workspaceId = singleHeader(req.headers, 'x-aglit-workspace-id');
   const sessionId = singleHeader(req.headers, 'x-aglit-session-id');
+  const requestedModelAccountPoolId =
+    singleHeader(req.headers, 'x-aglit-model-account-pool-id') ??
+    stringField(requestUrl.searchParams.get('poolId'));
+  const codexPool = resolveCodexPool(config, requestedModelAccountPoolId);
   let bodyByteLength = 0;
   let requestedModel: string | null = null;
   let requestShape: ModelRequestShape | null = null;
@@ -2413,6 +2719,9 @@ const handleProxyRequest = async (
         deviceHost,
         workspaceId,
         sessionId,
+        requestedModelAccountPoolId,
+        modelAccountPoolId: codexPool.poolId,
+        modelAccountPoolFallbackApplied: codexPool.fallbackApplied || undefined,
         requestedModel,
         requestedReasoningEffort,
         requestedServiceTier,
@@ -2483,7 +2792,7 @@ const handleProxyRequest = async (
   }
 
   if (requestPathname === '/status' && req.method === 'GET') {
-    await handleStatusRequest(res, config, runtimeState);
+    await handleStatusRequest(res, config, runtimeState, requestedModelAccountPoolId);
     return;
   }
 
@@ -2517,7 +2826,8 @@ const handleProxyRequest = async (
       config,
       runtimeState,
       responseMetrics,
-      attemptMetrics
+      attemptMetrics,
+      codexPool
     );
     updateResponsesContinuationState(runtimeState, responsesContinuationCapture, responseMetrics);
     return;
@@ -2587,6 +2897,7 @@ export const createModelProxyServer = (config: ServiceConfig) => {
   };
   const runtimeState: RuntimeState = {
     activeCodexHomeIndex: 0,
+    activeCodexHomeIndexesByPool: new Map(),
     codexHomeFailures: new Map(),
     responsesContinuations: new Map(),
     usageEvents: [],
@@ -2611,6 +2922,28 @@ export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): Service
   }
   const hourlyTokenLimit = Number.parseInt(env.MODEL_PROXY_HOURLY_TOKEN_LIMIT || '', 10);
   const weeklyTokenLimit = Number.parseInt(env.MODEL_PROXY_WEEKLY_TOKEN_LIMIT || '', 10);
+  const parseObjectJson = <T extends Record<string, unknown>>(value: string | undefined): T | undefined => {
+    if (!value?.trim()) {
+      return undefined;
+    }
+    try {
+      const parsed = JSON.parse(value) as unknown;
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as T)
+        : undefined;
+    } catch (error) {
+      console.warn('[ModelProxy] Ignoring invalid JSON environment config', {
+        message: error instanceof Error ? error.message : String(error),
+      });
+      return undefined;
+    }
+  };
+  const codexAccountHomes = parseObjectJson<Record<string, string>>(
+    env.MODEL_PROXY_CODEX_ACCOUNT_HOMES_JSON
+  );
+  const codexAccountPools = parseObjectJson<Record<string, string[]>>(
+    env.MODEL_PROXY_CODEX_ACCOUNT_POOLS_JSON
+  );
 
   return {
     host: env.MODEL_PROXY_HOST?.trim() || DEFAULT_HOST,
@@ -2624,6 +2957,8 @@ export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): Service
       .split(pathDelimiter)
       .map(home => home.trim())
       .filter(Boolean),
+    codexAccountHomes,
+    codexAccountPools,
     codexExtraPath: env.MODEL_PROXY_CODEX_EXTRA_PATH?.trim() || null,
     codexBackendBaseUrl:
       env.MODEL_PROXY_CODEX_BACKEND_BASE_URL?.trim() || 'https://chatgpt.com/backend-api/codex',

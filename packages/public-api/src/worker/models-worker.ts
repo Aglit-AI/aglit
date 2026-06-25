@@ -16,6 +16,7 @@ type ModelCompanyAllowlistRecord = {
     name: string;
   };
   tier: 'demo' | 'business';
+  modelAccountPoolId?: string;
 };
 
 type ModelDemoAccountAllowlistRecord = ModelCompanyAllowlistRecord & {
@@ -31,6 +32,7 @@ type ModelDeviceAllowlistRecord = {
   companies?: ModelCompanyAllowlistRecord['company'][];
   demoAccounts?: string[];
   emailPatterns?: string[];
+  modelAccountPoolId?: string;
   enabled?: boolean;
 };
 
@@ -208,9 +210,19 @@ const getEmailDomain = (email: string | undefined): string | null => {
   return normalized.slice(at + 1);
 };
 
+const normalizeModelAccountPoolId = (value: unknown): string | null =>
+  typeof value === 'string' && value.trim().length > 0 ? value.trim().toLowerCase() : null;
+
 const resolveAllowlistRecord = async (
   c: Context<ModelsWorkerContext>
-): Promise<{ user: AuthenticatedUser; record: ModelCompanyAllowlistRecord } | Response> => {
+): Promise<
+  | {
+      user: AuthenticatedUser;
+      record: ModelCompanyAllowlistRecord;
+      modelAccountPoolId: string;
+    }
+  | Response
+> => {
   const user = c.get('authenticatedUser');
   if (!user?.email) {
     return proxyError(401, 'missing_authenticated_user', 'Authenticated user email is required.');
@@ -235,11 +247,15 @@ const resolveAllowlistRecord = async (
       ? deviceRecord.companies.find(company => company?.id)
       : null;
     if (deviceRecord?.enabled !== false && firstCompany?.id) {
+      const modelAccountPoolId =
+        normalizeModelAccountPoolId(deviceRecord?.modelAccountPoolId) || 'default';
       return {
         user,
+        modelAccountPoolId,
         record: {
           company: firstCompany,
           tier: 'demo',
+          modelAccountPoolId,
         },
       };
     }
@@ -253,7 +269,11 @@ const resolveAllowlistRecord = async (
       )
     : null;
   if (demoAccountRecord?.company?.id && demoAccountRecord?.tier) {
-    return { user, record: demoAccountRecord };
+    return {
+      user,
+      record: demoAccountRecord,
+      modelAccountPoolId: normalizeModelAccountPoolId(demoAccountRecord.modelAccountPoolId) || 'default',
+    };
   }
 
   const record = c.env.MODEL_COMPANY_ALLOWLIST
@@ -262,7 +282,11 @@ const resolveAllowlistRecord = async (
       })
     : null;
   if (record?.company?.id && record?.tier) {
-    return { user, record };
+    return {
+      user,
+      record,
+      modelAccountPoolId: normalizeModelAccountPoolId(record.modelAccountPoolId) || 'default',
+    };
   }
 
   const generatedRecord = GENERATED_MODEL_ALLOWLIST.get(domain);
@@ -272,7 +296,7 @@ const resolveAllowlistRecord = async (
       domain,
       tier: generatedRecord.tier,
     });
-    return { user, record: generatedRecord };
+    return { user, record: generatedRecord, modelAccountPoolId: 'default' };
   }
 
   return proxyError(403, 'company_not_allowed', 'Company is not enabled for Aglit model proxy.');
@@ -355,6 +379,7 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
   headers.set('x-aglit-authenticated-user-email', allowlist.user.email ?? '');
   headers.set('x-aglit-company-id', allowlist.record.company.id);
   headers.set('x-aglit-company-tier', allowlist.record.tier);
+  headers.set('x-aglit-model-account-pool-id', allowlist.modelAccountPoolId);
   const canonicalDispatch = buildCanonicalDispatch({
     method: c.req.method,
     path: proxyPath,
@@ -399,6 +424,7 @@ const proxyModelRequest = async (c: Context<ModelsWorkerContext>) => {
     hasCfAccessClientId: Boolean(c.env.MODEL_WORKER_CF_ACCESS_CLIENT_ID),
     companyId: allowlist.record.company.id,
     companyTier: allowlist.record.tier,
+    modelAccountPoolId: allowlist.modelAccountPoolId,
     userEmail: allowlist.user.email ?? null,
   });
 
