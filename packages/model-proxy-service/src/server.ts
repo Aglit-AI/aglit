@@ -1451,6 +1451,17 @@ const resolveCodexRootUrl = (requestPath: string, config: ServiceConfig): URL =>
   return new URL(requestPath, `${baseUrl.origin}/`);
 };
 
+const resolveChatGptAccountId = (accessToken: string | null): string | null => {
+  if (!accessToken) {
+    return null;
+  }
+  const authClaims = decodeJwtPayload(accessToken)?.['https://api.openai.com/auth'];
+  if (!authClaims || typeof authClaims !== 'object' || Array.isArray(authClaims)) {
+    return null;
+  }
+  return stringField((authClaims as Record<string, unknown>).chatgpt_account_id);
+};
+
 const findNumberByKey = (
   value: unknown,
   predicate: (key: string) => boolean,
@@ -1597,31 +1608,64 @@ const fetchCodexAccountStatus = async (
     };
   }
 
-  const headers = new Headers({ Authorization: `Bearer ${accessToken}`, Accept: 'application/json' });
+  const buildStatusHeaders = (token: string): Headers => {
+    const headers = new Headers({
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/json',
+      'OAI-Product-Sku': 'codex',
+    });
+    const accountId = resolveChatGptAccountId(token);
+    if (accountId) {
+      headers.set('ChatGPT-Account-Id', accountId);
+    }
+    return headers;
+  };
   const candidates = [
-    { source: 'codex_usage', url: resolveCodexRootUrl('/api/codex/usage', config) },
-    { source: 'wham_usage', url: resolveCodexRootUrl('/wham/usage', config) },
+    { source: 'codex_usage', url: resolveCodexRootUrl('/backend-api/api/codex/usage', config) },
+    { source: 'wham_usage', url: resolveCodexRootUrl('/backend-api/wham/usage', config) },
     { source: 'codex_backend_status', url: resolveCodexBackendUrl('/status', config) },
   ];
   const attempts: Array<{ source: string; statusCode?: number; available: boolean }> = [];
   let lastResult: { source: string; status: number; ok: boolean; payload: unknown } | null = null;
   try {
-    for (const candidate of candidates) {
-      const result = await fetchJsonWithTimeout(candidate.url, headers);
-      attempts.push({ source: candidate.source, statusCode: result.status, available: result.ok });
-      lastResult = { source: candidate.source, ...result };
-      if (!result.ok) {
-        continue;
+    for (let refreshAttempts = 0; refreshAttempts < 2; refreshAttempts += 1) {
+      const headers = buildStatusHeaders(accessToken);
+      let sawUnauthorized = false;
+      for (const candidate of candidates) {
+        const result = await fetchJsonWithTimeout(candidate.url, headers);
+        attempts.push({
+          source: refreshAttempts === 0 ? candidate.source : `${candidate.source}_after_refresh`,
+          statusCode: result.status,
+          available: result.ok,
+        });
+        lastResult = { source: candidate.source, ...result };
+        if (result.status === 401) {
+          sawUnauthorized = true;
+        }
+        if (!result.ok) {
+          continue;
+        }
+        return {
+          available: true,
+          source: candidate.source,
+          statusCode: result.status,
+          codexHomeIndex: activeIndex,
+          normalized: normalizeAccountStatusPayload(result.payload),
+          payload: sanitizeStatusPayload(result.payload),
+          attempts,
+        };
       }
-      return {
-        available: true,
-        source: candidate.source,
-        statusCode: result.status,
-        codexHomeIndex: activeIndex,
-        normalized: normalizeAccountStatusPayload(result.payload),
-        payload: sanitizeStatusPayload(result.payload),
-        attempts,
-      };
+      if (!sawUnauthorized || refreshAttempts > 0) {
+        break;
+      }
+      if (!(await refreshCodexAuthToken(config, activeHome))) {
+        break;
+      }
+      const refreshedAccessToken = resolveCodexAccessToken(config, activeHome);
+      if (!refreshedAccessToken) {
+        break;
+      }
+      accessToken = refreshedAccessToken;
     }
 
     const result = lastResult;

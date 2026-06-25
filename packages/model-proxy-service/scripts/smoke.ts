@@ -154,7 +154,7 @@ const codexBackend = http.createServer((req, res) => {
     res.end(JSON.stringify({ models: [] }));
     return;
   }
-  if (req.url === '/api/codex/usage' && req.method === 'GET') {
+  if (req.url === '/backend-api/api/codex/usage' && req.method === 'GET') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(
       JSON.stringify({
