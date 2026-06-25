@@ -38,11 +38,13 @@ const chromeHelperNice =
     : Number.parseInt(process.env.AGLIT_VM_GUARDIAN_CHROME_HELPER_NICE, 10);
 const dryRun = process.env.AGLIT_VM_GUARDIAN_DRY_RUN === '1';
 const once = process.env.AGLIT_VM_GUARDIAN_ONCE === '1' || process.argv.includes('--once');
-// This guardian is intentionally priority-only. It must never terminate,
-// suspend, resume, or shut down user/dev processes; it only adjusts niceness.
-const throttle = false;
+const throttle = process.env.AGLIT_VM_GUARDIAN_THROTTLE !== '0';
+const directToolCpuThreshold = Number.parseFloat(
+  process.env.AGLIT_VM_GUARDIAN_DIRECT_TOOL_CPU || '20'
+);
 const myPid = process.pid;
 const myPgid = getOwnPgid();
+const throttledPids = new Map();
 
 function log(message) {
   console.log('[vm-resource-guardian] ' + message);
@@ -63,6 +65,18 @@ function run(command, args) {
 
 function runSudo(command, args) {
   return run('sudo', ['-n', command, ...args]);
+}
+
+function sendSignal(pid, signal) {
+  if (!pid || pid === myPid || dryRun) {
+    return false;
+  }
+  try {
+    process.kill(pid, signal);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function reniceAbsolute(niceValue, pids) {
@@ -181,6 +195,22 @@ function isBackgroundTooling(proc) {
   );
 }
 
+function isDirectFormatterOrTest(proc) {
+  const command = proc.command;
+  if (proc.pid === myPid || proc.pgid === myPgid) return false;
+  if (isProtected(proc) || isDeployTransport(proc)) return false;
+  if (
+    !command.includes(projectRoot) &&
+    !command.includes('/Users/admin/Projects/aglit-ai/') &&
+    !command.includes('@aglit-ai/')
+  ) {
+    return false;
+  }
+  return /(?:^|\s)(?:node\s+)?(?:\.\/)?node_modules\/\.bin\/(?:jest|prettier)\b|\b(?:jest|prettier)\b/.test(
+    command
+  );
+}
+
 function isHeavyRepoWork(proc) {
   const command = proc.command;
   if (proc.pid === myPid || proc.pgid === myPgid) return false;
@@ -264,19 +294,49 @@ function pressureSnapshot() {
   return { loadRatio: os.loadavg()[0] / cpuCount, freeMemMb: os.freemem() / 1024 / 1024 };
 }
 
+function throttleProcesses(processes, pressureLabel) {
+  if (!throttle) return;
+  for (const proc of processes) {
+    if (!proc.pid || throttledPids.has(proc.pid)) continue;
+    if (proc.cpu < directToolCpuThreshold) continue;
+    if (!sendSignal(proc.pid, 'SIGSTOP')) continue;
+    logCount(
+      'throttle:' + proc.pid,
+      'paused direct formatter/test process ' +
+        proc.pid +
+        ' cpu=' +
+        proc.cpu.toFixed(1) +
+        '% during ' +
+        pressureLabel
+    );
+    const resumeTimer = setTimeout(() => {
+      sendSignal(proc.pid, 'SIGCONT');
+      const releaseTimer = setTimeout(() => {
+        throttledPids.delete(proc.pid);
+      }, pressureLabel === 'extreme pressure' ? extremeRunMs : highRunMs);
+      throttledPids.set(proc.pid, releaseTimer);
+    }, pressureLabel === 'extreme pressure' ? extremePauseMs : highPauseMs);
+    throttledPids.set(proc.pid, resumeTimer);
+  }
+}
+
 function tick() {
   const processes = listProcesses();
   const protectedProcesses = processes.filter(isProtected);
   const heavyProcesses = processes.filter(isHeavyRepoWork);
   const chromeHelpers = Number.isFinite(chromeHelperNice) ? processes.filter(isChromeHelper) : [];
   const backgroundTooling = processes.filter(isBackgroundTooling);
+  const directFormatterOrTests = processes.filter(isDirectFormatterOrTest);
   protectProcesses(protectedProcesses);
   reniceProcesses(heavyProcesses, heavyNice, 'heavy repo processes');
   reniceProcesses(backgroundTooling, heavyNice, 'background tooling processes');
+  reniceProcesses(directFormatterOrTests, heavyNice, 'direct formatter/test processes');
   reniceProcesses(chromeHelpers, chromeHelperNice, 'Chrome helper processes');
 
   const pressure = pressureSnapshot();
   const isHigh = pressure.loadRatio >= loadRatioThreshold || pressure.freeMemMb < minFreeMemMb;
+  const isExtreme =
+    pressure.loadRatio >= extremeLoadRatioThreshold || pressure.freeMemMb < minFreeMemMb / 2;
   if (isHigh) {
     logCount(
       'pressure',
@@ -284,7 +344,11 @@ function tick() {
         pressure.loadRatio.toFixed(2) +
         'x freeMem=' +
         Math.round(pressure.freeMemMb) +
-        'MB; priority shaping only'
+        'MB; priority shaping' + (throttle ? ' and direct-tool throttling' : ' only')
+    );
+    throttleProcesses(
+      directFormatterOrTests,
+      isExtreme ? 'extreme pressure' : 'high pressure'
     );
   }
 }
