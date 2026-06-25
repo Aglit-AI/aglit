@@ -7312,7 +7312,7 @@ export class SystemToolsProvider {
                 .filter(segment => segment.length > 0)
                 .map(segment => encodeURIComponent(segment))
                 .join('/');
-              const sessionAssetsPath = `/session-assets/sessions/${encodeURIComponent(proofSessionId)}/${encodedRestPath}`;
+              const sessionAssetsPath = `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(proofSessionId)}/${encodedRestPath}`;
               proofImageUrl = `${remoteInfo.tunnelUrl}${sessionAssetsPath}`;
               console.log(`[SystemTools] Found proof image URL: ${proofImageUrl}`);
             } else {

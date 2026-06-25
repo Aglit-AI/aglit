@@ -21,13 +21,17 @@ export function loadConversationHistory(options: {
   limit?: number;
 }): ChatHistoryEntry[] {
   const { agentId, sessionId, limit = 20 } = options;
-  const sessionPath = path.join(
+  const canonicalSessionPath = path.join(PathManager.getUserDataPath(), 'sessions', sessionId);
+  const legacySessionPath = path.join(
     PathManager.getUserDataPath(),
     'agents',
     agentId,
     'sessions',
     sessionId
   );
+  const sessionPath = fs.existsSync(canonicalSessionPath)
+    ? canonicalSessionPath
+    : legacySessionPath;
   if (!fs.existsSync(sessionPath)) {
     return [];
   }

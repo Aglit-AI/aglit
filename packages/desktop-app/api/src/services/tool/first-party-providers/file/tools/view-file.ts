@@ -375,6 +375,8 @@ export class ViewFileTool {
           }. Otherwise, use p1_file with action: "image_analyze" and a query describing what you want to know.`;
         })();
 
+        let previewAssetUri: string | undefined;
+        let previewSharedPath: string | undefined;
         let assetEvent: ReturnType<typeof createTextAssetEventMetadata> =
           createTextAssetEventMetadata({
             filePath: absolutePath,
@@ -393,8 +395,8 @@ export class ViewFileTool {
             },
           });
 
-        // If we have session context and this is an image, attach an image preview to the stream
-        if (isImage && context?.agentId && sessionId) {
+        // If we have session context and this is previewable, attach a renderable session asset.
+        if ((isImage || is3DModel) && context?.agentId && sessionId) {
           try {
             const { sessionAssetUri, sharedPath } = await persistFilePreviewAsset({
               sourcePath: absolutePath,
@@ -402,12 +404,14 @@ export class ViewFileTool {
               sessionId,
               subdirectory: 'file-previews',
             });
+            previewAssetUri = sessionAssetUri;
+            previewSharedPath = sharedPath;
 
             const fileName = path.basename(absolutePath);
             assetEvent = createTextAssetEventMetadata({
               filePath: absolutePath,
-              message: `Image file (${fileSize})`,
-              content: `[Image file: ${absolutePath}]`,
+              message: `${isImage ? 'Image' : '3D model'} file (${fileSize})`,
+              content: `[${isImage ? 'Image' : '3D model'} file: ${absolutePath}]`,
               format: 'plain',
               title: fileName || absolutePath,
               metadata: {
@@ -416,9 +420,11 @@ export class ViewFileTool {
                 fileSize: stats.size,
                 // Keep sketch views in the sketch stream; avoid duplicate file stream cards.
                 ...(isSketchDerivedImage ? { suppressLiveStreamRender: true } : {}),
-                // Image-specific fields for file-provider to build visual frame
-                isImage: true,
-                imagePath: sessionAssetUri,
+                // Preview-specific fields for file-provider and chat renderer.
+                isImage,
+                is3DModel,
+                ...(isImage ? { imagePath: sessionAssetUri } : {}),
+                previewPath: sessionAssetUri,
                 mimeType,
                 sessionReadPath,
                 sessionReadLinkType,
@@ -438,6 +444,23 @@ export class ViewFileTool {
               type: 'text',
               text: imageGuidanceText,
             },
+            ...((isImage || is3DModel) && (previewAssetUri || sessionReadPath || absolutePath)
+              ? [
+                  {
+                    type: 'file',
+                    url: previewAssetUri || sessionReadPath || absolutePath,
+                    name: path.basename(absolutePath) || absolutePath,
+                    mimeType,
+                    filePath: absolutePath,
+                    sessionReadPath,
+                    sessionReadLinkType,
+                    sharedPath: previewSharedPath,
+                    isImage,
+                    is3DModel,
+                    fileSize: stats.size,
+                  },
+                ]
+              : []),
             ...(inlineImageContent ? [inlineImageContent] : []),
           ],
           isError: false,

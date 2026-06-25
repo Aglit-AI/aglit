@@ -239,12 +239,19 @@ const computeDirectorySizeBytes = (directoryPath: string, maxEntries = 20_000): 
 export class ComputerMetricsService {
   private previousSystemCpuSnapshot: CpuSnapshot | null = null;
   private previousProcessCpuSnapshot: ProcessCpuSnapshot | null = null;
+  private cachedMetrics: ComputerMetricsSnapshot | null = null;
+  private cachedMetricsAtMs = 0;
   private cachedAglitDiskUsageBytes: number | null = null;
   private cachedAglitDiskUsageAtMs = 0;
+  private readonly metricsCacheMs = 5_000;
   private readonly aglitDiskUsageCacheMs = 60 * 1000;
 
   getMetrics(): ComputerMetricsSnapshot {
     const now = Date.now();
+    if (this.cachedMetrics && now - this.cachedMetricsAtMs < this.metricsCacheMs) {
+      return this.cachedMetrics;
+    }
+
     const cpuCoreCount = Math.max(1, os.cpus().length);
 
     const systemCpuSnapshot = sampleSystemCpu();
@@ -327,7 +334,7 @@ export class ComputerMetricsService {
       this.cachedAglitDiskUsageAtMs = now;
     }
 
-    return {
+    const metrics = {
       capturedAt: new Date(now).toISOString(),
       system: {
         cpuPercent: systemCpuPercent,
@@ -351,5 +358,8 @@ export class ComputerMetricsService {
         source,
       },
     };
+    this.cachedMetrics = metrics;
+    this.cachedMetricsAtMs = now;
+    return metrics;
   }
 }

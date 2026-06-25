@@ -1,9 +1,42 @@
 /// <reference types="jest" />
-import { describe, expect, it } from '@jest/globals';
+import 'reflect-metadata';
+import { describe, expect, it, jest } from '@jest/globals';
 import { ReadableStream } from 'node:stream/web';
+import { MessageChannel, MessagePort } from 'node:worker_threads';
 
 (globalThis as { ReadableStream?: typeof globalThis.ReadableStream }).ReadableStream =
   ReadableStream as typeof globalThis.ReadableStream;
+(globalThis as unknown as { MessagePort?: typeof MessagePort }).MessagePort ??= MessagePort;
+(globalThis as unknown as { MessageChannel?: typeof MessageChannel }).MessageChannel ??=
+  MessageChannel;
+
+jest.mock('../services/agent/agent-management-service', () => ({
+  AgentManagementService: class AgentManagementService {},
+}));
+jest.mock('../services/auth/api-key-service', () => ({
+  ApiKeyService: class ApiKeyService {},
+}));
+jest.mock('../services/core/file-storage-manager', () => ({
+  FileStorageManager: class FileStorageManager {},
+}));
+jest.mock('../services/system-settings-service', () => ({
+  SystemSettingsService: class SystemSettingsService {},
+}));
+jest.mock('../services/remote/remote-session-service', () => ({
+  RemoteSessionService: class RemoteSessionService {},
+}));
+jest.mock('../services/remote/remote-access-service', () => ({
+  PUBLIC_CHAT_SESSION_COOKIE: 'aglit_public_chat_session',
+  RemoteAccessService: class RemoteAccessService {},
+}));
+jest.mock('../services/package/aglit-reference-api-key-service', () => ({
+  resolveAglitReferenceAccessByApiKey: jest.fn(),
+  validateAgentOrAglitApiKey: jest.fn(),
+}));
+jest.mock('../services/workspace/workspace-service', () => ({
+  getManagedResourcesSnapshot: jest.fn(),
+  resolveManagedWorkspacePrimaryAgentId: jest.fn(),
+}));
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { __testOnly__ } = require('./remote-api-access-security-middleware');
@@ -52,6 +85,23 @@ describe('remote-api-access-security-middleware workspace email session identity
           },
         },
         requestedWorkspaceId: 'ws_workspace_1',
+        requestedRemoteUserEmail: null,
+      })
+    ).toBe('test@anthropic.com');
+  });
+
+  it('trusts the workspace session email when local reference workspace aliases match', () => {
+    expect(
+      __testOnly__.getTrustedWorkspaceEmailSessionIdentity({
+        mode: 'remote',
+        publicChatSession: {
+          authMode: 'email',
+          authenticatedEmail: 'Test@Anthropic.com',
+          aglitAccess: {
+            workspaceId: 'ws_workspace_1',
+          },
+        },
+        requestedWorkspaceId: 'aglref_ws_workspace_1',
         requestedRemoteUserEmail: null,
       })
     ).toBe('test@anthropic.com');

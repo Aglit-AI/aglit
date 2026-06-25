@@ -7,6 +7,7 @@ import * as path from 'path';
 
 import type { PushNotificationDeliveryResult } from '@aglit-ai/types';
 import { PushNotificationService } from './push-notification-service';
+import { PathManager } from '../../utils/path-manager';
 
 type SendToUserMock = (
   accessToken: string,
@@ -27,7 +28,7 @@ const createMockStorageManager = (userDataRoot: string) => {
 };
 
 describe('PushNotificationService notification image resolution', () => {
-  it('resolves current scoped session asset URLs for encrypted mobile notification images', () => {
+  it('resolves global session asset URLs for encrypted mobile notification images', () => {
     const userDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-push-assets-'));
     const storageManager = createMockStorageManager(userDataRoot);
     const service = new PushNotificationService(storageManager as any);
@@ -47,6 +48,42 @@ describe('PushNotificationService notification image resolution', () => {
       fileName: 'frame.png',
       mimeType: 'image/png',
     });
+  });
+
+  it('resolves agent-scoped session asset URLs without collapsing their scope', () => {
+    const userDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-push-agent-assets-'));
+    const storageManager = createMockStorageManager(userDataRoot);
+    const service = new PushNotificationService(storageManager as any);
+    const userDataPathSpy = jest
+      .spyOn(PathManager, 'getUserDataPath')
+      .mockReturnValue(userDataRoot);
+    const proofPath = path.join(
+      userDataRoot,
+      'agents',
+      'aglit-agle-agent',
+      'sessions',
+      'session-1',
+      'browser',
+      'tab-1',
+      'proof.webp'
+    );
+    fs.mkdirSync(path.dirname(proofPath), { recursive: true });
+    fs.writeFileSync(proofPath, Buffer.from([0x52, 0x49, 0x46, 0x46]));
+
+    try {
+      const resolved = (service as any).resolveLocalImageSource(
+        'https://device.example/session-assets/aglit-agle-agent/session-1/browser/tab-1/proof.webp'
+      );
+
+      expect(resolved).toMatchObject({
+        localPath: proofPath,
+        baseOrigin: 'https://device.example',
+        fileName: 'proof.webp',
+        mimeType: 'image/webp',
+      });
+    } finally {
+      userDataPathSpy.mockRestore();
+    }
   });
 });
 
@@ -112,10 +149,15 @@ describe('PushNotificationService session completed notifications', () => {
     const sendToUser = jest.fn<SendToUserMock>(async () => []);
     (service as any).sendToUser = sendToUser;
 
-    await service.sendSessionCompletedNotification('access-token', 'aglit-agle-agent', 'session-1', {
-      agentName: 'Agle',
-      finalMessage: 'Done. I fixed the mobile notifications and deployed the worker.',
-    });
+    await service.sendSessionCompletedNotification(
+      'access-token',
+      'aglit-agle-agent',
+      'session-1',
+      {
+        agentName: 'Agle',
+        finalMessage: 'Done. I fixed the mobile notifications and deployed the worker.',
+      }
+    );
 
     expect(sendToUser).toHaveBeenCalledTimes(1);
     const [, payload, sensitivePayload] = sendToUser.mock.calls[0] as [
@@ -145,9 +187,14 @@ describe('PushNotificationService session completed notifications', () => {
     const sendToUser = jest.fn<SendToUserMock>(async () => []);
     (service as any).sendToUser = sendToUser;
 
-    await service.sendSessionCompletedNotification('access-token', 'aglit-agle-agent', 'session-1', {
-      finalMessage: '   ',
-    });
+    await service.sendSessionCompletedNotification(
+      'access-token',
+      'aglit-agle-agent',
+      'session-1',
+      {
+        finalMessage: '   ',
+      }
+    );
 
     const [, payload, sensitivePayload] = sendToUser.mock.calls[0] as [
       string,

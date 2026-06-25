@@ -200,7 +200,10 @@ function getTrustedWorkspaceEmailSessionIdentity(input: {
     typeof publicChatSession.aglitAccess?.workspaceId === 'string'
       ? publicChatSession.aglitAccess.workspaceId.trim()
       : '';
-  if (requestedWorkspaceId && sessionWorkspaceId !== requestedWorkspaceId) {
+  if (
+    requestedWorkspaceId &&
+    !workspaceReferenceIdMatches(getWorkspaceReferenceIdAliases(requestedWorkspaceId), sessionWorkspaceId)
+  ) {
     return null;
   }
 

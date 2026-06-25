@@ -1679,6 +1679,61 @@ describe('SystemToolsProvider approval gating', () => {
     }
   });
 
+  it('builds agent-scoped proof image URLs for mobile completion notifications', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), `respond-proof-url-${Date.now()}-`));
+    const agentId = 'agent-respond-proof-url';
+    const sessionId = 'session-respond-proof-url';
+    const toolExecutionId = 'exec-proof-image-url';
+    const sessionDir = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+    const proofPath = path.join(sessionDir, 'proofs', 'proof image.png');
+    const toolUseDir = path.join(sessionDir, 'tool-use');
+    const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tmpRoot);
+    try {
+      fs.mkdirSync(path.dirname(proofPath), { recursive: true });
+      fs.mkdirSync(toolUseDir, { recursive: true });
+      fs.writeFileSync(proofPath, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+      fs.writeFileSync(
+        path.join(toolUseDir, `000_${toolExecutionId}.json`),
+        JSON.stringify(
+          {
+            response: {
+              _meta: {
+                afterFrame: {
+                  path: `/session-assets/${agentId}/${sessionId}/proofs/proof%20image.png`,
+                },
+              },
+            },
+          },
+          null,
+          2
+        ),
+        'utf-8'
+      );
+
+      const provider = createProviderWithStubs();
+      (provider as any).remoteAccessService = {
+        getUserRemoteAccessInfo: jest.fn().mockResolvedValue({
+          enabled: true,
+          tunnelUrl: 'https://remote.example',
+        }),
+      };
+
+      const proofImage = await (provider as any).resolveRespondToUserProofImage({
+        targetAgentId: agentId,
+        sessionId,
+        explicitProofExecutionId: toolExecutionId,
+      });
+
+      expect(proofImage).toEqual({
+        path: proofPath,
+        url: `https://remote.example/session-assets/${agentId}/${sessionId}/proofs/proof%20image.png`,
+      });
+    } finally {
+      userDataSpy.mockRestore();
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
   it('does not append a separate proof screenshot when a visual attachment is already present', async () => {
     const tmpRoot = fs.mkdtempSync(
       path.join(os.tmpdir(), `respond-email-existing-visual-${Date.now()}-`)
