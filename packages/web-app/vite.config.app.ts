@@ -10,10 +10,29 @@ import { LOCAL_APP_HOSTNAME, LOCAL_APP_VITE_PORT } from '@aglit-ai/types';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 const micromarkUtilSymbolShim = resolve(__dirname, './src/shims/micromark-util-symbol.js');
-const localPublicApiTarget =
-  process.env.PUBLIC_API_URL ||
-  process.env.AGLIT_LOCAL_PUBLIC_API_ORIGIN ||
-  `http://localhost:${process.env.AGLIT_LOCAL_PUBLIC_API_PORT || process.env.PUBLIC_API_PORT || '8787'}`;
+
+const resolvePublicApiProxyTarget = (): string => {
+  const explicitTarget = process.env.PUBLIC_API_URL || process.env.AGLIT_LOCAL_PUBLIC_API_ORIGIN;
+  if (explicitTarget) {
+    return explicitTarget;
+  }
+
+  const targetMode = (
+    process.env.AGLIT_PUBLIC_API_PROXY_TARGET ||
+    process.env.AGLIT_DEV_PUBLIC_API_TARGET ||
+    ''
+  )
+    .trim()
+    .toLowerCase();
+
+  if (targetMode === 'production' || targetMode === 'prod' || targetMode === 'remote') {
+    return 'https://app.aglit.ai';
+  }
+
+  return `http://localhost:${process.env.AGLIT_LOCAL_PUBLIC_API_PORT || process.env.PUBLIC_API_PORT || '8787'}`;
+};
+
+const localPublicApiTarget = resolvePublicApiProxyTarget();
 const localDesktopRuntimeTarget =
   process.env.VITE_DESKTOP_RUNTIME_URL ||
   process.env.AGLIT_LOCAL_DESKTOP_RUNTIME_ORIGIN ||

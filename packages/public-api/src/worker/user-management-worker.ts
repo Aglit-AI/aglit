@@ -2095,6 +2095,9 @@ const listManagedRegistryDevicesForUser = (
     if (!deviceId) {
       return [];
     }
+    if ((device as { runtimeTarget?: unknown }).runtimeTarget === 'host') {
+      return [];
+    }
 
     const ownerUserId = device.remoteAccess?.ownerUserId?.trim() || '';
     const ownerEmail = device.remoteAccess?.ownerEmail?.trim().toLowerCase() || '';

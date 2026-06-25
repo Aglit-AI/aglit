@@ -14,6 +14,9 @@ pnpm run dev
 # Authenticated app (app.aglit.ai) - Port 6173
 pnpm run dev:app
 
+# Authenticated app with local Vite routes proxied to production public API
+pnpm run dev:app:prod-proxy
+
 # Build for production
 pnpm run build       # Landing page → dist/
 pnpm run build:app   # Authenticated app → dist-app/
@@ -86,6 +89,18 @@ The production builds are configured to:
 - Drop console logs and debugger statements
 
 See `vite.config.ts` and `vite.config.app.ts` for security configurations.
+
+## Production Public API Proxy
+
+Use `pnpm run dev:app:prod-proxy` when the app shell should run locally on the
+Vite dev server while `/api`, `/auth`, `/remote-access`, and related public API
+routes proxy to `https://app.aglit.ai`. The browser client still uses local
+relative URLs, so routing, cookies, and remote-access paths exercise the same
+local app code path instead of navigating directly to production URLs.
+
+The proxy target can also be selected explicitly with
+`AGLIT_PUBLIC_API_PROXY_TARGET=production`. Direct overrides still work:
+`PUBLIC_API_URL` or `AGLIT_LOCAL_PUBLIC_API_ORIGIN` take precedence.
 
 ## Architecture
 

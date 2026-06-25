@@ -79,6 +79,7 @@ export type ManagedDeviceRegistryEntry = {
   platform: ManagedRegistryPlatform;
   specs?: ManagedRegistryDeviceSpecs;
   remoteAccess?: ManagedRegistryRemoteAccess;
+  runtimeTarget?: 'vm' | 'host';
   rolloutEnabled?: boolean;
   emailTaskTriggers?: ManagedRegistryEmailTaskTriggers;
   iosDevices?: ManagedRegistryIosDevice[];
@@ -129,6 +130,7 @@ const normalizeFlatDevice = (value: unknown): ManagedDeviceRegistryEntry | null 
     ...(record.remoteAccess && typeof record.remoteAccess === 'object'
       ? { remoteAccess: record.remoteAccess as ManagedRegistryRemoteAccess }
       : {}),
+    ...(normalizeOptionalString(record.runtimeTarget) === 'host' ? { runtimeTarget: 'host' } : {}),
     rolloutEnabled: record.rolloutEnabled === true,
     ...(record.emailTaskTriggers && typeof record.emailTaskTriggers === 'object'
       ? { emailTaskTriggers: record.emailTaskTriggers as ManagedRegistryEmailTaskTriggers }
