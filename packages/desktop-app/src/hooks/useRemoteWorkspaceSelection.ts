@@ -66,9 +66,9 @@ export function useRemoteWorkspaceSelection() {
     : resolveWorkspaceCanonicalId(workspaceState.selectedWorkspace);
   const workspaceId = forcedReferenceId || canonicalSelectedWorkspaceId || null;
   const deviceId =
-    remoteHeaderSelectedDeviceId?.trim() ||
-    remoteScopeDeviceId?.trim() ||
     routeDeviceId?.trim() ||
+    remoteScopeDeviceId?.trim() ||
+    remoteHeaderSelectedDeviceId?.trim() ||
     null;
   const primaryAgentId =
     normalizePrimaryAssistantAgentId(workspaceState.selectedWorkspace.primaryAssistantAgentId) ||

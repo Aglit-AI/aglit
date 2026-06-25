@@ -2522,7 +2522,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const sessionLaunchAgentId = agentId;
   const remoteScopedAgentReady = !isRemoteScopedRoute || Boolean(selectedWorkspaceTaskScopeId);
   const activeSessionsScopeKey = isRemoteScopedRoute
-    ? `${remoteHeaderSelectedDeviceId || remoteScopeDeviceId || routeDeviceId || 'device'}:${
+    ? `${routeDeviceId || remoteScopeDeviceId || remoteHeaderSelectedDeviceId || 'device'}:${
         selectedWorkspaceTaskScopeId || 'workspace'
       }:${sessionLaunchAgentId || 'agent'}`
     : null;
@@ -2539,7 +2539,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     workspaceId: selectedWorkspaceTaskScopeId,
     agentId,
     deviceId: isRemoteScopedRoute
-      ? remoteHeaderSelectedDeviceId || remoteScopeDeviceId || routeDeviceId
+      ? routeDeviceId || remoteScopeDeviceId || remoteHeaderSelectedDeviceId
       : null,
   });
   const tasks = tasksQuery.data ?? [];
@@ -2660,9 +2660,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
     try {
       const workspaceId = selectedWorkspaceTaskScopeId?.trim();
       const deviceId =
-        remoteHeaderSelectedDeviceId?.trim() ||
+        routeDeviceId?.trim() ||
         remoteScopeDeviceId?.trim() ||
-        routeDeviceId?.trim();
+        remoteHeaderSelectedDeviceId?.trim();
       const updatePrompt = buildWorkspaceHeaderUpdatePrompt({
         agentName: agentDisplayName,
         workspaceName: selectedWorkspace.label || 'current workspace',
@@ -3242,7 +3242,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     const rawParts = [
       'stream-only',
       resolvedRemoteWorkspaceId || selectedWorkspace.id || 'workspace',
-      remoteHeaderSelectedDeviceId || remoteScopeDeviceId || routeDeviceId || 'device',
+      routeDeviceId || remoteScopeDeviceId || remoteHeaderSelectedDeviceId || 'device',
       sessionLaunchAgentId || routeChatAgentId || agentId || 'agent',
     ];
     return rawParts
@@ -3480,7 +3480,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const canAutostartConfiguredWorkspaceStreams = React.useMemo(() => {
     const scopedWorkspaceId = resolvedRemoteWorkspaceId?.trim();
     const scopedDeviceId =
-      remoteHeaderSelectedDeviceId?.trim() || remoteScopeDeviceId?.trim() || routeDeviceId?.trim();
+      routeDeviceId?.trim() || remoteScopeDeviceId?.trim() || remoteHeaderSelectedDeviceId?.trim();
     if (isRemoteScopedLocation() && !scopedWorkspaceId) {
       return false;
     }
@@ -3879,9 +3879,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
   );
   const fallbackHeaderDeviceId = React.useMemo(
     () =>
-      remoteHeaderSelectedDeviceId?.trim() ||
-      remoteScopeDeviceId?.trim() ||
       routeDeviceId?.trim() ||
+      remoteScopeDeviceId?.trim() ||
+      remoteHeaderSelectedDeviceId?.trim() ||
       `agent:${agentId}`,
     [agentId, remoteHeaderSelectedDeviceId, remoteScopeDeviceId, routeDeviceId]
   );
@@ -3952,6 +3952,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
     [emailTriggerMailboxes, selectedWorkspace.id]
   );
   const headerSelectorSelectedDeviceId =
+    routeDeviceId?.trim() ||
+    remoteScopeDeviceId?.trim() ||
     remoteHeaderSelectedDeviceId?.trim() ||
     headerSelectorDevices[0]?.deviceId ||
     fallbackHeaderDeviceId;
@@ -4016,9 +4018,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
     }
     const url = new URL(window.location.href);
     const deviceId =
-      remoteHeaderSelectedDeviceId?.trim() ||
-      remoteScopeDeviceId?.trim() ||
       routeDeviceId?.trim() ||
+      remoteScopeDeviceId?.trim() ||
+      remoteHeaderSelectedDeviceId?.trim() ||
       '';
     if (deviceId && embeddedStreamWorkspaceId) {
       url.pathname = buildRemoteAccessViewPath(deviceId, embeddedStreamWorkspaceId, {
@@ -4051,9 +4053,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
     }
     const url = new URL(window.location.href);
     const deviceId =
-      remoteHeaderSelectedDeviceId?.trim() ||
-      remoteScopeDeviceId?.trim() ||
       routeDeviceId?.trim() ||
+      remoteScopeDeviceId?.trim() ||
+      remoteHeaderSelectedDeviceId?.trim() ||
       '';
     if (deviceId && embeddedStreamWorkspaceId) {
       url.pathname = buildRemoteAccessViewPath(deviceId, embeddedStreamWorkspaceId, {
@@ -5154,9 +5156,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
     }
 
     const autostartDeviceId =
-      remoteHeaderSelectedDeviceId?.trim() ||
-      remoteScopeDeviceId?.trim() ||
       routeDeviceId?.trim() ||
+      remoteScopeDeviceId?.trim() ||
+      remoteHeaderSelectedDeviceId?.trim() ||
       '';
     const autostartWorkspaceId =
       resolvedRemoteWorkspaceId || (!isDefaultSelectedWorkspace ? selectedWorkspace.id : undefined);
@@ -5430,9 +5432,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
         sessionLaunchAgentId ||
         agentId;
       const deviceId =
-        remoteHeaderSelectedDeviceId?.trim() ||
+        routeDeviceId?.trim() ||
         remoteScopeDeviceId?.trim() ||
-        routeDeviceId?.trim();
+        remoteHeaderSelectedDeviceId?.trim();
       const workspaceId =
         resolvedRemoteWorkspaceId ||
         (!isDefaultSelectedWorkspace ? selectedWorkspace.id : undefined);
@@ -6423,9 +6425,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
     const workspaceKey =
       resolvedRemoteWorkspaceId || (!isDefaultSelectedWorkspace ? selectedWorkspace.id : 'default');
     const streamAutostartScopeKey = [
-      remoteHeaderSelectedDeviceId?.trim() ||
+      routeDeviceId?.trim() ||
         remoteScopeDeviceId?.trim() ||
-        routeDeviceId?.trim() ||
+        remoteHeaderSelectedDeviceId?.trim() ||
         'device',
       workspaceKey,
     ].join(':');
@@ -6632,9 +6634,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
     const workspaceKey =
       resolvedRemoteWorkspaceId || (!isDefaultSelectedWorkspace ? selectedWorkspace.id : 'default');
     const streamAutostartScopeKey = [
-      remoteHeaderSelectedDeviceId?.trim() ||
+      routeDeviceId?.trim() ||
         remoteScopeDeviceId?.trim() ||
-        routeDeviceId?.trim() ||
+        remoteHeaderSelectedDeviceId?.trim() ||
         'device',
       workspaceKey,
     ].join(':');

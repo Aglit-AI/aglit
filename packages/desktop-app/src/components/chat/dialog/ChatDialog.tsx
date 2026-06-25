@@ -7165,27 +7165,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     setShowAvatarApprovalDialog(false);
   }, [clearStickyApproval, dismissApproval, setShowAvatarApprovalDialog]);
 
-  const lastFocusedDialogStreamKeyRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!activeStream || !canRenderInLiveStreamSurface(activeStream)) {
-      return;
-    }
-    const targetSessionId =
-      activeStream.sessionId ?? sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? null;
-    if (!targetSessionId) {
-      return;
-    }
-    const focusedStreamKey = `${targetSessionId}:${activeStream.streamId}`;
-    if (lastFocusedDialogStreamKeyRef.current === focusedStreamKey) {
-      return;
-    }
-    lastFocusedDialogStreamKeyRef.current = focusedStreamKey;
-    useFocusedLiveStreamStore.getState().focusStream({
-      sessionId: targetSessionId,
-      streamId: activeStream.streamId,
-      source: 'chat_dialog_active_stream',
-    });
-  }, [activeStream, sessionForTimeline.id, sessionId, sessionIdForStreams]);
   const shouldRenderTerminalDialog =
     terminalDialogOpen &&
     (!isPublicLayout || (!shouldRenderPublicSplitLayout && !shouldRenderPublicStreamOnlyLayout));
