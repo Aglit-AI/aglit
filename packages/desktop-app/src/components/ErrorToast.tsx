@@ -29,21 +29,14 @@ const ErrorToast = memo(function ErrorToast({
   }, [autoClose, duration, onClose]);
 
   return (
-    <div className="bg-gray-50 border border-red-300/50 dark:bg-neutral-800 dark:border-red-700/30 rounded-lg p-4 shadow-lg min-w-80 max-w-md">
+    <div className="min-w-80 max-w-md rounded-lg border border-white/15 bg-neutral-950 p-4 text-white shadow-[0_18px_45px_rgba(15,23,42,0.24)]">
       <div className="flex items-start gap-3">
-        <AlertTriangle className="h-5 w-5 text-red-600 dark:text-red-500 flex-shrink-0 mt-0.5" />
+        <AlertTriangle className="mt-0.5 h-5 w-5 flex-shrink-0 text-white" />
         <div className="flex-1 min-w-0">
-          <p className="text-sm text-gray-700 dark:text-gray-300 break-words font-medium">
-            {t('chat.consoleError')}
-          </p>
-          <p className="text-sm text-gray-600 dark:text-gray-400 mt-1 break-words font-mono">
-            {message}
-          </p>
+          <p className="break-words text-sm font-medium text-white">{t('chat.consoleError')}</p>
+          <p className="mt-1 break-words font-mono text-sm text-white/75">{message}</p>
         </div>
-        <button
-          onClick={onClose}
-          className="text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-300 flex-shrink-0"
-        >
+        <button onClick={onClose} className="flex-shrink-0 text-white/70 hover:text-white">
           <X className="h-4 w-4" />
         </button>
       </div>

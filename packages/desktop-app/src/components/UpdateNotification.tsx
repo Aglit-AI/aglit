@@ -59,54 +59,26 @@ const UpdateNotification = memo(function UpdateNotification({
   const getIcon = () => {
     switch (type) {
       case 'checking':
-        return (
-          <RotateCw className="h-5 w-5 text-blue-600 dark:text-blue-500 animate-spin flex-shrink-0" />
-        );
+        return <RotateCw className="h-5 w-5 animate-spin flex-shrink-0 text-white" />;
       case 'available':
-        return <Download className="h-5 w-5 text-green-600 dark:text-green-500 flex-shrink-0" />;
+        return <Download className="h-5 w-5 flex-shrink-0 text-white" />;
       case 'downloading':
-        return <Download className="h-5 w-5 text-blue-600 dark:text-blue-500 flex-shrink-0" />;
+        return <Download className="h-5 w-5 flex-shrink-0 text-white" />;
       case 'downloaded':
-        return <CheckCircle className="h-5 w-5 text-green-600 dark:text-green-500 flex-shrink-0" />;
+        return <CheckCircle className="h-5 w-5 flex-shrink-0 text-white" />;
       case 'error':
-        return <AlertCircle className="h-5 w-5 text-red-600 dark:text-red-500 flex-shrink-0" />;
+        return <AlertCircle className="h-5 w-5 flex-shrink-0 text-white" />;
       default:
         return null;
     }
   };
 
   const getBgColor = () => {
-    switch (type) {
-      case 'checking':
-        return 'bg-blue-500/20 border-blue-400/70 dark:bg-blue-900/60 dark:border-blue-500/60';
-      case 'available':
-        return 'bg-gray-50 border-green-300/50 dark:bg-neutral-800 dark:border-green-700/30';
-      case 'downloading':
-        return 'bg-blue-50 border-blue-300/60 dark:bg-blue-900/40 dark:border-blue-500/40';
-      case 'downloaded':
-        return 'bg-gray-50 border-green-300/50 dark:bg-neutral-800 dark:border-green-700/30';
-      case 'error':
-        return 'bg-gray-50 border-red-300/50 dark:bg-neutral-800 dark:border-red-700/30';
-      default:
-        return 'bg-gray-50 border-gray-300/50 dark:bg-neutral-800 dark:border-gray-700/30';
-    }
+    return 'border-white/15 bg-neutral-950 text-white shadow-[0_18px_45px_rgba(15,23,42,0.24)]';
   };
 
   const getTextColor = () => {
-    switch (type) {
-      case 'checking':
-        return 'text-blue-900 dark:text-blue-200';
-      case 'available':
-        return 'text-gray-700 dark:text-gray-300';
-      case 'downloading':
-        return 'text-blue-900 dark:text-blue-200';
-      case 'downloaded':
-        return 'text-gray-700 dark:text-gray-300';
-      case 'error':
-        return 'text-gray-700 dark:text-gray-300';
-      default:
-        return 'text-gray-700 dark:text-gray-300';
-    }
+    return 'text-white';
   };
 
   const getTitle = () => {
@@ -169,24 +141,24 @@ const UpdateNotification = memo(function UpdateNotification({
 
   return (
     <div
-      className={`${getBgColor()} border rounded-lg p-4 shadow-lg min-w-80 max-w-md transition-opacity duration-300 ${isVisible ? 'opacity-100' : 'opacity-0'}`}
+      className={`${getBgColor()} rounded-lg p-4 min-w-80 max-w-md transition-opacity duration-300 ${isVisible ? 'opacity-100' : 'opacity-0'}`}
     >
       <div className="flex items-start gap-3">
         {getIcon()}
         <div className="flex-1 min-w-0">
           <p className={`text-sm font-medium ${getTextColor()}`}>{getTitle()}</p>
-          <p className={`text-sm mt-1 ${getTextColor().replace('800', '700')}`}>{getMessage()}</p>
+          <p className="mt-1 text-sm text-white/75">{getMessage()}</p>
 
           {/* Progress bar for downloading */}
           {type === 'downloading' && progress && (
             <div className="mt-3">
-              <div className="w-full bg-blue-200 rounded-full h-2">
+              <div className="h-2 w-full rounded-full bg-white/20">
                 <div
-                  className="bg-blue-600 h-2 rounded-full transition-all duration-300"
+                  className="h-2 rounded-full bg-white transition-all duration-300"
                   style={{ width: `${progress.percent}%` }}
                 />
               </div>
-              <div className="flex justify-between text-xs text-blue-600 mt-1">
+              <div className="mt-1 flex justify-between text-xs text-white/65">
                 <span>{formatBytes(progress.transferred)}</span>
                 <span>{formatBytes(progress.total)}</span>
               </div>
@@ -207,7 +179,7 @@ const UpdateNotification = memo(function UpdateNotification({
                       setIsUpdating(false);
                     }
                   }}
-                  className={`px-3 py-1 bg-green-600 text-white text-sm rounded hover:bg-green-700 transition-colors flex items-center gap-2 ${isUpdating ? 'opacity-75 cursor-not-allowed' : ''}`}
+                  className={`flex items-center gap-2 rounded bg-white px-3 py-1 text-sm font-medium text-neutral-950 transition-colors hover:bg-white/85 ${isUpdating ? 'cursor-not-allowed opacity-75' : ''}`}
                 >
                   {isUpdating && <RotateCw className="h-3 w-3 animate-spin" />}
                   {isUpdating ? t('common.update.starting') : t('common.update.download')}
@@ -224,7 +196,7 @@ const UpdateNotification = memo(function UpdateNotification({
                       setIsUpdating(false);
                     }
                   }}
-                  className={`px-3 py-1 bg-green-600 text-white text-sm rounded hover:bg-green-700 transition-colors flex items-center gap-2 ${isUpdating ? 'opacity-75 cursor-not-allowed' : ''}`}
+                  className={`flex items-center gap-2 rounded bg-white px-3 py-1 text-sm font-medium text-neutral-950 transition-colors hover:bg-white/85 ${isUpdating ? 'cursor-not-allowed opacity-75' : ''}`}
                 >
                   {isUpdating && <RotateCw className="h-3 w-3 animate-spin" />}
                   {isUpdating
@@ -235,7 +207,7 @@ const UpdateNotification = memo(function UpdateNotification({
               <button
                 onClick={onClose}
                 disabled={isUpdating}
-                className="px-3 py-1 bg-gray-200 dark:bg-gray-600 text-gray-700 dark:text-gray-200 text-sm rounded hover:bg-gray-300 dark:hover:bg-gray-500 transition-colors"
+                className="rounded border border-white/20 px-3 py-1 text-sm text-white/80 transition-colors hover:bg-white/10 hover:text-white"
               >
                 {t('common.update.later')}
               </button>
@@ -244,10 +216,7 @@ const UpdateNotification = memo(function UpdateNotification({
         </div>
 
         {/* Close button */}
-        <button
-          onClick={onClose}
-          className={`${getTextColor().replace('800', '400')} hover:${getTextColor().replace('800', '600')} flex-shrink-0`}
-        >
+        <button onClick={onClose} className="flex-shrink-0 text-white/70 hover:text-white">
           <X className="h-4 w-4" />
         </button>
       </div>

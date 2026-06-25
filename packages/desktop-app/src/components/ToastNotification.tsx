@@ -31,23 +31,22 @@ const ToastNotification = memo(function ToastNotification({
   const getIcon = () => {
     switch (toast.type) {
       case 'success':
-        return <CheckCircle className="h-5 w-5 text-green-600 dark:text-green-500 flex-shrink-0" />;
+        return <CheckCircle className="h-5 w-5 flex-shrink-0 text-white" />;
       case 'error':
-        return <AlertCircle className="h-5 w-5 text-red-600 dark:text-red-500 flex-shrink-0" />;
+        return <AlertCircle className="h-5 w-5 flex-shrink-0 text-white" />;
       case 'info':
-        return <Info className="h-5 w-5 text-blue-600 dark:text-blue-500 flex-shrink-0" />;
+        return <Info className="h-5 w-5 flex-shrink-0 text-white" />;
       default:
-        return <CheckCircle className="h-5 w-5 text-green-600 dark:text-green-500 flex-shrink-0" />;
+        return <CheckCircle className="h-5 w-5 flex-shrink-0 text-white" />;
     }
   };
 
   const getBgColor = () => {
-    // Use a consistent translucent blue backdrop for all toast types
-    return 'bg-blue-500/10 border border-blue-400/40 backdrop-blur-md dark:bg-blue-900/40 dark:border-blue-500/40';
+    return 'border border-white/15 bg-neutral-950 text-white shadow-[0_18px_45px_rgba(15,23,42,0.24)]';
   };
 
   const getTextColor = () => {
-    return 'text-blue-900 dark:text-blue-100';
+    return 'text-white';
   };
 
   return (
@@ -66,7 +65,7 @@ const ToastNotification = memo(function ToastNotification({
             setIsVisible(false);
             setTimeout(onClose, 300);
           }}
-          className={`${getTextColor()} hover:opacity-70 transition-opacity flex-shrink-0`}
+          className="flex-shrink-0 text-white/70 transition-opacity hover:text-white"
           aria-label={t('common.toast.closeNotification')}
         >
           <X className="h-4 w-4" />
