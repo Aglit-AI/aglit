@@ -151,6 +151,7 @@ const createService = (): PrivateTaskSchedulerService => {
   };
   (service as any).runningTaskCounts = new Map<string, number>();
   (service as any).runningTaskKeyCounts = new Map<string, number>();
+  (service as any).runningTaskStartedAt = new Map<string, number>();
   (service as any).cancelRequested = new Set<string>();
   (service as any).inFlightEmailMessageIds = new Set<string>();
   (service as any).startupAtMs = Date.now();
@@ -257,6 +258,33 @@ describe('TaskSchedulerService polling interval', () => {
 
     service.stop();
     jest.useRealTimers();
+  });
+
+  it('recovers when a scheduler tick remains in flight past the stale watchdog', async () => {
+    const service = createConstructedService() as any;
+    const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-stale-tick-'));
+    jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
+    let resolveFirstTick: (() => void) | null = null;
+    const tickSpy = jest
+      .spyOn(service, 'tick')
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>(resolve => {
+            resolveFirstTick = resolve;
+          })
+      )
+      .mockResolvedValueOnce(undefined);
+
+    (service as any).runTickIfIdle('Initial');
+    expect(tickSpy).toHaveBeenCalledTimes(1);
+
+    (service as any).tickInFlightStartedAt = Date.now() - 121_000;
+    (service as any).runTickIfIdle('Scheduled');
+    await Promise.resolve();
+
+    expect(tickSpy).toHaveBeenCalledTimes(2);
+
+    (resolveFirstTick as (() => void) | null)?.();
   });
 
   it('runs due one-time tasks based on trigger lifecycle, not draft status', async () => {
@@ -490,7 +518,7 @@ describe('TaskSchedulerService polling interval', () => {
     expect((service as any).startTaskExecution).not.toHaveBeenCalled();
   });
 
-  it('keeps scanning later tasks after the per-tick start cap is full', async () => {
+  it('defers later retry bookkeeping after a task consumes the per-tick start cap', async () => {
     const service = createService();
     const now = new Date();
     const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000);
@@ -546,9 +574,12 @@ describe('TaskSchedulerService polling interval', () => {
     expect((service as any).startTaskExecution).not.toHaveBeenCalledWith(retryableTask, {
       triggerSource: 'time',
     });
-    expect(service.taskService.updateTask).toHaveBeenCalledWith(retryableTask.id, {
-      nextRunAt: expect.any(String),
-    });
+    expect(service.taskService.updateTask).not.toHaveBeenCalledWith(
+      retryableTask.id,
+      expect.objectContaining({
+        nextRunAt: expect.any(String),
+      })
+    );
   });
 
   it('prioritizes explicit retry timestamps before old blank run-on-availability tasks', async () => {

@@ -114,10 +114,11 @@ const DEFAULT_TASK_EXECUTION_METADATA: TaskExecutionMetadata = {
   openWindowedChat: true,
   autoApproveTools: true,
 };
-const DEFAULT_TASK_POLL_INTERVAL_MS = 60_000;
+const DEFAULT_TASK_POLL_INTERVAL_MS = 10_000;
 const DEFAULT_TASK_FAILURE_RETRY_DELAY_MS = 30 * 60_000;
 const DEFAULT_TASK_ACTIVE_IDLE_TIMEOUT_MS = 10 * 60_000;
 const DEFAULT_TASK_LAUNCH_RESERVATION_TTL_MS = 30_000;
+const DEFAULT_TASK_TICK_STALE_TIMEOUT_MS = 2 * 60_000;
 const DEFAULT_MAX_SCHEDULED_TASK_RUNS = 3;
 const DEFAULT_MAX_SCHEDULED_TASK_STARTS_PER_TICK = 1;
 const DEFAULT_MAX_AUTOMATIC_TASK_FAILURE_RETRIES = 3;
@@ -1060,6 +1061,7 @@ export class TaskSchedulerService {
   private timer: NodeJS.Timeout | null = null;
   private disposed = false;
   private tickInFlight: Promise<void> | null = null;
+  private tickInFlightStartedAt = 0;
   private emailTriggerTickInFlight: Promise<void> | null = null;
   private readonly runningTaskCounts = new Map<string, number>();
   private readonly runningTaskKeyCounts = new Map<string, number>();
@@ -1272,13 +1274,24 @@ export class TaskSchedulerService {
 
   private runTickIfIdle(source: 'Initial' | 'Scheduled'): void {
     if (this.tickInFlight) {
-      appendTaskSchedulerDebugLog('tick.skip.in_flight', { source });
-      return;
+      const elapsedMs = this.tickInFlightStartedAt > 0 ? Date.now() - this.tickInFlightStartedAt : 0;
+      if (elapsedMs < DEFAULT_TASK_TICK_STALE_TIMEOUT_MS) {
+        appendTaskSchedulerDebugLog('tick.skip.in_flight', { source, elapsedMs });
+        return;
+      }
+      appendTaskSchedulerDebugLog('tick.stale_cleared', {
+        source,
+        elapsedMs,
+        staleTimeoutMs: DEFAULT_TASK_TICK_STALE_TIMEOUT_MS,
+      });
+      this.tickInFlight = null;
+      this.tickInFlightStartedAt = 0;
     }
     if (!this.tryOwnSchedulerLease(source)) {
       return;
     }
     appendTaskSchedulerDebugLog('tick.schedule', { source });
+    this.tickInFlightStartedAt = Date.now();
     const tickPromise = this.tick()
       .catch(error => {
         appendTaskSchedulerDebugLog('tick.error', {
@@ -1290,6 +1303,7 @@ export class TaskSchedulerService {
       .finally(() => {
         if (this.tickInFlight === tickPromise) {
           this.tickInFlight = null;
+          this.tickInFlightStartedAt = 0;
         }
       });
     this.tickInFlight = tickPromise;
@@ -2297,6 +2311,9 @@ export class TaskSchedulerService {
       void execution.completion.finally(() => {
         this.decrementActiveRun(task.id);
       });
+      if (scheduledStartsReservedThisTick >= maxStartsThisTick) {
+        break;
+      }
     }
     appendTaskSchedulerDebugLog('tick.complete', {
       taskCount: tasks.length,
