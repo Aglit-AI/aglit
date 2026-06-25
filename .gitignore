@@ -22,6 +22,7 @@ dist-dev-electron
 packages/desktop-app/shared/desktop-app-profiles.d.ts
 packages/desktop-app/shared/desktop-app-profiles.js
 packages/desktop-app/shared/desktop-app-profiles.js.map
+packages/default-workspace/src/tools/**/shared/generated/
 packages/desktop-app/public/remote-access/assets/company-assets/
 dist-test
 out
