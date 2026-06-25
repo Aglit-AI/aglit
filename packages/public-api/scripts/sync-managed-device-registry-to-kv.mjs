@@ -474,6 +474,7 @@ const normalizeManagedWorkspaceEntry = entry => {
     return null;
   }
   const workspaceId = normalizeOptionalString(record.workspaceId);
+  const notes = normalizeOptionalString(record.notes);
   const companyId = normalizeOptionalString(record.companyId);
   const companyName = normalizeOptionalString(record.companyName);
   const companyLogoUrl = normalizeOptionalString(record.companyLogoUrl);
@@ -504,6 +505,7 @@ const normalizeManagedWorkspaceEntry = entry => {
   );
   return {
     slug,
+    ...(notes ? { notes } : {}),
     ...(workspaceId ? { workspaceId } : {}),
     ...(companyId ? { companyId } : {}),
     ...(companyName ? { companyName } : {}),

@@ -486,6 +486,7 @@ type ScopedRemoteDeviceRecord = {
   remoteAccessAllowedEmailPatterns?: string[];
   managedWorkspaces?: Array<{
     slug?: string;
+    notes?: string;
     workspaceId?: string;
     taskIdPrefix?: string;
     companyId?: string;
@@ -758,6 +759,9 @@ const loadManagedRegistryDeviceForViewer = (
   const managedWorkspaces =
     entry.workspaces?.map(workspace => ({
       slug: workspace.slug,
+      ...(typeof workspace.notes === 'string' && workspace.notes.trim().length > 0
+        ? { notes: workspace.notes.trim() }
+        : {}),
       ...(typeof workspace.taskIdPrefix === 'string' && workspace.taskIdPrefix.trim().length > 0
         ? { taskIdPrefix: workspace.taskIdPrefix.trim() }
         : {}),
@@ -819,6 +823,9 @@ const normalizeManagedRegistryWorkspaceRecord = (
   }
   return {
     slug,
+    ...(typeof workspace.notes === 'string' && workspace.notes.trim().length > 0
+      ? { notes: workspace.notes.trim() }
+      : {}),
     ...(typeof workspace.taskIdPrefix === 'string' && workspace.taskIdPrefix.trim().length > 0
       ? { taskIdPrefix: workspace.taskIdPrefix.trim() }
       : {}),

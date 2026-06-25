@@ -2,6 +2,7 @@ export type ManagedRegistryPlatform = 'mac' | 'win' | 'linux';
 
 export type ManagedRegistryWorkspace = {
   slug: string;
+  notes?: string;
   workspaceId?: string;
   taskIdPrefix?: string;
   companyId?: string;
@@ -68,6 +69,7 @@ export type ManagedRegistryDeviceSpecs = {
 export type ManagedDeviceRegistryEntry = {
   deviceId?: string;
   deviceName: string;
+  notes?: string;
   agentEmailBoxes?: Array<{
     agentId?: string;
     actualEmail?: string;
@@ -113,6 +115,7 @@ const normalizeFlatDevice = (value: unknown): ManagedDeviceRegistryEntry | null 
   return {
     deviceId: normalizeOptionalString(record.deviceId) || undefined,
     deviceName,
+    ...(normalizeOptionalString(record.notes) ? { notes: normalizeOptionalString(record.notes) } : {}),
     ...(Array.isArray(record.agentEmailBoxes)
       ? {
           agentEmailBoxes: record.agentEmailBoxes.filter(
