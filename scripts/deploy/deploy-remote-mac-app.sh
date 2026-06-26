@@ -72,7 +72,7 @@ GUEST_METADATA_TIMEOUT_SECONDS="${AGLIT_MANAGED_MAC_GUEST_METADATA_TIMEOUT_SECON
 DELTA_JS_ONLY=0
 DELTA_UNPACKED_RUNTIME_ONLY=0
 ALLOW_UNSUPERVISED_CUTOVER=0
-CAPTURE_DISPLAY="${AGLIT_MANAGED_MAC_VM_DISPLAY:-1920x1200px}"
+CAPTURE_DISPLAY="${AGLIT_MANAGED_MAC_VM_DISPLAY:-1440x900px}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -117,6 +117,7 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --unpacked-runtime-only)
+      DELTA_JS_ONLY=1
       DELTA_UNPACKED_RUNTIME_ONLY=1
       shift
       ;;
@@ -357,6 +358,11 @@ if [[ -n "$local_tailscale_dns" && "$host_endpoint" == "$local_tailscale_dns" ]]
   host_payload_root="$(cd "$(dirname "$SOURCE_APP")" && pwd)"
   host_payload_app="$SOURCE_APP"
 fi
+if [[ "${AGLIT_MANAGED_MAC_HOST_LOCAL_MODE:-0}" == "1" ]]; then
+  HOST_LOCAL_MODE=1
+  host_payload_root="$(cd "$(dirname "$SOURCE_APP")" && pwd)"
+  host_payload_app="$SOURCE_APP"
+fi
 RUNNING_INSIDE_TART_GUEST=0
 if pgrep -f '[t]art-guest-agent' >/dev/null 2>&1; then
   RUNNING_INSIDE_TART_GUEST=1
@@ -387,6 +393,42 @@ run_host_shell() {
     ssh "$TAILSCALE_HOST" "$host_path_prefix $command"
   fi
 }
+
+disable_remote_physical_host_managed_runtime_for_vm_target() {
+  echo "Ensuring remote physical host managed runtime is disabled for VM-only rollout..."
+  run_host_shell '
+set +e
+uid="$(id -u)"
+label="ai.aglit.desktop.managed"
+plist="$HOME/Library/LaunchAgents/$label.plist"
+if launchctl print "gui/$uid/$label" >/dev/null 2>&1; then
+  launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || true
+fi
+launchctl disable "gui/$uid/$label" >/dev/null 2>&1 || true
+if [ -f "$plist" ]; then
+  backup="$plist.disabled-vm-target-$(date +%Y%m%d%H%M%S)"
+  mv "$plist" "$backup" >/dev/null 2>&1 || true
+  echo "Disabled physical host managed runtime plist: $backup"
+fi
+pkill -TERM -f "/Applications/Aglit AI.app/Contents/MacOS/Aglit AI" >/dev/null 2>&1 || true
+pkill -TERM -f "/Applications/Aglit AI.app/Contents/Resources/app/node_modules/cloudflared" >/dev/null 2>&1 || true
+pkill -TERM -f "/Applications/Aglit AI.app/Contents/Resources/app.asar.unpacked/node_modules/cloudflared" >/dev/null 2>&1 || true
+sleep 2
+pkill -KILL -f "/Applications/Aglit AI.app/Contents/MacOS/Aglit AI" >/dev/null 2>&1 || true
+pkill -KILL -f "/Applications/Aglit AI.app/Contents/Resources/app/node_modules/cloudflared" >/dev/null 2>&1 || true
+pkill -KILL -f "/Applications/Aglit AI.app/Contents/Resources/app.asar.unpacked/node_modules/cloudflared" >/dev/null 2>&1 || true
+if launchctl print "gui/$uid/$label" >/dev/null 2>&1; then
+  echo "Warning: physical host managed runtime is still loaded after cleanup; continuing VM-only rollout." >&2
+fi
+if pgrep -f "/Applications/Aglit AI.app/Contents/MacOS/Aglit AI" >/dev/null 2>&1; then
+  echo "Warning: physical host Aglit AI process is still running after cleanup; continuing VM-only rollout." >&2
+fi
+' || echo "Warning: unable to verify physical host cleanup over SSH; continuing VM-only rollout." >&2
+}
+
+if [[ "$HOST_TARGET_COUNT" == "0" ]]; then
+  disable_remote_physical_host_managed_runtime_for_vm_target
+fi
 
 release_remote_lock() {
   run_host_shell "
@@ -468,6 +510,43 @@ find '$host_payload_cache_root' -maxdepth 1 -type f -name '*.tar' -mtime +0 -del
 
 shell_quote() {
   printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+
+copy_full_bundle_to_host_cache() {
+  local reason="${1:-full bundle}"
+  local source_parent
+  local source_name
+  local host_payload_cache_root_q
+  local host_payload_app_q
+  local incoming_name
+  local incoming_q
+
+  source_parent="$(cd "$(dirname "$SOURCE_APP")" && pwd)"
+  source_name="$(basename "$SOURCE_APP")"
+  host_payload_cache_root_q="$(shell_quote "$host_payload_cache_root")"
+  host_payload_app_q="$(shell_quote "$host_payload_app")"
+  incoming_name=".$source_name.incoming-$deploy_id"
+  incoming_q="$(shell_quote "$host_payload_cache_root/$incoming_name")"
+
+  echo "Copying $reason to host staging area with tar stream..."
+  run_host_shell "mkdir -p $host_payload_cache_root_q && rm -rf $incoming_q" >/dev/null
+  COPYFILE_DISABLE=1 tar -C "$source_parent" -cf - "$source_name" | gzip -1 | \
+    ssh "$TAILSCALE_HOST" "
+      set -e
+      cache_root=$host_payload_cache_root_q
+      incoming=$incoming_q
+      target=$host_payload_app_q
+      rm -rf \"\$incoming\"
+      mkdir -p \"\$incoming\"
+      gunzip -c | tar -xf - -C \"\$incoming\"
+      if [ ! -d \"\$incoming/$source_name\" ]; then
+        echo \"managed host tar copy did not produce $source_name\" >&2
+        exit 1
+      fi
+      rm -rf \"\$target\"
+      mv \"\$incoming/$source_name\" \"\$target\"
+      rmdir \"\$incoming\" 2>/dev/null || true
+    "
 }
 
 verify_managed_guest_anywhere_access() {
@@ -592,7 +671,9 @@ prune_remote_host_deploy_cache
 if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
   echo "Using source bundle directly on local managed host staging path."
 else
-  if [[ "$DELTA_JS_ONLY" == "1" ]]; then
+  if [[ "${AGLIT_MANAGED_MAC_SKIP_HOST_DELTA_COPY:-0}" == "1" ]]; then
+    echo "Skipping host delta payload copy; reusing existing host payload cache."
+  elif [[ "$DELTA_JS_ONLY" == "1" ]]; then
     host_payload_resources_q="$(shell_quote "$host_payload_app/Contents/Resources")"
     host_payload_unpacked_q="$(shell_quote "$host_payload_app/Contents/Resources/app.asar.unpacked")"
     run_host_shell "mkdir -p '$host_payload_app/Contents/Resources/app.asar.unpacked/dist-electron' '$host_payload_frameworks_dir'" >/dev/null
@@ -721,32 +802,15 @@ else
     done < <(find "$SOURCE_APP/Contents/Frameworks" -maxdepth 1 -type f -name 'libvips-cpp*.dylib' | sort)
     host_payload_executable_q="$(shell_quote "$host_payload_app/Contents/MacOS/Aglit AI")"
     if ! run_host_shell "test -f $host_payload_executable_q" >/dev/null 2>&1; then
-      echo "Host payload cache is missing the full app skeleton; copying the full bundle so guest fallback installs have an executable."
-      run_host_shell "mkdir -p '$host_payload_app'" >/dev/null
-      rsync_args=(-a --delete --partial)
-      if [[ "${AGLIT_MANAGED_MAC_RSYNC_ITEMIZE:-0}" == "1" ]]; then
-        rsync_args+=(--itemize-changes)
+      if [[ "$DELTA_UNPACKED_RUNTIME_ONLY" == "1" ]]; then
+        echo "Host payload cache is missing the full app skeleton; continuing with unpacked-runtime delta because guest validation will require an existing canonical app."
+      else
+        echo "Host payload cache is missing the full app skeleton; copying the full bundle so guest fallback installs have an executable."
+        copy_full_bundle_to_host_cache "full app skeleton"
       fi
-      if [[ -n "${AGLIT_MANAGED_MAC_HOST_RSYNC_BWLIMIT_KBPS:-}" ]]; then
-        rsync_args+=(--bwlimit="${AGLIT_MANAGED_MAC_HOST_RSYNC_BWLIMIT_KBPS}")
-      fi
-      "${RSYNC_BASE_CMD[@]}" "${rsync_args[@]}" \
-        "$SOURCE_APP/" \
-        "${TAILSCALE_HOST}:$(printf '%q' "$host_payload_app")/"
     fi
   else
-    run_host_shell "mkdir -p '$host_payload_app'" >/dev/null
-    echo "Copying bundle to host staging area..."
-    rsync_args=(-a --delete --partial)
-    if [[ "${AGLIT_MANAGED_MAC_RSYNC_ITEMIZE:-0}" == "1" ]]; then
-      rsync_args+=(--itemize-changes)
-    fi
-    if [[ -n "${AGLIT_MANAGED_MAC_HOST_RSYNC_BWLIMIT_KBPS:-}" ]]; then
-      rsync_args+=(--bwlimit="${AGLIT_MANAGED_MAC_HOST_RSYNC_BWLIMIT_KBPS}")
-    fi
-    "${RSYNC_BASE_CMD[@]}" "${rsync_args[@]}" \
-      "$SOURCE_APP/" \
-      "${TAILSCALE_HOST}:$(printf '%q' "$host_payload_app")/"
+    copy_full_bundle_to_host_cache "full bundle"
   fi
 fi
 
@@ -1383,6 +1447,11 @@ fi
 
 echo "Deploying from host into managed guest VMs..."
 host_fanout_python="$host_payload_app/Contents/Resources/python-standalone/python/bin/python3.11"
+if [[ "$HOST_LOCAL_MODE" != "1" ]]; then
+  host_fanout_python="/usr/bin/python3"
+elif [[ ! -x "$host_fanout_python" ]]; then
+  host_fanout_python="$(command -v python3)"
+fi
 remote_env_cmd="$(
   printf 'env PATH=%q PYTHONDONTWRITEBYTECODE=%q HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_HOST_IDENTIFIER=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_GUEST_TARGETS_B64=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_ALLOW_UNSUPERVISED_CUTOVER=%q HOST_FANOUT_FORCE_LEGACY_CUTOVER=%q HOST_FANOUT_CAPTURE_DISPLAY=%q HOST_FANOUT_GUEST_LOCK_TTL_SECONDS=%q HOST_FANOUT_PROMOTE_TIMEOUT_SECONDS=%q HOST_FANOUT_GUEST_METADATA_TIMEOUT_SECONDS=%q AGLIT_CLOUDFLARE_TURN_KEY_ID=%q AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q AGLIT_WEBRTC_MEDIA_FANOUT=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL=%q AGLIT_MANAGED_GENERATION_NICE=%q AGLIT_MANAGED_GENERATIONS_KEEP=%q %q -' \
     '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin' \

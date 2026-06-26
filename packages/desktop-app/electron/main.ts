@@ -119,6 +119,13 @@ let systemSuspendListenerRegistered = false;
 let proactiveIdlePollInterval: NodeJS.Timeout | null = null;
 
 const resolveEvaluationPublisher = (): { start: () => void; stop: () => void } | null => {
+  if (
+    process.env.AGLIT_DISABLE_EVALUATION_PUBLISHER === '1' ||
+    process.env.AGLIT_MANAGED_DEVICE === '1' ||
+    process.env.AGLIT_SUPERVISED_GENERATION === '1'
+  ) {
+    return null;
+  }
   try {
     const evaluationPublisherModule =
       require('../api/src/services/agent/evaluation-publish-service') as {
@@ -7449,6 +7456,7 @@ async function initializeServices() {
           process.env.AGLIT_ENABLE_SUPERVISED_TASK_SCHEDULER !== '1');
       const disableEvaluationPublisher =
         process.env.AGLIT_DISABLE_EVALUATION_PUBLISHER === '1' ||
+        process.env.AGLIT_MANAGED_DEVICE === '1' ||
         process.env.AGLIT_SUPERVISED_GENERATION === '1';
       // Start evaluation publisher (daily)
       if (!disableEvaluationPublisher) {
@@ -9942,12 +9950,12 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
       console.log('🛠️ [DevTools] Production devtools enabled via AGLIT_OPEN_DEVTOOLS=1');
     }
     // Load from Express server (avoids file:// protocol CSP issues)
-    const serverPort = parseInt(process.env.SERVER_PORT || '49117');
     const productionPath =
       shouldStartHiddenForManagedRuntime() &&
       !parseBoolEnv(process.env.AGLIT_MANAGED_CREATE_LOCAL_WINDOW, false)
         ? '/host-remote-desktop'
         : '';
+    const serverPort = parseInt(process.env.SERVER_PORT || '49117', 10);
     const productionURL = `http://localhost:${serverPort}${productionPath}`;
 
     console.log(`📁 Loading built frontend from Express server: ${productionURL}`);

@@ -665,18 +665,17 @@ run_timed "harden-host-ssh" run_ssh "powershell -NoProfile -ExecutionPolicy Bypa
 
 REPAIR_PACKAGE_REQUIRED=0
 if [[ -n "$REPAIR_PACKAGE_ARCHIVE" ]]; then
+  REPAIR_PACKAGE_REQUIRED=1
   echo "Checking Windows guest preserved root package baseline before repair upload..."
   repair_check_started_at="$(now_epoch)"
   repair_status="$(
-    capture_ssh "powershell -NoProfile -Command \"\$ProgressPreference = 'SilentlyContinue'; \$vm = $(powershell_single_quote "$VM_NAME"); \$user = $(powershell_single_quote "$GUEST_USER"); \$password = $(powershell_single_quote "$GUEST_PASSWORD"); \$pw = ConvertTo-SecureString \$password -AsPlainText -Force; \$cred = [pscredential]::new(\$user, \$pw); \$required = @('package.json','node_modules\\@openai\\codex\\package.json','node_modules\\@openai\\codex-win32-x64\\package.json','node_modules\\@openai\\codex-win32-x64\\vendor\\x86_64-pc-windows-msvc\\codex\\codex.exe','node_modules\\debug\\package.json','node_modules\\long\\package.json','node_modules\\playwright\\package.json','node_modules\\playwright-core\\package.json'); \$result = Invoke-Command -VMName \$vm -Credential \$cred -ScriptBlock { param(\$Required); \$roots = Get-ChildItem -Path 'C:\\Users' -Directory -ErrorAction SilentlyContinue | ForEach-Object { Join-Path \$_.FullName 'Apps\\Aglit AI Prod\\resources\\app.asar.unpacked' } | Where-Object { Test-Path -LiteralPath \$_ }; foreach (\$root in \$roots) { \$missing = @(\$Required | Where-Object { -not (Test-Path -LiteralPath (Join-Path \$root \$_)) }); if (\$missing.Count -eq 0) { return @{ status='OK'; root=\$root } } }; return @{ status='MISSING'; roots=@(\$roots) } } -ArgumentList @(,\$required); \$result | ConvertTo-Json -Compress\"" 2>/dev/null || true
+    capture_ssh "powershell -NoProfile -Command \"\$ProgressPreference = 'SilentlyContinue'; \$vm = $(powershell_single_quote "$VM_NAME"); \$user = $(powershell_single_quote "$GUEST_USER"); \$password = $(powershell_single_quote "$GUEST_PASSWORD"); \$pw = ConvertTo-SecureString \$password -AsPlainText -Force; \$cred = [pscredential]::new(\$user, \$pw); \$required = @('package.json','node_modules\\@openai\\codex\\package.json','node_modules\\@openai\\codex-win32-x64\\package.json','node_modules\\@openai\\codex-win32-x64\\vendor\\x86_64-pc-windows-msvc\\codex\\codex.exe','node_modules\\debug\\package.json','node_modules\\long\\package.json','node_modules\\playwright\\package.json','node_modules\\playwright-core\\package.json'); \$forbidden = @('node_modules\\@hurdlegroup\\robotjs','node_modules\\better-sqlite3','node_modules\\cloudflared','node_modules\\electron','node_modules\\fsevents','node_modules\\node-pty','node_modules\\sharp'); \$result = Invoke-Command -VMName \$vm -Credential \$cred -ScriptBlock { param(\$Required,\$Forbidden); \$roots = Get-ChildItem -Path 'C:\\Users' -Directory -ErrorAction SilentlyContinue | ForEach-Object { Join-Path \$_.FullName 'Apps\\Aglit AI Prod\\resources\\app.asar.unpacked' } | Where-Object { Test-Path -LiteralPath \$_ }; foreach (\$root in \$roots) { \$missing = @(\$Required | Where-Object { -not (Test-Path -LiteralPath (Join-Path \$root \$_)) }); \$presentForbidden = @(\$Forbidden | Where-Object { Test-Path -LiteralPath (Join-Path \$root \$_) }); if (\$missing.Count -eq 0 -and \$presentForbidden.Count -eq 0) { return @{ status='OK'; root=\$root } } }; return @{ status='MISSING'; roots=@(\$roots) } } -ArgumentList @(,\$required),@(,\$forbidden); \$result | ConvertTo-Json -Compress\"" 2>/dev/null || true
   )"
   log_timing "preflight-root-package-baseline" "$repair_check_started_at"
   if ! printf '%s' "$repair_status" | grep -q '"status":"OK"'; then
-    REPAIR_PACKAGE_REQUIRED=1
     echo "Windows guest root package baseline is incomplete; uploading repair package archive."
   else
-    echo "Windows guest root package baseline is complete; skipping repair package upload."
-    HOST_REPAIR_PACKAGE_PATH=""
+    echo "Windows guest root package baseline is complete; applying repair package anyway to prune stale host-native root packages."
   fi
 fi
 
@@ -713,7 +712,8 @@ if ! "${SSH_CMD[@]}" "$RUN_CMD"; then
   run_ssh "powershell -NoProfile -Command \"if (Test-Path -LiteralPath '${HOST_INSTALL_STDOUT_PATH//\\/\\\\}') { Get-Content -LiteralPath '${HOST_INSTALL_STDOUT_PATH//\\/\\\\}' -Tail 200 }; if (Test-Path -LiteralPath '${HOST_INSTALL_STDERR_PATH//\\/\\\\}') { Write-Host '--- STDERR ---'; Get-Content -LiteralPath '${HOST_INSTALL_STDERR_PATH//\\/\\\\}' -Tail 200 }\"" >&2 || true
 fi
 log_timing "host-runner-install" "$install_started_at"
-INSTALL_EXIT_CODE="$(capture_ssh "powershell -NoProfile -Command \"if (Test-Path -LiteralPath '${HOST_INSTALL_EXIT_PATH//\\/\\\\}') { Get-Content -LiteralPath '${HOST_INSTALL_EXIT_PATH//\\/\\\\}' -Raw } else { Write-Output 'missing' }\"" | tr -d '\r\n[:space:]')"
+INSTALL_EXIT_CODE_RAW="$(capture_ssh "powershell -NoProfile -Command \"if (Test-Path -LiteralPath '${HOST_INSTALL_EXIT_PATH//\\/\\\\}') { Get-Content -LiteralPath '${HOST_INSTALL_EXIT_PATH//\\/\\\\}' -Raw } else { Write-Output 'missing' }\"" || true)"
+INSTALL_EXIT_CODE="$(printf '%s' "$INSTALL_EXIT_CODE_RAW" | tr -d '\r\n[:space:]')"
 if [[ "$INSTALL_EXIT_CODE" == "missing" ]]; then
   echo "Managed Windows install finished without writing an exit marker" >&2
   run_ssh "powershell -NoProfile -Command \"if (Test-Path -LiteralPath '${HOST_INSTALL_STDOUT_PATH//\\/\\\\}') { Get-Content -LiteralPath '${HOST_INSTALL_STDOUT_PATH//\\/\\\\}' -Tail 200 }; if (Test-Path -LiteralPath '${HOST_INSTALL_STDERR_PATH//\\/\\\\}') { Write-Host '--- STDERR ---'; Get-Content -LiteralPath '${HOST_INSTALL_STDERR_PATH//\\/\\\\}' -Tail 200 }\"" >&2 || true

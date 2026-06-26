@@ -495,7 +495,8 @@ end
 
 def try_get_json(config, key)
   JSON.parse(get_object(config, key).body)
-rescue StandardError
+rescue StandardError => error
+  warn "Unable to read R2 JSON object #{key}: #{error}"
   nil
 end
 
@@ -511,6 +512,9 @@ def find_tart
 end
 
 chunk_manifest = try_get_json(config, config['manifestKey'])
+if chunk_manifest.nil? && config['partCount'].nil?
+  raise "R2 chunk manifest #{config['manifestKey']} is unavailable and --part-count was not provided. Check the Cloudflare R2 token or upload the manifest from the source host first."
+end
 chunk_manifest ||= {
   'format' => 'aglit-vm-chunks-v1',
   'artifactFormat' => 'tartExport',

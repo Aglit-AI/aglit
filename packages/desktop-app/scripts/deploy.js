@@ -264,7 +264,6 @@ const RUNTIME_TOOL_EXTRA_ENTRY_PACKAGES = [
 ];
 const MANAGED_WINDOWS_ELECTRON_RUNTIME_ENTRY_PACKAGES = [
   '@aglit-ai/sdk',
-  '@hurdlegroup/robotjs',
   'ajv',
   'ajv-formats',
   'better-sqlite3',
@@ -278,8 +277,6 @@ const MANAGED_WINDOWS_ELECTRON_RUNTIME_ENTRY_PACKAGES = [
   'ws',
 ];
 const MANAGED_WINDOWS_REQUIRED_ELECTRON_RUNTIME_FILES = [
-  path.join('@hurdlegroup', 'robotjs', 'package.json'),
-  path.join('@hurdlegroup', 'robotjs', 'build', 'Release', 'robotjs.node'),
   path.join('better-sqlite3', 'package.json'),
   path.join('better-sqlite3', 'build', 'Release', 'better_sqlite3.node'),
   path.join('cloudflared', 'bin', 'cloudflared.exe'),
@@ -292,7 +289,6 @@ const MANAGED_WINDOWS_REQUIRED_ELECTRON_RUNTIME_FILES = [
 const MANAGED_WINDOWS_REQUIRED_UNPACKED_ROOT_NODE_MODULE_FILES = [
   path.join('@aglit-ai', 'sdk', 'package.json'),
   path.join('@aglit-ai', 'types', 'package.json'),
-  path.join('@hurdlegroup', 'robotjs', 'package.json'),
   path.join('@openai', 'codex', 'package.json'),
   path.join('@openai', 'codex-win32-x64', 'package.json'),
   path.join('debug', 'package.json'),
@@ -312,13 +308,21 @@ const MANAGED_WINDOWS_UNPACKED_ROOT_ENTRY_PACKAGES = [
     MANAGED_WINDOWS_CODEX_NATIVE_PACKAGE,
     '@aglit-ai/types',
     '@aglit-ai/sdk',
-    '@hurdlegroup/robotjs',
     'debug',
     'long',
     'playwright',
     'playwright-core',
   ]),
 ];
+const MANAGED_WINDOWS_UNPACKED_ROOT_EXCLUDED_PACKAGES = new Set([
+  '@hurdlegroup/robotjs',
+  'better-sqlite3',
+  'cloudflared',
+  'electron',
+  'fsevents',
+  'node-pty',
+  'sharp',
+]);
 const MANAGED_MAC_TARGET_ARCH = (process.env.AGLIT_MANAGED_MAC_ARCH || process.arch).trim();
 const MANAGED_MAC_CODEX_NATIVE_ARCH =
   MANAGED_MAC_TARGET_ARCH === 'arm64' || MANAGED_MAC_TARGET_ARCH === 'aarch64' ? 'arm64' : 'x64';
@@ -5199,6 +5203,36 @@ function assertManagedLinuxPayloadHasNoNonLinuxNativeFiles(stageDir) {
   }
 }
 
+function assertManagedWindowsPayloadHasNoNonWindowsNativeFiles(stageDir) {
+  const offenders = [];
+  for (const filePath of collectFilesUnder(stageDir)) {
+    if (!isPotentialNativePayloadFile(filePath)) {
+      continue;
+    }
+
+    const description = describeFileType(filePath);
+    if (!description) {
+      continue;
+    }
+    if (description.includes('Mach-O') || description.includes('ELF ')) {
+      offenders.push({
+        relativePath: path.relative(stageDir, filePath),
+        description,
+      });
+    }
+  }
+
+  if (offenders.length > 0) {
+    throw new Error(
+      [
+        'Managed Windows fast payload contains non-Windows native binary artifacts:',
+        ...offenders.map(offender => `  ${offender.relativePath}: ${offender.description}`),
+        'Use a Windows-built baseline or preserve target-native runtime packages on the VM; do not ship host-native binaries in Windows deltas.',
+      ].join('\n')
+    );
+  }
+}
+
 function copyManagedLinuxSourceToPlatformBuild(sourceApp) {
   const platformBuildRoot = path.join(MANAGED_FAST_PLATFORM_BUILD_ROOT, 'linux');
   const appsDir = path.join(platformBuildRoot, 'Apps');
@@ -5306,9 +5340,26 @@ async function prepareManagedMacFastPayload({
     log('Force rebuild requested; packaging a fresh managed macOS full bundle.');
   }
   if (preferUnpackedRuntimeOnly) {
-    log(
-      'macOS managed runtime-only delta is disabled; packaging a coherent staged full bundle instead.'
-    );
+    const reusedBundle = tryReuseManagedMacBundle({
+      forceRebuild,
+      allowDirtyWorkingTree: true,
+    });
+    if (reusedBundle?.appPath && fs.existsSync(reusedBundle.appPath)) {
+      const startedAt = Date.now();
+      const resourcesDir = path.join(reusedBundle.appPath, 'Contents', 'Resources');
+      log('Preparing managed macOS unpacked-runtime delta from reusable bundle skeleton.');
+      patchManagedResourcesTree({ resourcesDir, mode: 'unpacked-runtime-only' });
+      success(
+        `Prepared managed macOS fast payload in ${((Date.now() - startedAt) / 1000).toFixed(1)}s (unpacked-runtime-only)`
+      );
+      return {
+        sourceApp: reusedBundle.appPath,
+        mode: 'fast-patch',
+        patchMode: 'unpacked-runtime-only',
+        extraArgs: ['--unpacked-runtime-only', '--no-sign'],
+      };
+    }
+    log('No reusable managed macOS bundle skeleton found; packaging a coherent staged full bundle.');
   } else {
     log('Packaging a coherent staged full bundle for managed macOS fast rollout.');
   }
@@ -5598,7 +5649,7 @@ function resolveRuntimePackageSourceDir({ packageName, searchRoots, tempRoots })
   return materializeNpmPackageFromSpec({ packageName, spec: optionalSpec, tempRoots });
 }
 
-function copyPackageToNodeModules({ packageName, sourceDir, nodeModulesRoot }) {
+function copyPackageToNodeModules({ packageName, sourceDir, nodeModulesRoot, filter = undefined }) {
   const targetDir = path.join(nodeModulesRoot, ...packageName.split('/'));
   fs.rmSync(targetDir, { recursive: true, force: true });
   fs.mkdirSync(path.dirname(targetDir), { recursive: true });
@@ -5607,7 +5658,43 @@ function copyPackageToNodeModules({ packageName, sourceDir, nodeModulesRoot }) {
     dereference: true,
     force: true,
     errorOnExist: false,
+    filter,
   });
+}
+
+function readPackageJsonFromDir(packageDir) {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(packageDir, 'package.json'), 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function packageJsonAllowsTarget(value, targetValue) {
+  if (!Array.isArray(value) || value.length === 0) {
+    return true;
+  }
+  const entries = value.map(entry => normalizeOptionalString(entry)).filter(Boolean);
+  if (entries.length === 0) {
+    return true;
+  }
+  const denied = entries.some(entry => entry === `!${targetValue}`);
+  if (denied) {
+    return false;
+  }
+  const positiveEntries = entries.filter(entry => !entry.startsWith('!'));
+  return positiveEntries.length === 0 || positiveEntries.includes(targetValue);
+}
+
+function isPackageCompatibleWithTarget(packageDir, { targetPlatform, targetArch }) {
+  const packageJson = readPackageJsonFromDir(packageDir);
+  if (!packageJson) {
+    return true;
+  }
+  return (
+    packageJsonAllowsTarget(packageJson.os, targetPlatform) &&
+    packageJsonAllowsTarget(packageJson.cpu, targetArch)
+  );
 }
 
 function copyManagedWindowsElectronRuntimeNodeModules(runtimeRootDir) {
@@ -5732,12 +5819,23 @@ function copyManagedWindowsUnpackedRootNodeModules(unpackedRootDir) {
     );
 
     for (const packageName of packagesToCopy) {
+      if (MANAGED_WINDOWS_UNPACKED_ROOT_EXCLUDED_PACKAGES.has(packageName)) {
+        continue;
+      }
       const sourceDir = resolveRuntimePackageSourceDir({
         packageName,
         searchRoots,
         tempRoots,
       });
       if (!sourceDir) {
+        continue;
+      }
+      if (
+        !isPackageCompatibleWithTarget(sourceDir, {
+          targetPlatform: 'win32',
+          targetArch: 'x64',
+        })
+      ) {
         continue;
       }
       installedPackages.set(packageName, sourceDir);
@@ -5763,6 +5861,13 @@ function copyManagedWindowsUnpackedRootNodeModules(unpackedRootDir) {
         packageName,
         sourceDir,
         nodeModulesRoot,
+        filter: sourcePath => {
+          const relativePath = path.relative(sourceDir, sourcePath).split(path.sep).join('/');
+          return (
+            !relativePath.startsWith('node_modules/fsevents/') &&
+            relativePath !== 'node_modules/fsevents'
+          );
+        },
       });
     }
   } finally {
@@ -5804,6 +5909,7 @@ function createManagedWindowsRootNodeModulesRepairArchive({ changedFiles } = {})
   fs.mkdirSync(unpackedRootDir, { recursive: true });
   copyManagedWindowsUnpackedRootNodeModules(unpackedRootDir);
   validateManagedWindowsUnpackedRootNodeModules(unpackedRootDir);
+  assertManagedWindowsPayloadHasNoNonWindowsNativeFiles(MANAGED_FAST_WINDOWS_REPAIR_STAGE_DIR);
   createTarArchive({
     sourceDir: MANAGED_FAST_WINDOWS_REPAIR_STAGE_DIR,
     archivePath: MANAGED_FAST_WINDOWS_REPAIR_ARCHIVE_PATH,
@@ -6108,6 +6214,7 @@ async function prepareManagedWindowsFastPayload({
       requiresExistingWindowsRuntime: process.platform !== 'win32',
     });
     const repairArchivePath = createManagedWindowsRootNodeModulesRepairArchive({ changedFiles });
+    assertManagedWindowsPayloadHasNoNonWindowsNativeFiles(stageDir);
     createTarArchive({ sourceDir: stageDir, archivePath, gzip: true });
     success(
       `Prepared managed Windows fast payload in ${((Date.now() - startedAt) / 1000).toFixed(1)}s (${patchMode})`
@@ -6129,6 +6236,7 @@ async function prepareManagedWindowsFastPayload({
     copyManagedWindowsUnpackedRootNodeModules(unpackedRootDir);
     validateManagedWindowsUnpackedRootNodeModules(unpackedRootDir);
   }
+  assertManagedWindowsPayloadHasNoNonWindowsNativeFiles(resourcesDir);
   const archivePath = path.join(DEPLOY_STATE_DIR, 'managed-fast-windows-resources.tar');
   createTarArchive({ sourceDir: resourcesDir, archivePath, gzip: true });
   success(
@@ -6766,7 +6874,7 @@ function buildManagedDeployCommand({ host, sourceApp, mode = 'full', extraArgs =
   }
   const usesUnpackedRuntimeDelta =
     Array.isArray(extraArgs) && extraArgs.includes('--unpacked-runtime-only');
-  if (host.platform === 'mac' && mode === 'fast-patch') {
+  if (host.platform === 'mac' && mode === 'fast-patch' && !usesUnpackedRuntimeDelta) {
     throw new Error(
       'Unsafe macOS managed fast-patch deploy is disabled. Package a staged full app bundle instead.'
     );

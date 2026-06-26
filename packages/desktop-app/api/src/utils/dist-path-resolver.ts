@@ -30,10 +30,16 @@ export function resolveDesktopDistDir(htmlCandidates: string[] = ['index.html'])
     typeof PathManager.getAppInstallationPath === 'function'
       ? PathManager.getAppInstallationPath()
       : null;
+  const electronResourcesPath =
+    typeof (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath === 'string'
+      ? (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
+      : null;
   const cwd = process.cwd();
   const isPackagedRuntime =
     process.env.AGLIT_IS_PACKAGED === '1' ||
-    (typeof appInstallPath === 'string' && appInstallPath.includes('.app/Contents/Resources'));
+    (typeof appInstallPath === 'string' && appInstallPath.includes('.app/Contents/Resources')) ||
+    (typeof electronResourcesPath === 'string' &&
+      electronResourcesPath.includes('.app/Contents/Resources'));
 
   // Explicit override for development / testing
   // Try the env var as-is first, then also try it relative to workspace root
@@ -45,6 +51,11 @@ export function resolveDesktopDistDir(htmlCandidates: string[] = ['index.html'])
 
   if (isPackagedRuntime) {
     // Managed fast rollouts patch unpacked dist without rewriting app.asar.
+    addCandidate(electronResourcesPath ? path.join(electronResourcesPath, 'app', 'dist') : null);
+    addCandidate(
+      electronResourcesPath ? path.join(electronResourcesPath, 'app.asar.unpacked', 'dist') : null
+    );
+    addCandidate(electronResourcesPath ? path.join(electronResourcesPath, 'app.asar', 'dist') : null);
     addCandidate(appInstallPath ? path.join(appInstallPath, 'app.asar.unpacked', 'dist') : null);
     addCandidate(appInstallPath ? path.join(appInstallPath, 'app.asar', 'dist') : null);
     addCandidate(appInstallPath ? path.join(appInstallPath, 'packages/desktop-app/dist') : null);

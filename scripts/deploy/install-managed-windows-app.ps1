@@ -1275,6 +1275,81 @@ requires_openai_auth = false
     }
   }
 
+  function Remove-ForbiddenManagedRootNodeModules {
+    param(
+      [string]$TargetNodeModules
+    )
+
+    if ([string]::IsNullOrWhiteSpace($TargetNodeModules) -or -not (Test-Path -LiteralPath $TargetNodeModules)) {
+      return
+    }
+
+    $forbiddenRelativePaths = @(
+      '@hurdlegroup\robotjs',
+      'better-sqlite3',
+      'cloudflared',
+      'electron',
+      'fsevents',
+      'node-pty',
+      'sharp'
+    )
+    foreach ($relativePath in $forbiddenRelativePaths) {
+      $targetPath = Join-Path $TargetNodeModules $relativePath
+      Remove-ManagedPayloadTarget -Path $targetPath
+    }
+  }
+
+  function Copy-WindowsElectronRuntimePackagesToRootNodeModules {
+    $sourceNodeModules = Join-Path $destUnpackedDistElectron 'runtime\node_modules'
+    $targetNodeModules = Join-Path $appRuntimeRoot 'node_modules'
+    if (-not (Test-Path -LiteralPath $sourceNodeModules)) {
+      return
+    }
+    if (-not (Test-Path -LiteralPath $targetNodeModules)) {
+      New-Item -ItemType Directory -Path $targetNodeModules -Force | Out-Null
+    }
+
+    $runtimePackages = @(
+      'better-sqlite3',
+      'cloudflared',
+      'node-pty',
+      'sharp',
+      'ws',
+      '@img\sharp-win32-x64',
+      '@img\sharp-libvips-win32-x64'
+    )
+
+    function Copy-ManagedRuntimePackageDirectory {
+      param(
+        [string]$SourcePath,
+        [string]$TargetPath
+      )
+
+      if (-not (Test-Path -LiteralPath $SourcePath)) {
+        return
+      }
+      $targetParent = Split-Path -Parent $TargetPath
+      if (-not (Test-Path -LiteralPath $targetParent)) {
+        New-Item -ItemType Directory -Path $targetParent -Force | Out-Null
+      }
+      Remove-ManagedPayloadTarget -Path $TargetPath
+      New-Item -ItemType Directory -Path $TargetPath -Force | Out-Null
+      & robocopy.exe $SourcePath $TargetPath /E /NFL /NDL /NJH /NJS /NC /NS | Out-Null
+      if ($LASTEXITCODE -gt 7) {
+        throw "Failed to mirror Windows runtime package from $SourcePath to $TargetPath with robocopy exit code $LASTEXITCODE"
+      }
+    }
+
+    foreach ($relativePath in $runtimePackages) {
+      $sourcePath = Join-Path $sourceNodeModules $relativePath
+      if (-not (Test-Path -LiteralPath $sourcePath)) {
+        continue
+      }
+      $targetPath = Join-Path $targetNodeModules $relativePath
+      Copy-ManagedRuntimePackageDirectory -SourcePath $sourcePath -TargetPath $targetPath
+    }
+  }
+
   function Install-ManagedRuntimeRootPayload {
     param(
       [string]$IncomingRuntimeRoot
@@ -1399,9 +1474,11 @@ requires_openai_auth = false
       throw "Managed root package repair archive is missing app.asar.unpacked\\node_modules"
     }
 
+    Remove-ForbiddenManagedRootNodeModules -TargetNodeModules (Join-Path $appRuntimeRoot 'node_modules')
     Install-ManagedNodeModulesPayload `
       -IncomingNodeModules $incomingNodeModules `
       -TargetNodeModules (Join-Path $appRuntimeRoot 'node_modules')
+    Copy-WindowsElectronRuntimePackagesToRootNodeModules
     if (-not [string]::IsNullOrWhiteSpace($incomingPackageJson)) {
       Copy-Item -LiteralPath $incomingPackageJson -Destination (Join-Path $appRuntimeRoot 'package.json') -Force
     }
@@ -1505,8 +1582,6 @@ requires_openai_auth = false
     }
 
     $requiredChecks = @(
-      '@hurdlegroup\robotjs\package.json',
-      '@hurdlegroup\robotjs\build\Release\robotjs.node',
       'better-sqlite3\package.json',
       'better-sqlite3\build\Release\better_sqlite3.node',
       'cloudflared\bin\cloudflared.exe',
@@ -1869,6 +1944,11 @@ requires_openai_auth = false
   $guestStepStartedAt = Get-Date
   Install-ManagedRootNodeModulesRepairPayload -RepairArchivePath $repairTempPath
   Add-GuestTiming -Name 'apply-root-package-repair' -StartedAt $guestStepStartedAt -Details "present=$repairArchivePresent"
+
+  $guestStepStartedAt = Get-Date
+  Copy-WindowsElectronRuntimePackagesToRootNodeModules
+  Ensure-WindowsElectronRuntimeNodeModules -NodeModulesRoot (Join-Path $appRuntimeRoot 'node_modules') -Context 'app.asar.unpacked root after runtime package mirror'
+  Add-GuestTiming -Name 'mirror-windows-runtime-packages-to-root' -StartedAt $guestStepStartedAt
 
   $guestStepStartedAt = Get-Date
   Grant-RuntimeAppAccess -RootPath $appRoot -UserName $runtimeUserName -CriticalPaths @(

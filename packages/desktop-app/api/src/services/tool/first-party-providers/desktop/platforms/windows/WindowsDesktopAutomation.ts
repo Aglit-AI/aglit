@@ -440,6 +440,14 @@ export class WindowsDesktopAutomation implements IDesktopAutomation {
   private robot: any = null;
   private robotAvailable: boolean | null = null;
 
+  private shouldSkipRobot(): boolean {
+    return (
+      process.env.AGLIT_MANAGED_DEVICE === '1' ||
+      process.env.AGLIT_SUPERVISED_GENERATION === '1' ||
+      process.env.AGLIT_DISABLE_ROBOTJS === '1'
+    );
+  }
+
   /**
    * Lazy-load RobotJS only on Windows
    * This prevents loading native modules on other platforms
@@ -453,6 +461,11 @@ export class WindowsDesktopAutomation implements IDesktopAutomation {
       throw new Error(
         'RobotJS is not available. Install with: npm install --save-optional @hurdlegroup/robotjs'
       );
+    }
+
+    if (this.shouldSkipRobot()) {
+      this.robotAvailable = false;
+      throw new Error('RobotJS is disabled for this managed Windows runtime');
     }
 
     try {
@@ -472,6 +485,9 @@ export class WindowsDesktopAutomation implements IDesktopAutomation {
   }
 
   private async tryGetRobot(): Promise<any | null> {
+    if (this.shouldSkipRobot()) {
+      return null;
+    }
     try {
       return await this.getRobot();
     } catch (error) {

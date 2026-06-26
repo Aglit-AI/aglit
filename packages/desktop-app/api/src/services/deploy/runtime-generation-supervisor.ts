@@ -138,6 +138,24 @@ const PROMOTION_ACTIVE_RECOVERY_SUPPRESSION_MS =
   PUBLIC_CANARY_VERIFY_TIMEOUT_MS +
   ROUTED_VERIFY_TIMEOUT_MS +
   30_000;
+
+export const isLongLivedRemoteProxyRequest = (requestUrl: string): boolean => {
+  if (!requestUrl) {
+    return false;
+  }
+  try {
+    const url = new URL(requestUrl, 'http://127.0.0.1');
+    return (
+      url.pathname.endsWith('/events/stream') ||
+      /\/remote-desktop\/webrtc\/sessions\/[^/]+\/events$/.test(url.pathname)
+    );
+  } catch {
+    return (
+      requestUrl.includes('/events/stream') ||
+      /\/remote-desktop\/webrtc\/sessions\/[^/?#]+\/events(?:[?#]|$)/.test(requestUrl)
+    );
+  }
+};
 const TERMINAL_GENERATION_RETENTION = 0;
 const CLOUDFLARE_TUNNEL_MONITOR_INTERVAL_MS = 10_000;
 const CLOUDFLARE_TUNNEL_PUBLIC_HEALTH_TIMEOUT_MS = 2_500;
@@ -2652,8 +2670,11 @@ export class RuntimeGenerationSupervisor {
       await sleep(1000);
     }
 
-    throw new Error(
-      `Generation ${id} public canary did not become healthy before promotion; last status ${lastStatus ?? 'no response'}`
+    console.warn(
+      `[DeploySupervisor] Public canary did not become healthy before promotion for ${id}; last status ${lastStatus ?? 'no response'}. Proceeding with local-healthy promotion and repairing the public tunnel asynchronously.`
+    );
+    void this.ensureCloudflareTunnel(
+      `public canary returned ${lastStatus ?? 'no response'} before promotion`
     );
   }
 
@@ -3484,10 +3505,12 @@ export class RuntimeGenerationSupervisor {
     upstream.on('response', () => {
       responded = true;
     });
-    upstream.setTimeout(PROXY_REQUEST_TIMEOUT_MS, () => {
-      proxyTimedOut = true;
-      upstream.destroy(new Error('generation proxy timed out'));
-    });
+    if (!isLongLivedRemoteProxyRequest(req.url || '')) {
+      upstream.setTimeout(PROXY_REQUEST_TIMEOUT_MS, () => {
+        proxyTimedOut = true;
+        upstream.destroy(new Error('generation proxy timed out'));
+      });
+    }
     upstream.on('error', error => {
       if (!clientClosed && this.state.activeGenerationId === generation.id) {
         const message = proxyTimedOut

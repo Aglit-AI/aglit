@@ -7,6 +7,7 @@ import { Readable } from 'stream';
 
 import {
   RuntimeGenerationSupervisor,
+  isLongLivedRemoteProxyRequest,
   shouldInstallManagedAppViaCanonicalPath,
 } from './runtime-generation-supervisor';
 
@@ -1196,5 +1197,29 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
       success: false,
       status: 'unavailable',
     });
+  });
+});
+
+describe('runtime generation supervisor proxy timeouts', () => {
+  it('treats remote chat and WebRTC event streams as long-lived proxy requests', () => {
+    expect(
+      isLongLivedRemoteProxyRequest(
+        '/remote-access/api/chats/session-1/events/stream?agentId=agent-1'
+      )
+    ).toBe(true);
+    expect(
+      isLongLivedRemoteProxyRequest(
+        '/remote-access/api/chats/session-1/remote-desktop/webrtc/sessions/rdw-1/events?since=0&role=viewer'
+      )
+    ).toBe(true);
+  });
+
+  it('keeps ordinary remote API calls on the bounded proxy timeout path', () => {
+    expect(
+      isLongLivedRemoteProxyRequest(
+        '/remote-access/api/chats/session-1/live-streams/desktop/start?agentId=agent-1'
+      )
+    ).toBe(false);
+    expect(isLongLivedRemoteProxyRequest('/remote-access/api/health')).toBe(false);
   });
 });
