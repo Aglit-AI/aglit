@@ -361,11 +361,22 @@ const orderDevicesForFallback = (devices: DeviceRegistration[]): DeviceRegistrat
 
 const TRANSIENT_TUNNEL_STATUS_CODES = new Set([502, 503, 504, 524, 530]);
 const AUTH_PROXY_RETRY_DELAYS_MS = [500, 1000, 1500, 2000];
+const AUTH_PROXY_FETCH_TIMEOUT_MS = 10_000;
 const REMOTE_PROXY_IDEMPOTENT_RETRY_DELAYS_MS = [750, 1500, 3000, 5000];
 const REMOTE_ACCESS_REQUEST_HEADER = 'x-aglit-remote-access-request';
 
 const delay = async (ms: number): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, ms));
+};
+
+const fetchAuthProxyRequest = async (request: Request): Promise<Response> => {
+  const abortController = new AbortController();
+  const timeoutId = setTimeout(() => abortController.abort(), AUTH_PROXY_FETCH_TIMEOUT_MS);
+  try {
+    return await fetch(request, { signal: abortController.signal });
+  } finally {
+    clearTimeout(timeoutId);
+  }
 };
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
@@ -6937,7 +6948,8 @@ const createProxiedRequest = async (
   const workerIdentityUserToken = suppressUserAuthHeaders
     ? null
     : user?.accessToken?.trim() || null;
-  const shouldAttemptModelProxyToken = Boolean(workerIdentityEmail || workerIdentityDeviceId);
+  const shouldAttemptModelProxyToken =
+    !isBootstrapAuthRequest && Boolean(workerIdentityEmail || workerIdentityDeviceId);
   const modelProxyTokenStartedAt = Date.now();
   const scopedModelProxyToken = shouldAttemptModelProxyToken
     ? await createModelProxyAuthToken({
@@ -9594,7 +9606,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
                 },
               }
             );
-            const bootstrapResponse = await fetch(bootstrapProxyRequest);
+            const bootstrapResponse = await fetchAuthProxyRequest(bootstrapProxyRequest);
             const normalizedBootstrapResponse = await normalizeAuthProxyResponse(
               bootstrapResponse,
               device,
@@ -9660,7 +9672,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
               },
             }
           );
-          const response = await fetch(proxyRequest);
+          const response = await fetchAuthProxyRequest(proxyRequest);
           if (response.ok || response.status === 401) {
             return await normalizeAuthProxyResponse(
               response,
