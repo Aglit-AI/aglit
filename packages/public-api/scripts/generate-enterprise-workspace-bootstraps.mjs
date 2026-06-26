@@ -52,7 +52,8 @@ const STANDALONE_WORKSPACES = [
     fallbackSlug: 'aglit-workspace',
     aliasHints: ['aglit'],
     workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
-    vanitySubdomains: ['aglit'],
+    vanitySubdomains: [],
+    disableVanitySubdomains: true,
     includeBootstrapResources: true,
     allowlistCompanyLogoUrl: 'https://app.aglit.ai/logo.png',
   },
@@ -417,11 +418,13 @@ const buildStandaloneWorkspaceEntry = async config => {
     typeof config.workspaceId === 'string' ? config.workspaceId : null
   );
   const vanitySubdomains = uniqueStrings(
-    Array.isArray(config.vanitySubdomains) && config.vanitySubdomains.length > 0
+    config.disableVanitySubdomains === true
+      ? []
+      : Array.isArray(config.vanitySubdomains) && config.vanitySubdomains.length > 0
       ? config.vanitySubdomains.map(normalizeToken)
       : [metadata.slug, metadata.displayName, metadata.companyName, metadata.companyId, ...(Array.isArray(config.aliasHints) ? config.aliasHints : [])].map(normalizeToken)
   );
-  if (vanitySubdomains.length === 0) {
+  if (vanitySubdomains.length === 0 && config.disableVanitySubdomains !== true) {
     throw new Error(`No vanity subdomains could be derived for standalone workspace ${config.packageDirName}`);
   }
   const bootstrapResources = config.includeBootstrapResources

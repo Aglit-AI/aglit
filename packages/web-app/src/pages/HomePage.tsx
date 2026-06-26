@@ -80,7 +80,6 @@ const HERO_BENEFIT_KEYS = [
 ] as const;
 const VANITY_HOST_DISPLAY_NAMES: Record<string, string> = {
   a16z: 'a16z',
-  aglit: 'Aglit',
   anthropic: 'Anthropic',
   capitalone: 'Capital One',
   datadog: 'Datadog',
@@ -253,31 +252,7 @@ const inferCompanyIdFromEmail = (value: string | null | undefined): string => {
     .toLowerCase();
 };
 
-const getPreferredDemoOrigin = (workspaceId?: string | null): string => {
-  const normalizedWorkspaceId = typeof workspaceId === 'string' ? workspaceId.trim() : '';
-  if (normalizedWorkspaceId) {
-    const workspaceBootstrap =
-      GENERATED_ENTERPRISE_WORKSPACES.find(
-        workspace => workspace.workspaceId === normalizedWorkspaceId
-      ) ?? null;
-    const vanitySubdomain =
-      workspaceBootstrap?.vanitySubdomains.find(
-        subdomain => typeof subdomain === 'string' && subdomain.trim().length > 0
-      ) ?? '';
-
-    if (vanitySubdomain) {
-      if (typeof window !== 'undefined') {
-        const currentHostname = (window.location.hostname || '').trim().toLowerCase();
-        if (isLocalWebHost(currentHostname)) {
-          return getLocalAppPublicOrigin(`${vanitySubdomain}.localhost`);
-        }
-        if (currentHostname === `${vanitySubdomain}.aglit.ai`) {
-          return `https://${vanitySubdomain}.aglit.ai`;
-        }
-      }
-    }
-  }
-
+const getRemoteAccessAppOrigin = (): string => {
   if (typeof window !== 'undefined' && isLocalWebHost(window.location.hostname)) {
     return getLocalAppPublicOrigin();
   }
@@ -525,7 +500,7 @@ const loadRemoteWorkspaceReferences = async (
   const lookupOrigin =
     typeof window !== 'undefined' && isAuthenticatedWebAppHost(window.location.hostname)
       ? window.location.origin
-      : getPreferredDemoOrigin();
+      : getRemoteAccessAppOrigin();
   const url = new URL('/remote-access/api/workspaces', lookupOrigin);
   url.searchParams.set('deviceId', normalizedDeviceId);
   url.searchParams.set('includeInternal', '1');
@@ -1752,9 +1727,9 @@ function MarketingHomePage() {
       const normalizedWorkspaceId = workspaceId.trim();
       const resolvedDeviceId = demoDeviceId || fallbackDeviceId;
       const targetBaseOrigin = demoDeviceId
-        ? getPreferredDemoOrigin(normalizedWorkspaceId)
+        ? getRemoteAccessAppOrigin()
         : resolvedDeviceId
-          ? getPreferredDemoOrigin(normalizedWorkspaceId)
+          ? getRemoteAccessAppOrigin()
           : APP_CHAT_BASE_URL || window.location.origin;
       const targetPath =
         resolvedDeviceId && normalizedWorkspaceId
