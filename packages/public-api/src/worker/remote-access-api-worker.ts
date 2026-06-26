@@ -5990,13 +5990,20 @@ const resolveAnonymousWorkspaceTunnelRegistration = async (
     };
   }
 
+  const globalDeviceRegistration = await loadGlobalDeviceRegistrationByDeviceId(
+    getRemoteEnv(c),
+    effectiveRequestedDeviceId
+  );
+  const scopedDeviceRegistration = await loadScopedSharedDeviceByDeviceId(
+    getRemoteEnv(c),
+    effectiveRequestedDeviceId
+  );
   const deterministicDevice =
     requestedDeviceId && effectiveRequestedDeviceId === requestedDeviceId.trim()
-      ? buildDeterministicDeviceRegistration(
-          getRemoteEnv(c),
-          effectiveRequestedDeviceId,
-          resolveDeterministicDeviceOverrides(effectiveRequestedDeviceId)
-        )
+      ? buildDeterministicDeviceRegistration(getRemoteEnv(c), effectiveRequestedDeviceId, {
+          ...resolveDeterministicDeviceOverrides(effectiveRequestedDeviceId),
+          ...(globalDeviceRegistration ?? scopedDeviceRegistration ?? {}),
+        })
       : null;
   if (deterministicDevice) {
     console.log('[RemoteChatProxy] Anonymous workspace tunnel selection', {
@@ -6015,14 +6022,6 @@ const resolveAnonymousWorkspaceTunnelRegistration = async (
     };
   }
 
-  const globalDeviceRegistration = await loadGlobalDeviceRegistrationByDeviceId(
-    getRemoteEnv(c),
-    effectiveRequestedDeviceId
-  );
-  const scopedDeviceRegistration = await loadScopedSharedDeviceByDeviceId(
-    getRemoteEnv(c),
-    effectiveRequestedDeviceId
-  );
   const registrationSortTimestamp = (device: ScopedRemoteDeviceRecord | null): number =>
     Date.parse(device?.lastUpdated || device?.lastSeen || device?.registeredAt || '') || 0;
   const candidateSharedDevices = [scopedDeviceRegistration, globalDeviceRegistration].filter(
