@@ -931,7 +931,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   });
 
   const renderSurfaceAspectRatio =
-    !useStableDesktopMediaSurface &&
     !mobileClient &&
     effectiveRenderSurfaceSize &&
     effectiveRenderSurfaceSize.width > 0 &&
@@ -1286,6 +1285,18 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     otherDesktopConnectionCount === 1
       ? '1 other stream connection is active'
       : `${otherDesktopConnectionCount} other stream connections are active`;
+  const stableDesktopSurfaceStyle =
+    useStableDesktopMediaSurface && renderSurfaceAspectRatio && !isFullscreenLike
+      ? {
+          aspectRatio: renderSurfaceAspectRatio,
+          height: '100%',
+          maxHeight: '100%',
+          maxWidth: '100%',
+          width: 'auto',
+        }
+      : useStableDesktopMediaSurface
+        ? { height: '100%', width: '100%' }
+        : null;
 
   return (
     <div
@@ -1475,7 +1486,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             style={{
               ...(isInteractive ? { touchAction: 'none' as const } : null),
               ...(useStableDesktopMediaSurface
-                ? { height: '100%', width: '100%' }
+                ? stableDesktopSurfaceStyle
                 : mobileClient
                   ? { height: '100%', width: '100%' }
                   : renderSurfaceAspectRatio

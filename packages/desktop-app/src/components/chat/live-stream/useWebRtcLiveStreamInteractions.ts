@@ -825,7 +825,7 @@ export const useWebRtcLiveStreamInteractions = ({
       const clampValue = (value: number, max: number) => Math.min(Math.max(value, 0), max);
       const coords: InteractionCoordinateSet = {};
 
-      if (!currentFrame) {
+      if (!currentFrame || isLiveWebRtcVideo) {
         const directPoint = {
           x: Math.round(clampValue(captureX, naturalWidth)),
           y: Math.round(clampValue(captureY, naturalHeight)),
