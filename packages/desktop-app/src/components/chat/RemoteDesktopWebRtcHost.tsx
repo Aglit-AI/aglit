@@ -173,6 +173,10 @@ const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_HIDDEN = 5_000;
 const DISCONNECTED_GRACE_PERIOD_MS = 60_000;
 const PENDING_WEBRTC_SESSION_RETRY_TTL_MS = 30_000;
 const REMOTE_DESKTOP_HOST_DEFAULT_SESSION_ID = 'remote-desktop-host';
+const WARM_DESKTOP_CAPTURE_WEBRTC_SESSION_ID = 'warm-desktop-capture';
+const DEFAULT_DESKTOP_WEBRTC_STREAM_ID = 'display-1';
+const DEFAULT_DESKTOP_WEBRTC_DISPLAY_ID = 1;
+const WARM_DESKTOP_CAPTURE_RETRY_MS = 5_000;
 const HOST_SESSION_NOT_FOUND_RETRY_LIMIT = 8;
 const HOST_SESSION_NOT_FOUND_RETRY_DELAY_MS = 100;
 // A single desktop/app capture can be viewed from multiple clients. Existing
@@ -621,7 +625,10 @@ const buildWebRtcCaptureTargetKey = (request: RemoteDesktopWebRtcRequest): strin
   }
 
   if (streamType === 'desktop') {
-    return `desktop:display:${displayId || streamId || '1'}:${speakerAudio}:${viewerMic}`;
+    const streamDisplayId = /^display-\d+$/i.test(streamId)
+      ? streamId.slice('display-'.length)
+      : '';
+    return `desktop:display:${displayId || streamDisplayId || streamId || '1'}:${speakerAudio}:${viewerMic}`;
   }
 
   if (streamType === 'browser') {
@@ -1266,7 +1273,10 @@ const logWebRtcHostPerfStats = async (connection: ActiveWebRtcHostConnection): P
       },
     });
   } else if ((connection.request.streamType ?? 'desktop') === 'desktop') {
-    console.info('[RemoteDesktopWebRtcHost][Quality] Desktop stream quality sample', qualityPayload);
+    console.info(
+      '[RemoteDesktopWebRtcHost][Quality] Desktop stream quality sample',
+      qualityPayload
+    );
   } else if (shouldLogWebRtcHostDebug()) {
     logWebRtcHostDebug('[RemoteDesktopWebRtcHost][Perf] Host video stats', qualityPayload);
   }
@@ -1311,6 +1321,17 @@ const getElectronInvoke = (): ((channel: string, ...args: any[]) => Promise<unkn
     channel: string,
     ...args: any[]
   ) => Promise<unknown>;
+};
+
+const reportWarmDesktopCaptureReady = async (): Promise<void> => {
+  const invoke = getElectronInvoke();
+  if (!invoke) {
+    return;
+  }
+  await invoke('remote-desktop:webrtc-host-ready', {
+    webrtcSessionId: WARM_DESKTOP_CAPTURE_WEBRTC_SESSION_ID,
+    success: true,
+  });
 };
 
 const getErrorSummary = (error: unknown): Record<string, unknown> => {
@@ -1394,6 +1415,8 @@ export function RemoteDesktopWebRtcHostProvider({
   const discoverySinceRef = useRef(0);
   const pendingSessionPollTimerRef = useRef<number | null>(null);
   const pendingSessionPollInFlightRef = useRef(false);
+  const warmDesktopCaptureRetryTimerRef = useRef<number | null>(null);
+  const warmDesktopCaptureReleaseRef = useRef<(() => void) | null>(null);
   const seenPendingSessionIdsRef = useRef<Set<string>>(new Set());
   const startingHostSessionIdsRef = useRef<Set<string>>(new Set());
   const closedHostSessionIdsRef = useRef<Set<string>>(new Set());
@@ -1672,6 +1695,180 @@ export function RemoteDesktopWebRtcHostProvider({
     },
     [releaseSharedCapture]
   );
+
+  useEffect(() => {
+    if (!canRunLocalWebRtcHost()) {
+      return;
+    }
+
+    let disposed = false;
+    let starting = false;
+    const warmRequest: RemoteDesktopWebRtcRequest = {
+      streamId: DEFAULT_DESKTOP_WEBRTC_STREAM_ID,
+      streamType: 'desktop',
+      displayId: DEFAULT_DESKTOP_WEBRTC_DISPLAY_ID,
+      captureSpeakerAudio: false,
+      sendViewerMicrophoneAudio: false,
+      chatSessionId: REMOTE_DESKTOP_HOST_DEFAULT_SESSION_ID,
+      webrtcSessionId: WARM_DESKTOP_CAPTURE_WEBRTC_SESSION_ID,
+    };
+    const captureKey = buildWebRtcCaptureTargetKey(warmRequest);
+
+    const clearRetryTimer = () => {
+      if (warmDesktopCaptureRetryTimerRef.current != null) {
+        window.clearTimeout(warmDesktopCaptureRetryTimerRef.current);
+        warmDesktopCaptureRetryTimerRef.current = null;
+      }
+    };
+
+    const scheduleRetry = () => {
+      if (disposed || warmDesktopCaptureRetryTimerRef.current != null) {
+        return;
+      }
+      warmDesktopCaptureRetryTimerRef.current = window.setTimeout(() => {
+        warmDesktopCaptureRetryTimerRef.current = null;
+        void startWarmDesktopCapture();
+      }, WARM_DESKTOP_CAPTURE_RETRY_MS);
+    };
+
+    const startWarmDesktopCapture = async (): Promise<void> => {
+      if (disposed || starting || warmDesktopCaptureReleaseRef.current) {
+        return;
+      }
+      if (!canUseLocalMediaCapture()) {
+        scheduleRetry();
+        return;
+      }
+      const existing = sharedCapturesRef.current.get(captureKey);
+      if (existing && isMediaStreamActive(existing.mediaStream)) {
+        return;
+      }
+      if (existing) {
+        releaseSharedCapture(captureKey);
+      }
+
+      starting = true;
+      let displayStream: MediaStream | null = null;
+      const startedAt = Date.now();
+      const sourceLookupPayload = {
+        streamId: warmRequest.streamId,
+        streamType: warmRequest.streamType,
+        displayId: warmRequest.displayId,
+        captureSpeakerAudio: false,
+      };
+      try {
+        const setDisplayMediaTarget =
+          window.electronAPI?.setDisplayMediaTargetForStream ??
+          (window.electronAPI?.invoke
+            ? (((payload: typeof sourceLookupPayload) =>
+                window.electronAPI!.invoke!(
+                  'desktop-capture:set-display-media-target-for-stream',
+                  payload
+                )) as (
+                payload: typeof sourceLookupPayload
+              ) => Promise<{ success: boolean; error?: string }>)
+            : null);
+        if (setDisplayMediaTarget && typeof navigator.mediaDevices.getDisplayMedia === 'function') {
+          const targetResult = await setDisplayMediaTarget(sourceLookupPayload);
+          if (targetResult?.success) {
+            displayStream = await navigator.mediaDevices.getDisplayMedia(
+              buildDisplayMediaCaptureConstraints(false, 'desktop')
+            );
+          } else {
+            console.warn('[RemoteDesktopWebRtcHost] Warm display media target failed', {
+              captureKey,
+              error: targetResult?.error ?? 'unknown',
+            });
+          }
+        }
+
+        if (!displayStream) {
+          const sourceLookup =
+            window.electronAPI?.getDesktopCaptureSourceForStream ??
+            (window.electronAPI?.invoke
+              ? (((payload: typeof sourceLookupPayload) =>
+                  window.electronAPI!.invoke!(
+                    'desktop-capture:get-source-id-for-stream',
+                    payload
+                  )) as (
+                  payload: typeof sourceLookupPayload
+                ) => Promise<DesktopCaptureSourceResult>)
+              : null);
+          const sourceResult = sourceLookup
+            ? await sourceLookup(sourceLookupPayload)
+            : ({ success: false, error: 'No desktop capture source lookup available' } as const);
+          if (!sourceResult.success || !sourceResult.sourceId) {
+            throw new Error(
+              sourceResult.error || 'No desktop capture source found for warm stream'
+            );
+          }
+          displayStream = await navigator.mediaDevices.getUserMedia(
+            buildDesktopCaptureConstraints(sourceResult.sourceId, false, 'desktop')
+          );
+        }
+
+        const [videoTrack] = displayStream.getVideoTracks();
+        if (!videoTrack) {
+          throw new Error('Warm desktop capture produced no video track');
+        }
+        videoTrack.contentHint = 'detail';
+        const progress = await waitForNativeCaptureProgress(displayStream);
+        if (!progress.ok) {
+          const settings =
+            typeof videoTrack.getSettings === 'function' ? videoTrack.getSettings() : {};
+          const frameRate = getFiniteNumber(settings.frameRate);
+          if (videoTrack.readyState !== 'live' || videoTrack.muted === true || frameRate === 0) {
+            throw new Error('Warm desktop capture produced no frame progress');
+          }
+        }
+
+        const release = registerSharedCapture(captureKey, displayStream, null);
+        warmDesktopCaptureReleaseRef.current = () => {
+          warmDesktopCaptureReleaseRef.current = null;
+          release();
+        };
+        videoTrack.addEventListener(
+          'ended',
+          () => {
+            console.warn('[RemoteDesktopWebRtcHost] Warm desktop capture track ended', {
+              captureKey,
+            });
+            warmDesktopCaptureReleaseRef.current?.();
+            scheduleRetry();
+          },
+          { once: true }
+        );
+        await reportWarmDesktopCaptureReady().catch(error => {
+          console.warn('[RemoteDesktopWebRtcHost] Failed to report warm desktop capture ready', {
+            captureKey,
+            error,
+          });
+        });
+        console.info('[RemoteDesktopWebRtcHost] Warm desktop capture ready', {
+          captureKey,
+          startupMs: Date.now() - startedAt,
+          trackSettings:
+            typeof videoTrack.getSettings === 'function' ? videoTrack.getSettings() : null,
+        });
+      } catch (error) {
+        stopMediaStreamTracks(displayStream);
+        console.warn('[RemoteDesktopWebRtcHost] Warm desktop capture failed', {
+          captureKey,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        scheduleRetry();
+      } finally {
+        starting = false;
+      }
+    };
+
+    void startWarmDesktopCapture();
+    return () => {
+      disposed = true;
+      clearRetryTimer();
+      warmDesktopCaptureReleaseRef.current?.();
+    };
+  }, [registerSharedCapture, releaseSharedCapture]);
 
   const enqueueReliableInput = useCallback(
     (
