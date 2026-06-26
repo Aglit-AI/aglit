@@ -1,6 +1,7 @@
 import { Request, Response, Router } from 'express';
 import { container } from 'tsyringe';
 import { clearAgentConfigCache } from '../middleware/remote-api-access-security-middleware';
+import { FileStorageManager } from '../services/core/file-storage-manager';
 import type {
   ChatStreamPreferences,
   PersistedStreamSnapshot,
@@ -31,6 +32,24 @@ export function createRemoteAccessManagementRouter(
   const registerRoute = (path: string, method: 'GET' | 'POST' | 'PUT', handler: any) => {
     baseRouter.registerRoute({ path, method, handler });
   };
+  const getStorageManager = (): FileStorageManager => {
+    try {
+      return container.resolve<FileStorageManager>('FileStorageManager');
+    } catch {
+      return container.resolve<FileStorageManager>('StorageManager');
+    }
+  };
+  const normalizeSnapshotSegment = (value: unknown, fallback: string): string => {
+    const raw = typeof value === 'string' ? value.trim() : '';
+    return (raw || fallback).replace(/[^a-zA-Z0-9._:-]/g, '_').slice(0, 160);
+  };
+  const snapshotStorageKey = (req: Request): string => {
+    const deviceId = normalizeSnapshotSegment(req.params.deviceId, 'device');
+    const workspaceId = normalizeSnapshotSegment(req.params.workspaceId, 'workspace');
+    const kind = normalizeSnapshotSegment(req.params.kind, 'snapshot');
+    return `${deviceId}__${workspaceId}__${kind}`;
+  };
+  const isAllowedSnapshotKind = (kind: unknown): boolean => kind === 'taskboard' || kind === 'chat';
 
   const configureRemoteAccess = async (req: Request, res: Response) => {
     try {
@@ -288,6 +307,73 @@ export function createRemoteAccessManagementRouter(
   };
 
   registerRoute('/agent/:agentId/snapshots', 'POST', updateSnapshots);
+
+  const getRemoteSnapshot = async (req: Request, res: Response) => {
+    try {
+      if (!isAllowedSnapshotKind(req.params.kind)) {
+        return res.status(400).json({
+          success: false,
+          error: 'invalid_snapshot_kind',
+          message: 'Snapshot kind must be taskboard or chat.',
+        });
+      }
+      const storageManager = getStorageManager();
+      const record = await storageManager.get<{
+        snapshot?: Record<string, unknown>;
+        savedAt?: number;
+      }>('remote-access/snapshots', snapshotStorageKey(req));
+      res.json({
+        success: true,
+        snapshot: record?.snapshot ?? null,
+        savedAt: typeof record?.savedAt === 'number' ? record.savedAt : null,
+      });
+    } catch (error) {
+      console.error('❌ [RemoteAccess] Failed to load remote snapshot:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Unknown error',
+      });
+    }
+  };
+
+  const putRemoteSnapshot = async (req: Request, res: Response) => {
+    try {
+      if (!isAllowedSnapshotKind(req.params.kind)) {
+        return res.status(400).json({
+          success: false,
+          error: 'invalid_snapshot_kind',
+          message: 'Snapshot kind must be taskboard or chat.',
+        });
+      }
+      const snapshot = req.body?.snapshot;
+      if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) {
+        return res.status(400).json({
+          success: false,
+          error: 'invalid_snapshot',
+          message: 'Snapshot payload must be an object.',
+        });
+      }
+      const savedAt =
+        typeof (snapshot as { savedAt?: unknown }).savedAt === 'number'
+          ? ((snapshot as { savedAt: number }).savedAt as number)
+          : Date.now();
+      const storageManager = getStorageManager();
+      await storageManager.put('remote-access/snapshots', snapshotStorageKey(req), {
+        snapshot,
+        savedAt,
+      });
+      res.json({ success: true, savedAt });
+    } catch (error) {
+      console.error('❌ [RemoteAccess] Failed to persist remote snapshot:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Unknown error',
+      });
+    }
+  };
+
+  registerRoute('/api/snapshots/:deviceId/:workspaceId/:kind', 'GET', getRemoteSnapshot);
+  registerRoute('/api/snapshots/:deviceId/:workspaceId/:kind', 'PUT', putRemoteSnapshot);
 
   const unpublishRemoteAccess = async (req: Request, res: Response) => {
     console.log('Unpublish');
