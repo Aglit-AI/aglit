@@ -266,11 +266,15 @@ const getPreferredDemoOrigin = (workspaceId?: string | null): string => {
       ) ?? '';
 
     if (vanitySubdomain) {
-      if (typeof window !== 'undefined' && isLocalWebHost(window.location.hostname)) {
-        return getLocalAppPublicOrigin(`${vanitySubdomain}.localhost`);
+      if (typeof window !== 'undefined') {
+        const currentHostname = (window.location.hostname || '').trim().toLowerCase();
+        if (isLocalWebHost(currentHostname)) {
+          return getLocalAppPublicOrigin(`${vanitySubdomain}.localhost`);
+        }
+        if (currentHostname === `${vanitySubdomain}.aglit.ai`) {
+          return `https://${vanitySubdomain}.aglit.ai`;
+        }
       }
-
-      return `https://${vanitySubdomain}.aglit.ai`;
     }
   }
 
