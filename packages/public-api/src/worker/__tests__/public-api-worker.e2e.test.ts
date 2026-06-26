@@ -20,7 +20,7 @@ const createEnv = () => ({
 });
 
 describe('Public API worker security and CORS', () => {
-  it('serves the remote access page at the production app root without a vanity login hint', async () => {
+  it('serves the app shell at the production app root without redirecting to marketing', async () => {
     const env = {
       ...createEnv(),
       ENVIRONMENT: 'production',
@@ -39,10 +39,10 @@ describe('Public API worker security and CORS', () => {
     const response = await app.request('https://app.aglit.ai/', { method: 'GET' }, env);
 
     expect(response.status).toBe(200);
+    expect(response.headers.get('location')).toBeNull();
     expect(response.headers.get('Content-Type')).toContain('text/html');
     const body = await response.text();
     expect(body).toContain('workspace-page');
-    expect(body).toContain('window.__AGLIT_PUBLIC_LOGIN_HINT__ = null');
     expect(body).not.toContain('allen@aglit.ai');
     expect(body).not.toContain('*@aglit.ai');
     expect(env.ASSETS.fetch).toHaveBeenCalledTimes(1);

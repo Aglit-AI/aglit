@@ -344,35 +344,6 @@ app.get('/health', c => {
 
 app.use('*', async (c, next) => {
   if ((c.req.method === 'GET' || c.req.method === 'HEAD') && c.req.path === '/') {
-    const url = new URL(c.req.url);
-    if (
-      c.env.ENVIRONMENT === 'production' &&
-      url.hostname.trim().toLowerCase() === 'app.aglit.ai'
-    ) {
-      url.pathname = '/remote-access';
-      if (!url.searchParams.has('mode')) {
-        url.searchParams.set('mode', 'chat');
-      }
-      const headers = new Headers(c.req.raw.headers);
-      headers.delete('host');
-      headers.delete('Host');
-      const executionCtx = (() => {
-        try {
-          return c.executionCtx;
-        } catch {
-          return undefined;
-        }
-      })();
-      return app.fetch(
-        new Request(url.toString(), {
-          method: c.req.method,
-          headers,
-          redirect: 'manual',
-        }),
-        c.env,
-        executionCtx
-      );
-    }
     const assetResponse = fetchAssetFromBinding(c.env, c.req.raw);
     if (assetResponse) {
       return assetResponse;
