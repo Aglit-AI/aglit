@@ -14,11 +14,11 @@ import {
   MessageSquareText,
   Pencil,
   Pin,
-  Printer,
   Plus,
+  Printer,
   Shield,
-  Sparkles,
   Smartphone,
+  Sparkles,
   Trash2,
   UserPlus,
   Wrench,
@@ -191,6 +191,16 @@ interface EquipmentItem {
   detail: string;
   icon: React.ReactNode;
 }
+
+const formatAccessList = (values: unknown, fallback: string): string[] => {
+  if (!Array.isArray(values)) {
+    return [fallback];
+  }
+  const normalized = values
+    .map(value => (typeof value === 'string' ? value.trim() : ''))
+    .filter(Boolean);
+  return normalized.length > 0 ? normalized : [fallback];
+};
 
 const stringifyEquipmentValue = (value: unknown): string | null => {
   if (typeof value === 'string') return value.trim() || null;
@@ -850,7 +860,8 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
     addExplicitValues(agentConfig?.devices, 'Configured device');
     addExplicitValues(agentConfig?.deviceAccess, 'Device access');
 
-    const hasTool = (patterns: RegExp[]) => toolIds.some(toolId => patterns.some(rx => rx.test(toolId)));
+    const hasTool = (patterns: RegExp[]) =>
+      toolIds.some(toolId => patterns.some(rx => rx.test(toolId)));
     if (hasTool([/^p1_desktop\b/, /desktop/i, /computer/i])) {
       addItem({
         id: 'desktop',
@@ -893,7 +904,13 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
     }
 
     return Array.from(items.values());
-  }, [agentConfig?.deviceAccess, agentConfig?.devices, agentConfig?.equipment, agentConfig?.securityConfig, toolIds]);
+  }, [
+    agentConfig?.deviceAccess,
+    agentConfig?.devices,
+    agentConfig?.equipment,
+    agentConfig?.securityConfig,
+    toolIds,
+  ]);
 
   const emptyToolsById = useMemo(() => new Map<string, { id?: string; name: string }>(), []);
   const { sessionProfileIds, fetchedProfiles } = useSessionProfiles({
@@ -910,9 +927,52 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
     }),
     [fetchedProfiles, sessionProfileIds]
   );
+  const websiteAccessList = useMemo(
+    () =>
+      formatAccessList(
+        agentSessionProfiles.browserProfile?.allowedOrigins,
+        agentSessionProfiles.browserProfileId
+          ? `Managed browser profile: ${agentSessionProfiles.browserProfileId}`
+          : 'No website allowlist exposed.'
+      ),
+    [agentSessionProfiles.browserProfile?.allowedOrigins, agentSessionProfiles.browserProfileId]
+  );
+  const folderAccessList = useMemo(() => {
+    const readDirectories = formatAccessList(
+      agentSessionProfiles.terminalProfile?.allowedReadDirectories,
+      agentSessionProfiles.terminalProfileId
+        ? `Managed terminal profile: ${agentSessionProfiles.terminalProfileId}`
+        : 'No folder allowlist exposed.'
+    );
+    const writeDirectories = Array.isArray(
+      agentSessionProfiles.terminalProfile?.allowedWriteDirectories
+    )
+      ? agentSessionProfiles.terminalProfile.allowedWriteDirectories
+          .map(value => (typeof value === 'string' ? value.trim() : ''))
+          .filter(Boolean)
+      : [];
+    return Array.from(new Set([...readDirectories, ...writeDirectories]));
+  }, [
+    agentSessionProfiles.terminalProfile?.allowedReadDirectories,
+    agentSessionProfiles.terminalProfile?.allowedWriteDirectories,
+    agentSessionProfiles.terminalProfileId,
+  ]);
+  const appAccessList = useMemo(
+    () =>
+      formatAccessList(
+        agentSessionProfiles.desktopAppProfile?.allowedAppIds,
+        agentSessionProfiles.desktopAppProfileId
+          ? `Managed app profile: ${agentSessionProfiles.desktopAppProfileId}`
+          : 'No app allowlist exposed.'
+      ),
+    [
+      agentSessionProfiles.desktopAppProfile?.allowedAppIds,
+      agentSessionProfiles.desktopAppProfileId,
+    ]
+  );
 
   const tabs: { id: AgentMemoryTab; label: string; icon: React.ReactNode }[] = [
-    { id: 'overview', label: 'Config', icon: <Bot className="h-3.5 w-3.5" /> },
+    { id: 'overview', label: 'System', icon: <Bot className="h-3.5 w-3.5" /> },
     { id: 'team', label: 'Team Energy', icon: <Zap className="h-3.5 w-3.5" /> },
     { id: 'memory', label: 'Memory', icon: <Lightbulb className="h-3.5 w-3.5" /> },
     { id: 'equipment', label: 'Equipment', icon: <Laptop className="h-3.5 w-3.5" /> },
@@ -931,7 +991,7 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
     <div className="space-y-3">
       <div className="rounded-lg border border-slate-800/70 bg-slate-900/70 p-3">
         <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-          System instructions
+          System prompt
         </div>
         {loading ? (
           <p className="mt-2 text-xs text-slate-500">Loading agent instructions...</p>
@@ -942,6 +1002,33 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
         ) : (
           <p className="mt-2 text-xs text-slate-500">No custom system instructions found.</p>
         )}
+      </div>
+
+      <div className="grid gap-3 sm:grid-cols-3">
+        {[
+          { label: 'Websites', values: websiteAccessList },
+          { label: 'Folders', values: folderAccessList },
+          { label: 'Apps', values: appAccessList },
+        ].map(section => (
+          <div
+            key={section.label}
+            className="rounded-lg border border-slate-800/70 bg-slate-900/70 p-3"
+          >
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+              {section.label}
+            </div>
+            <ul className="mt-2 space-y-1 text-xs text-slate-300">
+              {section.values.slice(0, 5).map(value => (
+                <li key={value} className="truncate">
+                  {value}
+                </li>
+              ))}
+              {section.values.length > 5 ? (
+                <li className="text-slate-500">+{section.values.length - 5} more</li>
+              ) : null}
+            </ul>
+          </div>
+        ))}
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2">
@@ -1479,7 +1566,8 @@ flowchart LR
       ) : (
         <div className="rounded-lg border border-slate-800/70 bg-slate-900/70 p-3 text-xs leading-5 text-slate-400">
           No structured equipment metadata is exposed for this agent yet. Desktop, mobile, printer,
-          and other device access will appear here when the agent config or enabled tools provide it.
+          and other device access will appear here when the agent config or enabled tools provide
+          it.
         </div>
       )}
     </div>
