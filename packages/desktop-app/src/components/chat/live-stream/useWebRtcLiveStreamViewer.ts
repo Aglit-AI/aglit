@@ -267,7 +267,7 @@ const preferScreenRenderableVideoCodecs = (transceiver: RTCRtpTransceiver): void
     codecs,
     isMobileWebRtcClient()
       ? [/^video\/h264$/i]
-      : [/^video\/vp9$/i, /^video\/av1$/i, /^video\/vp8$/i, /^video\/h264$/i]
+      : [/^video\/h264$/i, /^video\/vp9$/i, /^video\/av1$/i, /^video\/vp8$/i]
   );
   try {
     transceiver.setCodecPreferences(preferredCodecs);

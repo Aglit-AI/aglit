@@ -2003,6 +2003,18 @@ h6 {
   border-radius: 0;
 }
 
+.aglit-new-chat-remote-desktop-panel .stream-window-shell,
+.aglit-new-chat-remote-desktop-panel .stream-window-shell-borderless,
+.aglit-new-chat-remote-desktop-panel [data-testid='webrtc-live-stream-window'] {
+  height: 100dvh !important;
+  min-height: 100dvh !important;
+  width: 100dvw !important;
+  max-width: 100dvw !important;
+  border-radius: 0 !important;
+  background: #000 !important;
+  box-shadow: none !important;
+}
+
 .aglit-new-chat-desktop-frame.is-remote-launched-desktop .aglit-new-chat-stream-preview-rail,
 .aglit-new-chat-desktop-frame.is-remote-launched-desktop .aglit-new-chat-drawer,
 .aglit-new-chat-desktop-frame.is-remote-launched-desktop .aglit-new-chat-composer-dock,
@@ -2012,12 +2024,13 @@ h6 {
 }
 
 .aglit-new-chat-desktop-frame.is-remote-launched-desktop [data-testid='webrtc-live-stream-player'],
+.aglit-new-chat-remote-desktop-panel [data-testid='webrtc-live-stream-player'],
 .aglit-new-chat-desktop-frame.is-remote-launched-desktop
   [data-testid='webrtc-live-stream-interactive-container'],
+.aglit-new-chat-remote-desktop-panel [data-testid='webrtc-live-stream-interactive-container'],
 .aglit-new-chat-desktop-frame.is-remote-launched-desktop
   [data-testid='webrtc-live-stream-surface'],
-.aglit-new-chat-desktop-frame.is-remote-launched-desktop
-  [data-testid='webrtc-live-stream-video'] {
+.aglit-new-chat-remote-desktop-panel [data-testid='webrtc-live-stream-surface'] {
   inset: 0 !important;
   height: 100dvh !important;
   min-height: 100dvh !important;

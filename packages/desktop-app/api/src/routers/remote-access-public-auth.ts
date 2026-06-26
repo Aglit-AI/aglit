@@ -640,11 +640,44 @@ const handleDeviceRemoteRouteAuthState = async (
   const host = req.get('Host') ?? undefined;
   const existingToken = getRemoteSessionToken(req);
   const referenceAccess = await resolveReferenceAccessForRequest(req);
+  const allowedEmailPatterns = normalizeAllowedEmailPatterns({
+    allowedEmailPatterns: referenceAccess?.remoteAccessAllowedEmailPatterns ?? [],
+  });
+  if (!isAllowedEmailForPatterns(trustedOAuthEmail, allowedEmailPatterns)) {
+    const allowedDomain = getSingleAllowedEmailDomain(allowedEmailPatterns);
+    res.status(403).json({
+      authenticated: false,
+      requiresTwoFactor: false,
+      requiresEmail: true,
+      error: 'email_not_allowed',
+      message: allowedDomain
+        ? `Use your @${allowedDomain} email to access this workspace.`
+        : 'This email is not allowed for this workspace.',
+    });
+    return true;
+  }
   const expectedDeviceId = extractExpectedDeviceId(req, null);
   const resolvedAgentId = await resolveWorkspaceAuthAgentId(req);
   const shouldResetChallenge =
     req.query?.resetChallenge === '1' ||
     sanitizeHeaderValue(req.headers?.['x-aglit-force-challenge-reset']) === '1';
+
+  if (!shouldResetChallenge && !existingToken) {
+    res.json({
+      authenticated: true,
+      authMode: 'email',
+      requiresApiKey: false,
+      requiresEmail: false,
+      ...buildRemoteResolvedContextPayload({
+        authenticatedEmail: trustedOAuthEmail,
+        deviceId: expectedDeviceId,
+        resolvedAgentId,
+        referenceAccess,
+      }),
+      aglitAccess: referenceAccess,
+    });
+    return true;
+  }
 
   if (!shouldResetChallenge && existingToken) {
     const tokenResult = await remoteSessionService.validateSessionToken({

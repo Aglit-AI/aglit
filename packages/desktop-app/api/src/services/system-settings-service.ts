@@ -155,13 +155,20 @@ export interface SystemSettings {
  */
 @singleton()
 export class SystemSettingsService {
+  private static readonly SETTINGS_DATABASE = 'system-settings';
+
   constructor(@inject('StorageManager') private storageManager: FileStorageManager) {}
 
   /**
    * Get all system settings - always reads fresh from disk
    */
   async getSettings(): Promise<SystemSettings> {
-    return (await this.storageManager.get<SystemSettings>('systemSettings', 'settings')) || {};
+    return (
+      (await this.storageManager.get<SystemSettings>(
+        SystemSettingsService.SETTINGS_DATABASE,
+        'settings'
+      )) || {}
+    );
   }
 
   /**
@@ -171,7 +178,7 @@ export class SystemSettingsService {
   async ensureInstalledAt(): Promise<void> {
     const settings = await this.getSettings();
     if (!settings.installedAt) {
-      await this.storageManager.put('systemSettings', 'settings', {
+      await this.storageManager.put(SystemSettingsService.SETTINGS_DATABASE, 'settings', {
         ...settings,
         installedAt: new Date().toISOString(),
       });
@@ -234,7 +241,7 @@ export class SystemSettingsService {
       updatedAt: new Date().toISOString(),
     };
 
-    await this.storageManager.put('systemSettings', 'settings', newSettings);
+    await this.storageManager.put(SystemSettingsService.SETTINGS_DATABASE, 'settings', newSettings);
 
     return { ...newSettings };
   }

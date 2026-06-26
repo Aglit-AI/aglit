@@ -959,6 +959,12 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       height = streamContainerSize.height;
       width = Math.round(height * sourceAspect);
     }
+    width = Math.min(width, effectiveRenderSurfaceSize.width);
+    height = Math.round(width / sourceAspect);
+    if (height > effectiveRenderSurfaceSize.height) {
+      height = effectiveRenderSurfaceSize.height;
+      width = Math.round(height * sourceAspect);
+    }
     return {
       width: Math.max(1, Math.floor(width)),
       height: Math.max(1, Math.floor(height)),

@@ -112,6 +112,7 @@ type ActiveWebRtcHostConnection = {
   pollTimer: number | null;
   perfStatsTimer: number | null;
   lastHostStatsSample: HostWebRtcPerfSample | null;
+  lastHostQualityPayload: Record<string, unknown> | null;
   stalledCaptureSampleCount: number;
   recoveringStalledCapture: boolean;
   recoverStalledCapture: ((reason: string, payload: Record<string, unknown>) => void) | null;
@@ -1255,6 +1256,7 @@ const logWebRtcHostPerfStats = async (connection: ActiveWebRtcHostConnection): P
         }
       : null,
   };
+  connection.lastHostQualityPayload = qualityPayload;
 
   if (captureLooksStalled) {
     connection.stalledCaptureSampleCount += 1;
@@ -2607,6 +2609,7 @@ export function RemoteDesktopWebRtcHostProvider({
           pollTimer: null,
           perfStatsTimer: null,
           lastHostStatsSample: null,
+          lastHostQualityPayload: null,
           stalledCaptureSampleCount: 0,
           recoveringStalledCapture: false,
           recoverStalledCapture: null,
@@ -3783,6 +3786,7 @@ export function RemoteDesktopWebRtcHostProvider({
             captureSettings:
               typeof videoTrack?.getSettings === 'function' ? videoTrack.getSettings() : null,
             senderEncodings: videoSender?.getParameters().encodings ?? null,
+            lastHostQuality: connection.lastHostQualityPayload,
           };
         }),
         seenPendingSessionIds: Array.from(seenPendingSessionIdsRef.current),

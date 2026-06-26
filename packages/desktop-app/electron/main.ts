@@ -6880,21 +6880,23 @@ async function initializeServices() {
         container.resolve<DesktopAppSecurityService>(DesktopAppSecurityService);
       container.registerInstance('DesktopAppSecurityService', desktopAppSecurityService);
 
-      const allAgents = await agentManagementService.getAllAgents(true);
-      const agentsToWarm = allAgents
-        .filter(agent => agent.prewarmOnStartup === true && agent.disabled !== true)
-        .map(agent => agent.id);
       const startupAgentPrewarmEnabled =
         String(process.env.AGLIT_ENABLE_AGENT_PREWARM_ON_STARTUP ?? '').trim() === '1';
-      if (agentsToWarm.length > 0 && startupAgentPrewarmEnabled) {
+      if (startupAgentPrewarmEnabled) {
+        const allAgents = await agentManagementService.getAllAgents(true);
+        const agentsToWarm = allAgents
+          .filter(agent => agent.prewarmOnStartup === true && agent.disabled !== true)
+          .map(agent => agent.id);
+        if (agentsToWarm.length > 0) {
+          console.log(
+            `🔥 Scheduling warm containers for ${agentsToWarm.length} agent(s): ${agentsToWarm.join(', ')}`
+          );
+          // Don't await - let prewarm run in background
+          void warmSessionManager.prewarmAgents(agentsToWarm);
+        }
+      } else {
         console.log(
-          `🔥 Scheduling warm containers for ${agentsToWarm.length} agent(s): ${agentsToWarm.join(', ')}`
-        );
-        // Don't await - let prewarm run in background
-        void warmSessionManager.prewarmAgents(agentsToWarm);
-      } else if (agentsToWarm.length > 0) {
-        console.log(
-          '🧊 Startup agent prewarm skipped (lazy-on-demand mode). Set AGLIT_ENABLE_AGENT_PREWARM_ON_STARTUP=1 to enable.'
+          '🧊 Startup agent prewarm scan skipped (lazy-on-demand mode). Set AGLIT_ENABLE_AGENT_PREWARM_ON_STARTUP=1 to enable.'
         );
       }
       logTiming('ServicesBeforeExpress', startTime);
@@ -6917,7 +6919,12 @@ async function initializeServices() {
       try {
         const settings = await systemSettingsService.getSettings();
         const workerEnabled = settings?.vmExecutionConfig?.workerMode !== false;
-        await remoteAccessService.setWorkerModeEnabled(workerEnabled);
+        void remoteAccessService.setWorkerModeEnabled(workerEnabled).catch(error => {
+          console.warn(
+            '[Startup] Failed to configure remote access worker mode in background:',
+            error instanceof Error ? error.message : error
+          );
+        });
       } catch (error) {
         console.warn(
           '[Startup] Failed to ensure user remote access after initialization:',

@@ -451,7 +451,9 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   try {
     const settings = await systemSettingsService.getSettings();
     const workerEnabled = settings?.vmExecutionConfig?.workerMode !== false;
-    await remoteAccessService.setWorkerModeEnabled(workerEnabled);
+    void remoteAccessService.setWorkerModeEnabled(workerEnabled).catch(error => {
+      console.warn('[Bootstrap] Failed to configure remote access worker mode in background:', error);
+    });
   } catch (error) {
     console.warn('[Bootstrap] Failed to configure remote access worker mode:', error);
   }
