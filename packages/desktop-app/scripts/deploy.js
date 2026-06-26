@@ -5347,16 +5347,16 @@ async function prepareManagedMacFastPayload({
     if (reusedBundle?.appPath && fs.existsSync(reusedBundle.appPath)) {
       const startedAt = Date.now();
       const resourcesDir = path.join(reusedBundle.appPath, 'Contents', 'Resources');
-      log('Preparing managed macOS unpacked-runtime delta from reusable bundle skeleton.');
+      log('Preparing managed macOS fast payload from reusable bundle skeleton.');
       patchManagedResourcesTree({ resourcesDir, mode: 'unpacked-runtime-only' });
       success(
-        `Prepared managed macOS fast payload in ${((Date.now() - startedAt) / 1000).toFixed(1)}s (unpacked-runtime-only)`
+        `Prepared managed macOS fast payload in ${((Date.now() - startedAt) / 1000).toFixed(1)}s (patched full app)`
       );
       return {
         sourceApp: reusedBundle.appPath,
-        mode: 'fast-patch',
-        patchMode: 'unpacked-runtime-only',
-        extraArgs: ['--unpacked-runtime-only', '--no-sign'],
+        mode: 'full',
+        patchMode: 'full-bundle',
+        extraArgs: ['--no-sign'],
       };
     }
     log('No reusable managed macOS bundle skeleton found; packaging a coherent staged full bundle.');
