@@ -4051,7 +4051,16 @@ try:
                 except Exception as exc:
                     print(f'warning: guest deploy cache prune failed; continuing rollout: {exc}')
                 free_kib = guest_free_kib(vm_name)
-                use_asar_patch = delta_js_only or free_kib < guest_full_bundle_min_free_kib
+                use_asar_patch = delta_js_only or delta_unpacked_runtime_only
+                if (
+                    free_kib < guest_full_bundle_min_free_kib
+                    and not use_asar_patch
+                ):
+                    print(
+                        f'guest free space is low ({free_kib} KiB), but this is a managed '
+                        'full-bundle rollout; continuing with supervised staged promotion '
+                        'instead of falling back to unsafe in-place delta deploy'
+                    )
                 if delta_unpacked_runtime_only:
                     print(
                         'managed unpacked-runtime delta flag is set, but this rollout staged a full app bundle; '
@@ -6908,7 +6917,16 @@ try:
                 except Exception as exc:
                     print(f'warning: guest deploy cache prune failed; continuing rollout: {exc}')
                 free_kib = guest_free_kib(vm_name)
-                use_asar_patch = delta_js_only or free_kib < guest_full_bundle_min_free_kib
+                use_asar_patch = delta_js_only or delta_unpacked_runtime_only
+                if (
+                    free_kib < guest_full_bundle_min_free_kib
+                    and not use_asar_patch
+                ):
+                    print(
+                        f'guest free space is low ({free_kib} KiB), but this is a managed '
+                        'full-bundle rollout; continuing with supervised staged promotion '
+                        'instead of falling back to unsafe in-place delta deploy'
+                    )
                 if delta_unpacked_runtime_only:
                     print(
                         'managed unpacked-runtime delta flag is set, but this rollout staged a full app bundle; '
