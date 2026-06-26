@@ -32,6 +32,7 @@ const WORKSPACE_SUBDOMAIN_FILTER = (() => {
   return /^[a-z0-9][a-z0-9-]{0,63}$/.test(normalized) ? normalized : '';
 })();
 const SHOULD_PROBE_HEALTH = process.argv.includes('--probe-health') || Boolean(DEVICE_ID_FILTER);
+const HEALTH_PROBE_TIMEOUT_MS = 8000;
 
 function normalizeArgValue(value) {
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : '';
@@ -780,6 +781,49 @@ const scopedRemoteDeviceKey = entry =>
 const scopedRemoteDevicePrefix = entry =>
   `workspace-device:scope:${entry.scopeType}:${entry.scopeId}:`;
 
+const probeManagedDeviceHealth = async entry => {
+  if (!SHOULD_PROBE_HEALTH) {
+    return '';
+  }
+  const deviceId = normalizeOptionalString(entry.deviceId).toLowerCase();
+  if (!deviceId || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(deviceId)) {
+    return '';
+  }
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), HEALTH_PROBE_TIMEOUT_MS);
+  try {
+    const response = await fetch(`https://${deviceId}-api.aglit.ai/remote-access/api/health`, {
+      signal: controller.signal,
+      headers: {
+        Accept: 'application/json',
+      },
+    });
+    if (!response.ok) {
+      console.warn(
+        `[sync-managed-device-registry] health probe failed for ${entry.deviceId}: ${response.status}`
+      );
+      return '';
+    }
+    const payload = await response.json().catch(() => null);
+    if (payload && typeof payload === 'object' && payload.status === 'ok') {
+      return NOW_ISO;
+    }
+    console.warn(
+      `[sync-managed-device-registry] health probe returned non-ok payload for ${entry.deviceId}`
+    );
+    return '';
+  } catch (error) {
+    console.warn(
+      `[sync-managed-device-registry] health probe failed for ${entry.deviceId}: ${
+        error instanceof Error ? error.message : String(error)
+      }`
+    );
+    return '';
+  } finally {
+    clearTimeout(timeoutId);
+  }
+};
+
 const buildScopedRemoteDeviceRecord = (entry, tunnelRecord) => {
   const device =
     (Array.isArray(tunnelRecord.devices)
@@ -830,7 +874,7 @@ const syncEntry = async entry => {
     globalRemoteDeviceKey(entry.deviceId)
   );
   const globalManagedDevice = globalManagedDeviceRaw ? JSON.parse(globalManagedDeviceRaw) : null;
-  const probedHealthyAt = '';
+  const probedHealthyAt = await probeManagedDeviceHealth(entry);
 
   const updatedTunnelRecord = buildUpdatedTunnelRecord(tunnelRecord, entry, { probedHealthyAt });
   kvPut('USER_TUNNELS', entry.ownerUserId, JSON.stringify(updatedTunnelRecord));
