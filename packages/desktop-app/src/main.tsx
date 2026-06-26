@@ -46,10 +46,12 @@ if (typeof window !== 'undefined' && legacyRemoteSurfaceRedirectPath) {
 }
 const isRemoteAccessPath =
   startupPathname === '/remote-access' || startupPathname.startsWith('/remote-access/');
+const isLegacyLocalRemoteDesktopHostPath = startupPathname === '/host-remote-desktop';
 const isInjectedRemoteSurface =
   typeof window !== 'undefined' && readMetaContent('aglit-app-surface') === 'remote';
 const isRemotePageMode =
   isInjectedRemoteSurface ||
+  isLegacyLocalRemoteDesktopHostPath ||
   isRemoteRuntimeScoped() ||
   (typeof window !== 'undefined' && isRemoteDevHostLocation(window.location)) ||
   startupPathname.startsWith('/devices/') ||
