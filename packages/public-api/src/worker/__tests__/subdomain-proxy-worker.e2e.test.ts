@@ -68,6 +68,22 @@ describe('subdomain proxy worker', () => {
     );
   });
 
+  it('redirects the retired aglit subdomain to the canonical app host', async () => {
+    const env = createEnv();
+
+    const response = await app.request(
+      `https://${'aglit'}.aglit.ai/remote-access?mode=chat`,
+      { method: 'GET' },
+      env
+    );
+
+    expect(response.status).toBe(301);
+    expect(response.headers.get('location')).toBe(
+      'https://app.aglit.ai/remote-access?mode=chat'
+    );
+    expect(env.PUBLIC_API.fetch).not.toHaveBeenCalled();
+  });
+
   it('does not double-prefix vanity remote-access bundle assets in production', async () => {
     const env = createEnv();
     (env.PUBLIC_API.fetch as jest.Mock).mockResolvedValue(
@@ -319,7 +335,7 @@ describe('subdomain proxy worker', () => {
     );
 
     const response = await app.request(
-      'http://aglit.localhost:8788/remote-access/assets/company-assets/anthropic/company-logo.png',
+      'http://anthropic.localhost:8788/remote-access/assets/company-assets/anthropic/company-logo.png',
       { method: 'GET' },
       env
     );
@@ -328,7 +344,7 @@ describe('subdomain proxy worker', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     const [request] = fetchSpy.mock.calls[0] ?? [];
     expect((request as Request).url).toBe(
-      'http://localhost:8787/remote-access/assets/company-assets/anthropic/company-logo.png'
+      'http://127.0.0.1:8787/remote-access/assets/company-assets/anthropic/company-logo.png'
     );
     expect((request as Request).headers.get('x-aglit-vanity-subdomain')).toBe('anthropic');
     expect((request as Request).headers.get('x-aglit-resolved-workspace-id')).toBe(
@@ -348,7 +364,7 @@ describe('subdomain proxy worker', () => {
     );
 
     const response = await app.request(
-      'http://aglit.localhost:8788/logo-icon.png',
+      'http://anthropic.localhost:8788/logo-icon.png',
       { method: 'GET' },
       env
     );
@@ -356,7 +372,7 @@ describe('subdomain proxy worker', () => {
     expect(response.status).toBe(200);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     const [request] = fetchSpy.mock.calls[0] ?? [];
-    expect((request as Request).url).toBe('http://localhost:8787/remote-access/logo-icon.png');
+    expect((request as Request).url).toBe('http://127.0.0.1:8787/remote-access/logo-icon.png');
     expect((request as Request).headers.get('x-aglit-vanity-subdomain')).toBe('anthropic');
     expect((request as Request).headers.get('x-aglit-resolved-workspace-id')).toBe(
       ANTHROPIC_WORKSPACE_ID
@@ -373,7 +389,7 @@ describe('subdomain proxy worker', () => {
       })
     );
 
-    const response = await app.request('http://aglit.localhost:8788/', { method: 'GET' }, env);
+    const response = await app.request('http://anthropic.localhost:8788/', { method: 'GET' }, env);
 
     expect(response.status).toBe(200);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
@@ -426,7 +442,7 @@ describe('subdomain proxy worker', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     const [request] = fetchSpy.mock.calls[0] ?? [];
     expect((request as Request).url).toBe(
-      'http://localhost:8787/remote-access?workspaceId=workspace-123'
+      'http://127.0.0.1:8787/remote-access?workspaceId=workspace-123'
     );
   });
 
@@ -451,7 +467,7 @@ describe('subdomain proxy worker', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     const [request] = fetchSpy.mock.calls[0] ?? [];
     expect((request as Request).url).toBe(
-      'http://localhost:8787/devices/device-1/workspaces/workspace-123/desktop?forceComputer=1'
+      'http://127.0.0.1:8787/devices/device-1/workspaces/workspace-123/desktop?forceComputer=1'
     );
   });
 

@@ -463,6 +463,7 @@ const LOCAL_DESKTOP_API_EXACT_PATHS = new Set([
   '/company/roles',
 ]);
 const LOCAL_WORKER_LOOPBACK_HOST = '127.0.0.1';
+const RETIRED_PRODUCTION_SUBDOMAINS = new Set(['aglit']);
 
 const isLocalDesktopApiPath = (pathname: string): boolean => {
   if (LOCAL_DESKTOP_API_EXACT_PATHS.has(pathname)) {
@@ -731,6 +732,21 @@ app.all('*', async c => {
       redirectUrl,
     });
     return Response.redirect(redirectUrl, 301);
+  }
+
+  const productionDomainRoot = 'aglit.ai';
+  const retiredSubdomainSuffix = `.${productionDomainRoot}`;
+  if ((c.env as Env).ENVIRONMENT === 'production' && hostname.endsWith(retiredSubdomainSuffix)) {
+    const retiredSubdomain = hostname.slice(0, -retiredSubdomainSuffix.length);
+    if (RETIRED_PRODUCTION_SUBDOMAINS.has(retiredSubdomain)) {
+      const redirectUrl = `${getHostedPublicApiOrigin()}${url.pathname}${url.search}`;
+      logEvent(c, 'RETIRED_SUBDOMAIN_REDIRECT', {
+        hostname,
+        subdomainHash: retiredSubdomain,
+        redirectUrl,
+      });
+      return Response.redirect(redirectUrl, 301);
+    }
   }
 
   logEvent(c, 'REQUEST_START', {
