@@ -13,7 +13,6 @@ import type { SessionConversation, ToolApprovalMode, ToolExecutionRecord } from 
 import { normalizeProviderInput, providerDisplayLabel } from '@aglit-ai/types';
 import {
   Bot,
-  BrainCircuit,
   Bug,
   Maximize2,
   Monitor,
@@ -583,9 +582,9 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
               ) : null}
               {typeof onOpenIntelligenceDialog === 'function' ? (
                 <LauncherMenuItem
-                  icon={<BrainCircuit className="h-[11px] w-[11px]" />}
-                  label="Intelligence"
-                  subtitle="Memories and instructions"
+                  icon={<Bot className="h-[11px] w-[11px]" />}
+                  label={settingsLabel}
+                  subtitle="System prompt, memory, equipment, access"
                   onClick={() => {
                     setMenuOpen(false);
                     onOpenIntelligenceDialog();
@@ -959,7 +958,7 @@ export function DesktopChatHeader({
         }
         stickyChatWindowToggleDisabled={stickyChatWindowLoading}
         onOpenPermissionsDialog={() => setActiveAgentDialog('security')}
-        onOpenIntelligenceDialog={() => setActiveAgentDialog('intelligence')}
+        onOpenIntelligenceDialog={handleOpenMemory}
         onReportIssue={onReportIssue}
         onCloseWindow={handleCloseWindow}
         suppressBorder={suppressBorder}
