@@ -2,7 +2,7 @@ import { useTypedTranslation } from '@/i18n';
 
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 
-import type { AgentFact } from '@aglit-ai/types';
+import type { AgentFact, AgentSecurityConfig } from '@aglit-ai/types';
 import {
   Bot,
   ChevronLeft,
@@ -17,12 +17,15 @@ import {
   Shield,
   Sparkles,
   Trash2,
-  X,
+  UserPlus,
+  Zap,
 } from 'lucide-react';
 
 import { getApiUrl } from '../../../config/api';
 import { executeTool } from '../../../hooks/useToolsAPI';
 import { Dialog } from '../../Dialog';
+import { SessionSecurityTab } from './SessionSecurityTab';
+import { useSessionProfiles } from './useSessionProfiles';
 
 const ITEMS_PER_PAGE = 5;
 const formatTimestamp = (value?: string) => {
@@ -100,6 +103,7 @@ function TabHeader({
 
 export type AgentMemoryTab =
   | 'overview'
+  | 'team'
   | 'learnings'
   | 'proposals'
   | 'facts'
@@ -169,6 +173,7 @@ interface AgentConfigData {
   permissions?: unknown;
   tools?: unknown[];
   toolIds?: string[];
+  securityConfig?: AgentSecurityConfig;
   securityProfileId?: string;
 }
 
@@ -784,8 +789,25 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
       .sort();
   }, [agentConfig?.permissions]);
 
+  const emptyToolsById = useMemo(() => new Map<string, { id?: string; name: string }>(), []);
+  const { sessionProfileIds, fetchedProfiles } = useSessionProfiles({
+    currentSession: null,
+    agentSecurityConfig: agentConfig?.securityConfig,
+    availableToolsById: emptyToolsById,
+    isPublicLayout: false,
+  });
+
+  const agentSessionProfiles = useMemo(
+    () => ({
+      ...sessionProfileIds,
+      ...fetchedProfiles,
+    }),
+    [fetchedProfiles, sessionProfileIds]
+  );
+
   const tabs: { id: AgentMemoryTab; label: string; icon: React.ReactNode }[] = [
     { id: 'overview', label: 'Config', icon: <Bot className="h-3.5 w-3.5" /> },
+    { id: 'team', label: 'Team Energy', icon: <Zap className="h-3.5 w-3.5" /> },
     { id: 'learnings', label: 'Learnings', icon: <Lightbulb className="h-3.5 w-3.5" /> },
     { id: 'proposals', label: 'Proposals', icon: <Sparkles className="h-3.5 w-3.5" /> },
     { id: 'facts', label: 'Facts', icon: <Pin className="h-3.5 w-3.5" /> },
@@ -797,24 +819,6 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
       icon: <MessageSquareText className="h-3.5 w-3.5" />,
     },
   ];
-
-  const customHeader = (
-    <div className="flex items-center justify-between px-3 sm:px-4 py-2 sm:py-2.5 bg-slate-800/60 border-b border-slate-700/40 flex-shrink-0">
-      <div className="flex items-center gap-2">
-        <Bot className="h-4 w-4 text-sky-400" />
-        <h2 className="text-[11px] sm:text-xs font-semibold text-slate-200">Agent Settings</h2>
-        <span className="hidden text-[11px] text-slate-500 sm:inline">{agentDisplayName}</span>
-      </div>
-      <button
-        type="button"
-        onClick={onClose}
-        className="p-1 rounded hover:bg-slate-700/50 text-slate-400 hover:text-slate-200 transition-colors"
-        aria-label={t('dialogs.closeDialog')}
-      >
-        <X size={14} />
-      </button>
-    </div>
-  );
 
   const renderOverviewTab = () => (
     <div className="space-y-3">
@@ -885,6 +889,86 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
     </div>
   );
 
+  const renderTeamEnergyTab = () => {
+    const energyWindows = [
+      {
+        label: '5 hour',
+        percentLabel: 'Pending',
+        remainingLabel: 'Shared pool',
+        resetLabel: 'Updates with live usage',
+      },
+      {
+        label: 'Weekly',
+        percentLabel: 'Pending',
+        remainingLabel: 'Shared pool',
+        resetLabel: 'Updates with live usage',
+      },
+    ];
+
+    return (
+      <div className="space-y-3">
+        <div className="rounded-lg border border-amber-300/20 bg-amber-300/10 p-3">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div className="min-w-0 space-y-1">
+              <div className="flex items-center gap-2">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-amber-300/20 bg-amber-300/10 text-amber-200">
+                  <Zap className="h-4 w-4" />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-[11px] font-semibold uppercase text-amber-100/90">
+                    Team Energy
+                  </div>
+                  <div className="truncate text-[11px] text-slate-400">
+                    Default team pool - 1 team share
+                  </div>
+                </div>
+              </div>
+              <p className="max-w-xl text-xs leading-5 text-slate-300">
+                This employee uses shared team energy. You can get more energy by hiring more
+                employees.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled
+              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md border border-amber-300/25 bg-amber-300/10 px-2.5 py-1.5 text-[11px] font-semibold text-amber-50 opacity-60"
+            >
+              <UserPlus className="h-3.5 w-3.5" />
+              Hire
+            </button>
+          </div>
+        </div>
+
+        <div className="grid gap-2 sm:grid-cols-2">
+          {energyWindows.map(window => (
+            <div
+              key={window.label}
+              className="rounded-lg border border-slate-800/70 bg-slate-900/70 px-3 py-2.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-slate-200">{window.label}</span>
+                <span className="text-[11px] text-slate-400">{window.percentLabel} used</span>
+              </div>
+              <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-800">
+                <div className="h-full w-0 rounded-full bg-amber-300" />
+              </div>
+              <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px] text-slate-500">
+                <span className="truncate">{window.remainingLabel}</span>
+                <span className="shrink-0">{window.resetLabel}</span>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className="rounded-lg border border-slate-800/70 bg-slate-950/50 p-3 text-xs leading-5 text-slate-400">
+          Live team energy allocation currently flows through session settings. Agent settings shows
+          the same team-energy concept, but does not expose billing, checkout, password, or payment
+          data.
+        </div>
+      </div>
+    );
+  };
+
   const renderDesignsTab = () => (
     <div className="space-y-3">
       <div className="rounded-lg border border-slate-800/70 bg-slate-900/70 p-3">
@@ -927,6 +1011,7 @@ flowchart LR
 
   const renderSecurityTab = () => (
     <div className="space-y-3">
+      <SessionSecurityTab sessionProfiles={agentSessionProfiles} />
       <div className="rounded-lg border border-slate-800/70 bg-slate-900/70 p-3">
         <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
           <KeyRound className="h-3.5 w-3.5" />
@@ -1717,13 +1802,13 @@ flowchart LR
     <Dialog
       isOpen={isOpen}
       onClose={onClose}
-      headerContent={customHeader}
+      title="Agent Settings"
+      description={agentDisplayName}
+      headerIcon={<Bot className="h-[18px] w-[18px]" />}
       maxWidth="4xl"
       zIndex={100015}
-      showCloseButton={false}
-      variant="floating-window"
-      overlayClassName="pointer-events-none"
-      contentClassName="pointer-events-auto px-2 sm:px-3 py-2 sm:py-3"
+      contentClassName="px-2 py-2 sm:px-3 sm:py-3"
+      fullScreenOnCompact
     >
       <div className="grid min-h-[360px] gap-3 text-xs sm:grid-cols-[150px_minmax(0,1fr)] sm:text-sm">
         <div className="overflow-x-auto sm:overflow-visible">
@@ -1758,6 +1843,7 @@ flowchart LR
 
           <div className="max-h-[380px] overflow-y-auto pr-1">
             {activeTab === 'overview' && renderOverviewTab()}
+            {activeTab === 'team' && renderTeamEnergyTab()}
             {activeTab === 'learnings' && renderLearningsTab()}
             {activeTab === 'proposals' && renderProposalsTab()}
             {activeTab === 'facts' && renderFactsTab()}

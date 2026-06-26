@@ -37,6 +37,7 @@ interface DialogProps {
   title?: string;
   description?: string;
   showHeaderIcon?: boolean;
+  headerIcon?: React.ReactNode;
   children: React.ReactNode;
   maxWidth?: 'sm' | 'md' | 'lg' | 'xl' | '2xl' | '3xl' | '4xl' | '5xl' | '6xl' | '7xl';
   showCloseButton?: boolean;
@@ -65,6 +66,7 @@ export const Dialog = memo(function Dialog({
   title,
   description,
   showHeaderIcon = true,
+  headerIcon,
   children,
   maxWidth = 'sm',
   showCloseButton = true,
@@ -167,7 +169,7 @@ export const Dialog = memo(function Dialog({
         <div className="flex items-center gap-3">
           {showHeaderIcon ? (
             <span className="inline-flex h-10 w-10 flex-none items-center justify-center rounded-xl border border-slate-700/70 bg-slate-900/85 text-cyan-200">
-              <Sparkles className="h-[18px] w-[18px]" />
+              {headerIcon ?? <Sparkles className="h-[18px] w-[18px]" />}
             </span>
           ) : null}
           <div className="flex flex-col gap-1">
