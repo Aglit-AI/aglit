@@ -1951,12 +1951,79 @@ h6 {
   opacity: 0.7;
 }
 
+.aglit-new-chat-surface.is-remote-launched-desktop {
+  background: #000 !important;
+}
+
+.aglit-new-chat-surface.is-remote-launched-desktop .aglit-new-chat-grain {
+  display: none;
+}
+
+.aglit-new-chat-main-shell.is-remote-launched-desktop {
+  padding: 0 !important;
+}
+
 .aglit-new-chat-desktop-frame {
   background: transparent !important;
   border-color: transparent !important;
   box-shadow: none !important;
   --aglit-new-chat-panel-width: 380px;
   --aglit-new-chat-panel-gap: 32px;
+}
+
+.aglit-new-chat-remote-desktop-panel,
+.aglit-new-chat-desktop-frame.is-remote-launched-desktop {
+  min-height: 100dvh !important;
+  height: 100dvh !important;
+  width: 100dvw !important;
+  overflow: hidden !important;
+  border-radius: 0 !important;
+  background: #000 !important;
+}
+
+.aglit-new-chat-desktop-frame.is-remote-launched-desktop .aglit-new-chat-stream-stage,
+.aglit-new-chat-desktop-frame.is-remote-launched-desktop
+  .aglit-new-chat-stream-stage.is-chat-open {
+  position: absolute;
+  inset: 0;
+  right: 0;
+  min-height: 100%;
+  width: 100%;
+  border-radius: 0;
+  background: #000;
+  box-shadow: none;
+}
+
+.aglit-new-chat-desktop-frame.is-remote-launched-desktop .aglit-new-chat-stream-focused-layout,
+.aglit-new-chat-desktop-frame.is-remote-launched-desktop .aglit-new-chat-stream-primary {
+  height: 100dvh;
+  min-height: 100dvh;
+  width: 100dvw;
+  max-width: 100dvw;
+  border-radius: 0;
+}
+
+.aglit-new-chat-desktop-frame.is-remote-launched-desktop .aglit-new-chat-stream-preview-rail,
+.aglit-new-chat-desktop-frame.is-remote-launched-desktop .aglit-new-chat-drawer,
+.aglit-new-chat-desktop-frame.is-remote-launched-desktop .aglit-new-chat-composer-dock,
+.aglit-new-chat-desktop-frame.is-remote-launched-desktop .aglit-new-chat-stream-placeholder,
+.aglit-new-chat-desktop-frame.is-remote-launched-desktop .aglit-new-chat-desktop-thumb {
+  display: none !important;
+}
+
+.aglit-new-chat-desktop-frame.is-remote-launched-desktop [data-testid='webrtc-live-stream-player'],
+.aglit-new-chat-desktop-frame.is-remote-launched-desktop
+  [data-testid='webrtc-live-stream-interactive-container'],
+.aglit-new-chat-desktop-frame.is-remote-launched-desktop
+  [data-testid='webrtc-live-stream-surface'],
+.aglit-new-chat-desktop-frame.is-remote-launched-desktop
+  [data-testid='webrtc-live-stream-video'] {
+  inset: 0 !important;
+  height: 100dvh !important;
+  min-height: 100dvh !important;
+  width: 100dvw !important;
+  max-width: 100dvw !important;
+  padding-top: 0 !important;
 }
 
 .aglit-new-chat-stream-stage {

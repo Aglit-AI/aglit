@@ -2317,6 +2317,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
     [agentId, routeAgentId, routeSessionInitAgentId]
   );
   const isRemoteScopedRoute = isRemoteScopedLocation();
+  const isRemoteLaunchedDesktopView = React.useMemo(() => {
+    if (typeof window === 'undefined' || !isRemoteScopedRoute) {
+      return false;
+    }
+    return new URLSearchParams(window.location.search).get('remoteLaunched') === '1';
+  }, [isRemoteScopedRoute, routeSessionId, routeView]);
   const sessionLaunchAgentId = agentId;
   const remoteScopedAgentReady = !isRemoteScopedRoute || Boolean(selectedWorkspaceTaskScopeId);
   const activeSessionsScopeKey = isRemoteScopedRoute
@@ -7162,7 +7168,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
   if (shouldShowWorkspaceLoading) {
     return (
       <div
-        className={`aglit-new-chat-surface relative flex h-full min-h-full flex-col overflow-hidden text-neutral-950 ${themeSurfaceClassName}`}
+        className={`aglit-new-chat-surface relative flex h-full min-h-full flex-col overflow-hidden text-neutral-950 ${themeSurfaceClassName} ${
+          isRemoteLaunchedDesktopView ? 'is-remote-launched-desktop' : ''
+        }`}
         style={
           {
             WebkitAppRegion: 'no-drag',
@@ -7171,7 +7179,66 @@ export const NewChatPage = React.memo(function NewChatPage() {
         }
       >
         <div className="aglit-new-chat-grain pointer-events-none fixed inset-0" />
-        <div className="relative z-20 flex h-full min-h-0 w-full flex-col px-5 pb-5 pt-4 sm:px-7 sm:pb-7">
+        <div
+          className={`aglit-new-chat-main-shell relative z-20 flex h-full min-h-0 w-full flex-col px-5 pb-5 pt-4 sm:px-7 sm:pb-7 ${
+            isRemoteLaunchedDesktopView ? 'is-remote-launched-desktop' : ''
+          }`}
+        >
+          {!isRemoteLaunchedDesktopView ? (
+            <RemoteWorkspaceHeader
+              selector={remoteWorkspaceHeaderSelector}
+              chatsOpen={chatsDrawerOpen}
+              tasksOpen={false}
+              showChatToggle={false}
+              todoCount={queuedMessages.length}
+              chatMode={activeChatSessionId ? 'existing' : 'new'}
+              onToggleChats={() => {
+                setChatsDrawerOpen(open => !open);
+              }}
+              onToggleTasks={handleOpenTasksPage}
+              tasksHref={tasksHref}
+              brandHref={newChatHref}
+              onBrandClick={handleOpenNewChatPage}
+              onNewChat={handleOpenNewChatPage}
+              newChatHref={newChatHref}
+            />
+          ) : null}
+          <div className="mx-auto flex w-full max-w-[760px] flex-1 flex-col px-1">
+            <RemoteWorkspaceLoadingState />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={`aglit-new-chat-surface relative flex h-full min-h-full flex-col overflow-hidden text-neutral-950 ${themeSurfaceClassName} ${
+        isRemoteLaunchedDesktopView ? 'is-remote-launched-desktop' : ''
+      }`}
+      style={
+        {
+          WebkitAppRegion: 'no-drag',
+          ...workspaceThemeStyle,
+          ...pageSurfaceStyle,
+        } as React.CSSProperties
+      }
+    >
+      {!useWorkspaceTaskRailOnly && !isRemoteLaunchedDesktopView ? (
+        <HomePersonalizationPanel
+          agentId={agentId}
+          sessionId={draftSessionId}
+          onPersonalizationChange={setHomePersonalization}
+          personalization={combinedPersonalization}
+        />
+      ) : null}
+      <div className="aglit-new-chat-grain pointer-events-none fixed inset-0" />
+      <div
+        className={`aglit-new-chat-main-shell relative z-20 flex h-full min-h-0 w-full flex-col px-5 pb-5 pt-4 sm:px-7 sm:pb-7 ${
+          isRemoteLaunchedDesktopView ? 'is-remote-launched-desktop' : ''
+        }`}
+      >
+        {!isRemoteLaunchedDesktopView ? (
           <RemoteWorkspaceHeader
             selector={remoteWorkspaceHeaderSelector}
             chatsOpen={chatsDrawerOpen}
@@ -7189,56 +7256,19 @@ export const NewChatPage = React.memo(function NewChatPage() {
             onNewChat={handleOpenNewChatPage}
             newChatHref={newChatHref}
           />
-          <div className="mx-auto flex w-full max-w-[760px] flex-1 flex-col px-1">
-            <RemoteWorkspaceLoadingState />
-          </div>
-        </div>
-      </div>
-    );
-  }
+        ) : null}
 
-  return (
-    <div
-      className={`aglit-new-chat-surface relative flex h-full min-h-full flex-col overflow-hidden text-neutral-950 ${themeSurfaceClassName}`}
-      style={
-        {
-          WebkitAppRegion: 'no-drag',
-          ...workspaceThemeStyle,
-          ...pageSurfaceStyle,
-        } as React.CSSProperties
-      }
-    >
-      {!useWorkspaceTaskRailOnly ? (
-        <HomePersonalizationPanel
-          agentId={agentId}
-          sessionId={draftSessionId}
-          onPersonalizationChange={setHomePersonalization}
-          personalization={combinedPersonalization}
-        />
-      ) : null}
-      <div className="aglit-new-chat-grain pointer-events-none fixed inset-0" />
-      <div className="relative z-20 flex h-full min-h-0 w-full flex-col px-5 pb-5 pt-4 sm:px-7 sm:pb-7">
-        <RemoteWorkspaceHeader
-          selector={remoteWorkspaceHeaderSelector}
-          chatsOpen={chatsDrawerOpen}
-          tasksOpen={false}
-          showChatToggle={false}
-          todoCount={queuedMessages.length}
-          chatMode={activeChatSessionId ? 'existing' : 'new'}
-          onToggleChats={() => {
-            setChatsDrawerOpen(open => !open);
-          }}
-          onToggleTasks={handleOpenTasksPage}
-          tasksHref={tasksHref}
-          brandHref={newChatHref}
-          onBrandClick={handleOpenNewChatPage}
-          onNewChat={handleOpenNewChatPage}
-          newChatHref={newChatHref}
-        />
-
-        <main className="relative min-h-0 flex-1 pb-12 pt-4">
+        <main
+          className={`relative min-h-0 flex-1 ${
+            isRemoteLaunchedDesktopView ? 'p-0' : 'pb-12 pt-4'
+          }`}
+        >
           {activeChatSessionId ? (
-            <section className="relative h-full min-h-[420px] overflow-hidden rounded-[20px] border-0 bg-white">
+            <section
+              className={`relative h-full min-h-[420px] overflow-hidden rounded-[20px] border-0 bg-white ${
+                isRemoteLaunchedDesktopView ? 'aglit-new-chat-remote-desktop-panel' : ''
+              }`}
+            >
               <RemoteChatPage
                 key={`${activeChatAgentId}:${activeChatSessionId}:${routeMode}`}
                 initialSurface="desktop"
@@ -7253,7 +7283,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 rightChatPanelOpen ? 'is-chat-open' : ''
               } ${embeddedLiveStream ? 'has-mobile-stream' : ''} ${
                 embeddedLiveStreamExpanded ? 'is-mobile-stream-expanded' : ''
-              }`}
+              } ${isRemoteLaunchedDesktopView ? 'is-remote-launched-desktop' : ''}`}
             >
               <div
                 className={`aglit-new-chat-stream-stage ${rightChatPanelOpen ? 'is-chat-open' : ''}`}
@@ -7308,7 +7338,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 ) : null}
               </div>
 
-              {!activeChatSessionId ? (
+              {!activeChatSessionId && !isRemoteLaunchedDesktopView ? (
                 <div className="aglit-new-chat-composer-dock pointer-events-none absolute inset-x-0 bottom-[-56px] z-20 flex flex-col items-center gap-2 px-4">
                   <div className="pointer-events-auto w-full max-w-[960px]">
                     <NewChatComposer
