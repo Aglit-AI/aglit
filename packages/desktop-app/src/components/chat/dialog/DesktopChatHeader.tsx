@@ -71,7 +71,7 @@ type DesktopChatHeaderBarProps = {
   onToggleStickyChatWindow?: () => void;
   stickyChatWindowToggleDisabled?: boolean;
   onOpenPermissionsDialog?: () => void;
-  onOpenIntelligenceDialog?: () => void;
+  onOpenAgentSettingsDialog?: () => void;
   onReportIssue?: () => void;
   onCloseWindow?: () => void;
   suppressBorder?: boolean;
@@ -110,7 +110,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
   onToggleStickyChatWindow,
   stickyChatWindowToggleDisabled = false,
   onOpenPermissionsDialog,
-  onOpenIntelligenceDialog,
+  onOpenAgentSettingsDialog,
   onReportIssue,
   onCloseWindow,
   suppressBorder = false,
@@ -236,7 +236,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
     typeof onToggleStickyChatWindow === 'function' ||
     typeof onApprovalModeChange === 'function' ||
     typeof onOpenPermissionsDialog === 'function' ||
-    typeof onOpenIntelligenceDialog === 'function' ||
+    typeof onOpenAgentSettingsDialog === 'function' ||
     typeof onReportIssue === 'function';
   const whiteForegroundStyle = useMemo(
     () =>
@@ -580,14 +580,14 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                   }}
                 />
               ) : null}
-              {typeof onOpenIntelligenceDialog === 'function' ? (
+              {typeof onOpenAgentSettingsDialog === 'function' ? (
                 <LauncherMenuItem
                   icon={<Bot className="h-[11px] w-[11px]" />}
                   label={settingsLabel}
                   subtitle="System prompt, memory, equipment, access"
                   onClick={() => {
                     setMenuOpen(false);
-                    onOpenIntelligenceDialog();
+                    onOpenAgentSettingsDialog();
                   }}
                 />
               ) : null}
@@ -958,7 +958,7 @@ export function DesktopChatHeader({
         }
         stickyChatWindowToggleDisabled={stickyChatWindowLoading}
         onOpenPermissionsDialog={() => setActiveAgentDialog('security')}
-        onOpenIntelligenceDialog={handleOpenMemory}
+        onOpenAgentSettingsDialog={handleOpenMemory}
         onReportIssue={onReportIssue}
         onCloseWindow={handleCloseWindow}
         suppressBorder={suppressBorder}
