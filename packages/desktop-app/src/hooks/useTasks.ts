@@ -618,17 +618,25 @@ export function useUpdateTask() {
           throw new Error('Touch ID is required to save task changes.');
         }
       }
+      const updateScope = updates as Record<string, unknown>;
+      const workspaceId =
+        typeof updateScope.workspaceId === 'string' && updateScope.workspaceId.trim().length > 0
+          ? updateScope.workspaceId.trim()
+          : undefined;
+      const { nextRunAt, ...toolUpdates } = updates;
       const result = await executeTool({
         toolName: 'p1_task',
         args: {
-          action: 'update',
+          action: 'update' as const,
           taskId,
-          ...updates,
-          // Convert null to undefined for tool input compatibility
-          nextRunAt: updates.nextRunAt ?? undefined,
+          ...toolUpdates,
+          ...(nextRunAt !== undefined
+            ? { nextRunAt: nextRunAt === null ? (null as unknown as string) : nextRunAt }
+            : {}),
         },
         x_aglit_ai_tool_reason: 'UI: Update task',
         x_aglit_ai_risk_score: 40,
+        ...(workspaceId ? { workspaceId } : {}),
       });
       if (!result.success || !result.data?.task) {
         throw new Error(result.error || 'Failed to update task');
