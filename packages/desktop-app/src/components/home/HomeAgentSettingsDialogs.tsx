@@ -10,7 +10,7 @@ import {
   type TerminalSecuritySettings,
 } from '@aglit-ai/types';
 import {
-  BrainCircuit,
+  Bot,
   ExternalLink,
   FolderOpen,
   Globe,
@@ -139,7 +139,7 @@ const detailsItems: SettingsSectionShellItem[] = [
     id: 'instructions',
     label: 'Instructions',
     description: 'Edit the system prompt.',
-    Icon: BrainCircuit,
+    Icon: Bot,
   },
   {
     id: 'startDirectory',
@@ -187,7 +187,7 @@ const intelligenceItems: SettingsSectionShellItem[] = [
     id: 'instructions',
     label: 'Instructions',
     description: 'Edit the system prompt.',
-    Icon: BrainCircuit,
+    Icon: Bot,
   },
   {
     id: 'risk',
