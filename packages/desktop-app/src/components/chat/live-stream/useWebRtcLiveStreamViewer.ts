@@ -121,10 +121,41 @@ const shouldCreateChatScopedWebRtcSession = (sessionId: string): boolean => {
   return trimmed.length > 0 && !trimmed.startsWith('stream-only-');
 };
 
-const preferMobileRenderableVideoCodecs = (transceiver: RTCRtpTransceiver): void => {
-  if (!isMobileWebRtcClient()) {
-    return;
-  }
+type BrowserCodecCapability = RTCRtpCodec & { preferredPayloadType?: number };
+
+const orderVideoCodecsWithRtx = (
+  codecs: RTCRtpCodec[],
+  preferredMimeTypes: readonly RegExp[]
+): RTCRtpCodec[] => {
+  const preferredCodecs = preferredMimeTypes.flatMap(pattern =>
+    codecs.filter(codec => pattern.test(codec.mimeType))
+  );
+  const preferredPayloadTypes = new Set(
+    preferredCodecs
+      .map(codec => (codec as BrowserCodecCapability).preferredPayloadType)
+      .filter((payloadType): payloadType is number => typeof payloadType === 'number')
+  );
+  const preferredRtxCodecs = codecs.filter(
+    codec =>
+      /^video\/rtx$/i.test(codec.mimeType) &&
+      preferredPayloadTypes.size > 0 &&
+      codec.sdpFmtpLine
+        ?.split(';')
+        .map(part => part.trim())
+        .some(part => {
+          const [key, value] = part.split('=').map(token => token.trim());
+          return key === 'apt' && preferredPayloadTypes.has(Number(value));
+        })
+  );
+  const preferredSet = new Set([...preferredCodecs, ...preferredRtxCodecs]);
+  return [
+    ...preferredCodecs,
+    ...preferredRtxCodecs,
+    ...codecs.filter(codec => !preferredSet.has(codec)),
+  ];
+};
+
+const preferScreenRenderableVideoCodecs = (transceiver: RTCRtpTransceiver): void => {
   const capabilities =
     typeof RTCRtpReceiver !== 'undefined' && typeof RTCRtpReceiver.getCapabilities === 'function'
       ? RTCRtpReceiver.getCapabilities('video')
@@ -134,41 +165,25 @@ const preferMobileRenderableVideoCodecs = (transceiver: RTCRtpTransceiver): void
     return;
   }
 
-  const h264Codecs = codecs.filter(codec => /^video\/h264$/i.test(codec.mimeType));
-  if (h264Codecs.length === 0 || typeof transceiver.setCodecPreferences !== 'function') {
+  if (typeof transceiver.setCodecPreferences !== 'function') {
     return;
   }
 
-  type BrowserCodecCapability = RTCRtpCodec & { preferredPayloadType?: number };
-  const h264PayloadTypes = new Set(
-    h264Codecs
-      .map(codec => (codec as BrowserCodecCapability).preferredPayloadType)
-      .filter((payloadType): payloadType is number => typeof payloadType === 'number')
-  );
-  const h264RtxCodecs = codecs.filter(
-    codec =>
-      /^video\/rtx$/i.test(codec.mimeType) &&
-      h264PayloadTypes.size > 0 &&
-      codec.sdpFmtpLine
-        ?.split(';')
-        .map(part => part.trim())
-        .some(part => {
-          const [key, value] = part.split('=').map(token => token.trim());
-          return key === 'apt' && h264PayloadTypes.has(Number(value));
-        })
-  );
-  const remainingCodecs = codecs.filter(
-    codec => !h264Codecs.includes(codec) && !h264RtxCodecs.includes(codec)
+  const preferredCodecs = orderVideoCodecsWithRtx(
+    codecs,
+    isMobileWebRtcClient()
+      ? [/^video\/h264$/i]
+      : [/^video\/vp9$/i, /^video\/av1$/i, /^video\/vp8$/i, /^video\/h264$/i]
   );
   try {
-    transceiver.setCodecPreferences([...h264Codecs, ...h264RtxCodecs, ...remainingCodecs]);
-    logWebRtcViewerDebug('[WebRTCLiveStreamWindow] Preferred H264 codecs for mobile viewer', {
-      h264CodecCount: h264Codecs.length,
-      h264RtxCodecCount: h264RtxCodecs.length,
+    transceiver.setCodecPreferences(preferredCodecs);
+    logWebRtcViewerDebug('[WebRTCLiveStreamWindow] Preferred screen codecs for viewer', {
+      mobileClient: isMobileWebRtcClient(),
+      preferredCodecOrder: preferredCodecs.slice(0, 6).map(codec => codec.mimeType),
       totalCodecCount: codecs.length,
     });
   } catch (error) {
-    console.warn('[WebRTCLiveStreamWindow] Failed to set mobile video codec preference', error);
+    console.warn('[WebRTCLiveStreamWindow] Failed to set video codec preference', error);
   }
 };
 
@@ -1197,7 +1212,7 @@ export const useWebRtcLiveStreamViewer = ({
       };
 
       const videoTransceiver = peer.addTransceiver('video', { direction: 'recvonly' });
-      preferMobileRenderableVideoCodecs(videoTransceiver);
+      preferScreenRenderableVideoCodecs(videoTransceiver);
       peer.addTransceiver('audio', { direction: 'recvonly' });
       if (viewerMicrophoneEnabled) {
         try {

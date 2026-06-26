@@ -1347,13 +1347,10 @@ export function createRemoteAccessRouter(): RemoteAccessRouters {
   staticRouter.get(
     [
       '/:deviceId',
-      '/:deviceId/desktop',
-      '/:deviceId/terminal',
       '/:deviceId/tasks',
       '/:deviceId/chats',
       '/:deviceId/chats/:sessionId',
       '/:deviceId/workspaces/:workspaceId',
-      '/:deviceId/workspaces/:workspaceId/desktop',
       '/:deviceId/workspaces/:workspaceId/tasks',
       '/:deviceId/workspaces/:workspaceId/chats',
       '/:deviceId/workspaces/:workspaceId/chats/:sessionId',

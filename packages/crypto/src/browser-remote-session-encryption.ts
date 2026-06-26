@@ -62,6 +62,7 @@ let cachedRawDeviceKey: Uint8Array | null = null;
 let cachedStorageKey: string | null = null;
 let credentialUpdatePromise: Promise<void> | null = null;
 let mobileBridgeCacheInvalidationInstalled = false;
+const volatileEncryptionEntries = new Map<string, StoredEncryptionEntry>();
 
 /**
  * Clear the cached derived AES key without deleting the stored keypair.
@@ -204,24 +205,32 @@ export async function storeEncryptionKeyPair(
 ): Promise<void> {
   const storageKey = getStorageKey();
   clearDerivedKeyCache(); // Clear cache when storing new key
-  const db = await openDatabase();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction([STORE_NAME], 'readwrite');
-    const store = tx.objectStore(STORE_NAME);
-    const entry: StoredEncryptionEntry = {
-      key: storageKey,
-      userEmail,
-      privateKey,
-      publicKeyBase64,
-      serverPublicKeyBase64: options.serverPublicKeyBase64 ?? null,
-      algorithm: DEFAULT_ALGORITHM,
-      createdAt: new Date().toISOString(),
-    };
-    const request = store.put(entry);
-    request.onerror = () =>
-      reject(request.error ?? new Error('Failed to store encryption keypair'));
-    request.onsuccess = () => resolve();
-  });
+  const entry: StoredEncryptionEntry = {
+    key: storageKey,
+    userEmail,
+    privateKey,
+    publicKeyBase64,
+    serverPublicKeyBase64: options.serverPublicKeyBase64 ?? null,
+    algorithm: DEFAULT_ALGORITHM,
+    createdAt: new Date().toISOString(),
+  };
+  volatileEncryptionEntries.set(storageKey, entry);
+  try {
+    const db = await openDatabase();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction([STORE_NAME], 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      const request = store.put(entry);
+      request.onerror = () =>
+        reject(request.error ?? new Error('Failed to store encryption keypair'));
+      request.onsuccess = () => resolve();
+    });
+  } catch (error) {
+    console.warn(
+      '[requestEncryption] IndexedDB encryption key storage failed; using in-memory key for this page session:',
+      error
+    );
+  }
 }
 
 /**
@@ -264,28 +273,46 @@ export async function setServerEncryptionPublicKey(serverPublicKeyBase64: string
 
   const storageKey = getStorageKey();
   clearDerivedKeyCache(); // Clear cache when server key changes
+  const volatileEntry = volatileEncryptionEntries.get(storageKey);
+  if (volatileEntry) {
+    volatileEncryptionEntries.set(storageKey, {
+      ...volatileEntry,
+      serverPublicKeyBase64,
+    });
+  }
 
-  const db = await openDatabase();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction([STORE_NAME], 'readwrite');
-    const store = tx.objectStore(STORE_NAME);
-    const getRequest = store.get(storageKey);
+  try {
+    const db = await openDatabase();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction([STORE_NAME], 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      const getRequest = store.get(storageKey);
 
-    getRequest.onerror = () =>
-      reject(getRequest.error ?? new Error('Failed to load encryption key'));
-    getRequest.onsuccess = () => {
-      const entry = getRequest.result as StoredEncryptionEntry | undefined;
-      if (!entry) {
-        reject(new Error('Encryption key not found - complete 2FA setup first'));
-        return;
-      }
-      entry.serverPublicKeyBase64 = serverPublicKeyBase64;
-      const updateRequest = store.put(entry);
-      updateRequest.onerror = () =>
-        reject(updateRequest.error ?? new Error('Failed to update encryption key entry'));
-      updateRequest.onsuccess = () => resolve();
-    };
-  });
+      getRequest.onerror = () =>
+        reject(getRequest.error ?? new Error('Failed to load encryption key'));
+      getRequest.onsuccess = () => {
+        const entry = getRequest.result as StoredEncryptionEntry | undefined;
+        if (!entry) {
+          reject(new Error('Encryption key not found - complete 2FA setup first'));
+          return;
+        }
+        entry.serverPublicKeyBase64 = serverPublicKeyBase64;
+        const updateRequest = store.put(entry);
+        updateRequest.onerror = () =>
+          reject(updateRequest.error ?? new Error('Failed to update encryption key entry'));
+        updateRequest.onsuccess = () => resolve();
+      };
+    });
+  } catch (error) {
+    if (volatileEntry) {
+      console.warn(
+        '[requestEncryption] IndexedDB server encryption key update failed; using in-memory key for this page session:',
+        error
+      );
+      return;
+    }
+    throw error;
+  }
 }
 
 function arrayBufferToBase64(buffer: ArrayBuffer): string {
@@ -322,15 +349,27 @@ function ensureArrayBuffer(view: Uint8Array<ArrayBufferLike>): ArrayBuffer {
 
 async function getDeviceEntry(): Promise<StoredEncryptionEntry | null> {
   const storageKey = getStorageKey();
-  const db = await openDatabase();
-  const entry = await new Promise<StoredEncryptionEntry | undefined>((resolve, reject) => {
-    const tx = db.transaction([STORE_NAME], 'readonly');
-    const store = tx.objectStore(STORE_NAME);
-    const request = store.get(storageKey);
-    request.onerror = () => reject(request.error ?? new Error('Failed to read encryption key'));
-    request.onsuccess = () => resolve(request.result);
-  });
-  return entry ?? null;
+  try {
+    const db = await openDatabase();
+    const entry = await new Promise<StoredEncryptionEntry | undefined>((resolve, reject) => {
+      const tx = db.transaction([STORE_NAME], 'readonly');
+      const store = tx.objectStore(STORE_NAME);
+      const request = store.get(storageKey);
+      request.onerror = () => reject(request.error ?? new Error('Failed to read encryption key'));
+      request.onsuccess = () => resolve(request.result);
+    });
+    return entry ?? volatileEncryptionEntries.get(storageKey) ?? null;
+  } catch (error) {
+    const volatileEntry = volatileEncryptionEntries.get(storageKey) ?? null;
+    if (volatileEntry) {
+      console.warn(
+        '[requestEncryption] IndexedDB encryption key read failed; using in-memory key for this page session:',
+        error
+      );
+      return volatileEntry;
+    }
+    throw error;
+  }
 }
 
 /**
@@ -670,14 +709,19 @@ export async function runRemoteSessionCredentialUpdate<T>(operation: () => Promi
 export async function clearEncryptionKey(): Promise<void> {
   const storageKey = getStorageKey();
   clearDerivedKeyCache();
-  const db = await openDatabase();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction([STORE_NAME], 'readwrite');
-    const store = tx.objectStore(STORE_NAME);
-    const request = store.delete(storageKey);
-    request.onerror = () => reject(request.error ?? new Error('Failed to delete encryption key'));
-    request.onsuccess = () => resolve();
-  });
+  volatileEncryptionEntries.delete(storageKey);
+  try {
+    const db = await openDatabase();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction([STORE_NAME], 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      const request = store.delete(storageKey);
+      request.onerror = () => reject(request.error ?? new Error('Failed to delete encryption key'));
+      request.onsuccess = () => resolve();
+    });
+  } catch (error) {
+    console.warn('[requestEncryption] Failed to clear IndexedDB encryption key:', error);
+  }
 }
 
 /**

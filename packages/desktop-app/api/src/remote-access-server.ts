@@ -3835,7 +3835,8 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   );
 
   const sendDesktopAppIndex = (res: any, options?: { injectApiBaseUrl?: string | null }): void => {
-    const indexPath = path.join(distDir, 'index.html');
+    const currentDistDir = resolveDesktopDistDir();
+    const indexPath = path.join(currentDistDir, 'index.html');
     if (!fs.existsSync(indexPath)) {
       res.status(404).send('Application bundle not found');
       return;

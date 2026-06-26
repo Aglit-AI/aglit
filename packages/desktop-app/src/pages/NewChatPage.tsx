@@ -5200,6 +5200,57 @@ export const NewChatPage = React.memo(function NewChatPage() {
     void handleFocusedDesktopAction();
   }, [handleFocusedDesktopAction]);
 
+  const focusedDesktopAutostartKeyRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (
+      !isRemoteScopedRoute ||
+      !remoteScopedAgentReady ||
+      !remoteRuntimeAuthReady ||
+      concreteRouteSessionId ||
+      desktopLiveStream?.status === 'running' ||
+      desktopStreamStartPromiseRef.current
+    ) {
+      return;
+    }
+    const deviceId =
+      routeDeviceId?.trim() || remoteScopeDeviceId?.trim() || remoteHeaderSelectedDeviceId?.trim();
+    const workspaceId =
+      resolvedRemoteWorkspaceId || (!isDefaultSelectedWorkspace ? selectedWorkspace.id : '');
+    const autostartKey = [
+      agentId || 'agent',
+      deviceId || 'device',
+      workspaceId || 'workspace',
+      streamOnlySessionId || 'stream-only',
+    ].join(':');
+    if (focusedDesktopAutostartKeyRef.current === autostartKey) {
+      return;
+    }
+    focusedDesktopAutostartKeyRef.current = autostartKey;
+    void handleFocusedDesktopAction({
+      focusStream: false,
+      suppressErrorToast: true,
+    }).then(result => {
+      if (!result) {
+        focusedDesktopAutostartKeyRef.current = null;
+      }
+    });
+  }, [
+    agentId,
+    concreteRouteSessionId,
+    desktopLiveStream?.status,
+    handleFocusedDesktopAction,
+    isDefaultSelectedWorkspace,
+    isRemoteScopedRoute,
+    remoteHeaderSelectedDeviceId,
+    remoteRuntimeAuthReady,
+    remoteScopeDeviceId,
+    remoteScopedAgentReady,
+    resolvedRemoteWorkspaceId,
+    routeDeviceId,
+    selectedWorkspace.id,
+    streamOnlySessionId,
+  ]);
+
   const handleFocusLiveStream = React.useCallback(
     (targetSessionId: string, streamId: string) => {
       if (!streamId) {

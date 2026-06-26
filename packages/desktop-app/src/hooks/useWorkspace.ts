@@ -1012,6 +1012,9 @@ export function useWorkspace(options?: {
     }
     const hasSelectedWorkspace = workspaces.some(workspace => workspace.id === selectedWorkspaceId);
     if (!hasSelectedWorkspace || (routedReferenceId && selectionMode === 'auto')) {
+      if (selectedWorkspaceId === preferredWorkspaceId && selectionMode === 'auto') {
+        return;
+      }
       setSelectedWorkspaceId(preferredWorkspaceId, { selectionMode: 'auto' });
       return;
     }

@@ -704,7 +704,7 @@ export const useWebRtcLiveStreamInteractions = ({
         ? video
         : isElementVisiblyMeasurable(fallbackMedia)
           ? fallbackMedia
-          : video ?? fallbackMedia ?? interactiveContainerRef.current?.querySelector('img');
+          : (video ?? fallbackMedia ?? interactiveContainerRef.current?.querySelector('img'));
       const mediaRect = media ? getMediaContentRect(media) : null;
       if (!containerRect || !media || !mediaRect || mediaRect.width <= 0 || mediaRect.height <= 0) {
         return;
@@ -783,7 +783,7 @@ export const useWebRtcLiveStreamInteractions = ({
         ? video
         : isElementVisiblyMeasurable(fallbackMedia)
           ? fallbackMedia
-          : video ?? fallbackMedia ?? interactiveContainerRef.current?.querySelector('img');
+          : (video ?? fallbackMedia ?? interactiveContainerRef.current?.querySelector('img'));
       if (!media) {
         return null;
       }
@@ -819,6 +819,8 @@ export const useWebRtcLiveStreamInteractions = ({
       const normalizedY = relY / position.height;
       const captureX = Math.min(Math.max(normalizedX * naturalWidth, 0), naturalWidth);
       const captureY = Math.min(Math.max(normalizedY * naturalHeight, 0), naturalHeight);
+      const isLiveWebRtcVideo =
+        media instanceof HTMLVideoElement && media.videoWidth > 0 && media.videoHeight > 0;
 
       const clampValue = (value: number, max: number) => Math.min(Math.max(value, 0), max);
       const coords: InteractionCoordinateSet = {};
@@ -866,20 +868,28 @@ export const useWebRtcLiveStreamInteractions = ({
         streamType === 'desktop' && surfaceHeight
           ? surfaceHeight * devicePixelRatio
           : naturalHeight;
-      const sourceEncodedWidth =
-        streamType === 'desktop'
+      const sourceEncodedWidth = isLiveWebRtcVideo
+        ? naturalWidth
+        : streamType === 'desktop'
           ? resolveDimension(currentFrame.captureWidth, encodedSurfaceWidth || naturalWidth)
           : encodedSurfaceWidth || naturalWidth;
-      const sourceEncodedHeight =
-        streamType === 'desktop'
+      const sourceEncodedHeight = isLiveWebRtcVideo
+        ? naturalHeight
+        : streamType === 'desktop'
           ? resolveDimension(currentFrame.captureHeight, encodedSurfaceHeight || naturalHeight)
           : encodedSurfaceHeight || naturalHeight;
-      const encodedContentRect =
-        streamType === 'desktop' &&
-        sourceEncodedWidth > 0 &&
-        sourceEncodedHeight > 0 &&
-        naturalWidth > 0 &&
-        naturalHeight > 0
+      const encodedContentRect = isLiveWebRtcVideo
+        ? {
+            left: 0,
+            top: 0,
+            width: naturalWidth,
+            height: naturalHeight,
+          }
+        : streamType === 'desktop' &&
+            sourceEncodedWidth > 0 &&
+            sourceEncodedHeight > 0 &&
+            naturalWidth > 0 &&
+            naturalHeight > 0
           ? getContainedMediaContentRect(
               {
                 left: 0,
@@ -1060,7 +1070,7 @@ export const useWebRtcLiveStreamInteractions = ({
         coordSet.screen ?? coordSet.display ?? coordSet.window ?? coordSet.viewport ?? null;
 
       if (streamType === 'desktop') {
-        if (desktopDisplayId != null && coordSet.display) {
+        if (coordSet.display) {
           return {
             target: coordSet.display,
             screen: screenPoint,

@@ -724,6 +724,29 @@ const resolveManagedRegistryDeviceMetadata = (
   };
 };
 
+const applyManagedRegistryMetadataToDeviceRegistration = (
+  device: DeviceRegistration,
+  managedByRegistry: boolean | null | undefined = true
+): DeviceRegistration => {
+  const registryMetadata = resolveManagedRegistryDeviceMetadata(device.deviceId, managedByRegistry);
+  if (!registryMetadata) {
+    return device;
+  }
+  return {
+    ...device,
+    deviceName: registryMetadata.deviceName,
+    ...(registryMetadata.agentEmailBoxes
+      ? { agentEmailBoxes: registryMetadata.agentEmailBoxes }
+      : {}),
+    ...(registryMetadata.platform ? { platform: registryMetadata.platform } : {}),
+    ...(registryMetadata.runtimeTarget ? { runtimeTarget: registryMetadata.runtimeTarget } : {}),
+    ...(registryMetadata.specs ? { specs: registryMetadata.specs } : {}),
+    ...(registryMetadata.managedWorkspaces
+      ? { managedWorkspaces: registryMetadata.managedWorkspaces }
+      : {}),
+  };
+};
+
 const loadManagedRegistryDeviceForViewer = (
   requestedDeviceId: string | null | undefined,
   viewerEmail: string | null | undefined
@@ -1954,14 +1977,16 @@ const orderDevicesByHealthAndRecency = <T extends DeviceRegistration>(
   devices: readonly T[]
 ): T[] => {
   const now = Date.now();
-  return devices.filter(device => !isHostRuntimeTarget(device)).sort((left, right) => {
-    const leftHealthy = isRemoteDeviceHealthy(left, now);
-    const rightHealthy = isRemoteDeviceHealthy(right, now);
-    if (leftHealthy !== rightHealthy) {
-      return leftHealthy ? -1 : 1;
-    }
-    return getRemoteDeviceTimestamp(right) - getRemoteDeviceTimestamp(left);
-  });
+  return devices
+    .filter(device => !isHostRuntimeTarget(device))
+    .sort((left, right) => {
+      const leftHealthy = isRemoteDeviceHealthy(left, now);
+      const rightHealthy = isRemoteDeviceHealthy(right, now);
+      if (leftHealthy !== rightHealthy) {
+        return leftHealthy ? -1 : 1;
+      }
+      return getRemoteDeviceTimestamp(right) - getRemoteDeviceTimestamp(left);
+    });
 };
 
 const mergeDeviceRegistrationMetadata = <T extends DeviceRegistration>(previous: T, next: T): T => {
@@ -5773,17 +5798,21 @@ const resolveTunnelRegistrationForRequestedDevice = async (
       : undefined;
 
     if (globalPinnedDevice) {
+      const selectedDevice = applyManagedRegistryMetadataToDeviceRegistration(
+        globalPinnedDevice,
+        globalDeviceRegistration.managedByRegistry
+      );
       console.log('[RemoteChatProxy] Requested device tunnel selection', {
         branch: 'global_owner_pinned_device',
         requestedDeviceId,
         viewerUserId: userId,
         ownerUserId: globalOwnerUserId,
-        selectedDevice: deviceRegistrationForLog(globalPinnedDevice, env),
+        selectedDevice: deviceRegistrationForLog(selectedDevice, env),
       });
       return {
         tunnelInfo: {
           userId: globalOwnerUserId,
-          devices: [globalPinnedDevice],
+          devices: [selectedDevice],
         },
         ownerUserId: globalOwnerUserId,
         sharedDevice: globalDeviceRegistration,
@@ -5816,20 +5845,23 @@ const resolveTunnelRegistrationForRequestedDevice = async (
         tunnelInfo: {
           userId: globalOwnerUserId,
           devices: [
-            {
-              deviceId: globalDeviceRegistration.deviceId,
-              deviceName: resolveDeviceDisplayName(
-                globalDeviceRegistration.deviceId,
-                globalDeviceRegistration.deviceName
-              ),
-              enabled: globalDeviceRegistration.enabled !== false,
-              registeredAt,
-              lastUpdated,
-              ...(typeof globalDeviceRegistration.lastSeen === 'string' &&
-              globalDeviceRegistration.lastSeen.trim()
-                ? { lastSeen: globalDeviceRegistration.lastSeen.trim() }
-                : {}),
-            },
+            applyManagedRegistryMetadataToDeviceRegistration(
+              {
+                deviceId: globalDeviceRegistration.deviceId,
+                deviceName: resolveDeviceDisplayName(
+                  globalDeviceRegistration.deviceId,
+                  globalDeviceRegistration.deviceName
+                ),
+                enabled: globalDeviceRegistration.enabled !== false,
+                registeredAt,
+                lastUpdated,
+                ...(typeof globalDeviceRegistration.lastSeen === 'string' &&
+                globalDeviceRegistration.lastSeen.trim()
+                  ? { lastSeen: globalDeviceRegistration.lastSeen.trim() }
+                  : {}),
+              },
+              globalDeviceRegistration.managedByRegistry
+            ),
           ],
         },
         ownerUserId: globalOwnerUserId,
@@ -6053,11 +6085,24 @@ const resolveAnonymousWorkspaceTunnelRegistration = async (
       const normalizedSharedDevicePlatform = normalizeDevicePlatform(
         effectiveSharedDevice.platform
       );
+      const registryMetadata = resolveManagedRegistryDeviceMetadata(
+        effectiveRequestedDeviceId,
+        effectiveSharedDevice.managedByRegistry
+      );
       const resolvedOwnerPinnedDevice: DeviceRegistration = {
-        ...ownerPinnedDevice,
+        ...applyManagedRegistryMetadataToDeviceRegistration(
+          ownerPinnedDevice,
+          effectiveSharedDevice.managedByRegistry
+        ),
         ...(effectiveSharedDevice.managedByRegistry === true ? { managedByRegistry: true } : {}),
-        ...(normalizedSharedDevicePlatform ? { platform: normalizedSharedDevicePlatform } : {}),
-        ...(effectiveSharedDevice.specs ? { specs: effectiveSharedDevice.specs } : {}),
+        ...(registryMetadata?.platform
+          ? { platform: registryMetadata.platform }
+          : normalizedSharedDevicePlatform
+            ? { platform: normalizedSharedDevicePlatform }
+            : {}),
+        ...((registryMetadata?.specs ?? effectiveSharedDevice.specs)
+          ? { specs: registryMetadata?.specs ?? effectiveSharedDevice.specs }
+          : {}),
         ...(typeof effectiveSharedDevice.lastSeen === 'string' &&
         effectiveSharedDevice.lastSeen.trim()
           ? { lastSeen: effectiveSharedDevice.lastSeen.trim() }

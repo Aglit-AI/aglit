@@ -1,5 +1,6 @@
 import {
   REMOTE_ROUTE_PATTERNS as GENERATED_REMOTE_ROUTE_PATTERNS,
+  buildRemoteBrowserRoutePath,
   matchRemoteBrowserRoute,
   type RemoteBrowserRouteId,
   type RemoteBrowserRoutePage,
@@ -57,6 +58,24 @@ const normalizeWorkspaceRouteParam = (value: string | undefined): string | null 
 
 export const REMOTE_ROUTE_PATTERNS = GENERATED_REMOTE_ROUTE_PATTERNS;
 
+export const getLegacyRemoteSurfaceRedirectPath = (pathname: string): string | null => {
+  const match = /^\/devices\/([^/]+)(?:\/workspaces\/([^/]+))?\/(?:desktop|terminal)\/?$/i.exec(
+    pathname
+  );
+  if (!match) {
+    return null;
+  }
+  const deviceId = decodeRouteParam(match[1]);
+  if (!deviceId) {
+    return null;
+  }
+  const workspaceId = normalizeWorkspaceRouteParam(match[2]);
+  if (workspaceId) {
+    return buildRemoteBrowserRoutePath('deviceWorkspaceChat', { deviceId, workspaceId });
+  }
+  return buildRemoteBrowserRoutePath('deviceChat', { deviceId });
+};
+
 export const extractRemoteDeviceRouteParams = (
   pathname: string
 ): {
@@ -99,12 +118,12 @@ export const isRemoteDevHostLocation = (
 
 export const isRemoteDeviceRoutePath = (pathname: string): boolean => {
   const route = matchRemoteBrowserRoute(pathname);
-  return route?.page === 'computer' || route?.page === 'terminal';
+  return Boolean(route?.params?.deviceId);
 };
 
 export const isRemoteDeviceOnlySurfaceRoutePath = (pathname: string): boolean => {
   const route = matchRemoteBrowserRoute(pathname);
-  if (route?.page !== 'computer' && route?.page !== 'terminal') {
+  if (!route || route.page === 'chat' || route.page === 'new-chat') {
     return false;
   }
   const params = route.params as Record<string, string | undefined>;

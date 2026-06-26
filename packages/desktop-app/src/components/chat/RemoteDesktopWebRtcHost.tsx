@@ -181,14 +181,16 @@ const HOST_SESSION_NOT_FOUND_RETRY_DELAY_MS = 100;
 const WEBRTC_HOSTS_PER_STREAM_WARN_THRESHOLD = 12;
 const WEBRTC_HOSTS_TOTAL_WARN_THRESHOLD = 24;
 const WEBRTC_VIEWER_HEARTBEAT_STALE_MS = 30_000;
-const DESKTOP_WEBRTC_TARGET_FPS = 24;
-const DESKTOP_WEBRTC_MAX_FPS = 24;
+const DESKTOP_WEBRTC_TARGET_FPS = 30;
+const DESKTOP_WEBRTC_MAX_FPS = 30;
 const DESKTOP_WEBRTC_MIN_FPS = 6;
-const DESKTOP_WEBRTC_CAPTURE_WIDTH = 1920;
+const DESKTOP_WEBRTC_CAPTURE_WIDTH = 2560;
 const DESKTOP_WEBRTC_CAPTURE_HEIGHT = 1200;
+const DESKTOP_WEBRTC_APP_CAPTURE_WIDTH = 1920;
+const DESKTOP_WEBRTC_APP_CAPTURE_HEIGHT = 1200;
 const DESKTOP_WEBRTC_MIN_CAPTURE_WIDTH = 1280;
 const DESKTOP_WEBRTC_MIN_CAPTURE_HEIGHT = 800;
-const DESKTOP_WEBRTC_MAX_BITRATE_BPS = 10_000_000;
+const DESKTOP_WEBRTC_MAX_BITRATE_BPS = 50_000_000;
 const DESKTOP_WEBRTC_NATIVE_SOURCE_LOOKUP_TIMEOUT_MS = 20_000;
 const DESKTOP_WEBRTC_NATIVE_PROGRESS_TIMEOUT_MS = 2_500;
 const PHYSICAL_IOS_BRIDGE_BASE_URL = 'http://192.168.64.1:51873';
@@ -631,9 +633,44 @@ const buildWebRtcCaptureTargetKey = (request: RemoteDesktopWebRtcRequest): strin
   return `app:${appId || 'app'}:${windowId || streamId}:${speakerAudio}:${viewerMic}`;
 };
 
+const buildDesktopVideoConstraints = (
+  sourceId: string,
+  streamType: RemoteDesktopWebRtcRequest['streamType']
+): MediaTrackConstraints => {
+  const desktopCapture = (streamType ?? 'desktop') === 'desktop';
+  const base = {
+    chromeMediaSource: 'desktop',
+    chromeMediaSourceId: sourceId,
+    minFrameRate: DESKTOP_WEBRTC_MIN_FPS,
+    maxFrameRate: DESKTOP_WEBRTC_MAX_FPS,
+    cursor: desktopCapture ? 'always' : 'never',
+  };
+  if (desktopCapture) {
+    return {
+      mandatory: {
+        ...base,
+        minWidth: DESKTOP_WEBRTC_CAPTURE_WIDTH,
+        maxWidth: DESKTOP_WEBRTC_CAPTURE_WIDTH,
+        minHeight: DESKTOP_WEBRTC_CAPTURE_HEIGHT,
+        maxHeight: DESKTOP_WEBRTC_CAPTURE_HEIGHT,
+      },
+    } as MediaTrackConstraints;
+  }
+  return {
+    mandatory: {
+      ...base,
+      minWidth: DESKTOP_WEBRTC_MIN_CAPTURE_WIDTH,
+      minHeight: DESKTOP_WEBRTC_MIN_CAPTURE_HEIGHT,
+      maxWidth: DESKTOP_WEBRTC_APP_CAPTURE_WIDTH,
+      maxHeight: DESKTOP_WEBRTC_APP_CAPTURE_HEIGHT,
+    },
+  } as MediaTrackConstraints;
+};
+
 const buildDesktopCaptureConstraints = (
   sourceId: string,
-  captureSpeakerAudio: boolean
+  captureSpeakerAudio: boolean,
+  streamType: RemoteDesktopWebRtcRequest['streamType']
 ): MediaStreamConstraints =>
   ({
     audio: captureSpeakerAudio
@@ -643,25 +680,15 @@ const buildDesktopCaptureConstraints = (
           },
         } as MediaTrackConstraints)
       : false,
-    video: {
-      mandatory: {
-        chromeMediaSource: 'desktop',
-        chromeMediaSourceId: sourceId,
-        minFrameRate: DESKTOP_WEBRTC_MIN_FPS,
-        maxFrameRate: DESKTOP_WEBRTC_MAX_FPS,
-        minWidth: DESKTOP_WEBRTC_MIN_CAPTURE_WIDTH,
-        minHeight: DESKTOP_WEBRTC_MIN_CAPTURE_HEIGHT,
-        maxWidth: DESKTOP_WEBRTC_CAPTURE_WIDTH,
-        maxHeight: DESKTOP_WEBRTC_CAPTURE_HEIGHT,
-        cursor: 'never',
-      },
-    },
+    video: buildDesktopVideoConstraints(sourceId, streamType),
   }) as MediaStreamConstraints;
 
 const buildDisplayMediaCaptureConstraints = (
-  captureSpeakerAudio: boolean
-): DisplayMediaStreamOptions =>
-  ({
+  captureSpeakerAudio: boolean,
+  streamType: RemoteDesktopWebRtcRequest['streamType']
+): DisplayMediaStreamOptions => {
+  const desktopCapture = (streamType ?? 'desktop') === 'desktop';
+  return {
     audio: captureSpeakerAudio
       ? ({
           echoCancellation: false,
@@ -675,16 +702,19 @@ const buildDisplayMediaCaptureConstraints = (
         max: DESKTOP_WEBRTC_MAX_FPS,
       },
       width: {
-        ideal: DESKTOP_WEBRTC_CAPTURE_WIDTH,
-        max: DESKTOP_WEBRTC_CAPTURE_WIDTH,
+        ideal: desktopCapture ? DESKTOP_WEBRTC_CAPTURE_WIDTH : DESKTOP_WEBRTC_APP_CAPTURE_WIDTH,
+        ...(desktopCapture ? { min: DESKTOP_WEBRTC_CAPTURE_WIDTH } : {}),
+        max: desktopCapture ? DESKTOP_WEBRTC_CAPTURE_WIDTH : DESKTOP_WEBRTC_APP_CAPTURE_WIDTH,
       },
       height: {
-        ideal: DESKTOP_WEBRTC_CAPTURE_HEIGHT,
-        max: DESKTOP_WEBRTC_CAPTURE_HEIGHT,
+        ideal: desktopCapture ? DESKTOP_WEBRTC_CAPTURE_HEIGHT : DESKTOP_WEBRTC_APP_CAPTURE_HEIGHT,
+        ...(desktopCapture ? { min: DESKTOP_WEBRTC_CAPTURE_HEIGHT } : {}),
+        max: desktopCapture ? DESKTOP_WEBRTC_CAPTURE_HEIGHT : DESKTOP_WEBRTC_APP_CAPTURE_HEIGHT,
       },
-      cursor: 'never',
+      cursor: desktopCapture ? 'always' : 'never',
     } as MediaTrackConstraints,
-  }) as DisplayMediaStreamOptions;
+  } as DisplayMediaStreamOptions;
+};
 
 const stopMediaStreamTracks = (stream: MediaStream | null | undefined): void => {
   for (const track of stream?.getTracks() ?? []) {
@@ -2059,7 +2089,10 @@ export function RemoteDesktopWebRtcHostProvider({
               }
               const getDisplayMediaStartedAt = Date.now();
               displayStream = await navigator.mediaDevices.getDisplayMedia(
-                buildDisplayMediaCaptureConstraints(request.captureSpeakerAudio === true)
+                buildDisplayMediaCaptureConstraints(
+                  request.captureSpeakerAudio === true,
+                  request.streamType
+                )
               );
               logWebRtcHostInfo('Display media desktop capture ready', {
                 sessionId: currentSessionId,
@@ -2141,7 +2174,8 @@ export function RemoteDesktopWebRtcHostProvider({
               displayStream = await navigator.mediaDevices.getUserMedia(
                 buildDesktopCaptureConstraints(
                   sourceResult.sourceId,
-                  request.captureSpeakerAudio === true
+                  request.captureSpeakerAudio === true,
+                  request.streamType
                 )
               );
               const [nativeTrack] = displayStream.getVideoTracks();

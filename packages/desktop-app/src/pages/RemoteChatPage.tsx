@@ -2343,8 +2343,6 @@ export function RemoteChatPage({
 
     const matchedRemoteRoute = matchRemoteRoute(window.location.pathname);
     if (matchedRemoteRoute.matched || isRemoteAccessPagePath(window.location.pathname)) {
-      const isStreamSurfaceRoute =
-        matchedRemoteRoute.page === 'computer' || matchedRemoteRoute.page === 'terminal';
       const pathParams = extractChatRouteParams(window.location.pathname);
       const requestedAgentId = remoteRouteAgentId || pathParams.agentId;
       const requestedSessionId = remoteRouteSessionId || pathParams.sessionId;
@@ -2356,16 +2354,14 @@ export function RemoteChatPage({
           buildRemoteChatCacheKey(cacheScope, null, null),
         ])
       );
-      if (!isStreamSurfaceRoute) {
-        keys.forEach(key => window.localStorage.removeItem(key));
-      }
+      keys.forEach(key => window.localStorage.removeItem(key));
       cacheHydratedRef.current = true;
       console.log('[RemoteChatPage] Scoped remote route cache handling', {
         pathname: window.location.pathname,
         requestedAgentId,
         requestedSessionId,
         routeId: matchedRemoteRoute.routeId,
-        preservedCache: isStreamSurfaceRoute,
+        preservedCache: false,
       });
       return;
     }
@@ -4315,14 +4311,10 @@ export function RemoteChatPage({
       const workspaceId = remoteScopeWorkspaceId;
       const deviceId = getRemoteDeviceId();
       if (workspaceId && deviceId) {
-        const currentRemoteRoute =
-          typeof window !== 'undefined' ? matchRemoteRoute(window.location.pathname) : null;
-        const shouldPreserveStreamSurface =
-          currentRemoteRoute?.page === 'computer' || currentRemoteRoute?.page === 'terminal';
         replaceRemoteRoute({
           deviceId,
           workspaceId,
-          view: shouldPreserveStreamSurface ? currentRemoteRoute.page : 'chat',
+          view: 'chat',
           sessionId: trimmed,
         });
       }

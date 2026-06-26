@@ -52,18 +52,6 @@ x-aglit-browser-routes:
   deviceWorkspaceHome:
     path: /devices/{deviceId}/workspaces/{workspaceId}
     page: home
-  deviceComputer:
-    path: /devices/{deviceId}/desktop
-    page: computer
-  deviceWorkspaceComputer:
-    path: /devices/{deviceId}/workspaces/{workspaceId}/desktop
-    page: computer
-  deviceTerminal:
-    path: /devices/{deviceId}/terminal
-    page: terminal
-  deviceWorkspaceTerminal:
-    path: /devices/{deviceId}/workspaces/{workspaceId}/terminal
-    page: terminal
   deviceFileEditor:
     path: /devices/{deviceId}/files
     page: file-editor

@@ -2470,7 +2470,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
 
   useEffect(() => {
     if (isAuthenticated && workspaceReferenceId) {
-      setSelectedWorkspaceId(workspaceReferenceId);
+      setSelectedWorkspaceId(workspaceReferenceId, { selectionMode: 'auto' });
     }
   }, [isAuthenticated, setSelectedWorkspaceId, workspaceReferenceId]);
 

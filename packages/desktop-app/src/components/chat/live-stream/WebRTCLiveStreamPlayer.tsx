@@ -301,6 +301,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const mobileClient = detectMobileEmbed();
   const hideWindowChrome = !isPreview && streamType === 'desktop' && !forceWindowChrome;
   const useStableDesktopMediaSurface = streamType === 'desktop' && !isPreview;
+  const shouldHideLocalPointer = isInteractive && streamType !== 'desktop';
   const streamSessionId = stream.sessionId;
   const streamStreamId = stream.streamId;
   const streamDisplayId =
@@ -568,11 +569,13 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const shouldUseMetadataSurfaceBeforeVideo =
     !mobileClient &&
     streamType === 'desktop' &&
+    !hasRenderableVideo &&
     renderSurfaceSize == null &&
     metadataSurfaceSize != null;
   const shouldRenderInMetadataAspect =
     !mobileClient &&
     streamType === 'desktop' &&
+    !hasRenderableVideo &&
     aspectRatioMismatch(renderSurfaceSize, metadataSurfaceSize);
   const effectiveRenderSurfaceSize =
     (shouldUseMetadataSurfaceBeforeVideo || shouldRenderInMetadataAspect) && metadataSurfaceSize
@@ -1325,7 +1328,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               : borderless
                 ? 'min-h-0 flex-1'
                 : 'min-h-[420px] flex-1'
-        } ${isInteractive ? 'cursor-none' : ''} ${streamSurfaceRadiusClass} relative flex items-center justify-center overflow-hidden bg-transparent outline-none`}
+        } ${shouldHideLocalPointer ? 'cursor-none' : ''} ${streamSurfaceRadiusClass} relative flex items-center justify-center overflow-hidden bg-transparent outline-none`}
         style={{
           ...(isFullscreenLike ? { height: '100dvh', minHeight: '100dvh', width: '100dvw' } : {}),
           ...(isPreview && !borderless ? { height: `${previewBodyHeight}px` } : {}),
@@ -1450,7 +1453,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           <div
             data-testid="webrtc-live-stream-surface"
             className={`relative z-10 flex items-center justify-center overflow-hidden bg-black ${streamSurfaceRadiusClass} ${
-              isInteractive ? 'cursor-none' : ''
+              shouldHideLocalPointer ? 'cursor-none' : ''
             }`}
             style={{
               ...(isInteractive ? { touchAction: 'none' as const } : null),

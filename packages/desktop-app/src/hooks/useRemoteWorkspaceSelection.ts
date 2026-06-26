@@ -1,6 +1,7 @@
 import React from 'react';
 
 import {
+  type AglitWorkspace,
   isDefaultWorkspace,
   normalizePrimaryAssistantAgentId,
   resolveWorkspaceCanonicalId,
@@ -17,6 +18,7 @@ export function useRemoteWorkspaceSelection() {
   const remoteHeaderSelectedDeviceId = useRemoteBootstrapStore(
     state => state.remoteHeaderSelectedDeviceId
   );
+  const remoteHeaderDevices = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
   const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
   const remoteScopeDeviceId = useRemoteScopeStore(state => state.deviceId);
   const remoteResolvedContext = useRemoteResolvedContextStore(state => state.activeContext);
@@ -29,6 +31,99 @@ export function useRemoteWorkspaceSelection() {
     [remoteScopeWorkspaceId, routeWorkspaceId]
   );
   const workspaceState = useWorkspace({ forcedReferenceId });
+  const routedManagedWorkspace = React.useMemo<AglitWorkspace | null>(() => {
+    if (!forcedReferenceId) {
+      return null;
+    }
+    const normalizedReferenceId = forcedReferenceId.trim().toLowerCase();
+    if (!normalizedReferenceId) {
+      return null;
+    }
+    for (const device of remoteHeaderDevices) {
+      const managedWorkspaces = Array.isArray(device.managedWorkspaces)
+        ? device.managedWorkspaces
+        : [];
+      const managedWorkspace = managedWorkspaces.find(workspace => {
+        const workspaceId = workspace.workspaceId?.trim().toLowerCase() || '';
+        const slug = workspace.slug?.trim().toLowerCase() || '';
+        return workspaceId === normalizedReferenceId || slug === normalizedReferenceId;
+      });
+      if (!managedWorkspace) {
+        continue;
+      }
+      const workspaceId = managedWorkspace.workspaceId?.trim() || forcedReferenceId;
+      const label =
+        managedWorkspace.displayName?.trim() ||
+        managedWorkspace.companyName?.trim() ||
+        managedWorkspace.slug?.trim() ||
+        'Workspace';
+      return {
+        id: workspaceId,
+        label,
+        ...(managedWorkspace.slug?.trim() ? { slug: managedWorkspace.slug.trim() } : {}),
+        ...(managedWorkspace.taskIdPrefix?.trim()
+          ? { taskIdPrefix: managedWorkspace.taskIdPrefix.trim() }
+          : {}),
+        ...(managedWorkspace.companyId?.trim()
+          ? { companyId: managedWorkspace.companyId.trim() }
+          : {}),
+        ...(managedWorkspace.organizationId?.trim()
+          ? { organizationId: managedWorkspace.organizationId.trim() }
+          : {}),
+        ...(managedWorkspace.teamId?.trim() ? { teamId: managedWorkspace.teamId.trim() } : {}),
+        ...(managedWorkspace.companyName?.trim()
+          ? { companyName: managedWorkspace.companyName.trim() }
+          : {}),
+        ...(managedWorkspace.organizationName?.trim()
+          ? { organizationName: managedWorkspace.organizationName.trim() }
+          : {}),
+        ...(managedWorkspace.teamName?.trim()
+          ? { teamName: managedWorkspace.teamName.trim() }
+          : {}),
+        ...(managedWorkspace.companyLogoUrl?.trim()
+          ? { companyLogoUrl: managedWorkspace.companyLogoUrl.trim() }
+          : {}),
+        ...(Array.isArray(managedWorkspace.remoteAccessAllowedEmailPatterns)
+          ? {
+              remoteAccessAllowedEmailPatterns:
+                managedWorkspace.remoteAccessAllowedEmailPatterns.filter(
+                  (pattern): pattern is string =>
+                    typeof pattern === 'string' && pattern.trim().length > 0
+                ),
+            }
+          : {}),
+        primaryAssistantAgentId:
+          normalizePrimaryAssistantAgentId(managedWorkspace.primaryAssistantAgentId) ||
+          normalizePrimaryAssistantAgentId(remoteResolvedContext?.resolvedAgentId) ||
+          ROOT_AGENT_ID,
+        primaryAssistantName:
+          managedWorkspace.primaryAssistantName?.trim() ||
+          remoteResolvedContext?.resolvedAgentName?.trim() ||
+          label,
+        primaryAssistantShortDescription:
+          managedWorkspace.primaryAssistantShortDescription?.trim() ||
+          remoteResolvedContext?.resolvedAgentShortDescription?.trim() ||
+          '',
+        primaryAssistantExamplePhrases: Array.isArray(
+          managedWorkspace.primaryAssistantExamplePhrases
+        )
+          ? managedWorkspace.primaryAssistantExamplePhrases.filter(
+              (phrase): phrase is string =>
+                typeof phrase === 'string' && phrase.trim().length > 0
+            )
+          : remoteResolvedContext?.resolvedAgentExamplePhrases ?? [],
+      };
+    }
+    return null;
+  }, [
+    forcedReferenceId,
+    remoteHeaderDevices,
+    remoteResolvedContext?.resolvedAgentExamplePhrases,
+    remoteResolvedContext?.resolvedAgentId,
+    remoteResolvedContext?.resolvedAgentName,
+    remoteResolvedContext?.resolvedAgentShortDescription,
+  ]);
+  const selectedWorkspace = routedManagedWorkspace ?? workspaceState.selectedWorkspace;
   const isRemoteScopedPage = Boolean(
     forcedReferenceId || remoteScopeDeviceId?.trim() || routeDeviceId?.trim()
   );
@@ -39,31 +134,42 @@ export function useRemoteWorkspaceSelection() {
         : workspaceState.workspaces,
     [isRemoteScopedPage, workspaceState.workspaces]
   );
+  const effectiveRemoteHeaderWorkspaces = React.useMemo(() => {
+    if (
+      !routedManagedWorkspace ||
+      remoteHeaderWorkspaces.some(workspace => workspace.id === routedManagedWorkspace.id)
+    ) {
+      return remoteHeaderWorkspaces;
+    }
+    return [routedManagedWorkspace, ...remoteHeaderWorkspaces];
+  }, [remoteHeaderWorkspaces, routedManagedWorkspace]);
   const selectedHeaderWorkspaceId = React.useMemo(() => {
     if (
       forcedReferenceId &&
-      remoteHeaderWorkspaces.some(workspace => workspace.id === forcedReferenceId)
+      effectiveRemoteHeaderWorkspaces.some(workspace => workspace.id === forcedReferenceId)
     ) {
       return forcedReferenceId;
     }
-    const matchingWorkspace = remoteHeaderWorkspaces.find(
-      workspace => workspace.id === workspaceState.selectedWorkspace.id
+    const matchingWorkspace = effectiveRemoteHeaderWorkspaces.find(
+      workspace => workspace.id === selectedWorkspace.id
     );
     return (
-      matchingWorkspace?.id ?? remoteHeaderWorkspaces[0]?.id ?? workspaceState.selectedWorkspace.id
+      matchingWorkspace?.id ??
+      effectiveRemoteHeaderWorkspaces[0]?.id ??
+      selectedWorkspace.id
     );
-  }, [forcedReferenceId, remoteHeaderWorkspaces, workspaceState.selectedWorkspace.id]);
+  }, [effectiveRemoteHeaderWorkspaces, forcedReferenceId, selectedWorkspace.id]);
   const headerWorkspaces = React.useMemo(
     () =>
-      remoteHeaderWorkspaces.some(workspace => workspace.id === workspaceState.selectedWorkspace.id)
-        ? remoteHeaderWorkspaces
-        : [...remoteHeaderWorkspaces, workspaceState.selectedWorkspace],
-    [remoteHeaderWorkspaces, workspaceState.selectedWorkspace]
+      effectiveRemoteHeaderWorkspaces.some(workspace => workspace.id === selectedWorkspace.id)
+        ? effectiveRemoteHeaderWorkspaces
+        : [...effectiveRemoteHeaderWorkspaces, selectedWorkspace],
+    [effectiveRemoteHeaderWorkspaces, selectedWorkspace]
   );
-  const isDefaultSelectedWorkspace = isDefaultWorkspace(workspaceState.selectedWorkspace);
+  const isDefaultSelectedWorkspace = isDefaultWorkspace(selectedWorkspace);
   const canonicalSelectedWorkspaceId = isDefaultSelectedWorkspace
     ? null
-    : resolveWorkspaceCanonicalId(workspaceState.selectedWorkspace);
+    : resolveWorkspaceCanonicalId(selectedWorkspace);
   const workspaceId = forcedReferenceId || canonicalSelectedWorkspaceId || null;
   const deviceId =
     routeDeviceId?.trim() ||
@@ -71,13 +177,13 @@ export function useRemoteWorkspaceSelection() {
     remoteHeaderSelectedDeviceId?.trim() ||
     null;
   const primaryAgentId =
-    normalizePrimaryAssistantAgentId(workspaceState.selectedWorkspace.primaryAssistantAgentId) ||
+    normalizePrimaryAssistantAgentId(selectedWorkspace.primaryAssistantAgentId) ||
     normalizePrimaryAssistantAgentId(remoteResolvedContext?.resolvedAgentId) ||
     ROOT_AGENT_ID;
   const primaryAgentName =
-    workspaceState.selectedWorkspace.primaryAssistantName?.trim() ||
+    selectedWorkspace.primaryAssistantName?.trim() ||
     remoteResolvedContext?.resolvedAgentName?.trim() ||
-    workspaceState.selectedWorkspace.label ||
+    selectedWorkspace.label ||
     'Aglit';
   const source = forcedReferenceId ? (routeWorkspaceId?.trim() ? 'route' : 'scope') : 'workspace';
 
@@ -87,7 +193,7 @@ export function useRemoteWorkspaceSelection() {
       deviceId,
       primaryAgentId,
       primaryAgentName,
-      selectedWorkspaceId: workspaceState.selectedWorkspace.id,
+      selectedWorkspaceId: selectedWorkspace.id,
       headerWorkspaceId: selectedHeaderWorkspaceId,
       source,
     });
@@ -96,14 +202,15 @@ export function useRemoteWorkspaceSelection() {
     primaryAgentId,
     primaryAgentName,
     selectedHeaderWorkspaceId,
+    selectedWorkspace.id,
     source,
     syncSelection,
     workspaceId,
-    workspaceState.selectedWorkspace.id,
   ]);
 
   return {
     ...workspaceState,
+    selectedWorkspace,
     forcedReferenceId,
     isRemoteScopedPage,
     headerWorkspaces,

@@ -206,13 +206,8 @@ export const buildCanonicalRemoteDeviceViewPath = (
   if (!normalizedDeviceId) {
     return REMOTE_DEVICE_PATH_PREFIX;
   }
-  if (page === 'computer') {
-    return buildRemoteBrowserRoutePath('deviceComputer', {
-      deviceId: normalizedDeviceId,
-    });
-  }
-  if (page === 'terminal') {
-    return buildRemoteBrowserRoutePath('deviceTerminal', {
+  if (page === 'computer' || page === 'terminal') {
+    return buildRemoteBrowserRoutePath('deviceChat', {
       deviceId: normalizedDeviceId,
     });
   }
@@ -292,7 +287,7 @@ export const buildRemoteAccessViewPath = (
   deviceId: string,
   workspaceId: string,
   options?: {
-    page?: RemoteRoutePage | 'container';
+    page?: RemoteRoutePage | 'container' | 'computer' | 'terminal';
     sessionId?: string | null;
   }
 ): string => {
@@ -308,19 +303,19 @@ export const buildRemoteAccessViewPath = (
     });
   }
   if (options?.page === 'container') {
-    return buildRemoteBrowserRoutePath('deviceWorkspaceTerminal', {
+    return buildRemoteBrowserRoutePath('deviceWorkspaceChat', {
       deviceId: normalizedDeviceId,
       workspaceId: normalizedWorkspaceId,
     });
   }
   if (options?.page === 'computer') {
-    return buildRemoteBrowserRoutePath('deviceWorkspaceComputer', {
+    return buildRemoteBrowserRoutePath('deviceWorkspaceChat', {
       deviceId: normalizedDeviceId,
       workspaceId: normalizedWorkspaceId,
     });
   }
   if (options?.page === 'terminal') {
-    return buildRemoteBrowserRoutePath('deviceWorkspaceTerminal', {
+    return buildRemoteBrowserRoutePath('deviceWorkspaceChat', {
       deviceId: normalizedDeviceId,
       workspaceId: normalizedWorkspaceId,
     });

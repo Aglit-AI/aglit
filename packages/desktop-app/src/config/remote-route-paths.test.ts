@@ -1,5 +1,9 @@
 import { buildRemoteBrowserRoutePath } from '@aglit-ai/types';
-import { extractRemoteDeviceRouteParams, matchRemoteRoute } from './remote-route-paths';
+import {
+  extractRemoteDeviceRouteParams,
+  getLegacyRemoteSurfaceRedirectPath,
+  matchRemoteRoute,
+} from './remote-route-paths';
 
 describe('remote route paths', () => {
   it('matches the personal device home route', () => {
@@ -14,16 +18,10 @@ describe('remote route paths', () => {
   });
 
   it('extracts device params from generated device routes only', () => {
-    expect(extractRemoteDeviceRouteParams('/devices/device_123/desktop')).toEqual({
-      deviceId: 'device_123',
-      workspaceId: null,
-    });
+    expect(extractRemoteDeviceRouteParams('/devices/device_123/desktop')).toBeNull();
     expect(
       extractRemoteDeviceRouteParams('/devices/device_123/workspaces/workspace_456/desktop')
-    ).toEqual({
-      deviceId: 'device_123',
-      workspaceId: 'workspace_456',
-    });
+    ).toBeNull();
     expect(extractRemoteDeviceRouteParams('/chats/session_789')).toBeNull();
     expect(extractRemoteDeviceRouteParams('/devices/device_123/chats')).toEqual({
       deviceId: 'device_123',
@@ -41,18 +39,6 @@ describe('remote route paths', () => {
     expect(buildRemoteBrowserRoutePath('deviceHome', { deviceId: 'device_123' })).toBe(
       '/devices/device_123'
     );
-    expect(buildRemoteBrowserRoutePath('deviceComputer', { deviceId: 'device_123' })).toBe(
-      '/devices/device_123/desktop'
-    );
-    expect(buildRemoteBrowserRoutePath('deviceTerminal', { deviceId: 'device_123' })).toBe(
-      '/devices/device_123/terminal'
-    );
-    expect(
-      buildRemoteBrowserRoutePath('deviceWorkspaceComputer', {
-        deviceId: 'device_123',
-        workspaceId: 'workspace_456',
-      })
-    ).toBe('/devices/device_123/workspaces/workspace_456/desktop');
     expect(buildRemoteBrowserRoutePath('deviceChat', { deviceId: 'device_123' })).toBe(
       '/devices/device_123/chats'
     );
@@ -70,17 +56,28 @@ describe('remote route paths', () => {
     ).toBe('/devices/device_123/chats/session_789');
   });
 
+  it('redirects removed desktop and terminal surfaces to chat routes', () => {
+    expect(getLegacyRemoteSurfaceRedirectPath('/devices/device_123/desktop')).toBe(
+      '/devices/device_123/chats'
+    );
+    expect(getLegacyRemoteSurfaceRedirectPath('/devices/device_123/terminal')).toBe(
+      '/devices/device_123/chats'
+    );
+    expect(
+      getLegacyRemoteSurfaceRedirectPath('/devices/device_123/workspaces/workspace_456/desktop')
+    ).toBe('/devices/device_123/workspaces/workspace_456/chats');
+    expect(
+      getLegacyRemoteSurfaceRedirectPath('/devices/device_123/workspaces/workspace_456/terminal')
+    ).toBe('/devices/device_123/workspaces/workspace_456/chats');
+    expect(getLegacyRemoteSurfaceRedirectPath('/devices/device_123/chats')).toBeNull();
+  });
+
   it('treats generated browser routes as canonical remote routes', () => {
     expect(matchRemoteRoute('/devices/device_123').matched).toBe(true);
-    expect(matchRemoteRoute('/devices/device_123/desktop').matched).toBe(true);
-    expect(matchRemoteRoute('/devices/device_123/workspaces/workspace_456/desktop')).toMatchObject({
-      matched: true,
-      routeId: 'deviceWorkspaceComputer',
-      page: 'computer',
-      sessionId: null,
-      deviceId: 'device_123',
-      workspaceId: 'workspace_456',
-    });
+    expect(matchRemoteRoute('/devices/device_123/desktop').matched).toBe(false);
+    expect(matchRemoteRoute('/devices/device_123/workspaces/workspace_456/desktop').matched).toBe(
+      false
+    );
     expect(matchRemoteRoute('/devices/device_123/chats').matched).toBe(true);
     expect(matchRemoteRoute('/devices/device_123/workspaces/workspace_456/chats')).toMatchObject({
       matched: true,
