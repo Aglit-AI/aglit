@@ -649,9 +649,9 @@ const buildDesktopVideoConstraints = (
     return {
       mandatory: {
         ...base,
-        minWidth: DESKTOP_WEBRTC_CAPTURE_WIDTH,
+        minWidth: DESKTOP_WEBRTC_MIN_CAPTURE_WIDTH,
         maxWidth: DESKTOP_WEBRTC_CAPTURE_WIDTH,
-        minHeight: DESKTOP_WEBRTC_CAPTURE_HEIGHT,
+        minHeight: DESKTOP_WEBRTC_MIN_CAPTURE_HEIGHT,
         maxHeight: DESKTOP_WEBRTC_CAPTURE_HEIGHT,
       },
     } as MediaTrackConstraints;
@@ -703,12 +703,10 @@ const buildDisplayMediaCaptureConstraints = (
       },
       width: {
         ideal: desktopCapture ? DESKTOP_WEBRTC_CAPTURE_WIDTH : DESKTOP_WEBRTC_APP_CAPTURE_WIDTH,
-        ...(desktopCapture ? { min: DESKTOP_WEBRTC_CAPTURE_WIDTH } : {}),
         max: desktopCapture ? DESKTOP_WEBRTC_CAPTURE_WIDTH : DESKTOP_WEBRTC_APP_CAPTURE_WIDTH,
       },
       height: {
         ideal: desktopCapture ? DESKTOP_WEBRTC_CAPTURE_HEIGHT : DESKTOP_WEBRTC_APP_CAPTURE_HEIGHT,
-        ...(desktopCapture ? { min: DESKTOP_WEBRTC_CAPTURE_HEIGHT } : {}),
         max: desktopCapture ? DESKTOP_WEBRTC_CAPTURE_HEIGHT : DESKTOP_WEBRTC_APP_CAPTURE_HEIGHT,
       },
       cursor: desktopCapture ? 'always' : 'never',
