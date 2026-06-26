@@ -7,12 +7,18 @@ import {
 } from './postLoginRedirect';
 
 describe('postLoginRedirect', () => {
-  it('accepts vanity and localhost redirect targets', () => {
+  it('canonicalizes production redirects to app.aglit.ai and keeps localhost targets local', () => {
     expect(
       normalizePostLoginRedirect(
         'https://anthropic.aglit.ai/remote-access?workspaceId=workspace123'
       )
-    ).toBe('https://anthropic.aglit.ai/remote-access?workspaceId=workspace123');
+    ).toBe('https://app.aglit.ai/remote-access?workspaceId=workspace123');
+
+    expect(
+      normalizePostLoginRedirect('https://aglit.aglit.ai/devices/device-1/chats?login=1')
+    ).toBe('https://app.aglit.ai/devices/device-1/chats?login=1');
+
+    expect(normalizePostLoginRedirect('https://aglit.ai/')).toBe('https://app.aglit.ai/');
 
     expect(
       normalizePostLoginRedirect(
@@ -34,7 +40,7 @@ describe('postLoginRedirect', () => {
         '?redirectTo=https%3A%2F%2Fanthropic.aglit.ai%2Fremote-access%3FworkspaceId%3Dabc&foo=bar'
       )
     ).toEqual({
-      redirectTo: 'https://anthropic.aglit.ai/remote-access?workspaceId=abc',
+      redirectTo: 'https://app.aglit.ai/remote-access?workspaceId=abc',
       nextSearch: '?foo=bar',
     });
   });

@@ -1,14 +1,27 @@
 const LOCAL_DEV_HOSTNAMES = new Set(['localhost', '127.0.0.1', '0.0.0.0']);
 
-const isAllowedRedirectHostname = (hostname: string): boolean => {
-  const normalized = hostname.trim().toLowerCase();
-  return (
-    normalized === 'app.aglit.ai' ||
+const normalizeRedirectUrl = (parsed: URL): string | null => {
+  const normalized = parsed.hostname.trim().toLowerCase();
+  if (LOCAL_DEV_HOSTNAMES.has(normalized) || normalized.endsWith('.localhost')) {
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    return parsed.toString();
+  }
+
+  if (
     normalized === 'aglit.ai' ||
-    normalized.endsWith('.aglit.ai') ||
-    LOCAL_DEV_HOSTNAMES.has(normalized) ||
-    normalized.endsWith('.localhost')
-  );
+    normalized === 'app.aglit.ai' ||
+    normalized.endsWith('.aglit.ai')
+  ) {
+    const canonical = new URL(parsed.toString());
+    canonical.protocol = 'https:';
+    canonical.hostname = 'app.aglit.ai';
+    canonical.port = '';
+    return canonical.toString();
+  }
+
+  return null;
 };
 
 export const normalizePostLoginRedirect = (value: string | null | undefined): string | null => {
@@ -21,12 +34,11 @@ export const normalizePostLoginRedirect = (value: string | null | undefined): st
     if (
       (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') ||
       parsed.username ||
-      parsed.password ||
-      !isAllowedRedirectHostname(parsed.hostname)
+      parsed.password
     ) {
       return null;
     }
-    return parsed.toString();
+    return normalizeRedirectUrl(parsed);
   } catch {
     return null;
   }
