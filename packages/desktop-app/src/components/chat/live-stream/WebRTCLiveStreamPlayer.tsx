@@ -2,6 +2,7 @@ import { getRuntimeAPI } from '@/api/runtime-api';
 import { SecureImage, resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { getRemoteDeviceId, getRemoteWorkspaceIdFromLocation } from '@/config/api';
 import { useTypedTranslation } from '@/i18n';
+import { useRemoteScopeStore } from '@/stores/remoteScopeStore';
 
 import {
   type KeyboardEvent,
@@ -478,10 +479,13 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         return;
       }
       try {
+        const scopedAgentId = useRemoteScopeStore.getState().activeContext?.resolvedAgentId;
         const targetAgentId =
           typeof stream.agentId === 'string' && stream.agentId.trim().length > 0
             ? stream.agentId.trim()
-            : null;
+            : typeof scopedAgentId === 'string' && scopedAgentId.trim().length > 0
+              ? scopedAgentId.trim()
+              : null;
         const targetWorkspaceId = getRemoteWorkspaceIdFromLocation();
         const targetDeviceId = getRemoteDeviceId();
         const body = await getRuntimeAPI().requestEndpoint(

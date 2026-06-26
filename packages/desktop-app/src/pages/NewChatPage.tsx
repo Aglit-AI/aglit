@@ -2958,13 +2958,50 @@ export const NewChatPage = React.memo(function NewChatPage() {
     () => liveStreams.find(stream => stream.streamId === focusedLiveStreamId) ?? null,
     [focusedLiveStreamId, liveStreams]
   );
-  const desktopLiveStream = React.useMemo(
-    () =>
-      liveStreams.find(stream => isDesktopLiveStream(stream) && stream.status === 'running') ??
-      liveStreams.find(stream => isDesktopLiveStream(stream)) ??
-      null,
-    [liveStreams]
-  );
+  const desktopLiveStream = React.useMemo(() => {
+    const targetAgentId = sessionLaunchAgentId || routeChatAgentId || agentId || null;
+    const allowedSessionIds = new Set(
+      [
+        streamSessionId,
+        preferredStreamSessionId,
+        streamOnlySessionId,
+        concreteRouteSessionId,
+        activeRouteSessionId,
+        draftSessionId,
+      ].filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
+    );
+    const scopedDesktopStreams = liveStreams.filter(stream => {
+      if (!isDesktopLiveStream(stream)) {
+        return false;
+      }
+      if (!isRemoteScopedRoute) {
+        return true;
+      }
+      const streamSessionId = typeof stream.sessionId === 'string' ? stream.sessionId.trim() : '';
+      if (streamSessionId && !allowedSessionIds.has(streamSessionId)) {
+        return false;
+      }
+      const streamAgentId = typeof stream.agentId === 'string' ? stream.agentId.trim() : '';
+      return !streamAgentId || !targetAgentId || streamAgentId === targetAgentId;
+    });
+    return (
+      scopedDesktopStreams.find(stream => stream.status === 'running') ??
+      scopedDesktopStreams[0] ??
+      null
+    );
+  }, [
+    activeRouteSessionId,
+    agentId,
+    concreteRouteSessionId,
+    draftSessionId,
+    isRemoteScopedRoute,
+    liveStreams,
+    preferredStreamSessionId,
+    routeChatAgentId,
+    sessionLaunchAgentId,
+    streamOnlySessionId,
+    streamSessionId,
+  ]);
   React.useEffect(() => {
     if (!focusedLiveStreamRequest || focusedLiveStreamRequest.sessionId !== streamSessionId) {
       return;
