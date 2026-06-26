@@ -16,6 +16,7 @@ const BASE_URL = (process.env.QA_BASE_URL || 'https://app.aglit.ai').replace(/\/
 const OUTPUT_DIR = path.resolve(process.env.QA_OUTPUT_DIR || DEFAULT_OUTPUT_DIR);
 const HEADLESS = process.env.QA_HEADLESS !== '0';
 const INCLUDE_HOST = process.env.QA_INCLUDE_HOST === '1';
+const SKIP_EMAIL_LOGIN = process.env.QA_SKIP_EMAIL_LOGIN === '1';
 const DEVICE_FILTER = new Set(
   (process.env.QA_DEVICE_IDS || '')
     .split(',')
@@ -155,7 +156,7 @@ const loadTargets = async () => {
           workspaceSlug: workspace.slug,
           url: `${BASE_URL}/devices/${encodeURIComponent(device.deviceId)}/workspaces/${encodeURIComponent(
             workspace.workspaceId
-          )}/desktop`,
+          )}/chats`,
         },
       ];
     });
@@ -309,13 +310,15 @@ const main = async () => {
     throw new Error('No managed desktop targets found.');
   }
   const runId = new Date().toISOString().replace(/[:.]/g, '-');
-  const cookies = await requestAuthenticatedCookies();
   const context = await chromium.launchPersistentContext(path.join(OUTPUT_DIR, 'profile'), {
     headless: HEADLESS,
     viewport: { width: 1440, height: 1000 },
     args: ['--disable-dev-shm-usage', '--use-fake-ui-for-media-stream'],
   });
-  await context.addCookies(cookies);
+  if (!SKIP_EMAIL_LOGIN) {
+    const cookies = await requestAuthenticatedCookies();
+    await context.addCookies(cookies);
+  }
 
   const results = [];
   try {
@@ -329,6 +332,11 @@ const main = async () => {
   const outputPath = path.join(OUTPUT_DIR, `managed-desktop-streams-${runId}.json`);
   await fs.writeFile(outputPath, JSON.stringify({ runId, baseUrl: BASE_URL, email: EMAIL, results }, null, 2));
   console.log(JSON.stringify({ runId, outputPath, results }, null, 2));
+  console.log(
+    results
+      .map(result => `${result.status}\t${result.deviceName}\t${result.workspaceSlug}`)
+      .join('\n')
+  );
   if (results.some(result => result.status !== 'Pass')) {
     process.exitCode = 1;
   }

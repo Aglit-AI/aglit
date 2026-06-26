@@ -33,6 +33,7 @@ const resolvePublicApiProxyTarget = (): string => {
 };
 
 const localPublicApiTarget = resolvePublicApiProxyTarget();
+const productionPublicApiTarget = 'https://app.aglit.ai';
 const localDesktopRuntimeTarget =
   process.env.VITE_DESKTOP_RUNTIME_URL ||
   process.env.AGLIT_LOCAL_DESKTOP_RUNTIME_ORIGIN ||
@@ -87,6 +88,7 @@ function appHtmlPlugin(): Plugin {
           url.startsWith('/@') ||
           url.startsWith('/node_modules') ||
           url.startsWith('/api') ||
+          url.startsWith('/__aglit-prod') ||
           url.startsWith('/auth') ||
           url.startsWith('/devices') ||
           url.startsWith('/workspaces') ||
@@ -183,6 +185,20 @@ export default defineConfig(({ mode, command }) => ({
       overlay: true,
     },
     proxy: {
+      // Local-only explicit production public API proxy. This lets local dev
+      // validate prod auth/device/workspace behavior without changing the
+      // normal local API target for the rest of the app.
+      '/__aglit-prod': withDevRemoteHtmlProxyFix({
+        target: productionPublicApiTarget,
+        changeOrigin: true,
+        secure: true,
+        ws: true,
+        cookieDomainRewrite: { '*': '' },
+        rewrite: path => path.replace(/^\/__aglit-prod(?=\/|$)/, ''),
+        headers: {
+          'x-aglit-local-prod-proxy': '1',
+        },
+      }),
       // Proxy API routes to local public-api worker (port 8787) in dev
       // Set PUBLIC_API_URL env var to override (e.g., https://app.aglit.ai for prod testing)
       '/api': {
