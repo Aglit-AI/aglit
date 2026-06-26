@@ -78,9 +78,7 @@ describe('subdomain proxy worker', () => {
     );
 
     expect(response.status).toBe(301);
-    expect(response.headers.get('location')).toBe(
-      'https://app.aglit.ai/remote-access?mode=chat'
-    );
+    expect(response.headers.get('location')).toBe('https://app.aglit.ai/remote-access?mode=chat');
     expect(env.PUBLIC_API.fetch).not.toHaveBeenCalled();
   });
 
@@ -418,7 +416,7 @@ describe('subdomain proxy worker', () => {
     expect(response.status).toBe(200);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     const [request] = fetchSpy.mock.calls[0] ?? [];
-    expect((request as Request).url).toBe('http://localhost:6173/');
+    expect((request as Request).url).toBe('http://127.0.0.1:6173/');
   });
 
   it('routes app.localhost remote-access requests to the local public api in development', async () => {
@@ -443,31 +441,6 @@ describe('subdomain proxy worker', () => {
     const [request] = fetchSpy.mock.calls[0] ?? [];
     expect((request as Request).url).toBe(
       'http://127.0.0.1:8787/remote-access?workspaceId=workspace-123'
-    );
-  });
-
-  it('routes app.localhost device browser routes to the local public api in development', async () => {
-    const env = createEnv();
-    env.ENVIRONMENT = 'development';
-
-    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response('<!doctype html><title>device</title>', {
-        status: 200,
-        headers: { 'content-type': 'text/html; charset=utf-8' },
-      })
-    );
-
-    const response = await app.request(
-      'http://app.localhost:8788/devices/device-1/workspaces/workspace-123/desktop?forceComputer=1',
-      { method: 'GET' },
-      env
-    );
-
-    expect(response.status).toBe(200);
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
-    const [request] = fetchSpy.mock.calls[0] ?? [];
-    expect((request as Request).url).toBe(
-      'http://127.0.0.1:8787/devices/device-1/workspaces/workspace-123/desktop?forceComputer=1'
     );
   });
 
@@ -519,7 +492,7 @@ describe('subdomain proxy worker', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     const [request] = fetchSpy.mock.calls[0] ?? [];
     expect((request as Request).url).toBe(
-      'http://localhost:49217/system/security/remote-sessions/stream'
+      'http://127.0.0.1:49217/system/security/remote-sessions/stream'
     );
   });
 

@@ -1,10 +1,11 @@
 import {
   REMOTE_ROUTE_PATTERNS as GENERATED_REMOTE_ROUTE_PATTERNS,
-  buildRemoteBrowserRoutePath,
   matchRemoteBrowserRoute,
   type RemoteBrowserRouteId,
   type RemoteBrowserRoutePage,
 } from '@aglit-ai/types';
+
+declare const __AGLIT_SUBDOMAIN_PROXY_PORT__: string | undefined;
 
 export const REMOTE_DEVICE_PATH_PREFIX = '/devices';
 
@@ -12,10 +13,7 @@ const DEFAULT_REMOTE_DEV_PORT = '8788';
 
 const readConfiguredRemoteDevPort = (): string => {
   const configuredPort =
-    typeof import.meta !== 'undefined' &&
-    typeof import.meta.env?.VITE_SUBDOMAIN_PROXY_PORT === 'string'
-      ? import.meta.env.VITE_SUBDOMAIN_PROXY_PORT.trim()
-      : '';
+    typeof __AGLIT_SUBDOMAIN_PROXY_PORT__ === 'string' ? __AGLIT_SUBDOMAIN_PROXY_PORT__.trim() : '';
   return configuredPort || DEFAULT_REMOTE_DEV_PORT;
 };
 
@@ -57,24 +55,6 @@ const normalizeWorkspaceRouteParam = (value: string | undefined): string | null 
 };
 
 export const REMOTE_ROUTE_PATTERNS = GENERATED_REMOTE_ROUTE_PATTERNS;
-
-export const getLegacyRemoteSurfaceRedirectPath = (pathname: string): string | null => {
-  const match = /^\/devices\/([^/]+)(?:\/workspaces\/([^/]+))?\/(?:desktop|terminal)\/?$/i.exec(
-    pathname
-  );
-  if (!match) {
-    return null;
-  }
-  const deviceId = decodeRouteParam(match[1]);
-  if (!deviceId) {
-    return null;
-  }
-  const workspaceId = normalizeWorkspaceRouteParam(match[2]);
-  if (workspaceId) {
-    return buildRemoteBrowserRoutePath('deviceWorkspaceChat', { deviceId, workspaceId });
-  }
-  return buildRemoteBrowserRoutePath('deviceChat', { deviceId });
-};
 
 export const extractRemoteDeviceRouteParams = (
   pathname: string

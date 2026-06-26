@@ -5120,9 +5120,6 @@ const handleSessionSync = async (c: HonoRequestContext) => {
       try {
         const requestUrl = new URL(c.req.url);
         const redirectUrl = new URL(redirectTo.trim(), requestUrl);
-        if (redirectUrl.pathname === '/remote-access/desktop') {
-          redirectUrl.pathname = '/remote-access';
-        }
         const originalHost =
           c.req.header('x-original-host') ?? c.req.header('x-forwarded-host') ?? requestUrl.host;
         const expectedOrigin = `${requestUrl.protocol}//${originalHost}`;

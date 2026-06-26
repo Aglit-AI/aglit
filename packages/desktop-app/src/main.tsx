@@ -17,11 +17,7 @@ import App from './App';
 import { RemoteDesktopWebRtcHostProvider } from './components/chat/RemoteDesktopWebRtcHost';
 import { WakeWordSummonListener } from './components/voice/WakeWordSummonListener';
 import { readMetaContent } from './config/api-auth-storage';
-import {
-  getLegacyRemoteSurfaceRedirectPath,
-  isRemoteBrowserRoutePath,
-  isRemoteDevHostLocation,
-} from './config/remote-route-paths';
+import { isRemoteBrowserRoutePath, isRemoteDevHostLocation } from './config/remote-route-paths';
 import { clearRemoteRuntimeWindowState, isRemoteRuntimeScoped } from './config/remote-runtime';
 // Initialize i18n before rendering - must be imported early
 import i18n from './i18n';
@@ -38,12 +34,6 @@ if (typeof window !== 'undefined') {
 
 const isTwoFactorMode = window.location.pathname.includes('/two-factor');
 const startupPathname = window.location.pathname || '';
-const legacyRemoteSurfaceRedirectPath = getLegacyRemoteSurfaceRedirectPath(startupPathname);
-if (typeof window !== 'undefined' && legacyRemoteSurfaceRedirectPath) {
-  window.location.replace(
-    `${legacyRemoteSurfaceRedirectPath}${window.location.search}${window.location.hash}`
-  );
-}
 const isRemoteAccessPath =
   startupPathname === '/remote-access' || startupPathname.startsWith('/remote-access/');
 const isLegacyLocalRemoteDesktopHostPath = startupPathname === '/host-remote-desktop';

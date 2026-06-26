@@ -3545,7 +3545,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
     };
 
     const response = await app.request(
-      'https://app.aglit.ai/devices/device-shared/workspaces/workspace123/desktop?forceComputer=1',
+      'https://app.aglit.ai/devices/device-shared/workspaces/workspace123/chats?remoteLaunched=1',
       {
         method: 'GET',
       },

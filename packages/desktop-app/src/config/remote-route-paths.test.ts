@@ -1,9 +1,5 @@
 import { buildRemoteBrowserRoutePath } from '@aglit-ai/types';
-import {
-  extractRemoteDeviceRouteParams,
-  getLegacyRemoteSurfaceRedirectPath,
-  matchRemoteRoute,
-} from './remote-route-paths';
+import { extractRemoteDeviceRouteParams, matchRemoteRoute } from './remote-route-paths';
 
 describe('remote route paths', () => {
   it('matches the personal device home route', () => {
@@ -54,22 +50,6 @@ describe('remote route paths', () => {
         sessionId: 'session_789',
       })
     ).toBe('/devices/device_123/chats/session_789');
-  });
-
-  it('redirects removed desktop and terminal surfaces to chat routes', () => {
-    expect(getLegacyRemoteSurfaceRedirectPath('/devices/device_123/desktop')).toBe(
-      '/devices/device_123/chats'
-    );
-    expect(getLegacyRemoteSurfaceRedirectPath('/devices/device_123/terminal')).toBe(
-      '/devices/device_123/chats'
-    );
-    expect(
-      getLegacyRemoteSurfaceRedirectPath('/devices/device_123/workspaces/workspace_456/desktop')
-    ).toBe('/devices/device_123/workspaces/workspace_456/chats');
-    expect(
-      getLegacyRemoteSurfaceRedirectPath('/devices/device_123/workspaces/workspace_456/terminal')
-    ).toBe('/devices/device_123/workspaces/workspace_456/chats');
-    expect(getLegacyRemoteSurfaceRedirectPath('/devices/device_123/chats')).toBeNull();
   });
 
   it('treats generated browser routes as canonical remote routes', () => {

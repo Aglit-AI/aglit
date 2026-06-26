@@ -5,6 +5,7 @@ const DEFAULT_LOCAL_APP_VITE_PORT = '6173';
 const DEFAULT_LOCAL_DESKTOP_VITE_PORT = '5174';
 const DEFAULT_LOCAL_DESKTOP_RUNTIME_PORT = '49217';
 const DEFAULT_LOCAL_APP_HOSTNAME = 'localhost';
+const LEGACY_LOCAL_APP_HOSTNAME = 'app.localhost';
 const DEFAULT_PRODUCTION_APP_HOST = 'app.aglit.ai';
 const DEFAULT_REMOTE_ACCESS_SESSION_SYNC_PATH = '/remote-access/api/session/sync';
 
@@ -108,8 +109,10 @@ export const isLoopbackHostname = (hostname: string): boolean => {
   return normalized === 'localhost' || normalized === '127.0.0.1' || normalized === '0.0.0.0';
 };
 
-export const isLocalAppHostname = (hostname: string): boolean =>
-  hostname.trim().toLowerCase() === LOCAL_APP_HOSTNAME;
+export const isLocalAppHostname = (hostname: string): boolean => {
+  const normalized = hostname.trim().toLowerCase();
+  return normalized === LOCAL_APP_HOSTNAME || normalized === LEGACY_LOCAL_APP_HOSTNAME;
+};
 
 export const isProductionAppHostname = (hostname: string): boolean =>
   hostname.trim().toLowerCase() === APP_HOSTNAME;

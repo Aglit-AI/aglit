@@ -24,7 +24,11 @@ const parsePositiveInteger = (value: string | undefined): number | undefined => 
 };
 
 const isDisabledFlag = (value: string | undefined): boolean => {
-  return ['0', 'false', 'no', 'off'].includes(String(value || '').trim().toLowerCase());
+  return ['0', 'false', 'no', 'off'].includes(
+    String(value || '')
+      .trim()
+      .toLowerCase()
+  );
 };
 
 const localToolExecutePathPattern =
@@ -188,6 +192,7 @@ export default defineConfig(async ({ mode, command }) => {
     define: {
       'import.meta.env.VITE_API_BASE_URL': JSON.stringify(apiBaseUrl),
       'import.meta.env.VITE_API_PORT': JSON.stringify(serverPort),
+      __AGLIT_SUBDOMAIN_PROXY_PORT__: JSON.stringify(process.env.VITE_SUBDOMAIN_PROXY_PORT || ''),
     },
     esbuild: {
       sourcemap: false, // Disable sourcemaps for faster dev builds
