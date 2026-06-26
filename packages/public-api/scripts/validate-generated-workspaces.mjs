@@ -8,8 +8,10 @@ const workspaces = Array.isArray(generatedEnterpriseWorkspaces.workspaces)
   ? generatedEnterpriseWorkspaces.workspaces
   : [];
 
-const aglitWorkspace = workspaces.find(entry =>
-  Array.isArray(entry.vanitySubdomains) && entry.vanitySubdomains.includes('aglit')
+const aglitWorkspace = workspaces.find(
+  entry =>
+    entry?.workspaceKey === 'aglit-workspace' ||
+    entry?.workspaceId === '5c380cb04542b8c3a1d56ae108cd7c7d'
 );
 const anthropicWorkspace = workspaces.find(entry =>
   Array.isArray(entry.vanitySubdomains) && entry.vanitySubdomains.includes('anthropic')
@@ -19,7 +21,7 @@ const mikiWorkspace = workspaces.find(entry =>
 );
 
 if (!aglitWorkspace) {
-  fail('Missing generated vanity workspace entry for aglit.');
+  fail('Missing generated workspace entry for aglit.');
 }
 
 if (aglitWorkspace.primaryAssistantName !== 'Agle') {

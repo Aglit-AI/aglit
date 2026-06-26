@@ -100,6 +100,7 @@ function extractSubdomain(host: string, options: SubdomainResolutionOptions = {}
   // Remove port if present
   const hostWithoutPort = host.split(':')[0];
   const lowerHost = hostWithoutPort.toLowerCase();
+  const domainRoot = getDomainRoot().toLowerCase();
 
   // Handle localhost development
   if (options.allowLocalhost && lowerHost.endsWith('.localhost')) {
@@ -108,6 +109,10 @@ function extractSubdomain(host: string, options: SubdomainResolutionOptions = {}
   }
 
   // Handle production domains (*.domainRoot)
+  if (lowerHost === domainRoot || lowerHost === `app.${domainRoot}`) {
+    return null;
+  }
+
   if (lowerHost.endsWith(getDomainSuffix().toLowerCase())) {
     const parts = hostWithoutPort.split('.');
     return parts.length >= 3 ? parts[0] : null;

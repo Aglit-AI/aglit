@@ -39,7 +39,7 @@ describe('getResolvedAgentId', () => {
       get: (header: string) => {
         const normalized = header.toLowerCase();
         if (normalized === 'x-forwarded-host') {
-          return 'aglit.aglit.ai';
+          return 'anthropic.aglit.ai';
         }
         if (normalized === 'host') {
           return 'communities-rice-sys-moss.trycloudflare.com';
@@ -49,7 +49,24 @@ describe('getResolvedAgentId', () => {
     } as any;
 
     await expect(getResolvedAgentId(req)).resolves.toBe('root-agent');
-    expect(mockSubdomainHashToAgent).toHaveBeenCalledWith('aglit');
+    expect(mockSubdomainHashToAgent).toHaveBeenCalledWith('anthropic');
+    expect(mockCloudflareURLToAgent).not.toHaveBeenCalled();
+  });
+
+  it('does not resolve the canonical app host as a vanity subdomain', async () => {
+    const req = {
+      resolvedAgent: undefined,
+      get: (header: string) => {
+        const normalized = header.toLowerCase();
+        if (normalized === 'x-forwarded-host') {
+          return 'app.aglit.ai';
+        }
+        return undefined;
+      },
+    } as any;
+
+    await expect(getResolvedAgentId(req)).resolves.toBeNull();
+    expect(mockSubdomainHashToAgent).not.toHaveBeenCalled();
     expect(mockCloudflareURLToAgent).not.toHaveBeenCalled();
   });
 

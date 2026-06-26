@@ -1953,11 +1953,7 @@ describe('TaskEmailRelayService', () => {
         provider: 'gmail',
         mailbox: 'miki@aglit.ai',
         to: 'miki@aglit.ai',
-        allowedFromEmailPatterns: [
-          'allen@aglit.ai',
-          'allen@aglit.ai',
-          '*@example.com',
-        ],
+        allowedFromEmailPatterns: ['allen@aglit.ai', 'allen@aglit.ai', '*@example.com'],
         allowedToEmailPatterns: ['miki@aglit.ai'],
       },
       []
@@ -3187,7 +3183,7 @@ describe('TaskEmailRelayService', () => {
 
     const auditLink = await service.createAuditLink('aglit-agle-agent', 'session-audit-aglit-1');
     expect(auditLink).not.toBeNull();
-    expect(auditLink?.url).toContain('https://aglit.aglit.ai/devices/');
+    expect(auditLink?.url).toContain('https://app.aglit.ai/devices/');
     expect(auditLink?.url).toContain('/workspaces/workspace_aglit/chats/session-audit-aglit-1');
     expect(auditLink?.url).not.toContain('workspaceId=workspace_aglit');
     expect(auditLink?.url).not.toContain('sessionId=session-audit-aglit-1');

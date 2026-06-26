@@ -14,9 +14,9 @@ describe('postLoginRedirect', () => {
       )
     ).toBe('https://app.aglit.ai/remote-access?workspaceId=workspace123');
 
-    expect(
-      normalizePostLoginRedirect('https://aglit.aglit.ai/devices/device-1/chats?login=1')
-    ).toBe('https://app.aglit.ai/devices/device-1/chats?login=1');
+    expect(normalizePostLoginRedirect('https://app.aglit.ai/devices/device-1/chats?login=1')).toBe(
+      'https://app.aglit.ai/devices/device-1/chats?login=1'
+    );
 
     expect(normalizePostLoginRedirect('https://aglit.ai/')).toBe('https://app.aglit.ai/');
 
