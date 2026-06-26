@@ -24,7 +24,7 @@ jest.mock('../../../i18n', () => ({
       const translations: Record<string, string> = {
         'chatHeader.settings': 'Chat settings',
         'chatHeader.settingsForChat': `Chat settings for ${params?.chatTitle ?? ''}`,
-        'chatHeader.agentConfigSettings': 'Agent config settings',
+        'chatHeader.agentConfigSettings': 'Agent Settings',
         'chatHeader.interactiveSession': 'Interactive session',
         'chatHeader.goBack': 'Go back',
         'chatHeader.autopilot': 'Autopilot',
@@ -128,14 +128,14 @@ describe('DesktopChatHeader', () => {
     expect(host.textContent).not.toContain('Publish');
     expect(host.textContent).not.toContain('Docs');
 
-    const settingsButton = host.querySelector('button[aria-label="Agent config settings"]');
+    const settingsButton = host.querySelector('button[aria-label="Agent Settings"]');
 
     expect(settingsButton).not.toBeNull();
 
     await cleanup();
   });
 
-  it('hides settings and memory controls when developer mode is disabled', async () => {
+  it('keeps agent settings visible when developer mode is disabled', async () => {
     const { host, cleanup } = await renderHeader(
       <DesktopChatHeader
         agent={{
@@ -152,7 +152,7 @@ describe('DesktopChatHeader', () => {
       />
     );
 
-    expect(host.querySelector('button[aria-label="Agent memory"]')).toBeNull();
+    expect(host.querySelector('button[aria-label="Agent Settings"]')).not.toBeNull();
     expect(host.querySelector('button[aria-label^="Chat settings"]')).toBeNull();
 
     await cleanup();

@@ -2411,7 +2411,7 @@ export const en = {
     chatHeader: {
       settings: 'Chat settings',
       settingsForChat: 'Chat settings for {{chatTitle}}',
-      agentConfigSettings: 'Agent config settings',
+      agentConfigSettings: 'Agent Settings',
       interactiveSession: 'Interactive session',
       goBack: 'Go back',
       autopilot: 'Autopilot',

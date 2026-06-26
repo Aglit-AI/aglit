@@ -125,7 +125,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
   const agentDisplayName =
     resolvedAgentName?.trim() || agent?.name?.trim() || agent?.id || 'Assistant';
   const showSettingsButton = showDeveloperControls && typeof onOpenSettings === 'function';
-  const showMemoryButton = showDeveloperControls && typeof onOpenMemory === 'function';
+  const showMemoryButton = typeof onOpenMemory === 'function';
   const settingsLabel = t('chatHeader.agentConfigSettings');
 
   const isPublicChat = variant === 'publicChat';
