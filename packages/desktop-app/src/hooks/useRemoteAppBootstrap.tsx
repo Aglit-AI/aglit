@@ -86,6 +86,8 @@ const getTimingNow = (): number =>
 
 const getElapsedMs = (startedAt: number): number => Math.round(getTimingNow() - startedAt);
 
+const REMOTE_BOOTSTRAP_STALL_TIMEOUT_MS = 12000;
+
 const resolveCurrentRemoteRouteTarget = (fallback: {
   view: RemoteRouteView;
   sessionId: string | null;
@@ -2461,6 +2463,51 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     }
     void runAuthCheck();
   }, [isMobileEmbed, mobileAuthBootstrapReady, mobileBridgeReady, runAuthCheck]);
+
+  useEffect(() => {
+    if (
+      !canPromptForRemoteLogin ||
+      !isInitializing ||
+      isAuthenticated ||
+      remoteRuntimeAuthReady ||
+      showLoginDialog ||
+      showTwoFactorPage
+    ) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      console.warn('[RemoteSurface] bootstrap stalled; showing login recovery', {
+        deviceId,
+        workspaceReferenceId,
+        routeView,
+      });
+      clearStaleRemoteWorkspaceSessionState();
+      lastAuthenticatedScopeRef.current = null;
+      setAuthenticatedAccountLabel(null);
+      setAuthenticatedAccountSecondaryLabel(null);
+      setAuthenticatedAccountUsesUserOauth(false);
+      setIsAuthenticated(false);
+      setRemoteRuntimeAuthReady(false);
+      setShowLoginDialog(true);
+      setShowTwoFactorPage(false);
+      setError(null);
+      setIsInitializing(false);
+      setIsRemoteScopeSwitching(false);
+    }, REMOTE_BOOTSTRAP_STALL_TIMEOUT_MS);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    canPromptForRemoteLogin,
+    deviceId,
+    isAuthenticated,
+    isInitializing,
+    remoteRuntimeAuthReady,
+    routeView,
+    showLoginDialog,
+    showTwoFactorPage,
+    workspaceReferenceId,
+  ]);
 
   useEffect(() => {
     return () => {

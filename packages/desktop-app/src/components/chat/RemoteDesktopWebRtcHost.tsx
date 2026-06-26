@@ -1091,6 +1091,7 @@ const logWebRtcHostPerfStats = async (connection: ActiveWebRtcHostConnection): P
 
   let outboundVideo: any | null = null;
   let selectedCandidatePair: any | null = null;
+  let outboundVideoCodec: any | null = null;
 
   stats.forEach(report => {
     const next = report as any;
@@ -1105,6 +1106,9 @@ const logWebRtcHostPerfStats = async (connection: ActiveWebRtcHostConnection): P
       selectedCandidatePair = next;
     }
   });
+  if (outboundVideo?.codecId) {
+    outboundVideoCodec = stats.get(outboundVideo.codecId) ?? null;
+  }
 
   const now = Date.now();
   const sample: HostWebRtcPerfSample = {
@@ -1144,6 +1148,36 @@ const logWebRtcHostPerfStats = async (connection: ActiveWebRtcHostConnection): P
       ? captureTrack.getSettings()
       : {};
   const captureFrameRate = getFiniteNumber(captureSettings.frameRate);
+  const encodedFrameWidth = getFiniteNumber(outboundVideo?.frameWidth);
+  const encodedFrameHeight = getFiniteNumber(outboundVideo?.frameHeight);
+  const bitrateKbps =
+    elapsedSeconds && byteDelta !== undefined
+      ? roundNumber((byteDelta * 8) / elapsedSeconds / 1000, 1)
+      : undefined;
+  const encodedFps =
+    elapsedSeconds && encodedFrameDelta !== undefined
+      ? roundNumber(encodedFrameDelta / elapsedSeconds, 1)
+      : undefined;
+  const sentFps =
+    elapsedSeconds && sentFrameDelta !== undefined
+      ? roundNumber(sentFrameDelta / elapsedSeconds, 1)
+      : undefined;
+  const encodeMsPerFrame =
+    encodeTimeDelta !== undefined && encodedFrameDelta && encodedFrameDelta > 0
+      ? roundNumber((encodeTimeDelta * 1000) / encodedFrameDelta, 1)
+      : undefined;
+  const avgQp =
+    qpDelta !== undefined && encodedFrameDelta && encodedFrameDelta > 0
+      ? roundNumber(qpDelta / encodedFrameDelta, 1)
+      : undefined;
+  const captureWidth = getFiniteNumber(captureSettings.width);
+  const captureHeight = getFiniteNumber(captureSettings.height);
+  const encodedIsDownscaled =
+    captureWidth !== undefined &&
+    captureHeight !== undefined &&
+    encodedFrameWidth !== undefined &&
+    encodedFrameHeight !== undefined &&
+    (encodedFrameWidth < captureWidth || encodedFrameHeight < captureHeight);
   const captureLooksStalled =
     captureTrack?.readyState === 'live' &&
     (captureTrack.muted === true || captureFrameRate === 0) &&
@@ -1153,6 +1187,67 @@ const logWebRtcHostPerfStats = async (connection: ActiveWebRtcHostConnection): P
     (connection.peer.connectionState === 'connected' ||
       connection.peer.iceConnectionState === 'connected' ||
       connection.peer.iceConnectionState === 'completed');
+  const qualityLooksPoor =
+    connection.peer.connectionState === 'connected' &&
+    ((bitrateKbps !== undefined && bitrateKbps < 2_500) ||
+      (avgQp !== undefined && avgQp >= 38) ||
+      encodedIsDownscaled ||
+      outboundVideo?.qualityLimitationReason === 'bandwidth' ||
+      outboundVideo?.qualityLimitationReason === 'cpu');
+  const qualityPayload = {
+    sessionId: connection.request.chatSessionId,
+    streamId: connection.request.streamId,
+    webrtcSessionId: connection.request.webrtcSessionId,
+    peerConnectionState: connection.peer.connectionState,
+    iceConnectionState: connection.peer.iceConnectionState,
+    capture: {
+      readyState: captureTrack?.readyState,
+      muted: captureTrack?.muted,
+      width: captureWidth,
+      height: captureHeight,
+      frameRate: captureFrameRate,
+      displaySurface: (captureSettings as any).displaySurface,
+      contentHint: captureTrack?.contentHint,
+      stalledSampleCount: connection.stalledCaptureSampleCount,
+    },
+    outbound: {
+      frameWidth: encodedFrameWidth,
+      frameHeight: encodedFrameHeight,
+      framesEncoded: sample.framesEncoded,
+      framesSent: sample.framesSent,
+      framesPerSecond: getFiniteNumber(outboundVideo?.framesPerSecond),
+      bitrateKbps,
+      encodedFps,
+      sentFps,
+      encodeMsPerFrame,
+      avgQp,
+      qualityLimitationReason: outboundVideo?.qualityLimitationReason,
+      qualityLimitationDurations: outboundVideo?.qualityLimitationDurations,
+      encoderImplementation: outboundVideo?.encoderImplementation,
+      codec: outboundVideoCodec
+        ? {
+            mimeType: outboundVideoCodec.mimeType,
+            clockRate: outboundVideoCodec.clockRate,
+            sdpFmtpLine: outboundVideoCodec.sdpFmtpLine,
+          }
+        : null,
+      encodedIsDownscaled,
+    },
+    selectedCandidatePair: selectedCandidatePair
+      ? {
+          state: selectedCandidatePair.state,
+          currentRoundTripTime: roundNumber(
+            getFiniteNumber(selectedCandidatePair.currentRoundTripTime),
+            3
+          ),
+          availableOutgoingBitrate: getFiniteNumber(selectedCandidatePair.availableOutgoingBitrate),
+          bytesSent: getFiniteNumber(selectedCandidatePair.bytesSent),
+          bytesReceived: getFiniteNumber(selectedCandidatePair.bytesReceived),
+          localCandidateId: selectedCandidatePair.localCandidateId,
+          remoteCandidateId: selectedCandidatePair.remoteCandidateId,
+        }
+      : null,
+  };
 
   if (captureLooksStalled) {
     connection.stalledCaptureSampleCount += 1;
@@ -1160,67 +1255,20 @@ const logWebRtcHostPerfStats = async (connection: ActiveWebRtcHostConnection): P
     connection.stalledCaptureSampleCount = 0;
   }
 
-  if (shouldLogWebRtcHostDebug()) {
-    logWebRtcHostDebug('[RemoteDesktopWebRtcHost][Perf] Host video stats', {
-      streamId: connection.request.streamId,
-      webrtcSessionId: connection.request.webrtcSessionId,
-      peerConnectionState: connection.peer.connectionState,
-      iceConnectionState: connection.peer.iceConnectionState,
-      capture: {
-        readyState: captureTrack?.readyState,
-        muted: captureTrack?.muted,
-        width: captureSettings.width,
-        height: captureSettings.height,
-        frameRate: captureFrameRate,
-        displaySurface: (captureSettings as any).displaySurface,
-        stalledSampleCount: connection.stalledCaptureSampleCount,
+  if (qualityLooksPoor) {
+    console.warn('[RemoteDesktopWebRtcHost][Quality] Poor desktop stream quality sample', {
+      ...qualityPayload,
+      reasons: {
+        lowBitrate: bitrateKbps !== undefined && bitrateKbps < 2_500,
+        highQp: avgQp !== undefined && avgQp >= 38,
+        encodedIsDownscaled,
+        limitedBy: outboundVideo?.qualityLimitationReason ?? null,
       },
-      outbound: {
-        frameWidth: getFiniteNumber(outboundVideo?.frameWidth),
-        frameHeight: getFiniteNumber(outboundVideo?.frameHeight),
-        framesEncoded: sample.framesEncoded,
-        framesSent: sample.framesSent,
-        framesPerSecond: getFiniteNumber(outboundVideo?.framesPerSecond),
-        bitrateKbps:
-          elapsedSeconds && byteDelta !== undefined
-            ? roundNumber((byteDelta * 8) / elapsedSeconds / 1000, 1)
-            : undefined,
-        encodedFps:
-          elapsedSeconds && encodedFrameDelta !== undefined
-            ? roundNumber(encodedFrameDelta / elapsedSeconds, 1)
-            : undefined,
-        sentFps:
-          elapsedSeconds && sentFrameDelta !== undefined
-            ? roundNumber(sentFrameDelta / elapsedSeconds, 1)
-            : undefined,
-        encodeMsPerFrame:
-          encodeTimeDelta !== undefined && encodedFrameDelta && encodedFrameDelta > 0
-            ? roundNumber((encodeTimeDelta * 1000) / encodedFrameDelta, 1)
-            : undefined,
-        avgQp:
-          qpDelta !== undefined && encodedFrameDelta && encodedFrameDelta > 0
-            ? roundNumber(qpDelta / encodedFrameDelta, 1)
-            : undefined,
-        qualityLimitationReason: outboundVideo?.qualityLimitationReason,
-        encoderImplementation: outboundVideo?.encoderImplementation,
-      },
-      selectedCandidatePair: selectedCandidatePair
-        ? {
-            state: selectedCandidatePair.state,
-            currentRoundTripTime: roundNumber(
-              getFiniteNumber(selectedCandidatePair.currentRoundTripTime),
-              3
-            ),
-            availableOutgoingBitrate: getFiniteNumber(
-              selectedCandidatePair.availableOutgoingBitrate
-            ),
-            bytesSent: getFiniteNumber(selectedCandidatePair.bytesSent),
-            bytesReceived: getFiniteNumber(selectedCandidatePair.bytesReceived),
-            localCandidateId: selectedCandidatePair.localCandidateId,
-            remoteCandidateId: selectedCandidatePair.remoteCandidateId,
-          }
-        : null,
     });
+  } else if ((connection.request.streamType ?? 'desktop') === 'desktop') {
+    console.info('[RemoteDesktopWebRtcHost][Quality] Desktop stream quality sample', qualityPayload);
+  } else if (shouldLogWebRtcHostDebug()) {
+    logWebRtcHostDebug('[RemoteDesktopWebRtcHost][Perf] Host video stats', qualityPayload);
   }
 
   connection.lastHostStatsSample = sample;

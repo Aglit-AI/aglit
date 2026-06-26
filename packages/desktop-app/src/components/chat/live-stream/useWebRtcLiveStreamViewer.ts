@@ -74,6 +74,26 @@ const sanitizeRemoteAnswerSdp = (sdp: string): string =>
 const DESKTOP_SCREEN_CONTENT_START_BITRATE_KBPS = 12_000;
 const DESKTOP_SCREEN_CONTENT_MAX_BITRATE_KBPS = 50_000;
 const DESKTOP_SCREEN_CONTENT_MIN_BITRATE_KBPS = 4_000;
+const WEBRTC_VIEWER_QUALITY_LOG_INTERVAL_MS = 15_000;
+
+type ViewerQualityStatsSample = {
+  sampledAt: number;
+  framesDecoded?: number;
+  framesDropped?: number;
+  bytesReceived?: number;
+  qpSum?: number;
+};
+
+const getFiniteNumber = (value: unknown): number | undefined =>
+  typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+
+const roundNumber = (value: number | undefined, digits = 1): number | undefined => {
+  if (value === undefined) {
+    return undefined;
+  }
+  const scale = 10 ** digits;
+  return Math.round(value * scale) / scale;
+};
 
 const enhanceScreenContentOfferSdp = (sdp: string, streamType: string | null | undefined): string => {
   if ((streamType ?? 'desktop') !== 'desktop' || !sdp.trim()) {
@@ -404,6 +424,7 @@ export const useWebRtcLiveStreamViewer = ({
   const webRtcInputChannelRestartTimerRef = useRef<number | null>(null);
   const webRtcStartupRetryTimerRef = useRef<number | null>(null);
   const webRtcLastReconnectRequestAtRef = useRef(0);
+  const viewerQualityLastSampleRef = useRef<ViewerQualityStatsSample | null>(null);
   const isTerminalWebRtcHostError = useCallback(
     (payload: { message?: string; code?: string } | null): boolean => {
       const code = typeof payload?.code === 'string' ? payload.code.toLowerCase() : '';
@@ -2532,6 +2553,206 @@ export const useWebRtcLiveStreamViewer = ({
     webRtcConnectedRef,
     webRtcPeerRef,
     webRtcStartingRef,
+    webRtcVideoRef,
+  ]);
+
+  useEffect(() => {
+    if (
+      typeof window === 'undefined' ||
+      !webRtcClientActive ||
+      !shouldUseDedicatedWebRtc ||
+      streamType !== 'desktop'
+    ) {
+      viewerQualityLastSampleRef.current = null;
+      return;
+    }
+
+    const collectViewerQualityStats = async () => {
+      const peer = webRtcPeerRef.current;
+      const video = webRtcVideoRef.current;
+      if (!peer || peer.connectionState === 'closed') {
+        viewerQualityLastSampleRef.current = null;
+        return;
+      }
+
+      let stats: RTCStatsReport;
+      try {
+        stats = await peer.getStats();
+      } catch (error) {
+        console.warn('[WebRTCLiveStreamWindow][Quality] Failed to read viewer stats', {
+          sessionId,
+          streamId,
+          error,
+        });
+        return;
+      }
+
+      let inboundVideo: any | null = null;
+      let selectedCandidatePair: any | null = null;
+      let inboundVideoCodec: any | null = null;
+      stats.forEach(report => {
+        const next = report as any;
+        if (next.type === 'inbound-rtp' && (next.kind === 'video' || next.mediaType === 'video')) {
+          inboundVideo = next;
+          return;
+        }
+        if (
+          next.type === 'candidate-pair' &&
+          (next.selected === true || (next.nominated === true && next.state === 'succeeded'))
+        ) {
+          selectedCandidatePair = next;
+        }
+      });
+      if (inboundVideo?.codecId) {
+        inboundVideoCodec = stats.get(inboundVideo.codecId) ?? null;
+      }
+
+      const now = Date.now();
+      const sample: ViewerQualityStatsSample = {
+        sampledAt: now,
+        framesDecoded: getFiniteNumber(inboundVideo?.framesDecoded),
+        framesDropped: getFiniteNumber(inboundVideo?.framesDropped),
+        bytesReceived: getFiniteNumber(inboundVideo?.bytesReceived),
+        qpSum: getFiniteNumber(inboundVideo?.qpSum),
+      };
+      const previous = viewerQualityLastSampleRef.current;
+      const elapsedSeconds =
+        previous && now > previous.sampledAt ? (now - previous.sampledAt) / 1000 : undefined;
+      const decodedFrameDelta =
+        previous && sample.framesDecoded !== undefined && previous.framesDecoded !== undefined
+          ? sample.framesDecoded - previous.framesDecoded
+          : undefined;
+      const droppedFrameDelta =
+        previous && sample.framesDropped !== undefined && previous.framesDropped !== undefined
+          ? sample.framesDropped - previous.framesDropped
+          : undefined;
+      const byteDelta =
+        previous && sample.bytesReceived !== undefined && previous.bytesReceived !== undefined
+          ? sample.bytesReceived - previous.bytesReceived
+          : undefined;
+      const qpDelta =
+        previous && sample.qpSum !== undefined && previous.qpSum !== undefined
+          ? sample.qpSum - previous.qpSum
+          : undefined;
+      const rect = video?.getBoundingClientRect();
+      const inboundFrameWidth = getFiniteNumber(inboundVideo?.frameWidth);
+      const inboundFrameHeight = getFiniteNumber(inboundVideo?.frameHeight);
+      const videoWidth = video?.videoWidth || inboundFrameWidth;
+      const videoHeight = video?.videoHeight || inboundFrameHeight;
+      const renderedWidth = rect && rect.width > 0 ? Math.round(rect.width) : undefined;
+      const renderedHeight = rect && rect.height > 0 ? Math.round(rect.height) : undefined;
+      const renderScaleX =
+        videoWidth && renderedWidth ? roundNumber(renderedWidth / videoWidth, 3) : undefined;
+      const renderScaleY =
+        videoHeight && renderedHeight ? roundNumber(renderedHeight / videoHeight, 3) : undefined;
+      const bitrateKbps =
+        elapsedSeconds && byteDelta !== undefined
+          ? roundNumber((byteDelta * 8) / elapsedSeconds / 1000, 1)
+          : undefined;
+      const decodedFps =
+        elapsedSeconds && decodedFrameDelta !== undefined
+          ? roundNumber(decodedFrameDelta / elapsedSeconds, 1)
+          : undefined;
+      const droppedFps =
+        elapsedSeconds && droppedFrameDelta !== undefined
+          ? roundNumber(droppedFrameDelta / elapsedSeconds, 1)
+          : undefined;
+      const avgQp =
+        qpDelta !== undefined && decodedFrameDelta && decodedFrameDelta > 0
+          ? roundNumber(qpDelta / decodedFrameDelta, 1)
+          : undefined;
+      const qualityPayload = {
+        sessionId,
+        streamId,
+        webrtcSessionId: webRtcSessionIdRef.current,
+        peerConnectionState: peer.connectionState,
+        iceConnectionState: peer.iceConnectionState,
+        inbound: {
+          frameWidth: inboundFrameWidth,
+          frameHeight: inboundFrameHeight,
+          framesDecoded: sample.framesDecoded,
+          framesDropped: sample.framesDropped,
+          bitrateKbps,
+          decodedFps,
+          droppedFps,
+          avgQp,
+          jitter: getFiniteNumber(inboundVideo?.jitter),
+          decoderImplementation: inboundVideo?.decoderImplementation,
+          codec: inboundVideoCodec
+            ? {
+                mimeType: inboundVideoCodec.mimeType,
+                clockRate: inboundVideoCodec.clockRate,
+                sdpFmtpLine: inboundVideoCodec.sdpFmtpLine,
+              }
+            : null,
+        },
+        videoElement: {
+          videoWidth,
+          videoHeight,
+          readyState: video?.readyState,
+          currentTime: video?.currentTime,
+          renderedWidth,
+          renderedHeight,
+          renderScaleX,
+          renderScaleY,
+        },
+        selectedCandidatePair: selectedCandidatePair
+          ? {
+              state: selectedCandidatePair.state,
+              currentRoundTripTime: roundNumber(
+                getFiniteNumber(selectedCandidatePair.currentRoundTripTime),
+                3
+              ),
+              availableIncomingBitrate: getFiniteNumber(
+                selectedCandidatePair.availableIncomingBitrate
+              ),
+              bytesReceived: getFiniteNumber(selectedCandidatePair.bytesReceived),
+              bytesSent: getFiniteNumber(selectedCandidatePair.bytesSent),
+            }
+          : null,
+      };
+      const qualityLooksPoor =
+        (bitrateKbps !== undefined && bitrateKbps < 2_500) ||
+        (avgQp !== undefined && avgQp >= 38) ||
+        (droppedFps !== undefined && droppedFps > 1) ||
+        (renderScaleX !== undefined && Math.abs(renderScaleX - 1) > 0.02) ||
+        (renderScaleY !== undefined && Math.abs(renderScaleY - 1) > 0.02);
+
+      if (qualityLooksPoor) {
+        console.warn('[WebRTCLiveStreamWindow][Quality] Poor desktop viewer quality sample', {
+          ...qualityPayload,
+          reasons: {
+            lowBitrate: bitrateKbps !== undefined && bitrateKbps < 2_500,
+            highQp: avgQp !== undefined && avgQp >= 38,
+            droppingFrames: droppedFps !== undefined && droppedFps > 1,
+            browserDownscaled:
+              (renderScaleX !== undefined && Math.abs(renderScaleX - 1) > 0.02) ||
+              (renderScaleY !== undefined && Math.abs(renderScaleY - 1) > 0.02),
+          },
+        });
+      } else {
+        console.info('[WebRTCLiveStreamWindow][Quality] Desktop viewer quality sample', qualityPayload);
+      }
+      viewerQualityLastSampleRef.current = sample;
+    };
+
+    void collectViewerQualityStats();
+    const intervalId = window.setInterval(
+      () => void collectViewerQualityStats(),
+      WEBRTC_VIEWER_QUALITY_LOG_INTERVAL_MS
+    );
+    return () => {
+      window.clearInterval(intervalId);
+      viewerQualityLastSampleRef.current = null;
+    };
+  }, [
+    sessionId,
+    shouldUseDedicatedWebRtc,
+    streamId,
+    streamType,
+    webRtcClientActive,
+    webRtcPeerRef,
+    webRtcSessionIdRef,
     webRtcVideoRef,
   ]);
 

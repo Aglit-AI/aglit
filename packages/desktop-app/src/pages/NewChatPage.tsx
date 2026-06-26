@@ -4767,11 +4767,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
     ) {
       return;
     }
-    if (concreteRouteSessionId) {
-      setDesktopStreamStartState('idle');
-      setDesktopStreamStartMessage(null);
-      return;
-    }
     if (desktopLiveStream?.streamId && desktopLiveStream.status === 'running') {
       setDesktopStreamStartState('ready');
       setDesktopStreamStartMessage(null);
