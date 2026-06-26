@@ -2720,14 +2720,14 @@ export const TasksPage = React.memo(function TasksPage() {
     />
   );
   const taskReviewSummary = (
-    <div className="flex min-h-[58px] w-full min-w-0 items-center gap-3 overflow-hidden rounded-2xl border border-blue-100 bg-blue-50/70 px-4 py-2.5 shadow-sm shadow-blue-950/5 transition hover:border-blue-200 hover:bg-blue-50 sm:px-5">
+    <div className="flex min-h-[58px] w-full min-w-0 items-center gap-3 overflow-hidden rounded-2xl border border-neutral-200 bg-white px-4 py-2.5 shadow-sm shadow-neutral-950/5 transition hover:border-neutral-300 sm:px-5">
       <button
         type="button"
         onClick={() => setTaskSummaryOpen(true)}
-        className="flex min-w-0 flex-1 items-center justify-center gap-3 overflow-hidden rounded-xl px-1 text-left transition hover:bg-blue-100/40 sm:justify-start"
+        className="flex min-w-0 flex-1 items-center justify-center gap-3 overflow-hidden rounded-xl px-1 text-left transition hover:bg-neutral-100 sm:justify-start"
         aria-label="Open task review summary"
       >
-        <Sparkles className="h-5 w-5 shrink-0 text-blue-500" aria-hidden="true" />
+        <Sparkles className="h-5 w-5 shrink-0 text-neutral-950" aria-hidden="true" />
         <span className="min-w-0 overflow-hidden text-center sm:text-left">
           <span className="line-clamp-3 block text-[12px] font-semibold leading-4 text-slate-900 sm:text-[13px]">
             {taskReviewHeaderText || 'Get a workspace update'}
@@ -2738,7 +2738,7 @@ export const TasksPage = React.memo(function TasksPage() {
               : taskReviewUpdatedLabel}
           </span>
         </span>
-        <span className="hidden shrink-0 text-blue-700 sm:inline" aria-hidden="true">
+        <span className="hidden shrink-0 text-neutral-500 sm:inline" aria-hidden="true">
           ›
         </span>
       </button>
@@ -2746,7 +2746,7 @@ export const TasksPage = React.memo(function TasksPage() {
         type="button"
         onClick={handleRefreshTaskSummary}
         disabled={refreshingTaskSummary}
-        className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-blue-100 bg-white/90 px-3 text-xs font-semibold text-slate-700 shadow-sm transition hover:border-blue-200 hover:bg-white disabled:cursor-not-allowed disabled:text-slate-300"
+        className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-neutral-950 bg-neutral-950 px-3 text-xs font-semibold text-white shadow-sm transition hover:bg-neutral-800 disabled:cursor-not-allowed disabled:border-neutral-200 disabled:bg-neutral-100 disabled:text-neutral-400"
         aria-label="Get task status update"
         title="Get task status update"
       >
