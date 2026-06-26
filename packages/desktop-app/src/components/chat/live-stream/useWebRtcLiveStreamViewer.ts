@@ -71,6 +71,80 @@ const MOBILE_WEBRTC_SIGNALING_POLL_MS = 250;
 const sanitizeRemoteAnswerSdp = (sdp: string): string =>
   sdp.replace(/^a=max-message-size:.*(?:\r?\n)?/gm, '');
 
+const DESKTOP_SCREEN_CONTENT_START_BITRATE_KBPS = 12_000;
+const DESKTOP_SCREEN_CONTENT_MAX_BITRATE_KBPS = 50_000;
+const DESKTOP_SCREEN_CONTENT_MIN_BITRATE_KBPS = 4_000;
+
+const enhanceScreenContentOfferSdp = (sdp: string, streamType: string | null | undefined): string => {
+  if ((streamType ?? 'desktop') !== 'desktop' || !sdp.trim()) {
+    return sdp;
+  }
+
+  const lines = sdp.split(/\r?\n/);
+  const enhanced: string[] = [];
+  let inVideoSection = false;
+  let insertedBandwidth = false;
+  const videoPayloadTypes = new Set<string>();
+
+  for (const line of lines) {
+    if (line.startsWith('m=')) {
+      inVideoSection = line.startsWith('m=video ');
+      insertedBandwidth = false;
+      if (inVideoSection) {
+        line
+          .split(/\s+/)
+          .slice(3)
+          .filter(Boolean)
+          .forEach(payloadType => videoPayloadTypes.add(payloadType));
+      }
+      enhanced.push(line);
+      continue;
+    }
+
+    if (inVideoSection && !insertedBandwidth && line.startsWith('c=')) {
+      enhanced.push(line);
+      enhanced.push(`b=AS:${DESKTOP_SCREEN_CONTENT_MAX_BITRATE_KBPS}`);
+      enhanced.push(`b=TIAS:${DESKTOP_SCREEN_CONTENT_MAX_BITRATE_KBPS * 1000}`);
+      insertedBandwidth = true;
+      continue;
+    }
+
+    if (inVideoSection && line.startsWith('a=fmtp:')) {
+      const match = /^a=fmtp:(\S+)\s*(.*)$/.exec(line);
+      const payloadType = match?.[1];
+      if (payloadType && videoPayloadTypes.has(payloadType)) {
+        const existingParams = match?.[2]?.trim() ?? '';
+        const paramKeys = new Set(
+          existingParams
+            .split(';')
+            .map(part => part.trim().split('=')[0])
+            .filter(Boolean)
+        );
+        const nextParams = [
+          existingParams,
+          !paramKeys.has('x-google-start-bitrate')
+            ? `x-google-start-bitrate=${DESKTOP_SCREEN_CONTENT_START_BITRATE_KBPS}`
+            : '',
+          !paramKeys.has('x-google-max-bitrate')
+            ? `x-google-max-bitrate=${DESKTOP_SCREEN_CONTENT_MAX_BITRATE_KBPS}`
+            : '',
+          !paramKeys.has('x-google-min-bitrate')
+            ? `x-google-min-bitrate=${DESKTOP_SCREEN_CONTENT_MIN_BITRATE_KBPS}`
+            : '',
+        ]
+          .filter(Boolean)
+          .join(';');
+        enhanced.push(`a=fmtp:${payloadType} ${nextParams}`);
+        continue;
+      }
+    }
+
+    enhanced.push(line);
+  }
+
+  return enhanced.join('\r\n');
+};
+
 type RemoteDesktopMediaFanout = {
   transport?: string;
   playbackUrl?: string;
@@ -1479,9 +1553,13 @@ export const useWebRtcLiveStreamViewer = ({
       };
 
       const offer = await peer.createOffer();
+      const enhancedOffer: RTCSessionDescriptionInit = {
+        type: offer.type,
+        sdp: enhanceScreenContentOfferSdp(offer.sdp ?? '', normalizedStreamType),
+      };
       recordViewerDebugStep('after-create-offer', {
         webrtcSessionId,
-        hasOfferSdp: Boolean(offer?.sdp),
+        hasOfferSdp: Boolean(enhancedOffer.sdp),
       });
       if (!isUsablePeerConnection(peer)) {
         clearStaleStartupLock();
@@ -1493,7 +1571,7 @@ export const useWebRtcLiveStreamViewer = ({
         webrtcSessionId,
       });
       recordViewerDebugStep('before-set-local-description', { webrtcSessionId });
-      const setLocalDescriptionPromise = peer.setLocalDescription(offer);
+      const setLocalDescriptionPromise = peer.setLocalDescription(enhancedOffer);
       await waitForLocalWebRtcDescription(peer, setLocalDescriptionPromise, 2_000);
       setLocalDescriptionPromise.catch(error => {
         if (peer.localDescription?.sdp) {
@@ -1532,7 +1610,7 @@ export const useWebRtcLiveStreamViewer = ({
         return;
       }
       const localOffer = peer.localDescription;
-      const offerSdp = localOffer?.sdp ?? offer.sdp;
+      const offerSdp = localOffer?.sdp ?? enhancedOffer.sdp;
       if (!offerSdp) {
         throw new Error('Failed to create WebRTC offer SDP');
       }

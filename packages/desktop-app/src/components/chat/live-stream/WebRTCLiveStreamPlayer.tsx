@@ -1,6 +1,6 @@
 import { getRuntimeAPI } from '@/api/runtime-api';
 import { SecureImage, resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
-import { getRemoteWorkspaceIdFromLocation } from '@/config/api';
+import { getRemoteDeviceId, getRemoteWorkspaceIdFromLocation } from '@/config/api';
 import { useTypedTranslation } from '@/i18n';
 
 import {
@@ -301,7 +301,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const mobileClient = detectMobileEmbed();
   const hideWindowChrome = !isPreview && streamType === 'desktop' && !forceWindowChrome;
   const useStableDesktopMediaSurface = streamType === 'desktop' && !isPreview;
-  const shouldHideLocalPointer = isInteractive && streamType !== 'desktop';
+  const shouldHideLocalPointer = isInteractive;
   const streamSessionId = stream.sessionId;
   const streamStreamId = stream.streamId;
   const streamDisplayId =
@@ -478,9 +478,22 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         return;
       }
       try {
+        const targetAgentId =
+          typeof stream.agentId === 'string' && stream.agentId.trim().length > 0
+            ? stream.agentId.trim()
+            : null;
+        const targetWorkspaceId = getRemoteWorkspaceIdFromLocation();
+        const targetDeviceId = getRemoteDeviceId();
         const body = await getRuntimeAPI().requestEndpoint(
           RuntimeApiEndpoint.GET_REMOTE_DESKTOP_WEB_RTC_HOST_STATUS,
-          { input: {} }
+          {
+            input: {},
+            query: {
+              ...(targetAgentId ? { agentId: targetAgentId } : {}),
+              ...(targetWorkspaceId ? { workspaceId: targetWorkspaceId } : {}),
+              ...(targetDeviceId ? { deviceId: targetDeviceId } : {}),
+            },
+          }
         );
         if (disposed) {
           return;
@@ -511,7 +524,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         window.clearTimeout(timerId);
       }
     };
-  }, [isPreview, streamDisplayId, streamSessionId, streamStreamId, streamType]);
+  }, [isPreview, stream.agentId, streamDisplayId, streamSessionId, streamStreamId, streamType]);
 
   const metadataSurfaceSize = useMemo(() => {
     if (streamType !== 'desktop') {
@@ -1409,7 +1422,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             </div>
           </div>
         ) : null}
-        {isInteractive && localCursorOverlay?.visible ? (
+        {isInteractive && streamType !== 'desktop' && localCursorOverlay?.visible ? (
           <div
             className="pointer-events-none absolute left-0 top-0 z-[70]"
             style={{

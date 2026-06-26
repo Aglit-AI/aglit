@@ -3857,21 +3857,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     res.send(html);
   };
 
-  app.get('/host-remote-desktop', (req, res) => {
-    const queryApiKey =
-      typeof req?.query?.apiKey === 'string'
-        ? req.query.apiKey.trim()
-        : Array.isArray(req?.query?.apiKey) && typeof req.query.apiKey[0] === 'string'
-          ? req.query.apiKey[0].trim()
-          : '';
-    if (queryApiKey) {
-      rememberLoopbackHostRemoteContext(req, queryApiKey);
-    }
-    const fallbackHost = `127.0.0.1:${parseInt(process.env.REMOTE_ACCESS_SERVER_PORT || '49118', 10)}`;
-    const origin = `${req.protocol}://${req.get('host') ?? fallbackHost}`;
-    sendDesktopAppIndex(res, { injectApiBaseUrl: origin });
-  });
-
   // Validate that all registered routes are documented in the OpenAPI schema
   // This fails at startup if there are undocumented routes
   try {
