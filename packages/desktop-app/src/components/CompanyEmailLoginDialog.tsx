@@ -102,6 +102,15 @@ const isLocalHostLike = (hostname: string): boolean => {
   );
 };
 
+const canWriteCurrentOriginSessionCookies = (hostname: string): boolean => {
+  const normalized = hostname.trim().toLowerCase();
+  return (
+    isLocalHostLike(normalized) ||
+    normalized === 'app.aglit.ai' ||
+    normalized.endsWith('.aglit.ai')
+  );
+};
+
 const getConfiguredPublicApiOriginOverride = (): string | null => {
   const configured =
     typeof import.meta !== 'undefined' &&
@@ -148,7 +157,7 @@ const writeCurrentOriginSessionCookies = (payload: {
   if (typeof document === 'undefined' || typeof window === 'undefined') {
     return;
   }
-  if (!isLocalHostLike(window.location.hostname)) {
+  if (!canWriteCurrentOriginSessionCookies(window.location.hostname)) {
     return;
   }
 

@@ -38,6 +38,26 @@ type RemoteSurfaceAuthRequestOptions = {
   body?: Record<string, unknown>;
 };
 
+const REMOTE_SURFACE_AUTH_TIMEOUT_MS = 20_000;
+
+const createRemoteSurfaceAuthSignal = (): {
+  signal: AbortSignal | undefined;
+  cleanup: () => void;
+} => {
+  if (typeof AbortController === 'undefined') {
+    return { signal: undefined, cleanup: () => {} };
+  }
+  const controller = new AbortController();
+  const timeoutId = globalThis.setTimeout(
+    () => controller.abort(),
+    REMOTE_SURFACE_AUTH_TIMEOUT_MS
+  );
+  return {
+    signal: controller.signal,
+    cleanup: () => globalThis.clearTimeout(timeoutId),
+  };
+};
+
 const sanitizeRemoteSurfaceAuthBody = (
   body: Record<string, unknown> | undefined
 ): Record<string, unknown> | undefined => {
@@ -80,6 +100,7 @@ const requestRemoteSurfaceAuthEndpoint = async (
   endpoint: RuntimeApiEndpointType,
   options: RemoteSurfaceAuthRequestOptions = {}
 ): Promise<RemoteSurfaceAuthResult> => {
+  const authSignal = createRemoteSurfaceAuthSignal();
   try {
     const includeRemoteSessionToken =
       options.includeRemoteSessionToken ?? endpoint !== RuntimeApiEndpoint.AUTHENTICATE;
@@ -95,6 +116,7 @@ const requestRemoteSurfaceAuthEndpoint = async (
         includeRemoteSessionToken,
       }),
       body: sanitizeRemoteSurfaceAuthBody(options.body),
+      signal: authSignal.signal,
     })) as RemoteSurfaceAuthPayload | null | undefined;
 
     return {
@@ -119,6 +141,8 @@ const requestRemoteSurfaceAuthEndpoint = async (
           ? (body as RemoteSurfaceAuthPayload)
           : null,
     };
+  } finally {
+    authSignal.cleanup();
   }
 };
 
