@@ -184,12 +184,10 @@ const WEBRTC_VIEWER_HEARTBEAT_STALE_MS = 30_000;
 const DESKTOP_WEBRTC_TARGET_FPS = 30;
 const DESKTOP_WEBRTC_MAX_FPS = 30;
 const DESKTOP_WEBRTC_MIN_FPS = 6;
-const DESKTOP_WEBRTC_CAPTURE_WIDTH = 2560;
-const DESKTOP_WEBRTC_CAPTURE_HEIGHT = 1200;
-const DESKTOP_WEBRTC_APP_CAPTURE_WIDTH = 1920;
-const DESKTOP_WEBRTC_APP_CAPTURE_HEIGHT = 1200;
-const DESKTOP_WEBRTC_MIN_CAPTURE_WIDTH = 1280;
-const DESKTOP_WEBRTC_MIN_CAPTURE_HEIGHT = 800;
+const DESKTOP_WEBRTC_CAPTURE_WIDTH = 1440;
+const DESKTOP_WEBRTC_CAPTURE_HEIGHT = 900;
+const DESKTOP_WEBRTC_MIN_CAPTURE_WIDTH = 960;
+const DESKTOP_WEBRTC_MIN_CAPTURE_HEIGHT = 600;
 const DESKTOP_WEBRTC_MAX_BITRATE_BPS = 50_000_000;
 const DESKTOP_WEBRTC_NATIVE_SOURCE_LOOKUP_TIMEOUT_MS = 20_000;
 const DESKTOP_WEBRTC_NATIVE_PROGRESS_TIMEOUT_MS = 2_500;
@@ -649,9 +647,9 @@ const buildDesktopVideoConstraints = (
     return {
       mandatory: {
         ...base,
-        minWidth: DESKTOP_WEBRTC_MIN_CAPTURE_WIDTH,
+        minWidth: DESKTOP_WEBRTC_CAPTURE_WIDTH,
         maxWidth: DESKTOP_WEBRTC_CAPTURE_WIDTH,
-        minHeight: DESKTOP_WEBRTC_MIN_CAPTURE_HEIGHT,
+        minHeight: DESKTOP_WEBRTC_CAPTURE_HEIGHT,
         maxHeight: DESKTOP_WEBRTC_CAPTURE_HEIGHT,
       },
     } as MediaTrackConstraints;
@@ -661,8 +659,8 @@ const buildDesktopVideoConstraints = (
       ...base,
       minWidth: DESKTOP_WEBRTC_MIN_CAPTURE_WIDTH,
       minHeight: DESKTOP_WEBRTC_MIN_CAPTURE_HEIGHT,
-      maxWidth: DESKTOP_WEBRTC_APP_CAPTURE_WIDTH,
-      maxHeight: DESKTOP_WEBRTC_APP_CAPTURE_HEIGHT,
+      maxWidth: DESKTOP_WEBRTC_CAPTURE_WIDTH,
+      maxHeight: DESKTOP_WEBRTC_CAPTURE_HEIGHT,
     },
   } as MediaTrackConstraints;
 };
@@ -702,12 +700,14 @@ const buildDisplayMediaCaptureConstraints = (
         max: DESKTOP_WEBRTC_MAX_FPS,
       },
       width: {
-        ideal: desktopCapture ? DESKTOP_WEBRTC_CAPTURE_WIDTH : DESKTOP_WEBRTC_APP_CAPTURE_WIDTH,
-        max: desktopCapture ? DESKTOP_WEBRTC_CAPTURE_WIDTH : DESKTOP_WEBRTC_APP_CAPTURE_WIDTH,
+        ideal: DESKTOP_WEBRTC_CAPTURE_WIDTH,
+        ...(desktopCapture ? { min: DESKTOP_WEBRTC_CAPTURE_WIDTH } : {}),
+        max: DESKTOP_WEBRTC_CAPTURE_WIDTH,
       },
       height: {
-        ideal: desktopCapture ? DESKTOP_WEBRTC_CAPTURE_HEIGHT : DESKTOP_WEBRTC_APP_CAPTURE_HEIGHT,
-        max: desktopCapture ? DESKTOP_WEBRTC_CAPTURE_HEIGHT : DESKTOP_WEBRTC_APP_CAPTURE_HEIGHT,
+        ideal: DESKTOP_WEBRTC_CAPTURE_HEIGHT,
+        ...(desktopCapture ? { min: DESKTOP_WEBRTC_CAPTURE_HEIGHT } : {}),
+        max: DESKTOP_WEBRTC_CAPTURE_HEIGHT,
       },
       cursor: desktopCapture ? 'always' : 'never',
     } as MediaTrackConstraints,
