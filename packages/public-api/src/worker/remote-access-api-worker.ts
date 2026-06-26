@@ -6907,8 +6907,13 @@ const createProxiedRequest = async (
   headers.delete(AGLIT_PROXY_TARGET_HOST_HEADER);
   headers.delete('x-aglit-remote-session');
   headers.delete('X-Aglit-Remote-Session');
-  headers.set(REMOTE_ACCESS_REQUEST_HEADER, '1');
-  headers.set('x-aglit-remote-access-source', 'public-api');
+  if (!isBootstrapAuthRequest) {
+    headers.set(REMOTE_ACCESS_REQUEST_HEADER, '1');
+    headers.set('x-aglit-remote-access-source', 'public-api');
+  } else {
+    headers.delete(REMOTE_ACCESS_REQUEST_HEADER);
+    headers.delete('x-aglit-remote-access-source');
+  }
   if (isBootstrapAuthRequest) {
     headers.delete('if-none-match');
     headers.delete('If-None-Match');
@@ -7031,10 +7036,17 @@ const createProxiedRequest = async (
     originalUrl.host;
   const effectiveProxyHost = targetUrlObj.host;
 
-  headers.set(AGLIT_PROXY_TARGET_HOST_HEADER, effectiveProxyHost);
-  headers.set('x-forwarded-host', effectiveProxyHost);
-  headers.set('x-forwarded-proto', 'https');
-  headers.set('x-aglit-original-host', preservedForwardedHost);
+  if (!isBootstrapAuthRequest) {
+    headers.set(AGLIT_PROXY_TARGET_HOST_HEADER, effectiveProxyHost);
+    headers.set('x-forwarded-host', effectiveProxyHost);
+    headers.set('x-forwarded-proto', 'https');
+    headers.set('x-aglit-original-host', preservedForwardedHost);
+  } else {
+    headers.delete(AGLIT_PROXY_TARGET_HOST_HEADER);
+    headers.delete('x-forwarded-host');
+    headers.delete('x-forwarded-proto');
+    headers.delete('x-aglit-original-host');
+  }
   // Agent ID is resolved from subdomain on the backend - not passed via header for security
   headers.delete('host');
   if (isRemoteDesktopWebRtcCreateTarget(original.method, targetUrlObj.pathname)) {
@@ -7106,7 +7118,7 @@ const createProxiedRequest = async (
   const workerIdentityUserId = '';
   const workerIdentityMode = 'email';
 
-  if (attachesRemoteWorkerIdentity && workerIdentityEmail) {
+  if (attachesRemoteWorkerIdentity && workerIdentityEmail && !isBootstrapAuthRequest) {
     const privateKey = await importRemoteWorkerIdentityPrivateKey(env);
     const timestamp = String(Date.now());
     const nonceBytes = new Uint8Array(16);
