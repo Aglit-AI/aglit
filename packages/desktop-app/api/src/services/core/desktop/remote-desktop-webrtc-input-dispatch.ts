@@ -1167,12 +1167,16 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
       });
     }
     try {
-      await dispatchMacWebRtcInput({
-        type: message.type,
-        x: point.x,
-        y: point.y,
-        clickType: message.clickType ?? 'left',
-      });
+      await dispatchMacWebRtcInput(
+        {
+          type: message.type,
+          x: point.x,
+          y: point.y,
+          clickType: message.clickType ?? 'left',
+        },
+        undefined,
+        message.type === 'mouseDrag' ? { waitForResponse: false } : undefined
+      );
       return true;
     } catch (error) {
       console.warn(

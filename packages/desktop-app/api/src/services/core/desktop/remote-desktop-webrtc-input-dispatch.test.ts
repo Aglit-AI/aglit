@@ -392,6 +392,52 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
     );
   });
 
+  it('keeps macOS desktop WebRTC mouse drag updates fire-and-forget on the direct worker path', async () => {
+    setProcessPlatform('darwin');
+    const browserService = {};
+    const desktopService = {
+      getDisplays: jest.fn(async () => [
+        {
+          id: '1',
+          bounds: { x: 100, y: 50, width: 1440, height: 900 },
+        },
+      ]),
+    };
+
+    (container.resolve as jest.Mock).mockImplementation((token: unknown) => {
+      if (token === BrowserService) {
+        return browserService;
+      }
+      if (token === DesktopService) {
+        return desktopService;
+      }
+      throw new Error(`Unexpected resolve token: ${String(token)}`);
+    });
+
+    const handled = await tryDispatchDirectDesktopWebRtcInput(
+      'session-1',
+      {
+        type: 'mouseDrag',
+        target: {
+          streamType: 'desktop',
+          displayId: 1,
+        },
+        x: 10,
+        y: 20,
+        clickType: 'left',
+        coordinateSystem: 'display',
+      },
+      { allowCriticalInput: true }
+    );
+
+    expect(handled).toBe(true);
+    expect(dispatchMacWebRtcInput).toHaveBeenCalledWith(
+      { type: 'mouseDrag', x: 110, y: 70, clickType: 'left' },
+      undefined,
+      { waitForResponse: false }
+    );
+  });
+
   it('resolves macOS desktop WebRTC scroll origins before direct dispatch', async () => {
     setProcessPlatform('darwin');
     const browserService = {};

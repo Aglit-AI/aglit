@@ -7,14 +7,6 @@ import { container, singleton } from 'tsyringe';
 import { promisify } from 'util';
 
 import { enumerateWindows } from './window-management-service';
-import {
-  ScreenCaptureKitWorker,
-  type ScreenCaptureKitCaptureRequest,
-  type WindowCaptureStatus,
-  type SCKWindowInfo,
-  type SCKListWindowsResult,
-} from '../screen-capture-kit-worker';
-
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
   ? console.log.bind(console)
@@ -29,10 +21,6 @@ const MIN_WINDOW_CAPTURE_EDGE = 48;
 const DEFAULT_WINDOW_CAPTURE_WIDTH = 1440;
 const DEFAULT_WINDOW_CAPTURE_HEIGHT = 900;
 const MAX_WINDOW_CAPTURE_DIMENSION = 4096;
-const SCREENSHOT_SESSION_IDLE_MS = 5_000; // Release keep-alive screenshot sessions 5s after last use
-const STREAM_HELPER_RESTART_COOLDOWN_MS = 15_000;
-const MAC_SCREEN_CAPTURE_KIT_FAILURE_BACKOFF_MS = 30_000;
-const MAC_DESKTOP_CAPTURER_FALLBACK_BACKOFF_MS = 60_000;
 const AGLIT_APP_ID = 'ai.aglit.desktop';
 const DEV_APP_ID = (process.env.AGLIT_DEV_BUNDLE_ID || '').toLowerCase();
 const ELECTRON_DEV_APP_ID = 'com.github.electron';
@@ -297,18 +285,6 @@ export class WindowRecordingService {
   private healthLoggerInterval: NodeJS.Timeout | null = null;
 
   private getSourcesQueue: Promise<any> = Promise.resolve();
-  private screenCaptureKitWorker: ScreenCaptureKitWorker | null = null;
-  private streamHelperRecoveryPromise: Promise<void> | null = null;
-  private screenCaptureKitRestartPromise: Promise<void> | null = null;
-  private lastScreenCaptureKitRestartAt = 0;
-  private lastStreamHelperRecoveryAt = 0;
-  private macScreenCaptureKitFailureBackoffUntil = 0;
-  private macScreenCaptureKitFailureReason: string | null = null;
-  private macDesktopCapturerFallbackBackoffUntil = 0;
-  private screenshotSessionIdleTimers = new Map<string, NodeJS.Timeout>();
-  /** Maps screenshot session keys to the set of sessionIds that are using them */
-  private screenshotSessionOwners = new Map<string, Set<string>>();
-
   // Cache getSources() results to reduce repeated calls
   private getSourcesCache: {
     result: Electron.DesktopCapturerSource[] | null;
@@ -348,66 +324,12 @@ export class WindowRecordingService {
   }
 
   public warmScreenshotWorker(): void {
-    this.warmScreenCaptureKitWorker();
+    // No-op: still screenshots now use Electron desktopCapturer directly.
   }
 
-  private resetScreenshotSessionIdleTimer(sessionKey: string): void {
-    const existing = this.screenshotSessionIdleTimers.get(sessionKey);
-    if (existing) {
-      clearTimeout(existing);
-    }
-    const timer = setTimeout(() => {
-      void this.releaseScreenshotSession(sessionKey);
-      this.screenshotSessionIdleTimers.delete(sessionKey);
-    }, SCREENSHOT_SESSION_IDLE_MS);
-    timer.unref?.();
-    this.screenshotSessionIdleTimers.set(sessionKey, timer);
-  }
-
-  private async releaseScreenshotSession(sessionKey: string): Promise<void> {
-    if (!sessionKey) {
-      return;
-    }
-    const worker = this.screenCaptureKitWorker;
-    if (!worker) {
-      return;
-    }
-    try {
-      await worker.release(sessionKey);
-    } catch (error) {
-      console.warn(
-        `⚠️ [WindowRecordingService] Failed to release ScreenCaptureKit session ${sessionKey}:`,
-        error
-      );
-    }
-  }
-
-  private async releaseAllScreenshotSessions(): Promise<void> {
-    const keys = Array.from(this.screenshotSessionIdleTimers.keys());
-    this.screenshotSessionIdleTimers.forEach(timer => clearTimeout(timer));
-    this.screenshotSessionIdleTimers.clear();
-
-    if (!keys.length) {
-      return;
-    }
-
-    const worker = this.screenCaptureKitWorker;
-    if (!worker) {
-      return;
-    }
-
-    await Promise.all(
-      keys.map(async key => {
-        try {
-          await worker.release(key);
-        } catch (error) {
-          console.warn(
-            `⚠️ [WindowRecordingService] Failed to release ScreenCaptureKit session ${key}:`,
-            error
-          );
-        }
-      })
-    );
+  async restartScreenCaptureHelper(): Promise<void> {
+    // No-op retained for compatibility with older tool callers. macOS desktop
+    // input still uses its own helper path; capture no longer does.
   }
 
   private queueGetSources(
@@ -507,348 +429,73 @@ export class WindowRecordingService {
   }
 
   private async captureFramePreferred(session: CaptureSession): Promise<void> {
-    const screenKitStart = Date.now();
-    const screenKitResult = await this.captureFrameViaScreenCaptureKit(session);
-    const screenKitDuration = Date.now() - screenKitStart;
-    if (screenKitResult) {
+    const captureStart = Date.now();
+    try {
+      const width = Math.round(session.thumbnailSize?.width ?? DEFAULT_WINDOW_CAPTURE_WIDTH);
+      const height = Math.round(session.thumbnailSize?.height ?? DEFAULT_WINDOW_CAPTURE_HEIGHT);
+      const buffer =
+        session.targetType === 'display'
+          ? await this.captureDisplayScreenshotBuffer(session.displayId ?? '1', {
+              format: session.format,
+              quality: session.quality,
+              width,
+              height,
+              allowRetry: false,
+              sessionId: session.sessionId,
+            })
+          : await this.captureWindowScreenshotBuffer(
+              {
+                id: session.windowId,
+                numericId: session.windowNumericId,
+                title: session.windowName,
+                name: session.windowName,
+                appName: session.appName,
+                appId: session.appId,
+                bounds: session.windowBounds ?? undefined,
+                isOnScreen: session.windowIsOnScreen,
+              },
+              {
+                format: session.format,
+                quality: session.quality,
+                width,
+                height,
+                allowFocus: false,
+                allowRetry: false,
+                sessionId: session.sessionId,
+              }
+            );
+
       session.consecutiveFailures = 0;
       session.suspendedUntil = undefined;
-
-      // Skip emitting frames when window is minimized or off-screen
-      // This prevents black frames from polluting the live stream
-      if (
-        screenKitResult.windowStatus === 'minimized' ||
-        screenKitResult.windowStatus === 'off_screen'
-      ) {
-        this.updateCaptureHealth(
-          session.sessionKey,
-          'degraded',
-          `Window is ${screenKitResult.windowStatus}`
-        );
-        this.logCaptureEvent(session, 'frame_skipped_window_hidden', {
-          durationMs: screenKitDuration,
-          windowStatus: screenKitResult.windowStatus,
-        });
-        return;
-      }
-
       this.updateCaptureHealth(session.sessionKey, 'healthy');
-      this.logCaptureEvent(session, 'screen_capture_kit_success', {
-        durationMs: screenKitDuration,
-        windowStatus: screenKitResult.windowStatus,
+      this.logCaptureEvent(session, 'frame_capture_success', {
+        durationMs: Date.now() - captureStart,
       });
-      this.emitFrameFromBuffer(session, screenKitResult.buffer);
+      this.emitFrameFromBuffer(session, buffer);
       return;
-    }
-
-    session.consecutiveFailures++;
-    this.logCaptureEvent(session, 'screen_capture_kit_failed', {
-      durationMs: screenKitDuration,
-      consecutiveFailures: session.consecutiveFailures,
-    });
-
-    const error = this.createEmptyThumbnailError(
-      session.targetType === 'display'
-        ? `display ${session.displayId ?? session.sessionKey}`
-        : `window "${session.windowName}"`
-    );
-
-    if (session.consecutiveFailures >= EMPTY_FRAME_ABORT_THRESHOLD) {
-      console.warn(
-        `⚠️ [WindowRecordingService] ${session.sessionKey} has ${session.consecutiveFailures} consecutive CLI failures – ${error.message}`
-      );
-      this.updateCaptureHealth(session.sessionKey, 'degraded', error.message);
-      session.suspendedUntil = Date.now() + 2000;
-    } else {
-      this.updateCaptureHealth(session.sessionKey, 'degraded', error.message);
-    }
-  }
-
-  private isScreenCaptureKitEnabled(): boolean {
-    if (process.platform !== 'darwin') {
-      return false;
-    }
-    if (process.env.AGLIT_DISABLE_SCREENCAPTUREKIT === '1') {
-      return false;
-    }
-    const darwinMajor = Number.parseInt(os.release().split('.')[0] ?? '0', 10);
-    return Number.isFinite(darwinMajor) && darwinMajor >= 21;
-  }
-
-  private getScreenCaptureKitWorker(): ScreenCaptureKitWorker | null {
-    if (!this.isScreenCaptureKitEnabled()) {
-      return null;
-    }
-    if (!this.screenCaptureKitWorker) {
-      try {
-        this.screenCaptureKitWorker = new ScreenCaptureKitWorker();
-      } catch (error) {
-        console.warn(
-          '⚠️ [WindowRecordingService] Failed to initialize ScreenCaptureKit helper:',
-          error
-        );
-        this.screenCaptureKitWorker = null;
-      }
-    }
-    return this.screenCaptureKitWorker;
-  }
-
-  private warmScreenCaptureKitWorker(): void {
-    // Keep permission prompts setup-driven. Warming ScreenCaptureKit can trigger
-    // macOS Screen Recording prompts on clean installs.
-    if (process.platform === 'darwin') {
-      const status = this.getScreenRecordingStatus();
-      if (status !== 'granted') {
-        verboseLog(
-          `ℹ️  [WindowRecordingService] Skipping ScreenCaptureKit warmup (screen permission: ${status})`
-        );
-        return;
-      }
-    }
-
-    const worker = this.getScreenCaptureKitWorker();
-    if (!worker) {
-      return;
-    }
-
-    worker
-      .warm()
-      .catch(error =>
-        console.warn('⚠️ [WindowRecordingService] Failed to warm ScreenCaptureKit helper:', error)
-      );
-  }
-
-  async restartScreenCaptureHelper(): Promise<void> {
-    const now = Date.now();
-    if (this.screenCaptureKitRestartPromise) {
-      return this.screenCaptureKitRestartPromise;
-    }
-    if (process.platform === 'darwin' && this.macScreenCaptureKitFailureBackoffUntil > now) {
-      throw new Error(
-        `ScreenCaptureKit helper restart suppressed for ${Math.ceil(
-          (this.macScreenCaptureKitFailureBackoffUntil - now) / 1000
-        )}s after repeated failure${
-          this.macScreenCaptureKitFailureReason ? `: ${this.macScreenCaptureKitFailureReason}` : ''
-        }`
-      );
-    }
-    if (
-      process.platform === 'darwin' &&
-      now - this.lastScreenCaptureKitRestartAt < STREAM_HELPER_RESTART_COOLDOWN_MS
-    ) {
-      throw new Error(
-        `ScreenCaptureKit helper restart suppressed for ${Math.ceil(
-          (STREAM_HELPER_RESTART_COOLDOWN_MS - (now - this.lastScreenCaptureKitRestartAt)) / 1000
-        )}s after a recent restart`
-      );
-    }
-
-    this.lastScreenCaptureKitRestartAt = now;
-    const worker = this.screenCaptureKitWorker ?? new ScreenCaptureKitWorker();
-    this.screenCaptureKitRestartPromise = worker
-      .restart()
-      .finally(() => {
-        this.screenCaptureKitWorker = null;
-        this.screenCaptureKitRestartPromise = null;
-      });
-    return this.screenCaptureKitRestartPromise;
-  }
-
-  private async recoverScreenCaptureKitForStream(
-    session: CaptureSession,
-    error: unknown
-  ): Promise<boolean> {
-    if (process.platform !== 'darwin' || !this.isRecoverableMacScreenCaptureKitError(error)) {
-      return false;
-    }
-
-    const now = Date.now();
-    if (this.macScreenCaptureKitFailureBackoffUntil > now) {
-      return false;
-    }
-    if (now - this.lastStreamHelperRecoveryAt < STREAM_HELPER_RESTART_COOLDOWN_MS) {
-      return false;
-    }
-
-    if (this.streamHelperRecoveryPromise) {
-      try {
-        await this.streamHelperRecoveryPromise;
-      } catch {
-        // Ignore recovery failures; caller will handle retry outcome.
-      }
-      return true;
-    }
-
-    this.lastStreamHelperRecoveryAt = now;
-    this.streamHelperRecoveryPromise = (async () => {
-      console.warn(
-        '[WindowRecordingService] Recovering ScreenCaptureKit helper for stream session:',
-        JSON.stringify({
-          sessionKey: session.sessionKey,
-          targetType: session.targetType,
-          reason: error instanceof Error ? error.message : String(error),
-        })
-      );
-      await this.restartScreenCaptureHelper();
-      this.warmScreenCaptureKitWorker();
-    })()
-      .catch(recoveryError => {
-        console.warn(
-          '[WindowRecordingService] ScreenCaptureKit stream helper recovery failed:',
-          recoveryError
-        );
-      })
-      .finally(() => {
-        this.streamHelperRecoveryPromise = null;
+    } catch (captureError) {
+      session.consecutiveFailures++;
+      this.logCaptureEvent(session, 'frame_capture_failed', {
+        durationMs: Date.now() - captureStart,
+        consecutiveFailures: session.consecutiveFailures,
+        error: captureError instanceof Error ? captureError.message : String(captureError),
       });
 
-    await this.streamHelperRecoveryPromise;
-    return true;
-  }
-
-  private async captureFrameViaScreenCaptureKit(
-    session: CaptureSession
-  ): Promise<{ buffer: Buffer; windowStatus: WindowCaptureStatus } | null> {
-    const request: ScreenCaptureKitCaptureRequest = {
-      target: session.targetType,
-      width: Math.round(session.thumbnailSize?.width ?? DEFAULT_WINDOW_CAPTURE_WIDTH),
-      height: Math.round(session.thumbnailSize?.height ?? DEFAULT_WINDOW_CAPTURE_HEIGHT),
-      timeoutMs: 5000, // Reasonable timeout for stream capture
-      sessionKey: session.sessionKey,
-      keepAlive: true,
-    };
-
-    if (session.targetType === 'window') {
-      const numericId = this.resolveNumericWindowIdFromAny(
-        session.windowId,
-        session.windowNumericId
+      const error = this.createEmptyThumbnailError(
+        session.targetType === 'display'
+          ? `display ${session.displayId ?? session.sessionKey}`
+          : `window "${session.windowName}"`
       );
-      if (!numericId) {
-        return null;
-      }
-      request.windowNumber = numericId;
-    } else if (session.targetType === 'display') {
-      const displayId = this.resolveDisplayIndex(session.displayId ?? '1');
-      if (!displayId) {
-        return null;
-      }
-      request.displayId = displayId;
-    }
 
-    const captureWithWorker = async (
-      worker: ScreenCaptureKitWorker
-    ): Promise<{ buffer: Buffer; windowStatus: WindowCaptureStatus }> => {
-      const result = await worker.capture(request);
-      if (Number.isFinite(result.width) && Number.isFinite(result.height)) {
-        session.thumbnailSize = {
-          width: result.width,
-          height: result.height,
-        };
-      }
-      const buffer = await this.convertRawBufferToPreferredFormat(
-        result.buffer,
-        session.format,
-        session.quality
-      );
-      return {
-        buffer,
-        windowStatus: result.windowStatus,
-      };
-    };
-
-    let worker = this.getScreenCaptureKitWorker();
-    if (!worker) {
-      return null;
-    }
-
-    try {
-      return await captureWithWorker(worker);
-    } catch (error) {
-      console.warn('⚠️ [WindowRecordingService] ScreenCaptureKit capture failed:', error);
-      this.markMacScreenCaptureKitFailureBackoff(error, 'stream frame');
-      const recovered = await this.recoverScreenCaptureKitForStream(session, error);
-      if (!recovered) {
-        return null;
-      }
-      worker = this.getScreenCaptureKitWorker();
-      if (!worker) {
-        return null;
-      }
-      try {
-        return await captureWithWorker(worker);
-      } catch (retryError) {
+      if (session.consecutiveFailures >= EMPTY_FRAME_ABORT_THRESHOLD) {
         console.warn(
-          '⚠️ [WindowRecordingService] ScreenCaptureKit capture retry after recovery failed:',
-          retryError
+          `⚠️ [WindowRecordingService] ${session.sessionKey} has ${session.consecutiveFailures} consecutive capture failures - ${error.message}`
         );
+        this.updateCaptureHealth(session.sessionKey, 'degraded', error.message);
+        session.suspendedUntil = Date.now() + 2000;
+      } else {
+        this.updateCaptureHealth(session.sessionKey, 'degraded', error.message);
       }
-      return null;
-    }
-  }
-
-  private async convertRawBufferToPreferredFormat(
-    buffer: Buffer,
-    _format: 'webp' | 'jpeg' | 'png',
-    _quality: number
-  ): Promise<Buffer> {
-    // Skip Sharp conversion - it adds 2+ seconds of latency
-    // The Swift helper outputs PNG which is fast and good enough for live streaming
-    return buffer;
-  }
-
-  private async disposeScreenCaptureKitWorker(): Promise<void> {
-    if (!this.screenCaptureKitWorker) {
-      return;
-    }
-    await this.releaseAllScreenshotSessions();
-    try {
-      await this.screenCaptureKitWorker.dispose();
-    } catch (error) {
-      console.warn('⚠️ [WindowRecordingService] Failed to dispose ScreenCaptureKit helper:', error);
-    } finally {
-      this.screenCaptureKitWorker = null;
-    }
-  }
-
-  private async releaseScreenCaptureKitStream(sessionKey?: string | null): Promise<void> {
-    if (!sessionKey) {
-      return;
-    }
-    const worker = this.getScreenCaptureKitWorker();
-    if (!worker) {
-      return;
-    }
-    try {
-      await worker.release(sessionKey);
-    } catch (error) {
-      console.warn('⚠️ [WindowRecordingService] Failed to release ScreenCaptureKit stream:', error);
-    }
-  }
-
-  /**
-   * List windows using the ScreenCaptureKit helper (fast, uses cached SCShareableContent).
-   * Returns null if ScreenCaptureKit is not available.
-   */
-  async listWindowsViaScreenCaptureKit(options?: {
-    includeOffScreen?: boolean;
-    fresh?: boolean;
-  }): Promise<SCKListWindowsResult | null> {
-    const worker = this.getScreenCaptureKitWorker();
-    if (!worker) {
-      console.log('⏱️ [WindowRecordingService] SCK worker not available');
-      return null;
-    }
-    try {
-      const start = Date.now();
-      const result = await worker.listWindows(options);
-      console.log(`⏱️ [WindowRecordingService] worker.listWindows took ${Date.now() - start}ms`);
-      return result;
-    } catch (error) {
-      console.warn(
-        '⚠️ [WindowRecordingService] Failed to list windows via ScreenCaptureKit:',
-        error
-      );
-      return null;
     }
   }
 
@@ -1696,7 +1343,6 @@ export class WindowRecordingService {
     this.latestFrames.delete(sessionKey);
     this.captureStats.delete(sessionKey);
     this.captureHealth.delete(sessionKey);
-    await this.releaseScreenCaptureKitStream(session.sessionKey);
   }
 
   /**
@@ -1901,7 +1547,6 @@ export class WindowRecordingService {
     } catch (error) {
       console.warn('⚠️ [WindowRecordingService] Failed to stop captures during shutdown:', error);
     }
-    await this.disposeScreenCaptureKitWorker();
   }
 
   /**
@@ -1926,40 +1571,7 @@ export class WindowRecordingService {
       }
     }
 
-    // Also release screenshot sessions owned by this sessionId
-    const screenshotSessionsToRelease: string[] = [];
-    for (const [sessionKey, owners] of this.screenshotSessionOwners.entries()) {
-      if (owners.has(sessionId)) {
-        owners.delete(sessionId);
-        // If no more owners, release the screenshot session immediately
-        if (owners.size === 0) {
-          this.screenshotSessionOwners.delete(sessionKey);
-          screenshotSessionsToRelease.push(sessionKey);
-        }
-      }
-    }
-
-    if (screenshotSessionsToRelease.length > 0) {
-      console.log(
-        `🛑 [WindowRecordingService] Releasing ${screenshotSessionsToRelease.length} screenshot session(s) for session ${sessionId}`
-      );
-
-      for (const sessionKey of screenshotSessionsToRelease) {
-        // Clear the idle timer
-        const timer = this.screenshotSessionIdleTimers.get(sessionKey);
-        if (timer) {
-          clearTimeout(timer);
-          this.screenshotSessionIdleTimers.delete(sessionKey);
-        }
-        // Release the ScreenCaptureKit session
-        await this.releaseScreenshotSession(sessionKey);
-        console.log(
-          `✅ [WindowRecordingService] Released screenshot session ${sessionKey} for session ${sessionId}`
-        );
-      }
-    }
-
-    if (matchingKeys.length === 0 && screenshotSessionsToRelease.length === 0) {
+    if (matchingKeys.length === 0) {
       console.log(`✅ [WindowRecordingService] No active captures for session ${sessionId}`);
     } else {
       console.log(`✅ [WindowRecordingService] Stopped captures for session ${sessionId}`);
@@ -2041,71 +1653,31 @@ export class WindowRecordingService {
       scaleFactor: captureSize.scaleFactor,
     });
 
-    const numericId = this.resolveNumericWindowIdFromAny(windowInfo.id, windowInfo.numericId);
-    if (!numericId) {
-      throw new Error('Unable to resolve numeric window identifier for screenshot');
-    }
-
-    const appKey =
-      windowInfo.appId && typeof windowInfo.appId === 'string'
-        ? windowInfo.appId.replace(/[^a-zA-Z0-9._-]+/g, '-').slice(0, 80)
-        : 'unknown-app';
-    const sessionKey = `screenshot-window-${numericId}-${appKey}`;
-
-    // Track which sessionId owns this screenshot session for cleanup
-    if (options?.sessionId) {
-      const owners = this.screenshotSessionOwners.get(sessionKey) ?? new Set();
-      owners.add(options.sessionId);
-      this.screenshotSessionOwners.set(sessionKey, owners);
-    }
-
-    const attemptCaptureViaScreenCaptureKit = async (timeoutMs: number): Promise<Buffer> => {
-      const worker = this.getScreenCaptureKitWorker();
-      if (!worker) {
-        throw new Error('ScreenCaptureKit helper not available');
-      }
-
-      const captureStart = Date.now();
-      const result = await worker.capture({
-        target: 'window',
-        windowNumber: numericId,
+    if (process.platform === 'linux') {
+      return await this.captureWindowScreenshotViaLinuxBoundsFallbackToBuffer(
+        windowInfo,
+        format,
+        quality,
         width,
-        height,
-        timeoutMs,
-        keepAlive: true,
-        sessionKey,
-      });
-      const captureMs = Date.now() - captureStart;
-      if (captureMs > 1000) {
-        console.warn(
-          `⚠️ [WindowRecordingService] Slow capture: ${captureMs}ms for window ${numericId}`
-        );
-      }
-      const convertStart = Date.now();
-      const buffer = await this.convertRawBufferToPreferredFormat(result.buffer, format, quality);
-      const convertMs = Date.now() - convertStart;
-      if (convertMs > 500) {
-        console.warn(`⚠️ [WindowRecordingService] Slow conversion: ${convertMs}ms`);
-      }
-      this.resetScreenshotSessionIdleTimer(sessionKey);
-      verboseLog(
-        `✅ [WindowRecordingService] ScreenCaptureKit window screenshot captured: (${buffer.length} bytes, capture=${captureMs}ms, convert=${convertMs}ms)`
+        height
       );
-      return buffer;
-    };
+    }
 
     try {
-      if (process.platform !== 'darwin' && !this.getScreenCaptureKitWorker()) {
-        if (process.platform === 'linux') {
-          return await this.captureWindowScreenshotViaLinuxBoundsFallbackToBuffer(
-            windowInfo,
-            format,
-            quality,
-            width,
-            height
-          );
-        }
-        return await this.captureWindowScreenshotViaDesktopCapturerToBuffer(
+      return await this.captureWindowScreenshotViaDesktopCapturerToBuffer(
+        windowInfo,
+        format,
+        quality,
+        width,
+        height
+      );
+    } catch (error) {
+      if (process.platform === 'win32') {
+        console.warn(
+          '[WindowRecordingService] Electron window capture failed; using Windows bounds fallback:',
+          error
+        );
+        return await this.captureWindowScreenshotViaWindowsBoundsFallbackToBuffer(
           windowInfo,
           format,
           quality,
@@ -2113,121 +1685,8 @@ export class WindowRecordingService {
           height
         );
       }
-      return await attemptCaptureViaScreenCaptureKit(5000);
-    } catch (error) {
-      this.markMacScreenCaptureKitFailureBackoff(error, 'window screenshot');
-      const skipMacDesktopCapturerFallback = this.shouldSkipMacDesktopCapturerFallback(
-        error,
-        options
-      );
-      if (
-        process.platform === 'darwin' &&
-        this.isRecoverableMacScreenCaptureKitError(error) &&
-        !skipMacDesktopCapturerFallback
-      ) {
-        try {
-          console.warn(
-            '[WindowRecordingService] ScreenCaptureKit window capture failed; trying macOS desktopCapturer fallback:',
-            error
-          );
-          return await this.captureWindowScreenshotViaDesktopCapturerToBuffer(
-            windowInfo,
-            format,
-            quality,
-            width,
-            height
-          );
-        } catch (fallbackError) {
-          console.warn(
-            '[WindowRecordingService] macOS desktopCapturer window fallback also failed:',
-            fallbackError
-          );
-        }
-      }
-      this.throwPermissionAwareCaptureError('window screenshot', error);
-      if (options?.allowRetry === false || skipMacDesktopCapturerFallback) {
-        throw error;
-      }
-      console.warn(
-        '⚠️ [WindowRecordingService] Retrying window screenshot after helper restart...'
-      );
-      try {
-        if (this.getScreenCaptureKitWorker()) {
-          await this.restartScreenCaptureHelper();
-          return await attemptCaptureViaScreenCaptureKit(15000);
-        } else if (process.platform !== 'darwin') {
-          if (process.platform === 'linux') {
-            return await this.captureWindowScreenshotViaLinuxBoundsFallbackToBuffer(
-              windowInfo,
-              format,
-              quality,
-              width,
-              height
-            );
-          }
-          return await this.captureWindowScreenshotViaDesktopCapturerToBuffer(
-            windowInfo,
-            format,
-            quality,
-            width,
-            height
-          );
-        }
-        throw new Error('ScreenCaptureKit helper not available');
-      } catch (retryError) {
-        this.markMacScreenCaptureKitFailureBackoff(retryError, 'window screenshot retry');
-        if (
-          process.platform === 'darwin' &&
-          !this.shouldSkipMacDesktopCapturerFallback(retryError, options)
-        ) {
-          console.warn(
-            '[WindowRecordingService] ScreenCaptureKit window capture still failing after restart; trying macOS desktopCapturer fallback:',
-            retryError
-          );
-          try {
-            return await this.captureWindowScreenshotViaDesktopCapturerToBuffer(
-              windowInfo,
-              format,
-              quality,
-              width,
-              height
-            );
-          } catch (fallbackError) {
-            console.warn(
-              '[WindowRecordingService] macOS desktopCapturer window fallback after restart failed:',
-              fallbackError
-            );
-            throw retryError;
-          }
-        }
-        if (process.platform === 'win32') {
-          console.warn(
-            '[WindowRecordingService] Native window capture failed; using Windows bounds fallback:',
-            retryError
-          );
-          return await this.captureWindowScreenshotViaWindowsBoundsFallbackToBuffer(
-            windowInfo,
-            format,
-            quality,
-            width,
-            height
-          );
-        }
-        if (process.platform === 'linux') {
-          console.warn(
-            '[WindowRecordingService] Native window capture failed; using Linux bounds fallback:',
-            retryError
-          );
-          return await this.captureWindowScreenshotViaLinuxBoundsFallbackToBuffer(
-            windowInfo,
-            format,
-            quality,
-            width,
-            height
-          );
-        }
-        throw retryError;
-      }
+
+      throw error;
     }
   }
 
@@ -2287,158 +1746,20 @@ export class WindowRecordingService {
 
     verboseLog(`📸 [WindowRecordingService] Capturing screenshot of display ${logDisplayLabel}`);
 
-    const normalizedDisplayId = this.resolveDisplayIndex(displayId);
-    if (!normalizedDisplayId) {
-      throw new Error(`Invalid display identifier: ${String(displayId)}`);
-    }
-
-    const sessionKey = `screenshot-display-${normalizedDisplayId}`;
-
-    const captureDisplayViaScreenCaptureKit = async (
-      timeoutMs: number,
-      restartOnFailure = false
-    ): Promise<Buffer> => {
-      const worker = this.getScreenCaptureKitWorker();
-      if (!worker) {
-        throw new Error('ScreenCaptureKit helper not available for display screenshot');
-      }
-      const captureStart = Date.now();
-      const result = await worker.capture({
-        target: 'display',
-        displayId: normalizedDisplayId,
-        width,
-        height,
-        timeoutMs,
-        keepAlive: true,
-        sessionKey,
-      });
-      const captureMs = Date.now() - captureStart;
-      if (captureMs > 1000) {
-        console.warn(`⚠️ [WindowRecordingService] Slow display capture: ${captureMs}ms`);
-      }
-      const buffer = await this.convertRawBufferToPreferredFormat(result.buffer, format, quality);
-      this.resetScreenshotSessionIdleTimer(sessionKey);
-      verboseLog(
-        `✅ [WindowRecordingService] ScreenCaptureKit display screenshot captured: (${buffer.length} bytes, capture=${captureMs}ms${restartOnFailure ? ', after restart' : ''})`
-      );
-      return buffer;
-    };
-
-    // Track which sessionId owns this screenshot session for cleanup
-    if (options?.sessionId) {
-      const owners = this.screenshotSessionOwners.get(sessionKey) ?? new Set();
-      owners.add(options.sessionId);
-      this.screenshotSessionOwners.set(sessionKey, owners);
-    }
-
     try {
-      if (process.platform !== 'darwin' && !this.getScreenCaptureKitWorker()) {
-        try {
-          return await this.captureDisplayScreenshotViaDesktopCapturerToBuffer(
-            displayId,
-            format,
-            quality,
-            width,
-            height
-          );
-        } catch (desktopCapturerError) {
-          if (process.platform === 'linux') {
-            console.warn(
-              '[WindowRecordingService] Linux desktopCapturer display capture failed; trying Linux screenshot fallback:',
-              desktopCapturerError
-            );
-            return await this.captureDisplayScreenshotViaLinuxFallbackToBuffer(
-              format,
-              quality,
-              width,
-              height
-            );
-          }
-          if (process.platform === 'win32') {
-            console.warn(
-              '[WindowRecordingService] Windows desktopCapturer display capture failed; trying CopyFromScreen fallback:',
-              desktopCapturerError
-            );
-            return await this.captureDisplayScreenshotViaWindowsFallbackToBuffer(
-              displayId,
-              format,
-              quality,
-              width,
-              height
-            );
-          }
-          throw desktopCapturerError;
-        }
-      }
-      return await captureDisplayViaScreenCaptureKit(5000);
+      return await this.captureDisplayScreenshotViaDesktopCapturerToBuffer(
+        displayId,
+        format,
+        quality,
+        width,
+        height
+      );
     } catch (error) {
-      this.markMacScreenCaptureKitFailureBackoff(error, 'display screenshot');
-      const skipMacDesktopCapturerFallback = this.shouldSkipMacDesktopCapturerFallback(
-        error,
-        options
-      );
-      if (
-        process.platform === 'darwin' &&
-        this.isRecoverableMacScreenCaptureKitError(error) &&
-        !skipMacDesktopCapturerFallback
-      ) {
-        try {
-          console.warn(
-            '[WindowRecordingService] ScreenCaptureKit display capture failed; trying macOS desktopCapturer fallback:',
-            error
-          );
-          return await this.captureDisplayScreenshotViaDesktopCapturerToBuffer(
-            displayId,
-            format,
-            quality,
-            width,
-            height
-          );
-        } catch (fallbackError) {
-          console.warn(
-            '[WindowRecordingService] macOS desktopCapturer display fallback also failed:',
-            fallbackError
-          );
-        }
-      }
-      this.throwPermissionAwareCaptureError('display screenshot', error);
-      if (options?.allowRetry === false || skipMacDesktopCapturerFallback) {
-        throw error;
-      }
-      console.warn(
-        '⚠️ [WindowRecordingService] Retrying display screenshot after helper restart...'
-      );
-      if (process.platform === 'darwin') {
-        try {
-          await this.restartScreenCaptureHelper();
-          return await captureDisplayViaScreenCaptureKit(20000, true);
-        } catch (retryError) {
-          this.markMacScreenCaptureKitFailureBackoff(retryError, 'display screenshot retry');
-          if (!this.shouldSkipMacDesktopCapturerFallback(retryError, options)) {
-            console.warn(
-              '[WindowRecordingService] ScreenCaptureKit display capture still failing after restart; trying macOS desktopCapturer fallback:',
-              retryError
-            );
-            try {
-              return await this.captureDisplayScreenshotViaDesktopCapturerToBuffer(
-                displayId,
-                format,
-                quality,
-                width,
-                height
-              );
-            } catch (fallbackError) {
-              console.warn(
-                '[WindowRecordingService] macOS desktopCapturer display fallback after restart failed:',
-                fallbackError
-              );
-              throw retryError;
-            }
-          }
-          throw retryError;
-        }
-      }
       if (process.platform === 'linux') {
+        console.warn(
+          '[WindowRecordingService] Electron display capture failed; using Linux screenshot fallback:',
+          error
+        );
         return await this.captureDisplayScreenshotViaLinuxFallbackToBuffer(
           format,
           quality,
@@ -2447,6 +1768,10 @@ export class WindowRecordingService {
         );
       }
       if (process.platform === 'win32') {
+        console.warn(
+          '[WindowRecordingService] Electron display capture failed; using CopyFromScreen fallback:',
+          error
+        );
         return await this.captureDisplayScreenshotViaWindowsFallbackToBuffer(
           displayId,
           format,
@@ -2455,13 +1780,8 @@ export class WindowRecordingService {
           height
         );
       }
-      return await this.captureDisplayScreenshotViaDesktopCapturerToBuffer(
-        displayId,
-        format,
-        quality,
-        width,
-        height
-      );
+
+      throw error;
     }
   }
 
@@ -3141,103 +2461,28 @@ export class WindowRecordingService {
     if (status === 'unknown' || status === 'granted') {
       return;
     }
-    // Don't throw immediately - the helper may still work even if Electron's check says denied.
-    // Electron caches permission status and may not reflect recent permission grants.
-    // Instead, log a warning and let the capture attempt proceed.
-    // If the helper also fails, throwPermissionAwareCaptureError/createEmptyThumbnailError
-    // will surface the permission issue and trigger a permission request.
+    // Electron can cache permission status and may not reflect recent grants.
+    // Let the capture attempt proceed; capture errors below surface a concrete
+    // permission hint when the OS still denies access.
     console.warn(
       `⚠️ [WindowRecordingService] Electron reports screen recording permission as "${status}" for ${context}. ` +
-        'Attempting capture anyway - helper may have access. If this fails, restart the app after granting permission.'
+        'Attempting capture anyway. If this fails, restart the app after granting permission.'
     );
   }
 
   private throwPermissionAwareCaptureError(context: string, error: unknown): void {
     const status = this.getScreenRecordingStatus();
     const message = error instanceof Error ? error.message : String(error);
-    const helperTccDenied =
-      /declined tccs/i.test(message) || /screen capture.*denied/i.test(message);
     if (
       (status !== 'unknown' &&
         status !== 'granted' &&
-        /screen capture helper timed out|capture timed out/i.test(message)) ||
-      helperTccDenied
+        /screen capture.*denied|capture timed out|desktopcapturer|permission/i.test(message))
     ) {
       throw new Error(
-        helperTccDenied
-          ? `ScreenCaptureKit helper was denied screen recording access while capturing ${context}. ` +
-              'Open System Settings → Privacy & Security → Screen Recording, enable both "Aglit AI" and "screen-capture-helper" if shown, then restart the desktop app. In dev, you may also need to reset TCC for "screen-capture-helper".'
-          : `Screen recording permission is "${status}" (required for ${context}). ` +
-              'Open System Settings → Privacy & Security → Screen Recording, enable "Aglit AI", then restart the desktop app.'
+        `Screen recording permission is "${status}" (required for ${context}). ` +
+          'Open System Settings > Privacy & Security > Screen Recording, enable "Aglit AI", then restart the desktop app.'
       );
     }
-  }
-
-  private markMacScreenCaptureKitFailureBackoff(error: unknown, context: string): void {
-    if (process.platform !== 'darwin' || !this.isRecoverableMacScreenCaptureKitError(error)) {
-      return;
-    }
-
-    const message = error instanceof Error ? error.message : String(error ?? '');
-    this.macScreenCaptureKitFailureReason = `${context}: ${message}`;
-    this.macScreenCaptureKitFailureBackoffUntil =
-      Date.now() + MAC_SCREEN_CAPTURE_KIT_FAILURE_BACKOFF_MS;
-  }
-
-  private isMacScreenCaptureKitHelperStartupError(error: unknown): boolean {
-    const message = error instanceof Error ? error.message : String(error ?? '');
-    return (
-      /helper exited before becoming ready/i.test(message) ||
-      /failed to become ready/i.test(message) ||
-      /screencapturekit helper not available/i.test(message) ||
-      /sigkill/i.test(message)
-    );
-  }
-
-  private shouldSkipMacDesktopCapturerFallback(
-    error: unknown,
-    options?: { allowRetry?: boolean }
-  ): boolean {
-    if (process.platform !== 'darwin') {
-      return false;
-    }
-    if (options?.allowRetry === false) {
-      return true;
-    }
-    if (!this.isRecoverableMacScreenCaptureKitError(error)) {
-      return false;
-    }
-
-    const now = Date.now();
-    if (this.macDesktopCapturerFallbackBackoffUntil > now) {
-      return true;
-    }
-
-    const status = this.getScreenRecordingStatus();
-    if (status !== 'granted') {
-      this.macDesktopCapturerFallbackBackoffUntil = now + MAC_DESKTOP_CAPTURER_FALLBACK_BACKOFF_MS;
-      return true;
-    }
-
-    if (this.isMacScreenCaptureKitHelperStartupError(error)) {
-      this.macDesktopCapturerFallbackBackoffUntil = now + MAC_DESKTOP_CAPTURER_FALLBACK_BACKOFF_MS;
-      return true;
-    }
-
-    return false;
-  }
-
-  private isRecoverableMacScreenCaptureKitError(error: unknown): boolean {
-    const message = error instanceof Error ? error.message : String(error ?? '');
-    return (
-      /declined tccs/i.test(message) ||
-      /screen capture.*denied/i.test(message) ||
-      /helper exited before becoming ready/i.test(message) ||
-      /screencapturekit helper not available/i.test(message) ||
-      /failed to become ready/i.test(message) ||
-      /sigkill/i.test(message) ||
-      /capture timed out/i.test(message)
-    );
   }
 
   /**
