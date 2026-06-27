@@ -2119,12 +2119,102 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     createRemoteAccessRouter();
   const loopbackChatsRouter = createChatsRouter();
   const workspaceRouter = createWorkspaceRouter(undefined, { prefix: 'workspaces' });
+  const normalizeSnapshotSegment = (value: unknown, fallback: string): string => {
+    const raw = typeof value === 'string' ? value.trim() : '';
+    return (raw || fallback).replace(/[^a-zA-Z0-9._:-]/g, '_').slice(0, 160);
+  };
+  const snapshotStorageKey = (req: express.Request): string => {
+    const deviceId = normalizeSnapshotSegment(req.params.deviceId, 'device');
+    const workspaceId = normalizeSnapshotSegment(req.params.workspaceId, 'workspace');
+    const kind = normalizeSnapshotSegment(req.params.kind, 'snapshot');
+    return `${deviceId}__${workspaceId}__${kind}`;
+  };
+  const isAllowedSnapshotKind = (kind: unknown): boolean => kind === 'taskboard' || kind === 'chat';
+  const getSnapshotStorageManager = (): FileStorageManager => {
+    try {
+      return container.resolve<FileStorageManager>('FileStorageManager');
+    } catch {
+      return container.resolve<FileStorageManager>('StorageManager');
+    }
+  };
+  const getRemoteSnapshot = async (req: express.Request, res: express.Response) => {
+    try {
+      if (!isAllowedSnapshotKind(req.params.kind)) {
+        return res.status(400).json({
+          success: false,
+          error: 'invalid_snapshot_kind',
+          message: 'Snapshot kind must be taskboard or chat.',
+        });
+      }
+      const storageManager = getSnapshotStorageManager();
+      const record = await storageManager.get<{
+        snapshot?: Record<string, unknown>;
+        savedAt?: number;
+      }>('remote-access/snapshots', snapshotStorageKey(req));
+      res.json({
+        success: true,
+        snapshot: record?.snapshot ?? null,
+        savedAt: typeof record?.savedAt === 'number' ? record.savedAt : null,
+      });
+    } catch (error) {
+      console.error('❌ [RemoteAccess] Failed to load remote snapshot:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Unknown error',
+      });
+    }
+  };
+  const putRemoteSnapshot = async (req: express.Request, res: express.Response) => {
+    try {
+      if (!isAllowedSnapshotKind(req.params.kind)) {
+        return res.status(400).json({
+          success: false,
+          error: 'invalid_snapshot_kind',
+          message: 'Snapshot kind must be taskboard or chat.',
+        });
+      }
+      const snapshot = req.body?.snapshot;
+      if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) {
+        return res.status(400).json({
+          success: false,
+          error: 'invalid_snapshot',
+          message: 'Snapshot payload must be an object.',
+        });
+      }
+      const savedAt =
+        typeof (snapshot as { savedAt?: unknown }).savedAt === 'number'
+          ? ((snapshot as { savedAt: number }).savedAt as number)
+          : Date.now();
+      const storageManager = getSnapshotStorageManager();
+      await storageManager.put('remote-access/snapshots', snapshotStorageKey(req), {
+        snapshot,
+        savedAt,
+      });
+      res.json({ success: true, savedAt });
+    } catch (error) {
+      console.error('❌ [RemoteAccess] Failed to persist remote snapshot:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Unknown error',
+      });
+    }
+  };
   // Expose the real chats router to the loopback-only host page first so WebRTC
   // host polling/answering uses the same session store as the viewer routes.
   app.use('/chats', requireLoopbackHost, loopbackChatsRouter);
   app.use('/chats', requireLoopbackHost, proxyLoopbackChatsRoute);
   app.use('/workspaces', workspaceRouter);
   app.use(`${REMOTE_ACCESS_API_PREFIX}/workspaces`, workspaceRouter);
+  app.get(
+    `${REMOTE_ACCESS_API_PREFIX}/snapshots/:deviceId/:workspaceId/:kind`,
+    requireApiKey,
+    getRemoteSnapshot
+  );
+  app.put(
+    `${REMOTE_ACCESS_API_PREFIX}/snapshots/:deviceId/:workspaceId/:kind`,
+    requireApiKey,
+    putRemoteSnapshot
+  );
 
   const proxyLoopbackWorkspaceWebRtcRequest = async (
     req: any,
