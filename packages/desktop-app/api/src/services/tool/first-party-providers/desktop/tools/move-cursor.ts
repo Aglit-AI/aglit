@@ -3,7 +3,6 @@ import { BaseDesktopTool } from '../base-desktop-tool';
 import { DesktopService } from '../../../../core/desktop-automation-service';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../constants';
 import { ToolExecutionContext } from '../../../tool-provider-types';
-import { dispatchDirectMacMove } from '../utils/direct-macos-input';
 
 const virtualCursorBySession = new Map<string, { x: number; y: number; updatedAt: string }>();
 
@@ -122,20 +121,9 @@ export class MoveCursorTool extends BaseDesktopTool {
 
       let method = this.desktopService.getAutomationMethod();
       let inputMode: 'direct' | 'global_event' = 'global_event';
-      try {
-        await dispatchDirectMacMove(x, y);
-        method = 'direct_macos_helper';
-        inputMode = 'direct';
-      } catch (directError) {
-        if (process.platform === 'darwin') {
-          console.warn(
-            '⚠️  [MoveCursor] Direct macOS move failed; falling back to standard automation:',
-            directError instanceof Error ? directError.message : directError
-          );
-        }
-        await this.desktopService.moveCursor(x, y);
-        method = this.desktopService.getAutomationMethod();
-      }
+      await this.desktopService.moveCursor(x, y);
+      method = this.desktopService.getAutomationMethod();
+      inputMode = method === 'macos_input_helper' ? 'direct' : 'global_event';
 
       console.log(`✅ [MoveCursor] Cursor moved using ${method}`);
 

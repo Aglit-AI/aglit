@@ -10,11 +10,6 @@ import {
   isBackgroundInputAllowed,
   shouldAvoidForegroundFallback,
 } from '../utils/background-input-whitelist';
-import {
-  dispatchDirectMacClick,
-  dispatchDirectMacDrag,
-  isUncertainDirectMacInputError,
-} from '../utils/direct-macos-input';
 
 const CLICK_TYPE_VALUES: ClickActionType[] = ['left', 'right', 'double', 'touchpad_expand'];
 
@@ -418,65 +413,6 @@ export class DesktopClickTool extends BaseDesktopTool {
       }
 
       const clickAction = async () => {
-        if (clickType !== 'touchpad_expand') {
-          if (isDragOperation && dragEndScreenX !== undefined && dragEndScreenY !== undefined) {
-            try {
-              const dispatched = await dispatchDirectMacDrag(
-                screenX,
-                screenY,
-                dragEndScreenX,
-                dragEndScreenY,
-                targetPid
-              );
-              if (dispatched) {
-                method = 'direct_macos_helper';
-                inputMode = 'direct';
-                console.log('✅ [DesktopClick] Drag performed through direct macOS helper');
-                return;
-              }
-            } catch (directError) {
-              if (isUncertainDirectMacInputError(directError)) {
-                throw new Error(
-                  `Direct macOS drag result is uncertain; refusing fallback to avoid duplicating the drag: ${
-                    directError instanceof Error ? directError.message : String(directError)
-                  }`
-                );
-              }
-              console.warn(
-                '⚠️  [DesktopClick] Direct macOS drag failed; falling back to standard automation:',
-                directError instanceof Error ? directError.message : directError
-              );
-            }
-          } else if (!isDragOperation && holdMs <= 0) {
-            try {
-              const dispatched = await dispatchDirectMacClick(
-                screenX,
-                screenY,
-                clickType,
-                targetPid
-              );
-              if (dispatched) {
-                method = 'direct_macos_helper';
-                inputMode = 'direct';
-                console.log('✅ [DesktopClick] Click performed through direct macOS helper');
-                return;
-              }
-            } catch (directError) {
-              if (isUncertainDirectMacInputError(directError)) {
-                throw new Error(
-                  `Direct macOS click result is uncertain; refusing fallback to avoid duplicating the click: ${
-                    directError instanceof Error ? directError.message : String(directError)
-                  }`
-                );
-              }
-              console.warn(
-                '⚠️  [DesktopClick] Direct macOS click failed; falling back to standard automation:',
-                directError instanceof Error ? directError.message : directError
-              );
-            }
-          }
-        }
-
         if (!isDesktopTarget) {
           const backgroundClickType =
             clickType === 'left' || clickType === 'right' || clickType === 'double'
@@ -891,31 +827,9 @@ export class DesktopClickTool extends BaseDesktopTool {
       await this.desktopService.touchpadExpand(screenX, screenY);
       method = 'touchpad_expand';
     } else {
-      try {
-        const dispatched =
-          holdMs <= 0 ? await dispatchDirectMacClick(screenX, screenY, clickType) : false;
-        if (dispatched) {
-          method = 'direct_macos_helper';
-          inputMode = 'direct';
-        } else {
-          await this.desktopService.click(screenX, screenY, clickType, holdMs);
-          method = this.desktopService.getAutomationMethod();
-        }
-      } catch (directError) {
-        if (isUncertainDirectMacInputError(directError)) {
-          throw new Error(
-            `Direct macOS desktop click result is uncertain; refusing fallback to avoid duplicating the click: ${
-              directError instanceof Error ? directError.message : String(directError)
-            }`
-          );
-        }
-        console.warn(
-          '⚠️  [DesktopClick] Direct macOS desktop click failed; falling back to standard automation:',
-          directError instanceof Error ? directError.message : directError
-        );
-        await this.desktopService.click(screenX, screenY, clickType, holdMs);
-        method = this.desktopService.getAutomationMethod();
-      }
+      await this.desktopService.click(screenX, screenY, clickType, holdMs);
+      method = this.desktopService.getAutomationMethod();
+      inputMode = method === 'macos_input_helper' ? 'direct' : 'global_event';
     }
 
     const source = initiatedBy === 'user' ? 'user' : 'automation';

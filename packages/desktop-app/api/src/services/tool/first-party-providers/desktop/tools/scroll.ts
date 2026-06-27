@@ -8,7 +8,6 @@ import {
   isBackgroundInputAllowed,
   shouldAvoidForegroundFallback,
 } from '../utils/background-input-whitelist';
-import { dispatchDirectMacScroll } from '../utils/direct-macos-input';
 
 /**
  * Scroll tool - performs scroll operations in the target window without stealing focus
@@ -155,27 +154,7 @@ export class DesktopScrollTool extends BaseDesktopTool {
       let method: string | undefined;
       let inputMode: 'background' | 'global_event' | 'direct' = 'global_event';
 
-      try {
-        const dispatched = await dispatchDirectMacScroll({
-          amount,
-          direction,
-          x,
-          y,
-          pid: targetPid,
-        });
-        if (dispatched) {
-          method = 'direct_macos_helper';
-          inputMode = 'direct';
-          console.log('✅ [DesktopScroll] Scroll performed through direct macOS helper');
-        }
-      } catch (directError) {
-        console.warn(
-          '⚠️  [DesktopScroll] Direct macOS scroll failed; falling back to standard automation:',
-          directError instanceof Error ? directError.message : directError
-        );
-      }
-
-      if (!method && canUseBackgroundScroll) {
+      if (canUseBackgroundScroll) {
         const result = await this.desktopService.scrollInProcess(targetPid!, amount, direction);
         if (result.success) {
           method = 'background_process';
@@ -226,7 +205,7 @@ export class DesktopScrollTool extends BaseDesktopTool {
           await this.desktopService.scroll(amount, direction);
 
           method = this.desktopService.getAutomationMethod();
-          inputMode = 'global_event';
+          inputMode = method === 'macos_input_helper' ? 'direct' : 'global_event';
           console.log(`✅ [DesktopScroll] Scroll performed using ${method}`);
         };
 
@@ -339,31 +318,13 @@ export class DesktopScrollTool extends BaseDesktopTool {
 
     let method = this.desktopService.getAutomationMethod();
     let inputMode: 'direct' | 'global_event' = 'global_event';
-    try {
-      const dispatched = await dispatchDirectMacScroll({ amount, direction, x, y });
-      if (dispatched) {
-        method = 'direct_macos_helper';
-        inputMode = 'direct';
-      } else {
-        if (hasCoordinates) {
-          await this.desktopService.moveCursor(x!, y!);
-          await new Promise(resolve => setTimeout(resolve, 50));
-        }
-        await this.desktopService.scroll(amount, direction);
-        method = this.desktopService.getAutomationMethod();
-      }
-    } catch (directError) {
-      console.warn(
-        '⚠️  [DesktopScroll] Direct macOS desktop scroll failed; falling back to standard automation:',
-        directError instanceof Error ? directError.message : directError
-      );
-      if (hasCoordinates) {
-        await this.desktopService.moveCursor(x!, y!);
-        await new Promise(resolve => setTimeout(resolve, 50));
-      }
-      await this.desktopService.scroll(amount, direction);
-      method = this.desktopService.getAutomationMethod();
+    if (hasCoordinates) {
+      await this.desktopService.moveCursor(x!, y!);
+      await new Promise(resolve => setTimeout(resolve, 50));
     }
+    await this.desktopService.scroll(amount, direction);
+    method = this.desktopService.getAutomationMethod();
+    inputMode = method === 'macos_input_helper' ? 'direct' : 'global_event';
     const locationSummary = hasCoordinates
       ? `at (${Math.round(x!)}, ${Math.round(y!)})`
       : 'at cursor';
