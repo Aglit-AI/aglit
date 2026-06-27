@@ -8,7 +8,6 @@ import {
   isBackgroundInputAllowed,
   shouldAvoidForegroundFallback,
 } from '../utils/background-input-whitelist';
-import { dispatchDirectMacKey } from '../utils/direct-macos-input';
 
 const KEY_ACTION_VALUES = new Set(['press', 'tap', 'down', 'up']);
 
@@ -92,47 +91,6 @@ const normalizeKeys = (args: Record<string, any>): string[] => {
   }
 
   throw new Error('key or keys is required');
-};
-
-const KEY_MODIFIER_ALIASES: Record<string, keyof KeyModifierState> = {
-  shift: 'shift',
-  command: 'command',
-  cmd: 'command',
-  control: 'control',
-  ctrl: 'control',
-  option: 'option',
-  alt: 'option',
-};
-
-const splitChordModifiers = (
-  keys: string[],
-  modifiers?: KeyModifierState
-): { keys: string[]; modifiers?: KeyModifierState; modifierKeys: string[] } => {
-  const merged: KeyModifierState = { ...(modifiers ?? {}) };
-  const nonModifierKeys: string[] = [];
-  const modifierKeys: string[] = [];
-
-  for (const key of keys) {
-    const modifier = KEY_MODIFIER_ALIASES[key];
-    if (modifier) {
-      merged[modifier] = true;
-      modifierKeys.push(key);
-      continue;
-    }
-    nonModifierKeys.push(key);
-  }
-
-  const hasMergedModifier =
-    merged.shift === true ||
-    merged.control === true ||
-    merged.option === true ||
-    merged.command === true;
-
-  return {
-    keys: nonModifierKeys.length > 0 ? nonModifierKeys : keys,
-    modifiers: hasMergedModifier ? merged : modifiers,
-    modifierKeys,
-  };
 };
 
 const resolveMacBackgroundKeyCode = (rawKey: string): number => {
@@ -354,60 +312,6 @@ export class DesktopKeyTool extends BaseDesktopTool {
       let method = this.desktopService.getAutomationMethod();
       let inputMode: 'background' | 'foreground' | 'direct' = 'foreground';
 
-      const directMacKeyAction = async () => {
-        const directChord = splitChordModifiers(keys, modifiers);
-        if (event === 'press') {
-          for (const key of directChord.modifierKeys) {
-            const dispatched = await dispatchDirectMacKey({
-              key,
-              event: 'down',
-              pid: targetPid,
-            });
-            if (!dispatched) {
-              throw new Error('Direct macOS key input was not available');
-            }
-          }
-
-          for (const key of directChord.keys) {
-            const dispatched = await dispatchDirectMacKey({
-              key,
-              event: 'press',
-              holdMs,
-              modifiers: directChord.modifiers,
-              pid: targetPid,
-            });
-            if (!dispatched) {
-              throw new Error('Direct macOS key input was not available');
-            }
-          }
-
-          for (const key of [...directChord.modifierKeys].reverse()) {
-            const dispatched = await dispatchDirectMacKey({
-              key,
-              event: 'up',
-              pid: targetPid,
-            });
-            if (!dispatched) {
-              throw new Error('Direct macOS key input was not available');
-            }
-          }
-          return;
-        }
-
-        const orderedKeys = event === 'up' ? [...directChord.keys].reverse() : directChord.keys;
-        for (const key of orderedKeys) {
-          const dispatched = await dispatchDirectMacKey({
-            key,
-            event,
-            modifiers: directChord.modifiers,
-            pid: targetPid,
-          });
-          if (!dispatched) {
-            throw new Error('Direct macOS key input was not available');
-          }
-        }
-      };
-
       const keyAction = async () => {
         if (canUseBackgroundKey) {
           if (keys.length !== 1) {
@@ -429,13 +333,7 @@ export class DesktopKeyTool extends BaseDesktopTool {
             `Background key input is required for ${appName}, but the current key request cannot be delivered without foreground focus.`
           );
         }
-        if (process.platform === 'darwin' && !allowExplicitFocus && !isDesktopTarget) {
-          await directMacKeyAction();
-          method = 'direct_macos_helper';
-          inputMode = 'direct';
-          return;
-        }
-        if (!isDesktopTarget && targetWindow && windowId !== undefined) {
+        if (allowExplicitFocus && !isDesktopTarget && targetWindow && windowId !== undefined) {
           focusAttempted = true;
           try {
             focusSucceeded = await this.desktopService.focusWindow(
@@ -458,6 +356,7 @@ export class DesktopKeyTool extends BaseDesktopTool {
           modifiers,
         });
         method = this.desktopService.getAutomationMethod();
+        inputMode = method === 'macos_input_helper' ? 'direct' : 'foreground';
       };
 
       if (isDesktopTarget) {
