@@ -13,9 +13,6 @@ const aglitWorkspace = workspaces.find(
     entry?.workspaceKey === 'aglit-workspace' ||
     entry?.workspaceId === '5c380cb04542b8c3a1d56ae108cd7c7d'
 );
-const anthropicWorkspace = workspaces.find(entry =>
-  Array.isArray(entry.vanitySubdomains) && entry.vanitySubdomains.includes('anthropic')
-);
 const mikiWorkspace = workspaces.find(entry =>
   Array.isArray(entry.vanitySubdomains) && entry.vanitySubdomains.includes('miki')
 );
@@ -57,29 +54,6 @@ if (unexpectedAglitAgentNames.length > 0) {
   );
 }
 
-if (!anthropicWorkspace) {
-  fail('Missing generated vanity workspace entry for anthropic.');
-}
-
-if (anthropicWorkspace.workspaceId !== 'ea79a2fd0f1c4f80b9af64189c3a7483') {
-  fail(
-    `Anthropic workspaceId must match managed registry, got ${JSON.stringify(anthropicWorkspace.workspaceId)}.`
-  );
-}
-
-if (anthropicWorkspace.primaryAssistantName !== 'Anthy') {
-  fail(
-    `Anthropic workspace primaryAssistantName must be Anthy, got ${JSON.stringify(anthropicWorkspace.primaryAssistantName)}.`
-  );
-}
-
-const anthropicTasks = Array.isArray(anthropicWorkspace.bootstrapResources?.tasks)
-  ? anthropicWorkspace.bootstrapResources.tasks
-  : [];
-if (!anthropicTasks.some(entry => entry?.id === 'anthropic-anthropic-lucas-agent-email-trigger')) {
-  fail('Anthropic workspace bootstrap tasks must include the Anthy email trigger.');
-}
-
 if (!mikiWorkspace) {
   fail('Missing generated vanity workspace entry for miki.');
 }
@@ -115,5 +89,5 @@ if (!mikiTasks.some(entry => entry?.id === 'miki-account-bootstrap-smoke')) {
 }
 
 console.log(
-  '[validate-generated-workspaces] PASS: aglit, anthropic, and miki workspaces include expected bootstrap resources'
+  '[validate-generated-workspaces] PASS: aglit and miki workspaces include expected bootstrap resources'
 );

@@ -40,14 +40,6 @@ const WORKSPACE_OVERRIDES = {
 
 const STANDALONE_WORKSPACES = [
   {
-    packageDirName: 'anthropic-aglit-workspace',
-    fallbackSlug: 'anthropic-aglit',
-    aliasHints: ['anthropic'],
-    vanitySubdomains: ['anthropic'],
-    workspaceId: 'ea79a2fd0f1c4f80b9af64189c3a7483',
-    includeBootstrapResources: true,
-  },
-  {
     packageDirName: 'aglit-workspace',
     fallbackSlug: 'aglit-workspace',
     aliasHints: ['aglit'],

@@ -537,9 +537,6 @@ export class AglitTool extends BaseTool {
     ].filter(Boolean) as string[];
 
     for (const candidate of candidates) {
-      if (candidate.includes('packages/anthropic-aglit-workspace/src')) {
-        return 'anthropic';
-      }
       const directWorkspaceMatch =
         candidate.match(/packages\/enterprise-workspace\/src\/workspaces\/([^/]+)/) ||
         candidate.match(/workspaces\/([^/]+)/) ||

@@ -189,11 +189,6 @@ const loadStandaloneTarget = (
 
 const loadWorkspaceCatalog = (): WorkspaceTarget[] => [
   loadStandaloneTarget('aglit-workspace', 'aglit-workspace', ['aglit', 'aglit-workspace']),
-  loadStandaloneTarget('anthropic-aglit-workspace', 'anthropic-aglit', [
-    'anthropic',
-    'anthropic-aglit',
-    'anthropic-aglit-workspace',
-  ]),
   ...loadEnterpriseTargets(),
 ];
 

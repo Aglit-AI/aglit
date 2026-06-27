@@ -403,25 +403,6 @@ importers:
         specifier: ^5.0.0
         version: 5.9.3
 
-  packages/anthropic-aglit-workspace:
-    dependencies:
-      '@aglit-ai/default-workspace':
-        specifier: workspace:*
-        version: link:../default-workspace
-      '@aglit-ai/template-workspace':
-        specifier: workspace:*
-        version: link:../template-workspace
-      '@aglit-ai/types':
-        specifier: workspace:*
-        version: link:../types
-    devDependencies:
-      '@types/node':
-        specifier: ^20.19.39
-        version: 20.19.39
-      typescript:
-        specifier: ^5.0.0
-        version: 5.9.3
-
   packages/chrome-extension: {}
 
   packages/crypto:
