@@ -370,6 +370,18 @@ export class FileStorageManager implements StorageInterface {
           return null;
         }
         console.error(`[FileStorageManager] Failed to read ${database}.json:`, error);
+        try {
+          const quarantinePath = `${dbPath}.corrupt-${Date.now()}`;
+          await fsPromises.rename(dbPath, quarantinePath);
+          console.warn(
+            `[FileStorageManager] Moved unreadable ${database}.json to ${quarantinePath}`
+          );
+        } catch (quarantineError) {
+          console.warn(
+            `[FileStorageManager] Failed to quarantine unreadable ${database}.json:`,
+            quarantineError
+          );
+        }
         return null;
       }
     })();

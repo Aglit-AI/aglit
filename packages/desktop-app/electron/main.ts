@@ -3085,6 +3085,13 @@ const readBooleanSystemSetting = (key: string): boolean | undefined => {
     }
   } catch (error) {
     console.warn(`⚠️ [Env] Failed to read system setting "${key}" from ${settingsPath}:`, error);
+    try {
+      const quarantinePath = `${settingsPath}.corrupt-${Date.now()}`;
+      fs.renameSync(settingsPath, quarantinePath);
+      console.warn(`⚠️ [Env] Moved unreadable system settings to ${quarantinePath}`);
+    } catch (quarantineError) {
+      console.warn('⚠️ [Env] Failed to quarantine unreadable system settings:', quarantineError);
+    }
   }
   return undefined;
 };
