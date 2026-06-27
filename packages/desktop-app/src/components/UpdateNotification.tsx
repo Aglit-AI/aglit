@@ -141,7 +141,9 @@ const UpdateNotification = memo(function UpdateNotification({
 
   return (
     <div
+      data-aglit-toast="true"
       className={`${getBgColor()} rounded-lg p-4 min-w-80 max-w-md transition-opacity duration-300 ${isVisible ? 'opacity-100' : 'opacity-0'}`}
+      style={{ backgroundColor: '#0a0a0a', color: '#ffffff' }}
     >
       <div className="flex items-start gap-3">
         {getIcon()}

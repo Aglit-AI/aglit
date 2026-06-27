@@ -51,9 +51,11 @@ const ToastNotification = memo(function ToastNotification({
 
   return (
     <div
+      data-aglit-toast="true"
       className={`${getBgColor()} border rounded-lg shadow-lg p-4 min-w-[300px] max-w-md transition-opacity duration-300 ${
         isVisible ? 'opacity-100' : 'opacity-0'
       }`}
+      style={{ backgroundColor: '#0a0a0a', color: '#ffffff' }}
     >
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-3 flex-1">

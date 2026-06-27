@@ -332,7 +332,7 @@ const TaskCard = ({
   const accentClasses = {
     slate: 'border-slate-800/70 bg-slate-900/60',
     emerald: 'border-emerald-900/60 bg-emerald-950/20',
-    blue: 'border-blue-900/60 bg-blue-950/20',
+    blue: 'border-slate-700/60 bg-slate-950/40',
     rose: 'border-rose-900/60 bg-rose-950/20',
   }[accent];
 
@@ -439,7 +439,7 @@ const BrowserProfileCard = ({
   const accentClasses = {
     slate: 'border-slate-800/70 bg-slate-900/60',
     emerald: 'border-emerald-900/60 bg-emerald-950/20',
-    blue: 'border-blue-900/60 bg-blue-950/20',
+    blue: 'border-slate-700/60 bg-slate-950/40',
     rose: 'border-rose-900/60 bg-rose-950/20',
   }[accent];
 
@@ -579,7 +579,7 @@ const TerminalProfileCard = ({
   const accentClasses = {
     slate: 'border-slate-800/70 bg-slate-900/60',
     emerald: 'border-emerald-900/60 bg-emerald-950/20',
-    blue: 'border-blue-900/60 bg-blue-950/20',
+    blue: 'border-slate-700/60 bg-slate-950/40',
     rose: 'border-rose-900/60 bg-rose-950/20',
   }[accent];
 
@@ -729,7 +729,7 @@ const DesktopAppProfileCard = ({
   const accentClasses = {
     slate: 'border-slate-800/70 bg-slate-900/60',
     emerald: 'border-emerald-900/60 bg-emerald-950/20',
-    blue: 'border-blue-900/60 bg-blue-950/20',
+    blue: 'border-slate-700/60 bg-slate-950/40',
     rose: 'border-rose-900/60 bg-rose-950/20',
   }[accent];
 

@@ -29,7 +29,11 @@ const ErrorToast = memo(function ErrorToast({
   }, [autoClose, duration, onClose]);
 
   return (
-    <div className="min-w-80 max-w-md rounded-lg border border-white/15 bg-neutral-950 p-4 text-white shadow-[0_18px_45px_rgba(15,23,42,0.24)]">
+    <div
+      data-aglit-toast="true"
+      className="min-w-80 max-w-md rounded-lg border border-white/15 bg-neutral-950 p-4 text-white shadow-[0_18px_45px_rgba(15,23,42,0.24)]"
+      style={{ backgroundColor: '#0a0a0a', color: '#ffffff' }}
+    >
       <div className="flex items-start gap-3">
         <AlertTriangle className="mt-0.5 h-5 w-5 flex-shrink-0 text-white" />
         <div className="flex-1 min-w-0">
