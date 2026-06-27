@@ -2272,19 +2272,41 @@ const createSyntheticDesktopCaptureSource = (
   };
 };
 
+const createDefaultSyntheticDesktopCaptureSource = (): {
+  id: string;
+  name: string;
+  display_id?: string;
+} => {
+  const display = getDesktopDisplaysForCapture()[0] ?? null;
+  return {
+    id: 'screen:0:0',
+    name: 'Screen 1',
+    ...(display ? { display_id: display.id } : {}),
+  };
+};
+
 const getDesktopCaptureSourcesForDisplayMediaHandler = async (
   options: Electron.SourcesOptions,
-  timeoutMs = 3000
-): Promise<Electron.DesktopCapturerSource[]> =>
-  await Promise.race([
-    electronDesktopCapturer!.getSources(options),
-    new Promise<never>((_, reject) => {
-      setTimeout(
-        () => reject(new Error(`desktopCapturer.getSources timed out after ${timeoutMs}ms`)),
-        timeoutMs
-      ).unref?.();
-    }),
-  ]);
+  timeoutMs = 12000
+): Promise<Electron.DesktopCapturerSource[]> => {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    return await Promise.race([
+      electronDesktopCapturer!.getSources(options),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`desktopCapturer.getSources timed out after ${timeoutMs}ms`)),
+          timeoutMs
+        );
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    if (timer) {
+      clearTimeout(timer);
+    }
+  }
+};
 
 const configureDesktopDisplayMediaRequestHandler = (): void => {
   if (displayMediaRequestHandlerConfigured || !electronSession?.defaultSession) {
@@ -2344,12 +2366,24 @@ const configureDesktopDisplayMediaRequestHandler = (): void => {
             };
           }
           if (!selectedSource && electronDesktopCapturer?.getSources) {
-            const fallbackSources = await getDesktopCaptureSourcesForDisplayMediaHandler({
-              types: ['screen'],
-              thumbnailSize: { width: 0, height: 0 },
-              fetchWindowIcons: false,
-            });
-            selectedSource = fallbackSources[0] ?? null;
+            try {
+              const fallbackSources = await getDesktopCaptureSourcesForDisplayMediaHandler({
+                types: ['screen'],
+                thumbnailSize: { width: 0, height: 0 },
+                fetchWindowIcons: false,
+              });
+              selectedSource = fallbackSources[0] ?? null;
+            } catch (error) {
+              selectedSource = createDefaultSyntheticDesktopCaptureSource();
+              console.warn(
+                '[DesktopCapture] Falling back to synthetic screen source after source enumeration failed',
+                {
+                  webContentsId,
+                  error: error instanceof Error ? error.message : String(error),
+                  sourceId: selectedSource.id,
+                }
+              );
+            }
           }
           if (!selectedSource) {
             console.warn('[DesktopCapture] No source available for getDisplayMedia request', {
