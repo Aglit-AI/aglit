@@ -1,6 +1,7 @@
 release-test*/
 native/camera-capture-helper/.build/
 packages/desktop-app/native/audio-capture-helper/.build
+packages/desktop-app/native/macos-input-helper/.build
 packages/public-api/.wrangler/state*
 packages/web-app/dist-app
 packages/web-app/dist-store
