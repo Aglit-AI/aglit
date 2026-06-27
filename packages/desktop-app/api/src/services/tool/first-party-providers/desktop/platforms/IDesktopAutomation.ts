@@ -281,6 +281,7 @@ export interface KeyModifierState {
  */
 export type AutomationMethod =
   | 'applescript'
+  | 'macos_input_helper'
   | 'autohotkey'
   | 'win32'
   | 'xdotool'

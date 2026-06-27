@@ -446,6 +446,10 @@ function getLocalRemoteAccessStaticFilePath(pathname) {
     relativePath = normalizedPathname.slice('/remote-access/'.length);
   } else if (normalizedPathname.startsWith('/devices/assets/')) {
     relativePath = normalizedPathname.slice('/devices/'.length);
+  } else if (normalizedPathname.startsWith('/assets/')) {
+    relativePath = normalizedPathname.slice(1);
+  } else if (isRemoteSurfaceRootAssetPath(normalizedPathname)) {
+    relativePath = normalizedPathname.slice(1);
   }
   if (!relativePath) {
     return null;
@@ -1543,7 +1547,7 @@ function startLocalSubdomainHostProxy() {
       req.pipe(upstreamRequest);
       return;
     }
-    if (tryServeLocalRemoteAccessStaticAsset(req, res, requestPathname)) {
+    if (!isLocalAppProxyHost && tryServeLocalRemoteAccessStaticAsset(req, res, requestPathname)) {
       console.log(
         `[subdomain-host-proxy] served local remote asset ${requestPathname} from ${resolveRemoteAccessAssetsDir()}`
       );
