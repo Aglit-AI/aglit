@@ -970,6 +970,7 @@ export function DesktopChatHeader({
         onClose={() => setMemoryDialogOpen(false)}
         agentId={agentId}
         agentName={resolvedAgentName?.trim() || 'Assistant'}
+        initialAgentConfig={agentForDialogs}
       />
 
       <HomeAgentSettingsDialogs
