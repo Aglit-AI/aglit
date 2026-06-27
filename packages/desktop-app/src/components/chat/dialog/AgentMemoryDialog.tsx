@@ -32,6 +32,27 @@ import { SessionSecurityTab } from './SessionSecurityTab';
 import { useSessionProfiles } from './useSessionProfiles';
 
 const ITEMS_PER_PAGE = 5;
+const AGENT_SETTINGS_REMOTE_HYDRATION_TIMEOUT_MS = 12000;
+
+const withAgentSettingsTimeout = async <T,>(promise: Promise<T>, label: string): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`${label} timed out`)),
+          AGENT_SETTINGS_REMOTE_HYDRATION_TIMEOUT_MS
+        );
+      }),
+    ]);
+  } finally {
+    if (timer) {
+      clearTimeout(timer);
+    }
+  }
+};
+
 const formatTimestamp = (value?: string) => {
   if (!value) return 'Unknown time';
   const date = new Date(value);
@@ -315,59 +336,90 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
       setError(null);
       try {
         const [agentResult, memoriesResult, appMemoriesResult, websiteMemoriesResult] =
-          await Promise.all([
-            executeTool({
-              toolName: 'p1_agent',
-              args: { action: 'get', agentId },
-              x_aglit_ai_tool_reason: 'UI: Fetch agent config',
-            }),
-            executeTool({
-              toolName: 'p1_agent',
-              args: { action: 'get_memories', agentId },
-              x_aglit_ai_tool_reason: 'UI: Fetch agent memories',
-            }),
-            executeTool({
-              toolName: 'p1_memory',
-              args: { action: 'list', type: 'app', agentId },
-              x_aglit_ai_tool_reason: 'UI: Fetch app memories',
-            }),
-            executeTool({
-              toolName: 'p1_memory',
-              args: { action: 'list', type: 'website', agentId },
-              x_aglit_ai_tool_reason: 'UI: Fetch website memories',
-            }),
+          await Promise.allSettled([
+            withAgentSettingsTimeout(
+              executeTool({
+                toolName: 'p1_agent',
+                args: { action: 'get', agentId },
+                x_aglit_ai_tool_reason: 'UI: Fetch agent config',
+              }),
+              'Agent config'
+            ),
+            withAgentSettingsTimeout(
+              executeTool({
+                toolName: 'p1_agent',
+                args: { action: 'get_memories', agentId },
+                x_aglit_ai_tool_reason: 'UI: Fetch agent memories',
+              }),
+              'Agent memories'
+            ),
+            withAgentSettingsTimeout(
+              executeTool({
+                toolName: 'p1_memory',
+                args: { action: 'list', type: 'app', agentId },
+                x_aglit_ai_tool_reason: 'UI: Fetch app memories',
+              }),
+              'App memories'
+            ),
+            withAgentSettingsTimeout(
+              executeTool({
+                toolName: 'p1_memory',
+                args: { action: 'list', type: 'website', agentId },
+                x_aglit_ai_tool_reason: 'UI: Fetch website memories',
+              }),
+              'Website memories'
+            ),
           ]);
 
-        if (!agentResult.success || !agentResult.data) {
-          throw new Error(agentResult.error || 'Failed to load agent config');
-        }
-        if (!memoriesResult.success || !memoriesResult.data) {
-          throw new Error(memoriesResult.error || 'Failed to load memories');
-        }
-        if (!appMemoriesResult.success || !appMemoriesResult.data) {
-          throw new Error(appMemoriesResult.error || 'Failed to load app memories');
-        }
-        if (!websiteMemoriesResult.success || !websiteMemoriesResult.data) {
-          throw new Error(websiteMemoriesResult.error || 'Failed to load website memories');
-        }
+        const loadErrors: string[] = [];
+        const readSettledToolResult = (
+          result: PromiseSettledResult<{ success: boolean; data?: unknown; error?: string }>,
+          fallbackError: string
+        ): unknown | null => {
+          if (result.status === 'rejected') {
+            loadErrors.push(result.reason instanceof Error ? result.reason.message : fallbackError);
+            return null;
+          }
+          if (!result.value.success || !result.value.data) {
+            loadErrors.push(result.value.error || fallbackError);
+            return null;
+          }
+          return result.value.data;
+        };
 
-        const agentPayload = (agentResult.data as { agent?: AgentConfigData }).agent ?? {};
-        setAgentConfig(agentPayload);
-        const memoryPayload = memoriesResult.data as {
+        const agentData = readSettledToolResult(agentResult, 'Failed to load agent config') as {
+          agent?: AgentConfigData;
+        } | null;
+        const memoriesData = readSettledToolResult(memoriesResult, 'Failed to load memories') as {
           memories?: {
             text?: string;
             updatedAt?: string;
             sizeBytes?: number;
             memoryEnabled?: boolean;
           };
-        };
-        const appPayload = appMemoriesResult.data as {
+        } | null;
+        const appMemoriesData = readSettledToolResult(
+          appMemoriesResult,
+          'Failed to load app memories'
+        ) as {
           memories?: Record<string, EntityMemory[]>;
-        };
-        const websitePayload = websiteMemoriesResult.data as {
+        } | null;
+        const websiteMemoriesData = readSettledToolResult(
+          websiteMemoriesResult,
+          'Failed to load website memories'
+        ) as {
           memories?: Record<string, EntityMemory[]>;
-        };
+        } | null;
 
+        const agentPayload = agentData?.agent ?? null;
+        if (agentPayload) {
+          setAgentConfig(agentPayload);
+          setFacts(((agentPayload as any).facts as AgentFact[]) ?? []);
+        } else if (initialAgentConfig) {
+          setAgentConfig(previous => previous ?? initialAgentConfig);
+        }
+
+        const memoryPayload = memoriesData ?? {};
         setMemories({
           overall: memoryPayload.memories
             ? {
@@ -376,15 +428,17 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
                 sizeBytes: memoryPayload.memories.sizeBytes ?? 0,
               }
             : null,
-          apps: appPayload.memories ?? {},
-          websites: websitePayload.memories ?? {},
+          apps: appMemoriesData?.memories ?? {},
+          websites: websiteMemoriesData?.memories ?? {},
         });
-        setFacts(((agentPayload as any).facts as AgentFact[]) ?? []);
         setMemoryEnabled(
           typeof memoryPayload.memories?.memoryEnabled === 'boolean'
             ? memoryPayload.memories.memoryEnabled
-            : ((agentPayload as any).memoryEnabled ?? true)
+            : ((agentPayload as any)?.memoryEnabled ?? initialAgentConfig?.memoryEnabled ?? true)
         );
+        if (loadErrors.length > 0) {
+          setError(loadErrors[0] ?? 'Some agent settings failed to load');
+        }
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to load memories');
         if (initialAgentConfig) {
@@ -1015,12 +1069,12 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
         <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
           System prompt
         </div>
-        {loading ? (
-          <p className="mt-2 text-xs text-slate-500">Loading agent instructions...</p>
-        ) : systemInstructions ? (
+        {systemInstructions ? (
           <pre className="mt-2 max-h-44 overflow-auto whitespace-pre-wrap rounded-md border border-slate-800/70 bg-slate-950/60 p-3 text-[11px] leading-5 text-slate-200">
             {systemInstructions}
           </pre>
+        ) : loading ? (
+          <p className="mt-2 text-xs text-slate-500">Loading agent instructions...</p>
         ) : (
           <p className="mt-2 text-xs text-slate-500">No custom system instructions found.</p>
         )}

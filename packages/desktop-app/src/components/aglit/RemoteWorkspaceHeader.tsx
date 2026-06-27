@@ -247,6 +247,7 @@ export function RemoteWorkspaceHeader({
           onClose={closeAgentConfig}
           agentId={agentConfigTarget.agentId}
           agentName={agentConfigTarget.agentName ?? undefined}
+          initialAgentConfig={agentConfigTarget.initialAgentConfig ?? null}
         />
       ) : null}
     </>

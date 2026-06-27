@@ -2429,10 +2429,69 @@ export const NewChatPage = React.memo(function NewChatPage() {
     stripTrailingWorkspaceSuffix(referencePrimaryAgentName) ||
     stripTrailingWorkspaceSuffix(selectedWorkspace.primaryAssistantName) ||
     'Assistant';
+  const initialAgentConfigForHeader = React.useMemo(() => {
+    const sources = [
+      selectedAgentRecord,
+      selectedAssistant,
+      referencePrimaryAgent,
+      remotePrimaryAssistant,
+    ]
+      .filter(Boolean)
+      .map(source => source as Record<string, unknown>);
+    const readFirstString = (...keys: string[]): string | undefined => {
+      for (const source of sources) {
+        for (const key of keys) {
+          const value = source[key];
+          if (typeof value === 'string' && value.trim()) {
+            return value.trim();
+          }
+        }
+      }
+      return undefined;
+    };
+    const readFirstValue = (...keys: string[]): unknown => {
+      for (const source of sources) {
+        for (const key of keys) {
+          const value = source[key];
+          if (value !== undefined && value !== null) {
+            return value;
+          }
+        }
+      }
+      return undefined;
+    };
+    return {
+      id: agentId,
+      name: agentDisplayName,
+      description: readFirstString('description', 'shortDescription'),
+      systemPrompt: readFirstString('systemPrompt', 'instructions', 'prompt'),
+      riskInstructions: readFirstString('riskInstructions'),
+      memoryEnabled: readFirstValue('memoryEnabled'),
+      permissions: readFirstValue('permissions'),
+      tools: readFirstValue('tools'),
+      toolIds: readFirstValue('toolIds'),
+      devices: readFirstValue('devices'),
+      equipment: readFirstValue('equipment'),
+      deviceAccess: readFirstValue('deviceAccess'),
+      securityConfig: readFirstValue('securityConfig'),
+      securityProfileId: readFirstValue('securityProfileId'),
+    };
+  }, [
+    agentDisplayName,
+    agentId,
+    referencePrimaryAgent,
+    remotePrimaryAssistant,
+    selectedAgentRecord,
+    selectedAssistant,
+  ]);
   const setAgentConfigTarget = useAgentConfigStore(state => state.setTarget);
   React.useEffect(() => {
-    setAgentConfigTarget({ agentId, agentName: agentDisplayName });
-  }, [agentDisplayName, agentId, setAgentConfigTarget]);
+    setAgentConfigTarget({
+      agentId,
+      agentName: agentDisplayName,
+      initialAgentConfig: initialAgentConfigForHeader,
+    });
+  }, [agentDisplayName, agentId, initialAgentConfigForHeader, setAgentConfigTarget]);
   const agentDescription = React.useMemo(() => {
     const workspaceDescription =
       agentId === primaryAssistantId
