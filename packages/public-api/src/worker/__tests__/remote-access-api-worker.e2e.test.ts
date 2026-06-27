@@ -4574,7 +4574,10 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
 
     const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
       const request = typeof input === 'string' ? new Request(input) : (input as Request);
-      if (request.url.startsWith('https://owner-tunnel.example.com/remote-access/api/auth')) {
+      if (
+        request.url.startsWith('https://owner-tunnel.example.com/remote-access/api/auth') ||
+        request.url.startsWith('http://device-global-api.localhost:8788/remote-access/api/auth')
+      ) {
         const body = JSON.parse(await request.text()) as Record<string, unknown>;
         expect(body.email).toBe('allen@aglit.ai');
         expect(body.code).toBeUndefined();
@@ -4591,6 +4594,8 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
             authMode: 'email',
             authenticatedEmail: 'allen@aglit.ai',
             sessionId: 'remote-session-1',
+            sessionToken: 'remote-session-1-token',
+            serverEncryptionPublicKey: 'remote-session-1-server-key',
           }),
           {
             status: 200,
