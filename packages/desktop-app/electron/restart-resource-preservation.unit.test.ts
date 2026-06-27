@@ -63,7 +63,7 @@ describe('restart resource preservation', () => {
     ).toBe(true);
     expect(
       isRestartResourceProcessCommand(
-        '/Applications/Aglit AI.app/Contents/Resources/bin/screen-capture-helper'
+        '/Applications/Aglit AI.app/Contents/Resources/bin/macos-input-helper'
       )
     ).toBe(true);
   });
@@ -148,7 +148,7 @@ describe('restart resource preservation', () => {
       {
         pid: 203,
         stat: 'Z',
-        command: '/Applications/Aglit AI.app/Contents/Resources/bin/screen-capture-helper',
+        command: '/Applications/Aglit AI.app/Contents/Resources/bin/macos-input-helper',
       },
       {
         pid: 204,

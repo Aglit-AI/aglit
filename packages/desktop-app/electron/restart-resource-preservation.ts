@@ -19,14 +19,14 @@ const RESTART_RESOURCE_PROCESS_PATTERNS = [
   ...PROVIDER_PROCESS_PATTERNS,
   'mcp-stdio-server',
   'standalone/mcp-stdio-server.js',
-  'screen-capture-helper',
+  'macos-input-helper',
   'chrome-native-host.js',
 ];
 
 const BRIDGE_RESOURCE_PROCESS_PATTERNS = [
   'mcp-stdio-server',
   'standalone/mcp-stdio-server.js',
-  'screen-capture-helper',
+  'macos-input-helper',
   'chrome-native-host.js',
 ];
 
