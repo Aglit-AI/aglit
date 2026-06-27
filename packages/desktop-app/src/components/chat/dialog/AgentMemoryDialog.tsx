@@ -2117,10 +2117,30 @@ flowchart LR
       onClose={onClose}
       title="Agent Settings"
       description={agentDisplayName}
-      headerIcon={<Bot className="h-[18px] w-[18px]" />}
+      headerContent={
+        <div className="flex flex-shrink-0 items-center justify-between border-b border-neutral-200 bg-white px-4 py-4 text-neutral-950 sm:px-6 sm:py-5">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="inline-flex h-10 w-10 flex-none items-center justify-center rounded-[12px] border border-neutral-200 bg-neutral-950 text-white">
+              <Bot className="h-[18px] w-[18px]" />
+            </span>
+            <div className="min-w-0">
+              <h2 className="truncate text-sm font-semibold leading-tight text-neutral-950 sm:text-lg">
+                Agent Settings
+              </h2>
+              {agentDisplayName ? (
+                <p className="truncate text-xs leading-relaxed text-neutral-500 sm:text-sm">
+                  {agentDisplayName}
+                </p>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      }
       maxWidth="4xl"
       zIndex={100015}
-      contentClassName="px-2 py-2 sm:px-3 sm:py-3"
+      className="aglit-agent-settings-dialog-light"
+      overlayClassName="bg-neutral-950/45 backdrop-blur-sm"
+      contentClassName="aglit-agent-settings-dialog-light-content px-2 py-2 sm:px-3 sm:py-3"
       fullScreenOnCompact
     >
       <div className="grid min-h-[360px] gap-3 text-xs sm:grid-cols-[150px_minmax(0,1fr)] sm:text-sm">

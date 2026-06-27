@@ -3510,3 +3510,39 @@ textarea:focus {
   direction: ltr;
   unicode-bidi: bidi-override;
 }
+
+.aglit-agent-settings-dialog-light {
+  border: 1px solid rgb(229 229 229) !important;
+  background: rgb(255 255 255) !important;
+  color: rgb(23 23 23) !important;
+  box-shadow: 0 24px 80px -42px rgba(15, 23, 42, 0.38) !important;
+}
+
+.aglit-agent-settings-dialog-light-content {
+  background: rgb(255 255 255) !important;
+  color: rgb(23 23 23) !important;
+}
+
+.aglit-agent-settings-dialog-light-content :is(.text-slate-50, .text-slate-100, .text-slate-200, .text-slate-300) {
+  color: rgb(23 23 23) !important;
+}
+
+.aglit-agent-settings-dialog-light-content :is(.text-slate-400, .text-slate-500) {
+  color: rgb(82 82 82) !important;
+}
+
+.aglit-agent-settings-dialog-light-content :is(.bg-slate-950, .bg-slate-950\/40, .bg-slate-950\/50, .bg-slate-950\/60, .bg-slate-900, .bg-slate-900\/60, .bg-slate-900\/70, .bg-slate-800\/30, .bg-slate-800\/40, .bg-slate-800\/60, .bg-slate-800\/70) {
+  background-color: rgb(250 250 250) !important;
+}
+
+.aglit-agent-settings-dialog-light-content :is(.border-slate-700, .border-slate-700\/50, .border-slate-700\/60, .border-slate-700\/70, .border-slate-800, .border-slate-800\/50, .border-slate-800\/60, .border-slate-800\/70) {
+  border-color: rgb(229 229 229) !important;
+}
+
+.aglit-agent-settings-dialog-light-content button {
+  color: rgb(23 23 23);
+}
+
+.aglit-agent-settings-dialog-light-content button:hover {
+  background-color: rgb(245 245 245) !important;
+}

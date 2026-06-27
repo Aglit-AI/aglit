@@ -280,8 +280,16 @@ interface AppProps {
   onRemoteAccountLogout?: (() => void | Promise<void>) | null;
 }
 
+const isRemoteScopedRouteLocation = (): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  const pathname = window.location.pathname || '';
+  return pathname.startsWith('/devices/') || matchRemoteRoute(pathname).matched;
+};
+
 export default function App(props: AppProps = {}) {
-  if (props.remoteScoped) {
+  if (props.remoteScoped || isRemoteScopedRouteLocation()) {
     return <RemoteScopedApp />;
   }
   return <AppShell {...props} />;
