@@ -1,11 +1,11 @@
 import { IphoneTool } from './iphone-tool';
 
-const textResponse = (payload: unknown, init?: ResponseInit): Response =>
-  new Response(JSON.stringify(payload), {
+const textResponse = (payload: unknown, init?: { status?: number }): Response =>
+  ({
+    ok: (init?.status ?? 200) >= 200 && (init?.status ?? 200) < 300,
     status: init?.status ?? 200,
-    headers: { 'content-type': 'application/json' },
-    ...init,
-  });
+    text: async () => JSON.stringify(payload),
+  }) as Response;
 
 const resultText = (result: Awaited<ReturnType<IphoneTool['execute']>>): string =>
   Array.isArray(result.content) && result.content[0]?.type === 'text'
