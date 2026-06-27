@@ -270,6 +270,9 @@ const buildAppSelectorCandidates = (value: string | undefined | null): string[] 
   ]);
 
   for (const part of parts) {
+    if (part === 'exe') {
+      continue;
+    }
     candidates.add(part);
     candidates.add(normalizeAppSelectorToken(part));
   }

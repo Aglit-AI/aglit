@@ -73,6 +73,7 @@ const redactUrl = (rawUrl) => {
 const withProbeParam = (rawUrl, probeId) => {
   const url = new URL(rawUrl);
   url.searchParams.set('qaProbe', probeId);
+  url.searchParams.set('debugInputEvents', '1');
   return url.toString();
 };
 

@@ -8082,10 +8082,12 @@ export class RemoteAccessService extends EventEmitter {
       timestamp,
       appRSAKeypair.privateKey
     ).signature;
-    const runtimeMode = this.isManagedRemoteAccessRuntime()
-      ? 'production'
-      : process.env.AGLIT_RUNTIME_MODE ||
-        (process.env.NODE_ENV === 'production' ? 'production' : 'development');
+    const managedDeviceRuntime = process.env.AGLIT_MANAGED_DEVICE === '1';
+    const runtimeMode =
+      managedDeviceRuntime || this.isManagedRemoteAccessRuntime()
+        ? 'production'
+        : process.env.AGLIT_RUNTIME_MODE ||
+          (process.env.NODE_ENV === 'production' ? 'production' : 'development');
     const appVersion =
       (process.env.AGLIT_APP_VERSION || process.env.npm_package_version || '').trim() || undefined;
 
@@ -8102,9 +8104,9 @@ export class RemoteAccessService extends EventEmitter {
           deviceName: registeredDevice.deviceName,
           localPort: this.tunnelConfig.localPort,
           runtimeMode,
-          isPackaged: this.hasPackagedRuntimeClaim(),
-          managedDevice: process.env.AGLIT_MANAGED_DEVICE === '1',
-          runtimeInstanceId: this.debugInstanceId,
+          isPackaged: managedDeviceRuntime || this.hasPackagedRuntimeClaim(),
+          managedDevice: managedDeviceRuntime,
+          runtimeInstanceId: this.debugInstanceId || 'managed-runtime',
           ...(appVersion ? { appVersion } : {}),
         },
         mcpServerInfo: {

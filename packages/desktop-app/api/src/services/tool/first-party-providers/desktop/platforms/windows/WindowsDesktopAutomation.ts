@@ -704,19 +704,29 @@ Start-Sleep -Milliseconds 10
 
   async drag(fromX: number, fromY: number, toX: number, toY: number): Promise<void> {
     const robot = await this.tryGetRobot();
+    const startX = Math.round(fromX);
+    const startY = Math.round(fromY);
+    const endX = Math.round(toX);
+    const endY = Math.round(toY);
 
     if (!robot) {
+      const steps = 12;
+      const moveStatements = Array.from({ length: steps }, (_, index) => {
+        const progress = (index + 1) / steps;
+        const x = Math.round(startX + (endX - startX) * progress);
+        const y = Math.round(startY + (endY - startY) * progress);
+        return `[NativeAutomation.User32]::SetCursorPos([Int32]${x}, [Int32]${y}) | Out-Null
+Start-Sleep -Milliseconds 16`;
+      }).join('\n');
       await this.requirePowerShellSuccess(
         this.runPowerShellUser32Script(String.raw`
-$fromX = [Int32]${Math.round(fromX)}
-$fromY = [Int32]${Math.round(fromY)}
-$toX = [Int32]${Math.round(toX)}
-$toY = [Int32]${Math.round(toY)}
+$fromX = [Int32]${startX}
+$fromY = [Int32]${startY}
 [NativeAutomation.User32]::SetCursorPos($fromX, $fromY) | Out-Null
 Start-Sleep -Milliseconds 20
 [NativeAutomation.User32]::mouse_event([uint32]0x0002, 0, 0, 0, [UIntPtr]::Zero)
 Start-Sleep -Milliseconds 50
-[NativeAutomation.User32]::SetCursorPos($toX, $toY) | Out-Null
+${moveStatements}
 Start-Sleep -Milliseconds 50
 [NativeAutomation.User32]::mouse_event([uint32]0x0004, 0, 0, 0, [UIntPtr]::Zero)
 `),
@@ -725,19 +735,23 @@ Start-Sleep -Milliseconds 50
       return;
     }
 
-    // Move to start position
-    robot.moveMouse(fromX, fromY);
+    robot.moveMouse(startX, startY);
     await new Promise(resolve => setTimeout(resolve, 10));
 
-    // Press mouse button
     robot.mouseToggle('down', 'left');
     await new Promise(resolve => setTimeout(resolve, 50));
 
-    // Drag to end position
-    robot.dragMouse(toX, toY);
+    const steps = 12;
+    for (let index = 1; index <= steps; index += 1) {
+      const progress = index / steps;
+      robot.moveMouse(
+        Math.round(startX + (endX - startX) * progress),
+        Math.round(startY + (endY - startY) * progress)
+      );
+      await new Promise(resolve => setTimeout(resolve, 16));
+    }
     await new Promise(resolve => setTimeout(resolve, 50));
 
-    // Release mouse button
     robot.mouseToggle('up', 'left');
   }
 
@@ -1370,7 +1384,12 @@ ConvertTo-Json -InputObject @($result.ToArray()) -Depth 5 -Compress
               const bounds = display?.bounds;
               const width = Number(bounds?.width);
               const height = Number(bounds?.height);
-              if (!Number.isFinite(width) || width <= 0 || !Number.isFinite(height) || height <= 0) {
+              if (
+                !Number.isFinite(width) ||
+                width <= 0 ||
+                !Number.isFinite(height) ||
+                height <= 0
+              ) {
                 return null;
               }
               const x = Number(bounds?.x);
@@ -1857,10 +1876,13 @@ $result | ConvertTo-Json -Compress
   }
 
   private runPowerShellSendKeys(sendKeys: string): Promise<boolean> {
-    return this.runPowerShell(String.raw`
+    return this.runPowerShell(
+      String.raw`
 Add-Type -AssemblyName System.Windows.Forms
 [System.Windows.Forms.SendKeys]::SendWait('${this.escapeForPowerShellLiteral(sendKeys)}')
-`, 5000);
+`,
+      5000
+    );
   }
 
   private async execPowerShell(script: string, timeoutMs: number = POWERSHELL_TIMEOUT_MS) {
@@ -1885,10 +1907,7 @@ Add-Type -AssemblyName System.Windows.Forms
     }
   }
 
-  private async requirePowerShellSuccess(
-    result: Promise<boolean>,
-    action: string
-  ): Promise<void> {
+  private async requirePowerShellSuccess(result: Promise<boolean>, action: string): Promise<void> {
     if (!(await result)) {
       throw new Error(`Windows PowerShell input automation failed during ${action}`);
     }

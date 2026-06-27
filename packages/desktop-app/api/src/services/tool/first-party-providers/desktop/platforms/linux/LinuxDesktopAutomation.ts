@@ -373,32 +373,35 @@ export class LinuxDesktopAutomation implements IDesktopAutomation {
 
   async drag(fromX: number, fromY: number, toX: number, toY: number): Promise<void> {
     const robot = await this.tryGetRobot();
+    const startX = Math.round(fromX);
+    const startY = Math.round(fromY);
+    const endX = Math.round(toX);
+    const endY = Math.round(toY);
     if (!robot) {
-      await this.runXdotool(['mousemove', String(Math.round(fromX)), String(Math.round(fromY))]);
+      await this.runXdotool(['mousemove', String(startX), String(startY)]);
       await this.runXdotool(['mousedown', '1']);
-      await this.runXdotool([
-        'mousemove',
-        '--sync',
-        String(Math.round(toX)),
-        String(Math.round(toY)),
-      ]);
+      await this.runXdotool(['mousemove', '--sync', String(endX), String(endY)]);
       await this.runXdotool(['mouseup', '1']);
       return;
     }
 
-    // Move to start position
-    robot.moveMouse(fromX, fromY);
+    robot.moveMouse(startX, startY);
     await new Promise(resolve => setTimeout(resolve, 10));
 
-    // Press mouse button
     robot.mouseToggle('down', 'left');
     await new Promise(resolve => setTimeout(resolve, 50));
 
-    // Drag to end position
-    robot.dragMouse(toX, toY);
+    const steps = 12;
+    for (let index = 1; index <= steps; index += 1) {
+      const progress = index / steps;
+      robot.moveMouse(
+        Math.round(startX + (endX - startX) * progress),
+        Math.round(startY + (endY - startY) * progress)
+      );
+      await new Promise(resolve => setTimeout(resolve, 16));
+    }
     await new Promise(resolve => setTimeout(resolve, 50));
 
-    // Release mouse button
     robot.mouseToggle('up', 'left');
   }
 

@@ -253,6 +253,42 @@ describe('DesktopWindowTool app selection', () => {
     ]);
   });
 
+  it('does not match Windows executables by the generic exe extension token', async () => {
+    const desktopService = {
+      getWindows: jest.fn().mockResolvedValue([
+        makeWindow({
+          id: 5,
+          appId: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+          ownerName: 'Google Chrome',
+          title: 'Google - Google Chrome',
+          isFrontmost: true,
+        }),
+      ]),
+      listRunningApplications: jest.fn().mockResolvedValue([
+        {
+          name: 'chrome',
+          appId: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+          frontmost: true,
+          hidden: false,
+        },
+        {
+          name: 'cmd',
+          appId: 'C:\\Windows\\System32\\cmd.exe',
+          frontmost: false,
+          hidden: false,
+        },
+      ]),
+    } as any;
+
+    const tool = new DesktopWindowTool(desktopService);
+    const result = await tool.execute({ action: 'resolve_app', appName: 'cmd.exe' });
+
+    expect(result.isError).toBe(false);
+    expect(result._meta?.appId).toBe('C:\\Windows\\System32\\cmd.exe');
+    expect(result._meta?.appName).toBe('cmd');
+    expect(result._meta?.windows).toEqual([]);
+  });
+
   it('uses frontmost fallback only when no app selector is provided', async () => {
     const desktopService = {
       getWindows: jest.fn().mockResolvedValue([
