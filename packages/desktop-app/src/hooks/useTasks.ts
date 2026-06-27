@@ -852,8 +852,28 @@ type RemoteSnapshotResponse<T> = {
   savedAt?: number | null;
 };
 
+const REMOTE_TASKBOARD_SNAPSHOT_TIMEOUT_MS = 1500;
+
 const encodeSnapshotSegment = (value: string | null, fallback: string): string =>
   encodeURIComponent((value && value.trim()) || fallback);
+
+const withTimeout = async <T,>(promise: Promise<T>, timeoutMs: number): Promise<T> => {
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timeoutId = setTimeout(() => {
+          reject(new Error('Remote taskboard snapshot timed out.'));
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timeoutId) {
+      clearTimeout(timeoutId);
+    }
+  }
+};
 
 const buildRemoteSnapshotPath = (
   deviceId: string | null,
@@ -873,9 +893,13 @@ async function loadRemoteTaskboardSnapshot(
     return null;
   }
   try {
-    const response = await getRuntimeAPI().fetchJson<
-      RemoteSnapshotResponse<RemoteTaskboardSnapshotPayload>
-    >('GET', buildRemoteSnapshotPath(deviceId, workspaceId, 'taskboard'));
+    const response = await withTimeout(
+      getRuntimeAPI().fetchJson<RemoteSnapshotResponse<RemoteTaskboardSnapshotPayload>>(
+        'GET',
+        buildRemoteSnapshotPath(deviceId, workspaceId, 'taskboard')
+      ),
+      REMOTE_TASKBOARD_SNAPSHOT_TIMEOUT_MS
+    );
     const rawTasks = response?.snapshot?.tasks;
     if (!Array.isArray(rawTasks) || rawTasks.length === 0) {
       return null;
