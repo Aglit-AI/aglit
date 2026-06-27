@@ -697,6 +697,22 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const { t } = useTypedTranslation();
 
   useEffect(() => {
+    if (
+      !isRemoteScopedWorkspaceStreamSurface ||
+      !shouldKeepPrimaryStreamClosedByDefault ||
+      isRemoteSurfaceChatOpen
+    ) {
+      return;
+    }
+    setIsRemoteSurfaceChatOpen(true);
+  }, [
+    isRemoteScopedWorkspaceStreamSurface,
+    isRemoteSurfaceChatOpen,
+    setIsRemoteSurfaceChatOpen,
+    shouldKeepPrimaryStreamClosedByDefault,
+  ]);
+
+  useEffect(() => {
     if (!isSplitLayoutEnabled || typeof window === 'undefined') {
       return;
     }
@@ -5660,8 +5676,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   useEffect(() => {
     const shouldAutostartDesktopSurface =
-      shouldUseDesktopSplitLayout ||
-      (isRemoteScopedWorkspaceStreamSurface && remoteScopedSurface === 'computer');
+      enablePublicDesktopAutostart &&
+      (shouldUseDesktopSplitLayout ||
+        (isRemoteScopedWorkspaceStreamSurface && remoteScopedSurface === 'computer'));
     if (!enableInlineRemoteStreamLayout || !shouldAutostartDesktopSurface) {
       if (publicSplitPaneAutostartTimeoutRef.current) {
         clearTimeout(publicSplitPaneAutostartTimeoutRef.current);
@@ -5701,7 +5718,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
     forceHydrateLiveStreams?.(autostartSessionId, agentId ?? null);
     publicSplitPaneAutostartSessionRef.current = autostartSessionId;
-    if (isRemoteScopedWorkspaceStreamSurface && remoteScopedSurface === 'computer') {
+    if (
+      enablePublicDesktopAutostart &&
+      isRemoteScopedWorkspaceStreamSurface &&
+      remoteScopedSurface === 'computer'
+    ) {
       void handleOpenComputer({ auto: true }).catch(error => {
         console.warn('[ChatDialog] Failed to auto-open desktop stream:', error);
         publicSplitPaneAutostartSessionRef.current = null;
@@ -5717,6 +5738,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [
     agentId,
     forceHydrateLiveStreams,
+    enablePublicDesktopAutostart,
     enableInlineRemoteStreamLayout,
     handleOpenComputer,
     isRemoteScopedWorkspaceStreamSurface,

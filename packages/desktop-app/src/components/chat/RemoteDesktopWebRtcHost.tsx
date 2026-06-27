@@ -189,10 +189,6 @@ const WEBRTC_VIEWER_HEARTBEAT_STALE_MS = 30_000;
 const DESKTOP_WEBRTC_TARGET_FPS = 30;
 const DESKTOP_WEBRTC_MAX_FPS = 30;
 const DESKTOP_WEBRTC_MIN_FPS = 6;
-const DESKTOP_WEBRTC_CAPTURE_WIDTH = 1440;
-const DESKTOP_WEBRTC_CAPTURE_HEIGHT = 900;
-const DESKTOP_WEBRTC_MIN_CAPTURE_WIDTH = 960;
-const DESKTOP_WEBRTC_MIN_CAPTURE_HEIGHT = 600;
 const DESKTOP_WEBRTC_MAX_BITRATE_BPS = 50_000_000;
 const DESKTOP_WEBRTC_NATIVE_SOURCE_LOOKUP_TIMEOUT_MS = 20_000;
 const DESKTOP_WEBRTC_NATIVE_PROGRESS_TIMEOUT_MS = 2_500;
@@ -655,20 +651,12 @@ const buildDesktopVideoConstraints = (
     return {
       mandatory: {
         ...base,
-        minWidth: DESKTOP_WEBRTC_CAPTURE_WIDTH,
-        maxWidth: DESKTOP_WEBRTC_CAPTURE_WIDTH,
-        minHeight: DESKTOP_WEBRTC_CAPTURE_HEIGHT,
-        maxHeight: DESKTOP_WEBRTC_CAPTURE_HEIGHT,
       },
     } as MediaTrackConstraints;
   }
   return {
     mandatory: {
       ...base,
-      minWidth: DESKTOP_WEBRTC_MIN_CAPTURE_WIDTH,
-      minHeight: DESKTOP_WEBRTC_MIN_CAPTURE_HEIGHT,
-      maxWidth: DESKTOP_WEBRTC_CAPTURE_WIDTH,
-      maxHeight: DESKTOP_WEBRTC_CAPTURE_HEIGHT,
     },
   } as MediaTrackConstraints;
 };
@@ -706,16 +694,6 @@ const buildDisplayMediaCaptureConstraints = (
       frameRate: {
         ideal: DESKTOP_WEBRTC_MAX_FPS,
         max: DESKTOP_WEBRTC_MAX_FPS,
-      },
-      width: {
-        ideal: DESKTOP_WEBRTC_CAPTURE_WIDTH,
-        ...(desktopCapture ? { min: DESKTOP_WEBRTC_CAPTURE_WIDTH } : {}),
-        max: DESKTOP_WEBRTC_CAPTURE_WIDTH,
-      },
-      height: {
-        ideal: DESKTOP_WEBRTC_CAPTURE_HEIGHT,
-        ...(desktopCapture ? { min: DESKTOP_WEBRTC_CAPTURE_HEIGHT } : {}),
-        max: DESKTOP_WEBRTC_CAPTURE_HEIGHT,
       },
       cursor: desktopCapture ? 'always' : 'never',
     } as MediaTrackConstraints,
@@ -1215,6 +1193,7 @@ const logWebRtcHostPerfStats = async (connection: ActiveWebRtcHostConnection): P
       height: captureHeight,
       frameRate: captureFrameRate,
       displaySurface: (captureSettings as any).displaySurface,
+      cursor: (captureSettings as any).cursor,
       contentHint: captureTrack?.contentHint,
       stalledSampleCount: connection.stalledCaptureSampleCount,
     },

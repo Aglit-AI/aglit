@@ -314,10 +314,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     width: number;
     height: number;
   } | null>(null);
-  const [streamContainerSize, setStreamContainerSize] = useState<{
-    width: number;
-    height: number;
-  } | null>(null);
   const [viewportSize, setViewportSize] = useState<{ width: number; height: number } | null>(() =>
     typeof window === 'undefined' ? null : { width: window.innerWidth, height: window.innerHeight }
   );
@@ -650,18 +646,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           : { width: video.videoWidth, height: video.videoHeight }
       );
     }
-    const containerRect = interactiveContainerRef.current?.getBoundingClientRect();
-    if (containerRect && containerRect.width > 0 && containerRect.height > 0) {
-      const nextContainerSize = {
-        width: Math.max(1, Math.floor(containerRect.width)),
-        height: Math.max(1, Math.floor(containerRect.height)),
-      };
-      setStreamContainerSize(prev =>
-        prev?.width === nextContainerSize.width && prev?.height === nextContainerSize.height
-          ? prev
-          : nextContainerSize
-      );
-    }
     if (video.paused) {
       applyWebRtcVideoAudioState(video, speakerAudioEnabledRef.current);
       playWebRtcMediaElement(
@@ -937,39 +921,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     effectiveRenderSurfaceSize.height > 0
       ? `${effectiveRenderSurfaceSize.width} / ${effectiveRenderSurfaceSize.height}`
       : undefined;
-  const integerDesktopMediaBoxSize = useMemo(() => {
-    if (
-      mobileClient ||
-      isPreview ||
-      streamType !== 'desktop' ||
-      !streamContainerSize ||
-      !effectiveRenderSurfaceSize ||
-      effectiveRenderSurfaceSize.width <= 0 ||
-      effectiveRenderSurfaceSize.height <= 0
-    ) {
-      return null;
-    }
-    const sourceAspect = effectiveRenderSurfaceSize.width / effectiveRenderSurfaceSize.height;
-    if (!Number.isFinite(sourceAspect) || sourceAspect <= 0) {
-      return null;
-    }
-    let width = streamContainerSize.width;
-    let height = Math.round(width / sourceAspect);
-    if (height > streamContainerSize.height) {
-      height = streamContainerSize.height;
-      width = Math.round(height * sourceAspect);
-    }
-    width = Math.min(width, effectiveRenderSurfaceSize.width);
-    height = Math.round(width / sourceAspect);
-    if (height > effectiveRenderSurfaceSize.height) {
-      height = effectiveRenderSurfaceSize.height;
-      width = Math.round(height * sourceAspect);
-    }
-    return {
-      width: Math.max(1, Math.floor(width)),
-      height: Math.max(1, Math.floor(height)),
-    };
-  }, [effectiveRenderSurfaceSize, isPreview, mobileClient, streamContainerSize, streamType]);
   const isFullscreenLike = isFullscreen || isFullscreenOverride;
   const shouldUseTinyLandscapeStreamLayout = shouldUseTinyLandscapeVisualStreamLayout({
     suppressInternalLandscapeRotation,
@@ -1292,17 +1243,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       ? '1 other stream connection is active'
       : `${otherDesktopConnectionCount} other stream connections are active`;
   const stableDesktopSurfaceStyle =
-    useStableDesktopMediaSurface && renderSurfaceAspectRatio && !isFullscreenLike
-      ? {
-          aspectRatio: renderSurfaceAspectRatio,
-          height: '100%',
-          maxHeight: '100%',
-          maxWidth: '100%',
-          width: 'auto',
-        }
-      : useStableDesktopMediaSurface
-        ? { height: '100%', width: '100%' }
-        : null;
+    useStableDesktopMediaSurface ? { height: '100%', width: '100%' } : null;
 
   return (
     <div
@@ -1511,22 +1452,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                 assetId={fallbackFramePath ?? fallbackFrameSrc}
                 alt={`${streamType} live stream last frame`}
                 data-aglit-remote-stream-fallback-media="true"
-                className={`absolute inset-0 select-none bg-black object-contain ${streamSurfaceRadiusClass} ${
-                  integerDesktopMediaBoxSize ? '' : 'h-full w-full'
-                }`}
-                style={
-                  integerDesktopMediaBoxSize
-                    ? {
-                        left: '50%',
-                        top: '50%',
-                        width: `${integerDesktopMediaBoxSize.width}px`,
-                        height: `${integerDesktopMediaBoxSize.height}px`,
-                        maxWidth: '100%',
-                        maxHeight: '100%',
-                        transform: 'translate(-50%, -50%)',
-                      }
-                    : undefined
-                }
+                className={`absolute inset-0 h-full w-full select-none bg-black object-contain ${streamSurfaceRadiusClass}`}
                 draggable={false}
               />
             ) : null}
@@ -1535,9 +1461,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               data-testid="webrtc-live-stream-video"
               data-aglit-remote-stream-media="true"
               className={`relative z-10 select-none bg-black transition-opacity duration-150 ${streamSurfaceRadiusClass} ${
-                integerDesktopMediaBoxSize
-                  ? 'object-contain'
-                  : useStableDesktopMediaSurface
+                useStableDesktopMediaSurface
                   ? 'h-full w-full object-contain'
                   : shouldUseTinyLandscapeStreamLayout
                     ? 'h-full w-full object-cover'
@@ -1551,14 +1475,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               }`}
               style={{
                 ...(encodedFrameCropStyle ?? {}),
-                ...(integerDesktopMediaBoxSize
-                  ? {
-                      width: `${integerDesktopMediaBoxSize.width}px`,
-                      height: `${integerDesktopMediaBoxSize.height}px`,
-                      maxWidth: '100%',
-                      maxHeight: '100%',
-                    }
-                  : null),
                 ...(mediaTransformStyle ?? {}),
                 ...(isInteractive
                   ? {
