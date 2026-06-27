@@ -1725,7 +1725,7 @@ const resolveDesktopCaptureSourceForStream = async (params: {
   ): Promise<Electron.DesktopCapturerSource[]> => {
     const startedAt = Date.now();
     const remainingMs = () => Math.max(1000, timeoutMs - (Date.now() - startedAt));
-    const withTimeout = async <T,>(
+    const withTimeout = async <T>(
       promise: Promise<T>,
       label: string,
       budgetMs: number
@@ -2193,7 +2193,9 @@ const getDisplayBoundsForRemoteDesktopCursor = (
     }
     const sortedDisplays = displays.slice().sort((left: any, right: any) => {
       const leftPrimary =
-        left?.id != null && primaryDisplayId != null && String(left.id) === String(primaryDisplayId);
+        left?.id != null &&
+        primaryDisplayId != null &&
+        String(left.id) === String(primaryDisplayId);
       const rightPrimary =
         right?.id != null &&
         primaryDisplayId != null &&
@@ -2311,18 +2313,18 @@ const configureDesktopDisplayMediaRequestHandler = (): void => {
           const source =
             !selectedSource && pendingTarget
               ? await resolveDesktopCaptureSourceForStream({
-                streamId: pendingTarget.streamId,
-                streamType: pendingTarget.streamType,
-                appId: pendingTarget.appId,
-                appName: pendingTarget.appName,
-                windowId: pendingTarget.windowId,
-                windowTitle: pendingTarget.windowTitle,
-                displayId:
-                  typeof pendingTarget.displayId === 'number' &&
-                  Number.isFinite(pendingTarget.displayId)
-                    ? pendingTarget.displayId
-                    : null,
-              })
+                  streamId: pendingTarget.streamId,
+                  streamType: pendingTarget.streamType,
+                  appId: pendingTarget.appId,
+                  appName: pendingTarget.appName,
+                  windowId: pendingTarget.windowId,
+                  windowTitle: pendingTarget.windowTitle,
+                  displayId:
+                    typeof pendingTarget.displayId === 'number' &&
+                    Number.isFinite(pendingTarget.displayId)
+                      ? pendingTarget.displayId
+                      : null,
+                })
               : null;
 
           if (source && electronDesktopCapturer?.getSources) {
@@ -3124,7 +3126,7 @@ for (const dir of candidateDirs) {
   candidateFiles.add(path.join(dir, presetFileName));
 }
 
-const readBooleanSystemSetting = (key: string): boolean | undefined => {
+const readSystemSettingValue = (key: string): unknown => {
   const settingsDir = PathManager.getUserDataPath();
   const settingsPath = path.join(settingsDir, 'system-settings.json');
   if (!fs.existsSync(settingsPath)) {
@@ -3133,10 +3135,7 @@ const readBooleanSystemSetting = (key: string): boolean | undefined => {
   try {
     const raw = fs.readFileSync(settingsPath, 'utf8');
     const parsed = JSON.parse(raw) as { settings?: Record<string, unknown> };
-    const value = parsed?.settings?.[key];
-    if (typeof value === 'boolean') {
-      return value;
-    }
+    return parsed?.settings?.[key];
   } catch (error) {
     console.warn(`⚠️ [Env] Failed to read system setting "${key}" from ${settingsPath}:`, error);
     try {
@@ -3150,6 +3149,20 @@ const readBooleanSystemSetting = (key: string): boolean | undefined => {
   return undefined;
 };
 
+const readBooleanSystemSetting = (key: string): boolean | undefined => {
+  const value = readSystemSettingValue(key);
+  return typeof value === 'boolean' ? value : undefined;
+};
+
+const readStringSystemSetting = (key: string): string | undefined => {
+  const value = readSystemSettingValue(key);
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed ? trimmed : undefined;
+};
+
 let envLoaded = false;
 for (const file of candidateFiles) {
   envLoaded = tryLoadEnvFile(file) || envLoaded;
@@ -3158,6 +3171,33 @@ for (const file of candidateFiles) {
 if (!envLoaded) {
   console.warn('⚠️ [Env] No environment file could be loaded. Using defaults.');
 }
+
+const applyManagedRuntimeEnvFromSystemSettings = (): void => {
+  const remoteAccessDeviceId = readStringSystemSetting('remoteAccessDeviceId');
+  const remoteAccessDeviceName = readStringSystemSetting('remoteAccessDeviceName');
+  const vmManagedRuntime = readBooleanSystemSetting('runInVirtualMachine') === true;
+  const hasManagedDeviceConfig = vmManagedRuntime || Boolean(remoteAccessDeviceId);
+  if (!hasManagedDeviceConfig) {
+    return;
+  }
+
+  process.env.AGLIT_MANAGED_DEVICE = process.env.AGLIT_MANAGED_DEVICE || '1';
+  if (remoteAccessDeviceId) {
+    process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID =
+      process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID || remoteAccessDeviceId;
+    process.env.AGLIT_MANAGED_DEVICE_ID =
+      process.env.AGLIT_MANAGED_DEVICE_ID || remoteAccessDeviceId;
+  }
+  if (remoteAccessDeviceName) {
+    process.env.AGLIT_REMOTE_ACCESS_DEVICE_NAME =
+      process.env.AGLIT_REMOTE_ACCESS_DEVICE_NAME || remoteAccessDeviceName;
+  }
+  if (envPreset === 'production' && process.env.AGLIT_RUNTIME_MODE !== 'development') {
+    process.env.AGLIT_RUNTIME_MODE = process.env.AGLIT_RUNTIME_MODE || 'production';
+  }
+};
+
+applyManagedRuntimeEnvFromSystemSettings();
 
 const hasProcessFlag = (flag: string): boolean => process.argv.includes(flag);
 
@@ -3185,9 +3225,9 @@ const shouldKeepManagedRendererHotWhenHidden = (): boolean =>
 
 const shouldSkipManagedLocalWindowAtStartup = (): boolean =>
   parseBoolEnv(process.env.AGLIT_SKIP_LOCAL_WINDOW, false) ||
-  shouldStartHiddenForManagedRuntime() &&
+  (shouldStartHiddenForManagedRuntime() &&
     !parseBoolEnv(process.env.AGLIT_MANAGED_CREATE_LOCAL_WINDOW, false) &&
-    process.platform === 'linux';
+    process.platform === 'linux');
 
 // For managed remote/headless guests (and the supervisor process that orchestrates
 // zero-downtime generations), force the app to be an "accessory" with no Dock icon
@@ -3261,9 +3301,7 @@ const disableElectronHardwareAcceleration = (): void => {
     process.env.AGLIT_MANAGED_RUNTIME === '1' ||
     launchedAsManagedRuntime;
   const disableByDefault = process.platform === 'linux' && managedRuntime;
-  if (
-    !parseBoolEnv(process.env.AGLIT_DISABLE_ELECTRON_HARDWARE_ACCELERATION, disableByDefault)
-  ) {
+  if (!parseBoolEnv(process.env.AGLIT_DISABLE_ELECTRON_HARDWARE_ACCELERATION, disableByDefault)) {
     return;
   }
   if (!app) {
@@ -7502,9 +7540,8 @@ async function initializeServices() {
           storageManager,
           liveStreamStateService: liveStreamStateServiceForAssets,
           captureLatestDeviceFrame: async () => {
-            const windowRecordingService = container.resolve<WindowRecordingService>(
-              WindowRecordingService
-            );
+            const windowRecordingService =
+              container.resolve<WindowRecordingService>(WindowRecordingService);
             const displayIndex = windowRecordingService.getPrimaryDisplayIndex();
             return windowRecordingService.captureDisplayScreenshotBuffer(displayIndex, {
               format: 'jpeg',
@@ -8663,11 +8700,11 @@ async function initializeServices() {
                   throw new Error(`chat stream route not found for ${routePath}`);
                 }
 
-	                const { route } = routeMatch;
-	                const webContents = ipcEvent.sender;
-	                const rendererFrame = ipcEvent.senderFrame;
-	                const resolvedStreamId =
-	                  streamId || `provider-invocations:stream:${Date.now().toString(16)}`;
+                const { route } = routeMatch;
+                const webContents = ipcEvent.sender;
+                const rendererFrame = ipcEvent.senderFrame;
+                const resolvedStreamId =
+                  streamId || `provider-invocations:stream:${Date.now().toString(16)}`;
 
                 const requestEmitter = new EventEmitter();
                 const responseEmitter = new EventEmitter();
@@ -8705,34 +8742,37 @@ async function initializeServices() {
                     return false;
                   }
 
-	                  try {
-	                    const targetFrame = rendererFrame || webContents?.mainFrame;
-	                    const frameDestroyed =
-	                      !targetFrame ||
-	                      (typeof (targetFrame as any).isDestroyed === 'function'
-	                        ? (targetFrame as any).isDestroyed()
-	                        : (targetFrame as any)?.destroyed === true);
-	                    if (frameDestroyed) {
-	                      terminateStream();
-	                      return false;
-	                    }
-	                  } catch {
-	                    terminateStream();
-	                    return false;
-	                  }
+                  try {
+                    const targetFrame = rendererFrame || webContents?.mainFrame;
+                    const frameDestroyed =
+                      !targetFrame ||
+                      (typeof (targetFrame as any).isDestroyed === 'function'
+                        ? (targetFrame as any).isDestroyed()
+                        : (targetFrame as any)?.destroyed === true);
+                    if (frameDestroyed) {
+                      terminateStream();
+                      return false;
+                    }
+                  } catch {
+                    terminateStream();
+                    return false;
+                  }
 
-	                  try {
-	                    const targetFrame = rendererFrame || webContents?.mainFrame;
-	                    if (targetFrame && typeof (targetFrame as any).send === 'function') {
-	                      (targetFrame as any).send(resolvedStreamId, payload);
-	                    } else {
-	                      webContents.send(resolvedStreamId, payload);
-	                    }
-	                    return true;
-	                  } catch (sendError) {
+                  try {
+                    const targetFrame = rendererFrame || webContents?.mainFrame;
+                    if (targetFrame && typeof (targetFrame as any).send === 'function') {
+                      (targetFrame as any).send(resolvedStreamId, payload);
+                    } else {
+                      webContents.send(resolvedStreamId, payload);
+                    }
+                    return true;
+                  } catch (sendError) {
                     if (!sendFailureLogged) {
                       sendFailureLogged = true;
-                      console.warn('⚠️ [IPC] Failed to deliver one-shot stream payload:', sendError);
+                      console.warn(
+                        '⚠️ [IPC] Failed to deliver one-shot stream payload:',
+                        sendError
+                      );
                     }
                     terminateStream();
                     return false;
@@ -8941,9 +8981,9 @@ async function initializeServices() {
                   throw new Error(`active sessions stream route not found for ${routePath}`);
                 }
 
-	                const { route } = routeMatch;
-	                const webContents = ipcEvent.sender;
-	                const rendererFrame = ipcEvent.senderFrame;
+                const { route } = routeMatch;
+                const webContents = ipcEvent.sender;
+                const rendererFrame = ipcEvent.senderFrame;
 
                 const requestEmitter = new EventEmitter();
                 const responseEmitter = new EventEmitter();
@@ -8973,30 +9013,30 @@ async function initializeServices() {
                     return;
                   }
 
-	                  try {
-	                    const targetFrame = rendererFrame || webContents?.mainFrame;
-	                    const frameDestroyed =
-	                      !targetFrame ||
-	                      (typeof (targetFrame as any).isDestroyed === 'function'
-	                        ? (targetFrame as any).isDestroyed()
-	                        : (targetFrame as any)?.destroyed === true);
-	                    if (frameDestroyed) {
-	                      terminateStream();
-	                      return;
-	                    }
-	                  } catch {
-	                    terminateStream();
-	                    return;
-	                  }
+                  try {
+                    const targetFrame = rendererFrame || webContents?.mainFrame;
+                    const frameDestroyed =
+                      !targetFrame ||
+                      (typeof (targetFrame as any).isDestroyed === 'function'
+                        ? (targetFrame as any).isDestroyed()
+                        : (targetFrame as any)?.destroyed === true);
+                    if (frameDestroyed) {
+                      terminateStream();
+                      return;
+                    }
+                  } catch {
+                    terminateStream();
+                    return;
+                  }
 
-	                  try {
-	                    const targetFrame = rendererFrame || webContents?.mainFrame;
-	                    if (targetFrame && typeof (targetFrame as any).send === 'function') {
-	                      (targetFrame as any).send(streamId, payload);
-	                    } else {
-	                      webContents.send(streamId, payload);
-	                    }
-	                  } catch (sendError) {
+                  try {
+                    const targetFrame = rendererFrame || webContents?.mainFrame;
+                    if (targetFrame && typeof (targetFrame as any).send === 'function') {
+                      (targetFrame as any).send(streamId, payload);
+                    } else {
+                      webContents.send(streamId, payload);
+                    }
+                  } catch (sendError) {
                     if (sendFailureLogged) {
                       terminateStream();
                       return;
@@ -9140,9 +9180,9 @@ async function initializeServices() {
                   throw new Error(`session events stream route not found for ${routePath}`);
                 }
 
-	                const { route, params } = routeMatch;
-	                const webContents = ipcEvent.sender;
-	                const rendererFrame = ipcEvent.senderFrame;
+                const { route, params } = routeMatch;
+                const webContents = ipcEvent.sender;
+                const rendererFrame = ipcEvent.senderFrame;
 
                 const requestEmitter = new EventEmitter();
                 const responseEmitter = new EventEmitter();
@@ -9173,30 +9213,30 @@ async function initializeServices() {
                     return;
                   }
 
-	                  try {
-	                    const targetFrame = rendererFrame || webContents?.mainFrame;
-	                    const frameDestroyed =
-	                      !targetFrame ||
-	                      (typeof (targetFrame as any).isDestroyed === 'function'
-	                        ? (targetFrame as any).isDestroyed()
-	                        : (targetFrame as any)?.destroyed === true);
-	                    if (frameDestroyed) {
-	                      terminateStream();
-	                      return;
-	                    }
-	                  } catch {
-	                    terminateStream();
-	                    return;
-	                  }
+                  try {
+                    const targetFrame = rendererFrame || webContents?.mainFrame;
+                    const frameDestroyed =
+                      !targetFrame ||
+                      (typeof (targetFrame as any).isDestroyed === 'function'
+                        ? (targetFrame as any).isDestroyed()
+                        : (targetFrame as any)?.destroyed === true);
+                    if (frameDestroyed) {
+                      terminateStream();
+                      return;
+                    }
+                  } catch {
+                    terminateStream();
+                    return;
+                  }
 
-	                  try {
-	                    const targetFrame = rendererFrame || webContents?.mainFrame;
-	                    if (targetFrame && typeof (targetFrame as any).send === 'function') {
-	                      (targetFrame as any).send(sessionId, payload);
-	                    } else {
-	                      webContents.send(sessionId, payload);
-	                    }
-	                  } catch (sendError) {
+                  try {
+                    const targetFrame = rendererFrame || webContents?.mainFrame;
+                    if (targetFrame && typeof (targetFrame as any).send === 'function') {
+                      (targetFrame as any).send(sessionId, payload);
+                    } else {
+                      webContents.send(sessionId, payload);
+                    }
+                  } catch (sendError) {
                     if (sendFailureLogged) {
                       terminateStream();
                       return;

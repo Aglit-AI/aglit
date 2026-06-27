@@ -1071,8 +1071,29 @@ export class RemoteAccessService extends EventEmitter {
   private isManagedRemoteAccessRuntime(): boolean {
     return (
       process.env.AGLIT_MANAGED_DEVICE === '1' &&
-      process.env.AGLIT_IS_PACKAGED === '1' &&
+      this.hasPackagedRuntimeClaim() &&
       process.env.AGLIT_RUNTIME_MODE !== 'development'
+    );
+  }
+
+  private hasPackagedRuntimeClaim(): boolean {
+    if (process.env.AGLIT_IS_PACKAGED === '1') {
+      return true;
+    }
+    if (process.env.AGLIT_RUNTIME_MODE === 'development') {
+      return false;
+    }
+
+    const versions = process.versions as NodeJS.ProcessVersions & { electron?: string };
+    const resourcesPath = process.resourcesPath || '';
+    const execPath = process.execPath || '';
+    return Boolean(
+      versions.electron &&
+      resourcesPath &&
+      !resourcesPath.includes('node_modules') &&
+      !execPath.includes('node_modules') &&
+      !process.env.AGLIT_ELECTRON_DIST_DIR &&
+      !process.env.AGLIT_DESKTOP_DIST_DIR
     );
   }
 
@@ -8081,7 +8102,7 @@ export class RemoteAccessService extends EventEmitter {
           deviceName: registeredDevice.deviceName,
           localPort: this.tunnelConfig.localPort,
           runtimeMode,
-          isPackaged: process.env.AGLIT_IS_PACKAGED === '1',
+          isPackaged: this.hasPackagedRuntimeClaim(),
           managedDevice: process.env.AGLIT_MANAGED_DEVICE === '1',
           runtimeInstanceId: this.debugInstanceId,
           ...(appVersion ? { appVersion } : {}),
