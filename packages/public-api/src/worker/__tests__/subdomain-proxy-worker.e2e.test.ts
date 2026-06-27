@@ -467,6 +467,35 @@ describe('subdomain proxy worker', () => {
     );
   });
 
+  it('routes local device public auth paths to the local public api without subdomain registration', async () => {
+    const env = createEnv();
+    env.ENVIRONMENT = 'development';
+
+    const kvGetSpy = jest.spyOn(env.SUBDOMAIN_REGISTRY, 'get');
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ success: true, codeSent: true }), {
+        status: 200,
+        headers: { 'content-type': 'application/json; charset=utf-8' },
+      })
+    );
+
+    const response = await app.request(
+      'http://device123.localhost:8788/auth/email/request-code',
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email: 'allen@aglit.ai' }),
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(kvGetSpy).not.toHaveBeenCalled();
+    const [request] = fetchSpy.mock.calls[0] ?? [];
+    expect((request as Request).url).toBe('http://127.0.0.1:8787/auth/email/request-code');
+  });
+
   it('preserves explicit workspace ids on vanity-host device routes', async () => {
     const env = createEnv();
     (env.PUBLIC_API.fetch as jest.Mock).mockResolvedValue(

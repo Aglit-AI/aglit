@@ -1503,13 +1503,14 @@ export const SettingsDialog = memo(function SettingsDialog({
     setBillingLoading(true);
     setBillingError(null);
     typedApi
-      .call<{ receipts?: SubscriptionReceiptRow[] }>({
+      .call({
         method: 'GET',
         path: '/subscriptions/receipts',
       })
       .then(response => {
         if (cancelled) return;
-        setBillingReceipts(Array.isArray(response.receipts) ? response.receipts : []);
+        const payload = response as { receipts?: SubscriptionReceiptRow[] };
+        setBillingReceipts(Array.isArray(payload.receipts) ? payload.receipts : []);
       })
       .catch(error => {
         if (cancelled) return;

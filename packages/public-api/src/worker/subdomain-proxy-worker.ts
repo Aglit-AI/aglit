@@ -31,6 +31,8 @@ interface Env {
   REMOTE_DEMO_DOMAIN_ROOT?: string;
   MODELS_PROXY_TUNNEL_URL?: string;
   MODELS_PROXY_RESOLVE_OVERRIDE?: string;
+  DEV_REMOTE_ACCESS_ORIGIN?: string;
+  REMOTE_ACCESS_SERVER_PORT?: string;
   DEBUG?: string;
   SUBDOMAIN_ANALYTICS?: AnalyticsEngineDataset;
 }
@@ -499,7 +501,14 @@ const buildDevelopmentProxyUrl = (url: URL, env: Env): URL => {
   return proxyUrl;
 };
 
-const getLocalRemoteAccessOrigin = (): string => 'http://127.0.0.1:49218';
+const getLocalRemoteAccessOrigin = (env: Env): string => {
+  const configuredOrigin = env.DEV_REMOTE_ACCESS_ORIGIN?.trim().replace(/\/+$/, '');
+  if (configuredOrigin) {
+    return configuredOrigin;
+  }
+  const configuredPort = env.REMOTE_ACCESS_SERVER_PORT?.trim() || '49118';
+  return `http://127.0.0.1:${configuredPort}`;
+};
 
 const buildModelsProxyUrl = (url: URL, env: Env): URL => {
   const origin = getModelsProxyTunnelOrigin(env);
@@ -830,7 +839,7 @@ app.all('*', async c => {
       });
     }
     if ((c.env as Env).ENVIRONMENT !== 'production') {
-      const proxyUrl = new URL(`${getLocalRemoteAccessOrigin()}${url.pathname}`);
+      const proxyUrl = new URL(`${getLocalRemoteAccessOrigin(c.env as Env)}${url.pathname}`);
       proxyUrl.search = url.search;
       logEvent(c, 'DEV_DEVICE_API_PROXY', {
         hostname,
@@ -855,8 +864,8 @@ app.all('*', async c => {
   if (
     (c.env as Env).ENVIRONMENT !== 'production' &&
     (isLocalViteAssetPath(url.pathname) ||
-      url.pathname.startsWith('/remote-access') ||
-      url.pathname.startsWith('/devices'))
+      isLocalPublicApiPath(url.pathname) ||
+      isLocalDesktopApiPath(url.pathname))
   ) {
     const proxyUrl = buildDevelopmentProxyUrl(url, c.env as Env);
     logEvent(c, 'DEV_PROXY', {
