@@ -1183,6 +1183,39 @@ export const SettingsDialog = memo(function SettingsDialog({
             Icon: Crown,
             status: user?.email ? 'Signed in' : 'Signed out',
           },
+          {
+            id: 'emergency-kill-switch',
+            label: 'Emergency Kill Switch',
+            description: 'Stop active Aglit computers, sessions, and remote access.',
+            Icon: AlertOctagon,
+          },
+          {
+            id: 'computer-metrics-overview',
+            label: 'Computer Metrics',
+            description: 'Local system and runtime health metrics.',
+            Icon: Monitor,
+          },
+          {
+            id: 'workspace-streams',
+            label: 'Workspace',
+            description: 'Anywhere Access, stream startup, and remote workspace behavior.',
+            Icon: Globe,
+            status: builderAccessEnabled ? 'Remote on' : 'Remote off',
+          },
+          {
+            id: 'devices-overview',
+            label: 'Devices',
+            description: 'Devices this account can use for Anywhere Access.',
+            Icon: Smartphone,
+            status: builderAccessDeviceId ? '1 device' : undefined,
+          },
+          {
+            id: 'billing-overview',
+            label: 'Billing',
+            description: 'Sales contact and Stripe receipts.',
+            Icon: CreditCard,
+            status: billingReceipts.length > 0 ? `${billingReceipts.length}` : undefined,
+          },
         ];
       case 'emergency':
         return [
