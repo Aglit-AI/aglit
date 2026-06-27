@@ -8,6 +8,7 @@ param(
   [string]$GuestPassword = '',
   [string]$ManagedDeviceId = '',
   [string]$ManagedDeviceName = '',
+  [string]$ManagedWorkspaceIds = '',
   [string]$ManagedDevicePrivateKeyBase64 = '',
   [string]$ManagedDeviceAccountsBase64 = '',
   [string]$CodexProxyWrapperPs1Base64 = '',
@@ -33,6 +34,7 @@ if (-not [string]::IsNullOrWhiteSpace($ConfigPath)) {
   $GuestPassword = [string]$config.guestPassword
   $ManagedDeviceId = [string]$config.managedDeviceId
   $ManagedDeviceName = [string]$config.managedDeviceName
+  $ManagedWorkspaceIds = [string]$config.managedWorkspaceIds
   $ManagedDevicePrivateKeyBase64 = [string]$config.managedDevicePrivateKeyBase64
   $ManagedDeviceAccountsBase64 = [string]$config.managedDeviceAccountsBase64
   $CodexProxyWrapperPs1Base64 = [string]$config.codexProxyWrapperPs1Base64
@@ -145,6 +147,9 @@ if (-not [string]::IsNullOrWhiteSpace($ManagedDeviceId)) {
 }
 if (-not [string]::IsNullOrWhiteSpace($ManagedDeviceName)) {
   $argList += @('-ManagedDeviceName', $ManagedDeviceName)
+}
+if (-not [string]::IsNullOrWhiteSpace($ManagedWorkspaceIds)) {
+  $argList += @('-ManagedWorkspaceIds', $ManagedWorkspaceIds)
 }
 if (-not [string]::IsNullOrWhiteSpace($ManagedDevicePrivateKeyBase64)) {
   $argList += @('-ManagedDevicePrivateKeyBase64', $ManagedDevicePrivateKeyBase64)
