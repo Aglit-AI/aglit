@@ -9494,69 +9494,72 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         typeof parsedAuthBody.code === 'string' ? parsedAuthBody.code.trim() : '';
       const isEmailVerifyRequest = normalizedEmail.length > 0 && normalizedCode.length > 0;
 
-      if (isEmailVerifyRequest && !scopedEmailCodeVerified) {
-        const challengeKey = `email-login:challenge:${normalizedEmail}`;
-        const challengeRaw = await env.USER_SESSIONS.get(challengeKey, 'text');
+      if (isEmailVerifyRequest) {
         let challengePayload: Record<string, unknown> | null = null;
         const verificationMessage = 'Invalid or expired verification code.';
         const verificationStatus = 401;
 
-        if (!challengeRaw) {
-          challengePayload = {
-            error: 'Unauthorized',
-            message: verificationMessage,
-          };
-        } else {
-          try {
-            const parsedChallenge = JSON.parse(challengeRaw) as {
-              code?: string;
-              codeHash?: string;
-              expiresAt?: number;
-              attempts?: number;
-            };
-            const storedCode =
-              typeof parsedChallenge.code === 'string' ? parsedChallenge.code.trim() : '';
-            const expiresAt =
-              typeof parsedChallenge.expiresAt === 'number' ? parsedChallenge.expiresAt : 0;
-            const attempts =
-              typeof parsedChallenge.attempts === 'number' ? parsedChallenge.attempts : 0;
-            const now = Date.now();
+        if (!scopedEmailCodeVerified) {
+          const challengeKey = `email-login:challenge:${normalizedEmail}`;
+          const challengeRaw = await env.USER_SESSIONS.get(challengeKey, 'text');
 
-            if (!storedCode || expiresAt <= now) {
-              await env.USER_SESSIONS.delete(challengeKey);
-              challengePayload = {
-                error: 'Unauthorized',
-                message: verificationMessage,
-              };
-            } else if (storedCode !== normalizedCode) {
-              const nextAttempts = attempts + 1;
-              if (nextAttempts >= 3) {
-                await env.USER_SESSIONS.delete(challengeKey);
-              } else {
-                await env.USER_SESSIONS.put(
-                  challengeKey,
-                  JSON.stringify({
-                    ...parsedChallenge,
-                    attempts: nextAttempts,
-                  }),
-                  {
-                    expirationTtl: Math.max(1, Math.floor((expiresAt - now) / 1000)),
-                  }
-                );
-              }
-              challengePayload = {
-                error: 'Unauthorized',
-                message: verificationMessage,
-              };
-            } else {
-              await env.USER_SESSIONS.delete(challengeKey);
-            }
-          } catch {
-            await env.USER_SESSIONS.delete(challengeKey);
+          if (!challengeRaw) {
             challengePayload = {
               error: 'Unauthorized',
               message: verificationMessage,
             };
+          } else {
+            try {
+              const parsedChallenge = JSON.parse(challengeRaw) as {
+                code?: string;
+                codeHash?: string;
+                expiresAt?: number;
+                attempts?: number;
+              };
+              const storedCode =
+                typeof parsedChallenge.code === 'string' ? parsedChallenge.code.trim() : '';
+              const expiresAt =
+                typeof parsedChallenge.expiresAt === 'number' ? parsedChallenge.expiresAt : 0;
+              const attempts =
+                typeof parsedChallenge.attempts === 'number' ? parsedChallenge.attempts : 0;
+              const now = Date.now();
+
+              if (!storedCode || expiresAt <= now) {
+                await env.USER_SESSIONS.delete(challengeKey);
+                challengePayload = {
+                  error: 'Unauthorized',
+                  message: verificationMessage,
+                };
+              } else if (storedCode !== normalizedCode) {
+                const nextAttempts = attempts + 1;
+                if (nextAttempts >= 3) {
+                  await env.USER_SESSIONS.delete(challengeKey);
+                } else {
+                  await env.USER_SESSIONS.put(
+                    challengeKey,
+                    JSON.stringify({
+                      ...parsedChallenge,
+                      attempts: nextAttempts,
+                    }),
+                    {
+                      expirationTtl: Math.max(1, Math.floor((expiresAt - now) / 1000)),
+                    }
+                  );
+                }
+                challengePayload = {
+                  error: 'Unauthorized',
+                  message: verificationMessage,
+                };
+              } else {
+                await env.USER_SESSIONS.delete(challengeKey);
+              }
+            } catch {
+              await env.USER_SESSIONS.delete(challengeKey);
+              challengePayload = {
+                error: 'Unauthorized',
+                message: verificationMessage,
+              };
+            }
           }
         }
 
