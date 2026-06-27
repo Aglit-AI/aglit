@@ -52,6 +52,7 @@ import { RemoteAccessMapping, RemoteAccessService } from '../../../../remote/rem
 import { ApiKeyService } from '../../../../auth/api-key-service';
 import { ClaudeDesktopAgentManager } from '../../../../agent/claude-desktop-agent-manager';
 import { FileStorageManager } from '../../../../core/file-storage-manager';
+import { getManagedResourcesSnapshot } from '../../../../workspace/workspace-service';
 import { PathManager } from '../../../../../utils/path-manager';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
@@ -307,6 +308,110 @@ export class AgentTool extends BaseAgentBuilderTool {
       return true;
     }
     return this.resolveAgentWorkspaceId(agent, args) === scopedWorkspaceId;
+  }
+
+  private async resolveAgentForRead(args: AgentToolInput): Promise<AgentConfig | null> {
+    const agentId = parseOptionalNonEmptyString(args.agentId);
+    if (!agentId) {
+      return null;
+    }
+
+    const persistedAgent = await this.agentManagementService!.getAgent(agentId);
+    if (persistedAgent && this.isAgentAccessibleForWorkspace(persistedAgent, args)) {
+      return persistedAgent;
+    }
+
+    const storageManager = container.resolve<FileStorageManager>('StorageManager');
+    const snapshot = await getManagedResourcesSnapshot(storageManager);
+    const scopedWorkspaceId = getScopedWorkspaceId(args);
+    const managedAgent = snapshot.agents.find(entry => {
+      if (scopedWorkspaceId && entry.source.workspaceId !== scopedWorkspaceId) {
+        return false;
+      }
+      const importSource = (entry.agent as unknown as Record<string, unknown>).importSource as
+        | Record<string, unknown>
+        | undefined;
+      const managedSource = (entry.agent as unknown as Record<string, unknown>).managedSource as
+        | Record<string, unknown>
+        | undefined;
+      return [
+        entry.id,
+        entry.agent.id,
+        typeof importSource?.agentId === 'string' ? importSource.agentId : undefined,
+        typeof importSource?.externalAgentId === 'string'
+          ? importSource.externalAgentId
+          : undefined,
+        typeof managedSource?.resourceId === 'string' ? managedSource.resourceId : undefined,
+      ].some(candidate => candidate === agentId);
+    });
+
+    return managedAgent?.agent ?? (await this.resolveBundledAgentForRead(args));
+  }
+
+  private async resolveBundledAgentForRead(args: AgentToolInput): Promise<AgentConfig | null> {
+    const agentId = parseOptionalNonEmptyString(args.agentId);
+    if (!agentId) {
+      return null;
+    }
+    const bundledRoot = (process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT ?? '').trim();
+    if (!bundledRoot) {
+      return null;
+    }
+
+    const scopedWorkspaceId = getScopedWorkspaceId(args);
+    try {
+      const entries = await fs.readdir(bundledRoot, { withFileTypes: true });
+      for (const entry of entries) {
+        if (!entry.isDirectory()) {
+          continue;
+        }
+        const workspaceRoot = path.join(bundledRoot, entry.name);
+        const metadataPath = path.join(workspaceRoot, 'metadata.json');
+        const agentsPath = path.join(workspaceRoot, 'agents', 'user-agents.json');
+        const [metadataRaw, agentsRaw] = await Promise.all([
+          fs.readFile(metadataPath, 'utf8').catch(() => null),
+          fs.readFile(agentsPath, 'utf8').catch(() => null),
+        ]);
+        if (!agentsRaw) {
+          continue;
+        }
+        const metadata = metadataRaw ? (JSON.parse(metadataRaw) as Record<string, unknown>) : {};
+        const workspaceId =
+          typeof metadata.workspaceId === 'string' && metadata.workspaceId.trim().length > 0
+            ? metadata.workspaceId.trim()
+            : entry.name;
+        const primaryAssistantAgentId =
+          typeof metadata.primaryAssistantAgentId === 'string'
+            ? metadata.primaryAssistantAgentId.trim()
+            : '';
+        if (
+          scopedWorkspaceId &&
+          workspaceId !== scopedWorkspaceId &&
+          primaryAssistantAgentId !== agentId
+        ) {
+          continue;
+        }
+        const agents = JSON.parse(agentsRaw) as unknown;
+        if (!Array.isArray(agents)) {
+          continue;
+        }
+        const agent = agents.find(
+          candidate =>
+            candidate &&
+            typeof candidate === 'object' &&
+            (candidate as { id?: unknown }).id === agentId
+        ) as AgentConfig | undefined;
+        if (agent) {
+          return agent;
+        }
+      }
+    } catch (error) {
+      console.warn('[AgentTool] Failed to resolve bundled managed agent:', {
+        agentId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+    return null;
   }
 
   // ─────────────────────────────────────────────────────────────
@@ -596,7 +701,7 @@ export class AgentTool extends BaseAgentBuilderTool {
     }
 
     // Don't log simple get operations - they're too frequent
-    const agent = await this.agentManagementService!.getAgent(agentId);
+    const agent = await this.resolveAgentForRead(args);
 
     const result = { agent, found: !!agent };
 
@@ -607,14 +712,6 @@ export class AgentTool extends BaseAgentBuilderTool {
         result,
       });
     }
-    if (!this.isAgentAccessibleForWorkspace(agent, args)) {
-      return this.createErrorResult(`Agent not found: ${agentId}`, {
-        windowId: 'system',
-        toolName: 'agent',
-        result: { agent: null, found: false },
-      });
-    }
-
     return this.createSuccessResult(
       result,
       'system',
@@ -1332,7 +1429,7 @@ export class AgentTool extends BaseAgentBuilderTool {
       return this.createErrorResult('agentId is required for list_api_keys action');
     }
 
-    const agent = await this.agentManagementService!.getAgent(agentId);
+    const agent = await this.resolveAgentForRead(args);
     if (!agent) {
       return this.createErrorResult(`Agent not found: ${agentId}`);
     }
@@ -1372,7 +1469,7 @@ export class AgentTool extends BaseAgentBuilderTool {
       return this.createErrorResult('apiKeyId is required for delete_api_key action');
     }
 
-    const agent = await this.agentManagementService!.getAgent(agentId);
+    const agent = await this.resolveAgentForRead(args);
     if (!agent) {
       return this.createErrorResult(`Agent not found: ${agentId}`);
     }
@@ -1427,7 +1524,7 @@ export class AgentTool extends BaseAgentBuilderTool {
       return this.createErrorResult(`agentId is required for ${action} action`);
     }
 
-    const agent = await this.agentManagementService!.getAgent(agentId);
+    const agent = await this.resolveAgentForRead(args);
     if (!agent) {
       return this.createErrorResult(`Agent not found: ${agentId}`);
     }
@@ -1455,7 +1552,7 @@ export class AgentTool extends BaseAgentBuilderTool {
       return this.createErrorResult('memoryText must be a string');
     }
 
-    const agent = await this.agentManagementService!.getAgent(agentId);
+    const agent = await this.resolveAgentForRead(args);
     if (!agent) {
       return this.createErrorResult(`Agent not found: ${agentId}`);
     }
@@ -1480,7 +1577,7 @@ export class AgentTool extends BaseAgentBuilderTool {
       return this.createErrorResult('agentId is required for clear_memories action');
     }
 
-    const agent = await this.agentManagementService!.getAgent(agentId);
+    const agent = await this.resolveAgentForRead(args);
     if (!agent) {
       return this.createErrorResult(`Agent not found: ${agentId}`);
     }
@@ -1504,7 +1601,7 @@ export class AgentTool extends BaseAgentBuilderTool {
       return this.createErrorResult('agentId is required for get_skills action');
     }
 
-    const agent = await this.agentManagementService!.getAgent(agentId);
+    const agent = await this.resolveAgentForRead(args);
     if (!agent) {
       return this.createErrorResult(`Agent not found: ${agentId}`);
     }
@@ -1531,7 +1628,7 @@ export class AgentTool extends BaseAgentBuilderTool {
       return this.createErrorResult('skillsText must be a string');
     }
 
-    const agent = await this.agentManagementService!.getAgent(agentId);
+    const agent = await this.resolveAgentForRead(args);
     if (!agent) {
       return this.createErrorResult(`Agent not found: ${agentId}`);
     }
@@ -1556,7 +1653,7 @@ export class AgentTool extends BaseAgentBuilderTool {
       return this.createErrorResult('agentId is required for clear_skills action');
     }
 
-    const agent = await this.agentManagementService!.getAgent(agentId);
+    const agent = await this.resolveAgentForRead(args);
     if (!agent) {
       return this.createErrorResult(`Agent not found: ${agentId}`);
     }
@@ -1580,7 +1677,7 @@ export class AgentTool extends BaseAgentBuilderTool {
       return this.createErrorResult('agentId is required for get_suggested_phrases action');
     }
 
-    const agent = await this.agentManagementService!.getAgent(agentId);
+    const agent = await this.resolveAgentForRead(args);
     if (!agent) {
       return this.createErrorResult(`Agent not found: ${agentId}`);
     }
@@ -1610,7 +1707,7 @@ export class AgentTool extends BaseAgentBuilderTool {
       return this.createErrorResult('agentId is required for clear_suggested_phrases action');
     }
 
-    const agent = await this.agentManagementService!.getAgent(agentId);
+    const agent = await this.resolveAgentForRead(args);
     if (!agent) {
       return this.createErrorResult(`Agent not found: ${agentId}`);
     }
@@ -1633,7 +1730,7 @@ export class AgentTool extends BaseAgentBuilderTool {
       return this.createErrorResult('agentId is required for status action');
     }
 
-    const agent = await this.agentManagementService!.getAgent(agentId);
+    const agent = await this.resolveAgentForRead(args);
     if (!agent) {
       return this.createErrorResult(`Agent not found: ${agentId}`);
     }
