@@ -770,7 +770,9 @@ app.all('*', async c => {
 
   if (isLocalAppHost(hostname, c.env as Env)) {
     if (url.pathname.startsWith('/remote-access/api/')) {
-      const proxyUrl = new URL(`${getLocalRemoteAccessOrigin()}${url.pathname}${url.search}`);
+      const proxyUrl = new URL(
+        `${getLocalRemoteAccessOrigin(c.env as Env)}${url.pathname}${url.search}`
+      );
       const proxiedRequest = buildProxyRequest(proxyUrl, c.req.raw, requestHostWithPort);
       return fetch(proxiedRequest);
     }
