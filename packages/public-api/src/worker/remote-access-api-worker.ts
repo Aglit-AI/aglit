@@ -7134,7 +7134,7 @@ const createProxiedRequest = async (
   const workerIdentityUserId = '';
   const workerIdentityMode = 'email';
 
-  if (attachesRemoteWorkerIdentity && workerIdentityEmail && !isBootstrapAuthRequest) {
+  if (attachesRemoteWorkerIdentity && workerIdentityEmail) {
     const privateKey = await importRemoteWorkerIdentityPrivateKey(env);
     const timestamp = String(Date.now());
     const nonceBytes = new Uint8Array(16);

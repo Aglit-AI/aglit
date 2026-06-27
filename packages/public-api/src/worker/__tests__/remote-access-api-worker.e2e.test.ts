@@ -3874,7 +3874,10 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
 
     const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
       const request = typeof input === 'string' ? new Request(input) : (input as Request);
-      if (request.url.startsWith('https://owner-tunnel.example.com/remote-access/api/auth')) {
+      if (
+        request.url.startsWith('https://owner-tunnel.example.com/remote-access/api/auth') ||
+        request.url.startsWith('http://device-global-api.localhost:8788/remote-access/api/auth')
+      ) {
         return new Response(
           JSON.stringify({
             authenticated: false,
@@ -4552,6 +4555,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
   it('bootstraps workspace email verification with a rewritten upstream auth body', async () => {
     const app = createApp();
     const env = await createEnvWithRemoteWorkerIdentity();
+    (env as any).AGLIT_EMAIL_LOGIN_SIGNING_KEY = 'email-login-secret';
     await seedGlobalSharedDevice(env, {
       deviceId: 'device-global',
       tunnelUrl: 'https://owner-tunnel.example.com',
@@ -4576,6 +4580,9 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
         expect(body.code).toBeUndefined();
         expect(body.requestCode).toBeUndefined();
         expect(request.headers.get('x-aglit-user-email')).toBe('allen@aglit.ai');
+        expect(request.headers.get('x-aglit-worker-email-signature')).toEqual(expect.any(String));
+        expect(request.headers.get('x-aglit-worker-email-timestamp')).toEqual(expect.any(String));
+        expect(request.headers.get('x-aglit-worker-email-nonce')).toEqual(expect.any(String));
         expect(request.headers.get('x-aglit-auth-mode')).toBeNull();
         expect(request.headers.get('content-length')).toBeNull();
         return new Response(
