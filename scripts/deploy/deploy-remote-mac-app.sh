@@ -332,14 +332,10 @@ if [[ ! -d "$source_runtime_root/dist-electron" ]]; then
   echo "Managed delta source bundle is missing dist-electron under Contents/Resources/app.asar.unpacked or Contents/Resources/app" >&2
   exit 1
 fi
-if [[ "$SIGN_STAGED_APP" == "1" ]]; then
-  (
-    cd "$ROOT_DIR"
-    node packages/desktop-app/scripts/sync-bundled-workspaces.js --app "$SOURCE_APP"
-  )
-else
-  echo "Skipping bundled workspace sync for pre-signed managed macOS payload (--no-sign)."
-fi
+(
+  cd "$ROOT_DIR"
+  node packages/desktop-app/scripts/sync-bundled-workspaces.js --app "$SOURCE_APP"
+)
 host_payload_rsync_target="${TAILSCALE_HOST}:$(printf '%q' "$host_payload_root")/"
 host_endpoint="${TAILSCALE_HOST#*@}"
 local_tailscale_dns="$(
@@ -2935,10 +2931,16 @@ os.makedirs(os.path.dirname(plist_path), exist_ok=True)
 os.makedirs(log_dir, exist_ok=True)
 
 canonical_app = os.path.join(os.sep, 'Applications', 'Aglit AI.app')
-expected_app_path = canonical_app if os.path.normpath(app_path).endswith('Aglit AI.app') else app_path
+normalized_app_path = os.path.normpath(app_path)
+staged_marker = f'{os.sep}.aglit-deploys{os.sep}'
+expected_app_path = (
+    canonical_app
+    if staged_marker in normalized_app_path and normalized_app_path.endswith('Aglit AI.app')
+    else app_path
+)
 expected_executable = os.path.join(expected_app_path, 'Contents', 'MacOS', 'Aglit AI')
 expected_workdir = os.path.dirname(expected_executable)
-expected_resources = os.path.join(expected_app_path, 'Contents', 'Resources', 'workspaces')
+expected_resources = os.path.join(app_path, 'Contents', 'Resources', 'workspaces')
 
 payload = {}
 if os.path.exists(plist_path):
@@ -3302,8 +3304,6 @@ fi
 def refresh_guest_canonical_app_from_generation_if_supervisor_not_canonical(vm_name, generation_app_path, target_app, backup_app):
     if not generation_app_path or os.path.normpath(generation_app_path) == os.path.normpath(target_app):
         return
-    print('Deferring canonical app refresh after supervised promotion; active generation is serving from immutable deploy root')
-    return
     tart_shell(
         vm_name,
         f'''
@@ -3661,7 +3661,8 @@ def normalize_managed_app_path(value):
         return canonical_app
     return value
 
-app_path = normalize_managed_app_path(os.environ['AGLIT_MANAGED_APP_PATH'])
+requested_app_path = os.environ['AGLIT_MANAGED_APP_PATH']
+app_path = normalize_managed_app_path(requested_app_path)
 device_id = os.environ['AGLIT_MANAGED_DEVICE_ID']
 device_name = os.environ['AGLIT_MANAGED_DEVICE_NAME']
 managed_require_two_factor = os.environ.get('AGLIT_MANAGED_REQUIRE_TWO_FACTOR', '0').strip() or '0'
@@ -3677,7 +3678,7 @@ proxy_dummy_token = os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', '').strip()
 local_model_proxy_base_url = os.environ.get('AGLIT_LOCAL_MODEL_PROXY_BASE_URL', '').strip()
 plist_path = os.environ['AGLIT_MANAGED_PLIST_PATH']
 executable_path = os.path.join(app_path, 'Contents', 'MacOS', 'Aglit AI')
-bundled_workspace_root = os.path.join(app_path, 'Contents', 'Resources', 'workspaces')
+bundled_workspace_root = os.path.join(requested_app_path, 'Contents', 'Resources', 'workspaces')
 log_dir = os.path.expanduser('~/Library/Logs/Aglit AI')
 payload = {{
     'Label': 'ai.aglit.desktop.managed',
@@ -5802,10 +5803,16 @@ os.makedirs(os.path.dirname(plist_path), exist_ok=True)
 os.makedirs(log_dir, exist_ok=True)
 
 canonical_app = os.path.join(os.sep, 'Applications', 'Aglit AI.app')
-expected_app_path = canonical_app if os.path.normpath(app_path).endswith('Aglit AI.app') else app_path
+normalized_app_path = os.path.normpath(app_path)
+staged_marker = f'{os.sep}.aglit-deploys{os.sep}'
+expected_app_path = (
+    canonical_app
+    if staged_marker in normalized_app_path and normalized_app_path.endswith('Aglit AI.app')
+    else app_path
+)
 expected_executable = os.path.join(expected_app_path, 'Contents', 'MacOS', 'Aglit AI')
 expected_workdir = os.path.dirname(expected_executable)
-expected_resources = os.path.join(expected_app_path, 'Contents', 'Resources', 'workspaces')
+expected_resources = os.path.join(app_path, 'Contents', 'Resources', 'workspaces')
 
 payload = {}
 if os.path.exists(plist_path):
@@ -6168,8 +6175,6 @@ fi
 def refresh_guest_canonical_app_from_generation_if_supervisor_not_canonical(vm_name, generation_app_path, target_app, backup_app):
     if not generation_app_path or os.path.normpath(generation_app_path) == os.path.normpath(target_app):
         return
-    print('Deferring canonical app refresh after supervised promotion; active generation is serving from immutable deploy root')
-    return
     tart_shell(
         vm_name,
         f'''
@@ -6527,7 +6532,8 @@ def normalize_managed_app_path(value):
         return canonical_app
     return value
 
-app_path = normalize_managed_app_path(os.environ['AGLIT_MANAGED_APP_PATH'])
+requested_app_path = os.environ['AGLIT_MANAGED_APP_PATH']
+app_path = normalize_managed_app_path(requested_app_path)
 device_id = os.environ['AGLIT_MANAGED_DEVICE_ID']
 device_name = os.environ['AGLIT_MANAGED_DEVICE_NAME']
 managed_require_two_factor = os.environ.get('AGLIT_MANAGED_REQUIRE_TWO_FACTOR', '0').strip() or '0'
@@ -6543,7 +6549,7 @@ proxy_dummy_token = os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', '').strip()
 local_model_proxy_base_url = os.environ.get('AGLIT_LOCAL_MODEL_PROXY_BASE_URL', '').strip()
 plist_path = os.environ['AGLIT_MANAGED_PLIST_PATH']
 executable_path = os.path.join(app_path, 'Contents', 'MacOS', 'Aglit AI')
-bundled_workspace_root = os.path.join(app_path, 'Contents', 'Resources', 'workspaces')
+bundled_workspace_root = os.path.join(requested_app_path, 'Contents', 'Resources', 'workspaces')
 log_dir = os.path.expanduser('~/Library/Logs/Aglit AI')
 payload = {{
     'Label': 'ai.aglit.desktop.managed',

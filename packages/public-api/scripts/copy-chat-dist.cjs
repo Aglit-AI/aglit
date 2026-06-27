@@ -38,6 +38,19 @@ const publicApiCompanyAssetsRoot = path.resolve(__dirname, '../company-assets');
 const standaloneWorkspaceRoots = {
   'aglit-workspace': path.resolve(__dirname, '../../aglit-workspace/dist/defaults'),
 };
+
+const removeDirectoryWithRetry = targetPath => {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    try {
+      rmSync(targetPath, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+      return;
+    } catch (error) {
+      if (attempt === 4 || !['ENOTEMPTY', 'EBUSY', 'EPERM'].includes(error?.code)) {
+        throw error;
+      }
+    }
+  }
+};
 const shouldSkipBuild = process.env.AGLIT_SKIP_DESKTOP_CHAT_BUILD === '1';
 const shouldForceBuild = process.env.AGLIT_FORCE_DESKTOP_CHAT_BUILD === '1';
 const shouldForceProductionBuild = process.env.AGLIT_ALWAYS_BUILD_DESKTOP_CHAT === '1';
@@ -287,8 +300,8 @@ if (!reuseExistingChatDist && !existsSync(desktopDist)) {
 }
 
 if (!reuseExistingChatDist) {
-  rmSync(stagingDir, { recursive: true, force: true });
-  rmSync(backupDir, { recursive: true, force: true });
+  removeDirectoryWithRetry(stagingDir);
+  removeDirectoryWithRetry(backupDir);
   copyDirectoryFiltered(desktopDist, stagingDir);
   const currentDesktopDistIndex = getDesktopDistIndex();
   if (currentDesktopDistIndex && path.basename(currentDesktopDistIndex) !== 'index.html') {
