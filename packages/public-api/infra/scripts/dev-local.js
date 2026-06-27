@@ -91,7 +91,7 @@ const LOCAL_DESKTOP_RUNTIME_PORT = Number.parseInt(
   10
 );
 const LOCAL_REMOTE_ACCESS_PORT = Number.parseInt(
-  process.env.AGLIT_LOCAL_REMOTE_ACCESS_PORT || process.env.REMOTE_ACCESS_SERVER_PORT || '49218',
+  process.env.AGLIT_LOCAL_REMOTE_ACCESS_PORT || '49118',
   10
 );
 const LOCAL_DEV_BIND_HOST =
