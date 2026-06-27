@@ -31,7 +31,10 @@ import {
   type VisualStreamWindowProps,
 } from './live-stream-props';
 import { getVisualStreamType } from './useVisualStreamInteraction';
-import { useWebRtcLiveStreamInteractions } from './useWebRtcLiveStreamInteractions';
+import {
+  type LocalCursorOverlayState,
+  useWebRtcLiveStreamInteractions,
+} from './useWebRtcLiveStreamInteractions';
 import { useWebRtcLiveStreamViewer } from './useWebRtcLiveStreamViewer';
 import { useWebRtcViewerState } from './useWebRtcViewerState';
 import {
@@ -413,6 +416,13 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     sessionId,
     streamId,
   });
+  const [remoteCursorOverlay, setRemoteCursorOverlay] = useState<LocalCursorOverlayState>({
+    visible: false,
+    x: 0,
+    y: 0,
+    pressed: false,
+    pulseKey: 0,
+  });
   const webRtcViewerOwnerTokenRef = useRef(Symbol('WebRTC live stream viewer'));
   const [webRtcViewerClaimed, setWebRtcViewerClaimed] = useState(false);
   const handleToggleSpeakerAudio = useCallback(() => {
@@ -597,6 +607,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     setRestartNonce,
     setWebRtcBootstrapping,
     setWebRtcConnected,
+    setRemoteCursorOverlay,
     setWebRtcRemoteStream,
     setWebRtcUnavailableMessage,
     shouldUseDedicatedWebRtc: shouldAttachOwnedDedicatedWebRtc,
@@ -982,6 +993,9 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     return null;
   }
 
+  const cursorOverlay =
+    streamType === 'desktop' && remoteCursorOverlay.visible ? remoteCursorOverlay : localCursorOverlay;
+
   return (
     <>
       <WebRTCLiveStreamPlayer
@@ -1003,7 +1017,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         isInteractive={isRtcInteractive && !appControlPickerOpen}
         interactionBlocked={interactionBlocked || appControlPickerOpen}
         suppressInteractionBlockedNotice={suppressInteractionBlockedNotice}
-        localCursorOverlay={localCursorOverlay}
+        localCursorOverlay={cursorOverlay}
         streamType={streamType}
         interactiveContainerRef={interactiveContainerRef}
         onClick={isRtcInteractive && !appControlPickerOpen ? handleClick : undefined}

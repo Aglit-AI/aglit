@@ -1,4 +1,5 @@
 import type { VisualStreamType } from './useVisualStreamInteraction';
+import type { LocalCursorOverlayState } from './useWebRtcLiveStreamInteractions';
 
 export const WEBRTC_IDLE_STOP_GRACE_MS = 90_000;
 
@@ -18,6 +19,7 @@ export type UseWebRtcLiveStreamViewerOptions = {
   setRestartNonce: React.Dispatch<React.SetStateAction<number>>;
   setWebRtcBootstrapping: React.Dispatch<React.SetStateAction<boolean>>;
   setWebRtcConnected: React.Dispatch<React.SetStateAction<boolean>>;
+  setRemoteCursorOverlay?: React.Dispatch<React.SetStateAction<LocalCursorOverlayState>>;
   setWebRtcRemoteStream: React.Dispatch<React.SetStateAction<MediaStream | null>>;
   setWebRtcUnavailableMessage: React.Dispatch<React.SetStateAction<string | null>>;
   shouldUseDedicatedWebRtc: boolean;

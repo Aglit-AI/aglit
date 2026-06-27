@@ -1384,7 +1384,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             </div>
           </div>
         ) : null}
-        {isInteractive && streamType !== 'desktop' && localCursorOverlay?.visible ? (
+        {isInteractive && localCursorOverlay?.visible ? (
           <div
             className="pointer-events-none absolute left-0 top-0 z-[70]"
             style={{

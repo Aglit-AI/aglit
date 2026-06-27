@@ -47,7 +47,11 @@ import {
   waitForIceGatheringComplete,
   WEBRTC_INPUT_RELIABLE_CHANNEL_LABEL,
   WEBRTC_INPUT_VOLATILE_CHANNEL_LABEL,
+  WEBRTC_HOST_CURSOR_CHANNEL_LABEL,
+  isWebRtcHostCursorMessage,
+  type WebRtcHostCursorMessage,
 } from './webRtcLiveStreamShared';
+import { getContainedMediaContentRect } from './mediaContentRect';
 
 const WEBRTC_CREATE_SESSION_TIMEOUT_MS = 20_000;
 const WEBRTC_SIGNALING_REQUEST_TIMEOUT_MS = 20_000;
@@ -267,7 +271,7 @@ const preferScreenRenderableVideoCodecs = (transceiver: RTCRtpTransceiver): void
     codecs,
     isMobileWebRtcClient()
       ? [/^video\/h264$/i]
-      : [/^video\/h264$/i, /^video\/vp9$/i, /^video\/av1$/i, /^video\/vp8$/i]
+      : [/^video\/vp9$/i, /^video\/av1$/i, /^video\/h264$/i, /^video\/vp8$/i]
   );
   try {
     transceiver.setCodecPreferences(preferredCodecs);
@@ -283,6 +287,46 @@ const preferScreenRenderableVideoCodecs = (transceiver: RTCRtpTransceiver): void
 
 const compactMobileWebRtcIceServers = (iceServers: RTCIceServer[]): RTCIceServer[] =>
   isMobileWebRtcClient() ? compactMobileWebRtcIceServersForClient(iceServers) : iceServers;
+
+const mapHostCursorToVideoOverlay = (
+  message: WebRtcHostCursorMessage,
+  video: HTMLVideoElement | null
+): { x: number; y: number } | null => {
+  if (!video || video.videoWidth <= 0 || video.videoHeight <= 0) {
+    return null;
+  }
+  const rect = video.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) {
+    return null;
+  }
+  const contentRect = getContainedMediaContentRect(
+    {
+      left: rect.left,
+      top: rect.top,
+      right: rect.right,
+      bottom: rect.bottom,
+      width: rect.width,
+      height: rect.height,
+    },
+    { width: video.videoWidth, height: video.videoHeight }
+  );
+  const bounds = message.displayBounds;
+  const sourceX =
+    bounds && bounds.width > 0
+      ? (message.x - bounds.x) / bounds.width
+      : message.x / video.videoWidth;
+  const sourceY =
+    bounds && bounds.height > 0
+      ? (message.y - bounds.y) / bounds.height
+      : message.y / video.videoHeight;
+  if (!Number.isFinite(sourceX) || !Number.isFinite(sourceY)) {
+    return null;
+  }
+  return {
+    x: contentRect.left - rect.left + Math.min(Math.max(sourceX, 0), 1) * contentRect.width,
+    y: contentRect.top - rect.top + Math.min(Math.max(sourceY, 0), 1) * contentRect.height,
+  };
+};
 
 const withWebRtcTimeout = async <T>(
   request: (signal: AbortSignal) => Promise<T>,
@@ -376,6 +420,7 @@ export const useWebRtcLiveStreamViewer = ({
   setRestartNonce,
   setWebRtcBootstrapping,
   setWebRtcConnected,
+  setRemoteCursorOverlay,
   setWebRtcRemoteStream,
   setWebRtcUnavailableMessage,
   shouldUseDedicatedWebRtc,
@@ -991,6 +1036,39 @@ export const useWebRtcLiveStreamViewer = ({
       });
       webRtcInputReliableChannelRef.current = reliableInputChannel;
       webRtcInputVolatileChannelRef.current = volatileInputChannel;
+      peer.ondatachannel = event => {
+        const channel = event.channel;
+        if (channel.label !== WEBRTC_HOST_CURSOR_CHANNEL_LABEL) {
+          return;
+        }
+        channel.onmessage = messageEvent => {
+          let parsed: unknown;
+          try {
+            parsed = JSON.parse(String(messageEvent.data ?? 'null'));
+          } catch {
+            return;
+          }
+          if (!isWebRtcHostCursorMessage(parsed)) {
+            return;
+          }
+          const mapped = mapHostCursorToVideoOverlay(parsed, webRtcVideoRef.current);
+          if (!mapped || !setRemoteCursorOverlay) {
+            return;
+          }
+          setRemoteCursorOverlay(previous => ({
+            visible: true,
+            x: mapped.x,
+            y: mapped.y,
+            pressed: previous.pressed,
+            pulseKey: previous.pulseKey,
+          }));
+        };
+        const clearRemoteCursor = () => {
+          setRemoteCursorOverlay?.(previous => ({ ...previous, visible: false }));
+        };
+        channel.onclose = clearRemoteCursor;
+        channel.onerror = clearRemoteCursor;
+      };
 
       let hasRemoteVideoTrack = false;
       let offerSubmitted = false;
@@ -2078,6 +2156,7 @@ export const useWebRtcLiveStreamViewer = ({
     remoteRuntimeAuthReady,
     sessionId,
     setRestartNonce,
+    setRemoteCursorOverlay,
     setWebRtcBootstrapping,
     setWebRtcConnected,
     setWebRtcRemoteStream,

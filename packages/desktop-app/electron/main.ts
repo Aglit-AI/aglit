@@ -1446,6 +1446,7 @@ let BrowserWindow: any,
   electronDesktopCapturer: any,
   BrowserView: any,
   protocol: any,
+  electronScreen: any,
   electronSession: any,
   systemPreferences: any,
   powerSaveBlocker: any,
@@ -1515,6 +1516,7 @@ try {
   electronSession = electron.session;
   BrowserView = electron.BrowserView;
   protocol = electron.protocol;
+  electronScreen = electron.screen;
   powerMonitor = electron.powerMonitor;
   globalShortcut = electron.globalShortcut;
   subscribeRemoteDesktopWebRtcRequest(payload => {
@@ -2177,6 +2179,58 @@ const getDesktopDisplaysForCapture = (): Array<{
       });
   } catch {
     return [];
+  }
+};
+
+const getDisplayBoundsForRemoteDesktopCursor = (
+  displayId?: number | null
+): { x: number; y: number; width: number; height: number } | null => {
+  try {
+    const primaryDisplayId = electronScreen?.getPrimaryDisplay?.()?.id;
+    const displays = electronScreen?.getAllDisplays?.();
+    if (!Array.isArray(displays) || displays.length === 0) {
+      return null;
+    }
+    const sortedDisplays = displays.slice().sort((left: any, right: any) => {
+      const leftPrimary =
+        left?.id != null && primaryDisplayId != null && String(left.id) === String(primaryDisplayId);
+      const rightPrimary =
+        right?.id != null &&
+        primaryDisplayId != null &&
+        String(right.id) === String(primaryDisplayId);
+      if (leftPrimary !== rightPrimary) {
+        return leftPrimary ? -1 : 1;
+      }
+      return String(left?.id ?? '').localeCompare(String(right?.id ?? ''), undefined, {
+        numeric: true,
+      });
+    });
+    const requestedIndex =
+      typeof displayId === 'number' && Number.isFinite(displayId)
+        ? Math.max(0, Math.trunc(displayId) - 1)
+        : 0;
+    const display =
+      sortedDisplays.find((candidate: any) => String(candidate?.id ?? '') === String(displayId)) ??
+      sortedDisplays[requestedIndex] ??
+      sortedDisplays[0];
+    const bounds = display?.bounds;
+    if (
+      !bounds ||
+      typeof bounds.x !== 'number' ||
+      typeof bounds.y !== 'number' ||
+      typeof bounds.width !== 'number' ||
+      typeof bounds.height !== 'number'
+    ) {
+      return null;
+    }
+    return {
+      x: bounds.x,
+      y: bounds.y,
+      width: bounds.width,
+      height: bounds.height,
+    };
+  } catch {
+    return null;
   }
 };
 
@@ -3226,9 +3280,17 @@ const disableElectronHardwareAcceleration = (): void => {
   app.commandLine.appendSwitch('disable-accelerated-2d-canvas');
   app.commandLine.appendSwitch('disable-accelerated-video-decode');
   app.commandLine.appendSwitch('disable-accelerated-video-encode');
-  app.commandLine.appendSwitch('disable-webrtc-hw-decoding');
-  app.commandLine.appendSwitch('disable-webrtc-hw-encoding');
-  console.log('[Performance] Disabled Chromium GPU and hardware video acceleration');
+  const disableWebRtcHardwareAcceleration = parseBoolEnv(
+    process.env.AGLIT_DISABLE_WEBRTC_HARDWARE_ACCELERATION,
+    false
+  );
+  if (disableWebRtcHardwareAcceleration) {
+    app.commandLine.appendSwitch('disable-webrtc-hw-decoding');
+    app.commandLine.appendSwitch('disable-webrtc-hw-encoding');
+  }
+  console.log('[Performance] Disabled Chromium GPU acceleration', {
+    disableWebRtcHardwareAcceleration,
+  });
 };
 
 disableElectronHardwareAcceleration();
@@ -5528,6 +5590,34 @@ const registerAppLevelIpcHandlers = () => {
   );
 
   ipcMain.removeHandler('desktop-capture:get-source-id-for-stream');
+  ipcMain.removeHandler('remote-desktop:get-cursor-position');
+  ipcMain.handle(
+    'remote-desktop:get-cursor-position',
+    async (_event: IpcMainInvokeEvent, payload?: { displayId?: number | null }) => {
+      try {
+        const desktopService = container.resolve<DesktopService>(DesktopService);
+        const position = await desktopService.getCursorPosition();
+        const displayId =
+          typeof payload?.displayId === 'number' && Number.isFinite(payload.displayId)
+            ? Math.trunc(payload.displayId)
+            : null;
+        return {
+          success: true,
+          x: position.x,
+          y: position.y,
+          displayId,
+          displayBounds: getDisplayBoundsForRemoteDesktopCursor(displayId),
+          updatedAt: Date.now(),
+        };
+      } catch (error) {
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : String(error),
+        };
+      }
+    }
+  );
+
   ipcMain.handle(
     'remote-desktop:dispatch-webrtc-input',
     async (
@@ -6217,16 +6307,16 @@ if (process.platform === 'darwin') {
       appBundlePath,
       process.execPath,
       path.join(resourcesPath, 'dist-electron', 'runtime', 'node'),
-      path.join(resourcesPath, 'dist-electron', 'desktop-app', 'bin', 'screen-capture-helper.app'),
+      path.join(resourcesPath, 'dist-electron', 'desktop-app', 'bin', 'macos-input-helper.app'),
       path.join(
         resourcesPath,
         'dist-electron',
         'desktop-app',
         'bin',
-        'screen-capture-helper.app',
+        'macos-input-helper.app',
         'Contents',
         'MacOS',
-        'screen-capture-helper'
+        'macos-input-helper'
       ),
     ].forEach(removeQuarantineAttribute);
   } catch (error) {
@@ -6613,7 +6703,7 @@ const resetMacPermissionsOnDevStart = async (): Promise<void> => {
       'ai.aglit.desktop',
       'ai.aglit.desktop.dev',
       'com.github.Electron',
-      'screen-capture-helper',
+      'macos-input-helper',
     ]
       .map(value => (typeof value === 'string' ? value.trim() : ''))
       .filter(Boolean)

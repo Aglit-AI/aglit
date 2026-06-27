@@ -4,8 +4,10 @@ import { RuntimeApiEndpoint } from '@aglit-ai/types';
 
 import { getRuntimeAPI } from '../../api/runtime-api';
 import {
+  WEBRTC_HOST_CURSOR_CHANNEL_LABEL,
   WEBRTC_INPUT_RELIABLE_CHANNEL_LABEL,
   WEBRTC_INPUT_VOLATILE_CHANNEL_LABEL,
+  type WebRtcHostCursorMessage,
   type WebRtcInputMessage,
   createWebRtcPeerConnectionConfiguration,
   formatWebRtcDebugPayload,
@@ -127,6 +129,10 @@ type ActiveWebRtcHostConnection = {
   typeInputTimer: number | null;
   pendingScrollInputBatch: PendingScrollInputBatch | null;
   scrollInputTimer: number | null;
+  cursorMetadataChannel: RTCDataChannel | null;
+  cursorMetadataTimer: number | null;
+  lastCursorMetadataMessage: WebRtcHostCursorMessage | null;
+  cursorMetadataFailureCount: number;
   reliableInputQueue: Promise<void>;
   lastMoveInputPerfLogAt: number;
   moveInputPerfBucket: HostWebRtcInputPerfBucket;
@@ -192,6 +198,9 @@ const DESKTOP_WEBRTC_MIN_FPS = 6;
 const DESKTOP_WEBRTC_MAX_BITRATE_BPS = 50_000_000;
 const DESKTOP_WEBRTC_NATIVE_SOURCE_LOOKUP_TIMEOUT_MS = 20_000;
 const DESKTOP_WEBRTC_NATIVE_PROGRESS_TIMEOUT_MS = 2_500;
+const DESKTOP_WEBRTC_CURSOR_METADATA_INTERVAL_MS = 66;
+const DESKTOP_WEBRTC_CURSOR_METADATA_KEEPALIVE_MS = 750;
+const DESKTOP_WEBRTC_CURSOR_METADATA_MAX_FAILURES = 5;
 const PHYSICAL_IOS_BRIDGE_BASE_URL = 'http://192.168.64.1:51873';
 const PHYSICAL_IOS_DEFAULT_UDID = '00000000-0000000000000000';
 const PHYSICAL_IOS_BUNDLE_ID = 'ai.aglit.mobile';
@@ -329,6 +338,60 @@ const isPhysicalIosWebRtcRequest = (request: RemoteDesktopWebRtcRequest): boolea
 const getPhysicalIosBridgeUdid = (_request: RemoteDesktopWebRtcRequest): string =>
   PHYSICAL_IOS_DEFAULT_UDID;
 
+type PhysicalIosBridgeDevice = {
+  udid?: string;
+  name?: string | null;
+};
+
+const fetchPhysicalIosBridgeGetJson = async <T,>(
+  path: string,
+  timeoutMs = PHYSICAL_IOS_SCREENSHOT_TIMEOUT_MS
+): Promise<T> => {
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(`${PHYSICAL_IOS_BRIDGE_BASE_URL}${path}`, {
+      method: 'GET',
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      throw new Error(`Host iPhone bridge returned HTTP ${response.status}`);
+    }
+    return (await response.json()) as T;
+  } finally {
+    window.clearTimeout(timeout);
+  }
+};
+
+const resolvePhysicalIosBridgeUdid = async (
+  request: RemoteDesktopWebRtcRequest
+): Promise<string> => {
+  const requestedUdid = getPhysicalIosBridgeUdid(request);
+  const status = await fetchPhysicalIosBridgeGetJson<{
+    ok?: boolean;
+    devices?: PhysicalIosBridgeDevice[];
+    error?: string;
+  }>('/devices');
+  if (status.ok === false) {
+    throw new Error(status.error || 'Host iPhone bridge could not list connected devices');
+  }
+  const devices = Array.isArray(status.devices) ? status.devices : [];
+  if (requestedUdid) {
+    const matchedDevice = devices.find(device => device.udid === requestedUdid);
+    if (!matchedDevice) {
+      throw new Error(
+        `Requested iPhone ${requestedUdid} is not connected or available from the host bridge.`
+      );
+    }
+    return requestedUdid;
+  }
+  const udid = devices.find(device => typeof device.udid === 'string')?.udid;
+  if (!udid) {
+    throw new Error('No connected iPhone was returned by the host bridge.');
+  }
+  return udid;
+};
+
 const fetchPhysicalIosBridgeJson = async <T,>(
   path: string,
   body: Record<string, unknown>,
@@ -382,12 +445,12 @@ const loadImageFromDataUrl = (dataUrl: string): Promise<HTMLImageElement> =>
 
 const createPhysicalIosWebRtcMediaStream = async (
   request: RemoteDesktopWebRtcRequest
-): Promise<{ mediaStream: MediaStream; cleanup: () => void }> => {
+): Promise<{ mediaStream: MediaStream; cleanup: () => void; udid: string }> => {
   if (!canUseCanvasMediaCapture()) {
     throw new Error('Canvas captureStream is not available for physical iPhone WebRTC');
   }
 
-  const udid = getPhysicalIosBridgeUdid(request);
+  const udid = await resolvePhysicalIosBridgeUdid(request);
   const canvas = document.createElement('canvas');
   canvas.width = 390;
   canvas.height = 844;
@@ -488,6 +551,7 @@ const createPhysicalIosWebRtcMediaStream = async (
 
   return {
     mediaStream,
+    udid,
     cleanup: () => {
       stopped = true;
       stopMediaStreamTracks(mediaStream);
@@ -875,11 +939,105 @@ const dispatchWebRtcInputMessage = async (
   });
 };
 
+const startHostCursorMetadataPublisher = (
+  connection: ActiveWebRtcHostConnection,
+  channel: RTCDataChannel
+): void => {
+  if (connection.request.streamType && connection.request.streamType !== 'desktop') {
+    return;
+  }
+  if (connection.cursorMetadataTimer != null) {
+    window.clearInterval(connection.cursorMetadataTimer);
+    connection.cursorMetadataTimer = null;
+  }
+
+  const electronInvoke =
+    typeof window !== 'undefined' &&
+    window.electronAPI &&
+    typeof window.electronAPI.invoke === 'function'
+      ? window.electronAPI.invoke.bind(window.electronAPI)
+      : null;
+  if (!electronInvoke) {
+    return;
+  }
+
+  const sendCursorPosition = async (): Promise<void> => {
+    if (
+      channel.readyState !== 'open' ||
+      connection.peer.connectionState === 'closed' ||
+      connection.peer.connectionState === 'failed'
+    ) {
+      return;
+    }
+    try {
+      const result = (await electronInvoke('remote-desktop:get-cursor-position', {
+        displayId: connection.request.displayId ?? null,
+      })) as
+        | {
+            success?: boolean;
+            x?: number;
+            y?: number;
+            displayId?: number | null;
+            displayBounds?: WebRtcHostCursorMessage['displayBounds'];
+            updatedAt?: number;
+            error?: string;
+          }
+        | null;
+      if (!result?.success || typeof result.x !== 'number' || typeof result.y !== 'number') {
+        throw new Error(result?.error || 'No cursor position returned');
+      }
+
+      const previous = connection.lastCursorMetadataMessage;
+      const updatedAt = typeof result.updatedAt === 'number' ? result.updatedAt : Date.now();
+      const moved = !previous || previous.x !== result.x || previous.y !== result.y;
+      const stale =
+        !previous || updatedAt - previous.updatedAt >= DESKTOP_WEBRTC_CURSOR_METADATA_KEEPALIVE_MS;
+      if (!moved && !stale) {
+        return;
+      }
+
+      const message: WebRtcHostCursorMessage = {
+        type: 'hostCursor',
+        x: result.x,
+        y: result.y,
+        displayId: typeof result.displayId === 'number' ? result.displayId : null,
+        displayBounds: result.displayBounds ?? null,
+        updatedAt,
+      };
+      if (channel.bufferedAmount > 4096) {
+        return;
+      }
+      channel.send(JSON.stringify(message));
+      connection.lastCursorMetadataMessage = message;
+      connection.cursorMetadataFailureCount = 0;
+    } catch (error) {
+      connection.cursorMetadataFailureCount += 1;
+      if (connection.cursorMetadataFailureCount >= DESKTOP_WEBRTC_CURSOR_METADATA_MAX_FAILURES) {
+        if (connection.cursorMetadataTimer != null) {
+          window.clearInterval(connection.cursorMetadataTimer);
+          connection.cursorMetadataTimer = null;
+        }
+        console.warn('[RemoteDesktopWebRtcHost] Disabled host cursor metadata after failures', {
+          webrtcSessionId: connection.request.webrtcSessionId,
+          streamId: connection.request.streamId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+  };
+
+  void sendCursorPosition();
+  connection.cursorMetadataTimer = window.setInterval(
+    () => void sendCursorPosition(),
+    DESKTOP_WEBRTC_CURSOR_METADATA_INTERVAL_MS
+  );
+};
+
 const dispatchPhysicalIosWebRtcInputMessage = async (
   request: RemoteDesktopWebRtcRequest,
   message: WebRtcInputMessage
 ): Promise<void> => {
-  const udid = getPhysicalIosBridgeUdid(request);
+  const udid = await resolvePhysicalIosBridgeUdid(request);
   const common = {
     udid,
     bundleId: PHYSICAL_IOS_BUNDLE_ID,
@@ -1442,6 +1600,16 @@ export function RemoteDesktopWebRtcHostProvider({
       window.clearTimeout(connection.scrollInputTimer);
       connection.scrollInputTimer = null;
     }
+    if (connection.cursorMetadataTimer != null) {
+      window.clearInterval(connection.cursorMetadataTimer);
+      connection.cursorMetadataTimer = null;
+    }
+    try {
+      connection.cursorMetadataChannel?.close();
+    } catch {
+      // ignore cleanup races
+    }
+    connection.cursorMetadataChannel = null;
     try {
       if (connection.mediaCleanup) {
         connection.mediaCleanup();
@@ -2270,7 +2438,7 @@ export function RemoteDesktopWebRtcHostProvider({
             sessionId: currentSessionId,
             webrtcSessionId: request.webrtcSessionId,
             streamId: request.streamId,
-            udid: getPhysicalIosBridgeUdid(normalizedRequest),
+            udid: physicalIosCapture.udid,
             startupMs: Date.now() - hostStartRequestedAt,
             videoTrackCount: displayStream.getVideoTracks().length,
           });
@@ -2603,6 +2771,10 @@ export function RemoteDesktopWebRtcHostProvider({
           typeInputTimer: null,
           pendingScrollInputBatch: null,
           scrollInputTimer: null,
+          cursorMetadataChannel: null,
+          cursorMetadataTimer: null,
+          lastCursorMetadataMessage: null,
+          cursorMetadataFailureCount: 0,
           reliableInputQueue: Promise.resolve(),
           lastMoveInputPerfLogAt: 0,
           moveInputPerfBucket: {
@@ -2612,6 +2784,34 @@ export function RemoteDesktopWebRtcHostProvider({
             totalDispatchMs: 0,
           },
         };
+        if (!normalizedRequest.streamType || normalizedRequest.streamType === 'desktop') {
+          try {
+            const cursorChannel = peer.createDataChannel(WEBRTC_HOST_CURSOR_CHANNEL_LABEL, {
+              ordered: false,
+              maxRetransmits: 0,
+            });
+            connection.cursorMetadataChannel = cursorChannel;
+            cursorChannel.onopen = () => startHostCursorMetadataPublisher(connection, cursorChannel);
+            cursorChannel.onclose = () => {
+              if (connection.cursorMetadataTimer != null) {
+                window.clearInterval(connection.cursorMetadataTimer);
+                connection.cursorMetadataTimer = null;
+              }
+            };
+            cursorChannel.onerror = () => {
+              if (connection.cursorMetadataTimer != null) {
+                window.clearInterval(connection.cursorMetadataTimer);
+                connection.cursorMetadataTimer = null;
+              }
+            };
+          } catch (error) {
+            console.warn('[RemoteDesktopWebRtcHost] Failed to create host cursor metadata channel', {
+              webrtcSessionId: request.webrtcSessionId,
+              streamId: request.streamId,
+              error,
+            });
+          }
+        }
         activeHostsRef.current.set(request.webrtcSessionId, connection);
         // Notify main process (and any awaiting connect handler) that the host peer is ready for this webrtcSessionId.
         // This allows the connectRemoteDesktopWebRtcHostHandler to await and return only after host setup, preventing
