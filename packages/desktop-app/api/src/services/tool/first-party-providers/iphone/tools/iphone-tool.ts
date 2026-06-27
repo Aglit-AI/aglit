@@ -151,15 +151,29 @@ export class IphoneTool extends BaseTool {
   }
 
   private async resolveUdid(bridgeUrl: string, requestedUdid: unknown): Promise<string> {
+    const devices = await this.listDevices(bridgeUrl);
+
     if (typeof requestedUdid === 'string' && requestedUdid.trim().length > 0) {
-      return requestedUdid.trim();
+      const udid = requestedUdid.trim();
+      const matchedDevice = devices.find(device => device.udid === udid);
+      if (!matchedDevice) {
+        throw new Error(
+          `Requested iPhone ${udid} is not connected or available from the host bridge.`
+        );
+      }
+      return udid;
     }
-    const status = await this.request(bridgeUrl, 'GET', '/devices');
-    const udid = status.devices?.find(device => typeof device.udid === 'string')?.udid;
+
+    const udid = devices.find(device => typeof device.udid === 'string')?.udid;
     if (!udid) {
       throw new Error('No connected iPhone was returned by the host bridge.');
     }
     return udid;
+  }
+
+  private async listDevices(bridgeUrl: string): Promise<BridgeDevice[]> {
+    const status = await this.request(bridgeUrl, 'GET', '/devices');
+    return Array.isArray(status.devices) ? status.devices : [];
   }
 
   private async findDevice(bridgeUrl: string, udid: string): Promise<BridgeDevice | undefined> {
