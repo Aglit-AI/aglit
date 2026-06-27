@@ -206,12 +206,20 @@ export type ChatAgentSummary = {
   name?: string;
   shortDescription?: string;
   description?: string;
+  systemPrompt?: string;
+  memoryEnabled?: boolean;
+  riskInstructions?: string;
   picture?: string | null;
   examplePhrases?: AgentExamplePhrase[];
   introductionPhrases?: string[];
   fillerPhrases?: string[];
   version?: number | null;
   toolIds?: ToolId[];
+  tools?: unknown[];
+  permissions?: unknown;
+  devices?: unknown;
+  equipment?: unknown;
+  deviceAccess?: unknown;
   /** Security config with profile IDs for browser, terminal, and desktop app */
   securityConfig?: {
     browserProfileId?: string;

@@ -223,6 +223,7 @@ interface AgentMemoryDialogProps {
   onClose: () => void;
   agentId: string;
   agentName?: string;
+  initialAgentConfig?: AgentConfigData | null;
 }
 
 export const AgentMemoryDialog = memo(function AgentMemoryDialog({
@@ -230,10 +231,11 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
   onClose,
   agentId,
   agentName,
+  initialAgentConfig = null,
 }: AgentMemoryDialogProps) {
   const { t } = useTypedTranslation();
   const [activeTab, setActiveTab] = useState<AgentMemoryTab>('overview');
-  const [agentConfig, setAgentConfig] = useState<AgentConfigData | null>(null);
+  const [agentConfig, setAgentConfig] = useState<AgentConfigData | null>(initialAgentConfig);
   const [memories, setMemories] = useState<AgentMemoriesData | null>(null);
   const [facts, setFacts] = useState<AgentFact[]>([]);
   const [memoryEnabled, setMemoryEnabled] = useState(true);
@@ -243,6 +245,22 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
   const [learningProposals, setLearningProposals] = useState<LearningProposalsFile | null>(null);
   const [loadingProposals, setLoadingProposals] = useState(false);
   const [proposalsError, setProposalsError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen || !initialAgentConfig) return;
+    setAgentConfig(previous => ({
+      ...initialAgentConfig,
+      ...(previous ?? {}),
+      securityConfig: previous?.securityConfig ?? initialAgentConfig.securityConfig,
+      toolIds: previous?.toolIds ?? initialAgentConfig.toolIds,
+      tools: previous?.tools ?? initialAgentConfig.tools,
+      permissions: previous?.permissions ?? initialAgentConfig.permissions,
+      devices: previous?.devices ?? initialAgentConfig.devices,
+      equipment: previous?.equipment ?? initialAgentConfig.equipment,
+      deviceAccess: previous?.deviceAccess ?? initialAgentConfig.deviceAccess,
+    }));
+    setMemoryEnabled(initialAgentConfig.memoryEnabled ?? true);
+  }, [initialAgentConfig, isOpen]);
 
   // For editing facts
   const [editingFactId, setEditingFactId] = useState<string | null>(null);
@@ -369,6 +387,10 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
         );
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to load memories');
+        if (initialAgentConfig) {
+          setAgentConfig(previous => previous ?? initialAgentConfig);
+          setMemories(previous => previous ?? { overall: null, apps: {}, websites: {} });
+        }
       } finally {
         setLoading(false);
       }
@@ -390,7 +412,7 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
 
     void fetchMemories();
     void fetchSttCorrections();
-  }, [isOpen, agentId, executeTool]);
+  }, [isOpen, agentId, initialAgentConfig, executeTool]);
 
   const fetchLearningProposals = useCallback(async () => {
     setLoadingProposals(true);

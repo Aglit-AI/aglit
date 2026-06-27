@@ -139,12 +139,29 @@ export const toAgentSummary = (
     name: input.name,
     shortDescription: input.shortDescription,
     description: input.description,
+    systemPrompt:
+      typeof (input as { systemPrompt?: unknown }).systemPrompt === 'string'
+        ? (input as { systemPrompt: string }).systemPrompt
+        : undefined,
+    memoryEnabled:
+      typeof (input as { memoryEnabled?: unknown }).memoryEnabled === 'boolean'
+        ? (input as { memoryEnabled: boolean }).memoryEnabled
+        : undefined,
+    riskInstructions:
+      typeof (input as { riskInstructions?: unknown }).riskInstructions === 'string'
+        ? (input as { riskInstructions: string }).riskInstructions
+        : undefined,
     picture: resolvedPicture,
     examplePhrases: input.examplePhrases ?? [],
     introductionPhrases,
     fillerPhrases,
     version: typeof inputVersion === 'number' ? inputVersion : null,
     toolIds,
+    tools: (input as { tools?: unknown[] }).tools,
+    permissions: (input as { permissions?: unknown }).permissions,
+    devices: (input as { devices?: unknown }).devices,
+    equipment: (input as { equipment?: unknown }).equipment,
+    deviceAccess: (input as { deviceAccess?: unknown }).deviceAccess,
     securityConfig,
     providerSettings: inputProviderSettings,
     wakeWords,
