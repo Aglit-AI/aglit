@@ -35,9 +35,7 @@ function lowerDeployProcessPriority() {
 
 lowerDeployProcessPriority();
 
-function enableLowResourceManagedFastDefaults({
-  managedRollout = false,
-} = {}) {
+function enableLowResourceManagedFastDefaults({ managedRollout = false } = {}) {
   if (!managedRollout) {
     return;
   }
@@ -47,8 +45,7 @@ function enableLowResourceManagedFastDefaults({
 
   process.env.AGLIT_DEPLOY_LOWER_PRIORITY = process.env.AGLIT_DEPLOY_LOWER_PRIORITY || '1';
   process.env.AGLIT_DEPLOY_CPU_GOVERNOR = process.env.AGLIT_DEPLOY_CPU_GOVERNOR || '1';
-  process.env.AGLIT_DEPLOY_NODE_OLD_SPACE_MB =
-    process.env.AGLIT_DEPLOY_NODE_OLD_SPACE_MB || '2048';
+  process.env.AGLIT_DEPLOY_NODE_OLD_SPACE_MB = process.env.AGLIT_DEPLOY_NODE_OLD_SPACE_MB || '2048';
   process.env.AGLIT_DEPLOY_HOST_PRESSURE_GUARD =
     process.env.AGLIT_DEPLOY_HOST_PRESSURE_GUARD || '1';
   process.env.AGLIT_DEPLOY_HOST_PRESSURE_MAX_WAIT_MS =
@@ -57,13 +54,10 @@ function enableLowResourceManagedFastDefaults({
     process.env.AGLIT_DEPLOY_HOST_PRESSURE_LOAD_RATIO || '3.5';
   process.env.AGLIT_DEPLOY_HOST_PRESSURE_FREE_MEM_MB =
     process.env.AGLIT_DEPLOY_HOST_PRESSURE_FREE_MEM_MB || '1024';
-  process.env.AGLIT_LOW_RESOURCE_ALWAYS_YIELD =
-    process.env.AGLIT_LOW_RESOURCE_ALWAYS_YIELD || '1';
-  process.env.AGLIT_LOW_RESOURCE_THROTTLE =
-    process.env.AGLIT_LOW_RESOURCE_THROTTLE || '0';
+  process.env.AGLIT_LOW_RESOURCE_ALWAYS_YIELD = process.env.AGLIT_LOW_RESOURCE_ALWAYS_YIELD || '1';
+  process.env.AGLIT_LOW_RESOURCE_THROTTLE = process.env.AGLIT_LOW_RESOURCE_THROTTLE || '0';
   process.env.AGLIT_LOW_RESOURCE_NICE = process.env.AGLIT_LOW_RESOURCE_NICE || '18';
-  process.env.AGLIT_LOW_RESOURCE_HIGH_RUN_MS =
-    process.env.AGLIT_LOW_RESOURCE_HIGH_RUN_MS || '350';
+  process.env.AGLIT_LOW_RESOURCE_HIGH_RUN_MS = process.env.AGLIT_LOW_RESOURCE_HIGH_RUN_MS || '350';
   process.env.AGLIT_LOW_RESOURCE_HIGH_PAUSE_MS =
     process.env.AGLIT_LOW_RESOURCE_HIGH_PAUSE_MS || '1400';
   process.env.AGLIT_LOW_RESOURCE_EXTREME_RUN_MS =
@@ -123,7 +117,9 @@ function lowerPriorityCommand(command) {
 function deployCommandEnv(env = process.env) {
   const nextEnv = { ...env };
   const oldSpaceMb = Number.parseInt(
-    String(process.env.AGLIT_DEPLOY_NODE_OLD_SPACE_MB || nextEnv.AGLIT_DEPLOY_NODE_OLD_SPACE_MB || ''),
+    String(
+      process.env.AGLIT_DEPLOY_NODE_OLD_SPACE_MB || nextEnv.AGLIT_DEPLOY_NODE_OLD_SPACE_MB || ''
+    ),
     10
   );
   if (Number.isFinite(oldSpaceMb) && oldSpaceMb > 0) {
@@ -166,14 +162,8 @@ function waitForSafeHostPressure(commandLabel) {
     return;
   }
 
-  const maxLoadRatio = parseDeployNumber(
-    process.env.AGLIT_DEPLOY_HOST_PRESSURE_LOAD_RATIO,
-    3.5
-  );
-  const minFreeMemMb = parseDeployNumber(
-    process.env.AGLIT_DEPLOY_HOST_PRESSURE_FREE_MEM_MB,
-    1024
-  );
+  const maxLoadRatio = parseDeployNumber(process.env.AGLIT_DEPLOY_HOST_PRESSURE_LOAD_RATIO, 3.5);
+  const minFreeMemMb = parseDeployNumber(process.env.AGLIT_DEPLOY_HOST_PRESSURE_FREE_MEM_MB, 1024);
   const maxWaitMs = Math.max(
     0,
     Math.floor(parseDeployNumber(process.env.AGLIT_DEPLOY_HOST_PRESSURE_MAX_WAIT_MS, 8 * 60 * 1000))
@@ -201,7 +191,9 @@ function waitForSafeHostPressure(commandLabel) {
       throw new Error(
         `Refusing to start deploy command because host pressure stayed high for ${(
           elapsedMs / 1000
-        ).toFixed(1)}s before ${commandLabel}: ${reason}. Wait for the machine to settle or set AGLIT_DEPLOY_HOST_PRESSURE_GUARD=0 for an intentional override.`
+        ).toFixed(
+          1
+        )}s before ${commandLabel}: ${reason}. Wait for the machine to settle or set AGLIT_DEPLOY_HOST_PRESSURE_GUARD=0 for an intentional override.`
       );
     }
 
@@ -471,9 +463,7 @@ const DEFAULT_DEPLOY_LOCK_STALE_MS = 6 * 60 * 60 * 1000;
 const DEFAULT_ASYNC_COMMAND_TIMEOUT_MS = 0;
 const DEFAULT_MANAGED_UI_BUILD_TIMEOUT_MS = Math.max(
   1,
-  Math.floor(
-    parseDeployNumber(process.env.AGLIT_DEPLOY_MANAGED_UI_BUILD_TIMEOUT_MS, 8 * 60 * 1000)
-  )
+  Math.floor(parseDeployNumber(process.env.AGLIT_DEPLOY_MANAGED_UI_BUILD_TIMEOUT_MS, 8 * 60 * 1000))
 );
 const DEFAULT_DEPLOY_PREFLIGHT_TIMEOUT_MS = 60 * 1000;
 const DEFAULT_RELEASE_UPLOAD_TIMEOUT_MS = 60 * 60 * 1000;
@@ -573,7 +563,6 @@ const MANAGED_NX_WORKSPACE_BUILD_PROJECTS = [
   '@aglit-ai/template-workspace',
   '@aglit-ai/default-workspace',
   '@aglit-ai/aglit-workspace',
-  '@aglit-ai/anthropic-aglit-workspace',
   '@aglit-ai/enterprise-workspace',
 ];
 const MANAGED_NX_WORKSPACE_BUILD_RULES = [
@@ -588,7 +577,6 @@ const MANAGED_NX_WORKSPACE_BUILD_RULES = [
     dependents: [
       '@aglit-ai/default-workspace',
       '@aglit-ai/aglit-workspace',
-      '@aglit-ai/anthropic-aglit-workspace',
       '@aglit-ai/enterprise-workspace',
     ],
   },
@@ -600,11 +588,6 @@ const MANAGED_NX_WORKSPACE_BUILD_RULES = [
   {
     project: '@aglit-ai/aglit-workspace',
     trackedPrefixes: ['packages/aglit-workspace/'],
-    dependents: [],
-  },
-  {
-    project: '@aglit-ai/anthropic-aglit-workspace',
-    trackedPrefixes: ['packages/anthropic-aglit-workspace/'],
     dependents: [],
   },
   {
@@ -682,9 +665,9 @@ const MANAGED_DESKTOP_TARGET_RULES = {
     'packages/desktop-app/resources/',
     'packages/default-workspace/',
   ],
-  'build-screen-capture-helper': [
-    'packages/desktop-app/native/screen-capture-helper/',
-    'packages/desktop-app/scripts/build-screen-capture-helper.js',
+  'build-macos-input-helper': [
+    'packages/desktop-app/native/macos-input-helper/',
+    'packages/desktop-app/scripts/build-macos-input-helper.js',
   ],
   'sync-interfaces': [
     'scripts/sync/',
@@ -705,8 +688,8 @@ const MANAGED_FAST_PATH_ALLOWED_PREFIXES = [
   'packages/desktop-app/scripts/build-electron-main.js',
   'packages/desktop-app/scripts/write-build-info.js',
   'packages/desktop-app/scripts/build-mcp-stdio-server.js',
-  'packages/desktop-app/scripts/build-screen-capture-helper.js',
-  'packages/desktop-app/native/screen-capture-helper/',
+  'packages/desktop-app/scripts/build-macos-input-helper.js',
+  'packages/desktop-app/native/macos-input-helper/',
   'packages/desktop-app/scripts/bundle-node.js',
   'packages/desktop-app/scripts/sync-runtime-scripts.js',
   'packages/desktop-app/scripts/sync-managed-unpacked-runtime.js',
@@ -717,7 +700,6 @@ const MANAGED_FAST_PATH_ALLOWED_PREFIXES = [
   'packages/default-workspace/',
   'packages/template-workspace/',
   'packages/aglit-workspace/',
-  'packages/anthropic-aglit-workspace/',
   'packages/enterprise-workspace/',
   'scripts/sync/',
 ];
@@ -755,7 +737,7 @@ const MANAGED_FAST_PATH_BLOCKED_PREFIXES = [
   'packages/desktop-app/scripts/notarize',
   'packages/desktop-app/scripts/bundle-python',
   'packages/desktop-app/scripts/bundle-python-venvs',
-  'packages/desktop-app/scripts/build:screen-capture-helper',
+  'packages/desktop-app/scripts/build:macos-input-helper',
   'packages/desktop-app/scripts/build:camera-capture-helper',
   'packages/desktop-app/scripts/build:sdk-xpc-client',
   'packages/desktop-app/scripts/build:sdk-xpc-broker',
@@ -1421,8 +1403,12 @@ function signManagedMacBundleForTcc(appPath) {
   log('Pre-cleaning staged bundle for TCC signing (xattr + perms)...');
   run(`xattr -cr ${quote(appPath)} || true`, { cwd: DESKTOP_APP_DIR });
   run(`chmod -R u+rwX ${quote(appPath)} || true`, { cwd: DESKTOP_APP_DIR });
-  run(`find ${quote(appPath)} -type d -exec chmod 755 {} + 2>/dev/null || true`, { cwd: DESKTOP_APP_DIR });
-  run(`find ${quote(appPath)} -type f -exec chmod u+rw {} + 2>/dev/null || true`, { cwd: DESKTOP_APP_DIR });
+  run(`find ${quote(appPath)} -type d -exec chmod 755 {} + 2>/dev/null || true`, {
+    cwd: DESKTOP_APP_DIR,
+  });
+  run(`find ${quote(appPath)} -type f -exec chmod u+rw {} + 2>/dev/null || true`, {
+    cwd: DESKTOP_APP_DIR,
+  });
 
   log(`Signing managed macOS bundle with "${identity}" for stable TCC identity...`);
   run(
@@ -3631,7 +3617,7 @@ function buildManagedMacBundleArtifacts({
   if (reuseManagedFastPathArtifacts) {
     log('Skipping helper rebuilds; fast-path helper artifacts are already prepared.');
   } else {
-    run('pnpm run build:screen-capture-helper', { env: helperBuildEnv, cwd: DESKTOP_APP_DIR });
+    run('pnpm run build:macos-input-helper', { env: helperBuildEnv, cwd: DESKTOP_APP_DIR });
     run('pnpm run build:camera-capture-helper', { env, cwd: DESKTOP_APP_DIR });
     if (process.env.AGLIT_ENABLE_HOME_ASSISTANT_HELPER_BUILD === '1') {
       run('pnpm run build:home-assistant-helper', { env, cwd: DESKTOP_APP_DIR });
@@ -3671,7 +3657,9 @@ function buildManagedMacBundleArtifacts({
   // If it's still missing, force one more build:ui so we don't abort packaging (which has been blocking
   // delivery of the TCC cleanup code to the guest, leaving dozens of old Aglit grants in the DB).
   if (!fs.existsSync(distIndexHtml)) {
-    log('dist/index.html still missing after the conditional build:ui; forcing another build:ui to unblock packaging...');
+    log(
+      'dist/index.html still missing after the conditional build:ui; forcing another build:ui to unblock packaging...'
+    );
     run('pnpm run build:ui:raw', {
       env,
       cwd: DESKTOP_APP_DIR,
@@ -3679,7 +3667,9 @@ function buildManagedMacBundleArtifacts({
     });
   }
   if (!fs.existsSync(distIndexHtml)) {
-    throw new Error('dist/index.html is still missing after forced build:ui in managed fast-path packaging. Run pnpm run clean:dist && pnpm run build:ui locally and retry the deploy.');
+    throw new Error(
+      'dist/index.html is still missing after forced build:ui in managed fast-path packaging. Run pnpm run clean:dist && pnpm run build:ui locally and retry the deploy.'
+    );
   }
   if (reuseManagedFastPathArtifacts) {
     log('Skipping build-api; fast-path API artifacts are already prepared.');
@@ -4306,11 +4296,13 @@ function buildManagedFastPathArtifacts({
     delete helperBuildEnv.SKIP_CODE_SIGNING;
   }
   delete helperBuildEnv.CSC_FOR_PULL_REQUEST;
-  run('pnpm run build:screen-capture-helper', { env: helperBuildEnv, cwd: DESKTOP_APP_DIR });
+  run('pnpm run build:macos-input-helper', { env: helperBuildEnv, cwd: DESKTOP_APP_DIR });
 
   if (cleanedDist || shouldRunManagedDesktopTarget('prepare-runtime', changedFiles)) {
     if (cleanedDist && !shouldRunManagedDesktopTarget('prepare-runtime', changedFiles)) {
-      log('Running prepare-runtime for managed fast path because clean:dist removed packaged runtime assets.');
+      log(
+        'Running prepare-runtime for managed fast path because clean:dist removed packaged runtime assets.'
+      );
     }
     run('pnpm run prepare:runtime', { env, cwd: DESKTOP_APP_DIR });
   } else {
@@ -5359,7 +5351,9 @@ async function prepareManagedMacFastPayload({
         extraArgs: ['--no-sign'],
       };
     }
-    log('No reusable managed macOS bundle skeleton found; packaging a coherent staged full bundle.');
+    log(
+      'No reusable managed macOS bundle skeleton found; packaging a coherent staged full bundle.'
+    );
   } else {
     log('Packaging a coherent staged full bundle for managed macOS fast rollout.');
   }

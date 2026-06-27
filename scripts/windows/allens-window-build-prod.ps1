@@ -65,7 +65,6 @@ Invoke-Checked pnpm --filter @aglit-ai/public-api-client run build
 Invoke-Checked pnpm --filter @aglit-ai/template-workspace run build
 Invoke-Checked pnpm --filter @aglit-ai/default-workspace run build
 Invoke-Checked pnpm --filter @aglit-ai/aglit-workspace run build
-Invoke-Checked pnpm --filter @aglit-ai/anthropic-aglit-workspace run build
 Invoke-Checked pnpm --filter @aglit-ai/enterprise-workspace run build
 Invoke-CheckedCmd ($buildEnv + 'pnpm --filter @aglit-ai/desktop-app run build:api')
 Invoke-CheckedCmd ($buildEnv + 'pnpm --filter @aglit-ai/desktop-app run build:electron')

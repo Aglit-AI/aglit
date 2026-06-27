@@ -79,7 +79,7 @@ if (serial) {
     baseDelayMs: 15000,
     retryable: isRetryablePrebuildFailure,
   });
-  run('pnpm run build:screen-capture-helper');
+  run('pnpm run build:macos-input-helper');
   run('pnpm run build:camera-capture-helper');
   run('pnpm run build:windows-audio-capture-helper');
   run('pnpm run build:windows-window-enumeration-helper');
@@ -97,7 +97,7 @@ if (serial) {
   runWithRetries(
     'concurrently -g ' +
       '"pnpm run build:deps" ' +
-      '"pnpm run build:screen-capture-helper" ' +
+      '"pnpm run build:macos-input-helper" ' +
       '"pnpm run build:camera-capture-helper" ' +
       '"pnpm run build:windows-audio-capture-helper" ' +
       '"pnpm run build:windows-window-enumeration-helper" ' +

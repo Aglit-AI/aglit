@@ -981,12 +981,6 @@ async function main() {
     );
     await runCommand(
       'pnpm',
-      ['--filter', '@aglit-ai/anthropic-aglit-workspace', 'run', 'build'],
-      ROOT_DIR,
-      'ANTHROPIC-AGLIT-BUILD'
-    );
-    await runCommand(
-      'pnpm',
       ['--filter', '@aglit-ai/enterprise-workspace', 'run', 'build'],
       ROOT_DIR,
       'ENTERPRISE-WORKSPACE-BUILD'
@@ -1038,15 +1032,6 @@ async function main() {
           ['--filter', '@aglit-ai/aglit-workspace', 'run', 'watch'],
           ROOT_DIR,
           'AGLIT-AGLIT-WATCH'
-        )
-      );
-      await new Promise(resolve => setTimeout(resolve, 2000));
-      watchers.push(
-        runCommandBackground(
-          'pnpm',
-          ['--filter', '@aglit-ai/anthropic-aglit-workspace', 'run', 'watch'],
-          ROOT_DIR,
-          'ANTHROPIC-AGLIT-WATCH'
         )
       );
       await new Promise(resolve => setTimeout(resolve, 2000));

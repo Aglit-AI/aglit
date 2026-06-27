@@ -68,14 +68,14 @@ const resolveWorkerPath = (): string => {
     return workerPath;
   }
 
-  const candidates = PathManager.getScreenCaptureHelperCandidates();
+  const candidates = PathManager.getMacosInputHelperCandidates();
   const resolved = candidates.find(candidate => fs.existsSync(candidate));
   if (!resolved) {
     throw new Error(
       [
         'macOS WebRTC input helper not found.',
         ...candidates.map(candidate => `- ${candidate}`),
-        'Build the helper via `pnpm --filter @aglit-ai/desktop-app run build:screen-capture-helper`.',
+        'Build the helper via `pnpm --filter @aglit-ai/desktop-app run build:macos-input-helper`.',
       ].join('\n')
     );
   }
@@ -164,8 +164,8 @@ const startWorker = (): Promise<void> => {
     env: {
       ...process.env,
       AGLIT_SUPPRESS_STDIO_LOGS: '1',
-      AGLIT_SCK_LOG_PATH: path.join(logDir, 'screen-capture-helper.log'),
-      AGLIT_SCK_HELPER_VERBOSE: process.env.AGLIT_SCK_HELPER_VERBOSE ?? '',
+      AGLIT_MAC_INPUT_HELPER_LOG_PATH: path.join(logDir, 'macos-input-helper.log'),
+      AGLIT_MAC_INPUT_HELPER_VERBOSE: process.env.AGLIT_MAC_INPUT_HELPER_VERBOSE ?? '',
     },
   });
   if (worker.stdin?.setDefaultEncoding) {

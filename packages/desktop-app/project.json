@@ -5,7 +5,6 @@
     "@aglit-ai/public-api-client",
     "@aglit-ai/template-workspace",
     "@aglit-ai/aglit-workspace",
-    "@aglit-ai/anthropic-aglit-workspace",
     "@aglit-ai/enterprise-workspace"
   ],
   "namedInputs": {
