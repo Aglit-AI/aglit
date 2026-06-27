@@ -217,12 +217,13 @@ const DEFAULT_FORMAT_TIMESTAMP = (value: Date | string): string => {
 };
 
 const EXCALIDRAW_ATTACHMENT_MIME = 'application/vnd.excalidraw+json';
-const PUBLIC_CHAT_SIDEBAR_MIN_WIDTH_PX = 360;
+const PUBLIC_CHAT_SIDEBAR_MIN_WIDTH_PX = 430;
 const PUBLIC_CHAT_MOBILE_LANDSCAPE_MIN_WIDTH_PX = 260;
 const PUBLIC_CHAT_SPLIT_MIN_SCREEN_WIDTH_PX = 1024;
 const PUBLIC_CHAT_DESKTOP_STREAM_BASIS_PERCENT = 72;
 const PUBLIC_CHAT_DESKTOP_STREAM_MIN_PERCENT = 48;
-const PUBLIC_CHAT_DESKTOP_STREAM_MAX_PERCENT = 82;
+const PUBLIC_CHAT_DESKTOP_STREAM_MAX_PERCENT = 70;
+const PUBLIC_CHAT_SPLIT_GUTTER_WIDTH_PX = 28;
 const PUBLIC_CHAT_MOBILE_LANDSCAPE_MIN_SCREEN_WIDTH_PX = 640;
 const PUBLIC_CHAT_MOBILE_LANDSCAPE_STREAM_BASIS_PERCENT = 64;
 const PUBLIC_CHAT_MOBILE_LANDSCAPE_STREAM_MIN_PERCENT = 40;
@@ -680,6 +681,19 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [desktopStreamPercent, setDesktopStreamPercent] = useState(
     PUBLIC_CHAT_DESKTOP_STREAM_BASIS_PERCENT
   );
+  const effectiveDesktopStreamPercent = useMemo(() => {
+    if (isMobileLandscapeSplitViewport || typeof window === 'undefined') {
+      return desktopStreamPercent;
+    }
+    const { width } = getViewportDimensions();
+    const availableWidth = Math.max(width, 1);
+    const reservedChatWidth = PUBLIC_CHAT_SIDEBAR_MIN_WIDTH_PX + PUBLIC_CHAT_SPLIT_GUTTER_WIDTH_PX;
+    const maxByViewport = Math.max(
+      PUBLIC_CHAT_DESKTOP_STREAM_MIN_PERCENT,
+      ((availableWidth - reservedChatWidth) / availableWidth) * 100
+    );
+    return Math.min(desktopStreamPercent, PUBLIC_CHAT_DESKTOP_STREAM_MAX_PERCENT, maxByViewport);
+  }, [desktopStreamPercent, isMobileLandscapeSplitViewport]);
   const isDesktopSplitLayout = isSplitLayoutEnabled && isSplitWideViewport;
   const shouldUseDesktopSplitLayout = isDesktopSplitLayout && !isSplitStreamPaneCollapsed;
   const shouldKeepPrimaryStreamClosedByDefault =
@@ -6897,7 +6911,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           borderless={true}
           className="h-full w-full overflow-hidden border-0 bg-transparent shadow-none"
           suppressInteractionBlockedNotice={false}
-          suppressInternalLandscapeRotation={isMobileEmbeddedPublicChat || isMobileLandscapeSplitViewport}
+          suppressInternalLandscapeRotation={
+            isMobileEmbeddedPublicChat || isMobileLandscapeSplitViewport
+          }
           suppressStatusOverlay={false}
           onClose={handleClosePublicStreamPane}
           onOpenStream={openLiveStreamWithTracking}
@@ -7046,6 +7062,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                 ? 'flex-row'
                 : 'flex-col md:flex-row'
           }`}
+          style={
+            shouldRenderPublicSplitLayout && !workspaceThemeActive
+              ? { background: '#020617' }
+              : undefined
+          }
         >
           <section
             className={`flex min-h-0 min-w-0 bg-transparent ${
@@ -7062,14 +7083,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             style={{
               ...(shouldRenderPublicSplitLayout && isMobileLandscapeSplitViewport
                 ? {
-                    flexBasis: `${mobileLandscapeStreamPercent}%`,
-                    maxWidth: `${mobileLandscapeStreamPercent}%`,
+                    flexBasis: `calc(${mobileLandscapeStreamPercent}% - ${PUBLIC_CHAT_SPLIT_GUTTER_WIDTH_PX / 2}px)`,
+                    maxWidth: `calc(${mobileLandscapeStreamPercent}% - ${PUBLIC_CHAT_SPLIT_GUTTER_WIDTH_PX / 2}px)`,
                   }
                 : {}),
               ...(shouldRenderPublicSplitLayout && !isMobileLandscapeSplitViewport
                 ? {
-                    flexBasis: `${desktopStreamPercent}%`,
-                    maxWidth: `${desktopStreamPercent}%`,
+                    flexBasis: `calc(${effectiveDesktopStreamPercent}% - ${PUBLIC_CHAT_SPLIT_GUTTER_WIDTH_PX / 2}px)`,
+                    maxWidth: `calc(${effectiveDesktopStreamPercent}% - ${PUBLIC_CHAT_SPLIT_GUTTER_WIDTH_PX / 2}px)`,
                   }
                 : {}),
               ...(workspaceThemeActive
@@ -7087,7 +7108,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               type="button"
               aria-label="Resize stream and chat panes"
               onPointerDown={handleMobileSplitResizePointerDown}
-              className="relative z-20 flex w-7 flex-none cursor-col-resize touch-none items-center justify-center border-0 bg-transparent text-neutral-400 outline-none transition hover:bg-transparent focus-visible:ring-2 focus-visible:ring-neutral-300/70"
+              className="relative z-20 flex w-7 flex-none cursor-col-resize touch-none items-center justify-center border-0 bg-slate-950 text-neutral-400 outline-none transition hover:bg-slate-900 focus-visible:ring-2 focus-visible:ring-neutral-300/70"
             >
               <span className="h-12 w-1 rounded-full bg-neutral-400/45" />
             </button>
@@ -7096,7 +7117,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               type="button"
               aria-label="Resize stream and chat panes"
               onPointerDown={handleDesktopSplitResizePointerDown}
-              className="relative z-20 hidden w-7 flex-none cursor-col-resize touch-none items-center justify-center border-0 bg-transparent text-neutral-400 outline-none transition hover:bg-transparent focus-visible:ring-2 focus-visible:ring-neutral-300/70 md:flex"
+              className="relative z-20 hidden w-7 flex-none cursor-col-resize touch-none items-center justify-center border-0 bg-slate-950 text-neutral-400 outline-none transition hover:bg-slate-900 focus-visible:ring-2 focus-visible:ring-neutral-300/70 md:flex"
             >
               <span className="h-14 w-1 rounded-full bg-neutral-400/45" />
             </button>
@@ -7111,14 +7132,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               style={{
                 ...(isMobileLandscapeSplitViewport
                   ? {
-                      flexBasis: `${100 - mobileLandscapeStreamPercent}%`,
-                      maxWidth: `${100 - mobileLandscapeStreamPercent}%`,
+                      flexBasis: `calc(${100 - mobileLandscapeStreamPercent}% - ${PUBLIC_CHAT_SPLIT_GUTTER_WIDTH_PX / 2}px)`,
+                      maxWidth: `calc(${100 - mobileLandscapeStreamPercent}% - ${PUBLIC_CHAT_SPLIT_GUTTER_WIDTH_PX / 2}px)`,
                     }
                   : {}),
                 ...(!isMobileLandscapeSplitViewport
                   ? {
-                      flexBasis: `${100 - desktopStreamPercent}%`,
-                      maxWidth: `${100 - desktopStreamPercent}%`,
+                      flexBasis: `calc(${100 - effectiveDesktopStreamPercent}% - ${PUBLIC_CHAT_SPLIT_GUTTER_WIDTH_PX / 2}px)`,
+                      maxWidth: `calc(${100 - effectiveDesktopStreamPercent}% - ${PUBLIC_CHAT_SPLIT_GUTTER_WIDTH_PX / 2}px)`,
                     }
                   : {}),
                 minWidth: isMobileLandscapeSplitViewport

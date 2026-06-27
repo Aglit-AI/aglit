@@ -928,6 +928,12 @@ export const getExplicitAgentIdFromLocation = (): string | null => {
  */
 const prefixPathForContext = (context: ChatContext, path: string): string => {
   if (context === 'desktop') {
+    if (
+      shouldUseDesktopLocalApiBaseForBrowserRuntime(context) &&
+      !isDesktopBrowserToolExecutionPath(path)
+    ) {
+      return path;
+    }
     if (shouldUseBrowserPublicApiNamespace()) {
       const normalizedPath = path.startsWith('/') ? path : `/${path}`;
       if (normalizedPath.startsWith('/api/')) {

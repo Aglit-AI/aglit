@@ -205,6 +205,21 @@ describe('RuntimeAPI remote routing', () => {
     expect(String(url)).not.toContain('agentId=');
   });
 
+  it('does not add the public /api namespace to desktop local runtime init calls', async () => {
+    (global.fetch as jest.Mock).mockResolvedValue(
+      createMockResponse(200, { success: true, sessionId: 'session_demo_123' })
+    );
+
+    window.history.replaceState({}, '', '/');
+
+    const api = new RuntimeAPI({ context: 'desktop', agentId: 'root-agent' });
+    await api.initSession({ agentId: 'root-agent' });
+
+    const [url] = (global.fetch as jest.Mock).mock.calls[0] ?? [];
+    expect(String(url)).toBe('http://127.0.0.1:49217/chats/init');
+    expect(String(url)).not.toContain('/api/chats/init');
+  });
+
   it('sends scoped remote messages with explicit body agentId and no agentId query param', async () => {
     (encryptPayload as jest.Mock).mockImplementation(async payload => ({
       _aglitEncrypted: true,
