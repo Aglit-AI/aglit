@@ -1493,6 +1493,35 @@ export const SettingsDialog = memo(function SettingsDialog({
     });
   }, [defaultSection, isOpen, settingsSectionItems, settingsTab]);
 
+  useEffect(() => {
+    if (!isOpen || settingsTab !== 'billing' || billingLoading || billingReceipts.length > 0) {
+      return;
+    }
+
+    let cancelled = false;
+    setBillingLoading(true);
+    setBillingError(null);
+    typedApi
+      .get<{ receipts?: SubscriptionReceiptRow[] }>('/subscriptions/receipts')
+      .then(response => {
+        if (cancelled) return;
+        setBillingReceipts(Array.isArray(response.receipts) ? response.receipts : []);
+      })
+      .catch(error => {
+        if (cancelled) return;
+        setBillingError(error instanceof Error ? error.message : 'Failed to load receipts');
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setBillingLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [billingLoading, billingReceipts.length, isOpen, settingsTab]);
+
   const selectedTeamUsers = useMemo(() => {
     if (!selectedTeamId) {
       return [] as CompanyUserRow[];
