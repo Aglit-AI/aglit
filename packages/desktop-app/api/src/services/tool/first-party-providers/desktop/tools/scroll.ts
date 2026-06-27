@@ -237,6 +237,7 @@ export class DesktopScrollTool extends BaseDesktopTool {
 
       const source = initiatedByUser ? 'user' : 'automation';
 
+      const inputModeValue = inputMode as string;
       return this.formatSuccessResult(
         `Scrolled ${direction} by ${amount}px\n\n` +
           `**Direction:** ${direction}\n` +
@@ -244,9 +245,9 @@ export class DesktopScrollTool extends BaseDesktopTool {
           `**Location:** ${locationStr}\n` +
           `**Method:** ${method}\n` +
           `**Input Mode:** ${
-            inputMode === 'background'
+            inputModeValue === 'background'
               ? 'Background (no focus change)'
-              : inputMode === 'direct'
+              : inputModeValue === 'direct'
                 ? 'Direct macOS helper (no explicit focus)'
                 : 'Global event stream'
           }`,

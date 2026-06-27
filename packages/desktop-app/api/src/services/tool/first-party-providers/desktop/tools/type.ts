@@ -14,7 +14,6 @@ import {
   isBackgroundInputAllowed,
   shouldAvoidForegroundFallback,
 } from '../utils/background-input-whitelist';
-import { dispatchDirectMacType } from '../utils/direct-macos-input';
 
 /**
  * Type tool - types text into a specific application window without stealing focus
@@ -217,39 +216,29 @@ export class DesktopTypeTool extends BaseDesktopTool {
           );
         }
         console.warn(
-          '⚠️  [DesktopType] Background typing unavailable; evaluating direct/no-focus fallback.'
+          '⚠️  [DesktopType] Background typing unavailable; using foreground/global automation path.'
         );
         const foregroundType = async () => {
-          if (process.platform === 'darwin' && !allowExplicitFocus) {
-            await sendAutocompleteEscape('before');
-            const dispatched = await dispatchDirectMacType(processedText, targetPid);
-            if (!dispatched) {
-              throw new Error('Direct macOS typing was not available');
+          if (allowExplicitFocus) {
+            try {
+              await this.desktopService.focusWindow(
+                appId,
+                windowId,
+                targetWindow?.ownerName || appName
+              );
+            } catch (focusError) {
+              console.warn(
+                `⚠️  [DesktopType] Focus attempt failed for ${appName}:`,
+                focusError instanceof Error ? focusError.message : focusError
+              );
             }
-            await sendAutocompleteEscape('after');
-            method = 'direct_macos_helper';
-            inputMode = 'direct';
-            console.log('✅ [DesktopType] Text typed through direct macOS helper');
-            return;
-          }
-
-          try {
-            await this.desktopService.focusWindow(
-              appId,
-              windowId,
-              targetWindow?.ownerName || appName
-            );
-          } catch (focusError) {
-            console.warn(
-              `⚠️  [DesktopType] Focus attempt failed for ${appName}:`,
-              focusError instanceof Error ? focusError.message : focusError
-            );
           }
 
           await sendAutocompleteEscape('before');
           await this.desktopService.type(processedText, delay);
           await sendAutocompleteEscape('after');
           method = this.desktopService.getAutomationMethod();
+          inputMode = method === 'macos_input_helper' ? 'direct' : 'global_event';
           console.log(`✅ [DesktopType] Text typed using ${method}`);
         };
 
