@@ -2916,7 +2916,7 @@ export const TasksPage = React.memo(function TasksPage() {
                                 onClick={() => toggleTaskTag(tag)}
                                 className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition ${
                                   selected
-                                    ? 'border-cyan-700 bg-cyan-700 text-white'
+                                    ? 'border-neutral-950 bg-neutral-950 text-white'
                                     : 'border-neutral-200 bg-white text-neutral-600 hover:border-neutral-300'
                                 }`}
                                 aria-pressed={selected}

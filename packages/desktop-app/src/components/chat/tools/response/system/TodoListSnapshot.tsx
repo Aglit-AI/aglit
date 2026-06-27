@@ -60,7 +60,7 @@ export const TodoListSnapshot = memo(({ todos, maxItems = 10 }: TodoListSnapshot
           {t('toolResponse.countDone', { count: counts.completed })}
         </span>
         {counts.inProgress > 0 && (
-          <span className="text-sky-400">
+          <span className="text-white">
             {t('toolResponse.countInProgress', { count: counts.inProgress })}
           </span>
         )}
@@ -93,7 +93,7 @@ const TodoItemRow = memo(({ item }: TodoItemRowProps) => {
         return <XCircle size={12} className="text-rose-400 shrink-0" />;
       case 'in_progress':
       case 'processing':
-        return <CircleDot size={12} className="text-sky-400 shrink-0 animate-pulse" />;
+        return <CircleDot size={12} className="text-white shrink-0 animate-pulse" />;
       case 'pending':
       default:
         return <Circle size={12} className="text-slate-400 shrink-0" />;
@@ -108,7 +108,7 @@ const TodoItemRow = memo(({ item }: TodoItemRowProps) => {
         return 'border-rose-500/30 bg-rose-500/5';
       case 'in_progress':
       case 'processing':
-        return 'border-sky-500/30 bg-sky-500/5';
+        return 'border-white/20 bg-white/5';
       default:
         return '';
     }
@@ -140,7 +140,7 @@ const TodoItemRow = memo(({ item }: TodoItemRowProps) => {
         return 'bg-rose-500/20 text-rose-300';
       case 'in_progress':
       case 'processing':
-        return 'bg-sky-500/20 text-sky-300';
+        return 'bg-white/15 text-white';
       default:
         return 'bg-slate-500/20 text-slate-300';
     }

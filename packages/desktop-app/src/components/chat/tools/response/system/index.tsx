@@ -936,7 +936,7 @@ export const SpeakResponse = memo(({ args, isError }: ToolResponseProps) => {
   const text = args.text as string | undefined;
   return (
     <div className="space-y-1">
-      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-blue-300'}`}>
+      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-white'}`}>
         {isError ? <XCircle size={12} /> : <Volume2 size={12} />}
         <span className="font-medium">
           {isError ? t('toolResponse.speechFailed') : t('toolResponse.spoken')}
@@ -964,7 +964,7 @@ export const ExecuteToolResponse = memo(({ args, isError, result, _meta }: ToolR
   }>(result, _meta);
   const resultJson = formatJsonBlock(output?.result, 900);
   return (
-    <div className="space-y-1.5 rounded border border-blue-900/40 bg-blue-950/20 p-3">
+    <div className="space-y-1.5 rounded border border-slate-700/60 bg-slate-950/40 p-3">
       <div
         className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
       >
@@ -1058,7 +1058,7 @@ export const ExecuteToolsResponse = memo(({ args, isError, result, _meta }: Tool
     };
   });
   return (
-    <div className="space-y-1.5 rounded border border-blue-900/40 bg-blue-950/20 p-3">
+    <div className="space-y-1.5 rounded border border-slate-700/60 bg-slate-950/40 p-3">
       <div
         className={`flex items-center justify-between gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
       >
