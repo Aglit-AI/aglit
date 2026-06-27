@@ -81,12 +81,37 @@ const logRemoteAccessInfo = (...args: Parameters<typeof console.log>): void => {
   }
 };
 
+const withTimeout = async <T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  fallback: T,
+  onTimeout?: () => void
+): Promise<T> => {
+  let timeout: NodeJS.Timeout | null = null;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>(resolve => {
+        timeout = setTimeout(() => {
+          onTimeout?.();
+          resolve(fallback);
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timeout) {
+      clearTimeout(timeout);
+    }
+  }
+};
+
 type RemoteAccessBodyRequest = Request & {
   decryptedBody?: unknown;
   rawBody?: Buffer;
 };
 
 type DesktopDisplayBounds = { x?: number; y?: number; width: number; height: number };
+type DesktopStreamStartResult = { success: boolean; message?: string; pending?: boolean };
 
 const resolveDesktopDisplayBounds = async (
   desktopService: DesktopService,
@@ -739,7 +764,16 @@ const handleStartDesktopLiveStream = async (req: Request, res: Response) => {
 
   try {
     const desktopService = container.resolve(DesktopService);
-    const displayBounds = await resolveDesktopDisplayBounds(desktopService, displayId);
+    const displayBounds = await withTimeout(
+      resolveDesktopDisplayBounds(desktopService, displayId),
+      1500,
+      undefined,
+      () =>
+        console.warn('[RemoteAccessRouter] Timed out resolving desktop display bounds', {
+          sessionId,
+          displayId,
+        })
+    );
     let ensureDesktopStreamMs = 0;
     if (streamTransport !== 'webrtc') {
       const ensureStartedAt = Date.now();
@@ -756,7 +790,7 @@ const handleStartDesktopLiveStream = async (req: Request, res: Response) => {
     }
 
     const interactiveStartedAt = Date.now();
-    const interactiveResult = await desktopService.startInteractiveCapture({
+    const interactiveStartPromise: Promise<DesktopStreamStartResult> = desktopService.startInteractiveCapture({
       agentId: requestedAgentId,
       sessionId,
       streamId,
@@ -766,6 +800,20 @@ const handleStartDesktopLiveStream = async (req: Request, res: Response) => {
       label,
       intervalMs: 66,
     });
+    const interactiveResult = await withTimeout(
+      interactiveStartPromise,
+      3500,
+      { success: true, pending: true },
+      () =>
+        console.warn('[RemoteAccessRouter] Desktop live stream start still pending', {
+          sessionId,
+          streamId,
+          requestedAgentId,
+          displayId,
+          streamTransport,
+          elapsedMs: Date.now() - interactiveStartedAt,
+        })
+    );
     const startInteractiveCaptureMs = Date.now() - interactiveStartedAt;
 
     logRemoteAccessInfo('[RemoteAccessRouter] Desktop live stream start timing', {
@@ -778,6 +826,7 @@ const handleStartDesktopLiveStream = async (req: Request, res: Response) => {
       startInteractiveCaptureMs,
       totalMs: Date.now() - requestStartedAt,
       success: interactiveResult.success,
+      pending: interactiveResult.pending === true,
       message: interactiveResult.message ?? null,
     });
 
@@ -789,20 +838,35 @@ const handleStartDesktopLiveStream = async (req: Request, res: Response) => {
     }
 
     const seedStartedAt = Date.now();
-    const seededFirstFrame = await desktopService.seedInteractiveStreamFrame({
-      agentId: requestedAgentId,
-      sessionId,
-      streamId,
-      streamType: 'desktop',
-      captureTarget,
-      streamTransport,
-      label,
-      metadata: {
-        displayId,
-        displayBounds,
-        source: 'start_desktop_live_stream',
-      },
-    });
+    const seededFirstFrame =
+      interactiveResult.pending === true
+        ? null
+        : await withTimeout(
+            desktopService.seedInteractiveStreamFrame({
+              agentId: requestedAgentId,
+              sessionId,
+              streamId,
+              streamType: 'desktop',
+              captureTarget,
+              streamTransport,
+              label,
+              metadata: {
+                displayId,
+                displayBounds,
+                source: 'start_desktop_live_stream',
+              },
+            }),
+            1500,
+            null,
+            () =>
+              console.warn('[RemoteAccessRouter] Timed out seeding desktop stream first frame', {
+                sessionId,
+                streamId,
+                requestedAgentId,
+                displayId,
+                streamTransport,
+              })
+          );
     const seedFirstFrameMs = Date.now() - seedStartedAt;
     logRemoteAccessInfo('[RemoteAccessRouter] Desktop live stream seeded first frame', {
       sessionId,
@@ -813,6 +877,7 @@ const handleStartDesktopLiveStream = async (req: Request, res: Response) => {
       seedFirstFrameMs,
       seededFirstFrame: Boolean(seededFirstFrame),
       seededFirstFramePath: seededFirstFrame?.hostPath ?? null,
+      pending: interactiveResult.pending === true,
     });
 
     return res.json({
@@ -821,6 +886,7 @@ const handleStartDesktopLiveStream = async (req: Request, res: Response) => {
       displayId,
       ...(displayBounds ? { displayBounds } : {}),
       streamTransport,
+      pending: interactiveResult.pending === true,
       seededFirstFrame: Boolean(seededFirstFrame),
       ...(seededFirstFrame?.hostPath ? { seededFirstFramePath: seededFirstFrame.hostPath } : {}),
       ...(seededFirstFrame?.timestamp

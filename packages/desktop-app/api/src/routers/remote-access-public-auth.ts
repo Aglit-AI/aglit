@@ -43,6 +43,22 @@ const logRemoteAccessInfo = (...args: Parameters<typeof console.log>): void => {
   }
 };
 
+const withTimeout = async <T>(promise: Promise<T>, timeoutMs: number, fallback: T): Promise<T> => {
+  let timeout: NodeJS.Timeout | null = null;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>(resolve => {
+        timeout = setTimeout(() => resolve(fallback), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timeout) {
+      clearTimeout(timeout);
+    }
+  }
+};
+
 const getApiKeyService = () => container.resolve<ApiKeyService>('ApiKeyService');
 const getRemoteAccessService = () => container.resolve<RemoteAccessService>('RemoteAccessService');
 const getRemoteSessionService = () => container.resolve(RemoteSessionService);
@@ -440,9 +456,20 @@ const resolveReferenceAccessForRequest = async (
   if (!expectedReferenceId) {
     return null;
   }
+  const referenceAccess = await withTimeout(
+    resolveAglitReferenceAccessByReferenceId(expectedReferenceId, getStorageManager()),
+    1500,
+    null
+  );
+  if (!referenceAccess) {
+    console.warn(
+      `[RemoteAccessAuth] Timed out resolving workspace access metadata for ${expectedReferenceId}; continuing with minimal auth context`
+    );
+    return null;
+  }
   return normalizeAglitAccessForRequest(
     req,
-    await resolveAglitReferenceAccessByReferenceId(expectedReferenceId, getStorageManager())
+    referenceAccess
   );
 };
 
@@ -657,7 +684,7 @@ const handleDeviceRemoteRouteAuthState = async (
     return true;
   }
   const expectedDeviceId = extractExpectedDeviceId(req, null);
-  const resolvedAgentId = await resolveWorkspaceAuthAgentId(req);
+  const resolvedAgentId = await withTimeout(resolveWorkspaceAuthAgentId(req), 1500, 'root-agent');
   const shouldResetChallenge =
     req.query?.resetChallenge === '1' ||
     sanitizeHeaderValue(req.headers?.['x-aglit-force-challenge-reset']) === '1';
@@ -865,7 +892,7 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
   const code = typeof body?.code === 'string' ? body.code.trim() : '';
   const referenceAccess = await resolveReferenceAccessForRequest(req, body ?? null);
   const expectedDeviceId = extractExpectedDeviceId(req, body ?? null);
-  const resolvedAgentId = await resolveWorkspaceAuthAgentId(req);
+  const resolvedAgentId = await withTimeout(resolveWorkspaceAuthAgentId(req), 1500, 'root-agent');
 
   const result =
     challengeId && code
@@ -1347,7 +1374,7 @@ const resolveScopedOwnerSessionPayload = async (
     return null;
   }
 
-  const agentId = await resolveWorkspaceAuthAgentId(req);
+  const agentId = await withTimeout(resolveWorkspaceAuthAgentId(req), 1500, 'root-agent');
   if (!agentId) {
     return null;
   }

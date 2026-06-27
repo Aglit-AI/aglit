@@ -2106,25 +2106,30 @@ export class RemoteSessionService {
     const nowMs = Date.now();
     const nowIso = this.now();
 
-    for (const session of this.sessions.values()) {
+    for (const [sessionId, session] of this.sessions.entries()) {
       if (session.status !== 'active') {
+        this.sessions.delete(sessionId);
+        this.clearEncryptionKeyForSession(sessionId);
+        this.clearNoncesForSession(sessionId);
+        modified = true;
         continue;
       }
       if (session.expiresAt && Date.parse(session.expiresAt) <= nowMs) {
-        session.status = 'expired';
-        session.revokedAt = nowIso;
-        this.clearEncryptionKeyForSession(session.sessionId);
+        this.sessions.delete(sessionId);
+        this.clearEncryptionKeyForSession(sessionId);
+        this.clearNoncesForSession(sessionId);
         modified = true;
       }
     }
 
-    for (const challenge of this.challenges.values()) {
+    for (const [challengeId, challenge] of this.challenges.entries()) {
       if (challenge.status !== 'pending') {
+        this.challenges.delete(challengeId);
+        modified = true;
         continue;
       }
       if (Date.parse(challenge.expiresAt) <= nowMs) {
-        challenge.status = 'expired';
-        challenge.code = null;
+        this.challenges.delete(challengeId);
         modified = true;
       }
     }
