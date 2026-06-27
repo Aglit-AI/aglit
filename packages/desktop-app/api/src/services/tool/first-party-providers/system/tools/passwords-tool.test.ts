@@ -154,4 +154,82 @@ describe('PasswordsTool', () => {
       source: `managed-device-account:${deviceId}`,
     });
   });
+
+  it('returns the managed iPhone passcode when website is omitted', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-passwords-tool-iphone-'));
+    const registryPath = path.join(root, 'managed-device-registry.json');
+    fs.writeFileSync(
+      registryPath,
+      JSON.stringify([
+        {
+          deviceId: 'aglit-device',
+          deviceName: 'Agle',
+          platform: 'mac',
+          iosDevices: [
+            {
+              name: 'iPhone',
+              udid: 'test-udid',
+              bundleId: 'ai.aglit.mobile',
+              passcode: 'device-passcode',
+            },
+          ],
+        },
+      ])
+    );
+
+    process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID = 'aglit-device';
+    process.env.AGLIT_MANAGED_DEVICE_REGISTRY_FILE = registryPath;
+
+    const result = await new PasswordsTool().execute({});
+
+    expect(result.isError).toBe(false);
+    expect((result._meta as any)).toMatchObject({ sensitive: true });
+    expect((result._meta as any).result).toMatchObject({
+      success: true,
+      website: 'iphone',
+      username: 'iPhone',
+      password: 'device-passcode',
+      source: 'managed-device-registry:aglit-device',
+    });
+  });
+
+  it('matches a managed iPhone passcode by UDID when website is omitted', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-passwords-tool-iphone-udid-'));
+    const registryPath = path.join(root, 'managed-device-registry.json');
+    fs.writeFileSync(
+      registryPath,
+      JSON.stringify([
+        {
+          deviceId: 'aglit-device',
+          deviceName: 'Agle',
+          platform: 'mac',
+          iosDevices: [
+            {
+              name: 'Other iPhone',
+              udid: 'other-udid',
+              passcode: 'other-passcode',
+            },
+            {
+              name: 'Target iPhone',
+              udid: 'target-udid',
+              passcode: 'target-passcode',
+            },
+          ],
+        },
+      ])
+    );
+
+    process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID = 'aglit-device';
+    process.env.AGLIT_MANAGED_DEVICE_REGISTRY_FILE = registryPath;
+
+    const result = await new PasswordsTool().execute({ username: 'target-udid' });
+
+    expect(result.isError).toBe(false);
+    expect((result._meta as any).result).toMatchObject({
+      success: true,
+      website: 'iphone',
+      username: 'Target iPhone',
+      password: 'target-passcode',
+    });
+  });
 });

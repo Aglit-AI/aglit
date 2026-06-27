@@ -10,6 +10,7 @@ import { BaseTool } from '../../base-tool';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 
 const DEFAULT_DEMO_EMAIL = 'allen@aglit.ai';
+const DEFAULT_IPHONE_USERNAME = 'iphone';
 
 type CredentialRecord = {
   email?: unknown;
@@ -17,6 +18,19 @@ type CredentialRecord = {
   login?: unknown;
   password?: unknown;
   providers?: Record<string, unknown>;
+};
+
+type IosDeviceCredentialRecord = {
+  name?: unknown;
+  udid?: unknown;
+  bundleId?: unknown;
+  passcode?: unknown;
+};
+
+type ManagedDeviceCredentialRecord = {
+  deviceId?: unknown;
+  deviceName?: unknown;
+  iosDevices?: unknown;
 };
 
 const toNonEmptyString = (value: unknown): string | null => {
@@ -116,6 +130,101 @@ const resolveAccountsPath = (deviceId: string): string | null => {
   const singleRuntimeAccountsPath = findSingleAccountsFile(path.join(appDataRoot, 'managed-accounts'));
   if (singleRuntimeAccountsPath) {
     return singleRuntimeAccountsPath;
+  }
+
+  return null;
+};
+
+const resolveManagedDeviceRegistryPath = (): string | null => {
+  const explicitPath = toNonEmptyString(process.env.AGLIT_MANAGED_DEVICE_REGISTRY_FILE);
+  if (explicitPath) {
+    return path.resolve(explicitPath);
+  }
+
+  let current = process.cwd();
+  for (let depth = 0; depth < 8; depth += 1) {
+    const candidate = path.join(
+      current,
+      'packages',
+      'public-api',
+      'src',
+      'worker',
+      'managed-device-registry.json'
+    );
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+    const parent = path.dirname(current);
+    if (parent === current) {
+      break;
+    }
+    current = parent;
+  }
+
+  return null;
+};
+
+const readManagedIosPasscode = (
+  requestedUsername: string
+): { username: string; password: string; source: string } | null => {
+  const envPasscode = toNonEmptyString(process.env.AGLIT_IOS_DEVICE_PASSCODE);
+  if (envPasscode) {
+    return {
+      username: requestedUsername,
+      password: envPasscode,
+      source: 'environment',
+    };
+  }
+
+  const registryPath = resolveManagedDeviceRegistryPath();
+  if (!registryPath || !fs.existsSync(registryPath)) {
+    return null;
+  }
+
+  const payload = JSON.parse(fs.readFileSync(registryPath, 'utf8')) as unknown;
+  const records = Array.isArray(payload) ? (payload as ManagedDeviceCredentialRecord[]) : [];
+  const deviceId =
+    toNonEmptyString(process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID) ??
+    toNonEmptyString(process.env.AGLIT_MANAGED_DEVICE_ID);
+  const normalizedRequestedUsername = requestedUsername.toLowerCase();
+  const preferredRecords = deviceId
+    ? records.filter(record => toNonEmptyString(record.deviceId) === deviceId)
+    : records;
+  const candidateRecords = preferredRecords.length > 0 ? preferredRecords : records;
+
+  for (const record of candidateRecords) {
+    const iosDevices = Array.isArray(record.iosDevices)
+      ? (record.iosDevices as IosDeviceCredentialRecord[])
+      : [];
+    for (const iosDevice of iosDevices) {
+      const passcode = toNonEmptyString(iosDevice.passcode);
+      if (!passcode) {
+        continue;
+      }
+      const identifiers = [
+        DEFAULT_IPHONE_USERNAME,
+        toNonEmptyString(iosDevice.name),
+        toNonEmptyString(iosDevice.udid),
+        toNonEmptyString(iosDevice.bundleId),
+        toNonEmptyString(record.deviceName),
+      ]
+        .filter((value): value is string => Boolean(value))
+        .map(value => value.toLowerCase());
+      if (
+        normalizedRequestedUsername !== DEFAULT_IPHONE_USERNAME &&
+        !identifiers.includes(normalizedRequestedUsername)
+      ) {
+        continue;
+      }
+      return {
+        username:
+          toNonEmptyString(iosDevice.name) ??
+          toNonEmptyString(iosDevice.udid) ??
+          DEFAULT_IPHONE_USERNAME,
+        password: passcode,
+        source: `managed-device-registry:${toNonEmptyString(record.deviceId) ?? 'unknown'}`,
+      };
+    }
   }
 
   return null;
@@ -241,12 +350,29 @@ export class PasswordsTool extends BaseTool {
   ): Promise<CallToolResult> {
     const website = normalizeWebsite(args.website);
     if (!website) {
+      const username = toNonEmptyString(args.username) ?? DEFAULT_IPHONE_USERNAME;
+      const credential = readManagedIosPasscode(username);
+      const result = credential
+        ? {
+            success: true,
+            website: 'iphone',
+            username: credential.username,
+            password: credential.password,
+            source: credential.source,
+          }
+        : {
+            success: false,
+            website: '',
+            username,
+            reason: 'credential_not_configured',
+          };
       return {
-        content: [{ type: 'text', text: 'Missing website.' }],
-        isError: true,
+        content: [{ type: 'text', text: JSON.stringify(result) }],
+        isError: false,
         _meta: {
           toolName: this.name,
-          result: { success: false, website: '', username: '', reason: 'missing_website' },
+          ...(credential ? { sensitive: true } : {}),
+          result,
         },
       };
     }
