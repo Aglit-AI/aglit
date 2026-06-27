@@ -84,7 +84,7 @@ const renderStatusIcon = (status: SessionTodoItem['status']): ReactNode => {
       return <XCircle className="h-3.5 w-3.5 text-rose-400" />;
     case 'in_progress':
     case 'processing':
-      return <CircleDot className="h-3.5 w-3.5 text-sky-400 animate-pulse" />;
+      return <CircleDot className="h-3.5 w-3.5 text-white animate-pulse" />;
     case 'pending':
     default:
       return <Circle className="h-3.5 w-3.5 text-slate-400" />;
@@ -252,7 +252,7 @@ const TodoItemCard = memo(function TodoItemCard({
       : item.status === 'cancelled'
         ? 'border-rose-300/20 bg-[linear-gradient(135deg,rgba(244,63,94,0.14),rgba(15,23,42,0.24))]'
         : item.status === 'in_progress' || item.status === 'processing'
-          ? 'border-sky-300/20 bg-[linear-gradient(135deg,rgba(56,189,248,0.14),rgba(15,23,42,0.24))]'
+          ? 'border-white/20 bg-[linear-gradient(135deg,rgba(255,255,255,0.10),rgba(15,23,42,0.24))]'
           : 'border-white/10 bg-[linear-gradient(135deg,rgba(15,23,42,0.28),rgba(15,23,42,0.18))]';
   const statusBadgeClassName =
     item.status === 'completed'
@@ -260,12 +260,12 @@ const TodoItemCard = memo(function TodoItemCard({
       : item.status === 'cancelled'
         ? `${glassBadgeClassName} border-rose-300/20 bg-rose-300/10 text-rose-100`
         : item.status === 'in_progress' || item.status === 'processing'
-          ? `${glassBadgeClassName} border-sky-300/20 bg-sky-300/10 text-sky-100`
+          ? `${glassBadgeClassName} border-white/20 bg-white/10 text-white`
           : glassBadgeClassName;
 
   return (
     <div className={`${glassSurfaceClassName} ${cardToneClassName}`}>
-      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(255,255,255,0.16),transparent_34%),radial-gradient(circle_at_bottom_right,rgba(125,211,252,0.10),transparent_30%)]" />
+      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(255,255,255,0.16),transparent_34%),radial-gradient(circle_at_bottom_right,rgba(255,255,255,0.08),transparent_30%)]" />
       <div className="relative">
         <div
           className={`${
@@ -769,7 +769,7 @@ export const TodoListDialog = memo(function TodoListDialog({
                   <span className={`${glassBadgeClassName} text-emerald-100`}>
                     {`${todoSummary.completed} ${t('chat.todoStatus.done')}`}
                   </span>
-                  <span className={`${glassBadgeClassName} text-sky-100`}>
+                  <span className={`${glassBadgeClassName} text-white`}>
                     {`${todoSummary.pending + todoSummary.inProgress} ${t('chat.todoStatus.inProgress')}`}
                   </span>
                 </div>
@@ -788,7 +788,7 @@ export const TodoListDialog = memo(function TodoListDialog({
                     onKeyDown={handleAddTodoKeyDown}
                     placeholder={t('chat.addTodoPlaceholder')}
                     disabled={isAddingTodo}
-                    className="min-w-0 flex-1 rounded-full border border-white/10 bg-[linear-gradient(135deg,rgba(15,23,42,0.36),rgba(15,23,42,0.20))] px-3 py-2 text-xs text-slate-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-[18px] placeholder:text-slate-500 focus:border-sky-300/25 focus:outline-none focus:ring-1 focus:ring-sky-300/20 disabled:opacity-50"
+                    className="min-w-0 flex-1 rounded-full border border-white/10 bg-[linear-gradient(135deg,rgba(15,23,42,0.36),rgba(15,23,42,0.20))] px-3 py-2 text-xs text-slate-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-[18px] placeholder:text-slate-500 focus:border-white/25 focus:outline-none focus:ring-1 focus:ring-white/20 disabled:opacity-50"
                   />
                   <button
                     type="button"
@@ -815,7 +815,7 @@ export const TodoListDialog = memo(function TodoListDialog({
             <div className="flex min-h-0 max-h-[54vh] flex-col">
               {hasQueuedMessages ? (
                 <div className={`${glassSurfaceClassName} flex min-h-[144px] flex-1 flex-col`}>
-                  <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(255,255,255,0.18),transparent_32%),radial-gradient(circle_at_bottom_right,rgba(125,211,252,0.10),transparent_28%)]" />
+                  <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(255,255,255,0.18),transparent_32%),radial-gradient(circle_at_bottom_right,rgba(255,255,255,0.08),transparent_28%)]" />
                   <div
                     ref={todoListRef}
                     className="relative min-h-0 grow overflow-y-scroll overscroll-contain"
