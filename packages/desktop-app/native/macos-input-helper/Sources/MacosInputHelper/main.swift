@@ -93,9 +93,16 @@ struct ErrorResponse: Encodable {
     }
 }
 
-enum HelperError: Error {
+enum HelperError: LocalizedError {
     case invalidCommand(String)
     case inputFailed(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidCommand(let message), .inputFailed(let message):
+            return message
+        }
+    }
 }
 
 private func requiredInputPoint(_ x: Double?, _ y: Double?) throws -> CGPoint {
