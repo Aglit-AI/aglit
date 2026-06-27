@@ -1758,7 +1758,8 @@ function MarketingHomePage() {
               })
             : '/';
       const targetUrl = new URL(targetPath, targetBaseOrigin);
-      if (targetPath !== '/') {
+      const isBareChatsRoute = /\/chats\/?$/.test(targetUrl.pathname);
+      if (targetPath !== '/' && !isBareChatsRoute) {
         targetUrl.searchParams.set(REMOTE_LAUNCHED_QUERY_PARAM, '1');
       }
       if (
