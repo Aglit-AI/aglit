@@ -19,26 +19,26 @@ const ANDROID_STATUS_BAR_HEIGHT = Platform.OS === 'android' ? (RNStatusBar.curre
 export const mobileAppStyles = StyleSheet.create({
   webViewOnlySafeArea: {
     flex: 1,
-    backgroundColor: TRANSPARENT_BACKGROUND,
+    backgroundColor: APP_SURFACE_TOP_BACKGROUND,
   },
   webViewOnly: {
     flex: 1,
-    backgroundColor: TRANSPARENT_BACKGROUND,
+    backgroundColor: APP_SURFACE_BACKGROUND,
   },
   mobileWebShell: {
     flex: 1,
-    backgroundColor: TRANSPARENT_BACKGROUND,
+    backgroundColor: APP_SURFACE_TOP_BACKGROUND,
   },
   mobileWebShellWebView: {
     flex: 1,
-    backgroundColor: TRANSPARENT_BACKGROUND,
+    backgroundColor: APP_SURFACE_BACKGROUND,
   },
   mobileWebShellLoading: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 12,
-    backgroundColor: TRANSPARENT_BACKGROUND,
+    backgroundColor: APP_SURFACE_BACKGROUND,
   },
   mobileWebShellLoadingText: {
     color: '#171717',
@@ -54,7 +54,7 @@ export const mobileAppStyles = StyleSheet.create({
   },
   safeAreaInset: {
     flex: 1,
-    backgroundColor: TRANSPARENT_BACKGROUND,
+    backgroundColor: APP_SURFACE_TOP_BACKGROUND,
     paddingTop: ANDROID_STATUS_BAR_HEIGHT,
   },
   gradientBackground: {

@@ -444,6 +444,33 @@ describe('subdomain proxy worker', () => {
     );
   });
 
+  it('routes local device browser paths to the local public api without subdomain registration', async () => {
+    const env = createEnv();
+    env.ENVIRONMENT = 'development';
+
+    const kvGetSpy = jest.spyOn(env.SUBDOMAIN_REGISTRY, 'get');
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response('<!doctype html><title>device</title>', {
+        status: 200,
+        headers: { 'content-type': 'text/html; charset=utf-8' },
+      })
+    );
+
+    const response = await app.request(
+      'http://device123.localhost:8788/devices/device123/workspaces/workspace-123/chats',
+      { method: 'GET' },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(kvGetSpy).not.toHaveBeenCalled();
+    const [request] = fetchSpy.mock.calls[0] ?? [];
+    expect((request as Request).url).toBe(
+      'http://127.0.0.1:8787/devices/device123/workspaces/workspace-123/chats'
+    );
+  });
+
   it('preserves explicit workspace ids on vanity-host device routes', async () => {
     const env = createEnv();
     (env.PUBLIC_API.fetch as jest.Mock).mockResolvedValue(

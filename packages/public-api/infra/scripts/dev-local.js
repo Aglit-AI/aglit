@@ -94,6 +94,12 @@ const LOCAL_REMOTE_ACCESS_PORT = Number.parseInt(
   process.env.AGLIT_LOCAL_REMOTE_ACCESS_PORT || process.env.REMOTE_ACCESS_SERVER_PORT || '49218',
   10
 );
+const LOCAL_DEV_BIND_HOST =
+  process.env.AGLIT_LOCAL_DEV_BIND_HOST ||
+  process.env.PUBLIC_API_LISTEN_IP ||
+  process.env.PUBLIC_API_IP ||
+  process.env.PUBLIC_API_HOST ||
+  '127.0.0.1';
 const PUBLIC_API_PACKAGE_ROOT = path.resolve(__dirname, '..', '..');
 
 // Secrets that need to be passed via --var flags (not in wrangler.toml for security)
@@ -293,6 +299,16 @@ function isLocalDeviceApiHostname(hostname) {
     .trim()
     .toLowerCase();
   return normalized.endsWith('-api.localhost');
+}
+
+function isLocalAppProxyHostname(hostname) {
+  const normalized = String(hostname || '')
+    .trim()
+    .toLowerCase();
+  const configured = String(DEFAULT_LOCAL_APP_HOST || '')
+    .trim()
+    .toLowerCase();
+  return normalized === configured || normalized === 'app.localhost';
 }
 
 const LOCAL_DEVICE_API_CORS_ALLOW_HEADERS = [
@@ -1361,11 +1377,7 @@ function startWorker(worker) {
   const cwd = path.resolve(__dirname, '..', '..');
   const wranglerCmd = resolveWranglerCommand();
   const workerConfigPath = resolveWorkerConfigPath(worker);
-  const listenIp =
-    process.env.PUBLIC_API_LISTEN_IP ||
-    process.env.PUBLIC_API_IP ||
-    process.env.PUBLIC_API_HOST ||
-    '0.0.0.0';
+  const listenIp = LOCAL_DEV_BIND_HOST;
 
   console.log(`${worker.color}[${worker.name}]${RESET} Starting on port ${worker.port}...`);
 
@@ -1378,7 +1390,7 @@ function startWorker(worker) {
     '--inspector-port',
     String(worker.inspectorPort),
     '--ip',
-    listenIp, // Bind to all interfaces so mobile devices can connect
+    listenIp,
   ];
 
   if (isProdMode) {
@@ -1463,6 +1475,7 @@ function startLocalSubdomainHostProxy() {
     }
     const forwardedHost = resolveLocalProxyForwardedHost(originalHost);
     const forwardedHostname = forwardedHost.replace(/:\d+$/, '').trim().toLowerCase();
+    const isLocalAppProxyHost = isLocalAppProxyHostname(forwardedHostname);
     const requestPathname = req.url ? new URL(req.url, 'http://localhost').pathname : '/';
     if (isLocalDeviceApiHostname(forwardedHostname)) {
       const proxyStartedAt = Date.now();
@@ -1548,7 +1561,7 @@ function startLocalSubdomainHostProxy() {
       !requestPathname.startsWith('/remote-access/api/') &&
       !prefersBundledMobileShell
     ) {
-      const shouldForceDesktopVite = requestPathname === '/';
+      const shouldForceDesktopVite = requestPathname === '/' && !isLocalAppProxyHost;
       if (!shouldForceDesktopVite) {
         console.log(
           `[subdomain-host-proxy] keeping remote surface on public-api for ${requestPathname} host=${originalHost} forwarded=${forwardedHost}`
@@ -1596,14 +1609,17 @@ function startLocalSubdomainHostProxy() {
       ? resolveLocalProxyRequestPath(req.url)
       : getRemotePrefixedViteAssetPath(requestPathname);
     const forceDesktopRemoteSurface =
-      typeof requestPathname === 'string' && requestPathname === '/' && !prefersBundledMobileShell;
+      typeof requestPathname === 'string' &&
+      requestPathname === '/' &&
+      !prefersBundledMobileShell &&
+      !isLocalAppProxyHost;
     const upstreamTarget = prefersBundledMobileShell
       ? { host: '127.0.0.1', port: LOCAL_PUBLIC_API_PORT }
       : forceDesktopRemoteSurface && !requestPathname.startsWith('/remote-access/api/')
         ? { host: '127.0.0.1', port: LOCAL_DESKTOP_VITE_PORT }
         : explicitDesktopViteRequest || remotePrefixedViteAssetPath
           ? { host: '127.0.0.1', port: LOCAL_DESKTOP_VITE_PORT }
-          : forwardedHostname === DEFAULT_LOCAL_APP_HOST
+          : isLocalAppProxyHost
             ? resolveLocalAppHostUpstream(requestPathname, req.headers)
             : { host: '127.0.0.1', port: LOCAL_SUBDOMAIN_UPSTREAM_PORT };
     const upstreamHeaders = { ...req.headers };
@@ -1705,6 +1721,7 @@ function startLocalSubdomainHostProxy() {
     const originalHost = req.headers.host || `localhost:${LOCAL_SUBDOMAIN_PROXY_PORT}`;
     const forwardedHost = resolveLocalProxyForwardedHost(originalHost);
     const forwardedHostname = forwardedHost.replace(/:\d+$/, '').trim().toLowerCase();
+    const isLocalAppProxyHost = isLocalAppProxyHostname(forwardedHostname);
     const requestPathname = req.url ? new URL(req.url, 'http://localhost').pathname : '/';
     if (isLocalDeviceApiHostname(forwardedHostname)) {
       const upstreamSocket = net.connect(LOCAL_REMOTE_ACCESS_PORT, '127.0.0.1', () => {
@@ -1745,7 +1762,7 @@ function startLocalSubdomainHostProxy() {
       !requestPathname.startsWith('/remote-access/api/') &&
       !prefersBundledMobileShell
     ) {
-      const shouldForceDesktopVite = requestPathname === '/';
+      const shouldForceDesktopVite = requestPathname === '/' && !isLocalAppProxyHost;
       if (!shouldForceDesktopVite) {
         console.log(
           `[subdomain-host-proxy] keeping remote websocket surface on public-api for ${requestPathname} host=${originalHost} forwarded=${forwardedHost}`
@@ -1793,14 +1810,17 @@ function startLocalSubdomainHostProxy() {
       ? resolveLocalProxyRequestPath(req.url)
       : getRemotePrefixedViteAssetPath(requestPathname);
     const forceDesktopRemoteSurface =
-      typeof requestPathname === 'string' && requestPathname === '/' && !prefersBundledMobileShell;
+      typeof requestPathname === 'string' &&
+      requestPathname === '/' &&
+      !prefersBundledMobileShell &&
+      !isLocalAppProxyHost;
     const upstreamTarget = prefersBundledMobileShell
       ? { host: '127.0.0.1', port: LOCAL_PUBLIC_API_PORT }
       : forceDesktopRemoteSurface && !requestPathname.startsWith('/remote-access/api/')
         ? { host: '127.0.0.1', port: LOCAL_DESKTOP_VITE_PORT }
         : explicitDesktopViteRequest || remotePrefixedViteAssetPath
           ? { host: '127.0.0.1', port: LOCAL_DESKTOP_VITE_PORT }
-          : forwardedHostname === DEFAULT_LOCAL_APP_HOST
+          : isLocalAppProxyHost
             ? resolveLocalAppHostUpstream(requestPathname, req.headers)
             : { host: '127.0.0.1', port: LOCAL_SUBDOMAIN_UPSTREAM_PORT };
     const upstreamSocket = net.connect(upstreamTarget.port, upstreamTarget.host, () => {
@@ -1837,10 +1857,10 @@ function startLocalSubdomainHostProxy() {
 
   return new Promise((resolve, reject) => {
     server.once('error', reject);
-    server.listen(LOCAL_SUBDOMAIN_PROXY_PORT, '0.0.0.0', () => {
+    server.listen(LOCAL_SUBDOMAIN_PROXY_PORT, LOCAL_DEV_BIND_HOST, () => {
       server.off('error', reject);
       console.log(
-        `${GREEN}✓ Local subdomain host proxy listening on http://localhost:${LOCAL_SUBDOMAIN_PROXY_PORT} -> ${LOCAL_SUBDOMAIN_UPSTREAM_PORT}${RESET}`
+        `${GREEN}✓ Local subdomain host proxy listening on http://${LOCAL_DEV_BIND_HOST}:${LOCAL_SUBDOMAIN_PROXY_PORT} -> ${LOCAL_SUBDOMAIN_UPSTREAM_PORT}${RESET}`
       );
       resolve(server);
     });

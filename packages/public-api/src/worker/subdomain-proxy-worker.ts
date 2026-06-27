@@ -854,7 +854,9 @@ app.all('*', async c => {
 
   if (
     (c.env as Env).ENVIRONMENT !== 'production' &&
-    (isLocalViteAssetPath(url.pathname) || url.pathname.startsWith('/remote-access'))
+    (isLocalViteAssetPath(url.pathname) ||
+      url.pathname.startsWith('/remote-access') ||
+      url.pathname.startsWith('/devices'))
   ) {
     const proxyUrl = buildDevelopmentProxyUrl(url, c.env as Env);
     logEvent(c, 'DEV_PROXY', {

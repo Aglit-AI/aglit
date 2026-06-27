@@ -6291,6 +6291,26 @@ const resolveWorkspaceTunnelBaseUrl = async (
   }
 
   if (workspaceId && requestedDeviceId) {
+    const deterministicDevice = buildDeterministicDeviceRegistration(
+      env,
+      requestedDeviceId,
+      resolveDeterministicDeviceOverrides(requestedDeviceId)
+    );
+    const deterministicOrigin = deterministicDevice
+      ? resolveDeviceTunnelOrigin(deterministicDevice, env).origin
+      : null;
+    if (deterministicOrigin) {
+      console.log('[RemoteChatProxy] Authenticated workspace tunnel selected via device alias', {
+        workspaceId,
+        requestedDeviceId,
+        requestedDeviceSource,
+        viewerUserId: userId,
+        selectedDevice: deviceRegistrationForLog(deterministicDevice, env),
+        tunnelOrigin: deterministicOrigin,
+      });
+      return deterministicOrigin;
+    }
+
     const workspaceTunnelBaseUrl = await resolveAnonymousWorkspaceTunnelBaseUrl(
       c,
       workspaceId,
@@ -10085,6 +10105,40 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
   let currentAgentBaseUrl = agentBaseUrl;
   let tunnelRefreshAttempted = false;
+  const resolveRetryAgentBaseUrl = async (): Promise<string | Response> => {
+    const refreshRequestedDeviceId = hasScopedAccessContext && !user ? null : requestedDeviceId;
+    const refreshRequestedDeviceSource =
+      hasScopedAccessContext && !user ? null : requestedDeviceSource;
+
+    if (hasScopedAccessContext) {
+      return user
+        ? resolveWorkspaceTunnelBaseUrl(
+            c,
+            requestedWorkspaceId,
+            user.id,
+            refreshRequestedDeviceId,
+            refreshRequestedDeviceSource,
+            nonce,
+            proxiedAuthenticatedUser?.email ?? null
+          )
+        : resolveAnonymousWorkspaceTunnelBaseUrl(
+            c,
+            requestedWorkspaceId,
+            refreshRequestedDeviceId,
+            refreshRequestedDeviceSource,
+            nonce
+          );
+    }
+
+    return resolveAgentBaseUrl(
+      c,
+      authenticatedUser as AuthenticatedUser,
+      user as { id: string },
+      agentId,
+      nonce,
+      requestedDeviceId
+    );
+  };
   // Handle WebSocket upgrade requests (e.g., /voice/ws)
   const upgradeHeader = c.req.header('Upgrade');
   if (upgradeHeader?.toLowerCase() === 'websocket') {
@@ -11159,26 +11213,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           agentId,
           reason: error.message,
         });
-        const refreshRequestedDeviceId = hasScopedAccessContext && !user ? null : requestedDeviceId;
-        const refreshRequestedDeviceSource =
-          hasScopedAccessContext && !user ? null : requestedDeviceSource;
-        const refreshedAgentBaseOrResponse =
-          hasScopedAccessContext && !user
-            ? await resolveAnonymousWorkspaceTunnelBaseUrl(
-                c,
-                requestedWorkspaceId,
-                refreshRequestedDeviceId,
-                refreshRequestedDeviceSource,
-                nonce
-              )
-            : await resolveAgentBaseUrl(
-                c,
-                authenticatedUser as AuthenticatedUser,
-                user as { id: string },
-                agentId,
-                nonce,
-                requestedDeviceId
-              );
+        const refreshedAgentBaseOrResponse = await resolveRetryAgentBaseUrl();
         if (typeof refreshedAgentBaseOrResponse !== 'string') {
           return refreshedAgentBaseOrResponse;
         }
@@ -11192,26 +11227,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           '[RemoteChatProxy] Network error while proxying request; retrying with fresh tunnel',
           error
         );
-        const refreshRequestedDeviceId = hasScopedAccessContext && !user ? null : requestedDeviceId;
-        const refreshRequestedDeviceSource =
-          hasScopedAccessContext && !user ? null : requestedDeviceSource;
-        const refreshedAgentBaseOrResponse =
-          hasScopedAccessContext && !user
-            ? await resolveAnonymousWorkspaceTunnelBaseUrl(
-                c,
-                requestedWorkspaceId,
-                refreshRequestedDeviceId,
-                refreshRequestedDeviceSource,
-                nonce
-              )
-            : await resolveAgentBaseUrl(
-                c,
-                authenticatedUser as AuthenticatedUser,
-                user as { id: string },
-                agentId,
-                nonce,
-                requestedDeviceId
-              );
+        const refreshedAgentBaseOrResponse = await resolveRetryAgentBaseUrl();
         if (typeof refreshedAgentBaseOrResponse !== 'string') {
           return refreshedAgentBaseOrResponse;
         }

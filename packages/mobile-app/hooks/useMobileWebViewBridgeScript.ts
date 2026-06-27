@@ -403,6 +403,12 @@ export function buildMobileWebViewBridgeScript(params: any): string {
       window.__AGLIT_ANALYTICS_MEASUREMENT_IDS__ = ${JSON.stringify(analyticsMeasurementIds)};
       window.__AGLIT_ANALYTICS_MEASUREMENT_ID__ = ${JSON.stringify(analyticsMeasurementId)};
       window.__AGLIT_ANALYTICS_FORWARD_ONLY__ = true;
+      if (document.documentElement && document.documentElement.classList) {
+        document.documentElement.classList.add('aglit-mobile-webview-embed');
+      }
+      if (document.body && document.body.classList) {
+        document.body.classList.add('aglit-mobile-webview-embed');
+      }
     } catch (error) {
       console.warn('aglit-mobile-bridge-globals-error', error);
     }
@@ -891,15 +897,22 @@ export function buildMobileWebViewBridgeScript(params: any): string {
           // transparent gaps or stale portrait-sized containers behind.
           style.textContent =
             ':root{--safe-area-inset-top:0px;--safe-area-inset-right:0px;--safe-area-inset-bottom:0px;--safe-area-inset-left:0px;' +
+            '--aglit-mobile-shell-bg:' + mobileSurfaceBackground + ';' +
+            '--aglit-mobile-native-touch-callout:none;' +
+            '--aglit-mobile-tap-highlight:transparent;' +
             'background:' + mobileSurfaceBackground + '!important;' +
             '}' +
             'html,body{width:100%!important;height:calc(var(--aglit-vh, 1vh) * 100)!important;min-height:calc(var(--aglit-vh, 1vh) * 100)!important;max-width:100%!important;margin:0!important;padding:0!important;' +
             'background:' + mobileSurfaceBackground + '!important;' +
+            '-webkit-text-size-adjust:100%!important;-webkit-tap-highlight-color:transparent!important;' +
             (${JSON.stringify(isRemoteControlSurface)}
               ? ''
               : 'overflow-x:hidden!important;') +
             '}' +
-            'body{min-width:calc(var(--aglit-vw, 1vw) * 100)!important;}' +
+            'body{min-width:calc(var(--aglit-vw, 1vw) * 100)!important;overscroll-behavior-y:contain!important;}' +
+            '.aglit-mobile-webview-embed *{-webkit-tap-highlight-color:transparent;}' +
+            '.aglit-mobile-webview-embed button,.aglit-mobile-webview-embed a,.aglit-mobile-webview-embed [role="button"]{touch-action:manipulation;-webkit-user-select:none;user-select:none;}' +
+            '.aglit-mobile-webview-embed input,.aglit-mobile-webview-embed textarea,.aglit-mobile-webview-embed [contenteditable="true"]{-webkit-user-select:text!important;user-select:text!important;font-size:16px!important;}' +
             '.remote-chat-page,.safe-area-container,#root{width:100%!important;height:calc(var(--aglit-vh, 1vh) * 100)!important;min-height:calc(var(--aglit-vh, 1vh) * 100)!important;max-width:100%!important;padding:0!important;margin:0!important;' +
             'background:' + mobileSurfaceBackground + '!important;' +
             (${JSON.stringify(isRemoteControlSurface)}
@@ -908,6 +921,17 @@ export function buildMobileWebViewBridgeScript(params: any): string {
             '}' +
             '.safe-area-inset-top,.safe-area-inset-bottom,.safe-area-inset-left,.safe-area-inset-right{padding:0!important;}' +
             '.min-h-screen,.h-screen{height:calc(var(--aglit-vh, 1vh) * 100)!important;min-height:calc(var(--aglit-vh, 1vh) * 100)!important;}' +
+            '.aglit-mobile-webview-embed .aglit-new-chat-surface{height:calc(var(--aglit-vh, 1vh) * 100)!important;min-height:calc(var(--aglit-vh, 1vh) * 100)!important;background:' + mobileSurfaceBackground + '!important;background-attachment:scroll!important;}' +
+            '.aglit-mobile-webview-embed .aglit-new-chat-grain{display:none!important;}' +
+            '.aglit-mobile-webview-embed .aglit-new-chat-main-shell{height:calc(var(--aglit-vh, 1vh) * 100)!important;min-height:0!important;padding:calc(env(safe-area-inset-top,0px) + 8px) 12px calc(env(safe-area-inset-bottom,0px) + 72px)!important;background:' + mobileSurfaceBackground + '!important;}' +
+            '.aglit-mobile-webview-embed .aglit-remote-workspace-header{flex:0 0 auto;margin:0!important;padding:0!important;min-height:44px!important;}' +
+            '.aglit-mobile-webview-embed .aglit-new-chat-main-shell>main{min-height:0!important;padding-top:10px!important;padding-bottom:0!important;}' +
+            '.aglit-mobile-webview-embed .aglit-new-chat-desktop-frame{min-height:0!important;height:100%!important;border-radius:18px!important;overflow:visible!important;}' +
+            '.aglit-mobile-webview-embed .aglit-new-chat-composer-dock{position:fixed!important;left:0!important;right:0!important;bottom:0!important;z-index:45!important;padding:0 12px calc(env(safe-area-inset-bottom,0px) + 10px)!important;background:linear-gradient(180deg,rgba(248,251,255,0),rgba(248,251,255,0.96) 28%,rgba(248,251,255,1))!important;}' +
+            '.aglit-mobile-webview-embed .aglit-new-chat-composer-dock>div{max-width:none!important;}' +
+            '.aglit-mobile-webview-embed .aglit-new-chat-composer-dock p{display:none!important;}' +
+            '.aglit-mobile-webview-embed .aglit-new-chat-composer-input{min-height:48px!important;max-height:112px!important;padding-left:2.75rem!important;padding-right:8.75rem!important;font-size:16px!important;line-height:22px!important;}' +
+            '.aglit-mobile-webview-embed .aglit-new-chat-drawer{border-radius:18px!important;}' +
             (${JSON.stringify(isRemoteControlSurface)}
               ? '[data-testid="webrtc-live-stream-player"],[data-testid="webrtc-live-stream-interactive-container"]{width:100%!important;height:calc(var(--aglit-vh, 1vh) * 100)!important;min-height:0!important;overflow:hidden!important;background:#020617!important;}' +
                 'html,body,#root,.remote-chat-page,.safe-area-container,[data-testid="webrtc-live-stream-player"],[data-testid="webrtc-live-stream-interactive-container"],[data-testid="webrtc-live-stream-surface"],[data-testid="webrtc-live-stream-fallback-surface"],[data-testid="webrtc-live-stream-video"]{-webkit-user-select:none!important;user-select:none!important;-webkit-user-drag:none!important;-webkit-touch-callout:none!important;-webkit-tap-highlight-color:transparent!important;touch-action:none!important;overscroll-behavior:none!important;}' +
