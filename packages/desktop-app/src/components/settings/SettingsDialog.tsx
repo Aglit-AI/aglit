@@ -31,7 +31,6 @@ import {
   ChevronDown,
   CreditCard,
   Crown,
-  HardDrive,
   Download,
   Earth,
   Eye,
@@ -375,7 +374,7 @@ export const SettingsDialog = memo(function SettingsDialog({
 
   // Local state
   const [isCheckingUpdates, setIsCheckingUpdates] = useState(false);
-  const [, setRemoteAccessDeviceId] = useState('');
+  const [remoteAccessDeviceId, setRemoteAccessDeviceId] = useState('');
   const [appVersion, setAppVersion] = useState<string | null>(null);
   const [systemBugReports, setSystemBugReports] = useState<SystemBugReportRow[]>([]);
   const [systemBugLoading, setSystemBugLoading] = useState(false);
@@ -423,6 +422,9 @@ export const SettingsDialog = memo(function SettingsDialog({
   const [billingLoading, setBillingLoading] = useState(false);
   const [billingError, setBillingError] = useState<string | null>(null);
   const resolveSettingsTab = useCallback((tab: string | null | undefined): SettingsSidebarTab => {
+    if (tab === 'account') {
+      return 'account-management';
+    }
     if (
       tab === 'account-management' ||
       tab === 'emergency' ||
@@ -430,7 +432,6 @@ export const SettingsDialog = memo(function SettingsDialog({
       tab === 'workspace' ||
       tab === 'devices' ||
       tab === 'billing' ||
-      tab === 'account' ||
       tab === 'ai' ||
       tab === 'anywhere-access' ||
       tab === 'preferences' ||
@@ -440,7 +441,7 @@ export const SettingsDialog = memo(function SettingsDialog({
     ) {
       return tab;
     }
-    return 'preferences';
+    return 'account-management';
   }, []);
   const [settingsTab, setSettingsTab] = useState<SettingsSidebarTab>(() =>
     resolveSettingsTab(defaultTab)
@@ -1502,7 +1503,10 @@ export const SettingsDialog = memo(function SettingsDialog({
     setBillingLoading(true);
     setBillingError(null);
     typedApi
-      .get<{ receipts?: SubscriptionReceiptRow[] }>('/subscriptions/receipts')
+      .call<{ receipts?: SubscriptionReceiptRow[] }>({
+        method: 'GET',
+        path: '/subscriptions/receipts',
+      })
       .then(response => {
         if (cancelled) return;
         setBillingReceipts(Array.isArray(response.receipts) ? response.receipts : []);
@@ -2146,6 +2150,226 @@ export const SettingsDialog = memo(function SettingsDialog({
 
   const renderActiveSettingsContent = () => {
     switch (activeSettingsSectionId) {
+      case 'account-management-profile':
+        return (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-neutral-200 bg-white p-4 shadow-sm">
+              <div className="flex items-start gap-3">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-neutral-100 text-neutral-800">
+                  <Crown size={18} />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium text-neutral-950">Account Management</p>
+                  <p className="mt-1 truncate text-[11px] leading-5 text-neutral-600">
+                    {user?.email || 'Not signed in'}
+                  </p>
+                </div>
+              </div>
+              {user ? (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await signOut();
+                    onClose();
+                  }}
+                  className="mt-5 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm font-medium text-neutral-800 transition-colors hover:bg-neutral-50"
+                >
+                  Sign out
+                </button>
+              ) : null}
+            </div>
+
+            <div className="rounded-xl border border-red-200 bg-white p-4 shadow-sm">
+              <div className="flex items-start gap-3">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-red-200 bg-white">
+                  <Trash2 size={18} className="text-red-700" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium text-red-700">{t('settings.deleteAccount')}</p>
+                  <p className="mt-1 text-[11px] leading-5 text-neutral-700">
+                    {t('settingsDialog.deleteAccountDescription')}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleDeleteAccount}
+                disabled={isDeletingAccount || !user}
+                className="mt-5 w-full rounded-lg border border-red-300 bg-white px-3 py-2 text-sm font-medium text-red-700 transition-colors hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {isDeletingAccount ? t('common.status.deleting') : t('settings.deleteAccount')}
+              </button>
+            </div>
+          </div>
+        );
+      case 'emergency-kill-switch':
+        return (
+          <div className={settingsCardClassName}>
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-red-500/10">
+                <AlertOctagon size={18} className="text-red-300" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-slate-100">Emergency Kill Switch</p>
+                <p className="mt-1 text-[11px] leading-5 text-slate-400">
+                  {t('settingsDialog.emergencyKillSwitchDescription')}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={activateEmergencyKillSwitch}
+              disabled={isActivatingEmergencyKillSwitch}
+              className="mt-5 w-full rounded-lg border border-red-500/30 bg-red-500/20 px-3 py-2 text-sm font-medium text-red-100 transition-colors hover:bg-red-500/30 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {isActivatingEmergencyKillSwitch ? 'Stopping...' : 'Activate Emergency Kill Switch'}
+            </button>
+          </div>
+        );
+      case 'computer-metrics-overview':
+        return (
+          <div className="space-y-4">
+            <ComputerMetricsCards containerClassName="mb-0" />
+            <div className="rounded-xl border border-slate-700/50 bg-slate-900/70 p-4 text-xs leading-5 text-slate-400">
+              Computer Metrics shows the local Aglit runtime health that is already available to
+              the desktop app.
+            </div>
+          </div>
+        );
+      case 'workspace-streams':
+        return (
+          <div className={settingsCardClassName}>
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-500/10">
+                <Globe size={18} className="text-sky-300" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-slate-100">Workspace</p>
+                <p className="mt-1 text-[11px] leading-5 text-slate-400">
+                  Remote workspace streams start from the shared chat surface. Desktop, browser,
+                  terminal, mobile, and iPhone streams appear when the current workspace and device
+                  expose those surfaces.
+                </p>
+              </div>
+            </div>
+            <div className="mt-5 grid gap-2 text-xs text-slate-300 sm:grid-cols-2">
+              <div className="rounded-lg border border-slate-700/50 bg-slate-950/40 px-3 py-2">
+                Anywhere Access: {builderAccessEnabled ? 'Enabled' : 'Disabled'}
+              </div>
+              <div className="rounded-lg border border-slate-700/50 bg-slate-950/40 px-3 py-2">
+                Two factor: {builderAccessTwoFactorEnabled ? 'Required' : 'Not required'}
+              </div>
+              <div className="rounded-lg border border-slate-700/50 bg-slate-950/40 px-3 py-2">
+                Desktop stream: Available when the device host is online
+              </div>
+              <div className="rounded-lg border border-slate-700/50 bg-slate-950/40 px-3 py-2">
+                Terminal stream: Available when session actions are enabled
+              </div>
+            </div>
+          </div>
+        );
+      case 'devices-overview':
+        return (
+          <div className={settingsCardClassName}>
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/10">
+                <Smartphone size={18} className="text-emerald-300" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-slate-100">Devices</p>
+                <p className="mt-1 text-[11px] leading-5 text-slate-400">
+                  Devices associated with this account for Anywhere Access.
+                </p>
+              </div>
+            </div>
+            <div className="mt-5 space-y-2 text-xs text-slate-300">
+              <div className="rounded-lg border border-slate-700/50 bg-slate-950/40 px-3 py-2">
+                <div className="font-medium text-slate-100">
+                  {builderAccessDeviceName || 'This computer'}
+                </div>
+                <div className="mt-1 text-[11px] text-slate-500">
+                  {builderAccessDeviceId || remoteAccessDeviceId || 'Device id not registered yet'}
+                </div>
+              </div>
+              <div className="rounded-lg border border-slate-700/50 bg-slate-950/40 px-3 py-2">
+                Remote access status: {builderAccessEnabled ? 'Enabled' : 'Disabled'}
+              </div>
+            </div>
+          </div>
+        );
+      case 'billing-overview':
+        return (
+          <div className="space-y-4">
+            <div className={settingsCardClassName}>
+              <div className="flex items-start gap-3">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/10">
+                  <CreditCard size={18} className="text-amber-300" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium text-slate-100">Billing</p>
+                  <p className="mt-1 text-[11px] leading-5 text-slate-400">
+                    Contact allen@aglit.ai for sales.
+                  </p>
+                </div>
+              </div>
+            </div>
+            <div className={settingsCardClassName}>
+              <div className="mb-3 flex items-center justify-between gap-3">
+                <p className="text-sm font-medium text-slate-100">Stripe receipts</p>
+                <span className="text-[11px] text-slate-500">
+                  {billingLoading ? 'Loading...' : `${billingReceipts.length} receipt(s)`}
+                </span>
+              </div>
+              {billingError ? (
+                <p className="text-xs text-amber-300">{billingError}</p>
+              ) : billingReceipts.length > 0 ? (
+                <div className="space-y-2">
+                  {billingReceipts.slice(0, 5).map((receipt, index) => {
+                    const rawAmount = receipt.amountPaid ?? receipt.amount;
+                    const amount =
+                      typeof rawAmount === 'number'
+                        ? `${(rawAmount / 100).toFixed(2)} ${(receipt.currency || 'USD').toUpperCase()}`
+                        : 'Amount unavailable';
+                    const dateValue = receipt.date ?? receipt.created;
+                    const date =
+                      typeof dateValue === 'number'
+                        ? new Date(dateValue * 1000).toLocaleDateString()
+                        : typeof dateValue === 'string'
+                          ? new Date(dateValue).toLocaleDateString()
+                          : 'Date unavailable';
+                    const href =
+                      receipt.hostedInvoiceUrl ?? receipt.invoicePdf ?? receipt.receiptUrl ?? null;
+                    return (
+                      <div
+                        key={receipt.id ?? `${date}-${index}`}
+                        className="rounded-lg border border-slate-700/50 bg-slate-950/40 px-3 py-2 text-xs text-slate-300"
+                      >
+                        <div className="flex items-center justify-between gap-3">
+                          <span>{amount}</span>
+                          <span className="text-slate-500">{date}</span>
+                        </div>
+                        {href ? (
+                          <a
+                            href={href}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="mt-1 block text-[11px] text-sky-300 hover:text-sky-200"
+                          >
+                            Open receipt
+                          </a>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="text-xs text-slate-500">
+                  No Stripe receipts are associated with this account yet.
+                </p>
+              )}
+            </div>
+          </div>
+        );
       case 'account-spoof':
         return (
           <div className={settingsWarningCardClassName}>
