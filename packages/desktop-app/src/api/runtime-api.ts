@@ -533,6 +533,7 @@ type RuntimeRequestOptions = {
   cache?: RequestCache;
   signal?: AbortSignal;
   skipRemoteContext?: boolean;
+  skipRemoteEncryption?: boolean;
   remoteTunnelRetryLimit?: number;
 };
 
@@ -1678,7 +1679,8 @@ const makeRequest = async <T>(
     extractSessionIdFromPath(path) ||
     extractSessionIdFromRequestBody(body);
   const requestAgentId = extractAgentIdFromRequestBody(body);
-  const shouldEncryptRemote = isRemoteSessionContext && !isPublicAuthPath(path);
+  const shouldEncryptRemote =
+    isRemoteSessionContext && !isPublicAuthPath(path) && options?.skipRemoteEncryption !== true;
   const isMutatingRequest = method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS';
 
   let payload: any = body;
@@ -2180,8 +2182,9 @@ const makeRawRequest = async (
   void requestSessionId;
 
   const originalPayload = payload;
-  const willEncryptRemotePayload =
-    isRemoteSessionContext && !isPublicAuthPath(path) && payload !== undefined;
+  const shouldEncryptRemote =
+    isRemoteSessionContext && !isPublicAuthPath(path) && options?.skipRemoteEncryption !== true;
+  const willEncryptRemotePayload = shouldEncryptRemote && payload !== undefined;
 
   if (isRemoteSessionContext && !isPublicAuthPath(path)) {
     await ensureFreshRemoteSessionBindingForRequest(context, path);

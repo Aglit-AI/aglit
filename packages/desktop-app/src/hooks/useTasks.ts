@@ -922,12 +922,17 @@ async function persistRemoteTaskboardSnapshot(
     return;
   }
   try {
-    await getRuntimeAPI().fetchJson('PUT', buildRemoteSnapshotPath(deviceId, workspaceId, 'taskboard'), {
-      snapshot: {
-        tasks,
-        savedAt: Date.now(),
+    await getRuntimeAPI().fetchJson(
+      'PUT',
+      buildRemoteSnapshotPath(deviceId, workspaceId, 'taskboard'),
+      {
+        snapshot: {
+          tasks,
+          savedAt: Date.now(),
+        },
       },
-    });
+      { skipRemoteEncryption: true }
+    );
   } catch {
     // Cloud snapshot is an acceleration layer; never fail task loading because it missed.
   }
