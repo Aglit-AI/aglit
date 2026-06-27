@@ -93,7 +93,7 @@ async function main() {
 
   // Step 1: Build native helpers (uses caching)
   log('Step 1/4: Building native helpers (cached)...');
-  run('pnpm', ['run', 'build:macos-input-helper']);
+  run('pnpm', ['run', 'build:screen-capture-helper']);
   run('pnpm', ['run', 'build:camera-capture-helper']);
   if (isWindows) {
     run('pnpm', ['run', 'build:windows-audio-capture-helper']);

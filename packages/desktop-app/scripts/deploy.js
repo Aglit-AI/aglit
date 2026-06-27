@@ -665,9 +665,9 @@ const MANAGED_DESKTOP_TARGET_RULES = {
     'packages/desktop-app/resources/',
     'packages/default-workspace/',
   ],
-  'build-macos-input-helper': [
-    'packages/desktop-app/native/macos-input-helper/',
-    'packages/desktop-app/scripts/build-macos-input-helper.js',
+  'build-screen-capture-helper': [
+    'packages/desktop-app/native/screen-capture-helper/',
+    'packages/desktop-app/scripts/build-screen-capture-helper.js',
   ],
   'sync-interfaces': [
     'scripts/sync/',
@@ -688,8 +688,8 @@ const MANAGED_FAST_PATH_ALLOWED_PREFIXES = [
   'packages/desktop-app/scripts/build-electron-main.js',
   'packages/desktop-app/scripts/write-build-info.js',
   'packages/desktop-app/scripts/build-mcp-stdio-server.js',
-  'packages/desktop-app/scripts/build-macos-input-helper.js',
-  'packages/desktop-app/native/macos-input-helper/',
+  'packages/desktop-app/scripts/build-screen-capture-helper.js',
+  'packages/desktop-app/native/screen-capture-helper/',
   'packages/desktop-app/scripts/bundle-node.js',
   'packages/desktop-app/scripts/sync-runtime-scripts.js',
   'packages/desktop-app/scripts/sync-managed-unpacked-runtime.js',
@@ -737,7 +737,7 @@ const MANAGED_FAST_PATH_BLOCKED_PREFIXES = [
   'packages/desktop-app/scripts/notarize',
   'packages/desktop-app/scripts/bundle-python',
   'packages/desktop-app/scripts/bundle-python-venvs',
-  'packages/desktop-app/scripts/build:macos-input-helper',
+  'packages/desktop-app/scripts/build:screen-capture-helper',
   'packages/desktop-app/scripts/build:camera-capture-helper',
   'packages/desktop-app/scripts/build:sdk-xpc-client',
   'packages/desktop-app/scripts/build:sdk-xpc-broker',
@@ -3617,7 +3617,7 @@ function buildManagedMacBundleArtifacts({
   if (reuseManagedFastPathArtifacts) {
     log('Skipping helper rebuilds; fast-path helper artifacts are already prepared.');
   } else {
-    run('pnpm run build:macos-input-helper', { env: helperBuildEnv, cwd: DESKTOP_APP_DIR });
+    run('pnpm run build:screen-capture-helper', { env: helperBuildEnv, cwd: DESKTOP_APP_DIR });
     run('pnpm run build:camera-capture-helper', { env, cwd: DESKTOP_APP_DIR });
     if (process.env.AGLIT_ENABLE_HOME_ASSISTANT_HELPER_BUILD === '1') {
       run('pnpm run build:home-assistant-helper', { env, cwd: DESKTOP_APP_DIR });
@@ -4296,7 +4296,7 @@ function buildManagedFastPathArtifacts({
     delete helperBuildEnv.SKIP_CODE_SIGNING;
   }
   delete helperBuildEnv.CSC_FOR_PULL_REQUEST;
-  run('pnpm run build:macos-input-helper', { env: helperBuildEnv, cwd: DESKTOP_APP_DIR });
+  run('pnpm run build:screen-capture-helper', { env: helperBuildEnv, cwd: DESKTOP_APP_DIR });
 
   if (cleanedDist || shouldRunManagedDesktopTarget('prepare-runtime', changedFiles)) {
     if (cleanedDist && !shouldRunManagedDesktopTarget('prepare-runtime', changedFiles)) {

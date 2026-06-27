@@ -6307,16 +6307,16 @@ if (process.platform === 'darwin') {
       appBundlePath,
       process.execPath,
       path.join(resourcesPath, 'dist-electron', 'runtime', 'node'),
-      path.join(resourcesPath, 'dist-electron', 'desktop-app', 'bin', 'macos-input-helper.app'),
+      path.join(resourcesPath, 'dist-electron', 'desktop-app', 'bin', 'screen-capture-helper.app'),
       path.join(
         resourcesPath,
         'dist-electron',
         'desktop-app',
         'bin',
-        'macos-input-helper.app',
+        'screen-capture-helper.app',
         'Contents',
         'MacOS',
-        'macos-input-helper'
+        'screen-capture-helper'
       ),
     ].forEach(removeQuarantineAttribute);
   } catch (error) {
@@ -6703,7 +6703,7 @@ const resetMacPermissionsOnDevStart = async (): Promise<void> => {
       'ai.aglit.desktop',
       'ai.aglit.desktop.dev',
       'com.github.Electron',
-      'macos-input-helper',
+      'screen-capture-helper',
     ]
       .map(value => (typeof value === 'string' ? value.trim() : ''))
       .filter(Boolean)
