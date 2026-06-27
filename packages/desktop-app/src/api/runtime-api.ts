@@ -240,6 +240,7 @@ import {
   getRemoteSessionClientId,
   getRemoteSessionId,
   getRemoteSessionToken,
+  getRemotePublicApiAuthHeaders,
   REMOTE_API_PREFIX,
   getRemoteWorkspaceIdFromLocation,
   getRemoteUserAuthHeaders,
@@ -1388,7 +1389,7 @@ const repairRemoteSessionAuth = async (
 
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
-      ...getRemoteUserAuthHeaders(),
+      ...getRemotePublicApiAuthHeaders(),
       'X-Aglit-Client-Instance': clientInstanceId,
       'X-Aglit-Remote-Session': '',
       'X-Requested-With': 'XMLHttpRequest',
@@ -1593,7 +1594,7 @@ const buildHeaders = async (
   }
 
   if (isRemoteSessionContext) {
-    const remoteAuthHeaders = getRemoteUserAuthHeaders();
+    const remoteAuthHeaders = getRemotePublicApiAuthHeaders();
     Object.assign(headers, remoteAuthHeaders);
   }
 

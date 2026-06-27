@@ -16,9 +16,7 @@ import {
 import { APP_CHAT_BASE_URL } from '../config';
 import { webPublicApiSecurity } from '../lib/publicApiClient';
 import { getSigningHeaders } from './requestSigning';
-import {
-  type EncryptedPayloadEnvelope,
-} from '@aglit-ai/public-api-client';
+import { type EncryptedPayloadEnvelope } from '@aglit-ai/public-api-client';
 export {
   clearPinnedRemoteDeviceId,
   clearRemoteSession,
@@ -29,10 +27,7 @@ export {
   setRemoteSessionId,
   setRemoteSessionToken,
 } from './remoteSessionStorage';
-import {
-  getPinnedRemoteDeviceId,
-  getRemoteSessionToken,
-} from './remoteSessionStorage';
+import { getPinnedRemoteDeviceId, getRemoteSessionToken } from './remoteSessionStorage';
 export const webRemoteRuntimeClient = createRuntimeApiClient({
   context: 'remote',
   async transport(preparedRequest) {
@@ -75,9 +70,9 @@ export const resolveRemoteSessionBaseUrl = (deviceId?: string | null): string =>
 
   if (normalizedDeviceId) {
     if (isLocalAppHostname(currentHostname) || isLoopbackHostname(currentHostname)) {
-      return getLocalAppPublicOrigin(`${normalizedDeviceId}.localhost`);
+      return getLocalAppPublicOrigin('app.localhost');
     }
-    return `https://${normalizedDeviceId}.aglit.ai`;
+    return APP_CHAT_BASE_URL;
   }
 
   return APP_CHAT_BASE_URL;

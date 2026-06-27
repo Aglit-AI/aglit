@@ -180,6 +180,7 @@ type PublicRemoteBootstrapPayload = {
   authModeHint: 'email';
   requiresApiKey: boolean;
   requiresEmail: boolean;
+  requiresTwoFactor?: boolean;
 };
 
 const isLoginSafeMetadataString = (
@@ -2882,9 +2883,12 @@ const attachDeviceInfoToAuthPayload = (
 
 const attachAvailableDevicesToAuthPayload = (
   payload: Record<string, unknown>,
-  devices: readonly DeviceRegistration[] | null | undefined
+  devices: readonly DeviceRegistration[] | null | undefined,
+  options?: { reachableDeviceId?: string | null }
 ): Record<string, unknown> => {
   const now = Date.now();
+  const reachableDeviceId =
+    typeof options?.reachableDeviceId === 'string' ? options.reachableDeviceId.trim() : '';
   const normalizedDevices = Array.isArray(devices)
     ? devices
         .map((device): PublicRemoteBootstrapDevice | null => {
@@ -2893,6 +2897,8 @@ const attachAvailableDevicesToAuthPayload = (
           if (!deviceId || !deviceName) {
             return null;
           }
+          const isReachableSelectedDevice =
+            reachableDeviceId.length > 0 && remoteDeviceIdsMatch(deviceId, reachableDeviceId);
           const lastSeen =
             typeof device.lastSeen === 'string' && device.lastSeen.trim().length > 0
               ? device.lastSeen.trim()
@@ -2904,7 +2910,7 @@ const attachAvailableDevicesToAuthPayload = (
           return {
             deviceId,
             deviceName,
-            isHealthy: isRemoteDeviceHealthy(device, now),
+            isHealthy: isReachableSelectedDevice || isRemoteDeviceHealthy(device, now),
             ...(Array.isArray(device.agentEmailBoxes) && device.agentEmailBoxes.length > 0
               ? { agentEmailBoxes: device.agentEmailBoxes }
               : {}),
@@ -7450,7 +7456,12 @@ const serveRemoteAccessPageEntry = async (
     workspaceId: bootstrapWorkspaceId,
     pageBasePath: basePath,
     apiBasePath: apiPath,
-    authReady: exposeScopedIds,
+    authReady:
+      exposeScopedIds &&
+      remoteBootstrap !== null &&
+      remoteBootstrap.requiresEmail !== true &&
+      remoteBootstrap.requiresApiKey !== true &&
+      remoteBootstrap.requiresTwoFactor !== true,
   };
   // Keep remote-access routes on the workspace client mode. Local desktop already
   // bootstraps this way, and using "public" here sends workspace pages down
@@ -8819,7 +8830,8 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       let enriched = isRecord(parsed)
         ? attachAvailableDevicesToAuthPayload(
             attachDeviceInfoToAuthPayload(parsed, device),
-            availableDevices
+            availableDevices,
+            response.ok ? { reachableDeviceId: device?.deviceId ?? requestedDeviceId } : undefined
           )
         : parsed;
       const parsedAuthenticated =

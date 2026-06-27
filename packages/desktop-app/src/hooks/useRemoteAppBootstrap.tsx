@@ -179,6 +179,7 @@ interface RemoteWorkspaceBootstrapPayload {
   selectedDeviceId?: unknown;
   selectedDeviceName?: unknown;
   requiresEmail?: unknown;
+  requiresTwoFactor?: unknown;
 }
 
 const IOS_APP_STORE_URL = 'https://apps.apple.com/us/app/aglit-ai/id6754395814';
@@ -1338,6 +1339,45 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     string | null
   >(null);
   const [authenticatedAccountUsesUserOauth, setAuthenticatedAccountUsesUserOauth] = useState(false);
+
+  useEffect(() => {
+    if (
+      !canPromptForRemoteLogin ||
+      isAuthenticated ||
+      remoteRuntimeAuthReady ||
+      showLoginDialog ||
+      showTwoFactorPage
+    ) {
+      return;
+    }
+
+    const injectedRequiresEmail = injectedRemoteBootstrap?.requiresEmail === true;
+    const injectedRequiresTwoFactor = injectedRemoteBootstrap?.requiresTwoFactor === true;
+    if (!injectedRequiresEmail && !injectedRequiresTwoFactor) {
+      return;
+    }
+
+    clearStaleRemoteWorkspaceSessionState();
+    lastAuthenticatedScopeRef.current = null;
+    setAuthenticatedAccountLabel(null);
+    setAuthenticatedAccountSecondaryLabel(null);
+    setAuthenticatedAccountUsesUserOauth(false);
+    setIsAuthenticated(false);
+    setRemoteRuntimeAuthReady(false);
+    setShowLoginDialog(injectedRequiresEmail);
+    setShowTwoFactorPage(injectedRequiresTwoFactor && !injectedRequiresEmail);
+    setError(null);
+    setIsInitializing(false);
+    setIsRemoteScopeSwitching(false);
+  }, [
+    canPromptForRemoteLogin,
+    injectedRemoteBootstrap,
+    isAuthenticated,
+    remoteRuntimeAuthReady,
+    showLoginDialog,
+    showTwoFactorPage,
+  ]);
+
   const [remoteHeaderDevices, setRemoteHeaderDevices] = useState<RemoteHeaderDeviceOption[]>(() =>
     shouldIgnoreInjectedDeviceSelection
       ? []
@@ -1997,6 +2037,26 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         setRemoteHeaderSelectedDeviceId(payloadDeviceId);
       }
 
+      // A challenge response can be HTTP 200 and carry authenticated=true because the
+      // public email/session is valid, but it is not a remote runtime session yet.
+      // Route it to the 2FA UI before attempting key/bootstrap material repair.
+      if (ok && payload?.requiresTwoFactor === true) {
+        const requiresEmail = payload?.requiresEmail === true;
+        rootPublicDevicesAuthMissingRef.current = false;
+        lastAuthenticatedScopeRef.current = null;
+        clearStaleRemoteWorkspaceSessionState();
+        setAuthenticatedAccountLabel(null);
+        setAuthenticatedAccountSecondaryLabel(null);
+        setAuthenticatedAccountUsesUserOauth(false);
+        setError(null);
+        setShowLoginDialog(canPromptForRemoteLogin && requiresEmail);
+        setShowTwoFactorPage(canPromptForRemoteLogin && !requiresEmail);
+        setIsAuthenticated(false);
+        setRemoteRuntimeAuthReady(false);
+        setIsInitializing(false);
+        return;
+      }
+
       if (ok && payload?.authenticated === true) {
         if (payload?.aglitAccess) {
           applyWorkspaceAccessPayload(payload.aglitAccess);
@@ -2382,6 +2442,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         setShowTwoFactorPage(canPromptForRemoteLogin && !requiresEmail);
         setIsAuthenticated(false);
         setRemoteRuntimeAuthReady(false);
+        setIsInitializing(false);
         return;
       }
 

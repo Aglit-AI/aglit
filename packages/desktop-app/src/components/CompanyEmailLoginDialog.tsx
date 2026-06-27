@@ -15,6 +15,7 @@ import {
   getRemoteSessionClientId,
   getRemoteWorkspaceIdFromLocation,
   resolveWorkspaceIconUrl,
+  setPublicChatAuthSessionId,
   setRemoteUserEmail,
 } from '../config/api';
 import { getVanityBrandingForHostname } from '../config/vanityBranding';
@@ -28,8 +29,7 @@ import { authenticateRemoteSurface } from '../utils/remoteSurfaceAuthApi';
 import type { AglitWebsiteBranding } from './aglit/aglitWorkspaceModel';
 
 const DEFAULT_REMOTE_COMPANY_NAME = 'Aglit AI';
-const DEFAULT_REMOTE_COMPANY_LOGO_SRC =
-  '/remote-access/assets/company-assets/aglit/company-logo.png';
+const DEFAULT_REMOTE_COMPANY_LOGO_SRC = '/logo-icon.png';
 const COMPANY_LOGIN_TEST_BYPASS_EMAILS = new Set(['allen@aglit.ai']);
 
 interface CompanyEmailLoginDialogProps {
@@ -105,9 +105,7 @@ const isLocalHostLike = (hostname: string): boolean => {
 const canWriteCurrentOriginSessionCookies = (hostname: string): boolean => {
   const normalized = hostname.trim().toLowerCase();
   return (
-    isLocalHostLike(normalized) ||
-    normalized === 'app.aglit.ai' ||
-    normalized.endsWith('.aglit.ai')
+    isLocalHostLike(normalized) || normalized === 'app.aglit.ai' || normalized.endsWith('.aglit.ai')
   );
 };
 
@@ -463,6 +461,10 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
           sessionId: typeof verifyPayload.sessionId === 'string' ? verifyPayload.sessionId : null,
           csrfToken: typeof verifyPayload.csrfToken === 'string' ? verifyPayload.csrfToken : null,
         });
+        if (typeof verifyPayload.sessionId === 'string') {
+          setPublicChatAuthSessionId(verifyPayload.sessionId);
+        }
+        setRemoteUserEmail(normalizedEmail);
       } catch (verifyError) {
         return {
           ok: false,
@@ -496,8 +498,11 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog({
               deviceId,
               includeRemoteSessionToken: false,
               headers: deviceId
-                ? { 'X-Aglit-Device-Label': resolvedCompanyName || `remote-device:${deviceId}` }
-                : undefined,
+                ? {
+                    'X-Aglit-Device-Label': resolvedCompanyName || `remote-device:${deviceId}`,
+                    'X-Aglit-User-Email': normalizedEmail,
+                  }
+                : { 'X-Aglit-User-Email': normalizedEmail },
               body: {
                 ...authBody,
                 ...(workspaceId ? { workspaceId } : {}),

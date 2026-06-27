@@ -48,6 +48,7 @@ import {
   getPublicChatSessionOwnerToken,
   getPublicRuntimeApiKey,
   getRemoteDeviceId,
+  getRemotePublicApiAuthHeaders,
   getRemoteSessionClientId,
   getRemoteSessionId,
   getRemoteSessionToken,
@@ -2755,7 +2756,7 @@ export function RemoteChatPage({
 
       try {
         const headers: Record<string, string> = {
-          ...getRemoteUserAuthHeaders(),
+          ...(isPublicChat ? getRemotePublicApiAuthHeaders() : getRemoteUserAuthHeaders()),
           'X-Requested-With': 'XMLHttpRequest',
           'Cache-Control': 'no-cache',
         };
@@ -3126,7 +3127,7 @@ export function RemoteChatPage({
 
                 const repairHeaders: Record<string, string> = {
                   'Content-Type': 'application/json',
-                  ...getRemoteUserAuthHeaders(),
+                  ...(isPublicChat ? getRemotePublicApiAuthHeaders() : getRemoteUserAuthHeaders()),
                   'X-Requested-With': 'XMLHttpRequest',
                 };
                 const repairClientInstanceId = clientInstanceIdRef.current;
@@ -4048,7 +4049,7 @@ export function RemoteChatPage({
 
         const headers: Record<string, string> = {
           'Content-Type': 'application/json',
-          ...getRemoteUserAuthHeaders(),
+          ...(isPublicChat ? getRemotePublicApiAuthHeaders() : getRemoteUserAuthHeaders()),
           'X-Requested-With': 'XMLHttpRequest',
         };
 

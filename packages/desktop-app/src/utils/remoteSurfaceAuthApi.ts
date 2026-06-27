@@ -4,7 +4,7 @@ import { runtimeAPI } from '../api/runtime-api';
 import {
   getRemoteSessionClientId,
   getRemoteSessionToken,
-  getRemoteUserAuthHeaders,
+  getRemotePublicApiAuthHeaders,
 } from '../config/api';
 import { buildRemoteWorkspaceAuthQuery } from './remoteWorkspaceAuthParams';
 
@@ -48,10 +48,7 @@ const createRemoteSurfaceAuthSignal = (): {
     return { signal: undefined, cleanup: () => {} };
   }
   const controller = new AbortController();
-  const timeoutId = globalThis.setTimeout(
-    () => controller.abort(),
-    REMOTE_SURFACE_AUTH_TIMEOUT_MS
-  );
+  const timeoutId = globalThis.setTimeout(() => controller.abort(), REMOTE_SURFACE_AUTH_TIMEOUT_MS);
   return {
     signal: controller.signal,
     cleanup: () => globalThis.clearTimeout(timeoutId),
@@ -72,12 +69,26 @@ const sanitizeRemoteSurfaceAuthBody = (
 export const buildRemoteSurfaceAuthHeaders = (
   options: Pick<RemoteSurfaceAuthRequestOptions, 'includeRemoteSessionToken' | 'headers'> = {}
 ): Record<string, string> => {
+  const explicitHeaders = options.headers ?? {};
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
-    ...getRemoteUserAuthHeaders(),
+    ...getRemotePublicApiAuthHeaders(),
     'X-Requested-With': 'XMLHttpRequest',
-    ...(options.headers ?? {}),
+    ...explicitHeaders,
   };
+  const hasExplicitUserEmailHeader =
+    Object.prototype.hasOwnProperty.call(explicitHeaders, 'X-Aglit-User-Email') ||
+    Object.prototype.hasOwnProperty.call(explicitHeaders, 'x-aglit-user-email');
+  const hasPublicAuthMaterial = Boolean(
+    headers['x-aglit-public-chat-session'] ||
+    headers['X-Aglit-Public-Chat-Session'] ||
+    headers.Authorization ||
+    headers['X-Aglit-Authorization']
+  );
+  if (!hasPublicAuthMaterial && !hasExplicitUserEmailHeader) {
+    delete headers['X-Aglit-User-Email'];
+    delete headers['x-aglit-user-email'];
+  }
 
   const clientInstanceId = getRemoteSessionClientId();
   if (clientInstanceId && !headers['X-Aglit-Client-Instance']) {
