@@ -29,7 +29,9 @@ import {
   Check,
   CheckCircle,
   ChevronDown,
+  CreditCard,
   Crown,
+  HardDrive,
   Download,
   Earth,
   Eye,
@@ -37,7 +39,9 @@ import {
   FlaskConical,
   Globe,
   Mic,
+  Monitor,
   Speaker,
+  Smartphone,
   Trash2,
 } from 'lucide-react';
 
@@ -78,6 +82,12 @@ interface SettingsDialogProps {
 }
 
 type SettingsSidebarTab =
+  | 'account-management'
+  | 'emergency'
+  | 'computer-metrics'
+  | 'workspace'
+  | 'devices'
+  | 'billing'
   | 'account'
   | 'company'
   | 'anywhere-access'
@@ -174,6 +184,19 @@ type SpoofStatusResponse = {
   targetEmail?: string | null;
   actorEmail?: string | null;
   activatedAt?: string | null;
+};
+
+type SubscriptionReceiptRow = {
+  id?: string;
+  amount?: number;
+  amountPaid?: number;
+  currency?: string;
+  date?: string;
+  created?: string | number;
+  hostedInvoiceUrl?: string;
+  invoicePdf?: string;
+  receiptUrl?: string;
+  status?: string;
 };
 
 type PersistedCompanySelection = {
@@ -396,8 +419,17 @@ export const SettingsDialog = memo(function SettingsDialog({
   const [spoofInputEmail, setSpoofInputEmail] = useState('');
   const [spoofBusy, setSpoofBusy] = useState(false);
   const [spoofError, setSpoofError] = useState<string | null>(null);
+  const [billingReceipts, setBillingReceipts] = useState<SubscriptionReceiptRow[]>([]);
+  const [billingLoading, setBillingLoading] = useState(false);
+  const [billingError, setBillingError] = useState<string | null>(null);
   const resolveSettingsTab = useCallback((tab: string | null | undefined): SettingsSidebarTab => {
     if (
+      tab === 'account-management' ||
+      tab === 'emergency' ||
+      tab === 'computer-metrics' ||
+      tab === 'workspace' ||
+      tab === 'devices' ||
+      tab === 'billing' ||
       tab === 'account' ||
       tab === 'ai' ||
       tab === 'anywhere-access' ||
@@ -423,10 +455,40 @@ export const SettingsDialog = memo(function SettingsDialog({
       Icon: typeof Speaker;
     }> = [
       {
-        id: 'account',
-        label: 'Account',
-        description: 'Sign-in and workspace controls.',
+        id: 'account-management',
+        label: 'Account Management',
+        description: 'Identity, sign-out, and account deletion.',
         Icon: Crown,
+      },
+      {
+        id: 'emergency',
+        label: 'Emergency Kill Switch',
+        description: 'Stop computers, sessions, and remote access quickly.',
+        Icon: AlertOctagon,
+      },
+      {
+        id: 'computer-metrics',
+        label: 'Computer Metrics',
+        description: 'CPU, memory, disk, and runtime health.',
+        Icon: Monitor,
+      },
+      {
+        id: 'workspace',
+        label: 'Workspace',
+        description: 'Remote stream startup and workspace behavior.',
+        Icon: Globe,
+      },
+      {
+        id: 'devices',
+        label: 'Devices',
+        description: 'Computers and devices associated with this account.',
+        Icon: Smartphone,
+      },
+      {
+        id: 'billing',
+        label: 'Billing',
+        description: 'Sales contact and Stripe receipts.',
+        Icon: CreditCard,
       },
       {
         id: 'anywhere-access',
@@ -1111,6 +1173,64 @@ export const SettingsDialog = memo(function SettingsDialog({
   const selectedTeamLabel = selectedTeamId ? formatTeamLabel(selectedTeamId) : 'Select Team';
   const settingsSectionItems: SettingsSectionShellItem[] = (() => {
     switch (settingsTab) {
+      case 'account-management':
+        return [
+          {
+            id: 'account-management-profile',
+            label: 'Account Management',
+            description: 'Signed-in identity, sign-out, and account deletion safeguards.',
+            Icon: Crown,
+            status: user?.email ? 'Signed in' : 'Signed out',
+          },
+        ];
+      case 'emergency':
+        return [
+          {
+            id: 'emergency-kill-switch',
+            label: 'Emergency Kill Switch',
+            description: 'Stop active Aglit computers, sessions, and remote access.',
+            Icon: AlertOctagon,
+          },
+        ];
+      case 'computer-metrics':
+        return [
+          {
+            id: 'computer-metrics-overview',
+            label: 'Computer Metrics',
+            description: 'Local system and runtime health metrics.',
+            Icon: Monitor,
+          },
+        ];
+      case 'workspace':
+        return [
+          {
+            id: 'workspace-streams',
+            label: 'Workspace',
+            description: 'Anywhere Access, stream startup, and remote workspace behavior.',
+            Icon: Globe,
+            status: builderAccessEnabled ? 'Remote on' : 'Remote off',
+          },
+        ];
+      case 'devices':
+        return [
+          {
+            id: 'devices-overview',
+            label: 'Devices',
+            description: 'Devices this account can use for Anywhere Access.',
+            Icon: Smartphone,
+            status: builderAccessDeviceId ? '1 device' : undefined,
+          },
+        ];
+      case 'billing':
+        return [
+          {
+            id: 'billing-overview',
+            label: 'Billing',
+            description: 'Sales contact and Stripe receipts.',
+            Icon: CreditCard,
+            status: billingReceipts.length > 0 ? `${billingReceipts.length}` : undefined,
+          },
+        ];
       case 'account':
         return [
           ...(isAglitEmployee
