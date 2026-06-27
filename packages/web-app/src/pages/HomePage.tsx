@@ -365,6 +365,20 @@ const selectRemoteDeviceCandidates = (
   return candidates
     .map((device, index) => ({ device, index }))
     .sort((left, right) => {
+      const leftHealthy = left.device.isHealthy === true;
+      const rightHealthy = right.device.isHealthy === true;
+      if (leftHealthy !== rightHealthy) {
+        return leftHealthy ? -1 : 1;
+      }
+
+      const leftTimestamp = Date.parse(left.device.lastSeen ?? left.device.lastUpdated ?? '');
+      const rightTimestamp = Date.parse(right.device.lastSeen ?? right.device.lastUpdated ?? '');
+      const leftSeen = Number.isFinite(leftTimestamp) ? leftTimestamp : 0;
+      const rightSeen = Number.isFinite(rightTimestamp) ? rightTimestamp : 0;
+      if (leftSeen !== rightSeen) {
+        return rightSeen - leftSeen;
+      }
+
       const leftOrder = getDemoDeviceOrder(left.device);
       const rightOrder = getDemoDeviceOrder(right.device);
       if (leftOrder !== rightOrder) {
@@ -827,6 +841,7 @@ function MarketingHomePage() {
     'google' | 'apple' | 'facebook' | 'x' | null
   >(null);
   const autoStartProviderRef = useRef<string | null>(null);
+  const rootAutoRedirectStartedRef = useRef(false);
   const [isDemoModalOpen, setIsDemoModalOpen] = useState(false);
   const [demoModalMode, setDemoModalMode] = useState<DemoModalMode>('login');
   const [demoEmail, setDemoEmail] = useState('');
@@ -1746,6 +1761,13 @@ function MarketingHomePage() {
       if (targetPath !== '/') {
         targetUrl.searchParams.set(REMOTE_LAUNCHED_QUERY_PARAM, '1');
       }
+      if (
+        targetPath === '/' &&
+        window.location.pathname === '/' &&
+        window.location.origin === targetUrl.origin
+      ) {
+        return;
+      }
 
       const effectiveSessionTransfer = await resolveCurrentSessionTransferPayload(sessionTransfer);
       if (effectiveSessionTransfer?.sessionId) {
@@ -1773,6 +1795,35 @@ function MarketingHomePage() {
     },
     [resolveCurrentSessionTransferPayload, user?.email, vanityWorkspaceBootstrap]
   );
+
+  useEffect(() => {
+    if (
+      authLoading ||
+      !user ||
+      isCompletingPostLoginRedirect ||
+      rootAutoRedirectStartedRef.current ||
+      typeof window === 'undefined'
+    ) {
+      return;
+    }
+
+    const pathname = window.location.pathname || '/';
+    const params = new URLSearchParams(window.location.search || '');
+    if (
+      pathname !== '/' ||
+      params.get('login') === '1' ||
+      params.has('redirectTo') ||
+      hasOAuthCallbackParams(window.location.search)
+    ) {
+      return;
+    }
+
+    rootAutoRedirectStartedRef.current = true;
+    void navigateToWorkspace().catch(error => {
+      rootAutoRedirectStartedRef.current = false;
+      console.error('Failed to auto-open remote workspace from app root:', error);
+    });
+  }, [authLoading, isCompletingPostLoginRedirect, navigateToWorkspace, user]);
 
   const startLoginSignIn = useCallback(
     async (provider: 'google' | 'apple' | 'facebook' | 'x') => {
