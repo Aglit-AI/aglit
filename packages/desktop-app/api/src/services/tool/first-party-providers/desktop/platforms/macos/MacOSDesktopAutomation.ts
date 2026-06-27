@@ -23,6 +23,7 @@ import {
 import { ERROR_MESSAGES } from '../../constants';
 import { enumerateWindows, EnumeratedWindow } from '../../../../../core/window';
 import { PermissionManager } from '../../../../../../utils/permission-manager';
+import { dispatchMacWebRtcInput } from '../../../../../core/desktop/macos-webrtc-input-worker';
 
 const execAsync = promisify(exec);
 
@@ -42,6 +43,7 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
   private static readonly DISPLAY_CACHE_TTL = 30_000;
   private accessibilityGranted: boolean | null = null; // Cache accessibility status
   private accessibilityCheckTime = 0; // When we last checked (for TTL on failures)
+  private nativeInputAvailable = true;
 
   private async prewarmForDirectInput(action: string): Promise<void> {
     void action;
@@ -49,6 +51,19 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     // processes that can already be trusted independently by TCC. Preflighting
     // here forces the Electron host through repeated Accessibility checks and
     // blocks otherwise-working input delivery on the SSH host.
+  }
+
+  private async dispatchNativeInput(
+    command: Parameters<typeof dispatchMacWebRtcInput>[0],
+    options?: { waitForResponse?: boolean }
+  ): Promise<void> {
+    try {
+      await dispatchMacWebRtcInput(command, undefined, options);
+      this.nativeInputAvailable = true;
+    } catch (error) {
+      this.nativeInputAvailable = false;
+      throw error;
+    }
   }
 
   async prewarm(): Promise<void> {
@@ -96,6 +111,15 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     this.ensureMacPlatform();
     await this.prewarmForDirectInput('click');
     try {
+      if (holdMs <= 0) {
+        await this.dispatchNativeInput({
+          type: 'click',
+          x: Math.round(x),
+          y: Math.round(y),
+          clickType: clickType === 'double' ? 'double' : clickType === 'right' ? 'right' : 'left',
+        });
+        return;
+      }
       await this.runJxaMouseClick(x, y, clickType, holdMs);
     } catch (error) {
       console.error(`❌ [MacOSDesktopAutomation] Click failed at ${x},${y}:`, error);
@@ -114,6 +138,10 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
       return; // FIX: Return void
     }
     try {
+      if (delayMs <= 0) {
+        await this.dispatchNativeInput({ type: 'type', text });
+        return;
+      }
       await this.runSwift(
         buildTypingStatements(text, delayMs),
         Math.max(MACOS_SWIFT_INPUT_TIMEOUT_MS, 5000 + text.length * 10)
@@ -154,6 +182,21 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
   ): Promise<void> {
     this.ensureMacPlatform();
     await this.prewarmForDirectInput('keyEvent');
+    try {
+      await this.dispatchNativeInput({
+        type: 'key',
+        key,
+        keyEvent: direction,
+        modifiers,
+      });
+      return;
+    } catch (nativeError) {
+      console.warn(
+        `⚠️ [MacOSDesktopAutomation] Native keyEvent failed; falling back to Swift (key: ${key}, direction: ${direction}):`,
+        nativeError instanceof Error ? nativeError.message : nativeError
+      );
+    }
+
     const keyCode = resolveMacVirtualKeyCode(key);
     try {
       const result = await this.runSwift(
@@ -179,6 +222,18 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     this.ensureMacPlatform();
     await this.prewarmForDirectInput('moveCursor');
     try {
+      await this.dispatchNativeInput(
+        { type: 'move', x: Math.round(x), y: Math.round(y) },
+        { waitForResponse: false }
+      );
+      return;
+    } catch (nativeError) {
+      console.warn(
+        `⚠️ [MacOSDesktopAutomation] Native move failed; falling back to JXA (${x},${y}):`,
+        nativeError instanceof Error ? nativeError.message : nativeError
+      );
+    }
+    try {
       await this.runJxaMouseMove(x, y);
     } catch (error) {
       console.error(`❌ [MacOSDesktopAutomation] Move cursor failed to ${x},${y}:`, error);
@@ -189,6 +244,20 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
   async mouseDown(x: number, y: number, clickType: ClickType = 'left'): Promise<void> {
     this.ensureMacPlatform();
     await this.prewarmForDirectInput('mouseDown');
+    try {
+      await this.dispatchNativeInput({
+        type: 'mouseDown',
+        x: Math.round(x),
+        y: Math.round(y),
+        clickType: clickType === 'right' ? 'right' : 'left',
+      });
+      return;
+    } catch (nativeError) {
+      console.warn(
+        `⚠️ [MacOSDesktopAutomation] Native mouseDown failed; falling back to Swift (${x},${y}):`,
+        nativeError instanceof Error ? nativeError.message : nativeError
+      );
+    }
     await this.runSwift(
       buildMouseButtonStatements(x, y, clickType, 'down'),
       MACOS_SWIFT_INPUT_TIMEOUT_MS
@@ -198,6 +267,23 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
   async mouseDrag(x: number, y: number, clickType: ClickType = 'left'): Promise<void> {
     this.ensureMacPlatform();
     await this.prewarmForDirectInput('mouseDrag');
+    try {
+      await this.dispatchNativeInput(
+        {
+          type: 'mouseDrag',
+          x: Math.round(x),
+          y: Math.round(y),
+          clickType: clickType === 'right' ? 'right' : 'left',
+        },
+        { waitForResponse: false }
+      );
+      return;
+    } catch (nativeError) {
+      console.warn(
+        `⚠️ [MacOSDesktopAutomation] Native mouseDrag failed; falling back to Swift (${x},${y}):`,
+        nativeError instanceof Error ? nativeError.message : nativeError
+      );
+    }
     await this.runSwift(
       buildMouseDragMoveStatements(x, y, clickType),
       MACOS_SWIFT_INPUT_TIMEOUT_MS
@@ -207,6 +293,20 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
   async mouseUp(x: number, y: number, clickType: ClickType = 'left'): Promise<void> {
     this.ensureMacPlatform();
     await this.prewarmForDirectInput('mouseUp');
+    try {
+      await this.dispatchNativeInput({
+        type: 'mouseUp',
+        x: Math.round(x),
+        y: Math.round(y),
+        clickType: clickType === 'right' ? 'right' : 'left',
+      });
+      return;
+    } catch (nativeError) {
+      console.warn(
+        `⚠️ [MacOSDesktopAutomation] Native mouseUp failed; falling back to Swift (${x},${y}):`,
+        nativeError instanceof Error ? nativeError.message : nativeError
+      );
+    }
     await this.runSwift(
       buildMouseButtonStatements(x, y, clickType, 'up'),
       MACOS_SWIFT_INPUT_TIMEOUT_MS
@@ -222,6 +322,23 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
   ): Promise<void> {
     this.ensureMacPlatform();
     await this.prewarmForDirectInput('scroll');
+    try {
+      const clamped = Math.max(1, Math.min(1000, Math.round(Math.abs(amount))));
+      await this.dispatchNativeInput(
+        {
+          type: 'scroll',
+          deltaX: direction === 'right' ? clamped : direction === 'left' ? -clamped : 0,
+          deltaY: direction === 'down' ? clamped : direction === 'up' ? -clamped : 0,
+        },
+        { waitForResponse: false }
+      );
+      return;
+    } catch (nativeError) {
+      console.warn(
+        `⚠️ [MacOSDesktopAutomation] Native scroll failed; falling back to Swift (${amount}, ${direction}):`,
+        nativeError instanceof Error ? nativeError.message : nativeError
+      );
+    }
     try {
       await this.runSwift(buildScrollStatements(amount, direction), MACOS_SWIFT_INPUT_TIMEOUT_MS);
     } catch (error) {
@@ -240,6 +357,15 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     this.ensureMacPlatform();
     await this.prewarmForDirectInput('touchpadExpand');
     try {
+      await this.dispatchNativeInput({ type: 'gesture', gestureType: 'touchpad_expand', x, y });
+      return;
+    } catch (nativeError) {
+      console.warn(
+        `⚠️ [MacOSDesktopAutomation] Native touchpad expand failed; falling back to Swift (${x},${y}):`,
+        nativeError instanceof Error ? nativeError.message : nativeError
+      );
+    }
+    try {
       await this.runSwift(buildTouchpadExpandStatements(x, y), MACOS_SWIFT_INPUT_TIMEOUT_MS);
     } catch (error) {
       console.error(`❌ [MacOSDesktopAutomation] Touchpad expand failed at ${x},${y}:`, error);
@@ -253,6 +379,21 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
   async drag(fromX: number, fromY: number, toX: number, toY: number): Promise<void> {
     this.ensureMacPlatform();
     await this.prewarmForDirectInput('drag');
+    try {
+      await this.dispatchNativeInput({
+        type: 'drag',
+        fromX: Math.round(fromX),
+        fromY: Math.round(fromY),
+        toX: Math.round(toX),
+        toY: Math.round(toY),
+      });
+      return;
+    } catch (nativeError) {
+      console.warn(
+        `⚠️ [MacOSDesktopAutomation] Native drag failed; falling back to Swift (${fromX},${fromY}) -> (${toX},${toY}):`,
+        nativeError instanceof Error ? nativeError.message : nativeError
+      );
+    }
     try {
       await this.runSwift(
         buildDragStatements(fromX, fromY, toX, toY),
@@ -878,7 +1019,7 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
   }
 
   getAutomationMethod(): AutomationMethod {
-    return 'applescript';
+    return this.nativeInputAvailable ? 'macos_input_helper' : 'applescript';
   }
 
   getAppIdentifierFromWindow(window: DesktopWindow): string {
