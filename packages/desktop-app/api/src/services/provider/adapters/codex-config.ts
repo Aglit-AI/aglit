@@ -11,7 +11,7 @@ export const normalizeCodexReasoningEffort = (raw?: string | null): CodexReasoni
   if (value === 'low' || value === 'medium' || value === 'high' || value === 'xhigh') {
     return value;
   }
-  return 'medium';
+  return 'high';
 };
 
 export const normalizeCodexServiceTier = (raw?: string | null): CodexServiceTier | null => {
@@ -19,7 +19,7 @@ export const normalizeCodexServiceTier = (raw?: string | null): CodexServiceTier
   if (value === 'fast' || value === 'flex') {
     return value;
   }
-  return null;
+  return 'fast';
 };
 
 export const resolveCodexDefaultSettings = (env?: {

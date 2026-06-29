@@ -22,6 +22,14 @@ const readText = async (response: Response): Promise<string> => {
   }
 };
 
+const readRequestText = async (req: http.IncomingMessage): Promise<string> => {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  }
+  return Buffer.concat(chunks).toString('utf8');
+};
+
 const listen = (server: http.Server): Promise<number> =>
   new Promise(resolve => {
     server.listen(0, '127.0.0.1', () => {
@@ -68,6 +76,22 @@ const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 20
 const { privateKey: untrustedPrivateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const workerPublicKey = publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
 const body = JSON.stringify({ model: 'codex', input: 'hello', stream: true });
+const codexBodyWithTools = JSON.stringify({
+  model: 'codex',
+  input: 'hello',
+  stream: true,
+  tools: [
+    {
+      type: 'function',
+      name: 'view_image',
+      parameters: {
+        type: 'object',
+        properties: {},
+        additionalProperties: false,
+      },
+    },
+  ],
+});
 const bodySha256 = createHash('sha256').update(body).digest('hex');
 
 const signedHeaders = (
@@ -134,11 +158,13 @@ const authRotationRootA = mkdtempSync(join(tmpdir(), 'aglit-model-proxy-codex-au
 const authRotationRootB = mkdtempSync(join(tmpdir(), 'aglit-model-proxy-codex-auth-rotation-b-'));
 let codexBackendAttempts = 0;
 let codexModelsUrl = '';
+const codexBackendResponseBodies: string[] = [];
 const quotaBackendAuthorizations: string[] = [];
 const authRotationBackendAuthorizations: string[] = [];
-const codexBackend = http.createServer((req, res) => {
+const codexBackend = http.createServer(async (req, res) => {
   if (req.url === '/backend-api/codex/responses' && req.method === 'POST') {
     codexBackendAttempts += 1;
+    codexBackendResponseBodies.push(await readRequestText(req));
     if (req.headers.authorization !== 'Bearer refreshed-token') {
       res.writeHead(401, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: { message: 'expired token' } }));
@@ -492,15 +518,27 @@ try {
 
   const codexResponse = await fetch(`http://127.0.0.1:${codexProxyPort}/v1/responses`, {
     method: 'POST',
-    headers: signedHeaders(privateKey),
-    body,
+    headers: signedHeaders(privateKey, { body: codexBodyWithTools }),
+    body: codexBodyWithTools,
   });
   const codexText = await readText(codexResponse);
   if (!codexResponse.ok || !codexText.includes('refreshed')) {
-    throw new Error(`Unexpected Codex refresh retry response: ${codexResponse.status} ${codexText}`);
+    throw new Error(
+      `Unexpected Codex refresh retry response: ${codexResponse.status} ${codexText}`
+    );
   }
   if (codexBackendAttempts !== 2) {
     throw new Error(`Expected Codex backend to be tried twice, got ${codexBackendAttempts}.`);
+  }
+  const forwardedCodexBody = JSON.parse(codexBackendResponseBodies[0] || '{}') as {
+    tools?: Array<{ type?: string }>;
+  };
+  if (!forwardedCodexBody.tools?.some(tool => tool.type === 'image_generation')) {
+    throw new Error(
+      `Expected Codex backend request to include image_generation tool, got ${JSON.stringify(
+        forwardedCodexBody.tools
+      )}`
+    );
   }
   const codexModelsResponse = await fetch(`http://127.0.0.1:${codexProxyPort}/v1/models`, {
     method: 'GET',
@@ -598,11 +636,14 @@ try {
     throw new Error('Expected Codex auth.json to be updated with refreshed tokens.');
   }
 
-  const quotaRotationResponse = await fetch(`http://127.0.0.1:${quotaRotationProxyPort}/v1/responses`, {
-    method: 'POST',
-    headers: signedHeaders(privateKey),
-    body,
-  });
+  const quotaRotationResponse = await fetch(
+    `http://127.0.0.1:${quotaRotationProxyPort}/v1/responses`,
+    {
+      method: 'POST',
+      headers: signedHeaders(privateKey),
+      body,
+    }
+  );
   const quotaRotationText = await readText(quotaRotationResponse);
   if (!quotaRotationResponse.ok || !quotaRotationText.includes('rotated')) {
     throw new Error(
@@ -652,7 +693,9 @@ try {
     throw new Error(`Expected all-quota proxy to return 429, got ${allQuotaResponse.status}.`);
   }
   const expectedAllQuotaAuthorizations = ['Bearer exhausted-token-a', 'Bearer exhausted-token-b'];
-  if (JSON.stringify(quotaBackendAuthorizations) !== JSON.stringify(expectedAllQuotaAuthorizations)) {
+  if (
+    JSON.stringify(quotaBackendAuthorizations) !== JSON.stringify(expectedAllQuotaAuthorizations)
+  ) {
     throw new Error(
       `Expected all-quota proxy to probe each exhausted home once, got ${JSON.stringify(
         quotaBackendAuthorizations
@@ -661,14 +704,11 @@ try {
   }
 
   quotaBackendAuthorizations.length = 0;
-  const cachedAllQuotaResponse = await fetch(
-    `http://127.0.0.1:${allQuotaProxyPort}/v1/responses`,
-    {
-      method: 'POST',
-      headers: signedHeaders(privateKey),
-      body,
-    }
-  );
+  const cachedAllQuotaResponse = await fetch(`http://127.0.0.1:${allQuotaProxyPort}/v1/responses`, {
+    method: 'POST',
+    headers: signedHeaders(privateKey),
+    body,
+  });
   if (cachedAllQuotaResponse.status !== 429) {
     throw new Error(
       `Expected cached all-quota proxy to return 429, got ${cachedAllQuotaResponse.status}.`

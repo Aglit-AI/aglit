@@ -218,6 +218,41 @@ const safeJsonParse = (body: Buffer): unknown => {
   }
 };
 
+const ensureCodexImageGenerationTool = (
+  body: Buffer
+): { body: Buffer; injected: boolean; reason: string | null } => {
+  const parsed = safeJsonParse(body);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { body, injected: false, reason: 'body_not_json_object' };
+  }
+  const record = parsed as Record<string, unknown>;
+  const tools = Array.isArray(record.tools) ? record.tools : null;
+  if (!tools) {
+    return { body, injected: false, reason: 'tools_not_array' };
+  }
+  if (
+    tools.some(
+      tool =>
+        tool &&
+        typeof tool === 'object' &&
+        !Array.isArray(tool) &&
+        (tool as Record<string, unknown>).type === 'image_generation'
+    )
+  ) {
+    return { body, injected: false, reason: 'already_present' };
+  }
+  return {
+    body: Buffer.from(
+      JSON.stringify({
+        ...record,
+        tools: [{ type: 'image_generation' }, ...tools],
+      })
+    ),
+    injected: true,
+    reason: 'injected',
+  };
+};
+
 const stableJsonStringify = (value: unknown): string => JSON.stringify(value);
 
 const stringField = (value: unknown): string | null =>
@@ -1581,9 +1616,7 @@ const resolveCodexBackendUrl = (requestUrl: string | undefined, config: ServiceC
 };
 
 const resolveCodexRootUrl = (requestPath: string, config: ServiceConfig): URL => {
-  const baseUrl = new URL(
-    config.codexBackendBaseUrl || 'https://chatgpt.com/backend-api/codex'
-  );
+  const baseUrl = new URL(config.codexBackendBaseUrl || 'https://chatgpt.com/backend-api/codex');
   return new URL(requestPath, `${baseUrl.origin}/`);
 };
 
@@ -1630,7 +1663,9 @@ const findNumberByKey = (
 };
 
 const recordValue = (value: unknown): Record<string, unknown> | null =>
-  value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+  value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
 
 const numericValue = (value: unknown): number | null => {
   if (typeof value === 'number' && Number.isFinite(value)) {
@@ -1657,7 +1692,9 @@ const normalizeRateLimitWindow = (value: unknown): Record<string, unknown> | nul
     resetAt:
       resetAtSeconds === null
         ? null
-        : new Date(resetAtSeconds > 10_000_000_000 ? resetAtSeconds : resetAtSeconds * 1000).toISOString(),
+        : new Date(
+            resetAtSeconds > 10_000_000_000 ? resetAtSeconds : resetAtSeconds * 1000
+          ).toISOString(),
   };
 };
 
@@ -1665,7 +1702,9 @@ const normalizeAccountStatusPayload = (payload: unknown): Record<string, unknown
   const record = recordValue(payload);
   const rateLimit = recordValue(record?.rate_limit ?? record?.rateLimit);
   const credits = recordValue(record?.credits);
-  const resetCredits = recordValue(record?.rate_limit_reset_credits ?? record?.rateLimitResetCredits);
+  const resetCredits = recordValue(
+    record?.rate_limit_reset_credits ?? record?.rateLimitResetCredits
+  );
   return {
     hourly: {
       limit: findNumberByKey(payload, key => key.includes('hour') && key.includes('limit')),
@@ -1701,7 +1740,9 @@ const normalizeAccountStatusPayload = (payload: unknown): Record<string, unknown
           : typeof rateLimit?.limitReached === 'boolean'
             ? rateLimit.limitReached
             : null,
-      primaryWindow: normalizeRateLimitWindow(rateLimit?.primary_window ?? rateLimit?.primaryWindow),
+      primaryWindow: normalizeRateLimitWindow(
+        rateLimit?.primary_window ?? rateLimit?.primaryWindow
+      ),
       secondaryWindow: normalizeRateLimitWindow(
         rateLimit?.secondary_window ?? rateLimit?.secondaryWindow
       ),
@@ -1787,10 +1828,7 @@ const fetchJsonWithTimeout = async (
 const normalizedNumber = (value: unknown): number | null =>
   typeof value === 'number' && Number.isFinite(value) ? value : null;
 
-const normalizedRecordField = (
-  value: unknown,
-  key: string
-): Record<string, unknown> | null => {
+const normalizedRecordField = (value: unknown, key: string): Record<string, unknown> | null => {
   const record = recordValue(value);
   return recordValue(record?.[key]);
 };
@@ -1863,10 +1901,8 @@ const aggregatePoolStatus = (
     credits: {
       balance: sumKnownNumbers(credits.map(credit => normalizedNumber(credit?.balance))),
       remaining: sumKnownNumbers(credits.map(credit => normalizedNumber(credit?.remaining))),
-      hasCredits:
-        credits.length > 0 ? credits.some(credit => credit?.hasCredits === true) : null,
-      unlimited:
-        credits.length > 0 ? credits.some(credit => credit?.unlimited === true) : null,
+      hasCredits: credits.length > 0 ? credits.some(credit => credit?.hasCredits === true) : null,
+      unlimited: credits.length > 0 ? credits.some(credit => credit?.unlimited === true) : null,
     },
   };
 };
@@ -2030,9 +2066,7 @@ const fetchCodexAccountStatus = async (
   };
 };
 
-const fetchProxyAccountStatus = async (
-  config: ServiceConfig
-): Promise<Record<string, unknown>> => {
+const fetchProxyAccountStatus = async (config: ServiceConfig): Promise<Record<string, unknown>> => {
   if (!config.upstreamBaseUrl) {
     return { available: false, source: 'upstream', error: 'No upstream is configured.' };
   }
@@ -2189,10 +2223,16 @@ const handleCodexBackendProxyRequest = async (
       setActiveCodexHomeIndexForPool(runtimeState, pool.poolId, activeIndex);
       return false;
     }
-    rotateActiveCodexHome(config, runtimeState, rotateReason, {
-      codexHome: activeHome,
-      ...details,
-    }, pool);
+    rotateActiveCodexHome(
+      config,
+      runtimeState,
+      rotateReason,
+      {
+        codexHome: activeHome,
+        ...details,
+      },
+      pool
+    );
     activeIndex = normalizeActiveCodexHomeIndexForPool(
       runtimeState,
       pool.poolId,
@@ -2349,12 +2389,18 @@ const handleCodexBackendProxyRequest = async (
       upstream.headers.get('retry-after')
     );
     if (!config.codexRetryAfterQuotaRotation) {
-      rotateActiveCodexHome(config, runtimeState, 'quota_exhausted', {
-        codexHome: activeHome,
-        status: upstream.status,
-        quotaReason: quotaSignal.reason,
-        retryDeferredToNextRequest: true,
-      }, pool);
+      rotateActiveCodexHome(
+        config,
+        runtimeState,
+        'quota_exhausted',
+        {
+          codexHome: activeHome,
+          status: upstream.status,
+          quotaReason: quotaSignal.reason,
+          retryDeferredToNextRequest: true,
+        },
+        pool
+      );
       break;
     }
     if (attempts >= codexHomes.length - 1) {
@@ -2362,11 +2408,17 @@ const handleCodexBackendProxyRequest = async (
       upstream = null;
       break;
     }
-    rotateActiveCodexHome(config, runtimeState, 'quota_exhausted', {
-      codexHome: activeHome,
-      status: upstream.status,
-      quotaReason: quotaSignal.reason,
-    }, pool);
+    rotateActiveCodexHome(
+      config,
+      runtimeState,
+      'quota_exhausted',
+      {
+        codexHome: activeHome,
+        status: upstream.status,
+        quotaReason: quotaSignal.reason,
+      },
+      pool
+    );
     activeIndex = normalizeActiveCodexHomeIndexForPool(
       runtimeState,
       pool.poolId,
@@ -2685,6 +2737,7 @@ const handleProxyRequest = async (
   const attemptMetrics = createUpstreamAttemptMetrics();
   let requestedReasoningEffort: string | null = null;
   let requestedServiceTier: string | null = null;
+  let codexImageGenerationToolInjection: { injected: boolean; reason: string | null } | null = null;
   res.on('finish', () => {
     if (requestPathname === '/health' || requestPathname === '/status') {
       return;
@@ -2728,6 +2781,7 @@ const handleProxyRequest = async (
         bodyByteLength,
         requestShape,
         responsesContinuationRewrite,
+        codexImageGenerationToolInjection,
         responseByteLength: responseMetrics.responseByteLength,
         responseId: responseMetrics.responseId,
         responseCompleted: responseMetrics.responseCompleted || undefined,
@@ -2803,7 +2857,20 @@ const handleProxyRequest = async (
     req.url &&
     (req.url === '/v1/responses' || req.url.startsWith('/v1/responses?'))
   ) {
-    const rewriteResult = maybeRewriteResponsesContinuation(body, config, runtimeState, {
+    const injection = ensureCodexImageGenerationTool(body);
+    forwardedBody = injection.body;
+    codexImageGenerationToolInjection = {
+      injected: injection.injected,
+      reason: injection.reason,
+    };
+  }
+  if (
+    config.backend === 'codex' &&
+    req.method === 'POST' &&
+    req.url &&
+    (req.url === '/v1/responses' || req.url.startsWith('/v1/responses?'))
+  ) {
+    const rewriteResult = maybeRewriteResponsesContinuation(forwardedBody, config, runtimeState, {
       authenticatedUserEmail,
       deviceId,
       sessionId,
@@ -2922,7 +2989,9 @@ export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): Service
   }
   const hourlyTokenLimit = Number.parseInt(env.MODEL_PROXY_HOURLY_TOKEN_LIMIT || '', 10);
   const weeklyTokenLimit = Number.parseInt(env.MODEL_PROXY_WEEKLY_TOKEN_LIMIT || '', 10);
-  const parseObjectJson = <T extends Record<string, unknown>>(value: string | undefined): T | undefined => {
+  const parseObjectJson = <T extends Record<string, unknown>>(
+    value: string | undefined
+  ): T | undefined => {
     if (!value?.trim()) {
       return undefined;
     }

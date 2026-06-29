@@ -124,9 +124,7 @@ import {
 import { getProviderCliStatusSnapshot } from './provider-auth-status';
 import type { ProviderPlanInfo } from './adapters/base-adapter';
 import { UserOAuthRouter } from '../../routers/user-oauth-router';
-import {
-  shouldCompleteQueuedMessageOnProviderExit,
-} from './provider-exit-finalization';
+import { shouldCompleteQueuedMessageOnProviderExit } from './provider-exit-finalization';
 import {
   shouldBypassCodexNativeRecoveryResume,
   shouldBypassCodexPrewarmResume,
@@ -460,6 +458,7 @@ const normalizeRequestScopedAccessToken = (value: string | null | undefined): st
 type AglitModelProxyTokenSource =
   | 'request-scoped'
   | 'env'
+  | 'managed-device-identity'
   | 'desktop-oauth'
   | 'local-dev-worker-identity';
 
@@ -469,8 +468,10 @@ type AglitModelProxyTokenResolution = {
   diagnostics: {
     hasRequestScopedToken: boolean;
     hasEnvToken: boolean;
+    hasManagedDeviceIdentityToken: boolean;
     hasDesktopOAuthToken: boolean;
     hasLocalDevWorkerIdentityKey: boolean;
+    managedDeviceId: string | null;
     localDevIdentitySource: string | null;
     localDevIdentityEmailDomain: string | null;
     unavailableReasons: string[];
@@ -488,6 +489,11 @@ const getEmailDomainForDiagnostics = (email: string | null | undefined): string 
 
 const base64UrlEncode = (input: string | Buffer): string =>
   Buffer.from(input).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+
+const resolveManagedModelProxyDeviceId = (): string | null => {
+  const deviceId = process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim();
+  return deviceId || null;
+};
 
 export const createLocalDevModelProxyAccessToken = (params: {
   secretMaterial?: string | null;
@@ -607,8 +613,10 @@ export const resolveAglitPublicModelProxyAccessToken = async (
   const diagnostics: AglitModelProxyTokenResolution['diagnostics'] = {
     hasRequestScopedToken: false,
     hasEnvToken: false,
+    hasManagedDeviceIdentityToken: false,
     hasDesktopOAuthToken: false,
     hasLocalDevWorkerIdentityKey: false,
+    managedDeviceId: null,
     localDevIdentitySource: null,
     localDevIdentityEmailDomain: null,
     unavailableReasons: [],
@@ -631,6 +639,25 @@ export const resolveAglitPublicModelProxyAccessToken = async (
     return { token: envToken.replace(/^Bearer\s+/i, ''), source: 'env', diagnostics };
   }
   diagnostics.unavailableReasons.push('missing_aglit_public_api_access_token_env');
+
+  const managedDeviceId = resolveManagedModelProxyDeviceId();
+  diagnostics.managedDeviceId = managedDeviceId;
+  const managedDeviceSigningSecret = process.env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?.trim();
+  if (managedDeviceId && managedDeviceSigningSecret) {
+    const token = createLocalDevModelProxyAccessToken({
+      secretMaterial: managedDeviceSigningSecret,
+      deviceId: managedDeviceId,
+    });
+    if (token) {
+      diagnostics.hasManagedDeviceIdentityToken = true;
+      return { token, source: 'managed-device-identity', diagnostics };
+    }
+    diagnostics.unavailableReasons.push('managed_device_model_proxy_token_create_failed');
+  } else if (managedDeviceId) {
+    diagnostics.unavailableReasons.push('missing_managed_device_model_proxy_signing_secret');
+  } else {
+    diagnostics.unavailableReasons.push('missing_managed_device_model_proxy_device_id');
+  }
 
   try {
     const desktopOAuthToken =

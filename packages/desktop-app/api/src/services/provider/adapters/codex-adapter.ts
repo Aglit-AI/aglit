@@ -1,8 +1,10 @@
 import type { AgentConfig } from '@aglit-ai/types';
+import { spawnSync } from 'child_process';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import * as zlib from 'zlib';
 import { PathManager } from '../../../utils/path-manager';
 
 import { resolveProviderPlanInfo } from '../provider-plan-status';
@@ -31,6 +33,136 @@ import { mirrorProviderReadTool } from './provider-read-tool-mirror';
 function ensureFileWithContent(target: string, content: string) {
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.writeFileSync(target, content, 'utf8');
+}
+
+function runGit(args: string[], cwd: string): boolean {
+  try {
+    const result = spawnSync('git', args, {
+      cwd,
+      encoding: 'utf8',
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    return result.status === 0;
+  } catch {
+    return false;
+  }
+}
+
+function writeGitObject(gitDir: string, type: 'tree' | 'commit', body: Buffer): string {
+  const header = Buffer.from(`${type} ${body.length}\0`, 'utf8');
+  const object = Buffer.concat([header, body]);
+  const sha = crypto.createHash('sha1').update(object).digest('hex');
+  const objectDir = path.join(gitDir, 'objects', sha.slice(0, 2));
+  const objectPath = path.join(objectDir, sha.slice(2));
+  fs.mkdirSync(objectDir, { recursive: true, mode: 0o700 });
+  if (!fs.existsSync(objectPath)) {
+    fs.writeFileSync(objectPath, zlib.deflateSync(object));
+  }
+  return sha;
+}
+
+function ensureMinimalGitBaseline(workspacePath: string): boolean {
+  try {
+    const gitDir = path.join(workspacePath, '.git');
+    const refsHeadsDir = path.join(gitDir, 'refs', 'heads');
+    fs.mkdirSync(refsHeadsDir, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(path.join(gitDir, 'objects', 'info'), { recursive: true, mode: 0o700 });
+    fs.mkdirSync(path.join(gitDir, 'objects', 'pack'), { recursive: true, mode: 0o700 });
+
+    const headPath = path.join(gitDir, 'HEAD');
+    const headRef = 'refs/heads/main';
+    fs.writeFileSync(headPath, `ref: ${headRef}\n`, 'utf8');
+
+    const emptyTreeSha = writeGitObject(gitDir, 'tree', Buffer.alloc(0));
+    const timestamp = Math.floor(Date.now() / 1000);
+    const author = `Aglit Codex Session <codex-session@aglit.ai> ${timestamp} +0000`;
+    const commitBody = Buffer.from(
+      [
+        `tree ${emptyTreeSha}`,
+        `author ${author}`,
+        `committer ${author}`,
+        '',
+        'Aglit session baseline',
+        '',
+      ].join('\n'),
+      'utf8'
+    );
+    const commitSha = writeGitObject(gitDir, 'commit', commitBody);
+    fs.writeFileSync(path.join(refsHeadsDir, 'main'), `${commitSha}\n`, 'utf8');
+
+    const configPath = path.join(gitDir, 'config');
+    if (!fs.existsSync(configPath)) {
+      fs.writeFileSync(
+        configPath,
+        [
+          '[core]',
+          '\trepositoryformatversion = 0',
+          '\tfilemode = false',
+          '\tbare = false',
+          '\tlogallrefupdates = true',
+          '\tsymlinks = false',
+          '\tignorecase = true',
+          '',
+        ].join('\n'),
+        'utf8'
+      );
+    }
+    return true;
+  } catch (error) {
+    console.warn(
+      `[CodexAdapter] Failed to write fallback git baseline for Codex memories in ${workspacePath}:`,
+      error
+    );
+    return false;
+  }
+}
+
+function ensureCodexMemoryGitBaseline(workspacePath: string): void {
+  try {
+    fs.mkdirSync(workspacePath, { recursive: true, mode: 0o700 });
+  } catch (error) {
+    console.warn(`⚠️ [CodexAdapter] Failed to ensure workspace path ${workspacePath}:`, error);
+    return;
+  }
+
+  const gitDir = path.join(workspacePath, '.git');
+  if (!fs.existsSync(gitDir) && !runGit(['init', '-q'], workspacePath)) {
+    ensureMinimalGitBaseline(workspacePath);
+    return;
+  }
+
+  if (runGit(['rev-parse', '--verify', 'HEAD'], workspacePath)) {
+    return;
+  }
+
+  try {
+    const gitignorePath = path.join(workspacePath, '.gitignore');
+    const gitignore = [
+      '# Aglit session runtime state',
+      '.codex-home/',
+      'conversation.jsonl',
+      'timeline/',
+      'session-config.json',
+      'prompt-debug.jsonl',
+      'execution-log.jsonl',
+      'artifacts/',
+      'attachments/',
+      'captures/',
+      '',
+    ].join('\n');
+    if (!fs.existsSync(gitignorePath)) {
+      fs.writeFileSync(gitignorePath, gitignore, 'utf8');
+    }
+  } catch (error) {
+    console.warn(`⚠️ [CodexAdapter] Failed to write session .gitignore:`, error);
+  }
+
+  runGit(['config', 'user.email', 'codex-session@aglit.ai'], workspacePath);
+  runGit(['config', 'user.name', 'Aglit Codex Session'], workspacePath);
+  if (!runGit(['commit', '--allow-empty', '-q', '-m', 'Aglit session baseline'], workspacePath)) {
+    ensureMinimalGitBaseline(workspacePath);
+  }
 }
 
 export function redactCodexDiagnostic(value: string): string {
@@ -914,6 +1046,10 @@ trust_level = "trusted"
       `[CodexAdapter] Preparing session for agent ${agentId} (${sessionId}) at ${workingDirectory}`
     );
 
+    for (const workspacePath of Array.from(new Set([_sessionPath, workingDirectory]))) {
+      ensureCodexMemoryGitBaseline(workspacePath);
+    }
+
     // Seed a minimal Codex home in the session workspace so the sandboxed process can authenticate
     // and load cached model metadata (without copying large history/session files).
     const sessionHomes = Array.from(
@@ -927,6 +1063,7 @@ trust_level = "trusted"
       try {
         fs.mkdirSync(sessionCodexDir, { recursive: true, mode: 0o700 });
         fs.mkdirSync(sessionXdgCodexDir, { recursive: true, mode: 0o700 });
+        ensureCodexMemoryGitBaseline(path.join(sessionCodexDir, 'memories'));
 
         const appCodexDir = PathManager.getCodexConfigDir();
         const legacyCodexDir = path.join(os.homedir(), '.codex');

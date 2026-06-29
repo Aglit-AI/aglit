@@ -40,8 +40,7 @@ describe('resolveVisiblePendingFollowUp', () => {
   it('preserves a visible user request when the hidden pending payload contains recovery scaffold', () => {
     expect(
       resolveVisiblePendingFollowUp({
-        message:
-          'INTERNAL RECOVERY CONTEXT\n\nTASK TO COMPLETE:\nContinue the recovered session.',
+        message: 'INTERNAL RECOVERY CONTEXT\n\nTASK TO COMPLETE:\nContinue the recovered session.',
         displayMessage: 'Can you debug why my request was ignored here?',
       })
     ).toBe('Can you debug why my request was ignored here?');
@@ -212,10 +211,48 @@ describe('resolveAglitPublicModelProxyAccessToken', () => {
     });
   });
 
+  it('mints a managed device model proxy token before desktop OAuth fallback', async () => {
+    process.env.NODE_ENV = 'production';
+    process.env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY = 'x'.repeat(64);
+    process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID = '7ff0961a4b103a28';
+    delete process.env.AGLIT_PUBLIC_API_ACCESS_TOKEN;
+
+    const storageManager = {
+      get: jest.fn().mockResolvedValue({
+        userSessions: {
+          active: {
+            user: {
+              email: 'allen@aglit.ai',
+              userId: 'user-123',
+            },
+            session: {
+              isActive: true,
+              lastActivity: '2026-05-31T00:00:00.000Z',
+            },
+          },
+        },
+      }),
+    };
+
+    const resolution = await resolveAglitPublicModelProxyAccessToken(storageManager as any, null);
+
+    expect(storageManager.get).not.toHaveBeenCalled();
+    expect(resolution.source).toBe('managed-device-identity');
+    expect(resolution.token).toMatch(/^aglit_model_proxy_v1\./);
+    expect(resolution.diagnostics).toMatchObject({
+      hasRequestScopedToken: false,
+      hasEnvToken: false,
+      hasManagedDeviceIdentityToken: true,
+      hasDesktopOAuthToken: false,
+      managedDeviceId: '7ff0961a4b103a28',
+    });
+  });
+
   it('keeps local fallback available when no local dev signing material exists', async () => {
     process.env.NODE_ENV = 'development';
     delete process.env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY;
     delete process.env.AGLIT_PUBLIC_API_ACCESS_TOKEN;
+    delete process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID;
 
     const resolution = await resolveAglitPublicModelProxyAccessToken(
       { get: jest.fn().mockResolvedValue(null) } as any,

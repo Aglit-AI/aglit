@@ -342,6 +342,34 @@ const buildRecords = generated => {
         addEmailPattern(pattern, workspaceCompany);
       }
     }
+    for (const email of Array.isArray(device.modelProxyAllowedEmails)
+      ? device.modelProxyAllowedEmails
+      : []) {
+      const normalizedEmail = normalizeEmail(email);
+      if (!normalizedEmail) {
+        continue;
+      }
+      const emailDomain = getEmailDomain(normalizedEmail);
+      const company =
+        workspaceCompanies.get(emailDomain) ||
+        workspaceCompanies.values().next().value ||
+        (emailDomain
+          ? {
+              id: emailDomain,
+              name: emailDomain,
+            }
+          : null);
+      if (!company?.id) {
+        continue;
+      }
+      demoAccounts.set(normalizedEmail, {
+        email: normalizedEmail,
+        company: {
+          id: normalizeCompanyId(company.id),
+          name: company.name || normalizeCompanyId(company.id),
+        },
+      });
+    }
 
     for (const [email, demoAccount] of demoAccounts) {
       const key = `${DEMO_ACCOUNT_KEY_PREFIX}${email}`;

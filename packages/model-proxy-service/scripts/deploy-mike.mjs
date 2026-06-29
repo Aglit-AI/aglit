@@ -258,8 +258,14 @@ if [ ! -x "$codex_bin" ]; then
   exit 1
 fi
 
-ln -sfn "$release_dir" "$SERVICE_DIR/current"
 plist="$HOME/Library/LaunchAgents/$LAUNCHD_LABEL.plist"
+previous_current="$(readlink "$SERVICE_DIR/current" 2>/dev/null || true)"
+plist_backup=""
+if [ -f "$plist" ]; then
+  plist_backup="$(mktemp)"
+  cp "$plist" "$plist_backup"
+fi
+ln -sfn "$release_dir" "$SERVICE_DIR/current"
 configured_codex_homes=${JSON.stringify(codexHomes || '')}
 if [ -z "$configured_codex_homes" ] && [ -f "$plist" ]; then
   configured_codex_homes="$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:MODEL_PROXY_CODEX_HOMES' "$plist" 2>/dev/null || true)"
@@ -344,31 +350,69 @@ cat >> "$plist" <<PLIST
 PLIST
 mkdir -p "$SERVICE_DIR/logs"
 plutil -lint "$plist"
-launchctl bootout "gui/$(id -u)/$LAUNCHD_LABEL" 2>/dev/null || launchctl unload "$plist" 2>/dev/null || true
-launchctl bootstrap "gui/$(id -u)" "$plist" 2>/dev/null || launchctl load "$plist"
+
+wait_for_model_proxy_health() {
+  max_attempts="$1"
+  for attempt in $(seq 1 "$max_attempts"); do
+    health_json="$(curl -fsS http://127.0.0.1:49280/health 2>/dev/null || true)"
+    if [ -n "$health_json" ]; then
+      echo "$health_json"
+      if [ -n "$configured_codex_homes" ]; then
+        expected_pool_size="$(CONFIGURED_CODEX_HOMES="$configured_codex_homes" "$node_bin" -e 'const homes=(process.env.CONFIGURED_CODEX_HOMES||"").split(require("node:path").delimiter).map(s=>s.trim()).filter(Boolean); console.log(new Set(homes).size)')"
+        actual_pool_size="$(HEALTH_JSON="$health_json" "$node_bin" -e 'const health=JSON.parse(process.env.HEALTH_JSON||"{}"); console.log(health.codexHomePoolSize ?? "")')"
+        if [ "$actual_pool_size" != "$expected_pool_size" ]; then
+          echo "model proxy loaded Codex home pool size $actual_pool_size, expected $expected_pool_size" >&2
+          return 2
+        fi
+      fi
+      return 0
+    fi
+    sleep 1
+  done
+  return 1
+}
+
+reload_model_proxy_launchd() {
+  launchd_service="gui/$(id -u)/$LAUNCHD_LABEL"
+  if launchctl print "$launchd_service" >/dev/null 2>&1; then
+    if launchctl kickstart -k "$launchd_service" 2>/dev/null; then
+      return 0
+    fi
+    echo "[model-proxy deploy] launchctl kickstart failed; falling back to bootout/bootstrap" >&2
+  fi
+  launchctl bootout "$launchd_service" 2>/dev/null || launchctl unload "$plist" 2>/dev/null || true
+  if ! launchctl bootstrap "gui/$(id -u)" "$plist" 2>/dev/null; then
+    echo "[model-proxy deploy] launchctl bootstrap failed; trying launchctl load fallback" >&2
+    launchctl load "$plist" || true
+  fi
+  launchctl kickstart -k "gui/$(id -u)/$LAUNCHD_LABEL" 2>/dev/null || true
+}
+
+rollback_model_proxy_release() {
+  echo "[model-proxy deploy] new release failed health check; rolling back" >&2
+  if [ -n "$previous_current" ] && [ -d "$previous_current" ]; then
+    ln -sfn "$previous_current" "$SERVICE_DIR/current"
+  fi
+  if [ -n "$plist_backup" ] && [ -f "$plist_backup" ]; then
+    cp "$plist_backup" "$plist"
+  fi
+  reload_model_proxy_launchd
+  if wait_for_model_proxy_health 45; then
+    echo "[model-proxy deploy] rollback healthy" >&2
+  else
+    echo "[model-proxy deploy] rollback did not become healthy" >&2
+  fi
+}
+
+reload_model_proxy_launchd
 echo "node=$("$node_bin" --version)"
 echo "codex=$("$codex_bin" --version)"
-for attempt in $(seq 1 30); do
-  health_json="$(curl -fsS http://127.0.0.1:49280/health 2>/dev/null || true)"
-  if [ -n "$health_json" ]; then
-    echo "$health_json"
-    if [ -n "$configured_codex_homes" ]; then
-      expected_pool_size="$(CONFIGURED_CODEX_HOMES="$configured_codex_homes" "$node_bin" -e 'const homes=(process.env.CONFIGURED_CODEX_HOMES||"").split(require("node:path").delimiter).map(s=>s.trim()).filter(Boolean); console.log(new Set(homes).size)')"
-      actual_pool_size="$(HEALTH_JSON="$health_json" "$node_bin" -e 'const health=JSON.parse(process.env.HEALTH_JSON||"{}"); console.log(health.codexHomePoolSize ?? "")')"
-      if [ "$actual_pool_size" != "$expected_pool_size" ]; then
-        echo "model proxy loaded Codex home pool size $actual_pool_size, expected $expected_pool_size" >&2
-        launchctl print "gui/$(id -u)/$LAUNCHD_LABEL" >&2 || true
-        exit 1
-      fi
-    fi
-    exit 0
-  fi
-  sleep 1
-done
-echo "model proxy did not become healthy within 30s" >&2
+wait_for_model_proxy_health 60 && exit 0
+echo "model proxy did not become healthy within 60s" >&2
 launchctl print "gui/$(id -u)/$LAUNCHD_LABEL" >&2 || true
 tail -80 "$SERVICE_DIR/logs/service.err.log" >&2 || true
 tail -80 "$SERVICE_DIR/logs/service.log" >&2 || true
+rollback_model_proxy_release
 exit 1
 `;
 
