@@ -86,9 +86,13 @@ jest.mock('@aglit-ai/public-api-client', () => ({
     security: mockSecurity,
   })),
   isRemoteSessionSetupRequiredReason: jest.fn((reason: string) =>
-    ['client_key_mismatch', 'e2e_decrypt_failed', 'invalid_session', 'no_encryption_key'].includes(
-      reason
-    )
+    [
+      'client_key_mismatch',
+      'e2e_decrypt_failed',
+      'invalid_session',
+      'missing_session',
+      'no_encryption_key',
+    ].includes(reason)
   ),
 }));
 
@@ -104,6 +108,7 @@ jest.mock('../config/api', () => ({
   getApiUrl: (path: string) => `https://aglit.test${path}`,
   getPublicChatSessionOwnerToken: jest.fn(() => null),
   getRemoteDeviceId: jest.fn(() => 'device-test'),
+  getRemotePublicApiAuthHeaders: jest.fn(() => ({ 'X-Aglit-User-Email': 'qa@example.com' })),
   getRemoteSessionClientId: jest.fn(() => 'test-client-id'),
   getRemoteSessionId: jest.fn(() => mockRemoteSessionId),
   getRemoteSessionToken: jest.fn(() => mockRemoteSessionToken),
@@ -486,6 +491,81 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
     expect(toolCalls[1][1].headers['X-Aglit-Remote-Session']).toBe('token-1');
     expect(JSON.parse(toolCalls[0][1].body).nonce).toBe('nonce-initial-token');
     expect(JSON.parse(toolCalls[1][1].body).nonce).toBe('nonce-token-1');
+    expect(result).toEqual({
+      jsonrpc: '2.0',
+      id: 'tool:1',
+      result: { ok: true, encryptedRequestNonce: 'nonce-token-1' },
+    });
+  });
+
+  it('repairs and retries an encrypted missing_session response for tools/execute', async () => {
+    (global.fetch as jest.Mock).mockImplementation(async (url: string, init: RequestInit) => {
+      if (String(url).includes('/remote-access/api/auth')) {
+        const next = Math.max(1, mockAuthBootstrapCount);
+        return createMockResponse(200, {
+          authenticated: true,
+          authenticatedEmail: 'qa@example.com',
+          sessionId: `session-${next}`,
+          sessionToken: `token-${next}`,
+          serverEncryptionPublicKey: `server-public-${next}`,
+        });
+      }
+
+      if (String(url).includes('/remote-access/api/tools/execute')) {
+        const body = JSON.parse(String(init.body ?? '{}'));
+        if (
+          init.headers &&
+          (init.headers as Record<string, string>)['X-Aglit-Remote-Session'] === 'initial-token'
+        ) {
+          return createMockResponse(401, {
+            authenticated: false,
+            requiresTwoFactor: false,
+            reason: 'missing_session',
+            message: 'Remote session is required to decrypt payload.',
+          });
+        }
+        return createMockResponse(200, {
+          _aglitEncrypted: true,
+          algorithm: 'AES-256-GCM',
+          nonce: 'response-nonce-ok',
+          ciphertext: 'response-ciphertext-ok',
+          decrypted: {
+            jsonrpc: '2.0',
+            id: 'tool:1',
+            result: { ok: true, encryptedRequestNonce: body.nonce },
+          },
+        });
+      }
+
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    const api = new RuntimeAPI({ context: 'remote', agentId: 'agent-test' });
+    const result = await api.executeTool(
+      {
+        jsonrpc: '2.0',
+        id: 'tool:1',
+        method: 'tools/call',
+        params: {
+          name: 'p1_task',
+          arguments: { action: 'run', taskId: 'task-test' },
+        },
+        context: { agentId: 'agent-test' },
+        _meta: { stream: false },
+      },
+      'agent-test',
+      'workspace-test'
+    );
+
+    const toolCalls = (global.fetch as jest.Mock).mock.calls.filter(([url]) =>
+      String(url).includes('/remote-access/api/tools/execute')
+    );
+    expect(toolCalls).toHaveLength(2);
+    expect(toolCalls[0][1].headers['X-Aglit-Remote-Session']).toBe('initial-token');
+    expect(toolCalls[1][1].headers['X-Aglit-Remote-Session']).toBe('token-1');
+    expect(JSON.parse(toolCalls[0][1].body).nonce).toBe('nonce-initial-token');
+    expect(JSON.parse(toolCalls[1][1].body).nonce).toBe('nonce-token-1');
+    expect(mockSecurity.authenticateAndCommitBootstrap).toHaveBeenCalledTimes(1);
     expect(result).toEqual({
       jsonrpc: '2.0',
       id: 'tool:1',

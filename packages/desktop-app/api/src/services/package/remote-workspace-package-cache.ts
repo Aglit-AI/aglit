@@ -15,6 +15,7 @@ type RemoteZipReference = {
 
 const REMOTE_ZIP_CACHE_ROOT = path.join('workspaces', 'remote-zips');
 const READY_MARKER = '.ready';
+const REMOTE_ZIP_FETCH_TIMEOUT_MS = 5_000;
 
 function toTrimmedString(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
@@ -164,7 +165,22 @@ export async function resolveRemoteZipPackageRoots(options: {
     headers.set('Authorization', `Bearer ${options.accessToken}`);
   }
 
-  const response = await fetch(sourceUrl, { method: 'GET', headers });
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), REMOTE_ZIP_FETCH_TIMEOUT_MS);
+  timeout.unref?.();
+  let response: Response;
+  try {
+    response = await fetch(sourceUrl, { method: 'GET', headers, signal: controller.signal });
+  } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') {
+      throw new Error(
+        `Timed out downloading remote workspace package ZIP after ${REMOTE_ZIP_FETCH_TIMEOUT_MS}ms.`
+      );
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
   if (!response.ok) {
     const bodyText = await response.text().catch(() => '');
     throw new Error(

@@ -69,11 +69,7 @@ function shouldSkipBackgroundDependencyInstall(req: Request): boolean {
   if (explicitInstall !== null) {
     return !explicitInstall;
   }
-  return (
-    process.platform === 'linux' &&
-    (parseOptionalBoolean(process.env.AGLIT_MANAGED_DEVICE) === true ||
-      process.argv.includes('--aglit-managed-start-hidden'))
-  );
+  return true;
 }
 
 let codexIpv6Proxy: http.Server | null = null;

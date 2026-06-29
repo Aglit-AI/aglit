@@ -199,7 +199,7 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
     expect(url.searchParams.get('agentId')).toBe('root-agent');
     expect(url.searchParams.get('deviceId')).toBe(miki.deviceId);
     expect(url.searchParams.get('workspaceId')).toBe(workspace.id);
-    expect(url.searchParams.get('devicePreviewVersion')).toBe(miki.lastDesktopFrameUpdatedAt);
+    expect(url.searchParams.get('devicePreviewVersion')).toBeNull();
 
     await cleanup();
   });
@@ -616,11 +616,11 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
       host.querySelector<HTMLButtonElement>('button[aria-label="Select employee"]')?.click();
     });
 
-    const optionButton = Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find(
-      button => button.textContent?.includes('Agle')
+    const optionLink = Array.from(host.querySelectorAll<HTMLAnchorElement>('a[href]')).find(link =>
+      link.textContent?.includes('Agle')
     );
-    expect(optionButton?.title).not.toContain('can email for a response');
-    expect(optionButton?.title).not.toContain('allen@aglit.ai');
+    expect(optionLink?.title).not.toContain('can email for a response');
+    expect(optionLink?.title).not.toContain('allen@aglit.ai');
     expect(host.textContent).not.toContain('allen@aglit.ai');
 
     await cleanup();
@@ -679,19 +679,23 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
       host.querySelector<HTMLButtonElement>('button[aria-label="Select employee"]')?.click();
     });
 
-    const secondEmployeeButton = Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find(
-      button => button.textContent?.includes('Agle')
+    const secondEmployeeLink = Array.from(host.querySelectorAll<HTMLAnchorElement>('a[href]')).find(
+      link => link.textContent?.includes('Agle')
     );
-    expect(secondEmployeeButton).toBeTruthy();
+    expect(secondEmployeeLink).toBeTruthy();
+    expect(secondEmployeeLink?.getAttribute('href')).toBe(
+      `/devices/${secondDevice.deviceId}/workspaces/${workspace.id}/chats`
+    );
 
     await act(async () => {
-      secondEmployeeButton?.click();
+      secondEmployeeLink?.click();
     });
 
     expect(onSelectDeviceWorkspace).toHaveBeenCalledTimes(1);
     expect(onSelectDeviceWorkspace).toHaveBeenCalledWith(secondDevice.deviceId, workspace.id);
     expect(onSelectDevice).not.toHaveBeenCalled();
     expect(onSelectWorkspace).not.toHaveBeenCalled();
+    expect(host.textContent).toContain('Contacting Agle...');
 
     await cleanup();
   });

@@ -58,6 +58,10 @@ describe('remote route paths', () => {
     expect(matchRemoteRoute('/devices/device_123/workspaces/workspace_456/desktop').matched).toBe(
       false
     );
+    expect(matchRemoteRoute('/devices/device_123/terminal').matched).toBe(false);
+    expect(matchRemoteRoute('/devices/device_123/workspaces/workspace_456/terminal').matched).toBe(
+      false
+    );
     expect(matchRemoteRoute('/devices/device_123/chats').matched).toBe(true);
     expect(matchRemoteRoute('/devices/device_123/workspaces/workspace_456/chats')).toMatchObject({
       matched: true,

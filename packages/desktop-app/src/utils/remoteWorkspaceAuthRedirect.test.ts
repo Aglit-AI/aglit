@@ -16,13 +16,26 @@ describe('remoteWorkspaceAuthRedirect', () => {
     );
   });
 
+  it('builds a production app login redirect for browser-hosted scoped app routes', () => {
+    expect(
+      buildRemoteWorkspaceLoginUrl(
+        'https://app.aglit.ai/devices/device123/workspaces/workspace123/chats'
+      )
+    ).toBe(
+      'https://app.aglit.ai/?redirectTo=https%3A%2F%2Fapp.aglit.ai%2Fdevices%2Fdevice123%2Fworkspaces%2Fworkspace123%2Fchats&login=1'
+    );
+  });
+
   it('builds a local app login redirect for localhost vanity hosts', () => {
     expect(
       buildRemoteWorkspaceLoginUrl(
-        'http://anthropic.localhost:8788/remote-access?workspaceId=workspace123&deviceId=device123'
+        'http://anthropic.localhost:8788/remote-access?workspaceId=workspace123&deviceId=device123',
+        {
+          localAppOrigin: 'http://app.localhost:6173',
+        }
       )
     ).toBe(
-      'http://app.localhost:6173/?redirectTo=http%3A%2F%2Fanthropic.localhost%3A8788%2Fdevices%2Fdevice123%2Fchats&login=1'
+      'http://app.localhost:6173/?redirectTo=http%3A%2F%2Fanthropic.localhost%3A8788%2Fdevices%2Fdevice123%2Fworkspaces%2Fworkspace123%2Fchats&login=1'
     );
   });
 

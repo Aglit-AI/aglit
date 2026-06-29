@@ -206,7 +206,12 @@ export const buildCanonicalRemoteDeviceViewPath = (
   if (!normalizedDeviceId) {
     return REMOTE_DEVICE_PATH_PREFIX;
   }
-  if (page === 'computer' || page === 'terminal') {
+  if (page === 'computer') {
+    return buildRemoteBrowserRoutePath('deviceChat', {
+      deviceId: normalizedDeviceId,
+    });
+  }
+  if (page === 'terminal') {
     return buildRemoteBrowserRoutePath('deviceChat', {
       deviceId: normalizedDeviceId,
     });

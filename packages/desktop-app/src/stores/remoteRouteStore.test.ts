@@ -11,6 +11,20 @@ jest.mock('../config/remote-route-paths', () => ({
   }),
 }));
 
+jest.mock('../config/api', () => ({
+  buildCanonicalRemoteDevicePath: (deviceId: string) => `/devices/${deviceId}`,
+  buildCanonicalRemoteDeviceViewPath: (deviceId: string, page?: string) =>
+    `/devices/${deviceId}${page ? `/${page}` : ''}`,
+  buildRemoteAccessViewPath: (
+    deviceId: string,
+    workspaceId: string,
+    options?: { page?: string; sessionId?: string | null }
+  ) =>
+    `/devices/${deviceId}/workspaces/${workspaceId}/${options?.page ?? 'chats'}${
+      options?.sessionId ? `/${options.sessionId}` : ''
+    }`,
+}));
+
 import { parseRemoteRouteFromWindow, useRemoteRouteStore } from './remoteRouteStore';
 
 describe('parseRemoteRouteFromWindow', () => {
@@ -33,17 +47,47 @@ describe('parseRemoteRouteFromWindow', () => {
 
 describe('useRemoteRouteStore', () => {
   it('preserves the remote surface chat overlay when a stream route gets a new session id', () => {
-    const store = useRemoteRouteStore.getState();
-    store.replaceRoute({
+    useRemoteRouteStore.setState({
       deviceId: 'device-1',
       workspaceId: 'workspace-1',
       view: 'computer',
       sessionId: 'session-1',
+      mode: 'text',
+      agentId: null,
+      sessionInitAgentId: null,
+      remoteSurfaceChatOpen: false,
     });
     useRemoteRouteStore.getState().setRemoteSurfaceChatOpen(true);
 
     useRemoteRouteStore.getState().replaceRoute({ sessionId: 'session-2' });
 
     expect(useRemoteRouteStore.getState().remoteSurfaceChatOpen).toBe(true);
+  });
+
+  it('clears stale session init agent when hydrating a different remote desktop scope', () => {
+    useRemoteRouteStore.setState({
+      deviceId: 'device-old',
+      workspaceId: 'workspace-old',
+      view: 'computer',
+      sessionId: 'session-old',
+      mode: 'text',
+      agentId: 'agent-old',
+      sessionInitAgentId: 'agent-old',
+      remoteSurfaceChatOpen: false,
+    });
+
+    window.history.replaceState(
+      null,
+      '',
+      '/remote-access?workspaceId=workspace-new&deviceId=device-new&surface=computer'
+    );
+    useRemoteRouteStore.getState().hydrateFromLocation();
+
+    expect(useRemoteRouteStore.getState()).toMatchObject({
+      deviceId: 'device-new',
+      workspaceId: 'workspace-new',
+      view: 'computer',
+      sessionInitAgentId: null,
+    });
   });
 });

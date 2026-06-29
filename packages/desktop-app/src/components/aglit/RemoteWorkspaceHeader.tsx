@@ -198,8 +198,8 @@ export function RemoteWorkspaceHeader({
               <ListTodo className="h-4 w-4" />
               {todoCount > 0 ? (
                 <span
-                  className="aglit-remote-header-todo-count absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-neutral-950 px-1 text-[10px] font-semibold leading-none text-white ring-2 ring-white"
-                  style={{ color: '#fff' }}
+                  className="aglit-remote-header-todo-count absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-white px-1 text-[10px] font-semibold leading-none text-neutral-950 ring-2 ring-neutral-950/15"
+                  style={{ backgroundColor: '#fff', color: '#0a0a0a' }}
                 >
                   {todoCount > 9 ? '9+' : todoCount}
                 </span>

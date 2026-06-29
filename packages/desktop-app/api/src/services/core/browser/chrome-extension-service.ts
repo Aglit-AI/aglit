@@ -21,6 +21,12 @@ const execAsync = promisify(exec);
 const EXTENSION_ID_WEBSTORE = 'bbobmchijgohbkajmidhccpdgmdfinno';
 // Dev unpacked extension ID (changes each time it's loaded)
 const EXTENSION_ID_DEV = 'eachkimkigjndnpfnaonddkfhpmahpkf';
+const EXTENSION_ID_MANAGED_UNPACKED = 'iofbnhmcehcinljmjnjgmneadmpjchag';
+const KNOWN_EXTENSION_IDS = [
+  EXTENSION_ID_WEBSTORE,
+  EXTENSION_ID_DEV,
+  EXTENSION_ID_MANAGED_UNPACKED,
+] as const;
 const NATIVE_HOST_NAMES = {
   legacy: 'com.aglit.ai.chrome_bridge',
   dev: 'com.aglit.ai.chrome_bridge.dev',
@@ -339,8 +345,7 @@ export class ChromeExtensionService {
 
   private resolvePreferredProfileDirectoryForExtension(): string | null {
     const knownExtensionIds = new Set<string>([
-      EXTENSION_ID_WEBSTORE,
-      EXTENSION_ID_DEV,
+      ...KNOWN_EXTENSION_IDS,
       ...this.findInstalledExtensionIds(),
       ...this.findExtensionIdsFromExtensionDirs(),
     ]);
@@ -434,6 +439,8 @@ export class ChromeExtensionService {
 
     const preferredProfile = this.resolvePreferredProfileDirectoryForExtension();
     const profileArgs = preferredProfile ? [`--profile-directory=${preferredProfile}`] : [];
+    const bundledExtensionPath = this.resolveBundledExtensionPathForBootstrap();
+    const extensionArgs = bundledExtensionPath ? [`--load-extension=${bundledExtensionPath}`] : [];
     const bootstrapUrl = this.resolveBootstrapWindowUrl(preferredUrl);
 
     try {
@@ -444,6 +451,7 @@ export class ChromeExtensionService {
           'Google Chrome',
           '--args',
           ...profileArgs,
+          ...extensionArgs,
           '--new-window',
           bootstrapUrl,
         ];
@@ -474,7 +482,7 @@ export class ChromeExtensionService {
         if (!executable) {
           return false;
         }
-        const proc = spawn(executable, [...profileArgs, '--new-window', bootstrapUrl], {
+        const proc = spawn(executable, [...profileArgs, ...extensionArgs, '--new-window', bootstrapUrl], {
           detached: true,
           stdio: 'ignore',
           windowsHide: true,
@@ -505,6 +513,60 @@ export class ChromeExtensionService {
     } catch (error) {
       console.warn(
         `⚠️ [ChromeExtensionService] Failed to bootstrap Chrome window (${reason}):`,
+        error
+      );
+      return false;
+    }
+  }
+
+  private async restartChromeForExtension(
+    reason: string,
+    preferredUrl?: string
+  ): Promise<boolean> {
+    if (process.platform !== 'win32' && process.platform !== 'darwin') {
+      return false;
+    }
+
+    const bundledExtensionPath = this.resolveBundledExtensionPathForBootstrap();
+    if (!bundledExtensionPath) {
+      return false;
+    }
+
+    try {
+      if (process.platform === 'darwin') {
+        await new Promise<void>(resolve => {
+          const proc = spawn(
+            'osascript',
+            ['-e', 'tell application "Google Chrome" to quit'],
+            {
+              detached: false,
+              stdio: 'ignore',
+            }
+          );
+          proc.once('exit', () => resolve());
+          proc.once('error', () => resolve());
+        });
+      } else {
+        await new Promise<void>(resolve => {
+          const proc = spawn('taskkill.exe', ['/IM', 'chrome.exe', '/F'], {
+            detached: false,
+            stdio: 'ignore',
+            windowsHide: true,
+          });
+          proc.once('exit', () => resolve());
+          proc.once('error', () => resolve());
+        });
+      }
+      await this.sleep(process.platform === 'darwin' ? 1500 : 1000);
+      this.lastChromeWindowBootstrapAttemptMs = 0;
+      const launched = await this.bootstrapChromeWindowForExtension(reason, preferredUrl);
+      if (launched) {
+        await this.sleep(2500);
+      }
+      return launched;
+    } catch (error) {
+      console.warn(
+        `⚠️ [ChromeExtensionService] Failed to restart Chrome for extension recovery (${reason}):`,
         error
       );
       return false;
@@ -894,6 +956,24 @@ export class ChromeExtensionService {
       this.refreshAvailability();
       await this.sleep(500);
     }
+
+    const restarted = await this.restartChromeForExtension(
+      'explicit-extension-ensure-restart',
+      preferredUrl
+    );
+    if (restarted) {
+      await this.ensureNativeHostInstalled('explicit-extension-post-restart-refresh');
+      this.refreshAvailability();
+      const restartDeadline = Date.now() + 8000;
+      while (Date.now() < restartDeadline) {
+        if (await this.isExtensionAvailable()) {
+          return true;
+        }
+        this.refreshAvailability();
+        await this.sleep(500);
+      }
+    }
+
     return false;
   }
 
@@ -2418,8 +2498,7 @@ export class ChromeExtensionService {
 
       const detectedExtensionIds = this.findInstalledExtensionIds();
       const allowedOrigins = new Set<string>();
-      allowedOrigins.add(`chrome-extension://${EXTENSION_ID_WEBSTORE}/`);
-      allowedOrigins.add(`chrome-extension://${EXTENSION_ID_DEV}/`);
+      KNOWN_EXTENSION_IDS.forEach(id => allowedOrigins.add(`chrome-extension://${id}/`));
       detectedExtensionIds.forEach(id => allowedOrigins.add(`chrome-extension://${id}/`));
 
       if (detectedExtensionIds.length === 0) {
@@ -2504,9 +2583,18 @@ export class ChromeExtensionService {
           if (paths.length === 0) {
             continue;
           }
-          const regPath = `HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\${hostName}`;
-          const command = `reg add \"${regPath}\" /ve /t REG_SZ /d \"${paths[0]}\" /f`;
-          await execAsync(command);
+          const hkcuRegPath = `HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\${hostName}`;
+          await execAsync(`reg add \"${hkcuRegPath}\" /ve /t REG_SZ /d \"${paths[0]}\" /f`);
+
+          const hklmRegPath = `HKLM\\Software\\Google\\Chrome\\NativeMessagingHosts\\${hostName}`;
+          try {
+            await execAsync(`reg add \"${hklmRegPath}\" /ve /t REG_SZ /d \"${paths[0]}\" /f`);
+          } catch (error) {
+            console.warn(
+              `⚠️ [ChromeExtensionService] Failed to install machine-scope native host registry key for ${hostName}:`,
+              error
+            );
+          }
         }
       }
 

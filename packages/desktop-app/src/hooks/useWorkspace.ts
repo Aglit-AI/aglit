@@ -11,7 +11,7 @@ import {
   type AglitWorkspace,
   type AglitWorkspaceRuntimeConfig,
 } from '@/components/aglit/aglitWorkspaceModel';
-import { getDesktopLocalPackageResourceUrl, getRemoteSessionToken } from '@/config/api';
+import { getDesktopLocalPackageResourceUrl } from '@/config/api';
 import { isElectronDesktopContext } from '@/config/app-execution-context';
 import { getRemoteRuntime } from '@/config/remote-runtime';
 import { agentKeys } from '@/hooks/useAgents';
@@ -505,8 +505,7 @@ const shouldUseBootstrapOnlyWorkspaceReferences = (): boolean => {
   return Boolean(
     remoteScope.enabled &&
     remoteScope.workspaceId &&
-    remoteScope.activeContext &&
-    !getRemoteSessionToken()
+    remoteScope.activeContext
   );
 };
 

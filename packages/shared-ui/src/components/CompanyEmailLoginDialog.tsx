@@ -235,11 +235,11 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog<TPa
         >
           <div className="flex items-center gap-3">
             {companyLogoSrc ? (
-              <span className="inline-flex h-10 w-10 flex-none items-center justify-center overflow-hidden rounded-xl border border-black/10 shadow-[0_8px_24px_rgba(0,0,0,0.12)]">
+              <span className="inline-flex h-10 w-10 flex-none items-center justify-center overflow-hidden rounded-xl bg-transparent">
                 <img
                   src={companyLogoSrc}
                   alt={companyName || 'Company logo'}
-                  className="h-full w-full object-cover"
+                  className="h-full w-full object-contain"
                 />
               </span>
             ) : null}

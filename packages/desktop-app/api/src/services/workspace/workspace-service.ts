@@ -17,6 +17,7 @@ const SNAPSHOT_CACHE_TTL_MS = 60_000;
 const PACKAGE_MANIFEST_LOAD_CACHE_TTL_MS = 30_000;
 const BUNDLED_PACKAGE_REFERENCES_CACHE_TTL_MS = 5 * 60_000;
 const FAILED_REFERENCE_RETRY_TTL_MS = 30_000;
+const PACKAGE_CONTEXT_LOAD_TIMEOUT_MS = 7_500;
 const EMAIL_EXACT_PATTERN_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const EMAIL_DOMAIN_WILDCARD_PATTERN_RE = /^\*@[a-z0-9.-]+\.[a-z]{2,}$/i;
 
@@ -407,6 +408,41 @@ const failedReferenceCache = new WeakMap<
 >();
 const packageManifestLoadCache = new Map<string, PackageManifestLoadCacheEntry>();
 let bundledPackageReferencesCache: BundledPackageReferencesCacheEntry | null = null;
+
+function withWorkspaceTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  message: string
+): Promise<T> {
+  let timeout: NodeJS.Timeout | null = null;
+  const timeoutPromise = new Promise<T>((_, reject) => {
+    timeout = setTimeout(() => reject(new Error(message)), timeoutMs);
+    timeout.unref?.();
+  });
+
+  return Promise.race([promise, timeoutPromise]).finally(() => {
+    if (timeout) {
+      clearTimeout(timeout);
+    }
+  });
+}
+
+function markPackageReferenceLoadFailed(
+  storageManager: FileStorageManager,
+  reference: PackageReferenceRecord
+): void {
+  const failedReferenceKey =
+    typeof reference.id === 'string' && reference.id.trim().length > 0 ? reference.id.trim() : null;
+  if (!failedReferenceKey) {
+    return;
+  }
+  const failedReferences =
+    failedReferenceCache.get(storageManager) ?? new Map<string, FailedReferenceCacheEntry>();
+  failedReferences.set(failedReferenceKey, {
+    expiresAt: Date.now() + FAILED_REFERENCE_RETRY_TTL_MS,
+  });
+  failedReferenceCache.set(storageManager, failedReferences);
+}
 
 function logWorkspaceServiceTrace(event: string, details?: Record<string, unknown>): void {
   const configuredPath =
@@ -2168,7 +2204,23 @@ async function resolveEffectiveWorkspaceReference(
 
   const references = await listPackageReferences(storageManager);
   for (const reference of references) {
-    const context = await loadPackageContextFromReference(storageManager, reference);
+    let context: LoadedPackageContext | null = null;
+    try {
+      context = await withWorkspaceTimeout(
+        loadPackageContextFromReference(storageManager, reference),
+        PACKAGE_CONTEXT_LOAD_TIMEOUT_MS,
+        `Timed out loading workspace package reference ${reference.id} after ${PACKAGE_CONTEXT_LOAD_TIMEOUT_MS}ms.`
+      );
+    } catch (error) {
+      markPackageReferenceLoadFailed(storageManager, reference);
+      console.warn('[WorkspaceService] Skipping workspace package reference after load failure', {
+        workspaceId: reference.id,
+        sourceType: reference.sourceType,
+        sourceReference:
+          typeof reference.sourceReference === 'string' ? reference.sourceReference : undefined,
+        error: error instanceof Error ? error.message : error,
+      });
+    }
     if (!context) {
       continue;
     }

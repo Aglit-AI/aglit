@@ -1023,6 +1023,25 @@ const normalizeDesktopDisplayBounds = (value: unknown): DesktopDisplayBounds | u
   };
 };
 
+const useCompactStreamViewport = (): boolean => {
+  const [isCompact, setIsCompact] = React.useState(false);
+
+  React.useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return;
+    }
+    const media = window.matchMedia('(max-width: 720px), (max-height: 560px)');
+    const update = () => setIsCompact(media.matches);
+    update();
+    media.addEventListener?.('change', update);
+    return () => {
+      media.removeEventListener?.('change', update);
+    };
+  }, []);
+
+  return isCompact;
+};
+
 type NewChatFocusedStreamStageProps = {
   primaryStream: LiveStream | null;
   primaryConfiguredStream: WorkspaceConfiguredStream | null;
@@ -2020,6 +2039,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const routeAgentId = useRemoteRouteStore(state => state.agentId);
   const routeSessionInitAgentId = useRemoteRouteStore(state => state.sessionInitAgentId);
   const replaceRemoteRoute = useRemoteRouteStore(state => state.replaceRoute);
+  const pushRemoteRoute = useRemoteRouteStore(state => state.pushRoute);
   const {
     references,
     refreshing: refreshingWorkspaces,
@@ -2911,6 +2931,16 @@ export const NewChatPage = React.memo(function NewChatPage() {
     selectedWorkspace.id,
     sessionLaunchAgentId,
   ]);
+  const isElectronDefaultStreamOnlySession = React.useCallback((sessionId?: string | null) => {
+    const normalizedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
+    return (
+      isElectronDesktopContext() &&
+      !isRemoteScopedRoute &&
+      normalizedSessionId.startsWith('stream-only-') &&
+      normalizedSessionId.includes('-default-device-') &&
+      normalizedSessionId.endsWith('-root-agent')
+    );
+  }, [isRemoteScopedRoute]);
   const preferredStreamSessionId = activeRouteSessionId ?? draftSessionId ?? streamOnlySessionId;
   const preferredLiveStreamMap = useLiveStreamStore(state =>
     preferredStreamSessionId ? (state.streams[preferredStreamSessionId] ?? null) : null
@@ -2944,6 +2974,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
         if (!isDesktopLiveStream(stream)) {
           continue;
         }
+        if (isElectronDefaultStreamOnlySession(stream.sessionId || sessionId)) {
+          continue;
+        }
         const timestamp =
           typeof stream.updatedAt === 'number'
             ? stream.updatedAt
@@ -2958,7 +2991,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       }
     }
     return bestSessionId;
-  }, [allLiveStreamMaps]);
+  }, [allLiveStreamMaps, isElectronDefaultStreamOnlySession]);
   const streamSessionIdsForDisplay = React.useMemo(() => {
     const ids = [streamSessionId, latestDesktopStreamSessionId, preservedStreamSessionId].filter(
       (sessionId): sessionId is string => typeof sessionId === 'string' && sessionId.length > 0
@@ -3039,6 +3072,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
       if (!isDesktopLiveStream(stream)) {
         return false;
       }
+      if (isElectronDefaultStreamOnlySession(stream.sessionId)) {
+        return false;
+      }
       if (!isRemoteScopedRoute) {
         return true;
       }
@@ -3059,6 +3095,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     agentId,
     concreteRouteSessionId,
     draftSessionId,
+    isElectronDefaultStreamOnlySession,
     isRemoteScopedRoute,
     liveStreams,
     preferredStreamSessionId,
@@ -3273,6 +3310,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     () => liveStreams.find(stream => stream.streamId === fullscreenLiveStreamId) ?? null,
     [fullscreenLiveStreamId, liveStreams]
   );
+  const isCompactStreamViewport = useCompactStreamViewport();
   const shouldFullscreenStreamOnSelect = React.useCallback(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
       return false;
@@ -3292,9 +3330,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
     [setSelectedLiveStream, shouldFullscreenStreamOnSelect, streamSessionId]
   );
   const embeddedLiveStreamExpanded = Boolean(expandedLiveStream);
-  const streamStagePrimaryStream = expandedLiveStream ?? embeddedLiveStream;
+  const streamStagePrimaryStream =
+    expandedLiveStream ?? (isCompactStreamViewport ? null : embeddedLiveStream);
   const streamStagePrimaryConfiguredStream =
-    !expandedLiveStream && !streamStagePrimaryStream
+    !isCompactStreamViewport && !expandedLiveStream && !streamStagePrimaryStream
       ? (configuredDesktopStream ?? configuredFocusedStreams[0] ?? null)
       : null;
   const streamStagePrimaryLaunchState = streamStagePrimaryConfiguredStream
@@ -3681,6 +3720,32 @@ export const NewChatPage = React.memo(function NewChatPage() {
     headerSelectorWorkspaces.find(workspace => workspace.id === selectedWorkspace.id)?.id ??
     headerSelectorWorkspaces[0]?.id ??
     selectedWorkspace.id;
+  const navigateHeaderSelectorDevice = React.useCallback(
+    (deviceId: string, workspaceId?: string | null) => {
+      const normalizedDeviceId = deviceId.trim();
+      if (!normalizedDeviceId) {
+        return;
+      }
+      const normalizedWorkspaceId =
+        typeof workspaceId === 'string' && workspaceId.trim().length > 0
+          ? workspaceId.trim()
+          : headerSelectorSelectedWorkspaceId &&
+              headerSelectorSelectedWorkspaceId.trim().toLowerCase() !== 'default'
+            ? headerSelectorSelectedWorkspaceId
+            : null;
+      pushRemoteRoute({
+        deviceId: normalizedDeviceId,
+        workspaceId: normalizedWorkspaceId,
+        view: 'new-chat',
+        sessionId: null,
+        mode: 'text',
+        agentId: null,
+        sessionInitAgentId: null,
+      });
+      setCurrentView('new-chat');
+    },
+    [headerSelectorSelectedWorkspaceId, pushRemoteRoute, setCurrentView]
+  );
   const fallbackRemoteWorkspaceId = React.useMemo(
     () =>
       headerSelectorWorkspaces.find(
@@ -4824,7 +4889,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
   }, [createSession, draftSessionId, showError]);
 
   React.useEffect(() => {
-    const shouldAutostartDesktopStream = isRemoteScopedLocation() || canUseWindowedOverlay;
+    const shouldAutostartDesktopStream =
+      (isRemoteScopedLocation() && !isElectronDesktopContext()) ||
+      (canUseWindowedOverlay && !isElectronDefaultStreamOnlySession(streamOnlySessionId));
     if (
       !shouldAutostartDesktopStream ||
       !agentId ||
@@ -5046,6 +5113,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     desktopLiveStream?.streamId,
     getCreatedSessionAgentId,
     isDefaultSelectedWorkspace,
+    isElectronDefaultStreamOnlySession,
     isRemoteScopedRoute,
     remoteHeaderSelectedDeviceId,
     remoteScopedAgentReady,
@@ -5301,6 +5369,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   React.useEffect(() => {
     if (
       !isRemoteScopedRoute ||
+      isElectronDesktopContext() ||
       !remoteScopedAgentReady ||
       !remoteRuntimeAuthReady ||
       concreteRouteSessionId ||
@@ -7186,6 +7255,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       onRefreshDevices={onRefreshRemoteHeaderDevices ?? undefined}
       onSelectDevice={deviceId => {
         onSelectRemoteHeaderDevice?.(deviceId);
+        navigateHeaderSelectorDevice(deviceId);
       }}
       onDeleteDevice={deviceId => {
         void onDeleteRemoteHeaderDevice?.(deviceId);
@@ -7196,11 +7266,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
         if (onSelectRemoteHeaderDeviceWorkspace) {
           onSelectRemoteHeaderDeviceWorkspace(deviceId, workspaceId);
           setSelectedWorkspaceId(workspaceId, { selectionMode: 'auto' });
+          navigateHeaderSelectorDevice(deviceId, workspaceId);
           return;
         }
         onSelectRemoteHeaderDevice?.(deviceId);
         onSelectRemoteHeaderWorkspace?.(workspaceId);
         setSelectedWorkspaceId(workspaceId, { selectionMode: 'auto' });
+        navigateHeaderSelectorDevice(deviceId, workspaceId);
       }}
       onSelectWorkspace={workspaceId => {
         const nextWorkspace = headerSelectorWorkspaces.find(
@@ -7340,7 +7412,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             <section
               className={`aglit-new-chat-desktop-frame relative h-full min-h-[420px] overflow-visible rounded-[20px] border-0 bg-transparent ${
                 rightChatPanelOpen ? 'is-chat-open' : ''
-              } ${embeddedLiveStream ? 'has-mobile-stream' : ''} ${
+              } ${streamStagePrimaryStream ? 'has-mobile-stream' : ''} ${
                 embeddedLiveStreamExpanded ? 'is-mobile-stream-expanded' : ''
               } ${isRemoteLaunchedDesktopView ? 'is-remote-launched-desktop' : ''}`}
             >
@@ -7363,7 +7435,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                   onOpenStream={handleFocusLiveStream}
                   onOpenComputer={handleOpenComputerFromStreamStage}
                 />
-                {embeddedLiveStream ? (
+                {streamStagePrimaryStream ? (
                   <button
                     type="button"
                     className="aglit-new-chat-mobile-stream-exit absolute right-3 top-3 z-40 hidden h-10 w-10 items-center justify-center rounded-full border border-white/25 bg-black/70 text-white shadow-[0_12px_34px_-18px_rgba(0,0,0,0.9)] backdrop-blur transition hover:bg-black/82 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"

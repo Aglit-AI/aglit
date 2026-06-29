@@ -2,7 +2,6 @@ import {
   buildRemoteBrowserRoutePath,
   getLocalAppPublicOrigin,
   getProductionAppOrigin,
-  isBrowserHostedAppHostname,
   isLoopbackHostname,
   isVanityWorkspaceHostname,
 } from '@aglit-ai/types';
@@ -11,7 +10,6 @@ const isLocalDevHostname = (hostname: string): boolean => {
   const normalized = hostname.trim().toLowerCase();
   return (
     isLoopbackHostname(normalized) ||
-    isBrowserHostedAppHostname(normalized) ||
     normalized.endsWith('.localhost')
   );
 };

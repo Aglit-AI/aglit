@@ -89,6 +89,13 @@ const mockRemoteSessionService = {
     signingKeyRegistered: true,
     encryptionKeyRegistered: true,
   })),
+  ensurePendingChallenge: jest.fn(async () => ({
+    challengeId: 'challenge-1',
+    expiresAt: '2099-01-01T00:00:00.000Z',
+  })),
+};
+const mockSystemSettingsService = {
+  isAnywhereAccessTwoFactorRequired: jest.fn(async () => false),
 };
 const mockPublicApiInvoke: any = jest.fn(async () => ({ ok: true }));
 const mockValidateAgentOrAglitApiKey: any = jest.fn(async () => ({
@@ -187,6 +194,9 @@ jest.mock('tsyringe', () => ({
       if (token?.name === 'RemoteSessionService' || token === 'RemoteSessionService') {
         return mockRemoteSessionService;
       }
+      if (token?.name === 'SystemSettingsService' || token === 'SystemSettingsService') {
+        return mockSystemSettingsService;
+      }
       if (token?.name === 'ChatHistoryService' || token === 'ChatHistoryService') {
         return mockChatHistoryService;
       }
@@ -229,6 +239,11 @@ describe('remote-access-public-auth email login (e2e)', () => {
     mockRemoteSessionService.findActiveSessionForDevice.mockResolvedValue({ session: null });
     mockRemoteSessionService.rotateSessionToken.mockResolvedValue('remote-session-token-rotated');
     mockRemoteSessionService.computeDeviceFingerprint.mockReturnValue('device-fingerprint-1');
+    mockRemoteSessionService.ensurePendingChallenge.mockResolvedValue({
+      challengeId: 'challenge-1',
+      expiresAt: '2099-01-01T00:00:00.000Z',
+    });
+    mockSystemSettingsService.isAnywhereAccessTwoFactorRequired.mockResolvedValue(false);
     (mockRemoteSessionService as any).isEncryptedEnvelope = jest.fn((payload: unknown) =>
       Boolean(
         payload &&
@@ -454,6 +469,103 @@ describe('remote-access-public-auth email login (e2e)', () => {
         encryptionKeyAlgorithm: 'ECDH-P256',
       })
     );
+  });
+
+  it('mints remote session bootstrap keys for trusted device auth when two-factor is not required', async () => {
+    const app = express();
+    app.use(express.json());
+    const { apiRouter } = createRemoteAccessRouter();
+    app.use('/remote-access/api', apiRouter);
+
+    const response = await request(app)
+      .post('/remote-access/api/auth?workspaceId=ws_workspace_1&deviceId=device-managed-1')
+      .set('Host', 'device-managed-1-api.aglit.ai')
+      .set('X-Aglit-User-Email', 'allen@aglit.ai')
+      .set('X-Aglit-Client-Instance', 'client-instance-1')
+      .send({
+        signingPublicKey: 'client-signing-public-key-1',
+        signingKeyAlgorithm: 'ECDSA-P256',
+        encryptionPublicKey: 'client-encryption-public-key-1',
+        encryptionKeyAlgorithm: 'ECDH-P256',
+      });
+
+    expect(response.status).toBe(201);
+    expect(response.body).toEqual(
+      expect.objectContaining({
+        authenticated: true,
+        requiresTwoFactor: false,
+        remoteSessionId: 'remote-session-1',
+        sessionToken: 'remote-session-token-1',
+        serverEncryptionPublicKey: 'server-encryption-public-key-1',
+        authenticatedEmail: 'allen@aglit.ai',
+        deviceId: 'device-managed-1',
+      })
+    );
+    expect(mockRemoteSessionService.createSessionForAuthenticatedDevice).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userEmail: 'allen@aglit.ai',
+        signingPublicKey: 'client-signing-public-key-1',
+        encryptionPublicKey: 'client-encryption-public-key-1',
+        encryptionKeyAlgorithm: 'ECDH-P256',
+      })
+    );
+  });
+
+  it('does not issue a challenge from trusted device auth state when two-factor is not required', async () => {
+    const app = express();
+    app.use(express.json());
+    const { apiRouter } = createRemoteAccessRouter();
+    app.use('/remote-access/api', apiRouter);
+
+    const response = await request(app)
+      .get('/remote-access/api/auth?workspaceId=ws_workspace_1&deviceId=device-managed-1')
+      .set('Host', 'device-managed-1-api.aglit.ai')
+      .set('X-Aglit-User-Email', 'allen@aglit.ai')
+      .set('X-Aglit-Client-Instance', 'client-instance-1');
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual(
+      expect.objectContaining({
+        authenticated: true,
+        requiresTwoFactor: false,
+        requiresApiKey: false,
+        requiresEmail: false,
+        authMode: 'email',
+        authenticatedEmail: 'allen@aglit.ai',
+        deviceId: 'device-managed-1',
+      })
+    );
+    expect((mockRemoteSessionService as any).ensurePendingChallenge).not.toHaveBeenCalled();
+  });
+
+  it('does not mint remote session bootstrap keys before code verification when two-factor is required', async () => {
+    mockSystemSettingsService.isAnywhereAccessTwoFactorRequired.mockResolvedValue(true);
+
+    const app = express();
+    app.use(express.json());
+    const { apiRouter } = createRemoteAccessRouter();
+    app.use('/remote-access/api', apiRouter);
+
+    const response = await request(app)
+      .post('/remote-access/api/auth?workspaceId=ws_workspace_1&deviceId=device-managed-1')
+      .set('Host', 'device-managed-1-api.aglit.ai')
+      .set('X-Aglit-User-Email', 'allen@aglit.ai')
+      .send({
+        signingPublicKey: 'client-signing-public-key-1',
+        signingKeyAlgorithm: 'ECDSA-P256',
+        encryptionPublicKey: 'client-encryption-public-key-1',
+        encryptionKeyAlgorithm: 'ECDH-P256',
+      });
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual(
+      expect.objectContaining({
+        authenticated: false,
+        requiresTwoFactor: true,
+        reason: 'challenge_required',
+      })
+    );
+    expect(mockRemoteSessionService.createSessionForAuthenticatedDevice).not.toHaveBeenCalled();
   });
 
   it('keeps workspace auth on email even when the workspace does not declare allowlisted domains', async () => {

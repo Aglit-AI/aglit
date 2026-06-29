@@ -196,6 +196,54 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
     ]);
   });
 
+  it('matches the stable managed unpacked extension id when selecting a Chrome profile', () => {
+    const service = new ChromeExtensionService() as unknown as PrivateChromeExtensionService;
+    const profileRoot = path.join(tempRoot, 'Chrome');
+    const defaultProfile = path.join(profileRoot, 'Default');
+    const managedExtensionPath = path.join(
+      defaultProfile,
+      'Extensions',
+      'iofbnhmcehcinljmjnjgmneadmpjchag'
+    );
+    fs.mkdirSync(managedExtensionPath, { recursive: true });
+
+    jest.spyOn(service, 'getChromeProfileRoots').mockReturnValue([profileRoot]);
+    jest.spyOn(service, 'findInstalledExtensionIds').mockReturnValue([]);
+    jest.spyOn(service, 'findExtensionIdsFromExtensionDirs').mockReturnValue([]);
+
+    expect(service.resolvePreferredProfileDirectoryForExtension()).toBe('Default');
+  });
+
+  it('includes the stable managed unpacked extension id in native host allowed origins', async () => {
+    const service = new ChromeExtensionService() as unknown as PrivateChromeExtensionService;
+    const nativeHostScriptPath = path.join(tempRoot, 'chrome-native-host.js');
+    fs.writeFileSync(nativeHostScriptPath, 'process.exit(0);\n', 'utf8');
+    jest.spyOn(service, 'resolveNativeHostScriptPath').mockReturnValue(nativeHostScriptPath);
+    jest.spyOn(service, 'getChromeProfileRoots').mockReturnValue([path.join(tempRoot, 'Chrome')]);
+    jest.spyOn(service, 'findInstalledExtensionIds').mockReturnValue([]);
+    jest.spyOn(service, 'findExtensionIdsFromExtensionDirs').mockReturnValue([]);
+
+    const result = await service.installNativeMessagingHost();
+
+    expect(result.success).toBe(true);
+    const manifestPath = path.join(
+      tempRoot,
+      'Chrome',
+      'NativeMessagingHosts',
+      'com.aglit.ai.chrome_bridge.prod.json'
+    );
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as {
+      allowed_origins: string[];
+    };
+    expect(manifest.allowed_origins).toEqual(
+      expect.arrayContaining([
+        'chrome-extension://bbobmchijgohbkajmidhccpdgmdfinno/',
+        'chrome-extension://eachkimkigjndnpfnaonddkfhpmahpkf/',
+        'chrome-extension://iofbnhmcehcinljmjnjgmneadmpjchag/',
+      ])
+    );
+  });
+
   it('discovers a connected legacy host when preferred-range host is healthy but disconnected', async () => {
     const service = new ChromeExtensionService() as unknown as PrivateChromeExtensionService;
     const expectedUserDataPath = path.join(tempRoot, 'Aglit AI');

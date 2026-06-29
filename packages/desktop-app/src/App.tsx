@@ -8,6 +8,7 @@ import {
   ROOT_AGENT_AVATAR_ID,
   RemoteSessionSummary,
   RemoteTwoFactorChallenge,
+  isBrowserHostedAppHostname,
   type TranslationKey,
 } from '@aglit-ai/types';
 import { Copy, Eye } from 'lucide-react';
@@ -59,7 +60,6 @@ import { useWebPushNotifications } from './hooks/useWebPushNotifications';
 import { useWorkspace } from './hooks/useWorkspace';
 import { useWorkspaceBranding, useWorkspaceThemeStyle } from './hooks/useWorkspaceBranding';
 import { NewChatPage } from './pages/NewChatPage';
-import { RemoteChatPage } from './pages/RemoteChatPage';
 import { RemoteTwoFactorPage } from './pages/RemoteTwoFactorPage';
 import { TasksPage } from './pages/TasksPage';
 import { WorkspacePage } from './pages/aglits/WorkspacePage';
@@ -84,10 +84,8 @@ import { useUnsavedChangesStore } from './stores/unsavedChangesStore';
 import { useVoiceServiceStore } from './stores/voiceServiceStore';
 import { getAssetPath } from './utils/assets';
 import './utils/debugHelpers';
-import {
-  setPreferredRemoteChatSurface,
-  syncRemoteScopedUrlForView,
-} from './utils/remoteScopedNavigation';
+import { syncRemoteScopedUrlForView } from './utils/remoteScopedNavigation';
+import { buildRemoteWorkspaceLoginUrl } from './utils/remoteWorkspaceAuthRedirect';
 import { type SetupStepKey } from './utils/setupChecks';
 import { getUserTierFromPlan, isPaidPlan } from './utils/subscriptionPlans';
 
@@ -227,9 +225,7 @@ const isRemoteRouteBoundView = (view: View): boolean =>
   view === 'new-chat' ||
   view === 'home' ||
   view === 'chat' ||
-  view === 'tasks' ||
-  view === 'computer' ||
-  view === 'terminal';
+  view === 'tasks';
 
 type WorkspaceAccessResponse = {
   success?: boolean;
@@ -250,12 +246,6 @@ const canAccessView = (
     remoteScoped?: boolean;
   }
 ): boolean => {
-  if ((view === 'container' || view === 'terminal') && options.remoteScoped) {
-    return true;
-  }
-  if (view === 'computer' && options.remoteScoped) {
-    return true;
-  }
   if (view === 'aglits') {
     return options.canAccessWorkspacePage;
   }
@@ -308,6 +298,21 @@ function RemoteScopedApp() {
     remote.error.includes('No remote devices are available');
   const shouldRenderShellForUnavailableDevice =
     remote.status === 'authenticated' && isSelectedDeviceUnavailableError(remote.error);
+  const shouldRenderShellWhileBooting =
+    remote.status === 'booting' || (remote.status === 'needs_email' && !remote.showLoginDialog);
+  const shouldRedirectBrowserHostedRemoteLogin =
+    !isElectronDesktopContext() &&
+    typeof window !== 'undefined' &&
+    isBrowserHostedAppHostname(window.location.hostname) &&
+    remote.status === 'needs_email' &&
+    remote.showLoginDialog;
+
+  useEffect(() => {
+    if (!shouldRedirectBrowserHostedRemoteLogin || typeof window === 'undefined') {
+      return;
+    }
+    window.location.replace(buildRemoteWorkspaceLoginUrl(window.location.href));
+  }, [shouldRedirectBrowserHostedRemoteLogin]);
 
   if (remote.status === 'needs_2fa') {
     return <RemoteTwoFactorPage onComplete={remote.onTwoFactorComplete} />;
@@ -355,7 +360,7 @@ function RemoteScopedApp() {
     );
   }
 
-  if (remote.status !== 'authenticated') {
+  if (remote.status !== 'authenticated' && !shouldRenderShellWhileBooting) {
     return (
       <div className="safe-area-container relative flex h-screen min-h-screen w-full flex-col bg-[#fbfbfc]">
         {remote.shouldShowMobileAppHint && !remote.showLoginDialog ? (
@@ -367,7 +372,7 @@ function RemoteScopedApp() {
             onDownloadClick={remote.onDownloadClick}
           />
         ) : null}
-        {remote.showLoginDialog ? (
+        {remote.showLoginDialog && !shouldRedirectBrowserHostedRemoteLogin ? (
           <div className="fixed inset-0 z-[60] flex items-center justify-center bg-white/78 p-4 backdrop-blur-[6px]">
             <CompanyEmailLoginDialog
               isOpen={remote.showLoginDialog}
@@ -384,11 +389,11 @@ function RemoteScopedApp() {
     );
   }
 
-  if (shouldRenderShellForUnavailableDevice) {
+  if (shouldRenderShellForUnavailableDevice || shouldRenderShellWhileBooting) {
     return (
       <div className="safe-area-container relative flex h-screen min-h-screen w-full flex-col bg-[#fbfbfc]">
         <AppShell remoteScoped={true} />
-        {remote.error ? (
+        {shouldRenderShellForUnavailableDevice && remote.error ? (
           <div className="pointer-events-none fixed inset-x-0 top-0 z-[70] flex justify-center p-4">
             <div className="pointer-events-auto max-w-lg rounded-lg border border-amber-500/40 bg-amber-950/90 px-4 py-3 text-sm text-amber-100 shadow-lg">
               {remote.error}
@@ -499,18 +504,6 @@ function AppShell({
         : remoteRouteView) as View)
     : (remoteRouteFromLocation?.page ?? currentView);
   const effectiveView = remoteScoped ? effectiveRemoteView : currentView;
-  const remoteChatInitialSurface =
-    remoteScoped && effectiveView === 'computer'
-      ? 'desktop'
-      : remoteScoped && effectiveView === 'terminal'
-        ? 'terminal'
-        : undefined;
-  const remoteChatInitialSessionContext =
-    remoteChatInitialSurface === 'desktop'
-      ? 'remote-desktop'
-      : remoteChatInitialSurface === 'terminal'
-        ? 'remote-terminal'
-        : null;
   const isTasksSurface = effectiveView === 'tasks';
   const isMockChatSurface =
     effectiveView === 'new-chat' || effectiveView === 'chat' || isTasksSurface;
@@ -859,16 +852,6 @@ function AppShell({
 
     const handleOpenChat = () => {
       const route = useRemoteRouteStore.getState();
-      if (route.view === 'computer' || route.view === 'terminal') {
-        if (route.sessionId) {
-          setPreferredRemoteChatSurface(
-            route.sessionId,
-            route.view === 'computer' ? 'desktop' : 'terminal'
-          );
-        }
-        route.setRemoteSurfaceChatOpen(true);
-        return;
-      }
       if (route.view === 'chat') {
         return;
       }
@@ -1336,7 +1319,7 @@ function AppShell({
             createdAt: Date.now(),
           });
         }
-        setCurrentView(remoteScoped ? 'terminal' : 'container');
+        setCurrentView(remoteScoped ? 'new-chat' : 'container');
         return;
       }
 
@@ -2155,6 +2138,9 @@ function AppShell({
 
   // Sync subscription status when user is authenticated
   useEffect(() => {
+    if (isRemoteRuntimeSurface) {
+      return;
+    }
     if (!isAuthenticated) {
       return;
     }
@@ -2172,7 +2158,7 @@ function AppShell({
     return () => {
       clearTimeout(subscriptionSyncTimer);
     };
-  }, [syncNow, isAuthenticated]); // Only run once on auth state change
+  }, [isRemoteRuntimeSurface, syncNow, isAuthenticated]); // Only run once on auth state change
 
   // When auth completes, force a server-scope Aglit sync so company pointers
   // are available immediately instead of waiting for the background auto-refresh window.
@@ -2299,6 +2285,9 @@ function AppShell({
   }, [isAuthResolved, isAuthenticated, isRemoteRuntimeSurface, user]);
 
   useEffect(() => {
+    if (isRemoteRuntimeSurface) {
+      return;
+    }
     if (isOverlayWindow) {
       return;
     }
@@ -2342,6 +2331,7 @@ function AppShell({
     };
   }, [
     isAuthenticated,
+    isRemoteRuntimeSurface,
     isOverlayWindow,
     subscription.isExpired,
     subscription.plan,
@@ -2664,7 +2654,7 @@ function AppShell({
         }
         return;
       }
-      const nextView = remoteScoped && view === 'container' ? 'terminal' : view;
+      const nextView = remoteScoped && view === 'container' ? 'new-chat' : view;
       if (nextView === effectiveView) {
         return;
       }
@@ -2726,7 +2716,7 @@ function AppShell({
       useAgentStore.getState().setCurrentAgent(null);
     }
     const nextView =
-      remoteScoped && pendingNavigationView === 'container' ? 'terminal' : pendingNavigationView;
+      remoteScoped && pendingNavigationView === 'container' ? 'new-chat' : pendingNavigationView;
     setCurrentView(nextView);
     if (remoteScoped) {
       syncRemoteScopedUrlForView(nextView);
@@ -2781,9 +2771,7 @@ function AppShell({
       effectiveView !== 'new-chat' &&
       effectiveView !== 'home' &&
       effectiveView !== 'chat' &&
-      effectiveView !== 'tasks' &&
-      effectiveView !== 'computer' &&
-      effectiveView !== 'terminal'
+      effectiveView !== 'tasks'
     ) {
       setCurrentView('new-chat');
       syncRemoteScopedUrlForView('new-chat');
@@ -2864,6 +2852,10 @@ function AppShell({
   }, []);
 
   useEffect(() => {
+    if (remoteScoped) {
+      return;
+    }
+
     (window as any).openSetupStepper = (options?: { step?: SetupStepKey }) => {
       const target = options?.step ?? 'provider';
       if (target === 'provider') {
@@ -2881,7 +2873,7 @@ function AppShell({
         delete (window as any).openSetupStepper;
       }
     };
-  }, []);
+  }, [remoteScoped]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !skipSetupFlag) {
@@ -3046,22 +3038,6 @@ function AppShell({
                           ) : (
                             <NewChatPage />
                           )}
-                        </div>
-                      )}
-                    {effectiveView !== 'chat' &&
-                      remoteScoped &&
-                      (effectiveView === 'computer' || effectiveView === 'terminal') && (
-                        <div
-                          className={`absolute inset-0 ${
-                            isMockChatSurface
-                              ? 'animate-chat-panel-enter'
-                              : 'animate-page-transition'
-                          }`}
-                        >
-                          <RemoteChatPage
-                            initialSurface={remoteChatInitialSurface}
-                            initialSessionContext={remoteChatInitialSessionContext}
-                          />
                         </div>
                       )}
                     {effectiveView === 'aglits' && (

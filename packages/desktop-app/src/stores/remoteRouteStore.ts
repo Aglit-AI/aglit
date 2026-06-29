@@ -189,6 +189,14 @@ const mergeHydratedRemoteRouteState = (
   return parsed;
 };
 
+const shouldPreserveSessionInitAgentId = (
+  parsed: RemoteRouteSnapshot,
+  current: RemoteRouteSnapshot
+): boolean =>
+  parsed.deviceId === current.deviceId &&
+  parsed.workspaceId === current.workspaceId &&
+  parsed.view === current.view;
+
 const normalizeRemoteRouteView = (value: unknown): RemoteRouteView | null => {
   const normalized = trimString(value)?.toLowerCase();
   if (
@@ -359,7 +367,9 @@ export const useRemoteRouteStore = create<RemoteRouteState>((set, get) => ({
       ...mergeHydratedRemoteRouteState(parsed, currentSnapshot),
       sessionInitAgentId:
         normalizeSessionInitAgentId(parsed.sessionInitAgentId) ??
-        normalizeSessionInitAgentId(currentSnapshot.sessionInitAgentId),
+        (shouldPreserveSessionInitAgentId(parsed, currentSnapshot)
+          ? normalizeSessionInitAgentId(currentSnapshot.sessionInitAgentId)
+          : null),
     });
     writeRemoteRouteDebug('hydrateFromLocation', {
       parsed,

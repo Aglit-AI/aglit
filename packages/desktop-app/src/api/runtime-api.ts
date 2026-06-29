@@ -1285,6 +1285,13 @@ const ensurePublicSessionOwnerToken = async (sessionId: string | null): Promise<
   }
 };
 
+const isRuntimeRemoteSessionSetupRequiredReason = (reason: string | null): boolean => {
+  return (
+    reason === 'missing_session' ||
+    (typeof reason === 'string' && publicApiClient.isRemoteSessionSetupRequiredReason(reason))
+  );
+};
+
 let remoteSessionRepairInflight: Promise<boolean> | null = null;
 let remoteSessionFreshBindingInflight: Promise<boolean> | null = null;
 let remoteSessionFreshBindingKey: string | null = null;
@@ -2091,7 +2098,7 @@ const makeRequest = async <T>(
       isRemoteSessionContext &&
       response.status === 401 &&
       remoteSessionSetupReason &&
-      publicApiClient.isRemoteSessionSetupRequiredReason(remoteSessionSetupReason) &&
+      isRuntimeRemoteSessionSetupRequiredReason(remoteSessionSetupReason) &&
       !remoteCredentialDriftRecoveryAttempted
     ) {
       const repaired = await repairRemoteSessionAuth(context, remoteSessionSetupReason, path).catch(
@@ -2122,7 +2129,7 @@ const makeRequest = async <T>(
       isRemoteSessionContext &&
       response.status === 401 &&
       remoteSessionSetupReason &&
-      publicApiClient.isRemoteSessionSetupRequiredReason(remoteSessionSetupReason) &&
+      isRuntimeRemoteSessionSetupRequiredReason(remoteSessionSetupReason) &&
       typeof window !== 'undefined'
     ) {
       dispatchRemoteSessionAuthRequired('runtime-api', remoteSessionSetupReason);
@@ -2134,7 +2141,7 @@ const makeRequest = async <T>(
       (path.includes(`${REMOTE_API_PREFIX}/auth`) ||
         path.includes(`${REMOTE_API_PREFIX}/tools/execute`) ||
         new RegExp(`${REMOTE_API_PREFIX.replace(/\//g, '\\/')}/chats/[^/?#]+`).test(path)) &&
-      !publicApiClient.isRemoteSessionSetupRequiredReason(remoteSessionSetupReason)
+      !isRuntimeRemoteSessionSetupRequiredReason(remoteSessionSetupReason)
     ) {
       console.warn('[RuntimeAPI] Workspace-scoped remote request failed', {
         method,

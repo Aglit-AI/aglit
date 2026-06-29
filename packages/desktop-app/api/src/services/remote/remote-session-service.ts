@@ -1808,12 +1808,14 @@ export class RemoteSessionService {
   async importRemoteSessionsForCarryOver(sessions: StoredSession[]): Promise<number> {
     await this.ensureInitialized();
     let imported = 0;
+    let changed = false;
     for (const s of sessions || []) {
       if (!s?.sessionId) continue;
       const existing = this.sessions.get(s.sessionId);
       if (!existing) {
         this.sessions.set(s.sessionId, { ...s });
         imported++;
+        changed = true;
         if (s.encryptionPublicKey && s.encryptionServerPrivateKey) {
           try {
             const key = this.deriveEncryptionKey(s as any);
@@ -1836,6 +1838,7 @@ export class RemoteSessionService {
         existing.encryptionServerPublicKey =
           s.encryptionServerPublicKey ?? existing.encryptionServerPublicKey;
         existing.encryptionPublicKey = s.encryptionPublicKey ?? existing.encryptionPublicKey;
+        changed = true;
         this.clearEncryptionKeyForSession(s.sessionId);
         try {
           const key = this.deriveEncryptionKey(existing);
@@ -1857,6 +1860,7 @@ export class RemoteSessionService {
           updatedAt: s.lastAccessedAt || this.now(),
         };
         this.deviceKeys.set(s.deviceFingerprint, mat);
+        changed = true;
         try {
           const key = this.deriveFromDeviceMaterial(mat);
           this.encryptionKeyCache.set(s.deviceFingerprint, {
@@ -1866,7 +1870,7 @@ export class RemoteSessionService {
         } catch {}
       }
     }
-    if (imported > 0) {
+    if (changed) {
       this.markDirty();
       await this.persistState();
       this.emitSummaryUpdate();

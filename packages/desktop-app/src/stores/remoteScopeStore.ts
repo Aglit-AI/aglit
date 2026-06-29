@@ -139,6 +139,24 @@ const areContextsEqual = (
   next: RemoteResolvedContext | null
 ): boolean => getContextSignature(current) === getContextSignature(next);
 
+const isContextCompatibleWithScope = (
+  context: RemoteResolvedContext | null,
+  scope: { workspaceId: string | null; deviceId: string | null }
+): boolean => {
+  if (!context) {
+    return true;
+  }
+  const contextWorkspaceId = context.workspaceId?.trim() || null;
+  const contextDeviceId = context.deviceId?.trim() || null;
+  if (contextWorkspaceId && scope.workspaceId && contextWorkspaceId !== scope.workspaceId) {
+    return false;
+  }
+  if (contextDeviceId && scope.deviceId && contextDeviceId !== scope.deviceId) {
+    return false;
+  }
+  return true;
+};
+
 const readInitialRouteScope = (): {
   workspaceId: string | null;
   deviceId: string | null;
@@ -178,10 +196,14 @@ export const useRemoteScopeStore = create<RemoteScopeState>(set => ({
       if (current.workspaceId === workspaceId && current.deviceId === deviceId) {
         return current;
       }
+      const nextScope = { workspaceId, deviceId };
       return {
         ...current,
         workspaceId,
         deviceId,
+        activeContext: isContextCompatibleWithScope(current.activeContext, nextScope)
+          ? current.activeContext
+          : null,
       };
     }),
   setRuntime: runtime =>

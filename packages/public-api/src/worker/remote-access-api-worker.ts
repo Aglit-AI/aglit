@@ -4069,8 +4069,21 @@ const fetchStaticAsset = async (
   };
 
   const upperMethod = method.toUpperCase();
+  if (upperMethod === 'OPTIONS') {
+    return new Response(null, {
+      status: 204,
+      headers: {
+        Allow: 'GET, HEAD, OPTIONS',
+      },
+    });
+  }
   if (upperMethod !== 'GET' && upperMethod !== 'HEAD') {
-    return new Response('Method Not Allowed', { status: 405 });
+    return new Response('Method Not Allowed', {
+      status: 405,
+      headers: {
+        Allow: 'GET, HEAD, OPTIONS',
+      },
+    });
   }
 
   // In dev mode with Vite server configured, proxy asset requests to Vite
@@ -6911,6 +6924,10 @@ const createProxiedRequest = async (
     parseCookieValue(originalCookieHeader, 'aglit_remote_session_token');
   const remoteSessionHeader =
     headers.get('x-aglit-remote-session') ?? headers.get('X-Aglit-Remote-Session');
+  const remoteSessionHeaderPresent =
+    headers.has('x-aglit-remote-session') || headers.has('X-Aglit-Remote-Session');
+  const remoteSessionHeaderExplicitlyBlank =
+    remoteSessionHeaderPresent && !(remoteSessionHeader && remoteSessionHeader.trim());
   const remoteSessionOverride = options?.remoteSessionOverride?.trim() || null;
   const stripRemoteSessionHeader = options?.stripRemoteSessionHeader === true;
 
@@ -6947,7 +6964,7 @@ const createProxiedRequest = async (
 
   const safeCookies = filterSafeCookies(originalCookieHeader);
   let forwardedCookies =
-    stripRemoteSessionHeader || remoteSessionOverride
+    stripRemoteSessionHeader || remoteSessionOverride || remoteSessionHeaderExplicitlyBlank
       ? removeCookiesByName(safeCookies, REMOTE_SESSION_COOKIE_NAMES)
       : safeCookies;
   if (
@@ -7029,7 +7046,9 @@ const createProxiedRequest = async (
   // Forward remote session token for user-authenticated remote chat (required for SSE/streams)
   // unless explicitly disabled by caller for device-scoped auth requests.
   const effectiveRemoteSession =
-    remoteSessionOverride || remoteSessionHeader || remoteSessionCookie;
+    remoteSessionOverride ||
+    (remoteSessionHeaderExplicitlyBlank ? null : remoteSessionHeader) ||
+    (remoteSessionHeaderExplicitlyBlank ? null : remoteSessionCookie);
   if (!stripRemoteSessionHeader) {
     if (effectiveRemoteSession) {
       headers.set('x-aglit-remote-session', effectiveRemoteSession);

@@ -1,9 +1,9 @@
 import { type AglitWorkspace, isDefaultWorkspace } from '@/components/aglit/aglitWorkspaceModel';
 import { SecureImage } from '@/components/shared/SecureMedia';
-import { resolveWorkspaceIconUrl } from '@/config/api';
+import { buildRemoteAccessViewPath, resolveWorkspaceIconUrl } from '@/config/api';
 import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { type MouseEvent, useEffect, useMemo, useRef, useState } from 'react';
 
 import { Faker, en } from '@faker-js/faker';
 import {
@@ -60,8 +60,15 @@ type DeviceSection = {
   options: readonly RemoteHeaderDeviceOption[];
 };
 
+type PendingEmployeeSelection = {
+  deviceId: string;
+  workspaceId: string;
+  label: string;
+};
+
 const DEVICE_OFFLINE_AFTER_MS = 5 * 60 * 1000;
 const SELECTOR_BACKGROUND_REFRESH_MS = 60 * 1000;
+const EMPLOYEE_SELECTION_PENDING_TIMEOUT_MS = 6000;
 const PERSONAL_DEVICE_NAME_RE =
   /^[A-Z][A-Za-z.'-]+(?:\s+[A-Z][A-Za-z.'-]+){0,2}['’]s\s+(?:MacBook|Mac|iMac|Windows|PC|Computer|Laptop|Desktop)\b/i;
 
@@ -160,16 +167,9 @@ const appendDevicePreviewVersionParam = (
   }
 };
 
-const getDevicePreviewFailureKey = (
-  device: RemoteHeaderDeviceOption,
-  normalizedSrc: string | null
-): string | null => {
-  const src = normalizedSrc?.trim();
-  if (!src) {
-    return null;
-  }
-  return `${device.deviceId}:${src}`;
-};
+const isDeviceLatestFramePreviewSrc = (src: string | null | undefined): boolean =>
+  typeof src === 'string' &&
+  src.includes('/session-assets/sessions/device-latest-frame/desktop/latest.png');
 
 const toWorkspaceScopeLine = (workspace: AglitWorkspace): string | null => {
   const scopeParts: string[] = [];
@@ -645,6 +645,23 @@ const getDeviceIconClasses = (device: RemoteHeaderDeviceOption): string => {
   return 'text-neutral-800';
 };
 
+const getEmployeeOptionHref = (deviceId: string, workspaceId: string): string => {
+  const currentPath =
+    typeof window !== 'undefined' && typeof window.location?.pathname === 'string'
+      ? window.location.pathname
+      : '';
+  return buildRemoteAccessViewPath(deviceId, workspaceId, {
+    page: currentPath.includes('/tasks') ? 'tasks' : 'new-chat',
+  });
+};
+
+const shouldHandleEmployeeOptionClickInApp = (event: MouseEvent<HTMLAnchorElement>): boolean => {
+  if (event.defaultPrevented || event.button !== 0) {
+    return false;
+  }
+  return !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey);
+};
+
 export function RemoteWorkspaceDeviceSelector({
   devices,
   selectedDeviceId,
@@ -671,9 +688,14 @@ export function RemoteWorkspaceDeviceSelector({
   const [openingSelectorRefresh, setOpeningSelectorRefresh] = useState(false);
   const [pendingOpen, setPendingOpen] = useState(false);
   const [openingSelectedLabel, setOpeningSelectedLabel] = useState<string | null>(null);
-  const [failedPreviewSrcs, setFailedPreviewSrcs] = useState<ReadonlySet<string>>(() => new Set());
+  const [pendingEmployeeSelection, setPendingEmployeeSelection] =
+    useState<PendingEmployeeSelection | null>(null);
+  const [failedDevicePreviewKeys, setFailedDevicePreviewKeys] = useState<Set<string>>(
+    () => new Set()
+  );
   const containerRef = useRef<HTMLDivElement | null>(null);
   const pendingOpenFallbackTimerRef = useRef<number | null>(null);
+  const pendingEmployeeSelectionTimerRef = useRef<number | null>(null);
   const lastSelectorBackgroundRefreshAtRef = useRef(0);
 
   useEscapeToClose(isOpen, () => setIsOpen(false), 1000);
@@ -702,6 +724,9 @@ export function RemoteWorkspaceDeviceSelector({
     return () => {
       if (pendingOpenFallbackTimerRef.current !== null) {
         window.clearTimeout(pendingOpenFallbackTimerRef.current);
+      }
+      if (pendingEmployeeSelectionTimerRef.current !== null) {
+        window.clearTimeout(pendingEmployeeSelectionTimerRef.current);
       }
     };
   }, []);
@@ -876,6 +901,32 @@ export function RemoteWorkspaceDeviceSelector({
   const selectedLabel =
     flattenedSelectedOption?.label ||
     (selectedWorkspace ? toPrimaryWorkspaceName(selectedWorkspace) : selectedDeviceLabel);
+  const pendingEmployeeSelectionLabel = pendingEmployeeSelection?.label.trim() || null;
+  const visibleEmployeeSelectionLabel = pendingEmployeeSelectionLabel
+    ? `Contacting ${pendingEmployeeSelectionLabel}...`
+    : selectedLabel;
+
+  const beginPendingEmployeeSelection = (
+    nextSelection: PendingEmployeeSelection | null
+  ): void => {
+    if (pendingEmployeeSelectionTimerRef.current !== null) {
+      window.clearTimeout(pendingEmployeeSelectionTimerRef.current);
+      pendingEmployeeSelectionTimerRef.current = null;
+    }
+    setPendingEmployeeSelection(nextSelection);
+    if (!nextSelection || typeof window === 'undefined') {
+      return;
+    }
+    pendingEmployeeSelectionTimerRef.current = window.setTimeout(() => {
+      pendingEmployeeSelectionTimerRef.current = null;
+      setPendingEmployeeSelection(current =>
+        current?.deviceId === nextSelection.deviceId &&
+        current.workspaceId === nextSelection.workspaceId
+          ? null
+          : current
+      );
+    }, EMPLOYEE_SELECTION_PENDING_TIMEOUT_MS);
+  };
 
   const refreshSelectorOptions = async () => {
     await Promise.all([Promise.resolve(onRefreshDevices?.()), Promise.resolve(onRefresh?.())]);
@@ -908,6 +959,17 @@ export function RemoteWorkspaceDeviceSelector({
   }, [deferOpenUntilOptionsReady, pendingOpen]);
 
   useEffect(() => {
+    if (
+      !pendingEmployeeSelection ||
+      selectedDevice?.deviceId !== pendingEmployeeSelection.deviceId ||
+      selectedWorkspace?.id !== pendingEmployeeSelection.workspaceId
+    ) {
+      return;
+    }
+    beginPendingEmployeeSelection(null);
+  }, [pendingEmployeeSelection, selectedDevice?.deviceId, selectedWorkspace?.id]);
+
+  useEffect(() => {
     if (!isOpen) {
       return;
     }
@@ -925,7 +987,7 @@ export function RemoteWorkspaceDeviceSelector({
   }
 
   if (flattenWorkspaces) {
-    const visibleSelectedLabel = openingSelectedLabel ?? selectedLabel;
+    const visibleSelectedLabel = openingSelectedLabel ?? visibleEmployeeSelectionLabel;
     const selectedTooltip = flattenedSelectedOption?.device
       ? getDeviceTooltip(
           flattenedSelectedOption.device,
@@ -982,22 +1044,34 @@ export function RemoteWorkspaceDeviceSelector({
             setIsOpen(true);
             refreshSelectorOptionsInBackground();
           }}
-          className="flex min-h-12 w-full items-center gap-2 rounded-[12px] border border-neutral-300 bg-white px-3 py-1.5 text-left text-neutral-950 shadow-sm transition hover:border-neutral-400 hover:bg-white focus:outline-none focus-visible:border-neutral-500 focus-visible:ring-2 focus-visible:ring-neutral-900/10"
+          className={`relative flex min-h-12 w-full items-center gap-2 overflow-hidden rounded-[12px] border border-neutral-300 bg-white px-3 py-1.5 text-left text-neutral-950 shadow-sm transition duration-200 hover:border-neutral-400 hover:bg-white focus:outline-none focus-visible:border-neutral-500 focus-visible:ring-2 focus-visible:ring-neutral-900/10 ${
+            pendingEmployeeSelection ? 'border-neutral-400 bg-neutral-50 shadow-md' : ''
+          }`}
           aria-haspopup="dialog"
           aria-expanded={isOpen}
           aria-label="Select employee"
           title={selectedTooltip}
         >
-          <span className="min-w-0 flex-1">
+          {pendingEmployeeSelection ? (
+            <span className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 overflow-hidden bg-neutral-200">
+              <span className="block h-full w-1/2 animate-[employee-selector-progress_1.1s_ease-in-out_infinite] bg-neutral-900" />
+            </span>
+          ) : null}
+          <span className="min-w-0 flex-1" aria-live="polite">
             <span className="block text-[10px] font-medium leading-none text-neutral-500">
               Employee
             </span>
             <span className="flex min-w-0 items-center gap-1.5">
-              {selectedDeviceNameLoading || openingSelectorRefresh ? (
+              {selectedDeviceNameLoading || openingSelectorRefresh || pendingEmployeeSelection ? (
                 <RefreshCw size={11} className="shrink-0 animate-spin text-neutral-500" />
               ) : null}
-              <span className="mt-1 block truncate text-[13px] font-semibold leading-[1.2]">
-                {visibleSelectedLabel}
+              <span className="relative mt-1 block h-4 min-w-0 flex-1 overflow-hidden">
+                <span
+                  key={visibleSelectedLabel}
+                  className="block truncate text-[13px] font-semibold leading-4 animate-[employee-selector-label-in_180ms_ease-out]"
+                >
+                  {visibleSelectedLabel}
+                </span>
               </span>
             </span>
           </span>
@@ -1022,6 +1096,9 @@ export function RemoteWorkspaceDeviceSelector({
                   const isSelected =
                     workspace.id === selectedWorkspace?.id &&
                     device.deviceId === selectedDevice?.deviceId;
+                  const isPendingSelection =
+                    pendingEmployeeSelection?.workspaceId === workspace.id &&
+                    pendingEmployeeSelection.deviceId === device.deviceId;
                   const metaLine = option.description.trim();
                   const rawDevicePreviewSrc =
                     devicePreviewSrcs?.[device.deviceId] || device.lastDesktopFrameUrl;
@@ -1033,33 +1110,50 @@ export function RemoteWorkspaceDeviceSelector({
                         })
                       : null;
                   const devicePreviewSrc = normalizedDevicePreviewSrc
-                    ? appendDevicePreviewVersionParam(
-                        normalizedDevicePreviewSrc,
-                        device.lastDesktopFrameUpdatedAt
-                      )
+                    ? isDeviceLatestFramePreviewSrc(normalizedDevicePreviewSrc)
+                      ? normalizedDevicePreviewSrc
+                      : appendDevicePreviewVersionParam(
+                          normalizedDevicePreviewSrc,
+                          device.lastDesktopFrameUpdatedAt
+                        )
                     : null;
+                  const devicePreviewFailureKey = `${device.deviceId}:${workspace.id}:${
+                    isDeviceLatestFramePreviewSrc(devicePreviewSrc)
+                      ? 'latest'
+                      : (device.lastDesktopFrameUpdatedAt ?? '')
+                  }:${devicePreviewSrc ?? ''}`;
+                  const devicePreviewFailed =
+                    devicePreviewSrc !== null &&
+                    failedDevicePreviewKeys.has(devicePreviewFailureKey);
                   const hasDevicePreviewSrc =
-                    typeof devicePreviewSrc === 'string' && devicePreviewSrc.trim().length > 0;
-                  const previewFailureKey = getDevicePreviewFailureKey(device, devicePreviewSrc);
-                  const previewFailed =
-                    typeof previewFailureKey === 'string' &&
-                    previewFailureKey.trim().length > 0 &&
-                    failedPreviewSrcs.has(previewFailureKey);
+                    typeof devicePreviewSrc === 'string' &&
+                    devicePreviewSrc.trim().length > 0 &&
+                    !devicePreviewFailed;
                   const visibleDevicePreviewSrc =
                     typeof devicePreviewSrc === 'string' &&
                     devicePreviewSrc.trim().length > 0 &&
-                    !previewFailed
+                    !devicePreviewFailed
                       ? devicePreviewSrc
                       : null;
                   const deviceTypeLine = formatDeviceTypeLine(device);
                   const tooltip = getDeviceTooltip(device, option.email, metaLine);
                   const isDeletable = canDeleteDevice(device);
+                  const href = getEmployeeOptionHref(device.deviceId, workspace.id);
                   return (
                     <div key={`${device.deviceId}:${workspace.id}`} className="group relative">
-                      <button
-                        type="button"
+                      <a
+                        href={href}
                         title={tooltip}
-                        onClick={() => {
+                        onClick={event => {
+                          if (!shouldHandleEmployeeOptionClickInApp(event)) {
+                            return;
+                          }
+                          event.preventDefault();
+                          beginPendingEmployeeSelection({
+                            deviceId: device.deviceId,
+                            workspaceId: workspace.id,
+                            label: option.label,
+                          });
                           if (onSelectDeviceWorkspace) {
                             onSelectDeviceWorkspace(device.deviceId, workspace.id);
                           } else {
@@ -1071,59 +1165,45 @@ export function RemoteWorkspaceDeviceSelector({
                         className={`flex w-full items-center gap-3 rounded-[14px] border py-2.5 pl-3 text-left transition ${
                           isSelected
                             ? 'border-neutral-300 bg-neutral-100'
+                            : isPendingSelection
+                              ? 'border-neutral-300 bg-neutral-50'
                             : 'border-transparent bg-white hover:border-neutral-200 hover:bg-neutral-50'
                         } ${onDeleteDevice && isDeletable ? 'pr-12' : 'pr-3'}`}
                       >
-                        {hasDevicePreviewSrc ? (
-                          <span className="inline-flex h-12 w-16 shrink-0 items-center justify-center overflow-hidden rounded-[10px] border border-neutral-200 bg-neutral-100 text-neutral-800">
-                            {visibleDevicePreviewSrc ? (
-                              <SecureImage
-                                src={visibleDevicePreviewSrc}
-                                alt=""
-                                className="h-full w-full object-cover"
-                                draggable={false}
-                                fallback={
-                                  <DevicePlatformBrandIcon
-                                    platform={device.platform}
-                                    className="h-5 w-5 text-neutral-500"
-                                  />
-                                }
-                                onLoad={() => {
-                                  if (!previewFailureKey) {
-                                    return;
+                        <span className="inline-flex h-12 w-16 shrink-0 items-center justify-center overflow-hidden rounded-[10px] border border-neutral-200 bg-neutral-100 text-neutral-800">
+                          {hasDevicePreviewSrc && visibleDevicePreviewSrc ? (
+                            <SecureImage
+                              src={visibleDevicePreviewSrc}
+                              alt=""
+                              className="h-full w-full object-cover"
+                              draggable={false}
+                              fallback={
+                                <DevicePlatformBrandIcon
+                                  platform={device.platform}
+                                  className="h-5 w-5 text-neutral-500"
+                                />
+                              }
+                              onError={() => {
+                                setFailedDevicePreviewKeys(current => {
+                                  if (current.has(devicePreviewFailureKey)) {
+                                    return current;
                                   }
-                                  setFailedPreviewSrcs(previous => {
-                                    if (!previous.has(previewFailureKey)) {
-                                      return previous;
-                                    }
-                                    const next = new Set(previous);
-                                    next.delete(previewFailureKey);
-                                    return next;
-                                  });
-                                }}
-                                onError={() => {
-                                  const failedSrc = previewFailureKey ?? visibleDevicePreviewSrc;
-                                  setFailedPreviewSrcs(previous => {
-                                    if (previous.has(failedSrc)) {
-                                      return previous;
-                                    }
-                                    const next = new Set(previous);
-                                    next.add(failedSrc);
-                                    return next;
-                                  });
-                                }}
-                              />
-                            ) : (
-                              <DevicePlatformBrandIcon
-                                platform={device.platform}
-                                className="h-5 w-5 text-neutral-500"
-                              />
-                            )}
-                          </span>
-                        ) : null}
+                                  const next = new Set(current);
+                                  next.add(devicePreviewFailureKey);
+                                  return next;
+                                });
+                              }}
+                            />
+                          ) : (
+                            <DevicePlatformBrandIcon
+                              platform={device.platform}
+                              className="h-5 w-5 text-neutral-500"
+                            />
+                          )}
+                        </span>
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-[13px] font-semibold text-neutral-950">
-                            {option.label}
+                            {isPendingSelection ? `Contacting ${option.label}...` : option.label}
                           </span>
                           {metaLine ? (
                             <span className="mt-0.5 block truncate text-[11px] text-neutral-500">
@@ -1146,7 +1226,7 @@ export function RemoteWorkspaceDeviceSelector({
                             </span>
                           ) : null}
                         </span>
-                      </button>
+                      </a>
                       {onDeleteDevice && isDeletable ? (
                         <button
                           type="button"

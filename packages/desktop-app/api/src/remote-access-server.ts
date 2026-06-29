@@ -133,6 +133,17 @@ const getPersistedLatestDeviceFramePath = (): string =>
     'latest.png'
   );
 
+const getPersistedLatestDeviceFrameMetadataPath = (): string =>
+  path.join(
+    PathManager.getUserDataPath(),
+    'agents',
+    DEVICE_LATEST_FRAME_AGENT_ID,
+    'sessions',
+    DEVICE_LATEST_FRAME_SESSION_ID,
+    'desktop',
+    'latest.json'
+  );
+
 const readPersistedLatestDeviceFrame = async (): Promise<Buffer | null> => {
   try {
     const framePath = getPersistedLatestDeviceFramePath();
@@ -151,8 +162,24 @@ const readPersistedLatestDeviceFrame = async (): Promise<Buffer | null> => {
 const writePersistedLatestDeviceFrame = async (buffer: Buffer): Promise<void> => {
   try {
     const framePath = getPersistedLatestDeviceFramePath();
+    const metadataPath = getPersistedLatestDeviceFrameMetadataPath();
+    const updatedAt = new Date().toISOString();
     await fs.promises.mkdir(path.dirname(framePath), { recursive: true });
     await fs.promises.writeFile(framePath, buffer);
+    await fs.promises.writeFile(
+      metadataPath,
+      JSON.stringify(
+        {
+          updatedAt,
+          source: 'remote_access_latest_frame_capture',
+          latestFramePath: `/session-assets/${encodeURIComponent(
+            DEVICE_LATEST_FRAME_AGENT_ID
+          )}/${encodeURIComponent(DEVICE_LATEST_FRAME_SESSION_ID)}/desktop/latest.png`,
+        },
+        null,
+        2
+      )
+    );
   } catch (error) {
     console.warn('[RemoteAccess] Failed to persist latest device thumbnail:', {
       error: error instanceof Error ? error.message : String(error),

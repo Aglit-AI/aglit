@@ -761,6 +761,25 @@ const handleDeviceRemoteRouteAuthState = async (
     }
   }
 
+  const twoFactorRequired = await getSystemSettingsService().isAnywhereAccessTwoFactorRequired();
+  if (!twoFactorRequired) {
+    res.json({
+      authenticated: true,
+      authMode: 'email',
+      requiresApiKey: false,
+      requiresEmail: false,
+      requiresTwoFactor: false,
+      ...buildRemoteResolvedContextPayload({
+        authenticatedEmail: trustedOAuthEmail,
+        deviceId: expectedDeviceId,
+        resolvedAgentId,
+        referenceAccess,
+      }),
+      aglitAccess: referenceAccess,
+    });
+    return true;
+  }
+
   const deviceFingerprint = remoteSessionService.computeDeviceFingerprint(
     trustedOAuthEmail,
     userAgent,
@@ -790,10 +809,9 @@ const handleDeviceRemoteRouteAuthState = async (
     shouldResetChallenge,
   });
 
-  const twoFactorRequired = await getSystemSettingsService().isAnywhereAccessTwoFactorRequired();
   res.json({
     authenticated: false,
-    requiresTwoFactor: twoFactorRequired,
+    requiresTwoFactor: true,
     reason: 'challenge_required',
     challenge,
   });
