@@ -1,15 +1,16 @@
 import { type ComponentProps, Suspense, lazy, useEffect, useMemo, useState } from 'react';
-import type { PublicApiUserResponse } from '@aglit-ai/public-api-client';
 import { Route, BrowserRouter as Router, Routes, useLocation } from 'react-router-dom';
+
+import type { PublicApiUserResponse } from '@aglit-ai/public-api-client';
 
 import { CookieConsentBanner } from './components/CookieConsentBanner';
 import { SeoHead } from './components/SeoHead';
 import { isLocalWebAppHost, isLocalWebDevHost } from './config';
 import { BLOG_POSTS, BLOG_POSTS_BY_SLUG, BLOG_TOPICS_BY_SLUG } from './content/blogPosts';
 import { useTypedTranslation } from './i18n';
+import { webPublicApiClient } from './lib/publicApiClient';
 import { HomePage } from './pages/HomePage';
 import { initAnalytics, trackPageView } from './utils/analytics';
-import { webPublicApiClient } from './lib/publicApiClient';
 import {
   buildAlternateLanguageLinks,
   buildOgAlternateLocales,
@@ -170,7 +171,9 @@ function HardDocumentRedirect({ to }: { to: string }) {
       window.location.replace(nextUrl);
       return;
     }
-    window.location.reload();
+    console.warn('[web-app] Remote route is already at target URL; leaving document stable.', {
+      url: nextUrl,
+    });
   }, [to]);
 
   return APP_ROUTE_FALLBACK;

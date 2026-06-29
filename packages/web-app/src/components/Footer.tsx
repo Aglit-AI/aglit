@@ -57,16 +57,16 @@ function SocialBrandIcon({ linkKey }: { linkKey: string }) {
   }
 }
 
-export function Footer(_props: FooterProps) {
+export function Footer({ fixed = false }: FooterProps) {
   const { t } = useTypedTranslation();
-  const positionClasses = 'fixed bottom-0 left-0 right-0 z-20';
+  const positionClasses = fixed ? 'fixed bottom-0 left-0 right-0 z-20' : 'relative z-10';
 
   return (
     <footer
-      className={`${positionClasses} flex-shrink-0 border-t border-blue-400/10 bg-slate-950/85 py-5 backdrop-blur-md`}
+      className={`${positionClasses} flex-shrink-0 border-t border-black/10 bg-white/86 py-5 text-black backdrop-blur-md`}
     >
       <div className="mx-auto max-w-7xl px-4 sm:px-6">
-        <div className="home-page__footer grid grid-cols-1 items-center gap-3 text-blue-200/70 md:grid-cols-[1fr_auto_1fr] md:gap-4">
+        <div className="home-page__footer grid grid-cols-1 items-center gap-3 text-black/54 md:grid-cols-[1fr_auto_1fr] md:gap-4">
           <p className="text-center text-xs sm:text-sm md:text-left">
             {t('webApp.footer.copyright', { year: new Date().getFullYear() })}
           </p>
@@ -80,7 +80,7 @@ export function Footer(_props: FooterProps) {
                 rel="noopener noreferrer"
                 aria-label={link.label}
                 title={link.label}
-                className="group flex h-8 w-8 items-center justify-center rounded-lg border border-sky-300/25 bg-slate-900/80 text-blue-100/90 shadow-[0_8px_18px_-12px_rgba(56,189,248,0.7)] transition-all duration-300 hover:-translate-y-0.5 hover:border-cyan-300/60 hover:bg-sky-500/20 hover:text-cyan-100"
+                className="group flex h-8 w-8 items-center justify-center rounded-lg border border-black/12 bg-white text-black/72 shadow-[0_8px_18px_-14px_rgba(0,0,0,0.45)] transition-all duration-300 hover:-translate-y-0.5 hover:border-black/28 hover:bg-black hover:text-white"
               >
                 <SocialBrandIcon linkKey={link.key} />
               </a>
@@ -90,25 +90,25 @@ export function Footer(_props: FooterProps) {
           <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs sm:text-sm md:justify-end md:justify-self-end">
             <a
               href="https://aglit.ai/security"
-              className="text-sm font-medium text-blue-300/70 transition-colors duration-300 hover:text-cyan-300 hover:underline"
+              className="text-sm font-medium text-black/58 transition-colors duration-300 hover:text-black hover:underline"
             >
               Security
             </a>
             <a
               href="https://aglit.ai/blog"
-              className="text-sm font-medium text-blue-300/70 transition-colors duration-300 hover:text-cyan-300 hover:underline"
+              className="text-sm font-medium text-black/58 transition-colors duration-300 hover:text-black hover:underline"
             >
               Blog
             </a>
             <a
               href="https://aglit.ai/privacy"
-              className="text-sm font-medium text-blue-300/70 transition-colors duration-300 hover:text-cyan-300 hover:underline"
+              className="text-sm font-medium text-black/58 transition-colors duration-300 hover:text-black hover:underline"
             >
               {t('webApp.footer.privacy')}
             </a>
             <a
               href="https://aglit.ai/terms"
-              className="text-sm font-medium text-blue-300/70 transition-colors duration-300 hover:text-cyan-300 hover:underline"
+              className="text-sm font-medium text-black/58 transition-colors duration-300 hover:text-black hover:underline"
             >
               {t('webApp.footer.terms')}
             </a>

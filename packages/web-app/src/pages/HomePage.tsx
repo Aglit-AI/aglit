@@ -1,11 +1,18 @@
-import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import {
+  type CSSProperties,
+  type FormEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { useNavigate } from 'react-router-dom';
 
 import {
   type PublicApiCreateUserWithOAuthResponse,
   type PublicApiDeviceListResponse,
   type PublicApiManagedWorkspace,
-  type PublicApiRouteOutput,
   type RemoteDesktopDevice,
 } from '@aglit-ai/public-api-client';
 import {
@@ -21,19 +28,9 @@ import {
 } from '@aglit-ai/types';
 
 import generatedEnterpriseWorkspaces from '../../../public-api/src/worker/generated-enterprise-workspaces.json';
-import productAppUsageScreenshot from '../assets/product-app-usage.png';
-import productBrowserUsageScreenshot from '../assets/product-browser-usage.png';
-import productDashboardScreenshot from '../assets/product-dashboard.png';
-import productMemoryAgentCreationScreenshot from '../assets/product-memory-agent-creation.png';
-import productMobileUsageScreenshot from '../assets/product-mobile-usage.png';
-import productSecurityScreenshot from '../assets/product-security.png';
-import productTerminalUsageScreenshot from '../assets/product-terminal-usage.png';
-import productToolsScreenshot from '../assets/product-tools.png';
-import productWebhooksTasksScreenshot from '../assets/product-webhooks-tasks.png';
 import { Footer } from '../components/Footer';
 import { LogoBadge } from '../components/LogoBadge';
-import { Apple, Sparkles, Windows } from '../components/icons';
-import { API_BASE_URL, APP_CHAT_BASE_URL, isLocalWebAppHost, isLocalWebDevHost } from '../config';
+import { APP_CHAT_BASE_URL, isLocalWebAppHost, isLocalWebDevHost } from '../config';
 import {
   GOOGLE_CLIENT_ID,
   consumeOAuthState,
@@ -46,7 +43,7 @@ import {
 } from '../hooks/useAuth';
 import { useStartupSplash } from '../hooks/useStartupSplash';
 import { useWebPushNotifications } from '../hooks/useWebPushNotifications';
-import { type TranslationKey, useTypedTranslation } from '../i18n';
+import { useTypedTranslation } from '../i18n';
 import { webPublicApiClient } from '../lib/publicApiClient';
 import { trackEvent } from '../utils/analytics';
 import { fetchWithAuth } from '../utils/fetchWithAuth';
@@ -73,11 +70,6 @@ const isWorkspaceVanityHost = (): boolean => {
   const hostname = (window.location.hostname || '').trim().toLowerCase();
   return hostname.endsWith('.aglit.ai') && hostname !== 'app.aglit.ai';
 };
-const HERO_BENEFIT_KEYS = [
-  'webApp.marketing.heroBenefits.explicitApprovals',
-  'webApp.marketing.heroBenefits.scopedAccess',
-  'webApp.marketing.heroBenefits.dataControl',
-] as const;
 const VANITY_HOST_DISPLAY_NAMES: Record<string, string> = {
   a16z: 'a16z',
   anthropic: 'Anthropic',
@@ -260,25 +252,18 @@ const getRemoteAccessAppOrigin = (): string => {
   return APP_CHAT_BASE_URL || window.location.origin;
 };
 
-const BACKGROUND_SPARKLES = [
-  { left: '8%', top: '12%', size: 2.2, opacity: 0.78, delay: '0s', duration: '6.2s' },
-  { left: '16%', top: '28%', size: 2.6, opacity: 0.74, delay: '0.7s', duration: '6.8s' },
-  { left: '24%', top: '16%', size: 1.9, opacity: 0.72, delay: '1.2s', duration: '5.9s' },
-  { left: '33%', top: '24%', size: 2.4, opacity: 0.8, delay: '0.4s', duration: '6.6s' },
-  { left: '42%', top: '11%', size: 1.8, opacity: 0.68, delay: '1.6s', duration: '6.1s' },
-  { left: '52%', top: '19%', size: 2.5, opacity: 0.76, delay: '1s', duration: '6.4s' },
-  { left: '61%', top: '9%', size: 1.9, opacity: 0.7, delay: '1.9s', duration: '5.7s' },
-  { left: '70%', top: '22%', size: 2.3, opacity: 0.76, delay: '0.6s', duration: '6.9s' },
-  { left: '80%', top: '15%', size: 2.1, opacity: 0.82, delay: '1.3s', duration: '5.8s' },
-  { left: '89%', top: '26%', size: 1.8, opacity: 0.7, delay: '2.1s', duration: '6.5s' },
-  { left: '11%', top: '54%', size: 2.2, opacity: 0.66, delay: '2.5s', duration: '6.7s' },
-  { left: '25%', top: '62%', size: 1.9, opacity: 0.7, delay: '1.8s', duration: '6s' },
-  { left: '38%', top: '70%', size: 2.4, opacity: 0.74, delay: '2.2s', duration: '7s' },
-  { left: '54%', top: '63%', size: 2.1, opacity: 0.72, delay: '1.5s', duration: '5.8s' },
-  { left: '67%', top: '72%', size: 2.5, opacity: 0.76, delay: '2.7s', duration: '6.2s' },
-  { left: '79%', top: '60%', size: 2.2, opacity: 0.74, delay: '2s', duration: '6.4s' },
-  { left: '87%', top: '76%', size: 1.9, opacity: 0.68, delay: '2.4s', duration: '6.9s' },
-] as const;
+const getAppEntryUrl = (): string => {
+  if (typeof window === 'undefined') {
+    return APP_CHAT_BASE_URL || 'https://app.aglit.ai/';
+  }
+
+  const hostname = window.location.hostname.trim().toLowerCase();
+  if (isLocalWebDevHost(hostname)) {
+    return `${window.location.protocol}//${window.location.hostname}:6173/`;
+  }
+
+  return APP_CHAT_BASE_URL || 'https://app.aglit.ai/';
+};
 
 const getFacebookDesktopCallbackPort = (state: string): string => {
   const fallbackPort = new URL(getLocalDesktopRuntimeOrigin('localhost')).port;
@@ -666,143 +651,239 @@ const isPublicApiClientError = (
   );
 };
 
-type ShowcaseImageSlide = {
+type ProductScene = {
   id: string;
-  titleKey: TranslationKey;
-  shortTitleKey: TranslationKey;
-  image: string;
-  imageAltKey: TranslationKey;
-  imageFit: 'cover' | 'contain';
-  imagePosition: string;
+  title: string;
+  shortTitle: string;
+  caption: string;
+  mode: 'new-chat' | 'tasks' | 'chat';
 };
 
-type ShowcaseTextSlide = {
-  id: string;
-  titleKey: TranslationKey;
-  shortTitleKey: TranslationKey;
-  textKey: TranslationKey;
-  kind: 'text';
-};
+const PRODUCT_SCENES: ProductScene[] = [
+  {
+    id: 'new-chat',
+    title: 'A virtual employee with a real computer',
+    shortTitle: 'Computer work',
+    caption: 'It opens apps, browses, runs terminal commands, and shows progress as it works.',
+    mode: 'new-chat',
+  },
+  {
+    id: 'tasks',
+    title: 'Tasks that keep moving after the meeting',
+    shortTitle: 'Tasking',
+    caption: 'Schedule recurring work, update sprint boards, and keep follow-ups assigned.',
+    mode: 'tasks',
+  },
+  {
+    id: 'existing-chat',
+    title: 'Proof before trust',
+    shortTitle: 'Supervision',
+    caption: 'Review screenshots, logs, files changed, approvals, and the final result.',
+    mode: 'chat',
+  },
+] as const;
 
-type ShowcaseSlide = ShowcaseImageSlide | ShowcaseTextSlide;
+const WORKFLOW_CARDS = [
+  {
+    title: 'Delegate operational work',
+    body: 'Ask for an outcome. The employee handles the browser, desktop, terminal, and follow-up tasks needed to finish it.',
+    stat: '01',
+  },
+  {
+    title: 'Keep control while it works',
+    body: 'Watch live sessions, gate sensitive actions, and inspect proof before work moves forward.',
+    stat: '02',
+  },
+  {
+    title: 'Manage it like a teammate',
+    body: 'Use owners, recurring tasks, sprint boards, history, and shared workspaces so AI work stays accountable.',
+    stat: '03',
+  },
+] as const;
 
-type DesktopDownloadKey = 'mac' | 'win';
+function AppSceneChrome({ mode }: { mode: ProductScene['mode'] }) {
+  const activeLabel =
+    mode === 'tasks'
+      ? 'LiveUpdates tasks={tasks}'
+      : mode === 'chat'
+        ? 'AgentSidebar'
+        : 'TaskLayout';
+  return (
+    <div className="aglit-entry-art" aria-hidden="true">
+      <div className="aglit-entry-glow" />
+      <div className="aglit-entry-stage">
+        <div className="aglit-entry-plane" />
+        <div className="aglit-entry-desktop">
+          <div className="aglit-entry-desktop-bar">
+            <strong>Terminal</strong>
+            <span>Shell</span>
+            <span>Edit</span>
+            <span>View</span>
+            <span>Window</span>
+            <span>Help</span>
+          </div>
+          <div className="aglit-entry-dock">
+            {[
+              '#5eb4ff',
+              '#84d37f',
+              '#ffd36b',
+              '#ff8aa0',
+              '#8179f2',
+              '#50c7b8',
+              '#111111',
+              '#ff6d51',
+              '#cfd6dd',
+              '#a5e4dd',
+              '#f2f4f5',
+              '#5a6470',
+            ].map((color, index) => (
+              <i key={`${color}-${index}`} style={{ '--dock-color': color } as CSSProperties} />
+            ))}
+          </div>
+        </div>
 
-type DesktopDownloadLink = {
-  key: DesktopDownloadKey;
-  label: string;
-  href?: string;
-};
+        <article className="aglit-entry-window aglit-entry-terminal">
+          <div className="aglit-entry-window-bar">
+            <span />
+            <span />
+            <span />
+            <strong>aglit-ai - zsh</strong>
+          </div>
+          <div className="aglit-entry-terminal-body">
+            <div>
+              <b>aglit-ai %</b> git status
+            </div>
+            <div className="muted">On branch main</div>
+            <div>Your branch is up to date with 'origin/main'.</div>
+            <br />
+            <div className="muted">Changes to be committed:</div>
+            <div>
+              {'  '}
+              <span className="ok">modified:</span> src/pages/Tasks.tsx
+            </div>
+            <div>
+              {'  '}
+              <span className="ok">modified:</span> src/components/TaskSidebar.tsx
+            </div>
+            <br />
+            <div>
+              <b>aglit-ai %</b> npm run validate
+            </div>
+            <div className="ok">task flow connected</div>
+            <div className="ok">permissions verified</div>
+          </div>
+        </article>
 
-type DesktopReleaseMetadataResponse = PublicApiRouteOutput<'/users/me/desktop/releases/:platform'>;
+        <article className="aglit-entry-window aglit-entry-code">
+          <div className="aglit-entry-window-bar">
+            <span />
+            <span />
+            <span />
+            <strong>Tasks.tsx</strong>
+          </div>
+          <pre className="aglit-entry-code-body">
+            <span className="key">export function</span> <span className="fn">Tasks</span>() {'{'}
+            {'\n'} <span className="key">const</span> {'{'} tasks {'}'} ={' '}
+            <span className="fn">useTasks</span>();
+            {'\n\n'} <span className="key">return</span> ({'\n'}{' '}
+            <span className="tag">&lt;{activeLabel}&gt;</span>
+            {'\n'} <span className="tag">&lt;LiveComputer /&gt;</span>
+            {'\n'} <span className="tag">&lt;HumanApprovals /&gt;</span>
+            {'\n'} <span className="tag">&lt;/{activeLabel}&gt;</span>
+            {'\n'} );
+            {'\n'}
+            {'}'}
+            {'\n\n'}
+            <span className="key">const</span> policy = <span className="str">"restricted"</span>;
+          </pre>
+        </article>
 
-const resolveDesktopDownloadHref = (downloadUrl: string): string => {
-  const normalized = downloadUrl.trim();
-  if (!normalized) {
-    return normalized;
-  }
+        <article className="aglit-entry-dark-panel">
+          <div className="aglit-entry-window-bar">
+            <span />
+            <span />
+            <span />
+            <strong>Connect Aglit</strong>
+          </div>
+          <div className="aglit-entry-dark-body">
+            <h3>Choose an execution agent</h3>
+            <p>Run work on a real managed machine with browser, terminal, and app access.</p>
+            <div className="aglit-entry-provider-grid">
+              <span>Aglit</span>
+              <span>OpenAI</span>
+              <span>Claude</span>
+              <span>GitHub</span>
+              <span>Terminal</span>
+              <span>Browser</span>
+            </div>
+            <div className="aglit-entry-policy">
+              access: limited
+              <br />
+              sites: approved only
+              <br />
+              updates: streaming
+            </div>
+          </div>
+        </article>
 
-  try {
-    return new URL(normalized).toString();
-  } catch {
-    return new URL(normalized, API_BASE_URL).toString();
-  }
-};
+        <aside className="aglit-entry-chat">
+          <div className="aglit-entry-chat-head">
+            AGLIT
+            <span>+ New</span>
+          </div>
+          <div className="aglit-entry-message">
+            <b>AGLE - just now</b>I will wire the task page to the existing chat flow, validate the
+            real UI, and report back with screenshots.
+          </div>
+          <div className="aglit-entry-task">
+            <span>AGLI-46 - IN PROGRESS</span>
+            <strong>Fix stream ordering</strong>
+            <p>Checking final git status for stream helper changes.</p>
+          </div>
+          <div className="aglit-entry-task">
+            <span>AGLI-35 - COMPLETED</span>
+            <strong>Resume debugging</strong>
+            <p>Confirmed resumed todos are resolved.</p>
+          </div>
+          <div className="aglit-entry-input">Ask Aglit anything...</div>
+        </aside>
 
-const isImageSlide = (slide: ShowcaseSlide): slide is ShowcaseImageSlide => {
-  return 'image' in slide;
-};
+        <div className="aglit-entry-tool-rail">
+          <span>⌘</span>
+          <span>□</span>
+          <span>›_</span>
+          <span>◫</span>
+          <span>⌕</span>
+          <span>↺</span>
+        </div>
 
-const SHOWCASE_SLIDES: ShowcaseSlide[] = [
-  {
-    id: 'voice-mode',
-    titleKey: 'webApp.marketing.showcase.voiceMode.title',
-    shortTitleKey: 'webApp.marketing.showcase.voiceMode.shortTitle',
-    image: productDashboardScreenshot,
-    imageAltKey: 'webApp.marketing.showcase.voiceMode.imageAlt',
-    imageFit: 'contain',
-    imagePosition: 'center center',
-  },
-  {
-    id: 'control-terminal',
-    titleKey: 'webApp.marketing.showcase.controlTerminal.title',
-    shortTitleKey: 'webApp.marketing.showcase.controlTerminal.shortTitle',
-    image: productTerminalUsageScreenshot,
-    imageAltKey: 'webApp.marketing.showcase.controlTerminal.imageAlt',
-    imageFit: 'contain',
-    imagePosition: 'center center',
-  },
-  {
-    id: 'control-browser',
-    titleKey: 'webApp.marketing.showcase.controlBrowser.title',
-    shortTitleKey: 'webApp.marketing.showcase.controlBrowser.shortTitle',
-    image: productBrowserUsageScreenshot,
-    imageAltKey: 'webApp.marketing.showcase.controlBrowser.imageAlt',
-    imageFit: 'contain',
-    imagePosition: 'center center',
-  },
-  {
-    id: 'control-apps',
-    titleKey: 'webApp.marketing.showcase.controlApps.title',
-    shortTitleKey: 'webApp.marketing.showcase.controlApps.shortTitle',
-    image: productAppUsageScreenshot,
-    imageAltKey: 'webApp.marketing.showcase.controlApps.imageAlt',
-    imageFit: 'contain',
-    imagePosition: 'center center',
-  },
-  {
-    id: 'secure-approvals',
-    titleKey: 'webApp.marketing.showcase.secureApprovals.title',
-    shortTitleKey: 'webApp.marketing.showcase.secureApprovals.shortTitle',
-    image: productSecurityScreenshot,
-    imageAltKey: 'webApp.marketing.showcase.secureApprovals.imageAlt',
-    imageFit: 'contain',
-    imagePosition: 'center center',
-  },
-  {
-    id: 'scheduled-tasks-webhooks',
-    titleKey: 'webApp.marketing.showcase.scheduledTasks.title',
-    shortTitleKey: 'webApp.marketing.showcase.scheduledTasks.shortTitle',
-    image: productWebhooksTasksScreenshot,
-    imageAltKey: 'webApp.marketing.showcase.scheduledTasks.imageAlt',
-    imageFit: 'contain',
-    imagePosition: 'center center',
-  },
-  {
-    id: 'smart-wake-word-summon',
-    titleKey: 'webApp.marketing.showcase.smartWakeWord.title',
-    shortTitleKey: 'webApp.marketing.showcase.smartWakeWord.shortTitle',
-    textKey: 'webApp.marketing.showcase.smartWakeWord.text',
-    kind: 'text',
-  },
-  {
-    id: 'anywhere-access-phone',
-    titleKey: 'webApp.marketing.showcase.anywhereAccessPhone.title',
-    shortTitleKey: 'webApp.marketing.showcase.anywhereAccessPhone.shortTitle',
-    image: productMobileUsageScreenshot,
-    imageAltKey: 'webApp.marketing.showcase.anywhereAccessPhone.imageAlt',
-    imageFit: 'contain',
-    imagePosition: 'center center',
-  },
-  {
-    id: 'memory-learning-custom-agents',
-    titleKey: 'webApp.marketing.showcase.memoryLearning.title',
-    shortTitleKey: 'webApp.marketing.showcase.memoryLearning.shortTitle',
-    image: productMemoryAgentCreationScreenshot,
-    imageAltKey: 'webApp.marketing.showcase.memoryLearning.imageAlt',
-    imageFit: 'contain',
-    imagePosition: 'center center',
-  },
-  {
-    id: 'integrate-existing-tools-actions',
-    titleKey: 'webApp.marketing.showcase.integrateTools.title',
-    shortTitleKey: 'webApp.marketing.showcase.integrateTools.shortTitle',
-    image: productToolsScreenshot,
-    imageAltKey: 'webApp.marketing.showcase.integrateTools.imageAlt',
-    imageFit: 'contain',
-    imagePosition: 'center center',
-  },
-];
+        <div className="aglit-entry-badges">
+          <div className="aglit-entry-mini-card">
+            <div className="aglit-entry-mini-icon">▣</div>
+            <div>
+              <strong>Live computer access</strong>
+              <small>Real desktops. Real browsers. Real work.</small>
+            </div>
+          </div>
+          <div className="aglit-entry-mini-card">
+            <div className="aglit-entry-mini-icon">⌘</div>
+            <div>
+              <strong>Restricted by design</strong>
+              <small>Control sites, tools, files, and data.</small>
+            </div>
+          </div>
+          <div className="aglit-entry-mini-card">
+            <div className="aglit-entry-mini-icon">↗</div>
+            <div>
+              <strong>Updates in real time</strong>
+              <small>Status, logs, screenshots, and previews.</small>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 function MarketingHomePage() {
   const { t } = useTypedTranslation();
@@ -821,13 +902,9 @@ function MarketingHomePage() {
   useWebPushNotifications(!authLoading && isAuthenticated);
   const navigate = useNavigate();
   const [isMobileApp, setIsMobileApp] = useState(false);
-  const [activeSlideIndex, setActiveSlideIndex] = useState(0);
-  const [isShowcasePaused, setIsShowcasePaused] = useState(false);
   const [isLoginDialogOpen, setIsLoginDialogOpen] = useState(false);
   const [isLoginDialogEmailMode, setIsLoginDialogEmailMode] = useState(false);
-  const [loginDialogSurface, setLoginDialogSurface] = useState<'marketing_nav' | 'marketing_hero'>(
-    'marketing_nav'
-  );
+  const loginDialogSurface: 'marketing_nav' = 'marketing_nav';
   const [pendingPostLoginRedirect, setPendingPostLoginRedirect] = useState<string | null>(() =>
     typeof window === 'undefined'
       ? null
@@ -852,12 +929,6 @@ function MarketingHomePage() {
   const [demoRequestError, setDemoRequestError] = useState<string | null>(null);
   const [demoRequestSuccess, setDemoRequestSuccess] = useState<string | null>(null);
   const [oauthAppRedirectUrl, setOauthAppRedirectUrl] = useState<string | null>(null);
-  const [desktopDownloadLinks, setDesktopDownloadLinks] = useState<DesktopDownloadLink[] | null>(
-    null
-  );
-  const [desktopDownloadPendingKey, setDesktopDownloadPendingKey] =
-    useState<DesktopDownloadKey | null>(null);
-  const [, setDesktopDownloadError] = useState<string | null>(null);
   const vanityWorkspaceBootstrap = useMemo(() => resolveVanityWorkspaceBootstrap(), []);
   const vanityWorkspaceDisplayName = useMemo(() => resolveVanityWorkspaceDisplayName(), []);
   const vanityWorkspaceLogoUrl = useMemo(() => {
@@ -929,96 +1000,10 @@ function MarketingHomePage() {
     }
     return 'allen@aglit.ai';
   }, [vanityWorkspaceEmailDomainHint]);
-  const desktopDownloadTargets = useMemo(
-    () => [
-      {
-        key: 'mac' as const,
-        label: t('webApp.marketing.hero.downloadMac'),
-      },
-      {
-        key: 'win' as const,
-        label: t('webApp.marketing.hero.downloadWindows'),
-      },
-    ],
-    [t]
-  );
-
   useEffect(() => {
     const ua = typeof navigator !== 'undefined' ? navigator.userAgent.toLowerCase() : '';
     setIsMobileApp(ua.includes('aglit-mobile'));
   }, []);
-
-  useEffect(() => {
-    let cancelled = false;
-
-    const loadDesktopDownloads = async () => {
-      if (!isAuthenticated) {
-        setDesktopDownloadLinks(null);
-        setDesktopDownloadError(null);
-        return;
-      }
-
-      setDesktopDownloadError(null);
-
-      const resolvedLinks = await Promise.all(
-        desktopDownloadTargets.map(async ({ key, label }) => {
-          const release: DesktopReleaseMetadataResponse = await webPublicApiClient.invoke(
-            '/users/me/desktop/releases/:platform',
-            { platform: key }
-          );
-
-          if (typeof release.downloadUrl !== 'string' || release.downloadUrl.length === 0) {
-            throw new Error(`Desktop release metadata for ${key} is unavailable right now.`);
-          }
-
-          return {
-            key,
-            label,
-            href: resolveDesktopDownloadHref(release.downloadUrl),
-          };
-        })
-      );
-
-      if (!cancelled) {
-        setDesktopDownloadLinks(resolvedLinks);
-      }
-    };
-
-    if (authLoading) {
-      setDesktopDownloadLinks(null);
-      setDesktopDownloadError(null);
-      return () => {
-        cancelled = true;
-      };
-    }
-
-    void loadDesktopDownloads().catch(error => {
-      if (!cancelled) {
-        setDesktopDownloadLinks([]);
-        setDesktopDownloadError(
-          error instanceof Error ? error.message : 'Desktop downloads are unavailable right now.'
-        );
-      }
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [authLoading, desktopDownloadTargets, isAuthenticated]);
-
-  useEffect(() => {
-    if (isShowcasePaused) {
-      return;
-    }
-
-    const intervalId = window.setInterval(() => {
-      setActiveSlideIndex(prevIndex => (prevIndex + 1) % SHOWCASE_SLIDES.length);
-    }, 5000);
-
-    return () => {
-      window.clearInterval(intervalId);
-    };
-  }, [isShowcasePaused]);
 
   useEffect(() => {
     if (typeof document === 'undefined') {
@@ -1231,7 +1216,7 @@ function MarketingHomePage() {
       authLoading ||
       user ||
       isCompletingPostLoginRedirect ||
-      (!pendingPostLoginRedirect && !shouldForceLoginDialog) ||
+      !shouldForceLoginDialog ||
       typeof window === 'undefined' ||
       hasOAuthCallbackParams(window.location.search)
     ) {
@@ -1247,7 +1232,7 @@ function MarketingHomePage() {
     setIsLoginDialogOpen(true);
     setLoginAuthError(null);
     setLoginAuthProvider(null);
-  }, [authLoading, isCompletingPostLoginRedirect, pendingPostLoginRedirect, user]);
+  }, [authLoading, isCompletingPostLoginRedirect, user]);
 
   useEffect(() => {
     if (
@@ -1654,6 +1639,16 @@ function MarketingHomePage() {
     setLoginAuthProvider(null);
   }, []);
 
+  const openMarketingLoginDialog = useCallback(() => {
+    trackEvent('login_click', {
+      surface: loginDialogSurface,
+    });
+    setIsLoginDialogOpen(true);
+    setIsLoginDialogEmailMode(false);
+    setLoginAuthError(null);
+    setLoginAuthProvider(null);
+  }, [loginDialogSurface]);
+
   const navigateToWorkspace = useCallback(
     async (sessionTransfer?: SessionTransferPayload | null): Promise<void> => {
       if (typeof window === 'undefined') {
@@ -1675,9 +1670,16 @@ function MarketingHomePage() {
       }
       const pinnedDeviceId = getPinnedRemoteDeviceId();
       const remoteDeviceCandidates = selectRemoteDeviceCandidates(devicesPayload?.devices);
+      const orderedRemoteDeviceCandidates =
+        pinnedDeviceId && remoteDeviceCandidates.some(device => device.deviceId === pinnedDeviceId)
+          ? [
+              ...remoteDeviceCandidates.filter(device => device.deviceId === pinnedDeviceId),
+              ...remoteDeviceCandidates.filter(device => device.deviceId !== pinnedDeviceId),
+            ]
+          : remoteDeviceCandidates;
       let demoDeviceId = '';
       let fallbackRemoteReferences: EffectiveAglitsPayload['effectiveReferences'] = [];
-      for (const candidate of remoteDeviceCandidates) {
+      for (const candidate of orderedRemoteDeviceCandidates) {
         const candidateDeviceId =
           typeof candidate?.deviceId === 'string' ? candidate.deviceId.trim() : '';
         if (!candidateDeviceId) {
@@ -1803,7 +1805,8 @@ function MarketingHomePage() {
       !user ||
       isCompletingPostLoginRedirect ||
       rootAutoRedirectStartedRef.current ||
-      typeof window === 'undefined'
+      typeof window === 'undefined' ||
+      !isAuthenticatedWebAppHost(window.location.hostname)
     ) {
       return;
     }
@@ -1869,24 +1872,6 @@ function MarketingHomePage() {
     ]
   );
 
-  const openLoginDialog = useCallback(
-    (surface: 'marketing_nav' | 'marketing_hero') => {
-      trackEvent('login_click', {
-        provider: user ? 'existing_session' : 'dialog',
-        surface,
-      });
-      if (user) {
-        return;
-      }
-      setLoginDialogSurface(surface);
-      setIsLoginDialogOpen(true);
-      setIsLoginDialogEmailMode(false);
-      setLoginAuthError(null);
-      setLoginAuthProvider(null);
-    },
-    [user]
-  );
-
   const openLoginEmailDialog = useCallback(() => {
     trackEvent('login_click', {
       provider: 'email',
@@ -1897,140 +1882,12 @@ function MarketingHomePage() {
     setLoginAuthProvider(null);
   }, [loginDialogSurface]);
 
-  const resolveDesktopDownloadLink = useCallback(
-    async (key: DesktopDownloadKey): Promise<string> => {
-      const release: DesktopReleaseMetadataResponse = await webPublicApiClient.invoke(
-        '/users/me/desktop/releases/:platform',
-        { platform: key }
-      );
-
-      if (typeof release.downloadUrl !== 'string' || release.downloadUrl.length === 0) {
-        throw new Error(`Desktop release metadata for ${key} is unavailable right now.`);
-      }
-
-      const nextLabel =
-        desktopDownloadTargets.find(target => target.key === key)?.label ??
-        (key === 'mac' ? 'Download for Mac' : 'Download for Windows');
-      const nextLink = {
-        key,
-        label: nextLabel,
-        href: resolveDesktopDownloadHref(release.downloadUrl),
-      } satisfies DesktopDownloadLink;
-
-      setDesktopDownloadLinks(currentLinks => {
-        const existingLinks = Array.isArray(currentLinks) ? currentLinks : [];
-        const remainingLinks = existingLinks.filter(link => link.key !== key);
-        return [...remainingLinks, nextLink];
-      });
-
-      return resolveDesktopDownloadHref(release.downloadUrl);
-    },
-    [desktopDownloadTargets]
-  );
-
-  const handleDesktopDownloadClick = useCallback(
-    async (key: DesktopDownloadKey, surface: 'marketing_nav' | 'marketing_hero') => {
-      trackEvent('desktop_download_click', {
-        platform: key,
-        surface,
-      });
-
-      if (!isAuthenticated) {
-        openLoginDialog(surface);
-        return;
-      }
-
-      const existingLink = desktopDownloadLinks?.find(link => link.key === key)?.href;
-      if (existingLink) {
-        window.location.assign(existingLink);
-        return;
-      }
-
-      try {
-        setDesktopDownloadPendingKey(key);
-        const downloadUrl = await resolveDesktopDownloadLink(key);
-        window.location.assign(downloadUrl);
-      } catch (error) {
-        console.error('Desktop download failed:', error);
-      } finally {
-        setDesktopDownloadPendingKey(null);
-      }
-    },
-    [desktopDownloadLinks, isAuthenticated, openLoginDialog, resolveDesktopDownloadLink]
-  );
-
-  const renderDesktopDownloadButtons = useCallback(
-    (surface: 'marketing_nav' | 'marketing_hero', compact: boolean) =>
-      desktopDownloadTargets.map(target => {
-        const resolvedLink = desktopDownloadLinks?.find(link => link.key === target.key);
-        const isPending = desktopDownloadPendingKey === target.key;
-        const baseClassName = compact
-          ? `inline-flex min-w-[138px] items-center justify-center rounded-lg border px-3.5 py-2 text-xs font-semibold transition-all ${
-              target.key === 'mac'
-                ? 'border-cyan-300/35 bg-cyan-500/15 text-cyan-100 hover:border-cyan-200/60 hover:bg-cyan-500/25 hover:text-white'
-                : 'border-slate-500/60 bg-slate-900/55 text-slate-100 hover:border-slate-300/70 hover:bg-slate-800/70'
-            }`
-          : `inline-flex min-w-[184px] items-center justify-center rounded-xl border px-5 py-3 text-sm font-semibold transition-all ${
-              target.key === 'mac'
-                ? 'border-cyan-300/35 bg-cyan-500/15 text-cyan-100 hover:border-cyan-200/60 hover:bg-cyan-500/25 hover:text-white'
-                : 'border-slate-500/60 bg-slate-900/55 text-slate-100 hover:border-slate-300/70 hover:bg-slate-800/70'
-            }`;
-
-        const contents = (
-          <>
-            {target.key === 'mac' ? (
-              <Apple
-                className={compact ? 'mr-1.5 h-3.5 w-3.5 shrink-0' : 'mr-2 h-4 w-4 shrink-0'}
-              />
-            ) : (
-              <Windows
-                className={compact ? 'mr-1.5 h-3.5 w-3.5 shrink-0' : 'mr-2 h-4 w-4 shrink-0'}
-              />
-            )}
-            {target.label}
-          </>
-        );
-
-        if (isAuthenticated && resolvedLink?.href && !isPending) {
-          return (
-            <a
-              key={target.key}
-              href={resolvedLink.href}
-              data-analytics-skip="true"
-              onClick={event => {
-                event.preventDefault();
-                void handleDesktopDownloadClick(target.key, surface);
-              }}
-              className={baseClassName}
-            >
-              {contents}
-            </a>
-          );
-        }
-
-        return (
-          <button
-            key={target.key}
-            type="button"
-            onClick={() => {
-              void handleDesktopDownloadClick(target.key, surface);
-            }}
-            data-analytics-skip="true"
-            disabled={isPending}
-            className={baseClassName}
-          >
-            {contents}
-          </button>
-        );
-      }),
-    [
-      desktopDownloadLinks,
-      desktopDownloadPendingKey,
-      desktopDownloadTargets,
-      handleDesktopDownloadClick,
-      isAuthenticated,
-    ]
-  );
+  const handleMarketingLogout = useCallback(() => {
+    trackEvent('logout_click', {
+      surface: 'marketing_nav',
+    });
+    void signOut();
+  }, [signOut]);
 
   const closeDemoModal = useCallback(() => {
     if (isDemoRequestSubmitting) {
@@ -2046,52 +1903,17 @@ function MarketingHomePage() {
     setDemoRequestRequiresQualification(false);
   }, [isDemoRequestSubmitting]);
 
-  const openTryDemoModal = useCallback(() => {
-    trackEvent('try_demo_click', {
-      surface: 'marketing_nav',
-    });
-
-    void (async () => {
-      try {
-        if (authLoading) {
-          await checkAuth();
-        }
-        if (isAuthenticated || user) {
-          await navigateToWorkspace();
-          return;
-        }
-      } catch (error) {
-        console.error('Failed to open enterprise workspace:', error);
-      }
-
-      setIsDemoModalOpen(true);
-      setDemoModalMode('login');
-      setDemoRequestError(null);
-      setDemoRequestSuccess(null);
-      setDemoBudgetInput('');
-      setDemoComputerCountInput('');
-      setDemoRequestRequiresQualification(false);
-    })();
-  }, [authLoading, checkAuth, isAuthenticated, navigateToWorkspace, user]);
-
-  const handleAuthButtonClick = useCallback(() => {
-    if (user) {
-      void signOut();
-      return;
-    }
-    openLoginDialog('marketing_nav');
-  }, [openLoginDialog, signOut, user]);
-
   const handlePrimaryHeaderCtaClick = useCallback(() => {
-    if (user) {
-      trackEvent('remote_access_click', {
-        surface: 'marketing_nav',
-      });
-      void navigateToWorkspace();
+    trackEvent('remote_access_click', {
+      surface: 'marketing_nav',
+      authenticated: Boolean(user || isAuthenticated),
+    });
+    if (!(user || isAuthenticated)) {
+      openMarketingLoginDialog();
       return;
     }
-    openTryDemoModal();
-  }, [navigateToWorkspace, openTryDemoModal, user]);
+    window.location.assign(getAppEntryUrl());
+  }, [isAuthenticated, openMarketingLoginDialog, user]);
 
   const openRequestDemoFlow = useCallback(() => {
     trackEvent('request_demo_click', {
@@ -2346,341 +2168,184 @@ function MarketingHomePage() {
     [closeLoginDialog, handleDemoEmailVerify]
   );
 
-  const activeSlide = SHOWCASE_SLIDES[activeSlideIndex];
-  const tryDemoButtonLabel = user ? 'Remote Access' : 'Try Enterprise Demo';
   return (
-    <div className="home-page safe-area-container relative flex min-h-screen flex-col overflow-x-hidden bg-slate-950 text-white">
-      {/* ── Background ── */}
-      <div className="pointer-events-none fixed inset-0 overflow-hidden">
-        <div className="absolute inset-0 bg-[radial-gradient(circle_at_14%_12%,rgba(59,130,246,0.24),transparent_40%),radial-gradient(circle_at_86%_18%,rgba(56,189,248,0.18),transparent_38%),linear-gradient(to_bottom,rgba(15,23,42,0.52),rgba(2,6,23,0.9))]" />
-        <div className="absolute inset-0 opacity-70 bg-[radial-gradient(circle_at_24%_76%,rgba(56,189,248,0.14),transparent_42%),radial-gradient(circle_at_78%_66%,rgba(37,99,235,0.16),transparent_46%),radial-gradient(circle_at_50%_18%,rgba(14,165,233,0.09),transparent_34%)] bg-[length:220%_220%] animate-gradient" />
-        <div className="absolute left-[10%] top-[9%] h-[22rem] w-[22rem] rounded-full bg-blue-500/22 blur-[115px] animate-pulse" />
-        <div
-          className="absolute right-[10%] top-[20%] h-[21rem] w-[21rem] rounded-full bg-cyan-500/18 blur-[110px] animate-pulse"
-          style={{ animationDelay: '0.9s' }}
-        />
-        <div
-          className="absolute bottom-[8%] left-[38%] h-[23rem] w-[23rem] rounded-full bg-sky-500/14 blur-[120px] animate-pulse"
-          style={{ animationDelay: '1.8s' }}
-        />
-        <div className="absolute inset-0">
-          {BACKGROUND_SPARKLES.map((sparkle, index) => (
-            <span
-              key={`sparkle-${index}`}
-              className="absolute rounded-full bg-cyan-100 shadow-[0_0_14px_rgba(125,211,252,0.86)] animate-float"
-              style={{
-                left: sparkle.left,
-                top: sparkle.top,
-                width: `${sparkle.size}px`,
-                height: `${sparkle.size}px`,
-                opacity: sparkle.opacity,
-                animationDelay: sparkle.delay,
-                animationDuration: sparkle.duration,
-              }}
-            />
-          ))}
-        </div>
-        <div className="absolute inset-0 opacity-45 bg-[linear-gradient(rgba(56,189,248,0.03)_1px,transparent_1px),linear-gradient(90deg,rgba(56,189,248,0.02)_1px,transparent_1px)] bg-[size:96px_96px] [mask-image:radial-gradient(ellipse_82%_60%_at_50%_40%,#000_65%,transparent_100%)]" />
-        <div className="absolute inset-0 bg-[linear-gradient(to_bottom,rgba(15,23,42,0.2),rgba(2,6,23,0.75))]" />
+    <div className="home-page home-redesign safe-area-container relative flex min-h-screen flex-col overflow-x-hidden bg-white text-black">
+      <div className="home-ambient" aria-hidden="true">
+        <div className="home-ambient-grid" />
+        <div className="home-ambient-plane home-ambient-plane-left" />
+        <div className="home-ambient-plane home-ambient-plane-right" />
       </div>
 
-      {/* ── Sticky Nav ── */}
-      <header className="fixed inset-x-0 top-0 z-50 border-b border-cyan-300/[0.07] bg-slate-950/80 backdrop-blur-xl">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3 sm:px-6">
+      <header className="fixed inset-x-0 top-0 z-50 border-b border-black/10 bg-white/78 backdrop-blur-xl">
+        <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3 sm:px-6">
           <LogoBadge className="origin-left scale-90" />
           {!isMobileApp && (
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-3">
+              {user || isAuthenticated ? (
+                <button
+                  type="button"
+                  onClick={handleMarketingLogout}
+                  data-analytics-skip="true"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-black/10 bg-white/70 px-4 py-2 text-xs font-semibold text-black shadow-[0_10px_24px_rgba(0,0,0,0.06)] transition hover:-translate-y-0.5 hover:bg-white"
+                >
+                  Log out
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={openMarketingLoginDialog}
+                  data-analytics-skip="true"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-black/10 bg-white/70 px-4 py-2 text-xs font-semibold text-black shadow-[0_10px_24px_rgba(0,0,0,0.06)] transition hover:-translate-y-0.5 hover:bg-white"
+                >
+                  Sign in
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handlePrimaryHeaderCtaClick}
                 data-analytics-skip="true"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/50 bg-gradient-to-r from-blue-600 to-cyan-500 px-3.5 py-2 text-xs font-semibold text-white shadow-[0_0_20px_rgba(6,182,212,0.25)] transition-all hover:shadow-[0_0_28px_rgba(6,182,212,0.45)]"
+                className="inline-flex items-center gap-1.5 rounded-full border border-black bg-black px-4 py-2 text-xs font-semibold text-white shadow-[0_14px_30px_rgba(0,0,0,0.18)] transition hover:-translate-y-0.5 hover:bg-neutral-800"
               >
-                <Sparkles className="h-3.5 w-3.5" />
-                {tryDemoButtonLabel}
-              </button>
-              <button
-                type="button"
-                onClick={handleAuthButtonClick}
-                data-analytics-skip="true"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-500/60 bg-slate-900/55 px-3.5 py-2 text-xs font-semibold text-slate-100 transition-all hover:border-slate-300/70 hover:bg-slate-800/70"
-              >
-                {user ? 'Logout' : 'Login'}
+                Hire Employee
               </button>
             </div>
           )}
         </div>
       </header>
 
-      {/* ── Main ── */}
-      <main className="relative z-10 flex flex-1 flex-col items-center px-4 pb-28 pt-28 sm:px-6 sm:pt-32">
+      <main className="relative z-10 flex flex-1 flex-col items-center px-4 pb-24 pt-24 sm:px-6 sm:pt-28">
         {oauthAppRedirectUrl ? (
-          <section className="mb-6 w-full max-w-2xl rounded-2xl border border-cyan-300/20 bg-slate-900/75 p-4 text-center shadow-[0_20px_70px_rgba(8,47,73,0.35)] backdrop-blur">
-            <p className="text-sm text-slate-200">Completing sign-in in the app.</p>
-            <p className="mt-1 text-sm text-slate-400">
+          <section className="mb-6 w-full max-w-2xl rounded-2xl border border-black/10 bg-white/85 p-4 text-center shadow-[0_24px_70px_rgba(0,0,0,0.12)] backdrop-blur">
+            <p className="text-sm font-semibold text-black">Completing sign-in in the app.</p>
+            <p className="mt-1 text-sm text-black/55">
               If nothing opened automatically, use the button below.
             </p>
             <a
               href={oauthAppRedirectUrl}
-              className="mt-4 inline-flex items-center justify-center rounded-xl border border-cyan-300/35 bg-cyan-500/15 px-4 py-2 text-sm font-semibold text-cyan-100 transition-all hover:border-cyan-200/60 hover:bg-cyan-500/25 hover:text-white"
+              className="mt-4 inline-flex items-center justify-center rounded-full border border-black bg-black px-4 py-2 text-sm font-semibold text-white transition hover:bg-neutral-800"
             >
               Open app
             </a>
           </section>
         ) : null}
-        {/* ── Hero ── */}
+
         <section
-          className="animate-fade-in-up w-full max-w-4xl text-center"
+          className="home-reference-hero w-full max-w-7xl lg:min-h-[calc(100vh-7rem)]"
           data-analytics-section="hero"
         >
-          {/* Headline */}
-          <h1 className="mx-auto mb-5 max-w-6xl text-3xl font-black leading-[0.92] tracking-[-0.05em] text-white sm:text-[3.2rem] lg:text-[3.7rem]">
-            <span className="block sm:whitespace-nowrap">
-              <span className="bg-gradient-to-r from-cyan-200 via-sky-200 to-blue-100 bg-clip-text text-transparent drop-shadow-[0_0_40px_rgba(56,189,248,0.5)]">
-                {t('webApp.marketing.hero.titleFirstAccent')}
-              </span>{' '}
-              <span>{t('webApp.marketing.hero.titleFirstRest')}</span>{' '}
-              <span className="bg-gradient-to-r from-cyan-200 via-sky-200 to-blue-100 bg-clip-text text-transparent drop-shadow-[0_0_40px_rgba(56,189,248,0.5)]">
-                {t('webApp.marketing.hero.titleSecondAccent')}
-              </span>{' '}
-              <span>{t('webApp.marketing.hero.titleSecondRest')}</span>
-            </span>
-            <span className="mt-1 block sm:whitespace-nowrap">
-              <span className="bg-gradient-to-r from-cyan-200 via-sky-200 to-blue-100 bg-clip-text text-transparent drop-shadow-[0_0_40px_rgba(56,189,248,0.5)]">
-                {t('webApp.marketing.hero.titleThirdAccent')}
-              </span>{' '}
-              <span>{t('webApp.marketing.hero.titleThirdRest')}</span>
-            </span>
-          </h1>
-
-          {/* Tagline */}
-          <p className="mx-auto mb-10 max-w-lg text-base leading-relaxed text-slate-400 sm:text-lg">
-            {t('webApp.marketing.hero.tagline')}
-          </p>
-
-          {/* CTAs */}
-          {isMobileApp ? (
-            <button
-              type="button"
-              onClick={() => openLoginDialog('marketing_hero')}
-              data-analytics-skip="true"
-              className="inline-flex w-full max-w-[280px] items-center justify-center gap-2 rounded-xl border border-cyan-300/35 bg-cyan-500/15 px-6 py-3 text-sm font-semibold text-cyan-100 transition-all hover:border-cyan-200/60 hover:bg-cyan-500/25 hover:text-white"
-            >
-              <Sparkles className="h-4 w-4" />
-              <span>{t('webApp.loginToContinue')}</span>
-            </button>
-          ) : (
-            <div className="flex flex-col items-center gap-4">
-              <div className="flex flex-wrap items-center justify-center gap-3">
-                {renderDesktopDownloadButtons('marketing_hero', false)}
-              </div>
+          <div className="home-reference-copy animate-fade-in-up">
+            <div className="home-reference-pill">
+              <span />
+              AI employees that use real computers
             </div>
-          )}
-        </section>
-
-        {/* ── Product Showcase ── */}
-        <section
-          className="mt-20 w-full max-w-6xl"
-          data-analytics-section="product_showcase"
-          onMouseEnter={() => setIsShowcasePaused(true)}
-          onMouseLeave={() => setIsShowcasePaused(false)}
-        >
-          <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:gap-8">
-            {/* Left: feature list */}
-            <div className="flex shrink-0 flex-col lg:w-64 xl:w-72">
-              {SHOWCASE_SLIDES.map((slide, index) => {
-                const isActive = index === activeSlideIndex;
-                return (
-                  <button
-                    key={slide.id}
-                    type="button"
-                    onClick={() => setActiveSlideIndex(index)}
-                    className={`group w-full rounded-xl border px-4 py-3 text-left transition-all duration-200 ${
-                      isActive
-                        ? 'border-cyan-400/20 bg-cyan-500/[0.07]'
-                        : 'border-transparent hover:bg-white/[0.03]'
-                    }`}
-                  >
-                    <div className="flex items-start gap-3">
-                      <span
-                        className={`mt-[5px] h-1.5 w-1.5 shrink-0 rounded-full transition-all duration-300 ${
-                          isActive
-                            ? 'bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,0.9)]'
-                            : 'bg-slate-700 group-hover:bg-slate-500'
-                        }`}
-                      />
-                      <p
-                        className={`text-sm leading-snug transition-colors duration-200 ${
-                          isActive
-                            ? 'font-semibold text-white'
-                            : 'font-medium text-slate-500 group-hover:text-slate-400'
-                        }`}
-                      >
-                        {isActive ? t(slide.titleKey) : t(slide.shortTitleKey)}
-                      </p>
-                    </div>
-                    {isActive && (
-                      <div className="ml-[18px] mt-2.5 h-[2px] overflow-hidden rounded-full bg-white/[0.07]">
-                        <div
-                          key={`progress-${activeSlideIndex}`}
-                          className="h-full rounded-full bg-gradient-to-r from-blue-500 to-cyan-400"
-                          style={{
-                            animation: 'progress-fill 5s linear forwards',
-                            animationPlayState: isShowcasePaused ? 'paused' : 'running',
-                          }}
-                        />
-                      </div>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Right: screenshot */}
-            <div className="min-w-0 flex-1 overflow-hidden rounded-2xl border border-white/[0.08] shadow-[0_0_0_1px_rgba(56,189,248,0.04),0_30px_80px_-20px_rgba(6,182,212,0.15),0_40px_80px_-20px_rgba(0,0,0,0.6)]">
-              <div className="relative aspect-[16/10] bg-slate-900/80">
-                {isImageSlide(activeSlide) ? (
-                  <img
-                    key={activeSlide.id}
-                    src={activeSlide.image}
-                    alt={t(activeSlide.imageAltKey)}
-                    className="h-full w-full transition-opacity duration-500"
-                    style={{
-                      objectFit: activeSlide.imageFit,
-                      objectPosition: activeSlide.imagePosition,
-                    }}
-                    decoding="async"
-                    fetchPriority={activeSlideIndex === 0 ? 'high' : 'auto'}
-                    width={1600}
-                    height={1000}
-                    loading="eager"
-                  />
-                ) : (
-                  <div className="flex h-full w-full items-center justify-center bg-[radial-gradient(circle_at_30%_20%,rgba(56,189,248,0.15),transparent_50%),radial-gradient(circle_at_80%_80%,rgba(14,165,233,0.12),transparent_50%),linear-gradient(135deg,rgba(15,23,42,0.98),rgba(2,6,23,0.99))] p-8 text-center">
-                    <p className="text-2xl font-bold text-cyan-100">{t(activeSlide.textKey)}</p>
-                  </div>
-                )}
-                <div className="pointer-events-none absolute inset-0 rounded-2xl ring-1 ring-inset ring-white/[0.05]" />
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* ── Features ── */}
-        <section className="mt-28 w-full max-w-5xl" data-analytics-section="trust_features">
-          <div className="mb-12 text-center">
-            <h2 className="mb-3 text-2xl font-bold tracking-tight text-white sm:text-3xl">
-              {t('webApp.marketing.features.title')}
-            </h2>
-            <p className="text-sm text-slate-500 sm:text-base">
-              {t('webApp.marketing.features.subtitle')}
+            <h1>
+              Real computers.
+              <br />
+              Real agents.
+              <br />
+              <span>Real work.</span>
+            </h1>
+            <p>
+              Aglit lets AI agents operate remote desktops, browsers, terminals, and apps with
+              permissions, live updates, and human oversight built in.
             </p>
+            <div className="home-reference-cta">
+              <button
+                type="button"
+                onClick={handlePrimaryHeaderCtaClick}
+                data-analytics-skip="true"
+                className="inline-flex min-h-12 items-center justify-center rounded-full border border-black bg-black px-6 text-sm font-bold text-white shadow-[0_18px_44px_rgba(0,0,0,0.18)] transition hover:-translate-y-0.5 hover:bg-neutral-800"
+              >
+                Hire Employee
+              </button>
+            </div>
+            <div className="home-reference-micro" aria-label="Product highlights">
+              <span>Restricted access</span>
+              <i />
+              <span>Enterprise controls</span>
+              <i />
+              <span>Live updates</span>
+            </div>
           </div>
 
-          <div className="grid gap-4 sm:grid-cols-3">
-            {HERO_BENEFIT_KEYS.map((benefitKey, index) => (
+          <div className="hero-scene-wrap aglit-entry-wrap w-full">
+            <AppSceneChrome mode={PRODUCT_SCENES[0]!.mode} />
+          </div>
+        </section>
+
+        <section
+          id="product-showcase"
+          className="mt-2 w-full max-w-7xl"
+          data-analytics-section="product_showcase"
+        >
+          <div className="grid overflow-hidden rounded-[28px] border border-black/10 bg-white/72 shadow-[0_18px_58px_rgba(12,18,24,0.08)] backdrop-blur lg:grid-cols-3">
+            {PRODUCT_SCENES.map(scene => (
               <div
-                key={benefitKey}
-                className="group rounded-2xl border border-white/[0.06] bg-white/[0.02] p-6 transition-all duration-200 hover:border-cyan-500/20 hover:bg-cyan-500/[0.03]"
+                key={scene.id}
+                className="border-b border-black/10 p-6 last:border-b-0 lg:border-b-0 lg:border-r lg:last:border-r-0"
               >
-                <div className="mb-4 inline-flex h-9 w-9 items-center justify-center rounded-xl bg-cyan-500/12 text-cyan-400 ring-1 ring-cyan-400/20">
-                  {index === 0 && (
-                    <svg
-                      viewBox="0 0 20 20"
-                      fill="currentColor"
-                      className="h-4.5 w-4.5 h-[18px] w-[18px]"
-                    >
-                      <path
-                        fillRule="evenodd"
-                        d="M10 1.944A11.954 11.954 0 0 1 2.166 5C2.056 5.649 2 6.319 2 7c0 5.225 3.34 9.67 8 11.317C14.66 16.67 18 12.225 18 7c0-.682-.057-1.35-.166-2.001A11.954 11.954 0 0 1 10 1.944ZM11 14a1 1 0 1 1-2 0 1 1 0 0 1 2 0Zm0-7a1 1 0 1 0-2 0v3a1 1 0 1 0 2 0V7Z"
-                        clipRule="evenodd"
-                      />
-                    </svg>
-                  )}
-                  {index === 1 && (
-                    <svg viewBox="0 0 20 20" fill="currentColor" className="h-[18px] w-[18px]">
-                      <path
-                        fillRule="evenodd"
-                        d="M10 1a4.5 4.5 0 0 0-4.5 4.5V9H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2h-.5V5.5A4.5 4.5 0 0 0 10 1Zm3 8V5.5a3 3 0 1 0-6 0V9h6Z"
-                        clipRule="evenodd"
-                      />
-                    </svg>
-                  )}
-                  {index === 2 && (
-                    <svg viewBox="0 0 20 20" fill="currentColor" className="h-[18px] w-[18px]">
-                      <path d="M10 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM3.465 14.493a1.23 1.23 0 0 0 .41 1.412A9.957 9.957 0 0 0 10 18c2.31 0 4.438-.784 6.131-2.1.43-.333.604-.903.408-1.41a7.002 7.002 0 0 0-13.074.003Z" />
-                    </svg>
-                  )}
+                <div className="text-xs font-bold uppercase tracking-[0.18em] text-sky-700">
+                  {scene.shortTitle}
                 </div>
-                <p className="text-sm leading-relaxed text-slate-300">{t(benefitKey)}</p>
+                <h2 className="mt-3 text-xl font-bold tracking-[-0.03em] text-black">
+                  {scene.title}
+                </h2>
+                <p className="mt-3 text-sm leading-6 text-black/58">{scene.caption}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <section className="mt-20 w-full max-w-7xl" data-analytics-section="trust_features">
+          <div className="mb-8 max-w-3xl">
+            <div className="text-xs font-bold uppercase tracking-[0.16em] text-sky-700">
+              Not a chatbot. A supervised worker.
+            </div>
+            <h2 className="mt-3 text-4xl font-black leading-none tracking-[-0.04em] text-black sm:text-6xl">
+              Give it a machine, a job, and boundaries.
+            </h2>
+          </div>
+          <div className="grid gap-4 lg:grid-cols-3">
+            {WORKFLOW_CARDS.map(card => (
+              <div
+                key={card.title}
+                className="rounded-[26px] border border-black/10 bg-white/74 p-6 shadow-[0_20px_55px_rgba(0,0,0,0.07)]"
+              >
+                <div className="mb-10 inline-flex rounded-full border border-sky-200 bg-sky-50 px-3 py-1 text-xs font-semibold uppercase tracking-[0.18em] text-sky-800">
+                  {card.stat}
+                </div>
+                <h2 className="text-2xl font-bold text-black">{card.title}</h2>
+                <p className="mt-3 text-sm leading-6 text-black/58">{card.body}</p>
               </div>
             ))}
           </div>
         </section>
 
         <section
-          className="mt-16 w-full max-w-5xl rounded-2xl border border-blue-400/20 bg-slate-900/45 p-6 sm:p-8"
+          className="mt-6 w-full max-w-7xl rounded-3xl border border-black/10 bg-black p-6 text-white shadow-[0_28px_80px_rgba(0,0,0,0.2)] sm:p-8"
           data-analytics-section="security_resources"
         >
-          <h2 className="text-2xl font-semibold text-white">
-            {t('webApp.marketing.securityResources.title')}
-          </h2>
-          <p className="mt-3 max-w-3xl text-blue-200/80">
-            {t('webApp.marketing.securityResources.description')}
-          </p>
-          <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <Link
-              to="/security"
-              data-analytics-event="security_overview_click"
-              data-analytics-label="security_resources_overview_card"
-              className="rounded-xl border border-blue-300/20 bg-slate-900/70 p-4 transition-colors hover:border-cyan-300/40 hover:bg-slate-800/70"
-            >
-              <h3 className="text-sm font-semibold text-cyan-200">
-                {t('webApp.marketing.securityResources.cards.overview.title')}
-              </h3>
-              <p className="mt-2 text-sm text-blue-200/80">
-                {t('webApp.marketing.securityResources.cards.overview.description')}
+          <div className="grid gap-8 lg:grid-cols-[0.9fr_1.1fr] lg:items-end">
+            <div>
+              <h2 className="text-3xl font-bold sm:text-4xl">The work stays visible.</h2>
+              <p className="mt-4 max-w-2xl text-sm leading-7 text-white/62">
+                Aglit is built for delegation with oversight: live sessions, restricted access,
+                approval gates, screenshots, logs, task outcomes, and reviewable artifacts.
               </p>
-            </Link>
-            <Link
-              to="/blog/topic/secure-computer-agent"
-              data-analytics-event="security_topic_click"
-              data-analytics-label="security_resources_secure_agent_card"
-              className="rounded-xl border border-blue-300/20 bg-slate-900/70 p-4 transition-colors hover:border-cyan-300/40 hover:bg-slate-800/70"
-            >
-              <h3 className="text-sm font-semibold text-cyan-200">
-                {t('webApp.marketing.securityResources.cards.secureAgent.title')}
-              </h3>
-              <p className="mt-2 text-sm text-blue-200/80">
-                {t('webApp.marketing.securityResources.cards.secureAgent.description')}
-              </p>
-            </Link>
-            <Link
-              to="/blog/topic/browser-automation-security"
-              data-analytics-event="security_topic_click"
-              data-analytics-label="security_resources_browser_terminal_card"
-              className="rounded-xl border border-blue-300/20 bg-slate-900/70 p-4 transition-colors hover:border-cyan-300/40 hover:bg-slate-800/70"
-            >
-              <h3 className="text-sm font-semibold text-cyan-200">
-                {t('webApp.marketing.securityResources.cards.browserTerminal.title')}
-              </h3>
-              <p className="mt-2 text-sm text-blue-200/80">
-                {t('webApp.marketing.securityResources.cards.browserTerminal.description')}
-              </p>
-            </Link>
-            <Link
-              to="/blog/topic/enterprise-agent-governance"
-              data-analytics-event="security_topic_click"
-              data-analytics-label="security_resources_governance_card"
-              className="rounded-xl border border-blue-300/20 bg-slate-900/70 p-4 transition-colors hover:border-cyan-300/40 hover:bg-slate-800/70"
-            >
-              <h3 className="text-sm font-semibold text-cyan-200">
-                {t('webApp.marketing.securityResources.cards.enterpriseGovernance.title')}
-              </h3>
-              <p className="mt-2 text-sm text-blue-200/80">
-                {t('webApp.marketing.securityResources.cards.enterpriseGovernance.description')}
-              </p>
-            </Link>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {[
+                ['Approvals', 'Explicit gates for sensitive actions.'],
+                ['Proof', 'Screenshots, live sessions, and artifacts.'],
+                ['Scope', 'Device and workspace routing stay explicit.'],
+                ['Audit', 'Tool outputs remain structured and inspectable.'],
+              ].map(([title, body]) => (
+                <div key={title} className="rounded-2xl border border-white/12 bg-white/[0.06] p-4">
+                  <h3 className="text-sm font-semibold text-white">{title}</h3>
+                  <p className="mt-2 text-sm leading-6 text-white/58">{body}</p>
+                </div>
+              ))}
+            </div>
           </div>
         </section>
       </main>
@@ -2756,7 +2421,7 @@ function MarketingHomePage() {
                       className="flex w-full items-center justify-center gap-2 rounded-full border border-black/15 bg-white px-4 py-2.5 text-sm font-medium text-black transition hover:bg-neutral-50 disabled:opacity-60"
                     >
                       {loginAuthProvider === 'google' ? (
-                        <div className="h-4 w-4 rounded-full border-2 border-blue-500 border-t-transparent animate-spin" />
+                        <div className="h-4 w-4 animate-spin rounded-full border-2 border-black border-t-transparent" />
                       ) : (
                         <svg className="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
                           <path
@@ -2809,25 +2474,25 @@ function MarketingHomePage() {
       )}
 
       {isDemoModalOpen && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-2xl border border-cyan-400/30 bg-slate-900/95 p-5 shadow-[0_0_40px_rgba(6,182,212,0.2)]">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/45 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-2xl border border-black/10 bg-white p-5 text-black shadow-[0_28px_84px_-38px_rgba(0,0,0,0.52)]">
             {demoModalMode !== 'login' ? (
               <div className="mb-3 flex items-start justify-between gap-3">
                 <div>
                   {demoModalMode === 'ineligible' && (
                     <>
-                      <h2 className="text-lg font-semibold text-white">
+                      <h2 className="text-lg font-semibold text-black">
                         Your company is not whitelisted yet.
                       </h2>
-                      <p className="mt-1 text-sm text-slate-300">
+                      <p className="mt-1 text-sm text-black/62">
                         Request a trial and we will follow up.
                       </p>
                     </>
                   )}
                   {demoModalMode === 'request' && (
                     <>
-                      <h2 className="text-lg font-semibold text-white">Request a Trial</h2>
-                      <p className="mt-1 text-sm text-slate-300">
+                      <h2 className="text-lg font-semibold text-black">Request a Trial</h2>
+                      <p className="mt-1 text-sm text-black/62">
                         Share your email and we will follow up to get your company approved.
                       </p>
                     </>
@@ -2837,7 +2502,7 @@ function MarketingHomePage() {
                   type="button"
                   onClick={closeDemoModal}
                   disabled={isDemoRequestSubmitting}
-                  className="rounded-md border border-slate-600/70 px-2 py-1 text-xs font-medium text-slate-300 transition-colors hover:border-slate-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
+                  className="rounded-md border border-black/15 px-2 py-1 text-xs font-medium text-black/70 transition-colors hover:border-black/30 hover:text-black disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   Close
                 </button>
@@ -2879,7 +2544,7 @@ function MarketingHomePage() {
                 <button
                   type="button"
                   onClick={openRequestDemoFlow}
-                  className="inline-flex h-10 w-full items-center justify-center rounded-lg border border-cyan-300/60 bg-gradient-to-r from-blue-600 to-cyan-500 px-4 text-sm font-semibold text-white transition-opacity hover:opacity-95"
+                  className="inline-flex h-10 w-full items-center justify-center rounded-full border border-black bg-black px-4 text-sm font-semibold text-white transition hover:bg-neutral-800"
                 >
                   Request a trial
                 </button>
@@ -2890,7 +2555,7 @@ function MarketingHomePage() {
               <form onSubmit={handleDemoRequestSubmit} className="space-y-3">
                 <label
                   htmlFor="demo-request-email"
-                  className="block text-xs font-medium text-slate-300"
+                  className="block text-xs font-medium text-black/62"
                 >
                   Work email
                 </label>
@@ -2901,7 +2566,7 @@ function MarketingHomePage() {
                   value={demoEmail}
                   onChange={event => setDemoEmail(event.target.value)}
                   disabled={isDemoRequestSubmitting}
-                  className="w-full rounded-lg border border-slate-600/80 bg-slate-950/70 px-3 py-2 text-sm text-white outline-none transition-colors focus:border-cyan-400"
+                  className="w-full rounded-lg border border-black/15 bg-white px-3 py-2 text-sm text-black outline-none transition-colors focus:border-black"
                   placeholder="allen@aglit.ai"
                   required
                 />
@@ -2911,7 +2576,7 @@ function MarketingHomePage() {
                     <div>
                       <label
                         htmlFor="demo-request-budget"
-                        className="block text-xs font-medium text-slate-300"
+                        className="block text-xs font-medium text-black/62"
                       >
                         Max annual commitment (USD)
                       </label>
@@ -2923,7 +2588,7 @@ function MarketingHomePage() {
                         value={demoBudgetInput}
                         onChange={event => setDemoBudgetInput(event.target.value)}
                         disabled={isDemoRequestSubmitting}
-                        className="mt-1 w-full rounded-lg border border-slate-600/80 bg-slate-950/70 px-3 py-2 text-sm text-white outline-none transition-colors focus:border-cyan-400"
+                        className="mt-1 w-full rounded-lg border border-black/15 bg-white px-3 py-2 text-sm text-black outline-none transition-colors focus:border-black"
                         placeholder="25000"
                         required
                       />
@@ -2931,7 +2596,7 @@ function MarketingHomePage() {
                     <div>
                       <label
                         htmlFor="demo-request-computers"
-                        className="block text-xs font-medium text-slate-300"
+                        className="block text-xs font-medium text-black/62"
                       >
                         Number of computers
                       </label>
@@ -2943,7 +2608,7 @@ function MarketingHomePage() {
                         value={demoComputerCountInput}
                         onChange={event => setDemoComputerCountInput(event.target.value)}
                         disabled={isDemoRequestSubmitting}
-                        className="mt-1 w-full rounded-lg border border-slate-600/80 bg-slate-950/70 px-3 py-2 text-sm text-white outline-none transition-colors focus:border-cyan-400"
+                        className="mt-1 w-full rounded-lg border border-black/15 bg-white px-3 py-2 text-sm text-black outline-none transition-colors focus:border-black"
                         placeholder="50"
                         required
                       />
@@ -2959,7 +2624,7 @@ function MarketingHomePage() {
                 <button
                   type="submit"
                   disabled={isDemoRequestSubmitting}
-                  className="inline-flex h-10 w-full items-center justify-center rounded-lg border border-cyan-300/60 bg-gradient-to-r from-blue-600 to-cyan-500 px-4 text-sm font-semibold text-white transition-opacity hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-70"
+                  className="inline-flex h-10 w-full items-center justify-center rounded-full border border-black bg-black px-4 text-sm font-semibold text-white transition hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-70"
                 >
                   {isDemoRequestSubmitting ? 'Submitting...' : 'Submit request'}
                 </button>

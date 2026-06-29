@@ -42,9 +42,7 @@ const localAppPublicOrigin =
   process.env.AGLIT_LOCAL_APP_PUBLIC_ORIGIN ||
   `http://${process.env.AGLIT_LOCAL_APP_HOSTNAME || LOCAL_APP_HOSTNAME}:${process.env.AGLIT_LOCAL_SUBDOMAIN_PROXY_PORT || '8788'}`;
 const localAppBindHost =
-  process.env.VITE_APP_BIND_HOST ||
-  process.env.AGLIT_LOCAL_APP_BIND_HOST ||
-  '127.0.0.1';
+  process.env.VITE_APP_BIND_HOST || process.env.AGLIT_LOCAL_APP_BIND_HOST || '127.0.0.1';
 
 const withDevRemoteHtmlProxyFix = (options: ProxyOptions): ProxyOptions => ({
   ...options,
@@ -65,10 +63,7 @@ function micromarkUtilSymbolAlias(): Plugin {
     resolveId(source) {
       const specifier = source.split('?')[0];
 
-      if (
-        specifier === 'micromark-util-symbol' ||
-        specifier.startsWith('micromark-util-symbol/')
-      ) {
+      if (specifier === 'micromark-util-symbol' || specifier.startsWith('micromark-util-symbol/')) {
         return micromarkUtilSymbolShim;
       }
 
@@ -129,6 +124,21 @@ function appHtmlPlugin(): Plugin {
         'utf8'
       );
 
+      const routesPath = resolve(outDir, '_routes.json');
+      fs.writeFileSync(
+        routesPath,
+        JSON.stringify(
+          {
+            version: 1,
+            include: ['/*'],
+            exclude: ['/agents/*', '/devices/*', '/remote-access', '/remote-access/*', '/health'],
+          },
+          null,
+          2
+        ),
+        'utf8'
+      );
+
       const headersPath = resolve(outDir, '_headers');
       const xRobotsHeader = 'X-Robots-Tag: noindex, nofollow, noarchive, nosnippet, noimageindex';
       if (fs.existsSync(headersPath)) {
@@ -168,13 +178,12 @@ export default defineConfig(({ mode, command }) => ({
   server: {
     host: localAppBindHost,
     port: parseInt(
-      process.env.VITE_APP_PORT ||
-        process.env.AGLIT_LOCAL_APP_VITE_PORT ||
-        LOCAL_APP_VITE_PORT
+      process.env.VITE_APP_PORT || process.env.AGLIT_LOCAL_APP_VITE_PORT || LOCAL_APP_VITE_PORT
     ),
     strictPort: true,
     hmr: {
-      host: process.env.VITE_APP_HMR_HOST || process.env.AGLIT_LOCAL_APP_HOSTNAME || LOCAL_APP_HOSTNAME,
+      host:
+        process.env.VITE_APP_HMR_HOST || process.env.AGLIT_LOCAL_APP_HOSTNAME || LOCAL_APP_HOSTNAME,
       clientPort: parseInt(
         process.env.VITE_APP_HMR_PORT ||
           process.env.VITE_APP_PORT ||
