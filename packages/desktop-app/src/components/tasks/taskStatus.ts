@@ -483,3 +483,11 @@ export const getTaskStatusBucket = (
   }
   return 'in-progress';
 };
+
+export const isUnfinishedTaskSummary = (
+  summary: P1ChatConversationSummary,
+  options?: {
+    summaries?: P1ChatConversationSummary[];
+    issueKeyBySummaryId?: Map<string, string>;
+  }
+): boolean => getTaskStatusBucket(summary, options) !== 'done';

@@ -6,9 +6,10 @@ import { useTypedTranslation } from '@/i18n';
 
 import { memo } from 'react';
 
-import { ShieldAlert } from 'lucide-react';
+import { FileText, ShieldAlert } from 'lucide-react';
 
 import { SecureImage } from '../../../../shared/SecureMedia';
+import { SplitDiffPreview } from '../../../live-stream/SplitDiffPreview';
 import { FilePreviewSurface } from '../../../shared/FilePreviewSurface';
 import { KeyValueGrid } from '../../browserPreviewUtils';
 import { RequestHeader } from '../../components/BaseToolPreview';
@@ -226,13 +227,9 @@ export const FileUpdateRequest = memo(({ args }: ToolRequestProps) => {
   return (
     <div className="space-y-1.5 rounded border border-slate-700/60 bg-slate-900/60 p-2">
       {mode === 'patch' && (
-        <div className="flex items-center gap-1 text-[10px] text-sky-300">
-          <img
-            src="/icons/textedit-app-macos.png"
-            alt=""
-            className="h-3 w-3 rounded-[2px] object-contain"
-          />
-          <span className="font-medium">TextEdit</span>
+        <div className="flex items-center gap-1 text-[10px] text-sky-700">
+          <FileText size={12} />
+          <span className="font-medium">Patch</span>
         </div>
       )}
       <RequestHeader
@@ -257,13 +254,16 @@ export const FileUpdateRequest = memo(({ args }: ToolRequestProps) => {
           { label: t('toolRequest.labels.window'), value: windowId, mono: true },
         ]}
       />
-      {(content || patchText) && (
+      {patchText ? (
+        <SplitDiffPreview
+          diffText={patchText.length > 2000 ? patchText.slice(0, 2000) + '\n...' : patchText}
+          className="rounded border border-black/10"
+        />
+      ) : content ? (
         <pre className="px-3 py-2 rounded bg-slate-950 border border-slate-800 text-xs text-slate-300 font-mono overflow-x-auto max-h-[100px]">
-          {(content || patchText)!.length > 400
-            ? (content || patchText)!.slice(0, 400) + '\n...'
-            : content || patchText}
+          {content.length > 400 ? content.slice(0, 400) + '\n...' : content}
         </pre>
-      )}
+      ) : null}
     </div>
   );
 });

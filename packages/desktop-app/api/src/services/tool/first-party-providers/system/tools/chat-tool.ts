@@ -30,6 +30,16 @@ type SetVoiceModeInput = Extract<P1ChatInput, { action: 'set_voice_mode' }>;
 type SetProviderSettingsInput = Extract<P1ChatInput, { action: 'set_provider_settings' }>;
 type SetAgentModeArgs = SetAgentModeInput & { agent_id?: string };
 type FinalMessagePartial = { type: string; text?: string; timestamp: string };
+type AwaitFinalizedMessageResult = {
+  finalMessage?: string;
+  lastAssistantMessage?: string;
+  finalMessageSource?: string;
+  partials: FinalMessagePartial[];
+  timedOut: boolean;
+  unresolvedTodosPreventedFinalization?: boolean;
+  unresolvedTodosMessage?: string;
+  unresolvedTodosResumeHint?: string;
+};
 type ChatCompletionMode = 'queued' | 'response' | 'finalized';
 const AWAIT_FINAL_MESSAGE_TIMEOUT_TEXT = 'Timed out waiting for final response.';
 
@@ -168,6 +178,7 @@ const normalizeChatAction = (action: unknown): ChatAction | null => {
 import { container } from 'tsyringe';
 import { ChatHistoryTool } from './chat-history-tool';
 import { AgentManagementService } from '../../../../agent/agent-management-service';
+import { FileStorageManager } from '../../../../core/file-storage-manager';
 import { SessionManager } from '../../../../core/session-manager';
 import { PendingUserMessageService } from '../../../../chat/pending-user-message-service';
 import {
@@ -209,6 +220,7 @@ import {
 } from '../../../../voice/cartesia-speech-service';
 import { ChatHistoryService } from '../../../../chat/chat-history-service';
 import { type ChatSessionTaskMetadata, TaskService } from '../../../../task/task-service';
+import { getAgentWorkspaceId, resolveWorkspaceScope } from './workspace-scope';
 
 /**
  * Unified tool for chat management
@@ -743,6 +755,13 @@ export class ChatTool extends ChatInvocationTool {
         visionModelForSession,
         agentConfig.version ?? null
       );
+      const workspaceId = await this.resolveNewChatWorkspaceId(
+        args as unknown as Record<string, unknown>,
+        context
+      );
+      if (workspaceId) {
+        await this.persistChatWorkspaceId(sessionPath, workspaceId);
+      }
       if (createdSessionId) {
         taskMetadata = await this.ensureTaskForNewChatSession({
           sessionId: createdSessionId,
@@ -750,6 +769,7 @@ export class ChatTool extends ChatInvocationTool {
           agentId,
           agentName: agentConfig.name ?? agentId,
           title: this.isTextSendMessage(args) ? this.deriveTaskChatTitle(args.message) : null,
+          workspaceId,
           context,
         });
       }
@@ -906,12 +926,20 @@ export class ChatTool extends ChatInvocationTool {
       normalizeExplicitToolIds(agentConfig.toolIds),
       reasoningEffortForSession
     );
+    const workspaceId = await this.resolveNewChatWorkspaceId(
+      args as unknown as Record<string, unknown>,
+      context
+    );
+    if (workspaceId) {
+      await this.persistChatWorkspaceId(sessionPath, workspaceId);
+    }
     const taskMetadata = await this.ensureTaskForNewChatSession({
       sessionId,
       sessionPath,
       agentId,
       agentName: agentConfig.name ?? agentId,
       title: this.deriveTaskChatTitle(message),
+      workspaceId,
       context,
     });
 
@@ -983,11 +1011,10 @@ export class ChatTool extends ChatInvocationTool {
         finalization.finalMessage || finalization.lastAssistantMessage
           ? null
           : await this.waitForPersistedAssistantMessage(sessionPath);
-      const summaryText =
-        finalization.finalMessage ||
-        finalization.lastAssistantMessage ||
-        persistedAssistantMessage ||
-        AWAIT_FINAL_MESSAGE_TIMEOUT_TEXT;
+      const summaryText = this.resolveAwaitedResponseText({
+        finalization,
+        persistedAssistantMessage,
+      });
       const emailRelayFallbackSent = await this.maybePostEmailRelayFallback({
         sessionId,
         agentId,
@@ -1026,6 +1053,10 @@ export class ChatTool extends ChatInvocationTool {
           emailRelayFinalResponseMissing,
           awaitFinalMessage: true,
           awaitFinalMessageTimedOut: finalization.timedOut,
+          awaitFinalMessageBlockedByUnresolvedTodos:
+            finalization.unresolvedTodosPreventedFinalization === true,
+          awaitFinalMessageUnresolvedTodosMessage: finalization.unresolvedTodosMessage,
+          awaitFinalMessageResumeHint: finalization.unresolvedTodosResumeHint,
           awaitFinalMessagePartials: finalization.partials,
           ...(taskMetadata ? { task: taskMetadata } : {}),
         },
@@ -1104,6 +1135,10 @@ export class ChatTool extends ChatInvocationTool {
           emailRelayFinalResponseMissing,
           awaitFinalMessage: true,
           awaitFinalMessageTimedOut: finalization.timedOut,
+          awaitFinalMessageBlockedByUnresolvedTodos:
+            finalization.unresolvedTodosPreventedFinalization === true,
+          awaitFinalMessageUnresolvedTodosMessage: finalization.unresolvedTodosMessage,
+          awaitFinalMessageResumeHint: finalization.unresolvedTodosResumeHint,
           awaitFinalMessagePartials: finalization.partials,
           ...(taskMetadata ? { task: taskMetadata } : {}),
         },
@@ -1269,11 +1304,10 @@ export class ChatTool extends ChatInvocationTool {
         finalization.finalMessage || finalization.lastAssistantMessage
           ? null
           : await this.waitForPersistedAssistantMessage(sessionPath);
-      const summaryText =
-        finalization.finalMessage ||
-        finalization.lastAssistantMessage ||
-        persistedAssistantMessage ||
-        AWAIT_FINAL_MESSAGE_TIMEOUT_TEXT;
+      const summaryText = this.resolveAwaitedResponseText({
+        finalization,
+        persistedAssistantMessage,
+      });
       const emailRelayFallbackSent = await this.maybePostEmailRelayFallback({
         sessionId,
         agentId,
@@ -1310,6 +1344,10 @@ export class ChatTool extends ChatInvocationTool {
           emailRelayFinalResponseMissing,
           awaitFinalMessage: true,
           awaitFinalMessageTimedOut: finalization.timedOut,
+          awaitFinalMessageBlockedByUnresolvedTodos:
+            finalization.unresolvedTodosPreventedFinalization === true,
+          awaitFinalMessageUnresolvedTodosMessage: finalization.unresolvedTodosMessage,
+          awaitFinalMessageResumeHint: finalization.unresolvedTodosResumeHint,
           awaitFinalMessagePartials: finalization.partials,
         },
       };
@@ -1425,6 +1463,10 @@ export class ChatTool extends ChatInvocationTool {
         emailRelayFinalResponseMissing,
         awaitFinalMessage: true,
         awaitFinalMessageTimedOut: finalization.timedOut,
+        awaitFinalMessageBlockedByUnresolvedTodos:
+          finalization.unresolvedTodosPreventedFinalization === true,
+        awaitFinalMessageUnresolvedTodosMessage: finalization.unresolvedTodosMessage,
+        awaitFinalMessageResumeHint: finalization.unresolvedTodosResumeHint,
         awaitFinalMessagePartials: finalization.partials,
       },
     };
@@ -1530,9 +1572,19 @@ export class ChatTool extends ChatInvocationTool {
       finalMessage?: string;
       lastAssistantMessage?: string;
       finalMessageSource?: string;
+      unresolvedTodosPreventedFinalization?: boolean;
+      unresolvedTodosResumeHint?: string;
     };
     persistedAssistantMessage?: string | null;
   }): string {
+    if (
+      options.finalization.unresolvedTodosPreventedFinalization &&
+      !options.finalization.finalMessage &&
+      !options.finalization.lastAssistantMessage &&
+      !options.persistedAssistantMessage
+    ) {
+      return options.finalization.unresolvedTodosResumeHint ?? AWAIT_FINAL_MESSAGE_TIMEOUT_TEXT;
+    }
     return (
       options.finalization.finalMessage ||
       options.finalization.lastAssistantMessage ||
@@ -1681,7 +1733,9 @@ export class ChatTool extends ChatInvocationTool {
       completion_mode?: unknown;
       completionMode?: unknown;
       await_final_message?: boolean;
+      awaitFinalMessage?: boolean;
       await_response?: boolean;
+      awaitResponse?: boolean;
     },
     overrides?: {
       awaitFinalMessageOverride?: boolean;
@@ -1703,11 +1757,22 @@ export class ChatTool extends ChatInvocationTool {
       return explicitCompletionMode;
     }
 
-    if ((args as { await_final_message?: boolean }).await_final_message === true) {
-      return 'finalized';
+    const awaitFinalMessage =
+      typeof (args as { await_final_message?: unknown }).await_final_message === 'boolean'
+        ? (args as { await_final_message?: boolean }).await_final_message
+        : typeof (args as { awaitFinalMessage?: unknown }).awaitFinalMessage === 'boolean'
+          ? (args as { awaitFinalMessage?: boolean }).awaitFinalMessage
+          : undefined;
+    if (typeof awaitFinalMessage === 'boolean') {
+      return awaitFinalMessage ? 'finalized' : 'queued';
     }
 
-    const awaitResponse = (args as { await_response?: boolean }).await_response;
+    const awaitResponse =
+      typeof (args as { await_response?: unknown }).await_response === 'boolean'
+        ? (args as { await_response?: boolean }).await_response
+        : typeof (args as { awaitResponse?: unknown }).awaitResponse === 'boolean'
+          ? (args as { awaitResponse?: boolean }).awaitResponse
+          : undefined;
     if (awaitResponse === false) {
       return 'queued';
     }
@@ -1721,17 +1786,13 @@ export class ChatTool extends ChatInvocationTool {
     sessionPath?: string;
     timeoutMs: number | null;
     start: () => Promise<boolean> | boolean;
-  }): Promise<{
-    finalMessage?: string;
-    lastAssistantMessage?: string;
-    finalMessageSource?: string;
-    partials: FinalMessagePartial[];
-    timedOut: boolean;
-  }> {
+  }): Promise<AwaitFinalizedMessageResult> {
     const partials: FinalMessagePartial[] = [];
     let finalMessage: string | undefined;
     let lastAssistantMessage: string | undefined;
     let finalMessageSource: string | undefined;
+    let unresolvedTodosPreventedFinalization = false;
+    let unresolvedTodosMessage: string | undefined;
     let timedOut = false;
 
     let resolveFinal: (() => void) | null = null;
@@ -1742,15 +1803,26 @@ export class ChatTool extends ChatInvocationTool {
     let timelinePollIntervalId: NodeJS.Timeout | null = null;
     let deferredStopMessage: string | undefined;
 
+    const buildUnresolvedTodosResumeHint = () =>
+      [
+        `The child session ${options.sessionId} stopped before a final response because unresolved todos still block finalization.`,
+        'Queue a follow-up on the existing session instead of starting a new one:',
+        `p1_chat queue_message with session_id: "${options.sessionId}", resume_inactive_session: true, and message: "Continue this existing session and finish the unresolved todos before finalizing."`,
+        unresolvedTodosMessage ? `\n${unresolvedTodosMessage}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
     const canResolveVisibleAssistantMessage = async () => {
       if (wasSessionClarificationRequested(options.sessionId)) {
+        unresolvedTodosPreventedFinalization = false;
+        unresolvedTodosMessage = undefined;
         return true;
       }
       if (wasSessionFinalized(options.sessionId)) {
+        unresolvedTodosPreventedFinalization = false;
+        unresolvedTodosMessage = undefined;
         return true;
-      }
-      if (options.sessionId.startsWith('task-')) {
-        return false;
       }
       if (options.sessionPath) {
         try {
@@ -1764,6 +1836,8 @@ export class ChatTool extends ChatInvocationTool {
               return status !== 'done' && status !== 'completed' && status !== 'cancelled';
             });
             if (unresolvedTodos.length > 0) {
+              unresolvedTodosPreventedFinalization = true;
+              unresolvedTodosMessage = `Cannot finalize: ${unresolvedTodos.length} todo(s) are not resolved.`;
               return false;
             }
           }
@@ -1774,7 +1848,17 @@ export class ChatTool extends ChatInvocationTool {
       try {
         const todoService = container.resolve(SessionTodoService);
         const todoCheck = await todoService.checkCanFinalize(options.agentId, options.sessionId);
-        return todoCheck.canFinalize;
+        if (!todoCheck.canFinalize) {
+          unresolvedTodosPreventedFinalization = true;
+          unresolvedTodosMessage = todoCheck.unresolvedMessage ?? todoCheck.error;
+          return false;
+        }
+        unresolvedTodosPreventedFinalization = false;
+        unresolvedTodosMessage = undefined;
+        if (options.sessionId.startsWith('task-')) {
+          return false;
+        }
+        return true;
       } catch {
         return false;
       }
@@ -1845,6 +1929,12 @@ export class ChatTool extends ChatInvocationTool {
           return;
         }
         if (await tryResolveFromTimeline()) {
+          return;
+        }
+        if (lastAssistantMessage && deferredStopMessage && !unresolvedTodosPreventedFinalization) {
+          finalMessage = lastAssistantMessage;
+          finalMessageSource = 'assistant_message';
+          resolveFinal?.();
           return;
         }
         if (!finalMessage && !lastAssistantMessage && deferredStopMessage) {
@@ -2017,7 +2107,18 @@ export class ChatTool extends ChatInvocationTool {
         clearTimeout(timeoutId);
       }
       unsubscribeFromGlobalSessionEvents(subscriber);
-      return { finalMessage, lastAssistantMessage, finalMessageSource, partials, timedOut: true };
+      return {
+        finalMessage,
+        lastAssistantMessage,
+        finalMessageSource,
+        partials,
+        timedOut: true,
+        unresolvedTodosPreventedFinalization,
+        unresolvedTodosMessage,
+        unresolvedTodosResumeHint: unresolvedTodosPreventedFinalization
+          ? buildUnresolvedTodosResumeHint()
+          : undefined,
+      };
     }
 
     await finalPromise;
@@ -2039,6 +2140,11 @@ export class ChatTool extends ChatInvocationTool {
       finalMessageSource,
       partials,
       timedOut,
+      unresolvedTodosPreventedFinalization,
+      unresolvedTodosMessage,
+      unresolvedTodosResumeHint: unresolvedTodosPreventedFinalization
+        ? buildUnresolvedTodosResumeHint()
+        : undefined,
     };
   }
 
@@ -2413,6 +2519,29 @@ export class ChatTool extends ChatInvocationTool {
     });
   }
 
+  private async persistChatWorkspaceId(sessionPath: string, workspaceId: string): Promise<void> {
+    const normalizedWorkspaceId = workspaceId.trim();
+    if (!normalizedWorkspaceId) {
+      return;
+    }
+
+    const configPath = path.join(sessionPath, 'session-config.json');
+    let existing: Record<string, unknown> = {};
+    if (fs.existsSync(configPath)) {
+      try {
+        existing = JSON.parse(await fs.promises.readFile(configPath, 'utf-8'));
+      } catch (error) {
+        console.warn('[ChatTool] Failed to parse session config while persisting workspace:', error);
+      }
+    }
+
+    await writeSessionConfigFile(configPath, {
+      ...existing,
+      workspaceId: normalizedWorkspaceId,
+      updatedAt: new Date().toISOString(),
+    });
+  }
+
   private readSessionRequestedByEmail(sessionPath: string): string | null {
     const sessionConfig = readSessionConfig(sessionPath);
     const remoteAuth =
@@ -2446,6 +2575,7 @@ export class ChatTool extends ChatInvocationTool {
     agentId: string;
     agentName?: string | null;
     title?: string | null;
+    workspaceId?: string | null;
     context?: ToolExecutionContext;
   }): Promise<ChatSessionTaskMetadata | null> {
     const taskService = this.resolveTaskService();
@@ -2461,7 +2591,9 @@ export class ChatTool extends ChatInvocationTool {
         ? params.context.metadata.taskId.trim()
         : null;
     let parentTaskId: string | null = null;
-    let workspaceId: string | null = null;
+    let workspaceId = typeof params.workspaceId === 'string' && params.workspaceId.trim()
+      ? params.workspaceId.trim()
+      : null;
     let requestedByEmail = this.readSessionRequestedByEmail(params.sessionPath);
 
     if (parentSessionId && parentSessionId !== 'hidden' && parentSessionId !== params.sessionId) {
@@ -2469,10 +2601,12 @@ export class ChatTool extends ChatInvocationTool {
       if (parentTask) {
         parentTaskId = parentTask.id;
         const parentRecord = parentTask as Record<string, unknown>;
-        workspaceId =
-          typeof parentRecord.workspaceId === 'string' && parentRecord.workspaceId.trim()
-            ? parentRecord.workspaceId.trim()
-            : null;
+        if (!workspaceId) {
+          workspaceId =
+            typeof parentRecord.workspaceId === 'string' && parentRecord.workspaceId.trim()
+              ? parentRecord.workspaceId.trim()
+              : null;
+        }
       } else if (parentAgentId) {
         const parentSessionPath = this.getSessionPath(parentAgentId, parentSessionId);
         const parentConfig = readSessionConfig(parentSessionPath);
@@ -2496,7 +2630,7 @@ export class ChatTool extends ChatInvocationTool {
           requestedByEmail: parentRequestedByEmail,
         });
         parentTaskId = parentMetadata?.taskId ?? null;
-        workspaceId = parentMetadata?.workspaceId ?? parentWorkspaceId;
+        workspaceId = workspaceId ?? parentMetadata?.workspaceId ?? parentWorkspaceId;
         requestedByEmail = requestedByEmail ?? parentRequestedByEmail;
       }
     }
@@ -2507,6 +2641,10 @@ export class ChatTool extends ChatInvocationTool {
         typeof sessionConfig?.workspaceId === 'string' && sessionConfig.workspaceId.trim()
           ? sessionConfig.workspaceId.trim()
           : null;
+    }
+
+    if (!workspaceId) {
+      workspaceId = (await this.resolveAgentWorkspaceId(params.agentId)) ?? null;
     }
 
     const taskMetadata = await taskService.ensureTaskForChatSession({
@@ -2521,6 +2659,39 @@ export class ChatTool extends ChatInvocationTool {
     });
     await this.persistChatSessionTaskMetadata(params.sessionPath, taskMetadata, requestedByEmail);
     return taskMetadata;
+  }
+
+  private async resolveNewChatWorkspaceId(
+    args: Record<string, unknown>,
+    context?: ToolExecutionContext
+  ): Promise<string | null> {
+    try {
+      const storageManager = container.resolve(FileStorageManager);
+      const workspaceScope = await resolveWorkspaceScope(
+        storageManager,
+        {
+          workspaceId:
+            typeof args.workspaceId === 'string'
+              ? args.workspaceId
+              : typeof args.workspace_id === 'string'
+                ? args.workspace_id
+                : undefined,
+        },
+        context
+      );
+      return workspaceScope.workspaceId ?? workspaceScope.defaultWorkspaceId ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async resolveAgentWorkspaceId(agentId: string): Promise<string | undefined> {
+    try {
+      const agent = await this.agentService.getAgent(agentId, { skipProviderHydration: true });
+      return getAgentWorkspaceId(agent);
+    } catch {
+      return undefined;
+    }
   }
 
   private resolveInvocationAgentConfig(

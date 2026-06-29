@@ -91,8 +91,8 @@ export abstract class ChatInvocationTool extends BaseTool {
     return `chat-${Date.now().toString(36)}-${entropy}`;
   }
 
-  protected getSessionPath(_agentId: string, sessionId: string): string {
-    return path.join(PathManager.getUserDataPath(), 'sessions', sessionId);
+  protected getSessionPath(agentId: string, sessionId: string): string {
+    return path.join(PathManager.getUserDataPath(), 'agents', agentId, 'sessions', sessionId);
   }
 
   protected resolveExistingSession(
@@ -102,6 +102,10 @@ export abstract class ChatInvocationTool extends BaseTool {
     const directSessionPath = this.getSessionPath(agentId, sessionId);
     if (fs.existsSync(directSessionPath)) {
       return { agentId, sessionPath: directSessionPath };
+    }
+    const legacySessionPath = path.join(PathManager.getUserDataPath(), 'sessions', sessionId);
+    if (fs.existsSync(legacySessionPath)) {
+      return { agentId, sessionPath: legacySessionPath };
     }
     return null;
   }

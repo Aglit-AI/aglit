@@ -143,6 +143,27 @@ const shouldUseFastTaskList = (args: TaskToolArgs): boolean =>
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value);
 
+const isExplicitCreateChatTask = (task: Task): boolean => {
+  const sequence = isRecord(task.sequence) ? task.sequence : null;
+  const toolNode = isRecord(sequence?.tool) ? sequence.tool : null;
+  const config = isRecord(toolNode?.config) ? toolNode.config : null;
+  const toolId =
+    parseOptionalNonEmptyString(config?.toolId) === 'p1_system_chat'
+      ? 'p1_chat'
+      : parseOptionalNonEmptyString(config?.toolId);
+  if (toolNode?.type !== 'call-tool' || toolId !== 'p1_chat') {
+    return false;
+  }
+  const args = isRecord(config?.arguments) ? config.arguments : {};
+  if (parseOptionalNonEmptyString(args.action)?.toLowerCase() !== 'send_message') {
+    return false;
+  }
+  return Boolean(
+    parseOptionalNonEmptyString(args.create_session_id) ??
+      parseOptionalNonEmptyString(args.createSessionId)
+  );
+};
+
 const resolveTaskAutoApproveDefault = (task: Task): boolean => {
   const sequence = isRecord(task.sequence) ? task.sequence : null;
   const toolNode = isRecord(sequence?.tool) ? sequence.tool : null;
@@ -1245,6 +1266,7 @@ export class TaskTool extends BaseTool {
       typeof args.sessionId === 'string' && args.sessionId.trim().length > 0
         ? args.sessionId.trim()
         : undefined;
+    const shouldInheritTopLevelSessionId = !isExplicitCreateChatTask(task);
     const topLevelProvider =
       typeof args.provider === 'string' && args.provider.trim().length > 0
         ? args.provider.trim()
@@ -1292,7 +1314,7 @@ export class TaskTool extends BaseTool {
         ...(typeof executionContext?.suppressDesktopFocus === 'boolean'
           ? { suppressDesktopFocus: executionContext.suppressDesktopFocus }
           : {}),
-        ...(topLevelSessionId ? { sessionId: topLevelSessionId } : {}),
+        ...(topLevelSessionId && shouldInheritTopLevelSessionId ? { sessionId: topLevelSessionId } : {}),
       },
     };
 

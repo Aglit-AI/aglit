@@ -37,7 +37,6 @@ import {
   DesktopViewPreview,
   FileDeletePreview,
   FileUpdatePreview,
-  FileViewPreview,
   FileWritePreview,
   TerminalSnapshotPreview,
   getLanguageFromPath,
@@ -133,6 +132,7 @@ import {
   FileSearchRequest,
   FileSearchResponse,
   FileViewRequest,
+  FileViewResponse,
   FinalizeMessageRequest,
   FinalizeMessageResponse,
   GetAgentRequest,
@@ -722,8 +722,39 @@ function FormattedToolRequestAndResponseComponent({
       ? (previewStream?.appIcon ?? deriveToolIcon('p1_browser') ?? previewResolution?.streamIcon ?? null)
       : (previewResolution?.streamIcon ?? null);
 
-  // Standard field names - all tools should use these
-  const filePath = args.file_path as string | undefined;
+  const resultRecord = result && typeof result === 'object' ? (result as Record<string, unknown>) : null;
+  const resultEnvelopeMeta = (resultRecord?._meta as Record<string, unknown> | undefined) ?? null;
+  const resultAssetEventMetadata = (
+    resultEnvelopeMeta?.assetEvent as Record<string, unknown> | undefined
+  )?.metadata as Record<string, unknown> | undefined;
+  const previewAssetEventMetadata = (previewMeta?.assetEvent as Record<string, unknown> | undefined)
+    ?.metadata as Record<string, unknown> | undefined;
+  const assetEventMetadata = previewAssetEventMetadata ?? resultAssetEventMetadata;
+  // Standard field names - all tools should use these, but older executions may
+  // carry paths through result metadata or camelCase result fields.
+  const filePath =
+    toTrimmedString(args.file_path) ??
+    toTrimmedString(args.filePath) ??
+    toTrimmedString(args.path) ??
+    toTrimmedString(args.assetPath) ??
+    toTrimmedString(resultRecord?.filePath) ??
+    toTrimmedString(resultRecord?.file_path) ??
+    toTrimmedString(resultRecord?.path) ??
+    toTrimmedString(resultRecord?.assetPath) ??
+    toTrimmedString(resultRecord?.outputPath) ??
+    toTrimmedString(resultEnvelopeMeta?.filePath) ??
+    toTrimmedString(resultEnvelopeMeta?.file_path) ??
+    toTrimmedString(resultEnvelopeMeta?.path) ??
+    toTrimmedString(resultEnvelopeMeta?.assetPath) ??
+    toTrimmedString(resultEnvelopeMeta?.resource_link) ??
+    toTrimmedString(previewMeta?.filePath) ??
+    toTrimmedString(previewMeta?.file_path) ??
+    toTrimmedString(previewMeta?.path) ??
+    toTrimmedString(previewMeta?.assetPath) ??
+    toTrimmedString(previewMeta?.resource_link) ??
+    toTrimmedString(assetEventMetadata?.filePath) ??
+    toTrimmedString(assetEventMetadata?.path) ??
+    undefined;
   const content =
     (args.content as string | undefined) ?? (args.target_content as string | undefined);
   const language = getLanguageFromPath(filePath);
@@ -746,26 +777,6 @@ function FormattedToolRequestAndResponseComponent({
       : undefined) ??
     (args.previewDiff as string | undefined) ??
     (args.diff as string | undefined);
-  const assetEventMetadata = (previewMeta?.assetEvent as Record<string, unknown> | undefined)
-    ?.metadata as Record<string, unknown> | undefined;
-  const viewMimeType =
-    (resultMeta?.mimeType as string | undefined) ??
-    (previewMeta?.mimeType as string | undefined) ??
-    (assetEventMetadata?.mimeType as string | undefined);
-
-  const resultContent = useMemo(() => {
-    if (!result) return null;
-    if (typeof result === 'string') return result;
-    if (typeof result === 'object') {
-      const r = result as Record<string, unknown>;
-      if ('content' in r) return r.content as string;
-      if ('output' in r) return r.output as string;
-      if ('text' in r) return r.text as string;
-      if ('data' in r) return r.data as string;
-    }
-    return null;
-  }, [result]);
-
   const fallbackRequest = developerModeEnabled
     ? renderFallbackGrid(`${normalizedToolId || toolId} Request`, argsRecord, execution.isError)
     : null;
@@ -777,8 +788,35 @@ function FormattedToolRequestAndResponseComponent({
       )
     : null;
 
-  // Extract action for consolidated file tool
-  const fileAction = args.action as string | undefined;
+  const legacyFileActionByToolId: Record<string, string> = {
+    p1_file_view: 'view',
+    p1_file_read: 'view',
+    p1_file_write: 'write',
+    p1_file_update: 'update',
+    p1_file_delete: 'delete',
+    p1_file_search: 'search',
+    p1_file_search_paths: 'search_paths',
+    p1_file_search_content: 'search_content',
+    p1_file_open: 'open',
+    p1_file_patch: 'patch',
+    p1_file_annotate: 'annotate',
+    p1_file_image_analyze: 'image_analyze',
+    p1_file_image_to_text: 'image_to_text',
+  };
+  // Extract action for consolidated file tool. Legacy executions used suffixed
+  // tool ids, and some persisted records only have the action in metadata.
+  const fileAction =
+    (toTrimmedString(args.action) === 'read' ? 'view' : toTrimmedString(args.action)) ??
+    legacyFileActionByToolId[normalizedToolId] ??
+    legacyFileActionByToolId[rawNormalizedToolId] ??
+    legacyFileActionByToolId[toolId] ??
+    (toTrimmedString(previewMeta?.action) === 'read'
+      ? 'view'
+      : toTrimmedString(previewMeta?.action)) ??
+    (toTrimmedString(resultEnvelopeMeta?.action) === 'read'
+      ? 'view'
+      : toTrimmedString(resultEnvelopeMeta?.action)) ??
+    undefined;
 
   const renderBrowserExecuteJavascript = () => {
     if (showResponse) {
@@ -878,7 +916,11 @@ function FormattedToolRequestAndResponseComponent({
   };
 
   // Type-safe switch using TypedToolId - legacy names will fail type check
-  const typedToolId = toolId as TypedToolId;
+  const typedToolId = (
+    legacyFileActionByToolId[normalizedToolId] || legacyFileActionByToolId[rawNormalizedToolId]
+      ? 'p1_file'
+      : toolId
+  ) as TypedToolId;
   switch (typedToolId) {
     // Consolidated File Tool (p1_file with action parameter)
     case 'p1_file':
@@ -923,11 +965,11 @@ function FormattedToolRequestAndResponseComponent({
             );
           }
           return (
-            <FileViewPreview
-              filePath={filePath!}
-              content={showResponse ? (resultContent ?? undefined) : undefined}
-              language={language}
-              mimeType={showResponse ? viewMimeType : undefined}
+            <FileViewResponse
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={previewMeta}
             />
           );
         case 'image_analyze':

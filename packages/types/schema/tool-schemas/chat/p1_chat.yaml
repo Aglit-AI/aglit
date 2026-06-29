@@ -474,7 +474,6 @@ p1_chat:
   inputSchema:
     oneOf:
       - $ref: ./send_message.yaml#/$defs/P1ChatSendMessageInput
-      - $ref: ./send_message_2.yaml#/$defs/P1ChatSendMessage2Input
       - $ref: ./queue_message.yaml#/$defs/P1ChatQueueMessageInput
       - $ref: ./view.yaml#/$defs/P1ChatViewInput
       - $ref: ./list.yaml#/$defs/P1ChatListInput
@@ -496,7 +495,6 @@ p1_chat:
       propertyName: action
       mapping:
         send_message: ./send_message.yaml#/$defs/P1ChatSendMessageInput
-        send_message_2: ./send_message_2.yaml#/$defs/P1ChatSendMessage2Input
         queue_message: ./queue_message.yaml#/$defs/P1ChatQueueMessageInput
         view: ./view.yaml#/$defs/P1ChatViewInput
         list: ./list.yaml#/$defs/P1ChatListInput

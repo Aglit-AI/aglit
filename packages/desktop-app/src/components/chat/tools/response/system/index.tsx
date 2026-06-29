@@ -330,26 +330,26 @@ const TaskCard = ({
   const preview = extractTaskPreview(task);
 
   const accentClasses = {
-    slate: 'border-slate-800/70 bg-slate-900/60',
-    emerald: 'border-emerald-900/60 bg-emerald-950/20',
-    blue: 'border-slate-700/60 bg-slate-950/40',
-    rose: 'border-rose-900/60 bg-rose-950/20',
+    slate: 'border-black/10 bg-white/55 text-black',
+    emerald: 'border-black/10 bg-white/55 text-black',
+    blue: 'border-black/10 bg-white/55 text-black',
+    rose: 'border-rose-200/70 bg-rose-50/80 text-rose-700',
   }[accent];
 
   return (
     <div className={`space-y-3 rounded border p-3 ${accentClasses}`}>
-      <div className="flex flex-wrap items-center gap-1.5 text-slate-200">
+      <div className="flex flex-wrap items-center gap-1.5 text-current">
         <span className="text-xs font-medium">{name || 'Task'}</span>
         <TaskIdAnchorLink taskId={taskId} displayId={taskDisplayId} />
         {status && (
-          <span className="rounded-full border border-slate-600/40 bg-slate-800/40 px-2 py-0.5 text-[11px] text-slate-300">
+          <span className="rounded-full border border-black/10 bg-white/70 px-2 py-0.5 text-[11px] text-black/70">
             {status}
           </span>
         )}
       </div>
-      {description && <div className="text-xs text-slate-300">{description}</div>}
+      {description && <div className="text-xs text-black/70">{description}</div>}
       {(preview.imageUrl || preview.previewUrl) && (
-        <div className="rounded-lg border border-slate-700/70 bg-slate-950/60 p-2">
+        <div className="rounded-lg border border-black/10 bg-white/70 p-2">
           {preview.imageUrl && (
             <img
               src={preview.imageUrl}
@@ -363,15 +363,15 @@ const TaskCard = ({
               href={preview.previewUrl}
               target="_blank"
               rel="noreferrer"
-              className="block text-xs text-blue-300 hover:text-blue-200 hover:underline break-all"
+              className="block text-xs text-sky-700 hover:text-sky-900 hover:underline break-all"
             >
               {preview.title || preview.previewUrl}
             </a>
           ) : preview.title ? (
-            <div className="text-xs text-slate-200">{preview.title}</div>
+            <div className="text-xs text-black">{preview.title}</div>
           ) : null}
           {preview.subtitle && (
-            <div className="mt-1 text-[11px] text-slate-400">{preview.subtitle}</div>
+            <div className="mt-1 text-[11px] text-black/60">{preview.subtitle}</div>
           )}
         </div>
       )}
@@ -380,7 +380,7 @@ const TaskCard = ({
           {categories.map(category => (
             <span
               key={String(category)}
-              className="rounded-full border border-slate-600/40 bg-slate-800/40 px-2 py-0.5 text-slate-300"
+              className="rounded-full border border-black/10 bg-white/70 px-2 py-0.5 text-black/70"
             >
               {String(category)}
             </span>
@@ -395,13 +395,13 @@ const TaskCard = ({
       />
       {triggerJson && (
         <div className="space-y-1">
-          <div className="text-xs text-slate-500">{t('toolResponse.labels.trigger')}</div>
+          <div className="text-xs text-black/60">{t('toolResponse.labels.trigger')}</div>
           <CodeBlock code={triggerJson} />
         </div>
       )}
       {sequenceJson && (
         <div className="space-y-1">
-          <div className="text-xs text-slate-500">{t('toolResponse.labels.sequence')}</div>
+          <div className="text-xs text-black/60">{t('toolResponse.labels.sequence')}</div>
           <CodeBlock code={sequenceJson} />
         </div>
       )}
@@ -1857,7 +1857,7 @@ export const CreateOrUpdateBrowserProfileResponse = memo(
     return (
       <div className="space-y-1.5">
         <div
-          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
+          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-600' : 'text-black'}`}
         >
           {hasError ? <XCircle size={12} /> : <Globe size={12} />}
           <span className="font-medium">
@@ -3369,7 +3369,7 @@ export const CreateOrUpdateTaskResponse = memo(
             { label: t('toolResponse.labels.clonedFrom'), value: clonedFrom, mono: true },
           ]}
         />
-        {task && <TaskCard task={task} accent={hasError ? 'rose' : 'emerald'} />}
+        {task && <TaskCard task={task} accent={hasError ? 'rose' : 'slate'} />}
       </div>
     );
   }
@@ -3385,7 +3385,7 @@ export const ListTasksResponse = memo(({ isError, result, _meta }: ToolResponseP
   return (
     <div className="space-y-1.5">
       <div
-        className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
+        className={`flex items-center gap-1.5 ${hasError ? 'text-rose-600' : 'text-black'}`}
       >
         {hasError ? <XCircle size={12} /> : <List size={12} />}
         <span className="font-medium">
@@ -3421,7 +3421,7 @@ export const ViewTaskResponse = memo(({ args, isError, result, _meta }: ToolResp
   return (
     <div className="space-y-1.5">
       <div
-        className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
+        className={`flex items-center gap-1.5 ${hasError ? 'text-rose-600' : 'text-black'}`}
       >
         {hasError ? <XCircle size={12} /> : <Eye size={12} />}
         <span className="font-medium">

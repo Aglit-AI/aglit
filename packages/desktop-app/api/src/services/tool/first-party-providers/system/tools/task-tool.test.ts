@@ -294,6 +294,73 @@ describe('TaskTool', () => {
     );
   });
 
+  it('does not inherit top-level sessionId for explicit create-chat task runs', async () => {
+    mockResolveWorkspaceScope.mockResolvedValue({
+      workspaceId: undefined,
+      defaultWorkspaceId: 'default-workspace',
+    });
+
+    const scheduler = {
+      runTaskNow: jest.fn().mockResolvedValue({
+        runId: 'run-create-chat',
+        sessionId: 'run-create-chat',
+      }),
+    };
+
+    mockContainerResolve.mockImplementation((token: { name?: string }) => {
+      if (token?.name === 'FileStorageManager') {
+        return {};
+      }
+      if (token?.name === 'TaskSchedulerService') {
+        return scheduler;
+      }
+      if (token?.name === 'AgentManagementService') {
+        return { getAgent: jest.fn() };
+      }
+      return scheduler;
+    });
+
+    const taskService = {
+      getTask: jest.fn().mockResolvedValue({
+        id: 'task-create-chat',
+        name: 'Create Chat Task',
+        sequence: {
+          tool: {
+            type: 'call-tool',
+            config: {
+              toolId: 'p1_chat',
+              agentId: 'configured-agent',
+              arguments: {
+                action: 'send_message',
+                message: 'Start work',
+                create_session_id: '{{workflow.runId}}',
+                await_final_message: false,
+              },
+            },
+          },
+        },
+      }),
+    };
+
+    const tool = new TaskTool(taskService as any, {} as any);
+    const result = await tool.execute(
+      {
+        action: 'run',
+        taskId: 'task-create-chat',
+        sessionId: 'run-create-chat',
+      },
+      {
+        agentId: 'root-agent',
+      } as any
+    );
+
+    expect(result.isError).toBe(false);
+    const [, runOptions] = scheduler.runTaskNow.mock.calls[0] ?? [];
+    expect(JSON.stringify(runOptions.runtime?.toolExecutionContext ?? {})).not.toContain(
+      'sessionId'
+    );
+  });
+
   it('returns the task sequence agent for task runs', async () => {
     mockResolveWorkspaceScope.mockResolvedValue({
       workspaceId: undefined,

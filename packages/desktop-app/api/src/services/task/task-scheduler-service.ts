@@ -2419,12 +2419,16 @@ export class TaskSchedulerService {
     }
     const startedAt = new Date();
     const runId = randomUUID();
+    const triggerSource = options?.triggerSource ?? 'time';
     const persistedTask = (await this.taskService.getTask(task.id).catch(() => null)) ?? task;
     const latestRun = await this.getLatestTaskRun(task.id);
+    const shouldUseFreshRunSession =
+      (triggerSource === 'manual' || triggerSource === 'scenario') &&
+      this.isCreateChatTaskWithExplicitSession(task);
     const taskSessionId =
-      this.getExistingTaskSessionId(persistedTask) ??
-      this.getExistingTaskSessionId(task) ??
-      this.getTaskRunResumeSessionId(latestRun) ??
+      (shouldUseFreshRunSession ? null : this.getExistingTaskSessionId(persistedTask)) ??
+      (shouldUseFreshRunSession ? null : this.getExistingTaskSessionId(task)) ??
+      (shouldUseFreshRunSession ? null : this.getTaskRunResumeSessionId(latestRun)) ??
       runId;
     appendTaskSchedulerDebugLog('task.session.resolve', {
       taskId: task.id,
@@ -2437,7 +2441,6 @@ export class TaskSchedulerService {
     if (!configuredAgentId) {
       throw new Error(`Task ${task.id} is missing sequence.tool.config.agentId`);
     }
-    const triggerSource = options?.triggerSource ?? 'time';
     const workflowContext: WorkflowContext = {
       taskId: task.id,
       taskName: task.name,
@@ -2506,6 +2509,27 @@ export class TaskSchedulerService {
       ...(configuredAgentId ? { agentId: configuredAgentId } : {}),
       completion: this.executeTask(task, workflowContext, startedAt, options),
     };
+  }
+
+  private isCreateChatTaskWithExplicitSession(task: Task): boolean {
+    const node = task.sequence?.tool as TaskActionNode | undefined;
+    if (!node || node.type !== 'call-tool') {
+      return false;
+    }
+    const scheduledToolId =
+      node.config.toolId === 'p1_system_chat' ? TOOL_IDS.chat : node.config.toolId;
+    if (scheduledToolId !== TOOL_IDS.chat) {
+      return false;
+    }
+    const args = isRecord(node.config.arguments) ? node.config.arguments : {};
+    const action = typeof args.action === 'string' ? args.action.trim().toLowerCase() : '';
+    if (action !== 'send_message') {
+      return false;
+    }
+    return (
+      coerceOptionalString(args.create_session_id) !== null ||
+      coerceOptionalString(args.createSessionId) !== null
+    );
   }
 
   private async getLatestTaskRun(taskId: string): Promise<TaskRunDetail | null> {
@@ -3315,6 +3339,8 @@ export class TaskSchedulerService {
       scheduledToolId === TOOL_IDS.chat &&
       typeof toolNodeArgs.action === 'string' &&
       toolNodeArgs.action.trim().toLowerCase() === 'send_message';
+    const isAsyncChatLaunchTask =
+      isChatSendMessageTask && !isAwaitFinalMessageRequested(toolNodeArgs);
     if (isChatSendMessageTask && isPlaceholderTaskPrompt(toolNodeArgs.message)) {
       throw new Error(
         `Task "${task.name || task.id}" has no concrete chat prompt. Edit the task description/sequence before running it.`
@@ -3364,7 +3390,7 @@ export class TaskSchedulerService {
       typeof failureReason === 'string' &&
       /^Timed out waiting for final message in session /.test(failureReason);
 
-    if (runStatus === 'succeeded' && isChatSendMessageTask) {
+    if (runStatus === 'succeeded' && isChatSendMessageTask && !isAsyncChatLaunchTask) {
       const handoff = this.readTaskRunUserHandoff(provisionalRun);
       if (handoff) {
         await this.recordUserHandoffRunningTaskRun(
@@ -3413,7 +3439,7 @@ export class TaskSchedulerService {
       return;
     }
 
-    if (runStatus === 'succeeded' && isChatSendMessageTask) {
+    if (runStatus === 'succeeded' && isChatSendMessageTask && !isAsyncChatLaunchTask) {
       runStatus = 'failed';
       failureReason =
         'Task chat session ended before reaching respond_to_user, request_clarification, or resolving all todos.';
@@ -3581,7 +3607,8 @@ export class TaskSchedulerService {
     );
 
     const resolvedArgs = resolveToolArguments(node.config.arguments ?? {}, context);
-    const toolArgs = isRecord(resolvedArgs) ? { ...resolvedArgs } : {};
+    const resolvedTaskArgs = isRecord(resolvedArgs) ? { ...resolvedArgs } : {};
+    const toolArgs = { ...resolvedTaskArgs };
     if (isRecord(context.runtime?.toolArguments)) {
       Object.assign(toolArgs, context.runtime.toolArguments);
     }
@@ -3591,6 +3618,16 @@ export class TaskSchedulerService {
     const isNativeOpenUrl = scheduledToolId === NATIVE_BROWSER_OPEN_URL_TOOL_ID;
     const action = typeof toolArgs.action === 'string' ? toolArgs.action.trim().toLowerCase() : '';
     const isChatSendMessage = scheduledToolId === TOOL_IDS.chat && action === 'send_message';
+    const configuredCreateSessionId =
+      coerceOptionalString(resolvedTaskArgs.createSessionId) ??
+      coerceOptionalString(resolvedTaskArgs.create_session_id);
+    const configuredExistingSessionId =
+      coerceOptionalString(resolvedTaskArgs.sessionId) ??
+      coerceOptionalString(resolvedTaskArgs.session_id);
+    if (isChatSendMessage && configuredCreateSessionId && !configuredExistingSessionId) {
+      delete toolArgs.sessionId;
+      delete toolArgs.session_id;
+    }
     if (configuredTaskAgentId) {
       if (isChatSendMessage) {
         (toolArgs as Partial<SendMessageInput>).agent_id = configuredTaskAgentId;
@@ -3700,10 +3737,16 @@ export class TaskSchedulerService {
       }
     }
 
+    const createChatSessionId =
+      isChatSendMessage && !coerceOptionalString(toolArgs.sessionId) && !coerceOptionalString(toolArgs.session_id)
+        ? (coerceOptionalString(toolArgs.createSessionId) ??
+          coerceOptionalString(toolArgs.create_session_id) ??
+          implicitCreateSessionId)
+        : null;
     const executionAgentId = isChatSendMessage ? undefined : configuredTaskAgentId;
     const baseExecutionContext = {
       id: `task:${task.id}:${context.runId}:${node.id}`,
-      sessionId: implicitCreateSessionId
+      sessionId: createChatSessionId
         ? 'hidden'
         : (coerceOptionalString(runtimeExecutionContext.sessionId) ??
           coerceOptionalString(toolArgs.sessionId) ??
@@ -3952,7 +3995,7 @@ export class TaskSchedulerService {
     const nodeExecutionContext = isChatSendMessage ? baseExecutionContext : executionContext;
     const result = await this.toolsProviderService.executeTool(scheduledToolId, toolArgs, {
       ...nodeExecutionContext,
-      sessionId: implicitCreateSessionId ? executionContext.sessionId : ensuredTaskSessionId,
+      sessionId: createChatSessionId ? executionContext.sessionId : ensuredTaskSessionId,
     });
     const resultIsError = isToolError(result);
     const providerLimitMessage = getProviderLimitMessage(result);

@@ -2,7 +2,7 @@ import { useTypedTranslation } from '@/i18n';
 
 import { memo } from 'react';
 
-import { Eye, FileEdit, FilePlus, Trash2 } from 'lucide-react';
+import { Eye, FileEdit, FilePlus, FileText, Trash2 } from 'lucide-react';
 
 import { CodePreview } from '../live-stream/CodePreview';
 import { SplitDiffPreview } from '../live-stream/SplitDiffPreview';
@@ -96,11 +96,7 @@ export const FileUpdatePreview = memo(
     const isPatch = typeof action === 'string' && action.trim().toLowerCase() === 'patch';
     const diffStats = summarizeDiff(diff);
     const leadingIcon = isPatch ? (
-      <img
-        src="/icons/textedit-app-macos.png"
-        alt=""
-        className="h-3 w-3 rounded-[2px] object-contain"
-      />
+      <FileText size={12} className="text-sky-400" />
     ) : (
       <FileEdit size={12} />
     );

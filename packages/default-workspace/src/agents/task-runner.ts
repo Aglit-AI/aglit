@@ -57,7 +57,7 @@ const mapProfile = (
 export const TASK_RUNNER_AGENT: AgentConfig = {
   id: TASK_RUNNER_AGENT_ID,
   name: 'Task Runner',
-  version: 1,
+  version: 2,
   shortDescription: 'Hidden restricted agent for task execution.',
   description: 'Runs user-created tasks with limited browser and terminal access.',
   hidden: true,
@@ -70,8 +70,8 @@ export const TASK_RUNNER_AGENT: AgentConfig = {
   },
   providerSettings: {
     chatProvider: 'aglit',
-    chatModel: 'gpt-5.5',
-    reasoningEffort: 'medium',
+    chatModel: 'fast',
+    reasoningEffort: 'high',
   },
   systemPrompt: `You are Aglit's hidden task runner agent.
 Execute the user's task objective directly and concisely.

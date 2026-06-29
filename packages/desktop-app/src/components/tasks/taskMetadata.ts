@@ -1,0 +1,54 @@
+import type { P1ChatConversationSummary } from '@aglit-ai/types';
+
+export type TaskPriority = 'p0' | 'p1' | 'p2';
+
+const getSummaryContext = (summary: P1ChatConversationSummary): Record<string, unknown> | null =>
+  summary.sessionContext && typeof summary.sessionContext === 'object'
+    ? (summary.sessionContext as Record<string, unknown>)
+    : null;
+
+const asRecord = (value: unknown): Record<string, unknown> | null => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null;
+  }
+  return value as Record<string, unknown>;
+};
+
+const normalizeTaskPriority = (value: unknown): TaskPriority | null => {
+  if (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 2) {
+    return `p${value}` as TaskPriority;
+  }
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const normalized = value.trim().toLowerCase();
+  if (normalized === 'p0' || normalized === '0') {
+    return 'p0';
+  }
+  if (normalized === 'p1' || normalized === '1') {
+    return 'p1';
+  }
+  if (normalized === 'p2' || normalized === '2') {
+    return 'p2';
+  }
+  return null;
+};
+
+export const getTaskPriority = (summary: P1ChatConversationSummary): TaskPriority | null => {
+  const context = getSummaryContext(summary);
+  const task = asRecord(context?.task);
+  for (const value of [
+    context?.priority,
+    context?.taskPriority,
+    context?.priorityLevel,
+    task?.priority,
+    task?.taskPriority,
+    task?.priorityLevel,
+  ]) {
+    const priority = normalizeTaskPriority(value);
+    if (priority) {
+      return priority;
+    }
+  }
+  return null;
+};

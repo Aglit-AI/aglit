@@ -189,13 +189,40 @@ describe('TaskService email trigger runtime state', () => {
     expect((tasks[0] as any).managedSource?.workspaceId).toBe('ws_managed_current');
   });
 
+  it('clears a stuck in-flight task list refresh after timeout', async () => {
+    jest.useFakeTimers();
+    try {
+      const computeListTasks = jest
+        .spyOn(taskService as any, 'computeListTasks')
+        .mockReturnValueOnce(new Promise(() => undefined))
+        .mockResolvedValueOnce([]);
+
+      const firstList = taskService.listTasks().then(
+        () => null,
+        error => error as Error
+      );
+
+      await jest.advanceTimersByTimeAsync(15_000);
+      await expect(firstList).resolves.toEqual(
+        expect.objectContaining({
+          message: expect.stringContaining('Timed out refreshing task list cache'),
+        })
+      );
+
+      await expect(taskService.listTasks()).resolves.toEqual([]);
+      expect(computeListTasks).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('allocates workspace task tickets atomically from the configured workspace prefix', async () => {
     const bundleRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-ticket-workspaces-'));
     writeBundledWorkspace(bundleRoot, {
       directory: 'aglit-workspace',
       workspaceId: 'ws_aglit',
       taskId: 'managed-smoke-task',
-      taskIdPrefix: 'AGLI',
+      taskIdPrefix: 'AGLE',
     });
     process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT = bundleRoot;
     process.env.AGLIT_MANAGED_DEVICE = '1';
@@ -213,11 +240,11 @@ describe('TaskService email trigger runtime state', () => {
     );
 
     expect(tasks.map(task => (task as any).ticketId).sort()).toEqual([
-      'AGLI-1',
-      'AGLI-2',
-      'AGLI-3',
-      'AGLI-4',
-      'AGLI-5',
+      'AGLE-1',
+      'AGLE-2',
+      'AGLE-3',
+      'AGLE-4',
+      'AGLE-5',
     ]);
     expect(tasks.map(task => (task as any).ticketNumber).sort((a, b) => a - b)).toEqual([
       1, 2, 3, 4, 5,

@@ -42,6 +42,7 @@ import {
   type TaskStatusBucket,
   getTaskDependencyIds,
   getTaskStatusBucket,
+  isUnfinishedTaskSummary,
   isOnDemandTaskSummary,
 } from '../components/tasks/taskStatus';
 import { buildRemoteAccessViewPath } from '../config/api';
@@ -1707,6 +1708,7 @@ export const TasksPage = React.memo(function TasksPage() {
     state => state.onSelectRemoteHeaderDeviceWorkspace
   );
   const replaceRemoteRoute = useRemoteRouteStore(state => state.replaceRoute);
+  const pushRemoteRoute = useRemoteRouteStore(state => state.pushRoute);
   const taskSummaries = useSessionHistoryStore(state => state.summaries);
   const sessionTasksLoading = useSessionHistoryStore(state => state.loading);
   const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
@@ -2450,17 +2452,36 @@ export const TasksPage = React.memo(function TasksPage() {
     () => addWeeks(new Date(selectedWeekStartMs), 1).getTime(),
     [selectedWeekStartMs]
   );
+  const issueKeyBySummaryId = React.useMemo(
+    () => buildTaskIssueKeyMap(combinedTaskSummaries, taskIssuePrefix),
+    [combinedTaskSummaries, taskIssuePrefix]
+  );
+  const selectedWeekIsCurrent = selectedWeekStartMs === currentWeekStartMs;
   const selectedWeekTaskSummaries = React.useMemo(
     () =>
       filteredTaskSummaries.filter(summary => {
         const activityMs = getSummaryActivityMs(summary);
-        return activityMs >= selectedWeekStartMs && activityMs < selectedWeekEndMs;
+        if (activityMs >= selectedWeekStartMs && activityMs < selectedWeekEndMs) {
+          return true;
+        }
+        return (
+          selectedWeekIsCurrent &&
+          activityMs > 0 &&
+          activityMs < selectedWeekStartMs &&
+          isUnfinishedTaskSummary(summary, {
+            summaries: combinedTaskSummaries,
+            issueKeyBySummaryId,
+          })
+        );
       }),
-    [filteredTaskSummaries, selectedWeekEndMs, selectedWeekStartMs]
-  );
-  const issueKeyBySummaryId = React.useMemo(
-    () => buildTaskIssueKeyMap(combinedTaskSummaries, taskIssuePrefix),
-    [combinedTaskSummaries, taskIssuePrefix]
+    [
+      combinedTaskSummaries,
+      filteredTaskSummaries,
+      issueKeyBySummaryId,
+      selectedWeekEndMs,
+      selectedWeekIsCurrent,
+      selectedWeekStartMs,
+    ]
   );
   const visibleTaskColumnIds = React.useMemo(
     () =>
@@ -2684,6 +2705,31 @@ export const TasksPage = React.memo(function TasksPage() {
     },
     [setTasksView]
   );
+  const navigateHeaderSelectorDevice = React.useCallback(
+    (deviceId: string, workspaceId?: string | null) => {
+      const normalizedDeviceId = deviceId.trim();
+      if (!normalizedDeviceId) {
+        return;
+      }
+      const normalizedWorkspaceId =
+        typeof workspaceId === 'string' && workspaceId.trim().length > 0
+          ? workspaceId.trim()
+          : selectedHeaderWorkspaceId && selectedHeaderWorkspaceId.trim().toLowerCase() !== 'default'
+            ? selectedHeaderWorkspaceId
+            : null;
+      pushRemoteRoute({
+        deviceId: normalizedDeviceId,
+        workspaceId: normalizedWorkspaceId,
+        view: 'tasks',
+        sessionId: null,
+        mode: 'text',
+        agentId: null,
+        sessionInitAgentId: null,
+      });
+      setCurrentView('tasks');
+    },
+    [pushRemoteRoute, selectedHeaderWorkspaceId, setCurrentView]
+  );
   const headerSelector = (
     <RemoteWorkspaceDeviceSelector
       devices={headerSelectorDevices}
@@ -2691,6 +2737,7 @@ export const TasksPage = React.memo(function TasksPage() {
       onRefreshDevices={onRefreshRemoteHeaderDevices ?? undefined}
       onSelectDevice={deviceId => {
         onSelectRemoteHeaderDevice?.(deviceId);
+        navigateHeaderSelectorDevice(deviceId);
       }}
       onDeleteDevice={deviceId => {
         void onDeleteRemoteHeaderDevice?.(deviceId);
@@ -2701,11 +2748,13 @@ export const TasksPage = React.memo(function TasksPage() {
         if (onSelectRemoteHeaderDeviceWorkspace) {
           onSelectRemoteHeaderDeviceWorkspace(deviceId, workspaceId);
           setSelectedWorkspaceId(workspaceId, { selectionMode: 'auto' });
+          navigateHeaderSelectorDevice(deviceId, workspaceId);
           return;
         }
         onSelectRemoteHeaderDevice?.(deviceId);
         onSelectRemoteHeaderWorkspace?.(workspaceId);
         setSelectedWorkspaceId(workspaceId, { selectionMode: 'auto' });
+        navigateHeaderSelectorDevice(deviceId, workspaceId);
       }}
       onSelectWorkspace={workspaceId => {
         onSelectRemoteHeaderWorkspace?.(workspaceId);
@@ -2762,7 +2811,7 @@ export const TasksPage = React.memo(function TasksPage() {
   return (
     <div className="aglit-new-chat-surface relative flex h-full min-h-full flex-col overflow-hidden text-neutral-950">
       <div className="aglit-new-chat-grain pointer-events-none fixed inset-0" />
-      <div className="relative z-20 flex h-full min-h-0 w-full flex-col px-5 pb-5 pt-4 sm:px-7 sm:pb-7">
+      <div className="relative z-20 flex h-full min-h-0 w-full min-w-0 max-w-full flex-col overflow-hidden px-5 pb-5 pt-4 sm:px-7 sm:pb-7">
         <RemoteWorkspaceHeader
           selector={headerSelector}
           chatsOpen={false}
@@ -2777,7 +2826,7 @@ export const TasksPage = React.memo(function TasksPage() {
           onNewChat={handleOpenNewChatPage}
           newChatHref={newChatHref}
         />
-        <main className="relative flex min-h-0 flex-1 flex-col pt-4">
+        <main className="relative flex min-h-0 min-w-0 max-w-full flex-1 flex-col overflow-hidden pt-4">
           <div className="flex shrink-0 flex-wrap items-end justify-between gap-4 pb-5">
             <div className="min-w-0 flex-1">
               <h1 className="text-[28px] font-semibold leading-8 text-neutral-950">Tasks</h1>
@@ -2981,7 +3030,7 @@ export const TasksPage = React.memo(function TasksPage() {
             </div>
           </div>
           <div className="shrink-0 pb-5">{taskReviewSummary}</div>
-          <section className="relative min-h-0 flex-1 overflow-hidden">
+          <section className="relative min-h-0 min-w-0 max-w-full flex-1 overflow-hidden">
             {tasksView === 'board' ? (
               <TaskBoardPanel
                 issuePrefix={taskIssuePrefix}

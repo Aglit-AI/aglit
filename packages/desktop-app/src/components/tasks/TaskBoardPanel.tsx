@@ -42,6 +42,7 @@ import { approvePendingToolRequest } from '../../utils/chatApprovalRequests';
 import { resolveToolReason } from '../chat/utils/toolReason';
 import { SecureImage, resolveSessionAssetSrc } from '../shared/SecureMedia';
 import { isTaskSummaryFocused } from './taskFocus';
+import { type TaskPriority, getTaskPriority } from './taskMetadata';
 import {
   type TaskStatusBucket,
   getTaskDependencyIds,
@@ -180,6 +181,18 @@ type TaskCardPreviewParts = {
   agentUpdate: string;
   latestKind: string;
   latestIsReasoning: boolean;
+};
+
+const TASK_PRIORITY_LABELS: Record<TaskPriority, string> = {
+  p0: 'P0',
+  p1: 'P1',
+  p2: 'P2',
+};
+
+const TASK_PRIORITY_STYLES: Record<TaskPriority, string> = {
+  p0: 'border-red-200 bg-red-50 text-red-700',
+  p1: 'border-amber-200 bg-amber-50 text-amber-700',
+  p2: 'border-sky-200 bg-sky-50 text-sky-700',
 };
 
 const TOOL_EXECUTION_PREVIEW_SCAN_LIMIT = 30;
@@ -1241,7 +1254,7 @@ export function TaskBoardPanel({
   );
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-transparent text-neutral-950">
+    <div className="flex h-full min-h-0 min-w-0 max-w-full flex-col overflow-hidden bg-transparent text-neutral-950">
       {showHeader ? (
         <div className="flex shrink-0 flex-wrap items-end justify-between gap-4 pb-5">
           <div>
@@ -1377,7 +1390,7 @@ export function TaskBoardPanel({
         })}
       </div>
       <div
-        className="grid min-h-0 flex-1 grid-cols-1 gap-5 overflow-y-auto overflow-x-hidden pb-2 md:[grid-template-columns:repeat(var(--task-column-count),minmax(0,1fr))] md:overflow-auto"
+        className="grid min-h-0 min-w-0 max-w-full flex-1 grid-cols-1 gap-5 overflow-y-auto overflow-x-hidden pb-2 md:[grid-template-columns:repeat(var(--task-column-count),minmax(0,1fr))] md:overflow-x-auto md:overflow-y-auto"
         style={{ '--task-column-count': Math.max(visibleColumns.length, 1) } as React.CSSProperties}
       >
         {visibleColumns.length === 0 ? (
@@ -1512,6 +1525,7 @@ export function TaskBoardPanel({
                     const isFocusedTask = isTaskSummaryFocused(summary, focusedTaskId);
                     const triggerTags = getTaskTriggerTags(summary);
                     const requesterEmail = getRequesterEmail(summary);
+                    const priority = getTaskPriority(summary);
                     const taskActionId = getTaskActionId(summary);
                     const lastAgentUpdateLabel = formatRelativeTimestamp(
                       getTaskLastAgentUpdateMs(summary, conversation),
@@ -1535,7 +1549,17 @@ export function TaskBoardPanel({
                         }`}
                       >
                         <div className="mb-2 flex items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-wide text-neutral-400">
-                          <span>{issueKey}</span>
+                          <span className="flex min-w-0 items-center gap-1.5">
+                            <span>{issueKey}</span>
+                            {priority ? (
+                              <span
+                                className={`inline-flex h-5 shrink-0 items-center rounded-full border px-1.5 text-[10px] font-bold leading-none ${TASK_PRIORITY_STYLES[priority]}`}
+                                title={`Priority ${TASK_PRIORITY_LABELS[priority]}`}
+                              >
+                                {TASK_PRIORITY_LABELS[priority]}
+                              </span>
+                            ) : null}
+                          </span>
                           <span>{formatRelativeActivity(summary)}</span>
                         </div>
                         {parentTaskId ? (

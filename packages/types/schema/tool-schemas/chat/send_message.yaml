@@ -4,8 +4,12 @@ $defs:
     additionalProperties: false
     required:
       - action
-      - message
       - agent_id
+    anyOf:
+      - required:
+          - message
+      - required:
+          - audio_path
     properties:
       action:
         type: string
@@ -14,6 +18,21 @@ $defs:
       message:
         type: string
         description: Message text.
+      audio_path:
+        type: string
+        description: Local WAV path for voice/audio message input.
+      wake_word:
+        type: string
+        description: Expected wake word for audio input.
+      record_conversation_audio:
+        type: boolean
+        description: Record assistant audio for audio input.
+      include_input_audio:
+        type: boolean
+        description: Include input audio in the recorded conversation.
+      simulate_realtime:
+        type: boolean
+        description: Stream audio input in real time.
       attachments:
         type: array
         description: Attachments.
@@ -43,6 +62,12 @@ $defs:
       agent_id:
         type: string
         description: Agent id.
+      workspaceId:
+        type: string
+        description: Workspace id to associate with newly-created chat tasks.
+      workspace_id:
+        type: string
+        description: Workspace id to associate with newly-created chat tasks.
       session_id:
         type: string
         description: Session id (omit for new).

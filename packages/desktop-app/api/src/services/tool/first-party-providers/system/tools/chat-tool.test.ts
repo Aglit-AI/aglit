@@ -67,7 +67,7 @@ const mockTaskService = {
   resolveTaskBySessionId: jest.fn().mockResolvedValue(null),
   ensureTaskForChatSession: jest.fn(async (params: any) => ({
     taskId: params.taskId || `task-${params.sessionId}`,
-    taskSequenceId: 'AGLI-TEST',
+    taskSequenceId: 'AGLE-TEST',
     workspaceId: params.workspaceId || null,
   })),
 };
@@ -157,6 +157,7 @@ jest.mock('../../../../../utils/path-manager', () => ({
     getLogsPath: jest.fn(() => TEST_LOGS_PATH),
     getToolsPath: jest.fn(() => TEST_TOOLS_PATH),
     getCloudflaredBinaryCandidates: jest.fn(() => []),
+    findWorkspaceRoot: jest.fn(() => null),
   },
 }));
 
@@ -735,6 +736,41 @@ describe('ChatTool', () => {
       existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
     });
 
+    it('treats explicit await_final_message false as queued task handoff', async () => {
+      const scheduleSpy = jest
+        .spyOn(chatTool as any, 'scheduleBackgroundInvocation')
+        .mockImplementation(() => undefined);
+      const generateSessionIdSpy = jest
+        .spyOn(chatTool as any, 'generateSessionId')
+        .mockReturnValue('task-chat-session');
+
+      const result: CallToolResult = await chatTool.execute(
+        {
+          action: 'send_message',
+          message: 'Start task work in a chat and return immediately.',
+          agent_id: 'test-agent',
+          create_session_id: 'task-chat-session',
+          await_final_message: false,
+          enable_agent_mode: true,
+        } as any,
+        { agentId: 'root-agent', sessionId: 'task-run-session' }
+      );
+
+      expect(result.isError).toBe(false);
+      expect(scheduleSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          agentId: 'test-agent',
+          sessionId: 'task-chat-session',
+          provider: 'gemini',
+        })
+      );
+      expect(result._meta?.sessionId).toBe('task-chat-session');
+      expect(result._meta?.completionMode).toBe('queued');
+
+      scheduleSpy.mockRestore();
+      generateSessionIdSpy.mockRestore();
+    });
+
     it('should create a child session for delegated chats instead of reusing another agent context', async () => {
       const fsModule = jest.requireMock('fs') as typeof import('fs');
       const existsSyncMock = fsModule.existsSync as jest.Mock;
@@ -894,6 +930,80 @@ describe('ChatTool', () => {
 
       scheduleSpy.mockRestore();
       existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
+    });
+
+    it('passes explicit workspace scope into delegated chat task creation', async () => {
+      const scheduleSpy = jest
+        .spyOn(chatTool as any, 'scheduleBackgroundInvocation')
+        .mockImplementation(() => undefined);
+
+      const result: CallToolResult = await chatTool.execute(
+        {
+          action: 'send_message',
+          message: 'Debug the mobile app login flow on the connected iPhone',
+          create_session_id: 'aglit-mobile-qa-session',
+          agent_id: 'test-agent',
+          workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
+          await_response: false,
+        } as any,
+        { agentId: 'root-agent', sessionId: 'root-session-without-workspace' }
+      );
+
+      expect(result.isError).toBe(false);
+      expect(mockTaskService.ensureTaskForChatSession).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sessionId: 'aglit-mobile-qa-session',
+          agentId: 'test-agent',
+          workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
+        })
+      );
+      expect(result._meta?.task).toEqual(
+        expect.objectContaining({
+          workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
+        })
+      );
+
+      scheduleSpy.mockRestore();
+    });
+
+    it('falls back to the target agent workspace for new delegated chat tasks', async () => {
+      mockAgentService.getAgent.mockResolvedValue({
+        ...mockAgentConfig,
+        managedSource: {
+          type: 'workspace',
+          workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
+        },
+      } as AgentConfig);
+      const scheduleSpy = jest
+        .spyOn(chatTool as any, 'scheduleBackgroundInvocation')
+        .mockImplementation(() => undefined);
+
+      const result: CallToolResult = await chatTool.execute(
+        {
+          action: 'send_message',
+          message: 'Figure out why the connected iPhone is not visible',
+          create_session_id: 'aglit-managed-agent-session',
+          agent_id: 'test-agent',
+          await_response: false,
+        } as any,
+        { agentId: 'root-agent', sessionId: 'root-session-without-workspace' }
+      );
+
+      expect(result.isError).toBe(false);
+      expect(mockTaskService.ensureTaskForChatSession).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sessionId: 'aglit-managed-agent-session',
+          agentId: 'test-agent',
+          workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
+        })
+      );
+      expect(result._meta?.task).toEqual(
+        expect.objectContaining({
+          workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
+        })
+      );
+
+      scheduleSpy.mockRestore();
     });
 
     it('should constrain the session tool snapshot when tool_ids are provided', async () => {
@@ -1381,6 +1491,7 @@ describe('ChatTool', () => {
 
     it('should post an email relay fallback for await_final_message assistant text', async () => {
       jest.spyOn(chatTool as any, 'generateSessionId').mockReturnValue('email-final-session');
+      const { invokeSession } = await import('../../../../chat/chat-orchestrator-service');
       const relayTarget = {
         threadId: 'thread-1',
         toEmail: 'allen@aglit.ai',
@@ -1391,6 +1502,14 @@ describe('ChatTool', () => {
       mockEmailRelayService.getSessionRelayTarget
         .mockReturnValueOnce(null)
         .mockReturnValue(relayTarget);
+      (invokeSession as jest.Mock).mockImplementationOnce(async () => {
+        emitGlobalSessionEvent('email-final-session', 'test-agent', {
+          type: 'session_finalized',
+          finalMessage: 'Fallback email body from await_final_message.',
+          finalMessageSource: 'assistant_message',
+        });
+        return true;
+      });
 
       const resultPromise = chatTool.execute(
         {
@@ -1401,14 +1520,6 @@ describe('ChatTool', () => {
         } as any,
         { agentId: 'root-agent' }
       );
-
-      setTimeout(() => {
-        emitGlobalSessionEvent('email-final-session', 'test-agent', {
-          type: 'session_finalized',
-          finalMessage: 'Fallback email body from await_final_message.',
-          finalMessageSource: 'assistant_message',
-        });
-      }, 10);
 
       const result: CallToolResult = await resultPromise;
 
@@ -1688,6 +1799,11 @@ describe('ChatTool', () => {
       jest.useFakeTimers();
       try {
         const sessionId = 'task-test-session-unresolved-todos';
+        mockSessionTodoService.checkCanFinalize.mockResolvedValue({
+          canFinalize: false,
+          error: 'Cannot finalize: 1 todo(s) are not resolved.',
+          unresolvedMessage: 'The following todos must be completed before finalizing.',
+        });
         const sessionPath = path.join(TEST_SESSIONS_PATH, sessionId);
         fs.mkdirSync(sessionPath, { recursive: true });
         fs.writeFileSync(
@@ -1735,6 +1851,10 @@ describe('ChatTool', () => {
 
         expect(result.finalMessage).toBeUndefined();
         expect(result.timedOut).toBe(true);
+        expect(result.unresolvedTodosPreventedFinalization).toBe(true);
+        expect(result.unresolvedTodosResumeHint).toContain(
+          `p1_chat queue_message with session_id: "${sessionId}"`
+        );
       } finally {
         jest.useRealTimers();
       }

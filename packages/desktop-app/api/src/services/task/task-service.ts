@@ -58,6 +58,30 @@ const EMAIL_MESSAGE_CONSUMPTION_KEY_PREFIX = 'consumed:';
 const MAX_PROCESSED_EMAIL_MESSAGE_IDS = 200;
 const TASK_LIST_CACHE_TTL_MS = 10_000;
 const TASK_LIST_CACHE_STALE_MS = 60_000;
+const TASK_LIST_CACHE_REFRESH_TIMEOUT_MS = 15_000;
+
+function appendTaskServiceDebugLog(event: string, details: Record<string, unknown> = {}): void {
+  try {
+    const userDataPath = process.env.AGLIT_USER_DATA_PATH;
+    if (!userDataPath) {
+      return;
+    }
+    const logsDir = path.join(userDataPath, 'logs');
+    fs.mkdirSync(logsDir, { recursive: true });
+    fs.appendFileSync(
+      path.join(logsDir, 'task-service-debug.jsonl'),
+      `${JSON.stringify({
+        ts: new Date().toISOString(),
+        event,
+        pid: process.pid,
+        ...details,
+      })}\n`,
+      'utf8'
+    );
+  } catch {
+    // Best-effort diagnostics only.
+  }
+}
 type ManagedTaskRuntimeState = {
   nextRunAt?: string;
   lastRunAt?: string;
@@ -685,7 +709,7 @@ export class TaskService {
       return cached.promise;
     }
 
-    const promise = this.computeListTasks(options)
+    const promise = this.withTaskListTimeout(this.computeListTasks(options), cacheKey)
       .then(tasks => {
         this.taskListCache.set(cacheKey, {
           tasks,
@@ -716,11 +740,34 @@ export class TaskService {
     return promise;
   }
 
+  private withTaskListTimeout<T>(promise: Promise<T>, cacheKey: string): Promise<T> {
+    let timeout: NodeJS.Timeout | null = null;
+    const timeoutPromise = new Promise<T>((_, reject) => {
+      timeout = setTimeout(() => {
+        reject(
+          new Error(
+            `Timed out refreshing task list cache for ${cacheKey} after ${TASK_LIST_CACHE_REFRESH_TIMEOUT_MS}ms`
+          )
+        );
+      }, TASK_LIST_CACHE_REFRESH_TIMEOUT_MS);
+      timeout.unref?.();
+    });
+
+    return Promise.race([promise, timeoutPromise]).finally(() => {
+      if (timeout) {
+        clearTimeout(timeout);
+      }
+    });
+  }
+
   private getTaskKey(taskId: string): string {
     return `${TASK_KEY_PREFIX}${taskId}`;
   }
 
   private async migrateLegacyBareTaskKeys(): Promise<void> {
+    if (process.env.AGLIT_MANAGED_DEVICE === '1') {
+      return;
+    }
     if (this.legacyBareTaskKeyMigration) {
       return this.legacyBareTaskKeyMigration;
     }
@@ -1471,18 +1518,18 @@ export class TaskService {
 
   private async attachFastRunState(task: Task): Promise<Task> {
     if (!this.shouldAttachLatestRun(task)) {
-      return this.normalizeAndBackfillTaskLifecycle(this.attachSessionTodoSummary(task), null);
+      return this.normalizeAndBackfillTaskLifecycle(task, null);
     }
     const runs = await this.listTaskRuns(task.id).catch(() => []);
     const latestRun = runs[0];
     if (!latestRun) {
-      return this.normalizeAndBackfillTaskLifecycle(this.attachSessionTodoSummary(task), null);
+      return this.normalizeAndBackfillTaskLifecycle(task, null);
     }
     const latestRunSessionId = getLatestRunSessionId(latestRun as TaskRunDetail);
     const latestRunFinalResponse = didTaskRunReceiveFinalResponse(latestRun as TaskRunDetail);
     const latestRunText = getTaskRunResultText(latestRun as TaskRunDetail);
     const latestRunRecord = latestRun as Record<string, unknown>;
-    const attached = this.attachSessionTodoSummary({
+    const attached = {
       ...task,
       latestRunStatus: latestRun.status,
       latestRunStartedAt: latestRun.startedAt,
@@ -1498,7 +1545,7 @@ export class TaskService {
       ...(typeof latestRunRecord.recentPreviewFramePath === 'string'
         ? { recentPreviewFramePath: latestRunRecord.recentPreviewFramePath }
         : {}),
-    } as Task);
+    } as Task;
     return this.normalizeAndBackfillTaskLifecycle(attached, latestRun as TaskRunDetail);
   }
 
@@ -1893,10 +1940,27 @@ export class TaskService {
     const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const scopedWorkspaceId = toTrimmedString(options?.workspaceId) ?? undefined;
     const defaultWorkspaceId = toTrimmedString(options?.defaultWorkspaceId) ?? undefined;
+    appendTaskServiceDebugLog('list_tasks.compute.start', {
+      scopedWorkspaceId: scopedWorkspaceId ?? null,
+      includeLatestRuns: options?.includeLatestRuns !== false,
+      includeFastRunState: options?.includeFastRunState === true,
+    });
+    appendTaskServiceDebugLog('list_tasks.phase.start', { phase: 'migrate_legacy_bare_keys' });
     await this.migrateLegacyBareTaskKeys();
+    appendTaskServiceDebugLog('list_tasks.phase.end', { phase: 'migrate_legacy_bare_keys' });
+    appendTaskServiceDebugLog('list_tasks.phase.start', { phase: 'list_local_task_keys' });
     const keys = await this.storageManager.list(TASK_DATABASE, TASK_KEY_PREFIX);
     const listedKeysAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    appendTaskServiceDebugLog('list_tasks.phase.end', {
+      phase: 'list_local_task_keys',
+      keyCount: keys.length,
+      elapsedMs: Math.round(listedKeysAt - startedAt),
+    });
     const now = Date.now();
+    appendTaskServiceDebugLog('list_tasks.phase.start', {
+      phase: 'load_local_tasks',
+      keyCount: keys.length,
+    });
     const localTaskReads = await Promise.all(
       keys.map(async key => {
         const task = await this.storageManager.get<Task>(TASK_DATABASE, key);
@@ -1919,11 +1983,23 @@ export class TaskService {
       })
     );
     const localTasksLoadedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    appendTaskServiceDebugLog('list_tasks.phase.end', {
+      phase: 'load_local_tasks',
+      elapsedMs: Math.round(localTasksLoadedAt - listedKeysAt),
+    });
     const expiredTaskIds = localTaskReads
       .map(entry => entry.expiredTaskId)
       .filter((taskId): taskId is string => typeof taskId === 'string' && taskId.length > 0);
     if (expiredTaskIds.length > 0) {
+      appendTaskServiceDebugLog('list_tasks.phase.start', {
+        phase: 'delete_expired_tasks',
+        expiredTaskCount: expiredTaskIds.length,
+      });
       await Promise.all(expiredTaskIds.map(taskId => this.deleteLocalTaskAndRuns(taskId)));
+      appendTaskServiceDebugLog('list_tasks.phase.end', {
+        phase: 'delete_expired_tasks',
+        expiredTaskCount: expiredTaskIds.length,
+      });
     }
     const expiredTasksDeletedAt =
       typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -1936,25 +2012,51 @@ export class TaskService {
         )
       : tasks;
 
+    appendTaskServiceDebugLog('list_tasks.phase.start', { phase: 'prune_duplicate_system_tasks' });
     const dedupedSystemTasks = await this.pruneDuplicateSystemTasks(scopedLocalTasks);
     const dedupedSystemTasksAt =
       typeof performance !== 'undefined' ? performance.now() : Date.now();
+    appendTaskServiceDebugLog('list_tasks.phase.end', {
+      phase: 'prune_duplicate_system_tasks',
+      taskCount: dedupedSystemTasks.length,
+      elapsedMs: Math.round(dedupedSystemTasksAt - expiredTasksDeletedAt),
+    });
+    appendTaskServiceDebugLog('list_tasks.phase.start', { phase: 'managed_resources_snapshot' });
     const snapshot = await getManagedResourcesSnapshot(this.storageManager);
     const snapshotLoadedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    appendTaskServiceDebugLog('list_tasks.phase.end', {
+      phase: 'managed_resources_snapshot',
+      taskCount: snapshot.tasks.length,
+      elapsedMs: Math.round(snapshotLoadedAt - dedupedSystemTasksAt),
+    });
     const scopedManagedEntries = scopedWorkspaceId
       ? snapshot.tasks.filter(entry =>
           isTaskAccessibleForWorkspaceScope(entry.task, scopedWorkspaceId, defaultWorkspaceId)
         )
       : snapshot.tasks;
     const managedTasks = scopedManagedEntries.map(entry => entry.task);
+    appendTaskServiceDebugLog('list_tasks.phase.start', {
+      phase: 'prune_legacy_imported_task_copies',
+      localTaskCount: dedupedSystemTasks.length,
+      managedTaskCount: managedTasks.length,
+    });
     const retainedLocalTasks = await this.pruneLegacyImportedTaskCopies(
       dedupedSystemTasks,
       managedTasks
     );
     const retainedLocalTasksAt =
       typeof performance !== 'undefined' ? performance.now() : Date.now();
+    appendTaskServiceDebugLog('list_tasks.phase.end', {
+      phase: 'prune_legacy_imported_task_copies',
+      retainedLocalTaskCount: retainedLocalTasks.length,
+      elapsedMs: Math.round(retainedLocalTasksAt - snapshotLoadedAt),
+    });
     const byId = new Map<string, Task>();
     retainedLocalTasks.forEach(task => byId.set(task.id, task));
+    appendTaskServiceDebugLog('list_tasks.phase.start', {
+      phase: 'load_managed_runtime',
+      scopedManagedTaskCount: scopedManagedEntries.length,
+    });
     const managedTasksWithRuntime = await Promise.all(
       scopedManagedEntries.map(async entry => {
         const runtimeState = await this.getManagedTaskRuntimeState(entry.task.id);
@@ -1963,6 +2065,10 @@ export class TaskService {
     );
     const managedRuntimeLoadedAt =
       typeof performance !== 'undefined' ? performance.now() : Date.now();
+    appendTaskServiceDebugLog('list_tasks.phase.end', {
+      phase: 'load_managed_runtime',
+      elapsedMs: Math.round(managedRuntimeLoadedAt - retainedLocalTasksAt),
+    });
     for (const task of managedTasksWithRuntime) {
       byId.set(task.id, task);
     }
@@ -1970,10 +2076,25 @@ export class TaskService {
     const deduped = this.dedupeImportedTasks(Array.from(byId.values()));
     const dedupedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
     if (!scopedWorkspaceId) {
+      appendTaskServiceDebugLog('list_tasks.phase.start', {
+        phase: 'prune_orphan_managed_runtime_state',
+        dedupedTaskCount: deduped.length,
+      });
       await this.pruneOrphanManagedTaskRuntimeState(new Set(deduped.map(task => task.id)));
+      appendTaskServiceDebugLog('list_tasks.phase.end', {
+        phase: 'prune_orphan_managed_runtime_state',
+      });
     }
     const includeLatestRuns = options?.includeLatestRuns !== false;
     const includeFastRunState = options?.includeFastRunState === true;
+    appendTaskServiceDebugLog('list_tasks.phase.start', {
+      phase: includeLatestRuns
+        ? 'attach_latest_runs'
+        : includeFastRunState
+          ? 'attach_fast_run_state'
+          : 'attach_session_todo_summary',
+      dedupedTaskCount: deduped.length,
+    });
     const enriched = includeLatestRuns
       ? await Promise.all(deduped.map(task => this.attachLatestRun(task)))
       : includeFastRunState
@@ -1985,6 +2106,18 @@ export class TaskService {
           );
     const enrichedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const completedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    appendTaskServiceDebugLog('list_tasks.phase.end', {
+      phase: includeLatestRuns
+        ? 'attach_latest_runs'
+        : includeFastRunState
+          ? 'attach_fast_run_state'
+          : 'attach_session_todo_summary',
+      elapsedMs: Math.round(enrichedAt - dedupedAt),
+    });
+    appendTaskServiceDebugLog('list_tasks.compute.end', {
+      finalTaskCount: deduped.length,
+      totalMs: Math.round(completedAt - startedAt),
+    });
     if (process.env.NODE_ENV !== 'production') {
       console.log('[TaskService] listTasks:timing', {
         scopedWorkspaceId: scopedWorkspaceId ?? null,

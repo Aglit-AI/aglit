@@ -582,8 +582,16 @@ export const resolveToolPreviewFrame = ({
   const isTerminalTool =
     normalizedToolId === 'p1_terminal' || normalizedToolId.startsWith('p1_terminal_');
   const isFileTool = normalizedToolId === 'p1_file' || normalizedToolId.startsWith('p1_file_');
+  const isFileReadOnlyPreview =
+    isFileTool &&
+    (action === 'view' ||
+      action === 'read' ||
+      action === 'search' ||
+      action === 'search_paths' ||
+      action === 'search_content' ||
+      action === 'image_to_text');
   const isReadOnlySearchPreview =
-    (isTerminalTool && action === 'query') || (isFileTool && action === 'search');
+    (isTerminalTool && action === 'query') || isFileReadOnlyPreview;
   const isFileMutationPreview =
     isFileTool &&
     (action === 'write' ||

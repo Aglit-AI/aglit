@@ -11,6 +11,7 @@ import {
   Eye,
   File,
   FileEdit,
+  FileText,
   ImageIcon,
   Pencil,
   Trash2,
@@ -200,11 +201,7 @@ export const FileUpdateResponse = memo(({ args, isError, result, _meta }: ToolRe
         {hasError ? (
           <XCircle size={12} />
         ) : isPatchAction ? (
-          <img
-            src="/icons/textedit-app-macos.png"
-            alt=""
-            className="h-3 w-3 rounded-[2px] object-contain"
-          />
+          <FileText size={12} className="text-sky-700" />
         ) : (
           <FileEdit size={12} />
         )}

@@ -686,7 +686,7 @@ const buildDefaultAvatarTraits = (traits: readonly string[]) =>
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Lucas',
-  version: 137, // Bump to trigger packaged prompt/tool refresh
+  version: 138, // Bump to trigger packaged prompt/tool refresh
   shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: BASE_SYSTEM_PROMPT,
   isDefault: true,
@@ -708,8 +708,8 @@ export const ROOT_AGENT: AgentConfig = {
   },
   providerSettings: {
     chatProvider: 'aglit',
-    chatModel: 'gpt-5.5',
-    reasoningEffort: 'medium',
+    chatModel: 'fast',
+    reasoningEffort: 'high',
     avatarModel: 'aglit',
     ttsProvider: 'cartesia',
     ttsModel: 'sonic-3.5',
