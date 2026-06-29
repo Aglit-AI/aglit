@@ -825,6 +825,40 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     };
   }
 
+  async getCursorShape(): Promise<
+    | 'default'
+    | 'pointer'
+    | 'text'
+    | 'crosshair'
+    | 'grab'
+    | 'grabbing'
+    | 'move'
+    | 'not-allowed'
+    | 'ew-resize'
+    | 'ns-resize'
+    | 'nesw-resize'
+    | 'nwse-resize'
+  > {
+    this.ensureMacPlatform();
+    await this.prewarm();
+    const result = (await this.runSwift(buildCursorShapeStatements(), 1500)).trim();
+    switch (result) {
+      case 'pointer':
+      case 'text':
+      case 'crosshair':
+      case 'grab':
+      case 'grabbing':
+      case 'not-allowed':
+      case 'ew-resize':
+      case 'ns-resize':
+      case 'nesw-resize':
+      case 'nwse-resize':
+        return result;
+      default:
+        return 'default';
+    }
+  }
+
   async isAvailable(): Promise<boolean> {
     if (process.platform !== 'darwin') {
       return false;
@@ -2471,6 +2505,31 @@ function buildCursorPositionStatements(): SwiftStatement[] {
     '  print("\\(Int(location.x)),\\(Int(location.y))")',
     '} else {',
     '  print("0,0")',
+    '}',
+  ];
+}
+
+function buildCursorShapeStatements(): SwiftStatement[] {
+  return [
+    'let cursor = NSCursor.current',
+    'if cursor === NSCursor.iBeam || cursor === NSCursor.iBeamCursorForVerticalLayout {',
+    '  print("text")',
+    '} else if cursor === NSCursor.pointingHand {',
+    '  print("pointer")',
+    '} else if cursor === NSCursor.crosshair {',
+    '  print("crosshair")',
+    '} else if cursor === NSCursor.openHand {',
+    '  print("grab")',
+    '} else if cursor === NSCursor.closedHand {',
+    '  print("grabbing")',
+    '} else if cursor === NSCursor.operationNotAllowed {',
+    '  print("not-allowed")',
+    '} else if cursor === NSCursor.resizeLeft || cursor === NSCursor.resizeRight || cursor === NSCursor.resizeLeftRight {',
+    '  print("ew-resize")',
+    '} else if cursor === NSCursor.resizeUp || cursor === NSCursor.resizeDown || cursor === NSCursor.resizeUpDown {',
+    '  print("ns-resize")',
+    '} else {',
+    '  print("default")',
     '}',
   ];
 }

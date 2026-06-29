@@ -11,6 +11,7 @@ import {
   type WebRtcInputMessage,
   createWebRtcPeerConnectionConfiguration,
   formatWebRtcDebugPayload,
+  isWebRtcHostCursorShape,
   isWebRtcInputMessage,
   normalizeWebRtcIceServers,
   summarizeWebRtcIceCandidate,
@@ -18,6 +19,10 @@ import {
   summarizeWebRtcSelectedCandidatePairs,
   waitForIceGatheringComplete,
 } from './live-stream/webRtcLiveStreamShared';
+import {
+  REMOTE_DESKTOP_HOST_DEFAULT_SESSION_ID,
+  isDefaultSelfViewerSessionId,
+} from './remoteDesktopSessionIds';
 
 type RemoteDesktopWebRtcRequest = {
   streamId: string;
@@ -49,6 +54,7 @@ type LocalWebRtcPendingSessionsResult = {
     createdAt?: number;
     updatedAt?: number;
     discoveryUpdatedAt?: number;
+    hasAnswer?: boolean;
     iceServers?: RTCIceServer[];
     target?: {
       streamType?: 'desktop' | 'app' | 'browser';
@@ -69,7 +75,28 @@ type DesktopCaptureSourceResult = {
   sourceId?: string;
   sourceName?: string;
   targetType?: 'screen' | 'window';
+  displayBounds?: DesktopCaptureBounds;
+  captureWidth?: number;
+  captureHeight?: number;
+  scaleFactor?: number;
   error?: string;
+};
+
+type DesktopCaptureTargetResult = Pick<
+  DesktopCaptureSourceResult,
+  'success' | 'displayBounds' | 'captureWidth' | 'captureHeight' | 'scaleFactor' | 'error'
+>;
+
+type DesktopCaptureBounds = {
+  x?: number;
+  y?: number;
+  width: number;
+  height: number;
+};
+
+type DesktopCaptureResolutionHint = {
+  width?: number;
+  height?: number;
 };
 
 type LocalWebRtcEventsResult = {
@@ -179,13 +206,15 @@ const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_COLD_IDLE = 2_500;
 const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_HIDDEN = 5_000;
 const DISCONNECTED_GRACE_PERIOD_MS = 60_000;
 const PENDING_WEBRTC_SESSION_RETRY_TTL_MS = 30_000;
-const REMOTE_DESKTOP_HOST_DEFAULT_SESSION_ID = 'remote-desktop-host';
 const WARM_DESKTOP_CAPTURE_WEBRTC_SESSION_ID = 'warm-desktop-capture';
 const DEFAULT_DESKTOP_WEBRTC_STREAM_ID = 'display-1';
 const DEFAULT_DESKTOP_WEBRTC_DISPLAY_ID = 1;
 const WARM_DESKTOP_CAPTURE_RETRY_MS = 5_000;
 const HOST_SESSION_NOT_FOUND_RETRY_LIMIT = 8;
 const HOST_SESSION_NOT_FOUND_RETRY_DELAY_MS = 100;
+const HOST_EVENT_POLL_FAILURE_LIMIT = 24;
+const HOST_EVENT_POLL_FAILURE_BASE_DELAY_MS = 500;
+const HOST_EVENT_POLL_FAILURE_MAX_DELAY_MS = 5_000;
 // A single desktop/app capture can be viewed from multiple clients. Existing
 // viewers must not be evicted when another viewer joins; longer-term large
 // fanout should move to an SFU/WHEP path instead of host-side peer fanout.
@@ -699,17 +728,54 @@ const buildWebRtcCaptureTargetKey = (request: RemoteDesktopWebRtcRequest): strin
   return `app:${appId || 'app'}:${windowId || streamId}:${speakerAudio}:${viewerMic}`;
 };
 
+const normalizeCaptureResolutionHint = (
+  value: DesktopCaptureResolutionHint | null | undefined
+): Required<DesktopCaptureResolutionHint> | null => {
+  const width = typeof value?.width === 'number' && Number.isFinite(value.width) ? value.width : 0;
+  const height =
+    typeof value?.height === 'number' && Number.isFinite(value.height) ? value.height : 0;
+  if (width <= 0 || height <= 0) {
+    return null;
+  }
+  return {
+    width: Math.max(1, Math.round(width)),
+    height: Math.max(1, Math.round(height)),
+  };
+};
+
+const getCaptureResolutionHintFromSource = (
+  source: Pick<DesktopCaptureSourceResult, 'captureWidth' | 'captureHeight' | 'displayBounds'>
+): Required<DesktopCaptureResolutionHint> | null =>
+  normalizeCaptureResolutionHint({
+    width:
+      typeof source.captureWidth === 'number' && Number.isFinite(source.captureWidth)
+        ? source.captureWidth
+        : source.displayBounds?.width,
+    height:
+      typeof source.captureHeight === 'number' && Number.isFinite(source.captureHeight)
+        ? source.captureHeight
+        : source.displayBounds?.height,
+  });
+
 const buildDesktopVideoConstraints = (
   sourceId: string,
-  streamType: RemoteDesktopWebRtcRequest['streamType']
+  streamType: RemoteDesktopWebRtcRequest['streamType'],
+  resolutionHint?: DesktopCaptureResolutionHint | null
 ): MediaTrackConstraints => {
   const desktopCapture = (streamType ?? 'desktop') === 'desktop';
+  const normalizedResolutionHint = normalizeCaptureResolutionHint(resolutionHint);
   const base = {
     chromeMediaSource: 'desktop',
     chromeMediaSourceId: sourceId,
     minFrameRate: DESKTOP_WEBRTC_MIN_FPS,
     maxFrameRate: DESKTOP_WEBRTC_MAX_FPS,
     cursor: desktopCapture ? 'always' : 'never',
+    ...(normalizedResolutionHint
+      ? {
+          minWidth: normalizedResolutionHint.width,
+          minHeight: normalizedResolutionHint.height,
+        }
+      : {}),
   };
   if (desktopCapture) {
     return {
@@ -728,7 +794,8 @@ const buildDesktopVideoConstraints = (
 const buildDesktopCaptureConstraints = (
   sourceId: string,
   captureSpeakerAudio: boolean,
-  streamType: RemoteDesktopWebRtcRequest['streamType']
+  streamType: RemoteDesktopWebRtcRequest['streamType'],
+  resolutionHint?: DesktopCaptureResolutionHint | null
 ): MediaStreamConstraints =>
   ({
     audio: captureSpeakerAudio
@@ -738,14 +805,16 @@ const buildDesktopCaptureConstraints = (
           },
         } as MediaTrackConstraints)
       : false,
-    video: buildDesktopVideoConstraints(sourceId, streamType),
+    video: buildDesktopVideoConstraints(sourceId, streamType, resolutionHint),
   }) as MediaStreamConstraints;
 
 const buildDisplayMediaCaptureConstraints = (
   captureSpeakerAudio: boolean,
-  streamType: RemoteDesktopWebRtcRequest['streamType']
+  streamType: RemoteDesktopWebRtcRequest['streamType'],
+  resolutionHint?: DesktopCaptureResolutionHint | null
 ): DisplayMediaStreamOptions => {
   const desktopCapture = (streamType ?? 'desktop') === 'desktop';
+  const normalizedResolutionHint = normalizeCaptureResolutionHint(resolutionHint);
   return {
     audio: captureSpeakerAudio
       ? ({
@@ -755,6 +824,16 @@ const buildDisplayMediaCaptureConstraints = (
         } as MediaTrackConstraints)
       : false,
     video: {
+      ...(normalizedResolutionHint
+        ? {
+            width: {
+              ideal: normalizedResolutionHint.width,
+            },
+            height: {
+              ideal: normalizedResolutionHint.height,
+            },
+          }
+        : {}),
       frameRate: {
         ideal: DESKTOP_WEBRTC_MAX_FPS,
         max: DESKTOP_WEBRTC_MAX_FPS,
@@ -896,6 +975,21 @@ const applyDesktopVideoSenderQualityProfile = (peer: RTCPeerConnection): void =>
   }
 };
 
+const summarizeVideoTrackQuality = (track: MediaStreamTrack | null | undefined) => {
+  if (!track) {
+    return null;
+  }
+  const settings = typeof track.getSettings === 'function' ? track.getSettings() : {};
+  const constraints = typeof track.getConstraints === 'function' ? track.getConstraints() : {};
+  return {
+    readyState: track.readyState,
+    muted: track.muted,
+    contentHint: track.contentHint,
+    settings,
+    constraints,
+  };
+};
+
 const dispatchWebRtcInputMessage = async (
   message: WebRtcInputMessage,
   sessionId: string,
@@ -977,6 +1071,7 @@ const startHostCursorMetadataPublisher = (
             success?: boolean;
             x?: number;
             y?: number;
+            cursorShape?: unknown;
             displayId?: number | null;
             displayBounds?: WebRtcHostCursorMessage['displayBounds'];
             updatedAt?: number;
@@ -989,10 +1084,14 @@ const startHostCursorMetadataPublisher = (
 
       const previous = connection.lastCursorMetadataMessage;
       const updatedAt = typeof result.updatedAt === 'number' ? result.updatedAt : Date.now();
+      const cursorShape = isWebRtcHostCursorShape(result.cursorShape)
+        ? result.cursorShape
+        : null;
       const moved = !previous || previous.x !== result.x || previous.y !== result.y;
+      const shapeChanged = previous?.cursorShape !== cursorShape;
       const stale =
         !previous || updatedAt - previous.updatedAt >= DESKTOP_WEBRTC_CURSOR_METADATA_KEEPALIVE_MS;
-      if (!moved && !stale) {
+      if (!moved && !shapeChanged && !stale) {
         return;
       }
 
@@ -1000,6 +1099,7 @@ const startHostCursorMetadataPublisher = (
         type: 'hostCursor',
         x: result.x,
         y: result.y,
+        cursorShape,
         displayId: typeof result.displayId === 'number' ? result.displayId : null,
         displayBounds: result.displayBounds ?? null,
         updatedAt,
@@ -1915,14 +2015,22 @@ export function RemoteDesktopWebRtcHostProvider({
                   payload
                 )) as (
                 payload: typeof sourceLookupPayload
-              ) => Promise<{ success: boolean; error?: string }>)
+              ) => Promise<DesktopCaptureTargetResult>)
             : null);
         if (setDisplayMediaTarget && typeof navigator.mediaDevices.getDisplayMedia === 'function') {
           const targetResult = await setDisplayMediaTarget(sourceLookupPayload);
           if (targetResult?.success) {
+            const resolutionHint = getCaptureResolutionHintFromSource(targetResult);
             displayStream = await navigator.mediaDevices.getDisplayMedia(
-              buildDisplayMediaCaptureConstraints(false, 'desktop')
+              buildDisplayMediaCaptureConstraints(false, 'desktop', resolutionHint)
             );
+            const [warmTrack] = displayStream.getVideoTracks();
+            logWebRtcHostInfo('Warm display media capture ready', {
+              captureKey,
+              resolutionHint,
+              targetResult,
+              track: summarizeVideoTrackQuality(warmTrack),
+            });
           } else {
             console.warn('[RemoteDesktopWebRtcHost] Warm display media target failed', {
               captureKey,
@@ -1951,9 +2059,16 @@ export function RemoteDesktopWebRtcHostProvider({
               sourceResult.error || 'No desktop capture source found for warm stream'
             );
           }
+          const resolutionHint = getCaptureResolutionHintFromSource(sourceResult);
           displayStream = await navigator.mediaDevices.getUserMedia(
-            buildDesktopCaptureConstraints(sourceResult.sourceId, false, 'desktop')
+            buildDesktopCaptureConstraints(sourceResult.sourceId, false, 'desktop', resolutionHint)
           );
+          logWebRtcHostInfo('Warm source-id desktop capture ready', {
+            captureKey,
+            resolutionHint,
+            sourceResult,
+            track: summarizeVideoTrackQuality(displayStream.getVideoTracks()[0]),
+          });
         }
 
         const [videoTrack] = displayStream.getVideoTracks();
@@ -2280,8 +2395,9 @@ export function RemoteDesktopWebRtcHostProvider({
         }
         return false;
       }
-      if (currentSessionId === REMOTE_DESKTOP_HOST_DEFAULT_SESSION_ID) {
+      if (isDefaultSelfViewerSessionId(currentSessionId)) {
         console.warn('[RemoteDesktopWebRtcHost] Ignoring default self-viewer WebRTC session', {
+          chatSessionId: currentSessionId,
           webrtcSessionId: request.webrtcSessionId,
           streamId: request.streamId,
           streamType: request.streamType,
@@ -2465,7 +2581,7 @@ export function RemoteDesktopWebRtcHostProvider({
                         payload
                       )) as (
                       payload: typeof sourceLookupPayload
-                    ) => Promise<{ success: boolean; error?: string }>)
+                    ) => Promise<DesktopCaptureTargetResult>)
                   : null))
               : null;
           if (
@@ -2480,21 +2596,27 @@ export function RemoteDesktopWebRtcHostProvider({
                 );
               }
               const getDisplayMediaStartedAt = Date.now();
+              const resolutionHint = getCaptureResolutionHintFromSource(targetResult);
               displayStream = await navigator.mediaDevices.getDisplayMedia(
                 buildDisplayMediaCaptureConstraints(
                   request.captureSpeakerAudio === true,
-                  request.streamType
+                  request.streamType,
+                  resolutionHint
                 )
               );
+              const [displayMediaTrack] = displayStream.getVideoTracks();
               logWebRtcHostInfo('Display media desktop capture ready', {
                 sessionId: currentSessionId,
                 webrtcSessionId: request.webrtcSessionId,
                 streamId: request.streamId,
+                resolutionHint,
+                targetResult,
                 getDisplayMediaMs: Date.now() - getDisplayMediaStartedAt,
                 startupMs: Date.now() - hostStartRequestedAt,
                 videoTrackCount: displayStream.getVideoTracks().length,
                 audioTrackCount: displayStream.getAudioTracks().length,
                 requestedSpeakerAudio: request.captureSpeakerAudio === true,
+                track: summarizeVideoTrackQuality(displayMediaTrack),
               });
             } catch (error) {
               stopMediaStreamTracks(displayStream);
@@ -2563,11 +2685,13 @@ export function RemoteDesktopWebRtcHostProvider({
           if (sourceResult?.success && typeof sourceResult.sourceId === 'string') {
             try {
               const getUserMediaStartedAt = Date.now();
+              const resolutionHint = getCaptureResolutionHintFromSource(sourceResult);
               displayStream = await navigator.mediaDevices.getUserMedia(
                 buildDesktopCaptureConstraints(
                   sourceResult.sourceId,
                   request.captureSpeakerAudio === true,
-                  request.streamType
+                  request.streamType,
+                  resolutionHint
                 )
               );
               const [nativeTrack] = displayStream.getVideoTracks();
@@ -2622,9 +2746,9 @@ export function RemoteDesktopWebRtcHostProvider({
                 trackMuted: nativeTrack?.muted ?? null,
                 audioTrackCount: audioTracks.length,
                 requestedSpeakerAudio: request.captureSpeakerAudio === true,
+                resolutionHint,
                 progress: nativeProgress,
-                trackSettings:
-                  typeof nativeTrack?.getSettings === 'function' ? nativeTrack.getSettings() : null,
+                track: summarizeVideoTrackQuality(nativeTrack),
               });
               if (request.captureSpeakerAudio === true && audioTracks.length === 0) {
                 console.warn(
@@ -2848,6 +2972,7 @@ export function RemoteDesktopWebRtcHostProvider({
         let disconnectedCleanupTimer: number | null = null;
         let hostCandidateCount = 0;
         let viewerCandidateCount = 0;
+        let consecutiveHostEventPollFailures = 0;
         const pendingViewerIceCandidates: RTCIceCandidateInit[] = [];
         const openInputChannels = new Set<RTCDataChannel>();
         const isCurrentHost = () =>
@@ -3368,6 +3493,7 @@ export function RemoteDesktopWebRtcHostProvider({
             }
             const eventsPayload = payload as LocalWebRtcEventsResult | null | undefined;
             const events = Array.isArray(eventsPayload?.events) ? eventsPayload.events : [];
+            consecutiveHostEventPollFailures = 0;
             const viewerLastSeenAt =
               typeof eventsPayload?.session?.viewerLastSeenAt === 'number'
                 ? eventsPayload.session.viewerLastSeenAt
@@ -3515,7 +3641,29 @@ export function RemoteDesktopWebRtcHostProvider({
               }
             } else {
               consecutiveSessionNotFoundPolls = 0;
-              console.warn('[RemoteDesktopWebRtcHost] Failed polling host events:', error);
+              consecutiveHostEventPollFailures += 1;
+              const retryDelayMs = Math.min(
+                HOST_EVENT_POLL_FAILURE_MAX_DELAY_MS,
+                HOST_EVENT_POLL_FAILURE_BASE_DELAY_MS * consecutiveHostEventPollFailures
+              );
+              nextPollDelayMs = retryDelayMs;
+              const activeConnection = isHostConnectionActive(connection);
+              console.warn('[RemoteDesktopWebRtcHost] Failed polling host events; retrying:', {
+                streamId: request.streamId,
+                webrtcSessionId: request.webrtcSessionId,
+                consecutiveHostEventPollFailures,
+                retryDelayMs,
+                activeConnection,
+                connectionState: peer.connectionState,
+                iceConnectionState: peer.iceConnectionState,
+                error: getErrorSummary(error),
+              });
+              if (
+                activeConnection &&
+                consecutiveHostEventPollFailures < HOST_EVENT_POLL_FAILURE_LIMIT
+              ) {
+                return;
+              }
               if (!hostErrorReported) {
                 const message =
                   error instanceof Error && error.message.trim().length > 0
@@ -3662,7 +3810,7 @@ export function RemoteDesktopWebRtcHostProvider({
             continue;
           }
           const chatSessionId = String(sessionRecord?.chatSessionId ?? '');
-          if (chatSessionId === REMOTE_DESKTOP_HOST_DEFAULT_SESSION_ID) {
+          if (isDefaultSelfViewerSessionId(chatSessionId)) {
             nextDiscoverySince = Math.max(nextDiscoverySince, discoveryTimestamp);
             continue;
           }
@@ -3693,9 +3841,13 @@ export function RemoteDesktopWebRtcHostProvider({
               nextDiscoverySince = Math.max(nextDiscoverySince, discoveryTimestamp);
               continue;
             }
+            if (sessionRecord?.hasAnswer === true) {
+              nextDiscoverySince = Math.max(nextDiscoverySince, discoveryTimestamp);
+              continue;
+            }
             if ((window as any).__AGLIT_DEBUG_WEBRTC__ === true) {
               logWebRtcHostDebug(
-                '[RemoteDesktopWebRtcHost] Skipping previously handled pending WebRTC session',
+                '[RemoteDesktopWebRtcHost] Retrying previously seen unanswered WebRTC session',
                 {
                   sessionId: sessionKey,
                   chatSessionId: sessionRecord?.chatSessionId,
@@ -3704,8 +3856,6 @@ export function RemoteDesktopWebRtcHostProvider({
                 }
               );
             }
-            nextDiscoverySince = Math.max(nextDiscoverySince, discoveryTimestamp);
-            continue;
           }
           const request: RemoteDesktopWebRtcRequest = {
             streamId: String(sessionRecord?.streamId ?? ''),
@@ -3761,6 +3911,7 @@ export function RemoteDesktopWebRtcHostProvider({
             request.chatSessionId &&
             request.chatSessionId !== mountedSessionId
           ) {
+            nextDiscoverySince = Math.max(nextDiscoverySince, discoveryTimestamp);
             continue;
           }
           if (request.streamId && request.webrtcSessionId) {
@@ -3769,6 +3920,8 @@ export function RemoteDesktopWebRtcHostProvider({
               seenPendingSessionIdsRef.current.add(sessionKey);
               nextDiscoverySince = Math.max(nextDiscoverySince, discoveryTimestamp);
             }
+          } else {
+            nextDiscoverySince = Math.max(nextDiscoverySince, discoveryTimestamp);
           }
         }
         discoverySinceRef.current = nextDiscoverySince;

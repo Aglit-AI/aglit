@@ -165,7 +165,10 @@ export class StreamStateRepository {
     const encodedSessionId = encodeURIComponent(sessionId);
     return (
       normalized.includes('/sessions/' + sessionId + '/') ||
-      normalized.includes('/sessions/' + encodedSessionId + '/')
+      normalized.includes('/sessions/' + encodedSessionId + '/') ||
+      (normalized.includes('/session-assets/') &&
+        (normalized.includes('/' + sessionId + '/') ||
+          normalized.includes('/' + encodedSessionId + '/')))
     );
   }
 
@@ -729,10 +732,14 @@ export class StreamStateRepository {
         return [];
       }
 
-      const entries = fs.readdirSync(framesDir, { withFileTypes: true });
-      const frames = entries
+      const entries = fs
+        .readdirSync(framesDir, { withFileTypes: true })
         .filter(entry => entry.isFile())
         .filter(entry => entry.name.startsWith('frame-') || entry.name.startsWith('cache-'))
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .slice(-StreamStateRepository.MAX_FRAMES_PER_STREAM);
+
+      const frames = entries
         .map(entry => {
           const match = entry.name.match(/^(?:frame|cache)-(\d+)(?:-|\\.)/);
           const localPath = path.join(framesDir ?? '', entry.name);

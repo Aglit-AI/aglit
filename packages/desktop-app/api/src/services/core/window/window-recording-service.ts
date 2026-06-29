@@ -6,6 +6,7 @@ import path from 'path';
 import { container, singleton } from 'tsyringe';
 import { promisify } from 'util';
 
+import { ScreenCaptureKitWorker } from '../screen-capture-kit-worker';
 import { enumerateWindows } from './window-management-service';
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -283,6 +284,7 @@ export class WindowRecordingService {
   private captureHealth = new Map<string, CaptureHealthRecord>();
   private captureStats = new Map<string, { totalFrames: number }>();
   private healthLoggerInterval: NodeJS.Timeout | null = null;
+  private screenCaptureKitWorker: ScreenCaptureKitWorker | null = null;
 
   private getSourcesQueue: Promise<any> = Promise.resolve();
   // Cache getSources() results to reduce repeated calls
@@ -324,12 +326,22 @@ export class WindowRecordingService {
   }
 
   public warmScreenshotWorker(): void {
-    // No-op: still screenshots now use Electron desktopCapturer directly.
+    // Keep capture lazy. On constrained managed VMs, eager ScreenCaptureKit warmup can block
+    // startup health and make the entire remote access surface unavailable.
   }
 
   async restartScreenCaptureHelper(): Promise<void> {
-    // No-op retained for compatibility with older tool callers. macOS desktop
-    // input still uses its own helper path; capture no longer does.
+    if (process.platform !== 'darwin' || !this.screenCaptureKitWorker) {
+      return;
+    }
+    await this.screenCaptureKitWorker.restart();
+  }
+
+  private getScreenCaptureKitWorker(): ScreenCaptureKitWorker {
+    if (!this.screenCaptureKitWorker) {
+      this.screenCaptureKitWorker = new ScreenCaptureKitWorker();
+    }
+    return this.screenCaptureKitWorker;
   }
 
   private queueGetSources(
@@ -1746,6 +1758,16 @@ export class WindowRecordingService {
 
     verboseLog(`📸 [WindowRecordingService] Capturing screenshot of display ${logDisplayLabel}`);
 
+    if (process.platform === 'darwin') {
+      return await this.captureDisplayScreenshotViaScreenCaptureKitToBuffer(
+        displayId,
+        format,
+        quality,
+        width,
+        height
+      );
+    }
+
     try {
       return await this.captureDisplayScreenshotViaDesktopCapturerToBuffer(
         displayId,
@@ -1783,6 +1805,49 @@ export class WindowRecordingService {
 
       throw error;
     }
+  }
+
+  private async encodeScreenCaptureKitPngBuffer(
+    pngBuffer: Buffer,
+    format: 'webp' | 'jpeg' | 'png',
+    quality: number
+  ): Promise<Buffer> {
+    if (format === 'png') {
+      return pngBuffer;
+    }
+
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const sharp = require('sharp');
+    const normalizedQuality = Math.max(1, Math.min(quality, 100));
+    if (format === 'jpeg') {
+      return sharp(pngBuffer).jpeg({ quality: normalizedQuality }).toBuffer();
+    }
+    return sharp(pngBuffer).webp({ quality: normalizedQuality }).toBuffer();
+  }
+
+  private async captureDisplayScreenshotViaScreenCaptureKitToBuffer(
+    displayId: number | string,
+    format: 'webp' | 'jpeg' | 'png',
+    quality: number,
+    width?: number,
+    height?: number
+  ): Promise<Buffer> {
+    const parsedDisplayId =
+      typeof displayId === 'number'
+        ? Math.trunc(displayId)
+        : Number.parseInt(String(displayId).trim(), 10);
+    const helperDisplayId =
+      Number.isFinite(parsedDisplayId) && parsedDisplayId > 0 ? parsedDisplayId : 1;
+    const result = await this.getScreenCaptureKitWorker().capture({
+      target: 'display',
+      displayId: helperDisplayId,
+      width,
+      height,
+      timeoutMs: 15000,
+      sessionKey: `display:${helperDisplayId}`,
+      keepAlive: true,
+    });
+    return this.encodeScreenCaptureKitPngBuffer(result.buffer, format, quality);
   }
 
   private async captureWindowScreenshotViaDesktopCapturerToBuffer(

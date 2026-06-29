@@ -56,6 +56,35 @@ export const resolveStreamEntryRecency = (entry: LiveStream): number => {
 export const compareStreamRecencyDesc = (a: LiveStream, b: LiveStream): number =>
   resolveStreamEntryRecency(b) - resolveStreamEntryRecency(a);
 
+const hasRenderablePreviewContent = (stream: LiveStream | null | undefined): boolean =>
+  Boolean(
+    stream &&
+      Array.isArray(stream.frames) &&
+      stream.frames.some(frame => {
+        if (!frame || typeof frame !== 'object') {
+          return false;
+        }
+        if (frame.type === 'terminal') {
+          return typeof frame.path === 'string' && frame.path.trim().length > 0;
+        }
+        if (frame.type !== 'visual') {
+          return false;
+        }
+        const visualFrame = frame as {
+          path?: unknown;
+          sessionAssetUri?: unknown;
+          url?: unknown;
+          localUri?: unknown;
+        };
+        return [
+          visualFrame.sessionAssetUri,
+          visualFrame.path,
+          visualFrame.url,
+          visualFrame.localUri,
+        ].some(value => typeof value === 'string' && value.trim().length > 0);
+      })
+  );
+
 export const isFreshPublicVisualStream = (
   entry: LiveStream,
   now = Date.now(),
@@ -284,6 +313,17 @@ export function getVisibleCollapsedStreams({
     }
     return stream.sessionId === suppressPaneStream.sessionId;
   };
+  if (suppressPaneStream && shouldRenderPublicSplitLayout && !suppressPublicStreamPane) {
+    const primaryRenderableStream = renderableStreams.find(isPrimaryPaneStream) ?? suppressPaneStream;
+    const nonPrimaryStreams = renderableStreams.filter(stream => !isPrimaryPaneStream(stream));
+    const hasNonPrimaryPreviewContent = nonPrimaryStreams.some(hasRenderablePreviewContent);
+    if (
+      !hasNonPrimaryPreviewContent &&
+      (hasRenderablePreviewContent(primaryRenderableStream) || isStreamRunning(primaryRenderableStream))
+    ) {
+      return [];
+    }
+  }
   const paneFilteredStreams =
     suppressPublicStreamPane || !shouldRenderPublicSplitLayout || !suppressPaneStream
       ? renderableStreams

@@ -137,6 +137,12 @@ const DirectInputHarness = ({
       >
         Direct control key
       </button>
+      <button
+        type="button"
+        onClick={() => void interaction.clipboard({ text: 'clipboard text' })}
+      >
+        Direct clipboard
+      </button>
     </>
   );
 };
@@ -395,6 +401,34 @@ describe('useVisualStreamInteraction', () => {
         type: 'key',
         key: 'c',
         modifiers: { control: true },
+        target: expect.objectContaining({
+          streamType: 'desktop',
+          displayId: 2,
+        }),
+      })
+    );
+  });
+
+  it('sends clipboard updates over the reliable WebRTC channel', async () => {
+    const sendReliable = jest.fn(() => true);
+    render(
+      <DirectInputHarness
+        directInputTransport={{
+          isReady: () => true,
+          sendReliable,
+          sendVolatile: jest.fn(() => true),
+        }}
+      />
+    );
+
+    fireEvent.click(screen.getByText('Direct clipboard'));
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    expect(sendReliable).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'clipboard',
+        text: 'clipboard text',
+        sensitive: true,
         target: expect.objectContaining({
           streamType: 'desktop',
           displayId: 2,

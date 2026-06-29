@@ -422,6 +422,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     y: 0,
     pressed: false,
     pulseKey: 0,
+    cursorShape: 'default',
   });
   const webRtcViewerOwnerTokenRef = useRef(Symbol('WebRTC live stream viewer'));
   const [webRtcViewerClaimed, setWebRtcViewerClaimed] = useState(false);
@@ -993,8 +994,14 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     return null;
   }
 
-  const cursorOverlay =
-    streamType === 'desktop' && remoteCursorOverlay.visible ? remoteCursorOverlay : localCursorOverlay;
+  const cursorOverlay = localCursorOverlay.visible
+    ? {
+        ...localCursorOverlay,
+        cursorShape: remoteCursorOverlay.visible
+          ? remoteCursorOverlay.cursorShape
+          : localCursorOverlay.cursorShape,
+      }
+    : remoteCursorOverlay;
 
   return (
     <>

@@ -107,8 +107,94 @@ type WebRTCLiveStreamPlayerProps = {
   isFullscreenOverride?: boolean;
 };
 
+const renderCursorOverlayGlyph = (cursorOverlay: LocalCursorOverlayState): ReactNode => {
+  const shape = cursorOverlay.cursorShape;
+  if (shape === 'text') {
+    return (
+      <span className="absolute -left-[3px] -top-2 h-6 w-2">
+        <span className="absolute left-[3px] top-0 h-6 w-[2px] bg-white shadow-[0_0_0_1px_rgba(0,0,0,0.9)]" />
+        <span className="absolute left-0 top-0 h-[2px] w-2 bg-white shadow-[0_0_0_1px_rgba(0,0,0,0.9)]" />
+        <span className="absolute bottom-0 left-0 h-[2px] w-2 bg-white shadow-[0_0_0_1px_rgba(0,0,0,0.9)]" />
+      </span>
+    );
+  }
+  if (shape === 'crosshair') {
+    return (
+      <span className="absolute -left-3 -top-3 h-6 w-6">
+        <span className="absolute left-[11px] top-0 h-6 w-[2px] bg-white shadow-[0_0_0_1px_rgba(0,0,0,0.9)]" />
+        <span className="absolute left-0 top-[11px] h-[2px] w-6 bg-white shadow-[0_0_0_1px_rgba(0,0,0,0.9)]" />
+      </span>
+    );
+  }
+  if (
+    shape === 'ew-resize' ||
+    shape === 'ns-resize' ||
+    shape === 'nesw-resize' ||
+    shape === 'nwse-resize' ||
+    shape === 'move'
+  ) {
+    const rotationClass =
+      shape === 'ns-resize'
+        ? 'rotate-90'
+        : shape === 'nesw-resize'
+          ? '-rotate-45'
+          : shape === 'nwse-resize'
+            ? 'rotate-45'
+            : '';
+    return (
+      <span
+        className={`absolute -left-3 -top-3 flex h-6 w-6 items-center justify-center ${rotationClass}`}
+      >
+        <span className="h-[2px] w-5 bg-white shadow-[0_0_0_1px_rgba(0,0,0,0.9)]" />
+        <span className="absolute left-0 h-0 w-0 border-y-[4px] border-r-[6px] border-y-transparent border-r-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.9)]" />
+        <span className="absolute right-0 h-0 w-0 border-y-[4px] border-l-[6px] border-y-transparent border-l-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.9)]" />
+      </span>
+    );
+  }
+  if (shape === 'pointer' || shape === 'grab' || shape === 'grabbing') {
+    return (
+      <svg
+        viewBox="0 0 24 24"
+        className="absolute -left-1 -top-1 h-6 w-6 drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]"
+      >
+        <path
+          d="M8 11.5V4.75a1.25 1.25 0 1 1 2.5 0v6.75h.35V8.25a1.15 1.15 0 1 1 2.3 0v3.25h.35V9.35a1.15 1.15 0 1 1 2.3 0v3h.35v-1.7a1.15 1.15 0 1 1 2.3 0v4.1c0 4.2-2.35 6.5-6.05 6.5h-1.1c-2.2 0-3.75-.95-5-2.85L4.3 15.3a1.35 1.35 0 0 1 2.2-1.55L8 15.55z"
+          fill="white"
+          stroke="black"
+          strokeLinejoin="round"
+          strokeWidth="1.3"
+        />
+      </svg>
+    );
+  }
+  if (shape === 'not-allowed') {
+    return (
+      <span className="absolute -left-3 -top-3 flex h-6 w-6 items-center justify-center rounded-full border-2 border-white shadow-[0_0_0_1px_rgba(0,0,0,0.9)]">
+        <span className="h-[2px] w-5 rotate-45 bg-white shadow-[0_0_0_1px_rgba(0,0,0,0.9)]" />
+      </span>
+    );
+  }
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className="absolute -left-0.5 -top-0.5 h-5 w-5 drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]"
+    >
+      <path
+        d="M4 2.5 18.5 13 12 14.25 15.5 21 12.75 22.4 9.25 15.8 4 20.2z"
+        fill="white"
+        stroke="black"
+        strokeLinejoin="round"
+        strokeWidth="1.4"
+      />
+    </svg>
+  );
+};
+
 const toPositiveNumber = (value: unknown): number | null =>
   typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null;
+
+const MAX_REASONABLE_DESKTOP_ASPECT_RATIO = 2.15;
+const FALLBACK_DESKTOP_SURFACE_ASPECT_RATIO = '16 / 10';
 
 const aspectRatioMismatch = (
   first: { width: number; height: number } | null,
@@ -921,6 +1007,16 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     effectiveRenderSurfaceSize.height > 0
       ? `${effectiveRenderSurfaceSize.width} / ${effectiveRenderSurfaceSize.height}`
       : undefined;
+  const renderSurfaceRatio =
+    effectiveRenderSurfaceSize && effectiveRenderSurfaceSize.height > 0
+      ? effectiveRenderSurfaceSize.width / effectiveRenderSurfaceSize.height
+      : null;
+  const stableDesktopSurfaceAspectRatio =
+    useStableDesktopMediaSurface && renderSurfaceAspectRatio
+      ? renderSurfaceRatio && renderSurfaceRatio > MAX_REASONABLE_DESKTOP_ASPECT_RATIO
+        ? FALLBACK_DESKTOP_SURFACE_ASPECT_RATIO
+        : renderSurfaceAspectRatio
+      : undefined;
   const isFullscreenLike = isFullscreen || isFullscreenOverride;
   const shouldUseTinyLandscapeStreamLayout = shouldUseTinyLandscapeVisualStreamLayout({
     suppressInternalLandscapeRotation,
@@ -1243,7 +1339,16 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       ? '1 other stream connection is active'
       : `${otherDesktopConnectionCount} other stream connections are active`;
   const stableDesktopSurfaceStyle =
-    useStableDesktopMediaSurface ? { height: '100%', width: '100%' } : null;
+    useStableDesktopMediaSurface
+      ? stableDesktopSurfaceAspectRatio
+        ? {
+            aspectRatio: stableDesktopSurfaceAspectRatio,
+            width: '100%',
+            maxWidth: '100%',
+            maxHeight: '100%',
+          }
+        : { height: '100%', width: '100%' }
+      : null;
 
   return (
     <div
@@ -1398,18 +1503,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                 localCursorOverlay.pressed ? 'scale-90' : 'scale-100'
               } transition-transform duration-75`}
             >
-              <svg
-                viewBox="0 0 24 24"
-                className="absolute -left-0.5 -top-0.5 h-5 w-5 drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]"
-              >
-                <path
-                  d="M4 2.5 18.5 13 12 14.25 15.5 21 12.75 22.4 9.25 15.8 4 20.2z"
-                  fill="white"
-                  stroke="black"
-                  strokeWidth="1.4"
-                  strokeLinejoin="round"
-                />
-              </svg>
+              {renderCursorOverlayGlyph(localCursorOverlay)}
               {localCursorOverlay.pressed ? (
                 <span className="absolute left-1 top-1 h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/70 bg-white/10" />
               ) : null}
@@ -1469,9 +1563,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                       ? isFullscreenLike
                         ? 'h-full w-full object-contain'
                         : 'h-auto w-auto max-h-full max-w-full object-contain'
-                      : shouldRenderInMetadataAspect
-                        ? 'h-full max-w-none object-fill'
-                        : 'h-auto w-auto max-h-full max-w-full object-contain'
+                      : 'h-auto w-auto max-h-full max-w-full object-contain'
               }`}
               style={{
                 ...(encodedFrameCropStyle ?? {}),

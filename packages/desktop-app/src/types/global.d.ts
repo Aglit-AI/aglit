@@ -19,11 +19,33 @@ declare global {
       windowId?: string;
       windowTitle?: string;
       displayId?: number | null;
+      captureSpeakerAudio?: boolean;
     }) => Promise<{
       success: boolean;
       sourceId?: string;
       sourceName?: string;
       targetType?: 'screen' | 'window';
+      displayBounds?: { x?: number; y?: number; width: number; height: number };
+      captureWidth?: number;
+      captureHeight?: number;
+      scaleFactor?: number;
+      error?: string;
+    }>;
+    setDisplayMediaTargetForStream?: (args: {
+      streamId?: string;
+      streamType?: 'desktop' | 'app' | 'browser';
+      appId?: string;
+      appName?: string;
+      windowId?: string;
+      windowTitle?: string;
+      displayId?: number | null;
+      captureSpeakerAudio?: boolean;
+    }) => Promise<{
+      success: boolean;
+      displayBounds?: { x?: number; y?: number; width: number; height: number };
+      captureWidth?: number;
+      captureHeight?: number;
+      scaleFactor?: number;
       error?: string;
     }>;
     sendChatMessage: (args: {

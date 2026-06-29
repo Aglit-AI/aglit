@@ -97,6 +97,13 @@ export interface TypeParams {
   sensitive?: boolean;
 }
 
+export interface ClipboardParams {
+  /** Text to write to the remote clipboard */
+  text: string;
+  /** Whether the text should be redacted from persisted input logs */
+  sensitive?: boolean;
+}
+
 /** Key event parameters */
 export interface KeyParams {
   /** Single key name or key chord/sequnce element */
@@ -150,6 +157,8 @@ export interface UseVisualStreamInteractionResult {
   gesture: (params: GestureParams) => Promise<void>;
   /** Send a type event */
   type: (params: TypeParams) => Promise<void>;
+  /** Write text to the remote clipboard */
+  clipboard: (params: ClipboardParams) => Promise<void>;
   /** Send a key event */
   key: (params: KeyParams) => Promise<void>;
   /** Send a file drop event */
@@ -161,7 +170,7 @@ export interface UseVisualStreamInteractionResult {
 const directInputUnavailableLastWarnAt = new Map<string, number>();
 
 const warnDirectInputUnavailable = (
-  action: 'move' | 'click' | 'scroll' | 'type' | 'key' | 'fileDrop',
+  action: 'move' | 'click' | 'scroll' | 'type' | 'clipboard' | 'key' | 'fileDrop',
   streamType: VisualStreamType
 ): void => {
   if (action === 'move') {
@@ -191,6 +200,7 @@ const logDirectInputDispatch = (
     | 'scroll'
     | 'gesture'
     | 'type'
+    | 'clipboard'
     | 'key'
     | 'fileDrop',
   payload: Record<string, unknown>
@@ -768,6 +778,35 @@ export function useVisualStreamInteraction({
     [effectiveDirectInputStreamType, isReady, sendDirectInput, sendFallbackInput]
   );
 
+  const clipboard = useCallback(
+    async ({ text, sensitive = true }: ClipboardParams) => {
+      if (!isReady) {
+        console.warn('[VisualStreamInteraction] Not ready for clipboard sync');
+        return;
+      }
+
+      const payload = {
+        type: 'clipboard',
+        text,
+        ...(sensitive ? { sensitive: true } : {}),
+      };
+
+      if (sendDirectInput(payload)) {
+        logDirectInputDispatch('clipboard', {
+          streamType: effectiveDirectInputStreamType,
+          textLength: text.length,
+          sensitive: sensitive === true,
+        });
+        return;
+      }
+      if (await sendFallbackInput(payload)) {
+        return;
+      }
+      warnDirectInputUnavailable('clipboard', effectiveDirectInputStreamType);
+    },
+    [effectiveDirectInputStreamType, isReady, sendDirectInput, sendFallbackInput]
+  );
+
   // Key handler using p1_desktop tool action
   const key = useCallback(
     async ({ key, reason, modifiers }: KeyParams) => {
@@ -860,6 +899,7 @@ export function useVisualStreamInteraction({
     scroll,
     gesture,
     type,
+    clipboard,
     key,
     fileDrop,
     isReady,

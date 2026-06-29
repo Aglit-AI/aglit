@@ -453,6 +453,15 @@ const parseWebRtcInputMessage = (body: unknown): WebRtcInputMessage | null => {
             ...(record.sensitive === true ? { sensitive: true } : {}),
           }
         : null;
+    case 'clipboard':
+      return typeof record.text === 'string'
+        ? {
+            type: 'clipboard',
+            target,
+            text: record.text,
+            ...(record.sensitive === true ? { sensitive: true } : {}),
+          }
+        : null;
     case 'key':
       return typeof record.key === 'string'
         ? {

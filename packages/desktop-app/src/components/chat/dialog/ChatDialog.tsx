@@ -3443,7 +3443,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const previousPublicStreamSessionIdRef = useRef<string | null>(null);
   const voiceServiceActiveSessionId = useVoiceServiceStore(state => state.activeSessionId);
   const shouldDecoupleScopedChatStreamSession =
-    isRemoteScopedPublicLayout && isRemoteScopedWorkspaceChatSurface;
+    isRemoteScopedPublicLayout && isRemoteScopedWorkspaceChatSurface && !routeHasExistingChatSession;
   const sessionIdForStreams = useMemo(() => {
     const normalizedSessionId = normalizeChatSessionId(sessionId);
     const normalizedCurrent = normalizeChatSessionId(currentSession?.id);
@@ -3480,6 +3480,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     isSyntheticStreamOnlySessionId,
     normalizeChatSessionId,
     publicStreamSessionId,
+    routeHasExistingChatSession,
     sessionId,
     shouldDecoupleScopedChatStreamSession,
     voiceServiceActiveSessionId,

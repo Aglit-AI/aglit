@@ -19,6 +19,10 @@ interface ElectronAPI {
     sourceId?: string;
     sourceName?: string;
     targetType?: 'screen' | 'window';
+    displayBounds?: { x?: number; y?: number; width: number; height: number };
+    captureWidth?: number;
+    captureHeight?: number;
+    scaleFactor?: number;
     error?: string;
   }>;
   setDisplayMediaTargetForStream?: (args: {
@@ -32,6 +36,10 @@ interface ElectronAPI {
     captureSpeakerAudio?: boolean;
   }) => Promise<{
     success: boolean;
+    displayBounds?: { x?: number; y?: number; width: number; height: number };
+    captureWidth?: number;
+    captureHeight?: number;
+    scaleFactor?: number;
     error?: string;
   }>;
   chat: (args: {

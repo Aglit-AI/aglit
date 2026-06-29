@@ -1907,21 +1907,23 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
     }
 
     const resolveImageSource = async () => {
-      try {
-        const signedUrl = await runtimeAPI.signSecurityUrl(resolvedSrc);
-        if (hasUrlSignature(signedUrl)) {
-          if (mountedRef.current && currentUrlRef.current === resolvedSrc) {
-            setDataSrc(signedUrl);
-            lastGoodSrcRef.current = signedUrl;
-            onSignedUrlReady?.(signedUrl);
+      if (!isDeviceLatestFrameRequest(resolvedSrc)) {
+        try {
+          const signedUrl = await runtimeAPI.signSecurityUrl(resolvedSrc);
+          if (hasUrlSignature(signedUrl)) {
+            if (mountedRef.current && currentUrlRef.current === resolvedSrc) {
+              setDataSrc(signedUrl);
+              lastGoodSrcRef.current = signedUrl;
+              onSignedUrlReady?.(signedUrl);
+            }
+            return;
           }
-          return;
+        } catch (error) {
+          console.warn(
+            '[SecureImage] Failed to sign image URL; falling back to secure fetch:',
+            error
+          );
         }
-      } catch (error) {
-        console.warn(
-          '[SecureImage] Failed to sign image URL; falling back to secure fetch:',
-          error
-        );
       }
 
       // If URL signing is unavailable, reuse a cached data URL for this asset.

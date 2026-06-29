@@ -3943,6 +3943,13 @@ export class DesktopService {
     return await this.automation.getCursorPosition();
   }
 
+  async getCursorShape(): Promise<Awaited<ReturnType<NonNullable<IDesktopAutomation['getCursorShape']>>> | null> {
+    if (automationHasMethod(this.automation, 'getCursorShape')) {
+      return await this.automation.getCursorShape();
+    }
+    return null;
+  }
+
   async openApplicationWithAutomation(
     options: DesktopApplicationLaunchOptions
   ): Promise<DesktopApplicationLaunchResult | null> {

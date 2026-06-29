@@ -1260,6 +1260,7 @@ export class RemoteDesktopWebRtcService {
     const eventTimestamp = this.nextSignalEventTimestamp(session);
     session.offerSdp = sdp;
     session.updatedAt = eventTimestamp;
+    session.discoveryUpdatedAt = eventTimestamp;
     if (from === 'viewer') {
       session.viewerLastSeenAt = session.updatedAt;
     } else {

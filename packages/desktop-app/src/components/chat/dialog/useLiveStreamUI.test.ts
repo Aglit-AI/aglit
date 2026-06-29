@@ -375,6 +375,32 @@ describe('useLiveStreamUI helper logic', () => {
     expect(result.map(stream => stream.streamId)).toEqual([]);
   });
 
+  it('hides frameless placeholder thumbnails when one contentful stream is already open in the pane', () => {
+    const desktopStream = {
+      streamId: 'display-1',
+      appId: 'desktop',
+      type: 'desktop',
+      status: 'running',
+      frames: [{ type: 'visual', path: 'desktop.jpg', timestamp: 1 }],
+    } as any;
+    const placeholderBrowserStream = {
+      streamId: 'browser-placeholder',
+      appId: 'com.google.Chrome',
+      type: 'browser',
+      status: 'running',
+      frames: [],
+    } as any;
+
+    const result = getVisibleCollapsedStreams({
+      orderedStreams: [desktopStream, placeholderBrowserStream],
+      isPublicLayout: true,
+      shouldRenderPublicSplitLayout: true,
+      livePublicPaneStream: desktopStream,
+    });
+
+    expect(result.map(stream => stream.streamId)).toEqual([]);
+  });
+
   it('keeps public thumbnails visible when the public stream pane is suppressed', () => {
     const desktopStream = {
       streamId: 'display-1',

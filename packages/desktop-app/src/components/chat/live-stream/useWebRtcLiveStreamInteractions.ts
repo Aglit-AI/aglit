@@ -23,6 +23,7 @@ import {
   type ActiveTouchGestureState,
   type InteractionCoordinateSet,
   type ResolvedInteractionTarget,
+  type WebRtcHostCursorShape,
   fixedDesktopModifierKeyRows,
   mapSpecialKeyFromKeyboardEvent,
 } from './webRtcLiveStreamShared';
@@ -52,6 +53,7 @@ export type LocalCursorOverlayState = {
   y: number;
   pressed: boolean;
   pulseKey: number;
+  cursorShape: WebRtcHostCursorShape;
 };
 
 const POINTER_MOVE_THROTTLE_MS = 4;
@@ -213,6 +215,7 @@ export const useWebRtcLiveStreamInteractions = ({
     y: 0,
     pressed: false,
     pulseKey: 0,
+    cursorShape: 'default',
   });
 
   const zoomRef = useRef(1);
@@ -719,6 +722,7 @@ export const useWebRtcLiveStreamInteractions = ({
         y: nextY,
         pressed: options?.pressed ?? prev.pressed,
         pulseKey: options?.pulse ? prev.pulseKey + 1 : prev.pulseKey,
+        cursorShape: prev.cursorShape,
       }));
     },
     [getMediaContentRect, webRtcVideoRef]
@@ -1168,6 +1172,7 @@ export const useWebRtcLiveStreamInteractions = ({
         y: nextY,
         pressed: false,
         pulseKey: prev.pulseKey,
+        cursorShape: prev.cursorShape,
       };
     });
 
@@ -1405,7 +1410,32 @@ export const useWebRtcLiveStreamInteractions = ({
 
   const handleMouseMove = useCallback(
     (event: MouseEvent<HTMLDivElement>) => {
-      if (!isInteractive || !mouseDragStartRef.current || event.buttons !== 1) {
+      if (!isInteractive) {
+        return;
+      }
+      lastPointerActivityRef.current = Date.now();
+      updateHoverFocus(true);
+      updateLocalCursorOverlay(event.clientX, event.clientY, {
+        visible: true,
+        pressed: event.buttons === 1 || mouseFallbackButtonDownRef.current,
+      });
+      if (!mouseDragStartRef.current || event.buttons !== 1) {
+        if (interaction.isReady) {
+          const coords = convertToVideoCoordinates(event.clientX, event.clientY);
+          const { target, coordinateSystem } = resolveInteractionPoints(coords);
+          if (target) {
+            pointerDragLastTargetRef.current = {
+              x: target.x,
+              y: target.y,
+              coordinateSystem,
+            };
+            void interaction.move({
+              x: target.x,
+              y: target.y,
+              coordinateSystem,
+            });
+          }
+        }
         return;
       }
       const deltaX = event.clientX - mouseDragStartRef.current.x;
@@ -1469,6 +1499,8 @@ export const useWebRtcLiveStreamInteractions = ({
       isInteractive,
       queueMouseDrag,
       resolveInteractionPoints,
+      updateHoverFocus,
+      updateLocalCursorOverlay,
     ]
   );
 
@@ -1610,8 +1642,7 @@ export const useWebRtcLiveStreamInteractions = ({
       return;
     }
     updateHoverFocus(false);
-    hideLocalCursorOverlay();
-  }, [hideLocalCursorOverlay, updateHoverFocus]);
+  }, [updateHoverFocus]);
 
   const handlePointerDown = useCallback(
     (event: PointerEvent<HTMLDivElement>) => {
@@ -3422,6 +3453,23 @@ export const useWebRtcLiveStreamInteractions = ({
     return hover || capture || streamHasDomFocus || recent || recentKeyboard;
   }, []);
 
+  const syncBrowserClipboardToRemote = useCallback(async (): Promise<void> => {
+    if (!interaction.isReady || typeof navigator === 'undefined' || !navigator.clipboard?.readText) {
+      return;
+    }
+    try {
+      const text = await navigator.clipboard.readText();
+      await interaction.clipboard({
+        text,
+        sensitive: true,
+      });
+    } catch (error) {
+      console.warn('[WebRTCLiveStreamInteractions] Failed to sync browser clipboard to remote', {
+        error,
+      });
+    }
+  }, [interaction]);
+
   const processKeyboardEvent = useCallback(
     (
       event: ReactKeyboardEvent<HTMLDivElement> | globalThis.KeyboardEvent,
@@ -3454,6 +3502,10 @@ export const useWebRtcLiveStreamInteractions = ({
       }
       const wantsKeyboard = hasStreamInputFocus();
       const mappedSpecialKey = mapSpecialKeyFromKeyboardEvent(event.key);
+      const isPasteShortcut =
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        event.key.toLowerCase() === 'v';
       // For modified shortcuts (Cmd/Ctrl + letter like C/V for clipboard ops), be
       // extra permissive: if we have an interactive container at all, forward the
       // chord even if hover/focus detection is momentarily off.
@@ -3513,7 +3565,7 @@ export const useWebRtcLiveStreamInteractions = ({
       } else if (event.key.length === 1 && (event.metaKey || event.ctrlKey || event.altKey)) {
         preventDefaultIfAllowed(event);
         flushPendingKeyboardType();
-        void interaction.key({
+        const keyPayload = {
           key: event.key,
           reason: 'User modified key press',
           modifiers: {
@@ -3522,7 +3574,15 @@ export const useWebRtcLiveStreamInteractions = ({
             option: event.altKey || undefined,
             command: event.metaKey || undefined,
           },
-        });
+        };
+        if (isPasteShortcut) {
+          void (async () => {
+            await syncBrowserClipboardToRemote();
+            await interaction.key(keyPayload);
+          })();
+        } else {
+          void interaction.key(keyPayload);
+        }
       } else if (event.key.length === 1) {
         preventDefaultIfAllowed(event);
         queueKeyboardType(event.key);
@@ -3587,6 +3647,7 @@ export const useWebRtcLiveStreamInteractions = ({
       isInteractive,
       platformModifierKeys,
       queueKeyboardType,
+      syncBrowserClipboardToRemote,
     ]
   );
 

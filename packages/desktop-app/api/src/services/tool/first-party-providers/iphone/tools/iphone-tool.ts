@@ -27,6 +27,8 @@ type BridgePayload = {
 
 const DEFAULT_BRIDGE_URL = 'http://192.168.64.1:51873';
 const DEFAULT_STREAM_FPS = 2;
+const DEFAULT_REQUEST_TIMEOUT_MS = 30000;
+const STATUS_REQUEST_TIMEOUT_MS = 10000;
 
 const normalizeBridgeUrl = (value: unknown): string =>
   (typeof value === 'string' && value.trim().length > 0
@@ -38,7 +40,7 @@ const getBridgeToken = (): string => process.env.AGLIT_HOST_IOS_BRIDGE_TOKEN || 
 
 const normalizeAction = (value: unknown): string => {
   const action = typeof value === 'string' ? value.trim().toLowerCase() : '';
-  return action === 'list' ? 'status' : action;
+  return action;
 };
 
 export class IphoneTool extends BaseTool {
@@ -81,7 +83,15 @@ export class IphoneTool extends BaseTool {
     bridgeUrl: string
   ): Promise<BridgePayload> {
     if (action === 'status') {
-      return await this.request(bridgeUrl, 'GET', '/status');
+      return await this.request(bridgeUrl, 'GET', '/status', undefined, {
+        timeoutMs: STATUS_REQUEST_TIMEOUT_MS,
+      });
+    }
+
+    if (action === 'list') {
+      return await this.request(bridgeUrl, 'GET', '/devices', undefined, {
+        timeoutMs: STATUS_REQUEST_TIMEOUT_MS,
+      });
     }
 
     if (action === 'stream') {
@@ -185,17 +195,35 @@ export class IphoneTool extends BaseTool {
     bridgeUrl: string,
     method: 'GET' | 'POST',
     pathname: string,
-    body?: Record<string, unknown>
+    body?: Record<string, unknown>,
+    options: { timeoutMs?: number } = {}
   ): Promise<BridgePayload> {
     const token = getBridgeToken();
-    const response = await fetch(`${bridgeUrl}${pathname}`, {
-      method,
-      headers: {
-        ...(body ? { 'content-type': 'application/json' } : {}),
-        ...(token ? { authorization: `Bearer ${token}` } : {}),
-      },
-      body: body ? JSON.stringify(body) : undefined,
-    });
+    const timeoutMs =
+      typeof options.timeoutMs === 'number' && Number.isFinite(options.timeoutMs)
+        ? Math.max(1000, options.timeoutMs)
+        : DEFAULT_REQUEST_TIMEOUT_MS;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    let response: Response;
+    try {
+      response = await fetch(`${bridgeUrl}${pathname}`, {
+        method,
+        headers: {
+          ...(body ? { 'content-type': 'application/json' } : {}),
+          ...(token ? { authorization: `Bearer ${token}` } : {}),
+        },
+        body: body ? JSON.stringify(body) : undefined,
+        signal: controller.signal,
+      });
+    } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') {
+        throw new Error(`Host iOS bridge ${method} ${pathname} timed out after ${timeoutMs}ms`);
+      }
+      throw error;
+    } finally {
+      clearTimeout(timeout);
+    }
     const text = await response.text();
     let payload: BridgePayload;
     try {
@@ -270,6 +298,10 @@ export class IphoneTool extends BaseTool {
     }
     if (action === 'screenshot') {
       return `iPhone screenshot captured${payload.outputPath ? ` at ${payload.outputPath}` : ''}.`;
+    }
+    if (action === 'list') {
+      const count = Array.isArray(payload.devices) ? payload.devices.length : 0;
+      return `iPhone list completed. ${count} device${count === 1 ? '' : 's'} available.`;
     }
     return `iPhone ${action} completed.`;
   }

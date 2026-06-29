@@ -325,4 +325,72 @@ describe('StreamStateRepository browser frame hydration', () => {
 
     stopRepositoryFlushTimer(repository);
   });
+
+  it('keeps agent-scoped session asset frames when reviving ended desktop streams', () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-stream-'));
+    const storageManager = createStorageManager(tempRoot);
+    const repository = new StreamStateRepository(storageManager as any);
+
+    const agentId = 'aglit-agle-agent';
+    const sessionId = 'session-agent-scoped';
+    const streamId = 'display-1';
+
+    const stateDir = path.join(tempRoot, 'sessions', sessionId, 'live-streams');
+    fs.mkdirSync(stateDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(stateDir, 'state.json'),
+      JSON.stringify({
+        [streamId]: {
+          streamId,
+          appId: 'desktop',
+          appName: 'Agle',
+          windowId: 'display:1',
+          windowName: 'Display #1',
+          timestamp: 1_000,
+          updatedAt: 1_000,
+          status: 'ended',
+          sessionId,
+          agentId,
+          frames: [
+            {
+              type: 'visual',
+              path: `/session-assets/${agentId}/${sessionId}/live-streams/desktop/frame-1000.png`,
+              timestamp: 1_000,
+            },
+          ],
+        },
+      })
+    );
+
+    repository.persistLiveStreamSnapshot(agentId, sessionId, streamId, {
+      streamId,
+      appId: 'desktop',
+      appName: 'Agle',
+      windowId: 'display:1',
+      windowName: 'Display #1',
+      timestamp: 2_000,
+      updatedAt: 2_000,
+      status: 'running',
+      type: 'desktop',
+      sessionId,
+      agentId,
+      frames: [
+        {
+          type: 'visual',
+          path: `/session-assets/${agentId}/${sessionId}/live-streams/desktop/frame-2000.png`,
+          timestamp: 2_000,
+        },
+      ],
+    });
+
+    const state = repository.loadState(agentId, sessionId);
+    expect(state[streamId]?.status).toBe('running');
+    expect(state[streamId]?.frames).toHaveLength(2);
+    expect(state[streamId]?.frames?.[0]?.path).toBe(
+      `/session-assets/${agentId}/${sessionId}/live-streams/desktop/frame-1000.png`
+    );
+    expect(state[streamId]?.frames?.at(-1)?.path).toContain('frame-2000.png');
+
+    stopRepositoryFlushTimer(repository);
+  });
 });

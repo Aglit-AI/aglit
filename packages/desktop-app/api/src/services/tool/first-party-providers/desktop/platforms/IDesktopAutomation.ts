@@ -96,6 +96,24 @@ export interface IDesktopAutomation {
   getCursorPosition(): Promise<{ x: number; y: number }>;
 
   /**
+   * Optional: get the active system cursor shape for remote cursor overlays.
+   */
+  getCursorShape?(): Promise<
+    | 'default'
+    | 'pointer'
+    | 'text'
+    | 'crosshair'
+    | 'grab'
+    | 'grabbing'
+    | 'move'
+    | 'not-allowed'
+    | 'ew-resize'
+    | 'ns-resize'
+    | 'nesw-resize'
+    | 'nwse-resize'
+  >;
+
+  /**
    * Check if the automation backend is available on this platform
    */
   isAvailable(): Promise<boolean>;

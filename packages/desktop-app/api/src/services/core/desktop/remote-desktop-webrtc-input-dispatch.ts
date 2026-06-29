@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { spawn } from 'child_process';
 import { container } from 'tsyringe';
 
 import { BrowserService } from '../browser/browser-automation-service';
@@ -119,6 +120,12 @@ export type WebRtcInputMessage =
       sensitive?: boolean;
     }
   | {
+      type: 'clipboard';
+      target: WebRtcInputTarget;
+      text: string;
+      sensitive?: boolean;
+    }
+  | {
       type: 'key';
       target: WebRtcInputTarget;
       key: string;
@@ -231,6 +238,14 @@ const buildPersistedWebRtcUserAction = (
         details: {
           textLength: message.text.length,
           ...(message.sensitive ? { redacted: true } : { text: message.text }),
+        },
+      };
+    case 'clipboard':
+      return {
+        ...base,
+        details: {
+          textLength: message.text.length,
+          redacted: true,
         },
       };
     case 'key':
@@ -542,6 +557,63 @@ const writeDroppedFileToTransferDirectory = async (
   }
 
   return destPath;
+};
+
+const writeTextToProcessStdin = (
+  command: string,
+  args: string[],
+  text: string
+): Promise<void> =>
+  new Promise((resolve, reject) => {
+    const child = spawn(command, args, {
+      stdio: ['pipe', 'ignore', 'pipe'],
+      windowsHide: true,
+    });
+    const stderr: Buffer[] = [];
+    child.stderr.on('data', chunk => {
+      stderr.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
+    });
+    child.on('error', reject);
+    child.on('close', code => {
+      if (code === 0) {
+        resolve();
+        return;
+      }
+      const message = Buffer.concat(stderr).toString('utf8').trim();
+      reject(new Error(`${command} exited with status ${code}${message ? `: ${message}` : ''}`));
+    });
+    child.stdin.end(text);
+  });
+
+const writeRemoteClipboardText = async (text: string): Promise<void> => {
+  if (process.platform === 'darwin') {
+    await writeTextToProcessStdin('pbcopy', [], text);
+    return;
+  }
+  if (process.platform === 'win32') {
+    await writeTextToProcessStdin('clip.exe', [], text);
+    return;
+  }
+
+  const linuxCandidates: Array<[string, string[]]> = [
+    ['wl-copy', []],
+    ['xclip', ['-selection', 'clipboard']],
+    ['xsel', ['--clipboard', '--input']],
+  ];
+  let lastError: unknown = null;
+  for (const [command, args] of linuxCandidates) {
+    try {
+      await writeTextToProcessStdin(command, args, text);
+      return;
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw new Error(
+    `No supported Linux clipboard writer is available${
+      lastError instanceof Error ? `: ${lastError.message}` : ''
+    }`
+  );
 };
 
 const buildBrowserFileDropScript = (
@@ -1034,6 +1106,14 @@ export const dispatchWebRtcInput = async (
     return;
   }
 
+  if (message.type === 'clipboard') {
+    await writeRemoteClipboardText(message.text);
+    persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
+      directDesktop: false,
+    });
+    return;
+  }
+
   if (message.type === 'key') {
     await desktopService.sendKeyAction({
       keys: [message.key.trim().toLowerCase()],
@@ -1066,6 +1146,7 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
       message.type === 'drag' ||
       message.type === 'type' ||
       message.type === 'key' ||
+      message.type === 'clipboard' ||
       message.type === 'gesture' ||
       message.type === 'fileDrop')
   ) {
@@ -1244,6 +1325,19 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
     } catch (error) {
       console.warn(
         '[remote-desktop-webrtc-input] direct desktop type failed; falling back to standard automation',
+        error
+      );
+      return false;
+    }
+  }
+
+  if (message.type === 'clipboard') {
+    try {
+      await writeRemoteClipboardText(message.text);
+      return true;
+    } catch (error) {
+      console.warn(
+        '[remote-desktop-webrtc-input] direct desktop clipboard failed; falling back to standard automation',
         error
       );
       return false;

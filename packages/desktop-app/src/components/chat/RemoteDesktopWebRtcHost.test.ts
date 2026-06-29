@@ -1,0 +1,22 @@
+import { isDefaultSelfViewerSessionId } from './remoteDesktopSessionIds';
+
+describe('isDefaultSelfViewerSessionId', () => {
+  it('detects legacy default self-viewer session ids', () => {
+    expect(isDefaultSelfViewerSessionId('remote-desktop-host')).toBe(true);
+    expect(isDefaultSelfViewerSessionId('stream-only-default-device-root-agent')).toBe(true);
+    expect(
+      isDefaultSelfViewerSessionId(
+        'stream-only-workspace-default-device-session-default-device-root-agent'
+      )
+    ).toBe(true);
+  });
+
+  it('allows explicitly scoped remote stream sessions', () => {
+    expect(
+      isDefaultSelfViewerSessionId(
+        'stream-only-5c380cb04542b8c3a1d56ae108cd7c7d-6274c588cc041450-aglit-agle-agent'
+      )
+    ).toBe(false);
+    expect(isDefaultSelfViewerSessionId('afa1dd29-9d3d-4386-8500-5bfd5b68030a')).toBe(false);
+  });
+});

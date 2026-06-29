@@ -148,7 +148,12 @@ const InteractionHarness = ({ payloads }: { payloads: SentInputPayload[] }) => {
         }
       },
       style: { objectFit: 'fill' },
-    })
+    }),
+    createElement(
+      'output',
+      { 'data-testid': 'cursor-overlay' },
+      JSON.stringify(interactions.localCursorOverlay)
+    )
   );
 };
 
@@ -301,6 +306,35 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it('updates passthrough cursor and sends remote move on mousemove fallback hover', () => {
+    const payloads: SentInputPayload[] = [];
+    render(createElement(InteractionHarness, { payloads }));
+    const stream = screen.getByTestId('stream');
+
+    fireEvent.mouseMove(stream, { buttons: 0, clientX: 30, clientY: 35 });
+
+    expect(screen.getByTestId('cursor-overlay').textContent).toBe(
+      JSON.stringify({
+        visible: true,
+        x: 30,
+        y: 35,
+        pressed: false,
+        pulseKey: 0,
+        cursorShape: 'default',
+      })
+    );
+    expect(payloads).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'move',
+          x: 30,
+          y: 35,
+          coordinateSystem: 'display',
+        }),
+      ])
+    );
   });
 
   it('uses fn as a local passthrough indicator for browser-reserved modified arrow chords', () => {

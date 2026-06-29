@@ -230,7 +230,11 @@ export function useLiveStreamUI({
       return false;
     }
     const trimmed = value.trim();
-    return trimmed.length > 0 && !trimmed.startsWith('pending-session-');
+    return (
+      trimmed.length > 0 &&
+      !trimmed.startsWith('pending-session-') &&
+      !trimmed.startsWith('stream-only-')
+    );
   }, []);
   const { t } = useTypedTranslation();
   const streamMessages = useMemo(

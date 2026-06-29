@@ -1,5 +1,6 @@
 import { CallToolResult, EntityMemory } from '@aglit-ai/types';
 import { exec, execFile } from 'child_process';
+import * as fs from 'fs';
 import { promisify } from 'util';
 
 import { ToolExecutionContext } from '../../../tool-provider-types';
@@ -14,6 +15,10 @@ const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms
 
 const escapeSingleQuotes = (value: string): string => value.replace(/'/g, "'\\''");
 const escapeDoubleQuotes = (value: string): string => value.replace(/"/g, '\\"');
+const WINDOWS_CHROME_PATHS = [
+  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+  'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+];
 
 /**
  * Tool for opening macOS applications by bundle ID or app name.
@@ -163,6 +168,19 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
     let resolvedBundleId = options.appId?.trim() ?? null;
     let resolvedAppName = options.appName?.trim() ?? null;
     const identifier = resolvedBundleId || resolvedAppName || 'Application';
+
+    if (process.platform === 'win32') {
+      return await this.openWithWindowsShellFallback({
+        appId: resolvedBundleId,
+        appName: resolvedAppName,
+        url,
+        waitForLaunch,
+        activateApp,
+        timeoutMs,
+        context,
+        automationMessage,
+      });
+    }
 
     const openArgs: string[] = [];
     if (!activateApp) {
@@ -387,6 +405,117 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
     }
 
     return result;
+  }
+
+  private async openWithWindowsShellFallback(options: {
+    appId: string | null;
+    appName: string | null;
+    url?: string | null;
+    waitForLaunch: boolean;
+    activateApp: boolean;
+    timeoutMs: number;
+    context?: ToolExecutionContext;
+    automationMessage?: string | null;
+  }): Promise<CallToolResult> {
+    const { waitForLaunch, activateApp, timeoutMs, context, automationMessage, url } = options;
+    let resolvedAppId = options.appId?.trim() ?? null;
+    let resolvedAppName = options.appName?.trim() ?? null;
+    const identifier = resolvedAppId || resolvedAppName || 'Application';
+    const executable = this.resolveWindowsExecutable(resolvedAppId, resolvedAppName);
+    const launchTarget = executable ?? resolvedAppId ?? resolvedAppName;
+
+    if (!launchTarget) {
+      throw new Error('Either appId or appName must be provided');
+    }
+
+    try {
+      if (executable) {
+        await execFileAsync(executable, url ? [url] : [], { timeout: timeoutMs });
+        resolvedAppId = executable;
+        resolvedAppName = resolvedAppName ?? this.inferWindowsAppName(executable);
+      } else {
+        const command = url
+          ? `start "" "${launchTarget}" "${url}"`
+          : `start "" "${launchTarget}"`;
+        await execFileAsync('cmd.exe', ['/c', command], { timeout: timeoutMs });
+      }
+    } catch (error: any) {
+      const errorMsg = error.stderr || error.message || 'Unknown error';
+      const details = [`Failed to open ${resolvedAppName || resolvedAppId || identifier}`, errorMsg];
+      if (automationMessage) {
+        details.push(`Automation note: ${automationMessage}`);
+      }
+      return this.formatErrorResult(details.join('\n\n'), {
+        appId: resolvedAppId || null,
+        appName: resolvedAppName || identifier,
+      });
+    }
+
+    const pollStart = Date.now();
+    const pollResult = await this.pollForApplicationWindows({
+      appId: resolvedAppId,
+      appName: resolvedAppName,
+      waitForLaunch,
+      timeoutMs,
+    });
+    perfLog(
+      `[PERF] open_app: Windows fallback window polling completed in ${Date.now() - pollStart}ms (found ${pollResult.windows.length} windows)`
+    );
+
+    const result = await this.buildSuccessResponse({
+      appId: pollResult.resolvedBundleId ?? resolvedAppId,
+      appName: pollResult.resolvedAppName ?? resolvedAppName ?? identifier,
+      activateApp,
+      launchConfirmed: pollResult.launchConfirmed,
+      frontmost: null,
+      context,
+      message:
+        automationMessage ?? (pollResult.timedOut ? 'Application launch timed out' : undefined),
+      cachedWindows: pollResult.windows.length > 0 ? pollResult.windows : null,
+    });
+
+    result._meta = {
+      ...(result._meta ?? {}),
+      action: 'open_app',
+      toolReason: `Open ${resolvedAppName ?? resolvedAppId ?? identifier}`,
+      ...(resolvedAppId ? { appId: resolvedAppId } : {}),
+    };
+
+    return result;
+  }
+
+  private resolveWindowsExecutable(appId: string | null, appName: string | null): string | null {
+    const candidates = [appId, appName]
+      .filter((value): value is string => Boolean(value && value.trim()))
+      .map(value => value.trim());
+
+    for (const candidate of candidates) {
+      if (candidate.toLowerCase().endsWith('.exe') && fs.existsSync(candidate)) {
+        return candidate;
+      }
+    }
+
+    const normalized = candidates.map(candidate => candidate.toLowerCase());
+    const wantsChrome = normalized.some(candidate =>
+      ['chrome', 'chrome.exe', 'google chrome', 'google-chrome', 'com.google.chrome'].includes(
+        candidate
+      )
+    );
+    if (wantsChrome) {
+      return WINDOWS_CHROME_PATHS.find(candidate => fs.existsSync(candidate)) ?? 'chrome.exe';
+    }
+
+    const executableName = candidates.find(candidate => candidate.toLowerCase().endsWith('.exe'));
+    return executableName ?? null;
+  }
+
+  private inferWindowsAppName(executable: string): string {
+    const normalized = executable.replace(/\\/g, '/').toLowerCase();
+    if (normalized.endsWith('/chrome.exe') || normalized === 'chrome.exe') {
+      return 'chrome';
+    }
+    const parts = executable.replace(/\\/g, '/').split('/');
+    return parts[parts.length - 1] || executable;
   }
 
   private async buildSuccessResponse(options: {

@@ -1061,6 +1061,7 @@ export const useWebRtcLiveStreamViewer = ({
             y: mapped.y,
             pressed: previous.pressed,
             pulseKey: previous.pulseKey,
+            cursorShape: parsed.cursorShape ?? 'default',
           }));
         };
         const clearRemoteCursor = () => {

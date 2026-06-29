@@ -11,10 +11,25 @@ export const WEBRTC_INPUT_RELIABLE_CHANNEL_LABEL = 'aglit-input-reliable';
 export const WEBRTC_INPUT_VOLATILE_CHANNEL_LABEL = 'aglit-input-volatile';
 export const WEBRTC_HOST_CURSOR_CHANNEL_LABEL = 'aglit-host-cursor';
 
+export type WebRtcHostCursorShape =
+  | 'default'
+  | 'pointer'
+  | 'text'
+  | 'crosshair'
+  | 'grab'
+  | 'grabbing'
+  | 'move'
+  | 'not-allowed'
+  | 'ew-resize'
+  | 'ns-resize'
+  | 'nesw-resize'
+  | 'nwse-resize';
+
 export type WebRtcHostCursorMessage = {
   type: 'hostCursor';
   x: number;
   y: number;
+  cursorShape?: WebRtcHostCursorShape | null;
   displayId?: number | null;
   displayBounds?: {
     x: number;
@@ -42,6 +57,20 @@ export const isWebRtcHostCursorMessage = (value: unknown): value is WebRtcHostCu
     Number.isFinite(record.updatedAt)
   );
 };
+
+export const isWebRtcHostCursorShape = (value: unknown): value is WebRtcHostCursorShape =>
+  value === 'default' ||
+  value === 'pointer' ||
+  value === 'text' ||
+  value === 'crosshair' ||
+  value === 'grab' ||
+  value === 'grabbing' ||
+  value === 'move' ||
+  value === 'not-allowed' ||
+  value === 'ew-resize' ||
+  value === 'ns-resize' ||
+  value === 'nesw-resize' ||
+  value === 'nwse-resize';
 
 export const DEFAULT_WEBRTC_ICE_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun.l.google.com:19302' },
@@ -767,6 +796,12 @@ export type WebRtcInputTypeMessage = WebRtcInputMessageBase & {
   sensitive?: boolean;
 };
 
+export type WebRtcInputClipboardMessage = WebRtcInputMessageBase & {
+  type: 'clipboard';
+  text: string;
+  sensitive?: boolean;
+};
+
 export type WebRtcInputKeyMessage = WebRtcInputMessageBase & {
   type: 'key';
   key: string;
@@ -801,6 +836,7 @@ export type WebRtcInputMessage =
   | WebRtcInputScrollMessage
   | WebRtcInputGestureMessage
   | WebRtcInputTypeMessage
+  | WebRtcInputClipboardMessage
   | WebRtcInputKeyMessage
   | WebRtcInputFileDropMessage;
 

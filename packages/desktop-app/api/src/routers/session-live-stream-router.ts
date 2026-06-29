@@ -777,7 +777,7 @@ export function createSessionLiveStreamRouter(
 
     const tail = parsePositiveInt(req.query.tail, 2000) ?? parsePositiveInt(req.query.limit, 2000);
     const sinceTimestamp = parseTimestamp(req.query.since);
-    const includeSnapshots = parseBooleanFlag(req.query.includeSnapshots, true);
+    const includeSnapshots = parseBooleanFlag(req.query.includeSnapshots, false);
 
     const agentCandidates = candidateAgentsForSession(agentId, sessionId, storageManager);
     const fanoutSnapshot = await getLiveStreamFanoutSnapshot(
@@ -880,7 +880,7 @@ export function createSessionLiveStreamRouter(
       const tail =
         parsePositiveInt(req.query.tail, 2000) ?? parsePositiveInt(req.query.limit, 2000);
       const sinceTimestamp = parseTimestamp(req.query.since);
-      const includeSnapshots = parseBooleanFlag(req.query.includeSnapshots, true);
+      const includeSnapshots = parseBooleanFlag(req.query.includeSnapshots, false);
 
       const agentCandidates = candidateAgentsForSession(agentId, sessionId, storageManager);
       const fanoutSnapshot = await getLiveStreamFanoutSnapshot(

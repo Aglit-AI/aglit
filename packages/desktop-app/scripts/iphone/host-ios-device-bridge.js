@@ -59,6 +59,10 @@ const STREAM_FIRST_FRAME_TIMEOUT_MS = Number.parseInt(
 const SCREENSHOT_CACHE_DIR =
   process.env.AGLIT_IOS_SCREENSHOT_CACHE_DIR ||
   path.join(os.homedir(), 'Library', 'Application Support', 'Aglit AI', 'host-ios-bridge', 'cache');
+const SCREENSHOT_STREAM_CACHE_TTL_MS = Number.parseInt(
+  process.env.AGLIT_IOS_SCREENSHOT_STREAM_CACHE_TTL_MS || '30000',
+  10
+);
 
 const screenshotCacheByUdid = new Map();
 const screenshotRefreshByUdid = new Map();
@@ -196,7 +200,15 @@ function run(command, args, options = {}) {
     let stdout = '';
     let stderr = '';
     let timedOut = false;
+    let settled = false;
     let killTimer = null;
+    const settle = result => {
+      if (settled) return;
+      settled = true;
+      if (timeout) clearTimeout(timeout);
+      if (killTimer) clearTimeout(killTimer);
+      resolve(result);
+    };
     const timeout =
       Number.isFinite(timeoutMs) && timeoutMs > 0
         ? setTimeout(() => {
@@ -204,6 +216,7 @@ function run(command, args, options = {}) {
             stderr += `\nTimed out after ${timeoutMs}ms`;
             signalChildTree(child, 'SIGTERM');
             killTimer = setTimeout(() => signalChildTree(child, 'SIGKILL'), CHILD_KILL_GRACE_MS);
+            settle({ code: 124, signal: 'SIGTERM', stdout, stderr });
           }, timeoutMs)
         : null;
     child.stdout?.on('data', chunk => {
@@ -213,14 +226,10 @@ function run(command, args, options = {}) {
       stderr += chunk.toString();
     });
     child.on('error', error => {
-      if (timeout) clearTimeout(timeout);
-      if (killTimer) clearTimeout(killTimer);
-      resolve({ code: 1, stdout, stderr: error.message });
+      settle({ code: 1, stdout, stderr: error.message });
     });
     child.on('close', (code, signal) => {
-      if (timeout) clearTimeout(timeout);
-      if (killTimer) clearTimeout(killTimer);
-      resolve({ code: timedOut ? 124 : (code ?? 0), signal, stdout, stderr });
+      settle({ code: timedOut ? 124 : (code ?? 0), signal, stdout, stderr });
     });
   });
 }
@@ -279,6 +288,19 @@ function loadScreenshotCache(udid) {
     // Cold start without a persisted frame is normal.
   }
   return null;
+}
+
+function getScreenshotCacheAgeMs(cacheEntry) {
+  const at = Number(cacheEntry?.at);
+  return Number.isFinite(at) ? Date.now() - at : Number.POSITIVE_INFINITY;
+}
+
+function isFreshScreenshotCache(cacheEntry) {
+  return (
+    cacheEntry?.pngBase64 &&
+    getScreenshotCacheAgeMs(cacheEntry) >= 0 &&
+    getScreenshotCacheAgeMs(cacheEntry) < SCREENSHOT_STREAM_CACHE_TTL_MS
+  );
 }
 
 function persistScreenshotCache(udid, cacheEntry) {
@@ -445,7 +467,7 @@ async function unlockPasscodeWithWdaCli(udid, passcode) {
     '80',
     '--duration',
     '1.0',
-  ]);
+  ], WDA_TIMEOUT_MS);
   if (!swipe.ok) {
     return {
       ok: false,
@@ -458,7 +480,7 @@ async function unlockPasscodeWithWdaCli(udid, passcode) {
   }
 
   await sleep(500);
-  const type = await runWdaCliAction(udid, ['type', String(passcode || '')]);
+  const type = await runWdaCliAction(udid, ['type', String(passcode || '')], WDA_TIMEOUT_MS);
   if (!type.ok) {
     return {
       ok: false,
@@ -479,10 +501,15 @@ async function unlockPasscodeWithWdaCli(udid, passcode) {
 }
 
 async function unlockWithPasscode(udid, passcode) {
-  const effectivePasscode = passcode || process.env.AGLIT_IOS_DEVICE_PASSCODE || '000000';
-  if (!passcode) {
-    passcode = effectivePasscode;
+  const effectivePasscode = passcode || process.env.AGLIT_IOS_DEVICE_PASSCODE || '';
+  if (!effectivePasscode) {
+    return {
+      ok: false,
+      error: 'Unlock requires a caller-supplied passcode or AGLIT_IOS_DEVICE_PASSCODE.',
+      note: 'Passcodes should come from the credential tool or host environment; the bridge does not guess passcodes.',
+    };
   }
+  passcode = effectivePasscode;
   if (!/^[0-9A-Za-z ]+$/.test(passcode)) {
     return {
       ok: false,
@@ -500,9 +527,6 @@ async function unlockWithPasscode(udid, passcode) {
   });
   await sleep(500);
 
-  // WDA cannot be authorized while the device is already locked. Try the
-  // CoreDevice HID keyboard path first, then leave WDA as a fallback for
-  // already-authorized sessions where the lock screen is reachable through XCTest.
   steps.push({
     name: 'unlock-passcode-hid',
     result: await enterPasscodeWithHidKeyboard(udid, passcode),
@@ -554,7 +578,7 @@ async function unlockWithPasscode(udid, passcode) {
           ]
         : [],
     passcodeLength: passcode.length,
-    note: 'Passcode unlock sequence sent through CoreDevice HID with WDA fallback. Launch an app to verify foreground availability if needed.',
+    note: 'Passcode unlock first tries CoreDevice raw-button HID for hosts where it is authorized, then falls back to WebDriverAgent.',
   };
 }
 
@@ -590,6 +614,10 @@ async function enterPasscodeWithHidKeyboard(udid, passcode) {
     const result = await pressRawHidKey(udid, usageForPrintableKey(character));
     steps.push({ name: `key-${character}`, result });
     await sleep(120);
+  }
+  if (String(passcode || '').length > 0) {
+    const submit = await pressRawHidKey(udid, usageForPrintableKey('\n'));
+    steps.push({ name: 'key-enter', result: submit });
   }
   const hardFailures = steps.filter(step => {
     if (step.result.ok) return false;
@@ -833,12 +861,26 @@ async function listDevices() {
   const ideviceId = fs.existsSync('/opt/homebrew/bin/idevice_id')
     ? '/opt/homebrew/bin/idevice_id'
     : 'idevice_id';
+  const diagnostics = {
+    host: os.hostname(),
+    ideviceId,
+    ideviceInfo: fs.existsSync('/opt/homebrew/bin/ideviceinfo')
+      ? '/opt/homebrew/bin/ideviceinfo'
+      : 'ideviceinfo',
+    pymobiledevice3: pymobiledevice3Bin,
+  };
   const result = await run(ideviceId, ['-l']);
   if (result.code !== 0) {
     return {
       ok: false,
       error: result.stderr.trim() || 'idevice_id failed',
       devices: [],
+      diagnostics: {
+        ...diagnostics,
+        exitCode: result.code,
+        stderr: result.stderr.trim(),
+        stdout: result.stdout.trim(),
+      },
     };
   }
 
@@ -860,7 +902,20 @@ async function listDevices() {
     });
   }
 
-  return { ok: true, devices };
+  return {
+    ok: true,
+    devices,
+    diagnostics: {
+      ...diagnostics,
+      exitCode: result.code,
+      stderr: result.stderr.trim(),
+      stdoutLineCount: udids.length,
+      note:
+        udids.length === 0
+          ? 'idevice_id -l returned no UDIDs on the physical host running this bridge.'
+          : undefined,
+    },
+  };
 }
 
 async function getCapabilities() {
@@ -879,7 +934,7 @@ async function getCapabilities() {
     interactiveControl: pmd3,
     interactiveControlBackend: pmd3 ? 'pymobiledevice3 WebDriverAgent' : null,
     interactiveControlRequires: pmd3
-      ? 'Developer Mode, mounted DeveloperDiskImage, WebDriverAgent for touch/type, or CoreDevice HID for lock/wake/passcode fallback'
+      ? 'Developer Mode, mounted DeveloperDiskImage, WebDriverAgent for touch/type/unlock, or host-authorized CoreDevice HID for lock/wake/passcode'
       : 'WebDriverAgent/Appium or idb companion on the host',
   };
 }
@@ -903,6 +958,15 @@ async function screenshot(payload) {
   const udid = payload.udid;
   if (!udid) {
     throw new Error('Missing udid');
+  }
+  const passwordProtected = await readDeviceKey(udid, 'PasswordProtected');
+  if (String(passwordProtected).toLowerCase() === 'true') {
+    return {
+      ok: false,
+      error: 'Device is password protected. Please unlock and retry',
+      passwordProtected: true,
+      attempts: [],
+    };
   }
   const outputPath =
     payload.outputPath || path.join(os.tmpdir(), `aglit-iphone-${Date.now()}-screenshot.png`);
@@ -973,26 +1037,26 @@ async function screenshot(payload) {
       return cacheAndReturnScreenshot('pymobiledevice3-dvt-screenshot');
     }
 
-    const wdaResult = await runWdaAction(udid, {
-      action: 'screenshot',
-      outputPath,
-      authorizeXCTest: false,
-      timeoutMs: SCREENSHOT_TIMEOUT_MS,
-    });
-    attempts.push({
-      backend: 'pymobiledevice3-wda-python-screenshot',
-      code: wdaResult.code,
-      stderr: wdaResult.stderr?.trim?.() || '',
-    });
-    if (wdaResult.ok && fs.existsSync(outputPath)) {
-      return cacheAndReturnScreenshot('pymobiledevice3-wda-python-screenshot');
+    if (payload.allowWda === true) {
+      const wdaResult = await runWdaAction(udid, {
+        action: 'screenshot',
+        outputPath,
+        authorizeXCTest: false,
+        timeoutMs: SCREENSHOT_TIMEOUT_MS,
+      });
+      attempts.push({
+        backend: 'pymobiledevice3-wda-python-screenshot',
+        code: wdaResult.code,
+        stderr: wdaResult.stderr?.trim?.() || '',
+      });
+      if (wdaResult.ok && fs.existsSync(outputPath)) {
+        return cacheAndReturnScreenshot('pymobiledevice3-wda-python-screenshot');
+      }
     }
 
     return {
       ok: false,
       error:
-        wdaResult.stderr?.trim?.() ||
-        wdaResult.stdout?.trim?.() ||
         pmdResult.stderr.trim() ||
         pmdResult.stdout.trim() ||
         'iPhone screenshot failed',
@@ -1038,30 +1102,42 @@ async function streamMjpeg(req, res, url) {
   while (!closed) {
     try {
       const cached = loadScreenshotCache(udid);
-      const hasFreshCache = cached?.pngBase64 && Date.now() - cached.at < 30000;
-      const hasAnyCache = cached?.pngBase64;
+      const hasFreshCache = isFreshScreenshotCache(cached);
       const frame =
-        hasFreshCache || hasAnyCache
+        hasFreshCache
           ? {
               ok: true,
               pngBase64: cached.pngBase64,
-              backend: `${cached.backend}-${hasFreshCache ? 'cached' : 'stale-cached'}`,
+              backend: `${cached.backend}-cached`,
             }
           : await withTimeout(
               screenshot({ udid }),
               STREAM_FIRST_FRAME_TIMEOUT_MS,
               'first iPhone stream frame'
             );
-      if (hasFreshCache || hasAnyCache) {
+      if (hasFreshCache) {
         refreshScreenshotCache(udid);
       }
       if (frame.ok && frame.pngBase64) {
         const bytes = Buffer.from(frame.pngBase64, 'base64');
         res.write(`--${boundary}\r\n`);
         res.write('Content-Type: image/png\r\n');
+        res.write(`X-Aglit-Iphone-Frame-Backend: ${frame.backend || 'unknown'}\r\n`);
+        if (hasFreshCache) {
+          res.write(`X-Aglit-Iphone-Frame-Age-Ms: ${Math.max(0, getScreenshotCacheAgeMs(cached))}\r\n`);
+        }
         res.write(`Content-Length: ${bytes.length}\r\n\r\n`);
         res.write(bytes);
         res.write('\r\n');
+      } else if (frame && frame.ok === false) {
+        const cacheAge = cached?.pngBase64 ? getScreenshotCacheAgeMs(cached) : null;
+        const detail = [
+          frame.error || 'iPhone stream frame capture failed',
+          cacheAge === null
+            ? 'No cached frame is available.'
+            : `Cached frame is stale (${Math.round(cacheAge / 1000)}s old) and was not used as live proof.`,
+        ].join(' ');
+        res.write(`--${boundary}\r\nContent-Type: text/plain\r\n\r\n${detail}\r\n`);
       }
     } catch (error) {
       res.write(`--${boundary}\r\nContent-Type: text/plain\r\n\r\n${error.message || error}\r\n`);
@@ -1313,8 +1389,6 @@ async function mobileAction(payload) {
   if (!hasPymobiledevice3()) {
     return { ok: false, error: 'pymobiledevice3 is not available' };
   }
-  await mountDeveloperImage(udid);
-
   if (action === 'lock') {
     return await pressHidButtonBestEffort(udid, 'lock');
   }
@@ -1329,6 +1403,8 @@ async function mobileAction(payload) {
       String(payload.passcode || process.env.AGLIT_IOS_DEVICE_PASSCODE || '')
     );
   }
+
+  await mountDeveloperImage(udid);
 
   if (action === 'tap') {
     const selector = payload.selector;
@@ -1466,9 +1542,9 @@ function mcpManifest() {
       'This bridge should run on the physical host that owns the USB iPhone.',
       'Screen streaming is available as an MJPEG fallback at /stream.mjpeg.',
       'A browser-friendly control surface is available at /control and can be streamed through the existing browser live-stream stack.',
-      'Lock/wake can use CoreDevice HID without WebDriverAgent.',
-      'Unlock can use a configured passcode through CoreDevice HID; set AGLIT_IOS_DEVICE_PASSCODE or pass it in the request.',
-      'General interactive touch/type control should be layered through WebDriverAgent/Appium or idb.',
+      'Lock/wake can use CoreDevice hardware-button HID without WebDriverAgent.',
+      'Unlock can use a caller-supplied passcode through CoreDevice HID where host authorization permits it, then falls back to WebDriverAgent.',
+      'General interactive touch/type control should use WebDriverAgent or CoreDevice HID where host authorization permits it.',
       'Expose to a VM only on a host-only interface and with AGLIT_HOST_IOS_BRIDGE_TOKEN set.',
     ],
   };
@@ -1502,12 +1578,14 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     if (req.method === 'GET' && url.pathname === '/status') {
+      const deviceList = await listDevices();
       sendJson(res, 200, {
         ok: true,
         bindHost,
         port,
         capabilities: await getCapabilities(),
-        devices: (await listDevices()).devices,
+        devices: deviceList.devices,
+        deviceDiagnostics: deviceList.diagnostics,
       });
       return;
     }
