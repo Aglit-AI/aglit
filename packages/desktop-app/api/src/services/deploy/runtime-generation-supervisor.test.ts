@@ -94,6 +94,42 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
       headers: { host: '127.0.0.1:49118', ...headers },
     }) as any;
 
+  it('repairs an invalid active generation id to an existing live generation', async () => {
+    const supervisor = makeSupervisor();
+    supervisor.state = {
+      activeGenerationId: 'missing-promote-id',
+      updatedAt: Date.now(),
+      sessionPins: {},
+      generations: {
+        recovered: {
+          id: 'recovered',
+          appPath: '/Applications/Aglit AI.app',
+          mainPort: 49217,
+          remotePort: 49218,
+          pid: process.pid,
+          status: 'starting',
+          startedAt: Date.now(),
+          lastHealth: {
+            ok: false,
+            mainOk: false,
+            remoteOk: false,
+            checkedAt: Date.now(),
+            error: 'startup',
+          },
+        },
+      },
+    };
+
+    supervisor.spawnGeneration = jest.fn();
+
+    await supervisor.ensureActiveGeneration('unit test');
+
+    expect(supervisor.state.activeGenerationId).toBe('recovered');
+    expect(supervisor.state.generations.recovered.status).toBe('ready');
+    expect(supervisor.spawnGeneration).not.toHaveBeenCalled();
+    expect(supervisor.persistState).toHaveBeenCalled();
+  });
+
   it('keeps active pinned session traffic on the draining generation after promotion', async () => {
     const supervisor = makeSupervisor();
     supervisor.state = {
@@ -153,6 +189,73 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     expect(
       await supervisor.selectGeneration(request('/devices/demo/workspaces/root/chats/chat-new'))
     ).toMatchObject({ id: 'next' });
+  });
+
+  it('keeps carried remote sessions available in the previous generation during rollout overlap', async () => {
+    const supervisor = makeSupervisor();
+    supervisor.state = {
+      activeGenerationId: 'old',
+      updatedAt: Date.now(),
+      sessionPins: {},
+      generations: {
+        old: {
+          id: 'old',
+          appPath: '/Applications/Aglit AI.app',
+          mainPort: 49217,
+          remotePort: 49218,
+          status: 'ready',
+          startedAt: Date.now() - 60_000,
+          lastHealth: {
+            ok: true,
+            mainOk: true,
+            remoteOk: true,
+            checkedAt: Date.now(),
+          },
+        },
+        next: {
+          id: 'next',
+          appPath: '/Applications/Aglit AI.app',
+          mainPort: 49237,
+          remotePort: 49238,
+          status: 'ready',
+          startedAt: Date.now(),
+          desktopCaptureReady: true,
+          lastHealth: {
+            ok: true,
+            mainOk: true,
+            remoteOk: true,
+            checkedAt: Date.now(),
+          },
+        },
+      },
+    };
+    supervisor.getDrainStatus = jest.fn().mockResolvedValue({
+      activeProviderInvocations: 0,
+      activeTerminalSessions: 0,
+      activeWebRtcSessions: 0,
+      activeSessionIds: [],
+    });
+    supervisor.exportRemoteSessionsFromGeneration = jest.fn().mockResolvedValue([
+      {
+        sessionId: 'remote-session-old',
+        status: 'active',
+        encryptionServerPrivateKey: 'server-private-key',
+      },
+    ]);
+    supervisor.importRemoteSessionsToGeneration = jest.fn().mockResolvedValue(undefined);
+    supervisor.pruneMigratedRemoteSessionsOnGeneration = jest.fn().mockResolvedValue(undefined);
+    supervisor.reapDrainedGenerations = jest.fn().mockResolvedValue(undefined);
+
+    await supervisor.promoteGeneration('next');
+
+    expect(supervisor.importRemoteSessionsToGeneration).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'next' }),
+      [expect.objectContaining({ sessionId: 'remote-session-old' })],
+      expect.any(Number)
+    );
+    expect(supervisor.pruneMigratedRemoteSessionsOnGeneration).not.toHaveBeenCalled();
+    expect(supervisor.reapDrainedGenerations).not.toHaveBeenCalled();
+    expect(supervisor.state.generations.old.status).toBe('draining');
   });
 
   it('keeps explicit runtime session header traffic on the draining generation after promotion', async () => {
@@ -253,6 +356,42 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it('blocks promotion while active WebRTC desktop streams are connected unless explicitly overridden', async () => {
+    const supervisor = makeSupervisor();
+    const active = {
+      id: 'old',
+      appPath: '/Applications/Aglit AI.app',
+      mainPort: 49217,
+      remotePort: 49218,
+      status: 'ready',
+      startedAt: Date.now() - 60_000,
+    };
+    supervisor.state = {
+      activeGenerationId: 'old',
+      updatedAt: Date.now(),
+      sessionPins: {},
+      generations: {
+        old: active,
+      },
+    };
+    supervisor.getDrainStatus = jest.fn().mockResolvedValue({
+      activeProviderInvocations: 0,
+      activeTerminalSessions: 0,
+      activeWebRtcSessions: 1,
+      activeSessionIds: ['chat-1'],
+      activeWebRtcSessionIds: ['rdw-1'],
+    });
+
+    await expect(supervisor.assertPromotionWillNotInterruptActiveWebRtc(active)).rejects.toThrow(
+      /Refusing to promote while 1 WebRTC desktop stream session/
+    );
+    await expect(
+      supervisor.assertPromotionWillNotInterruptActiveWebRtc(active, {
+        allowActiveWebRtcPromotion: true,
+      })
+    ).resolves.toBeUndefined();
   });
 
   it('refuses to promote a candidate before its public canary passes', async () => {

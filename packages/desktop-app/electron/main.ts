@@ -1695,7 +1695,15 @@ const resolveDesktopCaptureSourceForStream = async (params: {
   windowId?: string;
   windowTitle?: string;
   displayId?: number | null;
-}): Promise<{ sourceId: string; sourceName: string; targetType: 'screen' | 'window' } | null> => {
+}): Promise<{
+  sourceId: string;
+  sourceName: string;
+  targetType: 'screen' | 'window';
+  displayBounds?: { x?: number; y?: number; width: number; height: number };
+  captureWidth?: number;
+  captureHeight?: number;
+  scaleFactor?: number;
+} | null> => {
   if (!electronDesktopCapturer || typeof electronDesktopCapturer.getSources !== 'function') {
     return null;
   }
@@ -1839,6 +1847,33 @@ const resolveDesktopCaptureSourceForStream = async (params: {
     if (!displayId) {
       return null;
     }
+    if (process.platform === 'darwin') {
+      const parsedDisplayId = Number.parseInt(displayId, 10);
+      const displayMetrics = getDisplayMetricsForDesktopCapture(
+        Number.isFinite(parsedDisplayId) ? parsedDisplayId : null
+      );
+      const syntheticSource = createSyntheticDesktopCaptureSource({
+        streamId,
+        streamType: 'desktop',
+        displayId: Number.isFinite(parsedDisplayId) ? parsedDisplayId : null,
+        requestedAt: Date.now(),
+      });
+      if (syntheticSource) {
+        console.log('[DesktopCapture] Using synthetic macOS desktop capture source', {
+          streamId,
+          displayId,
+          sourceId: syntheticSource.id,
+          sourceName: syntheticSource.name,
+          ...(displayMetrics ?? {}),
+        });
+        return {
+          sourceId: syntheticSource.id,
+          sourceName: syntheticSource.name,
+          targetType: 'screen',
+          ...(displayMetrics ?? {}),
+        };
+      }
+    }
     const sources = await getSourcesWithTimeout(
       {
         types: ['screen'],
@@ -1873,11 +1908,20 @@ const resolveDesktopCaptureSourceForStream = async (params: {
       platform: process.platform,
       displays,
     });
+    const parsedDisplayId = Number.parseInt(displayId, 10);
+    const displayMetrics = getDisplayMetricsForDesktopCapture(
+      typeof params.displayId === 'number' && Number.isFinite(params.displayId)
+        ? params.displayId
+        : Number.isFinite(parsedDisplayId)
+          ? parsedDisplayId
+          : null
+    );
     return match
       ? {
           sourceId: String(match.id),
           sourceName: String(match.name ?? ''),
           targetType: 'screen',
+          ...(displayMetrics ?? {}),
         }
       : null;
   }
@@ -2230,6 +2274,74 @@ const getDisplayBoundsForRemoteDesktopCursor = (
       y: bounds.y,
       width: bounds.width,
       height: bounds.height,
+    };
+  } catch {
+    return null;
+  }
+};
+
+const getDisplayMetricsForDesktopCapture = (
+  displayId?: number | null
+): {
+  displayBounds: { x: number; y: number; width: number; height: number };
+  captureWidth: number;
+  captureHeight: number;
+  scaleFactor: number;
+} | null => {
+  try {
+    const primaryDisplayId = electronScreen?.getPrimaryDisplay?.()?.id;
+    const displays = electronScreen?.getAllDisplays?.();
+    if (!Array.isArray(displays) || displays.length === 0) {
+      return null;
+    }
+    const sortedDisplays = displays.slice().sort((left: any, right: any) => {
+      const leftPrimary =
+        left?.id != null &&
+        primaryDisplayId != null &&
+        String(left.id) === String(primaryDisplayId);
+      const rightPrimary =
+        right?.id != null &&
+        primaryDisplayId != null &&
+        String(right.id) === String(primaryDisplayId);
+      if (leftPrimary !== rightPrimary) {
+        return leftPrimary ? -1 : 1;
+      }
+      return String(left?.id ?? '').localeCompare(String(right?.id ?? ''), undefined, {
+        numeric: true,
+      });
+    });
+    const requestedIndex =
+      typeof displayId === 'number' && Number.isFinite(displayId)
+        ? Math.max(0, Math.trunc(displayId) - 1)
+        : 0;
+    const display =
+      sortedDisplays.find((candidate: any) => String(candidate?.id ?? '') === String(displayId)) ??
+      sortedDisplays[requestedIndex] ??
+      sortedDisplays[0];
+    const bounds = display?.bounds;
+    if (
+      !bounds ||
+      typeof bounds.x !== 'number' ||
+      typeof bounds.y !== 'number' ||
+      typeof bounds.width !== 'number' ||
+      typeof bounds.height !== 'number'
+    ) {
+      return null;
+    }
+    const scaleFactor =
+      typeof display?.scaleFactor === 'number' && Number.isFinite(display.scaleFactor)
+        ? Math.max(1, display.scaleFactor)
+        : 1;
+    return {
+      displayBounds: {
+        x: bounds.x,
+        y: bounds.y,
+        width: bounds.width,
+        height: bounds.height,
+      },
+      captureWidth: Math.max(1, Math.round(bounds.width * scaleFactor)),
+      captureHeight: Math.max(1, Math.round(bounds.height * scaleFactor)),
+      scaleFactor,
     };
   } catch {
     return null;
@@ -5669,6 +5781,7 @@ const registerAppLevelIpcHandlers = () => {
       try {
         const desktopService = container.resolve<DesktopService>(DesktopService);
         const position = await desktopService.getCursorPosition();
+        const cursorShape = await desktopService.getCursorShape();
         const displayId =
           typeof payload?.displayId === 'number' && Number.isFinite(payload.displayId)
             ? Math.trunc(payload.displayId)
@@ -5677,6 +5790,7 @@ const registerAppLevelIpcHandlers = () => {
           success: true,
           x: position.x,
           y: position.y,
+          cursorShape,
           displayId,
           displayBounds: getDisplayBoundsForRemoteDesktopCursor(displayId),
           updatedAt: Date.now(),
@@ -6215,6 +6329,10 @@ const registerAppLevelIpcHandlers = () => {
           sourceId: source.sourceId,
           sourceName: source.sourceName,
           targetType: source.targetType,
+          ...('displayBounds' in source ? { displayBounds: (source as any).displayBounds } : {}),
+          ...('captureWidth' in source ? { captureWidth: (source as any).captureWidth } : {}),
+          ...('captureHeight' in source ? { captureHeight: (source as any).captureHeight } : {}),
+          ...('scaleFactor' in source ? { scaleFactor: (source as any).scaleFactor } : {}),
         };
       } catch (error) {
         return {
@@ -6266,7 +6384,16 @@ const registerAppLevelIpcHandlers = () => {
         requestedAt: Date.now(),
       });
       cleanupPendingDisplayMediaTargets();
-      return { success: true };
+      const targetDisplayId =
+        typeof payload?.displayId === 'number' && Number.isFinite(payload.displayId)
+          ? payload.displayId
+          : streamId.toLowerCase().startsWith('display-')
+            ? Number.parseInt(streamId.slice('display-'.length).trim(), 10)
+            : null;
+      return {
+        success: true,
+        ...(getDisplayMetricsForDesktopCapture(targetDisplayId) ?? {}),
+      };
     }
   );
 

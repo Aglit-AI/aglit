@@ -1938,7 +1938,7 @@ components:
           type: string
         ticketId:
           type: string
-          description: Stable workspace ticket identifier for this task, for example AGLI-1.
+          description: Stable workspace ticket identifier for this task, for example AGLE-1.
         ticketNumber:
           type: integer
           description: Monotonic workspace-local ticket number used to build ticketId.

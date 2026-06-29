@@ -242,7 +242,7 @@ import time
 guest_targets = json.loads(
     base64.b64decode(os.environ['HOST_BOOTSTRAP_GUEST_TARGETS_B64']).decode('utf-8')
 )
-vm_display = os.environ.get('HOST_BOOTSTRAP_VM_DISPLAY', '2560x1600px').strip()
+vm_display = os.environ.get('HOST_BOOTSTRAP_VM_DISPLAY', '1440x900px').strip()
 vm_cpu_count = os.environ.get('HOST_BOOTSTRAP_VM_CPU_COUNT', 'auto').strip()
 vm_disk_size_gb = os.environ.get('HOST_BOOTSTRAP_VM_DISK_SIZE_GB', '200').strip()
 codex_setup_tar_path = os.environ.get('HOST_BOOTSTRAP_CODEX_SETUP_TAR_PATH', '').strip()
@@ -717,7 +717,7 @@ import os
 import plistlib
 import subprocess
 
-known_ids = ["bbobmchijgohbkajmidhccpdgmdfinno", "eachkimkigjndnpfnaonddkfhpmahpkf"]
+known_ids = ["bbobmchijgohbkajmidhccpdgmdfinno", "eachkimkigjndnpfnaonddkfhpmahpkf", "iofbnhmcehcinljmjnjgmneadmpjchag"]
 
 def discover_ids():
     roots = [

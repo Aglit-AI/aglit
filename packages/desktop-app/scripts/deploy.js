@@ -5018,6 +5018,24 @@ function syncManagedActionToolsResources(resourcesDir) {
   validateManagedActionToolsResources(actionToolsResourcesDir);
 }
 
+function syncManagedChromeExtensionResources(resourcesDir) {
+  const chromeExtensionSource = path.join(REPO_ROOT, 'packages', 'chrome-extension');
+  if (!fs.existsSync(path.join(chromeExtensionSource, 'manifest.json'))) {
+    log(`Skipping managed Chrome extension resource sync; source missing: ${chromeExtensionSource}`);
+    return;
+  }
+
+  const chromeExtensionResourcesDir = path.join(resourcesDir, 'chrome-extension');
+  fs.rmSync(chromeExtensionResourcesDir, { recursive: true, force: true });
+  fs.mkdirSync(path.dirname(chromeExtensionResourcesDir), { recursive: true });
+  fs.cpSync(chromeExtensionSource, chromeExtensionResourcesDir, {
+    recursive: true,
+    dereference: true,
+    force: true,
+    errorOnExist: false,
+  });
+}
+
 function prepareManagedPlatformBuildSources(platform) {
   const platformBuildRoot = path.join(MANAGED_FAST_PLATFORM_BUILD_ROOT, platform);
   const distElectronTarget = path.join(platformBuildRoot, 'dist-electron');
@@ -5248,6 +5266,7 @@ function patchManagedResourcesTree({ resourcesDir, mode = 'full', buildSources =
   const plainAppDir = path.join(resourcesDir, 'app');
   if (mode === 'unpacked-runtime-only') {
     syncManagedActionToolsResources(resourcesDir);
+    syncManagedChromeExtensionResources(resourcesDir);
 
     if (fs.existsSync(path.join(plainAppDir, 'package.json'))) {
       const plainDistElectronDir = path.join(plainAppDir, 'dist-electron');
@@ -5288,6 +5307,7 @@ function patchManagedResourcesTree({ resourcesDir, mode = 'full', buildSources =
   }
 
   syncManagedActionToolsResources(resourcesDir);
+  syncManagedChromeExtensionResources(resourcesDir);
 
   if (fs.existsSync(path.join(plainAppDir, 'package.json'))) {
     const plainDesktopElectronAppDist = path.join(plainAppDir, 'dist-electron', 'desktop-app');
@@ -6168,6 +6188,7 @@ async function prepareManagedWindowsFastPayload({
     fs.mkdirSync(unpackedRootDir, { recursive: true });
     syncManagedWorkspaceResources(stageDir);
     syncManagedActionToolsResources(stageDir);
+    syncManagedChromeExtensionResources(stageDir);
     if (seededRuntimeRoot && !fs.existsSync(seededRuntimeRoot)) {
       throw new Error(`Managed Windows seed runtime root is missing: ${seededRuntimeRoot}`);
     }

@@ -138,6 +138,7 @@ const PROMOTION_ACTIVE_RECOVERY_SUPPRESSION_MS =
   PUBLIC_CANARY_VERIFY_TIMEOUT_MS +
   ROUTED_VERIFY_TIMEOUT_MS +
   30_000;
+const ALLOW_ACTIVE_WEBRTC_PROMOTION_ENV = 'AGLIT_DEPLOY_ALLOW_ACTIVE_WEBRTC_PROMOTION';
 
 export const isLongLivedRemoteProxyRequest = (requestUrl: string): boolean => {
   if (!requestUrl) {
@@ -1665,6 +1666,31 @@ export class RuntimeGenerationSupervisor {
       : null;
   }
 
+  private repairMissingActiveGeneration(reason: string): RuntimeGeneration | null {
+    if (this.getActiveGeneration()) {
+      return this.getActiveGeneration();
+    }
+
+    const missingId = this.state.activeGenerationId;
+    const fallback = this.selectLiveFallbackGeneration();
+    if (!fallback) {
+      if (missingId !== null) {
+        this.state.activeGenerationId = null;
+        this.persistState();
+      }
+      return null;
+    }
+
+    fallback.status = 'ready';
+    fallback.drainingSince = undefined;
+    this.state.activeGenerationId = fallback.id;
+    console.warn(
+      `[DeploySupervisor] Repaired missing active generation for ${reason}; activeGenerationId ${missingId ?? 'null'} -> ${fallback.id}`
+    );
+    this.persistState();
+    return fallback;
+  }
+
   private selectLiveFallbackGeneration(excludeId?: string): RuntimeGeneration | null {
     const candidates = Object.values(this.state.generations)
       .filter(
@@ -1966,6 +1992,9 @@ export class RuntimeGenerationSupervisor {
     if (this.isClosing || this.getActiveGeneration()) {
       return;
     }
+    if (this.repairMissingActiveGeneration(reason)) {
+      return;
+    }
     if (this.activeRecoveryPromise) {
       return this.activeRecoveryPromise;
     }
@@ -2009,6 +2038,9 @@ export class RuntimeGenerationSupervisor {
 
   private maybeRecoverMissingActiveGeneration(reason: string): void {
     if (this.isClosing || this.getActiveGeneration() || this.activeRecoveryPromise) {
+      return;
+    }
+    if (this.repairMissingActiveGeneration(reason)) {
       return;
     }
     if (now() - this.lastMissingActiveRecoveryAt < MISSING_ACTIVE_RECOVERY_RETRY_MS) {
@@ -2536,24 +2568,15 @@ export class RuntimeGenerationSupervisor {
     this.persistState();
 
     if (previous && previous.id !== id && carriedRemoteSessionIds.length > 0) {
-      await withTimeout(
-        this.pruneMigratedRemoteSessionsOnGeneration(
-          previous,
-          carriedRemoteSessionIds,
-          GENERATION_HANDOFF_TIMEOUT_MS
-        ),
-        GENERATION_HANDOFF_TIMEOUT_MS,
-        `prune-migrated-remote-sessions for ${previous.id}`
-      );
       console.log(
-        `[DeploySupervisor] Pruned ${carriedRemoteSessionIds.length} migrated remote session(s) from previous generation ${previous.id}.`
+        `[DeploySupervisor] Preserving ${carriedRemoteSessionIds.length} carried remote session(s) in previous generation ${previous.id} during rollout overlap.`
       );
-      await this.reapDrainedGenerations();
     }
 
-    // New sessions route to the promoted generation immediately. Sessions reported as active by
-    // the previous generation remain pinned there until drain status says the reply/tool work has
-    // finished and reapDrainedGenerations clears those pins.
+    // New sessions route to the promoted generation immediately. Existing remote E2E sessions
+    // intentionally remain valid in both generations during the overlap window; pruning them from
+    // the previous generation or shared session store can break clients whose stream/connect
+    // retries are still pinned or racing across the rollout boundary.
   }
 
   /**
@@ -2615,6 +2638,45 @@ export class RuntimeGenerationSupervisor {
       }
       throw error;
     }
+  }
+
+  private async assertPromotionWillNotInterruptActiveWebRtc(
+    previous: RuntimeGeneration | null,
+    options: { allowActiveWebRtcPromotion?: boolean } = {}
+  ): Promise<void> {
+    if (
+      !previous ||
+      previous.status === 'stopped' ||
+      previous.status === 'failed' ||
+      options.allowActiveWebRtcPromotion ||
+      readBoolEnv(ALLOW_ACTIVE_WEBRTC_PROMOTION_ENV, false)
+    ) {
+      return;
+    }
+    const drainStatus = await withTimeout(
+      this.getDrainStatus(previous, GENERATION_HANDOFF_TIMEOUT_MS),
+      GENERATION_HANDOFF_TIMEOUT_MS,
+      `pre-promote drain-status for ${previous.id}`
+    ).catch(error => {
+      console.warn(
+        `[DeploySupervisor] Unable to read pre-promote drain status from ${previous.id}; allowing promotion so recovery deploys are not blocked:`,
+        error
+      );
+      return null;
+    });
+    if (!drainStatus || drainStatus.activeWebRtcSessions <= 0) {
+      return;
+    }
+    const activeSessionIds = Array.from(
+      new Set([
+        ...(drainStatus.activeWebRtcSessionIds ?? []),
+        ...drainStatus.activeSessionIds,
+      ])
+    ).filter(sessionId => typeof sessionId === 'string' && sessionId.trim().length > 0);
+    const detail = activeSessionIds.length > 0 ? ` (${activeSessionIds.join(', ')})` : '';
+    throw new Error(
+      `Refusing to promote while ${drainStatus.activeWebRtcSessions} WebRTC desktop stream session(s) are active on ${previous.id}${detail}. Close the stream or set ${ALLOW_ACTIVE_WEBRTC_PROMOTION_ENV}=1 for an explicit interrupting rollout.`
+    );
   }
 
   private async verifyCandidateGenerationRouting(id: string, timeoutMs: number): Promise<void> {
@@ -3308,6 +3370,9 @@ export class RuntimeGenerationSupervisor {
             ? body.generationId.trim()
             : `gen-${Date.now().toString(36)}`;
         const previousActive = this.getActiveGeneration();
+        await this.assertPromotionWillNotInterruptActiveWebRtc(previousActive, {
+          allowActiveWebRtcPromotion: body.allowActiveWebRtcPromotion === true,
+        });
         const preserveCanonicalApp = Boolean(
           previousActive &&
           previousActive.status !== 'stopped' &&

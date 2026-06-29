@@ -1448,6 +1448,26 @@ export class PathManager {
       return debugPath;
     }
 
+    if (process.platform === 'darwin') {
+      const canonicalMacHelperPath = path.join(
+        '/Applications',
+        'Aglit AI.app',
+        'Contents',
+        'Resources',
+        'app',
+        'dist-electron',
+        'desktop-app',
+        'bin',
+        'screen-capture-helper.app',
+        'Contents',
+        'MacOS',
+        'screen-capture-helper'
+      );
+      if (fs.existsSync(canonicalMacHelperPath)) {
+        return canonicalMacHelperPath;
+      }
+    }
+
 	    const bundledAppPath = this.getRuntimePath(
 	      'dist-electron',
 	      'desktop-app',
@@ -1559,6 +1579,25 @@ export class PathManager {
       }
       addWorkspaceCandidates();
       return candidates;
+    }
+
+    if (process.platform === 'darwin') {
+      addCandidate(
+        path.join(
+          '/Applications',
+          'Aglit AI.app',
+          'Contents',
+          'Resources',
+          'app',
+          'dist-electron',
+          'desktop-app',
+          'bin',
+          'screen-capture-helper.app',
+          'Contents',
+          'MacOS',
+          'screen-capture-helper'
+        )
+      );
     }
 
 	    const bundledAppPath = this.getRuntimePath(

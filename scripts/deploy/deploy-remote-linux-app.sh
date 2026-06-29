@@ -56,7 +56,7 @@ UNPACKED_RUNTIME_ONLY=0
 ALLOW_DISRUPTIVE_CUTOVER="${AGLIT_MANAGED_LINUX_ALLOW_DISRUPTIVE_CUTOVER:-0}"
 ACCESS_READY_ATTEMPTS="${AGLIT_MANAGED_LINUX_ACCESS_READY_ATTEMPTS:-12}"
 ACCESS_READY_SLEEP_SECONDS="${AGLIT_MANAGED_LINUX_ACCESS_READY_SLEEP_SECONDS:-3}"
-AGLIT_CHROME_EXTENSION_IDS="${AGLIT_CHROME_EXTENSION_IDS:-bbobmchijgohbkajmidhccpdgmdfinno,eachkimkigjndnpfnaonddkfhpmahpkf}"
+AGLIT_CHROME_EXTENSION_IDS="${AGLIT_CHROME_EXTENSION_IDS:-bbobmchijgohbkajmidhccpdgmdfinno,eachkimkigjndnpfnaonddkfhpmahpkf,iofbnhmcehcinljmjnjgmneadmpjchag}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in

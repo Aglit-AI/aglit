@@ -227,7 +227,7 @@ function Install-ManagedChromeFileUrlPolicy {
 
   Invoke-GuestCommandWithRetry -VmName $VmName -Credential $Credential -ScriptBlock {
     $ids = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-    foreach ($id in @('bbobmchijgohbkajmidhccpdgmdfinno', 'eachkimkigjndnpfnaonddkfhpmahpkf')) {
+    foreach ($id in @('bbobmchijgohbkajmidhccpdgmdfinno', 'eachkimkigjndnpfnaonddkfhpmahpkf', 'iofbnhmcehcinljmjnjgmneadmpjchag')) {
       [void]$ids.Add($id)
     }
 
@@ -1427,6 +1427,24 @@ requires_openai_auth = false
         -Source $incomingActionTools `
         -Destination $targetActionTools `
         -Description 'action-tools resources'
+    }
+
+    $incomingChromeExtension = $null
+    foreach ($candidate in @(
+      (Join-Path $PayloadRoot 'chrome-extension'),
+      (Join-Path $PayloadRoot 'resources\chrome-extension')
+    )) {
+      if (Test-Path -LiteralPath $candidate) {
+        $incomingChromeExtension = $candidate
+        break
+      }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($incomingChromeExtension)) {
+      $targetChromeExtension = Join-Path $appResourcesDir 'chrome-extension'
+      Move-ManagedDirectoryReplacingTarget `
+        -Source $incomingChromeExtension `
+        -Destination $targetChromeExtension `
+        -Description 'Chrome extension resources'
     }
   }
 

@@ -928,13 +928,22 @@ def write_launch_agent(app_path, target):
         'AGLIT_MANAGED_APP_RENICE': os.environ.get('AGLIT_MANAGED_APP_RENICE', '1'),
         'AGLIT_MANAGED_APP_NICE': os.environ.get('AGLIT_MANAGED_APP_NICE', '-20'),
         'AGLIT_MANAGED_GENERATIONS_KEEP': os.environ.get('AGLIT_MANAGED_GENERATIONS_KEEP', '2'),
+        'AGLIT_MANAGED_DEVICE_REGISTRY_FILE': os.environ.get(
+            'AGLIT_MANAGED_DEVICE_REGISTRY_FILE',
+            os.path.expanduser('~/Projects/aglit-ai/packages/public-api/src/worker/managed-device-registry.json'),
+        ),
         'AGLIT_PROXY_DUMMY_TOKEN': os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'),
         'AGLIT_LOCAL_MODEL_PROXY_BASE_URL': os.environ.get('AGLIT_LOCAL_MODEL_PROXY_BASE_URL', 'http://127.0.0.1:49281/v1'),
         'AGLIT_USER_DATA_PATH': os.path.expanduser('~/Library/Application Support/Aglit AI'),
     }
     payload = {
         'Label': label,
-        'ProgramArguments': [executable, '--aglit-runtime-supervisor', '--aglit-managed-start-hidden'],
+        'ProgramArguments': [
+            executable,
+            '--js-flags=--max-old-space-size=4096',
+            '--aglit-runtime-supervisor',
+            '--aglit-managed-start-hidden',
+        ],
         'WorkingDirectory': os.path.dirname(executable),
         'RunAtLoad': True,
         'KeepAlive': True,
@@ -1216,13 +1225,22 @@ def write_launch_agent(app_path, target):
         'AGLIT_MANAGED_APP_RENICE': os.environ.get('AGLIT_MANAGED_APP_RENICE', '1'),
         'AGLIT_MANAGED_APP_NICE': os.environ.get('AGLIT_MANAGED_APP_NICE', '-20'),
         'AGLIT_MANAGED_GENERATIONS_KEEP': os.environ.get('AGLIT_MANAGED_GENERATIONS_KEEP', '2'),
+        'AGLIT_MANAGED_DEVICE_REGISTRY_FILE': os.environ.get(
+            'AGLIT_MANAGED_DEVICE_REGISTRY_FILE',
+            os.path.expanduser('~/Projects/aglit-ai/packages/public-api/src/worker/managed-device-registry.json'),
+        ),
         'AGLIT_PROXY_DUMMY_TOKEN': os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'),
         'AGLIT_LOCAL_MODEL_PROXY_BASE_URL': os.environ.get('AGLIT_LOCAL_MODEL_PROXY_BASE_URL', 'http://127.0.0.1:49281/v1'),
         'AGLIT_USER_DATA_PATH': os.path.expanduser('~/Library/Application Support/Aglit AI'),
     }
     payload = {
         'Label': label,
-        'ProgramArguments': [executable, '--aglit-runtime-supervisor', '--aglit-managed-start-hidden'],
+        'ProgramArguments': [
+            executable,
+            '--js-flags=--max-old-space-size=4096',
+            '--aglit-runtime-supervisor',
+            '--aglit-managed-start-hidden',
+        ],
         'WorkingDirectory': os.path.dirname(executable),
         'RunAtLoad': True,
         'KeepAlive': True,
@@ -1514,6 +1532,7 @@ import contextlib
 import fcntl
 import json
 import os
+import plistlib
 import re
 import shlex
 import shutil
@@ -1545,7 +1564,7 @@ if force_legacy_cutover_requested and not allow_unsupervised_cutover:
         'normal managed mac deploys must promote through the runtime supervisor'
     )
 force_legacy_cutover = force_legacy_cutover_requested and allow_unsupervised_cutover
-capture_display = os.environ.get('HOST_FANOUT_CAPTURE_DISPLAY', '2560x1600px').strip() or '2560x1600px'
+capture_display = os.environ.get('HOST_FANOUT_CAPTURE_DISPLAY', '1440x900px').strip() or '1440x900px'
 guest_full_bundle_min_free_kib = 12 * 1024 * 1024
 http_payload_dir = os.path.join(deploy_root, deploy_id, 'http-payload')
 http_archive_name = 'Aglit-AI.app.tar'
@@ -1901,6 +1920,7 @@ payload = {
     'Label': label,
     'ProgramArguments': [
         executable_path,
+        '--js-flags=--max-old-space-size=4096',
         '--aglit-runtime-supervisor',
         '--aglit-managed-start-hidden',
     ],
@@ -2186,6 +2206,103 @@ def ensure_vm_running(vm_name):
                 f'Recover the guest agent out-of-band, then rerun deploy: {exc}'
             ) from exc
     raise RuntimeError(f'Tart VM "{vm_name}" is not running; refusing to start VM during deploy.')
+
+def ensure_vm_display(vm_name):
+    if not capture_display:
+        return
+    try:
+        info = tart_get(vm_name)
+    except Exception as exc:
+        print(f'warning: unable to read Tart display for {vm_name}: {exc}', file=sys.stderr)
+        info = {}
+    current_display = str(info.get('Display') or '').strip()
+    if current_display.lower() != capture_display.lower():
+        print(
+            f'normalizing Tart display for {vm_name}: '
+            f'{current_display or "<unknown>"} -> {capture_display}'
+        )
+        run([tart, 'set', vm_name, '--display', capture_display], timeout=60)
+    run([tart, 'set', vm_name, '--no-display-refit'], timeout=60, check=False)
+
+def ensure_vm_launcher_display(vm_name):
+    launcher_dir = os.path.expanduser('~/Library/Application Support/Aglit AI')
+    log_dir = os.path.expanduser('~/Library/Logs/Aglit AI')
+    launch_agent_dir = os.path.expanduser('~/Library/LaunchAgents')
+    launcher_path = os.path.join(launcher_dir, f'run-{vm_name}-vm.sh')
+    plist_path = os.path.join(launch_agent_dir, f'ai.aglit.{vm_name}-vm.plist')
+    os.makedirs(launcher_dir, exist_ok=True)
+    os.makedirs(log_dir, exist_ok=True)
+    os.makedirs(launch_agent_dir, exist_ok=True)
+    script = f'''#!/usr/bin/env bash
+set -euo pipefail
+
+vm_name="${{AGLIT_TART_VM_NAME:-{vm_name}}}"
+tart_bin="${{AGLIT_TART_BIN:-{tart}}}"
+vm_display="${{AGLIT_TART_VM_DISPLAY:-{capture_display}}}"
+log_dir="${{HOME}}/Library/Logs/Aglit AI"
+mkdir -p "$log_dir"
+
+target_cpu() {{
+  local host_cores
+  host_cores="$(/usr/sbin/sysctl -n hw.logicalcpu 2>/dev/null || printf '2')"
+  if [[ ! "$host_cores" =~ ^[0-9]+$ ]]; then
+    host_cores=2
+  fi
+  local target=$((host_cores - 2))
+  if (( target < 1 )); then
+    target=1
+  fi
+  printf '%s\\n' "$target"
+}}
+
+vm_state() {{
+  "$tart_bin" get "$vm_name" --format json 2>/dev/null | /usr/bin/python3 -c 'import json,sys; print(json.load(sys.stdin).get("State") or "")' 2>/dev/null || true
+}}
+
+while true; do
+  if [[ "$(vm_state)" == "running" ]]; then
+    sleep 15
+    continue
+  fi
+
+  "$tart_bin" set "$vm_name" --cpu "$(target_cpu)" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
+  if [[ -n "$vm_display" ]]; then
+    "$tart_bin" set "$vm_name" --display "$vm_display" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
+  fi
+  "$tart_bin" set "$vm_name" --no-display-refit >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
+  "$tart_bin" run "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
+  sleep 2
+done
+'''
+    current_script = None
+    if os.path.exists(launcher_path):
+        try:
+            with open(launcher_path, 'r', encoding='utf-8') as handle:
+                current_script = handle.read()
+        except OSError:
+            current_script = None
+    if current_script != script:
+        with open(launcher_path, 'w', encoding='utf-8') as handle:
+            handle.write(script)
+        os.chmod(launcher_path, 0o755)
+    payload = {
+        'Label': f'ai.aglit.{vm_name}-vm',
+        'ProgramArguments': [launcher_path],
+        'RunAtLoad': True,
+        'KeepAlive': True,
+        'StandardOutPath': os.path.join(log_dir, f'{vm_name}-vm-launcher.out.log'),
+        'StandardErrorPath': os.path.join(log_dir, f'{vm_name}-vm-launcher.err.log'),
+    }
+    existing_payload = None
+    if os.path.exists(plist_path):
+        try:
+            with open(plist_path, 'rb') as handle:
+                existing_payload = plistlib.load(handle)
+        except Exception:
+            existing_payload = None
+    if existing_payload != payload:
+        with open(plist_path, 'wb') as handle:
+            plistlib.dump(payload, handle)
 
 def assert_guest_display_capture_ready(vm_name):
     result = tart_shell(
@@ -2984,12 +3101,17 @@ env.update({
     'AGLIT_EMAIL_TASK_TRIGGERS_ENABLED': email_task_triggers_enabled,
     'AGLIT_MANAGED_WORKSPACE_IDS': managed_workspace_ids,
     'AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT': expected_resources,
+    'AGLIT_MANAGED_DEVICE_REGISTRY_FILE': os.environ.get(
+        'AGLIT_MANAGED_DEVICE_REGISTRY_FILE',
+        os.path.expanduser('~/Projects/aglit-ai/packages/public-api/src/worker/managed-device-registry.json'),
+    ),
     'AGLIT_USER_DATA_PATH': os.path.expanduser('~/Library/Application Support/Aglit AI'),
 })
 payload.update({
     'Label': label,
     'ProgramArguments': [
         expected_executable,
+        '--js-flags=--max-old-space-size=4096',
         '--aglit-runtime-supervisor',
         '--aglit-managed-start-hidden',
     ],
@@ -3369,7 +3491,7 @@ import os
 import plistlib
 import subprocess
 
-known_ids = ["bbobmchijgohbkajmidhccpdgmdfinno", "eachkimkigjndnpfnaonddkfhpmahpkf"]
+known_ids = ["bbobmchijgohbkajmidhccpdgmdfinno", "eachkimkigjndnpfnaonddkfhpmahpkf", "iofbnhmcehcinljmjnjgmneadmpjchag"]
 
 def discover_ids():
     roots = [
@@ -3684,6 +3806,7 @@ payload = {{
     'Label': 'ai.aglit.desktop.managed',
     'ProgramArguments': [
         executable_path,
+        '--js-flags=--max-old-space-size=4096',
         '--aglit-runtime-supervisor',
         '--aglit-managed-start-hidden',
     ],
@@ -3713,6 +3836,10 @@ payload = {{
         'AGLIT_EMAIL_TASK_TRIGGERS_ENABLED': email_task_triggers_enabled,
         'AGLIT_MANAGED_WORKSPACE_IDS': managed_workspace_ids,
         'AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT': bundled_workspace_root,
+        'AGLIT_MANAGED_DEVICE_REGISTRY_FILE': os.environ.get(
+            'AGLIT_MANAGED_DEVICE_REGISTRY_FILE',
+            os.path.expanduser('~/Projects/aglit-ai/packages/public-api/src/worker/managed-device-registry.json'),
+        ),
         'AGLIT_USER_DATA_PATH': os.path.expanduser('~/Library/Application Support/Aglit AI'),
     }},
     'StandardOutPath': os.path.join(log_dir, 'managed-startup.out.log'),
@@ -3983,6 +4110,8 @@ def recover_guest_managed_launch_agent(vm_name, device_id, device_name, require_
 if delta_js_only:
     for guest in guest_targets:
         ensure_vm_running(guest['vmName'])
+        ensure_vm_launcher_display(guest['vmName'])
+        ensure_vm_display(guest['vmName'])
         ensure_guest_display_capture_ready(guest['vmName'])
         if not guest_target_app_exists(guest['vmName'], target_app):
             print('canonical app is missing before payload build; preparing full bundle fallback')
@@ -4016,6 +4145,8 @@ try:
         started_at = time.time()
         print(f'==> Deploying to guest {device_name} [{vm_name}] ({device_id})')
         ensure_vm_running(vm_name)
+        ensure_vm_launcher_display(vm_name)
+        ensure_vm_display(vm_name)
         ensure_guest_display_capture_ready(vm_name)
         try:
             acquire_guest_deploy_lock(vm_name, slug, device_name)
@@ -4389,6 +4520,7 @@ import contextlib
 import fcntl
 import json
 import os
+import plistlib
 import re
 import shlex
 import shutil
@@ -4420,7 +4552,7 @@ if force_legacy_cutover_requested and not allow_unsupervised_cutover:
         'normal managed mac deploys must promote through the runtime supervisor'
     )
 force_legacy_cutover = force_legacy_cutover_requested and allow_unsupervised_cutover
-capture_display = os.environ.get('HOST_FANOUT_CAPTURE_DISPLAY', '2560x1600px').strip() or '2560x1600px'
+capture_display = os.environ.get('HOST_FANOUT_CAPTURE_DISPLAY', '1440x900px').strip() or '1440x900px'
 guest_full_bundle_min_free_kib = 12 * 1024 * 1024
 http_payload_dir = os.path.join(deploy_root, deploy_id, 'http-payload')
 http_archive_name = 'Aglit-AI.app.tar'
@@ -4791,6 +4923,7 @@ payload = {
     'Label': label,
     'ProgramArguments': [
         executable_path,
+        '--js-flags=--max-old-space-size=4096',
         '--aglit-runtime-supervisor',
         '--aglit-managed-start-hidden',
     ],
@@ -5058,6 +5191,103 @@ def ensure_vm_running(vm_name):
                 f'Recover the guest agent out-of-band, then rerun deploy: {exc}'
             ) from exc
     raise RuntimeError(f'Tart VM "{vm_name}" is not running; refusing to start VM during deploy.')
+
+def ensure_vm_display(vm_name):
+    if not capture_display:
+        return
+    try:
+        info = tart_get(vm_name)
+    except Exception as exc:
+        print(f'warning: unable to read Tart display for {vm_name}: {exc}', file=sys.stderr)
+        info = {}
+    current_display = str(info.get('Display') or '').strip()
+    if current_display.lower() != capture_display.lower():
+        print(
+            f'normalizing Tart display for {vm_name}: '
+            f'{current_display or "<unknown>"} -> {capture_display}'
+        )
+        run([tart, 'set', vm_name, '--display', capture_display], timeout=60)
+    run([tart, 'set', vm_name, '--no-display-refit'], timeout=60, check=False)
+
+def ensure_vm_launcher_display(vm_name):
+    launcher_dir = os.path.expanduser('~/Library/Application Support/Aglit AI')
+    log_dir = os.path.expanduser('~/Library/Logs/Aglit AI')
+    launch_agent_dir = os.path.expanduser('~/Library/LaunchAgents')
+    launcher_path = os.path.join(launcher_dir, f'run-{vm_name}-vm.sh')
+    plist_path = os.path.join(launch_agent_dir, f'ai.aglit.{vm_name}-vm.plist')
+    os.makedirs(launcher_dir, exist_ok=True)
+    os.makedirs(log_dir, exist_ok=True)
+    os.makedirs(launch_agent_dir, exist_ok=True)
+    script = f'''#!/usr/bin/env bash
+set -euo pipefail
+
+vm_name="${{AGLIT_TART_VM_NAME:-{vm_name}}}"
+tart_bin="${{AGLIT_TART_BIN:-{tart}}}"
+vm_display="${{AGLIT_TART_VM_DISPLAY:-{capture_display}}}"
+log_dir="${{HOME}}/Library/Logs/Aglit AI"
+mkdir -p "$log_dir"
+
+target_cpu() {{
+  local host_cores
+  host_cores="$(/usr/sbin/sysctl -n hw.logicalcpu 2>/dev/null || printf '2')"
+  if [[ ! "$host_cores" =~ ^[0-9]+$ ]]; then
+    host_cores=2
+  fi
+  local target=$((host_cores - 2))
+  if (( target < 1 )); then
+    target=1
+  fi
+  printf '%s\\n' "$target"
+}}
+
+vm_state() {{
+  "$tart_bin" get "$vm_name" --format json 2>/dev/null | /usr/bin/python3 -c 'import json,sys; print(json.load(sys.stdin).get("State") or "")' 2>/dev/null || true
+}}
+
+while true; do
+  if [[ "$(vm_state)" == "running" ]]; then
+    sleep 15
+    continue
+  fi
+
+  "$tart_bin" set "$vm_name" --cpu "$(target_cpu)" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
+  if [[ -n "$vm_display" ]]; then
+    "$tart_bin" set "$vm_name" --display "$vm_display" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
+  fi
+  "$tart_bin" set "$vm_name" --no-display-refit >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
+  "$tart_bin" run "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
+  sleep 2
+done
+'''
+    current_script = None
+    if os.path.exists(launcher_path):
+        try:
+            with open(launcher_path, 'r', encoding='utf-8') as handle:
+                current_script = handle.read()
+        except OSError:
+            current_script = None
+    if current_script != script:
+        with open(launcher_path, 'w', encoding='utf-8') as handle:
+            handle.write(script)
+        os.chmod(launcher_path, 0o755)
+    payload = {
+        'Label': f'ai.aglit.{vm_name}-vm',
+        'ProgramArguments': [launcher_path],
+        'RunAtLoad': True,
+        'KeepAlive': True,
+        'StandardOutPath': os.path.join(log_dir, f'{vm_name}-vm-launcher.out.log'),
+        'StandardErrorPath': os.path.join(log_dir, f'{vm_name}-vm-launcher.err.log'),
+    }
+    existing_payload = None
+    if os.path.exists(plist_path):
+        try:
+            with open(plist_path, 'rb') as handle:
+                existing_payload = plistlib.load(handle)
+        except Exception:
+            existing_payload = None
+    if existing_payload != payload:
+        with open(plist_path, 'wb') as handle:
+            plistlib.dump(payload, handle)
 
 def assert_guest_display_capture_ready(vm_name):
     result = tart_shell(
@@ -5856,12 +6086,17 @@ env.update({
     'AGLIT_EMAIL_TASK_TRIGGERS_ENABLED': email_task_triggers_enabled,
     'AGLIT_MANAGED_WORKSPACE_IDS': managed_workspace_ids,
     'AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT': expected_resources,
+    'AGLIT_MANAGED_DEVICE_REGISTRY_FILE': os.environ.get(
+        'AGLIT_MANAGED_DEVICE_REGISTRY_FILE',
+        os.path.expanduser('~/Projects/aglit-ai/packages/public-api/src/worker/managed-device-registry.json'),
+    ),
     'AGLIT_USER_DATA_PATH': os.path.expanduser('~/Library/Application Support/Aglit AI'),
 })
 payload.update({
     'Label': label,
     'ProgramArguments': [
         expected_executable,
+        '--js-flags=--max-old-space-size=4096',
         '--aglit-runtime-supervisor',
         '--aglit-managed-start-hidden',
     ],
@@ -6240,7 +6475,7 @@ import os
 import plistlib
 import subprocess
 
-known_ids = ["bbobmchijgohbkajmidhccpdgmdfinno", "eachkimkigjndnpfnaonddkfhpmahpkf"]
+known_ids = ["bbobmchijgohbkajmidhccpdgmdfinno", "eachkimkigjndnpfnaonddkfhpmahpkf", "iofbnhmcehcinljmjnjgmneadmpjchag"]
 
 def discover_ids():
     roots = [
@@ -6555,6 +6790,7 @@ payload = {{
     'Label': 'ai.aglit.desktop.managed',
     'ProgramArguments': [
         executable_path,
+        '--js-flags=--max-old-space-size=4096',
         '--aglit-runtime-supervisor',
         '--aglit-managed-start-hidden',
     ],
@@ -6584,6 +6820,10 @@ payload = {{
         'AGLIT_EMAIL_TASK_TRIGGERS_ENABLED': email_task_triggers_enabled,
         'AGLIT_MANAGED_WORKSPACE_IDS': managed_workspace_ids,
         'AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT': bundled_workspace_root,
+        'AGLIT_MANAGED_DEVICE_REGISTRY_FILE': os.environ.get(
+            'AGLIT_MANAGED_DEVICE_REGISTRY_FILE',
+            os.path.expanduser('~/Projects/aglit-ai/packages/public-api/src/worker/managed-device-registry.json'),
+        ),
         'AGLIT_USER_DATA_PATH': os.path.expanduser('~/Library/Application Support/Aglit AI'),
     }},
     'StandardOutPath': os.path.join(log_dir, 'managed-startup.out.log'),
@@ -6854,6 +7094,8 @@ def recover_guest_managed_launch_agent(vm_name, device_id, device_name, require_
 if delta_js_only:
     for guest in guest_targets:
         ensure_vm_running(guest['vmName'])
+        ensure_vm_launcher_display(guest['vmName'])
+        ensure_vm_display(guest['vmName'])
         ensure_guest_display_capture_ready(guest['vmName'])
         if not guest_target_app_exists(guest['vmName'], target_app):
             print('canonical app is missing before payload build; preparing full bundle fallback')
@@ -6887,6 +7129,8 @@ try:
         started_at = time.time()
         print(f'==> Deploying to guest {device_name} [{vm_name}] ({device_id})')
         ensure_vm_running(vm_name)
+        ensure_vm_launcher_display(vm_name)
+        ensure_vm_display(vm_name)
         ensure_guest_display_capture_ready(vm_name)
         try:
             acquire_guest_deploy_lock(vm_name, slug, device_name)

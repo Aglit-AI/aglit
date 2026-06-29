@@ -261,7 +261,7 @@ do {
 Write-Output "[windows-bootstrap] installing managed Chrome file URL policy"
 Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -ScriptBlock {
   $ids = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-  foreach ($id in @('bbobmchijgohbkajmidhccpdgmdfinno', 'eachkimkigjndnpfnaonddkfhpmahpkf')) {
+  foreach ($id in @('bbobmchijgohbkajmidhccpdgmdfinno', 'eachkimkigjndnpfnaonddkfhpmahpkf', 'iofbnhmcehcinljmjnjgmneadmpjchag')) {
     [void]$ids.Add($id)
   }
 

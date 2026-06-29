@@ -107,6 +107,10 @@ type DesktopCaptureSourceResult = {
   sourceId?: string;
   sourceName?: string;
   targetType?: 'screen' | 'window';
+  displayBounds?: { x?: number; y?: number; width: number; height: number };
+  captureWidth?: number;
+  captureHeight?: number;
+  scaleFactor?: number;
   error?: string;
 };
 
@@ -121,11 +125,25 @@ const getDesktopCaptureSourceForStream = async (
 
 const setDisplayMediaTargetForStream = async (
   payload?: DesktopCaptureStreamLookupPayload
-): Promise<{ success: boolean; error?: string }> => {
+): Promise<{
+  success: boolean;
+  displayBounds?: { x?: number; y?: number; width: number; height: number };
+  captureWidth?: number;
+  captureHeight?: number;
+  scaleFactor?: number;
+  error?: string;
+}> => {
   return (await ipcRenderer.invoke(
     'desktop-capture:set-display-media-target-for-stream',
     payload
-  )) as { success: boolean; error?: string };
+  )) as {
+    success: boolean;
+    displayBounds?: { x?: number; y?: number; width: number; height: number };
+    captureWidth?: number;
+    captureHeight?: number;
+    scaleFactor?: number;
+    error?: string;
+  };
 };
 
 const interceptRemoteDesktopWebRtcApiRequest = async (

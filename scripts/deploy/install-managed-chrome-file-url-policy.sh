@@ -5,7 +5,7 @@ set -euo pipefail
 # Enables Chrome/Chromium extension file:// URL access for Aglit managed guests.
 # This is intentionally guest-local policy; do not run it on physical transport hosts.
 
-KNOWN_EXTENSION_IDS="${AGLIT_CHROME_EXTENSION_IDS:-bbobmchijgohbkajmidhccpdgmdfinno,eachkimkigjndnpfnaonddkfhpmahpkf}"
+KNOWN_EXTENSION_IDS="${AGLIT_CHROME_EXTENSION_IDS:-bbobmchijgohbkajmidhccpdgmdfinno,eachkimkigjndnpfnaonddkfhpmahpkf,iofbnhmcehcinljmjnjgmneadmpjchag}"
 
 if [[ "$(uname -s)" == "Darwin" ]]; then
   tmp_script="$(mktemp /tmp/aglit-chrome-file-policy.XXXXXX)"
@@ -18,7 +18,7 @@ import sys
 
 known_ids = [
     value.strip()
-    for value in os.environ.get("AGLIT_CHROME_EXTENSION_IDS", "bbobmchijgohbkajmidhccpdgmdfinno,eachkimkigjndnpfnaonddkfhpmahpkf").split(",")
+    for value in os.environ.get("AGLIT_CHROME_EXTENSION_IDS", "bbobmchijgohbkajmidhccpdgmdfinno,eachkimkigjndnpfnaonddkfhpmahpkf,iofbnhmcehcinljmjnjgmneadmpjchag").split(",")
     if value.strip()
 ]
 
@@ -111,7 +111,7 @@ import os
 
 known_ids = [
     value.strip()
-    for value in os.environ.get("AGLIT_CHROME_EXTENSION_IDS", "bbobmchijgohbkajmidhccpdgmdfinno,eachkimkigjndnpfnaonddkfhpmahpkf").split(",")
+    for value in os.environ.get("AGLIT_CHROME_EXTENSION_IDS", "bbobmchijgohbkajmidhccpdgmdfinno,eachkimkigjndnpfnaonddkfhpmahpkf,iofbnhmcehcinljmjnjgmneadmpjchag").split(",")
     if value.strip()
 ]
 

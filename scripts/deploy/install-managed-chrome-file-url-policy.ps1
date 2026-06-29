@@ -1,7 +1,8 @@
 param(
   [string[]]$ExtensionIds = @(
     'bbobmchijgohbkajmidhccpdgmdfinno',
-    'eachkimkigjndnpfnaonddkfhpmahpkf'
+    'eachkimkigjndnpfnaonddkfhpmahpkf',
+    'iofbnhmcehcinljmjnjgmneadmpjchag'
   )
 )
 
