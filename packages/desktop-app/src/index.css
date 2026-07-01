@@ -1982,15 +1982,14 @@ h6 {
 }
 
 .aglit-new-chat-desktop-frame.is-remote-launched-desktop .aglit-new-chat-stream-stage,
-.aglit-new-chat-desktop-frame.is-remote-launched-desktop
-  .aglit-new-chat-stream-stage.is-chat-open {
+.aglit-new-chat-desktop-frame.is-remote-launched-desktop .aglit-new-chat-stream-stage.is-chat-open {
   position: absolute;
   inset: 0;
   right: 0;
   min-height: 100%;
   width: 100%;
   border-radius: 0;
-  background: #000;
+  background: transparent;
   box-shadow: none;
 }
 
@@ -2011,7 +2010,7 @@ h6 {
   width: 100dvw !important;
   max-width: 100dvw !important;
   border-radius: 0 !important;
-  background: #000 !important;
+  background: transparent !important;
   box-shadow: none !important;
 }
 
@@ -2027,14 +2026,18 @@ h6 {
 .aglit-new-chat-remote-desktop-panel [data-testid='webrtc-live-stream-player'],
 .aglit-new-chat-desktop-frame.is-remote-launched-desktop
   [data-testid='webrtc-live-stream-interactive-container'],
-.aglit-new-chat-remote-desktop-panel [data-testid='webrtc-live-stream-interactive-container'],
-.aglit-new-chat-desktop-frame.is-remote-launched-desktop
-  [data-testid='webrtc-live-stream-surface'],
-.aglit-new-chat-remote-desktop-panel [data-testid='webrtc-live-stream-surface'] {
+.aglit-new-chat-remote-desktop-panel [data-testid='webrtc-live-stream-interactive-container'] {
   inset: 0 !important;
   height: 100dvh !important;
   min-height: 100dvh !important;
   width: 100dvw !important;
+  max-width: 100dvw !important;
+  padding-top: 0 !important;
+}
+
+.aglit-new-chat-desktop-frame.is-remote-launched-desktop [data-testid='webrtc-live-stream-surface'],
+.aglit-new-chat-remote-desktop-panel [data-testid='webrtc-live-stream-surface'] {
+  max-height: 100dvh !important;
   max-width: 100dvw !important;
   padding-top: 0 !important;
 }
@@ -2150,6 +2153,65 @@ h6 {
 
 .aglit-new-chat-stream-primary [data-testid='webrtc-live-stream-video'] {
   object-fit: contain;
+}
+
+.aglit-new-chat-stream-primary [data-aglit-mobile-remote-stream-media='true'],
+.aglit-new-chat-stream-primary [data-aglit-mobile-remote-stream-fallback-media='true'] {
+  object-fit: cover !important;
+}
+
+.aglit-new-chat-stream-primary
+  [data-aglit-stream-type='desktop']
+  [data-aglit-mobile-remote-stream-media='true'],
+.aglit-new-chat-stream-primary
+  [data-aglit-stream-type='desktop']
+  [data-aglit-mobile-remote-stream-fallback-media='true'] {
+  object-fit: contain !important;
+}
+
+.aglit-new-chat-stream-primary
+  [data-aglit-stream-full-bleed='true']
+  [data-testid='webrtc-live-stream-video'] {
+  object-fit: cover;
+}
+
+.aglit-new-chat-stream-primary
+  [data-testid='webrtc-live-stream-player'][data-aglit-stream-type='desktop'][data-aglit-stream-full-bleed='true']
+  [data-testid='webrtc-live-stream-video'],
+.aglit-new-chat-stream-primary
+  [data-testid='webrtc-live-stream-player'][data-aglit-stream-type='desktop'][data-aglit-stream-full-bleed='true']
+  [data-aglit-remote-stream-media='true'],
+.aglit-new-chat-stream-primary
+  [data-testid='webrtc-live-stream-player'][data-aglit-stream-type='desktop'][data-aglit-stream-full-bleed='true']
+  [data-aglit-mobile-remote-stream-media='true'] {
+  object-fit: contain !important;
+}
+
+[data-testid='webrtc-live-stream-player'][data-aglit-stream-type='desktop']
+  [data-aglit-remote-stream-media='true'],
+[data-testid='webrtc-live-stream-player'][data-aglit-stream-type='desktop']
+  [data-aglit-remote-stream-fallback-media='true'],
+[data-testid='webrtc-live-stream-player'][data-aglit-stream-type='desktop']
+  [data-aglit-mobile-remote-stream-media='true'],
+[data-testid='webrtc-live-stream-player'][data-aglit-stream-type='desktop']
+  [data-aglit-mobile-remote-stream-fallback-media='true'],
+[data-testid='webrtc-live-stream-player'][data-aglit-stream-type='desktop']
+  [data-testid='webrtc-live-stream-video'],
+[data-testid='webrtc-live-stream-player'][data-aglit-stream-type='desktop']
+  [data-testid='webrtc-live-stream-video-mobile'] {
+  object-fit: contain !important;
+}
+
+[data-testid='webrtc-live-stream-player'][data-aglit-stream-fullscreen='true'],
+[data-testid='webrtc-live-stream-player'][data-aglit-stream-fullscreen='true']
+  [data-testid='webrtc-live-stream-interactive-container'],
+[data-testid='webrtc-live-stream-player'][data-aglit-stream-fullscreen='true']
+  [data-testid='webrtc-live-stream-surface'],
+[data-testid='webrtc-live-stream-player'][data-aglit-stream-fullscreen='true']
+  [data-aglit-remote-stream-media='true'],
+[data-testid='webrtc-live-stream-player'][data-aglit-stream-fullscreen='true']
+  [data-aglit-remote-stream-fallback-media='true'] {
+  border-radius: 0 !important;
 }
 
 .aglit-new-chat-stream-primary-placeholder {
@@ -2319,6 +2381,7 @@ h6 {
 @media (max-width: 640px) {
   .aglit-new-chat-composer-input {
     min-height: 112px !important;
+    padding-left: 0.5rem !important;
     padding-right: 1rem !important;
     padding-bottom: 4.25rem !important;
   }
@@ -2403,9 +2466,22 @@ h6 {
     display: none !important;
   }
 
+  .aglit-new-chat-composer-dock {
+    bottom: max(0.25rem, env(safe-area-inset-bottom)) !important;
+    gap: 0.375rem;
+    padding-left: max(0.25rem, env(safe-area-inset-left)) !important;
+    padding-right: max(0.25rem, env(safe-area-inset-right)) !important;
+  }
+
+  .aglit-new-chat-composer-input {
+    padding-left: 0.5rem !important;
+    padding-right: 0.5rem !important;
+    padding-bottom: 4.5rem !important;
+  }
+
   .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded) {
     overflow: visible !important;
-    border-radius: 18px !important;
+    border-radius: 0 !important;
   }
 
   .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
@@ -2416,9 +2492,9 @@ h6 {
     inset: auto;
     right: auto;
     width: 100%;
-    height: auto;
-    min-height: 0;
-    max-height: min(58dvh, 520px);
+    height: clamp(320px, calc(100dvh - 15.5rem), 620px);
+    min-height: 320px;
+    max-height: calc(100dvh - 11rem);
     border-radius: inherit;
     overflow: hidden;
   }
@@ -2426,10 +2502,10 @@ h6 {
   .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
     .aglit-new-chat-stream-focused-layout {
     display: flex;
-    height: auto;
-    max-height: min(58dvh, 520px);
+    height: 100%;
+    max-height: 100%;
     flex-direction: column;
-    gap: 8px;
+    gap: 0;
     overflow-y: auto;
     padding: 0;
   }
@@ -2446,11 +2522,13 @@ h6 {
 
   .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
     .aglit-new-chat-stream-primary {
-    aspect-ratio: 16 / 9;
-    min-height: 0;
+    aspect-ratio: auto;
+    min-height: 100%;
+    height: 100%;
     width: 100%;
-    flex: 0 0 auto;
-    border-radius: inherit;
+    flex: 1 1 auto;
+    border-radius: 0;
+    background: #000;
   }
 
   .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
@@ -2459,6 +2537,43 @@ h6 {
     [data-testid='webrtc-live-stream-interactive-container'] {
     height: 100% !important;
     min-height: 100% !important;
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+
+  .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
+    [data-testid='webrtc-live-stream-surface'],
+  .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
+    [data-testid='webrtc-live-stream-video'],
+  .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
+    [data-aglit-remote-stream-media='true'],
+  .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
+    [data-aglit-remote-stream-fallback-media='true'] {
+    height: 100% !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    background: #000 !important;
+  }
+
+  .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
+    [data-aglit-stream-type='desktop']
+    [data-aglit-remote-stream-media='true'],
+  .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
+    [data-aglit-stream-type='desktop']
+    [data-aglit-remote-stream-fallback-media='true'],
+  .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
+    [data-aglit-stream-type='desktop']
+    [data-aglit-mobile-remote-stream-media='true'],
+  .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
+    [data-aglit-stream-type='desktop']
+    [data-aglit-mobile-remote-stream-fallback-media='true'],
+  .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
+    [data-aglit-stream-type='desktop']
+    [data-testid='webrtc-live-stream-video'],
+  .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
+    [data-aglit-stream-type='desktop']
+    [data-testid='webrtc-live-stream-video-mobile'] {
+    object-fit: cover !important;
   }
 
   .aglit-new-chat-desktop-frame.is-mobile-stream-expanded {
@@ -2484,11 +2599,10 @@ h6 {
     border: 0;
     border-radius: 0;
     box-shadow: none;
-    background: #000;
+    background: transparent;
   }
 
-  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
-    .aglit-new-chat-stream-focused-layout,
+  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded .aglit-new-chat-stream-focused-layout,
   .aglit-new-chat-desktop-frame.is-mobile-stream-expanded .aglit-new-chat-stream-primary {
     height: 100dvh;
     min-height: 100dvh;
@@ -2508,19 +2622,83 @@ h6 {
     display: inline-flex;
   }
 
+  .aglit-new-chat-desktop-frame:has(
+      [data-testid='webrtc-live-stream-player'][data-aglit-stream-fullscreen='true']
+    )
+    .aglit-new-chat-mobile-stream-exit {
+    display: inline-flex;
+    left: max(12px, env(safe-area-inset-left));
+    right: auto;
+    top: max(12px, env(safe-area-inset-top));
+    z-index: 95;
+  }
+
   .aglit-new-chat-desktop-frame.is-mobile-stream-expanded [data-testid='webrtc-live-stream-player'],
   .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
     [data-testid='webrtc-live-stream-interactive-container'],
-  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
-    [data-testid='webrtc-live-stream-surface'],
-  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
-    [data-testid='webrtc-live-stream-video'] {
+  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded [data-testid='webrtc-live-stream-video'] {
     inset: 0 !important;
     height: 100dvh !important;
     min-height: 100dvh !important;
     width: 100dvw !important;
     max-width: 100dvw !important;
     padding-top: 0 !important;
+  }
+
+  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
+    [data-testid='webrtc-live-stream-surface'] {
+    max-height: 100dvh !important;
+    max-width: 100dvw !important;
+    padding-top: 0 !important;
+  }
+
+  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded [data-aglit-remote-stream-media='true'],
+  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
+    [data-aglit-remote-stream-fallback-media='true'],
+  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded [data-testid='webrtc-live-stream-video'] {
+    object-fit: contain !important;
+  }
+
+  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
+    [data-testid='webrtc-live-stream-player'][data-aglit-stream-type='desktop']
+    [data-aglit-remote-stream-media='true'],
+  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
+    [data-testid='webrtc-live-stream-player'][data-aglit-stream-type='desktop']
+    [data-aglit-remote-stream-fallback-media='true'],
+  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
+    [data-testid='webrtc-live-stream-player'][data-aglit-stream-type='desktop']
+    [data-aglit-mobile-remote-stream-media='true'],
+  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
+    [data-testid='webrtc-live-stream-player'][data-aglit-stream-type='desktop']
+    [data-aglit-mobile-remote-stream-fallback-media='true'],
+  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
+    [data-testid='webrtc-live-stream-player'][data-aglit-stream-type='desktop']
+    [data-testid='webrtc-live-stream-video'],
+  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
+    [data-testid='webrtc-live-stream-player'][data-aglit-stream-type='desktop']
+    [data-testid='webrtc-live-stream-video-mobile'] {
+    object-fit: contain !important;
+  }
+
+  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
+    [data-aglit-stream-type='desktop']
+    [data-aglit-remote-stream-media='true'],
+  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
+    [data-aglit-stream-type='desktop']
+    [data-aglit-remote-stream-fallback-media='true'],
+  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
+    [data-aglit-stream-type='desktop']
+    [data-aglit-mobile-remote-stream-media='true'],
+  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
+    [data-aglit-stream-type='desktop']
+    [data-aglit-mobile-remote-stream-fallback-media='true'],
+  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
+    [data-aglit-stream-type='desktop']
+    [data-testid='webrtc-live-stream-video'],
+  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
+    [data-aglit-stream-type='desktop']
+    [data-testid='webrtc-live-stream-video-mobile'] {
+    object-fit: contain !important;
   }
 }
 
@@ -3558,7 +3736,8 @@ textarea:focus {
   color: rgb(23 23 23) !important;
 }
 
-.aglit-agent-settings-dialog-light-content :is(.text-slate-50, .text-slate-100, .text-slate-200, .text-slate-300) {
+.aglit-agent-settings-dialog-light-content
+  :is(.text-slate-50, .text-slate-100, .text-slate-200, .text-slate-300) {
   color: rgb(23 23 23) !important;
 }
 
@@ -3566,11 +3745,34 @@ textarea:focus {
   color: rgb(82 82 82) !important;
 }
 
-.aglit-agent-settings-dialog-light-content :is(.bg-slate-950, .bg-slate-950\/40, .bg-slate-950\/50, .bg-slate-950\/60, .bg-slate-900, .bg-slate-900\/60, .bg-slate-900\/70, .bg-slate-800\/30, .bg-slate-800\/40, .bg-slate-800\/60, .bg-slate-800\/70) {
+.aglit-agent-settings-dialog-light-content
+  :is(
+    .bg-slate-950,
+    .bg-slate-950\/40,
+    .bg-slate-950\/50,
+    .bg-slate-950\/60,
+    .bg-slate-900,
+    .bg-slate-900\/60,
+    .bg-slate-900\/70,
+    .bg-slate-800\/30,
+    .bg-slate-800\/40,
+    .bg-slate-800\/60,
+    .bg-slate-800\/70
+  ) {
   background-color: rgb(250 250 250) !important;
 }
 
-.aglit-agent-settings-dialog-light-content :is(.border-slate-700, .border-slate-700\/50, .border-slate-700\/60, .border-slate-700\/70, .border-slate-800, .border-slate-800\/50, .border-slate-800\/60, .border-slate-800\/70) {
+.aglit-agent-settings-dialog-light-content
+  :is(
+    .border-slate-700,
+    .border-slate-700\/50,
+    .border-slate-700\/60,
+    .border-slate-700\/70,
+    .border-slate-800,
+    .border-slate-800\/50,
+    .border-slate-800\/60,
+    .border-slate-800\/70
+  ) {
   border-color: rgb(229 229 229) !important;
 }
 
