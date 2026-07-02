@@ -14,6 +14,7 @@ import {
 } from './webRtcLiveStreamState';
 import {
   getWebRtcVideoProgressSample,
+  getFlatWebRtcVideoProgressReason,
   hasWebRtcVideoProgressAdvanced,
   isWebRtcVideoProgressMeasurable,
   type WebRtcVideoProgressSample,
@@ -202,7 +203,10 @@ const prioritizeScreenContentVideoCodecs = (sdp: string, mobileClient: boolean):
   return lines.join('\r\n');
 };
 
-const enhanceScreenContentOfferSdp = (sdp: string, streamType: string | null | undefined): string => {
+const enhanceScreenContentOfferSdp = (
+  sdp: string,
+  streamType: string | null | undefined
+): string => {
   if ((streamType ?? 'desktop') !== 'desktop' || !sdp.trim()) {
     return sdp;
   }
@@ -679,7 +683,11 @@ export const useWebRtcLiveStreamViewer = ({
   const requestRateLimitedWebRtcReconnect = useCallback(
     (
       reason: string,
-      options: { bootstrapping?: boolean; clearUnavailable?: boolean; ignoreCooldown?: boolean } = {}
+      options: {
+        bootstrapping?: boolean;
+        clearUnavailable?: boolean;
+        ignoreCooldown?: boolean;
+      } = {}
     ): boolean => {
       const now = Date.now();
       const elapsedMs = now - webRtcLastReconnectRequestAtRef.current;
@@ -1083,6 +1091,7 @@ export const useWebRtcLiveStreamViewer = ({
         streamId,
         webrtcSessionId,
         iceServers: summarizeWebRtcIceServers(iceServers),
+        mobileRelayOnly: isMobileWebRtcClient() && hasWebRtcTurnIceServer(iceServers),
         compactedMobileIceServers:
           isMobileWebRtcClient() && hasWebRtcTurnIceServer(rawIceServers)
             ? summarizeWebRtcIceServers(rawIceServers).length !==
@@ -1745,7 +1754,9 @@ export const useWebRtcLiveStreamViewer = ({
           });
         } else if (
           event.track &&
-          !aggregatedRemoteStream.getTracks().some(existingTrack => existingTrack.id === event.track.id)
+          !aggregatedRemoteStream
+            .getTracks()
+            .some(existingTrack => existingTrack.id === event.track.id)
         ) {
           aggregatedRemoteStream.addTrack(event.track);
         }
@@ -2278,21 +2289,21 @@ export const useWebRtcLiveStreamViewer = ({
               keepConnectedDesktopStaleSession,
               terminateRemoteSession,
             });
+            if (staleSessionFailure && streamType !== 'desktop') {
+              webRtcStaleSessionStoppedRef.current = true;
+            }
+            stopWebRtcViewer({
+              reason: 'poll-failure',
+              terminateRemoteSession,
+              preserveRemoteStream: keepConnectedDesktopStaleSession || transientFailure,
+            });
             if (staleSessionFailure && streamType === 'desktop') {
               webRtcStaleSessionStoppedRef.current = false;
               scheduleSoftReconnect('poll-failure-stale-desktop-session', 1_500, {
                 clearUnavailable: true,
                 ignoreCooldown: true,
               });
-            } else if (staleSessionFailure) {
-              webRtcStaleSessionStoppedRef.current = true;
             }
-            stopWebRtcViewer({
-              reason: 'poll-failure',
-              terminateRemoteSession,
-              preserveRemoteStream:
-                keepConnectedDesktopStaleSession || transientFailure || staleSessionFailure,
-            });
             if (
               shouldScheduleWebRtcPollingFailureReconnect({
                 staleSessionFailure,
@@ -2743,7 +2754,6 @@ export const useWebRtcLiveStreamViewer = ({
       setWebRtcUnavailableMessage('Live connection stalled. Reconnecting to the desktop stream.');
       stopWebRtcViewer({
         reason: `media-progress-stalled:${reason}`,
-        terminateRemoteSession: false,
         preserveRemoteStream: true,
       });
       requestRateLimitedWebRtcReconnect(`media-progress-stalled:${reason}`);
@@ -2801,36 +2811,22 @@ export const useWebRtcLiveStreamViewer = ({
         return;
       }
 
-      const peer = webRtcPeerRef.current;
-      const connectionStillHealthy =
-        peer?.connectionState === 'connected' ||
-        peer?.iceConnectionState === 'connected' ||
-        peer?.iceConnectionState === 'completed';
-      if (connectionStillHealthy && sample.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
-        recordViewerDebugStep('media-progress-flat-healthy-peer', {
-          currentTime: sample.currentTime,
-          decodedFrames: sample.decodedFrames,
-          readyState: sample.readyState,
-          videoWidth: sample.videoWidth,
-          videoHeight: sample.videoHeight,
-          connectionState: peer?.connectionState ?? null,
-          iceConnectionState: peer?.iceConnectionState ?? null,
-        });
-        stalledSampleCount = 0;
-        return;
-      }
-
+      const flatReason =
+        getFlatWebRtcVideoProgressReason(lastProgressSample, sample) ?? 'flat-video-progress';
       stalledSampleCount += 1;
       recordViewerDebugStep('media-progress-flat', {
         stalledSampleCount,
+        flatReason,
         currentTime: sample.currentTime,
         decodedFrames: sample.decodedFrames,
         readyState: sample.readyState,
         videoWidth: sample.videoWidth,
         videoHeight: sample.videoHeight,
+        connectionState: webRtcPeerRef.current?.connectionState ?? null,
+        iceConnectionState: webRtcPeerRef.current?.iceConnectionState ?? null,
       });
       if (stalledSampleCount >= WEBRTC_MEDIA_STALLED_SAMPLE_LIMIT) {
-        reportStalledMedia(sample, 'flat-video-progress');
+        reportStalledMedia(sample, flatReason);
       }
     };
 
@@ -3032,7 +3028,10 @@ export const useWebRtcLiveStreamViewer = ({
           },
         });
       } else {
-        console.info('[WebRTCLiveStreamWindow][Quality] Desktop viewer quality sample', qualityPayload);
+        console.info(
+          '[WebRTCLiveStreamWindow][Quality] Desktop viewer quality sample',
+          qualityPayload
+        );
       }
       viewerQualityLastSampleRef.current = sample;
     };
@@ -3101,7 +3100,6 @@ export const useWebRtcLiveStreamViewer = ({
         stopWebRtcViewer({
           reason: 'active-reconnect-stale-connecting',
           preserveRemoteStream: true,
-          terminateRemoteSession: false,
         });
         requestRateLimitedWebRtcReconnect('active-reconnect-stale-connecting', {
           bootstrapping: true,

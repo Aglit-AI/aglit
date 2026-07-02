@@ -1,4 +1,5 @@
 const WEBRTC_TERMINATING_STOP_REASONS = new Set([
+  'active-reconnect-stale-connecting',
   'handshake-timeout',
   'host-error',
   'peer-connection-failed',
@@ -21,6 +22,9 @@ export const shouldTerminateWebRtcSessionOnStop = (
     return false;
   }
   if (WEBRTC_TERMINATING_STOP_REASONS.has(reason)) {
+    return true;
+  }
+  if (reason.startsWith('media-progress-stalled:')) {
     return true;
   }
   // Soft retries are transient viewer/media recovery. Terminating the remote

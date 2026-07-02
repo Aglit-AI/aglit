@@ -60,4 +60,18 @@ describe('shouldTerminateWebRtcSessionOnStop', () => {
     expect(shouldTerminateWebRtcSessionOnStop('viewer-target-cleared', undefined)).toBe(false);
     expect(shouldTerminateWebRtcSessionOnStop('poll-failure', undefined)).toBe(true);
   });
+
+  it('terminates stale desktop media recovery sessions so dead tracks do not linger', () => {
+    Object.defineProperty(global, 'window', {
+      configurable: true,
+      value: { __AGLIT_MOBILE_CLIENT__: false },
+    });
+
+    expect(
+      shouldTerminateWebRtcSessionOnStop('media-progress-stalled:flat-playback-time', undefined)
+    ).toBe(true);
+    expect(shouldTerminateWebRtcSessionOnStop('active-reconnect-stale-connecting', undefined)).toBe(
+      true
+    );
+  });
 });

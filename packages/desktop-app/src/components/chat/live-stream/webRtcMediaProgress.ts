@@ -49,3 +49,16 @@ export const hasWebRtcVideoProgressAdvanced = (
 ): boolean =>
   next.currentTime - previous.currentTime >= 0.25 ||
   next.decodedFrames - previous.decodedFrames >= 2;
+
+export const getFlatWebRtcVideoProgressReason = (
+  previous: WebRtcVideoProgressSample,
+  next: WebRtcVideoProgressSample
+): 'flat-playback-time' | 'flat-decoded-frames' | null => {
+  if (hasWebRtcVideoProgressAdvanced(previous, next)) {
+    return null;
+  }
+  if (next.currentTime === previous.currentTime) {
+    return 'flat-playback-time';
+  }
+  return 'flat-decoded-frames';
+};

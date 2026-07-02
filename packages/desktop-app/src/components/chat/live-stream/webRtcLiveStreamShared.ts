@@ -673,14 +673,14 @@ export const shouldTerminateWebRtcSessionAfterPollingFailure = ({
 }): boolean => staleSessionFailure || hardFailure || !transientFailure || exceededFailureLimit;
 
 export const shouldKeepConnectedDesktopStaleWebRtcSession = ({
-  staleSessionFailure,
-  streamType,
-  connectionEstablished,
+  staleSessionFailure: _staleSessionFailure,
+  streamType: _streamType,
+  connectionEstablished: _connectionEstablished,
 }: {
   staleSessionFailure: boolean;
   streamType: string | null | undefined;
   connectionEstablished: boolean;
-}): boolean => staleSessionFailure && streamType === 'desktop' && connectionEstablished;
+}): boolean => false;
 
 export const isTransientWebRtcFailure = (error: unknown): boolean => {
   const message = getWebRtcErrorMessage(error).toLowerCase().trim();

@@ -770,8 +770,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     aspectRatioMismatch(renderSurfaceSize, metadataSurfaceSize);
   const effectiveRenderSurfaceSize =
     (shouldUseMetadataSurfaceBeforeVideo || shouldRenderInMetadataAspect) && metadataSurfaceSize
-        ? metadataSurfaceSize
-        : renderSurfaceSize;
+      ? metadataSurfaceSize
+      : renderSurfaceSize;
   const encodedFrameCropStyle =
     shouldRenderInMetadataAspect &&
     !useStableDesktopMediaSurface &&
@@ -1054,7 +1054,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const hasLiveRemoteVideoTrack = hasLiveVideoTrack(webRtcRemoteStream);
   const hasConnectedRemoteVideoTrack = Boolean(webRtcRemoteStream) && hasLiveRemoteVideoTrack;
   const shouldRevealVideoSurface =
-    hasRenderableVideo || (mobileClient && streamType === 'desktop' && hasConnectedRemoteVideoTrack);
+    hasRenderableVideo ||
+    (mobileClient && streamType === 'desktop' && hasConnectedRemoteVideoTrack);
   const prefersConnectedVideoSurface = shouldRevealVideoSurface;
 
   const { waitingForDecodedVideo, showStatusOverlay: shouldShowStatusOverlay } =
@@ -1491,7 +1492,11 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           ? 'rounded-none'
           : 'rounded-[24px]';
   const otherDesktopConnectionCount =
-    streamType === 'desktop' ? Math.max(0, desktopStreamPeerCount - (webRtcConnected ? 1 : 0)) : 0;
+    streamType === 'desktop' && webRtcRemoteStream
+      ? Math.max(0, desktopStreamPeerCount - 1)
+      : streamType === 'desktop'
+        ? Math.max(0, desktopStreamPeerCount)
+        : 0;
   const desktopConnectionMessage =
     otherDesktopConnectionCount === 1
       ? '1 other stream connection is active'

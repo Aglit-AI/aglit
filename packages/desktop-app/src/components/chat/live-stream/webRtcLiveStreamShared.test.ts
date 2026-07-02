@@ -152,14 +152,14 @@ describe('WebRTC polling failure classification', () => {
     ).toBe(false);
   });
 
-  it('keeps connected desktop sessions alive when only the signaling poll goes stale', () => {
+  it('does not keep stale desktop sessions alive after a 404', () => {
     expect(
       shouldKeepConnectedDesktopStaleWebRtcSession({
         staleSessionFailure: true,
         streamType: 'desktop',
         connectionEstablished: true,
       })
-    ).toBe(true);
+    ).toBe(false);
     expect(
       shouldKeepConnectedDesktopStaleWebRtcSession({
         staleSessionFailure: true,
