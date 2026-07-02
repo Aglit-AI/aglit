@@ -5,6 +5,17 @@ const REMOTE_USER_EMAIL_STORAGE_KEY = 'aglit.remoteSession.userEmail';
 const PUBLIC_CHAT_AUTH_SESSION_STORAGE_KEY = 'aglit.publicChat.sessionId';
 const PUBLIC_CHAT_SESSION_OWNER_TOKEN_PREFIX = 'aglit.publicChat.ownerToken.';
 
+export const normalizeRemoteDeviceId = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (!trimmed || /^agent:/i.test(trimmed) || /^workspace:/i.test(trimmed)) {
+    return null;
+  }
+  return trimmed;
+};
+
 const readStoredValue = (
   storageKey: string,
   globalKey: string,
@@ -91,19 +102,31 @@ export const clearRemoteSession = (): void => {
 };
 
 export const getPinnedRemoteDeviceId = (): string | null =>
-  readStoredValue(
-    REMOTE_SESSION_PINNED_DEVICE_STORAGE_KEY,
-    '__AGLIT_REMOTE_PINNED_DEVICE_ID__',
-    'pinned device id'
-  );
+  normalizeRemoteDeviceId(
+    readStoredValue(
+      REMOTE_SESSION_PINNED_DEVICE_STORAGE_KEY,
+      '__AGLIT_REMOTE_PINNED_DEVICE_ID__',
+      'pinned device id'
+    )
+  ) ??
+  (() => {
+    clearPinnedRemoteDeviceId();
+    return null;
+  })();
 
-export const setPinnedRemoteDeviceId = (value: string): void =>
+export const setPinnedRemoteDeviceId = (value: string): void => {
+  const normalized = normalizeRemoteDeviceId(value);
+  if (!normalized) {
+    clearPinnedRemoteDeviceId();
+    return;
+  }
   writeStoredValue(
     REMOTE_SESSION_PINNED_DEVICE_STORAGE_KEY,
     '__AGLIT_REMOTE_PINNED_DEVICE_ID__',
-    value,
+    normalized,
     'pinned device id'
   );
+};
 
 export const clearPinnedRemoteDeviceId = (): void =>
   clearStoredValue(

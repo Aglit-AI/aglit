@@ -1,14 +1,11 @@
-import { type ComponentProps, Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import { type ComponentProps, Suspense, lazy, useEffect, useMemo } from 'react';
 import { Route, BrowserRouter as Router, Routes, useLocation } from 'react-router-dom';
-
-import type { PublicApiUserResponse } from '@aglit-ai/public-api-client';
 
 import { CookieConsentBanner } from './components/CookieConsentBanner';
 import { SeoHead } from './components/SeoHead';
 import { isLocalWebAppHost, isLocalWebDevHost } from './config';
 import { BLOG_POSTS, BLOG_POSTS_BY_SLUG, BLOG_TOPICS_BY_SLUG } from './content/blogPosts';
 import { useTypedTranslation } from './i18n';
-import { webPublicApiClient } from './lib/publicApiClient';
 import { HomePage } from './pages/HomePage';
 import { initAnalytics, trackPageView } from './utils/analytics';
 import {
@@ -175,55 +172,6 @@ function HardDocumentRedirect({ to }: { to: string }) {
       url: nextUrl,
     });
   }, [to]);
-
-  return APP_ROUTE_FALLBACK;
-}
-
-const resolveUnauthenticatedAppRedirectUrl = (): string => {
-  if (typeof window === 'undefined') {
-    return '/';
-  }
-  if (window.location.hostname === 'app.aglit.ai') {
-    return 'https://aglit.ai/';
-  }
-  return new URL('/', window.location.origin).toString();
-};
-
-function AuthenticatedDocumentRedirect({ to }: { to: string }) {
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    const checkAuth = async () => {
-      try {
-        const data = (await webPublicApiClient.invoke('/users/me', {})) as PublicApiUserResponse;
-        if (!cancelled) {
-          setIsAuthenticated(Boolean(data.user));
-        }
-      } catch (error) {
-        console.warn('[web-app] Remote route auth check failed; redirecting to marketing.', error);
-        if (!cancelled) {
-          setIsAuthenticated(false);
-        }
-      }
-    };
-
-    void checkAuth();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  useEffect(() => {
-    if (isAuthenticated !== false || typeof window === 'undefined') {
-      return;
-    }
-    window.location.replace(resolveUnauthenticatedAppRedirectUrl());
-  }, [isAuthenticated]);
-
-  if (isAuthenticated) {
-    return <HardDocumentRedirect to={to} />;
-  }
 
   return APP_ROUTE_FALLBACK;
 }
@@ -520,25 +468,19 @@ function App() {
             <Route
               path="/remote-access/*"
               element={
-                <AuthenticatedDocumentRedirect
-                  to={location.pathname + location.search + location.hash}
-                />
+                <HardDocumentRedirect to={location.pathname + location.search + location.hash} />
               }
             />
             <Route
               path="/devices/*"
               element={
-                <AuthenticatedDocumentRedirect
-                  to={location.pathname + location.search + location.hash}
-                />
+                <HardDocumentRedirect to={location.pathname + location.search + location.hash} />
               }
             />
             <Route
               path="/agents/*"
               element={
-                <AuthenticatedDocumentRedirect
-                  to={location.pathname + location.search + location.hash}
-                />
+                <HardDocumentRedirect to={location.pathname + location.search + location.hash} />
               }
             />
             <Route path="/privacy" element={<PrivacyPolicyPage />} />

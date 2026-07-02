@@ -20,6 +20,7 @@ import {
   type EmailLoginDialogRequestCodeResult,
   type EmailLoginDialogVerifyCodeResult,
 } from '@aglit-ai/shared-ui';
+import { CircleUserRound } from 'lucide-react';
 import {
   REMOTE_ACCESS_SESSION_SYNC_PATH,
   buildRemoteBrowserRoutePath,
@@ -149,7 +150,7 @@ const resolveVanityWorkspaceBootstrap = (): GeneratedEnterpriseWorkspaceBootstra
   );
 };
 
-type DemoModalMode = 'login' | 'ineligible' | 'request';
+type DemoModalMode = 'login' | 'ineligible' | 'request' | 'hire';
 type EffectiveAglitsPayload = {
   effectiveReferences?: Array<{
     id?: string;
@@ -223,6 +224,20 @@ const writeStoredPostLoginRedirect = (value: string | null): void => {
     window.sessionStorage.removeItem(POST_LOGIN_REDIRECT_STORAGE_KEY);
   } catch {
     // Best effort only.
+  }
+};
+
+const extractRemoteDeviceIdFromRedirect = (redirectTo: string): string | null => {
+  try {
+    const url = new URL(redirectTo);
+    const queryDeviceId = url.searchParams.get('deviceId')?.trim();
+    if (queryDeviceId) {
+      return queryDeviceId;
+    }
+    const match = /^\/devices\/([^/]+)/.exec(url.pathname);
+    return match?.[1] ? decodeURIComponent(match[1]) : null;
+  } catch {
+    return null;
   }
 };
 
@@ -917,18 +932,31 @@ function MarketingHomePage() {
   const [loginAuthProvider, setLoginAuthProvider] = useState<
     'google' | 'apple' | 'facebook' | 'x' | null
   >(null);
+  const [isSigningOut, setIsSigningOut] = useState(false);
   const autoStartProviderRef = useRef<string | null>(null);
   const rootAutoRedirectStartedRef = useRef(false);
   const [isDemoModalOpen, setIsDemoModalOpen] = useState(false);
   const [demoModalMode, setDemoModalMode] = useState<DemoModalMode>('login');
   const [demoEmail, setDemoEmail] = useState('');
   const [demoBudgetInput, setDemoBudgetInput] = useState('');
-  const [demoComputerCountInput, setDemoComputerCountInput] = useState('');
-  const [demoRequestRequiresQualification, setDemoRequestRequiresQualification] = useState(false);
+  const [demoWorkflowDescriptionInput, setDemoWorkflowDescriptionInput] = useState('');
+  const [demoWorkflowFrequencyInput, setDemoWorkflowFrequencyInput] = useState('');
   const [isDemoRequestSubmitting, setIsDemoRequestSubmitting] = useState(false);
   const [demoRequestError, setDemoRequestError] = useState<string | null>(null);
   const [demoRequestSuccess, setDemoRequestSuccess] = useState<string | null>(null);
   const [oauthAppRedirectUrl, setOauthAppRedirectUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') {
+      return;
+    }
+    const className = 'aglit-home-modal-open';
+    const shouldMarkModalOpen = isLoginDialogOpen || isDemoModalOpen;
+    document.body.classList.toggle(className, shouldMarkModalOpen);
+    return () => {
+      document.body.classList.remove(className);
+    };
+  }, [isDemoModalOpen, isLoginDialogOpen]);
   const vanityWorkspaceBootstrap = useMemo(() => resolveVanityWorkspaceBootstrap(), []);
   const vanityWorkspaceDisplayName = useMemo(() => resolveVanityWorkspaceDisplayName(), []);
   const vanityWorkspaceLogoUrl = useMemo(() => {
@@ -1173,7 +1201,7 @@ function MarketingHomePage() {
             effectiveSessionTransfer,
             targetUrl.toString(),
             {
-              deviceId: targetUrl.searchParams.get('deviceId')?.trim() || null,
+              deviceId: extractRemoteDeviceIdFromRedirect(targetUrl.toString()),
             }
           );
           return true;
@@ -1649,6 +1677,17 @@ function MarketingHomePage() {
     setLoginAuthProvider(null);
   }, [loginDialogSurface]);
 
+  const handleAccountButtonClick = useCallback(() => {
+    if (user || isAuthenticated) {
+      setIsSigningOut(true);
+      void signOut().finally(() => {
+        setIsSigningOut(false);
+      });
+      return;
+    }
+    openMarketingLoginDialog();
+  }, [isAuthenticated, openMarketingLoginDialog, signOut, user]);
+
   const navigateToWorkspace = useCallback(
     async (sessionTransfer?: SessionTransferPayload | null): Promise<void> => {
       if (typeof window === 'undefined') {
@@ -1882,13 +1921,6 @@ function MarketingHomePage() {
     setLoginAuthProvider(null);
   }, [loginDialogSurface]);
 
-  const handleMarketingLogout = useCallback(() => {
-    trackEvent('logout_click', {
-      surface: 'marketing_nav',
-    });
-    void signOut();
-  }, [signOut]);
-
   const closeDemoModal = useCallback(() => {
     if (isDemoRequestSubmitting) {
       return;
@@ -1899,28 +1931,61 @@ function MarketingHomePage() {
     setDemoRequestError(null);
     setDemoRequestSuccess(null);
     setDemoBudgetInput('');
-    setDemoComputerCountInput('');
-    setDemoRequestRequiresQualification(false);
+    setDemoWorkflowDescriptionInput('');
+    setDemoWorkflowFrequencyInput('');
   }, [isDemoRequestSubmitting]);
 
-  const handlePrimaryHeaderCtaClick = useCallback(() => {
+  const handleConsoleClick = useCallback(async () => {
+    const authenticated = Boolean(user || isAuthenticated);
     trackEvent('remote_access_click', {
       surface: 'marketing_nav',
-      authenticated: Boolean(user || isAuthenticated),
+      authenticated,
     });
-    if (!(user || isAuthenticated)) {
+    if (!authenticated) {
       openMarketingLoginDialog();
       return;
     }
+
+    try {
+      const eligibility = await webPublicApiClient.invoke('/me/demo-eligibility', {});
+      if ('eligible' in eligibility && eligibility.eligible === false) {
+        setDemoEmail(user?.email ?? '');
+        setDemoModalMode('ineligible');
+        setDemoRequestError(null);
+        setDemoRequestSuccess(null);
+        setIsDemoModalOpen(true);
+        return;
+      }
+    } catch (error) {
+      console.error('Console eligibility check failed:', error);
+      setDemoEmail(user?.email ?? '');
+      setDemoModalMode('ineligible');
+      setDemoRequestError(null);
+      setDemoRequestSuccess(null);
+      setIsDemoModalOpen(true);
+      return;
+    }
+
     window.location.assign(getAppEntryUrl());
   }, [isAuthenticated, openMarketingLoginDialog, user]);
+
+  const openHireEmployeeFlow = useCallback(() => {
+    trackEvent('hire_employee_click', {
+      surface: 'marketing_nav',
+      authenticated: Boolean(user || isAuthenticated),
+    });
+    setDemoModalMode('hire');
+    setDemoEmail(user?.email ?? '');
+    setDemoRequestError(null);
+    setDemoRequestSuccess(null);
+    setIsDemoModalOpen(true);
+  }, [isAuthenticated, user]);
 
   const openRequestDemoFlow = useCallback(() => {
     trackEvent('request_demo_click', {
       surface: 'marketing_try_demo_ineligible',
     });
     setDemoModalMode('request');
-    setDemoRequestRequiresQualification(true);
     setDemoRequestError(null);
     setDemoRequestSuccess(null);
   }, []);
@@ -1929,6 +1994,7 @@ function MarketingHomePage() {
     async (event: FormEvent<HTMLFormElement>) => {
       event.preventDefault();
       const normalizedEmail = demoEmail.trim().toLowerCase();
+      const isHireEmployeeRequest = demoModalMode === 'hire';
       const isValidEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail);
       if (!isValidEmail) {
         setDemoRequestError('Please enter a valid email address.');
@@ -1937,22 +2003,26 @@ function MarketingHomePage() {
       }
 
       const normalizedBudget = demoBudgetInput.trim();
-      const normalizedComputerCount = demoComputerCountInput.trim();
+      const normalizedWorkflowDescription = demoWorkflowDescriptionInput.trim();
+      const normalizedWorkflowFrequency = demoWorkflowFrequencyInput.trim();
       const parsedBudget =
         normalizedBudget.length > 0 ? Number.parseInt(normalizedBudget, 10) : Number.NaN;
-      const parsedComputerCount =
-        normalizedComputerCount.length > 0
-          ? Number.parseInt(normalizedComputerCount, 10)
-          : Number.NaN;
 
-      if (demoRequestRequiresQualification) {
+      if (isHireEmployeeRequest) {
         if (!Number.isInteger(parsedBudget) || parsedBudget <= 0) {
-          setDemoRequestError('Please enter the maximum annual commitment in USD.');
+          setDemoRequestError('Please enter how much you are willing to pay per year.');
           setDemoRequestSuccess(null);
           return;
         }
-        if (!Number.isInteger(parsedComputerCount) || parsedComputerCount <= 0) {
-          setDemoRequestError('Please enter how many computers you want managed.');
+      }
+      if (isHireEmployeeRequest) {
+        if (!normalizedWorkflowDescription) {
+          setDemoRequestError('Please describe the workflows you want handled.');
+          setDemoRequestSuccess(null);
+          return;
+        }
+        if (!normalizedWorkflowFrequency) {
+          setDemoRequestError('Please describe how often these workflows happen.');
           setDemoRequestSuccess(null);
           return;
         }
@@ -1965,11 +2035,15 @@ function MarketingHomePage() {
       try {
         await webPublicApiClient.invoke('/demo-requests', {
           email: normalizedEmail,
+          requestType: isHireEmployeeRequest ? 'hire_employee' : 'whitelist',
           ...(Number.isInteger(parsedBudget) && parsedBudget > 0
             ? { maxAnnualCommitUsd: parsedBudget }
             : {}),
-          ...(Number.isInteger(parsedComputerCount) && parsedComputerCount > 0
-            ? { computerCount: parsedComputerCount }
+          ...(isHireEmployeeRequest
+            ? {
+                workflowDescription: normalizedWorkflowDescription,
+                workflowFrequency: normalizedWorkflowFrequency,
+              }
             : {}),
         });
 
@@ -1977,7 +2051,11 @@ function MarketingHomePage() {
           surface: 'marketing_nav',
           status: 'success',
         });
-        setDemoRequestSuccess('Thanks - we received your demo request and will reach out soon.');
+        setDemoRequestSuccess(
+          isHireEmployeeRequest
+            ? 'Thanks - we received your hire request and will reach out soon.'
+            : 'Thanks - we received your whitelist request and will reach out soon.'
+        );
       } catch (error) {
         console.error('Demo request failed:', error);
         trackEvent('request_demo_submit', {
@@ -1989,7 +2067,13 @@ function MarketingHomePage() {
         setIsDemoRequestSubmitting(false);
       }
     },
-    [demoBudgetInput, demoComputerCountInput, demoEmail, demoRequestRequiresQualification]
+    [
+      demoBudgetInput,
+      demoEmail,
+      demoModalMode,
+      demoWorkflowDescriptionInput,
+      demoWorkflowFrequencyInput,
+    ]
   );
 
   const syncPublicApiSession = useCallback(async (payload: SessionTransferPayload) => {
@@ -2139,6 +2223,9 @@ function MarketingHomePage() {
 
         setIsDemoModalOpen(false);
         await checkAuth();
+        if (await completePendingPostLoginRedirect(sessionTransfer)) {
+          return { ok: true };
+        }
         await navigateToWorkspace(sessionTransfer);
         return { ok: true };
       } catch (error) {
@@ -2154,7 +2241,13 @@ function MarketingHomePage() {
         };
       }
     },
-    [checkAuth, navigateToWorkspace, syncPublicApiSession, validateVanityWorkspaceEmail]
+    [
+      checkAuth,
+      completePendingPostLoginRedirect,
+      navigateToWorkspace,
+      syncPublicApiSession,
+      validateVanityWorkspaceEmail,
+    ]
   );
 
   const handleLoginEmailVerify = useCallback(
@@ -2180,33 +2273,35 @@ function MarketingHomePage() {
         <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3 sm:px-6">
           <LogoBadge className="origin-left scale-90" />
           {!isMobileApp && (
-            <div className="flex items-center gap-3">
-              {user || isAuthenticated ? (
-                <button
-                  type="button"
-                  onClick={handleMarketingLogout}
-                  data-analytics-skip="true"
-                  className="inline-flex items-center gap-1.5 rounded-full border border-black/10 bg-white/70 px-4 py-2 text-xs font-semibold text-black shadow-[0_10px_24px_rgba(0,0,0,0.06)] transition hover:-translate-y-0.5 hover:bg-white"
-                >
-                  Log out
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={openMarketingLoginDialog}
-                  data-analytics-skip="true"
-                  className="inline-flex items-center gap-1.5 rounded-full border border-black/10 bg-white/70 px-4 py-2 text-xs font-semibold text-black shadow-[0_10px_24px_rgba(0,0,0,0.06)] transition hover:-translate-y-0.5 hover:bg-white"
-                >
-                  Sign in
-                </button>
-              )}
+            <div className="flex items-center gap-2 sm:gap-3">
               <button
                 type="button"
-                onClick={handlePrimaryHeaderCtaClick}
+                onClick={openHireEmployeeFlow}
                 data-analytics-skip="true"
-                className="inline-flex items-center gap-1.5 rounded-full border border-black bg-black px-4 py-2 text-xs font-semibold text-white shadow-[0_14px_30px_rgba(0,0,0,0.18)] transition hover:-translate-y-0.5 hover:bg-neutral-800"
+                className="inline-flex items-center justify-center gap-1.5 rounded-full border border-black bg-black px-3 py-2 text-[11px] font-semibold text-white shadow-[0_14px_30px_rgba(0,0,0,0.18)] transition hover:-translate-y-0.5 hover:bg-neutral-800 sm:px-4 sm:text-xs"
               >
                 Hire Employee
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void handleConsoleClick();
+                }}
+                data-analytics-skip="true"
+                className="inline-flex items-center justify-center gap-1.5 rounded-full border border-black/10 bg-white/70 px-3 py-2 text-[11px] font-semibold text-black shadow-[0_10px_24px_rgba(0,0,0,0.06)] transition hover:-translate-y-0.5 hover:bg-white sm:px-4 sm:text-xs"
+              >
+                Console
+              </button>
+              <button
+                type="button"
+                onClick={handleAccountButtonClick}
+                disabled={isSigningOut}
+                data-analytics-skip="true"
+                aria-label={user || isAuthenticated ? 'Log out' : 'Log in'}
+                title={user || isAuthenticated ? 'Log out' : 'Log in'}
+                className="aglit-new-chat-account-button shrink-0 transition hover:-translate-y-0.5 disabled:cursor-not-allowed disabled:opacity-70"
+              >
+                <CircleUserRound className="h-4 w-4 aglit-new-chat-account-avatar" aria-hidden />
               </button>
             </div>
           )}
@@ -2234,29 +2329,26 @@ function MarketingHomePage() {
           data-analytics-section="hero"
         >
           <div className="home-reference-copy animate-fade-in-up">
-            <div className="home-reference-pill">
-              <span />
-              AI employees that use real computers
-            </div>
-            <h1>
-              Real computers.
-              <br />
-              Real agents.
-              <br />
-              <span>Real work.</span>
-            </h1>
-            <p>
-              Aglit lets AI agents operate remote desktops, browsers, terminals, and apps with
-              permissions, live updates, and human oversight built in.
-            </p>
+            <h1>Your 1 click virtual emplyoee</h1>
+            <p>Real computers. Real intelligence. Real results. Aglit lets AI agents...</p>
             <div className="home-reference-cta">
               <button
                 type="button"
-                onClick={handlePrimaryHeaderCtaClick}
+                onClick={openHireEmployeeFlow}
                 data-analytics-skip="true"
                 className="inline-flex min-h-12 items-center justify-center rounded-full border border-black bg-black px-6 text-sm font-bold text-white shadow-[0_18px_44px_rgba(0,0,0,0.18)] transition hover:-translate-y-0.5 hover:bg-neutral-800"
               >
                 Hire Employee
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void handleConsoleClick();
+                }}
+                data-analytics-skip="true"
+                className="inline-flex min-h-12 items-center justify-center rounded-full border border-black/15 bg-white px-6 text-sm font-bold text-black shadow-[0_14px_34px_rgba(0,0,0,0.08)] transition hover:-translate-y-0.5 hover:bg-neutral-50"
+              >
+                Console
               </button>
             </div>
             <div className="home-reference-micro" aria-label="Product highlights">
@@ -2485,15 +2577,23 @@ function MarketingHomePage() {
                         Your company is not whitelisted yet.
                       </h2>
                       <p className="mt-1 text-sm text-black/62">
-                        Request a trial and we will follow up.
+                        Register your email and we will follow up about Console access.
                       </p>
                     </>
                   )}
                   {demoModalMode === 'request' && (
                     <>
-                      <h2 className="text-lg font-semibold text-black">Request a Trial</h2>
+                      <h2 className="text-lg font-semibold text-black">Request Console Access</h2>
                       <p className="mt-1 text-sm text-black/62">
                         Share your email and we will follow up to get your company approved.
+                      </p>
+                    </>
+                  )}
+                  {demoModalMode === 'hire' && (
+                    <>
+                      <h2 className="text-lg font-semibold text-black">Hire Employee</h2>
+                      <p className="mt-1 text-sm text-black/62">
+                        Share the workflows you want handled and what they are worth annually.
                       </p>
                     </>
                   )}
@@ -2546,12 +2646,12 @@ function MarketingHomePage() {
                   onClick={openRequestDemoFlow}
                   className="inline-flex h-10 w-full items-center justify-center rounded-full border border-black bg-black px-4 text-sm font-semibold text-white transition hover:bg-neutral-800"
                 >
-                  Request a trial
+                  Register email
                 </button>
               </div>
             )}
 
-            {demoModalMode === 'request' && (
+            {(demoModalMode === 'request' || demoModalMode === 'hire') && (
               <form onSubmit={handleDemoRequestSubmit} className="space-y-3">
                 <label
                   htmlFor="demo-request-email"
@@ -2566,19 +2666,19 @@ function MarketingHomePage() {
                   value={demoEmail}
                   onChange={event => setDemoEmail(event.target.value)}
                   disabled={isDemoRequestSubmitting}
-                  className="w-full rounded-lg border border-black/15 bg-white px-3 py-2 text-sm text-black outline-none transition-colors focus:border-black"
+                  className="w-full rounded-lg border border-black/15 bg-white px-3 py-2 text-base text-black outline-none transition-colors focus:border-black sm:text-sm"
                   placeholder="allen@aglit.ai"
                   required
                 />
 
-                {demoRequestRequiresQualification && (
+                {demoModalMode === 'hire' && (
                   <>
                     <div>
                       <label
                         htmlFor="demo-request-budget"
                         className="block text-xs font-medium text-black/62"
                       >
-                        Max annual commitment (USD)
+                        How much are you willing to pay per year?
                       </label>
                       <input
                         id="demo-request-budget"
@@ -2588,28 +2688,47 @@ function MarketingHomePage() {
                         value={demoBudgetInput}
                         onChange={event => setDemoBudgetInput(event.target.value)}
                         disabled={isDemoRequestSubmitting}
-                        className="mt-1 w-full rounded-lg border border-black/15 bg-white px-3 py-2 text-sm text-black outline-none transition-colors focus:border-black"
+                        className="mt-1 w-full rounded-lg border border-black/15 bg-white px-3 py-2 text-base text-black outline-none transition-colors focus:border-black sm:text-sm"
                         placeholder="25000"
+                        required
+                      />
+                    </div>
+                  </>
+                )}
+                {demoModalMode === 'hire' && (
+                  <>
+                    <div>
+                      <label
+                        htmlFor="demo-request-workflows"
+                        className="block text-xs font-medium text-black/62"
+                      >
+                        Describe the workflows
+                      </label>
+                      <textarea
+                        id="demo-request-workflows"
+                        value={demoWorkflowDescriptionInput}
+                        onChange={event => setDemoWorkflowDescriptionInput(event.target.value)}
+                        disabled={isDemoRequestSubmitting}
+                        className="mt-1 min-h-24 w-full resize-y rounded-lg border border-black/15 bg-white px-3 py-2 text-base text-black outline-none transition-colors focus:border-black sm:text-sm"
+                        placeholder="What should the virtual employee do?"
                         required
                       />
                     </div>
                     <div>
                       <label
-                        htmlFor="demo-request-computers"
+                        htmlFor="demo-request-frequency"
                         className="block text-xs font-medium text-black/62"
                       >
-                        Number of computers
+                        Workflow frequency
                       </label>
                       <input
-                        id="demo-request-computers"
-                        type="number"
-                        min="1"
-                        inputMode="numeric"
-                        value={demoComputerCountInput}
-                        onChange={event => setDemoComputerCountInput(event.target.value)}
+                        id="demo-request-frequency"
+                        type="text"
+                        value={demoWorkflowFrequencyInput}
+                        onChange={event => setDemoWorkflowFrequencyInput(event.target.value)}
                         disabled={isDemoRequestSubmitting}
-                        className="mt-1 w-full rounded-lg border border-black/15 bg-white px-3 py-2 text-sm text-black outline-none transition-colors focus:border-black"
-                        placeholder="50"
+                        className="mt-1 w-full rounded-lg border border-black/15 bg-white px-3 py-2 text-base text-black outline-none transition-colors focus:border-black sm:text-sm"
+                        placeholder="Daily, weekly, monthly, or as needed"
                         required
                       />
                     </div>
