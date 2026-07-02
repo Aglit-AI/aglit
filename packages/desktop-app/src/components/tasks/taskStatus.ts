@@ -132,6 +132,16 @@ const BLOCKED_STATUSES = new Set([
   'not_possible',
   'not-possible',
 ]);
+const TERMINAL_RESOLUTIONS = new Set([
+  'completed',
+  'cancelled',
+  'canceled',
+  'duplicate',
+  'wont_do',
+  'not_reproducible',
+  'merged',
+  'other',
+]);
 
 const QUOTA_LIMIT_TOKENS = [
   'provider_quota_exceeded',
@@ -214,6 +224,27 @@ const isActiveTaskSummary = (summary: P1ChatConversationSummary): boolean => {
   return ACTIVE_STATUSES.has(getSummaryStatus(summary));
 };
 
+const hasTerminalTaskResolution = (summary: P1ChatConversationSummary): boolean => {
+  const context = getSummaryContext(summary);
+  const task = getTaskRecord(summary);
+  for (const value of [
+    task?.resolution,
+    task?.completionReason,
+    task?.completedReason,
+    task?.cancelledType,
+    context?.resolution,
+    context?.completionReason,
+    context?.completedReason,
+    context?.cancelledType,
+  ]) {
+    const normalized = normalizeText(value).replace(/[\s-]+/g, '_');
+    if (TERMINAL_RESOLUTIONS.has(normalized)) {
+      return true;
+    }
+  }
+  return false;
+};
+
 const hasTaskProgressSignal = (summary: P1ChatConversationSummary): boolean => {
   if ((summary.messageCount ?? 0) > 0 || Boolean(summary.preview)) {
     return true;
@@ -221,7 +252,6 @@ const hasTaskProgressSignal = (summary: P1ChatConversationSummary): boolean => {
   const context = getSummaryContext(summary);
   const task = getTaskRecord(summary);
   for (const value of [
-    summary.lastActivity,
     context?.recentPreviewFirstMessage,
     context?.recentPreviewLatestMessage,
     context?.latestRunStatus,
@@ -335,6 +365,9 @@ export const isCompletedTaskSummary = (summary: P1ChatConversationSummary): bool
   const contextStatus = getTaskRecordStatus(summary);
   const task = getTaskRecord(summary);
   const taskStatus = normalizeText(task?.status);
+  if (hasTerminalTaskResolution(summary)) {
+    return true;
+  }
   if (hasUnresolvedTodos(summary)) {
     return false;
   }
@@ -453,6 +486,9 @@ export const getTaskStatusBucket = (
   const isTaskDefinition = isTaskDefinitionSummary(summary);
   if (isBlockedByIncompleteDependency(summary, options)) {
     return 'blocked';
+  }
+  if (hasTerminalTaskResolution(summary)) {
+    return 'done';
   }
   const status = getSummaryStatus(summary);
   const contextStatus = getTaskRecordStatus(summary);

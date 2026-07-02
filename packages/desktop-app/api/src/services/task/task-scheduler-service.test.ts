@@ -66,6 +66,7 @@ type PrivateTaskSchedulerService = {
     updateTask: jest.Mock;
     listTaskRuns: jest.Mock;
     recordTaskRun: jest.Mock;
+    getIncompleteDependencyIds: jest.Mock;
     getProcessedEmailMessageIds: jest.Mock;
     getConsumedEmailMessageIds: jest.Mock;
     markEmailMessageProcessed: jest.Mock;
@@ -500,14 +501,12 @@ describe('TaskSchedulerService polling interval', () => {
       );
     }
     service.taskService.listTasks.mockResolvedValue([dueTask]);
-    jest
-      .spyOn(chatOrchestratorModule, 'getActiveProviderInvocations')
-      .mockReturnValue(
-        Array.from({ length: 8 }, (_, index) => ({
-          streamId: `task-session-${index}`,
-          sessionId: `task-session-${index}`,
-        })) as any
-      );
+    jest.spyOn(chatOrchestratorModule, 'getActiveProviderInvocations').mockReturnValue(
+      Array.from({ length: 8 }, (_, index) => ({
+        streamId: `task-session-${index}`,
+        sessionId: `task-session-${index}`,
+      })) as any
+    );
     (service as any).startTaskExecution = jest.fn().mockResolvedValue({
       runId: 'run-due-with-active-tasks',
       sessionId: 'session-due-with-active-tasks',
@@ -771,7 +770,10 @@ describe('TaskSchedulerService polling interval', () => {
 
     expect((service as any).startTaskExecution).not.toHaveBeenCalled();
     expect(service.taskService.recordTaskRun).not.toHaveBeenCalled();
-    expect(service.taskService.updateTask).toHaveBeenCalledWith(task.id, { nextRunAt: null });
+    expect(service.taskService.updateTask).toHaveBeenCalledWith(task.id, {
+      nextRunAt: null,
+      status: 'completed',
+    });
   });
 
   it('does not treat the synthetic task session marker as an active provider', async () => {
@@ -954,7 +956,10 @@ describe('TaskSchedulerService polling interval', () => {
         summary: 'Task "User handoff task" reached respond_to_user.',
       })
     );
-    expect(service.taskService.updateTask).toHaveBeenCalledWith(task.id, { nextRunAt: null });
+    expect(service.taskService.updateTask).toHaveBeenCalledWith(task.id, {
+      nextRunAt: null,
+      status: 'completed',
+    });
   });
 
   it('detects handoff and unresolved todos in legacy agent-scoped task sessions', async () => {
@@ -1087,7 +1092,10 @@ describe('TaskSchedulerService polling interval', () => {
         summary: 'Task "Todos resolved task" resolved all todos.',
       })
     );
-    expect(service.taskService.updateTask).toHaveBeenCalledWith(task.id, { nextRunAt: null });
+    expect(service.taskService.updateTask).toHaveBeenCalledWith(task.id, {
+      nextRunAt: null,
+      status: 'completed',
+    });
   });
 
   it('clears the active run marker when a scheduled task fails to start', async () => {
@@ -1891,6 +1899,439 @@ describe('TaskSchedulerService chat task session routing', () => {
     expect(result.status).toBe('succeeded');
     expect(context.nodes['node-1']?.status).toBe('succeeded');
     expect(context.nodes['node-1']?.metadata?.chatAwaitFinalMessageTimedOut).toBe(false);
+  });
+
+  it('resumes delegated chat task sessions once when unresolved todos block finalization', async () => {
+    const service = createService();
+    service.toolsProviderService.executeTool
+      .mockResolvedValueOnce({
+        isError: false,
+        content: [
+          {
+            type: 'text',
+            text: 'p1_chat queue_message with session_id: "agle-session", resume_inactive_session: true',
+          },
+        ],
+        _meta: {
+          sessionId: 'agle-session',
+          agentId: 'aglit-agle-agent',
+          awaitFinalMessage: true,
+          awaitFinalMessageTimedOut: true,
+          awaitFinalMessageBlockedByUnresolvedTodos: true,
+          awaitFinalMessageUnresolvedTodosMessage: 'Cannot finalize: 2 todo(s) are not resolved.',
+        },
+      })
+      .mockResolvedValueOnce({
+        isError: false,
+        content: [{ type: 'text', text: 'All todos are complete.' }],
+        _meta: {
+          sessionId: 'agle-session',
+          agentId: 'aglit-agle-agent',
+          awaitFinalMessage: true,
+          awaitFinalMessageTimedOut: false,
+          finalMessage: 'All todos are complete.',
+        },
+      })
+      .mockResolvedValueOnce({
+        isError: false,
+      });
+
+    const task = {
+      id: 'task-agle',
+      name: 'Fix delegated issues',
+      trigger: [],
+    } as any;
+
+    const node = {
+      id: 'node-agle',
+      type: 'call-tool',
+      config: {
+        toolId: 'p1_chat',
+        agentId: 'aglit-agle-agent',
+        arguments: {
+          action: 'send_message',
+          message: 'Fix Iris and Eglit',
+        },
+      },
+    } as any;
+    task.sequence = { tool: node };
+
+    const context = {
+      taskId: 'task-agle',
+      taskName: 'Fix delegated issues',
+      runId: 'run-agle',
+      sessionId: 'task-task-agle-run-agle',
+      triggeredAt: new Date().toISOString(),
+      trigger: [],
+      triggerSource: 'manual',
+      results: {},
+      nodes: {},
+      logs: [],
+    } as any;
+
+    const result = await (service as any).executeToolNode(task, node, context);
+
+    expect(result.status).toBe('succeeded');
+    expect(service.toolsProviderService.executeTool).toHaveBeenNthCalledWith(
+      2,
+      'p1_chat',
+      expect.objectContaining({
+        action: 'send_message',
+        agent_id: 'aglit-agle-agent',
+        session_id: 'agle-session',
+        completion_mode: 'finalized',
+        resume_inactive_session: true,
+        focus: false,
+      }),
+      expect.objectContaining({
+        agentId: 'aglit-agle-agent',
+        sessionId: 'agle-session',
+      })
+    );
+    expect((service.toolsProviderService.executeTool.mock.calls[1]?.[1] as any)?.message).toContain(
+      'finish the unresolved todos before finalizing'
+    );
+    expect(context.nodes['node-agle']?.status).toBe('succeeded');
+    expect(context.nodes['node-agle']?.metadata?.chatAutoResumedAfterUnresolvedTodos).toBe(true);
+    expect(context.nodes['node-agle']?.metadata?.chatAutoResumeUnresolvedTodosSessionId).toBe(
+      'agle-session'
+    );
+  });
+
+  it('does not loop when unresolved todos remain after the automatic resume', async () => {
+    const service = createService();
+    const blockedResult = {
+      isError: false,
+      content: [{ type: 'text', text: 'Still blocked by todos.' }],
+      _meta: {
+        sessionId: 'agle-session',
+        agentId: 'aglit-agle-agent',
+        awaitFinalMessage: true,
+        awaitFinalMessageTimedOut: true,
+        awaitFinalMessageBlockedByUnresolvedTodos: true,
+        awaitFinalMessageUnresolvedTodosMessage: 'Cannot finalize: 1 todo(s) are not resolved.',
+      },
+    };
+    service.toolsProviderService.executeTool
+      .mockResolvedValueOnce(blockedResult)
+      .mockResolvedValueOnce(blockedResult)
+      .mockResolvedValueOnce({
+        isError: false,
+      });
+
+    const task = {
+      id: 'task-agle-loop',
+      name: 'Fix delegated issues',
+      trigger: [],
+    } as any;
+
+    const node = {
+      id: 'node-agle-loop',
+      type: 'call-tool',
+      config: {
+        toolId: 'p1_chat',
+        agentId: 'aglit-agle-agent',
+        arguments: {
+          action: 'send_message',
+          message: 'Fix Iris and Eglit',
+        },
+      },
+    } as any;
+    task.sequence = { tool: node };
+
+    const context = {
+      taskId: 'task-agle-loop',
+      taskName: 'Fix delegated issues',
+      runId: 'run-agle-loop',
+      sessionId: 'task-task-agle-loop-run-agle-loop',
+      triggeredAt: new Date().toISOString(),
+      trigger: [],
+      triggerSource: 'manual',
+      results: {},
+      nodes: {},
+      logs: [],
+    } as any;
+
+    const result = await (service as any).executeToolNode(task, node, context);
+
+    expect(result.status).toBe('failed');
+    expect(service.toolsProviderService.executeTool).toHaveBeenCalledTimes(3);
+    expect(
+      service.toolsProviderService.executeTool.mock.calls.filter(call =>
+        (call[1] as any)?.id?.endsWith?.(':resume_unresolved_todos')
+      )
+    ).toHaveLength(0);
+    expect(
+      service.toolsProviderService.executeTool.mock.calls.filter(call =>
+        (call[2] as any)?.id?.endsWith?.(':resume_unresolved_todos')
+      )
+    ).toHaveLength(1);
+    expect(context.nodes['node-agle-loop']?.status).toBe('failed');
+    expect(context.nodes['node-agle-loop']?.metadata?.chatAutoResumedAfterUnresolvedTodos).toBe(
+      true
+    );
+    expect(
+      context.nodes['node-agle-loop']?.metadata?.chatAwaitFinalMessageBlockedByUnresolvedTodos
+    ).toBe(true);
+  });
+
+  it('schedules a short same-session continuation when unresolved todos remain after resume', async () => {
+    const service = createService();
+    const blockedResult = {
+      isError: false,
+      content: [{ type: 'text', text: 'Still blocked by todos.' }],
+      _meta: {
+        sessionId: 'agle-session',
+        agentId: 'aglit-agle-agent',
+        awaitFinalMessage: true,
+        awaitFinalMessageTimedOut: true,
+        awaitFinalMessageBlockedByUnresolvedTodos: true,
+        awaitFinalMessageUnresolvedTodosMessage: 'Cannot finalize: 1 todo(s) are not resolved.',
+      },
+    };
+    service.toolsProviderService.executeTool
+      .mockResolvedValueOnce(blockedResult)
+      .mockResolvedValueOnce(blockedResult)
+      .mockResolvedValueOnce({ isError: false });
+
+    const task = {
+      id: 'task-agle-continue',
+      name: 'Fix delegated issues',
+      trigger: [],
+      sequence: {
+        tool: {
+          id: 'node-agle-continue',
+          type: 'call-tool',
+          config: {
+            toolId: 'p1_chat',
+            agentId: 'aglit-agle-agent',
+            arguments: {
+              action: 'send_message',
+              message: 'Fix Iris and Eglit',
+            },
+          },
+        },
+      },
+    } as any;
+    const startedAt = new Date();
+    const context = {
+      taskId: task.id,
+      taskName: task.name,
+      runId: 'run-agle-continue',
+      sessionId: 'task-task-agle-continue-run-agle-continue',
+      triggeredAt: startedAt.toISOString(),
+      trigger: [],
+      triggerSource: 'manual',
+      results: {},
+      nodes: {},
+      logs: [],
+    } as any;
+
+    await (service as any).executeTask(task, context, startedAt);
+
+    expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(
+      task.id,
+      expect.objectContaining({
+        id: 'run-agle-continue',
+        status: 'failed',
+        chatSessionId: 'task-task-agle-continue-run-agle-continue',
+        errorDetails: expect.stringContaining('unresolved todos'),
+      })
+    );
+    expect(service.taskService.updateTask).toHaveBeenLastCalledWith(
+      task.id,
+      expect.objectContaining({
+        status: 'active',
+        nextRunAt: expect.any(String),
+      })
+    );
+    const nextRunAt = Date.parse(
+      (service.taskService.updateTask.mock.calls.at(-1)?.[1] as any)?.nextRunAt
+    );
+    expect(Number.isFinite(nextRunAt)).toBe(true);
+    expect(nextRunAt - Date.now()).toBeLessThanOrEqual(15_000);
+    expect(
+      (service as any).getTaskRunResumeSessionId({
+        id: 'run-agle-continue',
+        chatSessionId: 'task-task-agle-continue-run-agle-continue',
+        actionSnapshot: { workflowContext: context },
+      })
+    ).toBe('agle-session');
+  });
+
+  it('tracks the real delegated chat session from node metadata when inspecting task runs', () => {
+    const service = createService();
+    const run = {
+      id: 'run-wrapper',
+      chatSessionId: 'task-wrapper-session',
+      actionSnapshot: {
+        workflowContext: {
+          sessionId: 'task-wrapper-session',
+          nodes: {
+            'node-agle': {
+              metadata: {
+                taskSessionId: 'task-wrapper-session',
+                chatSessionId: 'agle-real-session',
+              },
+              result: {
+                _meta: {
+                  sessionId: 'agle-real-session',
+                  agentId: 'aglit-agle-agent',
+                },
+              },
+            },
+          },
+        },
+      },
+    } as any;
+
+    expect((service as any).getTaskRunSessionIds(run)).toEqual([
+      'run-wrapper',
+      'task-wrapper-session',
+      'agle-real-session',
+    ]);
+  });
+
+  it('launches triggerless tasks that have an explicit due continuation time', async () => {
+    const service = createService();
+    const now = new Date();
+    const task = {
+      id: 'task-manual-continuation',
+      name: 'Manual continuation',
+      status: 'active',
+      nextRunAt: new Date(now.getTime() - 1_000).toISOString(),
+      trigger: [],
+      sequence: {
+        tool: {
+          type: 'call-tool',
+          config: { toolId: 'p1_chat', agentId: 'aglit-agle-agent' },
+        },
+      },
+    } as any;
+    service.taskService.listTasks.mockResolvedValue([task]);
+    (service as any).startTaskExecution = jest.fn().mockResolvedValue({
+      runId: 'run-manual-continuation',
+      sessionId: 'agle-session',
+      completion: Promise.resolve(),
+    });
+
+    await (service as any).tick();
+
+    expect((service as any).startTaskExecution).toHaveBeenCalledWith(task, {
+      triggerSource: 'time',
+    });
+    expect(service.taskService.updateTask).not.toHaveBeenCalledWith(task.id, { nextRunAt: null });
+  });
+
+  it('resumes due triggerless continuations from the latest delegated chat session', async () => {
+    const service = createService();
+    const now = new Date();
+    const nextRunAt = new Date(now.getTime() - 1_000).toISOString();
+    const persistedTask = {
+      id: 'task-real-session-continuation',
+      name: 'Real session continuation',
+      status: 'active',
+      chatSessionId: 'stale-task-session',
+      nextRunAt,
+      trigger: [],
+      sequence: {
+        tool: {
+          id: 'node-real-session-continuation',
+          type: 'call-tool',
+          config: {
+            toolId: 'p1_chat',
+            agentId: 'aglit-agle-agent',
+            arguments: {
+              action: 'send_message',
+              message: 'Continue',
+            },
+          },
+        },
+      },
+    } as any;
+    const latestRun = {
+      id: 'run-real-session-continuation',
+      taskId: persistedTask.id,
+      status: 'failed',
+      chatSessionId: 'task-task-real-session-continuation-run-real-session-continuation',
+      startedAt: new Date(now.getTime() - 30_000).toISOString(),
+      actionSnapshot: {
+        workflowContext: {
+          sessionId: 'task-task-real-session-continuation-run-real-session-continuation',
+          nodes: {
+            'node-real-session-continuation': {
+              metadata: {
+                taskSessionId:
+                  'task-task-real-session-continuation-run-real-session-continuation',
+                chatSessionId: 'agle-session',
+              },
+              result: {
+                _meta: {
+                  sessionId: 'agle-session',
+                  agentId: 'aglit-agle-agent',
+                  awaitFinalMessageBlockedByUnresolvedTodos: true,
+                },
+              },
+            },
+          },
+        },
+      },
+    } as any;
+    service.taskService.getTask.mockResolvedValue(persistedTask);
+    service.taskService.listTaskRuns.mockResolvedValue([latestRun]);
+    let capturedContext: any;
+    jest.spyOn(service as any, 'executeTask').mockImplementation((_task, workflowContext) => {
+      capturedContext = workflowContext;
+      return Promise.resolve();
+    });
+
+    const run = await (service as any).startTaskExecution(persistedTask, {
+      triggerSource: 'time',
+    });
+
+    expect(run.sessionId).toBe('agle-session');
+    expect(capturedContext.sessionId).toBe('agle-session');
+    expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(
+      persistedTask.id,
+      expect.objectContaining({
+        id: run.runId,
+        chatSessionId: 'agle-session',
+      })
+    );
+    expect(service.taskService.updateTask).toHaveBeenCalledWith(
+      persistedTask.id,
+      expect.objectContaining({
+        chatSessionId: 'agle-session',
+        nextRunAt: null,
+      })
+    );
+  });
+
+  it('preserves due triggerless continuations when an active run blocks launch', async () => {
+    const service = createService();
+    const now = new Date();
+    const nextRunAt = new Date(now.getTime() - 1_000).toISOString();
+    const task = {
+      id: 'task-active-continuation',
+      name: 'Active continuation',
+      status: 'active',
+      nextRunAt,
+      trigger: [],
+      sequence: {
+        tool: {
+          type: 'call-tool',
+          config: { toolId: 'p1_chat', agentId: 'aglit-agle-agent' },
+        },
+      },
+    } as any;
+    service.taskService.listTasks.mockResolvedValue([task]);
+    jest.spyOn(service as any, 'hasActiveProviderForTask').mockReturnValue(true);
+
+    await (service as any).tick();
+
+    expect(service.taskService.updateTask).toHaveBeenCalledWith(task.id, { nextRunAt });
+    expect(service.taskService.updateTask).not.toHaveBeenCalledWith(task.id, { nextRunAt: null });
+    expect(service.toolsProviderService.executeTool).not.toHaveBeenCalled();
   });
 
   it('fails chat task runs when a provider quota response is returned as content', async () => {

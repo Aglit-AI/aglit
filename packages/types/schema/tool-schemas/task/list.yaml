@@ -15,6 +15,14 @@ $defs:
       search:
         type: string
         description: Search filter for list action.
+      status:
+        type: string
+        enum:
+          - draft
+          - active
+          - paused
+          - completed
+        description: Optional task status filter.
   P1TaskListOutput:
     type: object
     required:

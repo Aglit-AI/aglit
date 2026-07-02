@@ -128,6 +128,38 @@ const parseOptionalNonEmptyString = (value: unknown): string | undefined => {
   return trimmed.length > 0 ? trimmed : undefined;
 };
 
+const parseOptionalTaskPriority = (value: unknown): CreateTaskRequest['priority'] | undefined => {
+  const normalized =
+    typeof value === 'number' && Number.isInteger(value)
+      ? `p${value}`
+      : parseOptionalNonEmptyString(value);
+  if (!normalized) return undefined;
+  const lower = normalized.toLowerCase();
+  if (lower === 'p0' || lower === 'p1' || lower === 'p2') {
+    return lower;
+  }
+  return undefined;
+};
+
+const parseOptionalTaskResolution = (
+  value: unknown
+): CreateTaskRequest['resolution'] | undefined => {
+  const normalized = parseOptionalNonEmptyString(value)?.toLowerCase().replace(/[\s-]+/g, '_');
+  if (!normalized) return undefined;
+  switch (normalized) {
+    case 'completed':
+    case 'cancelled':
+    case 'duplicate':
+    case 'wont_do':
+    case 'not_reproducible':
+    case 'merged':
+    case 'other':
+      return normalized;
+    default:
+      return undefined;
+  }
+};
+
 const getScopedWorkspaceId = (args: TaskToolArgs): string | undefined =>
   parseOptionalNonEmptyString(args.workspaceId);
 
@@ -542,6 +574,9 @@ export class TaskTool extends BaseTool {
       systemTaskKey: parseOptionalNonEmptyString(args.systemTaskKey),
       parentTaskId: parseOptionalNonEmptyString((args as Record<string, unknown>).parentTaskId),
       blockedByTaskIds: readStringList((args as Record<string, unknown>).blockedByTaskIds),
+      priority: parseOptionalTaskPriority((args as Record<string, unknown>).priority),
+      resolution: parseOptionalTaskResolution((args as Record<string, unknown>).resolution),
+      resolutionNote: parseOptionalNonEmptyString((args as Record<string, unknown>).resolutionNote),
       status: status as TaskStatus | undefined,
       trigger: trigger as CreateTaskRequest['trigger'],
       sequence: sequenceWithPreview as CreateTaskRequest['sequence'],
@@ -1002,6 +1037,21 @@ export class TaskTool extends BaseTool {
         (cleanUpdates as Record<string, unknown>).blockedByTaskIds
       );
     if (cleanUpdates.status !== undefined) updateRequest.status = cleanUpdates.status as TaskStatus;
+    if ((cleanUpdates as Record<string, unknown>).priority !== undefined)
+      (updateRequest as Record<string, unknown>).priority =
+        (cleanUpdates as Record<string, unknown>).priority === null
+          ? null
+          : parseOptionalTaskPriority((cleanUpdates as Record<string, unknown>).priority);
+    if ((cleanUpdates as Record<string, unknown>).resolution !== undefined)
+      (updateRequest as Record<string, unknown>).resolution =
+        (cleanUpdates as Record<string, unknown>).resolution === null
+          ? null
+          : parseOptionalTaskResolution((cleanUpdates as Record<string, unknown>).resolution);
+    if ((cleanUpdates as Record<string, unknown>).resolutionNote !== undefined)
+      (updateRequest as Record<string, unknown>).resolutionNote =
+        (cleanUpdates as Record<string, unknown>).resolutionNote === null
+          ? null
+          : parseOptionalNonEmptyString((cleanUpdates as Record<string, unknown>).resolutionNote);
     if (cleanUpdates.trigger !== undefined) {
       updateRequest.trigger = cleanUpdates.trigger as UpdateTaskRequest['trigger'];
     }

@@ -1631,6 +1631,39 @@ paths:
               schema:
                 type: object
 
+  /chats/{sessionId}/remote-desktop/webrtc/clipboard:
+    get:
+      operationId: getRemoteDesktopWebRtcClipboard
+      summary: Read the remote desktop text clipboard
+      tags: [Session]
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/SessionId'
+        - name: agentId
+          in: query
+          required: true
+          schema:
+            $ref: '#/components/schemas/AgentId'
+      responses:
+        '200':
+          description: Remote clipboard contents
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  text:
+                    type: string
+                  mimeType:
+                    type: string
+                    enum: [text/plain]
+                required: [success, text, mimeType]
+
   /chats/{sessionId}/remote-desktop/webrtc/sessions/{webrtcSessionId}/offer:
     post:
       operationId: setRemoteDesktopWebRtcOffer

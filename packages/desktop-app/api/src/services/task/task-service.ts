@@ -17,7 +17,7 @@ import {
 } from '@aglit-ai/types';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { broadcastSessionEventGlobally } from '../chat/chat-orchestrator-service';
-import { resolveSessionPath } from '../chat/session-path-resolver';
+import { getCanonicalSessionPath, resolveSessionPath } from '../chat/session-path-resolver';
 import { readRecentSessionTimelineEntries } from '../chat/session-timeline-log';
 import { getManagedResourcesSnapshot, isManagedTaskId } from '../workspace/workspace-service';
 import { isTaskAccessibleForWorkspaceScope } from '../tool/first-party-providers/system/tools/workspace-scope';
@@ -88,6 +88,9 @@ type ManagedTaskRuntimeState = {
   chatSessionId?: string;
   latestRunChatSessionId?: string;
   status?: TaskStatus;
+  priority?: Task['priority'];
+  resolution?: Task['resolution'];
+  resolutionNote?: string;
   updatedAt: string;
 };
 type EmailTriggerRuntimeState = {
@@ -158,6 +161,38 @@ const getTaskRunResultMetadata = (
   run: TaskRunDetail | null | undefined
 ): Record<string, unknown> | null => asRecord(getLatestRunToolResult(run)?._meta);
 
+const metadataHasStructuredFinalMessageHandoff = (
+  metadata: Record<string, unknown> | null | undefined
+): boolean => {
+  if (!metadata) {
+    return false;
+  }
+  if (
+    metadata.awaitFinalMessageTimedOut === true ||
+    metadata.await_final_message_timed_out === true ||
+    metadata.awaitFinalMessageBlockedByUnresolvedTodos === true ||
+    metadata.await_final_message_blocked_by_unresolved_todos === true ||
+    metadata.emailRelayFinalResponseMissing === true ||
+    metadata.email_relay_final_response_missing === true
+  ) {
+    return false;
+  }
+  const completionMode = readNonEmptyString(
+    metadata.completionMode ?? metadata.completion_mode
+  )?.toLowerCase();
+  const awaitedFinalMessage =
+    metadata.awaitFinalMessage === true || metadata.await_final_message === true;
+  const finalMessage = readNonEmptyString(metadata.finalMessage ?? metadata.final_message);
+  return Boolean(
+    finalMessage &&
+    (awaitedFinalMessage ||
+      completionMode === 'response' ||
+      completionMode === 'finalized' ||
+      completionMode === 'final_response' ||
+      completionMode === 'respond_to_user')
+  );
+};
+
 const getTaskRunResultText = (run: TaskRunDetail | null | undefined): string | undefined => {
   const result = getLatestRunToolResult(run);
   const content = result?.content;
@@ -185,8 +220,10 @@ const didTaskRunReceiveFinalResponse = (run: TaskRunDetail | null | undefined): 
   if (metadata?.emailRelayFinalResponseMissing === true) {
     return false;
   }
-  const completionMode = readNonEmptyString(metadata?.completionMode)?.toLowerCase();
-  return completionMode === 'response' || completionMode === 'finalized';
+  if (metadataHasStructuredFinalMessageHandoff(metadata)) {
+    return true;
+  }
+  return false;
 };
 
 const getLatestRunSessionId = (run: TaskRunDetail | null | undefined): string | undefined => {
@@ -220,12 +257,16 @@ const getLatestRunSessionId = (run: TaskRunDetail | null | undefined): string | 
     if (!node || typeof node !== 'object') {
       continue;
     }
-    const metadata = (node as Record<string, unknown>).metadata;
-    if (!metadata || typeof metadata !== 'object') {
-      continue;
-    }
-    const metadataRecord = metadata as Record<string, unknown>;
-    for (const value of [metadataRecord.chatSessionId, metadataRecord.taskSessionId]) {
+    const nodeRecord = node as Record<string, unknown>;
+    const metadataRecord = asRecord(nodeRecord.metadata);
+    const resultRecord = asRecord(nodeRecord.result);
+    const resultMetadataRecord = asRecord(resultRecord?._meta);
+    for (const value of [
+      metadataRecord?.chatSessionId,
+      metadataRecord?.taskSessionId,
+      resultMetadataRecord?.sessionId,
+      resultMetadataRecord?.session_id,
+    ]) {
       if (typeof value === 'string' && value.trim() && value.trim() !== 'hidden') {
         return value.trim();
       }
@@ -246,8 +287,9 @@ const dedupeSessionIds = (values: Array<string | undefined>): string[] =>
     new Set(values.map(value => value?.trim()).filter((value): value is string => Boolean(value)))
   );
 
-const getTaskRunActivityAt = (run: TaskRun | TaskRunDetail | null | undefined): string | undefined =>
-  run?.finishedAt ?? run?.startedAt;
+const getTaskRunActivityAt = (
+  run: TaskRun | TaskRunDetail | null | undefined
+): string | undefined => run?.finishedAt ?? run?.startedAt;
 
 const readTodoSummaryForSessionPath = (sessionPath: string): Record<string, unknown> | null => {
   const todoPath = path.join(sessionPath, 'todo-list.json');
@@ -347,12 +389,13 @@ const taskHasProgressEvidence = (task: Task): boolean => {
   const taskRecord = task as Record<string, unknown>;
   return Boolean(
     task.lastRunAt ||
-      task.nextRunAt ||
-      taskRecord.latestRunStatus ||
-      taskRecord.latestRunStartedAt ||
-      taskRecord.latestRunFinishedAt ||
-      taskRecord.latestRunChatSessionId ||
-      taskRecord.todoSummary
+    task.nextRunAt ||
+    getTaskChatSessionId(task) ||
+    taskRecord.latestRunStatus ||
+    taskRecord.latestRunStartedAt ||
+    taskRecord.latestRunFinishedAt ||
+    taskRecord.latestRunChatSessionId ||
+    taskRecord.todoSummary
   );
 };
 
@@ -438,6 +481,45 @@ function toOptionalTaskSource(value: unknown): string | undefined {
 }
 
 function toOptionalSystemTaskKey(value: unknown): string | undefined {
+  const normalized = toTrimmedString(value);
+  return normalized ?? undefined;
+}
+
+function toOptionalTaskPriority(value: unknown): Task['priority'] | undefined {
+  const normalized =
+    typeof value === 'number' && Number.isInteger(value) ? `p${value}` : toTrimmedString(value);
+  if (!normalized) {
+    return undefined;
+  }
+  const lower = normalized.toLowerCase();
+  if (lower === 'p0' || lower === 'p1' || lower === 'p2') {
+    return lower;
+  }
+  return undefined;
+}
+
+function toOptionalTaskResolution(value: unknown): Task['resolution'] | undefined {
+  const normalized = toTrimmedString(value)
+    ?.toLowerCase()
+    .replace(/[\s-]+/g, '_');
+  if (!normalized) {
+    return undefined;
+  }
+  switch (normalized) {
+    case 'completed':
+    case 'cancelled':
+    case 'duplicate':
+    case 'wont_do':
+    case 'not_reproducible':
+    case 'merged':
+    case 'other':
+      return normalized;
+    default:
+      return undefined;
+  }
+}
+
+function toOptionalResolutionNote(value: unknown): string | undefined {
   const normalized = toTrimmedString(value);
   return normalized ?? undefined;
 }
@@ -1467,6 +1549,9 @@ export class TaskService {
     return {
       ...task,
       ...(runtime.status !== undefined ? { status: runtime.status } : {}),
+      ...(runtime.priority !== undefined ? { priority: runtime.priority } : {}),
+      ...(runtime.resolution !== undefined ? { resolution: runtime.resolution } : {}),
+      ...(runtime.resolutionNote !== undefined ? { resolutionNote: runtime.resolutionNote } : {}),
       ...(runtime.nextRunAt !== undefined ? { nextRunAt: runtime.nextRunAt } : {}),
       ...(runtime.lastRunAt !== undefined ? { lastRunAt: runtime.lastRunAt } : {}),
       ...(runtime.chatSessionId !== undefined ? { chatSessionId: runtime.chatSessionId } : {}),
@@ -1478,7 +1563,25 @@ export class TaskService {
 
   private shouldAttachLatestRun(task: Task): boolean {
     return Boolean(
-      task.lastRunAt || task.nextRunAt || (Array.isArray(task.trigger) && task.trigger.length > 0)
+      task.lastRunAt ||
+      task.nextRunAt ||
+      getTaskChatSessionId(task) ||
+      (Array.isArray(task.trigger) && task.trigger.length > 0)
+    );
+  }
+
+  private shouldAttachFastRunState(task: Task): boolean {
+    const taskRecord = task as Record<string, unknown>;
+    const status = toTrimmedString(task.status)?.toLowerCase();
+    return Boolean(
+      status === 'active' ||
+      task.lastRunAt ||
+      task.nextRunAt ||
+      taskRecord.latestRunStatus ||
+      taskRecord.latestRunStartedAt ||
+      taskRecord.latestRunFinishedAt ||
+      taskRecord.latestRunChatSessionId ||
+      (Array.isArray(task.trigger) && task.trigger.length > 0)
     );
   }
 
@@ -1517,7 +1620,7 @@ export class TaskService {
   }
 
   private async attachFastRunState(task: Task): Promise<Task> {
-    if (!this.shouldAttachLatestRun(task)) {
+    if (!this.shouldAttachFastRunState(task)) {
       return this.normalizeAndBackfillTaskLifecycle(task, null);
     }
     const runs = await this.listTaskRuns(task.id).catch(() => []);
@@ -1580,6 +1683,104 @@ export class TaskService {
     ]);
   }
 
+  private getCandidateSessionPaths(sessionId: string): string[] {
+    const normalizedSessionId = toTrimmedString(sessionId);
+    if (!normalizedSessionId) {
+      return [];
+    }
+
+    const paths: string[] = [];
+    const addPath = (candidate: string): void => {
+      if (!paths.includes(candidate)) {
+        paths.push(candidate);
+      }
+    };
+
+    addPath(
+      getCanonicalSessionPath(this.storageManager, normalizedSessionId, {
+        ensureParent: false,
+      })
+    );
+
+    const resolvedPath = resolveSessionPath(this.storageManager, {
+      sessionId: normalizedSessionId,
+    });
+    addPath(resolvedPath);
+
+    try {
+      const agentsPath = this.storageManager.getFullFilePath(['agents'], {
+        ensureParent: false,
+      });
+      for (const agentEntry of fs.readdirSync(agentsPath, { withFileTypes: true })) {
+        if (!agentEntry.isDirectory() || agentEntry.name.startsWith('.')) {
+          continue;
+        }
+        addPath(
+          this.storageManager.getFullFilePath([
+            'agents',
+            agentEntry.name,
+            'sessions',
+            normalizedSessionId,
+          ])
+        );
+      }
+    } catch {
+      // Agent-scoped sessions are legacy/best-effort; canonical path remains authoritative.
+    }
+
+    return paths.filter(candidatePath => fs.existsSync(candidatePath));
+  }
+
+  private hasSessionTimelineActivity(sessionId: string): boolean {
+    const normalizedSessionId = toTrimmedString(sessionId);
+    if (!normalizedSessionId) {
+      return false;
+    }
+    for (const sessionPath of this.getCandidateSessionPaths(normalizedSessionId)) {
+      const timelineDir = path.join(sessionPath, 'timeline');
+      try {
+        const hasActivity = fs
+          .readdirSync(timelineDir)
+          .filter(fileName => fileName.endsWith('.jsonl'))
+          .some(fileName => {
+            try {
+              return fs.statSync(path.join(timelineDir, fileName)).size > 0;
+            } catch {
+              return false;
+            }
+          });
+        if (hasActivity) {
+          return true;
+        }
+      } catch {
+        // Keep scanning other candidate session roots.
+      }
+    }
+    return false;
+  }
+
+  private taskHasProgressEvidence(task: Task, latestRun: TaskRunDetail | null): boolean {
+    const taskRecord = task as Record<string, unknown>;
+    const sessionIds = dedupeSessionIds([
+      getTaskChatSessionId(task) ?? undefined,
+      toTrimmedString(taskRecord.latestRunChatSessionId) ?? undefined,
+      latestRun ? getLatestRunSessionId(latestRun) : undefined,
+    ]);
+    const hasTimelineActivity =
+      sessionIds.length === 0 ||
+      sessionIds.some(sessionId => this.hasSessionTimelineActivity(sessionId));
+    return Boolean(
+      task.lastRunAt ||
+      task.nextRunAt ||
+      (getTaskChatSessionId(task) && hasTimelineActivity) ||
+      taskRecord.latestRunStatus ||
+      taskRecord.latestRunStartedAt ||
+      taskRecord.latestRunFinishedAt ||
+      (taskRecord.latestRunChatSessionId && hasTimelineActivity) ||
+      taskRecord.todoSummary
+    );
+  }
+
   private didTaskRunReachUserHandoff(run: TaskRunDetail | null): boolean {
     if (!run || run.status !== 'succeeded') {
       return false;
@@ -1588,62 +1789,68 @@ export class TaskService {
       return true;
     }
     for (const sessionId of this.getTaskRunSessionIds(run)) {
-      const sessionPath = resolveSessionPath(this.storageManager, { sessionId });
-      try {
-        const entries = readRecentSessionTimelineEntries(sessionPath, {
-          limit: 120,
-          newestFirst: true,
-          predicate: entry => entry.role === 'tool' && entry.tool_name === 'p1_system',
-        });
-        for (const entry of entries) {
-          const record = entry as unknown as Record<string, unknown>;
-          if (record.is_error === true || record.content === 'PENDING_EXECUTION') {
-            continue;
-          }
-          const args = asRecord(record.arguments);
-          const action = toTrimmedString(args?.action);
-          if (action === 'respond_to_user' || action === 'request_clarification') {
-            return true;
-          }
-        }
-      } catch {
-        // Fall through to the legacy chunk scan below.
-      }
-      const timelineDir = path.join(sessionPath, 'timeline');
-      let fileNames: string[];
-      try {
-        fileNames = fs.readdirSync(timelineDir).filter(fileName => fileName.endsWith('.jsonl'));
-      } catch {
-        continue;
-      }
-      for (const fileName of fileNames.sort().reverse()) {
-        const filePath = path.join(timelineDir, fileName);
-        let content: string;
+      for (const sessionPath of this.getCandidateSessionPaths(sessionId)) {
         try {
-          content = fs.readFileSync(filePath, 'utf8');
+          const entries = readRecentSessionTimelineEntries(sessionPath, {
+            limit: 120,
+            newestFirst: true,
+            predicate: entry => entry.role === 'tool' && entry.tool_name === 'p1_system',
+          });
+          for (const entry of entries) {
+            const record = entry as unknown as Record<string, unknown>;
+            if (
+              record.role !== 'tool' ||
+              record.tool_name !== 'p1_system' ||
+              record.is_error === true ||
+              record.content === 'PENDING_EXECUTION'
+            ) {
+              continue;
+            }
+            const args = asRecord(record.arguments);
+            const action = toTrimmedString(args?.action);
+            if (action === 'respond_to_user' || action === 'request_clarification') {
+              return true;
+            }
+          }
+        } catch {
+          // Fall through to the legacy chunk scan below.
+        }
+        const timelineDir = path.join(sessionPath, 'timeline');
+        let fileNames: string[];
+        try {
+          fileNames = fs.readdirSync(timelineDir).filter(fileName => fileName.endsWith('.jsonl'));
         } catch {
           continue;
         }
-        const lines = content.split(/\r?\n/).filter(line => line.trim());
-        for (const line of lines.reverse()) {
-          let event: Record<string, unknown>;
+        for (const fileName of fileNames.sort().reverse()) {
+          const filePath = path.join(timelineDir, fileName);
+          let content: string;
           try {
-            event = JSON.parse(line) as Record<string, unknown>;
+            content = fs.readFileSync(filePath, 'utf8');
           } catch {
             continue;
           }
-          if (
-            event.role !== 'tool' ||
-            event.tool_name !== 'p1_system' ||
-            event.is_error === true ||
-            event.content === 'PENDING_EXECUTION'
-          ) {
-            continue;
-          }
-          const args = asRecord(event.arguments);
-          const action = toTrimmedString(args?.action);
-          if (action === 'respond_to_user' || action === 'request_clarification') {
-            return true;
+          const lines = content.split(/\r?\n/).filter(line => line.trim());
+          for (const line of lines.reverse()) {
+            let event: Record<string, unknown>;
+            try {
+              event = JSON.parse(line) as Record<string, unknown>;
+            } catch {
+              continue;
+            }
+            if (
+              event.role !== 'tool' ||
+              event.tool_name !== 'p1_system' ||
+              event.is_error === true ||
+              event.content === 'PENDING_EXECUTION'
+            ) {
+              continue;
+            }
+            const args = asRecord(event.arguments);
+            const action = toTrimmedString(args?.action);
+            if (action === 'respond_to_user' || action === 'request_clarification') {
+              return true;
+            }
           }
         }
       }
@@ -1651,7 +1858,10 @@ export class TaskService {
     return false;
   }
 
-  private deriveDurableTaskLifecycleStatus(task: Task, latestRun: TaskRunDetail | null): TaskStatus {
+  private deriveDurableTaskLifecycleStatus(
+    task: Task,
+    latestRun: TaskRunDetail | null
+  ): TaskStatus {
     const taskRecord = task as Record<string, unknown>;
     const currentStatus = toTrimmedString(task.status)?.toLowerCase();
     const latestRunStatus =
@@ -1672,7 +1882,7 @@ export class TaskService {
       latestRunStatus === 'failed' ||
       latestRunStatus === 'cancelled' ||
       hasUnresolvedTodos ||
-      taskHasProgressEvidence(task)
+      this.taskHasProgressEvidence(task, latestRun)
     ) {
       return 'active';
     }
@@ -2224,6 +2434,9 @@ export class TaskService {
     const chatSessionId = toTrimmedString(payloadRecord.chatSessionId);
     const parentTaskId = toOptionalTaskId(payloadRecord.parentTaskId);
     const blockedByTaskIds = toTaskIdList(payloadRecord.blockedByTaskIds);
+    const priority = toOptionalTaskPriority(payloadRecord.priority);
+    const resolution = toOptionalTaskResolution(payloadRecord.resolution);
+    const resolutionNote = toOptionalResolutionNote(payloadRecord.resolutionNote);
     const hasExplicitSequence = Boolean(payload.sequence);
     const requestedStatus = payload.status ?? 'draft';
 
@@ -2246,6 +2459,9 @@ export class TaskService {
       ...(chatSessionId ? { chatSessionId } : {}),
       ...(parentTaskId ? { parentTaskId } : {}),
       ...(blockedByTaskIds ? { blockedByTaskIds } : {}),
+      ...(priority ? { priority } : {}),
+      ...(resolution ? { resolution } : {}),
+      ...(resolutionNote ? { resolutionNote } : {}),
       trigger: normalizeTaskTriggers(payload.trigger ?? this.createDefaultTrigger()),
       sequence: payload.sequence
         ? withDefaultTaskExecutionMetadata(payload.sequence)
@@ -2450,7 +2666,13 @@ export class TaskService {
           ? undefined
           : toTrimmedString(updateRecord.chatSessionId);
       const disallowed = providedKeys.filter(
-        key => key !== 'nextRunAt' && key !== 'status' && key !== 'chatSessionId'
+        key =>
+          key !== 'nextRunAt' &&
+          key !== 'status' &&
+          key !== 'chatSessionId' &&
+          key !== 'priority' &&
+          key !== 'resolution' &&
+          key !== 'resolutionNote'
       );
       if (disallowed.length > 0) {
         throw new Error(
@@ -2474,6 +2696,15 @@ export class TaskService {
         ...runtime,
         ...(updates.status !== undefined ? { status: updates.status as TaskStatus } : {}),
         ...(updates.nextRunAt !== undefined ? { nextRunAt: updates.nextRunAt ?? undefined } : {}),
+        ...(updateRecord.priority !== undefined
+          ? { priority: toOptionalTaskPriority(updateRecord.priority) }
+          : {}),
+        ...(updateRecord.resolution !== undefined
+          ? { resolution: toOptionalTaskResolution(updateRecord.resolution) }
+          : {}),
+        ...(updateRecord.resolutionNote !== undefined
+          ? { resolutionNote: toOptionalResolutionNote(updateRecord.resolutionNote) }
+          : {}),
         ...(updateRecord.chatSessionId !== undefined
           ? { chatSessionId: chatSessionId ?? undefined }
           : {}),
@@ -2481,6 +2712,15 @@ export class TaskService {
       };
       if (updates.nextRunAt === null) {
         delete nextRuntime.nextRunAt;
+      }
+      if (updateRecord.priority === null || updateRecord.priority === '') {
+        delete nextRuntime.priority;
+      }
+      if (updateRecord.resolution === null || updateRecord.resolution === '') {
+        delete nextRuntime.resolution;
+      }
+      if (updateRecord.resolutionNote === null || updateRecord.resolutionNote === '') {
+        delete nextRuntime.resolutionNote;
       }
       if (updateRecord.chatSessionId !== undefined && !chatSessionId) {
         delete nextRuntime.chatSessionId;
@@ -2514,6 +2754,18 @@ export class TaskService {
       updateRecord.blockedByTaskIds === undefined
         ? toTaskIdList((existing as Record<string, unknown>).blockedByTaskIds)
         : toTaskIdList(updateRecord.blockedByTaskIds);
+    const priority =
+      updateRecord.priority === undefined
+        ? toOptionalTaskPriority((existing as Record<string, unknown>).priority)
+        : toOptionalTaskPriority(updateRecord.priority);
+    const resolution =
+      updateRecord.resolution === undefined
+        ? toOptionalTaskResolution((existing as Record<string, unknown>).resolution)
+        : toOptionalTaskResolution(updateRecord.resolution);
+    const resolutionNote =
+      updateRecord.resolutionNote === undefined
+        ? toOptionalResolutionNote((existing as Record<string, unknown>).resolutionNote)
+        : toOptionalResolutionNote(updateRecord.resolutionNote);
 
     const mergedWithoutTicket: Task = {
       ...existing,
@@ -2536,6 +2788,9 @@ export class TaskService {
       ...(chatSessionId ? { chatSessionId } : {}),
       ...(parentTaskId ? { parentTaskId } : {}),
       ...(blockedByTaskIds ? { blockedByTaskIds } : {}),
+      priority,
+      resolution,
+      resolutionNote,
       trigger: normalizeTaskTriggers(updates.trigger ?? existing.trigger),
       sequence: updates.sequence
         ? withDefaultTaskExecutionMetadata(updates.sequence)
@@ -2543,6 +2798,15 @@ export class TaskService {
       status: (updates.status ?? existing.status) as TaskStatus,
       updatedAt: now,
     };
+    if (!priority) {
+      delete (mergedWithoutTicket as Record<string, unknown>).priority;
+    }
+    if (!resolution) {
+      delete (mergedWithoutTicket as Record<string, unknown>).resolution;
+    }
+    if (!resolutionNote) {
+      delete (mergedWithoutTicket as Record<string, unknown>).resolutionNote;
+    }
     const merged = await this.assignTaskTicketFields(mergedWithoutTicket, {
       workspaceId: toTrimmedString(updateRecord.workspaceId) ?? getTaskWorkspaceId(existing),
       now,

@@ -623,13 +623,16 @@ export function useUpdateTask() {
         typeof updateScope.workspaceId === 'string' && updateScope.workspaceId.trim().length > 0
           ? updateScope.workspaceId.trim()
           : undefined;
-      const { nextRunAt, ...toolUpdates } = updates;
+      const { nextRunAt, priority, resolution, resolutionNote, ...toolUpdates } = updates;
       const result = await executeTool({
         toolName: 'p1_task',
         args: {
           action: 'update' as const,
           taskId,
           ...toolUpdates,
+          ...(priority !== undefined && priority !== null ? { priority } : {}),
+          ...(resolution !== undefined && resolution !== null ? { resolution } : {}),
+          ...(resolutionNote !== undefined && resolutionNote !== null ? { resolutionNote } : {}),
           ...(nextRunAt !== undefined
             ? { nextRunAt: nextRunAt === null ? (null as unknown as string) : nextRunAt }
             : {}),
@@ -638,11 +641,12 @@ export function useUpdateTask() {
         x_aglit_ai_risk_score: 40,
         ...(workspaceId ? { workspaceId } : {}),
       });
-      if (!result.success || !result.data?.task) {
+      const updateData = result.data as { task?: ApiTask } | undefined;
+      if (!result.success || !updateData?.task) {
         throw new Error(result.error || 'Failed to update task');
       }
       // Cast to ApiTask since P1SystemTaskOutput.task has compatible but structurally different types
-      return normalizeTask(result.data.task as ApiTask);
+      return normalizeTask(updateData.task);
     },
     onSuccess: task => {
       queryClient.invalidateQueries({ queryKey: taskKeys.list() });

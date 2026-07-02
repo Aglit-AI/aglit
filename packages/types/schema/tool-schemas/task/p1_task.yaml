@@ -308,7 +308,29 @@ p1_task:
               - draft
               - active
               - paused
+              - completed
             description: Status.
+          priority:
+            type: string
+            enum:
+              - p0
+              - p1
+              - p2
+            description: Task priority. Use p0 for urgent/blocking work, p1 for important work, and p2 for normal follow-up.
+          resolution:
+            type: string
+            enum:
+              - completed
+              - cancelled
+              - duplicate
+              - wont_do
+              - not_reproducible
+              - merged
+              - other
+            description: Terminal resolution reason when the task is resolved.
+          resolutionNote:
+            type: string
+            description: Short human-readable explanation for the task resolution.
           parentTaskId:
             type: string
             description: Parent task/session ticket id or task id. Use this whenever creating a subtask for a larger user request so the Tasks page can group delegated work.

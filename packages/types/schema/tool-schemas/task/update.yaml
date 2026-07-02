@@ -50,7 +50,29 @@ $defs:
           - draft
           - active
           - paused
+          - completed
         description: Task status.
+      priority:
+        type: string
+        enum:
+          - p0
+          - p1
+          - p2
+        description: Task priority. Use p0 for urgent/blocking work, p1 for important work, and p2 for normal follow-up.
+      resolution:
+        type: string
+        enum:
+          - completed
+          - cancelled
+          - duplicate
+          - wont_do
+          - not_reproducible
+          - merged
+          - other
+        description: Terminal resolution reason. Use this to mark tasks resolved for reasons such as completed, cancelled, or duplicate without deleting audit history.
+      resolutionNote:
+        type: string
+        description: Short human-readable explanation for the task resolution.
       trigger:
         type: array
         description: Task trigger configuration (schedule, events, etc.).

@@ -116,6 +116,7 @@ const DEFAULT_TASK_EXECUTION_METADATA: TaskExecutionMetadata = {
 };
 const DEFAULT_TASK_POLL_INTERVAL_MS = 10_000;
 const DEFAULT_TASK_FAILURE_RETRY_DELAY_MS = 30 * 60_000;
+const DEFAULT_TASK_UNRESOLVED_TODOS_CONTINUATION_DELAY_MS = 10_000;
 const DEFAULT_TASK_ACTIVE_IDLE_TIMEOUT_MS = 10 * 60_000;
 const DEFAULT_TASK_LAUNCH_RESERVATION_TTL_MS = 30_000;
 const DEFAULT_TASK_TICK_STALE_TIMEOUT_MS = 2 * 60_000;
@@ -1035,6 +1036,51 @@ function isAwaitFinalMessageRequested(toolArgs: Record<string, unknown>): boolea
   );
 }
 
+function isAwaitFinalMessageBlockedByUnresolvedTodos(result: unknown): boolean {
+  if (!isRecord(result)) {
+    return false;
+  }
+  const rawMeta = result['_meta'];
+  const meta = isRecord(rawMeta) ? rawMeta : null;
+  if (!meta) {
+    return false;
+  }
+  return (
+    meta['awaitFinalMessageBlockedByUnresolvedTodos'] === true ||
+    meta['await_final_message_blocked_by_unresolved_todos'] === true
+  );
+}
+
+function getAwaitFinalMessageUnresolvedTodosMessage(result: unknown): string | null {
+  if (!isRecord(result)) {
+    return null;
+  }
+  const rawMeta = result['_meta'];
+  const meta = isRecord(rawMeta) ? rawMeta : null;
+  if (!meta) {
+    return null;
+  }
+  const raw =
+    meta['awaitFinalMessageUnresolvedTodosMessage'] ??
+    meta['await_final_message_unresolved_todos_message'];
+  if (typeof raw !== 'string') {
+    return null;
+  }
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function buildUnresolvedTodosContinuationMessage(result: unknown): string {
+  const unresolvedMessage = getAwaitFinalMessageUnresolvedTodosMessage(result);
+  return [
+    'Continue this existing task session and finish the unresolved todos before finalizing.',
+    'Use the existing todo list in this session as the source of truth. Do not start a replacement session.',
+    unresolvedMessage ? `Current finalization blocker: ${unresolvedMessage}` : null,
+  ]
+    .filter((line): line is string => Boolean(line))
+    .join('\n');
+}
+
 function isEmailRelayFinalResponseMissing(result: unknown): boolean {
   if (!isRecord(result)) {
     return false;
@@ -1274,7 +1320,8 @@ export class TaskSchedulerService {
 
   private runTickIfIdle(source: 'Initial' | 'Scheduled'): void {
     if (this.tickInFlight) {
-      const elapsedMs = this.tickInFlightStartedAt > 0 ? Date.now() - this.tickInFlightStartedAt : 0;
+      const elapsedMs =
+        this.tickInFlightStartedAt > 0 ? Date.now() - this.tickInFlightStartedAt : 0;
       if (elapsedMs < DEFAULT_TASK_TICK_STALE_TIMEOUT_MS) {
         appendTaskSchedulerDebugLog('tick.skip.in_flight', { source, elapsedMs });
         return;
@@ -2219,34 +2266,52 @@ export class TaskSchedulerService {
         continue;
       }
 
+      let nextRun: Date | null = null;
       if (!task.trigger || task.trigger.length === 0) {
-        if (task.nextRunAt && Date.parse(task.nextRunAt) <= now.getTime()) {
+        const explicitNextRunAt = task.nextRunAt ? new Date(task.nextRunAt) : null;
+        if (
+          explicitNextRunAt &&
+          Number.isFinite(explicitNextRunAt.getTime()) &&
+          explicitNextRunAt <= now
+        ) {
           dueCandidates.push({
             taskId: task.id,
             ticketId: task.ticketId,
             name: task.name,
             status: task.status,
             nextRunAt: task.nextRunAt,
-            reason: 'missing_trigger',
+            reason: 'manual_continuation_due',
+          });
+          nextRun = explicitNextRunAt;
+        } else if (task.nextRunAt && Date.parse(task.nextRunAt) <= now.getTime()) {
+          dueCandidates.push({
+            taskId: task.id,
+            ticketId: task.ticketId,
+            name: task.name,
+            status: task.status,
+            nextRunAt: task.nextRunAt,
+            reason: 'invalid_manual_continuation',
           });
           await this.taskService.updateTask(task.id, { nextRunAt: null });
+          continue;
+        } else {
+          continue;
         }
-        continue;
-      }
-
-      const nextRun = await this.ensureNextRun(task, now);
-      if (!nextRun) {
-        if (task.nextRunAt && Date.parse(task.nextRunAt) <= now.getTime()) {
-          dueCandidates.push({
-            taskId: task.id,
-            ticketId: task.ticketId,
-            name: task.name,
-            status: task.status,
-            nextRunAt: task.nextRunAt,
-            reason: 'ensure_next_run_returned_null',
-          });
+      } else {
+        nextRun = await this.ensureNextRun(task, now);
+        if (!nextRun) {
+          if (task.nextRunAt && Date.parse(task.nextRunAt) <= now.getTime()) {
+            dueCandidates.push({
+              taskId: task.id,
+              ticketId: task.ticketId,
+              name: task.name,
+              status: task.status,
+              nextRunAt: task.nextRunAt,
+              reason: 'ensure_next_run_returned_null',
+            });
+          }
+          continue;
         }
-        continue;
       }
 
       if (nextRun > now) {
@@ -2279,13 +2344,19 @@ export class TaskSchedulerService {
       ) {
         dueCandidates[dueCandidates.length - 1].reason = 'already_active';
         const timeTrigger = getTimeTrigger(task.trigger);
+        const isDueTriggerlessContinuation =
+          !timeTrigger &&
+          typeof task.nextRunAt === 'string' &&
+          Date.parse(task.nextRunAt) <= now.getTime();
         const next =
-          timeTrigger?.frequency === 'once' && timeTrigger.runOnNextAvailability === true
-            ? now
-            : timeTrigger
-              ? computeNextRunAt(timeTrigger, now)
-              : null;
-        await this.taskService.updateTask(task.id, { nextRunAt: next ? next.toISOString() : null });
+          isDueTriggerlessContinuation
+            ? task.nextRunAt
+            : timeTrigger?.frequency === 'once' && timeTrigger.runOnNextAvailability === true
+              ? now.toISOString()
+              : timeTrigger
+                ? computeNextRunAt(timeTrigger, now)?.toISOString() ?? null
+                : null;
+        await this.taskService.updateTask(task.id, { nextRunAt: next });
         continue;
       }
 
@@ -2314,9 +2385,10 @@ export class TaskSchedulerService {
         name: task.name,
         runId: execution.runId,
         sessionId: execution.sessionId,
+        agentId: execution.agentId ?? null,
       });
-      void execution.completion.finally(() => {
-        this.decrementActiveRun(task.id);
+      execution.completion.finally(() => this.decrementActiveRun(task.id)).catch(error => {
+        console.error(`❌ [TaskScheduler] Scheduled task ${task.id} failed:`, error);
       });
       if (scheduledStartsReservedThisTick >= maxStartsThisTick) {
         break;
@@ -2383,6 +2455,34 @@ export class TaskSchedulerService {
     );
   }
 
+  private getTaskRunNodeSessionId(run: TaskRunDetail | null | undefined): string | null {
+    if (!run) {
+      return null;
+    }
+    const actionSnapshot = isRecord(run.actionSnapshot) ? run.actionSnapshot : null;
+    const workflowContext = isRecord(actionSnapshot?.workflowContext)
+      ? actionSnapshot.workflowContext
+      : null;
+    const nodes = isRecord(workflowContext?.nodes) ? Object.values(workflowContext.nodes) : [];
+    for (const node of nodes) {
+      if (!isRecord(node)) {
+        continue;
+      }
+      const metadata = isRecord(node.metadata) ? node.metadata : null;
+      const result = isRecord(node.result) ? node.result : null;
+      const resultMeta = isRecord(result?._meta) ? result._meta : null;
+      const sessionId =
+        coerceNativeSessionId(metadata?.chatSessionId) ??
+        coerceNativeSessionId(resultMeta?.sessionId) ??
+        coerceNativeSessionId(resultMeta?.session_id) ??
+        coerceNativeSessionId(metadata?.taskSessionId);
+      if (sessionId) {
+        return sessionId;
+      }
+    }
+    return null;
+  }
+
   private getTaskRunResumeSessionId(run: TaskRunDetail | null | undefined): string | null {
     if (!run) {
       return null;
@@ -2393,6 +2493,7 @@ export class TaskSchedulerService {
       ? actionSnapshot.workflowContext
       : null;
     return (
+      this.getTaskRunNodeSessionId(run) ??
       coerceNativeSessionId(runRecord.chatSessionId) ??
       coerceNativeSessionId(workflowContext?.sessionId) ??
       coerceNativeSessionId(run.id) ??
@@ -2425,10 +2526,23 @@ export class TaskSchedulerService {
     const shouldUseFreshRunSession =
       (triggerSource === 'manual' || triggerSource === 'scenario') &&
       this.isCreateChatTaskWithExplicitSession(task);
+    const persistedTaskNextRunAt =
+      typeof persistedTask.nextRunAt === 'string' ? Date.parse(persistedTask.nextRunAt) : NaN;
+    const taskNextRunAt = typeof task.nextRunAt === 'string' ? Date.parse(task.nextRunAt) : NaN;
+    const shouldPreferLatestRunSession =
+      !shouldUseFreshRunSession &&
+      triggerSource === 'time' &&
+      !getTimeTrigger(persistedTask.trigger) &&
+      ((Number.isFinite(persistedTaskNextRunAt) && persistedTaskNextRunAt <= startedAt.getTime()) ||
+        (Number.isFinite(taskNextRunAt) && taskNextRunAt <= startedAt.getTime()));
+    const latestRunNodeSessionId = this.getTaskRunNodeSessionId(latestRun);
     const taskSessionId =
+      (shouldPreferLatestRunSession ? latestRunNodeSessionId : null) ??
       (shouldUseFreshRunSession ? null : this.getExistingTaskSessionId(persistedTask)) ??
       (shouldUseFreshRunSession ? null : this.getExistingTaskSessionId(task)) ??
-      (shouldUseFreshRunSession ? null : this.getTaskRunResumeSessionId(latestRun)) ??
+      (shouldUseFreshRunSession || shouldPreferLatestRunSession
+        ? null
+        : this.getTaskRunResumeSessionId(latestRun)) ??
       runId;
     appendTaskSchedulerDebugLog('task.session.resolve', {
       taskId: task.id,
@@ -2800,7 +2914,8 @@ export class TaskSchedulerService {
       now - lastActivity <= DEFAULT_TASK_ACTIVE_IDLE_TIMEOUT_MS;
     if (!pid) {
       const ownerProcessPid =
-        typeof invocation.ownerProcessPid === 'number' && Number.isFinite(invocation.ownerProcessPid)
+        typeof invocation.ownerProcessPid === 'number' &&
+        Number.isFinite(invocation.ownerProcessPid)
           ? invocation.ownerProcessPid
           : null;
       if (!ownerProcessPid) {
@@ -2886,17 +3001,7 @@ export class TaskSchedulerService {
     if (!run) {
       return false;
     }
-    const workflowContext = run.actionSnapshot?.workflowContext as WorkflowContext | undefined;
-    const runRecord = run as Record<string, unknown>;
-    const chatSessionId =
-      typeof runRecord.chatSessionId === 'string' && runRecord.chatSessionId.trim()
-        ? runRecord.chatSessionId.trim()
-        : undefined;
-    const candidateIds = new Set(
-      [run.id, chatSessionId, workflowContext?.sessionId].filter(
-        (value): value is string => typeof value === 'string' && value.trim().length > 0
-      )
-    );
+    const candidateIds = new Set(this.getTaskRunSessionIds(run));
     if (candidateIds.size === 0) {
       return false;
     }
@@ -2907,17 +3012,11 @@ export class TaskSchedulerService {
       return true;
     }
     const liveTaskSessionIds = this.getLiveTaskProcessSessionIds();
-    if (
-      liveTaskSessionIds.has(run.id) ||
-      Boolean(chatSessionId && liveTaskSessionIds.has(chatSessionId)) ||
-      Boolean(workflowContext?.sessionId && liveTaskSessionIds.has(workflowContext.sessionId))
-    ) {
+    if (Array.from(candidateIds).some(sessionId => liveTaskSessionIds.has(sessionId))) {
       return true;
     }
-    return (
-      this.isPersistedProviderInvocationAlive(run.id) ||
-      this.isPersistedProviderInvocationAlive(chatSessionId) ||
-      this.isPersistedProviderInvocationAlive(workflowContext?.sessionId)
+    return Array.from(candidateIds).some(sessionId =>
+      this.isPersistedProviderInvocationAlive(sessionId)
     );
   }
 
@@ -2956,7 +3055,8 @@ export class TaskSchedulerService {
       typeof runRecord.chatSessionId === 'string' && runRecord.chatSessionId.trim()
         ? runRecord.chatSessionId.trim()
         : undefined;
-    const candidates = [run.id, chatSessionId, workflowContext?.sessionId].filter(
+    const nodeSessionId = this.getTaskRunNodeSessionId(run);
+    const candidates = [run.id, chatSessionId, workflowContext?.sessionId, nodeSessionId].filter(
       (value): value is string => typeof value === 'string' && value.trim().length > 0
     );
     return Array.from(new Set(candidates.map(value => value.trim())));
@@ -3152,12 +3252,67 @@ export class TaskSchedulerService {
     return false;
   }
 
+  private readTaskRunFinalMessageCompletion(run: TaskRunDetail): boolean {
+    const actionSnapshot = isRecord(run.actionSnapshot) ? run.actionSnapshot : null;
+    const workflowContext = isRecord(actionSnapshot?.workflowContext)
+      ? actionSnapshot.workflowContext
+      : null;
+    const nodes = isRecord(workflowContext?.nodes) ? workflowContext.nodes : null;
+    const results = isRecord(workflowContext?.results) ? workflowContext.results : null;
+    const candidates = [
+      ...(nodes ? Object.values(nodes).map(node => (isRecord(node) ? node.result : null)) : []),
+      ...(results ? Object.values(results) : []),
+    ];
+    if (this.readTaskRunTodosUnresolved(run)) {
+      return false;
+    }
+    return candidates.some(result => {
+      if (!isRecord(result)) {
+        return false;
+      }
+      const rawMeta = result['_meta'];
+      const meta = isRecord(rawMeta) ? rawMeta : null;
+      if (!meta) {
+        return false;
+      }
+      if (
+        meta['awaitFinalMessageTimedOut'] === true ||
+        meta['await_final_message_timed_out'] === true ||
+        meta['awaitFinalMessageBlockedByUnresolvedTodos'] === true ||
+        meta['await_final_message_blocked_by_unresolved_todos'] === true ||
+        meta['emailRelayFinalResponseMissing'] === true ||
+        meta['email_relay_final_response_missing'] === true
+      ) {
+        return false;
+      }
+      const finalMessage = meta['finalMessage'] ?? meta['final_message'];
+      if (typeof finalMessage !== 'string' || finalMessage.trim().length === 0) {
+        return false;
+      }
+      const completionMode =
+        typeof meta['completionMode'] === 'string'
+          ? meta['completionMode'].trim().toLowerCase()
+          : typeof meta['completion_mode'] === 'string'
+            ? meta['completion_mode'].trim().toLowerCase()
+            : '';
+      return (
+        meta['awaitFinalMessage'] === true ||
+        meta['await_final_message'] === true ||
+        completionMode === 'response' ||
+        completionMode === 'finalized' ||
+        completionMode === 'final_response' ||
+        completionMode === 'respond_to_user'
+      );
+    });
+  }
+
   private async recordUserHandoffRunningTaskRun(
     task: Task,
     run: TaskRunDetail,
     terminalReason:
       | { type: 'handoff'; action: 'respond_to_user' | 'request_clarification'; timestamp?: string }
-      | { type: 'todos_resolved' },
+      | { type: 'todos_resolved' }
+      | { type: 'final_message' },
     now: Date
   ): Promise<void> {
     const finishedAt =
@@ -3171,12 +3326,15 @@ export class TaskSchedulerService {
       summary:
         terminalReason.type === 'todos_resolved'
           ? `Task "${task.name || task.id}" resolved all todos.`
-          : terminalReason.action === 'respond_to_user'
-            ? `Task "${task.name || task.id}" reached respond_to_user.`
-            : `Task "${task.name || task.id}" requested clarification.`,
+          : terminalReason.type === 'final_message'
+            ? `Task "${task.name || task.id}" received a final assistant response.`
+            : terminalReason.action === 'respond_to_user'
+              ? `Task "${task.name || task.id}" reached respond_to_user.`
+              : `Task "${task.name || task.id}" requested clarification.`,
     });
     await this.taskService.updateTask(task.id, {
       nextRunAt: null,
+      status: 'completed',
     });
   }
 
@@ -3242,6 +3400,15 @@ export class TaskSchedulerService {
             task,
             latestRun,
             { type: 'todos_resolved' },
+            now
+          );
+          return null;
+        }
+        if (this.readTaskRunFinalMessageCompletion(latestRun)) {
+          await this.recordUserHandoffRunningTaskRun(
+            task,
+            latestRun,
+            { type: 'final_message' },
             now
           );
           return null;
@@ -3389,6 +3556,11 @@ export class TaskSchedulerService {
       isChatSendMessageTask &&
       typeof failureReason === 'string' &&
       /^Timed out waiting for final message in session /.test(failureReason);
+    const chatFinalMessageBlockedByUnresolvedTodos =
+      runStatus === 'failed' &&
+      isChatSendMessageTask &&
+      typeof failureReason === 'string' &&
+      /still has unresolved todos after automatic resume/.test(failureReason);
 
     if (runStatus === 'succeeded' && isChatSendMessageTask && !isAsyncChatLaunchTask) {
       const handoff = this.readTaskRunUserHandoff(provisionalRun);
@@ -3407,6 +3579,16 @@ export class TaskSchedulerService {
           task,
           provisionalRun,
           { type: 'todos_resolved' },
+          finishedAt
+        );
+        this.unregisterSyntheticTaskSession(workflowContext.sessionId);
+        return;
+      }
+      if (this.readTaskRunFinalMessageCompletion(provisionalRun)) {
+        await this.recordUserHandoffRunningTaskRun(
+          task,
+          provisionalRun,
+          { type: 'final_message' },
           finishedAt
         );
         this.unregisterSyntheticTaskSession(workflowContext.sessionId);
@@ -3500,14 +3682,18 @@ export class TaskSchedulerService {
     }
 
     const timeTrigger = getTimeTrigger(task.trigger);
+    const shouldContinueUnresolvedTodosTask = chatFinalMessageBlockedByUnresolvedTodos;
     const shouldRetryFailedOnceTask =
       runStatus === 'failed' &&
+      !shouldContinueUnresolvedTodosTask &&
       timeTrigger?.frequency === 'once' &&
       timeTrigger.runOnNextAvailability === true;
     const retryHold = shouldRetryFailedOnceTask
       ? await this.shouldHoldAutomaticTaskRetry(task, recordedRun)
       : { hold: false as const };
-    const next = shouldRetryFailedOnceTask
+    const next = shouldContinueUnresolvedTodosTask
+      ? new Date(Date.now() + DEFAULT_TASK_UNRESOLVED_TODOS_CONTINUATION_DELAY_MS)
+      : shouldRetryFailedOnceTask
       ? retryHold.hold
         ? null
         : new Date(Date.now() + DEFAULT_TASK_FAILURE_RETRY_DELAY_MS)
@@ -3517,6 +3703,9 @@ export class TaskSchedulerService {
     try {
       await this.taskService.updateTask(task.id, {
         nextRunAt: next ? next.toISOString() : null,
+        ...(runStatus === 'succeeded' && !isAsyncChatLaunchTask
+          ? { status: 'completed' as const }
+          : {}),
         ...(runStatus === 'failed' && next ? { status: 'active' as const } : {}),
       });
       if (runStatus === 'failed') {
@@ -3524,7 +3713,9 @@ export class TaskSchedulerService {
           taskId: task.id,
           ticketId: task.ticketId,
           name: task.name,
-          reason: retryHold.reason ?? failureReason ?? 'failed_run',
+          reason: shouldContinueUnresolvedTodosTask
+            ? 'unresolved_todos_continuation'
+            : (retryHold.reason ?? failureReason ?? 'failed_run'),
           ...(next ? { nextRunAt: next.toISOString() } : {}),
         });
       }
@@ -3738,7 +3929,9 @@ export class TaskSchedulerService {
     }
 
     const createChatSessionId =
-      isChatSendMessage && !coerceOptionalString(toolArgs.sessionId) && !coerceOptionalString(toolArgs.session_id)
+      isChatSendMessage &&
+      !coerceOptionalString(toolArgs.sessionId) &&
+      !coerceOptionalString(toolArgs.session_id)
         ? (coerceOptionalString(toolArgs.createSessionId) ??
           coerceOptionalString(toolArgs.create_session_id) ??
           implicitCreateSessionId)
@@ -3993,18 +4186,72 @@ export class TaskSchedulerService {
     }
 
     const nodeExecutionContext = isChatSendMessage ? baseExecutionContext : executionContext;
-    const result = await this.toolsProviderService.executeTool(scheduledToolId, toolArgs, {
+    let result = await this.toolsProviderService.executeTool(scheduledToolId, toolArgs, {
       ...nodeExecutionContext,
       sessionId: createChatSessionId ? executionContext.sessionId : ensuredTaskSessionId,
     });
+    let autoResumedAfterUnresolvedTodos = false;
+    let autoResumeUnresolvedTodosSessionId: string | null = null;
+
+    if (
+      isChatSendMessage &&
+      isAwaitFinalMessageRequested(toolArgs) &&
+      !isToolError(result) &&
+      isAwaitFinalMessageBlockedByUnresolvedTodos(result)
+    ) {
+      const sessionId = getSessionIdFromToolResult(result) ?? ensuredTaskSessionId;
+      const chatAgentId = getAgentIdFromToolResult(result) ?? configuredTaskAgentId;
+      if (sessionId && chatAgentId) {
+        autoResumedAfterUnresolvedTodos = true;
+        autoResumeUnresolvedTodosSessionId = sessionId;
+        this.appendLog(
+          context,
+          'info',
+          `Task chat session ${sessionId} had unresolved todos; resuming the same session once before finalizing.`,
+          { agentId: chatAgentId, sessionId }
+        );
+        const resumeArgs = {
+          action: 'send_message',
+          agent_id: chatAgentId,
+          session_id: sessionId,
+          message: buildUnresolvedTodosContinuationMessage(result),
+          completion_mode: 'finalized',
+          resume_inactive_session: true,
+          enable_agent_mode: taskExecution.autoApproveTools,
+          focus: false,
+        } as SendMessageInput & Record<string, unknown>;
+        result = await this.toolsProviderService.executeTool(TOOL_IDS.chat, resumeArgs, {
+          ...baseExecutionContext,
+          id: `${baseExecutionContext.id}:resume_unresolved_todos`,
+          agentId: chatAgentId,
+          sessionId,
+        });
+      } else {
+        this.appendLog(
+          context,
+          'warn',
+          'Task chat session reported unresolved todos but did not return enough metadata to resume it.',
+          { result }
+        );
+      }
+    }
+
     const resultIsError = isToolError(result);
     const providerLimitMessage = getProviderLimitMessage(result);
     const awaitFinalMessageRequested = isChatSendMessage && isAwaitFinalMessageRequested(toolArgs);
+    const awaitFinalMessageBlockedByUnresolvedTodos =
+      awaitFinalMessageRequested && isAwaitFinalMessageBlockedByUnresolvedTodos(result);
     const awaitFinalMessageTimedOut =
       awaitFinalMessageRequested && isAwaitFinalMessageTimedOut(result);
     const awaitFinalMessageCompleted =
-      awaitFinalMessageRequested && hasFinalMessageCompletionEvidence(result);
-    const awaitFinalMessageFailed = awaitFinalMessageTimedOut && !awaitFinalMessageCompleted;
+      awaitFinalMessageRequested &&
+      !awaitFinalMessageBlockedByUnresolvedTodos &&
+      hasFinalMessageCompletionEvidence(result);
+    const awaitFinalMessageUnresolvedTodosFailed =
+      awaitFinalMessageBlockedByUnresolvedTodos && !awaitFinalMessageCompleted;
+    const awaitFinalMessageFailed =
+      (awaitFinalMessageTimedOut || awaitFinalMessageBlockedByUnresolvedTodos) &&
+      !awaitFinalMessageCompleted;
     const emailRelayFinalResponseMissing =
       isChatSendMessage && emailInbound && isEmailRelayFinalResponseMissing(result);
     let autopilotEnforcementError: string | null = null;
@@ -4140,6 +4387,10 @@ export class TaskSchedulerService {
               chatAgentId: postToolAgentId,
               chatAutopilotEnforcementError: autopilotEnforcementError ?? undefined,
               chatAwaitFinalMessageTimedOut: awaitFinalMessageFailed,
+              chatAwaitFinalMessageBlockedByUnresolvedTodos:
+                awaitFinalMessageUnresolvedTodosFailed,
+              chatAutoResumedAfterUnresolvedTodos: autoResumedAfterUnresolvedTodos,
+              chatAutoResumeUnresolvedTodosSessionId: autoResumeUnresolvedTodosSessionId,
               chatEmailRelayFinalResponseMissing: emailRelayFinalResponseMissing,
               chatProviderLimitMessage: providerLimitMessage ?? undefined,
             }
@@ -4160,6 +4411,15 @@ export class TaskSchedulerService {
     }
 
     if (awaitFinalMessageFailed) {
+      if (awaitFinalMessageUnresolvedTodosFailed) {
+        return {
+          status: 'failed',
+          error: new Error(
+            `Task chat session ${ensuredTaskSessionId} still has unresolved todos after automatic resume`
+          ),
+          result,
+        };
+      }
       return {
         status: 'failed',
         error: new Error(`Timed out waiting for final message in session ${ensuredTaskSessionId}`),

@@ -30,6 +30,7 @@ import {
   type AglitWorkspace,
   deriveWorkspaceTaskIdPrefix,
   isDefaultWorkspace,
+  normalizePrimaryAssistantAgentId,
 } from '../components/aglit/aglitWorkspaceModel';
 import { ChatInputPanel } from '../components/chat/shared/ChatInputPanel';
 import {
@@ -2705,6 +2706,19 @@ export const TasksPage = React.memo(function TasksPage() {
     },
     [setTasksView]
   );
+  const getHeaderWorkspacePrimaryAssistantId = React.useCallback(
+    (workspaceId: string | null): string | null => {
+      if (!workspaceId) {
+        return null;
+      }
+      const workspace = headerWorkspaces.find(candidate => candidate.id === workspaceId);
+      if (!workspace || isDefaultWorkspace(workspace)) {
+        return null;
+      }
+      return normalizePrimaryAssistantAgentId(workspace.primaryAssistantAgentId) ?? null;
+    },
+    [headerWorkspaces]
+  );
   const navigateHeaderSelectorDevice = React.useCallback(
     (deviceId: string, workspaceId?: string | null) => {
       const normalizedDeviceId = deviceId.trim();
@@ -2717,18 +2731,19 @@ export const TasksPage = React.memo(function TasksPage() {
           : selectedHeaderWorkspaceId && selectedHeaderWorkspaceId.trim().toLowerCase() !== 'default'
             ? selectedHeaderWorkspaceId
             : null;
+      const nextPrimaryAssistantId = getHeaderWorkspacePrimaryAssistantId(normalizedWorkspaceId);
       pushRemoteRoute({
         deviceId: normalizedDeviceId,
         workspaceId: normalizedWorkspaceId,
         view: 'tasks',
         sessionId: null,
         mode: 'text',
-        agentId: null,
-        sessionInitAgentId: null,
+        agentId: nextPrimaryAssistantId,
+        sessionInitAgentId: nextPrimaryAssistantId,
       });
       setCurrentView('tasks');
     },
-    [pushRemoteRoute, selectedHeaderWorkspaceId, setCurrentView]
+    [getHeaderWorkspacePrimaryAssistantId, pushRemoteRoute, selectedHeaderWorkspaceId, setCurrentView]
   );
   const headerSelector = (
     <RemoteWorkspaceDeviceSelector

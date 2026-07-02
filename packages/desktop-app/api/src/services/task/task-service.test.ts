@@ -8,6 +8,7 @@ import { MessageChannel, MessagePort } from 'node:worker_threads';
 
 import { FileStorageManager } from '../core/file-storage-manager';
 import { invalidateManagedResourcesSnapshotCache } from '../workspace/workspace-service';
+import type { TaskService as TaskServiceType } from './task-service';
 
 (globalThis as unknown as { ReadableStream?: typeof ReadableStream }).ReadableStream ??=
   ReadableStream;
@@ -127,7 +128,7 @@ describe('TaskService email trigger runtime state', () => {
   const originalManagedWorkspaceIds = process.env.AGLIT_MANAGED_WORKSPACE_IDS;
   let tempRoot: string;
   let storageManager: FileStorageManager;
-  let taskService: TaskService;
+  let taskService: TaskServiceType;
 
   beforeEach(() => {
     tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-task-service-'));
@@ -290,6 +291,271 @@ describe('TaskService email trigger runtime state', () => {
     ).toHaveLength(1);
   });
 
+  it('surfaces chat-backed delegated tasks as active even before a durable run is recorded', async () => {
+    const timelineDir = path.join(tempRoot, 'sessions', 'delegated-chat-session', 'timeline');
+    fs.mkdirSync(timelineDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(timelineDir, 'chunk-000000.jsonl'),
+      `${JSON.stringify({
+        role: 'user',
+        content: 'Continue delegated Agle repair',
+        timestamp: '2026-06-24T00:15:11.525Z',
+      })}\n`,
+      'utf8'
+    );
+    const task = await taskService.createTask({
+      name: 'Continue delegated Agle repair',
+      status: 'draft',
+      workspaceId: 'ws_aglit',
+      chatSessionId: 'delegated-chat-session',
+    } as any);
+
+    await storageManager.put('tasks', `task:${task.id}`, {
+      ...task,
+      status: 'draft',
+      trigger: [],
+    });
+
+    const tasks = await taskService.listTasks({
+      includeLatestRuns: false,
+      includeFastRunState: false,
+    });
+    const normalized = tasks.find(candidate => candidate.id === task.id) as any;
+    const persisted = (await storageManager.get('tasks', `task:${task.id}`)) as any;
+
+    expect(normalized.status).toBe('active');
+    expect(normalized.chatSessionId).toBe('delegated-chat-session');
+    expect(persisted.status).toBe('active');
+  });
+
+  it('keeps queued delegated chat launch runs active while the agent-scoped session has activity', async () => {
+    const sessionId = 'agle-queued-launch-session';
+    const timelineDir = path.join(
+      tempRoot,
+      'agents',
+      'aglit-agle-agent',
+      'sessions',
+      sessionId,
+      'timeline'
+    );
+    fs.mkdirSync(timelineDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(timelineDir, 'chunk-000000.jsonl'),
+      `${JSON.stringify({
+        role: 'assistant',
+        content: 'I am still validating the delegated task and have not finished all gates yet.',
+        timestamp: '2026-07-01T15:05:36.889Z',
+      })}\n`,
+      'utf8'
+    );
+
+    const task = await taskService.createTask({
+      name: 'P0 delegated stream repair',
+      status: 'active',
+      workspaceId: 'ws_aglit',
+      chatSessionId: sessionId,
+      trigger: [
+        {
+          type: 'time',
+          frequency: 'once',
+          startDate: '2026-06-30',
+          timeOfDay: '09:00',
+          timezone: 'America/Los_Angeles',
+        },
+      ],
+    } as any);
+    await taskService.recordTaskRun(task.id, {
+      id: 'queued-launch-run',
+      taskId: task.id,
+      status: 'succeeded',
+      startedAt: '2026-06-30T23:51:12.730Z',
+      finishedAt: '2026-06-30T23:51:14.792Z',
+      summary: 'Executed 1 workflow node successfully.',
+      actionSnapshot: {
+        workflowContext: {
+          taskId: task.id,
+          taskName: task.name,
+          runId: 'queued-launch-run',
+          sessionId: 'queued-launch-run',
+          trigger: task.trigger,
+          triggerSource: 'manual',
+          results: {
+            node: {
+              isError: false,
+              content: [{ type: 'text', text: `Chat request queued. Session ID: ${sessionId}` }],
+              _meta: {
+                agentId: 'aglit-agle-agent',
+                sessionId,
+                completionMode: 'queued',
+              },
+            },
+          },
+          nodes: {
+            node: {
+              type: 'call-tool',
+              status: 'succeeded',
+              result: {
+                isError: false,
+                content: [{ type: 'text', text: `Chat request queued. Session ID: ${sessionId}` }],
+                _meta: {
+                  agentId: 'aglit-agle-agent',
+                  sessionId,
+                  completionMode: 'queued',
+                },
+              },
+            },
+          },
+          logs: [],
+        },
+      },
+      logs: [],
+    } as any);
+
+    const tasks = await taskService.listTasks({
+      includeLatestRuns: true,
+      includeFastRunState: true,
+    });
+    const normalized = tasks.find(candidate => candidate.id === task.id) as any;
+    const persisted = (await storageManager.get('tasks', `task:${task.id}`)) as any;
+
+    expect(normalized.status).toBe('active');
+    expect(normalized.latestRunStatus).toBe('succeeded');
+    expect(normalized.latestRunChatSessionId).toBe(sessionId);
+    expect(normalized.recentPreviewLatestKind).toBeUndefined();
+    expect(persisted.status).toBe('active');
+  });
+
+  it('completes queued delegated chat launch runs after durable agent-scoped handoff evidence', async () => {
+    const sessionId = 'agle-queued-launch-complete-session';
+    const timelineDir = path.join(
+      tempRoot,
+      'agents',
+      'aglit-agle-agent',
+      'sessions',
+      sessionId,
+      'timeline'
+    );
+    fs.mkdirSync(timelineDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(timelineDir, 'chunk-000000.jsonl'),
+      `${JSON.stringify({
+        role: 'tool',
+        tool_name: 'p1_system',
+        content: 'Task complete.',
+        arguments: {
+          action: 'respond_to_user',
+          message: 'All delegated validation gates passed.',
+        },
+        timestamp: '2026-07-01T15:25:36.889Z',
+      })}\n`,
+      'utf8'
+    );
+
+    const task = await taskService.createTask({
+      name: 'P0 delegated stream repair complete',
+      status: 'active',
+      workspaceId: 'ws_aglit',
+      chatSessionId: sessionId,
+      trigger: [
+        {
+          type: 'time',
+          frequency: 'once',
+          startDate: '2026-06-30',
+          timeOfDay: '09:00',
+          timezone: 'America/Los_Angeles',
+        },
+      ],
+    } as any);
+    await taskService.recordTaskRun(task.id, {
+      id: 'queued-launch-complete-run',
+      taskId: task.id,
+      status: 'succeeded',
+      startedAt: '2026-06-30T23:51:12.730Z',
+      finishedAt: '2026-06-30T23:51:14.792Z',
+      summary: 'Executed 1 workflow node successfully.',
+      actionSnapshot: {
+        workflowContext: {
+          taskId: task.id,
+          taskName: task.name,
+          runId: 'queued-launch-complete-run',
+          sessionId: 'queued-launch-complete-run',
+          trigger: task.trigger,
+          triggerSource: 'manual',
+          results: {
+            node: {
+              isError: false,
+              content: [{ type: 'text', text: `Chat request queued. Session ID: ${sessionId}` }],
+              _meta: {
+                agentId: 'aglit-agle-agent',
+                sessionId,
+                completionMode: 'queued',
+              },
+            },
+          },
+          nodes: {
+            node: {
+              type: 'call-tool',
+              status: 'succeeded',
+              result: {
+                isError: false,
+                content: [{ type: 'text', text: `Chat request queued. Session ID: ${sessionId}` }],
+                _meta: {
+                  agentId: 'aglit-agle-agent',
+                  sessionId,
+                  completionMode: 'queued',
+                },
+              },
+            },
+          },
+          logs: [],
+        },
+      },
+      logs: [],
+    } as any);
+
+    const tasks = await taskService.listTasks({
+      includeLatestRuns: true,
+      includeFastRunState: true,
+    });
+    const normalized = tasks.find(candidate => candidate.id === task.id) as any;
+    const persisted = (await storageManager.get('tasks', `task:${task.id}`)) as any;
+
+    expect(normalized.status).toBe('completed');
+    expect(normalized.latestRunStatus).toBe('succeeded');
+    expect(normalized.latestRunChatSessionId).toBe(sessionId);
+    expect(normalized.recentPreviewLatestKind).toBeUndefined();
+    expect(persisted.status).toBe('completed');
+  });
+
+  it('does not promote empty chat-backed draft tasks as active progress', async () => {
+    const task = await taskService.createTask({
+      name: 'Empty delegated Agle shell',
+      status: 'draft',
+      workspaceId: 'ws_aglit',
+      chatSessionId: 'empty-delegated-chat-session',
+    } as any);
+
+    await storageManager.put('tasks', `task:${task.id}`, {
+      ...task,
+      status: 'draft',
+      trigger: [],
+    });
+
+    const timelineDir = path.join(tempRoot, 'sessions', 'empty-delegated-chat-session', 'timeline');
+    fs.mkdirSync(timelineDir, { recursive: true });
+    fs.writeFileSync(path.join(timelineDir, 'chunk-000000.jsonl'), '', 'utf8');
+
+    const tasks = await taskService.listTasks({
+      includeLatestRuns: false,
+      includeFastRunState: false,
+    });
+    const normalized = tasks.find(candidate => candidate.id === task.id) as any;
+    const persisted = (await storageManager.get('tasks', `task:${task.id}`)) as any;
+
+    expect(normalized.status).toBe('draft');
+    expect(persisted.status).toBe('draft');
+  });
+
   it('reads legacy array task-run stores so failed tasks can be retried', async () => {
     const task = await taskService.createTask({
       name: 'Legacy task runs',
@@ -382,6 +648,31 @@ describe('TaskService email trigger runtime state', () => {
     expect(hydrated.lastRunAt).toBe('2026-06-24T00:15:21.344Z');
   });
 
+  it('skips run-store reads for draft chat shells on the fast task list path', async () => {
+    const task = await taskService.createTask({
+      name: 'Draft chat shell',
+      status: 'draft',
+      workspaceId: 'ws_aglit',
+      chatSessionId: 'draft-chat-shell',
+    } as any);
+
+    await storageManager.put('tasks', `task:${task.id}`, {
+      ...task,
+      status: 'draft',
+      trigger: [],
+    });
+    const listTaskRuns = jest.spyOn(taskService, 'listTaskRuns');
+
+    const tasks = await taskService.listTasks({
+      includeLatestRuns: false,
+      includeFastRunState: true,
+    });
+    const normalized = tasks.find(candidate => candidate.id === task.id) as any;
+
+    expect(normalized.status).toBe('draft');
+    expect(listTaskRuns).not.toHaveBeenCalledWith(task.id);
+  });
+
   it('backfills completed task rows with failed latest runs back to active', async () => {
     const task = await taskService.createTask({
       name: 'Failed latest run normalization',
@@ -466,6 +757,192 @@ describe('TaskService email trigger runtime state', () => {
           startedAt: '2026-06-24T00:15:11.525Z',
           finishedAt: '2026-06-24T00:15:21.344Z',
           summary: 'Tool returned success before terminal handoff.',
+        },
+      ]),
+      'utf8'
+    );
+
+    const tasks = await taskService.listTasks({
+      includeLatestRuns: false,
+      includeFastRunState: true,
+    });
+    const normalized = tasks.find(candidate => candidate.id === task.id) as any;
+
+    expect(normalized.status).toBe('active');
+    expect(normalized.latestRunStatus).toBe('succeeded');
+  });
+
+  it('completes a succeeded chat task run with structured final-message metadata', async () => {
+    const task = await taskService.createTask({
+      name: 'Succeeded with structured final message',
+      status: 'active',
+      workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
+      trigger: [
+        {
+          type: 'time',
+          frequency: 'once',
+          startDate: '2026-06-23',
+          timeOfDay: '09:00',
+          timezone: 'America/Los_Angeles',
+          runOnNextAvailability: true,
+        },
+      ],
+    } as any);
+    const runDir = path.join(tempRoot, 'task-runs');
+    fs.mkdirSync(runDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(runDir, `${task.id}.json`),
+      JSON.stringify([
+        {
+          id: 'succeeded-with-structured-final-message',
+          taskId: task.id,
+          status: 'succeeded',
+          startedAt: '2026-06-24T00:15:11.525Z',
+          finishedAt: '2026-06-24T00:15:21.344Z',
+          summary: 'Chat finalized.',
+          actionSnapshot: {
+            workflowContext: {
+              nodes: {
+                'node-1': {
+                  result: {
+                    isError: false,
+                    content: [{ type: 'text', text: 'Done.' }],
+                    _meta: {
+                      awaitFinalMessage: true,
+                      completionMode: 'finalized',
+                      finalMessage: 'Done.',
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      ]),
+      'utf8'
+    );
+
+    const tasks = await taskService.listTasks({
+      includeLatestRuns: false,
+      includeFastRunState: true,
+    });
+    const normalized = tasks.find(candidate => candidate.id === task.id) as any;
+    const persisted = (await storageManager.get('tasks', `task:${task.id}`)) as any;
+
+    expect(normalized.status).toBe('completed');
+    expect(persisted.status).toBe('completed');
+  });
+
+  it('keeps blocked final-message chat task runs active', async () => {
+    const task = await taskService.createTask({
+      name: 'Succeeded but blocked final message',
+      status: 'active',
+      workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
+      trigger: [
+        {
+          type: 'time',
+          frequency: 'once',
+          startDate: '2026-06-23',
+          timeOfDay: '09:00',
+          timezone: 'America/Los_Angeles',
+          runOnNextAvailability: true,
+        },
+      ],
+    } as any);
+    const runDir = path.join(tempRoot, 'task-runs');
+    fs.mkdirSync(runDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(runDir, `${task.id}.json`),
+      JSON.stringify([
+        {
+          id: 'succeeded-with-blocked-final-message',
+          taskId: task.id,
+          status: 'succeeded',
+          startedAt: '2026-06-24T00:15:11.525Z',
+          finishedAt: '2026-06-24T00:15:21.344Z',
+          summary: 'Chat could not finalize.',
+          actionSnapshot: {
+            workflowContext: {
+              nodes: {
+                'node-1': {
+                  result: {
+                    isError: false,
+                    content: [{ type: 'text', text: 'Cannot finalize: todos remain.' }],
+                    _meta: {
+                      awaitFinalMessage: true,
+                      completionMode: 'finalized',
+                      finalMessage: 'Cannot finalize: todos remain.',
+                      awaitFinalMessageBlockedByUnresolvedTodos: true,
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      ]),
+      'utf8'
+    );
+
+    const tasks = await taskService.listTasks({
+      includeLatestRuns: false,
+      includeFastRunState: true,
+    });
+    const normalized = tasks.find(candidate => candidate.id === task.id) as any;
+
+    expect(normalized.status).toBe('active');
+    expect(normalized.latestRunStatus).toBe('succeeded');
+  });
+
+  it('does not complete from plain delegated assistant text without structured handoff', async () => {
+    const task = await taskService.createTask({
+      name: 'Delegated assistant text is not terminal evidence',
+      status: 'active',
+      workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
+      trigger: [
+        {
+          type: 'time',
+          frequency: 'once',
+          startDate: '2026-06-23',
+          timeOfDay: '09:00',
+          timezone: 'America/Los_Angeles',
+          runOnNextAvailability: true,
+        },
+      ],
+    } as any);
+    const sessionId = 'delegated-assistant-session';
+    const sessionDir = path.join(tempRoot, 'agents', 'aglit-agle-agent', 'sessions', sessionId);
+    fs.mkdirSync(path.join(sessionDir, 'timeline'), { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionDir, 'session-config.json'),
+      JSON.stringify({
+        awaitingUserMessage: true,
+        respondedAt: '2026-06-24T00:15:21.344Z',
+      }),
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(sessionDir, 'timeline', 'chunk-000000.jsonl'),
+      `${JSON.stringify({
+        role: 'assistant',
+        content: 'I am not deploy-ready yet. Validation gates are still failing.',
+        timestamp: '2026-06-24T00:15:21.344Z',
+      })}\n`,
+      'utf8'
+    );
+    const runDir = path.join(tempRoot, 'task-runs');
+    fs.mkdirSync(runDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(runDir, `${task.id}.json`),
+      JSON.stringify([
+        {
+          id: 'wrapper-run-id',
+          taskId: task.id,
+          chatSessionId: sessionId,
+          status: 'succeeded',
+          startedAt: '2026-06-24T00:15:11.525Z',
+          finishedAt: '2026-06-24T00:15:21.344Z',
+          summary: 'Queued delegated session.',
         },
       ]),
       'utf8'
