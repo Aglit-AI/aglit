@@ -10,6 +10,7 @@ USER_NAME="${IRIS_USER:-aglit}"
 PASSWORD="${IRIS_PASSWORD:-}"
 SSH_RETRY_COUNT="${IRIS_SSH_RETRY_COUNT:-5}"
 SSH_RETRY_DELAY_SECONDS="${IRIS_SSH_RETRY_DELAY_SECONDS:-2}"
+ENCODED_COMMAND_MAX_CHARS="${IRIS_ENCODED_COMMAND_MAX_CHARS:-8000}"
 
 if [[ $# -lt 1 ]]; then
   echo "Usage: $0 <powershell-script> [args...]" >&2
@@ -65,16 +66,18 @@ if [[ -n "${PASSWORD}" ]]; then
     exit 1
   fi
   SSH_CMD=(sshpass -p "${PASSWORD}" ssh -o PreferredAuthentications=password -o PubkeyAuthentication=no -o KbdInteractiveAuthentication=no "${SSH_ARGS[@]}" "${USER_NAME}@${HOST}")
+  SCP_CMD=(sshpass -p "${PASSWORD}" scp -o PreferredAuthentications=password -o PubkeyAuthentication=no -o KbdInteractiveAuthentication=no "${SSH_ARGS[@]}")
 else
   SSH_CMD=(ssh -o BatchMode=yes "${SSH_ARGS[@]}" "${USER_NAME}@${HOST}")
+  SCP_CMD=(scp -o BatchMode=yes "${SSH_ARGS[@]}")
 fi
 
-if ((${#ENCODED_COMMAND} < 8000)); then
+if ((${#ENCODED_COMMAND} < ENCODED_COMMAND_MAX_CHARS && $# == 0)); then
   run_with_retries "${SSH_CMD[@]}" "powershell -NoProfile -EncodedCommand ${ENCODED_COMMAND}" "$@"
 else
   REMOTE_SCRIPT_WIN="C:\\Users\\${USER_NAME}\\codex-run-$$-$(basename "${SCRIPT_PATH}")"
-  cat "${SCRIPT_PATH}" | run_with_retries "${SSH_CMD[@]}" \
-    "powershell -NoProfile -Command \"[System.IO.File]::WriteAllText('${REMOTE_SCRIPT_WIN}', [Console]::In.ReadToEnd())\""
+  REMOTE_SCRIPT_SCP="C:/Users/${USER_NAME}/codex-run-$$-$(basename "${SCRIPT_PATH}")"
+  run_with_retries "${SCP_CMD[@]}" "${SCRIPT_PATH}" "${USER_NAME}@${HOST}:${REMOTE_SCRIPT_SCP}"
 
   cleanup() {
     run_with_retries "${SSH_CMD[@]}" \

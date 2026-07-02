@@ -1,5 +1,5 @@
 $cred = New-Object System.Management.Automation.PSCredential(
-  'aglit',
+  'User',
   (ConvertTo-SecureString 'REDACTED_GUEST_PASSWORD' -AsPlainText -Force)
 )
 
@@ -34,7 +34,7 @@ Invoke-Command -VMName 'Aglit-Windows-VM' -Credential $cred -ScriptBlock {
     }
   }
 
-  $workspaceId = 'a9b8cf38f60a4b03b1ab0cda8a6ca69c'
+  $workspaceId = 'eb57420296775912feb0cb28e0d54daf'
   $deviceId = '7ff0961a4b103a28'
   $ports = @(49117, 49118, 49119, 49120, 49121, 49217, 49218)
 

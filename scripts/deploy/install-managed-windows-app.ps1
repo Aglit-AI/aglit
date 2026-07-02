@@ -72,12 +72,28 @@ function New-GuestCredential {
 function Get-GuestCredentialCandidates {
   param(
     [string]$PreferredUser,
-    [string]$Password
+    [string]$Password,
+    [string[]]$DomainPrefixes = @()
   )
 
   $candidates = New-Object System.Collections.Generic.List[object]
   $seen = @{}
-  foreach ($user in @($PreferredUser, 'User', 'aglit')) {
+  $baseUsers = @($PreferredUser, 'Aglit VM', 'User', 'aglit') |
+    Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+  $candidateUsers = New-Object System.Collections.Generic.List[string]
+  foreach ($user in $baseUsers) {
+    $candidateUsers.Add($user) | Out-Null
+    if ($user -notmatch '\\') {
+      foreach ($domainPrefix in $DomainPrefixes) {
+        if ([string]::IsNullOrWhiteSpace($domainPrefix)) {
+          continue
+        }
+        $candidateUsers.Add("$domainPrefix\$user") | Out-Null
+      }
+    }
+  }
+
+  foreach ($user in $candidateUsers) {
     if ([string]::IsNullOrWhiteSpace($user)) {
       continue
     }
@@ -102,12 +118,67 @@ function Invoke-GuestCommandWithRetry {
     [scriptblock]$ScriptBlock,
     [object[]]$ArgumentList = @(),
     [int]$MaxAttempts = 5,
-    [switch]$UseSession
+    [switch]$UseSession,
+    [int]$TimeoutSeconds = 0
   )
 
   $lastError = $null
   for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
     try {
+      if ($TimeoutSeconds -gt 0) {
+        $job = $null
+        try {
+          $job = Start-Job -ArgumentList @($VmName, $Credential, $ScriptBlock.ToString(), $ArgumentList, [bool]$UseSession) -ScriptBlock {
+            param($JobVmName, $JobCredential, $JobScriptText, $JobArgumentList, $JobUseSession)
+
+            $jobScriptBlock = [scriptblock]::Create($JobScriptText)
+            if ($JobUseSession) {
+              $jobSession = $null
+              try {
+                $jobSession = New-PSSession -VMName $JobVmName -Credential $JobCredential -ErrorAction Stop
+                $jobSessionInvokeArgs = @{
+                  Session = $jobSession
+                  ScriptBlock = $jobScriptBlock
+                  ErrorAction = 'Stop'
+                }
+                if ($JobArgumentList.Count -gt 0) {
+                  $jobSessionInvokeArgs.ArgumentList = $JobArgumentList
+                }
+                return Invoke-Command @jobSessionInvokeArgs
+              } finally {
+                if ($null -ne $jobSession) {
+                  Remove-PSSession -Session $jobSession -ErrorAction SilentlyContinue
+                }
+              }
+            }
+
+            $jobInvokeArgs = @{
+              VMName = $JobVmName
+              Credential = $JobCredential
+              ScriptBlock = $jobScriptBlock
+              ErrorAction = 'Stop'
+            }
+            if ($JobArgumentList.Count -gt 0) {
+              $jobInvokeArgs.ArgumentList = $JobArgumentList
+            }
+            return Invoke-Command @jobInvokeArgs
+          }
+
+          if (-not (Wait-Job -Job $job -Timeout $TimeoutSeconds)) {
+            try {
+              Stop-Job -Job $job -ErrorAction SilentlyContinue
+            } catch {}
+            throw "Timed out after $TimeoutSeconds seconds waiting for PowerShell Direct command in guest '$VmName'"
+          }
+
+          return Receive-Job -Job $job -Wait -ErrorAction Stop
+        } finally {
+          if ($null -ne $job) {
+            Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
+          }
+        }
+      }
+
       if ($UseSession) {
         $session = $null
         try {
@@ -176,13 +247,14 @@ function New-GuestPSSessionWithRetry {
 function Resolve-WorkingGuestCredential {
   param(
     [string]$VmName,
-    [object[]]$Candidates
+    [object[]]$Candidates,
+    [int]$TimeoutSeconds = 12
   )
 
   $errors = New-Object System.Collections.Generic.List[string]
   foreach ($candidate in $Candidates) {
     try {
-      Invoke-GuestCommandWithRetry -VmName $VmName -Credential $candidate.Credential -ScriptBlock { $env:USERNAME } -MaxAttempts 2 | Out-Null
+      Invoke-GuestCommandWithRetry -VmName $VmName -Credential $candidate.Credential -ScriptBlock { $env:USERNAME } -MaxAttempts 1 -TimeoutSeconds $TimeoutSeconds | Out-Null
       return $candidate
     } catch {
       $errors.Add(("{0}: {1}" -f $candidate.User, $_.Exception.Message)) | Out-Null
@@ -526,7 +598,10 @@ if (-not $guestService.Enabled) {
 Write-ManagedInstallTiming -Name 'verify-guest-service-interface' -StartedAt $stepStartedAt
 
 $stepStartedAt = Get-Date
-$credCandidates = Get-GuestCredentialCandidates -PreferredUser $GuestUser -Password $GuestPassword
+$guestDomainPrefixes = @('WinDev2407Eval', $VmName) |
+  Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
+  Select-Object -Unique
+$credCandidates = Get-GuestCredentialCandidates -PreferredUser $GuestUser -Password $GuestPassword -DomainPrefixes $guestDomainPrefixes
 $guestAccess = Resolve-WorkingGuestCredential -VmName $VmName -Candidates $credCandidates
 $cred = $guestAccess.Credential
 $resolvedGuestUser = [string]$guestAccess.User
@@ -554,6 +629,18 @@ $guestStateJson = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred
     throw "Unable to resolve profile root for guest user '$($using:resolvedGuestUser)'."
   }
 
+  $activeConsoleUser = ''
+  try {
+    $quserOutput = (& quser 2>$null) -join "`n"
+    foreach ($line in ($quserOutput -split "`r?`n")) {
+      $normalizedLine = $line.TrimStart('>')
+      if ($normalizedLine -match '^\s*(\S+)\s+console\s+\d+\s+Active\b') {
+        $activeConsoleUser = $Matches[1]
+        break
+      }
+    }
+  } catch {}
+
   $appCandidates = Get-ChildItem -Path $usersRoot -Directory -ErrorAction Stop |
     ForEach-Object { Join-Path $_.FullName 'Apps' } |
     Where-Object { Test-Path $_ } |
@@ -562,11 +649,19 @@ $guestStateJson = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred
     } |
     Sort-Object LastWriteTimeUtc -Descending
 
-  $preferredRuntimeUserNames = @('User', $using:resolvedGuestUser, 'aglit')
+  $preferredRuntimeUserNames = @($activeConsoleUser, $using:resolvedGuestUser, 'User', 'aglit')
   $runtimeAppExe = $null
   foreach ($preferredUserName in $preferredRuntimeUserNames) {
+    if ([string]::IsNullOrWhiteSpace($preferredUserName)) {
+      continue
+    }
     $runtimeAppExe = $appCandidates | Where-Object {
-      $_.FullName -like "C:\Users\$preferredUserName\Apps\Aglit AI Prod\Aglit AI.exe" -or
+      $_.FullName -ieq "C:\Users\$preferredUserName\Apps\Aglit AI Prod\Aglit AI.exe"
+    } | Select-Object -First 1
+    if ($runtimeAppExe) {
+      break
+    }
+    $runtimeAppExe = $appCandidates | Where-Object {
       $_.FullName -like "C:\Users\$preferredUserName.*\Apps\Aglit AI Prod\Aglit AI.exe"
     } | Select-Object -First 1
     if ($runtimeAppExe) {
@@ -621,30 +716,23 @@ $guestStateJson = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred
     New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
   }
 
-  $managedProcessMarkers = @(
-    $canonicalAppRoot,
-    $canonicalAppExe,
-    'Start Aglit AI Prod.cmd',
-    'Start Aglit AI Prod.ps1',
-    'AGLIT_MANAGED_DEVICE'
-  )
-  for ($attempt = 1; $attempt -le 12; $attempt++) {
-    $managedProcesses = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
-      Where-Object {
-        $processInfo = $_
-        if ($processInfo.Name -in @('Aglit AI.exe', 'cloudflared.exe')) {
-          return $true
+  foreach ($taskName in @('Aglit AI Prod Startup', 'Aglit AI Prod Interactive Recovery')) {
+    try { Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue } catch {}
+  }
+
+  for ($attempt = 1; $attempt -le 16; $attempt++) {
+    $managedProcesses = @(
+      Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+        Where-Object {
+          $_.ProcessId -and (
+            $_.Name -ieq 'Aglit AI.exe' -or
+            $_.Name -ieq 'cloudflared.exe' -or
+            ($_.CommandLine -like '*Aglit AI Prod*') -or
+            ($_.CommandLine -like '*app.asar.unpacked*') -or
+            ($_.CommandLine -like '*Start Aglit AI Prod*')
+          )
         }
-        if ([string]::IsNullOrWhiteSpace($processInfo.CommandLine)) {
-          return $false
-        }
-        foreach ($marker in $managedProcessMarkers) {
-          if (-not [string]::IsNullOrWhiteSpace($marker) -and $processInfo.CommandLine -like "*$marker*") {
-            return $true
-          }
-        }
-        return $false
-      }
+    ) | Where-Object { $_ -and $_.ProcessId -and $_.ProcessId -ne $PID }
     if (-not $managedProcesses) {
       break
     }
@@ -653,11 +741,12 @@ $guestStateJson = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred
         Stop-Process -Id $managedProcess.ProcessId -Force -ErrorAction Stop
       } catch {}
     }
-    Start-Sleep -Milliseconds 500
+    Start-Sleep -Milliseconds 750
   }
 
   [ordered]@{
     guestUser = $using:resolvedGuestUser
+    activeConsoleUser = $activeConsoleUser
     credentialProfileRoot = $credentialProfileRoot
     runtimeUserName = $runtimeUserName
     runtimeProfileRoot = $runtimeProfileRoot
@@ -782,6 +871,7 @@ try {
   $codexSignedProxyJsBase64 = [string]$payload.codexSignedProxyJsBase64
   $hostUtcIso = [string]$payload.hostUtcIso
   $resultPath = [string]$payload.resultPath
+  $progressPath = "$resultPath.progress.log"
   $guestInstallStartedAt = Get-Date
   $guestTimings = New-Object System.Collections.Generic.List[object]
   function Add-GuestTiming {
@@ -798,14 +888,49 @@ try {
       totalMs = [int][Math]::Round(($endedAt - $guestInstallStartedAt).TotalMilliseconds)
       details = $Details
     }) | Out-Null
+    try {
+      $line = "[timing] scope=windows-guest name=$Name elapsedMs=$([int][Math]::Round(($endedAt - $StartedAt).TotalMilliseconds)) totalMs=$([int][Math]::Round(($endedAt - $guestInstallStartedAt).TotalMilliseconds))"
+      if (-not [string]::IsNullOrWhiteSpace($Details)) {
+        $line += " details=$Details"
+      }
+      Add-Content -LiteralPath $progressPath -Value $line -Encoding UTF8
+    } catch {}
   }
 
-  try {
-  $guestStepStartedAt = Get-Date
-  $deadline = (Get-Date).AddSeconds(20)
-  while ((Get-Process -Name 'Aglit AI' -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) {
-    Start-Sleep -Milliseconds 500
-  }
+	  try {
+	  function Stop-ManagedAglitRuntime {
+	    foreach ($taskName in @('Aglit AI Prod Startup', 'Aglit AI Prod Interactive Recovery')) {
+	      try { Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue } catch {}
+	    }
+	    for ($stopAttempt = 1; $stopAttempt -le 16; $stopAttempt++) {
+	      $managedProcesses = @(
+	        Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+	          Where-Object {
+	            $_.ProcessId -and (
+	              $_.Name -ieq 'Aglit AI.exe' -or
+	              $_.Name -ieq 'cloudflared.exe' -or
+	              ($_.CommandLine -like '*Aglit AI Prod*') -or
+	              ($_.CommandLine -like '*app.asar.unpacked*') -or
+	              ($_.CommandLine -like '*Start Aglit AI Prod*')
+	            )
+	          }
+	      ) | Where-Object { $_ -and $_.ProcessId -and $_.ProcessId -ne $PID }
+	      if (-not $managedProcesses) {
+	        break
+	      }
+	      foreach ($managedProcess in $managedProcesses) {
+	        try { Stop-Process -Id $managedProcess.ProcessId -Force -ErrorAction SilentlyContinue } catch {}
+	      }
+	      Start-Sleep -Milliseconds 750
+	    }
+	  }
+
+	  $guestStepStartedAt = Get-Date
+	  Stop-ManagedAglitRuntime
+	  $deadline = (Get-Date).AddSeconds(20)
+	  while ((Get-Process -Name 'Aglit AI' -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) {
+	    Start-Sleep -Milliseconds 500
+	  }
   Add-GuestTiming -Name 'wait-existing-app-stop' -StartedAt $guestStepStartedAt
 
   $guestStepStartedAt = Get-Date
@@ -990,10 +1115,11 @@ requires_openai_auth = false
       return
     }
 
-    for ($attempt = 1; $attempt -le 6; $attempt++) {
-      try {
-        & attrib.exe -R -S -H "$Path\*" /S /D 2>$null | Out-Null
-      } catch {}
+	    for ($attempt = 1; $attempt -le 6; $attempt++) {
+	      try { Stop-ManagedAglitRuntime } catch {}
+	      try {
+	        & attrib.exe -R -S -H "$Path\*" /S /D 2>$null | Out-Null
+	      } catch {}
       try {
         & cmd.exe /d /c "rmdir /s /q `"$Path`"" | Out-Null
       } catch {}
@@ -1241,6 +1367,75 @@ requires_openai_auth = false
     }
   }
 
+  function Test-ManagedPackageVersionMatch {
+    param(
+      [string]$ExistingPath,
+      [string]$IncomingPath
+    )
+
+    $existingPackageJson = Join-Path $ExistingPath 'package.json'
+    $incomingPackageJson = Join-Path $IncomingPath 'package.json'
+    if (
+      -not (Test-Path -LiteralPath $existingPackageJson -PathType Leaf) -or
+      -not (Test-Path -LiteralPath $incomingPackageJson -PathType Leaf)
+    ) {
+      return $false
+    }
+    try {
+      $existingPackage = Get-Content -LiteralPath $existingPackageJson -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+      $incomingPackage = Get-Content -LiteralPath $incomingPackageJson -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+      return (
+        -not [string]::IsNullOrWhiteSpace([string]$existingPackage.name) -and
+        [string]$existingPackage.name -eq [string]$incomingPackage.name -and
+        [string]$existingPackage.version -eq [string]$incomingPackage.version
+      )
+    } catch {
+      return $false
+    }
+  }
+
+  function Test-ManagedPackageCanKeepLocked {
+    param(
+      [string]$ExistingPath,
+      [string]$IncomingPath
+    )
+
+    $incomingPackageJson = Join-Path $IncomingPath 'package.json'
+    try {
+      $incomingPackage = Get-Content -LiteralPath $incomingPackageJson -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+      $packageName = [string]$incomingPackage.name
+    } catch {
+      return $false
+    }
+
+    $requiredRelativeFiles = @()
+    if ($packageName -eq 'better-sqlite3') {
+      $requiredRelativeFiles = @('lib\index.js', 'build\Release\better_sqlite3.node')
+    } elseif ($packageName -eq 'cloudflared') {
+      $requiredRelativeFiles = @('bin\cloudflared.exe')
+    } elseif ($packageName -eq '@img/sharp-libvips-win32-x64') {
+      $requiredRelativeFiles = @('lib\libvips-42.dll')
+    } elseif ($packageName -eq '@img/sharp-win32-x64') {
+      $requiredRelativeFiles = @('lib\sharp-win32-x64.node', 'lib\libvips-42.dll')
+    }
+
+    if ($requiredRelativeFiles.Count -eq 0) {
+      return (Test-ManagedPackageVersionMatch -ExistingPath $ExistingPath -IncomingPath $IncomingPath)
+    }
+
+    foreach ($relativeFile in $requiredRelativeFiles) {
+      $incomingFile = Join-Path $IncomingPath $relativeFile
+      if (Test-Path -LiteralPath $incomingFile -PathType Leaf) {
+        $existingFile = Join-Path $ExistingPath $relativeFile
+        if (-not (Test-Path -LiteralPath $existingFile -PathType Leaf)) {
+          return $false
+        }
+      }
+    }
+
+    return $true
+  }
+
   function Install-ManagedNodeModulesPayload {
     param(
       [string]$IncomingNodeModules,
@@ -1262,7 +1457,18 @@ requires_openai_auth = false
         }
         foreach ($scopedEntry in Get-ChildItem -LiteralPath $entry.FullName -Force -ErrorAction SilentlyContinue) {
           $targetScopedEntry = Join-Path $targetScope $scopedEntry.Name
-          Remove-ManagedPayloadTarget -Path $targetScopedEntry
+          try {
+            Remove-ManagedPayloadTarget -Path $targetScopedEntry
+          } catch {
+            if (
+              (Test-Path -LiteralPath $targetScopedEntry -PathType Container) -and
+              (Test-ManagedPackageCanKeepLocked -ExistingPath $targetScopedEntry -IncomingPath $scopedEntry.FullName)
+            ) {
+              Write-Warning "Keeping locked managed root package at '$targetScopedEntry' because it already matches incoming package metadata and required native files: $($_.Exception.Message)"
+              continue
+            }
+            throw
+          }
           Move-Item -LiteralPath $scopedEntry.FullName -Destination $targetScopedEntry -Force
         }
         Remove-Item -LiteralPath $entry.FullName -Recurse -Force -ErrorAction SilentlyContinue
@@ -1270,7 +1476,18 @@ requires_openai_auth = false
       }
 
       $targetEntry = Join-Path $TargetNodeModules $entry.Name
-      Remove-ManagedPayloadTarget -Path $targetEntry
+      try {
+        Remove-ManagedPayloadTarget -Path $targetEntry
+      } catch {
+        if (
+          (Test-Path -LiteralPath $targetEntry -PathType Container) -and
+          (Test-ManagedPackageCanKeepLocked -ExistingPath $targetEntry -IncomingPath $entry.FullName)
+        ) {
+          Write-Warning "Keeping locked managed root package at '$targetEntry' because it already matches incoming package metadata and required native files: $($_.Exception.Message)"
+          continue
+        }
+        throw
+      }
       Move-Item -LiteralPath $entry.FullName -Destination $targetEntry -Force
     }
   }
@@ -1332,7 +1549,19 @@ requires_openai_auth = false
       if (-not (Test-Path -LiteralPath $targetParent)) {
         New-Item -ItemType Directory -Path $targetParent -Force | Out-Null
       }
-      Remove-ManagedPayloadTarget -Path $TargetPath
+
+      try {
+        Remove-ManagedPayloadTarget -Path $TargetPath
+      } catch {
+        if (
+          (Test-Path -LiteralPath $TargetPath -PathType Container) -and
+          (Test-ManagedPackageCanKeepLocked -ExistingPath $TargetPath -IncomingPath $SourcePath)
+        ) {
+          Write-Warning "Keeping locked managed runtime package at '$TargetPath' because it already matches incoming package metadata and required native files: $($_.Exception.Message)"
+          return
+        }
+        throw
+      }
       New-Item -ItemType Directory -Path $TargetPath -Force | Out-Null
       & robocopy.exe $SourcePath $TargetPath /E /NFL /NDL /NJH /NJS /NC /NS | Out-Null
       if ($LASTEXITCODE -gt 7) {
@@ -1492,6 +1721,22 @@ requires_openai_auth = false
       throw "Managed root package repair archive is missing app.asar.unpacked\\node_modules"
     }
 
+    $incomingRuntimeNodeModules = $null
+    foreach ($candidate in @(
+      (Join-Path $repairExtractRoot 'app.asar.unpacked\dist-electron\runtime\node_modules'),
+      (Join-Path $repairExtractRoot 'resources\app.asar.unpacked\dist-electron\runtime\node_modules')
+    )) {
+      if (Test-Path -LiteralPath $candidate) {
+        $incomingRuntimeNodeModules = $candidate
+        break
+      }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($incomingRuntimeNodeModules)) {
+      Install-ManagedNodeModulesPayload `
+        -IncomingNodeModules $incomingRuntimeNodeModules `
+        -TargetNodeModules (Join-Path $destUnpackedDistElectron 'runtime\node_modules')
+    }
+
     Remove-ForbiddenManagedRootNodeModules -TargetNodeModules (Join-Path $appRuntimeRoot 'node_modules')
     Install-ManagedNodeModulesPayload `
       -IncomingNodeModules $incomingNodeModules `
@@ -1601,6 +1846,7 @@ requires_openai_auth = false
 
     $requiredChecks = @(
       'better-sqlite3\package.json',
+      'better-sqlite3\lib\index.js',
       'better-sqlite3\build\Release\better_sqlite3.node',
       'cloudflared\bin\cloudflared.exe',
       'node-pty\package.json',
@@ -1625,6 +1871,84 @@ requires_openai_auth = false
 
     $missingChecks = @(Get-WindowsElectronRuntimeMissingChecks -NodeModulesRoot $NodeModulesRoot)
     return $missingChecks.Count -eq 0
+  }
+
+  function Repair-ManagedWindowsRuntimeBaselineFromPeerInstall {
+    $targetRuntimeNodeModules = Join-Path $destUnpackedDistElectron 'runtime\node_modules'
+    $targetRootNodeModules = Join-Path (Split-Path -Parent $destUnpackedDistElectron) 'node_modules'
+    if (
+      (Test-WindowsElectronRuntimeNodeModules -NodeModulesRoot $targetRuntimeNodeModules) -or
+      (Test-WindowsElectronRuntimeNodeModules -NodeModulesRoot $targetRootNodeModules)
+    ) {
+      return $false
+    }
+
+    $sourceRoots = @(
+      Get-ChildItem -Path 'C:\Users' -Directory -ErrorAction SilentlyContinue |
+        ForEach-Object {
+          Join-Path $_.FullName 'Apps\Aglit AI Prod\resources\app.asar.unpacked'
+        } |
+        Where-Object {
+          $_ -and
+          (Test-Path -LiteralPath $_) -and
+          ((Resolve-Path -LiteralPath $_).Path -ine (Resolve-Path -LiteralPath (Split-Path -Parent $destUnpackedDistElectron)).Path)
+        }
+    )
+
+    $sourceNodeModules = $null
+    foreach ($sourceRoot in $sourceRoots) {
+      foreach ($candidate in @(
+        (Join-Path $sourceRoot 'dist-electron\runtime\node_modules'),
+        (Join-Path $sourceRoot 'node_modules')
+      )) {
+        if (Test-WindowsElectronRuntimeNodeModules -NodeModulesRoot $candidate) {
+          $sourceNodeModules = $candidate
+          break
+        }
+      }
+      if ($sourceNodeModules) {
+        break
+      }
+    }
+    if (-not $sourceNodeModules) {
+      return $false
+    }
+
+    $packages = @(
+      'better-sqlite3',
+      'cloudflared',
+      'node-pty',
+      'sharp',
+      'ws',
+      '@img\sharp-win32-x64',
+      '@img\sharp-libvips-win32-x64'
+    )
+
+    foreach ($targetNodeModules in @($targetRuntimeNodeModules, $targetRootNodeModules)) {
+      if (-not (Test-Path -LiteralPath $targetNodeModules)) {
+        New-Item -ItemType Directory -Path $targetNodeModules -Force | Out-Null
+      }
+      foreach ($relativePackage in $packages) {
+        $sourcePackage = Join-Path $sourceNodeModules $relativePackage
+        if (-not (Test-Path -LiteralPath $sourcePackage)) {
+          continue
+        }
+        $targetPackage = Join-Path $targetNodeModules $relativePackage
+        $targetParent = Split-Path -Parent $targetPackage
+        if (-not (Test-Path -LiteralPath $targetParent)) {
+          New-Item -ItemType Directory -Path $targetParent -Force | Out-Null
+        }
+        if (Test-Path -LiteralPath $targetPackage) {
+          Remove-Item -LiteralPath $targetPackage -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        & robocopy.exe $sourcePackage $targetPackage /E /NFL /NDL /NJH /NJS /NC /NS | Out-Null
+        if ($LASTEXITCODE -gt 7) {
+          throw "Failed to repair Windows runtime package '$relativePackage' from peer baseline with robocopy exit code $LASTEXITCODE"
+        }
+      }
+    }
+
+    return $true
   }
 
   function Ensure-WindowsElectronRuntimeNodeModules {
@@ -1664,6 +1988,14 @@ requires_openai_auth = false
     $existingRuntimeNodeModules = Join-Path $destUnpackedDistElectron 'runtime\node_modules'
     $existingUnpackedRoot = Split-Path -Parent $destUnpackedDistElectron
     $existingRootNodeModules = Join-Path $existingUnpackedRoot 'node_modules'
+    if (
+      (Test-WindowsElectronRuntimeNodeModules -NodeModulesRoot $existingRuntimeNodeModules) -or
+      (Test-WindowsElectronRuntimeNodeModules -NodeModulesRoot $existingRootNodeModules)
+    ) {
+      return
+    }
+
+    Repair-ManagedWindowsRuntimeBaselineFromPeerInstall | Out-Null
     if (
       (Test-WindowsElectronRuntimeNodeModules -NodeModulesRoot $existingRuntimeNodeModules) -or
       (Test-WindowsElectronRuntimeNodeModules -NodeModulesRoot $existingRootNodeModules)
@@ -1813,6 +2145,11 @@ requires_openai_auth = false
       Remove-Item -LiteralPath $staleCredentialStart -Force -ErrorAction SilentlyContinue
     }
   }
+
+  $earlyRepairArchivePresent = -not [string]::IsNullOrWhiteSpace($repairTempPath) -and (Test-Path -LiteralPath $repairTempPath -PathType Leaf)
+  $guestStepStartedAt = Get-Date
+  Install-ManagedRootNodeModulesRepairPayload -RepairArchivePath $repairTempPath
+  Add-GuestTiming -Name 'apply-root-package-repair-before-delta-assert' -StartedAt $guestStepStartedAt -Details "present=$earlyRepairArchivePresent"
 
   $guestStepStartedAt = Get-Date
   if ($hostSourceIsDirectory) {
@@ -2192,7 +2529,7 @@ try {
         continue
       }
       try {
-        Get-NetTCPConnection -LocalPort 49117,49118,49120 -State Listen -ErrorAction SilentlyContinue | ForEach-Object {
+        Get-NetTCPConnection -LocalPort 49117,49118,49119 -State Listen -ErrorAction SilentlyContinue | ForEach-Object {
           Add-Content -Path $log -Value ("listen=" + $_.LocalPort + ":" + $_.OwningProcess)
         }
       } catch {}
@@ -2227,12 +2564,20 @@ try {
 powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
 "@
   Set-Content -LiteralPath $startupScriptPath -Value $startupScript -Encoding ASCII
+  foreach ($launchPath in @($exePath, $startupRunnerPath, $startupScriptPath)) {
+    try {
+      if (Test-Path -LiteralPath $launchPath) {
+        Unblock-File -LiteralPath $launchPath -ErrorAction SilentlyContinue
+      }
+    } catch {}
+  }
   $scheduledTaskName = 'Aglit AI Prod Startup'
   $scheduledTaskAction = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$startupRunnerPath`""
-  $scheduledTaskTrigger = New-ScheduledTaskTrigger -AtLogOn -User $runtimeUserName
-  $scheduledTaskSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)
+  $scheduledTaskLogonTrigger = New-ScheduledTaskTrigger -AtLogOn -User $runtimeUserName
+  $scheduledTaskWatchdogTrigger = New-ScheduledTaskTrigger -Once -At ((Get-Date).AddMinutes(1)) -RepetitionInterval (New-TimeSpan -Minutes 1) -RepetitionDuration (New-TimeSpan -Days 3650)
   $scheduledTaskPrincipal = New-ScheduledTaskPrincipal -UserId $runtimeUserName -LogonType Interactive -RunLevel Highest
-  Register-ScheduledTask -TaskName $scheduledTaskName -Action $scheduledTaskAction -Trigger $scheduledTaskTrigger -Settings $scheduledTaskSettings -Principal $scheduledTaskPrincipal -Force | Out-Null
+  $scheduledTaskSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)
+  Register-ScheduledTask -TaskName $scheduledTaskName -Action $scheduledTaskAction -Trigger @($scheduledTaskLogonTrigger, $scheduledTaskWatchdogTrigger) -Principal $scheduledTaskPrincipal -Settings $scheduledTaskSettings -Force | Out-Null
   $bridgePath = Join-Path $startupDir 'Bridge To User.cmd'
   if (Test-Path -LiteralPath $bridgePath) {
     Remove-Item -LiteralPath $bridgePath -Force
@@ -2277,6 +2622,21 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
       Select-Object -ExpandProperty SessionId
   )
   $launchSessionId = if ($launchProcess) { [int]$launchProcess.SessionId } else { $null }
+  $activeConsoleUserName = $null
+  $activeConsoleSessionId = $null
+  $activeConsoleState = $null
+  try {
+    $quserOutput = (& quser 2>$null) -join "`n"
+    foreach ($line in ($quserOutput -split "`r?`n")) {
+      $normalizedLine = $line.TrimStart('>').Trim()
+      if ($normalizedLine -match '^(\S+)\s+console\s+(\d+)\s+(\S+)\b') {
+        $activeConsoleUserName = $Matches[1]
+        $activeConsoleSessionId = [int]$Matches[2]
+        $activeConsoleState = $Matches[3]
+        break
+      }
+    }
+  } catch {}
 
   $health = $null
   $guestStepStartedAt = Get-Date
@@ -2294,6 +2654,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
 
   if ($launchProcess -and $null -ne $launchSessionId -and -not ($explorerSessionIds -contains $launchSessionId)) {
     throw "Aglit AI launched outside an interactive Explorer desktop session. pid=$($launchProcess.Id) sessionId=$launchSessionId explorerSessionIds=$($explorerSessionIds -join ',')"
+  }
+  if ($null -eq $launchProcess) {
+    throw "Aglit AI launch verification failed: no Aglit AI.exe process was found after starting the interactive scheduled task."
+  }
+  if ($launchSessionId -ne 1 -or $activeConsoleSessionId -ne 1 -or $activeConsoleState -ne 'Active' -or $activeConsoleUserName -ne $runtimeUserName) {
+    throw "Aglit AI launched outside the required active console session. runtimeUser=$runtimeUserName activeConsoleUser=$activeConsoleUserName activeConsoleSessionId=$activeConsoleSessionId activeConsoleState=$activeConsoleState launchPid=$($launchProcess.Id) launchSessionId=$launchSessionId"
   }
 
   $managedRemoteAccessUpdate = $null
@@ -2432,6 +2798,90 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
     $processDiagnosticsError = $_.Exception.Message
   }
 
+  $runtimePortOwners = @()
+  $runtimePortDiagnosticsError = $null
+  try {
+    foreach ($port in @(49117, 49118, 49119)) {
+      $connections = @(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue)
+      foreach ($connection in $connections) {
+        $ownerProcess = Get-CimInstance Win32_Process -Filter "ProcessId = $($connection.OwningProcess)" -ErrorAction SilentlyContinue
+        $runtimePortOwners += [ordered]@{
+          port = [int]$port
+          pid = [int]$connection.OwningProcess
+          processName = if ($ownerProcess) { [string]$ownerProcess.Name } else { $null }
+          sessionId = if ($ownerProcess) { [int]$ownerProcess.SessionId } else { $null }
+          path = if ($ownerProcess) { [string]$ownerProcess.ExecutablePath } else { $null }
+        }
+      }
+    }
+  } catch {
+    $runtimePortDiagnosticsError = $_.Exception.Message
+  }
+
+  $recoveryTaskExists = $false
+  $recoveryTaskState = $null
+  try {
+    $recoveryTask = Get-ScheduledTask -TaskName 'Aglit AI Prod Interactive Recovery' -ErrorAction Stop
+    $recoveryTaskExists = $true
+    $recoveryTaskState = [string]$recoveryTask.State
+  } catch {}
+
+  $startupTaskExists = $false
+  $startupTaskState = $null
+  $startupTaskLastTaskResult = $null
+  $startupTaskTriggerCount = 0
+  try {
+    $startupTask = Get-ScheduledTask -TaskName $scheduledTaskName -ErrorAction Stop
+    $startupTaskExists = $true
+    $startupTaskState = [string]$startupTask.State
+    $startupTaskTriggerCount = @($startupTask.Triggers).Count
+    try {
+      $startupTaskInfo = Get-ScheduledTaskInfo -TaskName $scheduledTaskName -ErrorAction Stop
+      $startupTaskLastTaskResult = $startupTaskInfo.LastTaskResult
+    } catch {}
+  } catch {}
+
+  $runtimePortOwnerPids = @($runtimePortOwners | ForEach-Object { $_.pid } | Sort-Object -Unique)
+  $runtimePortSet = @($runtimePortOwners | ForEach-Object { $_.port } | Sort-Object -Unique)
+  $runtimePortsReady = (
+    $runtimePortDiagnosticsError -eq $null -and
+    $runtimePortOwners.Count -eq 3 -and
+    $runtimePortSet.Count -eq 3 -and
+    $runtimePortOwnerPids.Count -eq 1 -and
+    (@($runtimePortOwners | Where-Object {
+      $_.processName -eq 'Aglit AI.exe' -and
+      $_.sessionId -eq 1 -and
+      $_.path -eq $exePath
+    }).Count -eq 3)
+  )
+  $startupGates = [ordered]@{
+    activeConsoleUser = $activeConsoleUserName
+    activeConsoleSessionId = $activeConsoleSessionId
+    activeConsoleState = $activeConsoleState
+    launchPid = $launchProcess.Id
+    launchSessionId = $launchSessionId
+    interactiveSessionReady = ($launchSessionId -eq 1 -and $activeConsoleSessionId -eq 1 -and $activeConsoleState -eq 'Active' -and $activeConsoleUserName -eq $runtimeUserName)
+    runtimePortsReady = $runtimePortsReady
+    runtimePortOwners = $runtimePortOwners
+    runtimePortDiagnosticsError = $runtimePortDiagnosticsError
+    durableStartupTaskExists = $startupTaskExists
+    durableStartupTaskState = $startupTaskState
+    durableStartupTaskRunning = ($startupTaskExists -and $startupTaskState -eq 'Running')
+    durableStartupTaskTriggerCount = $startupTaskTriggerCount
+    durableStartupTaskLastTaskResult = $startupTaskLastTaskResult
+    temporaryRecoveryTaskAbsent = -not $recoveryTaskExists
+    temporaryRecoveryTaskState = $recoveryTaskState
+  }
+  if (-not $startupGates.runtimePortsReady) {
+    throw "Aglit AI runtime port verification failed: expected ports 49117/49118/49119 owned by one Aglit AI.exe in session 1 at $exePath. owners=$($runtimePortOwners | ConvertTo-Json -Depth 5 -Compress) error=$runtimePortDiagnosticsError"
+  }
+  if (-not $startupGates.temporaryRecoveryTaskAbsent) {
+    throw "Temporary recovery scheduled task still exists after install: Aglit AI Prod Interactive Recovery state=$recoveryTaskState"
+  }
+  if (-not $startupGates.durableStartupTaskRunning) {
+    throw "Managed Windows startup task is not running after install: $scheduledTaskName exists=$startupTaskExists state=$startupTaskState lastTaskResult=$startupTaskLastTaskResult triggers=$startupTaskTriggerCount"
+  }
+
   $appPrivacy = [ordered]@{
     policyKey = $privacyPolicyKey
   }
@@ -2448,14 +2898,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
   }
 
   $diagnosticsError = $null
-  if ($processDiagnosticsError -or $appPrivacyDiagnosticsError) {
+  if ($processDiagnosticsError -or $appPrivacyDiagnosticsError -or $runtimePortDiagnosticsError) {
     $diagnosticsError = [ordered]@{
       processes = $processDiagnosticsError
       appPrivacy = $appPrivacyDiagnosticsError
+      runtimePorts = $runtimePortDiagnosticsError
     }
   }
   $installStatus = 'health_not_ready'
-  if ([bool]$health) {
+  if ([bool]$health -and $startupGates.interactiveSessionReady -and $startupGates.runtimePortsReady -and $startupGates.temporaryRecoveryTaskAbsent -and $startupGates.durableStartupTaskRunning) {
     $installStatus = 'ok'
   }
   $launchPid = $null
@@ -2473,6 +2924,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
     runtimeProfileRoot = $runtimeProfileRoot
     copyMethod = [string]$payload.copyMethod
     health = $health
+    startupGates = $startupGates
     startupScheduledTask = $scheduledTaskName
     startupLogPath = $startupLogPath
     startupStdoutPath = $startupStdoutPath
@@ -2520,6 +2972,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
   try {
     Set-Content -LiteralPath $hostGuestInstallScriptPath -Value $guestInstallScriptBlock.ToString() -Encoding UTF8
     Copy-AppArtifactToGuest -VmName $VmName -Credential $cred -HostSource $hostGuestInstallScriptPath -GuestTempPath $guestInstallScriptTemp | Out-Null
+    $guestInstallTimeoutSeconds = [Math]::Max(120, $LaunchWaitSeconds + $GuestHealthWaitSeconds + 180)
     $installInvokeOutput = Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -ScriptBlock {
       param($scriptPath, $payloadPath)
 
@@ -2527,7 +2980,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
       if ($LASTEXITCODE -ne 0) {
         throw "Managed Windows guest installer exited with code $LASTEXITCODE"
       }
-    } -ArgumentList @($guestInstallScriptTemp, $guestInstallPayloadTemp) -MaxAttempts 1
+    } -ArgumentList @($guestInstallScriptTemp, $guestInstallPayloadTemp) -MaxAttempts 1 -TimeoutSeconds $guestInstallTimeoutSeconds
   } finally {
     Remove-Item -LiteralPath $hostGuestInstallScriptPath -Force -ErrorAction SilentlyContinue
   }

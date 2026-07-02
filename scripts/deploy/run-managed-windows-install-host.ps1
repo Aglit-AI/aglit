@@ -126,8 +126,43 @@ function Test-ManagedInstallResultSucceeded {
   } elseif ($null -ne $healthReadyValue -and [string]$healthReadyValue -ieq 'true') {
     $healthReady = $true
   }
+  $startupGates = $Result.startupGates
+  $interactiveSessionReady = $false
+  $runtimePortsReady = $false
+  $temporaryRecoveryTaskAbsent = $false
+  $durableStartupTaskRunning = $false
+  if ($null -ne $startupGates) {
+    if ($startupGates.interactiveSessionReady -is [bool]) {
+      $interactiveSessionReady = $startupGates.interactiveSessionReady
+    } elseif ($null -ne $startupGates.interactiveSessionReady -and [string]$startupGates.interactiveSessionReady -ieq 'true') {
+      $interactiveSessionReady = $true
+    }
+    if ($startupGates.runtimePortsReady -is [bool]) {
+      $runtimePortsReady = $startupGates.runtimePortsReady
+    } elseif ($null -ne $startupGates.runtimePortsReady -and [string]$startupGates.runtimePortsReady -ieq 'true') {
+      $runtimePortsReady = $true
+    }
+    if ($startupGates.temporaryRecoveryTaskAbsent -is [bool]) {
+      $temporaryRecoveryTaskAbsent = $startupGates.temporaryRecoveryTaskAbsent
+    } elseif ($null -ne $startupGates.temporaryRecoveryTaskAbsent -and [string]$startupGates.temporaryRecoveryTaskAbsent -ieq 'true') {
+      $temporaryRecoveryTaskAbsent = $true
+    }
+    if ($startupGates.durableStartupTaskRunning -is [bool]) {
+      $durableStartupTaskRunning = $startupGates.durableStartupTaskRunning
+    } elseif ($null -ne $startupGates.durableStartupTaskRunning -and [string]$startupGates.durableStartupTaskRunning -ieq 'true') {
+      $durableStartupTaskRunning = $true
+    }
+  }
 
-  return ($status -eq 'ok' -and $healthReady -eq $true -and -not [string]::IsNullOrWhiteSpace($appExe))
+  return (
+    $status -eq 'ok' -and
+    $healthReady -eq $true -and
+    -not [string]::IsNullOrWhiteSpace($appExe) -and
+    $interactiveSessionReady -eq $true -and
+    $runtimePortsReady -eq $true -and
+    $temporaryRecoveryTaskAbsent -eq $true -and
+    $durableStartupTaskRunning -eq $true
+  )
 }
 
 $argList = @(
@@ -223,7 +258,7 @@ try {
       }
     }
     if (-not $hasSuccessfulResult) {
-      Add-Content -LiteralPath $StderrPath -Value '[host-runner] install process exited 0 but did not emit explicit successful install result JSON with status=ok and healthReady=true'
+      Add-Content -LiteralPath $StderrPath -Value '[host-runner] install process exited 0 but did not emit explicit successful install result JSON with status=ok, healthReady=true, startupGates.interactiveSessionReady=true, startupGates.runtimePortsReady=true, startupGates.temporaryRecoveryTaskAbsent=true, and startupGates.durableStartupTaskRunning=true'
       $exitCode = 1
     } elseif ($stderrRaw -match '(?im)(^|\\b)(NativeCommandError|Error opening archive|Failed to extract managed runtime archive|Guest file copy verification failed)') {
       Add-Content -LiteralPath $StderrPath -Value '[host-runner] install process exited 0 but stderr contains a fatal install error'

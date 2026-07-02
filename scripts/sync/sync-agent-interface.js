@@ -18,9 +18,6 @@ const rootDir = path.resolve(__dirname, '..', '..');
 const toolIdsOutputPath = path.join(rootDir, 'packages/types/src/generated/tool-ids.ts');
 const toolSchemasDir = path.join(rootDir, 'packages/types/schema/tool-schemas');
 const disabledProviderSchemaFiles = new Set([
-  // Prefer provider-native imagegen in Codex sessions. The local p1_image
-  // mflux runtime is disabled until its runtime contract is reliable again.
-  'image/p1_image.yaml',
 ]);
 
 /**

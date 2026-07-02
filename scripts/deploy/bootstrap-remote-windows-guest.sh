@@ -154,6 +154,6 @@ echo "Uploading Windows guest bootstrap script to ${SSH_HOST}:${REMOTE_BOOTSTRAP
 "${SCP_CMD[@]}" "$REMOTE_BOOTSTRAP_SCRIPT" "${SSH_HOST}:${REMOTE_BOOTSTRAP_SCP_PATH}"
 
 echo "Running Windows guest bootstrap..."
-run_ssh "powershell -NoProfile -ExecutionPolicy Bypass -File '${REMOTE_BOOTSTRAP_PATH//\\/\\\\}' -VmName $(powershell_single_quote "$VM_NAME") -GuestUser $(powershell_single_quote "$GUEST_USER") -GuestPassword $(powershell_single_quote "$GUEST_PASSWORD") -TargetDiskSizeGb $TARGET_DISK_SIZE_GB"
+run_ssh "powershell -NoProfile -ExecutionPolicy Bypass -Command \"& $(powershell_single_quote "$REMOTE_BOOTSTRAP_PATH") -VmName $(powershell_single_quote "$VM_NAME") -GuestUser $(powershell_single_quote "$GUEST_USER") -GuestPassword $(powershell_single_quote "$GUEST_PASSWORD") -TargetDiskSizeGb $TARGET_DISK_SIZE_GB\""
 
 echo "Managed Windows guest bootstrap complete."

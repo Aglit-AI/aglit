@@ -25,6 +25,14 @@ type ManagedRegistryDeviceIdentity = {
   publicKeyFingerprint?: string;
 };
 
+type ManagedRegistryIosDevice = {
+  name?: string;
+  udid?: string;
+  bridgeUrl?: string;
+  bundleId?: string;
+  passcode?: string;
+};
+
 type ManagedRegistryDevice = {
   deviceId?: string;
   deviceName: string;
@@ -43,6 +51,7 @@ type ManagedRegistryDevice = {
     requireTwoFactor?: boolean;
   };
   workspaces?: ManagedRegistryWorkspace[];
+  iosDevices?: ManagedRegistryIosDevice[];
   deviceIdentity?: ManagedRegistryDeviceIdentity;
 };
 
@@ -64,6 +73,21 @@ const normalizeWorkspaceIds = (device: ManagedRegistryDevice): string[] =>
     )
   );
 
+const normalizeIosDevices = (value: unknown): ManagedRegistryIosDevice[] =>
+  Array.isArray(value)
+    ? value
+        .filter(entry => entry && typeof entry === 'object')
+        .map(entry => entry as Record<string, unknown>)
+        .map(entry => ({
+          name: normalizeString(entry.name) || undefined,
+          udid: normalizeString(entry.udid) || undefined,
+          bridgeUrl: normalizeString(entry.bridgeUrl) || undefined,
+          bundleId: normalizeString(entry.bundleId) || undefined,
+          passcode: normalizeString(entry.passcode) || undefined,
+        }))
+        .filter(entry => entry.name || entry.udid || entry.bridgeUrl || entry.bundleId)
+    : [];
+
 const normalizeManagedRequireTwoFactor = (device: ManagedRegistryDevice): boolean =>
   device.remoteAccess?.requireTwoFactor === true;
 
@@ -76,7 +100,9 @@ const resolveRolloutHostDns = (device: ManagedRegistryDevice): string =>
 const resolveHostUser = (device: ManagedRegistryDevice): string =>
   device.platform === 'mac' && resolveRolloutHostDns(device).startsWith('allens-')
     ? 'allen'
-    : DEFAULT_HOST_USER;
+    : device.platform === 'win' && resolveRolloutHostDns(device).startsWith('allens-windows.')
+      ? 'shiki'
+      : DEFAULT_HOST_USER;
 
 const normalizeDevice = (value: unknown): ManagedRegistryDevice | null => {
   if (!value || typeof value !== 'object') {
@@ -124,6 +150,7 @@ const normalizeDevice = (value: unknown): ManagedRegistryDevice | null => {
     workspaces: Array.isArray(record.workspaces)
       ? (record.workspaces as ManagedRegistryWorkspace[])
       : [],
+    iosDevices: normalizeIosDevices(record.iosDevices),
     deviceIdentity:
       record.deviceIdentity && typeof record.deviceIdentity === 'object'
         ? (record.deviceIdentity as ManagedRegistryDeviceIdentity)
@@ -223,9 +250,8 @@ const findRolloutDevice = (
       if (device.platform !== platform || device.rolloutEnabled !== true) {
         return false;
       }
-      const isMacHostRuntime =
-        platform === 'mac' && normalizeRuntimeTarget(device.runtimeTarget) === 'host';
-      if (!isMacHostRuntime && !device.vmName) {
+      const isHostRuntime = normalizeRuntimeTarget(device.runtimeTarget) === 'host';
+      if (!isHostRuntime && !device.vmName) {
         return false;
       }
       if (normalizedDeviceId) {
@@ -233,7 +259,7 @@ const findRolloutDevice = (
       }
       return (
         resolveRolloutHostDns(device) === normalizedHostId ||
-        (isMacHostRuntime && device.dns === normalizedHostId)
+        (isHostRuntime && device.dns === normalizedHostId)
       );
     }) ?? null
   );
@@ -280,6 +306,7 @@ if (command === 'resolve-windows') {
       hostUser: resolveHostUser(device),
       hostId: resolveRolloutHostDns(device),
       hostName: resolveRolloutHostDns(device),
+      runtimeTarget: normalizeRuntimeTarget(device.runtimeTarget),
       vmName: device.vmName,
       managedDeviceId: device.deviceId ?? '',
       managedDeviceName: device.deviceName,
@@ -339,6 +366,7 @@ if (command === 'resolve-windows') {
         emailTaskTriggersEnabled: device.emailTaskTriggers?.enabled === true,
         requireAnywhereAccessTwoFactor: normalizeManagedRequireTwoFactor(device),
         managedWorkspaceIds: normalizeWorkspaceIds(device),
+        iosDevices: device.iosDevices ?? [],
         deviceIdentity: identity,
       };
     });
@@ -376,6 +404,7 @@ if (command === 'resolve-windows') {
         emailTaskTriggersEnabled: device.emailTaskTriggers?.enabled === true,
         requireAnywhereAccessTwoFactor: normalizeManagedRequireTwoFactor(device),
         managedWorkspaceIds: normalizeWorkspaceIds(device),
+        iosDevices: device.iosDevices ?? [],
         deviceIdentity: identity,
       };
     });

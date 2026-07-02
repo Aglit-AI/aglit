@@ -1,0 +1,277 @@
+param(
+  [Parameter(Mandatory = $true)]
+  [string]$HostSource,
+  [string]$ManagedDeviceId = '',
+  [string]$ManagedDeviceName = '',
+  [string]$ManagedWorkspaceIds = '',
+  [string]$ManagedDevicePrivateKeyBase64 = '',
+  [switch]$UnpackedRuntimeOnly,
+  [int]$HealthWaitSeconds = 90
+)
+
+$ErrorActionPreference = 'Stop'
+
+function Write-JsonResult {
+  param([hashtable]$Value)
+  $Value | ConvertTo-Json -Compress -Depth 8
+}
+
+function Copy-DirectoryContents {
+  param(
+    [Parameter(Mandatory = $true)][string]$Source,
+    [Parameter(Mandatory = $true)][string]$Destination
+  )
+  if (-not (Test-Path -LiteralPath $Source)) {
+    throw "Source directory does not exist: $Source"
+  }
+  if (-not (Test-Path -LiteralPath $Destination)) {
+    New-Item -ItemType Directory -Path $Destination -Force | Out-Null
+  }
+  Get-ChildItem -LiteralPath $Source -Force | ForEach-Object {
+    if (($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+      return
+    }
+    if ($_.PSIsContainer) {
+      $childDestination = Join-Path $Destination $_.Name
+      New-Item -ItemType Directory -Path $childDestination -Force | Out-Null
+      & robocopy $_.FullName $childDestination /E /XJ /NFL /NDL /NJH /NJS /NP | Out-Null
+      if ($LASTEXITCODE -gt 7) {
+        throw "robocopy failed copying $($_.FullName) to $childDestination with exit code $LASTEXITCODE"
+      }
+    } else {
+      Copy-Item -LiteralPath $_.FullName -Destination $Destination -Force
+    }
+  }
+}
+
+function Resolve-PayloadRoot {
+  param([string]$Source)
+  if (-not (Test-Path -LiteralPath $Source)) {
+    throw "Managed host payload does not exist: $Source"
+  }
+  if ((Get-Item -LiteralPath $Source).PSIsContainer) {
+    return $Source
+  }
+
+  $extractRoot = Join-Path $env:TEMP ("aglit-host-runtime-" + [guid]::NewGuid().ToString('N'))
+  New-Item -ItemType Directory -Path $extractRoot -Force | Out-Null
+  & tar -xf $Source -C $extractRoot
+  if ($LASTEXITCODE -ne 0) {
+    throw "Unable to extract managed host payload: $Source"
+  }
+  $children = @(Get-ChildItem -LiteralPath $extractRoot -Force)
+  if ($children.Count -eq 1 -and $children[0].PSIsContainer) {
+    return $children[0].FullName
+  }
+  return $extractRoot
+}
+
+function Stop-AglitRuntime {
+  Get-CimInstance Win32_Process |
+    Where-Object {
+      $_.Name -ieq 'Aglit AI.exe' -or
+      ($_.CommandLine -like '*Aglit AI Prod*') -or
+      ($_.CommandLine -like '*app.asar.unpacked*cloudflared*')
+    } |
+    ForEach-Object {
+      try { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } catch {}
+    }
+}
+
+function Wait-Health {
+  param([int]$TimeoutSeconds)
+  $deadline = (Get-Date).AddSeconds([Math]::Max(5, $TimeoutSeconds))
+  $lastError = ''
+  while ((Get-Date) -lt $deadline) {
+    try {
+      $response = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:49118/remote-access/api/health' -TimeoutSec 5
+      if ($response.StatusCode -eq 200) {
+        return [pscustomobject]@{
+          ok = $true
+          status = $response.StatusCode
+          body = $response.Content
+        }
+      }
+    } catch {
+      $lastError = $_.Exception.Message
+    }
+    Start-Sleep -Seconds 2
+  }
+  return [pscustomobject]@{
+    ok = $false
+    status = 0
+    error = $lastError
+  }
+}
+
+function Resolve-IncomingDistElectron {
+  param([Parameter(Mandatory = $true)][string]$Root)
+  foreach ($candidate in @(
+    (Join-Path $Root 'dist-electron'),
+    (Join-Path $Root 'app.asar.unpacked\dist-electron'),
+    (Join-Path $Root 'resources\app.asar.unpacked\dist-electron')
+  )) {
+    if (Test-Path -LiteralPath $candidate) {
+      return $candidate
+    }
+  }
+  $directDesktopMain = Join-Path $Root 'desktop-app\electron\main.js'
+  if (Test-Path -LiteralPath $directDesktopMain) {
+    return $Root
+  }
+  return $null
+}
+
+function Clear-WindowsSdkIpcHelperPath {
+  param([Parameter(Mandatory = $true)][string]$UserDataRoot)
+  $ipcPath = Join-Path $UserDataRoot 'ipc\sdk-ipc.json'
+  if (-not (Test-Path -LiteralPath $ipcPath -PathType Leaf)) {
+    return
+  }
+  try {
+    $config = Get-Content -LiteralPath $ipcPath -Raw | ConvertFrom-Json
+    if ($null -ne $config.PSObject.Properties['helperPath']) {
+      $config.PSObject.Properties.Remove('helperPath')
+      $config | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $ipcPath -Encoding UTF8
+    }
+  } catch {
+    Remove-Item -LiteralPath $ipcPath -Force -ErrorAction SilentlyContinue
+  }
+}
+
+function Remove-ExtractedReparsePoints {
+  param([Parameter(Mandatory = $true)][string]$Root)
+  Get-ChildItem -LiteralPath $Root -Force -Recurse -Attributes ReparsePoint -ErrorAction SilentlyContinue |
+    Sort-Object { $_.FullName.Length } -Descending |
+    ForEach-Object {
+      Remove-Item -LiteralPath $_.FullName -Force -Recurse -ErrorAction SilentlyContinue
+    }
+}
+
+$payloadRoot = Resolve-PayloadRoot -Source $HostSource
+Remove-ExtractedReparsePoints -Root $payloadRoot
+$targetRoot = Join-Path $env:USERPROFILE 'Apps\Aglit AI Prod'
+$resourcesRoot = Join-Path $targetRoot 'resources'
+$userDataRoot = Join-Path $env:APPDATA 'Aglit AI'
+$startupDir = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup'
+$startupScriptPath = Join-Path $startupDir 'Start Aglit AI Prod.ps1'
+$appExe = Join-Path $targetRoot 'Aglit AI.exe'
+
+Stop-AglitRuntime
+New-Item -ItemType Directory -Path $targetRoot, $resourcesRoot, $userDataRoot, $startupDir -Force | Out-Null
+
+if ($UnpackedRuntimeOnly) {
+  $runtimeRoot = Join-Path $resourcesRoot 'app.asar.unpacked'
+  New-Item -ItemType Directory -Path $runtimeRoot -Force | Out-Null
+  $incomingUnpacked = Join-Path $payloadRoot 'app.asar.unpacked'
+  if (Test-Path -LiteralPath $incomingUnpacked) {
+    Copy-DirectoryContents -Source $incomingUnpacked -Destination $runtimeRoot
+  }
+  $incomingDistElectron = Resolve-IncomingDistElectron -Root $payloadRoot
+  if ([string]::IsNullOrWhiteSpace($incomingDistElectron) -or -not (Test-Path -LiteralPath $incomingDistElectron)) {
+    throw "Managed host runtime-only payload is missing dist-electron at $payloadRoot"
+  }
+  if (Test-Path -LiteralPath $incomingDistElectron) {
+    $destinationDistElectron = Join-Path $runtimeRoot 'dist-electron'
+    if (Test-Path -LiteralPath $destinationDistElectron) {
+      Remove-Item -LiteralPath $destinationDistElectron -Recurse -Force
+    }
+    Copy-DirectoryContents -Source $incomingDistElectron -Destination $destinationDistElectron
+  }
+  foreach ($resourceName in @('dist', 'workspaces', 'action-tools', 'chrome-extension', 'managed-windows-payload.json')) {
+    $incoming = Join-Path $payloadRoot $resourceName
+    if (Test-Path -LiteralPath $incoming) {
+      $destination = Join-Path $resourcesRoot $resourceName
+      if ((Get-Item -LiteralPath $incoming).PSIsContainer) {
+        Copy-DirectoryContents -Source $incoming -Destination $destination
+      } else {
+        Copy-Item -LiteralPath $incoming -Destination $destination -Force
+      }
+    }
+  }
+} else {
+  $incomingResources = if (Test-Path -LiteralPath (Join-Path $payloadRoot 'resources')) {
+    Join-Path $payloadRoot 'resources'
+  } else {
+    $payloadRoot
+  }
+  Copy-DirectoryContents -Source $incomingResources -Destination $resourcesRoot
+}
+
+if (-not (Test-Path -LiteralPath $appExe)) {
+  $payloadAppExe = Get-ChildItem -LiteralPath $payloadRoot -Recurse -Filter 'Aglit AI.exe' -ErrorAction SilentlyContinue |
+    Select-Object -First 1
+  if ($null -ne $payloadAppExe) {
+    Copy-Item -LiteralPath $payloadAppExe.FullName -Destination $appExe -Force
+  }
+}
+if (-not (Test-Path -LiteralPath $appExe)) {
+  throw "Managed host runtime is missing Aglit AI.exe at $appExe"
+}
+
+if (-not [string]::IsNullOrWhiteSpace($ManagedDevicePrivateKeyBase64)) {
+  [IO.File]::WriteAllBytes(
+    (Join-Path $userDataRoot 'app-rsa-key.pem'),
+    [Convert]::FromBase64String($ManagedDevicePrivateKeyBase64)
+  )
+}
+
+Clear-WindowsSdkIpcHelperPath -UserDataRoot $userDataRoot
+
+$settingsPath = Join-Path $userDataRoot 'system-settings.json'
+$settings = @{}
+if (Test-Path -LiteralPath $settingsPath) {
+  try {
+    $settingsObject = Get-Content -LiteralPath $settingsPath -Raw | ConvertFrom-Json
+    foreach ($property in $settingsObject.PSObject.Properties) {
+      $settings[$property.Name] = $property.Value
+    }
+  } catch {}
+}
+if (-not [string]::IsNullOrWhiteSpace($ManagedDeviceId)) {
+  $settings.remoteAccessDeviceId = $ManagedDeviceId
+}
+if (-not [string]::IsNullOrWhiteSpace($ManagedDeviceName)) {
+  $settings.remoteAccessDeviceName = $ManagedDeviceName
+}
+$settings | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $settingsPath -Encoding UTF8
+
+$startupPowerShell = @"
+`$env:NODE_ENV = 'production'
+`$env:AGLIT_RUNTIME_MODE = 'production'
+`$env:AGLIT_IS_PACKAGED = '1'
+`$env:AGLIT_MANAGED_DEVICE = '1'
+`$env:AGLIT_MANAGED_START_HIDDEN = '1'
+`$env:AGLIT_DISABLE_BACKGROUND_THROTTLING = '1'
+`$env:AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS = '1'
+`$env:AGLIT_SKIP_STARTUP_RUNTIME_ENSURE = '1'
+`$env:AGLIT_REMOTE_ACCESS_DEVICE_ID = '$($ManagedDeviceId.Replace("'", "''"))'
+`$env:AGLIT_MANAGED_DEVICE_ID = '$($ManagedDeviceId.Replace("'", "''"))'
+`$env:AGLIT_REMOTE_ACCESS_DEVICE_NAME = '$($ManagedDeviceName.Replace("'", "''"))'
+`$env:AGLIT_MANAGED_WORKSPACE_IDS = '$($ManagedWorkspaceIds.Replace("'", "''"))'
+Start-Process -FilePath '$($appExe.Replace("'", "''"))' -ArgumentList @('--aglit-managed-start-hidden') -WindowStyle Hidden
+"@
+$startupPowerShell | Set-Content -LiteralPath $startupScriptPath -Encoding UTF8
+
+$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$startupScriptPath`""
+$trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
+$principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Highest
+$settingsSet = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
+Register-ScheduledTask -TaskName 'Aglit AI Prod Startup' -Action $action -Trigger $trigger -Principal $principal -Settings $settingsSet -Force | Out-Null
+
+Start-ScheduledTask -TaskName 'Aglit AI Prod Startup'
+$health = Wait-Health -TimeoutSeconds $HealthWaitSeconds
+
+Write-JsonResult @{
+  status = if ($health.ok) { 'ok' } else { 'failed' }
+  runtimeTarget = 'host'
+  targetRoot = $targetRoot
+  appExe = $appExe
+  managedDeviceId = $ManagedDeviceId
+  healthReady = [bool]$health.ok
+  health = $health
+}
+
+if (-not $health.ok) {
+  exit 1
+}

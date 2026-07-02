@@ -31,6 +31,7 @@ EOF
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 MANAGED_DEVICE_REGISTRY_PATH="$ROOT_DIR/packages/public-api/src/worker/managed-device-registry.json"
 REMOTE_INSTALL_SCRIPT="$ROOT_DIR/scripts/deploy/install-managed-windows-app.ps1"
+REMOTE_HOST_RUNTIME_INSTALL_SCRIPT="$ROOT_DIR/scripts/deploy/install-managed-windows-host-runtime.ps1"
 REMOTE_HOST_RUNNER_SCRIPT="$ROOT_DIR/scripts/deploy/run-managed-windows-install-host.ps1"
 REMOTE_HOST_SSH_SCRIPT="$ROOT_DIR/scripts/deploy/ensure-managed-windows-host-ssh.ps1"
 HOST_ID=""
@@ -320,6 +321,10 @@ verify_managed_guest_anywhere_access() {
   done
 
   if [[ "$is_ready" != "1" ]]; then
+    if public_remote_access_health_ready "$device_id"; then
+      echo "Managed Windows public alias is healthy for ${device_id}; continuing despite remote-user-access readiness timeout." >&2
+      return 0
+    fi
     echo "Managed Windows guest did not report ready Anywhere Access with an active tunnel URL for ${device_id}" >&2
     return 1
   fi
@@ -403,6 +408,10 @@ if [[ ! -f "$REMOTE_INSTALL_SCRIPT" ]]; then
   echo "Managed Windows install helper not found: $REMOTE_INSTALL_SCRIPT" >&2
   exit 1
 fi
+if [[ ! -f "$REMOTE_HOST_RUNTIME_INSTALL_SCRIPT" ]]; then
+  echo "Managed Windows host-runtime install helper not found: $REMOTE_HOST_RUNTIME_INSTALL_SCRIPT" >&2
+  exit 1
+fi
 if [[ ! -f "$REMOTE_HOST_RUNNER_SCRIPT" ]]; then
   echo "Managed Windows host runner not found: $REMOTE_HOST_RUNNER_SCRIPT" >&2
   exit 1
@@ -430,7 +439,10 @@ HOST_USER="$(
   printf '%s' "$resolved_host_json" | node -e 'const fs=require("fs"); const data=JSON.parse(fs.readFileSync(0,"utf8")); process.stdout.write(data.hostUser);'
 )"
 VM_NAME="$(
-  printf '%s' "$resolved_host_json" | node -e 'const fs=require("fs"); const data=JSON.parse(fs.readFileSync(0,"utf8")); process.stdout.write(data.vmName);'
+  printf '%s' "$resolved_host_json" | node -e 'const fs=require("fs"); const data=JSON.parse(fs.readFileSync(0,"utf8")); process.stdout.write(data.vmName || "");'
+)"
+RUNTIME_TARGET="$(
+  printf '%s' "$resolved_host_json" | node -e 'const fs=require("fs"); const data=JSON.parse(fs.readFileSync(0,"utf8")); process.stdout.write(data.runtimeTarget || "vm");'
 )"
 MANAGED_DEVICE_ID="$(
   printf '%s' "$resolved_host_json" | node -e 'const fs=require("fs"); const data=JSON.parse(fs.readFileSync(0,"utf8")); process.stdout.write(data.managedDeviceId || "");'
@@ -449,7 +461,7 @@ MANAGED_ACCOUNT_PATH="$ROOT_DIR/packages/managed-devices/secrets/accounts/$MANAG
 if [[ -f "$MANAGED_ACCOUNT_PATH" ]]; then
   MANAGED_DEVICE_ACCOUNTS_BASE64="$(base64 < "$MANAGED_ACCOUNT_PATH" | tr -d '\n')"
 fi
-if [[ "$ALLOW_DISRUPTIVE_CUTOVER" != "1" ]]; then
+if [[ "$RUNTIME_TARGET" != "host" && "$ALLOW_DISRUPTIVE_CUTOVER" != "1" ]]; then
   alias_state="not ready"
   if [[ -n "$MANAGED_DEVICE_ID" ]] && public_remote_access_health_ready "$MANAGED_DEVICE_ID"; then
     alias_state="healthy"
@@ -489,6 +501,7 @@ fi
 if [[ -z "$HOST_RUNNER_SCRIPT_PATH" ]]; then
   HOST_RUNNER_SCRIPT_PATH="__REMOTE_HOME__\\run-managed-windows-install-host.ps1"
 fi
+HOST_RUNTIME_INSTALL_SCRIPT_PATH="__REMOTE_HOME__\\install-managed-windows-host-runtime.ps1"
 HOST_SSH_SCRIPT_PATH="__REMOTE_HOME__\\ensure-managed-windows-host-ssh.ps1"
 
 PASSWORD_SOURCE="none"
@@ -501,6 +514,9 @@ elif [[ -n "${AGLIT_MANAGED_WINDOWS_HOST_PASSWORD:-}" ]]; then
 elif [[ -n "${IRIS_PASSWORD:-}" ]]; then
   PASSWORD="${IRIS_PASSWORD}"
   PASSWORD_SOURCE="IRIS_PASSWORD"
+elif [[ "$RUNTIME_TARGET" == "host" ]]; then
+  PASSWORD=""
+  PASSWORD_SOURCE="publickey-host-runtime"
 else
   PASSWORD="$GUEST_PASSWORD"
   PASSWORD_SOURCE="guest-password-fallback"
@@ -572,16 +588,19 @@ HOST_STAGING_PATH="${HOST_STAGING_PATH/__REMOTE_HOME__/$REMOTE_HOME_WINDOWS}"
 HOST_REPAIR_PACKAGE_PATH="${HOST_REPAIR_PACKAGE_PATH/__REMOTE_HOME__/$REMOTE_HOME_WINDOWS}"
 HOST_INSTALL_SCRIPT_PATH="${HOST_INSTALL_SCRIPT_PATH/__REMOTE_HOME__/$REMOTE_HOME_WINDOWS}"
 HOST_RUNNER_SCRIPT_PATH="${HOST_RUNNER_SCRIPT_PATH/__REMOTE_HOME__/$REMOTE_HOME_WINDOWS}"
+HOST_RUNTIME_INSTALL_SCRIPT_PATH="${HOST_RUNTIME_INSTALL_SCRIPT_PATH/__REMOTE_HOME__/$REMOTE_HOME_WINDOWS}"
 HOST_SSH_SCRIPT_PATH="${HOST_SSH_SCRIPT_PATH/__REMOTE_HOME__/$REMOTE_HOME_WINDOWS}"
 
 HOST_STAGING_BASENAME="$(windows_basename "$HOST_STAGING_PATH")"
 HOST_INSTALL_SCRIPT_BASENAME="$(windows_basename "$HOST_INSTALL_SCRIPT_PATH")"
 HOST_RUNNER_SCRIPT_BASENAME="$(windows_basename "$HOST_RUNNER_SCRIPT_PATH")"
+HOST_RUNTIME_INSTALL_SCRIPT_BASENAME="$(windows_basename "$HOST_RUNTIME_INSTALL_SCRIPT_PATH")"
 HOST_SSH_SCRIPT_BASENAME="$(windows_basename "$HOST_SSH_SCRIPT_PATH")"
 HOST_STAGING_SCP_PATH="$(to_scp_remote_path "$HOST_STAGING_PATH")"
 HOST_REPAIR_PACKAGE_SCP_PATH="$(to_scp_remote_path "$HOST_REPAIR_PACKAGE_PATH")"
 HOST_INSTALL_SCRIPT_SCP_PATH="$(to_scp_remote_path "$HOST_INSTALL_SCRIPT_PATH")"
 HOST_RUNNER_SCRIPT_SCP_PATH="$(to_scp_remote_path "$HOST_RUNNER_SCRIPT_PATH")"
+HOST_RUNTIME_INSTALL_SCRIPT_SCP_PATH="$(to_scp_remote_path "$HOST_RUNTIME_INSTALL_SCRIPT_PATH")"
 HOST_SSH_SCRIPT_SCP_PATH="$(to_scp_remote_path "$HOST_SSH_SCRIPT_PATH")"
 HOST_CONFIG_PATH="${REMOTE_HOME_WINDOWS}\\managed-install-config.json"
 HOST_CONFIG_SCP_PATH="$(to_scp_remote_path "$HOST_CONFIG_PATH")"
@@ -590,6 +609,62 @@ HOST_INSTALL_STDERR_PATH="${REMOTE_HOME_WINDOWS}\\managed-install-${RUN_ID}.stde
 HOST_INSTALL_EXIT_PATH="${REMOTE_HOME_WINDOWS}\\managed-install-${RUN_ID}.exitcode"
 LOCAL_CONFIG_PATH="$(mktemp)"
 trap 'rm -f "$LOCAL_CONFIG_PATH"' EXIT
+
+if [[ "$RUNTIME_TARGET" == "host" ]]; then
+  echo "Deploying managed Windows host runtime to ${SSH_HOST} (device=${MANAGED_DEVICE_ID:-unknown})"
+  if [[ "$SKIP_ARTIFACT_UPLOAD" == "1" ]]; then
+    echo "Skipping Windows managed artifact upload; reusing ${HOST_STAGING_PATH}"
+    run_timed "verify-reused-artifact" run_ssh "powershell -NoProfile -Command \"if (-not (Test-Path -LiteralPath '${HOST_STAGING_PATH//\\/\\\\}')) { throw 'Missing reusable host artifact: ${HOST_STAGING_PATH//\\/\\\\}' }\""
+  else
+    run_timed "reset-host-runtime-staging-paths" run_ssh "powershell -NoProfile -Command \"\$paths = @('${HOST_STAGING_PATH//\\/\\\\}', '${HOST_RUNTIME_INSTALL_SCRIPT_PATH//\\/\\\\}'); foreach (\$path in \$paths) { if (-not [string]::IsNullOrWhiteSpace(\$path) -and (Test-Path -LiteralPath \$path)) { Remove-Item -LiteralPath \$path -Recurse -Force } }\""
+    run_timed "ensure-host-runtime-staging-directories" run_ssh "powershell -NoProfile -Command \"\$dirs = @([System.IO.Path]::GetDirectoryName('${HOST_STAGING_PATH//\\/\\\\}'), [System.IO.Path]::GetDirectoryName('${HOST_RUNTIME_INSTALL_SCRIPT_PATH//\\/\\\\}')); foreach (\$dir in \$dirs | Select-Object -Unique) { if (-not [string]::IsNullOrWhiteSpace(\$dir) -and -not (Test-Path -LiteralPath \$dir)) { New-Item -ItemType Directory -Path \$dir -Force | Out-Null } }\""
+    echo "Uploading Windows managed artifact to ${SSH_HOST}:${HOST_STAGING_PATH}"
+    if [[ -d "$SOURCE_APP" ]]; then
+      run_timed "upload-host-runtime-artifact-directory" run_scp -r "$SOURCE_APP" "${SSH_HOST}:${HOST_STAGING_SCP_PATH}"
+    else
+      run_timed "upload-host-runtime-artifact-file" run_scp "$SOURCE_APP" "${SSH_HOST}:${HOST_STAGING_SCP_PATH}"
+    fi
+  fi
+  echo "Uploading managed Windows host-runtime installer to ${SSH_HOST}:${HOST_RUNTIME_INSTALL_SCRIPT_PATH}"
+  run_timed "upload-host-runtime-installer" run_scp "$REMOTE_HOST_RUNTIME_INSTALL_SCRIPT" "${SSH_HOST}:${HOST_RUNTIME_INSTALL_SCRIPT_SCP_PATH}"
+  host_runtime_args=(
+    "-ExecutionPolicy" "Bypass"
+    "-NoProfile"
+    "-File" "${HOST_RUNTIME_INSTALL_SCRIPT_PATH//\\/\\\\}"
+    "-HostSource" "${HOST_STAGING_PATH//\\/\\\\}"
+    "-HealthWaitSeconds" "$GUEST_HEALTH_WAIT_SECONDS"
+  )
+  if [[ -n "$MANAGED_DEVICE_ID" ]]; then
+    host_runtime_args+=("-ManagedDeviceId" "$MANAGED_DEVICE_ID")
+  fi
+  if [[ -n "$MANAGED_DEVICE_NAME" ]]; then
+    host_runtime_args+=("-ManagedDeviceName" "$MANAGED_DEVICE_NAME")
+  fi
+  if [[ -n "$MANAGED_WORKSPACE_IDS" ]]; then
+    host_runtime_args+=("-ManagedWorkspaceIds" "$MANAGED_WORKSPACE_IDS")
+  fi
+  if [[ -n "$MANAGED_DEVICE_PRIVATE_KEY_BASE64" ]]; then
+    host_runtime_args+=("-ManagedDevicePrivateKeyBase64" "$MANAGED_DEVICE_PRIVATE_KEY_BASE64")
+  fi
+  if [[ "$UNPACKED_RUNTIME_ONLY" == "1" ]]; then
+    host_runtime_args+=("-UnpackedRuntimeOnly")
+  fi
+  HOST_RUNTIME_ARG_JSON="$(
+    node -e 'const args = process.argv.slice(1); process.stdout.write(JSON.stringify(args));' -- "${host_runtime_args[@]}"
+  )"
+  HOST_RUNTIME_ARG_JSON_B64="$(printf '%s' "$HOST_RUNTIME_ARG_JSON" | base64 | tr -d '\n')"
+  run_timed "run-host-runtime-installer" run_ssh "powershell -NoProfile -Command \"\$json = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('$(printf '%s' "$HOST_RUNTIME_ARG_JSON_B64")')); \$argList = ConvertFrom-Json \$json; & powershell.exe @argList\""
+  if [[ -n "$MANAGED_DEVICE_ID" ]]; then
+    if ! public_remote_access_health_ready "$MANAGED_DEVICE_ID"; then
+      echo "Managed Windows public alias did not become healthy for host runtime $MANAGED_DEVICE_ID." >&2
+      exit 1
+    fi
+  fi
+  log_timing "windows-host-runtime-deploy-total" "$DEPLOY_STARTED_AT"
+  echo "Managed Windows host-runtime deploy finished via ${SSH_HOST}"
+  exit 0
+fi
+
 node -e '
 const fs = require("fs");
 const [
@@ -669,7 +744,7 @@ if [[ -n "$REPAIR_PACKAGE_ARCHIVE" ]]; then
   echo "Checking Windows guest preserved root package baseline before repair upload..."
   repair_check_started_at="$(now_epoch)"
   repair_status="$(
-    capture_ssh "powershell -NoProfile -Command \"\$ProgressPreference = 'SilentlyContinue'; \$vm = $(powershell_single_quote "$VM_NAME"); \$user = $(powershell_single_quote "$GUEST_USER"); \$password = $(powershell_single_quote "$GUEST_PASSWORD"); \$pw = ConvertTo-SecureString \$password -AsPlainText -Force; \$cred = [pscredential]::new(\$user, \$pw); \$required = @('package.json','node_modules\\@openai\\codex\\package.json','node_modules\\@openai\\codex-win32-x64\\package.json','node_modules\\@openai\\codex-win32-x64\\vendor\\x86_64-pc-windows-msvc\\codex\\codex.exe','node_modules\\debug\\package.json','node_modules\\long\\package.json','node_modules\\playwright\\package.json','node_modules\\playwright-core\\package.json'); \$forbidden = @('node_modules\\@hurdlegroup\\robotjs','node_modules\\better-sqlite3','node_modules\\cloudflared','node_modules\\electron','node_modules\\fsevents','node_modules\\node-pty','node_modules\\sharp'); \$result = Invoke-Command -VMName \$vm -Credential \$cred -ScriptBlock { param(\$Required,\$Forbidden); \$roots = Get-ChildItem -Path 'C:\\Users' -Directory -ErrorAction SilentlyContinue | ForEach-Object { Join-Path \$_.FullName 'Apps\\Aglit AI Prod\\resources\\app.asar.unpacked' } | Where-Object { Test-Path -LiteralPath \$_ }; foreach (\$root in \$roots) { \$missing = @(\$Required | Where-Object { -not (Test-Path -LiteralPath (Join-Path \$root \$_)) }); \$presentForbidden = @(\$Forbidden | Where-Object { Test-Path -LiteralPath (Join-Path \$root \$_) }); if (\$missing.Count -eq 0 -and \$presentForbidden.Count -eq 0) { return @{ status='OK'; root=\$root } } }; return @{ status='MISSING'; roots=@(\$roots) } } -ArgumentList @(,\$required),@(,\$forbidden); \$result | ConvertTo-Json -Compress\"" 2>/dev/null || true
+    capture_ssh "powershell -NoProfile -Command \"\$ProgressPreference = 'SilentlyContinue'; \$vm = $(powershell_single_quote "$VM_NAME"); \$user = $(powershell_single_quote "$GUEST_USER"); \$password = $(powershell_single_quote "$GUEST_PASSWORD"); \$pw = ConvertTo-SecureString \$password -AsPlainText -Force; \$cred = [pscredential]::new(\$user, \$pw); \$required = @('package.json','node_modules\\@openai\\codex\\package.json','node_modules\\@openai\\codex-win32-x64\\package.json','node_modules\\@openai\\codex-win32-x64\\vendor\\x86_64-pc-windows-msvc\\codex\\codex.exe','node_modules\\debug\\package.json','node_modules\\long\\package.json','node_modules\\playwright\\package.json','node_modules\\playwright-core\\package.json'); \$forbidden = @('node_modules\\@hurdlegroup\\robotjs','node_modules\\electron','node_modules\\fsevents'); \$runtimeRequired = @('node_modules\\better-sqlite3\\package.json','node_modules\\better-sqlite3\\lib\\index.js','node_modules\\better-sqlite3\\build\\Release\\better_sqlite3.node','node_modules\\cloudflared\\bin\\cloudflared.exe','node_modules\\node-pty\\package.json','node_modules\\sharp\\package.json','node_modules\\@img\\sharp-win32-x64\\package.json','node_modules\\@img\\sharp-libvips-win32-x64\\package.json','node_modules\\ws\\package.json'); \$result = Invoke-Command -VMName \$vm -Credential \$cred -ScriptBlock { param(\$Required,\$Forbidden,\$RuntimeRequired); \$roots = Get-ChildItem -Path 'C:\\Users' -Directory -ErrorAction SilentlyContinue | ForEach-Object { Join-Path \$_.FullName 'Apps\\Aglit AI Prod\\resources\\app.asar.unpacked' } | Where-Object { Test-Path -LiteralPath \$_ }; foreach (\$root in \$roots) { \$missing = @(\$Required | Where-Object { -not (Test-Path -LiteralPath (Join-Path \$root \$_)) }); \$runtimeMissing = @(\$RuntimeRequired | Where-Object { -not (Test-Path -LiteralPath (Join-Path \$root \$_)) }); \$presentForbidden = @(\$Forbidden | Where-Object { Test-Path -LiteralPath (Join-Path \$root \$_) }); if (\$missing.Count -eq 0 -and \$runtimeMissing.Count -eq 0 -and \$presentForbidden.Count -eq 0) { return @{ status='OK'; root=\$root } } }; return @{ status='MISSING'; roots=@(\$roots) } } -ArgumentList @(,\$required),@(,\$forbidden),@(,\$runtimeRequired); \$result | ConvertTo-Json -Compress\"" 2>/dev/null || true
   )"
   log_timing "preflight-root-package-baseline" "$repair_check_started_at"
   if ! printf '%s' "$repair_status" | grep -q '"status":"OK"'; then
@@ -708,7 +783,7 @@ install_started_at="$(now_epoch)"
 INSTALL_RUNNER_FAILED=0
 if ! "${SSH_CMD[@]}" "$RUN_CMD"; then
   INSTALL_RUNNER_FAILED=1
-  echo "Managed Windows install runner reported a failure on host ${SSH_HOST}; continuing to managed guest readiness verification." >&2
+  echo "Managed Windows install runner reported a failure on host ${SSH_HOST}; collecting install output before failing this rollout." >&2
   run_ssh "powershell -NoProfile -Command \"if (Test-Path -LiteralPath '${HOST_INSTALL_STDOUT_PATH//\\/\\\\}') { Get-Content -LiteralPath '${HOST_INSTALL_STDOUT_PATH//\\/\\\\}' -Tail 200 }; if (Test-Path -LiteralPath '${HOST_INSTALL_STDERR_PATH//\\/\\\\}') { Write-Host '--- STDERR ---'; Get-Content -LiteralPath '${HOST_INSTALL_STDERR_PATH//\\/\\\\}' -Tail 200 }\"" >&2 || true
 fi
 log_timing "host-runner-install" "$install_started_at"
@@ -727,6 +802,15 @@ fi
 echo "Managed Windows install timing summary from guest runner:"
 run_ssh "powershell -NoProfile -Command \"if (Test-Path -LiteralPath '${HOST_INSTALL_STDOUT_PATH//\\/\\\\}') { Get-Content -LiteralPath '${HOST_INSTALL_STDOUT_PATH//\\/\\\\}' | Select-String -Pattern '\\[timing\\]|\\[host-runner\\]' }\"" || true
 
+if [[ "$INSTALL_RUNNER_FAILED" == "1" ]]; then
+  if [[ -n "$MANAGED_DEVICE_ID" ]] && public_remote_access_health_ready "$MANAGED_DEVICE_ID"; then
+    echo "Managed Windows public alias is healthy for ${MANAGED_DEVICE_ID}, but the install runner failed; treating rollout as failed." >&2
+  else
+    echo "Managed Windows install runner failed; skipping long guest readiness verification." >&2
+  fi
+  exit 1
+fi
+
 if [[ -n "$MANAGED_DEVICE_ID" ]]; then
   tunnel_started_at="$(now_epoch)"
   if ! verify_managed_guest_anywhere_access \
@@ -738,10 +822,6 @@ if [[ -n "$MANAGED_DEVICE_ID" ]]; then
     if [[ "$INSTALL_RUNNER_FAILED" == "1" ]]; then
       echo "Managed Windows install runner failed and the guest did not become ready." >&2
     fi
-    exit 1
-  fi
-  if [[ "$INSTALL_RUNNER_FAILED" == "1" ]]; then
-    echo "Managed Windows install runner failed; guest readiness is diagnostic only and does not prove this deploy installed successfully." >&2
     exit 1
   fi
   if ! public_remote_access_health_ready "$MANAGED_DEVICE_ID"; then

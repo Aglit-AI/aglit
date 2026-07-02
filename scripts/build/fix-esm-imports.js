@@ -56,7 +56,20 @@ const walk = dirPath => {
     return results;
   }
 
-  for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
+  let entries;
+  try {
+    entries = fs.readdirSync(dirPath, { withFileTypes: true });
+  } catch (error) {
+    if (error?.code === 'ENOENT') {
+      return results;
+    }
+    throw error;
+  }
+
+  for (const entry of entries) {
+    if (entry.name.includes('.bak-') || entry.name.endsWith('.__staging__')) {
+      continue;
+    }
     const fullPath = path.join(dirPath, entry.name);
     if (entry.isDirectory()) {
       results.push(...walk(fullPath));

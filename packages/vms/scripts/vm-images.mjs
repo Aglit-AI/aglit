@@ -50,7 +50,7 @@ Commands:
   stage | stage:mac
   upload | upload:mac
   download | download:mac
-  restore | restore:mac
+  restore | restore:mac | restore:windows
 
 Common options:
   --device <mac|windows|linux|image-id>
@@ -719,6 +719,9 @@ const stageImages = images => {
 const defaultMacRestorePath = image =>
   normalizeString(image.restorePath) || `~/Projects/aglit-mac/${image.vmName}`;
 
+const defaultWindowsRestorePath = image =>
+  normalizeString(image.restorePath) || normalizeString(image.sourcePath);
+
 const restoreMacImage = (manifest, image, args) => {
   if (!normalizeString(image.vmName)) {
     throw new Error(`Mac image ${image.id} is missing vmName`);
@@ -896,34 +899,288 @@ rm -f "$archive"
   run('ssh', [target, remoteCommand]);
 };
 
+const restoreWindowsImage = (manifest, image, args) => {
+  if (!normalizeString(image.vmName)) {
+    throw new Error(`Windows image ${image.id} is missing vmName`);
+  }
+  const target = targetSshHost(image, args);
+  const restorePath =
+    normalizeString(args['target-path'] || args.path) || defaultWindowsRestorePath(image);
+  if (!restorePath) {
+    throw new Error(`Windows image ${image.id} is missing sourcePath/restorePath`);
+  }
+  const replace = args.replace === '1' || args.force === '1';
+  const viaR2 = args['via-r2'] === '1';
+
+  const config = {
+    accountId: normalizeString(manifest.accountId),
+    bucket: normalizeString(manifest.bucket),
+    token: viaR2 ? resolveCloudflareToken() : '',
+    objectKey: image.objectKey,
+    vmName: image.vmName,
+    restorePath,
+    replace,
+    viaR2,
+  };
+
+  if (!viaR2) {
+    const localPath = resolveLocalPath(image);
+    if (!localImageExists(localPath)) {
+      console.log(
+        `Local image missing for ${image.id}; downloading ${manifest.bucket}/${image.objectKey}`
+      );
+      downloadImages(manifest, [image]);
+    }
+    if (!localImageExists(localPath)) {
+      throw new Error(`Local VM image missing for ${image.id}: ${localPath}`);
+    }
+    const remoteTemp = `C:\\Users\\aglit\\aglit-vm-${image.id}-${Date.now()}-${path.basename(localPath)}`;
+    console.log(`Uploading ${localPath} to ${target}:${remoteTemp}`);
+    run('scp', [localPath, `${target}:${quoteScpWindowsPath(remoteTemp)}`]);
+    config.uploadedImagePath = remoteTemp;
+  }
+
+  console.log(
+    `Restoring Hyper-V VM ${image.vmName} on ${target}:${restorePath}${viaR2 ? ' via R2' : ''}`
+  );
+  const psScript = `
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$config = ConvertFrom-Json @'
+${JSON.stringify(config)}
+'@
+
+function Get-EncodedR2KeyPath {
+  param([string]$Key)
+  return (($Key -split '/') | ForEach-Object { [System.Uri]::EscapeDataString($_) }) -join '/'
+}
+
+function Download-R2Object {
+  param(
+    [string]$AccountId,
+    [string]$Bucket,
+    [string]$ObjectKey,
+    [string]$Token,
+    [string]$Destination
+  )
+
+  $encodedKey = Get-EncodedR2KeyPath -Key $ObjectKey
+  $uri = "https://api.cloudflare.com/client/v4/accounts/$AccountId/r2/buckets/$Bucket/objects/$encodedKey"
+  $request = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get, $uri)
+  $request.Headers.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $Token)
+  $client = [System.Net.Http.HttpClient]::new()
+  $client.Timeout = [TimeSpan]::FromHours(12)
+  $response = $null
+  $inputStream = $null
+  $outputStream = $null
+  try {
+    $response = $client.SendAsync($request, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead).GetAwaiter().GetResult()
+    if (-not $response.IsSuccessStatusCode) {
+      $body = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+      throw "R2 object download failed: $([int]$response.StatusCode) $($response.ReasonPhrase) $($body.Substring(0, [Math]::Min(500, $body.Length)))"
+    }
+    $inputStream = $response.Content.ReadAsStreamAsync().GetAwaiter().GetResult()
+    $outputStream = [System.IO.File]::Open($Destination, [System.IO.FileMode]::Create, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+    $buffer = New-Object byte[] (4MB)
+    $written = [int64]0
+    $lastReport = [int64]0
+    $startedAt = Get-Date
+    while (($read = $inputStream.Read($buffer, 0, $buffer.Length)) -gt 0) {
+      $outputStream.Write($buffer, 0, $read)
+      $written += $read
+      if (($written - $lastReport) -ge 536870912) {
+        $elapsed = [Math]::Max(1, ((Get-Date) - $startedAt).TotalSeconds)
+        $rate = [Math]::Round(($written / 1MB) / $elapsed, 1)
+        Write-Output ("[windows-vm-restore] downloaded {0:n1} MiB at {1:n1} MiB/s" -f ($written / 1MB), $rate)
+        $lastReport = $written
+      }
+    }
+    return $written
+  } finally {
+    if ($null -ne $outputStream) { $outputStream.Dispose() }
+    if ($null -ne $inputStream) { $inputStream.Dispose() }
+    if ($null -ne $response) { $response.Dispose() }
+    $client.Dispose()
+  }
+}
+
+$vmName = [string]$config.vmName
+$targetPath = [string]$config.restorePath
+$replace = [bool]$config.replace
+$viaR2 = [bool]$config.viaR2
+$uploadedImagePath = [string]$config.uploadedImagePath
+if ([string]::IsNullOrWhiteSpace($targetPath)) {
+  throw 'restorePath is required'
+}
+if ((Test-Path -LiteralPath $targetPath) -and -not $replace) {
+  throw "Target VHDX already exists at $targetPath. Re-run with --replace to overwrite."
+}
+
+$vm = Get-VM -Name $vmName -ErrorAction Stop
+$disk = Get-VMHardDiskDrive -VMName $vmName -ErrorAction SilentlyContinue | Select-Object -First 1
+$previousDiskPath = if ($disk) { [string]$disk.Path } else { '' }
+if ($vm.State -ne 'Off') {
+  Write-Output "[windows-vm-restore] stopping VM $vmName"
+  Stop-VM -Name $vmName -Force -TurnOff -ErrorAction Stop
+  $deadline = (Get-Date).AddMinutes(5)
+  do {
+    Start-Sleep -Seconds 2
+    $vm = Get-VM -Name $vmName -ErrorAction Stop
+  } while ($vm.State -ne 'Off' -and (Get-Date) -lt $deadline)
+  if ($vm.State -ne 'Off') {
+    throw "VM $vmName did not stop before restore"
+  }
+}
+
+$parent = Split-Path -Parent $targetPath
+if (-not (Test-Path -LiteralPath $parent)) {
+  New-Item -ItemType Directory -Path $parent -Force | Out-Null
+}
+$timestamp = Get-Date -Format 'yyyyMMddHHmmss'
+$backupPath = ''
+$downloadPath = "$targetPath.download-$timestamp"
+$restored = $false
+
+try {
+  if (Test-Path -LiteralPath $targetPath) {
+    $backupPath = "$targetPath.restore-backup-$timestamp"
+    Write-Output "[windows-vm-restore] backing up existing VHDX to $backupPath"
+    Move-Item -LiteralPath $targetPath -Destination $backupPath -Force
+  }
+
+  if ($viaR2) {
+    Write-Output "[windows-vm-restore] downloading R2 object $($config.objectKey)"
+    $bytes = Download-R2Object -AccountId ([string]$config.accountId) -Bucket ([string]$config.bucket) -ObjectKey ([string]$config.objectKey) -Token ([string]$config.token) -Destination $downloadPath
+    if ($bytes -le 0) {
+      throw 'Downloaded VHDX is empty'
+    }
+  } else {
+    if ([string]::IsNullOrWhiteSpace($uploadedImagePath) -or -not (Test-Path -LiteralPath $uploadedImagePath)) {
+      throw "Uploaded image path is missing on target host: $uploadedImagePath"
+    }
+    Move-Item -LiteralPath $uploadedImagePath -Destination $downloadPath -Force
+  }
+
+  Move-Item -LiteralPath $downloadPath -Destination $targetPath -Force
+  if ($disk -and [string]$disk.Path -ne $targetPath) {
+    Set-VMHardDiskDrive -VMHardDiskDrive $disk -Path $targetPath -ErrorAction Stop
+  } elseif (-not $disk) {
+    Add-VMHardDiskDrive -VMName $vmName -Path $targetPath -ErrorAction Stop
+  }
+  $restored = $true
+} catch {
+  if (Test-Path -LiteralPath $downloadPath) {
+    Remove-Item -LiteralPath $downloadPath -Force -ErrorAction SilentlyContinue
+  }
+  if (-not [string]::IsNullOrWhiteSpace($backupPath) -and (Test-Path -LiteralPath $backupPath) -and -not (Test-Path -LiteralPath $targetPath)) {
+    Move-Item -LiteralPath $backupPath -Destination $targetPath -Force
+  }
+  if ($disk -and -not [string]::IsNullOrWhiteSpace($previousDiskPath) -and (Test-Path -LiteralPath $previousDiskPath)) {
+    Set-VMHardDiskDrive -VMHardDiskDrive $disk -Path $previousDiskPath -ErrorAction SilentlyContinue
+  }
+  throw
+}
+
+if ($restored) {
+  if (-not [string]::IsNullOrWhiteSpace($backupPath) -and (Test-Path -LiteralPath $backupPath)) {
+    Remove-Item -LiteralPath $backupPath -Force -ErrorAction SilentlyContinue
+  }
+  Write-Output "[windows-vm-restore] starting VM $vmName"
+  Start-VM -Name $vmName -ErrorAction Stop
+  $heartbeatOk = $false
+  $deadline = (Get-Date).AddMinutes(5)
+  do {
+    Start-Sleep -Seconds 3
+    $heartbeat = Get-VMIntegrationService -VMName $vmName -Name 'Heartbeat' -ErrorAction SilentlyContinue
+    if ($heartbeat -and $heartbeat.PrimaryStatusDescription -match 'OK') {
+      $heartbeatOk = $true
+      break
+    }
+  } while ((Get-Date) -lt $deadline)
+  if (-not $heartbeatOk) {
+    throw "Restored VM $vmName started but heartbeat did not become OK"
+  }
+  $restoredDisk = Get-VMHardDiskDrive -VMName $vmName -ErrorAction Stop | Select-Object -First 1
+  [pscustomobject]@{
+    status = 'ok'
+    vmName = $vmName
+    state = (Get-VM -Name $vmName).State.ToString()
+    diskPath = [string]$restoredDisk.Path
+    restorePath = $targetPath
+  } | ConvertTo-Json -Compress
+}
+`;
+  const result = spawnSync(
+    'ssh',
+    [target, 'powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-'],
+    {
+      input: psScript,
+      stdio: ['pipe', 'inherit', 'inherit'],
+      encoding: 'utf8',
+      maxBuffer: 10 * 1024 * 1024,
+    }
+  );
+  if (result.error) {
+    throw result.error;
+  }
+  if ((result.status ?? 1) !== 0) {
+    throw new Error(`Windows restore failed on ${target} with exit status ${result.status}`);
+  }
+};
+
 const restoreImages = (manifest, images, args) => {
   for (const image of images) {
-    if (image.platform !== 'mac') {
-      throw new Error(
-        `Restore is only implemented for mac images; ${image.id} is ${image.platform}`
-      );
+    if (image.platform === 'mac') {
+      restoreMacImage(manifest, image, args);
+    } else if (image.platform === 'win') {
+      restoreWindowsImage(manifest, image, args);
+    } else {
+      throw new Error(`Restore is not implemented for ${image.platform} images (${image.id})`);
     }
-    restoreMacImage(manifest, image, args);
   }
 
   if (args.bootstrap === '1') {
+    const platforms = new Set(images.map(image => image.platform));
+    if (platforms.size > 1) {
+      throw new Error('--bootstrap restore only supports one platform at a time');
+    }
     const hostId = normalizeString(args['host-id']);
     const deviceId = normalizeString(args['device-id']);
     const targetHost = normalizeString(args['target-host'] || args.host);
-    const bootstrapArgs = hostId
-      ? ['--host-id', hostId]
-      : deviceId
-        ? ['--device-id', deviceId]
-        : targetHost && images.length === 1
-          ? ['--ssh-host', targetHost, '--vm-name', images[0].vmName]
-          : [];
+    const platform = images[0]?.platform;
+    const bootstrapArgs =
+      platform === 'mac'
+        ? hostId
+          ? ['--host-id', hostId]
+          : deviceId
+            ? ['--device-id', deviceId]
+            : targetHost && images.length === 1
+              ? ['--ssh-host', targetHost, '--vm-name', images[0].vmName]
+              : []
+        : hostId
+          ? ['--host-id', hostId]
+          : deviceId
+            ? ['--device-id', deviceId]
+            : [];
     if (bootstrapArgs.length === 0) {
-      throw new Error('--bootstrap requires --host-id, --device-id, or one --target-host image');
+      throw new Error(
+        platform === 'mac'
+          ? '--bootstrap requires --host-id, --device-id, or one --target-host image'
+          : '--bootstrap for Windows requires --host-id or --device-id'
+      );
     }
-    if (args['skip-app-install'] === '1' || targetHost) {
+    if (platform === 'mac' && (args['skip-app-install'] === '1' || targetHost)) {
       bootstrapArgs.push('--skip-app-install');
     }
-    run(path.join(repoRoot, 'scripts/deploy/bootstrap-remote-mac-vm.sh'), bootstrapArgs);
+    run(
+      path.join(
+        repoRoot,
+        platform === 'win'
+          ? 'scripts/deploy/bootstrap-remote-windows-guest.sh'
+          : 'scripts/deploy/bootstrap-remote-mac-vm.sh'
+      ),
+      bootstrapArgs
+    );
   }
 };
 

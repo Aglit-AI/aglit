@@ -266,10 +266,13 @@ const MANAGED_WINDOWS_ELECTRON_RUNTIME_ENTRY_PACKAGES = [
   'playwright-core',
   'semver',
   'sharp',
+  '@img/sharp-win32-x64',
+  '@img/sharp-libvips-win32-x64',
   'ws',
 ];
 const MANAGED_WINDOWS_REQUIRED_ELECTRON_RUNTIME_FILES = [
   path.join('better-sqlite3', 'package.json'),
+  path.join('better-sqlite3', 'lib', 'index.js'),
   path.join('better-sqlite3', 'build', 'Release', 'better_sqlite3.node'),
   path.join('cloudflared', 'bin', 'cloudflared.exe'),
   path.join('node-pty', 'package.json'),
@@ -314,6 +317,20 @@ const MANAGED_WINDOWS_UNPACKED_ROOT_EXCLUDED_PACKAGES = new Set([
   'fsevents',
   'node-pty',
   'sharp',
+]);
+const MANAGED_WINDOWS_RUNTIME_REPAIR_PACKAGES = [
+  'better-sqlite3',
+  'cloudflared',
+  'node-pty',
+  'sharp',
+  'ws',
+  '@img/sharp-win32-x64',
+  '@img/sharp-libvips-win32-x64',
+];
+const MANAGED_WINDOWS_HOST_NATIVE_RUNTIME_REPAIR_PACKAGES = new Set([
+  'better-sqlite3',
+  'cloudflared',
+  'node-pty',
 ]);
 const MANAGED_MAC_TARGET_ARCH = (process.env.AGLIT_MANAGED_MAC_ARCH || process.arch).trim();
 const MANAGED_MAC_CODEX_NATIVE_ARCH =
@@ -1116,6 +1133,71 @@ function log(message) {
   logToFile(`[INFO] ${message}`);
 }
 
+function getPathSizeBytes(targetPath) {
+  let total = 0;
+  const stack = [targetPath];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    let stats;
+    try {
+      stats = fs.lstatSync(current);
+    } catch {
+      continue;
+    }
+    total += stats.size;
+    if (!stats.isDirectory() || stats.isSymbolicLink()) {
+      continue;
+    }
+    let entries;
+    try {
+      entries = fs.readdirSync(current, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      stack.push(path.join(current, entry.name));
+    }
+  }
+  return total;
+}
+
+function formatByteCount(bytes) {
+  const units = ['B', 'KB', 'MB', 'GB'];
+  let value = Number.isFinite(bytes) ? Math.max(0, bytes) : 0;
+  let unitIndex = 0;
+  while (value >= 1024 && unitIndex < units.length - 1) {
+    value /= 1024;
+    unitIndex += 1;
+  }
+  return `${value.toFixed(value >= 10 || unitIndex === 0 ? 0 : 1)} ${units[unitIndex]}`;
+}
+
+function pruneStaleManagedDesktopBuildCaches() {
+  const cacheRoot = path.join(DESKTOP_APP_DIR, '.cache');
+  if (!fs.existsSync(cacheRoot)) {
+    return;
+  }
+  let removed = 0;
+  let reclaimedBytes = 0;
+  for (const entry of fs.readdirSync(cacheRoot, { withFileTypes: true })) {
+    if (!entry.isDirectory() || !entry.name.startsWith('dev-electron-dist-tmp-')) {
+      continue;
+    }
+    const entryPath = path.join(cacheRoot, entry.name);
+    const sizeBefore = getPathSizeBytes(entryPath);
+    fs.rmSync(entryPath, { recursive: true, force: true });
+    removed += 1;
+    reclaimedBytes += sizeBefore;
+  }
+  if (removed > 0) {
+    log(
+      `Pruned ${removed} stale managed desktop temp build cache(s), reclaimed ${formatByteCount(
+        reclaimedBytes
+      )}.`
+    );
+  }
+}
+
 function quote(value) {
   return `"${String(value).replace(/"/g, '\\"')}"`;
 }
@@ -1364,10 +1446,52 @@ function hasStableManagedMacTccSignature(appPath) {
   return true;
 }
 
+const FORBIDDEN_MANAGED_MACOS_EXECUTABLE_DIR_ENTRIES = ['.git', '.gitignore', '.codex-home'];
+
+function removeForbiddenManagedMacExecutableDirEntries(appPath) {
+  const macOsDir = path.join(appPath, 'Contents', 'MacOS');
+  if (!fs.existsSync(macOsDir)) {
+    return [];
+  }
+  const removed = [];
+  for (const entry of FORBIDDEN_MANAGED_MACOS_EXECUTABLE_DIR_ENTRIES) {
+    const target = path.join(macOsDir, entry);
+    if (!fs.existsSync(target)) {
+      continue;
+    }
+    fs.rmSync(target, { recursive: true, force: true });
+    removed.push(target);
+  }
+  if (removed.length > 0) {
+    warn(
+      `Removed runtime dotfiles from managed macOS executable directory before signing:\n${removed
+        .map(entry => `- ${entry}`)
+        .join('\n')}`
+    );
+  }
+  return removed;
+}
+
+function assertNoForbiddenManagedMacExecutableDirEntries(appPath) {
+  const macOsDir = path.join(appPath, 'Contents', 'MacOS');
+  const present = FORBIDDEN_MANAGED_MACOS_EXECUTABLE_DIR_ENTRIES.map(entry =>
+    path.join(macOsDir, entry)
+  ).filter(entryPath => fs.existsSync(entryPath));
+  if (present.length > 0) {
+    throw new Error(
+      `Managed macOS app bundle contains runtime dotfiles under Contents/MacOS; refusing to deploy a TCC-poisoned bundle:\n${present
+        .map(entry => `- ${entry}`)
+        .join('\n')}`
+    );
+  }
+}
+
 function signManagedMacBundleForTcc(appPath) {
   if (process.platform !== 'darwin') {
     throw new Error('Managed macOS bundle signing is only supported on macOS.');
   }
+  removeForbiddenManagedMacExecutableDirEntries(appPath);
+  assertNoForbiddenManagedMacExecutableDirEntries(appPath);
   if (hasStableManagedMacTccSignature(appPath)) {
     log('Managed macOS bundle already has stable Developer ID signing; skipping codesign.');
     return true;
@@ -1434,6 +1558,7 @@ function signManagedMacBundleForTcc(appPath) {
     cwd: DESKTOP_APP_DIR,
     stdio: 'inherit',
   });
+  assertNoForbiddenManagedMacExecutableDirEntries(appPath);
   const signature = readManagedMacBundleSignature(appPath) ?? '';
   if (/Signature=adhoc/i.test(signature) || !/TeamIdentifier=8DVJD3J343/.test(signature)) {
     throw new Error(`Managed macOS bundle did not retain Developer ID signing:\n${signature}`);
@@ -2970,8 +3095,8 @@ function resolveTarExecutable() {
   return 'tar';
 }
 
-function getRuntimeToolsArchiveName() {
-  return `runtime-tools-${process.platform}-${process.arch}.tar.gz`;
+function getRuntimeToolsArchiveName({ targetPlatform = process.platform, targetArch = process.arch } = {}) {
+  return `runtime-tools-${targetPlatform}-${targetArch}.tar.gz`;
 }
 
 function getPackageVersionFromRootNodeModules(packageName) {
@@ -3022,7 +3147,7 @@ function resolveRuntimeVenvManifestPath() {
   return path.join(DESKTOP_APP_DIR, 'resources', 'python-venvs', process.platform, 'manifest.json');
 }
 
-function collectRuntimeToolDependencyState() {
+function collectRuntimeToolDependencyState({ targetPlatform = process.platform, targetArch = process.arch } = {}) {
   const rootNodeModules = path.join(REPO_ROOT, 'node_modules');
   const runtimeToolEntryPackages = Array.from(
     new Set([...DEFAULT_PROVIDER_ENTRY_PACKAGES, ...RUNTIME_TOOL_EXTRA_ENTRY_PACKAGES])
@@ -3064,8 +3189,8 @@ function collectRuntimeToolDependencyState() {
 
   const fingerprintPayload = JSON.stringify(
     {
-      platform: process.platform,
-      arch: process.arch,
+      platform: targetPlatform,
+      arch: targetArch,
       packageVersions,
       pythonStandaloneDigest,
       venvManifestDigest,
@@ -3119,13 +3244,13 @@ function copyRuntimeToolPackageIntoStaging({ packageName, stagingNodeModulesRoot
   });
 }
 
-function ensureStagedCloudflaredBinary({ stagingNodeModulesRoot }) {
+function ensureStagedCloudflaredBinary({ stagingNodeModulesRoot, targetPlatform = process.platform }) {
   const cloudflaredRoot = path.join(stagingNodeModulesRoot, 'cloudflared');
   if (!fs.existsSync(cloudflaredRoot)) {
     throw new Error(`cloudflared package missing in runtime tool staging: ${cloudflaredRoot}`);
   }
 
-  const binaryName = process.platform === 'win32' ? 'cloudflared.exe' : 'cloudflared';
+  const binaryName = targetPlatform === 'win32' ? 'cloudflared.exe' : 'cloudflared';
   const binaryPath = path.join(cloudflaredRoot, 'bin', binaryName);
   if (fs.existsSync(binaryPath)) {
     const versionResult = spawnSync(binaryPath, ['--version'], {
@@ -3161,7 +3286,7 @@ function ensureStagedCloudflaredBinary({ stagingNodeModulesRoot }) {
         `stderr:\n${(installResult.stderr || '').trim()}`
     );
   }
-  if (process.platform !== 'win32') {
+  if (targetPlatform !== 'win32') {
     try {
       fs.chmodSync(binaryPath, 0o755);
     } catch {}
@@ -3264,11 +3389,14 @@ function readRuntimeToolManifestFromRelease(tagName, repo) {
   }
 }
 
-function stageRuntimeToolsBundle(releaseDir, { forceRebuild = false } = {}) {
+function stageRuntimeToolsBundle(
+  releaseDir,
+  { forceRebuild = false, targetPlatform = process.platform, targetArch = process.arch } = {}
+) {
   const runtimeDir = path.join(releaseDir, 'runtime-tools');
-  const archivePath = path.join(runtimeDir, getRuntimeToolsArchiveName());
+  const archivePath = path.join(runtimeDir, getRuntimeToolsArchiveName({ targetPlatform, targetArch }));
   const manifestPath = path.join(runtimeDir, RUNTIME_TOOL_MANIFEST_NAME);
-  const dependencyState = collectRuntimeToolDependencyState();
+  const dependencyState = collectRuntimeToolDependencyState({ targetPlatform, targetArch });
 
   if (!forceRebuild && fs.existsSync(manifestPath) && fs.existsSync(archivePath)) {
     try {
@@ -3301,7 +3429,7 @@ function stageRuntimeToolsBundle(releaseDir, { forceRebuild = false } = {}) {
     for (const packageName of dependencyState.packages) {
       copyRuntimeToolPackageIntoStaging({ packageName, stagingNodeModulesRoot });
     }
-    ensureStagedCloudflaredBinary({ stagingNodeModulesRoot });
+    ensureStagedCloudflaredBinary({ stagingNodeModulesRoot, targetPlatform });
     copyRuntimePythonStandaloneIntoStaging({
       standaloneRoot: dependencyState.python.standaloneRoot,
       stagingRoot,
@@ -5361,6 +5489,7 @@ async function prepareManagedMacFastPayload({
       const resourcesDir = path.join(reusedBundle.appPath, 'Contents', 'Resources');
       log('Preparing managed macOS fast payload from reusable bundle skeleton.');
       patchManagedResourcesTree({ resourcesDir, mode: 'unpacked-runtime-only' });
+      const signedForStableTcc = signManagedMacBundleForTcc(reusedBundle.appPath);
       success(
         `Prepared managed macOS fast payload in ${((Date.now() - startedAt) / 1000).toFixed(1)}s (patched full app)`
       );
@@ -5368,7 +5497,7 @@ async function prepareManagedMacFastPayload({
         sourceApp: reusedBundle.appPath,
         mode: 'full',
         patchMode: 'full-bundle',
-        extraArgs: ['--no-sign'],
+        extraArgs: signedForStableTcc ? ['--no-sign'] : [],
       };
     }
     log(
@@ -5714,6 +5843,7 @@ function isPackageCompatibleWithTarget(packageDir, { targetPlatform, targetArch 
 function copyManagedWindowsElectronRuntimeNodeModules(runtimeRootDir) {
   const nodeModulesRoot = path.join(runtimeRootDir, 'node_modules');
   const searchRoots = [DESKTOP_APP_DIR, REPO_ROOT];
+  const tempRoots = [];
   const closure = collectProviderRuntimeDependencyClosure({
     nodeModulesRoot: path.join(DESKTOP_APP_DIR, 'node_modules'),
     entryPackages: MANAGED_WINDOWS_ELECTRON_RUNTIME_ENTRY_PACKAGES,
@@ -5732,39 +5862,53 @@ function copyManagedWindowsElectronRuntimeNodeModules(runtimeRootDir) {
   const installedPackages = new Map();
   const missingRequired = [];
 
-  for (const packageName of packagesToCopy) {
-    const sourceDir = resolveInstalledPackageDirFromPaths(packageName, searchRoots);
-    if (!sourceDir) {
-      continue;
+  try {
+    for (const packageName of packagesToCopy) {
+      const sourceDir = resolveRuntimePackageSourceDir({
+        packageName,
+        searchRoots,
+        tempRoots,
+      });
+      if (!sourceDir) {
+        continue;
+      }
+      installedPackages.set(packageName, sourceDir);
     }
-    installedPackages.set(packageName, sourceDir);
-  }
 
-  for (const packageName of MANAGED_WINDOWS_ELECTRON_RUNTIME_ENTRY_PACKAGES) {
-    if (!installedPackages.has(packageName)) {
-      missingRequired.push(packageName);
+    for (const packageName of MANAGED_WINDOWS_ELECTRON_RUNTIME_ENTRY_PACKAGES) {
+      if (!installedPackages.has(packageName)) {
+        missingRequired.push(packageName);
+      }
     }
-  }
 
-  if (missingRequired.length > 0) {
-    throw new Error(
-      `Managed Windows runtime dependency copy missing required package(s): ${missingRequired.join(', ')}`
-    );
-  }
+    if (missingRequired.length > 0) {
+      throw new Error(
+        `Managed Windows runtime dependency copy missing required package(s): ${missingRequired.join(', ')}`
+      );
+    }
 
-  fs.rmSync(nodeModulesRoot, { recursive: true, force: true });
-  for (const [packageName, sourceDir] of Array.from(installedPackages.entries()).sort((a, b) =>
-    a[0].localeCompare(b[0])
-  )) {
-    copyPackageToNodeModules({
-      packageName,
-      sourceDir,
-      nodeModulesRoot,
+    fs.rmSync(nodeModulesRoot, { recursive: true, force: true });
+    for (const [packageName, sourceDir] of Array.from(installedPackages.entries()).sort((a, b) =>
+      a[0].localeCompare(b[0])
+    )) {
+      copyPackageToNodeModules({
+        packageName,
+        sourceDir,
+        nodeModulesRoot,
+      });
+    }
+    ensureStagedCloudflaredBinary({
+      stagingNodeModulesRoot: nodeModulesRoot,
+      targetPlatform: 'win32',
     });
+    log(
+      `Copied ${installedPackages.size} managed Windows Electron runtime package(s) into unpacked runtime node_modules.`
+    );
+  } finally {
+    for (const tempRoot of tempRoots) {
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
   }
-  log(
-    `Copied ${installedPackages.size} managed Windows Electron runtime package(s) into unpacked runtime node_modules.`
-  );
 }
 
 function validateManagedWindowsElectronRuntimeNodeModules(runtimeRootDir) {
@@ -5895,6 +6039,9 @@ function copyManagedWindowsUnpackedRootNodeModules(unpackedRootDir) {
 }
 
 function shouldIncludeManagedWindowsUnpackedRootNodeModules(changedFiles) {
+  if (process.env.AGLIT_MANAGED_WINDOWS_SKIP_REPAIR_ARCHIVE === '1') {
+    return false;
+  }
   if (process.env.AGLIT_MANAGED_WINDOWS_INCLUDE_UNPACKED_ROOT_NODE_MODULES === '1') {
     return true;
   }
@@ -5912,8 +6059,64 @@ function shouldIncludeManagedWindowsUnpackedRootNodeModules(changedFiles) {
   });
 }
 
+function copyManagedWindowsRuntimeRepairPackages(unpackedRootDir) {
+  const nodeModulesRoot = path.join(
+    unpackedRootDir,
+    'dist-electron',
+    'runtime',
+    'node_modules'
+  );
+  const searchRoots = [DESKTOP_APP_DIR, REPO_ROOT];
+  const tempRoots = [];
+  const copiedPackages = [];
+
+  try {
+    fs.mkdirSync(nodeModulesRoot, { recursive: true });
+    for (const packageName of MANAGED_WINDOWS_RUNTIME_REPAIR_PACKAGES) {
+      if (
+        process.platform !== 'win32' &&
+        MANAGED_WINDOWS_HOST_NATIVE_RUNTIME_REPAIR_PACKAGES.has(packageName)
+      ) {
+        throw new Error(
+          `Managed Windows runtime repair package ${packageName} must be staged on a Windows build host. ` +
+            'Run the managed Windows deploy from a trusted Windows build machine so host-native binaries are win32-x64.'
+        );
+      }
+      const sourceDir = resolveRuntimePackageSourceDir({
+        packageName,
+        searchRoots,
+        tempRoots,
+      });
+      if (!sourceDir) {
+        throw new Error(`Managed Windows runtime repair missing package: ${packageName}`);
+      }
+      copyPackageToNodeModules({
+        packageName,
+        sourceDir,
+        nodeModulesRoot,
+      });
+      copiedPackages.push(packageName);
+    }
+  } finally {
+    for (const tempRoot of tempRoots) {
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
+  }
+
+  log(
+    `Prepared managed Windows runtime repair package(s): ${copiedPackages.join(', ')}`
+  );
+}
+
 function createManagedWindowsRootNodeModulesRepairArchive({ changedFiles } = {}) {
-  if (shouldIncludeManagedWindowsUnpackedRootNodeModules(changedFiles)) {
+  const includeRootNodeModules = shouldIncludeManagedWindowsUnpackedRootNodeModules(changedFiles);
+  const includeRuntimeRepair = process.platform !== 'win32' && includeRootNodeModules;
+  if (!includeRootNodeModules && !includeRuntimeRepair) {
+    fs.rmSync(MANAGED_FAST_WINDOWS_REPAIR_ARCHIVE_PATH, { force: true });
+    fs.rmSync(MANAGED_FAST_WINDOWS_REPAIR_STAGE_DIR, { recursive: true, force: true });
+    return null;
+  }
+  if (includeRootNodeModules && !includeRuntimeRepair) {
     fs.rmSync(MANAGED_FAST_WINDOWS_REPAIR_ARCHIVE_PATH, { force: true });
     fs.rmSync(MANAGED_FAST_WINDOWS_REPAIR_STAGE_DIR, { recursive: true, force: true });
     return null;
@@ -5922,6 +6125,9 @@ function createManagedWindowsRootNodeModulesRepairArchive({ changedFiles } = {})
   const unpackedRootDir = path.join(MANAGED_FAST_WINDOWS_REPAIR_STAGE_DIR, 'app.asar.unpacked');
   fs.mkdirSync(unpackedRootDir, { recursive: true });
   copyManagedWindowsUnpackedRootNodeModules(unpackedRootDir);
+  if (includeRuntimeRepair) {
+    copyManagedWindowsRuntimeRepairPackages(unpackedRootDir);
+  }
   validateManagedWindowsUnpackedRootNodeModules(unpackedRootDir);
   assertManagedWindowsPayloadHasNoNonWindowsNativeFiles(MANAGED_FAST_WINDOWS_REPAIR_STAGE_DIR);
   createTarArchive({
@@ -5930,7 +6136,7 @@ function createManagedWindowsRootNodeModulesRepairArchive({ changedFiles } = {})
     gzip: true,
   });
   log(
-    `Prepared managed Windows repair payload for missing root node_modules: ${MANAGED_FAST_WINDOWS_REPAIR_ARCHIVE_PATH}`
+    `Prepared managed Windows repair payload: ${MANAGED_FAST_WINDOWS_REPAIR_ARCHIVE_PATH}`
   );
   return MANAGED_FAST_WINDOWS_REPAIR_ARCHIVE_PATH;
 }
@@ -6445,11 +6651,12 @@ function toManagedRolloutHostsFromFlatDevice(entry) {
   const dns = normalizeOptionalString(entry.dns);
   const rolloutHostDns = normalizeOptionalString(entry.rolloutHostDns) || dns;
   const vmName = normalizeOptionalString(entry.vmName);
+  const runtimeTarget = normalizeOptionalString(entry.runtimeTarget) === 'host' ? 'host' : 'vm';
   if (
     !['mac', 'win', 'linux'].includes(platform) ||
     entry.rolloutEnabled !== true ||
     !dns ||
-    !vmName
+    (runtimeTarget !== 'host' && !vmName)
   ) {
     return [];
   }
@@ -6464,13 +6671,20 @@ function toManagedRolloutHostsFromFlatDevice(entry) {
       deviceName,
       tags: normalizeTags(entry.tags),
       platform,
+      runtimeTarget,
       endpoint: rolloutHostDns,
-      user: platform === 'mac' && rolloutHostDns.startsWith('allens-') ? 'allen' : 'aglit',
+      user:
+        platform === 'mac' && rolloutHostDns.startsWith('allens-')
+          ? 'allen'
+          : platform === 'win' && rolloutHostDns.startsWith('allens-windows.')
+            ? 'shiki'
+            : 'aglit',
       devices: [
         {
           deviceId,
           deviceName,
           tags: normalizeTags(entry.tags),
+          runtimeTarget,
           vmName,
         },
       ],
@@ -8345,6 +8559,7 @@ async function main() {
         error('Managed rollout is currently supported only from macOS.');
         process.exit(1);
       }
+      pruneStaleManagedDesktopBuildCaches();
     }
 
     // 1. Run lint and type checks first (fail fast before packaging)

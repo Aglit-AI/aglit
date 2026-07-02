@@ -246,6 +246,7 @@ vm_display = os.environ.get('HOST_BOOTSTRAP_VM_DISPLAY', '1440x900px').strip()
 vm_cpu_count = os.environ.get('HOST_BOOTSTRAP_VM_CPU_COUNT', 'auto').strip()
 vm_disk_size_gb = os.environ.get('HOST_BOOTSTRAP_VM_DISK_SIZE_GB', '200').strip()
 codex_setup_tar_path = os.environ.get('HOST_BOOTSTRAP_CODEX_SETUP_TAR_PATH', '').strip()
+tart_run_extra_args = shlex.split(os.environ.get('AGLIT_TART_RUN_EXTRA_ARGS', '').strip())
 
 if not guest_targets:
     raise SystemExit('No managed Mac guest targets resolved for bootstrap.')
@@ -387,6 +388,7 @@ def start_tart_vm(vm_name, *, use_vnc=False):
     if not use_vnc:
         open_tart_host_ui()
     args = [tart, 'run']
+    args.extend(tart_run_extra_args)
     if use_vnc:
         args.append('--vnc')
     args.append(vm_name)

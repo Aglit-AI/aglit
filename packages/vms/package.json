@@ -19,6 +19,7 @@
     "download:windows": "node scripts/vm-images.mjs download --device windows",
     "download:linux": "node scripts/vm-images.mjs download --device linux",
     "restore:mac": "node scripts/vm-images.mjs restore --device mac",
+    "restore:windows": "node scripts/vm-images.mjs restore --device windows",
     "ensure-bucket": "node scripts/vm-images.mjs ensure-bucket"
   },
   "devDependencies": {

@@ -8,26 +8,7 @@ const intervalMs = Math.max(
   Number.parseInt(process.env.AGLIT_VM_GUARDIAN_INTERVAL_MS || '5000', 10)
 );
 const loadRatioThreshold = Number.parseFloat(process.env.AGLIT_VM_GUARDIAN_LOAD_RATIO || '0.9');
-const extremeLoadRatioThreshold = Number.parseFloat(
-  process.env.AGLIT_VM_GUARDIAN_EXTREME_LOAD_RATIO || '1.4'
-);
 const minFreeMemMb = Number.parseFloat(process.env.AGLIT_VM_GUARDIAN_MIN_FREE_MEM_MB || '1024');
-const highRunMs = Math.max(
-  100,
-  Number.parseInt(process.env.AGLIT_VM_GUARDIAN_HIGH_RUN_MS || '350', 10)
-);
-const highPauseMs = Math.max(
-  250,
-  Number.parseInt(process.env.AGLIT_VM_GUARDIAN_HIGH_PAUSE_MS || '1400', 10)
-);
-const extremeRunMs = Math.max(
-  100,
-  Number.parseInt(process.env.AGLIT_VM_GUARDIAN_EXTREME_RUN_MS || '200', 10)
-);
-const extremePauseMs = Math.max(
-  250,
-  Number.parseInt(process.env.AGLIT_VM_GUARDIAN_EXTREME_PAUSE_MS || '2200', 10)
-);
 const heavyNice = Number.parseInt(process.env.AGLIT_VM_GUARDIAN_HEAVY_NICE || '20', 10);
 const streamNice = Number.parseInt(process.env.AGLIT_VM_GUARDIAN_STREAM_NICE || '-5', 10);
 const appControlNice = Number.parseInt(process.env.AGLIT_VM_GUARDIAN_APP_CONTROL_NICE || '-2', 10);
@@ -38,13 +19,12 @@ const chromeHelperNice =
     : Number.parseInt(process.env.AGLIT_VM_GUARDIAN_CHROME_HELPER_NICE, 10);
 const dryRun = process.env.AGLIT_VM_GUARDIAN_DRY_RUN === '1';
 const once = process.env.AGLIT_VM_GUARDIAN_ONCE === '1' || process.argv.includes('--once');
-const throttle = process.env.AGLIT_VM_GUARDIAN_THROTTLE !== '0';
-const directToolCpuThreshold = Number.parseFloat(
-  process.env.AGLIT_VM_GUARDIAN_DIRECT_TOOL_CPU || '20'
+const psMaxBufferMb = Math.max(
+  1,
+  Number.parseInt(process.env.AGLIT_VM_GUARDIAN_PS_MAX_BUFFER_MB || '16', 10)
 );
 const myPid = process.pid;
 const myPgid = getOwnPgid();
-const throttledPids = new Map();
 
 function log(message) {
   console.log('[vm-resource-guardian] ' + message);
@@ -65,18 +45,6 @@ function run(command, args) {
 
 function runSudo(command, args) {
   return run('sudo', ['-n', command, ...args]);
-}
-
-function sendSignal(pid, signal) {
-  if (!pid || pid === myPid || dryRun) {
-    return false;
-  }
-  try {
-    process.kill(pid, signal);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 function reniceAbsolute(niceValue, pids) {
@@ -101,9 +69,17 @@ function getOwnPgid() {
 }
 
 function listProcesses() {
-  const output = execFileSync('ps', ['axo', 'pid=,pgid=,ni=,pcpu=,rss=,command='], {
-    encoding: 'utf8',
-  });
+  let output = '';
+  try {
+    output = execFileSync('ps', ['axo', 'pid=,pgid=,ni=,pcpu=,rss=,command='], {
+      encoding: 'utf8',
+      maxBuffer: psMaxBufferMb * 1024 * 1024,
+    });
+  } catch (error) {
+    const code = error?.code ? String(error.code) : 'unknown';
+    logCount('ps-failed:' + code, 'failed to list processes with ps (' + code + '); skipping tick');
+    return [];
+  }
   return output
     .split('\n')
     .map(line => {
@@ -139,6 +115,22 @@ function reportSiblingGuardians() {
 function isDeployTransport(proc) {
   const command = proc.command;
   return command.includes('/Applications/.aglit-deploys/');
+}
+
+function isCodexProcess(proc) {
+  const command = proc.command;
+  return (
+    command.includes('/Applications/Codex.app/') ||
+    command.includes('/Users/admin/.aglit-ai/codex-cli/') ||
+    command.includes('/Users/admin/.codex/') ||
+    command.includes('/Users/admin/.aglit-ai/bin/aglit-codex-signed-proxy') ||
+    command.includes('/node_modules/@openai/codex/') ||
+    command.includes('/node_modules/@openai/codex-darwin-') ||
+    command.includes('/node_modules/@openai/codex-linux-') ||
+    command.includes('/node_modules/@openai/codex-win32-') ||
+    command.includes('mcp-stdio-server.js --agent-id') ||
+    /(?:^|\s)codex(?:\s|$)/.test(command)
+  );
 }
 
 function protectedTier(proc) {
@@ -188,6 +180,7 @@ function isChromeHelper(proc) {
 function isBackgroundTooling(proc) {
   const command = proc.command;
   if (proc.pid === myPid || proc.pgid === myPgid) return false;
+  if (isCodexProcess(proc)) return false;
   if (isProtected(proc)) return false;
   if (isDeployTransport(proc)) return true;
   return /chrome-headless-shell|ms-playwright|\/Simulator\.app|CoreSimulator|simctl|xcodebuild|XCBBuildService|SWBBuildService|ibtool|ibtoold|AssetCatalogSimulatorAgent|actool|swift-frontend|\bclang(?:\+\+)?\b|\bld\b|codesign|\bjest\b/.test(
@@ -198,6 +191,7 @@ function isBackgroundTooling(proc) {
 function isDirectFormatterOrTest(proc) {
   const command = proc.command;
   if (proc.pid === myPid || proc.pgid === myPgid) return false;
+  if (isCodexProcess(proc)) return false;
   if (isProtected(proc) || isDeployTransport(proc)) return false;
   if (
     !command.includes(projectRoot) &&
@@ -214,6 +208,7 @@ function isDirectFormatterOrTest(proc) {
 function isHeavyRepoWork(proc) {
   const command = proc.command;
   if (proc.pid === myPid || proc.pgid === myPgid) return false;
+  if (isCodexProcess(proc)) return false;
   if (isProtected(proc)) return false;
   if (
     !command.includes(projectRoot) &&
@@ -294,61 +289,30 @@ function pressureSnapshot() {
   return { loadRatio: os.loadavg()[0] / cpuCount, freeMemMb: os.freemem() / 1024 / 1024 };
 }
 
-function throttleProcesses(processes, pressureLabel) {
-  if (!throttle) return;
-  for (const proc of processes) {
-    if (!proc.pid || throttledPids.has(proc.pid)) continue;
-    if (proc.cpu < directToolCpuThreshold) continue;
-    if (!sendSignal(proc.pid, 'SIGSTOP')) continue;
-    logCount(
-      'throttle:' + proc.pid,
-      'paused direct formatter/test process ' +
-        proc.pid +
-        ' cpu=' +
-        proc.cpu.toFixed(1) +
-        '% during ' +
-        pressureLabel
-    );
-    const resumeTimer = setTimeout(() => {
-      sendSignal(proc.pid, 'SIGCONT');
-      const releaseTimer = setTimeout(() => {
-        throttledPids.delete(proc.pid);
-      }, pressureLabel === 'extreme pressure' ? extremeRunMs : highRunMs);
-      throttledPids.set(proc.pid, releaseTimer);
-    }, pressureLabel === 'extreme pressure' ? extremePauseMs : highPauseMs);
-    throttledPids.set(proc.pid, resumeTimer);
-  }
-}
-
 function tick() {
   const processes = listProcesses();
   const protectedProcesses = processes.filter(isProtected);
-  const heavyProcesses = processes.filter(isHeavyRepoWork);
-  const chromeHelpers = Number.isFinite(chromeHelperNice) ? processes.filter(isChromeHelper) : [];
-  const backgroundTooling = processes.filter(isBackgroundTooling);
-  const directFormatterOrTests = processes.filter(isDirectFormatterOrTest);
   protectProcesses(protectedProcesses);
-  reniceProcesses(heavyProcesses, heavyNice, 'heavy repo processes');
-  reniceProcesses(backgroundTooling, heavyNice, 'background tooling processes');
-  reniceProcesses(directFormatterOrTests, heavyNice, 'direct formatter/test processes');
-  reniceProcesses(chromeHelpers, chromeHelperNice, 'Chrome helper processes');
 
   const pressure = pressureSnapshot();
   const isHigh = pressure.loadRatio >= loadRatioThreshold || pressure.freeMemMb < minFreeMemMb;
-  const isExtreme =
-    pressure.loadRatio >= extremeLoadRatioThreshold || pressure.freeMemMb < minFreeMemMb / 2;
   if (isHigh) {
+    const heavyProcesses = processes.filter(isHeavyRepoWork);
+    const chromeHelpers = Number.isFinite(chromeHelperNice) ? processes.filter(isChromeHelper) : [];
+    const backgroundTooling = processes.filter(isBackgroundTooling);
+    const directFormatterOrTests = processes.filter(isDirectFormatterOrTest);
+    reniceProcesses(heavyProcesses, heavyNice, 'heavy repo processes');
+    reniceProcesses(backgroundTooling, heavyNice, 'background tooling processes');
+    reniceProcesses(directFormatterOrTests, heavyNice, 'direct formatter/test processes');
+    reniceProcesses(chromeHelpers, chromeHelperNice, 'Chrome helper processes');
+
     logCount(
       'pressure',
       'pressure load=' +
         pressure.loadRatio.toFixed(2) +
         'x freeMem=' +
         Math.round(pressure.freeMemMb) +
-        'MB; priority shaping' + (throttle ? ' and direct-tool throttling' : ' only')
-    );
-    throttleProcesses(
-      directFormatterOrTests,
-      isExtreme ? 'extreme pressure' : 'high pressure'
+        'MB; priority shaping only'
     );
   }
 }
@@ -358,8 +322,7 @@ log(
     projectRoot +
     ' interval=' +
     intervalMs +
-    'ms throttle=' +
-    (throttle ? 'on' : 'off')
+    'ms throttle=priority-only'
 );
 reportSiblingGuardians();
 tick();

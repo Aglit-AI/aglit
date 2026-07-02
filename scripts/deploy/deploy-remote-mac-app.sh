@@ -68,6 +68,7 @@ GUEST_SIGN_TIMEOUT_SECONDS=900
 REMOTE_LOCK_TTL_SECONDS="${AGLIT_MANAGED_MAC_DEPLOY_LOCK_TTL_SECONDS:-1200}"
 GUEST_LOCK_TTL_SECONDS="${AGLIT_MANAGED_MAC_GUEST_DEPLOY_LOCK_TTL_SECONDS:-1800}"
 PROMOTE_TIMEOUT_SECONDS="${AGLIT_MANAGED_MAC_PROMOTE_TIMEOUT_SECONDS:-150}"
+ALLOW_ACTIVE_WEBRTC_PROMOTION="${AGLIT_DEPLOY_ALLOW_ACTIVE_WEBRTC_PROMOTION:-0}"
 GUEST_METADATA_TIMEOUT_SECONDS="${AGLIT_MANAGED_MAC_GUEST_METADATA_TIMEOUT_SECONDS:-60}"
 DELTA_JS_ONLY=0
 DELTA_UNPACKED_RUNTIME_ONLY=0
@@ -211,6 +212,12 @@ remove_physical_host_app_copies() {
   launchctl bootout "gui/$(id -u)/ai.aglit.desktop.managed" >/dev/null 2>&1 || true
   rm -f "$HOME/Library/LaunchAgents/ai.aglit.desktop.managed.plist"
   rm -rf "/Applications/Aglit AI.app" "$home_app"
+  find /Applications -maxdepth 1 -type d \( \
+    -name 'Aglit AI.app.backup*' -o \
+    -name 'Aglit AI.app.prev*' -o \
+    -name 'Aglit AI.app.broken*' -o \
+    -name 'Aglit AI.app.failed*' \
+  \) -exec rm -rf {} + 2>/dev/null || true
 
   if pgrep -f "$(process_match_pattern "/Applications/Aglit AI.app/Contents/MacOS/Aglit AI")" >/dev/null 2>&1 ||
     pgrep -f "$(process_match_pattern "$home_app/Contents/MacOS/Aglit AI")" >/dev/null 2>&1; then
@@ -308,6 +315,27 @@ const data = JSON.parse(fs.readFileSync(0, "utf8"));
 process.stdout.write(String((data.hostTargets || []).length));
 '
 )"
+GUEST_IOS_DEVICE_TARGET_COUNT="$(
+  printf '%s' "$resolved_host_json" | node -e '
+const fs = require("fs");
+const data = JSON.parse(fs.readFileSync(0, "utf8"));
+const count = (data.guestTargets || []).filter(entry => Array.isArray(entry.iosDevices) && entry.iosDevices.length > 0).length;
+process.stdout.write(String(count));
+'
+)"
+GUEST_IOS_DEVICES_JSON="$(
+  printf '%s' "$resolved_host_json" | node -e '
+const fs = require("fs");
+const data = JSON.parse(fs.readFileSync(0, "utf8"));
+const devices = [];
+for (const target of data.guestTargets || []) {
+  for (const device of target.iosDevices || []) {
+    if (device && typeof device === "object") devices.push(device);
+  }
+}
+process.stdout.write(JSON.stringify(devices));
+'
+)"
 
 if [[ "$HOST_TARGET_COUNT" == "0" ]]; then
   remove_physical_host_app_copies
@@ -332,10 +360,11 @@ if [[ ! -d "$source_runtime_root/dist-electron" ]]; then
   echo "Managed delta source bundle is missing dist-electron under Contents/Resources/app.asar.unpacked or Contents/Resources/app" >&2
   exit 1
 fi
-(
-  cd "$ROOT_DIR"
-  node packages/desktop-app/scripts/sync-bundled-workspaces.js --app "$SOURCE_APP"
-)
+if [[ ! -d "$SOURCE_APP/Contents/Resources/workspaces" ]]; then
+  echo "Source app is missing bundled workspace resources: $SOURCE_APP/Contents/Resources/workspaces" >&2
+  echo "Build/package the managed macOS app with bundled workspaces before signing; deploy must not mutate the signed app bundle." >&2
+  exit 1
+fi
 host_payload_rsync_target="${TAILSCALE_HOST}:$(printf '%q' "$host_payload_root")/"
 host_endpoint="${TAILSCALE_HOST#*@}"
 local_tailscale_dns="$(
@@ -388,6 +417,122 @@ run_host_shell() {
   else
     ssh "$TAILSCALE_HOST" "$host_path_prefix $command"
   fi
+}
+
+install_host_ios_bridge_for_guest_targets() {
+  if [[ "$GUEST_IOS_DEVICE_TARGET_COUNT" == "0" ]]; then
+    return 0
+  fi
+
+  local source_dir="$ROOT_DIR/packages/desktop-app/scripts/iphone"
+  local installer="$source_dir/install-host-ios-device-bridge.js"
+  local bridge="$source_dir/host-ios-device-bridge.js"
+  local watchdog="$source_dir/host-ios-device-watchdog.js"
+  if [[ ! -f "$installer" || ! -f "$bridge" || ! -f "$watchdog" ]]; then
+    echo "Host iOS bridge source files are missing under $source_dir" >&2
+    exit 1
+  fi
+
+  echo "Installing host iOS bridge for $GUEST_IOS_DEVICE_TARGET_COUNT managed guest target(s) with physical iOS devices..."
+  if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
+    (
+      cd "$source_dir"
+      AGLIT_HOST_IOS_BRIDGE_BIND="${AGLIT_HOST_IOS_BRIDGE_BIND:-192.168.64.1}" \
+        AGLIT_HOST_IOS_BRIDGE_PORT="${AGLIT_HOST_IOS_BRIDGE_PORT:-51873}" \
+        AGLIT_IOS_ALLOW_NON_PRESERVING_INSTALL_FALLBACK="${AGLIT_IOS_ALLOW_NON_PRESERVING_INSTALL_FALLBACK:-1}" \
+        AGLIT_IOS_WDA_TIMEOUT_MS="${AGLIT_IOS_WDA_TIMEOUT_MS:-30000}" \
+        AGLIT_IOS_WDA_RUNNER_TIMEOUT_MS="${AGLIT_IOS_WDA_RUNNER_TIMEOUT_MS:-60000}" \
+        AGLIT_IOS_FALLBACK_INSTALL_TIMEOUT_MS="${AGLIT_IOS_FALLBACK_INSTALL_TIMEOUT_MS:-180000}" \
+        AGLIT_HOST_IOS_WATCHDOG_IOS_DEVICES_JSON="$GUEST_IOS_DEVICES_JSON" \
+        node install-host-ios-device-bridge.js
+    )
+    local bridge_url="http://${AGLIT_HOST_IOS_BRIDGE_BIND:-192.168.64.1}:${AGLIT_HOST_IOS_BRIDGE_PORT:-51873}"
+    local bridge_ready=0
+    for _ in $(seq 1 30); do
+      if curl -fsS -m 2 "$bridge_url/health" >/dev/null; then
+        bridge_ready=1
+        break
+      fi
+      sleep 1
+    done
+    if [[ "$bridge_ready" != "1" ]]; then
+      echo "Host iOS bridge did not become healthy at $bridge_url/health" >&2
+      exit 1
+    fi
+    local devices_response
+    devices_response="$(curl -fsS -m 10 "$bridge_url/devices")"
+    AGLIT_EXPECTED_IOS_DEVICES_JSON="$GUEST_IOS_DEVICES_JSON" node -e '
+const expected = JSON.parse(process.env.AGLIT_EXPECTED_IOS_DEVICES_JSON || "[]");
+const response = JSON.parse(process.argv[1] || "{}");
+const devices = Array.isArray(response.devices) ? response.devices : [];
+if (devices.length === 0) {
+  throw new Error("Host iOS bridge returned no USB devices.");
+}
+const missing = expected.filter(config => {
+  if (!config || typeof config !== "object") return false;
+  const udid = typeof config.udid === "string" ? config.udid.trim() : "";
+  const name = typeof config.name === "string" ? config.name.trim() : "";
+  if (!udid && !name) return false;
+  return !devices.some(device => (udid && device.udid === udid) || (name && device.name === name));
+});
+if (missing.length > 0) {
+  throw new Error(`Host iOS bridge is missing configured USB device(s): ${missing.map(device => device.udid || device.name).join(", ")}`);
+}
+' "$devices_response"
+    return 0
+  fi
+
+  local remote_bridge_stage="$DEPLOY_ROOT/$deploy_id/host-ios-bridge"
+  local remote_bridge_stage_q
+  local guest_ios_devices_json_q
+  remote_bridge_stage_q="$(shell_quote "$remote_bridge_stage")"
+  guest_ios_devices_json_q="$(shell_quote "$GUEST_IOS_DEVICES_JSON")"
+  run_host_shell "rm -rf $remote_bridge_stage_q && mkdir -p $remote_bridge_stage_q" >/dev/null
+  "${RSYNC_BASE_CMD[@]}" -a "$installer" "$bridge" "$watchdog" "${TAILSCALE_HOST}:$(printf '%q' "$remote_bridge_stage")/"
+  run_host_shell "
+set -e
+cd $remote_bridge_stage_q
+AGLIT_HOST_IOS_BRIDGE_BIND='${AGLIT_HOST_IOS_BRIDGE_BIND:-192.168.64.1}' \
+  AGLIT_HOST_IOS_BRIDGE_PORT='${AGLIT_HOST_IOS_BRIDGE_PORT:-51873}' \
+  AGLIT_IOS_ALLOW_NON_PRESERVING_INSTALL_FALLBACK='${AGLIT_IOS_ALLOW_NON_PRESERVING_INSTALL_FALLBACK:-1}' \
+  AGLIT_IOS_WDA_TIMEOUT_MS='${AGLIT_IOS_WDA_TIMEOUT_MS:-30000}' \
+  AGLIT_IOS_WDA_RUNNER_TIMEOUT_MS='${AGLIT_IOS_WDA_RUNNER_TIMEOUT_MS:-60000}' \
+  AGLIT_IOS_FALLBACK_INSTALL_TIMEOUT_MS='${AGLIT_IOS_FALLBACK_INSTALL_TIMEOUT_MS:-180000}' \
+  AGLIT_HOST_IOS_WATCHDOG_IOS_DEVICES_JSON=$guest_ios_devices_json_q \
+  node install-host-ios-device-bridge.js
+bridge_url='http://${AGLIT_HOST_IOS_BRIDGE_BIND:-192.168.64.1}:${AGLIT_HOST_IOS_BRIDGE_PORT:-51873}'
+bridge_ready=0
+for _ in \$(seq 1 30); do
+  if curl -fsS -m 2 \"\$bridge_url/health\" >/dev/null; then
+    bridge_ready=1
+    break
+  fi
+  sleep 1
+done
+if [ \"\$bridge_ready\" != \"1\" ]; then
+  echo \"Host iOS bridge did not become healthy at \$bridge_url/health\" >&2
+  exit 1
+fi
+devices_response=\"\$(curl -fsS -m 10 \"\$bridge_url/devices\")\"
+AGLIT_EXPECTED_IOS_DEVICES_JSON=$guest_ios_devices_json_q node -e '
+const expected = JSON.parse(process.env.AGLIT_EXPECTED_IOS_DEVICES_JSON || \"[]\");
+const response = JSON.parse(process.argv[1] || \"{}\");
+const devices = Array.isArray(response.devices) ? response.devices : [];
+if (devices.length === 0) {
+  throw new Error(\"Host iOS bridge returned no USB devices.\");
+}
+const missing = expected.filter(config => {
+  if (!config || typeof config !== \"object\") return false;
+  const udid = typeof config.udid === \"string\" ? config.udid.trim() : \"\";
+  const name = typeof config.name === \"string\" ? config.name.trim() : \"\";
+  if (!udid && !name) return false;
+  return !devices.some(device => (udid && device.udid === udid) || (name && device.name === name));
+});
+if (missing.length > 0) {
+  throw new Error(\`Host iOS bridge is missing configured USB device(s): \${missing.map(device => device.udid || device.name).join(\", \")}\`);
+}
+' \"\$devices_response\"
+"
 }
 
 disable_remote_physical_host_managed_runtime_for_vm_target() {
@@ -810,6 +955,8 @@ else
   fi
 fi
 
+install_host_ios_bridge_for_guest_targets
+
 deploy_host_runtime_targets() {
   if [[ "$HOST_TARGET_COUNT" == "0" ]]; then
     return 0
@@ -903,6 +1050,9 @@ def write_launch_agent(app_path, target):
         'NODE_ENV': 'production',
         'AGLIT_RUNTIME_MODE': 'production',
         'AGLIT_IS_PACKAGED': '1',
+        'AGLIT_DISABLE_AUTO_UPDATER': os.environ.get('AGLIT_DISABLE_AUTO_UPDATER', '1'),
+        'AGLIT_AUTO_UPDATE_ON_FRESH_OPEN': os.environ.get('AGLIT_AUTO_UPDATE_ON_FRESH_OPEN', '0'),
+        'AGLIT_AUTO_INSTALL_UPDATES': os.environ.get('AGLIT_AUTO_INSTALL_UPDATES', '0'),
         'AGLIT_MANAGED_DEVICE': '1',
         'AGLIT_MANAGED_START_HIDDEN': '1',
         'AGLIT_REMOTE_ACCESS_DEVICE_ID': target.get('deviceId') or '',
@@ -944,7 +1094,7 @@ def write_launch_agent(app_path, target):
             '--aglit-runtime-supervisor',
             '--aglit-managed-start-hidden',
         ],
-        'WorkingDirectory': os.path.dirname(executable),
+        'WorkingDirectory': os.path.expanduser('~'),
         'RunAtLoad': True,
         'KeepAlive': True,
         'Nice': -20,
@@ -1200,6 +1350,9 @@ def write_launch_agent(app_path, target):
         'NODE_ENV': 'production',
         'AGLIT_RUNTIME_MODE': 'production',
         'AGLIT_IS_PACKAGED': '1',
+        'AGLIT_DISABLE_AUTO_UPDATER': os.environ.get('AGLIT_DISABLE_AUTO_UPDATER', '1'),
+        'AGLIT_AUTO_UPDATE_ON_FRESH_OPEN': os.environ.get('AGLIT_AUTO_UPDATE_ON_FRESH_OPEN', '0'),
+        'AGLIT_AUTO_INSTALL_UPDATES': os.environ.get('AGLIT_AUTO_INSTALL_UPDATES', '0'),
         'AGLIT_MANAGED_DEVICE': '1',
         'AGLIT_MANAGED_START_HIDDEN': '1',
         'AGLIT_REMOTE_ACCESS_DEVICE_ID': target.get('deviceId') or '',
@@ -1241,7 +1394,7 @@ def write_launch_agent(app_path, target):
             '--aglit-runtime-supervisor',
             '--aglit-managed-start-hidden',
         ],
-        'WorkingDirectory': os.path.dirname(executable),
+        'WorkingDirectory': os.path.expanduser('~'),
         'RunAtLoad': True,
         'KeepAlive': True,
         'Nice': -20,
@@ -1467,7 +1620,7 @@ elif [[ ! -x "$host_fanout_python" ]]; then
   host_fanout_python="$(command -v python3)"
 fi
 remote_env_cmd="$(
-  printf 'env PATH=%q PYTHONDONTWRITEBYTECODE=%q HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_HOST_IDENTIFIER=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_GUEST_TARGETS_B64=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_ALLOW_UNSUPERVISED_CUTOVER=%q HOST_FANOUT_FORCE_LEGACY_CUTOVER=%q HOST_FANOUT_CAPTURE_DISPLAY=%q HOST_FANOUT_GUEST_LOCK_TTL_SECONDS=%q HOST_FANOUT_PROMOTE_TIMEOUT_SECONDS=%q HOST_FANOUT_GUEST_METADATA_TIMEOUT_SECONDS=%q AGLIT_CLOUDFLARE_TURN_KEY_ID=%q AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q AGLIT_WEBRTC_MEDIA_FANOUT=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL=%q AGLIT_MANAGED_GENERATION_NICE=%q AGLIT_MANAGED_GENERATIONS_KEEP=%q %q -' \
+  printf 'env PATH=%q PYTHONDONTWRITEBYTECODE=%q HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_HOST_IDENTIFIER=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_GUEST_TARGETS_B64=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_ALLOW_UNPACKED_RUNTIME_DELTA=%q HOST_FANOUT_ALLOW_UNSUPERVISED_CUTOVER=%q HOST_FANOUT_FORCE_LEGACY_CUTOVER=%q HOST_FANOUT_ALLOW_ACTIVE_WEBRTC_PROMOTION=%q HOST_FANOUT_CAPTURE_DISPLAY=%q HOST_FANOUT_TART_RUN_EXTRA_ARGS=%q HOST_FANOUT_GUEST_LOCK_TTL_SECONDS=%q HOST_FANOUT_PROMOTE_TIMEOUT_SECONDS=%q HOST_FANOUT_GUEST_METADATA_TIMEOUT_SECONDS=%q AGLIT_CLOUDFLARE_TURN_KEY_ID=%q AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q AGLIT_WEBRTC_MEDIA_FANOUT=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL=%q AGLIT_MANAGED_GENERATION_NICE=%q AGLIT_MANAGED_GENERATIONS_KEEP=%q %q -' \
     '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin' \
     '1' \
     "$DEPLOY_ROOT" \
@@ -1482,9 +1635,12 @@ remote_env_cmd="$(
     "$SIGN_IDENTITY" \
     "$DELTA_JS_ONLY" \
     "$DELTA_UNPACKED_RUNTIME_ONLY" \
+    "${AGLIT_MANAGED_MAC_ALLOW_UNPACKED_RUNTIME_DELTA:-0}" \
     "$ALLOW_UNSUPERVISED_CUTOVER" \
     "${AGLIT_MANAGED_MAC_FORCE_LEGACY_CUTOVER:-0}" \
+    "$ALLOW_ACTIVE_WEBRTC_PROMOTION" \
     "$CAPTURE_DISPLAY" \
+    "${AGLIT_TART_RUN_EXTRA_ARGS:-}" \
     "$GUEST_LOCK_TTL_SECONDS" \
     "$PROMOTE_TIMEOUT_SECONDS" \
     "$GUEST_METADATA_TIMEOUT_SECONDS" \
@@ -1513,9 +1669,11 @@ if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
     HOST_FANOUT_SIGN_IDENTITY="$SIGN_IDENTITY" \
     HOST_FANOUT_DELTA_JS_ONLY="$DELTA_JS_ONLY" \
     HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY="$DELTA_UNPACKED_RUNTIME_ONLY" \
+    HOST_FANOUT_ALLOW_UNPACKED_RUNTIME_DELTA="${AGLIT_MANAGED_MAC_ALLOW_UNPACKED_RUNTIME_DELTA:-0}" \
     HOST_FANOUT_ALLOW_UNSUPERVISED_CUTOVER="$ALLOW_UNSUPERVISED_CUTOVER" \
     HOST_FANOUT_FORCE_LEGACY_CUTOVER="${AGLIT_MANAGED_MAC_FORCE_LEGACY_CUTOVER:-0}" \
     HOST_FANOUT_CAPTURE_DISPLAY="$CAPTURE_DISPLAY" \
+    HOST_FANOUT_TART_RUN_EXTRA_ARGS="${AGLIT_TART_RUN_EXTRA_ARGS:-}" \
     HOST_FANOUT_GUEST_LOCK_TTL_SECONDS="$GUEST_LOCK_TTL_SECONDS" \
     HOST_FANOUT_PROMOTE_TIMEOUT_SECONDS="$PROMOTE_TIMEOUT_SECONDS" \
     AGLIT_CLOUDFLARE_TURN_KEY_ID="${AGLIT_CLOUDFLARE_TURN_KEY_ID:-}" \
@@ -1558,6 +1716,7 @@ delta_js_only = os.environ.get('HOST_FANOUT_DELTA_JS_ONLY') == '1'
 delta_unpacked_runtime_only = os.environ.get('HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY') == '1'
 allow_unsupervised_cutover = os.environ.get('HOST_FANOUT_ALLOW_UNSUPERVISED_CUTOVER') == '1'
 force_legacy_cutover_requested = os.environ.get('HOST_FANOUT_FORCE_LEGACY_CUTOVER') == '1'
+allow_active_webrtc_promotion = os.environ.get('HOST_FANOUT_ALLOW_ACTIVE_WEBRTC_PROMOTION') == '1'
 if force_legacy_cutover_requested and not allow_unsupervised_cutover:
     raise RuntimeError(
         'AGLIT_MANAGED_MAC_FORCE_LEGACY_CUTOVER requires --allow-unsupervised-cutover; '
@@ -1565,6 +1724,7 @@ if force_legacy_cutover_requested and not allow_unsupervised_cutover:
     )
 force_legacy_cutover = force_legacy_cutover_requested and allow_unsupervised_cutover
 capture_display = os.environ.get('HOST_FANOUT_CAPTURE_DISPLAY', '1440x900px').strip() or '1440x900px'
+tart_run_extra_args_raw = os.environ.get('HOST_FANOUT_TART_RUN_EXTRA_ARGS', '').strip()
 guest_full_bundle_min_free_kib = 12 * 1024 * 1024
 http_payload_dir = os.path.join(deploy_root, deploy_id, 'http-payload')
 http_archive_name = 'Aglit-AI.app.tar'
@@ -1590,18 +1750,26 @@ import urllib.request
 app_path = sys.argv[1]
 timeout_s = int(sys.argv[2])
 remote_port = int(sys.argv[3])
+canonical_app_path = sys.argv[4] if len(sys.argv) > 4 else app_path
 health_port = remote_port - 1
 effective_remote_port = remote_port
 start = time.time()
-proc_pattern = f"{app_path}/Contents/MacOS/Aglit AI"
+proc_patterns = []
+for candidate_app_path in (app_path, canonical_app_path):
+    candidate = f"{candidate_app_path}/Contents/MacOS/Aglit AI"
+    if candidate not in proc_patterns:
+        proc_patterns.append(candidate)
 
 def has_process():
-    result = subprocess.run(
-        ["pgrep", "-f", proc_pattern],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    return result.returncode == 0
+    for proc_pattern in proc_patterns:
+        result = subprocess.run(
+            ["pgrep", "-f", proc_pattern],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        if result.returncode == 0:
+            return True
+    return False
 
 def read_json(url, timeout=3):
     req = urllib.request.Request(url)
@@ -1924,7 +2092,7 @@ payload = {
         '--aglit-runtime-supervisor',
         '--aglit-managed-start-hidden',
     ],
-    'WorkingDirectory': os.path.dirname(executable_path),
+    'WorkingDirectory': os.path.expanduser('~'),
     'RunAtLoad': True,
     'KeepAlive': True,
     'Nice': int(os.environ.get('AGLIT_MANAGED_APP_NICE', '-20') or '-20'),
@@ -1932,6 +2100,9 @@ payload = {
         'NODE_ENV': 'production',
         'AGLIT_RUNTIME_MODE': 'production',
         'AGLIT_IS_PACKAGED': '1',
+        'AGLIT_DISABLE_AUTO_UPDATER': '1',
+        'AGLIT_AUTO_UPDATE_ON_FRESH_OPEN': '0',
+        'AGLIT_AUTO_INSTALL_UPDATES': '0',
         'AGLIT_MANAGED_DEVICE': '1',
         'AGLIT_MANAGED_REQUIRE_TWO_FACTOR': os.environ.get('AGLIT_MANAGED_REQUIRE_TWO_FACTOR', '0'),
         'AGLIT_MANAGED_START_HIDDEN': '1',
@@ -2239,6 +2410,10 @@ set -euo pipefail
 vm_name="${{AGLIT_TART_VM_NAME:-{vm_name}}}"
 tart_bin="${{AGLIT_TART_BIN:-{tart}}}"
 vm_display="${{AGLIT_TART_VM_DISPLAY:-{capture_display}}}"
+tart_run_extra_args_raw="${{AGLIT_TART_RUN_EXTRA_ARGS:-}}"
+if [[ -z "$tart_run_extra_args_raw" ]]; then
+  tart_run_extra_args_raw={shlex.quote(tart_run_extra_args_raw)}
+fi
 log_dir="${{HOME}}/Library/Logs/Aglit AI"
 mkdir -p "$log_dir"
 
@@ -2270,7 +2445,16 @@ while true; do
     "$tart_bin" set "$vm_name" --display "$vm_display" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
   fi
   "$tart_bin" set "$vm_name" --no-display-refit >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
-  "$tart_bin" run "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
+  if [[ "$(uname -s)" == "Darwin" ]]; then
+    open -ga Tart >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
+  fi
+  tart_run_extra_args=()
+  if [[ -n "$tart_run_extra_args_raw" ]]; then
+    # Split operator-provided Tart run flags such as "--capture-system-keys".
+    # Keep this configurable because Tart's supported device flags vary by version.
+    read -r -a tart_run_extra_args <<< "$tart_run_extra_args_raw"
+  fi
+  "$tart_bin" run "${{tart_run_extra_args[@]}}" "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
   sleep 2
 done
 '''
@@ -2511,8 +2695,16 @@ find "$deploy_root/backups" -mindepth 1 -maxdepth 1 -exec rm -rf {{}} +
 if [ -d "$deploy_root/generations" ]; then
   keep_file="$(mktemp)"
   if [ -d "$deploy_root/current" ]; then
-    find "$deploy_root/current" -maxdepth 1 -type f -name '*.app-path' -exec cat {{}} \\; 2>/dev/null |
-      sed 's#/Aglit AI\\.app$##' >> "$keep_file" || true
+    find "$deploy_root/current" -maxdepth 1 -type f -name '*.app-path' -print |
+      while IFS= read -r marker; do
+        app_path="$(cat "$marker" 2>/dev/null || true)"
+        generation_dir="$(printf '%s\\n' "$app_path" | sed 's#/Aglit AI\\.app$##')"
+        if [ -n "$generation_dir" ] && [ -d "$generation_dir" ]; then
+          printf '%s\\n' "$generation_dir" >> "$keep_file"
+        else
+          rm -f "$marker"
+        fi
+      done
   fi
   find "$deploy_root/generations" -maxdepth 1 -mindepth 1 -type d -print |
     sort -r |
@@ -2879,7 +3071,7 @@ fi
 def smoke_check(vm_name, app_path, remote_port):
     tart_python(
         vm_name,
-        [app_path, str(smoke_wait_seconds), str(remote_port)],
+        [app_path, str(smoke_wait_seconds), str(remote_port), target_app],
         smoke_script,
         timeout=smoke_wait_seconds + 15,
     )
@@ -3056,7 +3248,7 @@ expected_app_path = (
     else app_path
 )
 expected_executable = os.path.join(expected_app_path, 'Contents', 'MacOS', 'Aglit AI')
-expected_workdir = os.path.dirname(expected_executable)
+expected_workdir = os.path.expanduser('~')
 expected_resources = os.path.join(app_path, 'Contents', 'Resources', 'workspaces')
 
 payload = {}
@@ -3084,6 +3276,9 @@ env.update({
     'NODE_ENV': 'production',
     'AGLIT_RUNTIME_MODE': 'production',
     'AGLIT_IS_PACKAGED': '1',
+    'AGLIT_DISABLE_AUTO_UPDATER': '1',
+    'AGLIT_AUTO_UPDATE_ON_FRESH_OPEN': '0',
+    'AGLIT_AUTO_INSTALL_UPDATES': '0',
     'AGLIT_MANAGED_DEVICE': '1',
     'AGLIT_MANAGED_REQUIRE_TWO_FACTOR': require_two_factor,
     'AGLIT_MANAGED_START_HIDDEN': '1',
@@ -3287,8 +3482,9 @@ drain_req = urllib.request.Request(f"http://127.0.0.1:{active_remote_port}/__agl
 with urllib.request.urlopen(drain_req, timeout=5) as response:
     drain = json.loads(response.read().decode())
 active_provider_invocations = int(drain.get("activeProviderInvocations") or 0)
+active_webrtc_sessions = int(drain.get("activeWebRtcSessions") or 0)
 print(json.dumps({
-    "safe": active_provider_invocations == 0,
+    "safe": active_provider_invocations == 0 and active_webrtc_sessions == 0,
     "activeGenerationId": active_id,
     "activeRemotePort": active_remote_port,
     "drain": drain,
@@ -3417,8 +3613,15 @@ def finalize_supervised_canonical_app(vm_name, stage_dir, backup_app):
 set -e
 echo "Preserving supervised deploy stage until a later cache prune: {q(stage_dir)}"
 if [ -d {q(backup_app)} ]; then
-  echo "Preserving previous managed app backup during supervisor drain: {q(backup_app)}"
+  echo "Removing previous managed app backup after supervised promotion: {q(backup_app)}"
+  rm -rf {q(backup_app)}
 fi
+find /Applications -maxdepth 1 -type d \\( \\
+  -name 'Aglit AI.app.backup*' -o \\
+  -name 'Aglit AI.app.prev*' -o \\
+  -name 'Aglit AI.app.broken*' -o \\
+  -name 'Aglit AI.app.failed*' \\
+\\) -exec rm -rf {{}} + 2>/dev/null || true
 ''',
         timeout=30,
     )
@@ -3810,7 +4013,7 @@ payload = {{
         '--aglit-runtime-supervisor',
         '--aglit-managed-start-hidden',
     ],
-    'WorkingDirectory': os.path.dirname(executable_path),
+    'WorkingDirectory': os.path.expanduser('~'),
     'RunAtLoad': True,
     'KeepAlive': True,
     'Nice': int(os.environ.get('AGLIT_MANAGED_APP_NICE', '-20') or '-20'),
@@ -3818,6 +4021,9 @@ payload = {{
         'NODE_ENV': 'production',
         'AGLIT_RUNTIME_MODE': 'production',
         'AGLIT_IS_PACKAGED': '1',
+        'AGLIT_DISABLE_AUTO_UPDATER': os.environ.get('AGLIT_DISABLE_AUTO_UPDATER', '1'),
+        'AGLIT_AUTO_UPDATE_ON_FRESH_OPEN': os.environ.get('AGLIT_AUTO_UPDATE_ON_FRESH_OPEN', '0'),
+        'AGLIT_AUTO_INSTALL_UPDATES': os.environ.get('AGLIT_AUTO_INSTALL_UPDATES', '0'),
         'AGLIT_MANAGED_DEVICE': '1',
         'AGLIT_MANAGED_REQUIRE_TWO_FACTOR': managed_require_two_factor,
         'AGLIT_MANAGED_START_HIDDEN': '1',
@@ -3874,7 +4080,8 @@ for key in \
   ELECTRON_BRIDGE_PORT \
   AGLIT_ALLOW_MULTIPLE_INSTANCES \
   AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT \
-  AGLIT_USER_DATA_PATH
+  AGLIT_USER_DATA_PATH \
+  AGLIT_ELECTRON_USER_DATA_PATH
 do
   launchctl unsetenv "$key" >/dev/null 2>&1 || true
 done
@@ -3985,6 +4192,9 @@ def open_guest_app(vm_name, app_path, env_overrides=None):
         'NODE_ENV': 'production',
         'AGLIT_RUNTIME_MODE': 'production',
         'AGLIT_IS_PACKAGED': '1',
+        'AGLIT_DISABLE_AUTO_UPDATER': os.environ.get('AGLIT_DISABLE_AUTO_UPDATER', '1'),
+        'AGLIT_AUTO_UPDATE_ON_FRESH_OPEN': os.environ.get('AGLIT_AUTO_UPDATE_ON_FRESH_OPEN', '0'),
+        'AGLIT_AUTO_INSTALL_UPDATES': os.environ.get('AGLIT_AUTO_INSTALL_UPDATES', '0'),
         'AGLIT_SDK_XPC_ONLY': '0',
         'AGLIT_MANAGED_DEVICE': '1',
         'AGLIT_MANAGED_REQUIRE_TWO_FACTOR': os.environ.get('AGLIT_MANAGED_REQUIRE_TWO_FACTOR', '0'),
@@ -4002,12 +4212,26 @@ def open_guest_app(vm_name, app_path, env_overrides=None):
         **{str(key): str(value) for key, value in env_overrides.items()},
     }
     env_lines = '\n'.join(f'launchctl setenv {q(key)} {q(value)}' for key, value in env.items())
+    export_lines = '\n'.join(f'export {key}={q(value)}' for key, value in env.items())
+    executable_path = os.path.join(app_path, 'Contents', 'MacOS', 'Aglit AI')
     tart_shell(
         vm_name,
         f'''
 set -e
 {env_lines}
-open -n {q(app_path)} --args --aglit-managed-start-hidden
+{export_lines}
+if [ ! -x {q(executable_path)} ]; then
+  echo "Aglit executable is missing or not executable: {executable_path}" >&2
+  exit 1
+fi
+guest_home="$(dscl . -read "/Users/$(id -un)" NFSHomeDirectory 2>/dev/null | awk '{{print $2}}')"
+if [ -n "$guest_home" ] && [ -d "$guest_home" ]; then
+  export HOME="$guest_home"
+  export AGLIT_USER_DATA_PATH="$HOME/Library/Application Support/Aglit AI"
+  launchctl setenv AGLIT_USER_DATA_PATH "$AGLIT_USER_DATA_PATH"
+  cd "$guest_home"
+fi
+nohup {q(executable_path)} --aglit-managed-start-hidden > /tmp/aglit-managed-open.log 2>&1 &
 ''',
         timeout=20,
     )
@@ -4193,7 +4417,10 @@ try:
                         'full-bundle rollout; continuing with supervised staged promotion '
                         'instead of falling back to unsafe in-place delta deploy'
                     )
-                if delta_unpacked_runtime_only:
+                if (
+                    delta_unpacked_runtime_only
+                    and os.environ.get('HOST_FANOUT_ALLOW_UNPACKED_RUNTIME_DELTA') != '1'
+                ):
                     print(
                         'managed unpacked-runtime delta flag is set, but this rollout staged a full app bundle; '
                         'using supervised full-bundle promotion'
@@ -4252,6 +4479,24 @@ mkdir -p {q(stage_dir)}
                 verify_staged_app_bundle(vm_name, stage_app)
 
                 if supervisor_available(vm_name, supervisor_port) and not force_legacy_cutover:
+                    if not allow_active_webrtc_promotion:
+                        safe_for_cutover, safe_details = supervisor_safe_for_managed_cutover(
+                            vm_name,
+                            supervisor_port,
+                        )
+                        if not safe_for_cutover:
+                            drain = safe_details.get('drain') or {}
+                            active_webrtc = int(drain.get('activeWebRtcSessions') or 0)
+                            active_providers = int(drain.get('activeProviderInvocations') or 0)
+                            active_ids = drain.get('activeWebRtcSessionIds') or drain.get('activeSessionIds') or []
+                            detail = f" active session ids: {', '.join(active_ids)}" if active_ids else ''
+                            raise RuntimeError(
+                                'refusing managed mac promotion while active work is attached '
+                                f'(activeWebRtcSessions={active_webrtc}, '
+                                f'activeProviderInvocations={active_providers}).'
+                                f'{detail} Set AGLIT_DEPLOY_ALLOW_ACTIVE_WEBRTC_PROMOTION=1 '
+                                'for an explicit interrupting rollout.'
+                            )
                     generation_id = re.sub(r'[^A-Za-z0-9._-]+', '-', f'{deploy_id}-{slug}')
                     print(
                         f'promoting staged app through managed runtime supervisor for {generation_id}; '
@@ -4305,10 +4550,11 @@ printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current'
                             'AGLIT_EMAIL_TASK_TRIGGERS_ENABLED': '1' if email_task_triggers_enabled else '0',
                             'AGLIT_MANAGED_WORKSPACE_IDS': ','.join(guest.get('managedWorkspaceIds') or []),
                             'AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT': os.path.join(stage_app, 'Contents', 'Resources', 'workspaces'),
+                            'AGLIT_USER_DATA_PATH': os.path.expanduser('~/Library/Application Support/Aglit AI'),
                         }
                         preflight_env = {
                             **managed_runtime_env,
-                            'AGLIT_USER_DATA_PATH': os.path.join(stage_dir, 'preflight-user-data'),
+                            'AGLIT_ELECTRON_USER_DATA_PATH': os.path.join(stage_dir, 'preflight-user-data'),
                         }
                         open_guest_app(
                             vm_name,
@@ -4546,6 +4792,7 @@ delta_js_only = os.environ.get('HOST_FANOUT_DELTA_JS_ONLY') == '1'
 delta_unpacked_runtime_only = os.environ.get('HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY') == '1'
 allow_unsupervised_cutover = os.environ.get('HOST_FANOUT_ALLOW_UNSUPERVISED_CUTOVER') == '1'
 force_legacy_cutover_requested = os.environ.get('HOST_FANOUT_FORCE_LEGACY_CUTOVER') == '1'
+allow_active_webrtc_promotion = os.environ.get('HOST_FANOUT_ALLOW_ACTIVE_WEBRTC_PROMOTION') == '1'
 if force_legacy_cutover_requested and not allow_unsupervised_cutover:
     raise RuntimeError(
         'AGLIT_MANAGED_MAC_FORCE_LEGACY_CUTOVER requires --allow-unsupervised-cutover; '
@@ -4553,6 +4800,7 @@ if force_legacy_cutover_requested and not allow_unsupervised_cutover:
     )
 force_legacy_cutover = force_legacy_cutover_requested and allow_unsupervised_cutover
 capture_display = os.environ.get('HOST_FANOUT_CAPTURE_DISPLAY', '1440x900px').strip() or '1440x900px'
+tart_run_extra_args_raw = os.environ.get('HOST_FANOUT_TART_RUN_EXTRA_ARGS', '').strip()
 guest_full_bundle_min_free_kib = 12 * 1024 * 1024
 http_payload_dir = os.path.join(deploy_root, deploy_id, 'http-payload')
 http_archive_name = 'Aglit-AI.app.tar'
@@ -4593,18 +4841,26 @@ import urllib.request
 app_path = sys.argv[1]
 timeout_s = int(sys.argv[2])
 remote_port = int(sys.argv[3])
+canonical_app_path = sys.argv[4] if len(sys.argv) > 4 else app_path
 health_port = remote_port - 1
 effective_remote_port = remote_port
 start = time.time()
-proc_pattern = f"{app_path}/Contents/MacOS/Aglit AI"
+proc_patterns = []
+for candidate_app_path in (app_path, canonical_app_path):
+    candidate = f"{candidate_app_path}/Contents/MacOS/Aglit AI"
+    if candidate not in proc_patterns:
+        proc_patterns.append(candidate)
 
 def has_process():
-    result = subprocess.run(
-        ["pgrep", "-f", proc_pattern],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    return result.returncode == 0
+    for proc_pattern in proc_patterns:
+        result = subprocess.run(
+            ["pgrep", "-f", proc_pattern],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        if result.returncode == 0:
+            return True
+    return False
 
 def read_json(url, timeout=3):
     req = urllib.request.Request(url)
@@ -4927,13 +5183,16 @@ payload = {
         '--aglit-runtime-supervisor',
         '--aglit-managed-start-hidden',
     ],
-    'WorkingDirectory': os.path.dirname(executable_path),
+    'WorkingDirectory': os.path.expanduser('~'),
     'RunAtLoad': True,
     'KeepAlive': True,
     'EnvironmentVariables': {
         'NODE_ENV': 'production',
         'AGLIT_RUNTIME_MODE': 'production',
         'AGLIT_IS_PACKAGED': '1',
+        'AGLIT_DISABLE_AUTO_UPDATER': '1',
+        'AGLIT_AUTO_UPDATE_ON_FRESH_OPEN': '0',
+        'AGLIT_AUTO_INSTALL_UPDATES': '0',
         'AGLIT_MANAGED_DEVICE': '1',
         'AGLIT_MANAGED_REQUIRE_TWO_FACTOR': os.environ.get('AGLIT_MANAGED_REQUIRE_TWO_FACTOR', '0'),
         'AGLIT_MANAGED_START_HIDDEN': '1',
@@ -5224,6 +5483,10 @@ set -euo pipefail
 vm_name="${{AGLIT_TART_VM_NAME:-{vm_name}}}"
 tart_bin="${{AGLIT_TART_BIN:-{tart}}}"
 vm_display="${{AGLIT_TART_VM_DISPLAY:-{capture_display}}}"
+tart_run_extra_args_raw="${{AGLIT_TART_RUN_EXTRA_ARGS:-}}"
+if [[ -z "$tart_run_extra_args_raw" ]]; then
+  tart_run_extra_args_raw={shlex.quote(tart_run_extra_args_raw)}
+fi
 log_dir="${{HOME}}/Library/Logs/Aglit AI"
 mkdir -p "$log_dir"
 
@@ -5255,7 +5518,16 @@ while true; do
     "$tart_bin" set "$vm_name" --display "$vm_display" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
   fi
   "$tart_bin" set "$vm_name" --no-display-refit >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
-  "$tart_bin" run "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
+  if [[ "$(uname -s)" == "Darwin" ]]; then
+    open -ga Tart >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
+  fi
+  tart_run_extra_args=()
+  if [[ -n "$tart_run_extra_args_raw" ]]; then
+    # Split operator-provided Tart run flags such as "--capture-system-keys".
+    # Keep this configurable because Tart's supported device flags vary by version.
+    read -r -a tart_run_extra_args <<< "$tart_run_extra_args_raw"
+  fi
+  "$tart_bin" run "${{tart_run_extra_args[@]}}" "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
   sleep 2
 done
 '''
@@ -5496,8 +5768,16 @@ find "$deploy_root/backups" -mindepth 1 -maxdepth 1 -exec rm -rf {{}} +
 if [ -d "$deploy_root/generations" ]; then
   keep_file="$(mktemp)"
   if [ -d "$deploy_root/current" ]; then
-    find "$deploy_root/current" -maxdepth 1 -type f -name '*.app-path' -exec cat {{}} \\; 2>/dev/null |
-      sed 's#/Aglit AI\\.app$##' >> "$keep_file" || true
+    find "$deploy_root/current" -maxdepth 1 -type f -name '*.app-path' -print |
+      while IFS= read -r marker; do
+        app_path="$(cat "$marker" 2>/dev/null || true)"
+        generation_dir="$(printf '%s\\n' "$app_path" | sed 's#/Aglit AI\\.app$##')"
+        if [ -n "$generation_dir" ] && [ -d "$generation_dir" ]; then
+          printf '%s\\n' "$generation_dir" >> "$keep_file"
+        else
+          rm -f "$marker"
+        fi
+      done
   fi
   find "$deploy_root/generations" -maxdepth 1 -mindepth 1 -type d -print |
     sort -r |
@@ -5864,7 +6144,7 @@ fi
 def smoke_check(vm_name, app_path, remote_port):
     tart_python(
         vm_name,
-        [app_path, str(smoke_wait_seconds), str(remote_port)],
+        [app_path, str(smoke_wait_seconds), str(remote_port), target_app],
         smoke_script,
         timeout=smoke_wait_seconds + 15,
     )
@@ -6041,7 +6321,7 @@ expected_app_path = (
     else app_path
 )
 expected_executable = os.path.join(expected_app_path, 'Contents', 'MacOS', 'Aglit AI')
-expected_workdir = os.path.dirname(expected_executable)
+expected_workdir = os.path.expanduser('~')
 expected_resources = os.path.join(app_path, 'Contents', 'Resources', 'workspaces')
 
 payload = {}
@@ -6069,6 +6349,9 @@ env.update({
     'NODE_ENV': 'production',
     'AGLIT_RUNTIME_MODE': 'production',
     'AGLIT_IS_PACKAGED': '1',
+    'AGLIT_DISABLE_AUTO_UPDATER': '1',
+    'AGLIT_AUTO_UPDATE_ON_FRESH_OPEN': '0',
+    'AGLIT_AUTO_INSTALL_UPDATES': '0',
     'AGLIT_MANAGED_DEVICE': '1',
     'AGLIT_MANAGED_REQUIRE_TWO_FACTOR': require_two_factor,
     'AGLIT_MANAGED_START_HIDDEN': '1',
@@ -6272,8 +6555,9 @@ drain_req = urllib.request.Request(f"http://127.0.0.1:{active_remote_port}/__agl
 with urllib.request.urlopen(drain_req, timeout=5) as response:
     drain = json.loads(response.read().decode())
 active_provider_invocations = int(drain.get("activeProviderInvocations") or 0)
+active_webrtc_sessions = int(drain.get("activeWebRtcSessions") or 0)
 print(json.dumps({
-    "safe": active_provider_invocations == 0,
+    "safe": active_provider_invocations == 0 and active_webrtc_sessions == 0,
     "activeGenerationId": active_id,
     "activeRemotePort": active_remote_port,
     "drain": drain,
@@ -6794,7 +7078,7 @@ payload = {{
         '--aglit-runtime-supervisor',
         '--aglit-managed-start-hidden',
     ],
-    'WorkingDirectory': os.path.dirname(executable_path),
+    'WorkingDirectory': os.path.expanduser('~'),
     'RunAtLoad': True,
     'KeepAlive': True,
     'Nice': int(os.environ.get('AGLIT_MANAGED_APP_NICE', '-20') or '-20'),
@@ -6802,6 +7086,9 @@ payload = {{
         'NODE_ENV': 'production',
         'AGLIT_RUNTIME_MODE': 'production',
         'AGLIT_IS_PACKAGED': '1',
+        'AGLIT_DISABLE_AUTO_UPDATER': os.environ.get('AGLIT_DISABLE_AUTO_UPDATER', '1'),
+        'AGLIT_AUTO_UPDATE_ON_FRESH_OPEN': os.environ.get('AGLIT_AUTO_UPDATE_ON_FRESH_OPEN', '0'),
+        'AGLIT_AUTO_INSTALL_UPDATES': os.environ.get('AGLIT_AUTO_INSTALL_UPDATES', '0'),
         'AGLIT_MANAGED_DEVICE': '1',
         'AGLIT_MANAGED_REQUIRE_TWO_FACTOR': managed_require_two_factor,
         'AGLIT_MANAGED_START_HIDDEN': '1',
@@ -6858,7 +7145,8 @@ for key in \
   ELECTRON_BRIDGE_PORT \
   AGLIT_ALLOW_MULTIPLE_INSTANCES \
   AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT \
-  AGLIT_USER_DATA_PATH
+  AGLIT_USER_DATA_PATH \
+  AGLIT_ELECTRON_USER_DATA_PATH
 do
   launchctl unsetenv "$key" >/dev/null 2>&1 || true
 done
@@ -6969,6 +7257,9 @@ def open_guest_app(vm_name, app_path, env_overrides=None):
         'NODE_ENV': 'production',
         'AGLIT_RUNTIME_MODE': 'production',
         'AGLIT_IS_PACKAGED': '1',
+        'AGLIT_DISABLE_AUTO_UPDATER': os.environ.get('AGLIT_DISABLE_AUTO_UPDATER', '1'),
+        'AGLIT_AUTO_UPDATE_ON_FRESH_OPEN': os.environ.get('AGLIT_AUTO_UPDATE_ON_FRESH_OPEN', '0'),
+        'AGLIT_AUTO_INSTALL_UPDATES': os.environ.get('AGLIT_AUTO_INSTALL_UPDATES', '0'),
         'AGLIT_SDK_XPC_ONLY': '0',
         'AGLIT_MANAGED_DEVICE': '1',
         'AGLIT_MANAGED_REQUIRE_TWO_FACTOR': os.environ.get('AGLIT_MANAGED_REQUIRE_TWO_FACTOR', '0'),
@@ -6986,12 +7277,26 @@ def open_guest_app(vm_name, app_path, env_overrides=None):
         **{str(key): str(value) for key, value in env_overrides.items()},
     }
     env_lines = '\n'.join(f'launchctl setenv {q(key)} {q(value)}' for key, value in env.items())
+    export_lines = '\n'.join(f'export {key}={q(value)}' for key, value in env.items())
+    executable_path = os.path.join(app_path, 'Contents', 'MacOS', 'Aglit AI')
     tart_shell(
         vm_name,
         f'''
 set -e
 {env_lines}
-open -n {q(app_path)} --args --aglit-managed-start-hidden
+{export_lines}
+if [ ! -x {q(executable_path)} ]; then
+  echo "Aglit executable is missing or not executable: {executable_path}" >&2
+  exit 1
+fi
+guest_home="$(dscl . -read "/Users/$(id -un)" NFSHomeDirectory 2>/dev/null | awk '{{print $2}}')"
+if [ -n "$guest_home" ] && [ -d "$guest_home" ]; then
+  export HOME="$guest_home"
+  export AGLIT_USER_DATA_PATH="$HOME/Library/Application Support/Aglit AI"
+  launchctl setenv AGLIT_USER_DATA_PATH "$AGLIT_USER_DATA_PATH"
+  cd "$guest_home"
+fi
+nohup {q(executable_path)} --aglit-managed-start-hidden > /tmp/aglit-managed-open.log 2>&1 &
 ''',
         timeout=20,
     )
@@ -7177,7 +7482,10 @@ try:
                         'full-bundle rollout; continuing with supervised staged promotion '
                         'instead of falling back to unsafe in-place delta deploy'
                     )
-                if delta_unpacked_runtime_only:
+                if (
+                    delta_unpacked_runtime_only
+                    and os.environ.get('HOST_FANOUT_ALLOW_UNPACKED_RUNTIME_DELTA') != '1'
+                ):
                     print(
                         'managed unpacked-runtime delta flag is set, but this rollout staged a full app bundle; '
                         'using supervised full-bundle promotion'
@@ -7236,6 +7544,24 @@ mkdir -p {q(stage_dir)}
                 verify_staged_app_bundle(vm_name, stage_app)
 
                 if supervisor_available(vm_name, supervisor_port) and not force_legacy_cutover:
+                    if not allow_active_webrtc_promotion:
+                        safe_for_cutover, safe_details = supervisor_safe_for_managed_cutover(
+                            vm_name,
+                            supervisor_port,
+                        )
+                        if not safe_for_cutover:
+                            drain = safe_details.get('drain') or {}
+                            active_webrtc = int(drain.get('activeWebRtcSessions') or 0)
+                            active_providers = int(drain.get('activeProviderInvocations') or 0)
+                            active_ids = drain.get('activeWebRtcSessionIds') or drain.get('activeSessionIds') or []
+                            detail = f" active session ids: {', '.join(active_ids)}" if active_ids else ''
+                            raise RuntimeError(
+                                'refusing managed mac promotion while active work is attached '
+                                f'(activeWebRtcSessions={active_webrtc}, '
+                                f'activeProviderInvocations={active_providers}).'
+                                f'{detail} Set AGLIT_DEPLOY_ALLOW_ACTIVE_WEBRTC_PROMOTION=1 '
+                                'for an explicit interrupting rollout.'
+                            )
                     generation_id = re.sub(r'[^A-Za-z0-9._-]+', '-', f'{deploy_id}-{slug}')
                     print(
                         f'promoting staged app through managed runtime supervisor for {generation_id}; '
@@ -7289,13 +7615,14 @@ printf '%s\\n' {q(generation_app_path)} > {q(os.path.join(deploy_root, 'current'
                             'AGLIT_EMAIL_TASK_TRIGGERS_ENABLED': '1' if email_task_triggers_enabled else '0',
                             'AGLIT_MANAGED_WORKSPACE_IDS': ','.join(guest.get('managedWorkspaceIds') or []),
                             'AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT': os.path.join(stage_app, 'Contents', 'Resources', 'workspaces'),
-                            'AGLIT_USER_DATA_PATH': os.path.join(stage_dir, 'preflight-user-data'),
+                            'AGLIT_USER_DATA_PATH': os.path.expanduser('~/Library/Application Support/Aglit AI'),
                         }
                         open_guest_app(
                             vm_name,
                             stage_app,
                             {
                                 **managed_stage_env,
+                                'AGLIT_ELECTRON_USER_DATA_PATH': os.path.join(stage_dir, 'preflight-user-data'),
                                 'AGLIT_ALLOW_MULTIPLE_INSTANCES': '1',
                                 'SERVER_PORT': candidate_main_port,
                                 'REMOTE_ACCESS_SERVER_PORT': candidate_remote_port,

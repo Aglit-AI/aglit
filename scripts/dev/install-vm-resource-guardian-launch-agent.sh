@@ -80,8 +80,6 @@ cat > "$plist_path" <<EOF
   <dict>
     <key>AGLIT_VM_GUARDIAN_PROJECT_ROOT</key>
     <string>$project_root</string>
-    <key>AGLIT_VM_GUARDIAN_THROTTLE</key>
-    <string>0</string>
     <key>AGLIT_VM_GUARDIAN_INTERVAL_MS</key>
     <string>5000</string>
     <key>AGLIT_VM_GUARDIAN_CHROME_HELPER_NICE</key>

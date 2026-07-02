@@ -18,6 +18,45 @@ function New-GuestCredential {
   return [pscredential]::new($User, $securePassword)
 }
 
+function Get-GuestCredentialCandidates {
+  param(
+    [string]$PreferredUser,
+    [string]$Password,
+    [string[]]$DomainPrefixes = @()
+  )
+
+  $candidates = New-Object System.Collections.Generic.List[object]
+  $seen = @{}
+  $baseUsers = @($PreferredUser, 'Aglit VM', 'User', 'aglit') |
+    Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+  $candidateUsers = New-Object System.Collections.Generic.List[string]
+  foreach ($user in $baseUsers) {
+    $candidateUsers.Add($user) | Out-Null
+    if ($user -notmatch '\\') {
+      foreach ($domainPrefix in $DomainPrefixes) {
+        if ([string]::IsNullOrWhiteSpace($domainPrefix)) {
+          continue
+        }
+        $candidateUsers.Add("$domainPrefix\$user") | Out-Null
+      }
+    }
+  }
+
+  foreach ($user in $candidateUsers) {
+    $normalized = $user.ToLowerInvariant()
+    if ($seen.ContainsKey($normalized)) {
+      continue
+    }
+    $seen[$normalized] = $true
+    $candidates.Add([pscustomobject]@{
+      User = $user
+      Credential = New-GuestCredential -User $user -Password $Password
+    }) | Out-Null
+  }
+
+  return $candidates
+}
+
 function Invoke-GuestCommandWithRetry {
   param(
     [string]$VmName,
@@ -50,6 +89,25 @@ function Invoke-GuestCommandWithRetry {
   }
 
   throw $lastError
+}
+
+function Resolve-WorkingGuestCredential {
+  param(
+    [string]$VmName,
+    [object[]]$Candidates
+  )
+
+  $errors = New-Object System.Collections.Generic.List[string]
+  foreach ($candidate in $Candidates) {
+    try {
+      Invoke-GuestCommandWithRetry -VmName $VmName -Credential $candidate.Credential -ScriptBlock { $env:USERNAME } -MaxAttempts 1 | Out-Null
+      return $candidate
+    } catch {
+      $errors.Add(("{0}: {1}" -f $candidate.User, $_.Exception.Message)) | Out-Null
+    }
+  }
+
+  throw "Unable to establish PowerShell Direct session with any guest credential candidate. $($errors -join ' | ')"
 }
 
 function Ensure-ManagedWindowsVmDiskSize {
@@ -106,7 +164,13 @@ if (-not $guestService.Enabled) {
 
 Ensure-ManagedWindowsVmDiskSize -VmName $VmName -TargetSizeGb $TargetDiskSizeGb
 
-$cred = New-GuestCredential -User $GuestUser -Password $GuestPassword
+$guestDomainPrefixes = @('WinDev2407Eval', $VmName) |
+  Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
+  Select-Object -Unique
+$credCandidates = Get-GuestCredentialCandidates -PreferredUser $GuestUser -Password $GuestPassword -DomainPrefixes $guestDomainPrefixes
+$guestAccess = Resolve-WorkingGuestCredential -VmName $VmName -Candidates $credCandidates
+$cred = $guestAccess.Credential
+Write-Output ("[windows-bootstrap] using guest credential candidate {0}" -f $guestAccess.User)
 Write-Output "[windows-bootstrap] configuring guest power policy and expanding C: partition"
 Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -ScriptBlock {
   powercfg /change standby-timeout-ac 0 | Out-Null
