@@ -19,10 +19,29 @@ const path = require('node:path');
 const ENV_VAR_MAPPINGS = {
   API_BASE_URL: 'EXPO_PUBLIC_API_BASE_URL',
   API_BASE_URL_IOS: 'EXPO_PUBLIC_API_BASE_URL_IOS',
+  API_BASE_URL_ANDROID: 'EXPO_PUBLIC_API_BASE_URL_ANDROID',
+  API_BASE_URL_MACOS: 'EXPO_PUBLIC_API_BASE_URL_MACOS',
+  API_BASE_URL_WINDOWS: 'EXPO_PUBLIC_API_BASE_URL_WINDOWS',
   CHAT_HOST_URL: 'EXPO_PUBLIC_CHAT_HOST_URL',
   CHAT_HOST_URL_IOS: 'EXPO_PUBLIC_CHAT_HOST_URL_IOS',
+  CHAT_HOST_URL_ANDROID: 'EXPO_PUBLIC_CHAT_HOST_URL_ANDROID',
+  CHAT_HOST_URL_MACOS: 'EXPO_PUBLIC_CHAT_HOST_URL_MACOS',
+  CHAT_HOST_URL_WINDOWS: 'EXPO_PUBLIC_CHAT_HOST_URL_WINDOWS',
+  REMOTE_ACCESS_API_URL: 'EXPO_PUBLIC_REMOTE_ACCESS_API_URL',
+  REMOTE_ACCESS_API_URL_IOS: 'EXPO_PUBLIC_REMOTE_ACCESS_API_URL_IOS',
+  REMOTE_ACCESS_API_URL_ANDROID: 'EXPO_PUBLIC_REMOTE_ACCESS_API_URL_ANDROID',
+  REMOTE_ACCESS_API_URL_MACOS: 'EXPO_PUBLIC_REMOTE_ACCESS_API_URL_MACOS',
+  REMOTE_ACCESS_API_URL_WINDOWS: 'EXPO_PUBLIC_REMOTE_ACCESS_API_URL_WINDOWS',
+  REMOTE_SURFACE_HOST_URL: 'EXPO_PUBLIC_REMOTE_SURFACE_HOST_URL',
+  REMOTE_SURFACE_HOST_URL_IOS: 'EXPO_PUBLIC_REMOTE_SURFACE_HOST_URL_IOS',
+  REMOTE_SURFACE_HOST_URL_ANDROID: 'EXPO_PUBLIC_REMOTE_SURFACE_HOST_URL_ANDROID',
+  REMOTE_SURFACE_HOST_URL_MACOS: 'EXPO_PUBLIC_REMOTE_SURFACE_HOST_URL_MACOS',
+  REMOTE_SURFACE_HOST_URL_WINDOWS: 'EXPO_PUBLIC_REMOTE_SURFACE_HOST_URL_WINDOWS',
   DOMAIN: 'EXPO_PUBLIC_DOMAIN',
   DOMAIN_IOS: 'EXPO_PUBLIC_DOMAIN_IOS',
+  DOMAIN_ANDROID: 'EXPO_PUBLIC_DOMAIN_ANDROID',
+  DOMAIN_MACOS: 'EXPO_PUBLIC_DOMAIN_MACOS',
+  DOMAIN_WINDOWS: 'EXPO_PUBLIC_DOMAIN_WINDOWS',
   LOGO_URI: 'EXPO_PUBLIC_LOGO_URI',
   GOOGLE_OAUTH_REDIRECT_URI: 'EXPO_PUBLIC_GOOGLE_OAUTH_REDIRECT_URI',
   GOOGLE_OAUTH_REDIRECT_URI_IOS: 'EXPO_PUBLIC_GOOGLE_OAUTH_REDIRECT_URI_IOS',
@@ -37,6 +56,54 @@ const ENV_VAR_MAPPINGS = {
   APPLE_OAUTH_REDIRECT_URI_IOS: 'EXPO_PUBLIC_APPLE_OAUTH_REDIRECT_URI_IOS',
   ENVIRONMENT: 'EXPO_PUBLIC_ENVIRONMENT',
 };
+
+function setEnvDefault(key, value) {
+  if (!process.env[key] || process.env[key].trim().length === 0) {
+    process.env[key] = value;
+  }
+}
+
+function applyProductionEndpointDefaults() {
+  const apiRootUrl = 'https://app.aglit.ai';
+  const apiBaseUrl = `${apiRootUrl}/api`;
+  const remoteAccessApiUrl = `${apiRootUrl}/remote-access/api`;
+  const oauthCallbackUrl = `${apiRootUrl}/oauth/callback`;
+  const endpointDefaults = {
+    EXPO_PUBLIC_API_BASE_URL: apiBaseUrl,
+    EXPO_PUBLIC_API_BASE_URL_IOS: apiBaseUrl,
+    EXPO_PUBLIC_API_BASE_URL_ANDROID: apiBaseUrl,
+    EXPO_PUBLIC_API_BASE_URL_MACOS: apiBaseUrl,
+    EXPO_PUBLIC_API_BASE_URL_WINDOWS: apiBaseUrl,
+    EXPO_PUBLIC_CHAT_HOST_URL: apiRootUrl,
+    EXPO_PUBLIC_CHAT_HOST_URL_IOS: apiRootUrl,
+    EXPO_PUBLIC_CHAT_HOST_URL_ANDROID: apiRootUrl,
+    EXPO_PUBLIC_CHAT_HOST_URL_MACOS: apiRootUrl,
+    EXPO_PUBLIC_CHAT_HOST_URL_WINDOWS: apiRootUrl,
+    EXPO_PUBLIC_REMOTE_ACCESS_API_URL: remoteAccessApiUrl,
+    EXPO_PUBLIC_REMOTE_ACCESS_API_URL_IOS: remoteAccessApiUrl,
+    EXPO_PUBLIC_REMOTE_ACCESS_API_URL_ANDROID: remoteAccessApiUrl,
+    EXPO_PUBLIC_REMOTE_ACCESS_API_URL_MACOS: remoteAccessApiUrl,
+    EXPO_PUBLIC_REMOTE_ACCESS_API_URL_WINDOWS: remoteAccessApiUrl,
+    EXPO_PUBLIC_REMOTE_SURFACE_HOST_URL: apiRootUrl,
+    EXPO_PUBLIC_REMOTE_SURFACE_HOST_URL_IOS: apiRootUrl,
+    EXPO_PUBLIC_REMOTE_SURFACE_HOST_URL_ANDROID: apiRootUrl,
+    EXPO_PUBLIC_REMOTE_SURFACE_HOST_URL_MACOS: apiRootUrl,
+    EXPO_PUBLIC_REMOTE_SURFACE_HOST_URL_WINDOWS: apiRootUrl,
+    EXPO_PUBLIC_GOOGLE_OAUTH_REDIRECT_URI: oauthCallbackUrl,
+    EXPO_PUBLIC_GOOGLE_OAUTH_REDIRECT_URI_IOS: oauthCallbackUrl,
+    EXPO_PUBLIC_GOOGLE_OAUTH_REDIRECT_URI_ANDROID: oauthCallbackUrl,
+    EXPO_PUBLIC_GOOGLE_OAUTH_REDIRECT_URI_MACOS: oauthCallbackUrl,
+    EXPO_PUBLIC_GOOGLE_OAUTH_REDIRECT_URI_WINDOWS: oauthCallbackUrl,
+    EXPO_PUBLIC_DOMAIN: 'aglit.ai',
+    EXPO_PUBLIC_DOMAIN_IOS: 'aglit.ai',
+    EXPO_PUBLIC_DOMAIN_ANDROID: 'aglit.ai',
+    EXPO_PUBLIC_DOMAIN_MACOS: 'aglit.ai',
+    EXPO_PUBLIC_DOMAIN_WINDOWS: 'aglit.ai',
+    EXPO_PUBLIC_ENVIRONMENT: 'production',
+  };
+
+  Object.entries(endpointDefaults).forEach(([key, value]) => setEnvDefault(key, value));
+}
 
 /**
  * Load environment variables from a .env file
@@ -80,7 +147,10 @@ function loadEnvFile(envFileName) {
 if (loadEnvFile('.env.production')) {
   console.log('[mobile-app] Loaded environment from .env.production');
 } else {
-  console.warn('[mobile-app] Warning: .env.production not found, using defaults');
+  applyProductionEndpointDefaults();
+  console.warn(
+    '[mobile-app] Warning: .env.production not found, using production public endpoint defaults'
+  );
 }
 
 const createSymlinkIfNeeded = (target, source) => {
@@ -157,10 +227,14 @@ if (
 const METRO_STATUS_ENDPOINT =
   process.env.EXPO_PACKAGER_STATUS_URL ?? 'http://127.0.0.1:8081/status';
 const SHOULD_SKIP_SERVER = process.env.EXPO_SKIP_AUTO_DEV_SERVER === '1';
-const HOST_TYPE = process.env.EXPO_DEV_SERVER_HOST ?? 'tunnel';
+const HOST_TYPE = process.env.EXPO_DEV_SERVER_HOST ?? 'localhost';
 const EXPLICIT_DEVICE = process.env.EXPO_IOS_DEVICE ?? process.env.EXPO_DEVICE ?? null;
 const HOST_IOS_BRIDGE_URL = process.env.AGLIT_HOST_IOS_DEVICE_BRIDGE_URL;
-const IOS_BUILD_CONFIGURATION = process.env.AGLIT_IOS_BUILD_CONFIGURATION || 'Debug';
+const IOS_BUILD_CONFIGURATION =
+  process.env.AGLIT_IOS_BUILD_CONFIGURATION ||
+  (process.env.AGLIT_IOS_EMBEDDED_BUNDLE === '1' ? 'Release' : 'Debug');
+const IOS_EMBEDDED_BUNDLE =
+  process.env.AGLIT_IOS_EMBEDDED_BUNDLE === '1' || IOS_BUILD_CONFIGURATION === 'Release';
 const IOS_BUILD_RESOURCE_MODE = process.env.AGLIT_IOS_BUILD_RESOURCE_MODE || 'conservative';
 const SHOULD_CAP_IOS_BUILD_RESOURCES = IOS_BUILD_RESOURCE_MODE !== 'unrestricted';
 const DEFAULT_XCODEBUILD_JOBS = SHOULD_CAP_IOS_BUILD_RESOURCES ? '1' : '2';
@@ -171,7 +245,25 @@ const RAW_IOS_BUILD_NICE =
 const IOS_BUILD_NICE = /^-?\d+$/.test(RAW_IOS_BUILD_NICE) ? RAW_IOS_BUILD_NICE : '';
 const XCODEBUILD_QUIET = process.env.AGLIT_XCODEBUILD_QUIET === '1';
 const IOS_APP_PATH = process.env.AGLIT_IOS_APP_PATH || '';
+const IOS_LAUNCH_ONLY = process.env.AGLIT_IOS_LAUNCH_ONLY === '1';
 const ALLOW_VM_XCODEBUILD_FOR_HOST_BRIDGE = process.env.AGLIT_IOS_ALLOW_VM_XCODEBUILD === '1';
+const HOST_IOS_METRO_PROXY_DISABLED = process.env.AGLIT_HOST_IOS_METRO_PROXY_DISABLED === '1';
+const HOST_IOS_METRO_PROXY_PORT = process.env.AGLIT_HOST_IOS_METRO_PROXY_PORT || '';
+const DEFAULT_HOST_IOS_METRO_PROXY_PORTS = [
+  '8081',
+  '18081',
+  '18082',
+  '18083',
+  '28081',
+  '28082',
+  '28083',
+  '28084',
+  '28085',
+];
+const HOST_IOS_METRO_PROXY_BIND = process.env.AGLIT_HOST_IOS_METRO_PROXY_BIND || '';
+const HOST_IOS_METRO_PROXY_ADVERTISE_HOST =
+  process.env.AGLIT_HOST_IOS_METRO_PROXY_ADVERTISE_HOST || '';
+const EXPLICIT_DEV_CLIENT_SERVER_URL = process.env.AGLIT_IOS_DEV_CLIENT_SERVER_URL || '';
 const DEFAULT_IOS_CODE_SIGN_KEYCHAIN = path.join(
   os.homedir(),
   'Library',
@@ -183,6 +275,13 @@ const IOS_CODE_SIGN_KEYCHAIN = resolveHomePath(
 );
 const IOS_RESTRICT_CODE_SIGN_KEYCHAIN = process.env.AGLIT_IOS_RESTRICT_CODE_SIGN_KEYCHAIN !== '0';
 const BUILD_LOG_DIR = path.join(ROOT_DIR, '.build-logs');
+const GENERATED_DEV_SERVER_PATH = path.join(
+  WORKSPACE_ROOT,
+  'ios',
+  'AglitAI',
+  'AglitAIDevServer.generated.swift'
+);
+const XCODE_ENV_UPDATES_PATH = path.join(WORKSPACE_ROOT, 'ios', '.xcode.env.updates');
 
 function describeSpawnFailure(command, result) {
   const status = result.status ?? 'null';
@@ -379,24 +478,18 @@ function buildWithHostCodeSigning(buildArgs, options) {
     const finalBuildArgs = [...buildArgs, '-resultBundlePath', artifacts.resultBundlePath];
     console.log(`[mobile-app] xcodebuild log: ${artifacts.logPath}`);
     console.log(`[mobile-app] xcodebuild result bundle: ${artifacts.resultBundlePath}`);
-    const xcodebuildCommand =
-      process.platform === 'darwin' && IOS_BUILD_NICE
-        ? `nice -n ${IOS_BUILD_NICE} xcodebuild`
-        : 'xcodebuild';
-    const buildResult = spawnSync(
-      'bash',
-      [
-        '-lc',
-        `set -o pipefail; ${xcodebuildCommand} "$@" 2>&1 | tee "$0"`,
-        artifacts.logPath,
-        ...finalBuildArgs,
-      ],
-      {
+    const logFd = fs.openSync(artifacts.logPath, 'w');
+    let buildResult;
+    try {
+      const spawnSpec = createLowPrioritySpawn('xcodebuild', finalBuildArgs);
+      buildResult = spawnSync(spawnSpec.command, spawnSpec.args, {
         cwd: options.cwd,
-        stdio: 'inherit',
+        stdio: ['ignore', logFd, logFd],
         env: createXcodeBuildEnv(),
-      }
-    );
+      });
+    } finally {
+      fs.closeSync(logFd);
+    }
     buildResult.xcodeLogPath = artifacts.logPath;
     buildResult.xcodeResultBundlePath = artifacts.resultBundlePath;
     return buildResult;
@@ -421,6 +514,7 @@ function parseDeviceSpecifier(value) {
 
 let metroProcess = null;
 let metroStartedExternally = false;
+let hostBridgeDevClientServerUrl = null;
 
 const delay = ms =>
   new Promise(resolve => {
@@ -500,6 +594,235 @@ async function ensureMetro() {
   }
 
   console.log('[mobile-app] Metro is ready. Ensure your device can reach the host shown above.');
+}
+
+function getMetroPort() {
+  try {
+    return new URL(METRO_STATUS_ENDPOINT).port || '8081';
+  } catch {
+    return '8081';
+  }
+}
+
+function getExpoTunnelHost(port) {
+  const settingsPath = path.join(WORKSPACE_ROOT, '.expo', 'settings.json');
+  let randomness = '';
+  try {
+    const settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+    randomness = String(settings.urlRandomness || '').trim().toLowerCase();
+  } catch {}
+
+  if (!randomness) {
+    return null;
+  }
+
+  let owner = 'aglit-ai';
+  try {
+    const appConfig = JSON.parse(fs.readFileSync(path.join(WORKSPACE_ROOT, 'app.json'), 'utf8'));
+    owner = String(
+      appConfig?.expo?.extra?.proxy?.projectNameForProxy?.split('/')?.[0] ||
+        appConfig?.expo?.owner ||
+        owner
+    )
+      .trim()
+      .toLowerCase();
+  } catch {}
+
+  return `${randomness}-${owner}-${port}.exp.direct`;
+}
+
+function buildDevClientServerUrl() {
+  const withDevClientDefaults = url => {
+    let prepared = appendDevClientQueryParam(url, 'disableOnboarding', '1');
+    prepared = appendDevClientQueryParam(prepared, 'lazy', 'false');
+    return prepared;
+  };
+
+  if (EXPLICIT_DEV_CLIENT_SERVER_URL) {
+    return withDevClientDefaults(EXPLICIT_DEV_CLIENT_SERVER_URL);
+  }
+
+  if (hostBridgeDevClientServerUrl) {
+    return withDevClientDefaults(hostBridgeDevClientServerUrl);
+  }
+
+  const port = getMetroPort();
+  if (HOST_TYPE === 'tunnel') {
+    const tunnelHost = getExpoTunnelHost(port);
+    return withDevClientDefaults(tunnelHost ? `https://${tunnelHost}` : `http://localhost:${port}`);
+  }
+
+  if (HOST_TYPE === 'localhost') {
+    return withDevClientDefaults(`http://localhost:${port}`);
+  }
+
+  return withDevClientDefaults(`http://${HOST_TYPE}:${port}`);
+}
+
+function appendDevClientQueryParam(url, key, value) {
+  try {
+    const parsed = new URL(url);
+    parsed.searchParams.set(key, value);
+    return parsed.toString();
+  } catch {
+    return url;
+  }
+}
+
+function getHostOnlyIPv4Address() {
+  for (const entries of Object.values(os.networkInterfaces())) {
+    for (const entry of entries || []) {
+      if (entry.family === 'IPv4' && !entry.internal && entry.address.startsWith('192.168.64.')) {
+        return entry.address;
+      }
+    }
+  }
+  return null;
+}
+
+function getTailscaleIPv4Address() {
+  try {
+    const result = spawnSync('tailscale', ['ip', '-4'], { encoding: 'utf8' });
+    if (result.status !== 0) {
+      return null;
+    }
+    return (
+      result.stdout
+        .split(/\r?\n/)
+        .map(line => line.trim())
+        .find(line => /^100\.\d+\.\d+\.\d+$/.test(line)) || null
+    );
+  } catch {
+    return null;
+  }
+}
+
+async function validateHostBridgeMetroProxy(url) {
+  try {
+    const response = await fetchWithTimeout(`${url.replace(/\/$/, '')}/status`, 3000);
+    const text = await response.text();
+    return response.ok && text.includes('packager-status:running');
+  } catch {
+    return false;
+  }
+}
+
+async function startHostBridgeMetroProxy() {
+  if (!HOST_IOS_BRIDGE_URL || HOST_IOS_METRO_PROXY_DISABLED) {
+    return null;
+  }
+
+  const explicitTargetHost = process.env.AGLIT_HOST_IOS_METRO_PROXY_TARGET_HOST || '';
+  const targetHosts = [
+    explicitTargetHost,
+    getTailscaleIPv4Address(),
+    getHostOnlyIPv4Address(),
+  ].filter((value, index, values) => value && values.indexOf(value) === index);
+  if (targetHosts.length === 0) {
+    console.warn(
+      '[mobile-app] Could not determine a VM address for host iOS Metro proxy; falling back to default dev-client URL.'
+    );
+    return null;
+  }
+
+  const targetPort = getMetroPort();
+  const candidateListenPorts = HOST_IOS_METRO_PROXY_PORT
+    ? [HOST_IOS_METRO_PROXY_PORT]
+    : DEFAULT_HOST_IOS_METRO_PROXY_PORTS;
+  let lastError = null;
+
+  for (const targetHost of targetHosts) {
+    for (const listenPort of candidateListenPorts) {
+      const hostBridgeHost = (() => {
+        try {
+          return new URL(HOST_IOS_BRIDGE_URL).hostname;
+        } catch {
+          return '';
+        }
+      })();
+      const defaultIphoneReachableHost = hostBridgeHost === '192.168.64.1' ? hostBridgeHost : '';
+      const payload = {
+        targetHost,
+        targetPort,
+        listenPort,
+        ...(HOST_IOS_METRO_PROXY_BIND || defaultIphoneReachableHost
+          ? { listenHost: HOST_IOS_METRO_PROXY_BIND || defaultIphoneReachableHost }
+          : {}),
+        ...(HOST_IOS_METRO_PROXY_ADVERTISE_HOST
+          ? { advertisedHost: HOST_IOS_METRO_PROXY_ADVERTISE_HOST }
+          : defaultIphoneReachableHost
+            ? { advertisedHost: defaultIphoneReachableHost }
+          : {}),
+      };
+
+      try {
+        const response = await fetch(`${HOST_IOS_BRIDGE_URL.replace(/\/$/, '')}/metro-proxy/start`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const body = await response.json().catch(() => null);
+        if (!response.ok || body?.ok === false || !body?.url) {
+          throw new Error(body?.error || response.statusText || 'host bridge Metro proxy failed');
+        }
+        if (!(await validateHostBridgeMetroProxy(body.url))) {
+          throw new Error(`host bridge Metro proxy did not pass /status validation at ${body.url}`);
+        }
+        hostBridgeDevClientServerUrl = body.url;
+        console.log(
+          `[mobile-app] Host iOS Metro proxy ready: ${body.url} -> http://${targetHost}:${targetPort}`
+        );
+        return body;
+      } catch (error) {
+        lastError = error;
+        const message = error instanceof Error ? error.message : String(error);
+        if (HOST_IOS_METRO_PROXY_PORT || !message.includes('EADDRINUSE')) {
+          break;
+        }
+        console.warn(
+          `[mobile-app] Host iOS Metro proxy port ${listenPort} is busy; trying another port.`
+        );
+      }
+    }
+  }
+
+  console.warn(
+    `[mobile-app] Failed to start host iOS Metro proxy (${lastError?.message || lastError}); falling back to default dev-client URL.`
+  );
+  return null;
+}
+
+function swiftStringLiteral(value) {
+  return JSON.stringify(String(value))
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
+function writeGeneratedDevServerURL(url) {
+  fs.writeFileSync(
+    GENERATED_DEV_SERVER_PATH,
+    `let AglitAIDevServerURLString: String? = ${url ? swiftStringLiteral(url) : 'nil'}\n`,
+    'utf8'
+  );
+}
+
+function withTemporaryXcodeEnvUpdates(contents, callback) {
+  const hadExistingFile = fs.existsSync(XCODE_ENV_UPDATES_PATH);
+  const existingContents = hadExistingFile
+    ? fs.readFileSync(XCODE_ENV_UPDATES_PATH, 'utf8')
+    : null;
+  if (contents) {
+    fs.writeFileSync(XCODE_ENV_UPDATES_PATH, contents, 'utf8');
+  }
+  try {
+    return callback();
+  } finally {
+    if (hadExistingFile) {
+      fs.writeFileSync(XCODE_ENV_UPDATES_PATH, existingContents, 'utf8');
+    } else {
+      fs.rmSync(XCODE_ENV_UPDATES_PATH, { force: true });
+    }
+  }
 }
 
 async function resolveTargetDevice() {
@@ -625,6 +948,8 @@ async function resolveHostBridgeDevice() {
 
 function buildForHostBridge() {
   console.log('[mobile-app] Building native app for physical iPhone via host bridge...');
+  const initialUrl = IOS_EMBEDDED_BUNDLE ? null : buildDevClientServerUrl();
+  writeGeneratedDevServerURL(initialUrl);
   const derivedDataPath = path.join(WORKSPACE_ROOT, 'ios', 'build-host-device');
   const buildArgs = [
     '-workspace',
@@ -647,10 +972,25 @@ function buildForHostBridge() {
     buildArgs.unshift('-quiet');
   }
 
-  const buildResult = buildWithHostCodeSigning(buildArgs, {
-    cwd: WORKSPACE_ROOT,
-    artifactLabel: 'xcodebuild-host-device',
-  });
+  let buildResult;
+  try {
+    const xcodeEnvUpdates = IOS_EMBEDDED_BUNDLE
+      ? [
+          '# Generated temporarily by scripts/run-ios-device.js for embedded physical-device QA.',
+          'unset SKIP_BUNDLING',
+          'export FORCE_BUNDLING=1',
+          '',
+        ].join('\n')
+      : null;
+    buildResult = withTemporaryXcodeEnvUpdates(xcodeEnvUpdates, () =>
+      buildWithHostCodeSigning(buildArgs, {
+        cwd: WORKSPACE_ROOT,
+        artifactLabel: 'xcodebuild-host-device',
+      })
+    );
+  } finally {
+    writeGeneratedDevServerURL(null);
+  }
   if (buildResult.status !== 0) {
     const details = [
       describeSpawnFailure('xcodebuild', buildResult),
@@ -690,10 +1030,17 @@ function installAndLaunchViaHostBridge(device, appPath) {
     throw new Error('Failed to install app through the host iOS bridge');
   }
 
-  console.log('[mobile-app] Launching AglitAI on host-connected iPhone...');
+  const initialUrl = IOS_EMBEDDED_BUNDLE ? null : buildDevClientServerUrl();
+  console.log(
+    initialUrl
+      ? `[mobile-app] Launching AglitAI dev client on host-connected iPhone: ${initialUrl}`
+      : '[mobile-app] Launching embedded AglitAI app on host-connected iPhone.'
+  );
   const launchResult = spawnSyncLowPriority(
     process.execPath,
-    [HOST_IOS_DEVICE_CLIENT_PATH, 'launch', device.udid, 'ai.aglit.mobile'],
+    initialUrl
+      ? [HOST_IOS_DEVICE_CLIENT_PATH, 'launch-dev-client', device.udid, 'ai.aglit.mobile', initialUrl]
+      : [HOST_IOS_DEVICE_CLIENT_PATH, 'launch', device.udid, 'ai.aglit.mobile'],
     {
       cwd: WORKSPACE_ROOT,
       stdio: 'inherit',
@@ -712,6 +1059,20 @@ function cleanUpAndExit(exitCode = 0) {
     metroProcess.kill('SIGINT');
   }
   process.exit(exitCode);
+}
+
+function waitForMetroProcess() {
+  if (metroStartedExternally || !metroProcess) {
+    return Promise.resolve();
+  }
+  return new Promise(resolve => {
+    metroProcess.on('exit', code => {
+      if (code !== 0) {
+        console.warn('[mobile-app] Metro stopped unexpectedly.');
+      }
+      resolve(code ?? 0);
+    });
+  });
 }
 
 ['SIGINT', 'SIGTERM'].forEach(signal => {
@@ -736,9 +1097,51 @@ process.on('unhandledRejection', reason => {
     if (HOST_IOS_BRIDGE_URL) {
       console.log('[mobile-app] Host iOS bridge configured:', HOST_IOS_BRIDGE_URL);
       const device = await resolveHostBridgeDevice();
+      if (IOS_LAUNCH_ONLY) {
+        if (!IOS_EMBEDDED_BUNDLE) {
+          await ensureMetro();
+          await startHostBridgeMetroProxy();
+        }
+        const initialUrl = IOS_EMBEDDED_BUNDLE ? null : buildDevClientServerUrl();
+        console.log(
+          initialUrl
+            ? `[mobile-app] Launching installed AglitAI dev client on host-connected iPhone: ${initialUrl}`
+            : '[mobile-app] Launching installed embedded AglitAI app on host-connected iPhone.'
+        );
+        const launchResult = spawnSyncLowPriority(
+          process.execPath,
+          initialUrl
+            ? [
+                HOST_IOS_DEVICE_CLIENT_PATH,
+                'launch-dev-client',
+                device.udid,
+                'ai.aglit.mobile',
+                initialUrl,
+              ]
+            : [HOST_IOS_DEVICE_CLIENT_PATH, 'launch', device.udid, 'ai.aglit.mobile'],
+          {
+            cwd: WORKSPACE_ROOT,
+            stdio: 'inherit',
+            env: createXcodeBuildEnv(),
+          }
+        );
+        if (launchResult.status !== 0) {
+          throw new Error('Failed to launch installed app through the host iOS bridge');
+        }
+        console.log(
+          '[mobile-app] Installed dev client launched through the host bridge. Leave this process running to keep Metro available.'
+        );
+        await waitForMetroProcess();
+        return;
+      }
       if (IOS_APP_PATH) {
+        if (!IOS_EMBEDDED_BUNDLE) {
+          await ensureMetro();
+          await startHostBridgeMetroProxy();
+        }
         installAndLaunchViaHostBridge(device, resolveHomePath(IOS_APP_PATH));
         console.log('[mobile-app] Installed configured iOS app through the host bridge.');
+        await waitForMetroProcess();
         return;
       }
       if (!ALLOW_VM_XCODEBUILD_FOR_HOST_BRIDGE) {
@@ -748,12 +1151,16 @@ process.on('unhandledRejection', reason => {
             'AGLIT_IOS_ALLOW_VM_XCODEBUILD=1 to explicitly allow the VM-side native build.'
         );
       }
-      await ensureMetro();
+      if (!IOS_EMBEDDED_BUNDLE) {
+        await ensureMetro();
+        await startHostBridgeMetroProxy();
+      }
       const appPath = buildForHostBridge();
       installAndLaunchViaHostBridge(device, appPath);
       console.log(
         '[mobile-app] Native build installed through the host bridge. Leave this process running to keep Metro available.'
       );
+      await waitForMetroProcess();
       return;
     }
 

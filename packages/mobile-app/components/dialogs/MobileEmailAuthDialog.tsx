@@ -1,6 +1,8 @@
 import {
   ActivityIndicator,
   Keyboard,
+  KeyboardAvoidingView,
+  Platform,
   ScrollView,
   Text,
   TextInput,
@@ -80,7 +82,11 @@ export function MobileEmailAuthDialog({
   return (
     <MobileAppModal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <View style={styles.anywhereAccessOverlay}>
-        <View style={[styles.anywhereAccessContainer, styles.emailAuthContainer]}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          keyboardVerticalOffset={Platform.OS === 'ios' ? 12 : 0}
+          style={[styles.anywhereAccessContainer, styles.emailAuthContainer]}
+        >
           <View style={[styles.anywhereAccessHeader, styles.anywhereAccessHeaderBlue]}>
             <View style={styles.anywhereAccessHeaderContent}>
               <View style={styles.shieldIconContainer}>
@@ -120,6 +126,14 @@ export function MobileEmailAuthDialog({
                 autoCorrect={false}
                 autoFocus={!isEmailCodeSent}
                 editable={!isSigningIn}
+                accessibilityLabel="Work email"
+                testID="mobile-email-auth-email-input"
+                returnKeyType="send"
+                onSubmitEditing={() => {
+                  if (emailAddress.trim() && !isSigningIn && !isEmailCodeSent) {
+                    onRequestEmailCode();
+                  }
+                }}
               />
             </View>
 
@@ -161,6 +175,14 @@ export function MobileEmailAuthDialog({
                     maxLength={6}
                     autoFocus
                     editable={!isSigningIn}
+                    accessibilityLabel="Email verification code"
+                    testID="mobile-email-auth-code-input"
+                    returnKeyType="done"
+                    onSubmitEditing={() => {
+                      if (verificationCode.length === 6 && !isSigningIn) {
+                        onVerifyEmailCode();
+                      }
+                    }}
                   />
                   <Text style={styles.twoFactorFooterHint}>{emailCodeSentLabel}</Text>
                   {emailDebugCodeHint ? (
@@ -207,16 +229,24 @@ export function MobileEmailAuthDialog({
                   (!emailAddress.trim() || (isEmailCodeSent && verificationCode.length !== 6)))
               }
               activeOpacity={0.8}
+              accessibilityLabel={
+                isEmailIneligible
+                  ? requestDemoAccessLabel
+                  : isEmailCodeSent
+                    ? verifyEmailCodeLabel
+                    : requestEmailCodeLabel
+              }
+              testID="mobile-email-auth-submit-button"
             >
               <LinearGradient
-                colors={['#ffffff', '#ffffff']}
+                colors={['#38bdf8', '#2563eb']}
                 start={{ x: 0, y: 0 }}
                 end={{ x: 1, y: 0 }}
                 style={styles.twoFactorGradientInner}
               >
                 {isSigningIn ? (
                   <>
-                    <ActivityIndicator size="small" color="#fff" />
+                    <ActivityIndicator size="small" color="#ffffff" />
                     <Text style={styles.twoFactorGradientButtonText}>
                       {isEmailIneligible
                         ? 'Submitting...'
@@ -242,7 +272,7 @@ export function MobileEmailAuthDialog({
               </LinearGradient>
             </TouchableOpacity>
           </ScrollView>
-        </View>
+        </KeyboardAvoidingView>
       </View>
     </MobileAppModal>
   );

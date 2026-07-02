@@ -558,6 +558,26 @@ async function pickExpoPort(preferredPort = 8081, fallbackPorts = [8082, 8083, 8
 
 const hasArgValue = (args, flag) => args.some(arg => arg === flag || arg.startsWith(`${flag}=`));
 
+const readArgValue = (args, flag) => {
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (arg === flag) {
+      return args[index + 1] || null;
+    }
+    if (arg.startsWith(`${flag}=`)) {
+      return arg.slice(flag.length + 1) || null;
+    }
+  }
+  return null;
+};
+
+const isLocalMetroHost = host => {
+  const normalized = String(host || '')
+    .trim()
+    .toLowerCase();
+  return !normalized || normalized === 'localhost' || normalized === '127.0.0.1';
+};
+
 async function configureMetroEndpoint(env, expoArgs, filteredArgs) {
   if (hasArgValue(filteredArgs, '--port')) {
     return;
@@ -585,12 +605,28 @@ async function configureMetroEndpoint(env, expoArgs, filteredArgs) {
   env.RCT_METRO_PORT = String(port);
   expoArgs.push('--port', String(port));
 
-  if (!hasArgValue(filteredArgs, '--host')) {
+  const explicitHost = readArgValue(filteredArgs, '--host');
+  if (!explicitHost) {
     expoArgs.push('--host', 'localhost');
   }
-  env.EXPO_DEV_SERVER_HOST = env.EXPO_DEV_SERVER_HOST || 'localhost';
-  env.EXPO_DEV_SERVER_URL = env.EXPO_DEV_SERVER_URL || `http://localhost:${port}`;
-  env.REACT_NATIVE_PACKAGER_HOSTNAME = env.REACT_NATIVE_PACKAGER_HOSTNAME || 'localhost';
+
+  if (!explicitHost || isLocalMetroHost(explicitHost)) {
+    const metroHost = explicitHost || 'localhost';
+    env.EXPO_DEV_SERVER_HOST = env.EXPO_DEV_SERVER_HOST || metroHost;
+    env.EXPO_DEV_SERVER_URL = env.EXPO_DEV_SERVER_URL || `http://${metroHost}:${port}`;
+    env.REACT_NATIVE_PACKAGER_HOSTNAME = env.REACT_NATIVE_PACKAGER_HOSTNAME || metroHost;
+    return;
+  }
+
+  for (const key of [
+    'EXPO_DEV_SERVER_HOST',
+    'EXPO_DEV_SERVER_URL',
+    'REACT_NATIVE_PACKAGER_HOSTNAME',
+  ]) {
+    if (!initialProcessEnv[key]) {
+      delete env[key];
+    }
+  }
 }
 
 /**
@@ -1269,6 +1305,30 @@ try {
 
 const rawArgs = process.argv.slice(2);
 
+const normalizeHostArgValue = value =>
+  String(value || '')
+    .trim()
+    .toLowerCase();
+
+const hasExpoTunnelHostArg = args => {
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (arg === '--host' && normalizeHostArgValue(args[index + 1]) === 'tunnel') {
+      return true;
+    }
+    if (arg.startsWith('--host=') && normalizeHostArgValue(arg.slice('--host='.length)) === 'tunnel') {
+      return true;
+    }
+  }
+  return false;
+};
+
+const allowExpoTunnel = ['1', 'true', 'yes', 'on'].includes(
+  String(process.env.AGLIT_ALLOW_EXPO_TUNNEL || '')
+    .trim()
+    .toLowerCase()
+);
+
 let filteredArgs = [];
 let useDevClient = true;
 let useProdEnv = false;
@@ -1311,6 +1371,15 @@ for (const arg of rawArgs) {
     continue;
   }
   filteredArgs.push(arg);
+}
+
+if (hasExpoTunnelHostArg(filteredArgs) && !allowExpoTunnel) {
+  console.error(
+    '[mobile-app] Refusing Expo tunnel host for physical/mobile QA. ' +
+      'Use production endpoints with localhost/host-bridge/embedded bundle instead. ' +
+      'Set AGLIT_ALLOW_EXPO_TUNNEL=1 only for an explicit tunnel fallback.'
+  );
+  process.exit(1);
 }
 
 if (filteredArgs.includes('--android')) {

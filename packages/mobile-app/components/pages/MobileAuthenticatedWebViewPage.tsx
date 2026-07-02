@@ -2,6 +2,7 @@ import type { RefObject } from 'react';
 import type { StyleProp, TextStyle, ViewStyle } from 'react-native';
 import { ActivityIndicator, Text, View } from 'react-native';
 import WebView from 'react-native-webview';
+import type { WebViewSource } from 'react-native-webview/lib/WebViewTypes';
 import type {
   WebViewErrorEvent,
   WebViewHttpErrorEvent,
@@ -13,16 +14,20 @@ type MobileAuthenticatedWebViewStyles = {
   mobileWebShellLoading: StyleProp<ViewStyle>;
   mobileWebShellLoadingText: StyleProp<TextStyle>;
   mobileWebShellWebView: StyleProp<ViewStyle>;
+  mobileWebShellDebugOverlay?: StyleProp<ViewStyle>;
+  mobileWebShellDebugText?: StyleProp<TextStyle>;
 };
 
 type MobileAuthenticatedWebViewPageProps = {
   styles: MobileAuthenticatedWebViewStyles;
-  source: { uri: string; headers?: Record<string, string> } | null;
+  source: WebViewSource | null;
   webViewRef: RefObject<WebView | null>;
   bridgeScript: string;
   reloadKey: number;
   loadingLabel: string;
+  debugLabel?: string | null;
   onMessage: (event: WebViewMessageEvent) => void;
+  onLoadStart?: (event: WebViewNavigationEvent) => void;
   onLoadEnd?: (event: WebViewNavigationEvent | WebViewErrorEvent) => void;
   onError?: (event: WebViewErrorEvent) => void;
   onHttpError?: (event: WebViewHttpErrorEvent) => void;
@@ -35,7 +40,9 @@ export function MobileAuthenticatedWebViewPage({
   bridgeScript,
   reloadKey,
   loadingLabel,
+  debugLabel,
   onMessage,
+  onLoadStart,
   onLoadEnd,
   onError,
   onHttpError,
@@ -50,11 +57,13 @@ export function MobileAuthenticatedWebViewPage({
   }
 
   return (
+    <View style={styles.mobileWebShellWebView}>
     <WebView
-      key={`mobile-auth-webview-${reloadKey}-${source.uri}`}
+      key={`mobile-auth-webview-${reloadKey}`}
       ref={webViewRef}
       source={source}
       style={styles.mobileWebShellWebView}
+      containerStyle={styles.mobileWebShellWebView}
       injectedJavaScriptBeforeContentLoaded={bridgeScript}
       injectedJavaScript={"'true';"}
       javaScriptEnabled
@@ -63,7 +72,7 @@ export function MobileAuthenticatedWebViewPage({
       allowsInlineMediaPlayback
       mediaPlaybackRequiresUserAction={false}
       mediaCapturePermissionGrantType="grant"
-      cacheEnabled
+      cacheEnabled={false}
       bounces={false}
       scalesPageToFit={false}
       originWhitelist={['https://*', 'http://*', 'blob:*', 'about:blank']}
@@ -82,9 +91,16 @@ export function MobileAuthenticatedWebViewPage({
       allowsBackForwardNavigationGestures
       allowsLinkPreview={false}
       onMessage={onMessage}
+      onLoadStart={onLoadStart}
       onLoadEnd={onLoadEnd}
       onError={onError}
       onHttpError={onHttpError}
     />
+      {debugLabel ? (
+        <View pointerEvents="none" style={styles.mobileWebShellDebugOverlay}>
+          <Text style={styles.mobileWebShellDebugText}>{debugLabel}</Text>
+        </View>
+      ) : null}
+    </View>
   );
 }

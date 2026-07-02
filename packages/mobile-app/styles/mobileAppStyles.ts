@@ -11,6 +11,7 @@ const CHAT_LANDING_SUGGESTION_CARD_GAP = 10;
 const DEVICE_SWIPE_ACTION_WIDTH = 86;
 const APP_SURFACE_BACKGROUND = '#f8fbff';
 const APP_SURFACE_TOP_BACKGROUND = '#ffffff';
+const REMOTE_SURFACE_BACKGROUND = '#020617';
 const TRANSPARENT_BACKGROUND = 'transparent';
 const CHAT_OVERLAY_BACKGROUND = APP_SURFACE_BACKGROUND;
 
@@ -29,19 +30,39 @@ export const mobileAppStyles = StyleSheet.create({
     flex: 1,
     backgroundColor: APP_SURFACE_TOP_BACKGROUND,
   },
+  mobileWebShellDark: {
+    flex: 1,
+    backgroundColor: REMOTE_SURFACE_BACKGROUND,
+  },
   mobileWebShellWebView: {
     flex: 1,
-    backgroundColor: APP_SURFACE_BACKGROUND,
+    backgroundColor: REMOTE_SURFACE_BACKGROUND,
+  },
+  mobileWebShellDebugOverlay: {
+    position: 'absolute',
+    left: 8,
+    right: 8,
+    top: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    borderRadius: 6,
+    backgroundColor: 'rgba(2,6,23,0.78)',
+  },
+  mobileWebShellDebugText: {
+    color: '#e2e8f0',
+    fontSize: 10,
+    lineHeight: 13,
+    fontWeight: '600',
   },
   mobileWebShellLoading: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 12,
-    backgroundColor: APP_SURFACE_BACKGROUND,
+    backgroundColor: REMOTE_SURFACE_BACKGROUND,
   },
   mobileWebShellLoadingText: {
-    color: '#171717',
+    color: '#e2e8f0',
     fontSize: 13,
     fontWeight: '600',
   },
@@ -2591,7 +2612,7 @@ export const mobileAppStyles = StyleSheet.create({
     maxWidth: 340,
     height: '100%',
     backgroundColor: 'rgba(4,11,23,0.97)',
-    paddingHorizontal: 14,
+    paddingHorizontal: 12,
     paddingTop: 48,
     paddingBottom: 16,
   },

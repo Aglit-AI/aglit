@@ -34,7 +34,18 @@ public class AppDelegate: ExpoAppDelegate {
       launchOptions: launchOptions)
 #endif
 
-    return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+    let didFinishLaunching = super.application(application, didFinishLaunchingWithOptions: launchOptions)
+
+    if let initialURL = AglitAIInitialDevClientURL() {
+      NSLog("[AglitAI] Loading initial Expo dev client URL: \(initialURL.absoluteString)")
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+        AglitAILoadDevLauncherURL(initialURL)
+      }
+    } else {
+      NSLog("[AglitAI] No initial Expo dev client URL configured")
+    }
+
+    return didFinishLaunching
   }
 
   // Linking API
@@ -43,6 +54,10 @@ public class AppDelegate: ExpoAppDelegate {
     open url: URL,
     options: [UIApplication.OpenURLOptionsKey: Any] = [:]
   ) -> Bool {
+    if AglitAIHandleDevLauncherDeepLink(url, options) {
+      return true
+    }
+
     if GIDSignIn.sharedInstance.handle(url) {
       return true
     }
@@ -78,9 +93,44 @@ class ReactNativeDelegate: ExpoReactNativeFactoryDelegate {
 
   override func bundleURL() -> URL? {
 #if DEBUG
+    if let embeddedBundleURL = Bundle.main.url(forResource: "main", withExtension: "jsbundle") {
+      return embeddedBundleURL
+    }
     return RCTBundleURLProvider.sharedSettings().jsBundleURL(forBundleRoot: ".expo/.virtual-metro-entry")
 #else
     return Bundle.main.url(forResource: "main", withExtension: "jsbundle")
 #endif
   }
+}
+
+private func AglitAIInitialDevClientURL() -> URL? {
+  if let initialURLString = ProcessInfo.processInfo.environment["AGLIT_EXPO_INITIAL_URL"],
+     let initialURL = URL(string: initialURLString) {
+    return initialURL
+  }
+
+  if let generatedURLString = AglitAIDevServerURLString,
+     let generatedURL = URL(string: generatedURLString) {
+    return generatedURL
+  }
+
+  let arguments = ProcessInfo.processInfo.arguments
+  for index in arguments.indices {
+    let argument = arguments[index]
+    if argument == "initialUrl" || argument == "--initialUrl" {
+      let nextIndex = arguments.index(after: index)
+      if arguments.indices.contains(nextIndex),
+         let initialURL = URL(string: arguments[nextIndex]) {
+        return initialURL
+      }
+    }
+    if argument.hasPrefix("AGLIT_EXPO_INITIAL_URL=") {
+      let value = String(argument.dropFirst("AGLIT_EXPO_INITIAL_URL=".count))
+      if let initialURL = URL(string: value) {
+        return initialURL
+      }
+    }
+  }
+
+  return nil
 }

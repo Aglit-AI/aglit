@@ -45,6 +45,11 @@ const mobileDependencyEntryMap = Object.fromEntries(
 
 const config = getDefaultConfig(__dirname);
 
+config.transformer = {
+  ...(config.transformer || {}),
+  asyncRequireModulePath: './metro-async-require-physical-ios.js',
+};
+
 const explicitWorkspaceModuleMap = new Map([
   ['react-native', path.join(reactNativePackageRoot, 'index.js')],
   ['@aglit-ai/public-api-client', path.resolve(publicApiClientPackageRoot, 'src/index.ts')],

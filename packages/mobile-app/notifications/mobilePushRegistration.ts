@@ -62,16 +62,31 @@ export async function registerForPushNotificationsAsync(
     await logPushDiagnostic(context, 'checking_permissions');
     const { status: existingStatus, canAskAgain } = await Notifications.getPermissionsAsync();
     await logPushDiagnostic(context, 'got_existing_status', { existingStatus, canAskAgain });
-    const finalStatus = existingStatus;
+    let finalStatus = existingStatus;
 
     if (existingStatus !== 'granted') {
-      await logPushDiagnostic(context, 'permission_not_granted_no_prompt', {
-        canAskAgain,
-      });
+      if (!canAskAgain) {
+        await logPushDiagnostic(context, 'permission_not_granted_cannot_ask_again', {
+          canAskAgain,
+        });
+      } else {
+        await logPushDiagnostic(context, 'requesting_permission', {
+          canAskAgain,
+        });
+        const requestResult = await Notifications.requestPermissionsAsync();
+        finalStatus = requestResult.status;
+        await logPushDiagnostic(context, 'requested_permission_result', {
+          finalStatus,
+          canAskAgain: requestResult.canAskAgain,
+        });
+      }
     }
 
     if (finalStatus !== 'granted') {
-      await logPushDiagnostic(context, 'permission_denied', { finalStatus });
+      await logPushDiagnostic(context, 'permission_denied', {
+        finalStatus,
+        canAskAgain,
+      });
       return null;
     }
 

@@ -13,16 +13,35 @@ const os = require('node:os');
 const path = require('node:path');
 
 const label = process.env.AGLIT_HOST_IOS_BRIDGE_LABEL || 'ai.aglit.host-ios-bridge';
+const watchdogLabel = process.env.AGLIT_HOST_IOS_WATCHDOG_LABEL || 'ai.aglit.host-ios-watchdog';
 const bindHost = process.env.AGLIT_HOST_IOS_BRIDGE_BIND || '192.168.64.1';
 const port = process.env.AGLIT_HOST_IOS_BRIDGE_PORT || '51873';
 const bridgeToken = process.env.AGLIT_HOST_IOS_BRIDGE_TOKEN || '';
+const watchdogDevicesJson = process.env.AGLIT_HOST_IOS_WATCHDOG_IOS_DEVICES_JSON || '[]';
+const watchdogIntervalMs = process.env.AGLIT_HOST_IOS_WATCHDOG_INTERVAL_MS || '30000';
+const watchdogBundleId = process.env.AGLIT_HOST_IOS_WATCHDOG_BUNDLE_ID || '';
+const iosDevicePasscode = process.env.AGLIT_IOS_DEVICE_PASSCODE || '';
+const allowNonPreservingInstallFallback =
+  process.env.AGLIT_IOS_ALLOW_NON_PRESERVING_INSTALL_FALLBACK === '1';
+const iosWdaTimeoutMs = process.env.AGLIT_IOS_WDA_TIMEOUT_MS || '30000';
+const iosWdaRunnerTimeoutMs = process.env.AGLIT_IOS_WDA_RUNNER_TIMEOUT_MS || '60000';
+const iosFallbackInstallTimeoutMs = process.env.AGLIT_IOS_FALLBACK_INSTALL_TIMEOUT_MS || '180000';
 const homeDir = os.homedir();
-const supportDir = path.join(homeDir, 'Library', 'Application Support', 'Aglit AI', 'host-ios-bridge');
+const supportDir = path.join(
+  homeDir,
+  'Library',
+  'Application Support',
+  'Aglit AI',
+  'host-ios-bridge'
+);
 const launchAgentsDir = path.join(homeDir, 'Library', 'LaunchAgents');
 const logsDir = path.join(homeDir, 'Library', 'Logs', 'Aglit AI');
 const bridgeSource = path.join(__dirname, 'host-ios-device-bridge.js');
+const watchdogSource = path.join(__dirname, 'host-ios-device-watchdog.js');
 const bridgeTarget = path.join(supportDir, 'host-ios-device-bridge.js');
+const watchdogTarget = path.join(supportDir, 'host-ios-device-watchdog.js');
 const plistPath = path.join(launchAgentsDir, `${label}.plist`);
+const watchdogPlistPath = path.join(launchAgentsDir, `${watchdogLabel}.plist`);
 const nodeBin =
   process.env.AGLIT_HOST_IOS_NODE_BIN ||
   (fs.existsSync('/opt/homebrew/bin/node') ? '/opt/homebrew/bin/node' : process.execPath);
@@ -33,6 +52,11 @@ const pymobiledevice3Bin =
     : fs.existsSync('/opt/homebrew/bin/pymobiledevice3')
       ? '/opt/homebrew/bin/pymobiledevice3'
       : 'pymobiledevice3');
+const ideviceinstallerBin =
+  process.env.IDEVICEINSTALLER_BIN ||
+  (fs.existsSync('/opt/homebrew/bin/ideviceinstaller')
+    ? '/opt/homebrew/bin/ideviceinstaller'
+    : 'ideviceinstaller');
 const envPath =
   process.env.AGLIT_HOST_IOS_BRIDGE_PATH ||
   '/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin';
@@ -60,17 +84,32 @@ function main() {
   if (!fs.existsSync(bridgeSource)) {
     throw new Error(`Missing bridge source: ${bridgeSource}`);
   }
+  if (!fs.existsSync(watchdogSource)) {
+    throw new Error(`Missing watchdog source: ${watchdogSource}`);
+  }
 
   fs.mkdirSync(supportDir, { recursive: true });
   fs.mkdirSync(launchAgentsDir, { recursive: true });
   fs.mkdirSync(logsDir, { recursive: true });
   fs.copyFileSync(bridgeSource, bridgeTarget);
   fs.chmodSync(bridgeTarget, 0o755);
+  fs.copyFileSync(watchdogSource, watchdogTarget);
+  fs.chmodSync(watchdogTarget, 0o755);
 
   const tokenEntry = bridgeToken
     ? `
     <key>AGLIT_HOST_IOS_BRIDGE_TOKEN</key>
     <string>${xmlEscape(bridgeToken)}</string>`
+    : '';
+  const passcodeEntry = iosDevicePasscode
+    ? `
+    <key>AGLIT_IOS_DEVICE_PASSCODE</key>
+    <string>${xmlEscape(iosDevicePasscode)}</string>`
+    : '';
+  const installFallbackEntry = allowNonPreservingInstallFallback
+    ? `
+    <key>AGLIT_IOS_ALLOW_NON_PRESERVING_INSTALL_FALLBACK</key>
+    <string>1</string>`
     : '';
   const plist = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -104,7 +143,15 @@ function main() {
     <key>AGLIT_HOST_IOS_BRIDGE_PORT</key>
     <string>${xmlEscape(port)}</string>
     <key>PYMOBILEDEVICE3_BIN</key>
-    <string>${xmlEscape(pymobiledevice3Bin)}</string>${tokenEntry}
+    <string>${xmlEscape(pymobiledevice3Bin)}</string>
+    <key>IDEVICEINSTALLER_BIN</key>
+    <string>${xmlEscape(ideviceinstallerBin)}</string>
+    <key>AGLIT_IOS_WDA_TIMEOUT_MS</key>
+    <string>${xmlEscape(iosWdaTimeoutMs)}</string>
+    <key>AGLIT_IOS_WDA_RUNNER_TIMEOUT_MS</key>
+    <string>${xmlEscape(iosWdaRunnerTimeoutMs)}</string>
+    <key>AGLIT_IOS_FALLBACK_INSTALL_TIMEOUT_MS</key>
+    <string>${xmlEscape(iosFallbackInstallTimeoutMs)}</string>${tokenEntry}${passcodeEntry}${installFallbackEntry}
   </dict>
   <key>StandardOutPath</key>
   <string>${xmlEscape(path.join(logsDir, `host-ios-bridge-${port}.log`))}</string>
@@ -117,17 +164,79 @@ function main() {
   fs.writeFileSync(plistPath, plist, 'utf8');
   execFileSync('/usr/bin/plutil', ['-lint', plistPath], { stdio: 'inherit' });
 
+  const watchdogPlist = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>${xmlEscape(watchdogLabel)}</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>${xmlEscape(nodeBin)}</string>
+    <string>${xmlEscape(watchdogTarget)}</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>${xmlEscape(supportDir)}</string>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>HOME</key>
+    <string>${xmlEscape(homeDir)}</string>
+    <key>USER</key>
+    <string>${xmlEscape(os.userInfo().username)}</string>
+    <key>LOGNAME</key>
+    <string>${xmlEscape(os.userInfo().username)}</string>
+    <key>PATH</key>
+    <string>${xmlEscape(envPath)}</string>
+    <key>AGLIT_HOST_IOS_BRIDGE_URL</key>
+    <string>${xmlEscape(`http://${bindHost}:${port}`)}</string>
+    <key>AGLIT_HOST_IOS_WATCHDOG_IOS_DEVICES_JSON</key>
+    <string>${xmlEscape(watchdogDevicesJson)}</string>
+    <key>AGLIT_HOST_IOS_WATCHDOG_INTERVAL_MS</key>
+    <string>${xmlEscape(watchdogIntervalMs)}</string>
+    <key>AGLIT_HOST_IOS_WATCHDOG_BUNDLE_ID</key>
+    <string>${xmlEscape(watchdogBundleId)}</string>${passcodeEntry}
+  </dict>
+  <key>StandardOutPath</key>
+  <string>${xmlEscape(path.join(logsDir, `host-ios-watchdog-${port}.log`))}</string>
+  <key>StandardErrorPath</key>
+  <string>${xmlEscape(path.join(logsDir, `host-ios-watchdog-${port}.err.log`))}</string>
+</dict>
+</plist>
+`;
+  fs.writeFileSync(watchdogPlistPath, watchdogPlist, 'utf8');
+  execFileSync('/usr/bin/plutil', ['-lint', watchdogPlistPath], { stdio: 'inherit' });
+
   const domain = `gui/${process.getuid()}`;
   launchctl(['bootout', domain, plistPath], { quiet: true });
   const bootstrap = launchctl(['bootstrap', domain, plistPath], { quiet: true });
-  if (bootstrap.status !== 0 && !`${bootstrap.stderr || ''}`.includes('Service is already loaded')) {
+  if (
+    bootstrap.status !== 0 &&
+    !`${bootstrap.stderr || ''}`.includes('Service is already loaded')
+  ) {
     throw new Error(bootstrap.stderr || bootstrap.stdout || 'launchctl bootstrap failed');
   }
   launchctl(['kickstart', '-k', `${domain}/${label}`], { quiet: true });
+  launchctl(['bootout', domain, watchdogPlistPath], { quiet: true });
+  const watchdogBootstrap = launchctl(['bootstrap', domain, watchdogPlistPath], { quiet: true });
+  if (
+    watchdogBootstrap.status !== 0 &&
+    !`${watchdogBootstrap.stderr || ''}`.includes('Service is already loaded')
+  ) {
+    throw new Error(
+      watchdogBootstrap.stderr || watchdogBootstrap.stdout || 'launchctl bootstrap failed'
+    );
+  }
+  launchctl(['kickstart', '-k', `${domain}/${watchdogLabel}`], { quiet: true });
 
   console.log(`[host-ios-device-bridge] Installed ${label}`);
   console.log(`[host-ios-device-bridge] Bridge: ${bridgeTarget}`);
   console.log(`[host-ios-device-bridge] LaunchAgent: ${plistPath}`);
+  console.log(`[host-ios-device-bridge] Watchdog: ${watchdogTarget}`);
+  console.log(`[host-ios-device-bridge] Watchdog LaunchAgent: ${watchdogPlistPath}`);
   console.log(`[host-ios-device-bridge] URL: http://${bindHost}:${port}`);
 }
 

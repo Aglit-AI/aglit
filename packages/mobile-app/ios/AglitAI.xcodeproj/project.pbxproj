@@ -14,6 +14,8 @@
 		BB2F792D24A3F905000567C9 /* Expo.plist in Resources */ = {isa = PBXBuildFile; fileRef = BB2F792C24A3F905000567C9 /* Expo.plist */; };
 		C68674A5A3EFB0C3692462B1 /* libPods-AglitAI.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 8465DF555181CA90305F36DF /* libPods-AglitAI.a */; };
 		F11748422D0307B40044C1D9 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = F11748412D0307B40044C1D9 /* AppDelegate.swift */; };
+		F11748462E3200010044C1D9 /* AglitAIDevLauncherBridge.m in Sources */ = {isa = PBXBuildFile; fileRef = F11748452E3200010044C1D9 /* AglitAIDevLauncherBridge.m */; };
+		F11748482E3200020044C1D9 /* AglitAIDevServer.generated.swift in Sources */ = {isa = PBXBuildFile; fileRef = F11748472E3200020044C1D9 /* AglitAIDevServer.generated.swift */; };
 		F11748512D0B12340044C1D9 /* SharedKeychainModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = F11748502D0B12340044C1D9 /* SharedKeychainModule.swift */; };
 		F11748532D0B12340044C1D9 /* SharedKeychainModule.m in Sources */ = {isa = PBXBuildFile; fileRef = F11748522D0B12340044C1D9 /* SharedKeychainModule.m */; };
 		F11748552D0B56780044C1D9 /* OrientationLockModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = F11748542D0B56780044C1D9 /* OrientationLockModule.swift */; };
@@ -75,6 +77,8 @@
 		ED297162215061F000B7C4FE /* JavaScriptCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = JavaScriptCore.framework; path = System/Library/Frameworks/JavaScriptCore.framework; sourceTree = SDKROOT; };
 		F11748412D0307B40044C1D9 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppDelegate.swift; path = AglitAI/AppDelegate.swift; sourceTree = "<group>"; };
 		F11748442D0722820044C1D9 /* AglitAI-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "AglitAI-Bridging-Header.h"; path = "AglitAI/AglitAI-Bridging-Header.h"; sourceTree = "<group>"; };
+		F11748452E3200010044C1D9 /* AglitAIDevLauncherBridge.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = AglitAIDevLauncherBridge.m; path = AglitAI/AglitAIDevLauncherBridge.m; sourceTree = "<group>"; };
+		F11748472E3200020044C1D9 /* AglitAIDevServer.generated.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AglitAIDevServer.generated.swift; path = AglitAI/AglitAIDevServer.generated.swift; sourceTree = "<group>"; };
 		F11748502D0B12340044C1D9 /* SharedKeychainModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SharedKeychainModule.swift; path = AglitAI/SharedKeychainModule.swift; sourceTree = "<group>"; };
 		F11748522D0B12340044C1D9 /* SharedKeychainModule.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = SharedKeychainModule.m; path = AglitAI/SharedKeychainModule.m; sourceTree = "<group>"; };
 		F11748542D0B56780044C1D9 /* OrientationLockModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OrientationLockModule.swift; path = AglitAI/OrientationLockModule.swift; sourceTree = "<group>"; };
@@ -122,6 +126,8 @@
 			isa = PBXGroup;
 			children = (
 				F11748412D0307B40044C1D9 /* AppDelegate.swift */,
+				F11748452E3200010044C1D9 /* AglitAIDevLauncherBridge.m */,
+				F11748472E3200020044C1D9 /* AglitAIDevServer.generated.swift */,
 				F11748522D0B12340044C1D9 /* SharedKeychainModule.m */,
 				F11748502D0B12340044C1D9 /* SharedKeychainModule.swift */,
 				F11748562D0B56780044C1D9 /* OrientationLockModule.m */,
@@ -543,6 +549,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				F11748422D0307B40044C1D9 /* AppDelegate.swift in Sources */,
+				F11748462E3200010044C1D9 /* AglitAIDevLauncherBridge.m in Sources */,
+				F11748482E3200020044C1D9 /* AglitAIDevServer.generated.swift in Sources */,
 				F11748532D0B12340044C1D9 /* SharedKeychainModule.m in Sources */,
 				F11748512D0B12340044C1D9 /* SharedKeychainModule.swift in Sources */,
 				F11748572D0B56780044C1D9 /* OrientationLockModule.m in Sources */,
@@ -597,7 +605,7 @@
 				CODE_SIGN_ENTITLEMENTS = AglitAI/AglitAI.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 307;
+				CURRENT_PROJECT_VERSION = 318;
 				DEVELOPMENT_TEAM = 8DVJD3J343;
 				ENABLE_BITCODE = NO;
 				GCC_PREPROCESSOR_DEFINITIONS = (
@@ -610,7 +618,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0.212;
+				MARKETING_VERSION = 1.0.214;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-ObjC",
@@ -636,7 +644,7 @@
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_ENTITLEMENTS = AglitAI/AglitAI.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 307;
+				CURRENT_PROJECT_VERSION = 318;
 				DEVELOPMENT_TEAM = 8DVJD3J343;
 				INFOPLIST_FILE = AglitAI/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.1;
@@ -644,7 +652,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0.212;
+				MARKETING_VERSION = 1.0.214;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-ObjC",
@@ -792,7 +800,7 @@
 				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 307;
+				CURRENT_PROJECT_VERSION = 318;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = 8DVJD3J343;
 				GCC_C_LANGUAGE_STANDARD = gnu17;
@@ -806,7 +814,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.0.212;
+				MARKETING_VERSION = 1.0.214;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_DEBUG";
@@ -835,7 +843,7 @@
 				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 307;
+				CURRENT_PROJECT_VERSION = 318;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = 8DVJD3J343;
 				GCC_C_LANGUAGE_STANDARD = gnu17;
@@ -849,7 +857,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.0.212;
+				MARKETING_VERSION = 1.0.214;
 				MTL_FAST_MATH = YES;
 				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_RELEASE";
 				PRODUCT_BUNDLE_IDENTIFIER = ai.aglit.mobile.VoiceLiveActivity;
@@ -875,7 +883,7 @@
 				CODE_SIGN_ENTITLEMENTS = NotificationService/NotificationService.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 307;
+				CURRENT_PROJECT_VERSION = 318;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = 8DVJD3J343;
 				GCC_C_LANGUAGE_STANDARD = gnu17;
@@ -889,7 +897,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.0.212;
+				MARKETING_VERSION = 1.0.214;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_DEBUG";
@@ -918,7 +926,7 @@
 				CODE_SIGN_ENTITLEMENTS = NotificationService/NotificationService.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 307;
+				CURRENT_PROJECT_VERSION = 318;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = 8DVJD3J343;
 				GCC_C_LANGUAGE_STANDARD = gnu17;
@@ -932,7 +940,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.0.212;
+				MARKETING_VERSION = 1.0.214;
 				MTL_FAST_MATH = YES;
 				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_RELEASE";
 				PRODUCT_BUNDLE_IDENTIFIER = ai.aglit.mobile.NotificationService;

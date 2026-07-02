@@ -154,6 +154,28 @@ export function useMobileBootstrapAndWebViewRuntime(props: any) {
     ]
   );
 
+  const hasCurrentPublicAuthMaterial = useCallback(
+    (): boolean =>
+      Boolean(
+        refreshTokenRef.current ||
+          (publicSessionIdRef.current && publicSessionIdRef.current.trim().length > 0)
+      ),
+    [publicSessionIdRef, refreshTokenRef]
+  );
+
+  const markBootstrapPublicAuthInactive = useCallback(
+    (reason: string, options?: { preserveChatSurface?: boolean }) => {
+      if (hasCurrentPublicAuthMaterial()) {
+        console.warn('[auth] Ignoring stale bootstrap public-auth inactive result', { reason });
+        setAuthError(null);
+        setIsRestoringSession(false);
+        return;
+      }
+      markPublicAuthInactive(reason, options);
+    },
+    [hasCurrentPublicAuthMaterial, markPublicAuthInactive, setAuthError, setIsRestoringSession]
+  );
+
   const syncMountedWebViewBridgeState = useCallback(
     (reason: string): boolean => {
       if (!mountedChatTarget || !chatWebViewRef.current?.injectJavaScript) {
@@ -223,6 +245,8 @@ export function useMobileBootstrapAndWebViewRuntime(props: any) {
     if (publicSessionId && publicSessionId.length > 0) {
       document.cookie =
         'aglit_session_id=' + encodeURIComponent(publicSessionId) + '; path=/; SameSite=Lax';
+      document.cookie =
+        'aglit_public_chat_session=' + encodeURIComponent(publicSessionId) + '; path=/; SameSite=Lax';
     }
     var csrfToken = ${JSON.stringify(csrfToken)};
     if (csrfToken && csrfToken.length > 0) {
@@ -813,7 +837,7 @@ true;
                   );
                   return;
                 }
-                markPublicAuthInactive(`stored_cookie_rejected:${response.status}`);
+                markBootstrapPublicAuthInactive(`stored_cookie_rejected:${response.status}`);
                 return;
               }
               console.warn(
@@ -887,12 +911,12 @@ true;
                 console.warn(
                   `[auth] /users/me bootstrap probe returned ${response.status}; remote material is present but public login is required`
                 );
-                markPublicAuthInactive(`bootstrap_probe_rejected:${response.status}`, {
+                markBootstrapPublicAuthInactive(`bootstrap_probe_rejected:${response.status}`, {
                   preserveChatSurface: true,
                 });
                 return;
               }
-              markPublicAuthInactive(`bootstrap_probe_rejected:${response.status}`);
+              markBootstrapPublicAuthInactive(`bootstrap_probe_rejected:${response.status}`);
             }
           } catch (error) {
             console.warn('[auth] Failed cookie-backed bootstrap probe:', error);
@@ -900,17 +924,17 @@ true;
               console.warn(
                 '[auth] Remote material is present after bootstrap probe failure, but public login is required'
               );
-              markPublicAuthInactive('bootstrap_probe_failed_with_recoverable_remote_state', {
+              markBootstrapPublicAuthInactive('bootstrap_probe_failed_with_recoverable_remote_state', {
                 preserveChatSurface: true,
               });
               return;
             }
-            markPublicAuthInactive('bootstrap_probe_failed');
+            markBootstrapPublicAuthInactive('bootstrap_probe_failed');
           }
         }
       } catch (error) {
         console.warn('Failed to bootstrap auth tokens', error);
-        markPublicAuthInactive('bootstrap_exception');
+        markBootstrapPublicAuthInactive('bootstrap_exception');
       } finally {
         setRemoteAuthBootstrapReady(true);
       }
@@ -935,7 +959,7 @@ true;
     generateNonce,
     hadValidSessionRef,
     inferSigningAlgorithm,
-    markPublicAuthInactive,
+    markBootstrapPublicAuthInactive,
     oauthProviderRef,
     oauthProviderStorageKey,
     publicSessionIdRef,

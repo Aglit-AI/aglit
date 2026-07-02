@@ -419,6 +419,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
       var csrfToken = ${JSON.stringify(csrfTokenToRestore)};
       if (publicSessionId && publicSessionId.length > 0) {
         document.cookie = 'aglit_session_id=' + encodeURIComponent(publicSessionId) + '; path=/; SameSite=Lax';
+        document.cookie = 'aglit_public_chat_session=' + encodeURIComponent(publicSessionId) + '; path=/; SameSite=Lax';
       }
       if (csrfToken && csrfToken.length > 0) {
         document.cookie = 'aglit_csrf_token=' + encodeURIComponent(csrfToken) + '; path=/; SameSite=Lax';
@@ -684,6 +685,12 @@ export function buildMobileWebViewBridgeScript(params: any): string {
     }
 
     try {
+      if (document.documentElement) {
+        document.documentElement.style.backgroundColor = '#020617';
+      }
+      if (document.body) {
+        document.body.style.backgroundColor = '#020617';
+      }
       var viewport = document.querySelector('meta[name=\"viewport\"]');
       if (!viewport) {
         var parent = document.head || document.documentElement || document.body;
@@ -784,6 +791,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
               remoteAuthDebug: window.__AGLIT_REMOTE_AUTH_DEBUG__ || null,
               remoteTerminalDebug: window.__AGLIT_REMOTE_TERMINAL_DEBUG__ || null,
               remoteComputerDebug: window.__AGLIT_REMOTE_COMPUTER_DEBUG__ || null,
+              newChatStreamDebug: window.__AGLIT_NEW_CHAT_STREAM_DEBUG__ || null,
               remoteDesktopWebRtcDebug:
                 window.__AGLIT_REMOTE_DESKTOP_WEBRTC_DEBUG__ ||
                 window.__aglitRemoteDesktopWebRtcDebugState ||
@@ -855,6 +863,21 @@ export function buildMobileWebViewBridgeScript(params: any): string {
               return false;
             }
           };
+          var isDesktopStreamFullscreen = function () {
+            try {
+              return Boolean(
+                document.querySelector('.aglit-new-chat-desktop-frame.is-mobile-stream-expanded') ||
+                  document.querySelector(
+                    '.aglit-new-chat-desktop-frame [data-testid="webrtc-live-stream-player"][data-aglit-stream-fullscreen="true"]'
+                  ) ||
+                  document.querySelector(
+                    '.aglit-new-chat-remote-desktop-panel [data-testid="webrtc-live-stream-player"][data-aglit-stream-fullscreen="true"]'
+                  )
+              );
+            } catch (fullscreenCheckError) {
+              return false;
+            }
+          };
           var setVhVar = function () {
         try {
           var visualViewport = window.visualViewport || null;
@@ -870,16 +893,64 @@ export function buildMobileWebViewBridgeScript(params: any): string {
             keyboardLikelyOpen || !visualViewport || visualViewport.height <= 0
               ? window.innerHeight
               : visualViewport.height;
+          var fullscreen = isDesktopStreamFullscreen();
+          var fullscreenWidth = w;
+          var fullscreenHeight = h;
+          if (fullscreen) {
+            var dimensionCandidates = [
+              window.innerWidth,
+              window.innerHeight,
+              window.outerWidth,
+              window.outerHeight,
+              visualViewport && visualViewport.width,
+              visualViewport && visualViewport.height,
+              window.screen && window.screen.width,
+              window.screen && window.screen.height,
+              window.screen && window.screen.availWidth,
+              window.screen && window.screen.availHeight,
+            ]
+              .map(function (value) {
+                return typeof value === 'number' && isFinite(value) && value > 0 ? value : null;
+              })
+              .filter(Boolean);
+            if (dimensionCandidates.length >= 2) {
+              fullscreenWidth = Math.max.apply(Math, dimensionCandidates);
+              fullscreenHeight = Math.min.apply(Math, dimensionCandidates);
+            }
+            if (fullscreenWidth < fullscreenHeight) {
+              var previousFullscreenWidth = fullscreenWidth;
+              fullscreenWidth = fullscreenHeight;
+              fullscreenHeight = previousFullscreenWidth;
+            }
+          }
           var vh = h * 0.01;
           var vw = w * 0.01;
           document.documentElement && document.documentElement.style.setProperty('--aglit-vh', vh + 'px');
           document.documentElement && document.documentElement.style.setProperty('--aglit-vw', vw + 'px');
+          document.documentElement &&
+            document.documentElement.style.setProperty('--aglit-fullscreen-width', fullscreenWidth + 'px');
+          document.documentElement &&
+            document.documentElement.style.setProperty('--aglit-fullscreen-height', fullscreenHeight + 'px');
+          if (document.documentElement) {
+            document.documentElement.setAttribute(
+              'data-aglit-mobile-stream-fullscreen',
+              fullscreen ? 'true' : 'false'
+            );
+          }
           if (
             !window.__aglitLastViewport ||
             window.__aglitLastViewport.w !== w ||
-            window.__aglitLastViewport.h !== h
+            window.__aglitLastViewport.h !== h ||
+            window.__aglitLastViewport.fullscreenWidth !== fullscreenWidth ||
+            window.__aglitLastViewport.fullscreenHeight !== fullscreenHeight
           ) {
-            window.__aglitLastViewport = { w: w, h: h };
+            window.__aglitLastViewport = {
+              w: w,
+              h: h,
+              fullscreenWidth: fullscreenWidth,
+              fullscreenHeight: fullscreenHeight,
+              fullscreen: fullscreen,
+            };
           }
         } catch (setViewportSizeError) {}
       };
@@ -898,7 +969,7 @@ export function buildMobileWebViewBridgeScript(params: any): string {
           style.textContent =
             ':root{--safe-area-inset-top:env(safe-area-inset-top,0px);--safe-area-inset-right:env(safe-area-inset-right,0px);--safe-area-inset-bottom:env(safe-area-inset-bottom,0px);--safe-area-inset-left:env(safe-area-inset-left,0px);' +
             '--aglit-mobile-top-chrome:calc(var(--safe-area-inset-top) + 52px);' +
-            '--aglit-mobile-bottom-chrome:calc(var(--safe-area-inset-bottom) + 150px);' +
+            '--aglit-mobile-bottom-chrome:calc(var(--safe-area-inset-bottom) + 84px);' +
             '--aglit-mobile-shell-bg:' + mobileSurfaceBackground + ';' +
             '--aglit-mobile-native-touch-callout:none;' +
             '--aglit-mobile-tap-highlight:transparent;' +
@@ -929,18 +1000,38 @@ export function buildMobileWebViewBridgeScript(params: any): string {
             '.aglit-mobile-webview-embed .aglit-remote-workspace-header{position:relative!important;z-index:50!important;flex:0 0 auto;margin:0!important;padding:0!important;min-height:44px!important;}' +
             '.aglit-mobile-webview-embed .aglit-new-chat-main-shell>main{min-height:0!important;padding-top:10px!important;padding-bottom:0!important;overflow:hidden!important;}' +
             '.aglit-mobile-webview-embed .aglit-new-chat-desktop-frame{min-height:0!important;height:100%!important;border-radius:18px!important;overflow:visible!important;}' +
-            '.aglit-mobile-webview-embed .aglit-new-chat-composer-dock{position:fixed!important;left:0!important;right:0!important;bottom:0!important;z-index:45!important;padding:0 max(12px,var(--safe-area-inset-right)) calc(var(--safe-area-inset-bottom) + 10px) max(12px,var(--safe-area-inset-left))!important;background:linear-gradient(180deg,rgba(248,251,255,0),rgba(248,251,255,0.96) 28%,rgba(248,251,255,1))!important;}' +
+            '.aglit-mobile-webview-embed .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded){height:auto!important;min-height:0!important;}' +
+            '.aglit-mobile-webview-embed .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded) .aglit-new-chat-stream-stage{width:100%!important;height:auto!important;aspect-ratio:16/9!important;min-height:0!important;max-height:min(46vh,330px)!important;border-radius:14px!important;overflow:hidden!important;background:transparent!important;}' +
+            '.aglit-mobile-webview-embed .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded) .aglit-new-chat-stream-focused-layout,.aglit-mobile-webview-embed .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded) .aglit-new-chat-stream-primary{height:100%!important;min-height:100%!important;max-height:100%!important;aspect-ratio:auto!important;}' +
+            '.aglit-mobile-webview-embed .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded) [data-testid="webrtc-live-stream-player"],.aglit-mobile-webview-embed .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded) [data-testid="webrtc-live-stream-surface"],.aglit-mobile-webview-embed .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded) [data-testid="webrtc-live-stream-interactive-container"]{background:transparent!important;}' +
+            '.aglit-mobile-webview-embed .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded) [data-aglit-stream-type="desktop"] [data-aglit-remote-stream-media="true"],.aglit-mobile-webview-embed .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded) [data-aglit-stream-type="desktop"] [data-aglit-remote-stream-fallback-media="true"],.aglit-mobile-webview-embed .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded) [data-aglit-stream-type="desktop"] [data-aglit-mobile-remote-stream-media="true"],.aglit-mobile-webview-embed .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded) [data-aglit-stream-type="desktop"] [data-aglit-mobile-remote-stream-fallback-media="true"],.aglit-mobile-webview-embed .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded) [data-aglit-stream-type="desktop"] [data-testid="webrtc-live-stream-video"],.aglit-mobile-webview-embed .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded) [data-aglit-stream-type="desktop"] [data-testid="webrtc-live-stream-video-mobile"]{object-fit:contain!important;}' +
+            '.aglit-mobile-webview-embed .aglit-new-chat-composer-dock{position:fixed!important;left:0!important;right:0!important;bottom:0!important;z-index:45!important;padding:0 max(4px,var(--safe-area-inset-right)) calc(var(--safe-area-inset-bottom) + 6px) max(4px,var(--safe-area-inset-left))!important;background:linear-gradient(180deg,rgba(2,6,23,0),rgba(2,6,23,0.54) 38%,rgba(2,6,23,0.88))!important;}' +
             '.aglit-mobile-webview-embed .aglit-new-chat-composer-dock>div{max-width:none!important;}' +
             '.aglit-mobile-webview-embed .aglit-new-chat-composer-dock p{display:none!important;}' +
-            '.aglit-mobile-webview-embed .aglit-new-chat-composer-input{min-height:112px!important;max-height:136px!important;padding-left:2.75rem!important;padding-right:1rem!important;padding-bottom:4.25rem!important;font-size:16px!important;line-height:22px!important;}' +
-            '.aglit-mobile-webview-embed .aglit-new-chat-composer-input.pasted-content-input--clamped:empty::before{-webkit-line-clamp:3!important;}' +
+            '.aglit-mobile-webview-embed .aglit-new-chat-composer-dock form,.aglit-mobile-webview-embed .aglit-new-chat-composer-dock [class*="rounded"]{min-height:0!important;}' +
+            '.aglit-mobile-webview-embed .aglit-new-chat-composer-input{min-height:42px!important;max-height:76px!important;padding:9px 96px 9px 8px!important;font-size:14px!important;line-height:19px!important;}' +
+            '.aglit-mobile-webview-embed .aglit-new-chat-composer-input.pasted-content-input--clamped:empty::before{font-size:14px!important;line-height:19px!important;-webkit-line-clamp:2!important;}' +
             '.aglit-mobile-webview-embed .aglit-new-chat-drawer{border-radius:18px!important;}' +
             '.aglit-mobile-webview-embed .aglit-new-chat-drawer,.aglit-mobile-webview-embed .aglit-new-chat-recents-drawer,.aglit-mobile-webview-embed [data-mobile-scroll],.aglit-mobile-webview-embed [data-radix-scroll-area-viewport]{-webkit-overflow-scrolling:touch!important;overscroll-behavior:contain!important;}' +
+            '.aglit-mobile-webview-embed:has(.aglit-new-chat-desktop-frame.is-mobile-stream-expanded) .aglit-new-chat-main-shell,.aglit-mobile-webview-embed:has(.aglit-new-chat-desktop-frame [data-testid="webrtc-live-stream-player"][data-aglit-stream-fullscreen="true"]) .aglit-new-chat-main-shell{padding:0!important;background:#020617!important;}' +
+            '.aglit-mobile-webview-embed:has(.aglit-new-chat-desktop-frame.is-mobile-stream-expanded) .aglit-remote-workspace-header,.aglit-mobile-webview-embed:has(.aglit-new-chat-desktop-frame [data-testid="webrtc-live-stream-player"][data-aglit-stream-fullscreen="true"]) .aglit-remote-workspace-header{display:none!important;}' +
+            'html[data-aglit-mobile-stream-fullscreen="true"],html[data-aglit-mobile-stream-fullscreen="true"] body{width:var(--aglit-fullscreen-width,100vw)!important;max-width:none!important;height:var(--aglit-fullscreen-height,100vh)!important;min-height:var(--aglit-fullscreen-height,100vh)!important;overflow:hidden!important;background:#020617!important;}' +
+            '.aglit-mobile-webview-embed:has(.aglit-new-chat-desktop-frame.is-mobile-stream-expanded) .aglit-new-chat-main-shell>main,.aglit-mobile-webview-embed:has(.aglit-new-chat-desktop-frame [data-testid="webrtc-live-stream-player"][data-aglit-stream-fullscreen="true"]) .aglit-new-chat-main-shell>main{width:var(--aglit-fullscreen-width,100vw)!important;max-width:none!important;height:var(--aglit-fullscreen-height,100vh)!important;min-height:var(--aglit-fullscreen-height,100vh)!important;padding:0!important;overflow:hidden!important;background:#020617!important;}' +
+            '.aglit-mobile-webview-embed .aglit-new-chat-desktop-frame.is-mobile-stream-expanded,.aglit-mobile-webview-embed:has(.aglit-new-chat-desktop-frame [data-testid="webrtc-live-stream-player"][data-aglit-stream-fullscreen="true"]) .aglit-new-chat-desktop-frame{position:fixed!important;inset:0 auto auto 0!important;z-index:70!important;width:var(--aglit-fullscreen-width,100vw)!important;max-width:none!important;height:var(--aglit-fullscreen-height,100vh)!important;min-height:var(--aglit-fullscreen-height,100vh)!important;border-radius:0!important;overflow:hidden!important;background:#020617!important;}' +
+            '.aglit-mobile-webview-embed .aglit-new-chat-desktop-frame.is-mobile-stream-expanded .aglit-new-chat-stream-stage,.aglit-mobile-webview-embed:has(.aglit-new-chat-desktop-frame [data-testid="webrtc-live-stream-player"][data-aglit-stream-fullscreen="true"]) .aglit-new-chat-stream-stage{position:absolute!important;inset:0!important;width:100%!important;height:100%!important;min-height:100%!important;border-radius:0!important;background:#020617!important;}' +
+            '.aglit-mobile-webview-embed .aglit-new-chat-desktop-frame.is-mobile-stream-expanded .aglit-new-chat-stream-focused-layout,.aglit-mobile-webview-embed .aglit-new-chat-desktop-frame.is-mobile-stream-expanded .aglit-new-chat-stream-primary,.aglit-mobile-webview-embed:has(.aglit-new-chat-desktop-frame [data-testid="webrtc-live-stream-player"][data-aglit-stream-fullscreen="true"]) .aglit-new-chat-stream-focused-layout,.aglit-mobile-webview-embed:has(.aglit-new-chat-desktop-frame [data-testid="webrtc-live-stream-player"][data-aglit-stream-fullscreen="true"]) .aglit-new-chat-stream-primary{width:var(--aglit-fullscreen-width,100vw)!important;max-width:none!important;height:var(--aglit-fullscreen-height,100vh)!important;min-height:var(--aglit-fullscreen-height,100vh)!important;border-radius:0!important;background:#020617!important;}' +
+            '.aglit-mobile-webview-embed .aglit-new-chat-desktop-frame.is-mobile-stream-expanded .aglit-new-chat-composer-dock,.aglit-mobile-webview-embed:has(.aglit-new-chat-desktop-frame [data-testid="webrtc-live-stream-player"][data-aglit-stream-fullscreen="true"]) .aglit-new-chat-composer-dock{display:none!important;}' +
+            '.aglit-mobile-webview-embed .aglit-new-chat-desktop-frame.is-mobile-stream-expanded [data-testid="webrtc-live-stream-player"],.aglit-mobile-webview-embed .aglit-new-chat-desktop-frame.is-mobile-stream-expanded [data-testid="webrtc-live-stream-interactive-container"],.aglit-mobile-webview-embed .aglit-new-chat-desktop-frame.is-mobile-stream-expanded [data-testid="webrtc-live-stream-surface"],.aglit-mobile-webview-embed .aglit-new-chat-desktop-frame.is-mobile-stream-expanded [data-testid="webrtc-live-stream-video"],.aglit-mobile-webview-embed .aglit-new-chat-desktop-frame.is-mobile-stream-expanded [data-testid="webrtc-live-stream-video-mobile"],.aglit-mobile-webview-embed .aglit-new-chat-desktop-frame.is-mobile-stream-expanded [data-aglit-remote-stream-media="true"],.aglit-mobile-webview-embed .aglit-new-chat-desktop-frame.is-mobile-stream-expanded [data-aglit-remote-stream-fallback-media="true"],.aglit-mobile-webview-embed .aglit-new-chat-desktop-frame.is-mobile-stream-expanded [data-aglit-mobile-remote-stream-media="true"],.aglit-mobile-webview-embed .aglit-new-chat-desktop-frame.is-mobile-stream-expanded [data-aglit-mobile-remote-stream-fallback-media="true"],.aglit-mobile-webview-embed:has(.aglit-new-chat-desktop-frame [data-testid="webrtc-live-stream-player"][data-aglit-stream-fullscreen="true"]) [data-testid="webrtc-live-stream-player"],.aglit-mobile-webview-embed:has(.aglit-new-chat-desktop-frame [data-testid="webrtc-live-stream-player"][data-aglit-stream-fullscreen="true"]) [data-testid="webrtc-live-stream-interactive-container"],.aglit-mobile-webview-embed:has(.aglit-new-chat-desktop-frame [data-testid="webrtc-live-stream-player"][data-aglit-stream-fullscreen="true"]) [data-testid="webrtc-live-stream-surface"],.aglit-mobile-webview-embed:has(.aglit-new-chat-desktop-frame [data-testid="webrtc-live-stream-player"][data-aglit-stream-fullscreen="true"]) [data-testid="webrtc-live-stream-video"],.aglit-mobile-webview-embed:has(.aglit-new-chat-desktop-frame [data-testid="webrtc-live-stream-player"][data-aglit-stream-fullscreen="true"]) [data-testid="webrtc-live-stream-video-mobile"],.aglit-mobile-webview-embed:has(.aglit-new-chat-desktop-frame [data-testid="webrtc-live-stream-player"][data-aglit-stream-fullscreen="true"]) [data-aglit-remote-stream-media="true"],.aglit-mobile-webview-embed:has(.aglit-new-chat-desktop-frame [data-testid="webrtc-live-stream-player"][data-aglit-stream-fullscreen="true"]) [data-aglit-remote-stream-fallback-media="true"],.aglit-mobile-webview-embed:has(.aglit-new-chat-desktop-frame [data-testid="webrtc-live-stream-player"][data-aglit-stream-fullscreen="true"]) [data-aglit-mobile-remote-stream-media="true"],.aglit-mobile-webview-embed:has(.aglit-new-chat-desktop-frame [data-testid="webrtc-live-stream-player"][data-aglit-stream-fullscreen="true"]) [data-aglit-mobile-remote-stream-fallback-media="true"]{width:var(--aglit-fullscreen-width,100vw)!important;max-width:none!important;height:var(--aglit-fullscreen-height,100vh)!important;min-height:var(--aglit-fullscreen-height,100vh)!important;border-radius:0!important;overflow:hidden!important;background:#020617!important;}' +
+            '.aglit-mobile-webview-embed .aglit-new-chat-desktop-frame.is-mobile-stream-expanded [data-testid="webrtc-live-stream-player"],.aglit-mobile-webview-embed:has(.aglit-new-chat-desktop-frame [data-testid="webrtc-live-stream-player"][data-aglit-stream-fullscreen="true"]) [data-testid="webrtc-live-stream-player"]{border-radius:0!important;box-shadow:none!important;}' +
+            '.aglit-mobile-webview-embed .aglit-new-chat-desktop-frame.is-mobile-stream-expanded [data-testid="webrtc-live-stream-video"],.aglit-mobile-webview-embed .aglit-new-chat-desktop-frame.is-mobile-stream-expanded [data-testid="webrtc-live-stream-video-mobile"],.aglit-mobile-webview-embed .aglit-new-chat-desktop-frame.is-mobile-stream-expanded [data-aglit-remote-stream-fallback-media="true"],.aglit-mobile-webview-embed .aglit-new-chat-desktop-frame.is-mobile-stream-expanded [data-aglit-mobile-remote-stream-fallback-media="true"],.aglit-mobile-webview-embed:has(.aglit-new-chat-desktop-frame [data-testid="webrtc-live-stream-player"][data-aglit-stream-fullscreen="true"]) [data-testid="webrtc-live-stream-video"],.aglit-mobile-webview-embed:has(.aglit-new-chat-desktop-frame [data-testid="webrtc-live-stream-player"][data-aglit-stream-fullscreen="true"]) [data-testid="webrtc-live-stream-video-mobile"],.aglit-mobile-webview-embed:has(.aglit-new-chat-desktop-frame [data-testid="webrtc-live-stream-player"][data-aglit-stream-fullscreen="true"]) [data-aglit-remote-stream-fallback-media="true"],.aglit-mobile-webview-embed:has(.aglit-new-chat-desktop-frame [data-testid="webrtc-live-stream-player"][data-aglit-stream-fullscreen="true"]) [data-aglit-mobile-remote-stream-fallback-media="true"]{object-fit:cover!important;}' +
+            '.aglit-mobile-webview-embed .aglit-new-chat-desktop-frame.is-mobile-stream-expanded [data-aglit-stream-type="desktop"] [data-aglit-remote-stream-media="true"],.aglit-mobile-webview-embed .aglit-new-chat-desktop-frame.is-mobile-stream-expanded [data-aglit-stream-type="desktop"] [data-aglit-remote-stream-fallback-media="true"],.aglit-mobile-webview-embed .aglit-new-chat-desktop-frame.is-mobile-stream-expanded [data-aglit-stream-type="desktop"] [data-aglit-mobile-remote-stream-media="true"],.aglit-mobile-webview-embed .aglit-new-chat-desktop-frame.is-mobile-stream-expanded [data-aglit-stream-type="desktop"] [data-aglit-mobile-remote-stream-fallback-media="true"],.aglit-mobile-webview-embed .aglit-new-chat-desktop-frame.is-mobile-stream-expanded [data-aglit-stream-type="desktop"] [data-testid="webrtc-live-stream-video"],.aglit-mobile-webview-embed .aglit-new-chat-desktop-frame.is-mobile-stream-expanded [data-aglit-stream-type="desktop"] [data-testid="webrtc-live-stream-video-mobile"]{object-fit:cover!important;}' +
+            '.aglit-mobile-webview-embed .aglit-new-chat-desktop-frame.is-mobile-stream-expanded .aglit-new-chat-mobile-stream-exit{left:max(12px,var(--safe-area-inset-left))!important;right:auto!important;top:max(12px,var(--safe-area-inset-top))!important;z-index:95!important;display:inline-flex!important;}' +
+            '.aglit-mobile-webview-embed:has(.aglit-new-chat-desktop-frame [data-testid="webrtc-live-stream-player"][data-aglit-stream-fullscreen="true"]) .aglit-new-chat-mobile-stream-exit{left:max(12px,var(--safe-area-inset-left))!important;right:auto!important;top:max(12px,var(--safe-area-inset-top))!important;z-index:95!important;display:inline-flex!important;}' +
             (${JSON.stringify(isRemoteControlSurface)}
               ? '[data-testid="webrtc-live-stream-player"],[data-testid="webrtc-live-stream-interactive-container"]{width:100%!important;height:calc(var(--aglit-vh, 1vh) * 100)!important;min-height:0!important;overflow:hidden!important;background:#020617!important;}' +
-                'html,body,#root,.remote-chat-page,.safe-area-container,[data-testid="webrtc-live-stream-player"],[data-testid="webrtc-live-stream-interactive-container"],[data-testid="webrtc-live-stream-surface"],[data-testid="webrtc-live-stream-fallback-surface"],[data-testid="webrtc-live-stream-video"]{-webkit-user-select:none!important;user-select:none!important;-webkit-user-drag:none!important;-webkit-touch-callout:none!important;-webkit-tap-highlight-color:transparent!important;touch-action:none!important;overscroll-behavior:none!important;}' +
+                'html,body,#root,.remote-chat-page,.safe-area-container,[data-testid="webrtc-live-stream-player"],[data-testid="webrtc-live-stream-interactive-container"],[data-testid="webrtc-live-stream-surface"],[data-testid="webrtc-live-stream-fallback-surface"],[data-testid="webrtc-live-stream-video"],[data-testid="webrtc-live-stream-video-mobile"]{-webkit-user-select:none!important;user-select:none!important;-webkit-user-drag:none!important;-webkit-touch-callout:none!important;-webkit-tap-highlight-color:transparent!important;touch-action:none!important;overscroll-behavior:none!important;}' +
                 '[data-testid="webrtc-live-stream-surface"],[data-testid="webrtc-live-stream-fallback-surface"]{width:100%!important;height:100%!important;max-width:100%!important;max-height:100%!important;aspect-ratio:auto!important;overflow:hidden!important;}' +
-                '[data-testid="webrtc-live-stream-video"]{width:100%!important;height:100%!important;max-width:100%!important;max-height:100%!important;object-fit:contain!important;transform-origin:center!important;}' +
+                '[data-testid="webrtc-live-stream-video"],[data-testid="webrtc-live-stream-video-mobile"]{width:100%!important;height:100%!important;max-width:100%!important;max-height:100%!important;object-fit:contain!important;transform-origin:center!important;}' +
                 '[data-testid="webrtc-live-stream-fallback-surface"] img{width:100%!important;height:100%!important;max-width:100%!important;max-height:100%!important;object-fit:contain!important;}'
               : '');
           var styleParent = document.head || document.documentElement;
@@ -1256,6 +1347,61 @@ export function buildMobileWebViewBridgeScript(params: any): string {
         }));
       }
     });
+
+    if (!window.__aglitMobileDesktopStreamObserverInstalled) {
+      window.__aglitMobileDesktopStreamObserverInstalled = true;
+      var lastDesktopStreamStateKey = null;
+      var reportDesktopStreamState = function (force) {
+        try {
+          var streamPlayer = document.querySelector(
+            '.aglit-new-chat-desktop-frame [data-testid="webrtc-live-stream-player"],' +
+              '.aglit-new-chat-remote-desktop-panel [data-testid="webrtc-live-stream-player"]'
+          );
+          var expandedFrame = document.querySelector(
+            '.aglit-new-chat-desktop-frame.is-mobile-stream-expanded,' +
+              '.aglit-new-chat-desktop-frame.is-remote-launched-desktop'
+          );
+          var fullscreenPlayer = document.querySelector(
+            '.aglit-new-chat-desktop-frame [data-testid="webrtc-live-stream-player"][data-aglit-stream-fullscreen="true"],' +
+              '.aglit-new-chat-remote-desktop-panel [data-testid="webrtc-live-stream-player"][data-aglit-stream-fullscreen="true"]'
+          );
+          var active = Boolean(streamPlayer);
+          var fullscreen = Boolean(expandedFrame || fullscreenPlayer);
+          var stateKey = active + ':' + fullscreen;
+          if (!force && stateKey === lastDesktopStreamStateKey) {
+            return;
+          }
+          lastDesktopStreamStateKey = stateKey;
+          if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+            window.ReactNativeWebView.postMessage(JSON.stringify({
+              type: 'mobileDesktopStreamState',
+              active: active,
+              fullscreen: fullscreen,
+              href: window.location && window.location.href ? window.location.href : null
+            }));
+          }
+        } catch (desktopStreamStateError) {}
+      };
+      var desktopStreamObserver = new MutationObserver(function () {
+        setTimeout(reportDesktopStreamState, 0);
+      });
+      desktopStreamObserver.observe(document.documentElement || document.body, {
+        attributes: true,
+        attributeFilter: ['class', 'data-aglit-stream-fullscreen'],
+        childList: true,
+        subtree: true
+      });
+      window.addEventListener('resize', reportDesktopStreamState, { passive: true });
+      window.addEventListener('orientationchange', reportDesktopStreamState, { passive: true });
+      window.addEventListener('pagehide', function () {
+        lastDesktopStreamStateKey = 'true:true';
+        reportDesktopStreamState(true);
+      });
+      setTimeout(function () { reportDesktopStreamState(true); }, 0);
+      setTimeout(function () { reportDesktopStreamState(true); }, 500);
+      setTimeout(function () { reportDesktopStreamState(true); }, 1500);
+      window.setInterval(function () { reportDesktopStreamState(true); }, 2500);
+    }
   }
 
   if (window.__aglitMobileBridgeInitialized) {

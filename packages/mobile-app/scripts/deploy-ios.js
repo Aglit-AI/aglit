@@ -238,6 +238,48 @@ function run(command, options = {}) {
   }
 }
 
+function runUploadCommand(command, options = {}) {
+  if (!options.silent) {
+    const sanitizedCommand = options.sanitize
+      ? command.replace(/--password\s+"[^"]+"/g, '--password "***"')
+      : command;
+    log(`Running: ${sanitizedCommand}`);
+  }
+
+  const result = spawnSync('bash', ['-lc', command], {
+    cwd: options.cwd || process.cwd(),
+    encoding: 'utf8',
+    env: { ...process.env, ...options.env },
+  });
+  const stdout = result.stdout || '';
+  const stderr = result.stderr || '';
+  const output = `${stdout}\n${stderr}`;
+  if (stdout) process.stdout.write(stdout);
+  if (stderr) process.stderr.write(stderr);
+
+  const uploadReportedError =
+    /\bERROR:\s+\[altool\./.test(output) ||
+    /A required agreement is missing or has expired/.test(output);
+  if (result.status !== 0 || uploadReportedError) {
+    if (!options.allowFail) {
+      const sanitizedCommand = options.sanitize
+        ? command.replace(/--password\s+"[^"]+"/g, '--password "***"')
+        : command;
+      if (uploadReportedError) {
+        error('App Store Connect upload reported an altool error.');
+      }
+      error(`Command failed: ${sanitizedCommand}`);
+      if (result.error) {
+        error(result.error.message);
+      }
+      process.exit(1);
+    }
+    return null;
+  }
+
+  return output;
+}
+
 function quoteShellArg(value) {
   return "'" + String(value).replace(/'/g, "'\\''") + "'";
 }
@@ -990,21 +1032,44 @@ function uploadToAppStore(ipaPath) {
   log('Uploading to App Store Connect...');
 
   const ascUploadConfig = resolveAppStoreConnectUploadConfig();
+  const appStoreConnectAppId = process.env.ASC_APP_ID || process.env.APP_STORE_CONNECT_APP_ID;
+  const bundleId = process.env.APPLE_BUNDLE_ID || 'ai.aglit.mobile';
+  const version = getCurrentVersion();
+  const build = getCurrentBuildNumber();
   if (ascUploadConfig) {
     log(`Using App Store Connect API key upload auth (key=${ascUploadConfig.keyId})`);
-    run(
-      `xcrun altool --upload-app \
-        --type ios \
-        --file "${ipaPath}" \
-        --apiKey "${ascUploadConfig.keyId}" \
-        --apiIssuer "${ascUploadConfig.issuerId}"`,
-      {
-        cwd: IOS_PROJECT_PATH,
-        env: {
-          API_PRIVATE_KEYS_DIR: ascUploadConfig.privateKeyDir,
-        },
-      }
-    );
+    if (appStoreConnectAppId) {
+      runUploadCommand(
+        `xcrun altool --upload-package "${ipaPath}" \
+          --platform ios \
+          --apple-id "${appStoreConnectAppId}" \
+          --bundle-version "${build}" \
+          --bundle-short-version-string "${version}" \
+          --bundle-id "${bundleId}" \
+          --apiKey "${ascUploadConfig.keyId}" \
+          --apiIssuer "${ascUploadConfig.issuerId}"`,
+        {
+          cwd: repoRoot,
+          env: {
+            API_PRIVATE_KEYS_DIR: ascUploadConfig.privateKeyDir,
+          },
+        }
+      );
+    } else {
+      runUploadCommand(
+        `xcrun altool --upload-app \
+          --type ios \
+          --file "${ipaPath}" \
+          --apiKey "${ascUploadConfig.keyId}" \
+          --apiIssuer "${ascUploadConfig.issuerId}"`,
+        {
+          cwd: IOS_PROJECT_PATH,
+          env: {
+            API_PRIVATE_KEYS_DIR: ascUploadConfig.privateKeyDir,
+          },
+        }
+      );
+    }
 
     success('Upload complete! Build will appear in App Store Connect shortly.');
     return;
@@ -1021,7 +1086,7 @@ function uploadToAppStore(ipaPath) {
   const appPassword = process.env.APPLE_APP_SPECIFIC_PASSWORD;
 
   // Use xcrun altool (Xcode command line tool) to upload
-  run(
+  runUploadCommand(
     `xcrun altool --upload-app \
       --type ios \
       --file "${ipaPath}" \

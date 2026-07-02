@@ -11,8 +11,10 @@
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const http = require('node:http');
+const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
+const { pipeline } = require('node:stream/promises');
 const { URL } = require('node:url');
 
 const DEFAULT_PORT = 51873;
@@ -27,6 +29,11 @@ const pymobiledevice3Bin =
   (fs.existsSync('/opt/homebrew/bin/pymobiledevice3')
     ? '/opt/homebrew/bin/pymobiledevice3'
     : 'pymobiledevice3');
+const ideviceinstallerBin =
+  process.env.IDEVICEINSTALLER_BIN ||
+  (fs.existsSync('/opt/homebrew/bin/ideviceinstaller')
+    ? '/opt/homebrew/bin/ideviceinstaller'
+    : 'ideviceinstaller');
 const WDA_TIMEOUT_MS = Number.parseInt(process.env.AGLIT_IOS_WDA_TIMEOUT_MS || '8000', 10);
 const WDA_RUNNER_TIMEOUT_MS = Number.parseInt(
   process.env.AGLIT_IOS_WDA_RUNNER_TIMEOUT_MS || '30000',
@@ -48,9 +55,15 @@ const SCREENSHOT_TIMEOUT_MS = Number.parseInt(
   10
 );
 const INSTALL_TIMEOUT_MS = Number.parseInt(
-  process.env.AGLIT_IOS_INSTALL_TIMEOUT_MS || '180000',
+  process.env.AGLIT_IOS_INSTALL_TIMEOUT_MS || '600000',
   10
 );
+const FALLBACK_INSTALL_TIMEOUT_MS = Number.parseInt(
+  process.env.AGLIT_IOS_FALLBACK_INSTALL_TIMEOUT_MS || '180000',
+  10
+);
+const ALLOW_NON_PRESERVING_INSTALL_FALLBACK =
+  process.env.AGLIT_IOS_ALLOW_NON_PRESERVING_INSTALL_FALLBACK === '1';
 const LAUNCH_TIMEOUT_MS = Number.parseInt(process.env.AGLIT_IOS_LAUNCH_TIMEOUT_MS || '25000', 10);
 const STREAM_FIRST_FRAME_TIMEOUT_MS = Number.parseInt(
   process.env.AGLIT_IOS_STREAM_FIRST_FRAME_TIMEOUT_MS || '25000',
@@ -63,9 +76,18 @@ const SCREENSHOT_STREAM_CACHE_TTL_MS = Number.parseInt(
   process.env.AGLIT_IOS_SCREENSHOT_STREAM_CACHE_TTL_MS || '30000',
   10
 );
+const METRO_PROXY_DEFAULT_PORT = Number.parseInt(
+  process.env.AGLIT_IOS_METRO_PROXY_PORT || '8081',
+  10
+);
+const LISTEN_RETRY_MS = Number.parseInt(
+  process.env.AGLIT_HOST_IOS_BRIDGE_LISTEN_RETRY_MS || '5000',
+  10
+);
 
 const screenshotCacheByUdid = new Map();
 const screenshotRefreshByUdid = new Map();
+let metroProxyState = null;
 
 const isLoopbackBind = ['127.0.0.1', '::1', 'localhost'].includes(bindHost);
 const isTartHostOnlyBind = bindHost === '192.168.64.1';
@@ -133,21 +155,18 @@ function readJson(req) {
 }
 
 function pipeToFile(req, outputPath, maxBytes = 512 * 1024 * 1024) {
-  return new Promise((resolve, reject) => {
-    let bytes = 0;
-    const output = fs.createWriteStream(outputPath, { flags: 'wx' });
-    req.on('data', chunk => {
-      bytes += chunk.length;
-      if (bytes > maxBytes) {
-        output.destroy();
-        req.destroy(new Error('Upload too large'));
-      }
-    });
-    req.on('error', reject);
-    output.on('error', reject);
-    output.on('finish', () => resolve(bytes));
-    req.pipe(output);
+  let bytes = 0;
+  fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+  const output = fs.createWriteStream(outputPath, { flags: 'wx' });
+  req.on('data', chunk => {
+    bytes += chunk.length;
+    if (bytes > maxBytes) {
+      const error = new Error('Upload too large');
+      output.destroy(error);
+      req.destroy(error);
+    }
   });
+  return pipeline(req, output).then(() => bytes);
 }
 
 function commandExists(command) {
@@ -235,9 +254,28 @@ function run(command, args, options = {}) {
 }
 
 const hasPymobiledevice3 = () => commandExists(pymobiledevice3Bin);
+const hasIdeviceinstaller = () => commandExists(ideviceinstallerBin);
+
+function hasDevicectl() {
+  const result = spawnFileSync('/usr/bin/xcrun', ['--find', 'devicectl']);
+  return result.code === 0 && result.stdout.trim().length > 0;
+}
 
 async function runPymobiledevice3(args, options = {}) {
   return await run(pymobiledevice3Bin, args, options);
+}
+
+async function killStaleIdeviceinstallerForDevice(udid) {
+  if (!udid || !hasIdeviceinstaller()) {
+    return;
+  }
+  await run('/usr/bin/pkill', ['-TERM', '-f', `${ideviceinstallerBin} -u ${udid} `], {
+    timeoutMs: 5000,
+  }).catch(() => null);
+  await sleep(750);
+  await run('/usr/bin/pkill', ['-KILL', '-f', `${ideviceinstallerBin} -u ${udid} `], {
+    timeoutMs: 5000,
+  }).catch(() => null);
 }
 
 function resultPayload(result) {
@@ -246,7 +284,9 @@ function resultPayload(result) {
     combinedOutput
   );
   const ok = result.code === 0 && !hasToolError;
-  const error = ok ? undefined : result.stderr?.trim() || result.stdout?.trim() || 'iPhone bridge command failed';
+  const error = ok
+    ? undefined
+    : result.stderr?.trim() || result.stdout?.trim() || 'iPhone bridge command failed';
   return {
     ok,
     stdout: result.stdout,
@@ -257,6 +297,303 @@ function resultPayload(result) {
 
 function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+async function readBundleIdentifier(appPath) {
+  return await readPlistValue(path.join(appPath, 'Info.plist'), 'CFBundleIdentifier');
+}
+
+async function readPlistValue(infoPlist, key) {
+  if (!fs.existsSync(infoPlist)) {
+    return '';
+  }
+  const result = await run('/usr/libexec/PlistBuddy', ['-c', `Print ${key}`, infoPlist], {
+    timeoutMs: 5000,
+  });
+  return result.code === 0 ? result.stdout.trim() : '';
+}
+
+async function readBundleMetadata(appPath) {
+  const infoPlist = path.join(appPath, 'Info.plist');
+  return {
+    bundleId: await readPlistValue(infoPlist, 'CFBundleIdentifier'),
+    version: await readPlistValue(infoPlist, 'CFBundleShortVersionString'),
+    build: await readPlistValue(infoPlist, 'CFBundleVersion'),
+  };
+}
+
+async function getInstalledAppInfo(udid, bundleId) {
+  if (!bundleId) {
+    return null;
+  }
+  if (hasIdeviceinstaller()) {
+    const result = await run(
+      ideviceinstallerBin,
+      [
+        '-u',
+        udid,
+        'list',
+        '--xml',
+        '-a',
+        'CFBundleIdentifier',
+        '-a',
+        'CFBundleShortVersionString',
+        '-a',
+        'CFBundleVersion',
+        '-b',
+        bundleId,
+      ],
+      { timeoutMs: 10000 }
+    );
+    if (result.code === 0 && result.stdout.includes(bundleId)) {
+      const readXmlStringAfterKey = key => {
+        const match = result.stdout.match(
+          new RegExp(`<key>${key}</key>\\s*<string>([^<]*)</string>`)
+        );
+        return match ? match[1] : '';
+      };
+      return {
+        CFBundleIdentifier: readXmlStringAfterKey('CFBundleIdentifier') || bundleId,
+        CFBundleShortVersionString: readXmlStringAfterKey('CFBundleShortVersionString'),
+        CFBundleVersion: readXmlStringAfterKey('CFBundleVersion'),
+      };
+    }
+  }
+  if (!hasPymobiledevice3()) {
+    return null;
+  }
+  const result = await runPymobiledevice3(['apps', 'list', '--udid', udid], { timeoutMs: 30000 });
+  if (result.code !== 0 || !result.stdout.includes(bundleId)) {
+    return null;
+  }
+  try {
+    const apps = JSON.parse(result.stdout);
+    return apps?.[bundleId] || null;
+  } catch {
+    return { CFBundleIdentifier: bundleId };
+  }
+}
+
+function installedAppMatchesTarget(installedApp, target) {
+  if (!installedApp || !target) {
+    return false;
+  }
+  const expectedBuild = String(target.build || '').trim();
+  const expectedVersion = String(target.version || '').trim();
+  const actualBuild = String(installedApp.CFBundleVersion || installedApp.bundleVersion || '').trim();
+  const actualVersion = String(
+    installedApp.CFBundleShortVersionString || installedApp.bundleShortVersion || ''
+  ).trim();
+  return (
+    (!expectedBuild || actualBuild === expectedBuild) &&
+    (!expectedVersion || actualVersion === expectedVersion)
+  );
+}
+
+async function packageIpaFromApp(appPath) {
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-ios-ipa-'));
+  const payloadDir = path.join(workDir, 'Payload');
+  const ipaPath = path.join(workDir, `${path.basename(appPath, '.app') || 'App'}.ipa`);
+  fs.mkdirSync(payloadDir, { recursive: true });
+  const copyResult = await run('/bin/cp', ['-R', appPath, payloadDir], { timeoutMs: 60000 });
+  if (copyResult.code !== 0) {
+    throw new Error(copyResult.stderr?.trim() || 'Failed to stage app payload for IPA');
+  }
+  const zipResult = await run('/usr/bin/zip', ['-qry', ipaPath, 'Payload'], {
+    cwd: workDir,
+    timeoutMs: 120000,
+  });
+  if (zipResult.code !== 0) {
+    throw new Error(zipResult.stderr?.trim() || 'Failed to create IPA package');
+  }
+  return ipaPath;
+}
+
+function getAdvertisableIPv4Address() {
+  const interfaces = os.networkInterfaces();
+  const candidates = [];
+  const linkLocalCandidates = [];
+  for (const entries of Object.values(interfaces)) {
+    for (const entry of entries || []) {
+      if (entry.family !== 'IPv4' || entry.internal) {
+        continue;
+      }
+      const address = entry.address;
+      if (address.startsWith('169.254.')) {
+        linkLocalCandidates.push(address);
+        continue;
+      }
+      if (address.startsWith('192.168.64.')) {
+        continue;
+      }
+      candidates.push(address);
+    }
+  }
+  const preferLinkLocal = process.env.AGLIT_IOS_METRO_PROXY_PREFER_LINK_LOCAL !== '0';
+  return (
+    process.env.AGLIT_IOS_METRO_PROXY_ADVERTISE_HOST ||
+    (preferLinkLocal ? linkLocalCandidates[0] : null) ||
+    candidates.find(address => address.startsWith('192.168.')) ||
+    candidates.find(address => address.startsWith('10.')) ||
+    candidates.find(address => address.startsWith('172.')) ||
+    candidates[0] ||
+    linkLocalCandidates[0] ||
+    '127.0.0.1'
+  );
+}
+
+function getProxyUpstreamLocalAddress(targetHost) {
+  if (process.env.AGLIT_IOS_METRO_PROXY_UPSTREAM_LOCAL_ADDRESS) {
+    return process.env.AGLIT_IOS_METRO_PROXY_UPSTREAM_LOCAL_ADDRESS;
+  }
+  return undefined;
+}
+
+function proxyHttpRequest(req, res, targetHost, targetPort) {
+  const localAddress = getProxyUpstreamLocalAddress(targetHost);
+  const upstreamReq = http.request(
+    {
+      host: targetHost,
+      port: targetPort,
+      ...(localAddress ? { localAddress } : {}),
+      method: req.method,
+      path: req.url,
+      headers: {
+        ...req.headers,
+        host: `${targetHost}:${targetPort}`,
+      },
+    },
+    upstreamRes => {
+      res.writeHead(upstreamRes.statusCode || 502, upstreamRes.headers);
+      upstreamRes.pipe(res);
+    }
+  );
+  upstreamReq.on('error', error => {
+    if (!res.headersSent) {
+      res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' });
+    }
+    res.end(`Metro proxy upstream error: ${error.message || error}`);
+  });
+  req.pipe(upstreamReq);
+}
+
+function proxyUpgrade(req, socket, head, targetHost, targetPort) {
+  const localAddress = getProxyUpstreamLocalAddress(targetHost);
+  const upstream = net.connect(
+    {
+      host: targetHost,
+      port: targetPort,
+      ...(localAddress ? { localAddress } : {}),
+    },
+    () => {
+      upstream.write(
+        `${req.method} ${req.url} HTTP/${req.httpVersion}\r\n` +
+          Object.entries({
+            ...req.headers,
+            host: `${targetHost}:${targetPort}`,
+          })
+            .map(([key, value]) => `${key}: ${Array.isArray(value) ? value.join(', ') : value}`)
+            .join('\r\n') +
+          '\r\n\r\n'
+      );
+      if (head?.length) {
+        upstream.write(head);
+      }
+      upstream.pipe(socket);
+      socket.pipe(upstream);
+    }
+  );
+  upstream.on('error', () => {
+    socket.destroy();
+  });
+}
+
+async function startMetroProxy(payload) {
+  const targetHost = String(payload.targetHost || '').trim();
+  const targetPort = Number.parseInt(String(payload.targetPort || '8081'), 10);
+  const listenHost = String(
+    payload.listenHost || process.env.AGLIT_IOS_METRO_PROXY_BIND || ''
+  ).trim();
+  const listenPort = Number.parseInt(String(payload.listenPort || METRO_PROXY_DEFAULT_PORT), 10);
+  const bindAddress = listenHost || getAdvertisableIPv4Address();
+  const advertisedHost = String(
+    payload.advertisedHost ||
+      (bindAddress && bindAddress !== '0.0.0.0' && bindAddress !== '::'
+        ? bindAddress
+        : getAdvertisableIPv4Address())
+  ).trim();
+
+  if (!targetHost) {
+    throw new Error('Missing targetHost');
+  }
+  if (!Number.isFinite(targetPort) || targetPort <= 0) {
+    throw new Error('Invalid targetPort');
+  }
+  if (!Number.isFinite(listenPort) || listenPort <= 0) {
+    throw new Error('Invalid listenPort');
+  }
+
+  if (
+    metroProxyState &&
+    metroProxyState.targetHost === targetHost &&
+    metroProxyState.targetPort === targetPort &&
+    metroProxyState.listenHost === bindAddress &&
+    metroProxyState.listenPort === listenPort
+  ) {
+    const url = `http://${advertisedHost}:${listenPort}`;
+    metroProxyState.advertisedHost = advertisedHost;
+    metroProxyState.url = url;
+    return {
+      ok: true,
+      reused: true,
+      url,
+      ...metroProxyState,
+    };
+  }
+
+  if (metroProxyState?.server) {
+    await new Promise(resolve => metroProxyState.server.close(resolve));
+    metroProxyState = null;
+  }
+
+  const proxyServer = http.createServer((req, res) =>
+    proxyHttpRequest(req, res, targetHost, targetPort)
+  );
+  proxyServer.on('upgrade', (req, socket, head) =>
+    proxyUpgrade(req, socket, head, targetHost, targetPort)
+  );
+
+  await new Promise((resolve, reject) => {
+    proxyServer.once('error', reject);
+    proxyServer.listen(listenPort, bindAddress, () => {
+      proxyServer.off('error', reject);
+      resolve();
+    });
+  });
+
+  const url = `http://${advertisedHost}:${listenPort}`;
+  metroProxyState = {
+    server: proxyServer,
+    targetHost,
+    targetPort,
+    listenHost: bindAddress,
+    listenPort,
+    advertisedHost,
+    url,
+    startedAt: new Date().toISOString(),
+  };
+  console.log(
+    `[host-ios-device-bridge] Metro proxy listening on ${url} -> http://${targetHost}:${targetPort}`
+  );
+  return {
+    ok: true,
+    url,
+    targetHost,
+    targetPort,
+    listenHost: bindAddress,
+    listenPort,
+    advertisedHost,
+  };
 }
 
 function safeCacheUdid(udid) {
@@ -459,15 +796,11 @@ async function runWdaCliAction(udid, args, timeoutMs = 45000) {
 }
 
 async function unlockPasscodeWithWdaCli(udid, passcode) {
-  const swipe = await runWdaCliAction(udid, [
-    'swipe',
-    '196',
-    '830',
-    '196',
-    '80',
-    '--duration',
-    '1.0',
-  ], WDA_TIMEOUT_MS);
+  const swipe = await runWdaCliAction(
+    udid,
+    ['swipe', '196', '830', '196', '80', '--duration', '1.0'],
+    WDA_TIMEOUT_MS
+  );
   if (!swipe.ok) {
     return {
       ok: false,
@@ -500,6 +833,12 @@ async function unlockPasscodeWithWdaCli(udid, passcode) {
   };
 }
 
+function sourceLooksLocked(source) {
+  return /Swipe up to unlock|Enter Passcode|passcode|Lock Screen/i.test(
+    JSON.stringify(source || '')
+  );
+}
+
 async function unlockWithPasscode(udid, passcode) {
   const effectivePasscode = passcode || process.env.AGLIT_IOS_DEVICE_PASSCODE || '';
   if (!effectivePasscode) {
@@ -522,6 +861,18 @@ async function unlockWithPasscode(udid, passcode) {
   await sleep(500);
 
   steps.push({
+    name: 'reveal-passcode-hid-enter',
+    result: await pressRawHidKey(udid, usageForPrintableKey('\n')),
+  });
+  await sleep(350);
+
+  steps.push({
+    name: 'reveal-passcode-hid-space',
+    result: await pressRawHidKey(udid, usageForPrintableKey(' ')),
+  });
+  await sleep(350);
+
+  steps.push({
     name: 'reveal-passcode-hid-home',
     result: await pressHidButtonBestEffort(udid, 'home'),
   });
@@ -533,13 +884,40 @@ async function unlockWithPasscode(udid, passcode) {
   });
   await sleep(900);
 
-  steps.push({
-    name: 'unlock-passcode-wda',
-    result: await unlockPasscodeWithWdaCli(udid, passcode),
-  });
-  await sleep(1500);
+  const hidUnlock = steps.find(step => step.name === 'unlock-passcode-hid')?.result;
+  let hidStillLocked = false;
+  if (hidUnlock?.ok) {
+    const hidVerifySource = await runWdaPythonAction(udid, { action: 'source' }, passcode).catch(
+      error => ({
+        ok: false,
+        error: error?.message || String(error),
+      })
+    );
+    steps.push({ name: 'verify-after-hid-source', result: hidVerifySource });
+    hidStillLocked = hidVerifySource?.ok === true && sourceLooksLocked(hidVerifySource.source);
+  }
+
+  if (!hidUnlock?.ok || hidStillLocked) {
+    steps.push({
+      name: 'unlock-passcode-wda',
+      result: await unlockPasscodeWithWdaCli(udid, passcode),
+    });
+    await sleep(1500);
+  }
 
   const display = await getDisplayInfo(udid);
+  const postUnlockProbe = await screenshot({ udid });
+  const postUnlockSourceProbe = await runWdaPythonAction(
+    udid,
+    { action: 'source' },
+    passcode
+  ).catch(error => ({
+    ok: false,
+    error: error?.message || String(error),
+  }));
+  delete postUnlockProbe.pngBase64;
+  const stillOnLockScreen =
+    postUnlockSourceProbe?.ok === true && sourceLooksLocked(postUnlockSourceProbe.source);
   const toleratedTimeouts = steps
     .flatMap(step => {
       const result = step.result;
@@ -564,11 +942,40 @@ async function unlockWithPasscode(udid, passcode) {
     return true;
   });
   const displayTimedOut = display.stderr?.includes('Timed out after') ?? false;
+  const attemptedUnlockSucceeded = steps.some(
+    step =>
+      (step.name === 'unlock-passcode-hid' || step.name === 'unlock-passcode-wda') &&
+      step.result?.ok === true
+  );
   return {
-    ok: hardFailures.length === 0 && (display.ok || displayTimedOut),
+    ok:
+      attemptedUnlockSucceeded &&
+      hardFailures.length === 0 &&
+      postUnlockProbe.ok === true &&
+      !stillOnLockScreen,
     steps,
     display,
-    verification: display.ok ? 'display-info' : 'sent-unverified-display-timeout',
+    postUnlockProbe,
+    postUnlockSourceProbe,
+    verification: stillOnLockScreen
+      ? 'post-unlock-source-still-locked'
+      : postUnlockSourceProbe?.ok
+        ? 'post-unlock-source'
+        : postUnlockProbe.ok
+          ? 'post-unlock-screenshot-only'
+          : display.ok
+            ? 'display-info-locked-or-unverified'
+            : 'sent-unverified-display-timeout',
+    ...(postUnlockProbe.ok && !stillOnLockScreen
+      ? {}
+      : {
+          error:
+            (stillOnLockScreen
+              ? 'Passcode commands were sent, but the device still reports the lock screen.'
+              : null) ||
+            postUnlockProbe.error ||
+            'Passcode HID commands were sent but post-unlock screenshot verification failed.',
+        }),
     warnings:
       toleratedTimeouts.length > 0 || displayTimedOut
         ? [
@@ -783,32 +1190,104 @@ async def main():
     payload = json.loads(sys.argv[2])
     service_provider = await create_using_usbmux(sys.argv[1])
     client = WdaServiceClient(service_provider, timeout=float(payload.get("timeout", 10)))
-    session_id = await client.start_session(bundle_id=payload.get("bundleId") or None)
     action = payload["action"]
-    if action == "tap":
-        if "selector" in payload and payload["selector"]:
-            element_id = await client.find_element(payload.get("using", "accessibility id"), payload["selector"], session_id=session_id)
-            await client.click(element_id, session_id=session_id)
+    async def run_action(session_id):
+        if action == "tap":
+            if "selector" in payload and payload["selector"]:
+                element_id = await client.find_element(payload.get("using", "accessibility id"), payload["selector"], session_id=session_id)
+                await client.click(element_id, session_id=session_id)
+            else:
+                await client._request_json("POST", f"/session/{session_id}/wda/tap", {"x": int(payload["x"]), "y": int(payload["y"])})
+        elif action == "setValue":
+            selector = payload.get("selector")
+            using = payload.get("using") or "class name"
+            async def find_target():
+                if selector:
+                    return await client.find_element(using, selector, session_id=session_id)
+                target_index = payload.get("targetIndex")
+                if target_index is not None:
+                    values = []
+                    for class_name in [
+                        "XCUIElementTypeTextField",
+                        "XCUIElementTypeSecureTextField",
+                        "XCUIElementTypeTextView",
+                    ]:
+                        elements = await client._request_json(
+                            "POST",
+                            f"/session/{session_id}/elements",
+                            {"using": "class name", "value": class_name},
+                        )
+                        values.extend(elements.get("value", []))
+                    index = int(target_index)
+                    if index < 0 or index >= len(values):
+                        raise IndexError(f"text input index {index} out of range; found {len(values)}")
+                    candidate = values[index]
+                    if isinstance(candidate, dict):
+                        return candidate.get("ELEMENT") or candidate.get("element-6066-11e4-a52e-4f735466cecf")
+                    return candidate
+                try:
+                    return await client.find_element("class name", "XCUIElementTypeTextField", session_id=session_id)
+                except Exception:
+                    return await client.find_element("class name", "XCUIElementTypeTextView", session_id=session_id)
+            try:
+                element_id = await find_target()
+            except Exception:
+                expand_selector = payload.get("expandSelector")
+                if not expand_selector:
+                    if payload.get("expandX") is None or payload.get("expandY") is None:
+                        raise
+                    await client._request_json("POST", f"/session/{session_id}/wda/tap", {"x": int(payload["expandX"]), "y": int(payload["expandY"])})
+                else:
+                    expand_id = await client.find_element(payload.get("expandUsing", "accessibility id"), expand_selector, session_id=session_id)
+                    await client.click(expand_id, session_id=session_id)
+                await asyncio.sleep(float(payload.get("expandDelay", 0.5)))
+                element_id = await find_target()
+            text = payload.get("text", "")
+            if payload.get("clearBeforeSet", True):
+                try:
+                    await client._request_json("POST", f"/session/{session_id}/element/{element_id}/clear", {})
+                except Exception:
+                    pass
+            await client._request_json("POST", f"/session/{session_id}/element/{element_id}/value", {"value": list(text)})
+        elif action == "type":
+            await client.send_keys(payload.get("text", ""), session_id=session_id)
+        elif action in ("swipe", "drag"):
+            await client.swipe(int(payload["startX"]), int(payload["startY"]), int(payload["endX"]), int(payload["endY"]), session_id=session_id)
+        elif action == "screenshot":
+            output_path = payload.get("outputPath")
+            if not output_path:
+                raise ValueError("screenshot requires outputPath")
+            data = await client.get_screenshot(session_id=session_id)
+            with open(output_path, "wb") as f:
+                f.write(data)
+        elif action == "source":
+            source = await client._request_json("GET", f"/session/{session_id}/source")
+            print(json.dumps({"ok": True, "sessionId": session_id, "source": source.get("value", source)}))
+            return True
+        elif action == "unlockPasscode":
+            await client.swipe(196, 820, 196, 220, session_id=session_id)
+            await asyncio.sleep(0.6)
+            await client.send_keys(payload.get("passcode", ""), session_id=session_id)
         else:
-            await client._request_json("POST", f"/session/{session_id}/wda/tap", {"x": int(payload["x"]), "y": int(payload["y"])})
-    elif action == "type":
-        await client.send_keys(payload.get("text", ""), session_id=session_id)
-    elif action in ("swipe", "drag"):
-        await client.swipe(int(payload["startX"]), int(payload["startY"]), int(payload["endX"]), int(payload["endY"]), session_id=session_id)
-    elif action == "screenshot":
-        output_path = payload.get("outputPath")
-        if not output_path:
-            raise ValueError("screenshot requires outputPath")
-        data = await client.get_screenshot(session_id=session_id)
-        with open(output_path, "wb") as f:
-            f.write(data)
-    elif action == "unlockPasscode":
-        await client.swipe(196, 820, 196, 220, session_id=session_id)
-        await asyncio.sleep(0.6)
-        await client.send_keys(payload.get("passcode", ""), session_id=session_id)
-    else:
-        raise ValueError(f"Unsupported WDA action: {action}")
-    print(json.dumps({"ok": True, "sessionId": session_id}))
+            raise ValueError(f"Unsupported WDA action: {action}")
+        return False
+
+    last_error = None
+    for attempt in range(2):
+        session_id = await client.start_session(bundle_id=payload.get("bundleId") or None)
+        try:
+            returned = await run_action(session_id)
+            if not returned:
+                print(json.dumps({"ok": True, "sessionId": session_id, "attempt": attempt + 1}))
+            return
+        except Exception as error:
+            last_error = error
+            message = str(error)
+            if attempt == 0 and ("Session does not exist" in message or "invalid session" in message.lower()):
+                await asyncio.sleep(0.5)
+                continue
+            raise
+    raise last_error
 
 asyncio.run(main())
 `;
@@ -861,6 +1340,9 @@ async function listDevices() {
   const ideviceId = fs.existsSync('/opt/homebrew/bin/idevice_id')
     ? '/opt/homebrew/bin/idevice_id'
     : 'idevice_id';
+  const pymobiledevice3Usbmux = hasPymobiledevice3()
+    ? await runPymobiledevice3(['usbmux', 'list'], { timeoutMs: 5000 })
+    : null;
   const diagnostics = {
     host: os.hostname(),
     ideviceId,
@@ -868,6 +1350,13 @@ async function listDevices() {
       ? '/opt/homebrew/bin/ideviceinfo'
       : 'ideviceinfo',
     pymobiledevice3: pymobiledevice3Bin,
+    pymobiledevice3Usbmux: pymobiledevice3Usbmux
+      ? {
+          exitCode: pymobiledevice3Usbmux.code,
+          stdout: pymobiledevice3Usbmux.stdout.trim().slice(0, 4000),
+          stderr: pymobiledevice3Usbmux.stderr.trim().slice(0, 4000),
+        }
+      : undefined,
   };
   const result = await run(ideviceId, ['-l']);
   if (result.code !== 0) {
@@ -970,6 +1459,7 @@ async function screenshot(payload) {
   }
   const outputPath =
     payload.outputPath || path.join(os.tmpdir(), `aglit-iphone-${Date.now()}-screenshot.png`);
+  fs.mkdirSync(path.dirname(outputPath), { recursive: true });
   const attempts = [];
   const returnScreenshot = backend => ({
     ok: true,
@@ -1056,10 +1546,7 @@ async function screenshot(payload) {
 
     return {
       ok: false,
-      error:
-        pmdResult.stderr.trim() ||
-        pmdResult.stdout.trim() ||
-        'iPhone screenshot failed',
+      error: pmdResult.stderr.trim() || pmdResult.stdout.trim() || 'iPhone screenshot failed',
       outputPath,
       attempts,
     };
@@ -1103,18 +1590,17 @@ async function streamMjpeg(req, res, url) {
     try {
       const cached = loadScreenshotCache(udid);
       const hasFreshCache = isFreshScreenshotCache(cached);
-      const frame =
-        hasFreshCache
-          ? {
-              ok: true,
-              pngBase64: cached.pngBase64,
-              backend: `${cached.backend}-cached`,
-            }
-          : await withTimeout(
-              screenshot({ udid }),
-              STREAM_FIRST_FRAME_TIMEOUT_MS,
-              'first iPhone stream frame'
-            );
+      const frame = hasFreshCache
+        ? {
+            ok: true,
+            pngBase64: cached.pngBase64,
+            backend: `${cached.backend}-cached`,
+          }
+        : await withTimeout(
+            screenshot({ udid }),
+            STREAM_FIRST_FRAME_TIMEOUT_MS,
+            'first iPhone stream frame'
+          );
       if (hasFreshCache) {
         refreshScreenshotCache(udid);
       }
@@ -1124,7 +1610,9 @@ async function streamMjpeg(req, res, url) {
         res.write('Content-Type: image/png\r\n');
         res.write(`X-Aglit-Iphone-Frame-Backend: ${frame.backend || 'unknown'}\r\n`);
         if (hasFreshCache) {
-          res.write(`X-Aglit-Iphone-Frame-Age-Ms: ${Math.max(0, getScreenshotCacheAgeMs(cached))}\r\n`);
+          res.write(
+            `X-Aglit-Iphone-Frame-Age-Ms: ${Math.max(0, getScreenshotCacheAgeMs(cached))}\r\n`
+          );
         }
         res.write(`Content-Length: ${bytes.length}\r\n\r\n`);
         res.write(bytes);
@@ -1287,18 +1775,119 @@ async function installApp(payload) {
   if (!udid) throw new Error('Missing udid');
   if (!appPath) throw new Error('Missing appPath');
   if (!fs.existsSync(appPath)) throw new Error(`App path does not exist on host: ${appPath}`);
-  const result = await run(
-    '/usr/bin/xcrun',
-    ['devicectl', 'device', 'install', 'app', '--device', udid, appPath],
-    { timeoutMs: INSTALL_TIMEOUT_MS }
+  const targetApp = await readBundleMetadata(appPath);
+  const bundleId = targetApp.bundleId;
+  console.log(
+    `[host-ios-device-bridge] Installing ${bundleId || appPath} build ${
+      targetApp.build || 'unknown'
+    } to ${udid}`
   );
-  if (result.code === 0 || !hasPymobiledevice3()) {
-    return resultPayload(result);
+  if (hasDevicectl()) {
+    const result = await run(
+      '/usr/bin/xcrun',
+      ['devicectl', 'device', 'install', 'app', '--device', udid, appPath],
+      { timeoutMs: INSTALL_TIMEOUT_MS }
+    );
+    if (result.code === 0 || (!hasIdeviceinstaller() && !hasPymobiledevice3())) {
+      const installedApp = bundleId ? await getInstalledAppInfo(udid, bundleId) : null;
+      return {
+        ...resultPayload(result),
+        backend: 'devicectl-install',
+        bundleId,
+        targetApp,
+        installedApp,
+        verified: installedAppMatchesTarget(installedApp, targetApp),
+      };
+    }
+    console.warn(
+      `[host-ios-device-bridge] devicectl install failed for ${bundleId}; trying fallback installer.`
+    );
+  } else {
+    console.warn(
+      '[host-ios-device-bridge] devicectl is unavailable on this host; using fallback installer.'
+    );
+  }
+  if (hasIdeviceinstaller()) {
+    await killStaleIdeviceinstallerForDevice(udid);
+    const ipaPath = await packageIpaFromApp(appPath);
+    if (bundleId) {
+      await pressHidButtonBestEffort(udid, 'home').catch(() => null);
+      await sleep(1000);
+    }
+    const ideviceResult = await run(
+      ideviceinstallerBin,
+      ['-u', udid, bundleId ? 'upgrade' : 'install', ipaPath],
+      { timeoutMs: FALLBACK_INSTALL_TIMEOUT_MS }
+    );
+    const installedApp = bundleId ? await getInstalledAppInfo(udid, bundleId) : null;
+    if (ideviceResult.code === 0 || installedAppMatchesTarget(installedApp, targetApp)) {
+      return {
+        ...resultPayload(ideviceResult),
+        ok: installedAppMatchesTarget(installedApp, targetApp),
+        backend: 'ideviceinstaller-upgrade',
+        bundleId,
+        targetApp,
+        installedApp,
+        verified: installedAppMatchesTarget(installedApp, targetApp),
+      };
+    }
+    console.warn(
+      `[host-ios-device-bridge] ideviceinstaller failed for ${bundleId}; trying pymobiledevice3 fallback.`
+    );
+  }
+  if (!ALLOW_NON_PRESERVING_INSTALL_FALLBACK) {
+    return {
+      ok: false,
+      backend: 'install-fallback-disabled',
+      bundleId,
+      error:
+        'Host app install failed and the non-preserving pymobiledevice3 install fallback is disabled. ' +
+        'Set AGLIT_IOS_ALLOW_NON_PRESERVING_INSTALL_FALLBACK=1 only when replacing app data is acceptable.',
+    };
   }
   const pmdResult = await runPymobiledevice3(['apps', 'install', appPath, '--udid', udid], {
-    timeoutMs: INSTALL_TIMEOUT_MS,
+    timeoutMs: FALLBACK_INSTALL_TIMEOUT_MS,
   });
-  return resultPayload(pmdResult);
+  const installedApp = await getInstalledAppInfo(udid, bundleId);
+  if (pmdResult.code !== 0) {
+    if (installedAppMatchesTarget(installedApp, targetApp)) {
+      return {
+        ok: true,
+        backend: 'pymobiledevice3-apps-install-verified-after-error',
+        bundleId,
+        targetApp,
+        installedApp,
+        installResult: resultPayload(pmdResult),
+      };
+    }
+  }
+  return {
+    ...resultPayload(pmdResult),
+    backend: 'pymobiledevice3-apps-install',
+    bundleId,
+    targetApp,
+    installedApp,
+    verified: installedAppMatchesTarget(installedApp, targetApp),
+  };
+}
+
+async function installedAppStatusFromUrl(url) {
+  const udid = url.searchParams.get('udid');
+  const bundleId = url.searchParams.get('bundleId') || 'ai.aglit.mobile';
+  const expectedVersion = url.searchParams.get('expectedVersion') || '';
+  const expectedBuild = url.searchParams.get('expectedBuild') || '';
+  if (!udid) {
+    throw new Error('Missing udid');
+  }
+  const installedApp = await getInstalledAppInfo(udid, bundleId);
+  const targetApp = { bundleId, version: expectedVersion, build: expectedBuild };
+  return {
+    ok: !!installedApp,
+    bundleId,
+    targetApp,
+    installedApp,
+    verified: installedAppMatchesTarget(installedApp, targetApp),
+  };
 }
 
 async function installUploadedApp(req, url) {
@@ -1314,6 +1903,9 @@ async function installUploadedApp(req, url) {
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-ios-install-'));
   const archivePath = path.join(workDir, 'app.tgz');
   await pipeToFile(req, archivePath);
+  console.log(
+    `[host-ios-device-bridge] Received install archive ${archivePath} for ${udid} (${bundleName})`
+  );
 
   const unpackResult = await run('/usr/bin/tar', ['-xzf', archivePath, '-C', workDir]);
   if (unpackResult.code !== 0) {
@@ -1336,23 +1928,82 @@ async function installUploadedApp(req, url) {
 
 async function launchApp(payload) {
   const { udid, bundleId } = payload;
+  const payloadUrl =
+    typeof payload.payloadUrl === 'string' && payload.payloadUrl.trim()
+      ? payload.payloadUrl.trim()
+      : '';
+  const launchArguments = Array.isArray(payload.arguments)
+    ? payload.arguments.map(value => String(value))
+    : [''];
+  const launchEnv =
+    payload.env && typeof payload.env === 'object' && !Array.isArray(payload.env)
+      ? Object.entries(payload.env)
+          .filter(([key, value]) => key && value != null)
+          .map(([key, value]) => `${key}=${String(value)}`)
+      : [];
   if (!udid) throw new Error('Missing udid');
   if (!bundleId) throw new Error('Missing bundleId');
-  if (hasPymobiledevice3()) {
-    const coreDeviceResult = await runPymobiledevice3(
-      ['developer', 'core-device', 'launch-application', '--tunnel', udid, bundleId, ''],
+  if (payloadUrl) {
+    const result = await run(
+      '/usr/bin/xcrun',
+      [
+        'devicectl',
+        'device',
+        'process',
+        'launch',
+        '--device',
+        udid,
+        '--terminate-existing',
+        '--payload-url',
+        payloadUrl,
+        ...(launchEnv.length
+          ? [
+              '--environment-variables',
+              JSON.stringify(
+                Object.fromEntries(
+                  launchEnv.map(entry => {
+                    const separatorIndex = entry.indexOf('=');
+                    return [entry.slice(0, separatorIndex), entry.slice(separatorIndex + 1)];
+                  })
+                )
+              ),
+            ]
+          : []),
+        bundleId,
+        ...(launchArguments.length ? launchArguments : []),
+      ],
       { timeoutMs: LAUNCH_TIMEOUT_MS }
     );
-    if (coreDeviceResult.code === 0) {
+    if (result.code === 0) {
       return {
-        ...resultPayload(coreDeviceResult),
+        ...resultPayload(result),
+        backend: 'devicectl-payload-url-launch',
+      };
+    }
+  }
+  if (hasPymobiledevice3()) {
+    const coreDeviceArgs = ['developer', 'core-device', 'launch-application'];
+    for (const envValue of launchEnv) {
+      coreDeviceArgs.push('--env', envValue);
+    }
+    coreDeviceArgs.push(
+      '--tunnel',
+      udid,
+      bundleId,
+      ...(launchArguments.length ? launchArguments : [''])
+    );
+    const coreDeviceResult = await runPymobiledevice3(coreDeviceArgs, {
+      timeoutMs: LAUNCH_TIMEOUT_MS,
+    });
+    const coreDevicePayload = resultPayload(coreDeviceResult);
+    if (coreDevicePayload.ok) {
+      return {
+        ...coreDevicePayload,
         backend: 'pymobiledevice3-core-device-launch-application',
       };
     }
     const coreDeviceOutput = `${coreDeviceResult.stdout || ''}\n${coreDeviceResult.stderr || ''}`;
-    if (
-      /Locked|could not be unlocked|FBSOpenApplication|launchapplication/i.test(coreDeviceOutput)
-    ) {
+    if (/Locked|could not be unlocked/i.test(coreDeviceOutput)) {
       return {
         ...resultPayload(coreDeviceResult),
         backend: 'pymobiledevice3-core-device-launch-application',
@@ -1366,19 +2017,30 @@ async function launchApp(payload) {
 
   const result = await run(
     '/usr/bin/xcrun',
-    ['devicectl', 'device', 'process', 'launch', '--device', udid, bundleId],
+    [
+      'devicectl',
+      'device',
+      'process',
+      'launch',
+      '--device',
+      udid,
+      bundleId,
+      ...(launchArguments.length ? launchArguments : []),
+    ],
     { timeoutMs: LAUNCH_TIMEOUT_MS }
   );
   if (result.code === 0 || !hasPymobiledevice3()) {
     return resultPayload(result);
   }
   await mountDeveloperImage(udid);
-  const pmdResult = await runPymobiledevice3(
-    ['developer', 'dvt', 'launch', bundleId, '--udid', udid],
-    {
-      timeoutMs: LAUNCH_TIMEOUT_MS,
-    }
-  );
+  const dvtArgs = ['developer', 'dvt', 'launch'];
+  for (const envValue of launchEnv) {
+    dvtArgs.push('--env', envValue);
+  }
+  dvtArgs.push('--udid', udid, bundleId);
+  const pmdResult = await runPymobiledevice3(dvtArgs, {
+    timeoutMs: LAUNCH_TIMEOUT_MS,
+  });
   return resultPayload(pmdResult);
 }
 
@@ -1459,6 +2121,23 @@ async function mobileAction(payload) {
     }
   }
 
+  if (action === 'set-value' || action === 'setValue') {
+    return await runWdaAction(udid, {
+      action: 'setValue',
+      selector: payload.selector,
+      using: payload.using,
+      text: String(payload.text || ''),
+      targetIndex:
+        payload.targetIndex === undefined || payload.targetIndex === null
+          ? undefined
+          : Number.parseInt(String(payload.targetIndex), 10),
+      clearBeforeSet: payload.clearBeforeSet !== false,
+      bundleId: payload.bundleId,
+      authorizeXCTest: payload.authorizeXCTest,
+      passcode: payload.passcode,
+    });
+  }
+
   if (action === 'swipe' || action === 'drag') {
     const start = await toWdaPointCoordinates(udid, payload.startX, payload.startY);
     const end = await toWdaPointCoordinates(udid, payload.endX, payload.endY);
@@ -1511,6 +2190,16 @@ async function mobileAction(payload) {
     );
   }
 
+  if (action === 'source') {
+    return await runWdaAction(udid, {
+      action: 'source',
+      bundleId: payload.bundleId,
+      authorizeXCTest: payload.authorizeXCTest,
+      passcode: payload.passcode,
+      timeoutMs: payload.timeoutMs,
+    });
+  }
+
   return { ok: false, error: `Unsupported mobile action: ${action}` };
 }
 
@@ -1537,6 +2226,7 @@ function mcpManifest() {
       'iphone_install_app',
       'iphone_launch_app',
       'iphone_mobile_action',
+      'iphone_start_metro_proxy',
     ],
     notes: [
       'This bridge should run on the physical host that owns the USB iPhone.',
@@ -1545,6 +2235,7 @@ function mcpManifest() {
       'Lock/wake can use CoreDevice hardware-button HID without WebDriverAgent.',
       'Unlock can use a caller-supplied passcode through CoreDevice HID where host authorization permits it, then falls back to WebDriverAgent.',
       'General interactive touch/type control should use WebDriverAgent or CoreDevice HID where host authorization permits it.',
+      'The host can expose a VM Metro server to the physical iPhone through /metro-proxy/start for USB-connected dev-client QA.',
       'Expose to a VM only on a host-only interface and with AGLIT_HOST_IOS_BRIDGE_TOKEN set.',
     ],
   };
@@ -1589,6 +2280,10 @@ const server = http.createServer(async (req, res) => {
       });
       return;
     }
+    if (req.method === 'GET' && url.pathname === '/installed-app') {
+      sendJson(res, 200, await installedAppStatusFromUrl(url));
+      return;
+    }
 
     if (req.method === 'POST' && url.pathname === '/screenshot') {
       sendJson(res, 200, await screenshot(await readJson(req)));
@@ -1618,6 +2313,10 @@ const server = http.createServer(async (req, res) => {
       sendJson(res, 200, await mobileAction(await readJson(req)));
       return;
     }
+    if (req.method === 'POST' && url.pathname === '/metro-proxy/start') {
+      sendJson(res, 200, await startMetroProxy(await readJson(req)));
+      return;
+    }
 
     sendJson(res, 404, { ok: false, error: `No route for ${req.method} ${url.pathname}` });
   } catch (error) {
@@ -1625,9 +2324,42 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(port, bindHost, () => {
+let listenStarted = false;
+let listenRetryTimer = null;
+
+function startListening() {
+  if (listenStarted) {
+    return;
+  }
+  server.listen(port, bindHost);
+}
+
+server.on('listening', () => {
+  listenStarted = true;
+  if (listenRetryTimer) {
+    clearTimeout(listenRetryTimer);
+    listenRetryTimer = null;
+  }
   console.log(`[host-ios-device-bridge] Listening on http://${bindHost}:${port}`);
   if (token) {
     console.log('[host-ios-device-bridge] Token authentication enabled.');
   }
 });
+
+server.on('error', error => {
+  if (listenStarted || !['EADDRNOTAVAIL', 'EADDRINUSE'].includes(error?.code)) {
+    throw error;
+  }
+  const retryMs = Math.max(LISTEN_RETRY_MS, 1000);
+  console.warn(
+    `[host-ios-device-bridge] Unable to listen on http://${bindHost}:${port} (${error.code}); retrying in ${retryMs}ms.`
+  );
+  if (!listenRetryTimer) {
+    listenRetryTimer = setTimeout(() => {
+      listenRetryTimer = null;
+      startListening();
+    }, retryMs);
+  }
+});
+
+startListening();

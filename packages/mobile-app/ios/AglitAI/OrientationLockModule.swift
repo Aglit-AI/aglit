@@ -7,27 +7,27 @@ class OrientationLockModule: NSObject {
     @objc
     func lockLandscape(_ resolver: @escaping RCTPromiseResolveBlock, rejecter: @escaping RCTPromiseRejectBlock) {
         DispatchQueue.main.async {
-            AppDelegate.orientationLock = .landscape
-            self.applyOrientation(.landscapeRight, mask: .landscape)
-            resolver(true)
+            self.applyOrientation(.landscapeLeft, mask: .landscapeLeft) {
+                resolver(true)
+            }
         }
     }
 
     @objc
     func lockPortrait(_ resolver: @escaping RCTPromiseResolveBlock, rejecter: @escaping RCTPromiseRejectBlock) {
         DispatchQueue.main.async {
-            AppDelegate.orientationLock = .portrait
-            self.applyOrientation(.portrait, mask: .portrait)
-            resolver(true)
+            self.applyOrientation(.portrait, mask: .portrait) {
+                resolver(true)
+            }
         }
     }
 
     @objc
     func unlockAll(_ resolver: @escaping RCTPromiseResolveBlock, rejecter: @escaping RCTPromiseRejectBlock) {
         DispatchQueue.main.async {
-            AppDelegate.orientationLock = .all
-            self.applyOrientation(.portrait, mask: .all)
-            resolver(true)
+            self.applyOrientation(.portrait, mask: .all) {
+                resolver(true)
+            }
         }
     }
 
@@ -57,14 +57,24 @@ class OrientationLockModule: NSObject {
         }
     }
 
-    private func applyOrientation(_ targetOrientation: UIInterfaceOrientation?, mask: UIInterfaceOrientationMask) {
+    private func applyOrientation(
+        _ targetOrientation: UIInterfaceOrientation?,
+        mask: UIInterfaceOrientationMask,
+        completion: @escaping () -> Void
+    ) {
         UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+        AppDelegate.orientationLock = mask
         let scenes = UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
             .filter { $0.activationState == .foregroundActive || $0.activationState == .foregroundInactive }
+
+        if let targetOrientation {
+            UIDevice.current.setValue(targetOrientation.rawValue, forKey: "orientation")
+        }
+
         if #available(iOS 16.0, *) {
             scenes
-                .compactMap { self.topViewController(from: $0.keyWindow?.rootViewController) }
+                .compactMap { self.topViewController(from: self.keyWindow(for: $0)?.rootViewController) }
                 .forEach { viewController in
                     viewController.setNeedsUpdateOfSupportedInterfaceOrientations()
                 }
@@ -76,11 +86,10 @@ class OrientationLockModule: NSObject {
             }
         }
 
-        if let targetOrientation {
-            UIDevice.current.setValue(targetOrientation.rawValue, forKey: "orientation")
-        }
-
         UIViewController.attemptRotationToDeviceOrientation()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) {
+            completion()
+        }
     }
 
     private func topViewController(from rootViewController: UIViewController?) -> UIViewController? {
@@ -89,6 +98,10 @@ class OrientationLockModule: NSObject {
             topViewController = presentedViewController
         }
         return topViewController
+    }
+
+    private func keyWindow(for scene: UIWindowScene) -> UIWindow? {
+        scene.windows.first(where: { $0.isKeyWindow }) ?? scene.windows.first
     }
 
     @objc

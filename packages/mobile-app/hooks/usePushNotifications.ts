@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MutableRefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { Platform } from 'react-native';
 
 import * as Notifications from 'expo-notifications';
@@ -11,7 +11,7 @@ import {
 } from '../notifications/mobilePushRegistration';
 
 type EncryptionKeys = {
-  publicKeyBase64: string;
+  publicKeyBase64?: string;
 } | null;
 
 type UsePushNotificationsProps = {
@@ -24,6 +24,7 @@ type UsePushNotificationsProps = {
   encryptionKeysStorageKey: string;
   apiBaseUrl: string;
   appVersion: string;
+  onNotificationsEnabledChange?: (enabled: boolean) => void;
 };
 
 export function usePushNotifications(props: UsePushNotificationsProps) {
@@ -37,9 +38,14 @@ export function usePushNotifications(props: UsePushNotificationsProps) {
     encryptionKeysStorageKey,
     apiBaseUrl,
     appVersion,
+    onNotificationsEnabledChange,
   } = props;
 
   const [notificationsEnabled, setNotificationsEnabled] = useState(false);
+  const updateNotificationsEnabled = useCallback((enabled: boolean) => {
+    setNotificationsEnabled(enabled);
+    onNotificationsEnabledChange?.(enabled);
+  }, [onNotificationsEnabledChange]);
   const pushRegistrationStateRef = useRef<{
     inFlight: boolean;
     completedKey: string | null;
@@ -100,19 +106,12 @@ export function usePushNotifications(props: UsePushNotificationsProps) {
           return;
         }
 
-        const existingPermission = await Notifications.getPermissionsAsync();
-        if (existingPermission.status !== 'granted') {
-          setNotificationsEnabled(false);
-          pushRegistrationStateRef.current.completedKey = registrationKey;
-          return;
-        }
-
         const registration = await registerForPushNotificationsAsyncWithContext({
           apiBaseUrl,
           appVersion,
         });
         if (!registration) {
-          setNotificationsEnabled(false);
+          updateNotificationsEnabled(false);
           return;
         }
 
@@ -143,15 +142,15 @@ export function usePushNotifications(props: UsePushNotificationsProps) {
         });
         if (success) {
           await SecureStore.setItemAsync(pushTokenStorageKey, JSON.stringify(registration));
-          setNotificationsEnabled(true);
+          updateNotificationsEnabled(true);
           pushRegistrationStateRef.current.completedKey = registrationKey;
         } else {
           console.warn('[PushNotifications] Backend registration failed');
-          setNotificationsEnabled(true);
+          updateNotificationsEnabled(false);
         }
       } catch (error) {
         console.error('[PushNotifications] Setup failed:', error);
-        setNotificationsEnabled(false);
+        updateNotificationsEnabled(false);
       } finally {
         pushRegistrationStateRef.current.inFlight = false;
       }
@@ -167,6 +166,8 @@ export function usePushNotifications(props: UsePushNotificationsProps) {
     pushTokenStorageKey,
     apiBaseUrl,
     appVersion,
+    onNotificationsEnabledChange,
+    updateNotificationsEnabled,
     userEmail,
   ]);
 
@@ -178,15 +179,15 @@ export function usePushNotifications(props: UsePushNotificationsProps) {
     const initializeNotifications = async () => {
       try {
         const { status: existingStatus } = await Notifications.getPermissionsAsync();
-        setNotificationsEnabled(existingStatus === 'granted');
+        updateNotificationsEnabled(existingStatus === 'granted');
       } catch (error) {
         console.warn('[notifications] Failed to initialize notification permissions', error);
-        setNotificationsEnabled(false);
+        updateNotificationsEnabled(false);
       }
     };
 
     void initializeNotifications();
-  }, []);
+  }, [updateNotificationsEnabled]);
 
   return {
     notificationsEnabled,

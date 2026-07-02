@@ -27,6 +27,7 @@ export function injectMobileWebViewBridgeRepair(
     if (typeof window.dispatchEvent === 'function') {
       window.dispatchEvent(new Event('aglitMobileBridgeRuntimeUpdated'));
       window.dispatchEvent(new Event('resize'));
+      window.dispatchEvent(new Event('orientationchange'));
     }
   } catch (error) {
     console.warn('aglit-mobile-bridge-repair-error', ${JSON.stringify(reason)}, error);

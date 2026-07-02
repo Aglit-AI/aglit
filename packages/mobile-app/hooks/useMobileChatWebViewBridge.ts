@@ -11,7 +11,7 @@ import {
 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
 
 import { injectSafeMobileJavaScript } from '../utils/mobileInjectedJavaScript';
-import { MobileVoiceSessionModule } from '../config/mobileAppConstants';
+import { MobileVoiceSessionModule, OrientationLockModule } from '../config/mobileAppConstants';
 import { useAnywhereAccessStore } from '../stores/anywhere-access-store';
 import { useMobileActiveSessionsStore } from '../stores/mobile-active-sessions-store';
 import { upsertMobileCachedConversation } from '../stores/mobile-home-resource-store';
@@ -54,9 +54,13 @@ export function useMobileChatWebViewBridge(props: any) {
     mountedChatTarget,
     closeCurrentView,
     setRemoteSurfaceChatOpen,
+    setWebViewDebugLabel,
+    onMobileDesktopStreamStateChange,
   } = props;
   const activeWebViewRef = webViewRef ?? chatWebViewRef;
   const runtimeErrorRecoveryKeyRef = useRef<string | null>(null);
+  const mobileDesktopStreamFullscreenRef = useRef<boolean | null>(null);
+  const mobileDesktopStreamOrientationEnforcedAtRef = useRef(0);
   const closeActiveView =
     typeof closeCurrentView === 'function' ? closeCurrentView : closeChatModal;
   const closeForFatalAuthFailure = isRemoteSurface ? () => {} : closeActiveView;
@@ -151,24 +155,33 @@ export function useMobileChatWebViewBridge(props: any) {
       if (typeof setChatReady === 'function') {
         setChatReady(true);
       }
-      if (typeof setWebViewReloadKey !== 'function') {
-        return;
-      }
       const recoveryKey = `${renderedChatTargetKey}:${kind}:${String(detail ?? '').slice(0, 160)}`;
       if (runtimeErrorRecoveryKeyRef.current === recoveryKey) {
         return;
       }
       runtimeErrorRecoveryKeyRef.current = recoveryKey;
-      setTimeout(() => {
-        setWebViewReloadKey((value: number) => value + 1);
-      }, 100);
+      if (activeWebViewRef.current?.injectJavaScript) {
+        injectSafeMobileJavaScript(
+          activeWebViewRef.current,
+          'webview-runtime-failure-observed',
+          `
+            window.dispatchEvent(new CustomEvent('aglitMobileBridgeRuntimeUpdated', {
+              detail: {
+                source: 'webViewRuntimeFailureObserved',
+                kind: ${JSON.stringify(kind)}
+              }
+            }));
+            true;
+          `
+        );
+      }
     },
     [
+      activeWebViewRef,
       isRemoteSurface,
       renderedChatTargetKey,
       setChatReady,
       setLoadedChatTargetKey,
-      setWebViewReloadKey,
     ]
   );
 
@@ -246,6 +259,41 @@ export function useMobileChatWebViewBridge(props: any) {
         return;
       }
 
+      if (parsed.type === 'mobileDesktopStreamState') {
+        const active = parsed.active === true;
+        const fullscreen = parsed.fullscreen === true;
+        const now = Date.now();
+        const shouldRetryFullscreenLock =
+          fullscreen &&
+          now - mobileDesktopStreamOrientationEnforcedAtRef.current > 2000;
+        if (mobileDesktopStreamFullscreenRef.current === fullscreen && !shouldRetryFullscreenLock) {
+          return;
+        }
+        mobileDesktopStreamFullscreenRef.current = fullscreen;
+        mobileDesktopStreamOrientationEnforcedAtRef.current = now;
+        try {
+          if (fullscreen) {
+            await OrientationLockModule?.lockLandscape();
+          } else if (OrientationLockModule?.unlockAll) {
+            await OrientationLockModule.unlockAll();
+          } else {
+            await OrientationLockModule?.lockPortrait?.();
+          }
+        } catch (error) {
+          console.warn('[mobile orientation] Failed to apply desktop stream orientation', {
+            active,
+            fullscreen,
+            error,
+          });
+        }
+        if (typeof onMobileDesktopStreamStateChange === 'function') {
+          [100, 350, 900, 1600].forEach(delayMs => {
+            setTimeout(() => onMobileDesktopStreamStateChange(fullscreen), delayMs);
+          });
+        }
+        return;
+      }
+
       if (parsed.type === 'webViewOnLoadEndPing') {
         console.log('[webViewOnLoadEndPing]');
         return;
@@ -260,9 +308,100 @@ export function useMobileChatWebViewBridge(props: any) {
       }
 
       if (parsed.type === 'webViewDocumentState') {
+        if (typeof setWebViewDebugLabel === 'function') {
+          const videos = Array.isArray(parsed.videoState) ? parsed.videoState : [];
+          const firstVideo = videos[0] as
+            | {
+                readyState?: unknown;
+                currentTime?: unknown;
+                videoWidth?: unknown;
+                videoHeight?: unknown;
+                hasSrcObject?: unknown;
+              }
+            | undefined;
+          const webRtcDebug =
+            parsed.remoteDesktopWebRtcDebug && typeof parsed.remoteDesktopWebRtcDebug === 'object'
+              ? (parsed.remoteDesktopWebRtcDebug as {
+                  viewerSteps?: unknown;
+                  player?: {
+                    hasRemoteStream?: unknown;
+                    hasRenderableVideo?: unknown;
+                    hasConnectedRemoteVideoTrack?: unknown;
+                    showFallbackFrame?: unknown;
+                    webRtcConnected?: unknown;
+                  };
+                })
+              : null;
+          const mainDebug =
+            parsed.mainDebug && typeof parsed.mainDebug === 'object'
+              ? (parsed.mainDebug as {
+                  sourceMarker?: unknown;
+                  selectedWorkspaceId?: unknown;
+                  workspaceReferenceAgentCount?: unknown;
+                  remoteScopedAgentReady?: unknown;
+                  isResolvingRoutedWorkspace?: unknown;
+                  shouldShowWorkspaceLoading?: unknown;
+                })
+              : null;
+          const streamDebug =
+            parsed.newChatStreamDebug && typeof parsed.newChatStreamDebug === 'object'
+              ? (parsed.newChatStreamDebug as {
+                  startStreamCount?: unknown;
+                  visibleConfiguredStreamIds?: unknown;
+                  focusedConfiguredStreamIds?: unknown;
+                  primaryStreamId?: unknown;
+                  liveStreamIds?: unknown;
+                })
+              : null;
+          const viewerSteps = Array.isArray(webRtcDebug?.viewerSteps)
+            ? webRtcDebug.viewerSteps
+            : [];
+          const lastStep = viewerSteps.at(-1) as { step?: unknown; webrtcSessionId?: unknown } | undefined;
+          const player = webRtcDebug?.player;
+          const href = typeof parsed.href === 'string' ? parsed.href : '';
+          const route = href ? href.replace(/^https?:\/\/[^/]+/, '') : 'unknown-route';
+          const videoSummary = firstVideo
+            ? `v=${firstVideo.videoWidth ?? 0}x${firstVideo.videoHeight ?? 0} t=${Number(
+                firstVideo.currentTime ?? 0
+              ).toFixed(1)} rs=${firstVideo.readyState ?? 'n/a'} src=${firstVideo.hasSrcObject ? 1 : 0}`
+            : 'v=none';
+          const playerSummary = player
+            ? `remote=${player.hasRemoteStream ? 1 : 0} track=${
+                player.hasConnectedRemoteVideoTrack ? 1 : 0
+              } render=${player.hasRenderableVideo ? 1 : 0} fallback=${
+                player.showFallbackFrame ? 1 : 0
+              } connected=${player.webRtcConnected ? 1 : 0}`
+            : 'player=none';
+          const stepSummary =
+            typeof lastStep?.step === 'string'
+              ? `step=${lastStep.step} sid=${String(lastStep.webrtcSessionId ?? '').slice(0, 24)}`
+              : 'step=none';
+          const liveStreamIds = Array.isArray(streamDebug?.liveStreamIds)
+            ? streamDebug.liveStreamIds
+            : [];
+          const visibleConfiguredStreamIds = Array.isArray(streamDebug?.visibleConfiguredStreamIds)
+            ? streamDebug.visibleConfiguredStreamIds
+            : [];
+          const streamSummary = streamDebug
+            ? `streams=${liveStreamIds.length}/${streamDebug.startStreamCount ?? 'n/a'} primary=${
+                streamDebug.primaryStreamId ?? 'none'
+              } cfg=${visibleConfiguredStreamIds.join(',') || 'none'}`
+            : 'streams=none';
+          const workspaceSummary = mainDebug
+            ? `workspace=${mainDebug.selectedWorkspaceId ?? 'n/a'} refs=${
+                mainDebug.workspaceReferenceAgentCount ?? 'n/a'
+              } ready=${mainDebug.remoteScopedAgentReady ? 1 : 0} resolving=${
+                mainDebug.isResolvingRoutedWorkspace ? 1 : 0
+              } loading=${mainDebug.shouldShowWorkspaceLoading ? 1 : 0}`
+            : 'workspace=none';
+          setWebViewDebugLabel(
+            `Loaded ${route}\n${videoSummary}\n${playerSummary}\n${stepSummary}\n${streamSummary}\n${workspaceSummary}`
+          );
+        }
         console.log('[webViewDocumentState]', {
           hasMainDebug: parsed.hasMainDebug,
           mainDebug: parsed.mainDebug,
+          newChatStreamDebug: parsed.newChatStreamDebug,
           remoteAuthDebug: parsed.remoteAuthDebug,
           remoteTerminalDebug: parsed.remoteTerminalDebug,
           remoteComputerDebug: parsed.remoteComputerDebug,
@@ -359,16 +498,48 @@ export function useMobileChatWebViewBridge(props: any) {
         if (!responseWebViewRef.current?.injectJavaScript) {
           return;
         }
+        const activeRemoteDeviceId =
+          typeof runtime.activeRemoteDeviceIdRef?.current === 'string' &&
+          runtime.activeRemoteDeviceIdRef.current.trim().length > 0
+            ? runtime.activeRemoteDeviceIdRef.current.trim()
+            : null;
+        const deviceRemoteSession =
+          activeRemoteDeviceId && runtime.remoteSessionByDeviceRef?.current
+            ? runtime.remoteSessionByDeviceRef.current[activeRemoteDeviceId]
+            : null;
+        const remoteSessionId =
+          typeof deviceRemoteSession?.sessionId === 'string' &&
+          deviceRemoteSession.sessionId.trim().length > 0
+            ? deviceRemoteSession.sessionId.trim()
+            : remoteSessionIdRef.current;
+        const remoteSessionToken =
+          typeof deviceRemoteSession?.sessionToken === 'string' &&
+          deviceRemoteSession.sessionToken.trim().length > 0
+            ? deviceRemoteSession.sessionToken.trim()
+            : remoteSessionTokenRef.current;
+        const serverPublicKey =
+          typeof deviceRemoteSession?.serverPublicKey === 'string' &&
+          deviceRemoteSession.serverPublicKey.trim().length > 0
+            ? deviceRemoteSession.serverPublicKey.trim()
+            : null;
         const encryptionKeys = encryptionKeysRef.current;
-        const derivedAesKeyBase64 = derivedAesKeyRef.current
+        const encryptionKeysWithServer = encryptionKeys
+          ? {
+              ...encryptionKeys,
+              ...(serverPublicKey ? { serverPublicKeyBase64: serverPublicKey } : {}),
+            }
+          : encryptionKeys;
+        const shouldReuseDerivedAesKey =
+          !serverPublicKey || encryptionKeysRef.current?.serverPublicKeyBase64 === serverPublicKey;
+        const derivedAesKeyBase64 = shouldReuseDerivedAesKey && derivedAesKeyRef.current
           ? arrayBufferToBase64(derivedAesKeyRef.current)
           : null;
         const material = {
-          remoteSessionId: remoteSessionIdRef.current,
-          remoteSessionToken: remoteSessionTokenRef.current,
+          remoteSessionId,
+          remoteSessionToken,
           clientInstanceId: runtime.clientInstanceIdRef?.current ?? null,
           signingKeys: signingKeysRef.current,
-          encryptionKeys,
+          encryptionKeys: encryptionKeysWithServer,
           aesKeyBase64: derivedAesKeyBase64,
         };
         injectSafeMobileJavaScript(
@@ -775,12 +946,17 @@ export function useMobileChatWebViewBridge(props: any) {
           clearTimeout(reconnectTimeoutRef.current);
           reconnectTimeoutRef.current = null;
         }
-        if (typeof setWebViewReloadKey === 'function') {
-          setTimeout(() => {
-            setWebViewReloadKey((value: number) => value + 1);
-          }, 100);
-        } else if (responseWebViewRef.current?.reload) {
-          responseWebViewRef.current.reload();
+        if (responseWebViewRef.current?.injectJavaScript) {
+          injectSafeMobileJavaScript(
+            responseWebViewRef.current,
+            'remote-session-web-repair-complete',
+            `
+              window.dispatchEvent(new CustomEvent('aglitMobileBridgeRuntimeUpdated', {
+                detail: { source: 'remoteSessionWebRepairSucceeded' }
+              }));
+              true;
+            `
+          );
         }
         return;
       }
@@ -1008,11 +1184,17 @@ export function useMobileChatWebViewBridge(props: any) {
             autoTwoFactorRequestedRef.current = false;
             openedAnywhereAccessDialogRef.current = false;
             setShowAnywhereAccessDialog(false);
-            setRemoteSessionCookieResetKey((value: number) => value + 1);
-            if (typeof setWebViewReloadKey === 'function') {
-              setWebViewReloadKey((value: number) => value + 1);
-            } else if (responseWebViewRef.current?.reload) {
-              responseWebViewRef.current.reload();
+            if (responseWebViewRef.current?.injectJavaScript) {
+              injectSafeMobileJavaScript(
+                responseWebViewRef.current,
+                'remote-session-native-repair-complete',
+                `
+                  window.dispatchEvent(new CustomEvent('aglitMobileBridgeRuntimeUpdated', {
+                    detail: { source: 'remoteSessionNativeRepairSucceeded' }
+                  }));
+                  true;
+                `
+              );
             }
             authRepairInProgressRef.current = false;
             return;
@@ -1036,13 +1218,18 @@ export function useMobileChatWebViewBridge(props: any) {
             openedAnywhereAccessDialogRef.current = false;
             setShowAnywhereAccessDialog(false);
             setRemoteSessionCookieResetKey((value: number) => value + 1);
-            reconnectTimeoutRef.current = setTimeout(() => {
-              if (typeof setWebViewReloadKey === 'function') {
-                setWebViewReloadKey((value: number) => value + 1);
-              } else if (responseWebViewRef.current?.reload) {
-                responseWebViewRef.current.reload();
-              }
-            }, 1200);
+            if (responseWebViewRef.current?.injectJavaScript) {
+              injectSafeMobileJavaScript(
+                responseWebViewRef.current,
+                'remote-session-repair-deferred',
+                `
+                  window.dispatchEvent(new CustomEvent('aglitMobileBridgeRuntimeUpdated', {
+                    detail: { source: 'remoteSessionRepairDeferred' }
+                  }));
+                  true;
+                `
+              );
+            }
             authRepairInProgressRef.current = false;
             return;
           }
@@ -1180,6 +1367,7 @@ export function useMobileChatWebViewBridge(props: any) {
       normalizeAgentIdForMatch,
       notificationsEnabled,
       openedAnywhereAccessDialogRef,
+      onMobileDesktopStreamStateChange,
       pendingSilentTwoFactorRequestRef,
       reconnectAttemptRef,
       reconnectTimeoutRef,

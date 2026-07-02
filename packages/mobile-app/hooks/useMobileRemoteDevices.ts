@@ -13,6 +13,7 @@ import {
 } from '../remote-access/deviceSessionSelection';
 import { createMobilePublicApiClient } from '../lib/publicApiClient';
 import { useMobileRemoteSelectionStore } from '../stores/mobile-remote-selection-store';
+import { DEFAULT_CHAT_LANDING_AGLIT_ID } from '../config/mobileAppConstants';
 
 const LIST_REMOTE_DEVICES_ROUTE = '/users/me/devices' satisfies PublicApiRoutePath;
 
@@ -268,6 +269,7 @@ export function useMobileRemoteDevices(props: any) {
     remoteSessionByDeviceRef,
     persistRemoteSessionMap,
     applyRemoteSessionForDevice,
+    setWebViewReloadKey,
   } = props;
 
   const [remoteDevices, setRemoteDevices] = useState<RemoteDesktopDevice[]>([]);
@@ -288,9 +290,6 @@ export function useMobileRemoteDevices(props: any) {
     const requestGeneration = ++remoteDevicesRequestGenerationRef.current;
     if (!hasSession) {
       setRemoteDevices([]);
-      return;
-    }
-    if (!remoteAuthBootstrapReady) {
       return;
     }
     setRemoteDevicesLoading(true);
@@ -380,8 +379,27 @@ export function useMobileRemoteDevices(props: any) {
           ? latestActiveDeviceId
           : nextActiveDeviceId;
 
+      const resolvedActiveDevice = resolvedNextActiveDeviceId
+        ? (devices.find(device => device.deviceId === resolvedNextActiveDeviceId) ?? null)
+        : null;
+      const firstManagedWorkspaceId =
+        resolvedActiveDevice?.managedWorkspaces?.[0]?.workspaceId?.trim();
+      const currentWorkspaceId =
+        useMobileRemoteSelectionStore.getState().selectedWorkspaceId?.trim() || '';
+      if (
+        firstManagedWorkspaceId &&
+        (!currentWorkspaceId ||
+          currentWorkspaceId === DEFAULT_CHAT_LANDING_AGLIT_ID ||
+          currentWorkspaceId === 'default')
+      ) {
+        useMobileRemoteSelectionStore.getState().setSelectedWorkspaceId(firstManagedWorkspaceId);
+        if (typeof setWebViewReloadKey === 'function') {
+          setWebViewReloadKey((value: number) => value + 1);
+        }
+      }
+
       if (resolvedNextActiveDeviceId !== activeRemoteDeviceIdRef.current) {
-        applyRemoteSessionForDevice(resolvedNextActiveDeviceId, { reloadWebView: false });
+        applyRemoteSessionForDevice(resolvedNextActiveDeviceId, null, { reloadWebView: false });
       }
     } catch (error) {
       if (requestGeneration !== remoteDevicesRequestGenerationRef.current) {
@@ -399,20 +417,20 @@ export function useMobileRemoteDevices(props: any) {
   }, [
     activeRemoteDeviceIdRef,
     applyRemoteSessionForDevice,
+    buildAuthHeaders,
+    apiBaseUrl,
     hasSession,
     persistRemoteSessionMap,
     publicApiClient,
     refreshAccessTokenSafely,
     remoteAuthBootstrapReady,
     remoteSessionByDeviceRef,
+    setWebViewReloadKey,
   ]);
 
   useEffect(() => {
     if (!hasSession) {
       setRemoteDevices([]);
-      return;
-    }
-    if (!remoteAuthBootstrapReady) {
       return;
     }
     void loadRemoteDevices();

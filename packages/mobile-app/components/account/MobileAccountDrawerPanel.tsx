@@ -76,8 +76,8 @@ export function MobileAccountDrawerPanel(props: any) {
 
   const isTabletDevice = isTablet();
   const drawerWidth = Math.min(
-    windowWidth * (isTabletDevice ? 0.6 : 0.8),
-    isTabletDevice ? 400 : 320
+    Math.max(windowWidth - 16, windowWidth * (isTabletDevice ? 0.6 : 0.92)),
+    isTabletDevice ? 400 : 360
   );
 
   return (
