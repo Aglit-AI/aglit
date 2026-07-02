@@ -271,6 +271,9 @@ describe('Codex native stale invocation recovery', () => {
     expect(body.sessionId).toBe('session-orphan');
     expect(body.provider).toBe('codex');
     expect(body.model).toBe('smart-auto');
+    expect(body.query).toEqual(expect.stringContaining('Continue the pending user request'));
+    expect(body.query).toEqual(expect.stringContaining('Finish the interrupted work'));
+    expect(body.query).not.toBe('continue');
     expect(body.codexResumeSessionId).toBe('aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee');
     expect(body.isRecoverySession).toBe(true);
   });
@@ -345,6 +348,9 @@ describe('Codex native stale invocation recovery', () => {
     expect(body.sessionId).toBe('session-orphan-todos-only');
     expect(body.provider).toBe('codex');
     expect(body.model).toBe('smart-auto');
+    expect(body.query).toEqual(expect.stringContaining('Continue the pending user request'));
+    expect(body.query).toEqual(expect.stringContaining('Finish the interrupted task'));
+    expect(body.query).not.toBe('continue');
     expect(body.codexResumeSessionId).toBe('eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee');
     expect(body.isRecoverySession).toBe(true);
   });
@@ -671,6 +677,9 @@ describe('Codex native stale invocation recovery', () => {
     expect(body.sessionId).toBe('session-agent-scoped');
     expect(body.provider).toBe('codex');
     expect(body.model).toBe('smart-auto');
+    expect(body.query).toEqual(expect.stringContaining('Continue the pending user request'));
+    expect(body.query).toEqual(expect.stringContaining('Finish the interrupted agent-scoped work'));
+    expect(body.query).not.toBe('continue');
     expect(body.codexResumeSessionId).toBe('bbbbbbbb-cccc-dddd-eeee-ffffffffffff');
     expect(body.isRecoverySession).toBe(true);
   });

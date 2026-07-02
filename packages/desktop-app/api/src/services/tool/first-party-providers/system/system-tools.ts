@@ -2833,7 +2833,20 @@ export class SystemToolsProvider {
             const normalizedFinal = resolvedFinalMessage.trim().toLowerCase().replace(/\s+/g, ' ');
             const recentEntries = readRecentSessionTimelineEntries(sessionPath, { limit: 10 });
             for (const entry of recentEntries) {
-              if (entry.role === 'assistant' && typeof entry.content === 'string') {
+              const entryMetadata =
+                entry.metadata && typeof entry.metadata === 'object'
+                  ? (entry.metadata as Record<string, unknown>)
+                  : {};
+              const isVisibleFinalMessage =
+                entry.role === 'assistant' &&
+                typeof entry.content === 'string' &&
+                entry.hidden !== true &&
+                entry.hidden_from_conversation !== true &&
+                entry.hiddenFromConversation !== true &&
+                entryMetadata.hiddenFromConversation !== true &&
+                entryMetadata.hidden_from_conversation !== true &&
+                entryMetadata.messageType === 'message';
+              if (isVisibleFinalMessage) {
                 const normalizedEntry = entry.content.trim().toLowerCase().replace(/\s+/g, ' ');
                 const minLen = Math.min(normalizedFinal.length, normalizedEntry.length);
                 if (minLen > 50) {

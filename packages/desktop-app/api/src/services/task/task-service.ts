@@ -590,6 +590,15 @@ function getTaskWorkspaceId(task: Task): string | null {
   return toTrimmedString((task as Record<string, unknown>).workspaceId);
 }
 
+function getTaskTicketPrefix(ticketId: string | null | undefined): string | null {
+  const normalized = toTrimmedString(ticketId);
+  if (!normalized) {
+    return null;
+  }
+  const match = /^([A-Z0-9]+)-\d+$/i.exec(normalized);
+  return normalizeWorkspaceTicketPrefix(match?.[1]);
+}
+
 function getTaskChatSessionId(task: Task): string | null {
   return toTrimmedString((task as Record<string, unknown>).chatSessionId);
 }
@@ -1070,6 +1079,26 @@ export class TaskService {
       toTrimmedString(options?.workspaceId) ?? getTaskWorkspaceId(task) ?? undefined;
 
     if (existingTicketId && existingTicketNumber) {
+      if (workspaceId) {
+        const expectedPrefix = await this.resolveWorkspaceTicketPrefix(workspaceId);
+        const existingPrefix = getTaskTicketPrefix(existingTicketId);
+        if (existingPrefix !== expectedPrefix) {
+          const ticketNumber = await this.getNextTicketNumber(workspaceId);
+          const previousTicketIds = Array.isArray(record.previousTicketIds)
+            ? record.previousTicketIds.filter(
+                (value): value is string => typeof value === 'string' && value.trim().length > 0
+              )
+            : [];
+          return {
+            ...task,
+            workspaceId,
+            previousTicketIds: Array.from(new Set([...previousTicketIds, existingTicketId])),
+            ticketId: `${expectedPrefix}-${ticketNumber}`,
+            ticketNumber,
+            updatedAt: options?.now ?? task.updatedAt,
+          } as Task;
+        }
+      }
       return {
         ...task,
         ...(workspaceId ? { workspaceId } : {}),

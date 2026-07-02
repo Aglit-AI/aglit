@@ -1986,7 +1986,7 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
     const nativeStartedOk = await invokeSession({
       agentId: session.agentId,
       sessionId: session.sessionId,
-      query: 'continue',
+      query: session.resumeMessage,
       model: session.model,
       provider: 'codex',
       suppressUserMessageLog: true,
@@ -5543,7 +5543,9 @@ export class ChatOrchestratorService {
                 const nativeResumeStarted = await invokeSession({
                   agentId,
                   sessionId,
-                  query: 'continue',
+                  query:
+                    `${continuationMessage}\n\n` +
+                    `Do not mention recovery, retries, or internal scaffolding to the user.`,
                   model: request.model ?? null,
                   provider: 'codex',
                   suppressUserMessageLog: true,

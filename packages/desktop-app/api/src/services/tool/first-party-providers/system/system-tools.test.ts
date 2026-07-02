@@ -38,6 +38,14 @@ const { PendingUserMessageService } = require('../../../chat/pending-user-messag
 const { TaskEmailRelayService } = require('../../../task/task-email-relay-service') as {
   TaskEmailRelayService: new (...args: any[]) => unknown;
 };
+const { appendSessionTimelineEntry, readRecentSessionTimelineEntries } =
+  require('../../../chat/session-timeline-log') as {
+    appendSessionTimelineEntry: (sessionPath: string, entry: Record<string, unknown>) => void;
+    readRecentSessionTimelineEntries: (
+      sessionPath: string,
+      options?: { limit?: number; newestFirst?: boolean }
+    ) => Array<Record<string, any>>;
+  };
 
 type TestSystemToolsProvider = Omit<
   Pick<SystemToolsProviderType, 'executeTool' | 'setToolsProviderService'>,
@@ -1256,6 +1264,68 @@ describe('SystemToolsProvider approval gating', () => {
       expect(sessionConfig.awaitingUserMessage).toBe(true);
       expect(sessionConfig.hiddenUntilUserMessage).toBe(false);
       expect(sessionConfig.autoApproveTools).toBe(false);
+    } finally {
+      userDataSpy.mockRestore();
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('persists respond_to_user as a visible message when a matching assistant thought exists', async () => {
+    const tmpRoot = fs.mkdtempSync(
+      path.join(os.tmpdir(), `respond-to-user-thought-dedupe-${Date.now()}-`)
+    );
+    const agentId = 'root-agent';
+    const sessionId = 'session-final-message-after-thought';
+    const sessionDir = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+    const finalMessage =
+      "I can respond as Iris, Thrshld AI's accounting operations assistant, with concise and audit-ready support.";
+
+    const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tmpRoot);
+    try {
+      fs.mkdirSync(sessionDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(sessionDir, 'session-config.json'),
+        JSON.stringify({ createdAt: new Date().toISOString() }, null, 2),
+        'utf-8'
+      );
+      appendSessionTimelineEntry(sessionDir, {
+        role: 'assistant',
+        content: finalMessage,
+        timestamp: new Date().toISOString(),
+        metadata: {
+          messageType: 'thought',
+          providerItemType: 'agent_message',
+        },
+      });
+
+      const provider = createProviderWithStubs();
+      const result = await provider.executeTool(
+        'p1_system',
+        {
+          action: 'respond_to_user',
+          finalMessage,
+        },
+        {
+          id: 'exec-respond-visible-after-thought',
+          sessionId,
+          agentId,
+        } as any
+      );
+
+      expect(result.isError).toBe(false);
+      const entries = readRecentSessionTimelineEntries(sessionDir, {
+        limit: 10,
+        newestFirst: false,
+      });
+      const matchingAssistantEntries = entries.filter(
+        entry => entry.role === 'assistant' && entry.content === finalMessage
+      );
+      expect(
+        matchingAssistantEntries.some(entry => entry.metadata?.messageType === 'thought')
+      ).toBe(true);
+      expect(
+        matchingAssistantEntries.some(entry => entry.metadata?.messageType === 'message')
+      ).toBe(true);
     } finally {
       userDataSpy.mockRestore();
       fs.rmSync(tmpRoot, { recursive: true, force: true });

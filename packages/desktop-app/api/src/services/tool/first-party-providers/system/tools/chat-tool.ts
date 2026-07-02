@@ -763,7 +763,8 @@ export class ChatTool extends ChatInvocationTool {
       );
       const workspaceId = await this.resolveNewChatWorkspaceId(
         args as unknown as Record<string, unknown>,
-        context
+        context,
+        agentConfig
       );
       if (workspaceId) {
         await this.persistChatWorkspaceId(sessionPath, workspaceId);
@@ -773,6 +774,7 @@ export class ChatTool extends ChatInvocationTool {
           sessionId: createdSessionId,
           sessionPath,
           agentId,
+          agentConfig,
           agentName: agentConfig.name ?? agentId,
           title: this.isTextSendMessage(args) ? this.deriveTaskChatTitle(args.message) : null,
           workspaceId,
@@ -934,7 +936,8 @@ export class ChatTool extends ChatInvocationTool {
     );
     const workspaceId = await this.resolveNewChatWorkspaceId(
       args as unknown as Record<string, unknown>,
-      context
+      context,
+      agentConfig
     );
     if (workspaceId) {
       await this.persistChatWorkspaceId(sessionPath, workspaceId);
@@ -943,6 +946,7 @@ export class ChatTool extends ChatInvocationTool {
       sessionId,
       sessionPath,
       agentId,
+      agentConfig,
       agentName: agentConfig.name ?? agentId,
       title: this.deriveTaskChatTitle(message),
       workspaceId,
@@ -2658,6 +2662,7 @@ export class ChatTool extends ChatInvocationTool {
     sessionId: string;
     sessionPath: string;
     agentId: string;
+    agentConfig?: AgentConfig | null;
     agentName?: string | null;
     title?: string | null;
     workspaceId?: string | null;
@@ -2729,7 +2734,7 @@ export class ChatTool extends ChatInvocationTool {
     }
 
     if (!workspaceId) {
-      workspaceId = (await this.resolveAgentWorkspaceId(params.agentId)) ?? null;
+      workspaceId = getAgentWorkspaceId(params.agentConfig) ?? null;
     }
 
     const taskMetadata = await taskService.ensureTaskForChatSession({
@@ -2748,34 +2753,36 @@ export class ChatTool extends ChatInvocationTool {
 
   private async resolveNewChatWorkspaceId(
     args: Record<string, unknown>,
-    context?: ToolExecutionContext
+    context?: ToolExecutionContext,
+    agentConfig?: AgentConfig | null
   ): Promise<string | null> {
     try {
       const storageManager = container.resolve(FileStorageManager);
+      const explicitWorkspaceId =
+        typeof args.workspaceId === 'string'
+          ? args.workspaceId.trim()
+          : typeof args.workspace_id === 'string'
+            ? args.workspace_id.trim()
+            : '';
+      if (explicitWorkspaceId) {
+        return explicitWorkspaceId;
+      }
+
+      const agentWorkspaceId = getAgentWorkspaceId(agentConfig);
+      if (agentWorkspaceId) {
+        return agentWorkspaceId;
+      }
+
       const workspaceScope = await resolveWorkspaceScope(
         storageManager,
         {
-          workspaceId:
-            typeof args.workspaceId === 'string'
-              ? args.workspaceId
-              : typeof args.workspace_id === 'string'
-                ? args.workspace_id
-                : undefined,
+          workspaceId: undefined,
         },
         context
       );
       return workspaceScope.workspaceId ?? workspaceScope.defaultWorkspaceId ?? null;
     } catch {
       return null;
-    }
-  }
-
-  private async resolveAgentWorkspaceId(agentId: string): Promise<string | undefined> {
-    try {
-      const agent = await this.agentService.getAgent(agentId, { skipProviderHydration: true });
-      return getAgentWorkspaceId(agent);
-    } catch {
-      return undefined;
     }
   }
 

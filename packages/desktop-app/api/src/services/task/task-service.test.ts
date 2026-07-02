@@ -291,6 +291,95 @@ describe('TaskService email trigger runtime state', () => {
     ).toHaveLength(1);
   });
 
+  it('reissues stale default tickets when a chat task is repaired into a workspace scope', async () => {
+    const bundleRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-ticket-repair-workspaces-'));
+    writeBundledWorkspace(bundleRoot, {
+      directory: 'aglit-workspace',
+      workspaceId: 'ws_aglit',
+      taskId: 'managed-smoke-task',
+      taskIdPrefix: 'AGLE',
+    });
+    process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT = bundleRoot;
+    process.env.AGLIT_MANAGED_DEVICE = '1';
+    process.env.AGLIT_MANAGED_WORKSPACE_IDS = 'ws_aglit';
+    invalidateManagedResourcesSnapshotCache(storageManager);
+
+    const sourceTask = await taskService.createTask({
+      name: 'Debug mobile app',
+      status: 'active',
+    } as any);
+    expect((sourceTask as any).ticketId).toBe('TASK-1');
+
+    const metadata = await taskService.ensureTaskForChatSession({
+      taskId: sourceTask.id,
+      sessionId: 'repaired-aglit-chat-session',
+      agentId: 'aglit-agle-agent',
+      workspaceId: 'ws_aglit',
+      title: 'Debug mobile app',
+    });
+
+    expect(metadata).toEqual(
+      expect.objectContaining({
+        taskId: sourceTask.id,
+        ticketId: 'AGLE-1',
+        ticketNumber: 1,
+        workspaceId: 'ws_aglit',
+      })
+    );
+
+    const repairedTask = (await taskService.getTask(sourceTask.id)) as any;
+    expect(repairedTask.ticketId).toBe('AGLE-1');
+    expect(repairedTask.ticketNumber).toBe(1);
+    expect(repairedTask.previousTicketIds).toEqual(['TASK-1']);
+  });
+
+  it('reissues malformed tickets when a chat task is repaired into a workspace scope', async () => {
+    const bundleRoot = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'aglit-malformed-ticket-repair-workspaces-')
+    );
+    writeBundledWorkspace(bundleRoot, {
+      directory: 'aglit-workspace',
+      workspaceId: 'ws_aglit',
+      taskId: 'managed-smoke-task',
+      taskIdPrefix: 'AGLE',
+    });
+    process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT = bundleRoot;
+    process.env.AGLIT_MANAGED_DEVICE = '1';
+    process.env.AGLIT_MANAGED_WORKSPACE_IDS = 'ws_aglit';
+    invalidateManagedResourcesSnapshotCache(storageManager);
+
+    const sourceTask = await taskService.createTask({
+      name: 'Debug malformed ticket repair',
+      status: 'active',
+    } as any);
+    await storageManager.put('tasks', `task:${sourceTask.id}`, {
+      ...sourceTask,
+      ticketId: 'send+message_2',
+      ticketNumber: 1,
+    } as any);
+
+    const metadata = await taskService.ensureTaskForChatSession({
+      taskId: sourceTask.id,
+      sessionId: 'malformed-ticket-repaired-aglit-chat-session',
+      agentId: 'aglit-agle-agent',
+      workspaceId: 'ws_aglit',
+      title: 'Debug malformed ticket repair',
+    });
+
+    expect(metadata).toEqual(
+      expect.objectContaining({
+        taskId: sourceTask.id,
+        ticketId: 'AGLE-1',
+        ticketNumber: 1,
+        workspaceId: 'ws_aglit',
+      })
+    );
+
+    const repairedTask = (await taskService.getTask(sourceTask.id)) as any;
+    expect(repairedTask.ticketId).toBe('AGLE-1');
+    expect(repairedTask.previousTicketIds).toEqual(['send+message_2']);
+  });
+
   it('surfaces chat-backed delegated tasks as active even before a durable run is recorded', async () => {
     const timelineDir = path.join(tempRoot, 'sessions', 'delegated-chat-session', 'timeline');
     fs.mkdirSync(timelineDir, { recursive: true });
