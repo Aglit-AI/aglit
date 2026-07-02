@@ -92,11 +92,7 @@ export const applyRemoteForegroundDefaults = (
 
 @singleton()
 export class FirstPartyToolsProviderService implements ToolProviderAdapter {
-  private static readonly DISABLED_FIRST_PARTY_TOOL_IDS = new Set<string>([
-    // Prefer provider-native imagegen in Codex sessions. The local p1_image
-    // mflux runtime is resource-heavy and can drift from installed binaries.
-    'p1_image',
-  ]);
+  private static readonly DISABLED_FIRST_PARTY_TOOL_IDS = new Set<string>([]);
   private initialized = false;
   private initializing: Promise<void> | null = null;
   private tools = new Map<string, RegisteredTool>();
@@ -147,12 +143,6 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
       key: 'draw',
       matchPaths: ['draw'],
       loader: async () => (await import('./first-party-providers/draw/draw-provider')).DrawProvider,
-    },
-    {
-      key: 'image',
-      matchPaths: ['image'],
-      loader: async () =>
-        (await import('./first-party-providers/image/image-provider')).ImageProvider,
     },
     {
       key: 'pdf',

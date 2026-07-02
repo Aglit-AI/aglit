@@ -716,8 +716,6 @@ describe('SystemToolsProvider voice helpers', () => {
         rawNoteCount: 24,
         elapsedMs: 18000,
       }));
-      (provider as any).enqueueSpeechClipMusicAnalysis = jest.fn();
-
       const result = await provider.executeTool(
         'p1_system',
         {
@@ -790,8 +788,6 @@ describe('SystemToolsProvider voice helpers', () => {
         }
         return undefined;
       });
-      (provider as any).enqueueSpeechClipMusicAnalysis = jest.fn();
-
       const result = await provider.executeTool(
         'p1_system',
         {

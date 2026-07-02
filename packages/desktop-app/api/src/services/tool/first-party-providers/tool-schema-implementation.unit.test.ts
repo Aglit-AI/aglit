@@ -30,7 +30,6 @@ const EXPECTED_TOOL_IDS = [
   'p1_workspaces', // package resources and publishing operations
   'p1_approvals', // approval requests
   'p1_agent', // agent management
-  'p1_music', // music create/edit jobs with background auto-install
   'p1_avatar', // avatar control and animation
   'p1_camera', // camera streams
   'p1_chat', // chat + config + public chat
@@ -50,7 +49,6 @@ const EXPECTED_TOOL_IDS = [
   'p1_task', // task management
   'p1_todo', // todo operations
   'p1_tool', // tool discovery/execution
-  'p1_video', // local video generation with optional start image
   // Terminal tools (1)
   'p1_terminal', // terminal operations
 ] as const;
@@ -195,8 +193,6 @@ describe('First-party tool schema coverage', () => {
       // Legacy file tools - not yet consolidated to schema
       'p1_file_image_analyze',
       'p1_file_session_write',
-      'p1_image', // disabled local image runtime; Codex sessions use provider-native imagegen
-
       // Legacy model management tools - not yet consolidated to schema
       'p1_model_management_model',
       'p1_model_management_test_registration',

@@ -17,15 +17,6 @@ const PROVIDER_DEFINITIONS = {
     prefix: 'p1_desktop_',
     description: 'Desktop automation: click, type, scroll, screenshot, window management',
   },
-  p1_music: {
-    prefix: 'p1_music',
-    description:
-      'Music generation/editing: background model setup, create tracks, edit source audio',
-  },
-  p1_video: {
-    prefix: 'p1_video',
-    description: 'Video generation: local ComfyUI/Wan setup and prompt-based video creation',
-  },
   p1_file: {
     prefix: 'p1_file_',
     description: 'File operations: view, write, update, delete files',

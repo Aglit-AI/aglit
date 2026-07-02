@@ -3,7 +3,7 @@
  * Provides core system functionality for agent operations
  */
 
-import { createHash, randomUUID } from 'crypto';
+import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -159,8 +159,6 @@ import { PreviewAgentTool } from './tools/preview-agent-tool';
 import { PublicChatTool } from './tools/public-chat-tool';
 // SpeakTool removed - all speak actions now route through AvatarTool with action: 'speak'
 import { ApprovalsTool } from './tools/approvals-tool';
-import { MusicTool } from './tools/music-tool';
-import { VideoTool } from './tools/video-tool';
 import { AvatarTool } from './tools/avatar-tool';
 import { DeviceTool } from './tools/device-tool';
 import { AnywhereAccessTool } from './tools/anywhere-access-tool';
@@ -375,8 +373,6 @@ export class SystemToolsProvider {
   private executeToolsTool: ExecuteToolsTool;
   // speakTool removed - speak is now handled by avatarTool with action: 'speak'
   private avatarTool: AvatarTool;
-  private musicTool: MusicTool;
-  private videoTool: VideoTool;
   private waitTool: WaitTool;
   private waitForMessageTool: WaitForMessageTool;
   private updateSystemTool: UpdateSystemTool;
@@ -418,12 +414,6 @@ export class SystemToolsProvider {
   private memorySemanticService: SemanticMatchingService | null = null;
   private speechClipMusicAnalysisCache = new Map<string, SpeechClipMusicAnalysis>();
   private speechClipMusicAnalysisCacheLoaded = false;
-  private speechClipMusicAnalysisQueue: Array<{ audioPath: string; audioDurationMs?: number }> = [];
-  private speechClipMusicAnalysisQueued = new Set<string>();
-  private speechClipMusicAnalysisInFlight = new Set<string>();
-  private speechClipMusicAnalysisWorkers = 0;
-  private readonly BACKGROUND_SPEECH_CLIP_MUSIC_ANALYSIS_ENABLED = false;
-  private readonly SPEECH_CLIP_ANALYSIS_MAX_CONCURRENCY = 1;
 
   constructor(
     @inject('AgentManagementService') private agentService: AgentManagementService,
@@ -465,8 +455,6 @@ export class SystemToolsProvider {
     this.executeToolsTool = new ExecuteToolsTool();
     // speakTool removed - speak is handled by avatarTool
     this.avatarTool = new AvatarTool();
-    this.musicTool = new MusicTool(this.liveStreamService);
-    this.videoTool = new VideoTool();
     this.waitTool = new WaitTool();
     this.waitForMessageTool = new WaitForMessageTool(
       this.sessionManager,
@@ -541,8 +529,6 @@ export class SystemToolsProvider {
     const systemRuntimeTools = [
       this.cameraTool,
       this.avatarTool,
-      this.musicTool,
-      this.videoTool,
       this.officeTool,
       this.photosTool,
       this.passwordsTool,
@@ -614,10 +600,6 @@ export class SystemToolsProvider {
 
       case 'p1_avatar':
         return this.avatarTool.execute(args, context);
-      case 'p1_music':
-        return this.musicTool.execute(args, context);
-      case 'p1_video':
-        return this.videoTool.execute(args, context);
       case 'p1_office':
         return this.officeTool.execute(args, context);
       case 'p1_photos':
@@ -3326,10 +3308,6 @@ export class SystemToolsProvider {
     return path.join(this.getVoiceLearningDirPath(), 'basic-pitch-index.json');
   }
 
-  private getSpeechClipMusicAnalysisOutputDir(): string {
-    return path.join(PathManager.getUserDataPath(), 'audio-outputs', 'basic-pitch', 'speech-clips');
-  }
-
   private ensureSpeechClipMusicAnalysisCacheLoaded(): void {
     if (this.speechClipMusicAnalysisCacheLoaded) {
       return;
@@ -3464,229 +3442,6 @@ export class SystemToolsProvider {
       next.add('music_notes_empty');
     }
     return Array.from(next);
-  }
-
-  private shouldQueueSpeechClipMusicAnalysis(
-    audioPath: string,
-    audioDurationMs?: number,
-    tags?: string[],
-    transcript?: string
-  ): boolean {
-    if (!audioPath || this.speechClipMusicAnalysisQueued.has(audioPath)) {
-      return false;
-    }
-    if (this.speechClipMusicAnalysisInFlight.has(audioPath)) {
-      return false;
-    }
-    if (!fs.existsSync(audioPath)) {
-      return false;
-    }
-    if (
-      typeof audioDurationMs === 'number' &&
-      Number.isFinite(audioDurationMs) &&
-      (audioDurationMs < 1200 || audioDurationMs > 120000)
-    ) {
-      return false;
-    }
-
-    const normalizedTags = Array.isArray(tags) ? tags : [];
-    const transcriptText = (transcript || '').trim();
-    const clipLooksLikeMusic =
-      normalizedTags.includes('likely_music') ||
-      transcriptText.length === 0 ||
-      (typeof audioDurationMs === 'number' &&
-        Number.isFinite(audioDurationMs) &&
-        audioDurationMs >= 3500);
-    if (!clipLooksLikeMusic) {
-      return false;
-    }
-
-    const cached = this.getSpeechClipMusicAnalysis(audioPath);
-    if (cached?.status === 'ready' && cached.midiPath && fs.existsSync(cached.midiPath)) {
-      return false;
-    }
-    if (cached?.status === 'pending') {
-      return false;
-    }
-    if (cached?.status === 'failed') {
-      const lastAttemptMs = Date.parse(cached.updatedAt);
-      if (!Number.isNaN(lastAttemptMs) && Date.now() - lastAttemptMs < 5 * 60 * 1000) {
-        return false;
-      }
-    }
-    return true;
-  }
-
-  private enqueueSpeechClipMusicAnalysis(
-    audioPath: string,
-    audioDurationMs?: number,
-    tags?: string[],
-    transcript?: string
-  ): void {
-    if (!this.BACKGROUND_SPEECH_CLIP_MUSIC_ANALYSIS_ENABLED) {
-      return;
-    }
-    if (!this.shouldQueueSpeechClipMusicAnalysis(audioPath, audioDurationMs, tags, transcript)) {
-      return;
-    }
-    this.speechClipMusicAnalysisQueued.add(audioPath);
-    this.speechClipMusicAnalysisQueue.push({ audioPath, audioDurationMs });
-    this.processSpeechClipMusicAnalysisQueue();
-  }
-
-  private processSpeechClipMusicAnalysisQueue(): void {
-    if (this.speechClipMusicAnalysisWorkers >= this.SPEECH_CLIP_ANALYSIS_MAX_CONCURRENCY) {
-      return;
-    }
-    const next = this.speechClipMusicAnalysisQueue.shift();
-    if (!next) {
-      return;
-    }
-    const { audioPath } = next;
-    this.speechClipMusicAnalysisQueued.delete(audioPath);
-    this.speechClipMusicAnalysisWorkers += 1;
-    this.speechClipMusicAnalysisInFlight.add(audioPath);
-
-    void this.runSpeechClipMusicAnalysis(audioPath)
-      .catch(error => {
-        console.warn('⚠️ [SystemTools] Background basic-pitch analysis failed:', error);
-      })
-      .finally(() => {
-        this.speechClipMusicAnalysisInFlight.delete(audioPath);
-        this.speechClipMusicAnalysisWorkers = Math.max(0, this.speechClipMusicAnalysisWorkers - 1);
-        this.processSpeechClipMusicAnalysisQueue();
-      });
-  }
-
-  private buildSpeechClipMidiOutputPath(
-    audioPath: string,
-    audioMtimeMs: number,
-    audioSizeBytes: number
-  ): string {
-    const stem = path.basename(audioPath, path.extname(audioPath));
-    const safeStem = stem.replace(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 80) || 'speech-clip';
-    const fingerprint = createHash('sha1')
-      .update(`${audioPath}:${audioMtimeMs}:${audioSizeBytes}`)
-      .digest('hex')
-      .slice(0, 10);
-    const outDir = this.getSpeechClipMusicAnalysisOutputDir();
-    fs.mkdirSync(outDir, { recursive: true });
-    return path.join(outDir, `${safeStem}-${fingerprint}.mid`);
-  }
-
-  private getFirstToolText(result: CallToolResult): string | undefined {
-    const blocks = Array.isArray((result as any)?.content)
-      ? ((result as any).content as any[])
-      : [];
-    for (const block of blocks) {
-      if (!block || typeof block !== 'object') {
-        continue;
-      }
-      if ((block as any).type === 'text' && typeof (block as any).text === 'string') {
-        return (block as any).text;
-      }
-    }
-    return undefined;
-  }
-
-  private parseMusicToolResultPayload(result: CallToolResult): Record<string, any> | null {
-    const metaResult = result._meta?.result;
-    if (metaResult && typeof metaResult === 'object' && !Array.isArray(metaResult)) {
-      return metaResult as Record<string, any>;
-    }
-
-    const rawText = this.getFirstToolText(result);
-    if (!rawText || typeof rawText !== 'string') {
-      return null;
-    }
-    const start = rawText.indexOf('{');
-    const end = rawText.lastIndexOf('}');
-    if (start < 0 || end <= start) {
-      return null;
-    }
-    try {
-      return JSON.parse(rawText.slice(start, end + 1)) as Record<string, any>;
-    } catch {
-      return null;
-    }
-  }
-
-  private async runSpeechClipMusicAnalysis(audioPath: string): Promise<void> {
-    const fingerprint = this.readSpeechClipAudioFingerprint(audioPath);
-    if (!fingerprint) {
-      return;
-    }
-
-    this.setSpeechClipMusicAnalysis({
-      status: 'pending',
-      audioPath,
-      audioMtimeMs: fingerprint.audioMtimeMs,
-      audioSizeBytes: fingerprint.audioSizeBytes,
-      updatedAt: new Date().toISOString(),
-    });
-
-    const outputPath = this.buildSpeechClipMidiOutputPath(
-      audioPath,
-      fingerprint.audioMtimeMs,
-      fingerprint.audioSizeBytes
-    );
-
-    try {
-      const toolResult = await this.musicTool.execute(
-        {
-          action: 'transcribe',
-          audio_path: audioPath,
-          output_path: outputPath,
-          force: true,
-        },
-        undefined
-      );
-      if (toolResult.isError) {
-        const message = this.getFirstToolText(toolResult) || 'basic-pitch transcribe failed';
-        throw new Error(message);
-      }
-
-      const parsed = this.parseMusicToolResultPayload(toolResult) || {};
-      const details =
-        parsed.details && typeof parsed.details === 'object'
-          ? parsed.details
-          : ({} as Record<string, any>);
-      const resolvedMidiPath =
-        typeof parsed.output_path === 'string' && parsed.output_path.trim().length > 0
-          ? parsed.output_path.trim()
-          : outputPath;
-
-      this.setSpeechClipMusicAnalysis({
-        status: 'ready',
-        audioPath,
-        audioMtimeMs: fingerprint.audioMtimeMs,
-        audioSizeBytes: fingerprint.audioSizeBytes,
-        updatedAt: new Date().toISOString(),
-        midiPath: resolvedMidiPath,
-        noteCount:
-          typeof details.noteCount === 'number' && Number.isFinite(details.noteCount)
-            ? details.noteCount
-            : undefined,
-        rawNoteCount:
-          typeof details.rawNoteCount === 'number' && Number.isFinite(details.rawNoteCount)
-            ? details.rawNoteCount
-            : undefined,
-        elapsedMs:
-          typeof details.elapsed_ms === 'number' && Number.isFinite(details.elapsed_ms)
-            ? details.elapsed_ms
-            : undefined,
-      });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      this.setSpeechClipMusicAnalysis({
-        status: 'failed',
-        audioPath,
-        audioMtimeMs: fingerprint.audioMtimeMs,
-        audioSizeBytes: fingerprint.audioSizeBytes,
-        updatedAt: new Date().toISOString(),
-        error: message.slice(0, 2000),
-      });
-    }
   }
 
   private parseVoiceTimestamp(value: unknown): number | null {
@@ -4231,15 +3986,6 @@ export class SystemToolsProvider {
     const total = clips.length;
     const page = clips.slice(offset, offset + limit);
     const hasMore = offset + page.length < total;
-
-    for (const clip of page) {
-      this.enqueueSpeechClipMusicAnalysis(
-        clip.audioPath,
-        clip.audioDurationMs,
-        clip.tags,
-        clip.transcript
-      );
-    }
 
     const requesterSessionId = context?.sessionId;
     const requesterAgentId = context?.agentId || 'root-agent';
@@ -5685,20 +5431,27 @@ export class SystemToolsProvider {
     }
 
     const { sessionPath } = this.ensureSessionPaths(agentId, sessionId);
-    const appliedTitle = await updateSessionTitle(sessionPath, title);
-    if (appliedTitle) {
-      setSessionTitle(sessionId, appliedTitle);
-      void this.taskService
-        .syncChatSessionTaskMetadata(sessionId, { title: appliedTitle })
-        .catch(error => {
-          console.warn('[SystemTools] Failed to sync chat task title:', error);
-        });
-      emitEventToSession(sessionId, {
-        type: 'session_title_updated',
-        title: appliedTitle,
-        timestamp: new Date().toISOString(),
+    setSessionTitle(sessionId, title);
+    emitEventToSession(sessionId, {
+      type: 'session_title_updated',
+      title,
+      timestamp: new Date().toISOString(),
+    });
+    void updateSessionTitle(sessionPath, title)
+      .then(appliedTitle => {
+        if (!appliedTitle) {
+          return;
+        }
+        setSessionTitle(sessionId, appliedTitle);
+        void this.taskService
+          .syncChatSessionTaskMetadata(sessionId, { title: appliedTitle })
+          .catch(error => {
+            console.warn('[SystemTools] Failed to sync chat task title:', error);
+          });
+      })
+      .catch(error => {
+        console.warn('[SystemTools] Failed to persist chat title:', error);
       });
-    }
 
     return {
       content: [
@@ -5707,7 +5460,7 @@ export class SystemToolsProvider {
           text: JSON.stringify({
             action: 'set_chat_title',
             success: true,
-            title: appliedTitle ?? title,
+            title,
           }),
         },
       ],
