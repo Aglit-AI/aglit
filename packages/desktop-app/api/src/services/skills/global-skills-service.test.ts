@@ -37,6 +37,7 @@ const createManagedSkillFixturePackage = (): string => {
     path.join(defaultsRoot, 'metadata.json'),
     JSON.stringify(
       {
+        workspaceId: 'ws_fixture',
         slug: 'fixture-aglit',
         version: '1.0.0',
         displayName: 'Fixture Aglit',
@@ -321,7 +322,6 @@ describe('global-skills-service seed skills', () => {
     const googleCalendar = byId.get('seed_custom_web_google_calendar');
     const youtube = byId.get('seed_custom_web_youtube');
     const amazon = byId.get('seed_custom_web_amazon');
-    const comfyUi = byId.get('seed_custom_comfy_ui');
     const chatgpt = byId.get('seed_custom_web_chatgpt');
     const meshy = byId.get('seed_custom_web_meshy_ai');
     const musescore = byId.get('seed_custom_musescore');
@@ -339,7 +339,6 @@ describe('global-skills-service seed skills', () => {
     expect(googleCalendar).toBeDefined();
     expect(youtube).toBeDefined();
     expect(amazon).toBeDefined();
-    expect(comfyUi).toBeDefined();
     expect(chatgpt).toBeDefined();
     expect(meshy).toBeDefined();
     expect(musescore).toBeDefined();
@@ -390,11 +389,6 @@ describe('global-skills-service seed skills', () => {
     expect(amazonActions.has('view_deals')).toBe(true);
     expect(amazonActions.has('view_lists')).toBe(true);
 
-    const comfyActions = new Set((comfyUi?.actions || []).map(action => action.name));
-    expect(comfyActions.has('status')).toBe(true);
-    expect(comfyActions.has('open_ui')).toBe(true);
-    expect(comfyActions.has('install_runtime')).toBe(true);
-
     const museActions = new Set((musescore?.actions || []).map(action => action.name));
     expect(museActions.has('install_musescore')).toBe(true);
     expect(museActions.has('install_mcp_plugin')).toBe(true);
@@ -436,7 +430,6 @@ describe('global-skills-service seed skills', () => {
     expect(stored.seededPresetIds).toContain('seed_custom_web_google_calendar');
     expect(stored.seededPresetIds).toContain('seed_custom_web_youtube');
     expect(stored.seededPresetIds).toContain('seed_custom_web_amazon');
-    expect(stored.seededPresetIds).toContain('seed_custom_comfy_ui');
     expect(stored.seededPresetIds).toContain('seed_custom_musescore');
     expect(stored.seededPresetIds).toContain('seed_custom_gimp');
     expect(stored.seededPresetIds).toContain('seed_custom_kdenlive');
@@ -677,45 +670,37 @@ describe('global-skills-service seed skills', () => {
     const packageRoot = createManagedSkillFixturePackage();
     const defaultsRoot = path.join(packageRoot, 'dist', 'defaults');
 
-    fs.writeFileSync(
-      getPackageResourcesPath(),
-      JSON.stringify(
-        {
-          'reference:ws_fixture': {
-            id: 'ws_fixture',
-            slug: 'fixture-aglit',
-            displayName: 'Fixture Aglit',
-            sourceType: 'local_path',
-            sourcePath: packageRoot,
-            packageRoot,
-            defaultsRoot,
-            version: '1.0.0',
-            source: 'defaults',
-            updatePreference: 'latest',
-            enabled: true,
-            lastCheckedAt: new Date().toISOString(),
-            lastSyncedAt: new Date().toISOString(),
-            contentHash: 'fixturehash',
-            counts: {
-              agents: 0,
-              tasks: 0,
-              browserProfiles: 0,
-              terminalProfiles: 0,
-              desktopAppProfiles: 0,
-              customTools: 0,
-              skills: 1,
-            },
-          },
+    await container
+      .resolve<FileStorageManager>('StorageManager')
+      .put('workspaces', 'reference:ws_fixture', {
+        id: 'ws_fixture',
+        slug: 'fixture-aglit',
+        displayName: 'Fixture Aglit',
+        sourceType: 'local_path',
+        sourcePath: packageRoot,
+        packageRoot,
+        defaultsRoot,
+        version: '1.0.0',
+        source: 'defaults',
+        updatePreference: 'latest',
+        enabled: true,
+        lastCheckedAt: new Date().toISOString(),
+        lastSyncedAt: new Date().toISOString(),
+        contentHash: 'fixturehash',
+        counts: {
+          agents: 0,
+          tasks: 0,
+          browserProfiles: 0,
+          terminalProfiles: 0,
+          desktopAppProfiles: 0,
+          customTools: 0,
+          skills: 1,
         },
-        null,
-        2
-      ),
-      'utf8'
-    );
+      });
 
     try {
       const skills = await listGlobalSkills();
-      const managed = skills.find(skill => skill.id === 'importfixture_managed-skill');
+      const managed = skills.find(skill => skill.id === 'managed-skill');
       expect(managed).toBeDefined();
       expect(managed?.name).toBe('Managed Fixture Skill');
       expect(managed?.readOnly).toBe(true);

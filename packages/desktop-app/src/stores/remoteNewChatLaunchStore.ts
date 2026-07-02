@@ -19,21 +19,82 @@ type RemoteNewChatLaunchState = {
   clearLaunch: (sessionId: string) => void;
 };
 
+const STORAGE_KEY_PREFIX = 'aglit:remote-new-chat-launch:';
+const PENDING_LAUNCH_TTL_MS = 5 * 60 * 1000;
+
+const storageForPendingLaunches = (): Storage | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  return window.sessionStorage ?? null;
+};
+
+const storageKeyForSession = (sessionId: string): string => `${STORAGE_KEY_PREFIX}${sessionId}`;
+
+const isFreshPendingLaunch = (launch: PendingRemoteNewChatLaunch): boolean =>
+  Number.isFinite(launch.createdAt) && Date.now() - launch.createdAt <= PENDING_LAUNCH_TTL_MS;
+
+const persistPendingLaunch = (launch: PendingRemoteNewChatLaunch): void => {
+  try {
+    storageForPendingLaunches()?.setItem(
+      storageKeyForSession(launch.sessionId),
+      JSON.stringify(launch)
+    );
+  } catch {
+    // In-memory store remains the primary path when WebView storage is unavailable.
+  }
+};
+
+const readPersistedPendingLaunch = (sessionId: string): PendingRemoteNewChatLaunch | null => {
+  try {
+    const storage = storageForPendingLaunches();
+    const raw = storage?.getItem(storageKeyForSession(sessionId));
+    if (!raw) {
+      return null;
+    }
+    const parsed = JSON.parse(raw) as PendingRemoteNewChatLaunch;
+    if (
+      !parsed ||
+      typeof parsed.sessionId !== 'string' ||
+      parsed.sessionId !== sessionId ||
+      typeof parsed.message !== 'string' ||
+      !isFreshPendingLaunch(parsed)
+    ) {
+      storage?.removeItem(storageKeyForSession(sessionId));
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+};
+
+const clearPersistedPendingLaunch = (sessionId: string): void => {
+  try {
+    storageForPendingLaunches()?.removeItem(storageKeyForSession(sessionId));
+  } catch {
+    // Ignore storage failures.
+  }
+};
+
 export const useRemoteNewChatLaunchStore = create<RemoteNewChatLaunchState>((set, get) => ({
   pendingBySessionId: {},
-  setPendingLaunch: launch =>
+  setPendingLaunch: launch => {
+    persistPendingLaunch(launch);
     set(current => ({
       pendingBySessionId: {
         ...current.pendingBySessionId,
         [launch.sessionId]: launch,
       },
-    })),
-  peekLaunch: sessionId => get().pendingBySessionId[sessionId] ?? null,
+    }));
+  },
+  peekLaunch: sessionId => get().pendingBySessionId[sessionId] ?? readPersistedPendingLaunch(sessionId),
   consumeLaunch: sessionId => {
-    const current = get().pendingBySessionId[sessionId] ?? null;
+    const current = get().pendingBySessionId[sessionId] ?? readPersistedPendingLaunch(sessionId);
     if (!current) {
       return null;
     }
+    clearPersistedPendingLaunch(sessionId);
     set(state => {
       const next = { ...state.pendingBySessionId };
       delete next[sessionId];
@@ -45,6 +106,7 @@ export const useRemoteNewChatLaunchStore = create<RemoteNewChatLaunchState>((set
   },
   clearLaunch: sessionId =>
     set(state => {
+      clearPersistedPendingLaunch(sessionId);
       if (!state.pendingBySessionId[sessionId]) {
         return state;
       }

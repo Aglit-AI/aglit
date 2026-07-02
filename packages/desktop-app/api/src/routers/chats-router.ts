@@ -45,6 +45,7 @@ import { RemoteDesktopHostService } from '../services/core/desktop/remote-deskto
 import { emitRemoteDesktopWebRtcRequest } from '../services/core/desktop/remote-desktop-webrtc-request-bus';
 import {
   dispatchWebRtcInput,
+  readRemoteClipboardText,
   tryDispatchDirectDesktopWebRtcInput,
   type WebRtcInputCoordinateSystem,
   type WebRtcInputMessage,
@@ -91,6 +92,49 @@ import {
 } from './remote-access-sse';
 
 type DesktopDisplayBounds = { x?: number; y?: number; width: number; height: number };
+type DesktopStartInteractiveResult = Awaited<ReturnType<DesktopService['startInteractiveCapture']>> & {
+  pending?: boolean;
+};
+
+const withDesktopStartTimeout = async <T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  fallback: T,
+  onTimeout?: () => void
+): Promise<T> =>
+  new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      try {
+        onTimeout?.();
+      } catch {
+        // Ignore timeout logging failures.
+      }
+      resolve(fallback);
+    }, timeoutMs);
+
+    promise
+      .then(value => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        clearTimeout(timer);
+        resolve(value);
+      })
+      .catch(error => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        clearTimeout(timer);
+        reject(error);
+      });
+  });
 
 const resolveDesktopDisplayBounds = async (
   desktopService: DesktopService,
@@ -2187,7 +2231,16 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       const streamId = `display-${resolvedDisplayId}`;
       const label = `Desktop #${resolvedDisplayId}`;
       const captureTarget = { type: 'display' as const, displayId: resolvedDisplayId };
-      const displayBounds = await resolveDesktopDisplayBounds(desktopService, resolvedDisplayId);
+      const displayBounds = await withDesktopStartTimeout(
+        resolveDesktopDisplayBounds(desktopService, resolvedDisplayId),
+        1500,
+        undefined,
+        () =>
+          console.warn('[DesktopChat] Timed out resolving desktop display bounds', {
+            sessionId,
+            displayId: resolvedDisplayId,
+          })
+      );
 
       if (streamTransport !== 'webrtc') {
         await desktopService.ensureDesktopStreamStarted({
@@ -2201,16 +2254,30 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         });
       }
 
-      const interactiveResult = await desktopService.startInteractiveCapture({
-        agentId: resolvedAgentId,
-        sessionId,
-        streamId,
-        streamType: 'desktop',
-        captureTarget,
-        streamTransport,
-        label,
-        intervalMs: 66,
-      });
+      const interactiveStartedAt = Date.now();
+      const interactiveResult = await withDesktopStartTimeout<DesktopStartInteractiveResult>(
+        desktopService.startInteractiveCapture({
+          agentId: resolvedAgentId,
+          sessionId,
+          streamId,
+          streamType: 'desktop',
+          captureTarget,
+          streamTransport,
+          label,
+          intervalMs: 66,
+        }),
+        3500,
+        { success: true, pending: true },
+        () =>
+          console.warn('[DesktopChat] Desktop live stream start still pending', {
+            sessionId,
+            streamId,
+            resolvedAgentId,
+            displayId: resolvedDisplayId,
+            streamTransport,
+            elapsedMs: Date.now() - interactiveStartedAt,
+          })
+      );
 
       if (!interactiveResult.success) {
         return res.status(500).json({
@@ -2219,20 +2286,35 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         });
       }
 
-      const seededFirstFrame = await desktopService.seedInteractiveStreamFrame({
-        agentId: resolvedAgentId,
-        sessionId,
-        streamId,
-        streamType: 'desktop',
-        captureTarget,
-        streamTransport,
-        label,
-        metadata: {
-          displayId: resolvedDisplayId,
-          displayBounds,
-          source: 'start_desktop_live_stream',
-        },
-      });
+      const seededFirstFrame =
+        interactiveResult.pending === true
+          ? null
+          : await withDesktopStartTimeout(
+              desktopService.seedInteractiveStreamFrame({
+                agentId: resolvedAgentId,
+                sessionId,
+                streamId,
+                streamType: 'desktop',
+                captureTarget,
+                streamTransport,
+                label,
+                metadata: {
+                  displayId: resolvedDisplayId,
+                  displayBounds,
+                  source: 'start_desktop_live_stream',
+                },
+              }),
+              1500,
+              null,
+              () =>
+                console.warn('[DesktopChat] Timed out seeding desktop stream first frame', {
+                  sessionId,
+                  streamId,
+                  resolvedAgentId,
+                  displayId: resolvedDisplayId,
+                  streamTransport,
+                })
+            );
 
       return res.json({
         success: true,
@@ -2240,6 +2322,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         displayId: resolvedDisplayId,
         ...(displayBounds ? { displayBounds } : {}),
         streamTransport,
+        pending: interactiveResult.pending === true,
         seededFirstFrame: Boolean(seededFirstFrame),
         ...(seededFirstFrame?.hostPath ? { seededFirstFramePath: seededFirstFrame.hostPath } : {}),
         ...(seededFirstFrame?.timestamp
@@ -2688,6 +2771,24 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     }
   };
 
+  const getRemoteDesktopWebRtcClipboardHandler = async (req: Request, res: Response) => {
+    try {
+      const sessionId = req.params.sessionId;
+      const requestAgentId = typeof req.query.agentId === 'string' ? req.query.agentId.trim() : '';
+      if (!sessionId || !requestAgentId) {
+        return res.status(400).json({ success: false, error: 'sessionId and agentId are required' });
+      }
+      const text = await readRemoteClipboardText();
+      return res.json({ success: true, text, mimeType: 'text/plain' });
+    } catch (error: any) {
+      console.error('❌ [ChatsRouter] Failed to read WebRTC clipboard:', error);
+      return res.status(500).json({
+        success: false,
+        error: error?.message || 'Failed to read remote clipboard',
+      });
+    }
+  };
+
   const getRemoteDesktopWebRtcEventsHandler = async (req: Request, res: Response) => {
     const { sessionId, webrtcSessionId } = req.params;
     const since = Number.parseInt(String(req.query?.since ?? '0'), 10);
@@ -2811,6 +2912,11 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       path: '/:sessionId/remote-desktop/webrtc/input',
       method: 'POST',
       handler: dispatchRemoteDesktopWebRtcInputHandler,
+    },
+    {
+      path: '/:sessionId/remote-desktop/webrtc/clipboard',
+      method: 'GET',
+      handler: getRemoteDesktopWebRtcClipboardHandler,
     },
     {
       path: '/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId/offer',

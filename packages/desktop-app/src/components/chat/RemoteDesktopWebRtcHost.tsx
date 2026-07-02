@@ -87,6 +87,13 @@ type DesktopCaptureTargetResult = Pick<
   'success' | 'displayBounds' | 'captureWidth' | 'captureHeight' | 'scaleFactor' | 'error'
 >;
 
+type WebRtcIpcFrameResult = {
+  success?: boolean;
+  mimeType?: string;
+  dataBase64?: string;
+  error?: string;
+};
+
 type DesktopCaptureBounds = {
   x?: number;
   y?: number;
@@ -227,6 +234,7 @@ const DESKTOP_WEBRTC_MIN_FPS = 6;
 const DESKTOP_WEBRTC_MAX_BITRATE_BPS = 50_000_000;
 const DESKTOP_WEBRTC_NATIVE_SOURCE_LOOKUP_TIMEOUT_MS = 20_000;
 const DESKTOP_WEBRTC_NATIVE_PROGRESS_TIMEOUT_MS = 2_500;
+const DESKTOP_WEBRTC_IPC_FRAME_FALLBACK_FPS = 1;
 const DESKTOP_WEBRTC_CURSOR_METADATA_INTERVAL_MS = 66;
 const DESKTOP_WEBRTC_CURSOR_METADATA_KEEPALIVE_MS = 750;
 const DESKTOP_WEBRTC_CURSOR_METADATA_MAX_FAILURES = 5;
@@ -241,6 +249,10 @@ const WEBRTC_SCROLL_BATCH_DELAY_MS = 0;
 const WEBRTC_HOST_PERF_LOG_INTERVAL_MS = 15_000;
 const WEBRTC_HOST_STALLED_CAPTURE_SAMPLE_LIMIT = 6;
 const WEBRTC_HOST_MUTED_CAPTURE_RECOVERY_DELAY_MS = 20_000;
+
+const isIpcFrameWebRtcFallbackEnabled = (): boolean =>
+  typeof window !== 'undefined' &&
+  (window as any).__AGLIT_ENABLE_DESKTOP_WEBRTC_IPC_FRAME_FALLBACK__ === true;
 const WEBRTC_MOVE_INPUT_PERF_LOG_INTERVAL_MS = 1_000;
 const WEBRTC_MOVE_INPUT_DISPATCH_DELAY_MS = 0;
 const WEBRTC_HOST_ANSWER_ICE_GATHERING_TIMEOUT_MS = 1_000;
@@ -588,6 +600,112 @@ const createPhysicalIosWebRtcMediaStream = async (
   };
 };
 
+const createIpcFrameWebRtcMediaStream = async (
+  request: RemoteDesktopWebRtcRequest,
+  options: {
+    width?: number;
+    height?: number;
+    fps?: number;
+  } = {}
+): Promise<{ mediaStream: MediaStream; cleanup: () => void }> => {
+  if (!isIpcFrameWebRtcFallbackEnabled()) {
+    throw new Error('Desktop WebRTC IPC frame fallback is disabled');
+  }
+  if (!canUseCanvasMediaCapture()) {
+    throw new Error('Canvas captureStream is not available for desktop WebRTC frame fallback');
+  }
+  const invoke = window.electronAPI?.invoke;
+  if (typeof invoke !== 'function') {
+    throw new Error('Electron IPC is unavailable for desktop WebRTC frame fallback');
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(options.width || 1280));
+  canvas.height = Math.max(1, Math.round(options.height || 720));
+  const context = canvas.getContext('2d', { alpha: false });
+  if (!context) {
+    throw new Error('Unable to create desktop WebRTC fallback canvas context');
+  }
+  context.fillStyle = '#050505';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+
+  let stopped = false;
+  let lastFrameAt = 0;
+  const fps = Math.min(
+    Math.max(Math.round(options.fps || DESKTOP_WEBRTC_IPC_FRAME_FALLBACK_FPS), 1),
+    DESKTOP_WEBRTC_IPC_FRAME_FALLBACK_FPS
+  );
+
+  const readFrame = async (): Promise<void> => {
+    const result = (await invoke('remote-desktop:webrtc-capture-frame', {
+      sessionId: request.webrtcSessionId,
+      streamType: request.streamType || 'desktop',
+      displayId: typeof request.displayId === 'number' ? request.displayId : 1,
+      windowId: request.windowId,
+      windowTitle: request.windowTitle,
+      appId: request.appId,
+      appName: request.appName,
+      width: canvas.width,
+      height: canvas.height,
+    })) as WebRtcIpcFrameResult;
+    if (!result?.success || !result.dataBase64) {
+      throw new Error(result?.error || 'Desktop WebRTC frame fallback returned no frame');
+    }
+    const mimeType =
+      typeof result.mimeType === 'string' && result.mimeType.trim().length > 0
+        ? result.mimeType
+        : 'image/jpeg';
+    const image = await loadImageFromDataUrl(`data:${mimeType};base64,${result.dataBase64}`);
+    if (stopped) {
+      return;
+    }
+    if (image.naturalWidth > 0 && image.naturalHeight > 0) {
+      if (canvas.width !== image.naturalWidth || canvas.height !== image.naturalHeight) {
+        canvas.width = image.naturalWidth;
+        canvas.height = image.naturalHeight;
+      }
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      lastFrameAt = Date.now();
+    }
+  };
+
+  await readFrame();
+  const mediaStream = canvas.captureStream(fps);
+  const [track] = mediaStream.getVideoTracks();
+  if (track) {
+    track.contentHint = 'detail';
+  }
+
+  const pumpFrames = async (): Promise<void> => {
+    while (!stopped) {
+      const startedAt = Date.now();
+      try {
+        await readFrame();
+      } catch (error) {
+        console.warn('[RemoteDesktopWebRtcHost] Desktop frame fallback refresh failed', {
+          streamId: request.streamId,
+          webrtcSessionId: request.webrtcSessionId,
+          staleForMs: lastFrameAt > 0 ? Date.now() - lastFrameAt : undefined,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+      const elapsedMs = Date.now() - startedAt;
+      await new Promise(resolve =>
+        window.setTimeout(resolve, Math.max(50, Math.round(1000 / fps) - elapsedMs))
+      );
+    }
+  };
+  void pumpFrames();
+
+  return {
+    mediaStream,
+    cleanup: () => {
+      stopped = true;
+      stopMediaStreamTracks(mediaStream);
+    },
+  };
+};
+
 const isMediaStreamActive = (stream: MediaStream | null | undefined): stream is MediaStream => {
   if (!stream) {
     return false;
@@ -745,17 +863,38 @@ const normalizeCaptureResolutionHint = (
 
 const getCaptureResolutionHintFromSource = (
   source: Pick<DesktopCaptureSourceResult, 'captureWidth' | 'captureHeight' | 'displayBounds'>
-): Required<DesktopCaptureResolutionHint> | null =>
-  normalizeCaptureResolutionHint({
-    width:
-      typeof source.captureWidth === 'number' && Number.isFinite(source.captureWidth)
-        ? source.captureWidth
-        : source.displayBounds?.width,
-    height:
-      typeof source.captureHeight === 'number' && Number.isFinite(source.captureHeight)
-        ? source.captureHeight
-        : source.displayBounds?.height,
+): Required<DesktopCaptureResolutionHint> | null => {
+  const displayHint = normalizeCaptureResolutionHint({
+    width: source.displayBounds?.width,
+    height: source.displayBounds?.height,
   });
+  const captureHint = normalizeCaptureResolutionHint({
+    width: source.captureWidth,
+    height: source.captureHeight,
+  });
+  if (!captureHint) {
+    return displayHint;
+  }
+  if (!displayHint) {
+    return captureHint;
+  }
+
+  const displayRatio = displayHint.width / displayHint.height;
+  const captureRatio = captureHint.width / captureHint.height;
+  if (
+    Number.isFinite(displayRatio) &&
+    Number.isFinite(captureRatio) &&
+    Math.abs(displayRatio - captureRatio) / displayRatio <= 0.01
+  ) {
+    return captureHint;
+  }
+
+  console.warn('[RemoteDesktopWebRtcHost] Ignoring mismatched desktop capture resolution hint', {
+    captureHint,
+    displayHint,
+  });
+  return displayHint;
+};
 
 const buildDesktopVideoConstraints = (
   sourceId: string,
@@ -2017,7 +2156,10 @@ export function RemoteDesktopWebRtcHostProvider({
                 payload: typeof sourceLookupPayload
               ) => Promise<DesktopCaptureTargetResult>)
             : null);
-        if (setDisplayMediaTarget && typeof navigator.mediaDevices.getDisplayMedia === 'function') {
+        if (
+          setDisplayMediaTarget &&
+          typeof navigator.mediaDevices.getDisplayMedia === 'function'
+        ) {
           const targetResult = await setDisplayMediaTarget(sourceLookupPayload);
           if (targetResult?.success) {
             const resolutionHint = getCaptureResolutionHintFromSource(targetResult);
@@ -2116,9 +2258,59 @@ export function RemoteDesktopWebRtcHostProvider({
         });
       } catch (error) {
         stopMediaStreamTracks(displayStream);
+        const nativeErrorMessage = error instanceof Error ? error.message : String(error);
+        try {
+          const fallbackCapture = await createIpcFrameWebRtcMediaStream(warmRequest, {
+            fps: DESKTOP_WEBRTC_IPC_FRAME_FALLBACK_FPS,
+          });
+          displayStream = fallbackCapture.mediaStream;
+          const [fallbackTrack] = displayStream.getVideoTracks();
+          if (!fallbackTrack) {
+            fallbackCapture.cleanup();
+            throw new Error('Warm IPC frame fallback returned no video track');
+          }
+          fallbackTrack.contentHint = 'detail';
+          const release = registerSharedCapture(captureKey, displayStream, fallbackCapture.cleanup);
+          warmDesktopCaptureReleaseRef.current = () => {
+            warmDesktopCaptureReleaseRef.current = null;
+            release();
+          };
+          fallbackTrack.addEventListener(
+            'ended',
+            () => {
+              console.warn('[RemoteDesktopWebRtcHost] Warm IPC fallback track ended', {
+                captureKey,
+              });
+              warmDesktopCaptureReleaseRef.current?.();
+              scheduleRetry();
+            },
+            { once: true }
+          );
+          await reportWarmDesktopCaptureReady().catch(reportError => {
+            console.warn('[RemoteDesktopWebRtcHost] Failed to report warm IPC fallback ready', {
+              captureKey,
+              error: reportError,
+            });
+          });
+          logWebRtcHostInfo('Warm desktop capture ready via IPC frame fallback', {
+            captureKey,
+            startupMs: Date.now() - startedAt,
+            nativeError: nativeErrorMessage,
+            track: summarizeVideoTrackQuality(fallbackTrack),
+          });
+          return;
+        } catch (fallbackError) {
+          stopMediaStreamTracks(displayStream);
+          console.warn('[RemoteDesktopWebRtcHost] Warm desktop capture failed', {
+            captureKey,
+            error: nativeErrorMessage,
+            fallbackError:
+              fallbackError instanceof Error ? fallbackError.message : String(fallbackError),
+          });
+        }
         console.warn('[RemoteDesktopWebRtcHost] Warm desktop capture failed', {
           captureKey,
-          error: error instanceof Error ? error.message : String(error),
+          error: nativeErrorMessage,
         });
         scheduleRetry();
       } finally {
@@ -2503,6 +2695,51 @@ export function RemoteDesktopWebRtcHostProvider({
       };
 
       try {
+        const tryIpcFrameFallback = async (
+          reason: string,
+          resolutionHint?: DesktopCaptureResolutionHint
+        ): Promise<{ ok: true } | { ok: false; error: string }> => {
+          if (!isIpcFrameWebRtcFallbackEnabled()) {
+            return { ok: false, error: 'Desktop WebRTC IPC frame fallback is disabled' };
+          }
+          stopMediaStreamTracks(displayStream);
+          displayStream = null;
+          mediaCleanup?.();
+          mediaCleanup = null;
+          try {
+            const fallbackCapture = await createIpcFrameWebRtcMediaStream(normalizedRequest, {
+              width: resolutionHint?.width,
+              height: resolutionHint?.height,
+              fps: DESKTOP_WEBRTC_IPC_FRAME_FALLBACK_FPS,
+            });
+            displayStream = fallbackCapture.mediaStream;
+            mediaCleanup = fallbackCapture.cleanup;
+            logWebRtcHostInfo('IPC frame WebRTC fallback ready', {
+              sessionId: currentSessionId,
+              webrtcSessionId: request.webrtcSessionId,
+              streamId: request.streamId,
+              reason,
+              platform: navigator.platform,
+              resolutionHint,
+              videoTrackCount: displayStream.getVideoTracks().length,
+              startupMs: Date.now() - hostStartRequestedAt,
+            });
+            return { ok: true };
+          } catch (fallbackError) {
+            const fallbackMessage =
+              fallbackError instanceof Error ? fallbackError.message : String(fallbackError);
+            console.warn('[RemoteDesktopWebRtcHost] IPC frame WebRTC fallback failed', {
+              sessionId: currentSessionId,
+              webrtcSessionId: request.webrtcSessionId,
+              streamId: request.streamId,
+              reason,
+              platform: navigator.platform,
+              error: fallbackMessage,
+            });
+            return { ok: false, error: fallbackMessage };
+          }
+        };
+
         const requestScreenRecordingRecovery = async (): Promise<void> => {
           if (typeof window === 'undefined') {
             return;
@@ -2588,15 +2825,17 @@ export function RemoteDesktopWebRtcHostProvider({
             setDisplayMediaTarget &&
             typeof navigator.mediaDevices.getDisplayMedia === 'function'
           ) {
+            let targetResult: DesktopCaptureTargetResult | null = null;
+            let resolutionHint: Required<DesktopCaptureResolutionHint> | null = null;
             try {
-              const targetResult = await setDisplayMediaTarget(sourceLookupPayload);
+              targetResult = await setDisplayMediaTarget(sourceLookupPayload);
               if (!targetResult?.success) {
                 throw new Error(
                   targetResult?.error || 'Failed to register desktop display media target'
                 );
               }
               const getDisplayMediaStartedAt = Date.now();
-              const resolutionHint = getCaptureResolutionHintFromSource(targetResult);
+              resolutionHint = getCaptureResolutionHintFromSource(targetResult);
               displayStream = await navigator.mediaDevices.getDisplayMedia(
                 buildDisplayMediaCaptureConstraints(
                   request.captureSpeakerAudio === true,
@@ -2618,9 +2857,48 @@ export function RemoteDesktopWebRtcHostProvider({
                 requestedSpeakerAudio: request.captureSpeakerAudio === true,
                 track: summarizeVideoTrackQuality(displayMediaTrack),
               });
+              const displayMediaProgress = await waitForNativeCaptureProgress(displayStream);
+              if (!displayMediaProgress.ok) {
+                const fallbackReady = await tryIpcFrameFallback(
+                  'display_media_no_progress',
+                  resolutionHint ?? undefined
+                );
+                if (!fallbackReady.ok) {
+                  console.warn('[RemoteDesktopWebRtcHost] Display media produced no frame progress', {
+                    sessionId: currentSessionId,
+                    webrtcSessionId: request.webrtcSessionId,
+                    streamId: request.streamId,
+                    progress: displayMediaProgress,
+                    track: summarizeVideoTrackQuality(displayMediaTrack),
+                  });
+                }
+              }
             } catch (error) {
               stopMediaStreamTracks(displayStream);
               displayStream = null;
+              const nativeMessage = error instanceof Error ? error.message : String(error);
+              if (/could not start video source/i.test(nativeMessage)) {
+                const fallbackReady = await tryIpcFrameFallback(
+                  'display_media_video_source_failed',
+                  resolutionHint ?? undefined
+                );
+                if (fallbackReady.ok) {
+                  logWebRtcHostInfo('Recovered display media failure with IPC frame fallback', {
+                    sessionId: currentSessionId,
+                    webrtcSessionId: request.webrtcSessionId,
+                    streamId: request.streamId,
+                    streamType: request.streamType,
+                    platform: navigator.platform,
+                    error: nativeMessage,
+                  });
+                } else {
+                  await reportHostError({
+                    message: `Display media capture failed (${nativeMessage}); IPC frame fallback failed: ${fallbackReady.error}`,
+                    code: 'ipc_frame_fallback_failed',
+                    recoverable: true,
+                  });
+                }
+              }
               console.warn(
                 '[RemoteDesktopWebRtcHost] Display media capture failed; falling back to source-id capture',
                 {
@@ -2628,7 +2906,7 @@ export function RemoteDesktopWebRtcHostProvider({
                   webrtcSessionId: request.webrtcSessionId,
                   streamId: request.streamId,
                   streamType: request.streamType,
-                  error: error instanceof Error ? error.message : String(error),
+                  error: nativeMessage,
                 }
               );
             }
@@ -2683,9 +2961,9 @@ export function RemoteDesktopWebRtcHostProvider({
           });
 
           if (sourceResult?.success && typeof sourceResult.sourceId === 'string') {
+            const resolutionHint = getCaptureResolutionHintFromSource(sourceResult);
             try {
               const getUserMediaStartedAt = Date.now();
-              const resolutionHint = getCaptureResolutionHintFromSource(sourceResult);
               displayStream = await navigator.mediaDevices.getUserMedia(
                 buildDesktopCaptureConstraints(
                   sourceResult.sourceId,
@@ -2783,39 +3061,52 @@ export function RemoteDesktopWebRtcHostProvider({
                 );
               }
               if (!nativeProgress.ok && !nativeTrackLooksUsable) {
-                for (const track of displayStream.getTracks()) {
-                  try {
-                    track.stop();
-                  } catch {
-                    // Ignore cleanup races.
-                  }
+                const fallbackReady = await tryIpcFrameFallback(
+                  'native_capture_no_progress',
+                  resolutionHint ?? undefined
+                );
+                if (!fallbackReady.ok) {
+                  const message = `Native ${request.streamType ?? 'desktop'} WebRTC capture produced no frame progress`;
+                  await reportHostError({
+                    message: `${message}; IPC frame fallback failed: ${fallbackReady.error}`,
+                    code: 'ipc_frame_fallback_failed',
+                    recoverable: true,
+                  });
+                  throw new Error(message);
                 }
-                displayStream = null;
-                const message = `Native ${request.streamType ?? 'desktop'} WebRTC capture produced no frame progress`;
-                await reportHostError({
-                  message,
-                  code: 'native_capture_no_progress',
-                  recoverable: true,
-                });
-                throw new Error(message);
               }
             } catch (error) {
-              const failurePayload = getRemoteDesktopHostFailurePayload(error);
-              if (failurePayload?.permission === 'screen-recording') {
-                await reportHostError(failurePayload);
-                await requestScreenRecordingRecovery();
-                throw new Error(failurePayload.message);
+              const fallbackReady = await tryIpcFrameFallback(
+                'native_capture_failed',
+                resolutionHint ?? undefined
+              );
+              if (fallbackReady.ok) {
+                logWebRtcHostInfo('Recovered native capture failure with IPC frame fallback', {
+                  sessionId: currentSessionId,
+                  webrtcSessionId: request.webrtcSessionId,
+                  streamId: request.streamId,
+                  streamType: request.streamType,
+                  platform: navigator.platform,
+                  error: error instanceof Error ? error.message : String(error),
+                });
+              } else {
+                const failurePayload = getRemoteDesktopHostFailurePayload(error);
+                if (failurePayload?.permission === 'screen-recording') {
+                  await reportHostError(failurePayload);
+                  await requestScreenRecordingRecovery();
+                  throw new Error(failurePayload.message);
+                }
+                const message =
+                  error instanceof Error
+                    ? error.message
+                    : `Native ${request.streamType ?? 'desktop'} WebRTC capture failed`;
+                await reportHostError({
+                  message: `${message}; IPC frame fallback failed: ${fallbackReady.error}`,
+                  code: 'ipc_frame_fallback_failed',
+                  recoverable: true,
+                });
+                throw error;
               }
-              const message =
-                error instanceof Error
-                  ? error.message
-                  : `Native ${request.streamType ?? 'desktop'} WebRTC capture failed`;
-              await reportHostError({
-                message,
-                code: 'native_capture_failed',
-                recoverable: true,
-              });
-              throw error;
             }
           }
 
@@ -2823,12 +3114,29 @@ export function RemoteDesktopWebRtcHostProvider({
             const message =
               sourceResult?.error ||
               `No native ${request.streamType ?? 'desktop'} WebRTC capture source found`;
-            await reportHostError({
-              message,
-              code: 'native_capture_source_unavailable',
-              recoverable: true,
-            });
-            throw new Error(message);
+            const fallbackReady = await tryIpcFrameFallback(
+              'native_capture_source_unavailable',
+              sourceResult
+                ? (getCaptureResolutionHintFromSource(sourceResult) ?? undefined)
+                : undefined
+            );
+            if (fallbackReady.ok) {
+              logWebRtcHostInfo('Recovered missing native capture source with IPC frame fallback', {
+                sessionId: currentSessionId,
+                webrtcSessionId: request.webrtcSessionId,
+                streamId: request.streamId,
+                streamType: request.streamType,
+                platform: navigator.platform,
+                sourceError: message,
+              });
+            } else {
+              await reportHostError({
+                message: `${message}; IPC frame fallback failed: ${fallbackReady.error}`,
+                code: 'ipc_frame_fallback_failed',
+                recoverable: true,
+              });
+              throw new Error(message);
+            }
           }
         }
 
@@ -2991,6 +3299,66 @@ export function RemoteDesktopWebRtcHostProvider({
           }
           cleanupHostConnection(request.webrtcSessionId);
         };
+        const replaceCurrentVideoWithIpcFrameFallback = async (
+          reason: string,
+          resolutionHint?: DesktopCaptureResolutionHint
+        ): Promise<{ ok: true } | { ok: false; error: string }> => {
+          if (!isCurrentHost()) {
+            return { ok: false, error: 'Host connection is no longer current' };
+          }
+          try {
+            const fallbackCapture = await createIpcFrameWebRtcMediaStream(normalizedRequest, {
+              width: resolutionHint?.width,
+              height: resolutionHint?.height,
+              fps: DESKTOP_WEBRTC_IPC_FRAME_FALLBACK_FPS,
+            });
+            const [fallbackVideoTrack] = fallbackCapture.mediaStream.getVideoTracks();
+            if (!fallbackVideoTrack) {
+              fallbackCapture.cleanup();
+              return { ok: false, error: 'IPC frame fallback returned no video track' };
+            }
+            fallbackVideoTrack.contentHint = 'detail';
+            const videoSenders = peer
+              .getSenders()
+              .filter(sender => sender.track?.kind === 'video');
+            if (videoSenders.length === 0) {
+              fallbackCapture.cleanup();
+              return { ok: false, error: 'No video sender was available for fallback replacement' };
+            }
+            await Promise.all(videoSenders.map(sender => sender.replaceTrack(fallbackVideoTrack)));
+            const previousStream = displayStream;
+            const previousCleanup = mediaCleanup;
+            displayStream = fallbackCapture.mediaStream;
+            mediaCleanup = () => {
+              fallbackCapture.cleanup();
+              previousCleanup?.();
+            };
+            for (const oldTrack of previousStream?.getVideoTracks() ?? []) {
+              if (oldTrack !== fallbackVideoTrack) {
+                oldTrack.stop();
+              }
+            }
+            logWebRtcHostInfo('Recovered stalled native capture with IPC frame fallback', {
+              sessionId: currentSessionId,
+              webrtcSessionId: request.webrtcSessionId,
+              streamId: request.streamId,
+              reason,
+              resolutionHint,
+              replacedSenderCount: videoSenders.length,
+            });
+            return { ok: true };
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            console.warn('[RemoteDesktopWebRtcHost] Failed to replace stalled capture with fallback', {
+              sessionId: currentSessionId,
+              webrtcSessionId: request.webrtcSessionId,
+              streamId: request.streamId,
+              reason,
+              error: message,
+            });
+            return { ok: false, error: message };
+          }
+        };
         const markDisconnectedGraceStarted = () => {
           if (connection.disconnectedAt == null) {
             connection.disconnectedAt = Date.now();
@@ -3007,19 +3375,36 @@ export function RemoteDesktopWebRtcHostProvider({
           if (!isCurrentHost()) {
             return;
           }
-          void reportHostError({
-            message: `Native ${request.streamType ?? 'desktop'} WebRTC capture stalled`,
-            code: reason,
-            recoverable: true,
-          }).catch(() => {});
-          console.warn('[RemoteDesktopWebRtcHost] Closing stalled host session for recovery', {
-            sessionId: currentSessionId,
-            streamId: request.streamId,
-            webrtcSessionId: request.webrtcSessionId,
-            reason,
-            ...payload,
+          const resolutionHint =
+            typeof payload?.trackSettings === 'object' && payload.trackSettings !== null
+              ? {
+                  width: getFiniteNumber((payload.trackSettings as MediaTrackSettings).width),
+                  height: getFiniteNumber((payload.trackSettings as MediaTrackSettings).height),
+                }
+              : undefined;
+          void replaceCurrentVideoWithIpcFrameFallback(reason, resolutionHint).then(result => {
+            if (!isCurrentHost()) {
+              return;
+            }
+            if (result.ok) {
+              connection.recoveringStalledCapture = false;
+              return;
+            }
+            void reportHostError({
+              message: `Native ${request.streamType ?? 'desktop'} WebRTC capture stalled; IPC frame fallback failed: ${result.error}`,
+              code: 'ipc_frame_fallback_failed',
+              recoverable: true,
+            }).catch(() => {});
+            console.warn('[RemoteDesktopWebRtcHost] Closing stalled host session after fallback failed', {
+              sessionId: currentSessionId,
+              streamId: request.streamId,
+              webrtcSessionId: request.webrtcSessionId,
+              reason,
+              fallbackError: result.error,
+              ...payload,
+            });
+            stopHostForCurrentRequest({ markSessionClosed: true });
           });
-          stopHostForCurrentRequest({ markSessionClosed: true });
         };
         for (const track of displayStream.getVideoTracks()) {
           track.addEventListener('mute', () => {

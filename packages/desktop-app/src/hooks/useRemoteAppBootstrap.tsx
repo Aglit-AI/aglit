@@ -75,10 +75,14 @@ import {
   checkRemoteSurfaceAuth,
 } from '../utils/remoteSurfaceAuthApi';
 
-const clearStaleRemoteWorkspaceSessionState = (): void => {
+const clearStaleRemoteWorkspaceSessionState = (
+  options: { clearPublicAuth?: boolean } = {}
+): void => {
   clearRemoteSessionToken();
   clearRemoteSessionId();
-  clearPublicChatAuthSessionId();
+  if (options.clearPublicAuth === true) {
+    clearPublicChatAuthSessionId();
+  }
 };
 
 const getTimingNow = (): number =>

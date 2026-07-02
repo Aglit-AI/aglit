@@ -96,6 +96,8 @@ const toMeaningfulScopePart = (...values: Array<string | undefined>): string | n
 };
 
 const toPrimaryWorkspaceName = (workspace: AglitWorkspace): string => workspace.label;
+const toWorkspaceEmployeeName = (workspace: AglitWorkspace): string =>
+  workspace.primaryAssistantName?.trim() || toPrimaryWorkspaceName(workspace);
 
 const normalizeDevicePreviewSrc = (
   src: string,
@@ -144,6 +146,21 @@ const normalizeDevicePreviewSrc = (
   } catch {
     return trimmed;
   }
+};
+
+const buildDeviceLatestFramePreviewSrc = (options: {
+  deviceId: string;
+  workspaceId: string;
+}): string => {
+  const params = new URLSearchParams({
+    agentId: 'root-agent',
+    deviceId: options.deviceId,
+  });
+  const workspaceId = options.workspaceId.trim();
+  if (workspaceId) {
+    params.set('workspaceId', workspaceId);
+  }
+  return `/remote-access/api/session-assets/sessions/device-latest-frame/desktop/latest.png?${params.toString()}`;
 };
 
 const appendDevicePreviewVersionParam = (
@@ -840,8 +857,8 @@ export function RemoteWorkspaceDeviceSelector({
           (workspaceOptionDeviceCounts.get(workspace.id) ?? 0) > 1;
         const workspaceLabel =
           managedWorkspace?.primaryAssistantName?.trim() ||
-          workspaceDeviceLabels?.[workspace.id]?.trim() ||
           workspace.primaryAssistantName?.trim() ||
+          workspaceDeviceLabels?.[workspace.id]?.trim() ||
           toPrimaryWorkspaceName(workspace);
         const preferredEmailLocalPart = isEnterpriseDevice
           ? toEmailLocalPart(hasMultipleDevicesForWorkspace ? employeeName : workspaceLabel)
@@ -900,7 +917,7 @@ export function RemoteWorkspaceDeviceSelector({
     visibleFlattenedWorkspaceOptions[0];
   const selectedLabel =
     flattenedSelectedOption?.label ||
-    (selectedWorkspace ? toPrimaryWorkspaceName(selectedWorkspace) : selectedDeviceLabel);
+    (selectedWorkspace ? toWorkspaceEmployeeName(selectedWorkspace) : selectedDeviceLabel);
   const pendingEmployeeSelectionLabel = pendingEmployeeSelection?.label.trim() || null;
   const visibleEmployeeSelectionLabel = pendingEmployeeSelectionLabel
     ? `Contacting ${pendingEmployeeSelectionLabel}...`
@@ -996,7 +1013,7 @@ export function RemoteWorkspaceDeviceSelector({
         )
       : selectedLabel;
     return (
-      <div ref={containerRef} className="relative w-full max-w-[14rem] shrink-0">
+      <div ref={containerRef} className="relative min-w-0 w-full max-w-[14rem] shrink">
         <button
           type="button"
           onClick={() => {
@@ -1044,7 +1061,7 @@ export function RemoteWorkspaceDeviceSelector({
             setIsOpen(true);
             refreshSelectorOptionsInBackground();
           }}
-          className={`relative flex min-h-12 w-full items-center gap-2 overflow-hidden rounded-[12px] border border-neutral-300 bg-white px-3 py-1.5 text-left text-neutral-950 shadow-sm transition duration-200 hover:border-neutral-400 hover:bg-white focus:outline-none focus-visible:border-neutral-500 focus-visible:ring-2 focus-visible:ring-neutral-900/10 ${
+          className={`relative flex min-h-12 w-full min-w-0 items-center gap-2 overflow-hidden rounded-[12px] border border-neutral-300 bg-white px-3 py-1.5 text-left text-neutral-950 shadow-sm transition duration-200 hover:border-neutral-400 hover:bg-white focus:outline-none focus-visible:border-neutral-500 focus-visible:ring-2 focus-visible:ring-neutral-900/10 ${
             pendingEmployeeSelection ? 'border-neutral-400 bg-neutral-50 shadow-md' : ''
           }`}
           aria-haspopup="dialog"
@@ -1082,7 +1099,7 @@ export function RemoteWorkspaceDeviceSelector({
         </button>
 
         {isOpen ? (
-          <div className="absolute left-0 top-[calc(100%+0.6rem)] z-[1000] flex max-h-[min(30rem,calc(100vh-7rem))] w-[24rem] max-w-[min(24rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-[20px] border border-neutral-200 bg-white p-2 text-neutral-950 shadow-xl">
+          <div className="absolute left-0 top-[calc(100%+0.6rem)] z-[1000] flex max-h-[min(30rem,calc(100vh-7rem))] w-[24rem] max-w-[min(24rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-[20px] border border-neutral-200 bg-white p-2 text-neutral-950 shadow-xl max-sm:fixed max-sm:left-2 max-sm:right-2 max-sm:top-20 max-sm:w-auto max-sm:max-w-none">
             <div className="flex items-center justify-between gap-3 px-2 py-1.5">
               <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-neutral-500">
                 Employees
@@ -1100,22 +1117,26 @@ export function RemoteWorkspaceDeviceSelector({
                     pendingEmployeeSelection?.workspaceId === workspace.id &&
                     pendingEmployeeSelection.deviceId === device.deviceId;
                   const metaLine = option.description.trim();
+                  const deviceWorkspaceId = workspace.id || selectedWorkspaceId;
                   const rawDevicePreviewSrc =
-                    devicePreviewSrcs?.[device.deviceId] || device.lastDesktopFrameUrl;
+                    devicePreviewSrcs?.[device.deviceId] ||
+                    device.lastDesktopFrameUrl ||
+                    buildDeviceLatestFramePreviewSrc({
+                      deviceId: device.deviceId,
+                      workspaceId: deviceWorkspaceId,
+                    });
                   const normalizedDevicePreviewSrc =
                     typeof rawDevicePreviewSrc === 'string' && rawDevicePreviewSrc.trim().length > 0
                       ? normalizeDevicePreviewSrc(rawDevicePreviewSrc, {
                           deviceId: device.deviceId,
-                          workspaceId: workspace.id || selectedWorkspaceId,
+                          workspaceId: deviceWorkspaceId,
                         })
                       : null;
                   const devicePreviewSrc = normalizedDevicePreviewSrc
-                    ? isDeviceLatestFramePreviewSrc(normalizedDevicePreviewSrc)
-                      ? normalizedDevicePreviewSrc
-                      : appendDevicePreviewVersionParam(
-                          normalizedDevicePreviewSrc,
-                          device.lastDesktopFrameUpdatedAt
-                        )
+                    ? appendDevicePreviewVersionParam(
+                        normalizedDevicePreviewSrc,
+                        device.lastDesktopFrameUpdatedAt
+                      )
                     : null;
                   const devicePreviewFailureKey = `${device.deviceId}:${workspace.id}:${
                     isDeviceLatestFramePreviewSrc(devicePreviewSrc)
@@ -1162,7 +1183,7 @@ export function RemoteWorkspaceDeviceSelector({
                           }
                           setIsOpen(false);
                         }}
-                        className={`flex w-full items-center gap-3 rounded-[14px] border py-2.5 pl-3 text-left transition ${
+                        className={`flex w-full min-w-0 items-center gap-3 rounded-[14px] border py-2.5 pl-3 text-left transition ${
                           isSelected
                             ? 'border-neutral-300 bg-neutral-100'
                             : isPendingSelection

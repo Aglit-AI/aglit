@@ -1,3 +1,7 @@
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+
 import { IphoneTool } from './iphone-tool';
 
 const textResponse = (payload: unknown, init?: { status?: number }): Response =>
@@ -14,9 +18,21 @@ const resultText = (result: Awaited<ReturnType<IphoneTool['execute']>>): string 
 
 describe('IphoneTool device access', () => {
   const originalFetch = global.fetch;
+  const originalManagedDeviceId = process.env.AGLIT_MANAGED_DEVICE_ID;
+  const originalUserDataPath = process.env.AGLIT_USER_DATA_PATH;
 
   afterEach(() => {
     global.fetch = originalFetch;
+    if (originalManagedDeviceId === undefined) {
+      delete process.env.AGLIT_MANAGED_DEVICE_ID;
+    } else {
+      process.env.AGLIT_MANAGED_DEVICE_ID = originalManagedDeviceId;
+    }
+    if (originalUserDataPath === undefined) {
+      delete process.env.AGLIT_USER_DATA_PATH;
+    } else {
+      process.env.AGLIT_USER_DATA_PATH = originalUserDataPath;
+    }
     jest.restoreAllMocks();
   });
 
@@ -46,6 +62,7 @@ describe('IphoneTool device access', () => {
   });
 
   it('fails device actions when the host bridge has no connected iPhone', async () => {
+    process.env.AGLIT_MANAGED_DEVICE_ID = 'unknown-managed-device';
     global.fetch = jest.fn(async (url: string | URL | Request) => {
       const rawUrl = typeof url === 'string' ? url : url instanceof URL ? url.toString() : url.url;
       if (rawUrl.endsWith('/devices')) {
@@ -57,11 +74,90 @@ describe('IphoneTool device access', () => {
     const result = await new IphoneTool().execute({
       action: 'launch',
       bundleId: 'ai.aglit.mobile',
+      bridgeUrl: 'http://127.0.0.1:1',
     });
 
     expect(result.isError).toBe(true);
     expect(resultText(result)).toContain('No connected iPhone');
     expect(global.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('includes configured managed-device iPhones when the bridge list is empty', async () => {
+    process.env.AGLIT_MANAGED_DEVICE_ID = '6274c588cc041450';
+    global.fetch = jest.fn(async (url: string | URL | Request) => {
+      const rawUrl = typeof url === 'string' ? url : url instanceof URL ? url.toString() : url.url;
+      if (rawUrl.endsWith('/devices')) {
+        return textResponse({ ok: true, devices: [] });
+      }
+      return textResponse({ ok: false, error: `Unexpected URL ${rawUrl}` }, { status: 500 });
+    }) as typeof fetch;
+
+    const result = await new IphoneTool().execute({ action: 'list' });
+
+    expect(result.isError).toBe(false);
+    expect((result._meta as any)?.result).toMatchObject({
+      devices: [],
+      configuredDevices: [
+        expect.objectContaining({
+          udid: '00000000-0000000000000000',
+          configured: true,
+        }),
+      ],
+    });
+    expect(resultText(result)).toContain('0 devices available');
+  });
+
+  it('includes the Agle configured iPhone when the packaged runtime cannot read the registry file', async () => {
+    process.env.AGLIT_MANAGED_DEVICE_ID = '6274c588cc041450';
+    jest.spyOn(IphoneTool.prototype as any, 'readManagedDeviceRegistry').mockReturnValue([]);
+    global.fetch = jest.fn(async (url: string | URL | Request) => {
+      const rawUrl = typeof url === 'string' ? url : url instanceof URL ? url.toString() : url.url;
+      if (rawUrl.endsWith('/devices')) {
+        return textResponse({ ok: true, devices: [] });
+      }
+      return textResponse({ ok: false, error: `Unexpected URL ${rawUrl}` }, { status: 500 });
+    }) as typeof fetch;
+
+    const result = await new IphoneTool().execute({ action: 'list' });
+
+    expect(result.isError).toBe(false);
+    expect((result._meta as any)?.result).toMatchObject({
+      devices: [],
+      configuredDevices: [
+        expect.objectContaining({
+          udid: '00000000-0000000000000000',
+          bridgeUrl: 'http://192.168.64.1:51873',
+          bundleId: 'ai.aglit.mobile',
+          configured: true,
+        }),
+      ],
+    });
+  });
+
+  it('uses configured managed-device UDID as a direct retry fallback', async () => {
+    process.env.AGLIT_MANAGED_DEVICE_ID = '6274c588cc041450';
+    global.fetch = jest.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const rawUrl = typeof url === 'string' ? url : url instanceof URL ? url.toString() : url.url;
+      if (rawUrl.endsWith('/devices')) {
+        return textResponse({ ok: true, devices: [] });
+      }
+      if (rawUrl.endsWith('/launch')) {
+        return textResponse({ ok: false, error: 'Device not found', requestBody: init?.body });
+      }
+      return textResponse({ ok: false, error: `Unexpected URL ${rawUrl}` }, { status: 500 });
+    }) as typeof fetch;
+
+    const result = await new IphoneTool().execute({
+      action: 'launch',
+      bundleId: 'ai.aglit.mobile',
+    });
+
+    expect(result.isError).toBe(true);
+    expect(resultText(result)).toContain('Device not found');
+    expect(JSON.parse(String((global.fetch as jest.Mock).mock.calls[1][1]?.body))).toMatchObject({
+      udid: '00000000-0000000000000000',
+      bundleId: 'ai.aglit.mobile',
+    });
   });
 
   it('rejects caller-supplied UDIDs that are not currently listed by the bridge', async () => {
@@ -115,6 +211,43 @@ describe('IphoneTool device access', () => {
       launched: true,
     });
     expect(global.fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('stores screenshots in the session directory when outputPath is omitted', async () => {
+    const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-iphone-tool-test-'));
+    process.env.AGLIT_USER_DATA_PATH = userDataPath;
+    const pngBase64 = Buffer.from('fake-png').toString('base64');
+    global.fetch = jest.fn(async (url: string | URL | Request) => {
+      const rawUrl = typeof url === 'string' ? url : url instanceof URL ? url.toString() : url.url;
+      if (rawUrl.endsWith('/devices')) {
+        return textResponse({
+          ok: true,
+          devices: [{ udid: 'connected-udid', name: 'Aglit iPhone' }],
+        });
+      }
+      if (rawUrl.endsWith('/screenshot')) {
+        return textResponse({ ok: true, pngBase64 });
+      }
+      return textResponse({ ok: false, error: `Unexpected URL ${rawUrl}` }, { status: 500 });
+    }) as typeof fetch;
+
+    const result = await new IphoneTool().execute(
+      {
+        action: 'screenshot',
+        udid: 'connected-udid',
+      },
+      {
+        id: 'tool-1',
+        agentId: 'root-agent',
+        sessionId: 'iphone-session',
+      }
+    );
+
+    expect(result.isError).toBe(false);
+    const outputPath = (result._meta as any)?.result?.outputPath;
+    expect(outputPath).toContain(path.join(userDataPath, 'sessions', 'iphone-session', 'iphone'));
+    expect(fs.readFileSync(outputPath, 'utf8')).toBe('fake-png');
+    expect((result._meta as any)?.result?.pngBase64).toBeUndefined();
   });
 
   it('returns a tool error when the connected iPhone is locked and unlock fails', async () => {
@@ -174,5 +307,230 @@ describe('IphoneTool device access', () => {
 
     expect(result.isError).toBe(true);
     expect(resultText(result)).toContain('Host iOS bridge POST /screenshot timed out');
+  });
+
+  it('launches Expo dev client with normalized dev-client URL parameters', async () => {
+    global.fetch = jest.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const rawUrl = typeof url === 'string' ? url : url instanceof URL ? url.toString() : url.url;
+      if (rawUrl.endsWith('/devices')) {
+        return textResponse({
+          ok: true,
+          devices: [{ udid: 'connected-udid', name: 'Aglit iPhone' }],
+        });
+      }
+      if (rawUrl.endsWith('/launch')) {
+        return textResponse({ ok: true, requestBody: init?.body });
+      }
+      return textResponse({ ok: false, error: `Unexpected URL ${rawUrl}` }, { status: 500 });
+    }) as typeof fetch;
+
+    const result = await new IphoneTool().execute({
+      action: 'launch_dev_client',
+      udid: 'connected-udid',
+      bundleId: 'ai.aglit.mobile',
+      initialUrl: 'https://abc.exp.direct',
+    });
+
+    expect(result.isError).toBe(false);
+    const body = JSON.parse(String((global.fetch as jest.Mock).mock.calls[1][1]?.body));
+    expect(body).toMatchObject({
+      udid: 'connected-udid',
+      bundleId: 'ai.aglit.mobile',
+    });
+    expect(body.env.AGLIT_EXPO_INITIAL_URL).toContain('disableOnboarding=1');
+    expect(body.env.AGLIT_EXPO_INITIAL_URL).toContain('lazy=false');
+    expect(body.payloadUrl).toContain('expo-development-client');
+  });
+
+  it('sets a native text field value through p1_iphone', async () => {
+    global.fetch = jest.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const rawUrl = typeof url === 'string' ? url : url instanceof URL ? url.toString() : url.url;
+      if (rawUrl.endsWith('/devices')) {
+        return textResponse({
+          ok: true,
+          devices: [{ udid: 'connected-udid', name: 'Aglit iPhone' }],
+        });
+      }
+      if (rawUrl.endsWith('/mobile-action')) {
+        return textResponse({ ok: true, requestBody: init?.body });
+      }
+      return textResponse({ ok: false, error: `Unexpected URL ${rawUrl}` }, { status: 500 });
+    }) as typeof fetch;
+
+    const result = await new IphoneTool().execute({
+      action: 'set_value',
+      udid: 'connected-udid',
+      text: 'http://192.168.8.169:28084',
+      selector: 'XCUIElementTypeTextField',
+    });
+
+    expect(result.isError).toBe(false);
+    const body = JSON.parse(String((global.fetch as jest.Mock).mock.calls[1][1]?.body));
+    expect(body).toMatchObject({
+      udid: 'connected-udid',
+      action: 'set-value',
+      text: 'http://192.168.8.169:28084',
+      selector: 'XCUIElementTypeTextField',
+    });
+  });
+
+  it('returns accessibility source through p1_iphone', async () => {
+    global.fetch = jest.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const rawUrl = typeof url === 'string' ? url : url instanceof URL ? url.toString() : url.url;
+      if (rawUrl.endsWith('/devices')) {
+        return textResponse({
+          ok: true,
+          devices: [{ udid: 'connected-udid', name: 'Aglit iPhone' }],
+        });
+      }
+      if (rawUrl.endsWith('/mobile-action')) {
+        return textResponse({
+          ok: true,
+          source: '<XCUIElementTypeApplication name="Aglit AI" />',
+          requestBody: init?.body,
+        });
+      }
+      return textResponse({ ok: false, error: `Unexpected URL ${rawUrl}` }, { status: 500 });
+    }) as typeof fetch;
+
+    const result = await new IphoneTool().execute({
+      action: 'source',
+      udid: 'connected-udid',
+      bundleId: 'ai.aglit.mobile',
+    });
+
+    expect(result.isError).toBe(false);
+    expect((result._meta as any)?.result).toMatchObject({
+      action: 'source',
+      success: true,
+      source: '<XCUIElementTypeApplication name="Aglit AI" />',
+    });
+    const body = JSON.parse(String((global.fetch as jest.Mock).mock.calls[1][1]?.body));
+    expect(body).toMatchObject({
+      udid: 'connected-udid',
+      action: 'source',
+      bundleId: 'ai.aglit.mobile',
+    });
+  });
+
+  it('starts a host Metro proxy through p1_iphone', async () => {
+    global.fetch = jest.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const rawUrl = typeof url === 'string' ? url : url instanceof URL ? url.toString() : url.url;
+      if (rawUrl.endsWith('/metro-proxy/start')) {
+        return textResponse({
+          ok: true,
+          url: 'http://192.168.8.169:28084',
+          requestBody: init?.body,
+        });
+      }
+      return textResponse({ ok: false, error: `Unexpected URL ${rawUrl}` }, { status: 500 });
+    }) as typeof fetch;
+
+    const result = await new IphoneTool().execute({
+      action: 'start_metro_proxy',
+      targetHost: 'TAILNET_IP',
+      targetPort: 8081,
+      listenHost: '0.0.0.0',
+      listenPort: 28084,
+      advertisedHost: '192.168.8.169',
+    });
+
+    expect(result.isError).toBe(false);
+    const body = JSON.parse(String((global.fetch as jest.Mock).mock.calls[0][1]?.body));
+    expect(body).toMatchObject({
+      targetHost: 'TAILNET_IP',
+      targetPort: 8081,
+      listenHost: '0.0.0.0',
+      listenPort: 28084,
+      advertisedHost: '192.168.8.169',
+    });
+  });
+
+  it('captures a screenshot series through p1_iphone', async () => {
+    const writeFileSync = jest.spyOn(require('fs'), 'writeFileSync').mockImplementation(() => {});
+    global.fetch = jest.fn(async (url: string | URL | Request) => {
+      const rawUrl = typeof url === 'string' ? url : url instanceof URL ? url.toString() : url.url;
+      if (rawUrl.endsWith('/devices')) {
+        return textResponse({
+          ok: true,
+          devices: [{ udid: 'connected-udid', name: 'Aglit iPhone' }],
+        });
+      }
+      if (rawUrl.endsWith('/screenshot')) {
+        return textResponse({
+          ok: true,
+          pngBase64: Buffer.from('png').toString('base64'),
+          backend: 'test-screenshot',
+        });
+      }
+      return textResponse({ ok: false, error: `Unexpected URL ${rawUrl}` }, { status: 500 });
+    }) as typeof fetch;
+
+    const result = await new IphoneTool().execute({
+      action: 'screenshot_series',
+      udid: 'connected-udid',
+      outputPrefix: '/tmp/iphone-series',
+      count: 2,
+      intervalMs: 1000,
+    });
+
+    expect(result.isError).toBe(false);
+    expect((result._meta as any)?.result).toMatchObject({
+      action: 'screenshot_series',
+      success: true,
+      captures: [
+        { ok: true, outputPath: '/tmp/iphone-series-01.png' },
+        { ok: true, outputPath: '/tmp/iphone-series-02.png' },
+      ],
+    });
+    expect(writeFileSync).toHaveBeenCalledTimes(2);
+  });
+
+  it('taps and captures follow-up screenshots through p1_iphone', async () => {
+    jest.spyOn(require('fs'), 'writeFileSync').mockImplementation(() => {});
+    global.fetch = jest.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const rawUrl = typeof url === 'string' ? url : url instanceof URL ? url.toString() : url.url;
+      if (rawUrl.endsWith('/devices')) {
+        return textResponse({
+          ok: true,
+          devices: [{ udid: 'connected-udid', name: 'Aglit iPhone' }],
+        });
+      }
+      if (rawUrl.endsWith('/mobile-action')) {
+        return textResponse({ ok: true, requestBody: init?.body });
+      }
+      if (rawUrl.endsWith('/screenshot')) {
+        return textResponse({
+          ok: true,
+          pngBase64: Buffer.from('png').toString('base64'),
+          backend: 'test-screenshot',
+        });
+      }
+      return textResponse({ ok: false, error: `Unexpected URL ${rawUrl}` }, { status: 500 });
+    }) as typeof fetch;
+
+    const result = await new IphoneTool().execute({
+      action: 'tap_and_watch',
+      udid: 'connected-udid',
+      x: 590,
+      y: 1090,
+      outputPrefix: '/tmp/iphone-tap-watch',
+      count: 1,
+      intervalMs: 1000,
+    });
+
+    expect(result.isError).toBe(false);
+    const tapBody = JSON.parse(String((global.fetch as jest.Mock).mock.calls[1][1]?.body));
+    expect(tapBody).toMatchObject({
+      udid: 'connected-udid',
+      action: 'tap',
+      x: 590,
+      y: 1090,
+    });
+    expect((result._meta as any)?.result).toMatchObject({
+      action: 'tap_and_watch',
+      success: true,
+      captures: [{ ok: true, outputPath: '/tmp/iphone-tap-watch-01.png' }],
+    });
   });
 });

@@ -13,7 +13,6 @@ import {
 } from '@/components/aglit/aglitWorkspaceModel';
 import { type AttachmentPayload, ROOT_AGENT_ID } from '@/components/chat/dialog/types';
 import { useLiveStreams } from '@/components/chat/dialog/useLiveStreams';
-import { CollapsedStreamPreview } from '@/components/chat/live-stream/CollapsedStreamPreview';
 import { LiveStreamWindow } from '@/components/chat/live-stream/LiveStreamWindow';
 import {
   getWebRtcLiveStreamKey,
@@ -56,6 +55,7 @@ import {
   matchesWorkspaceAgent,
   resolveManagedTaskSource,
 } from '@/utils/aglitWorkspace';
+import { resolveRemoteWorkspaceScopeId } from '@/utils/remoteWorkspaceScope';
 
 import React from 'react';
 
@@ -137,7 +137,11 @@ import { useSessionConversationStore } from '../stores/sessionConversationStore'
 import { useSessionNavigationStore } from '../stores/sessionNavigationStore';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import type { ApiAgent } from '../types/api';
-import { hasMobileRemoteAuthMaterial } from '../utils/mobileEmbed';
+import {
+  detectMobileEmbed,
+  hasMobileRemoteAuthMaterial,
+  requestMobileRemoteSessionMaterial,
+} from '../utils/mobileEmbed';
 import {
   isRemoteScopedLocation,
   navigateToRemoteScopedChatSession,
@@ -629,31 +633,6 @@ const liveStreamHasVisualFrame = (stream: LiveStream): boolean =>
   Array.isArray(stream.frames) &&
   stream.frames.some(frame => frame?.type === 'visual' && frame.path);
 
-const liveStreamHasRenderablePreviewFrame = (stream: LiveStream): boolean =>
-  Array.isArray(stream.frames) &&
-  stream.frames.some(frame => {
-    if (!frame) {
-      return false;
-    }
-    if (frame.type === 'terminal') {
-      return typeof frame.path === 'string' && frame.path.trim().length > 0;
-    }
-    if (frame.type !== 'visual') {
-      return false;
-    }
-    const visualFrame = frame as VisualFrame & {
-      localUri?: unknown;
-      sessionAssetUri?: unknown;
-      url?: unknown;
-    };
-    return [
-      visualFrame.sessionAssetUri,
-      visualFrame.path,
-      visualFrame.url,
-      visualFrame.localUri,
-    ].some(value => typeof value === 'string' && value.trim().length > 0);
-  });
-
 const configuredStreamHasActiveLiveMatch = (
   configuredStream: WorkspaceConfiguredStream,
   liveStreams: LiveStream[]
@@ -1074,22 +1053,6 @@ const NewChatFocusedStreamStage = React.memo(function NewChatFocusedStreamStage(
   onOpenComputer,
 }: NewChatFocusedStreamStageProps) {
   const hasPrimarySurface = Boolean(primaryStream || primaryConfiguredStream);
-  const visiblePreviewStreams = React.useMemo(() => {
-    if (chatOpen) {
-      return [];
-    }
-    const renderableStreams = allStreams.filter(liveStreamHasRenderablePreviewFrame);
-    if (!primaryStream) {
-      return renderableStreams;
-    }
-    return renderableStreams.filter(
-      stream =>
-        stream.streamId !== primaryStream.streamId ||
-        (stream.sessionId &&
-          primaryStream.sessionId &&
-          stream.sessionId !== primaryStream.sessionId)
-    );
-  }, [allStreams, chatOpen, primaryStream]);
   React.useEffect(() => {
     debugNewChatStreams('focused-stage-render', {
       hasPrimarySurface,
@@ -1128,16 +1091,13 @@ const NewChatFocusedStreamStage = React.memo(function NewChatFocusedStreamStage(
     : 'Desktop';
   const primaryStateText = primaryLaunchState === 'error' ? 'Needs attention' : 'Connecting...';
   return (
-    <div
-      className={`aglit-new-chat-stream-focused-layout ${
-        visiblePreviewStreams.length > 0 ? 'has-preview-rail' : ''
-      }`}
-    >
+    <div className="aglit-new-chat-stream-focused-layout">
       {primaryStream ? (
         <div className="aglit-new-chat-stream-primary">
           <LiveStreamWindow
             event={primaryStream}
             attachmentSessionId={attachmentSessionId ?? undefined}
+            signalingSessionId={primaryStream.sessionId ?? attachmentSessionId ?? undefined}
             variant="full"
             showControls={true}
             borderless={true}
@@ -1147,6 +1107,8 @@ const NewChatFocusedStreamStage = React.memo(function NewChatFocusedStreamStage(
               onToggleFullscreen(primaryStream.streamId);
             }}
             isFullscreenOverride={fullscreenLiveStreamId === primaryStream.streamId}
+            fullBleed={true}
+            suppressInternalLandscapeRotation
             showDesktopActionControls={fullscreenLiveStreamId === primaryStream.streamId}
             showAppPickerControl={false}
             workspaceId={workspaceId}
@@ -1179,36 +1141,6 @@ const NewChatFocusedStreamStage = React.memo(function NewChatFocusedStreamStage(
               <span className="aglit-new-chat-primary-loading-state">{primaryStateText}</span>
             </span>
           </div>
-        </div>
-      ) : null}
-      {visiblePreviewStreams.length > 0 ? (
-        <div className="aglit-new-chat-stream-preview-rail" aria-label="Live streams">
-          {visiblePreviewStreams.map(stream => {
-            const previewSessionId =
-              stream.sessionId ?? attachmentSessionId ?? primaryStream?.sessionId;
-            if (!previewSessionId) {
-              return null;
-            }
-            return (
-              <CollapsedStreamPreview
-                key={`${previewSessionId}:${stream.streamId}`}
-                sessionId={previewSessionId}
-                streamId={stream.streamId}
-                displayName={stream.displayName ?? stream.windowName ?? stream.appName ?? null}
-                workspaceId={workspaceId}
-                deviceId={deviceId}
-                selected={
-                  primaryStream
-                    ? stream.streamId === primaryStream.streamId &&
-                      (!stream.sessionId ||
-                        !primaryStream.sessionId ||
-                        stream.sessionId === primaryStream.sessionId)
-                    : false
-                }
-                onExpand={() => onOpenStream(previewSessionId, stream.streamId)}
-              />
-            );
-          })}
         </div>
       ) : null}
     </div>
@@ -1666,7 +1598,6 @@ const MAX_SUGGESTION_RAIL_ITEMS = 36;
 const EXAMPLE_PHRASE_ROTATION_INTERVAL_MS = 9000;
 const MAX_PLACEHOLDER_EXAMPLE_PHRASE_CHARS = 72;
 const MAX_RAIL_EXAMPLE_PHRASE_CHARS = 80;
-const ENABLE_NEW_CHAT_TASK_RAIL = false;
 
 const REQUEST_STYLE_TASK_KEYWORDS = [
   'brief',
@@ -2062,17 +1993,42 @@ export const NewChatPage = React.memo(function NewChatPage() {
     (remoteScopeWorkspaceId && remoteScopeWorkspaceId.trim().length > 0) ||
     (forcedReferenceId && forcedReferenceId.trim().length > 0)
   );
-  const resolvedRemoteWorkspaceId = forcedReferenceId || routeWorkspaceId || null;
+  const resolvedRemoteWorkspaceId = resolveRemoteWorkspaceScopeId({
+    routeWorkspaceId,
+    remoteScopeWorkspaceId,
+    forcedReferenceId,
+  });
   const isDefaultSelectedWorkspace = isDefaultWorkspace(selectedWorkspace);
   const canonicalSelectedWorkspaceId = isDefaultSelectedWorkspace
     ? null
     : resolveWorkspaceCanonicalId(selectedWorkspace);
   const selectedWorkspaceTaskScopeId =
     resolvedRemoteWorkspaceId || canonicalSelectedWorkspaceId || null;
+  const effectiveRemoteWorkspaceTaskScopeId = React.useMemo(() => {
+    if (selectedWorkspaceTaskScopeId) {
+      return selectedWorkspaceTaskScopeId;
+    }
+    if (!isRemoteScopedPage) {
+      return null;
+    }
+    return (
+      remoteHeaderWorkspaces.find(workspace => !isDefaultWorkspace(workspace))?.id ??
+      (!isDefaultWorkspace(selectedWorkspace) ? selectedWorkspace.id : null)
+    );
+  }, [isRemoteScopedPage, remoteHeaderWorkspaces, selectedWorkspace, selectedWorkspaceTaskScopeId]);
+  const effectiveRemoteDeviceId =
+    routeDeviceId?.trim() ||
+    remoteScopeDeviceId?.trim() ||
+    remoteHeaderSelectedDeviceId?.trim() ||
+    null;
   const referencesBySlug = React.useMemo(() => createReferencesBySlug(references), [references]);
-  const workspaceReferenceResources = useWorkspaceReferenceResources(
-    isDefaultSelectedWorkspace ? null : canonicalSelectedWorkspaceId
-  );
+  const workspaceReferenceResourceScopeId =
+    isRemoteScopedPage && effectiveRemoteWorkspaceTaskScopeId
+      ? effectiveRemoteWorkspaceTaskScopeId
+      : isDefaultSelectedWorkspace
+        ? null
+        : canonicalSelectedWorkspaceId;
+  const workspaceReferenceResources = useWorkspaceReferenceResources(workspaceReferenceResourceScopeId);
   const primaryAssistantId = React.useMemo(() => {
     const normalizedPrimaryAssistantId = normalizePrimaryAssistantAgentId(
       selectedWorkspace.primaryAssistantAgentId
@@ -2080,14 +2036,34 @@ export const NewChatPage = React.memo(function NewChatPage() {
     const resolvedRemotePrimaryAssistantId = normalizePrimaryAssistantAgentId(
       remoteResolvedContext?.resolvedAgentId
     );
+    const resourcePrimaryAssistantId =
+      isRemoteScopedPage && workspaceReferenceResources.agents.length > 0
+        ? normalizePrimaryAssistantAgentId(workspaceReferenceResources.agents[0]?.id)
+        : null;
     if (!isDefaultSelectedWorkspace) {
-      return normalizedPrimaryAssistantId || resolvedRemotePrimaryAssistantId || ROOT_AGENT_ID;
+      return (
+        normalizedPrimaryAssistantId ||
+        resolvedRemotePrimaryAssistantId ||
+        resourcePrimaryAssistantId ||
+        ROOT_AGENT_ID
+      );
     }
     if (isRemoteScopedLocation()) {
-      return resolvedRemotePrimaryAssistantId || normalizedPrimaryAssistantId || ROOT_AGENT_ID;
+      return (
+        resolvedRemotePrimaryAssistantId ||
+        normalizedPrimaryAssistantId ||
+        resourcePrimaryAssistantId ||
+        ROOT_AGENT_ID
+      );
     }
     return normalizedPrimaryAssistantId || ROOT_AGENT_ID;
-  }, [isDefaultSelectedWorkspace, remoteResolvedContext?.resolvedAgentId, selectedWorkspace]);
+  }, [
+    isDefaultSelectedWorkspace,
+    isRemoteScopedPage,
+    remoteResolvedContext?.resolvedAgentId,
+    selectedWorkspace,
+    workspaceReferenceResources.agents,
+  ]);
   const [remotePrimaryAssistant, setRemotePrimaryAssistant] = React.useState<ApiAgent | null>(null);
   React.useEffect(() => {
     if (!isRemoteScopedLocation() || isDefaultSelectedWorkspace) {
@@ -2097,7 +2073,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
     setRemotePrimaryAssistant(null);
   }, [isDefaultSelectedWorkspace, selectedWorkspace.id]);
   const workspaceAgents = React.useMemo<WorkspaceAssistantOption[]>(() => {
-    if (!isDefaultSelectedWorkspace) {
+    const shouldUseWorkspaceResourceAgents =
+      !isDefaultSelectedWorkspace ||
+      (isRemoteScopedPage && workspaceReferenceResourceScopeId && workspaceReferenceResources.agents.length > 0);
+    if (shouldUseWorkspaceResourceAgents) {
       const resourceAgents = workspaceReferenceResources.agents.map(resource => {
         const isPrimaryAssistant = matchesPrimaryAssistantAgentId(primaryAssistantId, {
           id: resource.id,
@@ -2286,6 +2265,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
     remoteResolvedContext?.resolvedAgentShortDescription,
     selectedWorkspace,
     isDefaultSelectedWorkspace,
+    isRemoteScopedPage,
+    workspaceReferenceResourceScopeId,
     workspaceReferenceResources.agents,
   ]);
   const [selectedAssistantId, setSelectedAssistantId] = React.useState(primaryAssistantId);
@@ -2329,13 +2310,15 @@ export const NewChatPage = React.memo(function NewChatPage() {
     return trimmed.length > 0 ? trimmed : null;
   }, [routeSessionId, routeView]);
   const concreteRouteSessionId = activeRouteSessionId ?? getCurrentPathChatSessionId();
-  const routeChatAgentId = React.useMemo(
-    () =>
-      normalizeSessionAgentId(routeAgentId) ??
-      normalizeSessionAgentId(routeSessionInitAgentId) ??
-      agentId,
-    [agentId, routeAgentId, routeSessionInitAgentId]
+  const routeRequestedChatAgentId = React.useMemo(
+    () => normalizeSessionAgentId(routeAgentId) ?? normalizeSessionAgentId(routeSessionInitAgentId),
+    [routeAgentId, routeSessionInitAgentId]
   );
+  const routeChatAgentId = routeRequestedChatAgentId ?? agentId;
+  const remoteScopedChatAgentReady =
+    !isRemoteScopedPage ||
+    routeRequestedChatAgentId !== null ||
+    agentId !== ROOT_AGENT_ID;
   const isRemoteScopedRoute = isRemoteScopedLocation();
   const isRemoteLaunchedDesktopView = React.useMemo(() => {
     if (typeof window === 'undefined' || !isRemoteScopedRoute) {
@@ -2343,11 +2326,70 @@ export const NewChatPage = React.memo(function NewChatPage() {
     }
     return new URLSearchParams(window.location.search).get('remoteLaunched') === '1';
   }, [isRemoteScopedRoute, routeSessionId, routeView]);
-  const sessionLaunchAgentId = agentId;
-  const remoteScopedAgentReady = !isRemoteScopedRoute || Boolean(selectedWorkspaceTaskScopeId);
+  const sessionLaunchAgentId = routeChatAgentId;
+  const remoteScopedAgentReady =
+    !isRemoteScopedRoute ||
+    (Boolean(effectiveRemoteWorkspaceTaskScopeId) && remoteScopedChatAgentReady);
+  const stableSessionLaunchAgentId = remoteScopedChatAgentReady ? sessionLaunchAgentId : null;
+  const [mobileBridgeRuntimeVersion, setMobileBridgeRuntimeVersion] = React.useState(0);
+  React.useEffect(() => {
+    if (!isRemoteScopedRoute || typeof window === 'undefined') {
+      return;
+    }
+    const handleMobileBridgeRuntimeUpdate = () => {
+      setMobileBridgeRuntimeVersion(version => version + 1);
+    };
+    window.addEventListener('aglitMobileBridgeRuntimeUpdated', handleMobileBridgeRuntimeUpdate);
+    window.addEventListener('aglitMobileBridgeReady', handleMobileBridgeRuntimeUpdate);
+    const initialProbeTimer = window.setTimeout(handleMobileBridgeRuntimeUpdate, 0);
+    return () => {
+      window.removeEventListener(
+        'aglitMobileBridgeRuntimeUpdated',
+        handleMobileBridgeRuntimeUpdate
+      );
+      window.removeEventListener('aglitMobileBridgeReady', handleMobileBridgeRuntimeUpdate);
+      window.clearTimeout(initialProbeTimer);
+    };
+  }, [isRemoteScopedRoute]);
+  const hasCurrentMobileRemoteAuthMaterial = React.useMemo(
+    () => isRemoteScopedRoute && detectMobileEmbed() && hasMobileRemoteAuthMaterial(),
+    [isRemoteScopedRoute, mobileBridgeRuntimeVersion]
+  );
+  const remoteScopedDesktopStreamAuthReady =
+    remoteRuntimeAuthReady || hasCurrentMobileRemoteAuthMaterial;
+  const mobileRemoteMaterialRequestKeyRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (
+      !isRemoteScopedRoute ||
+      !detectMobileEmbed() ||
+      remoteScopedDesktopStreamAuthReady ||
+      !routeDeviceId
+    ) {
+      return;
+    }
+    const requestKey = [
+      routeDeviceId,
+      effectiveRemoteWorkspaceTaskScopeId || 'workspace',
+    ].join(':');
+    if (mobileRemoteMaterialRequestKeyRef.current === requestKey) {
+      return;
+    }
+    mobileRemoteMaterialRequestKeyRef.current = requestKey;
+    void requestMobileRemoteSessionMaterial().then(ready => {
+      if (ready) {
+        setMobileBridgeRuntimeVersion(version => version + 1);
+      }
+    });
+  }, [
+    effectiveRemoteWorkspaceTaskScopeId,
+    isRemoteScopedRoute,
+    mobileBridgeRuntimeVersion,
+    remoteScopedDesktopStreamAuthReady,
+    routeDeviceId,
+  ]);
   const activeSessionsScopeKey = isRemoteScopedRoute
     ? `${routeDeviceId || remoteScopeDeviceId || remoteHeaderSelectedDeviceId || 'device'}:${
-        selectedWorkspaceTaskScopeId || 'workspace'
+        effectiveRemoteWorkspaceTaskScopeId || 'workspace'
       }:${sessionLaunchAgentId || 'agent'}`
     : null;
   useActiveSessionsStream(
@@ -2356,18 +2398,18 @@ export const NewChatPage = React.memo(function NewChatPage() {
     activeSessionsScopeKey
   );
   const shouldLoadTasks = isRemoteScopedRoute
-    ? Boolean(remoteScopedAgentReady && agentId && selectedWorkspaceTaskScopeId)
+    ? Boolean(remoteScopedAgentReady && sessionLaunchAgentId && effectiveRemoteWorkspaceTaskScopeId)
     : true;
   const tasksQuery = useTasks({
     enabled: shouldLoadTasks,
-    workspaceId: selectedWorkspaceTaskScopeId,
-    agentId,
+    workspaceId: effectiveRemoteWorkspaceTaskScopeId,
+    agentId: sessionLaunchAgentId,
     deviceId: isRemoteScopedRoute
       ? routeDeviceId || remoteScopeDeviceId || remoteHeaderSelectedDeviceId
       : null,
   });
   const tasks = tasksQuery.data ?? [];
-  const shouldShowWorkspaceLoading = isRemoteScopedPage && !selectedWorkspaceTaskScopeId;
+  const shouldShowWorkspaceLoading = isRemoteScopedPage && !effectiveRemoteWorkspaceTaskScopeId;
   React.useEffect(() => {
     if (typeof window === 'undefined' || !isRemoteScopedPage) {
       return;
@@ -2378,7 +2420,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
       isResolvingRoutedWorkspace,
       remoteScopedAgentReady,
       selectedWorkspaceTaskScopeId,
-      agentId,
+      effectiveRemoteWorkspaceTaskScopeId,
+      sessionLaunchAgentId,
       primaryAssistantId,
       selectedAssistantId,
       workspaceAgentCount: workspaceAgents.length,
@@ -2414,6 +2457,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     routeWorkspaceId,
     selectedAssistantId,
     selectedWorkspace.id,
+    effectiveRemoteWorkspaceTaskScopeId,
     selectedWorkspaceTaskScopeId,
     shouldShowWorkspaceLoading,
     workspaceAgents.length,
@@ -2685,8 +2729,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   );
   const emailTriggerHint = emailTriggerMailboxes.length > 0;
   const demoDeviceHint = isDemoComputer === true;
-  const useWorkspaceTaskRailOnly =
-    ENABLE_NEW_CHAT_TASK_RAIL && (Boolean(forcedReferenceId) || !isDefaultSelectedWorkspace);
+  const useWorkspaceTaskRailOnly = false;
   const [draft, setDraft] = React.useState('');
   const [draftSessionId, setDraftSessionId] = React.useState<string | null>(null);
   const [desktopStreamStartState, setDesktopStreamStartState] = React.useState<
@@ -2912,9 +2955,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const streamOnlySessionId = React.useMemo(() => {
     const rawParts = [
       'stream-only',
-      resolvedRemoteWorkspaceId || selectedWorkspace.id || 'workspace',
+      effectiveRemoteWorkspaceTaskScopeId || selectedWorkspace.id || 'workspace',
       routeDeviceId || remoteScopeDeviceId || remoteHeaderSelectedDeviceId || 'device',
-      sessionLaunchAgentId || routeChatAgentId || agentId || 'agent',
+      stableSessionLaunchAgentId || 'agent',
     ];
     return rawParts
       .join('-')
@@ -2923,24 +2966,27 @@ export const NewChatPage = React.memo(function NewChatPage() {
       .slice(0, 180);
   }, [
     agentId,
+    effectiveRemoteWorkspaceTaskScopeId,
     remoteHeaderSelectedDeviceId,
     remoteScopeDeviceId,
-    resolvedRemoteWorkspaceId,
     routeChatAgentId,
     routeDeviceId,
     selectedWorkspace.id,
-    sessionLaunchAgentId,
+    stableSessionLaunchAgentId,
   ]);
-  const isElectronDefaultStreamOnlySession = React.useCallback((sessionId?: string | null) => {
-    const normalizedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
-    return (
-      isElectronDesktopContext() &&
-      !isRemoteScopedRoute &&
-      normalizedSessionId.startsWith('stream-only-') &&
-      normalizedSessionId.includes('-default-device-') &&
-      normalizedSessionId.endsWith('-root-agent')
-    );
-  }, [isRemoteScopedRoute]);
+  const isElectronDefaultStreamOnlySession = React.useCallback(
+    (sessionId?: string | null) => {
+      const normalizedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
+      return (
+        isElectronDesktopContext() &&
+        !isRemoteScopedRoute &&
+        normalizedSessionId.startsWith('stream-only-') &&
+        normalizedSessionId.includes('-default-device-') &&
+        normalizedSessionId.endsWith('-root-agent')
+      );
+    },
+    [isRemoteScopedRoute]
+  );
   const preferredStreamSessionId = activeRouteSessionId ?? draftSessionId ?? streamOnlySessionId;
   const preferredLiveStreamMap = useLiveStreamStore(state =>
     preferredStreamSessionId ? (state.streams[preferredStreamSessionId] ?? null) : null
@@ -3035,11 +3081,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
   }, [currentLiveStreams, preservedStreamSessionId, streamSessionId]);
   const markSessionEnded = useSessionStreamingStore(state => state.markSessionEnded);
   const { forceHydrateLiveStreams } = useLiveStreams({
-    agentId: sessionLaunchAgentId,
-    workspaceId: selectedWorkspaceTaskScopeId,
+    agentId: stableSessionLaunchAgentId,
+    workspaceId: effectiveRemoteWorkspaceTaskScopeId,
     currentSessionId: streamSessionId,
-    currentSessionAgentId: routeChatAgentId,
-    resolvedAgentId: primaryAssistantId,
+    currentSessionAgentId: stableSessionLaunchAgentId,
+    resolvedAgentId: stableSessionLaunchAgentId,
     sessionId: streamSessionId,
     sessionIdRef: streamSessionIdRef,
     liveStreamHydrationStateRef,
@@ -3057,7 +3103,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
     [focusedLiveStreamId, liveStreams]
   );
   const desktopLiveStream = React.useMemo(() => {
-    const targetAgentId = sessionLaunchAgentId || routeChatAgentId || agentId || null;
+    const targetAgentId = stableSessionLaunchAgentId;
+    if (isRemoteScopedRoute && !targetAgentId) {
+      return null;
+    }
     const allowedSessionIds = new Set(
       [
         streamSessionId,
@@ -3101,6 +3150,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     preferredStreamSessionId,
     routeChatAgentId,
     sessionLaunchAgentId,
+    stableSessionLaunchAgentId,
     streamOnlySessionId,
     streamSessionId,
   ]);
@@ -3203,7 +3253,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     [configuredDesktopStream, liveStreams]
   );
   const canAutostartConfiguredWorkspaceStreams = React.useMemo(() => {
-    const scopedWorkspaceId = resolvedRemoteWorkspaceId?.trim();
+    const scopedWorkspaceId = effectiveRemoteWorkspaceTaskScopeId?.trim();
     const scopedDeviceId =
       routeDeviceId?.trim() || remoteScopeDeviceId?.trim() || remoteHeaderSelectedDeviceId?.trim();
     if (isRemoteScopedLocation() && !scopedWorkspaceId) {
@@ -3242,7 +3292,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     remoteHeaderDevices,
     remoteHeaderSelectedDeviceId,
     remoteScopeDeviceId,
-    resolvedRemoteWorkspaceId,
+    effectiveRemoteWorkspaceTaskScopeId,
     routeDeviceId,
     selectedWorkspace,
   ]);
@@ -3286,9 +3336,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
     return scripts;
   }, [selectedWorkspace.runtimeConfig?.startScripts]);
   React.useEffect(() => {
-    const workspaceKey = `${selectedWorkspaceTaskScopeId || selectedWorkspace.id || 'default'}:${
-      selectedAssistantId || ''
-    }`;
+    const workspaceKey = `${
+      effectiveRemoteWorkspaceTaskScopeId || selectedWorkspace.id || 'default'
+    }:${selectedAssistantId || ''}`;
     if (lastStreamWorkspaceKeyRef.current === null) {
       lastStreamWorkspaceKeyRef.current = workspaceKey;
       return;
@@ -3305,7 +3355,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     configuredSideStreamAutostartKeysRef.current.clear();
     configuredStreamMetadataRepairKeysRef.current.clear();
     liveStreamHydrationStateRef.current = {};
-  }, [selectedAssistantId, selectedWorkspace.id, selectedWorkspaceTaskScopeId]);
+  }, [effectiveRemoteWorkspaceTaskScopeId, selectedAssistantId, selectedWorkspace.id]);
   const expandedLiveStream = React.useMemo(
     () => liveStreams.find(stream => stream.streamId === fullscreenLiveStreamId) ?? null,
     [fullscreenLiveStreamId, liveStreams]
@@ -3330,14 +3380,31 @@ export const NewChatPage = React.memo(function NewChatPage() {
     [setSelectedLiveStream, shouldFullscreenStreamOnSelect, streamSessionId]
   );
   const embeddedLiveStreamExpanded = Boolean(expandedLiveStream);
+  const remoteScopedDesktopPlaceholderStream = React.useMemo<WorkspaceConfiguredStream | null>(
+    () =>
+      isRemoteScopedRoute
+        ? ({
+            id: 'remote-scoped-desktop',
+            displayName: 'Desktop',
+            type: 'desktop',
+            alias: 'desktop',
+            layout: 'focused',
+          } as WorkspaceConfiguredStream)
+        : null,
+    [isRemoteScopedRoute]
+  );
+  const shouldUseCompactStreamStage = isCompactStreamViewport && !isRemoteScopedRoute;
   const streamStagePrimaryStream =
-    expandedLiveStream ?? (isCompactStreamViewport ? null : embeddedLiveStream);
+    expandedLiveStream ?? (shouldUseCompactStreamStage ? null : embeddedLiveStream);
   const streamStagePrimaryConfiguredStream =
-    !isCompactStreamViewport && !expandedLiveStream && !streamStagePrimaryStream
-      ? (configuredDesktopStream ?? configuredFocusedStreams[0] ?? null)
+    !shouldUseCompactStreamStage && !expandedLiveStream && !streamStagePrimaryStream
+      ? (configuredDesktopStream ??
+        configuredFocusedStreams[0] ??
+        remoteScopedDesktopPlaceholderStream)
       : null;
   const streamStagePrimaryLaunchState = streamStagePrimaryConfiguredStream
-    ? (configuredStreamLaunchState[streamStagePrimaryConfiguredStream.id] ?? 'starting')
+    ? (configuredStreamLaunchState[streamStagePrimaryConfiguredStream.id] ??
+      (desktopStreamStartState === 'error' ? 'error' : 'starting'))
     : null;
   const streamStageStreams = React.useMemo(
     () =>
@@ -3450,15 +3517,16 @@ export const NewChatPage = React.memo(function NewChatPage() {
     visibleConfiguredStreams,
   ]);
   React.useEffect(() => {
-    if (!streamSessionId || !hasConfiguredWorkspaceStreams || !sessionLaunchAgentId) {
+    if (!streamSessionId || !hasConfiguredWorkspaceStreams || !stableSessionLaunchAgentId) {
       return;
     }
-    forceHydrateLiveStreams(streamSessionId, routeChatAgentId || sessionLaunchAgentId);
+    forceHydrateLiveStreams(streamSessionId, stableSessionLaunchAgentId);
   }, [
     forceHydrateLiveStreams,
     hasConfiguredWorkspaceStreams,
     routeChatAgentId,
     sessionLaunchAgentId,
+    stableSessionLaunchAgentId,
     streamSessionId,
   ]);
   React.useEffect(() => {
@@ -3720,6 +3788,19 @@ export const NewChatPage = React.memo(function NewChatPage() {
     headerSelectorWorkspaces.find(workspace => workspace.id === selectedWorkspace.id)?.id ??
     headerSelectorWorkspaces[0]?.id ??
     selectedWorkspace.id;
+  const getHeaderWorkspacePrimaryAssistantId = React.useCallback(
+    (workspaceId: string | null): string | null => {
+      if (!workspaceId) {
+        return null;
+      }
+      const workspace = headerSelectorWorkspaces.find(candidate => candidate.id === workspaceId);
+      if (!workspace || isDefaultWorkspace(workspace)) {
+        return null;
+      }
+      return normalizePrimaryAssistantAgentId(workspace.primaryAssistantAgentId) ?? null;
+    },
+    [headerSelectorWorkspaces]
+  );
   const navigateHeaderSelectorDevice = React.useCallback(
     (deviceId: string, workspaceId?: string | null) => {
       const normalizedDeviceId = deviceId.trim();
@@ -3733,18 +3814,24 @@ export const NewChatPage = React.memo(function NewChatPage() {
               headerSelectorSelectedWorkspaceId.trim().toLowerCase() !== 'default'
             ? headerSelectorSelectedWorkspaceId
             : null;
+      const nextPrimaryAssistantId = getHeaderWorkspacePrimaryAssistantId(normalizedWorkspaceId);
       pushRemoteRoute({
         deviceId: normalizedDeviceId,
         workspaceId: normalizedWorkspaceId,
         view: 'new-chat',
         sessionId: null,
         mode: 'text',
-        agentId: null,
-        sessionInitAgentId: null,
+        agentId: nextPrimaryAssistantId,
+        sessionInitAgentId: nextPrimaryAssistantId,
       });
       setCurrentView('new-chat');
     },
-    [headerSelectorSelectedWorkspaceId, pushRemoteRoute, setCurrentView]
+    [
+      getHeaderWorkspacePrimaryAssistantId,
+      headerSelectorSelectedWorkspaceId,
+      pushRemoteRoute,
+      setCurrentView,
+    ]
   );
   const fallbackRemoteWorkspaceId = React.useMemo(
     () =>
@@ -3761,10 +3848,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     allHeaderWorkspaces.length <= remoteHeaderWorkspaces.length &&
     (refreshingAllHeaderWorkspaces || allHeaderWorkspaces.length === 0);
   const embeddedStreamWorkspaceId =
-    resolvedRemoteWorkspaceId ||
-    selectedWorkspaceTaskScopeId ||
-    forcedReferenceId ||
-    fallbackRemoteWorkspaceId;
+    effectiveRemoteWorkspaceTaskScopeId || forcedReferenceId || fallbackRemoteWorkspaceId;
   const newChatHref = React.useMemo(() => {
     if (typeof window === 'undefined') {
       return '#';
@@ -3958,7 +4042,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 ? window.location.pathname + window.location.search
                 : '',
           });
-          navigateToRemoteScopedChatSession(trimmedSessionId, { mode, agentId: targetAgentId });
+          navigateToRemoteScopedChatSession(trimmedSessionId, {
+            mode,
+            agentId: targetAgentId,
+            workspaceId: effectiveRemoteWorkspaceTaskScopeId,
+            deviceId: effectiveRemoteDeviceId,
+          });
           setCurrentView('new-chat');
           return;
         }
@@ -3992,7 +4081,14 @@ export const NewChatPage = React.memo(function NewChatPage() {
       }
       setCurrentView(canUseWindowedOverlay && !forceInApp ? 'new-chat' : 'chat');
     },
-    [agentId, canUseWindowedOverlay, desktopLiveStream, setCurrentView]
+    [
+      agentId,
+      canUseWindowedOverlay,
+      desktopLiveStream,
+      effectiveRemoteDeviceId,
+      effectiveRemoteWorkspaceTaskScopeId,
+      setCurrentView,
+    ]
   );
   const handleRecentConversationClick = React.useCallback(
     (summary: { id: string; agentId?: string | null }) => {
@@ -4003,10 +4099,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
       navigateToRemoteScopedChatSession(sessionId, {
         mode: 'text',
         agentId: summary.agentId?.trim() || agentId,
+        workspaceId: effectiveRemoteWorkspaceTaskScopeId,
+        deviceId: effectiveRemoteDeviceId,
       });
       setCurrentView('new-chat');
     },
-    [agentId, setCurrentView]
+    [agentId, effectiveRemoteDeviceId, effectiveRemoteWorkspaceTaskScopeId, setCurrentView]
   );
 
   const taskRailItems = React.useMemo(
@@ -4319,6 +4417,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     workspaceAgents,
   ]);
   void agentExamplePhraseRailItems;
+
   const nextSuggestionBatchKey = React.useCallback(
     (prefix: string) =>
       `${prefix}-${Date.now().toString(36)}-${suggestionBatchCounterRef.current++}`,
@@ -4600,7 +4699,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
     }
 
     const workspaceId =
-      resolvedRemoteWorkspaceId || (!isDefaultSelectedWorkspace ? selectedWorkspace.id : undefined);
+      effectiveRemoteWorkspaceTaskScopeId ||
+      (!isDefaultSelectedWorkspace ? selectedWorkspace.id : undefined);
     const deviceId = getRemoteDeviceId();
     const clientInstanceId = getRemoteSessionClientId();
 
@@ -4652,7 +4752,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     if (authenticatedEmail) {
       setRemoteUserEmail(authenticatedEmail);
     }
-  }, [resolvedRemoteWorkspaceId, selectedWorkspace]);
+  }, [effectiveRemoteWorkspaceTaskScopeId, isDefaultSelectedWorkspace, selectedWorkspace]);
 
   const createSession = React.useCallback(
     async (options?: {
@@ -4665,7 +4765,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         chatContext: runtimeAPI.getContext(),
         remoteScoped: isRemoteScopedLocation(),
         workspaceId:
-          resolvedRemoteWorkspaceId ||
+          effectiveRemoteWorkspaceTaskScopeId ||
           (!isDefaultSelectedWorkspace ? selectedWorkspace.id : undefined),
       });
       if (isRemoteScopedLocation()) {
@@ -4676,7 +4776,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       console.log('[NewChatPage] initSession:start', {
         agentId: sessionLaunchAgentId,
         workspaceId:
-          resolvedRemoteWorkspaceId ||
+          effectiveRemoteWorkspaceTaskScopeId ||
           (!isDefaultSelectedWorkspace ? selectedWorkspace.id : undefined),
         options: options ?? null,
         chatContext: runtimeAPI.getContext(),
@@ -4685,7 +4785,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       const initSessionParams = {
         agentId: sessionLaunchAgentId,
         workspaceId:
-          resolvedRemoteWorkspaceId ||
+          effectiveRemoteWorkspaceTaskScopeId ||
           (!isDefaultSelectedWorkspace ? selectedWorkspace.id : undefined),
         userInitiated: true as const,
         autoApproveTools: resolvedAutoApproveTools,
@@ -4721,7 +4821,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
     },
     [
       ensureRemoteScopedSession,
-      resolvedRemoteWorkspaceId,
+      effectiveRemoteWorkspaceTaskScopeId,
+      isDefaultSelectedWorkspace,
       selectedWorkspace,
       sessionLaunchAgentId,
       writeDevNewChatDebug,
@@ -4744,7 +4845,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       console.log('[NewChatPage] initSessionForAgent:start', {
         targetAgentId,
         workspaceId:
-          resolvedRemoteWorkspaceId ||
+          effectiveRemoteWorkspaceTaskScopeId ||
           (!isDefaultSelectedWorkspace ? selectedWorkspace.id : undefined),
         options: options ?? null,
         chatContext: runtimeAPI.getContext(),
@@ -4753,7 +4854,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       const result = await runtimeAPI.initSession({
         agentId: targetAgentId,
         workspaceId:
-          resolvedRemoteWorkspaceId ||
+          effectiveRemoteWorkspaceTaskScopeId ||
           (!isDefaultSelectedWorkspace ? selectedWorkspace.id : undefined),
         userInitiated: true,
         autoApproveTools: resolvedAutoApproveTools,
@@ -4783,7 +4884,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
         normalizeSessionAgentId(result.agentId) ?? targetAgentId;
       return normalizedSessionId;
     },
-    [ensureRemoteScopedSession, resolvedRemoteWorkspaceId, selectedWorkspace, writeDevNewChatDebug]
+    [
+      effectiveRemoteWorkspaceTaskScopeId,
+      ensureRemoteScopedSession,
+      isDefaultSelectedWorkspace,
+      selectedWorkspace,
+      writeDevNewChatDebug,
+    ]
   );
 
   const buildAttachmentPayloadFromPending = React.useCallback(
@@ -4895,7 +5002,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
     if (
       !shouldAutostartDesktopStream ||
       !agentId ||
-      (isRemoteScopedRoute && (!remoteScopedAgentReady || !remoteRuntimeAuthReady))
+      !remoteScopedChatAgentReady ||
+      (isRemoteScopedRoute && !remoteScopedAgentReady)
     ) {
       return;
     }
@@ -4911,7 +5019,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
       remoteHeaderSelectedDeviceId?.trim() ||
       '';
     const autostartWorkspaceId =
-      resolvedRemoteWorkspaceId || (!isDefaultSelectedWorkspace ? selectedWorkspace.id : undefined);
+      effectiveRemoteWorkspaceTaskScopeId ||
+      (!isDefaultSelectedWorkspace ? selectedWorkspace.id : undefined);
     const autostartKey = [
       agentId,
       autostartDeviceId || 'device',
@@ -4945,7 +5054,18 @@ export const NewChatPage = React.memo(function NewChatPage() {
       setDesktopStreamStartState('starting');
       setDesktopStreamStartMessage(null);
       try {
-        const sessionId = concreteRouteSessionId ?? streamOnlySessionId;
+        if (isRemoteScopedRoute && !remoteScopedDesktopStreamAuthReady) {
+          console.log('[NewChatPage] desktop autostart waiting for remote session bootstrap', {
+            remoteScopedAgentReady,
+            remoteScopedDesktopStreamAuthReady,
+            hasMobileRemoteAuthMaterial: hasMobileRemoteAuthMaterial(),
+          });
+          await ensureRemoteScopedSession();
+        }
+        const sessionId =
+          concreteRouteSessionId ??
+          (isRemoteScopedLocation() ? await ensureDraftSession() : null) ??
+          streamOnlySessionId;
         if (!sessionId) {
           if (!sessionId) {
             desktopStreamAutostartSessionRef.current = null;
@@ -4958,6 +5078,38 @@ export const NewChatPage = React.memo(function NewChatPage() {
           routeChatAgentId ||
           sessionLaunchAgentId ||
           agentId;
+        const desktopStreamLabel = configuredDesktopStream
+          ? getConfiguredStreamLabel(configuredDesktopStream)
+          : 'Desktop';
+        const desktopStreamAlias = configuredDesktopStream
+          ? getConfiguredStreamAlias(configuredDesktopStream)
+          : undefined;
+        const optimisticStreamId = 'display-1';
+        const optimisticNow = Date.now();
+        useLiveStreamStore.getState().updateStream(
+          sessionId,
+          {
+            streamId: optimisticStreamId,
+            displayName: desktopStreamLabel,
+            ...(desktopStreamAlias ? { alias: desktopStreamAlias } : {}),
+            appId: WELL_KNOWN_APP_IDS.DESKTOP,
+            appName: desktopStreamLabel,
+            appIcon: null,
+            windowId: 'display:1',
+            windowName: desktopStreamLabel,
+            displayId: 1,
+            sessionId,
+            agentId: targetAgentId,
+            timestamp: optimisticNow,
+            createdAt: optimisticNow,
+            updatedAt: optimisticNow,
+            status: 'running',
+            type: 'desktop',
+          },
+          targetAgentId
+        );
+        setPreservedStreamSessionId(sessionId);
+        requestWebRtcRetryForStream(getWebRtcLiveStreamKey(sessionId, optimisticStreamId));
         if (isRemoteScopedLocation()) {
           try {
             await runtimeAPI.checkAuth(sessionId, autostartWorkspaceId ?? undefined);
@@ -5024,12 +5176,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
           )
             ? (result as { seededFirstFrameTimestamp: number }).seededFirstFrameTimestamp
             : Date.now();
-        const desktopStreamLabel = configuredDesktopStream
-          ? getConfiguredStreamLabel(configuredDesktopStream)
-          : 'Desktop';
-        const desktopStreamAlias = configuredDesktopStream
-          ? getConfiguredStreamAlias(configuredDesktopStream)
-          : undefined;
         const now = Date.now();
         useLiveStreamStore.getState().updateStream(
           sessionId,
@@ -5111,15 +5257,18 @@ export const NewChatPage = React.memo(function NewChatPage() {
     configuredDesktopStream,
     desktopLiveStream?.status,
     desktopLiveStream?.streamId,
+    ensureDraftSession,
+    ensureRemoteScopedSession,
     getCreatedSessionAgentId,
     isDefaultSelectedWorkspace,
     isElectronDefaultStreamOnlySession,
     isRemoteScopedRoute,
+    remoteScopedChatAgentReady,
     remoteHeaderSelectedDeviceId,
     remoteScopedAgentReady,
-    remoteRuntimeAuthReady,
+    remoteScopedDesktopStreamAuthReady,
     remoteScopeDeviceId,
-    resolvedRemoteWorkspaceId,
+    effectiveRemoteWorkspaceTaskScopeId,
     routeChatAgentId,
     routeDeviceId,
     selectedWorkspace.id,
@@ -5170,6 +5319,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         desktopLiveStream?.sessionId ??
         activeRouteSessionId ??
         draftSessionId ??
+        (isRemoteScopedLocation() ? await ensureDraftSession() : null) ??
         streamOnlySessionId;
       if (!sessionId || !agentId) {
         if (!shouldSuppressErrorToast) {
@@ -5187,7 +5337,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         remoteScopeDeviceId?.trim() ||
         remoteHeaderSelectedDeviceId?.trim();
       const workspaceId =
-        resolvedRemoteWorkspaceId ||
+        effectiveRemoteWorkspaceTaskScopeId ||
         (!isDefaultSelectedWorkspace ? selectedWorkspace.id : undefined);
       const shouldUseAutostartLease = shouldSuppressErrorToast && !concreteRouteSessionId;
       const autostartLeaseKey = shouldUseAutostartLease
@@ -5210,6 +5360,47 @@ export const NewChatPage = React.memo(function NewChatPage() {
         return null;
       }
       const startPromise = (async (): Promise<DesktopStreamStartResult | null> => {
+        setDesktopStreamStartState('starting');
+        setDesktopStreamStartMessage(null);
+        const optimisticStreamId = 'display-1';
+        const desktopStreamLabel = configuredDesktopStream
+          ? getConfiguredStreamLabel(configuredDesktopStream)
+          : 'Desktop';
+        const desktopStreamAlias = configuredDesktopStream
+          ? getConfiguredStreamAlias(configuredDesktopStream)
+          : undefined;
+        const shouldMountOptimisticMobileDesktopStream = isRemoteScopedRoute && detectMobileEmbed();
+        if (shouldMountOptimisticMobileDesktopStream) {
+          const now = Date.now();
+          useLiveStreamStore.getState().updateStream(
+            sessionId,
+            {
+              streamId: optimisticStreamId,
+              displayName: desktopStreamLabel,
+              ...(desktopStreamAlias ? { alias: desktopStreamAlias } : {}),
+              appId: WELL_KNOWN_APP_IDS.DESKTOP,
+              appName: desktopStreamLabel,
+              appIcon: null,
+              windowId: 'display:1',
+              windowName: desktopStreamLabel,
+              displayId: 1,
+              sessionId,
+              agentId: targetAgentId,
+              timestamp: now,
+              createdAt: now,
+              updatedAt: now,
+              status: 'running',
+              type: 'desktop',
+            },
+            targetAgentId
+          );
+          setPreservedStreamSessionId(sessionId);
+          if (shouldFocusStream) {
+            setFocusedLiveStreamId(optimisticStreamId);
+            setSelectedLiveStream({ sessionId, streamId: optimisticStreamId });
+          }
+          requestWebRtcRetryForStream(getWebRtcLiveStreamKey(sessionId, optimisticStreamId));
+        }
         const result = await runtimeAPI.requestEndpoint(
           RuntimeApiEndpoint.START_DESKTOP_LIVE_STREAM,
           {
@@ -5251,12 +5442,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
           )
             ? (result as { seededFirstFrameTimestamp: number }).seededFirstFrameTimestamp
             : Date.now();
-        const desktopStreamLabel = configuredDesktopStream
-          ? getConfiguredStreamLabel(configuredDesktopStream)
-          : 'Desktop';
-        const desktopStreamAlias = configuredDesktopStream
-          ? getConfiguredStreamAlias(configuredDesktopStream)
-          : undefined;
         const now = Date.now();
         useLiveStreamStore.getState().updateStream(
           sessionId,
@@ -5308,6 +5493,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
         });
         setPreservedStreamSessionId(sessionId);
         requestWebRtcRetryForStream(getWebRtcLiveStreamKey(sessionId, streamId));
+        setDesktopStreamStartState('ready');
+        setDesktopStreamStartMessage(null);
         return { sessionId, streamId };
       })();
       desktopStreamStartPromiseRef.current = startPromise;
@@ -5322,6 +5509,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
         if (autostartLeaseKey) {
           releaseDesktopAutostartLease(autostartLeaseKey, autostartLeaseOwnerId);
         }
+        setDesktopStreamStartState(shouldSuppressErrorToast ? 'idle' : 'error');
+        setDesktopStreamStartMessage(
+          error instanceof Error && error.message
+            ? error.message
+            : 'Unable to start the desktop stream.'
+        );
         if (!shouldSuppressErrorToast) {
           showError(
             error instanceof Error && error.message
@@ -5343,13 +5536,14 @@ export const NewChatPage = React.memo(function NewChatPage() {
       configuredDesktopStream,
       desktopLiveStream,
       draftSessionId,
+      ensureDraftSession,
       forceHydrateLiveStreams,
       getCreatedSessionAgentId,
       isDefaultSelectedWorkspace,
       preservedStreamSessionId,
       remoteHeaderSelectedDeviceId,
       remoteScopeDeviceId,
-      resolvedRemoteWorkspaceId,
+      effectiveRemoteWorkspaceTaskScopeId,
       routeChatAgentId,
       routeDeviceId,
       selectedWorkspace.id,
@@ -5371,7 +5565,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       !isRemoteScopedRoute ||
       isElectronDesktopContext() ||
       !remoteScopedAgentReady ||
-      !remoteRuntimeAuthReady ||
+      !remoteScopedDesktopStreamAuthReady ||
       concreteRouteSessionId ||
       desktopLiveStream?.status === 'running' ||
       desktopStreamStartPromiseRef.current
@@ -5381,7 +5575,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
     const deviceId =
       routeDeviceId?.trim() || remoteScopeDeviceId?.trim() || remoteHeaderSelectedDeviceId?.trim();
     const workspaceId =
-      resolvedRemoteWorkspaceId || (!isDefaultSelectedWorkspace ? selectedWorkspace.id : '');
+      effectiveRemoteWorkspaceTaskScopeId ||
+      (!isDefaultSelectedWorkspace ? selectedWorkspace.id : '');
     const autostartKey = [
       agentId || 'agent',
       deviceId || 'device',
@@ -5408,13 +5603,83 @@ export const NewChatPage = React.memo(function NewChatPage() {
     isDefaultSelectedWorkspace,
     isRemoteScopedRoute,
     remoteHeaderSelectedDeviceId,
-    remoteRuntimeAuthReady,
     remoteScopeDeviceId,
     remoteScopedAgentReady,
-    resolvedRemoteWorkspaceId,
+    remoteScopedDesktopStreamAuthReady,
+    effectiveRemoteWorkspaceTaskScopeId,
     routeDeviceId,
     selectedWorkspace.id,
     streamOnlySessionId,
+  ]);
+
+  const mobileDesktopPlaceholderRetryKeyRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (
+      !isRemoteScopedRoute ||
+      !detectMobileEmbed() ||
+      isElectronDesktopContext() ||
+      !agentId ||
+      !remoteScopedAgentReady ||
+      desktopLiveStream?.status === 'running' ||
+      embeddedLiveStream?.streamId ||
+      desktopStreamStartPromiseRef.current
+    ) {
+      return;
+    }
+    const configuredStream = streamStagePrimaryConfiguredStream;
+    if (!configuredStream || configuredStream.type !== 'desktop') {
+      return;
+    }
+    const deviceId =
+      routeDeviceId?.trim() || remoteScopeDeviceId?.trim() || remoteHeaderSelectedDeviceId?.trim();
+    const workspaceId =
+      effectiveRemoteWorkspaceTaskScopeId ||
+      (!isDefaultSelectedWorkspace ? selectedWorkspace.id : '');
+    const retryKey = [
+      agentId,
+      deviceId || 'device',
+      workspaceId || 'workspace',
+      concreteRouteSessionId || draftSessionId || streamOnlySessionId || 'draft',
+      desktopStreamStartState,
+    ].join(':');
+    if (mobileDesktopPlaceholderRetryKeyRef.current === retryKey) {
+      return;
+    }
+    const timeout = window.setTimeout(() => {
+      if (desktopStreamStartPromiseRef.current || desktopLiveStream?.status === 'running') {
+        return;
+      }
+      mobileDesktopPlaceholderRetryKeyRef.current = retryKey;
+      void handleFocusedDesktopAction({
+        focusStream: true,
+        suppressErrorToast: true,
+      }).then(result => {
+        if (!result) {
+          mobileDesktopPlaceholderRetryKeyRef.current = null;
+        }
+      });
+    }, 3_500);
+    return () => {
+      window.clearTimeout(timeout);
+    };
+  }, [
+    agentId,
+    concreteRouteSessionId,
+    desktopLiveStream?.status,
+    desktopStreamStartState,
+    draftSessionId,
+    effectiveRemoteWorkspaceTaskScopeId,
+    embeddedLiveStream?.streamId,
+    handleFocusedDesktopAction,
+    isDefaultSelectedWorkspace,
+    isRemoteScopedRoute,
+    remoteHeaderSelectedDeviceId,
+    remoteScopeDeviceId,
+    remoteScopedAgentReady,
+    routeDeviceId,
+    selectedWorkspace.id,
+    streamOnlySessionId,
+    streamStagePrimaryConfiguredStream,
   ]);
 
   const handleFocusLiveStream = React.useCallback(
@@ -5475,7 +5740,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         sessionLaunchAgentId ||
         agentId;
       const workspaceId =
-        resolvedRemoteWorkspaceId ||
+        effectiveRemoteWorkspaceTaskScopeId ||
         (!isDefaultSelectedWorkspace ? selectedWorkspace.id : undefined);
       const matchingHealthCheckScript =
         streamKind === 'browser' || streamKind === 'app'
@@ -6153,7 +6418,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       handleSelectLiveStreamTile,
       isDefaultSelectedWorkspace,
       liveStreams,
-      resolvedRemoteWorkspaceId,
+      effectiveRemoteWorkspaceTaskScopeId,
       routeChatAgentId,
       selectedWorkspace.id,
       sessionLaunchAgentId,
@@ -6173,7 +6438,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
       return;
     }
     const workspaceKey =
-      resolvedRemoteWorkspaceId || (!isDefaultSelectedWorkspace ? selectedWorkspace.id : 'default');
+      effectiveRemoteWorkspaceTaskScopeId ||
+      (!isDefaultSelectedWorkspace ? selectedWorkspace.id : 'default');
     const streamAutostartScopeKey = [
       routeDeviceId?.trim() ||
         remoteScopeDeviceId?.trim() ||
@@ -6362,7 +6628,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     liveStreamsRef,
     remoteHeaderSelectedDeviceId,
     remoteScopeDeviceId,
-    resolvedRemoteWorkspaceId,
+    effectiveRemoteWorkspaceTaskScopeId,
     routeDeviceId,
     selectedWorkspace.id,
     selectedWorkspace.runtimeConfig?.resourcePolicy?.maxAutostartVisualStreams,
@@ -6382,7 +6648,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
     }
 
     const workspaceKey =
-      resolvedRemoteWorkspaceId || (!isDefaultSelectedWorkspace ? selectedWorkspace.id : 'default');
+      effectiveRemoteWorkspaceTaskScopeId ||
+      (!isDefaultSelectedWorkspace ? selectedWorkspace.id : 'default');
     const streamAutostartScopeKey = [
       routeDeviceId?.trim() ||
         remoteScopeDeviceId?.trim() ||
@@ -6470,7 +6737,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     liveStreamsRef,
     remoteHeaderSelectedDeviceId,
     remoteScopeDeviceId,
-    resolvedRemoteWorkspaceId,
+    effectiveRemoteWorkspaceTaskScopeId,
     routeDeviceId,
     selectedWorkspace.id,
     selectedWorkspace.runtimeConfig?.resourcePolicy?.maxAutostartVisualStreams,
@@ -6676,7 +6943,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
               sessionId: launchSessionId,
               agentId: launchAgentId ?? targetAgentId,
               workspaceId:
-                resolvedRemoteWorkspaceId ||
+                effectiveRemoteWorkspaceTaskScopeId ||
                 (!isDefaultSelectedWorkspace ? selectedWorkspace.id : null),
               message: trimmedPhrase,
               attachments: preparedPhotoAttachment ? [preparedPhotoAttachment.payload] : undefined,
@@ -6752,13 +7019,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
       canUseWindowedOverlay,
       createSession,
       createSessionForAgent,
+      effectiveRemoteWorkspaceTaskScopeId,
       ensureDraftSession,
       getCreatedSessionAgentId,
       isDefaultSelectedWorkspace,
       openChatViewForSession,
       openOverlay,
       queuePendingRemoteNewChatLaunch,
-      resolvedRemoteWorkspaceId,
       selectedWorkspace.id,
       showError,
     ]
@@ -6788,7 +7055,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         chatContext: runtimeAPI.getContext(),
         remoteScoped: isRemoteScopedLocation(),
         workspaceId:
-          resolvedRemoteWorkspaceId ||
+          effectiveRemoteWorkspaceTaskScopeId ||
           (!isDefaultSelectedWorkspace ? selectedWorkspace.id : undefined),
       });
       console.log('[NewChatPage] handleSubmit:start', {
@@ -6802,7 +7069,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         chatContext: runtimeAPI.getContext(),
         remoteScoped: isRemoteScopedLocation(),
         workspaceId:
-          resolvedRemoteWorkspaceId ||
+          effectiveRemoteWorkspaceTaskScopeId ||
           (!isDefaultSelectedWorkspace ? selectedWorkspace.id : undefined),
       });
       if (!hasLaunchContent) {
@@ -6838,7 +7105,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
               sessionId: resolvedSessionId,
               agentId: launchAgentId,
               workspaceId:
-                resolvedRemoteWorkspaceId ||
+                effectiveRemoteWorkspaceTaskScopeId ||
                 (!isDefaultSelectedWorkspace ? selectedWorkspace.id : null),
               message: trimmedDraft,
               attachments: initialAttachments,
@@ -6939,7 +7206,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       primaryAssistantId,
       queuePendingRemoteNewChatLaunch,
       queuedMessages.length,
-      resolvedRemoteWorkspaceId,
+      effectiveRemoteWorkspaceTaskScopeId,
       selectedWorkspace.id,
       showError,
     ]
@@ -7355,7 +7622,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
         } as React.CSSProperties
       }
     >
-      {!useWorkspaceTaskRailOnly && !isRemoteLaunchedDesktopView ? (
+      {personalizationEnabled &&
+      !useWorkspaceTaskRailOnly &&
+      !isRemoteScopedRoute &&
+      !isRemoteLaunchedDesktopView ? (
         <HomePersonalizationPanel
           agentId={agentId}
           sessionId={draftSessionId}
@@ -7438,7 +7708,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 {streamStagePrimaryStream ? (
                   <button
                     type="button"
-                    className="aglit-new-chat-mobile-stream-exit absolute right-3 top-3 z-40 hidden h-10 w-10 items-center justify-center rounded-full border border-white/25 bg-black/70 text-white shadow-[0_12px_34px_-18px_rgba(0,0,0,0.9)] backdrop-blur transition hover:bg-black/82 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
+                    className="aglit-new-chat-mobile-stream-exit absolute left-3 top-3 z-[95] hidden h-10 w-10 items-center justify-center rounded-full border border-white/25 bg-black/70 text-white shadow-[0_12px_34px_-18px_rgba(0,0,0,0.9)] backdrop-blur transition hover:bg-black/82 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
                     aria-label="Exit live stream"
                     onClick={() => {
                       setFocusedLiveStreamId(null);

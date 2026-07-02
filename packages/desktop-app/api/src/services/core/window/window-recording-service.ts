@@ -337,6 +337,35 @@ export class WindowRecordingService {
     await this.screenCaptureKitWorker.restart();
   }
 
+  async verifyScreenCaptureHelperReady(timeoutMs = 30000): Promise<void> {
+    if (process.platform !== 'darwin') {
+      return;
+    }
+    await Promise.race([
+      this.captureDisplayScreenshotBuffer(1, {
+        format: 'jpeg',
+        quality: 70,
+        width: 320,
+        height: 200,
+      }).then(buffer => {
+        if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
+          throw new Error('Screen capture helper readiness probe returned an empty frame');
+        }
+      }),
+      new Promise<never>((_, reject) =>
+        setTimeout(
+          () =>
+            reject(
+              new Error(
+                `Screen capture helper display readiness probe timed out after ${timeoutMs}ms`
+              )
+            ),
+          Math.max(1, timeoutMs)
+        )
+      ),
+    ]);
+  }
+
   private getScreenCaptureKitWorker(): ScreenCaptureKitWorker {
     if (!this.screenCaptureKitWorker) {
       this.screenCaptureKitWorker = new ScreenCaptureKitWorker();
@@ -1741,7 +1770,6 @@ export class WindowRecordingService {
       sessionId?: string;
     }
   ): Promise<Buffer> {
-    this.assertScreenRecordingPermission('display screenshot');
     const format = options?.format ?? 'webp';
     const quality = format === 'png' ? 100 : (options?.quality ?? 85);
     const width = options?.width && options.width > 0 ? Math.round(options.width) : undefined;
@@ -1767,6 +1795,8 @@ export class WindowRecordingService {
         height
       );
     }
+
+    this.assertScreenRecordingPermission('display screenshot');
 
     try {
       return await this.captureDisplayScreenshotViaDesktopCapturerToBuffer(
@@ -2539,9 +2569,9 @@ export class WindowRecordingService {
     const status = this.getScreenRecordingStatus();
     const message = error instanceof Error ? error.message : String(error);
     if (
-      (status !== 'unknown' &&
-        status !== 'granted' &&
-        /screen capture.*denied|capture timed out|desktopcapturer|permission/i.test(message))
+      status !== 'unknown' &&
+      status !== 'granted' &&
+      /screen capture.*denied|capture timed out|desktopcapturer|permission/i.test(message)
     ) {
       throw new Error(
         `Screen recording permission is "${status}" (required for ${context}). ` +

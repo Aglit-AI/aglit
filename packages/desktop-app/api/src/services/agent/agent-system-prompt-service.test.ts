@@ -90,6 +90,11 @@ describe('agent system prompt tool approval guidance', () => {
     expect(prompt).toContain(
       'include the proof-producing toolExecutionId or artifact path in respond_to_user'
     );
+    expect(prompt).toContain('WINDOWS/Iris stream repair gate');
+    expect(prompt).toContain('ports 49117, 49118, and 49119');
+    expect(prompt).toContain('real WebRTC frame or exact host/browser evidence');
+    expect(prompt).toContain('verify real click, double-click, and copy shortcut behavior');
+    expect(prompt).toContain('Iris accountant workflow smoke');
   });
 
   it('includes p1_file guidance only when the agent has p1_file access', () => {

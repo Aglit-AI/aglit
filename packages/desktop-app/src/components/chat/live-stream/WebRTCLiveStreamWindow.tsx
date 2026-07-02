@@ -16,6 +16,7 @@ import { p1_browserTools, p1_desktopTools } from '../../../generated/tool-client
 import { useAttachmentStore } from '../../../stores/attachmentStore';
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
+import { detectMobileEmbed, hasMobileRemoteAuthMaterial } from '../../../utils/mobileEmbed';
 import {
   AppControlPickerDialog,
   type AppControlTarget,
@@ -182,6 +183,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     onOpenTerminal,
     onToggleFullscreen,
     isFullscreenOverride,
+    fullBleed = false,
     showDesktopActionControls = true,
     showAppPickerControl = true,
     workspaceId,
@@ -297,7 +299,10 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     shouldUseDedicatedWebRtc &&
     (!isDeadStreamStatus || shouldReconnectScopedRemoteDesktop);
   useRemoteScopeStore(state => state.authReady);
-  const remoteRuntimeAuthReady = !remoteRuntimeState.enabled || remoteRuntimeState.authReady;
+  const remoteRuntimeAuthReady =
+    !remoteRuntimeState.enabled ||
+    remoteRuntimeState.authReady ||
+    (detectMobileEmbed() && hasMobileRemoteAuthMaterial());
   const { browserTabId, browserInteractionWindowId } = useMemo(
     () =>
       resolveBrowserStreamTarget({
@@ -423,6 +428,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     pressed: false,
     pulseKey: 0,
     cursorShape: 'default',
+    source: 'host',
   });
   const webRtcViewerOwnerTokenRef = useRef(Symbol('WebRTC live stream viewer'));
   const [webRtcViewerClaimed, setWebRtcViewerClaimed] = useState(false);
@@ -510,6 +516,9 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     handlePointerCancel,
     handlePointerUp,
     handlePlatformShortcut,
+    handleRemoteControlCopyShortcut,
+    handleRemoteCopyShortcut,
+    handleRemotePasteShortcut,
     handleReturnKeySubmit,
     handleSearchShortcut,
     handleTouchCancel,
@@ -924,6 +933,9 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     <WebRtcLiveStreamHeaderControls
       handleFixedKey={handleFixedKey}
       handlePlatformShortcut={handlePlatformShortcut}
+      handleRemoteControlCopyShortcut={handleRemoteControlCopyShortcut}
+      handleRemoteCopyShortcut={handleRemoteCopyShortcut}
+      handleRemotePasteShortcut={handleRemotePasteShortcut}
       handleReturnKeySubmit={handleReturnKeySubmit}
       handleSearchShortcut={handleSearchShortcut}
       handleTypeSubmit={handleTypeSubmit}
@@ -1073,6 +1085,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         showFooter={showFooter}
         onToggleFullscreen={onToggleFullscreen}
         isFullscreenOverride={isFullscreenOverride}
+        fullBleed={fullBleed}
       />
       <AppControlPickerDialog
         agentId={agentId}

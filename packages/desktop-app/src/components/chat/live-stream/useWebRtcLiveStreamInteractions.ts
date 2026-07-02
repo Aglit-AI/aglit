@@ -54,6 +54,7 @@ export type LocalCursorOverlayState = {
   pressed: boolean;
   pulseKey: number;
   cursorShape: WebRtcHostCursorShape;
+  source: 'mouse' | 'touch' | 'trackpad' | 'host';
 };
 
 const POINTER_MOVE_THROTTLE_MS = 4;
@@ -69,12 +70,120 @@ const KEYBOARD_TYPE_BATCH_MAX_CHARS = 32;
 const KEYBOARD_INPUT_FOCUS_LEASE_MS = 10 * 60_000;
 const WEBRTC_RELIABLE_INPUT_MAX_BUFFERED_AMOUNT = 64 * 1024;
 const WEBRTC_VOLATILE_INPUT_MAX_BUFFERED_AMOUNT = 16 * 1024;
+const DESKTOP_DOUBLE_CLICK_MAX_INTERVAL_MS = 500;
+const DESKTOP_DOUBLE_CLICK_MAX_DISTANCE_PX = 8;
+const REMOTE_CLIPBOARD_READ_DELAY_MS = 140;
+const isPositiveFiniteNumber = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value) && value > 0;
+
+const resolveDesktopInteractionNaturalSize = (
+  intrinsicSize: { width: number; height: number },
+  currentFrame: VisualFrame | null
+): { width: number; height: number } => {
+  const displayWidth = currentFrame?.displayBounds?.width;
+  const displayHeight = currentFrame?.displayBounds?.height;
+  if (isPositiveFiniteNumber(displayWidth) && isPositiveFiniteNumber(displayHeight)) {
+    return { width: displayWidth, height: displayHeight };
+  }
+
+  const viewportWidth = currentFrame?.viewportWidth;
+  const viewportHeight = currentFrame?.viewportHeight;
+  if (isPositiveFiniteNumber(viewportWidth) && isPositiveFiniteNumber(viewportHeight)) {
+    return { width: viewportWidth, height: viewportHeight };
+  }
+
+  const captureWidth = currentFrame?.captureWidth;
+  const captureHeight = currentFrame?.captureHeight;
+  if (isPositiveFiniteNumber(captureWidth) && isPositiveFiniteNumber(captureHeight)) {
+    return { width: captureWidth, height: captureHeight };
+  }
+
+  return intrinsicSize;
+};
+
+const getMediaIntrinsicSize = (
+  media: Element,
+  frameImageNaturalSize: { width: number; height: number },
+  currentFrame: VisualFrame | null
+): { width: number; height: number } => {
+  if (media instanceof HTMLVideoElement) {
+    return {
+      width: media.videoWidth || frameImageNaturalSize.width || currentFrame?.captureWidth || 0,
+      height: media.videoHeight || frameImageNaturalSize.height || currentFrame?.captureHeight || 0,
+    };
+  }
+  if (media instanceof HTMLImageElement) {
+    return {
+      width: media.naturalWidth || frameImageNaturalSize.width || currentFrame?.captureWidth || 0,
+      height: media.naturalHeight || frameImageNaturalSize.height || currentFrame?.captureHeight || 0,
+    };
+  }
+  return {
+    width: frameImageNaturalSize.width || currentFrame?.captureWidth || 0,
+    height: frameImageNaturalSize.height || currentFrame?.captureHeight || 0,
+  };
+};
+
+const intersectMediaContentRect = (
+  mediaRect: MediaContentRect,
+  clipRect: DOMRect
+): MediaContentRect | null => {
+  const left = Math.max(mediaRect.left, clipRect.left);
+  const top = Math.max(mediaRect.top, clipRect.top);
+  const right = Math.min(mediaRect.right, clipRect.right);
+  const bottom = Math.min(mediaRect.bottom, clipRect.bottom);
+  const width = right - left;
+  const height = bottom - top;
+  if (width <= 0 || height <= 0) {
+    return null;
+  }
+  return {
+    left,
+    top,
+    right,
+    bottom,
+    width,
+    height,
+  };
+};
+
+const clipDesktopMediaContentRectToVisibleSurface = (
+  media: Element,
+  mediaRect: MediaContentRect,
+  streamType: ReturnType<typeof getVisualStreamType>
+): MediaContentRect => {
+  if (streamType !== 'desktop') {
+    return mediaRect;
+  }
+  const parent = media.parentElement;
+  if (!parent) {
+    return mediaRect;
+  }
+  const clipRect = parent.getBoundingClientRect();
+  if (clipRect.width <= 0 || clipRect.height <= 0) {
+    return mediaRect;
+  }
+  if (
+    mediaRect.left >= clipRect.left &&
+    mediaRect.top >= clipRect.top &&
+    mediaRect.right <= clipRect.right &&
+    mediaRect.bottom <= clipRect.bottom
+  ) {
+    return mediaRect;
+  }
+  return intersectMediaContentRect(mediaRect, clipRect) ?? mediaRect;
+};
 
 const preventDefaultIfAllowed = (event: Pick<Event, 'cancelable' | 'preventDefault'>): void => {
   if (event.cancelable) {
     event.preventDefault();
   }
 };
+
+const delay = (ms: number): Promise<void> =>
+  new Promise(resolve => {
+    window.setTimeout(resolve, ms);
+  });
 
 const shouldLogInputDebug = (): boolean =>
   typeof window !== 'undefined' &&
@@ -165,8 +274,11 @@ const isElementVisiblyMeasurable = (element: Element | null | undefined): elemen
 
 const resolveRemoteDesktopPlatform = (
   remotePlatform: string | null | undefined
-): 'mac' | 'windows' | 'linux' => {
+): 'mac' | 'windows' | 'linux' | 'unknown' => {
   const normalized = remotePlatform?.trim().toLowerCase() ?? '';
+  if (!normalized) {
+    return 'unknown';
+  }
   if (
     normalized === 'darwin' ||
     normalized === 'mac' ||
@@ -177,6 +289,9 @@ const resolveRemoteDesktopPlatform = (
   }
   if (normalized.startsWith('win') || normalized.includes('windows')) {
     return 'windows';
+  }
+  if (normalized === 'linux' || normalized.includes('linux')) {
+    return 'linux';
   }
   return 'linux';
 };
@@ -216,6 +331,7 @@ export const useWebRtcLiveStreamInteractions = ({
     pressed: false,
     pulseKey: 0,
     cursorShape: 'default',
+    source: 'mouse',
   });
 
   const zoomRef = useRef(1);
@@ -243,6 +359,13 @@ export const useWebRtcLiveStreamInteractions = ({
   } | null>(null);
   const pointerMouseButtonDownRef = useRef(false);
   const mouseFallbackButtonDownRef = useRef(false);
+  const lastDesktopPrimaryClickRef = useRef<{
+    x: number;
+    y: number;
+    coordinateSystem: 'viewport' | 'window' | 'display' | 'screen';
+    timestamp: number;
+  } | null>(null);
+  const suppressNextDoubleClickRef = useRef(false);
   const pointerDragLastTargetRef = useRef<{
     x: number;
     y: number;
@@ -317,6 +440,9 @@ export const useWebRtcLiveStreamInteractions = ({
     () => keyPanelRows.filter(item => item.key !== 'escape'),
     [keyPanelRows]
   );
+  const forceReliableInputFallback =
+    streamType === 'desktop' &&
+    (remoteDesktopPlatform === 'windows' || remoteDesktopPlatform === 'linux');
 
   const interaction = useVisualStreamInteraction({
     sessionId: sessionId ?? '',
@@ -396,6 +522,7 @@ export const useWebRtcLiveStreamInteractions = ({
         },
       });
     },
+    forceReliableInputFallback,
   });
   const interactionRef = useRef(interaction);
   useEffect(() => {
@@ -546,32 +673,19 @@ export const useWebRtcLiveStreamInteractions = ({
 
   const getMediaNaturalSize = useCallback(
     (media: Element): { width: number; height: number } => {
-      if (media instanceof HTMLVideoElement) {
-        return {
-          width: media.videoWidth || frameImageNaturalSize.width || currentFrame?.captureWidth || 0,
-          height:
-            media.videoHeight || frameImageNaturalSize.height || currentFrame?.captureHeight || 0,
-        };
-      }
-      if (media instanceof HTMLImageElement) {
-        return {
-          width:
-            media.naturalWidth || frameImageNaturalSize.width || currentFrame?.captureWidth || 0,
-          height:
-            media.naturalHeight || frameImageNaturalSize.height || currentFrame?.captureHeight || 0,
-        };
-      }
-      return {
-        width: frameImageNaturalSize.width || currentFrame?.captureWidth || 0,
-        height: frameImageNaturalSize.height || currentFrame?.captureHeight || 0,
-      };
+      const intrinsicSize = getMediaIntrinsicSize(media, frameImageNaturalSize, currentFrame);
+      return streamType === 'desktop'
+        ? resolveDesktopInteractionNaturalSize(intrinsicSize, currentFrame)
+        : intrinsicSize;
     },
-    [
-      currentFrame?.captureHeight,
-      currentFrame?.captureWidth,
-      frameImageNaturalSize.height,
-      frameImageNaturalSize.width,
-    ]
+    [currentFrame, frameImageNaturalSize, streamType]
+  );
+
+  const getMediaContentNaturalSize = useCallback(
+    (media: Element): { width: number; height: number } => {
+      return getMediaIntrinsicSize(media, frameImageNaturalSize, currentFrame);
+    },
+    [currentFrame, frameImageNaturalSize]
   );
 
   const getMediaContentRect = useCallback(
@@ -593,14 +707,15 @@ export const useWebRtcLiveStreamInteractions = ({
           ? window.getComputedStyle(media).objectFit
           : '';
       if (objectFit === 'fill') {
-        return rawRect;
+        return clipDesktopMediaContentRectToVisibleSurface(media, rawRect, streamType);
       }
-      if (objectFit === 'cover') {
-        return getCoveredMediaContentRect(rawRect, getMediaNaturalSize(media));
-      }
-      return getContainedMediaContentRect(rawRect, getMediaNaturalSize(media));
+      const fittedRect =
+        objectFit === 'cover'
+          ? getCoveredMediaContentRect(rawRect, getMediaContentNaturalSize(media))
+          : getContainedMediaContentRect(rawRect, getMediaContentNaturalSize(media));
+      return clipDesktopMediaContentRectToVisibleSurface(media, fittedRect, streamType);
     },
-    [getMediaNaturalSize]
+    [getMediaContentNaturalSize, streamType]
   );
 
   const isRotatedSurfaceActive = useCallback((element: Element): boolean => {
@@ -665,7 +780,7 @@ export const useWebRtcLiveStreamInteractions = ({
                   width: localMediaWidth,
                   height: localMediaHeight,
                 },
-                getMediaNaturalSize(media)
+                getMediaContentNaturalSize(media)
               )
             : getContainedMediaContentRect(
                 {
@@ -676,7 +791,7 @@ export const useWebRtcLiveStreamInteractions = ({
                   width: localMediaWidth,
                   height: localMediaHeight,
                 },
-                getMediaNaturalSize(media)
+                getMediaContentNaturalSize(media)
               );
       return {
         relX: localX - contentRect.left,
@@ -685,7 +800,7 @@ export const useWebRtcLiveStreamInteractions = ({
         height: contentRect.height,
       };
     },
-    [getMediaContentRect, getMediaNaturalSize, isRotatedSurfaceActive]
+    [getMediaContentRect, getMediaContentNaturalSize, isRotatedSurfaceActive]
   );
 
   const updateLocalCursorOverlay = useCallback(
@@ -696,6 +811,7 @@ export const useWebRtcLiveStreamInteractions = ({
         visible?: boolean;
         pressed?: boolean;
         pulse?: boolean;
+        source?: LocalCursorOverlayState['source'];
       }
     ) => {
       const containerRect = interactiveContainerRef.current?.getBoundingClientRect();
@@ -723,6 +839,7 @@ export const useWebRtcLiveStreamInteractions = ({
         pressed: options?.pressed ?? prev.pressed,
         pulseKey: options?.pulse ? prev.pulseKey + 1 : prev.pulseKey,
         cursorShape: prev.cursorShape,
+        source: options?.source ?? 'mouse',
       }));
     },
     [getMediaContentRect, webRtcVideoRef]
@@ -829,7 +946,59 @@ export const useWebRtcLiveStreamInteractions = ({
       const clampValue = (value: number, max: number) => Math.min(Math.max(value, 0), max);
       const coords: InteractionCoordinateSet = {};
 
-      if (!currentFrame || isLiveWebRtcVideo) {
+      if (isLiveWebRtcVideo && streamType === 'desktop') {
+        const displayWidth =
+          typeof currentFrame?.displayBounds?.width === 'number' &&
+          Number.isFinite(currentFrame.displayBounds.width) &&
+          currentFrame.displayBounds.width > 0
+            ? currentFrame.displayBounds.width
+            : typeof currentFrame?.viewportWidth === 'number' &&
+                Number.isFinite(currentFrame.viewportWidth) &&
+                currentFrame.viewportWidth > 0
+              ? currentFrame.viewportWidth
+              : naturalWidth;
+        const displayHeight =
+          typeof currentFrame?.displayBounds?.height === 'number' &&
+          Number.isFinite(currentFrame.displayBounds.height) &&
+          currentFrame.displayBounds.height > 0
+            ? currentFrame.displayBounds.height
+            : typeof currentFrame?.viewportHeight === 'number' &&
+                Number.isFinite(currentFrame.viewportHeight) &&
+                currentFrame.viewportHeight > 0
+              ? currentFrame.viewportHeight
+              : naturalHeight;
+
+        const displayPoint = {
+          x: Math.round(clampValue(normalizedX * displayWidth, displayWidth)),
+          y: Math.round(clampValue(normalizedY * displayHeight, displayHeight)),
+        };
+        coords.display = displayPoint;
+
+        const offsetX =
+          typeof currentFrame?.displayBounds?.x === 'number' &&
+          Number.isFinite(currentFrame.displayBounds.x)
+            ? currentFrame.displayBounds.x
+            : typeof currentFrame?.offsetX === 'number'
+              ? currentFrame.offsetX
+              : undefined;
+        const offsetY =
+          typeof currentFrame?.displayBounds?.y === 'number' &&
+          Number.isFinite(currentFrame.displayBounds.y)
+            ? currentFrame.displayBounds.y
+            : typeof currentFrame?.offsetY === 'number'
+              ? currentFrame.offsetY
+              : undefined;
+        if (offsetX !== undefined || offsetY !== undefined) {
+          coords.screen = {
+            x: Math.round(displayPoint.x + (offsetX ?? 0)),
+            y: Math.round(displayPoint.y + (offsetY ?? 0)),
+          };
+        }
+
+        return coords;
+      }
+
+      if (!currentFrame || (isLiveWebRtcVideo && streamType !== 'desktop')) {
         const directPoint = {
           x: Math.round(clampValue(captureX, naturalWidth)),
           y: Math.round(clampValue(captureY, naturalHeight)),
@@ -872,17 +1041,19 @@ export const useWebRtcLiveStreamInteractions = ({
         streamType === 'desktop' && surfaceHeight
           ? surfaceHeight * devicePixelRatio
           : naturalHeight;
-      const sourceEncodedWidth = isLiveWebRtcVideo
-        ? naturalWidth
-        : streamType === 'desktop'
-          ? resolveDimension(currentFrame.captureWidth, encodedSurfaceWidth || naturalWidth)
-          : encodedSurfaceWidth || naturalWidth;
-      const sourceEncodedHeight = isLiveWebRtcVideo
-        ? naturalHeight
-        : streamType === 'desktop'
-          ? resolveDimension(currentFrame.captureHeight, encodedSurfaceHeight || naturalHeight)
-          : encodedSurfaceHeight || naturalHeight;
-      const encodedContentRect = isLiveWebRtcVideo
+      const sourceEncodedWidth =
+        isLiveWebRtcVideo && streamType !== 'desktop'
+          ? naturalWidth
+          : streamType === 'desktop'
+            ? resolveDimension(currentFrame.captureWidth, encodedSurfaceWidth || naturalWidth)
+            : encodedSurfaceWidth || naturalWidth;
+      const sourceEncodedHeight =
+        isLiveWebRtcVideo && streamType !== 'desktop'
+          ? naturalHeight
+          : streamType === 'desktop'
+            ? resolveDimension(currentFrame.captureHeight, encodedSurfaceHeight || naturalHeight)
+            : encodedSurfaceHeight || naturalHeight;
+      const encodedContentRect = isLiveWebRtcVideo && streamType !== 'desktop'
         ? {
             left: 0,
             top: 0,
@@ -1173,6 +1344,7 @@ export const useWebRtcLiveStreamInteractions = ({
         pressed: false,
         pulseKey: prev.pulseKey,
         cursorShape: prev.cursorShape,
+        source: 'trackpad',
       };
     });
 
@@ -1365,6 +1537,7 @@ export const useWebRtcLiveStreamInteractions = ({
       updateLocalCursorOverlay(event.clientX, event.clientY, {
         visible: true,
         pressed: event.buttons === 1,
+        source: 'mouse',
       });
       updateHoverFocus(true);
     },
@@ -1418,6 +1591,7 @@ export const useWebRtcLiveStreamInteractions = ({
       updateLocalCursorOverlay(event.clientX, event.clientY, {
         visible: true,
         pressed: event.buttons === 1 || mouseFallbackButtonDownRef.current,
+        source: 'mouse',
       });
       if (!mouseDragStartRef.current || event.buttons !== 1) {
         if (interaction.isReady) {
@@ -1582,11 +1756,30 @@ export const useWebRtcLiveStreamInteractions = ({
         event.stopPropagation();
         suppressNextSyntheticClick();
         if (streamType === 'desktop') {
+          const now = Date.now();
+          const lastClick = lastDesktopPrimaryClickRef.current;
+          const isDoubleClick =
+            lastClick != null &&
+            now - lastClick.timestamp <= DESKTOP_DOUBLE_CLICK_MAX_INTERVAL_MS &&
+            lastClick.coordinateSystem === coordinateSystem &&
+            Math.hypot(endTarget.x - lastClick.x, endTarget.y - lastClick.y) <=
+              DESKTOP_DOUBLE_CLICK_MAX_DISTANCE_PX;
+          lastDesktopPrimaryClickRef.current = isDoubleClick
+            ? null
+            : {
+                x: endTarget.x,
+                y: endTarget.y,
+                coordinateSystem,
+                timestamp: now,
+              };
+          if (isDoubleClick) {
+            suppressNextDoubleClickRef.current = true;
+          }
           void interaction.click({
             x: endTarget.x,
             y: endTarget.y,
-            clickType: 'left',
-            reason: 'User click',
+            clickType: isDoubleClick ? 'double' : 'left',
+            reason: isDoubleClick ? 'User double-click' : 'User click',
             coordinateSystem,
           });
         } else {
@@ -1656,6 +1849,7 @@ export const useWebRtcLiveStreamInteractions = ({
         updateLocalCursorOverlay(event.clientX, event.clientY, {
           visible: true,
           pressed: false,
+          source: 'touch',
         });
         pointerCaptureRef.current = event.pointerId;
         pointerDragStartClientRef.current = {
@@ -1706,6 +1900,7 @@ export const useWebRtcLiveStreamInteractions = ({
             visible: true,
             pressed: true,
             pulse: true,
+            source: 'touch',
           });
           void interaction.mouseDown({
             x: target.x,
@@ -1726,6 +1921,7 @@ export const useWebRtcLiveStreamInteractions = ({
             updateLocalCursorOverlay(dragStart.clientX, dragStart.clientY, {
               visible: true,
               pressed: true,
+              source: 'touch',
             });
             void currentInteraction.mouseDown({
               x: dragStart.x,
@@ -1746,6 +1942,7 @@ export const useWebRtcLiveStreamInteractions = ({
         visible: true,
         pressed: true,
         pulse: true,
+        source: 'mouse',
       });
       logInputDebug('pointerDown', {
         pointerId: event.pointerId,
@@ -1967,6 +2164,7 @@ export const useWebRtcLiveStreamInteractions = ({
             visible: true,
             pressed: true,
             pulse: true,
+            source: 'touch',
           });
           if (releaseCursorPressTimerRef.current != null) {
             window.clearTimeout(releaseCursorPressTimerRef.current);
@@ -2136,6 +2334,7 @@ export const useWebRtcLiveStreamInteractions = ({
       updateLocalCursorOverlay(event.clientX, event.clientY, {
         visible: stillInside,
         pressed: false,
+        source: 'mouse',
       });
       if (releaseCursorPressTimerRef.current != null) {
         window.clearTimeout(releaseCursorPressTimerRef.current);
@@ -2224,6 +2423,7 @@ export const useWebRtcLiveStreamInteractions = ({
         updateLocalCursorOverlay(event.clientX, event.clientY, {
           visible: true,
           pressed: pointerMouseButtonDownRef.current,
+          source: 'touch',
         });
         const deltaX = event.clientX - clientStart.x;
         const deltaY = event.clientY - clientStart.y;
@@ -2689,6 +2889,11 @@ export const useWebRtcLiveStreamInteractions = ({
       preventDefaultIfAllowed(event);
       event.stopPropagation();
       suppressNextSyntheticClick();
+      if (suppressNextDoubleClickRef.current) {
+        suppressNextDoubleClickRef.current = false;
+        return;
+      }
+      lastDesktopPrimaryClickRef.current = null;
       triggerInteractionClick(event.clientX, event.clientY, 'double', 'User double-click');
     },
     [interaction.isReady, isInteractive, suppressNextSyntheticClick, triggerInteractionClick]
@@ -2878,6 +3083,7 @@ export const useWebRtcLiveStreamInteractions = ({
           updateLocalCursorOverlay(dragStart.clientX, dragStart.clientY, {
             visible: true,
             pressed: true,
+            source: 'touch',
           });
           void currentInteraction.mouseDown({
             x: dragStart.x,
@@ -2890,6 +3096,7 @@ export const useWebRtcLiveStreamInteractions = ({
       updateLocalCursorOverlay(firstTouch.clientX, firstTouch.clientY, {
         visible: true,
         pressed: false,
+        source: 'touch',
       });
       preventDefaultIfAllowed(event);
     },
@@ -3066,6 +3273,7 @@ export const useWebRtcLiveStreamInteractions = ({
           updateLocalCursorOverlay(firstTouch.clientX, firstTouch.clientY, {
             visible: true,
             pressed: true,
+            source: 'touch',
           });
           queueMouseDrag({
             x: target.x,
@@ -3100,6 +3308,7 @@ export const useWebRtcLiveStreamInteractions = ({
             updateLocalCursorOverlay(firstTouch.clientX, firstTouch.clientY, {
               visible: true,
               pressed: true,
+              source: 'touch',
             });
             void interaction.mouseDown({
               x: pendingTouchDrag.x,
@@ -3291,6 +3500,7 @@ export const useWebRtcLiveStreamInteractions = ({
             visible: true,
             pressed: true,
             pulse: true,
+            source: 'touch',
           });
           if (releaseCursorPressTimerRef.current != null) {
             window.clearTimeout(releaseCursorPressTimerRef.current);
@@ -3470,6 +3680,86 @@ export const useWebRtcLiveStreamInteractions = ({
     }
   }, [interaction]);
 
+  const readRemoteClipboardTextAfterCopy = useCallback(async (): Promise<string> => {
+    if (!sessionId || !agentId) {
+      return '';
+    }
+    await delay(REMOTE_CLIPBOARD_READ_DELAY_MS);
+    const response = await runtimeAPI.requestEndpoint(
+      RuntimeApiEndpoint.GET_REMOTE_DESKTOP_WEB_RTC_CLIPBOARD,
+      {
+        input: {
+          sessionId,
+        },
+        query: {
+          agentId,
+          ...(workspaceId ? { workspaceId } : {}),
+        },
+      }
+    );
+    return response &&
+      typeof response === 'object' &&
+      typeof (response as { text?: unknown }).text === 'string'
+      ? (response as { text: string }).text
+      : '';
+  }, [agentId, sessionId, workspaceId]);
+
+  const writeRemoteClipboardPromiseToBrowser = useCallback(async (textPromise: Promise<string>) => {
+    if (typeof navigator === 'undefined' || !navigator.clipboard) {
+      return;
+    }
+    const rejectEmptyText = async (): Promise<Blob> => {
+      const text = await textPromise;
+      if (text.length === 0) {
+        throw new Error('Remote clipboard is empty after copy shortcut');
+      }
+      return new Blob([text], { type: 'text/plain' });
+    };
+    try {
+      if (
+        typeof ClipboardItem !== 'undefined' &&
+        typeof navigator.clipboard.write === 'function'
+      ) {
+        await navigator.clipboard.write([
+          new ClipboardItem({
+            'text/plain': rejectEmptyText(),
+          }),
+        ]);
+        return;
+      }
+      if (typeof navigator.clipboard.writeText === 'function') {
+        const text = await textPromise;
+        if (text.length > 0) {
+          await navigator.clipboard.writeText(text);
+        }
+      }
+    } catch (error) {
+      console.warn('[WebRTCLiveStreamInteractions] Failed to sync remote clipboard to browser', {
+        error,
+      });
+    }
+  }, []);
+
+  const copyRemoteSelectionToBrowserClipboard = useCallback(
+    async (keyPayload: {
+      key: string;
+      reason: string;
+      modifiers?: {
+        shift?: boolean;
+        control?: boolean;
+        option?: boolean;
+        command?: boolean;
+      };
+    }): Promise<void> => {
+      const textPromise = (async () => {
+        await interaction.key(keyPayload);
+        return readRemoteClipboardTextAfterCopy();
+      })();
+      await writeRemoteClipboardPromiseToBrowser(textPromise);
+    },
+    [interaction, readRemoteClipboardTextAfterCopy, writeRemoteClipboardPromiseToBrowser]
+  );
+
   const processKeyboardEvent = useCallback(
     (
       event: ReactKeyboardEvent<HTMLDivElement> | globalThis.KeyboardEvent,
@@ -3502,10 +3792,42 @@ export const useWebRtcLiveStreamInteractions = ({
       }
       const wantsKeyboard = hasStreamInputFocus();
       const mappedSpecialKey = mapSpecialKeyFromKeyboardEvent(event.key);
-      const isPasteShortcut =
+      const lowerKey = event.key.toLowerCase();
+      const isRemoteClipboardShortcut =
         (event.metaKey || event.ctrlKey) &&
         !event.altKey &&
-        event.key.toLowerCase() === 'v';
+        (lowerKey === 'c' || lowerKey === 'v');
+      const isPasteShortcut =
+        isRemoteClipboardShortcut && lowerKey === 'v';
+      const isCopyShortcut = isRemoteClipboardShortcut && lowerKey === 'c';
+      const buildRemoteModifiers = () =>
+        isRemoteClipboardShortcut
+          ? remoteDesktopPlatform === 'mac'
+            ? {
+                shift: event.shiftKey || undefined,
+                control: undefined,
+                option: undefined,
+                command: true,
+              }
+            : remoteDesktopPlatform === 'windows' || remoteDesktopPlatform === 'linux'
+              ? {
+                  shift: event.shiftKey || undefined,
+                  control: true,
+                  option: undefined,
+                  command: undefined,
+                }
+              : {
+                  shift: event.shiftKey || undefined,
+                  control: event.ctrlKey || undefined,
+                  option: event.altKey || undefined,
+                  command: event.metaKey || undefined,
+                }
+          : {
+              shift: event.shiftKey || undefined,
+              control: event.ctrlKey || undefined,
+              option: event.altKey || undefined,
+              command: event.metaKey || undefined,
+            };
       // For modified shortcuts (Cmd/Ctrl + letter like C/V for clipboard ops), be
       // extra permissive: if we have an interactive container at all, forward the
       // chord even if hover/focus detection is momentarily off.
@@ -3555,12 +3877,7 @@ export const useWebRtcLiveStreamInteractions = ({
         void interaction.key({
           key: mappedSpecialKey,
           reason: 'User key press',
-          modifiers: {
-            shift: event.shiftKey || undefined,
-            control: event.ctrlKey || undefined,
-            option: event.altKey || undefined,
-            command: event.metaKey || undefined,
-          },
+          modifiers: buildRemoteModifiers(),
         });
       } else if (event.key.length === 1 && (event.metaKey || event.ctrlKey || event.altKey)) {
         preventDefaultIfAllowed(event);
@@ -3568,17 +3885,16 @@ export const useWebRtcLiveStreamInteractions = ({
         const keyPayload = {
           key: event.key,
           reason: 'User modified key press',
-          modifiers: {
-            shift: event.shiftKey || undefined,
-            control: event.ctrlKey || undefined,
-            option: event.altKey || undefined,
-            command: event.metaKey || undefined,
-          },
+          modifiers: buildRemoteModifiers(),
         };
         if (isPasteShortcut) {
           void (async () => {
             await syncBrowserClipboardToRemote();
             await interaction.key(keyPayload);
+          })();
+        } else if (isCopyShortcut) {
+          void (async () => {
+            await copyRemoteSelectionToBrowserClipboard(keyPayload);
           })();
         } else {
           void interaction.key(keyPayload);
@@ -3647,6 +3963,8 @@ export const useWebRtcLiveStreamInteractions = ({
       isInteractive,
       platformModifierKeys,
       queueKeyboardType,
+      copyRemoteSelectionToBrowserClipboard,
+      remoteDesktopPlatform,
       syncBrowserClipboardToRemote,
     ]
   );
@@ -3772,6 +4090,59 @@ export const useWebRtcLiveStreamInteractions = ({
       typeInputRef.current?.focus();
     }, 0);
   }, [interaction, pendingModifier]);
+
+  const buildPlatformClipboardModifiers = useCallback(
+    (shortcut: 'copy' | 'paste') => {
+      if (remoteDesktopPlatform === 'mac') {
+        return { command: true };
+      }
+      if (remoteDesktopPlatform === 'windows' || remoteDesktopPlatform === 'linux') {
+        return { control: true };
+      }
+      return shortcut === 'copy' ? { command: true } : { control: true };
+    },
+    [remoteDesktopPlatform]
+  );
+
+  const handleRemoteCopyShortcut = useCallback(() => {
+    if (!interaction.isReady) {
+      return;
+    }
+    void (async () => {
+      await copyRemoteSelectionToBrowserClipboard({
+        key: 'c',
+        reason: 'User copy shortcut from live stream key panel',
+        modifiers: buildPlatformClipboardModifiers('copy'),
+      });
+    })();
+  }, [buildPlatformClipboardModifiers, copyRemoteSelectionToBrowserClipboard, interaction.isReady]);
+
+  const handleRemoteControlCopyShortcut = useCallback(() => {
+    if (!interaction.isReady) {
+      return;
+    }
+    void (async () => {
+      await copyRemoteSelectionToBrowserClipboard({
+        key: 'c',
+        reason: 'User Ctrl+C shortcut from live stream key panel',
+        modifiers: { control: true },
+      });
+    })();
+  }, [copyRemoteSelectionToBrowserClipboard, interaction.isReady]);
+
+  const handleRemotePasteShortcut = useCallback(() => {
+    if (!interaction.isReady) {
+      return;
+    }
+    void (async () => {
+      await syncBrowserClipboardToRemote();
+      await interaction.key({
+        key: 'v',
+        reason: 'User paste shortcut from live stream key panel',
+        modifiers: buildPlatformClipboardModifiers('paste'),
+      });
+    })();
+  }, [buildPlatformClipboardModifiers, interaction, syncBrowserClipboardToRemote]);
 
   const handleFixedKey = useCallback(
     (key: string) => {
@@ -3908,6 +4279,9 @@ export const useWebRtcLiveStreamInteractions = ({
     handlePointerCancel,
     handlePointerUp,
     handlePlatformShortcut,
+    handleRemoteControlCopyShortcut,
+    handleRemoteCopyShortcut,
+    handleRemotePasteShortcut,
     handleReturnKeySubmit,
     handleSearchShortcut,
     handleTouchCancel,

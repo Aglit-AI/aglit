@@ -25,6 +25,31 @@ const normalizeScopedToken = (value: string | null | undefined): string | null =
 const isModelProxyToken = (value: string | null | undefined): boolean =>
   Boolean(normalizeScopedToken(value)?.startsWith(MODEL_PROXY_TOKEN_PREFIX));
 
+const isAppBundleExecutableDirectory = (directory: string): boolean => {
+  const normalized = path.normalize(directory);
+  const marker = `${path.sep}Contents${path.sep}MacOS`;
+  return normalized.includes(`.app${marker}`) || normalized.endsWith(marker);
+};
+
+export const resolveProviderWorkingDirectoryForTest = (
+  requestedWorkingDirectory: string | undefined,
+  sessionPath: string
+): string => {
+  const fallback = path.resolve(sessionPath);
+  const requested = requestedWorkingDirectory?.trim();
+  if (!requested) {
+    return fallback;
+  }
+  const resolved = path.resolve(requested);
+  if (isAppBundleExecutableDirectory(resolved)) {
+    console.warn(
+      `[ChatOrchestratorService] Refusing app bundle executable directory as provider cwd: ${resolved}; using session path ${fallback}`
+    );
+    return fallback;
+  }
+  return resolved;
+};
+
 const preferGeminiFlashPreviewModel = (
   provider: Provider | string | null | undefined,
   model: string | null | undefined
@@ -408,6 +433,7 @@ interface ChatOrchestratorHMRState {
   pauseTimeouts: Map<string, NodeJS.Timeout>;
   activeToolCounts: Map<string, number>;
   finalizationGuardTriggered: Map<string, number>;
+  recoveryDispatchSessionIds: Set<string>;
   inactiveCodexRecoveryTimer?: NodeJS.Timeout;
   inactiveCodexRecoveryRunning: boolean;
 }
@@ -431,6 +457,7 @@ if (!globalAny[HMR_STATE_KEY]) {
     pauseTimeouts: new Map<string, NodeJS.Timeout>(),
     activeToolCounts: new Map<string, number>(),
     finalizationGuardTriggered: new Map<string, number>(),
+    recoveryDispatchSessionIds: new Set<string>(),
     inactiveCodexRecoveryRunning: false,
   };
 }
@@ -461,6 +488,7 @@ const sessionErrorRetryAttempts = hmrState.sessionErrorRetryAttempts;
 const pauseTimeouts = hmrState.pauseTimeouts;
 const activeToolCounts = hmrState.activeToolCounts;
 const finalizationGuardTriggered = hmrState.finalizationGuardTriggered;
+const recoveryDispatchSessionIds = hmrState.recoveryDispatchSessionIds;
 const MAX_FINALIZE_RESTART_ATTEMPTS = parsePositiveIntOrFallback(
   process.env.AGLIT_MAX_FINALIZE_RESTART_ATTEMPTS,
   3
@@ -1334,7 +1362,7 @@ const isPersistedInvocationOwnerStale = (record: PersistedInvocationEntry): bool
   );
 };
 
-const hasLiveInvocationForSession = (sessionId: string): boolean => {
+export const hasLiveInvocationForSession = (sessionId: string): boolean => {
   pruneDeadActiveProviderInvocations();
   return Array.from(activeProviderInvocations.values()).some(
     entry => entry.sessionId === sessionId && entry.status === 'active'
@@ -1837,6 +1865,20 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
       );
       continue;
     }
+    if (hasRecentCodexAuthFailure(recordSessionId)) {
+      inactiveRecoverySkippedSessionIds.add(recordSessionId);
+      console.warn(
+        `[ProviderInvocationRegistry] Skipping stale Codex recovery for ${recordSessionId}; Codex authentication is expired`
+      );
+      continue;
+    }
+    if (hasRecoveryDispatchInFlight(recordSessionId)) {
+      inactiveRecoverySkippedSessionIds.add(recordSessionId);
+      console.log(
+        `[ProviderInvocationRegistry] Skipping stale Codex recovery for ${recordSessionId}; recovery dispatch is already in flight`
+      );
+      continue;
+    }
 
     attempted += 1;
     inactiveRecoverySkippedSessionIds.add(recordSessionId);
@@ -1849,6 +1891,9 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
     );
     persistCodexRecoveryProviderSettings(sessionPath, recoveryModel);
 
+    if (!beginRecoveryDispatch(recordSessionId, 'stale-codex-invocation')) {
+      continue;
+    }
     const nativeStartedOk = await invokeSession({
       agentId: record.agentId,
       sessionId: recordSessionId,
@@ -1859,7 +1904,7 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
       recordUserMessage: false,
       isRecoverySession: true,
       codexResumeSessionId: codexSessionId,
-    });
+    }).finally(() => endRecoveryDispatch(recordSessionId));
 
     if (nativeStartedOk) {
       nativeStarted += 1;
@@ -1889,6 +1934,18 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
       );
       continue;
     }
+    if (hasRecentCodexAuthFailure(session.sessionId)) {
+      console.warn(
+        `[ProviderInvocationRegistry] Skipping inactive Codex recovery for ${session.sessionId}; Codex authentication is expired`
+      );
+      continue;
+    }
+    if (hasRecoveryDispatchInFlight(session.sessionId)) {
+      console.log(
+        `[ProviderInvocationRegistry] Skipping inactive Codex recovery for ${session.sessionId}; recovery dispatch is already in flight`
+      );
+      continue;
+    }
 
     attempted += 1;
     console.log(
@@ -1900,6 +1957,9 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
       console.warn(
         `⚠️ [ProviderInvocationRegistry] No native Codex session id for ${session.sessionId}; starting a fresh recovery invocation in the same Aglit session`
       );
+      if (!beginRecoveryDispatch(session.sessionId, 'inactive-codex-fallback')) {
+        continue;
+      }
       const fallbackStartedOk = await invokeSession({
         agentId: session.agentId,
         sessionId: session.sessionId,
@@ -1909,7 +1969,7 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
         suppressUserMessageLog: true,
         recordUserMessage: false,
         isRecoverySession: true,
-      });
+      }).finally(() => endRecoveryDispatch(session.sessionId));
 
       if (fallbackStartedOk) {
         fallbackStarted += 1;
@@ -1920,6 +1980,9 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
       continue;
     }
 
+    if (!beginRecoveryDispatch(session.sessionId, 'inactive-codex-native')) {
+      continue;
+    }
     const nativeStartedOk = await invokeSession({
       agentId: session.agentId,
       sessionId: session.sessionId,
@@ -1930,7 +1993,7 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
       recordUserMessage: false,
       isRecoverySession: true,
       codexResumeSessionId: session.codexSessionId,
-    });
+    }).finally(() => endRecoveryDispatch(session.sessionId));
 
     if (nativeStartedOk) {
       nativeStarted += 1;
@@ -4214,6 +4277,25 @@ export function shouldRestartForFinalization(
   return attempts < maxAttempts;
 }
 
+function hasRecoveryDispatchInFlight(sessionId: string): boolean {
+  return recoveryDispatchSessionIds.has(sessionId);
+}
+
+function beginRecoveryDispatch(sessionId: string, reason: string): boolean {
+  if (recoveryDispatchSessionIds.has(sessionId)) {
+    console.log(
+      `[ChatOrchestratorService] Skipping duplicate recovery dispatch for ${sessionId}; already in flight (${reason})`
+    );
+    return false;
+  }
+  recoveryDispatchSessionIds.add(sessionId);
+  return true;
+}
+
+function endRecoveryDispatch(sessionId: string): void {
+  recoveryDispatchSessionIds.delete(sessionId);
+}
+
 /**
  * Check if we should retry after an abnormal provider exit.
  */
@@ -4224,12 +4306,22 @@ export function shouldRetryOnError(sessionId: string): boolean {
 
 const PROVIDER_QUOTA_FAILURE_PATTERN =
   /(?:\b429\b|too many requests|rate limit|quota|usage limit|purchase more credits|try again at|exceeded retry limit)/i;
+const CODEX_AUTH_FAILURE_PATTERN =
+  /(?:provided authentication token is expired|token_expired|access token could not be refreshed|please try signing in again)/i;
 const CODEX_QUOTA_RECOVERY_COOLDOWN_MS = parsePositiveIntOrFallback(
   process.env.AGLIT_CODEX_QUOTA_RECOVERY_COOLDOWN_MS,
   30 * 60 * 1000
 );
 
 function hasRecentCodexQuotaFailure(sessionId: string): boolean {
+  return hasRecentCodexLogMatch(sessionId, PROVIDER_QUOTA_FAILURE_PATTERN);
+}
+
+export function hasRecentCodexAuthFailure(sessionId: string): boolean {
+  return hasRecentCodexLogMatch(sessionId, CODEX_AUTH_FAILURE_PATTERN);
+}
+
+function hasRecentCodexLogMatch(sessionId: string, pattern: RegExp): boolean {
   if (!sessionId) {
     return false;
   }
@@ -4244,7 +4336,7 @@ function hasRecentCodexQuotaFailure(sessionId: string): boolean {
     try {
       const buffer = Buffer.alloc(readLength);
       fs.readSync(fd, buffer, 0, readLength, stat.size - readLength);
-      return PROVIDER_QUOTA_FAILURE_PATTERN.test(buffer.toString('utf8'));
+      return pattern.test(buffer.toString('utf8'));
     } finally {
       fs.closeSync(fd);
     }
@@ -4610,7 +4702,7 @@ export class ChatOrchestratorService {
       );
     }
 
-    const cwd = workingDirectory ? path.resolve(workingDirectory) : path.resolve(sessionPath);
+    const cwd = resolveProviderWorkingDirectoryForTest(workingDirectory, sessionPath);
 
     if (!fsExistsSync(sessionPath)) {
       throw new Error(`Session path does not exist: ${sessionPath}`);
@@ -5264,14 +5356,19 @@ export class ChatOrchestratorService {
         shouldRestartForFinalization(sessionId, { hasUnresolvedTodos });
       const hasProviderQuotaFailure =
         request.provider === 'codex' && hasRecentCodexQuotaFailure(sessionId);
+      const hasProviderAuthFailure =
+        request.provider === 'codex' && hasRecentCodexAuthFailure(sessionId);
       const shouldRetryErrorOnce =
         isErrorExitForRetry &&
         !hasProviderQuotaFailure &&
+        !hasProviderAuthFailure &&
         !hasSafeHandoff &&
         !userCancelled &&
         shouldRetryOnError(sessionId);
       const shouldRestart =
-        !hasProviderQuotaFailure && (shouldRestartForFinalizationFlow || shouldRetryErrorOnce);
+        !hasProviderQuotaFailure &&
+        !hasProviderAuthFailure &&
+        (shouldRestartForFinalizationFlow || shouldRetryErrorOnce);
 
       // Helper to unregister the session from activeProviderInvocations
       // For recovery: called BEFORE invokeSession so /chats/stream accepts the new invocation
@@ -5301,7 +5398,30 @@ export class ChatOrchestratorService {
         return;
       }
 
+      if (hasProviderAuthFailure) {
+        console.warn(
+          `⚠️ [ChatOrchestratorService] Session ${sessionId} hit expired Codex authentication; not restarting until auth is repaired`
+        );
+        emitEventToSession(sessionId, {
+          type: 'session_stop',
+          success: false,
+          reason: 'Codex authentication expired. Sign in again before continuing this task.',
+          providerEventType: 'provider_auth_expired',
+          sessionId,
+          agentId,
+          ...stopContext,
+        });
+        doUnregister();
+        return;
+      }
+
       if (shouldRestart) {
+        if (!beginRecoveryDispatch(sessionId, 'provider-exit-finalization')) {
+          if (exitEntry) {
+            unregisterProviderInvocation(exitEntry[0]);
+          }
+          return;
+        }
         const originalCodexResumeSessionId =
           request.provider === 'codex' &&
           typeof request.codexResumeSessionId === 'string' &&
@@ -5489,6 +5609,8 @@ export class ChatOrchestratorService {
             });
             clearFinalizedFlag(sessionId);
             doUnregister();
+          } finally {
+            endRecoveryDispatch(sessionId);
           }
         });
       } else if (code === 0 && !finalizedWithoutTodos && !wasSessionUserCancelled(sessionId)) {

@@ -2141,61 +2141,6 @@ Default sheet target was a shared docs.google.com spreadsheet URL; this skill ke
     ],
   },
   {
-    id: 'seed_custom_comfy_ui',
-    name: 'ComfyUI',
-    description: 'Seeded ComfyUI actions.',
-    kind: 'app',
-    appId: 'comfyui',
-    tags: ['comfyui', 'image', 'generation', 'local'],
-    content: `Local ComfyUI helper workflow recipe.
-
-Keep status/open_ui behavior against http://127.0.0.1:<port>.
-
-When runtime/models are missing, use p1_video install/start/open_ui flows to prepare Comfy and model assets before generation tasks.`,
-    actions: [
-      {
-        id: 'action_status',
-        name: 'status',
-        description: 'Check local ComfyUI health endpoint',
-        content:
-          'Probe http://127.0.0.1:<port>/system_stats with timeout and report healthy/unhealthy. In skills mode, you may also call p1_video action="status" for install/running/health fields.',
-        tags: ['comfyui', 'status', 'healthcheck'],
-      },
-      {
-        id: 'action_open_ui',
-        name: 'open_ui',
-        description: 'Open local ComfyUI UI in browser',
-        content:
-          'Open http://127.0.0.1:<port>. In skills mode prefer p1_video action="open_ui" so runtime auto-starts if needed.',
-        tags: ['comfyui', 'open', 'ui'],
-      },
-      {
-        id: 'action_install_runtime',
-        name: 'install_runtime',
-        description: 'Install ComfyUI runtime and model dependencies',
-        content:
-          'Use p1_video action="install" to clone/prepare Comfy runtime and download required model assets; return resolved comfy_root plus missing/installed model summary.',
-        tags: ['comfyui', 'install', 'models', 'runtime'],
-      },
-      {
-        id: 'action_start_runtime',
-        name: 'start_runtime',
-        description: 'Start ComfyUI runtime',
-        content:
-          'Use p1_video action="start" (or p1_image action="load" on macOS image flows), wait for health readiness, then return running PID/port.',
-        tags: ['comfyui', 'start', 'runtime'],
-      },
-      {
-        id: 'action_stop_runtime',
-        name: 'stop_runtime',
-        description: 'Stop ComfyUI runtime',
-        content:
-          'Stop background runtime using p1_video action="stop" (or p1_image action="unload" for image worker flows) and confirm process exit.',
-        tags: ['comfyui', 'stop', 'runtime'],
-      },
-    ],
-  },
-  {
     id: 'seed_custom_musescore',
     name: 'MuseScore',
     description: 'Seeded MuseScore actions.',

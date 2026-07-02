@@ -559,11 +559,7 @@ const writeDroppedFileToTransferDirectory = async (
   return destPath;
 };
 
-const writeTextToProcessStdin = (
-  command: string,
-  args: string[],
-  text: string
-): Promise<void> =>
+const writeTextToProcessStdin = (command: string, args: string[], text: string): Promise<void> =>
   new Promise((resolve, reject) => {
     const child = spawn(command, args, {
       stdio: ['pipe', 'ignore', 'pipe'],
@@ -583,6 +579,31 @@ const writeTextToProcessStdin = (
       reject(new Error(`${command} exited with status ${code}${message ? `: ${message}` : ''}`));
     });
     child.stdin.end(text);
+  });
+
+const readTextFromProcessStdout = (command: string, args: string[]): Promise<string> =>
+  new Promise((resolve, reject) => {
+    const child = spawn(command, args, {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+    const stdout: Buffer[] = [];
+    const stderr: Buffer[] = [];
+    child.stdout.on('data', chunk => {
+      stdout.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
+    });
+    child.stderr.on('data', chunk => {
+      stderr.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
+    });
+    child.on('error', reject);
+    child.on('close', code => {
+      if (code === 0) {
+        resolve(Buffer.concat(stdout).toString('utf8'));
+        return;
+      }
+      const message = Buffer.concat(stderr).toString('utf8').trim();
+      reject(new Error(`${command} exited with status ${code}${message ? `: ${message}` : ''}`));
+    });
   });
 
 const writeRemoteClipboardText = async (text: string): Promise<void> => {
@@ -611,6 +632,38 @@ const writeRemoteClipboardText = async (text: string): Promise<void> => {
   }
   throw new Error(
     `No supported Linux clipboard writer is available${
+      lastError instanceof Error ? `: ${lastError.message}` : ''
+    }`
+  );
+};
+
+export const readRemoteClipboardText = async (): Promise<string> => {
+  if (process.platform === 'darwin') {
+    return readTextFromProcessStdout('pbpaste', []);
+  }
+  if (process.platform === 'win32') {
+    return readTextFromProcessStdout('powershell.exe', [
+      '-NoProfile',
+      '-Command',
+      'Get-Clipboard -Raw -Format Text',
+    ]);
+  }
+
+  const linuxCandidates: Array<[string, string[]]> = [
+    ['wl-paste', ['--no-newline']],
+    ['xclip', ['-selection', 'clipboard', '-out']],
+    ['xsel', ['--clipboard', '--output']],
+  ];
+  let lastError: unknown = null;
+  for (const [command, args] of linuxCandidates) {
+    try {
+      return await readTextFromProcessStdout(command, args);
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw new Error(
+    `No supported Linux clipboard reader is available${
       lastError instanceof Error ? `: ${lastError.message}` : ''
     }`
   );
@@ -894,9 +947,19 @@ export const dispatchWebRtcInput = async (
 
   if (message.type === 'click') {
     const point = await toScreenPoint(message.target, message, message.coordinateSystem);
-    // Avoid hot-path logging; clicks are user actions but serialization still adds cost
-    // under repeated interactions. Enable only for targeted debug.
-    // console.log('[remote-desktop-webrtc-input] desktop click', ...);
+    if (shouldLogWebRtcInputDebug()) {
+      console.log('[remote-desktop-webrtc-input] desktop click', {
+        sessionId,
+        target: message.target,
+        input: {
+          x: message.x,
+          y: message.y,
+          clickType: message.clickType ?? 'left',
+          coordinateSystem: message.coordinateSystem,
+        },
+        resolvedPoint: point,
+      });
+    }
     await desktopService.click(point.x, point.y, message.clickType ?? 'left');
     persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
       directDesktop: false,

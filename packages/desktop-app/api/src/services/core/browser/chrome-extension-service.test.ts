@@ -1,4 +1,5 @@
 /// <reference types="jest" />
+import 'reflect-metadata';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -19,13 +20,19 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
   let tempRoot: string;
   let originalUserDataPath: string | undefined;
   let originalSmokeManifestRefresh: string | undefined;
+  let originalDarwinChromeBootstrap: string | undefined;
+  let originalPreferredChromeProfileEmail: string | undefined;
 
   beforeEach(() => {
     tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chrome-host-fallback-'));
     originalUserDataPath = process.env.AGLIT_USER_DATA_PATH;
     originalSmokeManifestRefresh = process.env.AGLIT_SMOKE_ALLOW_NATIVE_HOST_MANIFEST_REFRESH;
+    originalDarwinChromeBootstrap = process.env.AGLIT_ALLOW_DARWIN_CHROME_BOOTSTRAP;
+    originalPreferredChromeProfileEmail = process.env.AGLIT_PREFERRED_CHROME_PROFILE_EMAIL;
     process.env.AGLIT_USER_DATA_PATH = path.join(tempRoot, 'Aglit AI');
     delete process.env.AGLIT_SMOKE_ALLOW_NATIVE_HOST_MANIFEST_REFRESH;
+    delete process.env.AGLIT_ALLOW_DARWIN_CHROME_BOOTSTRAP;
+    delete process.env.AGLIT_PREFERRED_CHROME_PROFILE_EMAIL;
   });
 
   afterEach(() => {
@@ -38,6 +45,16 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
       delete process.env.AGLIT_SMOKE_ALLOW_NATIVE_HOST_MANIFEST_REFRESH;
     } else {
       process.env.AGLIT_SMOKE_ALLOW_NATIVE_HOST_MANIFEST_REFRESH = originalSmokeManifestRefresh;
+    }
+    if (originalDarwinChromeBootstrap === undefined) {
+      delete process.env.AGLIT_ALLOW_DARWIN_CHROME_BOOTSTRAP;
+    } else {
+      process.env.AGLIT_ALLOW_DARWIN_CHROME_BOOTSTRAP = originalDarwinChromeBootstrap;
+    }
+    if (originalPreferredChromeProfileEmail === undefined) {
+      delete process.env.AGLIT_PREFERRED_CHROME_PROFILE_EMAIL;
+    } else {
+      process.env.AGLIT_PREFERRED_CHROME_PROFILE_EMAIL = originalPreferredChromeProfileEmail;
     }
     fs.rmSync(tempRoot, { recursive: true, force: true });
     jest.restoreAllMocks();
@@ -212,6 +229,64 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
     jest.spyOn(service, 'findExtensionIdsFromExtensionDirs').mockReturnValue([]);
 
     expect(service.resolvePreferredProfileDirectoryForExtension()).toBe('Default');
+  });
+
+  it('prefers the signed-in allen profile over an unsigned default profile when both have the extension', () => {
+    const service = new ChromeExtensionService() as unknown as PrivateChromeExtensionService;
+    const profileRoot = path.join(tempRoot, 'Chrome');
+    const defaultProfile = path.join(profileRoot, 'Default');
+    const allenProfile = path.join(profileRoot, 'Profile 1');
+    const extensionId = 'iofbnhmcehcinljmjnjgmneadmpjchag';
+    fs.mkdirSync(path.join(defaultProfile, 'Extensions', extensionId), { recursive: true });
+    fs.mkdirSync(path.join(allenProfile, 'Extensions', extensionId), { recursive: true });
+    fs.writeFileSync(
+      path.join(profileRoot, 'Local State'),
+      JSON.stringify({
+        profile: {
+          info_cache: {
+            Default: { name: 'Your Chrome', user_name: '' },
+            'Profile 1': { name: 'aglit.ai', user_name: 'allen@aglit.ai' },
+          },
+        },
+      }),
+      'utf8'
+    );
+
+    jest.spyOn(service, 'getChromeProfileRoots').mockReturnValue([profileRoot]);
+    jest.spyOn(service, 'findInstalledExtensionIds').mockReturnValue([]);
+    jest.spyOn(service, 'findExtensionIdsFromExtensionDirs').mockReturnValue([]);
+
+    expect(service.resolvePreferredProfileDirectoryForExtension()).toBe('Profile 1');
+  });
+
+  it('uses configured preferred Chrome profile email when selecting among signed-in profiles', () => {
+    const service = new ChromeExtensionService() as unknown as PrivateChromeExtensionService;
+    const profileRoot = path.join(tempRoot, 'Chrome');
+    const allenProfile = path.join(profileRoot, 'Profile 1');
+    const qaProfile = path.join(profileRoot, 'Profile 2');
+    const extensionId = 'iofbnhmcehcinljmjnjgmneadmpjchag';
+    fs.mkdirSync(path.join(allenProfile, 'Extensions', extensionId), { recursive: true });
+    fs.mkdirSync(path.join(qaProfile, 'Extensions', extensionId), { recursive: true });
+    fs.writeFileSync(
+      path.join(profileRoot, 'Local State'),
+      JSON.stringify({
+        profile: {
+          info_cache: {
+            'Profile 1': { name: 'aglit.ai', user_name: 'allen@aglit.ai' },
+            'Profile 2': { name: 'QA', user_name: 'qa@aglit.ai' },
+          },
+        },
+      }),
+      'utf8'
+    );
+    process.env.AGLIT_PREFERRED_CHROME_PROFILE_EMAIL = 'qa@aglit.ai';
+
+    jest.spyOn(service, 'getChromeProfileRoots').mockReturnValue([profileRoot]);
+    jest.spyOn(service, 'findInstalledExtensionIds').mockReturnValue([]);
+    jest.spyOn(service, 'findExtensionIdsFromExtensionDirs').mockReturnValue([]);
+
+    expect(service.resolvePreferredProfileDirectoryForExtension()).toBe('Profile 2');
+    delete process.env.AGLIT_PREFERRED_CHROME_PROFILE_EMAIL;
   });
 
   it('includes the stable managed unpacked extension id in native host allowed origins', async () => {
@@ -458,6 +533,32 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
     );
   });
 
+  it('does not bootstrap Chrome through macOS open unless explicitly allowed', async () => {
+    const service = new ChromeExtensionService() as unknown as PrivateChromeExtensionService;
+    const originalPlatformDescriptor = Object.getOwnPropertyDescriptor(process, 'platform');
+    Object.defineProperty(process, 'platform', {
+      configurable: true,
+      value: 'darwin',
+    });
+    jest.spyOn(service, 'isChromeInstalled').mockResolvedValue(true);
+    jest.spyOn(service, 'resolvePreferredProfileDirectoryForExtension').mockReturnValue('Default');
+    jest.spyOn(service, 'resolveBundledExtensionPathForBootstrap').mockReturnValue(null);
+
+    let result: boolean;
+    try {
+      result = await service.bootstrapChromeWindowForExtension(
+        'native-connection-closed',
+        'https://app.aglit.ai'
+      );
+    } finally {
+      if (originalPlatformDescriptor) {
+        Object.defineProperty(process, 'platform', originalPlatformDescriptor);
+      }
+    }
+
+    expect(result).toBe(false);
+  });
+
   it('rejects Playwright-managed Chromium symlink targets as Linux Chrome candidates', () => {
     const candidatePath = path.join(tempRoot, 'google-chrome');
     const playwrightChromePath = path.join(
@@ -530,6 +631,22 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
       'https://accounts.google.com/'
     );
     expect(refreshSpy).toHaveBeenCalled();
+  });
+
+  it('does not restart Chrome when extension ensure fails after bootstrap', async () => {
+    const service = new ChromeExtensionService() as unknown as PrivateChromeExtensionService;
+    jest.spyOn(service, 'ensureNativeHostInstalled').mockResolvedValue(undefined);
+    jest.spyOn(service, 'isExtensionAvailable').mockResolvedValue(false);
+    jest.spyOn(service, 'bootstrapChromeWindowForExtension').mockResolvedValue(true);
+    let now = 0;
+    jest.spyOn(Date, 'now').mockImplementation(() => {
+      now += 10000;
+      return now;
+    });
+
+    const connected = await service.ensureExtensionConnected('https://accounts.google.com/');
+
+    expect(connected).toBe(false);
   });
 
   it('does not fall back to active tab when executeJavaScript receives a stale tabId', async () => {

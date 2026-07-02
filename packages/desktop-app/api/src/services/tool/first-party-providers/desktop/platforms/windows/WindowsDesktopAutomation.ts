@@ -28,10 +28,32 @@ const POWERSHELL_TIMEOUT_MS = (() => {
   return DEFAULT_POWERSHELL_TIMEOUT_MS;
 })();
 const POWERSHELL_EXECUTABLE = process.platform === 'win32' ? 'powershell.exe' : 'powershell';
+type WindowsCursorShape =
+  | 'default'
+  | 'pointer'
+  | 'text'
+  | 'crosshair'
+  | 'grab'
+  | 'grabbing'
+  | 'move'
+  | 'not-allowed'
+  | 'ew-resize'
+  | 'ns-resize'
+  | 'nesw-resize'
+  | 'nwse-resize';
+
+type WindowsCursorSnapshot = {
+  x: number;
+  y: number;
+  cursorShape: WindowsCursorShape;
+  sampledAt: number;
+};
+
 const USER32_PRIMER = String.raw`
 if (-not ([Type]::GetType('NativeAutomation.User32'))) {
   $user32Def = @'
 using System;
+using System.ComponentModel;
 using System.Runtime.InteropServices;
 namespace NativeAutomation {
   public static class User32 {
@@ -54,7 +76,25 @@ namespace NativeAutomation {
     public static extern bool SetCursorPos(int X, int Y);
 
     [DllImport("user32.dll")]
+    public static extern bool GetCursorPos(out POINT lpPoint);
+
+    [DllImport("user32.dll")]
+    public static extern bool GetCursorInfo(out CURSORINFO pci);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr LoadCursor(IntPtr hInstance, IntPtr lpCursorName);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr WindowFromPoint(POINT Point);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetAncestor(IntPtr hwnd, uint gaFlags);
+
+    [DllImport("user32.dll")]
     public static extern void mouse_event(uint dwFlags, uint dx, uint dy, int dwData, UIntPtr dwExtraInfo);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
 
     [DllImport("user32.dll")]
     public static extern IntPtr GetForegroundWindow();
@@ -85,10 +125,74 @@ namespace NativeAutomation {
       public int X;
       public int Y;
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct CURSORINFO {
+      public int cbSize;
+      public int flags;
+      public IntPtr hCursor;
+      public POINT ptScreenPos;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct INPUT {
+      public uint type;
+      public MOUSEINPUT mi;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MOUSEINPUT {
+      public int dx;
+      public int dy;
+      public uint mouseData;
+      public uint dwFlags;
+      public uint time;
+      public UIntPtr dwExtraInfo;
+    }
+
+    public static void SendMouseInput(uint flags) {
+      INPUT[] inputs = new INPUT[1];
+      inputs[0].type = 0;
+      inputs[0].mi.dx = 0;
+      inputs[0].mi.dy = 0;
+      inputs[0].mi.mouseData = 0;
+      inputs[0].mi.dwFlags = flags;
+      inputs[0].mi.time = 0;
+      inputs[0].mi.dwExtraInfo = UIntPtr.Zero;
+      uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUT)));
+      if (sent != inputs.Length) {
+        throw new Win32Exception(Marshal.GetLastWin32Error(), "SendInput failed");
+      }
+    }
   }
 }
 '@
   Add-Type -TypeDefinition $user32Def -ErrorAction SilentlyContinue | Out-Null
+}
+
+function Set-AglitForegroundWindowAtPoint {
+  param([int]$x, [int]$y)
+  $point = New-Object NativeAutomation.User32+POINT
+  $point.X = $x
+  $point.Y = $y
+  $targetWindow = [NativeAutomation.User32]::WindowFromPoint($point)
+  if ($targetWindow -eq [IntPtr]::Zero) {
+    return
+  }
+  $rootWindow = [NativeAutomation.User32]::GetAncestor($targetWindow, [uint32]2)
+  if ($rootWindow -eq [IntPtr]::Zero) {
+    $rootWindow = $targetWindow
+  }
+  [NativeAutomation.User32]::BringWindowToTop($rootWindow) | Out-Null
+  [NativeAutomation.User32]::SetForegroundWindow($rootWindow) | Out-Null
+  Start-Sleep -Milliseconds 35
+}
+
+function Invoke-AglitMouseInput {
+  param([uint32[]]$flags)
+  foreach ($flag in $flags) {
+    [NativeAutomation.User32]::SendMouseInput($flag)
+  }
 }
 `;
 const POWERSHELL_HELPERS = String.raw`
@@ -227,6 +331,7 @@ function Get-DesktopProcessPath {
 `;
 const UI_AUTOMATION_HELPERS = String.raw`
 Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName WindowsBase
 
 $MenuItemCondition = New-Object System.Windows.Automation.PropertyCondition(
   [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
@@ -364,6 +469,44 @@ function Find-MenuItemChild {
   return $null
 }
 
+function Invoke-AutomationElementAtPoint {
+  param([int]$x, [int]$y)
+  $result = @{
+    success = $false
+    error = $null
+    name = $null
+    controlType = $null
+  }
+  try {
+    $point = [System.Windows.Point]::new([double]$x, [double]$y)
+    $element = [System.Windows.Automation.AutomationElement]::FromPoint($point)
+    $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+    for ($depth = 0; $depth -lt 8 -and $element; $depth++) {
+      try {
+        $result.name = $element.Current.Name
+        $result.controlType = $element.Current.ControlType.ProgrammaticName
+      } catch { }
+      try {
+        $pattern = $element.GetCurrentPattern([System.Windows.Automation.InvokePatternIdentifiers]::Pattern)
+        if ($pattern) {
+          $pattern.Invoke()
+          $result.success = $true
+          return $result
+        }
+      } catch { }
+      try {
+        $element = $walker.GetParent($element)
+      } catch {
+        $element = $null
+      }
+    }
+    $result.error = 'No invokable automation element at point'
+  } catch {
+    $result.error = $_.Exception.Message
+  }
+  return $result
+}
+
 function Get-MenuStructureNodes {
   param(
     $parent,
@@ -439,6 +582,8 @@ function Get-MenuStructureNodes {
 export class WindowsDesktopAutomation implements IDesktopAutomation {
   private robot: any = null;
   private robotAvailable: boolean | null = null;
+  private cursorSnapshotCache: WindowsCursorSnapshot | null = null;
+  private cursorSnapshotPromise: Promise<WindowsCursorSnapshot> | null = null;
 
   private shouldSkipRobot(): boolean {
     return (
@@ -514,25 +659,37 @@ export class WindowsDesktopAutomation implements IDesktopAutomation {
       holdDuration,
     });
 
-    if (!robot) {
-      await this.requirePowerShellSuccess(
-        this.runPowerShellUser32Script(String.raw`
+    if (clickType === 'left' && clickCount === 1 && holdDuration <= 45) {
+      const invoked = await this.tryInvokeAutomationElementAtPoint(roundedX, roundedY);
+      if (invoked) {
+        console.log('[WindowsAutomation] click:uia-invoked', {
+          x: roundedX,
+          y: roundedY,
+        });
+        return;
+      }
+    }
+
+    const powerShellClickSucceeded = await this.runPowerShellUser32Script(String.raw`
 $x = [Int32]${roundedX}
 $y = [Int32]${roundedY}
 $buttonDown = [uint32]${clickButton === 'right' ? 0x0008 : 0x0002}
 $buttonUp = [uint32]${clickButton === 'right' ? 0x0010 : 0x0004}
 [NativeAutomation.User32]::SetCursorPos($x, $y) | Out-Null
 Start-Sleep -Milliseconds 20
+Set-AglitForegroundWindowAtPoint -x $x -y $y
 for ($i = 0; $i -lt ${clickCount}; $i++) {
-  [NativeAutomation.User32]::mouse_event($buttonDown, 0, 0, 0, [UIntPtr]::Zero)
+  Invoke-AglitMouseInput -flags @($buttonDown)
   Start-Sleep -Milliseconds ${holdDuration}
-  [NativeAutomation.User32]::mouse_event($buttonUp, 0, 0, 0, [UIntPtr]::Zero)
+  Invoke-AglitMouseInput -flags @($buttonUp)
   if ($i -lt ${clickCount - 1}) { Start-Sleep -Milliseconds 70 }
 }
-`),
-        'click'
-      );
+`);
+    if (powerShellClickSucceeded) {
       return;
+    }
+    if (!robot) {
+      throw new Error('Windows PowerShell mouse_event automation failed during click');
     }
 
     // Move mouse to position first.
@@ -632,16 +789,17 @@ for ($i = 0; $i -lt ${clickCount}; $i++) {
     const roundedX = Math.round(x);
     const roundedY = Math.round(y);
     const clickButton = clickType === 'right' ? 'right' : 'left';
-    if (!robot) {
-      await this.requirePowerShellSuccess(
-        this.runPowerShellUser32Script(String.raw`
+    const powerShellMouseDownSucceeded = await this.runPowerShellUser32Script(String.raw`
 [NativeAutomation.User32]::SetCursorPos([Int32]${roundedX}, [Int32]${roundedY}) | Out-Null
 Start-Sleep -Milliseconds 10
-[NativeAutomation.User32]::mouse_event([uint32]${clickButton === 'right' ? 0x0008 : 0x0002}, 0, 0, 0, [UIntPtr]::Zero)
-`),
-        'mouseDown'
-      );
+Set-AglitForegroundWindowAtPoint -x ([Int32]${roundedX}) -y ([Int32]${roundedY})
+Invoke-AglitMouseInput -flags @([uint32]${clickButton === 'right' ? 0x0008 : 0x0002})
+`);
+    if (powerShellMouseDownSucceeded) {
       return;
+    }
+    if (!robot) {
+      throw new Error('Windows PowerShell mouse_event automation failed during mouseDown');
     }
     robot.moveMouse(roundedX, roundedY);
     robot.mouseToggle('down', clickButton);
@@ -656,16 +814,17 @@ Start-Sleep -Milliseconds 10
     const roundedX = Math.round(x);
     const roundedY = Math.round(y);
     const clickButton = clickType === 'right' ? 'right' : 'left';
-    if (!robot) {
-      await this.requirePowerShellSuccess(
-        this.runPowerShellUser32Script(String.raw`
+    const powerShellMouseUpSucceeded = await this.runPowerShellUser32Script(String.raw`
 [NativeAutomation.User32]::SetCursorPos([Int32]${roundedX}, [Int32]${roundedY}) | Out-Null
 Start-Sleep -Milliseconds 10
-[NativeAutomation.User32]::mouse_event([uint32]${clickButton === 'right' ? 0x0010 : 0x0004}, 0, 0, 0, [UIntPtr]::Zero)
-`),
-        'mouseUp'
-      );
+Set-AglitForegroundWindowAtPoint -x ([Int32]${roundedX}) -y ([Int32]${roundedY})
+Invoke-AglitMouseInput -flags @([uint32]${clickButton === 'right' ? 0x0010 : 0x0004})
+`);
+    if (powerShellMouseUpSucceeded) {
       return;
+    }
+    if (!robot) {
+      throw new Error('Windows PowerShell mouse_event automation failed during mouseUp');
     }
     robot.moveMouse(roundedX, roundedY);
     robot.mouseToggle('up', clickButton);
@@ -1511,9 +1670,19 @@ $explorerInSession = @(
   }
 
   async getCursorPosition(): Promise<{ x: number; y: number }> {
-    const robot = await this.getRobot();
-    const pos = robot.getMousePos();
-    return { x: pos.x, y: pos.y };
+    const robot = await this.tryGetRobot();
+    if (robot) {
+      const pos = robot.getMousePos();
+      return { x: pos.x, y: pos.y };
+    }
+
+    const snapshot = await this.getWindowsCursorSnapshot();
+    return { x: snapshot.x, y: snapshot.y };
+  }
+
+  async getCursorShape(): Promise<WindowsCursorShape> {
+    const snapshot = await this.getWindowsCursorSnapshot();
+    return snapshot.cursorShape;
   }
 
   async openApplication(
@@ -1938,12 +2107,114 @@ Add-Type -AssemblyName System.Windows.Forms
     return this.runPowerShellJsonWithBuilder(this.buildUser32Script(body), timeoutMs);
   }
 
+  private async getWindowsCursorSnapshot(): Promise<WindowsCursorSnapshot> {
+    const now = Date.now();
+    if (this.cursorSnapshotCache && now - this.cursorSnapshotCache.sampledAt < 50) {
+      return this.cursorSnapshotCache;
+    }
+    if (this.cursorSnapshotPromise) {
+      return this.cursorSnapshotPromise;
+    }
+
+    this.cursorSnapshotPromise = this.readWindowsCursorSnapshot().finally(() => {
+      this.cursorSnapshotPromise = null;
+    });
+    return this.cursorSnapshotPromise;
+  }
+
+  private async readWindowsCursorSnapshot(): Promise<WindowsCursorSnapshot> {
+    const response = await this.runPowerShellJson<{
+      x?: number;
+      y?: number;
+      cursorShape?: WindowsCursorShape;
+    }>(
+      String.raw`
+$point = New-Object NativeAutomation.User32+POINT
+if (-not [NativeAutomation.User32]::GetCursorPos([ref]$point)) {
+  throw "GetCursorPos failed"
+}
+
+$cursorInfo = New-Object NativeAutomation.User32+CURSORINFO
+$cursorInfo.cbSize = [Runtime.InteropServices.Marshal]::SizeOf([type][NativeAutomation.User32+CURSORINFO])
+$cursorShape = 'default'
+if ([NativeAutomation.User32]::GetCursorInfo([ref]$cursorInfo) -and $cursorInfo.hCursor -ne [IntPtr]::Zero) {
+  $shapeByResource = @{
+    32512 = 'default'
+    32513 = 'text'
+    32514 = 'default'
+    32515 = 'crosshair'
+    32516 = 'ew-resize'
+    32642 = 'nwse-resize'
+    32643 = 'nesw-resize'
+    32644 = 'ns-resize'
+    32645 = 'move'
+    32646 = 'not-allowed'
+    32649 = 'pointer'
+    32650 = 'default'
+    32651 = 'pointer'
+  }
+  foreach ($entry in $shapeByResource.GetEnumerator()) {
+    $handle = [NativeAutomation.User32]::LoadCursor([IntPtr]::Zero, [IntPtr]$entry.Key)
+    if ($handle -eq $cursorInfo.hCursor) {
+      $cursorShape = [string]$entry.Value
+      break
+    }
+  }
+}
+
+[ordered]@{
+  x = [int]$point.X
+  y = [int]$point.Y
+  cursorShape = $cursorShape
+} | ConvertTo-Json -Compress
+`,
+      1000
+    );
+
+    const snapshot: WindowsCursorSnapshot = {
+      x: typeof response?.x === 'number' ? response.x : 0,
+      y: typeof response?.y === 'number' ? response.y : 0,
+      cursorShape: response?.cursorShape ?? 'default',
+      sampledAt: Date.now(),
+    };
+    this.cursorSnapshotCache = snapshot;
+    return snapshot;
+  }
+
   private runPowerShellJsonWithoutUser32<T>(body: string, timeoutMs?: number): Promise<T | null> {
     return this.runPowerShellJsonWithBuilder(this.buildHelperScript(body), timeoutMs);
   }
 
   private runUiAutomationJson<T>(body: string, timeoutMs?: number): Promise<T | null> {
     return this.runPowerShellJsonWithBuilder(this.buildUiAutomationScript(body), timeoutMs);
+  }
+
+  private async tryInvokeAutomationElementAtPoint(x: number, y: number): Promise<boolean> {
+    const response = await this.runUiAutomationJson<{
+      success?: boolean;
+      error?: string;
+      name?: string | null;
+      controlType?: string | null;
+    }>(
+      String.raw`
+$result = Invoke-AutomationElementAtPoint -x ([Int32]${x}) -y ([Int32]${y})
+$result | ConvertTo-Json -Compress
+`,
+      3000
+    );
+    if (response?.success) {
+      return true;
+    }
+    if (response?.error) {
+      console.warn('⚠️ [WindowsAutomation] UIAutomation point invoke skipped:', {
+        x,
+        y,
+        error: response.error,
+        name: response.name,
+        controlType: response.controlType,
+      });
+    }
+    return false;
   }
 
   private async resolveWindowHandle(

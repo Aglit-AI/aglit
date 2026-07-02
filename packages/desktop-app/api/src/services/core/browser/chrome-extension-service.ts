@@ -41,6 +41,8 @@ const NATIVE_HOST_PORT_RANGE = {
   smokeCanary: { start: 49315, end: 49319 },
 } as const;
 const LEGACY_NATIVE_HOST_PORT_RANGE = { start: 49300, end: 49310 } as const;
+const ALLOW_DARWIN_CHROME_BOOTSTRAP_ENV = 'AGLIT_ALLOW_DARWIN_CHROME_BOOTSTRAP';
+const PREFERRED_CHROME_PROFILE_EMAIL_ENV = 'AGLIT_PREFERRED_CHROME_PROFILE_EMAIL';
 const LINUX_CHROME_EXECUTABLE_CANDIDATES = [
   '/usr/bin/google-chrome',
   '/usr/bin/google-chrome-stable',
@@ -351,6 +353,7 @@ export class ChromeExtensionService {
     ]);
 
     const profiles = this.getChromeProfiles();
+    const extensionProfiles: Array<{ root: string; profile: string; path: string }> = [];
     for (const profile of profiles) {
       const extensionsDir = path.join(profile.path, 'Extensions');
       if (!fs.existsSync(extensionsDir)) {
@@ -361,12 +364,76 @@ export class ChromeExtensionService {
           continue;
         }
         if (fs.existsSync(path.join(extensionsDir, extensionId))) {
-          return profile.profile;
+          extensionProfiles.push(profile);
+          break;
         }
       }
     }
 
+    return this.selectPreferredChromeProfile(extensionProfiles)?.profile ?? null;
+  }
+
+  private selectPreferredChromeProfile(
+    profiles: Array<{ root: string; profile: string; path: string }>
+  ): { root: string; profile: string; path: string } | null {
+    if (profiles.length === 0) {
+      return null;
+    }
+
+    const preferredEmail = this.getPreferredChromeProfileEmail();
+    if (preferredEmail) {
+      const preferred = profiles.find(profile => {
+        const metadata = this.readChromeProfileMetadata(profile.root, profile.profile);
+        return metadata.userName === preferredEmail;
+      });
+      if (preferred) {
+        return preferred;
+      }
+    }
+
+    return (
+      profiles.find(profile => {
+        const metadata = this.readChromeProfileMetadata(profile.root, profile.profile);
+        return Boolean(metadata.userName);
+      }) ?? profiles[0]
+    );
+  }
+
+  private getPreferredChromeProfileEmail(): string | null {
+    const configured = process.env[PREFERRED_CHROME_PROFILE_EMAIL_ENV]?.trim().toLowerCase();
+    if (configured) {
+      return configured;
+    }
     return null;
+  }
+
+  private readChromeProfileMetadata(
+    root: string,
+    profile: string
+  ): { userName: string | null; name: string | null } {
+    try {
+      const localStatePath = path.join(root, 'Local State');
+      if (!fs.existsSync(localStatePath)) {
+        return { userName: null, name: null };
+      }
+      const raw = fs.readFileSync(localStatePath, 'utf8');
+      const parsed = JSON.parse(raw) as Record<string, any>;
+      const infoCache = parsed?.profile?.info_cache;
+      const metadata =
+        infoCache && typeof infoCache === 'object'
+          ? (infoCache as Record<string, any>)[profile]
+          : null;
+      const userName =
+        typeof metadata?.user_name === 'string' && metadata.user_name.trim()
+          ? metadata.user_name.trim().toLowerCase()
+          : null;
+      const name =
+        typeof metadata?.name === 'string' && metadata.name.trim() ? metadata.name.trim() : null;
+      return { userName, name };
+    } catch (error) {
+      console.warn('⚠️ [ChromeExtensionService] Failed to read Chrome profile metadata:', error);
+      return { userName: null, name: null };
+    }
   }
 
   private resolveBootstrapWindowUrl(preferredUrl?: string): string {
@@ -445,6 +512,17 @@ export class ChromeExtensionService {
 
     try {
       if (process.platform === 'darwin') {
+        if (process.env[ALLOW_DARWIN_CHROME_BOOTSTRAP_ENV] !== '1') {
+          console.warn(
+            `🔒 [ChromeExtensionService] Skipping macOS Chrome bootstrap (${reason}); use the existing extension-backed browser session instead of launching Chrome with open -a. Set ${ALLOW_DARWIN_CHROME_BOOTSTRAP_ENV}=1 only for explicit OS-level browser launch debugging.`,
+            {
+              profile: preferredProfile ?? 'default',
+              bootstrapUrl,
+            }
+          );
+          return false;
+        }
+
         const openArgs = [
           '-g',
           '-a',
@@ -513,60 +591,6 @@ export class ChromeExtensionService {
     } catch (error) {
       console.warn(
         `⚠️ [ChromeExtensionService] Failed to bootstrap Chrome window (${reason}):`,
-        error
-      );
-      return false;
-    }
-  }
-
-  private async restartChromeForExtension(
-    reason: string,
-    preferredUrl?: string
-  ): Promise<boolean> {
-    if (process.platform !== 'win32' && process.platform !== 'darwin') {
-      return false;
-    }
-
-    const bundledExtensionPath = this.resolveBundledExtensionPathForBootstrap();
-    if (!bundledExtensionPath) {
-      return false;
-    }
-
-    try {
-      if (process.platform === 'darwin') {
-        await new Promise<void>(resolve => {
-          const proc = spawn(
-            'osascript',
-            ['-e', 'tell application "Google Chrome" to quit'],
-            {
-              detached: false,
-              stdio: 'ignore',
-            }
-          );
-          proc.once('exit', () => resolve());
-          proc.once('error', () => resolve());
-        });
-      } else {
-        await new Promise<void>(resolve => {
-          const proc = spawn('taskkill.exe', ['/IM', 'chrome.exe', '/F'], {
-            detached: false,
-            stdio: 'ignore',
-            windowsHide: true,
-          });
-          proc.once('exit', () => resolve());
-          proc.once('error', () => resolve());
-        });
-      }
-      await this.sleep(process.platform === 'darwin' ? 1500 : 1000);
-      this.lastChromeWindowBootstrapAttemptMs = 0;
-      const launched = await this.bootstrapChromeWindowForExtension(reason, preferredUrl);
-      if (launched) {
-        await this.sleep(2500);
-      }
-      return launched;
-    } catch (error) {
-      console.warn(
-        `⚠️ [ChromeExtensionService] Failed to restart Chrome for extension recovery (${reason}):`,
         error
       );
       return false;
@@ -957,23 +981,9 @@ export class ChromeExtensionService {
       await this.sleep(500);
     }
 
-    const restarted = await this.restartChromeForExtension(
-      'explicit-extension-ensure-restart',
-      preferredUrl
+    console.warn(
+      '⚠️ [ChromeExtensionService] Extension ensure did not connect after bootstrap; not restarting Chrome'
     );
-    if (restarted) {
-      await this.ensureNativeHostInstalled('explicit-extension-post-restart-refresh');
-      this.refreshAvailability();
-      const restartDeadline = Date.now() + 8000;
-      while (Date.now() < restartDeadline) {
-        if (await this.isExtensionAvailable()) {
-          return true;
-        }
-        this.refreshAvailability();
-        await this.sleep(500);
-      }
-    }
-
     return false;
   }
 

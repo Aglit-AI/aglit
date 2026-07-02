@@ -35,6 +35,7 @@ import {
   isHardWebRtcPollingFailure,
   isScopedRemoteChat,
   shouldScheduleWebRtcPollingFailureReconnect,
+  shouldKeepConnectedDesktopStaleWebRtcSession,
   shouldTerminateWebRtcSessionAfterPollingFailure,
   isStaleWebRtcSessionFailure,
   isTransientWebRtcFailure,
@@ -54,7 +55,10 @@ import {
 import { getContainedMediaContentRect } from './mediaContentRect';
 
 const WEBRTC_CREATE_SESSION_TIMEOUT_MS = 20_000;
+const MOBILE_WEBRTC_CREATE_SESSION_TIMEOUT_MS = 60_000;
+const WEBRTC_CREATE_OFFER_TIMEOUT_MS = 8_000;
 const WEBRTC_SIGNALING_REQUEST_TIMEOUT_MS = 20_000;
+const MOBILE_WEBRTC_SIGNALING_REQUEST_TIMEOUT_MS = 45_000;
 const WEBRTC_SIGNALING_POLL_MS = 250;
 const WEBRTC_HEARTBEAT_POLL_MS = 5_000;
 const WEBRTC_CONNECTED_POLL_FAILURE_BACKOFF_MS = 750;
@@ -63,6 +67,7 @@ const WEBRTC_CONNECTED_POLL_MAX_DELAY_MS = 5_000;
 // A shorter ICE grace tears down still-renderable video and causes visible flicker.
 const WEBRTC_DISCONNECTED_RESTART_GRACE_MS = 40_000;
 const WEBRTC_FOCUSED_DISCONNECTED_RESTART_GRACE_MS = 40_000;
+const MOBILE_WEBRTC_STARTUP_DISCONNECTED_RESTART_GRACE_MS = 8_000;
 const WEBRTC_FOCUS_RETRY_COOLDOWN_MS = 1_000;
 const WEBRTC_ACTIVE_RECONNECT_INTERVAL_MS = 10_000;
 const WEBRTC_RECONNECT_REQUEST_COOLDOWN_MS = 30_000;
@@ -70,8 +75,9 @@ const WEBRTC_TRANSIENT_STARTUP_RETRY_MS = 12_000;
 const WEBRTC_MEDIA_PROGRESS_GRACE_MS = 20_000;
 const WEBRTC_MEDIA_PROGRESS_POLL_MS = 2_000;
 const WEBRTC_MEDIA_STALLED_SAMPLE_LIMIT = 8;
-const MOBILE_WEBRTC_HANDSHAKE_TIMEOUT_MS = 65_000;
+const MOBILE_WEBRTC_HANDSHAKE_TIMEOUT_MS = 180_000;
 const MOBILE_WEBRTC_SIGNALING_POLL_MS = 250;
+const MOBILE_WEBRTC_INITIAL_ICE_GATHERING_TIMEOUT_MS = 3_000;
 const sanitizeRemoteAnswerSdp = (sdp: string): string =>
   sdp.replace(/^a=max-message-size:.*(?:\r?\n)?/gm, '');
 
@@ -79,6 +85,20 @@ const DESKTOP_SCREEN_CONTENT_START_BITRATE_KBPS = 12_000;
 const DESKTOP_SCREEN_CONTENT_MAX_BITRATE_KBPS = 50_000;
 const DESKTOP_SCREEN_CONTENT_MIN_BITRATE_KBPS = 4_000;
 const WEBRTC_VIEWER_QUALITY_LOG_INTERVAL_MS = 15_000;
+const DESKTOP_SCREEN_CODEC_PRIORITY = new Map<string, number>([
+  ['VP9', 0],
+  ['AV1', 1],
+  ['VP8', 2],
+  ['H264', 3],
+  ['H265', 4],
+]);
+const MOBILE_DESKTOP_SCREEN_CODEC_PRIORITY = new Map<string, number>([
+  ['H264', 0],
+  ['VP8', 1],
+  ['H265', 2],
+  ['VP9', 3],
+  ['AV1', 4],
+]);
 
 type ViewerQualityStatsSample = {
   sampledAt: number;
@@ -97,6 +117,87 @@ const roundNumber = (value: number | undefined, digits = 1): number | undefined 
   }
   const scale = 10 ** digits;
   return Math.round(value * scale) / scale;
+};
+
+const prioritizeScreenContentVideoCodecs = (sdp: string, mobileClient: boolean): string => {
+  const lines = sdp.split(/\r?\n/);
+  const videoSectionStart = lines.findIndex(line => line.startsWith('m=video '));
+  if (videoSectionStart < 0) {
+    return sdp;
+  }
+  const nextSectionStart = lines.findIndex(
+    (line, index) => index > videoSectionStart && line.startsWith('m=')
+  );
+  const videoSectionEnd = nextSectionStart < 0 ? lines.length : nextSectionStart;
+  const mLineParts = lines[videoSectionStart].trim().split(/\s+/);
+  if (mLineParts.length <= 3) {
+    return sdp;
+  }
+
+  const payloadTypes = mLineParts.slice(3);
+  const codecByPayload = new Map<string, string>();
+  const rtxAptByPayload = new Map<string, string>();
+  for (let index = videoSectionStart + 1; index < videoSectionEnd; index += 1) {
+    const rtpMapMatch = /^a=rtpmap:(\S+)\s+([^/\s]+)/i.exec(lines[index]);
+    if (rtpMapMatch) {
+      codecByPayload.set(rtpMapMatch[1], rtpMapMatch[2].toUpperCase());
+      continue;
+    }
+    const fmtpMatch = /^a=fmtp:(\S+)\s+(.+)$/i.exec(lines[index]);
+    if (fmtpMatch) {
+      const aptMatch = /(?:^|;)apt=(\S+)/i.exec(fmtpMatch[2]);
+      if (aptMatch) {
+        rtxAptByPayload.set(fmtpMatch[1], aptMatch[1]);
+      }
+    }
+  }
+
+  const rtxByApt = new Map<string, string[]>();
+  for (const [rtxPayload, aptPayload] of rtxAptByPayload.entries()) {
+    const entries = rtxByApt.get(aptPayload) ?? [];
+    entries.push(rtxPayload);
+    rtxByApt.set(aptPayload, entries);
+  }
+
+  const mediaPayloads = payloadTypes.filter(payload => {
+    const codec = codecByPayload.get(payload);
+    return codec && codec !== 'RTX';
+  });
+  const orderedMediaPayloads = [...mediaPayloads].sort((left, right) => {
+    const priorityMap = mobileClient
+      ? MOBILE_DESKTOP_SCREEN_CODEC_PRIORITY
+      : DESKTOP_SCREEN_CODEC_PRIORITY;
+    const leftCodec = codecByPayload.get(left) ?? '';
+    const rightCodec = codecByPayload.get(right) ?? '';
+    const leftPriority = priorityMap.get(leftCodec) ?? 10;
+    const rightPriority = priorityMap.get(rightCodec) ?? 10;
+    if (leftPriority !== rightPriority) {
+      return leftPriority - rightPriority;
+    }
+    return payloadTypes.indexOf(left) - payloadTypes.indexOf(right);
+  });
+
+  const orderedPayloads: string[] = [];
+  const seenPayloads = new Set<string>();
+  const appendPayload = (payload: string): void => {
+    if (!seenPayloads.has(payload) && payloadTypes.includes(payload)) {
+      orderedPayloads.push(payload);
+      seenPayloads.add(payload);
+    }
+  };
+  for (const payload of orderedMediaPayloads) {
+    appendPayload(payload);
+    for (const rtxPayload of rtxByApt.get(payload) ?? []) {
+      appendPayload(rtxPayload);
+    }
+  }
+  for (const payload of payloadTypes) {
+    appendPayload(payload);
+  }
+  if (orderedPayloads.length === payloadTypes.length) {
+    lines[videoSectionStart] = [...mLineParts.slice(0, 3), ...orderedPayloads].join(' ');
+  }
+  return lines.join('\r\n');
 };
 
 const enhanceScreenContentOfferSdp = (sdp: string, streamType: string | null | undefined): string => {
@@ -166,7 +267,7 @@ const enhanceScreenContentOfferSdp = (sdp: string, streamType: string | null | u
     enhanced.push(line);
   }
 
-  return enhanced.join('\r\n');
+  return prioritizeScreenContentVideoCodecs(enhanced.join('\r\n'), isMobileWebRtcClient());
 };
 
 type RemoteDesktopMediaFanout = {
@@ -288,6 +389,17 @@ const preferScreenRenderableVideoCodecs = (transceiver: RTCRtpTransceiver): void
 const compactMobileWebRtcIceServers = (iceServers: RTCIceServer[]): RTCIceServer[] =>
   isMobileWebRtcClient() ? compactMobileWebRtcIceServersForClient(iceServers) : iceServers;
 
+const createViewerPeerConnectionConfiguration = (iceServers: RTCIceServer[]): RTCConfiguration => {
+  const config = createWebRtcPeerConnectionConfiguration(iceServers);
+  if (isMobileWebRtcClient() && hasWebRtcTurnIceServer(iceServers)) {
+    return {
+      ...config,
+      iceTransportPolicy: 'relay',
+    };
+  }
+  return config;
+};
+
 const mapHostCursorToVideoOverlay = (
   message: WebRtcHostCursorMessage,
   video: HTMLVideoElement | null
@@ -351,6 +463,19 @@ const withWebRtcTimeout = async <T>(
   }
 };
 
+const isWebRtcRequestTimeoutError = (error: unknown): boolean =>
+  error instanceof Error && /^WebRTC request timed out after \d+ms$/.test(error.message);
+
+const isMobileRecoverableOfferSubmitTimeout = (error: unknown): boolean =>
+  isMobileWebRtcClient() && isWebRtcRequestTimeoutError(error);
+
+const getWebRtcOfferSubmitTimeoutMs = (): number => {
+  if (!isMobileWebRtcClient()) {
+    return WEBRTC_SIGNALING_REQUEST_TIMEOUT_MS;
+  }
+  return Math.max(MOBILE_WEBRTC_SIGNALING_REQUEST_TIMEOUT_MS, MOBILE_WEBRTC_HANDSHAKE_TIMEOUT_MS);
+};
+
 const waitForLocalWebRtcDescription = async (
   peer: RTCPeerConnection,
   setLocalDescriptionPromise: Promise<void>,
@@ -403,6 +528,27 @@ const waitForLocalWebRtcDescription = async (
     });
     checkLocalDescription();
   });
+};
+
+const createLocalWebRtcOffer = async (
+  peer: RTCPeerConnection,
+  timeoutMs: number
+): Promise<RTCSessionDescriptionInit> => {
+  let timeoutId: number | null = null;
+  try {
+    return await Promise.race([
+      peer.createOffer(),
+      new Promise<RTCSessionDescriptionInit>((_, reject) => {
+        timeoutId = window.setTimeout(() => {
+          reject(new Error(`WebRTC createOffer timed out after ${timeoutMs}ms`));
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timeoutId != null) {
+      window.clearTimeout(timeoutId);
+    }
+  }
 };
 export const useWebRtcLiveStreamViewer = ({
   agentId,
@@ -476,7 +622,8 @@ export const useWebRtcLiveStreamViewer = ({
       const message = typeof payload?.message === 'string' ? payload.message.toLowerCase() : '';
       return (
         code.includes('permission') ||
-        code.includes('capture') ||
+        code.includes('screen-recording') ||
+        code.includes('screen_recording') ||
         message.includes('screen recording permission') ||
         message.includes('screen & system audio recording') ||
         message.includes('permission is denied')
@@ -529,11 +676,12 @@ export const useWebRtcLiveStreamViewer = ({
   const requestRateLimitedWebRtcReconnect = useCallback(
     (
       reason: string,
-      options: { bootstrapping?: boolean; clearUnavailable?: boolean } = {}
+      options: { bootstrapping?: boolean; clearUnavailable?: boolean; ignoreCooldown?: boolean } = {}
     ): boolean => {
       const now = Date.now();
       const elapsedMs = now - webRtcLastReconnectRequestAtRef.current;
       if (
+        !options.ignoreCooldown &&
         webRtcLastReconnectRequestAtRef.current > 0 &&
         elapsedMs < WEBRTC_RECONNECT_REQUEST_COOLDOWN_MS
       ) {
@@ -793,14 +941,22 @@ export const useWebRtcLiveStreamViewer = ({
         }
       }
     };
-    const scheduleSoftReconnect = (reason: string, delayMs = WEBRTC_TRANSIENT_STARTUP_RETRY_MS) => {
+    const scheduleSoftReconnect = (
+      reason: string,
+      delayMs = WEBRTC_TRANSIENT_STARTUP_RETRY_MS,
+      options: { ignoreCooldown?: boolean; clearUnavailable?: boolean } = {}
+    ) => {
       recordViewerDebugStep('soft-reconnect-scheduled', { reason, delayMs });
       if (webRtcStartupRetryTimerRef.current != null) {
         window.clearTimeout(webRtcStartupRetryTimerRef.current);
       }
       webRtcStartupRetryTimerRef.current = window.setTimeout(() => {
         webRtcStartupRetryTimerRef.current = null;
-        requestRateLimitedWebRtcReconnect(`soft:${reason}`);
+        requestRateLimitedWebRtcReconnect(`soft:${reason}`, {
+          bootstrapping: true,
+          clearUnavailable: options.clearUnavailable,
+          ignoreCooldown: options.ignoreCooldown,
+        });
       }, delayMs);
     };
 
@@ -889,7 +1045,9 @@ export const useWebRtcLiveStreamViewer = ({
             query: scopedQuery,
             signal,
           }),
-        WEBRTC_CREATE_SESSION_TIMEOUT_MS
+        isMobileWebRtcClient()
+          ? MOBILE_WEBRTC_CREATE_SESSION_TIMEOUT_MS
+          : WEBRTC_CREATE_SESSION_TIMEOUT_MS
       );
       const webrtcSessionId =
         typeof createBody?.sessionId === 'string' ? createBody.sessionId : null;
@@ -962,7 +1120,7 @@ export const useWebRtcLiveStreamViewer = ({
             clearWebRtcAttemptForStream(webRtcStateKey);
           }
         };
-        const offer = await peer.createOffer();
+        const offer = await createLocalWebRtcOffer(peer, WEBRTC_CREATE_OFFER_TIMEOUT_MS);
         await peer.setLocalDescription(offer);
         await waitForIceGatheringComplete(peer, {
           timeoutMs: 1_000,
@@ -1025,7 +1183,7 @@ export const useWebRtcLiveStreamViewer = ({
         webrtcSessionId,
         iceServers: summarizeWebRtcIceServers(iceServers),
       });
-      const peer = new RTCPeerConnection(createWebRtcPeerConnectionConfiguration(iceServers));
+      const peer = new RTCPeerConnection(createViewerPeerConnectionConfiguration(iceServers));
       webRtcPeerRef.current = peer;
       const reliableInputChannel = peer.createDataChannel(WEBRTC_INPUT_RELIABLE_CHANNEL_LABEL, {
         ordered: true,
@@ -1062,6 +1220,7 @@ export const useWebRtcLiveStreamViewer = ({
             pressed: previous.pressed,
             pulseKey: previous.pulseKey,
             cursorShape: parsed.cursorShape ?? 'default',
+            source: 'host',
           }));
         };
         const clearRemoteCursor = () => {
@@ -1073,6 +1232,7 @@ export const useWebRtcLiveStreamViewer = ({
 
       let hasRemoteVideoTrack = false;
       let offerSubmitted = false;
+      const aggregatedRemoteStream = new MediaStream();
       const pendingViewerIceCandidates: RTCIceCandidateInit[] = [];
 
       const submitViewerIceCandidate = (candidate: RTCIceCandidateInit): void => {
@@ -1177,9 +1337,11 @@ export const useWebRtcLiveStreamViewer = ({
           return;
         }
         const restartGraceMs =
-          typeof document !== 'undefined' && document.visibilityState === 'visible'
-            ? WEBRTC_FOCUSED_DISCONNECTED_RESTART_GRACE_MS
-            : WEBRTC_DISCONNECTED_RESTART_GRACE_MS;
+          isMobileWebRtcClient() && !hasEstablishedRemoteVideo()
+            ? MOBILE_WEBRTC_STARTUP_DISCONNECTED_RESTART_GRACE_MS
+            : typeof document !== 'undefined' && document.visibilityState === 'visible'
+              ? WEBRTC_FOCUSED_DISCONNECTED_RESTART_GRACE_MS
+              : WEBRTC_DISCONNECTED_RESTART_GRACE_MS;
         webRtcDisconnectedRestartTimerRef.current = window.setTimeout(() => {
           webRtcDisconnectedRestartTimerRef.current = null;
           if (!isCurrentWebRtcInstance(instanceToken, peer)) {
@@ -1566,7 +1728,23 @@ export const useWebRtcLiveStreamViewer = ({
           return;
         }
         const [remoteStream] = event.streams;
-        const stream = remoteStream || new MediaStream(event.track ? [event.track] : []);
+        if (remoteStream) {
+          remoteStream.getTracks().forEach(track => {
+            if (
+              !aggregatedRemoteStream
+                .getTracks()
+                .some(existingTrack => existingTrack.id === track.id)
+            ) {
+              aggregatedRemoteStream.addTrack(track);
+            }
+          });
+        } else if (
+          event.track &&
+          !aggregatedRemoteStream.getTracks().some(existingTrack => existingTrack.id === event.track.id)
+        ) {
+          aggregatedRemoteStream.addTrack(event.track);
+        }
+        const stream = aggregatedRemoteStream;
         if (!stream || (stream.getTracks?.().length ?? 0) === 0) {
           console.warn(
             '[WebRTCLiveStreamWindow] Ignoring track event without remote media stream',
@@ -1652,7 +1830,7 @@ export const useWebRtcLiveStreamViewer = ({
         submitViewerIceCandidate(candidate);
       };
 
-      const offer = await peer.createOffer();
+      const offer = await createLocalWebRtcOffer(peer, WEBRTC_CREATE_OFFER_TIMEOUT_MS);
       const enhancedOffer: RTCSessionDescriptionInit = {
         type: offer.type,
         sdp: enhanceScreenContentOfferSdp(offer.sdp ?? '', normalizedStreamType),
@@ -1695,7 +1873,7 @@ export const useWebRtcLiveStreamViewer = ({
         hasLocalDescription: Boolean(peer.localDescription?.sdp),
       });
       await waitForIceGatheringComplete(peer, {
-        timeoutMs: 350,
+        timeoutMs: isMobileWebRtcClient() ? MOBILE_WEBRTC_INITIAL_ICE_GATHERING_TIMEOUT_MS : 350,
         sessionId,
         streamId,
         webrtcSessionId,
@@ -1710,7 +1888,10 @@ export const useWebRtcLiveStreamViewer = ({
         return;
       }
       const localOffer = peer.localDescription;
-      const offerSdp = localOffer?.sdp ?? enhancedOffer.sdp;
+      const offerSdp = enhanceScreenContentOfferSdp(
+        localOffer?.sdp ?? enhancedOffer.sdp ?? '',
+        normalizedStreamType
+      );
       if (!offerSdp) {
         throw new Error('Failed to create WebRTC offer SDP');
       }
@@ -1725,22 +1906,41 @@ export const useWebRtcLiveStreamViewer = ({
         webrtcSessionId,
         hasLocalDescription: Boolean(offerSdp),
       });
-      await withWebRtcTimeout(
-        signal =>
-          getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.SET_REMOTE_DESKTOP_WEB_RTC_OFFER, {
-            input: {
-              sessionId: resolvedWebRtcChatSessionId,
-              webrtcSessionId,
-              agentId: resolvedWebRtcAgentId,
-              from: 'viewer',
-              sdp: offerSdp,
-            },
-            query: signalingQuery,
-            signal,
-          }),
-        WEBRTC_SIGNALING_REQUEST_TIMEOUT_MS
-      );
-      recordViewerDebugStep('after-offer-submit', { webrtcSessionId });
+      try {
+        await withWebRtcTimeout(
+          signal =>
+            getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.SET_REMOTE_DESKTOP_WEB_RTC_OFFER, {
+              input: {
+                sessionId: resolvedWebRtcChatSessionId,
+                webrtcSessionId,
+                agentId: resolvedWebRtcAgentId,
+                from: 'viewer',
+                sdp: offerSdp,
+              },
+              query: signalingQuery,
+              signal,
+            }),
+          getWebRtcOfferSubmitTimeoutMs()
+        );
+        recordViewerDebugStep('after-offer-submit', { webrtcSessionId });
+      } catch (error) {
+        if (!isMobileRecoverableOfferSubmitTimeout(error)) {
+          throw error;
+        }
+        console.warn(
+          '[WebRTCLiveStreamWindow] Mobile WebRTC offer submit timed out; continuing to poll existing session',
+          {
+            sessionId: resolvedWebRtcChatSessionId,
+            streamId,
+            webrtcSessionId,
+            timeoutMs: getWebRtcOfferSubmitTimeoutMs(),
+          }
+        );
+        recordViewerDebugStep('offer-submit-timeout-continuing', {
+          webrtcSessionId,
+          timeoutMs: getWebRtcOfferSubmitTimeoutMs(),
+        });
+      }
       offerSubmitted = true;
       pendingViewerIceCandidates.splice(0).forEach(submitViewerIceCandidate);
       if (!isUsablePeerConnection(peer)) {
@@ -2007,6 +2207,11 @@ export const useWebRtcLiveStreamViewer = ({
             peer.connectionState === 'connected' ||
             peer.iceConnectionState === 'connected' ||
             peer.iceConnectionState === 'completed';
+          const keepConnectedDesktopStaleSession = shouldKeepConnectedDesktopStaleWebRtcSession({
+            staleSessionFailure,
+            streamType,
+            connectionEstablished,
+          });
           if (connectionEstablished && !staleSessionFailure && !hardFailure) {
             const retryDelayMs = Math.min(
               WEBRTC_CONNECTED_POLL_MAX_DELAY_MS,
@@ -2033,18 +2238,21 @@ export const useWebRtcLiveStreamViewer = ({
             shouldScheduleNextPoll = false;
             webRtcStartingRef.current = false;
             setWebRtcBootstrapping(false);
-            const terminateRemoteSession = shouldTerminateWebRtcSessionAfterPollingFailure({
-              staleSessionFailure,
-              transientFailure,
-              exceededFailureLimit,
-              hardFailure,
-            });
+            const terminateRemoteSession = keepConnectedDesktopStaleSession
+              ? false
+              : shouldTerminateWebRtcSessionAfterPollingFailure({
+                  staleSessionFailure,
+                  transientFailure,
+                  exceededFailureLimit,
+                  hardFailure,
+                });
             console.warn('[WebRTCLiveStreamWindow] Stopping WebRTC viewer after polling failure:', {
               error: getWebRtcErrorMessage(error) || error,
               staleSessionFailure,
               hardFailure,
               transientFailure,
               exceededFailureLimit,
+              keepConnectedDesktopStaleSession,
               terminateRemoteSession,
             });
             if (staleSessionFailure) {
@@ -2062,15 +2270,23 @@ export const useWebRtcLiveStreamViewer = ({
               transientFailure,
               exceededFailureLimit,
               consecutivePollFailures,
+              keepConnectedDesktopStaleSession,
               terminateRemoteSession,
             });
-            if (staleSessionFailure) {
+            if (staleSessionFailure && streamType === 'desktop') {
+              webRtcStaleSessionStoppedRef.current = false;
+              scheduleSoftReconnect('poll-failure-stale-desktop-session', 1_500, {
+                clearUnavailable: true,
+                ignoreCooldown: true,
+              });
+            } else if (staleSessionFailure) {
               webRtcStaleSessionStoppedRef.current = true;
             }
             stopWebRtcViewer({
               reason: 'poll-failure',
               terminateRemoteSession,
-              preserveRemoteStream: transientFailure || staleSessionFailure,
+              preserveRemoteStream:
+                keepConnectedDesktopStaleSession || transientFailure || staleSessionFailure,
             });
             if (
               shouldScheduleWebRtcPollingFailureReconnect({

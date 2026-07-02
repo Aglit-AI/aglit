@@ -2026,7 +2026,7 @@ export class PlaywrightBrowserProvider {
     }
     const normalizedBrowserId = this.normalizeBrowserId(windowId);
     return this.storageManager.getFullFilePath(
-      ['sessions', sessionId, 'browsers', normalizedBrowserId],
+      ['agents', agentId, 'sessions', sessionId, 'browsers', normalizedBrowserId],
       { ensureDirectory: true }
     );
   }

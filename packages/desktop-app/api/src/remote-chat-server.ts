@@ -14,7 +14,7 @@ import { createSubdomainResolver } from './middleware/subdomain-resolver-middlew
 import { createRemoteAccessRouter } from './routers/remote-access-router';
 import { AgentManagementService } from './services/agent/agent-management-service';
 import { FileStorageManager } from './services/core/file-storage-manager';
-import { resolveDesktopDistDir } from './utils/dist-path-resolver';
+import { resolveDesktopDistDir, resolveDesktopHtmlPath } from './utils/dist-path-resolver';
 import { runWithSessionId } from './utils/logging-context';
 
 /**
@@ -370,6 +370,10 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
 
   const { staticRouter: workspaceChatStaticRouter, apiRouter: workspaceRuntimeApiRouter } =
     createRemoteAccessRouter();
+  const serveDesktopSpaHtml = (_req: any, res: any) => {
+    const htmlPath = resolveDesktopHtmlPath();
+    res.sendFile(htmlPath);
+  };
   const serveRemoteChatPage = (req: any, res: any, next: NextFunction) => {
     const originalUrl = req.url;
     const originalBaseUrl = req.baseUrl;
@@ -389,6 +393,7 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
   app.use(REMOTE_ACCESS_API_PREFIX, workspaceRuntimeApiRouter);
   app.use(REMOTE_ACCESS_SHELL_PREFIX, workspaceChatStaticRouter);
   app.use('/devices', workspaceChatStaticRouter);
+  app.get('/remote-desktop-host', serveDesktopSpaHtml);
   app.get('/chats', remoteAccessSecurity, serveRemoteChatPage);
   app.get('/chats/:sessionId', remoteAccessSecurity, serveRemoteChatPage);
 

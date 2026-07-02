@@ -14,6 +14,7 @@ import { BrowserService } from '../services/core/browser/browser-automation-serv
 import { DesktopService } from '../services/core/desktop-automation-service';
 import {
   dispatchWebRtcInput,
+  readRemoteClipboardText,
   tryDispatchDirectDesktopWebRtcInput,
   type WebRtcInputCoordinateSystem,
   type WebRtcInputMessage,
@@ -853,6 +854,33 @@ export function addRemoteDesktopWebRtcRoutes(
         return res.status(500).json({
           success: false,
           error: error?.message || 'Failed to dispatch WebRTC input',
+        });
+      }
+    }
+  );
+
+  router.get(
+    '/chats/:sessionId/remote-desktop/webrtc/clipboard',
+    ...middleware,
+    async (req: RemoteAccessRequest, res: Response) => {
+      try {
+        const chatSessionId = req.params?.sessionId;
+        const requestAgentId = toTrimmedString(req.query?.agentId);
+        if (!chatSessionId || !requestAgentId) {
+          return res
+            .status(400)
+            .json({ success: false, error: 'sessionId and agentId are required' });
+        }
+        if (validateSessionOwner && !validateSessionOwner(req, res, chatSessionId)) {
+          return;
+        }
+        const text = await readRemoteClipboardText();
+        return res.json({ success: true, text, mimeType: 'text/plain' });
+      } catch (error: any) {
+        console.error(`❌ [${logPrefix}] Failed to read WebRTC clipboard:`, error);
+        return res.status(500).json({
+          success: false,
+          error: error?.message || 'Failed to read remote clipboard',
         });
       }
     }

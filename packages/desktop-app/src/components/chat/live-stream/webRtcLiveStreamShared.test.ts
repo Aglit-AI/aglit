@@ -9,6 +9,7 @@ import {
   isStaleWebRtcSessionFailure,
   isTransientWebRtcFailure,
   mapSpecialKeyFromKeyboardEvent,
+  shouldKeepConnectedDesktopStaleWebRtcSession,
   shouldScheduleWebRtcPollingFailureReconnect,
   shouldTerminateWebRtcSessionAfterPollingFailure,
 } from './webRtcLiveStreamShared';
@@ -147,6 +148,30 @@ describe('WebRTC polling failure classification', () => {
         transientFailure: true,
         exceededFailureLimit: false,
         hardFailure: false,
+      })
+    ).toBe(false);
+  });
+
+  it('keeps connected desktop sessions alive when only the signaling poll goes stale', () => {
+    expect(
+      shouldKeepConnectedDesktopStaleWebRtcSession({
+        staleSessionFailure: true,
+        streamType: 'desktop',
+        connectionEstablished: true,
+      })
+    ).toBe(true);
+    expect(
+      shouldKeepConnectedDesktopStaleWebRtcSession({
+        staleSessionFailure: true,
+        streamType: 'browser',
+        connectionEstablished: true,
+      })
+    ).toBe(false);
+    expect(
+      shouldKeepConnectedDesktopStaleWebRtcSession({
+        staleSessionFailure: true,
+        streamType: 'desktop',
+        connectionEstablished: false,
       })
     ).toBe(false);
   });

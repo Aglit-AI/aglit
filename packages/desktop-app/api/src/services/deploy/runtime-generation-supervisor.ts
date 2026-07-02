@@ -121,6 +121,7 @@ const PROMOTE_TIMEOUT_MS = 180_000;
 const CANDIDATE_VERIFY_TIMEOUT_MS = 120_000;
 const ROUTED_VERIFY_TIMEOUT_MS = 120_000;
 const PUBLIC_CANARY_VERIFY_TIMEOUT_MS = 120_000;
+const DESKTOP_CAPTURE_READY_VERIFY_TIMEOUT_MS = 60_000;
 const DRAIN_IDLE_TTL_MS = 30_000;
 const DRAIN_MAX_TTL_MS = 30 * 60_000;
 const RECENTLY_DEMOTED_GENERATION_MIN_OVERLAP_MS = 15 * 60_000;
@@ -139,6 +140,8 @@ const PROMOTION_ACTIVE_RECOVERY_SUPPRESSION_MS =
   ROUTED_VERIFY_TIMEOUT_MS +
   30_000;
 const ALLOW_ACTIVE_WEBRTC_PROMOTION_ENV = 'AGLIT_DEPLOY_ALLOW_ACTIVE_WEBRTC_PROMOTION';
+const SKIP_DESKTOP_CAPTURE_READY_GATE_ENV = 'AGLIT_DEPLOY_SKIP_DESKTOP_CAPTURE_READY_GATE';
+const DESKTOP_CAPTURE_READY_GATE_TIMEOUT_ENV = 'AGLIT_DEPLOY_DESKTOP_CAPTURE_READY_TIMEOUT_MS';
 
 export const isLongLivedRemoteProxyRequest = (requestUrl: string): boolean => {
   if (!requestUrl) {
@@ -175,6 +178,15 @@ const normalizeManagedAppPath = (appPath: string): string => {
     return path.join(path.sep, 'Applications', path.basename(resolvedAppPath));
   }
   return appPath;
+};
+
+const readPositiveIntEnv = (name: string, defaultValue: number): number => {
+  const raw = process.env[name];
+  if (typeof raw !== 'string') {
+    return defaultValue;
+  }
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : defaultValue;
 };
 
 const resolveDeployRootForAppPath = (appPath: string): string => {
@@ -1804,6 +1816,13 @@ export class RuntimeGenerationSupervisor {
       }
       return env;
     }, {});
+    const sharedUserDataPath = PathManager.getUserDataPath();
+    const electronUserDataPath = path.join(
+      sharedUserDataPath,
+      'deploy',
+      'electron-profiles',
+      safeGenerationLogName(id)
+    );
     const child = spawn(launchCommand.command, launchCommand.args, {
       cwd: path.dirname(executablePath),
       env: {
@@ -1850,7 +1869,8 @@ export class RuntimeGenerationSupervisor {
         // by the new generation on startup — no explicit "migrate" of keys is required at promote time.
         // Sessions can route to whichever generation is active after promote. Old generations
         // remain alive only while drain-status reports unsafe provider work.
-        AGLIT_USER_DATA_PATH: PathManager.getUserDataPath(),
+        AGLIT_USER_DATA_PATH: sharedUserDataPath,
+        AGLIT_ELECTRON_USER_DATA_PATH: electronUserDataPath,
         SERVER_PORT: String(ports.mainPort),
         REMOTE_ACCESS_SERVER_PORT: String(ports.remotePort),
         REMOTE_CHAT_PORT: String(ports.remotePort + 1),
@@ -2116,6 +2136,14 @@ export class RuntimeGenerationSupervisor {
     if (!this.shouldRecoverActiveGenerationAfterHealthFailure(failedGeneration, health)) {
       return;
     }
+    const hasActiveWork = await this.generationHasActiveWork(failedGeneration);
+    if (hasActiveWork) {
+      console.warn(
+        `[DeploySupervisor] Deferring active generation recovery for ${failedGeneration.id}; active provider or WebRTC work is still attached`
+      );
+      this.activeHealthFailures.delete(failedGeneration.id);
+      return;
+    }
     failedGeneration.lastHealth = health;
     return this.recoverActiveGeneration(
       failedGeneration,
@@ -2228,12 +2256,14 @@ export class RuntimeGenerationSupervisor {
       await copyPathRecursive(requestedAppPath, immutableGenerationPath);
     }
 
+    const shouldReplaceCanonicalApp =
+      isCanonicalManagedApp || shouldInstallManagedAppViaCanonicalPath(this.appPath, this.appPath);
     let committed = false;
     return {
       appPath: immutableGenerationPath,
       commit: async () => {
         committed = true;
-        if (!isCanonicalManagedApp || options.preserveCanonicalApp) {
+        if (!shouldReplaceCanonicalApp) {
           return;
         }
         await removePathRecursive(backupPath);
@@ -2598,6 +2628,7 @@ export class RuntimeGenerationSupervisor {
     const previousId = this.state.activeGenerationId;
     await this.verifyCandidateGenerationRouting(id, CANDIDATE_VERIFY_TIMEOUT_MS);
     await this.verifyPublicCandidateCanary(id, PUBLIC_CANARY_VERIFY_TIMEOUT_MS);
+    await this.verifyDesktopCaptureReadyBeforePromotion(id, previousId);
     await this.promoteGeneration(id);
     try {
       await this.verifyActiveGenerationRouting(id, ROUTED_VERIFY_TIMEOUT_MS);
@@ -2640,6 +2671,71 @@ export class RuntimeGenerationSupervisor {
     }
   }
 
+  private async verifyDesktopCaptureReadyBeforePromotion(
+    id: string,
+    previousId: string | null
+  ): Promise<void> {
+    if (
+      process.platform !== 'darwin' ||
+      !previousId ||
+      previousId === id ||
+      readBoolEnv(SKIP_DESKTOP_CAPTURE_READY_GATE_ENV, false)
+    ) {
+      return;
+    }
+
+    const previous = this.state.generations[previousId];
+    if (!previous || previous.status === 'stopped' || previous.status === 'failed') {
+      return;
+    }
+
+    const generation = this.state.generations[id];
+    if (!generation) {
+      throw new Error(`Generation not found: ${id}`);
+    }
+
+    const timeoutMs = readPositiveIntEnv(
+      DESKTOP_CAPTURE_READY_GATE_TIMEOUT_ENV,
+      DESKTOP_CAPTURE_READY_VERIFY_TIMEOUT_MS
+    );
+    const deadline = now() + timeoutMs;
+    while (now() < deadline) {
+      if (generation.desktopCaptureReady === true) {
+        return;
+      }
+      const remainingMs = Math.max(1, deadline - now());
+      const probeTimeoutMs = Math.min(30_000, remainingMs);
+      const probeReady = await this.probeGenerationDesktopCaptureReady(generation, probeTimeoutMs);
+      if (probeReady) {
+        this.markDesktopCaptureReady(id);
+        return;
+      }
+      if (generation.pid && !isPidAlive(generation.pid)) {
+        throw new Error(`Generation ${id} exited before desktop capture became ready`);
+      }
+      await sleep(Math.min(1000, Math.max(1, deadline - now())));
+    }
+
+    throw new Error(
+      `Generation ${id} did not report desktop capture ready before promotion; preserving active generation ${previousId}`
+    );
+  }
+
+  private async probeGenerationDesktopCaptureReady(
+    generation: RuntimeGeneration,
+    timeoutMs: number
+  ): Promise<boolean> {
+    if (timeoutMs <= 0) {
+      return false;
+    }
+    const probeUrl = `http://127.0.0.1:${generation.remotePort}/__aglit/runtime/desktop-capture-ready?timeoutMs=${Math.max(
+      1,
+      Math.floor(timeoutMs)
+    )}`;
+    const payload = await fetchJson<{ success?: unknown; status?: unknown }>(probeUrl, timeoutMs);
+    return payload?.success === true || payload?.status === 'ready';
+  }
+
   private async assertPromotionWillNotInterruptActiveWebRtc(
     previous: RuntimeGeneration | null,
     options: { allowActiveWebRtcPromotion?: boolean } = {}
@@ -2668,10 +2764,7 @@ export class RuntimeGenerationSupervisor {
       return;
     }
     const activeSessionIds = Array.from(
-      new Set([
-        ...(drainStatus.activeWebRtcSessionIds ?? []),
-        ...drainStatus.activeSessionIds,
-      ])
+      new Set([...(drainStatus.activeWebRtcSessionIds ?? []), ...drainStatus.activeSessionIds])
     ).filter(sessionId => typeof sessionId === 'string' && sessionId.trim().length > 0);
     const detail = activeSessionIds.length > 0 ? ` (${activeSessionIds.join(', ')})` : '';
     throw new Error(
@@ -3391,8 +3484,33 @@ export class RuntimeGenerationSupervisor {
           appPath: preparedApp.appPath,
         });
         await this.waitForGenerationReady(generation.id, PROMOTE_TIMEOUT_MS);
-        await this.promoteGenerationWithRollback(generation.id);
-        await preparedApp.commit();
+        const shouldActivateCanonicalAfterCommit =
+          path.resolve(preparedApp.appPath) !== path.resolve(this.appPath) &&
+          shouldInstallManagedAppViaCanonicalPath(this.appPath, this.appPath);
+        if (shouldActivateCanonicalAfterCommit) {
+          await this.verifyCandidateGenerationRouting(generation.id, CANDIDATE_VERIFY_TIMEOUT_MS);
+          await this.verifyPublicCandidateCanary(generation.id, PUBLIC_CANARY_VERIFY_TIMEOUT_MS);
+          await preparedApp.commit();
+          const canonicalGenerationId = `${generationId}-canonical`;
+          const canonicalGeneration = await this.spawnGeneration({
+            id: canonicalGenerationId,
+            appPath: this.appPath,
+          });
+          await this.waitForGenerationReady(canonicalGeneration.id, PROMOTE_TIMEOUT_MS);
+          await this.promoteGenerationWithRollback(canonicalGeneration.id);
+          const candidateChild = this.children.get(generation.id);
+          await terminateCloudflaredDescendants(candidateChild?.pid || generation.pid);
+          await terminateProcessTree(candidateChild?.pid || generation.pid);
+          this.children.delete(generation.id);
+          generation.status = 'stopped';
+          generation.stoppedAt = now();
+          generation.lastError = 'replaced by canonical app generation after validated deploy';
+          this.persistState();
+          generation = canonicalGeneration;
+        } else {
+          await this.promoteGenerationWithRollback(generation.id);
+          await preparedApp.commit();
+        }
         jsonResponse(res, 200, {
           success: true,
           generation: this.state.generations[generation.id],

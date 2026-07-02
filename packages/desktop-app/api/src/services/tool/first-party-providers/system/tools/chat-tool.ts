@@ -185,6 +185,7 @@ import {
   ChatOrchestratorService,
   emitEventToSession,
   getActiveProviderInvocations,
+  hasLiveInvocationForSession,
   isSessionActive,
   invokeSession,
   markSessionAsFinalized,
@@ -193,6 +194,7 @@ import {
   setSessionAutoApproveTools,
   wasSessionClarificationRequested,
   wasSessionFinalized,
+  wasSessionUserCancelled,
 } from '../../../../chat/chat-orchestrator-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { AttachmentArg, ChatInvocationTool, ProcessedAttachment } from './chat-tool-base';
@@ -354,11 +356,9 @@ export class ChatTool extends ChatInvocationTool {
 
       if (agentId) {
         try {
-          const { getActiveProviderInvocations, invokeSession, wasSessionUserCancelled } =
+          const { invokeSession, wasSessionUserCancelled } =
             await import('../../../../chat/chat-orchestrator-service');
-          const hasRunningInvocation = getActiveProviderInvocations(true).some(
-            entry => entry.sessionId === sessionId && entry.status === 'active'
-          );
+          const hasRunningInvocation = hasLiveInvocationForSession(sessionId);
           const manuallyStopped = wasSessionUserCancelled(sessionId);
           const allowInactiveResume =
             (args as { resume_inactive_session?: boolean; resumeInactiveSession?: boolean })
@@ -394,9 +394,7 @@ export class ChatTool extends ChatInvocationTool {
                 `⏱️ [ChatTool] Session ${sessionId} has no conversation history; queue_message will remain queued until the next tool response`
               );
             } else if (provider) {
-              resumedInactiveSession = true;
-              // Fire-and-forget: if a session is idle, treat queue_message as a follow-up trigger.
-              void invokeSession({
+              const resumed = await invokeSession({
                 agentId,
                 sessionId,
                 query: message,
@@ -411,10 +409,18 @@ export class ChatTool extends ChatInvocationTool {
                   `⚠️ [ChatTool] Failed to trigger follow-up for inactive session ${sessionId}:`,
                   error
                 );
+                return false;
               });
-              console.log(
-                `▶️ [ChatTool] Session ${sessionId} inactive; started follow-up invocation (${message.length} chars)`
-              );
+              resumedInactiveSession = resumed;
+              if (resumedInactiveSession) {
+                console.log(
+                  `▶️ [ChatTool] Session ${sessionId} inactive; started follow-up invocation (${message.length} chars)`
+                );
+              } else {
+                console.warn(
+                  `⚠️ [ChatTool] Session ${sessionId} inactive; follow-up invocation did not start. Keeping message queued.`
+                );
+              }
             } else {
               console.warn(
                 `⚠️ [ChatTool] Session ${sessionId} inactive, but no provider resolved. Falling back to queue_message behavior.`
@@ -988,7 +994,8 @@ export class ChatTool extends ChatInvocationTool {
         timeoutMs: this.getAwaitFinalMessageTimeoutMs(
           sessionId,
           context?.timeoutMs,
-          this.hasEmailRelayTarget(sessionId)
+          this.hasEmailRelayTarget(sessionId),
+          context
         ),
         start: async () => {
           const success = await invokeSession({
@@ -1071,7 +1078,8 @@ export class ChatTool extends ChatInvocationTool {
         timeoutMs: this.getAwaitFinalMessageTimeoutMs(
           sessionId,
           context?.timeoutMs,
-          this.hasEmailRelayTarget(sessionId)
+          this.hasEmailRelayTarget(sessionId),
+          context
         ),
         start: async () => {
           const success = await invokeSession({
@@ -1281,7 +1289,8 @@ export class ChatTool extends ChatInvocationTool {
         timeoutMs: this.getAwaitFinalMessageTimeoutMs(
           sessionId,
           context?.timeoutMs,
-          this.hasEmailRelayTarget(sessionId)
+          this.hasEmailRelayTarget(sessionId),
+          context
         ),
         start: async () => {
           const success = await invokeSession({
@@ -1398,7 +1407,8 @@ export class ChatTool extends ChatInvocationTool {
       timeoutMs: this.getAwaitFinalMessageTimeoutMs(
         sessionId,
         context?.timeoutMs,
-        this.hasEmailRelayTarget(sessionId)
+        this.hasEmailRelayTarget(sessionId),
+        context
       ),
       start: async () => {
         const success = await invokeSession({
@@ -1521,13 +1531,19 @@ export class ChatTool extends ChatInvocationTool {
   private getAwaitFinalMessageTimeoutMs(
     sessionId: string,
     contextTimeoutMs?: number,
-    disableTimeout?: boolean
+    disableTimeout?: boolean,
+    context?: ToolExecutionContext
   ): number | null {
     if (disableTimeout) {
       return null;
     }
 
-    const isTaskSession = sessionId.startsWith('task-');
+    const isTaskSession =
+      sessionId.startsWith('task-') ||
+      (context?.metadata &&
+        typeof context.metadata === 'object' &&
+        typeof (context.metadata as Record<string, unknown>).taskId === 'string' &&
+        ((context.metadata as Record<string, unknown>).taskId as string).trim().length > 0);
     const defaultTimeoutMs = isTaskSession ? 12 * 60 * 1000 : 5 * 60 * 1000;
     const maxTimeoutMs = isTaskSession ? 60 * 60 * 1000 : defaultTimeoutMs;
 
@@ -1802,6 +1818,7 @@ export class ChatTool extends ChatInvocationTool {
     let settleTimeoutId: NodeJS.Timeout | null = null;
     let timelinePollIntervalId: NodeJS.Timeout | null = null;
     let deferredStopMessage: string | undefined;
+    let unresolvedTodoAutoResumeAttempted = false;
 
     const buildUnresolvedTodosResumeHint = () =>
       [
@@ -1812,6 +1829,40 @@ export class ChatTool extends ChatInvocationTool {
       ]
         .filter(Boolean)
         .join('\n');
+
+    const tryAutoResumeUnresolvedTodos = async (): Promise<boolean> => {
+      if (!unresolvedTodosPreventedFinalization || unresolvedTodoAutoResumeAttempted) {
+        return false;
+      }
+      if (this.hasActiveProviderInvocation(options.sessionId)) {
+        return false;
+      }
+      if (wasSessionUserCancelled(options.sessionId)) {
+        return false;
+      }
+
+      unresolvedTodoAutoResumeAttempted = true;
+      const resumed = await invokeSession({
+        agentId: options.agentId,
+        sessionId: options.sessionId,
+        query: 'Continue this existing session and finish the unresolved todos before finalizing.',
+        suppressUserMessageLog: true,
+        recordUserMessage: false,
+        isRecoverySession: true,
+      }).catch(error => {
+        console.warn(
+          `[ChatTool] Failed to auto-resume unresolved-todo session ${options.sessionId}:`,
+          error
+        );
+        return false;
+      });
+      if (resumed) {
+        console.log(
+          `[ChatTool] Auto-resumed unresolved-todo session ${options.sessionId} while awaiting final response`
+        );
+      }
+      return resumed;
+    };
 
     const canResolveVisibleAssistantMessage = async () => {
       if (wasSessionClarificationRequested(options.sessionId)) {
@@ -2083,6 +2134,10 @@ export class ChatTool extends ChatInvocationTool {
         if (!(await canResolveVisibleAssistantMessage())) {
           lastAssistantMessage = undefined;
           deferredStopMessage = undefined;
+          if (await tryAutoResumeUnresolvedTodos()) {
+            armTimeout();
+            return;
+          }
         }
         timedOut = true;
         resolveFinal?.();
@@ -2470,7 +2525,37 @@ export class ChatTool extends ChatInvocationTool {
       agentDescription: agentConfig.description,
       tools: agentConfig.toolIds ?? [],
     });
+    await this.ensureSessionIdentityConfig(sessionPath, {
+      agentId,
+      sessionId,
+      agentName: agentConfig.name ?? agentId,
+    });
     return { sessionId, sessionPath };
+  }
+
+  private async ensureSessionIdentityConfig(
+    sessionPath: string,
+    identity: { agentId: string; sessionId: string; agentName?: string | null }
+  ): Promise<void> {
+    const configPath = path.join(sessionPath, 'session-config.json');
+    let existing: Record<string, unknown> = {};
+    if (fs.existsSync(configPath)) {
+      try {
+        existing = JSON.parse(await fs.promises.readFile(configPath, 'utf-8'));
+      } catch (error) {
+        console.warn('[ChatTool] Failed to parse session config while seeding identity:', error);
+      }
+    }
+
+    const now = new Date().toISOString();
+    await writeSessionConfigFile(configPath, {
+      ...existing,
+      sessionId: identity.sessionId,
+      agentId: identity.agentId,
+      ...(identity.agentName ? { agentName: identity.agentName } : {}),
+      createdAt: existing.createdAt ?? now,
+      updatedAt: now,
+    });
   }
 
   private resolveTaskService(): TaskService | null {

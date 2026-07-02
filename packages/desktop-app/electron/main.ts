@@ -96,7 +96,19 @@ process.on('unhandledRejection', reason => {
 const DEFAULT_SERVER_PORT = 49117;
 const ONE_DAY_IN_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_LOG_RETENTION_DAYS = 1;
-const MAX_ARCHIVED_LOG_BYTES = 1024 * 1024 * 1024;
+const DEFAULT_LOG_TOTAL_MAX_BYTES = 2 * 1024 * 1024 * 1024;
+const resolveLogTotalMaxBytes = (): number => {
+  const rawValue = (
+    process.env.AGLIT_LOG_TOTAL_MAX_BYTES ??
+    process.env.AGLIT_LOG_ARCHIVE_MAX_BYTES ??
+    ''
+  ).trim();
+  const parsed = Number.parseInt(rawValue, 10);
+  if (Number.isFinite(parsed) && parsed > 0) {
+    return parsed;
+  }
+  return DEFAULT_LOG_TOTAL_MAX_BYTES;
+};
 const WINDOWS_APP_USER_MODEL_ID = 'ai.aglit.desktop';
 function detectImageMimeType(buffer: Buffer): 'image/png' | 'image/jpeg' | 'image/webp' {
   if (buffer.length >= 8 && buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e) {
@@ -113,6 +125,208 @@ function detectImageMimeType(buffer: Buffer): 'image/png' | 'image/jpeg' | 'imag
     return 'image/webp';
   }
   return 'image/png';
+}
+
+async function captureWindowsGdiDisplayFrameBuffer({
+  displayId,
+  width,
+  height,
+}: {
+  displayId: number;
+  width?: number;
+  height?: number;
+}): Promise<Buffer> {
+  if (process.platform !== 'win32') {
+    throw new Error('Windows GDI capture fallback is only available on Windows');
+  }
+  const psScript = `
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName System.Windows.Forms
+$displayId = ${Math.max(1, Math.round(displayId || 1))}
+$targetWidth = ${width && Number.isFinite(width) && width > 0 ? Math.round(width) : 0}
+$targetHeight = ${height && Number.isFinite(height) && height > 0 ? Math.round(height) : 0}
+$screens = [System.Windows.Forms.Screen]::AllScreens
+if (-not $screens -or $screens.Length -lt 1) { throw 'No Windows screens are available for GDI capture' }
+$index = [Math]::Min([Math]::Max($displayId - 1, 0), $screens.Length - 1)
+$bounds = $screens[$index].Bounds
+$sourceBitmap = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+$graphics = [System.Drawing.Graphics]::FromImage($sourceBitmap)
+try {
+  $graphics.CopyFromScreen($bounds.X, $bounds.Y, 0, 0, $bounds.Size)
+} finally {
+  $graphics.Dispose()
+}
+$outputBitmap = $sourceBitmap
+if ($targetWidth -gt 0 -and $targetHeight -gt 0 -and ($targetWidth -ne $bounds.Width -or $targetHeight -ne $bounds.Height)) {
+  $resized = New-Object System.Drawing.Bitmap $targetWidth, $targetHeight
+  $resizeGraphics = [System.Drawing.Graphics]::FromImage($resized)
+  try {
+    $resizeGraphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+    $resizeGraphics.DrawImage($sourceBitmap, 0, 0, $targetWidth, $targetHeight)
+  } finally {
+    $resizeGraphics.Dispose()
+    $sourceBitmap.Dispose()
+  }
+  $outputBitmap = $resized
+}
+$memory = New-Object System.IO.MemoryStream
+try {
+  $outputBitmap.Save($memory, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+  [Console]::Out.Write([Convert]::ToBase64String($memory.ToArray()))
+} finally {
+  $memory.Dispose()
+  $outputBitmap.Dispose()
+}
+`;
+  const encoded = Buffer.from(psScript, 'utf16le').toString('base64');
+  const { stdout } = await execAsync(`powershell.exe -NoProfile -EncodedCommand ${encoded}`, {
+    windowsHide: true,
+    maxBuffer: 32 * 1024 * 1024,
+  });
+  const base64 = stdout.trim();
+  if (!base64) {
+    throw new Error('Windows GDI capture fallback returned no image data');
+  }
+  return Buffer.from(base64, 'base64');
+}
+
+async function captureMacDirectScreenCaptureHelperDisplayFrameBuffer({
+  displayId,
+  width,
+  height,
+  viaSsh = false,
+}: {
+  displayId: number;
+  width?: number;
+  height?: number;
+  viaSsh?: boolean;
+}): Promise<Buffer> {
+  if (process.platform !== 'darwin') {
+    throw new Error('Direct ScreenCaptureKit helper fallback is only available on macOS');
+  }
+  const helperPath = PathManager.getScreenCaptureHelperPath();
+  if (!helperPath || !fs.existsSync(helperPath)) {
+    throw new Error(`Screen capture helper not found at ${helperPath || '(empty path)'}`);
+  }
+
+  const requestId = `webrtc-direct-${randomUUID()}`;
+  const payload = JSON.stringify({
+    type: 'capture',
+    requestId,
+    target: 'display',
+    displayId: Math.max(1, Math.round(displayId || 1)),
+    width: width && Number.isFinite(width) && width > 0 ? Math.round(width) : undefined,
+    height: height && Number.isFinite(height) && height > 0 ? Math.round(height) : undefined,
+    timeoutMs: 15000,
+  });
+
+  const helperLogPath = path.join(PathManager.getHelperLogDirectory(), 'screen-capture-helper.log');
+  const shellQuote = (value: string): string => `'${value.replace(/'/g, `'\\''`)}'`;
+
+  return await new Promise<Buffer>((resolve, reject) => {
+    const child = viaSsh
+      ? spawn(
+          'ssh',
+          [
+            '-o',
+            'BatchMode=yes',
+            '-o',
+            'ConnectTimeout=4',
+            'localhost',
+            `AGLIT_SUPPRESS_STDIO_LOGS=1 AGLIT_SCK_LOG_PATH=${shellQuote(
+              helperLogPath
+            )} ${shellQuote(helperPath)}`,
+          ],
+          {
+            stdio: ['pipe', 'pipe', 'pipe'],
+            env: process.env,
+          }
+        )
+      : spawn(helperPath, [], {
+          stdio: ['pipe', 'pipe', 'pipe'],
+          env: {
+            ...process.env,
+            AGLIT_SUPPRESS_STDIO_LOGS: '1',
+            AGLIT_SCK_LOG_PATH: helperLogPath,
+          },
+        });
+
+    let settled = false;
+    let stdout = '';
+    let stderr = '';
+    const timer = setTimeout(() => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      child.kill('SIGTERM');
+      reject(
+        new Error(
+          `${viaSsh ? 'SSH-launched' : 'Direct'} ScreenCaptureKit helper fallback timed out`
+        )
+      );
+    }, 18000);
+    timer.unref?.();
+
+    const finish = (error?: Error, buffer?: Buffer) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      clearTimeout(timer);
+      if (error) {
+        reject(error);
+      } else if (buffer) {
+        resolve(buffer);
+      } else {
+        reject(new Error('Direct ScreenCaptureKit helper fallback did not return a frame'));
+      }
+    };
+
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', chunk => {
+      stdout += chunk;
+      const lines = stdout.split(/\r?\n/).filter(Boolean);
+      for (const line of lines) {
+        try {
+          const parsed = JSON.parse(line);
+          if (parsed?.type === 'error') {
+            finish(new Error(parsed.error?.message || 'Screen capture helper reported an error'));
+            return;
+          }
+          if (
+            (parsed?.type === 'result' || (!parsed?.type && parsed?.requestId)) &&
+            parsed.requestId === requestId
+          ) {
+            const data = typeof parsed.data === 'string' ? parsed.data : '';
+            if (!data) {
+              finish(new Error('Screen capture helper returned no image data'));
+              return;
+            }
+            finish(undefined, Buffer.from(data, 'base64'));
+            return;
+          }
+        } catch {
+          // Ignore partial/non-JSON stdout until a complete protocol line arrives.
+        }
+      }
+    });
+
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', chunk => {
+      stderr += chunk;
+    });
+    child.once('error', error => finish(error instanceof Error ? error : new Error(String(error))));
+    child.once('exit', (code, signal) => {
+      finish(
+        new Error(
+          `${viaSsh ? 'SSH-launched' : 'Direct'} ScreenCaptureKit helper exited before returning a frame (code=${code}, signal=${signal})${stderr ? `: ${stderr.trim()}` : ''}`
+        )
+      );
+    });
+    child.stdin.end(`${payload}\n`);
+  });
 }
 let proactiveUserActivityListenerRegistered = false;
 let systemSuspendListenerRegistered = false;
@@ -157,8 +371,17 @@ const forwardRemoteDesktopWebRtcRequestToRendererWindows = (payload: Record<stri
     return;
   }
   const windows = BrowserWindow.getAllWindows();
+  const hostWindows = windows.filter((window: any) => {
+    try {
+      return String(window.webContents?.getURL?.() ?? '').includes('/remote-desktop-host');
+    } catch {
+      return false;
+    }
+  });
+  const targetWindows = hostWindows.length > 0 ? hostWindows : windows;
   console.log('[RemoteDesktopWebRtc] Forwarding request to renderer windows', {
-    windowCount: windows.length,
+    windowCount: targetWindows.length,
+    isolatedHostWindowCount: hostWindows.length,
     urls: windows.map((window: any) => {
       try {
         return window.webContents?.getURL?.() ?? null;
@@ -168,7 +391,7 @@ const forwardRemoteDesktopWebRtcRequestToRendererWindows = (payload: Record<stri
     }),
     payload,
   });
-  for (const window of windows) {
+  for (const window of targetWindows) {
     try {
       if (window?.isDestroyed?.()) {
         continue;
@@ -493,7 +716,8 @@ const cleanupArchivedLogs = (
   directory: string | undefined,
   activeFileName: string | undefined,
   retentionWindowMs: number,
-  maxFiles: number = MAX_ROTATED_LOG_FILES
+  maxFiles: number = MAX_ROTATED_LOG_FILES,
+  maxTotalBytes: number = resolveLogTotalMaxBytes()
 ): void => {
   if (!directory || !activeFileName || retentionWindowMs <= 0) {
     return;
@@ -512,20 +736,17 @@ const cleanupArchivedLogs = (
   const legacyPrefix = `${baseName}.old`;
 
   // Collect all rotated log files with their stats
-  const rotatedFiles: Array<{ fullPath: string; mtimeMs: number; sizeBytes: number }> = [];
+  const retainedFiles: Array<{ fullPath: string; mtimeMs: number; sizeBytes: number }> = [];
 
   entries.forEach(entry => {
     if (!entry.isFile()) {
       return;
     }
     const fileName = entry.name;
-    if (fileName === activeFileName) {
-      return;
-    }
-
     const looksLikeTimestamped = fileName.startsWith(timestampedPrefix) && fileName.endsWith(ext);
     const looksLikeLegacy = fileName.startsWith(legacyPrefix);
-    if (!looksLikeTimestamped && !looksLikeLegacy) {
+    const isActiveFile = fileName === activeFileName;
+    if (!isActiveFile && !looksLikeTimestamped && !looksLikeLegacy) {
       return;
     }
 
@@ -537,8 +758,8 @@ const cleanupArchivedLogs = (
       return;
     }
 
-    // Remove files older than retention window
-    if (now - stats.mtimeMs > retentionWindowMs) {
+    // Remove archived files older than retention window. Keep active logs governed by rotation.
+    if (!isActiveFile && now - stats.mtimeMs > retentionWindowMs) {
       try {
         fs.rmSync(fullPath);
       } catch {
@@ -547,10 +768,11 @@ const cleanupArchivedLogs = (
       return;
     }
 
-    rotatedFiles.push({ fullPath, mtimeMs: stats.mtimeMs, sizeBytes: stats.size });
+    retainedFiles.push({ fullPath, mtimeMs: stats.mtimeMs, sizeBytes: stats.size });
   });
 
   // If we still have more than maxFiles, remove the oldest ones
+  let rotatedFiles = retainedFiles.filter(file => path.basename(file.fullPath) !== activeFileName);
   if (rotatedFiles.length > maxFiles) {
     // Sort by modification time (oldest first)
     rotatedFiles.sort((a, b) => a.mtimeMs - b.mtimeMs);
@@ -564,10 +786,19 @@ const cleanupArchivedLogs = (
     }
   }
 
+  rotatedFiles = retainedFiles.filter(
+    file => path.basename(file.fullPath) !== activeFileName && fs.existsSync(file.fullPath)
+  );
+  const activeFiles = retainedFiles.filter(
+    file => path.basename(file.fullPath) === activeFileName && fs.existsSync(file.fullPath)
+  );
   rotatedFiles.sort((a, b) => a.mtimeMs - b.mtimeMs);
-  let retainedBytes = rotatedFiles.reduce((sum, file) => sum + file.sizeBytes, 0);
+  let retainedBytes = [...rotatedFiles, ...activeFiles].reduce(
+    (sum, file) => sum + file.sizeBytes,
+    0
+  );
   for (const file of rotatedFiles) {
-    if (retainedBytes <= MAX_ARCHIVED_LOG_BYTES) {
+    if (retainedBytes <= maxTotalBytes) {
       break;
     }
     try {
@@ -4074,6 +4305,7 @@ if (runtimeMode === 'bundled') {
 
 // Global variables
 let mainWindow: any = null;
+let remoteDesktopHostWindow: any = null;
 let servicesInitialized = false;
 const pendingDeepLinks: string[] = [];
 let processingPendingDeepLinks = false;
@@ -4086,6 +4318,60 @@ let trayMenuUpdateTimer: NodeJS.Timeout | null = null;
 let trayDesktopActionRecordingEnabled = false;
 let emergencyKillSwitchInFlight = false;
 let quitForUpdateInProgress = false;
+
+const buildRemoteDesktopHostUrl = (baseUrl: string): string => {
+  const normalizedBase = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
+  return `${normalizedBase}/remote-desktop-host`;
+};
+
+const ensureRemoteDesktopHostWindow = async (baseUrl: string): Promise<void> => {
+  if (!BrowserWindow) {
+    return;
+  }
+  if (remoteDesktopHostWindow && !remoteDesktopHostWindow.isDestroyed?.()) {
+    return;
+  }
+
+  const preloadPath = path.join(__dirname, 'preload.js');
+  remoteDesktopHostWindow = new BrowserWindow({
+    show: false,
+    width: 320,
+    height: 240,
+    title: 'Aglit Remote Desktop Host',
+    backgroundColor: '#000000',
+    webPreferences: {
+      preload: preloadPath,
+      contextIsolation: true,
+      nodeIntegration: false,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+      plugins: false,
+      experimentalFeatures: false,
+      webviewTag: false,
+      nativeWindowOpen: false,
+      backgroundThrottling: false,
+      additionalArguments: ['--enable-features=ElectronSerialChooser,ElectronWebUSB'],
+    },
+  });
+
+  remoteDesktopHostWindow.on('closed', () => {
+    remoteDesktopHostWindow = null;
+  });
+
+  try {
+    attachWebContentsConsoleLogging(remoteDesktopHostWindow.webContents, 'remote-desktop-host');
+    const webContents = remoteDesktopHostWindow.webContents as typeof remoteDesktopHostWindow.webContents & {
+      setBackgroundThrottling?: (enabled: boolean) => void;
+    };
+    webContents.setBackgroundThrottling?.(false);
+  } catch (error) {
+    console.warn('[RemoteDesktopWebRtc] Failed to configure isolated host webContents:', error);
+  }
+
+  const hostUrl = buildRemoteDesktopHostUrl(baseUrl);
+  console.log('[RemoteDesktopWebRtc] Loading isolated host window', { hostUrl });
+  await remoteDesktopHostWindow.loadURL(hostUrl);
+};
 let gracefulQuitRequestedFromSignal = false;
 let beforeQuitCleanupPromise: Promise<void> | null = null;
 let beforeQuitCleanupCompleted = false;
@@ -6185,7 +6471,7 @@ const registerAppLevelIpcHandlers = () => {
             buffer = await withTimeout(
               windowRecordingService.captureDisplayScreenshotBuffer(displayId, {
                 format: 'jpeg',
-                quality: 82,
+                quality: 90,
                 width,
                 height,
                 sessionId,
@@ -6194,14 +6480,58 @@ const registerAppLevelIpcHandlers = () => {
               'Timed out capturing desktop frame for WebRTC'
             );
           } catch (error) {
-            await recoverMacWebRtcFrameCaptureTimeout(windowRecordingService, error, {
-              sessionId,
-              streamType,
-              displayId,
-              width,
-              height,
-            });
-            throw error;
+            if (process.platform === 'win32') {
+              console.warn('[RemoteDesktopWebRtc] desktop frame capture failed; using Windows GDI fallback', {
+                sessionId,
+                streamType,
+                displayId,
+                width,
+                height,
+                error: error instanceof Error ? error.message : String(error),
+              });
+              buffer = await withTimeout(
+                captureWindowsGdiDisplayFrameBuffer({ displayId, width, height }),
+                12000,
+                'Timed out capturing Windows GDI desktop frame for WebRTC'
+              );
+            } else {
+              console.warn(
+                '[RemoteDesktopWebRtc] desktop frame capture failed; trying direct macOS ScreenCaptureKit helper fallback',
+                {
+                  sessionId,
+                  streamType,
+                  displayId,
+                  width,
+                  height,
+                  error: error instanceof Error ? error.message : String(error),
+                }
+              );
+              try {
+                buffer = await withTimeout(
+                  captureMacDirectScreenCaptureHelperDisplayFrameBuffer({
+                    displayId,
+                    width,
+                    height,
+                  }),
+                  20000,
+                  'Timed out capturing direct macOS ScreenCaptureKit helper desktop frame for WebRTC'
+                );
+              } catch (fallbackError) {
+                await recoverMacWebRtcFrameCaptureTimeout(windowRecordingService, error, {
+                  sessionId,
+                  streamType,
+                  displayId,
+                  width,
+                  height,
+                });
+                const primaryMessage = error instanceof Error ? error.message : String(error);
+                const fallbackMessage =
+                  fallbackError instanceof Error ? fallbackError.message : String(fallbackError);
+                throw new Error(
+                  `${primaryMessage}; direct ScreenCaptureKit helper fallback failed: ${fallbackMessage}`
+                );
+              }
+            }
           }
         } else {
           const windowId =
@@ -6222,7 +6552,7 @@ const registerAppLevelIpcHandlers = () => {
                 },
                 {
                   format: 'jpeg',
-                  quality: 82,
+                  quality: 90,
                   width,
                   height,
                   sessionId,
@@ -6322,7 +6652,19 @@ const registerAppLevelIpcHandlers = () => {
               : null,
         });
         if (!source) {
-          return { success: false, error: `No desktop capture source found for ${streamId}` };
+          const fallbackMetrics =
+            (payload?.streamType ?? 'desktop') === 'desktop'
+              ? getDisplayMetricsForDesktopCapture(
+                  typeof payload?.displayId === 'number' && Number.isFinite(payload.displayId)
+                    ? payload.displayId
+                    : null
+                )
+              : null;
+          return {
+            success: false,
+            error: `No desktop capture source found for ${streamId}`,
+            ...(fallbackMetrics ?? {}),
+          };
         }
         return {
           success: true,
@@ -8354,7 +8696,12 @@ async function initializeServices() {
       BaseRouter.registerGlobalIPCHandler();
 
       try {
-        const sdkHandle = startLocalSdkServer();
+        const sdkHandle = startLocalSdkServer({
+          onConfigChanged: updatedConfig => {
+            localSdkServerConfig = updatedConfig;
+            startSdkXpcBroker();
+          },
+        });
         localSdkServer = sdkHandle?.server ?? null;
         localSdkServerConfig = sdkHandle?.config ?? null;
         startSdkConsentServer();
@@ -10275,6 +10622,16 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     await waitForServer(productionURL);
     if (allowProdDevtools) {
       mainWindow.webContents.openDevTools({ mode: 'detach' });
+    }
+  }
+
+  if (mode !== 'remote') {
+    try {
+      const loadedUrl = mainWindow.webContents.getURL();
+      const loadedOrigin = new URL(loadedUrl).origin;
+      await ensureRemoteDesktopHostWindow(loadedOrigin);
+    } catch (error) {
+      console.warn('[RemoteDesktopWebRtc] Failed to start isolated host window:', error);
     }
   }
 

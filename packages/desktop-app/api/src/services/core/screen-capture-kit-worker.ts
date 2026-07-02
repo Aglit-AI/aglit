@@ -168,6 +168,11 @@ export class ScreenCaptureKitWorker {
     }
   }
 
+  async verifyReady(timeoutMs = 30000): Promise<void> {
+    await this.ensureProcess();
+    await this.listWindowsWithTimeout({ includeOffScreen: false, timeoutMs, fresh: true });
+  }
+
   private async listWindowsWithTimeout(options: {
     includeOffScreen?: boolean;
     timeoutMs: number;
@@ -472,123 +477,123 @@ export class ScreenCaptureKitWorker {
       await this.killOrphanHelpers();
       await new Promise<void>((resolve, reject) => {
         try {
-        const startMs = Date.now();
-        const helperPath = this.resolveHelperPath();
-        const resolveElapsed = Date.now() - startMs;
-        if (resolveElapsed > 50) {
-          console.warn(`⏱️ [ScreenCaptureKitWorker] resolveHelperPath took ${resolveElapsed}ms`);
-        }
-        const isDev = PathManager.isDevMode();
-        const logDir = PathManager.getHelperLogDirectory();
-        try {
-          fs.mkdirSync(logDir, { recursive: true });
-        } catch {
-          // Ignore log directory failures; stderr still flows to node.
-        }
-        const helperVerbose = process.env.AGLIT_SCK_HELPER_VERBOSE ?? (isDev ? '1' : '');
-        const spawnStartMs = Date.now();
-        debugLog('Spawning helper', helperPath);
-        const child = spawn(helperPath, [], {
-          stdio: ['pipe', 'pipe', 'pipe'],
-          env: {
-            ...process.env,
-            AGLIT_SUPPRESS_STDIO_LOGS: '1',
-            AGLIT_SCK_LOG_PATH: path.join(logDir, 'screen-capture-helper.log'),
-            AGLIT_SCK_HELPER_VERBOSE: helperVerbose,
-          },
-        });
-
-        this.child = child;
-        this.helperStartMs = spawnStartMs;
-        this.helperReadyLogged = false;
-        this.helperReady = false;
-        debugLog('Helper spawned', { pid: child.pid });
-        if (child.stdin?.setDefaultEncoding) {
-          child.stdin.setDefaultEncoding('utf8');
-        }
-        child.stdin.on('error', error => {
-          console.warn('[ScreenCaptureKitWorker] helper stdin error:', error);
-          this.handleProcessExit(error instanceof Error ? error : new Error(String(error)));
-        });
-
-        const rl = readline.createInterface({ input: child.stdout });
-        this.rl = rl;
-        rl.on('line', line => {
-          if (SCK_DEBUG && line) {
-            debugLog('Helper stdout', line.slice(0, 400));
+          const startMs = Date.now();
+          const helperPath = this.resolveHelperPath();
+          const resolveElapsed = Date.now() - startMs;
+          if (resolveElapsed > 50) {
+            console.warn(`⏱️ [ScreenCaptureKitWorker] resolveHelperPath took ${resolveElapsed}ms`);
           }
-          this.handleHelperLine(line);
-        });
-
-        const stderrRl = readline.createInterface({ input: child.stderr });
-        this.stderrRl = stderrRl;
-        stderrRl.on('line', line => {
-          const text = line?.trim();
-          if (!text) {
-            return;
+          const isDev = PathManager.isDevMode();
+          const logDir = PathManager.getHelperLogDirectory();
+          try {
+            fs.mkdirSync(logDir, { recursive: true });
+          } catch {
+            // Ignore log directory failures; stderr still flows to node.
           }
-          if (
-            text.includes('Warmup completed') ||
-            text.includes('Received capture request') ||
-            text.includes('Received list_windows request')
-          ) {
-            this.markHelperReady(text);
+          const helperVerbose = process.env.AGLIT_SCK_HELPER_VERBOSE ?? (isDev ? '1' : '');
+          const spawnStartMs = Date.now();
+          debugLog('Spawning helper', helperPath);
+          const child = spawn(helperPath, [], {
+            stdio: ['pipe', 'pipe', 'pipe'],
+            env: {
+              ...process.env,
+              AGLIT_SUPPRESS_STDIO_LOGS: '1',
+              AGLIT_SCK_LOG_PATH: path.join(logDir, 'screen-capture-helper.log'),
+              AGLIT_SCK_HELPER_VERBOSE: helperVerbose,
+            },
+          });
+
+          this.child = child;
+          this.helperStartMs = spawnStartMs;
+          this.helperReadyLogged = false;
+          this.helperReady = false;
+          debugLog('Helper spawned', { pid: child.pid });
+          if (child.stdin?.setDefaultEncoding) {
+            child.stdin.setDefaultEncoding('utf8');
           }
-          console.warn('[ScreenCaptureKitWorker] helper stderr:', text);
-        });
+          child.stdin.on('error', error => {
+            console.warn('[ScreenCaptureKitWorker] helper stdin error:', error);
+            this.handleProcessExit(error instanceof Error ? error : new Error(String(error)));
+          });
 
-        child.once('error', error => {
-          if (this.startPromise) {
-            reject(error);
-          } else {
-            this.handleProcessExit(error);
-          }
-        });
-
-        child.once('exit', (code, signal) => {
-          console.warn(
-            '[ScreenCaptureKitWorker] helper exited',
-            JSON.stringify({ pid: child.pid, code, signal })
-          );
-          this.handleProcessExit();
-        });
-
-        child.once('spawn', () => {
-          const elapsedMs = Date.now() - spawnStartMs;
-          console.log(
-            `⏱️ [ScreenCaptureKitWorker] Helper spawned in ${elapsedMs}ms (pid=${child.pid})`
-          );
-          const readyTimer = setTimeout(() => {
-            reject(
-              new Error(
-                `Screen capture helper failed to become ready within ${ScreenCaptureKitWorker.HELPER_READY_TIMEOUT_MS}ms`
-              )
-            );
-            void this.scheduleRestartAfterTimeout();
-          }, ScreenCaptureKitWorker.HELPER_READY_TIMEOUT_MS);
-          readyTimer.unref?.();
-
-          const waitUntilReady = async (): Promise<void> => {
-            try {
-              while (true) {
-                if (this.child !== child || child.killed) {
-                  throw new Error('Screen capture helper exited before becoming ready');
-                }
-                if (this.helperReady) {
-                  clearTimeout(readyTimer);
-                  resolve();
-                  return;
-                }
-                await new Promise<void>(resume => setTimeout(resume, 50));
-              }
-            } catch (error) {
-              clearTimeout(readyTimer);
-              reject(error instanceof Error ? error : new Error(String(error)));
+          const rl = readline.createInterface({ input: child.stdout });
+          this.rl = rl;
+          rl.on('line', line => {
+            if (SCK_DEBUG && line) {
+              debugLog('Helper stdout', line.slice(0, 400));
             }
-          };
+            this.handleHelperLine(line);
+          });
 
-          void waitUntilReady();
-        });
+          const stderrRl = readline.createInterface({ input: child.stderr });
+          this.stderrRl = stderrRl;
+          stderrRl.on('line', line => {
+            const text = line?.trim();
+            if (!text) {
+              return;
+            }
+            if (
+              text.includes('Warmup completed') ||
+              text.includes('Received capture request') ||
+              text.includes('Received list_windows request')
+            ) {
+              this.markHelperReady(text);
+            }
+            console.warn('[ScreenCaptureKitWorker] helper stderr:', text);
+          });
+
+          child.once('error', error => {
+            if (this.startPromise) {
+              reject(error);
+            } else {
+              this.handleProcessExit(error);
+            }
+          });
+
+          child.once('exit', (code, signal) => {
+            console.warn(
+              '[ScreenCaptureKitWorker] helper exited',
+              JSON.stringify({ pid: child.pid, code, signal })
+            );
+            this.handleProcessExit();
+          });
+
+          child.once('spawn', () => {
+            const elapsedMs = Date.now() - spawnStartMs;
+            console.log(
+              `⏱️ [ScreenCaptureKitWorker] Helper spawned in ${elapsedMs}ms (pid=${child.pid})`
+            );
+            const readyTimer = setTimeout(() => {
+              reject(
+                new Error(
+                  `Screen capture helper failed to become ready within ${ScreenCaptureKitWorker.HELPER_READY_TIMEOUT_MS}ms`
+                )
+              );
+              void this.scheduleRestartAfterTimeout();
+            }, ScreenCaptureKitWorker.HELPER_READY_TIMEOUT_MS);
+            readyTimer.unref?.();
+
+            const waitUntilReady = async (): Promise<void> => {
+              try {
+                while (true) {
+                  if (this.child !== child || child.killed) {
+                    throw new Error('Screen capture helper exited before becoming ready');
+                  }
+                  if (this.helperReady) {
+                    clearTimeout(readyTimer);
+                    resolve();
+                    return;
+                  }
+                  await new Promise<void>(resume => setTimeout(resume, 50));
+                }
+              } catch (error) {
+                clearTimeout(readyTimer);
+                reject(error instanceof Error ? error : new Error(String(error)));
+              }
+            };
+
+            void waitUntilReady();
+          });
         } catch (error) {
           reject(error);
         }

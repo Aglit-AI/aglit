@@ -715,7 +715,8 @@ const isRetryableRemoteTunnelPath = (method: string, path: string): boolean => {
   if (
     method === 'POST' &&
     (routePath === '/chats/remote-desktop/webrtc/connect' ||
-      routePath.endsWith('/remote-desktop/webrtc/sessions'))
+      routePath.endsWith('/remote-desktop/webrtc/sessions') ||
+      routePath.endsWith('/remote-desktop/webrtc/ice'))
   ) {
     return true;
   }
@@ -3714,16 +3715,6 @@ export class RuntimeAPI {
     };
 
     if (this.context === 'remote') {
-      if (this.isUserRemoteContext()) {
-        const path = this.getRoutePath(RuntimeApiEndpoint.EXECUTE_AGENT_TOOL, {
-          agentId: effectiveContextAgentId ?? resolvedAgentId,
-        });
-        return this.fetchJson<T>(
-          'POST',
-          appendWorkspaceIdIfProvided(path, workspaceId),
-          requestWithAgentContext
-        );
-      }
       const basePath = withScopedRemoteWorkspaceContext(
         this.getRoutePath(RuntimeApiEndpoint.EXECUTE_TOOL_PUBLIC)
       );

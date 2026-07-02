@@ -140,6 +140,7 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
   onOpenTerminal,
   onToggleFullscreen,
   isFullscreenOverride,
+  fullBleed,
   showDesktopActionControls,
   showAppPickerControl,
 }: LiveStreamWindowProps) {
@@ -354,6 +355,7 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
           onOpenTerminal={onOpenTerminal}
           onToggleFullscreen={onToggleFullscreen}
           isFullscreenOverride={isFullscreenOverride}
+          fullBleed={fullBleed}
           showDesktopActionControls={showDesktopActionControls}
           showAppPickerControl={showAppPickerControl}
         />
@@ -460,6 +462,7 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
           onOpenTerminal={onOpenTerminal}
           onToggleFullscreen={onToggleFullscreen}
           isFullscreenOverride={isFullscreenOverride}
+          fullBleed={fullBleed}
           showDesktopActionControls={showDesktopActionControls}
           showAppPickerControl={showAppPickerControl}
         />

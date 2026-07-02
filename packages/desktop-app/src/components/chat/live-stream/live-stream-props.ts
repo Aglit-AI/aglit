@@ -137,6 +137,8 @@ export interface LiveStreamWindowBaseProps {
   onToggleFullscreen?: () => void;
   /** Whether the parent surface currently presents this stream fullscreen */
   isFullscreenOverride?: boolean;
+  /** Whether an embedded parent surface wants the stream media to fill its frame */
+  fullBleed?: boolean;
   /** Whether to show desktop interaction controls beyond fullscreen/expand */
   showDesktopActionControls?: boolean;
   /** Whether to show the app picker button in desktop interaction controls */

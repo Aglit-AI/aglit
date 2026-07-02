@@ -2696,6 +2696,38 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   app.head(`${REMOTE_ACCESS_API_PREFIX}/health`, (_req, res) => {
     res.status(200).end();
   });
+  app.get('/__aglit/runtime/desktop-capture-ready', async (req: any, res: any) => {
+    const remoteAddress = String(req.socket?.remoteAddress || '');
+    const forwardedFor = String(req.headers?.['x-forwarded-for'] || '');
+    const isLoopback =
+      remoteAddress === '127.0.0.1' ||
+      remoteAddress === '::1' ||
+      remoteAddress === '::ffff:127.0.0.1' ||
+      forwardedFor === '127.0.0.1' ||
+      forwardedFor === '::1';
+    if (!isLoopback) {
+      return res.status(404).json({ error: 'Not Found' });
+    }
+
+    try {
+      const timeoutMsRaw = Number.parseInt(String(req.query?.timeoutMs || ''), 10);
+      const timeoutMs =
+        Number.isFinite(timeoutMsRaw) && timeoutMsRaw > 0 ? Math.min(timeoutMsRaw, 60_000) : 30_000;
+      await container.resolve(WindowRecordingService).verifyScreenCaptureHelperReady(timeoutMs);
+      res.json({
+        success: true,
+        status: 'ready',
+        generationId: process.env.AGLIT_DEPLOY_GENERATION_ID || null,
+      });
+    } catch (error) {
+      res.status(503).json({
+        success: false,
+        status: 'unavailable',
+        generationId: process.env.AGLIT_DEPLOY_GENERATION_ID || null,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  });
   app.get('/__aglit/runtime/drain-status', (req: any, res: any) => {
     const remoteAddress = String(req.socket?.remoteAddress || '');
     const forwardedFor = String(req.headers?.['x-forwarded-for'] || '');
@@ -3320,9 +3352,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   // Proxy root-level /session-assets requests (requires API key)
   app.use('/session-assets', requireApiKey, async (req: any, res: any) => {
     try {
-      if (isReferenceScopedRemoteAccess(req)) {
-        return rejectReferenceScopedAccess(res, 'session assets');
-      }
       const agentId = req.resolvedAgent?.agentId;
       const rawPath = req.path || '/';
       const normalizedPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
@@ -3344,6 +3373,10 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
             (segment, index) => segments[index] === segment
           ) &&
             segments.length === DEVICE_LATEST_FRAME_SESSION_SEGMENTS.length));
+
+      if (isReferenceScopedRemoteAccess(req) && !isDeviceLatestFrameRequest) {
+        return rejectReferenceScopedAccess(res, 'session assets');
+      }
 
       if (isDeviceLatestFrameRequest) {
         try {

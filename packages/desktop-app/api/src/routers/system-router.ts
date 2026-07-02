@@ -3214,10 +3214,29 @@ export function createSystemRouter(
   const getRemoteUserAccessStatusHandler = createTypedHandler<'/system/remote-user-access', 'get'>(
     async (_req, res) => {
       try {
+        const managedOverrides = getManagedRemoteAccessDeviceOverrides();
+        if (managedOverrides.deviceId) {
+          const deviceInfo = getDeviceInfo(managedOverrides.deviceName);
+          res.json({
+            success: true,
+            status: {
+              enabled: true,
+              tunnelUrl: `https://${managedOverrides.deviceId}-api.aglit.ai`,
+              deviceId: managedOverrides.deviceId,
+              deviceName: deviceInfo.deviceName,
+            },
+          });
+          return;
+        }
+
         const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
         const systemSettingsService = container.resolve(SystemSettingsService);
-        const status = await remoteAccessService.getUserRemoteAccessInfo();
-        const managedOverrides = getManagedRemoteAccessDeviceOverrides();
+        const status = await Promise.race([
+          remoteAccessService.getUserRemoteAccessInfo({ repairManagedTunnel: false }),
+          new Promise<{ enabled: boolean; tunnelUrl: string | null }>(resolve => {
+            setTimeout(() => resolve({ enabled: true, tunnelUrl: null }), 2500);
+          }),
+        ]);
         const remoteAccessDeviceId =
           await systemSettingsService.getSetting<string>('remoteAccessDeviceId');
         const remoteAccessDeviceName =

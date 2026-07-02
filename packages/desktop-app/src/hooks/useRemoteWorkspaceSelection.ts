@@ -30,6 +30,9 @@ export function useRemoteWorkspaceSelection() {
     () => routeWorkspaceId?.trim() || remoteScopeWorkspaceId?.trim() || null,
     [remoteScopeWorkspaceId, routeWorkspaceId]
   );
+  const isRemoteScopedPage = Boolean(
+    forcedReferenceId || remoteScopeDeviceId?.trim() || routeDeviceId?.trim()
+  );
   const workspaceState = useWorkspace({ forcedReferenceId });
   const routedManagedWorkspace = React.useMemo<AglitWorkspace | null>(() => {
     if (!forcedReferenceId) {
@@ -123,10 +126,6 @@ export function useRemoteWorkspaceSelection() {
     remoteResolvedContext?.resolvedAgentName,
     remoteResolvedContext?.resolvedAgentShortDescription,
   ]);
-  const selectedWorkspace = routedManagedWorkspace ?? workspaceState.selectedWorkspace;
-  const isRemoteScopedPage = Boolean(
-    forcedReferenceId || remoteScopeDeviceId?.trim() || routeDeviceId?.trim()
-  );
   const remoteHeaderWorkspaces = React.useMemo(
     () =>
       isRemoteScopedPage
@@ -143,6 +142,25 @@ export function useRemoteWorkspaceSelection() {
     }
     return [routedManagedWorkspace, ...remoteHeaderWorkspaces];
   }, [remoteHeaderWorkspaces, routedManagedWorkspace]);
+  const selectedWorkspace = React.useMemo(() => {
+    if (routedManagedWorkspace) {
+      return routedManagedWorkspace;
+    }
+    if (
+      isRemoteScopedPage &&
+      !forcedReferenceId &&
+      isDefaultWorkspace(workspaceState.selectedWorkspace)
+    ) {
+      return effectiveRemoteHeaderWorkspaces[0] ?? workspaceState.selectedWorkspace;
+    }
+    return workspaceState.selectedWorkspace;
+  }, [
+    effectiveRemoteHeaderWorkspaces,
+    forcedReferenceId,
+    isRemoteScopedPage,
+    routedManagedWorkspace,
+    workspaceState.selectedWorkspace,
+  ]);
   const selectedHeaderWorkspaceId = React.useMemo(() => {
     if (
       forcedReferenceId &&

@@ -195,6 +195,7 @@ jest.mock('../../../../chat/chat-orchestrator-service', () => ({
   invokeSessionHidden: (...args: unknown[]) => mockInvokeSessionHidden(...args),
   invokeSession: jest.fn().mockResolvedValue(true),
   getActiveProviderInvocations: jest.fn().mockReturnValue([]),
+  hasLiveInvocationForSession: jest.fn().mockReturnValue(false),
   emitEventToSession: (sessionId: string, event: Record<string, unknown>) =>
     emitGlobalSessionEvent(sessionId, undefined, event),
   markSessionAsFinalized: jest.fn(),
@@ -381,6 +382,7 @@ describe('ChatTool', () => {
     mockEmailRelayService.postSessionMessage.mockReset();
     mockEmailRelayService.postSessionMessage.mockResolvedValue({ sent: true });
     const chatOrchestratorModule = await import('../../../../chat/chat-orchestrator-service');
+    (chatOrchestratorModule.invokeSession as jest.Mock).mockResolvedValue(true);
     (chatOrchestratorModule.wasSessionFinalized as jest.Mock).mockReturnValue(false);
     (chatOrchestratorModule.wasSessionClarificationRequested as jest.Mock).mockReturnValue(false);
     (chatOrchestratorModule.wasSessionUserCancelled as jest.Mock).mockReturnValue(false);
@@ -1947,6 +1949,16 @@ describe('ChatTool', () => {
       expect(timeout).toBe(30 * 60 * 1000);
     });
 
+    it('should use task timeout limits for delegated task context even with non-task session ids', () => {
+      const timeout = (chatTool as any).getAwaitFinalMessageTimeoutMs(
+        'agle-session',
+        30 * 60 * 1000,
+        false,
+        { metadata: { taskId: 'task-agle' } }
+      );
+      expect(timeout).toBe(30 * 60 * 1000);
+    });
+
     it('should clamp too-small context timeout overrides', () => {
       const timeout = (chatTool as any).getAwaitFinalMessageTimeoutMs('task-test-session', 5_000);
       expect(timeout).toBe(30_000);
@@ -2169,6 +2181,100 @@ describe('ChatTool', () => {
     });
   });
 
+  describe('await final response recovery', () => {
+    beforeEach(() => {
+      jest.useFakeTimers();
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it('auto-resumes an idle delegated session once when unresolved todos block finalization', async () => {
+      const { invokeSession } = await import('../../../../chat/chat-orchestrator-service');
+      (invokeSession as jest.Mock).mockResolvedValue(true);
+
+      const fsModule = jest.requireMock('fs') as typeof import('fs');
+      const existsSyncMock = fsModule.existsSync as jest.Mock;
+      const readFileSyncMock = fsModule.readFileSync as jest.Mock;
+      const previousExistsSyncImpl = existsSyncMock.getMockImplementation();
+      const previousReadFileSyncImpl = readFileSyncMock.getMockImplementation();
+      existsSyncMock.mockImplementation((target: string) => target.endsWith('todo-list.json'));
+      readFileSyncMock.mockImplementation((target: string) => {
+        if (target.endsWith('todo-list.json')) {
+          return JSON.stringify({ items: [{ status: 'pending' }] });
+        }
+        return previousReadFileSyncImpl ? previousReadFileSyncImpl(target) : '[]';
+      });
+
+      const resultPromise = (chatTool as any).awaitFinalizedMessage({
+        sessionId: 'delegated-session-123',
+        agentId: 'aglit-agle-agent',
+        sessionPath: path.join(os.tmpdir(), 'delegated-session-123'),
+        timeoutMs: 10,
+        start: jest.fn().mockResolvedValue(true),
+      });
+
+      await jest.advanceTimersByTimeAsync(10);
+      expect(invokeSession).toHaveBeenCalledWith(
+        expect.objectContaining({
+          agentId: 'aglit-agle-agent',
+          sessionId: 'delegated-session-123',
+          query: 'Continue this existing session and finish the unresolved todos before finalizing.',
+          isRecoverySession: true,
+        })
+      );
+
+      await jest.advanceTimersByTimeAsync(10);
+      const result = await resultPromise;
+      expect(result.timedOut).toBe(true);
+      expect(result.unresolvedTodosPreventedFinalization).toBe(true);
+      expect(result.unresolvedTodosResumeHint).toContain('Queue a follow-up');
+      expect(invokeSession).toHaveBeenCalledTimes(1);
+
+      existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
+      readFileSyncMock.mockImplementation(previousReadFileSyncImpl ?? (() => '[]'));
+    });
+
+    it('does not auto-resume unresolved todos after a manual stop', async () => {
+      const { invokeSession, wasSessionUserCancelled } = await import(
+        '../../../../chat/chat-orchestrator-service'
+      );
+      (wasSessionUserCancelled as jest.Mock).mockReturnValueOnce(true);
+
+      const fsModule = jest.requireMock('fs') as typeof import('fs');
+      const existsSyncMock = fsModule.existsSync as jest.Mock;
+      const readFileSyncMock = fsModule.readFileSync as jest.Mock;
+      const previousExistsSyncImpl = existsSyncMock.getMockImplementation();
+      const previousReadFileSyncImpl = readFileSyncMock.getMockImplementation();
+      existsSyncMock.mockImplementation((target: string) => target.endsWith('todo-list.json'));
+      readFileSyncMock.mockImplementation((target: string) => {
+        if (target.endsWith('todo-list.json')) {
+          return JSON.stringify({ items: [{ status: 'pending' }] });
+        }
+        return previousReadFileSyncImpl ? previousReadFileSyncImpl(target) : '[]';
+      });
+
+      const resultPromise = (chatTool as any).awaitFinalizedMessage({
+        sessionId: 'manually-stopped-session-123',
+        agentId: 'aglit-agle-agent',
+        sessionPath: path.join(os.tmpdir(), 'manually-stopped-session-123'),
+        timeoutMs: 10,
+        start: jest.fn().mockResolvedValue(true),
+      });
+
+      await jest.advanceTimersByTimeAsync(10);
+      const result = await resultPromise;
+
+      expect(result.timedOut).toBe(true);
+      expect(result.unresolvedTodosPreventedFinalization).toBe(true);
+      expect(invokeSession).not.toHaveBeenCalled();
+
+      existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
+      readFileSyncMock.mockImplementation(previousReadFileSyncImpl ?? (() => '[]'));
+    });
+  });
+
   describe('queue_message action', () => {
     beforeEach(() => {
       mockPendingUserMessageService.queue.mockClear();
@@ -2302,6 +2408,51 @@ describe('ChatTool', () => {
         ),
         expect.any(Object)
       );
+    });
+
+    it('keeps the message queued when inactive resume dispatch fails', async () => {
+      const { invokeSession } = await import('../../../../chat/chat-orchestrator-service');
+      (invokeSession as jest.Mock).mockResolvedValueOnce(false);
+
+      const fsModule = jest.requireMock('fs') as typeof import('fs');
+      const existsSyncMock = fsModule.existsSync as jest.Mock;
+      const previousExistsSyncImpl = existsSyncMock.getMockImplementation();
+      existsSyncMock.mockImplementation((target: string) => {
+        if (target.includes('task-session-123')) {
+          return true;
+        }
+        return previousExistsSyncImpl ? previousExistsSyncImpl(target) : false;
+      });
+      mockHasSessionTimelineEntries.mockImplementation((sessionPath: string) =>
+        sessionPath.includes('task-session-123')
+      );
+
+      const result: CallToolResult = await chatTool.execute(
+        {
+          action: 'queue_message',
+          agent_id: 'test-agent',
+          session_id: 'task-session-123',
+          message: 'Continue the task.',
+          resume_inactive_session: true,
+        } as any,
+        { agentId: 'root-agent', sessionId: 'task-session-123' }
+      );
+
+      expect(result.isError).toBe(false);
+      expect(invokeSession).toHaveBeenCalledWith(
+        expect.objectContaining({
+          agentId: 'test-agent',
+          sessionId: 'task-session-123',
+          query: 'Continue the task.',
+        })
+      );
+      expect(mockPendingUserMessageService.queue).toHaveBeenCalledWith(
+        'task-session-123',
+        'Continue the task.'
+      );
+      expect(result._meta?.resumedInactiveSession).toBe(false);
+
+      existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
     });
 
     it('should handle queue service errors gracefully', async () => {

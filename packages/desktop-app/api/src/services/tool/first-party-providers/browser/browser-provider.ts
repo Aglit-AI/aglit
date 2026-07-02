@@ -1009,7 +1009,13 @@ export class BrowserProvider {
           ? toolArgs.sessionId.trim()
           : undefined;
       const explicitBrowserSession = explicitToolSessionId
-        ? this.browserService.getSession(explicitToolSessionId)
+        ? this.browserService.getSessionForAgent(
+            context.agentId,
+            explicitToolSessionId,
+            typeof toolArgs.windowId === 'string' && toolArgs.windowId.trim().length > 0
+              ? toolArgs.windowId.trim()
+              : undefined
+          ) || this.browserService.getSession(explicitToolSessionId)
         : undefined;
       const contextScopedBrowserSession =
         context?.agentId && context?.sessionId
@@ -1285,7 +1291,11 @@ export class BrowserProvider {
             !isBrowserAgnosticListingOperation
           : true);
       const resolvedBrowserSession = resolvedSessionId
-        ? this.browserService.getSession(resolvedSessionId)
+        ? this.browserService.getSessionForAgent(
+            context.agentId,
+            resolvedSessionId,
+            resolvedBrowserId
+          ) || this.browserService.getSession(resolvedSessionId)
         : undefined;
       const resolvedSessionInfo =
         resolvedSessionId && typeof (this.browserService as any).getSessionInfo === 'function'
@@ -1510,7 +1520,12 @@ export class BrowserProvider {
       if (!result.isError) {
         const activeSessionId = toolArgsWithContext.sessionId ?? context.sessionId;
         if (activeSessionId) {
-          const session = this.browserService.getSession(activeSessionId);
+          const session =
+            this.browserService.getSessionForAgent(
+              context.agentId,
+              activeSessionId,
+              resolvedBrowserId
+            ) || this.browserService.getSession(activeSessionId);
           const currentUrl = session?.page?.url();
           this.browserService.triggerBackgroundCapture(
             activeSessionId,

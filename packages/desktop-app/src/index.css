@@ -2479,6 +2479,22 @@ h6 {
     padding-bottom: 4.5rem !important;
   }
 
+  html.mobile-embedded-mode .aglit-new-chat-composer-input,
+  body.mobile-embedded-mode .aglit-new-chat-composer-input {
+    min-height: 104px !important;
+    padding: 0.875rem 1rem 4rem !important;
+    font-size: 16px !important;
+    line-height: 1.4 !important;
+  }
+
+  html.mobile-embedded-mode
+    .aglit-new-chat-composer-input.pasted-content-input--clamped:empty::before,
+  body.mobile-embedded-mode
+    .aglit-new-chat-composer-input.pasted-content-input--clamped:empty::before {
+    -webkit-line-clamp: 1;
+    white-space: nowrap;
+  }
+
   .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded) {
     overflow: visible !important;
     border-radius: 0 !important;
@@ -2573,7 +2589,7 @@ h6 {
   .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)
     [data-aglit-stream-type='desktop']
     [data-testid='webrtc-live-stream-video-mobile'] {
-    object-fit: cover !important;
+    object-fit: contain !important;
   }
 
   .aglit-new-chat-desktop-frame.is-mobile-stream-expanded {
@@ -2677,7 +2693,7 @@ h6 {
   .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
     [data-testid='webrtc-live-stream-player'][data-aglit-stream-type='desktop']
     [data-testid='webrtc-live-stream-video-mobile'] {
-    object-fit: contain !important;
+    object-fit: cover !important;
   }
 
   .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
@@ -2698,7 +2714,7 @@ h6 {
   .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
     [data-aglit-stream-type='desktop']
     [data-testid='webrtc-live-stream-video-mobile'] {
-    object-fit: contain !important;
+    object-fit: cover !important;
   }
 }
 

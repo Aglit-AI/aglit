@@ -296,6 +296,7 @@ type WebRtcHostActiveSession = {
   sessionId?: string;
   chatSessionId?: string;
   streamId?: string;
+  agentId?: string;
   updatedAt?: number;
   discoveryUpdatedAt?: number;
   viewerLastSeenAt?: number;
@@ -314,6 +315,7 @@ const getDesktopStreamConnectionCount = (
   streamIdentity: {
     sessionId?: string;
     streamId?: string;
+    agentId?: string | null;
     displayId?: number;
   }
 ): number => {
@@ -323,6 +325,10 @@ const getDesktopStreamConnectionCount = (
   const now = Date.now();
   const chatSessionId = streamIdentity.sessionId ?? '';
   const streamId = streamIdentity.streamId ?? '';
+  const agentId =
+    typeof streamIdentity.agentId === 'string' && streamIdentity.agentId.trim().length > 0
+      ? streamIdentity.agentId.trim()
+      : null;
   const currentDisplayId = streamIdentity.displayId ?? null;
 
   return activeSessions.filter((candidate): candidate is WebRtcHostActiveSession => {
@@ -348,6 +354,9 @@ const getDesktopStreamConnectionCount = (
       return false;
     }
     if (session.target?.streamType && session.target.streamType !== 'desktop') {
+      return false;
+    }
+    if (agentId && session.agentId && session.agentId !== agentId) {
       return false;
     }
     if (chatSessionId && session.chatSessionId && session.chatSessionId !== chatSessionId) {
@@ -643,6 +652,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           getDesktopStreamConnectionCount(activeSessions, streamType, {
             sessionId: streamSessionId,
             streamId: streamStreamId,
+            agentId: targetAgentId,
             displayId: streamDisplayId,
           })
         );
@@ -751,7 +761,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const shouldUseMetadataSurfaceBeforeVideo =
     !mobileClient &&
     streamType === 'desktop' &&
-    !hasRenderableVideo &&
     renderSurfaceSize == null &&
     metadataSurfaceSize != null;
   const shouldRenderInMetadataAspect =
@@ -761,8 +770,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     aspectRatioMismatch(renderSurfaceSize, metadataSurfaceSize);
   const effectiveRenderSurfaceSize =
     (shouldUseMetadataSurfaceBeforeVideo || shouldRenderInMetadataAspect) && metadataSurfaceSize
-      ? metadataSurfaceSize
-      : renderSurfaceSize;
+        ? metadataSurfaceSize
+        : renderSurfaceSize;
   const encodedFrameCropStyle =
     shouldRenderInMetadataAspect &&
     !useStableDesktopMediaSurface &&
@@ -1044,7 +1053,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
 
   const hasLiveRemoteVideoTrack = hasLiveVideoTrack(webRtcRemoteStream);
   const hasConnectedRemoteVideoTrack = Boolean(webRtcRemoteStream) && hasLiveRemoteVideoTrack;
-  const shouldRevealVideoSurface = hasRenderableVideo;
+  const shouldRevealVideoSurface =
+    hasRenderableVideo || (mobileClient && streamType === 'desktop' && hasConnectedRemoteVideoTrack);
   const prefersConnectedVideoSurface = shouldRevealVideoSurface;
 
   const { waitingForDecodedVideo, showStatusOverlay: shouldShowStatusOverlay } =
@@ -1079,7 +1089,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   }, [fallbackFramePath, stream.agentId, stream.sessionId]);
   const showFallbackFrame = shouldShowWebRtcFallbackFrame({
     latestFramePath: fallbackFramePath,
-    hasConnectedRemoteVideoTrack: mobileClient ? false : hasConnectedRemoteVideoTrack,
+    hasConnectedRemoteVideoTrack,
     hasRenderableVideo,
   });
 

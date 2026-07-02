@@ -977,11 +977,7 @@ export class PathManager {
     for (const runtimeRoot of candidates) {
       const hasDist = fs.existsSync(path.join(runtimeRoot, 'dist-electron'));
       const hasNodeModules = fs.existsSync(path.join(runtimeRoot, 'node_modules'));
-      const runtimeNodeName = process.platform === 'win32' ? 'node.exe' : 'node';
-      const hasBundledRuntimeNode = fs.existsSync(
-        path.join(runtimeRoot, 'dist-electron', 'runtime', runtimeNodeName)
-      );
-      if (hasDist && hasNodeModules && hasBundledRuntimeNode) {
+      if (hasDist && hasNodeModules) {
         return runtimeRoot;
       }
     }
@@ -1132,6 +1128,11 @@ export class PathManager {
         candidates.add(path.resolve(path.join(resourceRoot, 'bin', name)));
         candidates.add(
           path.resolve(path.join(resourceRoot, 'app', 'node_modules', 'cloudflared', 'bin', name))
+        );
+        candidates.add(
+          path.resolve(
+            path.join(resourceRoot, 'app.asar.unpacked', 'node_modules', 'cloudflared', 'bin', name)
+          )
         );
       }
       if (runtimeRoot) {
@@ -1781,6 +1782,10 @@ export class PathManager {
   }
 
   static getSdkIpcHelperPath(): string {
+    if (process.platform !== 'darwin') {
+      throw new Error('sdk-xpc-client is only available on macOS');
+    }
+
     if (this.isDevMode()) {
       const workspaceRoot = this.findWorkspaceRoot();
       if (!workspaceRoot) {

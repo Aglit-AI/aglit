@@ -79,6 +79,40 @@ export const hasMobileRemoteAuthMaterial = (): boolean => {
   );
 };
 
+export const requestMobileRemoteSessionMaterial = (timeoutMs = 1_500): Promise<boolean> => {
+  if (typeof window === 'undefined' || !detectMobileEmbed()) {
+    return Promise.resolve(false);
+  }
+  const bridge = (
+    window as Window & { ReactNativeWebView?: { postMessage?: (value: string) => void } }
+  ).ReactNativeWebView;
+  const postMessage = bridge?.postMessage;
+  if (typeof postMessage !== 'function') {
+    return Promise.resolve(false);
+  }
+  const postToNative: (value: string) => void = postMessage;
+
+  return new Promise(resolve => {
+    let settled = false;
+    const finish = () => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      window.removeEventListener('aglitMobileBridgeRuntimeUpdated', finish);
+      window.clearTimeout(timeoutId);
+      resolve(hasMobileRemoteAuthMaterial());
+    };
+    const timeoutId = window.setTimeout(finish, Math.max(250, timeoutMs));
+    window.addEventListener('aglitMobileBridgeRuntimeUpdated', finish, { once: true });
+    try {
+      postToNative(JSON.stringify({ type: 'requestRemoteSessionMaterial' }));
+    } catch {
+      finish();
+    }
+  });
+};
+
 export const handleMobileBackNavigation = (): void => {
   if (typeof window === 'undefined') {
     return;

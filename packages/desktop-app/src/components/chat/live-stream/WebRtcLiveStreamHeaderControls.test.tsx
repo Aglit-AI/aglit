@@ -17,6 +17,9 @@ const renderControls = (overrides: Partial<Parameters<typeof WebRtcLiveStreamHea
   const props: Parameters<typeof WebRtcLiveStreamHeaderControls>[0] = {
     handleFixedKey: jest.fn(),
     handlePlatformShortcut: jest.fn(),
+    handleRemoteControlCopyShortcut: jest.fn(),
+    handleRemoteCopyShortcut: jest.fn(),
+    handleRemotePasteShortcut: jest.fn(),
     handleReturnKeySubmit: jest.fn(),
     handleSearchShortcut: jest.fn(),
     handleTypeSubmit: jest.fn(),
@@ -42,35 +45,43 @@ const renderControls = (overrides: Partial<Parameters<typeof WebRtcLiveStreamHea
 
 describe('WebRtcLiveStreamHeaderControls', () => {
   it('disables input controls until the WebRTC interaction channel is ready', () => {
-    const setPointerMode = jest.fn();
-    const handleSearchShortcut = jest.fn();
     const setShowTypePanel = jest.fn();
     renderControls({
       isInteractive: false,
       onOpenAppPicker: jest.fn(),
-      setPointerMode,
-      handleSearchShortcut,
       setShowTypePanel,
     });
 
-    const leftButton = screen.getByRole('button', { name: 'Switch to right click' });
-    const searchButton = screen.getByRole('button', { name: 'Open apps or search' });
     const keyboardButton = screen.getByRole('button', {
       name: 'liveStream.visualWindow.typeAndKeysTitle',
     });
     const appButton = screen.getByRole('button', { name: 'Select app to control' });
 
-    expect((leftButton as HTMLButtonElement).disabled).toBe(true);
-    expect((searchButton as HTMLButtonElement).disabled).toBe(true);
     expect((keyboardButton as HTMLButtonElement).disabled).toBe(true);
     expect((appButton as HTMLButtonElement).disabled).toBe(false);
 
-    fireEvent.click(leftButton);
-    fireEvent.click(searchButton);
     fireEvent.click(keyboardButton);
 
-    expect(setPointerMode).not.toHaveBeenCalled();
-    expect(handleSearchShortcut).not.toHaveBeenCalled();
     expect(setShowTypePanel).not.toHaveBeenCalled();
+  });
+
+  it('runs remote clipboard actions from the keyboard panel', () => {
+    const handleRemoteCopyShortcut = jest.fn();
+    const handleRemotePasteShortcut = jest.fn();
+    const handleRemoteControlCopyShortcut = jest.fn();
+    renderControls({
+      handleRemoteControlCopyShortcut,
+      handleRemoteCopyShortcut,
+      handleRemotePasteShortcut,
+      showTypePanel: true,
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy from remote' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Paste to remote' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ctrl+C' }));
+
+    expect(handleRemoteCopyShortcut).toHaveBeenCalledTimes(1);
+    expect(handleRemotePasteShortcut).toHaveBeenCalledTimes(1);
+    expect(handleRemoteControlCopyShortcut).toHaveBeenCalledTimes(1);
   });
 });

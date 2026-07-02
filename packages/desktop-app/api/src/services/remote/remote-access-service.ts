@@ -1636,7 +1636,10 @@ export class RemoteAccessService extends EventEmitter {
     }
   }
 
-  async getUserRemoteAccessInfo(): Promise<{ enabled: boolean; tunnelUrl: string | null }> {
+  async getUserRemoteAccessInfo(options: { repairManagedTunnel?: boolean } = {}): Promise<{
+    enabled: boolean;
+    tunnelUrl: string | null;
+  }> {
     const userId = await this.resolveUserRemoteAccessOwnerId();
     const systemEnabled = await this.isSystemAnywhereAccessEnabled();
     if (!systemEnabled && !this.isManagedRemoteAccessRuntime()) {
@@ -1649,6 +1652,7 @@ export class RemoteAccessService extends EventEmitter {
           ? true
           : await this.getUserRemoteAccessSetting(userId);
       if (
+        options.repairManagedTunnel !== false &&
         this.isManagedRemoteAccessRuntime() &&
         enabled &&
         this.userRemoteAccessTunnel?.info?.status !== 'active'
@@ -7255,17 +7259,42 @@ export class RemoteAccessService extends EventEmitter {
           );
         }
 
-        if (!isReachable) {
-          this.userRemoteAccessPendingReachabilityVerification = true;
-          this.schedulePendingUserTunnelVerification();
-          console.warn(
-            `⚠️ [UserRemoteAccess] Tunnel ${normalizedTunnelUrl} did not become reachable during startup`
-          );
-          if (!startupSettled) {
-            startupSettled = true;
-            void this.cleanupUserRemoteAccessTunnel();
-            reject(new Error('User remote access tunnel did not become reachable during startup'));
-          }
+	        if (!isReachable) {
+	          this.userRemoteAccessPendingReachabilityVerification = true;
+	          this.schedulePendingUserTunnelVerification();
+	          console.warn(
+	            `⚠️ [UserRemoteAccess] Tunnel ${normalizedTunnelUrl} did not become reachable during startup`
+	          );
+	          if (configuredTunnelUrl) {
+	            tunnelInfo.status = 'starting';
+	            tunnelInfo.lastHeartbeat = new Date().toISOString();
+	            if (this.userRemoteAccessTunnel) {
+	              this.userRemoteAccessTunnel.info = tunnelInfo;
+	            }
+	            if (normalizedUserId) {
+	              void this.saveUserTunnelState(normalizedUserId, {
+	                tunnelUrl: tunnelInfo.url,
+	                pid: tunnelProcess.pid ?? undefined,
+	                localPort,
+	                savedAt: tunnelInfo.startedAt ?? new Date().toISOString(),
+	                lastSeenAt: tunnelInfo.lastHeartbeat,
+	              });
+	            }
+	            if (!startupSettled) {
+	              verboseLog(
+	                `⏳ [UserRemoteAccess] Keeping named tunnel connector alive while ${normalizedTunnelUrl} finishes becoming reachable`
+	              );
+	              this.emit('tunnel-started', tunnelInfo);
+	              startupSettled = true;
+	              resolve(tunnelInfo);
+	            }
+	            return;
+	          }
+	          if (!startupSettled) {
+	            startupSettled = true;
+	            void this.cleanupUserRemoteAccessTunnel();
+	            reject(new Error('User remote access tunnel did not become reachable during startup'));
+	          }
           return;
         }
 

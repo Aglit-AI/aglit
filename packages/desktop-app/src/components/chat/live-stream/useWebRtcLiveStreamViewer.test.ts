@@ -29,13 +29,13 @@ describe('shouldTerminateWebRtcSessionOnStop', () => {
     expect(shouldTerminateWebRtcSessionOnStop('soft-retry-startup', undefined)).toBe(false);
   });
 
-  it('preserves mobile soft-retry termination', () => {
+  it('keeps mobile soft retries non-terminating', () => {
     Object.defineProperty(global, 'window', {
       configurable: true,
       value: { __AGLIT_MOBILE_CLIENT__: true },
     });
 
-    expect(shouldTerminateWebRtcSessionOnStop('soft-retry-startup', undefined)).toBe(true);
+    expect(shouldTerminateWebRtcSessionOnStop('soft-retry-startup', undefined)).toBe(false);
   });
 
   it('honors explicit termination overrides', () => {

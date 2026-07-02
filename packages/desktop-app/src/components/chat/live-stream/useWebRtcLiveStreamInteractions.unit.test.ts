@@ -2,11 +2,12 @@
  * @jest-environment jsdom
  */
 /// <reference types="jest" />
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createElement, useRef } from 'react';
 
-import { type VisualFrame } from '@aglit-ai/types';
+import { RuntimeApiEndpoint, type VisualFrame } from '@aglit-ai/types';
 
+import { runtimeAPI } from '../../../api/runtime-api';
 import { useWebRtcLiveStreamInteractions } from './useWebRtcLiveStreamInteractions';
 
 jest.mock('../../../config/api', () => ({}));
@@ -96,7 +97,35 @@ const makeDataChannel = (payloads: SentInputPayload[]): RTCDataChannel =>
     }),
   }) as unknown as RTCDataChannel;
 
-const InteractionHarness = ({ payloads }: { payloads: SentInputPayload[] }) => {
+const readBlobText = (blob: Blob): Promise<string> => {
+  if (typeof blob.text === 'function') {
+    return blob.text();
+  }
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ''));
+    reader.onerror = () => reject(reader.error ?? new Error('Failed to read blob'));
+    reader.readAsText(blob);
+  });
+};
+
+const InteractionHarness = ({
+  payloads,
+  remotePlatform = 'macos',
+  containerRect = { x: 0, y: 0, width: 100, height: 100 },
+  videoRect = { x: 0, y: 0, width: 100, height: 100 },
+  videoNaturalSize = { width: 100, height: 100 },
+  videoObjectFit = 'fill',
+  currentFrame = frame,
+}: {
+  payloads: SentInputPayload[];
+  remotePlatform?: string;
+  containerRect?: TestRect;
+  videoRect?: TestRect;
+  videoNaturalSize?: { width: number; height: number };
+  videoObjectFit?: string;
+  currentFrame?: VisualFrame | null;
+}) => {
   const reliableChannelRef = useRef<RTCDataChannel | null>(makeDataChannel(payloads));
   const volatileChannelRef = useRef<RTCDataChannel | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -104,14 +133,14 @@ const InteractionHarness = ({ payloads }: { payloads: SentInputPayload[] }) => {
   const interactions = useWebRtcLiveStreamInteractions({
     agentId: 'agent-1',
     appId: 'desktop',
-    currentFrame: frame,
+    currentFrame,
     desktopDisplayId: 1,
     hasInteractionContext: true,
     isInteractive: true,
     isPreview: false,
     sessionId: 'session-1',
     streamType: 'desktop',
-    remotePlatform: 'macos',
+    remotePlatform,
     webRtcInputReliableChannelRef: reliableChannelRef,
     webRtcInputVolatileChannelRef: volatileChannelRef,
     webRtcVideoRef: videoRef,
@@ -124,7 +153,7 @@ const InteractionHarness = ({ payloads }: { payloads: SentInputPayload[] }) => {
       ref: (node: HTMLDivElement | null) => {
         interactions.interactiveContainerRef.current = node;
         if (node) {
-          defineRect(node, { x: 0, y: 0, width: 100, height: 100 });
+          defineRect(node, containerRect);
           node.setPointerCapture = jest.fn();
           node.releasePointerCapture = jest.fn();
         }
@@ -144,10 +173,18 @@ const InteractionHarness = ({ payloads }: { payloads: SentInputPayload[] }) => {
       ref: (node: HTMLVideoElement | null) => {
         videoRef.current = node;
         if (node) {
-          defineRect(node, { x: 0, y: 0, width: 100, height: 100 });
+          defineRect(node, videoRect);
+          Object.defineProperty(node, 'videoWidth', {
+            configurable: true,
+            value: videoNaturalSize.width,
+          });
+          Object.defineProperty(node, 'videoHeight', {
+            configurable: true,
+            value: videoNaturalSize.height,
+          });
         }
       },
-      style: { objectFit: 'fill' },
+      style: { objectFit: videoObjectFit },
     }),
     createElement(
       'output',
@@ -164,6 +201,11 @@ const nonFocusInputTypes = (payloads: SentInputPayload[]): string[] =>
   inputTypes(payloads).filter(type => type !== 'focus');
 
 describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest.mocked(runtimeAPI.requestEndpoint).mockResolvedValue({} as never);
+  });
+
   it('sends exactly one remote click for a stationary mouse click', () => {
     const payloads: SentInputPayload[] = [];
     render(createElement(InteractionHarness, { payloads }));
@@ -201,8 +243,354 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     );
   });
 
-  it('forwards Command+V as a remote key chord', () => {
+  it('routes Windows desktop clicks through the runtime fallback while keeping moves direct', async () => {
     const payloads: SentInputPayload[] = [];
+    render(createElement(InteractionHarness, { payloads, remotePlatform: 'windows' }));
+    const stream = screen.getByTestId('stream');
+
+    fireEvent.mouseMove(stream, { buttons: 0, clientX: 30, clientY: 35 });
+    fireEvent.pointerDown(stream, {
+      pointerId: 1,
+      pointerType: 'mouse',
+      button: 0,
+      buttons: 1,
+      clientX: 50,
+      clientY: 60,
+    });
+    fireEvent.mouseDown(stream, { button: 0, buttons: 1, clientX: 50, clientY: 60 });
+    fireEvent.pointerUp(stream, {
+      pointerId: 1,
+      pointerType: 'mouse',
+      button: 0,
+      buttons: 0,
+      clientX: 50,
+      clientY: 60,
+    });
+    fireEvent.mouseUp(stream, { button: 0, buttons: 0, clientX: 50, clientY: 60 });
+    fireEvent.click(stream, { button: 0, clientX: 50, clientY: 60 });
+
+    expect(payloads.filter(payload => payload.type !== 'focus')).toEqual([
+      expect.objectContaining({
+        type: 'move',
+        x: 30,
+        y: 35,
+        coordinateSystem: 'display',
+      }),
+    ]);
+    await waitFor(() => {
+      expect(runtimeAPI.requestEndpoint).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({
+          input: expect.objectContaining({
+            sessionId: 'session-1',
+            body: expect.objectContaining({
+              type: 'click',
+              x: 50,
+              y: 60,
+              clickType: 'left',
+              coordinateSystem: 'display',
+              agentId: 'agent-1',
+            }),
+          }),
+          query: expect.objectContaining({
+            agentId: 'agent-1',
+          }),
+        })
+      );
+    });
+  });
+
+  it('maps desktop clicks through the visible video content rect when the stream is letterboxed', () => {
+    const payloads: SentInputPayload[] = [];
+    render(
+      createElement(InteractionHarness, {
+        payloads,
+        containerRect: { x: 0, y: 0, width: 240, height: 120 },
+        videoRect: { x: 20, y: 10, width: 200, height: 100 },
+        videoNaturalSize: { width: 100, height: 100 },
+        videoObjectFit: 'contain',
+      })
+    );
+    const stream = screen.getByTestId('stream');
+
+    fireEvent.pointerDown(stream, {
+      pointerId: 1,
+      pointerType: 'mouse',
+      button: 0,
+      buttons: 1,
+      clientX: 120,
+      clientY: 60,
+    });
+    fireEvent.mouseDown(stream, { button: 0, buttons: 1, clientX: 120, clientY: 60 });
+    fireEvent.pointerUp(stream, {
+      pointerId: 1,
+      pointerType: 'mouse',
+      button: 0,
+      buttons: 0,
+      clientX: 120,
+      clientY: 60,
+    });
+    fireEvent.mouseUp(stream, { button: 0, buttons: 0, clientX: 120, clientY: 60 });
+    fireEvent.click(stream, { button: 0, clientX: 120, clientY: 60 });
+
+    expect(payloads.find(payload => payload.type === 'click')).toEqual(
+      expect.objectContaining({
+        type: 'click',
+        x: 50,
+        y: 50,
+        coordinateSystem: 'display',
+      })
+    );
+  });
+
+  it('does not offset desktop clicks when decoded video is letterboxed inside a full-width element', () => {
+    const payloads: SentInputPayload[] = [];
+    render(
+      createElement(InteractionHarness, {
+        payloads,
+        containerRect: { x: 0, y: 0, width: 320, height: 200 },
+        videoRect: { x: 0, y: 0, width: 320, height: 200 },
+        videoNaturalSize: { width: 3440, height: 900 },
+        videoObjectFit: 'contain',
+        currentFrame: {
+          captureWidth: 3440,
+          captureHeight: 900,
+          viewportWidth: 1440,
+          viewportHeight: 900,
+          displayBounds: {
+            x: 0,
+            y: 0,
+            width: 1440,
+            height: 900,
+          },
+          devicePixelRatio: 1,
+        } as unknown as VisualFrame,
+      })
+    );
+    const stream = screen.getByTestId('stream');
+
+    fireEvent.pointerDown(stream, {
+      pointerId: 1,
+      pointerType: 'mouse',
+      button: 0,
+      buttons: 1,
+      clientX: 160,
+      clientY: 100,
+    });
+    fireEvent.mouseDown(stream, { button: 0, buttons: 1, clientX: 160, clientY: 100 });
+    fireEvent.pointerUp(stream, {
+      pointerId: 1,
+      pointerType: 'mouse',
+      button: 0,
+      buttons: 0,
+      clientX: 160,
+      clientY: 100,
+    });
+    fireEvent.mouseUp(stream, { button: 0, buttons: 0, clientX: 160, clientY: 100 });
+    fireEvent.click(stream, { button: 0, clientX: 160, clientY: 100 });
+
+    expect(payloads.find(payload => payload.type === 'click')).toEqual(
+      expect.objectContaining({
+        type: 'click',
+        x: 720,
+        y: 450,
+        coordinateSystem: 'display',
+      })
+    );
+  });
+
+  it('maps hyper-wide live desktop video through display metadata instead of decoded dimensions', () => {
+    const payloads: SentInputPayload[] = [];
+    render(
+      createElement(InteractionHarness, {
+        payloads,
+        containerRect: { x: 0, y: 0, width: 320, height: 200 },
+        videoRect: { x: 0, y: 0, width: 320, height: 200 },
+        videoNaturalSize: { width: 3440, height: 900 },
+        videoObjectFit: 'contain',
+        currentFrame: {
+          captureWidth: 3440,
+          captureHeight: 900,
+          viewportWidth: 1440,
+          viewportHeight: 900,
+          displayBounds: {
+            x: 0,
+            y: 0,
+            width: 1440,
+            height: 900,
+          },
+          devicePixelRatio: 1,
+        } as unknown as VisualFrame,
+      })
+    );
+    const stream = screen.getByTestId('stream');
+
+    fireEvent.pointerDown(stream, {
+      pointerId: 1,
+      pointerType: 'mouse',
+      button: 0,
+      buttons: 1,
+      clientX: 160,
+      clientY: 100,
+    });
+    fireEvent.mouseDown(stream, { button: 0, buttons: 1, clientX: 160, clientY: 100 });
+    fireEvent.pointerUp(stream, {
+      pointerId: 1,
+      pointerType: 'mouse',
+      button: 0,
+      buttons: 0,
+      clientX: 160,
+      clientY: 100,
+    });
+    fireEvent.mouseUp(stream, { button: 0, buttons: 0, clientX: 160, clientY: 100 });
+    fireEvent.click(stream, { button: 0, clientX: 160, clientY: 100 });
+
+    expect(payloads.find(payload => payload.type === 'click')).toEqual(
+      expect.objectContaining({
+        type: 'click',
+        x: 720,
+        y: 450,
+        coordinateSystem: 'display',
+      })
+    );
+  });
+
+  it('maps cropped oversized live desktop video through the visible stream surface', () => {
+    const payloads: SentInputPayload[] = [];
+    render(
+      createElement(InteractionHarness, {
+        payloads,
+        containerRect: { x: 0, y: 0, width: 320, height: 200 },
+        videoRect: { x: -222, y: 0, width: 764, height: 200 },
+        videoNaturalSize: { width: 3440, height: 900 },
+        videoObjectFit: 'contain',
+        currentFrame: {
+          captureWidth: 3440,
+          captureHeight: 900,
+          viewportWidth: 1440,
+          viewportHeight: 900,
+          displayBounds: {
+            x: 0,
+            y: 0,
+            width: 1440,
+            height: 900,
+          },
+          devicePixelRatio: 1,
+        } as unknown as VisualFrame,
+      })
+    );
+    const stream = screen.getByTestId('stream');
+
+    fireEvent.pointerDown(stream, {
+      pointerId: 1,
+      pointerType: 'mouse',
+      button: 0,
+      buttons: 1,
+      clientX: 0,
+      clientY: 100,
+    });
+    fireEvent.mouseDown(stream, { button: 0, buttons: 1, clientX: 0, clientY: 100 });
+    fireEvent.pointerUp(stream, {
+      pointerId: 1,
+      pointerType: 'mouse',
+      button: 0,
+      buttons: 0,
+      clientX: 0,
+      clientY: 100,
+    });
+    fireEvent.mouseUp(stream, { button: 0, buttons: 0, clientX: 0, clientY: 100 });
+    fireEvent.click(stream, { button: 0, clientX: 0, clientY: 100 });
+
+    expect(payloads.find(payload => payload.type === 'click')).toEqual(
+      expect.objectContaining({
+        type: 'click',
+        x: 0,
+        y: 450,
+        coordinateSystem: 'display',
+      })
+    );
+  });
+
+  it('maps hyper-wide live desktop video through decoded dimensions before frame metadata arrives', () => {
+    const payloads: SentInputPayload[] = [];
+    render(
+      createElement(InteractionHarness, {
+        payloads,
+        containerRect: { x: 0, y: 0, width: 320, height: 200 },
+        videoRect: { x: 0, y: 0, width: 320, height: 200 },
+        videoNaturalSize: { width: 3440, height: 900 },
+        videoObjectFit: 'contain',
+        currentFrame: null,
+      })
+    );
+    const stream = screen.getByTestId('stream');
+
+    fireEvent.pointerDown(stream, {
+      pointerId: 1,
+      pointerType: 'mouse',
+      button: 0,
+      buttons: 1,
+      clientX: 160,
+      clientY: 100,
+    });
+    fireEvent.mouseDown(stream, { button: 0, buttons: 1, clientX: 160, clientY: 100 });
+    fireEvent.pointerUp(stream, {
+      pointerId: 1,
+      pointerType: 'mouse',
+      button: 0,
+      buttons: 0,
+      clientX: 160,
+      clientY: 100,
+    });
+    fireEvent.mouseUp(stream, { button: 0, buttons: 0, clientX: 160, clientY: 100 });
+    fireEvent.click(stream, { button: 0, clientX: 160, clientY: 100 });
+
+    expect(payloads.find(payload => payload.type === 'click')).toEqual(
+      expect.objectContaining({
+        type: 'click',
+        x: 1720,
+        y: 450,
+        coordinateSystem: 'display',
+      })
+    );
+  });
+
+  it('sends an explicit double-click on rapid stationary desktop clicks', () => {
+    const payloads: SentInputPayload[] = [];
+    render(createElement(InteractionHarness, { payloads }));
+    const stream = screen.getByTestId('stream');
+
+    fireEvent.mouseDown(stream, { button: 0, buttons: 1, clientX: 50, clientY: 60 });
+    fireEvent.mouseUp(stream, { button: 0, buttons: 0, clientX: 50, clientY: 60 });
+    fireEvent.mouseDown(stream, { button: 0, buttons: 1, clientX: 52, clientY: 61 });
+    fireEvent.mouseUp(stream, { button: 0, buttons: 0, clientX: 52, clientY: 61 });
+
+    expect(
+      payloads
+        .filter(payload => payload.type === 'click')
+        .map(payload => payload.clickType)
+    ).toEqual(['left', 'double']);
+    expect(payloads).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'click',
+          x: 52,
+          y: 61,
+          clickType: 'double',
+          coordinateSystem: 'display',
+        }),
+      ])
+    );
+  });
+
+  it('syncs clipboard and forwards Command+V as a remote key chord', async () => {
+    const payloads: SentInputPayload[] = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        readText: jest.fn(async () => 'local clipboard text'),
+      },
+    });
     render(createElement(InteractionHarness, { payloads }));
     const stream = screen.getByTestId('stream');
 
@@ -215,14 +603,80 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
       cancelable: true,
     });
 
-    expect(payloads).toEqual(
-      expect.arrayContaining([
+    await waitFor(() => {
+      expect(payloads).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: 'clipboard',
+            text: 'local clipboard text',
+            sensitive: true,
+          }),
+          expect.objectContaining({
+            type: 'key',
+            key: 'v',
+            modifiers: expect.objectContaining({ command: true }),
+          }),
+        ])
+      );
+    });
+  });
+
+  it('maps local Command+V to remote Ctrl+V for Windows desktop streams', async () => {
+    const payloads: SentInputPayload[] = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        readText: jest.fn(async () => 'local clipboard text'),
+      },
+    });
+    render(createElement(InteractionHarness, { payloads, remotePlatform: 'windows' }));
+    const stream = screen.getByTestId('stream');
+
+    stream.focus();
+    fireEvent.keyDown(stream, {
+      key: 'v',
+      code: 'KeyV',
+      metaKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+
+    await waitFor(() => {
+      expect(runtimeAPI.requestEndpoint).toHaveBeenCalledWith(
+        expect.any(String),
         expect.objectContaining({
-          type: 'key',
-          key: 'v',
-          modifiers: expect.objectContaining({ command: true }),
+          input: expect.objectContaining({
+            body: expect.objectContaining({
+              type: 'clipboard',
+              text: 'local clipboard text',
+              sensitive: true,
+            }),
+          }),
+        })
+      );
+      expect(runtimeAPI.requestEndpoint).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({
+          input: expect.objectContaining({
+            body: expect.objectContaining({
+            type: 'key',
+            key: 'v',
+            modifiers: expect.objectContaining({ control: true }),
+          }),
+          }),
+        })
+      );
+    });
+    expect(runtimeAPI.requestEndpoint).not.toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        input: expect.objectContaining({
+          body: expect.objectContaining({
+            type: 'key',
+            modifiers: expect.objectContaining({ command: true }),
+          }),
         }),
-      ])
+      })
     );
   });
 
@@ -276,6 +730,232 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     );
   });
 
+  it('copies remote clipboard text back to the browser clipboard after Command+C', async () => {
+    const payloads: SentInputPayload[] = [];
+    const writeText = jest.fn(async () => undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText,
+      },
+    });
+    jest.mocked(runtimeAPI.requestEndpoint).mockResolvedValue({
+      success: true,
+      text: 'remote copied text',
+      mimeType: 'text/plain',
+    } as never);
+    render(createElement(InteractionHarness, { payloads }));
+    const stream = screen.getByTestId('stream');
+
+    stream.focus();
+    fireEvent.keyDown(stream, {
+      key: 'c',
+      code: 'KeyC',
+      metaKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+
+    await waitFor(() => {
+      expect(payloads).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: 'key',
+            key: 'c',
+            modifiers: expect.objectContaining({ command: true }),
+          }),
+        ])
+      );
+      expect(runtimeAPI.requestEndpoint).toHaveBeenCalledWith(
+        RuntimeApiEndpoint.GET_REMOTE_DESKTOP_WEB_RTC_CLIPBOARD,
+        expect.objectContaining({
+          input: { sessionId: 'session-1' },
+          query: { agentId: 'agent-1' },
+        })
+      );
+      expect(writeText).toHaveBeenCalledWith('remote copied text');
+    });
+  });
+
+  it('starts the browser clipboard write during Command+C while remote clipboard read is pending', async () => {
+    const payloads: SentInputPayload[] = [];
+    const write = jest.fn(async () => undefined);
+    const originalClipboardItem = globalThis.ClipboardItem;
+    const clipboardItems: Array<Record<string, Promise<Blob>>> = [];
+    class TestClipboardItem {
+      constructor(items: Record<string, Promise<Blob>>) {
+        clipboardItems.push(items);
+      }
+    }
+    Object.defineProperty(globalThis, 'ClipboardItem', {
+      configurable: true,
+      value: TestClipboardItem,
+    });
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        write,
+      },
+    });
+    let resolveRemoteClipboard: (value: unknown) => void = () => {};
+    jest.mocked(runtimeAPI.requestEndpoint).mockImplementation(
+      () =>
+        new Promise(resolve => {
+          resolveRemoteClipboard = resolve;
+        }) as never
+    );
+    render(createElement(InteractionHarness, { payloads }));
+    const stream = screen.getByTestId('stream');
+
+    stream.focus();
+    fireEvent.keyDown(stream, {
+      key: 'c',
+      code: 'KeyC',
+      metaKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+
+    await waitFor(() => {
+      expect(write).toHaveBeenCalledTimes(1);
+      expect(clipboardItems).toHaveLength(1);
+    });
+    await waitFor(() => {
+      expect(runtimeAPI.requestEndpoint).toHaveBeenCalledWith(
+        RuntimeApiEndpoint.GET_REMOTE_DESKTOP_WEB_RTC_CLIPBOARD,
+        expect.objectContaining({
+          input: { sessionId: 'session-1' },
+          query: { agentId: 'agent-1' },
+        })
+      );
+    });
+
+    resolveRemoteClipboard({
+      success: true,
+      text: 'remote copied text',
+      mimeType: 'text/plain',
+    });
+    const blob = await clipboardItems[0]['text/plain'];
+    await expect(readBlobText(blob)).resolves.toBe('remote copied text');
+
+    Object.defineProperty(globalThis, 'ClipboardItem', {
+      configurable: true,
+      value: originalClipboardItem,
+    });
+  });
+
+  it('maps local Command+C to remote Ctrl+C for Windows desktop streams', () => {
+    const payloads: SentInputPayload[] = [];
+    render(createElement(InteractionHarness, { payloads, remotePlatform: 'windows' }));
+    const stream = screen.getByTestId('stream');
+
+    stream.focus();
+    fireEvent.keyDown(window, {
+      key: 'c',
+      code: 'KeyC',
+      metaKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+
+    expect(runtimeAPI.requestEndpoint).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        input: expect.objectContaining({
+          body: expect.objectContaining({
+          type: 'key',
+          key: 'c',
+          modifiers: expect.objectContaining({ control: true }),
+        }),
+        }),
+      })
+    );
+    expect(runtimeAPI.requestEndpoint).not.toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        input: expect.objectContaining({
+          body: expect.objectContaining({
+            type: 'key',
+            modifiers: expect.objectContaining({ command: true }),
+          }),
+        }),
+      })
+    );
+  });
+
+  it('preserves Command+C when the remote desktop platform is not known yet', () => {
+    const payloads: SentInputPayload[] = [];
+    render(createElement(InteractionHarness, { payloads, remotePlatform: '' }));
+    const stream = screen.getByTestId('stream');
+
+    stream.focus();
+    fireEvent.keyDown(stream, {
+      key: 'c',
+      code: 'KeyC',
+      metaKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+
+    expect(payloads).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'key',
+          key: 'c',
+          modifiers: expect.objectContaining({ command: true }),
+        }),
+      ])
+    );
+    expect(payloads[0].modifiers).not.toEqual(expect.objectContaining({ control: true }));
+  });
+
+  it('updates clipboard shortcut modifiers when a desktop stream changes from Windows to Mac', () => {
+    const payloads: SentInputPayload[] = [];
+    const { rerender } = render(
+      createElement(InteractionHarness, { payloads, remotePlatform: 'windows' })
+    );
+    const stream = screen.getByTestId('stream');
+
+    stream.focus();
+    fireEvent.keyDown(stream, {
+      key: 'c',
+      code: 'KeyC',
+      metaKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    expect(runtimeAPI.requestEndpoint).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        input: expect.objectContaining({
+          body: expect.objectContaining({
+            type: 'key',
+            key: 'c',
+            modifiers: expect.objectContaining({ control: true }),
+          }),
+        }),
+      })
+    );
+    payloads.length = 0;
+    jest.mocked(runtimeAPI.requestEndpoint).mockClear();
+    rerender(createElement(InteractionHarness, { payloads, remotePlatform: 'macos' }));
+    fireEvent.keyDown(stream, {
+      key: 'c',
+      code: 'KeyC',
+      metaKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+
+    const keyPayloads = payloads.filter(payload => payload.type === 'key' && payload.key === 'c');
+    expect(keyPayloads).toEqual([
+      expect.objectContaining({
+        modifiers: expect.objectContaining({ command: true }),
+      }),
+    ]);
+    expect(keyPayloads[0].modifiers).not.toEqual(expect.objectContaining({ control: true }));
+  });
+
   it('coalesces fast character typing into one remote type payload', () => {
     jest.useFakeTimers();
     try {
@@ -323,6 +1003,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
         pressed: false,
         pulseKey: 0,
         cursorShape: 'default',
+        source: 'mouse',
       })
     );
     expect(payloads).toEqual(

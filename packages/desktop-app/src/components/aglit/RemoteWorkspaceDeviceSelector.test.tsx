@@ -10,6 +10,10 @@ import type { RemoteHeaderDeviceOption } from './RemoteDeviceSelector';
 import { RemoteWorkspaceDeviceSelector } from './RemoteWorkspaceDeviceSelector';
 
 jest.mock('@/config/api', () => ({
+  buildRemoteAccessViewPath: jest.fn(
+    (deviceId: string, workspaceId: string, options?: { page?: string }) =>
+      `/devices/${deviceId}/workspaces/${workspaceId}/${options?.page === 'tasks' ? 'tasks' : 'chats'}`
+  ),
   resolveWorkspaceIconUrl: jest.fn((workspaceId: string, iconUrl?: string | null) => {
     return iconUrl || `/workspace-icons/${workspaceId}.png`;
   }),
@@ -199,7 +203,57 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
     expect(url.searchParams.get('agentId')).toBe('root-agent');
     expect(url.searchParams.get('deviceId')).toBe(miki.deviceId);
     expect(url.searchParams.get('workspaceId')).toBe(workspace.id);
-    expect(url.searchParams.get('devicePreviewVersion')).toBeNull();
+    expect(url.searchParams.get('devicePreviewVersion')).toBe('2026-06-23T19:36:00.000Z');
+
+    await cleanup();
+  });
+
+  it('builds a latest-frame preview when a device row has no preview URL', async () => {
+    const workspace = createWorkspace({
+      id: 'eb57420296775912feb0cb28e0d54daf',
+      label: 'Thrshld AI',
+      slug: 'thrshld-ai',
+      companyId: 'thrshld.ai',
+      companyName: 'Thrshld AI',
+      primaryAssistantName: 'Iris',
+    });
+    const iris = createManagedDevice({
+      deviceId: '7ff0961a4b103a28',
+      deviceName: 'Iris',
+      platform: 'win',
+      lastDesktopFrameUrl: undefined,
+      lastDesktopFrameUpdatedAt: undefined,
+      managedWorkspaces: [
+        {
+          workspaceId: workspace.id,
+          slug: workspace.slug,
+          companyId: 'thrshld.ai',
+          companyName: 'Thrshld AI',
+        },
+      ],
+    });
+
+    const { host, cleanup } = await renderEmployeeSelector({
+      devices: [iris],
+      workspaces: [workspace],
+      selectedDeviceId: iris.deviceId,
+      selectedWorkspaceId: workspace.id,
+    });
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="Select employee"]')?.click();
+    });
+
+    const preview = host.querySelector<HTMLImageElement>(
+      'img[src*="/remote-access/api/session-assets/sessions/device-latest-frame/desktop/latest.png"]'
+    );
+    expect(preview).not.toBeNull();
+
+    const url = new URL(preview?.getAttribute('src') ?? '', 'http://localhost');
+    expect(url.searchParams.get('agentId')).toBe('root-agent');
+    expect(url.searchParams.get('deviceId')).toBe(iris.deviceId);
+    expect(url.searchParams.get('workspaceId')).toBe(workspace.id);
+    expect(url.searchParams.has('devicePreviewVersion')).toBe(false);
 
     await cleanup();
   });

@@ -373,6 +373,100 @@ describe('BrowserProvider untargeted navigate session handling', () => {
     resolveSpy.mockRestore();
   });
 
+  it('uses the agent-scoped browser session for explicit resumed session ids', async () => {
+    const browserSessionTool = createFakeTool('p1_browser');
+    const browserActionTool = createFakeTool('p1_browser_action');
+    const resolveSpy = jest.spyOn(container, 'resolve').mockImplementation((token: unknown) => {
+      const tokenName =
+        typeof token === 'function' ? token.name : typeof token === 'string' ? token : '';
+      if (tokenName === 'BrowserSessionTool') {
+        return browserSessionTool;
+      }
+      if (tokenName === 'BrowserActionTool') {
+        return browserActionTool;
+      }
+      if (tokenName === 'WindowManagementService') {
+        return {
+          getWindowIdentity: jest.fn().mockResolvedValue(null),
+        };
+      }
+      throw new Error(`Unexpected resolve token: ${String(tokenName)}`);
+    });
+
+    const browserSession = {
+      sessionId: 'agle-p0-finish-iris-mr1by36x',
+      windowId: 'browser-1',
+      runtime: 'chrome',
+      page: {
+        url: jest.fn(() => 'https://app.aglit.ai/'),
+      },
+    };
+    const browserService = {
+      generateBrowserId: jest.fn(() => 'browser-generated'),
+      generateSessionId: jest.fn(() => 'session-fresh'),
+      resolveSessionIdForAgent: jest.fn(() => undefined),
+      ensureSessionForAgent: jest.fn().mockResolvedValue({
+        sessionId: 'agle-p0-finish-iris-mr1by36x',
+        windowId: 'browser-1',
+      }),
+      getSession: jest.fn(() => undefined),
+      getSessionForAgent: jest.fn((_agentId?: string, sessionId?: string) =>
+        sessionId === 'agle-p0-finish-iris-mr1by36x' ? browserSession : undefined
+      ),
+      triggerBackgroundCapture: jest.fn(),
+    } as unknown as BrowserService;
+
+    const browserProfileService = {
+      getDefaultProfileId: jest.fn().mockResolvedValue(undefined),
+      registerResource: jest.fn(),
+    } as unknown as BrowserProfileService;
+
+    const sessionManager = {
+      getSessionPath: jest.fn(() => tempRoot),
+    } as unknown as SessionManager;
+
+    const chromeExtensionService = {
+      startActionRecording: jest.fn(),
+      stopActionRecording: jest.fn(),
+    } as unknown as ChromeExtensionService;
+
+    const provider = new BrowserProvider(
+      browserService,
+      browserProfileService,
+      sessionManager,
+      chromeExtensionService
+    );
+
+    await provider.callTool(
+      'p1_browser',
+      {
+        action: 'view',
+        sessionId: 'agle-p0-finish-iris-mr1by36x',
+        tabId: 123,
+      },
+      {
+        agentId: 'aglit-agle-agent',
+        sessionId: 'agle-p0-finish-iris-mr1by36x',
+      }
+    );
+
+    expect(browserService.getSessionForAgent).toHaveBeenCalledWith(
+      'aglit-agle-agent',
+      'agle-p0-finish-iris-mr1by36x',
+      undefined
+    );
+    expect(browserService.getSession).not.toHaveBeenCalledWith('agle-p0-finish-iris-mr1by36x');
+    expect(browserService.triggerBackgroundCapture).toHaveBeenCalledWith(
+      'agle-p0-finish-iris-mr1by36x',
+      'https://app.aglit.ai/',
+      'p1_browser',
+      'aglit-agle-agent',
+      undefined
+    );
+
+    resolveSpy.mockRestore();
+  });
+
   it('does not inject stale implicit tab/window targets into untargeted list_tabs', async () => {
     const browserSessionTool = createFakeTool('p1_browser');
     const browserActionTool = createFakeTool('p1_browser_action');

@@ -7,6 +7,7 @@ const { needsRebuild, forceRebuild } = require('./swift-build-cache');
 
 const packageDir = path.resolve(__dirname, '..');
 const helperSourceDir = path.join(packageDir, 'native', 'screen-capture-helper');
+const helperEntitlementsPath = path.join(packageDir, 'entitlements.mac.inherit.plist');
 const outputDir = path.join(packageDir, 'dist-electron', 'desktop-app', 'bin');
 const outputBinaryPath = path.join(outputDir, 'screen-capture-helper');
 const outputAppPath = path.join(outputDir, 'screen-capture-helper.app');
@@ -69,6 +70,9 @@ function signIfConfigured(targetPath, label = 'helper') {
     '--options',
     'runtime',
     '--timestamp=none',
+    ...(fs.existsSync(helperEntitlementsPath)
+      ? ['--entitlements', helperEntitlementsPath]
+      : []),
     ...(targetPath.endsWith('.app') ? ['--identifier', helperBundleIdentifier] : []),
     ...(keychain && fs.existsSync(keychain) ? ['--keychain', keychain] : []),
     '--sign',

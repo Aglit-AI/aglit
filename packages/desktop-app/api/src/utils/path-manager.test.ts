@@ -52,17 +52,15 @@ describe('PathManager.getCanonicalRuntimeRoot', () => {
     }
   });
 
-  it('rejects runtime roots missing dist-electron/runtime/node', () => {
-    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-runtime-root-missing-node-'));
+  it('accepts runtime roots with dist-electron and node_modules even when bundled node is absent', () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-runtime-root-no-node-'));
     fs.mkdirSync(path.join(tempRoot, 'dist-electron'), { recursive: true });
     fs.mkdirSync(path.join(tempRoot, 'node_modules'), { recursive: true });
 
     process.env.AGLIT_RUNTIME_ROOT = tempRoot;
     process.env.NODE_ENV = 'production';
 
-    expect(() => PathManager.getCanonicalRuntimeRoot()).toThrow(
-      'Configured runtime root does not contain required runtime markers'
-    );
+    expect(PathManager.getCanonicalRuntimeRoot()).toBe(path.resolve(tempRoot));
   });
 
   it('accepts runtime roots that include dist-electron/runtime/node', () => {

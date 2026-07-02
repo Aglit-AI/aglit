@@ -5,6 +5,8 @@ import { useEffect, useMemo, useRef } from 'react';
 import {
   AppWindow,
   Clipboard,
+  ClipboardPaste,
+  Copy,
   History,
   Keyboard,
   Maximize,
@@ -25,6 +27,9 @@ import { FUNCTION_KEYS } from './webRtcLiveStreamShared';
 type WebRtcLiveStreamHeaderControlsProps = {
   handleFixedKey: (key: string) => void;
   handlePlatformShortcut: (shortcut: 'secure-attention') => void;
+  handleRemoteControlCopyShortcut: () => void;
+  handleRemoteCopyShortcut: () => void;
+  handleRemotePasteShortcut: () => void;
   handleReturnKeySubmit: () => void;
   handleSearchShortcut: () => void;
   handleTypeSubmit: () => void;
@@ -61,6 +66,9 @@ type WebRtcLiveStreamHeaderControlsProps = {
 export function WebRtcLiveStreamHeaderControls({
   handleFixedKey,
   handlePlatformShortcut,
+  handleRemoteControlCopyShortcut,
+  handleRemoteCopyShortcut,
+  handleRemotePasteShortcut,
   handleReturnKeySubmit,
   handleTypeSubmit,
   framesVisible = false,
@@ -547,6 +555,32 @@ export function WebRtcLiveStreamHeaderControls({
             </button>
             <button onClick={handleReturnKeySubmit} className={panelActionButtonClass}>
               Return
+            </button>
+          </div>
+          <div className="mt-2 grid grid-cols-3 gap-1">
+            <button
+              onClick={handleRemoteCopyShortcut}
+              className={panelActionButtonClass}
+              title="Copy from remote"
+              aria-label="Copy from remote"
+            >
+              <Copy className="h-3.5 w-3.5" />
+            </button>
+            <button
+              onClick={handleRemotePasteShortcut}
+              className={panelActionButtonClass}
+              title="Paste to remote"
+              aria-label="Paste to remote"
+            >
+              <ClipboardPaste className="h-3.5 w-3.5" />
+            </button>
+            <button
+              onClick={handleRemoteControlCopyShortcut}
+              className={panelActionButtonClass}
+              title="Ctrl+C"
+              aria-label="Ctrl+C"
+            >
+              Ctrl+C
             </button>
           </div>
           <div className="mt-2 grid grid-cols-5 gap-1">

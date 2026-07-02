@@ -385,6 +385,7 @@ export class DesktopService {
   private readonly pausedDesktopStreams = new Set<string>();
   private readonly alwaysOnDesktopStreams = new Set<string>();
   private readonly desktopStreamTransportModes = new Map<string, StreamTransportMode>();
+  private readonly stoppingDesktopStreams = new Set<string>();
   // Streams in interactive mode (bypass session-active checks for user interaction)
   private readonly interactiveStreams = new Set<string>();
   private readonly interactiveStartInFlight = new Map<
@@ -1446,103 +1447,124 @@ export class DesktopService {
       return;
     }
     const key = this.getDesktopStreamKey(agentId, sessionId, streamId);
+    if (this.stoppingDesktopStreams.has(key)) {
+      verboseLog(`🛑 [DesktopService] stopDesktopStream already in progress for ${key}`);
+      return;
+    }
+    this.stoppingDesktopStreams.add(key);
     console.log(
       `🛑 [DesktopService] stopDesktopStream called for key="${key}", reason="${reason || 'session_end'}"`
     );
 
-    const captureTarget = this.desktopStreamCaptureTargets.get(key);
-    const label = this.desktopStreamLabels.get(key);
-    let identity = await deriveStreamIdentity(captureTarget, streamType, label, {
-      windowManager: this.windowManagementService,
-    });
-    if (
-      (!identity.appId ||
-        identity.appId === 'unknown-app' ||
-        !identity.windowId ||
-        identity.windowId === 'unknown') &&
-      this.liveStreamControllerService
-    ) {
-      const existingStream = this.liveStreamControllerService.getStreamState(agentId, sessionId)?.[
-        streamId
-      ] as
-        | {
-            appId?: string;
-            appName?: string;
-            windowId?: string;
-            windowName?: string;
-            appIcon?: string | null;
-          }
-        | undefined;
+    try {
+      const captureTarget = this.desktopStreamCaptureTargets.get(key);
+      const label = this.desktopStreamLabels.get(key);
+      let identity = await deriveStreamIdentity(captureTarget, streamType, label, {
+        windowManager: this.windowManagementService,
+      });
       if (
-        existingStream?.appId &&
-        existingStream.appId !== 'unknown-app' &&
-        existingStream.windowId &&
-        existingStream.windowId !== 'unknown'
+        (!identity.appId ||
+          identity.appId === 'unknown-app' ||
+          !identity.windowId ||
+          identity.windowId === 'unknown') &&
+        this.liveStreamControllerService
       ) {
-        identity = {
-          appId: existingStream.appId,
-          appName: existingStream.appName,
-          windowId: existingStream.windowId,
-          windowName: existingStream.windowName,
-          appIcon: typeof existingStream.appIcon === 'undefined' ? null : existingStream.appIcon,
-        };
+        const existingStream = this.liveStreamControllerService.getStreamState(agentId, sessionId)?.[
+          streamId
+        ] as
+          | {
+              appId?: string;
+              appName?: string;
+              windowId?: string;
+              windowName?: string;
+              appIcon?: string | null;
+            }
+          | undefined;
+        if (
+          existingStream?.appId &&
+          existingStream.appId !== 'unknown-app' &&
+          existingStream.windowId &&
+          existingStream.windowId !== 'unknown'
+        ) {
+          identity = {
+            appId: existingStream.appId,
+            appName: existingStream.appName,
+            windowId: existingStream.windowId,
+            windowName: existingStream.windowName,
+            appIcon: typeof existingStream.appIcon === 'undefined' ? null : existingStream.appIcon,
+          };
+        }
       }
-    }
 
-    // Log current state before cleanup
-    const hadActiveStream = this.activeDesktopStreams.has(key);
-    const hadCaptureTarget = this.desktopStreamCaptureTargets.has(key);
-    const hadLoopHandle = this.desktopStreamCaptureLoopHandles.has(key);
-    console.log(
-      `   State before cleanup: activeStream=${hadActiveStream}, captureTarget=${hadCaptureTarget}, loopHandle=${hadLoopHandle}`
-    );
+      // Log current state before cleanup
+      const hadActiveStream = this.activeDesktopStreams.has(key);
+      const hadCaptureTarget = this.desktopStreamCaptureTargets.has(key);
+      const hadLoopHandle = this.desktopStreamCaptureLoopHandles.has(key);
+      console.log(
+        `   State before cleanup: activeStream=${hadActiveStream}, captureTarget=${hadCaptureTarget}, loopHandle=${hadLoopHandle}`
+      );
+      if (!hadActiveStream && !hadCaptureTarget && !hadLoopHandle) {
+        verboseLog(`🛑 [DesktopService] stopDesktopStream skipped; no state remains for ${key}`);
+        return;
+      }
 
-    this.activeDesktopStreams.delete(key);
-    this.desktopStreamCaptureTargets.delete(key);
-    this.streamLastActivity.delete(key); // Cleanup activity tracking
-    this.desktopStreamLabels.delete(key);
-    this.pausedDesktopStreams.delete(key);
-    this.alwaysOnDesktopStreams.delete(key);
-    this.interactiveStreams.delete(key);
-    this.desktopStreamTransportModes.delete(key);
-    this.streamCaptureIntervals.delete(key);
-    this.streamErrorCounts.delete(key);
-    await this.stopDesktopCaptureForStream(key);
+      this.activeDesktopStreams.delete(key);
+      this.desktopStreamCaptureTargets.delete(key);
+      this.streamLastActivity.delete(key); // Cleanup activity tracking
+      this.desktopStreamLabels.delete(key);
+      this.pausedDesktopStreams.delete(key);
+      this.alwaysOnDesktopStreams.delete(key);
+      this.interactiveStreams.delete(key);
+      this.desktopStreamTransportModes.delete(key);
+      this.streamCaptureIntervals.delete(key);
+      this.streamErrorCounts.delete(key);
+      await this.stopDesktopCaptureForStream(key);
 
-    console.log(`   ✅ Cleaned up state for ${streamId}`);
+      console.log(`   ✅ Cleaned up state for ${streamId}`);
 
-    // Publish event without frame text - the status 'ended' is enough
-    // The UI will show the last captured frame instead of "stream ended" text
-    await this.liveStreamControllerService.publishEvent(agentId, sessionId, {
-      streamId,
-      sessionId,
-      agentId,
-      appId: identity.appId,
-      windowId: identity.windowId,
-      timestamp: Date.now(),
-      status: reason === 'error' ? 'error' : 'ended',
-    });
-
-    const now = Date.now();
-    await this.liveStreamControllerService.persistStreamSnapshot({
-      agentId,
-      sessionId,
-      streamId,
-      streamType,
-      snapshot: {
+      const now = Date.now();
+      const stopSnapshot = {
         streamId,
         sessionId,
         agentId,
         appId: identity.appId,
+        appName: identity.appName ?? 'Desktop',
         windowId: identity.windowId,
+        windowName: identity.windowName ?? 'Desktop',
         timestamp: now,
         updatedAt: now,
         status: reason === 'error' ? 'error' : 'ended',
-        // No media - frames were accumulated during the stream
-      },
-    });
+        ...(identity.appIcon ? { appIcon: identity.appIcon } : {}),
+      } as const;
 
-    await this.clearPersistedLiveStreamFrames(agentId, sessionId, streamId, streamType);
+      try {
+        // Publish event without frame text - the status is enough.
+        // The UI will show the last captured frame instead of "stream ended" text.
+        await this.liveStreamControllerService.publishEvent(agentId, sessionId, stopSnapshot);
+      } catch (error) {
+        console.warn(
+          `⚠️ [DesktopService] Failed to publish stream stop event for ${streamId}:`,
+          error
+        );
+      }
+
+      try {
+        await this.liveStreamControllerService.persistStreamSnapshot({
+          agentId,
+          sessionId,
+          streamId,
+          streamType,
+          snapshot: stopSnapshot,
+        });
+      } catch (error) {
+        console.warn(
+          `⚠️ [DesktopService] Failed to persist stream stop snapshot for ${streamId}:`,
+          error
+        );
+      }
+    } finally {
+      this.stoppingDesktopStreams.delete(key);
+    }
   }
 
   /**

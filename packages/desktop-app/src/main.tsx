@@ -37,6 +37,7 @@ const startupPathname = window.location.pathname || '';
 const isRemoteAccessPath =
   startupPathname === '/remote-access' || startupPathname.startsWith('/remote-access/');
 const isLegacyLocalRemoteDesktopHostPath = startupPathname === '/host-remote-desktop';
+const isDedicatedLocalRemoteDesktopHostPath = startupPathname === '/remote-desktop-host';
 const isInjectedRemoteSurface =
   typeof window !== 'undefined' && readMetaContent('aglit-app-surface') === 'remote';
 const isRemotePageMode =
@@ -238,16 +239,18 @@ if (typeof window !== 'undefined') {
 
 root.render(
   <QueryClientProvider client={queryClient}>
-    {isTwoFactorMode ? (
+    {isDedicatedLocalRemoteDesktopHostPath ? (
+      <RemoteDesktopWebRtcHostProvider sessionId={null}>
+        <div data-testid="remote-desktop-webrtc-host-surface" />
+      </RemoteDesktopWebRtcHostProvider>
+    ) : isTwoFactorMode ? (
       <BrowserRouter>
         <Routes>
           <Route path="*" element={<RemoteTwoFactorPage externalPublicKey={externalPublicKey} />} />
         </Routes>
       </BrowserRouter>
     ) : isRemotePageMode ? (
-      <RemoteDesktopWebRtcHostProvider sessionId={null}>
-        <App remoteScoped />
-      </RemoteDesktopWebRtcHostProvider>
+      <App remoteScoped />
     ) : isAvatarTestMode ? (
       <AvatarTestPage />
     ) : (

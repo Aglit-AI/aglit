@@ -435,6 +435,112 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     expect(supervisor.state.activeGenerationId).toBe('old');
   });
 
+  it('refuses to promote over an active macOS generation until desktop capture is ready', async () => {
+    const platformDescriptor = Object.getOwnPropertyDescriptor(process, 'platform');
+    const previousTimeoutEnv = process.env.AGLIT_DEPLOY_DESKTOP_CAPTURE_READY_TIMEOUT_MS;
+    Object.defineProperty(process, 'platform', { value: 'darwin' });
+    process.env.AGLIT_DEPLOY_DESKTOP_CAPTURE_READY_TIMEOUT_MS = '5';
+    try {
+      const supervisor = makeSupervisor();
+      supervisor.state = {
+        activeGenerationId: 'old',
+        updatedAt: Date.now(),
+        sessionPins: {},
+        generations: {
+          old: {
+            id: 'old',
+            appPath: '/Applications/Aglit AI.app',
+            mainPort: 49217,
+            remotePort: 49218,
+            status: 'ready',
+            startedAt: Date.now() - 60_000,
+            desktopCaptureReady: true,
+          },
+          next: {
+            id: 'next',
+            appPath: '/Applications/Aglit AI.app',
+            mainPort: 49237,
+            remotePort: 49238,
+            pid: process.pid,
+            status: 'ready',
+            startedAt: Date.now(),
+            desktopCaptureReady: false,
+          },
+        },
+      };
+      supervisor.verifyCandidateGenerationRouting = jest.fn().mockResolvedValue(undefined);
+      supervisor.verifyPublicCandidateCanary = jest.fn().mockResolvedValue(undefined);
+      supervisor.promoteGeneration = jest.fn().mockResolvedValue(undefined);
+
+      await expect(supervisor.promoteGenerationWithRollback('next')).rejects.toThrow(
+        /did not report desktop capture ready/
+      );
+      expect(supervisor.promoteGeneration).not.toHaveBeenCalled();
+      expect(supervisor.state.activeGenerationId).toBe('old');
+    } finally {
+      if (previousTimeoutEnv === undefined) {
+        delete process.env.AGLIT_DEPLOY_DESKTOP_CAPTURE_READY_TIMEOUT_MS;
+      } else {
+        process.env.AGLIT_DEPLOY_DESKTOP_CAPTURE_READY_TIMEOUT_MS = previousTimeoutEnv;
+      }
+      if (platformDescriptor) {
+        Object.defineProperty(process, 'platform', platformDescriptor);
+      }
+    }
+  });
+
+  it('promotes a macOS generation after it reports desktop capture ready', async () => {
+    const platformDescriptor = Object.getOwnPropertyDescriptor(process, 'platform');
+    Object.defineProperty(process, 'platform', { value: 'darwin' });
+    jest.useFakeTimers();
+    try {
+      const supervisor = makeSupervisor();
+      supervisor.state = {
+        activeGenerationId: 'old',
+        updatedAt: Date.now(),
+        sessionPins: {},
+        generations: {
+          old: {
+            id: 'old',
+            appPath: '/Applications/Aglit AI.app',
+            mainPort: 49217,
+            remotePort: 49218,
+            status: 'ready',
+            startedAt: Date.now() - 60_000,
+            desktopCaptureReady: true,
+          },
+          next: {
+            id: 'next',
+            appPath: '/Applications/Aglit AI.app',
+            mainPort: 49237,
+            remotePort: 49238,
+            pid: process.pid,
+            status: 'ready',
+            startedAt: Date.now(),
+            desktopCaptureReady: false,
+          },
+        },
+      };
+      supervisor.verifyCandidateGenerationRouting = jest.fn().mockResolvedValue(undefined);
+      supervisor.verifyPublicCandidateCanary = jest.fn().mockResolvedValue(undefined);
+      supervisor.verifyActiveGenerationRouting = jest.fn().mockResolvedValue(undefined);
+      supervisor.promoteGeneration = jest.fn().mockResolvedValue(undefined);
+
+      const promotion = supervisor.promoteGenerationWithRollback('next');
+      await Promise.resolve();
+      supervisor.state.generations.next.desktopCaptureReady = true;
+      await jest.advanceTimersByTimeAsync(1000);
+
+      await expect(promotion).resolves.toBeUndefined();
+      expect(supervisor.promoteGeneration).toHaveBeenCalledWith('next');
+    } finally {
+      jest.useRealTimers();
+      if (platformDescriptor) {
+        Object.defineProperty(process, 'platform', platformDescriptor);
+      }
+    }
+  });
+
   it('does not commit canonical app replacement when deploy candidate validation fails', async () => {
     const supervisor = makeSupervisor();
     const commit = jest.fn();

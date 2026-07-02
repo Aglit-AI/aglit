@@ -45,6 +45,8 @@ const HANDSHAKE_TIMEOUT_MS =
   Number.parseInt(process.env.AGLIT_SDK_IPC_HANDSHAKE_TIMEOUT_MS || '', 10) || 10_000;
 const SOCKET_IDLE_TIMEOUT_MS =
   Number.parseInt(process.env.AGLIT_SDK_IPC_IDLE_TIMEOUT_MS || '', 10) || 120_000;
+const ENDPOINT_VISIBILITY_CHECK_MS =
+  Number.parseInt(process.env.AGLIT_SDK_IPC_ENDPOINT_VISIBILITY_CHECK_MS || '', 10) || 5_000;
 const MAX_IN_FLIGHT_REQUESTS =
   Number.parseInt(process.env.AGLIT_SDK_IPC_MAX_IN_FLIGHT || '', 10) || 8;
 
@@ -334,6 +336,15 @@ const loadOrCreateConfig = (options: { forceNewToken?: boolean } = {}): LocalSdk
       writeConfig(configPath, updated);
       return updated;
     }
+    if (!helperPath && existing.helperPath) {
+      const { helperPath: _staleHelperPath, ...updatedWithoutHelperPath } = existing;
+      const updated: LocalSdkIpcConfig = {
+        ...updatedWithoutHelperPath,
+        updatedAt: now,
+      };
+      writeConfig(configPath, updated);
+      return updated;
+    }
     return existing;
   }
 
@@ -431,7 +442,17 @@ export type LocalSdkServerHandle = {
   config: LocalSdkIpcConfig;
 };
 
-const startLocalSdkServerWithConflictRecovery = (): LocalSdkServerHandle | null => {
+type LocalSdkServerOptions = {
+  onConfigChanged?: (config: LocalSdkIpcConfig) => void;
+};
+
+type LocalSdkServerWithMonitor = net.Server & {
+  __aglitEndpointVisibilityMonitor?: NodeJS.Timeout;
+};
+
+const startLocalSdkServerWithConflictRecovery = (
+  options: LocalSdkServerOptions = {}
+): LocalSdkServerHandle | null => {
   if (process.env.AGLIT_DISABLE_LOCAL_SDK_IPC === '1') {
     return null;
   }
@@ -445,11 +466,30 @@ const startLocalSdkServerWithConflictRecovery = (): LocalSdkServerHandle | null 
   const server = net.createServer();
   const handle: LocalSdkServerHandle = { server, config };
   let activeEndpoint = config.endpoint;
+  let endpointRecoveryInFlight = false;
 
-  const listenOnEndpoint = (endpoint: string, reason?: string) => {
+  const publishConfig = (nextConfig: LocalSdkIpcConfig) => {
+    config = nextConfig;
+    handle.config = nextConfig;
+    ensureConfigOnDisk(nextConfig);
+    options.onConfigChanged?.(nextConfig);
+  };
+
+  const listenOnEndpoint = (
+    nextConfig: LocalSdkIpcConfig,
+    reason?: string,
+    options: { publishAfterListen?: boolean } = {}
+  ) => {
+    const endpoint = nextConfig.endpoint;
+    if (!endpoint) {
+      throw new Error('Local SDK recovery config missing endpoint.');
+    }
     activeEndpoint = endpoint;
     server.listen(endpoint, () => {
       writeSocketPermissions(endpoint);
+      if (options.publishAfterListen) {
+        publishConfig(nextConfig);
+      }
       const suffix = reason ? ` (${reason})` : '';
       console.log(`[LocalSDK] IPC server listening on ${endpoint}${suffix}`);
     });
@@ -598,22 +638,18 @@ const startLocalSdkServerWithConflictRecovery = (): LocalSdkServerHandle | null 
     if (config.transport === 'unix' && code === 'EADDRINUSE' && !didRetryStaleSocketBind) {
       didRetryStaleSocketBind = true;
       void (async () => {
-        try {
-          if (await clearStaleUnixSocket(activeEndpoint)) {
-            listenOnEndpoint(activeEndpoint, 'after stale socket retry');
-            return;
-          }
-        } catch (retryError) {
-          console.error('[LocalSDK] IPC stale-socket retry failed:', retryError);
-        }
+        // Do not unlink the contested socket here. In managed/recovery launches there can be
+        // overlapping app processes; a fast connect probe can race and incorrectly classify the
+        // other process' live socket as stale. Unlinking it leaves the live server holding an
+        // anonymous socket while sdk-ipc.json points to a path that no new client can connect to.
+        // Publish a unique recovery endpoint instead so clients always get a connectable path.
         if (!didRetryConflictRecovery) {
           didRetryConflictRecovery = true;
           try {
             const recoveredConfig = createConflictRecoveryConfig(config);
-            config = recoveredConfig;
-            handle.config = recoveredConfig;
-            ensureConfigOnDisk(recoveredConfig);
-            listenOnEndpoint(recoveredConfig.endpoint!, 'after live socket conflict recovery');
+            listenOnEndpoint(recoveredConfig, 'after live socket conflict recovery', {
+              publishAfterListen: true,
+            });
             return;
           } catch (recoveryError) {
             console.error('[LocalSDK] IPC conflict recovery failed:', recoveryError);
@@ -627,10 +663,9 @@ const startLocalSdkServerWithConflictRecovery = (): LocalSdkServerHandle | null 
       didRetryConflictRecovery = true;
       try {
         const recoveredConfig = createConflictRecoveryConfig(config);
-        config = recoveredConfig;
-        handle.config = recoveredConfig;
-        ensureConfigOnDisk(recoveredConfig);
-        listenOnEndpoint(recoveredConfig.endpoint!, 'after conflict recovery');
+        listenOnEndpoint(recoveredConfig, 'after conflict recovery', {
+          publishAfterListen: true,
+        });
         return;
       } catch (recoveryError) {
         console.error('[LocalSDK] IPC conflict recovery failed:', recoveryError);
@@ -639,17 +674,57 @@ const startLocalSdkServerWithConflictRecovery = (): LocalSdkServerHandle | null 
     console.error('[LocalSDK] IPC server error:', error);
   });
 
-  listenOnEndpoint(activeEndpoint);
+  listenOnEndpoint(config);
+  const endpointVisibilityMonitor = setInterval(() => {
+    if (config.transport !== 'unix' || !activeEndpoint || endpointRecoveryInFlight) {
+      return;
+    }
+    if (fs.existsSync(activeEndpoint)) {
+      return;
+    }
+    endpointRecoveryInFlight = true;
+    console.warn(
+      `[LocalSDK] Published IPC socket path disappeared; rotating endpoint from ${activeEndpoint}`
+    );
+    try {
+      const recoveredConfig = createConflictRecoveryConfig(config);
+      server.close(error => {
+        if (error) {
+          console.warn('[LocalSDK] Failed to close unlinked IPC server before recovery:', error);
+        }
+        try {
+          listenOnEndpoint(recoveredConfig, 'after missing socket path recovery', {
+            publishAfterListen: true,
+          });
+        } finally {
+          endpointRecoveryInFlight = false;
+        }
+      });
+    } catch (error) {
+      endpointRecoveryInFlight = false;
+      console.error('[LocalSDK] Missing socket path recovery failed:', error);
+    }
+  }, ENDPOINT_VISIBILITY_CHECK_MS);
+  endpointVisibilityMonitor.unref?.();
+  (server as LocalSdkServerWithMonitor).__aglitEndpointVisibilityMonitor =
+    endpointVisibilityMonitor;
   return handle;
 };
 
-export function startLocalSdkServer(): LocalSdkServerHandle | null {
-  return startLocalSdkServerWithConflictRecovery();
+export function startLocalSdkServer(
+  options: LocalSdkServerOptions = {}
+): LocalSdkServerHandle | null {
+  return startLocalSdkServerWithConflictRecovery(options);
 }
 
 export function stopLocalSdkServer(server: net.Server | null): void {
   if (!server) {
     return;
+  }
+  const monitor = (server as LocalSdkServerWithMonitor).__aglitEndpointVisibilityMonitor;
+  if (monitor) {
+    clearInterval(monitor);
+    delete (server as LocalSdkServerWithMonitor).__aglitEndpointVisibilityMonitor;
   }
   try {
     server.close();

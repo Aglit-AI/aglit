@@ -389,6 +389,30 @@ describe('chat-orchestrator invokeSession', () => {
   });
 });
 
+describe('resolveProviderWorkingDirectoryForTest', () => {
+  beforeAll(async () => {
+    orchestrator = await import('./chat-orchestrator-service');
+  });
+
+  it('falls back to the session workspace when a managed app executable directory is requested', () => {
+    const sessionPath = path.join(os.tmpdir(), 'aglit-session-workspace');
+    const appExecutableDir = '/Applications/Aglit AI.app/Contents/MacOS';
+
+    expect(
+      orchestrator.resolveProviderWorkingDirectoryForTest(appExecutableDir, sessionPath)
+    ).toBe(path.resolve(sessionPath));
+  });
+
+  it('keeps normal project working directories', () => {
+    const sessionPath = path.join(os.tmpdir(), 'aglit-session-workspace');
+    const projectPath = path.join(os.tmpdir(), 'aglit-project');
+
+    expect(orchestrator.resolveProviderWorkingDirectoryForTest(projectPath, sessionPath)).toBe(
+      path.resolve(projectPath)
+    );
+  });
+});
+
 describe('ChatOrchestratorService terminal profile summary', () => {
   afterEach(() => {
     jest.restoreAllMocks();

@@ -715,6 +715,7 @@ function mergeStoredWorkspaceMetadataIntoCodeReference(
     ...codeReference,
     enabled: storedReference.enabled !== false,
     updatePreference: storedReference.updatePreference ?? codeReference.updatePreference,
+    taskIdPrefix: codeReference.taskIdPrefix ?? storedReference.taskIdPrefix,
     lastCheckedAt: storedReference.lastCheckedAt || codeReference.lastCheckedAt,
     lastSyncedAt: storedReference.lastSyncedAt || codeReference.lastSyncedAt,
     lastModifiedAt: storedReference.lastModifiedAt || codeReference.lastModifiedAt,

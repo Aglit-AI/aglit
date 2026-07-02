@@ -20,15 +20,25 @@ type BridgePayload = {
   success?: boolean;
   error?: string;
   devices?: BridgeDevice[];
+  configuredDevices?: BridgeDevice[];
+  deviceDiagnostics?: unknown;
   pngBase64?: string;
   outputPath?: string;
   [key: string]: unknown;
 };
 
 const DEFAULT_BRIDGE_URL = 'http://192.168.64.1:51873';
+const DEFAULT_MANAGED_DEVICE_ID = '6274c588cc041450';
+const DEFAULT_AGLE_IOS_DEVICE = {
+  name: 'iPhone',
+  udid: '00000000-0000000000000000',
+  bridgeUrl: DEFAULT_BRIDGE_URL,
+  bundleId: 'ai.aglit.mobile',
+};
 const DEFAULT_STREAM_FPS = 2;
 const DEFAULT_REQUEST_TIMEOUT_MS = 30000;
-const STATUS_REQUEST_TIMEOUT_MS = 10000;
+const STATUS_REQUEST_TIMEOUT_MS = 30000;
+const WATCH_REQUEST_TIMEOUT_MS = 45000;
 
 const normalizeBridgeUrl = (value: unknown): string =>
   (typeof value === 'string' && value.trim().length > 0
@@ -40,8 +50,32 @@ const getBridgeToken = (): string => process.env.AGLIT_HOST_IOS_BRIDGE_TOKEN || 
 
 const normalizeAction = (value: unknown): string => {
   const action = typeof value === 'string' ? value.trim().toLowerCase() : '';
-  return action;
+  return action.replace(/-/g, '_');
 };
+
+const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+
+const appendQueryParam = (url: string, key: string, value: string): string => {
+  try {
+    const parsed = new URL(url);
+    parsed.searchParams.set(key, value);
+    return parsed.toString();
+  } catch {
+    return url;
+  }
+};
+
+const prepareDevClientUrl = (url: string): string => {
+  let prepared = appendQueryParam(url, 'disableOnboarding', '1');
+  prepared = appendQueryParam(prepared, 'lazy', 'false');
+  return prepared;
+};
+
+const sanitizePathPart = (value: string): string => value.replace(/[^a-zA-Z0-9._-]/g, '-');
+
+const defaultUserDataPath = (): string =>
+  process.env.AGLIT_USER_DATA_PATH ||
+  path.join(os.homedir(), 'Library', 'Application Support', 'Aglit AI');
 
 export class IphoneTool extends BaseTool {
   get id(): string {
@@ -52,7 +86,7 @@ export class IphoneTool extends BaseTool {
     return ['Device', 'Mobile', 'iPhone'];
   }
 
-  async execute(args: Record<string, any>, _context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(args: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult> {
     const action = normalizeAction(args.action);
     if (!action) {
       return this.createErrorResult('Missing iPhone action.');
@@ -60,7 +94,7 @@ export class IphoneTool extends BaseTool {
 
     const bridgeUrl = normalizeBridgeUrl(args.bridgeUrl);
     try {
-      const result = await this.executeAction(action, args, bridgeUrl);
+      const result = await this.executeAction(action, args, bridgeUrl, context);
       const success = result.ok !== false && result.success !== false && !result.error;
       const payload = {
         action,
@@ -80,17 +114,40 @@ export class IphoneTool extends BaseTool {
   private async executeAction(
     action: string,
     args: Record<string, any>,
-    bridgeUrl: string
+    bridgeUrl: string,
+    context?: ToolExecutionContext
   ): Promise<BridgePayload> {
     if (action === 'status') {
-      return await this.request(bridgeUrl, 'GET', '/status', undefined, {
-        timeoutMs: STATUS_REQUEST_TIMEOUT_MS,
-      });
+      return await this.withConfiguredDevices(
+        bridgeUrl,
+        await this.request(bridgeUrl, 'GET', '/status', undefined, {
+          timeoutMs: STATUS_REQUEST_TIMEOUT_MS,
+        })
+      );
     }
 
     if (action === 'list') {
-      return await this.request(bridgeUrl, 'GET', '/devices', undefined, {
+      return await this.withConfiguredDevices(
+        bridgeUrl,
+        await this.request(bridgeUrl, 'GET', '/devices', undefined, {
+          timeoutMs: STATUS_REQUEST_TIMEOUT_MS,
+        })
+      );
+    }
+
+    if (action === 'diagnose') {
+      const status = await this.request(bridgeUrl, 'GET', '/status', undefined, {
         timeoutMs: STATUS_REQUEST_TIMEOUT_MS,
+      });
+      const devices = await this.request(bridgeUrl, 'GET', '/devices', undefined, {
+        timeoutMs: STATUS_REQUEST_TIMEOUT_MS,
+      });
+      return await this.withConfiguredDevices(bridgeUrl, {
+        ok: true,
+        status,
+        devices: devices.devices ?? [],
+        deviceDiagnostics: status.deviceDiagnostics,
+        bridgeDeviceList: devices,
       });
     }
 
@@ -114,13 +171,40 @@ export class IphoneTool extends BaseTool {
 
     if (action === 'screenshot') {
       const udid = await this.resolveUdid(bridgeUrl, args.udid);
-      const payload = await this.request(bridgeUrl, 'POST', '/screenshot', { udid });
-      if (payload.ok && payload.pngBase64 && typeof args.outputPath === 'string' && args.outputPath) {
-        fs.writeFileSync(args.outputPath, Buffer.from(payload.pngBase64, 'base64'));
-        delete payload.pngBase64;
-        payload.outputPath = args.outputPath;
+      return await this.captureScreenshot(bridgeUrl, udid, args.outputPath, context);
+    }
+
+    if (action === 'screenshot_series') {
+      const udid = await this.resolveUdid(bridgeUrl, args.udid);
+      const outputPrefix = this.requiredString(args.outputPrefix, 'outputPrefix');
+      const count = this.watchCount(args.count);
+      const intervalMs = this.watchIntervalMs(args.intervalMs);
+      const captures = [];
+      for (let index = 0; index < count; index += 1) {
+        const outputPath = `${outputPrefix}-${String(index + 1).padStart(2, '0')}.png`;
+        const startedAt = new Date().toISOString();
+        try {
+          const payload = await this.captureScreenshot(bridgeUrl, udid, outputPath, context);
+          captures.push({
+            ok: payload.ok === true,
+            outputPath,
+            startedAt,
+            backend: payload.backend,
+            error: payload.error,
+          });
+        } catch (error) {
+          captures.push({
+            ok: false,
+            outputPath,
+            startedAt,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+        if (index < count - 1) {
+          await sleep(intervalMs);
+        }
       }
-      return payload;
+      return { ok: captures.some(capture => capture.ok), captures };
     }
 
     if (action === 'install') {
@@ -140,6 +224,83 @@ export class IphoneTool extends BaseTool {
       });
     }
 
+    if (action === 'launch_dev_client') {
+      const udid = await this.resolveUdid(bridgeUrl, args.udid);
+      const initialUrl = prepareDevClientUrl(this.requiredString(args.initialUrl, 'initialUrl'));
+      return await this.request(bridgeUrl, 'POST', '/launch', {
+        udid,
+        bundleId: this.requiredString(args.bundleId, 'bundleId'),
+        env: { AGLIT_EXPO_INITIAL_URL: initialUrl },
+        payloadUrl: `aglit-ai://expo-development-client/?url=${encodeURIComponent(initialUrl)}`,
+        arguments: ['--', '--initialUrl', initialUrl, 'initialUrl', initialUrl],
+      });
+    }
+
+    if (action === 'start_metro_proxy') {
+      const payload: Record<string, unknown> = {
+        targetHost: this.requiredString(args.targetHost, 'targetHost'),
+        targetPort: args.targetPort ?? 8081,
+      };
+      for (const key of ['listenHost', 'listenPort', 'advertisedHost']) {
+        if (args[key] !== undefined && args[key] !== null && String(args[key]).trim()) {
+          payload[key] = args[key];
+        }
+      }
+      return await this.request(bridgeUrl, 'POST', '/metro-proxy/start', payload);
+    }
+
+    if (action === 'tap_and_watch') {
+      const udid = await this.resolveUdid(bridgeUrl, args.udid);
+      const outputPrefix = this.requiredString(args.outputPrefix, 'outputPrefix');
+      const count = this.watchCount(args.count);
+      const intervalMs = this.watchIntervalMs(args.intervalMs);
+      const tap = await this.request(bridgeUrl, 'POST', '/mobile-action', {
+        ...args,
+        action: 'tap',
+        udid,
+      });
+      const captures = [];
+      for (let index = 0; index < count; index += 1) {
+        const outputPath = `${outputPrefix}-${String(index + 1).padStart(2, '0')}.png`;
+        const startedAt = new Date().toISOString();
+        try {
+          const payload = await this.captureScreenshot(bridgeUrl, udid, outputPath, context);
+          captures.push({
+            ok: payload.ok === true,
+            outputPath,
+            startedAt,
+            backend: payload.backend,
+            error: payload.error,
+          });
+        } catch (error) {
+          captures.push({
+            ok: false,
+            outputPath,
+            startedAt,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+        if (index < count - 1) {
+          await sleep(intervalMs);
+        }
+      }
+      return {
+        ok: tap.ok === true && captures.some(capture => capture.ok),
+        tap,
+        captures,
+      };
+    }
+
+    if (action === 'set_value') {
+      const udid = await this.resolveUdid(bridgeUrl, args.udid);
+      return await this.request(bridgeUrl, 'POST', '/mobile-action', {
+        ...args,
+        action: 'set-value',
+        udid,
+        text: this.requiredString(args.text, 'text'),
+      });
+    }
+
     if (
       action === 'lock' ||
       action === 'wake' ||
@@ -147,7 +308,8 @@ export class IphoneTool extends BaseTool {
       action === 'tap' ||
       action === 'type' ||
       action === 'swipe' ||
-      action === 'press'
+      action === 'press' ||
+      action === 'source'
     ) {
       const udid = await this.resolveUdid(bridgeUrl, args.udid);
       return await this.request(bridgeUrl, 'POST', '/mobile-action', {
@@ -162,11 +324,13 @@ export class IphoneTool extends BaseTool {
 
   private async resolveUdid(bridgeUrl: string, requestedUdid: unknown): Promise<string> {
     const devices = await this.listDevices(bridgeUrl);
+    const configuredDevices = this.getConfiguredIosDevices(bridgeUrl);
 
     if (typeof requestedUdid === 'string' && requestedUdid.trim().length > 0) {
       const udid = requestedUdid.trim();
       const matchedDevice = devices.find(device => device.udid === udid);
-      if (!matchedDevice) {
+      const configuredDevice = configuredDevices.find(device => device.udid === udid);
+      if (!matchedDevice && !configuredDevice) {
         throw new Error(
           `Requested iPhone ${udid} is not connected or available from the host bridge.`
         );
@@ -175,10 +339,16 @@ export class IphoneTool extends BaseTool {
     }
 
     const udid = devices.find(device => typeof device.udid === 'string')?.udid;
-    if (!udid) {
-      throw new Error('No connected iPhone was returned by the host bridge.');
+    if (udid) {
+      return udid;
     }
-    return udid;
+
+    const configuredUdid = configuredDevices.find(device => typeof device.udid === 'string')?.udid;
+    if (configuredUdid) {
+      return configuredUdid;
+    }
+
+    throw new Error('No connected iPhone was returned by the host bridge.');
   }
 
   private async listDevices(bridgeUrl: string): Promise<BridgeDevice[]> {
@@ -188,7 +358,123 @@ export class IphoneTool extends BaseTool {
 
   private async findDevice(bridgeUrl: string, udid: string): Promise<BridgeDevice | undefined> {
     const status = await this.request(bridgeUrl, 'GET', '/devices');
-    return status.devices?.find(device => device.udid === udid);
+    return (
+      status.devices?.find(device => device.udid === udid) ??
+      this.getConfiguredIosDevices(bridgeUrl).find(device => device.udid === udid)
+    );
+  }
+
+  private async withConfiguredDevices(
+    bridgeUrl: string,
+    payload: BridgePayload
+  ): Promise<BridgePayload> {
+    const configuredDevices = this.getConfiguredIosDevices(bridgeUrl);
+    if (configuredDevices.length === 0) {
+      return payload;
+    }
+    return {
+      ...payload,
+      configuredDevices,
+      note:
+        Array.isArray(payload.devices) && payload.devices.length === 0
+          ? 'No connected iPhone was listed by the host bridge. Configured managed-device iPhones are included for direct retry diagnostics only.'
+          : payload.note,
+    };
+  }
+
+  private getConfiguredIosDevices(bridgeUrl: string): BridgeDevice[] {
+    const registry = this.readManagedDeviceRegistry();
+    const managedDeviceId = (
+      process.env.AGLIT_MANAGED_DEVICE_ID ||
+      process.env.AGLIT_DEVICE_ID ||
+      DEFAULT_MANAGED_DEVICE_ID
+    ).trim();
+    const managedDevice =
+      registry.find(entry => entry?.deviceId === managedDeviceId) ||
+      registry.find(entry => entry?.deviceName === 'Agle') ||
+      null;
+    const iosDevices = Array.isArray(managedDevice?.iosDevices) ? managedDevice.iosDevices : [];
+    const normalizedBridgeUrl = normalizeBridgeUrl(bridgeUrl);
+    const configuredIosDevices =
+      iosDevices.length > 0
+        ? iosDevices
+        : this.getEnvironmentConfiguredIosDevices(managedDeviceId, normalizedBridgeUrl);
+    return configuredIosDevices
+      .filter(device => device && typeof device === 'object')
+      .filter(device => {
+        const configuredBridgeUrl =
+          typeof device.bridgeUrl === 'string' && device.bridgeUrl.trim()
+            ? normalizeBridgeUrl(device.bridgeUrl)
+            : normalizedBridgeUrl;
+        return configuredBridgeUrl === normalizedBridgeUrl;
+      })
+      .map(device => ({
+        udid: typeof device.udid === 'string' ? device.udid : undefined,
+        name: typeof device.name === 'string' ? device.name : null,
+        bundleId: typeof device.bundleId === 'string' ? device.bundleId : undefined,
+        bridgeUrl:
+          typeof device.bridgeUrl === 'string' && device.bridgeUrl.trim()
+            ? normalizeBridgeUrl(device.bridgeUrl)
+            : normalizedBridgeUrl,
+        configured: true,
+      }))
+      .filter(device => typeof device.udid === 'string' && device.udid.length > 0);
+  }
+
+  private getEnvironmentConfiguredIosDevices(
+    managedDeviceId: string,
+    bridgeUrl: string
+  ): Array<Record<string, unknown>> {
+    const udid = process.env.AGLIT_IOS_DEVICE_UDID?.trim();
+    if (udid) {
+      return [
+        {
+          name: process.env.AGLIT_IOS_DEVICE_NAME?.trim() || 'iPhone',
+          udid,
+          bridgeUrl: process.env.AGLIT_HOST_IOS_DEVICE_BRIDGE_URL?.trim() || bridgeUrl,
+          bundleId: process.env.AGLIT_IOS_BUNDLE_ID?.trim() || DEFAULT_AGLE_IOS_DEVICE.bundleId,
+        },
+      ];
+    }
+    if (managedDeviceId === DEFAULT_MANAGED_DEVICE_ID) {
+      return [DEFAULT_AGLE_IOS_DEVICE];
+    }
+    return [];
+  }
+
+  private readManagedDeviceRegistry(): Array<Record<string, any>> {
+    const candidates = [
+      path.resolve(
+        __dirname,
+        '..',
+        '..',
+        '..',
+        '..',
+        '..',
+        '..',
+        '..',
+        '..',
+        'packages',
+        'public-api',
+        'src',
+        'worker',
+        'managed-device-registry.json'
+      ),
+      path.resolve(process.cwd(), 'packages/public-api/src/worker/managed-device-registry.json'),
+      path.resolve(process.cwd(), '../../packages/public-api/src/worker/managed-device-registry.json'),
+    ];
+    for (const candidate of candidates) {
+      try {
+        if (!fs.existsSync(candidate)) {
+          continue;
+        }
+        const parsed = JSON.parse(fs.readFileSync(candidate, 'utf8'));
+        return Array.isArray(parsed) ? parsed : [];
+      } catch {
+        // Optional diagnostics only.
+      }
+    }
+    return [];
   }
 
   private async request(
@@ -221,20 +507,74 @@ export class IphoneTool extends BaseTool {
         throw new Error(`Host iOS bridge ${method} ${pathname} timed out after ${timeoutMs}ms`);
       }
       throw error;
+    }
+    try {
+      const text = await response.text();
+      let payload: BridgePayload;
+      try {
+        payload = JSON.parse(text) as BridgePayload;
+      } catch {
+        payload = { ok: false, error: text };
+      }
+      if (!response.ok) {
+        throw new Error(payload.error || `Host iOS bridge returned HTTP ${response.status}`);
+      }
+      return payload;
+    } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') {
+        throw new Error(`Host iOS bridge ${method} ${pathname} timed out after ${timeoutMs}ms`);
+      }
+      throw error;
     } finally {
       clearTimeout(timeout);
     }
-    const text = await response.text();
-    let payload: BridgePayload;
-    try {
-      payload = JSON.parse(text) as BridgePayload;
-    } catch {
-      payload = { ok: false, error: text };
-    }
-    if (!response.ok) {
-      throw new Error(payload.error || `Host iOS bridge returned HTTP ${response.status}`);
+  }
+
+  private async captureScreenshot(
+    bridgeUrl: string,
+    udid: string,
+    outputPath?: unknown,
+    context?: ToolExecutionContext
+  ): Promise<BridgePayload> {
+    const payload = await this.request(
+      bridgeUrl,
+      'POST',
+      '/screenshot',
+      { udid },
+      { timeoutMs: WATCH_REQUEST_TIMEOUT_MS }
+    );
+    const resolvedOutputPath =
+      typeof outputPath === 'string' && outputPath.trim()
+        ? outputPath.trim()
+        : this.defaultScreenshotOutputPath(context);
+    if (payload.ok && payload.pngBase64 && resolvedOutputPath) {
+      fs.mkdirSync(path.dirname(resolvedOutputPath), { recursive: true });
+      fs.writeFileSync(resolvedOutputPath, Buffer.from(payload.pngBase64, 'base64'));
+      delete payload.pngBase64;
+      payload.outputPath = resolvedOutputPath;
     }
     return payload;
+  }
+
+  private defaultScreenshotOutputPath(context?: ToolExecutionContext): string | null {
+    const sessionId = typeof context?.sessionId === 'string' ? context.sessionId.trim() : '';
+    if (!sessionId || sessionId === 'hidden') {
+      return null;
+    }
+    const agentId = typeof context?.agentId === 'string' && context.agentId.trim()
+      ? sanitizePathPart(context.agentId.trim())
+      : '';
+    const sessionDir = path.join(defaultUserDataPath(), 'sessions', sanitizePathPart(sessionId));
+    const fileName = `iphone-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.png`;
+    return path.join(sessionDir, 'iphone', agentId ? `${agentId}-${fileName}` : fileName);
+  }
+
+  private watchCount(value: unknown): number {
+    return Math.max(1, Math.min(typeof value === 'number' ? Math.floor(value) : 6, 60));
+  }
+
+  private watchIntervalMs(value: unknown): number {
+    return Math.max(1000, typeof value === 'number' ? Math.floor(value) : 10000);
   }
 
   private async uploadLocalApp(
@@ -298,6 +638,10 @@ export class IphoneTool extends BaseTool {
     }
     if (action === 'screenshot') {
       return `iPhone screenshot captured${payload.outputPath ? ` at ${payload.outputPath}` : ''}.`;
+    }
+    if (action === 'screenshot_series' || action === 'tap_and_watch') {
+      const captures = Array.isArray(payload.captures) ? payload.captures.length : 0;
+      return `iPhone ${action} completed with ${captures} capture${captures === 1 ? '' : 's'}.`;
     }
     if (action === 'list') {
       const count = Array.isArray(payload.devices) ? payload.devices.length : 0;

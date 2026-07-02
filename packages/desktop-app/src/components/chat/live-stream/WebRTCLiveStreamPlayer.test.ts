@@ -1,6 +1,11 @@
 import { shouldUseTinyLandscapeVisualStreamLayout } from './tinyLandscapeVisualStreamLayout';
+import { shouldUseEmbeddedDesktopFullscreenActivation } from './embeddedDesktopStreamActivation';
 import { getLatestVisualFramePath } from './webRtcLiveStreamPlayerFrames';
 import { shouldShowWebRtcFallbackFrame } from './webRtcLiveStreamRenderState';
+import {
+  resolveContainedDesktopSurfaceSize,
+  resolveStableDesktopSurfaceAspectRatio,
+} from './webRtcDesktopSurfaceSizing';
 
 describe('shouldUseTinyLandscapeVisualStreamLayout', () => {
   const portraitPhone = { width: 390, height: 844 };
@@ -46,7 +51,80 @@ describe('shouldUseTinyLandscapeVisualStreamLayout', () => {
       })
     ).toBe(false);
   });
+});
 
+describe('shouldUseEmbeddedDesktopFullscreenActivation', () => {
+  it('uses click-to-fullscreen mode for embedded desktop streams in compact viewports', () => {
+    expect(
+      shouldUseEmbeddedDesktopFullscreenActivation({
+        hasParentFullscreenToggle: true,
+        isFullscreenLike: false,
+        isPreview: false,
+        streamType: 'desktop',
+        viewportSize: { width: 800, height: 513 },
+      })
+    ).toBe(true);
+  });
+
+  it('does not hijack clicks once the embedded desktop stream is already fullscreen', () => {
+    expect(
+      shouldUseEmbeddedDesktopFullscreenActivation({
+        hasParentFullscreenToggle: true,
+        isFullscreenLike: true,
+        isPreview: false,
+        streamType: 'desktop',
+        viewportSize: { width: 390, height: 844 },
+      })
+    ).toBe(false);
+  });
+
+  it('does not change normal large desktop control surfaces', () => {
+    expect(
+      shouldUseEmbeddedDesktopFullscreenActivation({
+        hasParentFullscreenToggle: false,
+        isFullscreenLike: false,
+        isPreview: false,
+        streamType: 'desktop',
+        viewportSize: { width: 1280, height: 900 },
+      })
+    ).toBe(false);
+  });
+});
+
+describe('resolveStableDesktopSurfaceAspectRatio', () => {
+  it('rejects implausibly hyper-wide desktop metadata that would desync input mapping', () => {
+    expect(
+      resolveStableDesktopSurfaceAspectRatio('3440 / 900', { width: 3440, height: 900 })
+    ).toBeUndefined();
+  });
+
+  it('preserves normal desktop stream aspect ratios', () => {
+    expect(
+      resolveStableDesktopSurfaceAspectRatio('1920 / 1080', { width: 1920, height: 1080 })
+    ).toBe('1920 / 1080');
+  });
+
+  it('preserves common ultrawide desktop stream aspect ratios', () => {
+    expect(
+      resolveStableDesktopSurfaceAspectRatio('3440 / 1440', { width: 3440, height: 1440 })
+    ).toBe('3440 / 1440');
+  });
+});
+
+describe('resolveContainedDesktopSurfaceSize', () => {
+  it('preserves desktop aspect ratio when chat layout height is the limiting dimension', () => {
+    expect(resolveContainedDesktopSurfaceSize('1440 / 900', { width: 1384, height: 506 })).toEqual({
+      width: 810,
+      height: 506,
+    });
+  });
+
+  it('preserves desktop aspect ratio when viewport width is the limiting dimension', () => {
+    expect(resolveContainedDesktopSurfaceSize('1440 / 900', { width: 800, height: 800 })).toEqual({
+      width: 800,
+      height: 500,
+    });
+  });
 });
 
 describe('getLatestVisualFramePath', () => {

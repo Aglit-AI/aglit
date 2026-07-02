@@ -46,6 +46,8 @@ export interface UseVisualStreamInteractionParams {
   };
   /** Optional fallback when WebRTC direct input transport is unavailable */
   directInputFallback?: (payload: Record<string, unknown>) => Promise<void>;
+  /** Force reliable inputs through the fallback path while keeping volatile move traffic direct. */
+  forceReliableInputFallback?: boolean;
 }
 
 /** Click event parameters */
@@ -266,6 +268,7 @@ export function useVisualStreamInteraction({
   enabled = true,
   directInputTransport,
   directInputFallback,
+  forceReliableInputFallback = false,
 }: UseVisualStreamInteractionParams): UseVisualStreamInteractionResult {
   const directInputSequenceRef = useRef(0);
   const effectiveDirectInputStreamType = useMemo<VisualStreamType>(() => {
@@ -350,6 +353,9 @@ export function useVisualStreamInteraction({
       payload: Record<string, unknown>,
       options: { transport?: 'reliable' | 'volatile' } = {}
     ): boolean => {
+      if (forceReliableInputFallback && options.transport !== 'volatile') {
+        return false;
+      }
       if (!directInputTransport?.isReady(options.transport)) {
         return false;
       }
@@ -370,7 +376,7 @@ export function useVisualStreamInteraction({
         return false;
       }
     },
-    [buildDirectInputPayload, directInputTransport]
+    [buildDirectInputPayload, directInputTransport, forceReliableInputFallback]
   );
 
   const sendFallbackInput = useCallback(

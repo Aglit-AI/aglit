@@ -130,6 +130,30 @@ import {
   shouldBypassCodexPrewarmResume,
 } from './prewarm-resume-policy';
 
+const DEFAULT_PROVIDER_IDLE_TIMEOUT_MS = 90_000;
+const TASK_PROVIDER_IDLE_TIMEOUT_MS = 15 * 60_000;
+
+function hasUnresolvedSessionTodos(sessionPath: string): boolean {
+  try {
+    const todoPath = path.join(sessionPath, 'todo-list.json');
+    if (!fs.existsSync(todoPath)) {
+      return false;
+    }
+    const parsed = JSON.parse(fs.readFileSync(todoPath, 'utf-8')) as {
+      items?: Array<{ status?: unknown }>;
+    };
+    if (!Array.isArray(parsed.items)) {
+      return false;
+    }
+    return parsed.items.some(item => {
+      const status = typeof item?.status === 'string' ? item.status.trim().toLowerCase() : '';
+      return status !== 'completed' && status !== 'done' && status !== 'cancelled';
+    });
+  } catch {
+    return false;
+  }
+}
+
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
   ? console.log.bind(console)
@@ -768,6 +792,12 @@ const resolveWorkspaceRoot = (): string | null => {
 
   const cwd = path.resolve(process.cwd());
   return fs.existsSync(cwd) ? cwd : null;
+};
+
+const isAppBundleExecutableDirectory = (directory: string): boolean => {
+  const normalized = path.normalize(directory);
+  const marker = `${path.sep}Contents${path.sep}MacOS`;
+  return normalized.includes(`.app${marker}`) || normalized.endsWith(marker);
 };
 
 type IncomingRequestAttachment = Partial<SessionMessageAttachment> & {
@@ -3525,6 +3555,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let sessionConfigProviderSource: string | undefined;
       let sessionConfigWorkingDirectory: string | undefined;
       let sessionAglitReferenceId: string | undefined;
+      let sessionConfigTaskId: string | undefined;
+      let sessionConfigParentTaskId: string | undefined;
       if (fs.existsSync(sessionConfigPath)) {
         try {
           const rawConfig = fs.readFileSync(sessionConfigPath, 'utf-8');
@@ -3538,6 +3570,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             project?: string;
             workingDirectory?: string;
             workspaceId?: string;
+            taskId?: string;
+            parentTaskId?: string;
           };
           sessionConfigProviderSource =
             typeof parsed.providerSource === 'string' ? parsed.providerSource : undefined;
@@ -3562,12 +3596,25 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             '';
           if (configuredWorkingDirectory) {
             const resolvedWorkingDirectory = path.resolve(configuredWorkingDirectory);
-            if (fs.existsSync(resolvedWorkingDirectory)) {
+            if (isAppBundleExecutableDirectory(resolvedWorkingDirectory)) {
+              console.warn(
+                `[ProviderInvocationRouter] Ignoring app bundle executable directory from session-config workingDirectory: ${resolvedWorkingDirectory}`
+              );
+            } else if (fs.existsSync(resolvedWorkingDirectory)) {
               sessionConfigWorkingDirectory = resolvedWorkingDirectory;
             }
           }
           if (typeof parsed.workspaceId === 'string' && parsed.workspaceId.trim().length > 0) {
             sessionAglitReferenceId = parsed.workspaceId.trim();
+          }
+          if (typeof parsed.taskId === 'string' && parsed.taskId.trim().length > 0) {
+            sessionConfigTaskId = parsed.taskId.trim();
+          }
+          if (
+            typeof parsed.parentTaskId === 'string' &&
+            parsed.parentTaskId.trim().length > 0
+          ) {
+            sessionConfigParentTaskId = parsed.parentTaskId.trim();
           }
         } catch {
           // Ignore parse errors - will use agent/system defaults
@@ -4878,9 +4925,18 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
               let assistantOutputBuffer = '';
               let followUpLatencyMark: { deliveredAt: number; messageChars?: number } | null = null;
               let followUpFirstTextLogged = false;
+              const isTaskBackedSession = Boolean(sessionConfigTaskId || sessionConfigParentTaskId);
+              const defaultIdleTimeoutMs = isTaskBackedSession
+                ? TASK_PROVIDER_IDLE_TIMEOUT_MS
+                : DEFAULT_PROVIDER_IDLE_TIMEOUT_MS;
+              const configuredIdleTimeoutMs =
+                Number.parseInt(
+                  process.env.AGLIT_PROVIDER_IDLE_TIMEOUT_MS ?? String(defaultIdleTimeoutMs),
+                  10
+                ) || defaultIdleTimeoutMs;
               const invocationIdleTimeoutMs = Math.max(
-                30_000,
-                Number.parseInt(process.env.AGLIT_PROVIDER_IDLE_TIMEOUT_MS ?? '90000', 10) || 90_000
+                isTaskBackedSession ? TASK_PROVIDER_IDLE_TIMEOUT_MS : 30_000,
+                configuredIdleTimeoutMs
               );
               let invocationIdleTimeoutHandle: NodeJS.Timeout | null = null;
               let providerIdleTimeoutTriggered = false;
@@ -4906,6 +4962,19 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                     const idleMs = Math.max(0, Date.now() - lastActivity);
                     console.warn(
                       `⏱️ [ProviderInvocationRouter] Skipping provider idle timeout for session ${actualSessionId} because ${activeTools} tool(s) are still active (sessionIdle=${idleMs}ms)`
+                    );
+                    armInvocationIdleTimeout();
+                    return;
+                  }
+                  if (isTaskBackedSession && hasUnresolvedSessionTodos(sessionPath)) {
+                    const invocationEntry = getActiveProviderInvocations(true).find(
+                      entry => entry.sessionId === actualSessionId
+                    );
+                    const lastActivity =
+                      invocationEntry?.lastActivity ?? invocationEntry?.startTime ?? Date.now();
+                    const idleMs = Math.max(0, Date.now() - lastActivity);
+                    console.warn(
+                      `⏱️ [ProviderInvocationRouter] Skipping provider idle timeout for task session ${actualSessionId} with unresolved todos (sessionIdle=${idleMs}ms timeout=${invocationIdleTimeoutMs}ms)`
                     );
                     armInvocationIdleTimeout();
                     return;

@@ -342,6 +342,7 @@ module.exports = async function beforePack(context) {
     { name: 'sharp', required: true },
     { name: '@img/colour', required: true },
     { name: '@img/sharp-libvips-win32-x64', required: process.platform === 'win32' },
+    { name: '@img/sharp-win32-x64', required: process.platform === 'win32' },
     { name: 'better-sqlite3', required: process.platform === 'win32' },
     { name: 'node-pty', required: process.platform === 'win32' },
     { name: 'ws', required: process.platform === 'win32' },

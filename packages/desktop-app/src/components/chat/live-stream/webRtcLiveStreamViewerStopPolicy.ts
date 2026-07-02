@@ -23,5 +23,8 @@ export const shouldTerminateWebRtcSessionOnStop = (
   if (WEBRTC_TERMINATING_STOP_REASONS.has(reason)) {
     return true;
   }
-  return isMobileWebRtcClient() && reason.startsWith('soft-retry-');
+  // Soft retries are transient viewer/media recovery. Terminating the remote
+  // signaling session here causes mobile WebViews to churn through empty
+  // sessions while the host is still answering the previous offer.
+  return false;
 };

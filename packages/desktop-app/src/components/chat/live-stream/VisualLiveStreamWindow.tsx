@@ -1502,10 +1502,28 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
         void interaction.type({ text: e.key });
       } else if (e.key === 'Enter') {
         e.preventDefault();
-        void interaction.type({ text: '\r' });
+        void interaction.key({
+          key: 'enter',
+          reason: 'User Enter key press',
+          modifiers: {
+            shift: e.shiftKey || undefined,
+            control: e.ctrlKey || undefined,
+            option: e.altKey || undefined,
+            command: e.metaKey || undefined,
+          },
+        });
       } else if (e.key === 'Tab') {
         e.preventDefault();
-        void interaction.type({ text: '\t' });
+        void interaction.key({
+          key: 'tab',
+          reason: 'User Tab key press',
+          modifiers: {
+            shift: e.shiftKey || undefined,
+            control: e.ctrlKey || undefined,
+            option: e.altKey || undefined,
+            command: e.metaKey || undefined,
+          },
+        });
       }
       onKeyEvent?.({
         key: e.key,

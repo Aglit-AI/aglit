@@ -544,6 +544,61 @@ describe('Codex native stale invocation recovery', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('does not restart stale Codex sessions when the provider auth token is expired', async () => {
+    const sessionId = 'session-auth-expired';
+    const sessionPath = path.join(tempHome, 'sessions', sessionId);
+    const activeDir = process.env.AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR as string;
+    const streamId = `test-codex-auth-expired-${Date.now()}`;
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.mkdirSync(activeDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionPath, 'codex-cli.log'),
+      [
+        'Provided authentication token is expired. Please try signing in again',
+        'token_expired',
+        '{"event":"thread.started","thread_id":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"}',
+      ].join('\n'),
+      'utf8'
+    );
+    recordPath = path.join(activeDir, `${streamId}.json`);
+    fs.writeFileSync(
+      recordPath,
+      JSON.stringify({
+        streamId,
+        agentId: 'root-agent',
+        sessionId,
+        sessionPath,
+        startTime: Date.now() - 30_000,
+        provider: 'codex',
+        model: 'gpt-5',
+        codexSessionId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+        pid: 999_999_998,
+        ownerProcessPid: 999_999_999,
+        status: 'active',
+      }),
+      'utf8'
+    );
+    const fetchMock = jest.spyOn(globalThis, 'fetch' as any);
+    jest.spyOn(process, 'kill').mockImplementation((pid, signal) => {
+      if (signal === 0) {
+        const error = new Error('missing process') as NodeJS.ErrnoException;
+        error.code = 'ESRCH';
+        throw error;
+      }
+      return true;
+    });
+
+    const { hasRecentCodexAuthFailure, recoverStaleCodexProviderInvocations } = await import(
+      './chat-orchestrator-service'
+    );
+    expect(hasRecentCodexAuthFailure(sessionId)).toBe(true);
+
+    const result = await recoverStaleCodexProviderInvocations();
+
+    expect(result).toEqual({ attempted: 0, nativeStarted: 0, fallbackStarted: 0, failed: 0 });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('recovers recent inactive agent-scoped sessions using the agent folder name', async () => {
     const sessionPath = path.join(
       tempHome,

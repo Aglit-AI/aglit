@@ -38,6 +38,7 @@ import {
   detectTerminalShellKind,
   getBootstrapShellArgs,
 } from './terminal-shell-bootstrap';
+import { assessTerminalCommandResourceRisk } from './terminal-resource-guard';
 import type { DesktopAutomationTerminalProvider } from './desktop-automation-terminal-provider';
 import type {
   ExternalTerminalWindow,
@@ -677,6 +678,13 @@ export class TerminalService {
       throw new Error(
         `Working directory ${session.workingDirectory} is not within allowed directories.`
       );
+    }
+  }
+
+  private assertCommandResourceSafe(command: string): void {
+    const risk = assessTerminalCommandResourceRisk(command);
+    if (risk.blocked) {
+      throw new Error(risk.reason || 'Command blocked by terminal resource guard.');
     }
   }
 
@@ -1579,6 +1587,7 @@ export class TerminalService {
 
       this.ensureWorkingDirectoryAllowed(session);
       this.validateCommandPaths(command, session);
+      this.assertCommandResourceSafe(command);
 
       // Create command history entry
       const commandEntry: CommandHistoryEntry = {
@@ -1761,6 +1770,7 @@ export class TerminalService {
 
     this.ensureWorkingDirectoryAllowed(session);
     this.validateCommandPaths(command, session);
+    this.assertCommandResourceSafe(command);
 
     const commandSecurityOptions: TerminalSecurityOptions = {
       allowedCommands: session.allowedCommands,
@@ -1841,6 +1851,7 @@ export class TerminalService {
 
     this.ensureWorkingDirectoryAllowed(pseudoSession);
     this.validateCommandPaths(command, pseudoSession);
+    this.assertCommandResourceSafe(command);
 
     const commandSecurityOptions: TerminalSecurityOptions = {
       allowedCommands: allowedCommands,
@@ -2906,6 +2917,9 @@ This README is generated once per session and provides guidance for analyzing te
       if (pty) {
         const previousLength = session.ptyBacklog.length;
         const shouldRecordCommand = waitForOutput || input.includes('\n') || input.includes('\r');
+        if (shouldRecordCommand) {
+          this.assertCommandResourceSafe(input);
+        }
         const entry = shouldRecordCommand
           ? await this.addToTerminalBuffer(windowId, input, '')
           : undefined;
@@ -5121,6 +5135,9 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
     const pty = this.ensurePty(session);
     if (!pty) {
       throw new Error(`Interactive terminal not available for session ${windowId}`);
+    }
+    if (data.includes('\n') || data.includes('\r')) {
+      this.assertCommandResourceSafe(data);
     }
     pty.write(data);
     if (resolvedId !== windowId) {

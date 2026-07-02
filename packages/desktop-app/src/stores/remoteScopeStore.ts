@@ -239,16 +239,35 @@ export const useRemoteScopeStore = create<RemoteScopeState>(set => ({
     set(current => (current.authReady === authReady ? current : { ...current, authReady })),
   applyContext: payload => {
     const normalized = normalizeRemoteResolvedContext(payload);
+    const normalizedWorkspaceId = normalized?.workspaceId?.trim() || null;
+    const normalizedDeviceId = normalized?.deviceId?.trim() || null;
+    let appliedContext: RemoteResolvedContext | null = null;
     set(current => {
-      if (areContextsEqual(current.activeContext, normalized)) {
+      const workspaceId = current.workspaceId || normalizedWorkspaceId;
+      const deviceId = current.deviceId || normalizedDeviceId;
+      const nextScope = { workspaceId, deviceId };
+      const nextContext = isContextCompatibleWithScope(normalized, nextScope) ? normalized : null;
+      appliedContext = nextContext;
+      if (
+        current.workspaceId === workspaceId &&
+        current.deviceId === deviceId &&
+        areContextsEqual(current.activeContext, nextContext)
+      ) {
         return current;
+      }
+      if (workspaceId && current.workspaceId !== workspaceId) {
+        useSelectedWorkspaceStore
+          .getState()
+          .setSelectedWorkspaceId(workspaceId, { selectionMode: 'auto' });
       }
       return {
         ...current,
-        activeContext: normalized,
+        workspaceId,
+        deviceId,
+        activeContext: nextContext,
       };
     });
-    return normalized;
+    return appliedContext;
   },
   clearContext: () => {
     set(current => {

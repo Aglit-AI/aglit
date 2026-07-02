@@ -1,7 +1,6 @@
 import {
   buildRemoteBrowserRoutePath,
   getLocalAppPublicOrigin,
-  getProductionAppOrigin,
   isLoopbackHostname,
   isVanityWorkspaceHostname,
 } from '@aglit-ai/types';
@@ -13,6 +12,8 @@ const isLocalDevHostname = (hostname: string): boolean => {
     normalized.endsWith('.localhost')
   );
 };
+
+const PRODUCTION_LOGIN_ORIGIN = 'https://app.aglit.ai';
 
 const readTrimmedSearchParam = (url: URL, key: string): string | null => {
   const value = url.searchParams.get(key);
@@ -116,7 +117,7 @@ export const buildRemoteWorkspaceLoginUrl = (
   const workspaceUrl = new URL(currentUrl);
   const loginOrigin = isLocalDevHostname(workspaceUrl.hostname)
     ? (options?.localAppOrigin ?? getLocalAppPublicOrigin())
-    : (options?.productionAppOrigin ?? getProductionAppOrigin());
+    : (options?.productionAppOrigin ?? PRODUCTION_LOGIN_ORIGIN);
   const loginUrl = new URL('/', loginOrigin);
   loginUrl.searchParams.set('redirectTo', normalizeUserFacingRemoteRedirectTarget(currentUrl));
   loginUrl.searchParams.set('login', '1');

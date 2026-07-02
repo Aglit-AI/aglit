@@ -6,6 +6,7 @@ import { readMetaContent } from '../config/api-auth-storage';
 import { isRemoteDevHostLocation, matchRemoteRoute } from '../config/remote-route-paths';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
+import { useRemoteWorkspaceSelectionStore } from '../stores/remoteWorkspaceSelectionStore';
 
 const REMOTE_SCOPED_VIEWS = new Set<View>([
   'new-chat',
@@ -331,10 +332,18 @@ export function navigateToRemoteScopedChatSession(
   options?: {
     mode?: ChatUIMode;
     agentId?: string;
+    deviceId?: string | null;
+    workspaceId?: string | null;
   }
 ): void {
   const state = useRemoteRouteStore.getState();
-  if (!state.workspaceId) {
+  const selection = useRemoteWorkspaceSelectionStore.getState();
+  const optionWorkspaceId =
+    typeof options?.workspaceId === 'string' ? options.workspaceId.trim() : '';
+  const optionDeviceId = typeof options?.deviceId === 'string' ? options.deviceId.trim() : '';
+  const workspaceId = optionWorkspaceId || state.workspaceId || selection.workspaceId;
+  const deviceId = optionDeviceId || state.deviceId || selection.deviceId;
+  if (!workspaceId || !deviceId) {
     return;
   }
 
@@ -344,14 +353,16 @@ export function navigateToRemoteScopedChatSession(
   }
   const trimmedAgentId = typeof options?.agentId === 'string' ? options.agentId.trim() : '';
   state.pushRoute({
+    deviceId,
+    workspaceId,
     view: 'chat',
     sessionId: trimmedSessionId,
     mode: options?.mode === 'voice' ? 'voice' : 'text',
-    agentId: state.workspaceId && trimmedAgentId === ROOT_AGENT_ID ? null : trimmedAgentId || null,
+    agentId: trimmedAgentId === ROOT_AGENT_ID ? null : trimmedAgentId || null,
     sessionInitAgentId: trimmedAgentId || null,
   });
   notifyRemoteChatSessionChanged(
     trimmedSessionId,
-    state.workspaceId && trimmedAgentId === ROOT_AGENT_ID ? null : trimmedAgentId || null
+    trimmedAgentId === ROOT_AGENT_ID ? null : trimmedAgentId || null
   );
 }

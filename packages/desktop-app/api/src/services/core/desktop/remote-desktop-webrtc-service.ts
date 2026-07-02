@@ -821,11 +821,12 @@ export class RemoteDesktopWebRtcService {
         if (!samePid && !isProcessAlive(ownerPid)) {
           return new Map();
         }
-        if (samePid && parsed.processStartedAt !== this.processStartedAt) {
-          if (this.explicitProcessStartedAt) {
-            return new Map();
-          }
-          return new Map(this.sessions);
+        if (
+          samePid &&
+          parsed.processStartedAt !== this.processStartedAt &&
+          this.explicitProcessStartedAt
+        ) {
+          return new Map();
         }
         const entries =
           parsed &&
@@ -897,11 +898,12 @@ export class RemoteDesktopWebRtcService {
                 this.diskSessionCache = null;
                 return new Map();
               }
-              if (samePid && parsedLegacy.processStartedAt !== this.processStartedAt) {
-                if (this.explicitProcessStartedAt) {
-                  return new Map();
-                }
-                return new Map(this.sessions);
+              if (
+                samePid &&
+                parsedLegacy.processStartedAt !== this.processStartedAt &&
+                this.explicitProcessStartedAt
+              ) {
+                return new Map();
               }
               const entries =
                 parsedLegacy.sessions && typeof parsedLegacy.sessions === 'object'
@@ -1000,11 +1002,12 @@ export class RemoteDesktopWebRtcService {
       if (!samePid && !isProcessAlive(ownerPid)) {
         return new Map();
       }
-      if (samePid && parsed.processStartedAt !== this.processStartedAt) {
-        if (this.explicitProcessStartedAt) {
-          return new Map();
-        }
-        return new Map(this.sessions);
+      if (
+        samePid &&
+        parsed.processStartedAt !== this.processStartedAt &&
+        this.explicitProcessStartedAt
+      ) {
+        return new Map();
       }
       const entries =
         parsed.sessions && typeof parsed.sessions === 'object'
@@ -1560,6 +1563,8 @@ export class RemoteDesktopWebRtcService {
     createdAt: number;
     updatedAt: number;
     discoveryUpdatedAt: number;
+    hostLastSeenAt?: number;
+    viewerLastSeenAt?: number;
     hasAnswer: boolean;
     target?: RemoteDesktopWebRtcSessionTarget;
   }> {
@@ -1591,6 +1596,12 @@ export class RemoteDesktopWebRtcService {
           typeof session.discoveryUpdatedAt === 'number'
             ? session.discoveryUpdatedAt
             : session.updatedAt,
+        ...(typeof session.hostLastSeenAt === 'number'
+          ? { hostLastSeenAt: session.hostLastSeenAt }
+          : {}),
+        ...(typeof session.viewerLastSeenAt === 'number'
+          ? { viewerLastSeenAt: session.viewerLastSeenAt }
+          : {}),
         hasAnswer: Boolean(session.answerSdp),
         target: session.target,
       }));
