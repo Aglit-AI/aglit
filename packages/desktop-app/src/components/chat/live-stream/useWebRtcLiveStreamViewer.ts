@@ -72,6 +72,8 @@ const WEBRTC_FOCUS_RETRY_COOLDOWN_MS = 1_000;
 const WEBRTC_ACTIVE_RECONNECT_INTERVAL_MS = 10_000;
 const WEBRTC_RECONNECT_REQUEST_COOLDOWN_MS = 30_000;
 const WEBRTC_TRANSIENT_STARTUP_RETRY_MS = 12_000;
+const WEBRTC_STALE_CONNECTING_RESTART_GRACE_MS = 25_000;
+const MOBILE_WEBRTC_STALE_CONNECTING_RESTART_GRACE_MS = 45_000;
 const WEBRTC_MEDIA_PROGRESS_GRACE_MS = 20_000;
 const WEBRTC_MEDIA_PROGRESS_POLL_MS = 2_000;
 const WEBRTC_MEDIA_STALLED_SAMPLE_LIMIT = 8;
@@ -615,6 +617,7 @@ export const useWebRtcLiveStreamViewer = ({
   const webRtcInputChannelRestartTimerRef = useRef<number | null>(null);
   const webRtcStartupRetryTimerRef = useRef<number | null>(null);
   const webRtcLastReconnectRequestAtRef = useRef(0);
+  const webRtcStartAttemptStartedAtRef = useRef(0);
   const viewerQualityLastSampleRef = useRef<ViewerQualityStatsSample | null>(null);
   const isTerminalWebRtcHostError = useCallback(
     (payload: { message?: string; code?: string } | null): boolean => {
@@ -800,6 +803,7 @@ export const useWebRtcLiveStreamViewer = ({
       webRtcInputVolatileChannelRef.current = null;
       webRtcSessionIdRef.current = null;
       webRtcSinceRef.current = 0;
+      webRtcStartAttemptStartedAtRef.current = 0;
       viewerStartAttemptKeyRef.current = null;
       // Browser viewers can rerender during healthy reconnects, so soft retries keep
       // their signaling session. Hard stops delete it so the desktop host can stop capture.
@@ -913,6 +917,7 @@ export const useWebRtcLiveStreamViewer = ({
       return;
     }
     webRtcStaleSessionStoppedRef.current = false;
+    webRtcStartAttemptStartedAtRef.current = Date.now();
     recordViewerDebugStep('start-requested', {
       remoteRuntimeAuthReady,
       shouldUseDedicatedWebRtc,
@@ -3071,20 +3076,54 @@ export const useWebRtcLiveStreamViewer = ({
         });
         return;
       }
-      if (
+      const peer = webRtcPeerRef.current;
+      const staleConnectingStartedAt = webRtcStartAttemptStartedAtRef.current;
+      const connectedViewer =
         webRtcConnectedRef.current ||
+        peer?.connectionState === 'connected' ||
+        peer?.iceConnectionState === 'connected' ||
+        peer?.iceConnectionState === 'completed';
+      const waitingForStartup =
+        staleConnectingStartedAt > 0 &&
+        !connectedViewer &&
+        (webRtcStartingRef.current || Boolean(peer) || Boolean(webRtcSessionIdRef.current));
+      const staleConnectingGraceMs = isMobileWebRtcClient()
+        ? MOBILE_WEBRTC_STALE_CONNECTING_RESTART_GRACE_MS
+        : WEBRTC_STALE_CONNECTING_RESTART_GRACE_MS;
+      if (waitingForStartup && Date.now() - staleConnectingStartedAt > staleConnectingGraceMs) {
+        recordViewerDebugStep('active-reconnect-stale-connecting', {
+          staleConnectingGraceMs,
+          hasPeer: Boolean(peer),
+          hasWebRtcSessionId: Boolean(webRtcSessionIdRef.current),
+          connectionState: peer?.connectionState ?? null,
+          iceConnectionState: peer?.iceConnectionState ?? null,
+        });
+        stopWebRtcViewer({
+          reason: 'active-reconnect-stale-connecting',
+          preserveRemoteStream: true,
+          terminateRemoteSession: false,
+        });
+        requestRateLimitedWebRtcReconnect('active-reconnect-stale-connecting', {
+          bootstrapping: true,
+          clearUnavailable: true,
+          ignoreCooldown: true,
+        });
+        return;
+      }
+      if (
+        connectedViewer ||
         webRtcStartingRef.current ||
         webRtcRestartTimerRef.current != null ||
         webRtcConnectTimeoutRef.current != null
       ) {
         return;
       }
-      if (!webRtcUnavailableMessage && webRtcPeerRef.current) {
+      if (!webRtcUnavailableMessage && peer) {
         return;
       }
       recordViewerDebugStep('active-reconnect-requested', {
         hasUnavailableState: Boolean(webRtcUnavailableMessage),
-        hasPeer: Boolean(webRtcPeerRef.current),
+        hasPeer: Boolean(peer),
         hasWebRtcSessionId: Boolean(webRtcSessionIdRef.current),
       });
       requestRateLimitedWebRtcReconnect('active-reconnect', {
