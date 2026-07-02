@@ -724,6 +724,25 @@ const resolveManagedRegistryDeviceMetadata = (
             ...(typeof workspace.companyName === 'string' && workspace.companyName.trim().length > 0
               ? { companyName: workspace.companyName.trim() }
               : {}),
+            ...(typeof workspace.companyLogoUrl === 'string' &&
+            workspace.companyLogoUrl.trim().length > 0
+              ? { companyLogoUrl: workspace.companyLogoUrl.trim() }
+              : {}),
+            ...(typeof workspace.primaryAssistantAgentId === 'string' &&
+            workspace.primaryAssistantAgentId.trim().length > 0
+              ? { primaryAssistantAgentId: workspace.primaryAssistantAgentId.trim() }
+              : {}),
+            ...(typeof workspace.primaryAssistantName === 'string' &&
+            workspace.primaryAssistantName.trim().length > 0
+              ? { primaryAssistantName: workspace.primaryAssistantName.trim() }
+              : {}),
+            ...(typeof workspace.primaryAssistantShortDescription === 'string' &&
+            workspace.primaryAssistantShortDescription.trim().length > 0
+              ? { primaryAssistantShortDescription: workspace.primaryAssistantShortDescription.trim() }
+              : {}),
+            ...(Array.isArray(workspace.primaryAssistantExamplePhrases)
+              ? { primaryAssistantExamplePhrases: workspace.primaryAssistantExamplePhrases }
+              : {}),
             ...(asRecord(workspace.runtimeConfig)
               ? { runtimeConfig: workspace.runtimeConfig }
               : {}),
@@ -875,6 +894,18 @@ const normalizeManagedRegistryWorkspaceRecord = (
       : {}),
     ...(typeof workspace.companyLogoUrl === 'string' && workspace.companyLogoUrl.trim().length > 0
       ? { companyLogoUrl: workspace.companyLogoUrl.trim() }
+      : {}),
+    ...(typeof workspace.primaryAssistantAgentId === 'string' &&
+    workspace.primaryAssistantAgentId.trim().length > 0
+      ? { primaryAssistantAgentId: workspace.primaryAssistantAgentId.trim() }
+      : {}),
+    ...(typeof workspace.primaryAssistantName === 'string' &&
+    workspace.primaryAssistantName.trim().length > 0
+      ? { primaryAssistantName: workspace.primaryAssistantName.trim() }
+      : {}),
+    ...(typeof workspace.primaryAssistantShortDescription === 'string' &&
+    workspace.primaryAssistantShortDescription.trim().length > 0
+      ? { primaryAssistantShortDescription: workspace.primaryAssistantShortDescription.trim() }
       : {}),
     ...(asRecord(workspace.runtimeConfig) ? { runtimeConfig: workspace.runtimeConfig } : {}),
     remoteAccessAllowedEmailPatterns: normalizeRemoteAccessAllowedEmailPatterns(
@@ -2899,6 +2930,9 @@ const attachAvailableDevicesToAuthPayload = (
           }
           const isReachableSelectedDevice =
             reachableDeviceId.length > 0 && remoteDeviceIdsMatch(deviceId, reachableDeviceId);
+          const isSelectedManagedRegistryDevice =
+            isReachableSelectedDevice &&
+            (device as { managedByRegistry?: unknown }).managedByRegistry === true;
           const lastSeen =
             typeof device.lastSeen === 'string' && device.lastSeen.trim().length > 0
               ? device.lastSeen.trim()
@@ -2910,7 +2944,10 @@ const attachAvailableDevicesToAuthPayload = (
           return {
             deviceId,
             deviceName,
-            isHealthy: isReachableSelectedDevice || isRemoteDeviceHealthy(device, now),
+            isHealthy:
+              isReachableSelectedDevice ||
+              isSelectedManagedRegistryDevice ||
+              isRemoteDeviceHealthy(device, now),
             ...(Array.isArray(device.agentEmailBoxes) && device.agentEmailBoxes.length > 0
               ? { agentEmailBoxes: device.agentEmailBoxes }
               : {}),
@@ -2953,7 +2990,11 @@ const buildPublicRemoteBootstrapPayload = (options: {
 }): PublicRemoteBootstrapPayload => {
   const payload = attachAvailableDevicesToAuthPayload(
     attachDeviceInfoToAuthPayload({}, options.selectedDevice ?? null),
-    options.devices ?? null
+    options.devices ?? null,
+    {
+      reachableDeviceId:
+        options.selectedDevice?.deviceId ?? options.requestedDeviceId ?? null,
+    }
   );
   const rawAvailableDevices = Array.isArray(payload.availableDevices)
     ? (payload.availableDevices as PublicRemoteBootstrapDevice[])

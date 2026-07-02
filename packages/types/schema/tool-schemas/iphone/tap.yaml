@@ -13,6 +13,10 @@ $defs:
         type: number
       selector:
         type: string
+        description: Optional accessibility selector or label to tap with WebDriverAgent.
+      using:
+        type: string
+        description: Optional WDA locator strategy for selector, defaults to accessibility id.
       bridgeUrl:
         type: string
     required: [action]

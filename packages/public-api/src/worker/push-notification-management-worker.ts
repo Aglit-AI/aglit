@@ -344,6 +344,13 @@ export const createPushNotificationManagementWorker = (
         }
       }
 
+      const persistLatestNotification = async (payload: PushNotificationPayload) => {
+        const latestKey = `${deps.pushLatestNotificationPrefix}${userId}`;
+        await env.PUSH_DEVICES.put(latestKey, JSON.stringify(buildLatestNotificationRecord(payload)), {
+          expirationTtl: 60 * 60 * 24 * 7,
+        });
+      };
+
       for (const deviceId of deviceIds) {
         const deviceKey = `${deps.pushDevicePrefix}${userId}:${deviceId}`;
         const deviceData = await env.PUSH_DEVICES.get(deviceKey);
@@ -373,6 +380,7 @@ export const createPushNotificationManagementWorker = (
           if (result.success) {
             successCount += 1;
             results.push({ deviceId, success: true });
+            await persistLatestNotification(payloadForDevice);
             device.lastNotificationAt = new Date().toISOString();
             await env.PUSH_DEVICES.put(deviceKey, JSON.stringify(device));
           } else {
@@ -395,6 +403,7 @@ export const createPushNotificationManagementWorker = (
           if (result.success) {
             successCount += 1;
             results.push({ deviceId, success: true });
+            await persistLatestNotification(payloadForDevice);
             device.lastNotificationAt = new Date().toISOString();
             await env.PUSH_DEVICES.put(deviceKey, JSON.stringify(device));
           } else {
@@ -413,12 +422,7 @@ export const createPushNotificationManagementWorker = (
             continue;
           }
 
-          const latestKey = `${deps.pushLatestNotificationPrefix}${userId}`;
-          await env.PUSH_DEVICES.put(
-            latestKey,
-            JSON.stringify(buildLatestNotificationRecord(payloadForDevice)),
-            { expirationTtl: 60 * 60 * 24 * 7 }
-          );
+          await persistLatestNotification(payloadForDevice);
 
           const result = await deps.sendWebPushNotification(
             c.env,

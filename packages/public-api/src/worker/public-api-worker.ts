@@ -39,6 +39,7 @@ import {
 import type { DatadogLogsEnv } from '../core/datadog-logs';
 import type { DatadogMetricsEnv } from '../core/datadog-metrics';
 import { createRequestObservabilityMiddleware } from './middleware/request-observability';
+import { getGmailSendFromEmail, sendGmailRawMessage } from './gmail-send-service';
 
 interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   USER_REGISTRY: KVNamespace;
@@ -143,6 +144,8 @@ const CORS_EXPOSE_HEADERS =
   'Content-Type, Set-Cookie, X-Aglit-Encrypted, X-Aglit-Server-Encryption-Key, X-Aglit-Proxied-Origin';
 const CORS_MAX_AGE = '86400';
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const DEMO_REQUEST_NOTIFICATION_RECIPIENT = 'allen@aglit.ai';
+const DEMO_REQUEST_NOTIFICATION_FROM = 'no-reply@aglit.ai';
 const DEV_REMOTE_SURFACE_ROOT_ASSET_PATHS = new Set([
   '/favicon.png',
   '/logo-icon.png',
@@ -399,6 +402,7 @@ app.get('/devices', c => serveRemoteDeviceSurfaceAsset(c, '/index.html'));
 app.get('/devices/*', c => serveRemoteDeviceSurfaceAsset(c, '/index.html'));
 app.on('HEAD', '/devices', c => serveRemoteDeviceSurfaceAsset(c, '/index.html'));
 app.on('HEAD', '/devices/*', c => serveRemoteDeviceSurfaceAsset(c, '/index.html'));
+app.post('/api/demo-requests', handleDemoRequest);
 
 // Mount service-specific workers with their path prefixes.
 // userManagementApp also owns top-level routes like /auth/email/* and /me/*.
@@ -458,21 +462,151 @@ type DemoRequestRecord = {
   lastRequestedAt: string;
   requestCount: number;
   source: string;
+  requestType: 'whitelist' | 'hire_employee';
   maxAnnualCommitUsd?: number;
   computerCount?: number;
+  workflowDescription?: string;
+  workflowFrequency?: string;
 };
 
-app.post('/api/demo-requests', async c => {
+const normalizeDemoRequestType = (value: unknown): DemoRequestRecord['requestType'] =>
+  value === 'hire_employee' ? 'hire_employee' : 'whitelist';
+
+const normalizeBoundedText = (value: unknown, maxLength: number): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const normalized = value.trim().replace(/\r\n/g, '\n');
+  if (!normalized) {
+    return null;
+  }
+  return normalized.slice(0, maxLength);
+};
+
+const escapeHtml = (value: string): string =>
+  value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+const sanitizeHeaderValue = (value: string): string =>
+  value.replace(/\r/g, ' ').replace(/\n/g, ' ').trim();
+
+const buildMimeMessage = (payload: {
+  from: string;
+  to: string;
+  subject: string;
+  text: string;
+  html: string;
+}): string => {
+  const boundary = `aglit_demo_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+  const headers = [
+    `From: ${sanitizeHeaderValue(payload.from)}`,
+    `To: ${sanitizeHeaderValue(payload.to)}`,
+    `Subject: ${sanitizeHeaderValue(payload.subject)}`,
+    'MIME-Version: 1.0',
+    `Content-Type: multipart/alternative; boundary="${boundary}"`,
+    '',
+  ];
+
+  const parts = [
+    `--${boundary}`,
+    'Content-Type: text/plain; charset="UTF-8"',
+    'Content-Transfer-Encoding: 7bit',
+    '',
+    payload.text,
+    `--${boundary}`,
+    'Content-Type: text/html; charset="UTF-8"',
+    'Content-Transfer-Encoding: 7bit',
+    '',
+    payload.html,
+    `--${boundary}--`,
+    '',
+  ];
+
+  return [...headers, ...parts].join('\r\n');
+};
+
+const isDemoRequestNotificationEmailConfigured = (env: Env): boolean =>
+  Boolean(
+    env.GOOGLE_GMAIL_SEND_DELEGATED_USER_EMAIL?.trim() &&
+    ((env.GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_JSON?.trim() ?? '').length > 0 ||
+      ((env.GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_CLIENT_EMAIL?.trim() ?? '').length > 0 &&
+        (env.GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_PRIVATE_KEY?.trim() ?? '').length > 0))
+  );
+
+const sendDemoRequestNotificationEmail = async (env: Env, record: DemoRequestRecord) => {
+  if (!isDemoRequestNotificationEmailConfigured(env)) {
+    if (env.ENVIRONMENT !== 'test') {
+      console.warn(
+        '[PublicApi] Skipping demo request notification email: Gmail sending is not configured.'
+      );
+    }
+    return;
+  }
+
+  const requestLabel =
+    record.requestType === 'hire_employee' ? 'Hire employee request' : 'Whitelist request';
+  const fields: Array<[string, string]> = [
+    ['Type', requestLabel],
+    ['Email', record.email],
+    ['Source', record.source],
+    ['Request count', String(record.requestCount)],
+    ['Requested at', record.lastRequestedAt],
+  ];
+  if (typeof record.maxAnnualCommitUsd === 'number') {
+    fields.push(['Annual budget', `$${record.maxAnnualCommitUsd.toLocaleString('en-US')}`]);
+  }
+  if (typeof record.computerCount === 'number') {
+    fields.push(['Computer count', String(record.computerCount)]);
+  }
+  if (record.workflowFrequency) {
+    fields.push(['Workflow frequency', record.workflowFrequency]);
+  }
+  if (record.workflowDescription) {
+    fields.push(['Workflows', record.workflowDescription]);
+  }
+
+  const text = fields.map(([label, value]) => `${label}: ${value}`).join('\n');
+  const htmlRows = fields
+    .map(
+      ([label, value]) =>
+        `<tr><th align="left" style="padding:6px 12px 6px 0;vertical-align:top;">${escapeHtml(
+          label
+        )}</th><td style="padding:6px 0;white-space:pre-wrap;">${escapeHtml(value)}</td></tr>`
+    )
+    .join('');
+
+  const raw = buildMimeMessage({
+    from: getGmailSendFromEmail(env, DEMO_REQUEST_NOTIFICATION_FROM),
+    to: DEMO_REQUEST_NOTIFICATION_RECIPIENT,
+    subject: `Aglit ${requestLabel}: ${record.email}`,
+    text,
+    html: `<table>${htmlRows}</table>`,
+  });
+
+  await sendGmailRawMessage(env, raw);
+};
+
+async function handleDemoRequest(c: any) {
   let payload: {
     email?: string;
+    requestType?: unknown;
     maxAnnualCommitUsd?: unknown;
     computerCount?: unknown;
+    workflowDescription?: unknown;
+    workflowFrequency?: unknown;
   } | null = null;
   try {
     payload = (await c.req.json()) as {
       email?: string;
+      requestType?: unknown;
       maxAnnualCommitUsd?: unknown;
       computerCount?: unknown;
+      workflowDescription?: unknown;
+      workflowFrequency?: unknown;
     };
   } catch {
     return c.json(
@@ -494,6 +628,7 @@ app.post('/api/demo-requests', async c => {
       400
     );
   }
+  const requestType = normalizeDemoRequestType(payload?.requestType);
 
   const normalizePositiveInteger = (value: unknown): number | null => {
     if (value === undefined || value === null || value === '') {
@@ -528,8 +663,40 @@ app.post('/api/demo-requests', async c => {
     );
   }
 
+  const workflowDescription = normalizeBoundedText(payload?.workflowDescription, 4000);
+  const workflowFrequency = normalizeBoundedText(payload?.workflowFrequency, 1000);
+  if (requestType === 'hire_employee') {
+    if (typeof maxAnnualCommitUsd !== 'number') {
+      return c.json(
+        {
+          error: 'Bad Request',
+          message: 'maxAnnualCommitUsd is required for hire_employee requests.',
+        },
+        400
+      );
+    }
+    if (!workflowDescription) {
+      return c.json(
+        {
+          error: 'Bad Request',
+          message: 'workflowDescription is required for hire_employee requests.',
+        },
+        400
+      );
+    }
+    if (!workflowFrequency) {
+      return c.json(
+        {
+          error: 'Bad Request',
+          message: 'workflowFrequency is required for hire_employee requests.',
+        },
+        400
+      );
+    }
+  }
+
   const requestTimestamp = new Date().toISOString();
-  const key = `demo-request:${normalizedEmail}`;
+  const key = `demo-request:${requestType}:${normalizedEmail}`;
   const existing = await c.env.DEMO_REQUESTS.get(key, 'json');
   const existingRecord = (
     existing && typeof existing === 'object' ? existing : null
@@ -549,21 +716,30 @@ app.post('/api/demo-requests', async c => {
         ? Math.max(1, existingRecord.requestCount + 1)
         : 1,
     source,
+    requestType,
     ...(typeof maxAnnualCommitUsd === 'number' ? { maxAnnualCommitUsd } : {}),
     ...(typeof computerCount === 'number' ? { computerCount } : {}),
+    ...(workflowDescription ? { workflowDescription } : {}),
+    ...(workflowFrequency ? { workflowFrequency } : {}),
   };
 
   await c.env.DEMO_REQUESTS.put(key, JSON.stringify(record));
+  try {
+    await sendDemoRequestNotificationEmail(c.env, record);
+  } catch (error) {
+    console.error('[PublicApi] Failed to send demo request notification email:', error);
+  }
 
   return c.json(
     {
       ok: true,
       email: normalizedEmail,
       requestedAt: requestTimestamp,
+      requestType,
     },
     201
   );
-});
+}
 
 // Apple Sign In callback handler
 // Apple uses response_mode=form_post, so this receives a POST with form data

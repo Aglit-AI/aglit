@@ -803,17 +803,14 @@ describe('User management auth routes', () => {
     expect(listResponse.status).toBe(200);
     const listPayload = (await listResponse.json()) as {
       devices?: Array<{
-        agentEmailBoxes?: Array<{ agentId?: string; actualEmail?: string; emailAlias?: string }>;
-      }>;
-      registrations?: Array<{
+        deviceId?: string;
+        lastDesktopFrameUrl?: string;
+        lastDesktopFrameUpdatedAt?: string;
         agentEmailBoxes?: Array<{ agentId?: string; actualEmail?: string; emailAlias?: string }>;
       }>;
     };
     const listedDevice = listPayload.devices?.find(device =>
       device.agentEmailBoxes?.some(box => box.actualEmail === 'lucas-device@aglit.ai')
-    );
-    const listedRegistration = listPayload.registrations?.find(registration =>
-      registration.agentEmailBoxes?.some(box => box.actualEmail === 'lucas-device@aglit.ai')
     );
     expect(listedDevice?.agentEmailBoxes).toEqual([
       {
@@ -822,13 +819,75 @@ describe('User management auth routes', () => {
         emailAlias: 'lucas@aglit.ai',
       },
     ]);
-    expect(listedRegistration?.agentEmailBoxes).toEqual([
+    const latestFrameUrl = new URL(listedDevice?.lastDesktopFrameUrl ?? '', 'https://app.aglit.ai');
+    expect(latestFrameUrl.pathname).toBe(
+      '/remote-access/api/session-assets/sessions/device-latest-frame/desktop/latest.png'
+    );
+    expect(latestFrameUrl.searchParams.get('agentId')).toBe('root-agent');
+    expect(latestFrameUrl.searchParams.get('deviceId')).toBe('device-demo-mac');
+    expect(listedDevice?.lastDesktopFrameUpdatedAt).toEqual(expect.any(String));
+  });
+
+  it('enriches managed workspace device list metadata from generated workspace records', async () => {
+    const env = createEnv();
+    authState.session = {
+      sessionId: 'session-123',
+      userId: 'google_100000000000000000001',
+      email: 'allen@aglit.ai',
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      isValid: true,
+      csrfToken: 'csrf-token',
+    };
+
+    await putUserRecord(env, {
+      id: 'google_100000000000000000001',
+      email: 'allen@aglit.ai',
+    });
+
+    const listResponse = await app.request(
+      '/me/devices',
       {
-        agentId: 'aglit-lucas-agent',
-        actualEmail: 'lucas-device@aglit.ai',
-        emailAlias: 'lucas@aglit.ai',
+        method: 'GET',
+        headers: {
+          Cookie: sessionCookie,
+        },
       },
-    ]);
+      env
+    );
+
+    expect(listResponse.status).toBe(200);
+    const listPayload = (await listResponse.json()) as {
+      devices?: Array<{
+        deviceId?: string;
+        deviceName?: string;
+        managedWorkspaces?: Array<{
+          workspaceId?: string;
+          companyName?: string;
+          taskIdPrefix?: string;
+          primaryAssistantAgentId?: string;
+          primaryAssistantName?: string;
+          primaryAssistantShortDescription?: string;
+          primaryAssistantExamplePhrases?: string[];
+        }>;
+      }>;
+    };
+    const agleDevice = listPayload.devices?.find(
+      device => device.deviceId === '6274c588cc041450'
+    );
+    const aglitWorkspace = agleDevice?.managedWorkspaces?.find(
+      workspace => workspace.workspaceId === '5c380cb04542b8c3a1d56ae108cd7c7d'
+    );
+
+    expect(agleDevice?.deviceName).toBe('Agle');
+    expect(aglitWorkspace).toMatchObject({
+      companyName: 'Aglit AI',
+      taskIdPrefix: 'AGLE',
+      primaryAssistantAgentId: 'aglit-agle-agent',
+      primaryAssistantName: 'Agle',
+      primaryAssistantShortDescription: 'Principal Mac and iOS engineer for Aglit.',
+    });
+    expect(aglitWorkspace?.primaryAssistantExamplePhrases?.length).toBeGreaterThan(0);
   });
 
   it('returns demo ineligible when the user email domain is not allow-listed', async () => {

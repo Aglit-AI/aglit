@@ -34,8 +34,8 @@ export interface GeneratedPublicApiRoutes {
     output: components['schemas']['GenericObject'];
   };
   '/demo-requests': {
-    input: {};
-    output: components['schemas']['GenericObject'];
+    input: components['schemas']['PublicApiDemoRequest'];
+    output: components['schemas']['PublicApiDemoRequestResponse'];
   };
   '/models/:proxyPath': {
     input: {

@@ -1,0 +1,30 @@
+$defs:
+  P1IphoneSourceInput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: source
+      udid:
+        type: string
+        description: Optional iPhone UDID. Defaults to the first connected bridge device.
+      bundleId:
+        type: string
+        description: Optional app bundle ID for the WDA session.
+      bridgeUrl:
+        type: string
+    required: [action]
+    additionalProperties: true
+  P1IphoneSourceOutput:
+    type: object
+    properties:
+      action:
+        type: string
+        const: source
+      success:
+        type: boolean
+      source:
+        type: string
+        description: iOS accessibility XML returned by WebDriverAgent.
+    required: [action, success]
+    additionalProperties: true

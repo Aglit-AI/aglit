@@ -3608,6 +3608,52 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
     expect(body).not.toContain('"selectedDeviceName":"Shared Desktop"');
   });
 
+  it('includes Eglit assistant metadata in authenticated scoped page bootstrap', async () => {
+    authState.session = {
+      sessionId: 'session-aglit-eglit',
+      userId: 'google_100000000000000000001',
+      email: 'allen@aglit.ai',
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      isValid: true,
+      csrfToken: 'csrf-token',
+    };
+    authState.csrfValid = true;
+
+    const app = createApp();
+    const env = {
+      ...createProdEnv(),
+      ASSETS: {
+        fetch: jest.fn(
+          async () =>
+            new Response('<!DOCTYPE html><html><head></head><body>workspace-page</body></html>', {
+              status: 200,
+              headers: { 'content-type': 'text/html; charset=utf-8' },
+            })
+        ),
+      },
+    };
+
+    const response = await app.request(
+      'https://app.aglit.ai/devices/ecc0ab8810cb1ebf/workspaces/5c380cb04542b8c3a1d56ae108cd7c7d/chats',
+      {
+        method: 'GET',
+        headers: {
+          cookie: 'aglit_session_id=session-aglit-eglit',
+          'X-AGLIT-CSRF': 'csrf-token',
+        },
+      },
+      env as any
+    );
+
+    expect(response.status).toBe(200);
+    const body = await response.text();
+    expect(body).toContain('workspace-page');
+    expect(body).toContain('"selectedDeviceName":"Eglit"');
+    expect(body).toContain('"primaryAssistantName":"Eglit"');
+    expect(body).toContain('"primaryAssistantShortDescription":"Windows and Android dev box for Aglit."');
+  });
+
   it('keeps explicit workspace route params when host resolution points at a different workspace', async () => {
     const app = createApp();
     const env = {

@@ -8,6 +8,10 @@ export type ManagedRegistryWorkspace = {
   companyId?: string;
   companyName?: string;
   companyLogoUrl?: string;
+  primaryAssistantAgentId?: string;
+  primaryAssistantName?: string;
+  primaryAssistantShortDescription?: string;
+  primaryAssistantExamplePhrases?: string[];
   runtimeConfig?: Record<string, unknown>;
   remoteAccessAllowedEmailPatterns?: string[];
 };

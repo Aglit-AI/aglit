@@ -380,7 +380,7 @@ export type PublicApiTelemetryResponse = {
   message?: string;
 };
 
-type PublicApiDemoRequestInput = { email: string };
+type PublicApiEmailRequestInput = { email: string };
 type PublicApiCreateUserWithOAuthInput = CreateUserWithOAuthRequest;
 export type PublicApiCreateUserWithOAuthResponse = {
   user: PublicApiUserResponse['user'];
@@ -616,12 +616,12 @@ type RouteSpecOverrides = Partial<{
 const routeSpecOverrides: RouteSpecOverrides = {
   '/auth/email/request-code': {
     buildJsonBody: input => ({
-      email: (input as PublicApiDemoRequestInput).email,
+      email: (input as PublicApiEmailRequestInput).email,
     }),
   },
   '/auth/email/demo-eligibility': {
     buildJsonBody: input => ({
-      email: (input as PublicApiDemoRequestInput).email,
+      email: (input as PublicApiEmailRequestInput).email,
     }),
   },
   '/auth/email/verify-code': {
@@ -631,7 +631,7 @@ const routeSpecOverrides: RouteSpecOverrides = {
     }),
   },
   '/demo-requests': {
-    buildJsonBody: input => ({ email: (input as PublicApiDemoRequestInput).email }),
+    buildJsonBody: input => input,
   },
   '/models/:proxyPath': {
     buildJsonBody: input => {

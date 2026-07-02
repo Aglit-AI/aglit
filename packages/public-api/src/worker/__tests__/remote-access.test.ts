@@ -1644,17 +1644,28 @@ describe('Multi-device remote access', () => {
     expect(json.devices.map(device => device.deviceId)).toEqual(
       expect.arrayContaining([
         '6274c588cc041450',
+        'ecc0ab8810cb1ebf',
         '6ff440cb793a8849',
         '7ff0961a4b103a28',
         '17c125cde5b5f413',
       ])
     );
+    expect(json.devices.map(device => device.deviceId)).not.toContain('fc9035e43a728bf5');
     const agleDevice = json.devices.find(device => device.deviceId === '6274c588cc041450');
     expect(agleDevice?.managedWorkspaces).toEqual([
       expect.objectContaining({
         slug: 'aglit-workspace',
         workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
         companyId: 'aglit.ai',
+      }),
+    ]);
+    const eglitDevice = json.devices.find(device => device.deviceId === 'ecc0ab8810cb1ebf');
+    expect(eglitDevice?.managedWorkspaces).toEqual([
+      expect.objectContaining({
+        slug: 'aglit-workspace',
+        workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
+        companyId: 'aglit.ai',
+        primaryAssistantName: 'Eglit',
       }),
     ]);
     expect(json.devices.find(device => device.deviceId === '6ff440cb793a8849')?.shared).toBe(false);

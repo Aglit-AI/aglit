@@ -5307,7 +5307,18 @@ components:
             type: string
         status:
           type: string
-          enum: [draft, active, paused]
+          enum: [draft, active, paused, completed]
+        priority:
+          type: string
+          enum: [p0, p1, p2]
+          description: User-facing task priority. p0 is highest urgency, p2 is normal/default.
+        resolution:
+          type: string
+          enum: [completed, cancelled, duplicate, wont_do, not_reproducible, merged, other]
+          description: Optional terminal resolution reason when a task is no longer actionable.
+        resolutionNote:
+          type: string
+          description: Human-readable explanation for the task resolution.
         source:
           type: string
         isSystemTask:
@@ -5450,7 +5461,18 @@ components:
           $ref: '#/components/schemas/TaskSequenceGraph'
         status:
           type: string
-          enum: [draft, active, paused]
+          enum: [draft, active, paused, completed]
+        priority:
+          type: string
+          enum: [p0, p1, p2]
+          description: User-facing task priority. p0 is highest urgency, p2 is normal/default.
+        resolution:
+          type: string
+          enum: [completed, cancelled, duplicate, wont_do, not_reproducible, merged, other]
+          description: Optional terminal resolution reason when a task is no longer actionable.
+        resolutionNote:
+          type: string
+          description: Human-readable explanation for the task resolution.
 
     UpdateTaskRequest:
       type: object
@@ -5486,7 +5508,21 @@ components:
             type: string
         status:
           type: string
-          enum: [draft, active, paused]
+          enum: [draft, active, paused, completed]
+        priority:
+          type: string
+          enum: [p0, p1, p2]
+          nullable: true
+          description: User-facing task priority. p0 is highest urgency, p2 is normal/default.
+        resolution:
+          type: string
+          enum: [completed, cancelled, duplicate, wont_do, not_reproducible, merged, other]
+          nullable: true
+          description: Optional terminal resolution reason when a task is no longer actionable.
+        resolutionNote:
+          type: string
+          nullable: true
+          description: Human-readable explanation for the task resolution.
         trigger:
           type: array
           items:

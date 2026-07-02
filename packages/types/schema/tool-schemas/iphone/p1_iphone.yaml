@@ -21,6 +21,7 @@ p1_iphone:
       - $ref: ./type.yaml#/$defs/P1IphoneTypeInput
       - $ref: ./swipe.yaml#/$defs/P1IphoneSwipeInput
       - $ref: ./press.yaml#/$defs/P1IphonePressInput
+      - $ref: ./source.yaml#/$defs/P1IphoneSourceInput
     discriminator:
       propertyName: action
       mapping:
@@ -37,6 +38,7 @@ p1_iphone:
         type: ./type.yaml#/$defs/P1IphoneTypeInput
         swipe: ./swipe.yaml#/$defs/P1IphoneSwipeInput
         press: ./press.yaml#/$defs/P1IphonePressInput
+        source: ./source.yaml#/$defs/P1IphoneSourceInput
   outputSchema:
     oneOf:
       - $ref: ./status.yaml#/$defs/P1IphoneStatusOutput
@@ -51,6 +53,7 @@ p1_iphone:
       - $ref: ./type.yaml#/$defs/P1IphoneTypeOutput
       - $ref: ./swipe.yaml#/$defs/P1IphoneSwipeOutput
       - $ref: ./press.yaml#/$defs/P1IphonePressOutput
+      - $ref: ./source.yaml#/$defs/P1IphoneSourceOutput
       - $ref: ./error.yaml#/$defs/P1IphoneErrorOutput
     discriminator:
       propertyName: action

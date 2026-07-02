@@ -302,14 +302,20 @@ paths:
     post:
       operationId: post_api_demo_requests
       summary: POST /api/demo-requests
-      description: Schema entry for POST /api/demo-requests.
+      description: Submit a whitelist or hire-employee request from the public website.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublicApiDemoRequest'
       responses:
-        '200':
+        '201':
           description: Success
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/GenericObject'
+                $ref: '#/components/schemas/PublicApiDemoRequestResponse'
   /api/subscriptions/cancel:
     post:
       operationId: post_api_subscriptions_cancel
@@ -1835,6 +1841,54 @@ components:
           type: string
           enum:
             - email_code
+    PublicApiDemoRequest:
+      type: object
+      required:
+        - email
+      properties:
+        email:
+          type: string
+          format: email
+        requestType:
+          type: string
+          enum:
+            - whitelist
+            - hire_employee
+        maxAnnualCommitUsd:
+          type: integer
+          minimum: 1
+        computerCount:
+          type: integer
+          minimum: 1
+        workflowDescription:
+          type: string
+          maxLength: 4000
+        workflowFrequency:
+          type: string
+          maxLength: 1000
+    PublicApiDemoRequestResponse:
+      type: object
+      required:
+        - ok
+        - email
+        - requestedAt
+        - requestType
+      properties:
+        ok:
+          type: boolean
+          enum:
+            - true
+        email:
+          type: string
+          format: email
+        requestedAt:
+          type: string
+          format: date-time
+        requestType:
+          type: string
+          enum:
+            - whitelist
+            - hire_employee
     PublicApiDesktopReleaseAsset:
       type: object
       required:

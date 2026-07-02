@@ -2,6 +2,29 @@ import { describe, expect, it, jest } from '@jest/globals';
 import app from '../public-api-worker';
 import { createInMemoryKV } from './helpers/in-memory-kv';
 
+const exportTestPrivateKeyPem = async (): Promise<string> => {
+  const keyPair = await crypto.subtle.generateKey(
+    {
+      name: 'RSASSA-PKCS1-v1_5',
+      modulusLength: 2048,
+      publicExponent: new Uint8Array([1, 0, 1]),
+      hash: 'SHA-256',
+    },
+    true,
+    ['sign', 'verify']
+  );
+  const exported = await crypto.subtle.exportKey('pkcs8', keyPair.privateKey);
+  const base64 = Buffer.from(exported).toString('base64');
+  const lines = base64.match(/.{1,64}/g)?.join('\n') ?? base64;
+  return `REDACTED PRIVATE KEY`;
+};
+
+const decodeBase64Url = (value: string): string => {
+  const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, '=');
+  return Buffer.from(padded, 'base64').toString('utf8');
+};
+
 const createEnv = () => ({
   USER_REGISTRY: createInMemoryKV(),
   SUBDOMAIN_REGISTRY: createInMemoryKV(),
@@ -113,6 +136,7 @@ describe('Public API worker security and CORS', () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           email: ' Demo.User@Example.COM ',
+          requestType: 'whitelist',
           maxAnnualCommitUsd: 25000,
           computerCount: 50,
         }),
@@ -121,13 +145,23 @@ describe('Public API worker security and CORS', () => {
     );
 
     expect(response.status).toBe(201);
-    const payload = (await response.json()) as { ok: boolean; email: string; requestedAt: string };
+    const payload = (await response.json()) as {
+      ok: boolean;
+      email: string;
+      requestedAt: string;
+      requestType: string;
+    };
     expect(payload.ok).toBe(true);
     expect(payload.email).toBe('demo.user@example.com');
     expect(payload.requestedAt).toBeTruthy();
+    expect(payload.requestType).toBe('whitelist');
 
-    const record = (await env.DEMO_REQUESTS.get('demo-request:demo.user@example.com', 'json')) as {
+    const record = (await env.DEMO_REQUESTS.get(
+      'demo-request:whitelist:demo.user@example.com',
+      'json'
+    )) as {
       email: string;
+      requestType: string;
       requestCount: number;
       firstRequestedAt: string;
       lastRequestedAt: string;
@@ -135,11 +169,137 @@ describe('Public API worker security and CORS', () => {
       computerCount?: number;
     } | null;
     expect(record?.email).toBe('demo.user@example.com');
+    expect(record?.requestType).toBe('whitelist');
     expect(record?.requestCount).toBe(1);
     expect(record?.firstRequestedAt).toBeTruthy();
     expect(record?.lastRequestedAt).toBeTruthy();
     expect(record?.maxAnnualCommitUsd).toBe(25000);
     expect(record?.computerCount).toBe(50);
+  });
+
+  it('sends hire employee request notifications through Gmail when configured', async () => {
+    const privateKey = await exportTestPrivateKeyPem();
+    const env = {
+      ...createEnv(),
+      GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_CLIENT_EMAIL: 'allen@aglit.ai',
+      GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_PRIVATE_KEY: privateKey,
+      GOOGLE_GMAIL_SEND_DELEGATED_USER_EMAIL: 'no-reply@aglit.ai',
+    };
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const url =
+        typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+      if (url === 'https://oauth2.googleapis.com/token') {
+        return new Response(JSON.stringify({ access_token: 'token' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url === 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send') {
+        return new Response(JSON.stringify({ id: 'message-1' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response('not found', { status: 404 });
+    });
+
+    try {
+      const response = await app.request(
+        '/api/demo-requests',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: 'buyer@example.com',
+            requestType: 'hire_employee',
+            maxAnnualCommitUsd: 75000,
+            workflowDescription: 'Run weekly customer reporting.',
+            workflowFrequency: 'Weekly',
+          }),
+        },
+        env
+      );
+
+      expect(response.status).toBe(201);
+      const gmailCall = fetchSpy.mock.calls.find(([input]) => {
+        const url =
+          typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+        return url === 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send';
+      });
+      expect(gmailCall).toBeTruthy();
+      expect(fetchSpy).toHaveBeenCalledWith(
+        'https://gmail.googleapis.com/gmail/v1/users/me/messages/send',
+        expect.objectContaining({
+          method: 'POST',
+          headers: expect.objectContaining({
+            authorization: 'Bearer token',
+          }),
+        })
+      );
+      const gmailInit = gmailCall?.[1] as RequestInit | undefined;
+      const gmailBody = JSON.parse(String(gmailInit?.body ?? '{}')) as { raw?: string };
+      const decodedMessage = decodeBase64Url(gmailBody.raw ?? '');
+      expect(decodedMessage).toContain('To: allen@aglit.ai');
+      expect(decodedMessage).toContain('Subject: Aglit Hire employee request: buyer@example.com');
+      expect(decodedMessage).toContain('Annual budget: $75,000');
+      expect(decodedMessage).toContain('Workflow frequency: Weekly');
+      expect(decodedMessage).toContain('Workflows: Run weekly customer reporting.');
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('persists demo requests even when notification email delivery fails', async () => {
+    const privateKey = await exportTestPrivateKeyPem();
+    const env = {
+      ...createEnv(),
+      GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_CLIENT_EMAIL: 'allen@aglit.ai',
+      GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_PRIVATE_KEY: privateKey,
+      GOOGLE_GMAIL_SEND_DELEGATED_USER_EMAIL: 'no-reply@aglit.ai',
+    };
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const url =
+        typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+      if (url === 'https://oauth2.googleapis.com/token') {
+        return new Response(JSON.stringify({ access_token: 'token' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url === 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send') {
+        return new Response(JSON.stringify({ error: 'temporary failure' }), {
+          status: 503,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response('not found', { status: 404 });
+    });
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+    try {
+      const response = await app.request(
+        '/api/demo-requests',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: 'persisted@example.com',
+            requestType: 'whitelist',
+          }),
+        },
+        env
+      );
+
+      expect(response.status).toBe(201);
+      const record = (await env.DEMO_REQUESTS.get(
+        'demo-request:whitelist:persisted@example.com',
+        'json'
+      )) as { email?: string } | null;
+      expect(record?.email).toBe('persisted@example.com');
+    } finally {
+      errorSpy.mockRestore();
+      fetchSpy.mockRestore();
+    }
   });
 
   it('rejects invalid demo request emails', async () => {

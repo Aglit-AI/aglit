@@ -43,6 +43,7 @@ import {
   type ScopeMembershipRecord,
 } from '../services/company-scope-access-service';
 import { BUILTIN_COMPANY_ALLOWLIST } from './builtin-company-allowlist';
+import generatedEnterpriseWorkspaces from './generated-enterprise-workspaces.json';
 import managedDeviceRegistryRaw from './managed-device-registry.json';
 import { normalizeManagedDeviceRegistry as normalizeManagedDeviceRegistryEntries } from './managed-device-registry-types';
 import { buildManagedDeviceAgentEmailBoxes } from './managed-device-email-boxes';
@@ -51,7 +52,10 @@ import {
   buildRouteMatcher,
   createDefaultDenyAuthMiddleware,
 } from './middleware/default-deny-auth-policy';
-import type { PushNotificationManagementWorkerDependencies } from './push-notification-management-worker';
+import {
+  createPushNotificationManagementWorker,
+  type PushNotificationManagementWorkerDependencies,
+} from './push-notification-management-worker';
 import { getGmailSendFromEmail, sendGmailRawMessage } from './gmail-send-service';
 import {
   type AgentEmailBox,
@@ -643,6 +647,94 @@ const SCOPED_REMOTE_DEVICE_BY_DEVICE_INDEX_PREFIX = 'workspace-device:index:devi
 const SCOPED_REMOTE_DEVICE_SCOPE_INDEX_PREFIX = 'workspace-device:index:scope:';
 const GLOBAL_REMOTE_DEVICE_LIST_INDEX_KEY = 'workspace-device:index:global:devices';
 const MANAGED_DEVICE_REGISTRY = normalizeManagedDeviceRegistryEntries(managedDeviceRegistryRaw);
+const REMOTE_DEVICE_HEALTHY_MAX_AGE_MS = 10 * 60 * 1000;
+const MANAGED_REMOTE_DEVICE_HEALTHY_MAX_AGE_MS = 2 * 60 * 60 * 1000;
+
+type GeneratedEnterpriseWorkspaceMetadata = {
+  workspaceId?: string;
+  slug?: string;
+  displayName?: string;
+  taskIdPrefix?: string;
+  companyId?: string;
+  companyName?: string;
+  companyLogoUrl?: string;
+  primaryAssistantAgentId?: string;
+  primaryAssistantName?: string;
+  primaryAssistantShortDescription?: string;
+  primaryAssistantExamplePhrases?: string[];
+  remoteAccessAllowedEmailPatterns?: string[];
+  runtimeConfig?: Record<string, unknown>;
+};
+
+const toNonEmptyMetadataString = (value: unknown): string | undefined =>
+  typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
+
+const GENERATED_WORKSPACE_METADATA_BY_ID_OR_SLUG = (() => {
+  const lookup = new Map<string, GeneratedEnterpriseWorkspaceMetadata>();
+  const workspaces = Array.isArray(
+    (generatedEnterpriseWorkspaces as { workspaces?: unknown }).workspaces
+  )
+    ? ((generatedEnterpriseWorkspaces as { workspaces: unknown[] }).workspaces as Array<
+        Record<string, unknown>
+      >)
+    : [];
+  for (const workspace of workspaces) {
+    const workspaceId = toNonEmptyMetadataString(workspace.workspaceId);
+    const slug = toNonEmptyMetadataString(workspace.slug);
+    const metadata: GeneratedEnterpriseWorkspaceMetadata = {
+      ...(workspaceId ? { workspaceId } : {}),
+      ...(slug ? { slug } : {}),
+      ...(toNonEmptyMetadataString(workspace.displayName)
+        ? { displayName: toNonEmptyMetadataString(workspace.displayName) }
+        : {}),
+      ...(toNonEmptyMetadataString(workspace.taskIdPrefix)
+        ? { taskIdPrefix: toNonEmptyMetadataString(workspace.taskIdPrefix) }
+        : {}),
+      ...(toNonEmptyMetadataString(workspace.companyId)
+        ? { companyId: toNonEmptyMetadataString(workspace.companyId) }
+        : {}),
+      ...(toNonEmptyMetadataString(workspace.companyName)
+        ? { companyName: toNonEmptyMetadataString(workspace.companyName) }
+        : {}),
+      ...(toNonEmptyMetadataString(workspace.companyLogoUrl)
+        ? { companyLogoUrl: toNonEmptyMetadataString(workspace.companyLogoUrl) }
+        : {}),
+      ...(toNonEmptyMetadataString(workspace.primaryAssistantAgentId)
+        ? { primaryAssistantAgentId: toNonEmptyMetadataString(workspace.primaryAssistantAgentId) }
+        : {}),
+      ...(toNonEmptyMetadataString(workspace.primaryAssistantName)
+        ? { primaryAssistantName: toNonEmptyMetadataString(workspace.primaryAssistantName) }
+        : {}),
+      ...(toNonEmptyMetadataString(workspace.primaryAssistantShortDescription)
+        ? {
+            primaryAssistantShortDescription: toNonEmptyMetadataString(
+              workspace.primaryAssistantShortDescription
+            ),
+          }
+        : {}),
+      ...(Array.isArray(workspace.primaryAssistantExamplePhrases)
+        ? {
+            primaryAssistantExamplePhrases: workspace.primaryAssistantExamplePhrases.filter(
+              (phrase): phrase is string =>
+                typeof phrase === 'string' && phrase.trim().length > 0
+            ),
+          }
+        : {}),
+      ...(workspace.runtimeConfig &&
+      typeof workspace.runtimeConfig === 'object' &&
+      !Array.isArray(workspace.runtimeConfig)
+        ? { runtimeConfig: workspace.runtimeConfig as Record<string, unknown> }
+        : {}),
+    };
+    if (workspaceId) {
+      lookup.set(workspaceId, metadata);
+    }
+    if (slug) {
+      lookup.set(slug, metadata);
+    }
+  }
+  return lookup;
+})();
 
 const globalRemoteDeviceKey = (deviceId: string): string =>
   `${GLOBAL_REMOTE_DEVICE_KEY_PREFIX}${encodeURIComponent(normalizeRemoteDeviceId(deviceId))}`;
@@ -762,6 +854,53 @@ const getDeviceSortTimestamp = (device: {
 }): number => {
   const timestamp = Date.parse(device.lastSeen || device.lastUpdated || device.registeredAt || '');
   return Number.isFinite(timestamp) ? timestamp : 0;
+};
+
+const isRemoteDeviceHealthy = (
+  device:
+    | {
+        lastSeen?: string;
+        lastUpdated?: string;
+        registeredAt?: string;
+        managedByRegistry?: boolean;
+      }
+    | null
+    | undefined,
+  now = Date.now()
+): boolean => {
+  const timestamp = getDeviceSortTimestamp(device ?? {});
+  const maxAgeMs =
+    device?.managedByRegistry === true
+      ? MANAGED_REMOTE_DEVICE_HEALTHY_MAX_AGE_MS
+      : REMOTE_DEVICE_HEALTHY_MAX_AGE_MS;
+  return timestamp > 0 && now - timestamp <= maxAgeMs;
+};
+
+const probeManagedDeviceAliasHealth = async (deviceId: string): Promise<boolean> => {
+  const normalizedDeviceId = normalizeRemoteDeviceId(deviceId);
+  if (!normalizedDeviceId || !/^[a-zA-Z0-9_-]+$/.test(normalizedDeviceId)) {
+    return false;
+  }
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5000);
+  try {
+    const response = await fetch(
+      `https://${normalizedDeviceId}-api.aglit.ai/remote-access/api/health?__aglit_public_alias_probe=1`,
+      {
+        signal: controller.signal,
+        headers: { Accept: 'application/json' },
+      }
+    );
+    if (!response.ok) {
+      return false;
+    }
+    const payload = (await response.json().catch(() => null)) as { status?: unknown } | null;
+    return payload?.status === 'ok';
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timeout);
+  }
 };
 
 // Apple mobile bundle ID - must match app.json and Info.plist
@@ -1751,6 +1890,31 @@ const loadIndexedScopeDevices = async (
   }
 };
 
+const loadGlobalRemoteDeviceByDeviceId = async (
+  env: Env,
+  deviceId: string
+): Promise<ScopedRemoteDeviceListRow | null> => {
+  if (!env.SCOPED_REMOTE_DEVICES) {
+    return null;
+  }
+  const normalizedDeviceId = deviceId.trim();
+  if (!normalizedDeviceId) {
+    return null;
+  }
+  const raw = await env.SCOPED_REMOTE_DEVICES.get(globalRemoteDeviceKey(normalizedDeviceId), {
+    type: 'text',
+    cacheTtlBypass: true,
+  } as any);
+  if (!raw) {
+    return null;
+  }
+  try {
+    return normalizeScopedRemoteDeviceListRow(JSON.parse(raw), globalRemoteDeviceKey(normalizedDeviceId));
+  } catch {
+    return null;
+  }
+};
+
 const sameScopedDeviceIndexEntry = (
   device: ScopedRemoteDeviceListRow,
   scopeType: 'company' | 'organization' | 'team',
@@ -2095,7 +2259,15 @@ const listManagedRegistryDevicesForUser = (
     if (!deviceId) {
       return [];
     }
-    if ((device as { runtimeTarget?: unknown }).runtimeTarget === 'host') {
+    const registryTags = Array.isArray((device as { tags?: unknown }).tags)
+      ? ((device as { tags?: unknown[] }).tags ?? [])
+          .filter((tag): tag is string => typeof tag === 'string')
+          .map(tag => tag.trim().toLowerCase())
+      : [];
+    if (
+      (device as { runtimeTarget?: unknown }).runtimeTarget === 'host' &&
+      registryTags.includes('lucas-host')
+    ) {
       return [];
     }
 
@@ -2150,11 +2322,7 @@ const listManagedRegistryDevicesForUser = (
           'device:managed',
           ...(device.remoteAccess?.scopeType ? [`scope:${device.remoteAccess.scopeType}`] : []),
           ...(device.remoteAccess?.scopeId ? [`scope-id:${device.remoteAccess.scopeId}`] : []),
-          ...(Array.isArray((device as { tags?: unknown }).tags)
-            ? ((device as { tags?: unknown[] }).tags ?? [])
-                .filter((tag): tag is string => typeof tag === 'string' && tag.trim().length > 0)
-                .map(tag => tag.trim())
-            : []),
+          ...registryTags,
         ],
         enabled: true,
         shared: !matchesUser,
@@ -2163,52 +2331,63 @@ const listManagedRegistryDevicesForUser = (
           ? {
               managedWorkspaces: device.workspaces.map(workspace => {
                 const workspaceRecord = workspace as Record<string, unknown>;
+                const generatedWorkspace =
+                  (typeof workspaceRecord.workspaceId === 'string'
+                    ? GENERATED_WORKSPACE_METADATA_BY_ID_OR_SLUG.get(workspaceRecord.workspaceId)
+                    : undefined) ??
+                  (typeof workspaceRecord.slug === 'string'
+                    ? GENERATED_WORKSPACE_METADATA_BY_ID_OR_SLUG.get(workspaceRecord.slug)
+                    : undefined);
+                const mergedWorkspaceRecord = {
+                  ...(generatedWorkspace ?? {}),
+                  ...workspaceRecord,
+                };
                 return {
-                  ...(typeof workspaceRecord.slug === 'string'
-                    ? { slug: workspaceRecord.slug }
+                  ...(typeof mergedWorkspaceRecord.slug === 'string'
+                    ? { slug: mergedWorkspaceRecord.slug }
                     : {}),
-                  ...(typeof workspaceRecord.workspaceId === 'string'
-                    ? { workspaceId: workspaceRecord.workspaceId }
+                  ...(typeof mergedWorkspaceRecord.workspaceId === 'string'
+                    ? { workspaceId: mergedWorkspaceRecord.workspaceId }
                     : {}),
-                  ...(typeof workspaceRecord.taskIdPrefix === 'string'
-                    ? { taskIdPrefix: workspaceRecord.taskIdPrefix }
+                  ...(typeof mergedWorkspaceRecord.taskIdPrefix === 'string'
+                    ? { taskIdPrefix: mergedWorkspaceRecord.taskIdPrefix }
                     : {}),
-                  ...(typeof workspaceRecord.companyId === 'string'
-                    ? { companyId: workspaceRecord.companyId }
+                  ...(typeof mergedWorkspaceRecord.companyId === 'string'
+                    ? { companyId: mergedWorkspaceRecord.companyId }
                     : {}),
-                  ...(typeof workspaceRecord.companyName === 'string'
-                    ? { companyName: workspaceRecord.companyName }
+                  ...(typeof mergedWorkspaceRecord.companyName === 'string'
+                    ? { companyName: mergedWorkspaceRecord.companyName }
                     : {}),
-                  ...(typeof workspaceRecord.companyLogoUrl === 'string'
-                    ? { companyLogoUrl: workspaceRecord.companyLogoUrl }
+                  ...(typeof mergedWorkspaceRecord.companyLogoUrl === 'string'
+                    ? { companyLogoUrl: mergedWorkspaceRecord.companyLogoUrl }
                     : {}),
-                  ...(workspaceRecord.runtimeConfig &&
-                  typeof workspaceRecord.runtimeConfig === 'object' &&
-                  !Array.isArray(workspaceRecord.runtimeConfig)
-                    ? { runtimeConfig: workspaceRecord.runtimeConfig }
+                  ...(mergedWorkspaceRecord.runtimeConfig &&
+                  typeof mergedWorkspaceRecord.runtimeConfig === 'object' &&
+                  !Array.isArray(mergedWorkspaceRecord.runtimeConfig)
+                    ? { runtimeConfig: mergedWorkspaceRecord.runtimeConfig }
                     : {}),
-                  ...(typeof workspaceRecord.primaryAssistantAgentId === 'string'
-                    ? { primaryAssistantAgentId: workspaceRecord.primaryAssistantAgentId }
+                  ...(typeof mergedWorkspaceRecord.primaryAssistantAgentId === 'string'
+                    ? { primaryAssistantAgentId: mergedWorkspaceRecord.primaryAssistantAgentId }
                     : {}),
-                  ...(typeof workspaceRecord.primaryAssistantName === 'string'
-                    ? { primaryAssistantName: workspaceRecord.primaryAssistantName }
+                  ...(typeof mergedWorkspaceRecord.primaryAssistantName === 'string'
+                    ? { primaryAssistantName: mergedWorkspaceRecord.primaryAssistantName }
                     : {}),
-                  ...(typeof workspaceRecord.primaryAssistantShortDescription === 'string'
+                  ...(typeof mergedWorkspaceRecord.primaryAssistantShortDescription === 'string'
                     ? {
                         primaryAssistantShortDescription:
-                          workspaceRecord.primaryAssistantShortDescription,
+                          mergedWorkspaceRecord.primaryAssistantShortDescription,
                       }
                     : {}),
-                  ...(Array.isArray(workspaceRecord.primaryAssistantExamplePhrases)
+                  ...(Array.isArray(mergedWorkspaceRecord.primaryAssistantExamplePhrases)
                     ? {
                         primaryAssistantExamplePhrases:
-                          workspaceRecord.primaryAssistantExamplePhrases,
+                          mergedWorkspaceRecord.primaryAssistantExamplePhrases,
                       }
                     : {}),
-                  ...(Array.isArray(workspaceRecord.remoteAccessAllowedEmailPatterns)
+                  ...(Array.isArray(mergedWorkspaceRecord.remoteAccessAllowedEmailPatterns)
                     ? {
                         remoteAccessAllowedEmailPatterns:
-                          workspaceRecord.remoteAccessAllowedEmailPatterns,
+                          mergedWorkspaceRecord.remoteAccessAllowedEmailPatterns,
                       }
                     : {}),
                 };
@@ -6572,6 +6751,24 @@ app.get('/me/devices', requireAuth, async c => {
     const personalDevices = personalRecord ? getEnabledDevices(personalRecord) : [];
     const scopedDevices = await listScopedSharedDevicesForMemberships(c.env, acting.memberships);
     const managedDevices = listManagedRegistryDevicesForUser(acting.subject);
+    const managedLiveAndAliasRows = await Promise.all(
+      managedDevices.map(async device => {
+        const [live, aliasHealthy] = await Promise.all([
+          loadGlobalRemoteDeviceByDeviceId(c.env, device.deviceId),
+          probeManagedDeviceAliasHealth(device.deviceId),
+        ]);
+        return [device.deviceId, { live, aliasHealthy }] as const;
+      })
+    );
+    const managedLiveRows = new Map(
+      managedLiveAndAliasRows.flatMap(([deviceId, value]) =>
+        value.live ? ([[deviceId, value.live] as const] as const) : []
+      )
+    );
+    const managedAliasHealth = new Map(
+      managedLiveAndAliasRows.map(([deviceId, value]) => [deviceId, value.aliasHealthy] as const)
+    );
+    const now = Date.now();
     infoLog('[RemoteAccess] GET /me/devices sources', {
       actorUserId: acting.actor.id,
       subjectUserId: acting.subject.id,
@@ -6579,6 +6776,8 @@ app.get('/me/devices', requireAuth, async c => {
       personalCount: personalDevices.length,
       scopedCount: scopedDevices.length,
       managedCount: managedDevices.length,
+      managedLiveCount: managedLiveRows.size,
+      managedAliasHealthyCount: Array.from(managedAliasHealth.values()).filter(Boolean).length,
     });
 
     const visibleDevices = new Map<
@@ -6624,6 +6823,7 @@ app.get('/me/devices', requireAuth, async c => {
         lastSeen: device.lastSeen,
         lastDesktopFrameUrl: buildLatestDesktopFrameUrl(device.deviceId),
         lastDesktopFrameUpdatedAt: device.lastSeen ?? device.lastUpdated,
+        isHealthy: isRemoteDeviceHealthy(device, now),
       });
     }
 
@@ -6655,14 +6855,20 @@ app.get('/me/devices', requireAuth, async c => {
         lastSeen: device.lastSeen,
         lastDesktopFrameUrl: buildLatestDesktopFrameUrl(device.deviceId),
         lastDesktopFrameUpdatedAt: device.lastSeen ?? device.lastUpdated,
+        isHealthy: isRemoteDeviceHealthy(device, now),
       });
     }
 
     for (const device of managedDevices) {
       const existing = visibleDevices.get(device.deviceId);
+      const live = managedLiveRows.get(device.deviceId);
+      const aliasHealthy = managedAliasHealth.get(device.deviceId) === true;
       const managedWorkspaces = (device as { managedWorkspaces?: unknown[] }).managedWorkspaces;
       const managedWorkspaceId = extractFirstManagedWorkspaceId(managedWorkspaces);
       const agentEmailBoxes = (device as { agentEmailBoxes?: AgentEmailBox[] }).agentEmailBoxes;
+      const lastSeen = live?.lastSeen ?? device.lastSeen;
+      const lastUpdated = live?.lastUpdated ?? device.lastUpdated;
+      const registeredAt = live?.registeredAt ?? device.registeredAt;
       if (existing) {
         visibleDevices.set(device.deviceId, {
           ...existing,
@@ -6677,16 +6883,43 @@ app.get('/me/devices', requireAuth, async c => {
               ? { managedWorkspaces: existing.managedWorkspaces }
               : {}),
           tags: Array.from(new Set([...(existing.tags ?? []), ...(device.tags ?? [])])),
-          lastUpdated: existing.lastUpdated,
-          lastSeen: existing.lastSeen,
+          registeredAt: existing.registeredAt ?? registeredAt,
+          lastUpdated: lastUpdated ?? existing.lastUpdated,
+          lastSeen: lastSeen ?? existing.lastSeen,
           lastDesktopFrameUrl: buildLatestDesktopFrameUrl(device.deviceId, managedWorkspaceId),
-          lastDesktopFrameUpdatedAt: existing.lastSeen ?? existing.lastUpdated,
+          lastDesktopFrameUpdatedAt: lastSeen ?? lastUpdated ?? existing.lastSeen ?? existing.lastUpdated,
+          isHealthy:
+            aliasHealthy ||
+            isRemoteDeviceHealthy(
+              {
+                registeredAt,
+                lastUpdated,
+                lastSeen,
+                managedByRegistry: true,
+              },
+              now
+            ) || existing.isHealthy,
         });
         continue;
       }
       visibleDevices.set(device.deviceId, {
         ...device,
+        registeredAt,
+        lastUpdated,
+        lastSeen,
         lastDesktopFrameUrl: buildLatestDesktopFrameUrl(device.deviceId, managedWorkspaceId),
+        lastDesktopFrameUpdatedAt: lastSeen ?? lastUpdated ?? registeredAt,
+        isHealthy:
+          aliasHealthy ||
+          isRemoteDeviceHealthy(
+            {
+              registeredAt,
+              lastUpdated,
+              lastSeen,
+              managedByRegistry: true,
+            },
+            now
+          ),
       });
     }
 
@@ -6764,10 +6997,11 @@ async function getExistingCreatedAt(
   return null;
 }
 
-/**
- * DELETE /me/push/devices/:deviceId
- * Unregister a device from push notifications
- */
+app.route(
+  '/',
+  createPushNotificationManagementWorker(createPushNotificationManagementWorkerDependencies())
+);
+
 // 404 handler
 app.notFound(c => {
   Object.entries(SECURITY_HEADERS).forEach(([key, value]) => c.header(key, value));
@@ -6789,8 +7023,8 @@ app.onError((err, c) => {
 
 export default app;
 
-export const createPushNotificationManagementWorkerDependencies =
-  (): PushNotificationManagementWorkerDependencies => ({
+export function createPushNotificationManagementWorkerDependencies(): PushNotificationManagementWorkerDependencies {
+  return {
     requireAuth,
     hashToken,
     generateDeviceId,
@@ -6809,7 +7043,8 @@ export const createPushNotificationManagementWorkerDependencies =
     pushUserDevicesPrefix: PUSH_USER_DEVICES_PREFIX,
     pushTokenToDevicePrefix: PUSH_TOKEN_TO_DEVICE_PREFIX,
     pushLatestNotificationPrefix: 'push-latest-notification:',
-  });
+  };
+}
 
 export const createAuthenticatedPublicApiWorkerDependencies = (): {
   requireAuth: MiddlewareHandler;
