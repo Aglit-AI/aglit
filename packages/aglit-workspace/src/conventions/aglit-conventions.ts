@@ -1,4 +1,4 @@
-import type { AglitRepoConventions } from '@aglit-ai/template-workspace';
+import type { AglitRepoConventions } from '../template-types';
 
 export const AGLIT_AGLIT_CONVENTIONS: AglitRepoConventions = {
   packageSlug: 'aglit-workspace',

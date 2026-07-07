@@ -12,4 +12,4 @@ export {
   ROOT_AGENT_QUEUED_MESSAGE_PHRASES,
   ROOT_AGENT_SCENARIOS,
   ROOT_AGENT_TOOLS,
-} from '@aglit-ai/default-workspace';
+} from '../../../../../../default-workspace/src/agents/root-agent';

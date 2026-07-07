@@ -1,4 +1,4 @@
-import { ROOT_AGENT_ID } from '@aglit-ai/default-workspace';
+const ROOT_AGENT_ID = 'root-agent';
 import type { AgentConfig } from '@aglit-ai/types';
 
 const GILFOYLE_TOOL_IDS: AgentConfig['toolIds'] = [

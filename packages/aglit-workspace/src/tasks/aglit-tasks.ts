@@ -1,4 +1,4 @@
-import type { AglitTaskTemplate } from '@aglit-ai/template-workspace';
+import type { AglitTaskTemplate } from '../template-types';
 
 const ROOT_AGENT_ID = 'root-agent';
 const TASK_EXECUTION_METADATA_KEY = 'taskExecution';

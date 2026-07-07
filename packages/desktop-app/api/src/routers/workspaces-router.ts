@@ -1274,16 +1274,6 @@ async function resolvePackageRoots(
 
   candidates.push(path.join(process.cwd(), 'packages', 'default-workspace'));
 
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const resolvedPackageJson = require.resolve('@aglit-ai/default-workspace/package.json', {
-      paths: [process.cwd()],
-    });
-    candidates.push(path.dirname(resolvedPackageJson));
-  } catch {
-    // Ignore module resolution failure and continue.
-  }
-
   for (const candidate of candidates) {
     const resolved = await resolvePackageRootsFromCandidate(candidate);
     if (resolved) {
@@ -1311,7 +1301,7 @@ async function resolvePackageRootsFromPackageSource(
     return null;
   }
 
-  if (packageName === '@aglit-ai/default-workspace') {
+  if (packageName === 'default-workspace') {
     return resolvePackageRoots();
   }
 
@@ -6666,7 +6656,7 @@ export function createWorkspaceRouter(
               success: true,
               available: false,
               reason:
-                'Could not locate @aglit-ai/default-workspace package defaults. Build the package or set packagePath.',
+                'Could not locate local default workspace defaults. Build packages/default-workspace or set packagePath.',
             });
             return;
           }
@@ -7033,7 +7023,7 @@ export function createWorkspaceRouter(
           res.status(404).json({
             success: false,
             error:
-              'Could not locate @aglit-ai/default-workspace package defaults. Build the package or provide packagePath.',
+              'Could not locate local default workspace defaults. Build packages/default-workspace or provide packagePath.',
           });
           return;
         }
@@ -7331,7 +7321,7 @@ export function createWorkspaceRouter(
           res.status(404).json({
             success: false,
             error:
-              'Could not locate @aglit-ai/default-workspace package defaults. Build the package or provide packagePath.',
+              'Could not locate local default workspace defaults. Build packages/default-workspace or provide packagePath.',
           });
           return;
         }

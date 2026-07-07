@@ -1,4 +1,4 @@
-import type { AglitRepoPackageManifest } from '@aglit-ai/template-workspace';
+import type { AglitRepoPackageManifest } from './template-types';
 import { AGLIT_AGLE_AGENT } from './agents/index';
 import { AGLIT_AGLIT_CONVENTIONS } from './conventions/index';
 import {

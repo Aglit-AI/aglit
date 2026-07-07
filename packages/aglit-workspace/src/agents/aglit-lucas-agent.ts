@@ -1,4 +1,4 @@
-import { ROOT_AGENT_ID } from '@aglit-ai/default-workspace';
+const ROOT_AGENT_ID = 'root-agent';
 import type { AgentConfig, ToolId } from '@aglit-ai/types';
 
 const LUCAS_TOOL_IDS: ToolId[] = ['p1_terminal', 'p1_file', 'p1_browser'];
